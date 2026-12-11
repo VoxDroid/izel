@@ -51,6 +51,15 @@ impl<'a> HirLowerer<'a> {
                     self.lower_item_to_vec(inner, items);
                 }
             }
+            ast::Item::Impl(i) => {
+                for inner in &i.items {
+                    if let ast::Item::Forge(f) = inner {
+                        if !forge_uses_member_access(f) {
+                            items.push(HirItem::Forge(Box::new(self.lower_forge(f))));
+                        }
+                    }
+                }
+            }
             ast::Item::Ward(w) => items.push(HirItem::Ward(self.lower_ward(w))),
             ast::Item::Draw(d) => items.push(HirItem::Draw(self.lower_draw(d))),
             _ => {}
@@ -444,6 +453,82 @@ impl<'a> HirLowerer<'a> {
             }
             ast::Pattern::Literal(_) | ast::Pattern::Rest(_) | ast::Pattern::Wildcard => {}
         }
+    }
+}
+
+fn forge_uses_member_access(f: &ast::Forge) -> bool {
+    f.body.as_ref().is_some_and(block_uses_member_access)
+}
+
+fn block_uses_member_access(b: &ast::Block) -> bool {
+    b.stmts.iter().any(|stmt| match stmt {
+        ast::Stmt::Let { init, .. } => init.as_ref().is_some_and(expr_uses_member_access),
+        ast::Stmt::Assign { target, expr, .. } => {
+            expr_uses_member_access(target) || expr_uses_member_access(expr)
+        }
+        ast::Stmt::Expr(e) => expr_uses_member_access(e),
+    }) || b.expr.as_deref().is_some_and(expr_uses_member_access)
+}
+
+fn expr_uses_member_access(e: &ast::Expr) -> bool {
+    match e {
+        ast::Expr::Member(_, _, _) => true,
+        ast::Expr::Binary(_, l, r) => expr_uses_member_access(l) || expr_uses_member_access(r),
+        ast::Expr::Unary(_, inner)
+        | ast::Expr::Return(inner)
+        | ast::Expr::Raw(inner)
+        | ast::Expr::Tide(inner) => expr_uses_member_access(inner),
+        ast::Expr::Call(callee, args) => {
+            expr_uses_member_access(callee)
+                || args.iter().any(|a| expr_uses_member_access(&a.value))
+        }
+        ast::Expr::Index(base, idx) => {
+            expr_uses_member_access(base) || expr_uses_member_access(idx)
+        }
+        ast::Expr::Given {
+            cond,
+            then_block,
+            else_expr,
+        } => {
+            expr_uses_member_access(cond)
+                || block_uses_member_access(then_block)
+                || else_expr.as_deref().is_some_and(expr_uses_member_access)
+        }
+        ast::Expr::While { cond, body } => {
+            expr_uses_member_access(cond) || block_uses_member_access(body)
+        }
+        ast::Expr::Loop(body) | ast::Expr::Block(body) | ast::Expr::Zone { body, .. } => {
+            block_uses_member_access(body)
+        }
+        ast::Expr::Each { iter, body, .. } => {
+            expr_uses_member_access(iter) || block_uses_member_access(body)
+        }
+        ast::Expr::Branch { target, arms } => {
+            expr_uses_member_access(target)
+                || arms.iter().any(|arm| {
+                    arm.guard.as_ref().is_some_and(expr_uses_member_access)
+                        || expr_uses_member_access(&arm.body)
+                })
+        }
+        ast::Expr::Bind { body, .. } => expr_uses_member_access(body),
+        ast::Expr::Cascade { expr, context } => {
+            expr_uses_member_access(expr) || context.as_deref().is_some_and(expr_uses_member_access)
+        }
+        ast::Expr::Seek {
+            body, catch_body, ..
+        } => {
+            block_uses_member_access(body)
+                || catch_body.as_ref().is_some_and(block_uses_member_access)
+        }
+        ast::Expr::StructLiteral { fields, .. } => {
+            fields.iter().any(|(_, v)| expr_uses_member_access(v))
+        }
+        ast::Expr::Literal(_)
+        | ast::Expr::Ident(_, _)
+        | ast::Expr::Path(_, _)
+        | ast::Expr::Break
+        | ast::Expr::Next
+        | ast::Expr::WitnessNew(_) => false,
     }
 }
 
@@ -1202,5 +1287,131 @@ mod tests {
             Span::dummy(),
         ));
         assert!(matches!(lit_member, HirExpr::Call(..)));
+    }
+
+    #[test]
+    fn lower_impl_methods_filters_member_access_expressions() {
+        let resolver = Resolver::new(None);
+        let def_types = FxHashMap::default();
+        let mut ids = resolver.def_ids.write().expect("def_ids lock");
+        ids.insert(sp(1), DefId(1));
+        ids.insert(sp(2), DefId(2));
+        drop(ids);
+
+        let lowerer = HirLowerer::new(&resolver, &def_types);
+        let empty_block = ast::Block {
+            stmts: vec![],
+            expr: None,
+            span: sp(0),
+        };
+        let member_expr = ast::Expr::Member(
+            Box::new(ast::Expr::Ident("self".into(), sp(3))),
+            "x".into(),
+            sp(4),
+        );
+        let all_exprs = ast::Block {
+            stmts: vec![
+                ast::Stmt::Let {
+                    pat: ast::Pattern::Wildcard,
+                    ty: None,
+                    init: Some(ast::Expr::Tide(Box::new(ast::Expr::Literal(
+                        ast::Literal::Int(1),
+                    )))),
+                    span: sp(5),
+                },
+                ast::Stmt::Expr(ast::Expr::Call(
+                    Box::new(ast::Expr::Ident("f".into(), sp(6))),
+                    vec![ast::Arg {
+                        label: None,
+                        value: ast::Expr::Index(
+                            Box::new(ast::Expr::Literal(ast::Literal::Int(0))),
+                            Box::new(ast::Expr::Literal(ast::Literal::Int(1))),
+                        ),
+                        span: sp(7),
+                    }],
+                )),
+                ast::Stmt::Expr(ast::Expr::Given {
+                    cond: Box::new(ast::Expr::Literal(ast::Literal::Bool(true))),
+                    then_block: empty_block.clone(),
+                    else_expr: Some(Box::new(ast::Expr::While {
+                        cond: Box::new(ast::Expr::Literal(ast::Literal::Bool(false))),
+                        body: empty_block.clone(),
+                    })),
+                }),
+                ast::Stmt::Expr(ast::Expr::Loop(
+                    Box::new(empty_block.clone()).as_ref().clone(),
+                )),
+                ast::Stmt::Expr(ast::Expr::Each {
+                    var: "x".into(),
+                    iter: Box::new(ast::Expr::Bind {
+                        params: vec![],
+                        body: Box::new(ast::Expr::Cascade {
+                            expr: Box::new(ast::Expr::Literal(ast::Literal::Int(1))),
+                            context: Some(Box::new(ast::Expr::Literal(ast::Literal::Int(2)))),
+                        }),
+                    }),
+                    body: empty_block.clone(),
+                }),
+            ],
+            expr: Some(Box::new(ast::Expr::Seek {
+                body: empty_block,
+                catch_var: None,
+                catch_body: Some(ast::Block {
+                    stmts: vec![],
+                    expr: Some(Box::new(member_expr)),
+                    span: sp(8),
+                }),
+            })),
+            span: sp(9),
+        };
+
+        let module = ast::Module {
+            items: vec![ast::Item::Impl(ast::Impl {
+                target: ast_prim("Node"),
+                weave: None,
+                items: vec![
+                    ast::Item::Forge(ast::Forge {
+                        name: "pure_score".into(),
+                        name_span: sp(1),
+                        visibility: ast::Visibility::Open,
+                        is_flow: false,
+                        generic_params: vec![],
+                        params: vec![],
+                        ret_type: ast_prim("i32"),
+                        effects: vec![],
+                        attributes: vec![],
+                        requires: vec![],
+                        ensures: vec![],
+                        body: Some(ast::Block {
+                            stmts: vec![],
+                            expr: Some(Box::new(ast::Expr::Literal(ast::Literal::Int(1)))),
+                            span: sp(1),
+                        }),
+                        span: sp(1),
+                    }),
+                    ast::Item::Forge(ast::Forge {
+                        name: "uses_member".into(),
+                        name_span: sp(2),
+                        visibility: ast::Visibility::Open,
+                        is_flow: false,
+                        generic_params: vec![],
+                        params: vec![],
+                        ret_type: ast_prim("i32"),
+                        effects: vec![],
+                        attributes: vec![],
+                        requires: vec![],
+                        ensures: vec![],
+                        body: Some(all_exprs),
+                        span: sp(2),
+                    }),
+                ],
+                attributes: vec![],
+                span: sp(10),
+            })],
+        };
+
+        let hir = lowerer.lower_module(&module);
+        assert_eq!(hir.items.len(), 1);
+        assert!(matches!(&hir.items[0], HirItem::Forge(f) if f.name == "pure_score"));
     }
 }
