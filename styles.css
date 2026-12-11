@@ -1,0 +1,130 @@
+:root {
+  --bg: #eef5fb;
+  --panel: #ffffff;
+  --ink: #122334;
+  --accent: #1b6fa8;
+  --accent-hover: #145887;
+  --muted: #566b80;
+  --border: #cfe0ee;
+}
+
+* {
+  box-sizing: border-box;
+}
+
+body {
+  margin: 0;
+  font-family: "IBM Plex Sans", "Fira Sans", system-ui, sans-serif;
+  background: radial-gradient(circle at top left, #dff0ff, var(--bg) 60%);
+  color: var(--ink);
+}
+
+.shell {
+  max-width: 920px;
+  margin: 2rem auto;
+  padding: 1.5rem;
+  background: var(--panel);
+  border: 1px solid var(--border);
+  border-radius: 16px;
+  box-shadow: 0 12px 30px rgba(18, 35, 52, 0.08);
+}
+
+.topbar {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  align-items: center;
+  gap: 1rem;
+}
+
+.brand {
+  display: flex;
+  align-items: center;
+  gap: 0.85rem;
+}
+
+.logo {
+  width: 44px;
+  height: 44px;
+  object-fit: contain;
+}
+
+.brand h1 {
+  margin: 0;
+  font-size: 1.5rem;
+}
+
+.subtitle {
+  margin: 0.2rem 0 0;
+  color: var(--muted);
+  font-size: 0.92rem;
+}
+
+.preset-picker {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  font-size: 0.9rem;
+  color: var(--muted);
+}
+
+select {
+  padding: 0.4rem 0.65rem;
+  border-radius: 8px;
+  border: 1px solid var(--border);
+  background: #f8fbfe;
+  color: var(--ink);
+  font-size: 0.9rem;
+}
+
+textarea {
+  width: 100%;
+  min-height: 260px;
+  margin-top: 1rem;
+  font-family: "JetBrains Mono", "Fira Code", monospace;
+  font-size: 0.95rem;
+  padding: 0.85rem;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: #fbfdff;
+  color: var(--ink);
+}
+
+.actions {
+  display: flex;
+  gap: 0.65rem;
+  margin: 0.75rem 0;
+}
+
+button {
+  background: var(--accent);
+  color: #fff;
+  border: 0;
+  padding: 0.55rem 1.05rem;
+  border-radius: 8px;
+  cursor: pointer;
+  font-weight: 600;
+}
+
+button:hover {
+  background: var(--accent-hover);
+}
+
+button.secondary {
+  background: #e6eff7;
+  color: var(--ink);
+}
+
+button.secondary:hover {
+  background: #d6e6f4;
+}
+
+pre {
+  margin: 0;
+  padding: 0.95rem;
+  border-radius: 10px;
+  background: #0f1b28;
+  color: #e6f2ff;
+  min-height: 96px;
+  overflow: auto;
+}

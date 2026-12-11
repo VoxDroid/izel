@@ -1,0 +1,44 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Izel Playground</title>
+  <link rel="icon" type="image/png" href="../../docs/assets/izel_icon.png" />
+  <link rel="stylesheet" href="styles.css" />
+</head>
+<body>
+  <main class="shell">
+    <header class="topbar">
+      <div class="brand">
+        <img src="../../docs/assets/izel_icon.png" alt="Izel" class="logo" onerror="this.style.display='none'" />
+        <div>
+          <h1>Izel Playground</h1>
+          <p class="subtitle">WASM frontend validator + local JIT runtime</p>
+        </div>
+      </div>
+      <label class="preset-picker">
+        <span>Example</span>
+        <select id="preset">
+          <option value="hello">Hello World</option>
+          <option value="collections">Collections (Vec / Map)</option>
+          <option value="witness">Proof Witness</option>
+          <option value="fibonacci">Fibonacci</option>
+        </select>
+      </label>
+    </header>
+    <textarea id="source" spellcheck="false">draw std/io
+
+forge main() -> int {
+    println("Hello from Izel playground")
+    give 0
+}</textarea>
+    <div class="actions">
+      <button id="run">Run (Ctrl/Cmd+Enter)</button>
+      <button id="reset" class="secondary" type="button">Reset</button>
+    </div>
+    <pre id="output">Ready. Click Run to validate and execute.</pre>
+  </main>
+  <script type="module" src="main.js"></script>
+</body>
+</html>
