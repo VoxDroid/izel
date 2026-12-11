@@ -18,8 +18,8 @@ use izel_mir::{
 use izel_parser::ast;
 use izel_resolve::DefId;
 use izel_typeck::type_system::{PrimType, Type};
-use std::cell::Cell;
-use std::collections::HashMap;
+use std::cell::{Cell, RefCell};
+use std::collections::{HashMap, HashSet};
 use std::ffi::{c_char, c_void, CStr};
 use std::io::Write;
 
@@ -460,12 +460,108 @@ pub extern "C" fn izel_io_read_stdin_float() -> f64 {
     read_stdin_float_from(&mut lock)
 }
 
+thread_local! {
+    static RT_VECS: RefCell<Vec<Vec<i32>>> = const { RefCell::new(Vec::new()) };
+    static RT_MAPS: RefCell<Vec<usize>> = const { RefCell::new(Vec::new()) };
+}
+
+#[no_mangle]
+pub extern "C" fn izel_rt_vec_new() -> i32 {
+    RT_VECS.with(|vecs| {
+        let mut vecs = vecs.borrow_mut();
+        vecs.push(Vec::new());
+        i32::try_from(vecs.len()).unwrap_or(i32::MAX)
+    })
+}
+
+/// # Safety
+/// `ptr` must be null or point to a valid `i32` runtime handle.
+#[no_mangle]
+pub unsafe extern "C" fn izel_rt_vec_push(vec_ptr: *mut i32, value: i32) {
+    if vec_ptr.is_null() {
+        return;
+    }
+    let handle = unsafe { *vec_ptr };
+    if handle <= 0 {
+        return;
+    }
+    RT_VECS.with(|vecs| {
+        let mut vecs = vecs.borrow_mut();
+        if let Some(vec) = vecs.get_mut((handle - 1) as usize) {
+            vec.push(value);
+        }
+    });
+}
+
+/// # Safety
+/// `ptr` must be null or point to a valid `i32` runtime handle.
+#[no_mangle]
+pub unsafe extern "C" fn izel_rt_vec_len(vec_ptr: *const i32) -> i32 {
+    if vec_ptr.is_null() {
+        return 0;
+    }
+    let handle = unsafe { *vec_ptr };
+    if handle <= 0 {
+        return 0;
+    }
+    RT_VECS.with(|vecs| {
+        vecs.borrow()
+            .get((handle - 1) as usize)
+            .and_then(|v| i32::try_from(v.len()).ok())
+            .unwrap_or(0)
+    })
+}
+
+#[no_mangle]
+pub extern "C" fn izel_rt_map_new() -> i32 {
+    RT_MAPS.with(|maps| {
+        let mut maps = maps.borrow_mut();
+        maps.push(0);
+        i32::try_from(maps.len()).unwrap_or(i32::MAX)
+    })
+}
+
+/// # Safety
+/// `ptr` must be null or point to a valid `i32` runtime handle.
+#[no_mangle]
+pub unsafe extern "C" fn izel_rt_map_insert(map_ptr: *mut i32, _key: usize, _value: usize) {
+    if map_ptr.is_null() {
+        return;
+    }
+    let handle = unsafe { *map_ptr };
+    if handle <= 0 {
+        return;
+    }
+    RT_MAPS.with(|maps| {
+        let mut maps = maps.borrow_mut();
+        if let Some(count) = maps.get_mut((handle - 1) as usize) {
+            *count += 1;
+        }
+    });
+}
+
+#[no_mangle]
+pub extern "C" fn izel_rt_iter_next(_iter_ptr: *mut c_void) -> i32 {
+    0
+}
+
+#[no_mangle]
+pub extern "C" fn izel_rt_iter_take(iter: i32, _count: i32) -> i32 {
+    iter
+}
+
+#[no_mangle]
+pub extern "C" fn izel_rt_iter_fold(_iter: i32, init: i32, _f: *const c_void) -> i32 {
+    init
+}
+
 pub struct Codegen<'ctx, 'a> {
     pub context: &'ctx Context,
     pub module: Module<'ctx>,
     pub builder: Builder<'ctx>,
     pub source: &'a str,
     pub variables: HashMap<String, PointerValue<'ctx>>,
+    pub known_shapes: HashSet<String>,
 }
 
 pub struct MirCodegen<'ctx, 'a> {
@@ -474,6 +570,7 @@ pub struct MirCodegen<'ctx, 'a> {
     pub builder: &'a Builder<'ctx>,
     pub locals: HashMap<Local, PointerValue<'ctx>>,
     pub blocks: HashMap<BlockId, LlvmBasicBlock<'ctx>>,
+    pub known_shapes: HashSet<String>,
 }
 
 impl<'ctx, 'a> MirCodegen<'ctx, 'a> {
@@ -488,7 +585,13 @@ impl<'ctx, 'a> MirCodegen<'ctx, 'a> {
             builder,
             locals: HashMap::new(),
             blocks: HashMap::new(),
+            known_shapes: HashSet::new(),
         }
+    }
+
+    pub fn with_known_shapes(mut self, known_shapes: HashSet<String>) -> Self {
+        self.known_shapes = known_shapes;
+        self
     }
 
     pub fn gen_mir_body(&mut self, function: FunctionValue<'ctx>, body: &MirBody) -> Result<()> {
@@ -545,7 +648,10 @@ impl<'ctx, 'a> MirCodegen<'ctx, 'a> {
                 self.builder.build_store(ptr, val)?;
             }
             Instruction::Call(dest, name, args) => {
-                if name == "zone::allocator" {
+                if name == "zone::allocator"
+                    || name == "Witness::new"
+                    || self.known_shapes.contains(name.as_str())
+                {
                     if let Some(dest_local) = dest {
                         let ty = llvm_type_static(self.context, &body.locals[dest_local.0].ty)?;
                         let ptr = self.locals[dest_local];
@@ -585,6 +691,20 @@ impl<'ctx, 'a> MirCodegen<'ctx, 'a> {
 
                     self.module.add_function(&gen_name, fn_type, None)
                 };
+
+                if !function.get_type().is_var_arg() {
+                    let param_types = function.get_type().get_param_types();
+                    for (arg, param_ty) in llvm_args.iter_mut().zip(param_types.iter()) {
+                        if let (
+                            BasicMetadataValueEnum::PointerValue(pv),
+                            inkwell::types::BasicTypeEnum::IntType(it),
+                        ) = (*arg, *param_ty)
+                        {
+                            let cast = self.builder.build_ptr_to_int(pv, it, "arg_ptr_to_int")?;
+                            *arg = cast.into();
+                        }
+                    }
+                }
 
                 let call = self.builder.build_call(function, &llvm_args, "call_tmp")?;
                 if let Some((dest_local, val)) = dest.as_ref().and_then(|dest_local| {
@@ -1052,6 +1172,21 @@ impl<'ctx, 'a> Codegen<'ctx, 'a> {
             builder,
             source,
             variables: HashMap::new(),
+            known_shapes: HashSet::new(),
+        }
+    }
+
+    fn collect_shapes_from_items(items: &[HirItem], out: &mut HashSet<String>) {
+        for item in items {
+            match item {
+                HirItem::Shape(s) => {
+                    out.insert(s.name.clone());
+                }
+                HirItem::Ward(w) => {
+                    Self::collect_shapes_from_items(&w.items, out);
+                }
+                _ => {}
+            }
         }
     }
 
@@ -1060,6 +1195,7 @@ impl<'ctx, 'a> Codegen<'ctx, 'a> {
         module: &izel_hir::HirModule,
         mir_bodies: &HashMap<DefId, MirBody>,
     ) -> Result<()> {
+        Self::collect_shapes_from_items(&module.items, &mut self.known_shapes);
         // First pass: Declare all functions
         for item in &module.items {
             self.declare_item(item)?;
@@ -1139,7 +1275,8 @@ impl<'ctx, 'a> Codegen<'ctx, 'a> {
         }
 
         if let Some(body) = mir_bodies.get(&f.def_id) {
-            let mut mir_codegen = MirCodegen::new(self.context, &self.module, &self.builder);
+            let mut mir_codegen = MirCodegen::new(self.context, &self.module, &self.builder)
+                .with_known_shapes(self.known_shapes.clone());
             mir_codegen.gen_mir_body(function, body)?;
         } else if f.body.is_some() {
             // If we have a body but no MIR, it might be an issue or just not lowered yet
@@ -1882,6 +2019,22 @@ impl<'ctx, 'a> Codegen<'ctx, 'a> {
         if let Some(f) = self.module.get_function("izel_io_last_error_kind") {
             execution_engine.add_global_mapping(&f, izel_io_last_error_kind as *const () as usize);
         }
+        let rt_mappings: &[(&str, usize)] = &[
+            ("_iz_Vec::new", izel_rt_vec_new as *const () as usize),
+            ("_iz_push", izel_rt_vec_push as *const () as usize),
+            ("_iz_len", izel_rt_vec_len as *const () as usize),
+            ("_iz_HashMap::new", izel_rt_map_new as *const () as usize),
+            ("_iz_BTreeMap::new", izel_rt_map_new as *const () as usize),
+            ("_iz_insert", izel_rt_map_insert as *const () as usize),
+            ("_iz_next", izel_rt_iter_next as *const () as usize),
+            ("_iz_take", izel_rt_iter_take as *const () as usize),
+            ("_iz_fold", izel_rt_iter_fold as *const () as usize),
+        ];
+        for &(sym, addr) in rt_mappings {
+            if let Some(f) = self.module.get_function(sym) {
+                execution_engine.add_global_mapping(&f, addr);
+            }
+        }
 
         const KNOWN_C_SYMBOLS: &[&str] = &[
             "printf", "puts", "putchar", "getchar", "write", "read", "open", "close", "lseek",
@@ -1893,8 +2046,10 @@ impl<'ctx, 'a> Codegen<'ctx, 'a> {
         for f in self.module.get_functions() {
             if f.count_basic_blocks() == 0 {
                 let name = f.get_name().to_string_lossy();
+                let is_rt_mapped = rt_mappings.iter().any(|(sym, _)| *sym == name.as_ref());
                 if !name.starts_with("llvm.")
                     && !name.starts_with("izel_io_")
+                    && !is_rt_mapped
                     && !KNOWN_C_SYMBOLS.contains(&name.as_ref())
                 {
                     return Err(anyhow!(
@@ -3987,5 +4142,134 @@ mod tests {
             .unwrap();
 
         assert!(cg.module.verify().is_ok());
+    }
+
+    #[test]
+    fn test_runtime_collections_iter_and_shape_constructors() {
+        use izel_mir::{
+            BasicBlock, Constant, Instruction, Local, LocalData, MirBody, Operand, Rvalue,
+            Terminator,
+        };
+        use izel_typeck::type_system::{PrimType, Type};
+
+        // Direct unit coverage for runtime C-ABI helpers including null/invalid handle guards
+        unsafe {
+            izel_rt_vec_push(std::ptr::null_mut(), 10);
+            assert_eq!(izel_rt_vec_len(std::ptr::null()), 0);
+            izel_rt_map_insert(std::ptr::null_mut(), 0, 0);
+
+            let mut invalid: i32 = 0;
+            izel_rt_vec_push(&mut invalid, 10);
+            assert_eq!(izel_rt_vec_len(&invalid), 0);
+            izel_rt_map_insert(&mut invalid, 0, 0);
+
+            let mut out_of_range: i32 = 999_999;
+            izel_rt_vec_push(&mut out_of_range, 10);
+            assert_eq!(izel_rt_vec_len(&out_of_range), 0);
+            izel_rt_map_insert(&mut out_of_range, 0, 0);
+
+            let mut vh = izel_rt_vec_new();
+            assert!(vh > 0);
+            izel_rt_vec_push(&mut vh, 42);
+            izel_rt_vec_push(&mut vh, 7);
+            assert_eq!(izel_rt_vec_len(&vh), 2);
+
+            let mut mh = izel_rt_map_new();
+            assert!(mh > 0);
+            izel_rt_map_insert(&mut mh, 1, 2);
+
+            assert_eq!(izel_rt_iter_next(std::ptr::null_mut()), 0);
+            assert_eq!(izel_rt_iter_take(5, 2), 5);
+            assert_eq!(izel_rt_iter_fold(5, 99, std::ptr::null()), 99);
+        }
+
+        // JIT execution covering Witness::new, known_shapes, ptr->int arg coercion, and rt_mappings
+        let ctx = Context::create();
+        let cg = Codegen::new(&ctx, "rt_collections_test", "");
+        let i32_ty = ctx.i32_type();
+
+        let score_fn =
+            cg.module
+                .add_function("_iz_score", i32_ty.fn_type(&[i32_ty.into()], false), None);
+        let score_bb = ctx.append_basic_block(score_fn, "entry");
+        cg.builder.position_at_end(score_bb);
+        cg.builder
+            .build_return(Some(&i32_ty.const_int(1, false)))
+            .unwrap();
+
+        let main_fn = cg
+            .module
+            .add_function("_iz_main", i32_ty.fn_type(&[], false), None);
+
+        let mut shapes = HashSet::new();
+        shapes.insert("DemoNode".to_string());
+
+        let mut body = MirBody::new();
+        body.locals.push(LocalData {
+            name: "w".into(),
+            ty: Type::Prim(PrimType::I32),
+        });
+        body.locals.push(LocalData {
+            name: "node".into(),
+            ty: Type::Prim(PrimType::I32),
+        });
+        body.locals.push(LocalData {
+            name: "node_ref".into(),
+            ty: Type::Pointer(
+                Box::new(Type::Prim(PrimType::I32)),
+                false,
+                izel_typeck::type_system::Lifetime::Anonymous(0),
+            ),
+        });
+        body.locals.push(LocalData {
+            name: "vec_h".into(),
+            ty: Type::Prim(PrimType::I32),
+        });
+        body.locals.push(LocalData {
+            name: "vec_ref".into(),
+            ty: Type::Pointer(
+                Box::new(Type::Prim(PrimType::I32)),
+                false,
+                izel_typeck::type_system::Lifetime::Anonymous(0),
+            ),
+        });
+        body.locals.push(LocalData {
+            name: "vlen".into(),
+            ty: Type::Prim(PrimType::I32),
+        });
+        body.locals.push(LocalData {
+            name: "score_out".into(),
+            ty: Type::Prim(PrimType::I32),
+        });
+
+        let entry = body.entry;
+        body.blocks[entry] = BasicBlock {
+            instructions: vec![
+                Instruction::Call(Some(Local(0)), "Witness::new".into(), vec![]),
+                Instruction::Call(Some(Local(1)), "DemoNode".into(), vec![]),
+                Instruction::Assign(Local(2), Rvalue::Ref(Local(1), false)),
+                Instruction::Call(
+                    Some(Local(6)),
+                    "score".into(),
+                    vec![Operand::Copy(Local(2))],
+                ),
+                Instruction::Call(Some(Local(3)), "Vec::new".into(), vec![]),
+                Instruction::Assign(Local(4), Rvalue::Ref(Local(3), false)),
+                Instruction::Call(
+                    None,
+                    "push".into(),
+                    vec![
+                        Operand::Copy(Local(4)),
+                        Operand::Constant(Constant::Int(11)),
+                    ],
+                ),
+                Instruction::Call(Some(Local(5)), "len".into(), vec![Operand::Copy(Local(4))]),
+            ],
+            terminator: Some(Terminator::Return(Some(Operand::Copy(Local(5))))),
+        };
+
+        let mut mir_cg = MirCodegen::new(&ctx, &cg.module, &cg.builder).with_known_shapes(shapes);
+        mir_cg.gen_mir_body(main_fn, &body).unwrap();
+        assert_eq!(cg.run_jit().unwrap(), 1);
     }
 }

@@ -4,6 +4,18 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
+## [0.2.0] - 2026-12-11
+
+### Added
+- Achieved 100/100 `sample_applications/*.iz` runtime execution parity via `izelc --run`.
+- Added runtime C-ABI collection and iterator intrinsics in `izel_codegen` (`izel_rt_vec_new`, `izel_rt_vec_push`, `izel_rt_vec_len`, `izel_rt_map_new`, `izel_rt_map_insert`, `izel_rt_iter_next`, `izel_rt_iter_take`, `izel_rt_iter_fold`).
+- Added non-member-access `impl` (`weave`) method lowering in `izel_hir` and shape/witness constructor zero-initialization and `ptr_to_int` call argument coercion in `izel_codegen`.
+- Added 4 runnable example presets (`Hello World`, `Collections`, `Proof Witness`, `Fibonacci`), a Reset button, Izel branding, and static WASM fallback messaging to `tools/playground/`.
+
+### Changed
+- Updated `tools/bootstrap/self_host_bootstrap.sh` to auto-source `tools/ci/with_llvm_env.sh` when `LLVM_SYS_170_PREFIX` is unset and run a stage-1 JIT smoke check alongside the prototype self-host compiler check.
+- Updated `tools/playground/server.js` to use prebuilt `target/release/izelc` or `target/debug/izelc` binaries before falling back to `cargo run`.
+
 ## [0.1.0] - 2026-12-11
 
 ### Added

@@ -1,12 +1,77 @@
+const PRESETS = {
+  hello: `draw std/io
+
+forge main() -> int {
+    println("Hello from Izel playground")
+    give 0
+}`,
+  collections: `draw std/io
+draw std::collections::*
+
+forge main() -> int {
+    let ~v = Vec::new()
+    v.push(17)
+    v.push(25)
+    println_int(v.len())
+    give 0
+}`,
+  witness: `draw std/io
+
+shape DemoWitness {
+}
+
+@proof forge prove_shape() -> Witness<DemoWitness> {
+    Witness::<DemoWitness>::new()
+}
+
+forge verified_metric(n: i32, _w: Witness<DemoWitness>) -> i32 {
+    give n - 3
+}
+
+forge main() -> int {
+    let w = prove_shape()
+    println_int(verified_metric(103, w))
+    give 0
+}`,
+  fibonacci: `draw std/io
+
+forge fib(n: i32) -> i32 {
+    given n <= 1 {
+        give n
+    }
+    give fib(n - 1) + fib(n - 2)
+}
+
+forge main() -> int {
+    println_int(fib(10))
+    give 0
+}`,
+};
+
 async function loadPlayground() {
   const output = document.getElementById("output");
+  const preset = document.getElementById("preset");
+  const resetButton = document.getElementById("reset");
+  const source = document.getElementById("source");
+
+  preset.addEventListener("change", () => {
+    const template = PRESETS[preset.value];
+    if (template) {
+      source.value = template;
+    }
+  });
+
+  resetButton.addEventListener("click", () => {
+    const template = PRESETS[preset.value] || PRESETS.hello;
+    source.value = template;
+    output.textContent = "Ready. Click Run to validate and execute.";
+  });
 
   try {
     const wasm = await import("./pkg/izel_playground.js");
     await wasm.default();
 
     const runButton = document.getElementById("run");
-    const source = document.getElementById("source");
 
     const run = async () => {
       const frontend = wasm.repl_eval(source.value);
@@ -47,9 +112,8 @@ async function loadPlayground() {
       } catch (error) {
         output.textContent =
           `Frontend:\n${frontend}\n\nRuntime:\n` +
-          "Status: run unavailable\n" +
-          "Could not reach runtime endpoint /api/run.\n" +
-          "Run npm run serve (runtime server), not static-only serve.\n\n" +
+          "Status: static WASM mode (no local /api/run backend)\n" +
+          "To execute JIT output locally, run: npm run serve\n\n" +
           String(error);
       }
     };

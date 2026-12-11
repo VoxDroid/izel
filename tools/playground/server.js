@@ -54,25 +54,35 @@ function runIzelSource(source) {
   const sourcePath = path.join(tempDir, "playground.iz");
   fs.writeFileSync(sourcePath, source, "utf8");
 
+  const releaseBin = path.join(REPO_ROOT, "target", "release", process.platform === "win32" ? "izelc.exe" : "izelc");
+  const debugBin = path.join(REPO_ROOT, "target", "debug", process.platform === "win32" ? "izelc.exe" : "izelc");
+  const prebuiltBin = fs.existsSync(releaseBin) ? releaseBin : (fs.existsSync(debugBin) ? debugBin : null);
+
   try {
-    const result = spawnSync(
-      "bash",
-      [
-        "tools/ci/with_llvm_env.sh",
-        "cargo",
-        "run",
-        "-p",
-        "izel_driver",
-        "--",
-        "--run",
-        sourcePath,
-      ],
-      {
-        cwd: REPO_ROOT,
-        encoding: "utf8",
-        timeout: 120_000,
-      }
-    );
+    const result = prebuiltBin
+      ? spawnSync(prebuiltBin, ["--run", sourcePath], {
+          cwd: REPO_ROOT,
+          encoding: "utf8",
+          timeout: 120_000,
+        })
+      : spawnSync(
+          "bash",
+          [
+            "tools/ci/with_llvm_env.sh",
+            "cargo",
+            "run",
+            "-p",
+            "izel_driver",
+            "--",
+            "--run",
+            sourcePath,
+          ],
+          {
+            cwd: REPO_ROOT,
+            encoding: "utf8",
+            timeout: 120_000,
+          }
+        );
 
     return {
       ok: result.status === 0,
