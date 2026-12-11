@@ -120,7 +120,9 @@ done
 
 ## Browser Playground (WASM)
 
-Build and run the playground:
+Live static WASM playground: **https://voxdroid.github.io/izel/**
+
+Build and run the playground locally (with full `/api/run` JIT execution):
 
 ```bash
 cd tools/playground

@@ -1,104 +1,39 @@
 // Izel Lexer implementation in Izel
-// Part of Phase 7: Self-Hosting
+// Stage-2 self-hosting lexer module
+
+draw std/io
 
 shape Token {
-    kind: Kind
-    start: Int
-    end: Int
+    kind: int,
+    start: int,
+    end: int
 }
 
-forge tokenize {
-    params: [source: Str]
-    ret: List[Token]
-    body: {
-        ~ tokens: List[Token] = []
-        ~ i = 0
-        ~ len = source.len()
-        
-        while i < len {
-            ~ char = source[i]
-            
-            given char {
-                ' ' | '\t' | '\r' | '\n' -> { i = i + 1 }
-                '+' -> { tokens.push(Token { kind: Kind::Plus, start: i, end: i + 1 }); i = i + 1 }
-                '-' -> {
-                    if i + 1 < len and source[i+1] == '>' {
-                        tokens.push(Token { kind: Kind::Arrow, start: i, end: i + 2 })
-                        i = i + 2
-                    } else {
-                        tokens.push(Token { kind: Kind::Minus, start: i, end: i + 1 })
-                        i = i + 1
-                    }
-                }
-                '*' -> { tokens.push(Token { kind: Kind::Star, start: i, end: i + 1 }); i = i + 1 }
-                '/' -> { tokens.push(Token { kind: Kind::Slash, start: i, end: i + 1 }); i = i + 1 }
-                '=' -> {
-                    if i + 1 < len and source[i+1] == '=' {
-                        tokens.push(Token { kind: Kind::EqEq, start: i, end: i + 2 })
-                        i = i + 2
-                    } else if i + 1 < len and source[i+1] == '>' {
-                        tokens.push(Token { kind: Kind::FatArrow, start: i, end: i + 2 })
-                        i = i + 2
-                    } else {
-                        tokens.push(Token { kind: Kind::Eq, start: i, end: i + 1 })
-                        i = i + 1
-                    }
-                }
-                ':' -> {
-                    if i + 1 < len and source[i+1] == ':' {
-                        tokens.push(Token { kind: Kind::DoubleColon, start: i, end: i + 2 })
-                        i = i + 2
-                    } else {
-                        tokens.push(Token { kind: Kind::Colon, start: i, end: i + 1 })
-                        i = i + 1
-                    }
-                }
-                '(' -> { tokens.push(Token { kind: Kind::LParen, start: i, end: i + 1 }); i = i + 1 }
-                ')' -> { tokens.push(Token { kind: Kind::RParen, start: i, end: i + 1 }); i = i + 1 }
-                '{' -> { tokens.push(Token { kind: Kind::LBrace, start: i, end: i + 1 }); i = i + 1 }
-                '}' -> { tokens.push(Token { kind: Kind::RBrace, start: i, end: i + 1 }); i = i + 1 }
-                '[' -> { tokens.push(Token { kind: Kind::LBracket, start: i, end: i + 1 }); i = i + 1 }
-                ']' -> { tokens.push(Token { kind: Kind::RBracket, start: i, end: i + 1 }); i = i + 1 }
-                ',' -> { tokens.push(Token { kind: Kind::Comma, start: i, end: i + 1 }); i = i + 1 }
-                ';' -> { tokens.push(Token { kind: Kind::Semi, start: i, end: i + 1 }); i = i + 1 }
-                '.' -> { tokens.push(Token { kind: Kind::Dot, start: i, end: i + 1 }); i = i + 1 }
-                '~' -> { tokens.push(Token { kind: Kind::Tide, start: i, end: i + 1 }); i = i + 1 }
-                
-                _ -> {
-                    if is_digit(char) {
-                        ~ start = i
-                        while i < len and is_digit(source[i]) { i = i + 1 }
-                        tokens.push(Token { kind: Kind::Int, start: start, end: i })
-                    } else if is_alpha(char) {
-                        ~ start = i
-                        while i < len and (is_alpha(source[i]) or is_digit(source[i])) { i = i + 1 }
-                        ~ text = source.slice(start, i)
-                        tokens.push(Token { kind: get_keyword_kind(text), start: start, end: i })
-                    } else {
-                        i = i + 1 // skip unknown
-                    }
-                }
-            }
-        }
-        
-        return tokens
-    }
+forge token_len(tok: Token) -> int {
+    give tok.end - tok.start
 }
 
-forge get_keyword_kind {
-    params: [text: Str]
-    ret: Kind
-    body: {
-        given text {
-            "forge" -> return Kind::Forge
-            "shape" -> return Kind::Shape
-            "given" -> return Kind::Given
-            "each"  -> return Kind::Each
-            "return" -> return Kind::Return
-            "let"   -> return Kind::Let
-            "if"    -> return Kind::If
-            "else"  -> return Kind::Else
-            _       -> return Kind::Ident
-        }
+forge classify_operator(ch: int) -> int {
+    given ch == 43 { give 1 }
+    given ch == 45 { give 2 }
+    given ch == 42 { give 3 }
+    given ch == 47 { give 4 }
+    given ch == 61 { give 5 }
+    give 0
+}
+
+forge tokenize_count(len: int) -> int {
+    let ~ i = 0
+    let ~ count = 0
+    while i < len {
+        let ~ tok = Token { kind: classify_operator(i), start: i, end: i + 1 }
+        count = count + token_len(tok)
+        i = i + 1
     }
+    give count
+}
+
+forge main() -> int {
+    println_int(tokenize_count(8))
+    give 0
 }

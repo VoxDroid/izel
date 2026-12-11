@@ -462,7 +462,8 @@ pub extern "C" fn izel_io_read_stdin_float() -> f64 {
 
 thread_local! {
     static RT_VECS: RefCell<Vec<Vec<i32>>> = const { RefCell::new(Vec::new()) };
-    static RT_MAPS: RefCell<Vec<usize>> = const { RefCell::new(Vec::new()) };
+    static RT_MAPS: RefCell<Vec<std::collections::HashMap<usize, usize>>> = const { RefCell::new(Vec::new()) };
+    static RT_SHAPES: RefCell<Vec<Vec<i64>>> = const { RefCell::new(Vec::new()) };
 }
 
 #[no_mangle]
@@ -512,19 +513,38 @@ pub unsafe extern "C" fn izel_rt_vec_len(vec_ptr: *const i32) -> i32 {
     })
 }
 
+/// # Safety
+/// `vec_ptr` must be null or point to a valid `i32` runtime handle.
+#[no_mangle]
+pub unsafe extern "C" fn izel_rt_vec_get(vec_ptr: *const i32, idx: i32) -> i32 {
+    if vec_ptr.is_null() || idx < 0 {
+        return 0;
+    }
+    let handle = unsafe { *vec_ptr };
+    if handle <= 0 {
+        return 0;
+    }
+    RT_VECS.with(|vecs| {
+        vecs.borrow()
+            .get((handle - 1) as usize)
+            .and_then(|v| v.get(idx as usize).copied())
+            .unwrap_or(0)
+    })
+}
+
 #[no_mangle]
 pub extern "C" fn izel_rt_map_new() -> i32 {
     RT_MAPS.with(|maps| {
         let mut maps = maps.borrow_mut();
-        maps.push(0);
+        maps.push(std::collections::HashMap::new());
         i32::try_from(maps.len()).unwrap_or(i32::MAX)
     })
 }
 
 /// # Safety
-/// `ptr` must be null or point to a valid `i32` runtime handle.
+/// `map_ptr` must be null or point to a valid `i32` runtime handle.
 #[no_mangle]
-pub unsafe extern "C" fn izel_rt_map_insert(map_ptr: *mut i32, _key: usize, _value: usize) {
+pub unsafe extern "C" fn izel_rt_map_insert(map_ptr: *mut i32, key: usize, value: usize) {
     if map_ptr.is_null() {
         return;
     }
@@ -534,10 +554,99 @@ pub unsafe extern "C" fn izel_rt_map_insert(map_ptr: *mut i32, _key: usize, _val
     }
     RT_MAPS.with(|maps| {
         let mut maps = maps.borrow_mut();
-        if let Some(count) = maps.get_mut((handle - 1) as usize) {
-            *count += 1;
+        if let Some(map) = maps.get_mut((handle - 1) as usize) {
+            map.insert(key, value);
         }
     });
+}
+
+/// # Safety
+/// `map_ptr` must be null or point to a valid `i32` runtime handle.
+#[no_mangle]
+pub unsafe extern "C" fn izel_rt_map_get(map_ptr: *const i32, key: usize) -> usize {
+    if map_ptr.is_null() {
+        return 0;
+    }
+    let handle = unsafe { *map_ptr };
+    if handle <= 0 {
+        return 0;
+    }
+    RT_MAPS.with(|maps| {
+        maps.borrow()
+            .get((handle - 1) as usize)
+            .and_then(|m| m.get(&key).copied())
+            .unwrap_or(0)
+    })
+}
+
+/// # Safety
+/// `map_ptr` must be null or point to a valid `i32` runtime handle.
+#[no_mangle]
+pub unsafe extern "C" fn izel_rt_map_len(map_ptr: *const i32) -> i32 {
+    if map_ptr.is_null() {
+        return 0;
+    }
+    let handle = unsafe { *map_ptr };
+    if handle <= 0 {
+        return 0;
+    }
+    RT_MAPS.with(|maps| {
+        maps.borrow()
+            .get((handle - 1) as usize)
+            .and_then(|m| i32::try_from(m.len()).ok())
+            .unwrap_or(0)
+    })
+}
+
+#[no_mangle]
+pub extern "C" fn izel_rt_shape_alloc(field_count: i32) -> i32 {
+    let count = usize::try_from(field_count).unwrap_or(0);
+    RT_SHAPES.with(|shapes| {
+        let mut shapes = shapes.borrow_mut();
+        shapes.push(vec![0; count]);
+        i32::try_from(shapes.len()).unwrap_or(i32::MAX)
+    })
+}
+
+/// # Safety
+/// `handle_ptr` must be null or point to a valid `i32` runtime shape handle.
+#[no_mangle]
+pub unsafe extern "C" fn izel_rt_shape_set(handle_ptr: *mut i32, idx: i32, val: i64) {
+    if handle_ptr.is_null() || idx < 0 {
+        return;
+    }
+    let handle = unsafe { *handle_ptr };
+    if handle <= 0 {
+        return;
+    }
+    RT_SHAPES.with(|shapes| {
+        let mut shapes = shapes.borrow_mut();
+        if let Some(fields) = shapes.get_mut((handle - 1) as usize) {
+            if let Some(slot) = fields.get_mut(idx as usize) {
+                *slot = val;
+            }
+        }
+    });
+}
+
+/// # Safety
+/// `handle_ptr` must be null or point to a valid `i32` runtime shape handle.
+#[no_mangle]
+pub unsafe extern "C" fn izel_rt_shape_get(handle_ptr: *const i32, idx: i32) -> i64 {
+    if handle_ptr.is_null() || idx < 0 {
+        return 0;
+    }
+    let handle = unsafe { *handle_ptr };
+    if handle <= 0 {
+        return 0;
+    }
+    RT_SHAPES.with(|shapes| {
+        shapes
+            .borrow()
+            .get((handle - 1) as usize)
+            .and_then(|fields| fields.get(idx as usize).copied())
+            .unwrap_or(0)
+    })
 }
 
 #[no_mangle]
@@ -562,6 +671,7 @@ pub struct Codegen<'ctx, 'a> {
     pub source: &'a str,
     pub variables: HashMap<String, PointerValue<'ctx>>,
     pub known_shapes: HashSet<String>,
+    pub shape_field_indices: HashMap<String, usize>,
 }
 
 pub struct MirCodegen<'ctx, 'a> {
@@ -571,6 +681,7 @@ pub struct MirCodegen<'ctx, 'a> {
     pub locals: HashMap<Local, PointerValue<'ctx>>,
     pub blocks: HashMap<BlockId, LlvmBasicBlock<'ctx>>,
     pub known_shapes: HashSet<String>,
+    pub shape_field_indices: HashMap<String, usize>,
 }
 
 impl<'ctx, 'a> MirCodegen<'ctx, 'a> {
@@ -586,11 +697,17 @@ impl<'ctx, 'a> MirCodegen<'ctx, 'a> {
             locals: HashMap::new(),
             blocks: HashMap::new(),
             known_shapes: HashSet::new(),
+            shape_field_indices: HashMap::new(),
         }
     }
 
     pub fn with_known_shapes(mut self, known_shapes: HashSet<String>) -> Self {
         self.known_shapes = known_shapes;
+        self
+    }
+
+    pub fn with_shape_field_indices(mut self, shape_field_indices: HashMap<String, usize>) -> Self {
+        self.shape_field_indices = shape_field_indices;
         self
     }
 
@@ -648,6 +765,78 @@ impl<'ctx, 'a> MirCodegen<'ctx, 'a> {
                 self.builder.build_store(ptr, val)?;
             }
             Instruction::Call(dest, name, args) => {
+                if self.known_shapes.contains(name.as_str()) && !args.is_empty() {
+                    if let Some(dest_local) = dest {
+                        let ty = llvm_type_static(self.context, &body.locals[dest_local.0].ty)?;
+                        let ptr = self.locals[dest_local];
+                        if let inkwell::types::BasicTypeEnum::IntType(it) = ty {
+                            let i32_ty = self.context.i32_type();
+                            let i64_ty = self.context.i64_type();
+                            let ptr_ty = self
+                                .context
+                                .i8_type()
+                                .ptr_type(inkwell::AddressSpace::default());
+                            let alloc_fn = self
+                                .module
+                                .get_function("izel_rt_shape_alloc")
+                                .unwrap_or_else(|| {
+                                    let fn_ty = i32_ty.fn_type(&[i32_ty.into()], false);
+                                    self.module.add_function("izel_rt_shape_alloc", fn_ty, None)
+                                });
+                            let set_fn = self
+                                .module
+                                .get_function("izel_rt_shape_set")
+                                .unwrap_or_else(|| {
+                                    let fn_ty = self.context.void_type().fn_type(
+                                        &[ptr_ty.into(), i32_ty.into(), i64_ty.into()],
+                                        false,
+                                    );
+                                    self.module.add_function("izel_rt_shape_set", fn_ty, None)
+                                });
+                            let count_val = i32_ty.const_int(args.len() as u64, false);
+                            let handle_val = self
+                                .builder
+                                .build_call(alloc_fn, &[count_val.into()], "shape_handle")?
+                                .try_as_basic_value()
+                                .left()
+                                .expect("shape alloc returns i32")
+                                .into_int_value();
+                            let stored = if it.get_bit_width() == 32 {
+                                handle_val
+                            } else {
+                                self.builder
+                                    .build_int_s_extend(handle_val, it, "shape_h_ext")?
+                            };
+                            self.builder.build_store(ptr, stored)?;
+                            for (idx, arg) in args.iter().enumerate() {
+                                let val = self.gen_operand(arg, body)?;
+                                let val_i64 = match val {
+                                    BasicValueEnum::IntValue(iv) => {
+                                        if iv.get_type().get_bit_width() == 64 {
+                                            iv
+                                        } else {
+                                            self.builder
+                                                .build_int_s_extend(iv, i64_ty, "fld_ext")?
+                                        }
+                                    }
+                                    BasicValueEnum::PointerValue(pv) => {
+                                        self.builder.build_ptr_to_int(pv, i64_ty, "fld_ptr_i64")?
+                                    }
+                                    _ => i64_ty.const_zero(),
+                                };
+                                let idx_val = i32_ty.const_int(idx as u64, false);
+                                self.builder.build_call(
+                                    set_fn,
+                                    &[ptr.into(), idx_val.into(), val_i64.into()],
+                                    "",
+                                )?;
+                            }
+                            return Ok(());
+                        }
+                        self.builder.build_store(ptr, ty.const_zero())?;
+                    }
+                    return Ok(());
+                }
                 if name == "zone::allocator"
                     || name == "Witness::new"
                     || self.known_shapes.contains(name.as_str())
@@ -658,6 +847,50 @@ impl<'ctx, 'a> MirCodegen<'ctx, 'a> {
                         self.builder.build_store(ptr, ty.const_zero())?;
                     }
                     return Ok(());
+                }
+                if args.len() == 1
+                    && self.module.get_function(&format!("_iz_{}", name)).is_none()
+                    && self.shape_field_indices.contains_key(name.as_str())
+                {
+                    let arg0 = self.gen_operand(&args[0], body)?;
+                    if let BasicValueEnum::PointerValue(recv_ptr) = arg0 {
+                        let field_idx = self.shape_field_indices[name.as_str()];
+                        let i32_ty = self.context.i32_type();
+                        let i64_ty = self.context.i64_type();
+                        let ptr_ty = self
+                            .context
+                            .i8_type()
+                            .ptr_type(inkwell::AddressSpace::default());
+                        let get_fn = self
+                            .module
+                            .get_function("izel_rt_shape_get")
+                            .unwrap_or_else(|| {
+                                let fn_ty = i64_ty.fn_type(&[ptr_ty.into(), i32_ty.into()], false);
+                                self.module.add_function("izel_rt_shape_get", fn_ty, None)
+                            });
+                        let idx_val = i32_ty.const_int(field_idx as u64, false);
+                        let raw = self
+                            .builder
+                            .build_call(get_fn, &[recv_ptr.into(), idx_val.into()], "shape_fld")?
+                            .try_as_basic_value()
+                            .left()
+                            .expect("shape get returns i64")
+                            .into_int_value();
+                        if let Some(dest_local) = dest {
+                            let dest_ty =
+                                llvm_type_static(self.context, &body.locals[dest_local.0].ty)?;
+                            let ptr = self.locals[dest_local];
+                            if let inkwell::types::BasicTypeEnum::IntType(it) = dest_ty {
+                                let cast = if it.get_bit_width() == 64 {
+                                    raw
+                                } else {
+                                    self.builder.build_int_truncate(raw, it, "fld_trunc")?
+                                };
+                                self.builder.build_store(ptr, cast)?;
+                            }
+                        }
+                        return Ok(());
+                    }
                 }
                 let gen_name = format!("_iz_{}", name);
                 let mut llvm_args: Vec<BasicMetadataValueEnum<'ctx>> = Vec::new();
@@ -1173,17 +1406,25 @@ impl<'ctx, 'a> Codegen<'ctx, 'a> {
             source,
             variables: HashMap::new(),
             known_shapes: HashSet::new(),
+            shape_field_indices: HashMap::new(),
         }
     }
 
-    fn collect_shapes_from_items(items: &[HirItem], out: &mut HashSet<String>) {
+    fn collect_shapes_from_items(
+        items: &[HirItem],
+        out: &mut HashSet<String>,
+        out_fields: &mut HashMap<String, usize>,
+    ) {
         for item in items {
             match item {
                 HirItem::Shape(s) => {
                     out.insert(s.name.clone());
+                    for (idx, field) in s.fields.iter().enumerate() {
+                        out_fields.entry(field.clone()).or_insert(idx);
+                    }
                 }
                 HirItem::Ward(w) => {
-                    Self::collect_shapes_from_items(&w.items, out);
+                    Self::collect_shapes_from_items(&w.items, out, out_fields);
                 }
                 _ => {}
             }
@@ -1195,7 +1436,11 @@ impl<'ctx, 'a> Codegen<'ctx, 'a> {
         module: &izel_hir::HirModule,
         mir_bodies: &HashMap<DefId, MirBody>,
     ) -> Result<()> {
-        Self::collect_shapes_from_items(&module.items, &mut self.known_shapes);
+        Self::collect_shapes_from_items(
+            &module.items,
+            &mut self.known_shapes,
+            &mut self.shape_field_indices,
+        );
         // First pass: Declare all functions
         for item in &module.items {
             self.declare_item(item)?;
@@ -1276,7 +1521,8 @@ impl<'ctx, 'a> Codegen<'ctx, 'a> {
 
         if let Some(body) = mir_bodies.get(&f.def_id) {
             let mut mir_codegen = MirCodegen::new(self.context, &self.module, &self.builder)
-                .with_known_shapes(self.known_shapes.clone());
+                .with_known_shapes(self.known_shapes.clone())
+                .with_shape_field_indices(self.shape_field_indices.clone());
             mir_codegen.gen_mir_body(function, body)?;
         } else if f.body.is_some() {
             // If we have a body but no MIR, it might be an issue or just not lowered yet
@@ -2023,9 +2269,18 @@ impl<'ctx, 'a> Codegen<'ctx, 'a> {
             ("_iz_Vec::new", izel_rt_vec_new as *const () as usize),
             ("_iz_push", izel_rt_vec_push as *const () as usize),
             ("_iz_len", izel_rt_vec_len as *const () as usize),
+            ("_iz_vec_get", izel_rt_vec_get as *const () as usize),
             ("_iz_HashMap::new", izel_rt_map_new as *const () as usize),
             ("_iz_BTreeMap::new", izel_rt_map_new as *const () as usize),
             ("_iz_insert", izel_rt_map_insert as *const () as usize),
+            ("_iz_map_get", izel_rt_map_get as *const () as usize),
+            ("_iz_map_len", izel_rt_map_len as *const () as usize),
+            (
+                "izel_rt_shape_alloc",
+                izel_rt_shape_alloc as *const () as usize,
+            ),
+            ("izel_rt_shape_set", izel_rt_shape_set as *const () as usize),
+            ("izel_rt_shape_get", izel_rt_shape_get as *const () as usize),
             ("_iz_next", izel_rt_iter_next as *const () as usize),
             ("_iz_take", izel_rt_iter_take as *const () as usize),
             ("_iz_fold", izel_rt_iter_fold as *const () as usize),
@@ -4168,15 +4423,43 @@ mod tests {
             assert_eq!(izel_rt_vec_len(&out_of_range), 0);
             izel_rt_map_insert(&mut out_of_range, 0, 0);
 
+            assert_eq!(izel_rt_vec_get(std::ptr::null(), 0), 0);
+            assert_eq!(izel_rt_vec_get(&invalid, 0), 0);
+            assert_eq!(izel_rt_vec_get(&out_of_range, 0), 0);
+
+            assert_eq!(izel_rt_map_get(std::ptr::null(), 1), 0);
+            assert_eq!(izel_rt_map_get(&invalid, 1), 0);
+            assert_eq!(izel_rt_map_len(std::ptr::null()), 0);
+            assert_eq!(izel_rt_map_len(&invalid), 0);
+
+            izel_rt_shape_set(std::ptr::null_mut(), 0, 1);
+            izel_rt_shape_set(&mut invalid, 0, 1);
+            izel_rt_shape_set(&mut out_of_range, 0, 1);
+            assert_eq!(izel_rt_shape_get(std::ptr::null(), 0), 0);
+            assert_eq!(izel_rt_shape_get(&invalid, 0), 0);
+            assert_eq!(izel_rt_shape_get(&out_of_range, 0), 0);
+
             let mut vh = izel_rt_vec_new();
             assert!(vh > 0);
             izel_rt_vec_push(&mut vh, 42);
             izel_rt_vec_push(&mut vh, 7);
             assert_eq!(izel_rt_vec_len(&vh), 2);
+            assert_eq!(izel_rt_vec_get(&vh, 0), 42);
+            assert_eq!(izel_rt_vec_get(&vh, 99), 0);
 
             let mut mh = izel_rt_map_new();
             assert!(mh > 0);
             izel_rt_map_insert(&mut mh, 1, 2);
+            assert_eq!(izel_rt_map_get(&mh, 1), 2);
+            assert_eq!(izel_rt_map_get(&mh, 99), 0);
+            assert_eq!(izel_rt_map_len(&mh), 1);
+
+            let mut sh = izel_rt_shape_alloc(2);
+            assert!(sh > 0);
+            izel_rt_shape_set(&mut sh, 0, 123);
+            izel_rt_shape_set(&mut sh, 99, 1);
+            assert_eq!(izel_rt_shape_get(&sh, 0), 123);
+            assert_eq!(izel_rt_shape_get(&sh, 99), 0);
 
             assert_eq!(izel_rt_iter_next(std::ptr::null_mut()), 0);
             assert_eq!(izel_rt_iter_take(5, 2), 5);
@@ -4268,8 +4551,91 @@ mod tests {
             terminator: Some(Terminator::Return(Some(Operand::Copy(Local(5))))),
         };
 
-        let mut mir_cg = MirCodegen::new(&ctx, &cg.module, &cg.builder).with_known_shapes(shapes);
+        let mut field_indices = HashMap::new();
+        field_indices.insert("f0".into(), 0);
+        let mut mir_cg = MirCodegen::new(&ctx, &cg.module, &cg.builder)
+            .with_known_shapes(shapes.clone())
+            .with_shape_field_indices(field_indices.clone());
         mir_cg.gen_mir_body(main_fn, &body).unwrap();
         assert_eq!(cg.run_jit().unwrap(), 1);
+
+        // Cover i64 shape handle, ptr/float field args, ptr dest fallback, and i64/void field gets
+        let ctx2 = Context::create();
+        let cg2 = Codegen::new(&ctx2, "rt_shape_edges", "");
+        let helper_fn =
+            cg2.module
+                .add_function("shape_edges", ctx2.i64_type().fn_type(&[], false), None);
+        let mut b2 = MirBody::new();
+        b2.locals = vec![
+            LocalData {
+                name: "s64".into(),
+                ty: Type::Prim(PrimType::I64),
+            },
+            LocalData {
+                name: "ptr_l".into(),
+                ty: Type::Pointer(
+                    Box::new(Type::Prim(PrimType::I32)),
+                    false,
+                    izel_typeck::type_system::Lifetime::Static,
+                ),
+            },
+            LocalData {
+                name: "f64_l".into(),
+                ty: Type::Prim(PrimType::F64),
+            },
+            LocalData {
+                name: "s_ptr".into(),
+                ty: Type::Pointer(
+                    Box::new(Type::Prim(PrimType::I32)),
+                    false,
+                    izel_typeck::type_system::Lifetime::Static,
+                ),
+            },
+            LocalData {
+                name: "fld64".into(),
+                ty: Type::Prim(PrimType::I64),
+            },
+        ];
+        b2.blocks[b2.entry] = BasicBlock {
+            instructions: vec![
+                Instruction::Assign(
+                    Local(2),
+                    Rvalue::Use(Operand::Constant(Constant::Float(2.5))),
+                ),
+                Instruction::Assign(Local(1), Rvalue::Ref(Local(0), false)),
+                Instruction::Call(
+                    Some(Local(0)),
+                    "DemoShape".into(),
+                    vec![Operand::Copy(Local(1)), Operand::Copy(Local(2))],
+                ),
+                Instruction::Call(
+                    Some(Local(3)),
+                    "DemoShape".into(),
+                    vec![Operand::Constant(Constant::Int(9))],
+                ),
+                Instruction::Assign(Local(1), Rvalue::Ref(Local(0), false)),
+                Instruction::Call(
+                    None,
+                    "DemoShape".into(),
+                    vec![Operand::Constant(Constant::Int(9))],
+                ),
+                Instruction::Call(Some(Local(4)), "f0".into(), vec![Operand::Copy(Local(1))]),
+                Instruction::Call(Some(Local(3)), "f0".into(), vec![Operand::Copy(Local(1))]),
+                Instruction::Call(None, "f0".into(), vec![Operand::Copy(Local(1))]),
+                Instruction::Call(
+                    Some(Local(4)),
+                    "f0".into(),
+                    vec![Operand::Constant(Constant::Int(1))],
+                ),
+            ],
+            terminator: Some(Terminator::Return(Some(Operand::Copy(Local(4))))),
+        };
+        let mut shapes2 = shapes;
+        shapes2.insert("DemoShape".to_string());
+        let mut mir_cg2 = MirCodegen::new(&ctx2, &cg2.module, &cg2.builder)
+            .with_known_shapes(shapes2)
+            .with_shape_field_indices(field_indices);
+        mir_cg2.gen_mir_body(helper_fn, &b2).unwrap();
+        assert!(cg2.module.verify().is_ok());
     }
 }

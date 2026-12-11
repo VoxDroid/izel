@@ -8331,6 +8331,11 @@ mod tests {
         // Index with Type::Var index and Type::Var base
         let var_base = tc.new_var();
         let var_idx = tc.new_var();
+        let err_idx_expr = ast::Expr::Index(
+            Box::new(ast::Expr::Ident("missing_arr".into(), span)),
+            Box::new(ast::Expr::Ident("missing_idx".into(), span)),
+        );
+        assert_eq!(tc.infer_expr(&err_idx_expr), Type::Error);
         tc.define("vbase".to_string(), var_base);
         tc.define("vidx".to_string(), var_idx);
         let _ = tc.infer_expr(&ast::Expr::Index(
