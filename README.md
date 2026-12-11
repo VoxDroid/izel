@@ -1,3 +1,7 @@
+<p align="center">
+  <img src="docs/assets/izel_icon.png" alt="Izel Logo" width="160" />
+</p>
+
 # IZEL
 
 Izel is a compiled systems programming language implemented in Rust, with first-class effect tracking, witness types, and zone-based memory semantics.

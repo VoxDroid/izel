@@ -4,6 +4,8 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
+## [0.1.0] - 2026-12-11
+
 ### Added
 - Added `examples/showcase_pipeline.iz` (end-to-end runnable showcase) and `examples/README.md` indexing all 26 examples.
 - Added compiler pipeline and CLI showcase visuals under `docs/assets/` embedded in `README.md`.
