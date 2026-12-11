@@ -4,6 +4,16 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
+## [0.3.0] - 2026-12-12
+
+### Added
+- Added runtime heap-backed `shape` allocation and field access (`izel_rt_shape_alloc`, `izel_rt_shape_set`, `izel_rt_shape_get`), `izel_rt_vec_get`, `izel_rt_map_get`, `izel_rt_map_len`, and `HashMap` storage in `izel_codegen` and `izel_hir`.
+- Migrated Stage-2 self-hosting compiler sources (`compiler/izelc.iz`, `compiler/lexer.iz`, `compiler/parser.iz`) to runnable Izel syntax and updated `tools/bootstrap/bootstrap_sources.sha256`.
+- Published the static WASM playground to the `gh-pages` branch and documented the live GitHub Pages URL in `README.md`.
+
+### Changed
+- Hardened `tools/playground/main.js` `/api/run` fallback to validate `response.ok` and JSON `content-type` headers before parsing, eliminating HTML error parse exceptions on static hosts.
+
 ## [0.2.0] - 2026-12-11
 
 ### Added

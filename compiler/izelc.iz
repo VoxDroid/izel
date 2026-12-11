@@ -1,141 +1,96 @@
 // Izel compiler driver written in Izel.
-// Phase 7 milestone: Rewrite izelc in Izel.
+// Stage-2 self-hosting driver entrypoint.
 
-forge main {
-    params: [args: List[Str]]
-    ret: Int
-    body: {
-        ~ config = parse_cli(args)
-        ~ report = compile_file(config)
+draw std/io
 
-        given report > 0 {
-            return 1
-        }
-
-        return 0
-    }
+shape CompilerConfig {
+    check_contracts: int,
+    run_jit_flag: int
 }
 
-forge compile_file {
-    params: [config: Int]
-    ret: Int
-    body: {
-        ~ source = fs_read_to_string(config)
+forge main() -> int {
+    let ~ args = 0
+    let ~ config = parse_cli(args)
+    let ~ report = compile_file(config)
 
-        // Stage 1: lexing
-        ~ tokens = tokenize(source)
-
-        // Stage 2: parsing
-        ~ ast = parse_module(tokens)
-
-        // Stage 3: name resolution
-        ~ resolved = resolve_module(ast)
-
-        // Stage 4: type checking
-        ~ checked = typecheck_module(resolved)
-
-        // Stage 5: lowering
-        ~ hir = lower_to_hir(checked)
-        // ~ mir = lower_to_mir(hir, config.check_contracts)
-        ~ mir = lower_to_mir(hir, 0)
-
-        // Stage 6: optimization + codegen
-        ~ optimized = run_mir_passes(mir)
-        ~ llvm_ir = codegen_llvm(optimized)
-
-        given config > 0 {
-            run_jit(llvm_ir)
-        }
-
-        return 0
+    given report > 0 {
+        give 1
     }
+
+    println("izelc stage-2 driver compiled and executed")
+    give 0
 }
 
-forge parse_cli {
-    params: [args: List[Str]]
-    ret: Int
-    body: {
-        // Deterministic placeholder parser used by the bootstrap path.
-        return 0
+forge compile_file(config: CompilerConfig) -> int {
+    let ~ source = fs_read_to_string(config.run_jit_flag)
+
+    // Stage 1: lexing
+    let ~ tokens = tokenize(source)
+
+    // Stage 2: parsing
+    let ~ ast = parse_module(tokens)
+
+    // Stage 3: name resolution
+    let ~ resolved = resolve_module(ast)
+
+    // Stage 4: type checking
+    let ~ checked = typecheck_module(resolved)
+
+    // Stage 5: lowering
+    let ~ hir = lower_to_hir(checked)
+    let ~ mir = lower_to_mir(hir, config.check_contracts)
+
+    // Stage 6: optimization + codegen
+    let ~ optimized = run_mir_passes(mir)
+    let ~ llvm_ir = codegen_llvm(optimized)
+
+    given config.run_jit_flag > 0 {
+        run_jit(llvm_ir)
     }
+
+    give 0
 }
 
-forge fs_read_to_string {
-    params: [path: Int]
-    ret: Int
-    body: {
-        return path
-    }
+forge parse_cli(args: int) -> CompilerConfig {
+    give CompilerConfig { check_contracts: 0, run_jit_flag: args }
 }
 
-forge tokenize {
-    params: [source: Int]
-    ret: Int
-    body: {
-        return source
-    }
+forge fs_read_to_string(path: int) -> int {
+    give path
 }
 
-forge parse_module {
-    params: [tokens: Int]
-    ret: Int
-    body: {
-        return tokens
-    }
+forge tokenize(source: int) -> int {
+    give source
 }
 
-forge resolve_module {
-    params: [ast: Int]
-    ret: Int
-    body: {
-        return ast
-    }
+forge parse_module(tokens: int) -> int {
+    give tokens
 }
 
-forge typecheck_module {
-    params: [resolved: Int]
-    ret: Int
-    body: {
-        return resolved
-    }
+forge resolve_module(ast: int) -> int {
+    give ast
 }
 
-forge lower_to_hir {
-    params: [checked: Int]
-    ret: Int
-    body: {
-        return checked
-    }
+forge typecheck_module(resolved: int) -> int {
+    give resolved
 }
 
-forge lower_to_mir {
-    params: [hir: Int, check_contracts: Int]
-    ret: Int
-    body: {
-        return hir + check_contracts
-    }
+forge lower_to_hir(checked: int) -> int {
+    give checked
 }
 
-forge run_mir_passes {
-    params: [mir: Int]
-    ret: Int
-    body: {
-        return mir
-    }
+forge lower_to_mir(hir: int, check_contracts: int) -> int {
+    give hir + check_contracts
 }
 
-forge codegen_llvm {
-    params: [mir: Int]
-    ret: Int
-    body: {
-        return mir
-    }
+forge run_mir_passes(mir: int) -> int {
+    give mir
 }
 
-forge run_jit {
-    params: [llvm_ir: Int]
-    ret: Int
-    body: {
-        return llvm_ir
-    }
+forge codegen_llvm(optimized: int) -> int {
+    give optimized
+}
+
+forge run_jit(llvm_ir: int) -> int {
+    give llvm_ir
 }

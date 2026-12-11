@@ -30,6 +30,7 @@ pub struct HirEcho {
 pub struct HirShape {
     pub name: String,
     pub def_id: DefId,
+    pub fields: Vec<String>,
     pub span: Span,
 }
 

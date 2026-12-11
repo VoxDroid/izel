@@ -92,6 +92,11 @@ async function loadPlayground() {
           body: JSON.stringify({ source: source.value }),
         });
 
+        const contentType = response.headers.get("content-type") || "";
+        if (!response.ok || !contentType.includes("application/json")) {
+          throw new Error("static host (no /api/run backend)");
+        }
+
         const data = await response.json();
 
         const runtimeOutput = [

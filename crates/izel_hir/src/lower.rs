@@ -70,6 +70,7 @@ impl<'a> HirLowerer<'a> {
         HirShape {
             name: shape.name.clone(),
             def_id: self.get_def_id(shape.span),
+            fields: shape.fields.iter().map(|f| f.name.clone()).collect(),
             span: shape.span,
         }
     }
