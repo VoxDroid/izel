@@ -42,7 +42,9 @@ echo "[bootstrap] stage2 target source: compiler/izelc.iz"
 if [[ "${DRY_RUN}" == true ]]; then
     echo "[bootstrap] dry-run mode: command preview only"
     echo "  ${STAGE1_BIN} sample_applications/001_budget_forecast_calculator.iz --run"
-    echo "  ${STAGE1_BIN} compiler/izelc.iz"
+    echo "  ${STAGE1_BIN} compiler/izelc.iz -O 3 -o target/selfhost-bootstrap/izelc_stage2"
+    echo "  target/selfhost-bootstrap/izelc_stage2"
+    echo "  clang -O3 target/selfhost-bootstrap/stage2_emitted.ll -o target/selfhost-bootstrap/stage2_program && target/selfhost-bootstrap/stage2_program"
     echo "  sha256sum compiler/izelc.iz > target/selfhost-bootstrap/stage2-input.sha256"
     exit 0
 fi
@@ -53,14 +55,14 @@ echo "[bootstrap] running stage1 JIT smoke check"
     "${STAGE1_BIN}" sample_applications/001_budget_forecast_calculator.iz --run > "${STAGE_DIR}/stage1-smoke.log"
 )
 
-echo "[bootstrap] running stage1 check against self-hosted driver prototype"
+echo "[bootstrap] compiling compiler/izelc.iz to standalone native AOT stage2 binary"
 (
     cd "${ROOT_DIR}"
-    if "${STAGE1_BIN}" compiler/izelc.iz > "${STAGE_DIR}/stage1-compile.log" 2>&1; then
-        echo "[bootstrap] stage1 compiled compiler/izelc.iz cleanly"
-    else
-        echo "[bootstrap] note: compiler/izelc.iz uses legacy prototype syntax (log saved to ${STAGE_DIR}/stage1-compile.log)"
-    fi
+    "${STAGE1_BIN}" compiler/izelc.iz -O 3 -o "${STAGE_DIR}/izelc_stage2" > "${STAGE_DIR}/stage1-compile.log" 2>&1
+    "${STAGE_DIR}/izelc_stage2" > "${STAGE_DIR}/stage2-run.log"
+    clang -O3 "${STAGE_DIR}/stage2_emitted.ll" -o "${STAGE_DIR}/stage2_program"
+    "${STAGE_DIR}/stage2_program" > "${STAGE_DIR}/stage2-program.log"
+    echo "[bootstrap] stage2 emitted LLVM IR -> native executable output: $(cat "${STAGE_DIR}/stage2-program.log")"
 )
 
 echo "[bootstrap] recording stage2 input digest"

@@ -16,6 +16,11 @@ forge is_ws(c: int) -> int {
     give 0
 }
 
+forge is_digit(c: int) -> int {
+    given c >= 48 { given c <= 57 { give 1 } }
+    give 0
+}
+
 forge is_alnum(c: int) -> int {
     given c >= 97 { given c <= 122 { give 1 } }
     given c >= 65 { given c <= 90 { give 1 } }
@@ -35,7 +40,29 @@ forge scan_word(src: str, len: int, start: int) -> int {
     give p
 }
 
-forge lex_source(src: str, arena: *u8) -> int {
+forge scan_int(src: str, len: int, start: int) -> int {
+    let ~p = start
+    while p < len {
+        given is_digit(str_byte_at(src, p)) == 0 {
+            give p
+        }
+        p += 1
+    }
+    give p
+}
+
+forge parse_int_slice(src: str, start: int, end: int) -> int {
+    let ~acc = 0
+    let ~p = start
+    while p < end {
+        acc = acc * 10 + (str_byte_at(src, p) - 48)
+        p += 1
+    }
+    give acc
+}
+
+// Lexes Izel source into Zone Arena records: [kind, start, end, val] (16 bytes/token)
+forge lex_into_arena(src: str, arena: *u8) -> int {
     let len = str_len(src)
     let ~pos = 0
     let ~toks = 0
@@ -48,19 +75,77 @@ forge lex_source(src: str, arena: *u8) -> int {
         }
         given handled == 0 {
             let start = pos
-            given is_alnum(c) == 1 {
-                pos = scan_word(src, len, start)
+            let ~kind = 3
+            let ~val = c
+            given is_digit(c) == 1 {
+                pos = scan_int(src, len, start)
+                kind = 2
+                val = parse_int_slice(src, start, pos)
+                handled = 1
             }
-            given pos == start {
+            given handled == 0 {
+                given is_alnum(c) == 1 {
+                    pos = scan_word(src, len, start)
+                    kind = 1
+                    handled = 1
+                }
+            }
+            given handled == 0 {
                 pos += 1
             }
-            let slot = zone_alloc(arena, 8)
-            write_i32(slot, 0, start)
-            write_i32(slot, 1, pos)
+            let slot = zone_alloc(arena, 16)
+            write_i32(slot, 0, kind)
+            write_i32(slot, 1, start)
+            write_i32(slot, 2, pos)
+            write_i32(slot, 3, val)
             toks += 1
         }
     }
     give toks
+}
+
+// Walks the Zone Arena token stream to parse and fold <int> + <int>
+forge parse_and_fold_source(src: str) -> int {
+    let arena = zone_new(65536)
+    let base = zone_alloc(arena, 0)
+    let count = lex_into_arena(src, arena)
+    let ~i = 0
+    let ~result = 0
+    let ~found = 0
+    while i + 2 < count {
+        given found == 0 {
+            let k0 = read_i32(base, i * 4)
+            let k1 = read_i32(base, (i + 1) * 4)
+            let v1 = read_i32(base, (i + 1) * 4 + 3)
+            let k2 = read_i32(base, (i + 2) * 4)
+            given k0 == 2 {
+                given k1 == 3 {
+                    given k2 == 2 {
+                        let lhs = read_i32(base, i * 4 + 3)
+                        let rhs = read_i32(base, (i + 2) * 4 + 3)
+                        given v1 == 43 {
+                            result = lhs + rhs
+                            found = 1
+                        }
+                    }
+                }
+            }
+        }
+        i += 1
+    }
+    zone_free(arena)
+    give result
+}
+
+forge emit_stage2_llvm_ir(out_path: str, folded_val: int) -> int {
+    let val_str = to_str(folded_val)
+    let ~rc = native_write_file(out_path, "@.fmt = private unnamed_addr constant [4 x i8] [i8 37, i8 100, i8 10, i8 0] ")
+    rc += native_append_file(out_path, "declare i32 @printf(ptr, ...) ")
+    rc += native_append_file(out_path, "define i32 @main() { entry: %0 = call i32 (ptr, ...) @printf(ptr @.fmt, i32 ")
+    rc += native_append_file(out_path, val_str)
+    rc += native_append_file(out_path, ") ret i32 0 } ")
+    free_str(val_str)
+    give rc
 }
 
 forge main() -> int {
@@ -112,11 +197,8 @@ forge parse_cli(args: int) -> CompilerConfig {
 }
 
 forge fs_read_to_string(path: int) -> int {
-    let arena = zone_new(65536)
     let sample = "forge main() -> int { let ~x = 21 + 21; give x }"
-    let count = lex_source(sample, arena)
-    zone_free(arena)
-    give count + path
+    give parse_and_fold_source(sample) + path
 }
 
 forge tokenize(source: int) -> int {
@@ -148,6 +230,10 @@ forge run_mir_passes(mir: int) -> int {
 }
 
 forge codegen_llvm(optimized: int) -> int {
+    let rc = emit_stage2_llvm_ir("target/selfhost-bootstrap/stage2_emitted.ll", optimized)
+    given rc < 0 {
+        give rc
+    }
     give optimized
 }
 
