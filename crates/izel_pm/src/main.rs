@@ -52,6 +52,7 @@ enum Command {
     Clean,
     Tree,
     Audit,
+    Version,
     Help,
 }
 
@@ -78,7 +79,8 @@ izel update\n\
 izel publish\n\
 izel clean\n\
 izel tree\n\
-izel audit"
+izel audit\n\
+izel version | --version | -V"
 }
 
 fn parse_command(args: &[String]) -> Result<Command, String> {
@@ -175,6 +177,7 @@ fn parse_command(args: &[String]) -> Result<Command, String> {
             }
             Ok(Command::Audit)
         }
+        "--version" | "-V" | "version" => Ok(Command::Version),
         "--help" | "-h" | "help" => Ok(Command::Help),
         other => Err(format!("unknown command: {}", other)),
     }
@@ -897,6 +900,10 @@ fn clean_izel_project() -> Result<(), String> {
 
 fn execute_command(command: Command) -> Result<(), String> {
     match command {
+        Command::Version => {
+            println!("izel {}", env!("CARGO_PKG_VERSION"));
+            Ok(())
+        }
         Command::Help => {
             println!("{}", usage());
             Ok(())
@@ -1640,5 +1647,19 @@ mod tests {
         let missing = run_external("izel_definitely_missing_bin_12345", &[])
             .expect_err("missing binary should fail");
         assert!(missing.contains("failed to run"));
+    }
+
+    #[test]
+    fn parse_and_execute_version_command() {
+        assert_eq!(
+            parse_command(&["version".to_string()]),
+            Ok(Command::Version)
+        );
+        assert_eq!(
+            parse_command(&["--version".to_string()]),
+            Ok(Command::Version)
+        );
+        assert_eq!(parse_command(&["-V".to_string()]), Ok(Command::Version));
+        assert_eq!(super::execute_command(Command::Version), Ok(()));
     }
 }
