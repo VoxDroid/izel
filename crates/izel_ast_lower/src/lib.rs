@@ -1345,7 +1345,9 @@ impl<'a> Lowerer<'a> {
                 let mut else_expr = None;
                 for child in &node.children {
                     match child {
-                        SyntaxElement::Node(n) if n.kind == NodeKind::Block => {
+                        SyntaxElement::Node(n)
+                            if n.kind == NodeKind::Block && then_block.is_none() =>
+                        {
                             then_block = Some(self.lower_block(n))
                         }
                         SyntaxElement::Node(n) if cond.is_none() => cond = Some(self.lower_expr(n)),
@@ -2535,6 +2537,46 @@ mod tests {
         match expr {
             Some(ast::Expr::Binary(ast::BinaryOp::Add, lhs, rhs)) => (lhs.as_ref(), rhs.as_ref()),
             other => panic!("expected binary add expression, got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn test_lower_given_with_else_block_preserves_both_branches() {
+        let source = "forge f(n: int) -> int { given n == 0 { give 1 } else { give 2 } }";
+        let tokens = tokenize(source);
+        let mut parser = izel_parser::Parser::new(tokens, source.to_string());
+        parser.source = source.to_string();
+        let cst = parser.parse_decl();
+        let lowerer = Lowerer::new(source);
+        let mut items = lowerer.lower_item(&cst);
+        let ast::Item::Forge(f) = items.pop().expect("expected forge item") else {
+            panic!("expected forge item");
+        };
+        let body = f.body.expect("expected body");
+        let given_expr = body
+            .expr
+            .as_deref()
+            .or_else(|| match body.stmts.first() {
+                Some(ast::Stmt::Expr(e)) => Some(e),
+                _ => None,
+            })
+            .expect("expected given expr");
+        match given_expr {
+            ast::Expr::Given {
+                then_block,
+                else_expr,
+                ..
+            } => {
+                assert!(
+                    else_expr.is_some(),
+                    "else block must not overwrite then_block"
+                );
+                assert!(
+                    !then_block.stmts.is_empty() || then_block.expr.is_some(),
+                    "then_block must preserve its body"
+                );
+            }
+            other => panic!("expected Given expr, got {other:?}"),
         }
     }
 
