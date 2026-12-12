@@ -1,9 +1,992 @@
+use std::collections::HashMap;
+
+use izel_parser::ast::{
+    self, BinaryOp, Block, Expr, Item, Literal, Module, Pattern, Stmt, Type, UnaryOp,
+};
 use wasm_bindgen::prelude::*;
 
-#[wasm_bindgen]
-pub fn repl_eval(source: &str) -> String {
+const MAX_STEPS: usize = 250_000;
+const MAX_CALL_DEPTH: usize = 128;
+
+#[derive(Debug, Clone, PartialEq)]
+enum Value {
+    Int(i128),
+    Float(f64),
+    Str(String),
+    Bool(bool),
+    Nil,
+    Witness,
+    Vec(Vec<Value>),
+    Struct {
+        name: String,
+        fields: HashMap<String, Value>,
+    },
+}
+
+impl Value {
+    fn display_text(&self) -> String {
+        match self {
+            Value::Int(n) => n.to_string(),
+            Value::Float(f) => f.to_string(),
+            Value::Str(s) => s.clone(),
+            Value::Bool(b) => b.to_string(),
+            Value::Nil => "nil".to_string(),
+            Value::Witness => "Witness".to_string(),
+            Value::Vec(items) => {
+                let parts: Vec<String> = items.iter().map(Value::display_text).collect();
+                format!("[{}]", parts.join(", "))
+            }
+            Value::Struct { name, fields } => {
+                let mut keys: Vec<&String> = fields.keys().collect();
+                keys.sort();
+                let parts: Vec<String> = keys
+                    .into_iter()
+                    .map(|k| format!("{}: {}", k, fields[k].display_text()))
+                    .collect();
+                format!("{} {{ {} }}", name, parts.join(", "))
+            }
+        }
+    }
+
+    fn as_bool(&self) -> Result<bool, String> {
+        match self {
+            Value::Bool(b) => Ok(*b),
+            Value::Int(n) => Ok(*n != 0),
+            _ => Err(format!(
+                "expected boolean condition, got {}",
+                self.display_text()
+            )),
+        }
+    }
+
+    fn as_int(&self) -> Result<i128, String> {
+        match self {
+            Value::Int(n) => Ok(*n),
+            _ => Err(format!("expected integer, got {}", self.display_text())),
+        }
+    }
+}
+
+enum ControlFlow {
+    Value(Value),
+    Return(Value),
+    Break,
+    Next,
+}
+
+struct Evaluator {
+    functions: HashMap<String, ast::Forge>,
+    methods: HashMap<(String, String), ast::Forge>,
+    globals: HashMap<String, Value>,
+    scopes: Vec<HashMap<String, Value>>,
+    stdout: String,
+    stderr: String,
+    steps: usize,
+    depth: usize,
+}
+
+impl Evaluator {
+    fn new(module: &Module) -> Self {
+        let mut eval = Self {
+            functions: HashMap::new(),
+            methods: HashMap::new(),
+            globals: HashMap::new(),
+            scopes: vec![HashMap::new()],
+            stdout: String::new(),
+            stderr: String::new(),
+            steps: 0,
+            depth: 0,
+        };
+        eval.register_items(&module.items, None);
+        eval
+    }
+
+    fn register_items(&mut self, items: &[Item], ward_prefix: Option<&str>) {
+        for item in items {
+            match item {
+                Item::Forge(f) => {
+                    if let Some(prefix) = ward_prefix {
+                        self.functions
+                            .insert(format!("{}::{}", prefix, f.name), f.clone());
+                    } else {
+                        self.functions.insert(f.name.clone(), f.clone());
+                    }
+                }
+                Item::Ward(w) => {
+                    let next_prefix = match ward_prefix {
+                        Some(p) => format!("{}::{}", p, w.name),
+                        None => w.name.clone(),
+                    };
+                    self.register_items(&w.items, Some(&next_prefix));
+                }
+                Item::Impl(imp) => {
+                    let target_name = type_name(&imp.target);
+                    for sub in &imp.items {
+                        if let Item::Forge(f) = sub {
+                            self.methods
+                                .insert((target_name.clone(), f.name.clone()), f.clone());
+                            self.functions
+                                .insert(format!("{}::{}", target_name, f.name), f.clone());
+                        }
+                    }
+                }
+                Item::Static(st) => {
+                    if let Some(expr) = &st.value {
+                        if let Ok(ControlFlow::Value(v)) = self.eval_expr(expr) {
+                            self.globals.insert(st.name.clone(), v);
+                        }
+                    }
+                }
+                _ => {}
+            }
+        }
+    }
+
+    fn tick(&mut self) -> Result<(), String> {
+        self.steps += 1;
+        if self.steps > MAX_STEPS {
+            return Err(format!(
+                "execution exceeded step limit ({MAX_STEPS} steps); possible infinite loop"
+            ));
+        }
+        Ok(())
+    }
+
+    fn push_scope(&mut self) {
+        self.scopes.push(HashMap::new());
+    }
+
+    fn pop_scope(&mut self) {
+        self.scopes.pop();
+    }
+
+    fn define_var(&mut self, name: String, value: Value) {
+        if let Some(scope) = self.scopes.last_mut() {
+            scope.insert(name, value);
+        }
+    }
+
+    fn lookup_var(&self, name: &str) -> Option<Value> {
+        for scope in self.scopes.iter().rev() {
+            if let Some(v) = scope.get(name) {
+                return Some(v.clone());
+            }
+        }
+        self.globals.get(name).cloned()
+    }
+
+    fn assign_var(&mut self, name: &str, value: Value) -> Result<(), String> {
+        for scope in self.scopes.iter_mut().rev() {
+            if scope.contains_key(name) {
+                scope.insert(name.to_string(), value);
+                return Ok(());
+            }
+        }
+        if self.globals.contains_key(name) {
+            self.globals.insert(name.to_string(), value);
+            return Ok(());
+        }
+        Err(format!("cannot assign to undefined variable `{name}`"))
+    }
+
+    fn run_main(&mut self) -> Result<i64, String> {
+        let main_fn = self
+            .functions
+            .get("main")
+            .cloned()
+            .ok_or_else(|| "no `forge main()` entrypoint found".to_string())?;
+        let val = self.invoke_forge(&main_fn, Vec::new(), None)?;
+        match val {
+            Value::Int(code) => Ok(code as i64),
+            _ => Ok(0),
+        }
+    }
+
+    fn invoke_forge(
+        &mut self,
+        forge: &ast::Forge,
+        args: Vec<Value>,
+        ward_context: Option<&str>,
+    ) -> Result<Value, String> {
+        if self.depth >= MAX_CALL_DEPTH {
+            return Err(format!(
+                "maximum call depth ({MAX_CALL_DEPTH}) exceeded in `{}`",
+                forge.name
+            ));
+        }
+        self.depth += 1;
+
+        let saved_scopes = std::mem::replace(&mut self.scopes, vec![HashMap::new()]);
+        if let Some(ward) = ward_context {
+            self.define_var("__ward__".to_string(), Value::Str(ward.to_string()));
+        }
+
+        for (idx, param) in forge.params.iter().enumerate() {
+            let val = if idx < args.len() {
+                args[idx].clone()
+            } else if let Some(default_expr) = &param.default_value {
+                match self.eval_expr(default_expr)? {
+                    ControlFlow::Value(v) | ControlFlow::Return(v) => v,
+                    ControlFlow::Break | ControlFlow::Next => Value::Nil,
+                }
+            } else {
+                Value::Nil
+            };
+            self.define_var(param.name.clone(), val);
+        }
+
+        let result = match &forge.body {
+            Some(body) => match self.eval_block(body)? {
+                ControlFlow::Value(v) | ControlFlow::Return(v) => Ok(v),
+                ControlFlow::Break | ControlFlow::Next => Ok(Value::Nil),
+            },
+            None => Ok(Value::Nil),
+        };
+
+        self.scopes = saved_scopes;
+        self.depth -= 1;
+        result
+    }
+
+    fn eval_block(&mut self, block: &Block) -> Result<ControlFlow, String> {
+        self.push_scope();
+        let mut last = Value::Nil;
+        for stmt in &block.stmts {
+            match self.eval_stmt(stmt)? {
+                ControlFlow::Value(v) => last = v,
+                cf @ (ControlFlow::Return(_) | ControlFlow::Break | ControlFlow::Next) => {
+                    self.pop_scope();
+                    return Ok(cf);
+                }
+            }
+        }
+        if let Some(expr) = &block.expr {
+            match self.eval_expr(expr)? {
+                ControlFlow::Value(v) => last = v,
+                cf @ (ControlFlow::Return(_) | ControlFlow::Break | ControlFlow::Next) => {
+                    self.pop_scope();
+                    return Ok(cf);
+                }
+            }
+        }
+        self.pop_scope();
+        Ok(ControlFlow::Value(last))
+    }
+
+    fn eval_stmt(&mut self, stmt: &Stmt) -> Result<ControlFlow, String> {
+        self.tick()?;
+        match stmt {
+            Stmt::Expr(expr) => self.eval_expr(expr),
+            Stmt::Let { pat, init, .. } => {
+                let val = if let Some(expr) = init {
+                    match self.eval_expr(expr)? {
+                        ControlFlow::Value(v) => v,
+                        cf => return Ok(cf),
+                    }
+                } else {
+                    Value::Nil
+                };
+                self.bind_pattern(pat, val);
+                Ok(ControlFlow::Value(Value::Nil))
+            }
+            Stmt::Assign { target, expr, .. } => {
+                let val = match self.eval_expr(expr)? {
+                    ControlFlow::Value(v) => v,
+                    cf => return Ok(cf),
+                };
+                self.assign_target(target, val)?;
+                Ok(ControlFlow::Value(Value::Nil))
+            }
+        }
+    }
+
+    fn bind_pattern(&mut self, pat: &Pattern, val: Value) {
+        match pat {
+            Pattern::Ident(name, _, _) => {
+                self.define_var(name.clone(), val);
+            }
+            Pattern::Struct { fields, .. } => {
+                if let Value::Struct {
+                    fields: mut val_fields,
+                    ..
+                } = val
+                {
+                    for (fname, subpat) in fields {
+                        let fval = val_fields.remove(fname).unwrap_or(Value::Nil);
+                        self.bind_pattern(subpat, fval);
+                    }
+                }
+            }
+            Pattern::Wildcard => {}
+            _ => {}
+        }
+    }
+
+    fn assign_target(&mut self, target: &Expr, val: Value) -> Result<(), String> {
+        match target {
+            Expr::Ident(name, _) => self.assign_var(name, val),
+            Expr::Member(obj, field, _) => {
+                if let Expr::Ident(var_name, _) = obj.as_ref() {
+                    let mut current = self
+                        .lookup_var(var_name)
+                        .ok_or_else(|| format!("undefined variable `{var_name}`"))?;
+                    if let Value::Struct { fields, .. } = &mut current {
+                        fields.insert(field.clone(), val);
+                        return self.assign_var(var_name, current);
+                    }
+                }
+                Err("unsupported member assignment target".to_string())
+            }
+            Expr::Index(base, idx_expr) => {
+                let idx = match self.eval_expr(idx_expr)? {
+                    ControlFlow::Value(v) => v.as_int()? as usize,
+                    _ => return Err("invalid index expression".to_string()),
+                };
+                if let Expr::Ident(var_name, _) = base.as_ref() {
+                    let mut current = self
+                        .lookup_var(var_name)
+                        .ok_or_else(|| format!("undefined variable `{var_name}`"))?;
+                    if let Value::Vec(items) = &mut current {
+                        if idx >= items.len() {
+                            return Err(format!(
+                                "index {idx} out of bounds for Vec of length {}",
+                                items.len()
+                            ));
+                        }
+                        items[idx] = val;
+                        return self.assign_var(var_name, current);
+                    }
+                }
+                Err("unsupported index assignment target".to_string())
+            }
+            _ => Err("unsupported assignment target".to_string()),
+        }
+    }
+
+    fn eval_expr(&mut self, expr: &Expr) -> Result<ControlFlow, String> {
+        self.tick()?;
+        match expr {
+            Expr::Literal(lit) => Ok(ControlFlow::Value(eval_literal(lit))),
+            Expr::Ident(name, _) => {
+                if let Some(val) = self.lookup_var(name) {
+                    Ok(ControlFlow::Value(val))
+                } else {
+                    Err(format!("undefined identifier `{name}`"))
+                }
+            }
+            Expr::Unary(op, inner) => {
+                let val = match self.eval_expr(inner)? {
+                    ControlFlow::Value(v) => v,
+                    cf => return Ok(cf),
+                };
+                let res = match op {
+                    UnaryOp::Neg => match val {
+                        Value::Int(n) => Value::Int(-n),
+                        Value::Float(f) => Value::Float(-f),
+                        _ => return Err("cannot negate non-numeric value".to_string()),
+                    },
+                    UnaryOp::Not => Value::Bool(!val.as_bool()?),
+                    UnaryOp::BitNot => Value::Int(!val.as_int()?),
+                    UnaryOp::Deref | UnaryOp::Ref(_) => val,
+                };
+                Ok(ControlFlow::Value(res))
+            }
+            Expr::Binary(op, lhs, rhs) => self.eval_binary(op, lhs, rhs),
+            Expr::Block(block) => self.eval_block(block),
+            Expr::Zone { body, .. } => self.eval_block(body),
+            Expr::Given {
+                cond,
+                then_block,
+                else_expr,
+            } => {
+                let c = match self.eval_expr(cond)? {
+                    ControlFlow::Value(v) => v.as_bool()?,
+                    cf => return Ok(cf),
+                };
+                if c {
+                    self.eval_block(then_block)
+                } else if let Some(el) = else_expr {
+                    self.eval_expr(el)
+                } else {
+                    Ok(ControlFlow::Value(Value::Nil))
+                }
+            }
+            Expr::While { cond, body } => {
+                loop {
+                    self.tick()?;
+                    let c = match self.eval_expr(cond)? {
+                        ControlFlow::Value(v) => v.as_bool()?,
+                        cf => return Ok(cf),
+                    };
+                    if !c {
+                        break;
+                    }
+                    match self.eval_block(body)? {
+                        ControlFlow::Value(_) | ControlFlow::Next => {}
+                        ControlFlow::Break => break,
+                        cf @ ControlFlow::Return(_) => return Ok(cf),
+                    }
+                }
+                Ok(ControlFlow::Value(Value::Nil))
+            }
+            Expr::Loop(body) => {
+                loop {
+                    self.tick()?;
+                    match self.eval_block(body)? {
+                        ControlFlow::Value(_) | ControlFlow::Next => {}
+                        ControlFlow::Break => break,
+                        cf @ ControlFlow::Return(_) => return Ok(cf),
+                    }
+                }
+                Ok(ControlFlow::Value(Value::Nil))
+            }
+            Expr::Each { var, iter, body } => {
+                let iter_val = match self.eval_expr(iter)? {
+                    ControlFlow::Value(v) => v,
+                    cf => return Ok(cf),
+                };
+                let items = match iter_val {
+                    Value::Vec(v) => v,
+                    _ => return Err("`each` loop expects a Vec iterable".to_string()),
+                };
+                for item in items {
+                    self.tick()?;
+                    self.push_scope();
+                    self.define_var(var.clone(), item);
+                    let cf = self.eval_block(body)?;
+                    self.pop_scope();
+                    match cf {
+                        ControlFlow::Value(_) | ControlFlow::Next => {}
+                        ControlFlow::Break => break,
+                        cf @ ControlFlow::Return(_) => return Ok(cf),
+                    }
+                }
+                Ok(ControlFlow::Value(Value::Nil))
+            }
+            Expr::Branch { target, arms } => {
+                let tval = match self.eval_expr(target)? {
+                    ControlFlow::Value(v) => v,
+                    cf => return Ok(cf),
+                };
+                for arm in arms {
+                    self.push_scope();
+                    if self.match_pattern(&arm.pattern, &tval) {
+                        let guard_ok = if let Some(guard) = &arm.guard {
+                            match self.eval_expr(guard)? {
+                                ControlFlow::Value(v) => v.as_bool()?,
+                                cf => {
+                                    self.pop_scope();
+                                    return Ok(cf);
+                                }
+                            }
+                        } else {
+                            true
+                        };
+                        if guard_ok {
+                            let res = self.eval_expr(&arm.body)?;
+                            self.pop_scope();
+                            return Ok(res);
+                        }
+                    }
+                    self.pop_scope();
+                }
+                Ok(ControlFlow::Value(Value::Nil))
+            }
+            Expr::Return(inner) => {
+                let val = match self.eval_expr(inner)? {
+                    ControlFlow::Value(v) | ControlFlow::Return(v) => v,
+                    cf => return Ok(cf),
+                };
+                Ok(ControlFlow::Return(val))
+            }
+            Expr::Break => Ok(ControlFlow::Break),
+            Expr::Next => Ok(ControlFlow::Next),
+            Expr::WitnessNew(_) => Ok(ControlFlow::Value(Value::Witness)),
+            Expr::StructLiteral { path, fields } => {
+                let name = type_name(path);
+                let mut evaluated = HashMap::new();
+                for (fname, fexpr) in fields {
+                    let val = match self.eval_expr(fexpr)? {
+                        ControlFlow::Value(v) => v,
+                        cf => return Ok(cf),
+                    };
+                    evaluated.insert(fname.clone(), val);
+                }
+                Ok(ControlFlow::Value(Value::Struct {
+                    name,
+                    fields: evaluated,
+                }))
+            }
+            Expr::Member(obj, field, _) => {
+                let target = match self.eval_expr(obj)? {
+                    ControlFlow::Value(v) => v,
+                    cf => return Ok(cf),
+                };
+                match target {
+                    Value::Struct { fields, name } => fields
+                        .get(field)
+                        .cloned()
+                        .map(ControlFlow::Value)
+                        .ok_or_else(|| format!("shape `{name}` has no field `{field}`")),
+                    _ => Err(format!(
+                        "cannot access field `{field}` on {}",
+                        target.display_text()
+                    )),
+                }
+            }
+            Expr::Index(base, idx_expr) => {
+                let target = match self.eval_expr(base)? {
+                    ControlFlow::Value(v) => v,
+                    cf => return Ok(cf),
+                };
+                let idx = match self.eval_expr(idx_expr)? {
+                    ControlFlow::Value(v) => v.as_int()? as usize,
+                    cf => return Ok(cf),
+                };
+                match target {
+                    Value::Vec(items) => items
+                        .get(idx)
+                        .cloned()
+                        .map(ControlFlow::Value)
+                        .ok_or_else(|| {
+                            format!(
+                                "index {idx} out of bounds for Vec of length {}",
+                                items.len()
+                            )
+                        }),
+                    _ => Err("indexing is only supported on Vec values".to_string()),
+                }
+            }
+            Expr::Call(callee, args) => self.eval_call(callee, args),
+            Expr::Path(segments, _) => {
+                let joined = segments.join("::");
+                if let Some(v) = self.lookup_var(&joined) {
+                    Ok(ControlFlow::Value(v))
+                } else {
+                    Ok(ControlFlow::Value(Value::Str(joined)))
+                }
+            }
+            Expr::Cascade { expr, .. } | Expr::Tide(expr) | Expr::Raw(expr) => self.eval_expr(expr),
+            Expr::Seek {
+                body,
+                catch_var,
+                catch_body,
+            } => match self.eval_block(body) {
+                Ok(cf) => Ok(cf),
+                Err(err_msg) => {
+                    if let Some(cb) = catch_body {
+                        self.push_scope();
+                        if let Some(var) = catch_var {
+                            self.define_var(var.clone(), Value::Str(err_msg));
+                        }
+                        let res = self.eval_block(cb);
+                        self.pop_scope();
+                        res
+                    } else {
+                        Err(err_msg)
+                    }
+                }
+            },
+            Expr::Bind { .. } => Ok(ControlFlow::Value(Value::Nil)),
+        }
+    }
+
+    fn match_pattern(&mut self, pat: &Pattern, val: &Value) -> bool {
+        match pat {
+            Pattern::Wildcard => true,
+            Pattern::Ident(name, _, _) => {
+                self.define_var(name.clone(), val.clone());
+                true
+            }
+            Pattern::Literal(lit) => eval_literal(lit) == *val,
+            Pattern::Or(pats) => pats.iter().any(|p| self.match_pattern(p, val)),
+            _ => false,
+        }
+    }
+
+    fn eval_binary(
+        &mut self,
+        op: &BinaryOp,
+        lhs: &Expr,
+        rhs: &Expr,
+    ) -> Result<ControlFlow, String> {
+        if matches!(op, BinaryOp::And) {
+            let l = match self.eval_expr(lhs)? {
+                ControlFlow::Value(v) => v.as_bool()?,
+                cf => return Ok(cf),
+            };
+            if !l {
+                return Ok(ControlFlow::Value(Value::Bool(false)));
+            }
+            let r = match self.eval_expr(rhs)? {
+                ControlFlow::Value(v) => v.as_bool()?,
+                cf => return Ok(cf),
+            };
+            return Ok(ControlFlow::Value(Value::Bool(r)));
+        }
+        if matches!(op, BinaryOp::Or) {
+            let l = match self.eval_expr(lhs)? {
+                ControlFlow::Value(v) => v.as_bool()?,
+                cf => return Ok(cf),
+            };
+            if l {
+                return Ok(ControlFlow::Value(Value::Bool(true)));
+            }
+            let r = match self.eval_expr(rhs)? {
+                ControlFlow::Value(v) => v.as_bool()?,
+                cf => return Ok(cf),
+            };
+            return Ok(ControlFlow::Value(Value::Bool(r)));
+        }
+
+        let lv = match self.eval_expr(lhs)? {
+            ControlFlow::Value(v) => v,
+            cf => return Ok(cf),
+        };
+        let rv = match self.eval_expr(rhs)? {
+            ControlFlow::Value(v) => v,
+            cf => return Ok(cf),
+        };
+
+        let result = match op {
+            BinaryOp::Add => match (lv, rv) {
+                (Value::Int(a), Value::Int(b)) => Value::Int(a.wrapping_add(b)),
+                (Value::Float(a), Value::Float(b)) => Value::Float(a + b),
+                (Value::Str(a), Value::Str(b)) => Value::Str(format!("{a}{b}")),
+                (a, b) => {
+                    return Err(format!(
+                        "cannot add {} and {}",
+                        a.display_text(),
+                        b.display_text()
+                    ))
+                }
+            },
+            BinaryOp::Sub => match (lv, rv) {
+                (Value::Int(a), Value::Int(b)) => Value::Int(a.wrapping_sub(b)),
+                (Value::Float(a), Value::Float(b)) => Value::Float(a - b),
+                _ => return Err("cannot subtract non-numeric values".to_string()),
+            },
+            BinaryOp::Mul => match (lv, rv) {
+                (Value::Int(a), Value::Int(b)) => Value::Int(a.wrapping_mul(b)),
+                (Value::Float(a), Value::Float(b)) => Value::Float(a * b),
+                _ => return Err("cannot multiply non-numeric values".to_string()),
+            },
+            BinaryOp::Div => match (lv, rv) {
+                (Value::Int(_), Value::Int(0)) => {
+                    return Err("runtime error: division by zero".to_string())
+                }
+                (Value::Int(a), Value::Int(b)) => Value::Int(a / b),
+                (Value::Float(a), Value::Float(b)) => Value::Float(a / b),
+                _ => return Err("cannot divide non-numeric values".to_string()),
+            },
+            BinaryOp::Rem => match (lv, rv) {
+                (Value::Int(_), Value::Int(0)) => {
+                    return Err("runtime error: remainder by zero".to_string())
+                }
+                (Value::Int(a), Value::Int(b)) => Value::Int(a % b),
+                _ => return Err("cannot compute remainder of non-integer values".to_string()),
+            },
+            BinaryOp::Eq => Value::Bool(lv == rv),
+            BinaryOp::Ne => Value::Bool(lv != rv),
+            BinaryOp::Lt => Value::Bool(compare_values(&lv, &rv)? < 0),
+            BinaryOp::Le => Value::Bool(compare_values(&lv, &rv)? <= 0),
+            BinaryOp::Gt => Value::Bool(compare_values(&lv, &rv)? > 0),
+            BinaryOp::Ge => Value::Bool(compare_values(&lv, &rv)? >= 0),
+            BinaryOp::BitAnd => Value::Int(lv.as_int()? & rv.as_int()?),
+            BinaryOp::BitOr => Value::Int(lv.as_int()? | rv.as_int()?),
+            BinaryOp::BitXor => Value::Int(lv.as_int()? ^ rv.as_int()?),
+            BinaryOp::Shl => Value::Int(lv.as_int()?.wrapping_shl(rv.as_int()? as u32)),
+            BinaryOp::Shr => Value::Int(lv.as_int()?.wrapping_shr(rv.as_int()? as u32)),
+            BinaryOp::And | BinaryOp::Or => unreachable!(),
+            BinaryOp::Pipeline => rv,
+        };
+        Ok(ControlFlow::Value(result))
+    }
+
+    fn eval_call(&mut self, callee: &Expr, args: &[ast::Arg]) -> Result<ControlFlow, String> {
+        // Method call syntax: receiver.method(args...)
+        if let Expr::Member(receiver_expr, method_name, _) = callee {
+            let mut eval_args = Vec::with_capacity(args.len());
+            for arg in args {
+                match self.eval_expr(&arg.value)? {
+                    ControlFlow::Value(v) => eval_args.push(v),
+                    cf => return Ok(cf),
+                }
+            }
+            return self
+                .eval_method_call(receiver_expr, method_name, eval_args)
+                .map(ControlFlow::Value);
+        }
+
+        let mut eval_args = Vec::with_capacity(args.len());
+        for arg in args {
+            match self.eval_expr(&arg.value)? {
+                ControlFlow::Value(v) => eval_args.push(v),
+                cf => return Ok(cf),
+            }
+        }
+
+        let callee_name = match callee {
+            Expr::Ident(name, _) => name.clone(),
+            Expr::Path(segments, _) => segments.join("::"),
+            _ => return Err("unsupported call target".to_string()),
+        };
+
+        // Builtin associated constructors
+        if callee_name == "Vec::new" {
+            return Ok(ControlFlow::Value(Value::Vec(Vec::new())));
+        }
+        if callee_name.ends_with("::new") && callee_name.starts_with("Witness") {
+            return Ok(ControlFlow::Value(Value::Witness));
+        }
+
+        // Builtin I/O and utility functions
+        match callee_name.as_str() {
+            "println" => {
+                if let Some(first) = eval_args.first() {
+                    self.stdout.push_str(&first.display_text());
+                }
+                self.stdout.push('\n');
+                return Ok(ControlFlow::Value(Value::Nil));
+            }
+            "print" => {
+                if let Some(first) = eval_args.first() {
+                    self.stdout.push_str(&first.display_text());
+                }
+                return Ok(ControlFlow::Value(Value::Nil));
+            }
+            "println_int" => {
+                if let Some(first) = eval_args.first() {
+                    self.stdout.push_str(&first.as_int()?.to_string());
+                }
+                self.stdout.push('\n');
+                return Ok(ControlFlow::Value(Value::Nil));
+            }
+            "print_int" => {
+                if let Some(first) = eval_args.first() {
+                    self.stdout.push_str(&first.as_int()?.to_string());
+                }
+                return Ok(ControlFlow::Value(Value::Nil));
+            }
+            "eprintln" => {
+                if let Some(first) = eval_args.first() {
+                    self.stderr.push_str(&first.display_text());
+                }
+                self.stderr.push('\n');
+                return Ok(ControlFlow::Value(Value::Nil));
+            }
+            "to_str" => {
+                let text = eval_args
+                    .first()
+                    .map(Value::display_text)
+                    .unwrap_or_default();
+                return Ok(ControlFlow::Value(Value::Str(text)));
+            }
+            "free_str" => {
+                return Ok(ControlFlow::Value(Value::Nil));
+            }
+            "assert" => {
+                let cond = eval_args
+                    .first()
+                    .ok_or_else(|| "assert requires 1 argument".to_string())?
+                    .as_bool()?;
+                if !cond {
+                    return Err("assertion failed".to_string());
+                }
+                return Ok(ControlFlow::Value(Value::Nil));
+            }
+            "assert_eq" => {
+                if eval_args.len() < 2 {
+                    return Err("assert_eq requires 2 arguments".to_string());
+                }
+                if eval_args[0] != eval_args[1] {
+                    return Err(format!(
+                        "assertion failed: `{}` != `{}`",
+                        eval_args[0].display_text(),
+                        eval_args[1].display_text()
+                    ));
+                }
+                return Ok(ControlFlow::Value(Value::Nil));
+            }
+            _ => {}
+        }
+
+        // Direct or ward-qualified forge lookup
+        if let Some(forge) = self.functions.get(&callee_name).cloned() {
+            let ward_ctx = callee_name
+                .rsplit_once("::")
+                .map(|(prefix, _)| prefix.to_string());
+            let res = self.invoke_forge(&forge, eval_args, ward_ctx.as_deref())?;
+            return Ok(ControlFlow::Value(res));
+        }
+
+        // Unqualified lookup inside current ward
+        if let Some(Value::Str(ward)) = self.lookup_var("__ward__") {
+            let qualified = format!("{ward}::{callee_name}");
+            if let Some(forge) = self.functions.get(&qualified).cloned() {
+                let res = self.invoke_forge(&forge, eval_args, Some(&ward))?;
+                return Ok(ControlFlow::Value(res));
+            }
+        }
+
+        Err(format!("unknown function `{callee_name}`"))
+    }
+
+    fn eval_method_call(
+        &mut self,
+        receiver_expr: &Expr,
+        method_name: &str,
+        args: Vec<Value>,
+    ) -> Result<Value, String> {
+        let mut receiver_val = match self.eval_expr(receiver_expr)? {
+            ControlFlow::Value(v) => v,
+            _ => return Err("invalid method receiver".to_string()),
+        };
+
+        match &mut receiver_val {
+            Value::Vec(items) => match method_name {
+                "push" => {
+                    let item = args
+                        .into_iter()
+                        .next()
+                        .ok_or_else(|| "Vec::push requires 1 argument".to_string())?;
+                    items.push(item);
+                    if let Expr::Ident(var_name, _) = receiver_expr {
+                        self.assign_var(var_name, receiver_val)?;
+                    }
+                    Ok(Value::Nil)
+                }
+                "pop" => {
+                    let popped = items.pop().unwrap_or(Value::Nil);
+                    if let Expr::Ident(var_name, _) = receiver_expr {
+                        self.assign_var(var_name, receiver_val)?;
+                    }
+                    Ok(popped)
+                }
+                "len" => Ok(Value::Int(items.len() as i128)),
+                "is_empty" => Ok(Value::Bool(items.is_empty())),
+                "get" => {
+                    let idx = args
+                        .first()
+                        .ok_or_else(|| "Vec::get requires 1 index argument".to_string())?
+                        .as_int()? as usize;
+                    Ok(items.get(idx).cloned().unwrap_or(Value::Nil))
+                }
+                _ => Err(format!("unknown Vec method `{method_name}`")),
+            },
+            Value::Str(s) => match method_name {
+                "len" => Ok(Value::Int(s.len() as i128)),
+                "is_empty" => Ok(Value::Bool(s.is_empty())),
+                _ => Err(format!("unknown String method `{method_name}`")),
+            },
+            Value::Struct { name, .. } => {
+                let struct_name = name.clone();
+                if let Some(forge) = self
+                    .methods
+                    .get(&(struct_name.clone(), method_name.to_string()))
+                    .cloned()
+                {
+                    let mut full_args = Vec::with_capacity(args.len() + 1);
+                    full_args.push(receiver_val);
+                    full_args.extend(args);
+                    self.invoke_forge(&forge, full_args, None)
+                } else {
+                    Err(format!(
+                        "unknown method `{method_name}` on shape `{struct_name}`"
+                    ))
+                }
+            }
+            _ => Err(format!(
+                "cannot call method `{method_name}` on {}",
+                receiver_val.display_text()
+            )),
+        }
+    }
+}
+
+fn eval_literal(lit: &Literal) -> Value {
+    match lit {
+        Literal::Int(n) => Value::Int(*n),
+        Literal::Float(f) => Value::Float(*f),
+        Literal::Str(s) => Value::Str(unescape_str(s)),
+        Literal::Bool(b) => Value::Bool(*b),
+        Literal::Nil => Value::Nil,
+    }
+}
+
+fn unescape_str(raw: &str) -> String {
+    let inner = raw
+        .strip_prefix('"')
+        .and_then(|s| s.strip_suffix('"'))
+        .unwrap_or(raw);
+    let mut out = String::with_capacity(inner.len());
+    let mut chars = inner.chars();
+    while let Some(ch) = chars.next() {
+        if ch == '\\' {
+            match chars.next() {
+                Some('n') => out.push('\n'),
+                Some('t') => out.push('\t'),
+                Some('r') => out.push('\r'),
+                Some('\\') => out.push('\\'),
+                Some('"') => out.push('"'),
+                Some(other) => {
+                    out.push('\\');
+                    out.push(other);
+                }
+                None => out.push('\\'),
+            }
+        } else {
+            out.push(ch);
+        }
+    }
+    out
+}
+
+fn compare_values(a: &Value, b: &Value) -> Result<i32, String> {
+    match (a, b) {
+        (Value::Int(x), Value::Int(y)) => Ok(x.cmp(y) as i32),
+        (Value::Float(x), Value::Float(y)) => x
+            .partial_cmp(y)
+            .map(|ord| ord as i32)
+            .ok_or_else(|| "cannot compare NaN values".to_string()),
+        (Value::Str(x), Value::Str(y)) => Ok(x.cmp(y) as i32),
+        _ => Err(format!(
+            "cannot compare {} and {}",
+            a.display_text(),
+            b.display_text()
+        )),
+    }
+}
+
+fn type_name(ty: &Type) -> String {
+    match ty {
+        Type::Prim(s) => s.clone(),
+        Type::Path(segments, _) => segments.join("::"),
+        _ => "Unknown".to_string(),
+    }
+}
+
+fn json_escape(input: &str) -> String {
+    let mut out = String::with_capacity(input.len() + 2);
+    out.push('"');
+    for ch in input.chars() {
+        match ch {
+            '"' => out.push_str("\\\""),
+            '\\' => out.push_str("\\\\"),
+            '\n' => out.push_str("\\n"),
+            '\r' => out.push_str("\\r"),
+            '\t' => out.push_str("\\t"),
+            c if (c as u32) < 0x20 => out.push_str(&format!("\\u{:04x}", c as u32)),
+            c => out.push(c),
+        }
+    }
+    out.push('"');
+    out
+}
+
+fn compile_frontend(source: &str) -> Result<(usize, Module, Vec<String>), String> {
     if source.trim().is_empty() {
-        return "error: source is empty".to_string();
+        return Err("error: source is empty".to_string());
     }
 
     let source_id = izel_span::SourceId(1);
@@ -28,28 +1011,93 @@ pub fn repl_eval(source: &str) -> String {
     let mut typeck = izel_typeck::TypeChecker::with_builtins();
     typeck.check_ast(&ast);
 
-    let mut out = String::new();
-    out.push_str(&format!("Tokens: {}\n", tokens.len()));
+    let diagnostics: Vec<String> = typeck
+        .diagnostics
+        .iter()
+        .map(|d| d.message.clone())
+        .collect();
 
-    if typeck.diagnostics.is_empty() {
+    Ok((tokens.len(), ast, diagnostics))
+}
+
+#[wasm_bindgen]
+pub fn repl_eval(source: &str) -> String {
+    let (token_count, _ast, diagnostics) = match compile_frontend(source) {
+        Ok(res) => res,
+        Err(msg) => return msg,
+    };
+
+    let mut out = String::new();
+    out.push_str(&format!("Tokens: {token_count}\n"));
+
+    if diagnostics.is_empty() {
         out.push_str("Status: typecheck passed\n");
         out.push_str("Result: source accepted by frontend pipeline\n");
     } else {
         out.push_str(&format!(
             "Status: typecheck failed with {} diagnostic(s)\n",
-            typeck.diagnostics.len()
+            diagnostics.len()
         ));
-        for (idx, diag) in typeck.diagnostics.iter().enumerate() {
-            out.push_str(&format!("{}. {}\n", idx + 1, diag.message));
+        for (idx, msg) in diagnostics.iter().enumerate() {
+            out.push_str(&format!("{}. {}\n", idx + 1, msg));
         }
     }
 
     out
 }
 
+#[wasm_bindgen]
+pub fn run_playground(source: &str) -> String {
+    let (token_count, ast, diagnostics) = match compile_frontend(source) {
+        Ok(res) => res,
+        Err(msg) => {
+            return format!(
+                "{{\"ok\":false,\"tokens\":0,\"frontend_status\":{},\"diagnostics\":[{}],\"runtime_ok\":false,\"exit_code\":1,\"stdout\":\"\",\"stderr\":\"\"}}",
+                json_escape(&msg),
+                json_escape(&msg)
+            );
+        }
+    };
+
+    if !diagnostics.is_empty() {
+        let diag_json: Vec<String> = diagnostics.iter().map(|d| json_escape(d)).collect();
+        let status = format!("typecheck failed with {} diagnostic(s)", diagnostics.len());
+        return format!(
+            "{{\"ok\":false,\"tokens\":{},\"frontend_status\":{},\"diagnostics\":[{}],\"runtime_ok\":false,\"exit_code\":1,\"stdout\":\"\",\"stderr\":\"\"}}",
+            token_count,
+            json_escape(&status),
+            diag_json.join(",")
+        );
+    }
+
+    let mut evaluator = Evaluator::new(&ast);
+    match evaluator.run_main() {
+        Ok(exit_code) => format!(
+            "{{\"ok\":true,\"tokens\":{},\"frontend_status\":\"typecheck passed\",\"diagnostics\":[],\"runtime_ok\":true,\"exit_code\":{},\"stdout\":{},\"stderr\":{}}}",
+            token_count,
+            exit_code,
+            json_escape(&evaluator.stdout),
+            json_escape(&evaluator.stderr)
+        ),
+        Err(runtime_err) => {
+            let mut stderr = evaluator.stderr;
+            if !stderr.is_empty() && !stderr.ends_with('\n') {
+                stderr.push('\n');
+            }
+            stderr.push_str(&runtime_err);
+            format!(
+                "{{\"ok\":true,\"tokens\":{},\"frontend_status\":\"typecheck passed\",\"diagnostics\":[],\"runtime_ok\":false,\"exit_code\":1,\"stdout\":{},\"stderr\":{}}}",
+                token_count,
+                json_escape(&evaluator.stdout),
+                json_escape(&stderr)
+            )
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
-    use super::repl_eval;
+    use super::{repl_eval, run_playground};
 
     #[test]
     fn repl_eval_rejects_empty_source() {
@@ -61,5 +1109,154 @@ mod tests {
     fn repl_eval_reports_success_for_valid_source() {
         let output = repl_eval("forge main() -> i32 { 42 }");
         assert!(output.contains("Status: typecheck passed"));
+    }
+
+    #[test]
+    fn run_playground_executes_hello_world() {
+        let src = r#"draw std/io
+
+forge main() -> int {
+    println("Hello from Izel playground")
+    give 0
+}"#;
+        let json = run_playground(src);
+        assert!(json.contains("\"runtime_ok\":true"), "{json}");
+        assert!(json.contains("Hello from Izel playground\\n"), "{json}");
+    }
+
+    #[test]
+    fn run_playground_executes_fibonacci() {
+        let src = r#"draw std/io
+
+forge fib(n: i32) -> i32 {
+    given n <= 1 {
+        give n
+    }
+    give fib(n - 1) + fib(n - 2)
+}
+
+forge main() -> int {
+    println_int(fib(10))
+    give 0
+}"#;
+        let json = run_playground(src);
+        assert!(json.contains("\"runtime_ok\":true"), "{json}");
+        assert!(json.contains("\"stdout\":\"55\\n\""), "{json}");
+    }
+
+    #[test]
+    fn run_playground_executes_collections() {
+        let src = r#"draw std/io
+draw std::collections::*
+
+forge main() -> int {
+    let ~v = Vec::new()
+    v.push(17)
+    v.push(25)
+    println_int(v.len())
+    give 0
+}"#;
+        let json = run_playground(src);
+        assert!(json.contains("\"runtime_ok\":true"), "{json}");
+        assert!(json.contains("\"stdout\":\"2\\n\""), "{json}");
+    }
+
+    #[test]
+    fn run_playground_executes_witness_pipeline() {
+        let src = r#"draw std/io
+
+shape DemoWitness {}
+
+@proof forge prove_shape() -> Witness<DemoWitness> {
+    Witness::<DemoWitness>::new()
+}
+
+forge verified_metric(n: i32, _w: Witness<DemoWitness>) -> i32 {
+    give n - 3
+}
+
+forge main() -> int {
+    let w = prove_shape()
+    println_int(verified_metric(103, w))
+    give 0
+}"#;
+        let json = run_playground(src);
+        assert!(json.contains("\"runtime_ok\":true"), "{json}");
+        assert!(json.contains("\"stdout\":\"100\\n\""), "{json}");
+    }
+
+    #[test]
+    fn run_playground_executes_zone_arena() {
+        let src = r#"draw std/io
+
+shape FrameMetric {
+    samples: i32,
+    total_ms: i32,
+}
+
+forge average_ms(m: FrameMetric) -> i32 {
+    given m.samples <= 0 {
+        give 0
+    }
+    give m.total_ms / m.samples
+}
+
+forge main() -> int {
+    let ~summary = 0
+    zone telemetry_arena {
+        let m1 = FrameMetric { samples: 4, total_ms: 64 }
+        let m2 = FrameMetric { samples: 5, total_ms: 125 }
+        summary = average_ms(m1) + average_ms(m2)
+    }
+    println_int(summary)
+    give 0
+}"#;
+        let json = run_playground(src);
+        assert!(json.contains("\"runtime_ok\":true"), "{json}");
+        assert!(json.contains("\"stdout\":\"41\\n\""), "{json}");
+    }
+
+    #[test]
+    fn run_playground_executes_ward_shapes() {
+        let src = r#"draw std/io
+
+ward geometry {
+    shape Rect {
+        width: i32,
+        height: i32,
+    }
+
+    forge area(r: Rect) -> i32 {
+        give r.width * r.height
+    }
+
+    forge perimeter(r: Rect) -> i32 {
+        give 2 * (r.width + r.height)
+    }
+}
+
+forge main() -> int {
+    let box_a = geometry::Rect { width: 12, height: 8 }
+    println_int(geometry::area(box_a))
+    let box_b = geometry::Rect { width: 12, height: 8 }
+    println_int(geometry::perimeter(box_b))
+    give 0
+}"#;
+        let json = run_playground(src);
+        assert!(json.contains("\"runtime_ok\":true"), "{json}");
+        assert!(json.contains("\"stdout\":\"96\\n40\\n\""), "{json}");
+    }
+
+    #[test]
+    fn run_playground_guards_infinite_loops() {
+        let src = r#"forge main() -> int {
+    loop {
+        let x = 1
+    }
+    give 0
+}"#;
+        let json = run_playground(src);
+        assert!(json.contains("\"runtime_ok\":false"), "{json}");
+        assert!(json.contains("step limit"), "{json}");
     }
 }
