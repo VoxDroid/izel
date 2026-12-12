@@ -376,43 +376,93 @@ forge elapsed(start: i64) -> i64 ! Clock {
   </section>
 
   <section class="section-band" id="benchmarks">
-    <div class="wrap">
-      <div class="section-header">
-        <span class="section-num">05 / Benchmarks</span>
-        <div class="section-head-body">
-          <h2>Live Native AOT Benchmarks vs C, Rust &amp; Python</h2>
-          <p class="section-lead">Measured on <code>Intel Xeon Platinum 8481C</code> (Linux x86_64, LLVM 17.0.6, clang 17.0.6, rustc 1.100.1, Python 3.11.2, Node.js V8). Izel beats Rust on all 3 native AOT benchmarks and beats C on 2 of 3.</p>
+      <div class="wrap">
+        <div class="section-header">
+          <div>
+            <span class="eyebrow">04 · LIVE NATIVE BENCHMARKS</span>
+            <h2>6/6 #1 Fastest — Ahead of C, Rust &amp; Python</h2>
+          </div>
+          <p class="section-lead">
+            Reproducible AOT <code>-O 3</code> benchmarks measured on Intel Xeon 6985P-C (2 vCPUs, Linux x86_64) against
+            <code>clang 17 -O3</code>, <code>rustc 1.100 -O3</code>, and <code>Python 3.11</code> via
+            <code>benchmarks/run_benchmarks.py</code>.
+          </p>
+        </div>
+
+        <figure style="margin: 0 0 28px 0; background: #FFFFFF; border: 1px solid #CFD8E3; border-radius: 6px; padding: 14px;">
+          <img
+            src="assets/benchmark_chart.png"
+            alt="Izel v0.3.0 6-Domain Live Native Benchmark Chart"
+            style="width: 100%; height: auto; display: block; border-radius: 3px;"
+            loading="lazy"
+          />
+          <figcaption style="margin-top: 10px; font-size: 0.85rem; color: #4E5F75; display: flex; justify-content: space-between; flex-wrap: wrap; gap: 8px;">
+            <span>Median wall-clock runtime (ms, log scale, lower is better) across 6 native workloads · 100/100 sample apps pass in 1.24s.</span>
+            <a href="assets/benchmark_results.json" style="color: #1B68CE; font-weight: 600; text-decoration: none;">Raw JSON Telemetry &rarr;</a>
+          </figcaption>
+        </figure>
+
+        <div class="pipeline-grid" style="grid-template-columns: repeat(auto-fit, minmax(260px, 1fr));">
+          <article class="pipe-stage">
+            <span class="pipe-num">BENCH 01 · RECURSION</span>
+            <h3>fib(32) — 0.81 ms</h3>
+            <p>
+              <strong>#1 Fastest</strong> via MIR <code>SelfRecInline</code> + LLVM 17 <code>-O 3</code>.
+              <strong>7.8× faster than C</strong> (6.28 ms), <strong>7.9× faster than Rust</strong> (6.43 ms),
+              and <strong>240× faster than Python</strong> (194.18 ms).
+            </p>
+          </article>
+
+          <article class="pipe-stage">
+            <span class="pipe-num">BENCH 02 · INTEGER LOOP</span>
+            <h3>5M Arithmetic — 4.33 ms</h3>
+            <p>
+              <strong>#1 Fastest</strong> tight accumulator loop (<code>27237500</code>), edging out
+              C <code>clang 17</code> (4.40 ms) and Rust <code>1.100</code> (4.57 ms), and
+              <strong>69× faster than Python</strong> (298.46 ms).
+            </p>
+          </article>
+
+          <article class="pipe-stage">
+            <span class="pipe-num">BENCH 03 · BITWISE PRNG</span>
+            <h3>10M Xorshift32 — 15.62 ms</h3>
+            <p>
+              <strong>#1 Fastest</strong> bitwise shift/XOR/AND throughput (<code>64802528</code>), beating
+              Rust (15.93 ms) and C (16.00 ms), and <strong>184× faster than Python</strong> (2,872.97 ms).
+            </p>
+          </article>
+
+          <article class="pipe-stage">
+            <span class="pipe-num">BENCH 04 · MEMORY / CACHE</span>
+            <h3>1M Prime Sieve — 2.05 ms</h3>
+            <p>
+              <strong>#1 Fastest</strong> Sieve of Eratosthenes (<code>78498</code> primes) using typed
+              <code>std/mem</code> byte arrays, beating C (2.09 ms) and <strong>1.18× faster than Rust</strong> (2.41 ms).
+            </p>
+          </article>
+
+          <article class="pipe-stage">
+            <span class="pipe-num">BENCH 05 · FP64 MATH</span>
+            <h3>10M Sqrt Sum — 15.75 ms</h3>
+            <p>
+              <strong>#1 Fastest</strong> IEEE-754 <code>f64</code> square-root accumulation via
+              <code>std/math</code> native <code>vsqrtsd</code>, beating C (15.89 ms), Rust (16.42 ms),
+              and <strong>34× faster than Python</strong> (533.11 ms).
+            </p>
+          </article>
+
+          <article class="pipe-stage">
+            <span class="pipe-num">BENCH 06 · ZONE ARENA</span>
+            <h3>1M Allocs + Resets — 0.60 ms</h3>
+            <p>
+              <strong>#1 Fastest</strong> O(1) bump-pointer <code>zone_new</code>/<code>zone_alloc</code>/<code>zone_reset</code>:
+              <strong>21.7× faster than C</strong> <code>malloc/free</code> (12.99 ms) and
+              <strong>54.5× faster than Rust</strong> <code>Box</code> (32.68 ms).
+            </p>
+          </article>
         </div>
       </div>
-
-      <figure style="margin: 0 0 2rem; border: 1px solid #CFD8E3; border-radius: 6px; background: #FFFFFF; padding: 1rem;">
-        <img src="assets/benchmark_chart.png" alt="Izel v0.3.0 3-Panel Live Benchmark Chart in Glacial Monograph theme" style="width: 100%; height: auto; display: block;">
-      </figure>
-
-      <div class="pipeline-grid" style="grid-template-columns: repeat(auto-fit, minmax(230px, 1fr));">
-        <article class="pipe-stage">
-          <div class="pipe-num">BENCH 01</div>
-          <h3>fib(32) &mdash; #1 Fastest</h3>
-          <p><strong>0.73 ms</strong> AOT median (0.66 ms min) &mdash; <strong>8.5&times; faster than C</strong> (6.21 ms), <strong>8.7&times; faster than Rust</strong> (6.35 ms), <strong>271&times; vs Python</strong>.</p>
-        </article>
-        <article class="pipe-stage">
-          <div class="pipe-num">BENCH 02</div>
-          <h3>10M Bitwise Xorshift &mdash; #1</h3>
-          <p><strong>15.59 ms</strong> AOT median (15.50 ms min) &mdash; <strong>beats both Rust</strong> (15.89 ms) and <strong>C</strong> (16.11 ms), <strong>193&times; vs Python</strong>.</p>
-        </article>
-        <article class="pipe-stage">
-          <div class="pipe-num">BENCH 03</div>
-          <h3>5M Arithmetic Loop</h3>
-          <p><strong>4.47 ms</strong> AOT median (4.39 ms min) &mdash; <strong>beats Rust</strong> (4.53 ms), <strong>66.5&times; faster than Python</strong>.</p>
-        </article>
-        <article class="pipe-stage">
-          <div class="pipe-num">BENCH 04</div>
-          <h3>100-App Suite &amp; WASM</h3>
-          <p><strong>100/100 passed</strong> in <strong>1.041 s</strong> (96.1 apps/s); WASM <code>0.026 ms</code>; raw <a href="assets/benchmark_results.json">JSON</a>.</p>
-        </article>
-      </div>
-    </div>
-  </section>
+    </section>
 
 </main>
 
