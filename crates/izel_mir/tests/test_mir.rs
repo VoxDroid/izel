@@ -1003,3 +1003,53 @@ fn licm_skips_non_dominating_merge_edge() {
     assert!(body.blocks[else_bb].instructions.is_empty());
     assert_eq!(body.blocks[inner_then].instructions.len(), 1);
 }
+
+#[test]
+fn licm_does_not_hoist_write_to_outer_defined_local() {
+    let mut body = MirBody::new();
+    body.locals.push(LocalData {
+        name: "found".into(),
+        ty: Type::Prim(PrimType::I32),
+    });
+    let pre = body.entry;
+    let empty_bb = || BasicBlock {
+        instructions: vec![],
+        terminator: None,
+    };
+    let header = body.blocks.add_node(empty_bb());
+    let body_bb = body.blocks.add_node(empty_bb());
+    let exit = body.blocks.add_node(empty_bb());
+
+    body.blocks[pre].instructions.push(Instruction::Assign(
+        Local(0),
+        Rvalue::Use(Operand::Constant(Constant::Int(0))),
+    ));
+    body.blocks[pre].terminator = Some(Terminator::Goto(header));
+    body.blocks
+        .add_edge(pre, header, ControlFlow::Unconditional);
+
+    body.blocks[header].terminator = Some(Terminator::SwitchInt(
+        Operand::Copy(Local(0)),
+        vec![(0, body_bb)],
+        exit,
+    ));
+    body.blocks
+        .add_edge(header, body_bb, ControlFlow::Unconditional);
+    body.blocks
+        .add_edge(header, exit, ControlFlow::Unconditional);
+
+    body.blocks[body_bb].instructions.push(Instruction::Assign(
+        Local(0),
+        Rvalue::Use(Operand::Constant(Constant::Int(1))),
+    ));
+    body.blocks[body_bb].terminator = Some(Terminator::Goto(header));
+    body.blocks
+        .add_edge(body_bb, header, ControlFlow::Unconditional);
+
+    body.blocks[exit].terminator = Some(Terminator::Return(Some(Operand::Copy(Local(0)))));
+
+    let changed = Licm::run_changed(&mut body);
+    assert!(!changed, "must not hoist write to outer-defined local");
+    assert_eq!(body.blocks[pre].instructions.len(), 1);
+    assert_eq!(body.blocks[body_bb].instructions.len(), 1);
+}

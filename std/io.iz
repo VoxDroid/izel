@@ -204,3 +204,9 @@ forge str_byte_at(s: str, idx: int) -> int
 
 @intrinsic("str_len")
 forge str_len(s: str) -> int
+
+@intrinsic("native_write_file")
+forge native_write_file(path: str, content: str) -> int
+
+@intrinsic("native_append_file")
+forge native_append_file(path: str, content: str) -> int
