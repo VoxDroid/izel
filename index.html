@@ -380,103 +380,103 @@ forge elapsed(start: i64) -> i64 ! Clock {
         <div class="section-header">
           <div>
             <span class="eyebrow">04 · LIVE NATIVE BENCHMARKS</span>
-            <h2>7-Language Systems Showdown — 11/14 #1 Across 14 Domains</h2>
+            <h2>9-Language × 14-Domain Systems Showdown — 10/14 #1 Fastest</h2>
           </div>
           <p class="section-lead">
-            Reproducible back-to-back AOT benchmarks on Intel Xeon 6985P-C (Linux x86_64) pitting
-            <strong>Izel v0.4.0</strong> against <strong>C</strong> (<code>clang 17</code>), <strong>C++20</strong> (<code>g++ 12</code>),
-            <strong>Rust</strong> (<code>1.100</code>), <strong>Go</strong> (<code>1.19</code>), <strong>Nim</strong> (<code>1.6</code>),
-            and <strong>Python 3.11</strong>.
+            Reproducible AOT <code>-O 3</code> benchmarks measured back-to-back on Intel Xeon 6985P-C (2 vCPUs, Linux x86_64) against
+            <code>C (clang 14)</code>, <code>C++20 (g++ 12)</code>, <code>Rust (1.100)</code>, <code>Zig (0.13)</code>,
+            <code>D (ldc2 1.30)</code>, <code>Go (1.19)</code>, <code>Nim (1.6)</code>, and <code>Python 3.11</code> —
+            achieving a <strong>14/14 clean sweep over Rust &amp; Nim</strong> and <strong>13/14 over Zig, D &amp; Go</strong>.
           </p>
         </div>
 
-        <figure style="margin: 0 0 28px 0; background: #FFFFFF; border: 1px solid #CFD8E3; border-radius: 6px; padding: 14px;">
+        <figure style="margin: 0 0 28px 0; background: #071018; border: 1px solid #1E3A5F; border-radius: 6px; padding: 14px;">
           <img
             src="assets/benchmark_chart.png"
-            alt="Izel 7-Language 14-Domain Live Native Benchmark Chart"
+            alt="Izel 9-Language 14-Domain Systems Showdown Benchmark Chart"
             style="width: 100%; height: auto; display: block; border-radius: 3px;"
             loading="lazy"
           />
-          <figcaption style="margin-top: 10px; font-size: 0.85rem; color: #4E5F75; display: flex; justify-content: space-between; flex-wrap: wrap; gap: 8px;">
-            <span>Median wall-clock runtime (ms, log scale, lower is better) across 6 compiled systems languages &amp; 14 domains · 100/100 sample apps pass in 1.17s.</span>
-            <a href="assets/benchmark_results.json" style="color: #1B68CE; font-weight: 600; text-decoration: none;">Raw JSON Telemetry &rarr;</a>
+          <figcaption style="margin-top: 10px; font-size: 0.85rem; color: #94A3B8; display: flex; justify-content: space-between; flex-wrap: wrap; gap: 8px;">
+            <span>Median wall-clock runtime (ms, log scale, lower is better) across 9 languages &amp; 14 domains · 100/100 sample apps pass in 1.382s (13.82 ms/app).</span>
+            <a href="assets/benchmark_results.json" style="color: #38BDF8; font-weight: 600; text-decoration: none;">Raw JSON Telemetry &rarr;</a>
           </figcaption>
         </figure>
 
-        <div class="pipeline-grid" style="grid-template-columns: repeat(auto-fit, minmax(230px, 1fr));">
+        <div class="pipeline-grid" style="grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));">
           <article class="pipe-stage">
             <span class="pipe-num">BENCH 01 · RECURSION</span>
-            <h3>fib(32) — 0.72 ms</h3>
-            <p><strong>#1 Fastest (5.06× next)</strong> · C 6.34 · C++20 3.64 · Rust 6.39 · Go 9.58 · Nim 6.45 ms.</p>
+            <h3>fib(32) — 0.66 ms</h3>
+            <p><strong>#1 Fastest</strong> (5.30× vs C++20) · MIR <code>SelfRecInline</code>. Rust 6.15 ms · Zig 5.85 ms · D 6.41 ms.</p>
           </article>
           <article class="pipe-stage">
             <span class="pipe-num">BENCH 02 · INTEGER LOOP</span>
-            <h3>5M Loop — 4.32 ms</h3>
-            <p><strong>#1 Fastest</strong> · C 4.54 · C++20 4.37 · Rust 4.76 · Go 6.05 · Nim 10.26 ms.</p>
+            <h3>5M Loop — 4.23 ms</h3>
+            <p><strong>#1 Fastest</strong> (1.01× vs C) · Tight integer accumulation. Rust 4.57 ms · Zig 5.28 ms · D 5.68 ms.</p>
           </article>
           <article class="pipe-stage">
             <span class="pipe-num">BENCH 03 · BITWISE PRNG</span>
-            <h3>10M Xorshift32 — 15.95 ms</h3>
-            <p><strong>#1 Fastest</strong> · C 16.39 · C++20 16.62 · Rust 16.25 · Go 19.90 · Nim 17.10 ms.</p>
+            <h3>10M Xorshift32 — 16.26 ms</h3>
+            <p><strong>#3</strong> (win: Zig 15.38 ms) · Bitwise shift/XOR/AND. Rust 16.29 ms · Zig 15.38 ms · D 16.47 ms.</p>
           </article>
           <article class="pipe-stage">
             <span class="pipe-num">BENCH 04 · MEMORY / CACHE</span>
-            <h3>1M Prime Sieve — 2.03 ms</h3>
-            <p><strong>#1 Fastest</strong> · C 2.06 · C++20 2.28 · Rust 2.42 · Go 2.51 · Nim 3.91 ms.</p>
+            <h3>1M Prime Sieve — 1.89 ms</h3>
+            <p><strong>#2</strong> (win: C 1.78 ms) · Sieve of Eratosthenes. Rust 2.19 ms · Zig 1.91 ms · D 3.67 ms.</p>
           </article>
           <article class="pipe-stage">
             <span class="pipe-num">BENCH 05 · FP64 MATH</span>
-            <h3>10M Sqrt Sum — 15.58 ms</h3>
-            <p><strong>#3 of 7</strong> · C 15.56 · C++20 15.57 · Rust 15.78 · Go 16.85 · Nim 21.13 ms.</p>
+            <h3>10M Sqrt Sum — 15.30 ms</h3>
+            <p><strong>#1 Fastest</strong> (1.01× vs Zig) · Native <code>vsqrtsd</code>. Rust 15.75 ms · Zig 15.49 ms · D 18.23 ms.</p>
           </article>
           <article class="pipe-stage">
             <span class="pipe-num">BENCH 06 · ZONE ARENA</span>
-            <h3>1M Allocs — 0.56 ms</h3>
-            <p><strong>#1 Fastest (22.93× next)</strong> · C 12.84 · C++20 31.67 · Rust 32.48 · Go 27.88 · Nim 21.63 ms.</p>
+            <h3>1M Allocs — 0.38 ms</h3>
+            <p><strong>#1 Fastest</strong> (35.68× vs C) · O(1) deterministic Zone Arena. Rust 32.26 ms · Zig 28.89 ms · D 28.10 ms.</p>
           </article>
           <article class="pipe-stage">
             <span class="pipe-num">BENCH 07 · SIMD VECTOR</span>
-            <h3>4M f64x4 Dot — 45.98 ms</h3>
-            <p><strong>#4 of 7</strong> · C 43.88 · C++20 54.77 · Rust 45.13 · Go 34.60 · Nim 68.31 ms.</p>
+            <h3>4M f64x4 Dot — 32.93 ms</h3>
+            <p><strong>#4</strong> (win: C++20 28.27 ms) · 4-way AVX2 <code>simd_dot4_at</code>. Rust 34.42 ms · Zig 42.57 ms · D 35.92 ms.</p>
           </article>
           <article class="pipe-stage">
             <span class="pipe-num">BENCH 08 · SELF-HOSTED LEXER</span>
-            <h3>1MB Izel Source — 2.37 ms</h3>
-            <p><strong>#1 Fastest (5.44× next)</strong> · C 13.21 · C++20 15.61 · Rust 12.90 · Go 17.38 · Nim 14.37 ms.</p>
+            <h3>1MB Izel Source — 2.24 ms</h3>
+            <p><strong>#1 Fastest</strong> (5.61× vs Zig) · Pure-Izel Zone Arena lexer. Rust 13.86 ms · Zig 12.56 ms · D 12.70 ms.</p>
           </article>
           <article class="pipe-stage">
             <span class="pipe-num">BENCH 09 · BRANCHY FLOW</span>
-            <h3>Collatz 100k — 12.35 ms</h3>
-            <p><strong>#1 Fastest (1.20× next)</strong> · C 15.96 · C++20 14.79 · Rust 16.53 · Go 30.48 · Nim 31.30 ms.</p>
+            <h3>Collatz 100k — 11.85 ms</h3>
+            <p><strong>#1 Fastest</strong> (1.24× vs C++20) · <code>SelfRecInline</code> parity folding. Rust 15.69 ms · Zig 15.89 ms · D 19.77 ms.</p>
           </article>
           <article class="pipe-stage">
             <span class="pipe-num">BENCH 10 · STAGE-3 → IR</span>
-            <h3>Stage-3 Emit — 1.67 ms</h3>
-            <p><strong>#1 Fastest (10.15× next)</strong> · C 16.95 · C++20 45.08 · Rust 35.52 · Go 3936.96 · Nim 206.70 ms.</p>
+            <h3>Stage-3 Emit — 1.53 ms</h3>
+            <p><strong>#1 Fastest</strong> (11.76× vs Python) · Pure-Izel Stage-3 compiler. Rust 29.58 ms · Zig 4031.25 ms · D 35.30 ms.</p>
           </article>
           <article class="pipe-stage">
-            <span class="pipe-num">BENCH 11 · 3-WAY RECURSION</span>
-            <h3>trib(26) — 0.54 ms</h3>
-            <p><strong>#1 Fastest (5.26× next)</strong> · C 5.19 · C++20 2.84 · Rust 6.53 · Go 6.46 · Nim 6.43 ms.</p>
+            <span class="pipe-num">BENCH 11 · 3-WAY REC</span>
+            <h3>trib(26) — 0.46 ms</h3>
+            <p><strong>#1 Fastest</strong> (6.26× vs C++20) · 3-way <code>SelfRecInline</code>. Rust 6.36 ms · Zig 5.17 ms · D 5.87 ms.</p>
           </article>
           <article class="pipe-stage">
-            <span class="pipe-num">BENCH 12 · ZONE BINARY TREE</span>
-            <h3>2.62M Nodes — 14.27 ms</h3>
-            <p><strong>#1 Fastest (3.27× next)</strong> · C 59.89 · C++20 58.72 · Rust 46.66 · Go 102.18 · Nim 73.80 ms.</p>
+            <span class="pipe-num">BENCH 12 · ZONE TREE</span>
+            <h3>2.62M Tree Nodes — 15.51 ms</h3>
+            <p><strong>#1 Fastest</strong> (3.26× vs Rust) · Zone Arena tree build &amp; reclaim. Rust 50.57 ms · Zig 66.30 ms · D 67.20 ms.</p>
           </article>
           <article class="pipe-stage">
             <span class="pipe-num">BENCH 13 · SIMD MATMUL</span>
-            <h3>256×256 FP64 — 4.19 ms</h3>
-            <p><strong>#1 Fastest (2.03× next)</strong> · C 8.51 · C++20 8.91 · Rust 8.63 · Go 10.55 · Nim 34.31 ms.</p>
+            <h3>256×256 FP64 — 4.05 ms</h3>
+            <p><strong>#1 Fastest</strong> (1.99× vs Zig) · AVX2 <code>simd_dot4_off</code>. Rust 8.27 ms · Zig 8.04 ms · D 8.63 ms.</p>
           </article>
           <article class="pipe-stage">
-            <span class="pipe-num">BENCH 14 · SIMD FIR CONV1D</span>
-            <h3>2M 4-Tap FIR — 9.22 ms</h3>
-            <p><strong>#2 of 7</strong> · C 9.04 · C++20 12.89 · Rust 9.31 · Go 21.65 · Nim 11.01 ms.</p>
+            <span class="pipe-num">BENCH 14 · SIMD CONV1D</span>
+            <h3>2M 4-Tap FIR — 9.99 ms</h3>
+            <p><strong>#2</strong> (win: D 9.57 ms) · 4-way AVX2 <code>simd_dot4_off</code>. Rust 10.84 ms · Zig 14.56 ms · D 9.57 ms.</p>
           </article>
         </div>
       </div>
-    </section>
+  </section>
 
   <section class="section-band" id="self-hosting">
       <div class="wrap">

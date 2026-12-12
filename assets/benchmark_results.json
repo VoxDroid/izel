@@ -6,712 +6,886 @@
     "cpu_model": "Intel(R) Xeon(R) 6985P-C",
     "izelc": "izelc 0.4.0",
     "rustc": "rustc 1.100.1 (20ddd0171 2026-11-25)",
-    "clang": "clang version 17.0.6 (https://github.com/llvm/llvm-project 6009708b4367171ccdbf4b5905cb6a803753fe18)",
+    "clang": "Debian clang version 14.0.6",
     "python3": "Python 3.11.2",
-    "node": "v18.20.4"
+    "node": "v18.20.4",
+    "gpp": "g++ (Debian 12.2.0-14+deb12u1) 12.2.0",
+    "go": "go version go1.19.8 linux/amd64",
+    "nim": "Nim Compiler Version 1.6.10 [Linux: amd64]",
+    "zig": "zig 0.13.0",
+    "ldc2": "LDC - the LLVM D compiler (1.30.0):"
   },
   "fib32": {
     "izel_aot_O3": {
-      "median_ms": 0.72,
-      "mean_ms": 0.75,
-      "min_ms": 0.7,
+      "median_ms": 0.66,
+      "mean_ms": 0.68,
+      "min_ms": 0.63,
       "runs": 7
     },
     "izel_llvm17_jit_O3": {
-      "median_ms": 34.86,
-      "mean_ms": 34.57,
-      "min_ms": 33.18,
+      "median_ms": 29.66,
+      "mean_ms": 29.68,
+      "min_ms": 29.14,
       "runs": 7
     },
     "c_clang17_O3": {
-      "median_ms": 6.34,
-      "mean_ms": 6.29,
-      "min_ms": 6.17,
+      "median_ms": 5.57,
+      "mean_ms": 5.59,
+      "min_ms": 5.54,
       "runs": 7
     },
     "rust_O3": {
-      "median_ms": 6.39,
-      "mean_ms": 6.39,
-      "min_ms": 6.35,
+      "median_ms": 6.15,
+      "mean_ms": 6.17,
+      "min_ms": 6.13,
       "runs": 7
     },
     "python_3_11": {
-      "median_ms": 194.02,
-      "mean_ms": 194.03,
-      "min_ms": 188.73,
+      "median_ms": 195.16,
+      "mean_ms": 197.52,
+      "min_ms": 193.0,
       "runs": 5
     },
     "cpp_gpp12_O3": {
-      "median_ms": 3.64,
-      "mean_ms": 3.62,
-      "min_ms": 3.55,
+      "median_ms": 3.5,
+      "mean_ms": 3.5,
+      "min_ms": 3.46,
       "runs": 7
     },
     "go_1_19": {
-      "median_ms": 9.58,
-      "mean_ms": 9.59,
-      "min_ms": 9.29,
+      "median_ms": 9.15,
+      "mean_ms": 9.19,
+      "min_ms": 9.11,
       "runs": 7
     },
     "nim_1_6_release": {
-      "median_ms": 6.45,
-      "mean_ms": 6.54,
-      "min_ms": 6.34,
+      "median_ms": 6.3,
+      "mean_ms": 6.3,
+      "min_ms": 6.26,
+      "runs": 7
+    },
+    "zig_0_13_fast": {
+      "median_ms": 5.85,
+      "mean_ms": 5.86,
+      "min_ms": 5.83,
+      "runs": 7
+    },
+    "d_ldc2_O3": {
+      "median_ms": 6.41,
+      "mean_ms": 6.46,
+      "min_ms": 6.32,
       "runs": 7
     }
   },
   "loop_5m": {
     "expected_output": "27237500",
     "izel_aot_O3": {
-      "median_ms": 4.32,
-      "mean_ms": 4.46,
-      "min_ms": 4.27,
+      "median_ms": 4.23,
+      "mean_ms": 4.23,
+      "min_ms": 4.16,
       "runs": 7
     },
     "izel_llvm17_jit_O3": {
-      "median_ms": 41.15,
-      "mean_ms": 46.64,
-      "min_ms": 40.2,
+      "median_ms": 41.19,
+      "mean_ms": 40.79,
+      "min_ms": 39.98,
       "runs": 7
     },
     "c_clang17_O3": {
-      "median_ms": 4.54,
-      "mean_ms": 4.53,
-      "min_ms": 4.48,
+      "median_ms": 4.29,
+      "mean_ms": 4.28,
+      "min_ms": 4.18,
       "runs": 7
     },
     "rust_O3": {
-      "median_ms": 4.76,
-      "mean_ms": 4.76,
-      "min_ms": 4.69,
+      "median_ms": 4.57,
+      "mean_ms": 4.62,
+      "min_ms": 4.45,
       "runs": 7
     },
     "python_3_11": {
-      "median_ms": 308.97,
-      "mean_ms": 308.91,
-      "min_ms": 297.0,
+      "median_ms": 304.97,
+      "mean_ms": 307.57,
+      "min_ms": 298.22,
       "runs": 5
     },
+    "expected": "27237500",
     "cpp_gpp12_O3": {
-      "median_ms": 4.37,
-      "mean_ms": 4.41,
-      "min_ms": 4.33,
+      "median_ms": 4.57,
+      "mean_ms": 4.64,
+      "min_ms": 4.52,
       "runs": 7
     },
     "go_1_19": {
-      "median_ms": 6.05,
-      "mean_ms": 6.08,
-      "min_ms": 5.97,
+      "median_ms": 6.39,
+      "mean_ms": 6.42,
+      "min_ms": 6.31,
       "runs": 7
     },
     "nim_1_6_release": {
-      "median_ms": 10.26,
-      "mean_ms": 10.31,
-      "min_ms": 10.22,
+      "median_ms": 10.49,
+      "mean_ms": 10.56,
+      "min_ms": 10.44,
+      "runs": 7
+    },
+    "zig_0_13_fast": {
+      "median_ms": 5.28,
+      "mean_ms": 5.47,
+      "min_ms": 5.24,
+      "runs": 7
+    },
+    "d_ldc2_O3": {
+      "median_ms": 5.68,
+      "mean_ms": 5.7,
+      "min_ms": 5.63,
       "runs": 7
     }
   },
   "xorshift_10m": {
     "expected": "64802528",
     "izel_aot_O3": {
-      "median_ms": 15.95,
-      "mean_ms": 15.98,
-      "min_ms": 15.78,
+      "median_ms": 16.26,
+      "mean_ms": 16.22,
+      "min_ms": 15.98,
       "runs": 7
     },
     "c_clang17_O3": {
-      "median_ms": 16.39,
-      "mean_ms": 16.39,
-      "min_ms": 16.31,
+      "median_ms": 16.54,
+      "mean_ms": 16.5,
+      "min_ms": 16.24,
       "runs": 7
     },
     "rust_O3": {
-      "median_ms": 16.25,
-      "mean_ms": 16.24,
-      "min_ms": 16.07,
+      "median_ms": 16.29,
+      "mean_ms": 16.31,
+      "min_ms": 16.04,
       "runs": 7
     },
     "python_3_11": {
-      "median_ms": 2930.21,
-      "mean_ms": 2922.54,
-      "min_ms": 2897.05,
+      "median_ms": 3045.35,
+      "mean_ms": 3107.33,
+      "min_ms": 2972.78,
       "runs": 3
     },
     "cpp_gpp12_O3": {
-      "median_ms": 16.62,
-      "mean_ms": 16.62,
-      "min_ms": 16.34,
+      "median_ms": 16.01,
+      "mean_ms": 15.99,
+      "min_ms": 15.66,
       "runs": 7
     },
     "go_1_19": {
-      "median_ms": 19.9,
-      "mean_ms": 19.78,
-      "min_ms": 19.46,
+      "median_ms": 19.11,
+      "mean_ms": 19.17,
+      "min_ms": 18.77,
       "runs": 7
     },
     "nim_1_6_release": {
-      "median_ms": 17.1,
-      "mean_ms": 17.19,
-      "min_ms": 17.06,
+      "median_ms": 17.08,
+      "mean_ms": 17.11,
+      "min_ms": 16.89,
+      "runs": 7
+    },
+    "zig_0_13_fast": {
+      "median_ms": 15.38,
+      "mean_ms": 15.4,
+      "min_ms": 15.33,
+      "runs": 7
+    },
+    "d_ldc2_O3": {
+      "median_ms": 16.47,
+      "mean_ms": 16.5,
+      "min_ms": 16.4,
       "runs": 7
     }
   },
   "sieve_1m": {
     "expected": "78498",
     "izel_aot_O3": {
-      "median_ms": 2.03,
-      "mean_ms": 2.07,
-      "min_ms": 1.98,
+      "median_ms": 1.89,
+      "mean_ms": 1.89,
+      "min_ms": 1.84,
       "runs": 7
     },
     "c_clang17_O3": {
-      "median_ms": 2.06,
-      "mean_ms": 2.06,
-      "min_ms": 2.02,
+      "median_ms": 1.78,
+      "mean_ms": 1.79,
+      "min_ms": 1.76,
       "runs": 7
     },
     "rust_O3": {
-      "median_ms": 2.42,
-      "mean_ms": 2.43,
-      "min_ms": 2.38,
+      "median_ms": 2.19,
+      "mean_ms": 2.2,
+      "min_ms": 2.17,
       "runs": 7
     },
     "python_3_11": {
-      "median_ms": 30.53,
-      "mean_ms": 31.33,
-      "min_ms": 29.94,
+      "median_ms": 29.33,
+      "mean_ms": 29.44,
+      "min_ms": 29.18,
       "runs": 5
     },
     "cpp_gpp12_O3": {
-      "median_ms": 2.28,
-      "mean_ms": 2.37,
+      "median_ms": 2.29,
+      "mean_ms": 2.34,
       "min_ms": 2.23,
       "runs": 7
     },
     "go_1_19": {
-      "median_ms": 2.51,
-      "mean_ms": 2.51,
-      "min_ms": 2.4,
+      "median_ms": 3.18,
+      "mean_ms": 3.29,
+      "min_ms": 3.0,
       "runs": 7
     },
     "nim_1_6_release": {
-      "median_ms": 3.91,
-      "mean_ms": 3.93,
-      "min_ms": 3.87,
+      "median_ms": 4.32,
+      "mean_ms": 4.34,
+      "min_ms": 4.19,
+      "runs": 7
+    },
+    "zig_0_13_fast": {
+      "median_ms": 1.91,
+      "mean_ms": 1.92,
+      "min_ms": 1.84,
+      "runs": 7
+    },
+    "d_ldc2_O3": {
+      "median_ms": 3.67,
+      "mean_ms": 3.68,
+      "min_ms": 3.57,
       "runs": 7
     }
   },
   "fp_sqrt_10m": {
     "expected": "21081852648.716972",
     "izel_aot_O3": {
-      "median_ms": 15.58,
-      "mean_ms": 15.66,
-      "min_ms": 15.48,
+      "median_ms": 15.3,
+      "mean_ms": 15.32,
+      "min_ms": 15.22,
       "runs": 7
     },
     "c_clang17_O3": {
-      "median_ms": 15.56,
-      "mean_ms": 15.62,
-      "min_ms": 15.39,
+      "median_ms": 15.55,
+      "mean_ms": 15.55,
+      "min_ms": 15.27,
       "runs": 7
     },
     "rust_O3": {
-      "median_ms": 15.78,
-      "mean_ms": 15.97,
-      "min_ms": 15.55,
+      "median_ms": 15.75,
+      "mean_ms": 15.68,
+      "min_ms": 15.34,
       "runs": 7
     },
     "python_3_11": {
-      "median_ms": 540.67,
-      "mean_ms": 535.11,
-      "min_ms": 504.73,
+      "median_ms": 523.41,
+      "mean_ms": 516.41,
+      "min_ms": 501.72,
       "runs": 3
     },
     "cpp_gpp12_O3": {
-      "median_ms": 15.57,
-      "mean_ms": 15.87,
-      "min_ms": 15.53,
+      "median_ms": 15.81,
+      "mean_ms": 15.74,
+      "min_ms": 15.36,
       "runs": 7
     },
     "go_1_19": {
-      "median_ms": 16.85,
-      "mean_ms": 16.8,
-      "min_ms": 16.19,
+      "median_ms": 16.27,
+      "mean_ms": 16.45,
+      "min_ms": 16.06,
       "runs": 7
     },
     "nim_1_6_release": {
-      "median_ms": 21.13,
-      "mean_ms": 21.18,
-      "min_ms": 21.0,
+      "median_ms": 20.99,
+      "mean_ms": 21.0,
+      "min_ms": 20.76,
+      "runs": 7
+    },
+    "zig_0_13_fast": {
+      "median_ms": 15.49,
+      "mean_ms": 15.49,
+      "min_ms": 15.38,
+      "runs": 7
+    },
+    "d_ldc2_O3": {
+      "median_ms": 18.23,
+      "mean_ms": 17.94,
+      "min_ms": 16.43,
       "runs": 7
     }
   },
   "zone_arena_1m": {
     "expected": "340768960",
     "izel_aot_O3": {
-      "median_ms": 0.56,
-      "mean_ms": 0.57,
-      "min_ms": 0.5,
+      "median_ms": 0.38,
+      "mean_ms": 0.4,
+      "min_ms": 0.37,
       "runs": 7
     },
     "c_clang17_O3": {
-      "median_ms": 12.84,
-      "mean_ms": 13.2,
-      "min_ms": 12.55,
+      "median_ms": 13.56,
+      "mean_ms": 13.54,
+      "min_ms": 13.44,
       "runs": 7
     },
     "rust_O3": {
-      "median_ms": 32.48,
-      "mean_ms": 32.53,
-      "min_ms": 32.01,
+      "median_ms": 32.26,
+      "mean_ms": 32.17,
+      "min_ms": 31.82,
       "runs": 7
     },
     "python_3_11": {
-      "median_ms": 273.49,
-      "mean_ms": 274.66,
-      "min_ms": 273.12,
+      "median_ms": 270.89,
+      "mean_ms": 270.13,
+      "min_ms": 267.07,
       "runs": 3
     },
     "cpp_gpp12_O3": {
-      "median_ms": 31.67,
-      "mean_ms": 31.63,
-      "min_ms": 31.36,
+      "median_ms": 34.01,
+      "mean_ms": 34.06,
+      "min_ms": 33.3,
       "runs": 7
     },
     "go_1_19": {
-      "median_ms": 27.88,
-      "mean_ms": 28.16,
-      "min_ms": 27.05,
+      "median_ms": 27.96,
+      "mean_ms": 28.17,
+      "min_ms": 27.37,
       "runs": 5
     },
     "nim_1_6_release": {
-      "median_ms": 21.63,
-      "mean_ms": 21.59,
-      "min_ms": 21.29,
+      "median_ms": 20.01,
+      "mean_ms": 20.01,
+      "min_ms": 19.5,
       "runs": 5
+    },
+    "zig_0_13_fast": {
+      "median_ms": 28.89,
+      "mean_ms": 28.88,
+      "min_ms": 28.72,
+      "runs": 7
+    },
+    "d_ldc2_O3": {
+      "median_ms": 28.1,
+      "mean_ms": 28.12,
+      "min_ms": 27.92,
+      "runs": 7
     }
   },
   "simd_dot_4m": {
     "expected": "314000000.000000",
     "izel_aot_O3": {
-      "median_ms": 45.98,
-      "mean_ms": 45.61,
-      "min_ms": 44.12,
+      "median_ms": 32.93,
+      "mean_ms": 34.14,
+      "min_ms": 31.48,
       "runs": 7
     },
     "c_clang17_O3": {
-      "median_ms": 43.88,
-      "mean_ms": 43.48,
-      "min_ms": 41.94,
+      "median_ms": 32.82,
+      "mean_ms": 32.96,
+      "min_ms": 32.6,
       "runs": 7
     },
     "rust_O3": {
-      "median_ms": 45.13,
-      "mean_ms": 44.94,
-      "min_ms": 44.12,
+      "median_ms": 34.42,
+      "mean_ms": 34.69,
+      "min_ms": 34.11,
       "runs": 7
     },
     "python_3_11": {
-      "median_ms": 753.82,
-      "mean_ms": 753.32,
-      "min_ms": 744.78,
+      "median_ms": 684.64,
+      "mean_ms": 680.1,
+      "min_ms": 670.23,
       "runs": 3
     },
     "cpp_gpp12_O3": {
-      "median_ms": 54.77,
-      "mean_ms": 52.05,
-      "min_ms": 41.57,
+      "median_ms": 28.27,
+      "mean_ms": 28.22,
+      "min_ms": 26.69,
       "runs": 7
     },
     "go_1_19": {
-      "median_ms": 34.6,
-      "mean_ms": 45.13,
-      "min_ms": 29.46,
+      "median_ms": 30.67,
+      "mean_ms": 37.1,
+      "min_ms": 19.51,
       "runs": 7
     },
     "nim_1_6_release": {
-      "median_ms": 68.31,
-      "mean_ms": 68.23,
-      "min_ms": 66.87,
+      "median_ms": 54.77,
+      "mean_ms": 56.88,
+      "min_ms": 52.61,
+      "runs": 7
+    },
+    "zig_0_13_fast": {
+      "median_ms": 42.57,
+      "mean_ms": 42.29,
+      "min_ms": 40.26,
+      "runs": 7
+    },
+    "d_ldc2_O3": {
+      "median_ms": 35.92,
+      "mean_ms": 35.31,
+      "min_ms": 30.19,
       "runs": 7
     }
   },
   "selfhost_lexer_1mb": {
     "expected": "380000",
     "izel_aot_O3": {
-      "median_ms": 2.37,
-      "mean_ms": 2.44,
-      "min_ms": 2.3,
+      "median_ms": 2.24,
+      "mean_ms": 2.27,
+      "min_ms": 2.16,
       "runs": 7
     },
     "c_clang17_O3": {
-      "median_ms": 13.21,
-      "mean_ms": 13.51,
-      "min_ms": 13.1,
+      "median_ms": 13.24,
+      "mean_ms": 13.36,
+      "min_ms": 13.09,
       "runs": 7
     },
     "rust_O3": {
-      "median_ms": 12.9,
-      "mean_ms": 13.04,
-      "min_ms": 12.83,
+      "median_ms": 13.86,
+      "mean_ms": 13.72,
+      "min_ms": 12.97,
       "runs": 7
     },
     "python_3_11": {
-      "median_ms": 177.55,
-      "mean_ms": 180.15,
-      "min_ms": 171.29,
+      "median_ms": 178.39,
+      "mean_ms": 178.23,
+      "min_ms": 170.03,
       "runs": 3
     },
     "cpp_gpp12_O3": {
-      "median_ms": 15.61,
-      "mean_ms": 16.62,
-      "min_ms": 14.68,
+      "median_ms": 15.69,
+      "mean_ms": 17.44,
+      "min_ms": 15.25,
       "runs": 7
     },
     "go_1_19": {
-      "median_ms": 17.38,
-      "mean_ms": 17.37,
-      "min_ms": 16.46,
+      "median_ms": 18.62,
+      "mean_ms": 18.72,
+      "min_ms": 17.67,
       "runs": 5
     },
     "nim_1_6_release": {
-      "median_ms": 14.37,
-      "mean_ms": 14.97,
-      "min_ms": 14.3,
+      "median_ms": 15.42,
+      "mean_ms": 15.84,
+      "min_ms": 14.73,
       "runs": 5
+    },
+    "zig_0_13_fast": {
+      "median_ms": 12.56,
+      "mean_ms": 12.8,
+      "min_ms": 11.92,
+      "runs": 7
+    },
+    "d_ldc2_O3": {
+      "median_ms": 12.7,
+      "mean_ms": 12.67,
+      "min_ms": 12.43,
+      "runs": 7
     }
   },
   "collatz_100k": {
     "expected": "10753840",
     "izel_aot_O3": {
-      "median_ms": 12.35,
-      "mean_ms": 12.37,
-      "min_ms": 12.3,
+      "median_ms": 11.85,
+      "mean_ms": 12.02,
+      "min_ms": 11.7,
       "runs": 7
     },
     "c_clang17_O3": {
-      "median_ms": 15.96,
-      "mean_ms": 15.94,
-      "min_ms": 15.8,
+      "median_ms": 17.51,
+      "mean_ms": 17.44,
+      "min_ms": 17.18,
       "runs": 7
     },
     "rust_O3": {
-      "median_ms": 16.53,
-      "mean_ms": 16.58,
-      "min_ms": 16.24,
+      "median_ms": 15.69,
+      "mean_ms": 15.64,
+      "min_ms": 15.37,
       "runs": 7
     },
     "python_3_11": {
-      "median_ms": 732.39,
-      "mean_ms": 732.39,
-      "min_ms": 732.39,
+      "median_ms": 725.3,
+      "mean_ms": 725.3,
+      "min_ms": 725.3,
       "runs": 1
     },
     "cpp_gpp12_O3": {
-      "median_ms": 14.79,
-      "mean_ms": 14.79,
-      "min_ms": 14.63,
+      "median_ms": 14.75,
+      "mean_ms": 14.73,
+      "min_ms": 14.6,
       "runs": 7
     },
     "go_1_19": {
-      "median_ms": 30.48,
-      "mean_ms": 30.56,
-      "min_ms": 30.35,
+      "median_ms": 30.04,
+      "mean_ms": 30.33,
+      "min_ms": 29.54,
       "runs": 7
     },
     "nim_1_6_release": {
-      "median_ms": 31.3,
-      "mean_ms": 31.39,
-      "min_ms": 31.02,
+      "median_ms": 31.75,
+      "mean_ms": 31.77,
+      "min_ms": 31.72,
+      "runs": 7
+    },
+    "zig_0_13_fast": {
+      "median_ms": 15.89,
+      "mean_ms": 16.01,
+      "min_ms": 15.79,
+      "runs": 7
+    },
+    "d_ldc2_O3": {
+      "median_ms": 19.77,
+      "mean_ms": 19.51,
+      "min_ms": 18.92,
       "runs": 7
     }
   },
   "stage3_selfhost_compile": {
     "izel_aot_O3": {
-      "median_ms": 1.67,
-      "mean_ms": 1.69,
-      "min_ms": 1.61,
+      "median_ms": 1.53,
+      "mean_ms": 1.54,
+      "min_ms": 1.5,
       "runs": 7
     },
     "c_clang17_O3": {
-      "median_ms": 16.95,
-      "mean_ms": 17.39,
-      "min_ms": 16.04,
+      "median_ms": 23.62,
+      "mean_ms": 23.79,
+      "min_ms": 22.08,
       "runs": 7
     },
     "rust_O3": {
-      "median_ms": 35.52,
-      "mean_ms": 35.25,
-      "min_ms": 33.83,
+      "median_ms": 29.58,
+      "mean_ms": 29.87,
+      "min_ms": 29.16,
       "runs": 5
     },
     "python_3_11": {
-      "median_ms": 19.98,
-      "mean_ms": 20.01,
-      "min_ms": 19.57,
+      "median_ms": 18.0,
+      "mean_ms": 18.0,
+      "min_ms": 17.85,
       "runs": 7
     },
     "cpp_gpp12_O3": {
-      "median_ms": 45.08,
-      "mean_ms": 45.39,
-      "min_ms": 44.4,
+      "median_ms": 43.91,
+      "mean_ms": 44.27,
+      "min_ms": 43.39,
       "runs": 7
     },
     "go_1_19": {
-      "median_ms": 3936.96,
-      "mean_ms": 3929.87,
-      "min_ms": 3896.08,
+      "median_ms": 3962.55,
+      "mean_ms": 3932.4,
+      "min_ms": 3868.6,
       "runs": 3
     },
     "nim_1_6_release": {
-      "median_ms": 206.7,
-      "mean_ms": 206.91,
-      "min_ms": 204.54,
+      "median_ms": 208.7,
+      "mean_ms": 208.73,
+      "min_ms": 201.85,
+      "runs": 5
+    },
+    "zig_0_13_fast": {
+      "median_ms": 4031.25,
+      "mean_ms": 4012.99,
+      "min_ms": 3843.32,
+      "runs": 3
+    },
+    "d_ldc2_O3": {
+      "median_ms": 35.3,
+      "mean_ms": 36.51,
+      "min_ms": 33.61,
       "runs": 5
     }
   },
   "tribonacci_26": {
     "expected": "2555757",
     "izel_aot_O3": {
-      "median_ms": 0.54,
-      "mean_ms": 0.56,
-      "min_ms": 0.53,
+      "median_ms": 0.46,
+      "mean_ms": 0.46,
+      "min_ms": 0.42,
       "runs": 7
     },
     "c_clang17_O3": {
-      "median_ms": 5.19,
-      "mean_ms": 5.19,
-      "min_ms": 5.15,
+      "median_ms": 4.92,
+      "mean_ms": 4.94,
+      "min_ms": 4.79,
       "runs": 7
     },
     "rust_O3": {
-      "median_ms": 6.53,
-      "mean_ms": 6.55,
-      "min_ms": 6.48,
+      "median_ms": 6.36,
+      "mean_ms": 6.36,
+      "min_ms": 6.28,
       "runs": 7
     },
     "python_3_11": {
-      "median_ms": 165.92,
-      "mean_ms": 165.92,
-      "min_ms": 165.92,
+      "median_ms": 163.38,
+      "mean_ms": 163.38,
+      "min_ms": 163.38,
       "runs": 1
     },
     "cpp_gpp12_O3": {
-      "median_ms": 2.84,
-      "mean_ms": 2.85,
-      "min_ms": 2.79,
+      "median_ms": 2.88,
+      "mean_ms": 2.96,
+      "min_ms": 2.82,
       "runs": 7
     },
     "go_1_19": {
-      "median_ms": 6.46,
-      "mean_ms": 6.42,
-      "min_ms": 6.27,
+      "median_ms": 6.98,
+      "mean_ms": 7.05,
+      "min_ms": 6.87,
       "runs": 7
     },
     "nim_1_6_release": {
-      "median_ms": 6.43,
-      "mean_ms": 6.44,
-      "min_ms": 6.36,
+      "median_ms": 6.16,
+      "mean_ms": 6.15,
+      "min_ms": 6.01,
+      "runs": 7
+    },
+    "zig_0_13_fast": {
+      "median_ms": 5.17,
+      "mean_ms": 5.18,
+      "min_ms": 5.12,
+      "runs": 7
+    },
+    "d_ldc2_O3": {
+      "median_ms": 5.87,
+      "mean_ms": 5.95,
+      "min_ms": 5.82,
       "runs": 7
     }
   },
   "zone_tree_2m": {
     "expected": "1427723612",
     "izel_aot_O3": {
-      "median_ms": 14.27,
-      "mean_ms": 14.27,
-      "min_ms": 14.17,
+      "median_ms": 15.51,
+      "mean_ms": 15.51,
+      "min_ms": 15.37,
       "runs": 7
     },
     "c_clang17_O3": {
-      "median_ms": 59.89,
-      "mean_ms": 60.91,
-      "min_ms": 56.12,
+      "median_ms": 64.45,
+      "mean_ms": 65.0,
+      "min_ms": 64.07,
       "runs": 5
     },
     "rust_O3": {
-      "median_ms": 46.66,
-      "mean_ms": 46.61,
-      "min_ms": 45.9,
+      "median_ms": 50.57,
+      "mean_ms": 50.54,
+      "min_ms": 49.98,
       "runs": 5
     },
     "python_3_11": {
-      "median_ms": 756.13,
-      "mean_ms": 756.13,
-      "min_ms": 756.13,
+      "median_ms": 697.39,
+      "mean_ms": 697.39,
+      "min_ms": 697.39,
       "runs": 1
     },
     "cpp_gpp12_O3": {
-      "median_ms": 58.72,
-      "mean_ms": 59.01,
-      "min_ms": 58.52,
+      "median_ms": 58.51,
+      "mean_ms": 59.26,
+      "min_ms": 58.27,
       "runs": 5
     },
     "go_1_19": {
-      "median_ms": 102.18,
-      "mean_ms": 103.59,
-      "min_ms": 97.96,
+      "median_ms": 100.96,
+      "mean_ms": 102.6,
+      "min_ms": 98.82,
       "runs": 5
     },
     "nim_1_6_release": {
-      "median_ms": 73.8,
-      "mean_ms": 75.14,
-      "min_ms": 73.17,
+      "median_ms": 65.71,
+      "mean_ms": 65.57,
+      "min_ms": 64.46,
       "runs": 3
+    },
+    "zig_0_13_fast": {
+      "median_ms": 66.3,
+      "mean_ms": 66.68,
+      "min_ms": 65.96,
+      "runs": 5
+    },
+    "d_ldc2_O3": {
+      "median_ms": 67.2,
+      "mean_ms": 69.18,
+      "min_ms": 65.91,
+      "runs": 5
     }
   },
   "matmul_256_simd": {
     "expected": "377487360.000000",
     "izel_aot_O3": {
-      "median_ms": 4.19,
-      "mean_ms": 4.2,
-      "min_ms": 4.13,
+      "median_ms": 4.05,
+      "mean_ms": 4.04,
+      "min_ms": 3.9,
       "runs": 7
     },
     "c_clang17_O3": {
-      "median_ms": 8.51,
-      "mean_ms": 8.53,
-      "min_ms": 8.42,
+      "median_ms": 8.1,
+      "mean_ms": 8.12,
+      "min_ms": 8.03,
       "runs": 7
     },
     "rust_O3": {
-      "median_ms": 8.63,
-      "mean_ms": 8.59,
-      "min_ms": 8.3,
+      "median_ms": 8.27,
+      "mean_ms": 8.24,
+      "min_ms": 7.84,
       "runs": 7
     },
     "python_3_11": {
-      "median_ms": 511.0,
-      "mean_ms": 511.0,
-      "min_ms": 511.0,
+      "median_ms": 495.9,
+      "mean_ms": 495.9,
+      "min_ms": 495.9,
       "runs": 1
     },
     "cpp_gpp12_O3": {
-      "median_ms": 8.91,
-      "mean_ms": 8.98,
-      "min_ms": 8.48,
+      "median_ms": 8.77,
+      "mean_ms": 8.76,
+      "min_ms": 8.52,
       "runs": 7
     },
     "go_1_19": {
-      "median_ms": 10.55,
-      "mean_ms": 10.48,
-      "min_ms": 10.15,
+      "median_ms": 10.45,
+      "mean_ms": 10.37,
+      "min_ms": 10.02,
       "runs": 7
     },
     "nim_1_6_release": {
-      "median_ms": 34.31,
-      "mean_ms": 34.26,
-      "min_ms": 33.82,
+      "median_ms": 35.25,
+      "mean_ms": 35.3,
+      "min_ms": 35.15,
+      "runs": 7
+    },
+    "zig_0_13_fast": {
+      "median_ms": 8.04,
+      "mean_ms": 8.07,
+      "min_ms": 7.91,
+      "runs": 7
+    },
+    "d_ldc2_O3": {
+      "median_ms": 8.63,
+      "mean_ms": 8.65,
+      "min_ms": 8.6,
       "runs": 7
     }
   },
   "conv1d_2m_simd": {
     "expected": "170000000.000000",
     "izel_aot_O3": {
-      "median_ms": 9.22,
-      "mean_ms": 10.74,
-      "min_ms": 7.64,
+      "median_ms": 9.99,
+      "mean_ms": 11.05,
+      "min_ms": 9.4,
       "runs": 7
     },
     "c_clang17_O3": {
-      "median_ms": 9.04,
-      "mean_ms": 9.09,
-      "min_ms": 8.95,
+      "median_ms": 10.14,
+      "mean_ms": 10.22,
+      "min_ms": 10.13,
       "runs": 7
     },
     "rust_O3": {
-      "median_ms": 9.31,
-      "mean_ms": 9.38,
-      "min_ms": 9.27,
+      "median_ms": 10.84,
+      "mean_ms": 10.82,
+      "min_ms": 10.66,
       "runs": 7
     },
     "python_3_11": {
-      "median_ms": 398.47,
-      "mean_ms": 398.47,
-      "min_ms": 398.47,
+      "median_ms": 412.53,
+      "mean_ms": 412.53,
+      "min_ms": 412.53,
       "runs": 1
     },
     "cpp_gpp12_O3": {
-      "median_ms": 12.89,
+      "median_ms": 12.77,
       "mean_ms": 13.09,
-      "min_ms": 12.47,
+      "min_ms": 12.64,
       "runs": 7
     },
     "go_1_19": {
-      "median_ms": 21.65,
-      "mean_ms": 23.1,
-      "min_ms": 14.32,
+      "median_ms": 34.91,
+      "mean_ms": 38.21,
+      "min_ms": 15.29,
       "runs": 7
     },
     "nim_1_6_release": {
-      "median_ms": 11.01,
-      "mean_ms": 12.61,
-      "min_ms": 10.91,
+      "median_ms": 11.18,
+      "mean_ms": 11.42,
+      "min_ms": 11.04,
+      "runs": 7
+    },
+    "zig_0_13_fast": {
+      "median_ms": 14.56,
+      "mean_ms": 14.6,
+      "min_ms": 11.15,
+      "runs": 7
+    },
+    "d_ldc2_O3": {
+      "median_ms": 9.57,
+      "mean_ms": 9.71,
+      "min_ms": 9.47,
       "runs": 7
     }
   },
   "examples_jit": {
     "examples/hello.iz": {
-      "median_ms": 11.49,
-      "mean_ms": 12.49,
-      "min_ms": 11.18,
+      "median_ms": 13.28,
+      "mean_ms": 13.56,
+      "min_ms": 13.01,
       "runs": 7
     },
     "examples/advanced_witness_pipeline.iz": {
-      "median_ms": 11.63,
-      "mean_ms": 11.68,
-      "min_ms": 11.44,
+      "median_ms": 13.17,
+      "mean_ms": 13.21,
+      "min_ms": 13.07,
       "runs": 7
     },
     "examples/advanced_zone_arena.iz": {
-      "median_ms": 11.92,
-      "mean_ms": 11.99,
-      "min_ms": 11.77,
+      "median_ms": 13.5,
+      "mean_ms": 13.45,
+      "min_ms": 13.26,
       "runs": 7
     },
     "examples/advanced_shapes_ward.iz": {
-      "median_ms": 11.68,
-      "mean_ms": 11.7,
-      "min_ms": 11.33,
+      "median_ms": 13.21,
+      "mean_ms": 13.25,
+      "min_ms": 13.12,
       "runs": 7
     }
   },
   "sample_apps_100": {
     "total_apps": 100,
     "passed": 100,
-    "total_seconds": 1.165,
-    "avg_ms_per_app": 11.65,
-    "apps_per_sec": 85.83
+    "total_seconds": 1.382,
+    "avg_ms_per_app": 13.82,
+    "apps_per_sec": 72.36
   },
   "wasm_presets": {
     "hello": {
       "median_ms": 0.027,
-      "mean_ms": 0.077,
+      "mean_ms": 0.163,
       "runs": 50
     },
     "collections": {
-      "median_ms": 0.051,
-      "mean_ms": 0.202,
+      "median_ms": 0.053,
+      "mean_ms": 0.143,
       "runs": 50
     },
     "witness": {
-      "median_ms": 0.087,
-      "mean_ms": 0.254,
+      "median_ms": 0.09,
+      "mean_ms": 0.266,
       "runs": 50
     },
     "fibonacci": {
-      "median_ms": 1.014,
-      "mean_ms": 2.056,
+      "median_ms": 0.921,
+      "mean_ms": 2.069,
       "runs": 50
     },
     "zone_arena": {
-      "median_ms": 0.126,
-      "mean_ms": 0.389,
+      "median_ms": 0.125,
+      "mean_ms": 0.284,
       "runs": 50
     },
     "shapes_ward": {
-      "median_ms": 0.126,
-      "mean_ms": 0.482,
+      "median_ms": 0.105,
+      "mean_ms": 0.367,
       "runs": 50
     }
   }
