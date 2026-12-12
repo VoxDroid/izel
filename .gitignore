@@ -12,3 +12,5 @@ Izel.lock
 .DS_Store
 *.txt
 *.venv
+__pycache__/
+*.pyc
