@@ -1,0 +1,73 @@
+draw std/io
+draw std/mem
+
+// 047: Rod Cutting Dynamic Programming with Optimal Cut Reconstruction.
+// Price table p[1..10] = [1, 5, 8, 9, 10, 17, 17, 20, 24, 30] (CLRS benchmark).
+
+forge main() -> int {
+    let n = 10
+    let price: ptr = zero_alloc((n + 1) * 4)
+    write_i32(price, 1, 1)
+    write_i32(price, 2, 5)
+    write_i32(price, 3, 8)
+    write_i32(price, 4, 9)
+    write_i32(price, 5, 10)
+    write_i32(price, 6, 17)
+    write_i32(price, 7, 17)
+    write_i32(price, 8, 20)
+    write_i32(price, 9, 24)
+    write_i32(price, 10, 30)
+
+    let rev: ptr = zero_alloc((n + 1) * 4)
+    let first_cut: ptr = zero_alloc((n + 1) * 4)
+
+    let ~len = 1
+    while len <= n {
+        let ~best = -1
+        let ~best_k = 0
+        let ~k = 1
+        while k <= len {
+            let cand = read_i32(price, k) + read_i32(rev, len - k)
+            given cand > best {
+                best = cand
+                best_k = k
+            }
+            k += 1
+        }
+        write_i32(rev, len, best)
+        write_i32(first_cut, len, best_k)
+        len += 1
+    }
+
+    // Reconstruct cuts for rod length 9 (expected optimal revenue = 25 via 3 + 6)
+    let ~rem = 9
+    let ~pieces = 0
+    let ~check_rev = 0
+    while rem > 0 {
+        let cut = read_i32(first_cut, rem)
+        check_rev += read_i32(price, cut)
+        pieces += 1
+        rem -= cut
+    }
+
+    let rev_7 = read_i32(rev, 7)
+    let rev_9 = read_i32(rev, 9)
+    let rev_10 = read_i32(rev, 10)
+
+    free(price)
+    free(rev)
+    free(first_cut)
+
+    println("047: Rod Cutting Dynamic Programming (CLRS Table)")
+    print("optimal revenue for length 7 (expected 18): ")
+    println_int(rev_7)
+    print("optimal revenue for length 9 (expected 25): ")
+    println_int(rev_9)
+    print("optimal revenue for length 10 (expected 30): ")
+    println_int(rev_10)
+    print("pieces used for length 9: ")
+    println_int(pieces)
+    print("reconstructed revenue matches DP (1=yes): ")
+    given check_rev == rev_9 { println_int(1) } else { println_int(0) }
+    give 0
+}

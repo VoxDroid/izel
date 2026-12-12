@@ -1,0 +1,89 @@
+draw std/io
+draw std/mem
+
+// 050: Subset-Sum Dynamic Programming with Witness Subset Reconstruction.
+// Determines reachability for multiple targets and reconstructs an exact subset summing to target.
+
+forge main() -> int {
+    let n = 10
+    let max_sum = 200
+    let stride = max_sum + 1
+
+    let nums: ptr = alloc(n * 4)
+    write_i32(nums, 0, 7)
+    write_i32(nums, 1, 13)
+    write_i32(nums, 2, 19)
+    write_i32(nums, 3, 23)
+    write_i32(nums, 4, 31)
+    write_i32(nums, 5, 37)
+    write_i32(nums, 6, 41)
+    write_i32(nums, 7, 43)
+    write_i32(nums, 8, 53)
+    write_i32(nums, 9, 59)
+
+    let dp: ptr = zero_alloc((n + 1) * stride * 4)
+    let ~i = 0
+    while i <= n {
+        write_i32(dp, i * stride, 1)
+        i += 1
+    }
+
+    i = 1
+    while i <= n {
+        let v = read_i32(nums, i - 1)
+        let ~s = 1
+        while s <= max_sum {
+            let ~ok = read_i32(dp, (i - 1) * stride + s)
+            given ok == 0 {
+                given s >= v {
+                    ok = read_i32(dp, (i - 1) * stride + (s - v))
+                }
+            }
+            write_i32(dp, i * stride + s, ok)
+            s += 1
+        }
+        i += 1
+    }
+
+    let target = 131
+    let reachable_131 = read_i32(dp, n * stride + target)
+    let reachable_15 = read_i32(dp, n * stride + 15)
+
+    // Reconstruct witness subset for target = 131
+    let ~rem = target
+    let ~elem_count = 0
+    let ~check_sum = 0
+    i = n
+    while i > 0 {
+        given read_i32(dp, (i - 1) * stride + rem) == 0 {
+            let v = read_i32(nums, i - 1)
+            check_sum += v
+            elem_count += 1
+            rem -= v
+        }
+        i -= 1
+    }
+
+    let ~total_reachable = 0
+    let ~s = 1
+    while s <= max_sum {
+        total_reachable += read_i32(dp, n * stride + s)
+        s += 1
+    }
+
+    free(nums)
+    free(dp)
+
+    println("050: Subset-Sum DP & Witness Reconstruction (10 Primes)")
+    print("target 131 reachable (expected 1): ")
+    println_int(reachable_131)
+    print("target 15 reachable (expected 0): ")
+    println_int(reachable_15)
+    print("witness subset size for 131: ")
+    println_int(elem_count)
+    print("witness sum check (expected 131): ")
+    println_int(check_sum)
+    print("distinct reachable sums in 1..200: ")
+    println_int(total_reachable)
+    give 0
+}

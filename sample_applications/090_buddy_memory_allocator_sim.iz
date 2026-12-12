@@ -1,0 +1,107 @@
+draw std/io
+draw std/mem
+
+// 090: Power-of-Two Buddy Memory Allocator Simulator (1024-byte Heap, Min Block 64 bytes).
+// Binary tree of 31 nodes (node 1 = 1024B; 2..3 = 512B; 4..7 = 256B; 8..15 = 128B; 16..31 = 64B).
+// Node states: 0 = FREE, 1 = SPLIT, 2 = ALLOCATED. Supports split-on-alloc and coalesce-on-free.
+
+forge node_size(idx: int) -> int {
+    given idx == 1 { give 1024 }
+    given idx < 4 { give 512 }
+    given idx < 8 { give 256 }
+    given idx < 16 { give 128 }
+    give 64
+}
+
+forge level_start_for_req(req: int) -> int {
+    given req > 512 { give 1 }
+    given req > 256 { give 2 }
+    given req > 128 { give 4 }
+    given req > 64 { give 8 }
+    give 16
+}
+
+// Check whether any ancestor of `node` is already ALLOCATED (2)
+forge has_allocated_ancestor(tree: ptr, node: int) -> int {
+    let ~p = node / 2
+    while p >= 1 {
+        given read_i32(tree, p) == 2 { give 1 }
+        p = p / 2
+    }
+    give 0
+}
+
+forge buddy_alloc(tree: ptr, req: int) -> int {
+    let start = level_start_for_req(req)
+    let end = start * 2
+    let ~cand = start
+    while cand < end {
+        given read_i32(tree, cand) == 0 {
+            given has_allocated_ancestor(tree, cand) == 0 {
+                write_i32(tree, cand, 2)
+                // Mark all ancestors as SPLIT (1)
+                let ~p = cand / 2
+                while p >= 1 {
+                    write_i32(tree, p, 1)
+                    p = p / 2
+                }
+                give cand
+            }
+        }
+        cand += 1
+    }
+    give -1
+}
+
+forge buddy_free(tree: ptr, idx_in: int) {
+    let ~idx = idx_in
+    write_i32(tree, idx, 0)
+    while idx > 1 {
+        let par = idx / 2
+        let lv = read_i32(tree, par * 2)
+        let rv = read_i32(tree, par * 2 + 1)
+        given lv == 0 {
+            given rv == 0 {
+                write_i32(tree, par, 0)
+                idx = par
+            } else {
+                idx = 0
+            }
+        } else {
+            idx = 0
+        }
+    }
+}
+
+forge main() -> int {
+    let tree: ptr = zero_alloc(32 * 4)
+
+    let a = buddy_alloc(tree, 100)
+    let b = buddy_alloc(tree, 240)
+    let c = buddy_alloc(tree, 64)
+    let d = buddy_alloc(tree, 256)
+    let root_busy = read_i32(tree, 1)
+
+    buddy_free(tree, a)
+    buddy_free(tree, c)
+    buddy_free(tree, b)
+    buddy_free(tree, d)
+    let root_coalesced = read_i32(tree, 1)
+
+    free(tree)
+
+    println("090: Power-of-Two Buddy Memory Allocator (1024B Heap)")
+    print("alloc(100B) block size (expected 128): ")
+    println_int(node_size(a))
+    print("alloc(240B) block size (expected 256): ")
+    println_int(node_size(b))
+    print("alloc(64B) block size (expected 64): ")
+    println_int(node_size(c))
+    print("alloc(256B) block size (expected 256): ")
+    println_int(node_size(d))
+    print("root state while allocated (1=SPLIT): ")
+    println_int(root_busy)
+    print("root state after freeing all (0=FULLY COALESCED): ")
+    println_int(root_coalesced)
+    give 0
+}

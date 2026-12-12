@@ -1,0 +1,79 @@
+draw std/io
+draw std/mem
+
+// 096: Validated @proof Witness Certifying a Sorted Array Prior to Binary Search.
+// Verifies every adjacent pair a[i-1] <= a[i] before issuing Witness<SortedArray>,
+// rejecting unsorted arrays and permitting certified binary search only on verified buffers.
+
+shape SortedArray {}
+
+forge verify_monotonic(arr: ptr, n: int) -> int {
+    let ~i = 1
+    while i < n {
+        given read_i32(arr, i - 1) > read_i32(arr, i) {
+            give 0
+        }
+        i += 1
+    }
+    give 1
+}
+
+@proof forge certify_sorted(arr: ptr, n: int, ok_out: ptr) -> Witness<SortedArray> {
+    write_i32(ok_out, 0, verify_monotonic(arr, n))
+    Witness::<SortedArray>::new()
+}
+
+forge certified_bsearch(arr: ptr, n: int, target: int, _sorted: Witness<SortedArray>) -> int {
+    let ~lo = 0
+    let ~hi = n - 1
+    while lo <= hi {
+        let mid = lo + (hi - lo) / 2
+        let v = read_i32(arr, mid)
+        given v == target { give mid }
+        given v < target {
+            lo = mid + 1
+        } else {
+            hi = mid - 1
+        }
+    }
+    give -1
+}
+
+forge main() -> int {
+    let n = 12
+    let good: ptr = alloc(n * 4)
+    let bad: ptr = alloc(n * 4)
+    let ok_flag: ptr = zero_alloc(4)
+
+    let ~i = 0
+    while i < n {
+        write_i32(good, i, i * 7 + 5)
+        write_i32(bad, i, i * 7 + 5)
+        i += 1
+    }
+    // Corrupt order in `bad`
+    write_i32(bad, 6, 1)
+
+    let bad_ok = verify_monotonic(bad, n)
+    let good_ok = verify_monotonic(good, n)
+    let ~found_idx = -1
+    given good_ok == 1 {
+        let w = certify_sorted(good, n, ok_flag)
+        given read_i32(ok_flag, 0) == 1 {
+            found_idx = certified_bsearch(good, n, 54, w)
+        }
+    }
+
+    free(good)
+    free(bad)
+    free(ok_flag)
+
+    println("096: Validated @proof Sorted-Array Witness & Binary Search")
+    print("unsorted buffer rejected (expected 0): ")
+    println_int(bad_ok)
+    print("sorted buffer certified (expected 1): ")
+    println_int(good_ok)
+    print("certified_bsearch(54) index (7*7+5=54 -> expected 7): ")
+    println_int(found_idx)
+    give 0
+}

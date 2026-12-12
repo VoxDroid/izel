@@ -1,0 +1,87 @@
+draw std/io
+draw std/mem
+
+// 013: In-Place Heapsort using Floyd's Bottom-Up Max-Heap Construction.
+// Tracks exact sift-down swaps and verifies sorted output.
+
+forge sift_down(arr: ptr, start: int, end: int) -> int {
+    let ~root = start
+    let ~swaps = 0
+    while root * 2 + 1 <= end {
+        let child = root * 2 + 1
+        let ~swap_idx = root
+        given read_i32(arr, swap_idx) < read_i32(arr, child) {
+            swap_idx = child
+        }
+        given child + 1 <= end {
+            given read_i32(arr, swap_idx) < read_i32(arr, child + 1) {
+                swap_idx = child + 1
+            }
+        }
+        given swap_idx == root {
+            give swaps
+        }
+        let tmp = read_i32(arr, root)
+        write_i32(arr, root, read_i32(arr, swap_idx))
+        write_i32(arr, swap_idx, tmp)
+        swaps += 1
+        root = swap_idx
+    }
+    give swaps
+}
+
+forge heapsort(arr: ptr, n: int) -> int {
+    let ~swaps = 0
+    let ~start = (n - 2) / 2
+    while start >= 0 {
+        swaps += sift_down(arr, start, n - 1)
+        start -= 1
+    }
+    let ~end = n - 1
+    while end > 0 {
+        let tmp = read_i32(arr, end)
+        write_i32(arr, end, read_i32(arr, 0))
+        write_i32(arr, 0, tmp)
+        swaps += 1
+        end -= 1
+        swaps += sift_down(arr, 0, end)
+    }
+    give swaps
+}
+
+forge main() -> int {
+    let n = 50
+    let arr = alloc(n * 4)
+    let ~i = 0
+    while i < n {
+        write_i32(arr, i, ((i * 37 + 19) % 97) - 48)
+        i += 1
+    }
+
+    let swaps = heapsort(arr, n)
+    let ~sorted = 1
+    i = 1
+    while i < n {
+        given read_i32(arr, i - 1) > read_i32(arr, i) {
+            sorted = 0
+        }
+        i += 1
+    }
+    let lo = read_i32(arr, 0)
+    let mid = read_i32(arr, n / 2)
+    let hi = read_i32(arr, n - 1)
+    free(arr)
+
+    println("013: In-Place Heapsort (Floyd Max-Heap, n = 50)")
+    print("total heap swaps: ")
+    println_int(swaps)
+    print("sorted invariant (1=yes): ")
+    println_int(sorted)
+    print("min: ")
+    println_int(lo)
+    print("median element: ")
+    println_int(mid)
+    print("max: ")
+    println_int(hi)
+    give 0
+}

@@ -1,0 +1,88 @@
+draw std/io
+draw std/mem
+
+// 080: Greedy Huffman Tree Builder & Optimal Prefix-Code Bit-Length Calculator.
+// Counts character frequencies in a text corpus and computes exact Huffman encoded bit total
+// vs fixed-width 8-bit ASCII encoding.
+
+forge pop_min_weight(weights: ptr, active: ptr, n: int) -> int {
+    let ~best_i = -1
+    let ~best_w = 1000000000
+    let ~i = 0
+    while i < n {
+        given read_i32(active, i) == 1 {
+            let w = read_i32(weights, i)
+            given w < best_w {
+                best_w = w
+                best_i = i
+            }
+        }
+        i += 1
+    }
+    given best_i != -1 {
+        write_i32(active, best_i, 0)
+    }
+    give best_i
+}
+
+forge main() -> int {
+    let corpus = "aaaaaaaabbbbbccccccdddeefghaaaaaaaaaabbbcccddddeeeee"
+    let len = str_len(corpus)
+
+    let freq: ptr = zero_alloc(26 * 4)
+    let ~i = 0
+    while i < len {
+        let idx = str_byte_at(corpus, i) - 97
+        write_i32(freq, idx, read_i32(freq, idx) + 1)
+        i += 1
+    }
+
+    // Build Huffman tree using greedy min-pair merges (internal node weight sum == total encoded bits!)
+    let weights: ptr = zero_alloc(64 * 4)
+    let active: ptr = zero_alloc(64 * 4)
+    let ~nodes = 0
+    i = 0
+    while i < 26 {
+        let f = read_i32(freq, i)
+        given f > 0 {
+            write_i32(weights, nodes, f)
+            write_i32(active, nodes, 1)
+            nodes += 1
+        }
+        i += 1
+    }
+
+    let symbols = nodes
+    let ~remaining = nodes
+    let ~huffman_bits = 0
+    while remaining > 1 {
+        let a = pop_min_weight(weights, active, nodes)
+        let b = pop_min_weight(weights, active, nodes)
+        let merged = read_i32(weights, a) + read_i32(weights, b)
+        huffman_bits += merged
+        write_i32(weights, nodes, merged)
+        write_i32(active, nodes, 1)
+        nodes += 1
+        remaining -= 1
+    }
+
+    let fixed_8bit = len * 8
+    let savings_pct = ((fixed_8bit - huffman_bits) * 100) / fixed_8bit
+
+    free(freq)
+    free(weights)
+    free(active)
+
+    println("080: Huffman Frequency Counter & Optimal Prefix-Code Bit Length")
+    print("corpus length (chars): ")
+    println_int(len)
+    print("distinct alphabet symbols: ")
+    println_int(symbols)
+    print("fixed 8-bit ASCII total bits: ")
+    println_int(fixed_8bit)
+    print("optimal Huffman total bits: ")
+    println_int(huffman_bits)
+    print("bit-length reduction (%): ")
+    println_int(savings_pct)
+    give 0
+}

@@ -23,7 +23,9 @@ weave Iterator for Range {
 }
 
 forge print_items<T: Iterator>(iter: T) {
-    loop {
+    let ~steps = 0
+    while steps < 5 {
+        steps += 1
         let item = iter.next();
         branch item {
             Some(v) => {

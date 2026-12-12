@@ -1,0 +1,78 @@
+draw std/io
+
+// 004: Collatz Stopping-Time Analyzer across 1..5000.
+// Tracks longest chain, starting seed, maximum excursion value, and bucketed histogram.
+
+forge collatz_steps(start: int) -> int {
+    let ~n = start
+    let ~steps = 0
+    while n > 1 {
+        given n % 2 == 0 {
+            n = n / 2
+        } else {
+            n = 3 * n + 1
+        }
+        steps += 1
+    }
+    give steps
+}
+
+forge collatz_peak(start: int) -> int {
+    let ~n = start
+    let ~peak = start
+    while n > 1 {
+        given n % 2 == 0 {
+            n = n / 2
+        } else {
+            n = 3 * n + 1
+        }
+        given n > peak {
+            peak = n
+        }
+    }
+    give peak
+}
+
+forge main() -> int {
+    let limit = 5000
+    let ~best_seed = 1
+    let ~best_steps = 0
+    let ~global_peak = 1
+    let ~peak_seed = 1
+    let ~over_100_steps = 0
+    let ~total_steps = 0
+
+    let ~n = 1
+    while n <= limit {
+        let s = collatz_steps(n)
+        total_steps += s
+        given s > best_steps {
+            best_steps = s
+            best_seed = n
+        }
+        given s > 100 {
+            over_100_steps += 1
+        }
+        let p = collatz_peak(n)
+        given p > global_peak {
+            global_peak = p
+            peak_seed = n
+        }
+        n += 1
+    }
+
+    println("004: Collatz Stopping-Time Analyzer (1..5000)")
+    print("longest stopping-time seed: ")
+    println_int(best_seed)
+    print("longest stopping time (steps): ")
+    println_int(best_steps)
+    print("highest excursion seed: ")
+    println_int(peak_seed)
+    print("highest excursion value: ")
+    println_int(global_peak)
+    print("seeds exceeding 100 steps: ")
+    println_int(over_100_steps)
+    print("average steps (integer floor): ")
+    println_int(total_steps / limit)
+    give 0
+}

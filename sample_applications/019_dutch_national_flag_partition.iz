@@ -1,0 +1,76 @@
+draw std/io
+draw std/mem
+
+// 019: Dijkstra's Dutch National Flag 3-Way Linear Partition.
+// Sorts keys in {0, 1, 2} in a single O(n) pass with O(1) extra space and checks invariants.
+
+forge swap(arr: ptr, i: int, j: int) {
+    let tmp = read_i32(arr, i)
+    write_i32(arr, i, read_i32(arr, j))
+    write_i32(arr, j, tmp)
+}
+
+forge main() -> int {
+    let n = 60
+    let arr = alloc(n * 4)
+    let ~c0 = 0
+    let ~c1 = 0
+    let ~c2 = 0
+    let ~i = 0
+    while i < n {
+        let color = (i * 7 + 2) % 3
+        write_i32(arr, i, color)
+        given color == 0 { c0 += 1 }
+        given color == 1 { c1 += 1 }
+        given color == 2 { c2 += 1 }
+        i += 1
+    }
+
+    let ~lo = 0
+    let ~mid = 0
+    let ~hi = n - 1
+    let ~swaps = 0
+    while mid <= hi {
+        let val = read_i32(arr, mid)
+        given val == 0 {
+            swap(arr, lo, mid)
+            swaps += 1
+            lo += 1
+            mid += 1
+        } else {
+            given val == 1 {
+                mid += 1
+            } else {
+                swap(arr, mid, hi)
+                swaps += 1
+                hi -= 1
+            }
+        }
+    }
+
+    let ~valid = 1
+    i = 0
+    while i < n {
+        let v = read_i32(arr, i)
+        given i < c0 {
+            given v != 0 { valid = 0 }
+        } else {
+            given i < c0 + c1 {
+                given v != 1 { valid = 0 }
+            } else {
+                given v != 2 { valid = 0 }
+            }
+        }
+        i += 1
+    }
+    free(arr)
+
+    println("019: Dutch National Flag 3-Way Partition (n = 60)")
+    print("swaps performed: ")
+    println_int(swaps)
+    print("partition counts (0s / 1s / 2s): ")
+    println_int(c0 * 10000 + c1 * 100 + c2)
+    print("all region invariants valid (1=yes): ")
+    println_int(valid)
+    give 0
+}

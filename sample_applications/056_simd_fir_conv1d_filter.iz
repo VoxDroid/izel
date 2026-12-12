@@ -1,0 +1,53 @@
+draw std/io
+draw std/mem
+draw std/math
+
+// 056: SIMD 4-Tap 1D FIR Convolution Filter via std/math simd_conv1d4_f64.
+// Applies a normalized [0.1, 0.4, 0.4, 0.1] smoothing kernel to a 256-sample signal
+// and cross-checks total energy against a scalar convolution pass.
+
+forge main() -> int {
+    let n = 256
+    let sig: ptr = zero_alloc((n + 4) * 8)
+    let ker: ptr = alloc(4 * 8)
+
+    write_f64(ker, 0, to_f64(1) / to_f64(10))
+    write_f64(ker, 1, to_f64(4) / to_f64(10))
+    write_f64(ker, 2, to_f64(4) / to_f64(10))
+    write_f64(ker, 3, to_f64(1) / to_f64(10))
+
+    let ~i = 0
+    while i < n {
+        // Synthetic baseband ramp + high-frequency +/-1 alternating ripple
+        let base = to_f64(i) / to_f64(32)
+        let ~noise = to_f64(1)
+        given i % 2 == 1 { noise = to_f64(-1) }
+        write_f64(sig, i, base + noise)
+        i += 1
+    }
+
+    let simd_sum = simd_conv1d4_f64(sig, ker, n)
+
+    let ~scalar_sum = to_f64(0)
+    i = 0
+    while i < n {
+        let y = read_f64(sig, i) * read_f64(ker, 0) + read_f64(sig, i + 1) * read_f64(ker, 1) + read_f64(sig, i + 2) * read_f64(ker, 2) + read_f64(sig, i + 3) * read_f64(ker, 3)
+        scalar_sum = scalar_sum + y
+        i += 1
+    }
+
+    let ~err = simd_sum - scalar_sum
+    given err < to_f64(0) { err = to_f64(0) - err }
+
+    free(sig)
+    free(ker)
+
+    println("056: SIMD 4-Tap 1D FIR Convolution Filter (n = 256)")
+    print("simd_conv1d4_f64 accumulated output: ")
+    println_f64(simd_sum)
+    print("scalar reference accumulated output: ")
+    println_f64(scalar_sum)
+    print("|simd - scalar| discrepancy: ")
+    println_f64(err)
+    give 0
+}

@@ -1,0 +1,82 @@
+draw std/io
+draw std/mem
+
+// 018: O(n) Sliding-Window Maximum using a Monotonic Deque in std/mem.
+// Cross-checks every window maximum against an O(n*k) brute-force reference scan.
+
+forge brute_window_max(arr: ptr, start: int, k: int) -> int {
+    let ~best = read_i32(arr, start)
+    let ~i = start + 1
+    while i < start + k {
+        let v = read_i32(arr, i)
+        given v > best { best = v }
+        i += 1
+    }
+    give best
+}
+
+forge main() -> int {
+    let n = 32
+    let k = 5
+    let arr = alloc(n * 4)
+    let deq = alloc(n * 4)
+
+    let ~i = 0
+    while i < n {
+        write_i32(arr, i, ((i * 29 + 11) % 53) - 10)
+        i += 1
+    }
+
+    let ~head = 0
+    let ~tail = 0
+    let ~windows = 0
+    let ~matches = 0
+    let ~sum_of_maxes = 0
+
+    i = 0
+    while i < n {
+        // Evict indices outside [i - k + 1, i]
+        while head < tail {
+            given read_i32(deq, head) <= i - k {
+                head += 1
+            } else {
+                break
+            }
+        }
+        // Maintain decreasing deque values
+        let cur = read_i32(arr, i)
+        while head < tail {
+            let back_idx = read_i32(deq, tail - 1)
+            given read_i32(arr, back_idx) <= cur {
+                tail -= 1
+            } else {
+                break
+            }
+        }
+        write_i32(deq, tail, i)
+        tail += 1
+
+        given i >= k - 1 {
+            let deq_max = read_i32(arr, read_i32(deq, head))
+            let ref_max = brute_window_max(arr, i - k + 1, k)
+            windows += 1
+            sum_of_maxes += deq_max
+            given deq_max == ref_max {
+                matches += 1
+            }
+        }
+        i += 1
+    }
+
+    free(arr)
+    free(deq)
+
+    println("018: Sliding-Window Maximum via Monotonic Deque (n = 32, k = 5)")
+    print("windows evaluated: ")
+    println_int(windows)
+    print("reference cross-checks matched: ")
+    println_int(matches)
+    print("sum of window maxima: ")
+    println_int(sum_of_maxes)
+    give 0
+}

@@ -1,0 +1,91 @@
+draw std/io
+draw std/mem
+
+// 035: Floyd-Warshall O(V^3) All-Pairs Shortest Path Solver & Graph Diameter.
+
+forge main() -> int {
+    let n = 6
+    let inf = 100000
+    let d = alloc(n * n * 4)
+
+    let ~i = 0
+    while i < n {
+        let ~j = 0
+        while j < n {
+            given i == j {
+                write_i32(d, i * n + j, 0)
+            } else {
+                write_i32(d, i * n + j, inf)
+            }
+            j += 1
+        }
+        i += 1
+    }
+
+    // Undirected weighted network
+    write_i32(d, 0 * n + 1, 7)
+    write_i32(d, 1 * n + 0, 7)
+    write_i32(d, 0 * n + 2, 9)
+    write_i32(d, 2 * n + 0, 9)
+    write_i32(d, 0 * n + 5, 14)
+    write_i32(d, 5 * n + 0, 14)
+    write_i32(d, 1 * n + 2, 10)
+    write_i32(d, 2 * n + 1, 10)
+    write_i32(d, 1 * n + 3, 15)
+    write_i32(d, 3 * n + 1, 15)
+    write_i32(d, 2 * n + 3, 11)
+    write_i32(d, 3 * n + 2, 11)
+    write_i32(d, 2 * n + 5, 2)
+    write_i32(d, 5 * n + 2, 2)
+    write_i32(d, 3 * n + 4, 6)
+    write_i32(d, 4 * n + 3, 6)
+    write_i32(d, 4 * n + 5, 9)
+    write_i32(d, 5 * n + 4, 9)
+
+    let ~k = 0
+    while k < n {
+        i = 0
+        while i < n {
+            let dik = read_i32(d, i * n + k)
+            let ~j = 0
+            while j < n {
+                let dkj = read_i32(d, k * n + j)
+                let cur = read_i32(d, i * n + j)
+                given dik + dkj < cur {
+                    write_i32(d, i * n + j, dik + dkj)
+                }
+                j += 1
+            }
+            i += 1
+        }
+        k += 1
+    }
+
+    let ~diameter = 0
+    let ~pair_sum = 0
+    i = 0
+    while i < n {
+        let ~j = 0
+        while j < n {
+            let v = read_i32(d, i * n + j)
+            pair_sum += v
+            given v > diameter { diameter = v }
+            j += 1
+        }
+        i += 1
+    }
+    let d04 = read_i32(d, 0 * n + 4)
+    let d14 = read_i32(d, 1 * n + 4)
+    free(d)
+
+    println("035: Floyd-Warshall All-Pairs Shortest Paths (6-Node Graph)")
+    print("shortest path 0 -> 4 (expected 20): ")
+    println_int(d04)
+    print("shortest path 1 -> 4 (expected 21): ")
+    println_int(d14)
+    print("graph diameter: ")
+    println_int(diameter)
+    print("sum of all 36 pairwise distances: ")
+    println_int(pair_sum)
+    give 0
+}

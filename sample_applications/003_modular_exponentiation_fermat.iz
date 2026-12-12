@@ -1,0 +1,82 @@
+draw std/io
+
+// 003: Modular Exponentiation (square-and-multiply) & Fermat/Trial Primality Testing.
+// Compares Fermat base-2 pseudoprime behavior against exact trial division across 2..2000.
+
+forge mod_pow(base_in: int, exp_in: int, modulus: int) -> int {
+    given modulus == 1 { give 0 }
+    let ~result = 1
+    let ~base = base_in % modulus
+    let ~exp = exp_in
+    while exp > 0 {
+        given exp % 2 == 1 {
+            result = (result * base) % modulus
+        }
+        exp = exp / 2
+        base = (base * base) % modulus
+    }
+    give result
+}
+
+forge is_prime_exact(n: int) -> int {
+    given n < 2 { give 0 }
+    given n == 2 { give 1 }
+    given n % 2 == 0 { give 0 }
+    let ~d = 3
+    while d * d <= n {
+        given n % d == 0 { give 0 }
+        d += 2
+    }
+    give 1
+}
+
+forge passes_fermat_base2(n: int) -> int {
+    given n <= 2 {
+        given n == 2 { give 1 }
+        give 0
+    }
+    given n % 2 == 0 { give 0 }
+    given mod_pow(2, n - 1, n) == 1 {
+        give 1
+    }
+    give 0
+}
+
+forge main() -> int {
+    let ~exact_primes = 0
+    let ~fermat_passes = 0
+    let ~pseudoprimes = 0
+    let ~first_pseudoprime = 0
+
+    let ~n = 2
+    while n <= 2000 {
+        let exact = is_prime_exact(n)
+        let fermat = passes_fermat_base2(n)
+        given exact == 1 {
+            exact_primes += 1
+        }
+        given fermat == 1 {
+            fermat_passes += 1
+            given exact == 0 {
+                pseudoprimes += 1
+                given first_pseudoprime == 0 {
+                    first_pseudoprime = n
+                }
+            }
+        }
+        n += 1
+    }
+
+    println("003: Modular Exponentiation & Fermat Primality Test (2..2000)")
+    print("3^100 mod 1000000007: ")
+    println_int(mod_pow(3, 100, 1000000007))
+    print("exact primes in 2..2000: ")
+    println_int(exact_primes)
+    print("fermat base-2 passes: ")
+    println_int(fermat_passes)
+    print("base-2 Fermat pseudoprimes found: ")
+    println_int(pseudoprimes)
+    print("first base-2 pseudoprime (Poulet number): ")
+    println_int(first_pseudoprime)
+    give 0
+}

@@ -1,0 +1,42 @@
+draw std/io
+
+// 093: EWMA Signal Filter & Threshold Band Classifier.
+// Separates pure computational kernels from !io-annotated telemetry output.
+
+forge pure_ewma_step(prev_milli: int, sample_milli: int, alpha_pct: int) -> int {
+    give (alpha_pct * sample_milli + (100 - alpha_pct) * prev_milli) / 100
+}
+
+forge pure_classify_band(val_milli: int) -> int {
+    given val_milli >= 80000 { give 2 }
+    given val_milli >= 50000 { give 1 }
+    give 0
+}
+
+forge emit_reading(step: int, smoothed: int, band: int) -> int {
+    print("step ")
+    print_int(step)
+    print(" -> ewma_milli=")
+    print_int(smoothed)
+    print(" band=")
+    println_int(band)
+    give band
+}
+
+forge main() -> int {
+    println("093: EWMA Signal Filter & Threshold Band Classifier")
+    let ~ewma = 40000
+    let ~high_alerts = 0
+    let ~step = 1
+    while step <= 6 {
+        let sample = 40000 + step * 12000
+        ewma = pure_ewma_step(ewma, sample, 35)
+        let band = pure_classify_band(ewma)
+        let _b = emit_reading(step, ewma, band)
+        given band == 2 { high_alerts += 1 }
+        step += 1
+    }
+    print("high-band alerts triggered: ")
+    println_int(high_alerts)
+    give 0
+}

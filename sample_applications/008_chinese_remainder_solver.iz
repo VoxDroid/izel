@@ -1,0 +1,110 @@
+draw std/io
+draw std/mem
+
+// 008: Chinese Remainder Theorem (CRT) Solver.
+// Validates pairwise coprimality, computes unique solution mod M, and verifies all congruences.
+
+forge gcd(a_in: int, b_in: int) -> int {
+    let ~a = a_in
+    let ~b = b_in
+    while b != 0 {
+        let r = a % b
+        a = b
+        b = r
+    }
+    give a
+}
+
+forge mod_inv(a_in: int, m: int) -> int {
+    let ~old_r = a_in
+    let ~r = m
+    let ~old_s = 1
+    let ~s = 0
+    while r != 0 {
+        let q = old_r / r
+        let nr = old_r - q * r
+        old_r = r
+        r = nr
+        let ns = old_s - q * s
+        old_s = s
+        s = ns
+    }
+    given old_r != 1 { give -1 }
+    let ~res = old_s % m
+    given res < 0 { res += m }
+    give res
+}
+
+forge pairwise_coprime(mods: ptr, n: int) -> int {
+    let ~i = 0
+    while i < n {
+        let ~j = i + 1
+        while j < n {
+            given gcd(read_i32(mods, i), read_i32(mods, j)) != 1 {
+                give 0
+            }
+            j += 1
+        }
+        i += 1
+    }
+    give 1
+}
+
+forge solve_crt(rems: ptr, mods: ptr, n: int) -> int {
+    let ~prod = 1
+    let ~i = 0
+    while i < n {
+        prod = prod * read_i32(mods, i)
+        i += 1
+    }
+    let ~total = 0
+    i = 0
+    while i < n {
+        let mi = read_i32(mods, i)
+        let ri = read_i32(rems, i)
+        let partial = prod / mi
+        let inv = mod_inv(partial % mi, mi)
+        total = (total + ri * partial * inv) % prod
+        i += 1
+    }
+    give total
+}
+
+forge main() -> int {
+    // System: x == 2 (mod 3), x == 3 (mod 5), x == 2 (mod 7), x == 6 (mod 11)
+    let n = 4
+    let rems = alloc(n * 4)
+    let mods = alloc(n * 4)
+    write_i32(rems, 0, 2)
+    write_i32(rems, 1, 3)
+    write_i32(rems, 2, 2)
+    write_i32(rems, 3, 6)
+    write_i32(mods, 0, 3)
+    write_i32(mods, 1, 5)
+    write_i32(mods, 2, 7)
+    write_i32(mods, 3, 11)
+
+    let coprime = pairwise_coprime(mods, n)
+    let x = solve_crt(rems, mods, n)
+
+    let ~verified = 0
+    let ~i = 0
+    while i < n {
+        given x % read_i32(mods, i) == read_i32(rems, i) {
+            verified += 1
+        }
+        i += 1
+    }
+
+    free(rems)
+    free(mods)
+
+    println("008: Chinese Remainder Theorem Solver")
+    print("pairwise coprime (1=yes): ")
+    println_int(coprime)
+    print("unique solution x mod 1155: ")
+    println_int(x)
+    print("congruences verified (of 4): ")
+    println_int(verified)
+    give 0
+}

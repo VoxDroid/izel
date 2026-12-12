@@ -1,0 +1,55 @@
+draw std/io
+draw std/math
+
+// 051: Newton-Raphson Floating-Point Root Finder.
+// Solves f(x) = x^3 - 2x - 5 = 0 (Wallis's cubic, root ~ 2.09455148) and sqrt(2) via iterations.
+
+forge abs_f64(x: f64) -> f64 {
+    let zero = to_f64(0)
+    given x < zero { give zero - x }
+    give x
+}
+
+forge newton_cubic(x0: f64, iters: int) -> f64 {
+    let ~x = x0
+    let two = to_f64(2)
+    let three = to_f64(3)
+    let five = to_f64(5)
+    let ~i = 0
+    while i < iters {
+        let fx = x * x * x - two * x - five
+        let dfx = three * x * x - two
+        x = x - fx / dfx
+        i += 1
+    }
+    give x
+}
+
+forge newton_sqrt(s: f64, iters: int) -> f64 {
+    let ~x = s
+    let two = to_f64(2)
+    let ~i = 0
+    while i < iters {
+        x = (x + s / x) / two
+        i += 1
+    }
+    give x
+}
+
+forge main() -> int {
+    let root = newton_cubic(to_f64(2), 12)
+    let res = abs_f64(root * root * root - to_f64(2) * root - to_f64(5))
+    let s2 = newton_sqrt(to_f64(2), 12)
+    let s2_err = abs_f64(s2 - sqrt(to_f64(2)))
+
+    println("051: Newton-Raphson Root Finder (f64)")
+    print("root of x^3 - 2x - 5 = 0: ")
+    println_f64(root)
+    print("|f(root)| residual: ")
+    println_f64(res)
+    print("newton_sqrt(2): ")
+    println_f64(s2)
+    print("abs error vs std/math sqrt(2): ")
+    println_f64(s2_err)
+    give 0
+}

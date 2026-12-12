@@ -1,0 +1,97 @@
+draw std/io
+draw std/mem
+
+// 028: 256-Bit Bloom Filter with 3 Independent Hash Functions in std/mem.
+// Verifies zero false negatives on 25 inserted keys and measures false positives across 200 absent keys.
+
+forge bf_hash1(x: int) -> int {
+    let ~h = (x * 73856093 + 19349663) % 256
+    given h < 0 { h += 256 }
+    give h
+}
+
+forge bf_hash2(x: int) -> int {
+    let ~h = (x * 83492791 + 49979687) % 256
+    given h < 0 { h += 256 }
+    give h
+}
+
+forge bf_hash3(x: int) -> int {
+    let ~h = (x * 297121507 + 15485863) % 256
+    given h < 0 { h += 256 }
+    give h
+}
+
+forge bf_set_bit(bits: ptr, pos: int) {
+    let byte_idx = pos / 8
+    let bit_mask = 1 << (pos % 8)
+    let cur = read_u8(bits, byte_idx)
+    write_u8(bits, byte_idx, cur | bit_mask)
+}
+
+forge bf_get_bit(bits: ptr, pos: int) -> int {
+    let byte_idx = pos / 8
+    let bit_mask = 1 << (pos % 8)
+    given (read_u8(bits, byte_idx) & bit_mask) != 0 {
+        give 1
+    }
+    give 0
+}
+
+forge bf_add(bits: ptr, key: int) {
+    bf_set_bit(bits, bf_hash1(key))
+    bf_set_bit(bits, bf_hash2(key))
+    bf_set_bit(bits, bf_hash3(key))
+}
+
+forge bf_maybe_contains(bits: ptr, key: int) -> int {
+    given bf_get_bit(bits, bf_hash1(key)) == 0 { give 0 }
+    given bf_get_bit(bits, bf_hash2(key)) == 0 { give 0 }
+    given bf_get_bit(bits, bf_hash3(key)) == 0 { give 0 }
+    give 1
+}
+
+forge main() -> int {
+    let bits = zero_alloc(32)
+    let ~k = 1
+    while k <= 25 {
+        bf_add(bits, k * 100)
+        k += 1
+    }
+
+    let ~false_neg = 0
+    k = 1
+    while k <= 25 {
+        given bf_maybe_contains(bits, k * 100) == 0 {
+            false_neg += 1
+        }
+        k += 1
+    }
+
+    let ~false_pos = 0
+    let ~q = 1
+    while q <= 200 {
+        given bf_maybe_contains(bits, q * 100 + 7) == 1 {
+            false_pos += 1
+        }
+        q += 1
+    }
+
+    let ~bits_set = 0
+    let ~b = 0
+    while b < 256 {
+        bits_set += bf_get_bit(bits, b)
+        b += 1
+    }
+
+    free(bits)
+
+    println("028: 256-Bit Bloom Filter (3 Hash Functions)")
+    print("bits set (of 256): ")
+    println_int(bits_set)
+    print("false negatives on 25 members (must be 0): ")
+    println_int(false_neg)
+    print("false positives on 200 non-members: ")
+    println_int(false_pos)
+    give 0
+}

@@ -1,0 +1,69 @@
+draw std/io
+draw std/mem
+
+// 014: Binary Search Bounds (lower_bound, upper_bound, exact search, and frequency count)
+// over a sorted std/mem array containing duplicate keys.
+
+forge lower_bound(arr: ptr, n: int, target: int) -> int {
+    let ~lo = 0
+    let ~hi = n
+    while lo < hi {
+        let mid = lo + (hi - lo) / 2
+        given read_i32(arr, mid) < target {
+            lo = mid + 1
+        } else {
+            hi = mid
+        }
+    }
+    give lo
+}
+
+forge upper_bound(arr: ptr, n: int, target: int) -> int {
+    let ~lo = 0
+    let ~hi = n
+    while lo < hi {
+        let mid = lo + (hi - lo) / 2
+        given read_i32(arr, mid) <= target {
+            lo = mid + 1
+        } else {
+            hi = mid
+        }
+    }
+    give lo
+}
+
+forge count_occurrences(arr: ptr, n: int, target: int) -> int {
+    give upper_bound(arr, n, target) - lower_bound(arr, n, target)
+}
+
+forge main() -> int {
+    // Build sorted array of 40 elements with controlled duplicates (each value k repeats 4 times)
+    let n = 40
+    let arr = alloc(n * 4)
+    let ~i = 0
+    while i < n {
+        write_i32(arr, i, (i / 4) * 5 + 10)
+        i += 1
+    }
+
+    let lb_25 = lower_bound(arr, n, 25)
+    let ub_25 = upper_bound(arr, n, 25)
+    let freq_25 = count_occurrences(arr, n, 25)
+    let freq_27 = count_occurrences(arr, n, 27)
+    let insert_27 = lower_bound(arr, n, 27)
+
+    free(arr)
+
+    println("014: Binary Search Lower/Upper Bounds & Frequency Query")
+    print("lower_bound(25): ")
+    println_int(lb_25)
+    print("upper_bound(25): ")
+    println_int(ub_25)
+    print("occurrences of 25: ")
+    println_int(freq_25)
+    print("occurrences of 27 (absent): ")
+    println_int(freq_27)
+    print("sorted insertion index for 27: ")
+    println_int(insert_27)
+    give 0
+}

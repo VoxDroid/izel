@@ -1,0 +1,77 @@
+draw std/io
+draw std/mem
+
+// 084: Preemptive Round-Robin CPU Scheduler Simulator (Time Quantum = 3).
+// Computes completion time, turnaround time, waiting time, and context switches for 5 processes.
+
+forge main() -> int {
+    let n = 5
+    let quantum = 3
+    let burst: ptr = alloc(n * 4)
+    let rem: ptr = alloc(n * 4)
+    let finish: ptr = zero_alloc(n * 4)
+
+    // Burst times: P0=10, P1=4, P2=7, P3=2, P4=6 (all arrive at t=0)
+    write_i32(burst, 0, 10)
+    write_i32(burst, 1, 4)
+    write_i32(burst, 2, 7)
+    write_i32(burst, 3, 2)
+    write_i32(burst, 4, 6)
+
+    let ~i = 0
+    while i < n {
+        write_i32(rem, i, read_i32(burst, i))
+        i += 1
+    }
+
+    let ~clock = 0
+    let ~completed = 0
+    let ~slices = 0
+    while completed < n {
+        let ~p = 0
+        while p < n {
+            let r = read_i32(rem, p)
+            given r > 0 {
+                slices += 1
+                given r <= quantum {
+                    clock += r
+                    write_i32(rem, p, 0)
+                    write_i32(finish, p, clock)
+                    completed += 1
+                } else {
+                    clock += quantum
+                    write_i32(rem, p, r - quantum)
+                }
+            }
+            p += 1
+        }
+    }
+
+    let ~sum_turnaround = 0
+    let ~sum_wait = 0
+    i = 0
+    while i < n {
+        let ta = read_i32(finish, i)
+        let wt = ta - read_i32(burst, i)
+        sum_turnaround += ta
+        sum_wait += wt
+        i += 1
+    }
+
+    free(burst)
+    free(rem)
+    free(finish)
+
+    println("084: Preemptive Round-Robin CPU Scheduler (quantum = 3, n = 5)")
+    print("total makespan (expected 29): ")
+    println_int(clock)
+    print("dispatch slices executed: ")
+    println_int(slices)
+    print("total turnaround time: ")
+    println_int(sum_turnaround)
+    print("total waiting time: ")
+    println_int(sum_wait)
+    print("average waiting time (integer floor): ")
+    println_int(sum_wait / n)
+    give 0
+}

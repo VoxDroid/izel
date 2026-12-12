@@ -1,0 +1,83 @@
+draw std/io
+draw std/mem
+
+// 066: Run-Length Encoding (RLE) Compressor & Decompressor over Byte Buffers.
+// Encodes (count, byte) pairs with max run 255 and verifies lossless decompression.
+
+forge rle_encode(src: ptr, n: int, dst: ptr) -> int {
+    let ~i = 0
+    let ~o = 0
+    while i < n {
+        let ch = read_u8(src, i)
+        let ~run = 1
+        while i + run < n {
+            given run >= 255 { break }
+            given read_u8(src, i + run) == ch {
+                run += 1
+            } else {
+                break
+            }
+        }
+        write_u8(dst, o, run)
+        write_u8(dst, o + 1, ch)
+        o += 2
+        i += run
+    }
+    give o
+}
+
+forge rle_decode(src: ptr, n: int, dst: ptr) -> int {
+    let ~i = 0
+    let ~o = 0
+    while i < n {
+        let run = read_u8(src, i)
+        let ch = read_u8(src, i + 1)
+        let ~k = 0
+        while k < run {
+            write_u8(dst, o, ch)
+            o += 1
+            k += 1
+        }
+        i += 2
+    }
+    give o
+}
+
+forge main() -> int {
+    let text = "AAAAAAAAAAAAABBBBBBBBCCCCCCDDDDDDDDDDDDDDDDDEEEEFFFFFFFFFFFFGGGGGG"
+    let n = str_len(text)
+    let src: ptr = alloc(n)
+    let enc: ptr = alloc(n * 2)
+    let dec: ptr = alloc(n + 8)
+
+    let ~i = 0
+    while i < n {
+        write_u8(src, i, str_byte_at(text, i))
+        i += 1
+    }
+
+    let enc_len = rle_encode(src, n, enc)
+    let dec_len = rle_decode(enc, enc_len, dec)
+
+    let ~matched = 0
+    i = 0
+    while i < n {
+        given read_u8(src, i) == read_u8(dec, i) { matched += 1 }
+        i += 1
+    }
+
+    free(src)
+    free(enc)
+    free(dec)
+
+    println("066: Run-Length Encoding (RLE) Compressor & Decompressor")
+    print("original bytes: ")
+    println_int(n)
+    print("compressed bytes: ")
+    println_int(enc_len)
+    print("compression ratio (% of original): ")
+    println_int((enc_len * 100) / n)
+    print("lossless round-trip bytes matched: ")
+    println_int(matched)
+    give 0
+}

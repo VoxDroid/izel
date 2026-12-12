@@ -1,0 +1,61 @@
+draw std/io
+draw std/mem
+
+// 079: IPv4 Dotted-Quad Parser & CIDR Subnet Calculator.
+// Parses "192.168.45.130/26", computes network ID, broadcast address, and usable host count.
+
+forge parse_ipv4(s: str, octets: ptr) {
+    let n = str_len(s)
+    let ~idx = 0
+    let ~cur = 0
+    let ~i = 0
+    while i < n {
+        let c = str_byte_at(s, i)
+        given c == 46 {
+            write_i32(octets, idx, cur)
+            idx += 1
+            cur = 0
+        } else {
+            cur = cur * 10 + (c - 48)
+        }
+        i += 1
+    }
+    write_i32(octets, idx, cur)
+}
+
+forge main() -> int {
+    let oct: ptr = alloc(4 * 4)
+    parse_ipv4("192.168.45.130", oct)
+    let prefix = 26
+
+    // Host bits = 32 - 26 = 6 -> subnet size = 64, usable hosts = 62
+    let host_bits = 32 - prefix
+    let block_size = 1 << host_bits
+    let usable_hosts = block_size - 2
+
+    let last_oct = read_i32(oct, 3)
+    let net_last = (last_oct / block_size) * block_size
+    let bcast_last = net_last + block_size - 1
+    let first_host = net_last + 1
+    let last_host = bcast_last - 1
+
+    let o0 = read_i32(oct, 0)
+    let o1 = read_i32(oct, 1)
+    let o2 = read_i32(oct, 2)
+    free(oct)
+
+    println("079: IPv4 Dotted-Quad Parser & CIDR /26 Subnet Calculator")
+    print("parsed prefix octets (192*1000000 + 168*1000 + 45): ")
+    println_int(o0 * 1000000 + o1 * 1000 + o2)
+    print("network last octet (expected 128): ")
+    println_int(net_last)
+    print("broadcast last octet (expected 191): ")
+    println_int(bcast_last)
+    print("first usable host octet (expected 129): ")
+    println_int(first_host)
+    print("last usable host octet (expected 190): ")
+    println_int(last_host)
+    print("usable hosts in /26 (expected 62): ")
+    println_int(usable_hosts)
+    give 0
+}

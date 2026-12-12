@@ -1,10 +1,22 @@
-use izel_std::add;
+use izel_std::{is_runtime_backed, runtime_std_modules, StdModuleStatus};
 use std::path::PathBuf;
 
 #[test]
-fn add_returns_expected_sum() {
-    assert_eq!(add(40, 2), 42);
-    assert_eq!(add(0, 0), 0);
+fn runtime_std_modules_are_backed_and_present() {
+    let root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let modules = runtime_std_modules();
+    assert_eq!(modules.len(), 5);
+    for entry in modules {
+        assert_eq!(entry.status, StdModuleStatus::RuntimeBacked);
+        assert!(is_runtime_backed(entry.name));
+        assert!(
+            root.join(entry.path).exists(),
+            "expected runtime std module to exist: {}",
+            entry.path
+        );
+    }
+    assert!(!is_runtime_backed("nonexistent_module"));
+    assert_ne!(StdModuleStatus::RuntimeBacked, StdModuleStatus::SpecFixture);
 }
 
 #[test]

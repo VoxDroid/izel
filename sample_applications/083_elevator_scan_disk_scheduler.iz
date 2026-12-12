@@ -1,0 +1,98 @@
+draw std/io
+draw std/mem
+
+// 083: Disk Head Seek Scheduler: FCFS vs SSTF vs SCAN (Elevator Algorithm).
+// Compares total cylinder movement across an 8-request I/O queue starting at cylinder 53.
+
+forge abs_diff(a: int, b: int) -> int {
+    given a >= b { give a - b }
+    give b - a
+}
+
+forge sim_fcfs(reqs: ptr, n: int, start: int) -> int {
+    let ~head = start
+    let ~total_cyls = 0
+    let ~i = 0
+    while i < n {
+        let tgt = read_i32(reqs, i)
+        total_cyls += abs_diff(head, tgt)
+        head = tgt
+        i += 1
+    }
+    give total_cyls
+}
+
+forge sim_sstf(reqs: ptr, n: int, start: int) -> int {
+    let done: ptr = zero_alloc(n * 4)
+    let ~head = start
+    let ~total_cyls = 0
+    let ~served = 0
+    while served < n {
+        let ~best_i = -1
+        let ~best_d = 1000000
+        let ~i = 0
+        while i < n {
+            given read_i32(done, i) == 0 {
+                let d = abs_diff(head, read_i32(reqs, i))
+                given d < best_d {
+                    best_d = d
+                    best_i = i
+                }
+            }
+            i += 1
+        }
+        write_i32(done, best_i, 1)
+        total_cyls += best_d
+        head = read_i32(reqs, best_i)
+        served += 1
+    }
+    free(done)
+    give total_cyls
+}
+
+forge sim_scan_up(reqs: ptr, n: int, start: int, max_cyl: int) -> int {
+    // Move up from start to max_cyl servicing requests, then reverse down to lowest request
+    let ~min_req = max_cyl
+    let ~has_below = 0
+    let ~i = 0
+    while i < n {
+        let r = read_i32(reqs, i)
+        given r < min_req { min_req = r }
+        given r < start { has_below = 1 }
+        i += 1
+    }
+    given has_below == 1 {
+        give (max_cyl - start) + (max_cyl - min_req)
+    }
+    give max_cyl - start
+}
+
+forge main() -> int {
+    // Classic Silberschatz OS disk queue: [98, 183, 37, 122, 14, 124, 65, 67], start = 53, max = 199
+    let n = 8
+    let reqs: ptr = alloc(n * 4)
+    write_i32(reqs, 0, 98)
+    write_i32(reqs, 1, 183)
+    write_i32(reqs, 2, 37)
+    write_i32(reqs, 3, 122)
+    write_i32(reqs, 4, 14)
+    write_i32(reqs, 5, 124)
+    write_i32(reqs, 6, 65)
+    write_i32(reqs, 7, 67)
+
+    let fcfs = sim_fcfs(reqs, n, 53)
+    let sstf = sim_sstf(reqs, n, 53)
+    let scan = sim_scan_up(reqs, n, 53, 199)
+    free(reqs)
+
+    println("083: Disk Seek Scheduler Comparison (FCFS vs SSTF vs SCAN)")
+    print("FCFS total head movement (expected 640): ")
+    println_int(fcfs)
+    print("SSTF total head movement (expected 236): ")
+    println_int(sstf)
+    print("SCAN (elevator up) total movement (expected 331): ")
+    println_int(scan)
+    print("SSTF cylinders saved vs FCFS: ")
+    println_int(fcfs - sstf)
+    give 0
+}

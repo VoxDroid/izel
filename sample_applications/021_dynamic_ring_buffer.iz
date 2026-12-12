@@ -1,0 +1,106 @@
+draw std/io
+draw std/mem
+
+// 021: Fixed-Capacity Circular Ring Buffer (FIFO Queue) in std/mem.
+// Exercises wrap-around enqueue/dequeue, overflow rejection, underflow detection, and FIFO integrity.
+
+forge rb_push(buf: ptr, state: ptr, cap: int, val: int) -> int {
+    let count = read_i32(state, 2)
+    given count == cap {
+        give 0
+    }
+    let tail = read_i32(state, 1)
+    write_i32(buf, tail, val)
+    write_i32(state, 1, (tail + 1) % cap)
+    write_i32(state, 2, count + 1)
+    give 1
+}
+
+forge rb_pop(buf: ptr, state: ptr, cap: int, out_ok: ptr) -> int {
+    let count = read_i32(state, 2)
+    given count == 0 {
+        write_i32(out_ok, 0, 0)
+        give 0
+    }
+    let head = read_i32(state, 0)
+    let val = read_i32(buf, head)
+    write_i32(state, 0, (head + 1) % cap)
+    write_i32(state, 2, count - 1)
+    write_i32(out_ok, 0, 1)
+    give val
+}
+
+forge main() -> int {
+    let cap = 8
+    let buf = zero_alloc(cap * 4)
+    // state[0] = head, state[1] = tail, state[2] = count
+    let state = zero_alloc(3 * 4)
+    let ok = zero_alloc(4)
+
+    let ~pushed = 0
+    let ~rejected = 0
+    let ~popped_ok = 0
+    let ~fifo_matches = 0
+    let ~expected_next = 100
+
+    // Fill to capacity + 2 overflow attempts
+    let ~i = 0
+    while i < 10 {
+        given rb_push(buf, state, cap, 100 + i) == 1 {
+            pushed += 1
+        } else {
+            rejected += 1
+        }
+        i += 1
+    }
+
+    // Pop 5 items to advance head past midpoint
+    i = 0
+    while i < 5 {
+        let v = rb_pop(buf, state, cap, ok)
+        given read_i32(ok, 0) == 1 {
+            popped_ok += 1
+            given v == expected_next { fifo_matches += 1 }
+            expected_next += 1
+        }
+        i += 1
+    }
+
+    // Push 5 more items forcing wrap-around across index 0
+    i = 0
+    while i < 5 {
+        given rb_push(buf, state, cap, 108 + i) == 1 {
+            pushed += 1
+        }
+        i += 1
+    }
+
+    // Drain all 8 remaining items and check FIFO order
+    while read_i32(state, 2) > 0 {
+        let v = rb_pop(buf, state, cap, ok)
+        given read_i32(ok, 0) == 1 {
+            popped_ok += 1
+            given v == expected_next { fifo_matches += 1 }
+            expected_next += 1
+        }
+    }
+
+    let final_head = read_i32(state, 0)
+    let final_tail = read_i32(state, 1)
+    free(buf)
+    free(state)
+    free(ok)
+
+    println("021: Circular Ring Buffer (capacity = 8)")
+    print("successful pushes: ")
+    println_int(pushed)
+    print("overflow pushes rejected: ")
+    println_int(rejected)
+    print("successful pops: ")
+    println_int(popped_ok)
+    print("FIFO order matches: ")
+    println_int(fifo_matches)
+    print("wrap-around head == tail (1=yes): ")
+    given final_head == final_tail { println_int(1) } else { println_int(0) }
+    give 0
+}

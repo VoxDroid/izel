@@ -1,0 +1,69 @@
+draw std/io
+
+// 009: Primitive Pythagorean Triples Generator via Euclid's Formula.
+// Generates all primitive (a, b, c) with a + b + c <= 1000, verifies a^2 + b^2 == c^2,
+// and identifies the triple with the largest area.
+
+forge gcd(a_in: int, b_in: int) -> int {
+    let ~a = a_in
+    let ~b = b_in
+    while b != 0 {
+        let r = a % b
+        a = b
+        b = r
+    }
+    give a
+}
+
+forge main() -> int {
+    let max_perim = 1000
+    let ~count = 0
+    let ~verified = 0
+    let ~best_area = 0
+    let ~best_a = 0
+    let ~best_b = 0
+    let ~best_c = 0
+
+    let ~m = 2
+    while 2 * m * m <= max_perim {
+        let ~n = 1
+        while n < m {
+            given (m - n) % 2 == 1 {
+                given gcd(m, n) == 1 {
+                    let a = m * m - n * n
+                    let b = 2 * m * n
+                    let c = m * m + n * n
+                    let perim = a + b + c
+                    given perim <= max_perim {
+                        count += 1
+                        given a * a + b * b == c * c {
+                            verified += 1
+                        }
+                        let area = (a * b) / 2
+                        given area > best_area {
+                            best_area = area
+                            best_a = a
+                            best_b = b
+                            best_c = c
+                        }
+                    }
+                }
+            }
+            n += 1
+        }
+        m += 1
+    }
+
+    println("009: Primitive Pythagorean Triples Generator (perimeter <= 1000)")
+    print("primitive triples found: ")
+    println_int(count)
+    print("a^2 + b^2 == c^2 verified: ")
+    println_int(verified)
+    print("largest area: ")
+    println_int(best_area)
+    print("largest-area triple hypotenuse c: ")
+    println_int(best_c)
+    print("largest-area triple legs sum (a+b): ")
+    println_int(best_a + best_b)
+    give 0
+}

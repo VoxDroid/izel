@@ -1,0 +1,67 @@
+draw std/io
+draw std/mem
+
+// 095: Validated @proof Witness for Non-Zero Safe Division.
+// The @proof function actually checks divisor != 0 and records validation status before minting
+// Witness<NonZeroDivisor>; zero divisors are rejected prior to calling safe_div.
+
+shape NonZeroDivisor {}
+
+forge check_nonzero(divisor: int) -> int {
+    given divisor != 0 { give 1 }
+    give 0
+}
+
+@proof forge certify_nonzero(divisor: int, verified_out: ptr) -> Witness<NonZeroDivisor> {
+    given divisor != 0 {
+        write_i32(verified_out, 0, 1)
+    } else {
+        write_i32(verified_out, 0, 0)
+    }
+    Witness::<NonZeroDivisor>::new()
+}
+
+forge safe_div(num: int, den: int, _proof: Witness<NonZeroDivisor>) -> int {
+    give num / den
+}
+
+forge main() -> int {
+    let divisors: ptr = alloc(5 * 4)
+    write_i32(divisors, 0, 6)
+    write_i32(divisors, 1, 0)
+    write_i32(divisors, 2, -4)
+    write_i32(divisors, 3, 0)
+    write_i32(divisors, 4, 12)
+
+    let vflag: ptr = zero_alloc(4)
+    let ~accepted = 0
+    let ~rejected = 0
+    let ~sum_quotients = 0
+
+    let ~i = 0
+    while i < 5 {
+        let d = read_i32(divisors, i)
+        given check_nonzero(d) == 1 {
+            let w = certify_nonzero(d, vflag)
+            given read_i32(vflag, 0) == 1 {
+                sum_quotients += safe_div(120, d, w)
+                accepted += 1
+            }
+        } else {
+            rejected += 1
+        }
+        i += 1
+    }
+
+    free(divisors)
+    free(vflag)
+
+    println("095: Validated @proof Witness for Non-Zero Safe Division")
+    print("valid non-zero divisions executed (expected 3): ")
+    println_int(accepted)
+    print("zero divisors rejected before division (expected 2): ")
+    println_int(rejected)
+    print("sum of quotients 120/6 + 120/(-4) + 120/12 (expected 0): ")
+    println_int(sum_quotients)
+    give 0
+}

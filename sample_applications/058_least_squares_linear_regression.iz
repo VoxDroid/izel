@@ -1,0 +1,76 @@
+draw std/io
+draw std/mem
+draw std/math
+
+// 058: Ordinary Least Squares (OLS) Simple Linear Regression in f64.
+// Fits y = slope * x + intercept over 12 observations and computes R^2 and RMSE.
+
+forge main() -> int {
+    let n = 12
+    let xs: ptr = alloc(n * 8)
+    let ys: ptr = alloc(n * 8)
+
+    // Noisy samples around y = 2.5*x + 4.0
+    let ~i = 0
+    while i < n {
+        let x = to_f64(i + 1)
+        let ~jitter = to_f64((i % 3) - 1) / to_f64(4)
+        let y = (to_f64(5) / to_f64(2)) * x + to_f64(4) + jitter
+        write_f64(xs, i, x)
+        write_f64(ys, i, y)
+        i += 1
+    }
+
+    let ~sum_x = to_f64(0)
+    let ~sum_y = to_f64(0)
+    i = 0
+    while i < n {
+        sum_x = sum_x + read_f64(xs, i)
+        sum_y = sum_y + read_f64(ys, i)
+        i += 1
+    }
+    let mean_x = sum_x / to_f64(n)
+    let mean_y = sum_y / to_f64(n)
+
+    let ~sxx = to_f64(0)
+    let ~sxy = to_f64(0)
+    let ~syy = to_f64(0)
+    i = 0
+    while i < n {
+        let dx = read_f64(xs, i) - mean_x
+        let dy = read_f64(ys, i) - mean_y
+        sxx = sxx + dx * dx
+        sxy = sxy + dx * dy
+        syy = syy + dy * dy
+        i += 1
+    }
+
+    let slope = sxy / sxx
+    let intercept = mean_y - slope * mean_x
+
+    let ~sse = to_f64(0)
+    i = 0
+    while i < n {
+        let pred = slope * read_f64(xs, i) + intercept
+        let err = read_f64(ys, i) - pred
+        sse = sse + err * err
+        i += 1
+    }
+
+    let r2 = to_f64(1) - sse / syy
+    let rmse = sqrt(sse / to_f64(n))
+
+    free(xs)
+    free(ys)
+
+    println("058: Ordinary Least Squares Linear Regression (n = 12, f64)")
+    print("fitted slope (~2.5): ")
+    println_f64(slope)
+    print("fitted intercept (~4.0): ")
+    println_f64(intercept)
+    print("coefficient of determination R^2: ")
+    println_f64(r2)
+    print("RMSE: ")
+    println_f64(rmse)
+    give 0
+}

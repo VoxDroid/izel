@@ -19,19 +19,30 @@ izelc examples/hello.iz --emit llvm-ir
 
 | File | Demonstrates |
 | :--- | :--- |
-| `hello.iz` | Basic `std::io::println`, variables, and `forge main()` |
+| `hello.iz` | Basic `std/io` `println`, variables, and `forge main()` |
 | `getting_started.iz` | Minimal `forge` function and arithmetic |
-| `showcase_pipeline.iz` | `@requires`/`@ensures` contracts, `pure forge`, `while` loops, `zone`, and `std::io` |
+| `showcase_pipeline.iz` | `@requires`/`@ensures` contracts, `pure forge`, `while` loops, `zone`, and `std/io` |
+| `advanced_shapes_ward.iz` | Structured `shape` records and `ward` module organization |
+| `advanced_witness_pipeline.iz` | Multi-witness `@proof` gating with `Witness<T>` |
+| `advanced_zone_arena.iz` | Scoped `zone` arena allocation with `std/mem` |
+| `bitwise_xorshift_hash.iz` | Bitwise Xorshift PRNG & mixing kernel |
 | `cascade_errors.iz` | Error propagation (`!`) and contextual fallback (`or "..."`) |
 | `contracts_valid.iz` | Valid `@requires` and `@ensures` contract annotations |
-| `effects_valid.iz` | Effect-annotated `pure` and `with [IO]` functions |
-| `witness_valid.iz` | Valid `Witness<T>` refinement type usage |
-| `zones_valid.iz` | Scoped `zone` blocks and `zone::allocator()` |
+| `effects_valid.iz` | Effect-annotated `!io` functions |
+| `fp_sqrt_harmonic.iz` | `f64` square-root harmonic accumulation via `std/math` |
+| `selfhost_lexer_bench.iz` | Byte-scanning lexer kernel over `std/io` strings |
+| `shape.iz` | `shape` structs and `scroll` enums |
+| `sieve_primes.iz` | Heap-allocated Sieve of Eratosthenes (`std/mem`) |
+| `simd_dot_product.iz` | SIMD `f64` dot-product kernel (`std/math`) |
 | `test_lex.iz` | Lexer token coverage (strings, numbers, operators) |
+| `traits_test.iz` | `weave` trait & associated type bounded iteration |
+| `witness_valid.iz` | Valid `Witness<T>` refinement type usage |
+| `zone_arena_stress.iz` | High-throughput `zone_new`/`zone_alloc`/`zone_reset` arena stress benchmark |
+| `zones_valid.iz` | Scoped `zone` blocks |
 
-### 2. Front-End, Type-Check & MIR Pipeline Examples (`izelc <file> --emit mir`)
+### 2. Front-End, Type-Check & MIR Pipeline Fixtures (`izelc <file> --emit mir`)
 
-These examples exercise syntax, type checking, HIR/MIR lowering, and static analysis for features whose full runtime/heap layouts are still being expanded:
+These fixtures exercise syntax, type checking, HIR/MIR lowering, and static analysis for features whose full runtime/heap layouts are still being expanded:
 
 | File | Demonstrates |
 | :--- | :--- |
@@ -39,7 +50,6 @@ These examples exercise syntax, type checking, HIR/MIR lowering, and static anal
 | `duality_types.iz` | `dual shape` symmetric codec/roundtrip elaboration |
 | `iter_test.iz` | Pipeline operator (`|>`) and `std::iter` combinators |
 | `memory_zones.iz` | Linked node allocation inside a `zone` arena |
-| `shape.iz` | `shape` structs and `scroll` enums |
 | `temporal_constraints.iz` | Temporal & resource state constraints |
 | `test_syntax.iz` | `ward` modules, `weave` traits, `branch` matching, string interpolation |
 | `witness_builtins.iz` | Built-in `NonZero<T>`, `InBounds`, and `Sorted` witnesses |
@@ -57,5 +67,4 @@ These files intentionally trigger compiler diagnostics (borrow checker, effect s
 | `effects.iz` | Effect row mismatch diagnostic |
 | `move_error.iz` | Use-after-move borrow checker diagnostic |
 | `test_effects.iz` | Undeclared effect propagation error |
-| `traits_test.iz` | Trait/associated type resolution check |
 | `witness_test.iz` | `Witness<T>` construction outside `raw`/proof scope |

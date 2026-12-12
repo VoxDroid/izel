@@ -1,0 +1,142 @@
+draw std/io
+draw std/mem
+
+// 027: Fixed-Capacity LRU Cache via Arena-Indexed Doubly-Linked List in std/mem.
+// Capacity = 4; tracks hits, misses, and evictions across an access trace.
+// Node layout: keys[i], vals[i], prev[i], nxt[i]; head/tail stored in meta[0..2].
+
+forge lru_detach(prev: ptr, nxt: ptr, meta: ptr, idx: int) {
+    let p = read_i32(prev, idx)
+    let q = read_i32(nxt, idx)
+    given p != -1 {
+        write_i32(nxt, p, q)
+    } else {
+        write_i32(meta, 0, q)
+    }
+    given q != -1 {
+        write_i32(prev, q, p)
+    } else {
+        write_i32(meta, 1, p)
+    }
+    write_i32(prev, idx, -1)
+    write_i32(nxt, idx, -1)
+}
+
+forge lru_push_front(prev: ptr, nxt: ptr, meta: ptr, idx: int) {
+    let h = read_i32(meta, 0)
+    write_i32(prev, idx, -1)
+    write_i32(nxt, idx, h)
+    given h != -1 {
+        write_i32(prev, h, idx)
+    } else {
+        write_i32(meta, 1, idx)
+    }
+    write_i32(meta, 0, idx)
+}
+
+forge lru_find(keys: ptr, used: ptr, cap: int, k: int) -> int {
+    let ~i = 0
+    while i < cap {
+        given read_i32(used, i) == 1 {
+            given read_i32(keys, i) == k { give i }
+        }
+        i += 1
+    }
+    give -1
+}
+
+forge lru_access(keys: ptr, vals: ptr, prev: ptr, nxt: ptr, used: ptr, meta: ptr, cap: int, k: int, v: int) -> int {
+    let found = lru_find(keys, used, cap, k)
+    given found != -1 {
+        lru_detach(prev, nxt, meta, found)
+        lru_push_front(prev, nxt, meta, found)
+        give 1
+    }
+    // Cache miss: find free slot or evict tail (LRU)
+    let ~slot = -1
+    let ~i = 0
+    while i < cap {
+        given read_i32(used, i) == 0 {
+            slot = i
+            break
+        }
+        i += 1
+    }
+    given slot == -1 {
+        slot = read_i32(meta, 1)
+        lru_detach(prev, nxt, meta, slot)
+        write_i32(meta, 2, read_i32(meta, 2) + 1)
+    }
+    write_i32(keys, slot, k)
+    write_i32(vals, slot, v)
+    write_i32(used, slot, 1)
+    lru_push_front(prev, nxt, meta, slot)
+    give 0
+}
+
+forge main() -> int {
+    let cap = 4
+    let keys = zero_alloc(cap * 4)
+    let vals = zero_alloc(cap * 4)
+    let prev = alloc(cap * 4)
+    let nxt = alloc(cap * 4)
+    let used = zero_alloc(cap * 4)
+    // meta[0]=head, meta[1]=tail, meta[2]=evictions
+    let meta = alloc(3 * 4)
+    write_i32(meta, 0, -1)
+    write_i32(meta, 1, -1)
+    write_i32(meta, 2, 0)
+
+    // Access trace: 1,2,3,4, 1,2, 5, 1,2, 6, 3, 1
+    let trace = alloc(12 * 4)
+    write_i32(trace, 0, 1)
+    write_i32(trace, 1, 2)
+    write_i32(trace, 2, 3)
+    write_i32(trace, 3, 4)
+    write_i32(trace, 4, 1)
+    write_i32(trace, 5, 2)
+    write_i32(trace, 6, 5)
+    write_i32(trace, 7, 1)
+    write_i32(trace, 8, 2)
+    write_i32(trace, 9, 6)
+    write_i32(trace, 10, 3)
+    write_i32(trace, 11, 1)
+
+    let ~hits = 0
+    let ~misses = 0
+    let ~i = 0
+    while i < 12 {
+        let k = read_i32(trace, i)
+        given lru_access(keys, vals, prev, nxt, used, meta, cap, k, k * 10) == 1 {
+            hits += 1
+        } else {
+            misses += 1
+        }
+        i += 1
+    }
+
+    let mru_key = read_i32(keys, read_i32(meta, 0))
+    let lru_key = read_i32(keys, read_i32(meta, 1))
+    let evictions = read_i32(meta, 2)
+
+    free(keys)
+    free(vals)
+    free(prev)
+    free(nxt)
+    free(used)
+    free(meta)
+    free(trace)
+
+    println("027: LRU Cache (Doubly-Linked Arena, capacity = 4)")
+    print("cache hits: ")
+    println_int(hits)
+    print("cache misses: ")
+    println_int(misses)
+    print("evictions: ")
+    println_int(evictions)
+    print("most-recently-used key: ")
+    println_int(mru_key)
+    print("least-recently-used key: ")
+    println_int(lru_key)
+    give 0
+}

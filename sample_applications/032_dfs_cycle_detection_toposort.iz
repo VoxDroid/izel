@@ -1,0 +1,120 @@
+draw std/io
+draw std/mem
+
+// 032: Kahn's Topological Sort & Directed Cycle Detection.
+// Verifies valid topological ordering on a 8-node DAG and detects a cycle when a back-edge is added.
+
+forge run_kahn_toposort(adj: ptr, n: int, order: ptr) -> int {
+    let indeg = zero_alloc(n * 4)
+    let queue = alloc(n * 4)
+    let ~u = 0
+    while u < n {
+        let ~v = 0
+        while v < n {
+            given read_i32(adj, u * n + v) == 1 {
+                write_i32(indeg, v, read_i32(indeg, v) + 1)
+            }
+            v += 1
+        }
+        u += 1
+    }
+
+    let ~head = 0
+    let ~tail = 0
+    u = 0
+    while u < n {
+        given read_i32(indeg, u) == 0 {
+            write_i32(queue, tail, u)
+            tail += 1
+        }
+        u += 1
+    }
+
+    let ~placed = 0
+    while head < tail {
+        let cur = read_i32(queue, head)
+        head += 1
+        write_i32(order, placed, cur)
+        placed += 1
+        let ~v = 0
+        while v < n {
+            given read_i32(adj, cur * n + v) == 1 {
+                let d = read_i32(indeg, v) - 1
+                write_i32(indeg, v, d)
+                given d == 0 {
+                    write_i32(queue, tail, v)
+                    tail += 1
+                }
+            }
+            v += 1
+        }
+    }
+
+    free(indeg)
+    free(queue)
+    give placed
+}
+
+forge verify_topo_order(adj: ptr, order: ptr, n: int) -> int {
+    let pos = alloc(n * 4)
+    let ~i = 0
+    while i < n {
+        write_i32(pos, read_i32(order, i), i)
+        i += 1
+    }
+    let ~ok = 1
+    let ~u = 0
+    while u < n {
+        let ~v = 0
+        while v < n {
+            given read_i32(adj, u * n + v) == 1 {
+                given read_i32(pos, u) >= read_i32(pos, v) {
+                    ok = 0
+                }
+            }
+            v += 1
+        }
+        u += 1
+    }
+    free(pos)
+    give ok
+}
+
+forge main() -> int {
+    let n = 8
+    let adj = zero_alloc(n * n * 4)
+    let order = alloc(n * 4)
+
+    // DAG edges: 0->1, 0->2, 1->3, 2->3, 2->4, 3->5, 4->5, 5->6, 4->7, 6->7
+    write_i32(adj, 0 * n + 1, 1)
+    write_i32(adj, 0 * n + 2, 1)
+    write_i32(adj, 1 * n + 3, 1)
+    write_i32(adj, 2 * n + 3, 1)
+    write_i32(adj, 2 * n + 4, 1)
+    write_i32(adj, 3 * n + 5, 1)
+    write_i32(adj, 4 * n + 5, 1)
+    write_i32(adj, 5 * n + 6, 1)
+    write_i32(adj, 4 * n + 7, 1)
+    write_i32(adj, 6 * n + 7, 1)
+
+    let dag_placed = run_kahn_toposort(adj, n, order)
+    let order_valid = verify_topo_order(adj, order, n)
+
+    // Inject cycle edge 6 -> 2
+    write_i32(adj, 6 * n + 2, 1)
+    let cyc_placed = run_kahn_toposort(adj, n, order)
+
+    free(adj)
+    free(order)
+
+    println("032: Kahn Topological Sort & Cycle Detection (8-Node Graph)")
+    print("DAG vertices ordered (expected 8): ")
+    println_int(dag_placed)
+    print("all directed edges forward in order (1=yes): ")
+    println_int(order_valid)
+    print("vertices ordered after injecting cycle 6->2 (< 8): ")
+    println_int(cyc_placed)
+    print("cycle detected (1=yes): ")
+    given cyc_placed < n { println_int(1) } else { println_int(0) }
+    give 0
+}

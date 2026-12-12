@@ -1,0 +1,86 @@
+draw std/io
+draw std/mem
+
+// 038: Bipartite Graph 2-Coloring Verifier via BFS.
+// Tests an even-cycle bipartite graph (6-cycle + chord) and an odd-cycle non-bipartite graph.
+
+forge add_undir(adj: ptr, n: int, u: int, v: int) {
+    write_i32(adj, u * n + v, 1)
+    write_i32(adj, v * n + u, 1)
+}
+
+forge is_bipartite(adj: ptr, n: int) -> int {
+    let color = alloc(n * 4)
+    let queue = alloc(n * 4)
+    let ~i = 0
+    while i < n {
+        write_i32(color, i, -1)
+        i += 1
+    }
+
+    let ~ok = 1
+    let ~start = 0
+    while start < n {
+        given read_i32(color, start) == -1 {
+            let ~head = 0
+            let ~tail = 0
+            write_i32(color, start, 0)
+            write_i32(queue, tail, start)
+            tail += 1
+            while head < tail {
+                let u = read_i32(queue, head)
+                head += 1
+                let cu = read_i32(color, u)
+                let ~v = 0
+                while v < n {
+                    given read_i32(adj, u * n + v) == 1 {
+                        let cv = read_i32(color, v)
+                        given cv == -1 {
+                            write_i32(color, v, 1 - cu)
+                            write_i32(queue, tail, v)
+                            tail += 1
+                        } else {
+                            given cv == cu {
+                                ok = 0
+                            }
+                        }
+                    }
+                    v += 1
+                }
+            }
+        }
+        start += 1
+    }
+
+    free(color)
+    free(queue)
+    give ok
+}
+
+forge main() -> int {
+    let n = 6
+    let adj = zero_alloc(n * n * 4)
+    // 6-cycle 0-1-2-3-4-5-0 plus bipartite chord 0-3
+    add_undir(adj, n, 0, 1)
+    add_undir(adj, n, 1, 2)
+    add_undir(adj, n, 2, 3)
+    add_undir(adj, n, 3, 4)
+    add_undir(adj, n, 4, 5)
+    add_undir(adj, n, 5, 0)
+    add_undir(adj, n, 0, 3)
+
+    let bip_before = is_bipartite(adj, n)
+
+    // Add odd-cycle chord 0-2 creating triangle 0-1-2
+    add_undir(adj, n, 0, 2)
+    let bip_after = is_bipartite(adj, n)
+
+    free(adj)
+
+    println("038: Bipartite Graph 2-Coloring Verifier (BFS)")
+    print("6-cycle + even chord is bipartite (expected 1): ")
+    println_int(bip_before)
+    print("after adding odd-cycle chord 0-2 (expected 0): ")
+    println_int(bip_after)
+    give 0
+}

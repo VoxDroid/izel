@@ -1,0 +1,110 @@
+draw std/io
+
+// 076: Zero-Allocation JSON Lexical Token Scanner.
+// Scans a nested JSON payload counting strings, numbers, booleans, objects, arrays, and max nesting depth.
+
+forge is_digit(c: int) -> int {
+    given c >= 48 {
+        given c <= 57 { give 1 }
+    }
+    give 0
+}
+
+forge main() -> int {
+    let json = "{\"name\":\"izel\",\"version\":7,\"features\":[\"zones\",\"witness\",{\"flow\":true,\"tide\":false}],\"metrics\":[100,200,300]}"
+    let n = str_len(json)
+
+    let ~i = 0
+    let ~strings = 0
+    let ~numbers = 0
+    let ~bools = 0
+    let ~objects = 0
+    let ~arrays = 0
+    let ~depth = 0
+    let ~max_depth = 0
+
+    while i < n {
+        let c = str_byte_at(json, i)
+        given c == 34 {
+            // String literal
+            strings += 1
+            i += 1
+            while i < n {
+                let sc = str_byte_at(json, i)
+                given sc == 92 {
+                    i += 2
+                } else {
+                    given sc == 34 {
+                        i += 1
+                        break
+                    }
+                    i += 1
+                }
+            }
+        } else {
+            given c == 123 {
+                objects += 1
+                depth += 1
+                given depth > max_depth { max_depth = depth }
+                i += 1
+            } else {
+                given c == 91 {
+                    arrays += 1
+                    depth += 1
+                    given depth > max_depth { max_depth = depth }
+                    i += 1
+                } else {
+                    given c == 125 {
+                        depth -= 1
+                        i += 1
+                    } else {
+                        given c == 93 {
+                            depth -= 1
+                            i += 1
+                        } else {
+                            given is_digit(c) == 1 {
+                                numbers += 1
+                                while i < n {
+                                    given is_digit(str_byte_at(json, i)) == 1 {
+                                        i += 1
+                                    } else {
+                                        break
+                                    }
+                                }
+                            } else {
+                                given c == 116 {
+                                    // true
+                                    bools += 1
+                                    i += 4
+                                } else {
+                                    given c == 102 {
+                                        // false
+                                        bools += 1
+                                        i += 5
+                                    } else {
+                                        i += 1
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    println("076: Zero-Allocation JSON Lexical Token Scanner")
+    print("string tokens (keys + values, expected 9): ")
+    println_int(strings)
+    print("number tokens (expected 4): ")
+    println_int(numbers)
+    print("boolean tokens (expected 2): ")
+    println_int(bools)
+    print("objects / arrays (2 / 2 -> 202): ")
+    println_int(objects * 100 + arrays)
+    print("max nesting depth (expected 3): ")
+    println_int(max_depth)
+    print("balanced final depth (expected 0): ")
+    println_int(depth)
+    give 0
+}

@@ -1,0 +1,100 @@
+draw std/io
+draw std/mem
+
+// 002: Euclidean GCD, LCM, Extended Euclidean Algorithm (Bezout coefficients),
+// and modular multiplicative inverse verification.
+
+forge gcd(a_in: int, b_in: int) -> int {
+    let ~a = a_in
+    let ~b = b_in
+    given a < 0 { a = 0 - a }
+    given b < 0 { b = 0 - b }
+    while b != 0 {
+        let r = a % b
+        a = b
+        b = r
+    }
+    give a
+}
+
+forge lcm(a: int, b: int) -> int {
+    given a == 0 { give 0 }
+    given b == 0 { give 0 }
+    let g = gcd(a, b)
+    give (a / g) * b
+}
+
+// Writes (g, x, y) into out_buf[0..2] such that a*x + b*y == g.
+forge extended_gcd(a: int, b: int, out_buf: ptr) {
+    let ~old_r = a
+    let ~r = b
+    let ~old_s = 1
+    let ~s = 0
+    let ~old_t = 0
+    let ~t = 1
+
+    while r != 0 {
+        let q = old_r / r
+        let next_r = old_r - q * r
+        old_r = r
+        r = next_r
+
+        let next_s = old_s - q * s
+        old_s = s
+        s = next_s
+
+        let next_t = old_t - q * t
+        old_t = t
+        t = next_t
+    }
+
+    write_i32(out_buf, 0, old_r)
+    write_i32(out_buf, 1, old_s)
+    write_i32(out_buf, 2, old_t)
+}
+
+forge mod_inverse(a: int, m: int, scratch: ptr) -> int {
+    extended_gcd(a, m, scratch)
+    let g = read_i32(scratch, 0)
+    given g != 1 {
+        give -1
+    }
+    let ~x = read_i32(scratch, 1) % m
+    given x < 0 {
+        x += m
+    }
+    give x
+}
+
+forge main() -> int {
+    let buf = alloc(3 * 4)
+    let a = 240
+    let b = 46
+    extended_gcd(a, b, buf)
+    let g = read_i32(buf, 0)
+    let x = read_i32(buf, 1)
+    let y = read_i32(buf, 2)
+    let check = a * x + b * y
+
+    let inv = mod_inverse(17, 3120, buf)
+    let inv_check = (17 * inv) % 3120
+
+    free(buf)
+
+    println("002: Euclidean GCD, LCM & Bezout Identity")
+    print("gcd(240, 46): ")
+    println_int(g)
+    print("lcm(240, 46): ")
+    println_int(lcm(a, b))
+    print("bezout x: ")
+    println_int(x)
+    print("bezout y: ")
+    println_int(y)
+    print("a*x + b*y check: ")
+    println_int(check)
+    print("mod_inverse(17, 3120): ")
+    println_int(inv)
+    print("(17 * inv) mod 3120: ")
+    println_int(inv_check)
+    give 0
+}

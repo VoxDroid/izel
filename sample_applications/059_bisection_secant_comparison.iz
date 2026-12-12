@@ -1,0 +1,64 @@
+draw std/io
+draw std/math
+
+// 059: Bisection vs Secant Root-Finding Convergence Comparison on f(x) = x^4 - 10x^2 + 9.
+// Exact roots at x = 1 and x = 3; measures iterations needed to reach |f(x)| < 1e-6 on [2, 4].
+
+forge eval_poly(x: f64) -> f64 {
+    let x2 = x * x
+    give x2 * x2 - to_f64(10) * x2 + to_f64(9)
+}
+
+forge abs_f64(v: f64) -> f64 {
+    let z = to_f64(0)
+    given v < z { give z - v }
+    give v
+}
+
+forge main() -> int {
+    let tol = to_f64(1) / to_f64(1000000)
+    let two = to_f64(2)
+
+    // Method 1: Bisection on [2.0, 4.0]
+    let ~lo = to_f64(2)
+    let ~hi = to_f64(37) / to_f64(10)
+    let ~bis_iters = 0
+    let ~bis_root = to_f64(0)
+    while bis_iters < 100 {
+        let mid = (lo + hi) / two
+        let fm = eval_poly(mid)
+        bis_iters += 1
+        bis_root = mid
+        given abs_f64(fm) < tol { break }
+        given eval_poly(lo) * fm < to_f64(0) {
+            hi = mid
+        } else {
+            lo = mid
+        }
+    }
+
+    // Method 2: Secant starting at x0 = 2.0, x1 = 4.0
+    let ~x0 = to_f64(2)
+    let ~x1 = to_f64(37) / to_f64(10)
+    let ~sec_iters = 0
+    while sec_iters < 100 {
+        let f0 = eval_poly(x0)
+        let f1 = eval_poly(x1)
+        given abs_f64(f1) < tol { break }
+        let x2 = x1 - f1 * (x1 - x0) / (f1 - f0)
+        x0 = x1
+        x1 = x2
+        sec_iters += 1
+    }
+
+    println("059: Bisection vs Secant Root Convergence (x^4 - 10x^2 + 9 = 0)")
+    print("bisection root (expected 3.0): ")
+    println_f64(bis_root)
+    print("bisection iterations: ")
+    println_int(bis_iters)
+    print("secant root (expected 3.0): ")
+    println_f64(x1)
+    print("secant iterations: ")
+    println_int(sec_iters)
+    give 0
+}

@@ -1,0 +1,50 @@
+draw std/io
+draw std/math
+
+// 086: Floating-Point PID Feedback Controller Driving a First-Order Thermal Plant.
+// Drives plant temperature from ambient 20.0 C to 80.0 C setpoint with actuator saturation [0, 100].
+
+forge main() -> int {
+    let setpoint = to_f64(80)
+    let ambient = to_f64(20)
+    let kp = to_f64(25) / to_f64(10)
+    let ki = to_f64(4) / to_f64(10)
+    let kd = to_f64(1) / to_f64(5)
+    let dt = to_f64(1) / to_f64(10)
+    let cooling = to_f64(1) / to_f64(20)
+    let gain = to_f64(3) / to_f64(10)
+
+    let ~temp = ambient
+    let ~integral = to_f64(0)
+    let ~prev_err = setpoint - temp
+    let ~peak_temp = temp
+
+    let ~step = 0
+    while step < 300 {
+        let err = setpoint - temp
+        integral = integral + err * dt
+        let deriv = (err - prev_err) / dt
+        let ~u = kp * err + ki * integral + kd * deriv
+        given u < to_f64(0) { u = to_f64(0) }
+        given u > to_f64(100) { u = to_f64(100) }
+
+        // First-order thermal plant: dT/dt = gain*u - cooling*(T - ambient)
+        let dtemp = gain * u - cooling * (temp - ambient)
+        temp = temp + dtemp * dt
+        given temp > peak_temp { peak_temp = temp }
+        prev_err = err
+        step += 1
+    }
+
+    let ~final_err = setpoint - temp
+    given final_err < to_f64(0) { final_err = to_f64(0) - final_err }
+
+    println("086: PID Controller Thermal Plant Simulation (20 C -> 80 C, 300 steps)")
+    print("final temperature (target 80.0 C): ")
+    println_f64(temp)
+    print("peak temperature reached: ")
+    println_f64(peak_temp)
+    print("steady-state |error| (C): ")
+    println_f64(final_err)
+    give 0
+}

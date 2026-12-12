@@ -1,0 +1,96 @@
+draw std/io
+draw std/mem
+
+// 030: Arena-Backed Lowercase ASCII Trie (26-way branching) in std/mem.
+// Inserts dictionary words, counts prefix frequencies, and verifies exact vs prefix lookups.
+
+forge trie_insert(nodes: ptr, end_flag: ptr, prefix_cnt: ptr, count_ptr: ptr, word: str) {
+    let len = str_len(word)
+    let ~cur = 0
+    let ~i = 0
+    while i < len {
+        let ch = str_byte_at(word, i) - 97
+        let edge_idx = cur * 26 + ch
+        let ~nxt = read_i32(nodes, edge_idx)
+        given nxt == 0 {
+            nxt = read_i32(count_ptr, 0)
+            write_i32(count_ptr, 0, nxt + 1)
+            write_i32(nodes, edge_idx, nxt)
+        }
+        cur = nxt
+        write_i32(prefix_cnt, cur, read_i32(prefix_cnt, cur) + 1)
+        i += 1
+    }
+    write_i32(end_flag, cur, 1)
+}
+
+forge trie_contains(nodes: ptr, end_flag: ptr, word: str) -> int {
+    let len = str_len(word)
+    let ~cur = 0
+    let ~i = 0
+    while i < len {
+        let ch = str_byte_at(word, i) - 97
+        let nxt = read_i32(nodes, cur * 26 + ch)
+        given nxt == 0 { give 0 }
+        cur = nxt
+        i += 1
+    }
+    give read_i32(end_flag, cur)
+}
+
+forge trie_prefix_count(nodes: ptr, prefix_cnt: ptr, pref: str) -> int {
+    let len = str_len(pref)
+    let ~cur = 0
+    let ~i = 0
+    while i < len {
+        let ch = str_byte_at(pref, i) - 97
+        let nxt = read_i32(nodes, cur * 26 + ch)
+        given nxt == 0 { give 0 }
+        cur = nxt
+        i += 1
+    }
+    give read_i32(prefix_cnt, cur)
+}
+
+forge main() -> int {
+    let max_nodes = 128
+    let nodes = zero_alloc(max_nodes * 26 * 4)
+    let end_flag = zero_alloc(max_nodes * 4)
+    let prefix_cnt = zero_alloc(max_nodes * 4)
+    let count_ptr = alloc(4)
+    write_i32(count_ptr, 0, 1)
+
+    trie_insert(nodes, end_flag, prefix_cnt, count_ptr, "forge")
+    trie_insert(nodes, end_flag, prefix_cnt, count_ptr, "format")
+    trie_insert(nodes, end_flag, prefix_cnt, count_ptr, "forward")
+    trie_insert(nodes, end_flag, prefix_cnt, count_ptr, "flow")
+    trie_insert(nodes, end_flag, prefix_cnt, count_ptr, "zone")
+    trie_insert(nodes, end_flag, prefix_cnt, count_ptr, "zero")
+
+    let has_forge = trie_contains(nodes, end_flag, "forge")
+    let has_for = trie_contains(nodes, end_flag, "for")
+    let pref_for = trie_prefix_count(nodes, prefix_cnt, "for")
+    let pref_f = trie_prefix_count(nodes, prefix_cnt, "f")
+    let pref_z = trie_prefix_count(nodes, prefix_cnt, "z")
+    let used_nodes = read_i32(count_ptr, 0)
+
+    free(nodes)
+    free(end_flag)
+    free(prefix_cnt)
+    free(count_ptr)
+
+    println("030: Arena-Backed ASCII Trie (26-Way Prefix Tree)")
+    print("trie nodes allocated: ")
+    println_int(used_nodes)
+    print("exact match 'forge' (1=yes): ")
+    println_int(has_forge)
+    print("exact match 'for' (0=no): ")
+    println_int(has_for)
+    print("words with prefix 'for' (expected 3): ")
+    println_int(pref_for)
+    print("words with prefix 'f' (expected 4): ")
+    println_int(pref_f)
+    print("words with prefix 'z' (expected 2): ")
+    println_int(pref_z)
+    give 0
+}

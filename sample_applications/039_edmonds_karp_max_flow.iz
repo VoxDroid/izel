@@ -1,0 +1,93 @@
+draw std/io
+draw std/mem
+
+// 039: Edmonds-Karp Maximum Flow Solver (BFS Shortest Augmenting Paths).
+// Solves the classic CLRS 6-vertex directed flow network (expected max flow = 23).
+
+forge bfs_augment(cap: ptr, n: int, src: int, sink: int, parent: ptr) -> int {
+    let vis = zero_alloc(n * 4)
+    let queue = alloc(n * 4)
+    let ~i = 0
+    while i < n {
+        write_i32(parent, i, -1)
+        i += 1
+    }
+
+    let ~head = 0
+    let ~tail = 0
+    write_i32(vis, src, 1)
+    write_i32(queue, tail, src)
+    tail += 1
+
+    while head < tail {
+        let u = read_i32(queue, head)
+        head += 1
+        let ~v = 0
+        while v < n {
+            given read_i32(vis, v) == 0 {
+                given read_i32(cap, u * n + v) > 0 {
+                    write_i32(vis, v, 1)
+                    write_i32(parent, v, u)
+                    write_i32(queue, tail, v)
+                    tail += 1
+                }
+            }
+            v += 1
+        }
+    }
+
+    let reached = read_i32(vis, sink)
+    free(vis)
+    free(queue)
+    give reached
+}
+
+forge main() -> int {
+    let n = 6
+    let cap = zero_alloc(n * n * 4)
+    let parent = alloc(n * 4)
+
+    // Classic 6-node capacity graph (source=0, sink=5)
+    write_i32(cap, 0 * n + 1, 16)
+    write_i32(cap, 0 * n + 2, 13)
+    write_i32(cap, 1 * n + 2, 10)
+    write_i32(cap, 2 * n + 1, 4)
+    write_i32(cap, 1 * n + 3, 12)
+    write_i32(cap, 2 * n + 4, 14)
+    write_i32(cap, 3 * n + 2, 9)
+    write_i32(cap, 4 * n + 3, 7)
+    write_i32(cap, 3 * n + 5, 20)
+    write_i32(cap, 4 * n + 5, 4)
+
+    let ~max_flow = 0
+    let ~augmentations = 0
+    while bfs_augment(cap, n, 0, 5, parent) == 1 {
+        let ~bottleneck = 1000000
+        let ~v = 5
+        while v != 0 {
+            let u = read_i32(parent, v)
+            let rem = read_i32(cap, u * n + v)
+            given rem < bottleneck { bottleneck = rem }
+            v = u
+        }
+        v = 5
+        while v != 0 {
+            let u = read_i32(parent, v)
+            write_i32(cap, u * n + v, read_i32(cap, u * n + v) - bottleneck)
+            write_i32(cap, v * n + u, read_i32(cap, v * n + u) + bottleneck)
+            v = u
+        }
+        max_flow += bottleneck
+        augmentations += 1
+    }
+
+    free(cap)
+    free(parent)
+
+    println("039: Edmonds-Karp Maximum Flow Solver (6-Node Network)")
+    print("augmenting paths used: ")
+    println_int(augmentations)
+    print("maximum s->t flow (expected 23): ")
+    println_int(max_flow)
+    give 0
+}

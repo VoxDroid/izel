@@ -1,0 +1,69 @@
+draw std/io
+draw std/mem
+
+// 044: Levenshtein Edit Distance over Byte Strings (std/io str_byte_at + std/mem DP table).
+// Evaluates classic string pairs and verifies symmetry d(a,b) == d(b,a).
+
+forge min3(a: int, b: int, c: int) -> int {
+    let ~m = a
+    given b < m { m = b }
+    given c < m { m = c }
+    give m
+}
+
+forge levenshtein(s: str, t: str) -> int {
+    let m = str_len(s)
+    let n = str_len(t)
+    let stride = n + 1
+    let dp: ptr = alloc((m + 1) * stride * 4)
+
+    let ~i = 0
+    while i <= m {
+        write_i32(dp, i * stride, i)
+        i += 1
+    }
+    let ~j = 0
+    while j <= n {
+        write_i32(dp, j, j)
+        j += 1
+    }
+
+    i = 1
+    while i <= m {
+        let cs = str_byte_at(s, i - 1)
+        j = 1
+        while j <= n {
+            let ct = str_byte_at(t, j - 1)
+            let ~cost = 1
+            given cs == ct { cost = 0 }
+            let del_c = read_i32(dp, (i - 1) * stride + j) + 1
+            let ins_c = read_i32(dp, i * stride + (j - 1)) + 1
+            let sub_c = read_i32(dp, (i - 1) * stride + (j - 1)) + cost
+            write_i32(dp, i * stride + j, min3(del_c, ins_c, sub_c))
+            j += 1
+        }
+        i += 1
+    }
+
+    let dist = read_i32(dp, m * stride + n)
+    free(dp)
+    give dist
+}
+
+forge main() -> int {
+    let d1 = levenshtein("kitten", "sitting")
+    let d2 = levenshtein("sitting", "kitten")
+    let d3 = levenshtein("algorithm", "altruistic")
+    let d4 = levenshtein("izelc", "izelc")
+
+    println("044: Levenshtein Edit Distance (2D DP over Byte Strings)")
+    print("edit('kitten', 'sitting') [expected 3]: ")
+    println_int(d1)
+    print("symmetry d(a,b) == d(b,a) (1=yes): ")
+    given d1 == d2 { println_int(1) } else { println_int(0) }
+    print("edit('algorithm', 'altruistic') [expected 6]: ")
+    println_int(d3)
+    print("edit('izelc', 'izelc') [expected 0]: ")
+    println_int(d4)
+    give 0
+}

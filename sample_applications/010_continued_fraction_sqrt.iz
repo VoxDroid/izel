@@ -1,0 +1,80 @@
+draw std/io
+draw std/math
+
+// 010: Periodic Continued Fraction Expansion for sqrt(S).
+// Computes period length for sqrt(2), sqrt(7), sqrt(13), sqrt(23) and evaluates
+// the 10th convergent p_k / q_k against std/math sqrt(f64).
+
+forge isqrt(n: int) -> int {
+    let ~r = 0
+    while (r + 1) * (r + 1) <= n {
+        r += 1
+    }
+    give r
+}
+
+forge cf_period_length(s: int) -> int {
+    let a0 = isqrt(s)
+    given a0 * a0 == s { give 0 }
+    let ~m = 0
+    let ~d = 1
+    let ~a = a0
+    let ~period = 0
+    while a != 2 * a0 {
+        m = d * a - m
+        d = (s - m * m) / d
+        a = (a0 + m) / d
+        period += 1
+    }
+    give period
+}
+
+forge cf_convergent_approx(s: int, terms: int) -> f64 {
+    let a0 = isqrt(s)
+    let ~m = 0
+    let ~d = 1
+    let ~a = a0
+
+    let ~p_prev2 = 0
+    let ~p_prev1 = 1
+    let ~q_prev2 = 1
+    let ~q_prev1 = 0
+
+    let ~k = 0
+    while k < terms {
+        let p = a * p_prev1 + p_prev2
+        let q = a * q_prev1 + q_prev2
+        p_prev2 = p_prev1
+        p_prev1 = p
+        q_prev2 = q_prev1
+        q_prev1 = q
+
+        m = d * a - m
+        d = (s - m * m) / d
+        a = (a0 + m) / d
+        k += 1
+    }
+    give to_f64(p_prev1) / to_f64(q_prev1)
+}
+
+forge main() -> int {
+    let approx_7 = cf_convergent_approx(7, 10)
+    let exact_7 = sqrt(to_f64(7))
+    let ~err = approx_7 - exact_7
+    given err < to_f64(0) { err = to_f64(0) - err }
+
+    println("010: Continued Fraction Expansion of Square Roots")
+    print("period of sqrt(2): ")
+    println_int(cf_period_length(2))
+    print("period of sqrt(7): ")
+    println_int(cf_period_length(7))
+    print("period of sqrt(13): ")
+    println_int(cf_period_length(13))
+    print("period of sqrt(23): ")
+    println_int(cf_period_length(23))
+    print("10th convergent of sqrt(7): ")
+    println_f64(approx_7)
+    print("abs error vs sqrt(to_f64(7)): ")
+    println_f64(err)
+    give 0
+}

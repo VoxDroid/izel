@@ -1,12 +1,11 @@
-# Izel Public Package Registry Seed
+# Izel Local Registry Seed Fixture
 
-This directory contains the public registry seed index used by Phase 7 bootstrapping.
+> **Status:** Offline local seed fixture only. `https://registry.izel.dev` is a placeholder default endpoint in `izel_pm` and is **not** a live hosted package registry server.
 
 ## Layout
 
-- `index/packages.json`: bootstrap package index metadata.
+- `index/packages.json`: Minimal offline seed index (`registry: "izel-public"`, `status: "offline-seed-fixture"`) listing only the bundled `std` library for local package-manager and integration tests.
 
 ## Notes
 
-- The package manager defaults to `https://registry.izel.dev` endpoints for index, API, and crate downloads.
-- This seed index exists for local evolution and tests while remote registry services are hardened.
+- Previously, this fixture listed speculative third-party package names (`izel-math`, `izel-json`, `izel-tui`, `izel-http`) that do not exist as published packages; those fictional entries were removed to keep the repository accurate.

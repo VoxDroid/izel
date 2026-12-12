@@ -1,0 +1,59 @@
+draw std/io
+draw std/mem
+
+// 085: Discrete-Time Token-Bucket Rate Limiter Simulator.
+// Capacity = 10 tokens, refill = 3 tokens/tick; simulates 24 ticks of bursty request traffic.
+
+forge main() -> int {
+    let ticks = 24
+    let capacity = 10
+    let refill = 3
+
+    let ~tokens = capacity
+    let ~total_reqs = 0
+    let ~accepted = 0
+    let ~throttled = 0
+    let ~overflow_dropped = 0
+
+    let ~t = 0
+    while t < ticks {
+        // Refill at start of tick (except tick 0)
+        given t > 0 {
+            tokens += refill
+            given tokens > capacity {
+                overflow_dropped += tokens - capacity
+                tokens = capacity
+            }
+        }
+
+        // Bursty arrival profile: spikes of 8 requests every 6 ticks, quiet 1-3 otherwise
+        let ~incoming = 2
+        given t % 6 == 0 { incoming = 8 }
+        given t % 6 == 1 { incoming = 7 }
+        given t % 6 == 4 { incoming = 1 }
+
+        total_reqs += incoming
+        given incoming <= tokens {
+            tokens -= incoming
+            accepted += incoming
+        } else {
+            accepted += tokens
+            throttled += incoming - tokens
+            tokens = 0
+        }
+        t += 1
+    }
+
+    println("085: Token-Bucket Rate Limiter Simulator (cap = 10, refill = 3/tick)")
+    print("total incoming requests: ")
+    println_int(total_reqs)
+    print("requests accepted: ")
+    println_int(accepted)
+    print("requests throttled (429): ")
+    println_int(throttled)
+    print("conservation accepted + throttled == total (1=yes): ")
+    given accepted + throttled == total_reqs { println_int(1) } else { println_int(0) }
+    print("ending bucket tokens: ")
+    println_int(tokens)
+    give 0
+}

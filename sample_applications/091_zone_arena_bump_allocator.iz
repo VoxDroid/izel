@@ -1,0 +1,49 @@
+draw std/io
+draw std/mem
+
+// 091: Deterministic Zone Arena Bump Allocator (std/mem zone_new / zone_alloc / zone_reset).
+// Allocates variable-sized i32 buffers across 5 reset epochs, writes/verifies payloads, and frees arena.
+
+forge main() -> int {
+    let arena: ptr = zone_new(16384)
+    let ~epochs_verified = 0
+    let ~total_elements = 0
+
+    let ~epoch = 1
+    while epoch <= 5 {
+        zone_reset(arena)
+        let n = epoch * 32
+        let buf: ptr = zone_alloc(arena, n * 4)
+
+        let ~expected_sum = 0
+        let ~i = 0
+        while i < n {
+            let v = epoch * 100 + i
+            write_i32(buf, i, v)
+            expected_sum += v
+            i += 1
+        }
+
+        let ~actual_sum = 0
+        i = 0
+        while i < n {
+            actual_sum += read_i32(buf, i)
+            i += 1
+        }
+
+        given actual_sum == expected_sum {
+            epochs_verified += 1
+        }
+        total_elements += n
+        epoch += 1
+    }
+
+    zone_free(arena)
+
+    println("091: Zone Arena Bump Allocator (5 Reset Epochs)")
+    print("total elements written & verified: ")
+    println_int(total_elements)
+    print("epochs verified (expected 5): ")
+    println_int(epochs_verified)
+    give 0
+}

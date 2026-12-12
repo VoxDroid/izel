@@ -1,0 +1,81 @@
+draw std/io
+
+// 069: Bitwise Primitives: Kernighan Popcount, 16-Bit Reversal & 2D Morton Z-Order Curve.
+// Verifies bijective encode/decode of 2D coordinates (x, y) in [0..255]^2 via bit interleaving.
+
+forge kernighan_popcount(x_in: int) -> int {
+    let ~x = x_in
+    let ~c = 0
+    while x != 0 {
+        x = x & (x - 1)
+        c += 1
+    }
+    give c
+}
+
+forge reverse_16(x_in: int) -> int {
+    let ~x = x_in & 65535
+    let ~r = 0
+    let ~i = 0
+    while i < 16 {
+        r = (r << 1) | (x & 1)
+        x = x >> 1
+        i += 1
+    }
+    give r
+}
+
+forge part1by1(n_in: int) -> int {
+    let ~n = n_in & 255
+    n = (n | (n << 4)) & 3855
+    n = (n | (n << 2)) & 13107
+    n = (n | (n << 1)) & 21845
+    give n
+}
+
+forge compact1by1(n_in: int) -> int {
+    let ~n = n_in & 21845
+    n = (n | (n >> 1)) & 13107
+    n = (n | (n >> 2)) & 3855
+    n = (n | (n >> 4)) & 255
+    give n
+}
+
+forge morton_encode(x: int, y: int) -> int {
+    give part1by1(x) | (part1by1(y) << 1)
+}
+
+forge main() -> int {
+    let pop = kernighan_popcount(1431655765)
+    let rev = reverse_16(4660)
+    let rev2 = reverse_16(rev)
+
+    let ~tested = 0
+    let ~bijective = 0
+    let ~x = 0
+    while x < 256 {
+        let ~y = 0
+        while y < 256 {
+            let z = morton_encode(x, y)
+            let dx = compact1by1(z)
+            let dy = compact1by1(z >> 1)
+            tested += 1
+            given dx == x {
+                given dy == y { bijective += 1 }
+            }
+            y += 17
+        }
+        x += 13
+    }
+
+    println("069: Bit Manipulation (Popcount, Bit-Reverse, 2D Morton Z-Order)")
+    print("popcount(0x55555555) [expected 16]: ")
+    println_int(pop)
+    print("reverse_16(reverse_16(0x1234)) [expected 4660]: ")
+    println_int(rev2)
+    print("2D Morton (x,y) pairs tested: ")
+    println_int(tested)
+    print("bijective round-trip matches: ")
+    println_int(bijective)
+    give 0
+}

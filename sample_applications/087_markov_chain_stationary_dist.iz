@@ -1,0 +1,58 @@
+draw std/io
+draw std/math
+
+// 087: 3-State Discrete Markov Chain Power Iteration to Stationary Distribution.
+// Transition matrix P (rows sum to 1.0):
+//   S0 -> [0.7, 0.2, 0.1]
+//   S1 -> [0.3, 0.4, 0.3]
+//   S2 -> [0.2, 0.3, 0.5]
+
+forge abs_f64(x: f64) -> f64 {
+    let z = to_f64(0)
+    given x < z { give z - x }
+    give x
+}
+
+forge main() -> int {
+    let ten = to_f64(10)
+    let p00 = to_f64(7) / ten
+    let p01 = to_f64(2) / ten
+    let p02 = to_f64(1) / ten
+    let p10 = to_f64(3) / ten
+    let p11 = to_f64(4) / ten
+    let p12 = to_f64(3) / ten
+    let p20 = to_f64(2) / ten
+    let p21 = to_f64(3) / ten
+    let p22 = to_f64(5) / ten
+
+    let ~v0 = to_f64(1)
+    let ~v1 = to_f64(0)
+    let ~v2 = to_f64(0)
+    let tol = to_f64(1) / to_f64(1000000)
+
+    let ~iters = 0
+    while iters < 200 {
+        let n0 = v0 * p00 + v1 * p10 + v2 * p20
+        let n1 = v0 * p01 + v1 * p11 + v2 * p21
+        let n2 = v0 * p02 + v1 * p12 + v2 * p22
+        let diff = abs_f64(n0 - v0) + abs_f64(n1 - v1) + abs_f64(n2 - v2)
+        v0 = n0
+        v1 = n1
+        v2 = n2
+        iters += 1
+        given diff < tol { break }
+    }
+
+    println("087: 3-State Markov Chain Stationary Distribution (Power Iteration)")
+    print("iterations to L1 < 1e-6: ")
+    println_int(iters)
+    print("pi[0]: ")
+    println_f64(v0)
+    print("pi[1]: ")
+    println_f64(v1)
+    print("pi[2]: ")
+    println_f64(v2)
+    print("probability conservation sum (expected 1.0): ")
+    println_f64(v0 + v1 + v2)
+    give 0
+}

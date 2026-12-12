@@ -1,0 +1,111 @@
+draw std/io
+draw std/mem
+
+// 025: Iterative Segment Tree supporting O(log n) Point Updates & Range Minimum Queries.
+// Cross-checks every query against a linear scan over the ground-truth array.
+
+forge min2(a: int, b: int) -> int {
+    given a < b { give a }
+    give b
+}
+
+forge seg_build(seg: ptr, arr: ptr, n: int) {
+    let ~i = 0
+    while i < n {
+        write_i32(seg, n + i, read_i32(arr, i))
+        i += 1
+    }
+    i = n - 1
+    while i > 0 {
+        write_i32(seg, i, min2(read_i32(seg, i * 2), read_i32(seg, i * 2 + 1)))
+        i -= 1
+    }
+}
+
+forge seg_update(seg: ptr, n: int, pos_in: int, val: int) {
+    let ~p = pos_in + n
+    write_i32(seg, p, val)
+    p = p / 2
+    while p > 0 {
+        write_i32(seg, p, min2(read_i32(seg, p * 2), read_i32(seg, p * 2 + 1)))
+        p = p / 2
+    }
+}
+
+// Query minimum over half-open interval [l, r)
+forge seg_query_min(seg: ptr, n: int, l_in: int, r_in: int) -> int {
+    let ~l = l_in + n
+    let ~r = r_in + n
+    let ~best = 1000000000
+    while l < r {
+        given l % 2 == 1 {
+            best = min2(best, read_i32(seg, l))
+            l += 1
+        }
+        given r % 2 == 1 {
+            r -= 1
+            best = min2(best, read_i32(seg, r))
+        }
+        l = l / 2
+        r = r / 2
+    }
+    give best
+}
+
+forge naive_min(arr: ptr, l: int, r: int) -> int {
+    let ~best = read_i32(arr, l)
+    let ~i = l + 1
+    while i < r {
+        best = min2(best, read_i32(arr, i))
+        i += 1
+    }
+    give best
+}
+
+forge main() -> int {
+    let n = 32
+    let arr: ptr = alloc(n * 4)
+    let seg: ptr = alloc(n * 2 * 4)
+    let ~i = 0
+    while i < n {
+        write_i32(arr, i, ((i * 23 + 13) % 71) + 10)
+        i += 1
+    }
+    seg_build(seg, arr, n)
+
+    // Apply live point updates
+    write_i32(arr, 7, 3)
+    seg_update(seg, n, 7, 3)
+    write_i32(arr, 22, 1)
+    seg_update(seg, n, 22, 1)
+
+    let ~queries = 0
+    let ~matched = 0
+    let ~l = 0
+    while l < n {
+        let ~r = l + 1
+        while r <= n {
+            queries += 1
+            let got = seg_query_min(seg, n, l, r)
+            let exp = naive_min(arr, l, r)
+            given got == exp {
+                matched += 1
+            }
+            r += 4
+        }
+        l += 3
+    }
+
+    let global_min = seg_query_min(seg, n, 0, n)
+    free(arr)
+    free(seg)
+
+    println("025: Iterative Segment Tree (Range Minimum Query, n = 32)")
+    print("global min after updates (expected 1): ")
+    println_int(global_min)
+    print("range queries checked: ")
+    println_int(queries)
+    print("range queries matched naive reference: ")
+    println_int(matched)
+    give 0
+}

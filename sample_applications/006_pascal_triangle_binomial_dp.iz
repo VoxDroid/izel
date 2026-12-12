@@ -1,0 +1,70 @@
+draw std/io
+draw std/mem
+
+// 006: Heap-allocated Pascal's Triangle DP table computing binomial coefficients,
+// Catalan numbers C(n) = C(2n, n) / (n + 1), and verifying row-sum == 2^n.
+
+forge idx2d(row: int, col: int, stride: int) -> int {
+    give row * stride + col
+}
+
+forge build_pascal(tbl: ptr, max_n: int, stride: int) {
+    let ~n = 0
+    while n <= max_n {
+        write_i32(tbl, idx2d(n, 0, stride), 1)
+        write_i32(tbl, idx2d(n, n, stride), 1)
+        let ~k = 1
+        while k < n {
+            let left = read_i32(tbl, idx2d(n - 1, k - 1, stride))
+            let right = read_i32(tbl, idx2d(n - 1, k, stride))
+            write_i32(tbl, idx2d(n, k, stride), left + right)
+            k += 1
+        }
+        n += 1
+    }
+}
+
+forge verify_row_sums(tbl: ptr, max_n: int, stride: int) -> int {
+    let ~ok = 1
+    let ~pow2 = 1
+    let ~n = 0
+    while n <= max_n {
+        let ~sum = 0
+        let ~k = 0
+        while k <= n {
+            sum += read_i32(tbl, idx2d(n, k, stride))
+            k += 1
+        }
+        given sum != pow2 {
+            ok = 0
+        }
+        pow2 = pow2 * 2
+        n += 1
+    }
+    give ok
+}
+
+forge main() -> int {
+    let max_n = 20
+    let stride = max_n + 1
+    let tbl = zero_alloc(stride * stride * 4)
+    build_pascal(tbl, max_n, stride)
+
+    let c_20_10 = read_i32(tbl, idx2d(20, 10, stride))
+    let catalan_10 = c_20_10 / 11
+    let catalan_8 = read_i32(tbl, idx2d(16, 8, stride)) / 9
+    let row_ok = verify_row_sums(tbl, max_n, stride)
+
+    free(tbl)
+
+    println("006: Pascal Triangle Binomial DP & Catalan Numbers")
+    print("C(20, 10): ")
+    println_int(c_20_10)
+    print("Catalan(8): ")
+    println_int(catalan_8)
+    print("Catalan(10): ")
+    println_int(catalan_10)
+    print("all row sums match 2^n (1=yes): ")
+    println_int(row_ok)
+    give 0
+}

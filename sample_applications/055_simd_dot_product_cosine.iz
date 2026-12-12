@@ -1,0 +1,49 @@
+draw std/io
+draw std/mem
+draw std/math
+
+// 055: SIMD f64 Dot Product, L2 Norms & Cosine Similarity via std/math simd_dot_f64.
+// Compares two 64-dimensional feature vectors and verifies SIMD parity against scalar loop.
+
+forge main() -> int {
+    let n = 64
+    let a: ptr = alloc(n * 8)
+    let b: ptr = alloc(n * 8)
+
+    let ~i = 0
+    while i < n {
+        write_f64(a, i, to_f64((i % 7) + 1) / to_f64(4))
+        write_f64(b, i, to_f64(((i * 3) % 7) + 1) / to_f64(4))
+        i += 1
+    }
+
+    let dot_ab = simd_dot_f64(a, b, n)
+    let norm_a = sqrt(simd_dot_f64(a, a, n))
+    let norm_b = sqrt(simd_dot_f64(b, b, n))
+    let cosine = dot_ab / (norm_a * norm_b)
+
+    let ~scalar_dot = to_f64(0)
+    i = 0
+    while i < n {
+        scalar_dot = scalar_dot + read_f64(a, i) * read_f64(b, i)
+        i += 1
+    }
+    let ~diff = dot_ab - scalar_dot
+    given diff < to_f64(0) { diff = to_f64(0) - diff }
+
+    free(a)
+    free(b)
+
+    println("055: SIMD f64 Dot Product & Cosine Similarity (dim = 64)")
+    print("simd_dot_f64(a, b): ")
+    println_f64(dot_ab)
+    print("||a||_2: ")
+    println_f64(norm_a)
+    print("||b||_2: ")
+    println_f64(norm_b)
+    print("cosine similarity: ")
+    println_f64(cosine)
+    print("|simd - scalar| error: ")
+    println_f64(diff)
+    give 0
+}

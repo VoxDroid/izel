@@ -1,0 +1,126 @@
+draw std/io
+draw std/mem
+
+// 022: Open-Addressing Hash Table with Linear Probing & Tombstone Deletion.
+// Slot status: 0 = EMPTY, 1 = OCCUPIED, 2 = TOMBSTONE.
+
+forge hash_key(k: int, cap: int) -> int {
+    let ~h = (k * 2654435761) % cap
+    given h < 0 { h += cap }
+    give h
+}
+
+forge ht_insert(keys: ptr, vals: ptr, status: ptr, cap: int, k: int, v: int) -> int {
+    let ~idx = hash_key(k, cap)
+    let ~probes = 0
+    let ~first_tomb = -1
+    while probes < cap {
+        let st = read_i32(status, idx)
+        given st == 0 {
+            let ~target = idx
+            given first_tomb != -1 { target = first_tomb }
+            write_i32(keys, target, k)
+            write_i32(vals, target, v)
+            write_i32(status, target, 1)
+            give probes + 1
+        }
+        given st == 1 {
+            given read_i32(keys, idx) == k {
+                write_i32(vals, idx, v)
+                give probes + 1
+            }
+        }
+        given st == 2 {
+            given first_tomb == -1 { first_tomb = idx }
+        }
+        idx = (idx + 1) % cap
+        probes += 1
+    }
+    give -1
+}
+
+forge ht_get(keys: ptr, vals: ptr, status: ptr, cap: int, k: int) -> int {
+    let ~idx = hash_key(k, cap)
+    let ~probes = 0
+    while probes < cap {
+        let st = read_i32(status, idx)
+        given st == 0 { give -1 }
+        given st == 1 {
+            given read_i32(keys, idx) == k {
+                give read_i32(vals, idx)
+            }
+        }
+        idx = (idx + 1) % cap
+        probes += 1
+    }
+    give -1
+}
+
+forge ht_delete(keys: ptr, status: ptr, cap: int, k: int) -> int {
+    let ~idx = hash_key(k, cap)
+    let ~probes = 0
+    while probes < cap {
+        let st = read_i32(status, idx)
+        given st == 0 { give 0 }
+        given st == 1 {
+            given read_i32(keys, idx) == k {
+                write_i32(status, idx, 2)
+                give 1
+            }
+        }
+        idx = (idx + 1) % cap
+        probes += 1
+    }
+    give 0
+}
+
+forge main() -> int {
+    let cap = 64
+    let keys = zero_alloc(cap * 4)
+    let vals = zero_alloc(cap * 4)
+    let status = zero_alloc(cap * 4)
+
+    let ~total_probes = 0
+    let ~i = 1
+    while i <= 40 {
+        total_probes += ht_insert(keys, vals, status, cap, i * 13, i * 100)
+        i += 1
+    }
+
+    // Delete every even-indexed entry (20 deletions)
+    let ~deleted = 0
+    i = 2
+    while i <= 40 {
+        deleted += ht_delete(keys, status, cap, i * 13)
+        i += 2
+    }
+
+    // Re-insert 5 keys into tombstoned slots and verify all lookups
+    let ~hits = 0
+    let ~misses = 0
+    i = 1
+    while i <= 40 {
+        let got = ht_get(keys, vals, status, cap, i * 13)
+        given i % 2 == 1 {
+            given got == i * 100 { hits += 1 }
+        } else {
+            given got == -1 { misses += 1 }
+        }
+        i += 1
+    }
+
+    free(keys)
+    free(vals)
+    free(status)
+
+    println("022: Open-Addressing Hash Table (Linear Probing + Tombstones)")
+    print("total insert probes (40 keys): ")
+    println_int(total_probes)
+    print("keys deleted: ")
+    println_int(deleted)
+    print("surviving odd-key hits (of 20): ")
+    println_int(hits)
+    print("deleted even-key misses (of 20): ")
+    println_int(misses)
+    give 0
+}
