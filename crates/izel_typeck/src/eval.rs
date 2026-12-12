@@ -27,6 +27,7 @@ pub fn eval_expr(expr: &Expr, context: &HashMap<String, ConstValue>) -> ConstVal
                     BinaryOp::Sub => ConstValue::Int(l.wrapping_sub(r)),
                     BinaryOp::Mul => ConstValue::Int(l.wrapping_mul(r)),
                     BinaryOp::Div => if r != 0 { ConstValue::Int(l / r) } else { ConstValue::Unknown },
+                    BinaryOp::Rem => if r != 0 { ConstValue::Int(l % r) } else { ConstValue::Unknown },
                     BinaryOp::Eq => ConstValue::Bool(l == r),
                     BinaryOp::Ne => ConstValue::Bool(l != r),
                     BinaryOp::Lt => ConstValue::Bool(l < r),

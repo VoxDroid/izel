@@ -1197,6 +1197,7 @@ impl<'ctx, 'a> MirCodegen<'ctx, 'a> {
                 BinOp::Sub => Ok(self.builder.build_float_sub(l, r, "fsub_tmp")?.into()),
                 BinOp::Mul => Ok(self.builder.build_float_mul(l, r, "fmul_tmp")?.into()),
                 BinOp::Div => Ok(self.builder.build_float_div(l, r, "fdiv_tmp")?.into()),
+                BinOp::Rem => Ok(self.builder.build_float_rem(l, r, "frem_tmp")?.into()),
                 BinOp::Eq => Ok(self
                     .builder
                     .build_float_compare(FloatPredicate::OEQ, l, r, "feq_tmp")?
@@ -1231,6 +1232,7 @@ impl<'ctx, 'a> MirCodegen<'ctx, 'a> {
             BinOp::Sub => Ok(self.builder.build_int_sub(l, r, "sub_tmp")?.into()),
             BinOp::Mul => Ok(self.builder.build_int_mul(l, r, "mul_tmp")?.into()),
             BinOp::Div => Ok(self.builder.build_int_signed_div(l, r, "div_tmp")?.into()),
+            BinOp::Rem => Ok(self.builder.build_int_signed_rem(l, r, "rem_tmp")?.into()),
             BinOp::Eq => Ok(self
                 .builder
                 .build_int_compare(IntPredicate::EQ, l, r, "eq_tmp")?
@@ -2215,9 +2217,20 @@ impl<'ctx, 'a> Codegen<'ctx, 'a> {
     }
 
     pub fn run_jit(&self) -> Result<i32> {
+        self.run_jit_with_opt(inkwell::OptimizationLevel::None, false)
+    }
+
+    pub fn run_jit_with_opt(
+        &self,
+        opt_level: inkwell::OptimizationLevel,
+        lto: bool,
+    ) -> Result<i32> {
+        if lto || opt_level != inkwell::OptimizationLevel::None {
+            let _ = self.prepare_and_optimize_target(None, None, opt_level, lto)?;
+        }
         let execution_engine = self
             .module
-            .create_jit_execution_engine(inkwell::OptimizationLevel::None)
+            .create_jit_execution_engine(opt_level)
             .expect("Failed to create JIT execution engine");
 
         if let Some(f) = self.module.get_function("izel_io_read_stdin") {
@@ -2354,18 +2367,21 @@ impl<'ctx, 'a> Codegen<'ctx, 'a> {
             _ => i32_ty.const_zero(),
         };
         builder.build_return(Some(&ret_val))?;
+        for f in self.module.get_functions() {
+            if f.count_basic_blocks() > 0 && f.get_name().to_str() != Ok("main") {
+                f.set_linkage(inkwell::module::Linkage::Internal);
+            }
+        }
         Ok(())
     }
 
-    pub fn emit_to_file(
+    fn prepare_and_optimize_target(
         &self,
-        path: &std::path::Path,
-        file_type: inkwell::targets::FileType,
         target_triple: Option<&str>,
         target_cpu: Option<&str>,
         opt_level: inkwell::OptimizationLevel,
         lto: bool,
-    ) -> Result<()> {
+    ) -> Result<inkwell::targets::TargetMachine> {
         use inkwell::passes::PassBuilderOptions;
         use inkwell::targets::{
             CodeModel, InitializationConfig, RelocMode, Target, TargetMachine, TargetTriple,
@@ -2411,8 +2427,27 @@ impl<'ctx, 'a> Codegen<'ctx, 'a> {
             self.module
                 .run_passes(pass_pipeline, &target_machine, pass_opts)
                 .expect("LLVM pass pipeline should succeed");
+        } else if self.module.get_function("main").is_some() {
+            let pass_opts = PassBuilderOptions::create();
+            self.module
+                .run_passes("globaldce", &target_machine, pass_opts)
+                .expect("LLVM globaldce pass should succeed");
         }
 
+        Ok(target_machine)
+    }
+
+    pub fn emit_to_file(
+        &self,
+        path: &std::path::Path,
+        file_type: inkwell::targets::FileType,
+        target_triple: Option<&str>,
+        target_cpu: Option<&str>,
+        opt_level: inkwell::OptimizationLevel,
+        lto: bool,
+    ) -> Result<()> {
+        let target_machine =
+            self.prepare_and_optimize_target(target_triple, target_cpu, opt_level, lto)?;
         target_machine
             .write_to_file(&self.module, file_type, path)
             .map_err(|e| anyhow!("LLVM write_to_file failed: {}", e))?;
@@ -4224,6 +4259,57 @@ mod tests {
         let _ = std::fs::remove_file(&obj_path);
         let _ = std::fs::remove_file(&asm_path);
         let _ = std::fs::remove_file(&bin_path);
+    }
+
+    #[test]
+    fn test_rem_binop_optimized_jit_and_o0_globaldce() -> Result<()> {
+        let context = Context::create();
+        let codegen = Codegen::new(&context, "rem_opt_mod", "");
+        let i32_ty = context.i32_type();
+        let f64_ty = context.f64_type();
+        let fn_ty = i32_ty.fn_type(&[], false);
+        let iz_main = codegen.module.add_function("_iz_main", fn_ty, None);
+        let entry = context.append_basic_block(iz_main, "entry");
+        codegen.builder.position_at_end(entry);
+
+        let mut mir_cg = MirCodegen::new(&context, &codegen.module, &codegen.builder);
+        let i_rem = mir_cg.gen_bin_op(
+            BinOp::Rem,
+            i32_ty.const_int(17, false).into(),
+            i32_ty.const_int(5, false).into(),
+        )?;
+        let _f_rem = mir_cg.gen_bin_op(
+            BinOp::Rem,
+            f64_ty.const_float(9.5).into(),
+            f64_ty.const_float(4.0).into(),
+        )?;
+        codegen.builder.build_return(Some(&i_rem))?;
+
+        let rc = codegen.run_jit_with_opt(inkwell::OptimizationLevel::Aggressive, false)?;
+        assert_eq!(rc, 2);
+
+        let context2 = Context::create();
+        let cg2 = Codegen::new(&context2, "o0_dce_mod", "");
+        let f_main =
+            cg2.module
+                .add_function("_iz_main", context2.i32_type().fn_type(&[], false), None);
+        let bb = context2.append_basic_block(f_main, "entry");
+        cg2.builder.position_at_end(bb);
+        cg2.builder
+            .build_return(Some(&context2.i32_type().const_int(0, false)))?;
+        cg2.ensure_c_main_wrapper()?;
+        let obj_path = std::env::temp_dir().join("izel_o0_globaldce_test.o");
+        cg2.emit_to_file(
+            &obj_path,
+            inkwell::targets::FileType::Object,
+            None,
+            None,
+            inkwell::OptimizationLevel::None,
+            false,
+        )?;
+        assert!(obj_path.exists());
+        let _ = std::fs::remove_file(&obj_path);
+        Ok(())
     }
 
     #[test]

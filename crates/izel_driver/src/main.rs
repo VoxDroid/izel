@@ -371,7 +371,7 @@ fn main() -> Result<()> {
     emit_output(&session, &ir, Some("LLVM IR"))?;
 
     if session.options.run {
-        codegen.run_jit()?;
+        codegen.run_jit_with_opt(llvm_opt, session.options.lto)?;
     }
 
     Ok(())

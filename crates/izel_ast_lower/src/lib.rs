@@ -1087,6 +1087,9 @@ impl<'a> Lowerer<'a> {
                     TokenKind::Slash => {
                         ast::Expr::Binary(ast::BinaryOp::Div, Box::new(lhs), Box::new(rhs))
                     }
+                    TokenKind::Percent => {
+                        ast::Expr::Binary(ast::BinaryOp::Rem, Box::new(lhs), Box::new(rhs))
+                    }
                     TokenKind::EqEq => {
                         ast::Expr::Binary(ast::BinaryOp::Eq, Box::new(lhs), Box::new(rhs))
                     }

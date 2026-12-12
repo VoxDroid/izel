@@ -270,6 +270,7 @@ impl MirLowerer {
                     BinaryOp::Sub => BinOp::Sub,
                     BinaryOp::Mul => BinOp::Mul,
                     BinaryOp::Div => BinOp::Div,
+                    BinaryOp::Rem => BinOp::Rem,
                     BinaryOp::Eq => BinOp::Eq,
                     BinaryOp::Ne => BinOp::Ne,
                     BinaryOp::Lt => BinOp::Lt,
@@ -901,7 +902,7 @@ impl MirLowerer {
                 BinOp::Eq | BinOp::Ne | BinOp::Lt | BinOp::Le | BinOp::Gt | BinOp::Ge => {
                     Type::Prim(PrimType::Bool)
                 }
-                BinOp::Add | BinOp::Sub | BinOp::Mul | BinOp::Div => {
+                BinOp::Add | BinOp::Sub | BinOp::Mul | BinOp::Div | BinOp::Rem => {
                     let left_ty = self.operand_type(lhs);
                     let right_ty = self.operand_type(rhs);
                     if matches!(left_ty, Type::Prim(PrimType::F64))
