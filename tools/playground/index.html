@@ -14,16 +14,18 @@
         <img src="../../docs/assets/izel_icon.png" alt="Izel" class="logo" onerror="this.style.display='none'" />
         <div>
           <h1>Izel Playground</h1>
-          <p class="subtitle">WASM frontend validator + local JIT runtime</p>
+          <p class="subtitle">In-browser WASM compiler frontend &amp; interpreter</p>
         </div>
       </div>
       <label class="preset-picker">
         <span>Example</span>
         <select id="preset">
           <option value="hello">Hello World</option>
-          <option value="collections">Collections (Vec / Map)</option>
+          <option value="collections">Collections (Vec)</option>
           <option value="witness">Proof Witness</option>
-          <option value="fibonacci">Fibonacci</option>
+          <option value="fibonacci">Recursive Fibonacci</option>
+          <option value="zone_arena">Zone Arena Telemetry</option>
+          <option value="shapes_ward">Wards &amp; Shapes</option>
         </select>
       </label>
     </header>
@@ -37,7 +39,7 @@ forge main() -> int {
       <button id="run">Run (Ctrl/Cmd+Enter)</button>
       <button id="reset" class="secondary" type="button">Reset</button>
     </div>
-    <pre id="output">Ready. Click Run to validate and execute.</pre>
+    <pre id="output">Loading WebAssembly compiler...</pre>
   </main>
   <script type="module" src="main.js"></script>
 </body>

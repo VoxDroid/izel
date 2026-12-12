@@ -17,8 +17,7 @@ forge main() -> int {
 }`,
   witness: `draw std/io
 
-shape DemoWitness {
-}
+shape DemoWitness {}
 
 @proof forge prove_shape() -> Witness<DemoWitness> {
     Witness::<DemoWitness>::new()
@@ -46,99 +45,157 @@ forge main() -> int {
     println_int(fib(10))
     give 0
 }`,
+  zone_arena: `draw std/io
+
+shape FrameMetric {
+    samples: i32,
+    total_ms: i32,
+}
+
+forge average_ms(m: FrameMetric) -> i32 {
+    given m.samples <= 0 {
+        give 0
+    }
+    give m.total_ms / m.samples
+}
+
+forge main() -> int {
+    let ~summary = 0
+    zone telemetry_arena {
+        let m1 = FrameMetric { samples: 4, total_ms: 64 }
+        let m2 = FrameMetric { samples: 5, total_ms: 125 }
+        summary = average_ms(m1) + average_ms(m2)
+    }
+    println_int(summary)
+    give 0
+}`,
+  shapes_ward: `draw std/io
+
+ward geometry {
+    shape Rect {
+        width: i32,
+        height: i32,
+    }
+
+    forge area(r: Rect) -> i32 {
+        give r.width * r.height
+    }
+
+    forge perimeter(r: Rect) -> i32 {
+        give 2 * (r.width + r.height)
+    }
+}
+
+forge main() -> int {
+    let box_a = geometry::Rect { width: 12, height: 8 }
+    println_int(geometry::area(box_a))
+    let box_b = geometry::Rect { width: 12, height: 8 }
+    println_int(geometry::perimeter(box_b))
+    give 0
+}`,
 };
+
+function formatResult(res) {
+  const lines = [
+    "Frontend (WASM):",
+    `  Tokens: ${res.tokens}`,
+    `  Status: ${res.frontend_status}`,
+  ];
+
+  if (Array.isArray(res.diagnostics) && res.diagnostics.length > 0) {
+    lines.push("  Diagnostics:");
+    res.diagnostics.forEach((diag, idx) => {
+      lines.push(`    ${idx + 1}. ${diag}`);
+    });
+    return lines.join("\n");
+  }
+
+  lines.push("");
+  lines.push("Runtime (In-Browser WASM):");
+  lines.push(`  Status: ${res.runtime_ok ? "passed" : "runtime error"}`);
+  lines.push(`  Exit: ${res.exit_code}`);
+
+  if (res.stdout) {
+    lines.push("");
+    lines.push("--- stdout ---");
+    lines.push(res.stdout.replace(/\n$/, ""));
+  }
+
+  if (res.stderr) {
+    lines.push("");
+    lines.push("--- stderr ---");
+    lines.push(res.stderr.replace(/\n$/, ""));
+  }
+
+  return lines.join("\n");
+}
 
 async function loadPlayground() {
   const output = document.getElementById("output");
   const preset = document.getElementById("preset");
   const resetButton = document.getElementById("reset");
+  const copyButton = document.getElementById("copySrc");
   const source = document.getElementById("source");
+  const runButton = document.getElementById("run");
 
-  preset.addEventListener("change", () => {
-    const template = PRESETS[preset.value];
-    if (template) {
-      source.value = template;
-    }
-  });
+  const params = new URLSearchParams(window.location.search);
+  const initialPreset = params.get("preset");
+  if (initialPreset && PRESETS[initialPreset]) {
+    preset.value = initialPreset;
+    source.value = PRESETS[initialPreset];
+  }
 
-  resetButton.addEventListener("click", () => {
-    const template = PRESETS[preset.value] || PRESETS.hello;
-    source.value = template;
-    output.textContent = "Ready. Click Run to validate and execute.";
-  });
+  if (copyButton) {
+    copyButton.addEventListener("click", () => {
+      navigator.clipboard.writeText(source.value).then(() => {
+        copyButton.textContent = "Copied!";
+        setTimeout(() => {
+          copyButton.textContent = "Copy Code";
+        }, 1400);
+      });
+    });
+  }
 
   try {
     const wasm = await import("./pkg/izel_playground.js");
     await wasm.default();
 
-    const runButton = document.getElementById("run");
-
-    const run = async () => {
-      const frontend = wasm.repl_eval(source.value);
-      output.textContent = `Frontend:\n${frontend}`;
-
-      if (!frontend.includes("Status: typecheck passed")) {
-        return;
-      }
-
-      output.textContent += "\n\nRuntime:\nRunning native driver...";
-
+    const run = () => {
       try {
-        const response = await fetch("/api/run", {
-          method: "POST",
-          headers: {
-            "Content-Type": "application/json",
-          },
-          body: JSON.stringify({ source: source.value }),
-        });
-
-        const contentType = response.headers.get("content-type") || "";
-        if (!response.ok || !contentType.includes("application/json")) {
-          throw new Error("static host (no /api/run backend)");
-        }
-
-        const data = await response.json();
-
-        const runtimeOutput = [
-          data.ok ? "Status: run passed" : "Status: run failed",
-          data.status !== null && data.status !== undefined
-            ? `Exit: ${data.status}`
-            : "Exit: unavailable",
-          "--- stdout ---",
-          data.stdout || "",
-          "--- stderr ---",
-          data.stderr || "",
-        ]
-          .filter(Boolean)
-          .join("\n")
-          .trimEnd();
-
-        output.textContent = `Frontend:\n${frontend}\n\nRuntime:\n${runtimeOutput}`;
+        const raw = wasm.run_playground(source.value);
+        const parsed = JSON.parse(raw);
+        output.textContent = formatResult(parsed);
       } catch (error) {
-        output.textContent =
-          `Frontend:\n${frontend}\n\nRuntime:\n` +
-          "Status: static WASM mode (no local /api/run backend)\n" +
-          "To execute JIT output locally, run: npm run serve\n\n" +
-          String(error);
+        output.textContent = `Execution failed:\n${String(error)}`;
       }
     };
+
+    preset.addEventListener("change", () => {
+      const template = PRESETS[preset.value];
+      if (template) {
+        source.value = template;
+        run();
+      }
+    });
+
+    resetButton.addEventListener("click", () => {
+      const template = PRESETS[preset.value] || PRESETS.hello;
+      source.value = template;
+      run();
+    });
 
     runButton.addEventListener("click", run);
     source.addEventListener("keydown", (event) => {
       if ((event.metaKey || event.ctrlKey) && event.key === "Enter") {
         event.preventDefault();
-        run().catch((error) => {
-          output.textContent = `run failed: ${String(error)}`;
-        });
+        run();
       }
     });
 
-    output.textContent =
-      "WASM playground loaded. Press Run or Cmd/Ctrl+Enter for frontend + runtime execution.";
+    run();
   } catch (err) {
     output.textContent =
-      "WASM module not built yet. Run npm run build:wasm from tools/playground first.\n\n" +
-      String(err);
+      "Failed to load WebAssembly module.\n\n" + String(err);
   }
 }
 
