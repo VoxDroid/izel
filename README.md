@@ -7,7 +7,7 @@
 <p align="center">
   <a href="https://voxdroid.github.io/izel/"><img src="https://img.shields.io/badge/website-voxdroid.github.io%2Fizel-1B68CE?style=flat-square" alt="Website" /></a>
   <a href="https://voxdroid.github.io/izel/playground/"><img src="https://img.shields.io/badge/playground-WASM%20Live-0F1B2E?style=flat-square" alt="WASM Playground" /></a>
-  <a href="https://github.com/VoxDroid/izel/releases/tag/v0.3.0"><img src="https://img.shields.io/badge/release-v0.3.0-1B68CE?style=flat-square" alt="Release v0.3.0" /></a>
+  <a href="https://github.com/VoxDroid/izel/releases/tag/v0.4.0"><img src="https://img.shields.io/badge/release-v0.4.0-1B68CE?style=flat-square" alt="Release v0.4.0" /></a>
   <a href="https://github.com/VoxDroid/izel/actions"><img src="https://img.shields.io/badge/coverage-100%25%20LCOV-0F1B2E?style=flat-square" alt="100% LCOV Coverage" /></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-475569?style=flat-square" alt="MIT License" /></a>
 </p>
@@ -187,7 +187,25 @@ forge main() -> int {
 
 ---
 
-## Live Benchmarks (v0.3.0)
+## Stage-3 Fixed-Point Self-Hosting (v0.4.0)
+
+Izel's pure-Izel compiler ([`compiler/izelc.iz`](compiler/izelc.iz), 1,522 lines) compiles itself to native LLVM IR and links standalone executables via `native_link_ll`, achieving **bit-for-bit fixed-point convergence** between Stage-3 and Stage-4:
+
+| Stage | Compiler | Input | Output | Verification |
+| :--- | :--- | :--- | :--- | :--- |
+| **Stage 1 → 2** | Rust `izelc -O3` | `compiler/izelc.iz` | `izelc_stage2` (native ELF) | Compiles multi-function Izel + runtime |
+| **Stage 2 → 3** | `izelc_stage2` | `compiler/izelc.iz` | `stage3.ll` + `izelc_stage3` (39 KB) | 1,176 statements compiled |
+| **Stage 3 → 4** | `izelc_stage3` | `compiler/izelc.iz` | `stage4.ll` + `izelc_stage4` (39 KB) | **SHA-256 bit-for-bit identical to `stage3.ll`** |
+
+Reproduce the full Stage-1 → Stage-4 fixed-point verification locally:
+
+```bash
+bash tools/bootstrap/self_host_bootstrap.sh --execute
+```
+
+---
+
+## Live Benchmarks (v0.4.0)
 
 Measured on `Intel(R) Xeon(R) 6985P-C` (2 vCPUs, Linux x86_64) via [`benchmarks/run_benchmarks.py`](benchmarks/run_benchmarks.py) (raw data in [`benchmarks/results.json`](benchmarks/results.json), full breakdown in [`benchmarks/RESULTS.md`](benchmarks/RESULTS.md)):
 
@@ -207,7 +225,7 @@ Measured on `Intel(R) Xeon(R) 6985P-C` (2 vCPUs, Linux x86_64) via [`benchmarks/
 | **08 · Self-Hosted Lexer (1MB Izel)** | **4.98 ms** | 27.87 ms | 26.92 ms | 338.08 ms | **#1 · 5.6× vs C · 5.4× vs Rust** |
 | **09 · Branchy Control Flow (Collatz 100k)** | **36.31 ms** | 22.19 ms | 24.28 ms | 1681.67 ms | **Native AOT · 46× vs Python** |
 | **10 · Stage-2 Compiler → LLVM IR** | **3.79 ms** | 31.32 ms | 87.78 ms | 36.43 ms | **#1 · 8.3× vs C · 23.2× vs Rust** |
-| **100-App Suite** — compile + JIT | **2.327 s** (100/100) | — | — | — | **23.27 ms/app · 42.97 apps/sec** | **1.256 s** (100/100) | — | — | — | **12.56 ms/app · 79.59 apps/sec** |
+| **100-App Suite** — compile + JIT | **1.256 s** (100/100) | — | — | — | **12.56 ms/app · 79.59 apps/sec** |
 
 ## Documentation, Editor Support & Assets
 
