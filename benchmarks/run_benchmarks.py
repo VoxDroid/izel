@@ -101,6 +101,9 @@ def main():
                 "print(fib(32))\n"
             )
 
+        fib_iz_bin = os.path.join(tmp, "fib_izel")
+        subprocess.run([IZELC, fib_iz, "-O", "3", "-o", fib_iz_bin], check=True, capture_output=True)
+        results["fib32"]["izel_aot_O3"] = run_timed([fib_iz_bin], runs=7, expected_stdout="2178309")
         results["fib32"]["izel_llvm17_jit_O3"] = run_timed([IZELC, fib_iz, "--run", "-O", "3"], runs=7, expected_stdout="2178309")
         results["fib32"]["c_clang17_O3"] = run_timed([fib_c_bin], runs=7, expected_stdout="2178309")
         results["fib32"]["rust_O3"] = run_timed([fib_rs_bin], runs=7, expected_stdout="2178309")
@@ -176,6 +179,9 @@ def main():
             )
 
         results["loop_5m"]["expected_output"] = expected_loop
+        loop_iz_bin = os.path.join(tmp, "loop_izel")
+        subprocess.run([IZELC, loop_iz, "-O", "3", "-o", loop_iz_bin], check=True, capture_output=True)
+        results["loop_5m"]["izel_aot_O3"] = run_timed([loop_iz_bin], runs=7, expected_stdout=expected_loop)
         results["loop_5m"]["izel_llvm17_jit_O3"] = run_timed([IZELC, loop_iz, "--run", "-O", "3"], runs=7, expected_stdout=expected_loop)
         results["loop_5m"]["c_clang17_O3"] = run_timed([loop_c_bin], runs=7, expected_stdout=expected_loop)
         results["loop_5m"]["rust_O3"] = run_timed([loop_rs_bin], runs=7, expected_stdout=expected_loop)
