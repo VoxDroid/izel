@@ -23,11 +23,31 @@ pub struct StdModuleEntry {
 /// Returns the live, runtime-backed standard library modules loaded by `izelc`.
 pub fn runtime_std_modules() -> &'static [StdModuleEntry] {
     &[
-        StdModuleEntry { name: "io", path: "std/io.iz", status: StdModuleStatus::RuntimeBacked },
-        StdModuleEntry { name: "mem", path: "std/mem.iz", status: StdModuleStatus::RuntimeBacked },
-        StdModuleEntry { name: "math", path: "std/math.iz", status: StdModuleStatus::RuntimeBacked },
-        StdModuleEntry { name: "fs", path: "std/fs.iz", status: StdModuleStatus::RuntimeBacked },
-        StdModuleEntry { name: "tui", path: "std/tui.iz", status: StdModuleStatus::RuntimeBacked },
+        StdModuleEntry {
+            name: "io",
+            path: "std/io.iz",
+            status: StdModuleStatus::RuntimeBacked,
+        },
+        StdModuleEntry {
+            name: "mem",
+            path: "std/mem.iz",
+            status: StdModuleStatus::RuntimeBacked,
+        },
+        StdModuleEntry {
+            name: "math",
+            path: "std/math.iz",
+            status: StdModuleStatus::RuntimeBacked,
+        },
+        StdModuleEntry {
+            name: "fs",
+            path: "std/fs.iz",
+            status: StdModuleStatus::RuntimeBacked,
+        },
+        StdModuleEntry {
+            name: "tui",
+            path: "std/tui.iz",
+            status: StdModuleStatus::RuntimeBacked,
+        },
     ]
 }
 
@@ -50,7 +70,11 @@ mod tests {
         for entry in mods {
             assert_eq!(entry.status, StdModuleStatus::RuntimeBacked);
             assert!(is_runtime_backed(entry.name));
-            assert!(repo_root.join(entry.path).exists(), "missing {}", entry.path);
+            assert!(
+                repo_root.join(entry.path).exists(),
+                "missing {}",
+                entry.path
+            );
         }
         assert!(!is_runtime_backed("thread"));
         assert_ne!(StdModuleStatus::RuntimeBacked, StdModuleStatus::SpecFixture);
