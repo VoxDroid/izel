@@ -1,5 +1,7 @@
 """Same-family compiled systems language challengers for Izel's 14-domain benchmark suite:
 - C++20 (g++ 12 -O3, GCC backend)
+- Zig (zig 0.13 -OReleaseFast, LLVM 18 backend)
+- D (ldc2 1.30 -O3 -release, LLVM 14 backend)
 - Go (go 1.19, Go SSA native backend)
 - Nim (nim 1.6 -d:release, native C backend)
 """
@@ -87,6 +89,7 @@ int main() {
 }
 """)
         exp = subprocess.check_output([cpp_b], text=True).strip()
+        results["loop_5m"]["expected"] = exp
         go_b = _compile_go(tmp, "loop5m", """package main
 import "fmt"
 var limit int32 = 5000000
@@ -722,3 +725,15 @@ echo fmt"{acc:.6f}"
         results["conv1d_2m_simd"]["cpp_gpp12_O3"] = run_timed([cpp_b], runs=7, expected_stdout=exp)
         results["conv1d_2m_simd"]["go_1_19"] = run_timed([go_b], runs=7, expected_stdout=exp)
         results["conv1d_2m_simd"]["nim_1_6_release"] = run_timed([nim_b], runs=7, expected_stdout=exp)
+
+    # Record challenger toolchain versions
+    from zig_d_challengers import _find_zig, run_zig_d_challengers
+    sys_info = results.setdefault("system", {})
+    sys_info["gpp"] = subprocess.check_output(["g++", "--version"], text=True).splitlines()[0].strip()
+    sys_info["go"] = subprocess.check_output(["go", "version"], text=True).strip()
+    sys_info["nim"] = subprocess.check_output(["nim", "--version"], text=True).splitlines()[0].strip()
+    sys_info["zig"] = f"zig {subprocess.check_output([_find_zig(), 'version'], text=True).strip()}"
+    sys_info["ldc2"] = subprocess.check_output(["ldc2", "--version"], text=True).splitlines()[0].strip()
+
+    # Run Zig 0.13 (-OReleaseFast) and D (ldc2 1.30 -O3 -release) across all 14 domains
+    run_zig_d_challengers(results, run_timed)
