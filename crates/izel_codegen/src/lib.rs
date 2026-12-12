@@ -2196,6 +2196,50 @@ impl<'ctx, 'a> Codegen<'ctx, 'a> {
             "native_read_file" => {
                 self.emit_native_file_read(function)?;
             }
+            "native_link_ll" => {
+                let ll_ptr = function.get_nth_param(0).unwrap().into_pointer_value();
+                let bin_ptr = function.get_nth_param(1).unwrap().into_pointer_value();
+                let i32_ty = self.context.i32_type();
+                let i64_ty = self.context.i64_type();
+                let i8_ty = self.context.i8_type();
+                let ptr_ty = i8_ty.ptr_type(inkwell::AddressSpace::default());
+
+                let snprintf_fn = self.get_or_declare_c_fn(
+                    "snprintf",
+                    i32_ty.fn_type(&[ptr_ty.into(), i64_ty.into(), ptr_ty.into()], true),
+                );
+                let system_fn =
+                    self.get_or_declare_c_fn("system", i32_ty.fn_type(&[ptr_ty.into()], false));
+
+                let buf = self
+                    .builder
+                    .build_alloca(i8_ty.array_type(512), "link_cmd_buf")?;
+                let fmt = self
+                    .builder
+                    .build_global_string_ptr(
+                        "clang -O3 -Wno-override-module %s -o %s",
+                        "link_cmd_fmt",
+                    )?
+                    .as_pointer_value();
+                self.builder.build_call(
+                    snprintf_fn,
+                    &[
+                        buf.into(),
+                        i64_ty.const_int(512, false).into(),
+                        fmt.into(),
+                        ll_ptr.into(),
+                        bin_ptr.into(),
+                    ],
+                    "snprintf_res",
+                )?;
+                let rc = self
+                    .builder
+                    .build_call(system_fn, &[buf.into()], "system_res")?
+                    .try_as_basic_value()
+                    .left()
+                    .unwrap();
+                self.builder.build_return(Some(&rc))?;
+            }
             "native_argc" => {
                 let (g_argc, _) = self.get_or_declare_aot_arg_globals();
                 let val = self
@@ -2907,9 +2951,9 @@ impl<'ctx, 'a> Codegen<'ctx, 'a> {
             "printf", "puts", "putchar", "getchar", "write", "read", "open", "close", "lseek",
             "malloc", "calloc", "realloc", "free", "memcpy", "memmove", "memset", "memcmp",
             "strlen", "strcmp", "strncmp", "strcpy", "strncpy", "snprintf", "sprintf", "fopen",
-            "fclose", "fseek", "ftell", "fread", "fwrite", "fflush", "exit", "abort", "atoi",
-            "atol", "strtol", "strtod", "sqrt", "sin", "cos", "tan", "pow", "floor", "ceil",
-            "fabs",
+            "fclose", "system", "fseek", "ftell", "fread", "fwrite", "fflush", "exit", "abort",
+            "atoi", "atol", "strtol", "strtod", "sqrt", "sin", "cos", "tan", "pow", "floor",
+            "ceil", "fabs",
         ];
         for f in self.module.get_functions() {
             if f.count_basic_blocks() == 0 {
@@ -4688,6 +4732,16 @@ mod tests {
                 "native_read_file",
                 vec![param(1002, "path", Type::Prim(PrimType::Str))],
                 Type::Prim(PrimType::Str),
+            ))),
+            HirItem::Forge(Box::new(intrinsic_forge(
+                1010,
+                "nlink",
+                "native_link_ll",
+                vec![
+                    param(1011, "ll_path", Type::Prim(PrimType::Str)),
+                    param(1012, "bin_path", Type::Prim(PrimType::Str)),
+                ],
+                Type::Prim(PrimType::I32),
             ))),
             HirItem::Forge(Box::new(intrinsic_forge(
                 1003,
