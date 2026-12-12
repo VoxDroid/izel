@@ -75,20 +75,19 @@ impl MirLowerer {
 
         if let Some(body) = &forge.body {
             let tail_rv = self.lower_block(body);
-            if self.body.blocks[self.current_block].terminator.is_none() {
-                if body.expr.is_some()
-                    && !matches!(forge.ret_type, Type::Prim(PrimType::Void | PrimType::None))
-                {
-                    let ret_op = self.rvalue_to_operand(tail_rv);
-                    self.body.blocks[self.current_block].terminator =
-                        Some(Terminator::Return(Some(ret_op)));
-                } else {
-                    self.body.blocks[self.current_block].terminator =
-                        Some(Terminator::Return(None));
-                }
+            if self.body.blocks[self.current_block].terminator.is_none()
+                && body.expr.is_some()
+                && !matches!(forge.ret_type, Type::Prim(PrimType::Void | PrimType::None))
+            {
+                let ret_op = self.rvalue_to_operand(tail_rv);
+                self.body.blocks[self.current_block].terminator =
+                    Some(Terminator::Return(Some(ret_op)));
             }
-        } else {
-            self.body.blocks[self.current_block].terminator = Some(Terminator::Return(None));
+        }
+
+        let block = &mut self.body.blocks[self.current_block];
+        if block.terminator.is_none() {
+            block.terminator = Some(Terminator::Return(None));
         }
 
         std::mem::take(&mut self.body)
@@ -1535,6 +1534,7 @@ mod tests {
             BinaryOp::Le,
             BinaryOp::Ge,
             BinaryOp::And,
+            BinaryOp::Pipeline,
         ];
         for op in binary_ops {
             let _ = lowerer.lower_expr(&HirExpr::Binary(
