@@ -116,6 +116,16 @@ IZEL_REC_EOF
     echo "[bootstrap] stage2 multi-func recursion output: $(tr '\n' ' ' < "${STAGE_DIR}/stage2-rec-run.log")"
 )
 
+echo "[bootstrap] stage2 -> stage3 -> stage4 fixed-point self-hosting verification"
+(
+    cd "${ROOT_DIR}"
+    "${STAGE_DIR}/izelc_stage2" compiler/izelc.iz "${STAGE_DIR}/stage3.ll" "${STAGE_DIR}/izelc_stage3" > "${STAGE_DIR}/stage2-to-stage3.log"
+    "${STAGE_DIR}/izelc_stage3" compiler/izelc.iz "${STAGE_DIR}/stage4.ll" "${STAGE_DIR}/izelc_stage4" > "${STAGE_DIR}/stage3-to-stage4.log"
+    cmp "${STAGE_DIR}/stage3.ll" "${STAGE_DIR}/stage4.ll"
+    sha256sum "${STAGE_DIR}/stage3.ll" "${STAGE_DIR}/stage4.ll" | tee "${STAGE_DIR}/stage3-stage4-fixed-point.sha256"
+    echo "[bootstrap] Stage-3 == Stage-4 bit-for-bit fixed-point verified!"
+)
+
 echo "[bootstrap] recording stage2 input digest"
 (
     cd "${ROOT_DIR}"

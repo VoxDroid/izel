@@ -65,12 +65,12 @@ forge parse_int_slice(src: str, start: int, end: int) -> int {
     give acc
 }
 
-// 31-bit polynomial hash for identifier/keyword matching (fits cleanly in i32)
+// 25-bit polynomial hash for identifier/keyword matching (overflow-free in both i32 and i64)
 forge hash_slice(src: str, start: int, end: int) -> int {
     let ~h = 5381
     let ~p = start
     while p < end {
-        h = (h * 33 + str_byte_at(src, p)) % 1073741824
+        h = (h * 33 + str_byte_at(src, p)) % 33554432
         p += 1
     }
     give h
@@ -222,11 +222,17 @@ forge lex_into_arena(src: str, arena: *u8) -> int {
                         in_str = 0
                     }
                     given in_str == 1 {
-                        given str_byte_at(src, pos) == 34 {
-                            in_str = 0
+                        let sc = str_byte_at(src, pos)
+                        given sc == 92 {
+                            pos += 2
                         }
-                        given in_str == 1 {
-                            pos += 1
+                        given sc != 92 {
+                            given sc == 34 {
+                                in_str = 0
+                            }
+                            given sc != 34 {
+                                pos += 1
+                            }
                         }
                     }
                 }
@@ -348,7 +354,14 @@ forge emit_int_lit(out_path: str, val: int) -> int {
     give 0
 }
 
-// Emits a primary expression (parenthesized expr, integer literal, function call, or variable load)
+forge field_slot(field_hash: int) -> int {
+    // check_contracts = 19978963 -> 0, run_jit_flag = 8770585 -> 1
+    given field_hash == 19978963 { give 0 }
+    given field_hash == 8770585 { give 1 }
+    give field_hash % 8
+}
+
+// Emits a primary expression (parenthesized expr, int/str literal, shape literal, call, or var/field load)
 forge emit_primary(toks: *u8, st: *u8, out_path: str) -> int {
     let pos = read_i32(st, 0)
     let count = read_i32(st, 1)
@@ -406,6 +419,19 @@ forge emit_primary(toks: *u8, st: *u8, out_path: str) -> int {
         emit_int_lit(out_path, v)
         native_append_file(out_path, "\n")
         give t
+    }
+    // String literal -> ptrtoint ptr @.str.<pos> to i64
+    given k == 5 {
+        write_i32(st, 0, pos + 1)
+        let t_str = next_tmp(st)
+        let pos_s = to_str(pos)
+        native_append_file(out_path, "  ")
+        emit_reg(out_path, t_str)
+        native_append_file(out_path, " = ptrtoint ptr @.str.")
+        native_append_file(out_path, pos_s)
+        native_append_file(out_path, " to i64\n")
+        free_str(pos_s)
+        give t_str
     }
     // Function call or variable load
     given k == 1 {
@@ -470,6 +496,80 @@ forge emit_primary(toks: *u8, st: *u8, out_path: str) -> int {
                 }
             }
         }
+        // Shape literal: Ident '{' field ':' expr ... '}'
+        given pos + 3 < count {
+            given read_i32(toks, (pos + 1) * 4) == 3 {
+                given read_i32(toks, (pos + 1) * 4 + 3) == 123 {
+                    given read_i32(toks, (pos + 2) * 4) == 1 {
+                        given read_i32(toks, (pos + 3) * 4) == 3 {
+                            given read_i32(toks, (pos + 3) * 4 + 3) == 58 {
+                                write_i32(st, 0, pos + 2)
+                                let obj_ptr = next_tmp(st)
+                                native_append_file(out_path, "  ")
+                                emit_reg(out_path, obj_ptr)
+                                native_append_file(out_path, " = call ptr @calloc(i64 8, i64 8)\n")
+                                let ~in_fields = 1
+                                while in_fields == 1 {
+                                    let pf = read_i32(st, 0)
+                                    given pf >= count {
+                                        in_fields = 0
+                                    }
+                                    given in_fields == 1 {
+                                        given read_i32(toks, pf * 4) == 3 {
+                                            given read_i32(toks, pf * 4 + 3) == 125 {
+                                                write_i32(st, 0, pf + 1)
+                                                in_fields = 0
+                                            }
+                                        }
+                                    }
+                                    given in_fields == 1 {
+                                        let fh = read_i32(toks, pf * 4 + 3)
+                                        let fslot = field_slot(fh)
+                                        let ~pf2 = pf + 1
+                                        given pf2 < count {
+                                            given read_i32(toks, pf2 * 4) == 3 {
+                                                given read_i32(toks, pf2 * 4 + 3) == 58 {
+                                                    pf2 += 1
+                                                }
+                                            }
+                                        }
+                                        write_i32(st, 0, pf2)
+                                        let fval = emit_expr(toks, st, out_path)
+                                        let fgep = next_tmp(st)
+                                        native_append_file(out_path, "  ")
+                                        emit_reg(out_path, fgep)
+                                        native_append_file(out_path, " = getelementptr i64, ptr ")
+                                        emit_reg(out_path, obj_ptr)
+                                        native_append_file(out_path, ", i64 ")
+                                        emit_int_lit(out_path, fslot)
+                                        native_append_file(out_path, "\n  store i64 ")
+                                        emit_reg(out_path, fval)
+                                        native_append_file(out_path, ", ptr ")
+                                        emit_reg(out_path, fgep)
+                                        native_append_file(out_path, ", align 8\n")
+                                        let p_comma = read_i32(st, 0)
+                                        given p_comma < count {
+                                            given read_i32(toks, p_comma * 4) == 3 {
+                                                given read_i32(toks, p_comma * 4 + 3) == 44 {
+                                                    write_i32(st, 0, p_comma + 1)
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                                let obj_i64 = next_tmp(st)
+                                native_append_file(out_path, "  ")
+                                emit_reg(out_path, obj_i64)
+                                native_append_file(out_path, " = ptrtoint ptr ")
+                                emit_reg(out_path, obj_ptr)
+                                native_append_file(out_path, " to i64\n")
+                                give obj_i64
+                            }
+                        }
+                    }
+                }
+            }
+        }
         write_i32(st, 0, pos + 1)
         let slot = find_or_add_var(st, out_path, v)
         let t = next_tmp(st)
@@ -480,6 +580,36 @@ forge emit_primary(toks: *u8, st: *u8, out_path: str) -> int {
         native_append_file(out_path, slot_s)
         native_append_file(out_path, ", align 8\n")
         free_str(slot_s)
+        // Optional field access: var.field
+        let p_dot = read_i32(st, 0)
+        given p_dot + 1 < count {
+            given read_i32(toks, p_dot * 4) == 3 {
+                given read_i32(toks, p_dot * 4 + 3) == 46 {
+                    let fld_h = read_i32(toks, (p_dot + 1) * 4 + 3)
+                    let fslot = field_slot(fld_h)
+                    write_i32(st, 0, p_dot + 2)
+                    let base_ptr = next_tmp(st)
+                    let fld_gep = next_tmp(st)
+                    let fld_val = next_tmp(st)
+                    native_append_file(out_path, "  ")
+                    emit_reg(out_path, base_ptr)
+                    native_append_file(out_path, " = inttoptr i64 ")
+                    emit_reg(out_path, t)
+                    native_append_file(out_path, " to ptr\n  ")
+                    emit_reg(out_path, fld_gep)
+                    native_append_file(out_path, " = getelementptr i64, ptr ")
+                    emit_reg(out_path, base_ptr)
+                    native_append_file(out_path, ", i64 ")
+                    emit_int_lit(out_path, fslot)
+                    native_append_file(out_path, "\n  ")
+                    emit_reg(out_path, fld_val)
+                    native_append_file(out_path, " = load i64, ptr ")
+                    emit_reg(out_path, fld_gep)
+                    native_append_file(out_path, ", align 8\n")
+                    give fld_val
+                }
+            }
+        }
         give t
     }
     // Fallback
@@ -826,7 +956,7 @@ forge emit_block_stmts(toks: *u8, st: *u8, out_path: str) -> int {
                         }
                     }
                 }
-                // 3b. println("...") -> emits @puts(@.str.<tok_idx>)
+                // 3b. println(<expr>) -> casts i64 string ptr and calls @puts
                 given done_stmt == 0 {
                     given k == 1 {
                         given v == -9 {
@@ -838,28 +968,27 @@ forge emit_block_stmts(toks: *u8, st: *u8, out_path: str) -> int {
                                     }
                                 }
                             }
-                            let str_tok_idx = p
-                            given p < count {
-                                given read_i32(toks, p * 4) == 5 {
-                                    p += 1
-                                }
-                            }
-                            given p < count {
-                                given read_i32(toks, p * 4) == 3 {
-                                    given read_i32(toks, p * 4 + 3) == 41 {
-                                        p += 1
+                            write_i32(st, 0, p)
+                            let arg_reg = emit_expr(toks, st, out_path)
+                            let p_close = read_i32(st, 0)
+                            given p_close < count {
+                                given read_i32(toks, p_close * 4) == 3 {
+                                    given read_i32(toks, p_close * 4 + 3) == 41 {
+                                        write_i32(st, 0, p_close + 1)
                                     }
                                 }
                             }
-                            write_i32(st, 0, p)
+                            let ptr_reg = next_tmp(st)
                             let pr = next_tmp(st)
-                            let idx_s = to_str(str_tok_idx)
                             native_append_file(out_path, "  ")
+                            emit_reg(out_path, ptr_reg)
+                            native_append_file(out_path, " = inttoptr i64 ")
+                            emit_reg(out_path, arg_reg)
+                            native_append_file(out_path, " to ptr\n  ")
                             emit_reg(out_path, pr)
-                            native_append_file(out_path, " = call i32 @puts(ptr @.str.")
-                            native_append_file(out_path, idx_s)
+                            native_append_file(out_path, " = call i32 @puts(ptr ")
+                            emit_reg(out_path, ptr_reg)
                             native_append_file(out_path, ")\n")
-                            free_str(idx_s)
                             write_i32(st, 5, 1)
                             write_i32(st, 6, read_i32(st, 6) + 1)
                             done_stmt = 1
@@ -919,7 +1048,14 @@ forge emit_block_stmts(toks: *u8, st: *u8, out_path: str) -> int {
                                     native_append_file(out_path, ")\n")
                                     write_i32(st, 5, 1)
                                 }
-                                native_append_file(out_path, "  ret i32 0\nafter.ret.")
+                                let rc_i32 = next_tmp(st)
+                                native_append_file(out_path, "  ")
+                                emit_reg(out_path, rc_i32)
+                                native_append_file(out_path, " = trunc i64 ")
+                                emit_reg(out_path, ret_reg)
+                                native_append_file(out_path, " to i32\n  ret i32 ")
+                                emit_reg(out_path, rc_i32)
+                                native_append_file(out_path, "\nafter.ret.")
                                 native_append_file(out_path, dead_s)
                                 native_append_file(out_path, ":\n")
                             }
@@ -993,6 +1129,20 @@ forge emit_block_stmts(toks: *u8, st: *u8, out_path: str) -> int {
                                 free_str(slot_s)
                                 write_i32(st, 6, read_i32(st, 6) + 1)
                                 done_stmt = 1
+                            }
+                        }
+                    }
+                }
+                // 7. Standalone function call statement: <ident>(<args>)
+                given done_stmt == 0 {
+                    given k == 1 {
+                        given pos + 1 < count {
+                            given read_i32(toks, (pos + 1) * 4) == 3 {
+                                given read_i32(toks, (pos + 1) * 4 + 3) == 40 {
+                                    emit_primary(toks, st, out_path)
+                                    write_i32(st, 6, read_i32(st, 6) + 1)
+                                    done_stmt = 1
+                                }
                             }
                         }
                     }
@@ -1099,7 +1249,7 @@ forge emit_forge_decl(toks: *u8, st: *u8, out_path: str) -> int {
 
     given fn_v == -7 {
         write_i32(st, 7, 1)
-        native_append_file(out_path, "\ndefine i32 @main() {\nentry:\n")
+        native_append_file(out_path, "\ndefine i32 @main(i32 %argc, ptr %argv) {\nentry:\n  store i32 %argc, ptr @__iz_argc, align 4\n  store ptr %argv, ptr @__iz_argv, align 8\n")
         emit_block_stmts(toks, st, out_path)
         native_append_file(out_path, "  ret i32 0\n}\n")
     }
@@ -1145,11 +1295,21 @@ forge emit_forge_decl(toks: *u8, st: *u8, out_path: str) -> int {
     give 0
 }
 
+forge emit_runtime_preamble(out_path: str) -> int {
+    let rc = native_write_file(out_path, "@.fmt = private unnamed_addr constant [5 x i8] [i8 37, i8 108, i8 100, i8 10, i8 0]\n@.fmt_lld = private unnamed_addr constant [4 x i8] [i8 37, i8 108, i8 100, i8 0]\n@.mode_wb = private unnamed_addr constant [3 x i8] [i8 119, i8 98, i8 0]\n@.mode_ab = private unnamed_addr constant [3 x i8] [i8 97, i8 98, i8 0]\n@.mode_rb = private unnamed_addr constant [3 x i8] [i8 114, i8 98, i8 0]\n@.empty_str = private unnamed_addr constant [1 x i8] [i8 0]\n@.link_fmt = private unnamed_addr constant [40 x i8] [i8 99, i8 108, i8 97, i8 110, i8 103, i8 32, i8 45, i8 79, i8 51, i8 32, i8 45, i8 87, i8 110, i8 111, i8 45, i8 111, i8 118, i8 101, i8 114, i8 114, i8 105, i8 100, i8 101, i8 45, i8 109, i8 111, i8 100, i8 117, i8 108, i8 101, i8 32, i8 37, i8 115, i8 32, i8 45, i8 111, i8 32, i8 37, i8 115, i8 0]\n@__iz_argc = global i32 0, align 4\n@__iz_argv = global ptr null, align 8\ndeclare i32 @printf(ptr, ...)\ndeclare i32 @puts(ptr)\ndeclare i32 @snprintf(ptr, i64, ptr, ...)\ndeclare i64 @strlen(ptr)\ndeclare ptr @malloc(i64)\ndeclare ptr @calloc(i64, i64)\ndeclare void @free(ptr)\ndeclare ptr @fopen(ptr, ptr)\ndeclare i32 @fputs(ptr, ptr)\ndeclare i32 @fclose(ptr)\ndeclare i32 @fseek(ptr, i64, i32)\ndeclare i64 @ftell(ptr)\ndeclare i64 @fread(ptr, i64, i64, ptr)\ndeclare i32 @system(ptr)\n")
+    given rc < 0 { give rc }
+    native_append_file(out_path, "define i64 @fn_17050460(i64 %a0) {\n  %p = inttoptr i64 %a0 to ptr\n  %n = icmp eq ptr %p, null\n  br i1 %n, label %z, label %ok\nz:\n  ret i64 0\nok:\n  %r = call i64 @strlen(ptr %p)\n  ret i64 %r\n}\ndefine i64 @fn_19455173(i64 %a0, i64 %a1) {\n  %p = inttoptr i64 %a0 to ptr\n  %q = getelementptr i8, ptr %p, i64 %a1\n  %b = load i8, ptr %q, align 1\n  %r = zext i8 %b to i64\n  ret i64 %r\n}\ndefine i64 @fn_8658496(i64 %a0) {\n  %buf = call ptr @malloc(i64 32)\n  %w = call i32 (ptr, i64, ptr, ...) @snprintf(ptr %buf, i64 32, ptr @.fmt_lld, i64 %a0)\n  %r = ptrtoint ptr %buf to i64\n  ret i64 %r\n}\ndefine i64 @fn_5237919(i64 %a0) {\n  %p = inttoptr i64 %a0 to ptr\n  call void @free(ptr %p)\n  ret i64 0\n}\n")
+    native_append_file(out_path, "define i64 @fn_25439850(i64 %cap) {\n  %hdr = call ptr @malloc(i64 24)\n  %base = call ptr @calloc(i64 1, i64 %cap)\n  store ptr %base, ptr %hdr, align 8\n  %offp = getelementptr i64, ptr %hdr, i64 1\n  store i64 0, ptr %offp, align 8\n  %capp = getelementptr i64, ptr %hdr, i64 2\n  store i64 %cap, ptr %capp, align 8\n  %r = ptrtoint ptr %hdr to i64\n  ret i64 %r\n}\ndefine i64 @fn_6416619(i64 %a0, i64 %sz) {\n  %hdr = inttoptr i64 %a0 to ptr\n  %base = load ptr, ptr %hdr, align 8\n  %offp = getelementptr i64, ptr %hdr, i64 1\n  %off = load i64, ptr %offp, align 8\n  %out = getelementptr i8, ptr %base, i64 %off\n  %noff = add i64 %off, %sz\n  store i64 %noff, ptr %offp, align 8\n  %r = ptrtoint ptr %out to i64\n  ret i64 %r\n}\ndefine i64 @fn_380418(i64 %a0) {\n  %hdr = inttoptr i64 %a0 to ptr\n  %base = load ptr, ptr %hdr, align 8\n  call void @free(ptr %base)\n  call void @free(ptr %hdr)\n  ret i64 0\n}\ndefine i64 @fn_21619502(i64 %a0, i64 %idx) {\n  %p = inttoptr i64 %a0 to ptr\n  %q = getelementptr i32, ptr %p, i64 %idx\n  %v = load i32, ptr %q, align 4\n  %r = sext i32 %v to i64\n  ret i64 %r\n}\ndefine i64 @fn_30980797(i64 %a0, i64 %idx, i64 %val) {\n  %p = inttoptr i64 %a0 to ptr\n  %q = getelementptr i32, ptr %p, i64 %idx\n  %v = trunc i64 %val to i32\n  store i32 %v, ptr %q, align 4\n  ret i64 0\n}\n")
+    native_append_file(out_path, "define i64 @fn_19803189(i64 %a0, i64 %a1) {\n  %path = inttoptr i64 %a0 to ptr\n  %data = inttoptr i64 %a1 to ptr\n  %f = call ptr @fopen(ptr %path, ptr @.mode_wb)\n  %n = icmp eq ptr %f, null\n  br i1 %n, label %err, label %ok\nerr:\n  ret i64 -1\nok:\n  %w = call i32 @fputs(ptr %data, ptr %f)\n  %c = call i32 @fclose(ptr %f)\n  ret i64 0\n}\ndefine i64 @fn_6827170(i64 %a0, i64 %a1) {\n  %path = inttoptr i64 %a0 to ptr\n  %data = inttoptr i64 %a1 to ptr\n  %f = call ptr @fopen(ptr %path, ptr @.mode_ab)\n  %n = icmp eq ptr %f, null\n  br i1 %n, label %err, label %ok\nerr:\n  ret i64 -1\nok:\n  %w = call i32 @fputs(ptr %data, ptr %f)\n  %c = call i32 @fclose(ptr %f)\n  ret i64 0\n}\ndefine i64 @fn_31247878(i64 %a0) {\n  %path = inttoptr i64 %a0 to ptr\n  %f = call ptr @fopen(ptr %path, ptr @.mode_rb)\n  %n = icmp eq ptr %f, null\n  br i1 %n, label %err, label %ok\nerr:\n  %er = ptrtoint ptr @.empty_str to i64\n  ret i64 %er\nok:\n  %s1 = call i32 @fseek(ptr %f, i64 0, i32 2)\n  %len = call i64 @ftell(ptr %f)\n  %s2 = call i32 @fseek(ptr %f, i64 0, i32 0)\n  %sz = add i64 %len, 1\n  %buf = call ptr @malloc(i64 %sz)\n  %rd = call i64 @fread(ptr %buf, i64 1, i64 %len, ptr %f)\n  %endp = getelementptr i8, ptr %buf, i64 %len\n  store i8 0, ptr %endp, align 1\n  %c = call i32 @fclose(ptr %f)\n  %r = ptrtoint ptr %buf to i64\n  ret i64 %r\n}\n")
+    native_append_file(out_path, "define i64 @fn_8613832() {\n  %c = load i32, ptr @__iz_argc, align 4\n  %r = sext i32 %c to i64\n  ret i64 %r\n}\ndefine i64 @fn_8613851(i64 %idx) {\n  %av = load ptr, ptr @__iz_argv, align 8\n  %p = getelementptr ptr, ptr %av, i64 %idx\n  %s = load ptr, ptr %p, align 8\n  %r = ptrtoint ptr %s to i64\n  ret i64 %r\n}\ndefine i64 @fn_20290160(i64 %a0, i64 %a1) {\n  %ll = inttoptr i64 %a0 to ptr\n  %bin = inttoptr i64 %a1 to ptr\n  %cmd = alloca [512 x i8], align 1\n  %w = call i32 (ptr, i64, ptr, ...) @snprintf(ptr %cmd, i64 512, ptr @.link_fmt, ptr %ll, ptr %bin)\n  %rc = call i32 @system(ptr %cmd)\n  %r = sext i32 %rc to i64\n  ret i64 %r\n}\n")
+    give 0
+}
+
 // Compiles a multi-function Izel source file into standalone LLVM IR at out_path.
 // Returns the number of compiled statements (or <0 on I/O error).
 forge compile_source_to_ir(src: str, out_path: str) -> int {
-    let arena = zone_new(262144)
-    let st = zone_alloc(arena, 512)
+    let arena = zone_new(1048576)
+    let st = zone_alloc(arena, 2048)
     let toks = zone_alloc(arena, 0)
     let count = lex_into_arena(src, arena)
 
@@ -1162,16 +1322,36 @@ forge compile_source_to_ir(src: str, out_path: str) -> int {
     write_i32(st, 6, 0)
     write_i32(st, 7, 1)
 
-    let rc = native_write_file(out_path, "@.fmt = private unnamed_addr constant [5 x i8] [i8 37, i8 108, i8 100, i8 10, i8 0]\ndeclare i32 @printf(ptr, ...)\ndeclare i32 @puts(ptr)\n")
-    // Pre-emit all string literal constants as @.str.<tok_idx>
+    let rc = emit_runtime_preamble(out_path)
+    given rc < 0 {
+        zone_free(arena)
+        give rc
+    }
+    // Pre-emit all string literal constants as @.str.<tok_idx> (with escape decoding)
     let ~si = 0
     while si < count {
         given read_i32(toks, si * 4) == 5 {
             let s_start = read_i32(toks, si * 4 + 1)
             let s_end = read_i32(toks, si * 4 + 2)
-            let s_len = s_end - s_start + 1
+            let ~dec_len = 1
+            let ~ci = s_start
+            while ci < s_end {
+                let cb = str_byte_at(src, ci)
+                given cb == 92 {
+                    given ci + 1 < s_end {
+                        ci += 2
+                    }
+                    given ci + 1 >= s_end {
+                        ci += 1
+                    }
+                }
+                given cb != 92 {
+                    ci += 1
+                }
+                dec_len += 1
+            }
             let si_s = to_str(si)
-            let slen_s = to_str(s_len)
+            let slen_s = to_str(dec_len)
             native_append_file(out_path, "@.str.")
             native_append_file(out_path, si_s)
             native_append_file(out_path, " = private unnamed_addr constant [")
@@ -1181,20 +1361,31 @@ forge compile_source_to_ir(src: str, out_path: str) -> int {
             free_str(slen_s)
             let ~bi = s_start
             while bi < s_end {
-                let b_s = to_str(str_byte_at(src, bi))
+                let b = str_byte_at(src, bi)
+                let ~out_b = b
+                let ~adv = 1
+                given b == 92 {
+                    given bi + 1 < s_end {
+                        let nb = str_byte_at(src, bi + 1)
+                        out_b = nb
+                        given nb == 110 { out_b = 10 }
+                        given nb == 116 { out_b = 9 }
+                        given nb == 114 { out_b = 13 }
+                        given nb == 34 { out_b = 34 }
+                        given nb == 92 { out_b = 92 }
+                        adv = 2
+                    }
+                }
+                let b_s = to_str(out_b)
                 native_append_file(out_path, "i8 ")
                 native_append_file(out_path, b_s)
                 native_append_file(out_path, ", ")
                 free_str(b_s)
-                bi += 1
+                bi += adv
             }
             native_append_file(out_path, "i8 0]\n")
         }
         si += 1
-    }
-    given rc < 0 {
-        zone_free(arena)
-        give rc
     }
 
     while read_i32(st, 0) < count {
@@ -1322,7 +1513,7 @@ forge codegen_llvm(optimized: int) -> int {
             give stmts
         }
     }
-    let sample = "forge main() -> int { let ~x = 21 + 21; give x }"
+    let sample = "forge main() -> int { let ~x = 21 + 21; println_int(x); give 0 }"
     give compile_source_to_ir(sample, out_path)
 }
 
