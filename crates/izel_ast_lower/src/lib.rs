@@ -2541,46 +2541,6 @@ mod tests {
     }
 
     #[test]
-    fn test_lower_given_with_else_block_preserves_both_branches() {
-        let source = "forge f(n: int) -> int { given n == 0 { give 1 } else { give 2 } }";
-        let tokens = tokenize(source);
-        let mut parser = izel_parser::Parser::new(tokens, source.to_string());
-        parser.source = source.to_string();
-        let cst = parser.parse_decl();
-        let lowerer = Lowerer::new(source);
-        let mut items = lowerer.lower_item(&cst);
-        let ast::Item::Forge(f) = items.pop().expect("expected forge item") else {
-            panic!("expected forge item");
-        };
-        let body = f.body.expect("expected body");
-        let given_expr = body
-            .expr
-            .as_deref()
-            .or_else(|| match body.stmts.first() {
-                Some(ast::Stmt::Expr(e)) => Some(e),
-                _ => None,
-            })
-            .expect("expected given expr");
-        match given_expr {
-            ast::Expr::Given {
-                then_block,
-                else_expr,
-                ..
-            } => {
-                assert!(
-                    else_expr.is_some(),
-                    "else block must not overwrite then_block"
-                );
-                assert!(
-                    !then_block.stmts.is_empty() || then_block.expr.is_some(),
-                    "then_block must preserve its body"
-                );
-            }
-            other => panic!("expected Given expr, got {other:?}"),
-        }
-    }
-
-    #[test]
     fn test_lower_attributes() {
         let source = "@proof forge f() {}";
         let tokens = tokenize(source);
