@@ -4,7 +4,7 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>Download Izel — Izel Programming Language</title>
-  <meta name="description" content="Download official Izel v0.5.1 binaries for Linux, macOS, and Windows with verified SHA-256 checksums and full release archive.">
+  <meta name="description" content="Download official Izel v0.7.0 binaries for Linux, macOS, and Windows with verified SHA-256 checksums and full release archive.">
   <link rel="icon" type="image/png" href="../assets/izel_icon.png">
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
@@ -34,7 +34,7 @@
       <a class="brand" href="../index.html">
         <img class="brand-mark" src="../assets/izel_icon.png" alt="Izel logo" width="32" height="32">
         <span class="brand-name">izel</span>
-        <span class="brand-ver">v0.6.0</span>
+        <span class="brand-ver">v0.7.0</span>
       </a>
       <nav class="main-nav" aria-label="Primary navigation">
         <a class="nav-link" href="../about/">About</a>
@@ -68,9 +68,9 @@
       <div class="section-header">
         <div class="section-index">Latest Release</div>
         <div>
-          <h2 class="section-title">Izel v0.6.0 (Current Production Release)</h2>
+          <h2 class="section-title">Izel v0.7.0 (Current Production Release)</h2>
           <p class="section-lead">
-            Released December 12, 2026. Includes Stage-3 64-bit integer/hex/binary literals, operator precedence and lvalue mutation fixes, 4&times;YMM SIMD exact scalar tail loop, and 100.0% LCOV verification.
+            Released December 12, 2026. Ships IEP-007 Cooperative Async Effect Scheduler &amp; Structured Concurrency Zones, Stage-3 <code>flow forge</code>/<code>tide</code> parity (19/19 suite, exact Stage-3/4/5 fixed point), core MIR/typeck/borrow hardening, and 100.00% LCOV verification.
           </p>
         </div>
       </div>
@@ -81,7 +81,7 @@
           <h3>izel-linux-x86_64.tar.gz</h3>
           <div class="download-meta">33.9 MB &middot; glibc x86_64 &middot; LLVM 17 linked</div>
           <p style="margin:0;color:var(--ink-soft);font-size:0.88rem;">Includes <code>izelc</code> compiler binary, standard library, and Stage-3 self-hosted source.</p>
-          <a class="btn btn-primary" href="https://github.com/VoxDroid/izel/releases/download/v0.6.0/izel-linux-x86_64.tar.gz">Download for Linux</a>
+          <a class="btn btn-primary" href="https://github.com/VoxDroid/izel/releases/download/v0.7.0/izel-linux-x86_64.tar.gz">Download for Linux</a>
         </article>
 
         <article class="download-card featured">
@@ -89,7 +89,7 @@
           <h3>izel-macos-aarch64.tar.gz</h3>
           <div class="download-meta">33.2 MB &middot; ARM64 (M1/M2/M3/M4) &middot; LLVM 17</div>
           <p style="margin:0;color:var(--ink-soft);font-size:0.88rem;">Native Apple Silicon Mach-O binary built on GitHub Actions <code>macos-latest</code>.</p>
-          <a class="btn btn-primary" href="https://github.com/VoxDroid/izel/releases/download/v0.6.0/izel-macos-aarch64.tar.gz">Download for macOS</a>
+          <a class="btn btn-primary" href="https://github.com/VoxDroid/izel/releases/download/v0.7.0/izel-macos-aarch64.tar.gz">Download for macOS</a>
         </article>
 
         <article class="download-card featured">
@@ -97,13 +97,13 @@
           <h3>izel-windows-x86_64.zip</h3>
           <div class="download-meta">17.5 MB &middot; MSVC x64 &middot; LLVM 17</div>
           <p style="margin:0;color:var(--ink-soft);font-size:0.88rem;">Standalone Windows x64 archive with <code>izelc.exe</code> ready to add to <code>PATH</code>.</p>
-          <a class="btn btn-primary" href="https://github.com/VoxDroid/izel/releases/download/v0.6.0/izel-windows-x86_64.zip">Download for Windows</a>
+          <a class="btn btn-primary" href="https://github.com/VoxDroid/izel/releases/download/v0.7.0/izel-windows-x86_64.zip">Download for Windows</a>
         </article>
       </div>
 
       <div style="margin-top:24px;display:flex;gap:14px;flex-wrap:wrap;align-items:center;">
-        <a class="btn btn-secondary" href="https://github.com/VoxDroid/izel/releases/download/v0.6.0/SHA256SUMS.txt">Download SHA256SUMS.txt</a>
-        <a class="btn btn-secondary" href="https://github.com/VoxDroid/izel/releases/tag/v0.6.0" target="_blank" rel="noopener">View v0.6.0 Release Notes on GitHub &rarr;</a>
+        <a class="btn btn-secondary" href="https://github.com/VoxDroid/izel/releases/download/v0.7.0/SHA256SUMS.txt">Download SHA256SUMS.txt</a>
+        <a class="btn btn-secondary" href="https://github.com/VoxDroid/izel/releases/tag/v0.7.0" target="_blank" rel="noopener">View v0.7.0 Release Notes on GitHub &rarr;</a>
       </div>
     </div>
   </section>
@@ -120,8 +120,8 @@
 
       <div class="code-block" style="margin-bottom:20px;">
         <div class="code-bar"><span>Linux / macOS — Download, Verify &amp; Run</span><button class="code-copy" type="button" data-copy>Copy</button></div>
-        <pre><code>curl -LO https://github.com/VoxDroid/izel/releases/download/v0.6.0/izel-linux-x86_64.tar.gz
-curl -LO https://github.com/VoxDroid/izel/releases/download/v0.6.0/SHA256SUMS.txt
+        <pre><code>curl -LO https://github.com/VoxDroid/izel/releases/download/v0.7.0/izel-linux-x86_64.tar.gz
+curl -LO https://github.com/VoxDroid/izel/releases/download/v0.7.0/SHA256SUMS.txt
 sha256sum -c SHA256SUMS.txt --ignore-missing
 tar -xzf izel-linux-x86_64.tar.gz
 ./izelc --version</code></pre>
@@ -154,7 +154,13 @@ cargo build --release -p izel_driver
           </thead>
           <tbody>
             <tr>
-              <td><strong>Izel v0.6.0</strong> <span class="feed-tag">LATEST</span></td>
+              <td><strong>Izel v0.7.0</strong> <span class="feed-tag">LATEST</span></td>
+              <td><code>2026-12-12</code></td>
+              <td>IEP-007 Cooperative Async Effect Scheduler &amp; Structured Concurrency Zones, Stage-3 <code>flow forge</code>/<code>tide</code> parity (19/19 suite), core MIR/typeck/borrow audit fixes.</td>
+              <td><a href="https://github.com/VoxDroid/izel/releases/tag/v0.7.0" target="_blank" rel="noopener">Release Notes</a></td>
+            </tr>
+            <tr>
+              <td><strong>Izel v0.6.0</strong></td>
               <td><code>2026-12-13</code></td>
               <td>Stage-3 100/100 hand-crafted sample corpus parity (<code>zone</code>, <code>eprintln</code>, zero-cost <code>Witness&lt;T&gt;</code> erasure), 18/18 Stage-3 CI suite, and IEP-008 deterministic lockfile integrity.</td>
               <td><a href="https://github.com/VoxDroid/izel/releases/tag/v0.6.0" target="_blank" rel="noopener">Release Notes</a></td>
@@ -235,11 +241,11 @@ cargo build --release -p izel_driver
         <div class="sitemap-col">
           <h4>Downloads</h4>
           <ul>
-            <li><a href="../downloads/">All Releases (v0.6.0)</a></li>
-            <li><a href="https://github.com/VoxDroid/izel/releases/download/v0.6.0/izel-linux-x86_64.tar.gz">Linux x86_64</a></li>
-            <li><a href="https://github.com/VoxDroid/izel/releases/download/v0.6.0/izel-macos-aarch64.tar.gz">macOS Apple Silicon</a></li>
-            <li><a href="https://github.com/VoxDroid/izel/releases/download/v0.6.0/izel-windows-x86_64.zip">Windows x86_64</a></li>
-            <li><a href="https://github.com/VoxDroid/izel/releases/download/v0.6.0/SHA256SUMS.txt">SHA256SUMS</a></li>
+            <li><a href="../downloads/">All Releases (v0.7.0)</a></li>
+            <li><a href="https://github.com/VoxDroid/izel/releases/download/v0.7.0/izel-linux-x86_64.tar.gz">Linux x86_64</a></li>
+            <li><a href="https://github.com/VoxDroid/izel/releases/download/v0.7.0/izel-macos-aarch64.tar.gz">macOS Apple Silicon</a></li>
+            <li><a href="https://github.com/VoxDroid/izel/releases/download/v0.7.0/izel-windows-x86_64.zip">Windows x86_64</a></li>
+            <li><a href="https://github.com/VoxDroid/izel/releases/download/v0.7.0/SHA256SUMS.txt">SHA256SUMS</a></li>
           </ul>
         </div>
         <div class="sitemap-col">
@@ -274,7 +280,7 @@ cargo build --release -p izel_driver
       <div class="colophon-meta">
         <span>MIT License</span>
         <span>&middot;</span>
-        <span>Izel v0.6.0</span>
+        <span>Izel v0.7.0</span>
         <span>&middot;</span>
         <span>LLVM 17 Native &amp; WebAssembly</span>
         <span>&middot;</span>
