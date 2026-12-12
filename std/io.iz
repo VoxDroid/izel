@@ -198,3 +198,9 @@ forge try_read_file_bytes_hex(path: str) -> str {
 forge try_write_file_bytes_hex(path: str, content_hex: str) -> int {
     give write_file_bytes_hex(path, content_hex)
 }
+
+@intrinsic("str_byte_at")
+forge str_byte_at(s: str, idx: int) -> int
+
+@intrinsic("str_len")
+forge str_len(s: str) -> int

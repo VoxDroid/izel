@@ -58,6 +58,8 @@ def main():
         "sieve_1m": {},
         "fp_sqrt_10m": {},
         "zone_arena_1m": {},
+        "simd_dot_4m": {},
+        "selfhost_lexer_1mb": {},
         "examples_jit": {},
         "sample_apps_100": {},
         "wasm_presets": {},
@@ -473,6 +475,143 @@ def main():
         results["zone_arena_1m"]["c_clang17_O3"] = run_timed([zone_c_bin], runs=7, expected_stdout=expected_zone)
         results["zone_arena_1m"]["rust_O3"] = run_timed([zone_rs_bin], runs=7, expected_stdout=expected_zone)
         results["zone_arena_1m"]["python_3_11"] = run_timed(["python3", zone_py], runs=3, expected_stdout=expected_zone)
+
+        # 7. SIMD f64x4 Vector Dot Product (4,000,000 elements)
+        simd_iz = os.path.join(tmp, "simd_dot.iz")
+        with open(simd_iz, "w") as f:
+            f.write(open("examples/simd_dot_product.iz").read())
+        simd_c = os.path.join(tmp, "simd_dot.c")
+        simd_c_bin = os.path.join(tmp, "simd_dot_c")
+        with open(simd_c, "w") as f:
+            f.write(
+                "#include <stdio.h>\n#include <stdlib.h>\n"
+                "int main(void) {\n"
+                "    volatile int vn = 4000000;\n"
+                "    int n = vn;\n"
+                "    double *a = (double*)malloc((size_t)n * sizeof(double));\n"
+                "    double *b = (double*)malloc((size_t)n * sizeof(double));\n"
+                "    for (int i = 0; i < n; i++) { a[i] = (double)((i & 15) + 1); b[i] = (double)(((i * 3) & 15) + 1); }\n"
+                "    double acc = 0.0;\n"
+                "    for (int i = 0; i < n; i++) acc += a[i] * b[i];\n"
+                "    free(a); free(b);\n"
+                "    printf(\"%.6f\\n\", acc);\n"
+                "    return 0;\n"
+                "}\n"
+            )
+        subprocess.run(["clang", "-O3", simd_c, "-o", simd_c_bin], check=True)
+        expected_simd = subprocess.check_output([simd_c_bin], text=True).strip()
+        simd_rs = os.path.join(tmp, "simd_dot.rs")
+        simd_rs_bin = os.path.join(tmp, "simd_dot_rs")
+        with open(simd_rs, "w") as f:
+            f.write(
+                "fn main() {\n"
+                "    let n = std::hint::black_box(4_000_000usize);\n"
+                "    let mut a = vec![0.0f64; n];\n"
+                "    let mut b = vec![0.0f64; n];\n"
+                "    for i in 0..n { a[i] = ((i & 15) + 1) as f64; b[i] = (((i * 3) & 15) + 1) as f64; }\n"
+                "    let mut acc = 0.0f64;\n"
+                "    for i in 0..n { acc += a[i] * b[i]; }\n"
+                "    println!(\"{:.6}\", acc);\n"
+                "}\n"
+            )
+        subprocess.run(["rustc", "-C", "opt-level=3", simd_rs, "-o", simd_rs_bin], check=True)
+        simd_py = os.path.join(tmp, "simd_dot.py")
+        with open(simd_py, "w") as f:
+            f.write(
+                "n = 4000000\n"
+                "a = [float((i & 15) + 1) for i in range(n)]\n"
+                "b = [float(((i * 3) & 15) + 1) for i in range(n)]\n"
+                "acc = sum(x * y for x, y in zip(a, b))\n"
+                "print(f'{acc:.6f}')\n"
+            )
+        simd_iz_bin = os.path.join(tmp, "simd_izel")
+        subprocess.run([IZELC, simd_iz, "-O", "3", "-o", simd_iz_bin], check=True, capture_output=True)
+        results["simd_dot_4m"]["expected"] = expected_simd
+        results["simd_dot_4m"]["izel_aot_O3"] = run_timed([simd_iz_bin], runs=7, expected_stdout=expected_simd)
+        results["simd_dot_4m"]["c_clang17_O3"] = run_timed([simd_c_bin], runs=7, expected_stdout=expected_simd)
+        results["simd_dot_4m"]["rust_O3"] = run_timed([simd_rs_bin], runs=7, expected_stdout=expected_simd)
+        results["simd_dot_4m"]["python_3_11"] = run_timed(["python3", simd_py], runs=3, expected_stdout=expected_simd)
+
+        # 8. Self-Hosted Izel Lexer Throughput (~1MB source buffer -> Zone Arena tokens)
+        lex_iz = os.path.join(tmp, "selfhost_lex.iz")
+        with open(lex_iz, "w") as f:
+            f.write(open("examples/selfhost_lexer_bench.iz").read())
+        lex_c = os.path.join(tmp, "selfhost_lex.c")
+        lex_c_bin = os.path.join(tmp, "selfhost_lex_c")
+        with open(lex_c, "w") as f:
+            f.write(
+                "#include <stdio.h>\n#include <stdlib.h>\n#include <string.h>\n"
+                "static int is_alnum(int c){return (c>=97&&c<=122)||(c>=48&&c<=57)||c==95;}\n"
+                "int main(void){\n"
+                "    const char *sample = \"forge main() -> int { let ~x = 21 + 21; give x }\\n\";\n"
+                "    int slen = (int)strlen(sample), reps = 20000, total_len = slen * reps;\n"
+                "    unsigned char *buf = (unsigned char*)malloc((size_t)total_len);\n"
+                "    for(int r=0,w=0;r<reps;r++) for(int j=0;j<slen;j++) buf[w++]=(unsigned char)sample[j];\n"
+                "    int **toks_arr = (int**)malloc((size_t)total_len * sizeof(int*));\n"
+                "    int pos = 0, toks = 0;\n"
+                "    while(pos < total_len){\n"
+                "        int c = buf[pos];\n"
+                "        if(c==32||c==10){ pos++; continue; }\n"
+                "        int start = pos;\n"
+                "        if(is_alnum(c)){ pos++; while(pos<total_len && is_alnum(buf[pos])) pos++; } else { pos++; }\n"
+                "        int *slot = (int*)malloc(8); slot[0]=start; slot[1]=pos; toks_arr[toks++]=slot;\n"
+                "    }\n"
+                "    for(int i=0;i<toks;i++) free(toks_arr[i]);\n"
+                "    free(toks_arr); free(buf);\n"
+                "    printf(\"%d\\n\", toks);\n"
+                "    return 0;\n"
+                "}\n"
+            )
+        subprocess.run(["clang", "-O3", lex_c, "-o", lex_c_bin], check=True)
+        expected_lex = subprocess.check_output([lex_c_bin], text=True).strip()
+        lex_rs = os.path.join(tmp, "selfhost_lex.rs")
+        lex_rs_bin = os.path.join(tmp, "selfhost_lex_rs")
+        with open(lex_rs, "w") as f:
+            f.write(
+                "#[inline] fn is_alnum(c: u8) -> bool { (97..=122).contains(&c) || (48..=57).contains(&c) || c == 95 }\n"
+                "fn main() {\n"
+                "    let sample = b\"forge main() -> int { let ~x = 21 + 21; give x }\\n\";\n"
+                "    let reps = std::hint::black_box(20_000usize);\n"
+                "    let mut buf = Vec::with_capacity(sample.len() * reps);\n"
+                "    for _ in 0..reps { buf.extend_from_slice(sample); }\n"
+                "    let mut toks: Vec<Box<[i32; 2]>> = Vec::with_capacity(buf.len() / 2);\n"
+                "    let mut pos = 0usize;\n"
+                "    while pos < buf.len() {\n"
+                "        let c = buf[pos];\n"
+                "        if c == 32 || c == 10 { pos += 1; continue; }\n"
+                "        let start = pos;\n"
+                "        if is_alnum(c) { pos += 1; while pos < buf.len() && is_alnum(buf[pos]) { pos += 1; } } else { pos += 1; }\n"
+                "        toks.push(Box::new([start as i32, pos as i32]));\n"
+                "    }\n"
+                "    println!(\"{}\", toks.len());\n"
+                "}\n"
+            )
+        subprocess.run(["rustc", "-C", "opt-level=3", lex_rs, "-o", lex_rs_bin], check=True)
+        lex_py = os.path.join(tmp, "selfhost_lex.py")
+        with open(lex_py, "w") as f:
+            f.write(
+                "sample = b'forge main() -> int { let ~x = 21 + 21; give x }\\n'\n"
+                "buf = sample * 20000\n"
+                "n = len(buf); pos = 0; toks = []\n"
+                "while pos < n:\n"
+                "    c = buf[pos]\n"
+                "    if c == 32 or c == 10: pos += 1; continue\n"
+                "    start = pos\n"
+                "    if (97 <= c <= 122) or (48 <= c <= 57) or c == 95:\n"
+                "        pos += 1\n"
+                "        while pos < n and ((97 <= buf[pos] <= 122) or (48 <= buf[pos] <= 57) or buf[pos] == 95): pos += 1\n"
+                "    else: pos += 1\n"
+                "    toks.append((start, pos))\n"
+                "print(len(toks))\n"
+            )
+        lex_iz_bin = os.path.join(tmp, "selfhost_lex_izel")
+        subprocess.run([IZELC, lex_iz, "-O", "3", "-o", lex_iz_bin], check=True, capture_output=True)
+        results["selfhost_lexer_1mb"]["expected"] = expected_lex
+        results["selfhost_lexer_1mb"]["izel_aot_O3"] = run_timed([lex_iz_bin], runs=7, expected_stdout=expected_lex)
+        results["selfhost_lexer_1mb"]["c_clang17_O3"] = run_timed([lex_c_bin], runs=7, expected_stdout=expected_lex)
+        results["selfhost_lexer_1mb"]["rust_O3"] = run_timed([lex_rs_bin], runs=7, expected_stdout=expected_lex)
+        results["selfhost_lexer_1mb"]["python_3_11"] = run_timed(["python3", lex_py], runs=3, expected_stdout=expected_lex)
+
 
         # 3. Compiler + JIT execution latency on key Izel examples
         for ex in [

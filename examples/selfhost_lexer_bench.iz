@@ -1,0 +1,73 @@
+draw std/io
+draw std/mem
+
+forge is_space(c: int) -> int {
+    given c == 32 { give 1 }
+    given c == 10 { give 1 }
+    give 0
+}
+
+forge is_alnum(c: int) -> int {
+    given c >= 97 { given c <= 122 { give 1 } }
+    given c >= 48 { given c <= 57 { give 1 } }
+    given c == 95 { give 1 }
+    give 0
+}
+
+forge scan_word_buf(buf: *u8, total_len: int, start: int) -> int {
+    let ~p = start + 1
+    while p < total_len {
+        given is_alnum(read_u8(buf, p)) == 0 {
+            give p
+        }
+        p += 1
+    }
+    give p
+}
+
+forge main() -> int {
+    let sample = "forge main() -> int { let ~x = 21 + 21; give x }\n"
+    let slen = str_len(sample)
+    let reps = 20000
+    let total_len = slen * reps
+    let buf = alloc(total_len)
+    let ~r = 0
+    let ~w = 0
+    while r < reps {
+        let ~j = 0
+        while j < slen {
+            write_u8(buf, w, str_byte_at(sample, j))
+            w += 1
+            j += 1
+        }
+        r += 1
+    }
+    let arena = zone_new(total_len * 12)
+    let ~pos = 0
+    let ~toks = 0
+    while pos < total_len {
+        let c = read_u8(buf, pos)
+        let ~handled = 0
+        given is_space(c) == 1 {
+            pos += 1
+            handled = 1
+        }
+        given handled == 0 {
+            let start = pos
+            given is_alnum(c) == 1 {
+                pos = scan_word_buf(buf, total_len, start)
+            }
+            given pos == start {
+                pos += 1
+            }
+            let slot = zone_alloc(arena, 8)
+            write_i32(slot, 0, start)
+            write_i32(slot, 1, pos)
+            toks += 1
+        }
+    }
+    zone_free(arena)
+    free(buf)
+    println_int(toks)
+    give 0
+}

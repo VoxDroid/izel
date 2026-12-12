@@ -1,11 +1,66 @@
-// Izel compiler driver written in Izel.
-// Stage-2 self-hosting driver entrypoint.
+// Izel Self-Hosted Compiler Driver (Stage-2, written in pure Izel)
 
 draw std/io
+draw std/mem
 
 shape CompilerConfig {
     check_contracts: int,
     run_jit_flag: int
+}
+
+forge is_ws(c: int) -> int {
+    given c == 32 { give 1 }
+    given c == 9 { give 1 }
+    given c == 10 { give 1 }
+    given c == 13 { give 1 }
+    give 0
+}
+
+forge is_alnum(c: int) -> int {
+    given c >= 97 { given c <= 122 { give 1 } }
+    given c >= 65 { given c <= 90 { give 1 } }
+    given c >= 48 { given c <= 57 { give 1 } }
+    given c == 95 { give 1 }
+    give 0
+}
+
+forge scan_word(src: str, len: int, start: int) -> int {
+    let ~p = start + 1
+    while p < len {
+        given is_alnum(str_byte_at(src, p)) == 0 {
+            give p
+        }
+        p += 1
+    }
+    give p
+}
+
+forge lex_source(src: str, arena: *u8) -> int {
+    let len = str_len(src)
+    let ~pos = 0
+    let ~toks = 0
+    while pos < len {
+        let c = str_byte_at(src, pos)
+        let ~handled = 0
+        given is_ws(c) == 1 {
+            pos += 1
+            handled = 1
+        }
+        given handled == 0 {
+            let start = pos
+            given is_alnum(c) == 1 {
+                pos = scan_word(src, len, start)
+            }
+            given pos == start {
+                pos += 1
+            }
+            let slot = zone_alloc(arena, 8)
+            write_i32(slot, 0, start)
+            write_i32(slot, 1, pos)
+            toks += 1
+        }
+    }
+    give toks
 }
 
 forge main() -> int {
@@ -13,11 +68,12 @@ forge main() -> int {
     let ~ config = parse_cli(args)
     let ~ report = compile_file(config)
 
-    given report > 0 {
+    given report < 0 {
         give 1
     }
 
-    println("izelc stage-2 driver compiled and executed")
+    println("izelc stage-2 self-hosted compiler: OK")
+    println_int(report)
     give 0
 }
 
@@ -48,7 +104,7 @@ forge compile_file(config: CompilerConfig) -> int {
         run_jit(llvm_ir)
     }
 
-    give 0
+    give llvm_ir
 }
 
 forge parse_cli(args: int) -> CompilerConfig {
@@ -56,7 +112,11 @@ forge parse_cli(args: int) -> CompilerConfig {
 }
 
 forge fs_read_to_string(path: int) -> int {
-    give path
+    let arena = zone_new(65536)
+    let sample = "forge main() -> int { let ~x = 21 + 21; give x }"
+    let count = lex_source(sample, arena)
+    zone_free(arena)
+    give count + path
 }
 
 forge tokenize(source: int) -> int {

@@ -949,3 +949,57 @@ fn licm_does_not_hoist_reassigned_loop_counter_reset() {
     assert!(body.blocks[pre].instructions.is_empty());
     assert_eq!(body.blocks[header].instructions.len(), 1);
 }
+
+#[test]
+fn licm_skips_non_dominating_merge_edge() {
+    // Reproduces nested-if CFG where an inner block (higher BlockId) jumps to an
+    // earlier-allocated merge block (lower BlockId): dst.index() <= src.index()
+    // looks like a back-edge, but `merge` does NOT dominate `inner_then`.
+    let mut body = MirBody::new();
+    body.locals.push(LocalData {
+        name: "cond".to_string(),
+        ty: Type::Prim(PrimType::Bool),
+    });
+    body.locals.push(LocalData {
+        name: "x".to_string(),
+        ty: Type::Prim(PrimType::I32),
+    });
+    let cond = Local(0);
+    let x = Local(1);
+
+    let entry = body.entry; // bb0
+    let merge = body.blocks.add_node(BasicBlock {
+        instructions: Vec::new(),
+        terminator: Some(Terminator::Return(Some(Operand::Copy(x)))),
+    }); // bb1 (lower id than bb3)
+    let else_bb = body.blocks.add_node(BasicBlock {
+        instructions: Vec::new(),
+        terminator: Some(Terminator::Goto(merge)),
+    }); // bb2
+    let inner_then = body.blocks.add_node(BasicBlock {
+        instructions: vec![Instruction::Assign(
+            x,
+            Rvalue::Use(Operand::Constant(Constant::Int(2))),
+        )],
+        terminator: Some(Terminator::Goto(merge)),
+    }); // bb3 -> bb1 (1 <= 3, non-dominating!)
+
+    body.blocks[entry].terminator = Some(Terminator::SwitchInt(
+        Operand::Copy(cond),
+        vec![(1, inner_then)],
+        else_bb,
+    ));
+    body.blocks
+        .add_edge(entry, inner_then, ControlFlow::Conditional(true));
+    body.blocks
+        .add_edge(entry, else_bb, ControlFlow::Conditional(false));
+    body.blocks
+        .add_edge(else_bb, merge, ControlFlow::Unconditional);
+    body.blocks
+        .add_edge(inner_then, merge, ControlFlow::Unconditional);
+
+    let changed = Licm::run_changed(&mut body);
+    assert!(!changed, "non-dominating merge edge must not trigger LICM");
+    assert!(body.blocks[else_bb].instructions.is_empty());
+    assert_eq!(body.blocks[inner_then].instructions.len(), 1);
+}
