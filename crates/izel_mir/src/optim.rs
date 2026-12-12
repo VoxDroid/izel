@@ -216,6 +216,25 @@ impl Licm {
         }
 
         for (tail, header) in back_edges {
+            // Verify `header` dominates `tail` (tail is unreachable from entry if header is removed).
+            if header != body.entry {
+                let mut seen = HashSet::new();
+                let mut stack = vec![body.entry];
+                seen.insert(body.entry);
+                while let Some(n) = stack.pop() {
+                    for succ in body
+                        .blocks
+                        .neighbors_directed(n, petgraph::Direction::Outgoing)
+                    {
+                        if succ != header && seen.insert(succ) {
+                            stack.push(succ);
+                        }
+                    }
+                }
+                if seen.contains(&tail) {
+                    continue;
+                }
+            }
             let mut preheader = None;
             for pred in body
                 .blocks

@@ -2084,6 +2084,109 @@ impl<'ctx, 'a> Codegen<'ctx, 'a> {
                 self.builder.build_call(free, &[hdr.into()], "free_hdr")?;
                 self.builder.build_return(None)?;
             }
+            "mem_read_f64" => {
+                let ptr = function.get_nth_param(0).unwrap().into_pointer_value();
+                let idx = function.get_nth_param(1).unwrap().into_int_value();
+                let f64_ty = self.context.f64_type();
+                let elem_ptr = unsafe {
+                    self.builder
+                        .build_in_bounds_gep(f64_ty, ptr, &[idx], "f64_ptr")?
+                };
+                let val = self
+                    .builder
+                    .build_load(f64_ty, elem_ptr, "f64_val")?
+                    .into_float_value();
+                self.builder.build_return(Some(&val))?;
+            }
+            "mem_write_f64" => {
+                let ptr = function.get_nth_param(0).unwrap().into_pointer_value();
+                let idx = function.get_nth_param(1).unwrap().into_int_value();
+                let val = function.get_nth_param(2).unwrap().into_float_value();
+                let f64_ty = self.context.f64_type();
+                let elem_ptr = unsafe {
+                    self.builder
+                        .build_in_bounds_gep(f64_ty, ptr, &[idx], "f64_ptr")?
+                };
+                self.builder.build_store(elem_ptr, val)?;
+                self.builder.build_return(None)?;
+            }
+            "simd_f64x4_dot_at" => {
+                let ptr_a = function.get_nth_param(0).unwrap().into_pointer_value();
+                let ptr_b = function.get_nth_param(1).unwrap().into_pointer_value();
+                let idx = function.get_nth_param(2).unwrap().into_int_value();
+                let f64_ty = self.context.f64_type();
+                let v4f64 = f64_ty.vec_type(4);
+                let pa = unsafe {
+                    self.builder
+                        .build_in_bounds_gep(f64_ty, ptr_a, &[idx], "pa")?
+                };
+                let pb = unsafe {
+                    self.builder
+                        .build_in_bounds_gep(f64_ty, ptr_b, &[idx], "pb")?
+                };
+                let va_val = self.builder.build_load(v4f64, pa, "va")?;
+                let _ = va_val.as_instruction_value().unwrap().set_alignment(8);
+                let va = va_val.into_vector_value();
+                let vb_val = self.builder.build_load(v4f64, pb, "vb")?;
+                let _ = vb_val.as_instruction_value().unwrap().set_alignment(8);
+                let vb = vb_val.into_vector_value();
+                let prod = self.builder.build_float_mul(va, vb, "vprod")?;
+                let i32_ty = self.context.i32_type();
+                let e0 = self
+                    .builder
+                    .build_extract_element(prod, i32_ty.const_int(0, false), "e0")?
+                    .into_float_value();
+                let e1 = self
+                    .builder
+                    .build_extract_element(prod, i32_ty.const_int(1, false), "e1")?
+                    .into_float_value();
+                let e2 = self
+                    .builder
+                    .build_extract_element(prod, i32_ty.const_int(2, false), "e2")?
+                    .into_float_value();
+                let e3 = self
+                    .builder
+                    .build_extract_element(prod, i32_ty.const_int(3, false), "e3")?
+                    .into_float_value();
+                let s01 = self.builder.build_float_add(e0, e1, "s01")?;
+                let s23 = self.builder.build_float_add(e2, e3, "s23")?;
+                let sum = self.builder.build_float_add(s01, s23, "simd_dot4")?;
+                self.builder.build_return(Some(&sum))?;
+            }
+            "str_byte_at" => {
+                let ptr = function.get_nth_param(0).unwrap().into_pointer_value();
+                let idx = function.get_nth_param(1).unwrap().into_int_value();
+                let i8_ty = self.context.i8_type();
+                let i32_ty = self.context.i32_type();
+                let byte_ptr = unsafe {
+                    self.builder
+                        .build_in_bounds_gep(i8_ty, ptr, &[idx], "str_byte_ptr")?
+                };
+                let byte_val = self
+                    .builder
+                    .build_load(i8_ty, byte_ptr, "str_byte")?
+                    .into_int_value();
+                let zext = self
+                    .builder
+                    .build_int_z_extend(byte_val, i32_ty, "str_byte_i32")?;
+                self.builder.build_return(Some(&zext))?;
+            }
+            "str_len" => {
+                let ptr = function.get_nth_param(0).unwrap().into_pointer_value();
+                let strlen = self.get_strlen()?;
+                let len_call = self.builder.build_call(strlen, &[ptr.into()], "strlen")?;
+                let len64 = len_call
+                    .try_as_basic_value()
+                    .left()
+                    .unwrap()
+                    .into_int_value();
+                let len32 = self.builder.build_int_truncate(
+                    len64,
+                    self.context.i32_type(),
+                    "str_len_i32",
+                )?;
+                self.builder.build_return(Some(&len32))?;
+            }
             "bool_not" => {
                 let val = function.get_nth_param(0).unwrap().into_int_value();
                 let res = self.builder.build_not(val, "not")?;
@@ -4054,8 +4157,57 @@ mod tests {
                 975,
                 "zfree",
                 "zone_arena_free",
-                vec![param(976, "a", ptr_t)],
+                vec![param(976, "a", ptr_t.clone())],
                 Type::Prim(PrimType::Void),
+            ))),
+            HirItem::Forge(Box::new(intrinsic_forge(
+                977,
+                "rf64",
+                "mem_read_f64",
+                vec![
+                    param(978, "p", ptr_t.clone()),
+                    param(979, "i", Type::Prim(PrimType::I32)),
+                ],
+                Type::Prim(PrimType::F64),
+            ))),
+            HirItem::Forge(Box::new(intrinsic_forge(
+                980,
+                "wf64",
+                "mem_write_f64",
+                vec![
+                    param(981, "p", ptr_t.clone()),
+                    param(982, "i", Type::Prim(PrimType::I32)),
+                    param(983, "v", Type::Prim(PrimType::F64)),
+                ],
+                Type::Prim(PrimType::Void),
+            ))),
+            HirItem::Forge(Box::new(intrinsic_forge(
+                984,
+                "sdot4",
+                "simd_f64x4_dot_at",
+                vec![
+                    param(985, "a", ptr_t.clone()),
+                    param(986, "b", ptr_t.clone()),
+                    param(987, "i", Type::Prim(PrimType::I32)),
+                ],
+                Type::Prim(PrimType::F64),
+            ))),
+            HirItem::Forge(Box::new(intrinsic_forge(
+                988,
+                "sbyte",
+                "str_byte_at",
+                vec![
+                    param(989, "s", Type::Prim(PrimType::Str)),
+                    param(990, "i", Type::Prim(PrimType::I32)),
+                ],
+                Type::Prim(PrimType::I32),
+            ))),
+            HirItem::Forge(Box::new(intrinsic_forge(
+                991,
+                "slen",
+                "str_len",
+                vec![param(992, "s", Type::Prim(PrimType::Str))],
+                Type::Prim(PrimType::I32),
             ))),
         ];
         for item in &extra_intrinsics {

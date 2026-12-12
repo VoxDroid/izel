@@ -15,3 +15,6 @@ forge to_f64(val: int) -> f64
 
 @intrinsic("simd_i32x4_sum")
 forge simd_sum4(a: int, b: int, c: int, d: int) -> int
+
+@intrinsic("simd_f64x4_dot_at")
+forge simd_dot4_at(a: *u8, b: *u8, idx: int) -> f64

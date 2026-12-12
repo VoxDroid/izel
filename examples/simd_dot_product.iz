@@ -1,0 +1,27 @@
+draw std/io
+draw std/mem
+draw std/math
+
+forge main() -> int {
+    let n = 4000000
+    let a = alloc(n * 8)
+    let b = alloc(n * 8)
+    let ~i = 0
+    while i < n {
+        write_f64(a, i, to_f64((i & 15) + 1))
+        write_f64(b, i, to_f64(((i * 3) & 15) + 1))
+        i += 1
+    }
+    let ~acc0 = to_f64(0)
+    let ~acc1 = to_f64(0)
+    let ~k = 0
+    while k < n {
+        acc0 = acc0 + simd_dot4_at(a, b, k)
+        acc1 = acc1 + simd_dot4_at(a, b, k + 4)
+        k += 8
+    }
+    free(a)
+    free(b)
+    println_f64(acc0 + acc1)
+    give 0
+}

@@ -27,3 +27,9 @@ forge zone_reset(arena: ptr)
 
 @intrinsic("zone_arena_free")
 forge zone_free(arena: ptr)
+
+@intrinsic("mem_read_f64")
+forge read_f64(ptr: *u8, idx: int) -> f64
+
+@intrinsic("mem_write_f64")
+forge write_f64(ptr: *u8, idx: int, val: f64)

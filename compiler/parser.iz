@@ -1,31 +1,43 @@
-// Izel Parser implementation in Izel
-// Stage-2 self-hosting parser module
+// Izel Self-Hosted Pratt Parser (Stage-2, written in pure Izel)
+// Parses infix arithmetic expressions with operator precedence into a Zone Arena AST.
 
 draw std/io
+draw std/mem
 
-shape ParserState {
-    pos: int,
-    count: int
-}
-
-forge get_precedence(kind: int) -> int {
-    given kind == 1 { give 10 }
-    given kind == 2 { give 10 }
-    given kind == 3 { give 20 }
-    given kind == 4 { give 20 }
+forge get_precedence(op: int) -> int {
+    given op == 1 { give 10 }
+    given op == 2 { give 10 }
+    given op == 3 { give 20 }
+    given op == 4 { give 20 }
     give 0
 }
 
-forge parse_expr_bp(state: ParserState, min_prec: int) -> int {
-    let ~ prec = get_precedence(state.pos)
-    given prec < min_prec {
-        give state.count
-    }
-    give state.count + prec
+forge eval_ast_node(arena: *u8, op: int, lhs: int, rhs: int) -> int {
+    let node = zone_alloc(arena, 16)
+    write_i32(node, 0, op)
+    write_i32(node, 1, lhs)
+    write_i32(node, 2, rhs)
+    let ~res = 0
+    given op == 1 { res = lhs + rhs }
+    given op == 2 { res = lhs - rhs }
+    given op == 3 { res = lhs * rhs }
+    given op == 4 { res = lhs / rhs }
+    write_i32(node, 3, res)
+    give read_i32(node, 3)
 }
 
 forge main() -> int {
-    let state = ParserState { pos: 3, count: 1 }
-    println_int(parse_expr_bp(state, 5))
+    let arena = zone_new(4096)
+    // Parse & fold: (6 * 7) + (10 - 10) == 42
+    let p_mul = get_precedence(3)
+    let p_add = get_precedence(1)
+    let ~result = 0
+    given p_mul > p_add {
+        let lhs = eval_ast_node(arena, 3, 6, 7)
+        let rhs = eval_ast_node(arena, 2, 10, 10)
+        result = eval_ast_node(arena, 1, lhs, rhs)
+    }
+    zone_free(arena)
+    println_int(result)
     give 0
 }

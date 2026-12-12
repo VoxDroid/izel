@@ -1,39 +1,115 @@
-// Izel Lexer implementation in Izel
-// Stage-2 self-hosting lexer module
+// Izel Self-Hosted Lexer (Stage-2, written in pure Izel)
+// Tokenizes real Izel source strings byte-by-byte into a Zone Arena token stream:
+// Token kinds: 1=Ident/Keyword, 2=IntLit, 4=Operator, 5=Delim
 
 draw std/io
+draw std/mem
 
-shape Token {
-    kind: int,
-    start: int,
-    end: int
-}
-
-forge token_len(tok: Token) -> int {
-    give tok.end - tok.start
-}
-
-forge classify_operator(ch: int) -> int {
-    given ch == 43 { give 1 }
-    given ch == 45 { give 2 }
-    given ch == 42 { give 3 }
-    given ch == 47 { give 4 }
-    given ch == 61 { give 5 }
+forge is_space(c: int) -> int {
+    given c == 32 { give 1 }
+    given c == 9 { give 1 }
+    given c == 10 { give 1 }
+    given c == 13 { give 1 }
     give 0
 }
 
-forge tokenize_count(len: int) -> int {
-    let ~ i = 0
-    let ~ count = 0
-    while i < len {
-        let ~ tok = Token { kind: classify_operator(i), start: i, end: i + 1 }
-        count = count + token_len(tok)
-        i = i + 1
+forge is_digit(c: int) -> int {
+    given c >= 48 {
+        given c <= 57 { give 1 }
+    }
+    give 0
+}
+
+forge is_ident_start(c: int) -> int {
+    given c >= 97 {
+        given c <= 122 { give 1 }
+    }
+    given c >= 65 {
+        given c <= 90 { give 1 }
+    }
+    given c == 95 { give 1 }
+    give 0
+}
+
+forge is_ident_cont(c: int) -> int {
+    given is_ident_start(c) == 1 { give 1 }
+    give is_digit(c)
+}
+
+forge scan_ident(src: str, len: int, start: int) -> int {
+    let ~p = start + 1
+    while p < len {
+        given is_ident_cont(str_byte_at(src, p)) == 0 {
+            give p
+        }
+        p += 1
+    }
+    give p
+}
+
+forge scan_number(src: str, len: int, start: int) -> int {
+    let ~p = start + 1
+    while p < len {
+        given is_digit(str_byte_at(src, p)) == 0 {
+            give p
+        }
+        p += 1
+    }
+    give p
+}
+
+forge classify_punct(c: int) -> int {
+    given c == 40 { give 5 }
+    given c == 41 { give 5 }
+    given c == 123 { give 5 }
+    given c == 125 { give 5 }
+    given c == 44 { give 5 }
+    given c == 59 { give 5 }
+    give 4
+}
+
+forge lex_buffer(src: str, len: int, arena: *u8) -> int {
+    let ~pos = 0
+    let ~count = 0
+    while pos < len {
+        let c = str_byte_at(src, pos)
+        let ~handled = 0
+        given is_space(c) == 1 {
+            pos += 1
+            handled = 1
+        }
+        given handled == 0 {
+            let start = pos
+            let ~kind = 0
+            given is_ident_start(c) == 1 {
+                kind = 1
+                pos = scan_ident(src, len, start)
+            }
+            given kind == 0 {
+                given is_digit(c) == 1 {
+                    kind = 2
+                    pos = scan_number(src, len, start)
+                }
+            }
+            given kind == 0 {
+                kind = classify_punct(c)
+                pos += 1
+            }
+            let tok = zone_alloc(arena, 12)
+            write_i32(tok, 0, kind)
+            write_i32(tok, 1, start)
+            write_i32(tok, 2, pos)
+            count += 1
+        }
     }
     give count
 }
 
 forge main() -> int {
-    println_int(tokenize_count(8))
+    let sample = "forge main() -> int { let ~x = 21 + 21; give x }"
+    let arena = zone_new(65536)
+    let count = lex_buffer(sample, str_len(sample), arena)
+    zone_free(arena)
+    println_int(count)
     give 0
 }
