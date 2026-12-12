@@ -155,6 +155,52 @@ IZEL_F64_MAIN_EOF
 ' ' ' < "${STAGE_DIR}/stage3-f64-run.log")"
 )
 
+echo "[bootstrap] stage3 bitwise (&, |, ^, <<, >>) + break/continue + -m/-o direct native linking verification"
+(
+    cd "${ROOT_DIR}"
+    cat << 'IZEL_BIT_MOD_EOF' > "${STAGE_DIR}/stage3_bit_mod.iz"
+forge xorshift_mix(seed: int, rounds: int) -> int {
+    let ~x = seed
+    let ~i = 0
+    while i < 100 {
+        i += 1
+        given i > rounds {
+            break
+        }
+        given i % 3 == 0 {
+            continue
+        }
+        x = x ^ (x << 13)
+        x = x ^ (x >> 7)
+        x = (x ^ (x << 17)) & 2147483647
+    }
+    give x | 1
+}
+IZEL_BIT_MOD_EOF
+    cat << 'IZEL_BIT_MAIN_EOF' > "${STAGE_DIR}/stage3_bit_main.iz"
+forge main() -> int {
+    let ~sum = 0
+    let ~i = 0
+    while i < 20 {
+        i += 1
+        given i % 2 == 0 {
+            continue
+        }
+        given i > 10 {
+            break
+        }
+        sum += i
+    }
+    println_int(sum)
+    println_int(xorshift_mix(2463534242, 10))
+    give 0
+}
+IZEL_BIT_MAIN_EOF
+    "${STAGE_DIR}/izelc_stage3" "${STAGE_DIR}/stage3_bit_main.iz" "${STAGE_DIR}/stage3_bit.ll" -m "${STAGE_DIR}/stage3_bit_mod.iz" -o "${STAGE_DIR}/stage3_bit_bin" > "${STAGE_DIR}/stage3-bit-compile.log"
+    "${STAGE_DIR}/stage3_bit_bin" > "${STAGE_DIR}/stage3-bit-run.log"
+    echo "[bootstrap] stage3 bitwise+break/continue+-m/-o output: $(tr '\n' ' ' < "${STAGE_DIR}/stage3-bit-run.log")"
+)
+
 echo "[bootstrap] recording stage2 input digest"
 (
     cd "${ROOT_DIR}"

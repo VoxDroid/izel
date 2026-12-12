@@ -112,6 +112,28 @@ forge classify_word(src: str, start: int, end: int) -> int {
                 }
             }
         }
+        // "break"
+        given str_byte_at(src, start) == 98 {
+            given str_byte_at(src, start + 1) == 114 {
+                given str_byte_at(src, start + 2) == 101 {
+                    given str_byte_at(src, start + 3) == 97 {
+                        given str_byte_at(src, start + 4) == 107 { give -10 }
+                    }
+                }
+            }
+        }
+    }
+    // "continue"
+    given len == 8 {
+        given str_byte_at(src, start) == 99 {
+            given str_byte_at(src, start + 1) == 111 {
+                given str_byte_at(src, start + 2) == 110 {
+                    given str_byte_at(src, start + 3) == 116 {
+                        given str_byte_at(src, start + 7) == 101 { give -11 }
+                    }
+                }
+            }
+        }
     }
     // "let"
     given len == 3 {
@@ -715,9 +737,57 @@ forge emit_add_expr(toks: *u8, st: *u8, out_path: str) -> int {
     give lhs
 }
 
-// Emits comparison expression: add_expr ( (== | != | < | <= | > | >=) add_expr )?
+// Emits bitwise & shift expression: add_expr ( (& | | | ^ | << | >>) add_expr )*
+forge emit_bit_expr(toks: *u8, st: *u8, out_path: str) -> int {
+    let ~lhs = emit_add_expr(toks, st, out_path)
+    let count = read_i32(st, 1)
+    let ~running = 1
+    while running == 1 {
+        let pos = read_i32(st, 0)
+        given pos >= count {
+            running = 0
+        }
+        given running == 1 {
+            let k = read_i32(toks, pos * 4)
+            let v = read_i32(toks, pos * 4 + 3)
+            let ~bop = 0
+            given k == 3 {
+                given v == 38 { bop = 1 }
+                given v == 124 { bop = 2 }
+                given v == 94 { bop = 3 }
+            }
+            given k == 4 {
+                given v == 9 { bop = 4 }
+                given v == 10 { bop = 5 }
+            }
+            given bop == 0 {
+                running = 0
+            }
+            given bop > 0 {
+                write_i32(st, 0, pos + 1)
+                let rhs = emit_add_expr(toks, st, out_path)
+                let dst = next_tmp(st)
+                native_append_file(out_path, "  ")
+                emit_reg(out_path, dst)
+                given bop == 1 { native_append_file(out_path, " = and i64 ") }
+                given bop == 2 { native_append_file(out_path, " = or i64 ") }
+                given bop == 3 { native_append_file(out_path, " = xor i64 ") }
+                given bop == 4 { native_append_file(out_path, " = shl i64 ") }
+                given bop == 5 { native_append_file(out_path, " = lshr i64 ") }
+                emit_reg(out_path, lhs)
+                native_append_file(out_path, ", ")
+                emit_reg(out_path, rhs)
+                native_append_file(out_path, "\n")
+                lhs = dst
+            }
+        }
+    }
+    give lhs
+}
+
+// Emits comparison expression: bit_expr ( (== | != | < | <= | > | >=) bit_expr )?
 forge emit_expr(toks: *u8, st: *u8, out_path: str) -> int {
-    let lhs = emit_add_expr(toks, st, out_path)
+    let lhs = emit_bit_expr(toks, st, out_path)
     let pos = read_i32(st, 0)
     let count = read_i32(st, 1)
     given pos >= count {
@@ -740,7 +810,7 @@ forge emit_expr(toks: *u8, st: *u8, out_path: str) -> int {
         give lhs
     }
     write_i32(st, 0, pos + 1)
-    let rhs = emit_add_expr(toks, st, out_path)
+    let rhs = emit_bit_expr(toks, st, out_path)
     let cmp_reg = next_tmp(st)
     native_append_file(out_path, "  ")
     emit_reg(out_path, cmp_reg)
@@ -880,13 +950,57 @@ forge emit_block_stmts(toks: *u8, st: *u8, out_path: str) -> int {
                                     }
                                 }
                             }
+                            let prev_loop = read_i32(st, 9)
+                            write_i32(st, 9, lbl)
                             emit_block_stmts(toks, st, out_path)
+                            write_i32(st, 9, prev_loop)
                             native_append_file(out_path, "  br label %while.cond.")
                             native_append_file(out_path, lbl_s)
                             native_append_file(out_path, "\nwhile.end.")
                             native_append_file(out_path, lbl_s)
                             native_append_file(out_path, ":\n")
                             free_str(lbl_s)
+                            write_i32(st, 6, read_i32(st, 6) + 1)
+                            done_stmt = 1
+                        }
+                    }
+                }
+                // 2b. break / continue loop control
+                given done_stmt == 0 {
+                    given k == 1 {
+                        given v == -10 {
+                            write_i32(st, 0, pos + 1)
+                            let loop_lbl = read_i32(st, 9)
+                            let loop_s = to_str(loop_lbl)
+                            let dead = next_lbl(st)
+                            let dead_s = to_str(dead)
+                            native_append_file(out_path, "  br label %while.end.")
+                            native_append_file(out_path, loop_s)
+                            native_append_file(out_path, "\nbreak.dead.")
+                            native_append_file(out_path, dead_s)
+                            native_append_file(out_path, ":\n")
+                            free_str(loop_s)
+                            free_str(dead_s)
+                            write_i32(st, 6, read_i32(st, 6) + 1)
+                            done_stmt = 1
+                        }
+                    }
+                }
+                given done_stmt == 0 {
+                    given k == 1 {
+                        given v == -11 {
+                            write_i32(st, 0, pos + 1)
+                            let loop_lbl = read_i32(st, 9)
+                            let loop_s = to_str(loop_lbl)
+                            let dead = next_lbl(st)
+                            let dead_s = to_str(dead)
+                            native_append_file(out_path, "  br label %while.cond.")
+                            native_append_file(out_path, loop_s)
+                            native_append_file(out_path, "\ncont.dead.")
+                            native_append_file(out_path, dead_s)
+                            native_append_file(out_path, ":\n")
+                            free_str(loop_s)
+                            free_str(dead_s)
                             write_i32(st, 6, read_i32(st, 6) + 1)
                             done_stmt = 1
                         }
@@ -1523,15 +1637,39 @@ forge codegen_llvm(optimized: int) -> int {
                 }
                 given is_multi == 1 {
                     let ~mi = 4
+                    let ~link_idx = 0
                     while mi < argc {
                         let mod_path = native_argv(mi)
-                        let mod_src = native_read_file(mod_path)
-                        given str_len(mod_src) > 0 {
-                            let ms = compile_module_to_ir(mod_src, out_path, 0, (mi - 3) * 100000)
-                            free_str(mod_src)
-                            stmts += ms
+                        let ~is_o_flag = 0
+                        given str_len(mod_path) == 2 {
+                            given str_byte_at(mod_path, 0) == 45 {
+                                given str_byte_at(mod_path, 1) == 111 {
+                                    is_o_flag = 1
+                                }
+                            }
                         }
-                        mi += 1
+                        given is_o_flag == 1 {
+                            given mi + 1 < argc {
+                                link_idx = mi + 1
+                            }
+                            mi = argc
+                        }
+                        given is_o_flag == 0 {
+                            let mod_src = native_read_file(mod_path)
+                            given str_len(mod_src) > 0 {
+                                let ms = compile_module_to_ir(mod_src, out_path, 0, (mi - 3) * 100000)
+                                free_str(mod_src)
+                                stmts += ms
+                            }
+                            mi += 1
+                        }
+                    }
+                    given link_idx > 0 {
+                        let link_bin = native_argv(link_idx)
+                        let link_rc = native_link_ll(out_path, link_bin)
+                        given link_rc != 0 {
+                            give -1
+                        }
                     }
                 }
                 given is_multi == 0 {
