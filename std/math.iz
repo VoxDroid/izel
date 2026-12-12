@@ -21,3 +21,9 @@ forge simd_dot4_at(a: *u8, b: *u8, idx: int) -> f64
 
 @intrinsic("simd_f64x4_dot_off")
 forge simd_dot4_off(a: *u8, off_a: int, b: *u8, off_b: int) -> f64
+
+@intrinsic("simd_f64_dot")
+forge simd_dot_f64(a: *u8, b: *u8, n: int) -> f64
+
+@intrinsic("simd_f64_conv1d4")
+forge simd_conv1d4_f64(sig: *u8, ker: *u8, n: int) -> f64
