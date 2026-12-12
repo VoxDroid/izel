@@ -1,15 +1,39 @@
 draw std/io
 
-@requires(n >= 0)
-@ensures(result >= n)
-forge app032_water_usage_guard_advance(n: int, step: int) -> int {
-    n + step
+// Overnight municipal/facility water leak detector analyzing 15-min telemetry intervals
+forge flow_liters_at_slot(slot: int) -> int {
+    // Normal overnight baseline is 18-22 L/15min; pipe leak begins at slot 9
+    given slot >= 9 {
+        given slot <= 14 {
+            give 64
+        }
+    }
+    given slot % 2 == 0 { give 20 }
+    give 19
 }
 
 forge main() -> int {
-    println("032: water usage guard")
-    let next = app032_water_usage_guard_advance(166, 4)
-    println("next")
-    println_int(next)
+    println("032: Water Usage Guard")
+    let baseline_limit = 28
+    let ~excess_liters = 0
+    let ~alert_slots = 0
+    let ~slot = 1
+
+    while slot <= 16 {
+        let liters = flow_liters_at_slot(slot)
+        given liters > baseline_limit {
+            alert_slots = alert_slots + 1
+            excess_liters = excess_liters + (liters - baseline_limit)
+        }
+        slot = slot + 1
+    }
+
+    given alert_slots >= 3 {
+        eprintln("alert: sustained overnight flow anomaly detected (possible leak)")
+    }
+    println("anomalous 15-min intervals:")
+    println_int(alert_slots)
+    println("estimated excess water lost (L):")
+    println_int(excess_liters)
     give 0
 }

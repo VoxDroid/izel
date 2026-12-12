@@ -1,13 +1,48 @@
 draw std/io
 
-macro app071_iot_sensor_health_monitor_inflate(x) {
-    x + 3
+// Industrial IoT sensor fleet health monitor auditing heartbeat age and signal strength
+forge sensor_heartbeat_age_sec(node: int) -> int {
+    given node == 5 { give 420 }
+    given node == 11 { give 610 }
+    give 25 + node * 4
+}
+
+forge sensor_rssi_dbm(node: int) -> int {
+    // Signal strength in negative dBm (e.g. -68 is strong, -112 is weak)
+    given node == 3 { give -112 }
+    given node == 11 { give -118 }
+    give -64 - node * 2
 }
 
 forge main() -> int {
-    println("071: iot sensor health monitor")
-    let base = 283
-    let grown = app071_iot_sensor_health_monitor_inflate!(base)
-    println_int(grown)
+    println("071: IoT Sensor Health Monitor")
+    let ~healthy = 0
+    let ~stale = 0
+    let ~weak_signal = 0
+    let ~node = 1
+
+    while node <= 12 {
+        let age = sensor_heartbeat_age_sec(node)
+        let rssi = sensor_rssi_dbm(node)
+        let ~ok = 1
+        given age > 300 {
+            stale = stale + 1
+            ok = 0
+        }
+        given rssi < -105 {
+            weak_signal = weak_signal + 1
+            ok = 0
+        }
+        given ok == 1 {
+            healthy = healthy + 1
+        }
+        node = node + 1
+    }
+
+    println("healthy online sensors (out of 12):")
+    println_int(healthy)
+    println("stale heartbeat alerts / weak-signal alerts:")
+    println_int(stale)
+    println_int(weak_signal)
     give 0
 }

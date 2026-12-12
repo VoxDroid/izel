@@ -1,8 +1,30 @@
 draw std/io
 
-forge app059_card_deck_probability_observe(_metric: int) !io {
+// Exact hypergeometric opening-hand probability for a 40-card TCG deck
+// Computes probability (in basis points) of drawing >= 1 of 4 key combo cards in a 5-card hand
+forge choose(n: int, k: int) -> int {
+    let ~res = 1
+    let ~i = 1
+    while i <= k {
+        res = (res * (n - k + i)) / i
+        i = i + 1
+    }
+    give res
 }
 
-forge main() !io {
-    app059_card_deck_probability_observe(247 - 20)
+forge main() -> int {
+    println("059: Card Deck Probability")
+    let total_hands = choose(40, 5)
+    let miss_hands = choose(36, 5)
+    let hit_hands = total_hands - miss_hands
+    // Scale cleanly to avoid 32-bit overflow: (hit_hands / 10 * 1000) / (total_hands / 100)
+    let hit_bps = ((hit_hands / 10) * 1000) / (total_hands / 100)
+
+    println("total 5-card opening hands from 40 cards:")
+    println_int(total_hands)
+    println("hands containing >= 1 combo card:")
+    println_int(hit_hands)
+    println("opening-hand hit probability (basis points):")
+    println_int(hit_bps)
+    give 0
 }

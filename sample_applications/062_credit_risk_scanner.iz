@@ -1,21 +1,35 @@
 draw std/io
 
-forge app062_credit_risk_scanner_zone_sum(base: int) -> int {
-    ~acc = 0
-    zone arena {
-        let alloc = zone::allocator()
-        ~i = 0
-        while i < 12 {
-            acc = acc + base + i
-            i = i + 1
+// Consumer credit underwriting scanner evaluating DTI, revolving utilization, and tier
+forge main() -> int {
+    println("062: Credit Risk Scanner")
+    let monthly_gross_income = 7800
+    let monthly_debt_payments = 2496
+    let credit_balance = 4800
+    let credit_limit = 22000
+
+    let dti_pct = (monthly_debt_payments * 100) / monthly_gross_income
+    let util_pct = (credit_balance * 100) / credit_limit
+
+    let ~tier = 1 // 1=Prime, 2=Near-Prime, 3=Subprime
+    given dti_pct > 43 {
+        tier = 3
+    } else {
+        given dti_pct > 35 {
+            tier = 2
         }
     }
-    give acc
-}
+    given util_pct > 50 {
+        given tier < 3 {
+            tier = tier + 1
+        }
+    }
 
-forge main() -> int {
-    println("062: credit risk scanner")
-    let total = app062_credit_risk_scanner_zone_sum(164)
-    println_int(total)
+    println("debt-to-income ratio (%):")
+    println_int(dti_pct)
+    println("revolving credit utilization (%):")
+    println_int(util_pct)
+    println("underwriting risk tier (1=Prime, 2=Near-Prime, 3=Subprime):")
+    println_int(tier)
     give 0
 }

@@ -1,18 +1,43 @@
 draw std/io
 
-shape App089Window {
-    start: int,
-    end: int,
-}
-
-forge app089_span(_w: App089Window) -> int {
-    give 42
+// 14-day meditation habit streak keeper and adherence analyzer
+forge session_mins_on_day(day: int) -> int {
+    // Missed day 5 and day 11; 10-20 min sessions on active days
+    given day == 5 { give 0 }
+    given day == 11 { give 0 }
+    given day % 3 == 0 { give 20 }
+    give 12
 }
 
 forge main() -> int {
-    println("089: meditation streak keeper")
-    let w = App089Window { start: 23, end: 337 }
-    let s = app089_span(w)
-    println_int(s)
+    println("089: Meditation Streak Keeper")
+    let ~current_streak = 0
+    let ~best_streak = 0
+    let ~active_days = 0
+    let ~total_mins = 0
+    let ~day = 1
+
+    while day <= 14 {
+        let mins = session_mins_on_day(day)
+        given mins > 0 {
+            active_days = active_days + 1
+            total_mins = total_mins + mins
+            current_streak = current_streak + 1
+            given current_streak > best_streak {
+                best_streak = current_streak
+            }
+        } else {
+            current_streak = 0
+        }
+        day = day + 1
+    }
+
+    let adherence_pct = (active_days * 100) / 14
+    println("longest unbroken streak (days):")
+    println_int(best_streak)
+    println("total mindful minutes (14d):")
+    println_int(total_mins)
+    println("habit adherence rate (%):")
+    println_int(adherence_pct)
     give 0
 }

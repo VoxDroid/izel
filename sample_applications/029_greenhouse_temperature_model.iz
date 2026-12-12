@@ -1,24 +1,49 @@
 draw std/io
 
-forge app029_greenhouse_temperature_model_score(positive: int, negative: int) -> int {
-    let total = positive + negative
-    given total <= 0 {
-        give 0
-    }
-    let net = positive - negative
-    given net <= 0 {
-        give 0
-    }
-    give net - total
+// 24-hour greenhouse thermal control model tracking heating and ventilation hours
+forge outside_temp_c(hour: int) -> int {
+    // Simple diurnal temperature wave: cold pre-dawn (8C), warm mid-afternoon (31C)
+    given hour < 6 { give 9 }
+    given hour < 10 { give 16 }
+    given hour < 16 { give 30 }
+    given hour < 20 { give 22 }
+    give 12
 }
 
 forge main() -> int {
-    println("029: greenhouse temperature model")
-    let score = app029_greenhouse_temperature_model_score(157, 17)
-    println("health score")
-    println_int(score)
-    given score < 55 {
-        eprintln("warning: unstable signal")
+    println("029: Greenhouse Temperature Model")
+    let min_target_c = 18
+    let max_target_c = 26
+    let ~heat_hours = 0
+    let ~vent_hours = 0
+    let ~total_degree_hours_heated = 0
+    let ~hour = 0
+
+    while hour < 24 {
+        let ambient = outside_temp_c(hour)
+        // Passive solar gain adds +4C during daytime hours
+        let ~indoor = ambient
+        given hour >= 9 {
+            given hour <= 16 {
+                indoor = ambient + 4
+            }
+        }
+        given indoor < min_target_c {
+            heat_hours = heat_hours + 1
+            total_degree_hours_heated = total_degree_hours_heated + (min_target_c - indoor)
+        } else {
+            given indoor > max_target_c {
+                vent_hours = vent_hours + 1
+            }
+        }
+        hour = hour + 1
     }
+
+    println("heating hours required:")
+    println_int(heat_hours)
+    println("roof ventilation hours required:")
+    println_int(vent_hours)
+    println("total heating degree-hours (C-hr):")
+    println_int(total_degree_hours_heated)
     give 0
 }

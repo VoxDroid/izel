@@ -1,8 +1,24 @@
 draw std/io
 
-forge app084_reading_habit_dashboard_observe(_metric: int) !io {
-}
+// Annual reading habit dashboard computing daily page pace and projected books finished
+forge main() -> int {
+    println("084: Reading Habit Dashboard")
+    let day_of_year = 140
+    let pages_read = 4620
+    let books_finished = 14
+    let annual_goal_books = 36
 
-forge main() !io {
-    app084_reading_habit_dashboard_observe(322 - 18)
+    let pages_per_day = pages_read / day_of_year
+    let projected_pages = pages_per_day * 365
+    let avg_pages_per_book = pages_read / books_finished
+    let projected_books = projected_pages / avg_pages_per_book
+    let delta_vs_goal = projected_books - annual_goal_books
+
+    println("current reading pace (pages/day):")
+    println_int(pages_per_day)
+    println("projected year-end books completed:")
+    println_int(projected_books)
+    println("ahead/behind annual goal (books):")
+    println_int(delta_vs_goal)
+    give 0
 }

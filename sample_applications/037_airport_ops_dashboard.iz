@@ -1,21 +1,26 @@
 draw std/io
 
-forge app037_airport_ops_dashboard_zone_sum(base: int) -> int {
-    ~acc = 0
-    zone arena {
-        let alloc = zone::allocator()
-        ~i = 0
-        while i < 8 {
-            acc = acc + base + i
-            i = i + 1
-        }
-    }
-    give acc
+// Airport runway & gate operations dashboard tracking OTP and turnaround efficiency
+forge runway_pressure_pct(scheduled_ops_hr: int, max_runway_ops_hr: int) -> int {
+    give (scheduled_ops_hr * 100) / max_runway_ops_hr
 }
 
 forge main() -> int {
-    println("037: airport ops dashboard")
-    let total = app037_airport_ops_dashboard_zone_sum(114)
-    println_int(total)
+    println("037: Airport Ops Dashboard")
+    let flights_departed = 186
+    let on_time_departures = 164
+    let avg_turnaround_min = 43
+    let target_turnaround_min = 38
+    let runway_load = runway_pressure_pct(54, 60)
+
+    let otp_pct = (on_time_departures * 100) / flights_departed
+    let turnaround_slip = avg_turnaround_min - target_turnaround_min
+
+    println("on-time departure performance (%):")
+    println_int(otp_pct)
+    println("runway slot pressure (%):")
+    println_int(runway_load)
+    println("gate turnaround variance (min):")
+    println_int(turnaround_slip)
     give 0
 }

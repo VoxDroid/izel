@@ -1,15 +1,30 @@
 draw std/io
 
-@requires(n >= 0)
-@ensures(result >= n)
-forge app082_exam_readiness_planner_advance(n: int, step: int) -> int {
-    n + step
-}
-
+// Certification exam readiness planner across four weighted mock-exam domains
 forge main() -> int {
-    println("082: exam readiness planner")
-    let next = app082_exam_readiness_planner_advance(316, 4)
-    println("next")
-    println_int(next)
+    println("082: Exam Readiness Planner")
+    // Domain scores (%) and exam weights (%): sum of weights = 100
+    let d1_score = 84
+    let d2_score = 62
+    let d3_score = 78
+    let d4_score = 88
+
+    let weighted_score = (d1_score * 30 + d2_score * 25 + d3_score * 25 + d4_score * 20) / 100
+    let passing_threshold = 75
+    let ~weakest_domain = 1
+    let ~weakest_score = d1_score
+    given d2_score < weakest_score { weakest_score = d2_score; weakest_domain = 2 }
+    given d3_score < weakest_score { weakest_score = d3_score; weakest_domain = 3 }
+    given d4_score < weakest_score { weakest_score = d4_score; weakest_domain = 4 }
+
+    println("weighted mock exam score (%):")
+    println_int(weighted_score)
+    println("weakest domain ID to prioritize:")
+    println_int(weakest_domain)
+    given weighted_score >= passing_threshold {
+        println("exam readiness: ON_TRACK_TO_PASS")
+    } else {
+        println("exam readiness: NEEDS_REMEDIATION")
+    }
     give 0
 }

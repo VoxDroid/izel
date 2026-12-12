@@ -1,16 +1,23 @@
 draw std/io
 
-dual shape App098Codec<T> {
-    forge encode(&self, _v: &T) -> String {
-        "encoded"
-    }
-
-    forge decode(&self, _raw: &str) -> T {
-        raw 0
-    }
-}
-
+// Neighborhood community street-fair operations and break-even dashboard
 forge main() -> int {
-    println("098: community event dashboard")
+    println("098: Community Event Dashboard")
+    let vendor_booths = 42
+    let booth_fee = 160
+    let local_sponsors = 6500
+    let permits_and_stage = 8200
+    let sanitation_and_security = 3100
+
+    let total_revenue = vendor_booths * booth_fee + local_sponsors
+    let total_expenses = permits_and_stage + sanitation_and_security
+    let community_surplus = total_revenue - total_expenses
+    let est_attendance = vendor_booths * 95
+
+    println("=== COMMUNITY FAIR OPS BOARD ===")
+    println("estimated foot traffic (attendees):")
+    println_int(est_attendance)
+    println("net neighborhood park-fund surplus ($):")
+    println_int(community_surplus)
     give 0
 }

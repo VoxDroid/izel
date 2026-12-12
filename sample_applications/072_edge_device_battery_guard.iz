@@ -1,15 +1,20 @@
 draw std/io
 
-forge app072_edge_device_battery_guard_sync() -> i32 {
-    15
-}
+// Low-power LoRaWAN edge device battery lifetime estimator (in microamp-hours)
+forge main() -> int {
+    println("072: Edge Device Battery Guard")
+    // 2400 mAh Li-SOCl2 cell with 85% usable capacity = 2,040,000 uAh
+    let usable_uah = 2040000
+    // Deep sleep: 18 uA continuously; TX burst: 42 mA (42000 uA) for 2s every 15 min (96/day)
+    let daily_sleep_uah = 18 * 24
+    // 96 bursts * 2s = 192s = 192/3600 hr -> (42000 * 192) / 3600 = 2240 uAh/day
+    let daily_tx_uah = (42000 * 192) / 3600
+    let daily_total_uah = daily_sleep_uah + daily_tx_uah
+    let lifetime_days = usable_uah / daily_total_uah
 
-flow forge app072_edge_device_battery_guard_async() -> i32 {
-    286
-}
-
-flow forge main() {
-    let s = app072_edge_device_battery_guard_sync()
-    let a = tide app072_edge_device_battery_guard_async()
-    let total = s + a
+    println("daily average battery draw (uAh):")
+    println_int(daily_total_uah)
+    println("projected field battery life (days):")
+    println_int(lifetime_days)
+    give 0
 }

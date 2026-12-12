@@ -1,24 +1,44 @@
 draw std/io
 
-forge app053_loot_drop_balancer_rolling_avg(seed: int, drift: int, samples: int) -> int {
-    ~sum = 0
-    ~value = seed
-    ~i = 0
-    while i < samples {
-        value = value + drift - i
-        sum = sum + value
-        i = i + 1
-    }
-    given samples <= 0 {
-        give 0
-    }
-    give sum - samples
+// Weighted RPG loot drop balancer with pity-timer escalation over 500 boss kills
+forge lcg_step(s: int) -> int {
+    give (s * 48271 + 17) % 100000
 }
 
 forge main() -> int {
-    println("053: loot drop balancer")
-    let avg = app053_loot_drop_balancer_rolling_avg(229, 5, 10 + 3)
-    println("rolling average")
-    println_int(avg)
+    println("053: Loot Drop Balancer")
+    let ~seed = 7711
+    let ~pity_misses = 0
+    let ~legendaries = 0
+    let ~epics = 0
+    let ~kills = 0
+
+    while kills < 500 {
+        seed = lcg_step(seed)
+        let ~roll = seed % 1000
+        given roll < 0 { roll = 0 - roll }
+
+        // Base legendary rate 1.5% (15/1000); soft pity adds +10/1000 per miss after 30
+        let ~leg_threshold = 15
+        given pity_misses >= 30 {
+            leg_threshold = leg_threshold + (pity_misses - 29) * 10
+        }
+
+        given roll < leg_threshold {
+            legendaries = legendaries + 1
+            pity_misses = 0
+        } else {
+            pity_misses = pity_misses + 1
+            given roll < 140 {
+                epics = epics + 1
+            }
+        }
+        kills = kills + 1
+    }
+
+    println("legendary drops in 500 kills:")
+    println_int(legendaries)
+    println("epic drops in 500 kills:")
+    println_int(epics)
     give 0
 }

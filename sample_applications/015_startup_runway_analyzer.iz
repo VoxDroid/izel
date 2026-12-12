@@ -1,20 +1,43 @@
 draw std/io
 
-scroll App015Status {
-    Stable,
-    Watch,
-    Critical,
+// Startup runway analyzer with monthly revenue growth and planned hiring step-ups
+forge hiring_burn_increase(month: int) -> int {
+    // Planned engineering hires in month 4 and GTM hires in month 9
+    given month == 4 { give 18000 }
+    given month == 9 { give 14000 }
+    give 0
 }
 
-forge app015_startup_runway_analyzer_state(v: int) -> int {
-    given v <= 0 { give 0 }
-    given v == 1 { give 1 }
-    give 2
+forge forecast_runway(cash_on_hand: int, start_mrr: int, mrr_growth_pct: int, start_burn: int) -> int {
+    let ~cash = cash_on_hand
+    let ~mrr = start_mrr
+    let ~gross_burn = start_burn
+    let ~months = 0
+
+    while cash > 0 {
+        months = months + 1
+        gross_burn = gross_burn + hiring_burn_increase(months)
+        let net_burn = gross_burn - mrr
+        given net_burn <= 0 {
+            // Reached default-alive profitability
+            println("reached cash-flow positive at month:")
+            println_int(months)
+            give 99
+        }
+        cash = cash - net_burn
+        mrr = mrr + (mrr * mrr_growth_pct) / 100
+        given months >= 48 {
+            give 48
+        }
+    }
+
+    give months
 }
 
 forge main() -> int {
-    println("015: startup runway analyzer")
-    let state = app015_startup_runway_analyzer_state(5)
-    println_int(state)
+    println("015: Startup Runway Analyzer")
+    let runway = forecast_runway(1450000, 32000, 7, 115000)
+    println("estimated runway (months, 99 = default-alive):")
+    println_int(runway)
     give 0
 }

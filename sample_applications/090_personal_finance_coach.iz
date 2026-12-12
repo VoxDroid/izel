@@ -1,20 +1,24 @@
 draw std/io
 
-scroll App090Status {
-    Stable,
-    Watch,
-    Critical,
-}
-
-forge app090_personal_finance_coach_state(v: int) -> int {
-    given v <= 0 { give 0 }
-    given v == 1 { give 1 }
-    give 2
-}
-
+// 50/30/20 personal finance coach checking spending ratios and emergency fund runway
 forge main() -> int {
-    println("090: personal finance coach")
-    let state = app090_personal_finance_coach_state(0)
-    println_int(state)
+    println("090: Personal Finance Coach")
+    let monthly_net_income = 5400
+    let needs_spend = 2580
+    let wants_spend = 1420
+    let savings_contrib = monthly_net_income - needs_spend - wants_spend
+    let liquid_emergency_fund = 16200
+
+    let needs_pct = (needs_spend * 100) / monthly_net_income
+    let wants_pct = (wants_spend * 100) / monthly_net_income
+    let savings_pct = (savings_contrib * 100) / monthly_net_income
+    let emergency_months = liquid_emergency_fund / needs_spend
+
+    println("actual Needs / Wants / Savings (%):")
+    println_int(needs_pct)
+    println_int(wants_pct)
+    println_int(savings_pct)
+    println("emergency fund coverage (months of essential needs):")
+    println_int(emergency_months)
     give 0
 }

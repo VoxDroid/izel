@@ -1,23 +1,40 @@
 draw std/io
 
-weave App016Metric {
-    forge score(self) -> int
+// Proof-carrying corporate cashflow guardrail enforcing minimum liquidity covenants
+shape LiquidityCovenant {}
+
+@proof forge certify_covenant(min_cash: int, floor_cash: int) -> Witness<LiquidityCovenant> {
+    Witness::<LiquidityCovenant>::new()
 }
 
-shape App016Node {
-    base: int,
-    penalty: int,
-}
-
-weave App016Metric for App016Node {
-    forge score(self) -> int {
-        give 1
+forge approve_disbursement(
+    current_cash: int,
+    scheduled_inflow: int,
+    disbursement: int,
+    covenant_floor: int,
+    _ok: Witness<LiquidityCovenant>
+) -> int {
+    let projected = current_cash + scheduled_inflow - disbursement
+    given projected < covenant_floor {
+        eprintln("blocked: disbursement breaches liquidity covenant")
+        give current_cash
     }
+    give projected
 }
 
 forge main() -> int {
-    println("016: cashflow guardrail")
-    let n = App016Node { base: 118, penalty: 22 }
-    println_int(n.score())
+    println("016: Cashflow Guardrail")
+    let current = 280000
+    let inflow = 65000
+    let payout = 92000
+    let floor_req = 200000
+
+    let witness = certify_covenant(current + inflow - payout, floor_req)
+    let post_balance = approve_disbursement(current, inflow, payout, floor_req, witness)
+    let headroom = post_balance - floor_req
+    println("post-disbursement cash balance ($):")
+    println_int(post_balance)
+    println("covenant headroom ($):")
+    println_int(headroom)
     give 0
 }

@@ -1,24 +1,47 @@
 draw std/io
 
-forge app004_salary_tax_estimator_score(positive: int, negative: int) -> int {
-    let total = positive + negative
-    given total <= 0 {
-        give 0
+// Progressive 4-tier marginal income tax estimator
+forge compute_bracket_tax(taxable: int) -> int {
+    given taxable <= 0 { give 0 }
+    let ~tax = 0
+    let ~rem = taxable
+
+    // Tier 4: above $100,000 taxed at 30%
+    given rem > 100000 {
+        tax = tax + ((rem - 100000) * 30) / 100
+        rem = 100000
     }
-    let net = positive - negative
-    given net <= 0 {
-        give 0
+    // Tier 3: $45,001 - $100,000 taxed at 22%
+    given rem > 45000 {
+        tax = tax + ((rem - 45000) * 22) / 100
+        rem = 45000
     }
-    give net - total
+    // Tier 2: $12,001 - $45,000 taxed at 15%
+    given rem > 12000 {
+        tax = tax + ((rem - 12000) * 15) / 100
+        rem = 12000
+    }
+    // Tier 1: first $12,000 taxed at 10%
+    tax = tax + (rem * 10) / 100
+    give tax
 }
 
 forge main() -> int {
-    println("004: salary tax estimator")
-    let score = app004_salary_tax_estimator_score(82, 19)
-    println("health score")
-    println_int(score)
-    given score < 55 {
-        eprintln("warning: unstable signal")
-    }
+    println("004: Salary Tax Estimator")
+    let gross_salary = 118000
+    let standard_deduction = 14600
+    let taxable = gross_salary - standard_deduction
+    let tax = compute_bracket_tax(taxable)
+    let take_home = gross_salary - tax
+    let effective_pct = (tax * 100) / gross_salary
+
+    println("taxable income ($):")
+    println_int(taxable)
+    println("estimated income tax ($):")
+    println_int(tax)
+    println("effective tax rate (%):")
+    println_int(effective_pct)
+    println("annual take-home pay ($):")
+    println_int(take_home)
     give 0
 }

@@ -1,20 +1,20 @@
 draw std/io
-draw std::collections::*
 
+// Risk-managed Forex position sizer computing micro-lots from equity, risk %, and stop-loss pips
 forge main() -> int {
-    println("070: forex position sizer")
+    println("070: Forex Position Sizer")
+    let account_equity = 15000
+    let risk_bps = 150 // 1.50% max risk per trade -> $225 (22500 cents)
+    let stop_loss_pips = 30
+    // 1 micro-lot (1,000 units) on EUR/USD = $0.10/pip (10 cents/pip)
+    let risk_cents = (account_equity * risk_bps) / 100
+    let risk_per_micro_lot_cents = stop_loss_pips * 10
+    let micro_lots = risk_cents / risk_per_micro_lot_cents
+    let max_loss_dollars = (micro_lots * risk_per_micro_lot_cents) / 100
 
-    let ~v = Vec::new()
-    v.push(22)
-    v.push(2)
-    let size = v.len()
-
-    let ~map = HashMap::new()
-    map.insert("risk", 280)
-
-    let ~tree = BTreeMap::new()
-    tree.insert(180, "node")
-
-    println_int(size)
+    println("position size (micro-lots of 1,000 units):")
+    println_int(micro_lots)
+    println("exact dollar risk at stop-loss ($):")
+    println_int(max_loss_dollars)
     give 0
 }

@@ -1,24 +1,27 @@
 draw std/io
 
-forge app054_quest_reward_calculator_score(positive: int, negative: int) -> int {
-    let total = positive + negative
-    given total <= 0 {
-        give 0
-    }
-    let net = positive - negative
-    given net <= 0 {
-        give 0
-    }
-    give net - total
+// RPG quest reward and quadratic XP level-up progression calculator
+forge xp_needed_for_level(level: int) -> int {
+    give 200 * level + 50 * level * level
 }
 
 forge main() -> int {
-    println("054: quest reward calculator")
-    let score = app054_quest_reward_calculator_score(232, 15)
-    println("health score")
-    println_int(score)
-    given score < 55 {
-        eprintln("warning: unstable signal")
+    println("054: Quest Reward Calculator")
+    let ~level = 7
+    let ~xp_pool = 480 + 1850 + 2600 + 3400 // carry-over + 3 completed quests
+    let ~levels_gained = 0
+
+    while xp_pool >= xp_needed_for_level(level) {
+        xp_pool = xp_pool - xp_needed_for_level(level)
+        level = level + 1
+        levels_gained = levels_gained + 1
     }
+
+    println("new character level:")
+    println_int(level)
+    println("levels gained from quest batch:")
+    println_int(levels_gained)
+    println("remaining XP toward next level:")
+    println_int(xp_pool)
     give 0
 }

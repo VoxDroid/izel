@@ -1,19 +1,40 @@
 draw std/io
 
-forge app002_mortgage_payment_planner_break_even(price: int, fixed: int, unit_cost: int) -> int {
-    ~units = 0
-    ~profit = -fixed
-    while profit < 0 {
-        profit = profit + (price - unit_cost)
-        units = units + 1
+// Fixed-rate mortgage amortization tracker using basis points (650 bps = 6.50% APR)
+forge simulate_mortgage(principal: int, apr_bps: int, monthly_payment: int, max_months: int) -> int {
+    let ~balance = principal
+    let ~total_interest = 0
+    let ~months = 0
+
+    while balance > 0 {
+        given months >= max_months {
+            give total_interest
+        }
+        let interest = (balance * apr_bps) / 120000
+        let principal_paid = monthly_payment - interest
+        given principal_paid <= 0 {
+            eprintln("error: monthly payment does not cover accrued interest")
+            give -1
+        }
+        total_interest = total_interest + interest
+        given principal_paid >= balance {
+            balance = 0
+        } else {
+            balance = balance - principal_paid
+        }
+        months = months + 1
     }
-    give units
+
+    println("months to payoff:")
+    println_int(months)
+    give total_interest
 }
 
 forge main() -> int {
-    println("002: mortgage payment planner")
-    let units = app002_mortgage_payment_planner_break_even(76, 44, 17)
-    println("break even units")
-    println_int(units)
+    println("002: Mortgage Payment Planner")
+    // $280,000 loan at 6.50% APR with $2,100/month payment (30-year cap)
+    let interest_paid = simulate_mortgage(280000, 650, 2100, 360)
+    println("total interest paid ($):")
+    println_int(interest_paid)
     give 0
 }

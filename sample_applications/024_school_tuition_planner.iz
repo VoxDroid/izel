@@ -1,20 +1,33 @@
 draw std/io
 
-ward app024_school_tuition_planner_core {
-    open shape Window {
-        open low: i32,
-        open high: i32,
-    }
+// 4-year university tuition inflation and monthly savings gap planner
+forge project_four_year_cost(first_year_tuition: int, annual_inflation_pct: int, annual_scholarship: int) -> int {
+    let ~tuition = first_year_tuition
+    let ~total_net = 0
+    let ~year = 1
 
-    pure forge span(_w: Window) -> i32 {
-        7
+    while year <= 4 {
+        let net_year = tuition - annual_scholarship
+        given net_year > 0 {
+            total_net = total_net + net_year
+        }
+        tuition = tuition + (tuition * annual_inflation_pct) / 100
+        year = year + 1
     }
+    give total_net
 }
 
 forge main() -> int {
-    println("024: school tuition planner")
-    let w = app024_school_tuition_planner_core::Window { low: 21, high: 142 }
-    let width = app024_school_tuition_planner_core::span(w)
-    println_int(width)
+    println("024: School Tuition Planner")
+    let total_cost = project_four_year_cost(26500, 5, 7500)
+    let saved_so_far = 34000
+    let months_until_enrollment = 48
+    let funding_gap = total_cost - saved_so_far
+    let monthly_needed = (funding_gap + months_until_enrollment - 1) / months_until_enrollment
+
+    println("4-year net tuition after scholarships ($):")
+    println_int(total_cost)
+    println("required monthly savings over 48 months ($):")
+    println_int(monthly_needed)
     give 0
 }

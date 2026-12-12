@@ -1,29 +1,42 @@
 draw std/io
-draw std/tui
 
-forge app030_solar_output_estimator_throughput(base: int, gain: int, windows: int) -> int {
-    ~value = base
-    ~w = 0
-    while w < windows {
-        value = value + gain - w
-        w = w + 1
-    }
-    give value
+// Rooftop solar PV array annual generation and utility offset estimator
+forge monthly_peak_sun_tenths(month: int) -> int {
+    // Peak sun hours * 10 across a temperate-latitude year
+    given month == 1 { give 31 }
+    given month == 2 { give 38 }
+    given month == 3 { give 47 }
+    given month == 4 { give 55 }
+    given month == 5 { give 62 }
+    given month == 6 { give 66 }
+    given month == 7 { give 65 }
+    given month == 8 { give 59 }
+    given month == 9 { give 50 }
+    given month == 10 { give 41 }
+    given month == 11 { give 33 }
+    give 29
 }
 
 forge main() -> int {
-    let throughput = app030_solar_output_estimator_throughput(160, 2, 8 + 2)
-    let incidents = 18 + 0
-    let health = throughput - incidents
+    println("030: Solar Output Estimator")
+    // 18 panels x 410W = 7380W DC nameplate, 82% system/inverter/shading derate
+    let array_watts = 18 * 410
+    let derate_pct = 82
+    let ~annual_kwh = 0
+    let ~month = 1
 
-    tui_title("030: solar output estimator")
-    tui_metric("throughput", throughput)
-    tui_metric("incidents", incidents)
-    tui_progress("service health", health, 100)
-
-    given incidents > 18 + 4 {
-        tui_alert("alert: incident pressure increased")
+    while month <= 12 {
+        let psh_tenths = monthly_peak_sun_tenths(month)
+        // Monthly kWh = (watts * (psh_tenths/10) * 30 * derate_pct) / (1000 * 100)
+        let monthly_kwh = (array_watts * psh_tenths * 3 * derate_pct) / 100000
+        annual_kwh = annual_kwh + monthly_kwh
+        month = month + 1
     }
 
+    let savings_dollars = (annual_kwh * 17) / 100
+    println("estimated annual solar output (kWh):")
+    println_int(annual_kwh)
+    println("estimated annual electricity offset ($ at $0.17/kWh):")
+    println_int(savings_dollars)
     give 0
 }

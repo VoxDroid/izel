@@ -1,34 +1,20 @@
 draw std/io
-draw std::iter::*
 
-shape App094Range {
-    ~current: i32
-    end: i32
-}
-
-impl Iterator for App094Range {
-    type Item = i32
-
-    forge next(&~self) -> ?i32 {
-        given self.current < self.end {
-            let out = self.current
-            self.current = self.current + 1
-            give Some(out)
-        }
-        None
-    }
-}
-
-forge app094_weekly_meal_budgeter_range(start: i32, end: i32) -> App094Range {
-    App094Range { current: start, end }
-}
-
+// Weekly meal-prep cost calculator comparing batch cooking vs restaurant takeout
 forge main() -> int {
-    let observed = app094_weekly_meal_budgeter_range(0, 9 + 4)
-        |> take(3)
-        |> fold(0, bind |acc, _x| acc)
+    println("094: Weekly Meal Budgeter")
+    let meals_per_week = 14 // lunch + dinner x 7 days
+    let grocery_cents = 9450 // $94.50 weekly groceries
+    let cost_per_meal_cents = grocery_cents / meals_per_week
+    let takeout_baseline_cents = meals_per_week * 1650 // $16.50 avg takeout meal
+    let weekly_savings_dollars = (takeout_baseline_cents - grocery_cents) / 100
+    let annual_savings_dollars = weekly_savings_dollars * 52
 
-    println("094: weekly meal budgeter")
-    println_int(observed)
+    println("home-cooked cost per serving (cents):")
+    println_int(cost_per_meal_cents)
+    println("weekly savings vs takeout ($):")
+    println_int(weekly_savings_dollars)
+    println("projected annual savings ($):")
+    println_int(annual_savings_dollars)
     give 0
 }

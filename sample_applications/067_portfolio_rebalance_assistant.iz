@@ -1,13 +1,27 @@
 draw std/io
 
-forge app067_portfolio_rebalance_assistant_pick<T>(left: T, right: T, choose_left: bool) -> T {
-    given choose_left { give left }
-    give right
-}
-
+// 60/30/10 Equity/Bond/Cash portfolio drift detector and rebalance trade calculator
 forge main() -> int {
-    println("067: portfolio rebalance assistant")
-    let picked = app067_portfolio_rebalance_assistant_pick(271, 174, false)
-    println_int(picked)
+    println("067: Portfolio Rebalance Assistant")
+    let equities = 136000
+    let bonds = 51000
+    let cash = 13000
+    let total = equities + bonds + cash
+
+    let target_eq = (total * 60) / 100
+    let target_bd = (total * 30) / 100
+    let target_ca = total - target_eq - target_bd
+
+    // Positive = buy, negative = sell
+    let eq_trade = target_eq - equities
+    let bd_trade = target_bd - bonds
+    let ca_trade = target_ca - cash
+
+    println("equity rebalance trade ($; negative = sell):")
+    println_int(eq_trade)
+    println("bond rebalance trade ($; positive = buy):")
+    println_int(bd_trade)
+    println("cash rebalance delta ($):")
+    println_int(ca_trade)
     give 0
 }

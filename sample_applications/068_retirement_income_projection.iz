@@ -1,30 +1,30 @@
 draw std/io
-draw std::iter::*
 
-shape App068Counter {
-    ~n: i32
-    limit: i32
-}
-
-impl Iterator for App068Counter {
-    type Item = i32
-
-    forge next(&~self) -> ?i32 {
-        given self.n < self.limit {
-            let out = self.n
-            self.n = self.n + 1
-            give Some(out)
-        }
-        None
-    }
-}
-
+// 25-year retirement drawdown projection with inflation-adjusted withdrawals
 forge main() -> int {
-    println("068: retirement income projection")
-    let ~it = App068Counter { n: 0, limit: 11 }
-    let a = it.next()
-    let b = it.next()
-    let c = it.next()
-    println("iterator stepped")
+    println("068: Retirement Income Projection")
+    let ~nest_egg = 1200000
+    let ~annual_draw = 48000 // 4% initial SWR
+    let ~year = 1
+    let ~survived_years = 0
+
+    while year <= 25 {
+        given nest_egg >= annual_draw {
+            nest_egg = nest_egg - annual_draw
+            // 5% conservative portfolio return
+            nest_egg = nest_egg + (nest_egg * 5) / 100
+            // 2% annual inflation adjustment on withdrawal
+            annual_draw = annual_draw + (annual_draw * 2) / 100
+            survived_years = year
+        } else {
+            nest_egg = 0
+        }
+        year = year + 1
+    }
+
+    println("years fully funded (out of 25):")
+    println_int(survived_years)
+    println("remaining estate balance at year 25 ($):")
+    println_int(nest_egg)
     give 0
 }

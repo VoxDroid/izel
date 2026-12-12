@@ -1,17 +1,26 @@
 draw std/io
 
-@proof forge app085_fitness_training_load_prove(n: i32) -> Witness<i32> {
-    raw n
-}
-
-forge app085_fitness_training_load_safe_transform(v: i32, _proof: Witness<i32>) -> i32 {
-    give v + 2
-}
-
+// Endurance athlete Acute:Chronic Workload Ratio (ACWR) injury-risk monitor
 forge main() -> int {
-    println("085: fitness training load")
-    let proof = app085_fitness_training_load_prove(325)
-    let out = app085_fitness_training_load_safe_transform(325, proof)
-    println_int(out)
+    println("085: Fitness Training Load")
+    // Session RPE * duration (arbitrary training load units) over 4 weeks
+    let week1_load = 1850
+    let week2_load = 1980
+    let week3_load = 2120
+    let week4_acute = 2480
+
+    let chronic_avg = (week1_load + week2_load + week3_load + week4_acute) / 4
+    // ACWR scaled by 100 (optimal sweet spot: 80..130, spike risk > 150)
+    let acwr_x100 = (week4_acute * 100) / chronic_avg
+
+    println("4-week chronic average load:")
+    println_int(chronic_avg)
+    println("acute:chronic workload ratio (x100):")
+    println_int(acwr_x100)
+    given acwr_x100 > 150 {
+        eprintln("advisory: rapid load spike — schedule recovery microcycle")
+    } else {
+        println("training zone: OPTIMAL_PROGRESSION")
+    }
     give 0
 }

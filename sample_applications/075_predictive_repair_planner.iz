@@ -1,23 +1,29 @@
 draw std/io
-draw std/tui
 
-@requires(v >= 0)
-@ensures(result >= 0)
-forge app075_predictive_repair_planner_risk(v: int, pressure: int) -> int {
-    let raw_score = v - pressure
-    given raw_score < 0 {
-        give 0
-    }
-    give raw_score
-}
-
+// Predictive vs reactive maintenance ROI analyzer for a high-throughput bottling line
 forge main() -> int {
-    let score = app075_predictive_repair_planner_risk(295, 18)
-    tui_title("075: predictive repair planner")
-    tui_metric("risk score", score)
-    tui_progress("stability", score, 100)
-    given score < 30 {
-        tui_alert("critical: immediate mitigation required")
-    }
+    println("075: Predictive Repair Planner")
+    // Planned bearing swap during scheduled weekend window
+    let planned_parts = 1850
+    let planned_labor = 1200
+    let planned_total = planned_parts + planned_labor
+
+    // Unplanned mid-shift failure: rush freight + overtime + 9 hours lost production @ $3,200/hr
+    let reactive_parts = 4600
+    let reactive_labor = 3400
+    let downtime_loss = 9 * 3200
+    let reactive_total = reactive_parts + reactive_labor + downtime_loss
+
+    let net_savings = reactive_total - planned_total
+    let roi_pct = (net_savings * 100) / planned_total
+
+    println("planned predictive repair cost ($):")
+    println_int(planned_total)
+    println("avoided unplanned breakdown cost ($):")
+    println_int(reactive_total)
+    println("net savings ($):")
+    println_int(net_savings)
+    println("predictive intervention ROI (%):")
+    println_int(roi_pct)
     give 0
 }

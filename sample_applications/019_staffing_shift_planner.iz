@@ -1,34 +1,32 @@
 draw std/io
-draw std::iter::*
 
-shape App019Range {
-    ~current: i32
-    end: i32
+// Three-shift 24/7 staffing planner with relief factor and overtime avoidance
+forge staff_required_with_relief(active_posts: int, relief_pct: int) -> int {
+    let scaled = active_posts * (100 + relief_pct)
+    give (scaled + 99) / 100
 }
 
-impl Iterator for App019Range {
-    type Item = i32
-
-    forge next(&~self) -> ?i32 {
-        given self.current < self.end {
-            let out = self.current
-            self.current = self.current + 1
-            give Some(out)
-        }
-        None
-    }
-}
-
-forge app019_staffing_shift_planner_range(start: i32, end: i32) -> App019Range {
-    App019Range { current: start, end }
+forge shift_labor_cost(headcount: int, shift_hours: int, hourly_rate: int, differential_pct: int) -> int {
+    let base = headcount * shift_hours * hourly_rate
+    give base + (base * differential_pct) / 100
 }
 
 forge main() -> int {
-    let observed = app019_staffing_shift_planner_range(0, 11 + 4)
-        |> take(3)
-        |> fold(0, bind |acc, _x| acc)
+    println("019: Staffing Shift Planner")
+    // Morning (14 posts, 0% diff), Swing (10 posts, 10% diff), Night (6 posts, 18% diff)
+    let morning_staff = staff_required_with_relief(14, 15)
+    let swing_staff = staff_required_with_relief(10, 15)
+    let night_staff = staff_required_with_relief(6, 15)
 
-    println("019: staffing shift planner")
-    println_int(observed)
+    let total_roster = morning_staff + swing_staff + night_staff
+    let daily_cost =
+        shift_labor_cost(morning_staff, 8, 28, 0) +
+        shift_labor_cost(swing_staff, 8, 28, 10) +
+        shift_labor_cost(night_staff, 8, 28, 18)
+
+    println("total rostered staff across 3 shifts:")
+    println_int(total_roster)
+    println("estimated daily shift payroll ($):")
+    println_int(daily_cost)
     give 0
 }

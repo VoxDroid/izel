@@ -1,17 +1,34 @@
 draw std/io
 
-@proof forge app060_party_damage_simulator_prove(n: i32) -> Witness<i32> {
-    raw n
-}
-
-forge app060_party_damage_simulator_safe_transform(v: i32, _proof: Witness<i32>) -> i32 {
-    give v + 2
+// Turn-based RPG 4-hero party vs raid boss combat damage simulator
+forge effective_damage(raw_dmg: int, boss_armor: int) -> int {
+    // Mitigation formula: raw * 100 / (100 + armor)
+    give (raw_dmg * 100) / (100 + boss_armor)
 }
 
 forge main() -> int {
-    println("060: party damage simulator")
-    let proof = app060_party_damage_simulator_prove(250)
-    let out = app060_party_damage_simulator_safe_transform(250, proof)
-    println_int(out)
+    println("060: Party Damage Simulator")
+    let ~boss_hp = 12500
+    let boss_armor = 45
+    let ~turn = 0
+    let ~total_dealt = 0
+
+    while boss_hp > 0 {
+        turn = turn + 1
+        // Warrior (310), Mage (440), Ranger (360), Cleric smite (140)
+        let ~raw_round = 310 + 440 + 360 + 140
+        // Every 3rd turn party triggers synchronized burst (+40%)
+        given turn % 3 == 0 {
+            raw_round = raw_round + (raw_round * 40) / 100
+        }
+        let dealt = effective_damage(raw_round, boss_armor)
+        boss_hp = boss_hp - dealt
+        total_dealt = total_dealt + dealt
+    }
+
+    println("turns required to defeat raid boss:")
+    println_int(turn)
+    println("total mitigated damage dealt:")
+    println_int(total_dealt)
     give 0
 }

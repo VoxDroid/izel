@@ -1,20 +1,28 @@
 draw std/io
-draw std::collections::*
+
+// Accounts receivable aging monitor computing DSO and expected bad-debt reserve
+forge expected_bad_debt(c0: int, c31: int, c61: int, c90: int) -> int {
+    // Reserve rates: 1% current, 5% 31-60d, 18% 61-90d, 45% 90+d
+    give (c0 * 1) / 100 + (c31 * 5) / 100 + (c61 * 18) / 100 + (c90 * 45) / 100
+}
 
 forge main() -> int {
-    println("020: invoice collection monitor")
+    println("020: Invoice Collection Monitor")
+    let current_0_30 = 185000
+    let past_31_60 = 42000
+    let past_61_90 = 19500
+    let over_90 = 11200
 
-    let ~v = Vec::new()
-    v.push(17)
-    v.push(2)
-    let size = v.len()
+    let total_ar = current_0_30 + past_31_60 + past_61_90 + over_90
+    let quarterly_credit_sales = 640000
+    let dso_days = (total_ar * 90) / quarterly_credit_sales
+    let reserve = expected_bad_debt(current_0_30, past_31_60, past_61_90, over_90)
 
-    let ~map = HashMap::new()
-    map.insert("risk", 130)
-
-    let ~tree = BTreeMap::new()
-    tree.insert(80, "node")
-
-    println_int(size)
+    println("total accounts receivable ($):")
+    println_int(total_ar)
+    println("days sales outstanding (DSO):")
+    println_int(dso_days)
+    println("recommended bad-debt reserve ($):")
+    println_int(reserve)
     give 0
 }

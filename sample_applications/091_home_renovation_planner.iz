@@ -1,23 +1,25 @@
 draw std/io
 
-weave App091Metric {
-    forge score(self) -> int
-}
-
-shape App091Node {
-    base: int,
-    penalty: int,
-}
-
-weave App091Metric for App091Node {
-    forge score(self) -> int {
-        give 1
-    }
-}
-
+// Home renovation material estimator (flooring waste, paint coats, labor, contingency)
 forge main() -> int {
-    println("091: home renovation planner")
-    let n = App091Node { base: 343, penalty: 16 }
-    println_int(n.score())
+    println("091: Home Renovation Planner")
+    let floor_sqft = 680
+    let floor_with_waste_sqft = floor_sqft + (floor_sqft * 10) / 100
+    let flooring_cost = floor_with_waste_sqft * 6 // $6/sq-ft laminate
+
+    // Wall area 1450 sq-ft, 2 coats, 350 sq-ft per gallon @ $48/gal
+    let paint_gallons = (1450 * 2 + 349) / 350
+    let paint_cost = paint_gallons * 48
+
+    let labor_cost = 4200
+    let subtotal = flooring_cost + paint_cost + labor_cost
+    let total_with_contingency = subtotal + (subtotal * 15) / 100
+
+    println("paint gallons required (2 coats):")
+    println_int(paint_gallons)
+    println("materials + labor subtotal ($):")
+    println_int(subtotal)
+    println("total renovation budget with 15% contingency ($):")
+    println_int(total_with_contingency)
     give 0
 }

@@ -1,13 +1,28 @@
 draw std/io
 
-macro app046_cache_hit_ratio_planner_inflate(x) {
-    x + 3
+// Two-tier L1/L2 cache Effective Access Time (EAT) and origin offload planner
+forge effective_access_us(l1_hit_pct: int, l2_hit_pct: int, l1_us: int, l2_us: int, db_us: int) -> int {
+    // L1 hit: l1_us
+    // L1 miss + L2 hit: l1_us + l2_us
+    // L1 miss + L2 miss: l1_us + l2_us + db_us
+    let l1_miss_pct = 100 - l1_hit_pct
+    let l2_miss_pct = 100 - l2_hit_pct
+    let weighted_us =
+        l1_hit_pct * l1_us * 100 +
+        l1_miss_pct * l2_hit_pct * (l1_us + l2_us) +
+        l1_miss_pct * l2_miss_pct * (l1_us + l2_us + db_us)
+    give weighted_us / 10000
 }
 
 forge main() -> int {
-    println("046: cache hit ratio planner")
-    let base = 208
-    let grown = app046_cache_hit_ratio_planner_inflate!(base)
-    println_int(grown)
+    println("046: Cache Hit Ratio Planner")
+    // L1 Redis local (200us, 72% hit), L2 Cluster (1200us, 80% hit), Origin DB (24000us)
+    let eat_us = effective_access_us(72, 80, 200, 1200, 24000)
+    let origin_pass_through_bps = (28 * 20) // 560 bps = 5.6%
+
+    println("effective average access time (us):")
+    println_int(eat_us)
+    println("origin DB traffic pass-through (bps):")
+    println_int(origin_pass_through_bps)
     give 0
 }

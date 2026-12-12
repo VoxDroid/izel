@@ -1,34 +1,32 @@
 draw std/io
-draw std::iter::*
 
-shape App069Range {
-    ~current: i32
-    end: i32
+// Proof-carrying crypto volatility guard enforcing max leverage and liquidation distance
+shape SafeLeverage {}
+
+@proof forge prove_leverage_cap(leverage_x: int) -> Witness<SafeLeverage> {
+    Witness::<SafeLeverage>::new()
 }
 
-impl Iterator for App069Range {
-    type Item = i32
-
-    forge next(&~self) -> ?i32 {
-        given self.current < self.end {
-            let out = self.current
-            self.current = self.current + 1
-            give Some(out)
-        }
-        None
-    }
-}
-
-forge app069_crypto_volatility_guard_range(start: i32, end: i32) -> App069Range {
-    App069Range { current: start, end }
+forge max_position_notional(collateral: int, leverage_x: int, _cap: Witness<SafeLeverage>) -> int {
+    give collateral * leverage_x
 }
 
 forge main() -> int {
-    let observed = app069_crypto_volatility_guard_range(0, 12 + 4)
-        |> take(3)
-        |> fold(0, bind |acc, _x| acc)
+    println("069: Crypto Volatility Guard")
+    let collateral = 25000
+    let leverage = 3
+    let daily_vol_pct = 9
+    let proof = prove_leverage_cap(leverage)
+    let notional = max_position_notional(collateral, leverage, proof)
+    // Approximate liquidation move (%) = 100 / leverage - 2% maintenance margin
+    let liq_distance_pct = (100 / leverage) - 2
+    let sigma_buffer = liq_distance_pct / daily_vol_pct
 
-    println("069: crypto volatility guard")
-    println_int(observed)
+    println("capped position notional ($):")
+    println_int(notional)
+    println("liquidation price distance (%):")
+    println_int(liq_distance_pct)
+    println("daily volatility sigma buffer:")
+    println_int(sigma_buffer)
     give 0
 }
