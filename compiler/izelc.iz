@@ -1312,6 +1312,13 @@ forge codegen_llvm(optimized: int) -> int {
         given str_len(disk_src) > 0 {
             let stmts = compile_source_to_ir(disk_src, out_path)
             free_str(disk_src)
+            given argc >= 4 {
+                let bin_path = native_argv(3)
+                let link_rc = native_link_ll(out_path, bin_path)
+                given link_rc != 0 {
+                    give -1
+                }
+            }
             give stmts
         }
     }
