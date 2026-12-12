@@ -14,7 +14,7 @@ if [[ ! -x "${STAGE3_BIN}" ]]; then
 fi
 
 PASS=0
-TOTAL=18
+TOTAL=19
 
 run_case() {
     local id="$1"
@@ -367,5 +367,23 @@ run_case t17 "Zone Blocks + eprintln + Zero-Cost Witness Erasure" "gate-ok 100" 
 
 # 18: Direct Stage-3 compilation of hand-crafted sample_applications/100_release_health_command_center.iz
 run_case t18 "Stage-3 Sample Corpus (100_release_health_command_center.iz)" "100: Release Health Command Center +------------------------------------------+ | IZEL RELEASE GATE AUDIT — COMMAND CENTER | +------------------------------------------+ composite release health score (0-100): 100 verdict: GO_FOR_PRODUCTION_RELEASE" "${ROOT_DIR}/sample_applications/100_release_health_command_center.iz"
+
+# 19: IEP-007 flow forge + tide expression + structured concurrency zone block
+cat << 'EOF' > "${WORK_DIR}/t19.iz"
+draw std/io
+flow forge compute_async(a: int, b: int) -> int {
+    let ~acc = 0
+    zone async_batch {
+        acc = a + b
+    }
+    give acc
+}
+flow forge main() -> int {
+    let r = tide compute_async(29, 13)
+    println_int(r)
+    give 0
+}
+EOF
+run_case t19 "IEP-007 flow forge + tide + structured zone" "42" "${WORK_DIR}/t19.iz"
 
 echo "=== Stage-3 Self-Hosted Suite: ${PASS}/${TOTAL} PASSED ==="

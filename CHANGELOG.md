@@ -4,6 +4,23 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
+## [0.7.0] - 2026-12-12
+
+### Added
+- **IEP-007 Cooperative Async Effect Scheduler & Structured Concurrency Zones (`izel_codegen`, `izel_typeck`)**:
+  - Added deterministic thread-local `ZoneScheduler` C-ABI runtime (`izel_rt_zone_enter`, `izel_rt_zone_exit`, `izel_rt_tide_spawn`, `izel_rt_tide_yield`, `izel_rt_tide_join_all`, `izel_rt_zone_depth`) with FIFO cooperative scheduling and automatic child-task draining on lexical zone exit.
+  - Registered `tide_spawn`, `tide_yield`, `tide_join_all`, and `zone_depth` builtins in `izel_typeck` and wired native LLVM JIT mappings in `izel_codegen`.
+- **Self-Hosting Compiler (`compiler/izelc.iz`)**:
+  - Added `flow forge` and `tide <expr>` cooperative async lowering in Stage-3 (`2,345` statements, exact fixed-point `stage3.ll == stage4.ll == stage5.ll` SHA-256 `45a4788e1e547d3e3369c08423e4941594eedeacd0ba5d1b1c53a3989ed37738`).
+  - Expanded `tools/bootstrap/stage3_suite.sh` to **19/19 PASS** with `t19` (`IEP-007 flow forge + tide + structured zone`).
+
+### Fixed
+- **Core Compiler Deep Audit (PR #61)**:
+  - Fixed `BinaryOp::And` (`&&`) and `BinaryOp::Or` (`||`) in `izel_mir` to lower to true short-circuiting `SwitchInt` CFGs instead of falling through to `BinOp::Add`.
+  - Fixed `MirLowerer::lower_forge` to return implicit tail expressions (`body.expr`) for non-void forges instead of discarding them as `Return(None)`.
+  - Marked zero-cost erased `Witness<T>` and `BuiltinWitness` proof tokens unconditionally copyable in `izel_borrow` and `izel_mir`.
+  - Assigned distinct ADT `DefId`s per `shape` declaration, recorded lowered field types in `TypeChecker::shape_fields`, and resolved `shape` / `&shape` field member access in `izel_typeck`.
+
 ## [0.6.0] - 2026-12-13
 
 ### Added
