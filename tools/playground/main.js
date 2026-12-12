@@ -162,9 +162,13 @@ async function loadPlayground() {
 
     const run = () => {
       try {
-        const raw = wasm.run_playground(source.value);
-        const parsed = JSON.parse(raw);
-        output.textContent = formatResult(parsed);
+        if (typeof wasm.run_playground === "function") {
+          const raw = wasm.run_playground(source.value);
+          const parsed = JSON.parse(raw);
+          output.textContent = formatResult(parsed);
+        } else {
+          output.textContent = `Frontend:\n${wasm.repl_eval(source.value)}`;
+        }
       } catch (error) {
         output.textContent = `Execution failed:\n${String(error)}`;
       }
@@ -192,6 +196,7 @@ async function loadPlayground() {
       }
     });
 
+    output.textContent = "WASM playground loaded.";
     run();
   } catch (err) {
     output.textContent =
