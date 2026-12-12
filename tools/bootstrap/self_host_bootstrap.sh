@@ -63,6 +63,28 @@ echo "[bootstrap] compiling compiler/izelc.iz to standalone native AOT stage2 bi
     clang -O3 "${STAGE_DIR}/stage2_emitted.ll" -o "${STAGE_DIR}/stage2_program"
     "${STAGE_DIR}/stage2_program" > "${STAGE_DIR}/stage2-program.log"
     echo "[bootstrap] stage2 emitted LLVM IR -> native executable output: $(cat "${STAGE_DIR}/stage2-program.log")"
+
+    cat << 'IZEL_LOOP_EOF' > "${STAGE_DIR}/stage2_loop_test.iz"
+forge main() -> int {
+    let ~total = 0
+    let ~evens = 0
+    let ~i = 1
+    while i <= 100 {
+        total += i
+        given i % 2 == 0 {
+            evens += i
+        }
+        i += 1
+    }
+    println_int(total)
+    println_int(evens)
+    give 0
+}
+IZEL_LOOP_EOF
+    "${STAGE_DIR}/izelc_stage2" "${STAGE_DIR}/stage2_loop_test.iz" "${STAGE_DIR}/stage2_loop_test.ll" > "${STAGE_DIR}/stage2-loop-compile.log"
+    clang -O3 "${STAGE_DIR}/stage2_loop_test.ll" -o "${STAGE_DIR}/stage2_loop_bin"
+    "${STAGE_DIR}/stage2_loop_bin" > "${STAGE_DIR}/stage2-loop-run.log"
+    echo "[bootstrap] stage2 loop/branch native output: $(tr '\n' ' ' < "${STAGE_DIR}/stage2-loop-run.log")"
 )
 
 echo "[bootstrap] recording stage2 input digest"
