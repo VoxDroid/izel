@@ -28,6 +28,9 @@ forge println_int(val: int) {
     print_int(val)
 }
 
+@intrinsic("io_print_f64")
+forge println_f64(val: f64)
+
 @intrinsic("io_eprint_str")
 forge eprintln(msg: str)
 

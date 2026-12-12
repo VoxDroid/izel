@@ -3,3 +3,27 @@ forge alloc(size: int) -> ptr
 
 @intrinsic("mem_free")
 forge free(p: ptr)
+
+@intrinsic("mem_read_i32")
+forge read_i32(p: ptr, idx: int) -> int
+
+@intrinsic("mem_write_i32")
+forge write_i32(p: ptr, idx: int, val: int)
+
+@intrinsic("mem_read_u8")
+forge read_u8(p: ptr, idx: int) -> int
+
+@intrinsic("mem_write_u8")
+forge write_u8(p: ptr, idx: int, val: int)
+
+@intrinsic("zone_arena_new")
+forge zone_new(cap_bytes: int) -> ptr
+
+@intrinsic("zone_arena_alloc")
+forge zone_alloc(arena: ptr, bytes: int) -> ptr
+
+@intrinsic("zone_arena_reset")
+forge zone_reset(arena: ptr)
+
+@intrinsic("zone_arena_free")
+forge zone_free(arena: ptr)

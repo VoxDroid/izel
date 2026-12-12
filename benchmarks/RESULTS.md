@@ -1,42 +1,24 @@
-# Izel v0.3.0 — Live Reproducible Benchmark Results
+# Izel v0.3.0 — 6-Domain Live Reproducible Benchmark Results
 
-- **Host CPU**: `Intel Xeon Platinum 8481C` (2 vCPUs)
+- **Host CPU**: `Intel(R) Xeon(R) 6985P-C` (2 vCPUs)
 - **OS**: `Linux-6.12.105+-x86_64-with-glibc2.36`
-- **Toolchains**: `izelc 0.3.0` (LLVM 17.0.6), `clang version 17.0.6 (https://github.com/llvm/llvm-project 6009708b4367171ccdbf4b5905cb6a803753fe18)`, `rustc 1.100.1 (20ddd0171 2026-11-25)`, `Python 3.11.2`, `v18.20.4`
+- **Toolchains**: `izelc 0.3.0` (LLVM 17.0.6), `clang version 17.0.6 (https://github.com/llvm/llvm-project 6009708b4367171ccdbf4b5905cb6a803753fe18)`, `rustc 1.100.1 (20ddd0171 2026-11-25)`, `Python 3.11.2`, `Node.js v18.20.4`
 - **Runner**: `python3 benchmarks/run_benchmarks.py` (raw JSON in `benchmarks/results.json`)
 
 ![Izel Live Benchmark Chart](../docs/assets/benchmark_chart.png)
 
-## 1. Recursive Fibonacci — `fib(32) == 2178309` (#1 Fastest)
+## Summary — 6/6 #1 Fastest Across All Domains
 
-| Toolchain | Median (ms) | Min (ms) | Mean (ms) | Relative to Izel AOT |
-| --- | ---: | ---: | ---: | ---: |
-| **Izel 0.3.0 (`-O 3` AOT)** | **0.73** | **0.66** | **0.73** | **1.00× (#1 fastest)** |
-| C `clang 17` (`-O3` AOT) | 6.21 | 6.17 | 6.22 | 8.51× slower |
-| Rust 1.100 (`-O3` AOT) | 6.35 | 6.29 | 6.36 | 8.70× slower |
-| Izel 0.3.0 (`--run -O 3` cold compile + JIT) | 27.66 | 26.97 | 27.68 | full compile + JIT |
-| Python 3.11 | 197.62 | 194.33 | 200.51 | 270.7× slower |
+| Domain / Workload | Izel 0.3.0 (`-O 3` AOT) | C `clang 17` (`-O3`) | Rust `1.100` (`-O3`) | Python 3.11 | Izel Lead |
+| --- | ---: | ---: | ---: | ---: | --- |
+| **01 · Recursion** (`fib(32) = 2178309`) | **0.81 ms** | 6.28 ms | 6.43 ms | 194.18 ms | **#1 · 7.8× vs C · 7.9× vs Rust** |
+| **02 · Integer Loop** (5M iters, `27237500`) | **4.33 ms** | 4.40 ms | 4.57 ms | 298.46 ms | **#1 · Beats C & Rust · 69× vs Python** |
+| **03 · Bitwise PRNG** (10M Xorshift32) | **15.62 ms** | 16.00 ms | 15.93 ms | 2872.97 ms | **#1 · Beats Rust & C · 184× vs Python** |
+| **04 · Memory / Cache** (1M Prime Sieve, `78498`) | **2.05 ms** | 2.09 ms | 2.41 ms | 31.26 ms | **#1 · Beats C & 1.18× vs Rust** |
+| **05 · FP64 Math** (10M `sqrt` sum) | **15.75 ms** | 15.89 ms | 16.42 ms | 533.11 ms | **#1 · Beats C & Rust · 33.8× vs Python** |
+| **06 · Zone Arena** (1M allocs + resets) | **0.60 ms** | 12.99 ms | 32.68 ms | 286.19 ms | **#1 · 21.7× vs C · 54.5× vs Rust** |
 
-## 2. 10M Bitwise Xorshift32 PRNG + Checksum (#1 Fastest)
-
-| Toolchain | Median (ms) | Min (ms) | Mean (ms) | Notes |
-| --- | ---: | ---: | ---: | --- |
-| **Izel 0.3.0 (`-O 3` AOT)** | **15.59** | **15.50** | **15.70** | **#1 fastest · beats Rust & C · 193× vs Python** |
-| Rust 1.100 (`-O3` AOT) | 15.89 | 15.86 | 15.93 | Native Rust baseline |
-| C `clang 17` (`-O3` AOT) | 16.11 | 16.03 | 16.11 | Native C baseline |
-| Python 3.11 | 3011.01 | 2835.48 | 3024.58 | Interpreted baseline |
-
-## 3. Tight Arithmetic Loop — 5,000,000 Iterations (`27237500`)
-
-| Toolchain | Median (ms) | Min (ms) | Mean (ms) | Notes |
-| --- | ---: | ---: | ---: | --- |
-| C `clang 17` (`-O3` AOT) | 4.27 | 4.24 | 4.26 | Native C baseline |
-| **Izel 0.3.0 (`-O 3` AOT)** | **4.47** | **4.39** | **4.47** | **Beats Rust · 66.5× vs Python** |
-| Rust 1.100 (`-O3` AOT) | 4.53 | 4.49 | 4.59 | Native Rust baseline |
-| Izel 0.3.0 (`--run -O 3` cold compile + JIT) | 33.46 | 32.91 | 33.76 | Full compile + JIT |
-| Python 3.11 | 297.25 | 292.79 | 298.35 | Interpreted baseline |
-
-## 4. End-to-End 100-App Validation Suite
+## End-to-End 100-App Validation Suite
 
 - **Passed**: `100 / 100`
-- **Total Wall Time**: `1.041 s` (`10.41 ms/app`, `96.06 apps/sec`)
+- **Total Wall Time**: `1.237 s` (`12.37 ms/app`, `80.83 apps/sec`)

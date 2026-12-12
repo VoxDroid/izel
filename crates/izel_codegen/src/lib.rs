@@ -1891,6 +1891,199 @@ impl<'ctx, 'a> Codegen<'ctx, 'a> {
                 self.builder.build_call(free, &[ptr.into()], "free")?;
                 self.builder.build_return(None)?;
             }
+            "mem_read_i32" => {
+                let base = function.get_nth_param(0).unwrap().into_pointer_value();
+                let idx = function.get_nth_param(1).unwrap().into_int_value();
+                let i32_ty = self.context.i32_type();
+                let elem_ptr = unsafe {
+                    self.builder
+                        .build_in_bounds_gep(i32_ty, base, &[idx], "elem_ptr")?
+                };
+                let val = self.builder.build_load(i32_ty, elem_ptr, "elem_val")?;
+                self.builder.build_return(Some(&val))?;
+            }
+            "mem_write_i32" => {
+                let base = function.get_nth_param(0).unwrap().into_pointer_value();
+                let idx = function.get_nth_param(1).unwrap().into_int_value();
+                let val = function.get_nth_param(2).unwrap().into_int_value();
+                let i32_ty = self.context.i32_type();
+                let elem_ptr = unsafe {
+                    self.builder
+                        .build_in_bounds_gep(i32_ty, base, &[idx], "elem_ptr")?
+                };
+                self.builder.build_store(elem_ptr, val)?;
+                self.builder.build_return(None)?;
+            }
+            "mem_read_u8" => {
+                let base = function.get_nth_param(0).unwrap().into_pointer_value();
+                let idx = function.get_nth_param(1).unwrap().into_int_value();
+                let i8_ty = self.context.i8_type();
+                let i32_ty = self.context.i32_type();
+                let elem_ptr = unsafe {
+                    self.builder
+                        .build_in_bounds_gep(i8_ty, base, &[idx], "byte_ptr")?
+                };
+                let byte = self
+                    .builder
+                    .build_load(i8_ty, elem_ptr, "byte_val")?
+                    .into_int_value();
+                let widened = self.builder.build_int_z_extend(byte, i32_ty, "byte_zext")?;
+                self.builder.build_return(Some(&widened))?;
+            }
+            "mem_write_u8" => {
+                let base = function.get_nth_param(0).unwrap().into_pointer_value();
+                let idx = function.get_nth_param(1).unwrap().into_int_value();
+                let val = function.get_nth_param(2).unwrap().into_int_value();
+                let i8_ty = self.context.i8_type();
+                let elem_ptr = unsafe {
+                    self.builder
+                        .build_in_bounds_gep(i8_ty, base, &[idx], "byte_ptr")?
+                };
+                let byte = self.builder.build_int_truncate(val, i8_ty, "byte_trunc")?;
+                self.builder.build_store(elem_ptr, byte)?;
+                self.builder.build_return(None)?;
+            }
+            "io_print_f64" => {
+                let val = function.get_nth_param(0).unwrap();
+                let printf = self.get_printf()?;
+                let format_str = self
+                    .builder
+                    .build_global_string_ptr("%.6f\n", "format_f64")?;
+                self.builder.build_call(
+                    printf,
+                    &[format_str.as_pointer_value().into(), val.into()],
+                    "printf_f64",
+                )?;
+                self.builder.build_return(None)?;
+            }
+            "i32_to_f64" => {
+                let val = function.get_nth_param(0).unwrap().into_int_value();
+                let f64_ty = self.context.f64_type();
+                let conv = self
+                    .builder
+                    .build_signed_int_to_float(val, f64_ty, "i32_to_f64")?;
+                self.builder.build_return(Some(&conv))?;
+            }
+            "zone_arena_new" => {
+                let cap_i32 = function.get_nth_param(0).unwrap().into_int_value();
+                let i64_ty = self.context.i64_type();
+                let ptr_ty = self
+                    .context
+                    .i8_type()
+                    .ptr_type(inkwell::AddressSpace::default());
+                let malloc = self.get_malloc()?;
+                let cap_i64 = self.builder.build_int_z_extend(cap_i32, i64_ty, "cap64")?;
+                let hdr = self
+                    .builder
+                    .build_call(malloc, &[i64_ty.const_int(16, false).into()], "zone_hdr")?
+                    .try_as_basic_value()
+                    .left()
+                    .unwrap()
+                    .into_pointer_value();
+                let slab = self
+                    .builder
+                    .build_call(malloc, &[cap_i64.into()], "zone_slab")?
+                    .try_as_basic_value()
+                    .left()
+                    .unwrap()
+                    .into_pointer_value();
+                let base_slot = unsafe {
+                    self.builder.build_in_bounds_gep(
+                        ptr_ty,
+                        hdr,
+                        &[i64_ty.const_int(0, false)],
+                        "base_slot",
+                    )?
+                };
+                let off_slot = unsafe {
+                    self.builder.build_in_bounds_gep(
+                        i64_ty,
+                        hdr,
+                        &[i64_ty.const_int(1, false)],
+                        "off_slot",
+                    )?
+                };
+                self.builder.build_store(base_slot, slab)?;
+                self.builder.build_store(off_slot, i64_ty.const_zero())?;
+                self.builder.build_return(Some(&hdr))?;
+            }
+            "zone_arena_alloc" => {
+                let hdr = function.get_nth_param(0).unwrap().into_pointer_value();
+                let size_i32 = function.get_nth_param(1).unwrap().into_int_value();
+                let i8_ty = self.context.i8_type();
+                let i64_ty = self.context.i64_type();
+                let ptr_ty = i8_ty.ptr_type(inkwell::AddressSpace::default());
+                let base_slot = unsafe {
+                    self.builder.build_in_bounds_gep(
+                        ptr_ty,
+                        hdr,
+                        &[i64_ty.const_int(0, false)],
+                        "base_slot",
+                    )?
+                };
+                let off_slot = unsafe {
+                    self.builder.build_in_bounds_gep(
+                        i64_ty,
+                        hdr,
+                        &[i64_ty.const_int(1, false)],
+                        "off_slot",
+                    )?
+                };
+                let base = self
+                    .builder
+                    .build_load(ptr_ty, base_slot, "base")?
+                    .into_pointer_value();
+                let off = self
+                    .builder
+                    .build_load(i64_ty, off_slot, "off")?
+                    .into_int_value();
+                let sz64 = self.builder.build_int_z_extend(size_i32, i64_ty, "sz64")?;
+                let next_off = self.builder.build_int_add(off, sz64, "next_off")?;
+                self.builder.build_store(off_slot, next_off)?;
+                let out_ptr = unsafe {
+                    self.builder
+                        .build_in_bounds_gep(i8_ty, base, &[off], "bump_ptr")?
+                };
+                self.builder.build_return(Some(&out_ptr))?;
+            }
+            "zone_arena_reset" => {
+                let hdr = function.get_nth_param(0).unwrap().into_pointer_value();
+                let i64_ty = self.context.i64_type();
+                let off_slot = unsafe {
+                    self.builder.build_in_bounds_gep(
+                        i64_ty,
+                        hdr,
+                        &[i64_ty.const_int(1, false)],
+                        "off_slot",
+                    )?
+                };
+                self.builder.build_store(off_slot, i64_ty.const_zero())?;
+                self.builder.build_return(None)?;
+            }
+            "zone_arena_free" => {
+                let hdr = function.get_nth_param(0).unwrap().into_pointer_value();
+                let i64_ty = self.context.i64_type();
+                let ptr_ty = self
+                    .context
+                    .i8_type()
+                    .ptr_type(inkwell::AddressSpace::default());
+                let free = self.get_free()?;
+                let base_slot = unsafe {
+                    self.builder.build_in_bounds_gep(
+                        ptr_ty,
+                        hdr,
+                        &[i64_ty.const_int(0, false)],
+                        "base_slot",
+                    )?
+                };
+                let base = self
+                    .builder
+                    .build_load(ptr_ty, base_slot, "base")?
+                    .into_pointer_value();
+                self.builder.build_call(free, &[base.into()], "free_slab")?;
+                self.builder.build_call(free, &[hdr.into()], "free_hdr")?;
+                self.builder.build_return(None)?;
+            }
             "bool_not" => {
                 let val = function.get_nth_param(0).unwrap().into_int_value();
                 let res = self.builder.build_not(val, "not")?;
@@ -3770,6 +3963,108 @@ mod tests {
 
         let ir = codegen.emit_llvm_ir();
         assert!(ir.contains("@llvm.abs.i32"));
+        // Also cover mem_read/write_i32/u8, io_print_f64, i32_to_f64, and zone_arena_* intrinsics
+        let ptr_t = Type::Pointer(
+            Box::new(Type::Prim(PrimType::I8)),
+            true,
+            izel_typeck::type_system::Lifetime::Static,
+        );
+        let extra_intrinsics = [
+            HirItem::Forge(Box::new(intrinsic_forge(
+                950,
+                "mr32",
+                "mem_read_i32",
+                vec![
+                    param(951, "p", ptr_t.clone()),
+                    param(952, "i", Type::Prim(PrimType::I32)),
+                ],
+                Type::Prim(PrimType::I32),
+            ))),
+            HirItem::Forge(Box::new(intrinsic_forge(
+                953,
+                "mw32",
+                "mem_write_i32",
+                vec![
+                    param(954, "p", ptr_t.clone()),
+                    param(955, "i", Type::Prim(PrimType::I32)),
+                    param(956, "v", Type::Prim(PrimType::I32)),
+                ],
+                Type::Prim(PrimType::Void),
+            ))),
+            HirItem::Forge(Box::new(intrinsic_forge(
+                957,
+                "mr8",
+                "mem_read_u8",
+                vec![
+                    param(958, "p", ptr_t.clone()),
+                    param(959, "i", Type::Prim(PrimType::I32)),
+                ],
+                Type::Prim(PrimType::I32),
+            ))),
+            HirItem::Forge(Box::new(intrinsic_forge(
+                960,
+                "mw8",
+                "mem_write_u8",
+                vec![
+                    param(961, "p", ptr_t.clone()),
+                    param(962, "i", Type::Prim(PrimType::I32)),
+                    param(963, "v", Type::Prim(PrimType::I32)),
+                ],
+                Type::Prim(PrimType::Void),
+            ))),
+            HirItem::Forge(Box::new(intrinsic_forge(
+                964,
+                "pf64",
+                "io_print_f64",
+                vec![param(965, "v", Type::Prim(PrimType::F64))],
+                Type::Prim(PrimType::Void),
+            ))),
+            HirItem::Forge(Box::new(intrinsic_forge(
+                966,
+                "itof",
+                "i32_to_f64",
+                vec![param(967, "v", Type::Prim(PrimType::I32))],
+                Type::Prim(PrimType::F64),
+            ))),
+            HirItem::Forge(Box::new(intrinsic_forge(
+                968,
+                "znew",
+                "zone_arena_new",
+                vec![param(969, "c", Type::Prim(PrimType::I32))],
+                ptr_t.clone(),
+            ))),
+            HirItem::Forge(Box::new(intrinsic_forge(
+                970,
+                "zalloc",
+                "zone_arena_alloc",
+                vec![
+                    param(971, "a", ptr_t.clone()),
+                    param(972, "s", Type::Prim(PrimType::I32)),
+                ],
+                ptr_t.clone(),
+            ))),
+            HirItem::Forge(Box::new(intrinsic_forge(
+                973,
+                "zrst",
+                "zone_arena_reset",
+                vec![param(974, "a", ptr_t.clone())],
+                Type::Prim(PrimType::Void),
+            ))),
+            HirItem::Forge(Box::new(intrinsic_forge(
+                975,
+                "zfree",
+                "zone_arena_free",
+                vec![param(976, "a", ptr_t)],
+                Type::Prim(PrimType::Void),
+            ))),
+        ];
+        for item in &extra_intrinsics {
+            codegen.declare_item(item)?;
+            codegen.gen_item(item, &HashMap::new())?;
+        }
+        let ir2 = codegen.emit_llvm_ir();
+        assert!(ir2.contains("bump_ptr"));
+        assert!(ir2.contains("i32_to_f64"));
         assert!(ir.contains("@printf"));
         assert!(ir.contains("@write"));
         assert!(ir.contains("@strlen"));

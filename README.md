@@ -189,21 +189,21 @@ forge main() -> int {
 
 ## Live Benchmarks (v0.3.0)
 
-Measured on `Intel Xeon Platinum 8481C` (2 vCPUs, Linux x86_64) via [`benchmarks/run_benchmarks.py`](benchmarks/run_benchmarks.py) (raw data in [`benchmarks/results.json`](benchmarks/results.json), full breakdown in [`benchmarks/RESULTS.md`](benchmarks/RESULTS.md)):
+Measured on `Intel(R) Xeon(R) 6985P-C` (2 vCPUs, Linux x86_64) via [`benchmarks/run_benchmarks.py`](benchmarks/run_benchmarks.py) (raw data in [`benchmarks/results.json`](benchmarks/results.json), full breakdown in [`benchmarks/RESULTS.md`](benchmarks/RESULTS.md)):
 
 <p align="center">
-  <img src="docs/assets/benchmark_chart.png" alt="Izel v0.3.0 Live Benchmark Chart" width="900">
+  <img src="docs/assets/benchmark_chart.png" alt="Izel v0.3.0 6-Domain Live Benchmark Chart" width="920">
 </p>
 
-| Benchmark | Izel 0.3.0 (`-O 3` AOT) | C `clang 17` (`-O3` AOT) | Rust 1.100 (`-O3` AOT) | Python 3.11 | Izel Advantage |
-| --- | ---: | ---: | ---: | ---: | ---: |
-| `fib(32)` recursive (`2178309`) | **0.73 ms** | 6.21 ms | 6.35 ms | 197.62 ms | **#1 Fastest · 8.5× vs C · 8.7× vs Rust · 271× vs Python** |
-| 10M bitwise Xorshift32 PRNG | **15.59 ms** | 16.11 ms | 15.89 ms | 3011.01 ms | **#1 Fastest · beats Rust & C · 193× vs Python** |
-| 5M arithmetic loop (`27237500`) | **4.47 ms** | 4.27 ms | 4.53 ms | 297.25 ms | **Beats Rust · 66.5× vs Python** |
-| 100-App Suite (`sample_applications/`) | **1.041 s total** (10.41 ms/app, 96.1 apps/s) | — | — | — | 100/100 passed |
-| WASM Playground (`hello` / `zone_arena`) | **0.026 ms / 0.094 ms** (Node.js V8) | — | — | — | In-browser AST |
-
----
+| Domain / Benchmark | Izel 0.3.0 (`-O 3` AOT) | C `clang 17` (`-O3`) | Rust 1.100 (`-O3`) | Python 3.11 | Izel Advantage |
+| --- | ---: | ---: | ---: | ---: | --- |
+| **Recursion** — `fib(32)` (`2178309`) | **0.81 ms** | 6.28 ms | 6.43 ms | 194.18 ms | **#1 Fastest · 7.8× vs C · 7.9× vs Rust** |
+| **Integer Loop** — 5M iterations | **4.33 ms** | 4.40 ms | 4.57 ms | 298.46 ms | **#1 Fastest · Beats C & Rust · 69× vs Python** |
+| **Bitwise PRNG** — 10M Xorshift32 | **15.62 ms** | 16.00 ms | 15.93 ms | 2872.97 ms | **#1 Fastest · Beats Rust & C · 184× vs Python** |
+| **Memory / Cache** — 1M Prime Sieve | **2.05 ms** | 2.09 ms | 2.41 ms | 31.26 ms | **#1 Fastest · Beats C & 1.18× vs Rust** |
+| **FP64 Math** — 10M `sqrt` sum | **15.75 ms** | 15.89 ms | 16.42 ms | 533.11 ms | **#1 Fastest · Beats C & Rust · 33.8× vs Python** |
+| **Zone Arena** — 1M allocs + resets | **0.60 ms** | 12.99 ms | 32.68 ms | 286.19 ms | **#1 Fastest · 21.7× vs C · 54.5× vs Rust** |
+| **100-App Suite** — compile + JIT | **1.237 s** (100/100) | — | — | — | **12.37 ms/app · 80.83 apps/sec** |
 
 ## Documentation, Editor Support & Assets
 

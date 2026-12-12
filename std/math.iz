@@ -1,0 +1,17 @@
+@intrinsic("i32_abs")
+forge abs(val: int) -> int
+
+@intrinsic("f64_sqrt")
+forge sqrt(val: f64) -> f64
+
+@intrinsic("f64_ceil")
+forge ceil(val: f64) -> f64
+
+@intrinsic("f64_floor")
+forge floor(val: f64) -> f64
+
+@intrinsic("i32_to_f64")
+forge to_f64(val: int) -> f64
+
+@intrinsic("simd_i32x4_sum")
+forge simd_sum4(a: int, b: int, c: int, d: int) -> int

@@ -1,0 +1,24 @@
+draw std/io
+draw std/mem
+
+forge main() -> int {
+    let arena = zone_new(16000000)
+    let ~total = 0
+    let ~round = 0
+    let ~i = 0
+    while round < 10 {
+        i = 0
+        while i < 100000 {
+            let node = zone_alloc(arena, 16)
+            write_i32(node, 0, i)
+            write_i32(node, 1, i * 3 + 1)
+            total += (read_i32(node, 0) ^ read_i32(node, 1)) & 1023
+            i += 1
+        }
+        zone_reset(arena)
+        round += 1
+    }
+    zone_free(arena)
+    println_int(total)
+    give 0
+}

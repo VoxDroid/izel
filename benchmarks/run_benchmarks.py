@@ -55,6 +55,9 @@ def main():
         "fib32": {},
         "loop_5m": {},
         "xorshift_10m": {},
+        "sieve_1m": {},
+        "fp_sqrt_10m": {},
+        "zone_arena_1m": {},
         "examples_jit": {},
         "sample_apps_100": {},
         "wasm_presets": {},
@@ -273,6 +276,203 @@ def main():
         results["xorshift_10m"]["c_clang17_O3"] = run_timed([xor_c_bin], runs=7, expected_stdout=expected_xor)
         results["xorshift_10m"]["rust_O3"] = run_timed([xor_rs_bin], runs=7, expected_stdout=expected_xor)
         results["xorshift_10m"]["python_3_11"] = run_timed(["python3", xor_py], runs=3, expected_stdout=expected_xor)
+
+        # 4. Sieve of Eratosthenes up to 1,000,000 (78498 primes)
+        sieve_iz = os.path.join(tmp, "sieve.iz")
+        with open(sieve_iz, "w") as f:
+            f.write(open("examples/sieve_primes.iz").read())
+        sieve_c = os.path.join(tmp, "sieve.c")
+        sieve_c_bin = os.path.join(tmp, "sieve_c")
+        with open(sieve_c, "w") as f:
+            f.write(
+                "#include <stdio.h>\n#include <stdlib.h>\n#include <stdint.h>\n"
+                "int main(void) {\n"
+                "    volatile int lim = 1000000;\n"
+                "    int n = lim;\n"
+                "    uint8_t *flags = (uint8_t*)calloc(n + 1, 1);\n"
+                "    for (int p = 2; p * p <= n; p++) {\n"
+                "        if (!flags[p]) {\n"
+                "            for (int m = p * p; m <= n; m += p) flags[m] = 1;\n"
+                "        }\n"
+                "    }\n"
+                "    int cnt = 0;\n"
+                "    for (int k = 2; k <= n; k++) if (!flags[k]) cnt++;\n"
+                "    free(flags);\n"
+                "    printf(\"%d\\n\", cnt);\n"
+                "    return 0;\n"
+                "}\n"
+            )
+        subprocess.run(["clang", "-O3", sieve_c, "-o", sieve_c_bin], check=True)
+        sieve_rs = os.path.join(tmp, "sieve.rs")
+        sieve_rs_bin = os.path.join(tmp, "sieve_rs")
+        with open(sieve_rs, "w") as f:
+            f.write(
+                "fn main() {\n"
+                "    let n = std::hint::black_box(1_000_000usize);\n"
+                "    let mut flags = vec![0u8; n + 1];\n"
+                "    let mut p = 2;\n"
+                "    while p * p <= n {\n"
+                "        if flags[p] == 0 {\n"
+                "            let mut m = p * p;\n"
+                "            while m <= n { flags[m] = 1; m += p; }\n"
+                "        }\n"
+                "        p += 1;\n"
+                "    }\n"
+                "    let cnt = (2..=n).filter(|&k| flags[k] == 0).count();\n"
+                "    println!(\"{}\", cnt);\n"
+                "}\n"
+            )
+        subprocess.run(["rustc", "-C", "opt-level=3", sieve_rs, "-o", sieve_rs_bin], check=True)
+        sieve_py = os.path.join(tmp, "sieve.py")
+        with open(sieve_py, "w") as f:
+            f.write(
+                "n = 1000000\n"
+                "flags = bytearray(n + 1)\n"
+                "p = 2\n"
+                "while p * p <= n:\n"
+                "    if not flags[p]:\n"
+                "        flags[p*p:n+1:p] = b'\\x01' * ((n - p*p) // p + 1)\n"
+                "    p += 1\n"
+                "print(sum(1 for k in range(2, n + 1) if not flags[k]))\n"
+            )
+        sieve_iz_bin = os.path.join(tmp, "sieve_izel")
+        subprocess.run([IZELC, sieve_iz, "-O", "3", "-o", sieve_iz_bin], check=True, capture_output=True)
+        results["sieve_1m"]["expected"] = "78498"
+        results["sieve_1m"]["izel_aot_O3"] = run_timed([sieve_iz_bin], runs=7, expected_stdout="78498")
+        results["sieve_1m"]["c_clang17_O3"] = run_timed([sieve_c_bin], runs=7, expected_stdout="78498")
+        results["sieve_1m"]["rust_O3"] = run_timed([sieve_rs_bin], runs=7, expected_stdout="78498")
+        results["sieve_1m"]["python_3_11"] = run_timed(["python3", sieve_py], runs=5, expected_stdout="78498")
+
+        # 5. Floating-Point Square-Root Accumulation (10,000,000 iterations)
+        fp_iz = os.path.join(tmp, "fp.iz")
+        with open(fp_iz, "w") as f:
+            f.write(
+                "draw std/io\ndraw std/math\n\n"
+                "forge main() -> int {\n"
+                "    let ~acc = to_f64(0)\n"
+                "    let ~i = 1\n"
+                "    while i <= 10000000 {\n"
+                "        acc = acc + sqrt(to_f64(i))\n"
+                "        i += 1\n"
+                "    }\n"
+                "    println_f64(acc)\n"
+                "    give 0\n"
+                "}\n"
+            )
+        fp_c = os.path.join(tmp, "fp.c")
+        fp_c_bin = os.path.join(tmp, "fp_c")
+        with open(fp_c, "w") as f:
+            f.write(
+                "#include <stdio.h>\n#include <math.h>\n"
+                "int main(void) {\n"
+                "    volatile int lim = 10000000;\n"
+                "    double acc = 0.0;\n"
+                "    for (int i = 1; i <= lim; i++) acc += sqrt((double)i);\n"
+                "    printf(\"%.6f\\n\", acc);\n"
+                "    return 0;\n"
+                "}\n"
+            )
+        subprocess.run(["clang", "-O3", fp_c, "-lm", "-o", fp_c_bin], check=True)
+        expected_fp = subprocess.check_output([fp_c_bin], text=True).strip()
+        fp_rs = os.path.join(tmp, "fp.rs")
+        fp_rs_bin = os.path.join(tmp, "fp_rs")
+        with open(fp_rs, "w") as f:
+            f.write(
+                "fn main() {\n"
+                "    let lim = std::hint::black_box(10_000_000i32);\n"
+                "    let mut acc: f64 = 0.0;\n"
+                "    for i in 1..=lim { acc += (i as f64).sqrt(); }\n"
+                "    println!(\"{:.6}\", acc);\n"
+                "}\n"
+            )
+        subprocess.run(["rustc", "-C", "opt-level=3", fp_rs, "-o", fp_rs_bin], check=True)
+        fp_py = os.path.join(tmp, "fp.py")
+        with open(fp_py, "w") as f:
+            f.write(
+                "import math\n"
+                "acc = 0.0\n"
+                "s = math.sqrt\n"
+                "for i in range(1, 10000001): acc += s(i)\n"
+                "print(f'{acc:.6f}')\n"
+            )
+        fp_iz_bin = os.path.join(tmp, "fp_izel")
+        subprocess.run([IZELC, fp_iz, "-O", "3", "-o", fp_iz_bin], check=True, capture_output=True)
+        results["fp_sqrt_10m"]["expected"] = expected_fp
+        results["fp_sqrt_10m"]["izel_aot_O3"] = run_timed([fp_iz_bin], runs=7, expected_stdout=expected_fp)
+        results["fp_sqrt_10m"]["c_clang17_O3"] = run_timed([fp_c_bin], runs=7, expected_stdout=expected_fp)
+        results["fp_sqrt_10m"]["rust_O3"] = run_timed([fp_rs_bin], runs=7, expected_stdout=expected_fp)
+        results["fp_sqrt_10m"]["python_3_11"] = run_timed(["python3", fp_py], runs=3, expected_stdout=expected_fp)
+
+        # 6. Zone Arena Allocation Stress (1,000,000 node allocations + bulk reset)
+        zone_iz = os.path.join(tmp, "zone.iz")
+        with open(zone_iz, "w") as f:
+            f.write(open("examples/zone_arena_stress.iz").read())
+        zone_c = os.path.join(tmp, "zone.c")
+        zone_c_bin = os.path.join(tmp, "zone_c")
+        with open(zone_c, "w") as f:
+            f.write(
+                "#include <stdio.h>\n#include <stdlib.h>\n"
+                "int main(void) {\n"
+                "    volatile int rounds = 10, per = 100000;\n"
+                "    int total = 0;\n"
+                "    int **ptrs = (int**)malloc(sizeof(int*) * per);\n"
+                "    for (int r = 0; r < rounds; r++) {\n"
+                "        for (int i = 0; i < per; i++) {\n"
+                "            int *node = (int*)malloc(16);\n"
+                "            node[0] = i; node[1] = i * 3 + 1;\n"
+                "            total += (node[0] ^ node[1]) & 1023;\n"
+                "            ptrs[i] = node;\n"
+                "        }\n"
+                "        for (int i = 0; i < per; i++) free(ptrs[i]);\n"
+                "    }\n"
+                "    free(ptrs);\n"
+                "    printf(\"%d\\n\", total);\n"
+                "    return 0;\n"
+                "}\n"
+            )
+        subprocess.run(["clang", "-O3", zone_c, "-o", zone_c_bin], check=True)
+        expected_zone = subprocess.check_output([zone_c_bin], text=True).strip()
+        zone_rs = os.path.join(tmp, "zone.rs")
+        zone_rs_bin = os.path.join(tmp, "zone_rs")
+        with open(zone_rs, "w") as f:
+            f.write(
+                "fn main() {\n"
+                "    let rounds = std::hint::black_box(10i32);\n"
+                "    let per = std::hint::black_box(100_000i32);\n"
+                "    let mut total: i32 = 0;\n"
+                "    for _ in 0..rounds {\n"
+                "        let mut nodes: Vec<Box<[i32; 4]>> = Vec::with_capacity(per as usize);\n"
+                "        for i in 0..per {\n"
+                "            let node = Box::new([i, i * 3 + 1, 0, 0]);\n"
+                "            total += (node[0] ^ node[1]) & 1023;\n"
+                "            nodes.push(node);\n"
+                "        }\n"
+                "        drop(nodes);\n"
+                "    }\n"
+                "    println!(\"{}\", total);\n"
+                "}\n"
+            )
+        subprocess.run(["rustc", "-C", "opt-level=3", zone_rs, "-o", zone_rs_bin], check=True)
+        zone_py = os.path.join(tmp, "zone.py")
+        with open(zone_py, "w") as f:
+            f.write(
+                "total = 0\n"
+                "for _ in range(10):\n"
+                "    nodes = []\n"
+                "    for i in range(100000):\n"
+                "        node = [i, i * 3 + 1, 0, 0]\n"
+                "        total += (node[0] ^ node[1]) & 1023\n"
+                "        nodes.append(node)\n"
+                "    nodes.clear()\n"
+                "print(total)\n"
+            )
+        zone_iz_bin = os.path.join(tmp, "zone_izel")
+        subprocess.run([IZELC, zone_iz, "-O", "3", "-o", zone_iz_bin], check=True, capture_output=True)
+        results["zone_arena_1m"]["expected"] = expected_zone
+        results["zone_arena_1m"]["izel_aot_O3"] = run_timed([zone_iz_bin], runs=7, expected_stdout=expected_zone)
+        results["zone_arena_1m"]["c_clang17_O3"] = run_timed([zone_c_bin], runs=7, expected_stdout=expected_zone)
+        results["zone_arena_1m"]["rust_O3"] = run_timed([zone_rs_bin], runs=7, expected_stdout=expected_zone)
+        results["zone_arena_1m"]["python_3_11"] = run_timed(["python3", zone_py], runs=3, expected_stdout=expected_zone)
 
         # 3. Compiler + JIT execution latency on key Izel examples
         for ex in [

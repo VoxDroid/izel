@@ -1,0 +1,13 @@
+draw std/io
+draw std/math
+
+forge main() -> int {
+    let ~acc = to_f64(0)
+    let ~i = 1
+    while i <= 10000000 {
+        acc = acc + sqrt(to_f64(i))
+        i += 1
+    }
+    println_f64(acc)
+    give 0
+}
