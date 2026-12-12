@@ -17,7 +17,7 @@
       <a class="brand" href="index.html">
         <img class="brand-mark" src="assets/izel_icon.png" alt="Izel logo" width="32" height="32">
         <span class="brand-name">izel</span>
-        <span class="brand-ver">v0.5.0</span>
+        <span class="brand-ver">v0.5.1</span>
       </a>
       <nav class="main-nav" aria-label="Primary navigation">
         <a class="nav-link active" href="index.html">Overview</a>
@@ -41,7 +41,7 @@
         <div class="hero-kicker">
           <strong>IZEL LANGUAGE</strong>
           <span>&middot;</span>
-          <span>SYSTEMS COMPILER v0.5.0 · STAGE-3 SELF-HOSTED</span>
+          <span>SYSTEMS COMPILER v0.5.1 · STAGE-3 SELF-HOSTED</span>
         </div>
         <h1 class="hero-title">
           Systems code with <em>algebraic effects</em>, proof witnesses, and deterministic zones.
@@ -354,10 +354,10 @@ forge elapsed(start: i64) -> i64 ! Clock {
           <span class="index-cell-arrow">Launch Playground &rarr;</span>
         </a>
 
-        <a class="index-cell" href="https://github.com/VoxDroid/izel/releases/tag/v0.5.0" target="_blank" rel="noopener">
+        <a class="index-cell" href="https://github.com/VoxDroid/izel/releases/tag/v0.5.1" target="_blank" rel="noopener">
           <div class="index-cell-head">
             <img src="assets/icon_terminal.png" alt="" width="28" height="28">
-            <h3>Release v0.5.0</h3>
+            <h3>Release v0.5.1</h3>
           </div>
           <p>Download prebuilt release archives, checksums, and release notes directly from GitHub Releases.</p>
           <span class="index-cell-arrow">View Release &rarr;</span>
@@ -486,7 +486,7 @@ forge elapsed(start: i64) -> i64 ! Clock {
             <h2>Bit-for-Bit Stage-3 == Stage-4 Convergence</h2>
           </div>
           <p class="section-lead">
-            Izel's pure-Izel compiler (<code>compiler/izelc.iz</code>, 2,384 lines) compiles itself into LLVM IR and links
+            Izel's pure-Izel compiler (<code>compiler/izelc.iz</code>, 2,807 lines) compiles itself into LLVM IR and links
             standalone 39 KB native ELF executables via <code>native_link_ll</code>, reaching an exact SHA-256 fixed point.
           </p>
         </div>
@@ -500,12 +500,12 @@ forge elapsed(start: i64) -> i64 ! Clock {
           <article class="pipe-stage">
             <span class="pipe-num">STAGE 2 &rarr; STAGE 3</span>
             <h3>izelc_stage2 &rarr; izelc_stage3</h3>
-            <p>Pure-Izel Stage-2 compiles all 1,918 statements of <code>compiler/izelc.iz</code> into <code>stage3.ll</code> and links <code>izelc_stage3</code> (39 KB).</p>
+            <p>Pure-Izel Stage-2 compiles all 2,252 statements of <code>compiler/izelc.iz</code> into <code>stage3.ll</code> and links <code>izelc_stage3</code> (39 KB).</p>
           </article>
           <article class="pipe-stage">
             <span class="pipe-num">STAGE 3 &rarr; STAGE 4</span>
             <h3>Bit-for-Bit Fixed Point</h3>
-            <p><code>izelc_stage3</code> compiles itself into <code>stage4.ll</code> with identical SHA-256: <code>500a06d77b2d…3ccc6859</code>.</p>
+            <p><code>izelc_stage3</code> compiles itself into <code>stage4.ll</code> with identical SHA-256: <code>f543fdf4b78f…6fca8e4a</code>.</p>
           </article>
         </div>
       </div>
@@ -528,7 +528,7 @@ forge elapsed(start: i64) -> i64 ! Clock {
         <a href="playground/">Playground</a>
         <a href="papers/Izel_Technical_Monograph_v0.4.0.pdf" target="_blank" rel="noopener">Monograph (PDF)</a>
         <a href="papers/Izel_Technical_Monograph_v0.4.0.docx" download>Monograph (DOCX)</a>
-        <a href="https://github.com/VoxDroid/izel/releases/tag/v0.5.0" target="_blank" rel="noopener">Release v0.5.0</a>
+        <a href="https://github.com/VoxDroid/izel/releases/tag/v0.5.1" target="_blank" rel="noopener">Release v0.5.1</a>
         <a href="https://github.com/VoxDroid/izel" target="_blank" rel="noopener">GitHub</a>
       </div>
       <div class="colophon-meta">
