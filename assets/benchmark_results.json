@@ -3,7 +3,7 @@
     "platform": "Linux-6.12.105+-x86_64-with-glibc2.36",
     "arch": "x86_64",
     "cpus": 2,
-    "cpu_model": "Intel(R) Xeon(R) Platinum 8481C",
+    "cpu_model": "Intel(R) Xeon(R) 6985P-C",
     "izelc": "izelc 0.3.0",
     "rustc": "rustc 1.100.1 (20ddd0171 2026-11-25)",
     "clang": "clang version 17.0.6 (https://github.com/llvm/llvm-project 6009708b4367171ccdbf4b5905cb6a803753fe18)",
@@ -11,120 +11,132 @@
     "node": "v18.20.4"
   },
   "fib32": {
+    "izel_aot_O3": {
+      "median_ms": 0.74,
+      "mean_ms": 0.73,
+      "min_ms": 0.67,
+      "runs": 7
+    },
     "izel_llvm17_jit_O3": {
-      "median_ms": 30.56,
-      "mean_ms": 30.66,
-      "min_ms": 30.16,
+      "median_ms": 27.44,
+      "mean_ms": 27.41,
+      "min_ms": 26.73,
       "runs": 7
     },
     "c_clang17_O3": {
-      "median_ms": 9.05,
-      "mean_ms": 8.98,
-      "min_ms": 8.79,
+      "median_ms": 6.12,
+      "mean_ms": 6.14,
+      "min_ms": 6.0,
       "runs": 7
     },
     "rust_O3": {
-      "median_ms": 8.83,
-      "mean_ms": 8.76,
-      "min_ms": 7.86,
+      "median_ms": 6.27,
+      "mean_ms": 6.27,
+      "min_ms": 6.24,
       "runs": 7
     },
     "python_3_11": {
-      "median_ms": 250.2,
-      "mean_ms": 249.96,
-      "min_ms": 247.16,
+      "median_ms": 191.82,
+      "mean_ms": 191.8,
+      "min_ms": 189.89,
       "runs": 5
     }
   },
   "loop_5m": {
     "expected_output": "27237500",
+    "izel_aot_O3": {
+      "median_ms": 4.23,
+      "mean_ms": 4.28,
+      "min_ms": 4.15,
+      "runs": 7
+    },
     "izel_llvm17_jit_O3": {
-      "median_ms": 22.52,
-      "mean_ms": 22.66,
-      "min_ms": 21.83,
+      "median_ms": 32.94,
+      "mean_ms": 33.11,
+      "min_ms": 32.77,
       "runs": 7
     },
     "c_clang17_O3": {
-      "median_ms": 5.65,
-      "mean_ms": 5.64,
-      "min_ms": 5.58,
+      "median_ms": 4.2,
+      "mean_ms": 4.21,
+      "min_ms": 4.19,
       "runs": 7
     },
     "rust_O3": {
-      "median_ms": 5.79,
-      "mean_ms": 5.79,
-      "min_ms": 5.7,
+      "median_ms": 4.41,
+      "mean_ms": 4.43,
+      "min_ms": 4.39,
       "runs": 7
     },
     "python_3_11": {
-      "median_ms": 395.84,
-      "mean_ms": 399.11,
-      "min_ms": 389.33,
+      "median_ms": 297.24,
+      "mean_ms": 298.74,
+      "min_ms": 294.31,
       "runs": 5
     }
   },
   "examples_jit": {
     "examples/hello.iz": {
-      "median_ms": 13.21,
-      "mean_ms": 13.45,
-      "min_ms": 12.82,
+      "median_ms": 12.04,
+      "mean_ms": 12.27,
+      "min_ms": 11.7,
       "runs": 7
     },
     "examples/advanced_witness_pipeline.iz": {
-      "median_ms": 14.01,
-      "mean_ms": 14.03,
-      "min_ms": 13.77,
+      "median_ms": 12.01,
+      "mean_ms": 12.02,
+      "min_ms": 11.9,
       "runs": 7
     },
     "examples/advanced_zone_arena.iz": {
-      "median_ms": 14.22,
-      "mean_ms": 14.21,
-      "min_ms": 13.73,
+      "median_ms": 12.39,
+      "mean_ms": 12.4,
+      "min_ms": 12.22,
       "runs": 7
     },
     "examples/advanced_shapes_ward.iz": {
-      "median_ms": 14.64,
-      "mean_ms": 14.6,
-      "min_ms": 14.2,
+      "median_ms": 12.08,
+      "mean_ms": 12.14,
+      "min_ms": 12.02,
       "runs": 7
     }
   },
   "sample_apps_100": {
     "total_apps": 100,
     "passed": 100,
-    "total_seconds": 1.391,
-    "avg_ms_per_app": 13.91,
-    "apps_per_sec": 71.88
+    "total_seconds": 1.222,
+    "avg_ms_per_app": 12.22,
+    "apps_per_sec": 81.81
   },
   "wasm_presets": {
     "hello": {
-      "median_ms": 0.033,
-      "mean_ms": 0.088,
+      "median_ms": 0.026,
+      "mean_ms": 0.072,
       "runs": 50
     },
     "collections": {
-      "median_ms": 0.063,
-      "mean_ms": 0.156,
+      "median_ms": 0.05,
+      "mean_ms": 0.267,
       "runs": 50
     },
     "witness": {
-      "median_ms": 0.116,
-      "mean_ms": 0.248,
+      "median_ms": 0.087,
+      "mean_ms": 0.202,
       "runs": 50
     },
     "fibonacci": {
-      "median_ms": 3.074,
-      "mean_ms": 2.672,
+      "median_ms": 0.895,
+      "mean_ms": 1.683,
       "runs": 50
     },
     "zone_arena": {
-      "median_ms": 0.157,
-      "mean_ms": 0.473,
+      "median_ms": 0.114,
+      "mean_ms": 0.318,
       "runs": 50
     },
     "shapes_ward": {
-      "median_ms": 0.155,
-      "mean_ms": 0.45,
+      "median_ms": 0.112,
+      "mean_ms": 0.251,
       "runs": 50
     }
   }

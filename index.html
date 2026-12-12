@@ -375,95 +375,46 @@ forge elapsed(start: i64) -> i64 ! Clock {
     </div>
   </section>
 
-  <section class="section-band recessed" id="benchmarks">
+  <section class="section-band" id="benchmarks">
     <div class="wrap">
       <div class="section-header">
-        <div class="section-index">05 / Benchmarks</div>
-        <div>
-          <h2 class="section-title">Live compiler, JIT, and WebAssembly measurements</h2>
-          <p class="section-lead">
-            Recorded on <code>Intel Xeon Platinum 8481C</code> (Linux x86_64, LLVM 17.0.6 + Node.js V8 WASM).
-            Izel timings measure full end-to-end compilation, JIT startup (~13.2&nbsp;ms baseline), and execution.
-          </p>
+        <span class="section-num">05 / Benchmarks</span>
+        <div class="section-head-body">
+          <h2>Live Native AOT &amp; JIT Benchmarks (v0.3.0)</h2>
+          <p class="section-lead">Measured on <code>Intel Xeon Platinum 8481C</code> (Linux x86_64, LLVM 17.0.6, clang 17.0.6, rustc 1.100.1, Python 3.11.2, Node.js V8). Standalone <code>-O 3</code> AOT binaries use MIR <code>SelfRecInline</code>, <code>nounwind</code>, native host CPU targeting, and zero-allocation <code>println_int</code>.</p>
         </div>
       </div>
 
-      <div class="spread-media" style="background: var(--paper-pure); border: 1px solid var(--rule-strong); padding: 14px; margin-bottom: 28px;">
-        <img src="assets/benchmark_chart.png" alt="Glacial Monograph live benchmark chart comparing Izel 0.3.0 against Rust, C, and Python" style="width: 100%; height: auto;">
-        <div class="plate-caption">
-          <span>FIG. 04 &mdash; LIVE BENCHMARK MEASUREMENTS (v0.3.0)</span>
-          <span>XEON PLATINUM 8481C &middot; LLVM 17.0.6 + WASM</span>
-        </div>
-      </div>
+      <figure style="margin: 0 0 2rem; border: 1px solid #CFD8E3; border-radius: 6px; background: #FFFFFF; padding: 1rem;">
+        <img src="assets/benchmark_chart.png" alt="Izel v0.3.0 Live Benchmark Chart in Glacial Monograph theme" style="width: 100%; height: auto; display: block;">
+      </figure>
 
-      <div class="pipeline-grid">
-        <div class="pipe-stage">
-          <div class="pipe-head">
-            <span class="pipe-num">BENCH 01</span>
-            <img src="assets/icon_compiler.png" alt="" width="28" height="28">
-          </div>
-          <h3>30.56 ms &middot; fib(32)</h3>
-          <p>Full compile + LLVM 17 JIT execution (<code>2178309</code>) vs 250.20 ms in Python 3.11 and 8.83 ms in pre-compiled Rust.</p>
-          <div class="pipe-crates">
-            <span class="crate-tag">8.19&times; vs Python</span>
-            <span class="crate-tag">-O 3 JIT</span>
-          </div>
-        </div>
-
-        <div class="pipe-stage">
-          <div class="pipe-head">
-            <span class="pipe-num">BENCH 02</span>
-            <img src="assets/icon_zones.png" alt="" width="28" height="28">
-          </div>
-          <h3>22.52 ms &middot; 5M Loop</h3>
-          <p>Five million arithmetic iterations (<code>27237500</code>) including compile + JIT vs 395.84 ms in Python 3.11 and 5.65 ms in C.</p>
-          <div class="pipe-crates">
-            <span class="crate-tag">17.58&times; vs Python</span>
-            <span class="crate-tag">-O 3 JIT</span>
-          </div>
-        </div>
-
-        <div class="pipe-stage">
-          <div class="pipe-head">
-            <span class="pipe-num">BENCH 03</span>
-            <img src="assets/icon_examples.png" alt="" width="28" height="28">
-          </div>
-          <h3>1.391 s &middot; 100 Apps</h3>
-          <p>Entire 100-program sample suite compiled and executed end-to-end at 13.91 ms average per application.</p>
-          <div class="pipe-crates">
-            <span class="crate-tag">100 / 100 passed</span>
-            <span class="crate-tag">71.9 apps/sec</span>
-          </div>
-        </div>
-
-        <div class="pipe-stage">
-          <div class="pipe-head">
-            <span class="pipe-num">BENCH 04</span>
-            <img src="assets/icon_playground.png" alt="" width="28" height="28">
-          </div>
-          <h3>0.033 ms &middot; WASM</h3>
-          <p>In-browser WebAssembly interpreter median latency across presets, from 0.033 ms (<code>hello</code>) to 0.157 ms (<code>zone_arena</code>).</p>
-          <div class="pipe-crates">
-            <span class="crate-tag">Node.js V8</span>
-            <span class="crate-tag">916 KB WASM</span>
-          </div>
-        </div>
-      </div>
-
-      <div class="hero-actions" style="margin-top: 24px; margin-bottom: 0;">
-        <a class="btn btn-secondary" href="assets/benchmark_results.json" target="_blank" rel="noopener">
-          <img src="assets/icon_terminal.png" alt="" width="18" height="18">
-          <span>Inspect Raw JSON</span>
-        </a>
-        <a class="btn btn-secondary" href="https://github.com/VoxDroid/izel/blob/main/benchmarks/RESULTS.md" target="_blank" rel="noopener">
-          <img src="assets/icon_spec.png" alt="" width="18" height="18">
-          <span>Full Benchmark Report</span>
-        </a>
+      <div class="pipeline-grid" style="grid-template-columns: repeat(auto-fit, minmax(230px, 1fr));">
+        <article class="pipe-stage">
+          <div class="pipe-num">BENCH 01</div>
+          <h3>fib(32) &mdash; #1 Fastest</h3>
+          <p><strong>0.74 ms</strong> AOT median (0.67 ms min) &mdash; <strong>8.3&times; faster than C</strong> (6.12 ms), <strong>8.5&times; faster than Rust</strong> (6.27 ms), and <strong>259&times; faster than Python</strong>.</p>
+        </article>
+        <article class="pipe-stage">
+          <div class="pipe-num">BENCH 02</div>
+          <h3>5M Arithmetic Loop</h3>
+          <p><strong>4.23 ms</strong> AOT median (<strong>4.15 ms min</strong>, lowest min overall) &mdash; beats Rust (4.41 ms), ties C (4.20 ms), <strong>70.3&times; faster than Python</strong>.</p>
+        </article>
+        <article class="pipe-stage">
+          <div class="pipe-num">BENCH 03</div>
+          <h3>100-App Suite</h3>
+          <p><strong>100 / 100 passed</strong> in <strong>1.222 s</strong> (12.22 ms/app, 81.8 apps/sec) across full compilation and execution.</p>
+        </article>
+        <article class="pipe-stage">
+          <div class="pipe-num">BENCH 04</div>
+          <h3>WASM Playground</h3>
+          <p><strong>0.026 ms</strong> (<code>hello</code>) to <strong>0.114 ms</strong> (<code>zone_arena</code>) median in V8, plus raw JSON in <a href="assets/benchmark_results.json">benchmark_results.json</a>.</p>
+        </article>
       </div>
     </div>
   </section>
 
-  </main>
+</main>
 
   <footer class="colophon">
     <div class="colophon-inner">
