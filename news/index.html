@@ -34,7 +34,7 @@
       <a class="brand" href="../index.html">
         <img class="brand-mark" src="../assets/izel_icon.png" alt="Izel logo" width="32" height="32">
         <span class="brand-name">izel</span>
-        <span class="brand-ver">v0.5.1</span>
+        <span class="brand-ver">v0.6.0</span>
       </a>
       <nav class="main-nav" aria-label="Primary navigation">
         <a class="nav-link" href="../about/">About</a>
@@ -65,6 +65,13 @@
 
   <section class="section-band pure">
     <div class="wrap">
+      <article class="news-article" id="v0-6-0">
+        <div class="quick-kicker">December 13, 2026 &middot; Release &middot; v0.6.0</div>
+        <h2>Izel v0.6.0 Released: Stage-3 100/100 Sample Corpus Parity &amp; IEP-008 Lockfile Integrity</h2>
+        <p>Izel v0.6.0 brings full lexical <code>zone</code> block lowering, <code>eprintln</code>, and zero-cost <code>Witness&lt;T&gt;</code> erasure to the pure-Izel Stage-3 self-hosted compiler (<code>compiler/izelc.iz</code>, 2,328 statements, bit-for-bit fixed-point SHA-256 <code>652346f75156&hellip;38d41df</code>).</p>
+        <p>All <strong>100 / 100</strong> hand-crafted sample applications now compile and execute natively under <code>izelc_stage3</code> with zero Rust runtime, backed by an expanded 18/18 Stage-3 CI gate and IEP-008 deterministic lockfile integrity verification in <code>izel_pm</code>. <a href="../downloads/">Download Izel v0.6.0 &rarr;</a></p>
+      </article>
+
       <article class="news-article" id="samples-100">
         <div class="quick-kicker">December 12, 2026 &middot; Ecosystem &middot; PR #58</div>
         <h2>All 100 Sample Applications Reworked by Hand &amp; Verified 100/100</h2>
@@ -81,7 +88,7 @@
           <li>Fixed Stage-3 operator precedence, recursive <code>else given</code> ladders, chained <code>.field[idx]</code> mutation, and added the <code>self-host-stage3</code> CI job (PR #55).</li>
           <li>Added 64-bit decimal literals, <code>0x</code> hex, <code>0b</code> binary, and <code>_</code> digit separators to Stage-3 with verified 16/16 suite parity and exact fixed-point SHA-256 (PR #56).</li>
         </ul>
-        <a class="quick-more" href="../downloads/">Download Izel v0.5.1 &rarr;</a>
+        <a class="quick-more" href="../downloads/">Download Izel v0.6.0 &rarr;</a>
       </article>
 
       <article class="news-article" id="v0-5-0">
@@ -121,11 +128,11 @@
         <div class="sitemap-col">
           <h4>Downloads</h4>
           <ul>
-            <li><a href="../downloads/">All Releases (v0.5.1)</a></li>
-            <li><a href="https://github.com/VoxDroid/izel/releases/download/v0.5.1/izel-linux-x86_64.tar.gz">Linux x86_64</a></li>
-            <li><a href="https://github.com/VoxDroid/izel/releases/download/v0.5.1/izel-macos-aarch64.tar.gz">macOS Apple Silicon</a></li>
-            <li><a href="https://github.com/VoxDroid/izel/releases/download/v0.5.1/izel-windows-x86_64.zip">Windows x86_64</a></li>
-            <li><a href="https://github.com/VoxDroid/izel/releases/download/v0.5.1/SHA256SUMS.txt">SHA256SUMS</a></li>
+            <li><a href="../downloads/">All Releases (v0.6.0)</a></li>
+            <li><a href="https://github.com/VoxDroid/izel/releases/download/v0.6.0/izel-linux-x86_64.tar.gz">Linux x86_64</a></li>
+            <li><a href="https://github.com/VoxDroid/izel/releases/download/v0.6.0/izel-macos-aarch64.tar.gz">macOS Apple Silicon</a></li>
+            <li><a href="https://github.com/VoxDroid/izel/releases/download/v0.6.0/izel-windows-x86_64.zip">Windows x86_64</a></li>
+            <li><a href="https://github.com/VoxDroid/izel/releases/download/v0.6.0/SHA256SUMS.txt">SHA256SUMS</a></li>
           </ul>
         </div>
         <div class="sitemap-col">
@@ -160,7 +167,7 @@
       <div class="colophon-meta">
         <span>MIT License</span>
         <span>&middot;</span>
-        <span>Izel v0.5.1</span>
+        <span>Izel v0.6.0</span>
         <span>&middot;</span>
         <span>LLVM 17 Native &amp; WebAssembly</span>
         <span>&middot;</span>

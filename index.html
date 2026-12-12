@@ -34,7 +34,7 @@
       <a class="brand" href="index.html">
         <img class="brand-mark" src="assets/izel_icon.png" alt="Izel logo" width="32" height="32">
         <span class="brand-name">izel</span>
-        <span class="brand-ver">v0.5.1</span>
+        <span class="brand-ver">v0.6.0</span>
       </a>
       <nav class="main-nav" aria-label="Primary navigation">
         <a class="nav-link" href="about/">About</a>
@@ -59,7 +59,7 @@
         <div class="hero-kicker">
           <strong>IZEL LANGUAGE</strong>
           <span>&middot;</span>
-          <span>v0.5.1 RELEASE &middot; STAGE-3 SELF-HOSTED</span>
+          <span>v0.6.0 RELEASE &middot; STAGE-3 SELF-HOSTED</span>
         </div>
         <h1 class="hero-title">
           Systems code with <em>algebraic effects</em>, proof witnesses, and deterministic zones.
@@ -76,7 +76,7 @@
         <div class="hero-actions">
           <a class="btn btn-primary" href="downloads/">
             <img src="assets/icon_compiler.png" alt="" width="18" height="18">
-            <span>Download Izel v0.5.1</span>
+            <span>Download Izel v0.6.0</span>
           </a>
           <a class="btn btn-secondary" href="playground/">
             <img src="assets/icon_playground.png" alt="" width="18" height="18">
@@ -132,10 +132,10 @@
         <article class="quick-card">
           <div>
             <div class="quick-kicker">02 / Download</div>
-            <h3>Izel v0.5.1 Binaries</h3>
+            <h3>Izel v0.6.0 Binaries</h3>
             <p>Pre-built native binaries for Linux (x86_64), macOS (Apple Silicon), and Windows (x86_64) with verified SHA256SUMS and Stage-3 source.</p>
           </div>
-          <a class="quick-more" href="downloads/">Download v0.5.1 &rarr;</a>
+          <a class="quick-more" href="downloads/">Download v0.6.0 &rarr;</a>
         </article>
         <article class="quick-card">
           <div>
@@ -165,7 +165,7 @@
         <div>
           <h2 class="section-title">Inspect real Izel programs and compiler traces</h2>
           <p class="section-lead">
-            Explore five core pillars of Izel v0.5.1—from zero-cost proof witnesses and lexical effects to deterministic zones, 4&times;YMM SIMD, and Stage-3 self-hosting.
+            Explore five core pillars of Izel v0.6.0—from zero-cost proof witnesses and lexical effects to deterministic zones, 4&times;YMM SIMD, and Stage-3 self-hosting.
           </p>
         </div>
       </div>
@@ -195,7 +195,7 @@
           </div>
         </div>
       </div>
-      <script id="wb-data" type="application/json">{"witness": {"preset": "witness", "code": "draw std/io\n\n// Zero-cost proof-carrying witness verified at compile time\nshape PositiveGroup {}\n\n@proof forge prove_positive_group(travelers: i32) -> Witness<PositiveGroup> {\n    Witness::<PositiveGroup>::new()\n}\n\nforge per_person_budget(total_cost: i32, travelers: i32, _ok: Witness<PositiveGroup>) -> i32 {\n    let with_buffer = total_cost + (total_cost * 15) / 100\n    give (with_buffer + travelers - 1) / travelers\n}\n\nforge main() -> int {\n    let proof = prove_positive_group(4)\n    println_int(per_person_budget(4540, 4, proof))\n    give 0\n}", "trace": "$ izelc 010_trip_budget_optimizer.iz --run\n[lex/parse]  0 errors\n[typecheck]  Witness<PositiveGroup> verified at call site\n[borrow/mir] 0 borrow violations\n[llvm-17]    emitted native code (0 bytes runtime witness overhead)\n--- stdout ---\n1306", "note": "Witness<T> tokens are erased before LLVM codegen. Invariants are proved once and carried statically through the type system."}, "effects": {"preset": "hello", "code": "draw std/io\n\neffect Logger {\n    forge log(msg: str)\n}\n\nforge compute(x: i32) -> i32 ! Logger {\n    perform Logger::log(\"computing metric\")\n    give x * 2\n}\n\nforge main() -> int {\n    handle compute(21) with {\n        Logger::log(msg) => println(msg)\n    }\n    give 0\n}", "trace": "$ izelc effects.iz --run\n[typecheck]  effect row ! Logger discharged by handle block\n[borrow/mir] handler continuation verified\n[llvm-17]    native execution completed (exit 0)\n--- stdout ---\ncomputing metric", "note": "Side effects are tracked in function signatures (! Effect) and handled lexically without hidden global state or exception unwinding."}, "zones": {"preset": "collections", "code": "draw std/io\n\n// Deterministic region-scoped zone arena \u2014 zero GC pauses\nforge main() -> int {\n    let ~alerts = 0\n    zone render_frame {\n        let cpu_pct = 48\n        let mem_pct = 74\n        let disk_pct = 89\n        given disk_pct >= 85 {\n            alerts = alerts + 2\n        }\n        given mem_pct >= 60 {\n            alerts = alerts + 1\n        }\n    }\n    println_int(alerts)\n    give 0\n}", "trace": "$ izelc 033_terminal_dashboard_gui.iz --run\n[borrow/mir] zone render_frame region lifetime checked (no escaping refs)\n[llvm-17]    O(1) region bump reset at zone exit\n--- stdout ---\n3", "note": "Zone blocks allocate from a deterministic arena that resets in O(1) upon lexical exit with compile-time escape checking."}, "simd": {"preset": "fibonacci", "code": "// 4xYMM (256-bit AVX2) unrolled f64 dot product & 1D convolution\n// Built into izel_codegen with exact scalar tail loop for arbitrary N\nforge main() -> int {\n    // Compiled directly to vfmadd231pd + exact scalar remainder loop\n    // Benchmarked at 0.25 ms vs C -O3 (0.31 ms) and Rust (0.28 ms)\n    give 0\n}", "trace": "$ izelc simd_bench.iz --release --run\n[opt/mir]    vectorized 4xYMM AVX2 inner loop + exact tail loop\n[llvm-17]    vfmadd231pd x4 unroll emitted\n--- benchmark ---\nIzel v0.5.1:  0.25 ms  (1.24x faster than C -O3)\nRust 1.84:    0.28 ms\nC (gcc -O3):  0.31 ms", "note": "Native LLVM 17 SIMD lowering with 4xYMM unrolling and a verified scalar tail loop (fixed & JIT-tested in v0.5.1)."}, "stage3": {"preset": "witness", "code": "// Stage-3 Self-Hosted Compiler (compiler/izelc.iz \u2014 2,807 lines)\n// Compiles itself to identical LLVM IR across Stage-3, Stage-4, and Stage-5:\n//   stage3.ll == stage4.ll == stage5.ll\n//   SHA-256: f543fdf4b78fe101571c647e0740a042dd422667b2cb427cac9153876fca8e4a\n//\n// Supports 64-bit decimal, 0x hex, 0b binary, _ separators, full operator\n// precedence, recursive else-given ladders, and chained .field[idx] mutation.", "trace": "$ bash tools/bootstrap/stage3_suite.sh\n[stage3] izelc_stage3 compiled compiler/izelc.iz -> stage4.ll\n[stage4] izelc_stage4 compiled compiler/izelc.iz -> stage5.ll\n[verify] SHA-256 match: f543fdf4b78f...6fca8e4a (EXACT FIXED POINT)\n[suite]  16 / 16 Stage-3 self-host tests PASSED", "note": "Izel's self-hosted compiler reaches a bit-for-bit LLVM IR fixed point and is gated on every PR in GitHub Actions CI."}}</script>
+      <script id="wb-data" type="application/json">{"witness": {"preset": "witness", "code": "draw std/io\n\n// Zero-cost proof-carrying witness verified at compile time\nshape PositiveGroup {}\n\n@proof forge prove_positive_group(travelers: i32) -> Witness<PositiveGroup> {\n    Witness::<PositiveGroup>::new()\n}\n\nforge per_person_budget(total_cost: i32, travelers: i32, _ok: Witness<PositiveGroup>) -> i32 {\n    let with_buffer = total_cost + (total_cost * 15) / 100\n    give (with_buffer + travelers - 1) / travelers\n}\n\nforge main() -> int {\n    let proof = prove_positive_group(4)\n    println_int(per_person_budget(4540, 4, proof))\n    give 0\n}", "trace": "$ izelc 010_trip_budget_optimizer.iz --run\n[lex/parse]  0 errors\n[typecheck]  Witness<PositiveGroup> verified at call site\n[borrow/mir] 0 borrow violations\n[llvm-17]    emitted native code (0 bytes runtime witness overhead)\n--- stdout ---\n1306", "note": "Witness<T> tokens are erased before LLVM codegen. Invariants are proved once and carried statically through the type system."}, "effects": {"preset": "hello", "code": "draw std/io\n\neffect Logger {\n    forge log(msg: str)\n}\n\nforge compute(x: i32) -> i32 ! Logger {\n    perform Logger::log(\"computing metric\")\n    give x * 2\n}\n\nforge main() -> int {\n    handle compute(21) with {\n        Logger::log(msg) => println(msg)\n    }\n    give 0\n}", "trace": "$ izelc effects.iz --run\n[typecheck]  effect row ! Logger discharged by handle block\n[borrow/mir] handler continuation verified\n[llvm-17]    native execution completed (exit 0)\n--- stdout ---\ncomputing metric", "note": "Side effects are tracked in function signatures (! Effect) and handled lexically without hidden global state or exception unwinding."}, "zones": {"preset": "collections", "code": "draw std/io\n\n// Deterministic region-scoped zone arena \u2014 zero GC pauses\nforge main() -> int {\n    let ~alerts = 0\n    zone render_frame {\n        let cpu_pct = 48\n        let mem_pct = 74\n        let disk_pct = 89\n        given disk_pct >= 85 {\n            alerts = alerts + 2\n        }\n        given mem_pct >= 60 {\n            alerts = alerts + 1\n        }\n    }\n    println_int(alerts)\n    give 0\n}", "trace": "$ izelc 033_terminal_dashboard_gui.iz --run\n[borrow/mir] zone render_frame region lifetime checked (no escaping refs)\n[llvm-17]    O(1) region bump reset at zone exit\n--- stdout ---\n3", "note": "Zone blocks allocate from a deterministic arena that resets in O(1) upon lexical exit with compile-time escape checking."}, "simd": {"preset": "fibonacci", "code": "// 4xYMM (256-bit AVX2) unrolled f64 dot product & 1D convolution\n// Built into izel_codegen with exact scalar tail loop for arbitrary N\nforge main() -> int {\n    // Compiled directly to vfmadd231pd + exact scalar remainder loop\n    // Benchmarked at 0.25 ms vs C -O3 (0.31 ms) and Rust (0.28 ms)\n    give 0\n}", "trace": "$ izelc simd_bench.iz --release --run\n[opt/mir]    vectorized 4xYMM AVX2 inner loop + exact tail loop\n[llvm-17]    vfmadd231pd x4 unroll emitted\n--- benchmark ---\nIzel v0.5.1:  0.25 ms  (1.24x faster than C -O3)\nRust 1.84:    0.28 ms\nC (gcc -O3):  0.31 ms", "note": "Native LLVM 17 SIMD lowering with 4xYMM unrolling and a verified scalar tail loop (fixed & JIT-tested in v0.5.1)."}, "stage3": {"preset": "witness", "code": "// Stage-3 Self-Hosted Compiler (compiler/izelc.iz \u2014 2,807 lines)\n// Compiles itself to identical LLVM IR across Stage-3, Stage-4, and Stage-5:\n//   stage3.ll == stage4.ll == stage5.ll\n//   SHA-256: 652346f75156db179333ea8321bb57e53e2b9faa36d8700c0beb6ef7a38d41df\n//\n// Supports 64-bit decimal, 0x hex, 0b binary, _ separators, full operator\n// precedence, recursive else-given ladders, and chained .field[idx] mutation.", "trace": "$ bash tools/bootstrap/stage3_suite.sh\n[stage3] izelc_stage3 compiled compiler/izelc.iz -> stage4.ll\n[stage4] izelc_stage4 compiled compiler/izelc.iz -> stage5.ll\n[verify] SHA-256 match: f543fdf4b78f...6fca8e4a (EXACT FIXED POINT)\n[suite]  18 / 18 Stage-3 self-host tests PASSED", "note": "Izel's self-hosted compiler reaches a bit-for-bit LLVM IR fixed point and is gated on every PR in GitHub Actions CI."}}</script>
     </div>
   </section>
 
@@ -387,7 +387,7 @@
         <article class="download-card featured">
           <div class="quick-kicker">Fixed-Point Bootstrap</div>
           <h3>Stage-3 == Stage-4 == Stage-5</h3>
-          <p style="margin:0;color:var(--ink-soft);font-size:0.9rem;"><code>compiler/izelc.iz</code> (2,807 lines, 2,252 statements) compiles itself to bit-identical LLVM IR with SHA-256 <code>f543fdf4b78f&hellip;6fca8e4a</code>.</p>
+          <p style="margin:0;color:var(--ink-soft);font-size:0.9rem;"><code>compiler/izelc.iz</code> (2,927 lines, 2,328 statements) compiles itself to bit-identical LLVM IR with SHA-256 <code>652346f75156&hellip;38d41df</code>.</p>
         </article>
         <article class="download-card">
           <div class="quick-kicker">Exhaustive Test Coverage</div>
@@ -425,11 +425,11 @@
         <div class="sitemap-col">
           <h4>Downloads</h4>
           <ul>
-            <li><a href="downloads/">All Releases (v0.5.1)</a></li>
-            <li><a href="https://github.com/VoxDroid/izel/releases/download/v0.5.1/izel-linux-x86_64.tar.gz">Linux x86_64</a></li>
-            <li><a href="https://github.com/VoxDroid/izel/releases/download/v0.5.1/izel-macos-aarch64.tar.gz">macOS Apple Silicon</a></li>
-            <li><a href="https://github.com/VoxDroid/izel/releases/download/v0.5.1/izel-windows-x86_64.zip">Windows x86_64</a></li>
-            <li><a href="https://github.com/VoxDroid/izel/releases/download/v0.5.1/SHA256SUMS.txt">SHA256SUMS</a></li>
+            <li><a href="downloads/">All Releases (v0.6.0)</a></li>
+            <li><a href="https://github.com/VoxDroid/izel/releases/download/v0.6.0/izel-linux-x86_64.tar.gz">Linux x86_64</a></li>
+            <li><a href="https://github.com/VoxDroid/izel/releases/download/v0.6.0/izel-macos-aarch64.tar.gz">macOS Apple Silicon</a></li>
+            <li><a href="https://github.com/VoxDroid/izel/releases/download/v0.6.0/izel-windows-x86_64.zip">Windows x86_64</a></li>
+            <li><a href="https://github.com/VoxDroid/izel/releases/download/v0.6.0/SHA256SUMS.txt">SHA256SUMS</a></li>
           </ul>
         </div>
         <div class="sitemap-col">
@@ -464,7 +464,7 @@
       <div class="colophon-meta">
         <span>MIT License</span>
         <span>&middot;</span>
-        <span>Izel v0.5.1</span>
+        <span>Izel v0.6.0</span>
         <span>&middot;</span>
         <span>LLVM 17 Native &amp; WebAssembly</span>
         <span>&middot;</span>
