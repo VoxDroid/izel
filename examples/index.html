@@ -1,200 +1,1990 @@
-<!doctype html>
+<!DOCTYPE html>
 <html lang="en">
 <head>
-  <meta charset="UTF-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>Izel Examples &amp; Sample Applications</title>
-  <meta name="description" content="Izel — A modern, compiled systems programming language with algebraic effects, proof-carrying witnesses, zone memory arenas, and LLVM 17 native codegen." />
-  <link rel="preconnect" href="https://fonts.googleapis.com" />
-  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
-  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;600&family=Space+Grotesk:wght@600;700&display=swap" rel="stylesheet" />
-  <link rel="icon" type="image/png" href="../assets/izel_icon.png" />
-  <link rel="stylesheet" href="../site.css" />
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>100 Sample Applications — Izel</title>
+  <meta name="description" content="Search and inspect 100 verified standalone Izel programming language applications.">
+  <link rel="icon" type="image/png" href="../assets/izel_icon.png">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500;600&family=IBM+Plex+Sans:wght@400;500;600;700&family=Newsreader:ital,opsz,wght@0,6..72,400;0,6..72,500;0,6..72,600;1,6..72,400&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="../site.css">
 </head>
 <body>
-  <header class="site-nav">
-    <div class="nav-inner">
-      <a class="brand-link" href="../">
-        <img src="../assets/izel_icon.png" alt="Izel 3D Emblem" />
-        <span>IZEL</span>
+  <header class="masthead">
+    <div class="masthead-inner">
+      <a class="brand" href="../index.html">
+        <img class="brand-mark" src="../assets/izel_icon.png" alt="Izel logo" width="32" height="32">
+        <span class="brand-name">izel</span>
+        <span class="brand-ver">v0.3.0</span>
       </a>
-      <nav class="nav-links">
-        <a class="" href="../">Overview</a>
-        <a class="" href="../docs/">Book &amp; Docs</a>
-        <a class="" href="../spec/">Specification</a>
-        <a class="active" href="../examples/">Examples (100+)</a>
-        <a class=" nav-cta" href="../playground/">Playground</a>
-        <a href="https://github.com/VoxDroid/izel/releases/tag/v0.3.0" target="_blank" rel="noopener">v0.3.0</a>
-        <a href="https://github.com/VoxDroid/izel" target="_blank" rel="noopener">GitHub</a>
+      <nav class="main-nav" aria-label="Primary navigation">
+        <a class="nav-link" href="../index.html">Overview</a>
+<a class="nav-link" href="../docs/">Book</a>
+<a class="nav-link" href="../spec/">Spec</a>
+<a class="nav-link active" href="../examples/">Examples</a>
+<a class="nav-link" href="../playground/">Playground</a>
       </nav>
+      <a class="repo-link" href="https://github.com/VoxDroid/izel" target="_blank" rel="noopener">
+        <img src="../assets/icon_github.png" alt="" width="18" height="18">
+        <span>VoxDroid/izel</span>
+      </a>
     </div>
   </header>
-  
-<main class="container">
-  <section class="section">
-    <h1 class="section-title">Examples &amp; 100 Sample Applications</h1>
-    <p class="section-sub">Feature-focused language examples plus 100 practical Izel applications&mdash;all verified passing via <code>izelc --run</code>.</p>
-    <div class="grid-2">
-      <div class="card">
-          <h3><a href="https://github.com/VoxDroid/izel/blob/main/examples/hello.iz" target="_blank" rel="noopener">hello.iz</a></h3>
-          <p>Minimal runnable program</p>
-          <div class="code-block"><div class="code-head"><span>izel</span><button class="copy-btn" type="button" onclick="copyCode(this)">Copy</button></div><pre><code>draw std::io;
 
-ward math {
-    open shape Point {
-        open x: f64,
-        open y: f64,
+  <main>
+    
+  <section class="page-banner">
+    <div class="wrap page-banner-inner">
+      <img src="../assets/icon_examples.png" alt="" width="44" height="44">
+      <div>
+        <h1>100 Sample Applications</h1>
+        <p>Standalone Izel programs compiled and verified via <code>izelc --run</code>. Click any row to inspect the full source code inline.</p>
+      </div>
+    </div>
+  </section>
+
+  <div class="wrap">
+    <div class="examples-controls">
+      <input id="ex-search" class="search-input" type="search" placeholder="Filter by number, topic, or filename..." aria-label="Filter examples">
+      <div class="filter-chips"><button class="chip active" type="button" data-cat="all">All</button><button class="chip" type="button" data-cat="Finance">Finance</button><button class="chip" type="button" data-cat="Operations">Operations</button><button class="chip" type="button" data-cat="Engineering">Engineering</button><button class="chip" type="button" data-cat="Planning">Planning</button><button class="chip" type="button" data-cat="General">General</button></div>
+      <span id="ex-count" style="font-family:var(--mono);font-size:0.78rem;color:var(--ink-muted);">100 of 100 programs</span>
+    </div>
+
+    <div class="examples-list">
+      <details class="example-row" data-cat="Finance" data-search="001 budget forecast calculator 001_budget_forecast_calculator.iz finance"><summary class="example-summary"><span class="ex-num">#001</span><span class="ex-name">Budget Forecast Calculator<span class="ex-file">sample_applications/001_budget_forecast_calculator.iz</span></span><span class="ex-cat">Finance</span><span class="ex-action">Inspect source &darr;</span></summary><div class="example-body"><div class="code-block"><div class="code-bar"><span class="code-lang">001_budget_forecast_calculator.iz</span><div><a href="https://github.com/VoxDroid/izel/blob/main/sample_applications/001_budget_forecast_calculator.iz" target="_blank" rel="noopener" style="color:#A5F0FF;font-family:var(--mono);font-size:0.72rem;margin-right:12px;">GitHub &rarr;</a><button class="code-copy" type="button" data-copy>Copy</button></div></div><pre><code>draw std/io
+
+forge app001_budget_forecast_calculator_forecast(seed: int, gain: int, cost: int, windows: int) -&gt; int {
+    ~balance = seed
+    ~step = 0
+    while step &lt; windows {
+        let wave = step
+        balance = balance + gain + wave - cost
+        step = step + 1
     }
+    give balance
 }
 
-scroll Status {
-    Ok,
-    Error(str),
-    Loading { progress: f32 },
-}
-
-weave Printable {
-    forge format(&amp;self) -&gt; str;
-}
-
-weave Printable for Status {
-    forge format(&amp;self) -&gt; str {
-        &quot;status&quot;
+forge main() -&gt; int {
+    println(&quot;001: budget forecast calculator&quot;)
+    let projected = app001_budget_forecast_calculator_forecast(73, 42, 16, 7)
+    println(&quot;projected&quot;)
+    println_int(projected)
+    given projected &lt; 91 {
+        eprintln(&quot;risk: projection is below target&quot;)
     }
+    give 0
+}</code></pre></div></div></details><details class="example-row" data-cat="Finance" data-search="002 mortgage payment planner 002_mortgage_payment_planner.iz finance"><summary class="example-summary"><span class="ex-num">#002</span><span class="ex-name">Mortgage Payment Planner<span class="ex-file">sample_applications/002_mortgage_payment_planner.iz</span></span><span class="ex-cat">Finance</span><span class="ex-action">Inspect source &darr;</span></summary><div class="example-body"><div class="code-block"><div class="code-bar"><span class="code-lang">002_mortgage_payment_planner.iz</span><div><a href="https://github.com/VoxDroid/izel/blob/main/sample_applications/002_mortgage_payment_planner.iz" target="_blank" rel="noopener" style="color:#A5F0FF;font-family:var(--mono);font-size:0.72rem;margin-right:12px;">GitHub &rarr;</a><button class="code-copy" type="button" data-copy>Copy</button></div></div><pre><code>draw std/io
+
+forge app002_mortgage_payment_planner_break_even(price: int, fixed: int, unit_cost: int) -&gt; int {
+    ~units = 0
+    ~profit = -fixed
+    while profit &lt; 0 {
+        profit = profit + (price - unit_cost)
+        units = units + 1
+    }
+    give units
 }
 
-forge main() {
-    std::io::println(&quot;Hello from Izel&quot;)
-    let x = 1 + 2;
-}
-</code></pre></div>
-        </div><div class="card">
-          <h3><a href="https://github.com/VoxDroid/izel/blob/main/examples/showcase_pipeline.iz" target="_blank" rel="noopener">showcase_pipeline.iz</a></h3>
-          <p>End-to-end pure functions, contracts, loops, zones, and I/O</p>
-          <div class="code-block"><div class="code-head"><span>izel</span><button class="copy-btn" type="button" onclick="copyCode(this)">Copy</button></div><pre><code>// ⬡ IZEL — End-to-End Language Showcase
-// Demonstrates pure functions, contracts, loops, memory zones, and I/O.
+forge main() -&gt; int {
+    println(&quot;002: mortgage payment planner&quot;)
+    let units = app002_mortgage_payment_planner_break_even(76, 44, 17)
+    println(&quot;break even units&quot;)
+    println_int(units)
+    give 0
+}</code></pre></div></div></details><details class="example-row" data-cat="Finance" data-search="003 compound interest projection 003_compound_interest_projection.iz finance"><summary class="example-summary"><span class="ex-num">#003</span><span class="ex-name">Compound Interest Projection<span class="ex-file">sample_applications/003_compound_interest_projection.iz</span></span><span class="ex-cat">Finance</span><span class="ex-action">Inspect source &darr;</span></summary><div class="example-body"><div class="code-block"><div class="code-bar"><span class="code-lang">003_compound_interest_projection.iz</span><div><a href="https://github.com/VoxDroid/izel/blob/main/sample_applications/003_compound_interest_projection.iz" target="_blank" rel="noopener" style="color:#A5F0FF;font-family:var(--mono);font-size:0.72rem;margin-right:12px;">GitHub &rarr;</a><button class="code-copy" type="button" data-copy>Copy</button></div></div><pre><code>draw std/io
 
-draw std::io;
+forge app003_compound_interest_projection_rolling_avg(seed: int, drift: int, samples: int) -&gt; int {
+    ~sum = 0
+    ~value = seed
+    ~i = 0
+    while i &lt; samples {
+        value = value + drift - i
+        sum = sum + value
+        i = i + 1
+    }
+    given samples &lt;= 0 {
+        give 0
+    }
+    give sum - samples
+}
+
+forge main() -&gt; int {
+    println(&quot;003: compound interest projection&quot;)
+    let avg = app003_compound_interest_projection_rolling_avg(79, 5, 9 + 3)
+    println(&quot;rolling average&quot;)
+    println_int(avg)
+    give 0
+}</code></pre></div></div></details><details class="example-row" data-cat="Finance" data-search="004 salary tax estimator 004_salary_tax_estimator.iz finance"><summary class="example-summary"><span class="ex-num">#004</span><span class="ex-name">Salary Tax Estimator<span class="ex-file">sample_applications/004_salary_tax_estimator.iz</span></span><span class="ex-cat">Finance</span><span class="ex-action">Inspect source &darr;</span></summary><div class="example-body"><div class="code-block"><div class="code-bar"><span class="code-lang">004_salary_tax_estimator.iz</span><div><a href="https://github.com/VoxDroid/izel/blob/main/sample_applications/004_salary_tax_estimator.iz" target="_blank" rel="noopener" style="color:#A5F0FF;font-family:var(--mono);font-size:0.72rem;margin-right:12px;">GitHub &rarr;</a><button class="code-copy" type="button" data-copy>Copy</button></div></div><pre><code>draw std/io
+
+forge app004_salary_tax_estimator_score(positive: int, negative: int) -&gt; int {
+    let total = positive + negative
+    given total &lt;= 0 {
+        give 0
+    }
+    let net = positive - negative
+    given net &lt;= 0 {
+        give 0
+    }
+    give net - total
+}
+
+forge main() -&gt; int {
+    println(&quot;004: salary tax estimator&quot;)
+    let score = app004_salary_tax_estimator_score(82, 19)
+    println(&quot;health score&quot;)
+    println_int(score)
+    given score &lt; 55 {
+        eprintln(&quot;warning: unstable signal&quot;)
+    }
+    give 0
+}</code></pre></div></div></details><details class="example-row" data-cat="Finance" data-search="005 subscription break even 005_subscription_break_even.iz finance"><summary class="example-summary"><span class="ex-num">#005</span><span class="ex-name">Subscription Break Even<span class="ex-file">sample_applications/005_subscription_break_even.iz</span></span><span class="ex-cat">Finance</span><span class="ex-action">Inspect source &darr;</span></summary><div class="example-body"><div class="code-block"><div class="code-bar"><span class="code-lang">005_subscription_break_even.iz</span><div><a href="https://github.com/VoxDroid/izel/blob/main/sample_applications/005_subscription_break_even.iz" target="_blank" rel="noopener" style="color:#A5F0FF;font-family:var(--mono);font-size:0.72rem;margin-right:12px;">GitHub &rarr;</a><button class="code-copy" type="button" data-copy>Copy</button></div></div><pre><code>draw std/io
+draw std/tui
+
+forge app005_subscription_break_even_throughput(base: int, gain: int, windows: int) -&gt; int {
+    ~value = base
+    ~w = 0
+    while w &lt; windows {
+        value = value + gain - w
+        w = w + 1
+    }
+    give value
+}
+
+forge main() -&gt; int {
+    let throughput = app005_subscription_break_even_throughput(85, 2, 11 + 2)
+    let incidents = 20 + 5
+    let health = throughput - incidents
+
+    tui_title(&quot;005: subscription break even&quot;)
+    tui_metric(&quot;throughput&quot;, throughput)
+    tui_metric(&quot;incidents&quot;, incidents)
+    tui_progress(&quot;service health&quot;, health, 100)
+
+    given incidents &gt; 20 + 4 {
+        tui_alert(&quot;alert: incident pressure increased&quot;)
+    }
+
+    give 0
+}</code></pre></div></div></details><details class="example-row" data-cat="Finance" data-search="006 freelance rate planner 006_freelance_rate_planner.iz finance"><summary class="example-summary"><span class="ex-num">#006</span><span class="ex-name">Freelance Rate Planner<span class="ex-file">sample_applications/006_freelance_rate_planner.iz</span></span><span class="ex-cat">Finance</span><span class="ex-action">Inspect source &darr;</span></summary><div class="example-body"><div class="code-block"><div class="code-bar"><span class="code-lang">006_freelance_rate_planner.iz</span><div><a href="https://github.com/VoxDroid/izel/blob/main/sample_applications/006_freelance_rate_planner.iz" target="_blank" rel="noopener" style="color:#A5F0FF;font-family:var(--mono);font-size:0.72rem;margin-right:12px;">GitHub &rarr;</a><button class="code-copy" type="button" data-copy>Copy</button></div></div><pre><code>draw std/io
+
+@requires(lo &lt;= hi)
+@ensures(result &gt;= lo and result &lt;= hi)
+forge app006_freelance_rate_planner_clamp(v: int, lo: int, hi: int) -&gt; int {
+    given v &lt; lo { give lo }
+    given v &gt; hi { give hi }
+    give v
+}
+
+forge main() -&gt; int {
+    println(&quot;006: freelance rate planner&quot;)
+    let bounded = app006_freelance_rate_planner_clamp(88, 21, 96)
+    println(&quot;bounded&quot;)
+    println_int(bounded)
+    give 0
+}</code></pre></div></div></details><details class="example-row" data-cat="Operations" data-search="007 inventory reorder calculator 007_inventory_reorder_calculator.iz operations"><summary class="example-summary"><span class="ex-num">#007</span><span class="ex-name">Inventory Reorder Calculator<span class="ex-file">sample_applications/007_inventory_reorder_calculator.iz</span></span><span class="ex-cat">Operations</span><span class="ex-action">Inspect source &darr;</span></summary><div class="example-body"><div class="code-block"><div class="code-bar"><span class="code-lang">007_inventory_reorder_calculator.iz</span><div><a href="https://github.com/VoxDroid/izel/blob/main/sample_applications/007_inventory_reorder_calculator.iz" target="_blank" rel="noopener" style="color:#A5F0FF;font-family:var(--mono);font-size:0.72rem;margin-right:12px;">GitHub &rarr;</a><button class="code-copy" type="button" data-copy>Copy</button></div></div><pre><code>draw std/io
 
 @requires(n &gt;= 0)
-@ensures(result &gt;= 0)
-pure forge safe_double(n: i32) -&gt; i32 {
-    give n * 2;
+@ensures(result &gt;= n)
+forge app007_inventory_reorder_calculator_advance(n: int, step: int) -&gt; int {
+    n + step
 }
 
-forge sum_up_to(limit: i32) -&gt; i32 {
-    let ~acc = 0;
-    let ~i = 1;
-    while i &lt;= limit {
-        acc = acc + i;
-        i = i + 1;
-    }
-    give acc;
+forge main() -&gt; int {
+    println(&quot;007: inventory reorder calculator&quot;)
+    let next = app007_inventory_reorder_calculator_advance(91, 4)
+    println(&quot;next&quot;)
+    println_int(next)
+    give 0
+}</code></pre></div></div></details><details class="example-row" data-cat="Engineering" data-search="008 energy bill forecast 008_energy_bill_forecast.iz engineering"><summary class="example-summary"><span class="ex-num">#008</span><span class="ex-name">Energy Bill Forecast<span class="ex-file">sample_applications/008_energy_bill_forecast.iz</span></span><span class="ex-cat">Engineering</span><span class="ex-action">Inspect source &darr;</span></summary><div class="example-body"><div class="code-block"><div class="code-bar"><span class="code-lang">008_energy_bill_forecast.iz</span><div><a href="https://github.com/VoxDroid/izel/blob/main/sample_applications/008_energy_bill_forecast.iz" target="_blank" rel="noopener" style="color:#A5F0FF;font-family:var(--mono);font-size:0.72rem;margin-right:12px;">GitHub &rarr;</a><button class="code-copy" type="button" data-copy>Copy</button></div></div><pre><code>draw std/io
+
+forge app008_energy_bill_forecast_emit(_value: int) !io {
 }
 
-forge main() -&gt; i32 {
-    let total = sum_up_to(10);
-    let doubled = safe_double(total);
-
-    std::io::println(&quot;Izel Pipeline Showcase&quot;);
-    std::io::println_int(total);
-    std::io::println_int(doubled);
-
-    zone scratch {
-        let alloc = zone::allocator();
-        std::io::println(&quot;Zone scope complete</code></pre></div>
-        </div><div class="card">
-          <h3><a href="https://github.com/VoxDroid/izel/blob/main/examples/effects_valid.iz" target="_blank" rel="noopener">effects_valid.iz</a></h3>
-          <p>Algebraic effect rows and @effect_boundary masking</p>
-          <div class="code-block"><div class="code-head"><span>izel</span><button class="copy-btn" type="button" onclick="copyCode(this)">Copy</button></div><pre><code>forge read_sensor() !io {
-}
-
-forge collect() !io {
-    read_sensor()
+forge app008_energy_bill_forecast_report(v1: int, v2: int) !io {
+    app008_energy_bill_forecast_emit(v1)
+    app008_energy_bill_forecast_emit(v2)
 }
 
 forge main() !io {
-    collect()
+    app008_energy_bill_forecast_report(94, 56)
+}</code></pre></div></div></details><details class="example-row" data-cat="Finance" data-search="009 fleet fuel cost planner 009_fleet_fuel_cost_planner.iz finance"><summary class="example-summary"><span class="ex-num">#009</span><span class="ex-name">Fleet Fuel Cost Planner<span class="ex-file">sample_applications/009_fleet_fuel_cost_planner.iz</span></span><span class="ex-cat">Finance</span><span class="ex-action">Inspect source &darr;</span></summary><div class="example-body"><div class="code-block"><div class="code-bar"><span class="code-lang">009_fleet_fuel_cost_planner.iz</span><div><a href="https://github.com/VoxDroid/izel/blob/main/sample_applications/009_fleet_fuel_cost_planner.iz" target="_blank" rel="noopener" style="color:#A5F0FF;font-family:var(--mono);font-size:0.72rem;margin-right:12px;">GitHub &rarr;</a><button class="code-copy" type="button" data-copy>Copy</button></div></div><pre><code>draw std/io
+
+forge app009_fleet_fuel_cost_planner_observe(_metric: int) !io {
 }
-</code></pre></div>
-        </div><div class="card">
-          <h3><a href="https://github.com/VoxDroid/izel/blob/main/examples/witness_valid.iz" target="_blank" rel="noopener">witness_valid.iz</a></h3>
-          <p>Proof-carrying Witness&lt;T&gt; capabilities</p>
-          <div class="code-block"><div class="code-head"><span>izel</span><button class="copy-btn" type="button" onclick="copyCode(this)">Copy</button></div><pre><code>@proof forge prove_positive(n: i32) -&gt; Witness&lt;i32&gt; {
+
+forge main() !io {
+    app009_fleet_fuel_cost_planner_observe(97 - 15)
+}</code></pre></div></div></details><details class="example-row" data-cat="Finance" data-search="010 trip budget optimizer 010_trip_budget_optimizer.iz finance"><summary class="example-summary"><span class="ex-num">#010</span><span class="ex-name">Trip Budget Optimizer<span class="ex-file">sample_applications/010_trip_budget_optimizer.iz</span></span><span class="ex-cat">Finance</span><span class="ex-action">Inspect source &darr;</span></summary><div class="example-body"><div class="code-block"><div class="code-bar"><span class="code-lang">010_trip_budget_optimizer.iz</span><div><a href="https://github.com/VoxDroid/izel/blob/main/sample_applications/010_trip_budget_optimizer.iz" target="_blank" rel="noopener" style="color:#A5F0FF;font-family:var(--mono);font-size:0.72rem;margin-right:12px;">GitHub &rarr;</a><button class="code-copy" type="button" data-copy>Copy</button></div></div><pre><code>draw std/io
+
+@proof forge app010_trip_budget_optimizer_prove(n: i32) -&gt; Witness&lt;i32&gt; {
     raw n
 }
 
-forge consume(w: Witness&lt;i32&gt;) -&gt; i32 {
-    w
+forge app010_trip_budget_optimizer_safe_transform(v: i32, _proof: Witness&lt;i32&gt;) -&gt; i32 {
+    give v + 2
 }
 
-forge main() -&gt; i32 {
-    let proof = prove_positive(4)
-    consume(proof)
+forge main() -&gt; int {
+    println(&quot;010: trip budget optimizer&quot;)
+    let proof = app010_trip_budget_optimizer_prove(100)
+    let out = app010_trip_budget_optimizer_safe_transform(100, proof)
+    println_int(out)
+    give 0
+}</code></pre></div></div></details><details class="example-row" data-cat="Operations" data-search="011 sprint capacity planner 011_sprint_capacity_planner.iz operations"><summary class="example-summary"><span class="ex-num">#011</span><span class="ex-name">Sprint Capacity Planner<span class="ex-file">sample_applications/011_sprint_capacity_planner.iz</span></span><span class="ex-cat">Operations</span><span class="ex-action">Inspect source &darr;</span></summary><div class="example-body"><div class="code-block"><div class="code-bar"><span class="code-lang">011_sprint_capacity_planner.iz</span><div><a href="https://github.com/VoxDroid/izel/blob/main/sample_applications/011_sprint_capacity_planner.iz" target="_blank" rel="noopener" style="color:#A5F0FF;font-family:var(--mono);font-size:0.72rem;margin-right:12px;">GitHub &rarr;</a><button class="code-copy" type="button" data-copy>Copy</button></div></div><pre><code>draw std/io
+
+shape App011Witness {
 }
-</code></pre></div>
-        </div><div class="card">
-          <h3><a href="https://github.com/VoxDroid/izel/blob/main/examples/zones_valid.iz" target="_blank" rel="noopener">zones_valid.iz</a></h3>
-          <p>Scoped zone arena allocation</p>
-          <div class="code-block"><div class="code-head"><span>izel</span><button class="copy-btn" type="button" onclick="copyCode(this)">Copy</button></div><pre><code>forge main() {
-    zone session {
+
+@proof forge app011_sprint_capacity_planner_prove_shape(n: i32) -&gt; Witness&lt;App011Witness&gt; {
+    Witness::&lt;App011Witness&gt;::new()
+}
+
+forge app011_sprint_capacity_planner_verified_metric(n: i32, _w: Witness&lt;App011Witness&gt;) -&gt; i32 {
+    give n - 3
+}
+
+forge main() -&gt; int {
+    println(&quot;011: sprint capacity planner&quot;)
+    let w = app011_sprint_capacity_planner_prove_shape(103)
+    let m = app011_sprint_capacity_planner_verified_metric(103, w)
+    println_int(m)
+    give 0
+}</code></pre></div></div></details><details class="example-row" data-cat="General" data-search="012 release burndown tracker 012_release_burndown_tracker.iz general"><summary class="example-summary"><span class="ex-num">#012</span><span class="ex-name">Release Burndown Tracker<span class="ex-file">sample_applications/012_release_burndown_tracker.iz</span></span><span class="ex-cat">General</span><span class="ex-action">Inspect source &darr;</span></summary><div class="example-body"><div class="code-block"><div class="code-bar"><span class="code-lang">012_release_burndown_tracker.iz</span><div><a href="https://github.com/VoxDroid/izel/blob/main/sample_applications/012_release_burndown_tracker.iz" target="_blank" rel="noopener" style="color:#A5F0FF;font-family:var(--mono);font-size:0.72rem;margin-right:12px;">GitHub &rarr;</a><button class="code-copy" type="button" data-copy>Copy</button></div></div><pre><code>draw std/io
+
+forge app012_release_burndown_tracker_zone_sum(base: int) -&gt; int {
+    ~acc = 0
+    zone arena {
         let alloc = zone::allocator()
+        ~i = 0
+        while i &lt; 11 {
+            acc = acc + base + i
+            i = i + 1
+        }
+    }
+    give acc
+}
+
+forge main() -&gt; int {
+    println(&quot;012: release burndown tracker&quot;)
+    let total = app012_release_burndown_tracker_zone_sum(64)
+    println_int(total)
+    give 0
+}</code></pre></div></div></details><details class="example-row" data-cat="General" data-search="013 customer churn monitor 013_customer_churn_monitor.iz general"><summary class="example-summary"><span class="ex-num">#013</span><span class="ex-name">Customer Churn Monitor<span class="ex-file">sample_applications/013_customer_churn_monitor.iz</span></span><span class="ex-cat">General</span><span class="ex-action">Inspect source &darr;</span></summary><div class="example-body"><div class="code-block"><div class="code-bar"><span class="code-lang">013_customer_churn_monitor.iz</span><div><a href="https://github.com/VoxDroid/izel/blob/main/sample_applications/013_customer_churn_monitor.iz" target="_blank" rel="noopener" style="color:#A5F0FF;font-family:var(--mono);font-size:0.72rem;margin-right:12px;">GitHub &rarr;</a><button class="code-copy" type="button" data-copy>Copy</button></div></div><pre><code>draw std/io
+draw std/mem
+
+forge app013_customer_churn_monitor_simulate_buffer(bytes: int) -&gt; int {
+    let p = alloc(bytes)
+    free(p)
+    give bytes - 8
+}
+
+forge main() -&gt; int {
+    println(&quot;013: customer churn monitor&quot;)
+    let blocks = app013_customer_churn_monitor_simulate_buffer(109)
+    println(&quot;buffer blocks&quot;)
+    println_int(blocks)
+
+    let path = &quot;sample_applications/runtime_013_customer_churn_monitor.txt&quot;
+    write_file(path, &quot;churn-risk=medium&quot;)
+    append_file(path, &quot;\nretention-action=coach&quot;)
+    given file_exists_bool(path) {
+        println(&quot;file exists before remove&quot;)
+    }
+    let loaded = read_file(path)
+    println(&quot;file snapshot&quot;)
+    println(loaded)
+    free_str(loaded)
+
+    let listing = list_dir(&quot;sample_applications&quot;)
+    println(&quot;sample_applications listing&quot;)
+    print(listing)
+    free_str(listing)
+
+    println(&quot;remove status&quot;)
+    println_int(remove_file(path))
+    println(&quot;remove io status&quot;)
+    println_int(io_last_status())
+    given file_exists_bool(path) == false {
+        println(&quot;file removed&quot;)
+    }
+
+    give 0
+}</code></pre></div></div></details><details class="example-row" data-cat="General" data-search="014 marketing roi estimator 014_marketing_roi_estimator.iz general"><summary class="example-summary"><span class="ex-num">#014</span><span class="ex-name">Marketing Roi Estimator<span class="ex-file">sample_applications/014_marketing_roi_estimator.iz</span></span><span class="ex-cat">General</span><span class="ex-action">Inspect source &darr;</span></summary><div class="example-body"><div class="code-block"><div class="code-bar"><span class="code-lang">014_marketing_roi_estimator.iz</span><div><a href="https://github.com/VoxDroid/izel/blob/main/sample_applications/014_marketing_roi_estimator.iz" target="_blank" rel="noopener" style="color:#A5F0FF;font-family:var(--mono);font-size:0.72rem;margin-right:12px;">GitHub &rarr;</a><button class="code-copy" type="button" data-copy>Copy</button></div></div><pre><code>draw std/io
+
+shape App014Window {
+    start: int,
+    end: int,
+}
+
+forge app014_span(_w: App014Window) -&gt; int {
+    give 42
+}
+
+forge main() -&gt; int {
+    println(&quot;014: marketing roi estimator&quot;)
+    let w = App014Window { start: 20, end: 112 }
+    let s = app014_span(w)
+    println_int(s)
+    give 0
+}</code></pre></div></div></details><details class="example-row" data-cat="General" data-search="015 startup runway analyzer 015_startup_runway_analyzer.iz general"><summary class="example-summary"><span class="ex-num">#015</span><span class="ex-name">Startup Runway Analyzer<span class="ex-file">sample_applications/015_startup_runway_analyzer.iz</span></span><span class="ex-cat">General</span><span class="ex-action">Inspect source &darr;</span></summary><div class="example-body"><div class="code-block"><div class="code-bar"><span class="code-lang">015_startup_runway_analyzer.iz</span><div><a href="https://github.com/VoxDroid/izel/blob/main/sample_applications/015_startup_runway_analyzer.iz" target="_blank" rel="noopener" style="color:#A5F0FF;font-family:var(--mono);font-size:0.72rem;margin-right:12px;">GitHub &rarr;</a><button class="code-copy" type="button" data-copy>Copy</button></div></div><pre><code>draw std/io
+
+scroll App015Status {
+    Stable,
+    Watch,
+    Critical,
+}
+
+forge app015_startup_runway_analyzer_state(v: int) -&gt; int {
+    given v &lt;= 0 { give 0 }
+    given v == 1 { give 1 }
+    give 2
+}
+
+forge main() -&gt; int {
+    println(&quot;015: startup runway analyzer&quot;)
+    let state = app015_startup_runway_analyzer_state(5)
+    println_int(state)
+    give 0
+}</code></pre></div></div></details><details class="example-row" data-cat="General" data-search="016 cashflow guardrail 016_cashflow_guardrail.iz general"><summary class="example-summary"><span class="ex-num">#016</span><span class="ex-name">Cashflow Guardrail<span class="ex-file">sample_applications/016_cashflow_guardrail.iz</span></span><span class="ex-cat">General</span><span class="ex-action">Inspect source &darr;</span></summary><div class="example-body"><div class="code-block"><div class="code-bar"><span class="code-lang">016_cashflow_guardrail.iz</span><div><a href="https://github.com/VoxDroid/izel/blob/main/sample_applications/016_cashflow_guardrail.iz" target="_blank" rel="noopener" style="color:#A5F0FF;font-family:var(--mono);font-size:0.72rem;margin-right:12px;">GitHub &rarr;</a><button class="code-copy" type="button" data-copy>Copy</button></div></div><pre><code>draw std/io
+
+weave App016Metric {
+    forge score(self) -&gt; int
+}
+
+shape App016Node {
+    base: int,
+    penalty: int,
+}
+
+weave App016Metric for App016Node {
+    forge score(self) -&gt; int {
+        give 1
     }
 }
-</code></pre></div>
-        </div><div class="card">
-          <h3><a href="https://github.com/VoxDroid/izel/blob/main/examples/contracts_valid.iz" target="_blank" rel="noopener">contracts_valid.iz</a></h3>
-          <p>Compile-time and runtime requires/ensures</p>
-          <div class="code-block"><div class="code-head"><span>izel</span><button class="copy-btn" type="button" onclick="copyCode(this)">Copy</button></div><pre><code>@requires(n &gt;= 0)
+
+forge main() -&gt; int {
+    println(&quot;016: cashflow guardrail&quot;)
+    let n = App016Node { base: 118, penalty: 22 }
+    println_int(n.score())
+    give 0
+}</code></pre></div></div></details><details class="example-row" data-cat="Finance" data-search="017 profit margin guard 017_profit_margin_guard.iz finance"><summary class="example-summary"><span class="ex-num">#017</span><span class="ex-name">Profit Margin Guard<span class="ex-file">sample_applications/017_profit_margin_guard.iz</span></span><span class="ex-cat">Finance</span><span class="ex-action">Inspect source &darr;</span></summary><div class="example-body"><div class="code-block"><div class="code-bar"><span class="code-lang">017_profit_margin_guard.iz</span><div><a href="https://github.com/VoxDroid/izel/blob/main/sample_applications/017_profit_margin_guard.iz" target="_blank" rel="noopener" style="color:#A5F0FF;font-family:var(--mono);font-size:0.72rem;margin-right:12px;">GitHub &rarr;</a><button class="code-copy" type="button" data-copy>Copy</button></div></div><pre><code>draw std/io
+
+forge app017_profit_margin_guard_pick&lt;T&gt;(left: T, right: T, choose_left: bool) -&gt; T {
+    given choose_left { give left }
+    give right
+}
+
+forge main() -&gt; int {
+    println(&quot;017: profit margin guard&quot;)
+    let picked = app017_profit_margin_guard_pick(121, 74, false)
+    println_int(picked)
+    give 0
+}</code></pre></div></div></details><details class="example-row" data-cat="Operations" data-search="018 warehouse slot optimizer 018_warehouse_slot_optimizer.iz operations"><summary class="example-summary"><span class="ex-num">#018</span><span class="ex-name">Warehouse Slot Optimizer<span class="ex-file">sample_applications/018_warehouse_slot_optimizer.iz</span></span><span class="ex-cat">Operations</span><span class="ex-action">Inspect source &darr;</span></summary><div class="example-body"><div class="code-block"><div class="code-bar"><span class="code-lang">018_warehouse_slot_optimizer.iz</span><div><a href="https://github.com/VoxDroid/izel/blob/main/sample_applications/018_warehouse_slot_optimizer.iz" target="_blank" rel="noopener" style="color:#A5F0FF;font-family:var(--mono);font-size:0.72rem;margin-right:12px;">GitHub &rarr;</a><button class="code-copy" type="button" data-copy>Copy</button></div></div><pre><code>draw std/io
+draw std::iter::*
+
+shape App018Counter {
+    ~n: i32
+    limit: i32
+}
+
+impl Iterator for App018Counter {
+    type Item = i32
+
+    forge next(&amp;~self) -&gt; ?i32 {
+        given self.n &lt; self.limit {
+            let out = self.n
+            self.n = self.n + 1
+            give Some(out)
+        }
+        None
+    }
+}
+
+forge main() -&gt; int {
+    println(&quot;018: warehouse slot optimizer&quot;)
+    let ~it = App018Counter { n: 0, limit: 10 }
+    let a = it.next()
+    let b = it.next()
+    let c = it.next()
+    println(&quot;iterator stepped&quot;)
+    give 0
+}</code></pre></div></div></details><details class="example-row" data-cat="Operations" data-search="019 staffing shift planner 019_staffing_shift_planner.iz operations"><summary class="example-summary"><span class="ex-num">#019</span><span class="ex-name">Staffing Shift Planner<span class="ex-file">sample_applications/019_staffing_shift_planner.iz</span></span><span class="ex-cat">Operations</span><span class="ex-action">Inspect source &darr;</span></summary><div class="example-body"><div class="code-block"><div class="code-bar"><span class="code-lang">019_staffing_shift_planner.iz</span><div><a href="https://github.com/VoxDroid/izel/blob/main/sample_applications/019_staffing_shift_planner.iz" target="_blank" rel="noopener" style="color:#A5F0FF;font-family:var(--mono);font-size:0.72rem;margin-right:12px;">GitHub &rarr;</a><button class="code-copy" type="button" data-copy>Copy</button></div></div><pre><code>draw std/io
+draw std::iter::*
+
+shape App019Range {
+    ~current: i32
+    end: i32
+}
+
+impl Iterator for App019Range {
+    type Item = i32
+
+    forge next(&amp;~self) -&gt; ?i32 {
+        given self.current &lt; self.end {
+            let out = self.current
+            self.current = self.current + 1
+            give Some(out)
+        }
+        None
+    }
+}
+
+forge app019_staffing_shift_planner_range(start: i32, end: i32) -&gt; App019Range {
+    App019Range { current: start, end }
+}
+
+forge main() -&gt; int {
+    let observed = app019_staffing_shift_planner_range(0, 11 + 4)
+        |&gt; take(3)
+        |&gt; fold(0, bind |acc, _x| acc)
+
+    println(&quot;019: staffing shift planner&quot;)
+    println_int(observed)
+    give 0
+}</code></pre></div></div></details><details class="example-row" data-cat="Finance" data-search="020 invoice collection monitor 020_invoice_collection_monitor.iz finance"><summary class="example-summary"><span class="ex-num">#020</span><span class="ex-name">Invoice Collection Monitor<span class="ex-file">sample_applications/020_invoice_collection_monitor.iz</span></span><span class="ex-cat">Finance</span><span class="ex-action">Inspect source &darr;</span></summary><div class="example-body"><div class="code-block"><div class="code-bar"><span class="code-lang">020_invoice_collection_monitor.iz</span><div><a href="https://github.com/VoxDroid/izel/blob/main/sample_applications/020_invoice_collection_monitor.iz" target="_blank" rel="noopener" style="color:#A5F0FF;font-family:var(--mono);font-size:0.72rem;margin-right:12px;">GitHub &rarr;</a><button class="code-copy" type="button" data-copy>Copy</button></div></div><pre><code>draw std/io
+draw std::collections::*
+
+forge main() -&gt; int {
+    println(&quot;020: invoice collection monitor&quot;)
+
+    let ~v = Vec::new()
+    v.push(17)
+    v.push(2)
+    let size = v.len()
+
+    let ~map = HashMap::new()
+    map.insert(&quot;risk&quot;, 130)
+
+    let ~tree = BTreeMap::new()
+    tree.insert(80, &quot;node&quot;)
+
+    println_int(size)
+    give 0
+}</code></pre></div></div></details><details class="example-row" data-cat="Planning" data-search="021 hotel occupancy forecaster 021_hotel_occupancy_forecaster.iz planning"><summary class="example-summary"><span class="ex-num">#021</span><span class="ex-name">Hotel Occupancy Forecaster<span class="ex-file">sample_applications/021_hotel_occupancy_forecaster.iz</span></span><span class="ex-cat">Planning</span><span class="ex-action">Inspect source &darr;</span></summary><div class="example-body"><div class="code-block"><div class="code-bar"><span class="code-lang">021_hotel_occupancy_forecaster.iz</span><div><a href="https://github.com/VoxDroid/izel/blob/main/sample_applications/021_hotel_occupancy_forecaster.iz" target="_blank" rel="noopener" style="color:#A5F0FF;font-family:var(--mono);font-size:0.72rem;margin-right:12px;">GitHub &rarr;</a><button class="code-copy" type="button" data-copy>Copy</button></div></div><pre><code>draw std/io
+
+macro app021_hotel_occupancy_forecaster_inflate(x) {
+    x + 3
+}
+
+forge main() -&gt; int {
+    println(&quot;021: hotel occupancy forecaster&quot;)
+    let base = 133
+    let grown = app021_hotel_occupancy_forecaster_inflate!(base)
+    println_int(grown)
+    give 0
+}</code></pre></div></div></details><details class="example-row" data-cat="General" data-search="022 restaurant demand planner 022_restaurant_demand_planner.iz general"><summary class="example-summary"><span class="ex-num">#022</span><span class="ex-name">Restaurant Demand Planner<span class="ex-file">sample_applications/022_restaurant_demand_planner.iz</span></span><span class="ex-cat">General</span><span class="ex-action">Inspect source &darr;</span></summary><div class="example-body"><div class="code-block"><div class="code-bar"><span class="code-lang">022_restaurant_demand_planner.iz</span><div><a href="https://github.com/VoxDroid/izel/blob/main/sample_applications/022_restaurant_demand_planner.iz" target="_blank" rel="noopener" style="color:#A5F0FF;font-family:var(--mono);font-size:0.72rem;margin-right:12px;">GitHub &rarr;</a><button class="code-copy" type="button" data-copy>Copy</button></div></div><pre><code>draw std/io
+
+forge app022_restaurant_demand_planner_sync() -&gt; i32 {
+    19
+}
+
+flow forge app022_restaurant_demand_planner_async() -&gt; i32 {
+    136
+}
+
+flow forge main() {
+    let s = app022_restaurant_demand_planner_sync()
+    let a = tide app022_restaurant_demand_planner_async()
+    let total = s + a
+}</code></pre></div></div></details><details class="example-row" data-cat="Operations" data-search="023 clinic queue balancer 023_clinic_queue_balancer.iz operations"><summary class="example-summary"><span class="ex-num">#023</span><span class="ex-name">Clinic Queue Balancer<span class="ex-file">sample_applications/023_clinic_queue_balancer.iz</span></span><span class="ex-cat">Operations</span><span class="ex-action">Inspect source &darr;</span></summary><div class="example-body"><div class="code-block"><div class="code-bar"><span class="code-lang">023_clinic_queue_balancer.iz</span><div><a href="https://github.com/VoxDroid/izel/blob/main/sample_applications/023_clinic_queue_balancer.iz" target="_blank" rel="noopener" style="color:#A5F0FF;font-family:var(--mono);font-size:0.72rem;margin-right:12px;">GitHub &rarr;</a><button class="code-copy" type="button" data-copy>Copy</button></div></div><pre><code>draw std/io
+
+dual shape App023Codec&lt;T&gt; {
+    forge encode(&amp;self, _v: &amp;T) -&gt; String {
+        &quot;encoded&quot;
+    }
+
+    forge decode(&amp;self, _raw: &amp;str) -&gt; T {
+        raw 0
+    }
+}
+
+forge main() -&gt; int {
+    println(&quot;023: clinic queue balancer&quot;)
+    give 0
+}</code></pre></div></div></details><details class="example-row" data-cat="General" data-search="024 school tuition planner 024_school_tuition_planner.iz general"><summary class="example-summary"><span class="ex-num">#024</span><span class="ex-name">School Tuition Planner<span class="ex-file">sample_applications/024_school_tuition_planner.iz</span></span><span class="ex-cat">General</span><span class="ex-action">Inspect source &darr;</span></summary><div class="example-body"><div class="code-block"><div class="code-bar"><span class="code-lang">024_school_tuition_planner.iz</span><div><a href="https://github.com/VoxDroid/izel/blob/main/sample_applications/024_school_tuition_planner.iz" target="_blank" rel="noopener" style="color:#A5F0FF;font-family:var(--mono);font-size:0.72rem;margin-right:12px;">GitHub &rarr;</a><button class="code-copy" type="button" data-copy>Copy</button></div></div><pre><code>draw std/io
+
+ward app024_school_tuition_planner_core {
+    open shape Window {
+        open low: i32,
+        open high: i32,
+    }
+
+    pure forge span(_w: Window) -&gt; i32 {
+        7
+    }
+}
+
+forge main() -&gt; int {
+    println(&quot;024: school tuition planner&quot;)
+    let w = app024_school_tuition_planner_core::Window { low: 21, high: 142 }
+    let width = app024_school_tuition_planner_core::span(w)
+    println_int(width)
+    give 0
+}</code></pre></div></div></details><details class="example-row" data-cat="Planning" data-search="025 campus shuttle scheduler 025_campus_shuttle_scheduler.iz planning"><summary class="example-summary"><span class="ex-num">#025</span><span class="ex-name">Campus Shuttle Scheduler<span class="ex-file">sample_applications/025_campus_shuttle_scheduler.iz</span></span><span class="ex-cat">Planning</span><span class="ex-action">Inspect source &darr;</span></summary><div class="example-body"><div class="code-block"><div class="code-bar"><span class="code-lang">025_campus_shuttle_scheduler.iz</span><div><a href="https://github.com/VoxDroid/izel/blob/main/sample_applications/025_campus_shuttle_scheduler.iz" target="_blank" rel="noopener" style="color:#A5F0FF;font-family:var(--mono);font-size:0.72rem;margin-right:12px;">GitHub &rarr;</a><button class="code-copy" type="button" data-copy>Copy</button></div></div><pre><code>draw std/io
+draw std/tui
+
+@requires(v &gt;= 0)
+@ensures(result &gt;= 0)
+forge app025_campus_shuttle_scheduler_risk(v: int, pressure: int) -&gt; int {
+    let raw_score = v - pressure
+    given raw_score &lt; 0 {
+        give 0
+    }
+    give raw_score
+}
+
+forge main() -&gt; int {
+    let score = app025_campus_shuttle_scheduler_risk(145, 22)
+    tui_title(&quot;025: campus shuttle scheduler&quot;)
+    tui_metric(&quot;risk score&quot;, score)
+    tui_progress(&quot;stability&quot;, score, 100)
+    given score &lt; 30 {
+        tui_alert(&quot;critical: immediate mitigation required&quot;)
+    }
+    give 0
+}</code></pre></div></div></details><details class="example-row" data-cat="Finance" data-search="026 event ticket revenue model 026_event_ticket_revenue_model.iz finance"><summary class="example-summary"><span class="ex-num">#026</span><span class="ex-name">Event Ticket Revenue Model<span class="ex-file">sample_applications/026_event_ticket_revenue_model.iz</span></span><span class="ex-cat">Finance</span><span class="ex-action">Inspect source &darr;</span></summary><div class="example-body"><div class="code-block"><div class="code-bar"><span class="code-lang">026_event_ticket_revenue_model.iz</span><div><a href="https://github.com/VoxDroid/izel/blob/main/sample_applications/026_event_ticket_revenue_model.iz" target="_blank" rel="noopener" style="color:#A5F0FF;font-family:var(--mono);font-size:0.72rem;margin-right:12px;">GitHub &rarr;</a><button class="code-copy" type="button" data-copy>Copy</button></div></div><pre><code>draw std/io
+
+forge app026_event_ticket_revenue_model_forecast(seed: int, gain: int, cost: int, windows: int) -&gt; int {
+    ~balance = seed
+    ~step = 0
+    while step &lt; windows {
+        let wave = step
+        balance = balance + gain + wave - cost
+        step = step + 1
+    }
+    give balance
+}
+
+forge main() -&gt; int {
+    println(&quot;026: event ticket revenue model&quot;)
+    let projected = app026_event_ticket_revenue_model_forecast(148, 92, 23, 11)
+    println(&quot;projected&quot;)
+    println_int(projected)
+    given projected &lt; 91 {
+        eprintln(&quot;risk: projection is below target&quot;)
+    }
+    give 0
+}</code></pre></div></div></details><details class="example-row" data-cat="General" data-search="027 farmland yield forecast 027_farmland_yield_forecast.iz general"><summary class="example-summary"><span class="ex-num">#027</span><span class="ex-name">Farmland Yield Forecast<span class="ex-file">sample_applications/027_farmland_yield_forecast.iz</span></span><span class="ex-cat">General</span><span class="ex-action">Inspect source &darr;</span></summary><div class="example-body"><div class="code-block"><div class="code-bar"><span class="code-lang">027_farmland_yield_forecast.iz</span><div><a href="https://github.com/VoxDroid/izel/blob/main/sample_applications/027_farmland_yield_forecast.iz" target="_blank" rel="noopener" style="color:#A5F0FF;font-family:var(--mono);font-size:0.72rem;margin-right:12px;">GitHub &rarr;</a><button class="code-copy" type="button" data-copy>Copy</button></div></div><pre><code>draw std/io
+
+forge app027_farmland_yield_forecast_break_even(price: int, fixed: int, unit_cost: int) -&gt; int {
+    ~units = 0
+    ~profit = -fixed
+    while profit &lt; 0 {
+        profit = profit + (price - unit_cost)
+        units = units + 1
+    }
+    give units
+}
+
+forge main() -&gt; int {
+    println(&quot;027: farmland yield forecast&quot;)
+    let units = app027_farmland_yield_forecast_break_even(151, 94, 15)
+    println(&quot;break even units&quot;)
+    println_int(units)
+    give 0
+}</code></pre></div></div></details><details class="example-row" data-cat="General" data-search="028 irrigation cycle planner 028_irrigation_cycle_planner.iz general"><summary class="example-summary"><span class="ex-num">#028</span><span class="ex-name">Irrigation Cycle Planner<span class="ex-file">sample_applications/028_irrigation_cycle_planner.iz</span></span><span class="ex-cat">General</span><span class="ex-action">Inspect source &darr;</span></summary><div class="example-body"><div class="code-block"><div class="code-bar"><span class="code-lang">028_irrigation_cycle_planner.iz</span><div><a href="https://github.com/VoxDroid/izel/blob/main/sample_applications/028_irrigation_cycle_planner.iz" target="_blank" rel="noopener" style="color:#A5F0FF;font-family:var(--mono);font-size:0.72rem;margin-right:12px;">GitHub &rarr;</a><button class="code-copy" type="button" data-copy>Copy</button></div></div><pre><code>draw std/io
+
+forge app028_irrigation_cycle_planner_rolling_avg(seed: int, drift: int, samples: int) -&gt; int {
+    ~sum = 0
+    ~value = seed
+    ~i = 0
+    while i &lt; samples {
+        value = value + drift - i
+        sum = sum + value
+        i = i + 1
+    }
+    given samples &lt;= 0 {
+        give 0
+    }
+    give sum - samples
+}
+
+forge main() -&gt; int {
+    println(&quot;028: irrigation cycle planner&quot;)
+    let avg = app028_irrigation_cycle_planner_rolling_avg(154, 5, 6 + 3)
+    println(&quot;rolling average&quot;)
+    println_int(avg)
+    give 0
+}</code></pre></div></div></details><details class="example-row" data-cat="General" data-search="029 greenhouse temperature model 029_greenhouse_temperature_model.iz general"><summary class="example-summary"><span class="ex-num">#029</span><span class="ex-name">Greenhouse Temperature Model<span class="ex-file">sample_applications/029_greenhouse_temperature_model.iz</span></span><span class="ex-cat">General</span><span class="ex-action">Inspect source &darr;</span></summary><div class="example-body"><div class="code-block"><div class="code-bar"><span class="code-lang">029_greenhouse_temperature_model.iz</span><div><a href="https://github.com/VoxDroid/izel/blob/main/sample_applications/029_greenhouse_temperature_model.iz" target="_blank" rel="noopener" style="color:#A5F0FF;font-family:var(--mono);font-size:0.72rem;margin-right:12px;">GitHub &rarr;</a><button class="code-copy" type="button" data-copy>Copy</button></div></div><pre><code>draw std/io
+
+forge app029_greenhouse_temperature_model_score(positive: int, negative: int) -&gt; int {
+    let total = positive + negative
+    given total &lt;= 0 {
+        give 0
+    }
+    let net = positive - negative
+    given net &lt;= 0 {
+        give 0
+    }
+    give net - total
+}
+
+forge main() -&gt; int {
+    println(&quot;029: greenhouse temperature model&quot;)
+    let score = app029_greenhouse_temperature_model_score(157, 17)
+    println(&quot;health score&quot;)
+    println_int(score)
+    given score &lt; 55 {
+        eprintln(&quot;warning: unstable signal&quot;)
+    }
+    give 0
+}</code></pre></div></div></details><details class="example-row" data-cat="Engineering" data-search="030 solar output estimator 030_solar_output_estimator.iz engineering"><summary class="example-summary"><span class="ex-num">#030</span><span class="ex-name">Solar Output Estimator<span class="ex-file">sample_applications/030_solar_output_estimator.iz</span></span><span class="ex-cat">Engineering</span><span class="ex-action">Inspect source &darr;</span></summary><div class="example-body"><div class="code-block"><div class="code-bar"><span class="code-lang">030_solar_output_estimator.iz</span><div><a href="https://github.com/VoxDroid/izel/blob/main/sample_applications/030_solar_output_estimator.iz" target="_blank" rel="noopener" style="color:#A5F0FF;font-family:var(--mono);font-size:0.72rem;margin-right:12px;">GitHub &rarr;</a><button class="code-copy" type="button" data-copy>Copy</button></div></div><pre><code>draw std/io
+draw std/tui
+
+forge app030_solar_output_estimator_throughput(base: int, gain: int, windows: int) -&gt; int {
+    ~value = base
+    ~w = 0
+    while w &lt; windows {
+        value = value + gain - w
+        w = w + 1
+    }
+    give value
+}
+
+forge main() -&gt; int {
+    let throughput = app030_solar_output_estimator_throughput(160, 2, 8 + 2)
+    let incidents = 18 + 0
+    let health = throughput - incidents
+
+    tui_title(&quot;030: solar output estimator&quot;)
+    tui_metric(&quot;throughput&quot;, throughput)
+    tui_metric(&quot;incidents&quot;, incidents)
+    tui_progress(&quot;service health&quot;, health, 100)
+
+    given incidents &gt; 18 + 4 {
+        tui_alert(&quot;alert: incident pressure increased&quot;)
+    }
+
+    give 0
+}</code></pre></div></div></details><details class="example-row" data-cat="Operations" data-search="031 wind farm capacity planner 031_wind_farm_capacity_planner.iz operations"><summary class="example-summary"><span class="ex-num">#031</span><span class="ex-name">Wind Farm Capacity Planner<span class="ex-file">sample_applications/031_wind_farm_capacity_planner.iz</span></span><span class="ex-cat">Operations</span><span class="ex-action">Inspect source &darr;</span></summary><div class="example-body"><div class="code-block"><div class="code-bar"><span class="code-lang">031_wind_farm_capacity_planner.iz</span><div><a href="https://github.com/VoxDroid/izel/blob/main/sample_applications/031_wind_farm_capacity_planner.iz" target="_blank" rel="noopener" style="color:#A5F0FF;font-family:var(--mono);font-size:0.72rem;margin-right:12px;">GitHub &rarr;</a><button class="code-copy" type="button" data-copy>Copy</button></div></div><pre><code>draw std/io
+
+@requires(lo &lt;= hi)
+@ensures(result &gt;= lo and result &lt;= hi)
+forge app031_wind_farm_capacity_planner_clamp(v: int, lo: int, hi: int) -&gt; int {
+    given v &lt; lo { give lo }
+    given v &gt; hi { give hi }
+    give v
+}
+
+forge main() -&gt; int {
+    println(&quot;031: wind farm capacity planner&quot;)
+    let bounded = app031_wind_farm_capacity_planner_clamp(163, 19, 96)
+    println(&quot;bounded&quot;)
+    println_int(bounded)
+    give 0
+}</code></pre></div></div></details><details class="example-row" data-cat="Engineering" data-search="032 water usage guard 032_water_usage_guard.iz engineering"><summary class="example-summary"><span class="ex-num">#032</span><span class="ex-name">Water Usage Guard<span class="ex-file">sample_applications/032_water_usage_guard.iz</span></span><span class="ex-cat">Engineering</span><span class="ex-action">Inspect source &darr;</span></summary><div class="example-body"><div class="code-block"><div class="code-bar"><span class="code-lang">032_water_usage_guard.iz</span><div><a href="https://github.com/VoxDroid/izel/blob/main/sample_applications/032_water_usage_guard.iz" target="_blank" rel="noopener" style="color:#A5F0FF;font-family:var(--mono);font-size:0.72rem;margin-right:12px;">GitHub &rarr;</a><button class="code-copy" type="button" data-copy>Copy</button></div></div><pre><code>draw std/io
+
+@requires(n &gt;= 0)
 @ensures(result &gt;= n)
-forge next_step(n: i32) -&gt; i32 {
-    n + 1
+forge app032_water_usage_guard_advance(n: int, step: int) -&gt; int {
+    n + step
 }
 
-forge main() -&gt; i32 {
-    next_step(10)
+forge main() -&gt; int {
+    println(&quot;032: water usage guard&quot;)
+    let next = app032_water_usage_guard_advance(166, 4)
+    println(&quot;next&quot;)
+    println_int(next)
+    give 0
+}</code></pre></div></div></details><details class="example-row" data-cat="General" data-search="033 terminal dashboard gui 033_terminal_dashboard_gui.iz general"><summary class="example-summary"><span class="ex-num">#033</span><span class="ex-name">Terminal Dashboard Gui<span class="ex-file">sample_applications/033_terminal_dashboard_gui.iz</span></span><span class="ex-cat">General</span><span class="ex-action">Inspect source &darr;</span></summary><div class="example-body"><div class="code-block"><div class="code-bar"><span class="code-lang">033_terminal_dashboard_gui.iz</span><div><a href="https://github.com/VoxDroid/izel/blob/main/sample_applications/033_terminal_dashboard_gui.iz" target="_blank" rel="noopener" style="color:#A5F0FF;font-family:var(--mono);font-size:0.72rem;margin-right:12px;">GitHub &rarr;</a><button class="code-copy" type="button" data-copy>Copy</button></div></div><pre><code>draw std/io
+
+forge app033_terminal_dashboard_gui_emit(_value: int) !io {
 }
-</code></pre></div>
+
+forge app033_terminal_dashboard_gui_report(v1: int, v2: int) !io {
+    app033_terminal_dashboard_gui_emit(v1)
+    app033_terminal_dashboard_gui_emit(v2)
+}
+
+forge main() !io {
+    app033_terminal_dashboard_gui_report(169, 106)
+}</code></pre></div></div></details><details class="example-row" data-cat="Operations" data-search="034 logistics hub dashboard 034_logistics_hub_dashboard.iz operations"><summary class="example-summary"><span class="ex-num">#034</span><span class="ex-name">Logistics Hub Dashboard<span class="ex-file">sample_applications/034_logistics_hub_dashboard.iz</span></span><span class="ex-cat">Operations</span><span class="ex-action">Inspect source &darr;</span></summary><div class="example-body"><div class="code-block"><div class="code-bar"><span class="code-lang">034_logistics_hub_dashboard.iz</span><div><a href="https://github.com/VoxDroid/izel/blob/main/sample_applications/034_logistics_hub_dashboard.iz" target="_blank" rel="noopener" style="color:#A5F0FF;font-family:var(--mono);font-size:0.72rem;margin-right:12px;">GitHub &rarr;</a><button class="code-copy" type="button" data-copy>Copy</button></div></div><pre><code>draw std/io
+
+forge app034_logistics_hub_dashboard_observe(_metric: int) !io {
+}
+
+forge main() !io {
+    app034_logistics_hub_dashboard_observe(172 - 22)
+}</code></pre></div></div></details><details class="example-row" data-cat="General" data-search="035 factory floor dashboard 035_factory_floor_dashboard.iz general"><summary class="example-summary"><span class="ex-num">#035</span><span class="ex-name">Factory Floor Dashboard<span class="ex-file">sample_applications/035_factory_floor_dashboard.iz</span></span><span class="ex-cat">General</span><span class="ex-action">Inspect source &darr;</span></summary><div class="example-body"><div class="code-block"><div class="code-bar"><span class="code-lang">035_factory_floor_dashboard.iz</span><div><a href="https://github.com/VoxDroid/izel/blob/main/sample_applications/035_factory_floor_dashboard.iz" target="_blank" rel="noopener" style="color:#A5F0FF;font-family:var(--mono);font-size:0.72rem;margin-right:12px;">GitHub &rarr;</a><button class="code-copy" type="button" data-copy>Copy</button></div></div><pre><code>draw std/io
+
+@proof forge app035_factory_floor_dashboard_prove(n: i32) -&gt; Witness&lt;i32&gt; {
+    raw n
+}
+
+forge app035_factory_floor_dashboard_safe_transform(v: i32, _proof: Witness&lt;i32&gt;) -&gt; i32 {
+    give v + 2
+}
+
+forge main() -&gt; int {
+    println(&quot;035: factory floor dashboard&quot;)
+    let proof = app035_factory_floor_dashboard_prove(175)
+    let out = app035_factory_floor_dashboard_safe_transform(175, proof)
+    println_int(out)
+    give 0
+}</code></pre></div></div></details><details class="example-row" data-cat="General" data-search="036 service desk dashboard 036_service_desk_dashboard.iz general"><summary class="example-summary"><span class="ex-num">#036</span><span class="ex-name">Service Desk Dashboard<span class="ex-file">sample_applications/036_service_desk_dashboard.iz</span></span><span class="ex-cat">General</span><span class="ex-action">Inspect source &darr;</span></summary><div class="example-body"><div class="code-block"><div class="code-bar"><span class="code-lang">036_service_desk_dashboard.iz</span><div><a href="https://github.com/VoxDroid/izel/blob/main/sample_applications/036_service_desk_dashboard.iz" target="_blank" rel="noopener" style="color:#A5F0FF;font-family:var(--mono);font-size:0.72rem;margin-right:12px;">GitHub &rarr;</a><button class="code-copy" type="button" data-copy>Copy</button></div></div><pre><code>draw std/io
+
+shape App036Witness {
+}
+
+@proof forge app036_service_desk_dashboard_prove_shape(n: i32) -&gt; Witness&lt;App036Witness&gt; {
+    Witness::&lt;App036Witness&gt;::new()
+}
+
+forge app036_service_desk_dashboard_verified_metric(n: i32, _w: Witness&lt;App036Witness&gt;) -&gt; i32 {
+    give n - 3
+}
+
+forge main() -&gt; int {
+    println(&quot;036: service desk dashboard&quot;)
+    let w = app036_service_desk_dashboard_prove_shape(178)
+    let m = app036_service_desk_dashboard_verified_metric(178, w)
+    println_int(m)
+    give 0
+}</code></pre></div></div></details><details class="example-row" data-cat="General" data-search="037 airport ops dashboard 037_airport_ops_dashboard.iz general"><summary class="example-summary"><span class="ex-num">#037</span><span class="ex-name">Airport Ops Dashboard<span class="ex-file">sample_applications/037_airport_ops_dashboard.iz</span></span><span class="ex-cat">General</span><span class="ex-action">Inspect source &darr;</span></summary><div class="example-body"><div class="code-block"><div class="code-bar"><span class="code-lang">037_airport_ops_dashboard.iz</span><div><a href="https://github.com/VoxDroid/izel/blob/main/sample_applications/037_airport_ops_dashboard.iz" target="_blank" rel="noopener" style="color:#A5F0FF;font-family:var(--mono);font-size:0.72rem;margin-right:12px;">GitHub &rarr;</a><button class="code-copy" type="button" data-copy>Copy</button></div></div><pre><code>draw std/io
+
+forge app037_airport_ops_dashboard_zone_sum(base: int) -&gt; int {
+    ~acc = 0
+    zone arena {
+        let alloc = zone::allocator()
+        ~i = 0
+        while i &lt; 8 {
+            acc = acc + base + i
+            i = i + 1
+        }
+    }
+    give acc
+}
+
+forge main() -&gt; int {
+    println(&quot;037: airport ops dashboard&quot;)
+    let total = app037_airport_ops_dashboard_zone_sum(114)
+    println_int(total)
+    give 0
+}</code></pre></div></div></details><details class="example-row" data-cat="General" data-search="038 hospital ops dashboard 038_hospital_ops_dashboard.iz general"><summary class="example-summary"><span class="ex-num">#038</span><span class="ex-name">Hospital Ops Dashboard<span class="ex-file">sample_applications/038_hospital_ops_dashboard.iz</span></span><span class="ex-cat">General</span><span class="ex-action">Inspect source &darr;</span></summary><div class="example-body"><div class="code-block"><div class="code-bar"><span class="code-lang">038_hospital_ops_dashboard.iz</span><div><a href="https://github.com/VoxDroid/izel/blob/main/sample_applications/038_hospital_ops_dashboard.iz" target="_blank" rel="noopener" style="color:#A5F0FF;font-family:var(--mono);font-size:0.72rem;margin-right:12px;">GitHub &rarr;</a><button class="code-copy" type="button" data-copy>Copy</button></div></div><pre><code>draw std/io
+draw std/mem
+
+forge app038_hospital_ops_dashboard_simulate_buffer(bytes: int) -&gt; int {
+    let p = alloc(bytes)
+    free(p)
+    give bytes - 8
+}
+
+forge main() -&gt; int {
+    println(&quot;038: hospital ops dashboard&quot;)
+    let blocks = app038_hospital_ops_dashboard_simulate_buffer(184)
+    println(&quot;buffer blocks&quot;)
+    println_int(blocks)
+    give 0
+}</code></pre></div></div></details><details class="example-row" data-cat="General" data-search="039 data center dashboard 039_data_center_dashboard.iz general"><summary class="example-summary"><span class="ex-num">#039</span><span class="ex-name">Data Center Dashboard<span class="ex-file">sample_applications/039_data_center_dashboard.iz</span></span><span class="ex-cat">General</span><span class="ex-action">Inspect source &darr;</span></summary><div class="example-body"><div class="code-block"><div class="code-bar"><span class="code-lang">039_data_center_dashboard.iz</span><div><a href="https://github.com/VoxDroid/izel/blob/main/sample_applications/039_data_center_dashboard.iz" target="_blank" rel="noopener" style="color:#A5F0FF;font-family:var(--mono);font-size:0.72rem;margin-right:12px;">GitHub &rarr;</a><button class="code-copy" type="button" data-copy>Copy</button></div></div><pre><code>draw std/io
+
+shape App039Window {
+    start: int,
+    end: int,
+}
+
+forge app039_span(_w: App039Window) -&gt; int {
+    give 42
+}
+
+forge main() -&gt; int {
+    println(&quot;039: data center dashboard&quot;)
+    let w = App039Window { start: 18, end: 187 }
+    let s = app039_span(w)
+    println_int(s)
+    give 0
+}</code></pre></div></div></details><details class="example-row" data-cat="General" data-search="040 city traffic dashboard 040_city_traffic_dashboard.iz general"><summary class="example-summary"><span class="ex-num">#040</span><span class="ex-name">City Traffic Dashboard<span class="ex-file">sample_applications/040_city_traffic_dashboard.iz</span></span><span class="ex-cat">General</span><span class="ex-action">Inspect source &darr;</span></summary><div class="example-body"><div class="code-block"><div class="code-bar"><span class="code-lang">040_city_traffic_dashboard.iz</span><div><a href="https://github.com/VoxDroid/izel/blob/main/sample_applications/040_city_traffic_dashboard.iz" target="_blank" rel="noopener" style="color:#A5F0FF;font-family:var(--mono);font-size:0.72rem;margin-right:12px;">GitHub &rarr;</a><button class="code-copy" type="button" data-copy>Copy</button></div></div><pre><code>draw std/io
+
+scroll App040Status {
+    Stable,
+    Watch,
+    Critical,
+}
+
+forge app040_city_traffic_dashboard_state(v: int) -&gt; int {
+    given v &lt;= 0 { give 0 }
+    given v == 1 { give 1 }
+    give 2
+}
+
+forge main() -&gt; int {
+    println(&quot;040: city traffic dashboard&quot;)
+    let state = app040_city_traffic_dashboard_state(0)
+    println_int(state)
+    give 0
+}</code></pre></div></div></details><details class="example-row" data-cat="General" data-search="041 carbon emission tracker 041_carbon_emission_tracker.iz general"><summary class="example-summary"><span class="ex-num">#041</span><span class="ex-name">Carbon Emission Tracker<span class="ex-file">sample_applications/041_carbon_emission_tracker.iz</span></span><span class="ex-cat">General</span><span class="ex-action">Inspect source &darr;</span></summary><div class="example-body"><div class="code-block"><div class="code-bar"><span class="code-lang">041_carbon_emission_tracker.iz</span><div><a href="https://github.com/VoxDroid/izel/blob/main/sample_applications/041_carbon_emission_tracker.iz" target="_blank" rel="noopener" style="color:#A5F0FF;font-family:var(--mono);font-size:0.72rem;margin-right:12px;">GitHub &rarr;</a><button class="code-copy" type="button" data-copy>Copy</button></div></div><pre><code>draw std/io
+
+weave App041Metric {
+    forge score(self) -&gt; int
+}
+
+shape App041Node {
+    base: int,
+    penalty: int,
+}
+
+weave App041Metric for App041Node {
+    forge score(self) -&gt; int {
+        give 1
+    }
+}
+
+forge main() -&gt; int {
+    println(&quot;041: carbon emission tracker&quot;)
+    let n = App041Node { base: 193, penalty: 20 }
+    println_int(n.score())
+    give 0
+}</code></pre></div></div></details><details class="example-row" data-cat="Engineering" data-search="042 power grid stability model 042_power_grid_stability_model.iz engineering"><summary class="example-summary"><span class="ex-num">#042</span><span class="ex-name">Power Grid Stability Model<span class="ex-file">sample_applications/042_power_grid_stability_model.iz</span></span><span class="ex-cat">Engineering</span><span class="ex-action">Inspect source &darr;</span></summary><div class="example-body"><div class="code-block"><div class="code-bar"><span class="code-lang">042_power_grid_stability_model.iz</span><div><a href="https://github.com/VoxDroid/izel/blob/main/sample_applications/042_power_grid_stability_model.iz" target="_blank" rel="noopener" style="color:#A5F0FF;font-family:var(--mono);font-size:0.72rem;margin-right:12px;">GitHub &rarr;</a><button class="code-copy" type="button" data-copy>Copy</button></div></div><pre><code>draw std/io
+
+forge app042_power_grid_stability_model_pick&lt;T&gt;(left: T, right: T, choose_left: bool) -&gt; T {
+    given choose_left { give left }
+    give right
+}
+
+forge main() -&gt; int {
+    println(&quot;042: power grid stability model&quot;)
+    let picked = app042_power_grid_stability_model_pick(196, 124, true)
+    println_int(picked)
+    give 0
+}</code></pre></div></div></details><details class="example-row" data-cat="Engineering" data-search="043 battery cycle analyzer 043_battery_cycle_analyzer.iz engineering"><summary class="example-summary"><span class="ex-num">#043</span><span class="ex-name">Battery Cycle Analyzer<span class="ex-file">sample_applications/043_battery_cycle_analyzer.iz</span></span><span class="ex-cat">Engineering</span><span class="ex-action">Inspect source &darr;</span></summary><div class="example-body"><div class="code-block"><div class="code-bar"><span class="code-lang">043_battery_cycle_analyzer.iz</span><div><a href="https://github.com/VoxDroid/izel/blob/main/sample_applications/043_battery_cycle_analyzer.iz" target="_blank" rel="noopener" style="color:#A5F0FF;font-family:var(--mono);font-size:0.72rem;margin-right:12px;">GitHub &rarr;</a><button class="code-copy" type="button" data-copy>Copy</button></div></div><pre><code>draw std/io
+draw std::iter::*
+
+shape App043Counter {
+    ~n: i32
+    limit: i32
+}
+
+impl Iterator for App043Counter {
+    type Item = i32
+
+    forge next(&amp;~self) -&gt; ?i32 {
+        given self.n &lt; self.limit {
+            let out = self.n
+            self.n = self.n + 1
+            give Some(out)
+        }
+        None
+    }
+}
+
+forge main() -&gt; int {
+    println(&quot;043: battery cycle analyzer&quot;)
+    let ~it = App043Counter { n: 0, limit: 7 }
+    let a = it.next()
+    let b = it.next()
+    let c = it.next()
+    println(&quot;iterator stepped&quot;)
+    give 0
+}</code></pre></div></div></details><details class="example-row" data-cat="Engineering" data-search="044 packet loss simulator 044_packet_loss_simulator.iz engineering"><summary class="example-summary"><span class="ex-num">#044</span><span class="ex-name">Packet Loss Simulator<span class="ex-file">sample_applications/044_packet_loss_simulator.iz</span></span><span class="ex-cat">Engineering</span><span class="ex-action">Inspect source &darr;</span></summary><div class="example-body"><div class="code-block"><div class="code-bar"><span class="code-lang">044_packet_loss_simulator.iz</span><div><a href="https://github.com/VoxDroid/izel/blob/main/sample_applications/044_packet_loss_simulator.iz" target="_blank" rel="noopener" style="color:#A5F0FF;font-family:var(--mono);font-size:0.72rem;margin-right:12px;">GitHub &rarr;</a><button class="code-copy" type="button" data-copy>Copy</button></div></div><pre><code>draw std/io
+draw std::iter::*
+
+shape App044Range {
+    ~current: i32
+    end: i32
+}
+
+impl Iterator for App044Range {
+    type Item = i32
+
+    forge next(&amp;~self) -&gt; ?i32 {
+        given self.current &lt; self.end {
+            let out = self.current
+            self.current = self.current + 1
+            give Some(out)
+        }
+        None
+    }
+}
+
+forge app044_packet_loss_simulator_range(start: i32, end: i32) -&gt; App044Range {
+    App044Range { current: start, end }
+}
+
+forge main() -&gt; int {
+    let observed = app044_packet_loss_simulator_range(0, 8 + 4)
+        |&gt; take(3)
+        |&gt; fold(0, bind |acc, _x| acc)
+
+    println(&quot;044: packet loss simulator&quot;)
+    println_int(observed)
+    give 0
+}</code></pre></div></div></details><details class="example-row" data-cat="Finance" data-search="045 latency budget calculator 045_latency_budget_calculator.iz finance"><summary class="example-summary"><span class="ex-num">#045</span><span class="ex-name">Latency Budget Calculator<span class="ex-file">sample_applications/045_latency_budget_calculator.iz</span></span><span class="ex-cat">Finance</span><span class="ex-action">Inspect source &darr;</span></summary><div class="example-body"><div class="code-block"><div class="code-bar"><span class="code-lang">045_latency_budget_calculator.iz</span><div><a href="https://github.com/VoxDroid/izel/blob/main/sample_applications/045_latency_budget_calculator.iz" target="_blank" rel="noopener" style="color:#A5F0FF;font-family:var(--mono);font-size:0.72rem;margin-right:12px;">GitHub &rarr;</a><button class="code-copy" type="button" data-copy>Copy</button></div></div><pre><code>draw std/io
+draw std::collections::*
+
+forge main() -&gt; int {
+    println(&quot;045: latency budget calculator&quot;)
+
+    let ~v = Vec::new()
+    v.push(15)
+    v.push(2)
+    let size = v.len()
+
+    let ~map = HashMap::new()
+    map.insert(&quot;risk&quot;, 205)
+
+    let ~tree = BTreeMap::new()
+    tree.insert(130, &quot;node&quot;)
+
+    println_int(size)
+    give 0
+}</code></pre></div></div></details><details class="example-row" data-cat="Engineering" data-search="046 cache hit ratio planner 046_cache_hit_ratio_planner.iz engineering"><summary class="example-summary"><span class="ex-num">#046</span><span class="ex-name">Cache Hit Ratio Planner<span class="ex-file">sample_applications/046_cache_hit_ratio_planner.iz</span></span><span class="ex-cat">Engineering</span><span class="ex-action">Inspect source &darr;</span></summary><div class="example-body"><div class="code-block"><div class="code-bar"><span class="code-lang">046_cache_hit_ratio_planner.iz</span><div><a href="https://github.com/VoxDroid/izel/blob/main/sample_applications/046_cache_hit_ratio_planner.iz" target="_blank" rel="noopener" style="color:#A5F0FF;font-family:var(--mono);font-size:0.72rem;margin-right:12px;">GitHub &rarr;</a><button class="code-copy" type="button" data-copy>Copy</button></div></div><pre><code>draw std/io
+
+macro app046_cache_hit_ratio_planner_inflate(x) {
+    x + 3
+}
+
+forge main() -&gt; int {
+    println(&quot;046: cache hit ratio planner&quot;)
+    let base = 208
+    let grown = app046_cache_hit_ratio_planner_inflate!(base)
+    println_int(grown)
+    give 0
+}</code></pre></div></div></details><details class="example-row" data-cat="General" data-search="047 api throughput forecast 047_api_throughput_forecast.iz general"><summary class="example-summary"><span class="ex-num">#047</span><span class="ex-name">Api Throughput Forecast<span class="ex-file">sample_applications/047_api_throughput_forecast.iz</span></span><span class="ex-cat">General</span><span class="ex-action">Inspect source &darr;</span></summary><div class="example-body"><div class="code-block"><div class="code-bar"><span class="code-lang">047_api_throughput_forecast.iz</span><div><a href="https://github.com/VoxDroid/izel/blob/main/sample_applications/047_api_throughput_forecast.iz" target="_blank" rel="noopener" style="color:#A5F0FF;font-family:var(--mono);font-size:0.72rem;margin-right:12px;">GitHub &rarr;</a><button class="code-copy" type="button" data-copy>Copy</button></div></div><pre><code>draw std/io
+
+forge app047_api_throughput_forecast_sync() -&gt; i32 {
+    17
+}
+
+flow forge app047_api_throughput_forecast_async() -&gt; i32 {
+    211
+}
+
+flow forge main() {
+    let s = app047_api_throughput_forecast_sync()
+    let a = tide app047_api_throughput_forecast_async()
+    let total = s + a
+}</code></pre></div></div></details><details class="example-row" data-cat="Finance" data-search="048 query cost estimator 048_query_cost_estimator.iz finance"><summary class="example-summary"><span class="ex-num">#048</span><span class="ex-name">Query Cost Estimator<span class="ex-file">sample_applications/048_query_cost_estimator.iz</span></span><span class="ex-cat">Finance</span><span class="ex-action">Inspect source &darr;</span></summary><div class="example-body"><div class="code-block"><div class="code-bar"><span class="code-lang">048_query_cost_estimator.iz</span><div><a href="https://github.com/VoxDroid/izel/blob/main/sample_applications/048_query_cost_estimator.iz" target="_blank" rel="noopener" style="color:#A5F0FF;font-family:var(--mono);font-size:0.72rem;margin-right:12px;">GitHub &rarr;</a><button class="code-copy" type="button" data-copy>Copy</button></div></div><pre><code>draw std/io
+
+dual shape App048Codec&lt;T&gt; {
+    forge encode(&amp;self, _v: &amp;T) -&gt; String {
+        &quot;encoded&quot;
+    }
+
+    forge decode(&amp;self, _raw: &amp;str) -&gt; T {
+        raw 0
+    }
+}
+
+forge main() -&gt; int {
+    println(&quot;048: query cost estimator&quot;)
+    give 0
+}</code></pre></div></div></details><details class="example-row" data-cat="General" data-search="049 search relevance tuner 049_search_relevance_tuner.iz general"><summary class="example-summary"><span class="ex-num">#049</span><span class="ex-name">Search Relevance Tuner<span class="ex-file">sample_applications/049_search_relevance_tuner.iz</span></span><span class="ex-cat">General</span><span class="ex-action">Inspect source &darr;</span></summary><div class="example-body"><div class="code-block"><div class="code-bar"><span class="code-lang">049_search_relevance_tuner.iz</span><div><a href="https://github.com/VoxDroid/izel/blob/main/sample_applications/049_search_relevance_tuner.iz" target="_blank" rel="noopener" style="color:#A5F0FF;font-family:var(--mono);font-size:0.72rem;margin-right:12px;">GitHub &rarr;</a><button class="code-copy" type="button" data-copy>Copy</button></div></div><pre><code>draw std/io
+
+ward app049_search_relevance_tuner_core {
+    open shape Window {
+        open low: i32,
+        open high: i32,
+    }
+
+    pure forge span(_w: Window) -&gt; i32 {
+        7
+    }
+}
+
+forge main() -&gt; int {
+    println(&quot;049: search relevance tuner&quot;)
+    let w = app049_search_relevance_tuner_core::Window { low: 19, high: 217 }
+    let width = app049_search_relevance_tuner_core::span(w)
+    println_int(width)
+    give 0
+}</code></pre></div></div></details><details class="example-row" data-cat="Finance" data-search="050 ml training budgeter 050_ml_training_budgeter.iz finance"><summary class="example-summary"><span class="ex-num">#050</span><span class="ex-name">Ml Training Budgeter<span class="ex-file">sample_applications/050_ml_training_budgeter.iz</span></span><span class="ex-cat">Finance</span><span class="ex-action">Inspect source &darr;</span></summary><div class="example-body"><div class="code-block"><div class="code-bar"><span class="code-lang">050_ml_training_budgeter.iz</span><div><a href="https://github.com/VoxDroid/izel/blob/main/sample_applications/050_ml_training_budgeter.iz" target="_blank" rel="noopener" style="color:#A5F0FF;font-family:var(--mono);font-size:0.72rem;margin-right:12px;">GitHub &rarr;</a><button class="code-copy" type="button" data-copy>Copy</button></div></div><pre><code>draw std/io
+draw std/tui
+
+@requires(v &gt;= 0)
+@ensures(result &gt;= 0)
+forge app050_ml_training_budgeter_risk(v: int, pressure: int) -&gt; int {
+    let raw_score = v - pressure
+    given raw_score &lt; 0 {
+        give 0
+    }
+    give raw_score
+}
+
+forge main() -&gt; int {
+    let score = app050_ml_training_budgeter_risk(220, 20)
+    tui_title(&quot;050: ml training budgeter&quot;)
+    tui_metric(&quot;risk score&quot;, score)
+    tui_progress(&quot;stability&quot;, score, 100)
+    given score &lt; 30 {
+        tui_alert(&quot;critical: immediate mitigation required&quot;)
+    }
+    give 0
+}</code></pre></div></div></details><details class="example-row" data-cat="General" data-search="051 game scoreboard engine 051_game_scoreboard_engine.iz general"><summary class="example-summary"><span class="ex-num">#051</span><span class="ex-name">Game Scoreboard Engine<span class="ex-file">sample_applications/051_game_scoreboard_engine.iz</span></span><span class="ex-cat">General</span><span class="ex-action">Inspect source &darr;</span></summary><div class="example-body"><div class="code-block"><div class="code-bar"><span class="code-lang">051_game_scoreboard_engine.iz</span><div><a href="https://github.com/VoxDroid/izel/blob/main/sample_applications/051_game_scoreboard_engine.iz" target="_blank" rel="noopener" style="color:#A5F0FF;font-family:var(--mono);font-size:0.72rem;margin-right:12px;">GitHub &rarr;</a><button class="code-copy" type="button" data-copy>Copy</button></div></div><pre><code>draw std/io
+
+forge app051_game_scoreboard_engine_forecast(seed: int, gain: int, cost: int, windows: int) -&gt; int {
+    ~balance = seed
+    ~step = 0
+    while step &lt; windows {
+        let wave = step
+        balance = balance + gain + wave - cost
+        step = step + 1
+    }
+    give balance
+}
+
+forge main() -&gt; int {
+    println(&quot;051: game scoreboard engine&quot;)
+    let projected = app051_game_scoreboard_engine_forecast(223, 142, 21, 8)
+    println(&quot;projected&quot;)
+    println_int(projected)
+    given projected &lt; 91 {
+        eprintln(&quot;risk: projection is below target&quot;)
+    }
+    give 0
+}</code></pre></div></div></details><details class="example-row" data-cat="General" data-search="052 tournament bracket planner 052_tournament_bracket_planner.iz general"><summary class="example-summary"><span class="ex-num">#052</span><span class="ex-name">Tournament Bracket Planner<span class="ex-file">sample_applications/052_tournament_bracket_planner.iz</span></span><span class="ex-cat">General</span><span class="ex-action">Inspect source &darr;</span></summary><div class="example-body"><div class="code-block"><div class="code-bar"><span class="code-lang">052_tournament_bracket_planner.iz</span><div><a href="https://github.com/VoxDroid/izel/blob/main/sample_applications/052_tournament_bracket_planner.iz" target="_blank" rel="noopener" style="color:#A5F0FF;font-family:var(--mono);font-size:0.72rem;margin-right:12px;">GitHub &rarr;</a><button class="code-copy" type="button" data-copy>Copy</button></div></div><pre><code>draw std/io
+
+forge app052_tournament_bracket_planner_break_even(price: int, fixed: int, unit_cost: int) -&gt; int {
+    ~units = 0
+    ~profit = -fixed
+    while profit &lt; 0 {
+        profit = profit + (price - unit_cost)
+        units = units + 1
+    }
+    give units
+}
+
+forge main() -&gt; int {
+    println(&quot;052: tournament bracket planner&quot;)
+    let units = app052_tournament_bracket_planner_break_even(226, 144, 22)
+    println(&quot;break even units&quot;)
+    println_int(units)
+    give 0
+}</code></pre></div></div></details><details class="example-row" data-cat="General" data-search="053 loot drop balancer 053_loot_drop_balancer.iz general"><summary class="example-summary"><span class="ex-num">#053</span><span class="ex-name">Loot Drop Balancer<span class="ex-file">sample_applications/053_loot_drop_balancer.iz</span></span><span class="ex-cat">General</span><span class="ex-action">Inspect source &darr;</span></summary><div class="example-body"><div class="code-block"><div class="code-bar"><span class="code-lang">053_loot_drop_balancer.iz</span><div><a href="https://github.com/VoxDroid/izel/blob/main/sample_applications/053_loot_drop_balancer.iz" target="_blank" rel="noopener" style="color:#A5F0FF;font-family:var(--mono);font-size:0.72rem;margin-right:12px;">GitHub &rarr;</a><button class="code-copy" type="button" data-copy>Copy</button></div></div><pre><code>draw std/io
+
+forge app053_loot_drop_balancer_rolling_avg(seed: int, drift: int, samples: int) -&gt; int {
+    ~sum = 0
+    ~value = seed
+    ~i = 0
+    while i &lt; samples {
+        value = value + drift - i
+        sum = sum + value
+        i = i + 1
+    }
+    given samples &lt;= 0 {
+        give 0
+    }
+    give sum - samples
+}
+
+forge main() -&gt; int {
+    println(&quot;053: loot drop balancer&quot;)
+    let avg = app053_loot_drop_balancer_rolling_avg(229, 5, 10 + 3)
+    println(&quot;rolling average&quot;)
+    println_int(avg)
+    give 0
+}</code></pre></div></div></details><details class="example-row" data-cat="General" data-search="054 quest reward calculator 054_quest_reward_calculator.iz general"><summary class="example-summary"><span class="ex-num">#054</span><span class="ex-name">Quest Reward Calculator<span class="ex-file">sample_applications/054_quest_reward_calculator.iz</span></span><span class="ex-cat">General</span><span class="ex-action">Inspect source &darr;</span></summary><div class="example-body"><div class="code-block"><div class="code-bar"><span class="code-lang">054_quest_reward_calculator.iz</span><div><a href="https://github.com/VoxDroid/izel/blob/main/sample_applications/054_quest_reward_calculator.iz" target="_blank" rel="noopener" style="color:#A5F0FF;font-family:var(--mono);font-size:0.72rem;margin-right:12px;">GitHub &rarr;</a><button class="code-copy" type="button" data-copy>Copy</button></div></div><pre><code>draw std/io
+
+forge app054_quest_reward_calculator_score(positive: int, negative: int) -&gt; int {
+    let total = positive + negative
+    given total &lt;= 0 {
+        give 0
+    }
+    let net = positive - negative
+    given net &lt;= 0 {
+        give 0
+    }
+    give net - total
+}
+
+forge main() -&gt; int {
+    println(&quot;054: quest reward calculator&quot;)
+    let score = app054_quest_reward_calculator_score(232, 15)
+    println(&quot;health score&quot;)
+    println_int(score)
+    given score &lt; 55 {
+        eprintln(&quot;warning: unstable signal&quot;)
+    }
+    give 0
+}</code></pre></div></div></details><details class="example-row" data-cat="General" data-search="055 racing lap predictor 055_racing_lap_predictor.iz general"><summary class="example-summary"><span class="ex-num">#055</span><span class="ex-name">Racing Lap Predictor<span class="ex-file">sample_applications/055_racing_lap_predictor.iz</span></span><span class="ex-cat">General</span><span class="ex-action">Inspect source &darr;</span></summary><div class="example-body"><div class="code-block"><div class="code-bar"><span class="code-lang">055_racing_lap_predictor.iz</span><div><a href="https://github.com/VoxDroid/izel/blob/main/sample_applications/055_racing_lap_predictor.iz" target="_blank" rel="noopener" style="color:#A5F0FF;font-family:var(--mono);font-size:0.72rem;margin-right:12px;">GitHub &rarr;</a><button class="code-copy" type="button" data-copy>Copy</button></div></div><pre><code>draw std/io
+draw std/tui
+
+forge app055_racing_lap_predictor_throughput(base: int, gain: int, windows: int) -&gt; int {
+    ~value = base
+    ~w = 0
+    while w &lt; windows {
+        value = value + gain - w
+        w = w + 1
+    }
+    give value
+}
+
+forge main() -&gt; int {
+    let throughput = app055_racing_lap_predictor_throughput(235, 2, 12 + 2)
+    let incidents = 16 + 1
+    let health = throughput - incidents
+
+    tui_title(&quot;055: racing lap predictor&quot;)
+    tui_metric(&quot;throughput&quot;, throughput)
+    tui_metric(&quot;incidents&quot;, incidents)
+    tui_progress(&quot;service health&quot;, health, 100)
+
+    given incidents &gt; 16 + 4 {
+        tui_alert(&quot;alert: incident pressure increased&quot;)
+    }
+
+    give 0
+}</code></pre></div></div></details><details class="example-row" data-cat="General" data-search="056 city builder economy 056_city_builder_economy.iz general"><summary class="example-summary"><span class="ex-num">#056</span><span class="ex-name">City Builder Economy<span class="ex-file">sample_applications/056_city_builder_economy.iz</span></span><span class="ex-cat">General</span><span class="ex-action">Inspect source &darr;</span></summary><div class="example-body"><div class="code-block"><div class="code-bar"><span class="code-lang">056_city_builder_economy.iz</span><div><a href="https://github.com/VoxDroid/izel/blob/main/sample_applications/056_city_builder_economy.iz" target="_blank" rel="noopener" style="color:#A5F0FF;font-family:var(--mono);font-size:0.72rem;margin-right:12px;">GitHub &rarr;</a><button class="code-copy" type="button" data-copy>Copy</button></div></div><pre><code>draw std/io
+
+@requires(lo &lt;= hi)
+@ensures(result &gt;= lo and result &lt;= hi)
+forge app056_city_builder_economy_clamp(v: int, lo: int, hi: int) -&gt; int {
+    given v &lt; lo { give lo }
+    given v &gt; hi { give hi }
+    give v
+}
+
+forge main() -&gt; int {
+    println(&quot;056: city builder economy&quot;)
+    let bounded = app056_city_builder_economy_clamp(238, 17, 96)
+    println(&quot;bounded&quot;)
+    println_int(bounded)
+    give 0
+}</code></pre></div></div></details><details class="example-row" data-cat="Operations" data-search="057 survival supply planner 057_survival_supply_planner.iz operations"><summary class="example-summary"><span class="ex-num">#057</span><span class="ex-name">Survival Supply Planner<span class="ex-file">sample_applications/057_survival_supply_planner.iz</span></span><span class="ex-cat">Operations</span><span class="ex-action">Inspect source &darr;</span></summary><div class="example-body"><div class="code-block"><div class="code-bar"><span class="code-lang">057_survival_supply_planner.iz</span><div><a href="https://github.com/VoxDroid/izel/blob/main/sample_applications/057_survival_supply_planner.iz" target="_blank" rel="noopener" style="color:#A5F0FF;font-family:var(--mono);font-size:0.72rem;margin-right:12px;">GitHub &rarr;</a><button class="code-copy" type="button" data-copy>Copy</button></div></div><pre><code>draw std/io
+
+@requires(n &gt;= 0)
+@ensures(result &gt;= n)
+forge app057_survival_supply_planner_advance(n: int, step: int) -&gt; int {
+    n + step
+}
+
+forge main() -&gt; int {
+    println(&quot;057: survival supply planner&quot;)
+    let next = app057_survival_supply_planner_advance(241, 4)
+    println(&quot;next&quot;)
+    println_int(next)
+    give 0
+}</code></pre></div></div></details><details class="example-row" data-cat="General" data-search="058 strategy resource model 058_strategy_resource_model.iz general"><summary class="example-summary"><span class="ex-num">#058</span><span class="ex-name">Strategy Resource Model<span class="ex-file">sample_applications/058_strategy_resource_model.iz</span></span><span class="ex-cat">General</span><span class="ex-action">Inspect source &darr;</span></summary><div class="example-body"><div class="code-block"><div class="code-bar"><span class="code-lang">058_strategy_resource_model.iz</span><div><a href="https://github.com/VoxDroid/izel/blob/main/sample_applications/058_strategy_resource_model.iz" target="_blank" rel="noopener" style="color:#A5F0FF;font-family:var(--mono);font-size:0.72rem;margin-right:12px;">GitHub &rarr;</a><button class="code-copy" type="button" data-copy>Copy</button></div></div><pre><code>draw std/io
+
+forge app058_strategy_resource_model_emit(_value: int) !io {
+}
+
+forge app058_strategy_resource_model_report(v1: int, v2: int) !io {
+    app058_strategy_resource_model_emit(v1)
+    app058_strategy_resource_model_emit(v2)
+}
+
+forge main() !io {
+    app058_strategy_resource_model_report(244, 156)
+}</code></pre></div></div></details><details class="example-row" data-cat="General" data-search="059 card deck probability 059_card_deck_probability.iz general"><summary class="example-summary"><span class="ex-num">#059</span><span class="ex-name">Card Deck Probability<span class="ex-file">sample_applications/059_card_deck_probability.iz</span></span><span class="ex-cat">General</span><span class="ex-action">Inspect source &darr;</span></summary><div class="example-body"><div class="code-block"><div class="code-bar"><span class="code-lang">059_card_deck_probability.iz</span><div><a href="https://github.com/VoxDroid/izel/blob/main/sample_applications/059_card_deck_probability.iz" target="_blank" rel="noopener" style="color:#A5F0FF;font-family:var(--mono);font-size:0.72rem;margin-right:12px;">GitHub &rarr;</a><button class="code-copy" type="button" data-copy>Copy</button></div></div><pre><code>draw std/io
+
+forge app059_card_deck_probability_observe(_metric: int) !io {
+}
+
+forge main() !io {
+    app059_card_deck_probability_observe(247 - 20)
+}</code></pre></div></div></details><details class="example-row" data-cat="General" data-search="060 party damage simulator 060_party_damage_simulator.iz general"><summary class="example-summary"><span class="ex-num">#060</span><span class="ex-name">Party Damage Simulator<span class="ex-file">sample_applications/060_party_damage_simulator.iz</span></span><span class="ex-cat">General</span><span class="ex-action">Inspect source &darr;</span></summary><div class="example-body"><div class="code-block"><div class="code-bar"><span class="code-lang">060_party_damage_simulator.iz</span><div><a href="https://github.com/VoxDroid/izel/blob/main/sample_applications/060_party_damage_simulator.iz" target="_blank" rel="noopener" style="color:#A5F0FF;font-family:var(--mono);font-size:0.72rem;margin-right:12px;">GitHub &rarr;</a><button class="code-copy" type="button" data-copy>Copy</button></div></div><pre><code>draw std/io
+
+@proof forge app060_party_damage_simulator_prove(n: i32) -&gt; Witness&lt;i32&gt; {
+    raw n
+}
+
+forge app060_party_damage_simulator_safe_transform(v: i32, _proof: Witness&lt;i32&gt;) -&gt; i32 {
+    give v + 2
+}
+
+forge main() -&gt; int {
+    println(&quot;060: party damage simulator&quot;)
+    let proof = app060_party_damage_simulator_prove(250)
+    let out = app060_party_damage_simulator_safe_transform(250, proof)
+    println_int(out)
+    give 0
+}</code></pre></div></div></details><details class="example-row" data-cat="Engineering" data-search="061 fraud signal monitor 061_fraud_signal_monitor.iz engineering"><summary class="example-summary"><span class="ex-num">#061</span><span class="ex-name">Fraud Signal Monitor<span class="ex-file">sample_applications/061_fraud_signal_monitor.iz</span></span><span class="ex-cat">Engineering</span><span class="ex-action">Inspect source &darr;</span></summary><div class="example-body"><div class="code-block"><div class="code-bar"><span class="code-lang">061_fraud_signal_monitor.iz</span><div><a href="https://github.com/VoxDroid/izel/blob/main/sample_applications/061_fraud_signal_monitor.iz" target="_blank" rel="noopener" style="color:#A5F0FF;font-family:var(--mono);font-size:0.72rem;margin-right:12px;">GitHub &rarr;</a><button class="code-copy" type="button" data-copy>Copy</button></div></div><pre><code>draw std/io
+
+shape App061Witness {
+}
+
+@proof forge app061_fraud_signal_monitor_prove_shape(n: i32) -&gt; Witness&lt;App061Witness&gt; {
+    Witness::&lt;App061Witness&gt;::new()
+}
+
+forge app061_fraud_signal_monitor_verified_metric(n: i32, _w: Witness&lt;App061Witness&gt;) -&gt; i32 {
+    give n - 3
+}
+
+forge main() -&gt; int {
+    println(&quot;061: fraud signal monitor&quot;)
+    let w = app061_fraud_signal_monitor_prove_shape(253)
+    let m = app061_fraud_signal_monitor_verified_metric(253, w)
+    println_int(m)
+    give 0
+}</code></pre></div></div></details><details class="example-row" data-cat="General" data-search="062 credit risk scanner 062_credit_risk_scanner.iz general"><summary class="example-summary"><span class="ex-num">#062</span><span class="ex-name">Credit Risk Scanner<span class="ex-file">sample_applications/062_credit_risk_scanner.iz</span></span><span class="ex-cat">General</span><span class="ex-action">Inspect source &darr;</span></summary><div class="example-body"><div class="code-block"><div class="code-bar"><span class="code-lang">062_credit_risk_scanner.iz</span><div><a href="https://github.com/VoxDroid/izel/blob/main/sample_applications/062_credit_risk_scanner.iz" target="_blank" rel="noopener" style="color:#A5F0FF;font-family:var(--mono);font-size:0.72rem;margin-right:12px;">GitHub &rarr;</a><button class="code-copy" type="button" data-copy>Copy</button></div></div><pre><code>draw std/io
+
+forge app062_credit_risk_scanner_zone_sum(base: int) -&gt; int {
+    ~acc = 0
+    zone arena {
+        let alloc = zone::allocator()
+        ~i = 0
+        while i &lt; 12 {
+            acc = acc + base + i
+            i = i + 1
+        }
+    }
+    give acc
+}
+
+forge main() -&gt; int {
+    println(&quot;062: credit risk scanner&quot;)
+    let total = app062_credit_risk_scanner_zone_sum(164)
+    println_int(total)
+    give 0
+}</code></pre></div></div></details><details class="example-row" data-cat="General" data-search="063 insurance premium model 063_insurance_premium_model.iz general"><summary class="example-summary"><span class="ex-num">#063</span><span class="ex-name">Insurance Premium Model<span class="ex-file">sample_applications/063_insurance_premium_model.iz</span></span><span class="ex-cat">General</span><span class="ex-action">Inspect source &darr;</span></summary><div class="example-body"><div class="code-block"><div class="code-bar"><span class="code-lang">063_insurance_premium_model.iz</span><div><a href="https://github.com/VoxDroid/izel/blob/main/sample_applications/063_insurance_premium_model.iz" target="_blank" rel="noopener" style="color:#A5F0FF;font-family:var(--mono);font-size:0.72rem;margin-right:12px;">GitHub &rarr;</a><button class="code-copy" type="button" data-copy>Copy</button></div></div><pre><code>draw std/io
+draw std/mem
+
+forge app063_insurance_premium_model_simulate_buffer(bytes: int) -&gt; int {
+    let p = alloc(bytes)
+    free(p)
+    give bytes - 8
+}
+
+forge main() -&gt; int {
+    println(&quot;063: insurance premium model&quot;)
+    let blocks = app063_insurance_premium_model_simulate_buffer(259)
+    println(&quot;buffer blocks&quot;)
+    println_int(blocks)
+    give 0
+}</code></pre></div></div></details><details class="example-row" data-cat="Operations" data-search="064 claim triage router 064_claim_triage_router.iz operations"><summary class="example-summary"><span class="ex-num">#064</span><span class="ex-name">Claim Triage Router<span class="ex-file">sample_applications/064_claim_triage_router.iz</span></span><span class="ex-cat">Operations</span><span class="ex-action">Inspect source &darr;</span></summary><div class="example-body"><div class="code-block"><div class="code-bar"><span class="code-lang">064_claim_triage_router.iz</span><div><a href="https://github.com/VoxDroid/izel/blob/main/sample_applications/064_claim_triage_router.iz" target="_blank" rel="noopener" style="color:#A5F0FF;font-family:var(--mono);font-size:0.72rem;margin-right:12px;">GitHub &rarr;</a><button class="code-copy" type="button" data-copy>Copy</button></div></div><pre><code>draw std/io
+
+shape App064Window {
+    start: int,
+    end: int,
+}
+
+forge app064_span(_w: App064Window) -&gt; int {
+    give 42
+}
+
+forge main() -&gt; int {
+    println(&quot;064: claim triage router&quot;)
+    let w = App064Window { start: 16, end: 262 }
+    let s = app064_span(w)
+    println_int(s)
+    give 0
+}</code></pre></div></div></details><details class="example-row" data-cat="General" data-search="065 compliance risk report 065_compliance_risk_report.iz general"><summary class="example-summary"><span class="ex-num">#065</span><span class="ex-name">Compliance Risk Report<span class="ex-file">sample_applications/065_compliance_risk_report.iz</span></span><span class="ex-cat">General</span><span class="ex-action">Inspect source &darr;</span></summary><div class="example-body"><div class="code-block"><div class="code-bar"><span class="code-lang">065_compliance_risk_report.iz</span><div><a href="https://github.com/VoxDroid/izel/blob/main/sample_applications/065_compliance_risk_report.iz" target="_blank" rel="noopener" style="color:#A5F0FF;font-family:var(--mono);font-size:0.72rem;margin-right:12px;">GitHub &rarr;</a><button class="code-copy" type="button" data-copy>Copy</button></div></div><pre><code>draw std/io
+
+scroll App065Status {
+    Stable,
+    Watch,
+    Critical,
+}
+
+forge app065_compliance_risk_report_state(v: int) -&gt; int {
+    given v &lt;= 0 { give 0 }
+    given v == 1 { give 1 }
+    give 2
+}
+
+forge main() -&gt; int {
+    println(&quot;065: compliance risk report&quot;)
+    let state = app065_compliance_risk_report_state(5)
+    println_int(state)
+    give 0
+}</code></pre></div></div></details><details class="example-row" data-cat="General" data-search="066 audit sampling planner 066_audit_sampling_planner.iz general"><summary class="example-summary"><span class="ex-num">#066</span><span class="ex-name">Audit Sampling Planner<span class="ex-file">sample_applications/066_audit_sampling_planner.iz</span></span><span class="ex-cat">General</span><span class="ex-action">Inspect source &darr;</span></summary><div class="example-body"><div class="code-block"><div class="code-bar"><span class="code-lang">066_audit_sampling_planner.iz</span><div><a href="https://github.com/VoxDroid/izel/blob/main/sample_applications/066_audit_sampling_planner.iz" target="_blank" rel="noopener" style="color:#A5F0FF;font-family:var(--mono);font-size:0.72rem;margin-right:12px;">GitHub &rarr;</a><button class="code-copy" type="button" data-copy>Copy</button></div></div><pre><code>draw std/io
+
+weave App066Metric {
+    forge score(self) -&gt; int
+}
+
+shape App066Node {
+    base: int,
+    penalty: int,
+}
+
+weave App066Metric for App066Node {
+    forge score(self) -&gt; int {
+        give 1
+    }
+}
+
+forge main() -&gt; int {
+    println(&quot;066: audit sampling planner&quot;)
+    let n = App066Node { base: 268, penalty: 18 }
+    println_int(n.score())
+    give 0
+}</code></pre></div></div></details><details class="example-row" data-cat="General" data-search="067 portfolio rebalance assistant 067_portfolio_rebalance_assistant.iz general"><summary class="example-summary"><span class="ex-num">#067</span><span class="ex-name">Portfolio Rebalance Assistant<span class="ex-file">sample_applications/067_portfolio_rebalance_assistant.iz</span></span><span class="ex-cat">General</span><span class="ex-action">Inspect source &darr;</span></summary><div class="example-body"><div class="code-block"><div class="code-bar"><span class="code-lang">067_portfolio_rebalance_assistant.iz</span><div><a href="https://github.com/VoxDroid/izel/blob/main/sample_applications/067_portfolio_rebalance_assistant.iz" target="_blank" rel="noopener" style="color:#A5F0FF;font-family:var(--mono);font-size:0.72rem;margin-right:12px;">GitHub &rarr;</a><button class="code-copy" type="button" data-copy>Copy</button></div></div><pre><code>draw std/io
+
+forge app067_portfolio_rebalance_assistant_pick&lt;T&gt;(left: T, right: T, choose_left: bool) -&gt; T {
+    given choose_left { give left }
+    give right
+}
+
+forge main() -&gt; int {
+    println(&quot;067: portfolio rebalance assistant&quot;)
+    let picked = app067_portfolio_rebalance_assistant_pick(271, 174, false)
+    println_int(picked)
+    give 0
+}</code></pre></div></div></details><details class="example-row" data-cat="General" data-search="068 retirement income projection 068_retirement_income_projection.iz general"><summary class="example-summary"><span class="ex-num">#068</span><span class="ex-name">Retirement Income Projection<span class="ex-file">sample_applications/068_retirement_income_projection.iz</span></span><span class="ex-cat">General</span><span class="ex-action">Inspect source &darr;</span></summary><div class="example-body"><div class="code-block"><div class="code-bar"><span class="code-lang">068_retirement_income_projection.iz</span><div><a href="https://github.com/VoxDroid/izel/blob/main/sample_applications/068_retirement_income_projection.iz" target="_blank" rel="noopener" style="color:#A5F0FF;font-family:var(--mono);font-size:0.72rem;margin-right:12px;">GitHub &rarr;</a><button class="code-copy" type="button" data-copy>Copy</button></div></div><pre><code>draw std/io
+draw std::iter::*
+
+shape App068Counter {
+    ~n: i32
+    limit: i32
+}
+
+impl Iterator for App068Counter {
+    type Item = i32
+
+    forge next(&amp;~self) -&gt; ?i32 {
+        given self.n &lt; self.limit {
+            let out = self.n
+            self.n = self.n + 1
+            give Some(out)
+        }
+        None
+    }
+}
+
+forge main() -&gt; int {
+    println(&quot;068: retirement income projection&quot;)
+    let ~it = App068Counter { n: 0, limit: 11 }
+    let a = it.next()
+    let b = it.next()
+    let c = it.next()
+    println(&quot;iterator stepped&quot;)
+    give 0
+}</code></pre></div></div></details><details class="example-row" data-cat="General" data-search="069 crypto volatility guard 069_crypto_volatility_guard.iz general"><summary class="example-summary"><span class="ex-num">#069</span><span class="ex-name">Crypto Volatility Guard<span class="ex-file">sample_applications/069_crypto_volatility_guard.iz</span></span><span class="ex-cat">General</span><span class="ex-action">Inspect source &darr;</span></summary><div class="example-body"><div class="code-block"><div class="code-bar"><span class="code-lang">069_crypto_volatility_guard.iz</span><div><a href="https://github.com/VoxDroid/izel/blob/main/sample_applications/069_crypto_volatility_guard.iz" target="_blank" rel="noopener" style="color:#A5F0FF;font-family:var(--mono);font-size:0.72rem;margin-right:12px;">GitHub &rarr;</a><button class="code-copy" type="button" data-copy>Copy</button></div></div><pre><code>draw std/io
+draw std::iter::*
+
+shape App069Range {
+    ~current: i32
+    end: i32
+}
+
+impl Iterator for App069Range {
+    type Item = i32
+
+    forge next(&amp;~self) -&gt; ?i32 {
+        given self.current &lt; self.end {
+            let out = self.current
+            self.current = self.current + 1
+            give Some(out)
+        }
+        None
+    }
+}
+
+forge app069_crypto_volatility_guard_range(start: i32, end: i32) -&gt; App069Range {
+    App069Range { current: start, end }
+}
+
+forge main() -&gt; int {
+    let observed = app069_crypto_volatility_guard_range(0, 12 + 4)
+        |&gt; take(3)
+        |&gt; fold(0, bind |acc, _x| acc)
+
+    println(&quot;069: crypto volatility guard&quot;)
+    println_int(observed)
+    give 0
+}</code></pre></div></div></details><details class="example-row" data-cat="General" data-search="070 forex position sizer 070_forex_position_sizer.iz general"><summary class="example-summary"><span class="ex-num">#070</span><span class="ex-name">Forex Position Sizer<span class="ex-file">sample_applications/070_forex_position_sizer.iz</span></span><span class="ex-cat">General</span><span class="ex-action">Inspect source &darr;</span></summary><div class="example-body"><div class="code-block"><div class="code-bar"><span class="code-lang">070_forex_position_sizer.iz</span><div><a href="https://github.com/VoxDroid/izel/blob/main/sample_applications/070_forex_position_sizer.iz" target="_blank" rel="noopener" style="color:#A5F0FF;font-family:var(--mono);font-size:0.72rem;margin-right:12px;">GitHub &rarr;</a><button class="code-copy" type="button" data-copy>Copy</button></div></div><pre><code>draw std/io
+draw std::collections::*
+
+forge main() -&gt; int {
+    println(&quot;070: forex position sizer&quot;)
+
+    let ~v = Vec::new()
+    v.push(22)
+    v.push(2)
+    let size = v.len()
+
+    let ~map = HashMap::new()
+    map.insert(&quot;risk&quot;, 280)
+
+    let ~tree = BTreeMap::new()
+    tree.insert(180, &quot;node&quot;)
+
+    println_int(size)
+    give 0
+}</code></pre></div></div></details><details class="example-row" data-cat="Engineering" data-search="071 iot sensor health monitor 071_iot_sensor_health_monitor.iz engineering"><summary class="example-summary"><span class="ex-num">#071</span><span class="ex-name">Iot Sensor Health Monitor<span class="ex-file">sample_applications/071_iot_sensor_health_monitor.iz</span></span><span class="ex-cat">Engineering</span><span class="ex-action">Inspect source &darr;</span></summary><div class="example-body"><div class="code-block"><div class="code-bar"><span class="code-lang">071_iot_sensor_health_monitor.iz</span><div><a href="https://github.com/VoxDroid/izel/blob/main/sample_applications/071_iot_sensor_health_monitor.iz" target="_blank" rel="noopener" style="color:#A5F0FF;font-family:var(--mono);font-size:0.72rem;margin-right:12px;">GitHub &rarr;</a><button class="code-copy" type="button" data-copy>Copy</button></div></div><pre><code>draw std/io
+
+macro app071_iot_sensor_health_monitor_inflate(x) {
+    x + 3
+}
+
+forge main() -&gt; int {
+    println(&quot;071: iot sensor health monitor&quot;)
+    let base = 283
+    let grown = app071_iot_sensor_health_monitor_inflate!(base)
+    println_int(grown)
+    give 0
+}</code></pre></div></div></details><details class="example-row" data-cat="Engineering" data-search="072 edge device battery guard 072_edge_device_battery_guard.iz engineering"><summary class="example-summary"><span class="ex-num">#072</span><span class="ex-name">Edge Device Battery Guard<span class="ex-file">sample_applications/072_edge_device_battery_guard.iz</span></span><span class="ex-cat">Engineering</span><span class="ex-action">Inspect source &darr;</span></summary><div class="example-body"><div class="code-block"><div class="code-bar"><span class="code-lang">072_edge_device_battery_guard.iz</span><div><a href="https://github.com/VoxDroid/izel/blob/main/sample_applications/072_edge_device_battery_guard.iz" target="_blank" rel="noopener" style="color:#A5F0FF;font-family:var(--mono);font-size:0.72rem;margin-right:12px;">GitHub &rarr;</a><button class="code-copy" type="button" data-copy>Copy</button></div></div><pre><code>draw std/io
+
+forge app072_edge_device_battery_guard_sync() -&gt; i32 {
+    15
+}
+
+flow forge app072_edge_device_battery_guard_async() -&gt; i32 {
+    286
+}
+
+flow forge main() {
+    let s = app072_edge_device_battery_guard_sync()
+    let a = tide app072_edge_device_battery_guard_async()
+    let total = s + a
+}</code></pre></div></div></details><details class="example-row" data-cat="General" data-search="073 telemetry anomaly score 073_telemetry_anomaly_score.iz general"><summary class="example-summary"><span class="ex-num">#073</span><span class="ex-name">Telemetry Anomaly Score<span class="ex-file">sample_applications/073_telemetry_anomaly_score.iz</span></span><span class="ex-cat">General</span><span class="ex-action">Inspect source &darr;</span></summary><div class="example-body"><div class="code-block"><div class="code-bar"><span class="code-lang">073_telemetry_anomaly_score.iz</span><div><a href="https://github.com/VoxDroid/izel/blob/main/sample_applications/073_telemetry_anomaly_score.iz" target="_blank" rel="noopener" style="color:#A5F0FF;font-family:var(--mono);font-size:0.72rem;margin-right:12px;">GitHub &rarr;</a><button class="code-copy" type="button" data-copy>Copy</button></div></div><pre><code>draw std/io
+
+dual shape App073Codec&lt;T&gt; {
+    forge encode(&amp;self, _v: &amp;T) -&gt; String {
+        &quot;encoded&quot;
+    }
+
+    forge decode(&amp;self, _raw: &amp;str) -&gt; T {
+        raw 0
+    }
+}
+
+forge main() -&gt; int {
+    println(&quot;073: telemetry anomaly score&quot;)
+    give 0
+}</code></pre></div></div></details><details class="example-row" data-cat="General" data-search="074 factory maintenance cycle 074_factory_maintenance_cycle.iz general"><summary class="example-summary"><span class="ex-num">#074</span><span class="ex-name">Factory Maintenance Cycle<span class="ex-file">sample_applications/074_factory_maintenance_cycle.iz</span></span><span class="ex-cat">General</span><span class="ex-action">Inspect source &darr;</span></summary><div class="example-body"><div class="code-block"><div class="code-bar"><span class="code-lang">074_factory_maintenance_cycle.iz</span><div><a href="https://github.com/VoxDroid/izel/blob/main/sample_applications/074_factory_maintenance_cycle.iz" target="_blank" rel="noopener" style="color:#A5F0FF;font-family:var(--mono);font-size:0.72rem;margin-right:12px;">GitHub &rarr;</a><button class="code-copy" type="button" data-copy>Copy</button></div></div><pre><code>draw std/io
+
+ward app074_factory_maintenance_cycle_core {
+    open shape Window {
+        open low: i32,
+        open high: i32,
+    }
+
+    pure forge span(_w: Window) -&gt; i32 {
+        7
+    }
+}
+
+forge main() -&gt; int {
+    println(&quot;074: factory maintenance cycle&quot;)
+    let w = app074_factory_maintenance_cycle_core::Window { low: 17, high: 292 }
+    let width = app074_factory_maintenance_cycle_core::span(w)
+    println_int(width)
+    give 0
+}</code></pre></div></div></details><details class="example-row" data-cat="General" data-search="075 predictive repair planner 075_predictive_repair_planner.iz general"><summary class="example-summary"><span class="ex-num">#075</span><span class="ex-name">Predictive Repair Planner<span class="ex-file">sample_applications/075_predictive_repair_planner.iz</span></span><span class="ex-cat">General</span><span class="ex-action">Inspect source &darr;</span></summary><div class="example-body"><div class="code-block"><div class="code-bar"><span class="code-lang">075_predictive_repair_planner.iz</span><div><a href="https://github.com/VoxDroid/izel/blob/main/sample_applications/075_predictive_repair_planner.iz" target="_blank" rel="noopener" style="color:#A5F0FF;font-family:var(--mono);font-size:0.72rem;margin-right:12px;">GitHub &rarr;</a><button class="code-copy" type="button" data-copy>Copy</button></div></div><pre><code>draw std/io
+draw std/tui
+
+@requires(v &gt;= 0)
+@ensures(result &gt;= 0)
+forge app075_predictive_repair_planner_risk(v: int, pressure: int) -&gt; int {
+    let raw_score = v - pressure
+    given raw_score &lt; 0 {
+        give 0
+    }
+    give raw_score
+}
+
+forge main() -&gt; int {
+    let score = app075_predictive_repair_planner_risk(295, 18)
+    tui_title(&quot;075: predictive repair planner&quot;)
+    tui_metric(&quot;risk score&quot;, score)
+    tui_progress(&quot;stability&quot;, score, 100)
+    given score &lt; 30 {
+        tui_alert(&quot;critical: immediate mitigation required&quot;)
+    }
+    give 0
+}</code></pre></div></div></details><details class="example-row" data-cat="General" data-search="076 quality defect forecast 076_quality_defect_forecast.iz general"><summary class="example-summary"><span class="ex-num">#076</span><span class="ex-name">Quality Defect Forecast<span class="ex-file">sample_applications/076_quality_defect_forecast.iz</span></span><span class="ex-cat">General</span><span class="ex-action">Inspect source &darr;</span></summary><div class="example-body"><div class="code-block"><div class="code-bar"><span class="code-lang">076_quality_defect_forecast.iz</span><div><a href="https://github.com/VoxDroid/izel/blob/main/sample_applications/076_quality_defect_forecast.iz" target="_blank" rel="noopener" style="color:#A5F0FF;font-family:var(--mono);font-size:0.72rem;margin-right:12px;">GitHub &rarr;</a><button class="code-copy" type="button" data-copy>Copy</button></div></div><pre><code>draw std/io
+
+forge app076_quality_defect_forecast_forecast(seed: int, gain: int, cost: int, windows: int) -&gt; int {
+    ~balance = seed
+    ~step = 0
+    while step &lt; windows {
+        let wave = step
+        balance = balance + gain + wave - cost
+        step = step + 1
+    }
+    give balance
+}
+
+forge main() -&gt; int {
+    println(&quot;076: quality defect forecast&quot;)
+    let projected = app076_quality_defect_forecast_forecast(298, 192, 19, 12)
+    println(&quot;projected&quot;)
+    println_int(projected)
+    given projected &lt; 91 {
+        eprintln(&quot;risk: projection is below target&quot;)
+    }
+    give 0
+}</code></pre></div></div></details><details class="example-row" data-cat="General" data-search="077 sla breach early warning 077_sla_breach_early_warning.iz general"><summary class="example-summary"><span class="ex-num">#077</span><span class="ex-name">Sla Breach Early Warning<span class="ex-file">sample_applications/077_sla_breach_early_warning.iz</span></span><span class="ex-cat">General</span><span class="ex-action">Inspect source &darr;</span></summary><div class="example-body"><div class="code-block"><div class="code-bar"><span class="code-lang">077_sla_breach_early_warning.iz</span><div><a href="https://github.com/VoxDroid/izel/blob/main/sample_applications/077_sla_breach_early_warning.iz" target="_blank" rel="noopener" style="color:#A5F0FF;font-family:var(--mono);font-size:0.72rem;margin-right:12px;">GitHub &rarr;</a><button class="code-copy" type="button" data-copy>Copy</button></div></div><pre><code>draw std/io
+
+forge app077_sla_breach_early_warning_break_even(price: int, fixed: int, unit_cost: int) -&gt; int {
+    ~units = 0
+    ~profit = -fixed
+    while profit &lt; 0 {
+        profit = profit + (price - unit_cost)
+        units = units + 1
+    }
+    give units
+}
+
+forge main() -&gt; int {
+    println(&quot;077: sla breach early warning&quot;)
+    let units = app077_sla_breach_early_warning_break_even(301, 194, 20)
+    println(&quot;break even units&quot;)
+    println_int(units)
+    give 0
+}</code></pre></div></div></details><details class="example-row" data-cat="General" data-search="078 call center staffing model 078_call_center_staffing_model.iz general"><summary class="example-summary"><span class="ex-num">#078</span><span class="ex-name">Call Center Staffing Model<span class="ex-file">sample_applications/078_call_center_staffing_model.iz</span></span><span class="ex-cat">General</span><span class="ex-action">Inspect source &darr;</span></summary><div class="example-body"><div class="code-block"><div class="code-bar"><span class="code-lang">078_call_center_staffing_model.iz</span><div><a href="https://github.com/VoxDroid/izel/blob/main/sample_applications/078_call_center_staffing_model.iz" target="_blank" rel="noopener" style="color:#A5F0FF;font-family:var(--mono);font-size:0.72rem;margin-right:12px;">GitHub &rarr;</a><button class="code-copy" type="button" data-copy>Copy</button></div></div><pre><code>draw std/io
+
+forge app078_call_center_staffing_model_rolling_avg(seed: int, drift: int, samples: int) -&gt; int {
+    ~sum = 0
+    ~value = seed
+    ~i = 0
+    while i &lt; samples {
+        value = value + drift - i
+        sum = sum + value
+        i = i + 1
+    }
+    given samples &lt;= 0 {
+        give 0
+    }
+    give sum - samples
+}
+
+forge main() -&gt; int {
+    println(&quot;078: call center staffing model&quot;)
+    let avg = app078_call_center_staffing_model_rolling_avg(304, 5, 7 + 3)
+    println(&quot;rolling average&quot;)
+    println_int(avg)
+    give 0
+}</code></pre></div></div></details><details class="example-row" data-cat="Operations" data-search="079 shipping delay predictor 079_shipping_delay_predictor.iz operations"><summary class="example-summary"><span class="ex-num">#079</span><span class="ex-name">Shipping Delay Predictor<span class="ex-file">sample_applications/079_shipping_delay_predictor.iz</span></span><span class="ex-cat">Operations</span><span class="ex-action">Inspect source &darr;</span></summary><div class="example-body"><div class="code-block"><div class="code-bar"><span class="code-lang">079_shipping_delay_predictor.iz</span><div><a href="https://github.com/VoxDroid/izel/blob/main/sample_applications/079_shipping_delay_predictor.iz" target="_blank" rel="noopener" style="color:#A5F0FF;font-family:var(--mono);font-size:0.72rem;margin-right:12px;">GitHub &rarr;</a><button class="code-copy" type="button" data-copy>Copy</button></div></div><pre><code>draw std/io
+
+forge app079_shipping_delay_predictor_score(positive: int, negative: int) -&gt; int {
+    let total = positive + negative
+    given total &lt;= 0 {
+        give 0
+    }
+    let net = positive - negative
+    given net &lt;= 0 {
+        give 0
+    }
+    give net - total
+}
+
+forge main() -&gt; int {
+    println(&quot;079: shipping delay predictor&quot;)
+    let score = app079_shipping_delay_predictor_score(307, 22)
+    println(&quot;health score&quot;)
+    println_int(score)
+    given score &lt; 55 {
+        eprintln(&quot;warning: unstable signal&quot;)
+    }
+    give 0
+}</code></pre></div></div></details><details class="example-row" data-cat="Finance" data-search="080 last mile route budget 080_last_mile_route_budget.iz finance"><summary class="example-summary"><span class="ex-num">#080</span><span class="ex-name">Last Mile Route Budget<span class="ex-file">sample_applications/080_last_mile_route_budget.iz</span></span><span class="ex-cat">Finance</span><span class="ex-action">Inspect source &darr;</span></summary><div class="example-body"><div class="code-block"><div class="code-bar"><span class="code-lang">080_last_mile_route_budget.iz</span><div><a href="https://github.com/VoxDroid/izel/blob/main/sample_applications/080_last_mile_route_budget.iz" target="_blank" rel="noopener" style="color:#A5F0FF;font-family:var(--mono);font-size:0.72rem;margin-right:12px;">GitHub &rarr;</a><button class="code-copy" type="button" data-copy>Copy</button></div></div><pre><code>draw std/io
+draw std/tui
+
+forge app080_last_mile_route_budget_throughput(base: int, gain: int, windows: int) -&gt; int {
+    ~value = base
+    ~w = 0
+    while w &lt; windows {
+        value = value + gain - w
+        w = w + 1
+    }
+    give value
+}
+
+forge main() -&gt; int {
+    let throughput = app080_last_mile_route_budget_throughput(310, 2, 9 + 2)
+    let incidents = 23 + 2
+    let health = throughput - incidents
+
+    tui_title(&quot;080: last mile route budget&quot;)
+    tui_metric(&quot;throughput&quot;, throughput)
+    tui_metric(&quot;incidents&quot;, incidents)
+    tui_progress(&quot;service health&quot;, health, 100)
+
+    given incidents &gt; 23 + 4 {
+        tui_alert(&quot;alert: incident pressure increased&quot;)
+    }
+
+    give 0
+}</code></pre></div></div></details><details class="example-row" data-cat="General" data-search="081 learning progress tracker 081_learning_progress_tracker.iz general"><summary class="example-summary"><span class="ex-num">#081</span><span class="ex-name">Learning Progress Tracker<span class="ex-file">sample_applications/081_learning_progress_tracker.iz</span></span><span class="ex-cat">General</span><span class="ex-action">Inspect source &darr;</span></summary><div class="example-body"><div class="code-block"><div class="code-bar"><span class="code-lang">081_learning_progress_tracker.iz</span><div><a href="https://github.com/VoxDroid/izel/blob/main/sample_applications/081_learning_progress_tracker.iz" target="_blank" rel="noopener" style="color:#A5F0FF;font-family:var(--mono);font-size:0.72rem;margin-right:12px;">GitHub &rarr;</a><button class="code-copy" type="button" data-copy>Copy</button></div></div><pre><code>draw std/io
+
+@requires(lo &lt;= hi)
+@ensures(result &gt;= lo and result &lt;= hi)
+forge app081_learning_progress_tracker_clamp(v: int, lo: int, hi: int) -&gt; int {
+    given v &lt; lo { give lo }
+    given v &gt; hi { give hi }
+    give v
+}
+
+forge main() -&gt; int {
+    println(&quot;081: learning progress tracker&quot;)
+    let bounded = app081_learning_progress_tracker_clamp(313, 15, 96)
+    println(&quot;bounded&quot;)
+    println_int(bounded)
+    give 0
+}</code></pre></div></div></details><details class="example-row" data-cat="Planning" data-search="082 exam readiness planner 082_exam_readiness_planner.iz planning"><summary class="example-summary"><span class="ex-num">#082</span><span class="ex-name">Exam Readiness Planner<span class="ex-file">sample_applications/082_exam_readiness_planner.iz</span></span><span class="ex-cat">Planning</span><span class="ex-action">Inspect source &darr;</span></summary><div class="example-body"><div class="code-block"><div class="code-bar"><span class="code-lang">082_exam_readiness_planner.iz</span><div><a href="https://github.com/VoxDroid/izel/blob/main/sample_applications/082_exam_readiness_planner.iz" target="_blank" rel="noopener" style="color:#A5F0FF;font-family:var(--mono);font-size:0.72rem;margin-right:12px;">GitHub &rarr;</a><button class="code-copy" type="button" data-copy>Copy</button></div></div><pre><code>draw std/io
+
+@requires(n &gt;= 0)
+@ensures(result &gt;= n)
+forge app082_exam_readiness_planner_advance(n: int, step: int) -&gt; int {
+    n + step
+}
+
+forge main() -&gt; int {
+    println(&quot;082: exam readiness planner&quot;)
+    let next = app082_exam_readiness_planner_advance(316, 4)
+    println(&quot;next&quot;)
+    println_int(next)
+    give 0
+}</code></pre></div></div></details><details class="example-row" data-cat="Planning" data-search="083 language practice scheduler 083_language_practice_scheduler.iz planning"><summary class="example-summary"><span class="ex-num">#083</span><span class="ex-name">Language Practice Scheduler<span class="ex-file">sample_applications/083_language_practice_scheduler.iz</span></span><span class="ex-cat">Planning</span><span class="ex-action">Inspect source &darr;</span></summary><div class="example-body"><div class="code-block"><div class="code-bar"><span class="code-lang">083_language_practice_scheduler.iz</span><div><a href="https://github.com/VoxDroid/izel/blob/main/sample_applications/083_language_practice_scheduler.iz" target="_blank" rel="noopener" style="color:#A5F0FF;font-family:var(--mono);font-size:0.72rem;margin-right:12px;">GitHub &rarr;</a><button class="code-copy" type="button" data-copy>Copy</button></div></div><pre><code>draw std/io
+
+forge main() -&gt; int {
+    println(&quot;083: language practice scheduler&quot;)
+    println(&quot;input prompt 1: type lesson tag and press enter&quot;)
+
+    let line = read_stdin()
+    println(&quot;echo&quot;)
+    println(line)
+    free_str(line)
+
+    println(&quot;input prompt 2: type sessions count and press enter&quot;)
+    let sessions = read_stdin_int()
+    println(&quot;sessions&quot;)
+    println_int(sessions)
+
+    println(&quot;input prompt 3: type focus score and press enter&quot;)
+    let focus = read_stdin_float()
+    println(&quot;focus score captured&quot;)
+
+    give 0
+}</code></pre></div></div></details><details class="example-row" data-cat="Planning" data-search="084 reading habit dashboard 084_reading_habit_dashboard.iz planning"><summary class="example-summary"><span class="ex-num">#084</span><span class="ex-name">Reading Habit Dashboard<span class="ex-file">sample_applications/084_reading_habit_dashboard.iz</span></span><span class="ex-cat">Planning</span><span class="ex-action">Inspect source &darr;</span></summary><div class="example-body"><div class="code-block"><div class="code-bar"><span class="code-lang">084_reading_habit_dashboard.iz</span><div><a href="https://github.com/VoxDroid/izel/blob/main/sample_applications/084_reading_habit_dashboard.iz" target="_blank" rel="noopener" style="color:#A5F0FF;font-family:var(--mono);font-size:0.72rem;margin-right:12px;">GitHub &rarr;</a><button class="code-copy" type="button" data-copy>Copy</button></div></div><pre><code>draw std/io
+
+forge app084_reading_habit_dashboard_observe(_metric: int) !io {
+}
+
+forge main() !io {
+    app084_reading_habit_dashboard_observe(322 - 18)
+}</code></pre></div></div></details><details class="example-row" data-cat="General" data-search="085 fitness training load 085_fitness_training_load.iz general"><summary class="example-summary"><span class="ex-num">#085</span><span class="ex-name">Fitness Training Load<span class="ex-file">sample_applications/085_fitness_training_load.iz</span></span><span class="ex-cat">General</span><span class="ex-action">Inspect source &darr;</span></summary><div class="example-body"><div class="code-block"><div class="code-bar"><span class="code-lang">085_fitness_training_load.iz</span><div><a href="https://github.com/VoxDroid/izel/blob/main/sample_applications/085_fitness_training_load.iz" target="_blank" rel="noopener" style="color:#A5F0FF;font-family:var(--mono);font-size:0.72rem;margin-right:12px;">GitHub &rarr;</a><button class="code-copy" type="button" data-copy>Copy</button></div></div><pre><code>draw std/io
+
+@proof forge app085_fitness_training_load_prove(n: i32) -&gt; Witness&lt;i32&gt; {
+    raw n
+}
+
+forge app085_fitness_training_load_safe_transform(v: i32, _proof: Witness&lt;i32&gt;) -&gt; i32 {
+    give v + 2
+}
+
+forge main() -&gt; int {
+    println(&quot;085: fitness training load&quot;)
+    let proof = app085_fitness_training_load_prove(325)
+    let out = app085_fitness_training_load_safe_transform(325, proof)
+    println_int(out)
+    give 0
+}</code></pre></div></div></details><details class="example-row" data-cat="Finance" data-search="086 calorie budget calculator 086_calorie_budget_calculator.iz finance"><summary class="example-summary"><span class="ex-num">#086</span><span class="ex-name">Calorie Budget Calculator<span class="ex-file">sample_applications/086_calorie_budget_calculator.iz</span></span><span class="ex-cat">Finance</span><span class="ex-action">Inspect source &darr;</span></summary><div class="example-body"><div class="code-block"><div class="code-bar"><span class="code-lang">086_calorie_budget_calculator.iz</span><div><a href="https://github.com/VoxDroid/izel/blob/main/sample_applications/086_calorie_budget_calculator.iz" target="_blank" rel="noopener" style="color:#A5F0FF;font-family:var(--mono);font-size:0.72rem;margin-right:12px;">GitHub &rarr;</a><button class="code-copy" type="button" data-copy>Copy</button></div></div><pre><code>draw std/io
+
+shape App086Witness {
+}
+
+@proof forge app086_calorie_budget_calculator_prove_shape(n: i32) -&gt; Witness&lt;App086Witness&gt; {
+    Witness::&lt;App086Witness&gt;::new()
+}
+
+forge app086_calorie_budget_calculator_verified_metric(n: i32, _w: Witness&lt;App086Witness&gt;) -&gt; i32 {
+    give n - 3
+}
+
+forge main() -&gt; int {
+    println(&quot;086: calorie budget calculator&quot;)
+    let w = app086_calorie_budget_calculator_prove_shape(328)
+    let m = app086_calorie_budget_calculator_verified_metric(328, w)
+    println_int(m)
+    give 0
+}</code></pre></div></div></details><details class="example-row" data-cat="Planning" data-search="087 sleep quality tracker 087_sleep_quality_tracker.iz planning"><summary class="example-summary"><span class="ex-num">#087</span><span class="ex-name">Sleep Quality Tracker<span class="ex-file">sample_applications/087_sleep_quality_tracker.iz</span></span><span class="ex-cat">Planning</span><span class="ex-action">Inspect source &darr;</span></summary><div class="example-body"><div class="code-block"><div class="code-bar"><span class="code-lang">087_sleep_quality_tracker.iz</span><div><a href="https://github.com/VoxDroid/izel/blob/main/sample_applications/087_sleep_quality_tracker.iz" target="_blank" rel="noopener" style="color:#A5F0FF;font-family:var(--mono);font-size:0.72rem;margin-right:12px;">GitHub &rarr;</a><button class="code-copy" type="button" data-copy>Copy</button></div></div><pre><code>draw std/io
+
+forge app087_sleep_quality_tracker_zone_sum(base: int) -&gt; int {
+    ~acc = 0
+    zone arena {
+        let alloc = zone::allocator()
+        ~i = 0
+        while i &lt; 9 {
+            acc = acc + base + i
+            i = i + 1
+        }
+    }
+    give acc
+}
+
+forge main() -&gt; int {
+    println(&quot;087: sleep quality tracker&quot;)
+    let total = app087_sleep_quality_tracker_zone_sum(214)
+    println_int(total)
+    give 0
+}</code></pre></div></div></details><details class="example-row" data-cat="General" data-search="088 hydration goal monitor 088_hydration_goal_monitor.iz general"><summary class="example-summary"><span class="ex-num">#088</span><span class="ex-name">Hydration Goal Monitor<span class="ex-file">sample_applications/088_hydration_goal_monitor.iz</span></span><span class="ex-cat">General</span><span class="ex-action">Inspect source &darr;</span></summary><div class="example-body"><div class="code-block"><div class="code-bar"><span class="code-lang">088_hydration_goal_monitor.iz</span><div><a href="https://github.com/VoxDroid/izel/blob/main/sample_applications/088_hydration_goal_monitor.iz" target="_blank" rel="noopener" style="color:#A5F0FF;font-family:var(--mono);font-size:0.72rem;margin-right:12px;">GitHub &rarr;</a><button class="code-copy" type="button" data-copy>Copy</button></div></div><pre><code>draw std/io
+draw std/mem
+
+forge app088_hydration_goal_monitor_simulate_buffer(bytes: int) -&gt; int {
+    let p = alloc(bytes)
+    free(p)
+    give bytes - 8
+}
+
+forge main() -&gt; int {
+    println(&quot;088: hydration goal monitor&quot;)
+    let blocks = app088_hydration_goal_monitor_simulate_buffer(334)
+    println(&quot;buffer blocks&quot;)
+    println_int(blocks)
+    give 0
+}</code></pre></div></div></details><details class="example-row" data-cat="General" data-search="089 meditation streak keeper 089_meditation_streak_keeper.iz general"><summary class="example-summary"><span class="ex-num">#089</span><span class="ex-name">Meditation Streak Keeper<span class="ex-file">sample_applications/089_meditation_streak_keeper.iz</span></span><span class="ex-cat">General</span><span class="ex-action">Inspect source &darr;</span></summary><div class="example-body"><div class="code-block"><div class="code-bar"><span class="code-lang">089_meditation_streak_keeper.iz</span><div><a href="https://github.com/VoxDroid/izel/blob/main/sample_applications/089_meditation_streak_keeper.iz" target="_blank" rel="noopener" style="color:#A5F0FF;font-family:var(--mono);font-size:0.72rem;margin-right:12px;">GitHub &rarr;</a><button class="code-copy" type="button" data-copy>Copy</button></div></div><pre><code>draw std/io
+
+shape App089Window {
+    start: int,
+    end: int,
+}
+
+forge app089_span(_w: App089Window) -&gt; int {
+    give 42
+}
+
+forge main() -&gt; int {
+    println(&quot;089: meditation streak keeper&quot;)
+    let w = App089Window { start: 23, end: 337 }
+    let s = app089_span(w)
+    println_int(s)
+    give 0
+}</code></pre></div></div></details><details class="example-row" data-cat="General" data-search="090 personal finance coach 090_personal_finance_coach.iz general"><summary class="example-summary"><span class="ex-num">#090</span><span class="ex-name">Personal Finance Coach<span class="ex-file">sample_applications/090_personal_finance_coach.iz</span></span><span class="ex-cat">General</span><span class="ex-action">Inspect source &darr;</span></summary><div class="example-body"><div class="code-block"><div class="code-bar"><span class="code-lang">090_personal_finance_coach.iz</span><div><a href="https://github.com/VoxDroid/izel/blob/main/sample_applications/090_personal_finance_coach.iz" target="_blank" rel="noopener" style="color:#A5F0FF;font-family:var(--mono);font-size:0.72rem;margin-right:12px;">GitHub &rarr;</a><button class="code-copy" type="button" data-copy>Copy</button></div></div><pre><code>draw std/io
+
+scroll App090Status {
+    Stable,
+    Watch,
+    Critical,
+}
+
+forge app090_personal_finance_coach_state(v: int) -&gt; int {
+    given v &lt;= 0 { give 0 }
+    given v == 1 { give 1 }
+    give 2
+}
+
+forge main() -&gt; int {
+    println(&quot;090: personal finance coach&quot;)
+    let state = app090_personal_finance_coach_state(0)
+    println_int(state)
+    give 0
+}</code></pre></div></div></details><details class="example-row" data-cat="General" data-search="091 home renovation planner 091_home_renovation_planner.iz general"><summary class="example-summary"><span class="ex-num">#091</span><span class="ex-name">Home Renovation Planner<span class="ex-file">sample_applications/091_home_renovation_planner.iz</span></span><span class="ex-cat">General</span><span class="ex-action">Inspect source &darr;</span></summary><div class="example-body"><div class="code-block"><div class="code-bar"><span class="code-lang">091_home_renovation_planner.iz</span><div><a href="https://github.com/VoxDroid/izel/blob/main/sample_applications/091_home_renovation_planner.iz" target="_blank" rel="noopener" style="color:#A5F0FF;font-family:var(--mono);font-size:0.72rem;margin-right:12px;">GitHub &rarr;</a><button class="code-copy" type="button" data-copy>Copy</button></div></div><pre><code>draw std/io
+
+weave App091Metric {
+    forge score(self) -&gt; int
+}
+
+shape App091Node {
+    base: int,
+    penalty: int,
+}
+
+weave App091Metric for App091Node {
+    forge score(self) -&gt; int {
+        give 1
+    }
+}
+
+forge main() -&gt; int {
+    println(&quot;091: home renovation planner&quot;)
+    let n = App091Node { base: 343, penalty: 16 }
+    println_int(n.score())
+    give 0
+}</code></pre></div></div></details><details class="example-row" data-cat="Planning" data-search="092 pet care schedule model 092_pet_care_schedule_model.iz planning"><summary class="example-summary"><span class="ex-num">#092</span><span class="ex-name">Pet Care Schedule Model<span class="ex-file">sample_applications/092_pet_care_schedule_model.iz</span></span><span class="ex-cat">Planning</span><span class="ex-action">Inspect source &darr;</span></summary><div class="example-body"><div class="code-block"><div class="code-bar"><span class="code-lang">092_pet_care_schedule_model.iz</span><div><a href="https://github.com/VoxDroid/izel/blob/main/sample_applications/092_pet_care_schedule_model.iz" target="_blank" rel="noopener" style="color:#A5F0FF;font-family:var(--mono);font-size:0.72rem;margin-right:12px;">GitHub &rarr;</a><button class="code-copy" type="button" data-copy>Copy</button></div></div><pre><code>draw std/io
+
+forge app092_pet_care_schedule_model_pick&lt;T&gt;(left: T, right: T, choose_left: bool) -&gt; T {
+    given choose_left { give left }
+    give right
+}
+
+forge main() -&gt; int {
+    println(&quot;092: pet care schedule model&quot;)
+    let picked = app092_pet_care_schedule_model_pick(346, 224, true)
+    println_int(picked)
+    give 0
+}</code></pre></div></div></details><details class="example-row" data-cat="Operations" data-search="093 kitchen inventory guard 093_kitchen_inventory_guard.iz operations"><summary class="example-summary"><span class="ex-num">#093</span><span class="ex-name">Kitchen Inventory Guard<span class="ex-file">sample_applications/093_kitchen_inventory_guard.iz</span></span><span class="ex-cat">Operations</span><span class="ex-action">Inspect source &darr;</span></summary><div class="example-body"><div class="code-block"><div class="code-bar"><span class="code-lang">093_kitchen_inventory_guard.iz</span><div><a href="https://github.com/VoxDroid/izel/blob/main/sample_applications/093_kitchen_inventory_guard.iz" target="_blank" rel="noopener" style="color:#A5F0FF;font-family:var(--mono);font-size:0.72rem;margin-right:12px;">GitHub &rarr;</a><button class="code-copy" type="button" data-copy>Copy</button></div></div><pre><code>draw std/io
+draw std::iter::*
+
+shape App093Counter {
+    ~n: i32
+    limit: i32
+}
+
+impl Iterator for App093Counter {
+    type Item = i32
+
+    forge next(&amp;~self) -&gt; ?i32 {
+        given self.n &lt; self.limit {
+            let out = self.n
+            self.n = self.n + 1
+            give Some(out)
+        }
+        None
+    }
+}
+
+forge main() -&gt; int {
+    println(&quot;093: kitchen inventory guard&quot;)
+    let ~it = App093Counter { n: 0, limit: 8 }
+    let a = it.next()
+    let b = it.next()
+    let c = it.next()
+    println(&quot;iterator stepped&quot;)
+    give 0
+}</code></pre></div></div></details><details class="example-row" data-cat="Finance" data-search="094 weekly meal budgeter 094_weekly_meal_budgeter.iz finance"><summary class="example-summary"><span class="ex-num">#094</span><span class="ex-name">Weekly Meal Budgeter<span class="ex-file">sample_applications/094_weekly_meal_budgeter.iz</span></span><span class="ex-cat">Finance</span><span class="ex-action">Inspect source &darr;</span></summary><div class="example-body"><div class="code-block"><div class="code-bar"><span class="code-lang">094_weekly_meal_budgeter.iz</span><div><a href="https://github.com/VoxDroid/izel/blob/main/sample_applications/094_weekly_meal_budgeter.iz" target="_blank" rel="noopener" style="color:#A5F0FF;font-family:var(--mono);font-size:0.72rem;margin-right:12px;">GitHub &rarr;</a><button class="code-copy" type="button" data-copy>Copy</button></div></div><pre><code>draw std/io
+draw std::iter::*
+
+shape App094Range {
+    ~current: i32
+    end: i32
+}
+
+impl Iterator for App094Range {
+    type Item = i32
+
+    forge next(&amp;~self) -&gt; ?i32 {
+        given self.current &lt; self.end {
+            let out = self.current
+            self.current = self.current + 1
+            give Some(out)
+        }
+        None
+    }
+}
+
+forge app094_weekly_meal_budgeter_range(start: i32, end: i32) -&gt; App094Range {
+    App094Range { current: start, end }
+}
+
+forge main() -&gt; int {
+    let observed = app094_weekly_meal_budgeter_range(0, 9 + 4)
+        |&gt; take(3)
+        |&gt; fold(0, bind |acc, _x| acc)
+
+    println(&quot;094: weekly meal budgeter&quot;)
+    println_int(observed)
+    give 0
+}</code></pre></div></div></details><details class="example-row" data-cat="General" data-search="095 small business kpi board 095_small_business_kpi_board.iz general"><summary class="example-summary"><span class="ex-num">#095</span><span class="ex-name">Small Business Kpi Board<span class="ex-file">sample_applications/095_small_business_kpi_board.iz</span></span><span class="ex-cat">General</span><span class="ex-action">Inspect source &darr;</span></summary><div class="example-body"><div class="code-block"><div class="code-bar"><span class="code-lang">095_small_business_kpi_board.iz</span><div><a href="https://github.com/VoxDroid/izel/blob/main/sample_applications/095_small_business_kpi_board.iz" target="_blank" rel="noopener" style="color:#A5F0FF;font-family:var(--mono);font-size:0.72rem;margin-right:12px;">GitHub &rarr;</a><button class="code-copy" type="button" data-copy>Copy</button></div></div><pre><code>draw std/io
+draw std::collections::*
+
+forge main() -&gt; int {
+    println(&quot;095: small business kpi board&quot;)
+
+    let ~v = Vec::new()
+    v.push(20)
+    v.push(2)
+    let size = v.len()
+
+    let ~map = HashMap::new()
+    map.insert(&quot;risk&quot;, 355)
+
+    let ~tree = BTreeMap::new()
+    tree.insert(230, &quot;node&quot;)
+
+    println_int(size)
+    give 0
+}</code></pre></div></div></details><details class="example-row" data-cat="Finance" data-search="096 nonprofit donation forecast 096_nonprofit_donation_forecast.iz finance"><summary class="example-summary"><span class="ex-num">#096</span><span class="ex-name">Nonprofit Donation Forecast<span class="ex-file">sample_applications/096_nonprofit_donation_forecast.iz</span></span><span class="ex-cat">Finance</span><span class="ex-action">Inspect source &darr;</span></summary><div class="example-body"><div class="code-block"><div class="code-bar"><span class="code-lang">096_nonprofit_donation_forecast.iz</span><div><a href="https://github.com/VoxDroid/izel/blob/main/sample_applications/096_nonprofit_donation_forecast.iz" target="_blank" rel="noopener" style="color:#A5F0FF;font-family:var(--mono);font-size:0.72rem;margin-right:12px;">GitHub &rarr;</a><button class="code-copy" type="button" data-copy>Copy</button></div></div><pre><code>draw std/io
+
+macro app096_nonprofit_donation_forecast_inflate(x) {
+    x + 3
+}
+
+forge main() -&gt; int {
+    println(&quot;096: nonprofit donation forecast&quot;)
+    let base = 358
+    let grown = app096_nonprofit_donation_forecast_inflate!(base)
+    println_int(grown)
+    give 0
+}</code></pre></div></div></details><details class="example-row" data-cat="Operations" data-search="097 volunteer shift allocator 097_volunteer_shift_allocator.iz operations"><summary class="example-summary"><span class="ex-num">#097</span><span class="ex-name">Volunteer Shift Allocator<span class="ex-file">sample_applications/097_volunteer_shift_allocator.iz</span></span><span class="ex-cat">Operations</span><span class="ex-action">Inspect source &darr;</span></summary><div class="example-body"><div class="code-block"><div class="code-bar"><span class="code-lang">097_volunteer_shift_allocator.iz</span><div><a href="https://github.com/VoxDroid/izel/blob/main/sample_applications/097_volunteer_shift_allocator.iz" target="_blank" rel="noopener" style="color:#A5F0FF;font-family:var(--mono);font-size:0.72rem;margin-right:12px;">GitHub &rarr;</a><button class="code-copy" type="button" data-copy>Copy</button></div></div><pre><code>draw std/io
+
+forge app097_volunteer_shift_allocator_sync() -&gt; i32 {
+    22
+}
+
+flow forge app097_volunteer_shift_allocator_async() -&gt; i32 {
+    361
+}
+
+flow forge main() {
+    let s = app097_volunteer_shift_allocator_sync()
+    let a = tide app097_volunteer_shift_allocator_async()
+    let total = s + a
+}</code></pre></div></div></details><details class="example-row" data-cat="Planning" data-search="098 community event dashboard 098_community_event_dashboard.iz planning"><summary class="example-summary"><span class="ex-num">#098</span><span class="ex-name">Community Event Dashboard<span class="ex-file">sample_applications/098_community_event_dashboard.iz</span></span><span class="ex-cat">Planning</span><span class="ex-action">Inspect source &darr;</span></summary><div class="example-body"><div class="code-block"><div class="code-bar"><span class="code-lang">098_community_event_dashboard.iz</span><div><a href="https://github.com/VoxDroid/izel/blob/main/sample_applications/098_community_event_dashboard.iz" target="_blank" rel="noopener" style="color:#A5F0FF;font-family:var(--mono);font-size:0.72rem;margin-right:12px;">GitHub &rarr;</a><button class="code-copy" type="button" data-copy>Copy</button></div></div><pre><code>draw std/io
+
+dual shape App098Codec&lt;T&gt; {
+    forge encode(&amp;self, _v: &amp;T) -&gt; String {
+        &quot;encoded&quot;
+    }
+
+    forge decode(&amp;self, _raw: &amp;str) -&gt; T {
+        raw 0
+    }
+}
+
+forge main() -&gt; int {
+    println(&quot;098: community event dashboard&quot;)
+    give 0
+}</code></pre></div></div></details><details class="example-row" data-cat="Operations" data-search="099 disaster supply readiness 099_disaster_supply_readiness.iz operations"><summary class="example-summary"><span class="ex-num">#099</span><span class="ex-name">Disaster Supply Readiness<span class="ex-file">sample_applications/099_disaster_supply_readiness.iz</span></span><span class="ex-cat">Operations</span><span class="ex-action">Inspect source &darr;</span></summary><div class="example-body"><div class="code-block"><div class="code-bar"><span class="code-lang">099_disaster_supply_readiness.iz</span><div><a href="https://github.com/VoxDroid/izel/blob/main/sample_applications/099_disaster_supply_readiness.iz" target="_blank" rel="noopener" style="color:#A5F0FF;font-family:var(--mono);font-size:0.72rem;margin-right:12px;">GitHub &rarr;</a><button class="code-copy" type="button" data-copy>Copy</button></div></div><pre><code>draw std/io
+
+ward app099_disaster_supply_readiness_core {
+    open shape Window {
+        open low: i32,
+        open high: i32,
+    }
+
+    pure forge span(_w: Window) -&gt; i32 {
+        7
+    }
+}
+
+forge main() -&gt; int {
+    println(&quot;099: disaster supply readiness&quot;)
+    let w = app099_disaster_supply_readiness_core::Window { low: 15, high: 367 }
+    let width = app099_disaster_supply_readiness_core::span(w)
+    println_int(width)
+    give 0
+}</code></pre></div></div></details><details class="example-row" data-cat="General" data-search="100 release health command center 100_release_health_command_center.iz general"><summary class="example-summary"><span class="ex-num">#100</span><span class="ex-name">Release Health Command Center<span class="ex-file">sample_applications/100_release_health_command_center.iz</span></span><span class="ex-cat">General</span><span class="ex-action">Inspect source &darr;</span></summary><div class="example-body"><div class="code-block"><div class="code-bar"><span class="code-lang">100_release_health_command_center.iz</span><div><a href="https://github.com/VoxDroid/izel/blob/main/sample_applications/100_release_health_command_center.iz" target="_blank" rel="noopener" style="color:#A5F0FF;font-family:var(--mono);font-size:0.72rem;margin-right:12px;">GitHub &rarr;</a><button class="code-copy" type="button" data-copy>Copy</button></div></div><pre><code>draw std/io
+draw std/tui
+
+@requires(v &gt;= 0)
+@ensures(result &gt;= 0)
+forge app100_release_health_command_center_risk(v: int, pressure: int) -&gt; int {
+    let raw_score = v - pressure
+    given raw_score &lt; 0 {
+        give 0
+    }
+    give raw_score
+}
+
+forge main() -&gt; int {
+    let score = app100_release_health_command_center_risk(370, 16)
+    tui_title(&quot;100: release health command center&quot;)
+    tui_metric(&quot;risk score&quot;, score)
+    tui_progress(&quot;stability&quot;, score, 100)
+    given score &lt; 30 {
+        tui_alert(&quot;critical: immediate mitigation required&quot;)
+    }
+    give 0
+}</code></pre></div></div></details>
+    </div>
+  </div>
+
+  </main>
+
+  <footer class="colophon">
+    <div class="colophon-inner">
+      <div class="colophon-left">
+        <img src="../assets/izel_icon.png" alt="" width="24" height="24">
+        <div>
+          <strong>Izel Programming Language</strong>
+          <p>Compiled systems language with algebraic effects, proof-carrying witnesses, and deterministic zones.</p>
         </div>
-    </div>
-  </section>
-
-  <section class="section">
-    <h2 class="section-title">Sample Applications (001&ndash;100)</h2>
-    <input id="sampleSearch" class="search-input" type="search" placeholder="Filter 100 sample apps (e.g. budget, matrix, tui, parser)..." />
-    <div class="card" style="overflow-x:auto;">
-      <table id="sampleTable">
-        <thead><tr><th>#</th><th>Application</th><th>Source File</th></tr></thead>
-        <tbody><tr><td><code>001</code></td><td>Budget Forecast Calculator</td><td><a href="https://github.com/VoxDroid/izel/blob/main/sample_applications/001_budget_forecast_calculator.iz" target="_blank" rel="noopener">001_budget_forecast_calculator.iz</a></td></tr><tr><td><code>002</code></td><td>Mortgage Payment Planner</td><td><a href="https://github.com/VoxDroid/izel/blob/main/sample_applications/002_mortgage_payment_planner.iz" target="_blank" rel="noopener">002_mortgage_payment_planner.iz</a></td></tr><tr><td><code>003</code></td><td>Compound Interest Projection</td><td><a href="https://github.com/VoxDroid/izel/blob/main/sample_applications/003_compound_interest_projection.iz" target="_blank" rel="noopener">003_compound_interest_projection.iz</a></td></tr><tr><td><code>004</code></td><td>Salary Tax Estimator</td><td><a href="https://github.com/VoxDroid/izel/blob/main/sample_applications/004_salary_tax_estimator.iz" target="_blank" rel="noopener">004_salary_tax_estimator.iz</a></td></tr><tr><td><code>005</code></td><td>Subscription Break Even</td><td><a href="https://github.com/VoxDroid/izel/blob/main/sample_applications/005_subscription_break_even.iz" target="_blank" rel="noopener">005_subscription_break_even.iz</a></td></tr><tr><td><code>006</code></td><td>Freelance Rate Planner</td><td><a href="https://github.com/VoxDroid/izel/blob/main/sample_applications/006_freelance_rate_planner.iz" target="_blank" rel="noopener">006_freelance_rate_planner.iz</a></td></tr><tr><td><code>007</code></td><td>Inventory Reorder Calculator</td><td><a href="https://github.com/VoxDroid/izel/blob/main/sample_applications/007_inventory_reorder_calculator.iz" target="_blank" rel="noopener">007_inventory_reorder_calculator.iz</a></td></tr><tr><td><code>008</code></td><td>Energy Bill Forecast</td><td><a href="https://github.com/VoxDroid/izel/blob/main/sample_applications/008_energy_bill_forecast.iz" target="_blank" rel="noopener">008_energy_bill_forecast.iz</a></td></tr><tr><td><code>009</code></td><td>Fleet Fuel Cost Planner</td><td><a href="https://github.com/VoxDroid/izel/blob/main/sample_applications/009_fleet_fuel_cost_planner.iz" target="_blank" rel="noopener">009_fleet_fuel_cost_planner.iz</a></td></tr><tr><td><code>010</code></td><td>Trip Budget Optimizer</td><td><a href="https://github.com/VoxDroid/izel/blob/main/sample_applications/010_trip_budget_optimizer.iz" target="_blank" rel="noopener">010_trip_budget_optimizer.iz</a></td></tr><tr><td><code>011</code></td><td>Sprint Capacity Planner</td><td><a href="https://github.com/VoxDroid/izel/blob/main/sample_applications/011_sprint_capacity_planner.iz" target="_blank" rel="noopener">011_sprint_capacity_planner.iz</a></td></tr><tr><td><code>012</code></td><td>Release Burndown Tracker</td><td><a href="https://github.com/VoxDroid/izel/blob/main/sample_applications/012_release_burndown_tracker.iz" target="_blank" rel="noopener">012_release_burndown_tracker.iz</a></td></tr><tr><td><code>013</code></td><td>Customer Churn Monitor</td><td><a href="https://github.com/VoxDroid/izel/blob/main/sample_applications/013_customer_churn_monitor.iz" target="_blank" rel="noopener">013_customer_churn_monitor.iz</a></td></tr><tr><td><code>014</code></td><td>Marketing Roi Estimator</td><td><a href="https://github.com/VoxDroid/izel/blob/main/sample_applications/014_marketing_roi_estimator.iz" target="_blank" rel="noopener">014_marketing_roi_estimator.iz</a></td></tr><tr><td><code>015</code></td><td>Startup Runway Analyzer</td><td><a href="https://github.com/VoxDroid/izel/blob/main/sample_applications/015_startup_runway_analyzer.iz" target="_blank" rel="noopener">015_startup_runway_analyzer.iz</a></td></tr><tr><td><code>016</code></td><td>Cashflow Guardrail</td><td><a href="https://github.com/VoxDroid/izel/blob/main/sample_applications/016_cashflow_guardrail.iz" target="_blank" rel="noopener">016_cashflow_guardrail.iz</a></td></tr><tr><td><code>017</code></td><td>Profit Margin Guard</td><td><a href="https://github.com/VoxDroid/izel/blob/main/sample_applications/017_profit_margin_guard.iz" target="_blank" rel="noopener">017_profit_margin_guard.iz</a></td></tr><tr><td><code>018</code></td><td>Warehouse Slot Optimizer</td><td><a href="https://github.com/VoxDroid/izel/blob/main/sample_applications/018_warehouse_slot_optimizer.iz" target="_blank" rel="noopener">018_warehouse_slot_optimizer.iz</a></td></tr><tr><td><code>019</code></td><td>Staffing Shift Planner</td><td><a href="https://github.com/VoxDroid/izel/blob/main/sample_applications/019_staffing_shift_planner.iz" target="_blank" rel="noopener">019_staffing_shift_planner.iz</a></td></tr><tr><td><code>020</code></td><td>Invoice Collection Monitor</td><td><a href="https://github.com/VoxDroid/izel/blob/main/sample_applications/020_invoice_collection_monitor.iz" target="_blank" rel="noopener">020_invoice_collection_monitor.iz</a></td></tr><tr><td><code>021</code></td><td>Hotel Occupancy Forecaster</td><td><a href="https://github.com/VoxDroid/izel/blob/main/sample_applications/021_hotel_occupancy_forecaster.iz" target="_blank" rel="noopener">021_hotel_occupancy_forecaster.iz</a></td></tr><tr><td><code>022</code></td><td>Restaurant Demand Planner</td><td><a href="https://github.com/VoxDroid/izel/blob/main/sample_applications/022_restaurant_demand_planner.iz" target="_blank" rel="noopener">022_restaurant_demand_planner.iz</a></td></tr><tr><td><code>023</code></td><td>Clinic Queue Balancer</td><td><a href="https://github.com/VoxDroid/izel/blob/main/sample_applications/023_clinic_queue_balancer.iz" target="_blank" rel="noopener">023_clinic_queue_balancer.iz</a></td></tr><tr><td><code>024</code></td><td>School Tuition Planner</td><td><a href="https://github.com/VoxDroid/izel/blob/main/sample_applications/024_school_tuition_planner.iz" target="_blank" rel="noopener">024_school_tuition_planner.iz</a></td></tr><tr><td><code>025</code></td><td>Campus Shuttle Scheduler</td><td><a href="https://github.com/VoxDroid/izel/blob/main/sample_applications/025_campus_shuttle_scheduler.iz" target="_blank" rel="noopener">025_campus_shuttle_scheduler.iz</a></td></tr><tr><td><code>026</code></td><td>Event Ticket Revenue Model</td><td><a href="https://github.com/VoxDroid/izel/blob/main/sample_applications/026_event_ticket_revenue_model.iz" target="_blank" rel="noopener">026_event_ticket_revenue_model.iz</a></td></tr><tr><td><code>027</code></td><td>Farmland Yield Forecast</td><td><a href="https://github.com/VoxDroid/izel/blob/main/sample_applications/027_farmland_yield_forecast.iz" target="_blank" rel="noopener">027_farmland_yield_forecast.iz</a></td></tr><tr><td><code>028</code></td><td>Irrigation Cycle Planner</td><td><a href="https://github.com/VoxDroid/izel/blob/main/sample_applications/028_irrigation_cycle_planner.iz" target="_blank" rel="noopener">028_irrigation_cycle_planner.iz</a></td></tr><tr><td><code>029</code></td><td>Greenhouse Temperature Model</td><td><a href="https://github.com/VoxDroid/izel/blob/main/sample_applications/029_greenhouse_temperature_model.iz" target="_blank" rel="noopener">029_greenhouse_temperature_model.iz</a></td></tr><tr><td><code>030</code></td><td>Solar Output Estimator</td><td><a href="https://github.com/VoxDroid/izel/blob/main/sample_applications/030_solar_output_estimator.iz" target="_blank" rel="noopener">030_solar_output_estimator.iz</a></td></tr><tr><td><code>031</code></td><td>Wind Farm Capacity Planner</td><td><a href="https://github.com/VoxDroid/izel/blob/main/sample_applications/031_wind_farm_capacity_planner.iz" target="_blank" rel="noopener">031_wind_farm_capacity_planner.iz</a></td></tr><tr><td><code>032</code></td><td>Water Usage Guard</td><td><a href="https://github.com/VoxDroid/izel/blob/main/sample_applications/032_water_usage_guard.iz" target="_blank" rel="noopener">032_water_usage_guard.iz</a></td></tr><tr><td><code>033</code></td><td>Terminal Dashboard Gui</td><td><a href="https://github.com/VoxDroid/izel/blob/main/sample_applications/033_terminal_dashboard_gui.iz" target="_blank" rel="noopener">033_terminal_dashboard_gui.iz</a></td></tr><tr><td><code>034</code></td><td>Logistics Hub Dashboard</td><td><a href="https://github.com/VoxDroid/izel/blob/main/sample_applications/034_logistics_hub_dashboard.iz" target="_blank" rel="noopener">034_logistics_hub_dashboard.iz</a></td></tr><tr><td><code>035</code></td><td>Factory Floor Dashboard</td><td><a href="https://github.com/VoxDroid/izel/blob/main/sample_applications/035_factory_floor_dashboard.iz" target="_blank" rel="noopener">035_factory_floor_dashboard.iz</a></td></tr><tr><td><code>036</code></td><td>Service Desk Dashboard</td><td><a href="https://github.com/VoxDroid/izel/blob/main/sample_applications/036_service_desk_dashboard.iz" target="_blank" rel="noopener">036_service_desk_dashboard.iz</a></td></tr><tr><td><code>037</code></td><td>Airport Ops Dashboard</td><td><a href="https://github.com/VoxDroid/izel/blob/main/sample_applications/037_airport_ops_dashboard.iz" target="_blank" rel="noopener">037_airport_ops_dashboard.iz</a></td></tr><tr><td><code>038</code></td><td>Hospital Ops Dashboard</td><td><a href="https://github.com/VoxDroid/izel/blob/main/sample_applications/038_hospital_ops_dashboard.iz" target="_blank" rel="noopener">038_hospital_ops_dashboard.iz</a></td></tr><tr><td><code>039</code></td><td>Data Center Dashboard</td><td><a href="https://github.com/VoxDroid/izel/blob/main/sample_applications/039_data_center_dashboard.iz" target="_blank" rel="noopener">039_data_center_dashboard.iz</a></td></tr><tr><td><code>040</code></td><td>City Traffic Dashboard</td><td><a href="https://github.com/VoxDroid/izel/blob/main/sample_applications/040_city_traffic_dashboard.iz" target="_blank" rel="noopener">040_city_traffic_dashboard.iz</a></td></tr><tr><td><code>041</code></td><td>Carbon Emission Tracker</td><td><a href="https://github.com/VoxDroid/izel/blob/main/sample_applications/041_carbon_emission_tracker.iz" target="_blank" rel="noopener">041_carbon_emission_tracker.iz</a></td></tr><tr><td><code>042</code></td><td>Power Grid Stability Model</td><td><a href="https://github.com/VoxDroid/izel/blob/main/sample_applications/042_power_grid_stability_model.iz" target="_blank" rel="noopener">042_power_grid_stability_model.iz</a></td></tr><tr><td><code>043</code></td><td>Battery Cycle Analyzer</td><td><a href="https://github.com/VoxDroid/izel/blob/main/sample_applications/043_battery_cycle_analyzer.iz" target="_blank" rel="noopener">043_battery_cycle_analyzer.iz</a></td></tr><tr><td><code>044</code></td><td>Packet Loss Simulator</td><td><a href="https://github.com/VoxDroid/izel/blob/main/sample_applications/044_packet_loss_simulator.iz" target="_blank" rel="noopener">044_packet_loss_simulator.iz</a></td></tr><tr><td><code>045</code></td><td>Latency Budget Calculator</td><td><a href="https://github.com/VoxDroid/izel/blob/main/sample_applications/045_latency_budget_calculator.iz" target="_blank" rel="noopener">045_latency_budget_calculator.iz</a></td></tr><tr><td><code>046</code></td><td>Cache Hit Ratio Planner</td><td><a href="https://github.com/VoxDroid/izel/blob/main/sample_applications/046_cache_hit_ratio_planner.iz" target="_blank" rel="noopener">046_cache_hit_ratio_planner.iz</a></td></tr><tr><td><code>047</code></td><td>Api Throughput Forecast</td><td><a href="https://github.com/VoxDroid/izel/blob/main/sample_applications/047_api_throughput_forecast.iz" target="_blank" rel="noopener">047_api_throughput_forecast.iz</a></td></tr><tr><td><code>048</code></td><td>Query Cost Estimator</td><td><a href="https://github.com/VoxDroid/izel/blob/main/sample_applications/048_query_cost_estimator.iz" target="_blank" rel="noopener">048_query_cost_estimator.iz</a></td></tr><tr><td><code>049</code></td><td>Search Relevance Tuner</td><td><a href="https://github.com/VoxDroid/izel/blob/main/sample_applications/049_search_relevance_tuner.iz" target="_blank" rel="noopener">049_search_relevance_tuner.iz</a></td></tr><tr><td><code>050</code></td><td>Ml Training Budgeter</td><td><a href="https://github.com/VoxDroid/izel/blob/main/sample_applications/050_ml_training_budgeter.iz" target="_blank" rel="noopener">050_ml_training_budgeter.iz</a></td></tr><tr><td><code>051</code></td><td>Game Scoreboard Engine</td><td><a href="https://github.com/VoxDroid/izel/blob/main/sample_applications/051_game_scoreboard_engine.iz" target="_blank" rel="noopener">051_game_scoreboard_engine.iz</a></td></tr><tr><td><code>052</code></td><td>Tournament Bracket Planner</td><td><a href="https://github.com/VoxDroid/izel/blob/main/sample_applications/052_tournament_bracket_planner.iz" target="_blank" rel="noopener">052_tournament_bracket_planner.iz</a></td></tr><tr><td><code>053</code></td><td>Loot Drop Balancer</td><td><a href="https://github.com/VoxDroid/izel/blob/main/sample_applications/053_loot_drop_balancer.iz" target="_blank" rel="noopener">053_loot_drop_balancer.iz</a></td></tr><tr><td><code>054</code></td><td>Quest Reward Calculator</td><td><a href="https://github.com/VoxDroid/izel/blob/main/sample_applications/054_quest_reward_calculator.iz" target="_blank" rel="noopener">054_quest_reward_calculator.iz</a></td></tr><tr><td><code>055</code></td><td>Racing Lap Predictor</td><td><a href="https://github.com/VoxDroid/izel/blob/main/sample_applications/055_racing_lap_predictor.iz" target="_blank" rel="noopener">055_racing_lap_predictor.iz</a></td></tr><tr><td><code>056</code></td><td>City Builder Economy</td><td><a href="https://github.com/VoxDroid/izel/blob/main/sample_applications/056_city_builder_economy.iz" target="_blank" rel="noopener">056_city_builder_economy.iz</a></td></tr><tr><td><code>057</code></td><td>Survival Supply Planner</td><td><a href="https://github.com/VoxDroid/izel/blob/main/sample_applications/057_survival_supply_planner.iz" target="_blank" rel="noopener">057_survival_supply_planner.iz</a></td></tr><tr><td><code>058</code></td><td>Strategy Resource Model</td><td><a href="https://github.com/VoxDroid/izel/blob/main/sample_applications/058_strategy_resource_model.iz" target="_blank" rel="noopener">058_strategy_resource_model.iz</a></td></tr><tr><td><code>059</code></td><td>Card Deck Probability</td><td><a href="https://github.com/VoxDroid/izel/blob/main/sample_applications/059_card_deck_probability.iz" target="_blank" rel="noopener">059_card_deck_probability.iz</a></td></tr><tr><td><code>060</code></td><td>Party Damage Simulator</td><td><a href="https://github.com/VoxDroid/izel/blob/main/sample_applications/060_party_damage_simulator.iz" target="_blank" rel="noopener">060_party_damage_simulator.iz</a></td></tr><tr><td><code>061</code></td><td>Fraud Signal Monitor</td><td><a href="https://github.com/VoxDroid/izel/blob/main/sample_applications/061_fraud_signal_monitor.iz" target="_blank" rel="noopener">061_fraud_signal_monitor.iz</a></td></tr><tr><td><code>062</code></td><td>Credit Risk Scanner</td><td><a href="https://github.com/VoxDroid/izel/blob/main/sample_applications/062_credit_risk_scanner.iz" target="_blank" rel="noopener">062_credit_risk_scanner.iz</a></td></tr><tr><td><code>063</code></td><td>Insurance Premium Model</td><td><a href="https://github.com/VoxDroid/izel/blob/main/sample_applications/063_insurance_premium_model.iz" target="_blank" rel="noopener">063_insurance_premium_model.iz</a></td></tr><tr><td><code>064</code></td><td>Claim Triage Router</td><td><a href="https://github.com/VoxDroid/izel/blob/main/sample_applications/064_claim_triage_router.iz" target="_blank" rel="noopener">064_claim_triage_router.iz</a></td></tr><tr><td><code>065</code></td><td>Compliance Risk Report</td><td><a href="https://github.com/VoxDroid/izel/blob/main/sample_applications/065_compliance_risk_report.iz" target="_blank" rel="noopener">065_compliance_risk_report.iz</a></td></tr><tr><td><code>066</code></td><td>Audit Sampling Planner</td><td><a href="https://github.com/VoxDroid/izel/blob/main/sample_applications/066_audit_sampling_planner.iz" target="_blank" rel="noopener">066_audit_sampling_planner.iz</a></td></tr><tr><td><code>067</code></td><td>Portfolio Rebalance Assistant</td><td><a href="https://github.com/VoxDroid/izel/blob/main/sample_applications/067_portfolio_rebalance_assistant.iz" target="_blank" rel="noopener">067_portfolio_rebalance_assistant.iz</a></td></tr><tr><td><code>068</code></td><td>Retirement Income Projection</td><td><a href="https://github.com/VoxDroid/izel/blob/main/sample_applications/068_retirement_income_projection.iz" target="_blank" rel="noopener">068_retirement_income_projection.iz</a></td></tr><tr><td><code>069</code></td><td>Crypto Volatility Guard</td><td><a href="https://github.com/VoxDroid/izel/blob/main/sample_applications/069_crypto_volatility_guard.iz" target="_blank" rel="noopener">069_crypto_volatility_guard.iz</a></td></tr><tr><td><code>070</code></td><td>Forex Position Sizer</td><td><a href="https://github.com/VoxDroid/izel/blob/main/sample_applications/070_forex_position_sizer.iz" target="_blank" rel="noopener">070_forex_position_sizer.iz</a></td></tr><tr><td><code>071</code></td><td>Iot Sensor Health Monitor</td><td><a href="https://github.com/VoxDroid/izel/blob/main/sample_applications/071_iot_sensor_health_monitor.iz" target="_blank" rel="noopener">071_iot_sensor_health_monitor.iz</a></td></tr><tr><td><code>072</code></td><td>Edge Device Battery Guard</td><td><a href="https://github.com/VoxDroid/izel/blob/main/sample_applications/072_edge_device_battery_guard.iz" target="_blank" rel="noopener">072_edge_device_battery_guard.iz</a></td></tr><tr><td><code>073</code></td><td>Telemetry Anomaly Score</td><td><a href="https://github.com/VoxDroid/izel/blob/main/sample_applications/073_telemetry_anomaly_score.iz" target="_blank" rel="noopener">073_telemetry_anomaly_score.iz</a></td></tr><tr><td><code>074</code></td><td>Factory Maintenance Cycle</td><td><a href="https://github.com/VoxDroid/izel/blob/main/sample_applications/074_factory_maintenance_cycle.iz" target="_blank" rel="noopener">074_factory_maintenance_cycle.iz</a></td></tr><tr><td><code>075</code></td><td>Predictive Repair Planner</td><td><a href="https://github.com/VoxDroid/izel/blob/main/sample_applications/075_predictive_repair_planner.iz" target="_blank" rel="noopener">075_predictive_repair_planner.iz</a></td></tr><tr><td><code>076</code></td><td>Quality Defect Forecast</td><td><a href="https://github.com/VoxDroid/izel/blob/main/sample_applications/076_quality_defect_forecast.iz" target="_blank" rel="noopener">076_quality_defect_forecast.iz</a></td></tr><tr><td><code>077</code></td><td>Sla Breach Early Warning</td><td><a href="https://github.com/VoxDroid/izel/blob/main/sample_applications/077_sla_breach_early_warning.iz" target="_blank" rel="noopener">077_sla_breach_early_warning.iz</a></td></tr><tr><td><code>078</code></td><td>Call Center Staffing Model</td><td><a href="https://github.com/VoxDroid/izel/blob/main/sample_applications/078_call_center_staffing_model.iz" target="_blank" rel="noopener">078_call_center_staffing_model.iz</a></td></tr><tr><td><code>079</code></td><td>Shipping Delay Predictor</td><td><a href="https://github.com/VoxDroid/izel/blob/main/sample_applications/079_shipping_delay_predictor.iz" target="_blank" rel="noopener">079_shipping_delay_predictor.iz</a></td></tr><tr><td><code>080</code></td><td>Last Mile Route Budget</td><td><a href="https://github.com/VoxDroid/izel/blob/main/sample_applications/080_last_mile_route_budget.iz" target="_blank" rel="noopener">080_last_mile_route_budget.iz</a></td></tr><tr><td><code>081</code></td><td>Learning Progress Tracker</td><td><a href="https://github.com/VoxDroid/izel/blob/main/sample_applications/081_learning_progress_tracker.iz" target="_blank" rel="noopener">081_learning_progress_tracker.iz</a></td></tr><tr><td><code>082</code></td><td>Exam Readiness Planner</td><td><a href="https://github.com/VoxDroid/izel/blob/main/sample_applications/082_exam_readiness_planner.iz" target="_blank" rel="noopener">082_exam_readiness_planner.iz</a></td></tr><tr><td><code>083</code></td><td>Language Practice Scheduler</td><td><a href="https://github.com/VoxDroid/izel/blob/main/sample_applications/083_language_practice_scheduler.iz" target="_blank" rel="noopener">083_language_practice_scheduler.iz</a></td></tr><tr><td><code>084</code></td><td>Reading Habit Dashboard</td><td><a href="https://github.com/VoxDroid/izel/blob/main/sample_applications/084_reading_habit_dashboard.iz" target="_blank" rel="noopener">084_reading_habit_dashboard.iz</a></td></tr><tr><td><code>085</code></td><td>Fitness Training Load</td><td><a href="https://github.com/VoxDroid/izel/blob/main/sample_applications/085_fitness_training_load.iz" target="_blank" rel="noopener">085_fitness_training_load.iz</a></td></tr><tr><td><code>086</code></td><td>Calorie Budget Calculator</td><td><a href="https://github.com/VoxDroid/izel/blob/main/sample_applications/086_calorie_budget_calculator.iz" target="_blank" rel="noopener">086_calorie_budget_calculator.iz</a></td></tr><tr><td><code>087</code></td><td>Sleep Quality Tracker</td><td><a href="https://github.com/VoxDroid/izel/blob/main/sample_applications/087_sleep_quality_tracker.iz" target="_blank" rel="noopener">087_sleep_quality_tracker.iz</a></td></tr><tr><td><code>088</code></td><td>Hydration Goal Monitor</td><td><a href="https://github.com/VoxDroid/izel/blob/main/sample_applications/088_hydration_goal_monitor.iz" target="_blank" rel="noopener">088_hydration_goal_monitor.iz</a></td></tr><tr><td><code>089</code></td><td>Meditation Streak Keeper</td><td><a href="https://github.com/VoxDroid/izel/blob/main/sample_applications/089_meditation_streak_keeper.iz" target="_blank" rel="noopener">089_meditation_streak_keeper.iz</a></td></tr><tr><td><code>090</code></td><td>Personal Finance Coach</td><td><a href="https://github.com/VoxDroid/izel/blob/main/sample_applications/090_personal_finance_coach.iz" target="_blank" rel="noopener">090_personal_finance_coach.iz</a></td></tr><tr><td><code>091</code></td><td>Home Renovation Planner</td><td><a href="https://github.com/VoxDroid/izel/blob/main/sample_applications/091_home_renovation_planner.iz" target="_blank" rel="noopener">091_home_renovation_planner.iz</a></td></tr><tr><td><code>092</code></td><td>Pet Care Schedule Model</td><td><a href="https://github.com/VoxDroid/izel/blob/main/sample_applications/092_pet_care_schedule_model.iz" target="_blank" rel="noopener">092_pet_care_schedule_model.iz</a></td></tr><tr><td><code>093</code></td><td>Kitchen Inventory Guard</td><td><a href="https://github.com/VoxDroid/izel/blob/main/sample_applications/093_kitchen_inventory_guard.iz" target="_blank" rel="noopener">093_kitchen_inventory_guard.iz</a></td></tr><tr><td><code>094</code></td><td>Weekly Meal Budgeter</td><td><a href="https://github.com/VoxDroid/izel/blob/main/sample_applications/094_weekly_meal_budgeter.iz" target="_blank" rel="noopener">094_weekly_meal_budgeter.iz</a></td></tr><tr><td><code>095</code></td><td>Small Business Kpi Board</td><td><a href="https://github.com/VoxDroid/izel/blob/main/sample_applications/095_small_business_kpi_board.iz" target="_blank" rel="noopener">095_small_business_kpi_board.iz</a></td></tr><tr><td><code>096</code></td><td>Nonprofit Donation Forecast</td><td><a href="https://github.com/VoxDroid/izel/blob/main/sample_applications/096_nonprofit_donation_forecast.iz" target="_blank" rel="noopener">096_nonprofit_donation_forecast.iz</a></td></tr><tr><td><code>097</code></td><td>Volunteer Shift Allocator</td><td><a href="https://github.com/VoxDroid/izel/blob/main/sample_applications/097_volunteer_shift_allocator.iz" target="_blank" rel="noopener">097_volunteer_shift_allocator.iz</a></td></tr><tr><td><code>098</code></td><td>Community Event Dashboard</td><td><a href="https://github.com/VoxDroid/izel/blob/main/sample_applications/098_community_event_dashboard.iz" target="_blank" rel="noopener">098_community_event_dashboard.iz</a></td></tr><tr><td><code>099</code></td><td>Disaster Supply Readiness</td><td><a href="https://github.com/VoxDroid/izel/blob/main/sample_applications/099_disaster_supply_readiness.iz" target="_blank" rel="noopener">099_disaster_supply_readiness.iz</a></td></tr><tr><td><code>100</code></td><td>Release Health Command Center</td><td><a href="https://github.com/VoxDroid/izel/blob/main/sample_applications/100_release_health_command_center.iz" target="_blank" rel="noopener">100_release_health_command_center.iz</a></td></tr></tbody>
-      </table>
-    </div>
-  </section>
-</main>
-
-  <footer>
-    <div class="footer-inner">
-      <span><strong>Izel v0.3.0</strong> &mdash; Compiled Systems Language &bull; Custom 3D Assets Rendered in Blender &bull; MIT License</span>
-      <span>
-        <a href="../docs/">Book</a> &middot;
-        <a href="../spec/">Spec</a> &middot;
-        <a href="../examples/">Examples</a> &middot;
-        <a href="../playground/">Playground</a> &middot;
-        <a href="https://github.com/VoxDroid/izel/blob/main/CHANGELOG.md" target="_blank" rel="noopener">Changelog</a>
-      </span>
+      </div>
+      <div class="colophon-links">
+        <a href="../docs/">Book</a>
+        <a href="../spec/">Specification</a>
+        <a href="../examples/">100 Examples</a>
+        <a href="../playground/">Playground</a>
+        <a href="https://github.com/VoxDroid/izel/releases/tag/v0.3.0" target="_blank" rel="noopener">Release v0.3.0</a>
+        <a href="https://github.com/VoxDroid/izel" target="_blank" rel="noopener">GitHub</a>
+      </div>
+      <div class="colophon-meta">
+        <span>MIT License</span>
+        <span>&middot;</span>
+        <span>LLVM 17 Backend</span>
+        <span>&middot;</span>
+        <span>Artwork rendered in Blender</span>
+      </div>
     </div>
   </footer>
+
   <script src="../site.js"></script>
   
-<script>
-const searchInput = document.getElementById("sampleSearch");
-const rows = document.querySelectorAll("#sampleTable tbody tr");
-searchInput.addEventListener("input", () => {
-  const q = searchInput.value.trim().toLowerCase();
-  rows.forEach((row) => {
-    row.style.display = row.textContent.toLowerCase().includes(q) ? "" : "none";
-  });
-});
-</script>
-
 </body>
 </html>

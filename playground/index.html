@@ -1,82 +1,124 @@
-<!doctype html>
+<!DOCTYPE html>
 <html lang="en">
 <head>
-  <meta charset="UTF-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>Izel Playground — Live WASM Validator</title>
-  <meta name="description" content="Izel — A modern, compiled systems programming language with algebraic effects, proof-carrying witnesses, zone memory arenas, and LLVM 17 native codegen." />
-  <link rel="preconnect" href="https://fonts.googleapis.com" />
-  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
-  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;600&family=Space+Grotesk:wght@600;700&display=swap" rel="stylesheet" />
-  <link rel="icon" type="image/png" href="../assets/izel_icon.png" />
-  <link rel="stylesheet" href="../site.css" />
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>WASM Playground — Izel</title>
+  <meta name="description" content="Interactive WebAssembly playground for the Izel programming language.">
+  <link rel="icon" type="image/png" href="../assets/izel_icon.png">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500;600&family=IBM+Plex+Sans:wght@400;500;600;700&family=Newsreader:ital,opsz,wght@0,6..72,400;0,6..72,500;0,6..72,600;1,6..72,400&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="../site.css">
 </head>
 <body>
-  <header class="site-nav">
-    <div class="nav-inner">
-      <a class="brand-link" href="../">
-        <img src="../assets/izel_icon.png" alt="Izel 3D Emblem" />
-        <span>IZEL</span>
+  <header class="masthead">
+    <div class="masthead-inner">
+      <a class="brand" href="../index.html">
+        <img class="brand-mark" src="../assets/izel_icon.png" alt="Izel logo" width="32" height="32">
+        <span class="brand-name">izel</span>
+        <span class="brand-ver">v0.3.0</span>
       </a>
-      <nav class="nav-links">
-        <a class="" href="../">Overview</a>
-        <a class="" href="../docs/">Book &amp; Docs</a>
-        <a class="" href="../spec/">Specification</a>
-        <a class="" href="../examples/">Examples (100+)</a>
-        <a class="active nav-cta" href="../playground/">Playground</a>
-        <a href="https://github.com/VoxDroid/izel/releases/tag/v0.3.0" target="_blank" rel="noopener">v0.3.0</a>
-        <a href="https://github.com/VoxDroid/izel" target="_blank" rel="noopener">GitHub</a>
+      <nav class="main-nav" aria-label="Primary navigation">
+        <a class="nav-link" href="../index.html">Overview</a>
+<a class="nav-link" href="../docs/">Book</a>
+<a class="nav-link" href="../spec/">Spec</a>
+<a class="nav-link" href="../examples/">Examples</a>
+<a class="nav-link active" href="../playground/">Playground</a>
       </nav>
+      <a class="repo-link" href="https://github.com/VoxDroid/izel" target="_blank" rel="noopener">
+        <img src="../assets/icon_github.png" alt="" width="18" height="18">
+        <span>VoxDroid/izel</span>
+      </a>
     </div>
   </header>
-  
-<main class="container">
-  <section class="section">
-    <h1 class="section-title">Izel Browser Playground</h1>
-    <p class="section-sub">
-      Runs the Rust compiler frontend (lexer, parser, resolver, type &amp; effect checker) compiled to WebAssembly.
-      For full native JIT execution via <code>/api/run</code>, run <code>npm run serve</code> inside <code>tools/playground</code>.
-    </p>
-    <div class="pg-shell">
-      <div class="pg-bar">
-        <label>
-          <span style="color:var(--muted);margin-right:0.5rem;">Example Preset</span>
-          <select id="preset" class="pg-select">
-            <option value="hello">Hello World</option>
-            <option value="collections">Shapes &amp; Collections</option>
-            <option value="witness">Proof Witness</option>
-            <option value="fibonacci">Fibonacci</option>
-          </select>
-        </label>
-        <div style="display:flex;gap:0.6rem;flex-wrap:wrap;">
-          <button id="run" class="btn btn-primary" type="button">Run (Ctrl/Cmd+Enter)</button>
-          <button id="reset" class="btn" type="button">Reset</button>
-          <button id="copySrc" class="btn" type="button">Copy Code</button>
-        </div>
+
+  <main>
+    
+  <section class="page-banner">
+    <div class="wrap page-banner-inner">
+      <img src="../assets/icon_playground.png" alt="" width="44" height="44">
+      <div>
+        <h1>WASM Playground</h1>
+        <p>Write Izel code and run the Rust compiler frontend directly in your browser via WebAssembly. Press <code>Ctrl/Cmd + Enter</code> to evaluate.</p>
       </div>
-      <textarea id="source" spellcheck="false">draw std/io
+    </div>
+  </section>
+
+  <div class="wrap pg-shell">
+    <div class="pg-toolbar">
+      <div class="pg-toolbar-group">
+        <label for="preset" style="font-family:var(--mono);font-size:0.78rem;color:var(--ink-muted);">PRESET</label>
+        <select id="preset" class="pg-select">
+          <option value="hello">Hello World</option>
+          <option value="collections">Shapes &amp; Collections</option>
+          <option value="witness">Proof-Carrying Witness</option>
+          <option value="fibonacci">Recursive Fibonacci</option>
+        </select>
+        <button id="reset" class="btn btn-secondary" type="button" style="padding:7px 13px;">Reset</button>
+        <button id="copySrc" class="btn btn-secondary" type="button" style="padding:7px 13px;">Copy Code</button>
+      </div>
+      <div class="pg-toolbar-group">
+        <button id="run" class="btn btn-primary" type="button" style="padding:8px 18px;">
+          <img src="../assets/icon_playground.png" alt="" width="16" height="16">
+          <span>Run (Ctrl+Enter)</span>
+        </button>
+      </div>
+    </div>
+
+    <div class="pg-grid">
+      <div class="pg-pane">
+        <div class="pg-pane-head">
+          <span>main.iz</span>
+          <span>IZEL SOURCE</span>
+        </div>
+        <textarea id="source" class="pg-editor" spellcheck="false">draw std/io
 
 forge main() -> int {
     println("Hello from Izel playground")
     give 0
 }</textarea>
-      <pre id="output">Loading WASM compiler frontend...</pre>
-    </div>
-  </section>
-</main>
+      </div>
 
-  <footer>
-    <div class="footer-inner">
-      <span><strong>Izel v0.3.0</strong> &mdash; Compiled Systems Language &bull; Custom 3D Assets Rendered in Blender &bull; MIT License</span>
-      <span>
-        <a href="../docs/">Book</a> &middot;
-        <a href="../spec/">Spec</a> &middot;
-        <a href="../examples/">Examples</a> &middot;
-        <a href="../playground/">Playground</a> &middot;
-        <a href="https://github.com/VoxDroid/izel/blob/main/CHANGELOG.md" target="_blank" rel="noopener">Changelog</a>
-      </span>
+      <div class="pg-pane">
+        <div class="pg-pane-head">
+          <span>Compiler Output</span>
+          <span>WASM FRONTEND</span>
+        </div>
+        <pre id="output" class="pg-output">Loading WebAssembly compiler module...</pre>
+      </div>
+    </div>
+  </div>
+
+  </main>
+
+  <footer class="colophon">
+    <div class="colophon-inner">
+      <div class="colophon-left">
+        <img src="../assets/izel_icon.png" alt="" width="24" height="24">
+        <div>
+          <strong>Izel Programming Language</strong>
+          <p>Compiled systems language with algebraic effects, proof-carrying witnesses, and deterministic zones.</p>
+        </div>
+      </div>
+      <div class="colophon-links">
+        <a href="../docs/">Book</a>
+        <a href="../spec/">Specification</a>
+        <a href="../examples/">100 Examples</a>
+        <a href="../playground/">Playground</a>
+        <a href="https://github.com/VoxDroid/izel/releases/tag/v0.3.0" target="_blank" rel="noopener">Release v0.3.0</a>
+        <a href="https://github.com/VoxDroid/izel" target="_blank" rel="noopener">GitHub</a>
+      </div>
+      <div class="colophon-meta">
+        <span>MIT License</span>
+        <span>&middot;</span>
+        <span>LLVM 17 Backend</span>
+        <span>&middot;</span>
+        <span>Artwork rendered in Blender</span>
+      </div>
     </div>
   </footer>
+
   <script src="../site.js"></script>
   <script type="module" src="main.js"></script>
 </body>
