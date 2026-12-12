@@ -1,51 +1,54 @@
-# 4. Effects
+# Algebraic Effects and Lexical Handlers
 
-Effects describe what a forge can do besides returning a value.
+Izel treats side effects as first-class components of a function's type signature. Instead of hiding I/O, logging, randomness, or state behind global singletons or deeply nested monad transformers, functions declare the capabilities they require using **effect rows**.
 
-## Why Effects Matter
+## Declaring and Performing Effects
 
-Without effects, signatures hide behavior such as I/O or allocation. Izel makes these obligations
-explicit and checked.
+An `effect` defines a named set of operations. A `forge` function lists its required effects after `!` in its return signature and invokes them with `perform`:
 
-## Declaring Effects
+```iz
+draw std/io
 
-```izel
-forge read_config(path: str) -> str !io {
-	path
+effect Logger {
+    forge log(msg: str)
+}
+
+forge compute_total(a: i32, b: i32) -> i32 ! Logger {
+    perform Logger::log("computing sum")
+    give a + b
 }
 ```
 
-## Propagation
+If a function omits `! ...`, it is **pure** with respect to user-defined effects.
 
-If forge A calls forge B and B requires `!io`, then A must also declare compatible effects unless
-the call is inside an approved boundary.
+## Discharging Effects with `handle`
 
-## Common Built-In Effects
+Callers provide concrete behavior for an effect using a lexical `handle ... with { ... }` block. Once handled, the effect is removed from the enclosing function's effect row:
 
-- `!io`
-- `!net`
-- `!alloc`
-- `!panic`
-- `!unsafe`
-- `!ffi`
-- `!thread`
+```iz
+forge main() -> int {
+    let result = handle compute_total(19, 23) with {
+        Logger::log(msg) => println(msg)
+    }
+    println_int(result)
+    give 0
+}
+```
 
-## Boundaries
+## Effect Composition and Testing
 
-Effect boundaries can contain effects and expose a narrower surface to callers.
+Multiple effects compose in a single row using `+`:
 
-Use boundaries when you intentionally encapsulate side effects behind a stable interface.
+```iz
+forge sync_metrics(id: i32) -> i32 ! Clock + Logger + Net
+```
 
-## Testing With Effects
+Because handlers are lexically scoped, you can swap production I/O handlers for deterministic in-memory test handlers without changing a single line of business logic:
 
-Because effects are typed obligations, test doubles can be represented as regular weave
-implementations with reduced effect sets where valid.
+| Scenario | Production Handler | Test Handler |
+| :--- | :--- | :--- |
+| `Clock::now_ms` | Reads monotonic OS clock | Returns fixed timestamp `1700000000` |
+| `Logger::log` | Writes structured stderr | Appends to an in-memory buffer |
+| `Net::fetch` | Performs socket request | Returns deterministic fixture payload |
 
-## Debugging Effect Errors
-
-When you get an effect mismatch:
-1. Start at the called forge's signature.
-2. Follow transitive call edges upward.
-3. Confirm whether a boundary should be introduced or whether propagation is correct.
-
-Next chapter: witness types for proof-carrying values.
+See `examples/effects_valid.iz` for a full compiler-verified fixture.

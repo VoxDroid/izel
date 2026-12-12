@@ -1,5 +1,6 @@
 use std::any::Any;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
+use std::fmt;
 use std::sync::Arc;
 
 /// The core query context trait.
@@ -8,9 +9,43 @@ pub trait QueryContext {
     fn as_any(&self) -> &dyn Any;
 }
 
-/// A simple persistent database for queries.
+/// Errors produced during incremental query evaluation.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum QueryError {
+    /// A dependency cycle was detected along the active query stack.
+    Cycle(Vec<String>),
+}
+
+impl fmt::Display for QueryError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            QueryError::Cycle(chain) => {
+                write!(f, "query dependency cycle detected: {}", chain.join(" -> "))
+            }
+        }
+    }
+}
+
+impl std::error::Error for QueryError {}
+
+/// Runtime statistics for incremental query execution.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct QueryStats {
+    pub hits: u64,
+    pub misses: u64,
+    pub invalidations: u64,
+}
+
+/// Incremental, dependency-tracked query database with cycle detection
+/// and cascading invalidation.
 pub struct Database {
     pub storage: HashMap<String, Arc<dyn Any + Send + Sync>>,
+    revision: u64,
+    revisions: HashMap<String, u64>,
+    deps: HashMap<String, HashSet<String>>,
+    dependents: HashMap<String, HashSet<String>>,
+    active_stack: Vec<String>,
+    stats: QueryStats,
 }
 
 impl Default for Database {
@@ -23,17 +58,137 @@ impl Database {
     pub fn new() -> Self {
         Self {
             storage: HashMap::new(),
+            revision: 0,
+            revisions: HashMap::new(),
+            deps: HashMap::new(),
+            dependents: HashMap::new(),
+            active_stack: Vec::new(),
+            stats: QueryStats::default(),
         }
     }
 
+    /// Current global database revision counter.
+    pub fn revision(&self) -> u64 {
+        self.revision
+    }
+
+    /// Revision at which a cached key was last stored.
+    pub fn key_revision(&self, key: &str) -> Option<u64> {
+        self.revisions.get(key).copied()
+    }
+
+    /// Return accumulated hit/miss/invalidation metrics.
+    pub fn stats(&self) -> QueryStats {
+        self.stats
+    }
+
+    /// Direct typed lookup from the query cache.
     pub fn get<V: 'static + Send + Sync>(&self, key: &str) -> Option<Arc<V>> {
         self.storage
             .get(key)
             .and_then(|v| v.clone().downcast::<V>().ok())
     }
 
+    /// Insert or update a value, advancing the revision and invalidating dependents.
     pub fn set<V: 'static + Send + Sync>(&mut self, key: String, value: V) {
-        self.storage.insert(key, Arc::new(value));
+        self.revision += 1;
+        let rev = self.revision;
+        self.invalidate_dependents(&key);
+        self.storage.insert(key.clone(), Arc::new(value));
+        self.revisions.insert(key, rev);
+    }
+
+    /// Record a dependency edge (`dependent` depends on `dependency`).
+    pub fn record_dependency(&mut self, dependent: &str, dependency: &str) {
+        self.deps
+            .entry(dependent.to_string())
+            .or_default()
+            .insert(dependency.to_string());
+        self.dependents
+            .entry(dependency.to_string())
+            .or_default()
+            .insert(dependent.to_string());
+    }
+
+    /// Execute a memoized query with automatic cycle detection and parent dependency tracking.
+    pub fn execute<V, F>(&mut self, key: &str, compute: F) -> Result<Arc<V>, QueryError>
+    where
+        V: 'static + Send + Sync,
+        F: FnOnce(&mut Self) -> Result<V, QueryError>,
+    {
+        if let Some(parent) = self.active_stack.last().cloned() {
+            self.record_dependency(&parent, key);
+        }
+
+        if let Some(pos) = self.active_stack.iter().position(|k| k == key) {
+            let mut chain = self.active_stack[pos..].to_vec();
+            chain.push(key.to_string());
+            return Err(QueryError::Cycle(chain));
+        }
+
+        if let Some(cached) = self.get::<V>(key) {
+            self.stats.hits += 1;
+            return Ok(cached);
+        }
+
+        self.stats.misses += 1;
+        self.active_stack.push(key.to_string());
+        let result = compute(self);
+        self.active_stack.pop();
+
+        let value = result?;
+        let arc = Arc::new(value);
+        self.revision += 1;
+        self.storage.insert(key.to_string(), arc.clone());
+        self.revisions.insert(key.to_string(), self.revision);
+        Ok(arc)
+    }
+
+    /// Invalidate `key` and all transitive dependent queries.
+    /// Returns the number of cached entries evicted.
+    pub fn invalidate(&mut self, key: &str) -> usize {
+        let mut evicted = 0;
+        if self.storage.remove(key).is_some() {
+            self.revisions.remove(key);
+            evicted += 1;
+            self.stats.invalidations += 1;
+        }
+        evicted += self.invalidate_dependents(key);
+        evicted
+    }
+
+    fn invalidate_dependents(&mut self, key: &str) -> usize {
+        let mut queue = vec![key.to_string()];
+        let mut visited = HashSet::new();
+        visited.insert(key.to_string());
+        let mut evicted = 0;
+
+        while let Some(curr) = queue.pop() {
+            if let Some(children) = self.dependents.get(&curr).cloned() {
+                for child in children {
+                    if visited.insert(child.clone()) {
+                        if self.storage.remove(&child).is_some() {
+                            self.revisions.remove(&child);
+                            evicted += 1;
+                            self.stats.invalidations += 1;
+                        }
+                        queue.push(child);
+                    }
+                }
+            }
+        }
+        evicted
+    }
+
+    /// Return the direct dependencies recorded for `key`.
+    pub fn dependencies_of(&self, key: &str) -> Vec<String> {
+        let mut out: Vec<String> = self
+            .deps
+            .get(key)
+            .map(|s| s.iter().cloned().collect())
+            .unwrap_or_default();
+        out.sort();
+        out
     }
 }
 

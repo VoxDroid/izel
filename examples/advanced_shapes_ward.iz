@@ -1,0 +1,24 @@
+draw std/io
+
+ward geometry {
+    shape Rect {
+        width: i32,
+        height: i32,
+    }
+
+    forge area(r: Rect) -> i32 {
+        give r.width * r.height
+    }
+
+    forge perimeter(r: Rect) -> i32 {
+        give 2 * (r.width + r.height)
+    }
+}
+
+forge main() -> int {
+    let box_a = geometry::Rect { width: 12, height: 8 }
+    println_int(geometry::area(box_a))
+    let box_b = geometry::Rect { width: 12, height: 8 }
+    println_int(geometry::perimeter(box_b))
+    give 0
+}

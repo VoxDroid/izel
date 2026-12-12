@@ -1,0 +1,24 @@
+draw std/io
+
+shape FrameMetric {
+    samples: i32,
+    total_ms: i32,
+}
+
+forge average_ms(m: FrameMetric) -> i32 {
+    given m.samples <= 0 {
+        give 0
+    }
+    give m.total_ms / m.samples
+}
+
+forge main() -> int {
+    let ~summary = 0
+    zone telemetry_arena {
+        let m1 = FrameMetric { samples: 4, total_ms: 64 }
+        let m2 = FrameMetric { samples: 5, total_ms: 125 }
+        summary = average_ms(m1) + average_ms(m2)
+    }
+    println_int(summary)
+    give 0
+}

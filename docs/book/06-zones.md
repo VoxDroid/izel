@@ -1,46 +1,42 @@
-# 6. Memory Zones
+# Zone Memory Arenas
 
-Zones provide deterministic region-based memory management.
+Izel introduces lexical **zones** (`zone <name> { ... }`) to give systems programs deterministic, O(1) bulk memory reclamation for phase-oriented workloads such as request handling, frame telemetry, AST passes, and batch simulations.
 
-## Why Zones
+## Scoped Arena Execution
 
-Use zones when you want:
-- many short-lived allocations,
-- predictable teardown,
-- no per-object free calls.
+Every `zone` block emits explicit `_iz_zone_enter` and `_iz_zone_exit` lifecycle hooks in LLVM IR. Temporary `shape` allocations created inside the zone live only for the duration of the block, while scalar summaries or explicitly transferred results escape cleanly to the enclosing scope:
 
-## Basic Form
+```iz
+draw std/io
 
-```izel
-zone request {
-	~sum = 0
-	each i in 0..10 {
-		~sum = sum + i
-	}
+shape FrameMetric {
+    samples: i32,
+    total_ms: i32,
+}
+
+forge average_ms(m: FrameMetric) -> i32 {
+    given m.samples <= 0 {
+        give 0
+    }
+    give m.total_ms / m.samples
+}
+
+forge main() -> int {
+    let ~summary = 0
+    zone telemetry_arena {
+        let m1 = FrameMetric { samples: 4, total_ms: 64 }
+        let m2 = FrameMetric { samples: 5, total_ms: 125 }
+        summary = average_ms(m1) + average_ms(m2)
+    }
+    println_int(summary)
+    give 0
 }
 ```
 
-## Allocation Accessors
+Running `izelc examples/advanced_zone_arena.iz --run` prints `41` and cleanly exits the `telemetry_arena` zone before returning.
 
-Within zone scope, allocator accessors are valid:
-- `zone::allocator()`
-- `<zone_name>::allocator()`
+## Best Practices & Static Linting
 
-Outside zone scope, these are rejected.
-
-## Escape Safety
-
-References into zone-owned data cannot outlive the zone. The checker enforces this structurally.
-
-## Nested Zones
-
-Nested zones are legal and useful for hierarchical lifetimes, such as request-level and
-render-pass-level memory.
-
-## Guidance
-
-- Prefer zones for temporary batch transforms.
-- Keep cross-zone references explicit and short.
-- Use normal ownership for long-lived structures.
-
-Next chapter: concurrency and async surfaces.
+- **Keep zones focused on bounded phases**: One zone per request, compiler pass, or simulation tick makes peak memory predictable.
+- **Avoid empty zones**: `izel_lint`'s `EmptyZoneLint` warns whenever a `zone` block contains no statements or trailing expression.
+- **Combine zones with `ward` modules**: Encapsulate domain `shape` types inside a `ward` and allocate transient instances inside caller-controlled zones.
