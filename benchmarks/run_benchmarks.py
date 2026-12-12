@@ -3,6 +3,7 @@
 
 import glob
 import json
+import sys
 import os
 import platform
 import statistics
@@ -1042,14 +1043,18 @@ def main():
                 "    }\n"
                 "    let ~acc0 = to_f64(0)\n"
                 "    let ~acc1 = to_f64(0)\n"
+                "    let ~acc2 = to_f64(0)\n"
+                "    let ~acc3 = to_f64(0)\n"
                 "    let ~k = 0\n"
                 "    while k < n {\n"
                 "        acc0 = acc0 + simd_dot4_off(sig, k, ker, 0)\n"
                 "        acc1 = acc1 + simd_dot4_off(sig, k + 1, ker, 0)\n"
-                "        k += 2\n"
+                "        acc2 = acc2 + simd_dot4_off(sig, k + 2, ker, 0)\n"
+                "        acc3 = acc3 + simd_dot4_off(sig, k + 3, ker, 0)\n"
+                "        k += 4\n"
                 "    }\n"
                 "    zone_free(arena)\n"
-                "    println_f64(acc0 + acc1)\n"
+                "    println_f64((acc0 + acc1) + (acc2 + acc3))\n"
                 "    give 0\n"
                 "}\n"
             )
@@ -1189,6 +1194,11 @@ console.log(JSON.stringify(out));
             sf.write(sc)
         wasm_out = subprocess.check_output(["node", wasm_script], text=True)
         results["wasm_presets"] = json.loads(wasm_out)
+
+    # 6. Same-family compiled systems language challengers (C++20 g++ 12, Go 1.19, Nim 1.6)
+    sys.path.insert(0, os.path.join(REPO_ROOT, "benchmarks"))
+    from family_challengers import run_family_challengers
+    run_family_challengers(results, run_timed)
 
     out_json = os.path.join(REPO_ROOT, "benchmarks", "results.json")
     with open(out_json, "w", encoding="utf-8") as f:
