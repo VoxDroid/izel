@@ -1879,9 +1879,38 @@ impl<'ctx, 'a> Codegen<'ctx, 'a> {
                 self.builder.build_return(None)?;
             }
             "mem_alloc" => {
+                let noalias_kind =
+                    inkwell::attributes::Attribute::get_named_enum_kind_id("noalias");
+                let noalias_attr = self.context.create_enum_attribute(noalias_kind, 0);
+                function.add_attribute(inkwell::attributes::AttributeLoc::Return, noalias_attr);
                 let size = function.get_nth_param(0).unwrap().into_int_value();
                 let malloc = self.get_malloc()?;
                 let call = self.builder.build_call(malloc, &[size.into()], "malloc")?;
+                self.builder
+                    .build_return(Some(&call.try_as_basic_value().left().unwrap()))?;
+            }
+            "mem_calloc" => {
+                let noalias_kind =
+                    inkwell::attributes::Attribute::get_named_enum_kind_id("noalias");
+                let noalias_attr = self.context.create_enum_attribute(noalias_kind, 0);
+                function.add_attribute(inkwell::attributes::AttributeLoc::Return, noalias_attr);
+                let size = function.get_nth_param(0).unwrap().into_int_value();
+                let i64_ty = self.context.i64_type();
+                let ptr_ty = self
+                    .context
+                    .i8_type()
+                    .ptr_type(inkwell::AddressSpace::from(0));
+                let fn_ty = ptr_ty.fn_type(&[i64_ty.into(), i64_ty.into()], false);
+                let calloc_fn = self
+                    .module
+                    .get_function("calloc")
+                    .unwrap_or_else(|| self.module.add_function("calloc", fn_ty, None));
+                let size64 = self.builder.build_int_z_extend(size, i64_ty, "calloc_sz")?;
+                let call = self.builder.build_call(
+                    calloc_fn,
+                    &[i64_ty.const_int(1, false).into(), size64.into()],
+                    "calloc",
+                )?;
                 self.builder
                     .build_return(Some(&call.try_as_basic_value().left().unwrap()))?;
             }
@@ -2008,6 +2037,10 @@ impl<'ctx, 'a> Codegen<'ctx, 'a> {
                 self.builder.build_return(Some(&hdr))?;
             }
             "zone_arena_alloc" => {
+                let noalias_kind =
+                    inkwell::attributes::Attribute::get_named_enum_kind_id("noalias");
+                let noalias_attr = self.context.create_enum_attribute(noalias_kind, 0);
+                function.add_attribute(inkwell::attributes::AttributeLoc::Return, noalias_attr);
                 let hdr = function.get_nth_param(0).unwrap().into_pointer_value();
                 let size_i32 = function.get_nth_param(1).unwrap().into_int_value();
                 let i8_ty = self.context.i8_type();
@@ -2196,6 +2229,297 @@ impl<'ctx, 'a> Codegen<'ctx, 'a> {
                 let s23 = self.builder.build_float_add(e2, e3, "s23")?;
                 let sum = self.builder.build_float_add(s01, s23, "simd_dot4")?;
                 self.builder.build_return(Some(&sum))?;
+            }
+            "simd_f64_dot" => {
+                let ptr_a = function.get_nth_param(0).unwrap().into_pointer_value();
+                let ptr_b = function.get_nth_param(1).unwrap().into_pointer_value();
+                let n_i32 = function.get_nth_param(2).unwrap().into_int_value();
+                let i64_ty = self.context.i64_type();
+                let i32_ty = self.context.i32_type();
+                let f64_ty = self.context.f64_type();
+                let v4f64 = f64_ty.vec_type(4);
+                let n = self.builder.build_int_s_extend(n_i32, i64_ty, "n64")?;
+                let zero_v = v4f64.const_zero();
+                let entry_bb = self.builder.get_insert_block().unwrap();
+                let vec_cond_bb = self.context.append_basic_block(function, "dot.vcond");
+                let vec_body_bb = self.context.append_basic_block(function, "dot.vbody");
+                let reduce_bb = self.context.append_basic_block(function, "dot.reduce");
+                let tail_cond_bb = self.context.append_basic_block(function, "dot.tcond");
+                let tail_body_bb = self.context.append_basic_block(function, "dot.tbody");
+                let exit_bb = self.context.append_basic_block(function, "dot.exit");
+                self.builder.build_unconditional_branch(vec_cond_bb)?;
+
+                self.builder.position_at_end(vec_cond_bb);
+                let phi_k = self.builder.build_phi(i64_ty, "k")?;
+                let phi_a0 = self.builder.build_phi(v4f64, "a0")?;
+                let phi_a1 = self.builder.build_phi(v4f64, "a1")?;
+                let phi_a2 = self.builder.build_phi(v4f64, "a2")?;
+                let phi_a3 = self.builder.build_phi(v4f64, "a3")?;
+                phi_k.add_incoming(&[(&i64_ty.const_zero(), entry_bb)]);
+                phi_a0.add_incoming(&[(&zero_v, entry_bb)]);
+                phi_a1.add_incoming(&[(&zero_v, entry_bb)]);
+                phi_a2.add_incoming(&[(&zero_v, entry_bb)]);
+                phi_a3.add_incoming(&[(&zero_v, entry_bb)]);
+                let k_val = phi_k.as_basic_value().into_int_value();
+                let k16 = self
+                    .builder
+                    .build_int_add(k_val, i64_ty.const_int(16, false), "k16")?;
+                let vcond =
+                    self.builder
+                        .build_int_compare(inkwell::IntPredicate::SLE, k16, n, "vcond")?;
+                self.builder
+                    .build_conditional_branch(vcond, vec_body_bb, reduce_bb)?;
+
+                self.builder.position_at_end(vec_body_bb);
+                let mut next_accs = Vec::with_capacity(4);
+                let cur_accs = [
+                    phi_a0.as_basic_value().into_vector_value(),
+                    phi_a1.as_basic_value().into_vector_value(),
+                    phi_a2.as_basic_value().into_vector_value(),
+                    phi_a3.as_basic_value().into_vector_value(),
+                ];
+                for lane in 0..4u64 {
+                    let off = self.builder.build_int_add(
+                        k_val,
+                        i64_ty.const_int(lane * 4, false),
+                        "off",
+                    )?;
+                    let pa = unsafe {
+                        self.builder
+                            .build_in_bounds_gep(f64_ty, ptr_a, &[off], "pa")?
+                    };
+                    let pb = unsafe {
+                        self.builder
+                            .build_in_bounds_gep(f64_ty, ptr_b, &[off], "pb")?
+                    };
+                    let va = self.builder.build_load(v4f64, pa, "va")?;
+                    let _ = va.as_instruction_value().unwrap().set_alignment(8);
+                    let vb = self.builder.build_load(v4f64, pb, "vb")?;
+                    let _ = vb.as_instruction_value().unwrap().set_alignment(8);
+                    let prod = self.builder.build_float_mul(
+                        va.into_vector_value(),
+                        vb.into_vector_value(),
+                        "vp",
+                    )?;
+                    let sumv = self
+                        .builder
+                        .build_float_add(cur_accs[lane as usize], prod, "vs")?;
+                    next_accs.push(sumv);
+                }
+                phi_k.add_incoming(&[(&k16, vec_body_bb)]);
+                phi_a0.add_incoming(&[(&next_accs[0], vec_body_bb)]);
+                phi_a1.add_incoming(&[(&next_accs[1], vec_body_bb)]);
+                phi_a2.add_incoming(&[(&next_accs[2], vec_body_bb)]);
+                phi_a3.add_incoming(&[(&next_accs[3], vec_body_bb)]);
+                self.builder.build_unconditional_branch(vec_cond_bb)?;
+
+                self.builder.position_at_end(reduce_bb);
+                let v01 = self.builder.build_float_add(
+                    phi_a0.as_basic_value().into_vector_value(),
+                    phi_a1.as_basic_value().into_vector_value(),
+                    "v01",
+                )?;
+                let v23 = self.builder.build_float_add(
+                    phi_a2.as_basic_value().into_vector_value(),
+                    phi_a3.as_basic_value().into_vector_value(),
+                    "v23",
+                )?;
+                let vtot = self.builder.build_float_add(v01, v23, "vtot")?;
+                let e0 = self
+                    .builder
+                    .build_extract_element(vtot, i32_ty.const_int(0, false), "e0")?
+                    .into_float_value();
+                let e1 = self
+                    .builder
+                    .build_extract_element(vtot, i32_ty.const_int(1, false), "e1")?
+                    .into_float_value();
+                let e2 = self
+                    .builder
+                    .build_extract_element(vtot, i32_ty.const_int(2, false), "e2")?
+                    .into_float_value();
+                let e3 = self
+                    .builder
+                    .build_extract_element(vtot, i32_ty.const_int(3, false), "e3")?
+                    .into_float_value();
+                let r01 = self.builder.build_float_add(e0, e1, "r01")?;
+                let r23 = self.builder.build_float_add(e2, e3, "r23")?;
+                let init_sum = self.builder.build_float_add(r01, r23, "rsum")?;
+                self.builder.build_unconditional_branch(tail_cond_bb)?;
+
+                self.builder.position_at_end(tail_cond_bb);
+                let phi_tk = self.builder.build_phi(i64_ty, "tk")?;
+                let phi_ts = self.builder.build_phi(f64_ty, "ts")?;
+                phi_tk.add_incoming(&[(&k_val, reduce_bb)]);
+                phi_ts.add_incoming(&[(&init_sum, reduce_bb)]);
+                let tk_val = phi_tk.as_basic_value().into_int_value();
+                let ts_val = phi_ts.as_basic_value().into_float_value();
+                let tcond = self.builder.build_int_compare(
+                    inkwell::IntPredicate::SLT,
+                    tk_val,
+                    n,
+                    "tcond",
+                )?;
+                self.builder
+                    .build_conditional_branch(tcond, tail_body_bb, exit_bb)?;
+
+                self.builder.position_at_end(tail_body_bb);
+                let tpa = unsafe {
+                    self.builder
+                        .build_in_bounds_gep(f64_ty, ptr_a, &[tk_val], "tpa")?
+                };
+                let tpb = unsafe {
+                    self.builder
+                        .build_in_bounds_gep(f64_ty, ptr_b, &[tk_val], "tpb")?
+                };
+                let tva = self
+                    .builder
+                    .build_load(f64_ty, tpa, "tva")?
+                    .into_float_value();
+                let tvb = self
+                    .builder
+                    .build_load(f64_ty, tpb, "tvb")?
+                    .into_float_value();
+                let tprod = self.builder.build_float_mul(tva, tvb, "tprod")?;
+                let tnext_s = self.builder.build_float_add(ts_val, tprod, "tnext_s")?;
+                let tnext_k =
+                    self.builder
+                        .build_int_add(tk_val, i64_ty.const_int(1, false), "tnext_k")?;
+                phi_tk.add_incoming(&[(&tnext_k, tail_body_bb)]);
+                phi_ts.add_incoming(&[(&tnext_s, tail_body_bb)]);
+                self.builder.build_unconditional_branch(tail_cond_bb)?;
+
+                self.builder.position_at_end(exit_bb);
+                self.builder.build_return(Some(&ts_val))?;
+            }
+            "simd_f64_conv1d4" => {
+                let ptr_sig = function.get_nth_param(0).unwrap().into_pointer_value();
+                let ptr_ker = function.get_nth_param(1).unwrap().into_pointer_value();
+                let n_i32 = function.get_nth_param(2).unwrap().into_int_value();
+                let i64_ty = self.context.i64_type();
+                let i32_ty = self.context.i32_type();
+                let f64_ty = self.context.f64_type();
+                let v4f64 = f64_ty.vec_type(4);
+                let n = self.builder.build_int_s_extend(n_i32, i64_ty, "n64")?;
+                let zero_v = v4f64.const_zero();
+                let mut vk = Vec::with_capacity(4);
+                for t in 0..4u64 {
+                    let kp = unsafe {
+                        self.builder.build_in_bounds_gep(
+                            f64_ty,
+                            ptr_ker,
+                            &[i64_ty.const_int(t, false)],
+                            "kp",
+                        )?
+                    };
+                    let kv = self
+                        .builder
+                        .build_load(f64_ty, kp, "kv")?
+                        .into_float_value();
+                    let mut splat = v4f64.get_undef();
+                    for lane in 0..4u64 {
+                        splat = self.builder.build_insert_element(
+                            splat,
+                            kv,
+                            i32_ty.const_int(lane, false),
+                            "ksplat",
+                        )?;
+                    }
+                    vk.push(splat);
+                }
+                let entry_bb = self.builder.get_insert_block().unwrap();
+                let vcond_bb = self.context.append_basic_block(function, "c1d.vcond");
+                let vbody_bb = self.context.append_basic_block(function, "c1d.vbody");
+                let exit_bb = self.context.append_basic_block(function, "c1d.exit");
+                self.builder.build_unconditional_branch(vcond_bb)?;
+
+                self.builder.position_at_end(vcond_bb);
+                let phi_k = self.builder.build_phi(i64_ty, "k")?;
+                let phi_a0 = self.builder.build_phi(v4f64, "a0")?;
+                let phi_a1 = self.builder.build_phi(v4f64, "a1")?;
+                let phi_a2 = self.builder.build_phi(v4f64, "a2")?;
+                let phi_a3 = self.builder.build_phi(v4f64, "a3")?;
+                phi_k.add_incoming(&[(&i64_ty.const_zero(), entry_bb)]);
+                phi_a0.add_incoming(&[(&zero_v, entry_bb)]);
+                phi_a1.add_incoming(&[(&zero_v, entry_bb)]);
+                phi_a2.add_incoming(&[(&zero_v, entry_bb)]);
+                phi_a3.add_incoming(&[(&zero_v, entry_bb)]);
+                let k_val = phi_k.as_basic_value().into_int_value();
+                let k4 = self
+                    .builder
+                    .build_int_add(k_val, i64_ty.const_int(4, false), "k4")?;
+                let vcond =
+                    self.builder
+                        .build_int_compare(inkwell::IntPredicate::SLE, k4, n, "vcond")?;
+                self.builder
+                    .build_conditional_branch(vcond, vbody_bb, exit_bb)?;
+
+                self.builder.position_at_end(vbody_bb);
+                let cur_accs = [
+                    phi_a0.as_basic_value().into_vector_value(),
+                    phi_a1.as_basic_value().into_vector_value(),
+                    phi_a2.as_basic_value().into_vector_value(),
+                    phi_a3.as_basic_value().into_vector_value(),
+                ];
+                let mut next_accs = Vec::with_capacity(4);
+                for t in 0..4u64 {
+                    let off =
+                        self.builder
+                            .build_int_add(k_val, i64_ty.const_int(t, false), "off")?;
+                    let ps = unsafe {
+                        self.builder
+                            .build_in_bounds_gep(f64_ty, ptr_sig, &[off], "ps")?
+                    };
+                    let vs = self.builder.build_load(v4f64, ps, "vs")?;
+                    let _ = vs.as_instruction_value().unwrap().set_alignment(8);
+                    let prod = self.builder.build_float_mul(
+                        vs.into_vector_value(),
+                        vk[t as usize],
+                        "vp",
+                    )?;
+                    let sumv = self
+                        .builder
+                        .build_float_add(cur_accs[t as usize], prod, "va")?;
+                    next_accs.push(sumv);
+                }
+                phi_k.add_incoming(&[(&k4, vbody_bb)]);
+                phi_a0.add_incoming(&[(&next_accs[0], vbody_bb)]);
+                phi_a1.add_incoming(&[(&next_accs[1], vbody_bb)]);
+                phi_a2.add_incoming(&[(&next_accs[2], vbody_bb)]);
+                phi_a3.add_incoming(&[(&next_accs[3], vbody_bb)]);
+                self.builder.build_unconditional_branch(vcond_bb)?;
+
+                self.builder.position_at_end(exit_bb);
+                let v01 = self.builder.build_float_add(
+                    phi_a0.as_basic_value().into_vector_value(),
+                    phi_a1.as_basic_value().into_vector_value(),
+                    "v01",
+                )?;
+                let v23 = self.builder.build_float_add(
+                    phi_a2.as_basic_value().into_vector_value(),
+                    phi_a3.as_basic_value().into_vector_value(),
+                    "v23",
+                )?;
+                let vtot = self.builder.build_float_add(v01, v23, "vtot")?;
+                let e0 = self
+                    .builder
+                    .build_extract_element(vtot, i32_ty.const_int(0, false), "e0")?
+                    .into_float_value();
+                let e1 = self
+                    .builder
+                    .build_extract_element(vtot, i32_ty.const_int(1, false), "e1")?
+                    .into_float_value();
+                let e2 = self
+                    .builder
+                    .build_extract_element(vtot, i32_ty.const_int(2, false), "e2")?
+                    .into_float_value();
+                let e3 = self
+                    .builder
+                    .build_extract_element(vtot, i32_ty.const_int(3, false), "e3")?
+                    .into_float_value();
+                let r01 = self.builder.build_float_add(e0, e1, "r01")?;
+                let r23 = self.builder.build_float_add(e2, e3, "r23")?;
+                let total = self.builder.build_float_add(r01, r23, "c1d_sum")?;
+                self.builder.build_return(Some(&total))?;
             }
             "str_byte_at" => {
                 let ptr = function.get_nth_param(0).unwrap().into_pointer_value();
@@ -4735,6 +5059,35 @@ mod tests {
                     param(1086, "oa", Type::Prim(PrimType::I32)),
                     param(1087, "b", ptr_t.clone()),
                     param(1088, "ob", Type::Prim(PrimType::I32)),
+                ],
+                Type::Prim(PrimType::F64),
+            ))),
+            HirItem::Forge(Box::new(intrinsic_forge(
+                1089,
+                "zcalloc",
+                "mem_calloc",
+                vec![param(1090, "sz", Type::Prim(PrimType::I32))],
+                ptr_t.clone(),
+            ))),
+            HirItem::Forge(Box::new(intrinsic_forge(
+                1091,
+                "sdot_vec",
+                "simd_f64_dot",
+                vec![
+                    param(1092, "a", ptr_t.clone()),
+                    param(1093, "b", ptr_t.clone()),
+                    param(1094, "n", Type::Prim(PrimType::I32)),
+                ],
+                Type::Prim(PrimType::F64),
+            ))),
+            HirItem::Forge(Box::new(intrinsic_forge(
+                1095,
+                "sconv1d4",
+                "simd_f64_conv1d4",
+                vec![
+                    param(1096, "sig", ptr_t.clone()),
+                    param(1097, "ker", ptr_t.clone()),
+                    param(1098, "n", Type::Prim(PrimType::I32)),
                 ],
                 Type::Prim(PrimType::F64),
             ))),

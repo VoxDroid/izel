@@ -2,12 +2,7 @@ draw std/io
 draw std/mem
 
 forge count_primes(limit: int) -> int {
-    let flags = alloc(limit + 1)
-    let ~i = 0
-    while i <= limit {
-        write_u8(flags, i, 0)
-        i += 1
-    }
+    let flags = zero_alloc(limit + 1)
     let ~p = 2
     while p * p <= limit {
         given read_u8(flags, p) == 0 {
