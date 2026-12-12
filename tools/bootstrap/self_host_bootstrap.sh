@@ -85,6 +85,35 @@ IZEL_LOOP_EOF
     clang -O3 "${STAGE_DIR}/stage2_loop_test.ll" -o "${STAGE_DIR}/stage2_loop_bin"
     "${STAGE_DIR}/stage2_loop_bin" > "${STAGE_DIR}/stage2-loop-run.log"
     echo "[bootstrap] stage2 loop/branch native output: $(tr '\n' ' ' < "${STAGE_DIR}/stage2-loop-run.log")"
+
+    cat << 'IZEL_REC_EOF' > "${STAGE_DIR}/stage2_rec_test.iz"
+forge fib(n: int) -> int {
+    given n <= 1 {
+        give n
+    }
+    give fib(n - 1) + fib(n - 2)
+}
+
+forge gcd(a: int, b: int) -> int {
+    while b != 0 {
+        let ~t = a % b
+        a = b
+        b = t
+    }
+    give a
+}
+
+forge main() -> int {
+    println_int(fib(30))
+    println_int(gcd(1071, 462))
+    println_int((3 + 4) * (10 - 4))
+    give 0
+}
+IZEL_REC_EOF
+    "${STAGE_DIR}/izelc_stage2" "${STAGE_DIR}/stage2_rec_test.iz" "${STAGE_DIR}/stage2_rec_test.ll" > "${STAGE_DIR}/stage2-rec-compile.log"
+    clang -O3 "${STAGE_DIR}/stage2_rec_test.ll" -o "${STAGE_DIR}/stage2_rec_bin"
+    "${STAGE_DIR}/stage2_rec_bin" > "${STAGE_DIR}/stage2-rec-run.log"
+    echo "[bootstrap] stage2 multi-func recursion output: $(tr '\n' ' ' < "${STAGE_DIR}/stage2-rec-run.log")"
 )
 
 echo "[bootstrap] recording stage2 input digest"
