@@ -12,158 +12,239 @@
   },
   "fib32": {
     "izel_aot_O3": {
-      "median_ms": 0.73,
-      "mean_ms": 0.73,
-      "min_ms": 0.66,
+      "median_ms": 0.81,
+      "mean_ms": 0.79,
+      "min_ms": 0.74,
       "runs": 7
     },
     "izel_llvm17_jit_O3": {
-      "median_ms": 27.66,
-      "mean_ms": 27.68,
-      "min_ms": 26.97,
+      "median_ms": 26.87,
+      "mean_ms": 27.01,
+      "min_ms": 26.59,
       "runs": 7
     },
     "c_clang17_O3": {
-      "median_ms": 6.21,
-      "mean_ms": 6.22,
-      "min_ms": 6.17,
+      "median_ms": 6.28,
+      "mean_ms": 6.28,
+      "min_ms": 6.23,
       "runs": 7
     },
     "rust_O3": {
-      "median_ms": 6.35,
-      "mean_ms": 6.36,
-      "min_ms": 6.29,
+      "median_ms": 6.43,
+      "mean_ms": 6.42,
+      "min_ms": 6.32,
       "runs": 7
     },
     "python_3_11": {
-      "median_ms": 197.62,
-      "mean_ms": 200.51,
-      "min_ms": 194.33,
+      "median_ms": 194.18,
+      "mean_ms": 194.42,
+      "min_ms": 193.27,
       "runs": 5
     }
   },
   "loop_5m": {
     "expected_output": "27237500",
     "izel_aot_O3": {
-      "median_ms": 4.47,
-      "mean_ms": 4.47,
-      "min_ms": 4.39,
+      "median_ms": 4.33,
+      "mean_ms": 4.32,
+      "min_ms": 4.22,
       "runs": 7
     },
     "izel_llvm17_jit_O3": {
-      "median_ms": 33.46,
-      "mean_ms": 33.76,
-      "min_ms": 32.91,
+      "median_ms": 30.97,
+      "mean_ms": 31.07,
+      "min_ms": 30.37,
       "runs": 7
     },
     "c_clang17_O3": {
-      "median_ms": 4.27,
-      "mean_ms": 4.26,
-      "min_ms": 4.24,
+      "median_ms": 4.4,
+      "mean_ms": 4.44,
+      "min_ms": 4.35,
       "runs": 7
     },
     "rust_O3": {
-      "median_ms": 4.53,
-      "mean_ms": 4.59,
-      "min_ms": 4.49,
+      "median_ms": 4.57,
+      "mean_ms": 4.57,
+      "min_ms": 4.51,
       "runs": 7
     },
     "python_3_11": {
-      "median_ms": 297.25,
-      "mean_ms": 298.35,
-      "min_ms": 292.79,
+      "median_ms": 298.46,
+      "mean_ms": 298.33,
+      "min_ms": 293.95,
       "runs": 5
     }
   },
   "xorshift_10m": {
     "expected": "64802528",
     "izel_aot_O3": {
-      "median_ms": 15.59,
-      "mean_ms": 15.7,
-      "min_ms": 15.5,
+      "median_ms": 15.62,
+      "mean_ms": 15.67,
+      "min_ms": 15.56,
       "runs": 7
     },
     "c_clang17_O3": {
-      "median_ms": 16.11,
-      "mean_ms": 16.11,
-      "min_ms": 16.03,
+      "median_ms": 16.0,
+      "mean_ms": 15.99,
+      "min_ms": 15.96,
       "runs": 7
     },
     "rust_O3": {
-      "median_ms": 15.89,
-      "mean_ms": 15.93,
-      "min_ms": 15.86,
+      "median_ms": 15.93,
+      "mean_ms": 15.96,
+      "min_ms": 15.78,
       "runs": 7
     },
     "python_3_11": {
-      "median_ms": 3011.01,
-      "mean_ms": 3024.58,
-      "min_ms": 2835.48,
+      "median_ms": 2872.97,
+      "mean_ms": 2883.94,
+      "min_ms": 2860.59,
+      "runs": 3
+    }
+  },
+  "sieve_1m": {
+    "expected": "78498",
+    "izel_aot_O3": {
+      "median_ms": 2.05,
+      "mean_ms": 2.06,
+      "min_ms": 1.99,
+      "runs": 7
+    },
+    "c_clang17_O3": {
+      "median_ms": 2.09,
+      "mean_ms": 2.1,
+      "min_ms": 2.07,
+      "runs": 7
+    },
+    "rust_O3": {
+      "median_ms": 2.41,
+      "mean_ms": 2.45,
+      "min_ms": 2.4,
+      "runs": 7
+    },
+    "python_3_11": {
+      "median_ms": 31.26,
+      "mean_ms": 31.39,
+      "min_ms": 30.99,
+      "runs": 5
+    }
+  },
+  "fp_sqrt_10m": {
+    "expected": "21081852648.716972",
+    "izel_aot_O3": {
+      "median_ms": 15.75,
+      "mean_ms": 15.73,
+      "min_ms": 15.48,
+      "runs": 7
+    },
+    "c_clang17_O3": {
+      "median_ms": 15.89,
+      "mean_ms": 15.98,
+      "min_ms": 15.66,
+      "runs": 7
+    },
+    "rust_O3": {
+      "median_ms": 16.42,
+      "mean_ms": 16.56,
+      "min_ms": 16.28,
+      "runs": 7
+    },
+    "python_3_11": {
+      "median_ms": 533.11,
+      "mean_ms": 532.21,
+      "min_ms": 526.7,
+      "runs": 3
+    }
+  },
+  "zone_arena_1m": {
+    "expected": "340768960",
+    "izel_aot_O3": {
+      "median_ms": 0.6,
+      "mean_ms": 0.64,
+      "min_ms": 0.52,
+      "runs": 7
+    },
+    "c_clang17_O3": {
+      "median_ms": 12.99,
+      "mean_ms": 13.2,
+      "min_ms": 12.7,
+      "runs": 7
+    },
+    "rust_O3": {
+      "median_ms": 32.68,
+      "mean_ms": 32.72,
+      "min_ms": 32.4,
+      "runs": 7
+    },
+    "python_3_11": {
+      "median_ms": 286.19,
+      "mean_ms": 284.16,
+      "min_ms": 274.98,
       "runs": 3
     }
   },
   "examples_jit": {
     "examples/hello.iz": {
-      "median_ms": 11.02,
-      "mean_ms": 11.99,
-      "min_ms": 10.29,
+      "median_ms": 12.4,
+      "mean_ms": 12.68,
+      "min_ms": 11.99,
       "runs": 7
     },
     "examples/advanced_witness_pipeline.iz": {
-      "median_ms": 10.18,
-      "mean_ms": 10.31,
-      "min_ms": 10.06,
+      "median_ms": 12.0,
+      "mean_ms": 12.09,
+      "min_ms": 11.79,
       "runs": 7
     },
     "examples/advanced_zone_arena.iz": {
-      "median_ms": 10.51,
-      "mean_ms": 10.49,
-      "min_ms": 10.43,
+      "median_ms": 12.55,
+      "mean_ms": 12.57,
+      "min_ms": 12.33,
       "runs": 7
     },
     "examples/advanced_shapes_ward.iz": {
-      "median_ms": 10.52,
-      "mean_ms": 10.87,
-      "min_ms": 10.32,
+      "median_ms": 12.65,
+      "mean_ms": 12.68,
+      "min_ms": 12.46,
       "runs": 7
     }
   },
   "sample_apps_100": {
     "total_apps": 100,
     "passed": 100,
-    "total_seconds": 1.041,
-    "avg_ms_per_app": 10.41,
-    "apps_per_sec": 96.06
+    "total_seconds": 1.237,
+    "avg_ms_per_app": 12.37,
+    "apps_per_sec": 80.83
   },
   "wasm_presets": {
     "hello": {
-      "median_ms": 0.026,
-      "mean_ms": 0.131,
+      "median_ms": 0.028,
+      "mean_ms": 0.093,
       "runs": 50
     },
     "collections": {
-      "median_ms": 0.051,
-      "mean_ms": 0.14,
+      "median_ms": 0.053,
+      "mean_ms": 0.15,
       "runs": 50
     },
     "witness": {
-      "median_ms": 0.088,
-      "mean_ms": 0.361,
+      "median_ms": 0.091,
+      "mean_ms": 0.235,
       "runs": 50
     },
     "fibonacci": {
-      "median_ms": 0.643,
-      "mean_ms": 1.576,
+      "median_ms": 0.89,
+      "mean_ms": 1.712,
       "runs": 50
     },
     "zone_arena": {
-      "median_ms": 0.094,
-      "mean_ms": 0.23,
+      "median_ms": 0.118,
+      "mean_ms": 0.301,
       "runs": 50
     },
     "shapes_ward": {
-      "median_ms": 0.098,
-      "mean_ms": 0.224,
+      "median_ms": 0.123,
+      "mean_ms": 0.264,
       "runs": 50
     }
   }
