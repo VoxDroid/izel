@@ -201,6 +201,39 @@ IZEL_BIT_MAIN_EOF
     echo "[bootstrap] stage3 bitwise+break/continue+-m/-o output: $(tr '\n' ' ' < "${STAGE_DIR}/stage3-bit-run.log")"
 )
 
+echo "[bootstrap] stage3 nested shapes + chained .field reads + mutable .field assignment verification"
+(
+    cd "${ROOT_DIR}"
+    cat << 'IZEL_SHAPE_EOF' > "${STAGE_DIR}/stage3_shapes.iz"
+forge step_vec(pos: int, vel: int) -> int {
+    pos.x += vel.x
+    pos.y += vel.y
+    give pos.x + pos.y
+}
+
+forge main() -> int {
+    let p = Particle {
+        pos: Vec2 { x: 10, y: 20 },
+        vel: Vec2 { x: 3, y: 7 }
+    }
+    let ~i = 0
+    while i < 4 {
+        let cur_pos = p.pos
+        let cur_vel = p.vel
+        step_vec(cur_pos, cur_vel)
+        i += 1
+    }
+    println_int(p.pos.x)
+    println_int(p.pos.y)
+    println_int(p.pos.x * p.pos.y)
+    give 0
+}
+IZEL_SHAPE_EOF
+    "${STAGE_DIR}/izelc_stage3" "${STAGE_DIR}/stage3_shapes.iz" "${STAGE_DIR}/stage3_shapes.ll" "${STAGE_DIR}/stage3_shapes_bin" > "${STAGE_DIR}/stage3-shapes-compile.log"
+    "${STAGE_DIR}/stage3_shapes_bin" > "${STAGE_DIR}/stage3-shapes-run.log"
+    echo "[bootstrap] stage3 nested shapes output: $(tr '\n' ' ' < "${STAGE_DIR}/stage3-shapes-run.log")"
+)
+
 echo "[bootstrap] recording stage2 input digest"
 (
     cd "${ROOT_DIR}"

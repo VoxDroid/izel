@@ -376,11 +376,21 @@ forge emit_int_lit(out_path: str, val: int) -> int {
     give 0
 }
 
-forge field_slot(field_hash: int) -> int {
-    // check_contracts = 19978963 -> 0, run_jit_flag = 8770585 -> 1
-    given field_hash == 19978963 { give 0 }
-    given field_hash == 8770585 { give 1 }
-    give field_hash % 8
+forge field_slot(st: *u8, field_hash: int) -> int {
+    let n = read_i32(st, 10)
+    let ~i = 0
+    while i < n {
+        given read_i32(st, 128 + i) == field_hash {
+            give i
+        }
+        i += 1
+    }
+    given n < 32 {
+        write_i32(st, 128 + n, field_hash)
+        write_i32(st, 10, n + 1)
+        give n
+    }
+    give field_hash % 32
 }
 
 // Emits a primary expression (parenthesized expr, int/str literal, shape literal, call, or var/field load)
@@ -529,7 +539,7 @@ forge emit_primary(toks: *u8, st: *u8, out_path: str) -> int {
                                 let obj_ptr = next_tmp(st)
                                 native_append_file(out_path, "  ")
                                 emit_reg(out_path, obj_ptr)
-                                native_append_file(out_path, " = call ptr @calloc(i64 8, i64 8)\n")
+                                native_append_file(out_path, " = call ptr @calloc(i64 32, i64 8)\n")
                                 let ~in_fields = 1
                                 while in_fields == 1 {
                                     let pf = read_i32(st, 0)
@@ -546,7 +556,7 @@ forge emit_primary(toks: *u8, st: *u8, out_path: str) -> int {
                                     }
                                     given in_fields == 1 {
                                         let fh = read_i32(toks, pf * 4 + 3)
-                                        let fslot = field_slot(fh)
+                                        let fslot = field_slot(st, fh)
                                         let ~pf2 = pf + 1
                                         given pf2 < count {
                                             given read_i32(toks, pf2 * 4) == 3 {
@@ -602,37 +612,46 @@ forge emit_primary(toks: *u8, st: *u8, out_path: str) -> int {
         native_append_file(out_path, slot_s)
         native_append_file(out_path, ", align 8\n")
         free_str(slot_s)
-        // Optional field access: var.field
-        let p_dot = read_i32(st, 0)
-        given p_dot + 1 < count {
-            given read_i32(toks, p_dot * 4) == 3 {
-                given read_i32(toks, p_dot * 4 + 3) == 46 {
-                    let fld_h = read_i32(toks, (p_dot + 1) * 4 + 3)
-                    let fslot = field_slot(fld_h)
-                    write_i32(st, 0, p_dot + 2)
-                    let base_ptr = next_tmp(st)
-                    let fld_gep = next_tmp(st)
-                    let fld_val = next_tmp(st)
-                    native_append_file(out_path, "  ")
-                    emit_reg(out_path, base_ptr)
-                    native_append_file(out_path, " = inttoptr i64 ")
-                    emit_reg(out_path, t)
-                    native_append_file(out_path, " to ptr\n  ")
-                    emit_reg(out_path, fld_gep)
-                    native_append_file(out_path, " = getelementptr i64, ptr ")
-                    emit_reg(out_path, base_ptr)
-                    native_append_file(out_path, ", i64 ")
-                    emit_int_lit(out_path, fslot)
-                    native_append_file(out_path, "\n  ")
-                    emit_reg(out_path, fld_val)
-                    native_append_file(out_path, " = load i64, ptr ")
-                    emit_reg(out_path, fld_gep)
-                    native_append_file(out_path, ", align 8\n")
-                    give fld_val
+        // Chained field access: var.field(.field)*
+        let ~cur_val = t
+        let ~chaining = 1
+        while chaining == 1 {
+            let p_dot = read_i32(st, 0)
+            let ~matched_dot = 0
+            given p_dot + 1 < count {
+                given read_i32(toks, p_dot * 4) == 3 {
+                    given read_i32(toks, p_dot * 4 + 3) == 46 {
+                        let fld_h = read_i32(toks, (p_dot + 1) * 4 + 3)
+                        let fslot = field_slot(st, fld_h)
+                        write_i32(st, 0, p_dot + 2)
+                        let base_ptr = next_tmp(st)
+                        let fld_gep = next_tmp(st)
+                        let fld_val = next_tmp(st)
+                        native_append_file(out_path, "  ")
+                        emit_reg(out_path, base_ptr)
+                        native_append_file(out_path, " = inttoptr i64 ")
+                        emit_reg(out_path, cur_val)
+                        native_append_file(out_path, " to ptr\n  ")
+                        emit_reg(out_path, fld_gep)
+                        native_append_file(out_path, " = getelementptr i64, ptr ")
+                        emit_reg(out_path, base_ptr)
+                        native_append_file(out_path, ", i64 ")
+                        emit_int_lit(out_path, fslot)
+                        native_append_file(out_path, "\n  ")
+                        emit_reg(out_path, fld_val)
+                        native_append_file(out_path, " = load i64, ptr ")
+                        emit_reg(out_path, fld_gep)
+                        native_append_file(out_path, ", align 8\n")
+                        cur_val = fld_val
+                        matched_dot = 1
+                    }
                 }
             }
+            given matched_dot == 0 {
+                chaining = 0
+            }
         }
-        give t
+        give cur_val
     }
     // Fallback
     write_i32(st, 0, pos + 1)
@@ -1183,6 +1202,85 @@ forge emit_block_stmts(toks: *u8, st: *u8, out_path: str) -> int {
                             free_str(dead_s)
                             write_i32(st, 6, read_i32(st, 6) + 1)
                             done_stmt = 1
+                        }
+                    }
+                }
+                // 5b. Field assignment: <ident>.<field> (= | += | -= | *=) <expr>
+                given done_stmt == 0 {
+                    given pos + 3 < count {
+                        given k == 1 {
+                            given read_i32(toks, (pos + 1) * 4) == 3 {
+                                given read_i32(toks, (pos + 1) * 4 + 3) == 46 {
+                                    given read_i32(toks, (pos + 2) * 4) == 1 {
+                                        let fop_k = read_i32(toks, (pos + 3) * 4)
+                                        let fop_v = read_i32(toks, (pos + 3) * 4 + 3)
+                                        let ~fassign = 0
+                                        given fop_k == 3 { given fop_v == 61 { fassign = 1 } }
+                                        given fop_k == 4 {
+                                            given fop_v == 5 { fassign = 2 }
+                                            given fop_v == 6 { fassign = 3 }
+                                            given fop_v == 7 { fassign = 4 }
+                                        }
+                                        given fassign > 0 {
+                                            let obj_slot = find_or_add_var(st, out_path, v)
+                                            let fld_h = read_i32(toks, (pos + 2) * 4 + 3)
+                                            let fslot = field_slot(st, fld_h)
+                                            write_i32(st, 0, pos + 4)
+                                            let rhs_reg = emit_expr(toks, st, out_path)
+                                            let obj_i64 = next_tmp(st)
+                                            let obj_ptr = next_tmp(st)
+                                            let fld_gep = next_tmp(st)
+                                            let obj_slot_s = to_str(obj_slot)
+                                            native_append_file(out_path, "  ")
+                                            emit_reg(out_path, obj_i64)
+                                            native_append_file(out_path, " = load i64, ptr %v")
+                                            native_append_file(out_path, obj_slot_s)
+                                            native_append_file(out_path, ", align 8\n  ")
+                                            free_str(obj_slot_s)
+                                            emit_reg(out_path, obj_ptr)
+                                            native_append_file(out_path, " = inttoptr i64 ")
+                                            emit_reg(out_path, obj_i64)
+                                            native_append_file(out_path, " to ptr\n  ")
+                                            emit_reg(out_path, fld_gep)
+                                            native_append_file(out_path, " = getelementptr i64, ptr ")
+                                            emit_reg(out_path, obj_ptr)
+                                            native_append_file(out_path, ", i64 ")
+                                            emit_int_lit(out_path, fslot)
+                                            native_append_file(out_path, "\n")
+                                            given fassign == 1 {
+                                                native_append_file(out_path, "  store i64 ")
+                                                emit_reg(out_path, rhs_reg)
+                                                native_append_file(out_path, ", ptr ")
+                                                emit_reg(out_path, fld_gep)
+                                                native_append_file(out_path, ", align 8\n")
+                                            }
+                                            given fassign > 1 {
+                                                let cur_f = next_tmp(st)
+                                                let upd_f = next_tmp(st)
+                                                native_append_file(out_path, "  ")
+                                                emit_reg(out_path, cur_f)
+                                                native_append_file(out_path, " = load i64, ptr ")
+                                                emit_reg(out_path, fld_gep)
+                                                native_append_file(out_path, ", align 8\n  ")
+                                                emit_reg(out_path, upd_f)
+                                                given fassign == 2 { native_append_file(out_path, " = add i64 ") }
+                                                given fassign == 3 { native_append_file(out_path, " = sub i64 ") }
+                                                given fassign == 4 { native_append_file(out_path, " = mul i64 ") }
+                                                emit_reg(out_path, cur_f)
+                                                native_append_file(out_path, ", ")
+                                                emit_reg(out_path, rhs_reg)
+                                                native_append_file(out_path, "\n  store i64 ")
+                                                emit_reg(out_path, upd_f)
+                                                native_append_file(out_path, ", ptr ")
+                                                emit_reg(out_path, fld_gep)
+                                                native_append_file(out_path, ", align 8\n")
+                                            }
+                                            write_i32(st, 6, read_i32(st, 6) + 1)
+                                            done_stmt = 1
+                                        }
+                                    }
+                                }
+                            }
                         }
                     }
                 }
