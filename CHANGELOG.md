@@ -4,6 +4,15 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
+### Added
+- Added an in-browser WebAssembly Izel AST interpreter (`run_playground`) in `tools/playground/wasm` and rebuilt the `v0.3.0` WASM bundle so the GitHub Pages playground compiles and executes all presets directly in the browser.
+- Added `izel version` / `izel --version` / `izel -V` support in `izel_pm`.
+- Published the **Izel Technical Monograph** (PDF & DOCX) with verified compiler metrics and primary academic references on GitHub Pages.
+- Added active-section scroll-spy highlighting to The Izel Book and Normative Specification navigation rails on GitHub Pages.
+
+### Fixed
+- Set explicit binary name `izelc` in `izel_session` so `izelc --version` prints `izelc 0.3.0` instead of `izel_session 0.3.0`.
+
 ## [0.3.0] - 2026-12-12
 
 ### Added

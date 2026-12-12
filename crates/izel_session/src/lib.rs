@@ -5,7 +5,7 @@ use std::path::PathBuf;
 
 /// The primary configuration for an Izel compilation session.
 #[derive(Parser, Debug)]
-#[command(author, version, about, long_about = None)]
+#[command(name = "izelc", author, version, about, long_about = None)]
 pub struct SessionOptions {
     /// The input file to compile.
     pub input: Option<PathBuf>,
