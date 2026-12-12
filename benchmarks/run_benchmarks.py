@@ -1,0 +1,272 @@
+#!/usr/bin/env python3
+"""Reproducible live benchmark suite for Izel v0.3.0 (LLVM 17 + WASM) vs C, Rust, and Python."""
+
+import glob
+import json
+import os
+import platform
+import statistics
+import subprocess
+import tempfile
+import time
+
+REPO_ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), ".."))
+IZELC = os.path.join(REPO_ROOT, "target", "release", "izelc")
+WASM_DIR = os.path.join(REPO_ROOT, "tools", "playground", "pkg")
+
+
+def run_timed(cmd, runs=7, warmup=1, expected_stdout=None, env=None):
+    for _ in range(warmup):
+        res = subprocess.run(cmd, capture_output=True, text=True, check=True, env=env)
+        if expected_stdout is not None:
+            assert res.stdout.strip().splitlines()[-1].strip() == expected_stdout, (
+                f"Mismatch for {cmd}: got {res.stdout.strip()!r}, expected {expected_stdout!r}"
+            )
+    times_ms = []
+    for _ in range(runs):
+        t0 = time.perf_counter()
+        res = subprocess.run(cmd, capture_output=True, text=True, check=True, env=env)
+        t1 = time.perf_counter()
+        if expected_stdout is not None:
+            assert res.stdout.strip().splitlines()[-1].strip() == expected_stdout
+        times_ms.append((t1 - t0) * 1000.0)
+    return {
+        "median_ms": round(statistics.median(times_ms), 2),
+        "mean_ms": round(statistics.mean(times_ms), 2),
+        "min_ms": round(min(times_ms), 2),
+        "runs": runs,
+    }
+
+
+def main():
+    assert os.path.isfile(IZELC), f"Release binary not found: {IZELC}"
+    results = {
+        "system": {
+            "platform": platform.platform(),
+            "arch": platform.machine(),
+            "cpus": os.cpu_count(),
+            "cpu_model": next((line.split(":", 1)[1].strip() for line in open("/proc/cpuinfo") if "model name" in line), platform.processor()),
+            "izelc": subprocess.check_output([IZELC, "--version"], text=True).strip(),
+            "rustc": subprocess.check_output(["rustc", "--version"], text=True).strip(),
+            "clang": subprocess.check_output(["clang", "--version"], text=True).splitlines()[0].strip(),
+            "python3": subprocess.check_output(["python3", "--version"], text=True).strip(),
+            "node": subprocess.check_output(["node", "--version"], text=True).strip(),
+        },
+        "fib32": {},
+        "loop_5m": {},
+        "examples_jit": {},
+        "sample_apps_100": {},
+        "wasm_presets": {},
+    }
+
+    with tempfile.TemporaryDirectory(prefix="izel_bench_") as tmp:
+        # 1. Recursive Fibonacci fib(32) == 2178309
+        fib_iz = os.path.join(tmp, "fib.iz")
+        with open(fib_iz, "w") as f:
+            f.write(
+                "draw std/io\n\n"
+                "forge fib(n: i32) -> i32 {\n"
+                "    given n <= 1 { give n }\n"
+                "    give fib(n - 1) + fib(n - 2)\n"
+                "}\n\n"
+                "forge main() -> int {\n"
+                "    println_int(fib(32))\n"
+                "    give 0\n"
+                "}\n"
+            )
+        fib_c = os.path.join(tmp, "fib.c")
+        fib_c_bin = os.path.join(tmp, "fib_c")
+        with open(fib_c, "w") as f:
+            f.write(
+                "#include <stdio.h>\n"
+                "int fib(int n) { return n <= 1 ? n : fib(n - 1) + fib(n - 2); }\n"
+                "int main(void) { printf(\"%d\\n\", fib(32)); return 0; }\n"
+            )
+        subprocess.run(["clang", "-O3", fib_c, "-o", fib_c_bin], check=True)
+
+        fib_rs = os.path.join(tmp, "fib.rs")
+        fib_rs_bin = os.path.join(tmp, "fib_rs")
+        with open(fib_rs, "w") as f:
+            f.write(
+                "fn fib(n: i32) -> i32 { if n <= 1 { n } else { fib(n - 1) + fib(n - 2) } }\n"
+                "fn main() { println!(\"{}\", fib(32)); }\n"
+            )
+        subprocess.run(["rustc", "-C", "opt-level=3", fib_rs, "-o", fib_rs_bin], check=True)
+
+        fib_py = os.path.join(tmp, "fib.py")
+        with open(fib_py, "w") as f:
+            f.write(
+                "def fib(n):\n"
+                "    return n if n <= 1 else fib(n - 1) + fib(n - 2)\n"
+                "print(fib(32))\n"
+            )
+
+        results["fib32"]["izel_llvm17_jit_O3"] = run_timed([IZELC, fib_iz, "--run", "-O", "3"], runs=7, expected_stdout="2178309")
+        results["fib32"]["c_clang17_O3"] = run_timed([fib_c_bin], runs=7, expected_stdout="2178309")
+        results["fib32"]["rust_O3"] = run_timed([fib_rs_bin], runs=7, expected_stdout="2178309")
+        results["fib32"]["python_3_11"] = run_timed(["python3", fib_py], runs=5, expected_stdout="2178309")
+
+        # 2. Tight arithmetic loop (5,000,000 iterations)
+        loop_iz = os.path.join(tmp, "loop.iz")
+        with open(loop_iz, "w") as f:
+            f.write(
+                "draw std/io\n\n"
+                "forge main() -> int {\n"
+                "    let ~i = 0\n"
+                "    let ~acc = 0\n"
+                "    while i < 5000000 {\n"
+                "        let step = (i * 3) + 7\n"
+                "        acc = acc + step\n"
+                "        given acc >= 1000000007 {\n"
+                "            acc = acc - 1000000007\n"
+                "        }\n"
+                "        i = i + 1\n"
+                "    }\n"
+                "    println_int(acc)\n"
+                "    give 0\n"
+                "}\n"
+            )
+        # Capture expected output from clang first
+        loop_c = os.path.join(tmp, "loop.c")
+        loop_c_bin = os.path.join(tmp, "loop_c")
+        with open(loop_c, "w") as f:
+            f.write(
+                "#include <stdio.h>\n"
+                "int main(void) {\n"
+                "    volatile int limit = 5000000;\n"
+                "    int acc = 0;\n"
+                "    for (int i = 0; i < limit; i++) {\n"
+                "        int step = (i * 3) + 7;\n"
+                "        acc = acc + step;\n"
+                "        if (acc >= 1000000007) acc -= 1000000007;\n"
+                "    }\n"
+                "    printf(\"%d\\n\", acc);\n"
+                "    return 0;\n"
+                "}\n"
+            )
+        subprocess.run(["clang", "-O3", loop_c, "-o", loop_c_bin], check=True)
+        expected_loop = subprocess.check_output([loop_c_bin], text=True).strip()
+
+        loop_rs = os.path.join(tmp, "loop.rs")
+        loop_rs_bin = os.path.join(tmp, "loop_rs")
+        with open(loop_rs, "w") as f:
+            f.write(
+                "fn main() {\n"
+                "    let limit = std::hint::black_box(5_000_000i32);\n"
+                "    let mut acc: i32 = 0;\n"
+                "    for i in 0..limit {\n"
+                "        let step = i.wrapping_mul(3).wrapping_add(7);\n"
+                "        acc = acc.wrapping_add(step);\n"
+                "        if acc >= 1_000_000_007 { acc -= 1_000_000_007; }\n"
+                "    }\n"
+                "    println!(\"{}\", acc);\n"
+                "}\n"
+            )
+        subprocess.run(["rustc", "-C", "opt-level=3", loop_rs, "-o", loop_rs_bin], check=True)
+
+        loop_py = os.path.join(tmp, "loop.py")
+        with open(loop_py, "w") as f:
+            f.write(
+                "acc = 0\n"
+                "for i in range(5000000):\n"
+                "    acc = acc + (i * 3) + 7\n"
+                "    if acc >= 1000000007:\n"
+                "        acc -= 1000000007\n"
+                "print(acc)\n"
+            )
+
+        results["loop_5m"]["expected_output"] = expected_loop
+        results["loop_5m"]["izel_llvm17_jit_O3"] = run_timed([IZELC, loop_iz, "--run", "-O", "3"], runs=7, expected_stdout=expected_loop)
+        results["loop_5m"]["c_clang17_O3"] = run_timed([loop_c_bin], runs=7, expected_stdout=expected_loop)
+        results["loop_5m"]["rust_O3"] = run_timed([loop_rs_bin], runs=7, expected_stdout=expected_loop)
+        results["loop_5m"]["python_3_11"] = run_timed(["python3", loop_py], runs=5, expected_stdout=expected_loop)
+
+        # 3. Compiler + JIT execution latency on key Izel examples
+        for ex in [
+            "examples/hello.iz",
+            "examples/advanced_witness_pipeline.iz",
+            "examples/advanced_zone_arena.iz",
+            "examples/advanced_shapes_ward.iz",
+        ]:
+            results["examples_jit"][ex] = run_timed([IZELC, os.path.join(REPO_ROOT, ex), "--run"], runs=7)
+
+        # 4. 100 sample applications full compile + JIT execution throughput
+        apps = sorted(glob.glob(os.path.join(REPO_ROOT, "sample_applications", "[0-9][0-9][0-9]_*.iz")))
+        t0 = time.perf_counter()
+        passed = 0
+        for app in apps:
+            r = subprocess.run([IZELC, app, "--run"], capture_output=True, text=True)
+            if r.returncode == 0:
+                passed += 1
+        elapsed_s = time.perf_counter() - t0
+        results["sample_apps_100"] = {
+            "total_apps": len(apps),
+            "passed": passed,
+            "total_seconds": round(elapsed_s, 3),
+            "avg_ms_per_app": round((elapsed_s * 1000.0) / max(1, len(apps)), 2),
+            "apps_per_sec": round(len(apps) / max(0.001, elapsed_s), 2),
+        }
+
+        # 5. In-browser WASM Playground (Node.js V8) latency across 6 presets
+        wasm_script = os.path.join(tmp, "bench_wasm.mjs")
+        with open(wasm_script, "w") as f:
+            f.write(
+                f"""import fs from "fs";
+import {{ performance }} from "perf_hooks";
+import init, {{ run_playground }} from {json.dumps(os.path.join(WASM_DIR, "izel_playground.js"))};
+
+const wasmBytes = fs.readFileSync({json.dumps(os.path.join(WASM_DIR, "izel_playground_bg.wasm"))});
+await init({{ module_or_path: wasmBytes }});
+
+const PRESETS = {{
+  hello: `draw std/io\\nforge main() -> int {{ println("Hello from Izel playground")\\n give 0 }}`,
+  collections: `draw std/io\\ndraw std::collections::*\\nforge main() -> int {{ let ~v = Vec::new()\\n v.push(17)\\n v.push(25)\\n println_int(v.len())\\n give 0 }}`,
+  witness: `draw std/io\\nshape DemoWitness {{}}\\n@proof forge prove_shape() -> Witness<DemoWitness> {{ Witness::<DemoWitness>::new() }}\\nforge verified_metric(n: i32, _w: Witness<DemoWitness>) -> i32 {{ give n - 3 }}\\nforge main() -> int {{ let w = prove_shape()\\n println_int(verified_metric(103, w))\\n give 0 }}`,
+  fibonacci: `draw std/io\\nforge fib(n: i32) -> i32 {{ given n <= 1 {{ give n }}\\n give fib(n - 1) + fib(n - 2) }}\\nforge main() -> int {{ println_int(fib(10))\\n give 0 }}`,
+  zone_arena: `draw std/io\\nshape FrameMetric {{ samples: i32, total_ms: i32 }}\\nforge average_ms(m: FrameMetric) -> i32 {{ given m.samples <= 0 {{ give 0 }}\\n give m.total_ms / m.samples }}\\nforge main() -> int {{ let ~summary = 0\\n zone telemetry_arena {{ let m1 = FrameMetric {{ samples: 4, total_ms: 64 }}\\n let m2 = FrameMetric {{ samples: 5, total_ms: 125 }}\\n summary = average_ms(m1) + average_ms(m2) }}\\n println_int(summary)\\n give 0 }}`,
+  shapes_ward: `draw std/io\\nward geometry {{ shape Rect {{ width: i32, height: i32 }}\\n forge area(r: Rect) -> i32 {{ give r.width * r.height }}\\n forge perimeter(r: Rect) -> i32 {{ give 2 * (r.width + r.height) }} }}\\nforge main() -> int {{ let box_a = geometry::Rect {{ width: 12, height: 8 }}\\n println_int(geometry::area(box_a))\\n let box_b = geometry::Rect {{ width: 12, height: 8 }}\\n println_int(geometry::perimeter(box_b))\\n give 0 }}`,
+}};
+
+const out = {{}};
+for (const [name, src] of Object.entries(PRESETS)) {{
+  // warmup
+  for (let i = 0; i < 5; i++) run_playground(src);
+  const times = [];
+  for (let i = 0; i < 50; i++) {{
+    const t0 = performance.now();
+    const res = JSON.parse(run_playground(src));
+    const t1 = performance.now();
+    if (!res.runtime_ok) throw new Error("WASM failed on " + name);
+    times.push(t1 - t0);
+  }}
+  times.sort((a, b) => a - b);
+  const med = times[Math.floor(times.length / 2)];
+  const mean = times.reduce((a, b) => a + b, 0) / times.length;
+  out[name] = {{ median_ms: Number(med.toFixed(3)), mean_ms: Number(mean.toFixed(3)), runs: 50 }};
+}}
+console.log(JSON.stringify(out));
+"""
+            )
+        # Ensure ESM import works for izel_playground.js by copying pkg into tmp with package.json type=module
+        wasm_tmp = os.path.join(tmp, "wasm_pkg")
+        os.makedirs(wasm_tmp, exist_ok=True)
+        for fn in ["izel_playground.js", "izel_playground_bg.wasm"]:
+            with open(os.path.join(WASM_DIR, fn), "rb") as src_f, open(os.path.join(wasm_tmp, fn), "wb") as dst_f:
+                dst_f.write(src_f.read())
+        with open(os.path.join(wasm_tmp, "package.json"), "w") as pf:
+            pf.write('{"type":"module"}')
+        with open(wasm_script, "r") as sf:
+            sc = sf.read().replace(WASM_DIR, wasm_tmp)
+        with open(wasm_script, "w") as sf:
+            sf.write(sc)
+        wasm_out = subprocess.check_output(["node", wasm_script], text=True)
+        results["wasm_presets"] = json.loads(wasm_out)
+
+    out_json = os.path.join(REPO_ROOT, "benchmarks", "results.json")
+    with open(out_json, "w", encoding="utf-8") as f:
+        json.dump(results, f, indent=2)
+    print(json.dumps(results, indent=2))
+
+
+if __name__ == "__main__":
+    main()
