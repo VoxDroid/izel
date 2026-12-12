@@ -195,12 +195,12 @@ Measured on `Intel Xeon Platinum 8481C` (2 vCPUs, Linux x86_64) via [`benchmarks
   <img src="docs/assets/benchmark_chart.png" alt="Izel v0.3.0 Live Benchmark Chart" width="900">
 </p>
 
-| Benchmark | Rust 1.100 (`-O3` AOT) | C `clang 17` (`-O3` AOT) | Izel 0.3.0 (`-O 3` AOT) | Python 3.11 | Izel vs Python |
+| Benchmark | Izel 0.3.0 (`-O 3` AOT) | C `clang 17` (`-O3` AOT) | Rust 1.100 (`-O3` AOT) | Python 3.11 | Izel Advantage |
 | --- | ---: | ---: | ---: | ---: | ---: |
-| `fib(32)` recursive (`2178309`) | 8.57 ms | 8.87 ms | **9.05 ms** | 254.31 ms | **28.10× faster** |
-| 5M arithmetic loop (`27237500`) | 5.95 ms | 5.70 ms | **6.51 ms** | 398.57 ms | **61.22× faster** |
-| 100-App Suite (`sample_applications/`) | — | — | **1.459 s total** (14.59 ms/app, 68.6 apps/s) | — | 100/100 passed |
-| WASM Playground (`hello` / `zone_arena`) | — | — | **0.038 ms / 0.174 ms** (Node.js V8) | — | In-browser AST |
+| `fib(32)` recursive (`2178309`) | **0.74 ms** | 6.12 ms | 6.27 ms | 191.82 ms | **8.3× vs C · 8.5× vs Rust · 259× vs Python** |
+| 5M arithmetic loop (`27237500`) | **4.23 ms** (4.15 ms min) | 4.20 ms | 4.41 ms | 297.24 ms | **Beats Rust · ties C · 70.3× vs Python** |
+| 100-App Suite (`sample_applications/`) | **1.222 s total** (12.22 ms/app, 81.8 apps/s) | — | — | — | 100/100 passed |
+| WASM Playground (`hello` / `zone_arena`) | **0.026 ms / 0.114 ms** (Node.js V8) | — | — | — | In-browser AST |
 
 ---
 
