@@ -4,6 +4,14 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
+## [0.6.0] - 2026-12-13
+
+### Added
+- **Stage-3 100/100 Sample Corpus Parity (`compiler/izelc.iz`)**: Added lexical `zone <name> { ... }` scoped block lowering, `eprintln(...)` routing, and zero-cost `Witness::<T>::new()` proof erasure to the pure-Izel self-hosted compiler (**2,328 statements**, bit-for-bit `stage3.ll == stage4.ll == stage5.ll` SHA-256 `652346f75156db179333ea8321bb57e53e2b9faa36d8700c0beb6ef7a38d41df`). All **100 / 100** hand-crafted `sample_applications/*.iz` now compile and execute natively under `izelc_stage3` with zero Rust runtime.
+- **Expanded Stage-3 CI Gate (`tools/bootstrap/stage3_suite.sh`, 18/18 PASS)**: Added end-to-end Stage-3 tests `t17` (zone blocks + `eprintln` + erased `Witness<T>`) and `t18` (direct Stage-3 compilation & verified execution of `sample_applications/100_release_health_command_center.iz`).
+- **IEP-008 Deterministic Lockfile Integrity (`crates/izel_pm/src/resolve.rs`)**: Implemented `compute_package_checksum` (`fnv1a64:<16-hex>`) and `verify_lockfile_integrity` to detect missing packages, version drift, and tampered lockfile checksums at 100.0% test coverage.
+- **100 Hand-Crafted Sample Applications & Repo-Wide Audit (PR #58, PR #59)**: Replaced all 100 sample applications with individually authored, domain-authentic Izel programs, rebuilt `sample_applications/README.md`, `CAPABILITY_MATRIX.md`, and `TUTORIAL.md`, and expanded `registry/index/packages.json`.
+
 ## [0.5.1] - 2026-12-13
 
 ### Added

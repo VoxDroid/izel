@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# Stage-3 Pure-Izel Self-Hosted Compiler Verification Suite (16/16 End-to-End Tests)
-# Compiles and executes 16 standalone programs using ONLY izelc_stage3 (no Rust compiler).
+# Stage-3 Pure-Izel Self-Hosted Compiler Verification Suite (18/18 End-to-End Tests)
+# Compiles and executes 18 standalone programs using ONLY izelc_stage3 (no Rust compiler).
 set -euo pipefail
 
 STAGE3_BIN="${1:-/tmp/izel_stage_verify4/izelc_stage3}"
@@ -14,7 +14,7 @@ if [[ ! -x "${STAGE3_BIN}" ]]; then
 fi
 
 PASS=0
-TOTAL=16
+TOTAL=18
 
 run_case() {
     local id="$1"
@@ -339,5 +339,33 @@ forge main() -> int {
 }
 EOF
 run_case t16 "Multi-File 64-bit Literal Global Isolation" "8000000000000" "${WORK_DIR}/t16_main.iz" "${WORK_DIR}/t16_mod.iz"
+
+# 17: Lexical zone blocks, eprintln, and zero-cost Witness<T> erasure
+cat << 'EOF' > "${WORK_DIR}/t17.iz"
+draw std/io
+shape VerifiedGate {}
+@proof forge mint_gate() -> Witness<VerifiedGate> {
+    Witness::<VerifiedGate>::new()
+}
+forge run_gate(x: int, _w: Witness<VerifiedGate>) -> int {
+    let ~acc = x
+    zone inner_scope {
+        acc += 25
+        given acc >= 100 {
+            eprintln("gate-ok")
+        }
+    }
+    give acc
+}
+forge main() -> int {
+    let w = mint_gate()
+    println_int(run_gate(75, w))
+    give 0
+}
+EOF
+run_case t17 "Zone Blocks + eprintln + Zero-Cost Witness Erasure" "gate-ok 100" "${WORK_DIR}/t17.iz"
+
+# 18: Direct Stage-3 compilation of hand-crafted sample_applications/100_release_health_command_center.iz
+run_case t18 "Stage-3 Sample Corpus (100_release_health_command_center.iz)" "100: Release Health Command Center +------------------------------------------+ | IZEL RELEASE GATE AUDIT — COMMAND CENTER | +------------------------------------------+ composite release health score (0-100): 100 verdict: GO_FOR_PRODUCTION_RELEASE" "${ROOT_DIR}/sample_applications/100_release_health_command_center.iz"
 
 echo "=== Stage-3 Self-Hosted Suite: ${PASS}/${TOTAL} PASSED ==="

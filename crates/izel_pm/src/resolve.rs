@@ -169,6 +169,53 @@ pub fn build_download_url(download_base: &str, name: &str, version: &str) -> Str
     format!("{}/{}/{}", base, name, version)
 }
 
+/// IEP-008: Deterministic 64-bit FNV-1a package integrity digest (`fnv1a64:<16-hex>`).
+pub fn compute_package_checksum(name: &str, version: &str, source: &str) -> String {
+    const FNV_OFFSET_BASIS: u64 = 0xcbf29ce484222325;
+    const FNV_PRIME: u64 = 0x100000001b3;
+    let mut hash = FNV_OFFSET_BASIS;
+    for part in [
+        name.as_bytes(),
+        b"@",
+        version.as_bytes(),
+        b":",
+        source.as_bytes(),
+    ] {
+        for &byte in part {
+            hash ^= u64::from(byte);
+            hash = hash.wrapping_mul(FNV_PRIME);
+        }
+    }
+    format!("fnv1a64:{:016x}", hash)
+}
+
+/// IEP-008: Verify that every resolved package exists in the lockfile with matching version and checksum.
+pub fn verify_lockfile_integrity(
+    resolved: &BTreeMap<String, String>,
+    locked: &BTreeMap<String, (String, String)>,
+    source: &str,
+) -> Result<(), String> {
+    for (name, version) in resolved {
+        let (locked_ver, locked_sum) = locked
+            .get(name)
+            .ok_or_else(|| format!("Lockfile missing resolved package '{}'", name))?;
+        if locked_ver != version {
+            return Err(format!(
+                "Lockfile version mismatch for '{}': locked {} != resolved {}",
+                name, locked_ver, version
+            ));
+        }
+        let expected = compute_package_checksum(name, version, source);
+        if locked_sum != &expected {
+            return Err(format!(
+                "Lockfile checksum mismatch for '{}@{}': locked {} != expected {}",
+                name, version, locked_sum, expected
+            ));
+        }
+    }
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use super::{build_download_url, resolve_dependencies_with_registry};
@@ -200,5 +247,43 @@ mod tests {
             .expect("resolution should succeed");
         assert_eq!(resolved.len(), 1);
         assert_eq!(resolved[0], "https://registry.izel.dev/crates/std/1.0.0");
+    }
+
+    #[test]
+    fn iep008_lockfile_integrity_verifies_valid_and_detects_tampering() {
+        use super::{compute_package_checksum, verify_lockfile_integrity};
+        use std::collections::BTreeMap;
+
+        let source = "https://registry.izel.dev/index";
+        let sum = compute_package_checksum("izel-math", "0.6.0", source);
+        assert!(sum.starts_with("fnv1a64:"));
+        assert_eq!(sum.len(), 24);
+
+        let mut resolved = BTreeMap::new();
+        resolved.insert("izel-math".to_string(), "0.6.0".to_string());
+
+        let mut locked = BTreeMap::new();
+        locked.insert("izel-math".to_string(), ("0.6.0".to_string(), sum.clone()));
+        assert!(verify_lockfile_integrity(&resolved, &locked, source).is_ok());
+
+        // Missing package
+        let empty: BTreeMap<String, (String, String)> = BTreeMap::new();
+        let err_missing = verify_lockfile_integrity(&resolved, &empty, source).unwrap_err();
+        assert!(err_missing.contains("missing resolved package"));
+
+        // Version mismatch
+        let mut wrong_ver = BTreeMap::new();
+        wrong_ver.insert("izel-math".to_string(), ("0.5.1".to_string(), sum));
+        let err_ver = verify_lockfile_integrity(&resolved, &wrong_ver, source).unwrap_err();
+        assert!(err_ver.contains("version mismatch"));
+
+        // Tampered checksum
+        let mut tampered = BTreeMap::new();
+        tampered.insert(
+            "izel-math".to_string(),
+            ("0.6.0".to_string(), "fnv1a64:0000000000000000".to_string()),
+        );
+        let err_sum = verify_lockfile_integrity(&resolved, &tampered, source).unwrap_err();
+        assert!(err_sum.contains("checksum mismatch"));
     }
 }
