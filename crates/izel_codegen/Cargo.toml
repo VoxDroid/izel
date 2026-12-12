@@ -14,5 +14,10 @@ izel_mir = { workspace = true }
 izel_hir = { workspace = true }
 izel_resolve = { workspace = true }
 izel_typeck = { workspace = true }
-inkwell = { workspace = true }
 anyhow = { workspace = true }
+
+[target.'cfg(not(windows))'.dependencies]
+inkwell = { workspace = true, features = ["target-all"] }
+
+[target.'cfg(windows)'.dependencies]
+inkwell = { workspace = true, features = ["target-x86"] }
