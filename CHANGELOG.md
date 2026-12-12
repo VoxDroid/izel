@@ -4,6 +4,16 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
+## [0.5.1] - 2026-12-13
+
+### Added
+- **64-bit Decimal, Hex (`0x`), Binary (`0b`), and Underscore Literals in Stage-3 (`compiler/izelc.iz`, 2,807 lines)**: Wide (10+ digit) decimal literals up to `i64::MAX` (`9_223_372_036_854_775_807`) are pre-emitted as `@.i64.<pos + str_base>` LLVM constants (folded to immediates under `-O3`), eliminating 32-bit truncation across both Stage-2 and Stage-3/4/5 (**2,252 statements**, bit-for-bit fixed-point SHA-256 `f543fdf4b78fe101571c647e0740a042dd422667b2cb427cac9153876fca8e4a`).
+- **Continuous Stage-3 CI Gate (`self-host-stage3`)**: Added a dedicated job in `.github/workflows/ci.yml` that verifies `bootstrap_sources.sha256`, runs the full Stage-1 → Stage-5 fixed-point bootstrap, and executes the expanded **16/16** Stage-3 end-to-end verification suite (`tools/bootstrap/stage3_suite.sh`).
+
+### Fixed
+- **SIMD `simd_f64_conv1d4` scalar tail loop**: Fixed missing scalar tail loop for `n % 4` trailing taps in `crates/izel_codegen/src/lib.rs`, backed by a live LLVM JIT execution test (`test_simd_f64_dot_and_conv1d4_exact_tail_execution`) while maintaining **28,087 / 28,087 (100.00%)** LCOV line coverage.
+- **Stage-3 compiler edge cases**: Aligned operator precedence with Stage-1 `izel_parser` (`|` < `^` < `&` < `<< >>` < `+ -` < `* / %` and `||` < `&&`), added recursive `else given` ladder support, extended field assignment to chained `.field[idx]` mutations (`=`, `+=`, `-=`, `*=`), and tolerated optional `mut` after `let` alongside `let ~x`.
+
 ## [0.5.0] - 2026-12-12
 
 ### Added

@@ -7,7 +7,7 @@
 <p align="center">
   <a href="https://voxdroid.github.io/izel/"><img src="https://img.shields.io/badge/website-voxdroid.github.io%2Fizel-1B68CE?style=flat-square" alt="Website" /></a>
   <a href="https://voxdroid.github.io/izel/playground/"><img src="https://img.shields.io/badge/playground-WASM%20Live-0F1B2E?style=flat-square" alt="WASM Playground" /></a>
-  <a href="https://github.com/VoxDroid/izel/releases/tag/v0.5.0"><img src="https://img.shields.io/badge/release-v0.5.0-1B68CE?style=flat-square" alt="Release v0.5.0" /></a>
+  <a href="https://github.com/VoxDroid/izel/releases/tag/v0.5.1"><img src="https://img.shields.io/badge/release-v0.5.1-1B68CE?style=flat-square" alt="Release v0.5.1" /></a>
   <a href="https://github.com/VoxDroid/izel/actions"><img src="https://img.shields.io/badge/coverage-100%25%20LCOV-0F1B2E?style=flat-square" alt="100% LCOV Coverage" /></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-475569?style=flat-square" alt="MIT License" /></a>
 </p>
@@ -187,19 +187,19 @@ forge main() -> int {
 
 ---
 
-## Stage-3 Fixed-Point Self-Hosting (`v0.5.0`)
+## Stage-3 Fixed-Point Self-Hosting (`v0.5.1`)
 
-Izel's pure-Izel compiler ([`compiler/izelc.iz`](compiler/izelc.iz), 2,384 lines) compiles itself to native LLVM IR and links standalone executables via `native_link_ll`, achieving **bit-for-bit fixed-point convergence** across Stages 3, 4, and 5 (`stage3.ll == stage4.ll == stage5.ll`):
+Izel's pure-Izel compiler ([`compiler/izelc.iz`](compiler/izelc.iz), 2,807 lines) compiles itself to native LLVM IR and links standalone executables via `native_link_ll`, achieving **bit-for-bit fixed-point convergence** across Stages 3, 4, and 5 (`stage3.ll == stage4.ll == stage5.ll`):
 
 | Stage | Compiler | Input | Output | Verification |
 | :--- | :--- | :--- | :--- | :--- |
 | **Stage 1 → 2** | Rust `izelc -O3` | `compiler/izelc.iz` | `izelc_stage2` (native ELF) | Compiles multi-function Izel + runtime |
-| **Stage 2 → 3** | `izelc_stage2` | `compiler/izelc.iz` | `stage3.ll` + `izelc_stage3` (59 KB) | 1,918 statements compiled |
+| **Stage 2 → 3** | `izelc_stage2` | `compiler/izelc.iz` | `stage3.ll` + `izelc_stage3` (59 KB) | 2,252 statements compiled |
 | **Stage 3 → 4 → 5** | `izelc_stage3` | `compiler/izelc.iz` | `stage4.ll` == `stage5.ll` | **SHA-256 bit-for-bit identical to `stage3.ll`** |
 
 Supported by the pure-Izel Stage-3 compiler (verified end-to-end by [`tools/bootstrap/stage3_suite.sh`](tools/bootstrap/stage3_suite.sh)):
-- **Control Flow & Pattern Matching**: `while`, `for i in start..end` / `..=`, `break`, `continue`, `given`/`else`, and `match` with wildcard `_` arms.
-- **Data Structures & Expressions**: Collision-free 32-slot `shape` fields with chained `.field` reads & mutable assignment (`=`, `+=`, `-=`, `*=`), `[e0, e1, ...]` array literals with chained `[idx]` reads/mutation, short-circuit `&&`/`||`, bitwise `& | ^ << >>`, and unary `!`, `~`, `-`.
+- **Control Flow & Pattern Matching**: `while`, `for i in start..end` / `..=`, `break`, `continue`, `given`/`else given`/`else` ladders, and `match` with wildcard `_` arms.
+- **Data Structures & Expressions**: Collision-free 32-slot `shape` fields with chained `.field` / `.field[idx]` reads & mutable assignment (`=`, `+=`, `-=`, `*=`), `[e0, e1, ...]` array literals, Stage-1-aligned precedence for short-circuit `&&`/`||`, bitwise `& | ^ << >>`, unary `!`, `~`, `-`, and full 64-bit decimal, hex (`0x`), binary (`0b`), and underscore-separated literals (16/16 CI-gated suite).
 - **Systems & Numerics**: Native IEEE-754 `f64` builtins, Zone Arenas, `str_eq`, `mem_zero`, and single-command multi-file native linking (`izelc_stage3 main.iz out.ll -m mod.iz -o out_bin`).
 
 Reproduce the full Stage-1 → Stage-4 fixed-point bootstrap and Stage-3 verification suite locally:
