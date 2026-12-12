@@ -1345,7 +1345,9 @@ impl<'a> Lowerer<'a> {
                 let mut else_expr = None;
                 for child in &node.children {
                     match child {
-                        SyntaxElement::Node(n) if n.kind == NodeKind::Block => {
+                        SyntaxElement::Node(n)
+                            if n.kind == NodeKind::Block && then_block.is_none() =>
+                        {
                             then_block = Some(self.lower_block(n))
                         }
                         SyntaxElement::Node(n) if cond.is_none() => cond = Some(self.lower_expr(n)),

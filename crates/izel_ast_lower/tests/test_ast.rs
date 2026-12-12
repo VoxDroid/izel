@@ -221,3 +221,32 @@ fn lower_bitwise_and_shift_operators() {
         assert!(rendered.contains(op), "missing {} in {}", op, rendered);
     }
 }
+
+#[test]
+fn lowers_given_with_else_block_preserving_both_branches() {
+    let source = "forge f(n: int) -> int { given n == 0 { give 1 } else { give 2 } }";
+    let module = lower_module(source);
+    let Some(izel_parser::ast::Item::Forge(f)) = module.items.first() else {
+        panic!("expected forge item");
+    };
+    let body = f.body.as_ref().expect("expected body");
+    let given_expr = body
+        .expr
+        .as_deref()
+        .or_else(|| match body.stmts.first() {
+            Some(izel_parser::ast::Stmt::Expr(e)) => Some(e),
+            _ => None,
+        })
+        .expect("expected given expr");
+    match given_expr {
+        izel_parser::ast::Expr::Given {
+            then_block,
+            else_expr,
+            ..
+        } => {
+            assert!(else_expr.is_some());
+            assert!(!then_block.stmts.is_empty() || then_block.expr.is_some());
+        }
+        other => panic!("expected Given expr, got {other:?}"),
+    }
+}
