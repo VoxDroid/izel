@@ -785,3 +785,58 @@ fn borrow_checker_covers_unary_rvalue_and_entry_loop_paths() {
         "expected unary and entry-loop MIR to pass borrow check"
     );
 }
+
+#[test]
+fn borrow_checker_treats_witness_of_non_copy_adt_as_copyable() {
+    use izel_typeck::type_system::BuiltinWitness;
+
+    let mut mir = MirBody::new();
+    let w_custom = Local(0);
+    let w_builtin = Local(1);
+    let out = Local(2);
+
+    mir.locals.push(LocalData {
+        name: "w_custom".to_string(),
+        ty: Type::Witness(Box::new(Type::Adt(izel_resolve::DefId(99)))),
+    });
+    mir.locals.push(LocalData {
+        name: "w_builtin".to_string(),
+        ty: Type::BuiltinWitness(
+            BuiltinWitness::NonZero,
+            Box::new(Type::Adt(izel_resolve::DefId(99))),
+        ),
+    });
+    mir.locals.push(LocalData {
+        name: "out".to_string(),
+        ty: Type::Prim(PrimType::I32),
+    });
+
+    mir.blocks[mir.entry].instructions.push(Instruction::Call(
+        Some(w_custom),
+        "make_witness".to_string(),
+        vec![],
+    ));
+    mir.blocks[mir.entry].instructions.push(Instruction::Call(
+        Some(w_builtin),
+        "make_nonzero".to_string(),
+        vec![],
+    ));
+    // Reusing both witness tokens multiple times must succeed even when inner type is a non-Copy ADT
+    mir.blocks[mir.entry].instructions.push(Instruction::Call(
+        Some(out),
+        "use_witness".to_string(),
+        vec![Operand::Copy(w_custom), Operand::Copy(w_builtin)],
+    ));
+    mir.blocks[mir.entry].instructions.push(Instruction::Call(
+        Some(out),
+        "use_witness".to_string(),
+        vec![Operand::Copy(w_custom), Operand::Copy(w_builtin)],
+    ));
+    mir.blocks[mir.entry].terminator = Some(Terminator::Return(Some(Operand::Copy(out))));
+
+    let mut checker = BorrowChecker::new();
+    assert!(
+        checker.check(&mir).is_ok(),
+        "erased Witness<T> tokens must always be copyable"
+    );
+}

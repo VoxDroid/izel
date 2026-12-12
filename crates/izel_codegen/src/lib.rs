@@ -6372,4 +6372,162 @@ mod tests {
         assert!((got_conv - expected_conv).abs() < 1e-9);
         assert_eq!(unsafe { conv_fn.call(sig.as_ptr(), ker.as_ptr(), 0) }, 0.0);
     }
+
+    #[test]
+    fn test_short_circuit_logical_and_or_jit() {
+        use izel_hir::{HirBlock, HirExpr, HirModule, HirParam, HirStmt};
+        use izel_parser::ast::{BinaryOp, Literal};
+        use izel_span::Span;
+
+        let x_ident = || {
+            HirExpr::Ident(
+                "x".to_string(),
+                DefId(2),
+                Type::Prim(PrimType::I32),
+                Span::dummy(),
+            )
+        };
+        let div_by_x_eq_1 = || {
+            HirExpr::Binary(
+                BinaryOp::Eq,
+                Box::new(HirExpr::Binary(
+                    BinaryOp::Div,
+                    Box::new(HirExpr::Literal(Literal::Int(10))),
+                    Box::new(x_ident()),
+                    Type::Prim(PrimType::I32),
+                )),
+                Box::new(HirExpr::Literal(Literal::Int(1))),
+                Type::Prim(PrimType::Bool),
+            )
+        };
+        let score_ident = || {
+            HirExpr::Ident(
+                "score".to_string(),
+                DefId(3),
+                Type::Prim(PrimType::I32),
+                Span::dummy(),
+            )
+        };
+        let add_score = |delta: i128| HirBlock {
+            stmts: vec![HirStmt::Assign {
+                def_id: DefId(3),
+                expr: HirExpr::Binary(
+                    BinaryOp::Add,
+                    Box::new(score_ident()),
+                    Box::new(HirExpr::Literal(Literal::Int(delta))),
+                    Type::Prim(PrimType::I32),
+                ),
+                span: Span::dummy(),
+            }],
+            expr: None,
+            span: Span::dummy(),
+        };
+
+        let forge = HirForge {
+            name: "check_logic".to_string(),
+            name_span: Span::dummy(),
+            def_id: DefId(1),
+            params: vec![HirParam {
+                name: "x".to_string(),
+                def_id: DefId(2),
+                ty: Type::Prim(PrimType::I32),
+                default_value: None,
+                is_variadic: false,
+                span: Span::dummy(),
+            }],
+            ret_type: Type::Prim(PrimType::I32),
+            attributes: vec![],
+            requires: vec![],
+            ensures: vec![],
+            span: Span::dummy(),
+            body: Some(HirBlock {
+                stmts: vec![
+                    HirStmt::Let {
+                        name: "score".to_string(),
+                        def_id: DefId(3),
+                        ty: Type::Prim(PrimType::I32),
+                        init: Some(HirExpr::Literal(Literal::Int(0))),
+                        span: Span::dummy(),
+                    },
+                    // true && true -> true (+1)
+                    HirStmt::Expr(HirExpr::Given {
+                        cond: Box::new(HirExpr::Binary(
+                            BinaryOp::And,
+                            Box::new(HirExpr::Literal(Literal::Bool(true))),
+                            Box::new(HirExpr::Literal(Literal::Bool(true))),
+                            Type::Prim(PrimType::Bool),
+                        )),
+                        then_block: add_score(1),
+                        else_expr: None,
+                        ty: Type::Prim(PrimType::Void),
+                    }),
+                    // false && (10 / x == 1) -> false without dividing by zero (+10 in else)
+                    HirStmt::Expr(HirExpr::Given {
+                        cond: Box::new(HirExpr::Binary(
+                            BinaryOp::And,
+                            Box::new(HirExpr::Literal(Literal::Bool(false))),
+                            Box::new(div_by_x_eq_1()),
+                            Type::Prim(PrimType::Bool),
+                        )),
+                        then_block: add_score(9999),
+                        else_expr: Some(Box::new(HirExpr::Block {
+                            block: add_score(10),
+                            ty: Type::Prim(PrimType::Void),
+                        })),
+                        ty: Type::Prim(PrimType::Void),
+                    }),
+                    // true || (10 / x == 1) -> true without dividing by zero (+100)
+                    HirStmt::Expr(HirExpr::Given {
+                        cond: Box::new(HirExpr::Binary(
+                            BinaryOp::Or,
+                            Box::new(HirExpr::Literal(Literal::Bool(true))),
+                            Box::new(div_by_x_eq_1()),
+                            Type::Prim(PrimType::Bool),
+                        )),
+                        then_block: add_score(100),
+                        else_expr: None,
+                        ty: Type::Prim(PrimType::Void),
+                    }),
+                    // false || false -> false (+1000 in else)
+                    HirStmt::Expr(HirExpr::Given {
+                        cond: Box::new(HirExpr::Binary(
+                            BinaryOp::Or,
+                            Box::new(HirExpr::Literal(Literal::Bool(false))),
+                            Box::new(HirExpr::Literal(Literal::Bool(false))),
+                            Type::Prim(PrimType::Bool),
+                        )),
+                        then_block: add_score(9999),
+                        else_expr: Some(Box::new(HirExpr::Block {
+                            block: add_score(1000),
+                            ty: Type::Prim(PrimType::Void),
+                        })),
+                        ty: Type::Prim(PrimType::Void),
+                    }),
+                ],
+                expr: Some(Box::new(score_ident())),
+                span: Span::dummy(),
+            }),
+        };
+
+        let mut mir_lowerer = izel_mir::lower::MirLowerer::new();
+        let mir = mir_lowerer.lower_forge(&forge);
+        let mut mir_bodies = HashMap::new();
+        mir_bodies.insert(forge.def_id, mir);
+        let hir = HirModule {
+            items: vec![HirItem::Forge(Box::new(forge))],
+        };
+
+        let context = Context::create();
+        let mut codegen = Codegen::new(&context, "short_circuit_test", "");
+        codegen.gen_module(&hir, &mir_bodies).unwrap();
+        let ee = codegen
+            .module
+            .create_jit_execution_engine(inkwell::OptimizationLevel::None)
+            .unwrap();
+        let check_fn =
+            unsafe { ee.get_function::<unsafe extern "C" fn(i32) -> i32>("_iz_check_logic") }
+                .unwrap();
+        // Passing x = 0 proves both `false && (10 / x == 1)` and `true || (10 / x == 1)` short-circuit!
+        assert_eq!(unsafe { check_fn.call(0) }, 1111);
+    }
 }

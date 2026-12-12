@@ -41,6 +41,8 @@ pub struct TypeChecker {
     pub diagnostics: Vec<izel_diagnostics::Diagnostic>,
     pub shape_invariants: FxHashMap<String, Vec<ast::Expr>>,
     pub shape_layouts: FxHashMap<String, ShapeLayout>,
+    pub shape_fields: FxHashMap<DefId, Vec<(String, Type)>>,
+    next_adt_id: usize,
     pub custom_error_types: std::collections::HashSet<String>,
     pub derived_weaves: FxHashMap<String, std::collections::HashSet<String>>,
     pub test_forges: std::collections::HashSet<String>,
@@ -87,6 +89,8 @@ impl TypeChecker {
             diagnostics: Vec::new(),
             shape_invariants: FxHashMap::default(),
             shape_layouts: FxHashMap::default(),
+            shape_fields: FxHashMap::default(),
+            next_adt_id: 100_000,
             custom_error_types: std::collections::HashSet::default(),
             derived_weaves: FxHashMap::default(),
             test_forges: std::collections::HashSet::default(),
@@ -1041,8 +1045,23 @@ impl TypeChecker {
                     }
                 }
 
-                // ... (existing shape logic)
-                let ty = Type::Adt(DefId(0));
+                let adt_id = self
+                    .span_to_def
+                    .read()
+                    .unwrap()
+                    .get(&s.span)
+                    .copied()
+                    .unwrap_or_else(|| {
+                        self.next_adt_id += 1;
+                        DefId(self.next_adt_id)
+                    });
+                let lowered_fields: Vec<(String, Type)> = s
+                    .fields
+                    .iter()
+                    .map(|f| (f.name.clone(), self.lower_ast_type(&f.ty)))
+                    .collect();
+                self.shape_fields.insert(adt_id, lowered_fields);
+                let ty = Type::Adt(adt_id);
                 self.pop_scope();
 
                 let mut scheme = self.generalize(&ty);
@@ -2260,6 +2279,17 @@ impl TypeChecker {
                 if let Type::Static(fields) = &pruned {
                     if let Some((_, fty)) = fields.iter().find(|(name, _)| name == field) {
                         return fty.clone();
+                    }
+                }
+                let adt_target = match &pruned {
+                    Type::Pointer(inner, _, _) => self.prune(inner),
+                    other => other.clone(),
+                };
+                if let Type::Adt(adt_id) = &adt_target {
+                    if let Some(fields) = self.shape_fields.get(adt_id) {
+                        if let Some((_, fty)) = fields.iter().find(|(name, _)| name == field) {
+                            return fty.clone();
+                        }
                     }
                 }
 
