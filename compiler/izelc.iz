@@ -307,6 +307,36 @@ forge classify_word(src: str, start: int, end: int) -> int {
             }
         }
     }
+    // "eprintln" -> route to puts (-9) for standalone Stage-3 execution
+    given len == 8 {
+        given str_byte_at(src, start) == 101 {
+            given str_byte_at(src, start + 1) == 112 {
+                given str_byte_at(src, start + 6) == 108 {
+                    given str_byte_at(src, start + 7) == 110 { give -9 }
+                }
+            }
+        }
+    }
+    // "Witness" -> zero-cost erased proof witness (-20)
+    given len == 7 {
+        given str_byte_at(src, start) == 87 {
+            given str_byte_at(src, start + 1) == 105 {
+                given str_byte_at(src, start + 5) == 115 {
+                    given str_byte_at(src, start + 6) == 115 { give -20 }
+                }
+            }
+        }
+    }
+    // "zone" -> lexical arena block (-21)
+    given len == 4 {
+        given str_byte_at(src, start) == 122 {
+            given str_byte_at(src, start + 1) == 111 {
+                given str_byte_at(src, start + 2) == 110 {
+                    given str_byte_at(src, start + 3) == 101 { give -21 }
+                }
+            }
+        }
+    }
     // "println_int"
     given len == 11 {
         given str_byte_at(src, start) == 112 {
@@ -714,6 +744,34 @@ forge emit_primary(toks: *u8, st: *u8, out_path: str) -> int {
         native_append_file(out_path, " to i64\n")
         free_str(pos_s)
         give t_str
+    }
+    // Zero-cost erased Witness::<T>::new() proof expression
+    given k == 1 {
+        given v == -20 {
+            let ~pw = pos + 1
+            let ~scan_w = 1
+            while scan_w == 1 {
+                given pw >= count {
+                    scan_w = 0
+                }
+                given scan_w == 1 {
+                    let wk = read_i32(toks, pw * 4)
+                    let wv = read_i32(toks, pw * 4 + 3)
+                    pw += 1
+                    given wk == 3 {
+                        given wv == 41 {
+                            scan_w = 0
+                        }
+                    }
+                }
+            }
+            write_i32(st, 0, pw)
+            let tw = next_tmp(st)
+            native_append_file(out_path, "  ")
+            emit_reg(out_path, tw)
+            native_append_file(out_path, " = add i64 0, 0\n")
+            give tw
+        }
     }
     // Function call or variable load
     given k == 1 {
@@ -1889,6 +1947,68 @@ forge emit_block_stmts(toks: *u8, st: *u8, out_path: str) -> int {
                         given v == -4 {
                             write_i32(st, 0, pos + 1)
                             emit_given_stmt(toks, st, out_path)
+                            write_i32(st, 6, read_i32(st, 6) + 1)
+                            done_stmt = 1
+                        }
+                    }
+                }
+                // 3z. zone <name> { <stmts> } -> execute scoped lexical block
+                given done_stmt == 0 {
+                    given k == 1 {
+                        given v == -21 {
+                            let ~pz = pos + 1
+                            // Skip optional zone name identifier before '{'
+                            given pz < count {
+                                given read_i32(toks, pz * 4) == 1 {
+                                    pz += 1
+                                }
+                            }
+                            // Consume '{' (ascii 123)
+                            given pz < count {
+                                given read_i32(toks, pz * 4) == 3 {
+                                    given read_i32(toks, pz * 4 + 3) == 123 {
+                                        pz += 1
+                                    }
+                                }
+                            }
+                            write_i32(st, 0, pz)
+                            emit_block_stmts(toks, st, out_path)
+                            // Consume closing '}' (ascii 125)
+                            let pz_end = read_i32(st, 0)
+                            given pz_end < count {
+                                given read_i32(toks, pz_end * 4) == 3 {
+                                    given read_i32(toks, pz_end * 4 + 3) == 125 {
+                                        write_i32(st, 0, pz_end + 1)
+                                    }
+                                }
+                            }
+                            write_i32(st, 6, read_i32(st, 6) + 1)
+                            done_stmt = 1
+                        }
+                    }
+                }
+                // 3a. Erased Witness::<T>::new() proof statement -> zero-cost no-op
+                given done_stmt == 0 {
+                    given k == 1 {
+                        given v == -20 {
+                            let ~pw = pos + 1
+                            let ~scan_w = 1
+                            while scan_w == 1 {
+                                given pw >= count {
+                                    scan_w = 0
+                                }
+                                given scan_w == 1 {
+                                    let wk = read_i32(toks, pw * 4)
+                                    let wv = read_i32(toks, pw * 4 + 3)
+                                    pw += 1
+                                    given wk == 3 {
+                                        given wv == 41 {
+                                            scan_w = 0
+                                        }
+                                    }
+                                }
+                            }
+                            write_i32(st, 0, pw)
                             write_i32(st, 6, read_i32(st, 6) + 1)
                             done_stmt = 1
                         }
