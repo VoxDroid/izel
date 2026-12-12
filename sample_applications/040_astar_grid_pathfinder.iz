@@ -1,0 +1,137 @@
+draw std/io
+draw std/mem
+
+// 040: A* Grid Pathfinder with Manhattan Distance Heuristic on a 10x10 Obstacle Map.
+// Finds shortest obstacle-free path from (0,0) to (9,9) and counts expanded nodes.
+
+forge abs_val(x: int) -> int {
+    given x < 0 { give 0 - x }
+    give x
+}
+
+forge manhattan(r1: int, c1: int, r2: int, c2: int) -> int {
+    give abs_val(r1 - r2) + abs_val(c1 - c2)
+}
+
+forge main() -> int {
+    let w = 10
+    let cells = w * w
+    let inf = 1000000
+
+    let wall = zero_alloc(cells * 4)
+    let g_score = alloc(cells * 4)
+    let f_score = alloc(cells * 4)
+    let closed = zero_alloc(cells * 4)
+    let in_open: ptr = zero_alloc(cells * 4)
+    let dr = alloc(4 * 4)
+    let dc = alloc(4 * 4)
+
+    write_i32(dr, 0, -1)
+    write_i32(dc, 0, 0)
+    write_i32(dr, 1, 1)
+    write_i32(dc, 1, 0)
+    write_i32(dr, 2, 0)
+    write_i32(dc, 2, -1)
+    write_i32(dr, 3, 0)
+    write_i32(dc, 3, 1)
+
+    // Place two vertical barrier walls with narrow gaps
+    let ~r = 0
+    while r < 8 {
+        write_i32(wall, r * w + 3, 1)
+        r += 1
+    }
+    r = 2
+    while r < 10 {
+        write_i32(wall, r * w + 6, 1)
+        r += 1
+    }
+
+    let ~i = 0
+    while i < cells {
+        write_i32(g_score, i, inf)
+        write_i32(f_score, i, inf)
+        i += 1
+    }
+
+    let start = 0
+    let goal = 9 * w + 9
+    write_i32(g_score, start, 0)
+    write_i32(f_score, start, manhattan(0, 0, 9, 9))
+    write_i32(in_open, start, 1)
+
+    let ~expanded = 0
+    let ~found = 0
+    while expanded < cells {
+        // Select open cell with minimum f_score
+        let ~cur = -1
+        let ~best_f = inf
+        let ~k = 0
+        while k < cells {
+            given read_i32(in_open, k) == 1 {
+                let fk = read_i32(f_score, k)
+                given fk < best_f {
+                    best_f = fk
+                    cur = k
+                }
+            }
+            k += 1
+        }
+        given cur == -1 { break }
+        given cur == goal {
+            found = 1
+            break
+        }
+        write_i32(in_open, cur, 0)
+        write_i32(closed, cur, 1)
+        expanded += 1
+
+        let cr = cur / w
+        let cc = cur % w
+        let cg = read_i32(g_score, cur)
+
+        let ~dir = 0
+        while dir < 4 {
+            let nr = cr + read_i32(dr, dir)
+            let nc = cc + read_i32(dc, dir)
+            given nr >= 0 {
+                given nr < w {
+                    given nc >= 0 {
+                        given nc < w {
+                            let nb = nr * w + nc
+                            given read_i32(wall, nb) == 0 {
+                                given read_i32(closed, nb) == 0 {
+                    let cand_g = cg + 1
+                    given cand_g < read_i32(g_score, nb) {
+                        write_i32(g_score, nb, cand_g)
+                        write_i32(f_score, nb, cand_g + manhattan(nr, nc, 9, 9))
+                        write_i32(in_open, nb, 1)
+                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            dir += 1
+        }
+    }
+
+    let dist_goal = read_i32(g_score, goal)
+    free(wall)
+    free(g_score)
+    free(f_score)
+    free(closed)
+    free(open)
+    free(dr)
+    free(dc)
+
+    println("040: A* Grid Pathfinder (10x10 Maze, Manhattan Heuristic)")
+    print("path found (1=yes): ")
+    println_int(found)
+    print("optimal step count (0,0) -> (9,9): ")
+    println_int(dist_goal)
+    print("grid nodes expanded: ")
+    println_int(expanded)
+    give 0
+}

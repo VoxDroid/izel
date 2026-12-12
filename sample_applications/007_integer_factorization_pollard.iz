@@ -1,0 +1,104 @@
+draw std/io
+draw std/mem
+
+// 007: Integer Factorization via Pollard's Rho + Trial Division.
+// Factors composite numbers into a heap buffer and verifies exact product reconstruction.
+
+forge abs_diff(a: int, b: int) -> int {
+    given a >= b { give a - b }
+    give b - a
+}
+
+forge gcd(a_in: int, b_in: int) -> int {
+    let ~a = a_in
+    let ~b = b_in
+    while b != 0 {
+        let r = a % b
+        a = b
+        b = r
+    }
+    give a
+}
+
+forge pollard_step(x: int, c: int, n: int) -> int {
+    give (x * x + c) % n
+}
+
+forge pollard_rho_factor(n: int) -> int {
+    given n % 2 == 0 { give 2 }
+    let ~c = 1
+    while c < 10 {
+        let ~x = 2
+        let ~y = 2
+        let ~d = 1
+        while d == 1 {
+            x = pollard_step(x, c, n)
+            y = pollard_step(pollard_step(y, c, n), c, n)
+            d = gcd(abs_diff(x, y), n)
+        }
+        given d != n {
+            give d
+        }
+        c += 1
+    }
+    give n
+}
+
+forge factor_into_buf(n_in: int, factors: ptr) -> int {
+    let ~n = n_in
+    let ~count = 0
+    while n % 2 == 0 {
+        write_i32(factors, count, 2)
+        count += 1
+        n = n / 2
+    }
+    let ~d = 3
+    while d * d <= n {
+        while n % d == 0 {
+            write_i32(factors, count, d)
+            count += 1
+            n = n / d
+        }
+        d += 2
+    }
+    given n > 1 {
+        write_i32(factors, count, n)
+        count += 1
+    }
+    give count
+}
+
+forge product_of_factors(factors: ptr, count: int) -> int {
+    let ~prod = 1
+    let ~i = 0
+    while i < count {
+        prod = prod * read_i32(factors, i)
+        i += 1
+    }
+    give prod
+}
+
+forge main() -> int {
+    let target = 8051
+    let rho_div = pollard_rho_factor(target)
+
+    let factors = alloc(32 * 4)
+    let big = 360360
+    let count = factor_into_buf(big, factors)
+    let recon = product_of_factors(factors, count)
+    let largest = read_i32(factors, count - 1)
+    free(factors)
+
+    println("007: Integer Factorization (Pollard Rho & Trial Division)")
+    print("pollard_rho(8051) non-trivial factor: ")
+    println_int(rho_div)
+    print("8051 / factor: ")
+    println_int(target / rho_div)
+    print("prime factor count of 360360: ")
+    println_int(count)
+    print("largest prime factor of 360360: ")
+    println_int(largest)
+    print("reconstructed product check: ")
+    println_int(recon)
+    give 0
+}

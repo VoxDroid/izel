@@ -1,3 +1,7 @@
+//! Incremental memoized query database (`Database`, `QueryStats`, dependency invalidation).
+//!
+//! Status: standalone foundational crate; not yet wired into `izel_driver`'s main pipeline.
+
 use std::any::Any;
 use std::collections::{HashMap, HashSet};
 use std::fmt;

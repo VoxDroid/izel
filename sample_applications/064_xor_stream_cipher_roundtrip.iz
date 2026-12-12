@@ -1,0 +1,67 @@
+draw std/io
+draw std/mem
+
+// 064: Xorshift Keystream XOR Stream Cipher Encrypt/Decrypt Round-Trip over std/mem.
+// Verifies ciphertext differs from plaintext and decryption recovers 100% of bytes.
+
+forge xorshift_next(s_in: int) -> int {
+    let ~x = s_in
+    x = x ^ (x << 13)
+    x = x ^ ((x >> 17) & 32767)
+    x = x ^ (x << 5)
+    give x
+}
+
+forge xor_stream_apply(src: ptr, dst: ptr, n: int, key_seed: int) {
+    let ~state = key_seed
+    let ~i = 0
+    while i < n {
+        state = xorshift_next(state)
+        let kbyte = state & 255
+        write_u8(dst, i, read_u8(src, i) ^ kbyte)
+        i += 1
+    }
+}
+
+forge main() -> int {
+    let msg = "Izel deterministic systems programming runtime verification payload!"
+    let n = str_len(msg)
+    let plain: ptr = alloc(n)
+    let cipher: ptr = alloc(n)
+    let dec: ptr = alloc(n)
+
+    let ~i = 0
+    while i < n {
+        write_u8(plain, i, str_byte_at(msg, i))
+        i += 1
+    }
+
+    let key = 987654321
+    xor_stream_apply(plain, cipher, n, key)
+    xor_stream_apply(cipher, dec, n, key)
+
+    let ~changed_bytes = 0
+    let ~restored_bytes = 0
+    i = 0
+    while i < n {
+        let p = read_u8(plain, i)
+        let c = read_u8(cipher, i)
+        let d = read_u8(dec, i)
+        given p != c { changed_bytes += 1 }
+        given p == d { restored_bytes += 1 }
+        i += 1
+    }
+
+    free(plain)
+    free(cipher)
+    free(dec)
+
+    println("064: Xorshift Stream Cipher Encrypt/Decrypt Round-Trip")
+    print("payload length (bytes): ")
+    println_int(n)
+    print("ciphertext bytes differing from plaintext: ")
+    println_int(changed_bytes)
+    print("decrypted bytes matching plaintext: ")
+    println_int(restored_bytes)
+    give 0
+}

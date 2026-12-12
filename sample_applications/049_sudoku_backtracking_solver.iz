@@ -1,0 +1,130 @@
+draw std/io
+draw std/mem
+
+// 049: 9x9 Sudoku Backtracking Solver with Full Row/Column/3x3-Box Verification.
+
+forge is_safe(grid: ptr, r: int, c: int, d: int) -> int {
+    let ~k = 0
+    while k < 9 {
+        given read_i32(grid, r * 9 + k) == d { give 0 }
+        given read_i32(grid, k * 9 + c) == d { give 0 }
+        k += 1
+    }
+    let br = (r / 3) * 3
+    let bc = (c / 3) * 3
+    let ~i = 0
+    while i < 3 {
+        let ~j = 0
+        while j < 3 {
+            given read_i32(grid, (br + i) * 9 + (bc + j)) == d { give 0 }
+            j += 1
+        }
+        i += 1
+    }
+    give 1
+}
+
+forge solve_sudoku(grid: ptr, pos: int, calls: ptr) -> int {
+    write_i32(calls, 0, read_i32(calls, 0) + 1)
+    let ~p = pos
+    while p < 81 {
+        given read_i32(grid, p) == 0 {
+            let r = p / 9
+            let c = p % 9
+            let ~d = 1
+            while d <= 9 {
+                given is_safe(grid, r, c, d) == 1 {
+                    write_i32(grid, p, d)
+                    given solve_sudoku(grid, p + 1, calls) == 1 {
+                        give 1
+                    }
+                    write_i32(grid, p, 0)
+                }
+                d += 1
+            }
+            give 0
+        }
+        p += 1
+    }
+    give 1
+}
+
+forge verify_sudoku(grid: ptr) -> int {
+    // Every row, col, and 3x3 box must contain bitmask 0b1111111110 == 1022
+    let ~i = 0
+    while i < 9 {
+        let ~rmask = 0
+        let ~cmask = 0
+        let ~j = 0
+        while j < 9 {
+            rmask = rmask | (1 << read_i32(grid, i * 9 + j))
+            cmask = cmask | (1 << read_i32(grid, j * 9 + i))
+            j += 1
+        }
+        given rmask != 1022 { give 0 }
+        given cmask != 1022 { give 0 }
+        i += 1
+    }
+    let ~br = 0
+    while br < 9 {
+        let ~bc = 0
+        while bc < 9 {
+            let ~bmask = 0
+            let ~dr = 0
+            while dr < 3 {
+                let ~dc = 0
+                while dc < 3 {
+                    bmask = bmask | (1 << read_i32(grid, (br + dr) * 9 + (bc + dc)))
+                    dc += 1
+                }
+                dr += 1
+            }
+            given bmask != 1022 { give 0 }
+            bc += 3
+        }
+        br += 3
+    }
+    give 1
+}
+
+forge load_row(grid: ptr, row: int, s: str) {
+    let ~c = 0
+    while c < 9 {
+        write_i32(grid, row * 9 + c, str_byte_at(s, c) - 48)
+        c += 1
+    }
+}
+
+forge main() -> int {
+    let grid: ptr = zero_alloc(81 * 4)
+    let calls: ptr = zero_alloc(4)
+
+    load_row(grid, 0, "530070000")
+    load_row(grid, 1, "600195000")
+    load_row(grid, 2, "098000060")
+    load_row(grid, 3, "800060003")
+    load_row(grid, 4, "400803001")
+    load_row(grid, 5, "700020006")
+    load_row(grid, 6, "060000280")
+    load_row(grid, 7, "000419005")
+    load_row(grid, 8, "000080079")
+
+    let solved = solve_sudoku(grid, 0, calls)
+    let valid = verify_sudoku(grid)
+    let diag_sum = read_i32(grid, 0) + read_i32(grid, 10) + read_i32(grid, 20) + read_i32(grid, 30) + read_i32(grid, 40) + read_i32(grid, 50) + read_i32(grid, 60) + read_i32(grid, 70) + read_i32(grid, 80)
+    let total_calls = read_i32(calls, 0)
+
+    free(grid)
+    free(calls)
+
+    println("049: 9x9 Sudoku Backtracking Solver")
+    print("puzzle solved (1=yes): ")
+    println_int(solved)
+    print("all rows/cols/3x3-boxes valid (1=yes): ")
+    println_int(valid)
+    print("main diagonal sum: ")
+    println_int(diag_sum)
+    print("backtracking search nodes: ")
+    println_int(total_calls)
+    give 0
+}

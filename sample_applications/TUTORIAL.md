@@ -1,22 +1,28 @@
-# Sample Applications Tutorial
+# Izel Sample Applications Tutorial
 
-This suite contains **100 individually hand-crafted Izel programs** organized into ten real-world domains. Every file compiles and executes cleanly under `izelc --run`.
+This guide walks through 7 representative programs from `sample_applications/` to show how real Izel code uses heap buffers, SIMD floating-point kernels, lexical zones, validated `@proof` witnesses, file I/O, and IEP-007 cooperative concurrency.
 
-## Recommended Learning Path
-
-1. **`001`–`010` (Finance & Budgeting)**: Cash-flow loops, mortgage amortization, compound interest, progressive tax brackets, EOQ Newton-Raphson `isqrt`, and proof-carrying group budgets (`010`).
-2. **`011`–`020` (Business & Operations)**: `shape` structs, sprint capacity, release burndown, cohort churn, startup runway, liquidity covenants (`016`), ABC warehouse slotting, and AR aging.
-3. **`021`–`032` (Services, Agriculture & Energy)**: Hotel RevPAR, clinic queues, crop yield, drip irrigation, greenhouse thermal modeling, rooftop solar, wind cubic power curves, and water leak guards.
-4. **`033`–`040` (Operational Dashboards)**: Scoped `zone` terminal gauges (`033`), logistics hubs, CNC OEE, service-desk SLA, airport ops, hospital ICU triage, data-center PUE, and arterial traffic.
-5. **`041`–`050` (Distributed Systems & ML)**: Scope 1–3 carbon tracking, N-1 grid droop, Li-ion SoH fade, LCG packet loss, p99 latency budgets, L1/L2 cache EAT, BM25 relevance, and GPU training budgets.
-6. **`051`–`060` (Games & Probability)**: Combo scoreboards, tournament brackets, pity-timer loot tables, racing tire cliffs, city-builder ticks, exact hypergeometric card odds (`059`), and raid DPS.
-7. **`061`–`070` (FinTech & Risk)**: Fraud scoring, credit DTI underwriting, actuarial insurance rating, SOC2 readiness, portfolio rebalancing, 25-year retirement SWR, and proof-carrying leverage guards (`069`).
-8. **`071`–`080` (IoT & Industrial Telemetry)**: Sensor watchdogs, LoRaWAN battery budgets, vibration anomaly detection, CNC preventive maintenance, SMT DPMO, SLA error-budget burn, and Erlang staffing.
-9. **`081`–`090` (Learning & Wellness)**: Spaced-repetition Leitner schedules, exam readiness, ACWR training load, Mifflin-St Jeor calories, sleep debt, hydration, meditation streaks, and 50/30/20 finance.
-10. **`091`–`100` (Home, Civic & Release Gate)**: Home remodeling, pantry par-levels, nonprofit matching, 72-hour disaster readiness, and the proof-carrying + `zone`-scoped **Release Health Command Center (`100`)**.
-
-## Quick Verification
+## 1. Heap Buffers & Sieve Algorithms (`001_sieve_of_eratosthenes.iz`)
+`001_sieve_of_eratosthenes.iz` draws `std/io` and `std/mem`, allocates a zero-initialized byte bitmap with `zero_alloc(limit + 1)`, marks composites with `write_u8`, and reads back prime counts, twin primes, and prime gaps before calling `free(flags)`.
 
 ```bash
-izelc sample_applications/100_release_health_command_center.iz --run
+./target/debug/izelc --run sample_applications/001_sieve_of_eratosthenes.iz
 ```
+
+## 2. Iterative Sorting & Invariant Checks (`011_quicksort_lomuto_partition.iz`)
+`011_quicksort_lomuto_partition.iz` implements an iterative stack-based Quicksort over `i32` buffers using `read_i32` / `write_i32`, verifying both sorted order and element-sum conservation after sorting 64 pseudo-random keys.
+
+## 3. SIMD Floating-Point Kernels (`055_simd_dot_product_cosine.iz`)
+`055_simd_dot_product_cosine.iz` populates two 64-element `f64` vectors with `write_f64`, computes dot products and L2 norms via `simd_dot_f64` and `sqrt`, and verifies `0.000000` discrepancy against a scalar reference loop.
+
+## 4. Zone Arena Bump Allocation (`091_zone_arena_bump_allocator.iz`)
+`091_zone_arena_bump_allocator.iz` creates a reusable 16 KiB arena with `zone_new(16384)`, runs 5 allocation/verification epochs calling `zone_reset(arena)` between phases, and releases the arena once with `zone_free(arena)`.
+
+## 5. Validated `@proof` Witnesses (`095_witness_nonzero_safe_division.iz`)
+`095_witness_nonzero_safe_division.iz` guards `safe_div` with `Witness<NonZeroDivisor>`. Zero divisors are rejected before division, and `@proof forge certify_nonzero` validates `divisor != 0` before minting the zero-cost witness token.
+
+## 6. Cooperative Concurrency (`099_flow_tide_cooperative_tasks.iz`)
+`099_flow_tide_cooperative_tasks.iz` demonstrates IEP-007 structured concurrency: `flow forge` tasks execute inside lexical `zone` scopes and suspend/await via `tide` (enforced by the type checker to appear only inside `flow forge` bodies).
+
+## 7. Stage-3 Self-Hosted Parity (`100_stage3_selfhost_crc_fib_verify.iz`)
+`100_stage3_selfhost_crc_fib_verify.iz` combines Fibonacci, Euclidean GCD, modular checksum mixing inside a `zone`, and a `Witness<ParityCertified>` token, compiling identically under both the Rust reference compiler (`izelc --run`) and the self-hosted Stage-3 compiler (`tools/bootstrap/stage3_suite.sh`).

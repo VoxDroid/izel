@@ -1,0 +1,76 @@
+draw std/io
+draw std/mem
+
+// 063: Adler-32 Rolling Window Checksum (RFC 1950, mod 65521).
+// Verifies O(1) sliding-window rolling updates against full O(w) recomputation at every step.
+
+forge adler32_slice(buf: ptr, start: int, w: int) -> int {
+    let mod_a = 65521
+    let ~s1 = 1
+    let ~s2 = 0
+    let ~i = 0
+    while i < w {
+        s1 = (s1 + read_u8(buf, start + i)) % mod_a
+        s2 = (s2 + s1) % mod_a
+        i += 1
+    }
+    give (s2 << 16) | s1
+}
+
+forge main() -> int {
+    let n = 64
+    let w = 12
+    let mod_a = 65521
+    let buf: ptr = alloc(n)
+
+    let ~i = 0
+    while i < n {
+        write_u8(buf, i, 65 + ((i * 11 + 3) % 26))
+        i += 1
+    }
+
+    // Initialize rolling state for window [0..w-1]
+    let ~s1 = 1
+    let ~s2 = 0
+    i = 0
+    while i < w {
+        s1 = (s1 + read_u8(buf, i)) % mod_a
+        s2 = (s2 + s1) % mod_a
+        i += 1
+    }
+
+    let ~steps = 1
+    let ~matches = 0
+    given ((s2 << 16) | s1) == adler32_slice(buf, 0, w) {
+        matches += 1
+    }
+
+    // Slide window from pos = 1 to n - w in O(1) per byte
+    let ~pos = 1
+    while pos <= n - w {
+        let out_b = read_u8(buf, pos - 1)
+        let in_b = read_u8(buf, pos + w - 1)
+        s1 = (s1 - out_b + in_b) % mod_a
+        given s1 < 0 { s1 += mod_a }
+        s2 = (s2 - w * out_b + s1 - 1) % mod_a
+        given s2 < 0 { s2 += mod_a }
+
+        let rolled = (s2 << 16) | s1
+        let exact = adler32_slice(buf, pos, w)
+        steps += 1
+        given rolled == exact { matches += 1 }
+        pos += 1
+    }
+
+    let final_chk = (s2 << 16) | s1
+    free(buf)
+
+    println("063: Adler-32 Rolling Checksum (window = 12, len = 64)")
+    print("windows evaluated: ")
+    println_int(steps)
+    print("O(1) rolling vs full recompute matches: ")
+    println_int(matches)
+    print("final window Adler-32 checksum: ")
+    println_int(final_chk)
+    give 0
+}

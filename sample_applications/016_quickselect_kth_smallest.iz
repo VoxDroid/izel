@@ -1,0 +1,71 @@
+draw std/io
+draw std/mem
+
+// 016: Quickselect (k-th Order Statistic) over std/mem array.
+// Finds exact 0th (min), median, 75th percentile, and max elements without full sorting.
+
+forge swap(arr: ptr, i: int, j: int) {
+    let tmp = read_i32(arr, i)
+    write_i32(arr, i, read_i32(arr, j))
+    write_i32(arr, j, tmp)
+}
+
+forge partition(arr: ptr, lo: int, hi: int) -> int {
+    let pivot = read_i32(arr, hi)
+    let ~i = lo
+    let ~j = lo
+    while j < hi {
+        given read_i32(arr, j) <= pivot {
+            swap(arr, i, j)
+            i += 1
+        }
+        j += 1
+    }
+    swap(arr, i, hi)
+    give i
+}
+
+forge quickselect(arr: ptr, n: int, k: int) -> int {
+    let ~lo = 0
+    let ~hi = n - 1
+    while lo <= hi {
+        let p = partition(arr, lo, hi)
+        given p == k {
+            give read_i32(arr, p)
+        }
+        given k < p {
+            hi = p - 1
+        } else {
+            lo = p + 1
+        }
+    }
+    give read_i32(arr, k)
+}
+
+forge main() -> int {
+    let n = 41
+    let arr = alloc(n * 4)
+    let ~i = 0
+    while i < n {
+        // Scrambled permutation of 0..40 scaled by 10
+        write_i32(arr, i, ((i * 17 + 7) % n) * 10)
+        i += 1
+    }
+
+    let p0 = quickselect(arr, n, 0)
+    let p50 = quickselect(arr, n, 20)
+    let p75 = quickselect(arr, n, 30)
+    let p100 = quickselect(arr, n, 40)
+    free(arr)
+
+    println("016: Quickselect k-th Order Statistics (n = 41)")
+    print("k=0 (min, expected 0): ")
+    println_int(p0)
+    print("k=20 (median, expected 200): ")
+    println_int(p50)
+    print("k=30 (p75, expected 300): ")
+    println_int(p75)
+    print("k=40 (max, expected 400): ")
+    println_int(p100)
+    give 0
+}

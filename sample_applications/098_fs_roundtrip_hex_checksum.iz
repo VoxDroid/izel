@@ -1,0 +1,47 @@
+draw std/io
+draw std/fs
+
+// 098: Real File System & Hex-Byte Round-Trip Verification via std/fs & std/io.
+// Writes a payload to /tmp, appends a second line, reads back text & hex bytes, checks lengths, and removes file.
+
+forge main() -> int {
+    let path = "/tmp/izel_sample_098_roundtrip.txt"
+    let w1 = write_checked(path, "IZEL-FS-")
+    let w2 = append(path, "OK42")
+    let present_before = file_exists(path)
+
+    let content = read_to_string_checked(path)
+    let text_len = str_len(content)
+    let hex_dump = read_file_bytes_hex(path)
+    let hex_len = str_len(hex_dump)
+
+    // Verify first byte 'I' (73) and last byte '2' (50)
+    let first_b = str_byte_at(content, 0)
+    let last_b = str_byte_at(content, text_len - 1)
+
+    let removed = remove(path)
+    let present_after = file_exists(path)
+
+    println("098: std/fs File & Hex-Byte Round-Trip Verification")
+    print("write_checked bytes written (expected 8): ")
+    println_int(w1)
+    print("append bytes written (expected 4): ")
+    println_int(w2)
+    print("file exists before cleanup (1=yes): ")
+    println_int(present_before)
+    print("read-back text length (expected 12): ")
+    println_int(text_len)
+    print("hex dump length (2 * 12 = 24): ")
+    println_int(hex_len)
+    print("first/last ASCII bytes match 'I'/'2' (1=yes): ")
+    given first_b == 73 {
+        given last_b == 50 { println_int(1) } else { println_int(0) }
+    } else {
+        println_int(0)
+    }
+    print("remove status (0=ok): ")
+    println_int(removed)
+    print("file exists after cleanup (0=no): ")
+    println_int(present_after)
+    give 0
+}

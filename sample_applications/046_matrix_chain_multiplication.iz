@@ -1,0 +1,70 @@
+draw std/io
+draw std/mem
+
+// 046: Matrix Chain Multiplication Interval DP (CLRS 6-Matrix Benchmark).
+// Dimensions: [30, 35, 15, 5, 10, 20, 25] -> optimal scalar multiplications = 15,125.
+
+forge main() -> int {
+    let n = 6
+    let dims: ptr = alloc((n + 1) * 4)
+    write_i32(dims, 0, 30)
+    write_i32(dims, 1, 35)
+    write_i32(dims, 2, 15)
+    write_i32(dims, 3, 5)
+    write_i32(dims, 4, 10)
+    write_i32(dims, 5, 20)
+    write_i32(dims, 6, 25)
+
+    let inf = 1000000000
+    let dp: ptr = zero_alloc(n * n * 4)
+    let split: ptr = zero_alloc(n * n * 4)
+
+    let ~chain_len = 2
+    while chain_len <= n {
+        let ~i = 0
+        while i <= n - chain_len {
+            let j = i + chain_len - 1
+            write_i32(dp, i * n + j, inf)
+            let ~k = i
+            while k < j {
+                let left_c = read_i32(dp, i * n + k)
+                let right_c = read_i32(dp, (k + 1) * n + j)
+                let mul_c = read_i32(dims, i) * read_i32(dims, k + 1) * read_i32(dims, j + 1)
+                let total = left_c + right_c + mul_c
+                given total < read_i32(dp, i * n + j) {
+                    write_i32(dp, i * n + j, total)
+                    write_i32(split, i * n + j, k)
+                }
+                k += 1
+            }
+            i += 1
+        }
+        chain_len += 1
+    }
+
+    let opt_ops = read_i32(dp, 0 * n + (n - 1))
+    let root_split = read_i32(split, 0 * n + (n - 1))
+
+    // Naive left-to-right parenthesization cost for comparison
+    let ~naive_ops = 0
+    let ~idx = 1
+    while idx < n {
+        naive_ops += read_i32(dims, 0) * read_i32(dims, idx) * read_i32(dims, idx + 1)
+        idx += 1
+    }
+
+    free(dims)
+    free(dp)
+    free(split)
+
+    println("046: Matrix Chain Multiplication Interval DP (6 Matrices)")
+    print("optimal scalar multiplications (expected 15125): ")
+    println_int(opt_ops)
+    print("root split index k (expected 2): ")
+    println_int(root_split)
+    print("naive left-to-right multiplications: ")
+    println_int(naive_ops)
+    print("multiplications saved: ")
+    println_int(naive_ops - opt_ops)
+    give 0
+}

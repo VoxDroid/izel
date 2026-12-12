@@ -1,0 +1,75 @@
+draw std/io
+
+// 100: Stage-3 Self-Hosted Compiler Verification Suite (Fibonacci, GCD, Checksum & Witness).
+// Designed to compile and execute identically on BOTH the Rust reference compiler (`izelc --run`)
+// AND the self-hosted Stage-3 Izel compiler (`tools/bootstrap/stage3_suite.sh`).
+
+shape ParityCertified {}
+
+forge compute_gcd(a_in: int, b_in: int) -> int {
+    let ~a = a_in
+    let ~b = b_in
+    while b != 0 {
+        let r = a % b
+        a = b
+        b = r
+    }
+    give a
+}
+
+forge compute_fib(n: int) -> int {
+    given n <= 1 { give n }
+    let ~a = 0
+    let ~b = 1
+    let ~i = 2
+    while i <= n {
+        let nxt = a + b
+        a = b
+        b = nxt
+        i += 1
+    }
+    give b
+}
+
+forge compute_checksum(limit: int) -> int {
+    let ~acc = 17
+    zone mix_zone {
+        let ~i = 1
+        while i <= limit {
+            acc = (acc * 31 + i * 7) % 1000003
+            i += 1
+        }
+    }
+    give acc
+}
+
+@proof forge certify_parity() -> Witness<ParityCertified> {
+    Witness::<ParityCertified>::new()
+}
+
+forge finalize_score(fib20: int, g: int, chk: int, _w: Witness<ParityCertified>) -> int {
+    let ~passed = 0
+    given fib20 == 6765 { passed += 1 }
+    given g == 21 { passed += 1 }
+    given chk > 0 { passed += 1 }
+    give passed
+}
+
+forge main() -> int {
+    let fib20 = compute_fib(20)
+    let g = compute_gcd(1071, 462)
+    let chk = compute_checksum(32)
+    let w = certify_parity()
+    let passed = finalize_score(fib20, g, chk, w)
+
+    println("100: Stage-3 Self-Hosted Verification (Fib + GCD + Checksum + Witness)")
+    println("fib(20):")
+    println_int(fib20)
+    println("gcd(1071, 462):")
+    println_int(g)
+    println("checksum(32):")
+    println_int(chk)
+    println("invariants passed (of 3):")
+    println_int(passed)
+    give 0
+}

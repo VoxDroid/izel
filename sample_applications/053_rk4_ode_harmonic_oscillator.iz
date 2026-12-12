@@ -1,0 +1,75 @@
+draw std/io
+draw std/math
+
+// 053: 4th-Order Runge-Kutta (RK4) Integrator for a Damped Harmonic Oscillator.
+// ODE: x' = v, v' = -k*x - c*v (with k = 4.0, c = 0.25, x0 = 1.0, v0 = 0.0).
+// Verifies strict mechanical energy decay over 400 time steps (dt = 0.025).
+
+forge main() -> int {
+    let k = to_f64(4)
+    let c = to_f64(1) / to_f64(4)
+    let dt = to_f64(1) / to_f64(40)
+    let half = to_f64(1) / to_f64(2)
+    let two = to_f64(2)
+    let six = to_f64(6)
+
+    let ~x = to_f64(1)
+    let ~v = to_f64(0)
+    let e0 = half * v * v + half * k * x * x
+    let ~prev_e = e0
+    let ~monotone_decay = 1
+    let ~zero_crossings = 0
+
+    let ~step = 0
+    while step < 400 {
+        let prev_x = x
+
+        let k1x = v
+        let k1v = (to_f64(0) - k * x) - c * v
+
+        let x2 = x + half * dt * k1x
+        let v2 = v + half * dt * k1v
+        let k2x = v2
+        let k2v = (to_f64(0) - k * x2) - c * v2
+
+        let x3 = x + half * dt * k2x
+        let v3 = v + half * dt * k2v
+        let k3x = v3
+        let k3v = (to_f64(0) - k * x3) - c * v3
+
+        let x4 = x + dt * k3x
+        let v4 = v + dt * k3v
+        let k4x = v4
+        let k4v = (to_f64(0) - k * x4) - c * v4
+
+        x = x + (dt / six) * (k1x + two * k2x + two * k3x + k4x)
+        v = v + (dt / six) * (k1v + two * k2v + two * k3v + k4v)
+
+        given prev_x > to_f64(0) {
+            given x <= to_f64(0) { zero_crossings += 1 }
+        }
+        given prev_x < to_f64(0) {
+            given x >= to_f64(0) { zero_crossings += 1 }
+        }
+
+        let e = half * v * v + half * k * x * x
+        given e > prev_e {
+            monotone_decay = 0
+        }
+        prev_e = e
+        step += 1
+    }
+
+    println("053: RK4 Damped Harmonic Oscillator (400 steps, t = 10.0s)")
+    print("initial mechanical energy E(0): ")
+    println_f64(e0)
+    print("final mechanical energy E(10): ")
+    println_f64(prev_e)
+    print("final position x(10): ")
+    println_f64(x)
+    print("zero crossings observed: ")
+    println_int(zero_crossings)
+    print("monotonic energy decay verified (1=yes): ")
+    println_int(monotone_decay)
+    give 0
+}

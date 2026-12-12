@@ -1,0 +1,95 @@
+draw std/io
+draw std/mem
+
+// 012: Bottom-Up Iterative Merge Sort with Inversion Counter.
+// Merges runs using an auxiliary std/mem scratch buffer and verifies sortedness.
+
+forge merge_runs(arr: ptr, aux: ptr, left: int, mid: int, right: int) -> int {
+    let ~i = left
+    let ~j = mid
+    let ~k = left
+    let ~inversions = 0
+    while i < mid {
+        given j < right {
+            given read_i32(arr, i) <= read_i32(arr, j) {
+                write_i32(aux, k, read_i32(arr, i))
+                i += 1
+            } else {
+                write_i32(aux, k, read_i32(arr, j))
+                inversions += (mid - i)
+                j += 1
+            }
+            k += 1
+        } else {
+            write_i32(aux, k, read_i32(arr, i))
+            i += 1
+            k += 1
+        }
+    }
+    while j < right {
+        write_i32(aux, k, read_i32(arr, j))
+        j += 1
+        k += 1
+    }
+    let ~p = left
+    while p < right {
+        write_i32(arr, p, read_i32(aux, p))
+        p += 1
+    }
+    give inversions
+}
+
+forge mergesort_bottom_up(arr: ptr, n: int) -> int {
+    let aux = alloc(n * 4)
+    let ~total_inv = 0
+    let ~width = 1
+    while width < n {
+        let ~left = 0
+        while left < n {
+            let ~mid = left + width
+            given mid > n { mid = n }
+            let ~right = left + 2 * width
+            given right > n { right = n }
+            total_inv += merge_runs(arr, aux, left, mid, right)
+            left += 2 * width
+        }
+        width = width * 2
+    }
+    free(aux)
+    give total_inv
+}
+
+forge main() -> int {
+    let n = 48
+    let arr = alloc(n * 4)
+    // Reverse-ordered with periodic perturbations
+    let ~i = 0
+    while i < n {
+        write_i32(arr, i, (n - i) * 3 + (i % 5))
+        i += 1
+    }
+
+    let inv = mergesort_bottom_up(arr, n)
+    let ~sorted = 1
+    i = 1
+    while i < n {
+        given read_i32(arr, i - 1) > read_i32(arr, i) {
+            sorted = 0
+        }
+        i += 1
+    }
+    let first = read_i32(arr, 0)
+    let last = read_i32(arr, n - 1)
+    free(arr)
+
+    println("012: Bottom-Up Merge Sort & Inversion Counter (n = 48)")
+    print("inversions counted during merge: ")
+    println_int(inv)
+    print("sorted invariant (1=yes): ")
+    println_int(sorted)
+    print("first element: ")
+    println_int(first)
+    print("last element: ")
+    println_int(last)
+    give 0
+}

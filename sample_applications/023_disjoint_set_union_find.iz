@@ -1,0 +1,93 @@
+draw std/io
+draw std/mem
+
+// 023: Disjoint Set Union (Union-Find) with Path Compression & Union by Rank.
+// Tracks connected components across 32 vertices under a sequence of edge unions.
+
+forge uf_find(parent: ptr, x_in: int) -> int {
+    let ~root = x_in
+    while read_i32(parent, root) != root {
+        root = read_i32(parent, root)
+    }
+    // Path compression pass
+    let ~cur = x_in
+    while cur != root {
+        let nxt = read_i32(parent, cur)
+        write_i32(parent, cur, root)
+        cur = nxt
+    }
+    give root
+}
+
+forge uf_union(parent: ptr, rank: ptr, a: int, b: int) -> int {
+    let ra = uf_find(parent, a)
+    let rb = uf_find(parent, b)
+    given ra == rb { give 0 }
+    let rka = read_i32(rank, ra)
+    let rkb = read_i32(rank, rb)
+    given rka < rkb {
+        write_i32(parent, ra, rb)
+    } else {
+        given rka > rkb {
+            write_i32(parent, rb, ra)
+        } else {
+            write_i32(parent, rb, ra)
+            write_i32(rank, ra, rka + 1)
+        }
+    }
+    give 1
+}
+
+forge main() -> int {
+    let n = 32
+    let parent = alloc(n * 4)
+    let rank = zero_alloc(n * 4)
+    let ~i = 0
+    while i < n {
+        write_i32(parent, i, i)
+        i += 1
+    }
+
+    let ~components = n
+    let ~redundant_edges = 0
+
+    // Connect 4 disjoint chains of 8 nodes each: [0..7], [8..15], [16..23], [24..31]
+    let ~g = 0
+    while g < 4 {
+        let base = g * 8
+        let ~k = 0
+        while k < 7 {
+            given uf_union(parent, rank, base + k, base + k + 1) == 1 {
+                components -= 1
+            }
+            k += 1
+        }
+        // Add cycle edge inside each component (should be redundant)
+        given uf_union(parent, rank, base, base + 7) == 0 {
+            redundant_edges += 1
+        }
+        g += 1
+    }
+
+    // Bridge group 0 and group 2
+    given uf_union(parent, rank, 3, 19) == 1 {
+        components -= 1
+    }
+
+    let same_0_23 = uf_find(parent, 0) == uf_find(parent, 23)
+    let same_0_12 = uf_find(parent, 0) == uf_find(parent, 12)
+
+    free(parent)
+    free(rank)
+
+    println("023: Disjoint Set Union (Path Compression & Union by Rank)")
+    print("final connected components (expected 3): ")
+    println_int(components)
+    print("redundant cycle edges detected: ")
+    println_int(redundant_edges)
+    print("nodes 0 and 23 connected (1=yes): ")
+    given same_0_23 { println_int(1) } else { println_int(0) }
+    print("nodes 0 and 12 connected (0=no): ")
+    given same_0_12 { println_int(1) } else { println_int(0) }
+    give 0
+}

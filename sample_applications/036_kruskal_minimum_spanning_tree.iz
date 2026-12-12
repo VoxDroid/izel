@@ -1,0 +1,104 @@
+draw std/io
+draw std/mem
+
+// 036: Kruskal's Minimum Spanning Tree (Edge Sort + Union-Find) on a 7-Node Weighted Graph.
+
+forge uf_find(par: ptr, x_in: int) -> int {
+    let ~x = x_in
+    while read_i32(par, x) != x {
+        x = read_i32(par, x)
+    }
+    give x
+}
+
+forge set_edge(eu: ptr, ev: ptr, ew: ptr, idx: int, u: int, v: int, w: int) {
+    write_i32(eu, idx, u)
+    write_i32(ev, idx, v)
+    write_i32(ew, idx, w)
+}
+
+forge sort_edges(eu: ptr, ev: ptr, ew: ptr, m: int) {
+    let ~i = 1
+    while i < m {
+        let ku = read_i32(eu, i)
+        let kv = read_i32(ev, i)
+        let kw = read_i32(ew, i)
+        let ~j = i - 1
+        while j >= 0 {
+            given read_i32(ew, j) > kw {
+                write_i32(eu, j + 1, read_i32(eu, j))
+                write_i32(ev, j + 1, read_i32(ev, j))
+                write_i32(ew, j + 1, read_i32(ew, j))
+                j -= 1
+            } else {
+                break
+            }
+        }
+        write_i32(eu, j + 1, ku)
+        write_i32(ev, j + 1, kv)
+        write_i32(ew, j + 1, kw)
+        i += 1
+    }
+}
+
+forge main() -> int {
+    let n = 7
+    let m = 11
+    let eu = alloc(m * 4)
+    let ev = alloc(m * 4)
+    let ew = alloc(m * 4)
+    let par = alloc(n * 4)
+
+    let ~i = 0
+    while i < n {
+        write_i32(par, i, i)
+        i += 1
+    }
+
+    set_edge(eu, ev, ew, 0, 0, 1, 7)
+    set_edge(eu, ev, ew, 1, 0, 3, 5)
+    set_edge(eu, ev, ew, 2, 1, 2, 8)
+    set_edge(eu, ev, ew, 3, 1, 3, 9)
+    set_edge(eu, ev, ew, 4, 1, 4, 7)
+    set_edge(eu, ev, ew, 5, 2, 4, 5)
+    set_edge(eu, ev, ew, 6, 3, 4, 15)
+    set_edge(eu, ev, ew, 7, 3, 5, 6)
+    set_edge(eu, ev, ew, 8, 4, 5, 8)
+    set_edge(eu, ev, ew, 9, 4, 6, 9)
+    set_edge(eu, ev, ew, 10, 5, 6, 11)
+
+    sort_edges(eu, ev, ew, m)
+
+    let ~mst_weight = 0
+    let ~edges_used = 0
+    let ~max_mst_edge = 0
+    i = 0
+    while i < m {
+        let u = read_i32(eu, i)
+        let v = read_i32(ev, i)
+        let w = read_i32(ew, i)
+        let ru = uf_find(par, u)
+        let rv = uf_find(par, v)
+        given ru != rv {
+            write_i32(par, ru, rv)
+            mst_weight += w
+            edges_used += 1
+            given w > max_mst_edge { max_mst_edge = w }
+        }
+        i += 1
+    }
+
+    free(eu)
+    free(ev)
+    free(ew)
+    free(par)
+
+    println("036: Kruskal Minimum Spanning Tree (7-Node Graph)")
+    print("MST edges selected (expected 6): ")
+    println_int(edges_used)
+    print("total MST weight (expected 39): ")
+    println_int(mst_weight)
+    print("bottleneck (heaviest) MST edge: ")
+    println_int(max_mst_edge)
+    give 0
+}

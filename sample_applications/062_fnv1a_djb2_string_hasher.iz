@@ -1,0 +1,62 @@
+draw std/io
+
+// 062: FNV-1a (32-bit) & DJB2 Byte-String Hashers with Avalanche Bit-Difference Measurement.
+
+forge fnv1a_32(s: str) -> int {
+    // 0x811C9DC5 == -2128831035 in signed i32; prime = 16777619
+    let ~h = -2128831035
+    let prime = 16777619
+    let n = str_len(s)
+    let ~i = 0
+    while i < n {
+        let b = str_byte_at(s, i) & 255
+        h = (h ^ b) * prime
+        i += 1
+    }
+    give h
+}
+
+forge djb2_32(s: str) -> int {
+    let ~h = 5381
+    let n = str_len(s)
+    let ~i = 0
+    while i < n {
+        let b = str_byte_at(s, i) & 255
+        h = ((h << 5) + h) + b
+        i += 1
+    }
+    give h
+}
+
+forge popcount32(x_in: int) -> int {
+    let ~x = x_in
+    let ~cnt = 0
+    let ~i = 0
+    while i < 32 {
+        given (x & 1) != 0 { cnt += 1 }
+        x = (x >> 1) & 2147483647
+        i += 1
+    }
+    give cnt
+}
+
+forge main() -> int {
+    let f1 = fnv1a_32("izel_systems_lang")
+    let f2 = fnv1a_32("izel_systems_lanh")
+    let d1 = djb2_32("izel_systems_lang")
+    let d2 = djb2_32("izel_systems_lanh")
+
+    let fnv_bits = popcount32(f1 ^ f2)
+    let djb_bits = popcount32(d1 ^ d2)
+
+    println("062: FNV-1a & DJB2 Byte-String Hashers (Avalanche Test)")
+    print("FNV-1a('izel_systems_lang'): ")
+    println_int(f1)
+    print("FNV-1a 1-bit input flip -> output bits changed (of 32): ")
+    println_int(fnv_bits)
+    print("DJB2('izel_systems_lang'): ")
+    println_int(d1)
+    print("DJB2 1-bit input flip -> output bits changed (of 32): ")
+    println_int(djb_bits)
+    give 0
+}

@@ -109,7 +109,7 @@ bash tools/ci/with_llvm_env.sh cargo run -p izel_driver -- examples/hello.iz --r
 cargo run -p izel_driver -- fmt examples/hello.iz
 
 # Run a verified sample application
-bash tools/ci/with_llvm_env.sh cargo run -p izel_driver -- sample_applications/001_budget_forecast_calculator.iz --run
+bash tools/ci/with_llvm_env.sh cargo run -p izel_driver -- sample_applications/001_sieve_of_eratosthenes.iz --run
 
 # Create and build a package with izel_pm
 cargo run -p izel_pm -- new demo --bin
@@ -132,7 +132,7 @@ bash tools/ci/with_llvm_env.sh cargo test --workspace
 ## Examples & 100 Sample Applications
 
 - **Feature examples** (`examples/`): [`examples/README.md`](examples/README.md) — includes `showcase_pipeline.iz`, `advanced_witness_pipeline.iz`, `advanced_zone_arena.iz`, `advanced_shapes_ward.iz`, `effects_valid.iz`, `contracts_valid.iz`, `witness_valid.iz`, `zones_valid.iz`, and negative diagnostic fixtures (`borrow_error.iz`, `move_error.iz`).
-- **100 Sample Applications** (`sample_applications/`): Practical finance, operations, engineering, planning, and `std/tui` programs verified with `izelc --run`. Start with [`sample_applications/README.md`](sample_applications/README.md) or browse them online at **[voxdroid.github.io/izel/examples](https://voxdroid.github.io/izel/examples/)**.
+- **100 Sample Applications** (`sample_applications/`): 100 real algorithms, data structures, graphs, DP, numerical/SIMD kernels, parsers, simulations, and Izel core feature programs (`zone`, `@proof`/`Witness<T>`, `std/fs`, `flow`/`tide`) verified 100/100 with `izelc --run`. Start with [`sample_applications/README.md`](sample_applications/README.md) or browse them online at **[voxdroid.github.io/izel/examples](https://voxdroid.github.io/izel/examples/)**.
 
 ---
 

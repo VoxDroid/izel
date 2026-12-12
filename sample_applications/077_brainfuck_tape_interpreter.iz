@@ -1,0 +1,72 @@
+draw std/io
+draw std/mem
+
+// 077: Brainfuck Tape Virtual Machine with Precomputed Bracket Jump Table.
+// Executes a Brainfuck program that computes 7 * 6 = 42 in cell[1] and 5 + 8 = 13 in cell[2].
+
+forge main() -> int {
+    // Program:
+    //   cell[0] = 7; loop: cell[1] += 6, cell[0] -= 1  -> cell[1] = 42
+    //   cell[2] = 5; cell[3] = 8; loop: cell[2] += 1, cell[3] -= 1 -> cell[2] = 13
+    let prog = "+++++++[>++++++<-]>>+++++>++++++++[<+>-]"
+    let plen = str_len(prog)
+
+    let jump: ptr = zero_alloc(plen * 4)
+    let stack: ptr = alloc(plen * 4)
+    let ~sp = 0
+    let ~i = 0
+    while i < plen {
+        let c = str_byte_at(prog, i)
+        given c == 91 {
+            write_i32(stack, sp, i)
+            sp += 1
+        }
+        given c == 93 {
+            sp -= 1
+            let open_pos = read_i32(stack, sp)
+            write_i32(jump, open_pos, i)
+            write_i32(jump, i, open_pos)
+        }
+        i += 1
+    }
+
+    let tape: ptr = zero_alloc(64 * 4)
+    let ~ip = 0
+    let ~dp = 0
+    let ~steps = 0
+
+    while ip < plen {
+        let op = str_byte_at(prog, ip)
+        steps += 1
+        given op == 62 { dp += 1 }
+        given op == 60 { dp -= 1 }
+        given op == 43 { write_i32(tape, dp, read_i32(tape, dp) + 1) }
+        given op == 45 { write_i32(tape, dp, read_i32(tape, dp) - 1) }
+        given op == 91 {
+            given read_i32(tape, dp) == 0 {
+                ip = read_i32(jump, ip)
+            }
+        }
+        given op == 93 {
+            given read_i32(tape, dp) != 0 {
+                ip = read_i32(jump, ip)
+            }
+        }
+        ip += 1
+    }
+
+    let cell1 = read_i32(tape, 1)
+    let cell2 = read_i32(tape, 2)
+    free(jump)
+    free(stack)
+    free(tape)
+
+    println("077: Brainfuck Tape Interpreter (Precomputed Jump Table)")
+    print("instructions executed: ")
+    println_int(steps)
+    print("cell[1] = 7 * 6 (expected 42): ")
+    println_int(cell1)
+    print("cell[2] = 5 + 8 (expected 13): ")
+    println_int(cell2)
+    give 0
+}

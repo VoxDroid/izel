@@ -1,0 +1,85 @@
+draw std/io
+draw std/mem
+
+// 071: Knuth-Morris-Pratt (KMP) Substring Search with Prefix-Function Failure Table.
+// Counts all (including overlapping) occurrences of a pattern in a text in O(n + m) time.
+
+forge build_lps(pat: str, lps: ptr) {
+    let m = str_len(pat)
+    write_i32(lps, 0, 0)
+    let ~len = 0
+    let ~i = 1
+    while i < m {
+        given str_byte_at(pat, i) == str_byte_at(pat, len) {
+            len += 1
+            write_i32(lps, i, len)
+            i += 1
+        } else {
+            given len != 0 {
+                len = read_i32(lps, len - 1)
+            } else {
+                write_i32(lps, i, 0)
+                i += 1
+            }
+        }
+    }
+}
+
+forge kmp_count(text: str, pat: str, first_pos_out: ptr) -> int {
+    let n = str_len(text)
+    let m = str_len(pat)
+    let lps: ptr = zero_alloc(m * 4)
+    build_lps(pat, lps)
+
+    write_i32(first_pos_out, 0, -1)
+    let ~i = 0
+    let ~j = 0
+    let ~hits = 0
+    while i < n {
+        given str_byte_at(text, i) == str_byte_at(pat, j) {
+            i += 1
+            j += 1
+            given j == m {
+                given hits == 0 {
+                    write_i32(first_pos_out, 0, i - j)
+                }
+                hits += 1
+                j = read_i32(lps, j - 1)
+            }
+        } else {
+            given j != 0 {
+                j = read_i32(lps, j - 1)
+            } else {
+                i += 1
+            }
+        }
+    }
+
+    free(lps)
+    give hits
+}
+
+forge main() -> int {
+    let first_out: ptr = alloc(4)
+    let c1 = kmp_count("ababcabcabababdababcab", "ababc", first_out)
+    let p1 = read_i32(first_out, 0)
+
+    let c2 = kmp_count("aaaaaaaaaa", "aaa", first_out)
+    let p2 = read_i32(first_out, 0)
+
+    let c3 = kmp_count("izel compiler pipeline", "rust", first_out)
+    free(first_out)
+
+    println("071: Knuth-Morris-Pratt (KMP) Substring Search")
+    print("matches of 'ababc' (expected 2): ")
+    println_int(c1)
+    print("first match index (expected 0): ")
+    println_int(p1)
+    print("overlapping matches of 'aaa' in 10 'a's (expected 8): ")
+    println_int(c2)
+    print("first overlap index (expected 0): ")
+    println_int(p2)
+    print("absent pattern 'rust' matches (expected 0): ")
+    println_int(c3)
+    give 0
+}

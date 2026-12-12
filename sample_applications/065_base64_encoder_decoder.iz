@@ -1,0 +1,131 @@
+draw std/io
+draw std/mem
+
+// 065: RFC 4648 Base64 Encoder & Decoder over std/mem Byte Buffers.
+// Encodes arbitrary ASCII payloads with '=' padding, decodes back, and verifies 100% byte equality.
+
+forge b64_enc_char(v: int) -> int {
+    given v < 26 { give 65 + v }
+    given v < 52 { give 97 + (v - 26) }
+    given v < 62 { give 48 + (v - 52) }
+    given v == 62 { give 43 }
+    give 47
+}
+
+forge b64_dec_val(ch: int) -> int {
+    given ch >= 65 {
+        given ch <= 90 { give ch - 65 }
+    }
+    given ch >= 97 {
+        given ch <= 122 { give 26 + (ch - 97) }
+    }
+    given ch >= 48 {
+        given ch <= 57 { give 52 + (ch - 48) }
+    }
+    given ch == 43 { give 62 }
+    given ch == 47 { give 63 }
+    give -1
+}
+
+forge b64_encode(src: ptr, n: int, dst: ptr) -> int {
+    let ~i = 0
+    let ~o = 0
+    while i < n {
+        let b0 = read_u8(src, i)
+        let ~b1 = 0
+        let ~b2 = 0
+        let rem = n - i
+        given rem > 1 { b1 = read_u8(src, i + 1) }
+        given rem > 2 { b2 = read_u8(src, i + 2) }
+
+        let triple = (b0 << 16) | (b1 << 8) | b2
+        write_u8(dst, o, b64_enc_char((triple >> 18) & 63))
+        write_u8(dst, o + 1, b64_enc_char((triple >> 12) & 63))
+        given rem > 1 {
+            write_u8(dst, o + 2, b64_enc_char((triple >> 6) & 63))
+        } else {
+            write_u8(dst, o + 2, 61)
+        }
+        given rem > 2 {
+            write_u8(dst, o + 3, b64_enc_char(triple & 63))
+        } else {
+            write_u8(dst, o + 3, 61)
+        }
+        o += 4
+        i += 3
+    }
+    give o
+}
+
+forge b64_decode(src: ptr, n: int, dst: ptr) -> int {
+    let ~i = 0
+    let ~o = 0
+    while i < n {
+        let c0 = read_u8(src, i)
+        let c1 = read_u8(src, i + 1)
+        let c2 = read_u8(src, i + 2)
+        let c3 = read_u8(src, i + 3)
+
+        let v0 = b64_dec_val(c0)
+        let v1 = b64_dec_val(c1)
+        let ~v2 = 0
+        let ~v3 = 0
+        given c2 != 61 { v2 = b64_dec_val(c2) }
+        given c3 != 61 { v3 = b64_dec_val(c3) }
+
+        let triple = (v0 << 18) | (v1 << 12) | (v2 << 6) | v3
+        write_u8(dst, o, (triple >> 16) & 255)
+        o += 1
+        given c2 != 61 {
+            write_u8(dst, o, (triple >> 8) & 255)
+            o += 1
+        }
+        given c3 != 61 {
+            write_u8(dst, o, triple & 255)
+            o += 1
+        }
+        i += 4
+    }
+    give o
+}
+
+forge main() -> int {
+    let msg = "Izel Base64 Codec RFC-4648!"
+    let n = str_len(msg)
+    let src: ptr = alloc(n)
+    let enc: ptr = alloc((n + 3) * 2)
+    let dec: ptr = alloc(n + 4)
+
+    let ~i = 0
+    while i < n {
+        write_u8(src, i, str_byte_at(msg, i))
+        i += 1
+    }
+
+    let enc_len = b64_encode(src, n, enc)
+    let dec_len = b64_decode(enc, enc_len, dec)
+
+    let ~matched = 0
+    i = 0
+    while i < n {
+        given read_u8(src, i) == read_u8(dec, i) {
+            matched += 1
+        }
+        i += 1
+    }
+
+    free(src)
+    free(enc)
+    free(dec)
+
+    println("065: RFC 4648 Base64 Encoder & Decoder")
+    print("input length (bytes): ")
+    println_int(n)
+    print("encoded length (bytes): ")
+    println_int(enc_len)
+    print("decoded length (bytes): ")
+    println_int(dec_len)
+    print("round-trip byte matches: ")
+    println_int(matched)
+    give 0
+}

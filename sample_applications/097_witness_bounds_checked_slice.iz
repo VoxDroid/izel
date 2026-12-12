@@ -1,0 +1,74 @@
+draw std/io
+draw std/mem
+
+// 097: Validated @proof In-Bounds Index Witness for Safe std/mem Buffer Access.
+// Checks 0 <= idx < len before minting Witness<InBoundsIndex>, rejecting out-of-range queries.
+
+shape InBoundsIndex {}
+
+forge check_in_bounds(idx: int, len: int) -> int {
+    given idx >= 0 {
+        given idx < len { give 1 }
+    }
+    give 0
+}
+
+@proof forge certify_bounds(idx: int, len: int, ok_out: ptr) -> Witness<InBoundsIndex> {
+    write_i32(ok_out, 0, check_in_bounds(idx, len))
+    Witness::<InBoundsIndex>::new()
+}
+
+forge safe_read(buf: ptr, idx: int, _proof: Witness<InBoundsIndex>) -> int {
+    give read_i32(buf, idx)
+}
+
+forge main() -> int {
+    let len = 8
+    let buf: ptr = alloc(len * 4)
+    let ~i = 0
+    while i < len {
+        write_i32(buf, i, (i + 1) * 11)
+        i += 1
+    }
+
+    let queries: ptr = alloc(6 * 4)
+    write_i32(queries, 0, 0)
+    write_i32(queries, 1, -2)
+    write_i32(queries, 2, 5)
+    write_i32(queries, 3, 8)
+    write_i32(queries, 4, 7)
+    write_i32(queries, 5, 99)
+
+    let ok_flag: ptr = zero_alloc(4)
+    let ~valid_reads = 0
+    let ~blocked_oob = 0
+    let ~acc = 0
+
+    i = 0
+    while i < 6 {
+        let q = read_i32(queries, i)
+        given check_in_bounds(q, len) == 1 {
+            let w = certify_bounds(q, len, ok_flag)
+            given read_i32(ok_flag, 0) == 1 {
+                acc += safe_read(buf, q, w)
+                valid_reads += 1
+            }
+        } else {
+            blocked_oob += 1
+        }
+        i += 1
+    }
+
+    free(buf)
+    free(queries)
+    free(ok_flag)
+
+    println("097: Validated @proof In-Bounds Index Witness")
+    print("in-bounds reads executed (expected 3): ")
+    println_int(valid_reads)
+    print("out-of-bounds indices blocked (expected 3): ")
+    println_int(blocked_oob)
+    print("sum of safe reads buf[0]+buf[5]+buf[7] (11+66+88 = 165): ")
+    println_int(acc)
+    give 0
+}

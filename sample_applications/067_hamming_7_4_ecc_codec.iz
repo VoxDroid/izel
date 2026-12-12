@@ -1,0 +1,77 @@
+draw std/io
+
+// 067: Hamming(7,4) Single-Bit Error-Correcting Code (ECC) Encoder & Syndrome Decoder.
+// Exhaustively tests all 16 4-bit nibbles x all 7 single-bit flip positions (112 corrupted cases).
+
+forge hamming74_encode(nib: int) -> int {
+    let d1 = (nib >> 3) & 1
+    let d2 = (nib >> 2) & 1
+    let d3 = (nib >> 1) & 1
+    let d4 = nib & 1
+
+    let p1 = d1 ^ d2 ^ d4
+    let p2 = d1 ^ d3 ^ d4
+    let p4 = d2 ^ d3 ^ d4
+
+    // Bit positions 1..7 stored in bits 0..6: [p1, p2, d1, p4, d2, d3, d4]
+    give p1 | (p2 << 1) | (d1 << 2) | (p4 << 3) | (d2 << 4) | (d3 << 5) | (d4 << 6)
+}
+
+forge hamming74_decode(code_in: int) -> int {
+    let ~c = code_in
+    let b1 = c & 1
+    let b2 = (c >> 1) & 1
+    let b3 = (c >> 2) & 1
+    let b4 = (c >> 3) & 1
+    let b5 = (c >> 4) & 1
+    let b6 = (c >> 5) & 1
+    let b7 = (c >> 6) & 1
+
+    let s1 = b1 ^ b3 ^ b5 ^ b7
+    let s2 = b2 ^ b3 ^ b6 ^ b7
+    let s4 = b4 ^ b5 ^ b6 ^ b7
+    let syndrome = s1 | (s2 << 1) | (s4 << 2)
+
+    given syndrome != 0 {
+        c = c ^ (1 << (syndrome - 1))
+    }
+
+    let d1 = (c >> 2) & 1
+    let d2 = (c >> 4) & 1
+    let d3 = (c >> 5) & 1
+    let d4 = (c >> 6) & 1
+    give (d1 << 3) | (d2 << 2) | (d3 << 1) | d4
+}
+
+forge main() -> int {
+    let ~clean_ok = 0
+    let ~flip_total = 0
+    let ~flip_corrected = 0
+
+    let ~nib = 0
+    while nib < 16 {
+        let enc = hamming74_encode(nib)
+        given hamming74_decode(enc) == nib {
+            clean_ok += 1
+        }
+        let ~pos = 0
+        while pos < 7 {
+            let corrupted = enc ^ (1 << pos)
+            flip_total += 1
+            given hamming74_decode(corrupted) == nib {
+                flip_corrected += 1
+            }
+            pos += 1
+        }
+        nib += 1
+    }
+
+    println("067: Hamming(7,4) Single-Bit Error-Correcting Code")
+    print("uncorrupted nibbles decoded (of 16): ")
+    println_int(clean_ok)
+    print("single-bit flip cases tested: ")
+    println_int(flip_total)
+    print("single-bit errors corrected (expected 112): ")
+    println_int(flip_corrected)
+    give 0
+}

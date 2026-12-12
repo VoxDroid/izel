@@ -1,0 +1,44 @@
+draw std/io
+
+// 048: Bitmask-Accelerated N-Queens Backtracking Solver (N = 1..10).
+// Counts exact distinct solutions using column, left-diagonal, and right-diagonal bitmasks.
+
+forge solve_nqueens(row: int, n: int, full_mask: int, cols: int, d1: int, d2: int) -> int {
+    given row == n {
+        give 1
+    }
+    let ~total = 0
+    let ~avail = full_mask & ((cols | d1 | d2) ^ full_mask)
+    while avail != 0 {
+        let bit = avail & (0 - avail)
+        avail = avail - bit
+        total += solve_nqueens(row + 1, n, full_mask, cols | bit, (d1 | bit) << 1, (d2 | bit) >> 1)
+    }
+    give total
+}
+
+forge count_nqueens(n: int) -> int {
+    let full = (1 << n) - 1
+    give solve_nqueens(0, n, full, 0, 0, 0)
+}
+
+forge main() -> int {
+    let q4 = count_nqueens(4)
+    let q6 = count_nqueens(6)
+    let q8 = count_nqueens(8)
+    let q9 = count_nqueens(9)
+    let q10 = count_nqueens(10)
+
+    println("048: Bitmask N-Queens Backtracking Solver")
+    print("N=4 solutions (expected 2): ")
+    println_int(q4)
+    print("N=6 solutions (expected 4): ")
+    println_int(q6)
+    print("N=8 solutions (expected 92): ")
+    println_int(q8)
+    print("N=9 solutions (expected 352): ")
+    println_int(q9)
+    print("N=10 solutions (expected 724): ")
+    println_int(q10)
+    give 0
+}

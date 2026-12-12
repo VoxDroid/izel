@@ -1,0 +1,45 @@
+draw std/io
+draw std/math
+
+// 060: Deterministic Monte Carlo Pi Estimation using Xorshift32 PRNG (100,000 samples).
+// Samples uniform points in [0, 1)^2 and estimates pi = 4 * inside / total.
+
+forge xorshift32(s_in: int) -> int {
+    let ~x = s_in
+    x = x ^ (x << 13)
+    x = x ^ ((x >> 17) & 32767)
+    x = x ^ (x << 5)
+    give x
+}
+
+forge main() -> int {
+    let samples = 100000
+    let mask = 65535
+    let scale = to_f64(65536)
+    let one = to_f64(1)
+
+    let ~state = 246353424
+    let ~inside = 0
+    let ~i = 0
+    while i < samples {
+        state = xorshift32(state)
+        let ux = state & mask
+        state = xorshift32(state)
+        let uy = state & mask
+        let fx = to_f64(ux) / scale
+        let fy = to_f64(uy) / scale
+        given fx * fx + fy * fy <= one {
+            inside += 1
+        }
+        i += 1
+    }
+
+    let pi_est = to_f64(4) * to_f64(inside) / to_f64(samples)
+
+    println("060: Monte Carlo Pi Estimation (Xorshift32, 100k Samples)")
+    print("points inside unit quarter-circle: ")
+    println_int(inside)
+    print("estimated pi: ")
+    println_f64(pi_est)
+    give 0
+}

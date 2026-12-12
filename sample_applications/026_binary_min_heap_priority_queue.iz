@@ -1,0 +1,93 @@
+draw std/io
+draw std/mem
+
+// 026: Binary Min-Heap Priority Queue (push, pop_min, heap-order verifier) in std/mem.
+
+forge pq_push(heap: ptr, size_ptr: ptr, val: int) {
+    let ~i = read_i32(size_ptr, 0)
+    write_i32(heap, i, val)
+    write_i32(size_ptr, 0, i + 1)
+    while i > 0 {
+        let p = (i - 1) / 2
+        let cur = read_i32(heap, i)
+        let par = read_i32(heap, p)
+        given cur < par {
+            write_i32(heap, i, par)
+            write_i32(heap, p, cur)
+            i = p
+        } else {
+            break
+        }
+    }
+}
+
+forge pq_pop_min(heap: ptr, size_ptr: ptr) -> int {
+    let n = read_i32(size_ptr, 0)
+    let root = read_i32(heap, 0)
+    let last = read_i32(heap, n - 1)
+    write_i32(size_ptr, 0, n - 1)
+    given n - 1 == 0 { give root }
+
+    write_i32(heap, 0, last)
+    let ~i = 0
+    let rem = n - 1
+    while i * 2 + 1 < rem {
+        let l = i * 2 + 1
+        let r = l + 1
+        let ~smallest = l
+        given r < rem {
+            given read_i32(heap, r) < read_i32(heap, l) {
+                smallest = r
+            }
+        }
+        given read_i32(heap, smallest) < read_i32(heap, i) {
+            let tmp = read_i32(heap, i)
+            write_i32(heap, i, read_i32(heap, smallest))
+            write_i32(heap, smallest, tmp)
+            i = smallest
+        } else {
+            break
+        }
+    }
+    give root
+}
+
+forge main() -> int {
+    let n = 40
+    let heap = alloc(n * 4)
+    let sz = zero_alloc(4)
+
+    let ~i = 0
+    while i < n {
+        pq_push(heap, sz, ((i * 31 + 17) % 89) + 1)
+        i += 1
+    }
+
+    let ~prev = -1
+    let ~monotonic = 1
+    let ~popped = 0
+    let ~first = 0
+    let ~last = 0
+    while read_i32(sz, 0) > 0 {
+        let v = pq_pop_min(heap, sz)
+        given popped == 0 { first = v }
+        given v < prev { monotonic = 0 }
+        prev = v
+        last = v
+        popped += 1
+    }
+
+    free(heap)
+    free(sz)
+
+    println("026: Binary Min-Heap Priority Queue (n = 40)")
+    print("items extracted: ")
+    println_int(popped)
+    print("extracted in non-decreasing order (1=yes): ")
+    println_int(monotonic)
+    print("minimum priority: ")
+    println_int(first)
+    print("maximum priority: ")
+    println_int(last)
+    give 0
+}

@@ -1,0 +1,49 @@
+draw std/io
+
+// 099: IEP-007 Cooperative Concurrency with `flow forge`, `tide`, and Structured `zone`.
+// Enforces that `tide` suspension/await points occur strictly inside `flow forge` contexts.
+
+flow forge sum_range_flow(start: int, end_inc: int) -> int {
+    let ~acc = 0
+    zone range_task {
+        let ~i = start
+        while i <= end_inc {
+            acc += i
+            i += 1
+        }
+    }
+    give acc
+}
+
+flow forge sum_squares_flow(n: int) -> int {
+    let ~acc = 0
+    zone sq_task {
+        let ~i = 1
+        while i <= n {
+            acc += i * i
+            i += 1
+        }
+    }
+    give acc
+}
+
+flow forge orchestrate_flows() -> int {
+    let a = tide sum_range_flow(1, 50)
+    let b = tide sum_range_flow(51, 100)
+    let sq = tide sum_squares_flow(10)
+    println("099: IEP-007 Cooperative Concurrency (flow forge + tide + zone)")
+    print("sum(1..50) [expected 1275]: ")
+    println_int(a)
+    print("sum(51..100) [expected 3775]: ")
+    println_int(b)
+    print("sum_squares(1..10) [expected 385]: ")
+    println_int(sq)
+    give a + b + sq
+}
+
+forge main() -> int {
+    let combined = orchestrate_flows()
+    print("orchestrated total (expected 5435): ")
+    println_int(combined)
+    give 0
+}

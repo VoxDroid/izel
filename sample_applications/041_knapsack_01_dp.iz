@@ -1,0 +1,87 @@
+draw std/io
+draw std/mem
+
+// 041: 0/1 Knapsack Dynamic Programming with Item Backtracking Reconstruction.
+// Computes optimal value for capacity 15 across 8 items and verifies selected weight & value.
+
+forge main() -> int {
+    let n = 8
+    let cap = 15
+    let stride = cap + 1
+
+    let wt: ptr = alloc(n * 4)
+    let val: ptr = alloc(n * 4)
+    write_i32(wt, 0, 2)
+    write_i32(val, 0, 6)
+    write_i32(wt, 1, 3)
+    write_i32(val, 1, 10)
+    write_i32(wt, 2, 4)
+    write_i32(val, 2, 12)
+    write_i32(wt, 3, 5)
+    write_i32(val, 3, 16)
+    write_i32(wt, 4, 6)
+    write_i32(val, 4, 19)
+    write_i32(wt, 5, 7)
+    write_i32(val, 5, 22)
+    write_i32(wt, 6, 1)
+    write_i32(val, 6, 4)
+    write_i32(wt, 7, 4)
+    write_i32(val, 7, 13)
+
+    let dp: ptr = zero_alloc((n + 1) * stride * 4)
+
+    let ~i = 1
+    while i <= n {
+        let wi = read_i32(wt, i - 1)
+        let vi = read_i32(val, i - 1)
+        let ~c = 0
+        while c <= cap {
+            let skip = read_i32(dp, (i - 1) * stride + c)
+            let ~best = skip
+            given c >= wi {
+                let take = read_i32(dp, (i - 1) * stride + (c - wi)) + vi
+                given take > best { best = take }
+            }
+            write_i32(dp, i * stride + c, best)
+            c += 1
+        }
+        i += 1
+    }
+
+    let opt_val = read_i32(dp, n * stride + cap)
+
+    // Backtrack to verify selected items sum to exact optimal value & <= capacity
+    let ~rem = cap
+    let ~picked_count = 0
+    let ~picked_wt = 0
+    let ~picked_val = 0
+    i = n
+    while i > 0 {
+        let cur = read_i32(dp, i * stride + rem)
+        let above = read_i32(dp, (i - 1) * stride + rem)
+        given cur != above {
+            let wi = read_i32(wt, i - 1)
+            let vi = read_i32(val, i - 1)
+            picked_count += 1
+            picked_wt += wi
+            picked_val += vi
+            rem -= wi
+        }
+        i -= 1
+    }
+
+    free(wt)
+    free(val)
+    free(dp)
+
+    println("041: 0/1 Knapsack Dynamic Programming (n = 8, capacity = 15)")
+    print("optimal value: ")
+    println_int(opt_val)
+    print("items selected: ")
+    println_int(picked_count)
+    print("selected total weight (<= 15): ")
+    println_int(picked_wt)
+    print("backtracked value matches DP (1=yes): ")
+    given picked_val == opt_val { println_int(1) } else { println_int(0) }
+    give 0
+}

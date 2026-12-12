@@ -1,0 +1,93 @@
+draw std/io
+draw std/mem
+
+// 024: Fenwick Tree (Binary Indexed Tree) for O(log n) Point Updates & Range Sums.
+// Cross-checks all prefix and range queries against a naive reference array.
+
+forge lowbit(x: int) -> int {
+    give x & (0 - x)
+}
+
+forge bit_add(tree: ptr, n: int, idx_in: int, delta: int) {
+    let ~i = idx_in
+    while i <= n {
+        write_i32(tree, i, read_i32(tree, i) + delta)
+        i += lowbit(i)
+    }
+}
+
+forge bit_prefix(tree: ptr, idx_in: int) -> int {
+    let ~sum = 0
+    let ~i = idx_in
+    while i > 0 {
+        sum += read_i32(tree, i)
+        i -= lowbit(i)
+    }
+    give sum
+}
+
+forge bit_range(tree: ptr, l: int, r: int) -> int {
+    give bit_prefix(tree, r) - bit_prefix(tree, l - 1)
+}
+
+forge naive_range(arr: ptr, l: int, r: int) -> int {
+    let ~s = 0
+    let ~i = l
+    while i <= r {
+        s += read_i32(arr, i)
+        i += 1
+    }
+    give s
+}
+
+forge main() -> int {
+    let n = 32
+    let tree: ptr = zero_alloc((n + 1) * 4)
+    let arr: ptr = zero_alloc((n + 1) * 4)
+
+    let ~i = 1
+    while i <= n {
+        let v = i * 3 + (i % 5)
+        write_i32(arr, i, v)
+        bit_add(tree, n, i, v)
+        i += 1
+    }
+
+    // Apply 6 point updates
+    write_i32(arr, 5, read_i32(arr, 5) + 40)
+    bit_add(tree, n, 5, 40)
+    write_i32(arr, 17, read_i32(arr, 17) - 12)
+    bit_add(tree, n, 17, -12)
+    write_i32(arr, 32, read_i32(arr, 32) + 100)
+    bit_add(tree, n, 32, 100)
+
+    let ~checks = 0
+    let ~passed = 0
+    let ~l = 1
+    while l <= n {
+        let ~r = l
+        while r <= n {
+            checks += 1
+            let got = bit_range(tree, l, r)
+            let exp = naive_range(arr, l, r)
+            given got == exp {
+                passed += 1
+            }
+            r += 5
+        }
+        l += 3
+    }
+
+    let total_sum = bit_prefix(tree, n)
+    free(tree)
+    free(arr)
+
+    println("024: Fenwick Binary Indexed Tree (n = 32)")
+    print("total sum [1..32]: ")
+    println_int(total_sum)
+    print("range queries checked: ")
+    println_int(checks)
+    print("range queries matched naive reference: ")
+    println_int(passed)
+    give 0
+}

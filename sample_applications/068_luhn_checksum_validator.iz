@@ -1,0 +1,65 @@
+draw std/io
+
+// 068: Luhn Mod-10 Check-Digit Generator & Validator.
+// Validates well-formed numeric identifiers and detects single-digit & transposition errors.
+
+forge luhn_valid(digits: str) -> int {
+    let n = str_len(digits)
+    let ~sum = 0
+    let ~dbl = 0
+    let ~i = n - 1
+    while i >= 0 {
+        let d = str_byte_at(digits, i) - 48
+        given dbl == 1 {
+            let ~x = d * 2
+            given x > 9 { x -= 9 }
+            sum += x
+            dbl = 0
+        } else {
+            sum += d
+            dbl = 1
+        }
+        i -= 1
+    }
+    given sum % 10 == 0 { give 1 }
+    give 0
+}
+
+forge luhn_check_digit(payload: str) -> int {
+    let n = str_len(payload)
+    let ~sum = 0
+    let ~dbl = 1
+    let ~i = n - 1
+    while i >= 0 {
+        let d = str_byte_at(payload, i) - 48
+        given dbl == 1 {
+            let ~x = d * 2
+            given x > 9 { x -= 9 }
+            sum += x
+            dbl = 0
+        } else {
+            sum += d
+            dbl = 1
+        }
+        i -= 1
+    }
+    give (10 - (sum % 10)) % 10
+}
+
+forge main() -> int {
+    let v_ok = luhn_valid("79927398713")
+    let v_bad_digit = luhn_valid("79927398714")
+    let v_bad_swap = luhn_valid("79927398173")
+    let chk = luhn_check_digit("7992739871")
+
+    println("068: Luhn Mod-10 Check-Digit Generator & Validator")
+    print("valid account '79927398713' (expected 1): ")
+    println_int(v_ok)
+    print("single-digit corruption '79927398714' (expected 0): ")
+    println_int(v_bad_digit)
+    print("adjacent transposition '79927398173' (expected 0): ")
+    println_int(v_bad_swap)
+    print("computed check digit for '7992739871' (expected 3): ")
+    println_int(chk)
+    give 0
+}

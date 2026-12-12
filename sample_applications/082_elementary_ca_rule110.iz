@@ -1,0 +1,54 @@
+draw std/io
+draw std/mem
+
+// 082: 1D Elementary Cellular Automata (Wolfram Rule 110 & Rule 30).
+// Evolves a 32-cell cyclic ring for 16 generations from a single seed cell and compares densities.
+
+forge run_ca(rule: int, width: int, gens: int) -> int {
+    let a: ptr = zero_alloc(width)
+    let b: ptr = zero_alloc(width)
+    write_u8(a, width / 2, 1)
+
+    let ~total_ones = 1
+    let ~g = 0
+    while g < gens {
+        let ~i = 0
+        while i < width {
+            let l_idx = (i - 1 + width) % width
+            let r_idx = (i + 1) % width
+            let ~pat = 0
+            given g % 2 == 0 {
+                pat = (read_u8(a, l_idx) << 2) | (read_u8(a, i) << 1) | read_u8(a, r_idx)
+                let nxt_bit = (rule >> pat) & 1
+                write_u8(b, i, nxt_bit)
+                total_ones += nxt_bit
+            } else {
+                pat = (read_u8(b, l_idx) << 2) | (read_u8(b, i) << 1) | read_u8(b, r_idx)
+                let nxt_bit = (rule >> pat) & 1
+                write_u8(a, i, nxt_bit)
+                total_ones += nxt_bit
+            }
+            i += 1
+        }
+        g += 1
+    }
+
+    free(a)
+    free(b)
+    give total_ones
+}
+
+forge main() -> int {
+    let ones_110 = run_ca(110, 32, 16)
+    let ones_30 = run_ca(30, 32, 16)
+    let ones_90 = run_ca(90, 32, 16)
+
+    println("082: 1D Elementary Cellular Automata (Width 32, 16 Generations)")
+    print("Rule 110 (Turing-complete) total live cell-ticks: ")
+    println_int(ones_110)
+    print("Rule 30 (chaotic PRNG) total live cell-ticks: ")
+    println_int(ones_30)
+    print("Rule 90 (Sierpinski XOR) total live cell-ticks: ")
+    println_int(ones_90)
+    give 0
+}

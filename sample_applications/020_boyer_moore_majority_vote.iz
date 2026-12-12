@@ -1,0 +1,68 @@
+draw std/io
+draw std/mem
+
+// 020: Boyer-Moore Majority Vote Algorithm (O(n) time, O(1) space) with Verification Pass.
+// Tests both a dataset with a strict majority (> n/2) and a dataset with no majority.
+
+forge boyer_moore_majority(arr: ptr, n: int) -> int {
+    let ~cand = 0
+    let ~votes = 0
+    let ~i = 0
+    while i < n {
+        let v = read_i32(arr, i)
+        given votes == 0 {
+            cand = v
+            votes = 1
+        } else {
+            given v == cand {
+                votes += 1
+            } else {
+                votes -= 1
+            }
+        }
+        i += 1
+    }
+    // Second pass: verify strict majority (> n/2)
+    let ~freq = 0
+    i = 0
+    while i < n {
+        given read_i32(arr, i) == cand {
+            freq += 1
+        }
+        i += 1
+    }
+    given freq * 2 > n {
+        give cand
+    }
+    give -1
+}
+
+forge main() -> int {
+    let n = 15
+    let ds1 = alloc(n * 4)
+    let ds2 = alloc(n * 4)
+    let ~i = 0
+    while i < n {
+        // Dataset 1: value 42 appears 9/15 times (strict majority)
+        given i % 5 < 3 {
+            write_i32(ds1, i, 42)
+        } else {
+            write_i32(ds1, i, i + 100)
+        }
+        // Dataset 2: cyclic 1, 2, 3 (each appears 5/15 -> no majority)
+        write_i32(ds2, i, (i % 3) + 1)
+        i += 1
+    }
+
+    let m1 = boyer_moore_majority(ds1, n)
+    let m2 = boyer_moore_majority(ds2, n)
+    free(ds1)
+    free(ds2)
+
+    println("020: Boyer-Moore Majority Vote Algorithm")
+    print("dataset 1 majority (expected 42): ")
+    println_int(m1)
+    print("dataset 2 majority (expected -1 = none): ")
+    println_int(m2)
+    give 0
+}

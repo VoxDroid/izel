@@ -1,0 +1,99 @@
+draw std/io
+draw std/mem
+
+// 001: Sieve of Eratosthenes over a heap-allocated byte bitmap.
+// Computes prime count, twin prime pairs, largest prime gap, and highest prime <= limit.
+
+forge build_sieve(flags: ptr, limit: int) {
+    write_u8(flags, 0, 1)
+    write_u8(flags, 1, 1)
+    let ~p = 2
+    while p * p <= limit {
+        given read_u8(flags, p) == 0 {
+            let ~m = p * p
+            while m <= limit {
+                write_u8(flags, m, 1)
+                m += p
+            }
+        }
+        p += 1
+    }
+}
+
+forge count_primes_up_to(flags: ptr, limit: int) -> int {
+    let ~count = 0
+    let ~k = 2
+    while k <= limit {
+        given read_u8(flags, k) == 0 {
+            count += 1
+        }
+        k += 1
+    }
+    give count
+}
+
+forge count_twin_primes(flags: ptr, limit: int) -> int {
+    let ~twins = 0
+    let ~k = 3
+    while k + 2 <= limit {
+        given read_u8(flags, k) == 0 {
+            given read_u8(flags, k + 2) == 0 {
+                twins += 1
+            }
+        }
+        k += 2
+    }
+    give twins
+}
+
+forge max_prime_gap(flags: ptr, limit: int) -> int {
+    let ~prev = 2
+    let ~best_gap = 0
+    let ~k = 3
+    while k <= limit {
+        given read_u8(flags, k) == 0 {
+            let gap = k - prev
+            given gap > best_gap {
+                best_gap = gap
+            }
+            prev = k
+        }
+        k += 1
+    }
+    give best_gap
+}
+
+forge largest_prime(flags: ptr, limit: int) -> int {
+    let ~k = limit
+    while k >= 2 {
+        given read_u8(flags, k) == 0 {
+            give k
+        }
+        k -= 1
+    }
+    give 0
+}
+
+forge main() -> int {
+    let limit = 10000
+    let flags = zero_alloc(limit + 1)
+    build_sieve(flags, limit)
+
+    let total = count_primes_up_to(flags, limit)
+    let twins = count_twin_primes(flags, limit)
+    let gap = max_prime_gap(flags, limit)
+    let top = largest_prime(flags, limit)
+
+    free(flags)
+
+    println("001: Sieve of Eratosthenes (limit = 10000)")
+    print("primes found: ")
+    println_int(total)
+    print("twin prime pairs: ")
+    println_int(twins)
+    print("largest prime gap: ")
+    println_int(gap)
+    print("largest prime <= 10000: ")
+    println_int(top)
+    give 0
+}

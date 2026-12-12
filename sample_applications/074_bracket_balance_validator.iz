@@ -1,0 +1,61 @@
+draw std/io
+draw std/mem
+
+// 074: Stack-Based Bracket Balance Validator for (), [], {} Delimiters.
+// Returns -1 when balanced, or the exact 0-based byte index of the first mismatch/unclosed error.
+
+forge check_brackets(s: str) -> int {
+    let n = str_len(s)
+    let stack: ptr = alloc((n + 1) * 4)
+    let ~sp = 0
+    let ~i = 0
+    while i < n {
+        let c = str_byte_at(s, i)
+        given c == 40 {
+            write_i32(stack, sp, 41)
+            sp += 1
+        }
+        given c == 91 {
+            write_i32(stack, sp, 93)
+            sp += 1
+        }
+        given c == 123 {
+            write_i32(stack, sp, 125)
+            sp += 1
+        }
+        let ~is_close = 0
+        given c == 41 { is_close = 1 }
+        given c == 93 { is_close = 1 }
+        given c == 125 { is_close = 1 }
+        given is_close == 1 {
+            given sp == 0 {
+                free(stack)
+                give i
+            }
+            sp -= 1
+            given read_i32(stack, sp) != c {
+                free(stack)
+                give i
+            }
+        }
+        i += 1
+    }
+    free(stack)
+    given sp == 0 { give -1 }
+    give n
+}
+
+forge main() -> int {
+    let ok1 = check_brackets("forge f(a: [i32]) { give (a[0] + {1}) }")
+    let bad1 = check_brackets("({[}])")
+    let bad2 = check_brackets("((a + b)")
+
+    println("074: Stack-Based Bracket Balance Validator")
+    print("valid nested expression (-1=balanced): ")
+    println_int(ok1)
+    print("mismatched '({[}])' error index (expected 3): ")
+    println_int(bad1)
+    print("unclosed '((a + b)' error index (expected 8): ")
+    println_int(bad2)
+    give 0
+}

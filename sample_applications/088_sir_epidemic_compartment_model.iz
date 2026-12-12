@@ -1,0 +1,51 @@
+draw std/io
+draw std/math
+
+// 088: SIR Epidemic Compartment Model (Forward Euler, N = 10,000, beta = 0.35, gamma = 0.10).
+// Tracks peak infected count, peak day, final recovered count, and conservation S + I + R == N.
+
+forge main() -> int {
+    let pop = to_f64(10000)
+    let beta = to_f64(35) / to_f64(100)
+    let gamma = to_f64(1) / to_f64(10)
+    let dt = to_f64(1) / to_f64(10)
+
+    let ~s = to_f64(9990)
+    let ~inf_c = to_f64(10)
+    let ~rec = to_f64(0)
+
+    let ~peak_i = inf_c
+    let ~peak_day = 0
+
+    let ~step = 0
+    while step < 1200 {
+        let ds = (to_f64(0) - beta * s * inf_c / pop) * dt
+        let di = (beta * s * inf_c / pop - gamma * inf_c) * dt
+        let dr = (gamma * inf_c) * dt
+        s = s + ds
+        inf_c = inf_c + di
+        rec = rec + dr
+        step += 1
+        given inf_c > peak_i {
+            peak_i = inf_c
+            peak_day = step / 10
+        }
+    }
+
+    let total = s + inf_c + rec
+    let ~drift = total - pop
+    given drift < to_f64(0) { drift = to_f64(0) - drift }
+
+    println("088: SIR Epidemic Compartment Model (N = 10000, R0 = 3.5, 120 days)")
+    print("peak infected population: ")
+    println_f64(peak_i)
+    print("peak infection day: ")
+    println_int(peak_day)
+    print("final susceptible S(120): ")
+    println_f64(s)
+    print("final recovered R(120): ")
+    println_f64(rec)
+    print("|(S+I+R) - N| conservation drift: ")
+    println_f64(drift)
+    give 0
+}

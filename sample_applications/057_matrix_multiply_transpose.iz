@@ -1,0 +1,97 @@
+draw std/io
+draw std/mem
+
+// 057: Dense 8x8 Integer Matrix Multiplication, Transpose, Trace & Frobenius Norm Squared.
+// Verifies the algebraic identity (A * B)^T == B^T * A^T element-by-element across all 64 entries.
+
+forge mat_mul(a: ptr, b: ptr, out: ptr, n: int) {
+    let ~i = 0
+    while i < n {
+        let ~j = 0
+        while j < n {
+            let ~acc = 0
+            let ~k = 0
+            while k < n {
+                acc += read_i32(a, i * n + k) * read_i32(b, k * n + j)
+                k += 1
+            }
+            write_i32(out, i * n + j, acc)
+            j += 1
+        }
+        i += 1
+    }
+}
+
+forge mat_transpose(src: ptr, dst: ptr, n: int) {
+    let ~i = 0
+    while i < n {
+        let ~j = 0
+        while j < n {
+            write_i32(dst, j * n + i, read_i32(src, i * n + j))
+            j += 1
+        }
+        i += 1
+    }
+}
+
+forge main() -> int {
+    let n = 8
+    let a: ptr = alloc(n * n * 4)
+    let b: ptr = alloc(n * n * 4)
+    let ab: ptr = alloc(n * n * 4)
+    let ab_t: ptr = alloc(n * n * 4)
+    let a_t: ptr = alloc(n * n * 4)
+    let b_t: ptr = alloc(n * n * 4)
+    let bt_at: ptr = alloc(n * n * 4)
+
+    let ~i = 0
+    while i < n {
+        let ~j = 0
+        while j < n {
+            write_i32(a, i * n + j, ((i * 3 + j * 5 + 1) % 9) - 4)
+            write_i32(b, i * n + j, ((i * 7 + j * 2 + 3) % 9) - 4)
+            j += 1
+        }
+        i += 1
+    }
+
+    mat_mul(a, b, ab, n)
+    mat_transpose(ab, ab_t, n)
+    mat_transpose(a, a_t, n)
+    mat_transpose(b, b_t, n)
+    mat_mul(b_t, a_t, bt_at, n)
+
+    let ~eq_count = 0
+    let ~trace = 0
+    let ~frob_sq = 0
+    i = 0
+    while i < n {
+        trace += read_i32(ab, i * n + i)
+        let ~j = 0
+        while j < n {
+            let v1 = read_i32(ab_t, i * n + j)
+            let v2 = read_i32(bt_at, i * n + j)
+            given v1 == v2 { eq_count += 1 }
+            frob_sq += v1 * v1
+            j += 1
+        }
+        i += 1
+    }
+
+    free(a)
+    free(b)
+    free(ab)
+    free(ab_t)
+    free(a_t)
+    free(b_t)
+    free(bt_at)
+
+    println("057: 8x8 Dense Matrix Multiplication & Transpose Identity")
+    print("trace(A * B): ")
+    println_int(trace)
+    print("Frobenius norm^2 of A*B: ")
+    println_int(frob_sq)
+    print("(A*B)^T == B^T * A^T entries matched (of 64): ")
+    println_int(eq_count)
+    give 0
+}

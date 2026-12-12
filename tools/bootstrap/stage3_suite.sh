@@ -365,8 +365,8 @@ forge main() -> int {
 EOF
 run_case t17 "Zone Blocks + eprintln + Zero-Cost Witness Erasure" "gate-ok 100" "${WORK_DIR}/t17.iz"
 
-# 18: Direct Stage-3 compilation of hand-crafted sample_applications/100_release_health_command_center.iz
-run_case t18 "Stage-3 Sample Corpus (100_release_health_command_center.iz)" "100: Release Health Command Center +------------------------------------------+ | IZEL RELEASE GATE AUDIT — COMMAND CENTER | +------------------------------------------+ composite release health score (0-100): 100 verdict: GO_FOR_PRODUCTION_RELEASE" "${ROOT_DIR}/sample_applications/100_release_health_command_center.iz"
+# 18: Direct Stage-3 compilation of hand-crafted sample_applications/100_stage3_selfhost_crc_fib_verify.iz
+run_case t18 "Stage-3 Sample Corpus (100_stage3_selfhost_crc_fib_verify.iz)" "100: Stage-3 Self-Hosted Verification (Fib + GCD + Checksum + Witness) fib(20): 6765 gcd(1071, 462): 21 checksum(32): 515598 invariants passed (of 3): 3" "${ROOT_DIR}/sample_applications/100_stage3_selfhost_crc_fib_verify.iz"
 
 # 19: IEP-007 flow forge + tide expression + structured concurrency zone block
 cat << 'EOF' > "${WORK_DIR}/t19.iz"

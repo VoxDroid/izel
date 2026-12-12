@@ -1,0 +1,69 @@
+draw std/io
+draw std/mem
+
+// 061: Table-Driven IEEE 802.3 CRC-32 Checksum (Polynomial 0xEDB88320).
+// Computes 256-entry lookup table in std/mem and verifies standard test vector "123456789".
+// Note: 0xCBF43926 as signed 32-bit int is -873187034.
+
+forge logical_shr1(x: int) -> int {
+    // Unsigned logical right shift by 1 on 32-bit signed int
+    give (x >> 1) & 2147483647
+}
+
+forge build_crc32_table(tbl: ptr) {
+    // Reflected polynomial 0xEDB88320 == -306674912 (signed 32-bit)
+    let poly = -306674912
+    let ~i = 0
+    while i < 256 {
+        let ~c = i
+        let ~bit = 0
+        while bit < 8 {
+            given (c & 1) != 0 {
+                c = logical_shr1(c) ^ poly
+            } else {
+                c = logical_shr1(c)
+            }
+            bit += 1
+        }
+        write_i32(tbl, i, c)
+        i += 1
+    }
+}
+
+forge crc32_str(tbl: ptr, s: str) -> int {
+    let n = str_len(s)
+    let ~crc = -1
+    let ~i = 0
+    while i < n {
+        let b = str_byte_at(s, i) & 255
+        let idx = (crc ^ b) & 255
+        let shifted = (crc >> 8) & 16777215
+        crc = read_i32(tbl, idx) ^ shifted
+        i += 1
+    }
+    give crc ^ -1
+}
+
+forge main() -> int {
+    let tbl: ptr = alloc(256 * 4)
+    build_crc32_table(tbl)
+
+    let c_vec = crc32_str(tbl, "123456789")
+    let c_izel = crc32_str(tbl, "izel-compiler-v0.7.0")
+    let c_mut = crc32_str(tbl, "izel-compiler-v0.7.1")
+    free(tbl)
+
+    // 0xCBF43926 == -873187034 in signed 32-bit two's complement
+    let expected = -873187034
+
+    println("061: IEEE 802.3 CRC-32 Table-Driven Checksum")
+    print("CRC32('123456789') signed i32: ")
+    println_int(c_vec)
+    print("matches RFC/IEEE test vector 0xCBF43926 (1=yes): ")
+    given c_vec == expected { println_int(1) } else { println_int(0) }
+    print("CRC32('izel-compiler-v0.7.0'): ")
+    println_int(c_izel)
+    print("single-char mutation changes checksum (1=yes): ")
+    given c_izel != c_mut { println_int(1) } else { println_int(0) }
+    give 0
+}

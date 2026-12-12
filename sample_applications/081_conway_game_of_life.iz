@@ -1,0 +1,106 @@
+draw std/io
+draw std/mem
+
+// 081: Toroidal 16x16 Conway's Game of Life (Double-Buffered std/mem Grid).
+// Seeds a Glider (5 cells, period-4 translating) + Blinker (3 cells, period-2 oscillator)
+// and verifies exact 8-cell population conservation across 20 generations.
+
+forge step_life(cur: ptr, nxt: ptr, w: int) {
+    let ~r = 0
+    while r < w {
+        let ~c = 0
+        while c < w {
+            let ~nbrs = 0
+            let ~dr = -1
+            while dr <= 1 {
+                let ~dc = -1
+                while dc <= 1 {
+                    given dr != 0 {
+                        let nr = (r + dr + w) % w
+                        let nc = (c + dc + w) % w
+                        nbrs += read_u8(cur, nr * w + nc)
+                    } else {
+                        given dc != 0 {
+                            let nr = (r + dr + w) % w
+                            let nc = (c + dc + w) % w
+                            nbrs += read_u8(cur, nr * w + nc)
+                        }
+                    }
+                    dc += 1
+                }
+                dr += 1
+            }
+            let alive = read_u8(cur, r * w + c)
+            let ~out = 0
+            given alive == 1 {
+                given nbrs == 2 { out = 1 }
+                given nbrs == 3 { out = 1 }
+            } else {
+                given nbrs == 3 { out = 1 }
+            }
+            write_u8(nxt, r * w + c, out)
+            c += 1
+        }
+        r += 1
+    }
+}
+
+forge count_alive(grid: ptr, cells: int) -> int {
+    let ~s = 0
+    let ~i = 0
+    while i < cells {
+        s += read_u8(grid, i)
+        i += 1
+    }
+    give s
+}
+
+forge main() -> int {
+    let w = 16
+    let cells = w * w
+    let a: ptr = zero_alloc(cells)
+    let b: ptr = zero_alloc(cells)
+
+    // Glider near top-left: (0,1), (1,2), (2,0), (2,1), (2,2)
+    write_u8(a, 0 * w + 1, 1)
+    write_u8(a, 1 * w + 2, 1)
+    write_u8(a, 2 * w + 0, 1)
+    write_u8(a, 2 * w + 1, 1)
+    write_u8(a, 2 * w + 2, 1)
+
+    // Blinker far away at row 12: (12,11), (12,12), (12,13)
+    write_u8(a, 12 * w + 11, 1)
+    write_u8(a, 12 * w + 12, 1)
+    write_u8(a, 12 * w + 13, 1)
+
+    let init_pop = count_alive(a, cells)
+    let ~gen = 0
+    let ~conserved = 1
+    while gen < 20 {
+        given gen % 2 == 0 {
+            step_life(a, b, w)
+            given count_alive(b, cells) != init_pop { conserved = 0 }
+        } else {
+            step_life(b, a, w)
+            given count_alive(a, cells) != init_pop { conserved = 0 }
+        }
+        gen += 1
+    }
+
+    // After 20 generations (5 glider periods), glider moved (+5, +5) -> (5,6) must be alive
+    let glider_moved = read_u8(a, 5 * w + 6)
+    let final_pop = count_alive(a, cells)
+    free(a)
+    free(b)
+
+    println("081: Conway's Game of Life (16x16 Toroidal Grid, 20 Generations)")
+    print("initial live cells (glider 5 + blinker 3 = 8): ")
+    println_int(init_pop)
+    print("final live cells after 20 gens: ")
+    println_int(final_pop)
+    print("population conserved every generation (1=yes): ")
+    println_int(conserved)
+    print("glider translated (+5,+5) to (5,6) (1=yes): ")
+    println_int(glider_moved)
+    give 0
+}

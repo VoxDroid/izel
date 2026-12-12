@@ -1,0 +1,94 @@
+draw std/io
+draw std/mem
+
+// 070: Tiny Encryption Algorithm (TEA, 32-Round Feistel 64-bit Block Cipher).
+// Encrypts and decrypts two 32-bit halves (v0, v1) with a 128-bit key k[0..3] and verifies round-trip.
+
+forge lshr(x: int, sh: int) -> int {
+    let ~v = x
+    let ~i = 0
+    while i < sh {
+        v = (v >> 1) & 2147483647
+        i += 1
+    }
+    give v
+}
+
+forge tea_encrypt(v: ptr, k: ptr) {
+    let ~v0 = read_i32(v, 0)
+    let ~v1 = read_i32(v, 1)
+    let k0 = read_i32(k, 0)
+    let k1 = read_i32(k, 1)
+    let k2 = read_i32(k, 2)
+    let k3 = read_i32(k, 3)
+    // 0x9E3779B9 == -1640531527 in signed 32-bit
+    let delta = -1640531527
+    let ~sum = 0
+    let ~r = 0
+    while r < 32 {
+        sum = sum + delta
+        v0 = v0 + (((v1 << 4) + k0) ^ (v1 + sum) ^ (lshr(v1, 5) + k1))
+        v1 = v1 + (((v0 << 4) + k2) ^ (v0 + sum) ^ (lshr(v0, 5) + k3))
+        r += 1
+    }
+    write_i32(v, 0, v0)
+    write_i32(v, 1, v1)
+}
+
+forge tea_decrypt(v: ptr, k: ptr) {
+    let ~v0 = read_i32(v, 0)
+    let ~v1 = read_i32(v, 1)
+    let k0 = read_i32(k, 0)
+    let k1 = read_i32(k, 1)
+    let k2 = read_i32(k, 2)
+    let k3 = read_i32(k, 3)
+    let delta = -1640531527
+    // 0xC6EF3720 == -957401312 == delta * 32 (mod 2^32)
+    let ~sum = -957401312
+    let ~r = 0
+    while r < 32 {
+        v1 = v1 - (((v0 << 4) + k2) ^ (v0 + sum) ^ (lshr(v0, 5) + k3))
+        v0 = v0 - (((v1 << 4) + k0) ^ (v1 + sum) ^ (lshr(v1, 5) + k1))
+        sum = sum - delta
+        r += 1
+    }
+    write_i32(v, 0, v0)
+    write_i32(v, 1, v1)
+}
+
+forge main() -> int {
+    let block: ptr = alloc(2 * 4)
+    let key: ptr = alloc(4 * 4)
+
+    let p0 = 123456789
+    let p1 = 987654321
+    write_i32(block, 0, p0)
+    write_i32(block, 1, p1)
+
+    write_i32(key, 0, 19088743)
+    write_i32(key, 1, 230973796)
+    write_i32(key, 2, 427587855)
+    write_i32(key, 3, 610293847)
+
+    tea_encrypt(block, key)
+    let c0 = read_i32(block, 0)
+    let c1 = read_i32(block, 1)
+
+    tea_decrypt(block, key)
+    let d0 = read_i32(block, 0)
+    let d1 = read_i32(block, 1)
+
+    free(block)
+    free(key)
+
+    println("070: TEA 32-Round Feistel Block Cipher (64-bit block, 128-bit key)")
+    print("ciphertext word 0: ")
+    println_int(c0)
+    print("ciphertext word 1: ")
+    println_int(c1)
+    print("round-trip word 0 matched (1=yes): ")
+    given d0 == p0 { println_int(1) } else { println_int(0) }
+    print("round-trip word 1 matched (1=yes): ")
+    given d1 == p1 { println_int(1) } else { println_int(0) }
+    give 0
+}

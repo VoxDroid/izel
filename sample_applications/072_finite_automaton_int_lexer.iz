@@ -1,0 +1,114 @@
+draw std/io
+
+// 072: Deterministic Finite Automaton (DFA) Lexical Scanner for Source Code Tokens.
+// Classifies identifiers, decimal integers, hex literals (0x...), and operators/delimiters.
+
+forge is_digit(c: int) -> int {
+    given c >= 48 {
+        given c <= 57 { give 1 }
+    }
+    give 0
+}
+
+forge is_hex_digit(c: int) -> int {
+    given is_digit(c) == 1 { give 1 }
+    given c >= 65 {
+        given c <= 70 { give 1 }
+    }
+    given c >= 97 {
+        given c <= 102 { give 1 }
+    }
+    give 0
+}
+
+forge is_ident_start(c: int) -> int {
+    given c == 95 { give 1 }
+    given c >= 65 {
+        given c <= 90 { give 1 }
+    }
+    given c >= 97 {
+        given c <= 122 { give 1 }
+    }
+    give 0
+}
+
+forge is_ident_cont(c: int) -> int {
+    given is_ident_start(c) == 1 { give 1 }
+    give is_digit(c)
+}
+
+forge main() -> int {
+    let src = "let total_sum = 0x1F4 + count_0 * 42 - 7; give total_sum + 0xA0"
+    let n = str_len(src)
+
+    let ~i = 0
+    let ~idents = 0
+    let ~dec_ints = 0
+    let ~hex_ints = 0
+    let ~ops = 0
+
+    while i < n {
+        let c = str_byte_at(src, i)
+        given c == 32 {
+            i += 1
+        } else {
+            given is_ident_start(c) == 1 {
+                idents += 1
+                i += 1
+                while i < n {
+                    given is_ident_cont(str_byte_at(src, i)) == 1 {
+                        i += 1
+                    } else {
+                        break
+                    }
+                }
+            } else {
+                given is_digit(c) == 1 {
+                    let ~is_hex = 0
+                    given c == 48 {
+                        given i + 1 < n {
+                            let c1 = str_byte_at(src, i + 1)
+                            given c1 == 120 { is_hex = 1 }
+                            given c1 == 88 { is_hex = 1 }
+                        }
+                    }
+                    given is_hex == 1 {
+                        hex_ints += 1
+                        i += 2
+                        while i < n {
+                            given is_hex_digit(str_byte_at(src, i)) == 1 {
+                                i += 1
+                            } else {
+                                break
+                            }
+                        }
+                    } else {
+                        dec_ints += 1
+                        i += 1
+                        while i < n {
+                            given is_digit(str_byte_at(src, i)) == 1 {
+                                i += 1
+                            } else {
+                                break
+                            }
+                        }
+                    }
+                } else {
+                    ops += 1
+                    i += 1
+                }
+            }
+        }
+    }
+
+    println("072: Deterministic Finite Automaton (DFA) Lexical Scanner")
+    print("identifier tokens (expected 5): ")
+    println_int(idents)
+    print("decimal integer tokens (expected 2): ")
+    println_int(dec_ints)
+    print("hex literal tokens (expected 2): ")
+    println_int(hex_ints)
+    print("operator/punctuation tokens (expected 6): ")
+    println_int(ops)
+    give 0
+}

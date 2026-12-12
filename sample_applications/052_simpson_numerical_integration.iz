@@ -1,0 +1,60 @@
+draw std/io
+draw std/math
+
+// 052: Composite Simpson's 1/3 Numerical Integration Rule.
+// Integrates 4/(1 + x^2) over [0, 1] to approximate pi, and x^3 over [0, 2] (exact = 4.0).
+
+forge f_pi(x: f64) -> f64 {
+    give to_f64(4) / (to_f64(1) + x * x)
+}
+
+forge f_cubic(x: f64) -> f64 {
+    give x * x * x
+}
+
+forge simpson_pi(n: int) -> f64 {
+    let h = to_f64(1) / to_f64(n)
+    let ~sum = f_pi(to_f64(0)) + f_pi(to_f64(1))
+    let ~i = 1
+    while i < n {
+        let x = to_f64(i) * h
+        given i % 2 == 1 {
+            sum = sum + to_f64(4) * f_pi(x)
+        } else {
+            sum = sum + to_f64(2) * f_pi(x)
+        }
+        i += 1
+    }
+    give sum * h / to_f64(3)
+}
+
+forge simpson_cubic(n: int) -> f64 {
+    let h = to_f64(2) / to_f64(n)
+    let ~sum = f_cubic(to_f64(0)) + f_cubic(to_f64(2))
+    let ~i = 1
+    while i < n {
+        let x = to_f64(i) * h
+        given i % 2 == 1 {
+            sum = sum + to_f64(4) * f_cubic(x)
+        } else {
+            sum = sum + to_f64(2) * f_cubic(x)
+        }
+        i += 1
+    }
+    give sum * h / to_f64(3)
+}
+
+forge main() -> int {
+    let pi_10 = simpson_pi(10)
+    let pi_100 = simpson_pi(100)
+    let cubic_10 = simpson_cubic(10)
+
+    println("052: Composite Simpson's 1/3 Numerical Integration")
+    print("integral 4/(1+x^2) [0,1], n=10: ")
+    println_f64(pi_10)
+    print("integral 4/(1+x^2) [0,1], n=100 (pi): ")
+    println_f64(pi_100)
+    print("integral x^3 [0,2], n=10 (exact 4.0): ")
+    println_f64(cubic_10)
+    give 0
+}

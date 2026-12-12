@@ -1,0 +1,117 @@
+draw std/io
+draw std/mem
+
+// 073: Recursive-Descent Arithmetic Expression Parser & Evaluator.
+// Grammar:
+//   expr   := term (('+' | '-') term)*
+//   term   := factor (('*' | '/') factor)*
+//   factor := NUMBER | '(' expr ')' | '-' factor
+
+forge skip_ws(s: str, n: int, pos: ptr) {
+    while read_i32(pos, 0) < n {
+        let c = str_byte_at(s, read_i32(pos, 0))
+        given c == 32 {
+            write_i32(pos, 0, read_i32(pos, 0) + 1)
+        } else {
+            break
+        }
+    }
+}
+
+forge parse_factor(s: str, n: int, pos: ptr) -> int {
+    skip_ws(s, n, pos)
+    let p = read_i32(pos, 0)
+    let c = str_byte_at(s, p)
+    given c == 45 {
+        write_i32(pos, 0, p + 1)
+        give 0 - parse_factor(s, n, pos)
+    }
+    given c == 40 {
+        write_i32(pos, 0, p + 1)
+        let val = parse_expr(s, n, pos)
+        skip_ws(s, n, pos)
+        write_i32(pos, 0, read_i32(pos, 0) + 1)
+        give val
+    }
+    let ~num = 0
+    while read_i32(pos, 0) < n {
+        let ch = str_byte_at(s, read_i32(pos, 0))
+        given ch >= 48 {
+            given ch <= 57 {
+                num = num * 10 + (ch - 48)
+                write_i32(pos, 0, read_i32(pos, 0) + 1)
+            } else {
+                break
+            }
+        } else {
+            break
+        }
+    }
+    give num
+}
+
+forge parse_term(s: str, n: int, pos: ptr) -> int {
+    let ~val = parse_factor(s, n, pos)
+    while read_i32(pos, 0) < n {
+        skip_ws(s, n, pos)
+        let p = read_i32(pos, 0)
+        given p >= n { break }
+        let c = str_byte_at(s, p)
+        given c == 42 {
+            write_i32(pos, 0, p + 1)
+            val = val * parse_factor(s, n, pos)
+        } else {
+            given c == 47 {
+                write_i32(pos, 0, p + 1)
+                val = val / parse_factor(s, n, pos)
+            } else {
+                break
+            }
+        }
+    }
+    give val
+}
+
+forge parse_expr(s: str, n: int, pos: ptr) -> int {
+    let ~val = parse_term(s, n, pos)
+    while read_i32(pos, 0) < n {
+        skip_ws(s, n, pos)
+        let p = read_i32(pos, 0)
+        given p >= n { break }
+        let c = str_byte_at(s, p)
+        given c == 43 {
+            write_i32(pos, 0, p + 1)
+            val = val + parse_term(s, n, pos)
+        } else {
+            given c == 45 {
+                write_i32(pos, 0, p + 1)
+                val = val - parse_term(s, n, pos)
+            } else {
+                break
+            }
+        }
+    }
+    give val
+}
+
+forge eval_str(s: str) -> int {
+    let pos: ptr = zero_alloc(4)
+    let ans = parse_expr(s, str_len(s), pos)
+    free(pos)
+    give ans
+}
+
+forge main() -> int {
+    let r1 = eval_str("3 + 4 * 2 - 1")
+    let r2 = eval_str("(3 + 4) * (10 - 2) / 4")
+    let r3 = eval_str("100 - (12 + 3 * (4 + 6)) + -5")
+
+    println("073: Recursive-Descent Arithmetic Expression Evaluator")
+    print("3 + 4 * 2 - 1 (expected 10): ")
+    println_int(r1)
+    print("(3 + 4) * (10 - 2) / 4 (expected 14): ")
+    println_int(r2)
+    print("100 - (12 + 3 * (4 + 6)) + -5 (expected 53): ")
+    println_int(r3)
+    give 0
+}

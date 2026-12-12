@@ -1,3 +1,7 @@
+//! Foundational procedural-macro trait definitions (`TokenStream`, `ProcMacro`, `DeriveMacro`).
+//!
+//! Status: standalone foundational crate; not yet wired into `izel_driver`'s main pipeline.
+
 use izel_lexer::Token;
 
 /// A stream of tokens for procedural macro processing.

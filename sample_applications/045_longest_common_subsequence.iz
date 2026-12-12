@@ -1,0 +1,53 @@
+draw std/io
+draw std/mem
+
+// 045: Longest Common Subsequence (LCS) 2D Dynamic Programming over DNA & Text Strings.
+
+forge max2(a: int, b: int) -> int {
+    given a > b { give a }
+    give b
+}
+
+forge lcs_length(a: str, b: str) -> int {
+    let m = str_len(a)
+    let n = str_len(b)
+    let stride = n + 1
+    let dp: ptr = zero_alloc((m + 1) * stride * 4)
+
+    let ~i = 1
+    while i <= m {
+        let ca = str_byte_at(a, i - 1)
+        let ~j = 1
+        while j <= n {
+            let cb = str_byte_at(b, j - 1)
+            given ca == cb {
+                write_i32(dp, i * stride + j, read_i32(dp, (i - 1) * stride + (j - 1)) + 1)
+            } else {
+                let up = read_i32(dp, (i - 1) * stride + j)
+                let left = read_i32(dp, i * stride + (j - 1))
+                write_i32(dp, i * stride + j, max2(up, left))
+            }
+            j += 1
+        }
+        i += 1
+    }
+
+    let ans = read_i32(dp, m * stride + n)
+    free(dp)
+    give ans
+}
+
+forge main() -> int {
+    let l1 = lcs_length("ABCBDAB", "BDCABA")
+    let l2 = lcs_length("ACCGGTCGAGTGCGCGGAAGCCGGCCGAA", "GTCGTTCGGAATGCCGTTGCTCTGTAAA")
+    let l3 = lcs_length("abcdef", "xyz")
+
+    println("045: Longest Common Subsequence (2D DP)")
+    print("LCS('ABCBDAB', 'BDCABA') [expected 4]: ")
+    println_int(l1)
+    print("LCS(DNA pair, len 29 vs 28) [expected 20]: ")
+    println_int(l2)
+    print("LCS('abcdef', 'xyz') [expected 0]: ")
+    println_int(l3)
+    give 0
+}

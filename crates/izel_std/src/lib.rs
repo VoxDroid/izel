@@ -1,5 +1,39 @@
-pub fn add(left: u64, right: u64) -> u64 {
-    left + right
+//! Inventory and surface-contract verification for Izel's standard library.
+//!
+//! Distinguishes the live runtime-backed modules under `std/` (`io`, `mem`, `math`,
+//! `fs`, `tui`) from the future language-specification fixtures under `library/std/`.
+
+/// Execution backing status of a standard library module.
+#[derive(Debug, PartialEq, Eq)]
+pub enum StdModuleStatus {
+    /// Backed by live runtime C-ABI/LLVM intrinsics under `std/`.
+    RuntimeBacked,
+    /// Design-surface specification fixture under `library/std/` (not runtime-backed).
+    SpecFixture,
+}
+
+/// Metadata entry describing a standard library module.
+#[derive(Debug, PartialEq, Eq)]
+pub struct StdModuleEntry {
+    pub name: &'static str,
+    pub path: &'static str,
+    pub status: StdModuleStatus,
+}
+
+/// Returns the live, runtime-backed standard library modules loaded by `izelc`.
+pub fn runtime_std_modules() -> &'static [StdModuleEntry] {
+    &[
+        StdModuleEntry { name: "io", path: "std/io.iz", status: StdModuleStatus::RuntimeBacked },
+        StdModuleEntry { name: "mem", path: "std/mem.iz", status: StdModuleStatus::RuntimeBacked },
+        StdModuleEntry { name: "math", path: "std/math.iz", status: StdModuleStatus::RuntimeBacked },
+        StdModuleEntry { name: "fs", path: "std/fs.iz", status: StdModuleStatus::RuntimeBacked },
+        StdModuleEntry { name: "tui", path: "std/tui.iz", status: StdModuleStatus::RuntimeBacked },
+    ]
+}
+
+/// Returns `true` when `module_name` has a live runtime-backed module in `std/`.
+pub fn is_runtime_backed(module_name: &str) -> bool {
+    runtime_std_modules().iter().any(|m| m.name == module_name)
 }
 
 #[cfg(test)]
@@ -9,9 +43,19 @@ mod tests {
     use std::path::PathBuf;
 
     #[test]
-    fn it_works() {
-        let result = add(2, 2);
-        assert_eq!(result, 4);
+    fn runtime_std_catalog_matches_files_on_disk() {
+        let repo_root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../..");
+        let mods = runtime_std_modules();
+        assert_eq!(mods.len(), 5);
+        for entry in mods {
+            assert_eq!(entry.status, StdModuleStatus::RuntimeBacked);
+            assert!(is_runtime_backed(entry.name));
+            assert!(repo_root.join(entry.path).exists(), "missing {}", entry.path);
+        }
+        assert!(!is_runtime_backed("thread"));
+        assert_ne!(StdModuleStatus::RuntimeBacked, StdModuleStatus::SpecFixture);
+        assert!(format!("{:?}", mods[0]).contains("RuntimeBacked"));
+        assert_eq!(format!("{:?}", StdModuleStatus::SpecFixture), "SpecFixture");
     }
 
     #[test]

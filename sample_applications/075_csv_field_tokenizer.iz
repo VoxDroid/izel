@@ -1,0 +1,64 @@
+draw std/io
+
+// 075: State-Machine CSV Record Parser with Quoted Fields & Embedded Commas.
+// Counts fields per row, respects "..." quoting, and aggregates numeric column 2 (quantity).
+
+forge main() -> int {
+    // 3 CSV lines separated by ';' (line terminator for single-string literal)
+    // Format: sku,"description, with comma",qty
+    let csv = "A1,\"Widget, Small\",12;B2,\"Bolt, M8, Steel\",35;C3,\"Bracket, Heavy\",18;D4,Washer,40"
+    let n = str_len(csv)
+
+    let ~in_quotes = 0
+    let ~row = 0
+    let ~col = 0
+    let ~total_fields = 0
+    let ~total_qty = 0
+    let ~cur_num = 0
+    let ~i = 0
+
+    while i < n {
+        let c = str_byte_at(csv, i)
+        given c == 34 {
+            in_quotes = 1 - in_quotes
+        } else {
+            given in_quotes == 0 {
+                given c == 44 {
+                    total_fields += 1
+                    col += 1
+                    cur_num = 0
+                } else {
+                    given c == 59 {
+                        total_fields += 1
+                        given col == 2 { total_qty += cur_num }
+                        row += 1
+                        col = 0
+                        cur_num = 0
+                    } else {
+                        given col == 2 {
+                            given c >= 48 {
+                                given c <= 57 {
+                                    cur_num = cur_num * 10 + (c - 48)
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        i += 1
+    }
+    // Flush final record
+    total_fields += 1
+    given col == 2 { total_qty += cur_num }
+    row += 1
+
+    println("075: State-Machine CSV Parser (Quoted Embedded Commas)")
+    print("records parsed (expected 4): ")
+    println_int(row)
+    print("total fields parsed (expected 12): ")
+    println_int(total_fields)
+    print("aggregated column-2 quantity (12+35+18+40 = 105): ")
+    println_int(total_qty)
+    give 0
+}

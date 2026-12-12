@@ -1,0 +1,62 @@
+draw std/io
+draw std/mem
+
+// 042: Unbounded Coin Change DP (Minimum Coins & Total Distinct Combinations).
+// Coins = {1, 5, 10, 25, 50}, Target = 100 cents.
+
+forge main() -> int {
+    let target = 100
+    let inf = 1000000
+    let coins: ptr = alloc(5 * 4)
+    write_i32(coins, 0, 1)
+    write_i32(coins, 1, 5)
+    write_i32(coins, 2, 10)
+    write_i32(coins, 3, 25)
+    write_i32(coins, 4, 50)
+
+    let min_dp: ptr = alloc((target + 1) * 4)
+    let ways_dp: ptr = zero_alloc((target + 1) * 4)
+
+    let ~a = 0
+    while a <= target {
+        write_i32(min_dp, a, inf)
+        a += 1
+    }
+    write_i32(min_dp, 0, 0)
+    write_i32(ways_dp, 0, 1)
+
+    let ~c = 0
+    while c < 5 {
+        let coin = read_i32(coins, c)
+        a = coin
+        while a <= target {
+            let prev_min = read_i32(min_dp, a - coin)
+            given prev_min + 1 < read_i32(min_dp, a) {
+                write_i32(min_dp, a, prev_min + 1)
+            }
+            write_i32(ways_dp, a, read_i32(ways_dp, a) + read_i32(ways_dp, a - coin))
+            a += 1
+        }
+        c += 1
+    }
+
+    let min_100 = read_i32(min_dp, 100)
+    let min_87 = read_i32(min_dp, 87)
+    let ways_100 = read_i32(ways_dp, 100)
+    let ways_50 = read_i32(ways_dp, 50)
+
+    free(coins)
+    free(min_dp)
+    free(ways_dp)
+
+    println("042: Coin Change DP (US Denominations {1,5,10,25,50})")
+    print("min coins for 100 cents (expected 2): ")
+    println_int(min_100)
+    print("min coins for 87 cents (50+25+10+1+1 = 5): ")
+    println_int(min_87)
+    print("distinct ways to make 50 cents (expected 50): ")
+    println_int(ways_50)
+    print("distinct ways to make 100 cents (expected 292): ")
+    println_int(ways_100)
+    give 0
+}

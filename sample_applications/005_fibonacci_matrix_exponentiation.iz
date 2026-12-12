@@ -1,0 +1,103 @@
+draw std/io
+draw std/mem
+
+// 005: O(log n) 2x2 Matrix Exponentiation for Fibonacci mod 1,000,000,007,
+// cross-checked against iterative linear DP.
+
+forge mat2_mul_mod(a: ptr, b: ptr, out: ptr, modulus: int) {
+    let a00 = read_i32(a, 0)
+    let a01 = read_i32(a, 1)
+    let a10 = read_i32(a, 2)
+    let a11 = read_i32(a, 3)
+
+    let b00 = read_i32(b, 0)
+    let b01 = read_i32(b, 1)
+    let b10 = read_i32(b, 2)
+    let b11 = read_i32(b, 3)
+
+    write_i32(out, 0, (a00 * b00 + a01 * b10) % modulus)
+    write_i32(out, 1, (a00 * b01 + a01 * b11) % modulus)
+    write_i32(out, 2, (a10 * b00 + a11 * b10) % modulus)
+    write_i32(out, 3, (a10 * b01 + a11 * b11) % modulus)
+}
+
+forge mat2_copy(src: ptr, dst: ptr) {
+    let ~i = 0
+    while i < 4 {
+        write_i32(dst, i, read_i32(src, i))
+        i += 1
+    }
+}
+
+forge fib_matrix(n: int, modulus: int) -> int {
+    given n == 0 { give 0 }
+    let res = alloc(16)
+    let base = alloc(16)
+    let tmp = alloc(16)
+
+    // Identity matrix
+    write_i32(res, 0, 1)
+    write_i32(res, 1, 0)
+    write_i32(res, 2, 0)
+    write_i32(res, 3, 1)
+
+    // Fibonacci Q-matrix [[1, 1], [1, 0]]
+    write_i32(base, 0, 1)
+    write_i32(base, 1, 1)
+    write_i32(base, 2, 1)
+    write_i32(base, 3, 0)
+
+    let ~exp = n
+    while exp > 0 {
+        given exp % 2 == 1 {
+            mat2_mul_mod(res, base, tmp, modulus)
+            mat2_copy(tmp, res)
+        }
+        mat2_mul_mod(base, base, tmp, modulus)
+        mat2_copy(tmp, base)
+        exp = exp / 2
+    }
+
+    let ans = read_i32(res, 1)
+    free(res)
+    free(base)
+    free(tmp)
+    give ans
+}
+
+forge fib_linear(n: int, modulus: int) -> int {
+    given n == 0 { give 0 }
+    let ~a = 0
+    let ~b = 1
+    let ~i = 2
+    while i <= n {
+        let nxt = (a + b) % modulus
+        a = b
+        b = nxt
+        i += 1
+    }
+    give b
+}
+
+forge main() -> int {
+    let modulus = 10007
+    let f40_mat = fib_matrix(40, modulus)
+    let f40_lin = fib_linear(40, modulus)
+    let f1000_mat = fib_matrix(1000, modulus)
+    let f1000_lin = fib_linear(1000, modulus)
+
+    let ~matches = 0
+    given f40_mat == f40_lin { matches += 1 }
+    given f1000_mat == f1000_lin { matches += 1 }
+
+    println("005: Fibonacci 2x2 Matrix Exponentiation (mod 10007)")
+    print("F(40) matrix: ")
+    println_int(f40_mat)
+    print("F(1000) matrix: ")
+    println_int(f1000_mat)
+    print("F(1000000) matrix: ")
+    println_int(fib_matrix(1000000, modulus))
+    print("cross-checks matched (of 2): ")
+    println_int(matches)
+    give 0
+}

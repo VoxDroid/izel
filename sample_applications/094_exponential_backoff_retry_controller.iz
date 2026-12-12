@@ -1,0 +1,74 @@
+draw std/io
+draw std/mem
+
+// 094: Exponential-Backoff Retry Controller with !io Audit Logging.
+// Simulates transient fault sequences across 6 jobs, tracking attempts, backoff ms, and recoveries.
+
+forge simulate_endpoint(job_id: int, attempt: int) -> int {
+    // Deterministic transient failure model:
+    // jobs 0, 2 succeed on attempt 1; jobs 1, 4 succeed on attempt 3; job 3 fails permanently; job 5 succeeds on attempt 2
+    given job_id == 0 { give 1 }
+    given job_id == 2 { give 1 }
+    given job_id == 5 {
+        given attempt >= 2 { give 1 }
+        give 0
+    }
+    given job_id == 1 {
+        given attempt >= 3 { give 1 }
+        give 0
+    }
+    given job_id == 4 {
+        given attempt >= 3 { give 1 }
+        give 0
+    }
+    give 0
+}
+
+forge run_with_retry(job_id: int, max_attempts: int, stats: ptr) -> int {
+    let ~attempt = 1
+    let ~backoff = 50
+    while attempt <= max_attempts {
+        write_i32(stats, 0, read_i32(stats, 0) + 1)
+        given simulate_endpoint(job_id, attempt) == 1 {
+            give 1
+        }
+        given attempt < max_attempts {
+            write_i32(stats, 1, read_i32(stats, 1) + backoff)
+            backoff = backoff * 2
+        }
+        attempt += 1
+    }
+    eprintln("retry-exhausted")
+    give 0
+}
+
+forge main() -> int {
+    // stats[0] = total attempts, stats[1] = total backoff ms
+    let stats: ptr = zero_alloc(2 * 4)
+    let ~succeeded = 0
+    let ~failed = 0
+    let ~job = 0
+    while job < 6 {
+        given run_with_retry(job, 4, stats) == 1 {
+            succeeded += 1
+        } else {
+            failed += 1
+        }
+        job += 1
+    }
+
+    let attempts = read_i32(stats, 0)
+    let backoff_ms = read_i32(stats, 1)
+    free(stats)
+
+    println("094: Exponential-Backoff Retry Controller (Stderr Fault Audit)")
+    print("jobs succeeded (expected 5): ")
+    println_int(succeeded)
+    print("jobs exhausted (expected 1): ")
+    println_int(failed)
+    print("total attempts across 6 jobs: ")
+    println_int(attempts)
+    print("total backoff waited (ms): ")
+    println_int(backoff_ms)
+    give 0
+}

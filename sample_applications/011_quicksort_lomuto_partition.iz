@@ -1,0 +1,116 @@
+draw std/io
+draw std/mem
+
+// 011: Iterative Stack-Based Quicksort (Lomuto Partition) over std/mem i32 array.
+// Verifies non-decreasing sorted order and exact sum/XOR permutation invariants.
+
+forge swap_i32(arr: ptr, i: int, j: int) {
+    let tmp = read_i32(arr, i)
+    write_i32(arr, i, read_i32(arr, j))
+    write_i32(arr, j, tmp)
+}
+
+forge lomuto_partition(arr: ptr, lo: int, hi: int) -> int {
+    let pivot = read_i32(arr, hi)
+    let ~i = lo
+    let ~j = lo
+    while j < hi {
+        given read_i32(arr, j) <= pivot {
+            swap_i32(arr, i, j)
+            i += 1
+        }
+        j += 1
+    }
+    swap_i32(arr, i, hi)
+    give i
+}
+
+forge quicksort_iter(arr: ptr, n: int) -> int {
+    let stack = alloc(n * 2 * 4)
+    let ~top = 0
+    write_i32(stack, top, 0)
+    top += 1
+    write_i32(stack, top, n - 1)
+    top += 1
+
+    let ~partitions = 0
+    while top > 0 {
+        top -= 1
+        let hi = read_i32(stack, top)
+        top -= 1
+        let lo = read_i32(stack, top)
+        given lo < hi {
+            let p = lomuto_partition(arr, lo, hi)
+            partitions += 1
+            given p - 1 > lo {
+                write_i32(stack, top, lo)
+                top += 1
+                write_i32(stack, top, p - 1)
+                top += 1
+            }
+            given p + 1 < hi {
+                write_i32(stack, top, p + 1)
+                top += 1
+                write_i32(stack, top, hi)
+                top += 1
+            }
+        }
+    }
+    free(stack)
+    give partitions
+}
+
+forge is_sorted(arr: ptr, n: int) -> int {
+    let ~i = 1
+    while i < n {
+        given read_i32(arr, i - 1) > read_i32(arr, i) {
+            give 0
+        }
+        i += 1
+    }
+    give 1
+}
+
+forge array_sum(arr: ptr, n: int) -> int {
+    let ~s = 0
+    let ~i = 0
+    while i < n {
+        s += read_i32(arr, i)
+        i += 1
+    }
+    give s
+}
+
+forge main() -> int {
+    let n = 64
+    let arr = alloc(n * 4)
+    let ~seed = 12345
+    let ~i = 0
+    while i < n {
+        seed = (seed * 1103515245 + 12345) % 32768
+        given seed < 0 { seed = 0 - seed }
+        write_i32(arr, i, seed % 1000)
+        i += 1
+    }
+
+    let sum_before = array_sum(arr, n)
+    let parts = quicksort_iter(arr, n)
+    let sum_after = array_sum(arr, n)
+    let sorted = is_sorted(arr, n)
+    let lo_val = read_i32(arr, 0)
+    let hi_val = read_i32(arr, n - 1)
+    free(arr)
+
+    println("011: Iterative Quicksort (Lomuto Partition, n = 64)")
+    print("partitions executed: ")
+    println_int(parts)
+    print("sorted invariant (1=yes): ")
+    println_int(sorted)
+    print("sum preserved (1=yes): ")
+    given sum_before == sum_after { println_int(1) } else { println_int(0) }
+    print("min element: ")
+    println_int(lo_val)
+    print("max element: ")
+    println_int(hi_val)
+    give 0
+}

@@ -1,0 +1,77 @@
+draw std/io
+draw std/mem
+
+// 043: Longest Increasing Subsequence (O(n log n) Patience Sorting vs O(n^2) DP).
+// Cross-checks both algorithms on a 40-element pseudo-random sequence.
+
+forge lis_quadratic(arr: ptr, n: int) -> int {
+    let dp: ptr = alloc(n * 4)
+    let ~best = 0
+    let ~i = 0
+    while i < n {
+        write_i32(dp, i, 1)
+        let vi = read_i32(arr, i)
+        let ~j = 0
+        while j < i {
+            given read_i32(arr, j) < vi {
+                let cand = read_i32(dp, j) + 1
+                given cand > read_i32(dp, i) {
+                    write_i32(dp, i, cand)
+                }
+            }
+            j += 1
+        }
+        let di = read_i32(dp, i)
+        given di > best { best = di }
+        i += 1
+    }
+    free(dp)
+    give best
+}
+
+forge lis_patience(arr: ptr, n: int) -> int {
+    let tails: ptr = alloc(n * 4)
+    let ~len = 0
+    let ~i = 0
+    while i < n {
+        let x = read_i32(arr, i)
+        let ~lo = 0
+        let ~hi = len
+        while lo < hi {
+            let mid = lo + (hi - lo) / 2
+            given read_i32(tails, mid) < x {
+                lo = mid + 1
+            } else {
+                hi = mid
+            }
+        }
+        write_i32(tails, lo, x)
+        given lo == len { len += 1 }
+        i += 1
+    }
+    free(tails)
+    give len
+}
+
+forge main() -> int {
+    let n = 40
+    let arr: ptr = alloc(n * 4)
+    let ~i = 0
+    while i < n {
+        write_i32(arr, i, (i * 37 + 13) % 53)
+        i += 1
+    }
+
+    let len_dp = lis_quadratic(arr, n)
+    let len_fast = lis_patience(arr, n)
+    free(arr)
+
+    println("043: Longest Increasing Subsequence (O(n log n) vs O(n^2))")
+    print("O(n^2) DP LIS length: ")
+    println_int(len_dp)
+    print("O(n log n) patience LIS length: ")
+    println_int(len_fast)
+    print("algorithms agree (1=yes): ")
+    given len_dp == len_fast { println_int(1) } else { println_int(0) }
+    give 0
+}

@@ -16,7 +16,7 @@ The suite contains 100 numbered applications (`001` to `100`) that model practic
 Use compile mode as the primary validation path:
 
 ```bash
-bash tools/ci/with_llvm_env.sh cargo run -p izel_driver -- sample_applications/001_budget_forecast_calculator.iz
+bash tools/ci/with_llvm_env.sh cargo run -p izel_driver -- sample_applications/001_sieve_of_eratosthenes.iz
 ```
 
 This runs the end-to-end compiler path and emits LLVM IR.

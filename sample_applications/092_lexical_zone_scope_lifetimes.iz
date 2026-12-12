@@ -1,0 +1,47 @@
+draw std/io
+
+// 092: Lexical Zone Scope Lifetimes & Nested Deterministic Phases.
+// Executes multi-stage numerical aggregation across nested lexical `zone` blocks.
+
+forge phase_sum_squares(start: int, count: int) -> int {
+    let ~acc = 0
+    zone phase_inner {
+        let ~i = 0
+        while i < count {
+            let x = start + i
+            acc += x * x
+            i += 1
+        }
+    }
+    give acc
+}
+
+forge main() -> int {
+    let ~stage1 = 0
+    let ~stage2 = 0
+    let ~combined = 0
+
+    zone outer_pipeline {
+        zone ingest_stage {
+            stage1 = phase_sum_squares(1, 10)
+        }
+        zone transform_stage {
+            stage2 = phase_sum_squares(11, 10)
+        }
+        combined = stage1 + stage2
+    }
+
+    // Closed-form sum of squares 1..20: 20 * 21 * 41 / 6 == 2870
+    let closed_form = (20 * 21 * 41) / 6
+
+    println("092: Lexical Zone Scope Lifetimes (Nested Pipeline)")
+    print("stage 1 sum of squares 1..10 (expected 385): ")
+    println_int(stage1)
+    print("stage 2 sum of squares 11..20 (expected 2485): ")
+    println_int(stage2)
+    print("combined sum 1..20 (expected 2870): ")
+    println_int(combined)
+    print("matches closed form n(n+1)(2n+1)/6 (1=yes): ")
+    given combined == closed_form { println_int(1) } else { println_int(0) }
+    give 0
+}

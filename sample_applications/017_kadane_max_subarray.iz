@@ -1,0 +1,79 @@
+draw std/io
+draw std/mem
+
+// 017: Kadane's Maximum Subarray Sum (Linear + Circular) with Exact Index Tracking.
+// Computes best contiguous window [start..end] and circular wrap-around maximum.
+
+forge main() -> int {
+    let n = 12
+    let arr = alloc(n * 4)
+    write_i32(arr, 0, 8)
+    write_i32(arr, 1, -15)
+    write_i32(arr, 2, 4)
+    write_i32(arr, 3, -1)
+    write_i32(arr, 4, 7)
+    write_i32(arr, 5, -2)
+    write_i32(arr, 6, 6)
+    write_i32(arr, 7, -20)
+    write_i32(arr, 8, 5)
+    write_i32(arr, 9, 4)
+    write_i32(arr, 10, -3)
+    write_i32(arr, 11, 9)
+
+    let ~cur_max = read_i32(arr, 0)
+    let ~best_max = read_i32(arr, 0)
+    let ~cur_start = 0
+    let ~best_start = 0
+    let ~best_end = 0
+
+    let ~cur_min = read_i32(arr, 0)
+    let ~best_min = read_i32(arr, 0)
+    let ~total = read_i32(arr, 0)
+
+    let ~i = 1
+    while i < n {
+        let v = read_i32(arr, i)
+        total += v
+
+        given cur_max + v < v {
+            cur_max = v
+            cur_start = i
+        } else {
+            cur_max = cur_max + v
+        }
+        given cur_max > best_max {
+            best_max = cur_max
+            best_start = cur_start
+            best_end = i
+        }
+
+        given cur_min + v > v {
+            cur_min = v
+        } else {
+            cur_min = cur_min + v
+        }
+        given cur_min < best_min {
+            best_min = cur_min
+        }
+        i += 1
+    }
+
+    let wrap_max = total - best_min
+    let ~circular_max = best_max
+    given wrap_max > circular_max {
+        circular_max = wrap_max
+    }
+
+    free(arr)
+
+    println("017: Kadane Maximum Subarray (Linear & Circular)")
+    print("linear max sum: ")
+    println_int(best_max)
+    print("linear window start index: ")
+    println_int(best_start)
+    print("linear window end index: ")
+    println_int(best_end)
+    print("circular max sum: ")
+    println_int(circular_max)
+    give 0
+}

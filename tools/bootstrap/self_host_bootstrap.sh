@@ -41,7 +41,7 @@ echo "[bootstrap] stage2 target source: compiler/izelc.iz"
 
 if [[ "${DRY_RUN}" == true ]]; then
     echo "[bootstrap] dry-run mode: command preview only"
-    echo "  ${STAGE1_BIN} sample_applications/001_budget_forecast_calculator.iz --run"
+    echo "  ${STAGE1_BIN} sample_applications/001_sieve_of_eratosthenes.iz --run"
     echo "  ${STAGE1_BIN} compiler/izelc.iz -O 3 -o target/selfhost-bootstrap/izelc_stage2"
     echo "  target/selfhost-bootstrap/izelc_stage2"
     echo "  clang -O3 target/selfhost-bootstrap/stage2_emitted.ll -o target/selfhost-bootstrap/stage2_program && target/selfhost-bootstrap/stage2_program"
@@ -52,7 +52,7 @@ fi
 echo "[bootstrap] running stage1 JIT smoke check"
 (
     cd "${ROOT_DIR}"
-    "${STAGE1_BIN}" sample_applications/001_budget_forecast_calculator.iz --run > "${STAGE_DIR}/stage1-smoke.log"
+    "${STAGE1_BIN}" sample_applications/001_sieve_of_eratosthenes.iz --run > "${STAGE_DIR}/stage1-smoke.log"
 )
 
 echo "[bootstrap] compiling compiler/izelc.iz to standalone native AOT stage2 binary"

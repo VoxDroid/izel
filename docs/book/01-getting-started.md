@@ -79,7 +79,7 @@ The repository includes a large practical suite under `sample_applications/`.
 Compile-check one application:
 
 ```bash
-bash tools/ci/with_llvm_env.sh cargo run -p izel_driver -- sample_applications/001_budget_forecast_calculator.iz
+bash tools/ci/with_llvm_env.sh cargo run -p izel_driver -- sample_applications/001_sieve_of_eratosthenes.iz
 ```
 
 Compile-check all applications:
