@@ -63,3 +63,26 @@ pub fn eval_expr(expr: &Expr, context: &HashMap<String, ConstValue>) -> ConstVal
         _ => ConstValue::Unknown,
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn eval_expr_handles_rem_and_rem_by_zero() {
+        let ctx = HashMap::new();
+        let ok_expr = Expr::Binary(
+            BinaryOp::Rem,
+            Box::new(Expr::Literal(Literal::Int(10))),
+            Box::new(Expr::Literal(Literal::Int(3))),
+        );
+        assert_eq!(eval_expr(&ok_expr, &ctx), ConstValue::Int(1));
+
+        let zero_expr = Expr::Binary(
+            BinaryOp::Rem,
+            Box::new(Expr::Literal(Literal::Int(10))),
+            Box::new(Expr::Literal(Literal::Int(0))),
+        );
+        assert_eq!(eval_expr(&zero_expr, &ctx), ConstValue::Unknown);
+    }
+}
