@@ -211,7 +211,7 @@ bash tools/bootstrap/stage3_suite.sh
 
 ---
 
-## Live Benchmarks (v0.4.0)
+## Live Benchmarks (v0.5.1)
 
 Measured back-to-back on `Intel(R) Xeon(R) 6985P-C` (2 vCPUs, Linux x86_64) via [`benchmarks/run_benchmarks.py`](benchmarks/run_benchmarks.py) (raw data in [`benchmarks/results.json`](benchmarks/results.json), full breakdown in [`benchmarks/RESULTS.md`](benchmarks/RESULTS.md)) — **10/14 #1 Fastest Overall across 9 Languages** (**14/14 clean sweep vs Rust & Nim**, **13/14 vs Zig, D & Go**, **12/14 vs C & C++20**):
 
