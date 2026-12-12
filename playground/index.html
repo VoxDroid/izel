@@ -40,7 +40,7 @@
       <img src="../assets/icon_playground.png" alt="" width="44" height="44">
       <div>
         <h1>WASM Playground</h1>
-        <p>Write Izel code and run the Rust compiler frontend directly in your browser via WebAssembly. Press <code>Ctrl/Cmd + Enter</code> to evaluate.</p>
+        <p>Write Izel code and compile + execute it directly in your browser via WebAssembly. Press <code>Ctrl/Cmd + Enter</code> to run.</p>
       </div>
     </div>
   </section>
@@ -51,9 +51,11 @@
         <label for="preset" style="font-family:var(--mono);font-size:0.78rem;color:var(--ink-muted);">PRESET</label>
         <select id="preset" class="pg-select">
           <option value="hello">Hello World</option>
-          <option value="collections">Shapes &amp; Collections</option>
+          <option value="collections">Collections (Vec)</option>
           <option value="witness">Proof-Carrying Witness</option>
           <option value="fibonacci">Recursive Fibonacci</option>
+          <option value="zone_arena">Zone Arena Telemetry</option>
+          <option value="shapes_ward">Wards &amp; Shapes</option>
         </select>
         <button id="reset" class="btn btn-secondary" type="button" style="padding:7px 13px;">Reset</button>
         <button id="copySrc" class="btn btn-secondary" type="button" style="padding:7px 13px;">Copy Code</button>
@@ -83,7 +85,7 @@ forge main() -> int {
       <div class="pg-pane">
         <div class="pg-pane-head">
           <span>Compiler Output</span>
-          <span>WASM FRONTEND</span>
+          <span>WASM COMPILER + RUNTIME</span>
         </div>
         <pre id="output" class="pg-output">Loading WebAssembly compiler module...</pre>
       </div>
