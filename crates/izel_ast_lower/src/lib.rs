@@ -679,11 +679,32 @@ impl<'a> Lowerer<'a> {
                 let mut target = None;
                 let mut expr = None;
                 let mut found_eq = false;
+                let mut compound_op = None;
 
                 for child in &node.children {
                     match child {
                         SyntaxElement::Token(t) if t.kind == TokenKind::Equal => {
                             found_eq = true;
+                        }
+                        SyntaxElement::Token(t) if t.kind == TokenKind::PlusEqual => {
+                            found_eq = true;
+                            compound_op = Some(ast::BinaryOp::Add);
+                        }
+                        SyntaxElement::Token(t) if t.kind == TokenKind::MinusEqual => {
+                            found_eq = true;
+                            compound_op = Some(ast::BinaryOp::Sub);
+                        }
+                        SyntaxElement::Token(t) if t.kind == TokenKind::StarEqual => {
+                            found_eq = true;
+                            compound_op = Some(ast::BinaryOp::Mul);
+                        }
+                        SyntaxElement::Token(t) if t.kind == TokenKind::SlashEqual => {
+                            found_eq = true;
+                            compound_op = Some(ast::BinaryOp::Div);
+                        }
+                        SyntaxElement::Token(t) if t.kind == TokenKind::PercentEqual => {
+                            found_eq = true;
+                            compound_op = Some(ast::BinaryOp::Rem);
                         }
                         SyntaxElement::Node(n) if !found_eq => {
                             target = Some(self.lower_expr(n));
@@ -695,9 +716,15 @@ impl<'a> Lowerer<'a> {
                     }
                 }
 
+                let lhs = target.unwrap_or(ast::Expr::Literal(ast::Literal::Nil));
+                let rhs = expr.unwrap_or(ast::Expr::Literal(ast::Literal::Nil));
+                let final_expr = match compound_op {
+                    Some(op) => ast::Expr::Binary(op, Box::new(lhs.clone()), Box::new(rhs)),
+                    None => rhs,
+                };
                 ast::Stmt::Assign {
-                    target: target.unwrap_or(ast::Expr::Literal(ast::Literal::Nil)),
-                    expr: expr.unwrap_or(ast::Expr::Literal(ast::Literal::Nil)),
+                    target: lhs,
+                    expr: final_expr,
                     span: node.span(),
                 }
             }

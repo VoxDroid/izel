@@ -231,6 +231,8 @@ fn main() -> Result<()> {
                     }
                     if f.body.is_some() && run_mir_opt {
                         izel_opt::optimize_mir(&mut mir);
+                        izel_mir::optim::Tco::run_for_name(&mut mir, &f.name);
+                        izel_mir::optim::SelfRecInline::run_for_name(&mut mir, &f.name);
                     }
                     mir_bodies.insert(f.def_id, mir.clone());
                 }

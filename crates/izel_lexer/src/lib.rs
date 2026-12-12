@@ -91,6 +91,11 @@ pub enum TokenKind {
     Star,             // *
     Slash,            // /
     Percent,          // %
+    PlusEqual,        // +=
+    MinusEqual,       // -=
+    StarEqual,        // *=
+    SlashEqual,       // /=
+    PercentEqual,     // %=
     Caret,            // ^
     Ampersand,        // &
     AmpersandTilde,   // &~
@@ -186,6 +191,20 @@ mod tests {
         assert_eq!(
             lex("\"unterminated"),
             vec![TokenKind::Str { terminated: false }]
+        );
+    }
+
+    #[test]
+    fn test_compound_assign_tokens() {
+        assert_eq!(
+            lex("+= -= *= /= %="),
+            vec![
+                TokenKind::PlusEqual,
+                TokenKind::MinusEqual,
+                TokenKind::StarEqual,
+                TokenKind::SlashEqual,
+                TokenKind::PercentEqual,
+            ]
         );
     }
 
