@@ -32,6 +32,7 @@ impl Precedence {
             TokenKind::And => Precedence::LogicalAnd,
             TokenKind::EqEq | TokenKind::NotEq | TokenKind::Is => Precedence::Equality,
             TokenKind::Lt | TokenKind::Gt | TokenKind::Le | TokenKind::Ge => Precedence::Comparison,
+            TokenKind::Bar => Precedence::BitOr,
             TokenKind::Caret => Precedence::BitXor,
             TokenKind::Ampersand => Precedence::BitAnd,
             TokenKind::Plus | TokenKind::Minus => Precedence::Sum,
@@ -66,12 +67,20 @@ impl Parser {
                 }
             }
 
-            let kind = self
-                .tokens
-                .get(self.pos + offset)
-                .map(|t| t.kind)
-                .unwrap_or(TokenKind::Eof);
-            let prec = Precedence::from_kind(kind);
+            let cur_tok = self.tokens.get(self.pos + offset);
+            let kind = cur_tok.map(|t| t.kind).unwrap_or(TokenKind::Eof);
+            let is_shift = cur_tok.is_some_and(|t| {
+                matches!(t.kind, TokenKind::Lt | TokenKind::Gt)
+                    && self
+                        .tokens
+                        .get(self.pos + offset + 1)
+                        .is_some_and(|next| next.kind == t.kind && next.span.lo == t.span.hi)
+            });
+            let prec = if is_shift {
+                Precedence::Shift
+            } else {
+                Precedence::from_kind(kind)
+            };
             if self.condition_expr_depth > 0 && kind == TokenKind::OpenBrace {
                 break;
             }
@@ -272,7 +281,21 @@ impl Parser {
     fn parse_binary(&mut self, lhs: SyntaxNode, prec: Precedence) -> SyntaxNode {
         let mut children = vec![SyntaxElement::Node(lhs)];
         children.extend(self.eat_trivia());
-        children.push(SyntaxElement::Token(self.bump())); // Operator
+        if prec == Precedence::Shift {
+            let first = self.bump();
+            let second = self.bump();
+            let shift_kind = if first.kind == TokenKind::Lt {
+                TokenKind::Shl
+            } else {
+                TokenKind::Shr
+            };
+            let span = izel_span::Span::new(first.span.lo, second.span.hi, first.span.source_id);
+            children.push(SyntaxElement::Token(izel_lexer::Token::new(
+                shift_kind, span,
+            )));
+        } else {
+            children.push(SyntaxElement::Token(self.bump())); // Operator
+        }
         children.push(SyntaxElement::Node(self.parse_expr(prec)));
         SyntaxNode::new(NodeKind::BinaryExpr, children)
     }

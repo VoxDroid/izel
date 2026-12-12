@@ -271,6 +271,11 @@ impl MirLowerer {
                     BinaryOp::Mul => BinOp::Mul,
                     BinaryOp::Div => BinOp::Div,
                     BinaryOp::Rem => BinOp::Rem,
+                    BinaryOp::BitAnd => BinOp::BitAnd,
+                    BinaryOp::BitOr => BinOp::BitOr,
+                    BinaryOp::BitXor => BinOp::BitXor,
+                    BinaryOp::Shl => BinOp::Shl,
+                    BinaryOp::Shr => BinOp::Shr,
                     BinaryOp::Eq => BinOp::Eq,
                     BinaryOp::Ne => BinOp::Ne,
                     BinaryOp::Lt => BinOp::Lt,
@@ -902,7 +907,16 @@ impl MirLowerer {
                 BinOp::Eq | BinOp::Ne | BinOp::Lt | BinOp::Le | BinOp::Gt | BinOp::Ge => {
                     Type::Prim(PrimType::Bool)
                 }
-                BinOp::Add | BinOp::Sub | BinOp::Mul | BinOp::Div | BinOp::Rem => {
+                BinOp::Add
+                | BinOp::Sub
+                | BinOp::Mul
+                | BinOp::Div
+                | BinOp::Rem
+                | BinOp::BitAnd
+                | BinOp::BitOr
+                | BinOp::BitXor
+                | BinOp::Shl
+                | BinOp::Shr => {
                     let left_ty = self.operand_type(lhs);
                     let right_ty = self.operand_type(rhs);
                     if matches!(left_ty, Type::Prim(PrimType::F64))

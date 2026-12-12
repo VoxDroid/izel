@@ -796,3 +796,87 @@ fn self_rec_inline_unrolls_pure_recursion_and_skips_ineligible() {
     assert!(SelfRecInline::run_for_name(&mut body, "f"));
     assert!(body.blocks.node_count() > before_blocks);
 }
+
+#[test]
+fn mir_lowers_and_folds_bitwise_and_shift_ops() {
+    use izel_typeck::type_system::{PrimType, Type};
+    let mut body = MirBody::new();
+    for i in 0..5 {
+        body.locals.push(LocalData {
+            name: format!("b{}", i),
+            ty: Type::Prim(PrimType::I32),
+        });
+    }
+    let ops = [
+        (Local(0), BinOp::BitAnd, 0b1101, 0b1011, 0b1001),
+        (Local(1), BinOp::BitOr, 0b1100, 0b0011, 0b1111),
+        (Local(2), BinOp::BitXor, 0b1100, 0b1010, 0b0110),
+        (Local(3), BinOp::Shl, 3, 2, 12),
+        (Local(4), BinOp::Shr, 16, 2, 4),
+    ];
+    for &(l, op, a, b, _) in &ops {
+        body.blocks[body.entry]
+            .instructions
+            .push(Instruction::Assign(
+                l,
+                Rvalue::Binary(
+                    op,
+                    Operand::Constant(Constant::Int(a)),
+                    Operand::Constant(Constant::Int(b)),
+                ),
+            ));
+    }
+    ConstFold::run(&mut body);
+    for (idx, &(_, _, _, _, expected)) in ops.iter().enumerate() {
+        assert!(matches!(
+            &body.blocks[body.entry].instructions[idx],
+            Instruction::Assign(_, Rvalue::Use(Operand::Constant(Constant::Int(v)))) if *v == expected
+        ));
+    }
+
+    // Also test MIR lowering of all 5 bitwise/shift ops
+    let mut lowerer = izel_mir::lower::MirLowerer::new();
+    let span = izel_span::Span::dummy();
+    let i32_t = Type::Prim(PrimType::I32);
+    let lit = |v: i128| {
+        Box::new(izel_hir::HirExpr::Literal(izel_parser::ast::Literal::Int(
+            v,
+        )))
+    };
+    let bin = |op, l, r| Box::new(izel_hir::HirExpr::Binary(op, l, r, i32_t.clone()));
+    let expr = bin(
+        izel_parser::ast::BinaryOp::Shr,
+        bin(
+            izel_parser::ast::BinaryOp::BitXor,
+            bin(
+                izel_parser::ast::BinaryOp::BitOr,
+                bin(
+                    izel_parser::ast::BinaryOp::BitAnd,
+                    bin(izel_parser::ast::BinaryOp::Shl, lit(1), lit(4)),
+                    lit(31),
+                ),
+                lit(2),
+            ),
+            lit(6),
+        ),
+        lit(1),
+    );
+    let forge = izel_hir::HirForge {
+        def_id: izel_resolve::DefId(700),
+        name: "bits".to_string(),
+        name_span: span,
+        params: vec![],
+        ret_type: i32_t,
+        body: Some(izel_hir::HirBlock {
+            stmts: vec![],
+            expr: Some(expr),
+            span,
+        }),
+        requires: vec![],
+        ensures: vec![],
+        attributes: vec![],
+        span,
+    };
+    let mir = lowerer.lower_forge(&forge);
+    assert!(mir.blocks.node_count() >= 2);
+}
