@@ -1,15 +1,29 @@
 draw std/io
 
-@requires(n >= 0)
-@ensures(result >= n)
-forge app057_survival_supply_planner_advance(n: int, step: int) -> int {
-    n + step
-}
-
+// Arctic expedition survival ration & water endurance planner
 forge main() -> int {
-    println("057: survival supply planner")
-    let next = app057_survival_supply_planner_advance(241, 4)
-    println("next")
-    println_int(next)
+    println("057: Survival Supply Planner")
+    let crew_size = 4
+    let base_kcal_per_person = 2800
+    let cold_weather_pct = 125
+    let daily_crew_kcal = (crew_size * base_kcal_per_person * cold_weather_pct) / 100
+    let daily_crew_water_ml = crew_size * 3200
+
+    let stored_kcal = 210000
+    let stored_water_ml = 180000
+
+    let food_days = stored_kcal / daily_crew_kcal
+    let water_days = stored_water_ml / daily_crew_water_ml
+    let ~limiting_days = food_days
+    given water_days < limiting_days {
+        limiting_days = water_days
+    }
+
+    println("food ration endurance (days):")
+    println_int(food_days)
+    println("potable water endurance (days):")
+    println_int(water_days)
+    println("crew limiting survival horizon (days):")
+    println_int(limiting_days)
     give 0
 }

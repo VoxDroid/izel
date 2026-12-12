@@ -1,23 +1,31 @@
 draw std/io
-draw std/tui
 
-@requires(v >= 0)
-@ensures(result >= 0)
-forge app025_campus_shuttle_scheduler_risk(v: int, pressure: int) -> int {
-    let raw_score = v - pressure
-    given raw_score < 0 {
-        give 0
-    }
-    give raw_score
+// Campus loop shuttle headway and minimum fleet size scheduler
+forge buses_needed_for_headway(loop_minutes: int, target_headway_min: int) -> int {
+    give (loop_minutes + target_headway_min - 1) / target_headway_min
+}
+
+forge buses_needed_for_demand(peak_riders_per_hr: int, bus_capacity: int, loop_minutes: int) -> int {
+    // Trips per hour per bus = 60 / loop_minutes (use integer exact scaling)
+    let hourly_demand_scaled = peak_riders_per_hr * loop_minutes
+    let single_bus_hr_scaled = bus_capacity * 60
+    give (hourly_demand_scaled + single_bus_hr_scaled - 1) / single_bus_hr_scaled
 }
 
 forge main() -> int {
-    let score = app025_campus_shuttle_scheduler_risk(145, 22)
-    tui_title("025: campus shuttle scheduler")
-    tui_metric("risk score", score)
-    tui_progress("stability", score, 100)
-    given score < 30 {
-        tui_alert("critical: immediate mitigation required")
+    println("025: Campus Shuttle Scheduler")
+    let loop_min = 24
+    let headway_fleet = buses_needed_for_headway(loop_min, 6)
+    let demand_fleet = buses_needed_for_demand(520, 40, loop_min)
+    let ~assigned = headway_fleet
+    given demand_fleet > assigned {
+        assigned = demand_fleet
     }
+    let effective_headway = loop_min / assigned
+
+    println("minimum shuttle fleet required:")
+    println_int(assigned)
+    println("resulting departure headway (min):")
+    println_int(effective_headway)
     give 0
 }

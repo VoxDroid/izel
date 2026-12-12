@@ -1,23 +1,27 @@
 draw std/io
-draw std/tui
 
-@requires(v >= 0)
-@ensures(result >= 0)
-forge app050_ml_training_budgeter_risk(v: int, pressure: int) -> int {
-    let raw_score = v - pressure
-    given raw_score < 0 {
-        give 0
-    }
-    give raw_score
-}
-
+// Multi-GPU ML training budgeter computing GPU-hours, checkpoint storage, and spot savings
 forge main() -> int {
-    let score = app050_ml_training_budgeter_risk(220, 20)
-    tui_title("050: ml training budgeter")
-    tui_metric("risk score", score)
-    tui_progress("stability", score, 100)
-    given score < 30 {
-        tui_alert("critical: immediate mitigation required")
-    }
+    println("050: ML Training Budgeter")
+    let num_gpus = 8
+    let epochs = 12
+    let mins_per_epoch = 46
+    let on_demand_cents_per_gpu_hr = 340
+    let spot_discount_pct = 55
+
+    let total_wall_mins = epochs * mins_per_epoch
+    let total_gpu_hours = (total_wall_mins * num_gpus + 59) / 60
+    let on_demand_dollars = (total_gpu_hours * on_demand_cents_per_gpu_hr) / 100
+    let spot_dollars = on_demand_dollars - (on_demand_dollars * spot_discount_pct) / 100
+    let checkpoint_storage_gb = epochs * 18
+
+    println("total GPU-hours required:")
+    println_int(total_gpu_hours)
+    println("on-demand training cost ($):")
+    println_int(on_demand_dollars)
+    println("spot-instance training cost ($):")
+    println_int(spot_dollars)
+    println("checkpoint storage footprint (GB):")
+    println_int(checkpoint_storage_gb)
     give 0
 }

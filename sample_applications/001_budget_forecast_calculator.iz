@@ -1,23 +1,43 @@
 draw std/io
 
-forge app001_budget_forecast_calculator_forecast(seed: int, gain: int, cost: int, windows: int) -> int {
-    ~balance = seed
-    ~step = 0
-    while step < windows {
-        let wave = step
-        balance = balance + gain + wave - cost
-        step = step + 1
+// 12-month household budget forecast with seasonal utility adjustments
+forge seasonal_utility_delta(month: int) -> int {
+    // Winter (Jan, Feb, Dec) and peak summer (Jul, Aug) add heating/cooling cost
+    given month == 1 { give 95 }
+    given month == 2 { give 80 }
+    given month == 7 { give 110 }
+    given month == 8 { give 120 }
+    given month == 12 { give 105 }
+    give 0
+}
+
+forge simulate_year_budget(opening_balance: int, monthly_income: int, fixed_expenses: int, reserve_floor: int) -> int {
+    let ~balance = opening_balance
+    let ~lowest = opening_balance
+    let ~month = 1
+
+    while month <= 12 {
+        let utility_extra = seasonal_utility_delta(month)
+        let net = monthly_income - fixed_expenses - utility_extra
+        balance = balance + net
+        given balance < lowest {
+            lowest = balance
+        }
+        month = month + 1
+    }
+
+    println("lowest monthly balance:")
+    println_int(lowest)
+    given lowest < reserve_floor {
+        eprintln("warning: cash reserve dipped below safety floor")
     }
     give balance
 }
 
 forge main() -> int {
-    println("001: budget forecast calculator")
-    let projected = app001_budget_forecast_calculator_forecast(73, 42, 16, 7)
-    println("projected")
-    println_int(projected)
-    given projected < 91 {
-        eprintln("risk: projection is below target")
-    }
+    println("001: Budget Forecast Calculator")
+    let ending = simulate_year_budget(4200, 5800, 5150, 3500)
+    println("year-end balance:")
+    println_int(ending)
     give 0
 }

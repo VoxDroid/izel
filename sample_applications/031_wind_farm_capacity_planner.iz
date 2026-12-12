@@ -1,17 +1,43 @@
 draw std/io
 
-@requires(lo <= hi)
-@ensures(result >= lo and result <= hi)
-forge app031_wind_farm_capacity_planner_clamp(v: int, lo: int, hi: int) -> int {
-    given v < lo { give lo }
-    given v > hi { give hi }
-    give v
+// Wind farm cubic power-curve output and capacity factor planner (16 x 3.2 MW turbines)
+forge turbine_kw_at_wind_ms(wind_ms: int, rated_kw: int) -> int {
+    // Cut-in at 3 m/s, rated at 12 m/s, storm cut-out above 24 m/s
+    given wind_ms < 3 { give 0 }
+    given wind_ms > 24 { give 0 }
+    given wind_ms >= 12 { give rated_kw }
+    // Cubic scaling: rated_kw * (wind_ms^3) / (12^3 = 1728)
+    let v3 = wind_ms * wind_ms * wind_ms
+    give (rated_kw * v3) / 1728
+}
+
+forge hourly_wind_ms(hour: int) -> int {
+    given hour < 6 { give 9 }
+    given hour < 12 { give 7 }
+    given hour < 18 { give 11 }
+    give 13
 }
 
 forge main() -> int {
-    println("031: wind farm capacity planner")
-    let bounded = app031_wind_farm_capacity_planner_clamp(163, 19, 96)
-    println("bounded")
-    println_int(bounded)
+    println("031: Wind Farm Capacity Planner")
+    let turbines = 16
+    let rated_kw = 3200
+    let ~daily_kwh = 0
+    let ~hour = 0
+
+    while hour < 24 {
+        let w = hourly_wind_ms(hour)
+        daily_kwh = daily_kwh + turbines * turbine_kw_at_wind_ms(w, rated_kw)
+        hour = hour + 1
+    }
+
+    let daily_mwh = daily_kwh / 1000
+    let max_possible_kwh = turbines * rated_kw * 24
+    let capacity_factor_pct = (daily_kwh * 100) / max_possible_kwh
+
+    println("daily farm generation (MWh):")
+    println_int(daily_mwh)
+    println("net capacity factor (%):")
+    println_int(capacity_factor_pct)
     give 0
 }

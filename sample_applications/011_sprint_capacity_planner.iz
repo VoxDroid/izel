@@ -1,20 +1,43 @@
 draw std/io
 
-shape App011Witness {
+// Agile sprint capacity planner accounting for PTO, ceremonies, and focus factor
+shape SprintConfig {
+    engineers: int,
+    sprint_days: int,
+    pto_days: int,
+    ceremony_hours_per_dev: int,
+    focus_pct: int,
 }
 
-@proof forge app011_sprint_capacity_planner_prove_shape(n: i32) -> Witness<App011Witness> {
-    Witness::<App011Witness>::new()
+forge compute_net_hours(cfg: SprintConfig) -> int {
+    let raw_dev_days = cfg.engineers * cfg.sprint_days - cfg.pto_days
+    let gross_hours = raw_dev_days * 8
+    let ceremony_total = cfg.engineers * cfg.ceremony_hours_per_dev
+    let available = gross_hours - ceremony_total
+    given available <= 0 {
+        give 0
+    }
+    give (available * cfg.focus_pct) / 100
 }
 
-forge app011_sprint_capacity_planner_verified_metric(n: i32, _w: Witness<App011Witness>) -> i32 {
-    give n - 3
+forge recommended_story_points(net_hours: int, hours_per_point: int) -> int {
+    give net_hours / hours_per_point
 }
 
 forge main() -> int {
-    println("011: sprint capacity planner")
-    let w = app011_sprint_capacity_planner_prove_shape(103)
-    let m = app011_sprint_capacity_planner_verified_metric(103, w)
-    println_int(m)
+    println("011: Sprint Capacity Planner")
+    let cfg = SprintConfig {
+        engineers: 6,
+        sprint_days: 10,
+        pto_days: 4,
+        ceremony_hours_per_dev: 6,
+        focus_pct: 78,
+    }
+    let net_hours = compute_net_hours(cfg)
+    let target_points = recommended_story_points(net_hours, 5)
+    println("net engineering focus hours:")
+    println_int(net_hours)
+    println("recommended sprint commitment (story points):")
+    println_int(target_points)
     give 0
 }

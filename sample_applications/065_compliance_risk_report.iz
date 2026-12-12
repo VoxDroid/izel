@@ -1,20 +1,27 @@
 draw std/io
 
-scroll App065Status {
-    Stable,
-    Watch,
-    Critical,
-}
-
-forge app065_compliance_risk_report_state(v: int) -> int {
-    given v <= 0 { give 0 }
-    given v == 1 { give 1 }
-    give 2
-}
-
+// SOC2 / ISO-27001 control compliance audit readiness scorer
 forge main() -> int {
-    println("065: compliance risk report")
-    let state = app065_compliance_risk_report_state(5)
-    println_int(state)
+    println("065: Compliance Risk Report")
+    let total_controls = 96
+    let passed_controls = 89
+    let critical_gaps = 0
+    let high_gaps = 2
+    let medium_gaps = 5
+
+    let coverage_pct = (passed_controls * 100) / total_controls
+    let penalty_points = critical_gaps * 25 + high_gaps * 10 + medium_gaps * 3
+    let ~readiness_score = 100 - penalty_points
+    given readiness_score < 0 { readiness_score = 0 }
+
+    println("control pass coverage (%):")
+    println_int(coverage_pct)
+    println("weighted audit readiness score (0-100):")
+    println_int(readiness_score)
+    given critical_gaps == 0 {
+        given readiness_score >= 65 {
+            println("audit posture: READY_FOR_EXTERNAL_ATTESTATION")
+        }
+    }
     give 0
 }

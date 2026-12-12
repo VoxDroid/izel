@@ -1,18 +1,29 @@
 draw std/io
 
-shape App064Window {
-    start: int,
-    end: int,
-}
-
-forge app064_span(_w: App064Window) -> int {
-    give 42
+// Insurance claim triage router classifying claims into STP, Standard, or SIU queues
+forge triage_claim(amount: int, injury_flag: int, days_since_policy_start: int) -> int {
+    // 1 = Straight-Through Fast-Track, 2 = Standard Adjuster, 3 = Special Investigation Unit
+    given days_since_policy_start < 15 {
+        given amount >= 5000 {
+            give 3
+        }
+    }
+    given injury_flag == 1 { give 2 }
+    given amount <= 1500 { give 1 }
+    give 2
 }
 
 forge main() -> int {
-    println("064: claim triage router")
-    let w = App064Window { start: 16, end: 262 }
-    let s = app064_span(w)
-    println_int(s)
+    println("064: Claim Triage Router")
+    let q1 = triage_claim(850, 0, 410)
+    let q2 = triage_claim(4200, 1, 220)
+    let q3 = triage_claim(11500, 0, 9)
+
+    println("claim #1 queue (1=STP, 2=Adjuster, 3=SIU):")
+    println_int(q1)
+    println("claim #2 queue:")
+    println_int(q2)
+    println("claim #3 queue:")
+    println_int(q3)
     give 0
 }

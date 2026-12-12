@@ -1,29 +1,26 @@
 draw std/io
-draw std/tui
 
-forge app080_last_mile_route_budget_throughput(base: int, gain: int, windows: int) -> int {
-    ~value = base
-    ~w = 0
-    while w < windows {
-        value = value + gain - w
-        w = w + 1
-    }
-    give value
-}
-
+// Urban last-mile delivery van route budgeter computing cost per delivered parcel (in cents)
 forge main() -> int {
-    let throughput = app080_last_mile_route_budget_throughput(310, 2, 9 + 2)
-    let incidents = 23 + 2
-    let health = throughput - incidents
+    println("080: Last Mile Route Budget")
+    let stops = 115
+    let parcels_per_stop_tenths = 14 // 1.4 parcels/stop
+    let total_parcels = (stops * parcels_per_stop_tenths) / 10
 
-    tui_title("080: last mile route budget")
-    tui_metric("throughput", throughput)
-    tui_metric("incidents", incidents)
-    tui_progress("service health", health, 100)
+    let shift_hours = 8
+    let driver_cost_cents = shift_hours * 2600
+    let van_lease_cents = 6800
+    let route_miles = 64
+    let fuel_maint_cents = route_miles * 42
 
-    given incidents > 23 + 4 {
-        tui_alert("alert: incident pressure increased")
-    }
+    let total_route_cents = driver_cost_cents + van_lease_cents + fuel_maint_cents
+    let cost_per_parcel_cents = total_route_cents / total_parcels
 
+    println("total parcels delivered on route:")
+    println_int(total_parcels)
+    println("total route operating cost ($):")
+    println_int(total_route_cents / 100)
+    println("unit delivery cost per parcel (cents):")
+    println_int(cost_per_parcel_cents)
     give 0
 }

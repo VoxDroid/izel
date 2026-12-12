@@ -1,13 +1,27 @@
 draw std/io
 
-forge app042_power_grid_stability_model_pick<T>(left: T, right: T, choose_left: bool) -> T {
-    given choose_left { give left }
-    give right
+// Power grid N-1 contingency and frequency droop stability model (60.000 Hz nominal)
+forge frequency_after_trip_mhz(generation_mw: int, load_mw: int, largest_unit_mw: int, governor_mw_per_hz: int) -> int {
+    let post_trip_gen = generation_mw - largest_unit_mw
+    given post_trip_gen >= load_mw {
+        give 60000
+    }
+    let deficit_mw = load_mw - post_trip_gen
+    let droop_mhz = (deficit_mw * 1000) / governor_mw_per_hz
+    give 60000 - droop_mhz
 }
 
 forge main() -> int {
-    println("042: power grid stability model")
-    let picked = app042_power_grid_stability_model_pick(196, 124, true)
-    println_int(picked)
+    println("042: Power Grid Stability Model")
+    let spinning_reserve_mw = 4450 - 4180
+    let post_trip_mhz = frequency_after_trip_mhz(4450, 4180, 520, 1200)
+
+    println("pre-contingency spinning reserve (MW):")
+    println_int(spinning_reserve_mw)
+    println("post N-1 trip nadir frequency (mHz):")
+    println_int(post_trip_mhz)
+    given post_trip_mhz < 59500 {
+        eprintln("alert: under-frequency load shedding threshold approached")
+    }
     give 0
 }

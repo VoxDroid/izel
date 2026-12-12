@@ -1,13 +1,23 @@
 draw std/io
 
-forge app092_pet_care_schedule_model_pick<T>(left: T, right: T, choose_left: bool) -> T {
-    given choose_left { give left }
-    give right
-}
-
+// Multi-pet care supply & annual preventive budget planner
 forge main() -> int {
-    println("092: pet care schedule model")
-    let picked = app092_pet_care_schedule_model_pick(346, 224, true)
-    println_int(picked)
+    println("092: Pet Care Schedule Model")
+    // One 24kg dog (340g/day) and one 5kg cat (75g/day)
+    let dog_bag_grams = 12000
+    let cat_bag_grams = 4000
+    let dog_bag_days = dog_bag_grams / 340
+    let cat_bag_days = cat_bag_grams / 75
+
+    let annual_dog_food = ((365 + dog_bag_days - 1) / dog_bag_days) * 64
+    let annual_cat_food = ((365 + cat_bag_days - 1) / cat_bag_days) * 32
+    let annual_vet_and_preventives = 480 + 290
+    let total_annual_budget = annual_dog_food + annual_cat_food + annual_vet_and_preventives
+
+    println("days per dog food bag / cat food bag:")
+    println_int(dog_bag_days)
+    println_int(cat_bag_days)
+    println("estimated annual pet care budget ($):")
+    println_int(total_annual_budget)
     give 0
 }

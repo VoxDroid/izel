@@ -1,20 +1,21 @@
 draw std/io
 
-scroll App040Status {
-    Stable,
-    Watch,
-    Critical,
-}
-
-forge app040_city_traffic_dashboard_state(v: int) -> int {
-    given v <= 0 { give 0 }
-    given v == 1 { give 1 }
-    give 2
+// Smart-city arterial corridor congestion index and green-wave signal offset dashboard
+forge green_wave_offset_sec(block_distance_m: int, speed_kmh: int) -> int {
+    // time_sec = distance_m / (speed_kmh * 1000 / 3600) = (distance_m * 36) / (speed_kmh * 10)
+    give (block_distance_m * 36) / (speed_kmh * 10)
 }
 
 forge main() -> int {
-    println("040: city traffic dashboard")
-    let state = app040_city_traffic_dashboard_state(0)
-    println_int(state)
+    println("040: City Traffic Dashboard")
+    let free_flow_kmh = 56
+    let current_kmh = 34
+    let congestion_pct = ((free_flow_kmh - current_kmh) * 100) / free_flow_kmh
+    let signal_offset = green_wave_offset_sec(420, current_kmh)
+
+    println("arterial corridor congestion index (%):")
+    println_int(congestion_pct)
+    println("recommended green-wave signal offset (sec):")
+    println_int(signal_offset)
     give 0
 }

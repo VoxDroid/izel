@@ -1,20 +1,25 @@
 draw std/io
 
-shape App086Witness {
-}
-
-@proof forge app086_calorie_budget_calculator_prove_shape(n: i32) -> Witness<App086Witness> {
-    Witness::<App086Witness>::new()
-}
-
-forge app086_calorie_budget_calculator_verified_metric(n: i32, _w: Witness<App086Witness>) -> i32 {
-    give n - 3
-}
-
+// Mifflin-St Jeor BMR, TDEE, and daily macro calorie budget calculator
 forge main() -> int {
-    println("086: calorie budget calculator")
-    let w = app086_calorie_budget_calculator_prove_shape(328)
-    let m = app086_calorie_budget_calculator_verified_metric(328, w)
-    println_int(m)
+    println("086: Calorie Budget Calculator")
+    // Adult profile: 74 kg, 176 cm, 29 years old, moderate activity (1.55x)
+    let weight_kg = 74
+    let height_cm = 176
+    let age_years = 29
+
+    // Mifflin-St Jeor (male baseline): 10*kg + 6.25*cm - 5*age + 5
+    let bmr = weight_kg * 10 + (height_cm * 625) / 100 - age_years * 5 + 5
+    let tdee = (bmr * 155) / 100
+    let target_intake = tdee - 350 // gentle sustainable deficit
+    let protein_grams = (weight_kg * 18) / 10 // 1.8 g/kg
+
+    println("estimated BMR (kcal/day):")
+    println_int(bmr)
+    println("maintenance TDEE (kcal/day):")
+    println_int(tdee)
+    println("daily calorie budget / protein target (g):")
+    println_int(target_intake)
+    println_int(protein_grams)
     give 0
 }

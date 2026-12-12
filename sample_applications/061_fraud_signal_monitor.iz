@@ -1,20 +1,40 @@
 draw std/io
 
-shape App061Witness {
-}
-
-@proof forge app061_fraud_signal_monitor_prove_shape(n: i32) -> Witness<App061Witness> {
-    Witness::<App061Witness>::new()
-}
-
-forge app061_fraud_signal_monitor_verified_metric(n: i32, _w: Witness<App061Witness>) -> i32 {
-    give n - 3
+// Real-time card transaction fraud risk scorer (velocity, geo mismatch, device novelty, amount)
+forge score_transaction(amount_dollars: int, avg_ticket: int, velocity_1h: int, geo_mismatch: int, new_device: int) -> int {
+    let ~risk = 0
+    given amount_dollars > avg_ticket * 4 {
+        risk = risk + 32
+    } else {
+        given amount_dollars > avg_ticket * 2 {
+            risk = risk + 14
+        }
+    }
+    given velocity_1h >= 5 {
+        risk = risk + 28
+    } else {
+        given velocity_1h >= 3 {
+            risk = risk + 12
+        }
+    }
+    given geo_mismatch == 1 { risk = risk + 25 }
+    given new_device == 1 { risk = risk + 18 }
+    give risk
 }
 
 forge main() -> int {
-    println("061: fraud signal monitor")
-    let w = app061_fraud_signal_monitor_prove_shape(253)
-    let m = app061_fraud_signal_monitor_verified_metric(253, w)
-    println_int(m)
+    println("061: Fraud Signal Monitor")
+    let score = score_transaction(1420, 210, 4, 1, 1)
+    println("composite transaction fraud score (0-100):")
+    println_int(score)
+    given score >= 75 {
+        println("decision: BLOCK_AND_ALERT")
+    } else {
+        given score >= 45 {
+            println("decision: STEP_UP_3DS")
+        } else {
+            println("decision: APPROVE")
+        }
+    }
     give 0
 }

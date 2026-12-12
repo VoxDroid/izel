@@ -1,29 +1,32 @@
 draw std/io
-draw std/tui
 
-forge app005_subscription_break_even_throughput(base: int, gain: int, windows: int) -> int {
-    ~value = base
-    ~w = 0
-    while w < windows {
-        value = value + gain - w
-        w = w + 1
+// SaaS subscription CAC payback and 12-month cohort margin analyzer
+forge payback_months(cac: int, monthly_arpu: int, monthly_infra_cost: int) -> int {
+    let monthly_margin = monthly_arpu - monthly_infra_cost
+    given monthly_margin <= 0 {
+        eprintln("error: unit gross margin is non-positive")
+        give -1
     }
-    give value
+    let ~recovered = 0
+    let ~months = 0
+    while recovered < cac {
+        recovered = recovered + monthly_margin
+        months = months + 1
+    }
+    give months
 }
 
 forge main() -> int {
-    let throughput = app005_subscription_break_even_throughput(85, 2, 11 + 2)
-    let incidents = 20 + 5
-    let health = throughput - incidents
+    println("005: Subscription Break-Even")
+    let cac = 240
+    let arpu = 49
+    let infra = 9
+    let months = payback_months(cac, arpu, infra)
+    let year_one_net = (arpu - infra) * 12 - cac
 
-    tui_title("005: subscription break even")
-    tui_metric("throughput", throughput)
-    tui_metric("incidents", incidents)
-    tui_progress("service health", health, 100)
-
-    given incidents > 20 + 4 {
-        tui_alert("alert: incident pressure increased")
-    }
-
+    println("CAC payback period (months):")
+    println_int(months)
+    println("12-month net contribution per subscriber ($):")
+    println_int(year_one_net)
     give 0
 }

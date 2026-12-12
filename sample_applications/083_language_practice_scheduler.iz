@@ -1,22 +1,32 @@
 draw std/io
 
+// Leitner spaced-repetition vocabulary scheduler projecting 14-day review workload
 forge main() -> int {
-    println("083: language practice scheduler")
-    println("input prompt 1: type lesson tag and press enter")
+    println("083: Language Practice Scheduler")
+    let new_cards_per_day = 15
+    let ~total_reviews = 0
+    let ~day = 1
 
-    let line = read_stdin()
-    println("echo")
-    println(line)
-    free_str(line)
+    while day <= 14 {
+        let ~due_today = new_cards_per_day
+        // Box 1 review every day from previous day's new cards
+        given day > 1 { due_today = due_today + 15 }
+        // Box 2 review every 3 days
+        given day % 3 == 0 { due_today = due_today + 24 }
+        // Box 3 review every 7 days
+        given day % 7 == 0 { due_today = due_today + 40 }
+        total_reviews = total_reviews + due_today
+        day = day + 1
+    }
 
-    println("input prompt 2: type sessions count and press enter")
-    let sessions = read_stdin_int()
-    println("sessions")
-    println_int(sessions)
+    let avg_daily_cards = total_reviews / 14
+    let avg_daily_mins = (avg_daily_cards * 18 + 59) / 60 // ~18 sec per card
 
-    println("input prompt 3: type focus score and press enter")
-    let focus = read_stdin_float()
-    println("focus score captured")
-
+    println("total 14-day flashcard reviews:")
+    println_int(total_reviews)
+    println("average daily review load (cards):")
+    println_int(avg_daily_cards)
+    println("estimated daily practice time (min):")
+    println_int(avg_daily_mins)
     give 0
 }

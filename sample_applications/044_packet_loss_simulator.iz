@@ -1,34 +1,39 @@
 draw std/io
-draw std::iter::*
 
-shape App044Range {
-    ~current: i32
-    end: i32
+// Deterministic LCG network packet-loss simulator computing retransmissions and goodput
+forge next_rand(seed: int) -> int {
+    give (seed * 1103515245 + 12345) % 100000
 }
 
-impl Iterator for App044Range {
-    type Item = i32
+forge simulate_link(total_packets: int, loss_threshold_per_1000: int) -> int {
+    let ~seed = 4219
+    let ~dropped = 0
+    let ~i = 0
 
-    forge next(&~self) -> ?i32 {
-        given self.current < self.end {
-            let out = self.current
-            self.current = self.current + 1
-            give Some(out)
+    while i < total_packets {
+        seed = next_rand(seed)
+        let ~sample = seed % 1000
+        given sample < 0 {
+            sample = 0 - sample
         }
-        None
+        given sample < loss_threshold_per_1000 {
+            dropped = dropped + 1
+        }
+        i = i + 1
     }
-}
-
-forge app044_packet_loss_simulator_range(start: i32, end: i32) -> App044Range {
-    App044Range { current: start, end }
+    give dropped
 }
 
 forge main() -> int {
-    let observed = app044_packet_loss_simulator_range(0, 8 + 4)
-        |> take(3)
-        |> fold(0, bind |acc, _x| acc)
+    println("044: Packet Loss Simulator")
+    let sent = 2000
+    let dropped = simulate_link(sent, 35)
+    let delivered = sent - dropped
+    let delivery_bps = (delivered * 10000) / sent
 
-    println("044: packet loss simulator")
-    println_int(observed)
+    println("packets dropped (out of 2000):")
+    println_int(dropped)
+    println("effective delivery ratio (basis points):")
+    println_int(delivery_bps)
     give 0
 }

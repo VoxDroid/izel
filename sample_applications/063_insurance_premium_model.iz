@@ -1,16 +1,34 @@
 draw std/io
-draw std/mem
 
-forge app063_insurance_premium_model_simulate_buffer(bytes: int) -> int {
-    let p = alloc(bytes)
-    free(p)
-    give bytes - 8
+// Actuarial auto insurance annual premium rating model
+forge age_factor_pct(driver_age: int) -> int {
+    given driver_age < 25 { give 145 }
+    given driver_age < 65 { give 100 }
+    give 112
+}
+
+forge deductible_factor_pct(deductible: int) -> int {
+    given deductible >= 1000 { give 86 }
+    given deductible >= 500 { give 94 }
+    give 105
 }
 
 forge main() -> int {
-    println("063: insurance premium model")
-    let blocks = app063_insurance_premium_model_simulate_buffer(259)
-    println("buffer blocks")
-    println_int(blocks)
+    println("063: Insurance Premium Model")
+    let base_rate = 1180
+    let age_mult = age_factor_pct(31)
+    let ded_mult = deductible_factor_pct(1000)
+    let claim_free_years = 4
+    let ~ncd_discount_pct = claim_free_years * 4
+    given ncd_discount_pct > 20 { ncd_discount_pct = 20 }
+
+    let rated = (base_rate * age_mult) / 100
+    let after_ded = (rated * ded_mult) / 100
+    let annual_premium = after_ded - (after_ded * ncd_discount_pct) / 100
+
+    println("no-claim discount applied (%):")
+    println_int(ncd_discount_pct)
+    println("quoted annual auto premium ($):")
+    println_int(annual_premium)
     give 0
 }

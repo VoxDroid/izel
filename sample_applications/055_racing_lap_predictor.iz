@@ -1,29 +1,36 @@
 draw std/io
-draw std/tui
 
-forge app055_racing_lap_predictor_throughput(base: int, gain: int, windows: int) -> int {
-    ~value = base
-    ~w = 0
-    while w < windows {
-        value = value + gain - w
-        w = w + 1
+// Motorsport stint lap-time predictor modeling fuel burn vs tire degradation cliff
+forge lap_time_ms(lap: int, base_ms: int) -> int {
+    // Fuel burn lightens car by 35ms/lap; tire wear adds 55ms/lap, cliff +240ms/lap after lap 14
+    let fuel_gain = lap * 35
+    let ~tire_loss = lap * 55
+    given lap > 14 {
+        tire_loss = tire_loss + (lap - 14) * 240
     }
-    give value
+    give base_ms - fuel_gain + tire_loss
 }
 
 forge main() -> int {
-    let throughput = app055_racing_lap_predictor_throughput(235, 2, 12 + 2)
-    let incidents = 16 + 1
-    let health = throughput - incidents
+    println("055: Racing Lap Predictor")
+    let base_ms = 84200
+    let ~total_stint_ms = 0
+    let ~best_lap_ms = 999999
+    let ~lap = 1
 
-    tui_title("055: racing lap predictor")
-    tui_metric("throughput", throughput)
-    tui_metric("incidents", incidents)
-    tui_progress("service health", health, 100)
-
-    given incidents > 16 + 4 {
-        tui_alert("alert: incident pressure increased")
+    while lap <= 18 {
+        let t = lap_time_ms(lap, base_ms)
+        total_stint_ms = total_stint_ms + t
+        given t < best_lap_ms {
+            best_lap_ms = t
+        }
+        lap = lap + 1
     }
 
+    let avg_lap_ms = total_stint_ms / 18
+    println("fastest lap in 18-lap stint (ms):")
+    println_int(best_lap_ms)
+    println("average stint lap time (ms):")
+    println_int(avg_lap_ms)
     give 0
 }

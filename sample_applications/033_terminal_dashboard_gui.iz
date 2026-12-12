@@ -1,13 +1,45 @@
 draw std/io
 
-forge app033_terminal_dashboard_gui_emit(_value: int) !io {
+// Terminal system-health dashboard rendering ASCII load gauges inside a scoped zone
+forge print_gauge(pct: int) -> int {
+    given pct >= 85 {
+        println("  [#########-] CRITICAL")
+        give 2
+    }
+    given pct >= 60 {
+        println("  [#######---] ELEVATED")
+        give 1
+    }
+    println("  [####------] NOMINAL")
+    give 0
 }
 
-forge app033_terminal_dashboard_gui_report(v1: int, v2: int) !io {
-    app033_terminal_dashboard_gui_emit(v1)
-    app033_terminal_dashboard_gui_emit(v2)
-}
+forge main() -> int {
+    println("033: Terminal Dashboard GUI")
+    println("+----------------------------------+")
+    println("| IZEL NODE TELEMETRY MONITOR      |")
+    println("+----------------------------------+")
 
-forge main() !io {
-    app033_terminal_dashboard_gui_report(169, 106)
+    let ~alerts = 0
+    zone render_frame {
+        let cpu_pct = 48
+        let mem_pct = 74
+        let disk_pct = 89
+
+        println("CPU Load (%):")
+        println_int(cpu_pct)
+        alerts = alerts + print_gauge(cpu_pct)
+
+        println("Memory Pressure (%):")
+        println_int(mem_pct)
+        alerts = alerts + print_gauge(mem_pct)
+
+        println("NVMe Volume (%):")
+        println_int(disk_pct)
+        alerts = alerts + print_gauge(disk_pct)
+    }
+
+    println("active warning score:")
+    println_int(alerts)
+    give 0
 }

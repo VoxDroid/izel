@@ -1,30 +1,24 @@
 draw std/io
-draw std::iter::*
 
-shape App093Counter {
-    ~n: i32
-    limit: i32
-}
-
-impl Iterator for App093Counter {
-    type Item = i32
-
-    forge next(&~self) -> ?i32 {
-        given self.n < self.limit {
-            let out = self.n
-            self.n = self.n + 1
-            give Some(out)
-        }
-        None
-    }
+// Kitchen par-level inventory guard checking restock quantities across staple items
+forge restock_needed(on_hand: int, par_level: int) -> int {
+    given on_hand >= par_level { give 0 }
+    give par_level - on_hand
 }
 
 forge main() -> int {
-    println("093: kitchen inventory guard")
-    let ~it = App093Counter { n: 0, limit: 8 }
-    let a = it.next()
-    let b = it.next()
-    let c = it.next()
-    println("iterator stepped")
+    println("093: Kitchen Inventory Guard")
+    let rice_order = restock_needed(4, 12)
+    let olive_oil_order = restock_needed(2, 6)
+    let pasta_order = restock_needed(9, 10)
+    let broth_order = restock_needed(14, 12)
+
+    let total_units_to_order = rice_order + olive_oil_order + pasta_order + broth_order
+    let est_restock_cost = rice_order * 4 + olive_oil_order * 11 + pasta_order * 3 + broth_order * 3
+
+    println("total pantry staple units below par:")
+    println_int(total_units_to_order)
+    println("estimated restock grocery cost ($):")
+    println_int(est_restock_cost)
     give 0
 }

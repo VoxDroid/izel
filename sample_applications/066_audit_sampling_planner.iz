@@ -1,23 +1,19 @@
 draw std/io
 
-weave App066Metric {
-    forge score(self) -> int
-}
-
-shape App066Node {
-    base: int,
-    penalty: int,
-}
-
-weave App066Metric for App066Node {
-    forge score(self) -> int {
-        give 1
-    }
-}
-
+// Monetary-unit audit sampling planner for financial ledger verification
 forge main() -> int {
-    println("066: audit sampling planner")
-    let n = App066Node { base: 268, penalty: 18 }
-    println_int(n.score())
+    println("066: Audit Sampling Planner")
+    // Population book value $2,400,000; tolerable misstatement $60,000; 95% confidence (R=3.00 -> 300/100)
+    let population_dollars = 2400000
+    let tolerable_misstatement = 60000
+    let confidence_factor_x100 = 300
+
+    let sampling_interval = (tolerable_misstatement * 100) / confidence_factor_x100
+    let sample_size = (population_dollars + sampling_interval - 1) / sampling_interval
+
+    println("monetary sampling interval ($):")
+    println_int(sampling_interval)
+    println("required audit sample size (items):")
+    println_int(sample_size)
     give 0
 }

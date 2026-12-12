@@ -1,17 +1,31 @@
 draw std/io
 
-@requires(lo <= hi)
-@ensures(result >= lo and result <= hi)
-forge app056_city_builder_economy_clamp(v: int, lo: int, hi: int) -> int {
-    given v < lo { give lo }
-    given v > hi { give hi }
-    give v
-}
-
+// City-builder 12-month treasury and population growth simulation
 forge main() -> int {
-    println("056: city builder economy")
-    let bounded = app056_city_builder_economy_clamp(238, 17, 96)
-    println("bounded")
-    println_int(bounded)
+    println("056: City Builder Economy")
+    let ~population = 1200
+    let housing_cap = 2600
+    let ~treasury = 18000
+    let ~month = 1
+
+    while month <= 12 {
+        // Tax revenue: $9/citizen; municipal upkeep: $4200 fixed + $5/citizen
+        let tax_income = population * 9
+        let upkeep = 4200 + population * 5
+        treasury = treasury + tax_income - upkeep
+
+        // 7% monthly immigration capped by available housing
+        let growth = (population * 7) / 100
+        population = population + growth
+        given population > housing_cap {
+            population = housing_cap
+        }
+        month = month + 1
+    }
+
+    println("year-end city population:")
+    println_int(population)
+    println("year-end municipal treasury ($):")
+    println_int(treasury)
     give 0
 }

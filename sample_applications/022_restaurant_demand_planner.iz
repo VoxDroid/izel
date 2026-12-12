@@ -1,15 +1,33 @@
 draw std/io
 
-forge app022_restaurant_demand_planner_sync() -> i32 {
-    19
+// Bistro lunch & dinner covers, food-cost, and kitchen prep batch planner
+shape ServiceShift {
+    seats: int,
+    turns_tenths: int,
+    avg_check: int,
+    food_cost_pct: int,
 }
 
-flow forge app022_restaurant_demand_planner_async() -> i32 {
-    136
+forge shift_summary(s: ServiceShift) -> int {
+    let covers = (s.seats * s.turns_tenths) / 10
+    let revenue = covers * s.avg_check
+    let food_spend = (revenue * s.food_cost_pct) / 100
+    give revenue - food_spend
 }
 
-flow forge main() {
-    let s = app022_restaurant_demand_planner_sync()
-    let a = tide app022_restaurant_demand_planner_async()
-    let total = s + a
+forge main() -> int {
+    println("022: Restaurant Demand Planner")
+    let lunch = ServiceShift { seats: 64, turns_tenths: 16, avg_check: 24, food_cost_pct: 29 }
+    let dinner = ServiceShift { seats: 64, turns_tenths: 23, avg_check: 52, food_cost_pct: 31 }
+
+    let lunch_gross = shift_summary(lunch)
+    let dinner_gross = shift_summary(dinner)
+    let total_gross = lunch_gross + dinner_gross
+    let prep_batches = (102 + 147 + 24) / 25
+
+    println("daily gross profit after food cost ($):")
+    println_int(total_gross)
+    println("recommended kitchen prep batches (25 covers/batch):")
+    println_int(prep_batches)
+    give 0
 }

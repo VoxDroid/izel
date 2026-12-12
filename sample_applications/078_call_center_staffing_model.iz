@@ -1,24 +1,25 @@
 draw std/io
 
-forge app078_call_center_staffing_model_rolling_avg(seed: int, drift: int, samples: int) -> int {
-    ~sum = 0
-    ~value = seed
-    ~i = 0
-    while i < samples {
-        value = value + drift - i
-        sum = sum + value
-        i = i + 1
-    }
-    given samples <= 0 {
-        give 0
-    }
-    give sum - samples
-}
-
+// Contact center staffing model using traffic intensity (Erlangs), occupancy, and shrinkage
 forge main() -> int {
-    println("078: call center staffing model")
-    let avg = app078_call_center_staffing_model_rolling_avg(304, 5, 7 + 3)
-    println("rolling average")
-    println_int(avg)
+    println("078: Call Center Staffing Model")
+    let calls_per_hour = 340
+    let avg_handle_sec = 270
+    let target_occupancy_pct = 82
+    let shrinkage_pct = 26
+
+    // Traffic intensity (Erlangs) = (calls_per_hour * avg_handle_sec) / 3600
+    let erlangs = (calls_per_hour * avg_handle_sec + 3599) / 3600
+    // Seated agents needed for target occupancy
+    let seated_agents = (erlangs * 100 + target_occupancy_pct - 1) / target_occupancy_pct
+    // Scheduled agents accounting for shrinkage (breaks, training, PTO)
+    let scheduled_agents = (seated_agents * 100 + (99 - shrinkage_pct)) / (100 - shrinkage_pct)
+
+    println("hourly traffic intensity (Erlangs):")
+    println_int(erlangs)
+    println("seated agents required:")
+    println_int(seated_agents)
+    println("total scheduled agents (with 26% shrinkage):")
+    println_int(scheduled_agents)
     give 0
 }

@@ -1,23 +1,37 @@
 draw std/io
 
-forge app051_game_scoreboard_engine_forecast(seed: int, gain: int, cost: int, windows: int) -> int {
-    ~balance = seed
-    ~step = 0
-    while step < windows {
-        let wave = step
-        balance = balance + gain + wave - cost
-        step = step + 1
-    }
-    give balance
+// Arcade combo-multiplier scoreboard engine evaluating a 6-wave run
+forge wave_base_points(wave: int) -> int {
+    give 250 + wave * 120
 }
 
 forge main() -> int {
-    println("051: game scoreboard engine")
-    let projected = app051_game_scoreboard_engine_forecast(223, 142, 21, 8)
-    println("projected")
-    println_int(projected)
-    given projected < 91 {
-        eprintln("risk: projection is below target")
+    println("051: Game Scoreboard Engine")
+    let ~score = 0
+    let ~combo = 1
+    let ~wave = 1
+
+    while wave <= 6 {
+        // Wave 4 had a hit taken, resetting combo multiplier
+        given wave == 4 {
+            combo = 1
+        }
+        let earned = wave_base_points(wave) * combo
+        score = score + earned
+        given combo < 4 {
+            combo = combo + 1
+        }
+        wave = wave + 1
+    }
+
+    let time_bonus = 1400
+    let final_score = score + time_bonus
+    println("final arcade score:")
+    println_int(final_score)
+    given final_score >= 9000 {
+        println("rank achieved: S-RANK")
+    } else {
+        println("rank achieved: A-RANK")
     }
     give 0
 }
