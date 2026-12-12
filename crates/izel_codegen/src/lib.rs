@@ -2110,6 +2110,50 @@ impl<'ctx, 'a> Codegen<'ctx, 'a> {
                 self.builder.build_store(elem_ptr, val)?;
                 self.builder.build_return(None)?;
             }
+            "simd_f64x4_dot_off" => {
+                let ptr_a = function.get_nth_param(0).unwrap().into_pointer_value();
+                let off_a = function.get_nth_param(1).unwrap().into_int_value();
+                let ptr_b = function.get_nth_param(2).unwrap().into_pointer_value();
+                let off_b = function.get_nth_param(3).unwrap().into_int_value();
+                let f64_ty = self.context.f64_type();
+                let v4f64 = f64_ty.vec_type(4);
+                let pa = unsafe {
+                    self.builder
+                        .build_in_bounds_gep(f64_ty, ptr_a, &[off_a], "pa")?
+                };
+                let pb = unsafe {
+                    self.builder
+                        .build_in_bounds_gep(f64_ty, ptr_b, &[off_b], "pb")?
+                };
+                let va_val = self.builder.build_load(v4f64, pa, "va")?;
+                let _ = va_val.as_instruction_value().unwrap().set_alignment(8);
+                let va = va_val.into_vector_value();
+                let vb_val = self.builder.build_load(v4f64, pb, "vb")?;
+                let _ = vb_val.as_instruction_value().unwrap().set_alignment(8);
+                let vb = vb_val.into_vector_value();
+                let prod = self.builder.build_float_mul(va, vb, "vprod")?;
+                let i32_ty = self.context.i32_type();
+                let e0 = self
+                    .builder
+                    .build_extract_element(prod, i32_ty.const_int(0, false), "e0")?
+                    .into_float_value();
+                let e1 = self
+                    .builder
+                    .build_extract_element(prod, i32_ty.const_int(1, false), "e1")?
+                    .into_float_value();
+                let e2 = self
+                    .builder
+                    .build_extract_element(prod, i32_ty.const_int(2, false), "e2")?
+                    .into_float_value();
+                let e3 = self
+                    .builder
+                    .build_extract_element(prod, i32_ty.const_int(3, false), "e3")?
+                    .into_float_value();
+                let s01 = self.builder.build_float_add(e0, e1, "s01")?;
+                let s23 = self.builder.build_float_add(e2, e3, "s23")?;
+                let sum = self.builder.build_float_add(s01, s23, "simd_dot4_off")?;
+                self.builder.build_return(Some(&sum))?;
+            }
             "simd_f64x4_dot_at" => {
                 let ptr_a = function.get_nth_param(0).unwrap().into_pointer_value();
                 let ptr_b = function.get_nth_param(1).unwrap().into_pointer_value();
@@ -4679,6 +4723,18 @@ mod tests {
                     param(985, "a", ptr_t.clone()),
                     param(986, "b", ptr_t.clone()),
                     param(987, "i", Type::Prim(PrimType::I32)),
+                ],
+                Type::Prim(PrimType::F64),
+            ))),
+            HirItem::Forge(Box::new(intrinsic_forge(
+                1084,
+                "sdot4_off",
+                "simd_f64x4_dot_off",
+                vec![
+                    param(1085, "a", ptr_t.clone()),
+                    param(1086, "oa", Type::Prim(PrimType::I32)),
+                    param(1087, "b", ptr_t.clone()),
+                    param(1088, "ob", Type::Prim(PrimType::I32)),
                 ],
                 Type::Prim(PrimType::F64),
             ))),
