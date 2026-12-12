@@ -210,3 +210,12 @@ forge native_write_file(path: str, content: str) -> int
 
 @intrinsic("native_append_file")
 forge native_append_file(path: str, content: str) -> int
+
+@intrinsic("native_read_file")
+forge native_read_file(path: str) -> str
+
+@intrinsic("native_argc")
+forge native_argc() -> int
+
+@intrinsic("native_argv")
+forge native_argv(idx: int) -> str
