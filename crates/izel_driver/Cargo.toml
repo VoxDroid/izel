@@ -19,7 +19,6 @@ izel_borrow = { workspace = true }
 izel_resolve = { workspace = true }
 izel_typeck = { workspace = true }
 izel_diagnostics = { workspace = true }
-inkwell = { workspace = true }
 anyhow = { workspace = true }
 clap = { workspace = true }
 tracing = { workspace = true }
@@ -31,3 +30,9 @@ izel_hir = { workspace = true }
 [[bin]]
 name = "izelc"
 path = "src/main.rs"
+
+[target.'cfg(not(windows))'.dependencies]
+inkwell = { workspace = true, features = ["target-all"] }
+
+[target.'cfg(windows)'.dependencies]
+inkwell = { workspace = true, features = ["target-x86"] }

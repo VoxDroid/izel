@@ -28,7 +28,7 @@ repository = "https://github.com/VoxDroid/izel"
 description = "Izel — A unique, multi-paradigm systems programming language."
 
 [workspace.dependencies]
-inkwell = { version = "0.4.0", features = ["llvm17-0"] }
+inkwell = { version = "0.4.0", default-features = false, features = ["llvm17-0"] }
 codespan-reporting = "0.11.1"
 clap = { version = "4.4", features = ["derive"] }
 serde = { version = "1.0", features = ["derive"] }
