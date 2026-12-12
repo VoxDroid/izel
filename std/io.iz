@@ -219,3 +219,6 @@ forge native_argc() -> int
 
 @intrinsic("native_argv")
 forge native_argv(idx: int) -> str
+
+@intrinsic("native_link_ll")
+forge native_link_ll(ll_path: str, bin_path: str) -> int
