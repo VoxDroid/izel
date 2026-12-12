@@ -234,6 +234,44 @@ IZEL_SHAPE_EOF
     echo "[bootstrap] stage3 nested shapes output: $(tr '\n' ' ' < "${STAGE_DIR}/stage3-shapes-run.log")"
 )
 
+echo "[bootstrap] stage3 array literals + indexing/mutation + short-circuit &&/|| verification"
+(
+    cd "${ROOT_DIR}"
+    cat << 'IZEL_ARR_EOF' > "${STAGE_DIR}/stage3_arrays.iz"
+forge insertion_sort(arr: int, n: int) -> int {
+    let ~i = 1
+    while i < n {
+        let key = arr[i]
+        let ~j = i - 1
+        while j >= 0 && arr[j] > key {
+            arr[j + 1] = arr[j]
+            j -= 1
+        }
+        arr[j + 1] = key
+        i += 1
+    }
+    give 0
+}
+
+forge main() -> int {
+    let arr = [42, 7, 19, 3, 25, 11]
+    insertion_sort(arr, 6)
+    arr[0] += 100
+    let ~ok = 0
+    given arr[0] == 103 && (arr[5] == 42 || arr[5] == 999) {
+        ok = 1
+    }
+    println_int(arr[0])
+    println_int(arr[5])
+    println_int(ok)
+    give 0
+}
+IZEL_ARR_EOF
+    "${STAGE_DIR}/izelc_stage3" "${STAGE_DIR}/stage3_arrays.iz" "${STAGE_DIR}/stage3_arrays.ll" "${STAGE_DIR}/stage3_arrays_bin" > "${STAGE_DIR}/stage3-arrays-compile.log"
+    "${STAGE_DIR}/stage3_arrays_bin" > "${STAGE_DIR}/stage3-arrays-run.log"
+    echo "[bootstrap] stage3 arrays+short-circuit output: $(tr '\n' ' ' < "${STAGE_DIR}/stage3-arrays-run.log")"
+)
+
 echo "[bootstrap] recording stage2 input digest"
 (
     cd "${ROOT_DIR}"
