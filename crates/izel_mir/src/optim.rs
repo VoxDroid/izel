@@ -775,6 +775,203 @@ impl Tco {
     }
 }
 
+/// General-purpose 1-level self-recursion unrolling for small pure functions.
+pub struct SelfRecInline;
+
+#[derive(Clone)]
+enum InlineableInstr {
+    Assign(Local, Rvalue),
+    Call(Option<Local>, String, Vec<Operand>),
+    StorageLive(Local),
+    StorageDead(Local),
+}
+
+impl SelfRecInline {
+    pub fn run_for_name(body: &mut MirBody, fn_name: &str) -> bool {
+        let block_count = body.blocks.node_count();
+        let total_instrs: usize = body
+            .blocks
+            .node_weights()
+            .map(|b| b.instructions.len())
+            .sum();
+        if block_count == 0 || block_count > 8 || total_instrs > 24 || body.arg_count == 0 {
+            return false;
+        }
+
+        let mut self_calls = 0usize;
+        let mut cloned_instrs: HashMap<BlockId, Vec<InlineableInstr>> = HashMap::new();
+        for bid in body.blocks.node_indices() {
+            let mut list = Vec::with_capacity(body.blocks[bid].instructions.len());
+            for instr in &body.blocks[bid].instructions {
+                match instr {
+                    Instruction::Assign(l, rv) => {
+                        list.push(InlineableInstr::Assign(*l, rv.clone()))
+                    }
+                    Instruction::Call(Some(d), callee, args)
+                        if callee == fn_name && args.len() == body.arg_count =>
+                    {
+                        self_calls += 1;
+                        list.push(InlineableInstr::Call(
+                            Some(*d),
+                            callee.clone(),
+                            args.clone(),
+                        ));
+                    }
+                    Instruction::StorageLive(l) => list.push(InlineableInstr::StorageLive(*l)),
+                    Instruction::StorageDead(l) => list.push(InlineableInstr::StorageDead(*l)),
+                    Instruction::Call(_, _, _)
+                    | Instruction::Phi(_, _)
+                    | Instruction::Assert(_, _)
+                    | Instruction::ZoneEnter(_)
+                    | Instruction::ZoneExit(_) => return false,
+                }
+            }
+            cloned_instrs.insert(bid, list);
+        }
+        if self_calls == 0 || self_calls > 2 {
+            return false;
+        }
+
+        let orig = body.clone();
+        let orig_blocks: Vec<BlockId> = body.blocks.node_indices().collect();
+
+        for bid in orig_blocks {
+            let mut cur_bid = bid;
+            while let Some((pos, dest, args)) = body.blocks[cur_bid]
+                .instructions
+                .iter()
+                .enumerate()
+                .find_map(|(i, instr)| match instr {
+                    Instruction::Call(Some(d), callee, a)
+                        if callee == fn_name && a.len() == orig.arg_count =>
+                    {
+                        Some((i, *d, a.clone()))
+                    }
+                    _ => None,
+                })
+            {
+                let tail_instrs = body.blocks[cur_bid].instructions.split_off(pos + 1);
+                body.blocks[cur_bid].instructions.pop();
+                let orig_term = body.blocks[cur_bid].terminator.take();
+                let cont_bb = body.blocks.add_node(BasicBlock {
+                    instructions: tail_instrs,
+                    terminator: orig_term,
+                });
+                use petgraph::visit::EdgeRef;
+                let outgoing: Vec<_> = body
+                    .blocks
+                    .edges_directed(cur_bid, petgraph::Direction::Outgoing)
+                    .map(|e| (e.id(), e.target()))
+                    .collect();
+                for (eid, succ) in outgoing {
+                    let w = body.blocks.remove_edge(eid).unwrap();
+                    body.blocks.add_edge(cont_bb, succ, w);
+                }
+
+                let local_offset = body.locals.len();
+                body.locals.extend(orig.locals.iter().cloned());
+                let remap_local = |l: Local| Local(l.0 + local_offset);
+                let remap_op = |op: &Operand| match op {
+                    Operand::Copy(l) => Operand::Copy(remap_local(*l)),
+                    Operand::Move(l) => Operand::Move(remap_local(*l)),
+                    Operand::Constant(c) => Operand::Constant(c.clone()),
+                };
+
+                let mut block_map: HashMap<BlockId, BlockId> = HashMap::new();
+                for ob in orig.blocks.node_indices() {
+                    let nb = body.blocks.add_node(BasicBlock {
+                        instructions: Vec::new(),
+                        terminator: None,
+                    });
+                    block_map.insert(ob, nb);
+                }
+
+                let cloned_entry = block_map[&orig.entry];
+                for (idx, arg) in args.into_iter().enumerate() {
+                    body.blocks[cur_bid].instructions.push(Instruction::Assign(
+                        Local(local_offset + idx),
+                        Rvalue::Use(arg),
+                    ));
+                }
+                body.blocks[cur_bid].terminator = Some(Terminator::Goto(cloned_entry));
+                body.blocks
+                    .add_edge(cur_bid, cloned_entry, ControlFlow::Unconditional);
+
+                for ob in orig.blocks.node_indices() {
+                    let nb = block_map[&ob];
+                    for instr in &cloned_instrs[&ob] {
+                        let mapped = match instr {
+                            InlineableInstr::Assign(l, rv) => {
+                                let mrv = match rv {
+                                    Rvalue::Use(o) => Rvalue::Use(remap_op(o)),
+                                    Rvalue::Binary(op, l1, r1) => {
+                                        Rvalue::Binary(*op, remap_op(l1), remap_op(r1))
+                                    }
+                                    Rvalue::Unary(op, o) => Rvalue::Unary(*op, remap_op(o)),
+                                    Rvalue::Ref(l1, m) => Rvalue::Ref(remap_local(*l1), *m),
+                                };
+                                Instruction::Assign(remap_local(*l), mrv)
+                            }
+                            InlineableInstr::Call(d, callee, cargs) => Instruction::Call(
+                                d.map(remap_local),
+                                callee.clone(),
+                                cargs.iter().map(remap_op).collect(),
+                            ),
+                            InlineableInstr::StorageLive(l) => {
+                                Instruction::StorageLive(remap_local(*l))
+                            }
+                            InlineableInstr::StorageDead(l) => {
+                                Instruction::StorageDead(remap_local(*l))
+                            }
+                        };
+                        body.blocks[nb].instructions.push(mapped);
+                    }
+
+                    match &orig.blocks[ob].terminator {
+                        Some(Terminator::Return(Some(op))) => {
+                            body.blocks[nb]
+                                .instructions
+                                .push(Instruction::Assign(dest, Rvalue::Use(remap_op(op))));
+                            body.blocks[nb].terminator = Some(Terminator::Goto(cont_bb));
+                            body.blocks
+                                .add_edge(nb, cont_bb, ControlFlow::Unconditional);
+                        }
+                        Some(Terminator::Return(None)) => {
+                            body.blocks[nb].terminator = Some(Terminator::Goto(cont_bb));
+                            body.blocks
+                                .add_edge(nb, cont_bb, ControlFlow::Unconditional);
+                        }
+                        Some(Terminator::Goto(t)) => {
+                            let mt = block_map[t];
+                            body.blocks[nb].terminator = Some(Terminator::Goto(mt));
+                            body.blocks.add_edge(nb, mt, ControlFlow::Unconditional);
+                        }
+                        Some(Terminator::SwitchInt(op, targets, otherwise)) => {
+                            let mtargets: Vec<_> =
+                                targets.iter().map(|(v, t)| (*v, block_map[t])).collect();
+                            let motherwise = block_map[otherwise];
+                            for &(_, mt) in &mtargets {
+                                body.blocks.add_edge(nb, mt, ControlFlow::Conditional(true));
+                            }
+                            body.blocks
+                                .add_edge(nb, motherwise, ControlFlow::Conditional(false));
+                            body.blocks[nb].terminator =
+                                Some(Terminator::SwitchInt(remap_op(op), mtargets, motherwise));
+                        }
+                        Some(Terminator::Abort) => {
+                            body.blocks[nb].terminator = Some(Terminator::Abort);
+                        }
+                        None => {}
+                    }
+                }
+
+                cur_bid = cont_bb;
+            }
+        }
+        true
+    }
+}
+
 fn collect_used_locals_instr(instr: &Instruction, used: &mut HashSet<Local>) {
     match instr {
         Instruction::Assign(_, rv) => collect_used_locals_rvalue(rv, used),

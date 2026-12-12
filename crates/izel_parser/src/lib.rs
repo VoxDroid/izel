@@ -994,8 +994,16 @@ impl Parser {
             _ => {
                 children.push(SyntaxElement::Node(self.parse_expr(Precedence::None)));
                 children.extend(self.eat_trivia());
-                if self.current_kind() == TokenKind::Equal {
-                    children.push(SyntaxElement::Token(self.bump())); // =
+                if matches!(
+                    self.current_kind(),
+                    TokenKind::Equal
+                        | TokenKind::PlusEqual
+                        | TokenKind::MinusEqual
+                        | TokenKind::StarEqual
+                        | TokenKind::SlashEqual
+                        | TokenKind::PercentEqual
+                ) {
+                    children.push(SyntaxElement::Token(self.bump())); // =, +=, -=, *=, /=, %=
                     children.extend(self.eat_trivia());
                     children.push(SyntaxElement::Node(self.parse_expr(Precedence::None)));
                     children.extend(self.eat_trivia());

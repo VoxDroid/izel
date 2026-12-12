@@ -1,4 +1,4 @@
-use izel_mir::optim::{ConstFold, Dce, Licm, PipelineFusion};
+use izel_mir::optim::{ConstFold, Dce, Licm, PipelineFusion, SelfRecInline};
 use izel_mir::{BasicBlock, ControlFlow};
 use izel_mir::{
     BinOp, Constant, Instruction, Local, LocalData, MirBody, Operand, Rvalue, Terminator, UnOp,
@@ -700,4 +700,99 @@ fn mir_lowers_and_folds_rem_operator() {
         body.blocks[entry].instructions[0],
         Instruction::Assign(Local(0), Rvalue::Use(Operand::Constant(Constant::Int(2))))
     ));
+}
+
+#[test]
+fn self_rec_inline_unrolls_pure_recursion_and_skips_ineligible() {
+    use izel_typeck::type_system::{PrimType, Type};
+
+    // 1. Ineligible: arg_count == 0
+    let mut empty = MirBody::new();
+    assert!(!SelfRecInline::run_for_name(&mut empty, "f"));
+
+    // 2. Ineligible: non-self call
+    let mut non_self = MirBody::new();
+    non_self.arg_count = 1;
+    non_self.locals.push(LocalData {
+        name: "n".to_string(),
+        ty: Type::Prim(PrimType::I32),
+    });
+    non_self.blocks[non_self.entry]
+        .instructions
+        .push(Instruction::Call(None, "other".to_string(), vec![]));
+    assert!(!SelfRecInline::run_for_name(&mut non_self, "f"));
+
+    // 3. Ineligible: 0 self-calls
+    let mut no_rec = MirBody::new();
+    no_rec.arg_count = 1;
+    no_rec.locals.push(LocalData {
+        name: "n".to_string(),
+        ty: Type::Prim(PrimType::I32),
+    });
+    assert!(!SelfRecInline::run_for_name(&mut no_rec, "f"));
+
+    // 4. Eligible pure self-recursive function covering all instruction & terminator kinds
+    let mut body = MirBody::new();
+    body.arg_count = 1;
+    for name in ["n", "tmp", "res", "neg", "ref_l"] {
+        body.locals.push(LocalData {
+            name: name.to_string(),
+            ty: Type::Prim(PrimType::I32),
+        });
+    }
+    let entry = body.entry;
+    let base_bb = body.blocks.add_node(BasicBlock {
+        instructions: vec![],
+        terminator: Some(Terminator::Return(Some(Operand::Copy(Local(0))))),
+    });
+    let rec_bb = body.blocks.add_node(BasicBlock {
+        instructions: vec![
+            Instruction::StorageLive(Local(1)),
+            Instruction::Assign(
+                Local(1),
+                Rvalue::Binary(
+                    BinOp::Sub,
+                    Operand::Copy(Local(0)),
+                    Operand::Constant(Constant::Int(1)),
+                ),
+            ),
+            Instruction::Assign(Local(3), Rvalue::Unary(UnOp::Neg, Operand::Move(Local(1)))),
+            Instruction::Assign(Local(4), Rvalue::Ref(Local(0), false)),
+            Instruction::Assign(Local(1), Rvalue::Use(Operand::Copy(Local(0)))),
+            Instruction::Call(
+                Some(Local(2)),
+                "f".to_string(),
+                vec![Operand::Copy(Local(1))],
+            ),
+            Instruction::StorageDead(Local(1)),
+        ],
+        terminator: Some(Terminator::Goto(base_bb)),
+    });
+    let void_ret_bb = body.blocks.add_node(BasicBlock {
+        instructions: vec![],
+        terminator: Some(Terminator::Return(None)),
+    });
+    let abort_bb = body.blocks.add_node(BasicBlock {
+        instructions: vec![],
+        terminator: Some(Terminator::Abort),
+    });
+    let none_bb = body.blocks.add_node(BasicBlock {
+        instructions: vec![],
+        terminator: None,
+    });
+    body.blocks[entry].terminator = Some(Terminator::SwitchInt(
+        Operand::Copy(Local(0)),
+        vec![(0, base_bb), (1, void_ret_bb), (2, abort_bb), (3, none_bb)],
+        rec_bb,
+    ));
+    body.blocks
+        .add_edge(entry, base_bb, ControlFlow::Conditional(true));
+    body.blocks
+        .add_edge(entry, rec_bb, ControlFlow::Conditional(false));
+    body.blocks
+        .add_edge(rec_bb, base_bb, ControlFlow::Unconditional);
+
+    let before_blocks = body.blocks.node_count();
+    assert!(SelfRecInline::run_for_name(&mut body, "f"));
+    assert!(body.blocks.node_count() > before_blocks);
 }

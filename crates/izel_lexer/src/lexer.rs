@@ -85,6 +85,9 @@ impl<'a> Lexer<'a> {
                 if self.cursor.first() == '>' {
                     self.cursor.bump();
                     TokenKind::Arrow
+                } else if self.cursor.first() == '=' {
+                    self.cursor.bump();
+                    TokenKind::MinusEqual
                 } else {
                     TokenKind::Minus
                 }
@@ -122,10 +125,38 @@ impl<'a> Lexer<'a> {
                 }
             }
             '#' => TokenKind::Pound,
-            '+' => TokenKind::Plus,
-            '*' => TokenKind::Star,
-            '/' => TokenKind::Slash,
-            '%' => TokenKind::Percent,
+            '+' => {
+                if self.cursor.first() == '=' {
+                    self.cursor.bump();
+                    TokenKind::PlusEqual
+                } else {
+                    TokenKind::Plus
+                }
+            }
+            '*' => {
+                if self.cursor.first() == '=' {
+                    self.cursor.bump();
+                    TokenKind::StarEqual
+                } else {
+                    TokenKind::Star
+                }
+            }
+            '/' => {
+                if self.cursor.first() == '=' {
+                    self.cursor.bump();
+                    TokenKind::SlashEqual
+                } else {
+                    TokenKind::Slash
+                }
+            }
+            '%' => {
+                if self.cursor.first() == '=' {
+                    self.cursor.bump();
+                    TokenKind::PercentEqual
+                } else {
+                    TokenKind::Percent
+                }
+            }
             '^' => TokenKind::Caret,
             '&' => {
                 if self.cursor.first() == '~' {

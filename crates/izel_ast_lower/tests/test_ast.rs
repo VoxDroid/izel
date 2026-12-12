@@ -181,3 +181,33 @@ fn lowers_percent_rem_operator() {
         rendered
     );
 }
+
+#[test]
+fn lower_compound_assignment_operators() {
+    let src = "forge main() { let ~x = 10\n x += 2\n x -= 1\n x *= 3\n x /= 2\n x %= 4 }";
+    let module = lower_module(src);
+    if let izel_parser::ast::Item::Forge(f) = &module.items[0] {
+        let body = f.body.as_ref().unwrap();
+        assert_eq!(body.stmts.len(), 6);
+        for (idx, expected_op) in [
+            izel_parser::ast::BinaryOp::Add,
+            izel_parser::ast::BinaryOp::Sub,
+            izel_parser::ast::BinaryOp::Mul,
+            izel_parser::ast::BinaryOp::Div,
+            izel_parser::ast::BinaryOp::Rem,
+        ]
+        .iter()
+        .enumerate()
+        {
+            match &body.stmts[idx + 1] {
+                izel_parser::ast::Stmt::Assign {
+                    expr: izel_parser::ast::Expr::Binary(op, _, _),
+                    ..
+                } => assert_eq!(op, expected_op),
+                other => panic!("expected desugared binary assign, got {:?}", other),
+            }
+        }
+    } else {
+        panic!("expected forge item");
+    }
+}

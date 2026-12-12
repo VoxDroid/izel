@@ -2399,12 +2399,25 @@ impl<'ctx, 'a> Codegen<'ctx, 'a> {
                 e
             )
         })?;
-        let cpu = target_cpu.unwrap_or("generic");
+        let host_cpu;
+        let host_features;
+        let (cpu, features) = if let Some(explicit_cpu) = target_cpu {
+            (explicit_cpu, "")
+        } else if target_triple.is_none() && opt_level == inkwell::OptimizationLevel::Aggressive {
+            host_cpu = TargetMachine::get_host_cpu_name();
+            host_features = TargetMachine::get_host_cpu_features();
+            (
+                host_cpu.to_str().unwrap_or("generic"),
+                host_features.to_str().unwrap_or(""),
+            )
+        } else {
+            ("generic", "")
+        };
         let target_machine = target
             .create_target_machine(
                 &triple,
                 cpu,
-                "",
+                features,
                 opt_level,
                 RelocMode::PIC,
                 CodeModel::Default,
@@ -2415,6 +2428,14 @@ impl<'ctx, 'a> Codegen<'ctx, 'a> {
             .set_data_layout(&target_machine.get_target_data().get_data_layout());
         self.module.set_triple(&triple);
 
+        let nounwind_kind = inkwell::attributes::Attribute::get_named_enum_kind_id("nounwind");
+        let nounwind_attr = self.context.create_enum_attribute(nounwind_kind, 0);
+        for f in self.module.get_functions() {
+            if f.count_basic_blocks() > 0 {
+                f.add_attribute(inkwell::attributes::AttributeLoc::Function, nounwind_attr);
+            }
+        }
+
         if lto || opt_level != inkwell::OptimizationLevel::None {
             let pass_pipeline = if lto || opt_level == inkwell::OptimizationLevel::Aggressive {
                 "default<O3>"
@@ -2424,6 +2445,11 @@ impl<'ctx, 'a> Codegen<'ctx, 'a> {
                 "default<O1>"
             };
             let pass_opts = PassBuilderOptions::create();
+            pass_opts.set_loop_vectorization(true);
+            pass_opts.set_loop_slp_vectorization(true);
+            pass_opts.set_loop_unrolling(true);
+            pass_opts.set_loop_interleaving(true);
+            pass_opts.set_merge_functions(true);
             self.module
                 .run_passes(pass_pipeline, &target_machine, pass_opts)
                 .expect("LLVM pass pipeline should succeed");

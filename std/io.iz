@@ -25,7 +25,7 @@ forge println_owned(msg: str) {
 }
 
 forge println_int(val: int) {
-    println_owned(to_str(val))
+    print_int(val)
 }
 
 @intrinsic("io_eprint_str")
