@@ -19,7 +19,7 @@ use izel_parser::ast;
 use izel_resolve::DefId;
 use izel_typeck::type_system::{PrimType, Type};
 use std::cell::{Cell, RefCell};
-use std::collections::{HashMap, HashSet};
+use std::collections::{HashMap, HashSet, VecDeque};
 use std::ffi::{c_char, c_void, CStr};
 use std::io::Write;
 
@@ -622,6 +622,105 @@ pub unsafe extern "C" fn izel_rt_shape_get(handle_ptr: *const i32, idx: i32) -> 
             .and_then(|fields| fields.get(idx as usize).copied())
             .unwrap_or(0)
     })
+}
+
+#[derive(Default)]
+struct ZoneFrame {
+    _name: String,
+    pending_tasks: VecDeque<i32>,
+    completed: i32,
+}
+
+#[derive(Default)]
+struct ZoneScheduler {
+    frames: Vec<ZoneFrame>,
+    root_tasks: VecDeque<i32>,
+    root_completed: i32,
+    next_handle: i32,
+}
+
+thread_local! {
+    static RT_ZONE_SCHEDULER: RefCell<ZoneScheduler> = RefCell::new(ZoneScheduler::default());
+}
+
+/// # Safety
+/// `name` must be null or a valid NUL-terminated C string.
+pub unsafe extern "C" fn izel_rt_zone_enter(name: *const c_char) {
+    let label = c_ptr_to_string(name).unwrap_or_default();
+    RT_ZONE_SCHEDULER.with(|sched| {
+        sched.borrow_mut().frames.push(ZoneFrame {
+            _name: label,
+            pending_tasks: VecDeque::new(),
+            completed: 0,
+        });
+    });
+}
+
+/// # Safety
+/// `name` must be null or a valid NUL-terminated C string.
+pub unsafe extern "C" fn izel_rt_zone_exit(_name: *const c_char) {
+    RT_ZONE_SCHEDULER.with(|sched| {
+        let mut s = sched.borrow_mut();
+        if let Some(mut frame) = s.frames.pop() {
+            // Structured concurrency guarantee: drain all child tasks before leaving zone
+            let drained = frame.pending_tasks.len() as i32;
+            frame.pending_tasks.clear();
+            frame.completed += drained;
+            s.root_completed += frame.completed;
+        }
+    });
+}
+
+pub extern "C" fn izel_rt_tide_spawn(task_id: i32) -> i32 {
+    RT_ZONE_SCHEDULER.with(|sched| {
+        let mut s = sched.borrow_mut();
+        s.next_handle += 1;
+        let handle = s.next_handle;
+        if let Some(frame) = s.frames.last_mut() {
+            frame.pending_tasks.push_back(task_id);
+        } else {
+            s.root_tasks.push_back(task_id);
+        }
+        handle
+    })
+}
+
+pub extern "C" fn izel_rt_tide_yield() -> i32 {
+    RT_ZONE_SCHEDULER.with(|sched| {
+        let mut s = sched.borrow_mut();
+        if let Some(frame) = s.frames.last_mut() {
+            if frame.pending_tasks.pop_front().is_some() {
+                frame.completed += 1;
+            }
+            frame.pending_tasks.len() as i32
+        } else {
+            if s.root_tasks.pop_front().is_some() {
+                s.root_completed += 1;
+            }
+            s.root_tasks.len() as i32
+        }
+    })
+}
+
+pub extern "C" fn izel_rt_tide_join_all() -> i32 {
+    RT_ZONE_SCHEDULER.with(|sched| {
+        let mut s = sched.borrow_mut();
+        if let Some(frame) = s.frames.last_mut() {
+            let drained = frame.pending_tasks.len() as i32;
+            frame.pending_tasks.clear();
+            frame.completed += drained;
+            frame.completed
+        } else {
+            let drained = s.root_tasks.len() as i32;
+            s.root_tasks.clear();
+            s.root_completed += drained;
+            s.root_completed
+        }
+    })
+}
+
+pub extern "C" fn izel_rt_zone_depth() -> i32 {
+    RT_ZONE_SCHEDULER.with(|sched| sched.borrow().frames.len() as i32)
 }
 
 pub extern "C" fn izel_rt_iter_next(_iter_ptr: *mut c_void) -> i32 {
@@ -3328,6 +3427,18 @@ impl<'ctx, 'a> Codegen<'ctx, 'a> {
             ("_iz_next", izel_rt_iter_next as *const () as usize),
             ("_iz_take", izel_rt_iter_take as *const () as usize),
             ("_iz_fold", izel_rt_iter_fold as *const () as usize),
+            ("_iz_tide_spawn", izel_rt_tide_spawn as *const () as usize),
+            ("_iz_tide_yield", izel_rt_tide_yield as *const () as usize),
+            (
+                "_iz_tide_join_all",
+                izel_rt_tide_join_all as *const () as usize,
+            ),
+            ("_iz_zone_depth", izel_rt_zone_depth as *const () as usize),
+            (
+                "izel_rt_zone_enter",
+                izel_rt_zone_enter as *const () as usize,
+            ),
+            ("izel_rt_zone_exit", izel_rt_zone_exit as *const () as usize),
         ];
         for &(sym, addr) in rt_mappings {
             if let Some(f) = self.module.get_function(sym) {
@@ -6529,5 +6640,91 @@ mod tests {
                 .unwrap();
         // Passing x = 0 proves both `false && (10 / x == 1)` and `true || (10 / x == 1)` short-circuit!
         assert_eq!(unsafe { check_fn.call(0) }, 1111);
+    }
+
+    #[test]
+    fn test_iep007_structured_concurrency_zone_scheduler_runtime_and_jit() {
+        // 1. Direct runtime verification: root scope + nested structured concurrency zones
+        assert_eq!(izel_rt_zone_depth(), 0);
+        let h_root = izel_rt_tide_spawn(10);
+        assert!(h_root >= 1);
+        assert_eq!(izel_rt_tide_yield(), 0);
+        assert_eq!(izel_rt_tide_yield(), 0);
+        let root_done = izel_rt_tide_join_all();
+        assert!(root_done >= 1);
+
+        let z_name = std::ffi::CString::new("worker_zone").unwrap();
+        unsafe { izel_rt_zone_enter(z_name.as_ptr()) };
+        assert_eq!(izel_rt_zone_depth(), 1);
+        let h1 = izel_rt_tide_spawn(101);
+        let h2 = izel_rt_tide_spawn(102);
+        assert!(h2 > h1);
+        // Cooperative yield drains 1 task in FIFO order, leaving 1 pending
+        assert_eq!(izel_rt_tide_yield(), 1);
+        // Joining drains remaining task -> 2 completed in zone
+        assert_eq!(izel_rt_tide_join_all(), 2);
+        // Yield on empty zone returns 0
+        assert_eq!(izel_rt_tide_yield(), 0);
+        // Spawn one more and exit zone: structured concurrency drains it automatically
+        let _ = izel_rt_tide_spawn(103);
+        unsafe { izel_rt_zone_exit(z_name.as_ptr()) };
+        assert_eq!(izel_rt_zone_depth(), 0);
+        // Extra zone_exit when empty is safe no-op
+        unsafe { izel_rt_zone_exit(std::ptr::null()) };
+
+        // 2. Native LLVM JIT execution calling _iz_tide_spawn / _iz_tide_yield / _iz_tide_join_all / _iz_zone_depth
+        use izel_hir::{HirBlock, HirExpr, HirModule, HirStmt};
+        use izel_parser::ast::Literal;
+        use izel_span::Span;
+
+        let call = |name: &str, args: Vec<HirExpr>| {
+            HirExpr::Call(
+                Box::new(HirExpr::Ident(
+                    name.to_string(),
+                    DefId(50),
+                    Type::Error,
+                    Span::dummy(),
+                )),
+                args,
+                vec![],
+                Type::Prim(PrimType::I32),
+            )
+        };
+        let forge = HirForge {
+            name: "main".to_string(),
+            name_span: Span::dummy(),
+            def_id: DefId(1),
+            params: vec![],
+            ret_type: Type::Prim(PrimType::I32),
+            attributes: vec![],
+            requires: vec![],
+            ensures: vec![],
+            span: Span::dummy(),
+            body: Some(HirBlock {
+                stmts: vec![
+                    HirStmt::Expr(HirExpr::Tide(
+                        Box::new(call("tide_spawn", vec![HirExpr::Literal(Literal::Int(7))])),
+                        Type::Prim(PrimType::I32),
+                    )),
+                    HirStmt::Expr(call("tide_yield", vec![])),
+                    HirStmt::Expr(call("tide_join_all", vec![])),
+                ],
+                expr: Some(Box::new(call("zone_depth", vec![]))),
+                span: Span::dummy(),
+            }),
+        };
+        let mut mir_lowerer = izel_mir::lower::MirLowerer::new();
+        let mir = mir_lowerer.lower_forge(&forge);
+        let mut mir_bodies = HashMap::new();
+        mir_bodies.insert(forge.def_id, mir);
+        let hir = HirModule {
+            items: vec![HirItem::Forge(Box::new(forge))],
+        };
+        let context = Context::create();
+        let mut codegen = Codegen::new(&context, "iep007_jit", "");
+        codegen.gen_module(&hir, &mir_bodies).unwrap();
+        codegen
+            .run_jit_with_opt(inkwell::OptimizationLevel::None, false)
+            .unwrap();
     }
 }

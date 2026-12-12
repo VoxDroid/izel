@@ -180,6 +180,38 @@ impl TypeChecker {
             },
         );
 
+        let iep007_builtins: &[(&str, Vec<Type>, Type)] = &[
+            (
+                "tide_spawn",
+                vec![Type::Prim(PrimType::I32)],
+                Type::Prim(PrimType::I32),
+            ),
+            ("tide_yield", vec![], Type::Prim(PrimType::I32)),
+            ("tide_join_all", vec![], Type::Prim(PrimType::I32)),
+            ("zone_depth", vec![], Type::Prim(PrimType::I32)),
+        ];
+        for (name, params, ret) in iep007_builtins {
+            tc.env[0].insert(
+                (*name).to_string(),
+                Scheme {
+                    vars: vec![],
+                    effect_vars: vec![],
+                    names: vec![],
+                    bounds: vec![],
+                    ty: Type::Function {
+                        params: params.clone(),
+                        ret: Box::new(ret.clone()),
+                        effects: EffectSet::Concrete(vec![Effect::Pure]),
+                    },
+                    param_names: vec![],
+                    requires: vec![],
+                    ensures: vec![],
+                    intrinsic: None,
+                    visibility: ast::Visibility::Open,
+                },
+            );
+        }
+
         tc
     }
 

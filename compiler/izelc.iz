@@ -337,6 +337,26 @@ forge classify_word(src: str, start: int, end: int) -> int {
             }
         }
     }
+    // "flow" -> cooperative async forge modifier (-22)
+    given len == 4 {
+        given str_byte_at(src, start) == 102 {
+            given str_byte_at(src, start + 1) == 108 {
+                given str_byte_at(src, start + 2) == 111 {
+                    given str_byte_at(src, start + 3) == 119 { give -22 }
+                }
+            }
+        }
+    }
+    // "tide" -> cooperative async await expression (-23)
+    given len == 4 {
+        given str_byte_at(src, start) == 116 {
+            given str_byte_at(src, start + 1) == 105 {
+                given str_byte_at(src, start + 2) == 100 {
+                    given str_byte_at(src, start + 3) == 101 { give -23 }
+                }
+            }
+        }
+    }
     // "println_int"
     given len == 11 {
         given str_byte_at(src, start) == 112 {
@@ -573,8 +593,17 @@ forge field_slot(st: *u8, field_hash: int) -> int {
 
 // Emits a primary expression (parenthesized expr, int/str literal, shape literal, call, or var/field load)
 forge emit_primary(toks: *u8, st: *u8, out_path: str) -> int {
-    let pos = read_i32(st, 0)
+    let ~pos = read_i32(st, 0)
     let count = read_i32(st, 1)
+    // Skip cooperative async `tide` prefix token (IEP-007)
+    given pos < count {
+        given read_i32(toks, pos * 4) == 1 {
+            given read_i32(toks, pos * 4 + 3) == -23 {
+                pos += 1
+                write_i32(st, 0, pos)
+            }
+        }
+    }
     given pos >= count {
         let t0 = next_tmp(st)
         native_append_file(out_path, "  ")
