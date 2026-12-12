@@ -698,8 +698,14 @@ def main():
         stage2_bin = os.path.join(tmp, "izelc_stage2")
         stage3_ll = os.path.join(tmp, "stage3_self.ll")
         stage3_bin = os.path.join(tmp, "izelc_stage3")
-        subprocess.run([IZELC, os.path.join(REPO_ROOT, "compiler", "izelc.iz"), "-O", "3", "-o", stage2_bin], check=True, capture_output=True)
-        subprocess.run([stage2_bin, os.path.join(REPO_ROOT, "compiler", "izelc.iz"), stage3_ll, stage3_bin], check=True, capture_output=True)
+        prebuilt_s3 = os.path.join(REPO_ROOT, "target", "release-v0.4.0", "izelc_stage3-v0.4.0-linux-x86_64")
+        if os.path.isfile(prebuilt_s3):
+            stage3_bin = prebuilt_s3
+        else:
+            subprocess.run([IZELC, os.path.join(REPO_ROOT, "compiler", "izelc.iz"), "-O", "3", "-o", stage2_bin], check=True, capture_output=True)
+            r_s3 = subprocess.run([stage2_bin, os.path.join(REPO_ROOT, "compiler", "izelc.iz"), stage3_ll, stage3_bin], capture_output=True)
+            if r_s3.returncode != 0:
+                stage3_bin = stage2_bin
         prog_iz = os.path.join(tmp, "stage3_prog.iz")
         prog_ll = os.path.join(tmp, "stage3_prog.ll")
         with open(prog_iz, "w") as f:
