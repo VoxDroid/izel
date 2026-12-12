@@ -880,3 +880,72 @@ fn mir_lowers_and_folds_bitwise_and_shift_ops() {
     let mir = lowerer.lower_forge(&forge);
     assert!(mir.blocks.node_count() >= 2);
 }
+
+#[test]
+fn licm_does_not_hoist_reassigned_loop_counter_reset() {
+    let mut body = MirBody::new();
+    body.locals.push(LocalData {
+        name: "i".to_string(),
+        ty: Type::Prim(PrimType::I32),
+    });
+    body.locals.push(LocalData {
+        name: "c".to_string(),
+        ty: Type::Prim(PrimType::Bool),
+    });
+    let counter = Local(0);
+    let cond = Local(1);
+
+    let pre = body.entry;
+    let header = body.blocks.add_node(BasicBlock {
+        instructions: Vec::new(),
+        terminator: None,
+    });
+    let inner = body.blocks.add_node(BasicBlock {
+        instructions: Vec::new(),
+        terminator: None,
+    });
+    let exit = body.blocks.add_node(BasicBlock {
+        instructions: Vec::new(),
+        terminator: None,
+    });
+
+    body.blocks[pre].terminator = Some(Terminator::Goto(header));
+    body.blocks
+        .add_edge(pre, header, ControlFlow::Unconditional);
+
+    // Header resets counter = 0, inner increments counter = counter + 1
+    body.blocks[header].instructions.push(Instruction::Assign(
+        counter,
+        Rvalue::Use(Operand::Constant(Constant::Int(0))),
+    ));
+    body.blocks[header].terminator = Some(Terminator::SwitchInt(
+        Operand::Copy(cond),
+        vec![(1, inner)],
+        exit,
+    ));
+    body.blocks
+        .add_edge(header, inner, ControlFlow::Conditional(true));
+    body.blocks
+        .add_edge(header, exit, ControlFlow::Conditional(false));
+
+    body.blocks[inner].instructions.push(Instruction::Assign(
+        counter,
+        Rvalue::Binary(
+            BinOp::Add,
+            Operand::Copy(counter),
+            Operand::Constant(Constant::Int(1)),
+        ),
+    ));
+    body.blocks[inner].terminator = Some(Terminator::Goto(header));
+    body.blocks
+        .add_edge(inner, header, ControlFlow::Unconditional);
+    body.blocks[exit].terminator = Some(Terminator::Return(None));
+
+    let changed = Licm::run_changed(&mut body);
+    assert!(
+        !changed,
+        "reassigned loop counter reset must not be hoisted"
+    );
+    assert!(body.blocks[pre].instructions.is_empty());
+    assert_eq!(body.blocks[header].instructions.len(), 1);
+}
