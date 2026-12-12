@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# Stage-3 Pure-Izel Self-Hosted Compiler Verification Suite (10/10 End-to-End Tests)
-# Compiles and executes 10 standalone programs using ONLY izelc_stage3 (no Rust compiler).
+# Stage-3 Pure-Izel Self-Hosted Compiler Verification Suite (14/14 End-to-End Tests)
+# Compiles and executes 14 standalone programs using ONLY izelc_stage3 (no Rust compiler).
 set -euo pipefail
 
 STAGE3_BIN="${1:-/tmp/izel_stage_verify4/izelc_stage3}"
@@ -14,7 +14,7 @@ if [[ ! -x "${STAGE3_BIN}" ]]; then
 fi
 
 PASS=0
-TOTAL=10
+TOTAL=14
 
 run_case() {
     local id="$1"
@@ -217,5 +217,92 @@ run_case t09 "Zone Arena + mem_zero Stress Test" "250000" "${WORK_DIR}/t09.iz"
 cmp "${WORK_DIR}/stage4_a.ll" "${WORK_DIR}/stage5_b.ll"
 echo "[PASS] t10 — Self-Compilation Bit-for-Bit Fixed Point (Stage-4 == Stage-5)"
 PASS=$((PASS + 1))
+
+
+# 11: Operator Precedence (Shift, Bitwise, Logical &&/||, Left-Assoc Arithmetic)
+cat << 'EOF' > "${WORK_DIR}/t11.iz"
+forge main() -> int {
+    println_int(1 << 2 + 1)
+    println_int(1 | 2 ^ 3 & 6)
+    println_int(1 || 0 && 0)
+    println_int(10 - 3 - 2)
+    println_int(100 / 10 / 2)
+    println_int(-(3 + 4))
+    give 0
+}
+EOF
+run_case t11 "Operator Precedence (Shift/Bitwise/Logical/Arith)" "8 1 1 5 5 -7" "${WORK_DIR}/t11.iz"
+
+# 12: Chained else given Ladders
+cat << 'EOF' > "${WORK_DIR}/t12.iz"
+forge classify(n: int) -> int {
+    given n < 0 {
+        give -1
+    } else given n == 0 {
+        give 0
+    } else given n < 10 {
+        give 1
+    } else {
+        give 2
+    }
+    give 99
+}
+forge main() -> int {
+    println_int(classify(-5))
+    println_int(classify(0))
+    println_int(classify(7))
+    println_int(classify(42))
+    give 0
+}
+EOF
+run_case t12 "Chained else given Ladders" "-1 0 1 2" "${WORK_DIR}/t12.iz"
+
+# 13: Chained .field[idx] Mutation + let mut Compatibility
+cat << 'EOF' > "${WORK_DIR}/t13.iz"
+forge main() -> int {
+    let mut b = Box { items: [10, 20, 30] }
+    b.items[0] *= 3
+    b.items[1] = 99
+    b.items[2] += 12
+    println_int(b.items[0])
+    println_int(b.items[1])
+    println_int(b.items[2])
+    give 0
+}
+EOF
+run_case t13 "Chained .field[idx] Mutation + let mut" "30 99 42" "${WORK_DIR}/t13.iz"
+
+# 14: Nested for/match/break/continue + Short-Circuit Side-Effect Suppression
+cat << 'EOF' > "${WORK_DIR}/t14.iz"
+forge bump(box: int) -> int {
+    box.count += 1
+    give 1
+}
+forge main() -> int {
+    let ~acc = 0
+    for i in 0..4 {
+        for j in 0..5 {
+            given j == 2 { continue }
+            given j == 4 { break }
+            match i {
+                0 => { acc += j },
+                1 => { acc += j * 10 },
+                _ => { acc += 1 },
+            }
+        }
+    }
+    let st = State { count: 0 }
+    let a = 0 && bump(st)
+    let b = 1 || bump(st)
+    let c = 1 && bump(st)
+    println_int(acc)
+    println_int(a)
+    println_int(b)
+    println_int(c)
+    println_int(st.count)
+    give 0
+}
+EOF
+run_case t14 "Nested Control Flow + Short-Circuit Side Effects" "50 0 1 1 1" "${WORK_DIR}/t14.iz"
 
 echo "=== Stage-3 Self-Hosted Suite: ${PASS}/${TOTAL} PASSED ==="

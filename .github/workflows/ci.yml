@@ -112,3 +112,41 @@ jobs:
         with:
           files: lcov.info
           fail_ci_if_error: false
+
+  self-host-stage3:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Install LLVM 17
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y llvm-17-dev clang-17 clang libpolly-17-dev
+          echo "/usr/lib/llvm-17/bin" >> "$GITHUB_PATH"
+
+      - name: Setup Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Cache cargo artifacts
+        uses: Swatinem/rust-cache@v2
+
+      - name: Verify bootstrap source checksums
+        run: sha256sum -c tools/bootstrap/bootstrap_sources.sha256
+
+      - name: Build Stage-1 compiler (izelc)
+        run: cargo build --release -p izel_driver --bin izelc
+
+      - name: Stage-1 -> Stage-5 fixed-point bootstrap & 14/14 suite
+        shell: bash
+        run: |
+          set -euo pipefail
+          WORK="$(mktemp -d)"
+          ./target/release/izelc compiler/izelc.iz --emit bin -o "${WORK}/izelc_stage2"
+          "${WORK}/izelc_stage2" compiler/izelc.iz "${WORK}/stage3.ll" "${WORK}/izelc_stage3"
+          "${WORK}/izelc_stage3" compiler/izelc.iz "${WORK}/stage4.ll" "${WORK}/izelc_stage4"
+          "${WORK}/izelc_stage4" compiler/izelc.iz "${WORK}/stage5.ll" "${WORK}/izelc_stage5"
+          sha256sum "${WORK}/stage3.ll" "${WORK}/stage4.ll" "${WORK}/stage5.ll"
+          cmp "${WORK}/stage3.ll" "${WORK}/stage4.ll"
+          cmp "${WORK}/stage4.ll" "${WORK}/stage5.ll"
+          bash tools/bootstrap/stage3_suite.sh "${WORK}/izelc_stage3" "${WORK}/suite"
