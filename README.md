@@ -187,6 +187,23 @@ forge main() -> int {
 
 ---
 
+## Live Benchmarks (v0.3.0)
+
+Measured on `Intel Xeon Platinum 8481C` (2 vCPUs, Linux x86_64) via [`benchmarks/run_benchmarks.py`](benchmarks/run_benchmarks.py) (raw data in [`benchmarks/results.json`](benchmarks/results.json), full breakdown in [`benchmarks/RESULTS.md`](benchmarks/RESULTS.md)):
+
+<p align="center">
+  <img src="docs/assets/benchmark_chart.png" alt="Izel v0.3.0 Live Benchmark Chart" width="900">
+</p>
+
+| Benchmark | Rust 1.100 (`-O3` AOT) | C `clang 17` (`-O3` AOT) | Izel 0.3.0 (`-O 3` Compile+JIT) | Python 3.11 | Izel vs Python |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| `fib(32)` recursive (`2178309`) | 8.83 ms | 9.05 ms | **30.56 ms** | 250.20 ms | **8.19× faster** |
+| 5M arithmetic loop (`27237500`) | 5.79 ms | 5.65 ms | **22.52 ms** | 395.84 ms | **17.58× faster** |
+| 100-App Suite (`sample_applications/`) | — | — | **1.391 s total** (13.91 ms/app, 71.9 apps/s) | — | 100/100 passed |
+| WASM Playground (`hello` / `zone_arena`) | — | — | **0.033 ms / 0.157 ms** (Node.js V8) | — | In-browser AST |
+
+---
+
 ## Documentation, Editor Support & Assets
 
 - **Online Documentation**: [The Izel Book](https://voxdroid.github.io/izel/docs/) &middot; [Normative Spec](https://voxdroid.github.io/izel/spec/)

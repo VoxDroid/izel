@@ -1,0 +1,131 @@
+{
+  "system": {
+    "platform": "Linux-6.12.105+-x86_64-with-glibc2.36",
+    "arch": "x86_64",
+    "cpus": 2,
+    "cpu_model": "Intel(R) Xeon(R) Platinum 8481C",
+    "izelc": "izelc 0.3.0",
+    "rustc": "rustc 1.100.1 (20ddd0171 2026-11-25)",
+    "clang": "clang version 17.0.6 (https://github.com/llvm/llvm-project 6009708b4367171ccdbf4b5905cb6a803753fe18)",
+    "python3": "Python 3.11.2",
+    "node": "v18.20.4"
+  },
+  "fib32": {
+    "izel_llvm17_jit_O3": {
+      "median_ms": 30.56,
+      "mean_ms": 30.66,
+      "min_ms": 30.16,
+      "runs": 7
+    },
+    "c_clang17_O3": {
+      "median_ms": 9.05,
+      "mean_ms": 8.98,
+      "min_ms": 8.79,
+      "runs": 7
+    },
+    "rust_O3": {
+      "median_ms": 8.83,
+      "mean_ms": 8.76,
+      "min_ms": 7.86,
+      "runs": 7
+    },
+    "python_3_11": {
+      "median_ms": 250.2,
+      "mean_ms": 249.96,
+      "min_ms": 247.16,
+      "runs": 5
+    }
+  },
+  "loop_5m": {
+    "expected_output": "27237500",
+    "izel_llvm17_jit_O3": {
+      "median_ms": 22.52,
+      "mean_ms": 22.66,
+      "min_ms": 21.83,
+      "runs": 7
+    },
+    "c_clang17_O3": {
+      "median_ms": 5.65,
+      "mean_ms": 5.64,
+      "min_ms": 5.58,
+      "runs": 7
+    },
+    "rust_O3": {
+      "median_ms": 5.79,
+      "mean_ms": 5.79,
+      "min_ms": 5.7,
+      "runs": 7
+    },
+    "python_3_11": {
+      "median_ms": 395.84,
+      "mean_ms": 399.11,
+      "min_ms": 389.33,
+      "runs": 5
+    }
+  },
+  "examples_jit": {
+    "examples/hello.iz": {
+      "median_ms": 13.21,
+      "mean_ms": 13.45,
+      "min_ms": 12.82,
+      "runs": 7
+    },
+    "examples/advanced_witness_pipeline.iz": {
+      "median_ms": 14.01,
+      "mean_ms": 14.03,
+      "min_ms": 13.77,
+      "runs": 7
+    },
+    "examples/advanced_zone_arena.iz": {
+      "median_ms": 14.22,
+      "mean_ms": 14.21,
+      "min_ms": 13.73,
+      "runs": 7
+    },
+    "examples/advanced_shapes_ward.iz": {
+      "median_ms": 14.64,
+      "mean_ms": 14.6,
+      "min_ms": 14.2,
+      "runs": 7
+    }
+  },
+  "sample_apps_100": {
+    "total_apps": 100,
+    "passed": 100,
+    "total_seconds": 1.391,
+    "avg_ms_per_app": 13.91,
+    "apps_per_sec": 71.88
+  },
+  "wasm_presets": {
+    "hello": {
+      "median_ms": 0.033,
+      "mean_ms": 0.088,
+      "runs": 50
+    },
+    "collections": {
+      "median_ms": 0.063,
+      "mean_ms": 0.156,
+      "runs": 50
+    },
+    "witness": {
+      "median_ms": 0.116,
+      "mean_ms": 0.248,
+      "runs": 50
+    },
+    "fibonacci": {
+      "median_ms": 3.074,
+      "mean_ms": 2.672,
+      "runs": 50
+    },
+    "zone_arena": {
+      "median_ms": 0.157,
+      "mean_ms": 0.473,
+      "runs": 50
+    },
+    "shapes_ward": {
+      "median_ms": 0.155,
+      "mean_ms": 0.45,
+      "runs": 50
+    }
+  }
+}
