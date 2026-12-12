@@ -217,12 +217,14 @@ fn main() -> Result<()> {
         borrow_checker: &mut izel_borrow::BorrowChecker,
         mir_bodies: &mut std::collections::HashMap<izel_resolve::DefId, izel_mir::MirBody>,
         run_mir_opt: bool,
-    ) {
+    ) -> bool {
+        let mut has_errors = false;
         for item in items {
             match item {
                 izel_hir::HirItem::Forge(f) => {
                     let mut mir = mir_lowerer.lower_forge(f);
                     if let Err(errors) = borrow_checker.check(&mir) {
+                        has_errors = true;
                         for err in errors {
                             eprintln!("Borrow Check Error in '{}': {}", f.name, err);
                         }
@@ -233,7 +235,7 @@ fn main() -> Result<()> {
                     mir_bodies.insert(f.def_id, mir.clone());
                 }
                 izel_hir::HirItem::Ward(w) => {
-                    collect_mir(
+                    has_errors |= collect_mir(
                         &w.items,
                         mir_lowerer,
                         borrow_checker,
@@ -244,9 +246,10 @@ fn main() -> Result<()> {
                 _ => {}
             }
         }
+        has_errors
     }
 
-    collect_mir(
+    let has_borrow_errors = collect_mir(
         &hir_module.items,
         &mut mir_lowerer,
         &mut borrow_checker,
@@ -258,6 +261,10 @@ fn main() -> Result<()> {
         let rendered = format!("{:#?}", mir_bodies);
         emit_output(&session, &rendered, Some("MIR"))?;
         return Ok(());
+    }
+
+    if has_borrow_errors {
+        anyhow::bail!("compilation aborted due to borrow check error(s)");
     }
 
     println!("Generating LLVM IR...");

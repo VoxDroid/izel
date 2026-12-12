@@ -1,4 +1,4 @@
-# Pending CI & Release Workflow Updates (`v0.2.0`)
+# CI & Release Workflow Notes (`v0.2.0` — Applied)
 
 The following `.github/workflows/` updates were prepared for `v0.2.0` but require the `workflow` OAuth scope to push to GitHub:
 

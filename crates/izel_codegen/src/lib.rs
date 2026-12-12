@@ -4606,7 +4606,11 @@ mod tests {
                 Instruction::Call(
                     Some(Local(0)),
                     "DemoShape".into(),
-                    vec![Operand::Copy(Local(1)), Operand::Copy(Local(2))],
+                    vec![
+                        Operand::Copy(Local(0)),
+                        Operand::Copy(Local(1)),
+                        Operand::Copy(Local(2)),
+                    ],
                 ),
                 Instruction::Call(
                     Some(Local(3)),
