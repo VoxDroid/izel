@@ -44,11 +44,75 @@ forge scan_word(src: str, len: int, start: int) -> int {
     give p
 }
 
+forge is_hex_digit(c: int) -> int {
+    given c >= 48 { given c <= 57 { give 1 } }
+    given c >= 97 { given c <= 102 { give 1 } }
+    given c >= 65 { given c <= 70 { give 1 } }
+    give 0
+}
+
+forge hex_val(c: int) -> int {
+    given c >= 48 { given c <= 57 { give c - 48 } }
+    given c >= 97 { given c <= 102 { give c - 87 } }
+    given c >= 65 { given c <= 70 { give c - 55 } }
+    give 0
+}
+
+forge is_hex_prefix(c: int) -> int {
+    given c == 120 { give 1 }
+    given c == 88 { give 1 }
+    give 0
+}
+
+forge is_bin_prefix(c: int) -> int {
+    given c == 98 { give 1 }
+    given c == 66 { give 1 }
+    give 0
+}
+
+forge is_bin_char(c: int) -> int {
+    given c == 48 { give 1 }
+    given c == 49 { give 1 }
+    given c == 95 { give 1 }
+    give 0
+}
+
 forge scan_int(src: str, len: int, start: int) -> int {
     let ~p = start
+    given start + 1 < len {
+        given str_byte_at(src, start) == 48 {
+            let n = str_byte_at(src, start + 1)
+            given is_hex_prefix(n) == 1 {
+                p = start + 2
+                while p < len {
+                    let c = str_byte_at(src, p)
+                    given is_hex_digit(c) == 0 {
+                        given c != 95 {
+                            give p
+                        }
+                    }
+                    p += 1
+                }
+                give p
+            }
+            given is_bin_prefix(n) == 1 {
+                p = start + 2
+                while p < len {
+                    given is_bin_char(str_byte_at(src, p)) == 0 {
+                        give p
+                    }
+                    p += 1
+                }
+                give p
+            }
+        }
+    }
     while p < len {
-        given is_digit(str_byte_at(src, p)) == 0 {
-            give p
+        let c = str_byte_at(src, p)
+        given is_digit(c) == 0 {
+            given c != 95 {
+                give p
+            }
         }
         p += 1
     }
@@ -56,10 +120,54 @@ forge scan_int(src: str, len: int, start: int) -> int {
 }
 
 forge parse_int_slice(src: str, start: int, end: int) -> int {
+    given start + 2 <= end {
+        given str_byte_at(src, start) == 48 {
+            let n = str_byte_at(src, start + 1)
+            given is_hex_prefix(n) == 1 {
+                let ~acc = 0
+                let ~p = start + 2
+                while p < end {
+                    let c = str_byte_at(src, p)
+                    given c != 95 {
+                        acc = acc * 16 + hex_val(c)
+                    }
+                    p += 1
+                }
+                give acc
+            }
+            given is_bin_prefix(n) == 1 {
+                let ~acc = 0
+                let ~p = start + 2
+                while p < end {
+                    let c = str_byte_at(src, p)
+                    given c != 95 {
+                        acc = acc * 2 + (c - 48)
+                    }
+                    p += 1
+                }
+                give acc
+            }
+        }
+    }
+    let ~digits = 0
+    let ~p0 = start
+    while p0 < end {
+        given str_byte_at(src, p0) != 95 {
+            digits += 1
+        }
+        p0 += 1
+    }
+    // Wide 64-bit decimal literal (> 9 digits): emit as @.i64.<tok_idx> constant global
+    given digits >= 10 {
+        give -1
+    }
     let ~acc = 0
     let ~p = start
     while p < end {
-        acc = acc * 10 + (str_byte_at(src, p) - 48)
+        let c = str_byte_at(src, p)
+        given c != 95 {
+            acc = acc * 10 + (c - 48)
+        }
         p += 1
     }
     give acc
@@ -572,15 +680,26 @@ forge emit_primary(toks: *u8, st: *u8, out_path: str) -> int {
             give t_inv
         }
     }
-    // Integer literal
+    // Integer literal (32-bit inline or 64-bit @.i64.<pos> constant global)
     given k == 2 {
         write_i32(st, 0, pos + 1)
         let t = next_tmp(st)
-        native_append_file(out_path, "  ")
-        emit_reg(out_path, t)
-        native_append_file(out_path, " = add i64 0, ")
-        emit_int_lit(out_path, v)
-        native_append_file(out_path, "\n")
+        given v >= 0 {
+            native_append_file(out_path, "  ")
+            emit_reg(out_path, t)
+            native_append_file(out_path, " = add i64 0, ")
+            emit_int_lit(out_path, v)
+            native_append_file(out_path, "\n")
+        }
+        given v < 0 {
+            let pos_s = to_str(pos + read_i32(st, 8))
+            native_append_file(out_path, "  ")
+            emit_reg(out_path, t)
+            native_append_file(out_path, " = load i64, ptr @.i64.")
+            native_append_file(out_path, pos_s)
+            native_append_file(out_path, ", align 8\n")
+            free_str(pos_s)
+        }
         give t
     }
     // String literal -> ptrtoint ptr @.str.<pos> to i64
@@ -2477,6 +2596,28 @@ forge compile_module_to_ir(src: str, out_path: str, emit_preamble: int, str_base
                 bi += adv
             }
             native_append_file(out_path, "i8 0]\n")
+        }
+        given read_i32(toks, si * 4) == 2 {
+            given read_i32(toks, si * 4 + 3) < 0 {
+                let i_start = read_i32(toks, si * 4 + 1)
+                let i_end = read_i32(toks, si * 4 + 2)
+                let si_s = to_str(si + str_base)
+                native_append_file(out_path, "@.i64.")
+                native_append_file(out_path, si_s)
+                native_append_file(out_path, " = private unnamed_addr constant i64 ")
+                free_str(si_s)
+                let ~di = i_start
+                while di < i_end {
+                    let db = str_byte_at(src, di)
+                    given is_digit(db) == 1 {
+                        let ds = to_str(db - 48)
+                        native_append_file(out_path, ds)
+                        free_str(ds)
+                    }
+                    di += 1
+                }
+                native_append_file(out_path, "\n")
+            }
         }
         si += 1
     }

@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# Stage-3 Pure-Izel Self-Hosted Compiler Verification Suite (14/14 End-to-End Tests)
-# Compiles and executes 14 standalone programs using ONLY izelc_stage3 (no Rust compiler).
+# Stage-3 Pure-Izel Self-Hosted Compiler Verification Suite (16/16 End-to-End Tests)
+# Compiles and executes 16 standalone programs using ONLY izelc_stage3 (no Rust compiler).
 set -euo pipefail
 
 STAGE3_BIN="${1:-/tmp/izel_stage_verify4/izelc_stage3}"
@@ -14,7 +14,7 @@ if [[ ! -x "${STAGE3_BIN}" ]]; then
 fi
 
 PASS=0
-TOTAL=14
+TOTAL=16
 
 run_case() {
     local id="$1"
@@ -304,5 +304,40 @@ forge main() -> int {
 }
 EOF
 run_case t14 "Nested Control Flow + Short-Circuit Side Effects" "50 0 1 1 1" "${WORK_DIR}/t14.iz"
+
+
+# 15: 64-bit Decimal, Underscore-Separated, Hex (0x), and Binary (0b) Literals
+cat << 'EOF' > "${WORK_DIR}/t15.iz"
+forge main() -> int {
+    let big = 9_223_372_036_854_775_807
+    let ten_b = 10_000_000_000
+    let neg_big = -10_000_000_000
+    let prod = 1_000_000_000 * 1_000_000_000
+    let h1 = 0xFF
+    let h2 = 0x1_0000
+    let b1 = 0b1010_0101
+    println_int(big)
+    println_int(ten_b + neg_big)
+    println_int(prod)
+    println_int(h1 + h2 + b1)
+    give 0
+}
+EOF
+run_case t15 "64-bit Decimal, Hex, Binary & Underscore Literals" "9223372036854775807 0 1000000000000000000 65956" "${WORK_DIR}/t15.iz"
+
+# 16: Multi-File 64-bit Literal Global Isolation (@.i64.<pos + str_base>)
+cat << 'EOF' > "${WORK_DIR}/t16_mod.iz"
+forge mod_big() -> int {
+    give 5_000_000_000_000
+}
+EOF
+cat << 'EOF' > "${WORK_DIR}/t16_main.iz"
+forge main() -> int {
+    let a = 3_000_000_000_000
+    println_int(a + mod_big())
+    give 0
+}
+EOF
+run_case t16 "Multi-File 64-bit Literal Global Isolation" "8000000000000" "${WORK_DIR}/t16_main.iz" "${WORK_DIR}/t16_mod.iz"
 
 echo "=== Stage-3 Self-Hosted Suite: ${PASS}/${TOTAL} PASSED ==="
