@@ -54,6 +54,7 @@ def main():
         },
         "fib32": {},
         "loop_5m": {},
+        "xorshift_10m": {},
         "examples_jit": {},
         "sample_apps_100": {},
         "wasm_presets": {},
@@ -186,6 +187,92 @@ def main():
         results["loop_5m"]["c_clang17_O3"] = run_timed([loop_c_bin], runs=7, expected_stdout=expected_loop)
         results["loop_5m"]["rust_O3"] = run_timed([loop_rs_bin], runs=7, expected_stdout=expected_loop)
         results["loop_5m"]["python_3_11"] = run_timed(["python3", loop_py], runs=5, expected_stdout=expected_loop)
+
+        # 3. Bitwise Xorshift32 PRNG + Checksum (10,000,000 iterations)
+        xor_iz = os.path.join(tmp, "xor.iz")
+        with open(xor_iz, "w") as f:
+            f.write(
+                "draw std/io\n\n"
+                "forge xorshift_mix(seed: i32, rounds: i32) -> i32 {\n"
+                "    let ~x = seed\n"
+                "    let ~acc = 0\n"
+                "    let ~i = 0\n"
+                "    while i < rounds {\n"
+                "        x = x ^ (x << 13)\n"
+                "        x = x ^ ((x >> 17) & 32767)\n"
+                "        x = x ^ (x << 5)\n"
+                "        acc = (acc ^ x) & 1073741823\n"
+                "        i += 1\n"
+                "    }\n"
+                "    give acc\n"
+                "}\n\n"
+                "forge main() -> int {\n"
+                "    println_int(xorshift_mix(246353424, 10000000))\n"
+                "    give 0\n"
+                "}\n"
+            )
+        xor_c = os.path.join(tmp, "xor.c")
+        xor_c_bin = os.path.join(tmp, "xor_c")
+        with open(xor_c, "w") as f:
+            f.write(
+                "#include <stdio.h>\n"
+                "#include <stdint.h>\n"
+                "int main(void) {\n"
+                "    volatile int32_t rounds = 10000000;\n"
+                "    int32_t x = 246353424, acc = 0;\n"
+                "    for (int32_t i = 0; i < rounds; i++) {\n"
+                "        x ^= (int32_t)((uint32_t)x << 13);\n"
+                "        x ^= ((x >> 17) & 32767);\n"
+                "        x ^= (int32_t)((uint32_t)x << 5);\n"
+                "        acc = (acc ^ x) & 1073741823;\n"
+                "    }\n"
+                "    printf(\"%d\\n\", acc);\n"
+                "    return 0;\n"
+                "}\n"
+            )
+        subprocess.run(["clang", "-O3", xor_c, "-o", xor_c_bin], check=True)
+        expected_xor = subprocess.check_output([xor_c_bin], text=True).strip()
+
+        xor_rs = os.path.join(tmp, "xor.rs")
+        xor_rs_bin = os.path.join(tmp, "xor_rs")
+        with open(xor_rs, "w") as f:
+            f.write(
+                "fn main() {\n"
+                "    let rounds = std::hint::black_box(10_000_000i32);\n"
+                "    let mut x: i32 = 246353424;\n"
+                "    let mut acc: i32 = 0;\n"
+                "    for _ in 0..rounds {\n"
+                "        x ^= x.wrapping_shl(13);\n"
+                "        x ^= (x >> 17) & 32767;\n"
+                "        x ^= x.wrapping_shl(5);\n"
+                "        acc = (acc ^ x) & 1073741823;\n"
+                "    }\n"
+                "    println!(\"{}\", acc);\n"
+                "}\n"
+            )
+        subprocess.run(["rustc", "-C", "opt-level=3", xor_rs, "-o", xor_rs_bin], check=True)
+
+        xor_py = os.path.join(tmp, "xor.py")
+        with open(xor_py, "w") as f:
+            f.write(
+                "x = 246353424\n"
+                "acc = 0\n"
+                "mask32 = 0xFFFFFFFF\n"
+                "for _ in range(10000000):\n"
+                "    x = (x ^ ((x << 13) & mask32)) & mask32\n"
+                "    x = (x ^ ((x >> 17) & 32767)) & mask32\n"
+                "    x = (x ^ ((x << 5) & mask32)) & mask32\n"
+                "    acc = (acc ^ x) & 1073741823\n"
+                "print(acc)\n"
+            )
+
+        xor_iz_bin = os.path.join(tmp, "xor_izel")
+        subprocess.run([IZELC, xor_iz, "-O", "3", "-o", xor_iz_bin], check=True, capture_output=True)
+        results["xorshift_10m"]["expected"] = expected_xor
+        results["xorshift_10m"]["izel_aot_O3"] = run_timed([xor_iz_bin], runs=7, expected_stdout=expected_xor)
+        results["xorshift_10m"]["c_clang17_O3"] = run_timed([xor_c_bin], runs=7, expected_stdout=expected_xor)
+        results["xorshift_10m"]["rust_O3"] = run_timed([xor_rs_bin], runs=7, expected_stdout=expected_xor)
+        results["xorshift_10m"]["python_3_11"] = run_timed(["python3", xor_py], runs=3, expected_stdout=expected_xor)
 
         # 3. Compiler + JIT execution latency on key Izel examples
         for ex in [

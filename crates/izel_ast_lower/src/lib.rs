@@ -1117,6 +1117,21 @@ impl<'a> Lowerer<'a> {
                     TokenKind::Percent => {
                         ast::Expr::Binary(ast::BinaryOp::Rem, Box::new(lhs), Box::new(rhs))
                     }
+                    TokenKind::Ampersand => {
+                        ast::Expr::Binary(ast::BinaryOp::BitAnd, Box::new(lhs), Box::new(rhs))
+                    }
+                    TokenKind::Bar => {
+                        ast::Expr::Binary(ast::BinaryOp::BitOr, Box::new(lhs), Box::new(rhs))
+                    }
+                    TokenKind::Caret => {
+                        ast::Expr::Binary(ast::BinaryOp::BitXor, Box::new(lhs), Box::new(rhs))
+                    }
+                    TokenKind::Shl => {
+                        ast::Expr::Binary(ast::BinaryOp::Shl, Box::new(lhs), Box::new(rhs))
+                    }
+                    TokenKind::Shr => {
+                        ast::Expr::Binary(ast::BinaryOp::Shr, Box::new(lhs), Box::new(rhs))
+                    }
                     TokenKind::EqEq => {
                         ast::Expr::Binary(ast::BinaryOp::Eq, Box::new(lhs), Box::new(rhs))
                     }

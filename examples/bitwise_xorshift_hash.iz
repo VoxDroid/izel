@@ -1,0 +1,20 @@
+draw std/io
+
+forge xorshift_mix(seed: i32, rounds: i32) -> i32 {
+    let ~x = seed
+    let ~acc = 0
+    let ~i = 0
+    while i < rounds {
+        x = x ^ (x << 13)
+        x = x ^ ((x >> 17) & 32767)
+        x = x ^ (x << 5)
+        acc = (acc ^ x) & 1073741823
+        i += 1
+    }
+    give acc
+}
+
+forge main() -> int {
+    println_int(xorshift_mix(246353424, 10000))
+    give 0
+}

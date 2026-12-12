@@ -101,6 +101,8 @@ pub enum TokenKind {
     AmpersandTilde,   // &~
     Lt,               // <
     Gt,               // >
+    Shl,              // <<
+    Shr,              // >>
     Le,               // <=
     Ge,               // >=
     EqEq,             // ==

@@ -1222,6 +1222,9 @@ impl<'ctx, 'a> MirCodegen<'ctx, 'a> {
                     .builder
                     .build_float_compare(FloatPredicate::OGE, l, r, "fge_tmp")?
                     .into()),
+                BinOp::BitAnd | BinOp::BitOr | BinOp::BitXor | BinOp::Shl | BinOp::Shr => Err(
+                    anyhow!("Bitwise operator {:?} is not supported on floats", op),
+                ),
             };
         }
 
@@ -1233,6 +1236,14 @@ impl<'ctx, 'a> MirCodegen<'ctx, 'a> {
             BinOp::Mul => Ok(self.builder.build_int_mul(l, r, "mul_tmp")?.into()),
             BinOp::Div => Ok(self.builder.build_int_signed_div(l, r, "div_tmp")?.into()),
             BinOp::Rem => Ok(self.builder.build_int_signed_rem(l, r, "rem_tmp")?.into()),
+            BinOp::BitAnd => Ok(self.builder.build_and(l, r, "and_tmp")?.into()),
+            BinOp::BitOr => Ok(self.builder.build_or(l, r, "or_tmp")?.into()),
+            BinOp::BitXor => Ok(self.builder.build_xor(l, r, "xor_tmp")?.into()),
+            BinOp::Shl => Ok(self.builder.build_left_shift(l, r, "shl_tmp")?.into()),
+            BinOp::Shr => Ok(self
+                .builder
+                .build_right_shift(l, r, true, "shr_tmp")?
+                .into()),
             BinOp::Eq => Ok(self
                 .builder
                 .build_int_compare(IntPredicate::EQ, l, r, "eq_tmp")?
@@ -4323,6 +4334,38 @@ mod tests {
             f64_ty.const_float(9.5).into(),
             f64_ty.const_float(4.0).into(),
         )?;
+        let _b_and = mir_cg.gen_bin_op(
+            BinOp::BitAnd,
+            i32_ty.const_int(0b1101, false).into(),
+            i32_ty.const_int(0b1011, false).into(),
+        )?;
+        let _b_or = mir_cg.gen_bin_op(
+            BinOp::BitOr,
+            i32_ty.const_int(0b1100, false).into(),
+            i32_ty.const_int(0b0011, false).into(),
+        )?;
+        let _b_xor = mir_cg.gen_bin_op(
+            BinOp::BitXor,
+            i32_ty.const_int(0b1100, false).into(),
+            i32_ty.const_int(0b1010, false).into(),
+        )?;
+        let _b_shl = mir_cg.gen_bin_op(
+            BinOp::Shl,
+            i32_ty.const_int(3, false).into(),
+            i32_ty.const_int(2, false).into(),
+        )?;
+        let _b_shr = mir_cg.gen_bin_op(
+            BinOp::Shr,
+            i32_ty.const_int(16, false).into(),
+            i32_ty.const_int(2, false).into(),
+        )?;
+        assert!(mir_cg
+            .gen_bin_op(
+                BinOp::BitAnd,
+                f64_ty.const_float(1.0).into(),
+                f64_ty.const_float(2.0).into()
+            )
+            .is_err());
         codegen.builder.build_return(Some(&i_rem))?;
 
         let rc = codegen.run_jit_with_opt(inkwell::OptimizationLevel::Aggressive, false)?;

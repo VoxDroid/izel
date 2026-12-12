@@ -211,3 +211,13 @@ fn lower_compound_assignment_operators() {
         panic!("expected forge item");
     }
 }
+
+#[test]
+fn lower_bitwise_and_shift_operators() {
+    let src = "forge main() -> i32 { give ((1 << 4) | (3 & 5) ^ 2) >> 1 }";
+    let module = lower_module(src);
+    let rendered = format!("{:?}", module);
+    for op in ["Shl", "BitOr", "BitAnd", "BitXor", "Shr"] {
+        assert!(rendered.contains(op), "missing {} in {}", op, rendered);
+    }
+}
