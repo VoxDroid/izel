@@ -61,7 +61,11 @@ def main():
         "simd_dot_4m": {},
         "selfhost_lexer_1mb": {},
         "collatz_100k": {},
-        "stage2_selfhost_compile": {},
+        "stage3_selfhost_compile": {},
+        "tribonacci_26": {},
+        "zone_tree_2m": {},
+        "matmul_256_simd": {},
+        "conv1d_2m_simd": {},
         "examples_jit": {},
         "sample_apps_100": {},
         "wasm_presets": {},
@@ -616,25 +620,22 @@ def main():
 
 
 
-        # 2i. Domain 09: Collatz 1..250,000 stopping-time sum (branchy integer control flow)
+        # 2i. Domain 09: Collatz 1..100,000 stopping-time sum (branchy recursive control flow)
         expected_collatz = "10753840"
         col_iz = os.path.join(tmp, "collatz.iz")
         with open(col_iz, "w") as f:
             f.write(
                 "draw std/io\n"
+                "forge collatz_len(n: i32) -> i32 {\n"
+                "    given n <= 1 { give 0 }\n"
+                "    given (n & 1) == 0 { give 1 + collatz_len(n >> 1) }\n"
+                "    give 1 + collatz_len(n * 3 + 1)\n"
+                "}\n"
                 "forge main() -> int {\n"
                 "    let ~total = 0\n"
                 "    let ~i = 1\n"
                 "    while i <= 100000 {\n"
-                "        let ~n = i\n"
-                "        while n != 1 {\n"
-                "            given (n & 1) == 0 {\n"
-                "                n = n >> 1\n"
-                "            } else {\n"
-                "                n = n * 3 + 1\n"
-                "            }\n"
-                "            total += 1\n"
-                "        }\n"
+                "        total += collatz_len(i)\n"
                 "        i += 1\n"
                 "    }\n"
                 "    println_int(total)\n"
@@ -646,18 +647,15 @@ def main():
         with open(col_c, "w") as f:
             f.write(
                 "#include <stdio.h>\n"
-                "#include <stdint.h>\n"
+                "int collatz_len(int n) {\n"
+                "    if (n <= 1) return 0;\n"
+                "    if ((n & 1) == 0) return 1 + collatz_len(n >> 1);\n"
+                "    return 1 + collatz_len(n * 3 + 1);\n"
+                "}\n"
                 "int main(void) {\n"
-                "    int64_t total = 0;\n"
-                "    for (int64_t i = 1; i <= 100000; i++) {\n"
-                "        int64_t n = i;\n"
-                "        while (n != 1) {\n"
-                "            if ((n & 1) == 0) n >>= 1;\n"
-                "            else n = n * 3 + 1;\n"
-                "            total++;\n"
-                "        }\n"
-                "    }\n"
-                "    printf(\"%lld\\n\", (long long)total);\n"
+                "    int total = 0;\n"
+                "    for (int i = 1; i <= 100000; i++) total += collatz_len(i);\n"
+                "    printf(\"%d\\n\", total);\n"
                 "    return 0;\n"
                 "}\n"
             )
@@ -666,15 +664,12 @@ def main():
         col_rs_bin = os.path.join(tmp, "collatz_rs")
         with open(col_rs, "w") as f:
             f.write(
+                "fn collatz_len(n: i32) -> i32 {\n"
+                "    if n <= 1 { 0 } else if (n & 1) == 0 { 1 + collatz_len(n >> 1) } else { 1 + collatz_len(n * 3 + 1) }\n"
+                "}\n"
                 "fn main() {\n"
-                "    let mut total: i64 = 0;\n"
-                "    for i in 1i64..=100000 {\n"
-                "        let mut n = i;\n"
-                "        while n != 1 {\n"
-                "            if (n & 1) == 0 { n >>= 1; } else { n = n * 3 + 1; }\n"
-                "            total += 1;\n"
-                "        }\n"
-                "    }\n"
+                "    let mut total: i32 = 0;\n"
+                "    for i in 1i32..=100000 { total += collatz_len(i); }\n"
                 "    println!(\"{}\", total);\n"
                 "}\n"
             )
@@ -682,12 +677,12 @@ def main():
         col_py = os.path.join(tmp, "collatz.py")
         with open(col_py, "w") as f:
             f.write(
+                "import sys\nsys.setrecursionlimit(2000)\n"
+                "def collatz_len(n):\n"
+                "    if n <= 1: return 0\n"
+                "    return 1 + collatz_len(n >> 1) if (n & 1) == 0 else 1 + collatz_len(n * 3 + 1)\n"
                 "total = 0\n"
-                "for i in range(1, 100001):\n"
-                "    n = i\n"
-                "    while n != 1:\n"
-                "        n = n >> 1 if (n & 1) == 0 else n * 3 + 1\n"
-                "        total += 1\n"
+                "for i in range(1, 100001): total += collatz_len(i)\n"
                 "print(total)\n"
             )
         col_iz_bin = os.path.join(tmp, "collatz_izel")
@@ -698,11 +693,14 @@ def main():
         results["collatz_100k"]["rust_O3"] = run_timed([col_rs_bin], runs=7, expected_stdout=expected_collatz)
         results["collatz_100k"]["python_3_11"] = run_timed(["python3", col_py], runs=1, warmup=0, expected_stdout=expected_collatz)
 
-        # 2j. Domain 10: Stage-2 Self-Hosted Compiler Frontend -> LLVM IR Emission Speed
+        # 2j. Domain 10: Stage-3 Fixed-Point Self-Hosted Compiler Frontend -> LLVM IR Emission Speed
         stage2_bin = os.path.join(tmp, "izelc_stage2")
+        stage3_ll = os.path.join(tmp, "stage3_self.ll")
+        stage3_bin = os.path.join(tmp, "izelc_stage3")
         subprocess.run([IZELC, os.path.join(REPO_ROOT, "compiler", "izelc.iz"), "-O", "3", "-o", stage2_bin], check=True, capture_output=True)
-        prog_iz = os.path.join(tmp, "stage2_prog.iz")
-        prog_ll = os.path.join(tmp, "stage2_prog.ll")
+        subprocess.run([stage2_bin, os.path.join(REPO_ROOT, "compiler", "izelc.iz"), stage3_ll, stage3_bin], check=True, capture_output=True)
+        prog_iz = os.path.join(tmp, "stage3_prog.iz")
+        prog_ll = os.path.join(tmp, "stage3_prog.ll")
         with open(prog_iz, "w") as f:
             f.write(
                 "forge fib(n: int) -> int {\n"
@@ -719,8 +717,8 @@ def main():
                 "    give 0\n"
                 "}\n"
             )
-        prog_c = os.path.join(tmp, "stage2_prog.c")
-        prog_c_ll = os.path.join(tmp, "stage2_prog_c.ll")
+        prog_c = os.path.join(tmp, "stage3_prog.c")
+        prog_c_ll = os.path.join(tmp, "stage3_prog_c.ll")
         with open(prog_c, "w") as f:
             f.write(
                 "#include <stdio.h>\n"
@@ -728,21 +726,21 @@ def main():
                 "long gcd(long a, long b) { while (b != 0) { long t = a % b; a = b; b = t; } return a; }\n"
                 "int main(void) { printf(\"%ld\\n%ld\\n\", fib(30), gcd(1071, 462)); return 0; }\n"
             )
-        prog_rs = os.path.join(tmp, "stage2_prog.rs")
-        prog_rs_ll = os.path.join(tmp, "stage2_prog_rs.ll")
+        prog_rs = os.path.join(tmp, "stage3_prog.rs")
+        prog_rs_ll = os.path.join(tmp, "stage3_prog_rs.ll")
         with open(prog_rs, "w") as f:
             f.write(
                 "fn fib(n: i64) -> i64 { if n <= 1 { n } else { fib(n - 1) + fib(n - 2) } }\n"
                 "fn gcd(mut a: i64, mut b: i64) -> i64 { while b != 0 { let t = a % b; a = b; b = t; } a }\n"
-                "fn main() { println!(\"{}\n{}\", fib(30), gcd(1071, 462)); }\n"
+                "fn main() { println!(\"{}\\n{}\", fib(30), gcd(1071, 462)); }\n"
             )
-        prog_py = os.path.join(tmp, "stage2_prog_compile.py")
+        prog_py = os.path.join(tmp, "stage3_prog_compile.py")
         with open(prog_py, "w") as f:
             f.write(
                 "import py_compile, sys\n"
                 "py_compile.compile(sys.argv[1], doraise=True)\n"
             )
-        prog_py_src = os.path.join(tmp, "stage2_prog_src.py")
+        prog_py_src = os.path.join(tmp, "stage3_prog_src.py")
         with open(prog_py_src, "w") as f:
             f.write(
                 "def fib(n): return n if n <= 1 else fib(n - 1) + fib(n - 2)\n"
@@ -751,10 +749,365 @@ def main():
                 "    return a\n"
                 "print(fib(30)); print(gcd(1071, 462))\n"
             )
-        results["stage2_selfhost_compile"]["izel_aot_O3"] = run_timed([stage2_bin, prog_iz, prog_ll], runs=7)
-        results["stage2_selfhost_compile"]["c_clang17_O3"] = run_timed(["clang", "-O3", "-S", "-emit-llvm", prog_c, "-o", prog_c_ll], runs=7)
-        results["stage2_selfhost_compile"]["rust_O3"] = run_timed(["rustc", "-C", "opt-level=3", "--emit=llvm-ir", prog_rs, "-o", prog_rs_ll], runs=5)
-        results["stage2_selfhost_compile"]["python_3_11"] = run_timed(["python3", prog_py, prog_py_src], runs=7)
+        results["stage3_selfhost_compile"]["izel_aot_O3"] = run_timed([stage3_bin, prog_iz, prog_ll], runs=7)
+        results["stage3_selfhost_compile"]["c_clang17_O3"] = run_timed(["clang", "-O3", "-S", "-emit-llvm", prog_c, "-o", prog_c_ll], runs=7)
+        results["stage3_selfhost_compile"]["rust_O3"] = run_timed(["rustc", "-C", "opt-level=3", "--emit=llvm-ir", prog_rs, "-o", prog_rs_ll], runs=5)
+        results["stage3_selfhost_compile"]["python_3_11"] = run_timed(["python3", prog_py, prog_py_src], runs=7)
+
+        # 2k. Domain 11: 3-Way Recursion Tribonacci(26) == 2555757
+        expected_trib = "2555757"
+        trib_iz = os.path.join(tmp, "trib.iz")
+        with open(trib_iz, "w") as f:
+            f.write(
+                "draw std/io\n"
+                "forge trib(n: i32) -> i32 {\n"
+                "    given n <= 0 { give 0 }\n"
+                "    given n <= 2 { give 1 }\n"
+                "    give trib(n - 1) + trib(n - 2) + trib(n - 3)\n"
+                "}\n"
+                "forge main() -> int {\n"
+                "    println_int(trib(26))\n"
+                "    give 0\n"
+                "}\n"
+            )
+        trib_c = os.path.join(tmp, "trib.c")
+        trib_c_bin = os.path.join(tmp, "trib_c")
+        with open(trib_c, "w") as f:
+            f.write(
+                "#include <stdio.h>\n"
+                "int trib(int n) { if (n <= 0) return 0; if (n <= 2) return 1; return trib(n-1) + trib(n-2) + trib(n-3); }\n"
+                "int main(void) { printf(\"%d\\n\", trib(26)); return 0; }\n"
+            )
+        subprocess.run(["clang", "-O3", trib_c, "-o", trib_c_bin], check=True)
+        trib_rs = os.path.join(tmp, "trib.rs")
+        trib_rs_bin = os.path.join(tmp, "trib_rs")
+        with open(trib_rs, "w") as f:
+            f.write(
+                "fn trib(n: i32) -> i32 { if n <= 0 { 0 } else if n <= 2 { 1 } else { trib(n-1) + trib(n-2) + trib(n-3) } }\n"
+                "fn main() { println!(\"{}\", trib(26)); }\n"
+            )
+        subprocess.run(["rustc", "-C", "opt-level=3", trib_rs, "-o", trib_rs_bin], check=True)
+        trib_py = os.path.join(tmp, "trib.py")
+        with open(trib_py, "w") as f:
+            f.write(
+                "def trib(n):\n"
+                "    if n <= 0: return 0\n"
+                "    if n <= 2: return 1\n"
+                "    return trib(n - 1) + trib(n - 2) + trib(n - 3)\n"
+                "print(trib(26))\n"
+            )
+        trib_iz_bin = os.path.join(tmp, "trib_izel")
+        subprocess.run([IZELC, trib_iz, "-O", "3", "-o", trib_iz_bin], check=True, capture_output=True)
+        results["tribonacci_26"]["expected"] = expected_trib
+        results["tribonacci_26"]["izel_aot_O3"] = run_timed([trib_iz_bin], runs=7, expected_stdout=expected_trib)
+        results["tribonacci_26"]["c_clang17_O3"] = run_timed([trib_c_bin], runs=7, expected_stdout=expected_trib)
+        results["tribonacci_26"]["rust_O3"] = run_timed([trib_rs_bin], runs=7, expected_stdout=expected_trib)
+        results["tribonacci_26"]["python_3_11"] = run_timed(["python3", trib_py], runs=1, warmup=0, expected_stdout=expected_trib)
+
+        # 2l. Domain 12: Zone Binary Tree (10x depth-17 = 2.62M nodes build + sum + reclaim)
+        expected_tree = "1427723612"
+        tree_iz = os.path.join(tmp, "tree.iz")
+        with open(tree_iz, "w") as f:
+            f.write(
+                "draw std/io\n"
+                "draw std/mem\n"
+                "forge build_tree(arena: *u8, depth: int, val: int) -> *u8 {\n"
+                "    let node = zone_alloc(arena, 24)\n"
+                "    write_i32(node, 0, val)\n"
+                "    given depth == 0 {\n"
+                "        write_i32(node, 1, 0)\n"
+                "        write_i32(node, 2, 0)\n"
+                "        give node\n"
+                "    }\n"
+                "    let l = build_tree(arena, depth - 1, val * 2 + 1)\n"
+                "    let r = build_tree(arena, depth - 1, val * 2 + 2)\n"
+                "    write_i32(node, 1, read_i32(l, 0))\n"
+                "    write_i32(node, 2, read_i32(r, 0))\n"
+                "    write_i32(node, 0, val + read_i32(node, 1) + read_i32(node, 2))\n"
+                "    give node\n"
+                "}\n"
+                "forge main() -> int {\n"
+                "    let ~acc = 0\n"
+                "    let ~iter = 0\n"
+                "    while iter < 10 {\n"
+                "        let arena = zone_new(16777216)\n"
+                "        let root = build_tree(arena, 17, 1)\n"
+                "        acc += read_i32(root, 0)\n"
+                "        zone_free(arena)\n"
+                "        iter += 1\n"
+                "    }\n"
+                "    println_int(acc)\n"
+                "    give 0\n"
+                "}\n"
+            )
+        tree_c = os.path.join(tmp, "tree.c")
+        tree_c_bin = os.path.join(tmp, "tree_c")
+        with open(tree_c, "w") as f:
+            f.write(
+                "#include <stdio.h>\n#include <stdlib.h>\n#include <stdint.h>\n"
+                "typedef struct Node { int32_t val; struct Node *l; struct Node *r; } Node;\n"
+                "Node* build_tree(int depth, int32_t val) {\n"
+                "    Node *n = (Node*)malloc(sizeof(Node));\n"
+                "    n->val = val;\n"
+                "    if (depth == 0) { n->l = NULL; n->r = NULL; return n; }\n"
+                "    n->l = build_tree(depth - 1, val * 2 + 1);\n"
+                "    n->r = build_tree(depth - 1, val * 2 + 2);\n"
+                "    n->val = val + n->l->val + n->r->val;\n"
+                "    return n;\n"
+                "}\n"
+                "void free_tree(Node *n) { if (!n) return; free_tree(n->l); free_tree(n->r); free(n); }\n"
+                "int main(void) {\n"
+                "    int32_t acc = 0;\n"
+                "    for (int i = 0; i < 10; i++) { Node *r = build_tree(17, 1); acc += r->val; free_tree(r); }\n"
+                "    printf(\"%d\\n\", acc);\n"
+                "    return 0;\n"
+                "}\n"
+            )
+        subprocess.run(["clang", "-O3", tree_c, "-o", tree_c_bin], check=True)
+        tree_rs = os.path.join(tmp, "tree.rs")
+        tree_rs_bin = os.path.join(tmp, "tree_rs")
+        with open(tree_rs, "w") as f:
+            f.write(
+                "struct Node { val: i32, _l: Option<Box<Node>>, _r: Option<Box<Node>> }\n"
+                "fn build_tree(depth: i32, val: i32) -> Box<Node> {\n"
+                "    if depth == 0 { return Box::new(Node { val, _l: None, _r: None }); }\n"
+                "    let l = build_tree(depth - 1, val.wrapping_mul(2).wrapping_add(1));\n"
+                "    let r = build_tree(depth - 1, val.wrapping_mul(2).wrapping_add(2));\n"
+                "    let sum = val.wrapping_add(l.val).wrapping_add(r.val);\n"
+                "    Box::new(Node { val: sum, _l: Some(l), _r: Some(r) })\n"
+                "}\n"
+                "fn main() {\n"
+                "    let mut acc: i32 = 0;\n"
+                "    for _ in 0..10 { let root = build_tree(17, 1); acc = acc.wrapping_add(root.val); }\n"
+                "    println!(\"{}\", acc);\n"
+                "}\n"
+            )
+        subprocess.run(["rustc", "-C", "opt-level=3", tree_rs, "-o", tree_rs_bin], check=True)
+        tree_py = os.path.join(tmp, "tree.py")
+        with open(tree_py, "w") as f:
+            f.write(
+                "def build_tree(depth, val):\n"
+                "    if depth == 0: return (val, None, None)\n"
+                "    l = build_tree(depth - 1, (val * 2 + 1) & 0xFFFFFFFF)\n"
+                "    r = build_tree(depth - 1, (val * 2 + 2) & 0xFFFFFFFF)\n"
+                "    return ((val + l[0] + r[0]) & 0xFFFFFFFF, l, r)\n"
+                "acc = 0\n"
+                "for _ in range(10): acc = (acc + build_tree(17, 1)[0]) & 0xFFFFFFFF\n"
+                "if acc >= 0x80000000: acc -= 0x100000000\n"
+                "print(acc)\n"
+            )
+        tree_iz_bin = os.path.join(tmp, "tree_izel")
+        subprocess.run([IZELC, tree_iz, "-O", "3", "-o", tree_iz_bin], check=True, capture_output=True)
+        results["zone_tree_2m"]["expected"] = expected_tree
+        results["zone_tree_2m"]["izel_aot_O3"] = run_timed([tree_iz_bin], runs=7, expected_stdout=expected_tree)
+        results["zone_tree_2m"]["c_clang17_O3"] = run_timed([tree_c_bin], runs=5, expected_stdout=expected_tree)
+        results["zone_tree_2m"]["rust_O3"] = run_timed([tree_rs_bin], runs=5, expected_stdout=expected_tree)
+        results["zone_tree_2m"]["python_3_11"] = run_timed(["python3", tree_py], runs=1, warmup=0, expected_stdout=expected_tree)
+
+        # 2m. Domain 13: Dense 256x256 FP64 Matrix Multiply (AVX2 simd_dot4_off)
+        expected_mm = "377487360.000000"
+        mm_iz = os.path.join(tmp, "mm.iz")
+        with open(mm_iz, "w") as f:
+            f.write(
+                "draw std/io\n"
+                "draw std/mem\n"
+                "draw std/math\n"
+                "forge main() -> int {\n"
+                "    let n = 256\n"
+                "    let arena = zone_new(2097152)\n"
+                "    let a = zone_alloc(arena, 524288)\n"
+                "    let bt = zone_alloc(arena, 524288)\n"
+                "    let ~i = 0\n"
+                "    while i < 65536 {\n"
+                "        write_f64(a, i, to_f64((i & 7) + 1))\n"
+                "        write_f64(bt, i, to_f64(((i * 3) & 7) + 1))\n"
+                "        i += 1\n"
+                "    }\n"
+                "    let ~checksum = to_f64(0)\n"
+                "    let ~r = 0\n"
+                "    while r < n {\n"
+                "        let ro = r * n\n"
+                "        let ~c = 0\n"
+                "        while c < n {\n"
+                "            let co = c * n\n"
+                "            let ~acc0 = to_f64(0)\n"
+                "            let ~acc1 = to_f64(0)\n"
+                "            let ~k = 0\n"
+                "            while k < n {\n"
+                "                acc0 = acc0 + simd_dot4_off(a, ro + k, bt, co + k)\n"
+                "                acc1 = acc1 + simd_dot4_off(a, ro + k + 4, bt, co + k + 4)\n"
+                "                k += 8\n"
+                "            }\n"
+                "            checksum = checksum + acc0 + acc1\n"
+                "            c += 1\n"
+                "        }\n"
+                "        r += 1\n"
+                "    }\n"
+                "    zone_free(arena)\n"
+                "    println_f64(checksum)\n"
+                "    give 0\n"
+                "}\n"
+            )
+        mm_c = os.path.join(tmp, "mm.c")
+        mm_c_bin = os.path.join(tmp, "mm_c")
+        with open(mm_c, "w") as f:
+            f.write(
+                "#include <stdio.h>\n#include <stdlib.h>\n"
+                "int main(void) {\n"
+                "    const int n = 256;\n"
+                "    double *a = (double*)malloc(n * n * sizeof(double));\n"
+                "    double *bt = (double*)malloc(n * n * sizeof(double));\n"
+                "    for (int i = 0; i < n * n; i++) { a[i] = (double)((i & 7) + 1); bt[i] = (double)(((i * 3) & 7) + 1); }\n"
+                "    double checksum = 0.0;\n"
+                "    for (int r = 0; r < n; r++) {\n"
+                "        int ro = r * n;\n"
+                "        for (int c = 0; c < n; c++) {\n"
+                "            int co = c * n;\n"
+                "            double acc = 0.0;\n"
+                "            for (int k = 0; k < n; k++) acc += a[ro + k] * bt[co + k];\n"
+                "            checksum += acc;\n"
+                "        }\n"
+                "    }\n"
+                "    free(a); free(bt);\n"
+                "    printf(\"%.6f\\n\", checksum);\n"
+                "    return 0;\n"
+                "}\n"
+            )
+        subprocess.run(["clang", "-O3", mm_c, "-o", mm_c_bin], check=True)
+        mm_rs = os.path.join(tmp, "mm.rs")
+        mm_rs_bin = os.path.join(tmp, "mm_rs")
+        with open(mm_rs, "w") as f:
+            f.write(
+                "fn main() {\n"
+                "    let n = 256usize;\n"
+                "    let mut a = vec![0.0f64; n * n];\n"
+                "    let mut bt = vec![0.0f64; n * n];\n"
+                "    for i in 0..(n * n) { a[i] = ((i & 7) + 1) as f64; bt[i] = (((i * 3) & 7) + 1) as f64; }\n"
+                "    let mut checksum = 0.0f64;\n"
+                "    for r in 0..n {\n"
+                "        let ro = r * n;\n"
+                "        for c in 0..n {\n"
+                "            let co = c * n;\n"
+                "            let mut acc = 0.0f64;\n"
+                "            for k in 0..n { acc += a[ro + k] * bt[co + k]; }\n"
+                "            checksum += acc;\n"
+                "        }\n"
+                "    }\n"
+                "    println!(\"{:.6}\", checksum);\n"
+                "}\n"
+            )
+        subprocess.run(["rustc", "-C", "opt-level=3", mm_rs, "-o", mm_rs_bin], check=True)
+        mm_py = os.path.join(tmp, "mm.py")
+        with open(mm_py, "w") as f:
+            f.write(
+                "n = 256\n"
+                "a = [float((i & 7) + 1) for i in range(n * n)]\n"
+                "bt = [float(((i * 3) & 7) + 1) for i in range(n * n)]\n"
+                "checksum = 0.0\n"
+                "for r in range(n):\n"
+                "    row = a[r*n:(r+1)*n]\n"
+                "    for c in range(n):\n"
+                "        col = bt[c*n:(c+1)*n]\n"
+                "        checksum += sum(x * y for x, y in zip(row, col))\n"
+                "print(f'{checksum:.6f}')\n"
+            )
+        mm_iz_bin = os.path.join(tmp, "mm_izel")
+        subprocess.run([IZELC, mm_iz, "-O", "3", "-o", mm_iz_bin], check=True, capture_output=True)
+        results["matmul_256_simd"]["expected"] = expected_mm
+        results["matmul_256_simd"]["izel_aot_O3"] = run_timed([mm_iz_bin], runs=7, expected_stdout=expected_mm)
+        results["matmul_256_simd"]["c_clang17_O3"] = run_timed([mm_c_bin], runs=7, expected_stdout=expected_mm)
+        results["matmul_256_simd"]["rust_O3"] = run_timed([mm_rs_bin], runs=7, expected_stdout=expected_mm)
+        results["matmul_256_simd"]["python_3_11"] = run_timed(["python3", mm_py], runs=1, warmup=0, expected_stdout=expected_mm)
+
+        # 2n. Domain 14: 1D 4-Tap FIR Signal Convolution (2M FP64 samples, AVX2 simd_dot4_off)
+        conv_iz = os.path.join(tmp, "conv1d.iz")
+        with open(conv_iz, "w") as f:
+            f.write(
+                "draw std/io\n"
+                "draw std/mem\n"
+                "draw std/math\n"
+                "forge main() -> int {\n"
+                "    let n = 2000000\n"
+                "    let arena = zone_new(20000000)\n"
+                "    let sig = zone_alloc(arena, 16000032)\n"
+                "    let ker = zone_alloc(arena, 64)\n"
+                "    write_f64(ker, 0, to_f64(1))\n"
+                "    write_f64(ker, 1, to_f64(2))\n"
+                "    write_f64(ker, 2, to_f64(3))\n"
+                "    write_f64(ker, 3, to_f64(4))\n"
+                "    let ~i = 0\n"
+                "    while i < n + 4 {\n"
+                "        write_f64(sig, i, to_f64((i & 15) + 1))\n"
+                "        i += 1\n"
+                "    }\n"
+                "    let ~acc0 = to_f64(0)\n"
+                "    let ~acc1 = to_f64(0)\n"
+                "    let ~k = 0\n"
+                "    while k < n {\n"
+                "        acc0 = acc0 + simd_dot4_off(sig, k, ker, 0)\n"
+                "        acc1 = acc1 + simd_dot4_off(sig, k + 1, ker, 0)\n"
+                "        k += 2\n"
+                "    }\n"
+                "    zone_free(arena)\n"
+                "    println_f64(acc0 + acc1)\n"
+                "    give 0\n"
+                "}\n"
+            )
+        conv_c = os.path.join(tmp, "conv1d.c")
+        conv_c_bin = os.path.join(tmp, "conv1d_c")
+        with open(conv_c, "w") as f:
+            f.write(
+                "#include <stdio.h>\n#include <stdlib.h>\n"
+                "int main(void) {\n"
+                "    volatile int vn = 2000000;\n"
+                "    int n = vn;\n"
+                "    double *sig = (double*)malloc((size_t)(n + 4) * sizeof(double));\n"
+                "    double ker[4] = {1.0, 2.0, 3.0, 4.0};\n"
+                "    for (int i = 0; i < n + 4; i++) sig[i] = (double)((i & 15) + 1);\n"
+                "    double acc = 0.0;\n"
+                "    for (int k = 0; k < n; k++) {\n"
+                "        for (int t = 0; t < 4; t++) acc += sig[k + t] * ker[t];\n"
+                "    }\n"
+                "    free(sig);\n"
+                "    printf(\"%.6f\\n\", acc);\n"
+                "    return 0;\n"
+                "}\n"
+            )
+        subprocess.run(["clang", "-O3", conv_c, "-o", conv_c_bin], check=True)
+        expected_conv = subprocess.check_output([conv_c_bin], text=True).strip()
+        conv_rs = os.path.join(tmp, "conv1d.rs")
+        conv_rs_bin = os.path.join(tmp, "conv1d_rs")
+        with open(conv_rs, "w") as f:
+            f.write(
+                "fn main() {\n"
+                "    let n = std::hint::black_box(2_000_000usize);\n"
+                "    let mut sig = vec![0.0f64; n + 4];\n"
+                "    let ker = [1.0f64, 2.0, 3.0, 4.0];\n"
+                "    for i in 0..(n + 4) { sig[i] = ((i & 15) + 1) as f64; }\n"
+                "    let mut acc = 0.0f64;\n"
+                "    for k in 0..n {\n"
+                "        for t in 0..4 { acc += sig[k + t] * ker[t]; }\n"
+                "    }\n"
+                "    println!(\"{:.6}\", acc);\n"
+                "}\n"
+            )
+        subprocess.run(["rustc", "-C", "opt-level=3", conv_rs, "-o", conv_rs_bin], check=True)
+        conv_py = os.path.join(tmp, "conv1d.py")
+        with open(conv_py, "w") as f:
+            f.write(
+                "n = 2000000\n"
+                "sig = [float((i & 15) + 1) for i in range(n + 4)]\n"
+                "acc = 0.0\n"
+                "for k in range(n): acc += sig[k]*1.0 + sig[k+1]*2.0 + sig[k+2]*3.0 + sig[k+3]*4.0\n"
+                "print(f'{acc:.6f}')\n"
+            )
+        conv_iz_bin = os.path.join(tmp, "conv1d_izel")
+        subprocess.run([IZELC, conv_iz, "-O", "3", "-o", conv_iz_bin], check=True, capture_output=True)
+        results["conv1d_2m_simd"]["expected"] = expected_conv
+        results["conv1d_2m_simd"]["izel_aot_O3"] = run_timed([conv_iz_bin], runs=7, expected_stdout=expected_conv)
+        results["conv1d_2m_simd"]["c_clang17_O3"] = run_timed([conv_c_bin], runs=7, expected_stdout=expected_conv)
+        results["conv1d_2m_simd"]["rust_O3"] = run_timed([conv_rs_bin], runs=7, expected_stdout=expected_conv)
+        results["conv1d_2m_simd"]["python_3_11"] = run_timed(["python3", conv_py], runs=1, warmup=0, expected_stdout=expected_conv)
 
         # 3. Compiler + JIT execution latency on key Izel examples
         for ex in [

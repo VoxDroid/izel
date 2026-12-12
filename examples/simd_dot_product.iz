@@ -4,8 +4,9 @@ draw std/math
 
 forge main() -> int {
     let n = 4000000
-    let a = alloc(n * 8)
-    let b = alloc(n * 8)
+    let arena = zone_new(64000064)
+    let a = zone_alloc(arena, n * 8)
+    let b = zone_alloc(arena, n * 8)
     let ~i = 0
     while i < n {
         write_f64(a, i, to_f64((i & 15) + 1))
@@ -14,14 +15,17 @@ forge main() -> int {
     }
     let ~acc0 = to_f64(0)
     let ~acc1 = to_f64(0)
+    let ~acc2 = to_f64(0)
+    let ~acc3 = to_f64(0)
     let ~k = 0
     while k < n {
         acc0 = acc0 + simd_dot4_at(a, b, k)
         acc1 = acc1 + simd_dot4_at(a, b, k + 4)
-        k += 8
+        acc2 = acc2 + simd_dot4_at(a, b, k + 8)
+        acc3 = acc3 + simd_dot4_at(a, b, k + 12)
+        k += 16
     }
-    free(a)
-    free(b)
-    println_f64(acc0 + acc1)
+    zone_free(arena)
+    println_f64((acc0 + acc1) + (acc2 + acc3))
     give 0
 }

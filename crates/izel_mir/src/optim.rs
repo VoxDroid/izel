@@ -826,7 +826,7 @@ impl SelfRecInline {
             .node_weights()
             .map(|b| b.instructions.len())
             .sum();
-        if block_count == 0 || block_count > 8 || total_instrs > 24 || body.arg_count == 0 {
+        if block_count == 0 || block_count > 12 || total_instrs > 36 || body.arg_count == 0 {
             return false;
         }
 
@@ -860,7 +860,7 @@ impl SelfRecInline {
             }
             cloned_instrs.insert(bid, list);
         }
-        if self_calls == 0 || self_calls > 2 {
+        if self_calls == 0 || self_calls > 3 {
             return false;
         }
 

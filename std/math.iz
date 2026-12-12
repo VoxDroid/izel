@@ -18,3 +18,6 @@ forge simd_sum4(a: int, b: int, c: int, d: int) -> int
 
 @intrinsic("simd_f64x4_dot_at")
 forge simd_dot4_at(a: *u8, b: *u8, idx: int) -> f64
+
+@intrinsic("simd_f64x4_dot_off")
+forge simd_dot4_off(a: *u8, off_a: int, b: *u8, off_b: int) -> f64
