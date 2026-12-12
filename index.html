@@ -350,14 +350,14 @@ forge elapsed(start: i64) -> i64 ! Clock {
             <img src="assets/icon_playground.png" alt="" width="28" height="28">
             <h3>WASM Playground</h3>
           </div>
-          <p>Run the Izel frontend type-checker directly in WebAssembly with presets and keyboard shortcuts.</p>
+          <p>Compile, type-check, and execute Izel programs directly in WebAssembly with 6 interactive presets.</p>
           <span class="index-cell-arrow">Launch Playground &rarr;</span>
         </a>
 
-        <a class="index-cell" href="https://github.com/VoxDroid/izel/releases/tag/v0.3.0" target="_blank" rel="noopener">
+        <a class="index-cell" href="https://github.com/VoxDroid/izel/releases/tag/v0.3.1" target="_blank" rel="noopener">
           <div class="index-cell-head">
             <img src="assets/icon_terminal.png" alt="" width="28" height="28">
-            <h3>Release v0.3.0</h3>
+            <h3>Release v0.3.1</h3>
           </div>
           <p>Download prebuilt release archives, checksums, and release notes directly from GitHub Releases.</p>
           <span class="index-cell-arrow">View Release &rarr;</span>
@@ -372,6 +372,41 @@ forge elapsed(start: i64) -> i64 ! Clock {
           <span class="index-cell-arrow">Open GitHub &rarr;</span>
         </a>
       </div>
+    </div>
+  </section>
+
+  <section class="section" id="benchmarks">
+    <div class="container">
+      <div class="section-head">
+        <span class="section-kicker">VERIFIED PERFORMANCE</span>
+        <h2>Live Benchmarks (v0.3.0)</h2>
+        <p>Measured directly on <code>Intel Xeon Platinum 8481C</code> (Linux x86_64, LLVM 17.0.6 + Node.js V8 WASM). Izel timings include full end-to-end compilation and JIT startup (~13.2&nbsp;ms baseline).</p>
+      </div>
+      <div style="margin: 1.5rem 0; border-radius: 14px; overflow: hidden; border: 1px solid rgba(255,255,255,0.1); background: #0b0f17;">
+        <img src="assets/benchmark_chart.png" alt="Izel v0.3.0 Live Benchmark Chart" style="width: 100%; height: auto; display: block;">
+      </div>
+      <div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(210px, 1fr)); gap: 1rem; margin-top: 1.25rem;">
+        <div class="index-cell" style="cursor: default;">
+          <h3>fib(32) Recursive</h3>
+          <p><strong>30.56 ms</strong> median compile+JIT &mdash; <strong>8.19&times; faster</strong> than Python 3.11 (250.20 ms).</p>
+        </div>
+        <div class="index-cell" style="cursor: default;">
+          <h3>5M Arithmetic Loop</h3>
+          <p><strong>22.52 ms</strong> median compile+JIT &mdash; <strong>17.58&times; faster</strong> than Python 3.11 (395.84 ms).</p>
+        </div>
+        <div class="index-cell" style="cursor: default;">
+          <h3>100-App Suite</h3>
+          <p><strong>100 / 100 passed</strong> in <strong>1.391 s</strong> (13.91 ms/app, 71.9 apps/sec).</p>
+        </div>
+        <div class="index-cell" style="cursor: default;">
+          <h3>WASM Playground</h3>
+          <p><strong>0.033 ms</strong> (<code>hello</code>) to <strong>0.157 ms</strong> (<code>zone_arena</code>) median in V8.</p>
+        </div>
+      </div>
+      <p style="margin-top: 1rem; font-size: 0.92rem; opacity: 0.85;">
+        Inspect raw JSON data (<a href="assets/benchmark_results.json">benchmark_results.json</a>) or reproduce locally via
+        <a href="https://github.com/VoxDroid/izel/blob/main/benchmarks/RESULTS.md" target="_blank" rel="noopener">benchmarks/RESULTS.md</a>.
+      </p>
     </div>
   </section>
 
@@ -393,7 +428,7 @@ forge elapsed(start: i64) -> i64 ! Clock {
         <a href="playground/">Playground</a>
         <a href="papers/Izel_Technical_Monograph_v0.3.0.pdf" target="_blank" rel="noopener">Monograph (PDF)</a>
         <a href="papers/Izel_Technical_Monograph_v0.3.0.docx" download>Monograph (DOCX)</a>
-        <a href="https://github.com/VoxDroid/izel/releases/tag/v0.3.0" target="_blank" rel="noopener">Release v0.3.0</a>
+        <a href="https://github.com/VoxDroid/izel/releases/tag/v0.3.1" target="_blank" rel="noopener">Release v0.3.1</a>
         <a href="https://github.com/VoxDroid/izel" target="_blank" rel="noopener">GitHub</a>
       </div>
       <div class="colophon-meta">
