@@ -53,54 +53,41 @@
       </ul>
     </aside>
     <article class="prose-article">
-      <section class="chapter-block" id="sec-00-00-introduction"><div class="chapter-kicker">docs/book/00-intro.md</div><h2 id="sec-00-00-introduction-the-izel-book">The Izel Book</h2>
-<p>Welcome to Izel, a systems programming language designed around explicitness, safety, and predictability.</p>
-<p>This book is practical first:</p>
+<section class="chapter-block" id="sec-00-00-introduction"><div class="chapter-kicker">docs/book/00-intro.md</div><h2 id="sec-00-00-introduction-introduction-to-izel">Introduction to Izel</h2>
+<p><strong>Izel</strong> is a statically typed, ahead-of-time compiled systems programming language implemented in Rust and targeting <strong>LLVM 17</strong> and <strong>WebAssembly</strong>. It is designed for engineers who want predictable native performance without sacrificing explicit control over side effects, invariants, or memory reclamation.</p>
+<h3 id="sec-00-00-introduction-why-izel-exists">Why Izel Exists</h3>
+<p>Modern systems languages force a trade-off between ergonomics, static verification, and deterministic memory control:</p>
 <ul>
-<li>You will write and run code quickly.</li>
-<li>You will learn why the language makes specific trade-offs.</li>
-<li>You will build intuition for ownership, effects, witnesses, contracts, and zones.</li>
+<li><strong>Hidden side effects</strong> make pure business logic difficult to test and reason about.</li>
+<li><strong>Runtime assertions</strong> repeat the same invariant checks across function boundaries instead of proving properties once.</li>
+<li><strong>Manual allocation or stop-the-world GC</strong> either leaks complexity into every signature or introduces unpredictable latency spikes.</li>
 </ul>
-<h3 id="sec-00-00-introduction-what-izel-optimizes-for">What Izel Optimizes For</h3>
-<p>Izel treats these as first-class constraints:</p>
-<ul>
-<li>No hidden runtime behavior.</li>
-<li>No implicit side effects.</li>
-<li>No garbage collector.</li>
-<li>Strong static diagnostics before execution.</li>
-</ul>
-<p>In practice this means signatures are rich, control flow is explicit, and advanced guarantees such as effect-tracking and witness proofs are part of day-to-day programming.</p>
-<h3 id="sec-00-00-introduction-quick-taste">Quick Taste</h3>
-<div class="code-block"><div class="code-bar"><span class="code-lang">izel</span><button class="code-copy" type="button" data-copy>Copy</button></div><pre><code>forge add(a: i32, b: i32) -&gt; i32 {
-	a + b
-}
-
-forge main() -&gt; i32 {
-	add(20, 22)
-}</code></pre></div>
-<h3 id="sec-00-00-introduction-book-structure">Book Structure</h3>
+<p>Izel addresses all three directly in its grammar, type system, and MIR checker:</p>
+<div class="table-wrap"><table class="doc-table">
+<thead><tr><th>Mechanism</th><th>Syntax</th><th>Guarantee</th><th>Runtime Overhead</th></tr></thead><tbody>
+<tr><td><strong>Algebraic Effects</strong></td><td><code>forge f() -&gt; i32 ! IO</code></td><td>All side effects are explicit in signatures and discharged lexically via <code>handle</code></td><td>Zero hidden global state</td></tr>
+<tr><td><strong>Proof-Carrying Witnesses</strong></td><td><code>@proof forge ... -&gt; Witness&lt;T&gt;</code></td><td>Invariants are constructed once and enforced statically at call sites</td><td>Zero (erased before LLVM codegen)</td></tr>
+<tr><td><strong>Zone Memory Arenas</strong></td><td><code>zone scratch { ... }</code></td><td>Scoped arena allocations are bulk-reclaimed deterministically on scope exit</td><td>O(1) region exit</td></tr>
+<tr><td><strong>Move &amp; Borrow Checking</strong></td><td><code>let ~x = ...</code></td><td>Mutability is explicit (<code>~</code>) and MIR borrow checking aborts compilation on violations</td><td>Compile-time only</td></tr>
+</tbody></table></div>
+<h3 id="sec-00-00-introduction-compiler-pipeline-overview">Compiler Pipeline Overview</h3>
+<p>Every <code>.iz</code> source file passes through a deterministic 22-crate compiler pipeline:</p>
 <ol>
-<li>Getting Started: install, build, run.</li>
-<li>Ownership: moves, borrows, and why aliasing rules matter.</li>
-<li>Types: shape, scroll, weave, generics, and contracts with the type system.</li>
-<li>Effects: how signatures describe interactions with the world.</li>
-<li>Witnesses: proof-carrying values that remove runtime checks.</li>
-<li>Zones: deterministic region-based memory management.</li>
-<li>Concurrency: thread and async surfaces.</li>
-<li>FFI: raw blocks, bridge declarations, and unsafe boundaries.</li>
-<li>Sample Applications: 100 practical examples and usage workflows.</li>
+<li><strong>Lexing &amp; Parsing</strong> (<code>izel_span</code>, <code>izel_lexer</code>, <code>izel_parser</code>, <code>izel_diagnostics</code>) — Produces lossless source spans and a strongly typed AST.</li>
+<li><strong>Name Resolution &amp; HIR Lowering</strong> (<code>izel_resolve</code>, <code>izel_ast_lower</code>, <code>izel_hir</code>) — Resolves <code>ward</code> modules, <code>draw</code> imports, and <code>shape</code>/<code>scroll</code>/<code>weave</code> definitions.</li>
+<li><strong>Type, Effect &amp; Witness Checking</strong> (<code>izel_typeck</code>, <code>izel_query</code>) — Performs bidirectional inference, effect row verification, and <code>@proof</code> witness validation backed by an incremental cycle-detecting query database.</li>
+<li><strong>MIR Lowering, Borrow Checking &amp; Optimization</strong> (<code>izel_mir</code>, <code>izel_borrow</code>, <code>izel_opt</code>) — Lowers HIR to control-flow graphs, enforces ownership/borrowing rules (including inside <code>ward</code> blocks), and runs constant folding, DCE, inlining, LICM, TCO, SROA, and GVN.</li>
+<li><strong>LLVM 17 Codegen &amp; Tooling</strong> (<code>izel_codegen</code>, <code>izel_driver</code>, <code>izel_lsp</code>, <code>izel_fmt</code>, <code>izel_lint</code>, <code>izel_doc</code>, <code>izel_pm</code>) — Emits native LLVM IR/JIT executables or runs the frontend inside WebAssembly.</li>
 </ol>
-<h3 id="sec-00-00-introduction-reading-guidance">Reading Guidance</h3>
-<ul>
-<li>Read chapters in order if you are new to Izel.</li>
-<li>Jump to a topic chapter if you already know the core syntax.</li>
-<li>Keep the spec open for normative rules when details matter.</li>
-</ul>
-<p>Specification companion:</p>
-<ul>
-<li><code>docs/spec/intro.md</code></li>
-</ul>
-<p>Let&#x27;s begin with the toolchain and your first executable.</p></section><section class="chapter-block" id="sec-01-01-getting-started"><div class="chapter-kicker">docs/book/01-getting-started.md</div><h2 id="sec-01-01-getting-started-1-getting-started">1. Getting Started</h2>
+<h3 id="sec-00-00-introduction-first-complete-program">First Complete Program</h3>
+<div class="code-block"><div class="code-bar"><span class="code-lang">iz</span><button class="code-copy" type="button" data-copy>Copy</button></div><pre><code>draw std/io
+
+forge main() -&gt; int {
+    println(&quot;Hello from Izel v0.3.0&quot;)
+    give 0
+}</code></pre></div>
+<p>Compile and execute natively with <code>izelc</code>:</p>
+<div class="code-block"><div class="code-bar"><span class="code-lang">bash</span><button class="code-copy" type="button" data-copy>Copy</button></div><pre><code>izelc examples/hello.iz --run</code></pre></div></section><section class="chapter-block" id="sec-01-01-getting-started"><div class="chapter-kicker">docs/book/01-getting-started.md</div><h2 id="sec-01-01-getting-started-1-getting-started">1. Getting Started</h2>
 <p>This chapter takes you from a fresh clone to running an Izel source file.</p>
 <h3 id="sec-01-01-getting-started-prerequisites">Prerequisites</h3>
 <ul>
@@ -154,53 +141,40 @@ done</code></pre></div>
 <li><code>sample_applications/TUTORIAL.md</code></li>
 </ul>
 <p>Control-flow lowering for <code>while</code>, <code>loop</code>, <code>each</code>, <code>break</code>, and <code>next</code> is implemented across HIR and MIR and covered by runtime and MIR unit tests. The compile-first workflow above remains a fast way to validate the full sample suite.</p>
-<p>Proceed to ownership next. Almost every advanced Izel feature depends on understanding moves and borrows first.</p></section><section class="chapter-block" id="sec-02-02-ownership-borrowing"><div class="chapter-kicker">docs/book/02-ownership.md</div><h2 id="sec-02-02-ownership-borrowing-2-ownership">2. Ownership</h2>
-<p>Ownership is the core safety model in Izel.</p>
-<h3 id="sec-02-02-ownership-borrowing-rules-in-one-page">Rules In One Page</h3>
-<ol>
-<li>A value has one owner.</li>
-<li>Moving transfers ownership.</li>
-<li>Borrowing creates temporary access without transfer.</li>
-<li>Mutable access must be unique.</li>
-</ol>
-<h3 id="sec-02-02-ownership-borrowing-moves">Moves</h3>
-<div class="code-block"><div class="code-bar"><span class="code-lang">izel</span><button class="code-copy" type="button" data-copy>Copy</button></div><pre><code>forge consume(x: i32) -&gt; i32 {
-	x
-}
+<p>Proceed to ownership next. Almost every advanced Izel feature depends on understanding moves and borrows first.</p></section><section class="chapter-block" id="sec-02-02-ownership-borrowing"><div class="chapter-kicker">docs/book/02-ownership.md</div><h2 id="sec-02-02-ownership-borrowing-ownership-mutability-and-borrowing">Ownership, Mutability, and Borrowing</h2>
+<p>Izel enforces memory safety at compile time in the MIR borrow checker (<code>izel_borrow</code>) without requiring a tracing garbage collector.</p>
+<h3 id="sec-02-02-ownership-borrowing-immutable-by-default-explicit-mutability">Immutable by Default, Explicit Mutability (<code>~</code>)</h3>
+<p>Bindings declared with <code>let</code> are immutable by default. To mutate a binding or call mutating methods on a collection, mark it explicitly with the tilde prefix (<code>~</code>):</p>
+<div class="code-block"><div class="code-bar"><span class="code-lang">iz</span><button class="code-copy" type="button" data-copy>Copy</button></div><pre><code>draw std/io
+draw std::collections::*
 
-forge demo() -&gt; i32 {
-	let a = 10
-	let b = consume(a)
-	b
+forge main() -&gt; int {
+    let fixed = 10
+    let ~counter = fixed
+    counter = counter + 5
+
+    let ~items = Vec::new()
+    items.push(counter)
+    println_int(items.len())
+    give 0
 }</code></pre></div>
-<h3 id="sec-02-02-ownership-borrowing-borrows">Borrows</h3>
-<p>Immutable borrow:</p>
-<div class="code-block"><div class="code-bar"><span class="code-lang">izel</span><button class="code-copy" type="button" data-copy>Copy</button></div><pre><code>forge read_only(x: &amp;i32) -&gt; i32 {
-	*x
-}</code></pre></div>
-<p>Mutable borrow:</p>
-<div class="code-block"><div class="code-bar"><span class="code-lang">izel</span><button class="code-copy" type="button" data-copy>Copy</button></div><pre><code>forge bump(x: &amp;~i32) {
-	*x = *x + 1
-}</code></pre></div>
-<h3 id="sec-02-02-ownership-borrowing-borrow-conflicts">Borrow Conflicts</h3>
-<p>The checker rejects overlapping alias patterns that could introduce races or stale reads.</p>
-<p>Typical conflict:</p>
-<ul>
-<li>active immutable borrow</li>
-<li>attempted mutable borrow of same binding</li>
-</ul>
-<h3 id="sec-02-02-ownership-borrowing-non-lexical-lifetime-behavior">Non-Lexical Lifetime Behavior</h3>
-<p>Izel&#x27;s borrow analysis is flow-sensitive. Once a borrow is no longer used, later borrows may be accepted in the same lexical scope.</p>
-<h3 id="sec-02-02-ownership-borrowing-ownership-and-zones">Ownership And Zones</h3>
-<p>Zone-backed allocations are still owned values, but their valid lifetime cannot exceed zone scope. Any reference escaping the zone boundary is rejected.</p>
-<h3 id="sec-02-02-ownership-borrowing-practical-advice">Practical Advice</h3>
-<ul>
-<li>Keep mutable borrows short.</li>
-<li>Prefer small helper forges for mutation-heavy paths.</li>
-<li>Pass immutable references by default.</li>
-<li>Move only when transfer of responsibility is the intent.</li>
-</ul>
-<p>Next chapter: types and how ownership constraints interact with generic and user-defined forms.</p></section><section class="chapter-block" id="sec-03-03-types-shapes"><div class="chapter-kicker">docs/book/03-types.md</div><h2 id="sec-03-03-types-shapes-3-types">3. Types</h2>
+<h3 id="sec-02-02-ownership-borrowing-move-semantics-and-borrow-enforcement">Move Semantics and Borrow Enforcement</h3>
+<p>Non-copy resources have a single owner. Assigning or passing an owned value transfers ownership (a <strong>move</strong>). Attempting to use a value after it has been moved, or mutating a value while an active borrow exists, causes <code>izelc</code> to report a borrow check error and abort compilation with a non-zero exit code:</p>
+<div class="code-block"><div class="code-bar"><span class="code-lang">iz</span><button class="code-copy" type="button" data-copy>Copy</button></div><pre><code>// Rejected by izel_borrow (see examples/move_error.iz and examples/borrow_error.iz)
+// Compilation aborts before LLVM codegen.</code></pre></div>
+<h4 id="sec-02-02-ownership-borrowing-checking-across-ward-boundaries">Checking Across <code>ward</code> Boundaries</h4>
+<p>The borrow checker traverses both top-level <code>forge</code> items and functions nested inside <code>ward</code> modules. Any borrow violation anywhere in the compilation unit halts code generation cleanly after optional <code>--emit mir</code> inspection.</p>
+<h3 id="sec-02-02-ownership-borrowing-ownership-rules-summary">Ownership Rules Summary</h3>
+<div class="table-wrap"><table class="doc-table">
+<thead><tr><th>Rule</th><th>Description</th></tr></thead><tbody>
+<tr><td><strong>Single Owner</strong></td><td>Every owned allocation has exactly one lexical owner at any program point.</td></tr>
+<tr><td><strong>Explicit Mutation</strong></td><td>Reassignment or mutable borrowing requires a <code>~</code> binding.</td></tr>
+<tr><td><strong>Aliasing Discipline</strong></td><td>Either multiple shared borrows or one exclusive mutable borrow may be active at a time.</td></tr>
+<tr><td><strong>Deterministic Cleanup</strong></td><td>Owned runtime buffers (such as <code>read_file</code> or <code>to_str</code>) are released explicitly via <code>free_str</code>, or bulk-reclaimed inside a <code>zone</code>.</td></tr>
+</tbody></table></div>
+<h3 id="sec-02-02-ownership-borrowing-inspecting-mir-locally">Inspecting MIR Locally</h3>
+<p>You can inspect the lowered MIR control-flow graph produced before borrow checking and optimization:</p>
+<div class="code-block"><div class="code-bar"><span class="code-lang">bash</span><button class="code-copy" type="button" data-copy>Copy</button></div><pre><code>izelc examples/advanced_zone_arena.iz --emit mir</code></pre></div></section><section class="chapter-block" id="sec-03-03-types-shapes"><div class="chapter-kicker">docs/book/03-types.md</div><h2 id="sec-03-03-types-shapes-3-types">3. Types</h2>
 <p>Izel combines strict static typing with practical inference.</p>
 <h3 id="sec-03-03-types-shapes-primitive-types">Primitive Types</h3>
 <ul>
@@ -246,105 +220,116 @@ forge demo() -&gt; i32 {
 <li>where the mismatch originated.</li>
 </ul>
 <p>If you see a deep mismatch, inspect earlier inferred bindings first; the first bad assumption often appears before the final error site.</p>
-<p>Next chapter: effects, where behavior-level contracts join the type signature.</p></section><section class="chapter-block" id="sec-04-04-algebraic-effects"><div class="chapter-kicker">docs/book/04-effects.md</div><h2 id="sec-04-04-algebraic-effects-4-effects">4. Effects</h2>
-<p>Effects describe what a forge can do besides returning a value.</p>
-<h3 id="sec-04-04-algebraic-effects-why-effects-matter">Why Effects Matter</h3>
-<p>Without effects, signatures hide behavior such as I/O or allocation. Izel makes these obligations explicit and checked.</p>
-<h3 id="sec-04-04-algebraic-effects-declaring-effects">Declaring Effects</h3>
-<div class="code-block"><div class="code-bar"><span class="code-lang">izel</span><button class="code-copy" type="button" data-copy>Copy</button></div><pre><code>forge read_config(path: str) -&gt; str !io {
-	path
+<p>Next chapter: effects, where behavior-level contracts join the type signature.</p></section><section class="chapter-block" id="sec-04-04-algebraic-effects"><div class="chapter-kicker">docs/book/04-effects.md</div><h2 id="sec-04-04-algebraic-effects-algebraic-effects-and-lexical-handlers">Algebraic Effects and Lexical Handlers</h2>
+<p>Izel treats side effects as first-class components of a function&#x27;s type signature. Instead of hiding I/O, logging, randomness, or state behind global singletons or deeply nested monad transformers, functions declare the capabilities they require using <strong>effect rows</strong>.</p>
+<h3 id="sec-04-04-algebraic-effects-declaring-and-performing-effects">Declaring and Performing Effects</h3>
+<p>An <code>effect</code> defines a named set of operations. A <code>forge</code> function lists its required effects after <code>!</code> in its return signature and invokes them with <code>perform</code>:</p>
+<div class="code-block"><div class="code-bar"><span class="code-lang">iz</span><button class="code-copy" type="button" data-copy>Copy</button></div><pre><code>draw std/io
+
+effect Logger {
+    forge log(msg: str)
+}
+
+forge compute_total(a: i32, b: i32) -&gt; i32 ! Logger {
+    perform Logger::log(&quot;computing sum&quot;)
+    give a + b
 }</code></pre></div>
-<h3 id="sec-04-04-algebraic-effects-propagation">Propagation</h3>
-<p>If forge A calls forge B and B requires <code>!io</code>, then A must also declare compatible effects unless the call is inside an approved boundary.</p>
-<h3 id="sec-04-04-algebraic-effects-common-built-in-effects">Common Built-In Effects</h3>
-<ul>
-<li><code>!io</code></li>
-<li><code>!net</code></li>
-<li><code>!alloc</code></li>
-<li><code>!panic</code></li>
-<li><code>!unsafe</code></li>
-<li><code>!ffi</code></li>
-<li><code>!thread</code></li>
-</ul>
-<h3 id="sec-04-04-algebraic-effects-boundaries">Boundaries</h3>
-<p>Effect boundaries can contain effects and expose a narrower surface to callers.</p>
-<p>Use boundaries when you intentionally encapsulate side effects behind a stable interface.</p>
-<h3 id="sec-04-04-algebraic-effects-testing-with-effects">Testing With Effects</h3>
-<p>Because effects are typed obligations, test doubles can be represented as regular weave implementations with reduced effect sets where valid.</p>
-<h3 id="sec-04-04-algebraic-effects-debugging-effect-errors">Debugging Effect Errors</h3>
-<p>When you get an effect mismatch:</p>
+<p>If a function omits <code>! ...</code>, it is <strong>pure</strong> with respect to user-defined effects.</p>
+<h3 id="sec-04-04-algebraic-effects-discharging-effects-with-handle">Discharging Effects with <code>handle</code></h3>
+<p>Callers provide concrete behavior for an effect using a lexical <code>handle ... with { ... }</code> block. Once handled, the effect is removed from the enclosing function&#x27;s effect row:</p>
+<div class="code-block"><div class="code-bar"><span class="code-lang">iz</span><button class="code-copy" type="button" data-copy>Copy</button></div><pre><code>forge main() -&gt; int {
+    let result = handle compute_total(19, 23) with {
+        Logger::log(msg) =&gt; println(msg)
+    }
+    println_int(result)
+    give 0
+}</code></pre></div>
+<h3 id="sec-04-04-algebraic-effects-effect-composition-and-testing">Effect Composition and Testing</h3>
+<p>Multiple effects compose in a single row using <code>+</code>:</p>
+<div class="code-block"><div class="code-bar"><span class="code-lang">iz</span><button class="code-copy" type="button" data-copy>Copy</button></div><pre><code>forge sync_metrics(id: i32) -&gt; i32 ! Clock + Logger + Net</code></pre></div>
+<p>Because handlers are lexically scoped, you can swap production I/O handlers for deterministic in-memory test handlers without changing a single line of business logic:</p>
+<div class="table-wrap"><table class="doc-table">
+<thead><tr><th>Scenario</th><th>Production Handler</th><th>Test Handler</th></tr></thead><tbody>
+<tr><td><code>Clock::now_ms</code></td><td>Reads monotonic OS clock</td><td>Returns fixed timestamp <code>1700000000</code></td></tr>
+<tr><td><code>Logger::log</code></td><td>Writes structured stderr</td><td>Appends to an in-memory buffer</td></tr>
+<tr><td><code>Net::fetch</code></td><td>Performs socket request</td><td>Returns deterministic fixture payload</td></tr>
+</tbody></table></div>
+<p>See <code>examples/effects_valid.iz</code> for a full compiler-verified fixture.</p></section><section class="chapter-block" id="sec-05-05-proof-witnesses"><div class="chapter-kicker">docs/book/05-witnesses.md</div><h2 id="sec-05-05-proof-witnesses-proof-carrying-witnesses">Proof-Carrying Witnesses</h2>
+<p><strong>Proof-carrying witnesses</strong> allow Izel programs to verify an invariant once, mint an unforgeable compile-time token <code>Witness&lt;T&gt;</code>, and pass that token to downstream functions that depend on the invariant — with <strong>zero runtime cost</strong>.</p>
+<h3 id="sec-05-05-proof-witnesses-why-witnesses">Why Witnesses?</h3>
+<p>In conventional languages, defensive checks are duplicated across layers (<code>if denom == 0</code>, <code>if !is_calibrated</code>, <code>if slice.is_empty()</code>). With Izel witnesses:</p>
 <ol>
-<li>Start at the called forge&#x27;s signature.</li>
-<li>Follow transitive call edges upward.</li>
-<li>Confirm whether a boundary should be introduced or whether propagation is correct.</li>
+<li>A marker <code>shape</code> names the property (for example, <code>PositiveBounds</code> or <code>CalibratedInput</code>).</li>
+<li>Only functions annotated with <code>@proof</code> can construct <code>Witness&lt;T&gt;::new()</code>.</li>
+<li>Downstream <code>forge</code> functions accept <code>_w: Witness&lt;T&gt;</code> in their parameter list, making it a compile-time error to call them without first producing the proof.</li>
 </ol>
-<p>Next chapter: witness types for proof-carrying values.</p></section><section class="chapter-block" id="sec-05-05-proof-witnesses"><div class="chapter-kicker">docs/book/05-witnesses.md</div><h2 id="sec-05-05-proof-witnesses-5-witness-types">5. Witness Types</h2>
-<p>Witnesses encode proof obligations in types.</p>
-<h3 id="sec-05-05-proof-witnesses-mental-model">Mental Model</h3>
-<p>A witness says: this value satisfies a predicate, and the type system may rely on that fact.</p>
-<h3 id="sec-05-05-proof-witnesses-built-in-witnesses">Built-In Witnesses</h3>
-<ul>
-<li><code>NonZero&lt;T&gt;</code></li>
-<li><code>InBounds&lt;T&gt;</code></li>
-<li><code>Sorted&lt;T&gt;</code></li>
-</ul>
-<p>These allow APIs to remove repeated runtime checks once evidence exists.</p>
-<h3 id="sec-05-05-proof-witnesses-example-nonzero">Example: NonZero</h3>
-<div class="code-block"><div class="code-bar"><span class="code-lang">izel</span><button class="code-copy" type="button" data-copy>Copy</button></div><pre><code>forge divide(a: i32, b: NonZero&lt;i32&gt;) -&gt; i32 {
-	a
+<h3 id="sec-05-05-proof-witnesses-multi-witness-pipeline-example">Multi-Witness Pipeline Example</h3>
+<p>The following runnable program (<code>examples/advanced_witness_pipeline.iz</code>) proves two independent invariants and passes both tokens into a verified calculation:</p>
+<div class="code-block"><div class="code-bar"><span class="code-lang">iz</span><button class="code-copy" type="button" data-copy>Copy</button></div><pre><code>draw std/io
+
+shape PositiveBounds {}
+shape CalibratedInput {}
+
+@proof forge prove_positive() -&gt; Witness&lt;PositiveBounds&gt; {
+    Witness::&lt;PositiveBounds&gt;::new()
+}
+
+@proof forge prove_calibrated() -&gt; Witness&lt;CalibratedInput&gt; {
+    Witness::&lt;CalibratedInput&gt;::new()
+}
+
+forge compute_scaled_ratio(
+    numerator: i32,
+    denominator: i32,
+    _pos: Witness&lt;PositiveBounds&gt;,
+    _cal: Witness&lt;CalibratedInput&gt;,
+) -&gt; i32 {
+    give (numerator * 100) / denominator
+}
+
+forge main() -&gt; int {
+    let pos_w = prove_positive()
+    let cal_w = prove_calibrated()
+    let ratio = compute_scaled_ratio(84, 12, pos_w, cal_w)
+    println_int(ratio)
+    give 0
 }</code></pre></div>
-<p>The divisor constraint is expressed in the type, not re-checked at each call site.</p>
-<h3 id="sec-05-05-proof-witnesses-custom-witnesses">Custom Witnesses</h3>
-<p>You can model domain proofs with unit predicate shapes.</p>
-<div class="code-block"><div class="code-bar"><span class="code-lang">izel</span><button class="code-copy" type="button" data-copy>Copy</button></div><pre><code>shape IsPositive</code></pre></div>
-<p>Then expose controlled constructors through proof-valid paths.</p>
-<h3 id="sec-05-05-proof-witnesses-construction-safety">Construction Safety</h3>
-<p>Witness creation is gated:</p>
-<ul>
-<li>allowed in proof-valid contexts,</li>
-<li>allowed in explicit raw contexts,</li>
-<li>rejected elsewhere.</li>
-</ul>
-<h3 id="sec-05-05-proof-witnesses-practical-guidance">Practical Guidance</h3>
-<ul>
-<li>Prefer witness-carrying APIs at boundaries where invalid input is expensive.</li>
-<li>Keep proof-producing code small and auditable.</li>
-<li>Avoid raw witness construction unless absolutely required.</li>
-</ul>
-<p>Next chapter: memory zones.</p></section><section class="chapter-block" id="sec-06-06-zone-memory"><div class="chapter-kicker">docs/book/06-zones.md</div><h2 id="sec-06-06-zone-memory-6-memory-zones">6. Memory Zones</h2>
-<p>Zones provide deterministic region-based memory management.</p>
-<h3 id="sec-06-06-zone-memory-why-zones">Why Zones</h3>
-<p>Use zones when you want:</p>
-<ul>
-<li>many short-lived allocations,</li>
-<li>predictable teardown,</li>
-<li>no per-object free calls.</li>
-</ul>
-<h3 id="sec-06-06-zone-memory-basic-form">Basic Form</h3>
-<div class="code-block"><div class="code-bar"><span class="code-lang">izel</span><button class="code-copy" type="button" data-copy>Copy</button></div><pre><code>zone request {
-	~sum = 0
-	each i in 0..10 {
-		~sum = sum + i
-	}
+<h3 id="sec-05-05-proof-witnesses-zero-cost-codegen-erasure">Zero-Cost Codegen Erasure</h3>
+<p>During LLVM 17 lowering (<code>izel_codegen</code>), witness tokens carry no heap data or runtime tag overhead. The type checker enforces every proof boundary statically, while the generated native machine code executes only the arithmetic and control flow of the underlying algorithm.</p></section><section class="chapter-block" id="sec-06-06-zone-memory"><div class="chapter-kicker">docs/book/06-zones.md</div><h2 id="sec-06-06-zone-memory-zone-memory-arenas">Zone Memory Arenas</h2>
+<p>Izel introduces lexical <strong>zones</strong> (<code>zone &lt;name&gt; { ... }</code>) to give systems programs deterministic, O(1) bulk memory reclamation for phase-oriented workloads such as request handling, frame telemetry, AST passes, and batch simulations.</p>
+<h3 id="sec-06-06-zone-memory-scoped-arena-execution">Scoped Arena Execution</h3>
+<p>Every <code>zone</code> block emits explicit <code>_iz_zone_enter</code> and <code>_iz_zone_exit</code> lifecycle hooks in LLVM IR. Temporary <code>shape</code> allocations created inside the zone live only for the duration of the block, while scalar summaries or explicitly transferred results escape cleanly to the enclosing scope:</p>
+<div class="code-block"><div class="code-bar"><span class="code-lang">iz</span><button class="code-copy" type="button" data-copy>Copy</button></div><pre><code>draw std/io
+
+shape FrameMetric {
+    samples: i32,
+    total_ms: i32,
+}
+
+forge average_ms(m: FrameMetric) -&gt; i32 {
+    given m.samples &lt;= 0 {
+        give 0
+    }
+    give m.total_ms / m.samples
+}
+
+forge main() -&gt; int {
+    let ~summary = 0
+    zone telemetry_arena {
+        let m1 = FrameMetric { samples: 4, total_ms: 64 }
+        let m2 = FrameMetric { samples: 5, total_ms: 125 }
+        summary = average_ms(m1) + average_ms(m2)
+    }
+    println_int(summary)
+    give 0
 }</code></pre></div>
-<h3 id="sec-06-06-zone-memory-allocation-accessors">Allocation Accessors</h3>
-<p>Within zone scope, allocator accessors are valid:</p>
+<p>Running <code>izelc examples/advanced_zone_arena.iz --run</code> prints <code>41</code> and cleanly exits the <code>telemetry_arena</code> zone before returning.</p>
+<h3 id="sec-06-06-zone-memory-best-practices-static-linting">Best Practices &amp; Static Linting</h3>
 <ul>
-<li><code>zone::allocator()</code></li>
-<li><code>&lt;zone_name&gt;::allocator()</code></li>
-</ul>
-<p>Outside zone scope, these are rejected.</p>
-<h3 id="sec-06-06-zone-memory-escape-safety">Escape Safety</h3>
-<p>References into zone-owned data cannot outlive the zone. The checker enforces this structurally.</p>
-<h3 id="sec-06-06-zone-memory-nested-zones">Nested Zones</h3>
-<p>Nested zones are legal and useful for hierarchical lifetimes, such as request-level and render-pass-level memory.</p>
-<h3 id="sec-06-06-zone-memory-guidance">Guidance</h3>
-<ul>
-<li>Prefer zones for temporary batch transforms.</li>
-<li>Keep cross-zone references explicit and short.</li>
-<li>Use normal ownership for long-lived structures.</li>
-</ul>
-<p>Next chapter: concurrency and async surfaces.</p></section><section class="chapter-block" id="sec-07-07-concurrency"><div class="chapter-kicker">docs/book/07-concurrency.md</div><h2 id="sec-07-07-concurrency-7-concurrency">7. Concurrency</h2>
+<li><strong>Keep zones focused on bounded phases</strong>: One zone per request, compiler pass, or simulation tick makes peak memory predictable.</li>
+<li><strong>Avoid empty zones</strong>: <code>izel_lint</code>&#x27;s <code>EmptyZoneLint</code> warns whenever a <code>zone</code> block contains no statements or trailing expression.</li>
+<li><strong>Combine zones with <code>ward</code> modules</strong>: Encapsulate domain <code>shape</code> types inside a <code>ward</code> and allocate transient instances inside caller-controlled zones.</li>
+</ul></section><section class="chapter-block" id="sec-07-07-concurrency"><div class="chapter-kicker">docs/book/07-concurrency.md</div><h2 id="sec-07-07-concurrency-7-concurrency">7. Concurrency</h2>
 <p>Izel supports both thread-based and async-style concurrency models.</p>
 <h3 id="sec-07-07-concurrency-threads-and-channels">Threads And Channels</h3>
 <p>Thread-style coordination is represented through standard library concurrency wards.</p>
@@ -507,7 +492,7 @@ done</code></pre></div>
 <li><code>docs/project_overview.md</code></li>
 <li><code>docs/book/</code></li>
 </ul></section>
-    </article>
+</article>
   </div>
 
   </main>
