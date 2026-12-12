@@ -375,38 +375,91 @@ forge elapsed(start: i64) -> i64 ! Clock {
     </div>
   </section>
 
-  <section class="section" id="benchmarks">
-    <div class="container">
-      <div class="section-head">
-        <span class="section-kicker">VERIFIED PERFORMANCE</span>
-        <h2>Live Benchmarks (v0.3.0)</h2>
-        <p>Measured directly on <code>Intel Xeon Platinum 8481C</code> (Linux x86_64, LLVM 17.0.6 + Node.js V8 WASM). Izel timings include full end-to-end compilation and JIT startup (~13.2&nbsp;ms baseline).</p>
-      </div>
-      <div style="margin: 1.5rem 0; border-radius: 14px; overflow: hidden; border: 1px solid rgba(255,255,255,0.1); background: #0b0f17;">
-        <img src="assets/benchmark_chart.png" alt="Izel v0.3.0 Live Benchmark Chart" style="width: 100%; height: auto; display: block;">
-      </div>
-      <div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(210px, 1fr)); gap: 1rem; margin-top: 1.25rem;">
-        <div class="index-cell" style="cursor: default;">
-          <h3>fib(32) Recursive</h3>
-          <p><strong>30.56 ms</strong> median compile+JIT &mdash; <strong>8.19&times; faster</strong> than Python 3.11 (250.20 ms).</p>
-        </div>
-        <div class="index-cell" style="cursor: default;">
-          <h3>5M Arithmetic Loop</h3>
-          <p><strong>22.52 ms</strong> median compile+JIT &mdash; <strong>17.58&times; faster</strong> than Python 3.11 (395.84 ms).</p>
-        </div>
-        <div class="index-cell" style="cursor: default;">
-          <h3>100-App Suite</h3>
-          <p><strong>100 / 100 passed</strong> in <strong>1.391 s</strong> (13.91 ms/app, 71.9 apps/sec).</p>
-        </div>
-        <div class="index-cell" style="cursor: default;">
-          <h3>WASM Playground</h3>
-          <p><strong>0.033 ms</strong> (<code>hello</code>) to <strong>0.157 ms</strong> (<code>zone_arena</code>) median in V8.</p>
+  <section class="section-band recessed" id="benchmarks">
+    <div class="wrap">
+      <div class="section-header">
+        <div class="section-index">05 / Benchmarks</div>
+        <div>
+          <h2 class="section-title">Live compiler, JIT, and WebAssembly measurements</h2>
+          <p class="section-lead">
+            Recorded on <code>Intel Xeon Platinum 8481C</code> (Linux x86_64, LLVM 17.0.6 + Node.js V8 WASM).
+            Izel timings measure full end-to-end compilation, JIT startup (~13.2&nbsp;ms baseline), and execution.
+          </p>
         </div>
       </div>
-      <p style="margin-top: 1rem; font-size: 0.92rem; opacity: 0.85;">
-        Inspect raw JSON data (<a href="assets/benchmark_results.json">benchmark_results.json</a>) or reproduce locally via
-        <a href="https://github.com/VoxDroid/izel/blob/main/benchmarks/RESULTS.md" target="_blank" rel="noopener">benchmarks/RESULTS.md</a>.
-      </p>
+
+      <div class="spread-media" style="background: var(--paper-pure); border: 1px solid var(--rule-strong); padding: 14px; margin-bottom: 28px;">
+        <img src="assets/benchmark_chart.png" alt="Glacial Monograph live benchmark chart comparing Izel 0.3.0 against Rust, C, and Python" style="width: 100%; height: auto;">
+        <div class="plate-caption">
+          <span>FIG. 04 &mdash; LIVE BENCHMARK MEASUREMENTS (v0.3.0)</span>
+          <span>XEON PLATINUM 8481C &middot; LLVM 17.0.6 + WASM</span>
+        </div>
+      </div>
+
+      <div class="pipeline-grid">
+        <div class="pipe-stage">
+          <div class="pipe-head">
+            <span class="pipe-num">BENCH 01</span>
+            <img src="assets/icon_compiler.png" alt="" width="28" height="28">
+          </div>
+          <h3>30.56 ms &middot; fib(32)</h3>
+          <p>Full compile + LLVM 17 JIT execution (<code>2178309</code>) vs 250.20 ms in Python 3.11 and 8.83 ms in pre-compiled Rust.</p>
+          <div class="pipe-crates">
+            <span class="crate-tag">8.19&times; vs Python</span>
+            <span class="crate-tag">-O 3 JIT</span>
+          </div>
+        </div>
+
+        <div class="pipe-stage">
+          <div class="pipe-head">
+            <span class="pipe-num">BENCH 02</span>
+            <img src="assets/icon_zones.png" alt="" width="28" height="28">
+          </div>
+          <h3>22.52 ms &middot; 5M Loop</h3>
+          <p>Five million arithmetic iterations (<code>27237500</code>) including compile + JIT vs 395.84 ms in Python 3.11 and 5.65 ms in C.</p>
+          <div class="pipe-crates">
+            <span class="crate-tag">17.58&times; vs Python</span>
+            <span class="crate-tag">-O 3 JIT</span>
+          </div>
+        </div>
+
+        <div class="pipe-stage">
+          <div class="pipe-head">
+            <span class="pipe-num">BENCH 03</span>
+            <img src="assets/icon_examples.png" alt="" width="28" height="28">
+          </div>
+          <h3>1.391 s &middot; 100 Apps</h3>
+          <p>Entire 100-program sample suite compiled and executed end-to-end at 13.91 ms average per application.</p>
+          <div class="pipe-crates">
+            <span class="crate-tag">100 / 100 passed</span>
+            <span class="crate-tag">71.9 apps/sec</span>
+          </div>
+        </div>
+
+        <div class="pipe-stage">
+          <div class="pipe-head">
+            <span class="pipe-num">BENCH 04</span>
+            <img src="assets/icon_playground.png" alt="" width="28" height="28">
+          </div>
+          <h3>0.033 ms &middot; WASM</h3>
+          <p>In-browser WebAssembly interpreter median latency across presets, from 0.033 ms (<code>hello</code>) to 0.157 ms (<code>zone_arena</code>).</p>
+          <div class="pipe-crates">
+            <span class="crate-tag">Node.js V8</span>
+            <span class="crate-tag">916 KB WASM</span>
+          </div>
+        </div>
+      </div>
+
+      <div class="hero-actions" style="margin-top: 24px; margin-bottom: 0;">
+        <a class="btn btn-secondary" href="assets/benchmark_results.json" target="_blank" rel="noopener">
+          <img src="assets/icon_terminal.png" alt="" width="18" height="18">
+          <span>Inspect Raw JSON</span>
+        </a>
+        <a class="btn btn-secondary" href="https://github.com/VoxDroid/izel/blob/main/benchmarks/RESULTS.md" target="_blank" rel="noopener">
+          <img src="assets/icon_spec.png" alt="" width="18" height="18">
+          <span>Full Benchmark Report</span>
+        </a>
+      </div>
     </div>
   </section>
 
