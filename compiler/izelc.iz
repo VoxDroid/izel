@@ -1,7 +1,8 @@
 // Izel Self-Hosted Compiler Driver (Stage-2, written in pure Izel)
 // Usage: izelc_stage2 [input.iz] [output.ll]
-// Compiles Izel source files (let, assignments, arithmetic/comparisons,
-// while loops, given conditionals, println_int, give) into standalone LLVM IR.
+// Compiles multi-function Izel source files (forge declarations, recursive calls,
+// parenthesized expressions, let, assignments, arithmetic/comparisons, while loops,
+// given conditionals, println_int, give) into standalone SSA LLVM IR.
 
 draw std/io
 draw std/mem
@@ -80,8 +81,8 @@ forge hash_slice(src: str, start: int, end: int) -> int {
 forge classify_word(src: str, start: int, end: int) -> int {
     let h = hash_slice(src, start, end)
     let len = end - start
-    // "forge"
     given len == 5 {
+        // "forge"
         given str_byte_at(src, start) == 102 {
             given str_byte_at(src, start + 1) == 111 {
                 given str_byte_at(src, start + 2) == 114 {
@@ -240,10 +241,12 @@ forge lex_into_arena(src: str, arena: *u8) -> int {
 // [1] count (total tokens)
 // [2] next_tmp (SSA temporary counter)
 // [3] next_lbl (basic block label counter)
-// [4] var_count (number of local variables)
-// [5] printed_any (1 if println_int was emitted)
-// [6] stmt_count (number of statements compiled)
-// [16..80] var_hashes (up to 64 local variables)
+// [4] var_count (number of local variables in current function)
+// [5] printed_any (1 if println_int was emitted in main)
+// [6] stmt_count (total statements compiled across all functions)
+// [7] in_main (1 if compiling main(), 0 if compiling helper forge)
+// [16..80] var_hashes (up to 64 local variables per function)
+// [80..96] scratch arg register buffer (up to 16 call args)
 
 forge next_tmp(st: *u8) -> int {
     let t = read_i32(st, 2)
@@ -291,7 +294,7 @@ forge emit_int_lit(out_path: str, val: int) -> int {
     give 0
 }
 
-// Emits a primary expression (integer literal or variable load), returning its SSA register ID
+// Emits a primary expression (parenthesized expr, integer literal, function call, or variable load)
 forge emit_primary(toks: *u8, st: *u8, out_path: str) -> int {
     let pos = read_i32(st, 0)
     let count = read_i32(st, 1)
@@ -304,6 +307,22 @@ forge emit_primary(toks: *u8, st: *u8, out_path: str) -> int {
     }
     let k = read_i32(toks, pos * 4)
     let v = read_i32(toks, pos * 4 + 3)
+    // Parenthesized expression: '(' expr ')'
+    given k == 3 {
+        given v == 40 {
+            write_i32(st, 0, pos + 1)
+            let inner = emit_expr(toks, st, out_path)
+            let p_close = read_i32(st, 0)
+            given p_close < count {
+                given read_i32(toks, p_close * 4) == 3 {
+                    given read_i32(toks, p_close * 4 + 3) == 41 {
+                        write_i32(st, 0, p_close + 1)
+                    }
+                }
+            }
+            give inner
+        }
+    }
     // Unary minus on integer literal
     given k == 3 {
         given v == 45 {
@@ -323,6 +342,7 @@ forge emit_primary(toks: *u8, st: *u8, out_path: str) -> int {
             }
         }
     }
+    // Integer literal
     given k == 2 {
         write_i32(st, 0, pos + 1)
         let t = next_tmp(st)
@@ -333,7 +353,69 @@ forge emit_primary(toks: *u8, st: *u8, out_path: str) -> int {
         native_append_file(out_path, "\n")
         give t
     }
+    // Function call or variable load
     given k == 1 {
+        // Check for '(' immediately after identifier
+        given pos + 1 < count {
+            given read_i32(toks, (pos + 1) * 4) == 3 {
+                given read_i32(toks, (pos + 1) * 4 + 3) == 40 {
+                    write_i32(st, 0, pos + 2)
+                    // Collect up to 8 arguments in a local zone to support nested calls!
+                    let arg_arena = zone_new(256)
+                    let arg_buf = zone_alloc(arg_arena, 64)
+                    let ~argc = 0
+                    let ~reading_args = 1
+                    while reading_args == 1 {
+                        let pa = read_i32(st, 0)
+                        given pa >= count {
+                            reading_args = 0
+                        }
+                        given reading_args == 1 {
+                            given read_i32(toks, pa * 4) == 3 {
+                                given read_i32(toks, pa * 4 + 3) == 41 {
+                                    write_i32(st, 0, pa + 1)
+                                    reading_args = 0
+                                }
+                            }
+                        }
+                        given reading_args == 1 {
+                            let arg_reg = emit_expr(toks, st, out_path)
+                            write_i32(arg_buf, argc, arg_reg)
+                            argc += 1
+                            let p_sep = read_i32(st, 0)
+                            given p_sep < count {
+                                given read_i32(toks, p_sep * 4) == 3 {
+                                    // ',' (ascii 44)
+                                    given read_i32(toks, p_sep * 4 + 3) == 44 {
+                                        write_i32(st, 0, p_sep + 1)
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    let call_reg = next_tmp(st)
+                    let fn_s = to_str(v)
+                    native_append_file(out_path, "  ")
+                    emit_reg(out_path, call_reg)
+                    native_append_file(out_path, " = call i64 @fn_")
+                    native_append_file(out_path, fn_s)
+                    native_append_file(out_path, "(")
+                    free_str(fn_s)
+                    let ~ai = 0
+                    while ai < argc {
+                        given ai > 0 {
+                            native_append_file(out_path, ", ")
+                        }
+                        native_append_file(out_path, "i64 ")
+                        emit_reg(out_path, read_i32(arg_buf, ai))
+                        ai += 1
+                    }
+                    native_append_file(out_path, ")\n")
+                    zone_free(arg_arena)
+                    give call_reg
+                }
+            }
+        }
         write_i32(st, 0, pos + 1)
         let slot = find_or_add_var(st, out_path, v)
         let t = next_tmp(st)
@@ -438,7 +520,6 @@ forge emit_add_expr(toks: *u8, st: *u8, out_path: str) -> int {
 }
 
 // Emits comparison expression: add_expr ( (== | != | < | <= | > | >=) add_expr )?
-// Returns an i64 SSA register (0 or 1 for comparisons, or the arithmetic value).
 forge emit_expr(toks: *u8, st: *u8, out_path: str) -> int {
     let lhs = emit_add_expr(toks, st, out_path)
     let pos = read_i32(st, 0)
@@ -448,7 +529,6 @@ forge emit_expr(toks: *u8, st: *u8, out_path: str) -> int {
     }
     let k = read_i32(toks, pos * 4)
     let v = read_i32(toks, pos * 4 + 3)
-    // cmp_kind: 1=eq, 2=ne, 3=sle, 4=sge, 5=slt, 6=sgt
     let ~cmp_kind = 0
     given k == 4 {
         given v == 1 { cmp_kind = 1 }
@@ -527,7 +607,6 @@ forge emit_block_stmts(toks: *u8, st: *u8, out_path: str) -> int {
         given running == 1 {
             let k = read_i32(toks, pos * 4)
             let v = read_i32(toks, pos * 4 + 3)
-            // Closing brace '}'
             given k == 3 {
                 given v == 125 {
                     write_i32(st, 0, pos + 1)
@@ -541,7 +620,6 @@ forge emit_block_stmts(toks: *u8, st: *u8, out_path: str) -> int {
                     given v == -2 {
                         let ~p = pos + 1
                         given p < count {
-                            // optional '~' (ascii 126)
                             given read_i32(toks, p * 4) == 3 {
                                 given read_i32(toks, p * 4 + 3) == 126 {
                                     p += 1
@@ -550,7 +628,6 @@ forge emit_block_stmts(toks: *u8, st: *u8, out_path: str) -> int {
                         }
                         let var_h = read_i32(toks, p * 4 + 3)
                         p += 1
-                        // skip '=' (ascii 61)
                         given p < count {
                             given read_i32(toks, p * 4) == 3 {
                                 given read_i32(toks, p * 4 + 3) == 61 {
@@ -599,7 +676,6 @@ forge emit_block_stmts(toks: *u8, st: *u8, out_path: str) -> int {
                             native_append_file(out_path, "\nwhile.body.")
                             native_append_file(out_path, lbl_s)
                             native_append_file(out_path, ":\n")
-                            // skip '{' (ascii 123)
                             let p_open = read_i32(st, 0)
                             given p_open < count {
                                 given read_i32(toks, p_open * 4) == 3 {
@@ -667,7 +743,6 @@ forge emit_block_stmts(toks: *u8, st: *u8, out_path: str) -> int {
                     given k == 1 {
                         given v == -6 {
                             let ~p = pos + 1
-                            // skip '(' (ascii 40)
                             given p < count {
                                 given read_i32(toks, p * 4) == 3 {
                                     given read_i32(toks, p * 4 + 3) == 40 {
@@ -703,16 +778,31 @@ forge emit_block_stmts(toks: *u8, st: *u8, out_path: str) -> int {
                         given v == -5 {
                             write_i32(st, 0, pos + 1)
                             let ret_reg = emit_expr(toks, st, out_path)
-                            // If program had no explicit println_int, print the returned value
-                            given read_i32(st, 5) == 0 {
-                                let pr = next_tmp(st)
-                                native_append_file(out_path, "  ")
-                                emit_reg(out_path, pr)
-                                native_append_file(out_path, " = call i32 (ptr, ...) @printf(ptr @.fmt, i64 ")
-                                emit_reg(out_path, ret_reg)
-                                native_append_file(out_path, ")\n")
-                                write_i32(st, 5, 1)
+                            let is_main = read_i32(st, 7)
+                            let dead_lbl = next_lbl(st)
+                            let dead_s = to_str(dead_lbl)
+                            given is_main == 1 {
+                                given read_i32(st, 5) == 0 {
+                                    let pr = next_tmp(st)
+                                    native_append_file(out_path, "  ")
+                                    emit_reg(out_path, pr)
+                                    native_append_file(out_path, " = call i32 (ptr, ...) @printf(ptr @.fmt, i64 ")
+                                    emit_reg(out_path, ret_reg)
+                                    native_append_file(out_path, ")\n")
+                                    write_i32(st, 5, 1)
+                                }
+                                native_append_file(out_path, "  ret i32 0\nafter.ret.")
+                                native_append_file(out_path, dead_s)
+                                native_append_file(out_path, ":\n")
                             }
+                            given is_main == 0 {
+                                native_append_file(out_path, "  ret i64 ")
+                                emit_reg(out_path, ret_reg)
+                                native_append_file(out_path, "\nafter.ret.")
+                                native_append_file(out_path, dead_s)
+                                native_append_file(out_path, ":\n")
+                            }
+                            free_str(dead_s)
                             write_i32(st, 6, read_i32(st, 6) + 1)
                             done_stmt = 1
                         }
@@ -779,7 +869,6 @@ forge emit_block_stmts(toks: *u8, st: *u8, out_path: str) -> int {
                         }
                     }
                 }
-                // Unrecognized token: advance safely
                 given done_stmt == 0 {
                     write_i32(st, 0, pos + 1)
                 }
@@ -789,7 +878,146 @@ forge emit_block_stmts(toks: *u8, st: *u8, out_path: str) -> int {
     give 0
 }
 
-// Compiles a full Izel source string into standalone LLVM IR at out_path.
+// Emits a single top-level forge declaration: forge <name>(p0: T, ...) -> R { ... }
+forge emit_forge_decl(toks: *u8, st: *u8, out_path: str) -> int {
+    let count = read_i32(st, 1)
+    let pos = read_i32(st, 0)
+    // Expect function name at pos
+    let fn_v = read_i32(toks, pos * 4 + 3)
+    let ~p = pos + 1
+    // Skip '('
+    given p < count {
+        given read_i32(toks, p * 4) == 3 {
+            given read_i32(toks, p * 4 + 3) == 40 {
+                p += 1
+            }
+        }
+    }
+    // Parse parameter names (hash values) until ')'
+    let param_arena = zone_new(256)
+    let param_buf = zone_alloc(param_arena, 64)
+    let ~pcount = 0
+    let ~in_params = 1
+    while in_params == 1 {
+        given p >= count {
+            in_params = 0
+        }
+        given in_params == 1 {
+            let pk = read_i32(toks, p * 4)
+            let pv = read_i32(toks, p * 4 + 3)
+            given pk == 3 {
+                given pv == 41 {
+                    p += 1
+                    in_params = 0
+                }
+            }
+            given in_params == 1 {
+                given pk == 1 {
+                    write_i32(param_buf, pcount, pv)
+                    pcount += 1
+                    p += 1
+                    // Skip ': <type>' until ',' or ')'
+                    let ~skip_ty = 1
+                    while skip_ty == 1 {
+                        given p >= count {
+                            skip_ty = 0
+                        }
+                        given skip_ty == 1 {
+                            let tk = read_i32(toks, p * 4)
+                            let tv = read_i32(toks, p * 4 + 3)
+                            given tk == 3 {
+                                given tv == 44 {
+                                    p += 1
+                                    skip_ty = 0
+                                }
+                                given tv == 41 {
+                                    skip_ty = 0
+                                }
+                            }
+                            given skip_ty == 1 {
+                                p += 1
+                            }
+                        }
+                    }
+                }
+                given pk != 1 {
+                    p += 1
+                }
+            }
+        }
+    }
+    // Advance to opening '{' (ascii 123)
+    let ~seeking_brace = 1
+    while seeking_brace == 1 {
+        given p >= count {
+            seeking_brace = 0
+        }
+        given seeking_brace == 1 {
+            given read_i32(toks, p * 4) == 3 {
+                given read_i32(toks, p * 4 + 3) == 123 {
+                    p += 1
+                    seeking_brace = 0
+                }
+            }
+            given seeking_brace == 1 {
+                p += 1
+            }
+        }
+    }
+    write_i32(st, 0, p)
+    write_i32(st, 4, 0)
+    write_i32(st, 2, 0)
+    write_i32(st, 3, 0)
+
+    given fn_v == -7 {
+        write_i32(st, 7, 1)
+        native_append_file(out_path, "\ndefine i32 @main() {\nentry:\n")
+        emit_block_stmts(toks, st, out_path)
+        native_append_file(out_path, "  ret i32 0\n}\n")
+    }
+    given fn_v != -7 {
+        write_i32(st, 7, 0)
+        let fn_s = to_str(fn_v)
+        native_append_file(out_path, "\ndefine i64 @fn_")
+        native_append_file(out_path, fn_s)
+        native_append_file(out_path, "(")
+        free_str(fn_s)
+        let ~pi = 0
+        while pi < pcount {
+            given pi > 0 {
+                native_append_file(out_path, ", ")
+            }
+            let pis = to_str(pi)
+            native_append_file(out_path, "i64 %arg")
+            native_append_file(out_path, pis)
+            free_str(pis)
+            pi += 1
+        }
+        native_append_file(out_path, ") {\nentry:\n")
+        // Spill each parameter into an alloca slot %v0, %v1, ...
+        let ~si = 0
+        while si < pcount {
+            let ph = read_i32(param_buf, si)
+            let slot = find_or_add_var(st, out_path, ph)
+            let sis = to_str(si)
+            let sls = to_str(slot)
+            native_append_file(out_path, "  store i64 %arg")
+            native_append_file(out_path, sis)
+            native_append_file(out_path, ", ptr %v")
+            native_append_file(out_path, sls)
+            native_append_file(out_path, ", align 8\n")
+            free_str(sis)
+            free_str(sls)
+            si += 1
+        }
+        emit_block_stmts(toks, st, out_path)
+        native_append_file(out_path, "  ret i64 0\n}\n")
+    }
+    zone_free(param_arena)
+    give 0
+}
+
+// Compiles a multi-function Izel source file into standalone LLVM IR at out_path.
 // Returns the number of compiled statements (or <0 on I/O error).
 forge compile_source_to_ir(src: str, out_path: str) -> int {
     let arena = zone_new(262144)
@@ -804,32 +1032,31 @@ forge compile_source_to_ir(src: str, out_path: str) -> int {
     write_i32(st, 4, 0)
     write_i32(st, 5, 0)
     write_i32(st, 6, 0)
+    write_i32(st, 7, 1)
 
-    // Advance to the opening '{' of main's body
-    let ~p = 0
-    let ~found_body = 0
-    while p < count {
-        given found_body == 0 {
-            let k = read_i32(toks, p * 4)
-            let v = read_i32(toks, p * 4 + 3)
-            given k == 3 {
-                given v == 123 {
-                    write_i32(st, 0, p + 1)
-                    found_body = 1
-                }
-            }
-        }
-        p += 1
-    }
-
-    let rc = native_write_file(out_path, "@.fmt = private unnamed_addr constant [5 x i8] [i8 37, i8 108, i8 100, i8 10, i8 0]\ndeclare i32 @printf(ptr, ...)\n\ndefine i32 @main() {\nentry:\n")
+    let rc = native_write_file(out_path, "@.fmt = private unnamed_addr constant [5 x i8] [i8 37, i8 108, i8 100, i8 10, i8 0]\ndeclare i32 @printf(ptr, ...)\n")
     given rc < 0 {
         zone_free(arena)
         give rc
     }
 
-    emit_block_stmts(toks, st, out_path)
-    native_append_file(out_path, "  ret i32 0\n}\n")
+    while read_i32(st, 0) < count {
+        let p = read_i32(st, 0)
+        let k = read_i32(toks, p * 4)
+        let v = read_i32(toks, p * 4 + 3)
+        given k == 1 {
+            given v == -1 {
+                write_i32(st, 0, p + 1)
+                emit_forge_decl(toks, st, out_path)
+            }
+            given v != -1 {
+                write_i32(st, 0, p + 1)
+            }
+        }
+        given k != 1 {
+            write_i32(st, 0, p + 1)
+        }
+    }
 
     let stmts = read_i32(st, 6)
     zone_free(arena)
