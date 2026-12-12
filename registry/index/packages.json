@@ -4,8 +4,33 @@
   "packages": [
     {
       "name": "std",
+      "description": "Izel core standard library (IO, memory, math, collections, witnesses, zones)",
       "latest": "1.0.0",
       "versions": ["1.0.0"]
+    },
+    {
+      "name": "izel-math",
+      "description": "Fixed-point basis-point arithmetic, Newton-Raphson solvers, and 4xYMM SIMD kernels",
+      "latest": "0.5.1",
+      "versions": ["0.4.0", "0.5.0", "0.5.1"]
+    },
+    {
+      "name": "izel-json",
+      "description": "Zero-allocation streaming JSON encoder and decoder using scoped zone arenas",
+      "latest": "0.5.1",
+      "versions": ["0.5.0", "0.5.1"]
+    },
+    {
+      "name": "izel-tui",
+      "description": "Terminal UI gauges, operational dashboards, and structured table rendering",
+      "latest": "0.5.1",
+      "versions": ["0.4.0", "0.5.1"]
+    },
+    {
+      "name": "izel-http",
+      "description": "Effect-tracked HTTP/1.1 client and router with lexical handler injection",
+      "latest": "0.5.0",
+      "versions": ["0.5.0"]
     }
   ]
 }

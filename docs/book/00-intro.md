@@ -35,7 +35,7 @@ Every `.iz` source file passes through a deterministic 22-crate compiler pipelin
 draw std/io
 
 forge main() -> int {
-    println("Hello from Izel v0.3.0")
+    println("Hello from Izel v0.5.1")
     give 0
 }
 ```

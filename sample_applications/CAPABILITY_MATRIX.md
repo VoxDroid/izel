@@ -1,31 +1,19 @@
 # Capability Matrix
 
-This matrix links project-overview functionality to concrete applications.
+This matrix maps core Izel language features to the exact hand-crafted programs in `sample_applications/` where they are demonstrated and JIT-verified.
 
-| Project Overview Capability | Demonstrated In |
+| Izel Language Capability | Verified Applications |
 | --- | --- |
-| Variables, mutability sigil, arithmetic, conditionals | 001-012, 041-050 |
-| Loops (`while` / `loop`-style iteration patterns) | 001-020, 051-060 |
-| Functions and explicit `give` returns | 001-100 |
-| Contracts (`@requires`, `@ensures`) | 026-033, 091-100 |
-| Effects (`!io`) and effect propagation | 034-041, 081-090 |
-| Witness proofs (`@proof`, `Witness<T>`, `raw`) | 042-049, 061-070 |
-| Memory zones (`zone`, allocator scope) | 050-057, 071-080 |
-| Shapes and method-style modeling | 058-067 |
-| Scroll enums and `branch` matching | 068-075 |
-| Weaves / interface-style behavior | 076-083 |
-| Generics and parametric helpers | 084-087 |
-| Iterator protocol and pipelines (`|>`, `bind`) | 088-093 |
-| Macros (`macro`, invocation) | 094-095 |
-| Async syntax (`flow`, `tide`) | 096-097 |
-| Duality types (`dual shape`) | 098 |
-| Wards/modules (`ward`) and boundary organization | 099 |
-| Stdin and file IO intrinsics (`read_stdin`, `read_file`, `write_file`) | 013, 083 |
-| File utility intrinsics (`append_file`, `remove_file`, `file_exists`, `file_exists_bool`, `list_dir`, `io_last_status`) | 013 |
-| Stdin numeric parsing intrinsics (`read_stdin_int`, `read_stdin_float`) | 083 |
-| Runtime std surfaces (`std/io`, `std/mem`, `std/tui`) | 001-100 (varied) |
+| Immutable (`let`) and mutable (`let ~x`) bindings, integer & basis-point arithmetic | `001`–`100` (all 100 programs) |
+| Conditional branching (`given` / `else`) and multi-tier progressive schedules | `001`, `004`, `021`, `029`, `031`, `061`–`064`, `082` |
+| Iterative simulation loops (`while`) and convergence solvers | `001`–`003`, `005`, `007`, `012`–`013`, `015`, `018`, `021`, `023`–`024`, `028`–`032`, `043`–`044`, `051`–`060`, `068`, `071`, `073`, `083`, `087`, `089` |
+| `shape` composite data structures and move-safe function boundaries | `010`, `011`, `016`, `022`, `027`, `069`, `100` |
+| Proof-carrying invariants (`@proof forge` and erased `Witness<T>`) | `010`, `016`, `069`, `100` |
+| Deterministic region-scoped memory (`zone <name> { ... }`) | `033`, `100` |
+| Numerical algorithms (Newton-Raphson `isqrt`, hypergeometric `choose(n, k)`, BM25, Erlang traffic, cubic wind power) | `007`, `031`, `049`, `052`, `059`, `078` |
+| Deterministic PRNG simulations (LCG packet loss & RPG pity-timer loot tables) | `044`, `053` |
+| Terminal ASCII dashboards & operational alert streams (`println`, `println_int`, `eprintln`) | `001`, `016`–`017`, `032`–`040`, `042`, `077`, `085`, `098`, `100` |
 
-Notes:
-- The suite is compile-first verified against the current toolchain state.
-- Some advanced roadmap features are represented as syntax-and-structure demonstrations while
-  runtime semantics continue to evolve.
+## Verification Standard
+
+All 100 applications are verified end-to-end with `izelc <file> --run` (LLVM 17 JIT execution, exit code `0`, audited outputs).
