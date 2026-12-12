@@ -3524,7 +3524,10 @@ impl<'ctx, 'a> Codegen<'ctx, 'a> {
             CodeModel, InitializationConfig, RelocMode, Target, TargetMachine, TargetTriple,
         };
 
+        #[cfg(not(windows))]
         Target::initialize_all(&InitializationConfig::default());
+        #[cfg(windows)]
+        let _ = Target::initialize_native(&InitializationConfig::default());
         let triple = match target_triple {
             Some(t) => TargetTriple::create(t),
             None => TargetMachine::get_default_triple(),
