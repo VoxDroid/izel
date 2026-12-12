@@ -2187,6 +2187,12 @@ impl<'ctx, 'a> Codegen<'ctx, 'a> {
                 )?;
                 self.builder.build_return(Some(&len32))?;
             }
+            "native_write_file" => {
+                self.emit_native_file_write(function, "wb", "mode_wb")?;
+            }
+            "native_append_file" => {
+                self.emit_native_file_write(function, "ab", "mode_ab")?;
+            }
             "bool_not" => {
                 let val = function.get_nth_param(0).unwrap().into_int_value();
                 let res = self.builder.build_not(val, "not")?;
@@ -2484,6 +2490,99 @@ impl<'ctx, 'a> Codegen<'ctx, 'a> {
         Ok(self.module.add_function("free", fn_type, None))
     }
 
+    fn get_fopen(&self) -> Result<FunctionValue<'ctx>> {
+        if let Some(f) = self.module.get_function("fopen") {
+            return Ok(f);
+        }
+        let ptr_ty = self
+            .context
+            .i8_type()
+            .ptr_type(inkwell::AddressSpace::default());
+        let fn_ty = ptr_ty.fn_type(&[ptr_ty.into(), ptr_ty.into()], false);
+        Ok(self.module.add_function("fopen", fn_ty, None))
+    }
+
+    fn get_fwrite(&self) -> Result<FunctionValue<'ctx>> {
+        if let Some(f) = self.module.get_function("fwrite") {
+            return Ok(f);
+        }
+        let ptr_ty = self
+            .context
+            .i8_type()
+            .ptr_type(inkwell::AddressSpace::default());
+        let i64_ty = self.context.i64_type();
+        let fn_ty = i64_ty.fn_type(
+            &[ptr_ty.into(), i64_ty.into(), i64_ty.into(), ptr_ty.into()],
+            false,
+        );
+        Ok(self.module.add_function("fwrite", fn_ty, None))
+    }
+
+    fn get_fclose(&self) -> Result<FunctionValue<'ctx>> {
+        if let Some(f) = self.module.get_function("fclose") {
+            return Ok(f);
+        }
+        let ptr_ty = self
+            .context
+            .i8_type()
+            .ptr_type(inkwell::AddressSpace::default());
+        let fn_ty = self.context.i32_type().fn_type(&[ptr_ty.into()], false);
+        Ok(self.module.add_function("fclose", fn_ty, None))
+    }
+
+    fn emit_native_file_write(
+        &self,
+        function: FunctionValue<'ctx>,
+        mode: &str,
+        mode_name: &str,
+    ) -> Result<()> {
+        let path = function.get_nth_param(0).unwrap().into_pointer_value();
+        let content = function.get_nth_param(1).unwrap().into_pointer_value();
+        let fopen = self.get_fopen()?;
+        let strlen = self.get_strlen()?;
+        let fwrite = self.get_fwrite()?;
+        let fclose = self.get_fclose()?;
+        let mode_ptr = self
+            .builder
+            .build_global_string_ptr(mode, mode_name)?
+            .as_pointer_value();
+        let fp = self
+            .builder
+            .build_call(fopen, &[path.into(), mode_ptr.into()], "fp")?
+            .try_as_basic_value()
+            .left()
+            .unwrap()
+            .into_pointer_value();
+        let is_null = self.builder.build_is_null(fp, "fp_is_null")?;
+        let err_bb = self.context.append_basic_block(function, "io_err");
+        let ok_bb = self.context.append_basic_block(function, "io_ok");
+        self.builder
+            .build_conditional_branch(is_null, err_bb, ok_bb)?;
+
+        self.builder.position_at_end(err_bb);
+        let neg_one = self.context.i32_type().const_int((-1i32) as u64, true);
+        self.builder.build_return(Some(&neg_one))?;
+
+        self.builder.position_at_end(ok_bb);
+        let len = self
+            .builder
+            .build_call(strlen, &[content.into()], "content_len")?
+            .try_as_basic_value()
+            .left()
+            .unwrap()
+            .into_int_value();
+        let one = self.context.i64_type().const_int(1, false);
+        self.builder.build_call(
+            fwrite,
+            &[content.into(), one.into(), len.into(), fp.into()],
+            "written",
+        )?;
+        self.builder.build_call(fclose, &[fp.into()], "closed")?;
+        let zero = self.context.i32_type().const_zero();
+        self.builder.build_return(Some(&zero))?;
+        Ok(())
+    }
+
     fn get_intrinsic(&self, name: &str) -> Result<FunctionValue<'ctx>> {
         if let Some(f) = self.module.get_function(name) {
             return Ok(f);
@@ -2674,11 +2773,155 @@ impl<'ctx, 'a> Codegen<'ctx, 'a> {
             _ => i32_ty.const_zero(),
         };
         builder.build_return(Some(&ret_val))?;
+        self.materialize_aot_shape_runtime()?;
         for f in self.module.get_functions() {
             if f.count_basic_blocks() > 0 && f.get_name().to_str() != Ok("main") {
                 f.set_linkage(inkwell::module::Linkage::Internal);
             }
         }
+        Ok(())
+    }
+
+    fn materialize_aot_shape_runtime(&self) -> Result<()> {
+        let needs_alloc = self
+            .module
+            .get_function("izel_rt_shape_alloc")
+            .is_some_and(|f| f.count_basic_blocks() == 0);
+        let needs_set = self
+            .module
+            .get_function("izel_rt_shape_set")
+            .is_some_and(|f| f.count_basic_blocks() == 0);
+        let needs_get = self
+            .module
+            .get_function("izel_rt_shape_get")
+            .is_some_and(|f| f.count_basic_blocks() == 0);
+        if !needs_alloc && !needs_set && !needs_get {
+            return Ok(());
+        }
+
+        let i32_ty = self.context.i32_type();
+        let i64_ty = self.context.i64_type();
+        let offs_arr_ty = i32_ty.array_type(8192);
+        let data_arr_ty = i64_ty.array_type(65536);
+
+        let g_next_handle = self
+            .module
+            .add_global(i32_ty, None, "__izel_aot_shapes_next_handle");
+        g_next_handle.set_initializer(&i32_ty.const_int(1, false));
+        g_next_handle.set_linkage(inkwell::module::Linkage::Internal);
+
+        let g_next_off = self
+            .module
+            .add_global(i32_ty, None, "__izel_aot_shapes_next_off");
+        g_next_off.set_initializer(&i32_ty.const_zero());
+        g_next_off.set_linkage(inkwell::module::Linkage::Internal);
+
+        let g_offs = self
+            .module
+            .add_global(offs_arr_ty, None, "__izel_aot_shapes_offs");
+        g_offs.set_initializer(&offs_arr_ty.const_zero());
+        g_offs.set_linkage(inkwell::module::Linkage::Internal);
+
+        let g_data = self
+            .module
+            .add_global(data_arr_ty, None, "__izel_aot_shapes_data");
+        g_data.set_initializer(&data_arr_ty.const_zero());
+        g_data.set_linkage(inkwell::module::Linkage::Internal);
+
+        let b = self.context.create_builder();
+        let zero64 = i64_ty.const_zero();
+
+        if needs_alloc {
+            let f = self.module.get_function("izel_rt_shape_alloc").unwrap();
+            let bb = self.context.append_basic_block(f, "entry");
+            b.position_at_end(bb);
+            let count = f.get_nth_param(0).unwrap().into_int_value();
+            let h = b
+                .build_load(i32_ty, g_next_handle.as_pointer_value(), "h")?
+                .into_int_value();
+            let off = b
+                .build_load(i32_ty, g_next_off.as_pointer_value(), "off")?
+                .into_int_value();
+            let h_next = b.build_int_add(h, i32_ty.const_int(1, false), "h_next")?;
+            let off_next = b.build_int_add(off, count, "off_next")?;
+            b.build_store(g_next_handle.as_pointer_value(), h_next)?;
+            b.build_store(g_next_off.as_pointer_value(), off_next)?;
+            let h64 = b.build_int_z_extend(h, i64_ty, "h64")?;
+            let off_ptr = unsafe {
+                b.build_in_bounds_gep(
+                    offs_arr_ty,
+                    g_offs.as_pointer_value(),
+                    &[zero64, h64],
+                    "off_ptr",
+                )?
+            };
+            b.build_store(off_ptr, off)?;
+            b.build_return(Some(&h))?;
+        }
+
+        if needs_set {
+            let f = self.module.get_function("izel_rt_shape_set").unwrap();
+            let bb = self.context.append_basic_block(f, "entry");
+            b.position_at_end(bb);
+            let handle_ptr = f.get_nth_param(0).unwrap().into_pointer_value();
+            let idx = f.get_nth_param(1).unwrap().into_int_value();
+            let val = f.get_nth_param(2).unwrap().into_int_value();
+            let h = b.build_load(i32_ty, handle_ptr, "h")?.into_int_value();
+            let h64 = b.build_int_z_extend(h, i64_ty, "h64")?;
+            let off_ptr = unsafe {
+                b.build_in_bounds_gep(
+                    offs_arr_ty,
+                    g_offs.as_pointer_value(),
+                    &[zero64, h64],
+                    "off_ptr",
+                )?
+            };
+            let base = b.build_load(i32_ty, off_ptr, "base")?.into_int_value();
+            let slot = b.build_int_add(base, idx, "slot")?;
+            let slot64 = b.build_int_z_extend(slot, i64_ty, "slot64")?;
+            let val_ptr = unsafe {
+                b.build_in_bounds_gep(
+                    data_arr_ty,
+                    g_data.as_pointer_value(),
+                    &[zero64, slot64],
+                    "val_ptr",
+                )?
+            };
+            b.build_store(val_ptr, val)?;
+            b.build_return(None)?;
+        }
+
+        if needs_get {
+            let f = self.module.get_function("izel_rt_shape_get").unwrap();
+            let bb = self.context.append_basic_block(f, "entry");
+            b.position_at_end(bb);
+            let handle_ptr = f.get_nth_param(0).unwrap().into_pointer_value();
+            let idx = f.get_nth_param(1).unwrap().into_int_value();
+            let h = b.build_load(i32_ty, handle_ptr, "h")?.into_int_value();
+            let h64 = b.build_int_z_extend(h, i64_ty, "h64")?;
+            let off_ptr = unsafe {
+                b.build_in_bounds_gep(
+                    offs_arr_ty,
+                    g_offs.as_pointer_value(),
+                    &[zero64, h64],
+                    "off_ptr",
+                )?
+            };
+            let base = b.build_load(i32_ty, off_ptr, "base")?.into_int_value();
+            let slot = b.build_int_add(base, idx, "slot")?;
+            let slot64 = b.build_int_z_extend(slot, i64_ty, "slot64")?;
+            let val_ptr = unsafe {
+                b.build_in_bounds_gep(
+                    data_arr_ty,
+                    g_data.as_pointer_value(),
+                    &[zero64, slot64],
+                    "val_ptr",
+                )?
+            };
+            let val = b.build_load(i64_ty, val_ptr, "val")?;
+            b.build_return(Some(&val))?;
+        }
+
         Ok(())
     }
 
@@ -4209,6 +4452,26 @@ mod tests {
                 vec![param(992, "s", Type::Prim(PrimType::Str))],
                 Type::Prim(PrimType::I32),
             ))),
+            HirItem::Forge(Box::new(intrinsic_forge(
+                997,
+                "nwf",
+                "native_write_file",
+                vec![
+                    param(993, "path", Type::Prim(PrimType::Str)),
+                    param(994, "content", Type::Prim(PrimType::Str)),
+                ],
+                Type::Prim(PrimType::I32),
+            ))),
+            HirItem::Forge(Box::new(intrinsic_forge(
+                998,
+                "naf",
+                "native_append_file",
+                vec![
+                    param(995, "path", Type::Prim(PrimType::Str)),
+                    param(996, "content", Type::Prim(PrimType::Str)),
+                ],
+                Type::Prim(PrimType::I32),
+            ))),
         ];
         for item in &extra_intrinsics {
             codegen.declare_item(item)?;
@@ -4864,6 +5127,62 @@ mod tests {
             .add_function("_iz_main", ctx.i64_type().fn_type(&[], false), None);
         cg_i64.ensure_c_main_wrapper().unwrap();
         assert!(cg_i64.module.get_function("main").is_some());
+    }
+
+    #[test]
+    fn ensure_c_main_wrapper_materializes_aot_shape_runtime() {
+        let ctx = Context::create();
+        let cg = Codegen::new(&ctx, "aot_shapes", "");
+        let i32_ty = ctx.i32_type();
+        let i64_ty = ctx.i64_type();
+        let ptr_ty = ctx.i8_type().ptr_type(inkwell::AddressSpace::default());
+        cg.module
+            .add_function("_iz_main", i32_ty.fn_type(&[], false), None);
+        cg.module.add_function(
+            "izel_rt_shape_alloc",
+            i32_ty.fn_type(&[i32_ty.into()], false),
+            None,
+        );
+        cg.module.add_function(
+            "izel_rt_shape_set",
+            ctx.void_type()
+                .fn_type(&[ptr_ty.into(), i32_ty.into(), i64_ty.into()], false),
+            None,
+        );
+        cg.module.add_function(
+            "izel_rt_shape_get",
+            i64_ty.fn_type(&[ptr_ty.into(), i32_ty.into()], false),
+            None,
+        );
+        cg.ensure_c_main_wrapper().unwrap();
+        let ir = cg.emit_llvm_ir();
+        assert!(ir.contains("__izel_aot_shapes_data"));
+        assert!(ir.contains("define internal i32 @izel_rt_shape_alloc"));
+        assert!(ir.contains("define internal void @izel_rt_shape_set"));
+        assert!(ir.contains("define internal i64 @izel_rt_shape_get"));
+
+        // Partial shape helper declarations cover each false branch independently
+        let cg_alloc_only = Codegen::new(&ctx, "aot_shapes_alloc_only", "");
+        cg_alloc_only
+            .module
+            .add_function("_iz_main", i32_ty.fn_type(&[], false), None);
+        cg_alloc_only.module.add_function(
+            "izel_rt_shape_alloc",
+            i32_ty.fn_type(&[i32_ty.into()], false),
+            None,
+        );
+        cg_alloc_only.ensure_c_main_wrapper().unwrap();
+
+        let cg_get_only = Codegen::new(&ctx, "aot_shapes_get_only", "");
+        cg_get_only
+            .module
+            .add_function("_iz_main", i32_ty.fn_type(&[], false), None);
+        cg_get_only.module.add_function(
+            "izel_rt_shape_get",
+            i64_ty.fn_type(&[ptr_ty.into(), i32_ty.into()], false),
+            None,
+        );
+        cg_get_only.ensure_c_main_wrapper().unwrap();
     }
 
     #[test]

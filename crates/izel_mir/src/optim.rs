@@ -270,13 +270,19 @@ impl Licm {
             }
 
             let mut loop_def_counts: HashMap<Local, usize> = HashMap::new();
-            for &node in &loop_nodes {
+            let mut outer_defs: HashSet<Local> = HashSet::new();
+            for node in body.blocks.node_indices() {
+                let in_loop = loop_nodes.contains(&node);
                 for instr in &body.blocks[node].instructions {
                     match instr {
                         Instruction::Assign(l, _)
                         | Instruction::Phi(l, _)
                         | Instruction::Call(Some(l), _, _) => {
-                            *loop_def_counts.entry(*l).or_insert(0) += 1;
+                            if in_loop {
+                                *loop_def_counts.entry(*l).or_insert(0) += 1;
+                            } else {
+                                outer_defs.insert(*l);
+                            }
                         }
                         _ => {}
                     }
@@ -294,7 +300,8 @@ impl Licm {
                         Instruction::Assign(dest, rv) if !matches!(rv, Rvalue::Ref(_, _)) => {
                             let mut used = HashSet::new();
                             collect_used_locals_rvalue(rv, &mut used);
-                            loop_def_counts.get(dest).copied().unwrap_or(0) == 1
+                            !outer_defs.contains(dest)
+                                && loop_def_counts.get(dest).copied().unwrap_or(0) == 1
                                 && used.iter().all(|l| !loop_def_counts.contains_key(l))
                         }
                         _ => false,
