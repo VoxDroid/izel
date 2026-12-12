@@ -60,6 +60,8 @@ def main():
         "zone_arena_1m": {},
         "simd_dot_4m": {},
         "selfhost_lexer_1mb": {},
+        "collatz_100k": {},
+        "stage2_selfhost_compile": {},
         "examples_jit": {},
         "sample_apps_100": {},
         "wasm_presets": {},
@@ -612,6 +614,149 @@ def main():
         results["selfhost_lexer_1mb"]["rust_O3"] = run_timed([lex_rs_bin], runs=7, expected_stdout=expected_lex)
         results["selfhost_lexer_1mb"]["python_3_11"] = run_timed(["python3", lex_py], runs=3, expected_stdout=expected_lex)
 
+
+
+        # 2i. Domain 09: Collatz 1..250,000 stopping-time sum (branchy integer control flow)
+        expected_collatz = "10753840"
+        col_iz = os.path.join(tmp, "collatz.iz")
+        with open(col_iz, "w") as f:
+            f.write(
+                "draw std/io\n"
+                "forge main() -> int {\n"
+                "    let ~total = 0\n"
+                "    let ~i = 1\n"
+                "    while i <= 100000 {\n"
+                "        let ~n = i\n"
+                "        while n != 1 {\n"
+                "            let odd = n & 1\n"
+                "            given odd == 0 {\n"
+                "                n = n >> 1\n"
+                "            }\n"
+                "            given odd == 1 {\n"
+                "                n = n * 3 + 1\n"
+                "            }\n"
+                "            total += 1\n"
+                "        }\n"
+                "        i += 1\n"
+                "    }\n"
+                "    println_int(total)\n"
+                "    give 0\n"
+                "}\n"
+            )
+        col_c = os.path.join(tmp, "collatz.c")
+        col_c_bin = os.path.join(tmp, "collatz_c")
+        with open(col_c, "w") as f:
+            f.write(
+                "#include <stdio.h>\n"
+                "#include <stdint.h>\n"
+                "int main(void) {\n"
+                "    int64_t total = 0;\n"
+                "    for (int64_t i = 1; i <= 100000; i++) {\n"
+                "        int64_t n = i;\n"
+                "        while (n != 1) {\n"
+                "            if ((n & 1) == 0) n >>= 1;\n"
+                "            else n = n * 3 + 1;\n"
+                "            total++;\n"
+                "        }\n"
+                "    }\n"
+                "    printf(\"%lld\\n\", (long long)total);\n"
+                "    return 0;\n"
+                "}\n"
+            )
+        subprocess.run(["clang", "-O3", col_c, "-o", col_c_bin], check=True)
+        col_rs = os.path.join(tmp, "collatz.rs")
+        col_rs_bin = os.path.join(tmp, "collatz_rs")
+        with open(col_rs, "w") as f:
+            f.write(
+                "fn main() {\n"
+                "    let mut total: i64 = 0;\n"
+                "    for i in 1i64..=100000 {\n"
+                "        let mut n = i;\n"
+                "        while n != 1 {\n"
+                "            if (n & 1) == 0 { n >>= 1; } else { n = n * 3 + 1; }\n"
+                "            total += 1;\n"
+                "        }\n"
+                "    }\n"
+                "    println!(\"{}\", total);\n"
+                "}\n"
+            )
+        subprocess.run(["rustc", "-C", "opt-level=3", col_rs, "-o", col_rs_bin], check=True)
+        col_py = os.path.join(tmp, "collatz.py")
+        with open(col_py, "w") as f:
+            f.write(
+                "total = 0\n"
+                "for i in range(1, 100001):\n"
+                "    n = i\n"
+                "    while n != 1:\n"
+                "        n = n >> 1 if (n & 1) == 0 else n * 3 + 1\n"
+                "        total += 1\n"
+                "print(total)\n"
+            )
+        col_iz_bin = os.path.join(tmp, "collatz_izel")
+        subprocess.run([IZELC, col_iz, "-O", "3", "-o", col_iz_bin], check=True, capture_output=True)
+        results["collatz_100k"]["expected"] = expected_collatz
+        results["collatz_100k"]["izel_aot_O3"] = run_timed([col_iz_bin], runs=7, expected_stdout=expected_collatz)
+        results["collatz_100k"]["c_clang17_O3"] = run_timed([col_c_bin], runs=7, expected_stdout=expected_collatz)
+        results["collatz_100k"]["rust_O3"] = run_timed([col_rs_bin], runs=7, expected_stdout=expected_collatz)
+        results["collatz_100k"]["python_3_11"] = run_timed(["python3", col_py], runs=1, warmup=0, expected_stdout=expected_collatz)
+
+        # 2j. Domain 10: Stage-2 Self-Hosted Compiler Frontend -> LLVM IR Emission Speed
+        stage2_bin = os.path.join(tmp, "izelc_stage2")
+        subprocess.run([IZELC, os.path.join(REPO_ROOT, "compiler", "izelc.iz"), "-O", "3", "-o", stage2_bin], check=True, capture_output=True)
+        prog_iz = os.path.join(tmp, "stage2_prog.iz")
+        prog_ll = os.path.join(tmp, "stage2_prog.ll")
+        with open(prog_iz, "w") as f:
+            f.write(
+                "forge fib(n: int) -> int {\n"
+                "    given n <= 1 { give n }\n"
+                "    give fib(n - 1) + fib(n - 2)\n"
+                "}\n"
+                "forge gcd(a: int, b: int) -> int {\n"
+                "    while b != 0 { let ~t = a % b; a = b; b = t }\n"
+                "    give a\n"
+                "}\n"
+                "forge main() -> int {\n"
+                "    println_int(fib(30))\n"
+                "    println_int(gcd(1071, 462))\n"
+                "    give 0\n"
+                "}\n"
+            )
+        prog_c = os.path.join(tmp, "stage2_prog.c")
+        prog_c_ll = os.path.join(tmp, "stage2_prog_c.ll")
+        with open(prog_c, "w") as f:
+            f.write(
+                "#include <stdio.h>\n"
+                "long fib(long n) { return n <= 1 ? n : fib(n - 1) + fib(n - 2); }\n"
+                "long gcd(long a, long b) { while (b != 0) { long t = a % b; a = b; b = t; } return a; }\n"
+                "int main(void) { printf(\"%ld\\n%ld\\n\", fib(30), gcd(1071, 462)); return 0; }\n"
+            )
+        prog_rs = os.path.join(tmp, "stage2_prog.rs")
+        prog_rs_ll = os.path.join(tmp, "stage2_prog_rs.ll")
+        with open(prog_rs, "w") as f:
+            f.write(
+                "fn fib(n: i64) -> i64 { if n <= 1 { n } else { fib(n - 1) + fib(n - 2) } }\n"
+                "fn gcd(mut a: i64, mut b: i64) -> i64 { while b != 0 { let t = a % b; a = b; b = t; } a }\n"
+                "fn main() { println!(\"{}\n{}\", fib(30), gcd(1071, 462)); }\n"
+            )
+        prog_py = os.path.join(tmp, "stage2_prog_compile.py")
+        with open(prog_py, "w") as f:
+            f.write(
+                "import py_compile, sys\n"
+                "py_compile.compile(sys.argv[1], doraise=True)\n"
+            )
+        prog_py_src = os.path.join(tmp, "stage2_prog_src.py")
+        with open(prog_py_src, "w") as f:
+            f.write(
+                "def fib(n): return n if n <= 1 else fib(n - 1) + fib(n - 2)\n"
+                "def gcd(a, b):\n"
+                "    while b != 0: a, b = b, a % b\n"
+                "    return a\n"
+                "print(fib(30)); print(gcd(1071, 462))\n"
+            )
+        results["stage2_selfhost_compile"]["izel_aot_O3"] = run_timed([stage2_bin, prog_iz, prog_ll], runs=7)
+        results["stage2_selfhost_compile"]["c_clang17_O3"] = run_timed(["clang", "-O3", "-S", "-emit-llvm", prog_c, "-o", prog_c_ll], runs=7)
+        results["stage2_selfhost_compile"]["rust_O3"] = run_timed(["rustc", "-C", "opt-level=3", "--emit=llvm-ir", prog_rs, "-o", prog_rs_ll], runs=5)
+        results["stage2_selfhost_compile"]["python_3_11"] = run_timed(["python3", prog_py, prog_py_src], runs=7)
 
         # 3. Compiler + JIT execution latency on key Izel examples
         for ex in [
