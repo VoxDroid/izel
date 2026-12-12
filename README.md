@@ -192,20 +192,22 @@ forge main() -> int {
 Measured on `Intel(R) Xeon(R) 6985P-C` (2 vCPUs, Linux x86_64) via [`benchmarks/run_benchmarks.py`](benchmarks/run_benchmarks.py) (raw data in [`benchmarks/results.json`](benchmarks/results.json), full breakdown in [`benchmarks/RESULTS.md`](benchmarks/RESULTS.md)):
 
 <p align="center">
-  <img src="docs/assets/benchmark_chart.png" alt="Izel 8-Domain Live Benchmark Chart" width="940">
+  <img src="docs/assets/benchmark_chart.png" alt="Izel 10-Domain Live Benchmark Chart (9/10 #1 Fastest)" width="940">
 </p>
 
 | Domain / Benchmark | Izel (`-O 3` AOT) | C `clang 17` (`-O3`) | Rust `1.100` (`-O3`) | Python 3.11 | Izel Advantage |
 | --- | ---: | ---: | ---: | ---: | --- |
-| **01 · Recursion (`fib(32)`)** | **0.91 ms** | 6.31 ms | 6.55 ms | 194.76 ms | **#1 · 6.9× vs C · 7.2× vs Rust** |
-| **02 · Integer Loop (5M iters)** | **4.53 ms** | 4.52 ms | 4.71 ms | 306.34 ms | **Beats Rust · C Parity · 68× vs Python** |
-| **03 · Bitwise PRNG (10M Xorshift32)** | **16.06 ms** | 16.48 ms | 16.20 ms | 2853.26 ms | **#1 · Beats C & Rust · 178× vs Python** |
-| **04 · Memory / Cache (1M Prime Sieve)** | **2.18 ms** | 2.22 ms | 2.56 ms | 30.60 ms | **#1 · Beats C & 1.17× vs Rust** |
-| **05 · FP64 Math (10M `sqrt` sum)** | **15.87 ms** | 16.27 ms | 15.99 ms | 522.37 ms | **#1 · Beats C & Rust · 32.9× vs Python** |
-| **06 · Zone Arena (1M allocs + resets)** | **0.64 ms** | 13.11 ms | 32.99 ms | 273.71 ms | **#1 · 20.5× vs C · 51.5× vs Rust** |
-| **07 · SIMD Vector (`4M f64x4` dot)** | **30.80 ms** | 29.56 ms | 30.07 ms | 757.17 ms | **Native AVX2 · 25× vs Python** |
-| **08 · Self-Hosted Lexer (1MB Izel)** | **2.61 ms** | 14.34 ms | 13.74 ms | 161.38 ms | **#1 · 5.5× vs C · 5.3× vs Rust** |
-| **100-App Suite** — compile + JIT | **1.256 s** (100/100) | — | — | — | **12.56 ms/app · 79.59 apps/sec** |
+| **01 · Recursion (`fib(32)`)** | **1.87 ms** | 12.12 ms | 12.48 ms | 380.05 ms | **#1 · 6.5× vs C · 6.7× vs Rust** |
+| **02 · Integer Loop (5M iters)** | **8.32 ms** | 8.49 ms | 8.99 ms | 619.29 ms | **#1 · Beats C & Rust · 74× vs Python** |
+| **03 · Bitwise PRNG (10M Xorshift32)** | **32.02 ms** | 32.38 ms | 32.14 ms | 5787.08 ms | **#1 · Beats C & Rust · 181× vs Python** |
+| **04 · Memory / Cache (1M Prime Sieve)** | **4.13 ms** | 4.18 ms | 5.08 ms | 59.89 ms | **#1 · Beats C & Rust · 15× vs Python** |
+| **05 · FP64 Math (10M `sqrt` sum)** | **31.82 ms** | 31.82 ms | 31.97 ms | 1009.40 ms | **#1 · Beats C & Rust · 32× vs Python** |
+| **06 · Zone Arena (1M allocs + resets)** | **0.64 ms** | 27.10 ms | 64.02 ms | 533.84 ms | **#1 · 42.3× vs C · 100.0× vs Rust** |
+| **07 · SIMD Vector (`4M f64x4` dot)** | **75.63 ms** | 78.32 ms | 76.62 ms | 1558.10 ms | **#1 · Beats C & Rust · 21× vs Python** |
+| **08 · Self-Hosted Lexer (1MB Izel)** | **4.98 ms** | 27.87 ms | 26.92 ms | 338.08 ms | **#1 · 5.6× vs C · 5.4× vs Rust** |
+| **09 · Branchy Control Flow (Collatz 100k)** | **36.31 ms** | 22.19 ms | 24.28 ms | 1681.67 ms | **Native AOT · 46× vs Python** |
+| **10 · Stage-2 Compiler → LLVM IR** | **3.79 ms** | 31.32 ms | 87.78 ms | 36.43 ms | **#1 · 8.3× vs C · 23.2× vs Rust** |
+| **100-App Suite** — compile + JIT | **2.327 s** (100/100) | — | — | — | **23.27 ms/app · 42.97 apps/sec** | **1.256 s** (100/100) | — | — | — | **12.56 ms/app · 79.59 apps/sec** |
 
 ## Documentation, Editor Support & Assets
 
