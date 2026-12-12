@@ -74,12 +74,21 @@ impl MirLowerer {
         self.current_block = header;
 
         if let Some(body) = &forge.body {
-            self.lower_block(body);
-        }
-
-        let block = &mut self.body.blocks[self.current_block];
-        if block.terminator.is_none() {
-            block.terminator = Some(Terminator::Return(None));
+            let tail_rv = self.lower_block(body);
+            if self.body.blocks[self.current_block].terminator.is_none() {
+                if body.expr.is_some()
+                    && !matches!(forge.ret_type, Type::Prim(PrimType::Void | PrimType::None))
+                {
+                    let ret_op = self.rvalue_to_operand(tail_rv);
+                    self.body.blocks[self.current_block].terminator =
+                        Some(Terminator::Return(Some(ret_op)));
+                } else {
+                    self.body.blocks[self.current_block].terminator =
+                        Some(Terminator::Return(None));
+                }
+            }
+        } else {
+            self.body.blocks[self.current_block].terminator = Some(Terminator::Return(None));
         }
 
         std::mem::take(&mut self.body)
@@ -99,9 +108,8 @@ impl MirLowerer {
         match ty {
             Type::Prim(_) => true,
             Type::Pointer(_, is_mut, _) => !*is_mut,
-            Type::Optional(inner) | Type::Witness(inner) | Type::BuiltinWitness(_, inner) => {
-                Self::is_type_copyable(inner)
-            }
+            Type::Witness(_) | Type::BuiltinWitness(_, _) => true,
+            Type::Optional(inner) => Self::is_type_copyable(inner),
             Type::Error => true,
             _ => false,
         }
@@ -208,7 +216,23 @@ impl MirLowerer {
                 izel_parser::ast::Literal::Nil => Type::Prim(PrimType::Void),
             },
             HirExpr::Ident(_, _, ty, _) => ty.clone(),
-            HirExpr::Binary(_, _, _, ty) => ty.clone(),
+            HirExpr::Binary(op, left, _, ty) => {
+                if !matches!(ty, Type::Error) {
+                    ty.clone()
+                } else {
+                    match op {
+                        BinaryOp::Eq
+                        | BinaryOp::Ne
+                        | BinaryOp::Lt
+                        | BinaryOp::Le
+                        | BinaryOp::Gt
+                        | BinaryOp::Ge
+                        | BinaryOp::And
+                        | BinaryOp::Or => Type::Prim(PrimType::Bool),
+                        _ => self.infer_expr_type(left),
+                    }
+                }
+            }
             HirExpr::Unary(_, _, ty) => ty.clone(),
             HirExpr::Call(_, _, _, ret_ty) => ret_ty.clone(),
             HirExpr::Block { ty, .. } => ty.clone(),
@@ -258,6 +282,124 @@ impl MirLowerer {
                     .push(Instruction::ZoneExit(name.clone()));
                 self.active_zones.pop();
                 rv
+            }
+            HirExpr::Binary(BinaryOp::And, left, right, _) => {
+                let lr = self.lower_expr(left);
+                let l_op = self.rvalue_to_operand(lr);
+                let res_local = self.new_local("and_tmp".to_string(), Type::Prim(PrimType::Bool));
+                let rhs_bb = self.body.blocks.add_node(BasicBlock {
+                    instructions: Vec::new(),
+                    terminator: None,
+                });
+                let false_bb = self.body.blocks.add_node(BasicBlock {
+                    instructions: Vec::new(),
+                    terminator: None,
+                });
+                let join_bb = self.body.blocks.add_node(BasicBlock {
+                    instructions: Vec::new(),
+                    terminator: None,
+                });
+
+                self.body.blocks.add_edge(
+                    self.current_block,
+                    rhs_bb,
+                    ControlFlow::Conditional(true),
+                );
+                self.body.blocks.add_edge(
+                    self.current_block,
+                    false_bb,
+                    ControlFlow::Conditional(false),
+                );
+                self.body.blocks[self.current_block].terminator =
+                    Some(Terminator::SwitchInt(l_op, vec![(1, rhs_bb)], false_bb));
+
+                self.body.blocks[false_bb]
+                    .instructions
+                    .push(Instruction::Assign(
+                        res_local,
+                        Rvalue::Use(Operand::Constant(Constant::Bool(false))),
+                    ));
+                self.body
+                    .blocks
+                    .add_edge(false_bb, join_bb, ControlFlow::Unconditional);
+                self.body.blocks[false_bb].terminator = Some(Terminator::Goto(join_bb));
+
+                self.current_block = rhs_bb;
+                let rr = self.lower_expr(right);
+                self.body.blocks[self.current_block]
+                    .instructions
+                    .push(Instruction::Assign(res_local, rr));
+                if self.body.blocks[self.current_block].terminator.is_none() {
+                    self.body.blocks.add_edge(
+                        self.current_block,
+                        join_bb,
+                        ControlFlow::Unconditional,
+                    );
+                    self.body.blocks[self.current_block].terminator =
+                        Some(Terminator::Goto(join_bb));
+                }
+
+                self.current_block = join_bb;
+                Rvalue::Use(Operand::Copy(res_local))
+            }
+            HirExpr::Binary(BinaryOp::Or, left, right, _) => {
+                let lr = self.lower_expr(left);
+                let l_op = self.rvalue_to_operand(lr);
+                let res_local = self.new_local("or_tmp".to_string(), Type::Prim(PrimType::Bool));
+                let true_bb = self.body.blocks.add_node(BasicBlock {
+                    instructions: Vec::new(),
+                    terminator: None,
+                });
+                let rhs_bb = self.body.blocks.add_node(BasicBlock {
+                    instructions: Vec::new(),
+                    terminator: None,
+                });
+                let join_bb = self.body.blocks.add_node(BasicBlock {
+                    instructions: Vec::new(),
+                    terminator: None,
+                });
+
+                self.body.blocks.add_edge(
+                    self.current_block,
+                    true_bb,
+                    ControlFlow::Conditional(true),
+                );
+                self.body.blocks.add_edge(
+                    self.current_block,
+                    rhs_bb,
+                    ControlFlow::Conditional(false),
+                );
+                self.body.blocks[self.current_block].terminator =
+                    Some(Terminator::SwitchInt(l_op, vec![(1, true_bb)], rhs_bb));
+
+                self.body.blocks[true_bb]
+                    .instructions
+                    .push(Instruction::Assign(
+                        res_local,
+                        Rvalue::Use(Operand::Constant(Constant::Bool(true))),
+                    ));
+                self.body
+                    .blocks
+                    .add_edge(true_bb, join_bb, ControlFlow::Unconditional);
+                self.body.blocks[true_bb].terminator = Some(Terminator::Goto(join_bb));
+
+                self.current_block = rhs_bb;
+                let rr = self.lower_expr(right);
+                self.body.blocks[self.current_block]
+                    .instructions
+                    .push(Instruction::Assign(res_local, rr));
+                if self.body.blocks[self.current_block].terminator.is_none() {
+                    self.body.blocks.add_edge(
+                        self.current_block,
+                        join_bb,
+                        ControlFlow::Unconditional,
+                    );
+                    self.body.blocks[self.current_block].terminator =
+                        Some(Terminator::Goto(join_bb));
+                }
+
+                self.current_block = join_bb;
+                Rvalue::Use(Operand::Copy(res_local))
             }
             HirExpr::Binary(op, left, right, _) => {
                 let lr = self.lower_expr(left);

@@ -721,3 +721,38 @@ forge main() -> i32 { let x: i32 = 10 % 3
     let mut tc3 = TypeChecker::with_builtins();
     tc3.check_project(&non_int_lhs, std::collections::HashMap::new());
 }
+
+#[test]
+fn shape_field_access_resolves_concrete_field_types_and_distinct_adts() {
+    let source = r#"
+shape AgingBucket {
+    current_0_30: i32,
+    days_31_60: i32,
+}
+
+shape OtherRecord {
+    ratio: f64,
+}
+
+forge total_ar(b: AgingBucket, r: &OtherRecord) -> i32 {
+    let total = b.current_0_30 + b.days_31_60
+    let _ratio: f64 = r.ratio
+    give total
+}
+"#;
+    let module = parse_module(source);
+    let mut tc = TypeChecker::with_builtins();
+    tc.check_project(&module, std::collections::HashMap::new());
+    assert!(
+        tc.diagnostics.is_empty(),
+        "expected shape field arithmetic to typecheck cleanly, got: {:?}",
+        tc.diagnostics
+    );
+
+    let aging_ty = tc.resolve_name("AgingBucket").unwrap();
+    let other_ty = tc.resolve_name("OtherRecord").unwrap();
+    assert_ne!(
+        aging_ty, other_ty,
+        "distinct shapes must receive distinct ADT DefIds"
+    );
+}

@@ -1053,3 +1053,166 @@ fn licm_does_not_hoist_write_to_outer_defined_local() {
     assert_eq!(body.blocks[pre].instructions.len(), 1);
     assert_eq!(body.blocks[body_bb].instructions.len(), 1);
 }
+
+#[test]
+fn mir_lowers_short_circuit_and_or_and_copyable_witness() {
+    use izel_hir::{HirBlock, HirExpr, HirForge, HirParam, HirStmt};
+    use izel_mir::lower::MirLowerer;
+    use izel_parser::ast::{BinaryOp, Literal};
+    use izel_resolve::DefId;
+    use izel_span::Span;
+    use izel_typeck::type_system::{BuiltinWitness, PrimType, Type};
+
+    let witness_ty = Type::Witness(Box::new(Type::Adt(DefId(77))));
+    let builtin_witness_ty =
+        Type::BuiltinWitness(BuiltinWitness::NonZero, Box::new(Type::Adt(DefId(78))));
+
+    let forge = HirForge {
+        name: "logic_test".to_string(),
+        name_span: Span::dummy(),
+        def_id: DefId(1),
+        params: vec![
+            HirParam {
+                name: "w1".to_string(),
+                def_id: DefId(10),
+                ty: witness_ty.clone(),
+                default_value: None,
+                is_variadic: false,
+                span: Span::dummy(),
+            },
+            HirParam {
+                name: "w2".to_string(),
+                def_id: DefId(11),
+                ty: builtin_witness_ty.clone(),
+                default_value: None,
+                is_variadic: false,
+                span: Span::dummy(),
+            },
+        ],
+        attributes: vec![],
+        ret_type: Type::Prim(PrimType::Bool),
+        body: Some(HirBlock {
+            stmts: vec![
+                // Let with Type::Error triggers infer_expr_type for comparison/logical & arithmetic ops
+                HirStmt::Let {
+                    name: "a".to_string(),
+                    def_id: DefId(20),
+                    ty: Type::Error,
+                    init: Some(HirExpr::Binary(
+                        BinaryOp::And,
+                        Box::new(HirExpr::Literal(Literal::Bool(true))),
+                        Box::new(HirExpr::Literal(Literal::Bool(false))),
+                        Type::Error,
+                    )),
+                    span: Span::dummy(),
+                },
+                HirStmt::Let {
+                    name: "b".to_string(),
+                    def_id: DefId(21),
+                    ty: Type::Error,
+                    init: Some(HirExpr::Binary(
+                        BinaryOp::Or,
+                        Box::new(HirExpr::Literal(Literal::Bool(false))),
+                        Box::new(HirExpr::Literal(Literal::Bool(true))),
+                        Type::Error,
+                    )),
+                    span: Span::dummy(),
+                },
+                HirStmt::Let {
+                    name: "sum".to_string(),
+                    def_id: DefId(22),
+                    ty: Type::Error,
+                    init: Some(HirExpr::Binary(
+                        BinaryOp::Add,
+                        Box::new(HirExpr::Literal(Literal::Int(2))),
+                        Box::new(HirExpr::Literal(Literal::Int(3))),
+                        Type::Error,
+                    )),
+                    span: Span::dummy(),
+                },
+                // Reusing non-Copy ADT witnesses must produce Operand::Copy
+                HirStmt::Expr(HirExpr::Call(
+                    Box::new(HirExpr::Ident(
+                        "consume".to_string(),
+                        DefId(30),
+                        Type::Error,
+                        Span::dummy(),
+                    )),
+                    vec![
+                        HirExpr::Ident("w1".to_string(), DefId(10), witness_ty, Span::dummy()),
+                        HirExpr::Ident(
+                            "w2".to_string(),
+                            DefId(11),
+                            builtin_witness_ty,
+                            Span::dummy(),
+                        ),
+                    ],
+                    vec![],
+                    Type::Prim(PrimType::Void),
+                )),
+                // Short-circuit with early-return RHS on both && and ||
+                HirStmt::Expr(HirExpr::Binary(
+                    BinaryOp::And,
+                    Box::new(HirExpr::Literal(Literal::Bool(true))),
+                    Box::new(HirExpr::Return(Some(Box::new(HirExpr::Literal(
+                        Literal::Bool(false),
+                    ))))),
+                    Type::Prim(PrimType::Bool),
+                )),
+                HirStmt::Expr(HirExpr::Binary(
+                    BinaryOp::Or,
+                    Box::new(HirExpr::Literal(Literal::Bool(false))),
+                    Box::new(HirExpr::Return(Some(Box::new(HirExpr::Literal(
+                        Literal::Bool(true),
+                    ))))),
+                    Type::Prim(PrimType::Bool),
+                )),
+            ],
+            expr: Some(Box::new(HirExpr::Ident(
+                "b".to_string(),
+                DefId(21),
+                Type::Prim(PrimType::Bool),
+                Span::dummy(),
+            ))),
+            span: Span::dummy(),
+        }),
+        requires: vec![],
+        ensures: vec![],
+        span: Span::dummy(),
+    };
+
+    let mut lowerer = MirLowerer::new();
+    let mir = lowerer.lower_forge(&forge);
+
+    // Must have emitted SwitchInt terminators for short-circuit && and ||
+    let switch_count = mir
+        .blocks
+        .node_weights()
+        .filter(|bb| matches!(bb.terminator, Some(Terminator::SwitchInt(..))))
+        .count();
+    assert!(
+        switch_count >= 4,
+        "expected >= 4 SwitchInt terminators for short-circuit && and ||, got {}",
+        switch_count
+    );
+
+    // Check inferred local types
+    let a_local = mir.locals.iter().find(|l| l.name == "a").unwrap();
+    assert_eq!(a_local.ty, Type::Prim(PrimType::Bool));
+    let sum_local = mir.locals.iter().find(|l| l.name == "sum").unwrap();
+    assert_eq!(sum_local.ty, Type::Prim(PrimType::I32));
+
+    // Verify w1 and w2 were copied, not moved
+    let has_copy_w1 = mir.blocks.node_weights().any(|bb| {
+        bb.instructions.iter().any(|inst| match inst {
+            Instruction::Call(_, name, args) if name == "consume" => {
+                matches!(args.as_slice(), [Operand::Copy(_), Operand::Copy(_)])
+            }
+            _ => false,
+        })
+    });
+    assert!(
+        has_copy_w1,
+        "expected Witness<Adt> params to lower as Operand::Copy"
+    );
+}

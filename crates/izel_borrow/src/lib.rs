@@ -493,9 +493,8 @@ impl BorrowChecker {
         match ty {
             Type::Prim(_) => true,
             Type::Pointer(_, is_mut, _) => !*is_mut, // Shared pointers are copyable, mutable ones are NOT
-            Type::Optional(inner) | Type::Witness(inner) | Type::BuiltinWitness(_, inner) => {
-                self.is_type_copyable(inner)
-            }
+            Type::Witness(_) | Type::BuiltinWitness(_, _) => true, // Zero-cost erased proof tokens are always copyable
+            Type::Optional(inner) => self.is_type_copyable(inner),
             Type::Error => true, // Treat errors as copyable to avoid cascading errors
             _ => false,
         }
