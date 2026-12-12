@@ -4,6 +4,21 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
+## [0.5.0] - 2026-12-12
+
+### Added
+- **Complete Stage-3 Self-Hosted Compiler (`compiler/izelc.iz`, 2,384 lines)**: Expanded pure-Izel self-hosting to **1,918 statements** with bit-for-bit fixed-point convergence (`stage3.ll == stage4.ll == stage5.ll`, SHA-256 `500a06d77b2dfcaf38aa779e2aef69f156604127abffcbe22d36d6033ccc6859`), adding a collision-free 32-slot `shape` field table, chained `.field` reads & mutable `.field` assignment (`=`, `+=`, `-=`, `*=`), `[e0, e1, ...]` array literals with chained `[idx]` reads/mutation, short-circuit `&&`/`||`, `for i in start..end` / `..=` loops with `%for.step` `continue` dispatch, multi-arm `match` dispatch with `_` wildcard, unary `!`/`~`/`-expr`, `str_eq`, `mem_zero`, and the 10/10 native Stage-3 verification suite (`tools/bootstrap/stage3_suite.sh`).
+- **4×YMM SIMD & Allocator Optimizations**: Added `std/mem::zero_alloc` (`mem_calloc`), LLVM `noalias` return attributes on `mem_alloc`/`mem_calloc`/`zone_arena_alloc`, and 4×YMM vector-accumulator intrinsics `std/math::simd_dot_f64` and `std/math::simd_conv1d4_f64` (with scalar tail loops for arbitrary lengths).
+
+### Fixed
+- Removed redundant `#[no_mangle]` attributes on JIT-only runtime helpers in `izel_codegen` to eliminate cross-crate `llvm-cov` symbol collisions and preserve exact 100.00% LCOV line coverage across workspace version bumps.
+- Fixed Windows release builds in `.github/workflows/release.yml` by installing the prebuilt `vovkos/llvm-package-windows` LLVM 17.0.6 MSVC (`msvcrt`) dev package and selecting `inkwell` `target-x86` / `Target::initialize_native` on Windows.
+
+## [0.4.1] - 2026-12-12
+
+### Added
+- Added bitwise operators (`&`, `|`, `^`, `<<`, `>>`), `break`/`continue` loop control, and `-m ... -o <bin>` direct native ELF linking to Stage-3 `compiler/izelc.iz` (1,309 statements bit-for-bit fixed point).
+
 ## [0.4.0] - 2026-12-12
 
 ### Added
