@@ -137,6 +137,24 @@ forge classify_word(src: str, start: int, end: int) -> int {
                 }
             }
         }
+        // "else"
+        given str_byte_at(src, start) == 101 {
+            given str_byte_at(src, start + 1) == 108 {
+                given str_byte_at(src, start + 2) == 115 {
+                    given str_byte_at(src, start + 3) == 101 { give -8 }
+                }
+            }
+        }
+    }
+    // "println"
+    given len == 7 {
+        given str_byte_at(src, start) == 112 {
+            given str_byte_at(src, start + 1) == 114 {
+                given str_byte_at(src, start + 5) == 108 {
+                    given str_byte_at(src, start + 6) == 110 { give -9 }
+                }
+            }
+        }
     }
     // "println_int"
     given len == 11 {
@@ -194,11 +212,43 @@ forge lex_into_arena(src: str, arena: *u8) -> int {
             let start = pos
             let ~kind = 3
             let ~val = c
-            given is_digit(c) == 1 {
-                pos = scan_int(src, len, start)
-                kind = 2
-                val = parse_int_slice(src, start, pos)
-                handled = 1
+            // String literal "..." -> kind = 5, start/end = inner bytes
+            given c == 34 {
+                pos += 1
+                let str_start = pos
+                let ~in_str = 1
+                while in_str == 1 {
+                    given pos >= len {
+                        in_str = 0
+                    }
+                    given in_str == 1 {
+                        given str_byte_at(src, pos) == 34 {
+                            in_str = 0
+                        }
+                        given in_str == 1 {
+                            pos += 1
+                        }
+                    }
+                }
+                let str_end = pos
+                given pos < len {
+                    pos += 1
+                }
+                let slot_s = zone_alloc(arena, 16)
+                write_i32(slot_s, 0, 5)
+                write_i32(slot_s, 1, str_start)
+                write_i32(slot_s, 2, str_end)
+                write_i32(slot_s, 3, str_end - str_start)
+                toks += 1
+                handled = 2
+            }
+            given handled == 0 {
+                given is_digit(c) == 1 {
+                    pos = scan_int(src, len, start)
+                    kind = 2
+                    val = parse_int_slice(src, start, pos)
+                    handled = 1
+                }
             }
             given handled == 0 {
                 given is_alnum(c) == 1 {
@@ -220,17 +270,21 @@ forge lex_into_arena(src: str, arena: *u8) -> int {
                     given handled == 0 { given c == 45 { given n == 61 { kind = 4; val = 6; pos += 2; handled = 1 } } }
                     given handled == 0 { given c == 42 { given n == 61 { kind = 4; val = 7; pos += 2; handled = 1 } } }
                     given handled == 0 { given c == 45 { given n == 62 { kind = 4; val = 8; pos += 2; handled = 1 } } }
+                    given handled == 0 { given c == 60 { given n == 60 { kind = 4; val = 9; pos += 2; handled = 1 } } }
+                    given handled == 0 { given c == 62 { given n == 62 { kind = 4; val = 10; pos += 2; handled = 1 } } }
                 }
             }
             given handled == 0 {
                 pos += 1
             }
-            let slot = zone_alloc(arena, 16)
-            write_i32(slot, 0, kind)
-            write_i32(slot, 1, start)
-            write_i32(slot, 2, pos)
-            write_i32(slot, 3, val)
-            toks += 1
+            given handled != 2 {
+                let slot = zone_alloc(arena, 16)
+                write_i32(slot, 0, kind)
+                write_i32(slot, 1, start)
+                write_i32(slot, 2, pos)
+                write_i32(slot, 3, val)
+                toks += 1
+            }
         }
     }
     give toks
@@ -496,6 +550,13 @@ forge emit_add_expr(toks: *u8, st: *u8, out_path: str) -> int {
             given k == 3 {
                 given v == 43 { matched = 1 }
                 given v == 45 { matched = 2 }
+                given v == 38 { matched = 3 }
+                given v == 124 { matched = 4 }
+                given v == 94 { matched = 5 }
+            }
+            given k == 4 {
+                given v == 9 { matched = 6 }
+                given v == 10 { matched = 7 }
             }
             given matched == 0 {
                 more = 0
@@ -508,6 +569,11 @@ forge emit_add_expr(toks: *u8, st: *u8, out_path: str) -> int {
                 emit_reg(out_path, dst)
                 given matched == 1 { native_append_file(out_path, " = add i64 ") }
                 given matched == 2 { native_append_file(out_path, " = sub i64 ") }
+                given matched == 3 { native_append_file(out_path, " = and i64 ") }
+                given matched == 4 { native_append_file(out_path, " = or i64 ") }
+                given matched == 5 { native_append_file(out_path, " = xor i64 ") }
+                given matched == 6 { native_append_file(out_path, " = shl i64 ") }
+                given matched == 7 { native_append_file(out_path, " = ashr i64 ") }
                 emit_reg(out_path, lhs)
                 native_append_file(out_path, ", ")
                 emit_reg(out_path, rhs)
@@ -696,7 +762,7 @@ forge emit_block_stmts(toks: *u8, st: *u8, out_path: str) -> int {
                         }
                     }
                 }
-                // 3. given <expr> { <stmts> }
+                // 3. given <expr> { <stmts> } [else { <stmts> }]
                 given done_stmt == 0 {
                     given k == 1 {
                         given v == -4 {
@@ -713,7 +779,7 @@ forge emit_block_stmts(toks: *u8, st: *u8, out_path: str) -> int {
                             emit_reg(out_path, cond_i1)
                             native_append_file(out_path, ", label %if.then.")
                             native_append_file(out_path, lbl_s)
-                            native_append_file(out_path, ", label %if.end.")
+                            native_append_file(out_path, ", label %if.else.")
                             native_append_file(out_path, lbl_s)
                             native_append_file(out_path, "\nif.then.")
                             native_append_file(out_path, lbl_s)
@@ -729,10 +795,72 @@ forge emit_block_stmts(toks: *u8, st: *u8, out_path: str) -> int {
                             emit_block_stmts(toks, st, out_path)
                             native_append_file(out_path, "  br label %if.end.")
                             native_append_file(out_path, lbl_s)
+                            native_append_file(out_path, "\nif.else.")
+                            native_append_file(out_path, lbl_s)
+                            native_append_file(out_path, ":\n")
+                            let p_else = read_i32(st, 0)
+                            given p_else < count {
+                                given read_i32(toks, p_else * 4) == 1 {
+                                    given read_i32(toks, p_else * 4 + 3) == -8 {
+                                        let ~pe = p_else + 1
+                                        given pe < count {
+                                            given read_i32(toks, pe * 4) == 3 {
+                                                given read_i32(toks, pe * 4 + 3) == 123 {
+                                                    pe += 1
+                                                }
+                                            }
+                                        }
+                                        write_i32(st, 0, pe)
+                                        emit_block_stmts(toks, st, out_path)
+                                    }
+                                }
+                            }
+                            native_append_file(out_path, "  br label %if.end.")
+                            native_append_file(out_path, lbl_s)
                             native_append_file(out_path, "\nif.end.")
                             native_append_file(out_path, lbl_s)
                             native_append_file(out_path, ":\n")
                             free_str(lbl_s)
+                            write_i32(st, 6, read_i32(st, 6) + 1)
+                            done_stmt = 1
+                        }
+                    }
+                }
+                // 3b. println("...") -> emits @puts(@.str.<tok_idx>)
+                given done_stmt == 0 {
+                    given k == 1 {
+                        given v == -9 {
+                            let ~p = pos + 1
+                            given p < count {
+                                given read_i32(toks, p * 4) == 3 {
+                                    given read_i32(toks, p * 4 + 3) == 40 {
+                                        p += 1
+                                    }
+                                }
+                            }
+                            let str_tok_idx = p
+                            given p < count {
+                                given read_i32(toks, p * 4) == 5 {
+                                    p += 1
+                                }
+                            }
+                            given p < count {
+                                given read_i32(toks, p * 4) == 3 {
+                                    given read_i32(toks, p * 4 + 3) == 41 {
+                                        p += 1
+                                    }
+                                }
+                            }
+                            write_i32(st, 0, p)
+                            let pr = next_tmp(st)
+                            let idx_s = to_str(str_tok_idx)
+                            native_append_file(out_path, "  ")
+                            emit_reg(out_path, pr)
+                            native_append_file(out_path, " = call i32 @puts(ptr @.str.")
+                            native_append_file(out_path, idx_s)
+                            native_append_file(out_path, ")\n")
+                            free_str(idx_s)
+                            write_i32(st, 5, 1)
                             write_i32(st, 6, read_i32(st, 6) + 1)
                             done_stmt = 1
                         }
@@ -1034,7 +1162,36 @@ forge compile_source_to_ir(src: str, out_path: str) -> int {
     write_i32(st, 6, 0)
     write_i32(st, 7, 1)
 
-    let rc = native_write_file(out_path, "@.fmt = private unnamed_addr constant [5 x i8] [i8 37, i8 108, i8 100, i8 10, i8 0]\ndeclare i32 @printf(ptr, ...)\n")
+    let rc = native_write_file(out_path, "@.fmt = private unnamed_addr constant [5 x i8] [i8 37, i8 108, i8 100, i8 10, i8 0]\ndeclare i32 @printf(ptr, ...)\ndeclare i32 @puts(ptr)\n")
+    // Pre-emit all string literal constants as @.str.<tok_idx>
+    let ~si = 0
+    while si < count {
+        given read_i32(toks, si * 4) == 5 {
+            let s_start = read_i32(toks, si * 4 + 1)
+            let s_end = read_i32(toks, si * 4 + 2)
+            let s_len = s_end - s_start + 1
+            let si_s = to_str(si)
+            let slen_s = to_str(s_len)
+            native_append_file(out_path, "@.str.")
+            native_append_file(out_path, si_s)
+            native_append_file(out_path, " = private unnamed_addr constant [")
+            native_append_file(out_path, slen_s)
+            native_append_file(out_path, " x i8] [")
+            free_str(si_s)
+            free_str(slen_s)
+            let ~bi = s_start
+            while bi < s_end {
+                let b_s = to_str(str_byte_at(src, bi))
+                native_append_file(out_path, "i8 ")
+                native_append_file(out_path, b_s)
+                native_append_file(out_path, ", ")
+                free_str(b_s)
+                bi += 1
+            }
+            native_append_file(out_path, "i8 0]\n")
+        }
+        si += 1
+    }
     given rc < 0 {
         zone_free(arena)
         give rc
