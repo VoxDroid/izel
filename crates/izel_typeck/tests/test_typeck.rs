@@ -715,4 +715,9 @@ forge main() -> i32 { let x: i32 = 10 % 3
     );
     let mut tc2 = TypeChecker::with_builtins();
     tc2.check_project(&div_zero, std::collections::HashMap::new());
+
+    // Cover non-integer primitive on LHS with integer literal on RHS
+    let non_int_lhs = parse_module("forge mix() -> f64 { let f: f64 = 1.5\n give f + 1 }");
+    let mut tc3 = TypeChecker::with_builtins();
+    tc3.check_project(&non_int_lhs, std::collections::HashMap::new());
 }

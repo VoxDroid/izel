@@ -4256,6 +4256,20 @@ mod tests {
                 .is_err()
         );
 
+        // Emit library module without main at -O0
+        let lib_ctx = Context::create();
+        let lib_cg = Codegen::new(&lib_ctx, "lib_no_main", "");
+        lib_cg
+            .emit_to_file(
+                &obj_path,
+                FileType::Object,
+                None,
+                None,
+                OptimizationLevel::None,
+                false,
+            )
+            .unwrap();
+
         let _ = std::fs::remove_file(&obj_path);
         let _ = std::fs::remove_file(&asm_path);
         let _ = std::fs::remove_file(&bin_path);

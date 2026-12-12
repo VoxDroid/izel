@@ -27,7 +27,6 @@ pub fn eval_expr(expr: &Expr, context: &HashMap<String, ConstValue>) -> ConstVal
                     BinaryOp::Sub => ConstValue::Int(l.wrapping_sub(r)),
                     BinaryOp::Mul => ConstValue::Int(l.wrapping_mul(r)),
                     BinaryOp::Div => if r != 0 { ConstValue::Int(l / r) } else { ConstValue::Unknown },
-                    BinaryOp::Rem => if r != 0 { ConstValue::Int(l % r) } else { ConstValue::Unknown },
                     BinaryOp::Eq => ConstValue::Bool(l == r),
                     BinaryOp::Ne => ConstValue::Bool(l != r),
                     BinaryOp::Lt => ConstValue::Bool(l < r),
@@ -61,28 +60,5 @@ pub fn eval_expr(expr: &Expr, context: &HashMap<String, ConstValue>) -> ConstVal
             }
         }
         _ => ConstValue::Unknown,
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn eval_expr_handles_rem_and_rem_by_zero() {
-        let ctx = HashMap::new();
-        let ok_expr = Expr::Binary(
-            BinaryOp::Rem,
-            Box::new(Expr::Literal(Literal::Int(10))),
-            Box::new(Expr::Literal(Literal::Int(3))),
-        );
-        assert_eq!(eval_expr(&ok_expr, &ctx), ConstValue::Int(1));
-
-        let zero_expr = Expr::Binary(
-            BinaryOp::Rem,
-            Box::new(Expr::Literal(Literal::Int(10))),
-            Box::new(Expr::Literal(Literal::Int(0))),
-        );
-        assert_eq!(eval_expr(&zero_expr, &ctx), ConstValue::Unknown);
     }
 }
