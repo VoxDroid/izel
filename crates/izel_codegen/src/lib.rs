@@ -6295,48 +6295,61 @@ mod tests {
         assert!(cg2.module.verify().is_ok());
     }
     #[test]
-    fn test_simd_f64_dot_and_conv1d4_exact_tail_execution() -> anyhow::Result<()> {
+    fn test_simd_f64_dot_and_conv1d4_exact_tail_execution() {
         let context = Context::create();
         let mut codegen = Codegen::new(&context, "simd_tail_exec", "");
-        let ptr_t = Type::Pointer(Box::new(Type::Prim(PrimType::F64)));
-        let module = izel_hir::HirModule {
-            items: vec![
-                HirItem::Forge(Box::new(intrinsic_forge(
-                    7001,
-                    "sdot_vec",
-                    "simd_f64_dot",
-                    vec![
-                        param(7002, "a", ptr_t.clone()),
-                        param(7003, "b", ptr_t.clone()),
-                        param(7004, "n", Type::Prim(PrimType::I32)),
-                    ],
-                    Type::Prim(PrimType::F64),
-                ))),
-                HirItem::Forge(Box::new(intrinsic_forge(
-                    7005,
-                    "sconv1d4",
-                    "simd_f64_conv1d4",
-                    vec![
-                        param(7006, "sig", ptr_t.clone()),
-                        param(7007, "ker", ptr_t.clone()),
-                        param(7008, "n", Type::Prim(PrimType::I32)),
-                    ],
-                    Type::Prim(PrimType::F64),
-                ))),
-            ],
-        };
-        codegen.compile_module(&module)?;
+        let ptr_t = Type::Pointer(
+            Box::new(Type::Prim(PrimType::I8)),
+            true,
+            izel_typeck::type_system::Lifetime::Static,
+        );
+        let items = [
+            HirItem::Forge(Box::new(intrinsic_forge(
+                7001,
+                "sdot_vec",
+                "simd_f64_dot",
+                vec![
+                    param(7002, "a", ptr_t.clone()),
+                    param(7003, "b", ptr_t.clone()),
+                    param(7004, "n", Type::Prim(PrimType::I32)),
+                ],
+                Type::Prim(PrimType::F64),
+            ))),
+            HirItem::Forge(Box::new(intrinsic_forge(
+                7005,
+                "sconv1d4",
+                "simd_f64_conv1d4",
+                vec![
+                    param(7006, "sig", ptr_t.clone()),
+                    param(7007, "ker", ptr_t.clone()),
+                    param(7008, "n", Type::Prim(PrimType::I32)),
+                ],
+                Type::Prim(PrimType::F64),
+            ))),
+        ];
+        for item in &items {
+            codegen.declare_item(item).unwrap();
+        }
+        for item in &items {
+            codegen.gen_item(item, &HashMap::new()).unwrap();
+        }
         let ee = codegen
             .module
             .create_jit_execution_engine(inkwell::OptimizationLevel::Default)
-            .map_err(|e| anyhow!("JIT init failed: {e}"))?;
+            .unwrap();
 
         let dot_fn = unsafe {
-            ee.get_function::<unsafe extern "C" fn(*const f64, *const f64, i32) -> f64>("sdot_vec")
-        }?;
+            ee.get_function::<unsafe extern "C" fn(*const f64, *const f64, i32) -> f64>(
+                "_iz_sdot_vec",
+            )
+        }
+        .unwrap();
         let conv_fn = unsafe {
-            ee.get_function::<unsafe extern "C" fn(*const f64, *const f64, i32) -> f64>("sconv1d4")
-        }?;
+            ee.get_function::<unsafe extern "C" fn(*const f64, *const f64, i32) -> f64>(
+                "_iz_sconv1d4",
+            )
+        }
+        .unwrap();
 
         // n = 19 (16 vector + 3 scalar tail)
         let a: Vec<f64> = (1..=19).map(|i| i as f64).collect();
@@ -6358,6 +6371,5 @@ mod tests {
         let got_conv = unsafe { conv_fn.call(sig.as_ptr(), ker.as_ptr(), 7) };
         assert!((got_conv - expected_conv).abs() < 1e-9);
         assert_eq!(unsafe { conv_fn.call(sig.as_ptr(), ker.as_ptr(), 0) }, 0.0);
-        Ok(())
     }
 }
