@@ -1,6 +1,40 @@
 use izel_parser::ast;
 
-/// Generates documentation from the Izel AST.
+/// Formats an AST type into readable Izel source syntax.
+pub fn format_type(ty: &ast::Type) -> String {
+    match ty {
+        ast::Type::Prim(name) => name.clone(),
+        ast::Type::Path(segments, _) => segments.join("::"),
+        ast::Type::Optional(inner) => format!("?{}", format_type(inner)),
+        ast::Type::Cascade(inner) => format!("!{}", format_type(inner)),
+        ast::Type::Pointer(inner, is_mut) => {
+            if *is_mut {
+                format!("*~{}", format_type(inner))
+            } else {
+                format!("*{}", format_type(inner))
+            }
+        }
+        ast::Type::Slice(inner) => format!("[{}]", format_type(inner)),
+        ast::Type::Witness(_) => "Witness<..>".to_string(),
+        ast::Type::SelfType => "Self".to_string(),
+        ast::Type::Error => "<error>".to_string(),
+        ast::Type::Function {
+            params,
+            ret,
+            effects,
+        } => {
+            let ps: Vec<String> = params.iter().map(format_type).collect();
+            let eff = if effects.is_empty() {
+                String::new()
+            } else {
+                format!(" ! {}", effects.join(" + "))
+            };
+            format!("forge({}) -> {}{}", ps.join(", "), format_type(ret), eff)
+        }
+    }
+}
+
+/// Generates structured Markdown and HTML API documentation from the Izel AST.
 pub struct DocGenerator {
     pub output: String,
 }
@@ -27,10 +61,47 @@ impl DocGenerator {
         self.output.clone()
     }
 
+    /// Generate a standalone HTML documentation page matching Izel's Glacial Monograph theme.
+    pub fn generate_html(&mut self, title: &str, module: &ast::Module) -> String {
+        let md = self.generate(module);
+        let escaped = md
+            .replace('&', "&amp;")
+            .replace('<', "&lt;")
+            .replace('>', "&gt;");
+        format!(
+            "<!DOCTYPE html><html lang=\"en\"><head><meta charset=\"UTF-8\"><title>{title}</title>\
+            <style>body{{background:#F6F7F9;color:#0F1B2E;font-family:system-ui,sans-serif;max-width:78ch;margin:2rem auto;padding:0 1.25rem;}}\
+            pre{{background:#0F1B2E;color:#E6EDF6;padding:1.25rem;overflow:auto;}}</style></head>\
+            <body><pre>{escaped}</pre></body></html>"
+        )
+    }
+
+    fn format_forge_signature(&self, f: &ast::Forge) -> String {
+        let params: Vec<String> = f
+            .params
+            .iter()
+            .map(|p| format!("{}: {}", p.name, format_type(&p.ty)))
+            .collect();
+        let eff = if f.effects.is_empty() {
+            String::new()
+        } else {
+            format!(" ! {}", f.effects.join(" + "))
+        };
+        format!(
+            "forge {}({}) -> {}{}",
+            f.name,
+            params.join(", "),
+            format_type(&f.ret_type),
+            eff
+        )
+    }
+
     fn generate_item(&mut self, item: &ast::Item) {
         match item {
             ast::Item::Forge(f) => {
                 self.output.push_str(&format!("## Forge: {}\n", f.name));
+                self.output
+                    .push_str(&format!("```iz\n{}\n```\n", self.format_forge_signature(f)));
                 for attr in &f.attributes {
                     if let Some(doc) = self.extract_doc(attr) {
                         self.output.push_str(&format!("{}\n", doc));
@@ -46,7 +117,11 @@ impl DocGenerator {
                     }
                 }
                 for field in &s.fields {
-                    self.output.push_str(&format!("- `{}`\n", field.name));
+                    self.output.push_str(&format!(
+                        "- `{}`: `{}`\n",
+                        field.name,
+                        format_type(&field.ty)
+                    ));
                 }
                 self.output.push('\n');
             }
@@ -58,7 +133,20 @@ impl DocGenerator {
                 self.output.push('\n');
             }
             ast::Item::Weave(w) => {
-                self.output.push_str(&format!("## Weave: {}\n\n", w.name));
+                self.output.push_str(&format!("## Weave: {}\n", w.name));
+                for m in &w.methods {
+                    self.output
+                        .push_str(&format!("- `{}`\n", self.format_forge_signature(m)));
+                }
+                self.output.push('\n');
+            }
+            ast::Item::Alias(a) => {
+                self.output.push_str(&format!(
+                    "## Alias: {}\n```iz\nalias {} = {}\n```\n\n",
+                    a.name,
+                    a.name,
+                    format_type(&a.ty)
+                ));
             }
             ast::Item::Dual(d) => {
                 self.output.push_str(&format!("## Dual: {}\n", d.name));

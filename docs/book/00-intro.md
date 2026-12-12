@@ -1,55 +1,47 @@
-# The Izel Book
+# Introduction to Izel
 
-Welcome to Izel, a systems programming language designed around explicitness, safety, and
-predictability.
+**Izel** is a statically typed, ahead-of-time compiled systems programming language implemented in Rust and targeting **LLVM 17** and **WebAssembly**. It is designed for engineers who want predictable native performance without sacrificing explicit control over side effects, invariants, or memory reclamation.
 
-This book is practical first:
-- You will write and run code quickly.
-- You will learn why the language makes specific trade-offs.
-- You will build intuition for ownership, effects, witnesses, contracts, and zones.
+## Why Izel Exists
 
-## What Izel Optimizes For
+Modern systems languages force a trade-off between ergonomics, static verification, and deterministic memory control:
 
-Izel treats these as first-class constraints:
-- No hidden runtime behavior.
-- No implicit side effects.
-- No garbage collector.
-- Strong static diagnostics before execution.
+- **Hidden side effects** make pure business logic difficult to test and reason about.
+- **Runtime assertions** repeat the same invariant checks across function boundaries instead of proving properties once.
+- **Manual allocation or stop-the-world GC** either leaks complexity into every signature or introduces unpredictable latency spikes.
 
-In practice this means signatures are rich, control flow is explicit, and advanced guarantees
-such as effect-tracking and witness proofs are part of day-to-day programming.
+Izel addresses all three directly in its grammar, type system, and MIR checker:
 
-## Quick Taste
+| Mechanism | Syntax | Guarantee | Runtime Overhead |
+| :--- | :--- | :--- | :--- |
+| **Algebraic Effects** | `forge f() -> i32 ! IO` | All side effects are explicit in signatures and discharged lexically via `handle` | Zero hidden global state |
+| **Proof-Carrying Witnesses** | `@proof forge ... -> Witness<T>` | Invariants are constructed once and enforced statically at call sites | Zero (erased before LLVM codegen) |
+| **Zone Memory Arenas** | `zone scratch { ... }` | Scoped arena allocations are bulk-reclaimed deterministically on scope exit | O(1) region exit |
+| **Move & Borrow Checking** | `let ~x = ...` | Mutability is explicit (`~`) and MIR borrow checking aborts compilation on violations | Compile-time only |
 
-```izel
-forge add(a: i32, b: i32) -> i32 {
-	a + b
-}
+## Compiler Pipeline Overview
 
-forge main() -> i32 {
-	add(20, 22)
+Every `.iz` source file passes through a deterministic 22-crate compiler pipeline:
+
+1. **Lexing & Parsing** (`izel_span`, `izel_lexer`, `izel_parser`, `izel_diagnostics`) — Produces lossless source spans and a strongly typed AST.
+2. **Name Resolution & HIR Lowering** (`izel_resolve`, `izel_ast_lower`, `izel_hir`) — Resolves `ward` modules, `draw` imports, and `shape`/`scroll`/`weave` definitions.
+3. **Type, Effect & Witness Checking** (`izel_typeck`, `izel_query`) — Performs bidirectional inference, effect row verification, and `@proof` witness validation backed by an incremental cycle-detecting query database.
+4. **MIR Lowering, Borrow Checking & Optimization** (`izel_mir`, `izel_borrow`, `izel_opt`) — Lowers HIR to control-flow graphs, enforces ownership/borrowing rules (including inside `ward` blocks), and runs constant folding, DCE, inlining, LICM, TCO, SROA, and GVN.
+5. **LLVM 17 Codegen & Tooling** (`izel_codegen`, `izel_driver`, `izel_lsp`, `izel_fmt`, `izel_lint`, `izel_doc`, `izel_pm`) — Emits native LLVM IR/JIT executables or runs the frontend inside WebAssembly.
+
+## First Complete Program
+
+```iz
+draw std/io
+
+forge main() -> int {
+    println("Hello from Izel v0.3.0")
+    give 0
 }
 ```
 
-## Book Structure
+Compile and execute natively with `izelc`:
 
-1. Getting Started: install, build, run.
-2. Ownership: moves, borrows, and why aliasing rules matter.
-3. Types: shape, scroll, weave, generics, and contracts with the type system.
-4. Effects: how signatures describe interactions with the world.
-5. Witnesses: proof-carrying values that remove runtime checks.
-6. Zones: deterministic region-based memory management.
-7. Concurrency: thread and async surfaces.
-8. FFI: raw blocks, bridge declarations, and unsafe boundaries.
-9. Sample Applications: 100 practical examples and usage workflows.
-
-## Reading Guidance
-
-- Read chapters in order if you are new to Izel.
-- Jump to a topic chapter if you already know the core syntax.
-- Keep the spec open for normative rules when details matter.
-
-Specification companion:
-- `docs/spec/intro.md`
-
-Let's begin with the toolchain and your first executable.
+```bash
+izelc examples/hello.iz --run
+```

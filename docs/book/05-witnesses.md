@@ -1,50 +1,51 @@
-# 5. Witness Types
+# Proof-Carrying Witnesses
 
-Witnesses encode proof obligations in types.
+**Proof-carrying witnesses** allow Izel programs to verify an invariant once, mint an unforgeable compile-time token `Witness<T>`, and pass that token to downstream functions that depend on the invariant — with **zero runtime cost**.
 
-## Mental Model
+## Why Witnesses?
 
-A witness says: this value satisfies a predicate, and the type system may rely on that fact.
+In conventional languages, defensive checks are duplicated across layers (`if denom == 0`, `if !is_calibrated`, `if slice.is_empty()`). With Izel witnesses:
 
-## Built-In Witnesses
+1. A marker `shape` names the property (for example, `PositiveBounds` or `CalibratedInput`).
+2. Only functions annotated with `@proof` can construct `Witness<T>::new()`.
+3. Downstream `forge` functions accept `_w: Witness<T>` in their parameter list, making it a compile-time error to call them without first producing the proof.
 
-- `NonZero<T>`
-- `InBounds<T>`
-- `Sorted<T>`
+## Multi-Witness Pipeline Example
 
-These allow APIs to remove repeated runtime checks once evidence exists.
+The following runnable program (`examples/advanced_witness_pipeline.iz`) proves two independent invariants and passes both tokens into a verified calculation:
 
-## Example: NonZero
+```iz
+draw std/io
 
-```izel
-forge divide(a: i32, b: NonZero<i32>) -> i32 {
-	a
+shape PositiveBounds {}
+shape CalibratedInput {}
+
+@proof forge prove_positive() -> Witness<PositiveBounds> {
+    Witness::<PositiveBounds>::new()
+}
+
+@proof forge prove_calibrated() -> Witness<CalibratedInput> {
+    Witness::<CalibratedInput>::new()
+}
+
+forge compute_scaled_ratio(
+    numerator: i32,
+    denominator: i32,
+    _pos: Witness<PositiveBounds>,
+    _cal: Witness<CalibratedInput>,
+) -> i32 {
+    give (numerator * 100) / denominator
+}
+
+forge main() -> int {
+    let pos_w = prove_positive()
+    let cal_w = prove_calibrated()
+    let ratio = compute_scaled_ratio(84, 12, pos_w, cal_w)
+    println_int(ratio)
+    give 0
 }
 ```
 
-The divisor constraint is expressed in the type, not re-checked at each call site.
+## Zero-Cost Codegen Erasure
 
-## Custom Witnesses
-
-You can model domain proofs with unit predicate shapes.
-
-```izel
-shape IsPositive
-```
-
-Then expose controlled constructors through proof-valid paths.
-
-## Construction Safety
-
-Witness creation is gated:
-- allowed in proof-valid contexts,
-- allowed in explicit raw contexts,
-- rejected elsewhere.
-
-## Practical Guidance
-
-- Prefer witness-carrying APIs at boundaries where invalid input is expensive.
-- Keep proof-producing code small and auditable.
-- Avoid raw witness construction unless absolutely required.
-
-Next chapter: memory zones.
+During LLVM 17 lowering (`izel_codegen`), witness tokens carry no heap data or runtime tag overhead. The type checker enforces every proof boundary statically, while the generated native machine code executes only the arithmetic and control flow of the underlying algorithm.

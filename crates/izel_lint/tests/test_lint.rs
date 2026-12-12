@@ -1,5 +1,7 @@
 use izel_diagnostics::warning;
-use izel_lint::{Lint, LintContext, LintManager, NoOpLint};
+use izel_lint::{default_lint_manager, Lint, LintContext, LintManager, NoOpLint};
+use izel_parser::ast;
+use izel_span::Span;
 
 struct PositiveLint;
 
@@ -12,6 +14,33 @@ impl Lint<i32> for PositiveLint {
         if *ast > 0 {
             context.report(warning("value is positive"));
         }
+    }
+}
+
+fn mk_forge(name: &str, params: Vec<&str>, body: Option<ast::Block>) -> ast::Forge {
+    ast::Forge {
+        name: name.to_string(),
+        name_span: Span::dummy(),
+        visibility: ast::Visibility::Open,
+        is_flow: false,
+        generic_params: vec![],
+        params: params
+            .into_iter()
+            .map(|p| ast::Param {
+                name: p.to_string(),
+                ty: ast::Type::Prim("i32".to_string()),
+                default_value: None,
+                is_variadic: false,
+                span: Span::dummy(),
+            })
+            .collect(),
+        ret_type: ast::Type::Prim("void".to_string()),
+        effects: vec![],
+        attributes: vec![],
+        requires: vec![],
+        ensures: vec![],
+        body,
+        span: Span::dummy(),
     }
 }
 
@@ -48,84 +77,111 @@ fn lint_defaults_and_noop_name_are_covered() {
 }
 
 #[test]
-fn default_lint_manager_checks_snake_case_and_empty_bodies() {
-    use izel_lint::default_lint_manager;
-    use izel_parser::ast;
-    use izel_span::Span;
-
+fn default_lint_manager_checks_all_registered_lints_recursively() {
     let manager = default_lint_manager();
     assert_eq!(manager.lints[0].name(), "snake_case_forge");
     assert_eq!(manager.lints[1].name(), "empty_forge_body");
+    assert_eq!(manager.lints[2].name(), "pascal_case_type");
+    assert_eq!(manager.lints[3].name(), "duplicate_param");
+    assert_eq!(manager.lints[4].name(), "empty_zone");
 
-    let module = ast::Module {
-        items: vec![ast::Item::Forge(ast::Forge {
-            name: "BadName".to_string(),
-            name_span: Span::dummy(),
-            visibility: ast::Visibility::Open,
-            is_flow: false,
-            generic_params: vec![],
-            params: vec![],
-            ret_type: ast::Type::Prim("void".to_string()),
-            effects: vec![],
-            attributes: vec![],
-            requires: vec![],
-            ensures: vec![],
-            body: Some(ast::Block {
-                stmts: vec![],
-                expr: None,
-                span: Span::dummy(),
-            }),
+    let empty_zone = ast::Expr::Zone {
+        name: "scratch".to_string(),
+        body: ast::Block {
+            stmts: vec![],
+            expr: None,
             span: Span::dummy(),
-        })],
+        },
+    };
+    let nested_zone = ast::Expr::Zone {
+        name: "outer".to_string(),
+        body: ast::Block {
+            stmts: vec![
+                ast::Stmt::Expr(empty_zone),
+                ast::Stmt::Let {
+                    pat: ast::Pattern::Wildcard,
+                    ty: None,
+                    init: None,
+                    span: Span::dummy(),
+                },
+            ],
+            expr: None,
+            span: Span::dummy(),
+        },
     };
 
-    let mut module = module;
-    module.items.push(ast::Item::Forge(ast::Forge {
-        name: "good_name".to_string(),
-        name_span: Span::dummy(),
-        visibility: ast::Visibility::Open,
-        is_flow: false,
-        generic_params: vec![],
-        params: vec![],
-        ret_type: ast::Type::Prim("void".to_string()),
-        effects: vec![],
-        attributes: vec![],
-        requires: vec![],
-        ensures: vec![],
-        body: Some(ast::Block {
-            stmts: vec![],
-            expr: Some(Box::new(ast::Expr::Literal(ast::Literal::Int(1)))),
-            span: Span::dummy(),
-        }),
-        span: Span::dummy(),
-    }));
-    module.items.push(ast::Item::Forge(ast::Forge {
-        name: "decl_only".to_string(),
-        name_span: Span::dummy(),
-        visibility: ast::Visibility::Open,
-        is_flow: false,
-        generic_params: vec![],
-        params: vec![],
-        ret_type: ast::Type::Prim("void".to_string()),
-        effects: vec![],
-        attributes: vec![],
-        requires: vec![],
-        ensures: vec![],
-        body: None,
-        span: Span::dummy(),
-    }));
-    module.items.push(ast::Item::Shape(ast::Shape {
-        name: "Point".to_string(),
-        visibility: ast::Visibility::Open,
-        generic_params: vec![],
-        fields: vec![],
-        attributes: vec![],
-        invariants: vec![],
-        span: Span::dummy(),
-    }));
+    let module = ast::Module {
+        items: vec![
+            ast::Item::Forge(mk_forge(
+                "BadName",
+                vec!["x", "x", "_"],
+                Some(ast::Block {
+                    stmts: vec![],
+                    expr: None,
+                    span: Span::dummy(),
+                }),
+            )),
+            ast::Item::Forge(mk_forge(
+                "good_name",
+                vec!["a"],
+                Some(ast::Block {
+                    stmts: vec![],
+                    expr: Some(Box::new(nested_zone)),
+                    span: Span::dummy(),
+                }),
+            )),
+            ast::Item::Forge(mk_forge("decl_only", vec![], None)),
+            ast::Item::Shape(ast::Shape {
+                name: "Point".to_string(),
+                visibility: ast::Visibility::Open,
+                generic_params: vec![],
+                fields: vec![],
+                attributes: vec![],
+                invariants: vec![],
+                span: Span::dummy(),
+            }),
+            ast::Item::Ward(ast::Ward {
+                name: "net".to_string(),
+                visibility: ast::Visibility::Open,
+                items: vec![
+                    ast::Item::Scroll(ast::Scroll {
+                        name: "bad_scroll".to_string(),
+                        visibility: ast::Visibility::Open,
+                        variants: vec![],
+                        attributes: vec![],
+                        span: Span::dummy(),
+                    }),
+                    ast::Item::Weave(ast::Weave {
+                        name: "bad_weave".to_string(),
+                        visibility: ast::Visibility::Open,
+                        parents: vec![],
+                        associated_types: vec![],
+                        methods: vec![],
+                        attributes: vec![],
+                        span: Span::dummy(),
+                    }),
+                ],
+                attributes: vec![],
+                span: Span::dummy(),
+            }),
+            ast::Item::Dual(ast::Dual {
+                name: "bad_dual".to_string(),
+                visibility: ast::Visibility::Open,
+                generic_params: vec![],
+                items: vec![],
+                attributes: vec![],
+                span: Span::dummy(),
+            }),
+        ],
+    };
 
     let diags = manager.run(&module);
-    assert_eq!(diags.len(), 2);
-    assert!(diags[0].message.contains("snake_case"));
-    assert!(diags[1].message.contains("empty body"));
+    let msgs: Vec<&str> = diags.iter().map(|d| d.message.as_str()).collect();
+    assert!(msgs.iter().any(|m| m.contains("snake_case")));
+    assert!(msgs.iter().any(|m| m.contains("empty body")));
+    assert!(msgs.iter().any(|m| m.contains("scroll 'bad_scroll'")));
+    assert!(msgs.iter().any(|m| m.contains("weave 'bad_weave'")));
+    assert!(msgs.iter().any(|m| m.contains("dual 'bad_dual'")));
+    assert!(msgs.iter().any(|m| m.contains("duplicate parameter 'x'")));
+    assert!(msgs.iter().any(|m| m.contains("zone 'scratch'")));
 }

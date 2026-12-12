@@ -1,4 +1,6 @@
 use izel_diagnostics::Diagnostic;
+use izel_parser::ast;
+use std::collections::HashSet;
 
 /// A static analysis lint pass.
 pub trait Lint<AST> {
@@ -58,6 +60,18 @@ impl<AST> LintManager<AST> {
     }
 }
 
+/// Recursively visit all items in a module, descending into `ward` and `dual` containers.
+fn visit_items(items: &[ast::Item], f: &mut impl FnMut(&ast::Item)) {
+    for item in items {
+        f(item);
+        match item {
+            ast::Item::Ward(w) => visit_items(&w.items, f),
+            ast::Item::Dual(d) => visit_items(&d.items, f),
+            _ => {}
+        }
+    }
+}
+
 /// An example lint that does nothing (can be expanded).
 pub struct NoOpLint;
 
@@ -69,17 +83,17 @@ impl<AST> Lint<AST> for NoOpLint {
     fn check(&self, _ast: &AST, _context: &mut LintContext) {}
 }
 
-/// Reports non-snake_case `forge` names in an AST module.
+/// Reports non-snake_case `forge` names across modules, wards, and duals.
 pub struct SnakeCaseForgeLint;
 
-impl Lint<izel_parser::ast::Module> for SnakeCaseForgeLint {
+impl Lint<ast::Module> for SnakeCaseForgeLint {
     fn name(&self) -> &str {
         "snake_case_forge"
     }
 
-    fn check(&self, module: &izel_parser::ast::Module, context: &mut LintContext) {
-        for item in &module.items {
-            if let izel_parser::ast::Item::Forge(f) = item {
+    fn check(&self, module: &ast::Module, context: &mut LintContext) {
+        visit_items(&module.items, &mut |item| {
+            if let ast::Item::Forge(f) = item {
                 if f.name.chars().any(|c| c.is_ascii_uppercase()) {
                     context.report(izel_diagnostics::warning(format!(
                         "forge '{}' should use snake_case naming",
@@ -87,21 +101,21 @@ impl Lint<izel_parser::ast::Module> for SnakeCaseForgeLint {
                     )));
                 }
             }
-        }
+        });
     }
 }
 
 /// Reports `forge` definitions with an empty body block.
 pub struct EmptyForgeBodyLint;
 
-impl Lint<izel_parser::ast::Module> for EmptyForgeBodyLint {
+impl Lint<ast::Module> for EmptyForgeBodyLint {
     fn name(&self) -> &str {
         "empty_forge_body"
     }
 
-    fn check(&self, module: &izel_parser::ast::Module, context: &mut LintContext) {
-        for item in &module.items {
-            if let izel_parser::ast::Item::Forge(f) = item {
+    fn check(&self, module: &ast::Module, context: &mut LintContext) {
+        visit_items(&module.items, &mut |item| {
+            if let ast::Item::Forge(f) = item {
                 if let Some(body) = &f.body {
                     if body.stmts.is_empty() && body.expr.is_none() {
                         context.report(izel_diagnostics::warning(format!(
@@ -111,14 +125,112 @@ impl Lint<izel_parser::ast::Module> for EmptyForgeBodyLint {
                     }
                 }
             }
+        });
+    }
+}
+
+/// Reports type declarations (`shape`, `scroll`, `weave`, `dual`) that do not start with an uppercase letter.
+pub struct PascalCaseTypeLint;
+
+impl Lint<ast::Module> for PascalCaseTypeLint {
+    fn name(&self) -> &str {
+        "pascal_case_type"
+    }
+
+    fn check(&self, module: &ast::Module, context: &mut LintContext) {
+        visit_items(&module.items, &mut |item| {
+            let (kind, name) = match item {
+                ast::Item::Shape(s) => ("shape", s.name.as_str()),
+                ast::Item::Scroll(sc) => ("scroll", sc.name.as_str()),
+                ast::Item::Weave(w) => ("weave", w.name.as_str()),
+                ast::Item::Dual(d) => ("dual", d.name.as_str()),
+                _ => return,
+            };
+            if name.chars().next().is_some_and(|c| !c.is_ascii_uppercase()) {
+                context.report(izel_diagnostics::warning(format!(
+                    "{kind} '{name}' should use PascalCase naming"
+                )));
+            }
+        });
+    }
+}
+
+/// Reports duplicate parameter names in a `forge` signature.
+pub struct DuplicateParamLint;
+
+impl Lint<ast::Module> for DuplicateParamLint {
+    fn name(&self) -> &str {
+        "duplicate_param"
+    }
+
+    fn check(&self, module: &ast::Module, context: &mut LintContext) {
+        visit_items(&module.items, &mut |item| {
+            if let ast::Item::Forge(f) = item {
+                let mut seen = HashSet::new();
+                for p in &f.params {
+                    if p.name != "_" && !seen.insert(p.name.as_str()) {
+                        context.report(izel_diagnostics::warning(format!(
+                            "forge '{}' has duplicate parameter '{}'",
+                            f.name, p.name
+                        )));
+                    }
+                }
+            }
+        });
+    }
+}
+
+/// Reports empty `zone` blocks inside `forge` bodies.
+pub struct EmptyZoneLint;
+
+impl EmptyZoneLint {
+    fn check_block(block: &ast::Block, context: &mut LintContext) {
+        for stmt in &block.stmts {
+            if let ast::Stmt::Expr(expr) = stmt {
+                Self::check_expr(expr, context);
+            }
+        }
+        if let Some(expr) = &block.expr {
+            Self::check_expr(expr, context);
+        }
+    }
+
+    fn check_expr(expr: &ast::Expr, context: &mut LintContext) {
+        if let ast::Expr::Zone { name, body } = expr {
+            if body.stmts.is_empty() && body.expr.is_none() {
+                context.report(izel_diagnostics::warning(format!(
+                    "zone '{name}' has an empty body"
+                )));
+            } else {
+                Self::check_block(body, context);
+            }
         }
     }
 }
 
+impl Lint<ast::Module> for EmptyZoneLint {
+    fn name(&self) -> &str {
+        "empty_zone"
+    }
+
+    fn check(&self, module: &ast::Module, context: &mut LintContext) {
+        visit_items(&module.items, &mut |item| {
+            if let ast::Item::Forge(f) = item {
+                if let Some(body) = &f.body {
+                    Self::check_block(body, context);
+                }
+            }
+        });
+    }
+}
+
 /// Builds the default AST lint manager.
-pub fn default_lint_manager() -> LintManager<izel_parser::ast::Module> {
+pub fn default_lint_manager() -> LintManager<ast::Module> {
     let mut manager = LintManager::new();
     manager.add(SnakeCaseForgeLint);
     manager.add(EmptyForgeBodyLint);
+    manager.add(PascalCaseTypeLint);
+    manager.add(DuplicateParamLint);
+    manager.add(EmptyZoneLint);
     manager
 }

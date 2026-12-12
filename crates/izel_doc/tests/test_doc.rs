@@ -255,3 +255,109 @@ fn generate_ignores_non_doc_attributes_on_shape() {
     let docs = generator.generate(&module);
     assert!(docs.contains("## Shape: Tagged"));
 }
+
+#[test]
+fn format_type_covers_all_variants_and_html_output() {
+    use izel_doc::format_type;
+
+    assert_eq!(format_type(&ast::Type::Prim("i32".into())), "i32");
+    assert_eq!(
+        format_type(&ast::Type::Path(vec!["std".into(), "Vec".into()], vec![])),
+        "std::Vec"
+    );
+    assert_eq!(
+        format_type(&ast::Type::Optional(Box::new(ast::Type::Prim(
+            "i64".into()
+        )))),
+        "?i64"
+    );
+    assert_eq!(
+        format_type(&ast::Type::Cascade(Box::new(ast::Type::Prim("i64".into())))),
+        "!i64"
+    );
+    assert_eq!(
+        format_type(&ast::Type::Pointer(
+            Box::new(ast::Type::Prim("u8".into())),
+            false
+        )),
+        "*u8"
+    );
+    assert_eq!(
+        format_type(&ast::Type::Pointer(
+            Box::new(ast::Type::Prim("u8".into())),
+            true
+        )),
+        "*~u8"
+    );
+    assert_eq!(
+        format_type(&ast::Type::Slice(Box::new(ast::Type::Prim("i32".into())))),
+        "[i32]"
+    );
+    assert_eq!(
+        format_type(&ast::Type::Witness(Box::new(ast::GenericArg::Type(
+            ast::Type::Prim("NonZero".into())
+        )))),
+        "Witness<..>"
+    );
+    assert_eq!(format_type(&ast::Type::SelfType), "Self");
+    assert_eq!(format_type(&ast::Type::Error), "<error>");
+    assert_eq!(
+        format_type(&ast::Type::Function {
+            params: vec![ast::Type::Prim("i32".into())],
+            ret: Box::new(ast::Type::Prim("bool".into())),
+            effects: vec![],
+        }),
+        "forge(i32) -> bool"
+    );
+    assert_eq!(
+        format_type(&ast::Type::Function {
+            params: vec![ast::Type::Prim("i32".into())],
+            ret: Box::new(ast::Type::Prim("bool".into())),
+            effects: vec!["IO".into(), "Net".into()],
+        }),
+        "forge(i32) -> bool ! IO + Net"
+    );
+
+    let mut f = forge("write_log", vec![]);
+    f.params.push(ast::Param {
+        name: "msg".into(),
+        ty: ast::Type::Prim("str".into()),
+        default_value: None,
+        is_variadic: false,
+        span: dummy_span(),
+    });
+    f.effects = vec!["IO".into()];
+
+    let module = ast::Module {
+        items: vec![
+            ast::Item::Forge(f.clone()),
+            ast::Item::Alias(ast::Alias {
+                name: "UserId".into(),
+                visibility: ast::Visibility::Open,
+                ty: ast::Type::Prim("u64".into()),
+                attributes: vec![],
+                span: dummy_span(),
+            }),
+            ast::Item::Weave(ast::Weave {
+                name: "Logger".into(),
+                visibility: ast::Visibility::Open,
+                parents: vec![],
+                associated_types: vec![],
+                methods: vec![f],
+                attributes: vec![],
+                span: dummy_span(),
+            }),
+        ],
+    };
+
+    let mut generator = DocGenerator::new();
+    let md = generator.generate(&module);
+    assert!(md.contains("forge write_log(msg: str) -> void ! IO"));
+    assert!(md.contains("alias UserId = u64"));
+    assert!(md.contains("## Weave: Logger"));
+
+    let html = generator.generate_html("Izel API", &module);
+    assert!(html.contains("<!DOCTYPE html>"));
+    assert!(html.contains("<title>Izel API</title>"));
+    assert!(html.contains("forge write_log(msg: str) -&gt; void ! IO"));
+}

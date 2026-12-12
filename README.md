@@ -1,128 +1,146 @@
 <p align="center">
-  <img src="docs/assets/izel_icon.png" alt="Izel Logo" width="160" />
+  <a href="https://voxdroid.github.io/izel/">
+    <img src="docs/assets/readme_banner.png" alt="Izel Programming Language — Glacial Monograph Banner" width="100%" />
+  </a>
 </p>
 
-# IZEL
+<p align="center">
+  <a href="https://voxdroid.github.io/izel/"><img src="https://img.shields.io/badge/website-voxdroid.github.io%2Fizel-1B68CE?style=flat-square" alt="Website" /></a>
+  <a href="https://voxdroid.github.io/izel/playground/"><img src="https://img.shields.io/badge/playground-WASM%20Live-0F1B2E?style=flat-square" alt="WASM Playground" /></a>
+  <a href="https://github.com/VoxDroid/izel/releases/tag/v0.3.0"><img src="https://img.shields.io/badge/release-v0.3.0-1B68CE?style=flat-square" alt="Release v0.3.0" /></a>
+  <a href="https://github.com/VoxDroid/izel/actions"><img src="https://img.shields.io/badge/coverage-100%25%20LCOV-0F1B2E?style=flat-square" alt="100% LCOV Coverage" /></a>
+  <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-475569?style=flat-square" alt="MIT License" /></a>
+</p>
 
-Izel is a compiled systems programming language implemented in Rust, with first-class effect tracking, witness types, and zone-based memory semantics.
+---
 
-![Izel Compiler & Toolchain Architecture](docs/assets/compiler_pipeline.png)
+**Izel** is a statically typed, ahead-of-time compiled systems programming language implemented in Rust, targeting **LLVM 17** and **WebAssembly**. It unifies lexical algebraic effect rows, zero-cost proof-carrying witnesses, and deterministic region-scoped zone arenas in a single 22-crate compiler toolchain.
 
-This repository contains the compiler, toolchain, standard library wards, language server, formatter, package manager, and playground.
+**[Website](https://voxdroid.github.io/izel/)** &middot; **[The Izel Book](https://voxdroid.github.io/izel/docs/)** &middot; **[Normative Spec](https://voxdroid.github.io/izel/spec/)** &middot; **[100 Examples](https://voxdroid.github.io/izel/examples/)** &middot; **[WASM Playground](https://voxdroid.github.io/izel/playground/)**
 
-## Repository Layout
+---
 
-- `crates/`: compiler and toolchain crates.
-- `examples/`: runnable Izel source examples.
-- `sample_applications/`: 001-100 practical app-style examples and tutorials.
-- `library/std/` and `std/`: standard library ward sources.
-- `tests/`: integration, compile-pass/fail, and feature-specific fixtures.
-- `docs/`: book chapters, reference/spec content, and project overviews.
-- `tools/`: grammar, playground, CI helpers, bootstrap utilities.
+## Core Language Mechanisms
 
-## Prerequisites
+<table>
+  <tr>
+    <td width="33%" align="center" valign="top">
+      <img src="docs/assets/plate_effects.png" alt="Fig. 01 — Algebraic Effects" width="100%" />
+      <br />
+      <strong>01 · Algebraic Effects</strong>
+      <br />
+      <sub>Track side effects in signatures (<code>! IO</code>) and discharge capabilities cleanly with lexical <code>handle</code> blocks.</sub>
+    </td>
+    <td width="33%" align="center" valign="top">
+      <img src="docs/assets/plate_witness.png" alt="Fig. 02 — Proof-Carrying Witnesses" width="100%" />
+      <br />
+      <strong>02 · Proof Witnesses</strong>
+      <br />
+      <sub>Construct <code>Witness&lt;T&gt;</code> proofs via <code>@proof</code> functions to enforce invariants statically with zero runtime cost.</sub>
+    </td>
+    <td width="33%" align="center" valign="top">
+      <img src="docs/assets/plate_zones.png" alt="Fig. 03 — Zone Memory Arenas" width="100%" />
+      <br />
+      <strong>03 · Zone Arenas</strong>
+      <br />
+      <sub>Allocate short-lived graphs in lexical <code>zone</code> regions with O(1) deterministic reclamation and MIR borrow checking.</sub>
+    </td>
+  </tr>
+</table>
 
-- Rust toolchain (workspace default in `rust-toolchain.toml`).
-- LLVM 17 (`llvm-config`, `clang`, `lld`) for LLVM-backed codegen crates.
-- `cmake` for native dependency builds.
+### Quick Syntax Preview
 
-macOS setup:
+```iz
+draw std/io
+
+shape DemoWitness {}
+
+@proof forge prove_shape() -> Witness<DemoWitness> {
+    Witness::<DemoWitness>::new()
+}
+
+forge verified_metric(n: i32, _w: Witness<DemoWitness>) -> i32 {
+    give n - 3
+}
+
+forge main() -> int {
+    let w = prove_shape()
+    println_int(verified_metric(103, w))
+    give 0
+}
+```
+
+---
+
+## Compiler & Toolchain Architecture
+
+Every compilation phase lives in its own isolated Rust crate with **100.00% LCOV line coverage**:
+
+| Stage | Crates | Responsibility |
+| :--- | :--- | :--- |
+| **01 · Frontend** | `izel_span`, `izel_lexer`, `izel_parser`, `izel_diagnostics` | Lossless source spans, tokenization, recursive-descent AST, `DiagnosticBag` & rich span rendering |
+| **02 · Semantic & HIR** | `izel_ast_lower`, `izel_hir`, `izel_resolve`, `izel_typeck`, `izel_query` | Ward/module resolution, bidirectional type inference, effect rows, witness checking, incremental cycle-detecting query DB |
+| **03 · MIR & Analysis** | `izel_mir`, `izel_borrow`, `izel_opt` | Control-flow graph lowering, move/borrow enforcement across wards, constant folding, DCE, inlining, LICM, TCO, SROA, GVN |
+| **04 · Codegen & Tooling** | `izel_codegen`, `izel_driver`, `izel_lsp`, `izel_fmt`, `izel_lint`, `izel_doc`, `izel_pm` | LLVM 17 native codegen, CLI driver (`izelc`), Language Server, formatter, multi-pass AST linter, Markdown/HTML doc generator, package manager |
+
+---
+
+## Prerequisites & Build
+
+- **Rust toolchain** (workspace default in `rust-toolchain.toml`)
+- **LLVM 17** (`llvm-config`, `clang`, `lld`) and `cmake`
 
 ```bash
+# macOS setup
 brew install llvm@17 cmake
-```
 
-Validate system dependencies:
-
-```bash
+# Validate system dependencies & build workspace
 bash tools/ci/check_system_deps.sh
-```
-
-## Build
-
-```bash
 bash tools/ci/with_llvm_env.sh cargo build --workspace
 ```
 
-## Compile and Run Izel Code
-
-Compile through the driver frontend/codegen path:
+### Compile, Run, and Format
 
 ```bash
-bash tools/ci/with_llvm_env.sh cargo run -p izel_driver -- examples/hello.iz
-```
+# Compile and execute natively via LLVM 17
+bash tools/ci/with_llvm_env.sh cargo run -p izel_driver -- examples/hello.iz --run
 
-Format an Izel source file:
-
-```bash
+# Format an Izel source file
 cargo run -p izel_driver -- fmt examples/hello.iz
-```
 
-Compile-check a sample application (full frontend + lowering + LLVM IR path):
+# Run a verified sample application
+bash tools/ci/with_llvm_env.sh cargo run -p izel_driver -- sample_applications/001_budget_forecast_calculator.iz --run
 
-```bash
-bash tools/ci/with_llvm_env.sh cargo run -p izel_driver -- sample_applications/001_budget_forecast_calculator.iz
-```
-
-Run the package manager entrypoint:
-
-```bash
+# Create and build a package with izel_pm
 cargo run -p izel_pm -- new demo --bin
-cd demo
-../target/debug/izel build
+cd demo && ../target/debug/izel build
 ```
 
-If `izel` is installed on your PATH, use `izel build` instead of the relative binary path.
+---
 
-## Validation Commands
-
-Use these before release or pull requests:
+## Validation & Quality Gates
 
 ```bash
 pre-commit run --all-files
-bash tools/ci/with_llvm_env.sh cargo check --workspace --all-targets
-bash tools/ci/with_llvm_env.sh cargo test --workspace
 cargo fmt --all -- --check
 bash tools/ci/with_llvm_env.sh cargo clippy --workspace --all-targets -- -D warnings
+bash tools/ci/with_llvm_env.sh cargo test --workspace
 ```
 
-## Example Programs
+---
 
-![Izel CLI & JIT Showcase](docs/assets/cli_showcase.png)
+## Examples & 100 Sample Applications
 
-Feature-focused examples live under `examples/` (see [`examples/README.md`](examples/README.md) for the full categorized index of runnable, pipeline, and diagnostic examples):
+- **Feature examples** (`examples/`): [`examples/README.md`](examples/README.md) — includes `showcase_pipeline.iz`, `advanced_witness_pipeline.iz`, `advanced_zone_arena.iz`, `advanced_shapes_ward.iz`, `effects_valid.iz`, `contracts_valid.iz`, `witness_valid.iz`, `zones_valid.iz`, and negative diagnostic fixtures (`borrow_error.iz`, `move_error.iz`).
+- **100 Sample Applications** (`sample_applications/`): Practical finance, operations, engineering, planning, and `std/tui` programs verified with `izelc --run`. Start with [`sample_applications/README.md`](sample_applications/README.md) or browse them online at **[voxdroid.github.io/izel/examples](https://voxdroid.github.io/izel/examples/)**.
 
-- `showcase_pipeline.iz` (end-to-end pure functions, contracts, loops, zones, and I/O)
-- `hello.iz`
-- `getting_started.iz`
-- `cascade_errors.iz`
-- `effects_valid.iz`
-- `contracts_valid.iz`
-- `witness_valid.iz`
-- `zones_valid.iz`
-
-## Sample Applications (001-100)
-
-Practical app-style examples now live under `sample_applications/`, with coverage for calculators,
-planning models, monitoring workloads, and terminal GUI-style dashboards (`std/tui`).
-
-Start here:
-- `sample_applications/README.md`
-- `sample_applications/TUTORIAL.md`
-
-Compile-check the whole suite:
-
-```bash
-for f in sample_applications/[0-9][0-9][0-9]_*.iz; do
-	bash tools/ci/with_llvm_env.sh cargo run -p izel_driver -- "$f" || break
-done
-```
+---
 
 ## Browser Playground (WASM)
 
-Live static WASM playground: **https://voxdroid.github.io/izel/**
+Live static WASM playground: **[https://voxdroid.github.io/izel/playground/](https://voxdroid.github.io/izel/playground/)**
 
-Build and run the playground locally (with full `/api/run` JIT execution):
+Build and run locally with `/api/run` JIT execution:
 
 ```bash
 cd tools/playground
@@ -133,95 +151,49 @@ npm run build:wasm
 npm run serve
 ```
 
-Then open `http://localhost:4173`.
-
-The playground Run action now performs frontend validation in WASM and then executes through a local runtime endpoint (`/api/run`) backed by `izel_driver --run`.
-This runtime path supports string literals, so programs like `println("Hello from Izel")` execute in the playground.
-
-Runtime note: `to_str(int)` returns an owned runtime string buffer.
-Use `free_str(...)` after use (the std `println_int(...)` helper already handles this cleanup).
-`eprintln(...)` is stderr-backed in the runtime path, so stdout and stderr can be captured separately.
-`read_stdin()` and `read_file(path)` return owned runtime string buffers; call `free_str(...)` after use.
-`write_file(path, content)` writes content to disk and returns the byte count (or `-1` on open failure).
-`append_file(path, content)` appends bytes and returns the appended byte count (or `-1` on open failure).
-`remove_file(path)` returns `0` on success and `-1` on failure.
-`file_exists(path)` returns `1` when a path is present, and `file_exists_bool(path)` provides a boolean helper.
-`list_dir(path)` returns an owned newline-delimited listing buffer that should be released with `free_str(...)` after use.
-`list_dir_structured(path)` returns an owned tab-delimited `name<TAB>kind` listing (`kind` is `file`, `dir`, `symlink`, or `other`).
-`read_stdin_int()` and `read_stdin_float()` parse numeric input directly from stdin for interactive workflows.
-`io_last_status()` exposes the last runtime IO status code (`0` success, nonzero error).
-`io_last_error_kind()` exposes normalized runtime error categories (`0` ok, `1` not_found, `2` permission_denied, `3` already_exists, `4` interrupted, `5` parse_error, `6` invalid_input, `7` out_of_memory, `255` unknown).
-`io_error_kind_name(kind)` and `io_last_error_kind_name()` return readable error category names.
-`read_file_bytes_hex(path)` and `write_file_bytes_hex(path, hex)` provide binary-safe file IO via lowercase hex payloads.
-
-### std/io cookbook
-
-Status-first workflow with `try_*` wrappers and normalized error kinds:
+### `std/io` Runtime Cookbook
 
 ```iz
 draw std/io
 
 forge main() -> int {
-	let payload = try_read_file("input.txt")
+    let payload = try_read_file("input.txt")
 
-	given io_last_status_ok() {
-		println(payload)
-		free_str(payload)
-		give 0
-	}
+    given io_last_status_ok() {
+        println(payload)
+        free_str(payload)
+        give 0
+    }
 
-	free_str(payload)
-	println(io_last_error_kind_name())
-	give 1
+    free_str(payload)
+    println(io_last_error_kind_name())
+    give 1
 }
 ```
 
-Binary-safe roundtrip with hex helpers:
+Binary-safe hex roundtrip:
 
 ```iz
 draw std/io
 
 forge main() -> int {
-	write_file_bytes_hex("blob.bin", "000102ff")
-	let encoded = read_file_bytes_hex("blob.bin")
-	println(encoded)
-	free_str(encoded)
-	give 0
+    write_file_bytes_hex("blob.bin", "000102ff")
+    let encoded = read_file_bytes_hex("blob.bin")
+    println(encoded)
+    free_str(encoded)
+    give 0
 }
 ```
 
-For frontend-only static serving (no runtime execution), use:
+---
 
-```bash
-cd tools/playground
-npm run serve:static
-```
+## Documentation, Editor Support & Assets
 
-## Syntax Highlighting (VS Code)
-
-An installable VS Code package is provided at `tools/grammar/vscode-izel`.
-
-Build a VSIX locally:
-
-```bash
-cd tools/grammar/vscode-izel
-npm install
-npm run package
-```
-
-Install in VS Code:
-
-```bash
-code --install-extension <generated-file>.vsix
-```
-
-## Documentation
-
-- Book: `docs/book/`
-- Reference/spec: `docs/reference/`, `docs/spec/`
-- Project overview: `docs/project_overview.md`
-- Verification checklists: `docs/po_checklist.md`, `docs/tests_checklist.md`
+- **Online Documentation**: [The Izel Book](https://voxdroid.github.io/izel/docs/) &middot; [Normative Spec](https://voxdroid.github.io/izel/spec/)
+- **Repository Docs**: `docs/book/`, `docs/spec/`, `docs/reference/`, `docs/project_overview.md`
+- **VS Code Extension**: `tools/grammar/vscode-izel` (`npm install && npm run package`)
+- **Blender Asset Pipeline**: All 2D icons and architectural studio plates are reproducibly generated via `blender --background --python tools/assets/render_blender_assets.py -- --mode all --out docs/assets`
 
 ## License
 
-MIT.
+MIT — see [LICENSE](LICENSE).

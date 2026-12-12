@@ -1,0 +1,29 @@
+draw std/io
+
+shape PositiveBounds {}
+shape CalibratedInput {}
+
+@proof forge prove_positive() -> Witness<PositiveBounds> {
+    Witness::<PositiveBounds>::new()
+}
+
+@proof forge prove_calibrated() -> Witness<CalibratedInput> {
+    Witness::<CalibratedInput>::new()
+}
+
+forge compute_scaled_ratio(
+    numerator: i32,
+    denominator: i32,
+    _pos: Witness<PositiveBounds>,
+    _cal: Witness<CalibratedInput>,
+) -> i32 {
+    give (numerator * 100) / denominator
+}
+
+forge main() -> int {
+    let pos_w = prove_positive()
+    let cal_w = prove_calibrated()
+    let ratio = compute_scaled_ratio(84, 12, pos_w, cal_w)
+    println_int(ratio)
+    give 0
+}

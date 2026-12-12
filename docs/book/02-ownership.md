@@ -1,69 +1,53 @@
-# 2. Ownership
+# Ownership, Mutability, and Borrowing
 
-Ownership is the core safety model in Izel.
+Izel enforces memory safety at compile time in the MIR borrow checker (`izel_borrow`) without requiring a tracing garbage collector.
 
-## Rules In One Page
+## Immutable by Default, Explicit Mutability (`~`)
 
-1. A value has one owner.
-2. Moving transfers ownership.
-3. Borrowing creates temporary access without transfer.
-4. Mutable access must be unique.
+Bindings declared with `let` are immutable by default. To mutate a binding or call mutating methods on a collection, mark it explicitly with the tilde prefix (`~`):
 
-## Moves
+```iz
+draw std/io
+draw std::collections::*
 
-```izel
-forge consume(x: i32) -> i32 {
-	x
-}
+forge main() -> int {
+    let fixed = 10
+    let ~counter = fixed
+    counter = counter + 5
 
-forge demo() -> i32 {
-	let a = 10
-	let b = consume(a)
-	b
-}
-```
-
-## Borrows
-
-Immutable borrow:
-
-```izel
-forge read_only(x: &i32) -> i32 {
-	*x
+    let ~items = Vec::new()
+    items.push(counter)
+    println_int(items.len())
+    give 0
 }
 ```
 
-Mutable borrow:
+## Move Semantics and Borrow Enforcement
 
-```izel
-forge bump(x: &~i32) {
-	*x = *x + 1
-}
+Non-copy resources have a single owner. Assigning or passing an owned value transfers ownership (a **move**). Attempting to use a value after it has been moved, or mutating a value while an active borrow exists, causes `izelc` to report a borrow check error and abort compilation with a non-zero exit code:
+
+```iz
+// Rejected by izel_borrow (see examples/move_error.iz and examples/borrow_error.iz)
+// Compilation aborts before LLVM codegen.
 ```
 
-## Borrow Conflicts
+### Checking Across `ward` Boundaries
 
-The checker rejects overlapping alias patterns that could introduce races or stale reads.
+The borrow checker traverses both top-level `forge` items and functions nested inside `ward` modules. Any borrow violation anywhere in the compilation unit halts code generation cleanly after optional `--emit mir` inspection.
 
-Typical conflict:
-- active immutable borrow
-- attempted mutable borrow of same binding
+## Ownership Rules Summary
 
-## Non-Lexical Lifetime Behavior
+| Rule | Description |
+| :--- | :--- |
+| **Single Owner** | Every owned allocation has exactly one lexical owner at any program point. |
+| **Explicit Mutation** | Reassignment or mutable borrowing requires a `~` binding. |
+| **Aliasing Discipline** | Either multiple shared borrows or one exclusive mutable borrow may be active at a time. |
+| **Deterministic Cleanup** | Owned runtime buffers (such as `read_file` or `to_str`) are released explicitly via `free_str`, or bulk-reclaimed inside a `zone`. |
 
-Izel's borrow analysis is flow-sensitive. Once a borrow is no longer used, later borrows may be
-accepted in the same lexical scope.
+## Inspecting MIR Locally
 
-## Ownership And Zones
+You can inspect the lowered MIR control-flow graph produced before borrow checking and optimization:
 
-Zone-backed allocations are still owned values, but their valid lifetime cannot exceed zone scope.
-Any reference escaping the zone boundary is rejected.
-
-## Practical Advice
-
-- Keep mutable borrows short.
-- Prefer small helper forges for mutation-heavy paths.
-- Pass immutable references by default.
-- Move only when transfer of responsibility is the intent.
-
-Next chapter: types and how ownership constraints interact with generic and user-defined forms.
+```bash
+izelc examples/advanced_zone_arena.iz --emit mir
+```
