@@ -170,3 +170,14 @@ forge main() {
         other => panic!("expected Call expr, got: {other:?}"),
     }
 }
+
+#[test]
+fn lowers_percent_rem_operator() {
+    let module = lower_module("forge main() -> i32 { give 10 % 3 }");
+    let rendered = format!("{:?}", module);
+    assert!(
+        rendered.contains("Rem"),
+        "expected BinaryOp::Rem, got: {}",
+        rendered
+    );
+}

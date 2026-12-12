@@ -2133,6 +2133,7 @@ impl TypeChecker {
                     ast::BinaryOp::Sub => self.resolve_binary_op(lt, rt, "std::ops::Sub", "sub"),
                     ast::BinaryOp::Mul => self.resolve_binary_op(lt, rt, "std::ops::Mul", "mul"),
                     ast::BinaryOp::Div => self.resolve_binary_op(lt, rt, "std::ops::Div", "div"),
+                    ast::BinaryOp::Rem => self.resolve_binary_op(lt, rt, "std::ops::Rem", "rem"),
                     ast::BinaryOp::Eq
                     | ast::BinaryOp::Ne
                     | ast::BinaryOp::Lt

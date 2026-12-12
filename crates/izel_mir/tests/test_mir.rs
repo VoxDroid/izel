@@ -618,3 +618,86 @@ fn dce_and_licm_cover_missing_terminator_and_forward_edge() {
     izel_mir::optim::Dce::run(&mut body);
     izel_mir::optim::Licm::run(&mut body);
 }
+
+#[test]
+fn mir_lowers_and_folds_rem_operator() {
+    use izel_hir::{HirBlock, HirExpr, HirForge, HirParam, HirStmt};
+    use izel_mir::lower::MirLowerer;
+    use izel_mir::optim::ConstFold;
+    use izel_mir::{BinOp, Constant, Instruction, Local, MirBody, Operand, Rvalue};
+    use izel_parser::ast::{BinaryOp, Literal};
+    use izel_resolve::DefId;
+    use izel_span::Span;
+    use izel_typeck::type_system::{PrimType, Type};
+
+    let rem_expr = HirExpr::Binary(
+        BinaryOp::Rem,
+        Box::new(HirExpr::Ident(
+            "x".to_string(),
+            DefId(2),
+            Type::Prim(PrimType::I32),
+            Span::dummy(),
+        )),
+        Box::new(HirExpr::Literal(Literal::Int(5))),
+        Type::Prim(PrimType::I32),
+    );
+    let forge = HirForge {
+        name: "rem_fn".to_string(),
+        name_span: Span::dummy(),
+        def_id: DefId(1),
+        params: vec![HirParam {
+            name: "x".to_string(),
+            def_id: DefId(2),
+            ty: Type::Prim(PrimType::I32),
+            default_value: None,
+            is_variadic: false,
+            span: Span::dummy(),
+        }],
+        ret_type: Type::Prim(PrimType::I32),
+        body: Some(HirBlock {
+            stmts: vec![HirStmt::Let {
+                name: "r".to_string(),
+                def_id: DefId(3),
+                ty: Type::Prim(PrimType::I32),
+                init: Some(rem_expr),
+                span: Span::dummy(),
+            }],
+            expr: None,
+            span: Span::dummy(),
+        }),
+        attributes: vec![],
+        requires: vec![],
+        ensures: vec![],
+        span: Span::dummy(),
+    };
+    let mut lowerer = MirLowerer::new();
+    let lowered = lowerer.lower_forge(&forge);
+    assert!(lowered.blocks.node_weights().any(|b| b
+        .instructions
+        .iter()
+        .any(|i| matches!(i, Instruction::Assign(_, Rvalue::Binary(BinOp::Rem, _, _))))));
+
+    let mut body = MirBody::new();
+    let entry = body.entry;
+    body.blocks[entry].instructions.push(Instruction::Assign(
+        Local(0),
+        Rvalue::Binary(
+            BinOp::Rem,
+            Operand::Constant(Constant::Int(17)),
+            Operand::Constant(Constant::Int(5)),
+        ),
+    ));
+    body.blocks[entry].instructions.push(Instruction::Assign(
+        Local(1),
+        Rvalue::Binary(
+            BinOp::Rem,
+            Operand::Constant(Constant::Int(17)),
+            Operand::Constant(Constant::Int(0)),
+        ),
+    ));
+    ConstFold::run(&mut body);
+    assert!(matches!(
+        body.blocks[entry].instructions[0],
+        Instruction::Assign(Local(0), Rvalue::Use(Operand::Constant(Constant::Int(2))))
+    ));
+}

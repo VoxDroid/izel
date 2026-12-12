@@ -24,6 +24,7 @@ impl ConstFold {
                                 BinOp::Sub => Some(Constant::Int(a.wrapping_sub(*b))),
                                 BinOp::Mul => Some(Constant::Int(a.wrapping_mul(*b))),
                                 BinOp::Div if *b != 0 => Some(Constant::Int(a.wrapping_div(*b))),
+                                BinOp::Rem if *b != 0 => Some(Constant::Int(a.wrapping_rem(*b))),
                                 BinOp::Eq => Some(Constant::Bool(a == b)),
                                 BinOp::Ne => Some(Constant::Bool(a != b)),
                                 BinOp::Lt => Some(Constant::Bool(a < b)),

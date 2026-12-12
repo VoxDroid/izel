@@ -694,3 +694,30 @@ forge main() {
     assert_has_diagnostic(&checker, "echo assignment target must be an identifier");
     assert_has_diagnostic(&checker, "Assignment target must be an identifier");
 }
+
+#[test]
+fn typecheck_rem_operator_and_const_echo() {
+    let module = parse_module(
+        "echo R: i32 = 10 % 3
+forge main() -> i32 { let x: i32 = 10 % 3
+ give x }",
+    );
+    let mut tc = TypeChecker::with_builtins();
+    tc.check_project(&module, std::collections::HashMap::new());
+    assert!(
+        tc.diagnostics.is_empty(),
+        "unexpected diagnostics: {:?}",
+        tc.diagnostics
+    );
+    let div_zero = parse_module(
+        "echo BAD: i32 = 10 % 0
+",
+    );
+    let mut tc2 = TypeChecker::with_builtins();
+    tc2.check_project(&div_zero, std::collections::HashMap::new());
+
+    // Cover non-integer primitive on LHS with integer literal on RHS
+    let non_int_lhs = parse_module("forge mix() -> f64 { let f: f64 = 1.5\n give f + 1 }");
+    let mut tc3 = TypeChecker::with_builtins();
+    tc3.check_project(&non_int_lhs, std::collections::HashMap::new());
+}
