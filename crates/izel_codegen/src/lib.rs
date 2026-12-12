@@ -130,12 +130,10 @@ fn alloc_runtime_string(value: &str) -> *mut c_char {
     out.cast::<c_char>()
 }
 
-#[no_mangle]
 pub extern "C" fn izel_io_last_status() -> i32 {
     IO_LAST_STATUS.with(|cell| cell.get())
 }
 
-#[no_mangle]
 pub extern "C" fn izel_io_last_error_kind() -> i32 {
     io_error_kind_from_status(IO_LAST_STATUS.with(|cell| cell.get()))
 }
@@ -154,14 +152,12 @@ fn read_stdin_from<R: std::io::Read>(reader: &mut R) -> *mut c_char {
     }
 }
 
-#[no_mangle]
 pub extern "C" fn izel_io_read_stdin() -> *mut c_char {
     let stdin = std::io::stdin();
     let mut lock = stdin.lock();
     read_stdin_from(&mut lock)
 }
 
-#[no_mangle]
 pub extern "C" fn izel_io_read_file(path: *const c_char) -> *mut c_char {
     let Some(path) = c_ptr_to_string(path) else {
         set_io_last_status(-1);
@@ -180,7 +176,6 @@ pub extern "C" fn izel_io_read_file(path: *const c_char) -> *mut c_char {
     }
 }
 
-#[no_mangle]
 pub extern "C" fn izel_io_write_file(path: *const c_char, content: *const c_char) -> i32 {
     let Some(path) = c_ptr_to_string(path) else {
         set_io_last_status(-1);
@@ -203,7 +198,6 @@ pub extern "C" fn izel_io_write_file(path: *const c_char, content: *const c_char
     }
 }
 
-#[no_mangle]
 pub extern "C" fn izel_io_append_file(path: *const c_char, content: *const c_char) -> i32 {
     let Some(path) = c_ptr_to_string(path) else {
         set_io_last_status(-1);
@@ -237,7 +231,6 @@ pub extern "C" fn izel_io_append_file(path: *const c_char, content: *const c_cha
     }
 }
 
-#[no_mangle]
 pub extern "C" fn izel_io_remove_file(path: *const c_char) -> i32 {
     let Some(path) = c_ptr_to_string(path) else {
         set_io_last_status(-1);
@@ -256,7 +249,6 @@ pub extern "C" fn izel_io_remove_file(path: *const c_char) -> i32 {
     }
 }
 
-#[no_mangle]
 pub extern "C" fn izel_io_file_exists(path: *const c_char) -> i32 {
     let Some(path) = c_ptr_to_string(path) else {
         set_io_last_status(-1);
@@ -279,7 +271,6 @@ pub extern "C" fn izel_io_file_exists(path: *const c_char) -> i32 {
     }
 }
 
-#[no_mangle]
 pub extern "C" fn izel_io_list_dir(path: *const c_char) -> *mut c_char {
     let Some(path) = c_ptr_to_string(path) else {
         set_io_last_status(-1);
@@ -310,7 +301,6 @@ pub extern "C" fn izel_io_list_dir(path: *const c_char) -> *mut c_char {
     }
 }
 
-#[no_mangle]
 pub extern "C" fn izel_io_list_dir_structured(path: *const c_char) -> *mut c_char {
     let Some(path) = c_ptr_to_string(path) else {
         set_io_last_status(-1);
@@ -352,7 +342,6 @@ pub extern "C" fn izel_io_list_dir_structured(path: *const c_char) -> *mut c_cha
     }
 }
 
-#[no_mangle]
 pub extern "C" fn izel_io_read_file_bytes_hex(path: *const c_char) -> *mut c_char {
     let Some(path) = c_ptr_to_string(path) else {
         set_io_last_status(-1);
@@ -371,7 +360,6 @@ pub extern "C" fn izel_io_read_file_bytes_hex(path: *const c_char) -> *mut c_cha
     }
 }
 
-#[no_mangle]
 pub extern "C" fn izel_io_write_file_bytes_hex(
     path: *const c_char,
     content_hex: *const c_char,
@@ -426,7 +414,6 @@ fn read_stdin_int_from<R: std::io::BufRead>(reader: &mut R) -> i32 {
     }
 }
 
-#[no_mangle]
 pub extern "C" fn izel_io_read_stdin_int() -> i32 {
     let stdin = std::io::stdin();
     let mut lock = stdin.lock();
@@ -453,7 +440,6 @@ fn read_stdin_float_from<R: std::io::BufRead>(reader: &mut R) -> f64 {
     }
 }
 
-#[no_mangle]
 pub extern "C" fn izel_io_read_stdin_float() -> f64 {
     let stdin = std::io::stdin();
     let mut lock = stdin.lock();
@@ -466,7 +452,6 @@ thread_local! {
     static RT_SHAPES: RefCell<Vec<Vec<i64>>> = const { RefCell::new(Vec::new()) };
 }
 
-#[no_mangle]
 pub extern "C" fn izel_rt_vec_new() -> i32 {
     RT_VECS.with(|vecs| {
         let mut vecs = vecs.borrow_mut();
@@ -477,7 +462,6 @@ pub extern "C" fn izel_rt_vec_new() -> i32 {
 
 /// # Safety
 /// `ptr` must be null or point to a valid `i32` runtime handle.
-#[no_mangle]
 pub unsafe extern "C" fn izel_rt_vec_push(vec_ptr: *mut i32, value: i32) {
     if vec_ptr.is_null() {
         return;
@@ -496,7 +480,6 @@ pub unsafe extern "C" fn izel_rt_vec_push(vec_ptr: *mut i32, value: i32) {
 
 /// # Safety
 /// `ptr` must be null or point to a valid `i32` runtime handle.
-#[no_mangle]
 pub unsafe extern "C" fn izel_rt_vec_len(vec_ptr: *const i32) -> i32 {
     if vec_ptr.is_null() {
         return 0;
@@ -515,7 +498,6 @@ pub unsafe extern "C" fn izel_rt_vec_len(vec_ptr: *const i32) -> i32 {
 
 /// # Safety
 /// `vec_ptr` must be null or point to a valid `i32` runtime handle.
-#[no_mangle]
 pub unsafe extern "C" fn izel_rt_vec_get(vec_ptr: *const i32, idx: i32) -> i32 {
     if vec_ptr.is_null() || idx < 0 {
         return 0;
@@ -532,7 +514,6 @@ pub unsafe extern "C" fn izel_rt_vec_get(vec_ptr: *const i32, idx: i32) -> i32 {
     })
 }
 
-#[no_mangle]
 pub extern "C" fn izel_rt_map_new() -> i32 {
     RT_MAPS.with(|maps| {
         let mut maps = maps.borrow_mut();
@@ -543,7 +524,6 @@ pub extern "C" fn izel_rt_map_new() -> i32 {
 
 /// # Safety
 /// `map_ptr` must be null or point to a valid `i32` runtime handle.
-#[no_mangle]
 pub unsafe extern "C" fn izel_rt_map_insert(map_ptr: *mut i32, key: usize, value: usize) {
     if map_ptr.is_null() {
         return;
@@ -562,7 +542,6 @@ pub unsafe extern "C" fn izel_rt_map_insert(map_ptr: *mut i32, key: usize, value
 
 /// # Safety
 /// `map_ptr` must be null or point to a valid `i32` runtime handle.
-#[no_mangle]
 pub unsafe extern "C" fn izel_rt_map_get(map_ptr: *const i32, key: usize) -> usize {
     if map_ptr.is_null() {
         return 0;
@@ -581,7 +560,6 @@ pub unsafe extern "C" fn izel_rt_map_get(map_ptr: *const i32, key: usize) -> usi
 
 /// # Safety
 /// `map_ptr` must be null or point to a valid `i32` runtime handle.
-#[no_mangle]
 pub unsafe extern "C" fn izel_rt_map_len(map_ptr: *const i32) -> i32 {
     if map_ptr.is_null() {
         return 0;
@@ -598,7 +576,6 @@ pub unsafe extern "C" fn izel_rt_map_len(map_ptr: *const i32) -> i32 {
     })
 }
 
-#[no_mangle]
 pub extern "C" fn izel_rt_shape_alloc(field_count: i32) -> i32 {
     let count = usize::try_from(field_count).unwrap_or(0);
     RT_SHAPES.with(|shapes| {
@@ -610,7 +587,6 @@ pub extern "C" fn izel_rt_shape_alloc(field_count: i32) -> i32 {
 
 /// # Safety
 /// `handle_ptr` must be null or point to a valid `i32` runtime shape handle.
-#[no_mangle]
 pub unsafe extern "C" fn izel_rt_shape_set(handle_ptr: *mut i32, idx: i32, val: i64) {
     if handle_ptr.is_null() || idx < 0 {
         return;
@@ -631,7 +607,6 @@ pub unsafe extern "C" fn izel_rt_shape_set(handle_ptr: *mut i32, idx: i32, val: 
 
 /// # Safety
 /// `handle_ptr` must be null or point to a valid `i32` runtime shape handle.
-#[no_mangle]
 pub unsafe extern "C" fn izel_rt_shape_get(handle_ptr: *const i32, idx: i32) -> i64 {
     if handle_ptr.is_null() || idx < 0 {
         return 0;
@@ -649,17 +624,14 @@ pub unsafe extern "C" fn izel_rt_shape_get(handle_ptr: *const i32, idx: i32) -> 
     })
 }
 
-#[no_mangle]
 pub extern "C" fn izel_rt_iter_next(_iter_ptr: *mut c_void) -> i32 {
     0
 }
 
-#[no_mangle]
 pub extern "C" fn izel_rt_iter_take(iter: i32, _count: i32) -> i32 {
     iter
 }
 
-#[no_mangle]
 pub extern "C" fn izel_rt_iter_fold(_iter: i32, init: i32, _f: *const c_void) -> i32 {
     init
 }
