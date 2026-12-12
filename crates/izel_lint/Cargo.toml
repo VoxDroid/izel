@@ -8,7 +8,7 @@ repository.workspace = true
 description.workspace = true
 
 [dependencies]
-izel_diagnostics = { path = "../izel_diagnostics", version = "0.1.0" }
+izel_diagnostics = { workspace = true }
 izel_parser = { workspace = true }
 
 [dev-dependencies]

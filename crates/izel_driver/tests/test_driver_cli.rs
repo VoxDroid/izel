@@ -527,3 +527,30 @@ fn cli_emit_obj_asm_bin_default_paths_and_opt_loop() {
     let _ = fs::remove_file(src.with_extension("s"));
     let _ = fs::remove_file(src.with_extension(""));
 }
+
+#[test]
+fn cli_borrow_check_errors_abort_compilation_including_inside_ward() {
+    let dir = std::env::temp_dir().join("izel_borrow_abort_test");
+    std::fs::create_dir_all(&dir).unwrap();
+    let file = dir.join("ward_borrow_err.iz");
+    std::fs::write(
+        &file,
+        "ward bad {\n    forge check() {\n        let x = 10;\n        let y = &~x;\n        let z = &x;\n    }\n}\n",
+    )
+    .unwrap();
+
+    let output = Command::new(env!("CARGO_BIN_EXE_izelc"))
+        .arg(&file)
+        .output()
+        .expect("run izelc");
+    assert!(
+        !output.status.success(),
+        "expected non-zero status for borrow error inside ward"
+    );
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(
+        stderr.contains("Borrow Check Error"),
+        "expected borrow check diagnostic, got: {stderr}"
+    );
+    let _ = std::fs::remove_dir_all(&dir);
+}
