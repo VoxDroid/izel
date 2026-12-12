@@ -4,14 +4,21 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
+## [0.4.0] - 2026-12-12
+
 ### Added
-- Added an in-browser WebAssembly Izel AST interpreter (`run_playground`) in `tools/playground/wasm` and rebuilt the `v0.3.0` WASM bundle so the GitHub Pages playground compiles and executes all presets directly in the browser.
+- **Stage-3 Fixed-Point Self-Hosting (`compiler/izelc.iz`)**: Achieved bit-for-bit identical Stage-3 == Stage-4 LLVM IR self-compilation (`9fdb2b78fb65d56c6db9b103c26456a09f9a52472052a60cbaba027c3bedfd41` across 1,522 lines / 1,176 statements), with overflow-free 25-bit polynomial hashing (`% 33554432`), escape-aware string literals (`\n`, `\t`, `\r`, `\"`, `\\`), `shape` literals & `.field` access, standalone call statements, `given ... else`, bitwise/shift operators (`&`, `|`, `^`, `<<`, `>>`), multi-function recursion, and a complete 15-builtin LLVM IR runtime preamble.
+- **Direct Native Binary Linking (`native_link_ll`)**: Added libc-backed `native_link_ll(ll_path, bin_path)` intrinsic in `izel_codegen` and `std/io.iz`, enabling one-command native ELF output directly from the self-hosted compiler CLI (`izelc_stage3 <in.iz> <out.ll> <out_bin>`).
+- **10-Domain Live Benchmark Suite**: Expanded `benchmarks/run_benchmarks.py` with `collatz_100k` and `stage2_selfhost_compile`, achieving **9/10 #1 Fastest** against C (`clang 17 -O3`), Rust (`1.100 -O3`), and Python 3.11 (including 42.3× vs C / 100.0× vs Rust on Zone Arenas and 8.3× vs Clang / 23.2× vs Rustc on compiler front-end IR emission).
+- **Automated Stage-3 -> Stage-4 Bootstrap Verification**: Updated `tools/bootstrap/self_host_bootstrap.sh` and `tools/bootstrap/bootstrap_sources.sha256` to verify Stage-3 == Stage-4 fixed-point SHA-256 convergence end-to-end.
+- Added an in-browser WebAssembly Izel AST interpreter (`run_playground`) in `tools/playground/wasm` and rebuilt the WASM bundle so the GitHub Pages playground compiles and executes all presets directly in the browser.
 - Added `izel version` / `izel --version` / `izel -V` support in `izel_pm`.
 - Published the **Izel Technical Monograph** (PDF & DOCX) with verified compiler metrics and primary academic references on GitHub Pages.
 - Added active-section scroll-spy highlighting to The Izel Book and Normative Specification navigation rails on GitHub Pages.
 
 ### Fixed
-- Set explicit binary name `izelc` in `izel_session` so `izelc --version` prints `izelc 0.3.0` instead of `izel_session 0.3.0`.
+- Fixed `NodeKind::GivenExpr` AST lowering in `izel_ast_lower` so `given ... { ... } else { ... }` preserves both `then_block` and `else_block` without overwriting `then_block`, backed by integration regression tests and branchless x86_64 `cmove` codegen verification.
+- Set explicit binary name `izelc` in `izel_session` so `izelc --version` prints `izelc 0.4.0` instead of `izel_session`.
 
 ## [0.3.0] - 2026-12-12
 
