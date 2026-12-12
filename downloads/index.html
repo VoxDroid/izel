@@ -1,0 +1,283 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Download Izel — Izel Programming Language</title>
+  <meta name="description" content="Download official Izel v0.5.1 binaries for Linux, macOS, and Windows with verified SHA-256 checksums and full release archive.">
+  <link rel="icon" type="image/png" href="../assets/izel_icon.png">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500;600&family=IBM+Plex+Sans:wght@400;500;600;700&family=Newsreader:ital,opsz,wght@0,6..72,400;0,6..72,500;0,6..72,600;1,6..72,400&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="../site.css">
+</head>
+<body>
+  <div class="utility-bar">
+    <div class="utility-inner">
+      <div class="utility-links">
+        <a href="../index.html" class="">Izel</a>
+        <a href="../downloads/" class="active">Releases</a>
+        <a href="../docs/" class="">Docs</a>
+        <a href="../community/" class="">IEPs</a>
+        <a href="../examples/" class="">100 Samples</a>
+        <a href="../playground/" class="">WASM REPL</a>
+      </div>
+      <div class="utility-status">
+        <span>Stage-3 Fixed-Point Self-Hosted</span>
+        <span>&middot;</span>
+        <span>100.0% LCOV (28,087 lines)</span>
+      </div>
+    </div>
+  </div>
+  <header class="masthead">
+    <div class="masthead-inner">
+      <a class="brand" href="../index.html">
+        <img class="brand-mark" src="../assets/izel_icon.png" alt="Izel logo" width="32" height="32">
+        <span class="brand-name">izel</span>
+        <span class="brand-ver">v0.5.1</span>
+      </a>
+      <nav class="main-nav" aria-label="Primary navigation">
+        <a class="nav-link" href="../about/">About</a>
+        <a class="nav-link active" href="../downloads/">Downloads</a>
+        <a class="nav-link" href="../docs/">Documentation</a>
+        <a class="nav-link" href="../spec/">Spec</a>
+        <a class="nav-link" href="../community/">Community</a>
+        <a class="nav-link" href="../news/">News</a>
+        <a class="nav-link" href="../examples/">Examples</a>
+        <a class="nav-link" href="../playground/">Playground</a>
+      </nav>
+      <a class="repo-link" href="https://github.com/VoxDroid/izel" target="_blank" rel="noopener">
+        <img src="../assets/icon_github.png" alt="" width="18" height="18">
+        <span>VoxDroid/izel</span>
+      </a>
+    </div>
+  </header>
+  <main>
+  <section class="page-banner">
+    <div class="wrap page-banner-inner">
+      <img src="../assets/icon_compiler.png" alt="" width="44" height="44">
+      <div>
+        <h1>Download Izel</h1>
+        <p>Official pre-built native toolchains for Linux, macOS, and Windows, plus verified SHA-256 checksums and full release history.</p>
+      </div>
+    </div>
+  </section>
+
+  <section class="section-band pure">
+    <div class="wrap">
+      <div class="section-header">
+        <div class="section-index">Latest Release</div>
+        <div>
+          <h2 class="section-title">Izel v0.5.1 (Current Production Release)</h2>
+          <p class="section-lead">
+            Released December 12, 2026. Includes Stage-3 64-bit integer/hex/binary literals, operator precedence and lvalue mutation fixes, 4&times;YMM SIMD exact scalar tail loop, and 100.0% LCOV verification.
+          </p>
+        </div>
+      </div>
+
+      <div class="download-grid">
+        <article class="download-card featured">
+          <div class="quick-kicker">Linux &middot; x86_64</div>
+          <h3>izel-linux-x86_64.tar.gz</h3>
+          <div class="download-meta">33.9 MB &middot; glibc x86_64 &middot; LLVM 17 linked</div>
+          <p style="margin:0;color:var(--ink-soft);font-size:0.88rem;">Includes <code>izelc</code> compiler binary, standard library, and Stage-3 self-hosted source.</p>
+          <a class="btn btn-primary" href="https://github.com/VoxDroid/izel/releases/download/v0.5.1/izel-linux-x86_64.tar.gz">Download for Linux</a>
+        </article>
+
+        <article class="download-card featured">
+          <div class="quick-kicker">macOS &middot; Apple Silicon</div>
+          <h3>izel-macos-aarch64.tar.gz</h3>
+          <div class="download-meta">33.2 MB &middot; ARM64 (M1/M2/M3/M4) &middot; LLVM 17</div>
+          <p style="margin:0;color:var(--ink-soft);font-size:0.88rem;">Native Apple Silicon Mach-O binary built on GitHub Actions <code>macos-latest</code>.</p>
+          <a class="btn btn-primary" href="https://github.com/VoxDroid/izel/releases/download/v0.5.1/izel-macos-aarch64.tar.gz">Download for macOS</a>
+        </article>
+
+        <article class="download-card featured">
+          <div class="quick-kicker">Windows &middot; x86_64</div>
+          <h3>izel-windows-x86_64.zip</h3>
+          <div class="download-meta">17.5 MB &middot; MSVC x64 &middot; LLVM 17</div>
+          <p style="margin:0;color:var(--ink-soft);font-size:0.88rem;">Standalone Windows x64 archive with <code>izelc.exe</code> ready to add to <code>PATH</code>.</p>
+          <a class="btn btn-primary" href="https://github.com/VoxDroid/izel/releases/download/v0.5.1/izel-windows-x86_64.zip">Download for Windows</a>
+        </article>
+      </div>
+
+      <div style="margin-top:24px;display:flex;gap:14px;flex-wrap:wrap;align-items:center;">
+        <a class="btn btn-secondary" href="https://github.com/VoxDroid/izel/releases/download/v0.5.1/SHA256SUMS.txt">Download SHA256SUMS.txt</a>
+        <a class="btn btn-secondary" href="https://github.com/VoxDroid/izel/releases/tag/v0.5.1" target="_blank" rel="noopener">View v0.5.1 Release Notes on GitHub &rarr;</a>
+      </div>
+    </div>
+  </section>
+
+  <section class="section-band">
+    <div class="wrap">
+      <div class="section-header">
+        <div class="section-index">Install &amp; Verify</div>
+        <div>
+          <h2 class="section-title">Quick Install &amp; Build from Source</h2>
+          <p class="section-lead">Verify your downloaded archive with SHA-256 or compile directly from the Git repository with Rust and LLVM 17.</p>
+        </div>
+      </div>
+
+      <div class="code-block" style="margin-bottom:20px;">
+        <div class="code-bar"><span>Linux / macOS — Download, Verify &amp; Run</span><button class="code-copy" type="button" data-copy>Copy</button></div>
+        <pre><code>curl -LO https://github.com/VoxDroid/izel/releases/download/v0.5.1/izel-linux-x86_64.tar.gz
+curl -LO https://github.com/VoxDroid/izel/releases/download/v0.5.1/SHA256SUMS.txt
+sha256sum -c SHA256SUMS.txt --ignore-missing
+tar -xzf izel-linux-x86_64.tar.gz
+./izelc --version</code></pre>
+      </div>
+
+      <div class="code-block">
+        <div class="code-bar"><span>Build from Source (Rust + LLVM 17)</span><button class="code-copy" type="button" data-copy>Copy</button></div>
+        <pre><code>git clone https://github.com/VoxDroid/izel.git
+cd izel
+cargo build --release -p izel_driver
+./target/release/izelc sample_applications/001_budget_forecast_calculator.iz --run</code></pre>
+      </div>
+    </div>
+  </section>
+
+  <section class="section-band pure">
+    <div class="wrap">
+      <div class="section-header">
+        <div class="section-index">Release Archive</div>
+        <div>
+          <h2 class="section-title">Looking for a specific release?</h2>
+          <p class="section-lead">Complete release history for the Izel compiler toolchain, mirroring python.org's release index.</p>
+        </div>
+      </div>
+
+      <div class="data-table-wrap">
+        <table class="data-table">
+          <thead>
+            <tr><th>Release</th><th>Release Date</th><th>Highlights</th><th>Links</th></tr>
+          </thead>
+          <tbody>
+            <tr>
+              <td><strong>Izel v0.5.1</strong> <span class="feed-tag">LATEST</span></td>
+              <td><code>2026-12-12</code></td>
+              <td>Stage-3 64-bit/hex/binary literals, operator precedence &amp; lvalue mutation fixes, <code>simd_f64_conv1d4</code> scalar tail fix, Stage-3 CI gate.</td>
+              <td><a href="https://github.com/VoxDroid/izel/releases/tag/v0.5.1" target="_blank" rel="noopener">Release Notes</a></td>
+            </tr>
+            <tr>
+              <td><strong>Izel v0.5.0</strong></td>
+              <td><code>2026-12-12</code></td>
+              <td>Complete Stage-3 self-hosted compiler &amp; 4&times;YMM AVX2 SIMD lowering.</td>
+              <td><a href="https://github.com/VoxDroid/izel/releases/tag/v0.5.0" target="_blank" rel="noopener">Release Notes</a></td>
+            </tr>
+            <tr>
+              <td><strong>Izel v0.4.1</strong></td>
+              <td><code>2026-12-12</code></td>
+              <td>9-Language Showdown benchmarks &amp; expanded Stage-3 self-hosting.</td>
+              <td><a href="https://github.com/VoxDroid/izel/releases/tag/v0.4.1" target="_blank" rel="noopener">Release Notes</a></td>
+            </tr>
+            <tr>
+              <td><strong>Izel v0.4.0</strong></td>
+              <td><code>2026-12-12</code></td>
+              <td>First Stage-3 fixed-point self-hosting milestone &amp; Technical Monograph v0.4.0.</td>
+              <td><a href="https://github.com/VoxDroid/izel/releases/tag/v0.4.0" target="_blank" rel="noopener">Release Notes</a></td>
+            </tr>
+            <tr>
+              <td><strong>Izel v0.3.1</strong></td>
+              <td><code>2026-12-12</code></td>
+              <td>Live Benchmarks, WebAssembly Playground execution, and Technical Monograph v0.3.0.</td>
+              <td><a href="https://github.com/VoxDroid/izel/releases/tag/v0.3.1" target="_blank" rel="noopener">Release Notes</a></td>
+            </tr>
+            <tr>
+              <td><strong>Izel v0.3.0</strong></td>
+              <td><code>2026-12-11</code></td>
+              <td>100.0% LCOV coverage milestone across all 22 crates and full toolchain suite.</td>
+              <td><a href="https://github.com/VoxDroid/izel/releases/tag/v0.3.0" target="_blank" rel="noopener">Release Notes</a></td>
+            </tr>
+            <tr>
+              <td><strong>Izel v0.2.0</strong></td>
+              <td><code>2026-12-11</code></td>
+              <td>Proof-carrying witnesses, zone memory arenas, and LLVM 17 JIT execution.</td>
+              <td><a href="https://github.com/VoxDroid/izel/releases/tag/v0.2.0" target="_blank" rel="noopener">Release Notes</a></td>
+            </tr>
+            <tr>
+              <td><strong>Izel v0.1.0</strong></td>
+              <td><code>2026-12-11</code></td>
+              <td>Initial public release of the Izel compiler frontend, type checker, and codegen.</td>
+              <td><a href="https://github.com/VoxDroid/izel/releases/tag/v0.1.0" target="_blank" rel="noopener">Release Notes</a></td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+    </div>
+  </section>
+  </main>
+  <footer class="colophon">
+    <div class="colophon-inner">
+      <div class="sitemap-grid">
+        <div class="colophon-left">
+          <img src="../assets/izel_icon.png" alt="" width="28" height="28">
+          <div>
+            <strong>Izel Programming Language</strong>
+            <p>Ahead-of-time compiled systems language combining algebraic effects, proof-carrying witnesses, and deterministic zone memory on LLVM 17.</p>
+          </div>
+        </div>
+        <div class="sitemap-col">
+          <h4>About</h4>
+          <ul>
+            <li><a href="../about/">Language Overview</a></li>
+            <li><a href="../about/#architecture">22-Crate Architecture</a></li>
+            <li><a href="../about/#self-hosting">Stage-3 Self-Hosting</a></li>
+            <li><a href="../about/#monographs">Technical Monographs</a></li>
+          </ul>
+        </div>
+        <div class="sitemap-col">
+          <h4>Downloads</h4>
+          <ul>
+            <li><a href="../downloads/">All Releases (v0.5.1)</a></li>
+            <li><a href="https://github.com/VoxDroid/izel/releases/download/v0.5.1/izel-linux-x86_64.tar.gz">Linux x86_64</a></li>
+            <li><a href="https://github.com/VoxDroid/izel/releases/download/v0.5.1/izel-macos-aarch64.tar.gz">macOS Apple Silicon</a></li>
+            <li><a href="https://github.com/VoxDroid/izel/releases/download/v0.5.1/izel-windows-x86_64.zip">Windows x86_64</a></li>
+            <li><a href="https://github.com/VoxDroid/izel/releases/download/v0.5.1/SHA256SUMS.txt">SHA256SUMS</a></li>
+          </ul>
+        </div>
+        <div class="sitemap-col">
+          <h4>Documentation</h4>
+          <ul>
+            <li><a href="../docs/">The Izel Book</a></li>
+            <li><a href="../spec/">Language Specification</a></li>
+            <li><a href="../examples/">100 Hand-Crafted Apps</a></li>
+            <li><a href="../papers/Izel_Technical_Monograph_v0.4.0.pdf" target="_blank" rel="noopener">Monograph v0.4.0 (PDF)</a></li>
+            <li><a href="../papers/Izel_Technical_Monograph_v0.4.0.docx" download>Monograph v0.4.0 (DOCX)</a></li>
+          </ul>
+        </div>
+        <div class="sitemap-col">
+          <h4>Community</h4>
+          <ul>
+            <li><a href="../community/">Community Hub</a></li>
+            <li><a href="../community/#ieps">IEP Index (Proposals)</a></li>
+            <li><a href="https://github.com/VoxDroid/izel/issues" target="_blank" rel="noopener">Issue Tracker</a></li>
+            <li><a href="https://github.com/VoxDroid/izel/pulls" target="_blank" rel="noopener">Pull Requests</a></li>
+          </ul>
+        </div>
+        <div class="sitemap-col">
+          <h4>Interactive</h4>
+          <ul>
+            <li><a href="../playground/">WASM Playground</a></li>
+            <li><a href="../news/">Release News</a></li>
+            <li><a href="../index.html#benchmarks">9-Language Benchmarks</a></li>
+            <li><a href="https://github.com/VoxDroid/izel" target="_blank" rel="noopener">GitHub Repository</a></li>
+          </ul>
+        </div>
+      </div>
+      <div class="colophon-meta">
+        <span>MIT License</span>
+        <span>&middot;</span>
+        <span>Izel v0.5.1</span>
+        <span>&middot;</span>
+        <span>LLVM 17 Native &amp; WebAssembly</span>
+        <span>&middot;</span>
+        <span>100.0% LCOV Verified</span>
+        <span>&middot;</span>
+        <span>Glacial Monograph Portal</span>
+      </div>
+    </div>
+  </footer>
+  <script src="../site.js"></script>
+</body>
+</html>

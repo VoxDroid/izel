@@ -1069,3 +1069,313 @@ img {
   .example-summary { grid-template-columns: 56px 1fr; }
   .ex-cat, .ex-action { display: none; }
 }
+
+/* === IZEL PYTHON.ORG-INSPIRED PORTAL EXTENSIONS === */
+.utility-bar {
+  background: var(--ink);
+  color: #CBD5E1;
+  font-family: var(--mono);
+  font-size: 0.74rem;
+  border-bottom: 1px solid #243652;
+}
+.utility-inner {
+  max-width: var(--max-w);
+  margin: 0 auto;
+  padding: 0 28px;
+  height: 34px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+}
+.utility-links {
+  display: flex;
+  align-items: center;
+  gap: 18px;
+  overflow-x: auto;
+}
+.utility-links a {
+  color: #CBD5E1;
+  white-space: nowrap;
+  padding: 4px 0;
+  border-bottom: 2px solid transparent;
+}
+.utility-links a:hover,
+.utility-links a.active {
+  color: #FFFFFF;
+  border-bottom-color: var(--ice);
+  text-decoration: none;
+}
+.utility-status {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  color: var(--ice);
+  white-space: nowrap;
+}
+.main-nav {
+  flex-wrap: wrap;
+}
+.nav-link {
+  padding: 6px 10px;
+  font-size: 0.78rem;
+}
+
+/* 4-column python.org Quick-Start Grid */
+.quick-grid {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 20px;
+}
+.quick-card {
+  background: var(--paper-pure);
+  border: 1px solid var(--rule);
+  border-top: 3px solid var(--cobalt);
+  padding: 22px 20px;
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  gap: 14px;
+}
+.quick-card h3 {
+  font-family: var(--serif);
+  font-size: 1.25rem;
+  font-weight: 500;
+  margin: 0 0 6px 0;
+  color: var(--ink);
+}
+.quick-card p {
+  margin: 0;
+  font-size: 0.90rem;
+  color: var(--ink-soft);
+  line-height: 1.55;
+}
+.quick-kicker {
+  font-family: var(--mono);
+  font-size: 0.70rem;
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+  color: var(--cobalt);
+  margin-bottom: 6px;
+}
+.quick-more {
+  font-family: var(--mono);
+  font-size: 0.78rem;
+  font-weight: 600;
+  color: var(--cobalt);
+}
+
+/* 2-column News & IEPs Feed */
+.feed-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 36px;
+}
+.feed-panel {
+  background: var(--paper-pure);
+  border: 1px solid var(--rule);
+  border-top: 2px solid var(--rule-strong);
+  padding: 24px 26px;
+}
+.feed-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 12px;
+  margin-bottom: 18px;
+  padding-bottom: 12px;
+  border-bottom: 1px solid var(--rule);
+}
+.feed-head h3 {
+  font-family: var(--serif);
+  font-size: 1.38rem;
+  font-weight: 500;
+  margin: 0;
+}
+.feed-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+.feed-list li {
+  display: grid;
+  grid-template-columns: 96px 1fr;
+  gap: 14px;
+  padding: 11px 0;
+  border-bottom: 1px solid var(--paper-recessed);
+  font-size: 0.92rem;
+  align-items: baseline;
+}
+.feed-list li:last-child { border-bottom: 0; }
+.feed-date {
+  font-family: var(--mono);
+  font-size: 0.75rem;
+  color: var(--ink-muted);
+}
+.feed-tag {
+  display: inline-block;
+  font-family: var(--mono);
+  font-size: 0.68rem;
+  padding: 1px 6px;
+  border: 1px solid var(--rule);
+  background: var(--paper);
+  color: var(--cobalt-dark);
+  margin-right: 6px;
+}
+
+/* Download Cards & Architectural Data Tables */
+.download-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 20px;
+}
+.download-card {
+  background: var(--paper-pure);
+  border: 1px solid var(--rule);
+  border-top: 3px solid var(--ink);
+  padding: 24px 22px;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+.download-card.featured {
+  border-top-color: var(--cobalt);
+}
+.download-card h3 {
+  font-family: var(--serif);
+  font-size: 1.32rem;
+  font-weight: 500;
+  margin: 0;
+}
+.download-meta {
+  font-family: var(--mono);
+  font-size: 0.76rem;
+  color: var(--ink-muted);
+}
+.data-table-wrap {
+  overflow-x: auto;
+  border: 1px solid var(--rule);
+  background: var(--paper-pure);
+}
+.data-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 0.90rem;
+}
+.data-table th {
+  text-align: left;
+  font-family: var(--mono);
+  font-size: 0.74rem;
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+  color: var(--ink-muted);
+  background: var(--paper-recessed);
+  padding: 12px 16px;
+  border-bottom: 1px solid var(--rule-strong);
+}
+.data-table td {
+  padding: 12px 16px;
+  border-bottom: 1px solid var(--rule);
+  vertical-align: top;
+}
+.data-table tr:last-child td { border-bottom: 0; }
+
+/* Use Cases Grid */
+.use-cases-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 20px;
+}
+.use-card {
+  background: var(--paper-pure);
+  border: 1px solid var(--rule);
+  padding: 22px;
+}
+.use-card h3 {
+  font-family: var(--serif);
+  font-size: 1.18rem;
+  font-weight: 500;
+  margin: 0 0 8px 0;
+}
+.use-card p {
+  margin: 0 0 12px 0;
+  font-size: 0.89rem;
+  color: var(--ink-soft);
+}
+.pill-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.pill {
+  font-family: var(--mono);
+  font-size: 0.70rem;
+  padding: 2px 7px;
+  background: var(--paper-recessed);
+  border: 1px solid var(--rule);
+  color: var(--ink-soft);
+}
+
+/* Multi-column python.org Sitemap Footer */
+.sitemap-grid {
+  width: 100%;
+  display: grid;
+  grid-template-columns: 1.5fr repeat(5, 1fr);
+  gap: 28px;
+  padding-bottom: 28px;
+}
+.sitemap-col h4 {
+  font-family: var(--mono);
+  font-size: 0.74rem;
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+  color: var(--ink);
+  margin: 0 0 12px 0;
+}
+.sitemap-col ul {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+}
+.sitemap-col a {
+  font-size: 0.84rem;
+  color: var(--ink-soft);
+}
+.sitemap-col a:hover {
+  color: var(--cobalt);
+}
+
+/* News Article Cards */
+.news-article {
+  background: var(--paper-pure);
+  border: 1px solid var(--rule);
+  border-left: 3px solid var(--cobalt);
+  padding: 24px 28px;
+  margin-bottom: 20px;
+}
+.news-article h2 {
+  font-family: var(--serif);
+  font-size: 1.5rem;
+  font-weight: 500;
+  margin: 6px 0 10px 0;
+}
+.news-article p {
+  margin: 0 0 12px 0;
+  color: var(--ink-soft);
+}
+
+@media (max-width: 1024px) {
+  .quick-grid { grid-template-columns: repeat(2, 1fr); }
+  .download-grid, .use-cases-grid { grid-template-columns: repeat(2, 1fr); }
+  .sitemap-grid { grid-template-columns: repeat(3, 1fr); }
+}
+@media (max-width: 720px) {
+  .utility-status { display: none; }
+  .quick-grid, .feed-grid, .download-grid, .use-cases-grid, .sitemap-grid {
+    grid-template-columns: 1fr;
+  }
+  .feed-list li { grid-template-columns: 1fr; gap: 4px; }
+}
