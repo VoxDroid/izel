@@ -71,4 +71,67 @@ document.addEventListener("DOMContentLoaded", () => {
       });
     });
   }
+
+  // 4. Book & Spec TOC active-section scroll-spy highlighting
+  const tocLinks = Array.from(document.querySelectorAll(".toc-list a[href^='#']"));
+  if (tocLinks.length) {
+    const sections = tocLinks
+      .map((link) => {
+        const id = link.getAttribute("href").slice(1);
+        const el = document.getElementById(id);
+        return el ? { id, link, el } : null;
+      })
+      .filter(Boolean);
+
+    const setActive = (id) => {
+      sections.forEach((item) => {
+        const isCurrent = item.id === id;
+        item.link.classList.toggle("active", isCurrent);
+        if (isCurrent) {
+          item.link.setAttribute("aria-current", "location");
+        } else {
+          item.link.removeAttribute("aria-current");
+        }
+      });
+    };
+
+    const updateFromScroll = () => {
+      if (!sections.length) return;
+      const offset = 130;
+      let current = sections[0].id;
+      for (const item of sections) {
+        if (item.el.getBoundingClientRect().top <= offset) {
+          current = item.id;
+        } else {
+          break;
+        }
+      }
+      if (window.innerHeight + window.scrollY >= document.documentElement.scrollHeight - 24) {
+        current = sections[sections.length - 1].id;
+      }
+      setActive(current);
+    };
+
+    tocLinks.forEach((link) => {
+      link.addEventListener("click", () => {
+        const id = link.getAttribute("href").slice(1);
+        if (id) setActive(id);
+      });
+    });
+
+    window.addEventListener("scroll", updateFromScroll, { passive: true });
+    window.addEventListener("hashchange", () => {
+      const hashId = window.location.hash.replace(/^#/, "");
+      if (hashId && sections.some((s) => s.id === hashId)) {
+        setActive(hashId);
+      }
+    });
+
+    const initialHash = window.location.hash.replace(/^#/, "");
+    if (initialHash && sections.some((s) => s.id === initialHash)) {
+      setActive(initialHash);
+    } else {
+      updateFromScroll();
+    }
+  }
 });

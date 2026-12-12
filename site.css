@@ -729,6 +729,13 @@ img {
   background: var(--paper-recessed);
   text-decoration: none;
 }
+.toc-list a.active {
+  color: var(--cobalt);
+  font-weight: 600;
+  border-left-color: var(--cobalt);
+  background: var(--paper-recessed);
+  text-decoration: none;
+}
 
 .prose-article {
   max-width: 74ch;
