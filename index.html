@@ -1,0 +1,251 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Izel Programming Language</title>
+  <meta name="description" content="Izel — A modern, compiled systems programming language with algebraic effects, proof-carrying witnesses, zone memory arenas, and LLVM 17 native codegen." />
+  <link rel="icon" type="image/png" href="assets/izel_icon.png" />
+  <link rel="stylesheet" href="site.css" />
+</head>
+<body>
+  <header class="site-nav">
+    <div class="nav-inner">
+      <a class="brand-link" href="">
+        <img src="assets/izel_icon.png" alt="Izel Logo" />
+        <span>IZEL</span>
+      </a>
+      <nav class="nav-links">
+        <a class="active" href="">Overview</a>
+        <a class="" href="docs/">Book &amp; Docs</a>
+        <a class="" href="spec/">Specification</a>
+        <a class="" href="examples/">Examples (100+)</a>
+        <a class=" nav-cta" href="playground/">Playground</a>
+        <a href="https://github.com/VoxDroid/izel/releases/tag/v0.3.0" target="_blank" rel="noopener">v0.3.0</a>
+        <a href="https://github.com/VoxDroid/izel" target="_blank" rel="noopener">GitHub</a>
+      </nav>
+    </div>
+  </header>
+  
+<main class="container">
+  <section class="hero">
+    <img class="hero-logo" src="assets/izel_icon.png" alt="Izel Logo" />
+    <div><span class="badge">Release v0.3.0 &bull; 100% Workspace Coverage &bull; 100/100 Sample Apps</span></div>
+    <h1>Systems programming with explicit effects, proofs, and zones.</h1>
+    <p class="lead">
+      Izel is a compiled systems programming language implemented in Rust and backed by LLVM 17.
+      It combines predictable native performance with algebraic effect tracking, proof-carrying witness types,
+      and deterministic zone memory arenas.
+    </p>
+    <div class="cta-row">
+      <a class="btn btn-primary" href="playground/">Launch WASM Playground</a>
+      <a class="btn" href="docs/">Read the Book</a>
+      <a class="btn" href="spec/">Language Spec</a>
+      <a class="btn" href="https://github.com/VoxDroid/izel/releases/tag/v0.3.0" target="_blank" rel="noopener">Download v0.3.0</a>
+    </div>
+    <div class="stats-bar">
+      <div class="stat-card"><strong>23 Crates</strong><span>Full compiler &amp; toolchain</span></div>
+      <div class="stat-card"><strong>100 / 100</strong><span>Sample apps passing JIT</span></div>
+      <div class="stat-card"><strong>100.00%</strong><span>26,021 LCOV lines covered</span></div>
+      <div class="stat-card"><strong>LLVM 17</strong><span>Native binaries &amp; JIT</span></div>
+    </div>
+  </section>
+
+  <section class="section">
+    <h2 class="section-title">Core Language Pillars</h2>
+    <p class="section-sub">Designed for zero hidden runtime behavior, strong static guarantees, and ergonomic systems code.</p>
+    <div class="grid-3">
+      <div class="card">
+        <h3>Algebraic Effect Tracking</h3>
+        <p>Functions declare side effects in their signatures (e.g. <code>!{io, net}</code>). Pure functions stay pure, and <code>@effect_boundary</code> masks contained effects cleanly.</p>
+      </div>
+      <div class="card">
+        <h3>Proof-Carrying Witnesses</h3>
+        <p>Construct <code>Witness&lt;T&gt;</code> capabilities inside <code>@proof</code> functions to eliminate redundant runtime bounds or invariant checks.</p>
+      </div>
+      <div class="card">
+        <h3>Zone Memory Arenas</h3>
+        <p>Allocate deterministically inside scoped <code>zone</code> arenas with static borrow and escape analysis&mdash;no garbage collector pauses.</p>
+      </div>
+      <div class="card">
+        <h3>Stateful Shapes &amp; Collections</h3>
+        <p>First-class <code>shape</code> types with heap-backed field access alongside runtime <code>Vec</code>, <code>HashMap</code>, and fused iterators.</p>
+      </div>
+      <div class="card">
+        <h3>Contracts &amp; Symmetric Duality</h3>
+        <p>Compile-time and runtime <code>requires</code> / <code>ensures</code> contracts plus <code>dual</code> declarations that elaborate symmetric codecs.</p>
+      </div>
+      <div class="card">
+        <h3>Complete Native Toolchain</h3>
+        <p>Ships with <code>izelc</code>, <code>izel</code> package manager, <code>izel-lsp</code>, formatter, linter, doc generator, VS Code extension, and WASM playground.</p>
+      </div>
+    </div>
+  </section>
+
+  <section class="section tab-group">
+    <h2 class="section-title">Izel at a Glance</h2>
+    <p class="section-sub">Explore the syntax and jump straight into the browser playground with any snippet.</p>
+    <div class="tabs">
+      <button class="tab-btn active" data-tab="tab-hello">Hello World</button>
+      <button class="tab-btn" data-tab="tab-shapes">Shapes &amp; Collections</button>
+      <button class="tab-btn" data-tab="tab-witness">Proof Witness</button>
+      <button class="tab-btn" data-tab="tab-io">std/io Cookbook</button>
+    </div>
+    <div id="tab-hello" class="tab-panel active">
+      <div class="code-block">
+        <div class="code-head"><span>izel &mdash; hello.iz</span><button class="copy-btn" type="button" onclick="copyCode(this)">Copy</button></div>
+        <pre><code>draw std/io
+
+forge main() -&gt; int {
+    println("Hello from Izel!")
+    give 0
+}</code></pre>
+      </div>
+      <a class="btn" href="playground/?preset=hello">Open in Playground &rarr;</a>
+    </div>
+    <div id="tab-shapes" class="tab-panel">
+      <div class="code-block">
+        <div class="code-head"><span>izel &mdash; shapes &amp; collections</span><button class="copy-btn" type="button" onclick="copyCode(this)">Copy</button></div>
+        <pre><code>draw std/io
+draw std::collections::*
+
+shape Point {
+    x: i32,
+    y: i32,
+}
+
+forge main() -&gt; int {
+    let p = Point { x: 17, y: 25 }
+    let ~v = Vec::new()
+    v.push(p.x + p.y)
+    println_int(v.len())
+    give 0
+}</code></pre>
+      </div>
+      <a class="btn" href="playground/?preset=collections">Open in Playground &rarr;</a>
+    </div>
+    <div id="tab-witness" class="tab-panel">
+      <div class="code-block">
+        <div class="code-head"><span>izel &mdash; witness.iz</span><button class="copy-btn" type="button" onclick="copyCode(this)">Copy</button></div>
+        <pre><code>draw std/io
+
+shape DemoWitness {}
+
+@proof forge prove_shape() -&gt; Witness&lt;DemoWitness&gt; {
+    Witness::&lt;DemoWitness&gt;::new()
+}
+
+forge verified_metric(n: i32, _w: Witness&lt;DemoWitness&gt;) -&gt; i32 {
+    give n - 3
+}
+
+forge main() -&gt; int {
+    let w = prove_shape()
+    println_int(verified_metric(103, w))
+    give 0
+}</code></pre>
+      </div>
+      <a class="btn" href="playground/?preset=witness">Open in Playground &rarr;</a>
+    </div>
+    <div id="tab-io" class="tab-panel">
+      <div class="code-block">
+        <div class="code-head"><span>izel &mdash; std/io error handling</span><button class="copy-btn" type="button" onclick="copyCode(this)">Copy</button></div>
+        <pre><code>draw std/io
+
+forge main() -&gt; int {
+    let payload = try_read_file("input.txt")
+
+    given io_last_status_ok() {
+        println(payload)
+        free_str(payload)
+        give 0
+    }
+
+    free_str(payload)
+    println(io_last_error_kind_name())
+    give 1
+}</code></pre>
+      </div>
+      <a class="btn" href="docs/#std-io-cookbook">Read std/io Guide &rarr;</a>
+    </div>
+  </section>
+
+  <section class="section">
+    <h2 class="section-title">Compiler Pipeline &amp; Toolchain Architecture</h2>
+    <p class="section-sub">From source lexing and CST parsing through MIR optimization passes to LLVM 17 native emission.</p>
+    <div class="grid-2">
+      <div><img class="showcase-img" src="assets/compiler_pipeline.png" alt="Izel Compiler Pipeline" /></div>
+      <div><img class="showcase-img" src="assets/cli_showcase.png" alt="Izel CLI and JIT Showcase" /></div>
+    </div>
+  </section>
+
+  <section class="section">
+    <h2 class="section-title">Quick Start</h2>
+    <div class="grid-2">
+      <div class="card">
+        <h3>Download Prebuilt Linux Binaries (v0.3.0)</h3>
+        <div class="code-block">
+          <div class="code-head"><span>bash</span><button class="copy-btn" type="button" onclick="copyCode(this)">Copy</button></div>
+          <pre><code>curl -LO https://github.com/VoxDroid/izel/releases/download/v0.3.0/izel-linux-x86_64.tar.gz
+tar -xzf izel-linux-x86_64.tar.gz
+./izelc examples/hello.iz --run</code></pre>
+        </div>
+      </div>
+      <div class="card">
+        <h3>Build from Source (Rust + LLVM 17)</h3>
+        <div class="code-block">
+          <div class="code-head"><span>bash</span><button class="copy-btn" type="button" onclick="copyCode(this)">Copy</button></div>
+          <pre><code>git clone https://github.com/VoxDroid/izel.git
+cd izel
+bash tools/ci/with_llvm_env.sh cargo build --workspace
+bash tools/ci/with_llvm_env.sh cargo run -p izel_driver -- examples/hello.iz --run</code></pre>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <section class="section">
+    <h2 class="section-title">Workspace Crates</h2>
+    <p class="section-sub">Modular Rust crates powering the compiler, static analyzer, package manager, and editor tooling.</p>
+    <div class="card" style="overflow-x:auto;">
+      <table>
+        <thead><tr><th>Crate</th><th>Responsibility</th></tr></thead>
+        <tbody><tr><td><code>izel_lexer</code></td><td>Unicode-aware tokenizer with comment/trivia preservation and error recovery</td></tr>
+<tr><td><code>izel_parser</code></td><td>CST &amp; AST parser supporting shapes, scrolls, weaves, effects, witnesses, and zones</td></tr>
+<tr><td><code>izel_ast_lower</code></td><td>Macro expansion, dual codec elaboration, and AST desugaring</td></tr>
+<tr><td><code>izel_resolve</code></td><td>Lexical scope and module graph symbol resolution</td></tr>
+<tr><td><code>izel_hir</code></td><td>High-level IR lowering for functions, shapes, and impl blocks</td></tr>
+<tr><td><code>izel_typeck</code></td><td>Type inference, algebraic effect rows, contracts, and witness verification</td></tr>
+<tr><td><code>izel_mir</code></td><td>Mid-level CFG IR construction with contract assertion lowering</td></tr>
+<tr><td><code>izel_borrow</code></td><td>Ownership, move/borrow checking, and zone escape analysis</td></tr>
+<tr><td><code>izel_opt</code></td><td>Optimization passes: ConstFold, GVN, LICM, SROA, DCE, Inlining, and TCO</td></tr>
+<tr><td><code>izel_codegen</code></td><td>LLVM 17 IR, JIT execution, native object/assembly/binary emission, C-ABI runtime</td></tr>
+<tr><td><code>izel_driver</code></td><td>izelc compiler CLI driving check, fmt, JIT --run, and native builds</td></tr>
+<tr><td><code>izel_pm</code></td><td>izel package manager (new, build, run, test, bench, check, fmt, lint, doc, audit)</td></tr>
+<tr><td><code>izel_lsp</code></td><td>Language Server Protocol implementation (diagnostics, hover, go-to-def, rename)</td></tr>
+<tr><td><code>izel_fmt</code></td><td>Idempotent CST-based source code formatter</td></tr>
+<tr><td><code>izel_doc</code></td><td>Markdown/HTML API documentation generator from doc comments</td></tr>
+<tr><td><code>izel_lint</code></td><td>Static lint framework (naming conventions, empty bodies, custom lints)</td></tr>
+<tr><td><code>izel_std</code></td><td>Standard library wards (core, io, collections, iter, math, concurrency, tui)</td></tr>
+<tr><td><code>izel_proc_macro</code></td><td>Procedural macro token stream and derive expansion interfaces</td></tr></tbody>
+      </table>
+    </div>
+  </section>
+</main>
+
+  <footer>
+    <div class="footer-inner">
+      <span><strong>Izel</strong> &mdash; Compiled Systems Language &bull; MIT License</span>
+      <span>
+        <a href="docs/">Book</a> &middot;
+        <a href="spec/">Spec</a> &middot;
+        <a href="examples/">Examples</a> &middot;
+        <a href="playground/">Playground</a> &middot;
+        <a href="https://github.com/VoxDroid/izel/blob/main/CHANGELOG.md" target="_blank" rel="noopener">Changelog</a>
+      </span>
+    </div>
+  </footer>
+  <script src="site.js"></script>
+  
+</body>
+</html>

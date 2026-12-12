@@ -1,0 +1,450 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>The Izel Book — Documentation</title>
+  <meta name="description" content="Izel — A modern, compiled systems programming language with algebraic effects, proof-carrying witnesses, zone memory arenas, and LLVM 17 native codegen." />
+  <link rel="icon" type="image/png" href="../assets/izel_icon.png" />
+  <link rel="stylesheet" href="../site.css" />
+</head>
+<body>
+  <header class="site-nav">
+    <div class="nav-inner">
+      <a class="brand-link" href="../">
+        <img src="../assets/izel_icon.png" alt="Izel Logo" />
+        <span>IZEL</span>
+      </a>
+      <nav class="nav-links">
+        <a class="" href="../">Overview</a>
+        <a class="active" href="../docs/">Book &amp; Docs</a>
+        <a class="" href="../spec/">Specification</a>
+        <a class="" href="../examples/">Examples (100+)</a>
+        <a class=" nav-cta" href="../playground/">Playground</a>
+        <a href="https://github.com/VoxDroid/izel/releases/tag/v0.3.0" target="_blank" rel="noopener">v0.3.0</a>
+        <a href="https://github.com/VoxDroid/izel" target="_blank" rel="noopener">GitHub</a>
+      </nav>
+    </div>
+  </header>
+  
+<main class="container doc-layout">
+  <aside class="sidebar">
+    <h4>The Izel Book</h4>
+    <a href="#00-intro">Introduction</a><a href="#01-getting-started">1. Getting Started</a><a href="#02-ownership">2. Ownership</a><a href="#03-types">3. Types</a><a href="#04-effects">4. Effects</a><a href="#05-witnesses">5. Witnesses</a><a href="#06-zones">6. Zones</a><a href="#07-concurrency">7. Concurrency</a><a href="#08-ffi">8. FFI</a><a href="#09-sample-applications">9. Sample Applications</a><a href="#std-io-cookbook">std/io Cookbook</a>
+  </aside>
+  <section class="doc-content">
+    <article id="00-intro"><h1 id="the-izel-book">The Izel Book</h1>
+<p>Welcome to Izel, a systems programming language designed around explicitness, safety, and predictability.</p>
+<p>This book is practical first:</p>
+<ul>
+<li>You will write and run code quickly.</li>
+<li>You will learn why the language makes specific trade-offs.</li>
+<li>You will build intuition for ownership, effects, witnesses, contracts, and zones.</li>
+</ul>
+<h2 id="what-izel-optimizes-for">What Izel Optimizes For</h2>
+<p>Izel treats these as first-class constraints:</p>
+<ul>
+<li>No hidden runtime behavior.</li>
+<li>No implicit side effects.</li>
+<li>No garbage collector.</li>
+<li>Strong static diagnostics before execution.</li>
+</ul>
+<p>In practice this means signatures are rich, control flow is explicit, and advanced guarantees such as effect-tracking and witness proofs are part of day-to-day programming.</p>
+<h2 id="quick-taste">Quick Taste</h2>
+<div class="code-block"><div class="code-head"><span>izel</span><button class="copy-btn" type="button" onclick="copyCode(this)">Copy</button></div><pre><code class="lang-izel">forge add(a: i32, b: i32) -&gt; i32 {
+	a + b
+}
+
+forge main() -&gt; i32 {
+	add(20, 22)
+}</code></pre></div>
+<h2 id="book-structure">Book Structure</h2>
+<ol>
+<li>Getting Started: install, build, run.</li>
+<li>Ownership: moves, borrows, and why aliasing rules matter.</li>
+<li>Types: shape, scroll, weave, generics, and contracts with the type system.</li>
+<li>Effects: how signatures describe interactions with the world.</li>
+<li>Witnesses: proof-carrying values that remove runtime checks.</li>
+<li>Zones: deterministic region-based memory management.</li>
+<li>Concurrency: thread and async surfaces.</li>
+<li>FFI: raw blocks, bridge declarations, and unsafe boundaries.</li>
+<li>Sample Applications: 100 practical examples and usage workflows.</li>
+</ol>
+<h2 id="reading-guidance">Reading Guidance</h2>
+<ul>
+<li>Read chapters in order if you are new to Izel.</li>
+<li>Jump to a topic chapter if you already know the core syntax.</li>
+<li>Keep the spec open for normative rules when details matter.</li>
+</ul>
+<p>Specification companion:</p>
+<ul>
+<li><code>docs/spec/intro.md</code></li>
+</ul>
+<p>Let&#x27;s begin with the toolchain and your first executable.</p></article><article id="01-getting-started"><h1 id="1-getting-started">1. Getting Started</h1>
+<p>This chapter takes you from a fresh clone to running an Izel source file.</p>
+<h2 id="prerequisites">Prerequisites</h2>
+<ul>
+<li>Rust toolchain (workspace default toolchain).</li>
+<li>LLVM 17 toolchain components for codegen-related crates.</li>
+<li>Standard build tools (<code>clang</code>, <code>lld</code>, <code>cmake</code>, <code>zlib</code>).</li>
+</ul>
+<p>macOS quick setup:</p>
+<div class="code-block"><div class="code-head"><span>bash</span><button class="copy-btn" type="button" onclick="copyCode(this)">Copy</button></div><pre><code class="lang-bash">brew install llvm@17 cmake</code></pre></div>
+<p>You can validate environment health with:</p>
+<div class="code-block"><div class="code-head"><span>bash</span><button class="copy-btn" type="button" onclick="copyCode(this)">Copy</button></div><pre><code class="lang-bash">bash tools/ci/check_system_deps.sh</code></pre></div>
+<h2 id="build-the-workspace">Build The Workspace</h2>
+<div class="code-block"><div class="code-head"><span>bash</span><button class="copy-btn" type="button" onclick="copyCode(this)">Copy</button></div><pre><code class="lang-bash">bash tools/ci/with_llvm_env.sh cargo check --workspace --all-targets
+bash tools/ci/with_llvm_env.sh cargo test --workspace</code></pre></div>
+<h2 id="try-the-compiler-entry-point">Try The Compiler Entry Point</h2>
+<p>Compile-mode path (front-end pipeline + LLVM IR emission):</p>
+<div class="code-block"><div class="code-head"><span>bash</span><button class="copy-btn" type="button" onclick="copyCode(this)">Copy</button></div><pre><code class="lang-bash">bash tools/ci/with_llvm_env.sh cargo run -p izel_driver -- examples/hello.iz</code></pre></div>
+<p>Format mode:</p>
+<div class="code-block"><div class="code-head"><span>bash</span><button class="copy-btn" type="button" onclick="copyCode(this)">Copy</button></div><pre><code class="lang-bash">cargo run -p izel_driver -- fmt examples/hello.iz</code></pre></div>
+<h2 id="try-the-package-manager-entry-point">Try The Package Manager Entry Point</h2>
+<div class="code-block"><div class="code-head"><span>bash</span><button class="copy-btn" type="button" onclick="copyCode(this)">Copy</button></div><pre><code class="lang-bash">cargo run -p izel_pm -- new demo --bin</code></pre></div>
+<p>This creates:</p>
+<ul>
+<li><code>demo/Izel.toml</code></li>
+<li><code>demo/src/main.iz</code></li>
+</ul>
+<p>Additional accepted command surfaces:</p>
+<ul>
+<li><code>build</code>, <code>run</code>, <code>test</code>, <code>bench</code>, <code>check</code>, <code>fmt</code>, <code>lint</code>, <code>doc</code>, <code>add</code>,</li>
+</ul>
+<p><code>remove</code>, <code>update</code>, <code>publish</code>, <code>clean</code>, <code>tree</code>, <code>audit</code></p>
+<h2 id="first-program">First Program</h2>
+<p><code>src/main.iz</code>:</p>
+<div class="code-block"><div class="code-head"><span>izel</span><button class="copy-btn" type="button" onclick="copyCode(this)">Copy</button></div><pre><code class="lang-izel">forge main() -&gt; i32 {
+	42
+}</code></pre></div>
+<h2 id="development-loop">Development Loop</h2>
+<div class="code-block"><div class="code-head"><span>bash</span><button class="copy-btn" type="button" onclick="copyCode(this)">Copy</button></div><pre><code class="lang-bash">bash tools/ci/with_llvm_env.sh cargo test --workspace
+pre-commit run --all-files</code></pre></div>
+<h2 id="explore-the-001-100-sample-applications">Explore The 001-100 Sample Applications</h2>
+<p>The repository includes a large practical suite under <code>sample_applications/</code>.</p>
+<p>Compile-check one application:</p>
+<div class="code-block"><div class="code-head"><span>bash</span><button class="copy-btn" type="button" onclick="copyCode(this)">Copy</button></div><pre><code class="lang-bash">bash tools/ci/with_llvm_env.sh cargo run -p izel_driver -- sample_applications/001_budget_forecast_calculator.iz</code></pre></div>
+<p>Compile-check all applications:</p>
+<div class="code-block"><div class="code-head"><span>bash</span><button class="copy-btn" type="button" onclick="copyCode(this)">Copy</button></div><pre><code class="lang-bash">for f in sample_applications/[0-9][0-9][0-9]_*.iz; do
+	bash tools/ci/with_llvm_env.sh cargo run -p izel_driver -- &quot;$f&quot; || break
+done</code></pre></div>
+<p>For tutorial sequencing and category guidance, read:</p>
+<ul>
+<li><code>sample_applications/README.md</code></li>
+<li><code>sample_applications/TUTORIAL.md</code></li>
+</ul>
+<p>Control-flow lowering for <code>while</code>, <code>loop</code>, <code>each</code>, <code>break</code>, and <code>next</code> is implemented across HIR and MIR and covered by runtime and MIR unit tests. The compile-first workflow above remains a fast way to validate the full sample suite.</p>
+<p>Proceed to ownership next. Almost every advanced Izel feature depends on understanding moves and borrows first.</p></article><article id="02-ownership"><h1 id="2-ownership">2. Ownership</h1>
+<p>Ownership is the core safety model in Izel.</p>
+<h2 id="rules-in-one-page">Rules In One Page</h2>
+<ol>
+<li>A value has one owner.</li>
+<li>Moving transfers ownership.</li>
+<li>Borrowing creates temporary access without transfer.</li>
+<li>Mutable access must be unique.</li>
+</ol>
+<h2 id="moves">Moves</h2>
+<div class="code-block"><div class="code-head"><span>izel</span><button class="copy-btn" type="button" onclick="copyCode(this)">Copy</button></div><pre><code class="lang-izel">forge consume(x: i32) -&gt; i32 {
+	x
+}
+
+forge demo() -&gt; i32 {
+	let a = 10
+	let b = consume(a)
+	b
+}</code></pre></div>
+<h2 id="borrows">Borrows</h2>
+<p>Immutable borrow:</p>
+<div class="code-block"><div class="code-head"><span>izel</span><button class="copy-btn" type="button" onclick="copyCode(this)">Copy</button></div><pre><code class="lang-izel">forge read_only(x: &amp;i32) -&gt; i32 {
+	*x
+}</code></pre></div>
+<p>Mutable borrow:</p>
+<div class="code-block"><div class="code-head"><span>izel</span><button class="copy-btn" type="button" onclick="copyCode(this)">Copy</button></div><pre><code class="lang-izel">forge bump(x: &amp;~i32) {
+	*x = *x + 1
+}</code></pre></div>
+<h2 id="borrow-conflicts">Borrow Conflicts</h2>
+<p>The checker rejects overlapping alias patterns that could introduce races or stale reads.</p>
+<p>Typical conflict:</p>
+<ul>
+<li>active immutable borrow</li>
+<li>attempted mutable borrow of same binding</li>
+</ul>
+<h2 id="non-lexical-lifetime-behavior">Non-Lexical Lifetime Behavior</h2>
+<p>Izel&#x27;s borrow analysis is flow-sensitive. Once a borrow is no longer used, later borrows may be accepted in the same lexical scope.</p>
+<h2 id="ownership-and-zones">Ownership And Zones</h2>
+<p>Zone-backed allocations are still owned values, but their valid lifetime cannot exceed zone scope. Any reference escaping the zone boundary is rejected.</p>
+<h2 id="practical-advice">Practical Advice</h2>
+<ul>
+<li>Keep mutable borrows short.</li>
+<li>Prefer small helper forges for mutation-heavy paths.</li>
+<li>Pass immutable references by default.</li>
+<li>Move only when transfer of responsibility is the intent.</li>
+</ul>
+<p>Next chapter: types and how ownership constraints interact with generic and user-defined forms.</p></article><article id="03-types"><h1 id="3-types">3. Types</h1>
+<p>Izel combines strict static typing with practical inference.</p>
+<h2 id="primitive-types">Primitive Types</h2>
+<ul>
+<li>Integers: signed and unsigned fixed widths, plus pointer-sized forms.</li>
+<li>Floats: <code>f32</code>, <code>f64</code>.</li>
+<li>Boolean and character.</li>
+<li>String slices and pointer forms.</li>
+</ul>
+<h2 id="composite-types">Composite Types</h2>
+<ul>
+<li>Tuples</li>
+<li>Arrays and slices</li>
+<li>Optional values (<code>?T</code>)</li>
+<li>Function types</li>
+<li>User-defined shapes and scrolls</li>
+</ul>
+<h2 id="shape">Shape</h2>
+<div class="code-block"><div class="code-head"><span>izel</span><button class="copy-btn" type="button" onclick="copyCode(this)">Copy</button></div><pre><code class="lang-izel">shape Point {
+	x: f64,
+	y: f64,
+}</code></pre></div>
+<h2 id="scroll">Scroll</h2>
+<div class="code-block"><div class="code-head"><span>izel</span><button class="copy-btn" type="button" onclick="copyCode(this)">Copy</button></div><pre><code class="lang-izel">scroll ResultLike&lt;T, E&gt; {
+	Ok(T),
+	Err(E),
+}</code></pre></div>
+<h2 id="weave">Weave</h2>
+<div class="code-block"><div class="code-head"><span>izel</span><button class="copy-btn" type="button" onclick="copyCode(this)">Copy</button></div><pre><code class="lang-izel">weave Printable {
+	forge print(&amp;self)
+}</code></pre></div>
+<h2 id="generics">Generics</h2>
+<div class="code-block"><div class="code-head"><span>izel</span><button class="copy-btn" type="button" onclick="copyCode(this)">Copy</button></div><pre><code class="lang-izel">forge identity&lt;T&gt;(x: T) -&gt; T {
+	x
+}</code></pre></div>
+<p>Inference handles most local cases, while explicit annotations remain useful at module boundaries.</p>
+<h2 id="associated-types-and-bounds">Associated Types And Bounds</h2>
+<p>Weave bounds and associated types allow precise constraints without dynamic overhead.</p>
+<h2 id="type-errors">Type Errors</h2>
+<p>Type diagnostics in Izel should answer:</p>
+<ul>
+<li>what was expected,</li>
+<li>what was inferred,</li>
+<li>where the mismatch originated.</li>
+</ul>
+<p>If you see a deep mismatch, inspect earlier inferred bindings first; the first bad assumption often appears before the final error site.</p>
+<p>Next chapter: effects, where behavior-level contracts join the type signature.</p></article><article id="04-effects"><h1 id="4-effects">4. Effects</h1>
+<p>Effects describe what a forge can do besides returning a value.</p>
+<h2 id="why-effects-matter">Why Effects Matter</h2>
+<p>Without effects, signatures hide behavior such as I/O or allocation. Izel makes these obligations explicit and checked.</p>
+<h2 id="declaring-effects">Declaring Effects</h2>
+<div class="code-block"><div class="code-head"><span>izel</span><button class="copy-btn" type="button" onclick="copyCode(this)">Copy</button></div><pre><code class="lang-izel">forge read_config(path: str) -&gt; str !io {
+	path
+}</code></pre></div>
+<h2 id="propagation">Propagation</h2>
+<p>If forge A calls forge B and B requires <code>!io</code>, then A must also declare compatible effects unless the call is inside an approved boundary.</p>
+<h2 id="common-built-in-effects">Common Built-In Effects</h2>
+<ul>
+<li><code>!io</code></li>
+<li><code>!net</code></li>
+<li><code>!alloc</code></li>
+<li><code>!panic</code></li>
+<li><code>!unsafe</code></li>
+<li><code>!ffi</code></li>
+<li><code>!thread</code></li>
+</ul>
+<h2 id="boundaries">Boundaries</h2>
+<p>Effect boundaries can contain effects and expose a narrower surface to callers.</p>
+<p>Use boundaries when you intentionally encapsulate side effects behind a stable interface.</p>
+<h2 id="testing-with-effects">Testing With Effects</h2>
+<p>Because effects are typed obligations, test doubles can be represented as regular weave implementations with reduced effect sets where valid.</p>
+<h2 id="debugging-effect-errors">Debugging Effect Errors</h2>
+<p>When you get an effect mismatch:</p>
+<ol>
+<li>Start at the called forge&#x27;s signature.</li>
+<li>Follow transitive call edges upward.</li>
+<li>Confirm whether a boundary should be introduced or whether propagation is correct.</li>
+</ol>
+<p>Next chapter: witness types for proof-carrying values.</p></article><article id="05-witnesses"><h1 id="5-witness-types">5. Witness Types</h1>
+<p>Witnesses encode proof obligations in types.</p>
+<h2 id="mental-model">Mental Model</h2>
+<p>A witness says: this value satisfies a predicate, and the type system may rely on that fact.</p>
+<h2 id="built-in-witnesses">Built-In Witnesses</h2>
+<ul>
+<li><code>NonZero&lt;T&gt;</code></li>
+<li><code>InBounds&lt;T&gt;</code></li>
+<li><code>Sorted&lt;T&gt;</code></li>
+</ul>
+<p>These allow APIs to remove repeated runtime checks once evidence exists.</p>
+<h2 id="example-nonzero">Example: NonZero</h2>
+<div class="code-block"><div class="code-head"><span>izel</span><button class="copy-btn" type="button" onclick="copyCode(this)">Copy</button></div><pre><code class="lang-izel">forge divide(a: i32, b: NonZero&lt;i32&gt;) -&gt; i32 {
+	a
+}</code></pre></div>
+<p>The divisor constraint is expressed in the type, not re-checked at each call site.</p>
+<h2 id="custom-witnesses">Custom Witnesses</h2>
+<p>You can model domain proofs with unit predicate shapes.</p>
+<div class="code-block"><div class="code-head"><span>izel</span><button class="copy-btn" type="button" onclick="copyCode(this)">Copy</button></div><pre><code class="lang-izel">shape IsPositive</code></pre></div>
+<p>Then expose controlled constructors through proof-valid paths.</p>
+<h2 id="construction-safety">Construction Safety</h2>
+<p>Witness creation is gated:</p>
+<ul>
+<li>allowed in proof-valid contexts,</li>
+<li>allowed in explicit raw contexts,</li>
+<li>rejected elsewhere.</li>
+</ul>
+<h2 id="practical-guidance">Practical Guidance</h2>
+<ul>
+<li>Prefer witness-carrying APIs at boundaries where invalid input is expensive.</li>
+<li>Keep proof-producing code small and auditable.</li>
+<li>Avoid raw witness construction unless absolutely required.</li>
+</ul>
+<p>Next chapter: memory zones.</p></article><article id="06-zones"><h1 id="6-memory-zones">6. Memory Zones</h1>
+<p>Zones provide deterministic region-based memory management.</p>
+<h2 id="why-zones">Why Zones</h2>
+<p>Use zones when you want:</p>
+<ul>
+<li>many short-lived allocations,</li>
+<li>predictable teardown,</li>
+<li>no per-object free calls.</li>
+</ul>
+<h2 id="basic-form">Basic Form</h2>
+<div class="code-block"><div class="code-head"><span>izel</span><button class="copy-btn" type="button" onclick="copyCode(this)">Copy</button></div><pre><code class="lang-izel">zone request {
+	~sum = 0
+	each i in 0..10 {
+		~sum = sum + i
+	}
+}</code></pre></div>
+<h2 id="allocation-accessors">Allocation Accessors</h2>
+<p>Within zone scope, allocator accessors are valid:</p>
+<ul>
+<li><code>zone::allocator()</code></li>
+<li><code>&lt;zone_name&gt;::allocator()</code></li>
+</ul>
+<p>Outside zone scope, these are rejected.</p>
+<h2 id="escape-safety">Escape Safety</h2>
+<p>References into zone-owned data cannot outlive the zone. The checker enforces this structurally.</p>
+<h2 id="nested-zones">Nested Zones</h2>
+<p>Nested zones are legal and useful for hierarchical lifetimes, such as request-level and render-pass-level memory.</p>
+<h2 id="guidance">Guidance</h2>
+<ul>
+<li>Prefer zones for temporary batch transforms.</li>
+<li>Keep cross-zone references explicit and short.</li>
+<li>Use normal ownership for long-lived structures.</li>
+</ul>
+<p>Next chapter: concurrency and async surfaces.</p></article><article id="07-concurrency"><h1 id="7-concurrency">7. Concurrency</h1>
+<p>Izel supports both thread-based and async-style concurrency models.</p>
+<h2 id="threads-and-channels">Threads And Channels</h2>
+<p>Thread-style coordination is represented through standard library concurrency wards.</p>
+<p>Typical model:</p>
+<ul>
+<li>spawn work,</li>
+<li>communicate through channels,</li>
+<li>join at synchronization boundaries.</li>
+</ul>
+<h2 id="flow-and-tide">Flow And Tide</h2>
+<p><code>flow</code> marks asynchronous forge declarations.</p>
+<p><code>tide</code> awaits async results and composes multiple concurrent operations.</p>
+<h2 id="atomic-and-shared-state">Atomic And Shared State</h2>
+<p>Atomic primitives and synchronization constructs are exposed through standard library surfaces.</p>
+<p>When sharing mutable state:</p>
+<ul>
+<li>prefer message passing first,</li>
+<li>then choose lock/atomic strategies deliberately.</li>
+</ul>
+<h2 id="effect-interaction">Effect Interaction</h2>
+<p>Concurrency often intersects with effects such as:</p>
+<ul>
+<li><code>!thread</code></li>
+<li><code>!io</code></li>
+<li><code>!net</code></li>
+</ul>
+<p>Keep signatures explicit and transitive obligations clear.</p>
+<h2 id="debugging-tips">Debugging Tips</h2>
+<ul>
+<li>Start with deterministic tests around small task units.</li>
+<li>Add synchronization only where races are real, not speculative.</li>
+<li>Keep mutable shared state minimal.</li>
+</ul>
+<p>Next chapter: FFI and raw boundaries.</p></article><article id="08-ffi"><h1 id="8-ffi-and-raw-blocks">8. FFI And Raw Blocks</h1>
+<p>Interfacing with external code requires explicit unsafe boundaries in Izel.</p>
+<h2 id="raw-blocks">Raw Blocks</h2>
+<p><code>raw</code> marks operations outside normal safety guarantees.</p>
+<p>Use raw for:</p>
+<ul>
+<li>pointer arithmetic,</li>
+<li>unchecked memory operations,</li>
+<li>low-level interoperability details.</li>
+</ul>
+<p>Always document safety assumptions near raw code.</p>
+<h2 id="bridge-declarations">Bridge Declarations</h2>
+<p><code>bridge</code> blocks declare foreign functions and statics.</p>
+<p>Supported ABI forms are validated by the type checker.</p>
+<p>Bridge declarations are restricted to declaration-only forms; invalid bodies or unsupported ABI usage are rejected.</p>
+<h2 id="inline-assembly">Inline Assembly</h2>
+<p>Inline asm is represented through constrained raw usage and validated templates.</p>
+<p>Key constraints:</p>
+<ul>
+<li>must appear in raw context,</li>
+<li>must use valid template forms.</li>
+</ul>
+<h2 id="practical-ffi-pattern">Practical FFI Pattern</h2>
+<ol>
+<li>Keep bridge surface small.</li>
+<li>Wrap raw calls in safe forge APIs.</li>
+<li>Expose only validated domain types outward.</li>
+</ol>
+<h2 id="auditing-checklist">Auditing Checklist</h2>
+<ul>
+<li>Does each raw block state invariants?</li>
+<li>Are lifetimes and ownership transfers explicit?</li>
+<li>Are bridge signatures minimal and stable?</li>
+</ul>
+<p>You now have the full introductory tour of Izel&#x27;s core language and runtime model.</p></article><article id="09-sample-applications"><h1 id="9-sample-applications">9. Sample Applications</h1>
+<p>This chapter introduces the <code>sample_applications/</code> suite.</p>
+<h2 id="what-you-get">What You Get</h2>
+<p>The suite contains 100 numbered applications (<code>001</code> to <code>100</code>) that model practical domains:</p>
+<ul>
+<li>calculators and forecasting workflows,</li>
+<li>operations and planning use cases,</li>
+<li>monitoring and risk-style reports,</li>
+<li>terminal GUI-style dashboards via <code>draw std/tui</code>.</li>
+</ul>
+<h2 id="core-workflow">Core Workflow</h2>
+<p>Use compile mode as the primary validation path:</p>
+<div class="code-block"><div class="code-head"><span>bash</span><button class="copy-btn" type="button" onclick="copyCode(this)">Copy</button></div><pre><code class="lang-bash">bash tools/ci/with_llvm_env.sh cargo run -p izel_driver -- sample_applications/001_budget_forecast_calculator.iz</code></pre></div>
+<p>This runs the end-to-end compiler path and emits LLVM IR.</p>
+<h2 id="validate-the-full-suite">Validate The Full Suite</h2>
+<div class="code-block"><div class="code-head"><span>bash</span><button class="copy-btn" type="button" onclick="copyCode(this)">Copy</button></div><pre><code class="lang-bash">for f in sample_applications/[0-9][0-9][0-9]_*.iz; do
+  bash tools/ci/with_llvm_env.sh cargo run -p izel_driver -- &quot;$f&quot; || break
+done</code></pre></div>
+<h2 id="tutorial-and-categorized-index">Tutorial And Categorized Index</h2>
+<ul>
+<li><code>sample_applications/README.md</code></li>
+<li><code>sample_applications/TUTORIAL.md</code></li>
+</ul>
+<h2 id="runtime-coverage-note">Runtime Coverage Note</h2>
+<p>Control-flow lowering for <code>while</code>, <code>loop</code>, <code>each</code>, <code>break</code>, and <code>next</code> is implemented across HIR and MIR and validated by runtime and MIR tests. The sample suite is designed to remain compile-first reliable.</p></article>
+    
+<article id="std-io-cookbook">
+  <h1>std/io Runtime Cookbook</h1>
+  <p><code>std/io</code> exposes stdout/stderr helpers, owned string cleanup, stdin numeric parsing, and binary-safe hex file IO:</p>
+  <ul>
+    <li><code>println(s)</code> / <code>println_int(n)</code> / <code>eprintln(s)</code> &mdash; stdout and stderr output.</li>
+    <li><code>try_read_file(path)</code>, <code>write_file(path, content)</code>, <code>append_file(path, content)</code>, <code>remove_file(path)</code>.</li>
+    <li><code>io_last_status_ok()</code> and <code>io_last_error_kind_name()</code> for normalized status checks.</li>
+    <li><code>read_file_bytes_hex(path)</code> and <code>write_file_bytes_hex(path, hex)</code> for binary-safe file roundtrips.</li>
+  </ul>
+</article>
+
+  </section>
+</main>
+
+  <footer>
+    <div class="footer-inner">
+      <span><strong>Izel</strong> &mdash; Compiled Systems Language &bull; MIT License</span>
+      <span>
+        <a href="../docs/">Book</a> &middot;
+        <a href="../spec/">Spec</a> &middot;
+        <a href="../examples/">Examples</a> &middot;
+        <a href="../playground/">Playground</a> &middot;
+        <a href="https://github.com/VoxDroid/izel/blob/main/CHANGELOG.md" target="_blank" rel="noopener">Changelog</a>
+      </span>
+    </div>
+  </footer>
+  <script src="../site.js"></script>
+  
+</body>
+</html>

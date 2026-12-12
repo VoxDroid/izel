@@ -1,0 +1,408 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Izel Language Specification</title>
+  <meta name="description" content="Izel — A modern, compiled systems programming language with algebraic effects, proof-carrying witnesses, zone memory arenas, and LLVM 17 native codegen." />
+  <link rel="icon" type="image/png" href="../assets/izel_icon.png" />
+  <link rel="stylesheet" href="../site.css" />
+</head>
+<body>
+  <header class="site-nav">
+    <div class="nav-inner">
+      <a class="brand-link" href="../">
+        <img src="../assets/izel_icon.png" alt="Izel Logo" />
+        <span>IZEL</span>
+      </a>
+      <nav class="nav-links">
+        <a class="" href="../">Overview</a>
+        <a class="" href="../docs/">Book &amp; Docs</a>
+        <a class="active" href="../spec/">Specification</a>
+        <a class="" href="../examples/">Examples (100+)</a>
+        <a class=" nav-cta" href="../playground/">Playground</a>
+        <a href="https://github.com/VoxDroid/izel/releases/tag/v0.3.0" target="_blank" rel="noopener">v0.3.0</a>
+        <a href="https://github.com/VoxDroid/izel" target="_blank" rel="noopener">GitHub</a>
+      </nav>
+    </div>
+  </header>
+  
+<main class="container doc-layout">
+  <aside class="sidebar">
+    <h4>Language Specification</h4>
+    <a href="#intro">Overview</a><a href="#01-lexical">1. Lexical Structure</a><a href="#02-syntax">2. Syntax</a><a href="#03-types">3. Type System</a><a href="#04-effects">4. Algebraic Effects</a><a href="#05-memory">5. Memory &amp; Ownership</a><a href="#06-witnesses">6. Witnesses</a><a href="#07-contracts">7. Contracts</a><a href="#08-zones">8. Zones</a><a href="#09-duality">9. Duality</a><a href="#appendix-a-grammar">Appendix A: Grammar</a><a href="#appendix-b-keywords">Appendix B: Keywords</a><a href="#appendix-c-stdlib">Appendix C: Stdlib</a>
+  </aside>
+  <section class="doc-content">
+    <article id="intro"><h1 id="izel-language-specification-v1-0">Izel Language Specification v1.0</h1>
+<h2 id="status">Status</h2>
+<p>This document set is normative for Izel v1.0.</p>
+<p>Unless explicitly marked as an example or note, all statements in files under <code>docs/spec/</code> are normative.</p>
+<h2 id="scope">Scope</h2>
+<p>The specification defines:</p>
+<ul>
+<li>Lexical rules and tokenization.</li>
+<li>Syntax and parsing structure.</li>
+<li>Type and effect semantics.</li>
+<li>Ownership, witnesses, contracts, zones, and duality semantics.</li>
+<li>Core language-level API surface references.</li>
+</ul>
+<h2 id="non-goals">Non-Goals</h2>
+<p>This specification does not guarantee:</p>
+<ul>
+<li>optimization strategy internals,</li>
+<li>backend-specific IR formatting,</li>
+<li>diagnostic wording stability.</li>
+</ul>
+<p>Those concerns are implementation-defined unless explicitly stated in a normative chapter.</p>
+<h2 id="conformance">Conformance</h2>
+<p>An implementation conforms to Izel v1.0 if it:</p>
+<ul>
+<li>Accepts programs valid under these rules.</li>
+<li>Rejects programs that violate these rules with diagnostics.</li>
+<li>Preserves the safety semantics of effects, ownership, witnesses, contracts, and zones.</li>
+</ul>
+<h2 id="normative-language">Normative Language</h2>
+<p>The key words MUST, MUST NOT, SHOULD, SHOULD NOT, and MAY are to be interpreted as normative requirements.</p>
+<h2 id="compatibility-model">Compatibility Model</h2>
+<ul>
+<li>Minor revisions MAY add diagnostics or stricter checks where behavior was previously unspecified.</li>
+<li>Revisions MUST NOT silently change accepted meaning of existing well-typed programs without</li>
+</ul>
+<p>explicit migration notes.</p>
+<h2 id="priority-of-documents">Priority Of Documents</h2>
+<ol>
+<li>Files in <code>docs/spec/</code>.</li>
+<li>Clarifying examples in <code>docs/book/</code>.</li>
+<li>Project overview summaries in <code>docs/project_overview.md</code>.</li>
+</ol>
+<p>Where summaries conflict with this specification, this specification wins.</p></article><article id="01-lexical"><h1 id="1-lexical-structure-normative">1. Lexical Structure (Normative)</h1>
+<h2 id="source-encoding">Source Encoding</h2>
+<ul>
+<li>Source files MUST be UTF-8.</li>
+<li>File extensions are <code>.iz</code> for source and <code>.izm</code> for module bundles.</li>
+</ul>
+<h2 id="line-endings">Line Endings</h2>
+<ul>
+<li>Implementations MUST accept LF line endings.</li>
+<li>Implementations SHOULD accept CRLF line endings and normalize consistently in diagnostics.</li>
+</ul>
+<h2 id="comments">Comments</h2>
+<ul>
+<li>Line comment: <code>// ...</code>.</li>
+<li>Block comment: <code>/~ ... ~/</code>.</li>
+<li>Doc comments are <code>///</code> and <code>//!</code>.</li>
+</ul>
+<p>Comment trivia MAY be preserved in CST for formatting and tooling.</p>
+<h2 id="keywords-and-sigils">Keywords And Sigils</h2>
+<ul>
+<li>Language keywords and reserved words are defined in <code>docs/project_overview.md</code> section 4.</li>
+<li>Sigils such as <code>~</code>, <code>!</code>, <code>@</code>, and <code>|&gt;</code> are lexical tokens with fixed meaning.</li>
+</ul>
+<p>Keywords MUST NOT be accepted as plain identifiers in positions where an identifier is required, unless explicitly introduced as contextual in a future edition.</p>
+<h2 id="literals">Literals</h2>
+<ul>
+<li>Integer, float, string, bool, and nil literals are part of core lexical syntax.</li>
+<li>Numeric separators (<code>_</code>) are permitted where grammar allows.</li>
+</ul>
+<p>Literal tokenization requirements:</p>
+<ul>
+<li>Invalid escape sequences MUST produce diagnostics or explicit error-token forms.</li>
+<li>Unterminated string/char literals MUST produce diagnostics and MUST NOT crash lexing.</li>
+<li>Lexing MUST make forward progress after malformed literals.</li>
+</ul>
+<h2 id="identifiers">Identifiers</h2>
+<ul>
+<li>Identifiers MUST be valid Unicode identifier sequences.</li>
+<li>Keywords are not valid identifiers unless escaped by future language rules.</li>
+</ul>
+<h2 id="token-stream-guarantees">Token Stream Guarantees</h2>
+<ul>
+<li>The lexer MUST emit an EOF token.</li>
+<li>Token spans MUST be monotonic by source position.</li>
+<li>Trivia retention MAY be implementation-defined, but token order MUST reflect source order.</li>
+</ul>
+<h2 id="error-recovery">Error Recovery</h2>
+<p>Lexical errors MUST be recoverable enough to allow parser continuation where possible.</p></article><article id="02-syntax"><h1 id="2-syntax-and-grammar-normative">2. Syntax And Grammar (Normative)</h1>
+<h2 id="parsing-model">Parsing Model</h2>
+<ul>
+<li>Parsing is deterministic and produces a concrete syntax tree (CST).</li>
+<li>CST lowering produces the abstract syntax tree (AST).</li>
+<li>Parsers MUST recover from common syntax errors and continue to discover additional diagnostics</li>
+</ul>
+<p>where practical.</p>
+<h2 id="top-level-items">Top-Level Items</h2>
+<p>The following top-level declarations are part of v1.0:</p>
+<ul>
+<li><code>forge</code>, <code>shape</code>, <code>scroll</code>, <code>weave</code>, <code>impl</code>, <code>ward</code>, <code>draw</code>, <code>echo</code>, <code>bridge</code>, <code>raw</code> blocks.</li>
+</ul>
+<p>Unsupported top-level constructs MUST produce diagnostics rather than panics.</p>
+<h2 id="expressions">Expressions</h2>
+<p>v1.0 includes:</p>
+<ul>
+<li>literals and identifiers,</li>
+<li>unary and binary operators,</li>
+<li>function calls,</li>
+<li><code>given</code>/<code>else</code>, <code>branch</code>, loops,</li>
+<li>blocks and trailing expressions,</li>
+<li>pipelines with <code>|&gt;</code>.</li>
+</ul>
+<p>Expression parsing MUST respect precedence and associativity defined by implementation parser tables.</p>
+<h2 id="attributes">Attributes</h2>
+<ul>
+<li>Bracket attributes <code>#[...]</code> are valid on supported declarations.</li>
+<li>Unsupported placement MUST produce a diagnostic.</li>
+</ul>
+<h2 id="pattern-and-control-forms">Pattern And Control Forms</h2>
+<ul>
+<li><code>branch</code> matching forms are part of v1.0 control flow.</li>
+<li><code>given</code> and <code>else</code> forms are expressions and statements depending on context.</li>
+<li>Loop forms (<code>loop</code>, <code>while</code>, <code>each</code>) MUST parse as expression-capable constructs where defined.</li>
+</ul>
+<h2 id="imports-and-modules">Imports And Modules</h2>
+<ul>
+<li><code>draw</code> paths MUST parse segment-wise and preserve qualification.</li>
+<li><code>ward</code> module declarations MAY nest.</li>
+</ul>
+<h2 id="macro-syntax">Macro Syntax</h2>
+<p>Declarative macro declarations and macro calls are part of v1.0 syntax surface. Expansion behavior is specified by implementation and lowering phases.</p>
+<h2 id="conformance-notes">Conformance Notes</h2>
+<ul>
+<li>A conforming parser MUST avoid infinite loops on malformed input.</li>
+<li>A conforming parser SHOULD preserve enough CST structure for formatter and IDE use-cases.</li>
+</ul></article><article id="03-types"><h1 id="3-types-and-kinds-normative">3. Types And Kinds (Normative)</h1>
+<h2 id="primitive-types">Primitive Types</h2>
+<p>v1.0 primitive kinds include integer, floating-point, bool, str, void, and pointer forms.</p>
+<p>Primitive typing MUST be deterministic and architecture-stable except where pointer-size-dependent types are explicitly used.</p>
+<h2 id="compound-types">Compound Types</h2>
+<p>Supported compound forms include:</p>
+<ul>
+<li>optionals,</li>
+<li>pointers,</li>
+<li>function types,</li>
+<li>user-defined <code>shape</code> and <code>scroll</code> types,</li>
+<li>witness types.</li>
+</ul>
+<p>Implementations MAY add internal type representations, but external typing behavior MUST remain consistent with this chapter.</p>
+<h2 id="inference-and-unification">Inference And Unification</h2>
+<ul>
+<li>Type inference is Hindley-Milner style with unification.</li>
+<li>Ambiguous or inconsistent constraints MUST produce diagnostics.</li>
+</ul>
+<p>Inference engines MUST avoid accepting ill-typed programs due to fallback coercions not specified by language rules.</p>
+<h2 id="coherence">Coherence</h2>
+<ul>
+<li>Weave coherence and orphan restrictions are enforced.</li>
+<li>Conflicting implementations MUST be rejected.</li>
+</ul>
+<h2 id="function-types">Function Types</h2>
+<p>Function signatures include:</p>
+<ul>
+<li>parameter types,</li>
+<li>return type,</li>
+<li>effect obligations (see Chapter 4).</li>
+</ul>
+<h2 id="generic-constraints">Generic Constraints</h2>
+<p>Generic constraints MUST be checked at use sites and implementation sites.</p>
+<h2 id="associated-types">Associated Types</h2>
+<p>Associated types in weave declarations are part of type identity and MUST participate in constraint checking.</p>
+<h2 id="optional-and-never-like-paths">Optional And Never-Like Paths</h2>
+<p>Optional typing and divergence/non-returning control flow paths MUST unify according to implementation&#x27;s formal rules without violating soundness.</p></article><article id="04-effects"><h1 id="4-effect-system-normative">4. Effect System (Normative)</h1>
+<h2 id="effect-declarations">Effect Declarations</h2>
+<ul>
+<li><code>forge</code> signatures MAY declare effects (for example <code>!io</code>).</li>
+<li>Pure functions are effect-free unless explicitly declared otherwise.</li>
+</ul>
+<p>An implementation MUST treat effect annotations as part of callable interface constraints.</p>
+<h2 id="propagation">Propagation</h2>
+<ul>
+<li>Calls propagate effect obligations to callers.</li>
+<li>Missing effect propagation is a type error.</li>
+</ul>
+<p>Propagation MUST be transitive through call chains unless effects are explicitly contained by validated boundaries.</p>
+<h2 id="boundaries">Boundaries</h2>
+<ul>
+<li>Effect boundaries MAY mask contained effects when declared.</li>
+<li>Boundary usage is validated at type-check time.</li>
+</ul>
+<p>Invalid boundary declarations MUST produce diagnostics.</p>
+<h2 id="conformance">Conformance</h2>
+<p>Implementations MUST reject effect-unsafe calls and MUST preserve sound effect inference.</p>
+<h2 id="effect-sets">Effect Sets</h2>
+<p>Effect sets are order-insensitive semantically, even if stored in ordered data structures.</p>
+<h2 id="testing-implications">Testing Implications</h2>
+<p>Effect compatibility between weave declarations and implementations MUST be checked where effect sets are part of method obligations.</p></article><article id="05-memory"><h1 id="5-memory-and-ownership-normative">5. Memory And Ownership (Normative)</h1>
+<h2 id="ownership">Ownership</h2>
+<ul>
+<li>Values have a single owner unless borrowed.</li>
+<li>Moves invalidate prior owners.</li>
+</ul>
+<p>Use-after-move in non-copy contexts MUST be rejected.</p>
+<h2 id="borrowing">Borrowing</h2>
+<ul>
+<li>Mutable and immutable borrow rules are enforced statically.</li>
+<li>Conflicting borrows MUST be rejected.</li>
+</ul>
+<p>At any point in control flow, mutable aliasing MUST preserve uniqueness constraints.</p>
+<h2 id="lifetimes">Lifetimes</h2>
+<ul>
+<li>Region/lifetime constraints are inferred where possible.</li>
+<li>Escapes beyond valid region MUST produce diagnostics.</li>
+</ul>
+<p>Non-lexical lifetime analysis MAY be implementation-specific, but safety outcomes MUST remain sound under this model.</p>
+<h2 id="raw-escape-hatches">Raw Escape Hatches</h2>
+<ul>
+<li><code>raw</code> is the explicit unsafe boundary.</li>
+<li>Safety guarantees outside <code>raw</code> remain enforced.</li>
+</ul>
+<h2 id="drop-and-cleanup-semantics">Drop And Cleanup Semantics</h2>
+<p>Implementations MUST ensure deterministic cleanup behavior for owned values at scope end, including path-sensitive control flow exits where required by the memory model.</p>
+<h2 id="region-oriented-allocation">Region-Oriented Allocation</h2>
+<p>Zone interactions are specified in Chapter 8 and are considered part of memory safety rules.</p></article><article id="06-witnesses"><h1 id="6-witness-types-normative">6. Witness Types (Normative)</h1>
+<h2 id="model">Model</h2>
+<p>Witness values encode compile-time proof obligations as types.</p>
+<p>Witnesses are treated as evidence-carrying values for type-level predicates.</p>
+<h2 id="built-ins">Built-Ins</h2>
+<p>v1.0 includes built-in witnesses such as <code>NonZero</code>, <code>InBounds</code>, and <code>Sorted</code>.</p>
+<h2 id="construction-rules">Construction Rules</h2>
+<ul>
+<li>Witness construction is restricted to proof-valid paths or explicit <code>raw</code> contexts.</li>
+<li>Invalid witness construction MUST be rejected.</li>
+</ul>
+<p>Implementations MUST prevent accidental witness fabrication in safe contexts.</p>
+<h2 id="runtime-elision">Runtime Elision</h2>
+<p>Where witness evidence is present, redundant runtime assertions MAY be omitted.</p>
+<h2 id="interop-with-type-checking">Interop With Type Checking</h2>
+<p>Witness-bearing types MUST participate in normal unification and call checking.</p>
+<h2 id="built-in-utility-surfaces">Built-In Utility Surfaces</h2>
+<p>Where built-in witnesses provide helper constructors or assertions, those APIs MUST preserve witness invariants and signal violations consistently.</p></article><article id="07-contracts"><h1 id="7-temporal-contracts-normative">7. Temporal Contracts (Normative)</h1>
+<h2 id="preconditions-and-postconditions">Preconditions And Postconditions</h2>
+<ul>
+<li><code>@requires</code> expresses preconditions.</li>
+<li><code>@ensures</code> expresses postconditions.</li>
+</ul>
+<p>Contract expressions MUST typecheck under the same typing rules as other boolean conditions.</p>
+<h2 id="compile-time-evaluation">Compile-Time Evaluation</h2>
+<ul>
+<li>Contracts over compile-time-known values are validated statically.</li>
+<li>Violations MUST emit diagnostics.</li>
+</ul>
+<h2 id="runtime-instrumentation">Runtime Instrumentation</h2>
+<ul>
+<li>For dynamic values, implementations MAY emit runtime assertions.</li>
+<li>Contract instrumentation behavior is controlled by compiler flags.</li>
+</ul>
+<p>When runtime instrumentation is enabled, contract failures MUST be observable as explicit assertion-like failures.</p>
+<h2 id="invariants">Invariants</h2>
+<p><code>#[invariant]</code> constraints on stateful structures are part of the v1.0 contract model.</p>
+<p>Implementations SHOULD validate invariant preservation across methods that mutate structure state, subject to available analysis precision.</p></article><article id="08-zones"><h1 id="8-memory-zones-normative">8. Memory Zones (Normative)</h1>
+<h2 id="zone-scope">Zone Scope</h2>
+<ul>
+<li><code>zone</code> introduces a bounded allocation region.</li>
+<li>Values allocated in a zone MUST not escape that zone unless rules explicitly allow it.</li>
+</ul>
+<p>Zone scope validity is a static safety property.</p>
+<h2 id="allocator-access">Allocator Access</h2>
+<ul>
+<li>Zone allocator accessors are only valid within active zone scope.</li>
+<li>Out-of-scope allocator access MUST be rejected.</li>
+</ul>
+<p>Qualified forms such as <code>&lt;zone_name&gt;::allocator()</code> MUST resolve consistently with active zone context rules.</p>
+<h2 id="cleanup">Cleanup</h2>
+<p>Implementations MUST ensure zone resources are reclaimed at scope end.</p>
+<p>Cleanup insertion MUST be deterministic across all control-flow exits from the zone.</p>
+<h2 id="nesting">Nesting</h2>
+<p>Nested zones are valid; inner-zone resources MUST be reclaimed no later than outer-zone cleanup.</p></article><article id="09-duality"><h1 id="9-duality-types-normative">9. Duality Types (Normative)</h1>
+<h2 id="dual-declarations">Dual Declarations</h2>
+<p><code>dual</code> declarations define paired encode/decode behavior over one structural source.</p>
+<p>Dual declarations are elaborated into directional operations in lowering phases.</p>
+<h2 id="elaboration-rules">Elaboration Rules</h2>
+<ul>
+<li>Missing direction may be synthesized when derivation is valid.</li>
+<li>Unsupported derivation MUST produce diagnostics.</li>
+</ul>
+<p>Synthesized forms MUST preserve declared generic and effect context where applicable.</p>
+<h2 id="round-trip-law">Round-Trip Law</h2>
+<p>Implementations MUST enforce or verify round-trip compatibility for dual representations.</p>
+<p>For effectful paths, verification MAY be represented by generated tests or equivalent checks.</p>
+<h2 id="testing">Testing</h2>
+<p>Generated round-trip tests are part of conformance behavior for effectful dual declarations.</p>
+<p>If generation is not possible due unsupported forms, implementations MUST emit diagnostics rather than silently skipping safety checks.</p></article><article id="appendix-a-grammar"><h1 id="appendix-a-grammar-reference-normative">Appendix A: Grammar Reference (Normative)</h1>
+<p>This appendix defines grammar reference conventions for v1.0.</p>
+<p>The implementation parser and CST forms are the conformance source for grammar details. A canonical EBNF extract is maintained alongside parser evolution.</p>
+<h2 id="grammar-source-of-truth">Grammar Source Of Truth</h2>
+<ul>
+<li>Parser implementation under <code>crates/izel_parser</code>.</li>
+<li>CST node model under <code>crates/izel_parser/src/cst.rs</code>.</li>
+</ul>
+<h2 id="operator-precedence">Operator Precedence</h2>
+<p>Operator precedence and associativity are implementation-defined in parser tables and MUST be stable within a language edition.</p>
+<h2 id="recovery">Recovery</h2>
+<p>Grammar conformance includes resilient recovery behavior:</p>
+<ul>
+<li>malformed productions SHOULD surface diagnostics,</li>
+<li>parser progress MUST continue where feasible,</li>
+<li>implementations MUST avoid panic for regular malformed source inputs.</li>
+</ul>
+<p>Core references:</p>
+<ul>
+<li><a href="02-syntax.md">02-syntax.md</a></li>
+<li>parser implementation in <code>crates/izel_parser</code></li>
+</ul></article><article id="appendix-b-keywords"><h1 id="appendix-b-keyword-reference-normative">Appendix B: Keyword Reference (Normative)</h1>
+<p>v1.0 keyword set is defined by the language overview lexical chapter and lexer token definitions.</p>
+<h2 id="categories">Categories</h2>
+<ul>
+<li>Declaration keywords (<code>forge</code>, <code>shape</code>, <code>scroll</code>, <code>weave</code>, <code>ward</code>, etc.)</li>
+<li>Control keywords (<code>given</code>, <code>else</code>, <code>loop</code>, <code>while</code>, <code>each</code>, <code>branch</code>, etc.)</li>
+<li>Effect/memory-safety related keywords (<code>raw</code>, <code>bridge</code>, <code>zone</code>, <code>flow</code>, <code>tide</code>)</li>
+</ul>
+<h2 id="reservation-rules">Reservation Rules</h2>
+<p>Keywords are reserved unless explicitly documented as contextual. Future editions MAY promote reserved words to active keywords but SHOULD provide migration notes.</p>
+<p>Primary sources:</p>
+<ul>
+<li><a href="01-lexical.md">01-lexical.md</a></li>
+<li>lexer token definitions in <code>crates/izel_lexer</code></li>
+</ul>
+<p>Keywords are reserved unless explicitly documented as contextual.</p></article><article id="appendix-c-stdlib"><h1 id="appendix-c-standard-library-api-normative">Appendix C: Standard Library API (Normative)</h1>
+<p>This appendix maps language-level standard library wards to v0.1 baseline guarantees.</p>
+<p>Reference modules live under <code>library/std/</code> and are regression-checked by <code>crates/izel_std</code> tests.</p>
+<p>Coverage includes:</p>
+<ul>
+<li>Core, collections, I/O+OS, concurrency, math/hash/codec, testing.</li>
+</ul>
+<h2 id="conformance-expectations">Conformance Expectations</h2>
+<ul>
+<li>Declared standard modules MUST remain parseable and resolvable by toolchain front-end phases.</li>
+<li>Regressions in required symbol surfaces SHOULD be guarded by automated tests.</li>
+</ul>
+<h2 id="baseline-module-groups">Baseline Module Groups</h2>
+<ul>
+<li>Core: <code>prim</code>, <code>ops</code>, <code>cmp</code>, <code>iter</code>, <code>option</code>, <code>result</code>, <code>fmt</code>, <code>mem</code>, <code>ptr</code>, <code>slice</code>, <code>str</code>,</li>
+</ul>
+<p><code>range</code>, <code>marker</code>.</p>
+<ul>
+<li>System: <code>io</code>, <code>fs</code>, <code>path</code>, <code>env</code>, <code>os</code>, <code>ffi</code>.</li>
+<li>Concurrency: <code>thread</code>, <code>sync</code>, <code>atomic</code>, <code>chan</code>, <code>async</code>.</li>
+<li>Data and codec: <code>collections</code>, <code>hash</code>, <code>crypt</code>, <code>codec</code>, <code>json</code>.</li>
+<li>Testing: <code>test</code>, <code>bench</code>, <code>mock</code>.</li>
+</ul>
+<h2 id="evolution-policy">Evolution Policy</h2>
+<p>New modules MAY be added in minor revisions. Removal or incompatible renaming of baseline modules requires edition-level migration strategy.</p></article>
+  </section>
+</main>
+
+  <footer>
+    <div class="footer-inner">
+      <span><strong>Izel</strong> &mdash; Compiled Systems Language &bull; MIT License</span>
+      <span>
+        <a href="../docs/">Book</a> &middot;
+        <a href="../spec/">Spec</a> &middot;
+        <a href="../examples/">Examples</a> &middot;
+        <a href="../playground/">Playground</a> &middot;
+        <a href="https://github.com/VoxDroid/izel/blob/main/CHANGELOG.md" target="_blank" rel="noopener">Changelog</a>
+      </span>
+    </div>
+  </footer>
+  <script src="../site.js"></script>
+  
+</body>
+</html>

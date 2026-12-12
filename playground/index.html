@@ -1,0 +1,80 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Izel Playground — Live WASM Validator</title>
+  <meta name="description" content="Izel — A modern, compiled systems programming language with algebraic effects, proof-carrying witnesses, zone memory arenas, and LLVM 17 native codegen." />
+  <link rel="icon" type="image/png" href="../assets/izel_icon.png" />
+  <link rel="stylesheet" href="../site.css" />
+</head>
+<body>
+  <header class="site-nav">
+    <div class="nav-inner">
+      <a class="brand-link" href="../">
+        <img src="../assets/izel_icon.png" alt="Izel Logo" />
+        <span>IZEL</span>
+      </a>
+      <nav class="nav-links">
+        <a class="" href="../">Overview</a>
+        <a class="" href="../docs/">Book &amp; Docs</a>
+        <a class="" href="../spec/">Specification</a>
+        <a class="" href="../examples/">Examples (100+)</a>
+        <a class="active nav-cta" href="../playground/">Playground</a>
+        <a href="https://github.com/VoxDroid/izel/releases/tag/v0.3.0" target="_blank" rel="noopener">v0.3.0</a>
+        <a href="https://github.com/VoxDroid/izel" target="_blank" rel="noopener">GitHub</a>
+      </nav>
+    </div>
+  </header>
+  
+<main class="container">
+  <section class="section">
+    <h1 class="section-title">Izel Browser Playground</h1>
+    <p class="section-sub">
+      Runs the real Rust compiler frontend (lexer, parser, resolver, type &amp; effect checker) compiled to WebAssembly.
+      For full native JIT execution via <code>/api/run</code>, run <code>npm run serve</code> inside <code>tools/playground</code>.
+    </p>
+    <div class="pg-shell">
+      <div class="pg-bar">
+        <label>
+          <span style="color:var(--muted);margin-right:0.5rem;">Example Preset</span>
+          <select id="preset" class="pg-select">
+            <option value="hello">Hello World</option>
+            <option value="collections">Shapes &amp; Collections</option>
+            <option value="witness">Proof Witness</option>
+            <option value="fibonacci">Fibonacci</option>
+          </select>
+        </label>
+        <div style="display:flex;gap:0.6rem;flex-wrap:wrap;">
+          <button id="run" class="btn btn-primary" type="button">Run (Ctrl/Cmd+Enter)</button>
+          <button id="reset" class="btn" type="button">Reset</button>
+          <button id="copySrc" class="btn" type="button">Copy Code</button>
+        </div>
+      </div>
+      <textarea id="source" spellcheck="false">draw std/io
+
+forge main() -> int {
+    println("Hello from Izel playground")
+    give 0
+}</textarea>
+      <pre id="output">Loading WASM compiler frontend...</pre>
+    </div>
+  </section>
+</main>
+
+  <footer>
+    <div class="footer-inner">
+      <span><strong>Izel</strong> &mdash; Compiled Systems Language &bull; MIT License</span>
+      <span>
+        <a href="../docs/">Book</a> &middot;
+        <a href="../spec/">Spec</a> &middot;
+        <a href="../examples/">Examples</a> &middot;
+        <a href="../playground/">Playground</a> &middot;
+        <a href="https://github.com/VoxDroid/izel/blob/main/CHANGELOG.md" target="_blank" rel="noopener">Changelog</a>
+      </span>
+    </div>
+  </footer>
+  <script src="../site.js"></script>
+  <script type="module" src="main.js"></script>
+</body>
+</html>

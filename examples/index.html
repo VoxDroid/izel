@@ -1,0 +1,197 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Izel Examples &amp; Sample Applications</title>
+  <meta name="description" content="Izel — A modern, compiled systems programming language with algebraic effects, proof-carrying witnesses, zone memory arenas, and LLVM 17 native codegen." />
+  <link rel="icon" type="image/png" href="../assets/izel_icon.png" />
+  <link rel="stylesheet" href="../site.css" />
+</head>
+<body>
+  <header class="site-nav">
+    <div class="nav-inner">
+      <a class="brand-link" href="../">
+        <img src="../assets/izel_icon.png" alt="Izel Logo" />
+        <span>IZEL</span>
+      </a>
+      <nav class="nav-links">
+        <a class="" href="../">Overview</a>
+        <a class="" href="../docs/">Book &amp; Docs</a>
+        <a class="" href="../spec/">Specification</a>
+        <a class="active" href="../examples/">Examples (100+)</a>
+        <a class=" nav-cta" href="../playground/">Playground</a>
+        <a href="https://github.com/VoxDroid/izel/releases/tag/v0.3.0" target="_blank" rel="noopener">v0.3.0</a>
+        <a href="https://github.com/VoxDroid/izel" target="_blank" rel="noopener">GitHub</a>
+      </nav>
+    </div>
+  </header>
+  
+<main class="container">
+  <section class="section">
+    <h1 class="section-title">Examples &amp; 100 Sample Applications</h1>
+    <p class="section-sub">Feature-focused language examples plus 100 practical Izel applications&mdash;all verified passing via <code>izelc --run</code>.</p>
+    <div class="grid-2">
+      <div class="card">
+          <h3><a href="https://github.com/VoxDroid/izel/blob/main/examples/hello.iz" target="_blank" rel="noopener">hello.iz</a></h3>
+          <p>Minimal runnable program</p>
+          <div class="code-block"><div class="code-head"><span>izel</span><button class="copy-btn" type="button" onclick="copyCode(this)">Copy</button></div><pre><code>draw std::io;
+
+ward math {
+    open shape Point {
+        open x: f64,
+        open y: f64,
+    }
+}
+
+scroll Status {
+    Ok,
+    Error(str),
+    Loading { progress: f32 },
+}
+
+weave Printable {
+    forge format(&amp;self) -&gt; str;
+}
+
+weave Printable for Status {
+    forge format(&amp;self) -&gt; str {
+        &quot;status&quot;
+    }
+}
+
+forge main() {
+    std::io::println(&quot;Hello from Izel&quot;)
+    let x = 1 + 2;
+}
+</code></pre></div>
+        </div><div class="card">
+          <h3><a href="https://github.com/VoxDroid/izel/blob/main/examples/showcase_pipeline.iz" target="_blank" rel="noopener">showcase_pipeline.iz</a></h3>
+          <p>End-to-end pure functions, contracts, loops, zones, and I/O</p>
+          <div class="code-block"><div class="code-head"><span>izel</span><button class="copy-btn" type="button" onclick="copyCode(this)">Copy</button></div><pre><code>// ⬡ IZEL — End-to-End Language Showcase
+// Demonstrates pure functions, contracts, loops, memory zones, and I/O.
+
+draw std::io;
+
+@requires(n &gt;= 0)
+@ensures(result &gt;= 0)
+pure forge safe_double(n: i32) -&gt; i32 {
+    give n * 2;
+}
+
+forge sum_up_to(limit: i32) -&gt; i32 {
+    let ~acc = 0;
+    let ~i = 1;
+    while i &lt;= limit {
+        acc = acc + i;
+        i = i + 1;
+    }
+    give acc;
+}
+
+forge main() -&gt; i32 {
+    let total = sum_up_to(10);
+    let doubled = safe_double(total);
+
+    std::io::println(&quot;Izel Pipeline Showcase&quot;);
+    std::io::println_int(total);
+    std::io::println_int(doubled);
+
+    zone scratch {
+        let alloc = zone::allocator();
+        std::io::println(&quot;Zone scope complete</code></pre></div>
+        </div><div class="card">
+          <h3><a href="https://github.com/VoxDroid/izel/blob/main/examples/effects_valid.iz" target="_blank" rel="noopener">effects_valid.iz</a></h3>
+          <p>Algebraic effect rows and @effect_boundary masking</p>
+          <div class="code-block"><div class="code-head"><span>izel</span><button class="copy-btn" type="button" onclick="copyCode(this)">Copy</button></div><pre><code>forge read_sensor() !io {
+}
+
+forge collect() !io {
+    read_sensor()
+}
+
+forge main() !io {
+    collect()
+}
+</code></pre></div>
+        </div><div class="card">
+          <h3><a href="https://github.com/VoxDroid/izel/blob/main/examples/witness_valid.iz" target="_blank" rel="noopener">witness_valid.iz</a></h3>
+          <p>Proof-carrying Witness&lt;T&gt; capabilities</p>
+          <div class="code-block"><div class="code-head"><span>izel</span><button class="copy-btn" type="button" onclick="copyCode(this)">Copy</button></div><pre><code>@proof forge prove_positive(n: i32) -&gt; Witness&lt;i32&gt; {
+    raw n
+}
+
+forge consume(w: Witness&lt;i32&gt;) -&gt; i32 {
+    w
+}
+
+forge main() -&gt; i32 {
+    let proof = prove_positive(4)
+    consume(proof)
+}
+</code></pre></div>
+        </div><div class="card">
+          <h3><a href="https://github.com/VoxDroid/izel/blob/main/examples/zones_valid.iz" target="_blank" rel="noopener">zones_valid.iz</a></h3>
+          <p>Scoped zone arena allocation</p>
+          <div class="code-block"><div class="code-head"><span>izel</span><button class="copy-btn" type="button" onclick="copyCode(this)">Copy</button></div><pre><code>forge main() {
+    zone session {
+        let alloc = zone::allocator()
+    }
+}
+</code></pre></div>
+        </div><div class="card">
+          <h3><a href="https://github.com/VoxDroid/izel/blob/main/examples/contracts_valid.iz" target="_blank" rel="noopener">contracts_valid.iz</a></h3>
+          <p>Compile-time and runtime requires/ensures</p>
+          <div class="code-block"><div class="code-head"><span>izel</span><button class="copy-btn" type="button" onclick="copyCode(this)">Copy</button></div><pre><code>@requires(n &gt;= 0)
+@ensures(result &gt;= n)
+forge next_step(n: i32) -&gt; i32 {
+    n + 1
+}
+
+forge main() -&gt; i32 {
+    next_step(10)
+}
+</code></pre></div>
+        </div>
+    </div>
+  </section>
+
+  <section class="section">
+    <h2 class="section-title">Sample Applications (001&ndash;100)</h2>
+    <input id="sampleSearch" class="search-input" type="search" placeholder="Filter 100 sample apps (e.g. budget, matrix, tui, parser)..." />
+    <div class="card" style="overflow-x:auto;">
+      <table id="sampleTable">
+        <thead><tr><th>#</th><th>Application</th><th>Source File</th></tr></thead>
+        <tbody><tr><td><code>001</code></td><td>Budget Forecast Calculator</td><td><a href="https://github.com/VoxDroid/izel/blob/main/sample_applications/001_budget_forecast_calculator.iz" target="_blank" rel="noopener">001_budget_forecast_calculator.iz</a></td></tr><tr><td><code>002</code></td><td>Mortgage Payment Planner</td><td><a href="https://github.com/VoxDroid/izel/blob/main/sample_applications/002_mortgage_payment_planner.iz" target="_blank" rel="noopener">002_mortgage_payment_planner.iz</a></td></tr><tr><td><code>003</code></td><td>Compound Interest Projection</td><td><a href="https://github.com/VoxDroid/izel/blob/main/sample_applications/003_compound_interest_projection.iz" target="_blank" rel="noopener">003_compound_interest_projection.iz</a></td></tr><tr><td><code>004</code></td><td>Salary Tax Estimator</td><td><a href="https://github.com/VoxDroid/izel/blob/main/sample_applications/004_salary_tax_estimator.iz" target="_blank" rel="noopener">004_salary_tax_estimator.iz</a></td></tr><tr><td><code>005</code></td><td>Subscription Break Even</td><td><a href="https://github.com/VoxDroid/izel/blob/main/sample_applications/005_subscription_break_even.iz" target="_blank" rel="noopener">005_subscription_break_even.iz</a></td></tr><tr><td><code>006</code></td><td>Freelance Rate Planner</td><td><a href="https://github.com/VoxDroid/izel/blob/main/sample_applications/006_freelance_rate_planner.iz" target="_blank" rel="noopener">006_freelance_rate_planner.iz</a></td></tr><tr><td><code>007</code></td><td>Inventory Reorder Calculator</td><td><a href="https://github.com/VoxDroid/izel/blob/main/sample_applications/007_inventory_reorder_calculator.iz" target="_blank" rel="noopener">007_inventory_reorder_calculator.iz</a></td></tr><tr><td><code>008</code></td><td>Energy Bill Forecast</td><td><a href="https://github.com/VoxDroid/izel/blob/main/sample_applications/008_energy_bill_forecast.iz" target="_blank" rel="noopener">008_energy_bill_forecast.iz</a></td></tr><tr><td><code>009</code></td><td>Fleet Fuel Cost Planner</td><td><a href="https://github.com/VoxDroid/izel/blob/main/sample_applications/009_fleet_fuel_cost_planner.iz" target="_blank" rel="noopener">009_fleet_fuel_cost_planner.iz</a></td></tr><tr><td><code>010</code></td><td>Trip Budget Optimizer</td><td><a href="https://github.com/VoxDroid/izel/blob/main/sample_applications/010_trip_budget_optimizer.iz" target="_blank" rel="noopener">010_trip_budget_optimizer.iz</a></td></tr><tr><td><code>011</code></td><td>Sprint Capacity Planner</td><td><a href="https://github.com/VoxDroid/izel/blob/main/sample_applications/011_sprint_capacity_planner.iz" target="_blank" rel="noopener">011_sprint_capacity_planner.iz</a></td></tr><tr><td><code>012</code></td><td>Release Burndown Tracker</td><td><a href="https://github.com/VoxDroid/izel/blob/main/sample_applications/012_release_burndown_tracker.iz" target="_blank" rel="noopener">012_release_burndown_tracker.iz</a></td></tr><tr><td><code>013</code></td><td>Customer Churn Monitor</td><td><a href="https://github.com/VoxDroid/izel/blob/main/sample_applications/013_customer_churn_monitor.iz" target="_blank" rel="noopener">013_customer_churn_monitor.iz</a></td></tr><tr><td><code>014</code></td><td>Marketing Roi Estimator</td><td><a href="https://github.com/VoxDroid/izel/blob/main/sample_applications/014_marketing_roi_estimator.iz" target="_blank" rel="noopener">014_marketing_roi_estimator.iz</a></td></tr><tr><td><code>015</code></td><td>Startup Runway Analyzer</td><td><a href="https://github.com/VoxDroid/izel/blob/main/sample_applications/015_startup_runway_analyzer.iz" target="_blank" rel="noopener">015_startup_runway_analyzer.iz</a></td></tr><tr><td><code>016</code></td><td>Cashflow Guardrail</td><td><a href="https://github.com/VoxDroid/izel/blob/main/sample_applications/016_cashflow_guardrail.iz" target="_blank" rel="noopener">016_cashflow_guardrail.iz</a></td></tr><tr><td><code>017</code></td><td>Profit Margin Guard</td><td><a href="https://github.com/VoxDroid/izel/blob/main/sample_applications/017_profit_margin_guard.iz" target="_blank" rel="noopener">017_profit_margin_guard.iz</a></td></tr><tr><td><code>018</code></td><td>Warehouse Slot Optimizer</td><td><a href="https://github.com/VoxDroid/izel/blob/main/sample_applications/018_warehouse_slot_optimizer.iz" target="_blank" rel="noopener">018_warehouse_slot_optimizer.iz</a></td></tr><tr><td><code>019</code></td><td>Staffing Shift Planner</td><td><a href="https://github.com/VoxDroid/izel/blob/main/sample_applications/019_staffing_shift_planner.iz" target="_blank" rel="noopener">019_staffing_shift_planner.iz</a></td></tr><tr><td><code>020</code></td><td>Invoice Collection Monitor</td><td><a href="https://github.com/VoxDroid/izel/blob/main/sample_applications/020_invoice_collection_monitor.iz" target="_blank" rel="noopener">020_invoice_collection_monitor.iz</a></td></tr><tr><td><code>021</code></td><td>Hotel Occupancy Forecaster</td><td><a href="https://github.com/VoxDroid/izel/blob/main/sample_applications/021_hotel_occupancy_forecaster.iz" target="_blank" rel="noopener">021_hotel_occupancy_forecaster.iz</a></td></tr><tr><td><code>022</code></td><td>Restaurant Demand Planner</td><td><a href="https://github.com/VoxDroid/izel/blob/main/sample_applications/022_restaurant_demand_planner.iz" target="_blank" rel="noopener">022_restaurant_demand_planner.iz</a></td></tr><tr><td><code>023</code></td><td>Clinic Queue Balancer</td><td><a href="https://github.com/VoxDroid/izel/blob/main/sample_applications/023_clinic_queue_balancer.iz" target="_blank" rel="noopener">023_clinic_queue_balancer.iz</a></td></tr><tr><td><code>024</code></td><td>School Tuition Planner</td><td><a href="https://github.com/VoxDroid/izel/blob/main/sample_applications/024_school_tuition_planner.iz" target="_blank" rel="noopener">024_school_tuition_planner.iz</a></td></tr><tr><td><code>025</code></td><td>Campus Shuttle Scheduler</td><td><a href="https://github.com/VoxDroid/izel/blob/main/sample_applications/025_campus_shuttle_scheduler.iz" target="_blank" rel="noopener">025_campus_shuttle_scheduler.iz</a></td></tr><tr><td><code>026</code></td><td>Event Ticket Revenue Model</td><td><a href="https://github.com/VoxDroid/izel/blob/main/sample_applications/026_event_ticket_revenue_model.iz" target="_blank" rel="noopener">026_event_ticket_revenue_model.iz</a></td></tr><tr><td><code>027</code></td><td>Farmland Yield Forecast</td><td><a href="https://github.com/VoxDroid/izel/blob/main/sample_applications/027_farmland_yield_forecast.iz" target="_blank" rel="noopener">027_farmland_yield_forecast.iz</a></td></tr><tr><td><code>028</code></td><td>Irrigation Cycle Planner</td><td><a href="https://github.com/VoxDroid/izel/blob/main/sample_applications/028_irrigation_cycle_planner.iz" target="_blank" rel="noopener">028_irrigation_cycle_planner.iz</a></td></tr><tr><td><code>029</code></td><td>Greenhouse Temperature Model</td><td><a href="https://github.com/VoxDroid/izel/blob/main/sample_applications/029_greenhouse_temperature_model.iz" target="_blank" rel="noopener">029_greenhouse_temperature_model.iz</a></td></tr><tr><td><code>030</code></td><td>Solar Output Estimator</td><td><a href="https://github.com/VoxDroid/izel/blob/main/sample_applications/030_solar_output_estimator.iz" target="_blank" rel="noopener">030_solar_output_estimator.iz</a></td></tr><tr><td><code>031</code></td><td>Wind Farm Capacity Planner</td><td><a href="https://github.com/VoxDroid/izel/blob/main/sample_applications/031_wind_farm_capacity_planner.iz" target="_blank" rel="noopener">031_wind_farm_capacity_planner.iz</a></td></tr><tr><td><code>032</code></td><td>Water Usage Guard</td><td><a href="https://github.com/VoxDroid/izel/blob/main/sample_applications/032_water_usage_guard.iz" target="_blank" rel="noopener">032_water_usage_guard.iz</a></td></tr><tr><td><code>033</code></td><td>Terminal Dashboard Gui</td><td><a href="https://github.com/VoxDroid/izel/blob/main/sample_applications/033_terminal_dashboard_gui.iz" target="_blank" rel="noopener">033_terminal_dashboard_gui.iz</a></td></tr><tr><td><code>034</code></td><td>Logistics Hub Dashboard</td><td><a href="https://github.com/VoxDroid/izel/blob/main/sample_applications/034_logistics_hub_dashboard.iz" target="_blank" rel="noopener">034_logistics_hub_dashboard.iz</a></td></tr><tr><td><code>035</code></td><td>Factory Floor Dashboard</td><td><a href="https://github.com/VoxDroid/izel/blob/main/sample_applications/035_factory_floor_dashboard.iz" target="_blank" rel="noopener">035_factory_floor_dashboard.iz</a></td></tr><tr><td><code>036</code></td><td>Service Desk Dashboard</td><td><a href="https://github.com/VoxDroid/izel/blob/main/sample_applications/036_service_desk_dashboard.iz" target="_blank" rel="noopener">036_service_desk_dashboard.iz</a></td></tr><tr><td><code>037</code></td><td>Airport Ops Dashboard</td><td><a href="https://github.com/VoxDroid/izel/blob/main/sample_applications/037_airport_ops_dashboard.iz" target="_blank" rel="noopener">037_airport_ops_dashboard.iz</a></td></tr><tr><td><code>038</code></td><td>Hospital Ops Dashboard</td><td><a href="https://github.com/VoxDroid/izel/blob/main/sample_applications/038_hospital_ops_dashboard.iz" target="_blank" rel="noopener">038_hospital_ops_dashboard.iz</a></td></tr><tr><td><code>039</code></td><td>Data Center Dashboard</td><td><a href="https://github.com/VoxDroid/izel/blob/main/sample_applications/039_data_center_dashboard.iz" target="_blank" rel="noopener">039_data_center_dashboard.iz</a></td></tr><tr><td><code>040</code></td><td>City Traffic Dashboard</td><td><a href="https://github.com/VoxDroid/izel/blob/main/sample_applications/040_city_traffic_dashboard.iz" target="_blank" rel="noopener">040_city_traffic_dashboard.iz</a></td></tr><tr><td><code>041</code></td><td>Carbon Emission Tracker</td><td><a href="https://github.com/VoxDroid/izel/blob/main/sample_applications/041_carbon_emission_tracker.iz" target="_blank" rel="noopener">041_carbon_emission_tracker.iz</a></td></tr><tr><td><code>042</code></td><td>Power Grid Stability Model</td><td><a href="https://github.com/VoxDroid/izel/blob/main/sample_applications/042_power_grid_stability_model.iz" target="_blank" rel="noopener">042_power_grid_stability_model.iz</a></td></tr><tr><td><code>043</code></td><td>Battery Cycle Analyzer</td><td><a href="https://github.com/VoxDroid/izel/blob/main/sample_applications/043_battery_cycle_analyzer.iz" target="_blank" rel="noopener">043_battery_cycle_analyzer.iz</a></td></tr><tr><td><code>044</code></td><td>Packet Loss Simulator</td><td><a href="https://github.com/VoxDroid/izel/blob/main/sample_applications/044_packet_loss_simulator.iz" target="_blank" rel="noopener">044_packet_loss_simulator.iz</a></td></tr><tr><td><code>045</code></td><td>Latency Budget Calculator</td><td><a href="https://github.com/VoxDroid/izel/blob/main/sample_applications/045_latency_budget_calculator.iz" target="_blank" rel="noopener">045_latency_budget_calculator.iz</a></td></tr><tr><td><code>046</code></td><td>Cache Hit Ratio Planner</td><td><a href="https://github.com/VoxDroid/izel/blob/main/sample_applications/046_cache_hit_ratio_planner.iz" target="_blank" rel="noopener">046_cache_hit_ratio_planner.iz</a></td></tr><tr><td><code>047</code></td><td>Api Throughput Forecast</td><td><a href="https://github.com/VoxDroid/izel/blob/main/sample_applications/047_api_throughput_forecast.iz" target="_blank" rel="noopener">047_api_throughput_forecast.iz</a></td></tr><tr><td><code>048</code></td><td>Query Cost Estimator</td><td><a href="https://github.com/VoxDroid/izel/blob/main/sample_applications/048_query_cost_estimator.iz" target="_blank" rel="noopener">048_query_cost_estimator.iz</a></td></tr><tr><td><code>049</code></td><td>Search Relevance Tuner</td><td><a href="https://github.com/VoxDroid/izel/blob/main/sample_applications/049_search_relevance_tuner.iz" target="_blank" rel="noopener">049_search_relevance_tuner.iz</a></td></tr><tr><td><code>050</code></td><td>Ml Training Budgeter</td><td><a href="https://github.com/VoxDroid/izel/blob/main/sample_applications/050_ml_training_budgeter.iz" target="_blank" rel="noopener">050_ml_training_budgeter.iz</a></td></tr><tr><td><code>051</code></td><td>Game Scoreboard Engine</td><td><a href="https://github.com/VoxDroid/izel/blob/main/sample_applications/051_game_scoreboard_engine.iz" target="_blank" rel="noopener">051_game_scoreboard_engine.iz</a></td></tr><tr><td><code>052</code></td><td>Tournament Bracket Planner</td><td><a href="https://github.com/VoxDroid/izel/blob/main/sample_applications/052_tournament_bracket_planner.iz" target="_blank" rel="noopener">052_tournament_bracket_planner.iz</a></td></tr><tr><td><code>053</code></td><td>Loot Drop Balancer</td><td><a href="https://github.com/VoxDroid/izel/blob/main/sample_applications/053_loot_drop_balancer.iz" target="_blank" rel="noopener">053_loot_drop_balancer.iz</a></td></tr><tr><td><code>054</code></td><td>Quest Reward Calculator</td><td><a href="https://github.com/VoxDroid/izel/blob/main/sample_applications/054_quest_reward_calculator.iz" target="_blank" rel="noopener">054_quest_reward_calculator.iz</a></td></tr><tr><td><code>055</code></td><td>Racing Lap Predictor</td><td><a href="https://github.com/VoxDroid/izel/blob/main/sample_applications/055_racing_lap_predictor.iz" target="_blank" rel="noopener">055_racing_lap_predictor.iz</a></td></tr><tr><td><code>056</code></td><td>City Builder Economy</td><td><a href="https://github.com/VoxDroid/izel/blob/main/sample_applications/056_city_builder_economy.iz" target="_blank" rel="noopener">056_city_builder_economy.iz</a></td></tr><tr><td><code>057</code></td><td>Survival Supply Planner</td><td><a href="https://github.com/VoxDroid/izel/blob/main/sample_applications/057_survival_supply_planner.iz" target="_blank" rel="noopener">057_survival_supply_planner.iz</a></td></tr><tr><td><code>058</code></td><td>Strategy Resource Model</td><td><a href="https://github.com/VoxDroid/izel/blob/main/sample_applications/058_strategy_resource_model.iz" target="_blank" rel="noopener">058_strategy_resource_model.iz</a></td></tr><tr><td><code>059</code></td><td>Card Deck Probability</td><td><a href="https://github.com/VoxDroid/izel/blob/main/sample_applications/059_card_deck_probability.iz" target="_blank" rel="noopener">059_card_deck_probability.iz</a></td></tr><tr><td><code>060</code></td><td>Party Damage Simulator</td><td><a href="https://github.com/VoxDroid/izel/blob/main/sample_applications/060_party_damage_simulator.iz" target="_blank" rel="noopener">060_party_damage_simulator.iz</a></td></tr><tr><td><code>061</code></td><td>Fraud Signal Monitor</td><td><a href="https://github.com/VoxDroid/izel/blob/main/sample_applications/061_fraud_signal_monitor.iz" target="_blank" rel="noopener">061_fraud_signal_monitor.iz</a></td></tr><tr><td><code>062</code></td><td>Credit Risk Scanner</td><td><a href="https://github.com/VoxDroid/izel/blob/main/sample_applications/062_credit_risk_scanner.iz" target="_blank" rel="noopener">062_credit_risk_scanner.iz</a></td></tr><tr><td><code>063</code></td><td>Insurance Premium Model</td><td><a href="https://github.com/VoxDroid/izel/blob/main/sample_applications/063_insurance_premium_model.iz" target="_blank" rel="noopener">063_insurance_premium_model.iz</a></td></tr><tr><td><code>064</code></td><td>Claim Triage Router</td><td><a href="https://github.com/VoxDroid/izel/blob/main/sample_applications/064_claim_triage_router.iz" target="_blank" rel="noopener">064_claim_triage_router.iz</a></td></tr><tr><td><code>065</code></td><td>Compliance Risk Report</td><td><a href="https://github.com/VoxDroid/izel/blob/main/sample_applications/065_compliance_risk_report.iz" target="_blank" rel="noopener">065_compliance_risk_report.iz</a></td></tr><tr><td><code>066</code></td><td>Audit Sampling Planner</td><td><a href="https://github.com/VoxDroid/izel/blob/main/sample_applications/066_audit_sampling_planner.iz" target="_blank" rel="noopener">066_audit_sampling_planner.iz</a></td></tr><tr><td><code>067</code></td><td>Portfolio Rebalance Assistant</td><td><a href="https://github.com/VoxDroid/izel/blob/main/sample_applications/067_portfolio_rebalance_assistant.iz" target="_blank" rel="noopener">067_portfolio_rebalance_assistant.iz</a></td></tr><tr><td><code>068</code></td><td>Retirement Income Projection</td><td><a href="https://github.com/VoxDroid/izel/blob/main/sample_applications/068_retirement_income_projection.iz" target="_blank" rel="noopener">068_retirement_income_projection.iz</a></td></tr><tr><td><code>069</code></td><td>Crypto Volatility Guard</td><td><a href="https://github.com/VoxDroid/izel/blob/main/sample_applications/069_crypto_volatility_guard.iz" target="_blank" rel="noopener">069_crypto_volatility_guard.iz</a></td></tr><tr><td><code>070</code></td><td>Forex Position Sizer</td><td><a href="https://github.com/VoxDroid/izel/blob/main/sample_applications/070_forex_position_sizer.iz" target="_blank" rel="noopener">070_forex_position_sizer.iz</a></td></tr><tr><td><code>071</code></td><td>Iot Sensor Health Monitor</td><td><a href="https://github.com/VoxDroid/izel/blob/main/sample_applications/071_iot_sensor_health_monitor.iz" target="_blank" rel="noopener">071_iot_sensor_health_monitor.iz</a></td></tr><tr><td><code>072</code></td><td>Edge Device Battery Guard</td><td><a href="https://github.com/VoxDroid/izel/blob/main/sample_applications/072_edge_device_battery_guard.iz" target="_blank" rel="noopener">072_edge_device_battery_guard.iz</a></td></tr><tr><td><code>073</code></td><td>Telemetry Anomaly Score</td><td><a href="https://github.com/VoxDroid/izel/blob/main/sample_applications/073_telemetry_anomaly_score.iz" target="_blank" rel="noopener">073_telemetry_anomaly_score.iz</a></td></tr><tr><td><code>074</code></td><td>Factory Maintenance Cycle</td><td><a href="https://github.com/VoxDroid/izel/blob/main/sample_applications/074_factory_maintenance_cycle.iz" target="_blank" rel="noopener">074_factory_maintenance_cycle.iz</a></td></tr><tr><td><code>075</code></td><td>Predictive Repair Planner</td><td><a href="https://github.com/VoxDroid/izel/blob/main/sample_applications/075_predictive_repair_planner.iz" target="_blank" rel="noopener">075_predictive_repair_planner.iz</a></td></tr><tr><td><code>076</code></td><td>Quality Defect Forecast</td><td><a href="https://github.com/VoxDroid/izel/blob/main/sample_applications/076_quality_defect_forecast.iz" target="_blank" rel="noopener">076_quality_defect_forecast.iz</a></td></tr><tr><td><code>077</code></td><td>Sla Breach Early Warning</td><td><a href="https://github.com/VoxDroid/izel/blob/main/sample_applications/077_sla_breach_early_warning.iz" target="_blank" rel="noopener">077_sla_breach_early_warning.iz</a></td></tr><tr><td><code>078</code></td><td>Call Center Staffing Model</td><td><a href="https://github.com/VoxDroid/izel/blob/main/sample_applications/078_call_center_staffing_model.iz" target="_blank" rel="noopener">078_call_center_staffing_model.iz</a></td></tr><tr><td><code>079</code></td><td>Shipping Delay Predictor</td><td><a href="https://github.com/VoxDroid/izel/blob/main/sample_applications/079_shipping_delay_predictor.iz" target="_blank" rel="noopener">079_shipping_delay_predictor.iz</a></td></tr><tr><td><code>080</code></td><td>Last Mile Route Budget</td><td><a href="https://github.com/VoxDroid/izel/blob/main/sample_applications/080_last_mile_route_budget.iz" target="_blank" rel="noopener">080_last_mile_route_budget.iz</a></td></tr><tr><td><code>081</code></td><td>Learning Progress Tracker</td><td><a href="https://github.com/VoxDroid/izel/blob/main/sample_applications/081_learning_progress_tracker.iz" target="_blank" rel="noopener">081_learning_progress_tracker.iz</a></td></tr><tr><td><code>082</code></td><td>Exam Readiness Planner</td><td><a href="https://github.com/VoxDroid/izel/blob/main/sample_applications/082_exam_readiness_planner.iz" target="_blank" rel="noopener">082_exam_readiness_planner.iz</a></td></tr><tr><td><code>083</code></td><td>Language Practice Scheduler</td><td><a href="https://github.com/VoxDroid/izel/blob/main/sample_applications/083_language_practice_scheduler.iz" target="_blank" rel="noopener">083_language_practice_scheduler.iz</a></td></tr><tr><td><code>084</code></td><td>Reading Habit Dashboard</td><td><a href="https://github.com/VoxDroid/izel/blob/main/sample_applications/084_reading_habit_dashboard.iz" target="_blank" rel="noopener">084_reading_habit_dashboard.iz</a></td></tr><tr><td><code>085</code></td><td>Fitness Training Load</td><td><a href="https://github.com/VoxDroid/izel/blob/main/sample_applications/085_fitness_training_load.iz" target="_blank" rel="noopener">085_fitness_training_load.iz</a></td></tr><tr><td><code>086</code></td><td>Calorie Budget Calculator</td><td><a href="https://github.com/VoxDroid/izel/blob/main/sample_applications/086_calorie_budget_calculator.iz" target="_blank" rel="noopener">086_calorie_budget_calculator.iz</a></td></tr><tr><td><code>087</code></td><td>Sleep Quality Tracker</td><td><a href="https://github.com/VoxDroid/izel/blob/main/sample_applications/087_sleep_quality_tracker.iz" target="_blank" rel="noopener">087_sleep_quality_tracker.iz</a></td></tr><tr><td><code>088</code></td><td>Hydration Goal Monitor</td><td><a href="https://github.com/VoxDroid/izel/blob/main/sample_applications/088_hydration_goal_monitor.iz" target="_blank" rel="noopener">088_hydration_goal_monitor.iz</a></td></tr><tr><td><code>089</code></td><td>Meditation Streak Keeper</td><td><a href="https://github.com/VoxDroid/izel/blob/main/sample_applications/089_meditation_streak_keeper.iz" target="_blank" rel="noopener">089_meditation_streak_keeper.iz</a></td></tr><tr><td><code>090</code></td><td>Personal Finance Coach</td><td><a href="https://github.com/VoxDroid/izel/blob/main/sample_applications/090_personal_finance_coach.iz" target="_blank" rel="noopener">090_personal_finance_coach.iz</a></td></tr><tr><td><code>091</code></td><td>Home Renovation Planner</td><td><a href="https://github.com/VoxDroid/izel/blob/main/sample_applications/091_home_renovation_planner.iz" target="_blank" rel="noopener">091_home_renovation_planner.iz</a></td></tr><tr><td><code>092</code></td><td>Pet Care Schedule Model</td><td><a href="https://github.com/VoxDroid/izel/blob/main/sample_applications/092_pet_care_schedule_model.iz" target="_blank" rel="noopener">092_pet_care_schedule_model.iz</a></td></tr><tr><td><code>093</code></td><td>Kitchen Inventory Guard</td><td><a href="https://github.com/VoxDroid/izel/blob/main/sample_applications/093_kitchen_inventory_guard.iz" target="_blank" rel="noopener">093_kitchen_inventory_guard.iz</a></td></tr><tr><td><code>094</code></td><td>Weekly Meal Budgeter</td><td><a href="https://github.com/VoxDroid/izel/blob/main/sample_applications/094_weekly_meal_budgeter.iz" target="_blank" rel="noopener">094_weekly_meal_budgeter.iz</a></td></tr><tr><td><code>095</code></td><td>Small Business Kpi Board</td><td><a href="https://github.com/VoxDroid/izel/blob/main/sample_applications/095_small_business_kpi_board.iz" target="_blank" rel="noopener">095_small_business_kpi_board.iz</a></td></tr><tr><td><code>096</code></td><td>Nonprofit Donation Forecast</td><td><a href="https://github.com/VoxDroid/izel/blob/main/sample_applications/096_nonprofit_donation_forecast.iz" target="_blank" rel="noopener">096_nonprofit_donation_forecast.iz</a></td></tr><tr><td><code>097</code></td><td>Volunteer Shift Allocator</td><td><a href="https://github.com/VoxDroid/izel/blob/main/sample_applications/097_volunteer_shift_allocator.iz" target="_blank" rel="noopener">097_volunteer_shift_allocator.iz</a></td></tr><tr><td><code>098</code></td><td>Community Event Dashboard</td><td><a href="https://github.com/VoxDroid/izel/blob/main/sample_applications/098_community_event_dashboard.iz" target="_blank" rel="noopener">098_community_event_dashboard.iz</a></td></tr><tr><td><code>099</code></td><td>Disaster Supply Readiness</td><td><a href="https://github.com/VoxDroid/izel/blob/main/sample_applications/099_disaster_supply_readiness.iz" target="_blank" rel="noopener">099_disaster_supply_readiness.iz</a></td></tr><tr><td><code>100</code></td><td>Release Health Command Center</td><td><a href="https://github.com/VoxDroid/izel/blob/main/sample_applications/100_release_health_command_center.iz" target="_blank" rel="noopener">100_release_health_command_center.iz</a></td></tr></tbody>
+      </table>
+    </div>
+  </section>
+</main>
+
+  <footer>
+    <div class="footer-inner">
+      <span><strong>Izel</strong> &mdash; Compiled Systems Language &bull; MIT License</span>
+      <span>
+        <a href="../docs/">Book</a> &middot;
+        <a href="../spec/">Spec</a> &middot;
+        <a href="../examples/">Examples</a> &middot;
+        <a href="../playground/">Playground</a> &middot;
+        <a href="https://github.com/VoxDroid/izel/blob/main/CHANGELOG.md" target="_blank" rel="noopener">Changelog</a>
+      </span>
+    </div>
+  </footer>
+  <script src="../site.js"></script>
+  
+<script>
+const searchInput = document.getElementById("sampleSearch");
+const rows = document.querySelectorAll("#sampleTable tbody tr");
+searchInput.addEventListener("input", () => {
+  const q = searchInput.value.trim().toLowerCase();
+  rows.forEach((row) => {
+    row.style.display = row.textContent.toLowerCase().includes(q) ? "" : "none";
+  });
+});
+</script>
+
+</body>
+</html>
