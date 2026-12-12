@@ -126,6 +126,35 @@ echo "[bootstrap] stage2 -> stage3 -> stage4 fixed-point self-hosting verificati
     echo "[bootstrap] Stage-3 == Stage-4 bit-for-bit fixed-point verified!"
 )
 
+echo "[bootstrap] stage3 multi-file (-m) + IEEE-754 f64 codegen verification"
+(
+    cd "${ROOT_DIR}"
+    cat << 'IZEL_F64_MOD_EOF' > "${STAGE_DIR}/stage3_math_mod.iz"
+forge hypot_f64(a: int, b: int) -> int {
+    let fa = to_f64(a)
+    let fb = to_f64(b)
+    give f64_sqrt(f64_add(f64_mul(fa, fa), f64_mul(fb, fb)))
+}
+
+forge ratio_f64(num: int, den: int) -> int {
+    give f64_div(to_f64(num), to_f64(den))
+}
+IZEL_F64_MOD_EOF
+    cat << 'IZEL_F64_MAIN_EOF' > "${STAGE_DIR}/stage3_f64_main.iz"
+forge main() -> int {
+    println("Stage-3 multi-file f64:")
+    println_f64(hypot_f64(3, 4))
+    println_f64(f64_sub(ratio_f64(355, 113), to_f64(3)))
+    give 0
+}
+IZEL_F64_MAIN_EOF
+    "${STAGE_DIR}/izelc_stage3" "${STAGE_DIR}/stage3_f64_main.iz" "${STAGE_DIR}/stage3_f64.ll" -m "${STAGE_DIR}/stage3_math_mod.iz" > "${STAGE_DIR}/stage3-f64-compile.log"
+    clang -O3 "${STAGE_DIR}/stage3_f64.ll" -o "${STAGE_DIR}/stage3_f64_bin"
+    "${STAGE_DIR}/stage3_f64_bin" > "${STAGE_DIR}/stage3-f64-run.log"
+    echo "[bootstrap] stage3 multi-file f64 output: $(tr '
+' ' ' < "${STAGE_DIR}/stage3-f64-run.log")"
+)
+
 echo "[bootstrap] recording stage2 input digest"
 (
     cd "${ROOT_DIR}"

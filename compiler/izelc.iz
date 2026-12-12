@@ -424,7 +424,7 @@ forge emit_primary(toks: *u8, st: *u8, out_path: str) -> int {
     given k == 5 {
         write_i32(st, 0, pos + 1)
         let t_str = next_tmp(st)
-        let pos_s = to_str(pos)
+        let pos_s = to_str(pos + read_i32(st, 8))
         native_append_file(out_path, "  ")
         emit_reg(out_path, t_str)
         native_append_file(out_path, " = ptrtoint ptr @.str.")
@@ -1302,12 +1302,13 @@ forge emit_runtime_preamble(out_path: str) -> int {
     native_append_file(out_path, "define i64 @fn_25439850(i64 %cap) {\n  %hdr = call ptr @malloc(i64 24)\n  %base = call ptr @calloc(i64 1, i64 %cap)\n  store ptr %base, ptr %hdr, align 8\n  %offp = getelementptr i64, ptr %hdr, i64 1\n  store i64 0, ptr %offp, align 8\n  %capp = getelementptr i64, ptr %hdr, i64 2\n  store i64 %cap, ptr %capp, align 8\n  %r = ptrtoint ptr %hdr to i64\n  ret i64 %r\n}\ndefine i64 @fn_6416619(i64 %a0, i64 %sz) {\n  %hdr = inttoptr i64 %a0 to ptr\n  %base = load ptr, ptr %hdr, align 8\n  %offp = getelementptr i64, ptr %hdr, i64 1\n  %off = load i64, ptr %offp, align 8\n  %out = getelementptr i8, ptr %base, i64 %off\n  %noff = add i64 %off, %sz\n  store i64 %noff, ptr %offp, align 8\n  %r = ptrtoint ptr %out to i64\n  ret i64 %r\n}\ndefine i64 @fn_380418(i64 %a0) {\n  %hdr = inttoptr i64 %a0 to ptr\n  %base = load ptr, ptr %hdr, align 8\n  call void @free(ptr %base)\n  call void @free(ptr %hdr)\n  ret i64 0\n}\ndefine i64 @fn_21619502(i64 %a0, i64 %idx) {\n  %p = inttoptr i64 %a0 to ptr\n  %q = getelementptr i32, ptr %p, i64 %idx\n  %v = load i32, ptr %q, align 4\n  %r = sext i32 %v to i64\n  ret i64 %r\n}\ndefine i64 @fn_30980797(i64 %a0, i64 %idx, i64 %val) {\n  %p = inttoptr i64 %a0 to ptr\n  %q = getelementptr i32, ptr %p, i64 %idx\n  %v = trunc i64 %val to i32\n  store i32 %v, ptr %q, align 4\n  ret i64 0\n}\n")
     native_append_file(out_path, "define i64 @fn_19803189(i64 %a0, i64 %a1) {\n  %path = inttoptr i64 %a0 to ptr\n  %data = inttoptr i64 %a1 to ptr\n  %f = call ptr @fopen(ptr %path, ptr @.mode_wb)\n  %n = icmp eq ptr %f, null\n  br i1 %n, label %err, label %ok\nerr:\n  ret i64 -1\nok:\n  %w = call i32 @fputs(ptr %data, ptr %f)\n  %c = call i32 @fclose(ptr %f)\n  ret i64 0\n}\ndefine i64 @fn_6827170(i64 %a0, i64 %a1) {\n  %path = inttoptr i64 %a0 to ptr\n  %data = inttoptr i64 %a1 to ptr\n  %f = call ptr @fopen(ptr %path, ptr @.mode_ab)\n  %n = icmp eq ptr %f, null\n  br i1 %n, label %err, label %ok\nerr:\n  ret i64 -1\nok:\n  %w = call i32 @fputs(ptr %data, ptr %f)\n  %c = call i32 @fclose(ptr %f)\n  ret i64 0\n}\ndefine i64 @fn_31247878(i64 %a0) {\n  %path = inttoptr i64 %a0 to ptr\n  %f = call ptr @fopen(ptr %path, ptr @.mode_rb)\n  %n = icmp eq ptr %f, null\n  br i1 %n, label %err, label %ok\nerr:\n  %er = ptrtoint ptr @.empty_str to i64\n  ret i64 %er\nok:\n  %s1 = call i32 @fseek(ptr %f, i64 0, i32 2)\n  %len = call i64 @ftell(ptr %f)\n  %s2 = call i32 @fseek(ptr %f, i64 0, i32 0)\n  %sz = add i64 %len, 1\n  %buf = call ptr @malloc(i64 %sz)\n  %rd = call i64 @fread(ptr %buf, i64 1, i64 %len, ptr %f)\n  %endp = getelementptr i8, ptr %buf, i64 %len\n  store i8 0, ptr %endp, align 1\n  %c = call i32 @fclose(ptr %f)\n  %r = ptrtoint ptr %buf to i64\n  ret i64 %r\n}\n")
     native_append_file(out_path, "define i64 @fn_8613832() {\n  %c = load i32, ptr @__iz_argc, align 4\n  %r = sext i32 %c to i64\n  ret i64 %r\n}\ndefine i64 @fn_8613851(i64 %idx) {\n  %av = load ptr, ptr @__iz_argv, align 8\n  %p = getelementptr ptr, ptr %av, i64 %idx\n  %s = load ptr, ptr %p, align 8\n  %r = ptrtoint ptr %s to i64\n  ret i64 %r\n}\ndefine i64 @fn_20290160(i64 %a0, i64 %a1) {\n  %ll = inttoptr i64 %a0 to ptr\n  %bin = inttoptr i64 %a1 to ptr\n  %cmd = alloca [512 x i8], align 1\n  %w = call i32 (ptr, i64, ptr, ...) @snprintf(ptr %cmd, i64 512, ptr @.link_fmt, ptr %ll, ptr %bin)\n  %rc = call i32 @system(ptr %cmd)\n  %r = sext i32 %rc to i64\n  ret i64 %r\n}\n")
+    native_append_file(out_path, "@.fmt_f64 = private unnamed_addr constant [6 x i8] [i8 37, i8 46, i8 54, i8 102, i8 10, i8 0]\ndeclare double @llvm.sqrt.f64(double)\ndefine i64 @fn_8642231(i64 %a0) {\n  %d = sitofp i64 %a0 to double\n  %r = bitcast double %d to i64\n  ret i64 %r\n}\ndefine i64 @fn_21831773(i64 %a0, i64 %a1) {\n  %x = bitcast i64 %a0 to double\n  %y = bitcast i64 %a1 to double\n  %z = fadd double %x, %y\n  %r = bitcast double %z to i64\n  ret i64 %r\n}\ndefine i64 @fn_21851934(i64 %a0, i64 %a1) {\n  %x = bitcast i64 %a0 to double\n  %y = bitcast i64 %a1 to double\n  %z = fsub double %x, %y\n  %r = bitcast double %z to i64\n  ret i64 %r\n}\ndefine i64 @fn_21845410(i64 %a0, i64 %a1) {\n  %x = bitcast i64 %a0 to double\n  %y = bitcast i64 %a1 to double\n  %z = fmul double %x, %y\n  %r = bitcast double %z to i64\n  ret i64 %r\n}\ndefine i64 @fn_21835223(i64 %a0, i64 %a1) {\n  %x = bitcast i64 %a0 to double\n  %y = bitcast i64 %a1 to double\n  %z = fdiv double %x, %y\n  %r = bitcast double %z to i64\n  ret i64 %r\n}\ndefine i64 @fn_16467038(i64 %a0) {\n  %x = bitcast i64 %a0 to double\n  %z = call double @llvm.sqrt.f64(double %x)\n  %r = bitcast double %z to i64\n  ret i64 %r\n}\ndefine i64 @fn_21924603(i64 %a0) {\n  %x = bitcast i64 %a0 to double\n  %w = call i32 (ptr, ...) @printf(ptr @.fmt_f64, double %x)\n  ret i64 0\n}\n")
     give 0
 }
 
 // Compiles a multi-function Izel source file into standalone LLVM IR at out_path.
 // Returns the number of compiled statements (or <0 on I/O error).
-forge compile_source_to_ir(src: str, out_path: str) -> int {
+forge compile_module_to_ir(src: str, out_path: str, emit_preamble: int, str_base: int) -> int {
     let arena = zone_new(1048576)
     let st = zone_alloc(arena, 2048)
     let toks = zone_alloc(arena, 0)
@@ -1321,11 +1322,14 @@ forge compile_source_to_ir(src: str, out_path: str) -> int {
     write_i32(st, 5, 0)
     write_i32(st, 6, 0)
     write_i32(st, 7, 1)
+    write_i32(st, 8, str_base)
 
-    let rc = emit_runtime_preamble(out_path)
-    given rc < 0 {
-        zone_free(arena)
-        give rc
+    given emit_preamble != 0 {
+        let rc = emit_runtime_preamble(out_path)
+        given rc < 0 {
+            zone_free(arena)
+            give rc
+        }
     }
     // Pre-emit all string literal constants as @.str.<tok_idx> (with escape decoding)
     let ~si = 0
@@ -1350,7 +1354,7 @@ forge compile_source_to_ir(src: str, out_path: str) -> int {
                 }
                 dec_len += 1
             }
-            let si_s = to_str(si)
+            let si_s = to_str(si + str_base)
             let slen_s = to_str(dec_len)
             native_append_file(out_path, "@.str.")
             native_append_file(out_path, si_s)
@@ -1409,6 +1413,10 @@ forge compile_source_to_ir(src: str, out_path: str) -> int {
     let stmts = read_i32(st, 6)
     zone_free(arena)
     give stmts
+}
+
+forge compile_source_to_ir(src: str, out_path: str) -> int {
+    give compile_module_to_ir(src, out_path, 1, 0)
 }
 
 forge main() -> int {
@@ -1501,13 +1509,36 @@ forge codegen_llvm(optimized: int) -> int {
         let in_path = native_argv(1)
         let disk_src = native_read_file(in_path)
         given str_len(disk_src) > 0 {
-            let stmts = compile_source_to_ir(disk_src, out_path)
+            let ~stmts = compile_source_to_ir(disk_src, out_path)
             free_str(disk_src)
             given argc >= 4 {
-                let bin_path = native_argv(3)
-                let link_rc = native_link_ll(out_path, bin_path)
-                given link_rc != 0 {
-                    give -1
+                let arg3 = native_argv(3)
+                let ~is_multi = 0
+                given str_len(arg3) == 2 {
+                    given str_byte_at(arg3, 0) == 45 {
+                        given str_byte_at(arg3, 1) == 109 {
+                            is_multi = 1
+                        }
+                    }
+                }
+                given is_multi == 1 {
+                    let ~mi = 4
+                    while mi < argc {
+                        let mod_path = native_argv(mi)
+                        let mod_src = native_read_file(mod_path)
+                        given str_len(mod_src) > 0 {
+                            let ms = compile_module_to_ir(mod_src, out_path, 0, (mi - 3) * 100000)
+                            free_str(mod_src)
+                            stmts += ms
+                        }
+                        mi += 1
+                    }
+                }
+                given is_multi == 0 {
+                    let link_rc = native_link_ll(out_path, arg3)
+                    given link_rc != 0 {
+                        give -1
+                    }
                 }
             }
             give stmts
