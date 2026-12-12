@@ -252,6 +252,14 @@ Izel's design synthesizes established results from programming-language theory a
 
 For the full technical study, compiler metrics, and formal evaluation, download the **[Izel Technical Monograph (PDF)](https://voxdroid.github.io/izel/papers/Izel_Technical_Monograph_v0.4.0.pdf)** or **[Word Edition (DOCX)](https://voxdroid.github.io/izel/papers/Izel_Technical_Monograph_v0.4.0.docx)**.
 
+## Stage-3 Self-Hosted Compiler (`v0.5.0`)
+
+The pure-Izel self-hosted compiler (`compiler/izelc.iz`) compiles **1,918 statements** to bit-for-bit fixed point (`stage3.ll == stage4.ll == stage5.ll`) and passes **10/10** end-to-end native verification tests in `tools/bootstrap/stage3_suite.sh`, supporting:
+
+- **Control Flow & Pattern Matching**: `while`, `for i in start..end` / `..=`, `break`, `continue`, `given`/`else`, and `match` with wildcard `_` arms.
+- **Data Structures & Expressions**: Collision-free `shape` fields with chained `.field` reads and mutable assignment, `[e0, e1, ...]` array literals with chained `[idx]` reads/mutation, short-circuit `&&`/`||`, bitwise `& | ^ << >>`, and unary `!`, `~`, `-`.
+- **Systems & Numerics**: Native IEEE-754 `f64` builtins, Zone Arenas, `str_eq`, `mem_zero`, and single-command multi-file native linking (`izelc_stage3 main.iz out.ll -m mod.iz -o out_bin`).
+
 ## License
 
 MIT — see [LICENSE](LICENSE).
