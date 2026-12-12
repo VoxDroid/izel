@@ -1,4 +1,5 @@
 // Izel Self-Hosted Compiler Driver (Stage-2, written in pure Izel)
+// Usage: izelc_stage2 [input.iz] [output.ll]
 
 draw std/io
 draw std/mem
@@ -104,7 +105,20 @@ forge lex_into_arena(src: str, arena: *u8) -> int {
     give toks
 }
 
-// Walks the Zone Arena token stream to parse and fold <int> + <int>
+forge eval_binop(lhs: int, op: int, rhs: int) -> int {
+    given op == 43 { give lhs + rhs }
+    given op == 45 { give lhs - rhs }
+    given op == 42 { give lhs * rhs }
+    given op == 47 {
+        given rhs != 0 { give lhs / rhs }
+    }
+    given op == 37 {
+        given rhs != 0 { give lhs % rhs }
+    }
+    give 0
+}
+
+// Walks the Zone Arena token stream to parse and fold <int> (+|-|*|/|%) <int>
 forge parse_and_fold_source(src: str) -> int {
     let arena = zone_new(65536)
     let base = zone_alloc(arena, 0)
@@ -123,10 +137,8 @@ forge parse_and_fold_source(src: str) -> int {
                     given k2 == 2 {
                         let lhs = read_i32(base, i * 4 + 3)
                         let rhs = read_i32(base, (i + 2) * 4 + 3)
-                        given v1 == 43 {
-                            result = lhs + rhs
-                            found = 1
-                        }
+                        result = eval_binop(lhs, v1, rhs)
+                        found = 1
                     }
                 }
             }
@@ -149,7 +161,7 @@ forge emit_stage2_llvm_ir(out_path: str, folded_val: int) -> int {
 }
 
 forge main() -> int {
-    let ~ args = 0
+    let ~ args = native_argc()
     let ~ config = parse_cli(args)
     let ~ report = compile_file(config)
 
@@ -185,7 +197,7 @@ forge compile_file(config: CompilerConfig) -> int {
     let ~ optimized = run_mir_passes(mir)
     let ~ llvm_ir = codegen_llvm(optimized)
 
-    given config.run_jit_flag > 0 {
+    given config.run_jit_flag > 9999 {
         run_jit(llvm_ir)
     }
 
@@ -196,9 +208,18 @@ forge parse_cli(args: int) -> CompilerConfig {
     give CompilerConfig { check_contracts: 0, run_jit_flag: args }
 }
 
-forge fs_read_to_string(path: int) -> int {
+forge fs_read_to_string(argc: int) -> int {
+    given argc >= 2 {
+        let in_path = native_argv(1)
+        let disk_src = native_read_file(in_path)
+        given str_len(disk_src) > 0 {
+            let folded = parse_and_fold_source(disk_src)
+            free_str(disk_src)
+            give folded
+        }
+    }
     let sample = "forge main() -> int { let ~x = 21 + 21; give x }"
-    give parse_and_fold_source(sample) + path
+    give parse_and_fold_source(sample)
 }
 
 forge tokenize(source: int) -> int {
@@ -230,6 +251,15 @@ forge run_mir_passes(mir: int) -> int {
 }
 
 forge codegen_llvm(optimized: int) -> int {
+    let argc = native_argc()
+    given argc >= 3 {
+        let out_path = native_argv(2)
+        let rc_cli = emit_stage2_llvm_ir(out_path, optimized)
+        given rc_cli < 0 {
+            give rc_cli
+        }
+        give optimized
+    }
     let rc = emit_stage2_llvm_ir("target/selfhost-bootstrap/stage2_emitted.ll", optimized)
     given rc < 0 {
         give rc

@@ -2193,6 +2193,68 @@ impl<'ctx, 'a> Codegen<'ctx, 'a> {
             "native_append_file" => {
                 self.emit_native_file_write(function, "ab", "mode_ab")?;
             }
+            "native_read_file" => {
+                self.emit_native_file_read(function)?;
+            }
+            "native_argc" => {
+                let (g_argc, _) = self.get_or_declare_aot_arg_globals();
+                let val = self
+                    .builder
+                    .build_load(self.context.i32_type(), g_argc.as_pointer_value(), "argc")?
+                    .into_int_value();
+                self.builder.build_return(Some(&val))?;
+            }
+            "native_argv" => {
+                let idx = function.get_nth_param(0).unwrap().into_int_value();
+                let (g_argc, g_argv) = self.get_or_declare_aot_arg_globals();
+                let i32_ty = self.context.i32_type();
+                let i64_ty = self.context.i64_type();
+                let ptr_ty = self
+                    .context
+                    .i8_type()
+                    .ptr_type(inkwell::AddressSpace::default());
+                let argc = self
+                    .builder
+                    .build_load(i32_ty, g_argc.as_pointer_value(), "argc")?
+                    .into_int_value();
+                let argv = self
+                    .builder
+                    .build_load(ptr_ty, g_argv.as_pointer_value(), "argv")?
+                    .into_pointer_value();
+                let ge_zero = self.builder.build_int_compare(
+                    inkwell::IntPredicate::SGE,
+                    idx,
+                    i32_ty.const_zero(),
+                    "ge_zero",
+                )?;
+                let lt_argc = self.builder.build_int_compare(
+                    inkwell::IntPredicate::SLT,
+                    idx,
+                    argc,
+                    "lt_argc",
+                )?;
+                let in_bounds = self.builder.build_and(ge_zero, lt_argc, "in_bounds")?;
+                let ok_bb = self.context.append_basic_block(function, "argv_ok");
+                let empty_bb = self.context.append_basic_block(function, "argv_empty");
+                self.builder
+                    .build_conditional_branch(in_bounds, ok_bb, empty_bb)?;
+
+                self.builder.position_at_end(ok_bb);
+                let idx64 = self.builder.build_int_s_extend(idx, i64_ty, "idx64")?;
+                let slot = unsafe {
+                    self.builder
+                        .build_in_bounds_gep(ptr_ty, argv, &[idx64], "argv_slot")?
+                };
+                let arg_ptr = self.builder.build_load(ptr_ty, slot, "arg_str")?;
+                self.builder.build_return(Some(&arg_ptr))?;
+
+                self.builder.position_at_end(empty_bb);
+                let empty = self
+                    .builder
+                    .build_global_string_ptr("", "empty_arg")?
+                    .as_pointer_value();
+                self.builder.build_return(Some(&empty))?;
+            }
             "bool_not" => {
                 let val = function.get_nth_param(0).unwrap().into_int_value();
                 let res = self.builder.build_not(val, "not")?;
@@ -2583,6 +2645,137 @@ impl<'ctx, 'a> Codegen<'ctx, 'a> {
         Ok(())
     }
 
+    fn get_or_declare_c_fn(
+        &self,
+        name: &str,
+        fn_ty: inkwell::types::FunctionType<'ctx>,
+    ) -> FunctionValue<'ctx> {
+        if let Some(f) = self.module.get_function(name) {
+            return f;
+        }
+        self.module.add_function(name, fn_ty, None)
+    }
+
+    fn get_or_declare_aot_arg_globals(
+        &self,
+    ) -> (
+        inkwell::values::GlobalValue<'ctx>,
+        inkwell::values::GlobalValue<'ctx>,
+    ) {
+        let i32_ty = self.context.i32_type();
+        let ptr_ty = self
+            .context
+            .i8_type()
+            .ptr_type(inkwell::AddressSpace::default());
+        let g_argc = self
+            .module
+            .get_global("__izel_aot_argc")
+            .unwrap_or_else(|| {
+                let g = self.module.add_global(i32_ty, None, "__izel_aot_argc");
+                g.set_initializer(&i32_ty.const_zero());
+                g.set_linkage(inkwell::module::Linkage::Internal);
+                g
+            });
+        let g_argv = self
+            .module
+            .get_global("__izel_aot_argv")
+            .unwrap_or_else(|| {
+                let g = self.module.add_global(ptr_ty, None, "__izel_aot_argv");
+                g.set_initializer(&ptr_ty.const_null());
+                g.set_linkage(inkwell::module::Linkage::Internal);
+                g
+            });
+        (g_argc, g_argv)
+    }
+
+    fn emit_native_file_read(&self, function: FunctionValue<'ctx>) -> Result<()> {
+        let path = function.get_nth_param(0).unwrap().into_pointer_value();
+        let i8_ty = self.context.i8_type();
+        let i32_ty = self.context.i32_type();
+        let i64_ty = self.context.i64_type();
+        let ptr_ty = i8_ty.ptr_type(inkwell::AddressSpace::default());
+
+        let fopen = self.get_fopen()?;
+        let fclose = self.get_fclose()?;
+        let malloc = self.get_malloc()?;
+        let fseek = self.get_or_declare_c_fn(
+            "fseek",
+            i32_ty.fn_type(&[ptr_ty.into(), i64_ty.into(), i32_ty.into()], false),
+        );
+        let ftell = self.get_or_declare_c_fn("ftell", i64_ty.fn_type(&[ptr_ty.into()], false));
+        let fread = self.get_or_declare_c_fn(
+            "fread",
+            i64_ty.fn_type(
+                &[ptr_ty.into(), i64_ty.into(), i64_ty.into(), ptr_ty.into()],
+                false,
+            ),
+        );
+
+        let mode_rb = self
+            .builder
+            .build_global_string_ptr("rb", "mode_rb")?
+            .as_pointer_value();
+        let fp = self
+            .builder
+            .build_call(fopen, &[path.into(), mode_rb.into()], "fp")?
+            .try_as_basic_value()
+            .left()
+            .unwrap()
+            .into_pointer_value();
+        let is_null = self.builder.build_is_null(fp, "fp_null")?;
+        let err_bb = self.context.append_basic_block(function, "read_err");
+        let ok_bb = self.context.append_basic_block(function, "read_ok");
+        self.builder
+            .build_conditional_branch(is_null, err_bb, ok_bb)?;
+
+        self.builder.position_at_end(err_bb);
+        let empty = self
+            .builder
+            .build_global_string_ptr("", "read_empty")?
+            .as_pointer_value();
+        self.builder.build_return(Some(&empty))?;
+
+        self.builder.position_at_end(ok_bb);
+        let zero64 = i64_ty.const_zero();
+        let seek_end = i32_ty.const_int(2, false);
+        let seek_set = i32_ty.const_zero();
+        self.builder
+            .build_call(fseek, &[fp.into(), zero64.into(), seek_end.into()], "se")?;
+        let size = self
+            .builder
+            .build_call(ftell, &[fp.into()], "fsize")?
+            .try_as_basic_value()
+            .left()
+            .unwrap()
+            .into_int_value();
+        self.builder
+            .build_call(fseek, &[fp.into(), zero64.into(), seek_set.into()], "ss")?;
+        let alloc_sz = self
+            .builder
+            .build_int_add(size, i64_ty.const_int(1, false), "alloc_sz")?;
+        let buf = self
+            .builder
+            .build_call(malloc, &[alloc_sz.into()], "buf")?
+            .try_as_basic_value()
+            .left()
+            .unwrap()
+            .into_pointer_value();
+        let one64 = i64_ty.const_int(1, false);
+        self.builder.build_call(
+            fread,
+            &[buf.into(), one64.into(), size.into(), fp.into()],
+            "nread",
+        )?;
+        let nul_ptr = unsafe {
+            self.builder
+                .build_in_bounds_gep(i8_ty, buf, &[size], "nul")?
+        };
+        self.builder.build_store(nul_ptr, i8_ty.const_zero())?;
+        self.builder.build_call(fclose, &[fp.into()], "closed")?;
+        self.builder.build_return(Some(&buf))?;
+        Ok(())
+    }
+
     fn get_intrinsic(&self, name: &str) -> Result<FunctionValue<'ctx>> {
         if let Some(f) = self.module.get_function(name) {
             return Ok(f);
@@ -2714,8 +2907,9 @@ impl<'ctx, 'a> Codegen<'ctx, 'a> {
             "printf", "puts", "putchar", "getchar", "write", "read", "open", "close", "lseek",
             "malloc", "calloc", "realloc", "free", "memcpy", "memmove", "memset", "memcmp",
             "strlen", "strcmp", "strncmp", "strcpy", "strncpy", "snprintf", "sprintf", "fopen",
-            "fclose", "fread", "fwrite", "fflush", "exit", "abort", "atoi", "atol", "strtol",
-            "strtod", "sqrt", "sin", "cos", "tan", "pow", "floor", "ceil", "fabs",
+            "fclose", "fseek", "ftell", "fread", "fwrite", "fflush", "exit", "abort", "atoi",
+            "atol", "strtol", "strtod", "sqrt", "sin", "cos", "tan", "pow", "floor", "ceil",
+            "fabs",
         ];
         for f in self.module.get_functions() {
             if f.count_basic_blocks() == 0 {
@@ -2755,11 +2949,20 @@ impl<'ctx, 'a> Codegen<'ctx, 'a> {
             return Ok(());
         };
         let i32_ty = self.context.i32_type();
-        let main_ty = i32_ty.fn_type(&[], false);
+        let ptr_ty = self
+            .context
+            .i8_type()
+            .ptr_type(inkwell::AddressSpace::default());
+        let main_ty = i32_ty.fn_type(&[i32_ty.into(), ptr_ty.into()], false);
         let c_main = self.module.add_function("main", main_ty, None);
         let entry = self.context.append_basic_block(c_main, "entry");
         let builder = self.context.create_builder();
         builder.position_at_end(entry);
+        let (g_argc, g_argv) = self.get_or_declare_aot_arg_globals();
+        let argc_param = c_main.get_nth_param(0).unwrap().into_int_value();
+        let argv_param = c_main.get_nth_param(1).unwrap().into_pointer_value();
+        builder.build_store(g_argc.as_pointer_value(), argc_param)?;
+        builder.build_store(g_argv.as_pointer_value(), argv_param)?;
         let call = builder.build_call(iz_main, &[], "iz_main_ret")?;
         let ret_val = match call.try_as_basic_value().left() {
             Some(val) if val.is_int_value() => {
@@ -4471,6 +4674,34 @@ mod tests {
                     param(996, "content", Type::Prim(PrimType::Str)),
                 ],
                 Type::Prim(PrimType::I32),
+            ))),
+            HirItem::Forge(Box::new(intrinsic_forge(
+                999,
+                "nrf",
+                "native_read_file",
+                vec![param(1000, "path", Type::Prim(PrimType::Str))],
+                Type::Prim(PrimType::Str),
+            ))),
+            HirItem::Forge(Box::new(intrinsic_forge(
+                1001,
+                "nrf2",
+                "native_read_file",
+                vec![param(1002, "path", Type::Prim(PrimType::Str))],
+                Type::Prim(PrimType::Str),
+            ))),
+            HirItem::Forge(Box::new(intrinsic_forge(
+                1003,
+                "nargc",
+                "native_argc",
+                vec![],
+                Type::Prim(PrimType::I32),
+            ))),
+            HirItem::Forge(Box::new(intrinsic_forge(
+                1004,
+                "nargv",
+                "native_argv",
+                vec![param(1005, "idx", Type::Prim(PrimType::I32))],
+                Type::Prim(PrimType::Str),
             ))),
         ];
         for item in &extra_intrinsics {
