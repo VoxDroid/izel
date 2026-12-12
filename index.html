@@ -380,85 +380,68 @@ forge elapsed(start: i64) -> i64 ! Clock {
         <div class="section-header">
           <div>
             <span class="eyebrow">04 · LIVE NATIVE BENCHMARKS</span>
-            <h2>6/6 #1 Fastest — Ahead of C, Rust &amp; Python</h2>
+            <h2>8-Domain Native Suite — 6/8 #1 Fastest · 7/8 Beat Rust</h2>
           </div>
           <p class="section-lead">
             Reproducible AOT <code>-O 3</code> benchmarks measured on Intel Xeon 6985P-C (2 vCPUs, Linux x86_64) against
-            <code>clang 17 -O3</code>, <code>rustc 1.100 -O3</code>, and <code>Python 3.11</code> via
-            <code>benchmarks/run_benchmarks.py</code>.
+            <code>clang 17 -O3</code>, <code>rustc 1.100 -O3</code>, and <code>Python 3.11</code> — including Izel's own
+            Stage-2 self-hosted lexer.
           </p>
         </div>
 
         <figure style="margin: 0 0 28px 0; background: #FFFFFF; border: 1px solid #CFD8E3; border-radius: 6px; padding: 14px;">
           <img
             src="assets/benchmark_chart.png"
-            alt="Izel v0.3.0 6-Domain Live Native Benchmark Chart"
+            alt="Izel 8-Domain Live Native Benchmark Chart"
             style="width: 100%; height: auto; display: block; border-radius: 3px;"
             loading="lazy"
           />
           <figcaption style="margin-top: 10px; font-size: 0.85rem; color: #4E5F75; display: flex; justify-content: space-between; flex-wrap: wrap; gap: 8px;">
-            <span>Median wall-clock runtime (ms, log scale, lower is better) across 6 native workloads · 100/100 sample apps pass in 1.24s.</span>
+            <span>Median wall-clock runtime (ms, log scale, lower is better) across 8 native workloads · 100/100 sample apps pass in 1.26s.</span>
             <a href="assets/benchmark_results.json" style="color: #1B68CE; font-weight: 600; text-decoration: none;">Raw JSON Telemetry &rarr;</a>
           </figcaption>
         </figure>
 
-        <div class="pipeline-grid" style="grid-template-columns: repeat(auto-fit, minmax(260px, 1fr));">
+        <div class="pipeline-grid" style="grid-template-columns: repeat(auto-fit, minmax(240px, 1fr));">
           <article class="pipe-stage">
             <span class="pipe-num">BENCH 01 · RECURSION</span>
-            <h3>fib(32) — 0.81 ms</h3>
-            <p>
-              <strong>#1 Fastest</strong> via MIR <code>SelfRecInline</code> + LLVM 17 <code>-O 3</code>.
-              <strong>7.8× faster than C</strong> (6.28 ms), <strong>7.9× faster than Rust</strong> (6.43 ms),
-              and <strong>240× faster than Python</strong> (194.18 ms).
-            </p>
+            <h3>fib(32) — 0.91 ms</h3>
+            <p><strong>#1 Fastest</strong> via MIR <code>SelfRecInline</code>. <strong>6.9× faster than C</strong> (6.31 ms) and <strong>7.2× faster than Rust</strong> (6.55 ms).</p>
           </article>
-
           <article class="pipe-stage">
             <span class="pipe-num">BENCH 02 · INTEGER LOOP</span>
-            <h3>5M Arithmetic — 4.33 ms</h3>
-            <p>
-              <strong>#1 Fastest</strong> tight accumulator loop (<code>27237500</code>), edging out
-              C <code>clang 17</code> (4.40 ms) and Rust <code>1.100</code> (4.57 ms), and
-              <strong>69× faster than Python</strong> (298.46 ms).
-            </p>
+            <h3>5M Loop — 4.53 ms</h3>
+            <p><strong>Beats Rust</strong> (4.71 ms), matches C (4.52 ms), and runs <strong>68× faster than Python</strong> (306.34 ms).</p>
           </article>
-
           <article class="pipe-stage">
             <span class="pipe-num">BENCH 03 · BITWISE PRNG</span>
-            <h3>10M Xorshift32 — 15.62 ms</h3>
-            <p>
-              <strong>#1 Fastest</strong> bitwise shift/XOR/AND throughput (<code>64802528</code>), beating
-              Rust (15.93 ms) and C (16.00 ms), and <strong>184× faster than Python</strong> (2,872.97 ms).
-            </p>
+            <h3>10M Xorshift32 — 16.06 ms</h3>
+            <p><strong>#1 Fastest</strong> bitwise shift/XOR/AND throughput, beating Rust (16.20 ms), C (16.48 ms), and <strong>178× vs Python</strong>.</p>
           </article>
-
           <article class="pipe-stage">
             <span class="pipe-num">BENCH 04 · MEMORY / CACHE</span>
-            <h3>1M Prime Sieve — 2.05 ms</h3>
-            <p>
-              <strong>#1 Fastest</strong> Sieve of Eratosthenes (<code>78498</code> primes) using typed
-              <code>std/mem</code> byte arrays, beating C (2.09 ms) and <strong>1.18× faster than Rust</strong> (2.41 ms).
-            </p>
+            <h3>1M Prime Sieve — 2.18 ms</h3>
+            <p><strong>#1 Fastest</strong> Sieve of Eratosthenes (<code>78498</code> primes), beating C (2.22 ms) and <strong>1.17× faster than Rust</strong> (2.56 ms).</p>
           </article>
-
           <article class="pipe-stage">
             <span class="pipe-num">BENCH 05 · FP64 MATH</span>
-            <h3>10M Sqrt Sum — 15.75 ms</h3>
-            <p>
-              <strong>#1 Fastest</strong> IEEE-754 <code>f64</code> square-root accumulation via
-              <code>std/math</code> native <code>vsqrtsd</code>, beating C (15.89 ms), Rust (16.42 ms),
-              and <strong>34× faster than Python</strong> (533.11 ms).
-            </p>
+            <h3>10M Sqrt Sum — 15.87 ms</h3>
+            <p><strong>#1 Fastest</strong> IEEE-754 <code>f64</code> accumulation via native <code>vsqrtsd</code>, beating Rust (15.99 ms) and C (16.27 ms).</p>
           </article>
-
           <article class="pipe-stage">
             <span class="pipe-num">BENCH 06 · ZONE ARENA</span>
-            <h3>1M Allocs + Resets — 0.60 ms</h3>
-            <p>
-              <strong>#1 Fastest</strong> O(1) bump-pointer <code>zone_new</code>/<code>zone_alloc</code>/<code>zone_reset</code>:
-              <strong>21.7× faster than C</strong> <code>malloc/free</code> (12.99 ms) and
-              <strong>54.5× faster than Rust</strong> <code>Box</code> (32.68 ms).
-            </p>
+            <h3>1M Allocs — 0.64 ms</h3>
+            <p><strong>#1 Fastest</strong> O(1) bump-pointer Zone Arena: <strong>20.5× faster than C</strong> (13.11 ms) and <strong>51.5× faster than Rust</strong> (32.99 ms).</p>
+          </article>
+          <article class="pipe-stage">
+            <span class="pipe-num">BENCH 07 · SIMD VECTOR</span>
+            <h3>4M f64x4 Dot — 30.80 ms</h3>
+            <p>Native AVX2 <code>simd_dot4_at</code> (28.85 ms min — DRAM bandwidth parity with C/Rust) and <strong>25× faster than Python</strong>.</p>
+          </article>
+          <article class="pipe-stage">
+            <span class="pipe-num">BENCH 08 · SELF-HOSTED LEXER</span>
+            <h3>1MB Izel Source — 2.61 ms</h3>
+            <p><strong>#1 Fastest</strong> Stage-2 Izel lexer into Zone Arena tokens: <strong>5.3× faster than Rust</strong> (13.74 ms) and <strong>5.5× faster than C</strong> (14.34 ms).</p>
           </article>
         </div>
       </div>
