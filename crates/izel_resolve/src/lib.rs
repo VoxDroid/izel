@@ -146,7 +146,8 @@ impl Resolver {
 
         let base = self.base_path.as_ref()?;
         let file_path = if let Some(stripped) = name.strip_prefix("std/") {
-            std::path::PathBuf::from("std").join(format!("{}.iz", stripped))
+            let env_std = std::env::var("IZEL_STD_PATH").ok();
+            resolve_std_module_path(base, stripped, env_std.as_deref())
         } else {
             base.join(format!("{}.iz", name))
         };
@@ -569,4 +570,28 @@ impl Resolver {
             }
         }
     }
+}
+
+/// Resolves a `std/<module>` source path by checking `IZEL_STD_PATH` (if provided),
+/// then `./std/<module>.iz` relative to the current working directory, and finally
+/// walking ancestor directories of `base` so `izelc` works from any subdirectory.
+pub fn resolve_std_module_path(
+    base: &std::path::Path,
+    stripped: &str,
+    env_std_dir: Option<&str>,
+) -> std::path::PathBuf {
+    let rel = format!("{}.iz", stripped);
+    if let Some(std_dir) = env_std_dir {
+        let candidate = std::path::PathBuf::from(std_dir).join(&rel);
+        if candidate.exists() {
+            return candidate;
+        }
+    }
+    for ancestor in base.ancestors() {
+        let candidate = ancestor.join("std").join(&rel);
+        if candidate.exists() {
+            return candidate;
+        }
+    }
+    std::path::PathBuf::from("std").join(rel)
 }

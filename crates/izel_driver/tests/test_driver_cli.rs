@@ -387,6 +387,7 @@ fn cli_method_calls_borrow_receiver_without_copy_errors() {
     let repo_root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../..");
     for rel in [
         "examples/collections_test.iz",
+        "sample_applications/018_sliding_window_deque_max.iz",
         "sample_applications/100_stage3_selfhost_crc_fib_verify.iz",
     ] {
         let path = repo_root.join(rel);
