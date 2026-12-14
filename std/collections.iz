@@ -8,6 +8,7 @@ draw std/mem
 //   slot 0: len
 //   slot 1: cap
 //   slot 2 + i: element i
+//   Max safe cap: 536870909 so (cap + 2) * 4 fits in signed i32.
 //
 // IntMap memory layout (i32 slots):
 //   slot 0: len
@@ -15,42 +16,69 @@ draw std/mem
 //   slot 2 + bucket * 3 + 0: state (0 = empty, 1 = occupied, 2 = tombstone)
 //   slot 2 + bucket * 3 + 1: key
 //   slot 2 + bucket * 3 + 2: value
+//   Max safe cap: 178956969 so (2 + cap * 3) * 4 fits in signed i32.
 
 forge vec_new(cap: int) -> ptr {
     let ~c = cap
     given c < 1 {
         c = 1
     }
+    given c > 536870909 {
+        give nil
+    }
     let p = zero_alloc((c + 2) * 4)
+    given p == nil {
+        give p
+    }
     write_i32(p, 0, 0)
     write_i32(p, 1, c)
     give p
 }
 
+// Allocate a Vec inside a zone arena. Do NOT call vec_free on the returned pointer;
+// its lifetime is managed by zone_reset / zone_free.
 forge vec_new_in_zone(arena: ptr, cap: int) -> ptr {
     let ~c = cap
     given c < 1 {
         c = 1
     }
+    given c > 536870909 {
+        give nil
+    }
     let p = zone_alloc(arena, (c + 2) * 4)
+    given p == nil {
+        give p
+    }
     write_i32(p, 0, 0)
     write_i32(p, 1, c)
     give p
 }
 
 forge vec_len(v: ptr) -> int {
+    given v == nil {
+        give 0
+    }
     give read_i32(v, 0)
 }
 
 forge vec_cap(v: ptr) -> int {
+    given v == nil {
+        give 0
+    }
     give read_i32(v, 1)
 }
 
 forge vec_is_empty(v: ptr) -> bool {
+    given v == nil {
+        give true
+    }
     give read_i32(v, 0) == 0
 }
 
 forge vec_push(v: ptr, val: int) -> bool {
+    given v == nil {
+        give false
+    }
     let len = read_i32(v, 0)
     let cap = read_i32(v, 1)
     given len >= cap {
@@ -62,6 +90,9 @@ forge vec_push(v: ptr, val: int) -> bool {
 }
 
 forge vec_get(v: ptr, idx: int) -> int {
+    given v == nil {
+        give 0
+    }
     let len = read_i32(v, 0)
     given idx < 0 || idx >= len {
         give 0
@@ -70,6 +101,9 @@ forge vec_get(v: ptr, idx: int) -> int {
 }
 
 forge vec_set(v: ptr, idx: int, val: int) -> bool {
+    given v == nil {
+        give false
+    }
     let len = read_i32(v, 0)
     given idx < 0 || idx >= len {
         give false
@@ -79,6 +113,9 @@ forge vec_set(v: ptr, idx: int, val: int) -> bool {
 }
 
 forge vec_pop(v: ptr) -> int {
+    given v == nil {
+        give 0
+    }
     let len = read_i32(v, 0)
     given len <= 0 {
         give 0
@@ -89,18 +126,22 @@ forge vec_pop(v: ptr) -> int {
 }
 
 forge vec_clear(v: ptr) {
+    given v == nil {
+        give
+    }
     write_i32(v, 0, 0)
 }
 
+// Free a heap-allocated Vec created by vec_new. Never call on vec_new_in_zone pointers.
 forge vec_free(v: ptr) {
+    given v == nil {
+        give
+    }
     free(v)
 }
 
 forge map_hash_bucket(key: int, cap: int) -> int {
-    let ~h = (key * 2654435761) & 2147483647
-    given h < 0 {
-        h = 0 - h
-    }
+    let h = (key * 2654435761) & 2147483647
     give h % cap
 }
 
@@ -109,21 +150,36 @@ forge map_new(cap: int) -> ptr {
     given c < 4 {
         c = 4
     }
+    given c > 178956969 {
+        give nil
+    }
     let p = zero_alloc((2 + c * 3) * 4)
+    given p == nil {
+        give p
+    }
     write_i32(p, 0, 0)
     write_i32(p, 1, c)
     give p
 }
 
 forge map_len(m: ptr) -> int {
+    given m == nil {
+        give 0
+    }
     give read_i32(m, 0)
 }
 
 forge map_cap(m: ptr) -> int {
+    given m == nil {
+        give 0
+    }
     give read_i32(m, 1)
 }
 
 forge map_put(m: ptr, key: int, val: int) -> bool {
+    given m == nil {
+        give false
+    }
     let cap = read_i32(m, 1)
     let start = map_hash_bucket(key, cap)
     let ~first_tomb = -1
@@ -165,6 +221,9 @@ forge map_put(m: ptr, key: int, val: int) -> bool {
 }
 
 forge map_contains(m: ptr, key: int) -> bool {
+    given m == nil {
+        give false
+    }
     let cap = read_i32(m, 1)
     let start = map_hash_bucket(key, cap)
     let ~step = 0
@@ -184,6 +243,9 @@ forge map_contains(m: ptr, key: int) -> bool {
 }
 
 forge map_get_or(m: ptr, key: int, default_val: int) -> int {
+    given m == nil {
+        give default_val
+    }
     let cap = read_i32(m, 1)
     let start = map_hash_bucket(key, cap)
     let ~step = 0
@@ -203,6 +265,9 @@ forge map_get_or(m: ptr, key: int, default_val: int) -> int {
 }
 
 forge map_remove(m: ptr, key: int) -> bool {
+    given m == nil {
+        give false
+    }
     let cap = read_i32(m, 1)
     let start = map_hash_bucket(key, cap)
     let ~step = 0
@@ -224,5 +289,8 @@ forge map_remove(m: ptr, key: int) -> bool {
 }
 
 forge map_free(m: ptr) {
+    given m == nil {
+        give
+    }
     free(m)
 }

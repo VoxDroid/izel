@@ -11,6 +11,6 @@ This directory contains the **live, runtime-backed standard library modules** lo
 | `std/tui.iz` | Wrapper over `std/io` | `tui_line`, `tui_separator`, `tui_title`, `tui_metric`, `tui_progress`, `tui_alert` |
 | `std/str.iz` | Wrapper over `std/io` intrinsics | `len`, `byte_at`, `is_empty`, `eq`, `starts_with`, `ends_with`, `contains`, `index_of`, `count_byte`, `is_ascii_whitespace`, `trim_start_offset`, `trim_end_offset`, `utf8_char_count` |
 | `std/bits.iz` | Pure Izel bit operations | `bit_get`, `bit_set`, `bit_clear`, `bit_toggle`, `popcount`, `ctz`, `is_power_of_two`, `next_power_of_two`, `highest_bit` |
-| `std/collections.iz` | Wrapper over `std/mem` intrinsics | `vec_new`, `vec_new_in_zone`, `vec_len`, `vec_cap`, `vec_push`, `vec_get`, `vec_set`, `vec_pop`, `vec_clear`, `vec_free`, `map_new`, `map_len`, `map_cap`, `map_put`, `map_contains`, `map_get_or`, `map_remove`, `map_free` |
+| `std/collections.iz` | Wrapper over `std/mem` intrinsics | `vec_new`, `vec_new_in_zone`, `vec_len`, `vec_cap`, `vec_is_empty`, `vec_push`, `vec_get`, `vec_set`, `vec_pop`, `vec_clear`, `vec_free`, `map_new`, `map_len`, `map_cap`, `map_put`, `map_contains`, `map_get_or`, `map_remove`, `map_free` |
 
 > **Note:** For future language-specification API surface fixtures (not yet runtime-backed), see [`library/std/README.md`](../library/std/README.md).

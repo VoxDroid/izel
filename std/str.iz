@@ -149,6 +149,7 @@ forge trim_end_offset(s: str) -> int {
     give i
 }
 
+// Counts Unicode scalar values assuming valid UTF-8 input.
 forge utf8_char_count(s: str) -> int {
     let ls = len(s)
     let ~i = 0
