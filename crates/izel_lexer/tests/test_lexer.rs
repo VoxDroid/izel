@@ -221,3 +221,19 @@ fn lexes_escaped_and_unterminated_byte_literals() {
         ]
     );
 }
+
+#[test]
+fn lexes_logical_and_bitwise_bar_ampersand_operators() {
+    assert_eq!(
+        lex_kinds("&& || ! | & |> &~"),
+        vec![
+            TokenKind::And,
+            TokenKind::Or,
+            TokenKind::Bang,
+            TokenKind::Bar,
+            TokenKind::Ampersand,
+            TokenKind::Pipe,
+            TokenKind::AmpersandTilde,
+        ]
+    );
+}

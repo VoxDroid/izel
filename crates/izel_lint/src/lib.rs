@@ -224,6 +224,44 @@ impl Lint<ast::Module> for EmptyZoneLint {
     }
 }
 
+/// Reports redundant self-assignments (`x = x`) inside `forge` bodies.
+pub struct SelfAssignLint;
+
+impl SelfAssignLint {
+    fn check_block(block: &ast::Block, context: &mut LintContext) {
+        for stmt in &block.stmts {
+            if let ast::Stmt::Assign {
+                target: ast::Expr::Ident(lhs, _),
+                expr: ast::Expr::Ident(rhs, _),
+                ..
+            } = stmt
+            {
+                if lhs == rhs {
+                    context.report(izel_diagnostics::warning(format!(
+                        "redundant self-assignment to '{lhs}'"
+                    )));
+                }
+            }
+        }
+    }
+}
+
+impl Lint<ast::Module> for SelfAssignLint {
+    fn name(&self) -> &str {
+        "self_assign"
+    }
+
+    fn check(&self, module: &ast::Module, context: &mut LintContext) {
+        visit_items(&module.items, &mut |item| {
+            if let ast::Item::Forge(f) = item {
+                if let Some(body) = &f.body {
+                    Self::check_block(body, context);
+                }
+            }
+        });
+    }
+}
+
 /// Builds the default AST lint manager.
 pub fn default_lint_manager() -> LintManager<ast::Module> {
     let mut manager = LintManager::new();
@@ -232,5 +270,6 @@ pub fn default_lint_manager() -> LintManager<ast::Module> {
     manager.add(PascalCaseTypeLint);
     manager.add(DuplicateParamLint);
     manager.add(EmptyZoneLint);
+    manager.add(SelfAssignLint);
     manager
 }

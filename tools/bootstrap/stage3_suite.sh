@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# Stage-3 Pure-Izel Self-Hosted Compiler Verification Suite (21/21 End-to-End Tests)
-# Compiles and executes 21 standalone programs using ONLY izelc_stage3 (no Rust compiler).
+# Stage-3 Pure-Izel Self-Hosted Compiler Verification Suite (22/22 End-to-End Tests)
+# Compiles and executes 22 standalone programs using ONLY izelc_stage3 (no Rust compiler).
 set -euo pipefail
 
 STAGE3_BIN="${1:-/tmp/izel_stage_verify4/izelc_stage3}"
@@ -14,7 +14,7 @@ if [[ ! -x "${STAGE3_BIN}" ]]; then
 fi
 
 PASS=0
-TOTAL=21
+TOTAL=22
 
 run_case() {
     local id="$1"
@@ -418,5 +418,26 @@ forge main() -> int {
 }
 EOF
 run_case t21 "Stage-3 str_concat + print_f64 + i64_abs/min/max" "izel-v0.8.0 len=11 f=3.500000 abs=42 min=-3 max=9" "${WORK_DIR}/t21.iz"
+
+# 22: Stage-3 str_starts_with(), str_ends_with(), i64_clamp()
+cat << 'EOF' > "${WORK_DIR}/t22.iz"
+forge main() -> int {
+    print_int(str_starts_with("izel-v0.9.0", "izel-"))
+    print(" ")
+    print_int(str_starts_with("izel", "izel-long"))
+    print(" ")
+    print_int(str_ends_with("izel-v0.9.0", "0.9.0"))
+    print(" ")
+    print_int(str_ends_with("izel-v0.9.0", "nope"))
+    print(" ")
+    print_int(i64_clamp(-5, 0, 10))
+    print(" ")
+    print_int(i64_clamp(42, 0, 10))
+    print(" ")
+    println_int(i64_clamp(7, 0, 10))
+    give 0
+}
+EOF
+run_case t22 "Stage-3 str_starts_with + str_ends_with + i64_clamp" "1 0 1 0 0 10 7" "${WORK_DIR}/t22.iz"
 
 echo "=== Stage-3 Self-Hosted Suite: ${PASS}/${TOTAL} PASSED ==="

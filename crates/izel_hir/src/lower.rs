@@ -203,7 +203,11 @@ impl<'a> HirLowerer<'a> {
                 Type::Error,
             ),
             ast::Expr::Unary(op, inner) => {
-                HirExpr::Unary(op.clone(), Box::new(self.lower_expr(inner)), Type::Error)
+                let ty = match op {
+                    ast::UnaryOp::Not => Type::Prim(izel_typeck::type_system::PrimType::Bool),
+                    _ => Type::Error,
+                };
+                HirExpr::Unary(op.clone(), Box::new(self.lower_expr(inner)), ty)
             }
             ast::Expr::Call(callee, args) => {
                 if let ast::Expr::Member(receiver, method, span) = &**callee {

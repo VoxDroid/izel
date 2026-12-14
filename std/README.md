@@ -11,3 +11,4 @@ This directory contains the **live, runtime-backed standard library modules** lo
 | `std/tui.iz` | Wrapper over `std/io` | `tui_line`, `tui_separator`, `tui_title`, `tui_metric`, `tui_progress`, `tui_alert` |
 
 > **Note:** For future language-specification API surface fixtures (not yet runtime-backed), see [`library/std/README.md`](../library/std/README.md).
+- `str.iz` — Runtime-backed string inspection utilities (`len`, `byte_at`, `is_empty`, `eq`, `starts_with`, `ends_with`, `contains`).

@@ -555,3 +555,136 @@ fn cli_borrow_check_errors_abort_compilation_including_inside_ward() {
     );
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn cli_std_str_module_runs_end_to_end() {
+    let dir = std::env::temp_dir().join("izel_std_str_e2e_test");
+    std::fs::create_dir_all(&dir).unwrap();
+    let file = dir.join("str_demo.iz");
+    std::fs::write(
+        &file,
+        r#"draw std/str
+draw std/io
+
+forge main() -> int {
+    let s = "izel-lang"
+    println_int(len(s))
+    println_int(byte_at(s, 0))
+    given !is_empty(s) && is_empty("") {
+        println("empty-ok")
+    }
+    given eq(s, "izel-lang") && !eq(s, "other") {
+        println("eq-ok")
+    }
+    given starts_with(s, "izel") && ends_with(s, "lang") && contains(s, "-la") && !contains(s, "xyz") {
+        println("match-ok")
+    }
+    give 0
+}
+"#,
+    )
+    .unwrap();
+
+    let repo_root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let output = Command::new(env!("CARGO_BIN_EXE_izelc"))
+        .current_dir(&repo_root)
+        .arg(&file)
+        .arg("--run")
+        .output()
+        .expect("run izelc --run");
+    assert!(
+        output.status.success(),
+        "izelc --run failed ({:?}): stdout={} stderr={}",
+        output.status,
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    assert!(stdout.contains("9\n"), "stdout: {stdout}");
+    assert!(stdout.contains("105\n"), "stdout: {stdout}");
+    assert!(stdout.contains("empty-ok\n"), "stdout: {stdout}");
+    assert!(stdout.contains("eq-ok\n"), "stdout: {stdout}");
+    assert!(stdout.contains("match-ok\n"), "stdout: {stdout}");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn cli_emit_query_stats_reports_memoized_hits_and_dependencies() {
+    let dir = std::env::temp_dir().join(format!("izel_cli_qstats_{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let file = dir.join("qstats.iz");
+    std::fs::write(
+        &file,
+        r#"
+draw std/str
+
+forge main() -> int {
+    give len("izel")
+}
+"#,
+    )
+    .unwrap();
+
+    let repo_root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let output = Command::new(env!("CARGO_BIN_EXE_izelc"))
+        .current_dir(&repo_root)
+        .arg(&file)
+        .arg("--emit")
+        .arg("query-stats")
+        .output()
+        .expect("run izelc --emit query-stats");
+    assert!(
+        output.status.success(),
+        "izelc --emit query-stats failed: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    assert!(stdout.contains("revision: "), "stdout: {stdout}");
+    assert!(stdout.contains("hits: 1"), "stdout: {stdout}");
+    assert!(stdout.contains("misses: 7"), "stdout: {stdout}");
+    assert!(stdout.contains("ast_deps: cst:"), "stdout: {stdout}");
+    assert!(stdout.contains("hir_deps: ast:"), "stdout: {stdout}");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn cli_emit_lint_reports_ast_warnings() {
+    let dir = std::env::temp_dir().join(format!("izel_cli_lint_{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let file = dir.join("lint_case.iz");
+    std::fs::write(
+        &file,
+        r#"
+forge BadName() -> int {
+    let ~x = 1
+    x = x
+    give x
+}
+"#,
+    )
+    .unwrap();
+
+    let output = Command::new(env!("CARGO_BIN_EXE_izelc"))
+        .arg(&file)
+        .arg("--emit")
+        .arg("lint")
+        .output()
+        .expect("run izelc --emit lint");
+    assert!(
+        output.status.success(),
+        "izelc --emit lint failed: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    assert!(
+        stdout.contains("warning: forge 'BadName' should use snake_case naming"),
+        "stdout: {stdout}"
+    );
+    assert!(
+        stdout.contains("warning: redundant self-assignment to 'x'"),
+        "stdout: {stdout}"
+    );
+    let _ = std::fs::remove_dir_all(&dir);
+}

@@ -59,10 +59,10 @@ fn main() -> Result<()> {
     if let Some(kind) = emit_kind {
         match kind {
             "tokens" | "cst" | "ast" | "hir" | "mir" | "llvm-ir" | "llvm" | "ir" | "obj"
-            | "asm" | "bin" => {}
+            | "asm" | "bin" | "query-stats" | "lint" => {}
             other => {
                 anyhow::bail!(
-                    "Unsupported --emit target '{}'. Expected one of: tokens, cst, ast, hir, mir, llvm-ir, obj, asm, bin",
+                    "Unsupported --emit target '{}'. Expected one of: tokens, cst, ast, hir, mir, llvm-ir, obj, asm, bin, query-stats, lint",
                     other
                 );
             }
@@ -90,18 +90,27 @@ fn main() -> Result<()> {
         .expect("acyclic source query");
     let source = (*source_arc).clone();
     let source_id = izel_span::SourceId(0);
-    let mut lexer = izel_lexer::Lexer::new(&source, source_id);
-
     println!("Lexing file: {:?}", session.options.input);
-    let mut tokens = Vec::new();
-    loop {
-        let token = lexer.next_token();
-        let kind = token.kind;
-        tokens.push(token);
-        if kind == izel_lexer::TokenKind::Eof {
-            break;
-        }
-    }
+    query_db.record_dependency(
+        &format!("tokens:{input_key}"),
+        &format!("source:{input_key}"),
+    );
+    let tokens_arc = query_db
+        .execute(&format!("tokens:{input_key}"), |_| {
+            let mut lexer = izel_lexer::Lexer::new(&source, source_id);
+            let mut tokens = Vec::new();
+            loop {
+                let token = lexer.next_token();
+                let kind = token.kind;
+                tokens.push(token);
+                if kind == izel_lexer::TokenKind::Eof {
+                    break;
+                }
+            }
+            Ok(tokens)
+        })
+        .expect("acyclic tokens query");
+    let tokens = (*tokens_arc).clone();
 
     if emit_kind == Some("tokens") {
         let rendered = format!("{:#?}", tokens);
@@ -110,8 +119,14 @@ fn main() -> Result<()> {
     }
 
     println!("Parsing CST...");
-    let mut parser = izel_parser::Parser::new(tokens, source.to_string());
-    let cst = parser.parse_source_file();
+    query_db.record_dependency(&format!("cst:{input_key}"), &format!("tokens:{input_key}"));
+    let cst_arc = query_db
+        .execute(&format!("cst:{input_key}"), |_| {
+            let mut parser = izel_parser::Parser::new(tokens, source.to_string());
+            Ok(parser.parse_source_file())
+        })
+        .expect("acyclic cst query");
+    let cst = (*cst_arc).clone();
 
     if emit_kind == Some("cst") {
         let mut rendered = String::new();
@@ -132,7 +147,7 @@ fn main() -> Result<()> {
     resolver.resolve_source_file(&cst, &source);
 
     println!("Desugaring AST...");
-    query_db.record_dependency(&format!("ast:{input_key}"), &format!("source:{input_key}"));
+    query_db.record_dependency(&format!("ast:{input_key}"), &format!("cst:{input_key}"));
     let ast_arc = query_db
         .execute(&format!("ast:{input_key}"), |_| {
             let ast_lowerer = izel_ast_lower::Lowerer::new(&source);
@@ -144,6 +159,18 @@ fn main() -> Result<()> {
     if emit_kind == Some("ast") {
         let rendered = format!("{:#?}", ast);
         emit_output(&session, &rendered, Some("AST"))?;
+        return Ok(());
+    }
+
+    if emit_kind == Some("lint") {
+        let manager = izel_lint::default_lint_manager();
+        let diags = manager.run(&ast);
+        let rendered = diags
+            .iter()
+            .map(|d| format!("warning: {}", d.message))
+            .collect::<Vec<_>>()
+            .join("\n");
+        emit_output(&session, &rendered, Some("Lint"))?;
         return Ok(());
     }
 
@@ -188,19 +215,29 @@ fn main() -> Result<()> {
     let hir_lowerer = izel_hir::lower::HirLowerer::new(&resolver, &typeck.def_types);
     let mut all_hir_items = Vec::new();
 
-    // Lower primary module
-    let primary_hir = hir_lowerer.lower_module(&ast);
-    all_hir_items.extend(primary_hir.items);
+    // Lower primary module (memoized in query_db)
+    query_db.record_dependency(&format!("hir:{input_key}"), &format!("ast:{input_key}"));
+    let primary_hir = query_db
+        .execute(&format!("hir:{input_key}"), |_| {
+            Ok(hir_lowerer.lower_module(&ast))
+        })
+        .expect("acyclic primary hir query");
+    all_hir_items.extend(primary_hir.items.clone());
 
     // Lower all loaded modules (reusing memoized ASTs from query_db)
     let loaded_csts_hir = resolver.loaded_csts.read().unwrap();
     for name in loaded_csts_hir.keys() {
         println!("Lowering module to HIR: {}", name);
         let mod_ast = query_db
-            .get::<izel_parser::ast::Module>(&format!("ast_mod:{name}"))
+            .fetch::<izel_parser::ast::Module>(&format!("ast_mod:{name}"))
             .expect("cached module ast");
-        let mod_hir = hir_lowerer.lower_module(&mod_ast);
-        all_hir_items.extend(mod_hir.items);
+        query_db.record_dependency(&format!("hir_mod:{name}"), &format!("ast_mod:{name}"));
+        let mod_hir = query_db
+            .execute(&format!("hir_mod:{name}"), |_| {
+                Ok(hir_lowerer.lower_module(&mod_ast))
+            })
+            .expect("acyclic module hir query");
+        all_hir_items.extend(mod_hir.items.clone());
     }
     drop(loaded_csts_hir);
 
@@ -211,6 +248,23 @@ fn main() -> Result<()> {
     if emit_kind == Some("hir") {
         let rendered = format!("{:#?}", hir_module);
         emit_output(&session, &rendered, Some("HIR"))?;
+        return Ok(());
+    }
+
+    if emit_kind == Some("query-stats") {
+        let stats = query_db.stats();
+        let ast_deps = query_db.dependencies_of(&format!("ast:{input_key}"));
+        let hir_deps = query_db.dependencies_of(&format!("hir:{input_key}"));
+        let rendered = format!(
+            "revision: {}\nhits: {}\nmisses: {}\ninvalidations: {}\nast_deps: {}\nhir_deps: {}",
+            query_db.revision(),
+            stats.hits,
+            stats.misses,
+            stats.invalidations,
+            ast_deps.join(", "),
+            hir_deps.join(", "),
+        );
+        emit_output(&session, &rendered, Some("QueryStats"))?;
         return Ok(());
     }
 
