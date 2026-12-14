@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# Stage-3 Pure-Izel Self-Hosted Compiler Verification Suite (18/18 End-to-End Tests)
-# Compiles and executes 18 standalone programs using ONLY izelc_stage3 (no Rust compiler).
+# Stage-3 Pure-Izel Self-Hosted Compiler Verification Suite (21/21 End-to-End Tests)
+# Compiles and executes 21 standalone programs using ONLY izelc_stage3 (no Rust compiler).
 set -euo pipefail
 
 STAGE3_BIN="${1:-/tmp/izel_stage_verify4/izelc_stage3}"
@@ -14,7 +14,7 @@ if [[ ! -x "${STAGE3_BIN}" ]]; then
 fi
 
 PASS=0
-TOTAL=19
+TOTAL=21
 
 run_case() {
     local id="$1"
@@ -396,5 +396,27 @@ forge main() -> int {
 }
 EOF
 run_case t20 "Stage-3 print() + print_int() inline formatting" "sum=42 ok" "${WORK_DIR}/t20.iz" 
+
+
+# 21: Stage-3 str_concat(), print_f64(), i64_abs(), i64_min(), i64_max()
+cat << 'EOF' > "${WORK_DIR}/t21.iz"
+forge main() -> int {
+    let s = str_concat("izel-", "v0.8.0")
+    print(s)
+    print(" len=")
+    print_int(str_len(s))
+    print(" f=")
+    let x = f64_div(to_f64(7), to_f64(2))
+    print_f64(x)
+    print(" abs=")
+    print_int(i64_abs(-42))
+    print(" min=")
+    print_int(i64_min(9, -3))
+    print(" max=")
+    println_int(i64_max(9, -3))
+    give 0
+}
+EOF
+run_case t21 "Stage-3 str_concat + print_f64 + i64_abs/min/max" "izel-v0.8.0 len=11 f=3.500000 abs=42 min=-3 max=9" "${WORK_DIR}/t21.iz"
 
 echo "=== Stage-3 Self-Hosted Suite: ${PASS}/${TOTAL} PASSED ==="

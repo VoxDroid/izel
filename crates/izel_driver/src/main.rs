@@ -82,7 +82,13 @@ fn main() -> Result<()> {
         .input
         .as_ref()
         .ok_or_else(|| anyhow::anyhow!("Input file required for compilation"))?;
-    let source = std::fs::read_to_string(input_path)?;
+    let mut query_db = izel_query::Database::new();
+    let input_key = input_path.to_string_lossy().to_string();
+    let raw_source = std::fs::read_to_string(input_path)?;
+    let source_arc = query_db
+        .execute(&format!("source:{input_key}"), |_| Ok(raw_source))
+        .expect("acyclic source query");
+    let source = (*source_arc).clone();
     let source_id = izel_span::SourceId(0);
     let mut lexer = izel_lexer::Lexer::new(&source, source_id);
 
@@ -126,8 +132,14 @@ fn main() -> Result<()> {
     resolver.resolve_source_file(&cst, &source);
 
     println!("Desugaring AST...");
-    let ast_lowerer = izel_ast_lower::Lowerer::new(&source);
-    let ast = ast_lowerer.lower_module(&cst);
+    query_db.record_dependency(&format!("ast:{input_key}"), &format!("source:{input_key}"));
+    let ast_arc = query_db
+        .execute(&format!("ast:{input_key}"), |_| {
+            let ast_lowerer = izel_ast_lower::Lowerer::new(&source);
+            Ok(ast_lowerer.lower_module(&cst))
+        })
+        .expect("acyclic ast query");
+    let ast = (*ast_arc).clone();
 
     if emit_kind == Some("ast") {
         let rendered = format!("{:#?}", ast);
@@ -139,13 +151,17 @@ fn main() -> Result<()> {
     let mut typeck = izel_typeck::TypeChecker::with_builtins();
     typeck.span_to_def = resolver.def_ids.clone();
 
-    // Collect all loaded modules as ASTs for type checking
+    // Collect all loaded modules as ASTs for type checking (memoized in query_db)
     let mut ast_modules = std::collections::HashMap::new();
     let loaded_csts = resolver.loaded_csts.read().unwrap();
-    for (name, (cst, source)) in loaded_csts.iter() {
-        let mod_ast_lowerer = izel_ast_lower::Lowerer::new(source);
-        let ast = mod_ast_lowerer.lower_module(cst);
-        ast_modules.insert(name.clone(), ast);
+    for (name, (mod_cst, mod_source)) in loaded_csts.iter() {
+        let mod_ast = query_db
+            .execute(&format!("ast_mod:{name}"), |_| {
+                let mod_ast_lowerer = izel_ast_lower::Lowerer::new(mod_source);
+                Ok(mod_ast_lowerer.lower_module(mod_cst))
+            })
+            .expect("acyclic module ast query");
+        ast_modules.insert(name.clone(), (*mod_ast).clone());
     }
 
     // Drop the lock before calling typecheck, as it might draw more modules (though not currently)
@@ -176,13 +192,14 @@ fn main() -> Result<()> {
     let primary_hir = hir_lowerer.lower_module(&ast);
     all_hir_items.extend(primary_hir.items);
 
-    // Lower all loaded modules
+    // Lower all loaded modules (reusing memoized ASTs from query_db)
     let loaded_csts_hir = resolver.loaded_csts.read().unwrap();
-    for (name, (cst, source)) in loaded_csts_hir.iter() {
+    for name in loaded_csts_hir.keys() {
         println!("Lowering module to HIR: {}", name);
-        let mod_ast_lowerer = izel_ast_lower::Lowerer::new(source);
-        let ast = mod_ast_lowerer.lower_module(cst);
-        let mod_hir = hir_lowerer.lower_module(&ast);
+        let mod_ast = query_db
+            .get::<izel_parser::ast::Module>(&format!("ast_mod:{name}"))
+            .expect("cached module ast");
+        let mod_hir = hir_lowerer.lower_module(&mod_ast);
         all_hir_items.extend(mod_hir.items);
     }
     drop(loaded_csts_hir);

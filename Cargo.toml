@@ -20,7 +20,7 @@ members = [
 ]
 
 [workspace.package]
-version = "0.7.0"
+version = "0.8.0"
 authors = ["VoxDroid <izeno.contact@gmail.com>"]
 edition = "2021"
 license = "MIT"
@@ -59,4 +59,5 @@ izel_doc = { path = "crates/izel_doc" }
 izel_lsp = { path = "crates/izel_lsp" }
 izel_pm = { path = "crates/izel_pm" }
 izel_hir = { path = "crates/izel_hir" }
+izel_query = { path = "crates/izel_query" }
 
