@@ -808,13 +808,36 @@ impl<'ctx, 'a> MirCodegen<'ctx, 'a> {
             self.builder.build_store(ptr, llvm_param)?;
         }
 
-        // 3. Lower each block
+        // 3. Lower each block (emit all Phis first at block top, wire incoming edges after all blocks)
+        let mut pending_phis: Vec<(
+            inkwell::values::PhiValue<'ctx>,
+            Vec<(izel_mir::BlockId, Local)>,
+        )> = Vec::new();
         for node in body.blocks.node_indices() {
             let bb = self.blocks[&node];
             self.builder.position_at_end(bb);
             let mir_bb = &body.blocks[node];
 
+            let mut block_phi_stores: Vec<(Local, BasicValueEnum<'ctx>)> = Vec::new();
             for inst in &mir_bb.instructions {
+                if let Instruction::Phi(local, entries) = inst {
+                    if !entries.is_empty() {
+                        let ty = llvm_type_static(self.context, &body.locals[local.0].ty)?;
+                        let phi = self.builder.build_phi(ty, "phi_tmp")?;
+                        block_phi_stores.push((*local, phi.as_basic_value()));
+                        pending_phis.push((phi, entries.clone()));
+                    }
+                }
+            }
+            for (local, val) in block_phi_stores {
+                let ptr = self.locals[&local];
+                self.builder.build_store(ptr, val)?;
+            }
+
+            for inst in &mir_bb.instructions {
+                if matches!(inst, Instruction::Phi(_, _)) {
+                    continue;
+                }
                 self.gen_instruction(inst, body)?;
             }
 
@@ -822,6 +845,30 @@ impl<'ctx, 'a> MirCodegen<'ctx, 'a> {
                 self.gen_terminator(term, body)?;
             } else {
                 self.builder.build_unreachable()?;
+            }
+        }
+
+        if !pending_phis.is_empty() {
+            let temp_builder = self.context.create_builder();
+            for (phi, entries) in pending_phis {
+                let mut incoming_values = Vec::with_capacity(entries.len());
+                for (pred, src_local) in &entries {
+                    let pred_bb = self.blocks[pred];
+                    if let Some(term) = pred_bb.get_terminator() {
+                        temp_builder.position_before(&term);
+                    } else {
+                        temp_builder.position_at_end(pred_bb);
+                    }
+                    let src_ptr = self.locals[src_local];
+                    let src_ty = llvm_type_static(self.context, &body.locals[src_local.0].ty)?;
+                    let loaded = temp_builder.build_load(src_ty, src_ptr, "phi_in")?;
+                    incoming_values.push((loaded, pred_bb));
+                }
+                let incoming_refs = incoming_values
+                    .iter()
+                    .map(|(val, bb)| (val as &dyn BasicValue<'ctx>, *bb))
+                    .collect::<Vec<_>>();
+                phi.add_incoming(&incoming_refs);
             }
         }
 
@@ -931,8 +978,18 @@ impl<'ctx, 'a> MirCodegen<'ctx, 'a> {
                                 let val = self.gen_operand(arg, body)?;
                                 let val_i64 = match val {
                                     BasicValueEnum::IntValue(iv) => {
-                                        if iv.get_type().get_bit_width() == 64 {
+                                        let bw = iv.get_type().get_bit_width();
+                                        if bw == 64 {
                                             iv
+                                        } else if bw > 64 {
+                                            self.builder.build_int_truncate(
+                                                iv,
+                                                i64_ty,
+                                                "fld_trunc",
+                                            )?
+                                        } else if bw == 1 || Self::is_unsigned_operand(arg, body) {
+                                            self.builder
+                                                .build_int_z_extend(iv, i64_ty, "fld_zext")?
                                         } else {
                                             self.builder
                                                 .build_int_s_extend(iv, i64_ty, "fld_ext")?
@@ -1017,12 +1074,30 @@ impl<'ctx, 'a> MirCodegen<'ctx, 'a> {
                                 llvm_type_static(self.context, &body.locals[dest_local.0].ty)?;
                             let ptr = self.locals[dest_local];
                             if let inkwell::types::BasicTypeEnum::IntType(it) = dest_ty {
-                                let cast = if it.get_bit_width() == 64 {
+                                let bw = it.get_bit_width();
+                                let cast = if bw == 64 {
                                     raw
-                                } else {
+                                } else if bw < 64 {
                                     self.builder.build_int_truncate(raw, it, "fld_trunc")?
+                                } else if matches!(
+                                    body.locals[dest_local.0].ty,
+                                    Type::Prim(
+                                        PrimType::U8
+                                            | PrimType::U16
+                                            | PrimType::U32
+                                            | PrimType::U64
+                                            | PrimType::U128
+                                            | PrimType::Bool
+                                    )
+                                ) {
+                                    self.builder.build_int_z_extend(raw, it, "fld_zext")?
+                                } else {
+                                    self.builder.build_int_s_extend(raw, it, "fld_sext")?
                                 };
                                 self.builder.build_store(ptr, cast)?;
+                            } else if let inkwell::types::BasicTypeEnum::PointerType(pt) = dest_ty {
+                                let pval = self.builder.build_int_to_ptr(raw, pt, "fld_i64_ptr")?;
+                                self.builder.build_store(ptr, pval)?;
                             } else if let inkwell::types::BasicTypeEnum::FloatType(ft) = dest_ty {
                                 let fval = if ft == self.context.f32_type() {
                                     let bits32 = self.builder.build_int_truncate(
@@ -1063,11 +1138,25 @@ impl<'ctx, 'a> MirCodegen<'ctx, 'a> {
                 {
                     existing
                 } else {
+                    let param_types: Vec<inkwell::types::BasicMetadataTypeEnum<'ctx>> = llvm_args
+                        .iter()
+                        .map(|a| match a {
+                            BasicMetadataValueEnum::IntValue(v) => v.get_type().into(),
+                            BasicMetadataValueEnum::FloatValue(v) => v.get_type().into(),
+                            BasicMetadataValueEnum::PointerValue(v) => v.get_type().into(),
+                            BasicMetadataValueEnum::ArrayValue(v) => v.get_type().into(),
+                            BasicMetadataValueEnum::StructValue(v) => v.get_type().into(),
+                            BasicMetadataValueEnum::VectorValue(v) => v.get_type().into(),
+                            BasicMetadataValueEnum::MetadataValue(_) => {
+                                self.context.i64_type().into()
+                            }
+                        })
+                        .collect();
                     let fn_type = if let Some(dest_local) = dest {
                         let ret_ty = llvm_type_static(self.context, &body.locals[dest_local.0].ty)?;
-                        ret_ty.fn_type(&[], true)
+                        ret_ty.fn_type(&param_types, false)
                     } else {
-                        self.context.void_type().fn_type(&[], true)
+                        self.context.void_type().fn_type(&param_types, false)
                     };
 
                     self.module.add_function(&gen_name, fn_type, None)
@@ -1122,7 +1211,67 @@ impl<'ctx, 'a> MirCodegen<'ctx, 'a> {
                         .map(|val| (*dest_local, val))
                 }) {
                     let ptr = self.locals[&dest_local];
-                    self.builder.build_store(ptr, val)?;
+                    let dest_ty = llvm_type_static(self.context, &body.locals[dest_local.0].ty)?;
+                    let coerced: BasicValueEnum<'ctx> = match (val, dest_ty) {
+                        (
+                            BasicValueEnum::IntValue(iv),
+                            inkwell::types::BasicTypeEnum::IntType(it),
+                        ) => {
+                            let src_bw = iv.get_type().get_bit_width();
+                            let dst_bw = it.get_bit_width();
+                            if src_bw < dst_bw {
+                                let is_u = src_bw == 1
+                                    || matches!(
+                                        body.locals[dest_local.0].ty,
+                                        Type::Prim(
+                                            PrimType::U8
+                                                | PrimType::U16
+                                                | PrimType::U32
+                                                | PrimType::U64
+                                                | PrimType::U128
+                                                | PrimType::Bool
+                                        )
+                                    );
+                                if is_u {
+                                    self.builder.build_int_z_extend(iv, it, "ret_zext")?.into()
+                                } else {
+                                    self.builder.build_int_s_extend(iv, it, "ret_sext")?.into()
+                                }
+                            } else if src_bw > dst_bw {
+                                self.builder.build_int_truncate(iv, it, "ret_trunc")?.into()
+                            } else {
+                                iv.into()
+                            }
+                        }
+                        (
+                            BasicValueEnum::PointerValue(pv),
+                            inkwell::types::BasicTypeEnum::IntType(it),
+                        ) => self
+                            .builder
+                            .build_ptr_to_int(pv, it, "ret_ptr_to_int")?
+                            .into(),
+                        (
+                            BasicValueEnum::IntValue(iv),
+                            inkwell::types::BasicTypeEnum::PointerType(pt),
+                        ) => self
+                            .builder
+                            .build_int_to_ptr(iv, pt, "ret_int_to_ptr")?
+                            .into(),
+                        (
+                            BasicValueEnum::FloatValue(fv),
+                            inkwell::types::BasicTypeEnum::FloatType(ft),
+                        ) if fv.get_type() != ft => {
+                            if ft == self.context.f64_type() {
+                                self.builder.build_float_ext(fv, ft, "ret_fpext")?.into()
+                            } else {
+                                self.builder
+                                    .build_float_trunc(fv, ft, "ret_fptrunc")?
+                                    .into()
+                            }
+                        }
+                        _ => val,
+                    };
+                    self.builder.build_store(ptr, coerced)?;
                 }
             }
             Instruction::Phi(local, entries) => {
@@ -1438,22 +1587,55 @@ impl<'ctx, 'a> MirCodegen<'ctx, 'a> {
         is_unsigned: bool,
     ) -> Result<BasicValueEnum<'ctx>> {
         if lhs.is_float_value() || rhs.is_float_value() {
+            let target_ft = match (lhs, rhs) {
+                (BasicValueEnum::FloatValue(lf), _) if lf.get_type() == self.context.f64_type() => {
+                    self.context.f64_type()
+                }
+                (_, BasicValueEnum::FloatValue(rf)) if rf.get_type() == self.context.f64_type() => {
+                    self.context.f64_type()
+                }
+                (BasicValueEnum::FloatValue(lf), _) => lf.get_type(),
+                (_, BasicValueEnum::FloatValue(rf)) => rf.get_type(),
+                _ => self.context.f64_type(),
+            };
             let l = if lhs.is_float_value() {
-                lhs.into_float_value()
+                let lf = lhs.into_float_value();
+                if lf.get_type() != target_ft {
+                    self.builder.build_float_ext(lf, target_ft, "lhs_fpext")?
+                } else {
+                    lf
+                }
+            } else if is_unsigned {
+                self.builder.build_unsigned_int_to_float(
+                    lhs.into_int_value(),
+                    target_ft,
+                    "lhs_uitofp",
+                )?
             } else {
                 self.builder.build_signed_int_to_float(
                     lhs.into_int_value(),
-                    self.context.f64_type(),
-                    "lhs_to_f64",
+                    target_ft,
+                    "lhs_sitofp",
                 )?
             };
             let r = if rhs.is_float_value() {
-                rhs.into_float_value()
+                let rf = rhs.into_float_value();
+                if rf.get_type() != target_ft {
+                    self.builder.build_float_ext(rf, target_ft, "rhs_fpext")?
+                } else {
+                    rf
+                }
+            } else if is_unsigned {
+                self.builder.build_unsigned_int_to_float(
+                    rhs.into_int_value(),
+                    target_ft,
+                    "rhs_uitofp",
+                )?
             } else {
                 self.builder.build_signed_int_to_float(
                     rhs.into_int_value(),
-                    self.context.f64_type(),
-                    "rhs_to_f64",
+                    target_ft,
+                    "rhs_sitofp",
                 )?
             };
             return match op {
@@ -1492,8 +1674,52 @@ impl<'ctx, 'a> MirCodegen<'ctx, 'a> {
             };
         }
 
-        let l = lhs.into_int_value();
-        let r = rhs.into_int_value();
+        let i64_ty = self.context.i64_type();
+        let mut l = match lhs {
+            BasicValueEnum::IntValue(iv) => iv,
+            BasicValueEnum::PointerValue(pv) => {
+                self.builder.build_ptr_to_int(pv, i64_ty, "lhs_ptr_i64")?
+            }
+            other => {
+                return Err(anyhow!(
+                    "Unsupported LHS operand type {:?} for binary op {:?}",
+                    other.get_type(),
+                    op
+                ));
+            }
+        };
+        let mut r = match rhs {
+            BasicValueEnum::IntValue(iv) => iv,
+            BasicValueEnum::PointerValue(pv) => {
+                self.builder.build_ptr_to_int(pv, i64_ty, "rhs_ptr_i64")?
+            }
+            other => {
+                return Err(anyhow!(
+                    "Unsupported RHS operand type {:?} for binary op {:?}",
+                    other.get_type(),
+                    op
+                ));
+            }
+        };
+        let lbw = l.get_type().get_bit_width();
+        let rbw = r.get_type().get_bit_width();
+        if lbw < rbw {
+            l = if is_unsigned || lbw == 1 {
+                self.builder
+                    .build_int_z_extend(l, r.get_type(), "lhs_zext")?
+            } else {
+                self.builder
+                    .build_int_s_extend(l, r.get_type(), "lhs_sext")?
+            };
+        } else if rbw < lbw {
+            r = if is_unsigned || rbw == 1 {
+                self.builder
+                    .build_int_z_extend(r, l.get_type(), "rhs_zext")?
+            } else {
+                self.builder
+                    .build_int_s_extend(r, l.get_type(), "rhs_sext")?
+            };
+        }
         match op {
             BinOp::Add => Ok(self.builder.build_int_add(l, r, "add_tmp")?.into()),
             BinOp::Sub => Ok(self.builder.build_int_sub(l, r, "sub_tmp")?.into()),
@@ -2422,10 +2648,6 @@ impl<'ctx, 'a> Codegen<'ctx, 'a> {
                 self.builder.build_return(Some(&hdr))?;
             }
             "zone_arena_alloc" => {
-                let noalias_kind =
-                    inkwell::attributes::Attribute::get_named_enum_kind_id("noalias");
-                let noalias_attr = self.context.create_enum_attribute(noalias_kind, 0);
-                function.add_attribute(inkwell::attributes::AttributeLoc::Return, noalias_attr);
                 let hdr = function.get_nth_param(0).unwrap().into_pointer_value();
                 let size_i32 = function.get_nth_param(1).unwrap().into_int_value();
                 let i8_ty = self.context.i8_type();
@@ -3734,12 +3956,26 @@ impl<'ctx, 'a> Codegen<'ctx, 'a> {
         self.builder
             .build_conditional_branch(is_null, err_bb, ok_bb)?;
 
+        let calloc_fn_ty = ptr_ty.fn_type(&[i64_ty.into(), i64_ty.into()], false);
+        let calloc = self
+            .module
+            .get_function("calloc")
+            .unwrap_or_else(|| self.module.add_function("calloc", calloc_fn_ty, None));
+        let one64_init = i64_ty.const_int(1, false);
+
         self.builder.position_at_end(err_bb);
-        let empty = self
+        let empty_err = self
             .builder
-            .build_global_string_ptr("", "read_empty")?
-            .as_pointer_value();
-        self.builder.build_return(Some(&empty))?;
+            .build_call(
+                calloc,
+                &[one64_init.into(), one64_init.into()],
+                "read_empty",
+            )?
+            .try_as_basic_value()
+            .left()
+            .unwrap()
+            .into_pointer_value();
+        self.builder.build_return(Some(&empty_err))?;
 
         self.builder.position_at_end(ok_bb);
         let zero64 = i64_ty.const_zero();
@@ -3765,7 +4001,18 @@ impl<'ctx, 'a> Codegen<'ctx, 'a> {
         self.builder.position_at_end(size_err_bb);
         self.builder
             .build_call(fclose, &[fp.into()], "closed_err")?;
-        self.builder.build_return(Some(&empty))?;
+        let empty_size_err = self
+            .builder
+            .build_call(
+                calloc,
+                &[one64_init.into(), one64_init.into()],
+                "read_size_empty",
+            )?
+            .try_as_basic_value()
+            .left()
+            .unwrap()
+            .into_pointer_value();
+        self.builder.build_return(Some(&empty_size_err))?;
 
         self.builder.position_at_end(alloc_bb);
         self.builder
@@ -3786,14 +4033,20 @@ impl<'ctx, 'a> Codegen<'ctx, 'a> {
             .build_conditional_branch(buf_null, size_err_bb, read_ok_bb)?;
         self.builder.position_at_end(read_ok_bb);
         let one64 = i64_ty.const_int(1, false);
-        self.builder.build_call(
-            fread,
-            &[buf.into(), one64.into(), size.into(), fp.into()],
-            "nread",
-        )?;
+        let nread = self
+            .builder
+            .build_call(
+                fread,
+                &[buf.into(), one64.into(), size.into(), fp.into()],
+                "nread",
+            )?
+            .try_as_basic_value()
+            .left()
+            .unwrap()
+            .into_int_value();
         let nul_ptr = unsafe {
             self.builder
-                .build_in_bounds_gep(i8_ty, buf, &[size], "nul")?
+                .build_in_bounds_gep(i8_ty, buf, &[nread], "nul")?
         };
         self.builder.build_store(nul_ptr, i8_ty.const_zero())?;
         self.builder.build_call(fclose, &[fp.into()], "closed")?;
@@ -3991,13 +4244,31 @@ impl<'ctx, 'a> Codegen<'ctx, 'a> {
                 }
                 Some(1) => {
                     let main_fn = execution_engine
-                        .get_function::<unsafe extern "C" fn() -> bool>("_iz_main")
+                        .get_function::<unsafe extern "C" fn() -> u8>("_iz_main")
+                        .map_err(|e| anyhow!("LLVM JIT Error: {}", e))?;
+                    (main_fn.call() & 1) as i32
+                }
+                Some(8) => {
+                    let main_fn = execution_engine
+                        .get_function::<unsafe extern "C" fn() -> i8>("_iz_main")
+                        .map_err(|e| anyhow!("LLVM JIT Error: {}", e))?;
+                    main_fn.call() as i32
+                }
+                Some(16) => {
+                    let main_fn = execution_engine
+                        .get_function::<unsafe extern "C" fn() -> i16>("_iz_main")
                         .map_err(|e| anyhow!("LLVM JIT Error: {}", e))?;
                     main_fn.call() as i32
                 }
                 Some(64) => {
                     let main_fn = execution_engine
                         .get_function::<unsafe extern "C" fn() -> i64>("_iz_main")
+                        .map_err(|e| anyhow!("LLVM JIT Error: {}", e))?;
+                    main_fn.call() as i32
+                }
+                Some(128) => {
+                    let main_fn = execution_engine
+                        .get_function::<unsafe extern "C" fn() -> i128>("_iz_main")
                         .map_err(|e| anyhow!("LLVM JIT Error: {}", e))?;
                     main_fn.call() as i32
                 }
