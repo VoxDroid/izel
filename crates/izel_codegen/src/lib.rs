@@ -831,7 +831,30 @@ impl<'ctx, 'a> MirCodegen<'ctx, 'a> {
     fn gen_instruction(&mut self, inst: &Instruction, body: &MirBody) -> Result<()> {
         match inst {
             Instruction::Assign(local, rvalue) => {
-                let val = self.gen_rvalue(rvalue, body)?;
+                let mut val = self.gen_rvalue(rvalue, body)?;
+                let dest_ty = llvm_type_static(self.context, &body.locals[local.0].ty)?;
+                if let (BasicValueEnum::IntValue(iv), inkwell::types::BasicTypeEnum::IntType(it)) =
+                    (val, dest_ty)
+                {
+                    let src_bw = iv.get_type().get_bit_width();
+                    let dst_bw = it.get_bit_width();
+                    if src_bw < dst_bw {
+                        val = if src_bw == 1 {
+                            self.builder
+                                .build_int_z_extend(iv, it, "assign_zext")?
+                                .into()
+                        } else {
+                            self.builder
+                                .build_int_s_extend(iv, it, "assign_sext")?
+                                .into()
+                        };
+                    } else if src_bw > dst_bw {
+                        val = self
+                            .builder
+                            .build_int_truncate(iv, it, "assign_trunc")?
+                            .into();
+                    }
+                }
                 let ptr = self.locals[local];
                 self.builder.build_store(ptr, val)?;
             }
@@ -893,6 +916,10 @@ impl<'ctx, 'a> MirCodegen<'ctx, 'a> {
                                     BasicValueEnum::PointerValue(pv) => {
                                         self.builder.build_ptr_to_int(pv, i64_ty, "fld_ptr_i64")?
                                     }
+                                    BasicValueEnum::FloatValue(fv) => self
+                                        .builder
+                                        .build_bitcast(fv, i64_ty, "fld_f64_i64")?
+                                        .into_int_value(),
                                     _ => i64_ty.const_zero(),
                                 };
                                 let idx_val = i32_ty.const_int(idx as u64, false);
@@ -958,6 +985,9 @@ impl<'ctx, 'a> MirCodegen<'ctx, 'a> {
                                     self.builder.build_int_truncate(raw, it, "fld_trunc")?
                                 };
                                 self.builder.build_store(ptr, cast)?;
+                            } else if let inkwell::types::BasicTypeEnum::FloatType(ft) = dest_ty {
+                                let fval = self.builder.build_bitcast(raw, ft, "fld_i64_f64")?;
+                                self.builder.build_store(ptr, fval)?;
                             }
                         }
                         return Ok(());
@@ -999,13 +1029,35 @@ impl<'ctx, 'a> MirCodegen<'ctx, 'a> {
                 if !function.get_type().is_var_arg() {
                     let param_types = function.get_type().get_param_types();
                     for (arg, param_ty) in llvm_args.iter_mut().zip(param_types.iter()) {
-                        if let (
-                            BasicMetadataValueEnum::PointerValue(pv),
-                            inkwell::types::BasicTypeEnum::IntType(it),
-                        ) = (*arg, *param_ty)
-                        {
-                            let cast = self.builder.build_ptr_to_int(pv, it, "arg_ptr_to_int")?;
-                            *arg = cast.into();
+                        match (*arg, *param_ty) {
+                            (
+                                BasicMetadataValueEnum::PointerValue(pv),
+                                inkwell::types::BasicTypeEnum::IntType(it),
+                            ) => {
+                                let cast =
+                                    self.builder.build_ptr_to_int(pv, it, "arg_ptr_to_int")?;
+                                *arg = cast.into();
+                            }
+                            (
+                                BasicMetadataValueEnum::IntValue(iv),
+                                inkwell::types::BasicTypeEnum::IntType(it),
+                            ) => {
+                                let src_bw = iv.get_type().get_bit_width();
+                                let dst_bw = it.get_bit_width();
+                                if src_bw < dst_bw {
+                                    let cast = if src_bw == 1 {
+                                        self.builder.build_int_z_extend(iv, it, "arg_zext")?
+                                    } else {
+                                        self.builder.build_int_s_extend(iv, it, "arg_sext")?
+                                    };
+                                    *arg = cast.into();
+                                } else if src_bw > dst_bw {
+                                    let cast =
+                                        self.builder.build_int_truncate(iv, it, "arg_trunc")?;
+                                    *arg = cast.into();
+                                }
+                            }
+                            _ => {}
                         }
                     }
                 }
@@ -1152,7 +1204,11 @@ impl<'ctx, 'a> MirCodegen<'ctx, 'a> {
                             ) = (val, expected_ty)
                             {
                                 let cast = if iv.get_type().get_bit_width() < it.get_bit_width() {
-                                    self.builder.build_int_z_extend(iv, it, "ret_ext")?
+                                    if iv.get_type().get_bit_width() == 1 {
+                                        self.builder.build_int_z_extend(iv, it, "ret_ext")?
+                                    } else {
+                                        self.builder.build_int_s_extend(iv, it, "ret_ext")?
+                                    }
                                 } else {
                                     self.builder.build_int_truncate_or_bit_cast(
                                         iv,
@@ -1202,9 +1258,43 @@ impl<'ctx, 'a> MirCodegen<'ctx, 'a> {
         match rvalue {
             Rvalue::Use(op) => self.gen_operand(op, body),
             Rvalue::Binary(op, lhs, rhs) => {
-                let l = self.gen_operand(lhs, body)?;
-                let r = self.gen_operand(rhs, body)?;
-                self.gen_bin_op(*op, l, r)
+                let mut l = self.gen_operand(lhs, body)?;
+                let mut r = self.gen_operand(rhs, body)?;
+                if let (BasicValueEnum::IntValue(li), BasicValueEnum::IntValue(ri)) = (l, r) {
+                    let lbw = li.get_type().get_bit_width();
+                    let rbw = ri.get_type().get_bit_width();
+                    if lbw < rbw {
+                        let ext = if lbw == 1 {
+                            self.builder
+                                .build_int_z_extend(li, ri.get_type(), "bin_l_zext")?
+                        } else {
+                            self.builder
+                                .build_int_s_extend(li, ri.get_type(), "bin_l_sext")?
+                        };
+                        l = ext.into();
+                    } else if rbw < lbw {
+                        let ext = if rbw == 1 {
+                            self.builder
+                                .build_int_z_extend(ri, li.get_type(), "bin_r_zext")?
+                        } else {
+                            self.builder
+                                .build_int_s_extend(ri, li.get_type(), "bin_r_sext")?
+                        };
+                        r = ext.into();
+                    }
+                }
+                let is_unsigned = matches!(lhs, Operand::Copy(loc) | Operand::Move(loc) if matches!(
+                    body.locals.get(loc.0).map(|ld| &ld.ty),
+                    Some(Type::Prim(
+                        PrimType::U8 | PrimType::U16 | PrimType::U32 | PrimType::U64 | PrimType::U128
+                    ))
+                )) || matches!(rhs, Operand::Copy(loc) | Operand::Move(loc) if matches!(
+                    body.locals.get(loc.0).map(|ld| &ld.ty),
+                    Some(Type::Prim(
+                        PrimType::U8 | PrimType::U16 | PrimType::U32 | PrimType::U64 | PrimType::U128
+                    ))
+                ));
+                self.gen_bin_op_with_sign(*op, l, r, is_unsigned)
             }
             Rvalue::Unary(op, inner) => {
                 let val = self.gen_operand(inner, body)?;
@@ -1222,7 +1312,13 @@ impl<'ctx, 'a> MirCodegen<'ctx, 'a> {
                 Ok(self.builder.build_load(ty, ptr, "load_tmp")?)
             }
             Operand::Constant(c) => match c {
-                Constant::Int(i) => Ok(self.context.i32_type().const_int(*i as u64, false).into()),
+                Constant::Int(i) => {
+                    if *i > i32::MAX as i128 || *i < i32::MIN as i128 {
+                        Ok(self.context.i64_type().const_int(*i as u64, true).into())
+                    } else {
+                        Ok(self.context.i32_type().const_int(*i as u64, true).into())
+                    }
+                }
                 Constant::Float(f) => Ok(self.context.f64_type().const_float(*f).into()),
                 Constant::Bool(b) => {
                     Ok(self.context.bool_type().const_int(*b as u64, false).into())
@@ -1238,11 +1334,22 @@ impl<'ctx, 'a> MirCodegen<'ctx, 'a> {
         }
     }
 
+    #[allow(dead_code)]
     fn gen_bin_op(
         &mut self,
         op: BinOp,
         lhs: BasicValueEnum<'ctx>,
         rhs: BasicValueEnum<'ctx>,
+    ) -> Result<BasicValueEnum<'ctx>> {
+        self.gen_bin_op_with_sign(op, lhs, rhs, false)
+    }
+
+    fn gen_bin_op_with_sign(
+        &mut self,
+        op: BinOp,
+        lhs: BasicValueEnum<'ctx>,
+        rhs: BasicValueEnum<'ctx>,
+        is_unsigned: bool,
     ) -> Result<BasicValueEnum<'ctx>> {
         if lhs.is_float_value() || rhs.is_float_value() {
             let l = if lhs.is_float_value() {
@@ -1305,15 +1412,27 @@ impl<'ctx, 'a> MirCodegen<'ctx, 'a> {
             BinOp::Add => Ok(self.builder.build_int_add(l, r, "add_tmp")?.into()),
             BinOp::Sub => Ok(self.builder.build_int_sub(l, r, "sub_tmp")?.into()),
             BinOp::Mul => Ok(self.builder.build_int_mul(l, r, "mul_tmp")?.into()),
-            BinOp::Div => Ok(self.builder.build_int_signed_div(l, r, "div_tmp")?.into()),
-            BinOp::Rem => Ok(self.builder.build_int_signed_rem(l, r, "rem_tmp")?.into()),
+            BinOp::Div => Ok(if is_unsigned {
+                self.builder
+                    .build_int_unsigned_div(l, r, "udiv_tmp")?
+                    .into()
+            } else {
+                self.builder.build_int_signed_div(l, r, "div_tmp")?.into()
+            }),
+            BinOp::Rem => Ok(if is_unsigned {
+                self.builder
+                    .build_int_unsigned_rem(l, r, "urem_tmp")?
+                    .into()
+            } else {
+                self.builder.build_int_signed_rem(l, r, "rem_tmp")?.into()
+            }),
             BinOp::BitAnd => Ok(self.builder.build_and(l, r, "and_tmp")?.into()),
             BinOp::BitOr => Ok(self.builder.build_or(l, r, "or_tmp")?.into()),
             BinOp::BitXor => Ok(self.builder.build_xor(l, r, "xor_tmp")?.into()),
             BinOp::Shl => Ok(self.builder.build_left_shift(l, r, "shl_tmp")?.into()),
             BinOp::Shr => Ok(self
                 .builder
-                .build_right_shift(l, r, true, "shr_tmp")?
+                .build_right_shift(l, r, !is_unsigned, "shr_tmp")?
                 .into()),
             BinOp::Eq => Ok(self
                 .builder
@@ -1325,19 +1444,55 @@ impl<'ctx, 'a> MirCodegen<'ctx, 'a> {
                 .into()),
             BinOp::Lt => Ok(self
                 .builder
-                .build_int_compare(IntPredicate::SLT, l, r, "lt_tmp")?
+                .build_int_compare(
+                    if is_unsigned {
+                        IntPredicate::ULT
+                    } else {
+                        IntPredicate::SLT
+                    },
+                    l,
+                    r,
+                    "lt_tmp",
+                )?
                 .into()),
             BinOp::Le => Ok(self
                 .builder
-                .build_int_compare(IntPredicate::SLE, l, r, "le_tmp")?
+                .build_int_compare(
+                    if is_unsigned {
+                        IntPredicate::ULE
+                    } else {
+                        IntPredicate::SLE
+                    },
+                    l,
+                    r,
+                    "le_tmp",
+                )?
                 .into()),
             BinOp::Gt => Ok(self
                 .builder
-                .build_int_compare(IntPredicate::SGT, l, r, "gt_tmp")?
+                .build_int_compare(
+                    if is_unsigned {
+                        IntPredicate::UGT
+                    } else {
+                        IntPredicate::SGT
+                    },
+                    l,
+                    r,
+                    "gt_tmp",
+                )?
                 .into()),
             BinOp::Ge => Ok(self
                 .builder
-                .build_int_compare(IntPredicate::SGE, l, r, "ge_tmp")?
+                .build_int_compare(
+                    if is_unsigned {
+                        IntPredicate::UGE
+                    } else {
+                        IntPredicate::SGE
+                    },
+                    l,
+                    r,
+                    "ge_tmp",
+                )?
                 .into()),
         }
     }
@@ -2072,10 +2227,27 @@ impl<'ctx, 'a> Codegen<'ctx, 'a> {
                     .i8_type()
                     .ptr_type(inkwell::AddressSpace::default());
                 let malloc = self.get_malloc()?;
-                let cap_i64 = self.builder.build_int_z_extend(cap_i32, i64_ty, "cap64")?;
+                let is_neg = self.builder.build_int_compare(
+                    inkwell::IntPredicate::SLT,
+                    cap_i32,
+                    self.context.i32_type().const_zero(),
+                    "cap_neg",
+                )?;
+                let safe_cap32 = self
+                    .builder
+                    .build_select(
+                        is_neg,
+                        self.context.i32_type().const_zero(),
+                        cap_i32,
+                        "safe_cap32",
+                    )?
+                    .into_int_value();
+                let cap_i64 = self
+                    .builder
+                    .build_int_z_extend(safe_cap32, i64_ty, "cap64")?;
                 let hdr = self
                     .builder
-                    .build_call(malloc, &[i64_ty.const_int(16, false).into()], "zone_hdr")?
+                    .build_call(malloc, &[i64_ty.const_int(24, false).into()], "zone_hdr")?
                     .try_as_basic_value()
                     .left()
                     .unwrap()
@@ -2103,8 +2275,17 @@ impl<'ctx, 'a> Codegen<'ctx, 'a> {
                         "off_slot",
                     )?
                 };
+                let cap_slot = unsafe {
+                    self.builder.build_in_bounds_gep(
+                        i64_ty,
+                        hdr,
+                        &[i64_ty.const_int(2, false)],
+                        "cap_slot",
+                    )?
+                };
                 self.builder.build_store(base_slot, slab)?;
                 self.builder.build_store(off_slot, i64_ty.const_zero())?;
+                self.builder.build_store(cap_slot, cap_i64)?;
                 self.builder.build_return(Some(&hdr))?;
             }
             "zone_arena_alloc" => {
@@ -2115,8 +2296,24 @@ impl<'ctx, 'a> Codegen<'ctx, 'a> {
                 let hdr = function.get_nth_param(0).unwrap().into_pointer_value();
                 let size_i32 = function.get_nth_param(1).unwrap().into_int_value();
                 let i8_ty = self.context.i8_type();
+                let i32_ty = self.context.i32_type();
                 let i64_ty = self.context.i64_type();
                 let ptr_ty = i8_ty.ptr_type(inkwell::AddressSpace::default());
+                let bad_sz = self.builder.build_int_compare(
+                    inkwell::IntPredicate::SLE,
+                    size_i32,
+                    i32_ty.const_zero(),
+                    "bad_sz",
+                )?;
+                let oob_bb = self.context.append_basic_block(function, "za_oob");
+                let chk_bb = self.context.append_basic_block(function, "za_chk");
+                self.builder
+                    .build_conditional_branch(bad_sz, oob_bb, chk_bb)?;
+
+                self.builder.position_at_end(oob_bb);
+                self.builder.build_return(Some(&ptr_ty.const_null()))?;
+
+                self.builder.position_at_end(chk_bb);
                 let base_slot = unsafe {
                     self.builder.build_in_bounds_gep(
                         ptr_ty,
@@ -2133,6 +2330,14 @@ impl<'ctx, 'a> Codegen<'ctx, 'a> {
                         "off_slot",
                     )?
                 };
+                let cap_slot = unsafe {
+                    self.builder.build_in_bounds_gep(
+                        i64_ty,
+                        hdr,
+                        &[i64_ty.const_int(2, false)],
+                        "cap_slot",
+                    )?
+                };
                 let base = self
                     .builder
                     .build_load(ptr_ty, base_slot, "base")?
@@ -2141,8 +2346,23 @@ impl<'ctx, 'a> Codegen<'ctx, 'a> {
                     .builder
                     .build_load(i64_ty, off_slot, "off")?
                     .into_int_value();
+                let cap = self
+                    .builder
+                    .build_load(i64_ty, cap_slot, "cap")?
+                    .into_int_value();
                 let sz64 = self.builder.build_int_z_extend(size_i32, i64_ty, "sz64")?;
                 let next_off = self.builder.build_int_add(off, sz64, "next_off")?;
+                let overflow = self.builder.build_int_compare(
+                    inkwell::IntPredicate::UGT,
+                    next_off,
+                    cap,
+                    "za_overflow",
+                )?;
+                let ok_bb = self.context.append_basic_block(function, "za_ok");
+                self.builder
+                    .build_conditional_branch(overflow, oob_bb, ok_bb)?;
+
+                self.builder.position_at_end(ok_bb);
                 self.builder.build_store(off_slot, next_off)?;
                 let out_ptr = unsafe {
                     self.builder
@@ -3481,6 +3701,12 @@ impl<'ctx, 'a> Codegen<'ctx, 'a> {
         if lto || opt_level != inkwell::OptimizationLevel::None {
             let _ = self.prepare_and_optimize_target(None, None, opt_level, lto)?;
         }
+        if let Err(err) = self.module.verify() {
+            return Err(anyhow!(
+                "LLVM module verification failed: {}",
+                err.to_string()
+            ));
+        }
         let execution_engine = self
             .module
             .create_jit_execution_engine(opt_level)
@@ -3594,13 +3820,43 @@ impl<'ctx, 'a> Codegen<'ctx, 'a> {
             }
         }
 
+        let ret_bw = self
+            .module
+            .get_function("_iz_main")
+            .and_then(|f| f.get_type().get_return_type())
+            .and_then(|rt| match rt {
+                inkwell::types::BasicTypeEnum::IntType(it) => Some(it.get_bit_width()),
+                _ => None,
+            });
         unsafe {
-            let main_fn = execution_engine
-                .get_function::<unsafe extern "C" fn() -> i32>("_iz_main")
-                .map_err(|e| anyhow!("LLVM JIT Error: {}", e))?;
-
             println!("--- JIT Execution ---");
-            let res = main_fn.call();
+            let res: i32 = match ret_bw {
+                None => {
+                    let main_fn = execution_engine
+                        .get_function::<unsafe extern "C" fn()>("_iz_main")
+                        .map_err(|e| anyhow!("LLVM JIT Error: {}", e))?;
+                    main_fn.call();
+                    0
+                }
+                Some(1) => {
+                    let main_fn = execution_engine
+                        .get_function::<unsafe extern "C" fn() -> bool>("_iz_main")
+                        .map_err(|e| anyhow!("LLVM JIT Error: {}", e))?;
+                    main_fn.call() as i32
+                }
+                Some(64) => {
+                    let main_fn = execution_engine
+                        .get_function::<unsafe extern "C" fn() -> i64>("_iz_main")
+                        .map_err(|e| anyhow!("LLVM JIT Error: {}", e))?;
+                    main_fn.call() as i32
+                }
+                Some(_) => {
+                    let main_fn = execution_engine
+                        .get_function::<unsafe extern "C" fn() -> i32>("_iz_main")
+                        .map_err(|e| anyhow!("LLVM JIT Error: {}", e))?;
+                    main_fn.call()
+                }
+            };
             println!("JIT Exit Code: {}", res);
             println!("----------------------");
             Ok(res)
@@ -3714,8 +3970,34 @@ impl<'ctx, 'a> Codegen<'ctx, 'a> {
             let off = b
                 .build_load(i32_ty, g_next_off.as_pointer_value(), "off")?
                 .into_int_value();
-            let h_next = b.build_int_add(h, i32_ty.const_int(1, false), "h_next")?;
+            let h_ok = b.build_int_compare(
+                inkwell::IntPredicate::ULT,
+                h,
+                i32_ty.const_int(8192, false),
+                "h_ok",
+            )?;
+            let count_ok = b.build_int_compare(
+                inkwell::IntPredicate::SGE,
+                count,
+                i32_ty.const_zero(),
+                "cnt_ok",
+            )?;
             let off_next = b.build_int_add(off, count, "off_next")?;
+            let data_ok = b.build_int_compare(
+                inkwell::IntPredicate::ULE,
+                off_next,
+                i32_ty.const_int(65536, false),
+                "data_ok",
+            )?;
+            let ok_1 = b.build_and(h_ok, count_ok, "ok1")?;
+            let ok_all = b.build_and(ok_1, data_ok, "ok_all")?;
+            let ok_bb = self.context.append_basic_block(f, "alloc_ok");
+            let oob_bb = self.context.append_basic_block(f, "alloc_oob");
+            b.build_conditional_branch(ok_all, ok_bb, oob_bb)?;
+            b.position_at_end(oob_bb);
+            b.build_return(Some(&i32_ty.const_zero()))?;
+            b.position_at_end(ok_bb);
+            let h_next = b.build_int_add(h, i32_ty.const_int(1, false), "h_next")?;
             b.build_store(g_next_handle.as_pointer_value(), h_next)?;
             b.build_store(g_next_off.as_pointer_value(), off_next)?;
             let h64 = b.build_int_z_extend(h, i64_ty, "h64")?;
