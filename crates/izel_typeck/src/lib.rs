@@ -1516,6 +1516,47 @@ impl TypeChecker {
         self.pop_scope();
     }
 
+    fn resolve_member_type(&mut self, ot: &Type, field: &str) -> Type {
+        let pruned = self.prune(ot);
+        if field == "value" {
+            if let Type::Witness(inner) | Type::BuiltinWitness(_, inner) = &pruned {
+                return Type::Function {
+                    params: vec![],
+                    ret: inner.clone(),
+                    effects: EffectSet::Concrete(vec![Effect::Pure]),
+                };
+            }
+        }
+        if let Type::Static(fields) = &pruned {
+            if let Some((_, fty)) = fields.iter().find(|(name, _)| name == field) {
+                return fty.clone();
+            }
+        }
+        let adt_target = match &pruned {
+            Type::Pointer(inner, _, _) => self.prune(inner),
+            other => other.clone(),
+        };
+        if let Type::Adt(adt_id) = &adt_target {
+            if let Some(fields) = self.shape_fields.get(adt_id) {
+                if let Some((_, fty)) = fields.iter().find(|(name, _)| name == field) {
+                    return fty.clone();
+                }
+            }
+        }
+        if let Some(type_name) = self.method_target_name(&pruned) {
+            let schemes = self
+                .method_env
+                .get(&type_name)
+                .and_then(|m| m.get(field).cloned());
+            if let Some(schemes) = schemes {
+                if let Some(s) = schemes.first() {
+                    return self.instantiate(s);
+                }
+            }
+        }
+        self.new_var()
+    }
+
     fn is_integer_prim(prim: PrimType) -> bool {
         matches!(
             prim,
@@ -1523,10 +1564,12 @@ impl TypeChecker {
                 | PrimType::I16
                 | PrimType::I32
                 | PrimType::I64
+                | PrimType::I128
                 | PrimType::U8
                 | PrimType::U16
                 | PrimType::U32
                 | PrimType::U64
+                | PrimType::U128
         )
     }
 
@@ -1697,13 +1740,17 @@ impl TypeChecker {
     fn lower_ast_type(&mut self, ty: &ast::Type) -> Type {
         let res = match ty {
             ast::Type::Prim(s) => match s.as_str() {
+                "i8" => Type::Prim(PrimType::I8),
+                "i16" => Type::Prim(PrimType::I16),
                 "int" | "i32" => Type::Prim(PrimType::I32),
                 "never" => Type::Prim(PrimType::Never),
                 "i64" => Type::Prim(PrimType::I64),
+                "i128" => Type::Prim(PrimType::I128),
                 "u8" => Type::Prim(PrimType::U8),
                 "u16" => Type::Prim(PrimType::U16),
                 "u32" => Type::Prim(PrimType::U32),
                 "u64" => Type::Prim(PrimType::U64),
+                "u128" => Type::Prim(PrimType::U128),
                 "usize" => Type::Prim(PrimType::U64),
                 "float" | "f32" => Type::Prim(PrimType::F32),
                 "f64" => Type::Prim(PrimType::F64),
@@ -2224,16 +2271,23 @@ impl TypeChecker {
                         Type::Pointer(Box::new(it), *m, type_system::Lifetime::Anonymous(0))
                     }
                     ast::UnaryOp::Deref => {
-                        let res = self.new_var();
-                        self.unify(
-                            &it,
-                            &Type::Pointer(
-                                Box::new(res.clone()),
-                                false,
-                                type_system::Lifetime::Anonymous(0),
-                            ),
-                        ); // can be mut or not
-                        res
+                        let pruned_it = self.prune(&it);
+                        match pruned_it {
+                            Type::Pointer(inner, _, _) => *inner,
+                            Type::Error => Type::Error,
+                            _ => {
+                                let res = self.new_var();
+                                self.unify(
+                                    &it,
+                                    &Type::Pointer(
+                                        Box::new(res.clone()),
+                                        false,
+                                        type_system::Lifetime::Anonymous(0),
+                                    ),
+                                );
+                                res
+                            }
+                        }
                     }
                     _ => it,
                 }
@@ -2308,47 +2362,7 @@ impl TypeChecker {
             }
             ast::Expr::Member(obj, field, _) => {
                 let ot = self.infer_expr(obj);
-                let pruned = self.prune(&ot);
-                if field == "value" {
-                    if let Type::Witness(inner) | Type::BuiltinWitness(_, inner) = &pruned {
-                        return Type::Function {
-                            params: vec![],
-                            ret: inner.clone(),
-                            effects: EffectSet::Concrete(vec![Effect::Pure]),
-                        };
-                    }
-                }
-                if let Type::Static(fields) = &pruned {
-                    if let Some((_, fty)) = fields.iter().find(|(name, _)| name == field) {
-                        return fty.clone();
-                    }
-                }
-                let adt_target = match &pruned {
-                    Type::Pointer(inner, _, _) => self.prune(inner),
-                    other => other.clone(),
-                };
-                if let Type::Adt(adt_id) = &adt_target {
-                    if let Some(fields) = self.shape_fields.get(adt_id) {
-                        if let Some((_, fty)) = fields.iter().find(|(name, _)| name == field) {
-                            return fty.clone();
-                        }
-                    }
-                }
-
-                // Method resolution
-                if let Some(type_name) = self.method_target_name(&pruned) {
-                    let schemes = self
-                        .method_env
-                        .get(&type_name)
-                        .and_then(|m| m.get(field).cloned());
-                    if let Some(schemes) = schemes {
-                        if let Some(s) = schemes.first() {
-                            return self.instantiate(s);
-                        }
-                    }
-                }
-
-                self.new_var()
+                self.resolve_member_type(&ot, field)
             }
             ast::Expr::Call(callee, args) => {
                 if let ast::Expr::Ident(name, _) = callee.as_ref() {
@@ -2358,6 +2372,7 @@ impl TypeChecker {
                     }
                 }
 
+                let mut pre_inferred_receiver_ty: Option<Type> = None;
                 if let ast::Expr::Member(obj, method, _) = callee.as_ref() {
                     if method == "alloc" && args.len() == 1 {
                         let obj_ty = self.infer_expr(obj);
@@ -2369,6 +2384,7 @@ impl TypeChecker {
                                 type_system::Lifetime::Anonymous(0),
                             );
                         }
+                        pre_inferred_receiver_ty = Some(obj_ty);
                     }
                     if method == "allocator" && args.is_empty() {
                         if let ast::Expr::Ident(name, _) = obj.as_ref() {
@@ -2430,7 +2446,15 @@ impl TypeChecker {
 
                 let effective_arg_tys: Vec<Type> = effective_args
                     .iter()
-                    .map(|arg| self.infer_expr(&arg.value))
+                    .enumerate()
+                    .map(|(idx, arg)| {
+                        if idx == 0 {
+                            if let Some(cached) = pre_inferred_receiver_ty.take() {
+                                return cached;
+                            }
+                        }
+                        self.infer_expr(&arg.value)
+                    })
                     .collect();
 
                 if let ast::Expr::Ident(name, span) = callee.as_ref() {
@@ -2473,7 +2497,15 @@ impl TypeChecker {
                     );
                 }
 
-                let ct = self.infer_expr(callee);
+                let ct = if let ast::Expr::Member(_, field, _) = callee.as_ref() {
+                    if let Some(receiver_ty) = effective_arg_tys.first() {
+                        self.resolve_member_type(receiver_ty, field)
+                    } else {
+                        self.infer_expr(callee)
+                    }
+                } else {
+                    self.infer_expr(callee)
+                };
                 if let Type::Function {
                     params,
                     ret,
@@ -6077,7 +6109,15 @@ mod tests {
                 Box::new(ast::Expr::Literal(ast::Literal::Int(5))),
             )),
         );
-        assert!(matches!(tc.infer_expr(&deref_expr), Type::Var(_)));
+        assert_eq!(tc.infer_expr(&deref_expr), Type::Prim(PrimType::I32));
+        let deref_mut_expr = ast::Expr::Unary(
+            ast::UnaryOp::Deref,
+            Box::new(ast::Expr::Unary(
+                ast::UnaryOp::Ref(true),
+                Box::new(ast::Expr::Literal(ast::Literal::Int(5))),
+            )),
+        );
+        assert_eq!(tc.infer_expr(&deref_mut_expr), Type::Prim(PrimType::I32));
 
         let _ = tc.infer_expr(&ast::Expr::Binary(
             ast::BinaryOp::Sub,
