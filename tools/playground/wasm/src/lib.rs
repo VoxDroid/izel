@@ -1104,7 +1104,7 @@ pub fn inspect_ast(source: &str) -> String {
                 ));
             }
             Item::Impl(im) => {
-                lines.push(format!("  - impl ({} item(s))", im.items.len()));
+                lines.push(format!("  - impl {} ({} item(s))", type_name(&im.target), im.items.len()));
             }
             Item::Dual(d) => {
                 lines.push(format!("  - dual {}", d.name));
