@@ -378,10 +378,38 @@ impl BorrowChecker {
 
                                         let reachable_from_exit =
                                             Self::blocks_reachable_from(mir, node);
-                                        let escapes = b
-                                            .region
+                                        let ref_locals: Vec<Local> = ref_sources
                                             .iter()
-                                            .any(|rb| reachable_from_exit.contains(rb));
+                                            .filter_map(|(&r, &src)| if src == *local { Some(r) } else { None })
+                                            .collect();
+                                        let used_after_exit_in_block = !ref_locals.is_empty()
+                                            && (block.instructions[inst_idx + 1..].iter().any(|later| {
+                                                match later {
+                                                    Instruction::Assign(_, Rvalue::Use(Operand::Copy(l) | Operand::Move(l)))
+                                                    | Instruction::Assign(_, Rvalue::Unary(_, Operand::Copy(l) | Operand::Move(l))) => {
+                                                        ref_locals.contains(l)
+                                                    }
+                                                    Instruction::Assign(_, Rvalue::Binary(_, l, r)) => {
+                                                        matches!(l, Operand::Copy(x) | Operand::Move(x) if ref_locals.contains(x))
+                                                            || matches!(r, Operand::Copy(x) | Operand::Move(x) if ref_locals.contains(x))
+                                                    }
+                                                    Instruction::Call(_, _, args) => args.iter().any(|a| {
+                                                        matches!(a, Operand::Copy(x) | Operand::Move(x) if ref_locals.contains(x))
+                                                    }),
+                                                    _ => false,
+                                                }
+                                            }) || matches!(
+                                                &block.terminator,
+                                                Some(Terminator::Return(Some(Operand::Copy(l) | Operand::Move(l))))
+                                                    if ref_locals.contains(l)
+                                            ));
+                                        let escapes = b.region.iter().any(|rb| {
+                                            if *rb == node {
+                                                b.origin_block != node || used_after_exit_in_block
+                                            } else {
+                                                reachable_from_exit.contains(rb)
+                                            }
+                                        });
                                         if escapes {
                                             self.errors.push(format!("reference to zone-allocated data escapes zone '{}'", name));
                                             // Prevent multiple errors for the same variable
@@ -394,7 +422,7 @@ impl BorrowChecker {
                         active_zones.pop();
                     }
                     Instruction::Assign(place, rvalue) => {
-                        self.check_rvalue(rvalue, &mut initialized, mir, active_borrows, node);
+                        self.check_rvalue(rvalue, &mut initialized, mir, active_borrows, node, Some(inst_idx));
                         if let Some(borrows) = active_borrows.get(place) {
                             if borrows.iter().any(|b| {
                                 b.region.contains(&node)
@@ -444,7 +472,7 @@ impl BorrowChecker {
                     }
                     Instruction::Call(place, callee, args) => {
                         for arg in args {
-                            self.check_operand(arg, &mut initialized, mir, active_borrows, node);
+                            self.check_operand(arg, &mut initialized, mir, active_borrows, node, Some(inst_idx));
                             if callee.starts_with("tide") {
                                 if let Operand::Copy(l) | Operand::Move(l) = arg {
                                     let origin = ref_sources.get(l).copied().unwrap_or(*l);
@@ -497,10 +525,10 @@ impl BorrowChecker {
             }
             match &block.terminator {
                 Some(Terminator::SwitchInt(op, _, _)) => {
-                    self.check_operand(op, &mut initialized, mir, active_borrows, node);
+                    self.check_operand(op, &mut initialized, mir, active_borrows, node, None);
                 }
                 Some(Terminator::Return(Some(op))) => {
-                    self.check_operand(op, &mut initialized, mir, active_borrows, node);
+                    self.check_operand(op, &mut initialized, mir, active_borrows, node, None);
                     if let Operand::Move(ret_local) | Operand::Copy(ret_local) = op {
                         if let Some(&target) = ref_sources.get(ret_local) {
                             if target.0 >= mir.arg_count {
@@ -529,14 +557,15 @@ impl BorrowChecker {
         mir: &MirBody,
         active_borrows: &FxHashMap<Local, Vec<ActiveBorrow>>,
         block: izel_mir::BlockId,
+        inst_idx: Option<usize>,
     ) {
         match rvalue {
-            Rvalue::Use(op) => self.check_operand(op, initialized, mir, active_borrows, block),
+            Rvalue::Use(op) => self.check_operand(op, initialized, mir, active_borrows, block, inst_idx),
             Rvalue::Binary(_, l, r) => {
-                self.check_operand(l, initialized, mir, active_borrows, block);
-                self.check_operand(r, initialized, mir, active_borrows, block);
+                self.check_operand(l, initialized, mir, active_borrows, block, inst_idx);
+                self.check_operand(r, initialized, mir, active_borrows, block, inst_idx);
             }
-            Rvalue::Unary(_, op) => self.check_operand(op, initialized, mir, active_borrows, block),
+            Rvalue::Unary(_, op) => self.check_operand(op, initialized, mir, active_borrows, block, inst_idx),
             Rvalue::Ref(local, _) => {
                 if !initialized.contains(local) {
                     let name = mir
@@ -560,6 +589,7 @@ impl BorrowChecker {
         mir: &MirBody,
         active_borrows: &FxHashMap<Local, Vec<ActiveBorrow>>,
         block: izel_mir::BlockId,
+        inst_idx: Option<usize>,
     ) {
         match op {
             Operand::Move(local) | Operand::Copy(local) => {
@@ -575,17 +605,21 @@ impl BorrowChecker {
 
                 // Check if moving borrowed data or reading mutably borrowed data
                 if let Some(borrows) = active_borrows.get(local) {
+                    let is_live_at_point = |b: &ActiveBorrow| {
+                        b.region.contains(&block)
+                            && match inst_idx {
+                                Some(idx) if block == b.origin_block => idx > b.origin_inst,
+                                _ => true,
+                            }
+                    };
                     if let Operand::Move(_) = op {
-                        if borrows.iter().any(|b| b.region.contains(&block)) {
+                        if borrows.iter().any(is_live_at_point) {
                             self.errors.push(format!(
                                 "Cannot move {} because it is currently borrowed",
                                 local_decl.name
                             ));
                         }
-                    } else if borrows
-                        .iter()
-                        .any(|b| b.is_mut && b.region.contains(&block))
-                    {
+                    } else if borrows.iter().any(|b| b.is_mut && is_live_at_point(b)) {
                         self.errors.push(format!(
                             "Cannot read {} because it is currently mutably borrowed",
                             local_decl.name

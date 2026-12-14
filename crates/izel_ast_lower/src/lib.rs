@@ -1058,7 +1058,35 @@ impl<'a> Lowerer<'a> {
         }
 
         if is_variant_or_struct {
-            let fields = Vec::new();
+            let mut fields = Vec::new();
+            let mut pending_field: Option<String> = None;
+            let mut in_braces = false;
+            for child in &node.children {
+                match child {
+                    SyntaxElement::Token(t) if t.kind == TokenKind::OpenBrace => {
+                        in_braces = true;
+                    }
+                    SyntaxElement::Token(t) if t.kind == TokenKind::CloseBrace => {
+                        if let Some(fname) = pending_field.take() {
+                            fields.push((fname.clone(), ast::Pattern::Ident(fname, false, t.span)));
+                        }
+                        in_braces = false;
+                    }
+                    SyntaxElement::Token(t) if in_braces && t.kind == TokenKind::Ident => {
+                        if let Some(prev) = pending_field.take() {
+                            fields.push((prev.clone(), ast::Pattern::Ident(prev, false, t.span)));
+                        }
+                        pending_field = Some(self.source[t.span.lo.0 as usize..t.span.hi.0 as usize].to_string());
+                    }
+                    SyntaxElement::Node(n) if in_braces && n.kind == NodeKind::Pattern => {
+                        let pat = self.lower_pattern(n);
+                        if let Some(fname) = pending_field.take() {
+                            fields.push((fname, pat));
+                        }
+                    }
+                    _ => {}
+                }
+            }
             return ast::Pattern::Struct {
                 path: ast::Type::Prim(name),
                 fields,

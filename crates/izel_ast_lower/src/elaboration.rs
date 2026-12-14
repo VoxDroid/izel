@@ -28,11 +28,19 @@ pub fn elaborate_dual(dual: &mut ast::Dual) -> Option<ast::Item> {
         encode_fn = Some(encode);
         decode_fn = Some(decode);
     } else if let (Some(encode), None) = (&encode_fn, &decode_fn) {
-        let decode = derive_decode_from_encode(encode);
+        let decode = if let Some(s) = &shape {
+            derive_decode_from_shape(s)
+        } else {
+            derive_decode_from_encode(encode)
+        };
         dual.items.push(ast::Item::Forge(decode.clone()));
         decode_fn = Some(decode);
     } else if let (None, Some(decode)) = (&encode_fn, &decode_fn) {
-        let encode = derive_encode_from_decode(decode);
+        let encode = if let Some(s) = &shape {
+            derive_encode_from_shape(s)
+        } else {
+            derive_encode_from_decode(decode)
+        };
         dual.items.push(ast::Item::Forge(encode.clone()));
         encode_fn = Some(encode);
     }
@@ -82,8 +90,12 @@ fn derive_encode_from_shape(shape: &ast::Shape) -> ast::Forge {
                     label: None,
                     value: ast::Expr::Call(
                         Box::new(ast::Expr::Member(
-                            Box::new(ast::Expr::Ident("self".to_string(), span)),
-                            field.name.clone(),
+                            Box::new(ast::Expr::Member(
+                                Box::new(ast::Expr::Ident("self".to_string(), span)),
+                                field.name.clone(),
+                                span,
+                            )),
+                            "encode".to_string(),
                             span,
                         )),
                         vec![],

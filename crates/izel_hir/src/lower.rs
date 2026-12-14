@@ -224,9 +224,14 @@ impl<'a> HirLowerer<'a> {
                     };
                     let mut all_args = Vec::with_capacity(args.len() + 1);
                     let mut receiver_hir = self.lower_expr(receiver);
+                    let receiver_is_ptr = matches!(
+                        &receiver_hir,
+                        HirExpr::Ident(_, _, Type::Pointer(..), _)
+                            | HirExpr::Unary(ast::UnaryOp::Ref(_), _, _)
+                    );
                     let should_borrow_receiver = match &method_ty {
                         Type::Function { params, .. } => {
-                            matches!(params.first(), Some(Type::Pointer(..)))
+                            !receiver_is_ptr && matches!(params.first(), Some(Type::Pointer(..)))
                         }
                         Type::Error => {
                             let is_zone_alloc = matches!(
