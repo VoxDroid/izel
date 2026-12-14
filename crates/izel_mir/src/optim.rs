@@ -1034,6 +1034,14 @@ impl Tco {
     }
 
     pub fn run_for_name(body: &mut MirBody, fn_name: &str) -> bool {
+        let has_zone = body.blocks.node_weights().any(|bb| {
+            bb.instructions
+                .iter()
+                .any(|inst| matches!(inst, Instruction::ZoneEnter(_)))
+        });
+        if has_zone {
+            return false;
+        }
         let mut changed = false;
         let entry = body.entry;
         let block_ids: Vec<BlockId> = body.blocks.node_indices().collect();

@@ -1216,3 +1216,33 @@ fn mir_lowers_short_circuit_and_or_and_copyable_witness() {
         "expected Witness<Adt> params to lower as Operand::Copy"
     );
 }
+
+#[test]
+fn tco_skips_function_with_zone_enter() {
+    let mut body = MirBody::new();
+    body.arg_count = 1;
+    body.locals.push(LocalData {
+        name: "n".to_string(),
+        ty: Type::Error,
+    });
+    body.locals.push(LocalData {
+        name: "res".to_string(),
+        ty: Type::Error,
+    });
+    let entry = body.entry;
+    body.blocks[entry]
+        .instructions
+        .push(Instruction::ZoneEnter("scratch".to_string()));
+    body.blocks[entry].instructions.push(Instruction::Call(
+        Some(Local(1)),
+        "zone_rec".to_string(),
+        vec![Operand::Copy(Local(0))],
+    ));
+    body.blocks[entry].terminator = Some(Terminator::Return(Some(Operand::Copy(Local(1)))));
+
+    let changed = izel_mir::optim::Tco::run_for_name(&mut body, "zone_rec");
+    assert!(
+        !changed,
+        "TCO must not rewrite functions containing ZoneEnter"
+    );
+}
