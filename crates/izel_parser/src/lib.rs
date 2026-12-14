@@ -717,11 +717,7 @@ impl Parser {
                     res = SyntaxNode::new(NodeKind::Type, ty_children);
                 }
 
-                if self.peek_non_trivia_kind() == TokenKind::Bang {
-                    let trivia = self.eat_trivia();
-                    if !trivia.is_empty() {
-                        res.children.extend(trivia);
-                    }
+                if self.current_kind() == TokenKind::Bang {
                     res = self.parse_postfix_bang(res);
                 }
 
@@ -2086,6 +2082,46 @@ forge main() -> i32 {
                 NodeKind::OptionalType
             ]
         );
+    }
+
+    #[test]
+    fn test_return_type_does_not_steal_function_effect_annotation() {
+        let src = "forge f() -> void !io { give 0 }";
+        let mut lexer = izel_lexer::lexer::Lexer::new(src, izel_span::SourceId(0));
+        let mut tokens = Vec::new();
+        loop {
+            let tok = lexer.next_token();
+            let is_eof = tok.kind == TokenKind::Eof;
+            tokens.push(tok);
+            if is_eof {
+                break;
+            }
+        }
+        let mut parser = Parser::new(tokens, src.to_string());
+        let root = parser.parse_source_file();
+        let has_error = root
+            .children
+            .iter()
+            .any(|c| matches!(c, SyntaxElement::Node(n) if n.kind == NodeKind::Error));
+        assert!(!has_error, "unexpected Error node in CST: {:#?}", root);
+        let forge = root
+            .children
+            .iter()
+            .find_map(|c| match c {
+                SyntaxElement::Node(n) if n.kind == NodeKind::ForgeDecl => Some(n),
+                _ => None,
+            })
+            .expect("expected ForgeDecl");
+        let has_effect = forge
+            .children
+            .iter()
+            .any(|c| matches!(c, SyntaxElement::Node(n) if n.kind == NodeKind::Effect));
+        let has_block = forge
+            .children
+            .iter()
+            .any(|c| matches!(c, SyntaxElement::Node(n) if n.kind == NodeKind::Block));
+        assert!(has_effect, "expected NodeKind::Effect on ForgeDecl");
+        assert!(has_block, "expected NodeKind::Block on ForgeDecl");
     }
 
     #[test]

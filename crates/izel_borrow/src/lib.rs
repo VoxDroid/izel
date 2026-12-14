@@ -528,6 +528,7 @@ impl BorrowChecker {
                                 }
                             }
                             initialized.insert(*p);
+                            ref_sources.remove(p);
 
                             if let Some(current_zone) = active_zones.last() {
                                 if let Some(local_decl) = mir.locals.get(p.0) {

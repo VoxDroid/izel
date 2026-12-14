@@ -908,6 +908,13 @@ impl Inline {
             if in_degree != 1 {
                 continue;
             }
+            if body.blocks[dst]
+                .instructions
+                .iter()
+                .any(|i| matches!(i, Instruction::Phi(_, _)))
+            {
+                continue;
+            }
             let dst_instrs = std::mem::take(&mut body.blocks[dst].instructions);
             let dst_term = body.blocks[dst].terminator.take();
             if dst_term.is_none() && dst_instrs.is_empty() {

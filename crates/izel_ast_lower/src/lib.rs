@@ -1059,7 +1059,7 @@ impl<'a> Lowerer<'a> {
 
         if is_variant_or_struct {
             let mut fields = Vec::new();
-            let mut pending_field: Option<String> = None;
+            let mut pending_field: Option<(String, Span)> = None;
             let mut in_braces = false;
             for child in &node.children {
                 match child {
@@ -1067,22 +1067,23 @@ impl<'a> Lowerer<'a> {
                         in_braces = true;
                     }
                     SyntaxElement::Token(t) if t.kind == TokenKind::CloseBrace => {
-                        if let Some(fname) = pending_field.take() {
-                            fields.push((fname.clone(), ast::Pattern::Ident(fname, false, t.span)));
+                        if let Some((fname, fspan)) = pending_field.take() {
+                            fields.push((fname.clone(), ast::Pattern::Ident(fname, false, fspan)));
                         }
                         in_braces = false;
                     }
                     SyntaxElement::Token(t) if in_braces && t.kind == TokenKind::Ident => {
-                        if let Some(prev) = pending_field.take() {
-                            fields.push((prev.clone(), ast::Pattern::Ident(prev, false, t.span)));
+                        if let Some((prev, pspan)) = pending_field.take() {
+                            fields.push((prev.clone(), ast::Pattern::Ident(prev, false, pspan)));
                         }
-                        pending_field = Some(
+                        pending_field = Some((
                             self.source[t.span.lo.0 as usize..t.span.hi.0 as usize].to_string(),
-                        );
+                            t.span,
+                        ));
                     }
                     SyntaxElement::Node(n) if in_braces && n.kind == NodeKind::Pattern => {
                         let pat = self.lower_pattern(n);
-                        if let Some(fname) = pending_field.take() {
+                        if let Some((fname, _)) = pending_field.take() {
                             fields.push((fname, pat));
                         }
                     }
@@ -1373,29 +1374,32 @@ impl<'a> Lowerer<'a> {
                 }
             }
             NodeKind::CallExpr => {
-                let target_node = &node.children[0];
+                let Some(target_node) = node.children.first() else {
+                    return ast::Expr::Literal(ast::Literal::Nil);
+                };
                 let target = self.lower_element(target_node);
                 let mut args = Vec::new();
 
                 // Detect Witness::new() or Witness<P>::new()
                 if let SyntaxElement::Node(n) = target_node {
                     if n.kind == NodeKind::MemberExpr {
-                        let obj_node = &n.children[0];
-                        let mut member_name = String::new();
-                        for child in &n.children {
-                            if let SyntaxElement::Token(t) = child {
-                                if t.kind == TokenKind::Ident {
-                                    member_name = self.source
-                                        [t.span.lo.0 as usize..t.span.hi.0 as usize]
-                                        .to_string();
+                        if let Some(obj_node) = n.children.first() {
+                            let mut member_name = String::new();
+                            for child in &n.children {
+                                if let SyntaxElement::Token(t) = child {
+                                    if t.kind == TokenKind::Ident {
+                                        member_name = self.source
+                                            [t.span.lo.0 as usize..t.span.hi.0 as usize]
+                                            .to_string();
+                                    }
                                 }
                             }
-                        }
 
-                        if member_name == "new" {
-                            let obj_type = self.lower_element_type(obj_node);
-                            if let ast::Type::Witness(arg) = obj_type {
-                                return ast::Expr::WitnessNew(arg);
+                            if member_name == "new" {
+                                let obj_type = self.lower_element_type(obj_node);
+                                if let ast::Type::Witness(arg) = obj_type {
+                                    return ast::Expr::WitnessNew(arg);
+                                }
                             }
                         }
                     }
@@ -1433,7 +1437,10 @@ impl<'a> Lowerer<'a> {
                 ast::Expr::Index(Box::new(base), Box::new(index))
             }
             NodeKind::MemberExpr => {
-                let target = self.lower_element(&node.children[0]);
+                let Some(first_child) = node.children.first() else {
+                    return ast::Expr::Literal(ast::Literal::Nil);
+                };
+                let target = self.lower_element(first_child);
                 let mut name = String::new();
                 let mut is_optional = false;
                 for child in &node.children {
@@ -1634,7 +1641,10 @@ impl<'a> Lowerer<'a> {
                 }
             }
             NodeKind::StructLiteral => {
-                let path = self.lower_element_type(&node.children[0]);
+                let Some(first_child) = node.children.first() else {
+                    return ast::Expr::Literal(ast::Literal::Nil);
+                };
+                let path = self.lower_element_type(first_child);
                 let mut fields = Vec::new();
                 let mut current_field = None;
                 let mut state = 0; // 0: looking for field name, 1: looking for colon, 2: looking for expr
@@ -1844,7 +1854,7 @@ impl<'a> Lowerer<'a> {
                     span: Span::dummy(),
                 },
                 ast::Arm {
-                    pattern: ast::Pattern::Ident("None".to_string(), false, Span::dummy()),
+                    pattern: ast::Pattern::Variant("None".to_string(), vec![]),
                     guard: None,
                     body: rhs.clone(),
                     span: Span::dummy(),

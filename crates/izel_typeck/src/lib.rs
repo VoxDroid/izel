@@ -2066,7 +2066,7 @@ impl TypeChecker {
             (EffectSet::Concrete(v), EffectSet::Row(vals, tail))
             | (EffectSet::Row(vals, tail), EffectSet::Concrete(v)) => {
                 for e in vals {
-                    if !v.contains(e) {
+                    if *e != Effect::Pure && !v.contains(e) {
                         return false;
                     }
                 }
@@ -2102,6 +2102,9 @@ impl TypeChecker {
     }
 
     fn add_single_effect(&mut self, current: &EffectSet, e: Effect) {
+        if e == Effect::Pure {
+            return;
+        }
         let current = self.prune_effects(current);
         match current {
             EffectSet::Var(id) => {
@@ -4841,6 +4844,24 @@ mod tests {
             typeck.diagnostics
         );
     }
+    #[test]
+    fn test_pure_call_inside_effectful_forge_unifies_cleanly() {
+        let mut checker = TypeChecker::new();
+        let pure_set = EffectSet::Concrete(vec![Effect::Pure]);
+        let io_set = EffectSet::Concrete(vec![Effect::IO]);
+        let inferred = checker.new_effect_var();
+        checker.accumulate_effects(&inferred, &pure_set);
+        assert!(
+            checker.unify_effects(&inferred, &io_set),
+            "pure call accumulated into inferred row must unify with !io declared effect"
+        );
+        let row_with_pure = EffectSet::Row(vec![Effect::Pure], Box::new(checker.new_effect_var()));
+        assert!(
+            checker.unify_effects(&io_set, &row_with_pure),
+            "Row([Pure], tail) must unify with Concrete([IO])"
+        );
+    }
+
     #[test]
     fn test_effect_inference_and_verification() {
         let mut tc = TypeChecker::new();
