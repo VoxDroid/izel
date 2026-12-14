@@ -169,7 +169,13 @@ impl MirLowerer {
 
     fn lower_block(&mut self, block: &HirBlock) -> Rvalue {
         for stmt in &block.stmts {
+            if self.body.blocks[self.current_block].terminator.is_some() {
+                return Rvalue::Use(Operand::Constant(Constant::Bool(false)));
+            }
             self.lower_stmt(stmt);
+        }
+        if self.body.blocks[self.current_block].terminator.is_some() {
+            return Rvalue::Use(Operand::Constant(Constant::Bool(false)));
         }
         if let Some(expr) = &block.expr {
             self.lower_expr(expr)

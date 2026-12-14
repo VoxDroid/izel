@@ -219,4 +219,23 @@ mod tests {
             vec![TokenKind::Char { terminated: true }]
         );
     }
+
+    #[test]
+    fn test_empty_int_prefixes_set_empty_int_true() {
+        for (src, expected_base) in [
+            ("0x", Base::Hexadecimal),
+            ("0b", Base::Binary),
+            ("0o", Base::Octal),
+        ] {
+            let tok = crate::lexer::Lexer::new(src, izel_span::SourceId(0)).next_token();
+            assert_eq!(
+                tok.kind,
+                TokenKind::Int {
+                    base: expected_base,
+                    empty_int: true
+                },
+                "failed for {src}"
+            );
+        }
+    }
 }

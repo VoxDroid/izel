@@ -314,8 +314,18 @@ impl<'a> Lexer<'a> {
             }
         }
 
+        let mut has_digits = base == Base::Decimal;
         self.cursor.eat_while(|c| {
-            c.is_ascii_digit() || c == '_' || (base == Base::Hexadecimal && c.is_ascii_hexdigit())
+            let is_digit = match base {
+                Base::Binary => matches!(c, '0' | '1'),
+                Base::Octal => matches!(c, '0'..='7'),
+                Base::Decimal => c.is_ascii_digit(),
+                Base::Hexadecimal => c.is_ascii_hexdigit(),
+            };
+            if is_digit {
+                has_digits = true;
+            }
+            is_digit || c == '_'
         });
 
         if base == Base::Decimal
@@ -328,7 +338,7 @@ impl<'a> Lexer<'a> {
         } else {
             TokenKind::Int {
                 base,
-                empty_int: false,
+                empty_int: !has_digits,
             }
         }
     }

@@ -42,6 +42,7 @@ pub struct TypeChecker {
     pub shape_invariants: FxHashMap<String, Vec<ast::Expr>>,
     pub shape_layouts: FxHashMap<String, ShapeLayout>,
     pub shape_fields: FxHashMap<DefId, Vec<(String, Type)>>,
+    pub adt_names: FxHashMap<DefId, String>,
     next_adt_id: usize,
     pub custom_error_types: std::collections::HashSet<String>,
     pub derived_weaves: FxHashMap<String, std::collections::HashSet<String>>,
@@ -90,6 +91,7 @@ impl TypeChecker {
             shape_invariants: FxHashMap::default(),
             shape_layouts: FxHashMap::default(),
             shape_fields: FxHashMap::default(),
+            adt_names: FxHashMap::default(),
             next_adt_id: 100_000,
             custom_error_types: std::collections::HashSet::default(),
             derived_weaves: FxHashMap::default(),
@@ -938,9 +940,13 @@ impl TypeChecker {
                         if let Some(impls) = self.trait_impls.get(&weave_name) {
                             for (existing_ty, _) in impls {
                                 if existing_ty == &target {
-                                    eprintln!(
-                                        "Error: Duplicate implementation of weave {} for type {:?}",
-                                        weave_name, target
+                                    self.diagnostics.push(
+                                        izel_diagnostics::Diagnostic::error().with_message(
+                                            format!(
+                                            "Duplicate implementation of weave {} for type {:?}",
+                                            weave_name, target
+                                        ),
+                                        ),
                                     );
                                     self.current_self = old_self;
                                     return;
@@ -953,7 +959,12 @@ impl TypeChecker {
                             matches!(self.prune(&target), Type::Adt(_) | Type::Static(_));
 
                         if !weave_is_local && !type_is_local {
-                            eprintln!("Error: Orphan rule violation: Cannot implement foreign weave {} for foreign type {:?}", weave_name, target);
+                            self.diagnostics.push(
+                                izel_diagnostics::Diagnostic::error().with_message(format!(
+                                    "Orphan rule violation: Cannot implement foreign weave {} for foreign type {:?}",
+                                    weave_name, target
+                                )),
+                            );
                             self.current_self = old_self;
                             return;
                         }
@@ -1093,6 +1104,7 @@ impl TypeChecker {
                     .map(|f| (f.name.clone(), self.lower_ast_type(&f.ty)))
                     .collect();
                 self.shape_fields.insert(adt_id, lowered_fields);
+                self.adt_names.insert(adt_id, s.name.clone());
                 let ty = Type::Adt(adt_id);
                 self.pop_scope();
 
@@ -1126,7 +1138,18 @@ impl TypeChecker {
                         bounds.push((gp.name.clone(), b.clone()));
                     }
                 }
-                let ty = Type::Adt(DefId(0));
+                let adt_id = self
+                    .span_to_def
+                    .read()
+                    .unwrap()
+                    .get(&d.span)
+                    .copied()
+                    .unwrap_or_else(|| {
+                        self.next_adt_id += 1;
+                        DefId(self.next_adt_id)
+                    });
+                self.adt_names.insert(adt_id, d.name.clone());
+                let ty = Type::Adt(adt_id);
                 self.pop_scope();
 
                 let mut scheme = self.generalize(&ty);
@@ -1168,7 +1191,18 @@ impl TypeChecker {
                     self.custom_error_types.insert(s.name.clone());
                 }
 
-                let mut scheme = self.generalize(&Type::Adt(DefId(0)));
+                let adt_id = self
+                    .span_to_def
+                    .read()
+                    .unwrap()
+                    .get(&s.span)
+                    .copied()
+                    .unwrap_or_else(|| {
+                        self.next_adt_id += 1;
+                        DefId(self.next_adt_id)
+                    });
+                self.adt_names.insert(adt_id, s.name.clone());
+                let mut scheme = self.generalize(&Type::Adt(adt_id));
                 scheme.visibility = s.visibility.clone();
                 self.define_scheme(s.name.clone(), scheme.clone());
                 if let Some(def_id) = self.span_to_def.read().unwrap().get(&s.span) {
@@ -1936,6 +1970,8 @@ impl TypeChecker {
                 self.unify_effects(e1, e2)
             }
             (Type::Adt(id1), Type::Adt(id2)) => id1 == id2,
+            (Type::Pointer(..), Type::Prim(PrimType::None))
+            | (Type::Prim(PrimType::None), Type::Pointer(..)) => true,
             (Type::Predicate(e1), Type::Predicate(e2)) => {
                 use izel_parser::ast::AlphaEq;
                 e1.alpha_eq(e2)
@@ -2012,17 +2048,8 @@ impl TypeChecker {
             (EffectSet::Var(id), other) => self.bind_effect_var(*id, other.clone()),
             (other, EffectSet::Var(id)) => self.bind_effect_var(*id, other.clone()),
             (EffectSet::Concrete(v1), EffectSet::Concrete(v2)) => {
-                // Actual effects (v1) must be a subset of declared effects (v2)
-                // Modulo Pure/empty which are always compatible
-                let v1_has_pure = v1.contains(&Effect::Pure);
-                let v2_has_pure = v2.contains(&Effect::Pure);
-                if (v1.is_empty() || v1_has_pure) && (v2.is_empty() || v2_has_pure) {
-                    return true;
-                }
-
                 let v1_eff: Vec<_> = v1.iter().filter(|e| **e != Effect::Pure).collect();
                 let v2_eff: Vec<_> = v2.iter().filter(|e| **e != Effect::Pure).collect();
-
                 for e in v1_eff {
                     if !v2_eff.contains(&e) {
                         return false;
@@ -2038,11 +2065,8 @@ impl TypeChecker {
             }
             (EffectSet::Concrete(v), EffectSet::Row(vals, tail))
             | (EffectSet::Row(vals, tail), EffectSet::Concrete(v)) => {
-                if v.contains(&Effect::Pure) && vals.is_empty() {
-                    return true;
-                }
                 for e in vals {
-                    if !v.contains(e) {
+                    if *e != Effect::Pure && !v.contains(e) {
                         return false;
                     }
                 }
@@ -2078,6 +2102,9 @@ impl TypeChecker {
     }
 
     fn add_single_effect(&mut self, current: &EffectSet, e: Effect) {
+        if e == Effect::Pure {
+            return;
+        }
         let current = self.prune_effects(current);
         match current {
             EffectSet::Var(id) => {
@@ -2099,7 +2126,7 @@ impl TypeChecker {
     pub fn has_effect(&self, set: &EffectSet, target: &Effect) -> bool {
         let set = self.prune_effects(set);
         match set {
-            EffectSet::Concrete(v) => v.contains(target) || v.contains(&Effect::Pure),
+            EffectSet::Concrete(v) => v.contains(target),
             EffectSet::Row(vals, tail) => vals.contains(target) || self.has_effect(&tail, target),
             EffectSet::Var(_) => false,
             EffectSet::Param(_) => false,
@@ -2238,7 +2265,15 @@ impl TypeChecker {
                     | ast::BinaryOp::Gt
                     | ast::BinaryOp::Le
                     | ast::BinaryOp::Ge => {
-                        self.unify(&lt, &rt);
+                        if !self.unify(&lt, &rt) {
+                            self.diagnostics.push(
+                                izel_diagnostics::Diagnostic::error().with_message(format!(
+                                    "Type mismatch in comparison: {:?} vs {:?}",
+                                    self.prune(&lt),
+                                    self.prune(&rt)
+                                )),
+                            );
+                        }
                         Type::Prim(PrimType::Bool)
                     }
                     _ => {
@@ -2260,12 +2295,43 @@ impl TypeChecker {
                 let it = self.infer_expr(inner);
                 match op {
                     ast::UnaryOp::Neg => {
-                        self.unify(&it, &Type::Prim(PrimType::I32));
-                        it
+                        let pruned = self.prune(&it);
+                        match pruned {
+                            Type::Prim(
+                                PrimType::I8
+                                | PrimType::I16
+                                | PrimType::I32
+                                | PrimType::I64
+                                | PrimType::I128
+                                | PrimType::F32
+                                | PrimType::F64,
+                            )
+                            | Type::Error => pruned,
+                            Type::Var(_) => {
+                                self.unify(&it, &Type::Prim(PrimType::I32));
+                                self.prune(&it)
+                            }
+                            other => {
+                                self.diagnostics.push(
+                                    izel_diagnostics::Diagnostic::error().with_message(format!(
+                                        "Unary negation requires numeric operand, found {:?}",
+                                        other
+                                    )),
+                                );
+                                Type::Error
+                            }
+                        }
                     }
                     ast::UnaryOp::Not => {
-                        self.unify(&it, &Type::Prim(PrimType::Bool));
-                        it
+                        if !self.unify(&it, &Type::Prim(PrimType::Bool)) {
+                            self.diagnostics.push(
+                                izel_diagnostics::Diagnostic::error().with_message(format!(
+                                    "Logical negation requires bool operand, found {:?}",
+                                    self.prune(&it)
+                                )),
+                            );
+                        }
+                        Type::Prim(PrimType::Bool)
                     }
                     ast::UnaryOp::Ref(m) => {
                         Type::Pointer(Box::new(it), *m, type_system::Lifetime::Anonymous(0))
@@ -2275,7 +2341,7 @@ impl TypeChecker {
                         match pruned_it {
                             Type::Pointer(inner, _, _) => *inner,
                             Type::Error => Type::Error,
-                            _ => {
+                            Type::Var(_) => {
                                 let res = self.new_var();
                                 self.unify(
                                     &it,
@@ -2286,6 +2352,15 @@ impl TypeChecker {
                                     ),
                                 );
                                 res
+                            }
+                            other => {
+                                self.diagnostics.push(
+                                    izel_diagnostics::Diagnostic::error().with_message(format!(
+                                        "Cannot dereference non-pointer type {:?}",
+                                        other
+                                    )),
+                                );
+                                Type::Error
                             }
                         }
                     }
@@ -2765,6 +2840,9 @@ impl TypeChecker {
                 }
                 .to_string(),
             ),
+            Type::Adt(id) => self.adt_names.get(&id).cloned(),
+            Type::Pointer(inner, _, _) => self.method_target_name(&inner),
+            Type::Slice(_) => Some("slice".to_string()),
             _ => None,
         }
     }
@@ -3140,6 +3218,8 @@ impl TypeChecker {
             Type::Optional(inner)
             | Type::Cascade(inner)
             | Type::Pointer(inner, _, _)
+            | Type::Slice(inner)
+            | Type::Witness(inner)
             | Type::BuiltinWitness(_, inner) => {
                 self.find_gen_vars(
                     &inner,
@@ -3245,10 +3325,19 @@ impl TypeChecker {
         }
 
         if let Some(impls) = self.trait_impls.get(weave_name) {
-            // Check whether any registered impl target matches the pruned type.
             for (impl_ty, _) in impls {
-                // Compare directly against registered impl targets.
                 if impl_ty == &ty {
+                    return;
+                }
+            }
+        }
+        if let Type::Adt(id) = ty {
+            if let Some(name) = self.adt_names.get(&id) {
+                if self
+                    .derived_weaves
+                    .get(name)
+                    .is_some_and(|ws| ws.iter().any(|w| w == weave_name))
+                {
                     return;
                 }
             }
@@ -3296,6 +3385,18 @@ impl TypeChecker {
                 effects: self.substitute_effects(effects, effect_mapping),
             },
             Type::Optional(inner) => Type::Optional(Box::new(self.substitute_scheme(
+                inner,
+                mapping,
+                effect_mapping,
+                name_mapping,
+            ))),
+            Type::Slice(inner) => Type::Slice(Box::new(self.substitute_scheme(
+                inner,
+                mapping,
+                effect_mapping,
+                name_mapping,
+            ))),
+            Type::Witness(inner) => Type::Witness(Box::new(self.substitute_scheme(
                 inner,
                 mapping,
                 effect_mapping,
@@ -4744,6 +4845,24 @@ mod tests {
         );
     }
     #[test]
+    fn test_pure_call_inside_effectful_forge_unifies_cleanly() {
+        let mut checker = TypeChecker::new();
+        let pure_set = EffectSet::Concrete(vec![Effect::Pure]);
+        let io_set = EffectSet::Concrete(vec![Effect::IO]);
+        let inferred = checker.new_effect_var();
+        checker.accumulate_effects(&inferred, &pure_set);
+        assert!(
+            checker.unify_effects(&inferred, &io_set),
+            "pure call accumulated into inferred row must unify with !io declared effect"
+        );
+        let row_with_pure = EffectSet::Row(vec![Effect::Pure], Box::new(checker.new_effect_var()));
+        assert!(
+            checker.unify_effects(&io_set, &row_with_pure),
+            "Row([Pure], tail) must unify with Concrete([IO])"
+        );
+    }
+
+    #[test]
     fn test_effect_inference_and_verification() {
         let mut tc = TypeChecker::new();
         use izel_span::Span;
@@ -5675,7 +5794,7 @@ mod tests {
             Box::new(EffectSet::Concrete(vec![Effect::Pure]))
         )));
 
-        assert!(tc.has_effect(&EffectSet::Concrete(vec![Effect::Pure]), &Effect::IO));
+        assert!(!tc.has_effect(&EffectSet::Concrete(vec![Effect::Pure]), &Effect::IO));
         assert!(!tc.has_effect(&EffectSet::Param("E".to_string()), &Effect::IO));
     }
 

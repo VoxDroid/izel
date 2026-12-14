@@ -307,6 +307,46 @@ impl PipelineFusion {
         let mut changed = true;
         while changed {
             changed = false;
+            let mut use_counts: HashMap<Local, usize> = HashMap::new();
+            for b in body.blocks.node_weights() {
+                for instr in &b.instructions {
+                    let mut used = HashSet::new();
+                    match instr {
+                        Instruction::Assign(_, rv) => {
+                            collect_used_locals_rvalue(rv, &mut used);
+                        }
+                        Instruction::Call(_, _, args) => {
+                            for a in args {
+                                collect_used_locals_operand(a, &mut used);
+                            }
+                        }
+                        Instruction::Phi(_, incoming) => {
+                            for (_, l) in incoming {
+                                used.insert(*l);
+                            }
+                        }
+                        Instruction::Assert(op, _) => {
+                            collect_used_locals_operand(op, &mut used);
+                        }
+                        _ => {}
+                    }
+                    for l in used {
+                        *use_counts.entry(l).or_insert(0) += 1;
+                    }
+                }
+                if let Some(term) = &b.terminator {
+                    let mut used = HashSet::new();
+                    match term {
+                        Terminator::Return(Some(op)) | Terminator::SwitchInt(op, _, _) => {
+                            collect_used_locals_operand(op, &mut used);
+                        }
+                        _ => {}
+                    }
+                    for l in used {
+                        *use_counts.entry(l).or_insert(0) += 1;
+                    }
+                }
+            }
             for block in body.blocks.node_weights_mut() {
                 let mut i = 0;
                 while i + 1 < block.instructions.len() {
@@ -316,6 +356,10 @@ impl PipelineFusion {
                             Instruction::Call(dest, second_fn, second_args),
                         ) if is_combinator(first_fn)
                             && is_sink_or_combinator(second_fn)
+                            && use_counts.get(tmp).copied().unwrap_or(0) == 1
+                            && !second_args.iter().skip(1).any(
+                                |a| matches!(a, Operand::Copy(l) | Operand::Move(l) if l == tmp),
+                            )
                             && matches!(
                                 second_args.first(),
                                 Some(Operand::Copy(l) | Operand::Move(l)) if l == tmp
@@ -420,9 +464,13 @@ impl Licm {
 
             let mut loop_def_counts: HashMap<Local, usize> = HashMap::new();
             let mut outer_defs: HashSet<Local> = (0..body.arg_count).map(Local).collect();
+            let mut mut_ref_taken: HashSet<Local> = HashSet::new();
             for node in body.blocks.node_indices() {
                 let in_loop = loop_nodes.contains(&node);
                 for instr in &body.blocks[node].instructions {
+                    if let Instruction::Assign(_, Rvalue::Ref(target, true)) = instr {
+                        mut_ref_taken.insert(*target);
+                    }
                     match instr {
                         Instruction::Assign(l, _)
                         | Instruction::Phi(l, _)
@@ -457,8 +505,11 @@ impl Licm {
                             let mut used = HashSet::new();
                             collect_used_locals_rvalue(rv, &mut used);
                             !outer_defs.contains(dest)
+                                && !mut_ref_taken.contains(dest)
                                 && loop_def_counts.get(dest).copied().unwrap_or(0) == 1
-                                && used.iter().all(|l| !loop_def_counts.contains_key(l))
+                                && used.iter().all(|l| {
+                                    !loop_def_counts.contains_key(l) && !mut_ref_taken.contains(l)
+                                })
                         }
                         _ => false,
                     };
@@ -539,6 +590,14 @@ impl Gvn {
 
     pub fn run_changed(body: &mut MirBody) -> bool {
         let mut changed = false;
+        let mut mut_ref_taken: HashSet<Local> = HashSet::new();
+        for b in body.blocks.node_weights() {
+            for instr in &b.instructions {
+                if let Instruction::Assign(_, Rvalue::Ref(target, true)) = instr {
+                    mut_ref_taken.insert(*target);
+                }
+            }
+        }
         for block in body.blocks.node_weights_mut() {
             let mut table: HashMap<ValueKey, Local> = HashMap::new();
             for instr in &mut block.instructions {
@@ -564,7 +623,11 @@ impl Gvn {
                                 table.retain(|k, v| {
                                     *v != dst_local && !key_uses_local(k, dst_local)
                                 });
-                                table.insert(key, dst_local);
+                                if !key_uses_local(&key, dst_local)
+                                    && !mut_ref_taken.contains(&dst_local)
+                                {
+                                    table.insert(key, dst_local);
+                                }
                             }
                         } else {
                             table.retain(|k, v| *v != dst_local && !key_uses_local(k, dst_local));
@@ -574,9 +637,16 @@ impl Gvn {
                         let dst_local = *dst;
                         table.retain(|k, v| *v != dst_local && !key_uses_local(k, dst_local));
                     }
-                    Instruction::Call(Some(dst_local), _, _) => {
-                        let dst_local = *dst_local;
-                        table.retain(|k, v| *v != dst_local && !key_uses_local(k, dst_local));
+                    Instruction::Call(dst_opt, _, _) => {
+                        if let Some(dst_local) = *dst_opt {
+                            table.retain(|k, v| *v != dst_local && !key_uses_local(k, dst_local));
+                        }
+                        if !mut_ref_taken.is_empty() {
+                            table.retain(|k, v| {
+                                !mut_ref_taken.contains(v)
+                                    && !mut_ref_taken.iter().any(|l| key_uses_local(k, *l))
+                            });
+                        }
                     }
                     _ => {}
                 }
@@ -838,6 +908,13 @@ impl Inline {
             if in_degree != 1 {
                 continue;
             }
+            if body.blocks[dst]
+                .instructions
+                .iter()
+                .any(|i| matches!(i, Instruction::Phi(_, _)))
+            {
+                continue;
+            }
             let dst_instrs = std::mem::take(&mut body.blocks[dst].instructions);
             let dst_term = body.blocks[dst].terminator.take();
             if dst_term.is_none() && dst_instrs.is_empty() {
@@ -1056,8 +1133,24 @@ impl Tco {
             else {
                 continue;
             };
-            let is_self = callee == fn_name || callee.ends_with(&format!("::{}", fn_name));
+            let is_self = callee == fn_name;
             if !is_self || call_dest != ret_l || args.len() != body.arg_count {
+                continue;
+            }
+            let target_candidate = if body.blocks[entry].instructions.is_empty() {
+                if let Some(Terminator::Goto(hdr)) = body.blocks[entry].terminator {
+                    hdr
+                } else {
+                    entry
+                }
+            } else {
+                entry
+            };
+            if body.blocks[target_candidate]
+                .instructions
+                .iter()
+                .any(|i| matches!(i, Instruction::Phi(_, _)))
+            {
                 continue;
             }
             body.blocks[bid].instructions.pop();

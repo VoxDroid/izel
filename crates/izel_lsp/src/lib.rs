@@ -1109,11 +1109,19 @@ impl Backend {
                 Some("forge vec_new_in_zone(arena: ptr, cap: int) -> ptr (std/collections)")
             }
             "vec_len" => Some("forge vec_len(v: ptr) -> int (std/collections)"),
+            "vec_cap" => Some("forge vec_cap(v: ptr) -> int (std/collections)"),
+            "vec_is_empty" => Some("forge vec_is_empty(v: ptr) -> bool (std/collections)"),
             "vec_push" => Some("forge vec_push(v: ptr, val: int) -> bool (std/collections)"),
             "vec_get" => Some("forge vec_get(v: ptr, idx: int) -> int (std/collections)"),
+            "vec_set" => {
+                Some("forge vec_set(v: ptr, idx: int, val: int) -> bool (std/collections)")
+            }
             "vec_pop" => Some("forge vec_pop(v: ptr) -> int (std/collections)"),
+            "vec_clear" => Some("forge vec_clear(v: ptr) (std/collections)"),
             "vec_free" => Some("forge vec_free(v: ptr) (std/collections)"),
             "map_new" => Some("forge map_new(cap: int) -> ptr (std/collections)"),
+            "map_len" => Some("forge map_len(m: ptr) -> int (std/collections)"),
+            "map_cap" => Some("forge map_cap(m: ptr) -> int (std/collections)"),
             "map_put" => {
                 Some("forge map_put(m: ptr, key: int, val: int) -> bool (std/collections)")
             }
@@ -1124,8 +1132,20 @@ impl Backend {
                 Some("forge map_contains(m: ptr, key: int) -> bool (std/collections)")
             }
             "map_remove" => Some("forge map_remove(m: ptr, key: int) -> bool (std/collections)"),
-            "utf8_char_count" => Some("forge utf8_char_count(s: str) -> int (std/str)"),
+            "map_free" => Some("forge map_free(m: ptr) (std/collections)"),
+            "len" => Some("forge len(s: str) -> int (std/str)"),
+            "byte_at" => Some("forge byte_at(s: str, idx: int) -> int (std/str)"),
+            "is_empty" => Some("forge is_empty(s: str) -> bool (std/str)"),
+            "eq" => Some("forge eq(a: str, b: str) -> bool (std/str)"),
+            "starts_with" => Some("forge starts_with(s: str, prefix: str) -> bool (std/str)"),
+            "ends_with" => Some("forge ends_with(s: str, suffix: str) -> bool (std/str)"),
+            "contains" => Some("forge contains(s: str, needle: str) -> bool (std/str)"),
             "index_of" => Some("forge index_of(s: str, needle: str) -> int (std/str)"),
+            "count_byte" => Some("forge count_byte(s: str, needle_byte: int) -> int (std/str)"),
+            "is_ascii_whitespace" => Some("forge is_ascii_whitespace(b: int) -> bool (std/str)"),
+            "trim_start_offset" => Some("forge trim_start_offset(s: str) -> int (std/str)"),
+            "trim_end_offset" => Some("forge trim_end_offset(s: str) -> int (std/str)"),
+            "utf8_char_count" => Some("forge utf8_char_count(s: str) -> int (std/str)"),
             _ => None,
         }
     }
@@ -1139,8 +1159,10 @@ impl Backend {
 
         if let Some(ty) = &symbol.type_info {
             lines.push(format!("Type: {ty}"));
-        } else if let Some(sig) = Self::builtin_std_signature(&symbol.name) {
-            lines.push(format!("Signature: `{sig}`"));
+        } else if definitions.is_empty() {
+            if let Some(sig) = Self::builtin_std_signature(&symbol.name) {
+                lines.push(format!("Signature: `{sig}`"));
+            }
         }
 
         if !definitions.is_empty() {

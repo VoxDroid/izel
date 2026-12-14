@@ -192,10 +192,14 @@ async function loadPlayground() {
     runButton.addEventListener("click", run);
     if (inspectButton) {
       inspectButton.addEventListener("click", () => {
-        if (typeof wasm.inspect_ast === "function") {
-          output.textContent = wasm.inspect_ast(source.value);
-        } else {
-          output.textContent = wasm.repl_eval(source.value);
+        try {
+          if (typeof wasm.inspect_ast === "function") {
+            output.textContent = wasm.inspect_ast(source.value);
+          } else {
+            output.textContent = wasm.repl_eval(source.value);
+          }
+        } catch (error) {
+          output.textContent = `AST inspection failed:\n${String(error)}`;
         }
       });
     }

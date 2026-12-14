@@ -845,6 +845,61 @@ fn run_izel_with_args(args: &[String]) -> Result<(), String> {
     run_external(&bin_str, args)
 }
 
+type LockfilePackageEntry = (String, String, Option<String>, Option<String>);
+
+fn parse_lockfile_quoted_value(raw: &str) -> Option<String> {
+    let trimmed = raw.trim();
+    if let Some(rest) = trimmed.strip_prefix('"') {
+        let end = rest.find('"')?;
+        return Some(rest[..end].to_string());
+    }
+    None
+}
+
+fn parse_lockfile_packages(lock_content: &str) -> Result<Vec<LockfilePackageEntry>, String> {
+    let mut packages: Vec<LockfilePackageEntry> = Vec::new();
+    let mut current: Option<LockfilePackageEntry> = None;
+
+    for raw_line in lock_content.lines() {
+        let line = raw_line.trim();
+        if line.is_empty() || line.starts_with('#') {
+            continue;
+        }
+        if line == "[[package]]" || line == "[package]" {
+            if let Some(entry) = current.take() {
+                packages.push(entry);
+            }
+            current = Some((String::new(), String::new(), None, None));
+            continue;
+        }
+        if line.starts_with('[') {
+            if let Some(entry) = current.take() {
+                packages.push(entry);
+            }
+            continue;
+        }
+        if let Some((key, val)) = line.split_once('=') {
+            let key = key.trim();
+            let entry = current.get_or_insert_with(|| (String::new(), String::new(), None, None));
+            {
+                if let Some(parsed) = parse_lockfile_quoted_value(val) {
+                    match key {
+                        "name" => entry.0 = parsed,
+                        "version" => entry.1 = parsed,
+                        "source" => entry.2 = Some(parsed),
+                        "checksum" => entry.3 = Some(parsed),
+                        _ => {}
+                    }
+                }
+            }
+        }
+    }
+    if let Some(entry) = current.take() {
+        packages.push(entry);
+    }
+    Ok(packages)
+}
+
 fn verify_lockfile_integrity(project_root: &Path) -> Result<(), String> {
     let manifest_path = project_root.join("Izel.toml");
     let lock_path = project_root.join("Izel.lock");
@@ -856,19 +911,39 @@ fn verify_lockfile_integrity(project_root: &Path) -> Result<(), String> {
     let manifest = izel_pm::manifest::parse_manifest(&manifest_raw)?;
     let lock_content =
         fs::read_to_string(&lock_path).map_err(|e| format!("failed to read Izel.lock: {e}"))?;
-    let expected_name = format!("name = \"{}\"", manifest.package.name);
-    let expected_ver = format!("version = \"{}\"", manifest.package.version);
-    if !lock_content.contains(&expected_name) {
-        return Err(format!(
-            "Izel.lock package name mismatch (expected {})",
-            manifest.package.name
-        ));
+    let packages = parse_lockfile_packages(&lock_content)?;
+
+    if !manifest.package.name.is_empty() {
+        let matched = packages
+            .iter()
+            .find(|(name, _, _, _)| name == &manifest.package.name);
+        match matched {
+            None => {
+                return Err(format!(
+                    "Izel.lock missing root package entry '{}'",
+                    manifest.package.name
+                ));
+            }
+            Some((_, ver, _, _)) if ver != &manifest.package.version => {
+                return Err(format!(
+                    "Izel.lock package version mismatch for '{}': locked {} != manifest {}",
+                    manifest.package.name, ver, manifest.package.version
+                ));
+            }
+            Some(_) => {}
+        }
     }
-    if !lock_content.contains(&expected_ver) {
-        return Err(format!(
-            "Izel.lock package version mismatch (expected {})",
-            manifest.package.version
-        ));
+
+    for (name, version, source, checksum) in &packages {
+        if let (Some(src), Some(sum)) = (source, checksum) {
+            let expected = izel_pm::resolve::compute_package_checksum(name, version, src);
+            if sum != &expected {
+                return Err(format!(
+                    "Izel.lock checksum mismatch for '{}@{}': locked {} != expected {}",
+                    name, version, sum, expected
+                ));
+            }
+        }
     }
     Ok(())
 }
@@ -1774,6 +1849,33 @@ mod tests {
         .unwrap();
         let err = super::verify_lockfile_integrity(&dir).unwrap_err();
         assert!(err.contains("version mismatch"), "err: {err}");
+
+        // Cross-entry false positive: dep has 0.15.0 while root demo has 0.14.0 -> must fail.
+        fs::write(
+            dir.join("Izel.lock"),
+            "[[package]]\nname = \"demo\"\nversion = \"0.14.0\"\n[[package]]\nname = \"dep\"\nversion = \"0.15.0\"\n",
+        )
+        .unwrap();
+        let err2 = super::verify_lockfile_integrity(&dir).unwrap_err();
+        assert!(err2.contains("version mismatch"), "err2: {err2}");
+
+        // Checksum mismatch fails cleanly.
+        fs::write(
+            dir.join("Izel.lock"),
+            "[[package]]\nname = \"demo\"\nversion = \"0.15.0\"\nsource = \"registry\"\nchecksum = \"fnv1a64:0000000000000000\"\n",
+        )
+        .unwrap();
+        let err3 = super::verify_lockfile_integrity(&dir).unwrap_err();
+        assert!(err3.contains("checksum mismatch"), "err3: {err3}");
+
+        // Workspace manifest without [package] passes.
+        fs::write(dir.join("Izel.toml"), "[workspace]\nmembers = [\"a\"]\n").unwrap();
+        fs::write(
+            dir.join("Izel.lock"),
+            "[[package]]\nname = \"a\"\nversion = \"0.1.0\"\n",
+        )
+        .unwrap();
+        assert!(super::verify_lockfile_integrity(&dir).is_ok());
 
         let _ = fs::remove_dir_all(&dir);
     }

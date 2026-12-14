@@ -85,6 +85,7 @@ impl Parser {
             let kind = cur_tok.map(|t| t.kind).unwrap_or(TokenKind::Eof);
             let is_shift = cur_tok.is_some_and(|t| {
                 matches!(t.kind, TokenKind::Lt | TokenKind::Gt)
+                    && !(self.generic_arg_depth > 0 && t.kind == TokenKind::Gt)
                     && self
                         .tokens
                         .get(self.pos + offset + 1)
@@ -102,9 +103,9 @@ impl Parser {
                 break;
             }
 
-            // Consume the trivia we skipped
+            // Preserve the trivia we skipped on the LHS node so CST stays lossless
             for _ in 0..offset {
-                self.bump();
+                lhs.children.push(SyntaxElement::Token(self.bump()));
             }
 
             if kind == TokenKind::OpenParen {
