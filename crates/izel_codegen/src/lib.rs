@@ -2110,8 +2110,16 @@ impl<'ctx, 'a> Codegen<'ctx, 'a> {
                 let noalias_attr = self.context.create_enum_attribute(noalias_kind, 0);
                 function.add_attribute(inkwell::attributes::AttributeLoc::Return, noalias_attr);
                 let size = function.get_nth_param(0).unwrap().into_int_value();
+                let i64_ty = self.context.i64_type();
+                let size64 = if size.get_type().get_bit_width() < 64 {
+                    self.builder.build_int_z_extend(size, i64_ty, "malloc_sz")?
+                } else {
+                    size
+                };
                 let malloc = self.get_malloc()?;
-                let call = self.builder.build_call(malloc, &[size.into()], "malloc")?;
+                let call = self
+                    .builder
+                    .build_call(malloc, &[size64.into()], "malloc")?;
                 self.builder
                     .build_return(Some(&call.try_as_basic_value().left().unwrap()))?;
             }
@@ -2300,7 +2308,7 @@ impl<'ctx, 'a> Codegen<'ctx, 'a> {
                 let i64_ty = self.context.i64_type();
                 let ptr_ty = i8_ty.ptr_type(inkwell::AddressSpace::default());
                 let bad_sz = self.builder.build_int_compare(
-                    inkwell::IntPredicate::SLE,
+                    inkwell::IntPredicate::SLT,
                     size_i32,
                     i32_ty.const_zero(),
                     "bad_sz",
