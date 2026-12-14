@@ -12,7 +12,25 @@ impl ConstFold {
         let mut changed = false;
         for block in body.blocks.node_weights_mut() {
             for instr in &mut block.instructions {
-                if let Instruction::Assign(_, rv) = instr {
+                if let Instruction::Assign(dst, rv) = instr {
+                    let dst_ty = body.locals.get(dst.0).map(|l| &l.ty);
+                    let is_i32 = matches!(
+                        dst_ty,
+                        Some(Type::Prim(izel_typeck::type_system::PrimType::I32))
+                    );
+                    let is_i64 = matches!(
+                        dst_ty,
+                        Some(Type::Prim(izel_typeck::type_system::PrimType::I64))
+                    );
+                    let wrap_int = |v: i128| -> i128 {
+                        if is_i32 {
+                            (v as i32) as i128
+                        } else if is_i64 {
+                            (v as i64) as i128
+                        } else {
+                            v
+                        }
+                    };
                     match rv {
                         Rvalue::Binary(
                             op,
@@ -20,16 +38,30 @@ impl ConstFold {
                             Operand::Constant(Constant::Int(b)),
                         ) => {
                             let folded = match op {
-                                BinOp::Add => Some(Constant::Int(a.wrapping_add(*b))),
-                                BinOp::Sub => Some(Constant::Int(a.wrapping_sub(*b))),
-                                BinOp::Mul => Some(Constant::Int(a.wrapping_mul(*b))),
-                                BinOp::Div if *b != 0 => Some(Constant::Int(a.wrapping_div(*b))),
-                                BinOp::Rem if *b != 0 => Some(Constant::Int(a.wrapping_rem(*b))),
-                                BinOp::BitAnd => Some(Constant::Int(*a & *b)),
-                                BinOp::BitOr => Some(Constant::Int(*a | *b)),
-                                BinOp::BitXor => Some(Constant::Int(*a ^ *b)),
-                                BinOp::Shl => Some(Constant::Int(a.wrapping_shl(*b as u32))),
-                                BinOp::Shr => Some(Constant::Int(a.wrapping_shr(*b as u32))),
+                                BinOp::Add => Some(Constant::Int(wrap_int(a.wrapping_add(*b)))),
+                                BinOp::Sub => Some(Constant::Int(wrap_int(a.wrapping_sub(*b)))),
+                                BinOp::Mul => Some(Constant::Int(wrap_int(a.wrapping_mul(*b)))),
+                                BinOp::Div
+                                    if *b != 0
+                                        && !(is_i32 && *a == i32::MIN as i128 && *b == -1) =>
+                                {
+                                    Some(Constant::Int(wrap_int(a.wrapping_div(*b))))
+                                }
+                                BinOp::Rem
+                                    if *b != 0
+                                        && !(is_i32 && *a == i32::MIN as i128 && *b == -1) =>
+                                {
+                                    Some(Constant::Int(wrap_int(a.wrapping_rem(*b))))
+                                }
+                                BinOp::BitAnd => Some(Constant::Int(wrap_int(*a & *b))),
+                                BinOp::BitOr => Some(Constant::Int(wrap_int(*a | *b))),
+                                BinOp::BitXor => Some(Constant::Int(wrap_int(*a ^ *b))),
+                                BinOp::Shl => {
+                                    Some(Constant::Int(wrap_int(a.wrapping_shl(*b as u32))))
+                                }
+                                BinOp::Shr => {
+                                    Some(Constant::Int(wrap_int(a.wrapping_shr(*b as u32))))
+                                }
                                 BinOp::Eq => Some(Constant::Bool(a == b)),
                                 BinOp::Ne => Some(Constant::Bool(a != b)),
                                 BinOp::Lt => Some(Constant::Bool(a < b)),
@@ -44,7 +76,9 @@ impl ConstFold {
                             }
                         }
                         Rvalue::Unary(UnOp::Neg, Operand::Constant(Constant::Int(a))) => {
-                            *rv = Rvalue::Use(Operand::Constant(Constant::Int(a.wrapping_neg())));
+                            *rv = Rvalue::Use(Operand::Constant(Constant::Int(wrap_int(
+                                a.wrapping_neg(),
+                            ))));
                             changed = true;
                         }
                         Rvalue::Unary(UnOp::Not, Operand::Constant(Constant::Bool(b))) => {
@@ -89,8 +123,13 @@ impl Dce {
                 let mut i = 0;
                 while i < block.instructions.len() {
                     let mut remove = false;
-                    if let Instruction::Assign(local, _) = &block.instructions[i] {
-                        if !used_locals.contains(local) {
+                    if let Instruction::Assign(local, rv) = &block.instructions[i] {
+                        let may_trap = matches!(
+                            rv,
+                            Rvalue::Binary(BinOp::Div | BinOp::Rem, _, rhs)
+                                if !matches!(rhs, Operand::Constant(Constant::Int(c)) if *c != 0)
+                        );
+                        if !may_trap && !used_locals.contains(local) {
                             remove = true;
                         }
                     } else if let Instruction::Phi(local, _) = &block.instructions[i] {
@@ -297,7 +336,14 @@ impl Licm {
                 let mut kept = Vec::new();
                 for instr in body.blocks[node].instructions.drain(..) {
                     let is_invariant = match &instr {
-                        Instruction::Assign(dest, rv) if !matches!(rv, Rvalue::Ref(_, _)) => {
+                        Instruction::Assign(dest, rv)
+                            if !matches!(rv, Rvalue::Ref(_, _))
+                                && !matches!(
+                                    rv,
+                                    Rvalue::Binary(BinOp::Div | BinOp::Rem, _, rhs)
+                                        if !matches!(rhs, Operand::Constant(Constant::Int(c)) if *c != 0)
+                                ) =>
+                        {
                             let mut used = HashSet::new();
                             collect_used_locals_rvalue(rv, &mut used);
                             !outer_defs.contains(dest)
@@ -434,25 +480,28 @@ impl Sroa {
 
     pub fn run_changed(body: &mut MirBody) -> bool {
         let mut def_counts: HashMap<Local, usize> = HashMap::new();
+        let mut def_loc: HashMap<Local, (BlockId, usize)> = HashMap::new();
         let mut ref_taken: HashSet<Local> = HashSet::new();
         let mut copy_map: HashMap<Local, Local> = HashMap::new();
 
-        for block in body.blocks.node_weights() {
-            for instr in &block.instructions {
+        for block_id in body.blocks.node_indices() {
+            for (idx, instr) in body.blocks[block_id].instructions.iter().enumerate() {
                 match instr {
                     Instruction::Assign(dst, rv) => {
                         *def_counts.entry(*dst).or_insert(0) += 1;
+                        def_loc.insert(*dst, (block_id, idx));
                         if let Rvalue::Ref(target, _) = rv {
                             ref_taken.insert(*target);
                         }
                         if let Rvalue::Use(Operand::Copy(src) | Operand::Move(src)) = rv {
-                            if dst.0 > body.arg_count && dst != src {
+                            if dst.0 >= body.arg_count && dst != src {
                                 copy_map.insert(*dst, *src);
                             }
                         }
                     }
                     Instruction::Phi(dst, _) | Instruction::Call(Some(dst), _, _) => {
                         *def_counts.entry(*dst).or_insert(0) += 1;
+                        def_loc.insert(*dst, (block_id, idx));
                     }
                     _ => {}
                 }
@@ -460,8 +509,15 @@ impl Sroa {
         }
 
         copy_map.retain(|dst, src| {
+            let src_dominates = src.0 < body.arg_count
+                || def_counts.get(src).copied().unwrap_or(0) == 0
+                || matches!(
+                    (def_loc.get(src), def_loc.get(dst)),
+                    (Some((sb, si)), Some((db, di))) if sb == db && si < di
+                );
             def_counts.get(dst).copied().unwrap_or(0) == 1
                 && def_counts.get(src).copied().unwrap_or(0) <= 1
+                && src_dominates
                 && !ref_taken.contains(dst)
                 && !ref_taken.contains(src)
         });
@@ -679,7 +735,7 @@ impl Inline {
 
                                     for (idx, arg) in args.iter().enumerate() {
                                         new_instrs.push(Instruction::Assign(
-                                            Local(base + 1 + idx),
+                                            Local(base + idx),
                                             Rvalue::Use(arg.clone()),
                                         ));
                                     }
@@ -794,13 +850,41 @@ impl Tco {
                 continue;
             }
             body.blocks[bid].instructions.pop();
+            let mut tmps = Vec::with_capacity(args.len());
             for (idx, arg) in args.into_iter().enumerate() {
+                let tmp = Local(body.locals.len());
+                let ty = body
+                    .locals
+                    .get(idx)
+                    .map(|l| l.ty.clone())
+                    .unwrap_or(Type::Error);
+                body.locals.push(LocalData {
+                    name: format!("tco_opt_tmp_{}", idx),
+                    ty,
+                });
                 body.blocks[bid]
                     .instructions
-                    .push(Instruction::Assign(Local(1 + idx), Rvalue::Use(arg)));
+                    .push(Instruction::Assign(tmp, Rvalue::Use(arg)));
+                tmps.push(tmp);
             }
-            body.blocks[bid].terminator = Some(Terminator::Goto(entry));
-            body.blocks.add_edge(bid, entry, ControlFlow::Unconditional);
+            for (idx, tmp) in tmps.into_iter().enumerate() {
+                body.blocks[bid].instructions.push(Instruction::Assign(
+                    Local(idx),
+                    Rvalue::Use(Operand::Copy(tmp)),
+                ));
+            }
+            let loop_target = if body.blocks[entry].instructions.is_empty() {
+                if let Some(Terminator::Goto(hdr)) = body.blocks[entry].terminator {
+                    hdr
+                } else {
+                    entry
+                }
+            } else {
+                entry
+            };
+            body.blocks[bid].terminator = Some(Terminator::Goto(loop_target));
+            body.blocks
+                .add_edge(bid, loop_target, ControlFlow::Unconditional);
             changed = true;
         }
         changed

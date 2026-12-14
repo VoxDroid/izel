@@ -25,14 +25,17 @@ impl<IR> PassManager<IR> {
     }
 
     pub fn run(&self, ir: &mut IR) {
+        const MAX_ITERATIONS: usize = 64;
         let mut changed = true;
-        while changed {
+        let mut iter = 0;
+        while changed && iter < MAX_ITERATIONS {
             changed = false;
             for pass in &self.passes {
                 if pass.run(ir) {
                     changed = true;
                 }
             }
+            iter += 1;
         }
     }
 }
