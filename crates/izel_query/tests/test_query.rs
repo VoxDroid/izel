@@ -96,3 +96,15 @@ fn invalidate_handles_missing_keys_and_diamond_graphs() {
         .insert("top".to_string(), std::sync::Arc::new(3_i32));
     assert_eq!(db.invalidate("base"), 3);
 }
+
+#[test]
+fn fetch_tracks_cache_hits_without_recomputing() {
+    let mut db = Database::new();
+    assert!(db.fetch::<i32>("missing").is_none());
+    assert_eq!(db.stats().hits, 0);
+
+    db.set("answer".to_string(), 42i32);
+    let val = db.fetch::<i32>("answer").expect("cached value");
+    assert_eq!(*val, 42);
+    assert_eq!(db.stats().hits, 1);
+}

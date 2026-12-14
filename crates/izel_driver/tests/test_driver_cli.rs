@@ -607,3 +607,43 @@ forge main() -> int {
     assert!(stdout.contains("match-ok\n"), "stdout: {stdout}");
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn cli_emit_query_stats_reports_memoized_hits_and_dependencies() {
+    let dir = std::env::temp_dir().join(format!("izel_cli_qstats_{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let file = dir.join("qstats.iz");
+    std::fs::write(
+        &file,
+        r#"
+draw std/str
+
+forge main() -> int {
+    give len("izel")
+}
+"#,
+    )
+    .unwrap();
+
+    let repo_root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let output = Command::new(env!("CARGO_BIN_EXE_izelc"))
+        .current_dir(&repo_root)
+        .arg(&file)
+        .arg("--emit")
+        .arg("query-stats")
+        .output()
+        .expect("run izelc --emit query-stats");
+    assert!(
+        output.status.success(),
+        "izelc --emit query-stats failed: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    assert!(stdout.contains("revision: "), "stdout: {stdout}");
+    assert!(stdout.contains("hits: 1"), "stdout: {stdout}");
+    assert!(stdout.contains("misses: 7"), "stdout: {stdout}");
+    assert!(stdout.contains("ast_deps: cst:"), "stdout: {stdout}");
+    assert!(stdout.contains("hir_deps: ast:"), "stdout: {stdout}");
+    let _ = std::fs::remove_dir_all(&dir);
+}

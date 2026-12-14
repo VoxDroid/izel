@@ -93,6 +93,15 @@ impl Database {
             .and_then(|v| v.clone().downcast::<V>().ok())
     }
 
+    /// Tracked typed lookup from the query cache that increments hit metrics on success.
+    pub fn fetch<V: 'static + Send + Sync>(&mut self, key: &str) -> Option<Arc<V>> {
+        let hit = self.get::<V>(key);
+        if hit.is_some() {
+            self.stats.hits += 1;
+        }
+        hit
+    }
+
     /// Insert or update a value, advancing the revision and invalidating dependents.
     pub fn set<V: 'static + Send + Sync>(&mut self, key: String, value: V) {
         self.revision += 1;
