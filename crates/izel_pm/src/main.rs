@@ -319,7 +319,24 @@ fn split_package_spec(spec: &str) -> Result<(String, Option<String>), String> {
 }
 
 fn create_project(name: &str, kind: NewProjectKind) -> io::Result<()> {
+    if name.trim().is_empty()
+        || name.contains('"')
+        || name.contains('\n')
+        || name.contains('\r')
+        || name.contains('[')
+        || name.contains(']')
+        || name.contains('=')
+        || Path::new(name)
+            .components()
+            .any(|c| matches!(c, std::path::Component::ParentDir))
+    {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidInput,
+            format!("invalid project name or path: '{}'", name),
+        ));
+    }
     let root = Path::new(name);
+    let pkg_name = root.file_name().and_then(|s| s.to_str()).unwrap_or(name);
     fs::create_dir_all(root)?;
 
     let manifest_path = root.join("Izel.toml");
@@ -333,7 +350,7 @@ fn create_project(name: &str, kind: NewProjectKind) -> io::Result<()> {
                     &manifest_path,
                     format!(
                         "[package]\nname = \"{}\"\nversion = \"0.1.0\"\n\n[dependencies]\n",
-                        name
+                        pkg_name
                     ),
                 )?;
             }
@@ -458,7 +475,17 @@ fn resolve_izel_entry_source() -> Result<PathBuf, String> {
 
     let manifest_src = fs::read_to_string(&manifest_path).unwrap_or_default();
     if let Some(path) = parse_bin_path_from_manifest(&manifest_src) {
-        candidates.push(cwd.join(path));
+        let p = Path::new(&path);
+        if p.is_absolute()
+            || p.components()
+                .any(|c| matches!(c, std::path::Component::ParentDir))
+        {
+            return Err(format!(
+                "unsafe [[bin]] path '{}' in Izel.toml (absolute or parent traversal disallowed)",
+                path
+            ));
+        }
+        candidates.push(cwd.join(p));
     }
 
     candidates.push(cwd.join("src/main.iz"));
@@ -663,6 +690,27 @@ fn add_dependency_to_manifest(
     version: Option<&str>,
     dev: bool,
 ) -> Result<(), String> {
+    let bad_toml = |s: &str| {
+        s.trim().is_empty()
+            || s.contains('"')
+            || s.contains('\n')
+            || s.contains('\r')
+            || s.contains('[')
+            || s.contains(']')
+            || s.contains('=')
+            || s.contains('#')
+            || s.contains("..")
+            || s.contains('/')
+            || s.contains('\\')
+    };
+    if bad_toml(package) {
+        return Err(format!("invalid package name '{}'", package));
+    }
+    if let Some(ver) = version {
+        if bad_toml(ver) {
+            return Err(format!("invalid version specifier '{}'", ver));
+        }
+    }
     let manifest_path = project_root_manifest_path();
     let src = fs::read_to_string(&manifest_path)
         .map_err(|e| format!("failed to read {}: {}", manifest_path.display(), e))?;

@@ -17,6 +17,8 @@ function contentTypeFor(filePath) {
   if (filePath.endsWith(".wasm")) return "application/wasm";
   if (filePath.endsWith(".map")) return "application/json; charset=utf-8";
   if (filePath.endsWith(".ico")) return "image/x-icon";
+  if (filePath.endsWith(".png")) return "image/png";
+  if (filePath.endsWith(".svg")) return "image/svg+xml";
   return "text/plain; charset=utf-8";
 }
 
@@ -125,10 +127,16 @@ async function handleRuntimeRequest(req, res) {
 
 function safeResolveStaticPath(requestPath) {
   const rawPath = requestPath === "/" ? "/index.html" : requestPath;
-  const normalized = path.normalize(decodeURIComponent(rawPath)).replace(/^([.][.][/\\])+/, "");
+  let decoded;
+  try {
+    decoded = decodeURIComponent(rawPath);
+  } catch {
+    return null;
+  }
+  const normalized = path.normalize(decoded).replace(/^([.][.][/\\])+/, "");
   const absolute = path.resolve(ROOT_DIR, `.${normalized}`);
 
-  if (!absolute.startsWith(ROOT_DIR)) {
+  if (absolute !== ROOT_DIR && !absolute.startsWith(ROOT_DIR + path.sep)) {
     return null;
   }
 
@@ -172,7 +180,8 @@ const server = http.createServer(async (req, res) => {
   res.end("Method Not Allowed");
 });
 
-server.listen(PORT, () => {
-  console.log(`Izel playground server running on http://localhost:${PORT}`);
+const HOST = process.env.HOST || "127.0.0.1";
+server.listen(PORT, HOST, () => {
+  console.log(`Izel playground server running on http://${HOST}:${PORT}`);
   console.log("Runtime endpoint: POST /api/run");
 });

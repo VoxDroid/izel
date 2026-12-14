@@ -41,8 +41,10 @@ impl SemVer {
         }
         if req.major > 0 {
             self.major == req.major
-        } else {
+        } else if req.minor > 0 {
             self.major == 0 && self.minor == req.minor
+        } else {
+            self.major == 0 && self.minor == 0 && self.patch == req.patch
         }
     }
 }
@@ -106,6 +108,19 @@ pub fn resolve_with_cache(
 
     for name in names {
         if let Dependency::Version(version) = &deps[name] {
+            let bad_seg = |s: &str| {
+                s.is_empty()
+                    || s.contains("..")
+                    || s.contains('/')
+                    || s.contains('\\')
+                    || s.chars().any(|c| c.is_control())
+            };
+            if bad_seg(name) || bad_seg(version) {
+                return Err(format!(
+                    "Invalid package identifier or version for cache lookup: {}@{}",
+                    name, version
+                ));
+            }
             let cached = cache_dir.join(format!("{}-{}.izpkg", name, version));
             if cached.exists() {
                 resolved.push(cached.to_string_lossy().into_owned());

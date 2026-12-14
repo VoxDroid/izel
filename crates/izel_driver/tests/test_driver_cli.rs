@@ -67,7 +67,7 @@ fn cli_fmt_subcommand_formats_source_file() {
     );
 
     let stdout = String::from_utf8_lossy(&output.stdout);
-    assert!(stdout.contains("Izel Compiler"));
+    assert!(!stdout.contains("Izel Compiler"));
     assert!(stdout.contains("forge main()"));
 }
 

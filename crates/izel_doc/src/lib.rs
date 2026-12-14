@@ -61,23 +61,82 @@ impl DocGenerator {
         self.output.clone()
     }
 
+    fn escape_html(s: &str) -> String {
+        s.replace('&', "&amp;")
+            .replace('<', "&lt;")
+            .replace('>', "&gt;")
+            .replace('"', "&quot;")
+    }
+
     /// Generate a standalone HTML documentation page matching Izel's Glacial Monograph theme.
     pub fn generate_html(&mut self, title: &str, module: &ast::Module) -> String {
         let md = self.generate(module);
-        let escaped_title = title
-            .replace('&', "&amp;")
-            .replace('<', "&lt;")
-            .replace('>', "&gt;")
-            .replace('"', "&quot;");
-        let escaped = md
-            .replace('&', "&amp;")
-            .replace('<', "&lt;")
-            .replace('>', "&gt;");
+        let escaped_title = Self::escape_html(title);
+        let mut body = String::new();
+        let mut in_code = false;
+        let mut in_list = false;
+        for line in md.lines() {
+            if line.starts_with("```") {
+                if in_list {
+                    body.push_str("</ul>\n");
+                    in_list = false;
+                }
+                if in_code {
+                    body.push_str("</code></pre>\n");
+                    in_code = false;
+                } else {
+                    body.push_str("<pre><code>");
+                    in_code = true;
+                }
+                continue;
+            }
+            if in_code {
+                body.push_str(&Self::escape_html(line));
+                body.push('\n');
+                continue;
+            }
+            if let Some(rest) = line.strip_prefix("# ") {
+                if in_list {
+                    body.push_str("</ul>\n");
+                    in_list = false;
+                }
+                body.push_str(&format!("<h1>{}</h1>\n", Self::escape_html(rest)));
+            } else if let Some(rest) = line.strip_prefix("## ") {
+                if in_list {
+                    body.push_str("</ul>\n");
+                    in_list = false;
+                }
+                body.push_str(&format!("<h2>{}</h2>\n", Self::escape_html(rest)));
+            } else if let Some(rest) = line.strip_prefix("- ") {
+                if !in_list {
+                    body.push_str("<ul>\n");
+                    in_list = true;
+                }
+                body.push_str(&format!("<li>{}</li>\n", Self::escape_html(rest)));
+            } else if line.trim().is_empty() {
+                if in_list {
+                    body.push_str("</ul>\n");
+                    in_list = false;
+                }
+            } else {
+                if in_list {
+                    body.push_str("</ul>\n");
+                    in_list = false;
+                }
+                body.push_str(&format!("<p>{}</p>\n", Self::escape_html(line)));
+            }
+        }
+        if in_list {
+            body.push_str("</ul>\n");
+        }
+        if in_code {
+            body.push_str("</code></pre>\n");
+        }
         format!(
             "<!DOCTYPE html><html lang=\"en\"><head><meta charset=\"UTF-8\"><title>{escaped_title}</title>\
             <style>body{{background:#F6F7F9;color:#0F1B2E;font-family:system-ui,sans-serif;max-width:78ch;margin:2rem auto;padding:0 1.25rem;}}\
-            pre{{background:#0F1B2E;color:#E6EDF6;padding:1.25rem;overflow:auto;}}</style></head>\
-            <body><pre>{escaped}</pre></body></html>"
+            pre{{background:#0F1B2E;color:#E6EDF6;padding:1.25rem;overflow:auto;border-radius:4px;}}</style></head>\
+            <body>{body}</body></html>"
         )
     }
 
