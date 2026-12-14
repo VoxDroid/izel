@@ -581,7 +581,9 @@ impl MirLowerer {
                         let is_self_tail_call = matches!(
                             &**callee,
                             HirExpr::Ident(name, _, _, _) if name == &self.forge_name
-                        );
+                        ) && args.len() == self.param_defs.len()
+                            && self.active_zones.is_empty()
+                            && !(self.check_contracts && !self.current_ensures.is_empty());
                         if is_self_tail_call {
                             // TCO transformation:
                             let mut arg_ops: Vec<Operand> = Vec::new();
@@ -592,7 +594,13 @@ impl MirLowerer {
                             // Re-assign params via temporaries to preserve parallel-copy semantics
                             let mut tmps = Vec::with_capacity(arg_ops.len());
                             for (i, op) in arg_ops.iter().enumerate() {
-                                let tmp = self.new_local(format!("tco_p{}", i), Type::Error);
+                                let tmp_ty = self
+                                    .body
+                                    .locals
+                                    .get(i)
+                                    .map(|l| l.ty.clone())
+                                    .unwrap_or_else(|| self.operand_type(op));
+                                let tmp = self.new_local(format!("tco_p{}", i), tmp_ty);
                                 self.body.blocks[self.current_block]
                                     .instructions
                                     .push(Instruction::Assign(tmp, Rvalue::Use(op.clone())));
@@ -935,7 +943,8 @@ impl MirLowerer {
                 let target_local = match target_op {
                     Operand::Copy(l) => l,
                     other => {
-                        let tmp = self.new_local("branch_target".to_string(), Type::Error);
+                        let tmp_ty = self.operand_type(&other);
+                        let tmp = self.new_local("branch_target".to_string(), tmp_ty);
                         self.body.blocks[self.current_block]
                             .instructions
                             .push(Instruction::Assign(tmp, Rvalue::Use(other)));
