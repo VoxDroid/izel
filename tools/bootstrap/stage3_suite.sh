@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# Stage-3 Pure-Izel Self-Hosted Compiler Verification Suite (22/22 End-to-End Tests)
-# Compiles and executes 22 standalone programs using ONLY izelc_stage3 (no Rust compiler).
+# Stage-3 Pure-Izel Self-Hosted Compiler Verification Suite (23/23 End-to-End Tests)
+# Compiles and executes 23 standalone programs using ONLY izelc_stage3 (no Rust compiler).
 set -euo pipefail
 
 STAGE3_BIN="${1:-/tmp/izel_stage_verify4/izelc_stage3}"
@@ -14,7 +14,7 @@ if [[ ! -x "${STAGE3_BIN}" ]]; then
 fi
 
 PASS=0
-TOTAL=22
+TOTAL=23
 
 run_case() {
     local id="$1"
@@ -439,5 +439,20 @@ forge main() -> int {
 }
 EOF
 run_case t22 "Stage-3 str_starts_with + str_ends_with + i64_clamp" "1 0 1 0 0 10 7" "${WORK_DIR}/t22.iz"
+
+# 23: Stage-3 i64_pow(), i64_gcd(), f64_abs()
+cat << 'EOF' > "${WORK_DIR}/t23.iz"
+forge main() -> int {
+    print_int(i64_pow(2, 10))
+    print(" ")
+    print_int(i64_pow(5, 0))
+    print(" ")
+    print_int(i64_gcd(48, 18))
+    print(" ")
+    print_f64(f64_abs(f64_sub(to_f64(1), to_f64(5))))
+    give 0
+}
+EOF
+run_case t23 "Stage-3 i64_pow + i64_gcd + f64_abs" "1024 1 6 4.000000" "${WORK_DIR}/t23.iz"
 
 echo "=== Stage-3 Self-Hosted Suite: ${PASS}/${TOTAL} PASSED ==="
