@@ -8,7 +8,4 @@ repository.workspace = true
 
 [dependencies]
 clap = { workspace = true }
-serde = { workspace = true, optional = true }
 
-[features]
-serde = ["dep:serde"]

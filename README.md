@@ -8,7 +8,7 @@
   <a href="https://voxdroid.github.io/izel/"><img src="https://img.shields.io/badge/website-voxdroid.github.io%2Fizel-1B68CE?style=flat-square" alt="Website" /></a>
   <a href="https://voxdroid.github.io/izel/playground/"><img src="https://img.shields.io/badge/playground-WASM%20Live-0F1B2E?style=flat-square" alt="WASM Playground" /></a>
   <a href="https://github.com/VoxDroid/izel/releases/tag/v0.14.1"><img src="https://img.shields.io/badge/release-v0.14.1-1B68CE?style=flat-square" alt="Release v0.14.1" /></a>
-  <a href="https://github.com/VoxDroid/izel/actions"><img src="https://img.shields.io/badge/coverage-100%25%20LCOV-0F1B2E?style=flat-square" alt="100% LCOV Coverage" /></a>
+  <a href="https://github.com/VoxDroid/izel/actions"><img src="https://img.shields.io/badge/coverage-98%25%2B%20LCOV-0F1B2E?style=flat-square" alt="98%+ LCOV Coverage (95% CI Floor)" /></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-475569?style=flat-square" alt="MIT License" /></a>
 </p>
 
@@ -74,7 +74,7 @@ forge main() -> int {
 
 ## Compiler & Toolchain Architecture
 
-Every compilation phase lives in its own isolated Rust crate with **100.00% LCOV line coverage**:
+Every compilation phase lives in its own isolated Rust crate with **98%+ LCOV line coverage (95% CI floor)**:
 
 | Stage | Crates | Responsibility |
 | :--- | :--- | :--- |
