@@ -59,10 +59,10 @@ fn main() -> Result<()> {
     if let Some(kind) = emit_kind {
         match kind {
             "tokens" | "cst" | "ast" | "hir" | "mir" | "llvm-ir" | "llvm" | "ir" | "obj"
-            | "asm" | "bin" | "query-stats" | "lint" => {}
+            | "asm" | "bin" | "query-stats" | "lint" | "doc" | "doc-html" => {}
             other => {
                 anyhow::bail!(
-                    "Unsupported --emit target '{}'. Expected one of: tokens, cst, ast, hir, mir, llvm-ir, obj, asm, bin, query-stats, lint",
+                    "Unsupported --emit target '{}'. Expected one of: tokens, cst, ast, hir, mir, llvm-ir, obj, asm, bin, query-stats, lint, doc, doc-html",
                     other
                 );
             }
@@ -171,6 +171,24 @@ fn main() -> Result<()> {
             .collect::<Vec<_>>()
             .join("\n");
         emit_output(&session, &rendered, Some("Lint"))?;
+        return Ok(());
+    }
+
+    if emit_kind == Some("doc") {
+        let mut generator = izel_doc::DocGenerator::new();
+        let rendered = generator.generate(&ast);
+        emit_output(&session, &rendered, Some("Doc"))?;
+        return Ok(());
+    }
+
+    if emit_kind == Some("doc-html") {
+        let mut generator = izel_doc::DocGenerator::new();
+        let title = input_path
+            .file_stem()
+            .and_then(|s| s.to_str())
+            .unwrap_or("module");
+        let rendered = generator.generate_html(title, &ast);
+        emit_output(&session, &rendered, Some("DocHtml"))?;
         return Ok(());
     }
 

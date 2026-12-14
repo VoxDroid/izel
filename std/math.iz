@@ -27,3 +27,80 @@ forge simd_dot_f64(a: *u8, b: *u8, n: int) -> f64
 
 @intrinsic("simd_f64_conv1d4")
 forge simd_conv1d4_f64(sig: *u8, ker: *u8, n: int) -> f64
+
+forge min(a: int, b: int) -> int {
+    given a < b {
+        give a
+    }
+    give b
+}
+
+forge max(a: int, b: int) -> int {
+    given a > b {
+        give a
+    }
+    give b
+}
+
+forge clamp(val: int, lo: int, hi: int) -> int {
+    given val < lo {
+        give lo
+    }
+    given val > hi {
+        give hi
+    }
+    give val
+}
+
+forge sign(val: int) -> int {
+    given val < 0 {
+        give -1
+    }
+    given val > 0 {
+        give 1
+    }
+    give 0
+}
+
+forge is_even(val: int) -> bool {
+    give val % 2 == 0
+}
+
+forge is_odd(val: int) -> bool {
+    give val % 2 != 0
+}
+
+forge pow(base: int, exp: int) -> int {
+    given exp <= 0 {
+        give 1
+    }
+    let ~res = 1
+    let ~b = base
+    let ~e = exp
+    while e > 0 {
+        given e % 2 != 0 {
+            res = res * b
+        }
+        b = b * b
+        e = e / 2
+    }
+    give res
+}
+
+forge gcd(a: int, b: int) -> int {
+    let ~x = abs(a)
+    let ~y = abs(b)
+    while y != 0 {
+        let t = x % y
+        x = y
+        y = t
+    }
+    give x
+}
+
+forge lcm(a: int, b: int) -> int {
+    given a == 0 || b == 0 {
+        give 0
+    }
+    give abs(a / gcd(a, b) * b)
+}
