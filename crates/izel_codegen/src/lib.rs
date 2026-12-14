@@ -2688,44 +2688,148 @@ impl<'ctx, 'a> Codegen<'ctx, 'a> {
                 let bin_ptr = function.get_nth_param(1).unwrap().into_pointer_value();
                 let i32_ty = self.context.i32_type();
                 let i64_ty = self.context.i64_type();
+                let void_ty = self.context.void_type();
                 let i8_ty = self.context.i8_type();
                 let ptr_ty = i8_ty.ptr_type(inkwell::AddressSpace::default());
+                let ptr_ptr_ty = ptr_ty.ptr_type(inkwell::AddressSpace::default());
 
-                let snprintf_fn = self.get_or_declare_c_fn(
-                    "snprintf",
-                    i32_ty.fn_type(&[ptr_ty.into(), i64_ty.into(), ptr_ty.into()], true),
+                let fork_fn = self.get_or_declare_c_fn("fork", i32_ty.fn_type(&[], false));
+                let execvp_fn = self.get_or_declare_c_fn(
+                    "execvp",
+                    i32_ty.fn_type(&[ptr_ty.into(), ptr_ptr_ty.into()], false),
                 );
-                let system_fn =
-                    self.get_or_declare_c_fn("system", i32_ty.fn_type(&[ptr_ty.into()], false));
+                let exit_fn =
+                    self.get_or_declare_c_fn("_exit", void_ty.fn_type(&[i32_ty.into()], false));
+                let waitpid_fn = self.get_or_declare_c_fn(
+                    "waitpid",
+                    i32_ty.fn_type(
+                        &[
+                            i32_ty.into(),
+                            i32_ty.ptr_type(inkwell::AddressSpace::default()).into(),
+                            i32_ty.into(),
+                        ],
+                        false,
+                    ),
+                );
 
-                let buf = self
+                let arg_clang = self
                     .builder
-                    .build_alloca(i8_ty.array_type(512), "link_cmd_buf")?;
-                let fmt = self
-                    .builder
-                    .build_global_string_ptr(
-                        "clang -O3 -Wno-override-module %s -o %s",
-                        "link_cmd_fmt",
-                    )?
+                    .build_global_string_ptr("clang", "arg_clang")?
                     .as_pointer_value();
-                self.builder.build_call(
-                    snprintf_fn,
-                    &[
-                        buf.into(),
-                        i64_ty.const_int(512, false).into(),
-                        fmt.into(),
-                        ll_ptr.into(),
-                        bin_ptr.into(),
-                    ],
-                    "snprintf_res",
-                )?;
-                let rc = self
+                let arg_o3 = self
                     .builder
-                    .build_call(system_fn, &[buf.into()], "system_res")?
+                    .build_global_string_ptr("-O3", "arg_o3")?
+                    .as_pointer_value();
+                let arg_no_warn = self
+                    .builder
+                    .build_global_string_ptr("-Wno-override-module", "arg_nowarn")?
+                    .as_pointer_value();
+                let arg_dash_o = self
+                    .builder
+                    .build_global_string_ptr("-o", "arg_dash_o")?
+                    .as_pointer_value();
+
+                let pid = self
+                    .builder
+                    .build_call(fork_fn, &[], "pid")?
                     .try_as_basic_value()
                     .left()
-                    .unwrap();
-                self.builder.build_return(Some(&rc))?;
+                    .unwrap()
+                    .into_int_value();
+                let is_child = self.builder.build_int_compare(
+                    inkwell::IntPredicate::EQ,
+                    pid,
+                    i32_ty.const_zero(),
+                    "is_child",
+                )?;
+                let child_bb = self.context.append_basic_block(function, "link_child");
+                let parent_bb = self.context.append_basic_block(function, "link_parent");
+                let err_bb = self.context.append_basic_block(function, "link_err");
+                let wait_bb = self.context.append_basic_block(function, "link_wait");
+                self.builder
+                    .build_conditional_branch(is_child, child_bb, parent_bb)?;
+
+                self.builder.position_at_end(child_bb);
+                let argv = self
+                    .builder
+                    .build_alloca(ptr_ty.array_type(7), "link_argv")?;
+                let args: [inkwell::values::PointerValue; 7] = [
+                    arg_clang,
+                    arg_o3,
+                    arg_no_warn,
+                    ll_ptr,
+                    arg_dash_o,
+                    bin_ptr,
+                    ptr_ty.const_null(),
+                ];
+                for (idx, val) in args.iter().enumerate() {
+                    let slot = unsafe {
+                        self.builder.build_in_bounds_gep(
+                            ptr_ty,
+                            argv,
+                            &[i64_ty.const_int(idx as u64, false)],
+                            &format!("argv_{idx}"),
+                        )?
+                    };
+                    self.builder.build_store(slot, *val)?;
+                }
+                self.builder
+                    .build_call(execvp_fn, &[arg_clang.into(), argv.into()], "exec_rc")?;
+                self.builder
+                    .build_call(exit_fn, &[i32_ty.const_int(127, false).into()], "")?;
+                self.builder.build_unreachable()?;
+
+                self.builder.position_at_end(parent_bb);
+                let is_err = self.builder.build_int_compare(
+                    inkwell::IntPredicate::SLT,
+                    pid,
+                    i32_ty.const_zero(),
+                    "fork_err",
+                )?;
+                self.builder
+                    .build_conditional_branch(is_err, err_bb, wait_bb)?;
+
+                self.builder.position_at_end(err_bb);
+                let neg1 = i32_ty.const_int((-1i32) as u64, true);
+                self.builder.build_return(Some(&neg1))?;
+
+                self.builder.position_at_end(wait_bb);
+                let status_ptr = self.builder.build_alloca(i32_ty, "wait_status")?;
+                self.builder.build_store(status_ptr, i32_ty.const_zero())?;
+                self.builder.build_call(
+                    waitpid_fn,
+                    &[pid.into(), status_ptr.into(), i32_ty.const_zero().into()],
+                    "wrc",
+                )?;
+                let st = self
+                    .builder
+                    .build_load(i32_ty, status_ptr, "st")?
+                    .into_int_value();
+                let sig = self
+                    .builder
+                    .build_and(st, i32_ty.const_int(0x7f, false), "sig")?;
+                let exited = self.builder.build_int_compare(
+                    inkwell::IntPredicate::EQ,
+                    sig,
+                    i32_ty.const_zero(),
+                    "exited",
+                )?;
+                let shifted = self.builder.build_right_shift(
+                    st,
+                    i32_ty.const_int(8, false),
+                    false,
+                    "shifted",
+                )?;
+                let code =
+                    self.builder
+                        .build_and(shifted, i32_ty.const_int(0xff, false), "exit_code")?;
+                let res = self.builder.build_select(
+                    exited,
+                    code,
+                    i32_ty.const_int(1, false),
+                    "link_res",
+                )?;
+                self.builder.build_return(Some(&res))?;
             }
             "native_argc" => {
                 let (g_argc, _) = self.get_or_declare_aot_arg_globals();
@@ -3279,6 +3383,20 @@ impl<'ctx, 'a> Codegen<'ctx, 'a> {
             .left()
             .unwrap()
             .into_int_value();
+        let bad_size =
+            self.builder
+                .build_int_compare(inkwell::IntPredicate::SLT, size, zero64, "bad_size")?;
+        let size_err_bb = self.context.append_basic_block(function, "read_size_err");
+        let alloc_bb = self.context.append_basic_block(function, "read_alloc");
+        self.builder
+            .build_conditional_branch(bad_size, size_err_bb, alloc_bb)?;
+
+        self.builder.position_at_end(size_err_bb);
+        self.builder
+            .build_call(fclose, &[fp.into()], "closed_err")?;
+        self.builder.build_return(Some(&empty))?;
+
+        self.builder.position_at_end(alloc_bb);
         self.builder
             .build_call(fseek, &[fp.into(), zero64.into(), seek_set.into()], "ss")?;
         let alloc_sz = self
@@ -3291,6 +3409,11 @@ impl<'ctx, 'a> Codegen<'ctx, 'a> {
             .left()
             .unwrap()
             .into_pointer_value();
+        let buf_null = self.builder.build_is_null(buf, "buf_null")?;
+        let read_ok_bb = self.context.append_basic_block(function, "read_do");
+        self.builder
+            .build_conditional_branch(buf_null, size_err_bb, read_ok_bb)?;
+        self.builder.position_at_end(read_ok_bb);
         let one64 = i64_ty.const_int(1, false);
         self.builder.build_call(
             fread,
@@ -3510,10 +3633,13 @@ impl<'ctx, 'a> Codegen<'ctx, 'a> {
         let ret_val = match call.try_as_basic_value().left() {
             Some(val) if val.is_int_value() => {
                 let int_val = val.into_int_value();
-                if int_val.get_type().get_bit_width() == 32 {
+                let bw = int_val.get_type().get_bit_width();
+                if bw == 32 {
                     int_val
+                } else if bw < 32 {
+                    builder.build_int_z_extend(int_val, i32_ty, "ret_i32")?
                 } else {
-                    builder.build_int_truncate_or_bit_cast(int_val, i32_ty, "ret_i32")?
+                    builder.build_int_truncate(int_val, i32_ty, "ret_i32")?
                 }
             }
             _ => i32_ty.const_zero(),

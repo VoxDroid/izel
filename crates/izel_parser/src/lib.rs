@@ -9,11 +9,14 @@ use crate::cst::{NodeKind, SyntaxElement, SyntaxNode};
 use crate::expr::Precedence;
 use izel_lexer::{Token, TokenKind};
 
+pub const MAX_PARSER_RECURSION_DEPTH: usize = 96;
+
 pub struct Parser {
     pub tokens: Vec<Token>,
     pub pos: usize,
     pub source: String,
     pub condition_expr_depth: usize,
+    pub recursion_depth: usize,
 }
 
 impl Parser {
@@ -23,6 +26,7 @@ impl Parser {
             pos: 0,
             source,
             condition_expr_depth: 0,
+            recursion_depth: 0,
         }
     }
 
@@ -1021,6 +1025,14 @@ impl Parser {
     }
 
     pub fn parse_block(&mut self) -> SyntaxNode {
+        if self.recursion_depth >= MAX_PARSER_RECURSION_DEPTH {
+            if self.current_kind() != TokenKind::Eof {
+                let tok = self.bump();
+                return SyntaxNode::new(NodeKind::Error, vec![SyntaxElement::Token(tok)]);
+            }
+            return SyntaxNode::new(NodeKind::Error, vec![]);
+        }
+        self.recursion_depth += 1;
         let mut children = self.eat_trivia();
         if self.current_kind() == TokenKind::OpenBrace {
             children.push(SyntaxElement::Token(self.bump()));
@@ -1037,6 +1049,7 @@ impl Parser {
                 children.push(SyntaxElement::Token(self.bump()));
             }
         }
+        self.recursion_depth -= 1;
         SyntaxNode::new(NodeKind::Block, children)
     }
 

@@ -52,6 +52,14 @@ impl Precedence {
 
 impl Parser {
     pub fn parse_expr(&mut self, min_precedence: Precedence) -> SyntaxNode {
+        if self.recursion_depth >= crate::MAX_PARSER_RECURSION_DEPTH {
+            if self.current_kind() != TokenKind::Eof {
+                let tok = self.bump();
+                return SyntaxNode::new(NodeKind::Error, vec![SyntaxElement::Token(tok)]);
+            }
+            return SyntaxNode::new(NodeKind::Error, vec![]);
+        }
+        self.recursion_depth += 1;
         let mut lhs = self.parse_primary();
 
         loop {
@@ -112,6 +120,7 @@ impl Parser {
             }
         }
 
+        self.recursion_depth -= 1;
         lhs
     }
 

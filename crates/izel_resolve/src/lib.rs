@@ -5,6 +5,7 @@ use izel_lexer::TokenKind;
 use izel_parser::cst::{NodeKind, SyntaxElement, SyntaxNode};
 use izel_span::Span;
 use rustc_hash::FxHashMap;
+use std::collections::HashSet;
 use std::sync::{
     atomic::{AtomicU32, Ordering},
     Arc, RwLock,
@@ -96,6 +97,7 @@ pub struct Resolver {
     pub def_ids: Arc<RwLock<FxHashMap<Span, DefId>>>,
     pub next_def_id: Arc<AtomicU32>,
     pub next_source_id: Arc<AtomicU32>,
+    pub loading_modules: Arc<RwLock<HashSet<PathBuf>>>,
 }
 
 impl Default for Resolver {
@@ -115,6 +117,7 @@ impl Resolver {
             def_ids: Arc::new(RwLock::new(FxHashMap::default())),
             next_def_id: Arc::new(AtomicU32::new(0)),
             next_source_id: Arc::new(AtomicU32::new(0)),
+            loading_modules: Arc::new(RwLock::new(HashSet::new())),
         }
     }
 
@@ -133,6 +136,7 @@ impl Resolver {
             def_ids: Arc::clone(&self.def_ids),
             next_def_id: Arc::clone(&self.next_def_id),
             next_source_id: Arc::clone(&self.next_source_id),
+            loading_modules: Arc::clone(&self.loading_modules),
         };
         Some(resolver)
     }
@@ -156,7 +160,21 @@ impl Resolver {
             return None;
         }
 
-        let source = std::fs::read_to_string(&file_path).ok()?;
+        let canonical = std::fs::canonicalize(&file_path).unwrap_or_else(|_| file_path.clone());
+        {
+            let mut loading = self.loading_modules.write().unwrap();
+            if !loading.insert(canonical.clone()) {
+                return None;
+            }
+        }
+
+        let source = match std::fs::read_to_string(&file_path) {
+            Ok(s) => s,
+            Err(_) => {
+                self.loading_modules.write().unwrap().remove(&canonical);
+                return None;
+            }
+        };
         let source_id = self.next_source_id.fetch_add(1, Ordering::SeqCst) + 1;
         let mut lexer = izel_lexer::Lexer::new(&source, izel_span::SourceId(source_id));
         let mut tokens = Vec::new();
@@ -187,6 +205,7 @@ impl Resolver {
             .write()
             .unwrap()
             .insert(name.to_string(), (cst, source));
+        self.loading_modules.write().unwrap().remove(&canonical);
 
         Some(new_mod_scope)
     }
