@@ -555,3 +555,73 @@ fn cli_borrow_check_errors_abort_compilation_including_inside_ward() {
     );
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn cli_std_str_module_runs_end_to_end() {
+    let dir = std::env::temp_dir().join("izel_std_str_e2e_test");
+    std::fs::create_dir_all(&dir).unwrap();
+    let file = dir.join("str_demo.iz");
+    std::fs::write(
+        &file,
+        r#"draw std/str
+draw std/io
+
+forge main() -> int {
+    let s = "izel-lang"
+    println_int(len(s))
+    println_int(byte_at(s, 0))
+    let e1 = is_empty(s)
+    let e2 = is_empty("")
+    given e1 == false {
+        given e2 {
+            println("empty-ok")
+        }
+    }
+    let eq1 = eq(s, "izel-lang")
+    let eq2 = eq(s, "other")
+    given eq1 {
+        given eq2 == false {
+            println("eq-ok")
+        }
+    }
+    let c1 = starts_with(s, "izel")
+    let c2 = ends_with(s, "lang")
+    let c3 = contains(s, "-la")
+    let c4 = contains(s, "xyz")
+    given c1 {
+        given c2 {
+            given c3 {
+                given c4 == false {
+                    println("match-ok")
+                }
+            }
+        }
+    }
+    give 0
+}
+"#,
+    )
+    .unwrap();
+
+    let repo_root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let output = Command::new(env!("CARGO_BIN_EXE_izelc"))
+        .current_dir(&repo_root)
+        .arg(&file)
+        .arg("--run")
+        .output()
+        .expect("run izelc --run");
+    assert!(
+        output.status.success(),
+        "izelc --run failed ({:?}): stdout={} stderr={}",
+        output.status,
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    assert!(stdout.contains("9\n"), "stdout: {stdout}");
+    assert!(stdout.contains("105\n"), "stdout: {stdout}");
+    assert!(stdout.contains("empty-ok\n"), "stdout: {stdout}");
+    assert!(stdout.contains("eq-ok\n"), "stdout: {stdout}");
+    assert!(stdout.contains("match-ok\n"), "stdout: {stdout}");
+    let _ = std::fs::remove_dir_all(&dir);
+}

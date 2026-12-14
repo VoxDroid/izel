@@ -1,0 +1,87 @@
+@intrinsic("str_len")
+forge len(s: str) -> int
+
+@intrinsic("str_byte_at")
+forge byte_at(s: str, idx: int) -> int
+
+forge is_empty(s: str) -> bool {
+    give len(s) == 0
+}
+
+forge eq(a: str, b: str) -> bool {
+    let la = len(a)
+    let lb = len(b)
+    given la != lb {
+        give false
+    }
+    let ~i = 0
+    while i < la {
+        given byte_at(a, i) != byte_at(b, i) {
+            give false
+        }
+        i += 1
+    }
+    give true
+}
+
+forge starts_with(s: str, prefix: str) -> bool {
+    let ls = len(s)
+    let lp = len(prefix)
+    given lp > ls {
+        give false
+    }
+    let ~i = 0
+    while i < lp {
+        given byte_at(s, i) != byte_at(prefix, i) {
+            give false
+        }
+        i += 1
+    }
+    give true
+}
+
+forge ends_with(s: str, suffix: str) -> bool {
+    let ls = len(s)
+    let lx = len(suffix)
+    given lx > ls {
+        give false
+    }
+    let off = ls - lx
+    let ~i = 0
+    while i < lx {
+        given byte_at(s, off + i) != byte_at(suffix, i) {
+            give false
+        }
+        i += 1
+    }
+    give true
+}
+
+forge contains(s: str, needle: str) -> bool {
+    let ls = len(s)
+    let ln = len(needle)
+    given ln == 0 {
+        give true
+    }
+    given ln > ls {
+        give false
+    }
+    let limit = ls - ln
+    let ~i = 0
+    while i <= limit {
+        let ~j = 0
+        let ~matched = true
+        while j < ln {
+            given byte_at(s, i + j) != byte_at(needle, j) {
+                matched = false
+                break
+            }
+            j += 1
+        }
+        given matched {
+            give true
+        }
+        i += 1
+    }
+    give false
+}
