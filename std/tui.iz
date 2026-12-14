@@ -32,12 +32,19 @@ forge tui_progress(label: str, current: int, goal: int) {
     }
 
     given goal > 0 {
-        ~percent = current * 100 / goal
-        given percent < 0 {
+        ~percent = 0
+        given current <= 0 {
             percent = 0
-        }
-        given percent > 100 {
-            percent = 100
+        } else {
+            given current >= goal {
+                percent = 100
+            } else {
+                given current <= 20000000 {
+                    percent = current * 100 / goal
+                } else {
+                    percent = current / (goal / 100)
+                }
+            }
         }
 
         print(label)

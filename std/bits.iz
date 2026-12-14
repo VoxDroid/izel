@@ -1,25 +1,41 @@
 // Runtime-backed bit-manipulation utilities for Izel.
 
 forge bit_get(val: int, idx: int) -> bool {
+    given idx < 0 || idx >= 32 {
+        give false
+    }
     give ((val >> idx) & 1) != 0
 }
 
 forge bit_set(val: int, idx: int) -> int {
+    given idx < 0 || idx >= 32 {
+        give val
+    }
     give val | (1 << idx)
 }
 
 forge bit_clear(val: int, idx: int) -> int {
+    given idx < 0 || idx >= 32 {
+        give val
+    }
     let mask = 1 << idx
     give val & (~mask)
 }
 
 forge bit_toggle(val: int, idx: int) -> int {
+    given idx < 0 || idx >= 32 {
+        give val
+    }
     give val ^ (1 << idx)
 }
 
 forge popcount(val: int) -> int {
     let ~n = val
     let ~count = 0
+    given n < 0 {
+        count = 1
+        n = n & 2147483647
+    }
     while n > 0 {
         n = n & (n - 1)
         count = count + 1
@@ -47,6 +63,9 @@ forge is_power_of_two(val: int) -> bool {
 forge next_power_of_two(val: int) -> int {
     given val <= 1 {
         give 1
+    }
+    given val > 1073741824 {
+        give 0
     }
     let ~p = 1
     while p < val {

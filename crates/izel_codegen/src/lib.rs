@@ -1668,7 +1668,7 @@ impl<'ctx, 'a> Codegen<'ctx, 'a> {
             "io_print_int" => {
                 let val = function.get_nth_param(0).unwrap();
                 let printf = self.get_printf()?;
-                let format_str = self.builder.build_global_string_ptr("%d\n", "format_int")?;
+                let format_str = self.builder.build_global_string_ptr("%d", "format_int")?;
                 let printf_args = [format_str.as_pointer_value().into(), val.into()];
                 self.builder.build_call(printf, &printf_args, "printf")?;
                 self.builder.build_return(None)?;
