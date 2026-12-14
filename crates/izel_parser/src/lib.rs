@@ -45,6 +45,20 @@ impl Parser {
     }
 
     pub fn parse_decl(&mut self) -> SyntaxNode {
+        if self.recursion_depth >= MAX_PARSER_RECURSION_DEPTH {
+            let mut children = self.eat_trivia();
+            if self.current_kind() != TokenKind::Eof {
+                children.push(SyntaxElement::Token(self.bump()));
+            }
+            return SyntaxNode::new(NodeKind::Error, children);
+        }
+        self.recursion_depth += 1;
+        let res = self.parse_decl_inner();
+        self.recursion_depth -= 1;
+        res
+    }
+
+    fn parse_decl_inner(&mut self) -> SyntaxNode {
         let mut children = self.eat_trivia();
 
         // Handle attributes (@attr or @attr(args) or #[attr])
@@ -371,6 +385,20 @@ impl Parser {
     }
 
     pub fn parse_pattern(&mut self) -> SyntaxNode {
+        if self.recursion_depth >= MAX_PARSER_RECURSION_DEPTH {
+            let mut children = self.eat_trivia();
+            if self.current_kind() != TokenKind::Eof {
+                children.push(SyntaxElement::Token(self.bump()));
+            }
+            return SyntaxNode::new(NodeKind::Error, children);
+        }
+        self.recursion_depth += 1;
+        let res = self.parse_pattern_inner();
+        self.recursion_depth -= 1;
+        res
+    }
+
+    fn parse_pattern_inner(&mut self) -> SyntaxNode {
         let mut children = self.eat_trivia();
         match self.current_kind() {
             TokenKind::Tilde => {
@@ -499,7 +527,7 @@ impl Parser {
 
         children.extend(self.eat_trivia());
         // Handle Or patterns e.g. Pat | Pat
-        if self.current_kind() == TokenKind::Pipe {
+        if matches!(self.current_kind(), TokenKind::Bar | TokenKind::Pipe) {
             children.push(SyntaxElement::Token(self.bump()));
             children.push(SyntaxElement::Node(self.parse_pattern()));
         }
@@ -583,6 +611,20 @@ impl Parser {
     }
 
     pub fn parse_type(&mut self) -> SyntaxNode {
+        if self.recursion_depth >= MAX_PARSER_RECURSION_DEPTH {
+            let mut children = self.eat_trivia();
+            if self.current_kind() != TokenKind::Eof {
+                children.push(SyntaxElement::Token(self.bump()));
+            }
+            return SyntaxNode::new(NodeKind::Error, children);
+        }
+        self.recursion_depth += 1;
+        let res = self.parse_type_inner();
+        self.recursion_depth -= 1;
+        res
+    }
+
+    fn parse_type_inner(&mut self) -> SyntaxNode {
         let mut children = self.eat_trivia();
         match self.current_kind() {
             TokenKind::Question => {
@@ -616,7 +658,6 @@ impl Parser {
             TokenKind::Raw => self.parse_raw_expr(),
             _ => {
                 let mut res = self.parse_expr(Precedence::Call);
-                self.eat_trivia();
                 if self.current_kind() == TokenKind::Bang {
                     res = self.parse_postfix_bang(res);
                 }
@@ -802,6 +843,7 @@ impl Parser {
             } else {
                 TokenKind::CloseBracket
             };
+            children.extend(self.eat_trivia().into_iter());
 
             while self.current_kind() != close && self.current_kind() != TokenKind::Eof {
                 let start = self.pos;
@@ -915,8 +957,10 @@ impl Parser {
         let mut children = self.eat_trivia();
 
         // Handle mutability/references prefix: ~ or & or &~
-        while self.current_kind() == TokenKind::Tilde || self.current_kind() == TokenKind::Ampersand
-        {
+        while matches!(
+            self.current_kind(),
+            TokenKind::Tilde | TokenKind::Ampersand | TokenKind::AmpersandTilde
+        ) {
             children.push(SyntaxElement::Token(self.bump()));
             children.extend(self.eat_trivia().into_iter());
         }
@@ -1338,6 +1382,7 @@ impl Parser {
                 children.extend(self.eat_trivia());
                 if self.current_kind() == TokenKind::OpenParen {
                     children.push(SyntaxElement::Token(self.bump())); // (
+                    children.extend(self.eat_trivia().into_iter());
                     while self.current_kind() != TokenKind::CloseParen
                         && self.current_kind() != TokenKind::Eof
                     {
@@ -1367,6 +1412,7 @@ impl Parser {
                 children.extend(self.eat_trivia());
                 if self.current_kind() == TokenKind::OpenParen {
                     children.push(SyntaxElement::Token(self.bump())); // (
+                    children.extend(self.eat_trivia().into_iter());
                     while self.current_kind() != TokenKind::CloseParen
                         && self.current_kind() != TokenKind::Eof
                     {

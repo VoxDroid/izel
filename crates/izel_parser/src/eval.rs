@@ -39,6 +39,12 @@ pub fn eval_expr(expr: &Expr, context: &HashMap<String, ConstValue>) -> ConstVal
         },
         Expr::Binary(op, left, right) => {
             let lv = eval_expr(left, context);
+            if *op == BinaryOp::And && matches!(lv, ConstValue::Bool(false)) {
+                return ConstValue::Bool(false);
+            }
+            if *op == BinaryOp::Or && matches!(lv, ConstValue::Bool(true)) {
+                return ConstValue::Bool(true);
+            }
             let rv = eval_expr(right, context);
             match (lv, rv) {
                 (ConstValue::Int(l), ConstValue::Int(r)) => match op {

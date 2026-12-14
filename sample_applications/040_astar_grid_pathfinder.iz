@@ -122,7 +122,7 @@ forge main() -> int {
     free(g_score)
     free(f_score)
     free(closed)
-    free(open)
+    free(in_open)
     free(dr)
     free(dc)
 

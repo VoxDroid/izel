@@ -69,6 +69,9 @@ impl<'a> Formatter<'a> {
     }
 
     fn push_newline(&mut self) {
+        while self.output.ends_with(' ') {
+            self.output.pop();
+        }
         if !self.output.ends_with('\n') {
             self.output.push('\n');
             self.needs_indent = true;
@@ -258,10 +261,29 @@ impl<'a> Formatter<'a> {
                 | TokenKind::Ge
                 | TokenKind::Arrow
                 | TokenKind::FatArrow
+                | TokenKind::And
+                | TokenKind::Or
+                | TokenKind::Else
+                | TokenKind::For
+                | TokenKind::In
+                | TokenKind::As
+                | TokenKind::Of
+                | TokenKind::Is
+                | TokenKind::Catch
         );
 
-        let space_after =
-            space_before || is_keyword || matches!(token.kind, TokenKind::Comma | TokenKind::Colon);
+        let is_value_keyword = matches!(
+            token.kind,
+            TokenKind::True
+                | TokenKind::False
+                | TokenKind::Nil
+                | TokenKind::Break
+                | TokenKind::Next
+        );
+
+        let space_after = space_before
+            || (is_keyword && !is_value_keyword)
+            || matches!(token.kind, TokenKind::Comma | TokenKind::Colon);
 
         // Don't add space before if previous token was parenthesis or similar structure? Wait, space_before handles operators.
         if space_before {

@@ -455,33 +455,44 @@ impl BorrowChecker {
     ) {
         match op {
             Operand::Move(local) | Operand::Copy(local) => {
+                let Some(local_decl) = mir.locals.get(local.0) else {
+                    return;
+                };
                 if !initialized.contains(local) {
                     self.errors.push(format!(
                         "Use of uninitialized or moved variable: {}",
-                        mir.locals[local.0].name
+                        local_decl.name
                     ));
                 }
 
-                // Check if moving borrowed data
-                if let Operand::Move(_) = op {
-                    if let Some(borrows) = active_borrows.get(local) {
+                // Check if moving borrowed data or reading mutably borrowed data
+                if let Some(borrows) = active_borrows.get(local) {
+                    if let Operand::Move(_) = op {
                         if borrows.iter().any(|b| b.region.contains(&block)) {
                             self.errors.push(format!(
                                 "Cannot move {} because it is currently borrowed",
-                                mir.locals[local.0].name
+                                local_decl.name
                             ));
                         }
+                    } else if borrows
+                        .iter()
+                        .any(|b| b.is_mut && b.region.contains(&block))
+                    {
+                        self.errors.push(format!(
+                            "Cannot read {} because it is currently mutably borrowed",
+                            local_decl.name
+                        ));
                     }
                 }
 
-                let ty = &mir.locals[local.0].ty;
+                let ty = &local_decl.ty;
                 if !self.is_type_copyable(ty) {
                     if let Operand::Move(_) = op {
                         initialized.remove(local);
                     } else {
                         self.errors.push(format!(
                             "Cannot copy non-copyable type {:?} for variable {}",
-                            ty, mir.locals[local.0].name
+                            ty, local_decl.name
                         ));
                     }
                 }

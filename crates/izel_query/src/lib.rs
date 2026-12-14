@@ -49,6 +49,7 @@ pub struct Database {
     deps: HashMap<String, HashSet<String>>,
     dependents: HashMap<String, HashSet<String>>,
     active_stack: Vec<String>,
+    computed_keys: HashSet<String>,
     stats: QueryStats,
 }
 
@@ -67,6 +68,7 @@ impl Database {
             deps: HashMap::new(),
             dependents: HashMap::new(),
             active_stack: Vec::new(),
+            computed_keys: HashSet::new(),
             stats: QueryStats::default(),
         }
     }
@@ -146,19 +148,35 @@ impl Database {
 
         self.stats.misses += 1;
         self.active_stack.push(key.to_string());
-        let result = compute(self);
+        let unwind_result =
+            std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| compute(self)));
         self.active_stack.pop();
+        let result = match unwind_result {
+            Ok(res) => res,
+            Err(payload) => std::panic::resume_unwind(payload),
+        };
 
         let value = result?;
         let arc = Arc::new(value);
         self.revision += 1;
         self.storage.insert(key.to_string(), arc.clone());
         self.revisions.insert(key.to_string(), self.revision);
+        self.computed_keys.insert(key.to_string());
         Ok(arc)
     }
 
     /// Invalidate `key` and all transitive dependent queries.
     /// Returns the number of cached entries evicted.
+    fn clear_dependencies_of(&mut self, key: &str) {
+        if let Some(old_deps) = self.deps.remove(key) {
+            for dep in old_deps {
+                if let Some(rev) = self.dependents.get_mut(&dep) {
+                    rev.remove(key);
+                }
+            }
+        }
+    }
+
     pub fn invalidate(&mut self, key: &str) -> usize {
         let mut evicted = 0;
         if self.storage.remove(key).is_some() {
@@ -166,6 +184,7 @@ impl Database {
             evicted += 1;
             self.stats.invalidations += 1;
         }
+        self.clear_dependencies_of(key);
         evicted += self.invalidate_dependents(key);
         evicted
     }

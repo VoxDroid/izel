@@ -70,8 +70,8 @@ fn scope_merge_copies_missing_symbols_only() {
 #[test]
 fn resolver_next_id_and_module_resolver_path_are_consistent() {
     let resolver = Resolver::new(Some(PathBuf::from("examples")));
-    assert_eq!(resolver.next_id(), DefId(0));
     assert_eq!(resolver.next_id(), DefId(1));
+    assert_eq!(resolver.next_id(), DefId(2));
 
     let sub = resolver
         .create_module_resolver(Path::new("examples/main.iz"))

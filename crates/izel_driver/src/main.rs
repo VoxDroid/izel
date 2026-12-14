@@ -20,7 +20,10 @@ fn main() -> Result<()> {
     let options = SessionOptions::parse();
     let session = Session::new(options);
 
-    if !matches!(session.options.command, Some(izel_session::Command::Lsp)) {
+    if !matches!(
+        session.options.command,
+        Some(izel_session::Command::Lsp | izel_session::Command::Fmt { .. })
+    ) {
         println!("⬡ Izel Compiler (izelc) — Active Prototype Pipeline.");
         println!("Creator: @VoxDroid <izeno.contact@gmail.com>");
         println!("Repository: https://github.com/VoxDroid/izel\n");
@@ -75,6 +78,15 @@ fn main() -> Result<()> {
                 fmt
             );
         }
+    }
+    if !matches!(
+        session.options.opt.as_str(),
+        "0" | "1" | "2" | "3" | "s" | "z"
+    ) {
+        anyhow::bail!(
+            "Unsupported optimization level '-O {}'. Expected one of: 0, 1, 2, 3, s, z",
+            session.options.opt
+        );
     }
 
     let input_path = session
@@ -220,7 +232,13 @@ fn main() -> Result<()> {
         source_map.add(input_path.to_string_lossy().to_string(), source.clone());
         for diag in &typeck.diagnostics {
             if json_mode {
-                let escaped = diag.message.replace('\\', "\\\\").replace('"', "\\\"");
+                let escaped = diag
+                    .message
+                    .replace('\\', "\\\\")
+                    .replace('"', "\\\"")
+                    .replace('\n', "\\n")
+                    .replace('\r', "\\r")
+                    .replace('\t', "\\t");
                 eprintln!("{{\"severity\":\"error\",\"message\":\"{}\"}}", escaped);
             } else {
                 izel_diagnostics::emit(&source_map, diag);
@@ -424,7 +442,11 @@ fn main() -> Result<()> {
                 .output
                 .clone()
                 .unwrap_or_else(|| input_path.with_extension(""));
-            let obj_path = out_path.with_extension("o");
+            let obj_path = if out_path.extension().and_then(|e| e.to_str()) == Some("o") {
+                out_path.with_extension("izel_tmp.o")
+            } else {
+                out_path.with_extension("o")
+            };
             codegen.emit_to_file(
                 &obj_path,
                 inkwell::targets::FileType::Object,
@@ -441,7 +463,11 @@ fn main() -> Result<()> {
         None if !session.options.run && session.options.output.is_some() => {
             codegen.ensure_c_main_wrapper()?;
             let out_path = session.options.output.as_ref().unwrap();
-            let obj_path = out_path.with_extension("o");
+            let obj_path = if out_path.extension().and_then(|e| e.to_str()) == Some("o") {
+                out_path.with_extension("izel_tmp.o")
+            } else {
+                out_path.with_extension("o")
+            };
             codegen.emit_to_file(
                 &obj_path,
                 inkwell::targets::FileType::Object,

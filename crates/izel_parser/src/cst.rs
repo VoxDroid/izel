@@ -102,16 +102,21 @@ impl SyntaxNode {
     }
 
     pub fn span(&self) -> izel_span::Span {
-        if self.children.is_empty() {
-            // Keep span total even for recovery/empty nodes.
+        let mut non_empty = self.children.iter().filter_map(|child| match child {
+            SyntaxElement::Token(t) => Some(t.span),
+            SyntaxElement::Node(n) if !n.children.is_empty() => Some(n.span()),
+            SyntaxElement::Node(_) => None,
+        });
+        let Some(first) = non_empty.next() else {
             return izel_span::Span::new(
                 izel_span::BytePos(0),
                 izel_span::BytePos(0),
                 izel_span::SourceId(0),
             );
-        }
-        let first = self.children.first().unwrap().span();
-        let last = self.children.last().unwrap().span();
+        };
+        let last = non_empty
+            .rfind(|s| s.source_id == first.source_id)
+            .unwrap_or(first);
         first.to(last)
     }
 }

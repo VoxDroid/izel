@@ -43,13 +43,19 @@ impl ConstFold {
                                 BinOp::Mul => Some(Constant::Int(wrap_int(a.wrapping_mul(*b)))),
                                 BinOp::Div
                                     if *b != 0
-                                        && !(is_i32 && *a == i32::MIN as i128 && *b == -1) =>
+                                        && !(*b == -1
+                                            && ((is_i32 && *a == i32::MIN as i128)
+                                                || (is_i64 && *a == i64::MIN as i128)
+                                                || (!is_i32 && !is_i64 && *a == i128::MIN))) =>
                                 {
                                     Some(Constant::Int(wrap_int(a.wrapping_div(*b))))
                                 }
                                 BinOp::Rem
                                     if *b != 0
-                                        && !(is_i32 && *a == i32::MIN as i128 && *b == -1) =>
+                                        && !(*b == -1
+                                            && ((is_i32 && *a == i32::MIN as i128)
+                                                || (is_i64 && *a == i64::MIN as i128)
+                                                || (!is_i32 && !is_i64 && *a == i128::MIN))) =>
                                 {
                                     Some(Constant::Int(wrap_int(a.wrapping_rem(*b))))
                                 }
@@ -57,10 +63,24 @@ impl ConstFold {
                                 BinOp::BitOr => Some(Constant::Int(wrap_int(*a | *b))),
                                 BinOp::BitXor => Some(Constant::Int(wrap_int(*a ^ *b))),
                                 BinOp::Shl => {
-                                    Some(Constant::Int(wrap_int(a.wrapping_shl(*b as u32))))
+                                    let val = if is_i32 {
+                                        ((*a as i32).wrapping_shl((*b as u32) & 31)) as i128
+                                    } else if is_i64 {
+                                        ((*a as i64).wrapping_shl((*b as u32) & 63)) as i128
+                                    } else {
+                                        a.wrapping_shl((*b as u32) & 127)
+                                    };
+                                    Some(Constant::Int(val))
                                 }
                                 BinOp::Shr => {
-                                    Some(Constant::Int(wrap_int(a.wrapping_shr(*b as u32))))
+                                    let val = if is_i32 {
+                                        ((*a as i32).wrapping_shr((*b as u32) & 31)) as i128
+                                    } else if is_i64 {
+                                        ((*a as i64).wrapping_shr((*b as u32) & 63)) as i128
+                                    } else {
+                                        a.wrapping_shr((*b as u32) & 127)
+                                    };
+                                    Some(Constant::Int(val))
                                 }
                                 BinOp::Eq => Some(Constant::Bool(a == b)),
                                 BinOp::Ne => Some(Constant::Bool(a != b)),
@@ -127,7 +147,7 @@ impl Dce {
                         let may_trap = matches!(
                             rv,
                             Rvalue::Binary(BinOp::Div | BinOp::Rem, _, rhs)
-                                if !matches!(rhs, Operand::Constant(Constant::Int(c)) if *c != 0)
+                                if !matches!(rhs, Operand::Constant(Constant::Int(c)) if *c != 0 && *c != -1)
                         );
                         if !may_trap && !used_locals.contains(local) {
                             remove = true;
@@ -274,25 +294,6 @@ impl Licm {
                     continue;
                 }
             }
-            let mut preheader = None;
-            for pred in body
-                .blocks
-                .neighbors_directed(header, petgraph::Direction::Incoming)
-            {
-                if pred.index() < header.index()
-                    && matches!(
-                        body.blocks[pred].terminator,
-                        Some(Terminator::Goto(t)) if t == header
-                    )
-                {
-                    preheader = Some(pred);
-                    break;
-                }
-            }
-            let Some(preheader_id) = preheader else {
-                continue;
-            };
-
             let mut loop_nodes = HashSet::new();
             loop_nodes.insert(header);
             let mut work = vec![tail];
@@ -308,8 +309,24 @@ impl Licm {
                 }
             }
 
+            let outside_preds: Vec<BlockId> = body
+                .blocks
+                .neighbors_directed(header, petgraph::Direction::Incoming)
+                .filter(|pred| !loop_nodes.contains(pred))
+                .collect();
+            if outside_preds.len() != 1 {
+                continue;
+            }
+            let preheader_id = outside_preds[0];
+            if !matches!(
+                body.blocks[preheader_id].terminator,
+                Some(Terminator::Goto(t)) if t == header
+            ) {
+                continue;
+            }
+
             let mut loop_def_counts: HashMap<Local, usize> = HashMap::new();
-            let mut outer_defs: HashSet<Local> = HashSet::new();
+            let mut outer_defs: HashSet<Local> = (0..body.arg_count).map(Local).collect();
             for node in body.blocks.node_indices() {
                 let in_loop = loop_nodes.contains(&node);
                 for instr in &body.blocks[node].instructions {
@@ -341,7 +358,7 @@ impl Licm {
                                 && !matches!(
                                     rv,
                                     Rvalue::Binary(BinOp::Div | BinOp::Rem, _, rhs)
-                                        if !matches!(rhs, Operand::Constant(Constant::Int(c)) if *c != 0)
+                                        if !matches!(rhs, Operand::Constant(Constant::Int(c)) if *c != 0 && *c != -1)
                                 ) =>
                         {
                             let mut used = HashSet::new();
@@ -371,9 +388,9 @@ impl Licm {
 
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 enum ValueKey {
-    Binary(BinOp, OperandKey, OperandKey),
-    Unary(UnOp, OperandKey),
-    Ref(Local, bool),
+    Binary(String, BinOp, OperandKey, OperandKey),
+    Unary(String, UnOp, OperandKey),
+    Ref(String, Local),
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
@@ -394,27 +411,28 @@ fn operand_to_key(op: &Operand) -> Option<OperandKey> {
     }
 }
 
-fn rvalue_to_key(rv: &Rvalue) -> Option<ValueKey> {
+fn rvalue_to_key(rv: &Rvalue, dst_ty_key: String) -> Option<ValueKey> {
     match rv {
         Rvalue::Binary(op, l, r) => Some(ValueKey::Binary(
+            dst_ty_key,
             *op,
             operand_to_key(l)?,
             operand_to_key(r)?,
         )),
-        Rvalue::Unary(op, inner) => Some(ValueKey::Unary(*op, operand_to_key(inner)?)),
-        Rvalue::Ref(l, is_mut) => Some(ValueKey::Ref(*l, *is_mut)),
-        Rvalue::Use(_) => None,
+        Rvalue::Unary(op, inner) => Some(ValueKey::Unary(dst_ty_key, *op, operand_to_key(inner)?)),
+        Rvalue::Ref(l, false) => Some(ValueKey::Ref(dst_ty_key, *l)),
+        Rvalue::Ref(_, true) | Rvalue::Use(_) => None,
     }
 }
 
 fn key_uses_local(key: &ValueKey, target: Local) -> bool {
     match key {
-        ValueKey::Binary(_, l, r) => {
+        ValueKey::Binary(_, _, l, r) => {
             matches!(l, OperandKey::Local(x) if *x == target)
                 || matches!(r, OperandKey::Local(x) if *x == target)
         }
-        ValueKey::Unary(_, inner) => matches!(inner, OperandKey::Local(x) if *x == target),
-        ValueKey::Ref(l, _) => *l == target,
+        ValueKey::Unary(_, _, inner) => matches!(inner, OperandKey::Local(x) if *x == target),
+        ValueKey::Ref(_, l) => *l == target,
     }
 }
 
@@ -434,7 +452,12 @@ impl Gvn {
                 match instr {
                     Instruction::Assign(dst, rv) => {
                         let dst_local = *dst;
-                        let key_opt = rvalue_to_key(rv);
+                        let dst_ty_key = body
+                            .locals
+                            .get(dst_local.0)
+                            .map(|l| format!("{:?}", l.ty))
+                            .unwrap_or_default();
+                        let key_opt = rvalue_to_key(rv, dst_ty_key);
                         if let Some(key) = key_opt {
                             if let Some(&prev) = table.get(&key) {
                                 if prev != dst_local {
@@ -509,14 +532,22 @@ impl Sroa {
         }
 
         copy_map.retain(|dst, src| {
-            let src_dominates = src.0 < body.arg_count
-                || def_counts.get(src).copied().unwrap_or(0) == 0
+            let src_defs = def_counts.get(src).copied().unwrap_or(0);
+            let is_mutated_arg = src.0 < body.arg_count && src_defs > 0;
+            let same_type = match (body.locals.get(dst.0), body.locals.get(src.0)) {
+                (Some(dl), Some(sl)) => dl.ty == sl.ty,
+                _ => false,
+            };
+            let src_dominates = (src.0 < body.arg_count && src_defs == 0)
+                || src_defs == 0
                 || matches!(
                     (def_loc.get(src), def_loc.get(dst)),
                     (Some((sb, si)), Some((db, di))) if sb == db && si < di
                 );
-            def_counts.get(dst).copied().unwrap_or(0) == 1
-                && def_counts.get(src).copied().unwrap_or(0) <= 1
+            !is_mutated_arg
+                && same_type
+                && def_counts.get(dst).copied().unwrap_or(0) == 1
+                && src_defs <= 1
                 && src_dominates
                 && !ref_taken.contains(dst)
                 && !ref_taken.contains(src)
@@ -555,6 +586,14 @@ impl Sroa {
                         }
                     }
                     Instruction::Assert(op, _) => rewrite_op(op, &mut changed),
+                    Instruction::Phi(_, entries) => {
+                        for (_, l) in entries {
+                            if let Some(&src) = copy_map.get(l) {
+                                *l = src;
+                                changed = true;
+                            }
+                        }
+                    }
                     _ => {}
                 }
             }
@@ -703,10 +742,10 @@ impl Inline {
                 let entry_blk = &b.blocks[b.entry];
                 entry_blk.instructions.len() <= 6
                     && matches!(entry_blk.terminator, Some(Terminator::Return(_)))
-                    && !entry_blk
-                        .instructions
-                        .iter()
-                        .any(|i| matches!(i, Instruction::Call(_, callee, _) if callee == name))
+                    && !entry_blk.instructions.iter().any(|i| {
+                        matches!(i, Instruction::Phi(_, _))
+                            || matches!(i, Instruction::Call(_, callee, _) if callee == name)
+                    })
             })
             .map(|(n, b)| (n.clone(), b.clone()))
             .collect();
@@ -777,7 +816,29 @@ impl Inline {
                                                     c_args.iter().map(remap_op).collect(),
                                                 ));
                                             }
-                                            _ => {}
+                                            Instruction::Assert(op, msg) => {
+                                                new_instrs.push(Instruction::Assert(
+                                                    remap_op(op),
+                                                    msg.clone(),
+                                                ));
+                                            }
+                                            Instruction::ZoneEnter(z) => {
+                                                new_instrs.push(Instruction::ZoneEnter(z.clone()));
+                                            }
+                                            Instruction::ZoneExit(z) => {
+                                                new_instrs.push(Instruction::ZoneExit(z.clone()));
+                                            }
+                                            Instruction::StorageLive(l) => {
+                                                new_instrs.push(Instruction::StorageLive(
+                                                    remap_local(*l),
+                                                ));
+                                            }
+                                            Instruction::StorageDead(l) => {
+                                                new_instrs.push(Instruction::StorageDead(
+                                                    remap_local(*l),
+                                                ));
+                                            }
+                                            Instruction::Phi(_, _) => {}
                                         }
                                     }
                                     if let (
@@ -823,6 +884,9 @@ impl Tco {
                     && matches!(body.blocks[target].terminator, Some(Terminator::Return(_)))
                 {
                     body.blocks[bid].terminator = body.blocks[target].terminator.clone();
+                    while let Some(edge) = body.blocks.find_edge(bid, target) {
+                        body.blocks.remove_edge(edge);
+                    }
                     changed = true;
                 }
             }

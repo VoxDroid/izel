@@ -100,7 +100,20 @@ fn manifest(input: &mut &str) -> ModalResult<Manifest> {
         .parse_next(input)?;
 
         let key = key_value.0.trim();
-        let value = key_value.1.trim().trim_matches('"');
+        let raw_val = {
+            let mut in_quotes = false;
+            let mut cut = key_value.1.len();
+            for (idx, ch) in key_value.1.char_indices() {
+                if ch == '"' {
+                    in_quotes = !in_quotes;
+                } else if ch == '#' && !in_quotes {
+                    cut = idx;
+                    break;
+                }
+            }
+            &key_value.1[..cut]
+        };
+        let value = raw_val.trim().trim_matches('"');
 
         match current_section {
             "package" => {

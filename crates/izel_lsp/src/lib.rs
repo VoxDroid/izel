@@ -198,7 +198,7 @@ impl Backend {
                 line += 1;
                 col = 0;
             } else {
-                col += 1;
+                col += ch.len_utf16() as u32;
             }
         }
 
@@ -1215,7 +1215,63 @@ impl Backend {
             return false;
         }
 
-        chars.all(|ch| ch == '_' || ch.is_ascii_alphanumeric())
+        if !chars.all(|ch| ch == '_' || ch.is_ascii_alphanumeric()) {
+            return false;
+        }
+        !matches!(
+            name,
+            "forge"
+                | "shape"
+                | "scroll"
+                | "weave"
+                | "ward"
+                | "impl"
+                | "dual"
+                | "alias"
+                | "let"
+                | "open"
+                | "hidden"
+                | "given"
+                | "else"
+                | "loop"
+                | "while"
+                | "each"
+                | "in"
+                | "branch"
+                | "break"
+                | "next"
+                | "give"
+                | "pure"
+                | "draw"
+                | "zone"
+                | "type"
+                | "for"
+                | "as"
+                | "of"
+                | "is"
+                | "not"
+                | "and"
+                | "or"
+                | "static"
+                | "extern"
+                | "comptime"
+                | "macro"
+                | "echo"
+                | "raw"
+                | "bridge"
+                | "flow"
+                | "tide"
+                | "seek"
+                | "catch"
+                | "pkg"
+                | "sole"
+                | "true"
+                | "false"
+                | "nil"
+                | "mut"
+                | "self"
+                | "Self"
+        )
     }
 
     fn action_kind_allowed(kind: &CodeActionKind, allowed: &Option<Vec<CodeActionKind>>) -> bool {
@@ -1506,8 +1562,18 @@ impl LanguageServer for Backend {
                 match change.typ {
                     FileChangeType::DELETED => {
                         self.remove_document(&change.uri).await;
+                        if let Some(client) = &self.client {
+                            client
+                                .publish_diagnostics(change.uri.clone(), Vec::new(), None)
+                                .await;
+                        }
                     }
                     FileChangeType::CHANGED | FileChangeType::CREATED => {
+                        if change.typ == FileChangeType::CHANGED
+                            && self.get_document(&change.uri).await.is_some()
+                        {
+                            continue;
+                        }
                         if let Ok(path) = change.uri.to_file_path() {
                             if let Ok(source) = std::fs::read_to_string(path) {
                                 self.upsert_document(change.uri.clone(), source.clone())

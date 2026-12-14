@@ -18,6 +18,7 @@ pub struct MirLowerer {
     loop_stack: Vec<(BlockId, BlockId)>,
     active_zones: Vec<String>,
     active_bind_params: Vec<String>,
+    active_each_vars: Vec<(String, Local)>,
 }
 
 impl Default for MirLowerer {
@@ -42,6 +43,7 @@ impl MirLowerer {
             loop_stack: Vec::new(),
             active_zones: Vec::new(),
             active_bind_params: Vec::new(),
+            active_each_vars: Vec::new(),
         }
     }
 
@@ -49,6 +51,7 @@ impl MirLowerer {
         self.vars.clear();
         self.loop_stack.clear();
         self.active_zones.clear();
+        self.active_each_vars.clear();
         self.current_ensures = forge.ensures.clone();
         self.body.arg_count = forge.params.len();
         self.forge_name = forge.name.clone();
@@ -115,6 +118,18 @@ impl MirLowerer {
     }
 
     fn resolve_ident_local(&mut self, ident_name: &str, var: DefId, ty: &Type) -> Local {
+        if !self.vars.contains_key(&var) {
+            if let Some(local) = self
+                .active_each_vars
+                .iter()
+                .rev()
+                .find(|(n, _)| n == ident_name)
+                .map(|(_, l)| *l)
+            {
+                self.write_variable(var, local);
+                return local;
+            }
+        }
         if !self.vars.contains_key(&var) && self.active_zones.iter().any(|z| z == ident_name) {
             let local_ty = if matches!(ty, Type::Error) {
                 Type::Prim(PrimType::ZoneAllocator)
@@ -190,6 +205,9 @@ impl MirLowerer {
                     self.body.blocks[self.current_block]
                         .instructions
                         .push(Instruction::Assign(local, rvalue));
+                } else if !self.vars.contains_key(def_id) {
+                    let local = self.new_local(name.clone(), ty.clone());
+                    self.write_variable(*def_id, local);
                 }
             }
             HirStmt::Assign { def_id, expr, .. } => {
@@ -841,9 +859,11 @@ impl MirLowerer {
                     ));
 
                 self.current_block = body_id;
+                self.active_each_vars.push((var.clone(), item_local));
                 self.loop_stack.push((cond_id, exit_id));
                 self.lower_block(body);
                 self.loop_stack.pop();
+                self.active_each_vars.pop();
                 if self.body.blocks[self.current_block].terminator.is_none() {
                     self.body.blocks.add_edge(
                         self.current_block,

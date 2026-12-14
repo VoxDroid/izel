@@ -5,8 +5,13 @@ set -euo pipefail
 
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 STAGE3_BIN="${1:-${ROOT_DIR}/target/selfhost-bootstrap/izelc_stage3}"
-WORK_DIR="${2:-/tmp/izel_stage3_suite}"
-mkdir -p "${WORK_DIR}"
+if [[ -n "${2:-}" ]]; then
+    WORK_DIR="$2"
+    mkdir -p "${WORK_DIR}"
+else
+    WORK_DIR="$(mktemp -d "${TMPDIR:-/tmp}/izel_stage3_suite.XXXXXX")"
+    trap 'rm -rf "${WORK_DIR}"' EXIT
+fi
 
 if [[ ! -x "${STAGE3_BIN}" ]]; then
     echo "error: Stage-3 binary not found or not executable: ${STAGE3_BIN}" >&2

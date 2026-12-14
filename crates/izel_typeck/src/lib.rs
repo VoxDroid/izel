@@ -2244,7 +2244,17 @@ impl TypeChecker {
                 else_expr,
             } => {
                 let ct = self.infer_expr(cond);
-                self.unify(&ct, &Type::Prim(PrimType::Bool));
+                let pruned_ct = self.prune(&ct);
+                if !self.unify(&ct, &Type::Prim(PrimType::Bool)) {
+                    self.diagnostics.push(
+                        izel_diagnostics::Diagnostic::error()
+                            .with_message(format!(
+                                "Condition of 'given' must be bool, found {:?}",
+                                pruned_ct
+                            ))
+                            .with_code("E302"),
+                    );
+                }
                 let res_ty = self.new_var();
                 self.check_block_with_expected(then_block, Some(&res_ty));
                 if let Some(else_e) = else_expr {
@@ -2427,10 +2437,11 @@ impl TypeChecker {
                     if let Some((scheme, ty)) =
                         self.select_function_overload(name, &effective_arg_tys, *span)
                     {
-                        return self.apply_selected_call(
+                        return self.apply_selected_call_with_tys(
                             callee,
                             args,
                             &effective_args,
+                            &effective_arg_tys,
                             &scheme,
                             &ty,
                         );
@@ -2452,7 +2463,14 @@ impl TypeChecker {
                     None
                 };
                 if let Some((scheme, ty)) = selected_method {
-                    return self.apply_selected_call(callee, args, &effective_args, &scheme, &ty);
+                    return self.apply_selected_call_with_tys(
+                        callee,
+                        args,
+                        &effective_args,
+                        &effective_arg_tys,
+                        &scheme,
+                        &ty,
+                    );
                 }
 
                 let ct = self.infer_expr(callee);
@@ -2509,7 +2527,20 @@ impl TypeChecker {
             ast::Expr::Return(inner) => {
                 let ty = self.infer_expr(inner);
                 if let Some(target) = self.expected_ret.clone() {
-                    self.unify(&ty, &target);
+                    if !self.unify(&target, &ty) {
+                        let expected_p = self.prune(&target);
+                        let actual_p = self.prune(&ty);
+                        if expected_p != Type::Prim(PrimType::Void) {
+                            self.diagnostics.push(
+                                izel_diagnostics::Diagnostic::error()
+                                    .with_message(format!(
+                                        "Return type mismatch: expected {:?}, found {:?}",
+                                        expected_p, actual_p
+                                    ))
+                                    .with_code("E301"),
+                            );
+                        }
+                    }
                 }
                 Type::Prim(PrimType::Never)
             }
@@ -2520,7 +2551,17 @@ impl TypeChecker {
             }
             ast::Expr::While { cond, body } => {
                 let cond_ty = self.infer_expr(cond);
-                let _ = self.unify(&cond_ty, &Type::Prim(PrimType::Bool));
+                let pruned = self.prune(&cond_ty);
+                if !self.unify(&cond_ty, &Type::Prim(PrimType::Bool)) {
+                    self.diagnostics.push(
+                        izel_diagnostics::Diagnostic::error()
+                            .with_message(format!(
+                                "Condition of 'while' must be bool, found {:?}",
+                                pruned
+                            ))
+                            .with_code("E302"),
+                    );
+                }
                 self.check_block(body);
                 Type::Prim(PrimType::Void)
             }
@@ -2831,11 +2872,35 @@ impl TypeChecker {
         }
     }
 
+    #[cfg(test)]
     fn apply_selected_call(
         &mut self,
         callee: &ast::Expr,
         args: &[ast::Arg],
         effective_args: &[ast::Arg],
+        selected_scheme: &Scheme,
+        selected_ty: &Type,
+    ) -> Type {
+        let effective_arg_tys: Vec<Type> = effective_args
+            .iter()
+            .map(|arg| self.infer_expr(&arg.value))
+            .collect();
+        self.apply_selected_call_with_tys(
+            callee,
+            args,
+            effective_args,
+            &effective_arg_tys,
+            selected_scheme,
+            selected_ty,
+        )
+    }
+
+    fn apply_selected_call_with_tys(
+        &mut self,
+        callee: &ast::Expr,
+        args: &[ast::Arg],
+        effective_args: &[ast::Arg],
+        effective_arg_tys: &[Type],
         selected_scheme: &Scheme,
         selected_ty: &Type,
     ) -> Type {
@@ -2886,14 +2951,13 @@ impl TypeChecker {
                 mapping.insert(pname.clone(), arg.value.clone());
             }
 
-            for (arg, pty) in effective_args.iter().zip(params.iter()) {
-                let at = self.infer_expr(&arg.value);
+            for (at, pty) in effective_arg_tys.iter().zip(params.iter()) {
                 let substituted_pty = if mapping.is_empty() {
                     pty.clone()
                 } else {
                     self.substitute_type(pty, &mapping)
                 };
-                self.unify(&substituted_pty, &at);
+                self.unify(&substituted_pty, at);
             }
 
             if mapping.is_empty() {

@@ -60,13 +60,19 @@ impl<AST> LintManager<AST> {
     }
 }
 
-/// Recursively visit all items in a module, descending into `ward` and `dual` containers.
+/// Recursively visit all items in a module, descending into `ward`, `dual`, `impl`, and `weave` containers.
 fn visit_items(items: &[ast::Item], f: &mut impl FnMut(&ast::Item)) {
     for item in items {
         f(item);
         match item {
             ast::Item::Ward(w) => visit_items(&w.items, f),
             ast::Item::Dual(d) => visit_items(&d.items, f),
+            ast::Item::Impl(imp) => visit_items(&imp.items, f),
+            ast::Item::Weave(w) => {
+                for m in &w.methods {
+                    f(&ast::Item::Forge(m.clone()));
+                }
+            }
             _ => {}
         }
     }
