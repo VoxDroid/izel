@@ -4,6 +4,17 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
+## [0.9.0] - 2026-12-14
+
+### Added
+- **Standard Library (`std/str`)**: Runtime-backed string utility module (`len`, `byte_at`, `is_empty`, `eq`, `starts_with`, `ends_with`, `contains`) registered in `izel_std` with end-to-end CLI execution coverage.
+- **Stage-3 Self-Hosted Compiler (`compiler/izelc.iz`)**: Added `str_starts_with`, `str_ends_with`, and `i64_clamp` builtins with `t22` verification (**22/22 PASS**, Stage-3 == Stage-4 == Stage-5 fixed-point SHA-256 `1ac56ee44a8ebdb2035b180ae7f8e91fb1f762a014f8938db227328011cb815b`).
+- **Incremental Query Engine (`izel_query`)**: Added tracked `Database::fetch`, memoized `tokens`, `cst`, and `hir` queries in `izel_driver`, and `--emit query-stats` telemetry output.
+- **Static Linter (`izel_lint`)**: Added `SelfAssignLint` (`self_assign`) and wired `default_lint_manager()` into `izel_driver` via `--emit lint`.
+
+### Fixed
+- **Frontend Logical & Unary Operators**: Lex `&&` as `TokenKind::And` and `||` as `TokenKind::Or`, parse prefix `!` (`TokenKind::Bang`) as `UnaryExpr`, lower it to `ast::UnaryOp::Not`, and type it as `Bool` in `izel_hir`.
+
 ## [0.8.0] - 2026-12-14
 
 ### Added
