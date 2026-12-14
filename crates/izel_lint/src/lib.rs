@@ -298,6 +298,84 @@ impl Lint<ast::Module> for UnreachableAfterGiveLint {
     }
 }
 
+/// Reports redundant comparisons with boolean literals (`x == true`, `flag != false`).
+pub struct BooleanComparisonLint;
+
+impl BooleanComparisonLint {
+    fn check_block(block: &ast::Block, context: &mut LintContext) {
+        for stmt in &block.stmts {
+            match stmt {
+                ast::Stmt::Expr(expr) | ast::Stmt::Assign { expr, .. } => {
+                    Self::check_expr(expr, context);
+                }
+                ast::Stmt::Let {
+                    init: Some(expr), ..
+                } => Self::check_expr(expr, context),
+                ast::Stmt::Let { init: None, .. } => {}
+            }
+        }
+        if let Some(expr) = &block.expr {
+            Self::check_expr(expr, context);
+        }
+    }
+
+    fn check_expr(expr: &ast::Expr, context: &mut LintContext) {
+        match expr {
+            ast::Expr::Binary(op, lhs, rhs) => {
+                if matches!(op, ast::BinaryOp::Eq | ast::BinaryOp::Ne) {
+                    if let ast::Expr::Literal(ast::Literal::Bool(b)) = lhs.as_ref() {
+                        context.report(izel_diagnostics::warning(format!(
+                            "redundant comparison with boolean literal '{b}'"
+                        )));
+                    } else if let ast::Expr::Literal(ast::Literal::Bool(b)) = rhs.as_ref() {
+                        context.report(izel_diagnostics::warning(format!(
+                            "redundant comparison with boolean literal '{b}'"
+                        )));
+                    }
+                }
+                Self::check_expr(lhs, context);
+                Self::check_expr(rhs, context);
+            }
+            ast::Expr::Given {
+                cond,
+                then_block,
+                else_expr,
+            } => {
+                Self::check_expr(cond, context);
+                Self::check_block(then_block, context);
+                if let Some(el) = else_expr {
+                    Self::check_expr(el, context);
+                }
+            }
+            ast::Expr::While { cond, body } => {
+                Self::check_expr(cond, context);
+                Self::check_block(body, context);
+            }
+            ast::Expr::Return(inner) => Self::check_expr(inner, context),
+            ast::Expr::Zone { body, .. } | ast::Expr::Block(body) => {
+                Self::check_block(body, context);
+            }
+            _ => {}
+        }
+    }
+}
+
+impl Lint<ast::Module> for BooleanComparisonLint {
+    fn name(&self) -> &str {
+        "boolean_comparison"
+    }
+
+    fn check(&self, module: &ast::Module, context: &mut LintContext) {
+        visit_items(&module.items, &mut |item| {
+            if let ast::Item::Forge(f) = item {
+                if let Some(body) = &f.body {
+                    Self::check_block(body, context);
+                }
+            }
+        });
+    }
+}
+
 /// Builds the default AST lint manager.
 pub fn default_lint_manager() -> LintManager<ast::Module> {
     let mut manager = LintManager::new();
@@ -308,5 +386,6 @@ pub fn default_lint_manager() -> LintManager<ast::Module> {
     manager.add(EmptyZoneLint);
     manager.add(SelfAssignLint);
     manager.add(UnreachableAfterGiveLint);
+    manager.add(BooleanComparisonLint);
     manager
 }

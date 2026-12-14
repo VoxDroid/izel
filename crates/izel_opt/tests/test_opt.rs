@@ -40,6 +40,7 @@ fn full_mir_optimizer_registers_expected_passes() {
         names,
         vec![
             "const_fold",
+            "algebraic_simplify",
             "dce",
             "inline",
             "licm",
@@ -598,4 +599,89 @@ fn licm_4_block_loop_and_gvn_bool_constant() {
         ),
     ];
     assert!(Gvn::run_changed(&mut gvn_b));
+}
+
+#[test]
+fn algebraic_simplify_handles_identities_and_annihilators() {
+    use izel_opt::passes::AlgebraicSimplifyPass;
+
+    let mut body = MirBody::new();
+    for i in 0..12 {
+        body.locals.push(int_local(&format!("v{i}")));
+    }
+    let entry = body.entry;
+    let x = Operand::Copy(Local(0));
+    let zero = Operand::Constant(Constant::Int(0));
+    let one = Operand::Constant(Constant::Int(1));
+    let two = Operand::Constant(Constant::Int(2));
+
+    let cases = [
+        (
+            Local(1),
+            Rvalue::Binary(BinOp::Add, x.clone(), zero.clone()),
+        ),
+        (
+            Local(2),
+            Rvalue::Binary(BinOp::Add, zero.clone(), x.clone()),
+        ),
+        (
+            Local(3),
+            Rvalue::Binary(BinOp::Sub, x.clone(), zero.clone()),
+        ),
+        (Local(4), Rvalue::Binary(BinOp::Mul, x.clone(), one.clone())),
+        (Local(5), Rvalue::Binary(BinOp::Mul, one.clone(), x.clone())),
+        (
+            Local(6),
+            Rvalue::Binary(BinOp::BitOr, x.clone(), zero.clone()),
+        ),
+        (
+            Local(7),
+            Rvalue::Binary(BinOp::BitXor, zero.clone(), x.clone()),
+        ),
+        (
+            Local(8),
+            Rvalue::Binary(BinOp::Mul, x.clone(), zero.clone()),
+        ),
+        (
+            Local(9),
+            Rvalue::Binary(BinOp::BitAnd, zero.clone(), x.clone()),
+        ),
+        (
+            Local(10),
+            Rvalue::Binary(BinOp::Add, x.clone(), two.clone()),
+        ),
+        (Local(11), Rvalue::Use(x.clone())),
+    ];
+    for (dst, rv) in cases {
+        body.blocks[entry]
+            .instructions
+            .push(Instruction::Assign(dst, rv));
+    }
+    body.blocks[entry]
+        .instructions
+        .push(Instruction::StorageLive(Local(0)));
+
+    let pass = AlgebraicSimplifyPass;
+    assert_eq!(pass.name(), "algebraic_simplify");
+    assert!(pass.run(&mut body));
+    // Second run is a no-op (fixed point).
+    assert!(!pass.run(&mut body));
+
+    let instrs = &body.blocks[entry].instructions;
+    for instr in &instrs[..7] {
+        assert!(matches!(
+            instr,
+            Instruction::Assign(_, Rvalue::Use(Operand::Copy(Local(0))))
+        ));
+    }
+    for instr in &instrs[7..9] {
+        assert!(matches!(
+            instr,
+            Instruction::Assign(_, Rvalue::Use(Operand::Constant(Constant::Int(0))))
+        ));
+    }
+    assert!(matches!(
+        &instrs[9],
+        Instruction::Assign(_, Rvalue::Binary(BinOp::Add, _, _))
+    ));
 }

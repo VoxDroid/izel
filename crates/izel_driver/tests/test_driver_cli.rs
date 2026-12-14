@@ -793,3 +793,58 @@ forge add(a: int, b: int) -> int {
     );
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn cli_std_bits_module_runs_end_to_end() {
+    let dir = std::env::temp_dir().join(format!("izel_cli_std_bits_{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let file = dir.join("std_bits_demo.iz");
+    std::fs::write(
+        &file,
+        r#"
+draw std/bits
+draw std/io
+
+forge main() -> int {
+    println_int(bit_set(0, 3))
+    println_int(bit_clear(15, 1))
+    println_int(bit_toggle(10, 0))
+    println_int(popcount(255))
+    println_int(ctz(40))
+    println_int(next_power_of_two(19))
+    println_int(highest_bit(64))
+    given bit_get(8, 3) && !bit_get(8, 2) && is_power_of_two(64) && !is_power_of_two(18) {
+        println("bits-ok")
+    }
+    give 0
+}
+"#,
+    )
+    .unwrap();
+
+    let repo_root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let output = Command::new(env!("CARGO_BIN_EXE_izelc"))
+        .current_dir(&repo_root)
+        .arg(&file)
+        .arg("--run")
+        .output()
+        .expect("run izelc --run");
+    assert!(
+        output.status.success(),
+        "izelc --run failed ({:?}): stdout={} stderr={}",
+        output.status,
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    assert!(stdout.contains("8\n"), "stdout: {stdout}");
+    assert!(stdout.contains("13\n"), "stdout: {stdout}");
+    assert!(stdout.contains("11\n"), "stdout: {stdout}");
+    assert!(stdout.contains("8\n"), "stdout: {stdout}");
+    assert!(stdout.contains("3\n"), "stdout: {stdout}");
+    assert!(stdout.contains("32\n"), "stdout: {stdout}");
+    assert!(stdout.contains("6\n"), "stdout: {stdout}");
+    assert!(stdout.contains("bits-ok\n"), "stdout: {stdout}");
+    let _ = std::fs::remove_dir_all(&dir);
+}

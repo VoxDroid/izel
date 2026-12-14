@@ -242,3 +242,85 @@ fn unreachable_after_give_lint_reports_dead_statements() {
         "unreachable_after_give"
     );
 }
+
+#[test]
+fn boolean_comparison_lint_reports_redundant_bool_checks() {
+    let manager = default_lint_manager();
+    let span = Span::dummy();
+    let flag = ast::Expr::Ident("flag".to_string(), span);
+    let eq_true = ast::Expr::Binary(
+        ast::BinaryOp::Eq,
+        Box::new(flag.clone()),
+        Box::new(ast::Expr::Literal(ast::Literal::Bool(true))),
+    );
+    let false_ne = ast::Expr::Binary(
+        ast::BinaryOp::Ne,
+        Box::new(ast::Expr::Literal(ast::Literal::Bool(false))),
+        Box::new(flag.clone()),
+    );
+    let module = ast::Module {
+        items: vec![ast::Item::Forge(mk_forge(
+            "check_flags",
+            vec![],
+            Some(ast::Block {
+                stmts: vec![
+                    ast::Stmt::Let {
+                        pat: ast::Pattern::Ident("a".to_string(), false, span),
+                        ty: None,
+                        init: Some(eq_true.clone()),
+                        span,
+                    },
+                    ast::Stmt::Let {
+                        pat: ast::Pattern::Ident("uninit".to_string(), false, span),
+                        ty: None,
+                        init: None,
+                        span,
+                    },
+                    ast::Stmt::Assign {
+                        target: ast::Expr::Ident("a".to_string(), span),
+                        expr: false_ne.clone(),
+                        span,
+                    },
+                    ast::Stmt::Expr(ast::Expr::Given {
+                        cond: Box::new(eq_true.clone()),
+                        then_block: ast::Block {
+                            stmts: vec![],
+                            expr: Some(Box::new(ast::Expr::Zone {
+                                name: "z".to_string(),
+                                body: ast::Block {
+                                    stmts: vec![ast::Stmt::Expr(ast::Expr::While {
+                                        cond: Box::new(false_ne.clone()),
+                                        body: ast::Block {
+                                            stmts: vec![],
+                                            expr: None,
+                                            span,
+                                        },
+                                    })],
+                                    expr: None,
+                                    span,
+                                },
+                            })),
+                            span,
+                        },
+                        else_expr: Some(Box::new(ast::Expr::Return(Box::new(eq_true)))),
+                    }),
+                ],
+                expr: None,
+                span,
+            }),
+        ))],
+    };
+    let diags = manager.run(&module);
+    let bool_diags: Vec<_> = diags
+        .iter()
+        .filter(|d| {
+            d.message
+                .contains("redundant comparison with boolean literal")
+        })
+        .collect();
+    assert_eq!(bool_diags.len(), 5);
+    assert_eq!(
+        izel_lint::BooleanComparisonLint.name(),
+        "boolean_comparison"
+    );
+}
