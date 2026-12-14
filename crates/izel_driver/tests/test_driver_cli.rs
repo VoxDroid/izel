@@ -743,3 +743,53 @@ forge main() -> int {
     assert!(stdout.contains("parity-ok\n"), "stdout: {stdout}");
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn cli_emit_doc_and_doc_html_outputs() {
+    let dir = std::env::temp_dir().join(format!("izel_cli_doc_{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let file = dir.join("doc_demo.iz");
+    std::fs::write(
+        &file,
+        r#"
+@doc("Adds two integers.")
+forge add(a: int, b: int) -> int {
+    give a + b
+}
+"#,
+    )
+    .unwrap();
+
+    let md_out = Command::new(env!("CARGO_BIN_EXE_izelc"))
+        .arg(&file)
+        .arg("--emit")
+        .arg("doc")
+        .output()
+        .expect("run izelc --emit doc");
+    assert!(md_out.status.success());
+    let md_stdout = String::from_utf8_lossy(&md_out.stdout);
+    assert!(
+        md_stdout.contains("# Module Documentation"),
+        "md: {md_stdout}"
+    );
+    assert!(md_stdout.contains("Adds two integers."), "md: {md_stdout}");
+
+    let html_out = Command::new(env!("CARGO_BIN_EXE_izelc"))
+        .arg(&file)
+        .arg("--emit")
+        .arg("doc-html")
+        .output()
+        .expect("run izelc --emit doc-html");
+    assert!(html_out.status.success());
+    let html_stdout = String::from_utf8_lossy(&html_out.stdout);
+    assert!(
+        html_stdout.contains("<title>doc_demo</title>"),
+        "html: {html_stdout}"
+    );
+    assert!(
+        html_stdout.contains("Adds two integers."),
+        "html: {html_stdout}"
+    );
+    let _ = std::fs::remove_dir_all(&dir);
+}
