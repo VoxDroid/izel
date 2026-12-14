@@ -4,6 +4,16 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
+## [0.15.0] - 2026-12-14
+
+### Added
+- **Standard Library (`std/collections.iz`, `std/str.iz`, `izel_std`)**: Added live runtime-backed `std/collections.iz` (`Vec` with zone-arena allocation + open-addressing linear-probing `IntMap`, bringing live `std/` modules to 8) and extended `std/str.iz` with `index_of`, `count_byte`, `is_ascii_whitespace`, `trim_start_offset`, `trim_end_offset`, and `utf8_char_count`.
+- **Stage-3 Self-Hosted Compiler (`compiler/izelc.iz`, `stage3_suite.sh`)**: Added Stage-3 runtime `str_contains`, `str_index_of`, `str_utf8_len`, `vec_new`/`vec_len`/`vec_push`/`vec_get`/`vec_pop`/`vec_free`, `i64_bswap`/`i64_rotl`/`i64_rotr`, and zero-allocation tagged sum-type `tag_pack`/`tag_of`/`tag_payload` intrinsics; expanded Stage-3 suite to **27/27 PASS** with verified Stage-3 == Stage-4 == Stage-5 bit-for-bit fixed-point SHA-256 `ea31cbaf9be3b823711b763a000effbfa65f918339824d790444a0aa6c6e6d71`.
+- **Developer Experience (`izel_lsp`, `izel_pm`, WASM Playground)**: Added `#[wasm_bindgen] inspect_ast()` + **Inspect AST** button in the browser playground, `std/collections` & `std/str` hover signatures in `izel_lsp`, and `Izel.lock` integrity verification in `izel_pm`.
+
+### Changed
+- **CI & Hygiene**: Hardened `.github/workflows/release.yml` and `nightly.yml` with `DEBIAN_FRONTEND=noninteractive --no-install-recommends` LLVM 17 installs and explicit job timeouts; aligned `README.md` coverage badge with the 95% CI floor (98%+ measured LCOV); removed unused optional `serde` dependency from `izel_session`.
+
 ## [0.14.1] - 2026-12-14
 
 ### Fixed
