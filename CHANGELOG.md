@@ -4,6 +4,16 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
+## [0.13.0] - 2026-12-14
+
+### Fixed
+- **Frontend & Name Resolution (`izel_parser`, `izel_ast_lower`, `izel_resolve`)**: Filtered empty/mismatched `SourceId` spans in `SyntaxNode::span`, added recursion depth guards on `parse_decl`/`parse_pattern`/`parse_type` and `izel_ast_lower` (`MAX_LOWER_DEPTH = 256`), preserved `eat_trivia` after delimiters, supported `Bar | Pipe` or-patterns, `&~self` receivers (`AmpersandTilde`), `-> T ! Effect` signatures, `Char`/`Byte`/`ByteStr` primaries, short-circuit `And`/`Or` in `eval.rs`, `Loop` substitution in lowering, `DefId(0)` sentinel avoidance, and `resolve_node` inside `impl`/`let`.
+- **Type Checker & Borrow Checker (`izel_typeck`, `izel_borrow`)**: Eliminated exponential $O(2^n)$ call-depth re-inference via `apply_selected_call_with_tys`, emitted `E301`/`E302` diagnostics for `Given`/`While`/`Return` type mismatches, added `I8`/`I16`/`I128`/`U128` primitive handling, handled `ZoneEnter` in `compute_definite_init`, bounds-checked `mir.locals.get`, rejected `Copy` of mutably borrowed places, and included terminator successors in `LivenessAnalysis`.
+- **MIR Lowering & Optimizer (`izel_mir`, `izel_opt`)**: Fixed `HirExpr::Each` loop variable binding and uninitialized `HirStmt::Let` registration; hardened `ConstFold` (`i64::MIN`/`i128::MIN` overflow & shift masking), `Dce`/`Licm` (`-1` divisor trap safety, sole outside preheader, `arg_count` in `outer_defs`), `Gvn` (destination type in `ValueKey`, skip mutable `Ref`), `Sroa` (skip mutated args, type matching, `Phi` rewriting), `Inline` (preserve `Assert`/`ZoneEnter`/`ZoneExit`/`StorageLive`/`StorageDead`, skip `Phi`), and `Tco` (prune stale CFG edges).
+- **LLVM 17 Codegen (`izel_codegen`)**: Verified LLVM modules prior to optimization in `run_jit_with_opt` and `emit_to_file`, returned `Err` on malformed `SwitchInt`, applied unsigned `zext` in `Assign`/`Call`/`Return`/`Binary`, fixed `f32` shape field bitcasts via `i32`, guarded `mem_calloc` width `< 64`, added null/bounds checks in `i32_to_str`, `zone_arena_*`, and `materialize_aot_shape_runtime`, and lowered `Instruction::Assert` with `i1` coercion + `llvm.trap`.
+- **Stage-3 Self-Hosted Compiler, Stdlib & Samples (`compiler/izelc.iz`, `std/math.iz`, `std/bits.iz`, `sample_applications/`, `tools/bootstrap/`)**: Bounds-checked Stage-3 `arr_buf` (64), `arg_buf` (16), `param_buf` (16), token cap (130,000), and `emit_primary` recursion depth (64); fixed `lex_into_arena` trailing backslash OOB and `zone_alloc` OOM handling; removed dead `@.link_fmt`/`@system` globals and rejected leading-`-` paths in `native_link_ll`; guarded `INT64_MIN` in `i64_gcd`/`i64_lcm` and `INT32_MIN % -1` in `std/math::gcd`; fixed `std/bits::highest_bit` for negative integers, `040_astar_grid_pathfinder.iz` free target, and `stage3_suite.sh` temporary directory cleanup (**24/24 PASS**, Stage-3 == Stage-4 bit-for-bit fixed-point SHA-256 `b6dcfb610ea5a128bb211c48d94d120b85312577d175f9339b2dd0add64aa4e9`).
+- **Driver, Query DB, Package Manager & Tooling (`izel_driver`, `izel_query`, `izel_pm`, `izel_fmt`, `izel_lsp`, `izel_doc`, `izel_lint`, `tools/playground/server.js`)**: Validated `izel_pm` project/bin/add/cache inputs and SemVer `0.0.x` caret/comments; cleared stale `izel_query` deps on re-execution with `catch_unwind` stack cleanup; suppressed `izelc fmt` banner, escaped JSON error control chars, validated `-O`, and avoided deleting `.o` outputs; fixed `izel_fmt` infix keyword spacing and trailing spaces; fixed `izel_lsp` UTF-16 positions, keyword rename checks, and file-watch buffer handling; improved `izel_doc` semantic HTML, `izel_lint` `Impl`/`Weave` traversal, and playground server URL decoding, path traversal check, and localhost default bind.
+
 ## [0.12.0] - 2026-12-14
 
 ### Fixed
@@ -57,7 +67,7 @@ All notable changes to this project will be documented in this file.
   - Resolved `draw std/<mod>` via `IZEL_STD_PATH` and ancestor workspace root discovery (#64).
   - Rebuilt all 100 `sample_applications/` programs as verified, runnable Izel programs across 10 categories (#63).
 
-## [0.7.0] - 2026-12-12
+## [0.7.0] - 2026-12-13
 
 ### Added
 - **IEP-007 Cooperative Async Effect Scheduler & Structured Concurrency Zones (`izel_codegen`, `izel_typeck`)**:

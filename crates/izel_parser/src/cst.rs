@@ -115,8 +115,7 @@ impl SyntaxNode {
             );
         };
         let last = non_empty
-            .filter(|s| s.source_id == first.source_id)
-            .last()
+            .rfind(|s| s.source_id == first.source_id)
             .unwrap_or(first);
         first.to(last)
     }
