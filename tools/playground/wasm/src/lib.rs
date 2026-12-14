@@ -1047,6 +1047,88 @@ pub fn repl_eval(source: &str) -> String {
 }
 
 #[wasm_bindgen]
+pub fn inspect_ast(source: &str) -> String {
+    let (token_count, ast, diagnostics) = match compile_frontend(source) {
+        Ok(res) => res,
+        Err(msg) => return format!("AST inspection failed:\n{msg}"),
+    };
+
+    let mut lines = vec![
+        format!("Tokens: {token_count}"),
+        format!("Declarations: {}", ast.items.len()),
+        format!("Diagnostics: {}", diagnostics.len()),
+    ];
+
+    for item in &ast.items {
+        match item {
+            Item::Forge(f) => {
+                let flow_prefix = if f.is_flow { "flow " } else { "" };
+                let effects = if f.effects.is_empty() {
+                    String::new()
+                } else {
+                    format!(" [effects: {}]", f.effects.join(", "))
+                };
+                lines.push(format!(
+                    "  - {}forge {}({} param(s)){}",
+                    flow_prefix,
+                    f.name,
+                    f.params.len(),
+                    effects
+                ));
+            }
+            Item::Shape(s) => {
+                lines.push(format!(
+                    "  - shape {} ({} field(s))",
+                    s.name,
+                    s.fields.len()
+                ));
+            }
+            Item::Scroll(sc) => {
+                lines.push(format!(
+                    "  - scroll {} ({} variant(s))",
+                    sc.name,
+                    sc.variants.len()
+                ));
+            }
+            Item::Ward(w) => {
+                lines.push(format!("  - ward {} ({} item(s))", w.name, w.items.len()));
+            }
+            Item::Draw(d) => {
+                lines.push(format!("  - draw {}", d.path.join("/")));
+            }
+            Item::Weave(w) => {
+                lines.push(format!(
+                    "  - weave {} ({} method(s))",
+                    w.name,
+                    w.methods.len()
+                ));
+            }
+            Item::Impl(im) => {
+                lines.push(format!("  - impl ({} item(s))", im.items.len()));
+            }
+            Item::Dual(d) => {
+                lines.push(format!("  - dual {}", d.name));
+            }
+            Item::Static(st) => {
+                lines.push(format!("  - static {}", st.name));
+            }
+            _ => {
+                lines.push("  - item".to_string());
+            }
+        }
+    }
+
+    if !diagnostics.is_empty() {
+        lines.push("Diagnostics detail:".to_string());
+        for (idx, d) in diagnostics.iter().enumerate() {
+            lines.push(format!("  {}. {}", idx + 1, d));
+        }
+    }
+
+    lines.join("\n")
+}
+
+#[wasm_bindgen]
 pub fn run_playground(source: &str) -> String {
     let (token_count, ast, diagnostics) = match compile_frontend(source) {
         Ok(res) => res,
@@ -1258,5 +1340,21 @@ forge main() -> int {
         let json = run_playground(src);
         assert!(json.contains("\"runtime_ok\":false"), "{json}");
         assert!(json.contains("step limit"), "{json}");
+    }
+
+    #[test]
+    fn inspect_ast_lists_declarations_and_effects() {
+        let src = "draw std/io\nshape Point { x: i32, y: i32 }\nforge main() -> int { give 0 }";
+        let report = super::inspect_ast(src);
+        assert!(report.contains("Declarations: 3"), "report: {report}");
+        assert!(report.contains("draw std/io"), "report: {report}");
+        assert!(
+            report.contains("shape Point (2 field(s))"),
+            "report: {report}"
+        );
+        assert!(
+            report.contains("forge main(0 param(s))"),
+            "report: {report}"
+        );
     }
 }

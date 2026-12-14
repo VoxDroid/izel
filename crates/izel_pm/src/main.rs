@@ -845,7 +845,36 @@ fn run_izel_with_args(args: &[String]) -> Result<(), String> {
     run_external(&bin_str, args)
 }
 
+fn verify_lockfile_integrity(project_root: &Path) -> Result<(), String> {
+    let manifest_path = project_root.join("Izel.toml");
+    let lock_path = project_root.join("Izel.lock");
+    if !lock_path.exists() {
+        return Ok(());
+    }
+    let manifest_raw =
+        fs::read_to_string(&manifest_path).map_err(|e| format!("failed to read Izel.toml: {e}"))?;
+    let manifest = izel_pm::manifest::parse_manifest(&manifest_raw)?;
+    let lock_content =
+        fs::read_to_string(&lock_path).map_err(|e| format!("failed to read Izel.lock: {e}"))?;
+    let expected_name = format!("name = \"{}\"", manifest.package.name);
+    let expected_ver = format!("version = \"{}\"", manifest.package.version);
+    if !lock_content.contains(&expected_name) {
+        return Err(format!(
+            "Izel.lock package name mismatch (expected {})",
+            manifest.package.name
+        ));
+    }
+    if !lock_content.contains(&expected_ver) {
+        return Err(format!(
+            "Izel.lock package version mismatch (expected {})",
+            manifest.package.version
+        ));
+    }
+    Ok(())
+}
+
 fn check_izel_project() -> Result<(), String> {
+    verify_lockfile_integrity(Path::new("."))?;
     let entry = resolve_izel_entry_source()?;
     run_izelc(&[
         entry.to_string_lossy().to_string(),
@@ -1713,5 +1742,39 @@ mod tests {
         );
         assert_eq!(parse_command(&["-V".to_string()]), Ok(Command::Version));
         assert_eq!(super::execute_command(Command::Version), Ok(()));
+    }
+
+    #[test]
+    fn verify_lockfile_integrity_validates_matching_and_mismatched_locks() {
+        let dir = std::env::temp_dir().join(format!("izel_pm_lock_verify_{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        fs::write(
+            dir.join("Izel.toml"),
+            "[package]\nname = \"demo\"\nversion = \"0.15.0\"\n",
+        )
+        .unwrap();
+
+        // Missing lockfile is allowed.
+        assert!(super::verify_lockfile_integrity(&dir).is_ok());
+
+        // Matching lockfile passes.
+        fs::write(
+            dir.join("Izel.lock"),
+            "name = \"demo\"\nversion = \"0.15.0\"\n",
+        )
+        .unwrap();
+        assert!(super::verify_lockfile_integrity(&dir).is_ok());
+
+        // Mismatched version fails cleanly.
+        fs::write(
+            dir.join("Izel.lock"),
+            "name = \"demo\"\nversion = \"0.14.0\"\n",
+        )
+        .unwrap();
+        let err = super::verify_lockfile_integrity(&dir).unwrap_err();
+        assert!(err.contains("version mismatch"), "err: {err}");
+
+        let _ = fs::remove_dir_all(&dir);
     }
 }
