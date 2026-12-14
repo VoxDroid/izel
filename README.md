@@ -7,7 +7,7 @@
 <p align="center">
   <a href="https://voxdroid.github.io/izel/"><img src="https://img.shields.io/badge/website-voxdroid.github.io%2Fizel-1B68CE?style=flat-square" alt="Website" /></a>
   <a href="https://voxdroid.github.io/izel/playground/"><img src="https://img.shields.io/badge/playground-WASM%20Live-0F1B2E?style=flat-square" alt="WASM Playground" /></a>
-  <a href="https://github.com/VoxDroid/izel/releases/tag/v0.9.0"><img src="https://img.shields.io/badge/release-v0.9.0-1B68CE?style=flat-square" alt="Release v0.9.0" /></a>
+  <a href="https://github.com/VoxDroid/izel/releases/tag/v0.10.0"><img src="https://img.shields.io/badge/release-v0.10.0-1B68CE?style=flat-square" alt="Release v0.10.0" /></a>
   <a href="https://github.com/VoxDroid/izel/actions"><img src="https://img.shields.io/badge/coverage-100%25%20LCOV-0F1B2E?style=flat-square" alt="100% LCOV Coverage" /></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-475569?style=flat-square" alt="MIT License" /></a>
 </p>
@@ -187,7 +187,7 @@ forge main() -> int {
 
 ---
 
-## Stage-3 Fixed-Point Self-Hosting (`v0.9.0`)
+## Stage-3 Fixed-Point Self-Hosting (`v0.10.0`)
 
 Izel's pure-Izel compiler ([`compiler/izelc.iz`](compiler/izelc.iz), 2,807 lines) compiles itself to native LLVM IR and links standalone executables via `native_link_ll`, achieving **bit-for-bit fixed-point convergence** across Stages 3, 4, and 5 (`stage3.ll == stage4.ll == stage5.ll`):
 
@@ -211,7 +211,7 @@ bash tools/bootstrap/stage3_suite.sh
 
 ---
 
-## Live Benchmarks (v0.9.0)
+## Live Benchmarks (v0.10.0)
 
 Measured back-to-back on `Intel(R) Xeon(R) 6985P-C` (2 vCPUs, Linux x86_64) via [`benchmarks/run_benchmarks.py`](benchmarks/run_benchmarks.py) (raw data in [`benchmarks/results.json`](benchmarks/results.json), full breakdown in [`benchmarks/RESULTS.md`](benchmarks/RESULTS.md)) — **10/14 #1 Fastest Overall across 9 Languages** (**14/14 clean sweep vs Rust & Nim**, **13/14 vs Zig, D & Go**, **12/14 vs C & C++20**):
 

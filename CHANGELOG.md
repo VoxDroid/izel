@@ -4,6 +4,14 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
+## [0.10.0] - 2026-12-14
+
+### Added
+- **Standard Library (`std/math`)**: Added `min`, `max`, `clamp`, `sign`, `is_even`, `is_odd`, `pow`, `gcd`, and `lcm` with end-to-end CLI execution coverage.
+- **Stage-3 Self-Hosted Compiler (`compiler/izelc.iz`)**: Added `i64_pow`, `i64_gcd`, and `f64_abs` builtins with `t23` verification (**23/23 PASS**, Stage-3 == Stage-4 == Stage-5 fixed-point SHA-256 `bd180f9c50677db5f1bc45bf3c82fd3315f0fb118db8ede3f7938eaabf82b61e`).
+- **Documentation Generator (`izel_doc` & `izel_driver`)**: Wired `DocGenerator` into `izelc` via `--emit doc` (Markdown) and `--emit doc-html` (HTML) with CLI test coverage.
+- **Static Linter & LSP (`izel_lint` & `izel_lsp`)**: Added `UnreachableAfterGiveLint` (`unreachable_after_give`) and surfaced `default_lint_manager()` warnings in `izel_lsp::Backend::build_diagnostics`.
+
 ## [0.9.0] - 2026-12-14
 
 ### Added
