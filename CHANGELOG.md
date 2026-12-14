@@ -4,6 +4,17 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
+## [0.12.0] - 2026-12-14
+
+### Fixed
+- **Security & Crash Hardening (`izel_resolve`, `izel_parser`, `izel_codegen`, `compiler/izelc.iz`)**: Fixed circular `draw` import stack overflow, added parser recursion depth limits (`MAX_PARSER_RECURSION_DEPTH = 96`) with early-return guards, fixed `bool` `main` AOT segfault via zero-extension, replaced `system()` shell invocation in `native_link_ll` with `fork`+`execvp`+`waitpid` in both Stage-1 and Stage-3, added `ftell`/`malloc` null checks in file reading, bounded Stage-3 `zone_alloc` without invalidating cached pointers, and fixed Stage-3 `i64_pow` negative exponent handling (**24/24 PASS**, Stage-3 == Stage-4 == Stage-5 fixed-point SHA-256 `9b6055e7cff0a88a1b5b5b833bd5123cb4172dc460c23d16a9374618a4ed0b74`).
+- **Standard Library (`std/bits`, `std/math`, `std/io`, `std/tui`)**: Added shift-index bounds (`0..32`) and `popcount` negative-integer / `next_power_of_two` overflow guards in `std/bits.iz`; fixed `INT_MIN` handling in `gcd`/`lcm` and negative exponents in `pow` in `std/math.iz`; aligned `print_int` (no trailing newline) vs `println_int` across Stage-1 and `std/io.iz`; fixed `i32` overflow in `tui_progress`.
+- **MIR & Optimizer (`izel_mir`, `izel_opt`)**: Fixed `Given`/`Branch` value lowering, `While` short-circuit CFG edge attachment, `Return` TCO parallel parameter reassignment, `Tco`/`Inline`/`Sroa` 0-indexed parameter locals, `Dce`/`Licm` trapping `Div`/`Rem` safety, `ConstFold` bit-width wrapping, `IterFusePass` safety, and `PassManager` iteration cap.
+- **LLVM Codegen (`izel_codegen`)**: Added integer width coercion on assignments/calls/binary ops, `sext` vs `zext` on `Return`, unsigned integer opcodes (`udiv`/`urem`/`lshr`/`ult`), float shape field bitcasting, `module.verify()` and `_iz_main` ABI dispatch in JIT, and bounds checks in `zone_arena_alloc` and `materialize_aot_shape_runtime`.
+- **Frontend, Typeck & Borrow (`izel_lexer`, `izel_ast_lower`, `izel_typeck`, `izel_borrow`)**: Fixed `1.foo()` float lexing, hex/binary/octal/float literal lowering, `OptionalType` safe lowering, `?.` optional-chain `t` binding, `while` condition type checking, `contracts.rs` debug stdout removal, and `Return` operand initialization/liveness checks.
+- **Driver, Query, PM & Tooling (`izel_driver`, `izel_query`, `izel_pm`, `izel_doc`, `izel_fmt`, `izel_lint`, `izel_lsp`)**: Enforced borrow-check bail before `--emit mir`, fixed `izel_query` cycle ordering, added `#` comments and `[[bin]]` parsing in `izel_pm`, HTML-escaped doc titles/bodies, expanded `izel_fmt` keyword spacing, attached `primary_label` spans in `izel_lint`, and enabled `TypeChecker::with_builtins()` in `izel_lsp`.
+
+
 ## [0.11.0] - 2026-12-14
 
 ### Added

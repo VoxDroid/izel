@@ -848,3 +848,68 @@ forge main() -> int {
     assert!(stdout.contains("bits-ok\n"), "stdout: {stdout}");
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn cli_std_edge_cases_run_end_to_end() {
+    let dir = std::env::temp_dir().join(format!("izel_cli_std_edges_{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let file = dir.join("std_edges_demo.iz");
+    std::fs::write(
+        &file,
+        r#"
+draw std/bits
+draw std/math
+draw std/io
+draw std/tui
+
+forge main() -> int {
+    println_int(next_power_of_two(1073741825))
+    println_int(popcount(-1))
+    println_int(popcount(-2147483648))
+    println_int(bit_set(5, -1))
+    println_int(bit_set(5, 32))
+    println_int(bit_clear(5, 99))
+    println_int(bit_toggle(5, -2))
+    given !bit_get(1, -1) && !bit_get(1, 32) {
+        println("bounds-ok")
+    }
+    println_int(pow(2, -3))
+    println_int(gcd(-2147483648, 4))
+    println_int(gcd(-12, 8))
+    println_int(lcm(-6, 4))
+    print_int(7)
+    println_int(8)
+    tui_progress("big", 50000000, 100000000)
+    give 0
+}
+"#,
+    )
+    .unwrap();
+
+    let repo_root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let output = Command::new(env!("CARGO_BIN_EXE_izelc"))
+        .current_dir(&repo_root)
+        .arg(&file)
+        .arg("--run")
+        .output()
+        .expect("run izelc --run");
+    assert!(
+        output.status.success(),
+        "izelc --run failed ({:?}): stdout={} stderr={}",
+        output.status,
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    assert!(stdout.contains("0\n"), "stdout: {stdout}");
+    assert!(stdout.contains("32\n"), "stdout: {stdout}");
+    assert!(stdout.contains("1\n"), "stdout: {stdout}");
+    assert!(stdout.contains("5\n"), "stdout: {stdout}");
+    assert!(stdout.contains("bounds-ok\n"), "stdout: {stdout}");
+    assert!(stdout.contains("4\n"), "stdout: {stdout}");
+    assert!(stdout.contains("12\n"), "stdout: {stdout}");
+    assert!(stdout.contains("78\n"), "stdout: {stdout}");
+    assert!(stdout.contains("big: 50\n"), "stdout: {stdout}");
+    let _ = std::fs::remove_dir_all(&dir);
+}

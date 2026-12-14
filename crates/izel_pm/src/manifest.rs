@@ -67,6 +67,21 @@ fn manifest(input: &mut &str) -> ModalResult<Manifest> {
             break;
         }
 
+        // Skip # comment lines
+        if input.starts_with('#') {
+            let _ = take_till(0.., |c: char| c == '\n' || c == '\r').parse_next(input)?;
+            continue;
+        }
+
+        // Is it an array-of-tables header like [[bin]]?
+        if input.starts_with("[[") {
+            let section: &str = delimited("[[", take_till(1.., ']'), "]]").parse_next(input)?;
+            current_section = section;
+            let _ =
+                winnow::ascii::multispace0::<_, winnow::error::ContextError>.parse_next(input)?;
+            continue;
+        }
+
         // Is it a section header?
         if input.starts_with('[') {
             let section: &str = delimited('[', take_till(1.., ']'), ']').parse_next(input)?;

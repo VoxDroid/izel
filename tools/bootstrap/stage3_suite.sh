@@ -1,10 +1,10 @@
 #!/usr/bin/env bash
-# Stage-3 Pure-Izel Self-Hosted Compiler Verification Suite (23/23 End-to-End Tests)
-# Compiles and executes 23 standalone programs using ONLY izelc_stage3 (no Rust compiler).
+# Stage-3 Pure-Izel Self-Hosted Compiler Verification Suite (24/24 End-to-End Tests)
+# Compiles and executes 24 standalone programs using ONLY izelc_stage3 (no Rust compiler).
 set -euo pipefail
 
-STAGE3_BIN="${1:-/tmp/izel_stage_verify4/izelc_stage3}"
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
+STAGE3_BIN="${1:-${ROOT_DIR}/target/selfhost-bootstrap/izelc_stage3}"
 WORK_DIR="${2:-/tmp/izel_stage3_suite}"
 mkdir -p "${WORK_DIR}"
 

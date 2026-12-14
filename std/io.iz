@@ -26,6 +26,7 @@ forge println_owned(msg: str) {
 
 forge println_int(val: int) {
     print_int(val)
+    println_newline()
 }
 
 @intrinsic("io_print_f64")

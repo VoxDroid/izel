@@ -47,14 +47,16 @@ pub fn eval_expr(expr: &Expr, context: &HashMap<String, ConstValue>) -> ConstVal
                     BinaryOp::Mul => ConstValue::Int(l.wrapping_mul(r)),
                     BinaryOp::Div => {
                         if r != 0 {
-                            ConstValue::Int(l / r)
+                            l.checked_div(r)
+                                .map_or(ConstValue::Unknown, ConstValue::Int)
                         } else {
                             ConstValue::Unknown
                         }
                     }
                     BinaryOp::Rem => {
                         if r != 0 {
-                            ConstValue::Int(l % r)
+                            l.checked_rem(r)
+                                .map_or(ConstValue::Unknown, ConstValue::Int)
                         } else {
                             ConstValue::Unknown
                         }

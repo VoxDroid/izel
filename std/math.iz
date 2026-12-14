@@ -71,7 +71,10 @@ forge is_odd(val: int) -> bool {
 }
 
 forge pow(base: int, exp: int) -> int {
-    given exp <= 0 {
+    given exp < 0 {
+        give 0
+    }
+    given exp == 0 {
         give 1
     }
     let ~res = 1
@@ -88,12 +91,18 @@ forge pow(base: int, exp: int) -> int {
 }
 
 forge gcd(a: int, b: int) -> int {
-    let ~x = abs(a)
-    let ~y = abs(b)
+    let ~x = a
+    let ~y = b
     while y != 0 {
         let t = x % y
         x = y
         y = t
+    }
+    given x < 0 {
+        given x == -2147483648 {
+            give 0
+        }
+        give 0 - x
     }
     give x
 }
@@ -102,5 +111,16 @@ forge lcm(a: int, b: int) -> int {
     given a == 0 || b == 0 {
         give 0
     }
-    give abs(a / gcd(a, b) * b)
+    let g = gcd(a, b)
+    given g <= 0 {
+        give 0
+    }
+    let res = (a / g) * b
+    given res < 0 {
+        given res == -2147483648 {
+            give 0
+        }
+        give 0 - res
+    }
+    give res
 }
