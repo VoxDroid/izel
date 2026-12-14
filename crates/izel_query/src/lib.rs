@@ -147,6 +147,9 @@ impl Database {
         }
 
         self.stats.misses += 1;
+        if self.computed_keys.contains(key) {
+            self.clear_dependencies_of(key);
+        }
         self.active_stack.push(key.to_string());
         let unwind_result =
             std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| compute(self)));
