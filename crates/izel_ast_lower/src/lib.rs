@@ -37,6 +37,17 @@ impl<'a> Lowerer<'a> {
     }
 
     pub fn lower_item(&self, node: &SyntaxNode) -> Vec<ast::Item> {
+        let cur = self.depth.get();
+        if cur >= MAX_LOWER_DEPTH {
+            return Vec::new();
+        }
+        self.depth.set(cur + 1);
+        let res = self.lower_item_inner(node);
+        self.depth.set(cur);
+        res
+    }
+
+    fn lower_item_inner(&self, node: &SyntaxNode) -> Vec<ast::Item> {
         let mut results = Vec::new();
         match node.kind {
             NodeKind::ForgeDecl => results.push(ast::Item::Forge(self.lower_forge(node))),
@@ -509,6 +520,7 @@ impl<'a> Lowerer<'a> {
                     if n.kind == NodeKind::Type
                         || n.kind == NodeKind::PointerType
                         || n.kind == NodeKind::OptionalType
+                        || n.kind == NodeKind::SliceType
                         || n.kind == NodeKind::Ident
                         || n.kind == NodeKind::PathExpr =>
                 {
@@ -757,6 +769,17 @@ impl<'a> Lowerer<'a> {
     }
 
     pub fn lower_type(&self, node: &SyntaxNode) -> ast::Type {
+        let cur = self.depth.get();
+        if cur >= MAX_LOWER_DEPTH {
+            return ast::Type::Error;
+        }
+        self.depth.set(cur + 1);
+        let res = self.lower_type_inner(node);
+        self.depth.set(cur);
+        res
+    }
+
+    fn lower_type_inner(&self, node: &SyntaxNode) -> ast::Type {
         match node.kind {
             NodeKind::OptionalType => {
                 let inner = node
@@ -864,6 +887,17 @@ impl<'a> Lowerer<'a> {
     }
 
     pub fn lower_pattern(&self, node: &SyntaxNode) -> ast::Pattern {
+        let cur = self.depth.get();
+        if cur >= MAX_LOWER_DEPTH {
+            return ast::Pattern::Wildcard;
+        }
+        self.depth.set(cur + 1);
+        let res = self.lower_pattern_inner(node);
+        self.depth.set(cur);
+        res
+    }
+
+    fn lower_pattern_inner(&self, node: &SyntaxNode) -> ast::Pattern {
         let mut is_or = false;
         let mut is_variant_or_struct = false;
         let mut is_variant = false;
@@ -890,7 +924,10 @@ impl<'a> Lowerer<'a> {
             for child in &node.children {
                 if let SyntaxElement::Node(n) = child {
                     if n.kind == NodeKind::Pattern {
-                        alternatives.push(self.lower_pattern(n));
+                        match self.lower_pattern(n) {
+                            ast::Pattern::Or(nested) => alternatives.extend(nested),
+                            other => alternatives.push(other),
+                        }
                     }
                 }
             }
@@ -922,8 +959,27 @@ impl<'a> Lowerer<'a> {
                 | TokenKind::False
                 | TokenKind::Nil => {
                     let text = &self.source[t.span.lo.0 as usize..t.span.hi.0 as usize];
-                    let lit = if matches!(t.kind, TokenKind::Int { .. }) {
-                        ast::Literal::Int(text.replace("_", "").parse::<i128>().unwrap_or(0))
+                    let lit = if let TokenKind::Int { base, .. } = t.kind {
+                        let clean = text.replace('_', "");
+                        let val = match base {
+                            izel_lexer::Base::Hexadecimal => i128::from_str_radix(
+                                clean.trim_start_matches("0x").trim_start_matches("0X"),
+                                16,
+                            )
+                            .unwrap_or(0),
+                            izel_lexer::Base::Binary => i128::from_str_radix(
+                                clean.trim_start_matches("0b").trim_start_matches("0B"),
+                                2,
+                            )
+                            .unwrap_or(0),
+                            izel_lexer::Base::Octal => i128::from_str_radix(
+                                clean.trim_start_matches("0o").trim_start_matches("0O"),
+                                8,
+                            )
+                            .unwrap_or(0),
+                            izel_lexer::Base::Decimal => clean.parse::<i128>().unwrap_or(0),
+                        };
+                        ast::Literal::Int(val)
                     } else if matches!(
                         t.kind,
                         TokenKind::Str { .. } | TokenKind::InterpolatedStr { .. }
@@ -1083,10 +1139,33 @@ impl<'a> Lowerer<'a> {
                                 let val = text.replace('_', "").parse::<f64>().unwrap_or(0.0);
                                 return ast::Expr::Literal(ast::Literal::Float(val));
                             }
-                            TokenKind::Str { .. } | TokenKind::InterpolatedStr { .. } => {
+                            TokenKind::Str { .. }
+                            | TokenKind::InterpolatedStr { .. }
+                            | TokenKind::ByteStr { .. } => {
                                 let text = &self.source
                                     [token.span.lo.0 as usize..token.span.hi.0 as usize];
                                 return ast::Expr::Literal(ast::Literal::Str(text.to_string()));
+                            }
+                            TokenKind::Char { .. } | TokenKind::Byte { .. } => {
+                                let text = &self.source
+                                    [token.span.lo.0 as usize..token.span.hi.0 as usize];
+                                let inner = text
+                                    .strip_prefix("b'")
+                                    .or_else(|| text.strip_prefix('\''))
+                                    .unwrap_or(text)
+                                    .strip_suffix('\'')
+                                    .unwrap_or(text);
+                                let ch_val = match inner {
+                                    "\\n" => '\n' as i128,
+                                    "\\r" => '\r' as i128,
+                                    "\\t" => '\t' as i128,
+                                    "\\0" => 0,
+                                    "\\\\" => '\\' as i128,
+                                    "\\'" => '\'' as i128,
+                                    "\\\"" => '"' as i128,
+                                    _ => inner.chars().next().map(|c| c as i128).unwrap_or(0),
+                                };
+                                return ast::Expr::Literal(ast::Literal::Int(ch_val));
                             }
                             TokenKind::True => return ast::Expr::Literal(ast::Literal::Bool(true)),
                             TokenKind::False => {
@@ -1902,7 +1981,17 @@ impl<'a> Lowerer<'a> {
                 SyntaxElement::Token(t) if t.kind == TokenKind::Ident => {
                     name = self.source[t.span.lo.0 as usize..t.span.hi.0 as usize].to_string();
                 }
-                SyntaxElement::Node(n) if n.kind == NodeKind::Type => {
+                SyntaxElement::Node(n)
+                    if matches!(
+                        n.kind,
+                        NodeKind::Type
+                            | NodeKind::PointerType
+                            | NodeKind::OptionalType
+                            | NodeKind::SliceType
+                            | NodeKind::Ident
+                            | NodeKind::PathExpr
+                    ) =>
+                {
                     ty = self.lower_type(n);
                 }
                 _ => {}
@@ -2291,6 +2380,21 @@ impl<'a> Lowerer<'a> {
     }
 
     fn substitute_expr(&self, expr: &ast::Expr, subst: &HashMap<String, ast::Expr>) -> ast::Expr {
+        let cur = self.depth.get();
+        if cur >= MAX_LOWER_DEPTH {
+            return expr.clone();
+        }
+        self.depth.set(cur + 1);
+        let res = self.substitute_expr_inner(expr, subst);
+        self.depth.set(cur);
+        res
+    }
+
+    fn substitute_expr_inner(
+        &self,
+        expr: &ast::Expr,
+        subst: &HashMap<String, ast::Expr>,
+    ) -> ast::Expr {
         match expr {
             ast::Expr::Ident(name, _) => subst.get(name).cloned().unwrap_or_else(|| expr.clone()),
             ast::Expr::Binary(op, lhs, rhs) => ast::Expr::Binary(
@@ -2332,6 +2436,7 @@ impl<'a> Lowerer<'a> {
                     .as_ref()
                     .map(|expr| Box::new(self.substitute_expr(expr, subst))),
             },
+            ast::Expr::Loop(body) => ast::Expr::Loop(self.substitute_block(body, subst)),
             ast::Expr::While { cond, body } => ast::Expr::While {
                 cond: Box::new(self.substitute_expr(cond, subst)),
                 body: self.substitute_block(body, subst),
