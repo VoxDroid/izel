@@ -16,6 +16,7 @@ pub struct Parser {
     pub pos: usize,
     pub source: String,
     pub condition_expr_depth: usize,
+    pub generic_arg_depth: usize,
     pub recursion_depth: usize,
 }
 
@@ -26,6 +27,7 @@ impl Parser {
             pos: 0,
             source,
             condition_expr_depth: 0,
+            generic_arg_depth: 0,
             recursion_depth: 0,
         }
     }
@@ -83,6 +85,7 @@ impl Parser {
             children.push(SyntaxElement::Token(self.bump()));
             if kind == TokenKind::Pkg && self.current_kind() == TokenKind::OpenParen {
                 children.push(SyntaxElement::Token(self.bump())); // (
+                children.extend(self.eat_trivia());
                 while self.current_kind() != TokenKind::CloseParen
                     && self.current_kind() != TokenKind::Eof
                 {
@@ -91,6 +94,7 @@ impl Parser {
                         TokenKind::Ident | TokenKind::DoubleColon
                     ) {
                         children.push(SyntaxElement::Token(self.bump()));
+                        children.extend(self.eat_trivia());
                     } else {
                         break;
                     }
@@ -254,8 +258,10 @@ impl Parser {
             while self.current_kind() != TokenKind::CloseBrace
                 && self.current_kind() != TokenKind::Eof
             {
+                let start = self.pos;
                 children.push(SyntaxElement::Node(self.parse_decl()));
                 children.extend(self.eat_trivia());
+                self.ensure_progress(start);
             }
             if self.current_kind() == TokenKind::CloseBrace {
                 children.push(SyntaxElement::Token(self.bump())); // }
@@ -627,6 +633,20 @@ impl Parser {
         res
     }
 
+    pub(crate) fn peek_non_trivia_kind(&self) -> TokenKind {
+        let mut idx = self.pos;
+        while let Some(tok) = self.tokens.get(idx) {
+            if !matches!(
+                tok.kind,
+                TokenKind::Whitespace | TokenKind::Comment
+            ) {
+                return tok.kind;
+            }
+            idx += 1;
+        }
+        TokenKind::Eof
+    }
+
     fn parse_type_inner(&mut self) -> SyntaxNode {
         let mut children = self.eat_trivia();
         match self.current_kind() {
@@ -658,18 +678,54 @@ impl Parser {
                 }
                 SyntaxNode::new(NodeKind::SliceType, children)
             }
-            TokenKind::Raw => self.parse_raw_expr(),
+            TokenKind::Raw => {
+                let mut node = self.parse_raw_expr();
+                if !children.is_empty() {
+                    children.append(&mut node.children);
+                    node.children = children;
+                }
+                node
+            }
             _ => {
-                let mut res = self.parse_expr(Precedence::Call);
-                if self.current_kind() == TokenKind::Bang {
-                    res = self.parse_postfix_bang(res);
+                let mut res = if self.is_naming_ident() {
+                    let mut node =
+                        SyntaxNode::new(NodeKind::Ident, vec![SyntaxElement::Token(self.bump())]);
+                    while self.peek_non_trivia_kind() == TokenKind::DoubleColon {
+                        let trivia = self.eat_trivia();
+                        let mut path_children = vec![SyntaxElement::Node(node)];
+                        path_children.extend(trivia);
+                        path_children.push(SyntaxElement::Token(self.bump())); // ::
+                        path_children.extend(self.eat_trivia());
+                        if self.is_naming_ident() {
+                            path_children.push(SyntaxElement::Token(self.bump()));
+                        }
+                        node = SyntaxNode::new(NodeKind::PathExpr, path_children);
+                    }
+                    node
+                } else {
+                    self.parse_expr(Precedence::Call)
+                };
+
+                if !children.is_empty() {
+                    children.append(&mut res.children);
+                    res.children = children;
                 }
 
-                // If we have Lt after an Ident, it's likely a generic type
-                if res.kind == NodeKind::Ident && self.current_kind() == TokenKind::Lt {
-                    let mut children = vec![SyntaxElement::Node(res)];
-                    children.push(SyntaxElement::Node(self.parse_generic_args()));
-                    res = SyntaxNode::new(NodeKind::Type, children);
+                if self.peek_non_trivia_kind() == TokenKind::Lt
+                    && matches!(res.kind, NodeKind::Ident | NodeKind::PathExpr)
+                {
+                    let mut ty_children = vec![SyntaxElement::Node(res)];
+                    ty_children.extend(self.eat_trivia());
+                    ty_children.push(SyntaxElement::Node(self.parse_generic_args()));
+                    res = SyntaxNode::new(NodeKind::Type, ty_children);
+                }
+
+                if self.peek_non_trivia_kind() == TokenKind::Bang {
+                    let trivia = self.eat_trivia();
+                    if !trivia.is_empty() {
+                        res.children.extend(trivia);
+                    }
+                    res = self.parse_postfix_bang(res);
                 }
 
                 res
@@ -892,6 +948,9 @@ impl Parser {
                 TokenKind::CloseBracket
             };
 
+            if open == TokenKind::Lt {
+                self.generic_arg_depth += 1;
+            }
             while self.current_kind() != close && self.current_kind() != TokenKind::Eof {
                 let start = self.pos;
                 let arg = if matches!(
@@ -901,7 +960,8 @@ impl Parser {
                         | TokenKind::Star
                         | TokenKind::Question
                         | TokenKind::OpenBracket
-                ) {
+                ) || (open == TokenKind::Lt && self.is_naming_ident())
+                {
                     self.parse_type()
                 } else {
                     self.parse_expr(Precedence::Comparison)
@@ -916,6 +976,9 @@ impl Parser {
                 }
                 children.extend(self.eat_trivia().into_iter());
                 self.ensure_progress(start); // Safety bump
+            }
+            if open == TokenKind::Lt {
+                self.generic_arg_depth -= 1;
             }
             if self.current_kind() == close {
                 children.push(SyntaxElement::Token(self.bump()));
@@ -1039,10 +1102,14 @@ impl Parser {
                 }
                 SyntaxNode::new(NodeKind::GiveStmt, children)
             }
-            TokenKind::OpenBrace => SyntaxNode::new(
-                NodeKind::Block,
-                vec![SyntaxElement::Node(self.parse_block())],
-            ),
+            TokenKind::OpenBrace => {
+                let mut block = self.parse_block();
+                if !children.is_empty() {
+                    children.append(&mut block.children);
+                    block.children = children;
+                }
+                block
+            }
             _ => {
                 children.push(SyntaxElement::Node(self.parse_expr(Precedence::None)));
                 children.extend(self.eat_trivia());
@@ -2022,5 +2089,24 @@ forge main() -> i32 {
                 NodeKind::OptionalType
             ]
         );
+    }
+
+    #[test]
+    fn test_nested_generic_types_qualified_paths_and_pkg_whitespace() {
+        let src = "pkg( core::io ) forge f(a: Vec<Vec<i32>>, b: std::Vec<Option<i32>>, c: Foo <i32>) -> i32 { give 0 }";
+        let mut lexer = izel_lexer::lexer::Lexer::new(src, izel_span::SourceId(0));
+        let mut tokens = Vec::new();
+        loop {
+            let tok = lexer.next_token();
+            let is_eof = tok.kind == TokenKind::Eof;
+            tokens.push(tok);
+            if is_eof { break; }
+        }
+        let mut parser = Parser::new(tokens, src.to_string());
+        let cst = parser.parse_source_file();
+        let debug = format!("{cst:?}");
+        assert!(!debug.contains("Error"), "unexpected Error node in CST: {debug}");
+        assert!(debug.contains("GenericArgs"), "missing GenericArgs: {debug}");
+        assert!(debug.contains("PathExpr"), "missing PathExpr for std::Vec: {debug}");
     }
 }
