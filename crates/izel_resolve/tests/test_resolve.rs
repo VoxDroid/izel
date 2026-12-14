@@ -459,3 +459,54 @@ fn resolver_resolves_bind_expr_params() {
     let wrapper = SyntaxNode::new(NodeKind::SourceFile, vec![SyntaxElement::Node(bad_bind)]);
     resolver.resolve_source_file(&wrapper, source);
 }
+
+#[test]
+fn resolve_std_module_path_checks_env_cwd_and_ancestors() {
+    let root = new_temp_dir("izel_resolve_std_ancestors");
+    let nested = root.join("apps/demo");
+    let std_dir = root.join("std");
+    let env_dir = root.join("custom_std");
+    fs::create_dir_all(&nested).expect("nested dir should be created");
+    fs::create_dir_all(&std_dir).expect("std dir should be created");
+    fs::create_dir_all(&env_dir).expect("env std dir should be created");
+
+    let anc_mod = std_dir.join("anc_only.iz");
+    fs::write(
+        &anc_mod,
+        "forge anc_fn() -> int { give 1 }
+",
+    )
+    .expect("anc std file");
+
+    let env_mod = env_dir.join("env_only.iz");
+    fs::write(
+        &env_mod,
+        "forge env_fn() -> int { give 2 }
+",
+    )
+    .expect("env std file");
+
+    // 1. Explicit IZEL_STD_PATH match
+    let resolved_env =
+        izel_resolve::resolve_std_module_path(&nested, "env_only", Some(env_dir.to_str().unwrap()));
+    assert_eq!(resolved_env, env_mod);
+
+    // 2. Ancestor workspace std/ fallback when env does not contain module
+    let resolved_anc =
+        izel_resolve::resolve_std_module_path(&nested, "anc_only", Some(env_dir.to_str().unwrap()));
+    assert_eq!(resolved_anc, anc_mod);
+
+    // 3. Full Resolver::load_module("std/anc_only") from nested subdirectory
+    let mut resolver = Resolver::new(Some(nested.clone()));
+    let loaded = resolver
+        .load_module("std/anc_only")
+        .expect("ancestor std module should load");
+    assert!(loaded.resolve("anc_fn").is_some());
+
+    // 4. Missing module falls back to ./std/<name>.iz and returns None from load_module
+    let missing = izel_resolve::resolve_std_module_path(&nested, "no_such_std_mod", None);
+    assert_eq!(missing, PathBuf::from("std/no_such_std_mod.iz"));
+    assert!(resolver.load_module("std/no_such_std_mod").is_none());
+
+    fs::remove_dir_all(root).expect("temp dir should be removable");
+}
