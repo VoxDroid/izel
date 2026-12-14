@@ -75,8 +75,11 @@ forge next_power_of_two(val: int) -> int {
 }
 
 forge highest_bit(val: int) -> int {
-    given val <= 0 {
+    given val == 0 {
         give -1
+    }
+    given val < 0 {
+        give 31
     }
     let ~n = val
     let ~pos = 0

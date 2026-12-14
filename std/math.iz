@@ -84,8 +84,10 @@ forge pow(base: int, exp: int) -> int {
         given e % 2 != 0 {
             res = res * b
         }
-        b = b * b
         e = e / 2
+        given e > 0 {
+            b = b * b
+        }
     }
     give res
 }
@@ -94,6 +96,9 @@ forge gcd(a: int, b: int) -> int {
     let ~x = a
     let ~y = b
     while y != 0 {
+        given x == -2147483648 && y == -1 {
+            give 1
+        }
         let t = x % y
         x = y
         y = t
