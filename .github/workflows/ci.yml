@@ -10,12 +10,12 @@ env:
   CARGO_TERM_COLOR: always
   FORCE_JAVASCRIPT_ACTIONS_TO_NODE24: true
   LLVM_SYS_170_PREFIX: /usr/lib/llvm-17
-  IZEL_NEAR_COVERAGE: 95
-  IZEL_MIN_COVERAGE: 100
+  IZEL_MIN_COVERAGE: 95
 
 jobs:
   lint-and-test:
     runs-on: ubuntu-latest
+    timeout-minutes: 20
     steps:
       - name: Checkout
         uses: actions/checkout@v4
@@ -23,7 +23,7 @@ jobs:
       - name: Install LLVM 17
         run: |
           sudo apt-get update
-          sudo apt-get install -y llvm-17-dev clang-17 libpolly-17-dev
+          sudo DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends llvm-17-dev clang-17 libpolly-17-dev
 
       - name: Setup Rust toolchain
         uses: dtolnay/rust-toolchain@stable
@@ -44,6 +44,7 @@ jobs:
 
   coverage:
     runs-on: ubuntu-latest
+    timeout-minutes: 20
     steps:
       - name: Checkout
         uses: actions/checkout@v4
@@ -51,7 +52,7 @@ jobs:
       - name: Install LLVM 17
         run: |
           sudo apt-get update
-          sudo apt-get install -y llvm-17-dev clang-17 libpolly-17-dev
+          sudo DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends llvm-17-dev clang-17 libpolly-17-dev
 
       - name: Setup Rust toolchain
         uses: dtolnay/rust-toolchain@stable
@@ -62,59 +63,21 @@ jobs:
       - name: Install cargo-llvm-cov
         run: cargo install cargo-llvm-cov --locked
 
-      - name: Coverage summary
-        id: coverage_summary
+      - name: Enforce workspace coverage floor
         shell: bash
         run: |
           set -euo pipefail
-          output="$(bash tools/ci/check_coverage.sh --report-only)"
-          echo "$output"
-
-          measured_line="$(grep -E 'Report-only mode: measured line coverage is [0-9]+(\.[0-9]+)?%' <<<"$output" | tail -n1 || true)"
-          measured_percent="$(grep -Eo '[0-9]+(\.[0-9]+)?' <<<"$measured_line" | tail -n1 || true)"
-
-          if [[ -z "$measured_percent" ]]; then
-            measured_percent="0"
-          fi
-
-          echo "line_percent=$measured_percent" >> "$GITHUB_OUTPUT"
-
-      - name: Enforce strict coverage when near target
-        if: github.event_name == 'pull_request'
-        shell: bash
-        run: |
-          set -euo pipefail
-          line_percent="${{ steps.coverage_summary.outputs.line_percent }}"
-          near_threshold="${IZEL_NEAR_COVERAGE}"
-          strict_target="${IZEL_MIN_COVERAGE}"
-
-          echo "Measured line coverage: ${line_percent}%"
-          echo "Near-target threshold: ${near_threshold}%"
-          echo "Strict target: ${strict_target}%"
-
-          if awk -v got="$line_percent" -v near="$near_threshold" 'BEGIN { exit !(got + 0 >= near + 0) }'; then
-            echo "Coverage is near target, enforcing strict minimum."
-            if awk -v got="$line_percent" -v want="$strict_target" 'BEGIN { exit !(got + 0 >= want + 0) }'; then
-              echo "Coverage satisfies strict minimum."
-            else
-              echo "Coverage ${line_percent}% is below strict minimum ${strict_target}%."
-              exit 1
-            fi
-          else
-            echo "Coverage is below near-target threshold; strict enforcement deferred for this PR."
-          fi
-
-      - name: Generate LCOV report
-        run: cargo llvm-cov --workspace --all-features --lcov --output-path lcov.info
+          bash tools/ci/check_coverage.sh --min-lines "${IZEL_MIN_COVERAGE}"
 
       - name: Upload coverage to Codecov
         uses: codecov/codecov-action@v4
         with:
-          files: lcov.info
+          files: target/coverage/check_coverage.lcov
           fail_ci_if_error: false
 
   self-host-stage3:
     runs-on: ubuntu-latest
+    timeout-minutes: 20
     steps:
       - name: Checkout
         uses: actions/checkout@v4
@@ -122,8 +85,11 @@ jobs:
       - name: Install LLVM 17
         run: |
           sudo apt-get update
-          sudo apt-get install -y llvm-17-dev clang-17 clang libpolly-17-dev
+          sudo DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends llvm-17-dev clang-17 libpolly-17-dev
           echo "/usr/lib/llvm-17/bin" >> "$GITHUB_PATH"
+          if ! command -v clang >/dev/null 2>&1; then
+            sudo ln -sf /usr/lib/llvm-17/bin/clang /usr/local/bin/clang
+          fi
 
       - name: Setup Rust toolchain
         uses: dtolnay/rust-toolchain@stable
