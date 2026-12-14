@@ -235,6 +235,8 @@ impl Resolver {
             NodeKind::Block => self.resolve_block(child_node, source),
             NodeKind::ZoneExpr => self.resolve_zone_expr(child_node, source),
             NodeKind::BindExpr => self.resolve_bind_expr(child_node, source),
+            NodeKind::BranchExpr => self.resolve_branch_expr(child_node, source),
+            NodeKind::EachExpr => self.resolve_each_expr(child_node, source),
             NodeKind::LetStmt => self.resolve_let_stmt(child_node, source),
             NodeKind::DrawDecl => self.resolve_draw_decl(child_node, source),
             _ => self.resolve_children(child_node, source),
@@ -297,7 +299,7 @@ impl Resolver {
                         defined_zone = true;
                     }
                 }
-                SyntaxElement::Node(n) => self.resolve_children(n, source),
+                SyntaxElement::Node(n) => self.resolve_node(n, source),
                 SyntaxElement::Token(_) => {}
             }
         }
@@ -322,7 +324,7 @@ impl Resolver {
                         self.def_ids.write().unwrap().insert(t.span, id);
                     }
                 }
-                SyntaxElement::Node(n) => self.resolve_children(n, source),
+                SyntaxElement::Node(n) => self.resolve_node(n, source),
                 SyntaxElement::Token(_) => {}
             }
         }
@@ -330,10 +332,104 @@ impl Resolver {
         self.current_scope = parent;
     }
 
+    fn define_pattern_bindings(&mut self, node: &SyntaxNode, source: &str, saw_tilde: bool) {
+        for child in &node.children {
+            match child {
+                SyntaxElement::Token(t) if t.kind == TokenKind::Ident => {
+                    if let Some(name) = self.span_text(source, t.span) {
+                        if name == "_" {
+                            continue;
+                        }
+                        if saw_tilde {
+                            if let Some(existing) = self.current_scope.resolve(name) {
+                                self.def_ids
+                                    .write()
+                                    .unwrap()
+                                    .insert(t.span, existing.def_id);
+                                continue;
+                            }
+                        }
+                        let id = self.next_id();
+                        self.current_scope.define(name.to_string(), t.span, id);
+                        self.def_ids.write().unwrap().insert(t.span, id);
+                    }
+                }
+                SyntaxElement::Node(sub) => {
+                    self.define_pattern_bindings(sub, source, saw_tilde);
+                }
+                _ => {}
+            }
+        }
+    }
+
+    fn resolve_branch_expr(&mut self, node: &SyntaxNode, source: &str) {
+        let outer = self.current_scope.clone();
+        let mut in_arms = false;
+        let mut arm_scope_active = false;
+        for child in &node.children {
+            match child {
+                SyntaxElement::Token(t) if t.kind == TokenKind::OpenBrace => {
+                    in_arms = true;
+                }
+                SyntaxElement::Token(t) if t.kind == TokenKind::CloseBrace => {
+                    if arm_scope_active {
+                        self.current_scope = outer.clone();
+                        arm_scope_active = false;
+                    }
+                    in_arms = false;
+                }
+                SyntaxElement::Node(n) if in_arms && n.kind == NodeKind::Pattern => {
+                    self.current_scope = Arc::new(Scope::new(Some(outer.clone())));
+                    arm_scope_active = true;
+                    self.define_pattern_bindings(n, source, false);
+                }
+                SyntaxElement::Node(n) => {
+                    self.resolve_node(n, source);
+                }
+                _ => {}
+            }
+        }
+        self.current_scope = outer;
+    }
+
+    fn resolve_each_expr(&mut self, node: &SyntaxNode, source: &str) {
+        let outer = self.current_scope.clone();
+        let mut saw_in = false;
+        let mut var_nodes: Vec<&SyntaxNode> = Vec::new();
+        let mut after_in_nodes: Vec<&SyntaxNode> = Vec::new();
+        for child in &node.children {
+            match child {
+                SyntaxElement::Token(t) if t.kind == TokenKind::In => {
+                    saw_in = true;
+                }
+                SyntaxElement::Node(n) if !saw_in => var_nodes.push(n),
+                SyntaxElement::Node(n) => after_in_nodes.push(n),
+                _ => {}
+            }
+        }
+        if let Some((iter_node, body_nodes)) = after_in_nodes.split_first() {
+            self.resolve_node(iter_node, source);
+            self.current_scope = Arc::new(Scope::new(Some(outer.clone())));
+            for v in var_nodes {
+                self.define_pattern_bindings(v, source, false);
+            }
+            for b in body_nodes {
+                self.resolve_node(b, source);
+            }
+            self.current_scope = outer;
+        } else {
+            self.resolve_children(node, source);
+        }
+    }
+
     fn resolve_let_stmt(&mut self, node: &SyntaxNode, source: &str) {
-        let mut defined_name = false;
         let mut found_let_or_tilde = false;
         let mut saw_tilde = false;
+        let mut found_binding = false;
+        let mut binding_token: Option<Span> = None;
+        let mut binding_node: Option<&SyntaxNode> = None;
+        let mut rhs_nodes: Vec<&SyntaxNode> = Vec::new();
+
         for child in &node.children {
             match child {
                 SyntaxElement::Token(t)
@@ -345,74 +441,49 @@ impl Resolver {
                     }
                 }
                 SyntaxElement::Token(t)
-                    if found_let_or_tilde && !defined_name && t.kind == TokenKind::Ident =>
+                    if found_let_or_tilde && !found_binding && t.kind == TokenKind::Ident =>
                 {
-                    if let Some(name) = self.span_text(source, t.span) {
-                        let existing = if saw_tilde {
-                            self.current_scope.resolve(name)
-                        } else {
-                            None
-                        };
-                        if let Some(existing) = existing {
-                            self.def_ids
-                                .write()
-                                .unwrap()
-                                .insert(t.span, existing.def_id);
-                        } else {
-                            let id = self.next_id();
-                            self.current_scope.define(name.to_string(), t.span, id);
-                            self.def_ids.write().unwrap().insert(t.span, id);
-                        }
-                        defined_name = true;
-                        // Continue to resolve the rest of the statement (e.g., the RHS)
-                    }
+                    binding_token = Some(t.span);
+                    found_binding = true;
                 }
                 SyntaxElement::Node(n)
                     if found_let_or_tilde
-                        && !defined_name
+                        && !found_binding
                         && (n.kind == NodeKind::Ident
                             || n.kind == NodeKind::Identifier
                             || n.kind == NodeKind::Pattern) =>
                 {
-                    // This handles cases like `let (a, b) = ...` or `let Some(x) = ...`
-                    // We need to find all idents within the pattern and define them.
-                    // For simplicity, we define the first ident found,
-                    // but a full pattern matching resolver would iterate and define all.
-                    for pattern_child in &n.children {
-                        if let SyntaxElement::Token(t) = pattern_child {
-                            if t.kind == TokenKind::Ident {
-                                if let Some(name) = self.span_text(source, t.span) {
-                                    if saw_tilde {
-                                        if let Some(existing) = self.current_scope.resolve(name) {
-                                            self.def_ids
-                                                .write()
-                                                .unwrap()
-                                                .insert(t.span, existing.def_id);
-                                            defined_name = true;
-                                            continue;
-                                        }
-                                    }
-
-                                    let id = self.next_id();
-                                    self.current_scope.define(name.to_string(), t.span, id);
-                                    self.def_ids.write().unwrap().insert(t.span, id);
-                                    defined_name = true;
-                                    // Continue to resolve other parts of the pattern or the RHS
-                                }
-                            }
-                        }
-                        // Recursively resolve children of the pattern node if they are nodes
-                        if let SyntaxElement::Node(sub_node) = pattern_child {
-                            self.resolve_children(sub_node, source);
-                        }
-                    }
+                    binding_node = Some(n);
+                    found_binding = true;
                 }
                 SyntaxElement::Node(n) => {
-                    // Resolve the RHS of the let statement or other parts
-                    self.resolve_node(n, source);
+                    rhs_nodes.push(n);
                 }
                 _ => {}
             }
+        }
+
+        for rhs in rhs_nodes {
+            self.resolve_node(rhs, source);
+        }
+
+        if let Some(span) = binding_token {
+            if let Some(name) = self.span_text(source, span) {
+                let existing = if saw_tilde {
+                    self.current_scope.resolve(name)
+                } else {
+                    None
+                };
+                if let Some(existing) = existing {
+                    self.def_ids.write().unwrap().insert(span, existing.def_id);
+                } else {
+                    let id = self.next_id();
+                    self.current_scope.define(name.to_string(), span, id);
+                    self.def_ids.write().unwrap().insert(span, id);
+                }
+            }
+        } else if let Some(pat_node) = binding_node {
+            self.define_pattern_bindings(pat_node, source, saw_tilde);
         }
     }
 
@@ -428,13 +499,15 @@ impl Resolver {
                         if let Some(name) = self.span_text(source, span) {
                             let id = self.next_id();
                             self.current_scope.define(name.to_string(), span, id);
-                            self.def_ids.write().unwrap().insert(span, id);
+                            let mut map = self.def_ids.write().unwrap();
+                            map.insert(span, id);
+                            map.insert(node.span(), id);
                             found_kw = false; // reset to avoid matching subsequent idents
                         }
                     }
                 }
                 SyntaxElement::Node(n) => {
-                    self.resolve_children(n, source);
+                    self.resolve_node(n, source);
                 }
             }
         }
@@ -452,7 +525,9 @@ impl Resolver {
                         let id = self.next_id();
 
                         self.current_scope.define(name.to_string(), span, id);
-                        self.def_ids.write().unwrap().insert(span, id);
+                        let mut map = self.def_ids.write().unwrap();
+                        map.insert(span, id);
+                        map.insert(node.span(), id);
                         return;
                     }
                 }

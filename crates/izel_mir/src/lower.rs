@@ -217,6 +217,33 @@ impl MirLowerer {
                     .instructions
                     .push(Instruction::Assign(local, rvalue));
             }
+            HirStmt::AssignTarget { target, expr, .. } => {
+                let val_rv = self.lower_expr(expr);
+                let val_ty = self.infer_expr_type(expr);
+                let val_local = self.new_local("assign_val".to_string(), val_ty);
+                self.body.blocks[self.current_block]
+                    .instructions
+                    .push(Instruction::Assign(val_local, val_rv));
+                if let HirExpr::Call(callee, args, _, _) = target {
+                    if let HirExpr::Ident(name, _, _, _) = callee.as_ref() {
+                        if name == "__izel_shape_get_field" && args.len() == 2 {
+                            let base_rv = self.lower_expr(&args[0]);
+                            let base_op = self.rvalue_to_operand(base_rv);
+                            let idx_rv = self.lower_expr(&args[1]);
+                            let idx_op = self.rvalue_to_operand(idx_rv);
+                            self.body.blocks[self.current_block].instructions.push(
+                                Instruction::Call(
+                                    None,
+                                    "izel_rt_shape_set".to_string(),
+                                    vec![base_op, idx_op, Operand::Copy(val_local)],
+                                ),
+                            );
+                            return;
+                        }
+                    }
+                }
+                let _ = self.lower_expr(target);
+            }
             HirStmt::Expr(expr) => {
                 self.lower_expr(expr);
             }

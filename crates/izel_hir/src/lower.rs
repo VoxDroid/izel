@@ -182,7 +182,11 @@ impl<'a> HirLowerer<'a> {
                         span: *span,
                     }
                 } else {
-                    HirStmt::Expr(self.lower_expr(expr))
+                    HirStmt::AssignTarget {
+                        target: self.lower_expr(target),
+                        expr: self.lower_expr(expr),
+                        span: *span,
+                    }
                 }
             }
             ast::Stmt::Expr(e) => HirStmt::Expr(self.lower_expr(e)),
@@ -920,7 +924,7 @@ mod tests {
         };
         assert!(matches!(
             lowerer.lower_stmt(&non_ident_assign),
-            HirStmt::Expr(_)
+            HirStmt::AssignTarget { .. }
         ));
 
         let ret_expr = ast::Expr::Return(Box::new(ast::Expr::Literal(ast::Literal::Int(0))));
