@@ -841,7 +841,6 @@ impl Parser {
         let open = self.current_kind();
         if open == TokenKind::Lt || open == TokenKind::OpenBracket {
             children.push(SyntaxElement::Token(self.bump()));
-            children.extend(self.eat_trivia());
             let close = if open == TokenKind::Lt {
                 TokenKind::Gt
             } else {
@@ -886,6 +885,7 @@ impl Parser {
         let open = self.current_kind();
         if open == TokenKind::Lt || open == TokenKind::OpenBracket {
             children.push(SyntaxElement::Token(self.bump()));
+            children.extend(self.eat_trivia());
             let close = if open == TokenKind::Lt {
                 TokenKind::Gt
             } else {
@@ -1980,6 +1980,47 @@ forge main() -> i32 {
         assert!(
             has_main,
             "forge main() must not be swallowed by empty braces"
+        );
+    }
+
+    #[test]
+    fn test_parse_generic_args_leading_whitespace() {
+        let src = "forge f(x: Foo< &i64, *i64, ?i64 >) -> i64 { return 0 }";
+        let mut lexer = izel_lexer::Lexer::new(src, izel_span::SourceId(0));
+        let mut tokens = Vec::new();
+        loop {
+            let tok = lexer.next_token();
+            let is_eof = tok.kind == TokenKind::Eof;
+            tokens.push(tok);
+            if is_eof {
+                break;
+            }
+        }
+        let mut parser = Parser::new(tokens, src.to_string());
+        let root = parser.parse_source_file();
+        fn collect_generic_arg_kinds(node: &SyntaxNode, out: &mut Vec<NodeKind>) {
+            if node.kind == NodeKind::GenericArg {
+                for el in &node.children {
+                    if let SyntaxElement::Node(child) = el {
+                        out.push(child.kind);
+                    }
+                }
+            }
+            for el in &node.children {
+                if let SyntaxElement::Node(child) = el {
+                    collect_generic_arg_kinds(child, out);
+                }
+            }
+        }
+        let mut arg_kinds = Vec::new();
+        collect_generic_arg_kinds(&root, &mut arg_kinds);
+        assert_eq!(
+            arg_kinds,
+            vec![
+                NodeKind::PointerType,
+                NodeKind::PointerType,
+                NodeKind::OptionalType
+            ]
         );
     }
 }

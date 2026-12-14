@@ -4,6 +4,14 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
+## [0.14.1] - 2026-12-14
+
+### Fixed
+- **Parser (`izel_parser`)**: Consume leading trivia right after opening `<` / `[` in `parse_generic_args` (removing the redundant `eat_trivia()` in `parse_generic_params`), so generic type arguments with leading whitespace such as `Foo< &T, *T, ?T >` parse via `parse_type()`.
+- **MIR Optimizer (`izel_mir`)**: Guard `Tco::run_for_name` against rewriting functions containing `Instruction::ZoneEnter`, matching MIR lowering safety.
+- **CI (`.github/workflows/ci.yml`)**: Replace the contradictory PR-only 95%/100% coverage cliff with a consistent 95% workspace line coverage floor on both PRs and `main`, reuse `check_coverage.lcov` for Codecov upload without running `cargo llvm-cov` twice, and use noninteractive `--no-install-recommends` LLVM 17 installs without the redundant `clang` meta-package to eliminate 40-minute apt stalls.
+- **WASM Playground Lockfile**: Synced `tools/playground/wasm/Cargo.lock` workspace package entries to `0.14.1`.
+
 ## [0.14.0] - 2026-12-14
 
 ### Fixed
