@@ -1033,6 +1033,12 @@ impl Parser {
             return SyntaxNode::new(NodeKind::Error, vec![]);
         }
         self.recursion_depth += 1;
+        let node = self.parse_block_inner();
+        self.recursion_depth -= 1;
+        node
+    }
+
+    fn parse_block_inner(&mut self) -> SyntaxNode {
         let mut children = self.eat_trivia();
         if self.current_kind() == TokenKind::OpenBrace {
             children.push(SyntaxElement::Token(self.bump()));
@@ -1049,7 +1055,6 @@ impl Parser {
                 children.push(SyntaxElement::Token(self.bump()));
             }
         }
-        self.recursion_depth -= 1;
         SyntaxNode::new(NodeKind::Block, children)
     }
 

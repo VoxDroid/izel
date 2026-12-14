@@ -3573,9 +3573,9 @@ impl<'ctx, 'a> Codegen<'ctx, 'a> {
             "printf", "puts", "putchar", "getchar", "write", "read", "open", "close", "lseek",
             "malloc", "calloc", "realloc", "free", "memcpy", "memmove", "memset", "memcmp",
             "strlen", "strcmp", "strncmp", "strcpy", "strncpy", "snprintf", "sprintf", "fopen",
-            "fclose", "system", "fseek", "ftell", "fread", "fwrite", "fflush", "exit", "abort",
-            "atoi", "atol", "strtol", "strtod", "sqrt", "sin", "cos", "tan", "pow", "floor",
-            "ceil", "fabs",
+            "fclose", "system", "fseek", "ftell", "fread", "fwrite", "fflush", "exit", "_exit",
+            "abort", "fork", "execvp", "waitpid", "atoi", "atol", "strtol", "strtod", "sqrt",
+            "sin", "cos", "tan", "pow", "floor", "ceil", "fabs",
         ];
         for f in self.module.get_functions() {
             if f.count_basic_blocks() == 0 {

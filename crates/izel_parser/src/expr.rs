@@ -60,6 +60,12 @@ impl Parser {
             return SyntaxNode::new(NodeKind::Error, vec![]);
         }
         self.recursion_depth += 1;
+        let node = self.parse_expr_inner(min_precedence);
+        self.recursion_depth -= 1;
+        node
+    }
+
+    fn parse_expr_inner(&mut self, min_precedence: Precedence) -> SyntaxNode {
         let mut lhs = self.parse_primary();
 
         loop {
@@ -120,7 +126,6 @@ impl Parser {
             }
         }
 
-        self.recursion_depth -= 1;
         lhs
     }
 
