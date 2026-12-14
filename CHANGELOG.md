@@ -4,6 +4,17 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
+## [0.11.0] - 2026-12-14
+
+### Added
+- **Standard Library (`std/bits`)**: Added `bit_get`, `bit_set`, `bit_clear`, `bit_toggle`, `popcount`, `ctz`, `is_power_of_two`, `next_power_of_two`, and `highest_bit`, registered in `izel_std` with end-to-end CLI execution coverage.
+- **Stage-3 Self-Hosted Compiler (`compiler/izelc.iz`)**: Added `i64_popcount`, `i64_clz`, `i64_ctz`, and `i64_lcm` builtins with `t24` verification (**24/24 PASS**, Stage-3 == Stage-4 == Stage-5 fixed-point SHA-256 `2e2c0b791f2f485eb433332d8964877516a76845108eea4e9dd73b5f18c5fa22`).
+- **MIR Optimizer (`izel_opt`)**: Added `AlgebraicSimplifyPass` (`algebraic_simplify`) to simplify algebraic identities and zero annihilators (`x + 0`, `x - 0`, `x * 1`, `x | 0`, `x ^ 0`, `x * 0`, `x & 0`) in `default_mir_pass_manager()`.
+- **Static Linter (`izel_lint`)**: Added `BooleanComparisonLint` (`boolean_comparison`) to detect redundant `== true`, `== false`, `!= true`, and `!= false` comparisons.
+
+### Fixed
+- **MIR Unary Bitwise NOT (`izel_mir`)**: Preserve operand type when inferring `Rvalue::Unary(UnOp::Not, inner)` so integer bitwise NOT (`~x`) allocates an integer temporary instead of `i1`.
+
 ## [0.10.0] - 2026-12-14
 
 ### Added
