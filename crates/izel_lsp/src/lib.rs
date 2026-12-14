@@ -1142,9 +1142,7 @@ impl Backend {
             "contains" => Some("forge contains(s: str, needle: str) -> bool (std/str)"),
             "index_of" => Some("forge index_of(s: str, needle: str) -> int (std/str)"),
             "count_byte" => Some("forge count_byte(s: str, needle_byte: int) -> int (std/str)"),
-            "is_ascii_whitespace" => {
-                Some("forge is_ascii_whitespace(b: int) -> bool (std/str)")
-            }
+            "is_ascii_whitespace" => Some("forge is_ascii_whitespace(b: int) -> bool (std/str)"),
             "trim_start_offset" => Some("forge trim_start_offset(s: str) -> int (std/str)"),
             "trim_end_offset" => Some("forge trim_end_offset(s: str) -> int (std/str)"),
             "utf8_char_count" => Some("forge utf8_char_count(s: str) -> int (std/str)"),

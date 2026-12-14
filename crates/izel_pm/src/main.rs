@@ -1870,7 +1870,11 @@ mod tests {
 
         // Workspace manifest without [package] passes.
         fs::write(dir.join("Izel.toml"), "[workspace]\nmembers = [\"a\"]\n").unwrap();
-        fs::write(dir.join("Izel.lock"), "[[package]]\nname = \"a\"\nversion = \"0.1.0\"\n").unwrap();
+        fs::write(
+            dir.join("Izel.lock"),
+            "[[package]]\nname = \"a\"\nversion = \"0.1.0\"\n",
+        )
+        .unwrap();
         assert!(super::verify_lockfile_integrity(&dir).is_ok());
 
         let _ = fs::remove_dir_all(&dir);

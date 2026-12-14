@@ -378,10 +378,17 @@ impl BorrowChecker {
 
                                         let reachable_from_exit =
                                             Self::blocks_reachable_from(mir, node);
-                                        let ref_locals: Vec<Local> = ref_sources
-                                            .iter()
-                                            .filter_map(|(&r, &src)| if src == *local { Some(r) } else { None })
-                                            .collect();
+                                        let ref_locals: Vec<Local> =
+                                            ref_sources
+                                                .iter()
+                                                .filter_map(|(&r, &src)| {
+                                                    if src == *local {
+                                                        Some(r)
+                                                    } else {
+                                                        None
+                                                    }
+                                                })
+                                                .collect();
                                         let used_after_exit_in_block = !ref_locals.is_empty()
                                             && (block.instructions[inst_idx + 1..].iter().any(|later| {
                                                 match later {
@@ -422,7 +429,14 @@ impl BorrowChecker {
                         active_zones.pop();
                     }
                     Instruction::Assign(place, rvalue) => {
-                        self.check_rvalue(rvalue, &mut initialized, mir, active_borrows, node, Some(inst_idx));
+                        self.check_rvalue(
+                            rvalue,
+                            &mut initialized,
+                            mir,
+                            active_borrows,
+                            node,
+                            Some(inst_idx),
+                        );
                         if let Some(borrows) = active_borrows.get(place) {
                             if borrows.iter().any(|b| {
                                 b.region.contains(&node)
@@ -472,7 +486,14 @@ impl BorrowChecker {
                     }
                     Instruction::Call(place, callee, args) => {
                         for arg in args {
-                            self.check_operand(arg, &mut initialized, mir, active_borrows, node, Some(inst_idx));
+                            self.check_operand(
+                                arg,
+                                &mut initialized,
+                                mir,
+                                active_borrows,
+                                node,
+                                Some(inst_idx),
+                            );
                             if callee.starts_with("tide") {
                                 if let Operand::Copy(l) | Operand::Move(l) = arg {
                                     let origin = ref_sources.get(l).copied().unwrap_or(*l);
@@ -560,12 +581,16 @@ impl BorrowChecker {
         inst_idx: Option<usize>,
     ) {
         match rvalue {
-            Rvalue::Use(op) => self.check_operand(op, initialized, mir, active_borrows, block, inst_idx),
+            Rvalue::Use(op) => {
+                self.check_operand(op, initialized, mir, active_borrows, block, inst_idx)
+            }
             Rvalue::Binary(_, l, r) => {
                 self.check_operand(l, initialized, mir, active_borrows, block, inst_idx);
                 self.check_operand(r, initialized, mir, active_borrows, block, inst_idx);
             }
-            Rvalue::Unary(_, op) => self.check_operand(op, initialized, mir, active_borrows, block, inst_idx),
+            Rvalue::Unary(_, op) => {
+                self.check_operand(op, initialized, mir, active_borrows, block, inst_idx)
+            }
             Rvalue::Ref(local, _) => {
                 if !initialized.contains(local) {
                     let name = mir

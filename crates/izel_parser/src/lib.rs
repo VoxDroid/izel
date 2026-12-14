@@ -636,10 +636,7 @@ impl Parser {
     pub(crate) fn peek_non_trivia_kind(&self) -> TokenKind {
         let mut idx = self.pos;
         while let Some(tok) = self.tokens.get(idx) {
-            if !matches!(
-                tok.kind,
-                TokenKind::Whitespace | TokenKind::Comment
-            ) {
+            if !matches!(tok.kind, TokenKind::Whitespace | TokenKind::Comment) {
                 return tok.kind;
             }
             idx += 1;
@@ -2100,13 +2097,24 @@ forge main() -> i32 {
             let tok = lexer.next_token();
             let is_eof = tok.kind == TokenKind::Eof;
             tokens.push(tok);
-            if is_eof { break; }
+            if is_eof {
+                break;
+            }
         }
         let mut parser = Parser::new(tokens, src.to_string());
         let cst = parser.parse_source_file();
         let debug = format!("{cst:?}");
-        assert!(!debug.contains("Error"), "unexpected Error node in CST: {debug}");
-        assert!(debug.contains("GenericArgs"), "missing GenericArgs: {debug}");
-        assert!(debug.contains("PathExpr"), "missing PathExpr for std::Vec: {debug}");
+        assert!(
+            !debug.contains("Error"),
+            "unexpected Error node in CST: {debug}"
+        );
+        assert!(
+            debug.contains("GenericArgs"),
+            "missing GenericArgs: {debug}"
+        );
+        assert!(
+            debug.contains("PathExpr"),
+            "missing PathExpr for std::Vec: {debug}"
+        );
     }
 }

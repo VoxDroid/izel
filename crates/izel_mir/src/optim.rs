@@ -357,9 +357,9 @@ impl PipelineFusion {
                         ) if is_combinator(first_fn)
                             && is_sink_or_combinator(second_fn)
                             && use_counts.get(tmp).copied().unwrap_or(0) == 1
-                            && !second_args.iter().skip(1).any(|a| {
-                                matches!(a, Operand::Copy(l) | Operand::Move(l) if l == tmp)
-                            })
+                            && !second_args.iter().skip(1).any(
+                                |a| matches!(a, Operand::Copy(l) | Operand::Move(l) if l == tmp),
+                            )
                             && matches!(
                                 second_args.first(),
                                 Some(Operand::Copy(l) | Operand::Move(l)) if l == tmp
@@ -507,9 +507,9 @@ impl Licm {
                             !outer_defs.contains(dest)
                                 && !mut_ref_taken.contains(dest)
                                 && loop_def_counts.get(dest).copied().unwrap_or(0) == 1
-                                && used
-                                    .iter()
-                                    .all(|l| !loop_def_counts.contains_key(l) && !mut_ref_taken.contains(l))
+                                && used.iter().all(|l| {
+                                    !loop_def_counts.contains_key(l) && !mut_ref_taken.contains(l)
+                                })
                         }
                         _ => false,
                     };

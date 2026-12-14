@@ -941,10 +941,12 @@ impl TypeChecker {
                             for (existing_ty, _) in impls {
                                 if existing_ty == &target {
                                     self.diagnostics.push(
-                                        izel_diagnostics::Diagnostic::error().with_message(format!(
+                                        izel_diagnostics::Diagnostic::error().with_message(
+                                            format!(
                                             "Duplicate implementation of weave {} for type {:?}",
                                             weave_name, target
-                                        )),
+                                        ),
+                                        ),
                                     );
                                     self.current_self = old_self;
                                     return;
