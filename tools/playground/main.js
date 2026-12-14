@@ -137,6 +137,7 @@ async function loadPlayground() {
   const copyButton = document.getElementById("copySrc");
   const source = document.getElementById("source");
   const runButton = document.getElementById("run");
+  const inspectButton = document.getElementById("inspect");
 
   const params = new URLSearchParams(window.location.search);
   const initialPreset = params.get("preset");
@@ -189,6 +190,15 @@ async function loadPlayground() {
     });
 
     runButton.addEventListener("click", run);
+    if (inspectButton) {
+      inspectButton.addEventListener("click", () => {
+        if (typeof wasm.inspect_ast === "function") {
+          output.textContent = wasm.inspect_ast(source.value);
+        } else {
+          output.textContent = wasm.repl_eval(source.value);
+        }
+      });
+    }
     source.addEventListener("keydown", (event) => {
       if ((event.metaKey || event.ctrlKey) && event.key === "Enter") {
         event.preventDefault();

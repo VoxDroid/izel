@@ -85,3 +85,80 @@ forge contains(s: str, needle: str) -> bool {
     }
     give false
 }
+
+forge index_of(s: str, needle: str) -> int {
+    let ls = len(s)
+    let ln = len(needle)
+    given ln == 0 {
+        give 0
+    }
+    given ln > ls {
+        give -1
+    }
+    let limit = ls - ln
+    let ~i = 0
+    while i <= limit {
+        let ~j = 0
+        let ~matched = true
+        while j < ln {
+            given byte_at(s, i + j) != byte_at(needle, j) {
+                matched = false
+                break
+            }
+            j += 1
+        }
+        given matched {
+            give i
+        }
+        i += 1
+    }
+    give -1
+}
+
+forge count_byte(s: str, target: int) -> int {
+    let ls = len(s)
+    let ~i = 0
+    let ~count = 0
+    while i < ls {
+        given byte_at(s, i) == target {
+            count += 1
+        }
+        i += 1
+    }
+    give count
+}
+
+forge is_ascii_whitespace(b: int) -> bool {
+    give b == 32 || b == 9 || b == 10 || b == 13
+}
+
+forge trim_start_offset(s: str) -> int {
+    let ls = len(s)
+    let ~i = 0
+    while i < ls && is_ascii_whitespace(byte_at(s, i)) {
+        i += 1
+    }
+    give i
+}
+
+forge trim_end_offset(s: str) -> int {
+    let ~i = len(s)
+    while i > 0 && is_ascii_whitespace(byte_at(s, i - 1)) {
+        i -= 1
+    }
+    give i
+}
+
+forge utf8_char_count(s: str) -> int {
+    let ls = len(s)
+    let ~i = 0
+    let ~count = 0
+    while i < ls {
+        let b = byte_at(s, i)
+        given (b & 192) != 128 {
+            count += 1
+        }
+        i += 1
+    }
+    give count
+}

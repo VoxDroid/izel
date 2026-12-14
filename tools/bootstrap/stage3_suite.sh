@@ -19,7 +19,7 @@ if [[ ! -x "${STAGE3_BIN}" ]]; then
 fi
 
 PASS=0
-TOTAL=24
+TOTAL=27
 
 run_case() {
     local id="$1"
@@ -476,5 +476,67 @@ forge main() -> int {
 }
 EOF
 run_case t24 "Stage-3 i64_popcount + i64_clz + i64_ctz + i64_lcm" "8 63 3 36 0" "${WORK_DIR}/t24.iz"
+
+# 25: Stage-3 str_contains(), str_index_of(), str_utf8_len()
+cat << 'EOF' > "${WORK_DIR}/t25.iz"
+forge main() -> int {
+    print_int(str_contains("izel-v0.15.0", "0.15"))
+    print(" ")
+    print_int(str_contains("izel-v0.15.0", "nope"))
+    print(" ")
+    print_int(str_index_of("izel-v0.15.0", "v0"))
+    print(" ")
+    print_int(str_index_of("izel-v0.15.0", "zzz"))
+    print(" ")
+    println_int(str_utf8_len("izel"))
+    give 0
+}
+EOF
+run_case t25 "Stage-3 str_contains + str_index_of + str_utf8_len" "1 0 5 -1 4" "${WORK_DIR}/t25.iz"
+
+# 26: Stage-3 vec_new(), vec_push(), vec_get(), vec_len(), vec_pop(), vec_free()
+cat << 'EOF' > "${WORK_DIR}/t26.iz"
+forge main() -> int {
+    let v = vec_new(4)
+    vec_push(v, 11)
+    vec_push(v, 22)
+    vec_push(v, 33)
+    print_int(vec_len(v))
+    print(" ")
+    print_int(vec_get(v, 1))
+    print(" ")
+    print_int(vec_pop(v))
+    print(" ")
+    println_int(vec_len(v))
+    vec_free(v)
+    give 0
+}
+EOF
+run_case t26 "Stage-3 runtime Vec (new/push/get/len/pop/free)" "3 22 33 2" "${WORK_DIR}/t26.iz"
+
+# 27: Stage-3 i64_rotl/rotr/bswap + zero-alloc tagged sum-type dispatch
+cat << 'EOF' > "${WORK_DIR}/t27.iz"
+forge decode_tag(v: int) -> int {
+    let t = tag_of(v)
+    let p = tag_payload(v)
+    given t == 1 { give p * 2 }
+    given t == 2 { give p + 100 }
+    give -1
+}
+
+forge main() -> int {
+    let a = tag_pack(1, 21)
+    let b = tag_pack(2, -7)
+    print_int(decode_tag(a))
+    print(" ")
+    print_int(decode_tag(b))
+    print(" ")
+    print_int(i64_rotl(1, 4))
+    print(" ")
+    println_int(i64_rotr(16, 4))
+    give 0
+}
+EOF
+run_case t27 "Stage-3 tagged sum-type pack/match + i64_rotl/rotr" "42 93 16 1" "${WORK_DIR}/t27.iz"
 
 echo "=== Stage-3 Self-Hosted Suite: ${PASS}/${TOTAL} PASSED ==="

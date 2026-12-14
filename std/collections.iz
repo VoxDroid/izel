@@ -1,0 +1,228 @@
+draw std/mem
+
+// ============================================================================
+// std/collections — Zone-safe Vec and Open-Addressing IntMap
+// ============================================================================
+//
+// Vec memory layout (i32 slots):
+//   slot 0: len
+//   slot 1: cap
+//   slot 2 + i: element i
+//
+// IntMap memory layout (i32 slots):
+//   slot 0: len
+//   slot 1: cap (number of buckets)
+//   slot 2 + bucket * 3 + 0: state (0 = empty, 1 = occupied, 2 = tombstone)
+//   slot 2 + bucket * 3 + 1: key
+//   slot 2 + bucket * 3 + 2: value
+
+forge vec_new(cap: int) -> ptr {
+    let ~c = cap
+    given c < 1 {
+        c = 1
+    }
+    let p = zero_alloc((c + 2) * 4)
+    write_i32(p, 0, 0)
+    write_i32(p, 1, c)
+    give p
+}
+
+forge vec_new_in_zone(arena: ptr, cap: int) -> ptr {
+    let ~c = cap
+    given c < 1 {
+        c = 1
+    }
+    let p = zone_alloc(arena, (c + 2) * 4)
+    write_i32(p, 0, 0)
+    write_i32(p, 1, c)
+    give p
+}
+
+forge vec_len(v: ptr) -> int {
+    give read_i32(v, 0)
+}
+
+forge vec_cap(v: ptr) -> int {
+    give read_i32(v, 1)
+}
+
+forge vec_is_empty(v: ptr) -> bool {
+    give read_i32(v, 0) == 0
+}
+
+forge vec_push(v: ptr, val: int) -> bool {
+    let len = read_i32(v, 0)
+    let cap = read_i32(v, 1)
+    given len >= cap {
+        give false
+    }
+    write_i32(v, 2 + len, val)
+    write_i32(v, 0, len + 1)
+    give true
+}
+
+forge vec_get(v: ptr, idx: int) -> int {
+    let len = read_i32(v, 0)
+    given idx < 0 || idx >= len {
+        give 0
+    }
+    give read_i32(v, 2 + idx)
+}
+
+forge vec_set(v: ptr, idx: int, val: int) -> bool {
+    let len = read_i32(v, 0)
+    given idx < 0 || idx >= len {
+        give false
+    }
+    write_i32(v, 2 + idx, val)
+    give true
+}
+
+forge vec_pop(v: ptr) -> int {
+    let len = read_i32(v, 0)
+    given len <= 0 {
+        give 0
+    }
+    let val = read_i32(v, 2 + len - 1)
+    write_i32(v, 0, len - 1)
+    give val
+}
+
+forge vec_clear(v: ptr) {
+    write_i32(v, 0, 0)
+}
+
+forge vec_free(v: ptr) {
+    free(v)
+}
+
+forge map_hash_bucket(key: int, cap: int) -> int {
+    let ~h = (key * 2654435761) & 2147483647
+    given h < 0 {
+        h = 0 - h
+    }
+    give h % cap
+}
+
+forge map_new(cap: int) -> ptr {
+    let ~c = cap
+    given c < 4 {
+        c = 4
+    }
+    let p = zero_alloc((2 + c * 3) * 4)
+    write_i32(p, 0, 0)
+    write_i32(p, 1, c)
+    give p
+}
+
+forge map_len(m: ptr) -> int {
+    give read_i32(m, 0)
+}
+
+forge map_cap(m: ptr) -> int {
+    give read_i32(m, 1)
+}
+
+forge map_put(m: ptr, key: int, val: int) -> bool {
+    let cap = read_i32(m, 1)
+    let start = map_hash_bucket(key, cap)
+    let ~first_tomb = -1
+    let ~step = 0
+    while step < cap {
+        let b = (start + step) % cap
+        let base = 2 + b * 3
+        let st = read_i32(m, base)
+        given st == 0 {
+            let ~target = b
+            given first_tomb >= 0 {
+                target = first_tomb
+            }
+            let tbase = 2 + target * 3
+            write_i32(m, tbase, 1)
+            write_i32(m, tbase + 1, key)
+            write_i32(m, tbase + 2, val)
+            write_i32(m, 0, read_i32(m, 0) + 1)
+            give true
+        }
+        given st == 1 && read_i32(m, base + 1) == key {
+            write_i32(m, base + 2, val)
+            give true
+        }
+        given st == 2 && first_tomb < 0 {
+            first_tomb = b
+        }
+        step += 1
+    }
+    given first_tomb >= 0 {
+        let tbase = 2 + first_tomb * 3
+        write_i32(m, tbase, 1)
+        write_i32(m, tbase + 1, key)
+        write_i32(m, tbase + 2, val)
+        write_i32(m, 0, read_i32(m, 0) + 1)
+        give true
+    }
+    give false
+}
+
+forge map_contains(m: ptr, key: int) -> bool {
+    let cap = read_i32(m, 1)
+    let start = map_hash_bucket(key, cap)
+    let ~step = 0
+    while step < cap {
+        let b = (start + step) % cap
+        let base = 2 + b * 3
+        let st = read_i32(m, base)
+        given st == 0 {
+            give false
+        }
+        given st == 1 && read_i32(m, base + 1) == key {
+            give true
+        }
+        step += 1
+    }
+    give false
+}
+
+forge map_get_or(m: ptr, key: int, default_val: int) -> int {
+    let cap = read_i32(m, 1)
+    let start = map_hash_bucket(key, cap)
+    let ~step = 0
+    while step < cap {
+        let b = (start + step) % cap
+        let base = 2 + b * 3
+        let st = read_i32(m, base)
+        given st == 0 {
+            give default_val
+        }
+        given st == 1 && read_i32(m, base + 1) == key {
+            give read_i32(m, base + 2)
+        }
+        step += 1
+    }
+    give default_val
+}
+
+forge map_remove(m: ptr, key: int) -> bool {
+    let cap = read_i32(m, 1)
+    let start = map_hash_bucket(key, cap)
+    let ~step = 0
+    while step < cap {
+        let b = (start + step) % cap
+        let base = 2 + b * 3
+        let st = read_i32(m, base)
+        given st == 0 {
+            give false
+        }
+        given st == 1 && read_i32(m, base + 1) == key {
+            write_i32(m, base, 2)
+            write_i32(m, 0, read_i32(m, 0) - 1)
+            give true
+        }
+        step += 1
+    }
+    give false
+}
+
+forge map_free(m: ptr) {
+    free(m)
+}

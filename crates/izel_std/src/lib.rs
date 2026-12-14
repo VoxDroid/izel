@@ -1,7 +1,7 @@
 //! Inventory and surface-contract verification for Izel's standard library.
 //!
 //! Distinguishes the live runtime-backed modules under `std/` (`io`, `mem`, `math`,
-//! `fs`, `tui`, `str`, `bits`) from the future language-specification fixtures under `library/std/`.
+//! `fs`, `tui`, `str`, `bits`, `collections`) from the future language-specification fixtures under `library/std/`.
 
 /// Execution backing status of a standard library module.
 #[derive(Debug, PartialEq, Eq)]
@@ -58,6 +58,11 @@ pub fn runtime_std_modules() -> &'static [StdModuleEntry] {
             path: "std/bits.iz",
             status: StdModuleStatus::RuntimeBacked,
         },
+        StdModuleEntry {
+            name: "collections",
+            path: "std/collections.iz",
+            status: StdModuleStatus::RuntimeBacked,
+        },
     ]
 }
 
@@ -76,7 +81,7 @@ mod tests {
     fn runtime_std_catalog_matches_files_on_disk() {
         let repo_root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../..");
         let mods = runtime_std_modules();
-        assert_eq!(mods.len(), 7);
+        assert_eq!(mods.len(), 8);
         for entry in mods {
             assert_eq!(entry.status, StdModuleStatus::RuntimeBacked);
             assert!(is_runtime_backed(entry.name));
@@ -543,6 +548,44 @@ mod tests {
                     symbol
                 );
             }
+        }
+    }
+
+    #[test]
+    fn runtime_std_collections_and_str_utf8_surface_verified() {
+        let repo_root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../..");
+        let coll = fs::read_to_string(repo_root.join("std/collections.iz"))
+            .expect("failed to read std/collections.iz");
+        for sym in [
+            "forge vec_new(",
+            "forge vec_new_in_zone(",
+            "forge vec_push(",
+            "forge vec_get(",
+            "forge vec_pop(",
+            "forge map_new(",
+            "forge map_put(",
+            "forge map_get_or(",
+            "forge map_contains(",
+            "forge map_remove(",
+        ] {
+            assert!(
+                coll.contains(sym),
+                "missing std/collections symbol: {}",
+                sym
+            );
+        }
+
+        let str_mod =
+            fs::read_to_string(repo_root.join("std/str.iz")).expect("failed to read std/str.iz");
+        for sym in [
+            "forge index_of(",
+            "forge count_byte(",
+            "forge is_ascii_whitespace(",
+            "forge trim_start_offset(",
+            "forge trim_end_offset(",
+            "forge utf8_char_count(",
+        ] {
+            assert!(str_mod.contains(sym), "missing std/str symbol: {}", sym);
         }
     }
 }

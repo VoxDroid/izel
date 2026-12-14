@@ -1102,6 +1102,34 @@ impl Backend {
         items
     }
 
+    fn builtin_std_signature(name: &str) -> Option<&'static str> {
+        match name {
+            "vec_new" => Some("forge vec_new(cap: int) -> ptr (std/collections)"),
+            "vec_new_in_zone" => {
+                Some("forge vec_new_in_zone(arena: ptr, cap: int) -> ptr (std/collections)")
+            }
+            "vec_len" => Some("forge vec_len(v: ptr) -> int (std/collections)"),
+            "vec_push" => Some("forge vec_push(v: ptr, val: int) -> bool (std/collections)"),
+            "vec_get" => Some("forge vec_get(v: ptr, idx: int) -> int (std/collections)"),
+            "vec_pop" => Some("forge vec_pop(v: ptr) -> int (std/collections)"),
+            "vec_free" => Some("forge vec_free(v: ptr) (std/collections)"),
+            "map_new" => Some("forge map_new(cap: int) -> ptr (std/collections)"),
+            "map_put" => {
+                Some("forge map_put(m: ptr, key: int, val: int) -> bool (std/collections)")
+            }
+            "map_get_or" => Some(
+                "forge map_get_or(m: ptr, key: int, default_val: int) -> int (std/collections)",
+            ),
+            "map_contains" => {
+                Some("forge map_contains(m: ptr, key: int) -> bool (std/collections)")
+            }
+            "map_remove" => Some("forge map_remove(m: ptr, key: int) -> bool (std/collections)"),
+            "utf8_char_count" => Some("forge utf8_char_count(s: str) -> int (std/str)"),
+            "index_of" => Some("forge index_of(s: str, needle: str) -> int (std/str)"),
+            _ => None,
+        }
+    }
+
     fn build_hover_markdown(
         symbol: &SymbolOccurrence,
         definitions: &[(Url, SymbolOccurrence)],
@@ -1111,6 +1139,8 @@ impl Backend {
 
         if let Some(ty) = &symbol.type_info {
             lines.push(format!("Type: {ty}"));
+        } else if let Some(sig) = Self::builtin_std_signature(&symbol.name) {
+            lines.push(format!("Signature: `{sig}`"));
         }
 
         if !definitions.is_empty() {
@@ -3027,5 +3057,22 @@ forge use_it() -> i32 { helper_fn(1) }"
         if std::env::var_os("IZEL_LSP_TEST_RUN_SERVER").is_some() {
             run_server_sync();
         }
+    }
+
+    #[test]
+    fn hover_markdown_surfaces_std_collections_and_str_signatures() {
+        let sym = SymbolOccurrence {
+            name: "vec_new".to_string(),
+            range: Range::default(),
+            is_definition: false,
+            decl_kind: None,
+            type_info: None,
+            resolved_def: None,
+            span: izel_span::Span::dummy(),
+        };
+        let md = Backend::build_hover_markdown(&sym, &[]);
+        assert!(md.contains("forge vec_new(cap: int) -> ptr (std/collections)"));
+        assert!(Backend::builtin_std_signature("utf8_char_count").is_some());
+        assert!(Backend::builtin_std_signature("unknown_fn_xyz").is_none());
     }
 }
