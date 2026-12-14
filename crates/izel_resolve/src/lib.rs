@@ -115,7 +115,7 @@ impl Resolver {
             base_path,
             loaded_csts: Arc::new(RwLock::new(FxHashMap::default())),
             def_ids: Arc::new(RwLock::new(FxHashMap::default())),
-            next_def_id: Arc::new(AtomicU32::new(0)),
+            next_def_id: Arc::new(AtomicU32::new(1)),
             next_source_id: Arc::new(AtomicU32::new(0)),
             loading_modules: Arc::new(RwLock::new(HashSet::new())),
         }
@@ -222,33 +222,29 @@ impl Resolver {
         source.get(span.lo.0 as usize..span.hi.0 as usize)
     }
 
+    fn resolve_node(&mut self, child_node: &SyntaxNode, source: &str) {
+        match child_node.kind {
+            NodeKind::ForgeDecl => self.resolve_forge_decl(child_node, source),
+            NodeKind::ShapeDecl => self.resolve_named_decl(child_node, TokenKind::Shape, source),
+            NodeKind::ScrollDecl => self.resolve_named_decl(child_node, TokenKind::Scroll, source),
+            NodeKind::WardDecl => self.resolve_ward_decl(child_node, source),
+            NodeKind::DualDecl => self.resolve_named_decl(child_node, TokenKind::Dual, source),
+            NodeKind::ImplBlock => self.resolve_impl_block(child_node, source),
+            NodeKind::TypeAlias => self.resolve_named_decl(child_node, TokenKind::Type, source),
+            NodeKind::Param | NodeKind::ParamPart => self.resolve_param(child_node, source),
+            NodeKind::Block => self.resolve_block(child_node, source),
+            NodeKind::ZoneExpr => self.resolve_zone_expr(child_node, source),
+            NodeKind::BindExpr => self.resolve_bind_expr(child_node, source),
+            NodeKind::LetStmt => self.resolve_let_stmt(child_node, source),
+            NodeKind::DrawDecl => self.resolve_draw_decl(child_node, source),
+            _ => self.resolve_children(child_node, source),
+        }
+    }
+
     fn resolve_children(&mut self, node: &SyntaxNode, source: &str) {
         for child in &node.children {
             match child {
-                SyntaxElement::Node(child_node) => match child_node.kind {
-                    NodeKind::ForgeDecl => self.resolve_forge_decl(child_node, source),
-                    NodeKind::ShapeDecl => {
-                        self.resolve_named_decl(child_node, TokenKind::Shape, source)
-                    }
-                    NodeKind::ScrollDecl => {
-                        self.resolve_named_decl(child_node, TokenKind::Scroll, source)
-                    }
-                    NodeKind::WardDecl => self.resolve_ward_decl(child_node, source),
-                    NodeKind::DualDecl => {
-                        self.resolve_named_decl(child_node, TokenKind::Dual, source)
-                    }
-                    NodeKind::ImplBlock => self.resolve_impl_block(child_node, source),
-                    NodeKind::TypeAlias => {
-                        self.resolve_named_decl(child_node, TokenKind::Type, source)
-                    }
-                    NodeKind::Param | NodeKind::ParamPart => self.resolve_param(child_node, source),
-                    NodeKind::Block => self.resolve_block(child_node, source),
-                    NodeKind::ZoneExpr => self.resolve_zone_expr(child_node, source),
-                    NodeKind::BindExpr => self.resolve_bind_expr(child_node, source),
-                    NodeKind::LetStmt => self.resolve_let_stmt(child_node, source),
-                    NodeKind::DrawDecl => self.resolve_draw_decl(child_node, source),
-                    _ => self.resolve_children(child_node, source),
-                },
+                SyntaxElement::Node(child_node) => self.resolve_node(child_node, source),
                 SyntaxElement::Token(t) => {
                     if t.kind == TokenKind::Ident {
                         let span = t.span;
@@ -271,7 +267,7 @@ impl Resolver {
                         let _ = self.current_scope.resolve(name);
                     }
                 }
-                SyntaxElement::Node(n) => self.resolve_children(n, source),
+                SyntaxElement::Node(n) => self.resolve_node(n, source),
                 SyntaxElement::Token(_) => {}
             }
         }
@@ -412,8 +408,8 @@ impl Resolver {
                     }
                 }
                 SyntaxElement::Node(n) => {
-                    // Resolve children for the RHS of the let statement or other parts
-                    self.resolve_children(n, source);
+                    // Resolve the RHS of the let statement or other parts
+                    self.resolve_node(n, source);
                 }
                 _ => {}
             }

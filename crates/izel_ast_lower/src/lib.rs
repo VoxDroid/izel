@@ -9,9 +9,12 @@ use izel_span::Span;
 
 pub mod elaboration;
 
+const MAX_LOWER_DEPTH: usize = 256;
+
 pub struct Lowerer<'a> {
     source: &'a str,
     macros: RefCell<HashMap<String, ast::MacroDecl>>,
+    depth: std::cell::Cell<usize>,
 }
 
 impl<'a> Lowerer<'a> {
@@ -19,6 +22,7 @@ impl<'a> Lowerer<'a> {
         Self {
             source,
             macros: RefCell::new(HashMap::new()),
+            depth: std::cell::Cell::new(0),
         }
     }
 
@@ -1033,6 +1037,17 @@ impl<'a> Lowerer<'a> {
     }
 
     pub fn lower_expr(&self, node: &SyntaxNode) -> ast::Expr {
+        let cur = self.depth.get();
+        if cur >= MAX_LOWER_DEPTH {
+            return ast::Expr::Literal(ast::Literal::Nil);
+        }
+        self.depth.set(cur + 1);
+        let res = self.lower_expr_inner(node);
+        self.depth.set(cur);
+        res
+    }
+
+    fn lower_expr_inner(&self, node: &SyntaxNode) -> ast::Expr {
         match node.kind {
             NodeKind::Literal => {
                 for child in &node.children {

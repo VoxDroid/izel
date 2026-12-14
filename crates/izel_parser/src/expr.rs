@@ -137,6 +137,9 @@ impl Parser {
             | TokenKind::Float
             | TokenKind::Str { .. }
             | TokenKind::InterpolatedStr { .. }
+            | TokenKind::Char { .. }
+            | TokenKind::Byte { .. }
+            | TokenKind::ByteStr { .. }
             | TokenKind::True
             | TokenKind::False
             | TokenKind::Nil => {
@@ -319,6 +322,7 @@ impl Parser {
         let mut children = vec![SyntaxElement::Node(lhs)];
         children.extend(self.eat_trivia());
         children.push(SyntaxElement::Token(self.bump())); // (
+        children.extend(self.eat_trivia().into_iter());
         while self.current_kind() != TokenKind::CloseParen && self.current_kind() != TokenKind::Eof
         {
             let mut arg_children = self.eat_trivia();
@@ -383,6 +387,7 @@ impl Parser {
         let mut children = vec![SyntaxElement::Node(lhs)];
         children.extend(self.eat_trivia());
         children.push(SyntaxElement::Token(self.bump()));
+        children.extend(self.eat_trivia().into_iter());
         while self.current_kind() != TokenKind::CloseBrace && self.current_kind() != TokenKind::Eof
         {
             // simple field: expr
