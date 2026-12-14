@@ -1041,8 +1041,7 @@ impl MirLowerer {
         match rvalue {
             Rvalue::Use(op) => self.operand_type(op),
             Rvalue::Unary(op, inner) => match op {
-                UnOp::Not => Type::Prim(PrimType::Bool),
-                UnOp::Neg => self.operand_type(inner),
+                UnOp::Not | UnOp::Neg => self.operand_type(inner),
             },
             Rvalue::Binary(op, lhs, rhs) => match op {
                 BinOp::Eq | BinOp::Ne | BinOp::Lt | BinOp::Le | BinOp::Gt | BinOp::Ge => {
@@ -1866,6 +1865,13 @@ mod tests {
                 Operand::Constant(Constant::Bool(true))
             )),
             Type::Prim(PrimType::Bool)
+        );
+        assert_eq!(
+            lowerer.infer_rvalue_type(&Rvalue::Unary(
+                UnOp::Not,
+                Operand::Constant(Constant::Int(1))
+            )),
+            Type::Prim(PrimType::I32)
         );
         assert_eq!(
             lowerer.infer_rvalue_type(&Rvalue::Unary(
