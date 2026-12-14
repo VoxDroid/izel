@@ -266,7 +266,9 @@ impl Resolver {
             match child {
                 SyntaxElement::Token(t) if t.kind == TokenKind::Ident => {
                     if let Some(name) = self.span_text(source, t.span) {
-                        let _ = self.current_scope.resolve(name);
+                        if let Some(sym) = self.current_scope.resolve(name) {
+                            self.def_ids.write().unwrap().insert(t.span, sym.def_id);
+                        }
                     }
                 }
                 SyntaxElement::Node(n) => self.resolve_node(n, source),
@@ -547,16 +549,18 @@ impl Resolver {
     }
 
     fn resolve_param(&mut self, node: &SyntaxNode, source: &str) {
+        let mut defined_name = false;
         for child in &node.children {
             match child {
-                SyntaxElement::Token(t) if t.kind == TokenKind::Ident => {
+                SyntaxElement::Token(t) if t.kind == TokenKind::Ident && !defined_name => {
                     if let Some(name) = self.span_text(source, t.span) {
                         let id = self.next_id();
                         self.current_scope.define(name.to_string(), t.span, id);
                         self.def_ids.write().unwrap().insert(t.span, id);
-                        return;
+                        defined_name = true;
                     }
                 }
+                SyntaxElement::Node(n) => self.resolve_node(n, source),
                 _ => {}
             }
         }
