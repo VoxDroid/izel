@@ -3,7 +3,7 @@
 # Compiles and executes 23 standalone programs using ONLY izelc_stage3 (no Rust compiler).
 set -euo pipefail
 
-STAGE3_BIN="${1:-/tmp/izel_stage_verify4/izelc_stage3}"
+STAGE3_BIN="${1:-${ROOT_DIR}/target/selfhost-bootstrap/izelc_stage3}"
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 WORK_DIR="${2:-/tmp/izel_stage3_suite}"
 mkdir -p "${WORK_DIR}"
