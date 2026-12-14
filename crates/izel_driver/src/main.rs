@@ -59,10 +59,10 @@ fn main() -> Result<()> {
     if let Some(kind) = emit_kind {
         match kind {
             "tokens" | "cst" | "ast" | "hir" | "mir" | "llvm-ir" | "llvm" | "ir" | "obj"
-            | "asm" | "bin" | "query-stats" => {}
+            | "asm" | "bin" | "query-stats" | "lint" => {}
             other => {
                 anyhow::bail!(
-                    "Unsupported --emit target '{}'. Expected one of: tokens, cst, ast, hir, mir, llvm-ir, obj, asm, bin, query-stats",
+                    "Unsupported --emit target '{}'. Expected one of: tokens, cst, ast, hir, mir, llvm-ir, obj, asm, bin, query-stats, lint",
                     other
                 );
             }
@@ -159,6 +159,18 @@ fn main() -> Result<()> {
     if emit_kind == Some("ast") {
         let rendered = format!("{:#?}", ast);
         emit_output(&session, &rendered, Some("AST"))?;
+        return Ok(());
+    }
+
+    if emit_kind == Some("lint") {
+        let manager = izel_lint::default_lint_manager();
+        let diags = manager.run(&ast);
+        let rendered = diags
+            .iter()
+            .map(|d| format!("warning: {}", d.message))
+            .collect::<Vec<_>>()
+            .join("\n");
+        emit_output(&session, &rendered, Some("Lint"))?;
         return Ok(());
     }
 

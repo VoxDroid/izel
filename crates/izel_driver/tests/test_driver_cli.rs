@@ -647,3 +647,44 @@ forge main() -> int {
     assert!(stdout.contains("hir_deps: ast:"), "stdout: {stdout}");
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn cli_emit_lint_reports_ast_warnings() {
+    let dir = std::env::temp_dir().join(format!("izel_cli_lint_{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let file = dir.join("lint_case.iz");
+    std::fs::write(
+        &file,
+        r#"
+forge BadName() -> int {
+    let ~x = 1
+    x = x
+    give x
+}
+"#,
+    )
+    .unwrap();
+
+    let output = Command::new(env!("CARGO_BIN_EXE_izelc"))
+        .arg(&file)
+        .arg("--emit")
+        .arg("lint")
+        .output()
+        .expect("run izelc --emit lint");
+    assert!(
+        output.status.success(),
+        "izelc --emit lint failed: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    assert!(
+        stdout.contains("warning: forge 'BadName' should use snake_case naming"),
+        "stdout: {stdout}"
+    );
+    assert!(
+        stdout.contains("warning: redundant self-assignment to 'x'"),
+        "stdout: {stdout}"
+    );
+    let _ = std::fs::remove_dir_all(&dir);
+}

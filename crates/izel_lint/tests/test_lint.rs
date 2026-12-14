@@ -185,3 +185,29 @@ fn default_lint_manager_checks_all_registered_lints_recursively() {
     assert!(msgs.iter().any(|m| m.contains("duplicate parameter 'x'")));
     assert!(msgs.iter().any(|m| m.contains("zone 'scratch'")));
 }
+
+#[test]
+fn self_assign_lint_reports_redundant_assignment() {
+    let manager = default_lint_manager();
+    let span = Span::dummy();
+    let module = ast::Module {
+        items: vec![ast::Item::Forge(mk_forge(
+            "keep_value",
+            vec![],
+            Some(ast::Block {
+                stmts: vec![ast::Stmt::Assign {
+                    target: ast::Expr::Ident("x".to_string(), span),
+                    expr: ast::Expr::Ident("x".to_string(), span),
+                    span,
+                }],
+                expr: None,
+                span,
+            }),
+        ))],
+    };
+    let diags = manager.run(&module);
+    assert!(diags
+        .iter()
+        .any(|d| d.message.contains("redundant self-assignment to 'x'")));
+    assert_eq!(izel_lint::SelfAssignLint.name(), "self_assign");
+}
