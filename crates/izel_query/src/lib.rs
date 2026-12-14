@@ -129,14 +129,14 @@ impl Database {
         V: 'static + Send + Sync,
         F: FnOnce(&mut Self) -> Result<V, QueryError>,
     {
-        if let Some(parent) = self.active_stack.last().cloned() {
-            self.record_dependency(&parent, key);
-        }
-
         if let Some(pos) = self.active_stack.iter().position(|k| k == key) {
             let mut chain = self.active_stack[pos..].to_vec();
             chain.push(key.to_string());
             return Err(QueryError::Cycle(chain));
+        }
+
+        if let Some(parent) = self.active_stack.last().cloned() {
+            self.record_dependency(&parent, key);
         }
 
         if let Some(cached) = self.get::<V>(key) {

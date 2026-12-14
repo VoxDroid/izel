@@ -639,15 +639,27 @@ impl MirLowerer {
                     .as_ref()
                     .map(|e| self.infer_expr_type(e))
                     .unwrap_or(Type::Error);
-                let res_local = self.new_local("given_res".to_string(), res_ty);
+                let needs_res = has_else
+                    && !matches!(
+                        res_ty,
+                        Type::Prim(
+                            izel_typeck::type_system::PrimType::Void
+                                | izel_typeck::type_system::PrimType::Never
+                        )
+                    );
+                let res_local = if needs_res {
+                    Some(self.new_local("given_res".to_string(), res_ty))
+                } else {
+                    None
+                };
 
                 self.current_block = then_id;
                 let then_rv = self.lower_block(then_block);
                 if self.body.blocks[self.current_block].terminator.is_none() {
-                    if has_else {
+                    if let Some(rl) = res_local {
                         self.body.blocks[self.current_block]
                             .instructions
-                            .push(Instruction::Assign(res_local, then_rv));
+                            .push(Instruction::Assign(rl, then_rv));
                     }
                     self.body.blocks.add_edge(
                         self.current_block,
@@ -662,9 +674,11 @@ impl MirLowerer {
                 if let Some(el) = else_expr {
                     let else_rv = self.lower_expr(el);
                     if self.body.blocks[self.current_block].terminator.is_none() {
-                        self.body.blocks[self.current_block]
-                            .instructions
-                            .push(Instruction::Assign(res_local, else_rv));
+                        if let Some(rl) = res_local {
+                            self.body.blocks[self.current_block]
+                                .instructions
+                                .push(Instruction::Assign(rl, else_rv));
+                        }
                     }
                 }
                 if self.body.blocks[self.current_block].terminator.is_none() {
@@ -679,8 +693,8 @@ impl MirLowerer {
 
                 self.current_block = join_id;
 
-                if has_else {
-                    Rvalue::Use(Operand::Copy(res_local))
+                if let Some(rl) = res_local {
+                    Rvalue::Use(Operand::Copy(rl))
                 } else {
                     Rvalue::Use(Operand::Constant(Constant::Int(0)))
                 }
@@ -933,7 +947,17 @@ impl MirLowerer {
                     .first()
                     .map(|a| self.infer_expr_type(&a.body))
                     .unwrap_or(Type::Error);
-                let branch_res = self.new_local("branch_res".to_string(), branch_res_ty);
+                let branch_res = if matches!(
+                    branch_res_ty,
+                    Type::Prim(
+                        izel_typeck::type_system::PrimType::Void
+                            | izel_typeck::type_system::PrimType::Never
+                    )
+                ) {
+                    None
+                } else {
+                    Some(self.new_local("branch_res".to_string(), branch_res_ty))
+                };
 
                 for (arm, &arm_bb) in arms.iter().zip(arm_blocks.iter()) {
                     self.current_block = arm_bb;
@@ -950,9 +974,11 @@ impl MirLowerer {
                     }
                     let arm_rv = self.lower_expr(&arm.body);
                     if self.body.blocks[self.current_block].terminator.is_none() {
-                        self.body.blocks[self.current_block]
-                            .instructions
-                            .push(Instruction::Assign(branch_res, arm_rv));
+                        if let Some(br) = branch_res {
+                            self.body.blocks[self.current_block]
+                                .instructions
+                                .push(Instruction::Assign(br, arm_rv));
+                        }
                         self.body.blocks.add_edge(
                             self.current_block,
                             join_id,
@@ -964,7 +990,11 @@ impl MirLowerer {
                 }
 
                 self.current_block = join_id;
-                Rvalue::Use(Operand::Copy(branch_res))
+                if let Some(br) = branch_res {
+                    Rvalue::Use(Operand::Copy(br))
+                } else {
+                    Rvalue::Use(Operand::Constant(Constant::Int(0)))
+                }
             }
             HirExpr::Raw(inner, _) | HirExpr::Tide(inner, _) => self.lower_expr(inner),
             HirExpr::Bind { params, body, .. } => {

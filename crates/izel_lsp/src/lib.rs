@@ -1314,7 +1314,7 @@ impl Backend {
         let ast_lowerer = izel_ast_lower::Lowerer::new(source);
         let ast = ast_lowerer.lower_module(&cst);
 
-        let mut typeck = izel_typeck::TypeChecker::new();
+        let mut typeck = izel_typeck::TypeChecker::with_builtins();
         typeck.check_ast(&ast);
 
         if !typeck.diagnostics.is_empty() {

@@ -215,6 +215,32 @@ impl<'a> Formatter<'a> {
                 | TokenKind::Next
                 | TokenKind::Give
                 | TokenKind::Pure
+                | TokenKind::Draw
+                | TokenKind::Zone
+                | TokenKind::Type
+                | TokenKind::For
+                | TokenKind::As
+                | TokenKind::Of
+                | TokenKind::Is
+                | TokenKind::Not
+                | TokenKind::And
+                | TokenKind::Or
+                | TokenKind::Static
+                | TokenKind::Extern
+                | TokenKind::Comptime
+                | TokenKind::Macro
+                | TokenKind::Echo
+                | TokenKind::Raw
+                | TokenKind::Bridge
+                | TokenKind::Flow
+                | TokenKind::Tide
+                | TokenKind::Seek
+                | TokenKind::Catch
+                | TokenKind::Pkg
+                | TokenKind::Sole
+                | TokenKind::True
+                | TokenKind::False
+                | TokenKind::Nil
         );
 
         let space_before = matches!(

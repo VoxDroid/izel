@@ -118,10 +118,15 @@ impl Lint<ast::Module> for EmptyForgeBodyLint {
             if let ast::Item::Forge(f) = item {
                 if let Some(body) = &f.body {
                     if body.stmts.is_empty() && body.expr.is_none() {
-                        context.report(izel_diagnostics::warning(format!(
-                            "forge '{}' has an empty body",
-                            f.name
-                        )));
+                        context.report(
+                            izel_diagnostics::warning(format!(
+                                "forge '{}' has an empty body",
+                                f.name
+                            ))
+                            .with_labels(vec![
+                                izel_diagnostics::primary_label(f.span, "empty forge body"),
+                            ]),
+                        );
                     }
                 }
             }
@@ -139,17 +144,23 @@ impl Lint<ast::Module> for PascalCaseTypeLint {
 
     fn check(&self, module: &ast::Module, context: &mut LintContext) {
         visit_items(&module.items, &mut |item| {
-            let (kind, name) = match item {
-                ast::Item::Shape(s) => ("shape", s.name.as_str()),
-                ast::Item::Scroll(sc) => ("scroll", sc.name.as_str()),
-                ast::Item::Weave(w) => ("weave", w.name.as_str()),
-                ast::Item::Dual(d) => ("dual", d.name.as_str()),
+            let (kind, name, span) = match item {
+                ast::Item::Shape(s) => ("shape", s.name.as_str(), s.span),
+                ast::Item::Scroll(sc) => ("scroll", sc.name.as_str(), sc.span),
+                ast::Item::Weave(w) => ("weave", w.name.as_str(), w.span),
+                ast::Item::Dual(d) => ("dual", d.name.as_str(), d.span),
                 _ => return,
             };
             if name.chars().next().is_some_and(|c| !c.is_ascii_uppercase()) {
-                context.report(izel_diagnostics::warning(format!(
-                    "{kind} '{name}' should use PascalCase naming"
-                )));
+                context.report(
+                    izel_diagnostics::warning(format!(
+                        "{kind} '{name}' should use PascalCase naming"
+                    ))
+                    .with_labels(vec![izel_diagnostics::primary_label(
+                        span,
+                        "expected PascalCase identifier",
+                    )]),
+                );
             }
         });
     }
@@ -169,10 +180,15 @@ impl Lint<ast::Module> for DuplicateParamLint {
                 let mut seen = HashSet::new();
                 for p in &f.params {
                     if p.name != "_" && !seen.insert(p.name.as_str()) {
-                        context.report(izel_diagnostics::warning(format!(
-                            "forge '{}' has duplicate parameter '{}'",
-                            f.name, p.name
-                        )));
+                        context.report(
+                            izel_diagnostics::warning(format!(
+                                "forge '{}' has duplicate parameter '{}'",
+                                f.name, p.name
+                            ))
+                            .with_labels(vec![
+                                izel_diagnostics::primary_label(p.span, "duplicate parameter"),
+                            ]),
+                        );
                     }
                 }
             }

@@ -64,12 +64,17 @@ impl DocGenerator {
     /// Generate a standalone HTML documentation page matching Izel's Glacial Monograph theme.
     pub fn generate_html(&mut self, title: &str, module: &ast::Module) -> String {
         let md = self.generate(module);
+        let escaped_title = title
+            .replace('&', "&amp;")
+            .replace('<', "&lt;")
+            .replace('>', "&gt;")
+            .replace('"', "&quot;");
         let escaped = md
             .replace('&', "&amp;")
             .replace('<', "&lt;")
             .replace('>', "&gt;");
         format!(
-            "<!DOCTYPE html><html lang=\"en\"><head><meta charset=\"UTF-8\"><title>{title}</title>\
+            "<!DOCTYPE html><html lang=\"en\"><head><meta charset=\"UTF-8\"><title>{escaped_title}</title>\
             <style>body{{background:#F6F7F9;color:#0F1B2E;font-family:system-ui,sans-serif;max-width:78ch;margin:2rem auto;padding:0 1.25rem;}}\
             pre{{background:#0F1B2E;color:#E6EDF6;padding:1.25rem;overflow:auto;}}</style></head>\
             <body><pre>{escaped}</pre></body></html>"

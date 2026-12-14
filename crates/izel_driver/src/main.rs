@@ -348,14 +348,14 @@ fn main() -> Result<()> {
         run_mir_opt,
     );
 
+    if has_borrow_errors {
+        anyhow::bail!("compilation aborted due to borrow check error(s)");
+    }
+
     if emit_kind == Some("mir") {
         let rendered = format!("{:#?}", mir_bodies);
         emit_output(&session, &rendered, Some("MIR"))?;
         return Ok(());
-    }
-
-    if has_borrow_errors {
-        anyhow::bail!("compilation aborted due to borrow check error(s)");
     }
 
     println!("Generating LLVM IR...");
