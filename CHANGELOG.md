@@ -4,6 +4,18 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
+## [0.8.0] - 2026-12-14
+
+### Added
+- **Incremental Query Caching (`izel_query`, `izel_driver`)**:
+  - Wired `izel_query::Database` into `izel_driver`'s main compilation pipeline to memoize primary source loading, AST lowering, and `draw` module ASTs across `izel_typeck` and `izel_hir` without duplicate lowering.
+- **Self-Hosting Compiler (`compiler/izelc.iz`)**:
+  - Added inline `print()`, `print_int()`, `print_f64()`, `str_concat()`, `i64_abs()`, `i64_min()`, and `i64_max()` builtins in Stage-3 LLVM IR codegen and runtime preamble.
+  - Verified exact bit-for-bit fixed-point parity (`stage3.ll == stage4.ll` SHA-256 `7b0b436054a356e3580392a7f82803a9bc1675ee1327960aff3c03592d0b1eea`) and expanded `tools/bootstrap/stage3_suite.sh` to **21/21 PASS** (`t20`, `t21`).
+- **Standard Library & Sample Corpus (`izel_resolve`, `sample_applications/`)**:
+  - Resolved `draw std/<mod>` via `IZEL_STD_PATH` and ancestor workspace root discovery (#64).
+  - Rebuilt all 100 `sample_applications/` programs as verified, runnable Izel programs across 10 categories (#63).
+
 ## [0.7.0] - 2026-12-12
 
 ### Added

@@ -1,6 +1,6 @@
 //! Incremental memoized query database (`Database`, `QueryStats`, dependency invalidation).
 //!
-//! Status: standalone foundational crate; not yet wired into `izel_driver`'s main pipeline.
+//! Wired into `izel_driver` for memoized source, CST, and module AST lowering.
 
 use std::any::Any;
 use std::collections::{HashMap, HashSet};
