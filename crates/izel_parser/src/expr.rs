@@ -220,6 +220,7 @@ impl Parser {
             }
             TokenKind::Minus
             | TokenKind::Not
+            | TokenKind::Bang
             | TokenKind::Tilde
             | TokenKind::Star
             | TokenKind::Tide

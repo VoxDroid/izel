@@ -69,6 +69,9 @@ impl<'a> Lexer<'a> {
                 if self.cursor.first() == '>' {
                     self.cursor.bump();
                     TokenKind::Pipe
+                } else if self.cursor.first() == '|' {
+                    self.cursor.bump();
+                    TokenKind::Or
                 } else {
                     TokenKind::Bar
                 }
@@ -162,6 +165,9 @@ impl<'a> Lexer<'a> {
                 if self.cursor.first() == '~' {
                     self.cursor.bump();
                     TokenKind::AmpersandTilde
+                } else if self.cursor.first() == '&' {
+                    self.cursor.bump();
+                    TokenKind::And
                 } else {
                     TokenKind::Ampersand
                 }

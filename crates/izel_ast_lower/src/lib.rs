@@ -1203,7 +1203,7 @@ impl<'a> Lowerer<'a> {
                             } else {
                                 op = match t.kind {
                                     TokenKind::Minus => ast::UnaryOp::Neg,
-                                    TokenKind::Not => ast::UnaryOp::Not,
+                                    TokenKind::Not | TokenKind::Bang => ast::UnaryOp::Not,
                                     TokenKind::Tilde => ast::UnaryOp::BitNot,
                                     TokenKind::Star => ast::UnaryOp::Deref,
                                     TokenKind::Ampersand => ast::UnaryOp::Ref(false),

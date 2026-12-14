@@ -570,32 +570,14 @@ forge main() -> int {
     let s = "izel-lang"
     println_int(len(s))
     println_int(byte_at(s, 0))
-    let e1 = is_empty(s)
-    let e2 = is_empty("")
-    given e1 == false {
-        given e2 {
-            println("empty-ok")
-        }
+    given !is_empty(s) && is_empty("") {
+        println("empty-ok")
     }
-    let eq1 = eq(s, "izel-lang")
-    let eq2 = eq(s, "other")
-    given eq1 {
-        given eq2 == false {
-            println("eq-ok")
-        }
+    given eq(s, "izel-lang") && !eq(s, "other") {
+        println("eq-ok")
     }
-    let c1 = starts_with(s, "izel")
-    let c2 = ends_with(s, "lang")
-    let c3 = contains(s, "-la")
-    let c4 = contains(s, "xyz")
-    given c1 {
-        given c2 {
-            given c3 {
-                given c4 == false {
-                    println("match-ok")
-                }
-            }
-        }
+    given starts_with(s, "izel") && ends_with(s, "lang") && contains(s, "-la") && !contains(s, "xyz") {
+        println("match-ok")
     }
     give 0
 }
