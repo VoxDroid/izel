@@ -12,6 +12,8 @@ pub struct BorrowChecker {
 pub struct ActiveBorrow {
     pub local: Local,
     pub is_mut: bool,
+    pub origin_block: izel_mir::BlockId,
+    pub origin_inst: usize,
     pub region: FxHashSet<izel_mir::BlockId>, // Simple NLL region as a set of blocks
 }
 
@@ -47,20 +49,49 @@ impl BorrowChecker {
         mir: &MirBody,
         liveness: &LivenessAnalysis,
     ) -> FxHashMap<Local, Vec<ActiveBorrow>> {
-        let mut active_borrows: FxHashMap<Local, Vec<ActiveBorrow>> = FxHashMap::default();
+        // Build copy/move alias graph so copied references extend the borrow region
+        let mut copy_edges: FxHashMap<Local, Vec<Local>> = FxHashMap::default();
         for node in mir.blocks.node_indices() {
             let block = &mir.blocks[node];
             for instr in &block.instructions {
+                if let Instruction::Assign(
+                    dst,
+                    Rvalue::Use(Operand::Copy(src) | Operand::Move(src)),
+                ) = instr
+                {
+                    copy_edges.entry(*src).or_default().push(*dst);
+                }
+            }
+        }
+
+        let mut active_borrows: FxHashMap<Local, Vec<ActiveBorrow>> = FxHashMap::default();
+        for node in mir.blocks.node_indices() {
+            let block = &mir.blocks[node];
+            for (inst_idx, instr) in block.instructions.iter().enumerate() {
                 if let Instruction::Assign(place, Rvalue::Ref(borrowed_local, is_mut)) = instr {
+                    let mut aliases = FxHashSet::default();
+                    let mut queue = std::collections::VecDeque::new();
+                    aliases.insert(*place);
+                    queue.push_back(*place);
+                    while let Some(cur) = queue.pop_front() {
+                        if let Some(nexts) = copy_edges.get(&cur) {
+                            for &nxt in nexts {
+                                if aliases.insert(nxt) {
+                                    queue.push_back(nxt);
+                                }
+                            }
+                        }
+                    }
+
                     let mut region = FxHashSet::default();
                     region.insert(node);
                     for (bn, live_set) in &liveness.live_out {
-                        if live_set.contains(place) {
+                        if aliases.iter().any(|a| live_set.contains(a)) {
                             region.insert(*bn);
                         }
                     }
                     for (bn, live_set) in &liveness.live_in {
-                        if live_set.contains(place) {
+                        if aliases.iter().any(|a| live_set.contains(a)) {
                             region.insert(*bn);
                         }
                     }
@@ -70,12 +101,32 @@ impl BorrowChecker {
                         .push(ActiveBorrow {
                             local: *borrowed_local,
                             is_mut: *is_mut,
+                            origin_block: node,
+                            origin_inst: inst_idx,
                             region,
                         });
                 }
             }
         }
         active_borrows
+    }
+
+    fn blocks_reachable_from(
+        mir: &MirBody,
+        start: izel_mir::BlockId,
+    ) -> FxHashSet<izel_mir::BlockId> {
+        let mut visited = FxHashSet::default();
+        let mut queue = std::collections::VecDeque::new();
+        visited.insert(start);
+        queue.push_back(start);
+        while let Some(cur) = queue.pop_front() {
+            for succ in Self::block_successors(mir, cur) {
+                if visited.insert(succ) {
+                    queue.push_back(succ);
+                }
+            }
+        }
+        visited
     }
 
     fn block_successors(mir: &MirBody, node: izel_mir::BlockId) -> Vec<izel_mir::BlockId> {
@@ -135,9 +186,10 @@ impl BorrowChecker {
 
     fn transfer_operand(&self, op: &Operand, initialized: &mut FxHashSet<Local>, mir: &MirBody) {
         if let Operand::Move(local) = op {
-            let ty = &mir.locals[local.0].ty;
-            if !self.is_type_copyable(ty) {
-                initialized.remove(local);
+            if let Some(local_decl) = mir.locals.get(local.0) {
+                if !self.is_type_copyable(&local_decl.ty) {
+                    initialized.remove(local);
+                }
             }
         }
     }
@@ -198,6 +250,13 @@ impl BorrowChecker {
                             self.transfer_rvalue(rvalue, &mut state, mir);
                             state.insert(*place);
                         }
+                        Instruction::ZoneEnter(name) => {
+                            for (idx, local_data) in mir.locals.iter().enumerate() {
+                                if local_data.name == *name {
+                                    state.insert(Local(idx));
+                                }
+                            }
+                        }
                         Instruction::Call(dest, _, args) => {
                             for arg in args {
                                 self.transfer_operand(arg, &mut state, mir);
@@ -251,10 +310,15 @@ impl BorrowChecker {
                         }
                     }
                 }
+                let borrowed_name = mir
+                    .locals
+                    .get(borrowed_local.0)
+                    .map(|l| l.name.as_str())
+                    .unwrap_or("<unknown>");
                 if has_mut && shared_count > 0 {
                     self.errors.push(format!(
                         "Cannot borrow {} as shared while it is already borrowed as mutable",
-                        mir.locals[borrowed_local.0].name
+                        borrowed_name
                     ));
                 }
                 if has_mut
@@ -266,12 +330,12 @@ impl BorrowChecker {
                 {
                     self.errors.push(format!(
                         "Cannot borrow {} as mutable more than once at a time",
-                        mir.locals[borrowed_local.0].name
+                        borrowed_name
                     ));
                 }
             }
 
-            for instr in &block.instructions {
+            for (inst_idx, instr) in block.instructions.iter().enumerate() {
                 match instr {
                     Instruction::ZoneEnter(name) => {
                         active_zones.push(name.clone());
@@ -312,12 +376,12 @@ impl BorrowChecker {
                                         // So `b.region` contains ONLY `B2`.
                                         // Therefore, if `b.region` contains ANY block >= `node`, it escapes!
 
-                                        let mut escapes = false;
-                                        for &region_block in &b.region {
-                                            if region_block.index() >= node.index() {
-                                                escapes = true;
-                                            }
-                                        }
+                                        let reachable_from_exit =
+                                            Self::blocks_reachable_from(mir, node);
+                                        let escapes = b
+                                            .region
+                                            .iter()
+                                            .any(|rb| reachable_from_exit.contains(rb));
                                         if escapes {
                                             self.errors.push(format!("reference to zone-allocated data escapes zone '{}'", name));
                                             // Prevent multiple errors for the same variable
@@ -331,6 +395,22 @@ impl BorrowChecker {
                     }
                     Instruction::Assign(place, rvalue) => {
                         self.check_rvalue(rvalue, &mut initialized, mir, active_borrows, node);
+                        if let Some(borrows) = active_borrows.get(place) {
+                            if borrows.iter().any(|b| {
+                                b.region.contains(&node)
+                                    && (node != b.origin_block || inst_idx > b.origin_inst)
+                            }) {
+                                let name = mir
+                                    .locals
+                                    .get(place.0)
+                                    .map(|l| l.name.as_str())
+                                    .unwrap_or("<unknown>");
+                                self.errors.push(format!(
+                                    "Cannot assign to {} because it is currently borrowed",
+                                    name
+                                ));
+                            }
+                        }
                         initialized.insert(*place);
                         match rvalue {
                             Rvalue::Ref(borrowed_local, _) => {
@@ -352,12 +432,13 @@ impl BorrowChecker {
                         // we tag this local as zone-allocated.
                         // For pure analysis, any local created inside a zone that is a Pointer or Adt could be zone-allocated.
                         if let Some(current_zone) = active_zones.last() {
-                            let ty = &mir.locals[place.0].ty;
-                            if let Type::Pointer(..) | Type::Adt(..) = ty {
-                                zone_allocations
-                                    .entry(current_zone.clone())
-                                    .or_default()
-                                    .insert(*place);
+                            if let Some(local_decl) = mir.locals.get(place.0) {
+                                if let Type::Pointer(..) | Type::Adt(..) = &local_decl.ty {
+                                    zone_allocations
+                                        .entry(current_zone.clone())
+                                        .or_default()
+                                        .insert(*place);
+                                }
                             }
                         }
                     }
@@ -381,15 +462,32 @@ impl BorrowChecker {
                             }
                         }
                         if let Some(p) = place {
+                            if let Some(borrows) = active_borrows.get(p) {
+                                if borrows.iter().any(|b| {
+                                    b.region.contains(&node)
+                                        && (node != b.origin_block || inst_idx > b.origin_inst)
+                                }) {
+                                    let name = mir
+                                        .locals
+                                        .get(p.0)
+                                        .map(|l| l.name.as_str())
+                                        .unwrap_or("<unknown>");
+                                    self.errors.push(format!(
+                                        "Cannot assign to {} because it is currently borrowed",
+                                        name
+                                    ));
+                                }
+                            }
                             initialized.insert(*p);
 
                             if let Some(current_zone) = active_zones.last() {
-                                let ty = &mir.locals[p.0].ty;
-                                if matches!(ty, Type::Pointer(..) | Type::Adt(..)) {
-                                    zone_allocations
-                                        .entry(current_zone.clone())
-                                        .or_default()
-                                        .insert(*p);
+                                if let Some(local_decl) = mir.locals.get(p.0) {
+                                    if matches!(&local_decl.ty, Type::Pointer(..) | Type::Adt(..)) {
+                                        zone_allocations
+                                            .entry(current_zone.clone())
+                                            .or_default()
+                                            .insert(*p);
+                                    }
                                 }
                             }
                         }
@@ -406,9 +504,14 @@ impl BorrowChecker {
                     if let Operand::Move(ret_local) | Operand::Copy(ret_local) = op {
                         if let Some(&target) = ref_sources.get(ret_local) {
                             if target.0 >= mir.arg_count {
+                                let name = mir
+                                    .locals
+                                    .get(target.0)
+                                    .map(|l| l.name.as_str())
+                                    .unwrap_or("<unknown>");
                                 self.errors.push(format!(
                                     "Cannot return reference to local variable: {}",
-                                    mir.locals[target.0].name
+                                    name
                                 ));
                             }
                         }
@@ -436,9 +539,14 @@ impl BorrowChecker {
             Rvalue::Unary(_, op) => self.check_operand(op, initialized, mir, active_borrows, block),
             Rvalue::Ref(local, _) => {
                 if !initialized.contains(local) {
+                    let name = mir
+                        .locals
+                        .get(local.0)
+                        .map(|l| l.name.as_str())
+                        .unwrap_or("<unknown>");
                     self.errors.push(format!(
                         "Cannot borrow uninitialized or moved variable: {}",
-                        mir.locals[local.0].name
+                        name
                     ));
                 }
             }
@@ -530,7 +638,7 @@ impl LivenessAnalysis {
             for node in mir.blocks.node_indices() {
                 // LiveOut[n] = U { LiveIn[s] | s in successors(n) }
                 let mut new_live_out = FxHashSet::default();
-                for successor in mir.blocks.neighbors(node) {
+                for successor in BorrowChecker::block_successors(mir, node) {
                     if let Some(s_live_in) = live_in.get(&successor) {
                         new_live_out.extend(s_live_in.iter().cloned());
                     }

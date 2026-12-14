@@ -101,6 +101,11 @@ pub enum HirStmt {
         expr: HirExpr,
         span: Span,
     },
+    AssignTarget {
+        target: HirExpr,
+        expr: HirExpr,
+        span: Span,
+    },
     Expr(HirExpr),
 }
 

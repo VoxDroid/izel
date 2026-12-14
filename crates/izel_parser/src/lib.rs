@@ -528,8 +528,11 @@ impl Parser {
         children.extend(self.eat_trivia());
         // Handle Or patterns e.g. Pat | Pat
         if matches!(self.current_kind(), TokenKind::Bar | TokenKind::Pipe) {
-            children.push(SyntaxElement::Token(self.bump()));
-            children.push(SyntaxElement::Node(self.parse_pattern()));
+            let lhs = SyntaxNode::new(NodeKind::Pattern, children);
+            let mut or_children = vec![SyntaxElement::Node(lhs)];
+            or_children.push(SyntaxElement::Token(self.bump()));
+            or_children.push(SyntaxElement::Node(self.parse_pattern()));
+            return SyntaxNode::new(NodeKind::Pattern, or_children);
         }
 
         SyntaxNode::new(NodeKind::Pattern, children)
@@ -838,6 +841,7 @@ impl Parser {
         let open = self.current_kind();
         if open == TokenKind::Lt || open == TokenKind::OpenBracket {
             children.push(SyntaxElement::Token(self.bump()));
+            children.extend(self.eat_trivia());
             let close = if open == TokenKind::Lt {
                 TokenKind::Gt
             } else {
@@ -1102,7 +1106,17 @@ impl Parser {
         SyntaxNode::new(NodeKind::Block, children)
     }
 
-    pub fn parse_given_expr(&mut self, mut children: Vec<SyntaxElement>) -> SyntaxNode {
+    pub fn parse_given_expr(&mut self, children: Vec<SyntaxElement>) -> SyntaxNode {
+        if self.recursion_depth >= MAX_PARSER_RECURSION_DEPTH {
+            return SyntaxNode::new(NodeKind::GivenExpr, children);
+        }
+        self.recursion_depth += 1;
+        let res = self.parse_given_expr_inner(children);
+        self.recursion_depth -= 1;
+        res
+    }
+
+    fn parse_given_expr_inner(&mut self, mut children: Vec<SyntaxElement>) -> SyntaxNode {
         children.extend(self.eat_trivia());
         self.condition_expr_depth += 1;
         children.push(SyntaxElement::Node(self.parse_expr(Precedence::None)));
@@ -1322,6 +1336,7 @@ impl Parser {
         while self.current_kind() == TokenKind::Bang {
             let start = self.pos;
             let mut inner = vec![SyntaxElement::Token(self.bump())];
+            inner.extend(self.eat_trivia());
             if self.is_naming_ident() || self.current_kind() == TokenKind::Pure {
                 inner.push(SyntaxElement::Token(self.bump()));
             }

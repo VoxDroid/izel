@@ -217,6 +217,33 @@ impl MirLowerer {
                     .instructions
                     .push(Instruction::Assign(local, rvalue));
             }
+            HirStmt::AssignTarget { target, expr, .. } => {
+                let val_rv = self.lower_expr(expr);
+                let val_ty = self.infer_expr_type(expr);
+                let val_local = self.new_local("assign_val".to_string(), val_ty);
+                self.body.blocks[self.current_block]
+                    .instructions
+                    .push(Instruction::Assign(val_local, val_rv));
+                if let HirExpr::Call(callee, args, _, _) = target {
+                    if let HirExpr::Ident(name, _, _, _) = callee.as_ref() {
+                        if name == "__izel_shape_get_field" && args.len() == 2 {
+                            let base_rv = self.lower_expr(&args[0]);
+                            let base_op = self.rvalue_to_operand(base_rv);
+                            let idx_rv = self.lower_expr(&args[1]);
+                            let idx_op = self.rvalue_to_operand(idx_rv);
+                            self.body.blocks[self.current_block].instructions.push(
+                                Instruction::Call(
+                                    None,
+                                    "izel_rt_shape_set".to_string(),
+                                    vec![base_op, idx_op, Operand::Copy(val_local)],
+                                ),
+                            );
+                            return;
+                        }
+                    }
+                }
+                let _ = self.lower_expr(target);
+            }
             HirStmt::Expr(expr) => {
                 self.lower_expr(expr);
             }
@@ -554,7 +581,9 @@ impl MirLowerer {
                         let is_self_tail_call = matches!(
                             &**callee,
                             HirExpr::Ident(name, _, _, _) if name == &self.forge_name
-                        );
+                        ) && args.len() == self.param_defs.len()
+                            && self.active_zones.is_empty()
+                            && !(self.check_contracts && !self.current_ensures.is_empty());
                         if is_self_tail_call {
                             // TCO transformation:
                             let mut arg_ops: Vec<Operand> = Vec::new();
@@ -565,7 +594,13 @@ impl MirLowerer {
                             // Re-assign params via temporaries to preserve parallel-copy semantics
                             let mut tmps = Vec::with_capacity(arg_ops.len());
                             for (i, op) in arg_ops.iter().enumerate() {
-                                let tmp = self.new_local(format!("tco_p{}", i), Type::Error);
+                                let tmp_ty = self
+                                    .body
+                                    .locals
+                                    .get(i)
+                                    .map(|l| l.ty.clone())
+                                    .unwrap_or_else(|| self.operand_type(op));
+                                let tmp = self.new_local(format!("tco_p{}", i), tmp_ty);
                                 self.body.blocks[self.current_block]
                                     .instructions
                                     .push(Instruction::Assign(tmp, Rvalue::Use(op.clone())));
@@ -908,7 +943,8 @@ impl MirLowerer {
                 let target_local = match target_op {
                     Operand::Copy(l) => l,
                     other => {
-                        let tmp = self.new_local("branch_target".to_string(), Type::Error);
+                        let tmp_ty = self.operand_type(&other);
+                        let tmp = self.new_local("branch_target".to_string(), tmp_ty);
                         self.body.blocks[self.current_block]
                             .instructions
                             .push(Instruction::Assign(tmp, Rvalue::Use(other)));
