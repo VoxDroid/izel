@@ -14,7 +14,7 @@ if [[ ! -x "${STAGE3_BIN}" ]]; then
 fi
 
 PASS=0
-TOTAL=23
+TOTAL=24
 
 run_case() {
     local id="$1"
@@ -454,5 +454,22 @@ forge main() -> int {
 }
 EOF
 run_case t23 "Stage-3 i64_pow + i64_gcd + f64_abs" "1024 1 6 4.000000" "${WORK_DIR}/t23.iz"
+
+# 24: Stage-3 i64_popcount(), i64_clz(), i64_ctz(), i64_lcm()
+cat << 'EOF' > "${WORK_DIR}/t24.iz"
+forge main() -> int {
+    print_int(i64_popcount(255))
+    print(" ")
+    print_int(i64_clz(1))
+    print(" ")
+    print_int(i64_ctz(40))
+    print(" ")
+    print_int(i64_lcm(12, 18))
+    print(" ")
+    println_int(i64_lcm(0, 7))
+    give 0
+}
+EOF
+run_case t24 "Stage-3 i64_popcount + i64_clz + i64_ctz + i64_lcm" "8 63 3 36 0" "${WORK_DIR}/t24.iz"
 
 echo "=== Stage-3 Self-Hosted Suite: ${PASS}/${TOTAL} PASSED ==="
