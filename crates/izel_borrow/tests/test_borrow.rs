@@ -763,7 +763,7 @@ fn borrow_checker_covers_unary_rvalue_and_entry_loop_paths() {
 
     let exit = mir.blocks.add_node(BasicBlock {
         instructions: vec![],
-        terminator: Some(Terminator::Return(Some(Operand::Copy(neg_p)))),
+        terminator: Some(Terminator::Return(Some(Operand::Copy(p)))),
     });
     let loop_blk = mir.blocks.add_node(BasicBlock {
         instructions: vec![Instruction::Assign(

@@ -755,7 +755,14 @@ impl<'a> Lowerer<'a> {
     pub fn lower_type(&self, node: &SyntaxNode) -> ast::Type {
         match node.kind {
             NodeKind::OptionalType => {
-                let inner = self.lower_element_type(&node.children[1]);
+                let inner = node
+                    .children
+                    .iter()
+                    .find_map(|c| match c {
+                        SyntaxElement::Node(n) => Some(self.lower_type(n)),
+                        _ => None,
+                    })
+                    .unwrap_or(ast::Type::Error);
                 ast::Type::Optional(Box::new(inner))
             }
             NodeKind::PointerType => {
@@ -1031,11 +1038,35 @@ impl<'a> Lowerer<'a> {
                 for child in &node.children {
                     if let SyntaxElement::Token(token) = child {
                         match &token.kind {
-                            TokenKind::Int { .. } => {
+                            TokenKind::Int { base, .. } => {
                                 let text = &self.source
                                     [token.span.lo.0 as usize..token.span.hi.0 as usize];
-                                let val = text.replace("_", "").parse::<i128>().unwrap_or(0);
+                                let clean = text.replace('_', "");
+                                let val = match base {
+                                    izel_lexer::Base::Hexadecimal => i128::from_str_radix(
+                                        clean.trim_start_matches("0x").trim_start_matches("0X"),
+                                        16,
+                                    )
+                                    .unwrap_or(0),
+                                    izel_lexer::Base::Binary => i128::from_str_radix(
+                                        clean.trim_start_matches("0b").trim_start_matches("0B"),
+                                        2,
+                                    )
+                                    .unwrap_or(0),
+                                    izel_lexer::Base::Octal => i128::from_str_radix(
+                                        clean.trim_start_matches("0o").trim_start_matches("0O"),
+                                        8,
+                                    )
+                                    .unwrap_or(0),
+                                    izel_lexer::Base::Decimal => clean.parse::<i128>().unwrap_or(0),
+                                };
                                 return ast::Expr::Literal(ast::Literal::Int(val));
+                            }
+                            TokenKind::Float => {
+                                let text = &self.source
+                                    [token.span.lo.0 as usize..token.span.hi.0 as usize];
+                                let val = text.replace('_', "").parse::<f64>().unwrap_or(0.0);
+                                return ast::Expr::Literal(ast::Literal::Float(val));
                             }
                             TokenKind::Str { .. } | TokenKind::InterpolatedStr { .. } => {
                                 let text = &self.source
@@ -1719,19 +1750,37 @@ impl<'a> Lowerer<'a> {
     }
 
     fn desugar_optional_chain(&self, target: ast::Expr, name: String, span: Span) -> ast::Expr {
-        // x?.y -> given let Some(t) = x { Some(t.y) } else { None }
-        ast::Expr::Given {
-            cond: Box::new(target),
-            then_block: ast::Block {
-                stmts: vec![],
-                expr: Some(Box::new(ast::Expr::Member(
-                    Box::new(ast::Expr::Ident("t".to_string(), Span::dummy())),
-                    name,
+        // x?.y -> branch x { Some(t) => Some(t.y), _ => nil }
+        ast::Expr::Branch {
+            target: Box::new(target),
+            arms: vec![
+                ast::Arm {
+                    pattern: ast::Pattern::Variant(
+                        "Some".to_string(),
+                        vec![ast::Pattern::Ident("t".to_string(), false, Span::dummy())],
+                    ),
+                    guard: None,
+                    body: ast::Expr::Call(
+                        Box::new(ast::Expr::Ident("Some".to_string(), Span::dummy())),
+                        vec![ast::Arg {
+                            label: None,
+                            value: ast::Expr::Member(
+                                Box::new(ast::Expr::Ident("t".to_string(), Span::dummy())),
+                                name,
+                                span,
+                            ),
+                            span,
+                        }],
+                    ),
                     span,
-                ))),
-                span,
-            },
-            else_expr: Some(Box::new(ast::Expr::Literal(ast::Literal::Nil))),
+                },
+                ast::Arm {
+                    pattern: ast::Pattern::Wildcard,
+                    guard: None,
+                    body: ast::Expr::Literal(ast::Literal::Nil),
+                    span,
+                },
+            ],
         }
     }
 
@@ -3098,10 +3147,7 @@ mod tests {
         let expr = lowerer.lower_expr(&parse_expr_node(source));
         assert!(matches!(
             expr,
-            ast::Expr::Given {
-                else_expr: Some(_),
-                ..
-            }
+            ast::Expr::Branch { ref arms, .. } if arms.len() == 2
         ));
     }
 

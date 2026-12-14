@@ -318,7 +318,10 @@ impl<'a> Lexer<'a> {
             c.is_ascii_digit() || c == '_' || (base == Base::Hexadecimal && c.is_ascii_hexdigit())
         });
 
-        if self.cursor.first() == '.' && self.cursor.second() != '.' {
+        if base == Base::Decimal
+            && self.cursor.first() == '.'
+            && self.cursor.second().is_ascii_digit()
+        {
             self.cursor.bump();
             self.cursor.eat_while(|c| c.is_ascii_digit() || c == '_');
             TokenKind::Float

@@ -401,15 +401,16 @@ impl BorrowChecker {
                 Some(Terminator::SwitchInt(op, _, _)) => {
                     self.check_operand(op, &mut initialized, mir, active_borrows, node);
                 }
-                Some(Terminator::Return(Some(
-                    Operand::Move(ret_local) | Operand::Copy(ret_local),
-                ))) => {
-                    if let Some(&target) = ref_sources.get(ret_local) {
-                        if target.0 >= mir.arg_count {
-                            self.errors.push(format!(
-                                "Cannot return reference to local variable: {}",
-                                mir.locals[target.0].name
-                            ));
+                Some(Terminator::Return(Some(op))) => {
+                    self.check_operand(op, &mut initialized, mir, active_borrows, node);
+                    if let Operand::Move(ret_local) | Operand::Copy(ret_local) = op {
+                        if let Some(&target) = ref_sources.get(ret_local) {
+                            if target.0 >= mir.arg_count {
+                                self.errors.push(format!(
+                                    "Cannot return reference to local variable: {}",
+                                    mir.locals[target.0].name
+                                ));
+                            }
                         }
                     }
                 }
@@ -572,8 +573,11 @@ impl LivenessAnalysis {
             }
         }
 
-        if let Some(Terminator::SwitchInt(op, _, _)) = &block.terminator {
-            Self::get_operand_use(op, &mut uses, &defs);
+        match &block.terminator {
+            Some(Terminator::SwitchInt(op, _, _)) | Some(Terminator::Return(Some(op))) => {
+                Self::get_operand_use(op, &mut uses, &defs);
+            }
+            _ => {}
         }
 
         (uses, defs)

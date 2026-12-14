@@ -2518,7 +2518,9 @@ impl TypeChecker {
                 self.check_block(block);
                 Type::Prim(PrimType::Void)
             }
-            ast::Expr::While { cond: _, body } => {
+            ast::Expr::While { cond, body } => {
+                let cond_ty = self.infer_expr(cond);
+                let _ = self.unify(&cond_ty, &Type::Prim(PrimType::Bool));
                 self.check_block(body);
                 Type::Prim(PrimType::Void)
             }
