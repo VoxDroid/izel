@@ -20,3 +20,4 @@ izel_resolve = { workspace = true }
 izel_typeck = { workspace = true }
 izel_ast_lower = { workspace = true }
 izel_fmt = { workspace = true }
+izel_lint = { workspace = true }

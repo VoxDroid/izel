@@ -211,3 +211,34 @@ fn self_assign_lint_reports_redundant_assignment() {
         .any(|d| d.message.contains("redundant self-assignment to 'x'")));
     assert_eq!(izel_lint::SelfAssignLint.name(), "self_assign");
 }
+
+#[test]
+fn unreachable_after_give_lint_reports_dead_statements() {
+    let manager = default_lint_manager();
+    let span = Span::dummy();
+    let module = ast::Module {
+        items: vec![ast::Item::Forge(mk_forge(
+            "early_exit",
+            vec![],
+            Some(ast::Block {
+                stmts: vec![
+                    ast::Stmt::Expr(ast::Expr::Return(Box::new(ast::Expr::Ident(
+                        "x".to_string(),
+                        span,
+                    )))),
+                    ast::Stmt::Expr(ast::Expr::Ident("y".to_string(), span)),
+                ],
+                expr: None,
+                span,
+            }),
+        ))],
+    };
+    let diags = manager.run(&module);
+    assert!(diags
+        .iter()
+        .any(|d| d.message.contains("unreachable statement after `give`")));
+    assert_eq!(
+        izel_lint::UnreachableAfterGiveLint.name(),
+        "unreachable_after_give"
+    );
+}

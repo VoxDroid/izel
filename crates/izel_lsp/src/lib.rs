@@ -1330,6 +1330,18 @@ impl Backend {
             }
         }
 
+        let lint_diags = izel_lint::default_lint_manager().run(&ast);
+        for diag in lint_diags {
+            let range = Self::lsp_diagnostic_range(&diag.labels, source);
+            diagnostics.push(Diagnostic {
+                range,
+                severity: Some(DiagnosticSeverity::WARNING),
+                source: Some("izel_lint".to_string()),
+                message: diag.message,
+                ..Default::default()
+            });
+        }
+
         diagnostics
     }
 
@@ -2337,6 +2349,17 @@ mod tests {
     fn build_diagnostics_reports_expected_results() {
         let clean = Backend::build_diagnostics("shape Packet {}");
         assert!(clean.is_empty());
+
+        let linted =
+            Backend::build_diagnostics("forge BadName() -> int {\n let ~x = 1\n x = x\n give x\n}");
+        assert!(linted
+            .iter()
+            .any(|d| d.severity == Some(DiagnosticSeverity::WARNING)
+                && d.message.contains("snake_case")));
+        assert!(linted
+            .iter()
+            .any(|d| d.severity == Some(DiagnosticSeverity::WARNING)
+                && d.message.contains("self-assignment")));
 
         let bad = Backend::build_diagnostics("echo { let x }");
         assert!(
