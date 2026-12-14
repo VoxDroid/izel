@@ -78,10 +78,10 @@ Every compilation phase lives in its own isolated Rust crate with **98%+ LCOV li
 
 | Stage | Crates | Responsibility |
 | :--- | :--- | :--- |
-| **01 · Frontend** | `izel_span`, `izel_lexer`, `izel_parser`, `izel_diagnostics` | Lossless source spans, tokenization, recursive-descent AST, `DiagnosticBag` & rich span rendering |
+| **01 · Frontend** | `izel_span`, `izel_lexer`, `izel_parser`, `izel_diagnostics`, `izel_session`, `izel_proc_macro` | Lossless source spans, tokenization, recursive-descent AST, `DiagnosticBag`, compiler session config, proc-macro attributes |
 | **02 · Semantic & HIR** | `izel_ast_lower`, `izel_hir`, `izel_resolve`, `izel_typeck`, `izel_query` | Ward/module resolution, bidirectional type inference, effect rows, witness checking, incremental cycle-detecting query DB |
 | **03 · MIR & Analysis** | `izel_mir`, `izel_borrow`, `izel_opt` | Control-flow graph lowering, move/borrow enforcement across wards, constant folding, DCE, inlining, LICM, TCO, SROA, GVN |
-| **04 · Codegen & Tooling** | `izel_codegen`, `izel_driver`, `izel_lsp`, `izel_fmt`, `izel_lint`, `izel_doc`, `izel_pm` | LLVM 17 native codegen, CLI driver (`izelc`), Language Server, formatter, multi-pass AST linter, Markdown/HTML doc generator, package manager |
+| **04 · Codegen, Stdlib & Tooling** | `izel_codegen`, `izel_driver`, `izel_std`, `izel_lsp`, `izel_fmt`, `izel_lint`, `izel_doc`, `izel_pm` | LLVM 17 native codegen, CLI driver (`izelc`), standard library crate, Language Server, formatter, multi-pass AST linter, Markdown/HTML doc generator, package manager |
 
 ---
 
@@ -189,7 +189,7 @@ forge main() -> int {
 
 ## Stage-3 Fixed-Point Self-Hosting (`v0.15.0`)
 
-Izel's pure-Izel compiler ([`compiler/izelc.iz`](compiler/izelc.iz), 3,103 lines) compiles itself to native LLVM IR and links standalone executables via `native_link_ll`, achieving **bit-for-bit fixed-point convergence** across Stages 3, 4, and 5 (`stage3.ll == stage4.ll == stage5.ll`):
+Izel's pure-Izel compiler ([`compiler/izelc.iz`](compiler/izelc.iz), 3,105 lines) compiles itself to native LLVM IR and links standalone executables via `native_link_ll`, achieving **bit-for-bit fixed-point convergence** across Stages 3, 4, and 5 (`stage3.ll == stage4.ll == stage5.ll`):
 
 | Stage | Compiler | Input | Output | Verification |
 | :--- | :--- | :--- | :--- | :--- |

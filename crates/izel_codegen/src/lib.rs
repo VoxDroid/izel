@@ -926,6 +926,20 @@ impl<'ctx, 'a> MirCodegen<'ctx, 'a> {
                             .build_int_truncate(iv, it, "assign_trunc")?
                             .into();
                     }
+                } else if let (
+                    BasicValueEnum::FloatValue(fv),
+                    inkwell::types::BasicTypeEnum::FloatType(ft),
+                ) = (val, dest_ty)
+                {
+                    if fv.get_type() != ft {
+                        val = if ft == self.context.f32_type() {
+                            self.builder
+                                .build_float_trunc(fv, ft, "assign_ftrunc")?
+                                .into()
+                        } else {
+                            self.builder.build_float_ext(fv, ft, "assign_fext")?.into()
+                        };
+                    }
                 }
                 let ptr = self.locals[local];
                 self.builder.build_store(ptr, val)?;
@@ -1366,16 +1380,7 @@ impl<'ctx, 'a> MirCodegen<'ctx, 'a> {
                         .i8_type()
                         .ptr_type(inkwell::AddressSpace::default());
                     let fn_ty = self.context.void_type().fn_type(&[ptr_ty.into()], false);
-                    let f = self.module.add_function(
-                        fn_name,
-                        fn_ty,
-                        Some(inkwell::module::Linkage::Internal),
-                    );
-                    let entry = self.context.append_basic_block(f, "entry");
-                    let temp_builder = self.context.create_builder();
-                    temp_builder.position_at_end(entry);
-                    temp_builder.build_return(None)?;
-                    f
+                    self.module.add_function(fn_name, fn_ty, None)
                 };
                 let label = self.builder.build_global_string_ptr(name, "zone_name")?;
                 self.builder
@@ -1442,6 +1447,17 @@ impl<'ctx, 'a> MirCodegen<'ctx, 'a> {
                                         it,
                                         "ret_trunc",
                                     )?
+                                };
+                                self.builder.build_return(Some(&cast))?;
+                            } else if let (
+                                BasicValueEnum::FloatValue(fv),
+                                inkwell::types::BasicTypeEnum::FloatType(ft),
+                            ) = (val, expected_ty)
+                            {
+                                let cast = if ft == self.context.f32_type() {
+                                    self.builder.build_float_trunc(fv, ft, "ret_ftrunc")?
+                                } else {
+                                    self.builder.build_float_ext(fv, ft, "ret_fext")?
                                 };
                                 self.builder.build_return(Some(&cast))?;
                             } else {
@@ -1650,7 +1666,7 @@ impl<'ctx, 'a> MirCodegen<'ctx, 'a> {
                     .into()),
                 BinOp::Ne => Ok(self
                     .builder
-                    .build_float_compare(FloatPredicate::ONE, l, r, "fne_tmp")?
+                    .build_float_compare(FloatPredicate::UNE, l, r, "fne_tmp")?
                     .into()),
                 BinOp::Lt => Ok(self
                     .builder
@@ -4187,6 +4203,8 @@ impl<'ctx, 'a> Codegen<'ctx, 'a> {
                 izel_rt_tide_join_all as *const () as usize,
             ),
             ("_iz_zone_depth", izel_rt_zone_depth as *const () as usize),
+            ("_iz_zone_enter", izel_rt_zone_enter as *const () as usize),
+            ("_iz_zone_exit", izel_rt_zone_exit as *const () as usize),
             (
                 "izel_rt_zone_enter",
                 izel_rt_zone_enter as *const () as usize,
@@ -4324,9 +4342,81 @@ impl<'ctx, 'a> Codegen<'ctx, 'a> {
         };
         builder.build_return(Some(&ret_val))?;
         self.materialize_aot_shape_runtime()?;
+        self.materialize_aot_zone_runtime()?;
         for f in self.module.get_functions() {
             if f.count_basic_blocks() > 0 && f.get_name().to_str() != Ok("main") {
                 f.set_linkage(inkwell::module::Linkage::Internal);
+            }
+        }
+        Ok(())
+    }
+
+    fn materialize_aot_zone_runtime(&self) -> Result<()> {
+        let needs_enter = self
+            .module
+            .get_function("_iz_zone_enter")
+            .is_some_and(|f| f.count_basic_blocks() == 0);
+        let needs_exit = self
+            .module
+            .get_function("_iz_zone_exit")
+            .is_some_and(|f| f.count_basic_blocks() == 0);
+        let needs_depth = self
+            .module
+            .get_function("_iz_zone_depth")
+            .is_some_and(|f| f.count_basic_blocks() == 0);
+        if !needs_enter && !needs_exit && !needs_depth {
+            return Ok(());
+        }
+
+        let i32_ty = self.context.i32_type();
+        let g_depth = self
+            .module
+            .get_global("__izel_aot_zone_depth")
+            .unwrap_or_else(|| {
+                let g = self
+                    .module
+                    .add_global(i32_ty, None, "__izel_aot_zone_depth");
+                g.set_initializer(&i32_ty.const_zero());
+                g.set_linkage(inkwell::module::Linkage::Internal);
+                g
+            });
+
+        if needs_enter {
+            if let Some(f) = self.module.get_function("_iz_zone_enter") {
+                let entry = self.context.append_basic_block(f, "entry");
+                let b = self.context.create_builder();
+                b.position_at_end(entry);
+                let cur = b
+                    .build_load(i32_ty, g_depth.as_pointer_value(), "zd")?
+                    .into_int_value();
+                let next = b.build_int_add(cur, i32_ty.const_int(1, false), "zd_inc")?;
+                b.build_store(g_depth.as_pointer_value(), next)?;
+                b.build_return(None)?;
+            }
+        }
+        if needs_exit {
+            if let Some(f) = self.module.get_function("_iz_zone_exit") {
+                let entry = self.context.append_basic_block(f, "entry");
+                let b = self.context.create_builder();
+                b.position_at_end(entry);
+                let cur = b
+                    .build_load(i32_ty, g_depth.as_pointer_value(), "zd")?
+                    .into_int_value();
+                let is_pos =
+                    b.build_int_compare(IntPredicate::SGT, cur, i32_ty.const_zero(), "zd_pos")?;
+                let dec = b.build_int_sub(cur, i32_ty.const_int(1, false), "zd_dec")?;
+                let next = b.build_select(is_pos, dec, i32_ty.const_zero(), "zd_clamped")?;
+                b.build_store(g_depth.as_pointer_value(), next)?;
+                b.build_return(None)?;
+            }
+        }
+        if needs_depth {
+            if let Some(f) = self.module.get_function("_iz_zone_depth") {
+                let entry = self.context.append_basic_block(f, "entry");
+                let b = self.context.create_builder();
+                b.position_at_end(entry);
+                let cur = b.build_load(i32_ty, g_depth.as_pointer_value(), "zd")?;
+                b.build_return(Some(&cur))?;
             }
         }
         Ok(())
@@ -4708,6 +4798,8 @@ impl<'ctx, 'a> Codegen<'ctx, 'a> {
     ) -> Result<()> {
         let mut cmd = std::process::Command::new("cc");
         cmd.arg(obj_path).arg("-o").arg(out_path);
+        #[cfg(unix)]
+        cmd.arg("-lm");
         if strip {
             cmd.arg("-s");
         }
@@ -7648,5 +7740,121 @@ mod tests {
         codegen
             .run_jit_with_opt(inkwell::OptimizationLevel::None, false)
             .unwrap();
+    }
+
+    #[test]
+    fn test_float_width_coercion_and_une_comparison() {
+        use izel_mir::{BasicBlock, LocalData};
+        let context = Context::create();
+        let cg = Codegen::new(&context, "float_coercion_test", "");
+
+        // Body 1: assigns f64 literal to f32 local and returns f32 (coerced from f64 operand)
+        let f32_fn =
+            cg.module
+                .add_function("_iz_ret_f32", context.f32_type().fn_type(&[], false), None);
+        let mut b_f32 = MirBody::new();
+        b_f32.locals.push(LocalData {
+            name: "x".into(),
+            ty: Type::Prim(PrimType::F32),
+        });
+        let entry0 = b_f32.entry;
+        b_f32.blocks[entry0] = BasicBlock {
+            instructions: vec![Instruction::Assign(
+                Local(0),
+                Rvalue::Use(Operand::Constant(Constant::Float(3.5))),
+            )],
+            terminator: Some(Terminator::Return(Some(Operand::Constant(
+                Constant::Float(2.5),
+            )))),
+        };
+        let mut mir_cg = MirCodegen::new(&context, &cg.module, &cg.builder);
+        mir_cg.gen_mir_body(f32_fn, &b_f32).unwrap();
+
+        // Body 2: float != uses IEEE-754 fcmp une
+        let f64_ty = context.f64_type();
+        let fne_fn = cg.module.add_function(
+            "_iz_fne_check",
+            context
+                .bool_type()
+                .fn_type(&[f64_ty.into(), f64_ty.into()], false),
+            None,
+        );
+        let mut b_fne = MirBody::new();
+        b_fne.locals.push(LocalData {
+            name: "a".into(),
+            ty: Type::Prim(PrimType::F64),
+        });
+        b_fne.locals.push(LocalData {
+            name: "b".into(),
+            ty: Type::Prim(PrimType::F64),
+        });
+        b_fne.locals.push(LocalData {
+            name: "r".into(),
+            ty: Type::Prim(PrimType::Bool),
+        });
+        let entry1 = b_fne.entry;
+        b_fne.blocks[entry1] = BasicBlock {
+            instructions: vec![Instruction::Assign(
+                Local(2),
+                Rvalue::Binary(BinOp::Ne, Operand::Copy(Local(0)), Operand::Copy(Local(1))),
+            )],
+            terminator: Some(Terminator::Return(Some(Operand::Copy(Local(2))))),
+        };
+        let mut mir_cg2 = MirCodegen::new(&context, &cg.module, &cg.builder);
+        mir_cg2.gen_mir_body(fne_fn, &b_fne).unwrap();
+
+        let ir = cg.emit_llvm_ir();
+        assert!(
+            ir.contains("store float 3.500000e+00"),
+            "expected coerced float store in IR:\n{}",
+            ir
+        );
+        assert!(
+            ir.contains("ret float 2.500000e+00"),
+            "expected coerced float return in IR:\n{}",
+            ir
+        );
+        assert!(
+            ir.contains("fcmp une double"),
+            "expected fcmp une in IR:\n{}",
+            ir
+        );
+        assert!(
+            cg.module.verify().is_ok(),
+            "LLVM module must verify cleanly"
+        );
+    }
+
+    #[test]
+    fn test_zone_enter_exit_aot_materialization() {
+        use izel_mir::BasicBlock;
+        let context = Context::create();
+        let cg = Codegen::new(&context, "zone_aot_test", "");
+        let fn_ty = context.i32_type().fn_type(&[], false);
+        let func = cg.module.add_function("_iz_main", fn_ty, None);
+
+        let mut body = MirBody::new();
+        let entry = body.entry;
+        body.blocks[entry] = BasicBlock {
+            instructions: vec![
+                Instruction::ZoneEnter("arena".to_string()),
+                Instruction::ZoneExit("arena".to_string()),
+            ],
+            terminator: Some(Terminator::Return(Some(Operand::Constant(Constant::Int(
+                0,
+            ))))),
+        };
+
+        let mut mir_cg = MirCodegen::new(&context, &cg.module, &cg.builder);
+        mir_cg.gen_mir_body(func, &body).unwrap();
+        cg.ensure_c_main_wrapper().unwrap();
+        let ir = cg.emit_llvm_ir();
+        assert!(ir.contains("__izel_aot_zone_depth"));
+        assert!(ir.contains("define internal void @_iz_zone_enter"));
+        assert!(ir.contains("define internal void @_iz_zone_exit"));
+        assert!(
+            cg.module.verify().is_ok(),
+            "AOT zone module must verify cleanly"
+        );
     }
 }

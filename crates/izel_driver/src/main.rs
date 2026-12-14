@@ -455,8 +455,10 @@ fn main() -> Result<()> {
                 llvm_opt,
                 session.options.lto,
             )?;
-            izel_codegen::Codegen::link_executable(&obj_path, &out_path, strip_symbols)?;
+            let link_res =
+                izel_codegen::Codegen::link_executable(&obj_path, &out_path, strip_symbols);
             let _ = std::fs::remove_file(&obj_path);
+            link_res?;
             println!("Wrote executable to {}", out_path.display());
             return Ok(());
         }
@@ -476,8 +478,10 @@ fn main() -> Result<()> {
                 llvm_opt,
                 session.options.lto,
             )?;
-            izel_codegen::Codegen::link_executable(&obj_path, out_path, strip_symbols)?;
+            let link_res =
+                izel_codegen::Codegen::link_executable(&obj_path, out_path, strip_symbols);
             let _ = std::fs::remove_file(&obj_path);
+            link_res?;
             println!("Wrote executable to {}", out_path.display());
             return Ok(());
         }

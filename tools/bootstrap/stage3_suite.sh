@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# Stage-3 Pure-Izel Self-Hosted Compiler Verification Suite (24/24 End-to-End Tests)
-# Compiles and executes 24 standalone programs using ONLY izelc_stage3 (no Rust compiler).
+# Stage-3 Pure-Izel Self-Hosted Compiler Verification Suite (27/27 End-to-End Tests)
+# Compiles and executes 27 standalone programs using ONLY izelc_stage3 (no Rust compiler).
 set -euo pipefail
 
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
@@ -533,10 +533,12 @@ forge main() -> int {
     print(" ")
     print_int(i64_rotl(1, 4))
     print(" ")
-    println_int(i64_rotr(16, 4))
+    print_int(i64_rotr(16, 4))
+    print(" ")
+    println_int(i64_bswap(i64_bswap(123456789)))
     give 0
 }
 EOF
-run_case t27 "Stage-3 tagged sum-type pack/match + i64_rotl/rotr" "42 93 16 1" "${WORK_DIR}/t27.iz"
+run_case t27 "Stage-3 tagged sum-type pack/match + i64_rotl/rotr/bswap" "42 93 16 1 123456789" "${WORK_DIR}/t27.iz"
 
 echo "=== Stage-3 Self-Hosted Suite: ${PASS}/${TOTAL} PASSED ==="

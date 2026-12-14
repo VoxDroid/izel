@@ -1076,7 +1076,9 @@ impl<'a> Lowerer<'a> {
                         if let Some(prev) = pending_field.take() {
                             fields.push((prev.clone(), ast::Pattern::Ident(prev, false, t.span)));
                         }
-                        pending_field = Some(self.source[t.span.lo.0 as usize..t.span.hi.0 as usize].to_string());
+                        pending_field = Some(
+                            self.source[t.span.lo.0 as usize..t.span.hi.0 as usize].to_string(),
+                        );
                     }
                     SyntaxElement::Node(n) if in_braces && n.kind == NodeKind::Pattern => {
                         let pat = self.lower_pattern(n);
@@ -1350,21 +1352,16 @@ impl<'a> Lowerer<'a> {
                 let mut expr = None;
                 for child in &node.children {
                     match child {
-                        SyntaxElement::Token(t) => {
-                            if t.kind == TokenKind::Tide {
-                                is_tide = true;
-                            } else {
-                                op = match t.kind {
-                                    TokenKind::Minus => ast::UnaryOp::Neg,
-                                    TokenKind::Not | TokenKind::Bang => ast::UnaryOp::Not,
-                                    TokenKind::Tilde => ast::UnaryOp::BitNot,
-                                    TokenKind::Star => ast::UnaryOp::Deref,
-                                    TokenKind::Ampersand => ast::UnaryOp::Ref(false),
-                                    TokenKind::AmpersandTilde => ast::UnaryOp::Ref(true),
-                                    _ => ast::UnaryOp::Neg,
-                                };
-                            }
-                        }
+                        SyntaxElement::Token(t) => match t.kind {
+                            TokenKind::Tide => is_tide = true,
+                            TokenKind::Minus => op = ast::UnaryOp::Neg,
+                            TokenKind::Not | TokenKind::Bang => op = ast::UnaryOp::Not,
+                            TokenKind::Tilde => op = ast::UnaryOp::BitNot,
+                            TokenKind::Star => op = ast::UnaryOp::Deref,
+                            TokenKind::Ampersand => op = ast::UnaryOp::Ref(false),
+                            TokenKind::AmpersandTilde => op = ast::UnaryOp::Ref(true),
+                            _ => {}
+                        },
                         SyntaxElement::Node(n) => expr = Some(self.lower_expr(n)),
                     }
                 }
