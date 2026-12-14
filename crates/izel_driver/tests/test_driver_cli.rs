@@ -688,3 +688,58 @@ forge BadName() -> int {
     );
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn cli_std_math_module_runs_end_to_end() {
+    let dir = std::env::temp_dir().join(format!("izel_cli_std_math_{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let file = dir.join("std_math_demo.iz");
+    std::fs::write(
+        &file,
+        r#"
+draw std/math
+draw std/io
+
+forge main() -> int {
+    println_int(min(9, -3))
+    println_int(max(9, -3))
+    println_int(clamp(42, 0, 10))
+    println_int(sign(-99))
+    println_int(pow(2, 10))
+    println_int(gcd(48, 18))
+    println_int(lcm(12, 18))
+    given is_even(42) && is_odd(43) {
+        println("parity-ok")
+    }
+    give 0
+}
+"#,
+    )
+    .unwrap();
+
+    let repo_root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let output = Command::new(env!("CARGO_BIN_EXE_izelc"))
+        .current_dir(&repo_root)
+        .arg(&file)
+        .arg("--run")
+        .output()
+        .expect("run izelc --run");
+    assert!(
+        output.status.success(),
+        "izelc --run failed ({:?}): stdout={} stderr={}",
+        output.status,
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    assert!(stdout.contains("-3\n"), "stdout: {stdout}");
+    assert!(stdout.contains("9\n"), "stdout: {stdout}");
+    assert!(stdout.contains("10\n"), "stdout: {stdout}");
+    assert!(stdout.contains("-1\n"), "stdout: {stdout}");
+    assert!(stdout.contains("1024\n"), "stdout: {stdout}");
+    assert!(stdout.contains("6\n"), "stdout: {stdout}");
+    assert!(stdout.contains("36\n"), "stdout: {stdout}");
+    assert!(stdout.contains("parity-ok\n"), "stdout: {stdout}");
+    let _ = std::fs::remove_dir_all(&dir);
+}
