@@ -386,4 +386,15 @@ flow forge main() -> int {
 EOF
 run_case t19 "IEP-007 flow forge + tide + structured zone" "42" "${WORK_DIR}/t19.iz"
 
+# 20: Inline print() + print_int() without trailing newlines
+cat << 'EOF' > "${WORK_DIR}/t20.iz"
+forge main() -> int {
+    print("sum=")
+    print_int(19 + 23)
+    println(" ok")
+    give 0
+}
+EOF
+run_case t20 "Stage-3 print() + print_int() inline formatting" "sum=42 ok" "${WORK_DIR}/t20.iz" 
+
 echo "=== Stage-3 Self-Hosted Suite: ${PASS}/${TOTAL} PASSED ==="
