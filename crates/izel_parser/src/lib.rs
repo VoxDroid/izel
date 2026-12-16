@@ -1088,8 +1088,13 @@ impl Parser {
             TokenKind::Give => {
                 children.push(SyntaxElement::Token(self.bump())); // give
                 children.extend(self.eat_trivia());
-                children.push(SyntaxElement::Node(self.parse_expr(Precedence::None)));
-                children.extend(self.eat_trivia());
+                if !matches!(
+                    self.current_kind(),
+                    TokenKind::CloseBrace | TokenKind::Semicolon | TokenKind::Eof
+                ) {
+                    children.push(SyntaxElement::Node(self.parse_expr(Precedence::None)));
+                    children.extend(self.eat_trivia());
+                }
                 if self.current_kind() == TokenKind::Semicolon {
                     children.push(SyntaxElement::Token(self.bump()));
                 }
@@ -2151,6 +2156,32 @@ forge main() -> i32 {
         assert!(
             debug.contains("PathExpr"),
             "missing PathExpr for std::Vec: {debug}"
+        );
+    }
+
+    #[test]
+    fn bare_void_give_does_not_consume_closing_brace() {
+        let src = "forge a(x: int) { given x == 0 { give } } forge b() -> int { give 1 }";
+        let mut lexer = izel_lexer::Lexer::new(src, izel_span::SourceId(0));
+        let mut tokens = Vec::new();
+        loop {
+            let t = lexer.next_token();
+            let done = t.kind == TokenKind::Eof;
+            tokens.push(t);
+            if done {
+                break;
+            }
+        }
+        let mut parser = Parser::new(tokens, src.to_string());
+        let cst = parser.parse_source_file();
+        let forge_count = cst
+            .children
+            .iter()
+            .filter(|c| matches!(c, SyntaxElement::Node(n) if n.kind == NodeKind::ForgeDecl))
+            .count();
+        assert_eq!(
+            forge_count, 2,
+            "both forges should parse after bare void give"
         );
     }
 }

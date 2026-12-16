@@ -4501,6 +4501,7 @@ impl<'ctx, 'a> Codegen<'ctx, 'a> {
                 let is_rt_mapped = rt_mappings.iter().any(|(sym, _)| *sym == name.as_ref());
                 if !name.starts_with("llvm.")
                     && !name.starts_with("izel_io_")
+                    && !name.starts_with("izel_env_")
                     && !is_rt_mapped
                     && !KNOWN_C_SYMBOLS.contains(&name.as_ref())
                 {

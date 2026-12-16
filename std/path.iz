@@ -1,0 +1,144 @@
+@intrinsic("str_len")
+forge path_str_len(s: str) -> int
+
+@intrinsic("str_byte_at")
+forge path_byte_at(s: str, idx: int) -> int
+
+forge path_is_sep(b: int) -> bool {
+    give b == 47 || b == 92
+}
+
+forge path_is_ascii_alpha(b: int) -> bool {
+    give (b >= 65 && b <= 90) || (b >= 97 && b <= 122)
+}
+
+// Returns true if the path is absolute (POSIX leading '/' or Windows drive prefix 'C:\' / 'C:/').
+forge path_is_abs(p: str) -> bool {
+    let n = path_str_len(p)
+    given n == 0 {
+        give false
+    }
+    given path_is_sep(path_byte_at(p, 0)) {
+        give true
+    }
+    given n >= 3 && path_is_ascii_alpha(path_byte_at(p, 0)) && path_byte_at(p, 1) == 58 && path_is_sep(path_byte_at(p, 2)) {
+        give true
+    }
+    give false
+}
+
+// Returns the effective length excluding trailing path separators (preserving root "/").
+forge path_trimmed_len(p: str) -> int {
+    let ~n = path_str_len(p)
+    while n > 1 && path_is_sep(path_byte_at(p, n - 1)) {
+        n -= 1
+    }
+    give n
+}
+
+// Returns the byte offset where the final path component (basename) begins.
+forge path_basename_offset(p: str) -> int {
+    let n = path_trimmed_len(p)
+    given n == 0 {
+        give 0
+    }
+    given n == 1 && path_is_sep(path_byte_at(p, 0)) {
+        give 0
+    }
+    let ~i = n - 1
+    while i >= 0 {
+        given path_is_sep(path_byte_at(p, i)) {
+            give i + 1
+        }
+        i -= 1
+    }
+    give 0
+}
+
+// Returns the byte length of the parent directory prefix (0 if no directory component, 1 for root "/foo").
+forge path_dirname_len(p: str) -> int {
+    let base = path_basename_offset(p)
+    given base == 0 {
+        give 0
+    }
+    let ~end = base - 1
+    while end > 0 && path_is_sep(path_byte_at(p, end - 1)) {
+        end -= 1
+    }
+    given end == 0 {
+        give 1
+    }
+    give end
+}
+
+// Returns the byte offset of the last '.' in the basename, or -1 if none (ignoring a leading dot).
+forge path_ext_offset(p: str) -> int {
+    let n = path_trimmed_len(p)
+    let base = path_basename_offset(p)
+    given n <= base + 1 {
+        give -1
+    }
+    let ~i = n - 1
+    while i > base {
+        given path_byte_at(p, i) == 46 {
+            give i
+        }
+        i -= 1
+    }
+    give -1
+}
+
+forge path_has_ext(p: str) -> bool {
+    give path_ext_offset(p) >= 0
+}
+
+// Returns the byte length of the filename stem (basename excluding extension).
+forge path_stem_len(p: str) -> int {
+    let n = path_trimmed_len(p)
+    let base = path_basename_offset(p)
+    given n <= base {
+        give 0
+    }
+    let ext = path_ext_offset(p)
+    given ext < 0 {
+        give n - base
+    }
+    give ext - base
+}
+
+// Returns true if the basename starts with '.' and is not "." or "..".
+forge path_is_hidden(p: str) -> bool {
+    let n = path_trimmed_len(p)
+    let base = path_basename_offset(p)
+    let blen = n - base
+    given blen <= 1 {
+        give false
+    }
+    given path_byte_at(p, base) != 46 {
+        give false
+    }
+    given blen == 2 && path_byte_at(p, base + 1) == 46 {
+        give false
+    }
+    give true
+}
+
+// Counts non-empty path segments separated by '/' or '\'.
+forge path_depth(p: str) -> int {
+    let n = path_str_len(p)
+    let ~i = 0
+    let ~count = 0
+    let ~in_seg = false
+    while i < n {
+        given path_is_sep(path_byte_at(p, i)) {
+            in_seg = false
+        } else {
+            given !in_seg {
+                count += 1
+                in_seg = true
+            }
+        }
+        i += 1
+    }
+    give count
+}

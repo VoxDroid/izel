@@ -11,6 +11,9 @@ This directory contains the **live, runtime-backed standard library modules** lo
 | `std/tui.iz` | Wrapper over `std/io` | `tui_line`, `tui_separator`, `tui_title`, `tui_metric`, `tui_progress`, `tui_alert` |
 | `std/str.iz` | Wrapper over `std/io` intrinsics | `len`, `byte_at`, `is_empty`, `eq`, `starts_with`, `ends_with`, `contains`, `index_of`, `count_byte`, `is_ascii_whitespace`, `trim_start_offset`, `trim_end_offset`, `utf8_char_count` |
 | `std/bits.iz` | Pure Izel bit operations | `bit_get`, `bit_set`, `bit_clear`, `bit_toggle`, `popcount`, `ctz`, `is_power_of_two`, `next_power_of_two`, `highest_bit` |
-| `std/collections.iz` | Wrapper over `std/mem` intrinsics | `vec_new`, `vec_new_in_zone`, `vec_len`, `vec_cap`, `vec_is_empty`, `vec_push`, `vec_get`, `vec_set`, `vec_pop`, `vec_clear`, `vec_free`, `map_new`, `map_len`, `map_cap`, `map_put`, `map_contains`, `map_get_or`, `map_remove`, `map_free` |
+| `std/collections.iz` | Wrapper over `std/mem` intrinsics | `vec_new`, `vec_new_in_zone`, `vec_len`, `vec_cap`, `vec_is_empty`, `vec_push`, `vec_get`, `vec_set`, `vec_pop`, `vec_clear`, `vec_free`, `map_new`, `map_len`, `map_cap`, `map_put`, `map_contains`, `map_get_or`, `map_remove`, `map_put_str`, `map_contains_str`, `map_get_str_or`, `map_remove_str`, `map_free` |
+| `std/env.iz` | Runtime C-ABI intrinsics | `env_get`, `env_has`, `env_has_bool`, `env_set`, `env_set_ok`, `env_unset`, `env_unset_ok`, `env_cwd`, `env_temp_dir`, `env_free_str`, `env_argc`, `env_argv` |
+| `std/path.iz` | Pure Izel over `std/io` string intrinsics | `path_is_sep`, `path_is_abs`, `path_trimmed_len`, `path_basename_offset`, `path_dirname_len`, `path_ext_offset`, `path_has_ext`, `path_stem_len`, `path_is_hidden`, `path_depth` |
+| `std/hash.iz` | Pure Izel deterministic hashing | `fnv1a_32_init`, `fnv1a_32_step`, `fnv1a_32_str`, `djb2_str`, `sdbm_str`, `hash_i32`, `hash_combine`, `hash_str_nonneg` |
 
 > **Note:** For future language-specification API surface fixtures (not yet runtime-backed), see [`library/std/README.md`](../library/std/README.md).

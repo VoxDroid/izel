@@ -1,7 +1,7 @@
 //! Inventory and surface-contract verification for Izel's standard library.
 //!
 //! Distinguishes the live runtime-backed modules under `std/` (`io`, `mem`, `math`,
-//! `fs`, `tui`, `str`, `bits`, `collections`) from the future language-specification fixtures under `library/std/`.
+//! `fs`, `tui`, `str`, `bits`, `collections`, `env`, `path`, `hash`) from the future language-specification fixtures under `library/std/`.
 
 /// Execution backing status of a standard library module.
 #[derive(Debug, PartialEq, Eq)]
@@ -63,6 +63,21 @@ pub fn runtime_std_modules() -> &'static [StdModuleEntry] {
             path: "std/collections.iz",
             status: StdModuleStatus::RuntimeBacked,
         },
+        StdModuleEntry {
+            name: "env",
+            path: "std/env.iz",
+            status: StdModuleStatus::RuntimeBacked,
+        },
+        StdModuleEntry {
+            name: "path",
+            path: "std/path.iz",
+            status: StdModuleStatus::RuntimeBacked,
+        },
+        StdModuleEntry {
+            name: "hash",
+            path: "std/hash.iz",
+            status: StdModuleStatus::RuntimeBacked,
+        },
     ]
 }
 
@@ -81,7 +96,7 @@ mod tests {
     fn runtime_std_catalog_matches_files_on_disk() {
         let repo_root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../..");
         let mods = runtime_std_modules();
-        assert_eq!(mods.len(), 8);
+        assert_eq!(mods.len(), 11);
         for entry in mods {
             assert_eq!(entry.status, StdModuleStatus::RuntimeBacked);
             assert!(is_runtime_backed(entry.name));
@@ -586,6 +601,71 @@ mod tests {
             "forge utf8_char_count(",
         ] {
             assert!(str_mod.contains(sym), "missing std/str symbol: {}", sym);
+        }
+    }
+
+    #[test]
+    fn runtime_std_env_path_hash_surface_verified() {
+        let repo_root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../..");
+        let env_mod =
+            fs::read_to_string(repo_root.join("std/env.iz")).expect("failed to read std/env.iz");
+        for sym in [
+            "forge env_get(",
+            "forge env_has(",
+            "forge env_has_bool(",
+            "forge env_set(",
+            "forge env_unset(",
+            "forge env_cwd(",
+            "forge env_temp_dir(",
+            "forge env_argc(",
+            "forge env_argv(",
+        ] {
+            assert!(env_mod.contains(sym), "missing std/env symbol: {}", sym);
+        }
+
+        let path_mod =
+            fs::read_to_string(repo_root.join("std/path.iz")).expect("failed to read std/path.iz");
+        for sym in [
+            "forge path_is_abs(",
+            "forge path_basename_offset(",
+            "forge path_dirname_len(",
+            "forge path_ext_offset(",
+            "forge path_has_ext(",
+            "forge path_stem_len(",
+            "forge path_is_hidden(",
+            "forge path_depth(",
+        ] {
+            assert!(path_mod.contains(sym), "missing std/path symbol: {}", sym);
+        }
+
+        let hash_mod =
+            fs::read_to_string(repo_root.join("std/hash.iz")).expect("failed to read std/hash.iz");
+        for sym in [
+            "forge fnv1a_32_init(",
+            "forge fnv1a_32_step(",
+            "forge fnv1a_32_str(",
+            "forge djb2_str(",
+            "forge sdbm_str(",
+            "forge hash_i32(",
+            "forge hash_combine(",
+            "forge hash_str_nonneg(",
+        ] {
+            assert!(hash_mod.contains(sym), "missing std/hash symbol: {}", sym);
+        }
+
+        let coll_mod = fs::read_to_string(repo_root.join("std/collections.iz"))
+            .expect("failed to read std/collections.iz");
+        for sym in [
+            "forge map_put_str(",
+            "forge map_contains_str(",
+            "forge map_get_str_or(",
+            "forge map_remove_str(",
+        ] {
+            assert!(
+                coll_mod.contains(sym),
+                "missing std/collections string-key symbol: {}",
+                sym
+            );
         }
     }
 }

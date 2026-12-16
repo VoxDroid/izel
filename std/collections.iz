@@ -294,3 +294,38 @@ forge map_free(m: ptr) {
     }
     free(m)
 }
+
+@intrinsic("str_len")
+forge coll_str_len(s: str) -> int
+
+@intrinsic("str_byte_at")
+forge coll_str_byte_at(s: str, idx: int) -> int
+
+// Computes a deterministic 32-bit FNV-1a key from a string for IntMap indexing.
+forge map_hash_str_key(key: str) -> int {
+    let n = coll_str_len(key)
+    let ~h = -2128831035
+    let ~i = 0
+    while i < n {
+        h = (h ^ (coll_str_byte_at(key, i) & 255)) * 16777619
+        i += 1
+    }
+    give h
+}
+
+// String-key convenience wrappers backed by 32-bit FNV-1a hashing into IntMap.
+forge map_put_str(m: ptr, key: str, val: int) -> bool {
+    give map_put(m, map_hash_str_key(key), val)
+}
+
+forge map_contains_str(m: ptr, key: str) -> bool {
+    give map_contains(m, map_hash_str_key(key))
+}
+
+forge map_get_str_or(m: ptr, key: str, default_val: int) -> int {
+    give map_get_or(m, map_hash_str_key(key), default_val)
+}
+
+forge map_remove_str(m: ptr, key: str) -> bool {
+    give map_remove(m, map_hash_str_key(key))
+}
