@@ -1,6 +1,8 @@
 /* tslint:disable */
 /* eslint-disable */
 
+export function inspect_ast(source: string): string;
+
 export function repl_eval(source: string): string;
 
 export function run_playground(source: string): string;
@@ -9,6 +11,7 @@ export type InitInput = RequestInfo | URL | Response | BufferSource | WebAssembl
 
 export interface InitOutput {
     readonly memory: WebAssembly.Memory;
+    readonly inspect_ast: (a: number, b: number) => [number, number];
     readonly repl_eval: (a: number, b: number) => [number, number];
     readonly run_playground: (a: number, b: number) => [number, number];
     readonly __wbindgen_externrefs: WebAssembly.Table;

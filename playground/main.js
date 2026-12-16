@@ -137,6 +137,7 @@ async function loadPlayground() {
   const copyButton = document.getElementById("copySrc");
   const source = document.getElementById("source");
   const runButton = document.getElementById("run");
+  const inspectButton = document.getElementById("inspect");
 
   const params = new URLSearchParams(window.location.search);
   const initialPreset = params.get("preset");
@@ -162,9 +163,13 @@ async function loadPlayground() {
 
     const run = () => {
       try {
-        const raw = wasm.run_playground(source.value);
-        const parsed = JSON.parse(raw);
-        output.textContent = formatResult(parsed);
+        if (typeof wasm.run_playground === "function") {
+          const raw = wasm.run_playground(source.value);
+          const parsed = JSON.parse(raw);
+          output.textContent = formatResult(parsed);
+        } else {
+          output.textContent = `Frontend:\n${wasm.repl_eval(source.value)}`;
+        }
       } catch (error) {
         output.textContent = `Execution failed:\n${String(error)}`;
       }
@@ -185,6 +190,19 @@ async function loadPlayground() {
     });
 
     runButton.addEventListener("click", run);
+    if (inspectButton) {
+      inspectButton.addEventListener("click", () => {
+        try {
+          if (typeof wasm.inspect_ast === "function") {
+            output.textContent = wasm.inspect_ast(source.value);
+          } else {
+            output.textContent = wasm.repl_eval(source.value);
+          }
+        } catch (error) {
+          output.textContent = `AST inspection failed:\n${String(error)}`;
+        }
+      });
+    }
     source.addEventListener("keydown", (event) => {
       if ((event.metaKey || event.ctrlKey) && event.key === "Enter") {
         event.preventDefault();
@@ -192,6 +210,7 @@ async function loadPlayground() {
       }
     });
 
+    output.textContent = "WASM playground loaded.";
     run();
   } catch (err) {
     output.textContent =

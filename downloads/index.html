@@ -34,7 +34,7 @@
       <a class="brand" href="../index.html">
         <img class="brand-mark" src="../assets/izel_icon.png" alt="Izel logo" width="32" height="32">
         <span class="brand-name">izel</span>
-        <span class="brand-ver">v0.7.0</span>
+        <span class="brand-ver">v0.16.0</span>
       </a>
       <nav class="main-nav" aria-label="Primary navigation">
         <a class="nav-link" href="../about/">About</a>
@@ -81,7 +81,7 @@
           <h3>izel-linux-x86_64.tar.gz</h3>
           <div class="download-meta">33.9 MB &middot; glibc x86_64 &middot; LLVM 17 linked</div>
           <p style="margin:0;color:var(--ink-soft);font-size:0.88rem;">Includes <code>izelc</code> compiler binary, standard library, and Stage-3 self-hosted source.</p>
-          <a class="btn btn-primary" href="https://github.com/VoxDroid/izel/releases/download/v0.7.0/izel-linux-x86_64.tar.gz">Download for Linux</a>
+          <a class="btn btn-primary" href="https://github.com/VoxDroid/izel/releases/latest/download/izel-linux-x86_64.tar.gz">Download for Linux</a>
         </article>
 
         <article class="download-card featured">
@@ -89,7 +89,7 @@
           <h3>izel-macos-aarch64.tar.gz</h3>
           <div class="download-meta">33.2 MB &middot; ARM64 (M1/M2/M3/M4) &middot; LLVM 17</div>
           <p style="margin:0;color:var(--ink-soft);font-size:0.88rem;">Native Apple Silicon Mach-O binary built on GitHub Actions <code>macos-latest</code>.</p>
-          <a class="btn btn-primary" href="https://github.com/VoxDroid/izel/releases/download/v0.7.0/izel-macos-aarch64.tar.gz">Download for macOS</a>
+          <a class="btn btn-primary" href="https://github.com/VoxDroid/izel/releases/latest/download/izel-macos-aarch64.tar.gz">Download for macOS</a>
         </article>
 
         <article class="download-card featured">
@@ -97,12 +97,12 @@
           <h3>izel-windows-x86_64.zip</h3>
           <div class="download-meta">17.5 MB &middot; MSVC x64 &middot; LLVM 17</div>
           <p style="margin:0;color:var(--ink-soft);font-size:0.88rem;">Standalone Windows x64 archive with <code>izelc.exe</code> ready to add to <code>PATH</code>.</p>
-          <a class="btn btn-primary" href="https://github.com/VoxDroid/izel/releases/download/v0.7.0/izel-windows-x86_64.zip">Download for Windows</a>
+          <a class="btn btn-primary" href="https://github.com/VoxDroid/izel/releases/latest/download/izel-windows-x86_64.zip">Download for Windows</a>
         </article>
       </div>
 
       <div style="margin-top:24px;display:flex;gap:14px;flex-wrap:wrap;align-items:center;">
-        <a class="btn btn-secondary" href="https://github.com/VoxDroid/izel/releases/download/v0.7.0/SHA256SUMS.txt">Download SHA256SUMS.txt</a>
+        <a class="btn btn-secondary" href="https://github.com/VoxDroid/izel/releases/latest/download/SHA256SUMS.txt">Download SHA256SUMS.txt</a>
         <a class="btn btn-secondary" href="https://github.com/VoxDroid/izel/releases/tag/v0.7.0" target="_blank" rel="noopener">View v0.7.0 Release Notes on GitHub &rarr;</a>
       </div>
     </div>
@@ -120,8 +120,8 @@
 
       <div class="code-block" style="margin-bottom:20px;">
         <div class="code-bar"><span>Linux / macOS — Download, Verify &amp; Run</span><button class="code-copy" type="button" data-copy>Copy</button></div>
-        <pre><code>curl -LO https://github.com/VoxDroid/izel/releases/download/v0.7.0/izel-linux-x86_64.tar.gz
-curl -LO https://github.com/VoxDroid/izel/releases/download/v0.7.0/SHA256SUMS.txt
+        <pre><code>curl -LO https://github.com/VoxDroid/izel/releases/latest/download/izel-linux-x86_64.tar.gz
+curl -LO https://github.com/VoxDroid/izel/releases/latest/download/SHA256SUMS.txt
 sha256sum -c SHA256SUMS.txt --ignore-missing
 tar -xzf izel-linux-x86_64.tar.gz
 ./izelc --version</code></pre>
@@ -241,11 +241,11 @@ cargo build --release -p izel_driver
         <div class="sitemap-col">
           <h4>Downloads</h4>
           <ul>
-            <li><a href="../downloads/">All Releases (v0.7.0)</a></li>
-            <li><a href="https://github.com/VoxDroid/izel/releases/download/v0.7.0/izel-linux-x86_64.tar.gz">Linux x86_64</a></li>
-            <li><a href="https://github.com/VoxDroid/izel/releases/download/v0.7.0/izel-macos-aarch64.tar.gz">macOS Apple Silicon</a></li>
-            <li><a href="https://github.com/VoxDroid/izel/releases/download/v0.7.0/izel-windows-x86_64.zip">Windows x86_64</a></li>
-            <li><a href="https://github.com/VoxDroid/izel/releases/download/v0.7.0/SHA256SUMS.txt">SHA256SUMS</a></li>
+            <li><a href="../downloads/">All Releases (v0.16.0)</a></li>
+            <li><a href="https://github.com/VoxDroid/izel/releases/latest/download/izel-linux-x86_64.tar.gz">Linux x86_64</a></li>
+            <li><a href="https://github.com/VoxDroid/izel/releases/latest/download/izel-macos-aarch64.tar.gz">macOS Apple Silicon</a></li>
+            <li><a href="https://github.com/VoxDroid/izel/releases/latest/download/izel-windows-x86_64.zip">Windows x86_64</a></li>
+            <li><a href="https://github.com/VoxDroid/izel/releases/latest/download/SHA256SUMS.txt">SHA256SUMS</a></li>
           </ul>
         </div>
         <div class="sitemap-col">
@@ -280,7 +280,7 @@ cargo build --release -p izel_driver
       <div class="colophon-meta">
         <span>MIT License</span>
         <span>&middot;</span>
-        <span>Izel v0.7.0</span>
+        <span>Izel v0.16.0</span>
         <span>&middot;</span>
         <span>LLVM 17 Native &amp; WebAssembly</span>
         <span>&middot;</span>
