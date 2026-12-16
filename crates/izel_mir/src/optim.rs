@@ -198,6 +198,26 @@ impl ConstFold {
                             *rv = Rvalue::Use(Operand::Constant(Constant::Bool(!*b)));
                             changed = true;
                         }
+                        Rvalue::Unary(UnOp::Not, Operand::Constant(Constant::Int(a))) => {
+                            *rv = Rvalue::Use(Operand::Constant(Constant::Int(wrap_int(!*a))));
+                            changed = true;
+                        }
+                        Rvalue::Binary(
+                            BinOp::Eq,
+                            Operand::Constant(Constant::Bool(a)),
+                            Operand::Constant(Constant::Bool(b)),
+                        ) => {
+                            *rv = Rvalue::Use(Operand::Constant(Constant::Bool(a == b)));
+                            changed = true;
+                        }
+                        Rvalue::Binary(
+                            BinOp::Ne,
+                            Operand::Constant(Constant::Bool(a)),
+                            Operand::Constant(Constant::Bool(b)),
+                        ) => {
+                            *rv = Rvalue::Use(Operand::Constant(Constant::Bool(a != b)));
+                            changed = true;
+                        }
                         _ => {}
                     }
                 }

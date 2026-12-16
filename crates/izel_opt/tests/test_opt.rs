@@ -685,3 +685,151 @@ fn algebraic_simplify_handles_identities_and_annihilators() {
         Instruction::Assign(_, Rvalue::Binary(BinOp::Add, _, _))
     ));
 }
+
+#[test]
+fn algebraic_simplify_handles_bitwise_self_shifts_and_div_rem_identities() {
+    use izel_opt::passes::AlgebraicSimplifyPass;
+
+    let mut body = MirBody::new();
+    for i in 0..11 {
+        body.locals.push(int_local(&format!("v{i}")));
+    }
+    body.locals.push(LocalData {
+        name: "flt".into(),
+        ty: Type::Prim(PrimType::F64),
+    });
+    let entry = body.entry;
+    let x = Operand::Copy(Local(0));
+    let xm = Operand::Move(Local(0));
+    let f = Operand::Copy(Local(11));
+    let zero = Operand::Constant(Constant::Int(0));
+    let one = Operand::Constant(Constant::Int(1));
+
+    body.blocks[entry].instructions = vec![
+        Instruction::Assign(
+            Local(1),
+            Rvalue::Binary(BinOp::BitXor, x.clone(), xm.clone()),
+        ),
+        Instruction::Assign(
+            Local(2),
+            Rvalue::Binary(BinOp::BitAnd, x.clone(), x.clone()),
+        ),
+        Instruction::Assign(Local(3), Rvalue::Binary(BinOp::BitOr, x.clone(), x.clone())),
+        Instruction::Assign(Local(4), Rvalue::Binary(BinOp::Sub, x.clone(), x.clone())),
+        Instruction::Assign(
+            Local(5),
+            Rvalue::Binary(BinOp::Shl, x.clone(), zero.clone()),
+        ),
+        Instruction::Assign(
+            Local(6),
+            Rvalue::Binary(BinOp::Shr, x.clone(), zero.clone()),
+        ),
+        Instruction::Assign(Local(7), Rvalue::Binary(BinOp::Div, x.clone(), one.clone())),
+        Instruction::Assign(Local(8), Rvalue::Binary(BinOp::Rem, x.clone(), one.clone())),
+        // Float self-sub must NOT fold to integer 0 (NaN - NaN != 0)
+        Instruction::Assign(Local(11), Rvalue::Binary(BinOp::Sub, f.clone(), f.clone())),
+    ];
+
+    assert!(AlgebraicSimplifyPass.run(&mut body));
+    let instrs = &body.blocks[entry].instructions;
+    assert!(matches!(
+        &instrs[0],
+        Instruction::Assign(Local(1), Rvalue::Use(Operand::Constant(Constant::Int(0))))
+    ));
+    assert!(matches!(
+        &instrs[1],
+        Instruction::Assign(Local(2), Rvalue::Use(Operand::Copy(Local(0))))
+    ));
+    assert!(matches!(
+        &instrs[2],
+        Instruction::Assign(Local(3), Rvalue::Use(Operand::Copy(Local(0))))
+    ));
+    assert!(matches!(
+        &instrs[3],
+        Instruction::Assign(Local(4), Rvalue::Use(Operand::Constant(Constant::Int(0))))
+    ));
+    assert!(matches!(
+        &instrs[4],
+        Instruction::Assign(Local(5), Rvalue::Use(Operand::Copy(Local(0))))
+    ));
+    assert!(matches!(
+        &instrs[5],
+        Instruction::Assign(Local(6), Rvalue::Use(Operand::Copy(Local(0))))
+    ));
+    assert!(matches!(
+        &instrs[6],
+        Instruction::Assign(Local(7), Rvalue::Use(Operand::Copy(Local(0))))
+    ));
+    assert!(matches!(
+        &instrs[7],
+        Instruction::Assign(Local(8), Rvalue::Use(Operand::Constant(Constant::Int(0))))
+    ));
+    assert!(matches!(
+        &instrs[8],
+        Instruction::Assign(Local(11), Rvalue::Binary(BinOp::Sub, _, _))
+    ));
+}
+
+#[test]
+fn const_fold_handles_int_bitwise_not_and_bool_eq_ne() {
+    let mut body = MirBody::new();
+    body.locals.push(LocalData {
+        name: "u8_val".into(),
+        ty: Type::Prim(PrimType::U8),
+    });
+    body.locals.push(LocalData {
+        name: "eq_b".into(),
+        ty: Type::Prim(PrimType::Bool),
+    });
+    body.locals.push(LocalData {
+        name: "ne_b".into(),
+        ty: Type::Prim(PrimType::Bool),
+    });
+    let entry = body.entry;
+    body.blocks[entry].instructions = vec![
+        Instruction::Assign(
+            Local(0),
+            Rvalue::Unary(UnOp::Not, Operand::Constant(Constant::Int(0x0F))),
+        ),
+        Instruction::Assign(
+            Local(1),
+            Rvalue::Binary(
+                BinOp::Eq,
+                Operand::Constant(Constant::Bool(true)),
+                Operand::Constant(Constant::Bool(false)),
+            ),
+        ),
+        Instruction::Assign(
+            Local(2),
+            Rvalue::Binary(
+                BinOp::Ne,
+                Operand::Constant(Constant::Bool(true)),
+                Operand::Constant(Constant::Bool(false)),
+            ),
+        ),
+    ];
+
+    assert!(ConstFold::run_changed(&mut body));
+    let instrs = &body.blocks[entry].instructions;
+    assert!(matches!(
+        &instrs[0],
+        Instruction::Assign(
+            Local(0),
+            Rvalue::Use(Operand::Constant(Constant::Int(0xF0)))
+        )
+    ));
+    assert!(matches!(
+        &instrs[1],
+        Instruction::Assign(
+            Local(1),
+            Rvalue::Use(Operand::Constant(Constant::Bool(false)))
+        )
+    ));
+    assert!(matches!(
+        &instrs[2],
+        Instruction::Assign(
+            Local(2),
+            Rvalue::Use(Operand::Constant(Constant::Bool(true)))
+        )
+    ));
+}
