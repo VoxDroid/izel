@@ -1182,7 +1182,7 @@ impl Backend {
             "path_is_hidden" => Some("forge path_is_hidden(p: str) -> bool (std/path)"),
             "path_depth" => Some("forge path_depth(p: str) -> int (std/path)"),
             "fnv1a_32_init" => Some("forge fnv1a_32_init() -> int (std/hash)"),
-            "fnv1a_32_step" => Some("forge fnv1a_32_step(h: int, b: int) -> int (std/hash)"),
+            "fnv1a_32_step" => Some("forge fnv1a_32_step(h: int, byte: int) -> int (std/hash)"),
             "fnv1a_32_str" => Some("forge fnv1a_32_str(s: str) -> int (std/hash)"),
             "djb2_str" => Some("forge djb2_str(s: str) -> int (std/hash)"),
             "sdbm_str" => Some("forge sdbm_str(s: str) -> int (std/hash)"),

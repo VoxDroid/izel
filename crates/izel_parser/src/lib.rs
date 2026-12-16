@@ -1114,7 +1114,6 @@ impl Parser {
                         | TokenKind::Impl
                         | TokenKind::Ward
                         | TokenKind::Draw
-                        | TokenKind::Bind
                         | TokenKind::While
                         | TokenKind::Loop
                         | TokenKind::Each
@@ -2284,5 +2283,11 @@ forge main() -> i32 {
         let mut kw_counts = Vec::new();
         find_give_nodes(&tree_kw, &mut kw_counts);
         assert_eq!(kw_counts, vec![0, 1]);
+
+        // 5. give bind |x| x + 1 must still parse bind closure as the return expression
+        let tree_bind = parse_src("forge make_adder() { give bind |x| x + 1 }");
+        let mut bind_counts = Vec::new();
+        find_give_nodes(&tree_bind, &mut bind_counts);
+        assert_eq!(bind_counts, vec![1]);
     }
 }
