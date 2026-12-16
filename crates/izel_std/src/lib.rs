@@ -610,11 +610,14 @@ mod tests {
         let env_mod =
             fs::read_to_string(repo_root.join("std/env.iz")).expect("failed to read std/env.iz");
         for sym in [
+            "forge env_free_str(",
             "forge env_get(",
             "forge env_has(",
             "forge env_has_bool(",
             "forge env_set(",
+            "forge env_set_ok(",
             "forge env_unset(",
+            "forge env_unset_ok(",
             "forge env_cwd(",
             "forge env_temp_dir(",
             "forge env_argc(",
@@ -626,7 +629,10 @@ mod tests {
         let path_mod =
             fs::read_to_string(repo_root.join("std/path.iz")).expect("failed to read std/path.iz");
         for sym in [
+            "forge path_is_sep(",
             "forge path_is_abs(",
+            "forge path_is_rel(",
+            "forge path_trimmed_len(",
             "forge path_basename_offset(",
             "forge path_dirname_len(",
             "forge path_ext_offset(",

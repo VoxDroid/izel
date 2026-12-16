@@ -833,3 +833,49 @@ fn const_fold_handles_int_bitwise_not_and_bool_eq_ne() {
         )
     ));
 }
+
+#[test]
+fn algebraic_simplify_skips_non_integer_destinations() {
+    let mut body = MirBody::new();
+    body.locals.push(LocalData {
+        name: "b".into(),
+        ty: Type::Prim(PrimType::Bool),
+    });
+    body.locals.push(LocalData {
+        name: "f".into(),
+        ty: Type::Prim(PrimType::F64),
+    });
+    body.locals.push(LocalData {
+        name: "b_out".into(),
+        ty: Type::Prim(PrimType::Bool),
+    });
+    body.locals.push(LocalData {
+        name: "f_out".into(),
+        ty: Type::Prim(PrimType::F64),
+    });
+    let entry = body.entry;
+    body.blocks[entry].instructions = vec![
+        Instruction::Assign(
+            Local(2),
+            Rvalue::Binary(
+                BinOp::BitXor,
+                Operand::Copy(Local(0)),
+                Operand::Copy(Local(0)),
+            ),
+        ),
+        Instruction::Assign(
+            Local(3),
+            Rvalue::Binary(
+                BinOp::Mul,
+                Operand::Copy(Local(1)),
+                Operand::Constant(Constant::Int(0)),
+            ),
+        ),
+    ];
+
+    let changed = izel_opt::passes::AlgebraicSimplifyPass.run(&mut body);
+    assert!(
+        !changed,
+        "AlgebraicSimplifyPass must not rewrite non-integer locals"
+    );
+}

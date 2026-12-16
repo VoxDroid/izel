@@ -12,37 +12,48 @@ forge path_is_ascii_alpha(b: int) -> bool {
     give (b >= 65 && b <= 90) || (b >= 97 && b <= 122)
 }
 
-// Returns true if the path is absolute (POSIX leading '/' or Windows drive prefix 'C:\' / 'C:/').
-forge path_is_abs(p: str) -> bool {
-    let n = path_str_len(p)
-    given n == 0 {
-        give false
-    }
-    given path_is_sep(path_byte_at(p, 0)) {
-        give true
-    }
-    given n >= 3 && path_is_ascii_alpha(path_byte_at(p, 0)) && path_byte_at(p, 1) == 58 && path_is_sep(path_byte_at(p, 2)) {
-        give true
-    }
-    give false
+forge path_has_win_drive_root(p: str, n: int) -> bool {
+    give n >= 3 && path_is_ascii_alpha(path_byte_at(p, 0)) && path_byte_at(p, 1) == 58 && path_is_sep(path_byte_at(p, 2))
 }
 
-// Returns the effective length excluding trailing path separators (preserving root "/").
+// Returns true if the path is absolute (Unix '/' or Windows '\' / drive 'C:\' or 'C:/').
+forge path_is_abs(p: str) -> bool {
+    let n = path_str_len(p)
+    given n <= 0 {
+        give false
+    }
+    let b0 = path_byte_at(p, 0)
+    given path_is_sep(b0) {
+        give true
+    }
+    give path_has_win_drive_root(p, n)
+}
+
+// Returns true if the path is relative.
+forge path_is_rel(p: str) -> bool {
+    give !path_is_abs(p)
+}
+
+// Length of the path excluding trailing separators, preserving root '/' and Windows drive root 'C:\'.
 forge path_trimmed_len(p: str) -> int {
     let ~n = path_str_len(p)
-    while n > 1 && path_is_sep(path_byte_at(p, n - 1)) {
+    let min_len = given path_has_win_drive_root(p, n) { 3 } else { 1 }
+    while n > min_len && path_is_sep(path_byte_at(p, n - 1)) {
         n -= 1
     }
     give n
 }
 
-// Returns the byte offset where the final path component (basename) begins.
+// Byte offset of the final path component (basename), or 0 when there is no separator.
 forge path_basename_offset(p: str) -> int {
     let n = path_trimmed_len(p)
-    given n == 0 {
+    given n <= 0 {
         give 0
     }
     given n == 1 && path_is_sep(path_byte_at(p, 0)) {
+        give 0
+    }
+    given n == 3 && path_has_win_drive_root(p, n) {
         give 0
     }
     let ~i = n - 1
@@ -55,27 +66,40 @@ forge path_basename_offset(p: str) -> int {
     give 0
 }
 
-// Returns the byte length of the parent directory prefix (0 if no directory component, 1 for root "/foo").
+// Byte length of the parent directory prefix (0 if there is no parent directory).
 forge path_dirname_len(p: str) -> int {
-    let base = path_basename_offset(p)
-    given base == 0 {
+    let n = path_trimmed_len(p)
+    given n <= 1 {
         give 0
     }
-    let ~end = base - 1
-    while end > 0 && path_is_sep(path_byte_at(p, end - 1)) {
-        end -= 1
+    given n == 3 && path_has_win_drive_root(p, n) {
+        give 0
     }
-    given end == 0 {
-        give 1
+    let ~i = n - 1
+    while i >= 0 {
+        given path_is_sep(path_byte_at(p, i)) {
+            given i == 0 {
+                give 1
+            }
+            given i == 2 && path_has_win_drive_root(p, n) {
+                give 3
+            }
+            give i
+        }
+        i -= 1
     }
-    give end
+    give 0
 }
 
-// Returns the byte offset of the last '.' in the basename, or -1 if none (ignoring a leading dot).
+// Byte offset of the final extension dot '.' within the basename, or -1 if none.
+// Leading dotfiles like '.gitignore' and parent dir '..' have no extension (-1).
 forge path_ext_offset(p: str) -> int {
     let n = path_trimmed_len(p)
     let base = path_basename_offset(p)
     given n <= base + 1 {
+        give -1
+    }
+    given n - base == 2 && path_byte_at(p, base) == 46 && path_byte_at(p, base + 1) == 46 {
         give -1
     }
     let ~i = n - 1
@@ -92,7 +116,7 @@ forge path_has_ext(p: str) -> bool {
     give path_ext_offset(p) >= 0
 }
 
-// Returns the byte length of the filename stem (basename excluding extension).
+// Byte length of the file stem (basename without final extension).
 forge path_stem_len(p: str) -> int {
     let n = path_trimmed_len(p)
     let base = path_basename_offset(p)
@@ -106,18 +130,18 @@ forge path_stem_len(p: str) -> int {
     give ext - base
 }
 
-// Returns true if the basename starts with '.' and is not "." or "..".
+// Returns true if the final component starts with '.' (excluding '.' and '..').
 forge path_is_hidden(p: str) -> bool {
     let n = path_trimmed_len(p)
     let base = path_basename_offset(p)
-    let blen = n - base
-    given blen <= 1 {
+    let len = n - base
+    given len <= 1 {
         give false
     }
     given path_byte_at(p, base) != 46 {
         give false
     }
-    given blen == 2 && path_byte_at(p, base + 1) == 46 {
+    given len == 2 && path_byte_at(p, base + 1) == 46 {
         give false
     }
     give true
@@ -126,9 +150,9 @@ forge path_is_hidden(p: str) -> bool {
 // Counts non-empty path segments separated by '/' or '\'.
 forge path_depth(p: str) -> int {
     let n = path_str_len(p)
-    let ~i = 0
     let ~count = 0
     let ~in_seg = false
+    let ~i = 0
     while i < n {
         given path_is_sep(path_byte_at(p, i)) {
             in_seg = false

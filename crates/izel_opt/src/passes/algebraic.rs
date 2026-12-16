@@ -13,14 +13,16 @@ impl AlgebraicSimplifyPass {
     }
 
     fn simplify_rvalue(rvalue: &Rvalue, is_int_dst: bool) -> Option<Rvalue> {
+        if !is_int_dst {
+            return None;
+        }
         let Rvalue::Binary(op, lhs, rhs) = rvalue else {
             return None;
         };
         if Self::same_local(lhs, rhs) {
             match op {
-                BinOp::BitXor => return Some(Rvalue::Use(Operand::Constant(Constant::Int(0)))),
-                BinOp::Sub if is_int_dst => {
-                    return Some(Rvalue::Use(Operand::Constant(Constant::Int(0))))
+                BinOp::BitXor | BinOp::Sub => {
+                    return Some(Rvalue::Use(Operand::Constant(Constant::Int(0))));
                 }
                 BinOp::BitAnd | BinOp::BitOr => return Some(Rvalue::Use(lhs.clone())),
                 _ => {}
@@ -40,7 +42,7 @@ impl AlgebraicSimplifyPass {
             | (BinOp::Mul | BinOp::BitAnd, Operand::Constant(Constant::Int(0)), _) => {
                 Some(Rvalue::Use(Operand::Constant(Constant::Int(0))))
             }
-            (BinOp::Rem, _, Operand::Constant(Constant::Int(1))) if is_int_dst => {
+            (BinOp::Rem, _, Operand::Constant(Constant::Int(1))) => {
                 Some(Rvalue::Use(Operand::Constant(Constant::Int(0))))
             }
             _ => None,

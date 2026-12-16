@@ -1087,11 +1087,42 @@ impl Parser {
             }
             TokenKind::Give => {
                 children.push(SyntaxElement::Token(self.bump())); // give
-                children.extend(self.eat_trivia());
-                if !matches!(
+                let trivia = self.eat_trivia();
+                let had_newline = trivia.iter().any(|el| match el {
+                    SyntaxElement::Token(tok) => {
+                        let start = tok.span.lo.0 as usize;
+                        let end = tok.span.hi.0 as usize;
+                        self.source
+                            .get(start..end)
+                            .map(|txt| txt.contains('\n') || txt.contains('\r'))
+                            .unwrap_or(false)
+                    }
+                    _ => false,
+                });
+                children.extend(trivia);
+                let is_stmt_or_decl_boundary = matches!(
                     self.current_kind(),
-                    TokenKind::CloseBrace | TokenKind::Semicolon | TokenKind::Eof
-                ) {
+                    TokenKind::CloseBrace
+                        | TokenKind::Semicolon
+                        | TokenKind::Eof
+                        | TokenKind::Let
+                        | TokenKind::Give
+                        | TokenKind::Forge
+                        | TokenKind::Shape
+                        | TokenKind::Scroll
+                        | TokenKind::Weave
+                        | TokenKind::Impl
+                        | TokenKind::Ward
+                        | TokenKind::Draw
+                        | TokenKind::Bind
+                        | TokenKind::While
+                        | TokenKind::Loop
+                        | TokenKind::Each
+                        | TokenKind::Break
+                        | TokenKind::Next
+                        | TokenKind::Else
+                );
+                if !had_newline && !is_stmt_or_decl_boundary {
                     children.push(SyntaxElement::Node(self.parse_expr(Precedence::None)));
                     children.extend(self.eat_trivia());
                 }
@@ -2183,5 +2214,75 @@ forge main() -> i32 {
             forge_count, 2,
             "both forges should parse after bare void give"
         );
+    }
+
+    #[test]
+    fn bare_void_give_handles_semicolon_eof_newline_and_stmt_keywords() {
+        fn parse_src(src: &str) -> SyntaxNode {
+            let mut lexer = izel_lexer::Lexer::new(src, izel_span::SourceId(0));
+            let mut tokens = Vec::new();
+            loop {
+                let t = lexer.next_token();
+                let done = t.kind == TokenKind::Eof;
+                tokens.push(t);
+                if done {
+                    break;
+                }
+            }
+            let mut parser = Parser::new(tokens, src.to_string());
+            parser.parse_source_file()
+        }
+
+        fn find_give_nodes(node: &SyntaxNode, out: &mut Vec<usize>) {
+            if node.kind == NodeKind::GiveStmt {
+                let expr_nodes = node
+                    .children
+                    .iter()
+                    .filter(|el| matches!(el, SyntaxElement::Node(_)))
+                    .count();
+                out.push(expr_nodes);
+            }
+            for child in &node.children {
+                if let SyntaxElement::Node(n) = child {
+                    find_give_nodes(n, out);
+                }
+            }
+        }
+
+        // 1. give;
+        let tree_semi = parse_src("forge a() { give; } forge b() -> int { give 1 }");
+        let forges_semi = tree_semi
+            .children
+            .iter()
+            .filter(|el| matches!(el, SyntaxElement::Node(n) if n.kind == NodeKind::ForgeDecl))
+            .count();
+        assert_eq!(forges_semi, 2);
+        let mut semi_counts = Vec::new();
+        find_give_nodes(&tree_semi, &mut semi_counts);
+        assert_eq!(semi_counts, vec![0, 1]);
+
+        // 2. give at EOF
+        let tree_eof = parse_src("forge a() { give");
+        let mut eof_counts = Vec::new();
+        find_give_nodes(&tree_eof, &mut eof_counts);
+        assert_eq!(eof_counts, vec![0]);
+
+        // 3. give followed by newline + expression stmt (must NOT absorb foo())
+        let tree_nl = parse_src("forge a() {\n    give\n    foo()\n}\n");
+        let mut nl_counts = Vec::new();
+        find_give_nodes(&tree_nl, &mut nl_counts);
+        assert_eq!(nl_counts, vec![0]);
+
+        // 4. give followed by let stmt on same line (recovery)
+        let tree_kw = parse_src("forge a() { give let x = 1 } forge b() -> int { give 2 }");
+        let forges_kw = tree_kw
+            .children
+            .iter()
+            .filter(|el| matches!(el, SyntaxElement::Node(n) if n.kind == NodeKind::ForgeDecl))
+            .count();
+        assert_eq!(forges_kw, 2);
+        let mut kw_counts = Vec::new();
+        find_give_nodes(&tree_kw, &mut kw_counts);
+        assert_eq!(kw_counts, vec![0, 1]);
     }
 }

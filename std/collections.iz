@@ -141,7 +141,10 @@ forge vec_free(v: ptr) {
 }
 
 forge map_hash_bucket(key: int, cap: int) -> int {
-    let h = (key * 2654435761) & 2147483647
+    given cap <= 0 {
+        give 0
+    }
+    let h = (key * -1640531535) & 2147483647
     give h % cap
 }
 
@@ -313,7 +316,10 @@ forge map_hash_str_key(key: str) -> int {
     give h
 }
 
-// String-key convenience wrappers backed by 32-bit FNV-1a hashing into IntMap.
+// Hashed-key convenience wrappers into IntMap using 32-bit FNV-1a.
+// WARNING: Original string keys are NOT stored or compared for equality — distinct
+// strings with equal 32-bit FNV-1a hashes will collide, and callers must not mix
+// raw integer keys with *_str keys in the same IntMap.
 forge map_put_str(m: ptr, key: str, val: int) -> bool {
     give map_put(m, map_hash_str_key(key), val)
 }

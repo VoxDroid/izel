@@ -446,6 +446,13 @@ pub extern "C" fn izel_io_read_stdin_float() -> f64 {
     read_stdin_float_from(&mut lock)
 }
 
+fn env_overlay() -> &'static std::sync::Mutex<std::collections::HashMap<String, Option<String>>> {
+    static ENV_OVERLAY: std::sync::OnceLock<
+        std::sync::Mutex<std::collections::HashMap<String, Option<String>>>,
+    > = std::sync::OnceLock::new();
+    ENV_OVERLAY.get_or_init(|| std::sync::Mutex::new(std::collections::HashMap::new()))
+}
+
 fn is_valid_env_key(key: &str) -> bool {
     !key.is_empty() && !key.contains('=') && !key.contains('\0')
 }
@@ -459,13 +466,27 @@ pub extern "C" fn izel_env_get(name: *const c_char) -> *mut c_char {
         set_io_last_status(-1);
         return alloc_runtime_string("");
     }
-    match std::env::var(&name) {
-        Ok(val) => {
-            set_io_last_status(0);
-            alloc_runtime_string(&val)
+    if let Ok(map) = env_overlay().lock() {
+        if let Some(entry) = map.get(&name) {
+            return match entry {
+                Some(val) => {
+                    set_io_last_status(0);
+                    alloc_runtime_string(val)
+                }
+                None => {
+                    set_io_last_status(2);
+                    alloc_runtime_string("")
+                }
+            };
         }
-        Err(_) => {
-            set_io_last_status(1);
+    }
+    match std::env::var_os(&name) {
+        Some(val) => {
+            set_io_last_status(0);
+            alloc_runtime_string(&val.to_string_lossy())
+        }
+        None => {
+            set_io_last_status(2);
             alloc_runtime_string("")
         }
     }
@@ -479,6 +500,12 @@ pub extern "C" fn izel_env_has(name: *const c_char) -> i32 {
     if !is_valid_env_key(&name) {
         set_io_last_status(-1);
         return 0;
+    }
+    if let Ok(map) = env_overlay().lock() {
+        if let Some(entry) = map.get(&name) {
+            set_io_last_status(0);
+            return if entry.is_some() { 1 } else { 0 };
+        }
     }
     if std::env::var_os(&name).is_some() {
         set_io_last_status(0);
@@ -498,9 +525,14 @@ pub extern "C" fn izel_env_set(name: *const c_char, value: *const c_char) -> i32
         set_io_last_status(-1);
         return -1;
     }
-    std::env::set_var(&name, &value);
-    set_io_last_status(0);
-    0
+    if let Ok(mut map) = env_overlay().lock() {
+        map.insert(name, Some(value));
+        set_io_last_status(0);
+        0
+    } else {
+        set_io_last_status(-1);
+        -1
+    }
 }
 
 pub extern "C" fn izel_env_unset(name: *const c_char) -> i32 {
@@ -512,9 +544,14 @@ pub extern "C" fn izel_env_unset(name: *const c_char) -> i32 {
         set_io_last_status(-1);
         return -1;
     }
-    std::env::remove_var(&name);
-    set_io_last_status(0);
-    0
+    if let Ok(mut map) = env_overlay().lock() {
+        map.insert(name, None);
+        set_io_last_status(0);
+        0
+    } else {
+        set_io_last_status(-1);
+        -1
+    }
 }
 
 pub extern "C" fn izel_env_cwd() -> *mut c_char {
@@ -8270,6 +8307,10 @@ mod tests {
             codegen.get_izel_env_temp_dir()?,
             codegen.get_izel_env_temp_dir()?
         );
+        codegen
+            .module
+            .verify()
+            .map_err(|e| anyhow!("LLVM module verify failed: {}", e.to_string()))?;
         Ok(())
     }
 }
