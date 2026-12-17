@@ -572,6 +572,66 @@ pub extern "C" fn izel_env_temp_dir() -> *mut c_char {
     alloc_runtime_string(&std::env::temp_dir().to_string_lossy())
 }
 
+static RT_MONO_START: std::sync::OnceLock<std::time::Instant> = std::sync::OnceLock::new();
+static RT_RAND_STATE: std::sync::atomic::AtomicU64 =
+    std::sync::atomic::AtomicU64::new(0x9E37_79B9_7F4A_7C15);
+
+fn mono_elapsed() -> std::time::Duration {
+    RT_MONO_START.get_or_init(std::time::Instant::now).elapsed()
+}
+
+pub extern "C" fn izel_time_now_secs() -> i64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_secs() as i64)
+        .unwrap_or(0)
+}
+
+pub extern "C" fn izel_time_mono_ms() -> i64 {
+    mono_elapsed().as_millis() as i64
+}
+
+pub extern "C" fn izel_time_mono_us() -> i64 {
+    mono_elapsed().as_micros() as i64
+}
+
+pub extern "C" fn izel_time_sleep_ms(ms: i64) -> i32 {
+    if ms > 0 {
+        std::thread::sleep(std::time::Duration::from_millis(ms as u64));
+    }
+    0
+}
+
+pub extern "C" fn izel_rand_seed(seed: i64) -> i32 {
+    let raw = seed as u64;
+    let normalized = if raw == 0 { 0x9E37_79B9_7F4A_7C15 } else { raw };
+    RT_RAND_STATE.store(normalized, std::sync::atomic::Ordering::SeqCst);
+    0
+}
+
+pub extern "C" fn izel_rand_next() -> i64 {
+    let mut current = RT_RAND_STATE.load(std::sync::atomic::Ordering::SeqCst);
+    loop {
+        let mut x = if current == 0 {
+            0x9E37_79B9_7F4A_7C15
+        } else {
+            current
+        };
+        x ^= x >> 12;
+        x ^= x << 25;
+        x ^= x >> 27;
+        match RT_RAND_STATE.compare_exchange_weak(
+            current,
+            x,
+            std::sync::atomic::Ordering::SeqCst,
+            std::sync::atomic::Ordering::SeqCst,
+        ) {
+            Ok(_) => return x.wrapping_mul(0x2545_F491_4F6C_DD1D) as i64,
+            Err(actual) => current = actual,
+        }
+    }
+}
+
 thread_local! {
     static RT_VECS: RefCell<Vec<Vec<i32>>> = const { RefCell::new(Vec::new()) };
     static RT_MAPS: RefCell<Vec<std::collections::HashMap<usize, usize>>> = const { RefCell::new(Vec::new()) };
@@ -2512,6 +2572,72 @@ impl<'ctx, 'a> Codegen<'ctx, 'a> {
                     .into_pointer_value();
                 self.builder.build_return(Some(&tmp))?;
             }
+            "time_now_secs" => {
+                let rt = self.get_izel_time_now_secs()?;
+                let call = self.builder.build_call(rt, &[], "rt_time_now_secs")?;
+                let val = call
+                    .try_as_basic_value()
+                    .left()
+                    .expect("izel_time_now_secs did not return i64")
+                    .into_int_value();
+                self.builder.build_return(Some(&val))?;
+            }
+            "time_mono_ms" => {
+                let rt = self.get_izel_time_mono_ms()?;
+                let call = self.builder.build_call(rt, &[], "rt_time_mono_ms")?;
+                let val = call
+                    .try_as_basic_value()
+                    .left()
+                    .expect("izel_time_mono_ms did not return i64")
+                    .into_int_value();
+                self.builder.build_return(Some(&val))?;
+            }
+            "time_mono_us" => {
+                let rt = self.get_izel_time_mono_us()?;
+                let call = self.builder.build_call(rt, &[], "rt_time_mono_us")?;
+                let val = call
+                    .try_as_basic_value()
+                    .left()
+                    .expect("izel_time_mono_us did not return i64")
+                    .into_int_value();
+                self.builder.build_return(Some(&val))?;
+            }
+            "time_sleep_ms" => {
+                let ms = function.get_nth_param(0).unwrap().into_int_value();
+                let rt = self.get_izel_time_sleep_ms()?;
+                let call = self
+                    .builder
+                    .build_call(rt, &[ms.into()], "rt_time_sleep_ms")?;
+                let status = call
+                    .try_as_basic_value()
+                    .left()
+                    .expect("izel_time_sleep_ms did not return a status code")
+                    .into_int_value();
+                self.builder.build_return(Some(&status))?;
+            }
+            "rand_seed" => {
+                let seed = function.get_nth_param(0).unwrap().into_int_value();
+                let rt = self.get_izel_rand_seed()?;
+                let call = self
+                    .builder
+                    .build_call(rt, &[seed.into()], "rt_rand_seed")?;
+                let status = call
+                    .try_as_basic_value()
+                    .left()
+                    .expect("izel_rand_seed did not return a status code")
+                    .into_int_value();
+                self.builder.build_return(Some(&status))?;
+            }
+            "rand_next" => {
+                let rt = self.get_izel_rand_next()?;
+                let call = self.builder.build_call(rt, &[], "rt_rand_next")?;
+                let val = call
+                    .try_as_basic_value()
+                    .left()
+                    .expect("izel_rand_next did not return i64")
+                    .into_int_value();
+                self.builder.build_return(Some(&val))?;
+            }
             "io_list_dir" => {
                 let path = function.get_nth_param(0).unwrap().into_pointer_value();
                 let rt = self.get_izel_io_list_dir()?;
@@ -4058,6 +4184,66 @@ impl<'ctx, 'a> Codegen<'ctx, 'a> {
         Ok(self.module.add_function("izel_env_temp_dir", fn_type, None))
     }
 
+    fn get_izel_time_now_secs(&self) -> Result<FunctionValue<'ctx>> {
+        if let Some(f) = self.module.get_function("izel_time_now_secs") {
+            return Ok(f);
+        }
+        let i64_type = self.context.i64_type();
+        let fn_type = i64_type.fn_type(&[], false);
+        Ok(self
+            .module
+            .add_function("izel_time_now_secs", fn_type, None))
+    }
+
+    fn get_izel_time_mono_ms(&self) -> Result<FunctionValue<'ctx>> {
+        if let Some(f) = self.module.get_function("izel_time_mono_ms") {
+            return Ok(f);
+        }
+        let i64_type = self.context.i64_type();
+        let fn_type = i64_type.fn_type(&[], false);
+        Ok(self.module.add_function("izel_time_mono_ms", fn_type, None))
+    }
+
+    fn get_izel_time_mono_us(&self) -> Result<FunctionValue<'ctx>> {
+        if let Some(f) = self.module.get_function("izel_time_mono_us") {
+            return Ok(f);
+        }
+        let i64_type = self.context.i64_type();
+        let fn_type = i64_type.fn_type(&[], false);
+        Ok(self.module.add_function("izel_time_mono_us", fn_type, None))
+    }
+
+    fn get_izel_time_sleep_ms(&self) -> Result<FunctionValue<'ctx>> {
+        if let Some(f) = self.module.get_function("izel_time_sleep_ms") {
+            return Ok(f);
+        }
+        let i64_type = self.context.i64_type();
+        let i32_type = self.context.i32_type();
+        let fn_type = i32_type.fn_type(&[i64_type.into()], false);
+        Ok(self
+            .module
+            .add_function("izel_time_sleep_ms", fn_type, None))
+    }
+
+    fn get_izel_rand_seed(&self) -> Result<FunctionValue<'ctx>> {
+        if let Some(f) = self.module.get_function("izel_rand_seed") {
+            return Ok(f);
+        }
+        let i64_type = self.context.i64_type();
+        let i32_type = self.context.i32_type();
+        let fn_type = i32_type.fn_type(&[i64_type.into()], false);
+        Ok(self.module.add_function("izel_rand_seed", fn_type, None))
+    }
+
+    fn get_izel_rand_next(&self) -> Result<FunctionValue<'ctx>> {
+        if let Some(f) = self.module.get_function("izel_rand_next") {
+            return Ok(f);
+        }
+        let i64_type = self.context.i64_type();
+        let fn_type = i64_type.fn_type(&[], false);
+        Ok(self.module.add_function("izel_rand_next", fn_type, None))
+    }
+
     fn get_snprintf(&self) -> Result<FunctionValue<'ctx>> {
         if let Some(f) = self.module.get_function("snprintf") {
             return Ok(f);
@@ -4484,6 +4670,24 @@ impl<'ctx, 'a> Codegen<'ctx, 'a> {
         if let Some(f) = self.module.get_function("izel_env_temp_dir") {
             execution_engine.add_global_mapping(&f, izel_env_temp_dir as *const () as usize);
         }
+        if let Some(f) = self.module.get_function("izel_time_now_secs") {
+            execution_engine.add_global_mapping(&f, izel_time_now_secs as *const () as usize);
+        }
+        if let Some(f) = self.module.get_function("izel_time_mono_ms") {
+            execution_engine.add_global_mapping(&f, izel_time_mono_ms as *const () as usize);
+        }
+        if let Some(f) = self.module.get_function("izel_time_mono_us") {
+            execution_engine.add_global_mapping(&f, izel_time_mono_us as *const () as usize);
+        }
+        if let Some(f) = self.module.get_function("izel_time_sleep_ms") {
+            execution_engine.add_global_mapping(&f, izel_time_sleep_ms as *const () as usize);
+        }
+        if let Some(f) = self.module.get_function("izel_rand_seed") {
+            execution_engine.add_global_mapping(&f, izel_rand_seed as *const () as usize);
+        }
+        if let Some(f) = self.module.get_function("izel_rand_next") {
+            execution_engine.add_global_mapping(&f, izel_rand_next as *const () as usize);
+        }
         let rt_mappings: &[(&str, usize)] = &[
             ("_iz_Vec::new", izel_rt_vec_new as *const () as usize),
             ("_iz_push", izel_rt_vec_push as *const () as usize),
@@ -4539,6 +4743,8 @@ impl<'ctx, 'a> Codegen<'ctx, 'a> {
                 if !name.starts_with("llvm.")
                     && !name.starts_with("izel_io_")
                     && !name.starts_with("izel_env_")
+                    && !name.starts_with("izel_time_")
+                    && !name.starts_with("izel_rand_")
                     && !is_rt_mapped
                     && !KNOWN_C_SYMBOLS.contains(&name.as_ref())
                 {
@@ -8307,6 +8513,111 @@ mod tests {
             codegen.get_izel_env_temp_dir()?,
             codegen.get_izel_env_temp_dir()?
         );
+        codegen
+            .module
+            .verify()
+            .map_err(|e| anyhow!("LLVM module verify failed: {}", e.to_string()))?;
+        Ok(())
+    }
+
+    #[test]
+    fn time_and_rand_intrinsics_emit_llvm_ir_and_reuse_decls() -> Result<()> {
+        let context = Context::create();
+        let mut codegen = Codegen::new(&context, "test_time_rand", "");
+        let mir_bodies = HashMap::new();
+        let items = vec![
+            HirItem::Forge(Box::new(intrinsic_forge(
+                920,
+                "t_now",
+                "time_now_secs",
+                vec![],
+                Type::Prim(PrimType::I64),
+            ))),
+            HirItem::Forge(Box::new(intrinsic_forge(
+                921,
+                "t_ms",
+                "time_mono_ms",
+                vec![],
+                Type::Prim(PrimType::I64),
+            ))),
+            HirItem::Forge(Box::new(intrinsic_forge(
+                922,
+                "t_us",
+                "time_mono_us",
+                vec![],
+                Type::Prim(PrimType::I64),
+            ))),
+            HirItem::Forge(Box::new(intrinsic_forge(
+                923,
+                "t_sleep",
+                "time_sleep_ms",
+                vec![param(926, "ms", Type::Prim(PrimType::I64))],
+                Type::Prim(PrimType::I32),
+            ))),
+            HirItem::Forge(Box::new(intrinsic_forge(
+                924,
+                "r_seed",
+                "rand_seed",
+                vec![param(927, "seed", Type::Prim(PrimType::I64))],
+                Type::Prim(PrimType::I32),
+            ))),
+            HirItem::Forge(Box::new(intrinsic_forge(
+                925,
+                "r_next",
+                "rand_next",
+                vec![],
+                Type::Prim(PrimType::I64),
+            ))),
+        ];
+
+        codegen.gen_module(&HirModule { items }, &mir_bodies)?;
+        let ir = codegen.module.print_to_string().to_string();
+        assert!(ir.contains("declare i64 @izel_time_now_secs()"));
+        assert!(ir.contains("declare i64 @izel_time_mono_ms()"));
+        assert!(ir.contains("declare i64 @izel_time_mono_us()"));
+        assert!(ir.contains("declare i32 @izel_time_sleep_ms(i64)"));
+        assert!(ir.contains("declare i32 @izel_rand_seed(i64)"));
+        assert!(ir.contains("declare i64 @izel_rand_next()"));
+
+        assert_eq!(
+            codegen.get_izel_time_now_secs()?,
+            codegen.get_izel_time_now_secs()?
+        );
+        assert_eq!(
+            codegen.get_izel_time_mono_ms()?,
+            codegen.get_izel_time_mono_ms()?
+        );
+        assert_eq!(
+            codegen.get_izel_time_mono_us()?,
+            codegen.get_izel_time_mono_us()?
+        );
+        assert_eq!(
+            codegen.get_izel_time_sleep_ms()?,
+            codegen.get_izel_time_sleep_ms()?
+        );
+        assert_eq!(codegen.get_izel_rand_seed()?, codegen.get_izel_rand_seed()?);
+        assert_eq!(codegen.get_izel_rand_next()?, codegen.get_izel_rand_next()?);
+
+        // Runtime C-ABI sanity checks
+        assert!(izel_time_now_secs() > 1_500_000_000);
+        let t0 = izel_time_mono_us();
+        assert_eq!(izel_time_sleep_ms(0), 0);
+        assert_eq!(izel_time_sleep_ms(-5), 0);
+        let t1 = izel_time_mono_us();
+        assert!(t1 >= t0);
+        assert!(izel_time_mono_ms() >= 0);
+
+        assert_eq!(izel_rand_seed(42), 0);
+        let a1 = izel_rand_next();
+        let a2 = izel_rand_next();
+        assert_ne!(a1, a2);
+        assert_eq!(izel_rand_seed(42), 0);
+        assert_eq!(izel_rand_next(), a1);
+        assert_eq!(izel_rand_next(), a2);
+        // Zero seed normalizes to non-zero state
+        assert_eq!(izel_rand_seed(0), 0);
+        assert_ne!(izel_rand_next(), 0);
+
         codegen
             .module
             .verify()
