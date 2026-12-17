@@ -106,7 +106,7 @@ jobs:
       - name: Build Stage-1 compiler (izelc)
         run: cargo build --release -p izel_driver --bin izelc
 
-      - name: Stage-1 -> Stage-5 fixed-point bootstrap & 33/33 suite
+      - name: Stage-1 -> Stage-5 fixed-point bootstrap & 36/36 suite
         shell: bash
         run: |
           set -euo pipefail

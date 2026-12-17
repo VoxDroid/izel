@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# Stage-3 Pure-Izel Self-Hosted Compiler Verification Suite (33/33 End-to-End Tests)
-# Compiles and executes 33 standalone programs using ONLY izelc_stage3 (no Rust compiler).
+# Stage-3 Pure-Izel Self-Hosted Compiler Verification Suite (36/36 End-to-End Tests)
+# Compiles and executes 35 standalone programs + 1 self-host fixed-point check (36/36) using ONLY izelc_stage3.
 set -euo pipefail
 
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
@@ -19,7 +19,7 @@ if [[ ! -x "${STAGE3_BIN}" ]]; then
 fi
 
 PASS=0
-TOTAL=33
+TOTAL=36
 
 run_case() {
     local id="$1"
@@ -650,5 +650,54 @@ forge main() -> int {
 }
 EOF
 run_case t33 "Stage-3 json_is_valid" "1 1 0 0 0" "${WORK_DIR}/t33.iz"
+
+# 34: Stage-3 bytes_hex_val() ASCII hex nibble decoder
+cat << 'EOF' > "${WORK_DIR}/t34.iz"
+forge main() -> int {
+    print_int(bytes_hex_val(48))
+    print(" ")
+    print_int(bytes_hex_val(57))
+    print(" ")
+    print_int(bytes_hex_val(65))
+    print(" ")
+    print_int(bytes_hex_val(102))
+    print(" ")
+    println_int(bytes_hex_val(103))
+    give 0
+}
+EOF
+run_case t34 "Stage-3 bytes_hex_val" "0 9 10 15 -1" "${WORK_DIR}/t34.iz"
+
+# 35: Stage-3 bytes_eq_const_time() constant-time byte comparison
+cat << 'EOF' > "${WORK_DIR}/t35.iz"
+forge main() -> int {
+    print_int(bytes_eq_const_time("izel-v0.18", "izel-v0.18"))
+    print(" ")
+    print_int(bytes_eq_const_time("izel-v0.18", "izel-v0.17"))
+    print(" ")
+    print_int(bytes_eq_const_time("izel", "izel!"))
+    print(" ")
+    println_int(bytes_eq_const_time("", ""))
+    give 0
+}
+EOF
+run_case t35 "Stage-3 bytes_eq_const_time" "1 0 0 1" "${WORK_DIR}/t35.iz"
+
+# 36: Stage-3 csv_field_count() RFC 4180 record field counter
+cat << 'EOF' > "${WORK_DIR}/t36.iz"
+forge main() -> int {
+    print_int(csv_field_count(""))
+    print(" ")
+    print_int(csv_field_count("a,b,c"))
+    print(" ")
+    print_int(csv_field_count("1,\"Ada, \"\"Lovelace\"\"\",98,"))
+    print(" ")
+    print_int(csv_field_count("a,\"unterminated"))
+    print(" ")
+    println_int(csv_field_count("a,b\"c"))
+    give 0
+}
+EOF
+run_case t36 "Stage-3 csv_field_count" "0 3 4 -1 -1" "${WORK_DIR}/t36.iz"
 
 echo "=== Stage-3 Self-Hosted Suite: ${PASS}/${TOTAL} PASSED ==="

@@ -285,6 +285,146 @@ impl ConstFold {
                 changed = true;
             }
         }
+
+        // Phi-aware constant & trivial-copy propagation:
+        // Fold Phi nodes whose incoming locals all evaluate to the same single-def
+        // constant (with matching LocalData.ty), or all refer to the same single
+        // incoming local without violating parallel-Phi or non-SSA semantics.
+        let mut def_counts: HashMap<Local, usize> = HashMap::new();
+        let mut ref_taken: HashSet<Local> = HashSet::new();
+        let mut const_defs: HashMap<Local, Constant> = HashMap::new();
+        let mut entry_defs: HashSet<Local> = HashSet::new();
+        for node_idx in body.blocks.node_indices() {
+            let block = &body.blocks[node_idx];
+            let is_entry = node_idx == body.entry;
+            for instr in &block.instructions {
+                match instr {
+                    Instruction::Assign(dst, rv) => {
+                        *def_counts.entry(*dst).or_insert(0) += 1;
+                        if is_entry {
+                            entry_defs.insert(*dst);
+                        }
+                        if let Rvalue::Ref(target, _) = rv {
+                            ref_taken.insert(*target);
+                        }
+                        if let Rvalue::Use(Operand::Constant(c)) = rv {
+                            if !matches!(c, Constant::Float(_)) && dst.0 >= body.arg_count {
+                                const_defs.insert(*dst, c.clone());
+                            }
+                        }
+                    }
+                    Instruction::Phi(dst, _) | Instruction::Call(Some(dst), _, _) => {
+                        *def_counts.entry(*dst).or_insert(0) += 1;
+                        if is_entry {
+                            entry_defs.insert(*dst);
+                        }
+                    }
+                    _ => {}
+                }
+            }
+        }
+        const_defs.retain(|local, _| {
+            def_counts.get(local).copied().unwrap_or(0) == 1 && !ref_taken.contains(local)
+        });
+
+        let same_exact_const = |a: &Constant, b: &Constant| -> bool {
+            match (a, b) {
+                (Constant::Int(x), Constant::Int(y)) => x == y,
+                (Constant::Bool(x), Constant::Bool(y)) => x == y,
+                (Constant::Str(x), Constant::Str(y)) => x == y,
+                _ => false,
+            }
+        };
+
+        let local_types: Vec<_> = body.locals.iter().map(|d| d.ty.clone()).collect();
+
+        for block in body.blocks.node_weights_mut() {
+            let mut phi_defs_in_block: HashSet<Local> = HashSet::new();
+            let mut phi_uses_in_block: HashSet<Local> = HashSet::new();
+            for instr in &block.instructions {
+                if let Instruction::Phi(dst, incoming) = instr {
+                    phi_defs_in_block.insert(*dst);
+                    for (_, l) in incoming {
+                        if l != dst {
+                            phi_uses_in_block.insert(*l);
+                        }
+                    }
+                }
+            }
+
+            for instr in &mut block.instructions {
+                let replacement = if let Instruction::Phi(dst, incoming) = instr {
+                    if phi_uses_in_block.contains(dst) {
+                        None
+                    } else {
+                        let dst_is_single_def_ssa = def_counts.get(dst).copied().unwrap_or(0) == 1
+                            && !ref_taken.contains(dst)
+                            && dst.0 >= body.arg_count;
+                        let had_self_ref =
+                            dst_is_single_def_ssa && incoming.iter().any(|(_, l)| l == dst);
+                        let non_self: Vec<Local> = if dst_is_single_def_ssa {
+                            incoming
+                                .iter()
+                                .map(|(_, l)| *l)
+                                .filter(|l| l != dst)
+                                .collect()
+                        } else {
+                            incoming.iter().map(|(_, l)| *l).collect()
+                        };
+                        let dst_ty = local_types.get(dst.0);
+                        let types_match = dst_ty.is_some()
+                            && non_self.iter().all(|l| local_types.get(l.0) == dst_ty);
+
+                        if types_match {
+                            if let Some(&first) = non_self.first() {
+                                let first_immutable_dominating = !ref_taken.contains(&first)
+                                    && if first.0 < body.arg_count {
+                                        def_counts.get(&first).copied().unwrap_or(0) == 0
+                                    } else {
+                                        def_counts.get(&first).copied().unwrap_or(0) == 1
+                                            && entry_defs.contains(&first)
+                                    };
+                                if let Some(first_c) = const_defs.get(&first) {
+                                    if non_self.iter().all(|l| {
+                                        const_defs
+                                            .get(l)
+                                            .is_some_and(|c| same_exact_const(first_c, c))
+                                    }) {
+                                        Some(Instruction::Assign(
+                                            *dst,
+                                            Rvalue::Use(Operand::Constant(first_c.clone())),
+                                        ))
+                                    } else {
+                                        None
+                                    }
+                                } else if non_self.iter().all(|&l| l == first)
+                                    && !phi_defs_in_block.contains(&first)
+                                    && (!had_self_ref || first_immutable_dominating)
+                                {
+                                    Some(Instruction::Assign(
+                                        *dst,
+                                        Rvalue::Use(Operand::Copy(first)),
+                                    ))
+                                } else {
+                                    None
+                                }
+                            } else {
+                                None
+                            }
+                        } else {
+                            None
+                        }
+                    }
+                } else {
+                    None
+                };
+                if let Some(new_instr) = replacement {
+                    *instr = new_instr;
+                    changed = true;
+                }
+            }
+        }
+
         changed
     }
 }

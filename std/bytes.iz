@@ -1,0 +1,203 @@
+// Pure-Izel byte inspection, ASCII classification, hex codec, constant-time compare, and endian packing.
+
+@intrinsic("str_len")
+forge bytes_str_len(s: str) -> int
+
+@intrinsic("str_byte_at")
+forge bytes_byte_at(s: str, idx: int) -> int
+
+forge bytes_is_ascii_digit(b: int) -> bool {
+    give b >= 48 && b <= 57
+}
+
+forge bytes_is_ascii_upper(b: int) -> bool {
+    give b >= 65 && b <= 90
+}
+
+forge bytes_is_ascii_lower(b: int) -> bool {
+    give b >= 97 && b <= 122
+}
+
+forge bytes_is_ascii_alpha(b: int) -> bool {
+    give bytes_is_ascii_upper(b) || bytes_is_ascii_lower(b)
+}
+
+forge bytes_is_ascii_alnum(b: int) -> bool {
+    give bytes_is_ascii_alpha(b) || bytes_is_ascii_digit(b)
+}
+
+forge bytes_is_ascii_hex(b: int) -> bool {
+    give (b >= 48 && b <= 57) || (b >= 65 && b <= 70) || (b >= 97 && b <= 102)
+}
+
+forge bytes_is_ascii_ws(b: int) -> bool {
+    give b == 32 || b == 9 || b == 10 || b == 13
+}
+
+forge bytes_to_ascii_lower(b: int) -> int {
+    given b >= 65 && b <= 90 {
+        give b + 32
+    }
+    give b
+}
+
+forge bytes_to_ascii_upper(b: int) -> int {
+    given b >= 97 && b <= 122 {
+        give b - 32
+    }
+    give b
+}
+
+forge bytes_hex_nibble_val(b: int) -> int {
+    given b >= 48 && b <= 57 {
+        give b - 48
+    }
+    given b >= 65 && b <= 70 {
+        give b - 55
+    }
+    given b >= 97 && b <= 102 {
+        give b - 87
+    }
+    give -1
+}
+
+forge bytes_hex_nibble_char(v: int) -> int {
+    given v >= 0 && v <= 9 {
+        give 48 + v
+    }
+    given v >= 10 && v <= 15 {
+        give 87 + v
+    }
+    give -1
+}
+
+forge bytes_hex_is_valid(s: str) -> bool {
+    let n = bytes_str_len(s)
+    given (n & 1) != 0 {
+        give false
+    }
+    let ~i = 0
+    while i < n {
+        given !bytes_is_ascii_hex(bytes_byte_at(s, i)) {
+            give false
+        }
+        i += 1
+    }
+    give true
+}
+
+forge bytes_hex_decode_byte(s: str, byte_index: int) -> int {
+    let n = bytes_str_len(s)
+    given byte_index < 0 || byte_index >= n / 2 {
+        give -1
+    }
+    let pos = byte_index * 2
+    let hi = bytes_hex_nibble_val(bytes_byte_at(s, pos))
+    let lo = bytes_hex_nibble_val(bytes_byte_at(s, pos + 1))
+    given hi < 0 || lo < 0 {
+        give -1
+    }
+    give (hi << 4) | lo
+}
+
+// Constant-time byte comparison over the shared prefix plus length equality check.
+forge bytes_eq_const_time(a: str, b: str) -> bool {
+    let la = bytes_str_len(a)
+    let lb = bytes_str_len(b)
+    let ~limit = la
+    given lb < limit {
+        limit = lb
+    }
+    let ~diff = la ^ lb
+    let ~i = 0
+    while i < limit {
+        diff = diff | (bytes_byte_at(a, i) ^ bytes_byte_at(b, i))
+        i += 1
+    }
+    give diff == 0
+}
+
+forge bytes_find_byte(s: str, target: int, start: int) -> int {
+    let n = bytes_str_len(s)
+    let ~i = start
+    given i < 0 {
+        i = 0
+    }
+    while i < n {
+        given bytes_byte_at(s, i) == target {
+            give i
+        }
+        i += 1
+    }
+    give -1
+}
+
+forge bytes_count_byte(s: str, target: int) -> int {
+    let n = bytes_str_len(s)
+    let ~i = 0
+    let ~count = 0
+    while i < n {
+        given bytes_byte_at(s, i) == target {
+            count += 1
+        }
+        i += 1
+    }
+    give count
+}
+
+forge bytes_starts_with(s: str, prefix: str) -> bool {
+    let ls = bytes_str_len(s)
+    let lp = bytes_str_len(prefix)
+    given lp > ls {
+        give false
+    }
+    let ~i = 0
+    while i < lp {
+        given bytes_byte_at(s, i) != bytes_byte_at(prefix, i) {
+            give false
+        }
+        i += 1
+    }
+    give true
+}
+
+forge bytes_ends_with(s: str, suffix: str) -> bool {
+    let ls = bytes_str_len(s)
+    let lsf = bytes_str_len(suffix)
+    given lsf > ls {
+        give false
+    }
+    let off = ls - lsf
+    let ~i = 0
+    while i < lsf {
+        given bytes_byte_at(s, off + i) != bytes_byte_at(suffix, i) {
+            give false
+        }
+        i += 1
+    }
+    give true
+}
+
+forge bytes_pack_u16_be(b0: int, b1: int) -> int {
+    give ((b0 & 255) << 8) | (b1 & 255)
+}
+
+forge bytes_pack_u16_le(b0: int, b1: int) -> int {
+    give (b0 & 255) | ((b1 & 255) << 8)
+}
+
+forge bytes_pack_u32_be(b0: int, b1: int, b2: int, b3: int) -> int {
+    give ((b0 & 255) << 24) | ((b1 & 255) << 16) | ((b2 & 255) << 8) | (b3 & 255)
+}
+
+forge bytes_pack_u32_le(b0: int, b1: int, b2: int, b3: int) -> int {
+    give (b0 & 255) | ((b1 & 255) << 8) | ((b2 & 255) << 16) | ((b3 & 255) << 24)
+}
+
+forge bytes_unpack_u16_hi(v: int) -> int {
+    give (v >> 8) & 255
+}
+
+forge bytes_unpack_u16_lo(v: int) -> int {
+    give v & 255
+}

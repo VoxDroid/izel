@@ -256,6 +256,37 @@ impl MirLowerer {
         }
     }
 
+    fn promote_binary_types(lhs: Type, rhs: Type) -> Type {
+        use izel_typeck::type_system::PrimType;
+        let int_rank = |ty: &Type| -> Option<u8> {
+            match ty {
+                Type::Prim(PrimType::I8 | PrimType::U8) => Some(1),
+                Type::Prim(PrimType::I16 | PrimType::U16) => Some(2),
+                Type::Prim(PrimType::I32 | PrimType::U32) => Some(3),
+                Type::Prim(PrimType::I64 | PrimType::U64) => Some(4),
+                Type::Prim(PrimType::I128 | PrimType::U128) => Some(5),
+                _ => None,
+            }
+        };
+        if matches!(lhs, Type::Prim(PrimType::F64)) || matches!(rhs, Type::Prim(PrimType::F64)) {
+            Type::Prim(PrimType::F64)
+        } else if matches!(lhs, Type::Prim(PrimType::F32))
+            || matches!(rhs, Type::Prim(PrimType::F32))
+        {
+            Type::Prim(PrimType::F32)
+        } else if let (Some(lr), Some(rr)) = (int_rank(&lhs), int_rank(&rhs)) {
+            if rr > lr {
+                rhs
+            } else {
+                lhs
+            }
+        } else if !matches!(lhs, Type::Error) {
+            lhs
+        } else {
+            rhs
+        }
+    }
+
     fn infer_expr_type(&self, expr: &HirExpr) -> Type {
         match expr {
             HirExpr::Literal(lit) => match lit {
@@ -265,8 +296,16 @@ impl MirLowerer {
                 izel_parser::ast::Literal::Str(_) => Type::Prim(PrimType::Str),
                 izel_parser::ast::Literal::Nil => Type::Prim(PrimType::Void),
             },
-            HirExpr::Ident(_, _, ty, _) => ty.clone(),
-            HirExpr::Binary(op, left, _, ty) => {
+            HirExpr::Ident(_, def_id, ty, _) => {
+                if !matches!(ty, Type::Error) {
+                    ty.clone()
+                } else if let Some(&local) = self.vars.get(def_id) {
+                    self.body.locals[local.0].ty.clone()
+                } else {
+                    Type::Error
+                }
+            }
+            HirExpr::Binary(op, left, right, ty) => {
                 if !matches!(ty, Type::Error) {
                     ty.clone()
                 } else {
@@ -279,11 +318,23 @@ impl MirLowerer {
                         | BinaryOp::Ge
                         | BinaryOp::And
                         | BinaryOp::Or => Type::Prim(PrimType::Bool),
-                        _ => self.infer_expr_type(left),
+                        _ => {
+                            let lty = self.infer_expr_type(left);
+                            let rty = self.infer_expr_type(right);
+                            Self::promote_binary_types(lty, rty)
+                        }
                     }
                 }
             }
-            HirExpr::Unary(_, _, ty) => ty.clone(),
+            HirExpr::Unary(op, inner, ty) => {
+                if !matches!(ty, Type::Error) {
+                    ty.clone()
+                } else if matches!(op, izel_parser::ast::UnaryOp::Not) {
+                    Type::Prim(PrimType::Bool)
+                } else {
+                    self.infer_expr_type(inner)
+                }
+            }
             HirExpr::Call(_, _, _, ret_ty) => ret_ty.clone(),
             HirExpr::Block { ty, .. } => ty.clone(),
             HirExpr::Given { ty, .. } => ty.clone(),
@@ -1192,16 +1243,11 @@ impl MirLowerer {
                 | BinOp::Shr => {
                     let left_ty = self.operand_type(lhs);
                     let right_ty = self.operand_type(rhs);
-                    if matches!(left_ty, Type::Prim(PrimType::F64))
-                        || matches!(right_ty, Type::Prim(PrimType::F64))
-                    {
-                        Type::Prim(PrimType::F64)
-                    } else if !matches!(left_ty, Type::Error) {
-                        left_ty
-                    } else if !matches!(right_ty, Type::Error) {
-                        right_ty
-                    } else {
+                    let promoted = Self::promote_binary_types(left_ty, right_ty);
+                    if matches!(promoted, Type::Error) {
                         Type::Prim(PrimType::I32)
+                    } else {
+                        promoted
                     }
                 }
             },
@@ -2244,5 +2290,101 @@ mod tests {
             Type::Prim(PrimType::I32)
         );
         let _ = lowerer.lower_expr(&witness_expr);
+    }
+
+    #[test]
+    fn test_promote_binary_types_widens_lhs_i32_literal_with_rhs_i64() {
+        use izel_typeck::type_system::PrimType;
+        assert_eq!(
+            MirLowerer::promote_binary_types(Type::Prim(PrimType::I32), Type::Prim(PrimType::I64)),
+            Type::Prim(PrimType::I64)
+        );
+        assert_eq!(
+            MirLowerer::promote_binary_types(Type::Prim(PrimType::I32), Type::Prim(PrimType::F64)),
+            Type::Prim(PrimType::F64)
+        );
+        assert_eq!(
+            MirLowerer::promote_binary_types(Type::Prim(PrimType::I32), Type::Prim(PrimType::F32)),
+            Type::Prim(PrimType::F32)
+        );
+    }
+
+    #[test]
+    fn test_infer_expr_type_propagates_i64_through_ident_binary_and_unary() {
+        let one_def = DefId(501);
+        let shifted_def = DefId(502);
+        let neg_def = DefId(503);
+        let forge = HirForge {
+            name: "wide_math".into(),
+            name_span: Span::dummy(),
+            def_id: DefId(500),
+            params: vec![],
+            ret_type: Type::Prim(PrimType::I64),
+            attributes: vec![],
+            body: Some(HirBlock {
+                stmts: vec![
+                    HirStmt::Let {
+                        name: "one".into(),
+                        def_id: one_def,
+                        ty: Type::Prim(PrimType::I64),
+                        init: Some(HirExpr::Literal(izel_parser::ast::Literal::Int(1))),
+                        span: Span::dummy(),
+                    },
+                    HirStmt::Let {
+                        name: "shifted".into(),
+                        def_id: shifted_def,
+                        ty: Type::Error,
+                        init: Some(HirExpr::Binary(
+                            BinaryOp::Shl,
+                            Box::new(HirExpr::Ident(
+                                "one".into(),
+                                one_def,
+                                Type::Error,
+                                Span::dummy(),
+                            )),
+                            Box::new(HirExpr::Literal(izel_parser::ast::Literal::Int(40))),
+                            Type::Error,
+                        )),
+                        span: Span::dummy(),
+                    },
+                    HirStmt::Let {
+                        name: "neg".into(),
+                        def_id: neg_def,
+                        ty: Type::Error,
+                        init: Some(HirExpr::Unary(
+                            UnaryOp::Neg,
+                            Box::new(HirExpr::Ident(
+                                "shifted".into(),
+                                shifted_def,
+                                Type::Error,
+                                Span::dummy(),
+                            )),
+                            Type::Error,
+                        )),
+                        span: Span::dummy(),
+                    },
+                ],
+                expr: None,
+                span: Span::dummy(),
+            }),
+            requires: vec![],
+            ensures: vec![],
+            span: Span::dummy(),
+        };
+
+        let mut lowerer = MirLowerer::new();
+        let mir = lowerer.lower_forge(&forge);
+        let shifted_local = mir
+            .locals
+            .iter()
+            .find(|l| l.name == "shifted")
+            .expect("shifted local");
+        let neg_local = mir
+            .locals
+            .iter()
+            .find(|l| l.name == "neg")
+            .expect("neg local");
+        assert_eq!(shifted_local.ty, Type::Prim(PrimType::I64));
+        assert_eq!(neg_local.ty, Type::Prim(PrimType::I64));
     }
 }

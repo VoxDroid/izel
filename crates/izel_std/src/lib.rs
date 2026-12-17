@@ -1,7 +1,7 @@
 //! Inventory and surface-contract verification for Izel's standard library.
 //!
 //! Distinguishes the live runtime-backed modules under `std/` (`io`, `mem`, `math`,
-//! `fs`, `tui`, `str`, `bits`, `collections`, `env`, `path`, `hash`, `time`, `rand`, `json`) from the future language-specification fixtures under `library/std/`.
+//! `fs`, `tui`, `str`, `bits`, `collections`, `env`, `path`, `hash`, `time`, `rand`, `json`, `bytes`, `csv`) from the future language-specification fixtures under `library/std/`.
 
 /// Execution backing status of a standard library module.
 #[derive(Debug, PartialEq, Eq)]
@@ -93,6 +93,16 @@ pub fn runtime_std_modules() -> &'static [StdModuleEntry] {
             path: "std/json.iz",
             status: StdModuleStatus::RuntimeBacked,
         },
+        StdModuleEntry {
+            name: "bytes",
+            path: "std/bytes.iz",
+            status: StdModuleStatus::RuntimeBacked,
+        },
+        StdModuleEntry {
+            name: "csv",
+            path: "std/csv.iz",
+            status: StdModuleStatus::RuntimeBacked,
+        },
     ]
 }
 
@@ -111,7 +121,7 @@ mod tests {
     fn runtime_std_catalog_matches_files_on_disk() {
         let repo_root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../..");
         let mods = runtime_std_modules();
-        assert_eq!(mods.len(), 14);
+        assert_eq!(mods.len(), 16);
         for entry in mods {
             assert_eq!(entry.status, StdModuleStatus::RuntimeBacked);
             assert!(is_runtime_backed(entry.name));
@@ -738,6 +748,48 @@ mod tests {
             "forge json_object_len(",
         ] {
             assert!(json_mod.contains(sym), "missing std/json symbol: {}", sym);
+        }
+    }
+
+    #[test]
+    fn runtime_std_bytes_and_csv_surface_verified() {
+        let root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../..");
+        let bytes_src = fs::read_to_string(root.join("std/bytes.iz")).expect("std/bytes.iz");
+        for sym in [
+            "forge bytes_is_ascii_digit(",
+            "forge bytes_is_ascii_hex(",
+            "forge bytes_to_ascii_lower(",
+            "forge bytes_to_ascii_upper(",
+            "forge bytes_hex_nibble_val(",
+            "forge bytes_hex_nibble_char(",
+            "forge bytes_hex_is_valid(",
+            "forge bytes_hex_decode_byte(",
+            "forge bytes_eq_const_time(",
+            "forge bytes_find_byte(",
+            "forge bytes_count_byte(",
+            "forge bytes_starts_with(",
+            "forge bytes_ends_with(",
+            "forge bytes_pack_u16_be(",
+            "forge bytes_pack_u16_le(",
+            "forge bytes_pack_u32_be(",
+            "forge bytes_pack_u32_le(",
+            "forge bytes_unpack_u16_hi(",
+            "forge bytes_unpack_u16_lo(",
+        ] {
+            assert!(bytes_src.contains(sym), "missing std/bytes symbol: {sym}");
+        }
+
+        let csv_src = fs::read_to_string(root.join("std/csv.iz")).expect("std/csv.iz");
+        for sym in [
+            "forge csv_is_valid(",
+            "forge csv_row_count(",
+            "forge csv_field_count(",
+            "forge csv_field_is_quoted(",
+            "forge csv_field_offset(",
+            "forge csv_field_len(",
+            "forge csv_field_get_int_or(",
+        ] {
+            assert!(csv_src.contains(sym), "missing std/csv symbol: {sym}");
         }
     }
 }

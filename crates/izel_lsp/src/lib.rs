@@ -327,6 +327,132 @@ const BUILTIN_STD_SIGNATURES: &[(&str, &str)] = &[
         "json_object_len",
         "forge json_object_len(s: str) -> int (std/json)",
     ),
+    // std/bytes
+    (
+        "bytes_is_ascii_digit",
+        "forge bytes_is_ascii_digit(b: int) -> bool (std/bytes)",
+    ),
+    (
+        "bytes_is_ascii_upper",
+        "forge bytes_is_ascii_upper(b: int) -> bool (std/bytes)",
+    ),
+    (
+        "bytes_is_ascii_lower",
+        "forge bytes_is_ascii_lower(b: int) -> bool (std/bytes)",
+    ),
+    (
+        "bytes_is_ascii_alpha",
+        "forge bytes_is_ascii_alpha(b: int) -> bool (std/bytes)",
+    ),
+    (
+        "bytes_is_ascii_alnum",
+        "forge bytes_is_ascii_alnum(b: int) -> bool (std/bytes)",
+    ),
+    (
+        "bytes_is_ascii_hex",
+        "forge bytes_is_ascii_hex(b: int) -> bool (std/bytes)",
+    ),
+    (
+        "bytes_is_ascii_ws",
+        "forge bytes_is_ascii_ws(b: int) -> bool (std/bytes)",
+    ),
+    (
+        "bytes_to_ascii_lower",
+        "forge bytes_to_ascii_lower(b: int) -> int (std/bytes)",
+    ),
+    (
+        "bytes_to_ascii_upper",
+        "forge bytes_to_ascii_upper(b: int) -> int (std/bytes)",
+    ),
+    (
+        "bytes_hex_nibble_val",
+        "forge bytes_hex_nibble_val(b: int) -> int (std/bytes)",
+    ),
+    (
+        "bytes_hex_nibble_char",
+        "forge bytes_hex_nibble_char(v: int) -> int (std/bytes)",
+    ),
+    (
+        "bytes_hex_is_valid",
+        "forge bytes_hex_is_valid(s: str) -> bool (std/bytes)",
+    ),
+    (
+        "bytes_hex_decode_byte",
+        "forge bytes_hex_decode_byte(s: str, byte_index: int) -> int (std/bytes)",
+    ),
+    (
+        "bytes_eq_const_time",
+        "forge bytes_eq_const_time(a: str, b: str) -> bool (std/bytes)",
+    ),
+    (
+        "bytes_find_byte",
+        "forge bytes_find_byte(s: str, target: int, start: int) -> int (std/bytes)",
+    ),
+    (
+        "bytes_count_byte",
+        "forge bytes_count_byte(s: str, target: int) -> int (std/bytes)",
+    ),
+    (
+        "bytes_starts_with",
+        "forge bytes_starts_with(s: str, prefix: str) -> bool (std/bytes)",
+    ),
+    (
+        "bytes_ends_with",
+        "forge bytes_ends_with(s: str, suffix: str) -> bool (std/bytes)",
+    ),
+    (
+        "bytes_pack_u16_be",
+        "forge bytes_pack_u16_be(b0: int, b1: int) -> int (std/bytes)",
+    ),
+    (
+        "bytes_pack_u16_le",
+        "forge bytes_pack_u16_le(b0: int, b1: int) -> int (std/bytes)",
+    ),
+    (
+        "bytes_pack_u32_be",
+        "forge bytes_pack_u32_be(b0: int, b1: int, b2: int, b3: int) -> int (std/bytes)",
+    ),
+    (
+        "bytes_pack_u32_le",
+        "forge bytes_pack_u32_le(b0: int, b1: int, b2: int, b3: int) -> int (std/bytes)",
+    ),
+    (
+        "bytes_unpack_u16_hi",
+        "forge bytes_unpack_u16_hi(v: int) -> int (std/bytes)",
+    ),
+    (
+        "bytes_unpack_u16_lo",
+        "forge bytes_unpack_u16_lo(v: int) -> int (std/bytes)",
+    ),
+    // std/csv
+    (
+        "csv_is_valid",
+        "forge csv_is_valid(s: str) -> bool (std/csv)",
+    ),
+    (
+        "csv_row_count",
+        "forge csv_row_count(s: str) -> int (std/csv)",
+    ),
+    (
+        "csv_field_count",
+        "forge csv_field_count(s: str, row_idx: int) -> int (std/csv)",
+    ),
+    (
+        "csv_field_is_quoted",
+        "forge csv_field_is_quoted(s: str, row_idx: int, col_idx: int) -> bool (std/csv)",
+    ),
+    (
+        "csv_field_offset",
+        "forge csv_field_offset(s: str, row_idx: int, col_idx: int) -> int (std/csv)",
+    ),
+    (
+        "csv_field_len",
+        "forge csv_field_len(s: str, row_idx: int, col_idx: int) -> int (std/csv)",
+    ),
+    (
+        "csv_field_get_int_or",
+        "forge csv_field_get_int_or(s: str, row_idx: int, col_idx: int, fallback: int) -> int (std/csv)",
+    ),
 ];
 
 #[derive(Debug)]
@@ -475,7 +601,114 @@ impl Backend {
             }
         }
 
+        // Load any workspace `std/<mod>.iz` files referenced by `draw std/<mod>` directives
+        // so cross-module go-to-definition and hover resolve directly into stdlib sources.
+        let drawn_mods: Vec<String> = merged
+            .values()
+            .flat_map(|src| Self::extract_drawn_std_modules(src))
+            .collect();
+        for mod_name in drawn_mods {
+            if let Some(std_path) =
+                Self::resolve_std_module_path(&workspace_roots, active_uri, &mod_name)
+            {
+                if let Ok(std_uri) = Url::from_file_path(&std_path) {
+                    if let std::collections::hash_map::Entry::Vacant(entry) = merged.entry(std_uri)
+                    {
+                        if let Ok(source) = std::fs::read_to_string(&std_path) {
+                            entry.insert(source);
+                        }
+                    }
+                }
+            }
+        }
+
         merged.into_iter().collect()
+    }
+
+    fn is_valid_std_module_name(name: &str) -> bool {
+        !name.is_empty() && name.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_')
+    }
+
+    fn extract_drawn_std_modules(source: &str) -> Vec<String> {
+        let mut out = Vec::new();
+        for line in source.lines() {
+            if let Some((mod_name, _)) = Self::parse_draw_std_line(line) {
+                if !out.contains(&mod_name) {
+                    out.push(mod_name);
+                }
+            }
+        }
+        out
+    }
+
+    /// Parses a `draw std/<mod>` line, returning `(module_name, (start_col, end_col))` for the `std/<mod>` token.
+    fn parse_draw_std_line(line: &str) -> Option<(String, (u32, u32))> {
+        let trimmed = line.trim_start();
+        let leading = line.len() - trimmed.len();
+        let rest = trimmed.strip_prefix("draw")?;
+        if !rest.starts_with(char::is_whitespace) {
+            return None;
+        }
+        let after_ws = rest.trim_start();
+        let path_start = leading + 4 + (rest.len() - after_ws.len());
+        let mod_rest = after_ws.strip_prefix("std/")?;
+        let mod_len = mod_rest
+            .bytes()
+            .take_while(|b| b.is_ascii_alphanumeric() || *b == b'_')
+            .count();
+        let mod_name = &mod_rest[..mod_len];
+        if !Self::is_valid_std_module_name(mod_name) {
+            return None;
+        }
+        let end_col = path_start + 4 + mod_len;
+        Some((mod_name.to_string(), (path_start as u32, end_col as u32)))
+    }
+
+    fn draw_std_at_position(source: &str, position: Position) -> Option<(String, Range)> {
+        let line = source.lines().nth(position.line as usize)?;
+        let (mod_name, (start_col, end_col)) = Self::parse_draw_std_line(line)?;
+        if position.character >= start_col && position.character <= end_col {
+            Some((
+                mod_name,
+                Range::new(
+                    Position::new(position.line, start_col),
+                    Position::new(position.line, end_col),
+                ),
+            ))
+        } else {
+            None
+        }
+    }
+
+    fn resolve_std_module_path(
+        workspace_roots: &[PathBuf],
+        active_uri: Option<&Url>,
+        mod_name: &str,
+    ) -> Option<PathBuf> {
+        if !Self::is_valid_std_module_name(mod_name) {
+            return None;
+        }
+        let rel = format!("std/{mod_name}.iz");
+        for root in workspace_roots {
+            let candidate = root.join(&rel);
+            if candidate.is_file() {
+                return Some(candidate);
+            }
+        }
+        if let Some(uri) = active_uri {
+            if let Ok(file_path) = uri.to_file_path() {
+                let mut cur = file_path.parent();
+                for _ in 0..6 {
+                    let Some(dir) = cur else { break };
+                    let candidate = dir.join(&rel);
+                    if candidate.is_file() {
+                        return Some(candidate);
+                    }
+                    cur = dir.parent();
+                }
+            }
+        }
+        None
     }
 
     fn byte_to_position(source: &str, byte_index: usize) -> Position {
@@ -1884,10 +2117,8 @@ impl Backend {
 
         if let Some(ty) = &symbol.type_info {
             lines.push(format!("Type: {ty}"));
-        } else if definitions.is_empty() {
-            if let Some(sig) = Self::builtin_std_signature(&symbol.name) {
-                lines.push(format!("Signature: `{sig}`"));
-            }
+        } else if let Some(sig) = Self::builtin_std_signature(&symbol.name) {
+            lines.push(format!("Signature: `{sig}`"));
         }
 
         if !definitions.is_empty() {
@@ -2379,6 +2610,38 @@ impl LanguageServer for Backend {
             return Ok(None);
         };
 
+        let current_source = self.documents.read().await.get(uri).cloned().or_else(|| {
+            uri.to_file_path()
+                .ok()
+                .and_then(|p| std::fs::read_to_string(p).ok())
+        });
+        if let Some((mod_name, range)) = current_source
+            .as_deref()
+            .and_then(|src| Self::draw_std_at_position(src, position))
+        {
+            let roots = self.workspace_roots.read().await.clone();
+            if let Some(std_path) = Self::resolve_std_module_path(&roots, Some(uri), &mod_name) {
+                let fn_count = std::fs::read_to_string(&std_path)
+                    .map(|src| {
+                        src.lines()
+                            .filter(|l| l.trim_start().starts_with("forge "))
+                            .count()
+                    })
+                    .unwrap_or(0);
+                let markdown = format!(
+                    "**std/{mod_name}**\n\nModule: `{}`\n\nExports: {fn_count} functions",
+                    std_path.display()
+                );
+                return Ok(Some(Hover {
+                    contents: HoverContents::Markup(MarkupContent {
+                        kind: MarkupKind::Markdown,
+                        value: markdown,
+                    }),
+                    range: Some(range),
+                }));
+            }
+        }
+
         let Some(symbol) = Self::symbol_at_position(current_document, position) else {
             return Ok(None);
         };
@@ -2406,6 +2669,26 @@ impl LanguageServer for Backend {
         let Some(current_document) = documents.iter().find(|doc| doc.uri == uri) else {
             return Ok(None);
         };
+
+        let current_source = self.documents.read().await.get(&uri).cloned().or_else(|| {
+            uri.to_file_path()
+                .ok()
+                .and_then(|p| std::fs::read_to_string(p).ok())
+        });
+        if let Some((mod_name, _)) = current_source
+            .as_deref()
+            .and_then(|src| Self::draw_std_at_position(src, position))
+        {
+            let roots = self.workspace_roots.read().await.clone();
+            if let Some(std_path) = Self::resolve_std_module_path(&roots, Some(&uri), &mod_name) {
+                if let Ok(std_uri) = Url::from_file_path(&std_path) {
+                    return Ok(Some(GotoDefinitionResponse::Array(vec![Location {
+                        uri: std_uri,
+                        range: Range::new(Position::new(0, 0), Position::new(0, 0)),
+                    }])));
+                }
+            }
+        }
 
         let Some(symbol) = Self::symbol_at_position(current_document, position) else {
             return Ok(None);
@@ -4033,5 +4316,115 @@ forge use_it() -> i32 { helper_fn(1) }"
             shared.detail
         );
         assert_eq!(shared.sort_text.as_deref(), Some("0_shared_fn"));
+    }
+
+    #[tokio::test]
+    async fn std_bytes_and_csv_signatures_and_cross_module_draw_resolution_work() {
+        assert!(Backend::builtin_std_signature("bytes_hex_decode_byte").is_some());
+        assert!(Backend::builtin_std_signature("bytes_eq_const_time").is_some());
+        assert!(Backend::builtin_std_signature("csv_is_valid").is_some());
+        assert!(Backend::builtin_std_signature("csv_field_get_int_or").is_some());
+
+        let repo_root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../..");
+        let backend = Backend::new(None);
+        backend
+            .workspace_roots
+            .write()
+            .await
+            .push(repo_root.clone());
+
+        let uri = Url::from_file_path(repo_root.join("examples/lsp_draw_probe.iz")).unwrap();
+        let src = r#"draw std/bytes
+draw std/csv
+forge main() -> int {
+    let a = bytes_eq_const_time("x", "x")
+    let b = csv_field_count("a,b", 0)
+    give b
+}
+"#;
+        backend
+            .documents
+            .write()
+            .await
+            .insert(uri.clone(), src.to_string());
+
+        // 1. goto_definition on `draw std/bytes` jumps to std/bytes.iz
+        let draw_def = backend
+            .goto_definition(GotoDefinitionParams {
+                text_document_position_params: TextDocumentPositionParams {
+                    text_document: TextDocumentIdentifier { uri: uri.clone() },
+                    position: Position::new(0, 10),
+                },
+                work_done_progress_params: Default::default(),
+                partial_result_params: Default::default(),
+            })
+            .await
+            .expect("goto_definition on draw std/bytes")
+            .expect("expected Location for std/bytes.iz");
+        match draw_def {
+            GotoDefinitionResponse::Array(locs) => {
+                assert_eq!(locs.len(), 1);
+                assert!(locs[0].uri.as_str().ends_with("std/bytes.iz"));
+            }
+            other => panic!("unexpected goto_definition response: {other:?}"),
+        }
+
+        // 2. hover on `draw std/csv` shows module hover
+        let draw_hover = backend
+            .hover(HoverParams {
+                text_document_position_params: TextDocumentPositionParams {
+                    text_document: TextDocumentIdentifier { uri: uri.clone() },
+                    position: Position::new(1, 10),
+                },
+                work_done_progress_params: Default::default(),
+            })
+            .await
+            .expect("hover on draw std/csv")
+            .expect("expected Hover for std/csv");
+        let HoverContents::Markup(markup) = draw_hover.contents else {
+            panic!("expected markdown hover");
+        };
+        assert!(markup.value.contains("std/csv"));
+        assert!(markup.value.contains("Exports:"));
+
+        // 3. goto_definition on `bytes_eq_const_time` jumps to std/bytes.iz definition
+        let fn_def = backend
+            .goto_definition(GotoDefinitionParams {
+                text_document_position_params: TextDocumentPositionParams {
+                    text_document: TextDocumentIdentifier { uri: uri.clone() },
+                    position: Position::new(3, 16),
+                },
+                work_done_progress_params: Default::default(),
+                partial_result_params: Default::default(),
+            })
+            .await
+            .expect("goto_definition on bytes_eq_const_time")
+            .expect("expected definition in std/bytes.iz");
+        match fn_def {
+            GotoDefinitionResponse::Array(locs) => {
+                assert!(locs
+                    .iter()
+                    .any(|l| l.uri.as_str().ends_with("std/bytes.iz")));
+            }
+            other => panic!("unexpected goto_definition response: {other:?}"),
+        }
+
+        // 4. hover on `csv_field_count` shows signature and std/csv.iz definition
+        let fn_hover = backend
+            .hover(HoverParams {
+                text_document_position_params: TextDocumentPositionParams {
+                    text_document: TextDocumentIdentifier { uri },
+                    position: Position::new(4, 16),
+                },
+                work_done_progress_params: Default::default(),
+            })
+            .await
+            .expect("hover on csv_field_count")
+            .expect("expected hover for csv_field_count");
+        let HoverContents::Markup(fn_markup) = fn_hover.contents else {
+            panic!("expected markdown hover");
+        };
+        assert!(fn_markup.value.contains("csv_field_count"));
+        assert!(fn_markup.value.contains("std/csv"));
     }
 }

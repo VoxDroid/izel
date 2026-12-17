@@ -32,6 +32,35 @@ impl<'a> HirLowerer<'a> {
         self.def_types.get(&def_id).cloned().unwrap_or(Type::Error)
     }
 
+    fn lower_ast_type(ast_ty: &ast::Type) -> Type {
+        use izel_typeck::type_system::PrimType;
+        match ast_ty {
+            ast::Type::Prim(name) => match name.as_str() {
+                "i8" => Type::Prim(PrimType::I8),
+                "i16" => Type::Prim(PrimType::I16),
+                "i32" | "int" => Type::Prim(PrimType::I32),
+                "i64" => Type::Prim(PrimType::I64),
+                "i128" => Type::Prim(PrimType::I128),
+                "u8" => Type::Prim(PrimType::U8),
+                "u16" => Type::Prim(PrimType::U16),
+                "u32" => Type::Prim(PrimType::U32),
+                "u64" | "usize" => Type::Prim(PrimType::U64),
+                "u128" => Type::Prim(PrimType::U128),
+                "f32" | "float" => Type::Prim(PrimType::F32),
+                "f64" => Type::Prim(PrimType::F64),
+                "bool" => Type::Prim(PrimType::Bool),
+                "str" => Type::Prim(PrimType::Str),
+                "void" => Type::Prim(PrimType::Void),
+                "never" => Type::Prim(PrimType::Never),
+                _ => Type::Error,
+            },
+            ast::Type::Path(segments, _) if segments.len() == 1 => {
+                Self::lower_ast_type(&ast::Type::Prim(segments[0].clone()))
+            }
+            _ => Type::Error,
+        }
+    }
+
     pub fn lower_module(&self, module: &ast::Module) -> HirModule {
         let mut items = Vec::new();
         for item in &module.items {
@@ -156,7 +185,11 @@ impl<'a> HirLowerer<'a> {
     fn lower_stmt(&self, stmt: &ast::Stmt) -> HirStmt {
         match stmt {
             ast::Stmt::Let {
-                pat, init, span, ..
+                pat,
+                ty: explicit_ty,
+                init,
+                span,
+                ..
             } => {
                 let (name, name_span) = match pat {
                     ast::Pattern::Ident(name, _, span) => (name.clone(), *span),
@@ -164,7 +197,12 @@ impl<'a> HirLowerer<'a> {
                 };
                 let def_id = self.get_def_id(name_span);
 
-                let ty = self.get_type(def_id);
+                let mut ty = self.get_type(def_id);
+                if matches!(ty, Type::Error) {
+                    if let Some(ast_ty) = explicit_ty {
+                        ty = Self::lower_ast_type(ast_ty);
+                    }
+                }
 
                 HirStmt::Let {
                     name,
@@ -1427,5 +1465,87 @@ mod tests {
         let hir = lowerer.lower_module(&module);
         assert_eq!(hir.items.len(), 1);
         assert!(matches!(&hir.items[0], HirItem::Forge(f) if f.name == "pure_score"));
+    }
+
+    #[test]
+    fn lower_ast_type_matches_typeck_primitives_and_preserves_def_types() {
+        use izel_typeck::type_system::PrimType;
+        assert_eq!(
+            HirLowerer::lower_ast_type(&ast::Type::Prim("float".to_string())),
+            Type::Prim(PrimType::F32)
+        );
+        assert_eq!(
+            HirLowerer::lower_ast_type(&ast::Type::Prim("f64".to_string())),
+            Type::Prim(PrimType::F64)
+        );
+        assert_eq!(
+            HirLowerer::lower_ast_type(&ast::Type::Prim("i128".to_string())),
+            Type::Prim(PrimType::I128)
+        );
+        assert_eq!(
+            HirLowerer::lower_ast_type(&ast::Type::Prim("u128".to_string())),
+            Type::Prim(PrimType::U128)
+        );
+        assert_eq!(
+            HirLowerer::lower_ast_type(&ast::Type::Prim("usize".to_string())),
+            Type::Prim(PrimType::U64)
+        );
+        assert_eq!(
+            HirLowerer::lower_ast_type(&ast::Type::Prim("never".to_string())),
+            Type::Prim(PrimType::Never)
+        );
+
+        let concrete_ptr = Type::Pointer(
+            Box::new(Type::Prim(PrimType::I8)),
+            false,
+            izel_typeck::type_system::Lifetime::Static,
+        );
+        let stmt = ast::Stmt::Let {
+            pat: ast::Pattern::Ident("p".to_string(), false, Span::dummy()),
+            ty: Some(ast::Type::Prim("i64".to_string())),
+            init: Some(ast::Expr::Literal(ast::Literal::Int(0))),
+            span: Span::dummy(),
+        };
+        let resolver = izel_resolve::Resolver::new(None);
+        resolver
+            .def_ids
+            .write()
+            .unwrap()
+            .insert(Span::dummy(), DefId(7));
+        let mut def_types = FxHashMap::default();
+        def_types.insert(DefId(7), concrete_ptr.clone());
+        let lowerer_with_res = HirLowerer::new(&resolver, &def_types);
+        let hir_stmt = lowerer_with_res.lower_stmt(&stmt);
+        match hir_stmt {
+            HirStmt::Let { ty, .. } => assert_eq!(ty, concrete_ptr),
+            other => panic!("expected HirStmt::Let, got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn lower_let_uses_explicit_type_annotation_when_def_type_missing() {
+        let resolver = Resolver::new(None);
+        let def_types = FxHashMap::default();
+        let lowerer = HirLowerer::new(&resolver, &def_types);
+
+        for (ty_name, expected) in [
+            ("i64", PrimType::I64),
+            ("u64", PrimType::U64),
+            ("f64", PrimType::F64),
+            ("bool", PrimType::Bool),
+            ("str", PrimType::Str),
+        ] {
+            let stmt = ast::Stmt::Let {
+                pat: ast::Pattern::Ident("v".to_string(), false, sp(400)),
+                ty: Some(ast_prim(ty_name)),
+                init: Some(ast::Expr::Literal(ast::Literal::Int(0))),
+                span: sp(401),
+            };
+            let lowered = lowerer.lower_stmt(&stmt);
+            assert!(matches!(
+                lowered,
+                HirStmt::Let { ref ty, .. } if *ty == Type::Prim(expected)
+            ));
+        }
     }
 }
