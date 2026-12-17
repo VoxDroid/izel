@@ -1428,3 +1428,65 @@ fn const_fold_guards_non_ssa_parallel_and_mixed_type_phis() {
         Instruction::Phi(Local(1), _)
     ));
 }
+
+#[test]
+fn const_fold_guards_reversed_parallel_phi_and_mutated_arg_self_ref() {
+    // 1. Reversed-order parallel Phi across multiple ConstFold passes:
+    //    Phi(b, [(entry, arg)]); Phi(a, [(entry, b)]) — neither may fold and clobber b!
+    let mut rev_body = MirBody::new();
+    rev_body.arg_count = 1;
+    rev_body.locals.push(int_local("arg"));
+    rev_body.locals.push(int_local("a"));
+    rev_body.locals.push(int_local("b"));
+    let r_entry = rev_body.entry;
+    let r_join = rev_body.blocks.add_node(BasicBlock {
+        instructions: vec![
+            Instruction::Phi(Local(2), vec![(r_entry, Local(0))]),
+            Instruction::Phi(Local(1), vec![(r_entry, Local(2))]),
+        ],
+        terminator: Some(Terminator::Return(Some(Operand::Copy(Local(1))))),
+    });
+    rev_body.blocks[r_entry].terminator = Some(Terminator::Goto(r_join));
+    assert!(!ConstFold::run_changed(&mut rev_body));
+    assert!(!ConstFold::run_changed(&mut rev_body));
+    assert!(matches!(
+        rev_body.blocks[r_join].instructions[0],
+        Instruction::Phi(Local(2), _)
+    ));
+    assert!(matches!(
+        rev_body.blocks[r_join].instructions[1],
+        Instruction::Phi(Local(1), _)
+    ));
+
+    // 2. Self-ref Phi whose non-self incoming local is a mutated function arg (def_count == 1):
+    //    must NOT fold away the self-ref because arg is mutated in the body.
+    let mut arg_body = MirBody::new();
+    arg_body.arg_count = 1;
+    arg_body.locals.push(int_local("arg"));
+    arg_body.locals.push(int_local("loop_v"));
+    let a_entry = arg_body.entry;
+    let a_header = arg_body.blocks.add_node(BasicBlock {
+        instructions: vec![],
+        terminator: None,
+    });
+    let a_back = arg_body.blocks.add_node(BasicBlock {
+        instructions: vec![Instruction::Assign(
+            Local(0),
+            Rvalue::Use(Operand::Constant(Constant::Int(99))),
+        )],
+        terminator: Some(Terminator::Return(Some(Operand::Copy(Local(1))))),
+    });
+    arg_body.blocks[a_entry].terminator = Some(Terminator::Goto(a_header));
+    arg_body.blocks[a_header]
+        .instructions
+        .push(Instruction::Phi(
+            Local(1),
+            vec![(a_entry, Local(0)), (a_back, Local(1))],
+        ));
+    arg_body.blocks[a_header].terminator = Some(Terminator::Goto(a_back));
+    assert!(!ConstFold::run_changed(&mut arg_body));
+    assert!(matches!(
+        arg_body.blocks[a_header].instructions[0],
+        Instruction::Phi(Local(1), _)
+    ));
+}

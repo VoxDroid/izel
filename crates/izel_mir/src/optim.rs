@@ -339,67 +339,81 @@ impl ConstFold {
         let local_types: Vec<_> = body.locals.iter().map(|d| d.ty.clone()).collect();
 
         for block in body.blocks.node_weights_mut() {
-            let phi_defs_in_block: HashSet<Local> = block
-                .instructions
-                .iter()
-                .filter_map(|instr| match instr {
-                    Instruction::Phi(dst, _) => Some(*dst),
-                    _ => None,
-                })
-                .collect();
+            let mut phi_defs_in_block: HashSet<Local> = HashSet::new();
+            let mut phi_uses_in_block: HashSet<Local> = HashSet::new();
+            for instr in &block.instructions {
+                if let Instruction::Phi(dst, incoming) = instr {
+                    phi_defs_in_block.insert(*dst);
+                    for (_, l) in incoming {
+                        if l != dst {
+                            phi_uses_in_block.insert(*l);
+                        }
+                    }
+                }
+            }
 
             for instr in &mut block.instructions {
                 let replacement = if let Instruction::Phi(dst, incoming) = instr {
-                    let dst_is_single_def_ssa = def_counts.get(dst).copied().unwrap_or(0) == 1
-                        && !ref_taken.contains(dst)
-                        && dst.0 >= body.arg_count;
-                    let had_self_ref =
-                        dst_is_single_def_ssa && incoming.iter().any(|(_, l)| l == dst);
-                    let non_self: Vec<Local> = if dst_is_single_def_ssa {
-                        incoming
-                            .iter()
-                            .map(|(_, l)| *l)
-                            .filter(|l| l != dst)
-                            .collect()
+                    if phi_uses_in_block.contains(dst) {
+                        None
                     } else {
-                        incoming.iter().map(|(_, l)| *l).collect()
-                    };
-                    let dst_ty = local_types.get(dst.0);
-                    let types_match =
-                        dst_ty.is_some() && non_self.iter().all(|l| local_types.get(l.0) == dst_ty);
+                        let dst_is_single_def_ssa = def_counts.get(dst).copied().unwrap_or(0) == 1
+                            && !ref_taken.contains(dst)
+                            && dst.0 >= body.arg_count;
+                        let had_self_ref =
+                            dst_is_single_def_ssa && incoming.iter().any(|(_, l)| l == dst);
+                        let non_self: Vec<Local> = if dst_is_single_def_ssa {
+                            incoming
+                                .iter()
+                                .map(|(_, l)| *l)
+                                .filter(|l| l != dst)
+                                .collect()
+                        } else {
+                            incoming.iter().map(|(_, l)| *l).collect()
+                        };
+                        let dst_ty = local_types.get(dst.0);
+                        let types_match = dst_ty.is_some()
+                            && non_self.iter().all(|l| local_types.get(l.0) == dst_ty);
 
-                    if types_match {
-                        if let Some(&first) = non_self.first() {
-                            if let Some(first_c) = const_defs.get(&first) {
-                                if non_self.iter().all(|l| {
-                                    const_defs
-                                        .get(l)
-                                        .is_some_and(|c| same_exact_const(first_c, c))
-                                }) {
+                        if types_match {
+                            if let Some(&first) = non_self.first() {
+                                let first_immutable_dominating = !ref_taken.contains(&first)
+                                    && if first.0 < body.arg_count {
+                                        def_counts.get(&first).copied().unwrap_or(0) == 0
+                                    } else {
+                                        def_counts.get(&first).copied().unwrap_or(0) == 1
+                                            && entry_defs.contains(&first)
+                                    };
+                                if let Some(first_c) = const_defs.get(&first) {
+                                    if non_self.iter().all(|l| {
+                                        const_defs
+                                            .get(l)
+                                            .is_some_and(|c| same_exact_const(first_c, c))
+                                    }) {
+                                        Some(Instruction::Assign(
+                                            *dst,
+                                            Rvalue::Use(Operand::Constant(first_c.clone())),
+                                        ))
+                                    } else {
+                                        None
+                                    }
+                                } else if non_self.iter().all(|&l| l == first)
+                                    && !phi_defs_in_block.contains(&first)
+                                    && (!had_self_ref || first_immutable_dominating)
+                                {
                                     Some(Instruction::Assign(
                                         *dst,
-                                        Rvalue::Use(Operand::Constant(first_c.clone())),
+                                        Rvalue::Use(Operand::Copy(first)),
                                     ))
                                 } else {
                                     None
                                 }
-                            } else if non_self.iter().all(|&l| l == first)
-                                && !phi_defs_in_block.contains(&first)
-                                && (!had_self_ref
-                                    || (def_counts.get(&first).copied().unwrap_or(0) <= 1
-                                        && !ref_taken.contains(&first)
-                                        && (first.0 < body.arg_count
-                                            || entry_defs.contains(&first))))
-                            {
-                                Some(Instruction::Assign(*dst, Rvalue::Use(Operand::Copy(first))))
                             } else {
                                 None
                             }
                         } else {
                             None
                         }
-                    } else {
-                        None
                     }
                 } else {
                     None
