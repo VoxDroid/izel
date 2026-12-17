@@ -13,21 +13,50 @@ forge time_mono_us() -> i64
 forge time_sleep_ms(ms: i64) -> int
 
 forge time_elapsed_ms(start_ms: i64) -> i64 {
-    give time_mono_ms() - start_ms
+    let zero = start_ms - start_ms
+    let now = time_mono_ms()
+    given start_ms < zero || now <= start_ms {
+        give zero
+    }
+    give now - start_ms
 }
 
 forge time_elapsed_us(start_us: i64) -> i64 {
-    give time_mono_us() - start_us
+    let zero = start_us - start_us
+    let now = time_mono_us()
+    given start_us < zero || now <= start_us {
+        give zero
+    }
+    give now - start_us
 }
 
 forge time_sleep_ok(ms: i64) -> bool {
+    let zero = ms - ms
+    given ms < zero {
+        give false
+    }
     give time_sleep_ms(ms) == 0
 }
 
+forge time_mul_1000_sat(v: i64) -> i64 {
+    let zero = v - v
+    let scale = zero + 1000
+    let res = v * scale
+    given res / scale != v {
+        let one = zero + 1
+        let max_i64 = ((one << 62) - one) + (one << 62)
+        given v > zero {
+            give max_i64
+        }
+        give -max_i64 - one
+    }
+    give res
+}
+
 forge time_secs_to_ms(secs: i64) -> i64 {
-    give secs * 1000
+    give time_mul_1000_sat(secs)
 }
 
 forge time_ms_to_us(ms: i64) -> i64 {
-    give ms * 1000
+    give time_mul_1000_sat(ms)
 }

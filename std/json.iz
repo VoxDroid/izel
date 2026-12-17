@@ -19,6 +19,9 @@ forge json_is_hex(b: int) -> bool {
 }
 
 forge json_skip_ws(s: str, pos: int) -> int {
+    given pos < 0 {
+        give 0
+    }
     let n = json_str_len(s)
     let ~i = pos
     while i < n && json_is_ws(json_byte_at(s, i)) {
@@ -29,7 +32,7 @@ forge json_skip_ws(s: str, pos: int) -> int {
 
 forge json_parse_string_end(s: str, pos: int) -> int {
     let n = json_str_len(s)
-    given pos >= n || json_byte_at(s, pos) != 34 {
+    given pos < 0 || pos >= n || json_byte_at(s, pos) != 34 {
         give -1
     }
     let ~i = pos + 1
@@ -110,7 +113,7 @@ forge json_parse_number_end(s: str, pos: int) -> int {
 }
 
 forge json_parse_value_end_depth(s: str, pos: int, depth: int) -> int {
-    given depth > 64 {
+    given depth > 64 || pos < 0 {
         give -1
     }
     let n = json_str_len(s)
@@ -219,24 +222,88 @@ forge json_is_valid(s: str) -> bool {
     give json_skip_ws(s, end) == json_str_len(s)
 }
 
+forge json_hex_val(b: int) -> int {
+    given b >= 48 && b <= 57 {
+        give b - 48
+    }
+    given b >= 65 && b <= 70 {
+        give b - 55
+    }
+    given b >= 97 && b <= 102 {
+        give b - 87
+    }
+    give -1
+}
+
+forge json_is_delim(s: str, pos: int) -> bool {
+    let n = json_str_len(s)
+    given pos < 0 || pos >= n {
+        give true
+    }
+    let b = json_byte_at(s, pos)
+    give json_is_ws(b) || b == 44 || b == 125 || b == 93
+}
+
 forge json_key_matches(s: str, key_start: int, key_end: int, key: str) -> bool {
     let klen = json_str_len(key)
-    let raw_len = (key_end - 1) - (key_start + 1)
-    given raw_len != klen {
-        give false
-    }
-    let ~i = 0
-    while i < klen {
-        given json_byte_at(s, key_start + 1 + i) != json_byte_at(key, i) {
+    let ~si = key_start + 1
+    let slimit = key_end - 1
+    let ~ki = 0
+    while si < slimit {
+        given ki >= klen {
             give false
         }
-        i += 1
+        let b = json_byte_at(s, si)
+        let ~decoded = b
+        given b == 92 {
+            si += 1
+            given si >= slimit {
+                give false
+            }
+            let esc = json_byte_at(s, si)
+            given esc == 34 || esc == 92 || esc == 47 {
+                decoded = esc
+            } else given esc == 98 {
+                decoded = 8
+            } else given esc == 102 {
+                decoded = 12
+            } else given esc == 110 {
+                decoded = 10
+            } else given esc == 114 {
+                decoded = 13
+            } else given esc == 116 {
+                decoded = 9
+            } else given esc == 117 {
+                given si + 4 >= slimit {
+                    give false
+                }
+                let h0 = json_hex_val(json_byte_at(s, si + 1))
+                let h1 = json_hex_val(json_byte_at(s, si + 2))
+                let h2 = json_hex_val(json_byte_at(s, si + 3))
+                let h3 = json_hex_val(json_byte_at(s, si + 4))
+                given h0 != 0 || h1 != 0 || h2 < 0 || h3 < 0 {
+                    give false
+                }
+                decoded = h2 * 16 + h3
+                si += 4
+            } else {
+                give false
+            }
+        }
+        given decoded != json_byte_at(key, ki) {
+            give false
+        }
+        si += 1
+        ki += 1
     }
-    give true
+    give ki == klen
 }
 
 // Returns the byte offset of the value for a top-level object key, or -1.
 forge json_find_key_value(s: str, key: str) -> int {
+    given !json_is_valid(s) {
+        give -1
+    }
     let n = json_str_len(s)
     let start = json_skip_ws(s, 0)
     given start >= n || json_byte_at(s, start) != 123 {
@@ -257,6 +324,9 @@ forge json_find_key_value(s: str, key: str) -> int {
             give -1
         }
         let val_start = json_skip_ws(s, cur + 1)
+        given val_start >= n {
+            give -1
+        }
         given json_key_matches(s, key_start, key_end, key) {
             give val_start
         }
@@ -299,15 +369,31 @@ forge json_get_int_or(s: str, key: str, default_val: int) -> int {
     given i >= n || !json_is_digit(json_byte_at(s, i)) {
         give default_val
     }
+    // Reject leading zeros (e.g., 01)
+    given json_byte_at(s, i) == 48 && i + 1 < n && json_is_digit(json_byte_at(s, i + 1)) {
+        give default_val
+    }
+    // Accumulate as negative i32 to cover full [-2147483648, 2147483647] range safely.
     let ~acc = 0
     while i < n && json_is_digit(json_byte_at(s, i)) {
-        acc = acc * 10 + (json_byte_at(s, i) - 48)
+        let d = json_byte_at(s, i) - 48
+        given acc < -214748364 || (acc == -214748364 && d > 8) {
+            give default_val
+        }
+        acc = acc * 10 - d
         i += 1
     }
-    given neg {
-        give -acc
+    // Must end at a JSON delimiter (rejects floats 12.9, exponents 1e3, or trailing garbage)
+    given !json_is_delim(s, i) {
+        give default_val
     }
-    give acc
+    given neg {
+        give acc
+    }
+    given acc < -2147483647 {
+        give default_val
+    }
+    give -acc
 }
 
 forge json_get_bool_or(s: str, key: str, default_val: bool) -> bool {
@@ -316,10 +402,10 @@ forge json_get_bool_or(s: str, key: str, default_val: bool) -> bool {
         give default_val
     }
     let n = json_str_len(s)
-    given pos + 4 <= n && json_byte_at(s, pos) == 116 && json_byte_at(s, pos + 1) == 114 && json_byte_at(s, pos + 2) == 117 && json_byte_at(s, pos + 3) == 101 {
+    given pos + 4 <= n && json_byte_at(s, pos) == 116 && json_byte_at(s, pos + 1) == 114 && json_byte_at(s, pos + 2) == 117 && json_byte_at(s, pos + 3) == 101 && json_is_delim(s, pos + 4) {
         give true
     }
-    given pos + 5 <= n && json_byte_at(s, pos) == 102 && json_byte_at(s, pos + 1) == 97 && json_byte_at(s, pos + 2) == 108 && json_byte_at(s, pos + 3) == 115 && json_byte_at(s, pos + 4) == 101 {
+    given pos + 5 <= n && json_byte_at(s, pos) == 102 && json_byte_at(s, pos + 1) == 97 && json_byte_at(s, pos + 2) == 108 && json_byte_at(s, pos + 3) == 115 && json_byte_at(s, pos + 4) == 101 && json_is_delim(s, pos + 5) {
         give false
     }
     give default_val

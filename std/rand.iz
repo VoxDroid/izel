@@ -12,8 +12,10 @@ forge rand_seed_ok(seed: i64) -> bool {
 
 forge rand_next_nonneg() -> i64 {
     let v = rand_next()
-    given v < 0 {
-        give -(v + 1)
+    let zero = v - v
+    let one = zero + 1
+    given v < zero {
+        give -(v + one)
     }
     give v
 }
@@ -22,12 +24,27 @@ forge rand_range(min_inclusive: i64, max_exclusive: i64) -> i64 {
     given max_exclusive <= min_inclusive {
         give min_inclusive
     }
+    let zero = min_inclusive - min_inclusive
+    let one = zero + 1
+    let max_i64 = ((one << 62) - one) + (one << 62)
+    // When max_exclusive - min_inclusive would overflow signed i64, the target interval
+    // covers more than half of the 64-bit space; rejection sampling avoids overflow cleanly.
+    given min_inclusive < zero && max_exclusive > zero && max_exclusive > max_i64 + min_inclusive {
+        let ~candidate = rand_next()
+        while candidate < min_inclusive || candidate >= max_exclusive {
+            candidate = rand_next()
+        }
+        give candidate
+    }
     let span = max_exclusive - min_inclusive
     give min_inclusive + (rand_next_nonneg() % span)
 }
 
 forge rand_bool() -> bool {
-    give (rand_next() & 1) != 0
+    let v = rand_next()
+    let zero = v - v
+    let one = zero + 1
+    give (v & one) != zero
 }
 
 // Pure deterministic 32-bit ANSI LCG step returning a non-negative 31-bit value.
