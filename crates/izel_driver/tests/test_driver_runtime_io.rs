@@ -1170,6 +1170,21 @@ forge main() -> int {
     println_int(json_array_len("[10, \"x\", true, null]"))
     println_int(json_array_len("[]"))
     println_int(json_array_len("[1,2,]"))
+    given !time_sleep_ok(-1) && time_elapsed_us(t0 + 1000000000) == 0 {
+        println_int(1)
+    } else {
+        println_int(0)
+    }
+    given json_get_int_or("{\"a\":1,\"bad\":}", "a", -7) == -7
+        && json_get_int_or("{\"big\":999999999999999}", "big", -5) == -5
+        && json_get_int_or("{\"min\":-2147483648}", "min", 0) == -2147483648
+        && json_get_int_or("{\"f\":12.5}", "f", -3) == -3
+        && !json_get_bool_or("{\"t\":true1}", "t", false)
+    {
+        println_int(1)
+    } else {
+        println_int(0)
+    }
     give 0
 }
 "#;
@@ -1190,7 +1205,7 @@ forge main() -> int {
     let stderr = String::from_utf8_lossy(&output.stderr);
     assert_eq!(
         extract_runtime_stdout(&stdout),
-        "1\n1\n1\n1\n1\n1\n1\n1\n1\n1\n17\n-42\n99\n1\n4\n6\n4\n0\n-1\n"
+        "1\n1\n1\n1\n1\n1\n1\n1\n1\n1\n17\n-42\n99\n1\n4\n6\n4\n0\n-1\n1\n1\n"
     );
     assert_eq!(stderr, "");
 }
