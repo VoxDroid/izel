@@ -1369,7 +1369,16 @@ impl Backend {
             });
         }
 
-        for document in documents {
+        let mut ordered_docs: Vec<&DocumentAnalysis> = Vec::with_capacity(documents.len());
+        ordered_docs.push(current_document);
+        let mut other_docs: Vec<&DocumentAnalysis> = documents
+            .iter()
+            .filter(|doc| doc.uri != current_document.uri)
+            .collect();
+        other_docs.sort_by(|a, b| a.uri.as_str().cmp(b.uri.as_str()));
+        ordered_docs.extend(other_docs);
+
+        for document in ordered_docs {
             for occ in document.symbols.iter().filter(|occ| occ.is_definition) {
                 if !seen.insert(occ.name.clone()) {
                     continue;
@@ -1458,6 +1467,24 @@ impl Backend {
                 i += 2;
                 while i < bytes.len() && bytes[i] != b'\n' {
                     i += 1;
+                }
+                continue;
+            }
+
+            // Skip nested Izel `/~ ... ~/` block comments
+            if b == b'/' && i + 1 < bytes.len() && bytes[i + 1] == b'~' {
+                i += 2;
+                let mut comment_depth = 1usize;
+                while i < bytes.len() && comment_depth > 0 {
+                    if bytes[i] == b'/' && i + 1 < bytes.len() && bytes[i + 1] == b'~' {
+                        comment_depth += 1;
+                        i += 2;
+                    } else if bytes[i] == b'~' && i + 1 < bytes.len() && bytes[i + 1] == b'/' {
+                        comment_depth -= 1;
+                        i += 2;
+                    } else {
+                        i += 1;
+                    }
                 }
                 continue;
             }
@@ -1572,69 +1599,181 @@ impl Backend {
 
     fn extract_local_forge_signature(source: &str, fn_name: &str) -> Option<String> {
         let bytes = source.as_bytes();
-        let needle = "forge";
-        let mut search_from = 0usize;
+        let needle = b"forge";
+        let mut i = 0usize;
 
-        while let Some(rel) = source[search_from..].find(needle) {
-            let kw_start = search_from + rel;
-            let kw_end = kw_start + needle.len();
-            search_from = kw_end;
+        while i < bytes.len() {
+            let b = bytes[i];
 
-            // Ensure word boundary before `forge` and whitespace after `forge`
-            if kw_start > 0 && Self::is_ident_byte(bytes[kw_start - 1]) {
-                continue;
-            }
-            if kw_end >= bytes.len() || !bytes[kw_end].is_ascii_whitespace() {
-                continue;
-            }
-
-            let mut idx = kw_end;
-            while idx < bytes.len() && bytes[idx].is_ascii_whitespace() {
-                idx += 1;
-            }
-            let name_start = idx;
-            while idx < bytes.len() && Self::is_ident_byte(bytes[idx]) {
-                idx += 1;
-            }
-            if &source[name_start..idx] != fn_name {
-                continue;
-            }
-
-            while idx < bytes.len() && bytes[idx].is_ascii_whitespace() {
-                idx += 1;
-            }
-            if idx >= bytes.len() || bytes[idx] != b'(' {
-                continue;
-            }
-
-            // Match closing ')'
-            let mut depth = 0i32;
-            while idx < bytes.len() {
-                match bytes[idx] {
-                    b'(' => depth += 1,
-                    b')' => {
-                        depth -= 1;
-                        if depth == 0 {
-                            idx += 1;
-                            break;
-                        }
-                    }
-                    _ => {}
+            // Skip line comments
+            if b == b'/' && i + 1 < bytes.len() && bytes[i + 1] == b'/' {
+                i += 2;
+                while i < bytes.len() && bytes[i] != b'\n' {
+                    i += 1;
                 }
-                idx += 1;
-            }
-            if depth != 0 {
                 continue;
             }
 
-            // Capture optional return type up to '{' or newline
-            let mut sig_end = idx;
-            while sig_end < bytes.len() && bytes[sig_end] != b'{' && bytes[sig_end] != b'\n' {
-                sig_end += 1;
+            // Skip nested Izel `/~ ... ~/` block comments
+            if b == b'/' && i + 1 < bytes.len() && bytes[i + 1] == b'~' {
+                i += 2;
+                let mut comment_depth = 1usize;
+                while i < bytes.len() && comment_depth > 0 {
+                    if bytes[i] == b'/' && i + 1 < bytes.len() && bytes[i + 1] == b'~' {
+                        comment_depth += 1;
+                        i += 2;
+                    } else if bytes[i] == b'~' && i + 1 < bytes.len() && bytes[i + 1] == b'/' {
+                        comment_depth -= 1;
+                        i += 2;
+                    } else {
+                        i += 1;
+                    }
+                }
+                continue;
             }
-            let raw = source[kw_start..sig_end].trim();
-            if !raw.is_empty() {
-                return Some(raw.to_string());
+
+            // Skip string literals
+            if b == b'"' {
+                i += 1;
+                while i < bytes.len() {
+                    if bytes[i] == b'\\' {
+                        i += 2;
+                        continue;
+                    }
+                    if bytes[i] == b'"' {
+                        i += 1;
+                        break;
+                    }
+                    i += 1;
+                }
+                continue;
+            }
+
+            // Skip char literals
+            if b == b'\'' {
+                i += 1;
+                while i < bytes.len() {
+                    if bytes[i] == b'\\' {
+                        i += 2;
+                        continue;
+                    }
+                    if bytes[i] == b'\'' {
+                        i += 1;
+                        break;
+                    }
+                    i += 1;
+                }
+                continue;
+            }
+
+            // Check for `forge` keyword at a word boundary
+            if i + needle.len() <= bytes.len()
+                && &bytes[i..i + needle.len()] == needle
+                && (i == 0 || !Self::is_ident_byte(bytes[i - 1]))
+                && i + needle.len() < bytes.len()
+                && bytes[i + needle.len()].is_ascii_whitespace()
+            {
+                let kw_start = i;
+                let mut idx = i + needle.len();
+                i = idx;
+
+                while idx < bytes.len() && bytes[idx].is_ascii_whitespace() {
+                    idx += 1;
+                }
+                let name_start = idx;
+                while idx < bytes.len() && Self::is_ident_byte(bytes[idx]) {
+                    idx += 1;
+                }
+                if &source[name_start..idx] != fn_name {
+                    continue;
+                }
+
+                while idx < bytes.len() && bytes[idx].is_ascii_whitespace() {
+                    idx += 1;
+                }
+
+                // Allow optional generic parameter list `<...>` before `(`
+                if idx < bytes.len() && bytes[idx] == b'<' {
+                    let mut angle_depth = 0i32;
+                    while idx < bytes.len() {
+                        if bytes[idx] == b'<' {
+                            angle_depth += 1;
+                        } else if bytes[idx] == b'>' && !(idx > 0 && bytes[idx - 1] == b'-') {
+                            angle_depth -= 1;
+                            if angle_depth == 0 {
+                                idx += 1;
+                                break;
+                            }
+                        }
+                        idx += 1;
+                    }
+                    if angle_depth != 0 {
+                        continue;
+                    }
+                    while idx < bytes.len() && bytes[idx].is_ascii_whitespace() {
+                        idx += 1;
+                    }
+                }
+
+                if idx >= bytes.len() || bytes[idx] != b'(' {
+                    continue;
+                }
+
+                // Match closing ')' (skipping strings inside default parameter expressions)
+                let mut depth = 0i32;
+                while idx < bytes.len() {
+                    if bytes[idx] == b'"' {
+                        idx += 1;
+                        while idx < bytes.len() {
+                            if bytes[idx] == b'\\' {
+                                idx += 2;
+                                continue;
+                            }
+                            if bytes[idx] == b'"' {
+                                idx += 1;
+                                break;
+                            }
+                            idx += 1;
+                        }
+                        continue;
+                    }
+                    match bytes[idx] {
+                        b'(' => depth += 1,
+                        b')' => {
+                            depth -= 1;
+                            if depth == 0 {
+                                idx += 1;
+                                break;
+                            }
+                        }
+                        _ => {}
+                    }
+                    idx += 1;
+                }
+                if depth != 0 {
+                    continue;
+                }
+
+                // Capture optional return type up to '{', newline, `//`, or `/~`
+                let mut sig_end = idx;
+                while sig_end < bytes.len() {
+                    if bytes[sig_end] == b'{' || bytes[sig_end] == b'\n' {
+                        break;
+                    }
+                    if bytes[sig_end] == b'/'
+                        && sig_end + 1 < bytes.len()
+                        && (bytes[sig_end + 1] == b'/' || bytes[sig_end + 1] == b'~')
+                    {
+                        break;
+                    }
+                    sig_end += 1;
+                }
+                let raw = source[kw_start..sig_end].trim();
+                if !raw.is_empty() {
+                    return Some(raw.to_string());
+                }
+            } else {
+                i += 1;
             }
         }
 
@@ -1673,14 +1812,22 @@ impl Backend {
         let mut start = 0usize;
         let mut angle_depth = 0i32;
         let mut paren_depth = 0i32;
+        let mut bracket_depth = 0i32;
+        let inner_bytes = inner.as_bytes();
 
         for (idx, ch) in inner.char_indices() {
             match ch {
                 '<' => angle_depth += 1,
-                '>' => angle_depth = (angle_depth - 1).max(0),
+                '>' => {
+                    if !(idx > 0 && inner_bytes[idx - 1] == b'-') {
+                        angle_depth = (angle_depth - 1).max(0);
+                    }
+                }
                 '(' => paren_depth += 1,
                 ')' => paren_depth = (paren_depth - 1).max(0),
-                ',' if angle_depth == 0 && paren_depth == 0 => {
+                '[' => bracket_depth += 1,
+                ']' => bracket_depth = (bracket_depth - 1).max(0),
+                ',' if angle_depth == 0 && paren_depth == 0 && bracket_depth == 0 => {
                     let part = inner[start..idx].trim();
                     if !part.is_empty() {
                         params.push(ParameterInformation {
@@ -3815,5 +3962,76 @@ forge use_it() -> i32 { helper_fn(1) }"
             .expect("signature help response");
         assert_eq!(resp.active_parameter, Some(1));
         assert!(resp.signatures[0].label.contains("rand_range"));
+    }
+
+    #[test]
+    fn signature_help_handles_nested_block_comments_generics_and_complex_params() {
+        // 1. Nested `/~ ... ~/` block comments containing fake calls/commas are ignored
+        let commented = "forge main() -> int {\n    let r = rand_range(/~ fake(1, /~ inner, ~/ 2) ~/ 1, 10)\n    give 0\n}\n";
+        let help = Backend::build_signature_help(commented, Position::new(1, 57)).expect("sig");
+        assert!(help.signatures[0].label.contains("rand_range"));
+        assert_eq!(help.active_parameter, Some(1));
+
+        // 2. Local forge signature skips commented/quoted fake forge declarations,
+        // supports generics `<T>`, and strips trailing `//` comments
+        let generic_src = concat!(
+            "// forge transform(fake: int) -> int\n",
+            "/~ forge transform(blocked: int) -> int ~/\n",
+            "forge transform<T>(f: Fn<int, fn(int) -> int>, items: [T, int]) -> T // trailing\n",
+            "{ give items }\n",
+            "forge main() -> int {\n",
+            "    transform(a, b)\n",
+            "}\n",
+        );
+        let ghelp =
+            Backend::build_signature_help(generic_src, Position::new(5, 17)).expect("generic");
+        assert_eq!(
+            ghelp.signatures[0].label,
+            "forge transform<T>(f: Fn<int, fn(int) -> int>, items: [T, int]) -> T"
+        );
+        let gparams = ghelp.signatures[0].parameters.as_ref().unwrap();
+        assert_eq!(gparams.len(), 2);
+        assert_eq!(
+            gparams[0].label,
+            ParameterLabel::Simple("f: Fn<int, fn(int) -> int>".to_string())
+        );
+        assert_eq!(
+            gparams[1].label,
+            ParameterLabel::Simple("items: [T, int]".to_string())
+        );
+        assert_eq!(ghelp.active_parameter, Some(1));
+    }
+
+    #[test]
+    fn completion_prefers_current_document_symbols_deterministically() {
+        let other_uri = Url::parse("file:///tmp/a_other.iz").unwrap();
+        let current_uri = Url::parse("file:///tmp/z_current.iz").unwrap();
+        let docs = Backend::analyze_documents(vec![
+            (
+                other_uri,
+                "forge shared_fn() -> int { give 1 }\n".to_string(),
+            ),
+            (
+                current_uri,
+                "forge shared_fn() -> int { give 2 }\n".to_string(),
+            ),
+        ]);
+
+        // Even when `other_doc` appears before `current_doc` in the slice, `current_doc` wins
+        let items = Backend::build_completion_items(&docs[1], &docs);
+        let shared = items
+            .iter()
+            .find(|i| i.label == "shared_fn")
+            .expect("shared_fn completion");
+        assert!(
+            shared
+                .detail
+                .as_deref()
+                .unwrap_or("")
+                .contains("current document"),
+            "expected current document to win deduplication, got {:?}",
+            shared.detail
+        );
+        assert_eq!(shared.sort_text.as_deref(), Some("0_shared_fn"));
     }
 }
