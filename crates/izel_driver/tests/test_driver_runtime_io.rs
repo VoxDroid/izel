@@ -1379,3 +1379,129 @@ forge main() -> int {
     assert_eq!(extract_runtime_stdout(&stdout).trim(), "BYTES_CSV_OK");
     assert_eq!(stderr, "");
 }
+
+#[test]
+fn runtime_std_base64_and_url_end_to_end() {
+    let source = r#"
+draw std/io
+draw std/base64
+draw std/url
+
+forge main() -> int {
+    // std/base64 checks
+    given b64_char_val(65) != 0 || b64_char_val(97) != 26 || b64_char_val(48) != 52 || b64_char_val(43) != 62 || b64_char_val(47) != 63 || b64_char_val(61) != -1 {
+        println("FAIL_B64_CHAR")
+        give 1
+    }
+    given b64_url_char_val(45) != 62 || b64_url_char_val(95) != 63 || b64_url_char_val(43) != -1 {
+        println("FAIL_B64_URL_CHAR")
+        give 1
+    }
+    given !b64_is_std_char(43) || b64_is_std_char(45) || !b64_is_url_char(95) || b64_is_url_char(47) {
+        println("FAIL_B64_IS_CHAR")
+        give 1
+    }
+    given b64_encode_char(0) != 65 || b64_encode_char(62) != 43 || b64_encode_char(63) != 47 || b64_encode_char(64) != -1 {
+        println("FAIL_B64_ENC")
+        give 1
+    }
+    given b64_url_encode_char(62) != 45 || b64_url_encode_char(63) != 95 || b64_url_encode_char(-1) != -1 {
+        println("FAIL_B64_URL_ENC")
+        give 1
+    }
+    given b64_encoded_len(0) != 0 || b64_encoded_len(1) != 4 || b64_encoded_len(3) != 4 || b64_encoded_len(4) != 8 || b64_encoded_len(-1) != -1 || b64_encoded_len(1610612734) != -1 {
+        println("FAIL_B64_ELEN")
+        give 1
+    }
+    // "Izel" -> "SXplbA==" (4 bytes), "Hi" -> "SGk=" (2 bytes), "cat" -> "Y2F0" (3 bytes)
+    given !b64_is_valid("") || !b64_is_valid("SXplbA==") || !b64_is_valid("SGk=") || !b64_is_valid("Y2F0") {
+        println("FAIL_B64_VALID")
+        give 1
+    }
+    // Reject bad length, bad chars, mid-string '=', non-canonical trailing pad bits ("SGj=" has v2 & 3 != 0, "SXplbB==" has v1 & 15 != 0)
+    given b64_is_valid("abc") || b64_is_valid("====") || b64_is_valid("SG=k") || b64_is_valid("SGj=") || b64_is_valid("SXplbB==") || b64_is_valid("A===") {
+        println("FAIL_B64_INVALID")
+        give 1
+    }
+    given b64_decoded_len("") != 0 || b64_decoded_len("SXplbA==") != 4 || b64_decoded_len("SGk=") != 2 || b64_decoded_len("Y2F0") != 3 || b64_decoded_len("SGj=") != -1 {
+        println("FAIL_B64_DLEN")
+        give 1
+    }
+    // Decode "Izel" = [73, 122, 101, 108]
+    given b64_decode_byte_at("SXplbA==", 0) != 73 || b64_decode_byte_at("SXplbA==", 1) != 122 || b64_decode_byte_at("SXplbA==", 2) != 101 || b64_decode_byte_at("SXplbA==", 3) != 108 {
+        println("FAIL_B64_DEC")
+        give 1
+    }
+    given b64_decode_byte_at("SXplbA==", 4) != -1 || b64_decode_byte_at("SXplbA==", -1) != -1 {
+        println("FAIL_B64_DECOOB")
+        give 1
+    }
+
+    // std/url checks
+    given !url_is_unreserved(65) || !url_is_unreserved(126) || url_is_unreserved(32) || !url_is_scheme_char(43) || url_is_scheme_char(95) {
+        println("FAIL_URL_CHARS")
+        give 1
+    }
+    given !url_pct_is_valid("hello%20world%21") || url_pct_is_valid("bad%2") || url_pct_is_valid("bad%2G") || url_pct_is_valid("%") {
+        println("FAIL_URL_PCT_VAL")
+        give 1
+    }
+    given url_pct_decoded_len("hello%20world%21") != 12 || url_pct_decoded_len("bad%ZZ") != -1 {
+        println("FAIL_URL_PCT_LEN")
+        give 1
+    }
+    // "a%20b%2F" -> [97, 32, 98, 47]
+    given url_pct_decode_byte_at("a%20b%2F", 0) != 97 || url_pct_decode_byte_at("a%20b%2F", 1) != 32 || url_pct_decode_byte_at("a%20b%2F", 2) != 98 || url_pct_decode_byte_at("a%20b%2F", 3) != 47 || url_pct_decode_byte_at("a%20b%2F", 4) != -1 {
+        println("FAIL_URL_PCT_DEC")
+        give 1
+    }
+    let u = "https://user:pw@example.com:8443/v1/items?q=1#top"
+    given url_scheme_len(u) != 5 || !url_has_authority(u) {
+        println("FAIL_URL_SCHEME")
+        give 1
+    }
+    given url_host_offset(u) != 16 || url_host_len(u) != 11 || url_port(u) != 8443 {
+        println("FAIL_URL_AUTH")
+        give 1
+    }
+    given url_path_offset(u) != 32 || url_query_offset(u) != 42 || url_fragment_offset(u) != 46 {
+        println("FAIL_URL_PARTS")
+        give 1
+    }
+    // IPv6 host + port + no query + fragment with '?'
+    let v6 = "http://[::1]:8080/api#sec?notquery"
+    given url_host_offset(v6) != 7 || url_host_len(v6) != 5 || url_port(v6) != 8080 || url_query_offset(v6) != -1 || url_fragment_offset(v6) != 22 {
+        println("FAIL_URL_V6")
+        give 1
+    }
+    // Invalid port / empty host / mailto without authority
+    given url_port("http://example.com:70000/") != -1 || url_port("http://example.com:/") != -1 || url_host_len("http://:80/") != -1 {
+        println("FAIL_URL_BADPORT")
+        give 1
+    }
+    given url_scheme_len("mailto:dev@izel.dev") != 6 || url_has_authority("mailto:dev@izel.dev") || url_path_offset("mailto:dev@izel.dev") != 7 {
+        println("FAIL_URL_MAILTO")
+        give 1
+    }
+
+    println("STD_BASE64_URL_OK")
+    give 0
+}
+"#;
+    let input = temp_iz_file(source);
+    let input_arg = input.to_string_lossy().to_string();
+    let output = run_izelc_from_repo(&["--run", &input_arg]);
+    let _ = fs::remove_file(&input);
+
+    assert!(
+        output.status.success(),
+        "compile+run failed\nstdout:\n{}\nstderr:\n{}",
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr)
+    );
+
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert_eq!(extract_runtime_stdout(&stdout).trim(), "STD_BASE64_URL_OK");
+    assert_eq!(stderr, "");
+}

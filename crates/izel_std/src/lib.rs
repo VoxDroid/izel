@@ -1,7 +1,7 @@
 //! Inventory and surface-contract verification for Izel's standard library.
 //!
 //! Distinguishes the live runtime-backed modules under `std/` (`io`, `mem`, `math`,
-//! `fs`, `tui`, `str`, `bits`, `collections`, `env`, `path`, `hash`, `time`, `rand`, `json`, `bytes`, `csv`) from the future language-specification fixtures under `library/std/`.
+//! `fs`, `tui`, `str`, `bits`, `collections`, `env`, `path`, `hash`, `time`, `rand`, `json`, `bytes`, `csv`, `base64`, `url`) from the future language-specification fixtures under `library/std/`.
 
 /// Execution backing status of a standard library module.
 #[derive(Debug, PartialEq, Eq)]
@@ -103,6 +103,16 @@ pub fn runtime_std_modules() -> &'static [StdModuleEntry] {
             path: "std/csv.iz",
             status: StdModuleStatus::RuntimeBacked,
         },
+        StdModuleEntry {
+            name: "base64",
+            path: "std/base64.iz",
+            status: StdModuleStatus::RuntimeBacked,
+        },
+        StdModuleEntry {
+            name: "url",
+            path: "std/url.iz",
+            status: StdModuleStatus::RuntimeBacked,
+        },
     ]
 }
 
@@ -121,7 +131,7 @@ mod tests {
     fn runtime_std_catalog_matches_files_on_disk() {
         let repo_root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../..");
         let mods = runtime_std_modules();
-        assert_eq!(mods.len(), 16);
+        assert_eq!(mods.len(), 18);
         for entry in mods {
             assert_eq!(entry.status, StdModuleStatus::RuntimeBacked);
             assert!(is_runtime_backed(entry.name));
@@ -790,6 +800,45 @@ mod tests {
             "forge csv_field_get_int_or(",
         ] {
             assert!(csv_src.contains(sym), "missing std/csv symbol: {sym}");
+        }
+    }
+
+    #[test]
+    fn runtime_std_base64_and_url_surface_verified() {
+        let root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../..");
+        let b64_src = fs::read_to_string(root.join("std/base64.iz")).expect("std/base64.iz");
+        for sym in [
+            "forge b64_char_val(",
+            "forge b64_url_char_val(",
+            "forge b64_is_std_char(",
+            "forge b64_is_url_char(",
+            "forge b64_encode_char(",
+            "forge b64_url_encode_char(",
+            "forge b64_encoded_len(",
+            "forge b64_is_valid(",
+            "forge b64_decoded_len(",
+            "forge b64_decode_byte_at(",
+        ] {
+            assert!(b64_src.contains(sym), "missing std/base64 symbol: {sym}");
+        }
+
+        let url_src = fs::read_to_string(root.join("std/url.iz")).expect("std/url.iz");
+        for sym in [
+            "forge url_is_unreserved(",
+            "forge url_is_scheme_char(",
+            "forge url_pct_is_valid(",
+            "forge url_pct_decoded_len(",
+            "forge url_pct_decode_byte_at(",
+            "forge url_scheme_len(",
+            "forge url_has_authority(",
+            "forge url_host_offset(",
+            "forge url_host_len(",
+            "forge url_port(",
+            "forge url_path_offset(",
+            "forge url_query_offset(",
+            "forge url_fragment_offset(",
+        ] {
+            assert!(url_src.contains(sym), "missing std/url symbol: {sym}");
         }
     }
 }

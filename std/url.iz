@@ -1,0 +1,303 @@
+// Pure-Izel RFC 3986 URL & percent-encoding validator and structural inspector.
+
+@intrinsic("str_len")
+forge url_str_len(s: str) -> int
+
+@intrinsic("str_byte_at")
+forge url_byte_at(s: str, idx: int) -> int
+
+forge url_is_ascii_alpha(c: int) -> bool {
+    give (c >= 65 && c <= 90) || (c >= 97 && c <= 122)
+}
+
+forge url_is_ascii_digit(c: int) -> bool {
+    give c >= 48 && c <= 57
+}
+
+forge url_hex_val(c: int) -> int {
+    given c >= 48 && c <= 57 {
+        give c - 48
+    }
+    given c >= 65 && c <= 70 {
+        give c - 55
+    }
+    given c >= 97 && c <= 102 {
+        give c - 87
+    }
+    give -1
+}
+
+// RFC 3986 unreserved character: ALPHA / DIGIT / "-" / "." / "_" / "~"
+forge url_is_unreserved(c: int) -> bool {
+    give url_is_ascii_alpha(c) || url_is_ascii_digit(c) || c == 45 || c == 46 || c == 95 || c == 126
+}
+
+// RFC 3986 scheme continuation character: ALPHA / DIGIT / "+" / "-" / "."
+forge url_is_scheme_char(c: int) -> bool {
+    give url_is_ascii_alpha(c) || url_is_ascii_digit(c) || c == 43 || c == 45 || c == 46
+}
+
+// Returns true if every '%' escape in `s` is followed by two valid ASCII hex digits.
+forge url_pct_is_valid(s: str) -> bool {
+    let n = url_str_len(s)
+    given n < 0 {
+        give false
+    }
+    let ~i = 0
+    while i < n {
+        given url_byte_at(s, i) == 37 {
+            given i + 2 >= n {
+                give false
+            }
+            given url_hex_val(url_byte_at(s, i + 1)) < 0 || url_hex_val(url_byte_at(s, i + 2)) < 0 {
+                give false
+            }
+            i += 3
+        } else {
+            i += 1
+        }
+    }
+    give true
+}
+
+// Returns the byte length after percent-decoding `s`, or -1 if `s` contains malformed '%' escapes.
+forge url_pct_decoded_len(s: str) -> int {
+    let n = url_str_len(s)
+    given n < 0 {
+        give -1
+    }
+    let ~i = 0
+    let ~out = 0
+    while i < n {
+        given url_byte_at(s, i) == 37 {
+            given i + 2 >= n {
+                give -1
+            }
+            given url_hex_val(url_byte_at(s, i + 1)) < 0 || url_hex_val(url_byte_at(s, i + 2)) < 0 {
+                give -1
+            }
+            i += 3
+        } else {
+            i += 1
+        }
+        out += 1
+    }
+    give out
+}
+
+// Decodes the `out_idx`-th byte (0..255) of a percent-encoded string, or -1 if invalid or out of bounds.
+forge url_pct_decode_byte_at(s: str, out_idx: int) -> int {
+    given out_idx < 0 || !url_pct_is_valid(s) {
+        give -1
+    }
+    let n = url_str_len(s)
+    let ~i = 0
+    let ~cur = 0
+    while i < n {
+        let b = url_byte_at(s, i)
+        given b == 37 {
+            let hi = url_hex_val(url_byte_at(s, i + 1))
+            let lo = url_hex_val(url_byte_at(s, i + 2))
+            given cur == out_idx {
+                give (hi << 4) | lo
+            }
+            i += 3
+        } else {
+            given cur == out_idx {
+                give b
+            }
+            i += 1
+        }
+        cur += 1
+    }
+    give -1
+}
+
+// Returns the byte length of the RFC 3986 scheme prefix before ':', or -1 if absent/invalid.
+forge url_scheme_len(s: str) -> int {
+    let n = url_str_len(s)
+    given n <= 1 {
+        give -1
+    }
+    given !url_is_ascii_alpha(url_byte_at(s, 0)) {
+        give -1
+    }
+    let ~i = 1
+    while i < n {
+        let c = url_byte_at(s, i)
+        given c == 58 {
+            give i
+        }
+        given !url_is_scheme_char(c) {
+            give -1
+        }
+        i += 1
+    }
+    give -1
+}
+
+// Returns true if `s` has a valid scheme followed by "://".
+forge url_has_authority(s: str) -> bool {
+    let sl = url_scheme_len(s)
+    given sl < 0 {
+        give false
+    }
+    let n = url_str_len(s)
+    give sl + 2 < n && url_byte_at(s, sl + 1) == 47 && url_byte_at(s, sl + 2) == 47
+}
+
+forge url_authority_end(s: str, start: int) -> int {
+    let n = url_str_len(s)
+    let ~i = start
+    while i < n {
+        let c = url_byte_at(s, i)
+        given c == 47 || c == 63 || c == 35 {
+            give i
+        }
+        i += 1
+    }
+    give n
+}
+
+// Returns the byte offset of the host within the authority (skipping any `user:pass@`), or -1 if absent.
+forge url_host_offset(s: str) -> int {
+    given !url_has_authority(s) {
+        give -1
+    }
+    let auth_start = url_scheme_len(s) + 3
+    let auth_end = url_authority_end(s, auth_start)
+    let ~host_start = auth_start
+    let ~i = auth_start
+    while i < auth_end {
+        given url_byte_at(s, i) == 64 {
+            host_start = i + 1
+        }
+        i += 1
+    }
+    given host_start >= auth_end {
+        give -1
+    }
+    give host_start
+}
+
+// Returns the byte length of the host (including `[...]` for IPv6 literals), or -1 if absent/malformed.
+forge url_host_len(s: str) -> int {
+    let hs = url_host_offset(s)
+    given hs < 0 {
+        give -1
+    }
+    let auth_end = url_authority_end(s, url_scheme_len(s) + 3)
+    given url_byte_at(s, hs) == 91 {
+        let ~i = hs + 1
+        while i < auth_end && url_byte_at(s, i) != 93 {
+            i += 1
+        }
+        given i >= auth_end {
+            give -1
+        }
+        let after = i + 1
+        given after < auth_end && url_byte_at(s, after) != 58 {
+            give -1
+        }
+        give after - hs
+    }
+    let ~i = hs
+    while i < auth_end && url_byte_at(s, i) != 58 {
+        i += 1
+    }
+    given i == hs {
+        give -1
+    }
+    give i - hs
+}
+
+// Parses the numeric TCP/UDP port (0..=65535) from the authority, or -1 if absent/invalid.
+forge url_port(s: str) -> int {
+    let hs = url_host_offset(s)
+    given hs < 0 {
+        give -1
+    }
+    let hl = url_host_len(s)
+    given hl <= 0 {
+        give -1
+    }
+    let auth_end = url_authority_end(s, url_scheme_len(s) + 3)
+    let p = hs + hl
+    given p >= auth_end || url_byte_at(s, p) != 58 {
+        give -1
+    }
+    let ~i = p + 1
+    given i >= auth_end {
+        give -1
+    }
+    let ~port = 0
+    while i < auth_end {
+        let c = url_byte_at(s, i)
+        given !url_is_ascii_digit(c) {
+            give -1
+        }
+        port = port * 10 + (c - 48)
+        given port > 65535 {
+            give -1
+        }
+        i += 1
+    }
+    give port
+}
+
+// Returns the byte offset of the path component, or -1 if there is no path.
+forge url_path_offset(s: str) -> int {
+    let n = url_str_len(s)
+    given n <= 0 {
+        give -1
+    }
+    given url_has_authority(s) {
+        let auth_end = url_authority_end(s, url_scheme_len(s) + 3)
+        given auth_end < n && url_byte_at(s, auth_end) == 47 {
+            give auth_end
+        }
+        give -1
+    }
+    let sl = url_scheme_len(s)
+    given sl >= 0 {
+        let p = sl + 1
+        given p < n && url_byte_at(s, p) != 63 && url_byte_at(s, p) != 35 {
+            give p
+        }
+        give -1
+    }
+    given url_byte_at(s, 0) != 63 && url_byte_at(s, 0) != 35 {
+        give 0
+    }
+    give -1
+}
+
+// Returns the byte offset of the query string content (immediately after '?'), or -1 if absent.
+forge url_query_offset(s: str) -> int {
+    let n = url_str_len(s)
+    let ~i = 0
+    while i < n {
+        let c = url_byte_at(s, i)
+        given c == 35 {
+            give -1
+        }
+        given c == 63 {
+            give i + 1
+        }
+        i += 1
+    }
+    give -1
+}
+
+// Returns the byte offset of the fragment content (immediately after '#'), or -1 if absent.
+forge url_fragment_offset(s: str) -> int {
+    let n = url_str_len(s)
+    let ~i = 0
+    while i < n {
+        given url_byte_at(s, i) == 35 {
+            give i + 1
+        }
+        i += 1
+    }
+    give -1
+}
