@@ -1,7 +1,7 @@
 //! Inventory and surface-contract verification for Izel's standard library.
 //!
 //! Distinguishes the live runtime-backed modules under `std/` (`io`, `mem`, `math`,
-//! `fs`, `tui`, `str`, `bits`, `collections`, `env`, `path`, `hash`, `time`, `rand`, `json`, `bytes`, `csv`, `base64`, `url`) from the future language-specification fixtures under `library/std/`.
+//! `fs`, `tui`, `str`, `bits`, `collections`, `env`, `path`, `hash`, `time`, `rand`, `json`, `bytes`, `csv`, `base64`, `url`, `semver`, `uuid`) from the future language-specification fixtures under `library/std/`.
 
 /// Execution backing status of a standard library module.
 #[derive(Debug, PartialEq, Eq)]
@@ -113,6 +113,16 @@ pub fn runtime_std_modules() -> &'static [StdModuleEntry] {
             path: "std/url.iz",
             status: StdModuleStatus::RuntimeBacked,
         },
+        StdModuleEntry {
+            name: "semver",
+            path: "std/semver.iz",
+            status: StdModuleStatus::RuntimeBacked,
+        },
+        StdModuleEntry {
+            name: "uuid",
+            path: "std/uuid.iz",
+            status: StdModuleStatus::RuntimeBacked,
+        },
     ]
 }
 
@@ -131,7 +141,7 @@ mod tests {
     fn runtime_std_catalog_matches_files_on_disk() {
         let repo_root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../..");
         let mods = runtime_std_modules();
-        assert_eq!(mods.len(), 18);
+        assert_eq!(mods.len(), 20);
         for entry in mods {
             assert_eq!(entry.status, StdModuleStatus::RuntimeBacked);
             assert!(is_runtime_backed(entry.name));
@@ -839,6 +849,41 @@ mod tests {
             "forge url_fragment_offset(",
         ] {
             assert!(url_src.contains(sym), "missing std/url symbol: {sym}");
+        }
+    }
+
+    #[test]
+    fn runtime_std_semver_and_uuid_surface_verified() {
+        let root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../..");
+        let semver_src = fs::read_to_string(root.join("std/semver.iz")).expect("std/semver.iz");
+        for sym in [
+            "forge semver_is_valid(",
+            "forge semver_major(",
+            "forge semver_minor(",
+            "forge semver_patch(",
+            "forge semver_prerelease_offset(",
+            "forge semver_has_prerelease(",
+            "forge semver_build_offset(",
+            "forge semver_has_build(",
+            "forge semver_compare(",
+            "forge semver_is_compatible(",
+        ] {
+            assert!(semver_src.contains(sym), "missing std/semver symbol: {sym}");
+        }
+
+        let uuid_src = fs::read_to_string(root.join("std/uuid.iz")).expect("std/uuid.iz");
+        for sym in [
+            "forge uuid_is_valid(",
+            "forge uuid_is_compact_valid(",
+            "forge uuid_is_nil(",
+            "forge uuid_is_max(",
+            "forge uuid_version(",
+            "forge uuid_variant(",
+            "forge uuid_byte_at(",
+            "forge uuid_eq(",
+            "forge uuid_compare(",
+        ] {
+            assert!(uuid_src.contains(sym), "missing std/uuid symbol: {sym}");
         }
     }
 }
