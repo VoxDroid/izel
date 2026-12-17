@@ -265,8 +265,16 @@ impl MirLowerer {
                 izel_parser::ast::Literal::Str(_) => Type::Prim(PrimType::Str),
                 izel_parser::ast::Literal::Nil => Type::Prim(PrimType::Void),
             },
-            HirExpr::Ident(_, _, ty, _) => ty.clone(),
-            HirExpr::Binary(op, left, _, ty) => {
+            HirExpr::Ident(_, def_id, ty, _) => {
+                if !matches!(ty, Type::Error) {
+                    ty.clone()
+                } else if let Some(&local) = self.vars.get(def_id) {
+                    self.body.locals[local.0].ty.clone()
+                } else {
+                    Type::Error
+                }
+            }
+            HirExpr::Binary(op, left, right, ty) => {
                 if !matches!(ty, Type::Error) {
                     ty.clone()
                 } else {
@@ -279,11 +287,26 @@ impl MirLowerer {
                         | BinaryOp::Ge
                         | BinaryOp::And
                         | BinaryOp::Or => Type::Prim(PrimType::Bool),
-                        _ => self.infer_expr_type(left),
+                        _ => {
+                            let lty = self.infer_expr_type(left);
+                            if !matches!(lty, Type::Error) {
+                                lty
+                            } else {
+                                self.infer_expr_type(right)
+                            }
+                        }
                     }
                 }
             }
-            HirExpr::Unary(_, _, ty) => ty.clone(),
+            HirExpr::Unary(op, inner, ty) => {
+                if !matches!(ty, Type::Error) {
+                    ty.clone()
+                } else if matches!(op, izel_parser::ast::UnaryOp::Not) {
+                    Type::Prim(PrimType::Bool)
+                } else {
+                    self.infer_expr_type(inner)
+                }
+            }
             HirExpr::Call(_, _, _, ret_ty) => ret_ty.clone(),
             HirExpr::Block { ty, .. } => ty.clone(),
             HirExpr::Given { ty, .. } => ty.clone(),
@@ -2244,5 +2267,84 @@ mod tests {
             Type::Prim(PrimType::I32)
         );
         let _ = lowerer.lower_expr(&witness_expr);
+    }
+
+    #[test]
+    fn test_infer_expr_type_propagates_i64_through_ident_binary_and_unary() {
+        let one_def = DefId(501);
+        let shifted_def = DefId(502);
+        let neg_def = DefId(503);
+        let forge = HirForge {
+            name: "wide_math".into(),
+            name_span: Span::dummy(),
+            def_id: DefId(500),
+            params: vec![],
+            ret_type: Type::Prim(PrimType::I64),
+            attributes: vec![],
+            body: Some(HirBlock {
+                stmts: vec![
+                    HirStmt::Let {
+                        name: "one".into(),
+                        def_id: one_def,
+                        ty: Type::Prim(PrimType::I64),
+                        init: Some(HirExpr::Literal(izel_parser::ast::Literal::Int(1))),
+                        span: Span::dummy(),
+                    },
+                    HirStmt::Let {
+                        name: "shifted".into(),
+                        def_id: shifted_def,
+                        ty: Type::Error,
+                        init: Some(HirExpr::Binary(
+                            BinaryOp::Shl,
+                            Box::new(HirExpr::Ident(
+                                "one".into(),
+                                one_def,
+                                Type::Error,
+                                Span::dummy(),
+                            )),
+                            Box::new(HirExpr::Literal(izel_parser::ast::Literal::Int(40))),
+                            Type::Error,
+                        )),
+                        span: Span::dummy(),
+                    },
+                    HirStmt::Let {
+                        name: "neg".into(),
+                        def_id: neg_def,
+                        ty: Type::Error,
+                        init: Some(HirExpr::Unary(
+                            UnaryOp::Neg,
+                            Box::new(HirExpr::Ident(
+                                "shifted".into(),
+                                shifted_def,
+                                Type::Error,
+                                Span::dummy(),
+                            )),
+                            Type::Error,
+                        )),
+                        span: Span::dummy(),
+                    },
+                ],
+                expr: None,
+                span: Span::dummy(),
+            }),
+            requires: vec![],
+            ensures: vec![],
+            span: Span::dummy(),
+        };
+
+        let mut lowerer = MirLowerer::new();
+        let mir = lowerer.lower_forge(&forge);
+        let shifted_local = mir
+            .locals
+            .iter()
+            .find(|l| l.name == "shifted")
+            .expect("shifted local");
+        let neg_local = mir
+            .locals
+            .iter()
+            .find(|l| l.name == "neg")
+            .expect("neg local");
+        assert_eq!(shifted_local.ty, Type::Prim(PrimType::I64));
+        assert_eq!(neg_local.ty, Type::Prim(PrimType::I64));
     }
 }
