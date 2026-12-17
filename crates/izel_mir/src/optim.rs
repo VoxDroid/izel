@@ -239,6 +239,36 @@ impl ConstFold {
                 }
             }
         }
+
+        // Fold constant-condition SwitchInt terminators into direct Goto edges.
+        let block_ids: Vec<BlockId> = body.blocks.node_indices().collect();
+        for bid in block_ids {
+            let chosen_target = match &body.blocks[bid].terminator {
+                Some(Terminator::SwitchInt(Operand::Constant(c), targets, otherwise)) => {
+                    let discr = match c {
+                        Constant::Bool(b) => Some(if *b { 1u128 } else { 0u128 }),
+                        Constant::Int(v) if *v >= 0 => Some(*v as u128),
+                        _ => None,
+                    };
+                    discr.map(|val| {
+                        targets
+                            .iter()
+                            .find(|(case_val, _)| *case_val == val)
+                            .map(|(_, tgt)| *tgt)
+                            .unwrap_or(*otherwise)
+                    })
+                }
+                _ => None,
+            };
+            if let Some(chosen) = chosen_target {
+                body.blocks[bid].terminator = Some(Terminator::Goto(chosen));
+                body.blocks.retain_edges(|g, e| {
+                    let (src, dst) = g.edge_endpoints(e).unwrap();
+                    !(src == bid && dst != chosen)
+                });
+                changed = true;
+            }
+        }
         changed
     }
 }

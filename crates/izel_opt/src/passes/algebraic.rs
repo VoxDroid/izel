@@ -1,7 +1,7 @@
 use crate::pass::Pass;
 use izel_mir::{BinOp, Constant, Instruction, MirBody, Operand, Rvalue};
 
-/// Algebraic identity and annihilator simplification pass on MIR.
+/// Algebraic identity, annihilator, and power-of-two strength reduction pass on MIR.
 pub struct AlgebraicSimplifyPass;
 
 impl AlgebraicSimplifyPass {
@@ -12,10 +12,28 @@ impl AlgebraicSimplifyPass {
         }
     }
 
-    fn simplify_rvalue(rvalue: &Rvalue, is_int_dst: bool) -> Option<Rvalue> {
-        if !is_int_dst {
+    fn power_of_two_shift(c: i128, bit_width: u32) -> Option<i128> {
+        if c <= 1 {
             return None;
         }
+        let u = c as u128;
+        if !u.is_power_of_two() {
+            return None;
+        }
+        let shift = u.trailing_zeros();
+        if shift < bit_width {
+            Some(shift as i128)
+        } else {
+            None
+        }
+    }
+
+    fn simplify_rvalue(
+        rvalue: &Rvalue,
+        bit_width: Option<u32>,
+        is_unsigned: bool,
+    ) -> Option<Rvalue> {
+        let width = bit_width?;
         let Rvalue::Binary(op, lhs, rhs) = rvalue else {
             return None;
         };
@@ -45,6 +63,37 @@ impl AlgebraicSimplifyPass {
             (BinOp::Rem, _, Operand::Constant(Constant::Int(1))) => {
                 Some(Rvalue::Use(Operand::Constant(Constant::Int(0))))
             }
+            // Strength reduction: x * 2^k -> x << k (safe for signed and unsigned when k < bit_width)
+            (BinOp::Mul, x, Operand::Constant(Constant::Int(c)))
+            | (BinOp::Mul, Operand::Constant(Constant::Int(c)), x) => {
+                Self::power_of_two_shift(*c, width).map(|shift| {
+                    Rvalue::Binary(
+                        BinOp::Shl,
+                        x.clone(),
+                        Operand::Constant(Constant::Int(shift)),
+                    )
+                })
+            }
+            // Unsigned-only strength reduction: x / 2^k -> x >> k
+            (BinOp::Div, x, Operand::Constant(Constant::Int(c))) if is_unsigned => {
+                Self::power_of_two_shift(*c, width).map(|shift| {
+                    Rvalue::Binary(
+                        BinOp::Shr,
+                        x.clone(),
+                        Operand::Constant(Constant::Int(shift)),
+                    )
+                })
+            }
+            // Unsigned-only strength reduction: x % 2^k -> x & (2^k - 1)
+            (BinOp::Rem, x, Operand::Constant(Constant::Int(c))) if is_unsigned => {
+                Self::power_of_two_shift(*c, width).map(|_| {
+                    Rvalue::Binary(
+                        BinOp::BitAnd,
+                        x.clone(),
+                        Operand::Constant(Constant::Int(*c - 1)),
+                    )
+                })
+            }
             _ => None,
         }
     }
@@ -61,8 +110,11 @@ impl Pass<MirBody> for AlgebraicSimplifyPass {
         for block in ir.blocks.node_weights_mut() {
             for instr in &mut block.instructions {
                 if let Instruction::Assign(dst, rvalue) = instr {
-                    let is_int_dst = locals.get(dst.0).map(|l| l.is_integer()).unwrap_or(false);
-                    if let Some(simplified) = Self::simplify_rvalue(rvalue, is_int_dst) {
+                    let local = locals.get(dst.0);
+                    let bit_width = local.and_then(|l| l.int_bit_width());
+                    let is_unsigned = local.map(|l| l.is_unsigned_integer()).unwrap_or(false);
+                    if let Some(simplified) = Self::simplify_rvalue(rvalue, bit_width, is_unsigned)
+                    {
                         *rvalue = simplified;
                         changed = true;
                     }
