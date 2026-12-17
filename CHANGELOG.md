@@ -4,6 +4,13 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
+## [0.19.0] - 2026-12-17
+
+### Added
+- **Runtime Standard Library (`std/base64.iz`, `std/url.iz`, `izel_std`, `izel_driver`)**: Shipped live pure-Izel RFC 4648 `std/base64.iz` (standard & URL-safe alphabets, overflow-guarded encoded length, strict canonical padding-bit validation, zero-allocation byte decoding) and RFC 3986 `std/url.iz` (percent-encoding validation/decoding, scheme/authority/user-info/IPv6-host/port/path/query/fragment inspection), bringing live `std/` modules to 18; expanded `izel_std` catalog/surface tests and added live `izelc --run` end-to-end verification (`runtime_std_base64_and_url_end_to_end`).
+- **MIR CFG Simplification & Stage-3 Parity (`izel_opt`, `compiler/izelc.iz`, `stage3_suite.sh`, `ci.yml`)**: Added `CfgSimplifyPass` to the default MIR optimizer pipeline for identical-target `SwitchInt` collapse, `Phi`-safe empty-forwarder jump threading, and single-predecessor fallthrough block merging; added Stage-3 `b64_is_valid`, `b64_decoded_len`, and `url_pct_is_valid` runtime builtins; expanded `stage3_suite.sh` to **39/39 PASS** with verified Stage-3 == Stage-4 == Stage-5 bit-for-bit fixed-point SHA-256 `5bacb61a00cae9465589c5cb7481e30301bbd4bc2b10c8982252c3b3cc16f378`.
+- **LSP & WASM Playground (`izel_lsp`, `tools/playground/`)**: Implemented `textDocument/documentSymbol` and case-insensitive `workspace/symbol` with deterministic ordering alongside `std/base64` and `std/url` signatures in `BUILTIN_STD_SIGNATURES`; embedded `std/base64` and `std/url` into the WASM playground runtime with 2 new runnable presets (`std_base64`, `std_url` — 13 presets total) and rebuilt `tools/playground/pkg/` on `v0.19.0`.
+
 ## [0.18.0] - 2026-12-17
 
 ### Added
