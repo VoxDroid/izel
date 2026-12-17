@@ -256,6 +256,37 @@ impl MirLowerer {
         }
     }
 
+    fn promote_binary_types(lhs: Type, rhs: Type) -> Type {
+        use izel_typeck::type_system::PrimType;
+        let int_rank = |ty: &Type| -> Option<u8> {
+            match ty {
+                Type::Prim(PrimType::I8 | PrimType::U8) => Some(1),
+                Type::Prim(PrimType::I16 | PrimType::U16) => Some(2),
+                Type::Prim(PrimType::I32 | PrimType::U32) => Some(3),
+                Type::Prim(PrimType::I64 | PrimType::U64) => Some(4),
+                Type::Prim(PrimType::I128 | PrimType::U128) => Some(5),
+                _ => None,
+            }
+        };
+        if matches!(lhs, Type::Prim(PrimType::F64)) || matches!(rhs, Type::Prim(PrimType::F64)) {
+            Type::Prim(PrimType::F64)
+        } else if matches!(lhs, Type::Prim(PrimType::F32))
+            || matches!(rhs, Type::Prim(PrimType::F32))
+        {
+            Type::Prim(PrimType::F32)
+        } else if let (Some(lr), Some(rr)) = (int_rank(&lhs), int_rank(&rhs)) {
+            if rr > lr {
+                rhs
+            } else {
+                lhs
+            }
+        } else if !matches!(lhs, Type::Error) {
+            lhs
+        } else {
+            rhs
+        }
+    }
+
     fn infer_expr_type(&self, expr: &HirExpr) -> Type {
         match expr {
             HirExpr::Literal(lit) => match lit {
@@ -289,11 +320,8 @@ impl MirLowerer {
                         | BinaryOp::Or => Type::Prim(PrimType::Bool),
                         _ => {
                             let lty = self.infer_expr_type(left);
-                            if !matches!(lty, Type::Error) {
-                                lty
-                            } else {
-                                self.infer_expr_type(right)
-                            }
+                            let rty = self.infer_expr_type(right);
+                            Self::promote_binary_types(lty, rty)
                         }
                     }
                 }
@@ -1215,16 +1243,11 @@ impl MirLowerer {
                 | BinOp::Shr => {
                     let left_ty = self.operand_type(lhs);
                     let right_ty = self.operand_type(rhs);
-                    if matches!(left_ty, Type::Prim(PrimType::F64))
-                        || matches!(right_ty, Type::Prim(PrimType::F64))
-                    {
-                        Type::Prim(PrimType::F64)
-                    } else if !matches!(left_ty, Type::Error) {
-                        left_ty
-                    } else if !matches!(right_ty, Type::Error) {
-                        right_ty
-                    } else {
+                    let promoted = Self::promote_binary_types(left_ty, right_ty);
+                    if matches!(promoted, Type::Error) {
                         Type::Prim(PrimType::I32)
+                    } else {
+                        promoted
                     }
                 }
             },
@@ -2267,6 +2290,23 @@ mod tests {
             Type::Prim(PrimType::I32)
         );
         let _ = lowerer.lower_expr(&witness_expr);
+    }
+
+    #[test]
+    fn test_promote_binary_types_widens_lhs_i32_literal_with_rhs_i64() {
+        use izel_typeck::type_system::PrimType;
+        assert_eq!(
+            MirLowerer::promote_binary_types(Type::Prim(PrimType::I32), Type::Prim(PrimType::I64)),
+            Type::Prim(PrimType::I64)
+        );
+        assert_eq!(
+            MirLowerer::promote_binary_types(Type::Prim(PrimType::I32), Type::Prim(PrimType::F64)),
+            Type::Prim(PrimType::F64)
+        );
+        assert_eq!(
+            MirLowerer::promote_binary_types(Type::Prim(PrimType::I32), Type::Prim(PrimType::F32)),
+            Type::Prim(PrimType::F32)
+        );
     }
 
     #[test]

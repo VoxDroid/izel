@@ -40,15 +40,18 @@ impl<'a> HirLowerer<'a> {
                 "i16" => Type::Prim(PrimType::I16),
                 "i32" | "int" => Type::Prim(PrimType::I32),
                 "i64" => Type::Prim(PrimType::I64),
+                "i128" => Type::Prim(PrimType::I128),
                 "u8" => Type::Prim(PrimType::U8),
                 "u16" => Type::Prim(PrimType::U16),
                 "u32" => Type::Prim(PrimType::U32),
-                "u64" => Type::Prim(PrimType::U64),
-                "f32" => Type::Prim(PrimType::F32),
-                "f64" | "float" => Type::Prim(PrimType::F64),
+                "u64" | "usize" => Type::Prim(PrimType::U64),
+                "u128" => Type::Prim(PrimType::U128),
+                "f32" | "float" => Type::Prim(PrimType::F32),
+                "f64" => Type::Prim(PrimType::F64),
                 "bool" => Type::Prim(PrimType::Bool),
                 "str" => Type::Prim(PrimType::Str),
                 "void" => Type::Prim(PrimType::Void),
+                "never" => Type::Prim(PrimType::Never),
                 _ => Type::Error,
             },
             ast::Type::Path(segments, _) if segments.len() == 1 => {
@@ -1462,6 +1465,61 @@ mod tests {
         let hir = lowerer.lower_module(&module);
         assert_eq!(hir.items.len(), 1);
         assert!(matches!(&hir.items[0], HirItem::Forge(f) if f.name == "pure_score"));
+    }
+
+    #[test]
+    fn lower_ast_type_matches_typeck_primitives_and_preserves_def_types() {
+        use izel_typeck::type_system::PrimType;
+        assert_eq!(
+            HirLowerer::lower_ast_type(&ast::Type::Prim("float".to_string())),
+            Type::Prim(PrimType::F32)
+        );
+        assert_eq!(
+            HirLowerer::lower_ast_type(&ast::Type::Prim("f64".to_string())),
+            Type::Prim(PrimType::F64)
+        );
+        assert_eq!(
+            HirLowerer::lower_ast_type(&ast::Type::Prim("i128".to_string())),
+            Type::Prim(PrimType::I128)
+        );
+        assert_eq!(
+            HirLowerer::lower_ast_type(&ast::Type::Prim("u128".to_string())),
+            Type::Prim(PrimType::U128)
+        );
+        assert_eq!(
+            HirLowerer::lower_ast_type(&ast::Type::Prim("usize".to_string())),
+            Type::Prim(PrimType::U64)
+        );
+        assert_eq!(
+            HirLowerer::lower_ast_type(&ast::Type::Prim("never".to_string())),
+            Type::Prim(PrimType::Never)
+        );
+
+        let concrete_ptr = Type::Pointer(
+            Box::new(Type::Prim(PrimType::I8)),
+            false,
+            izel_typeck::type_system::Lifetime::Static,
+        );
+        let stmt = ast::Stmt::Let {
+            pat: ast::Pattern::Ident("p".to_string(), false, Span::dummy()),
+            ty: Some(ast::Type::Prim("i64".to_string())),
+            init: Some(ast::Expr::Literal(ast::Literal::Int(0))),
+            span: Span::dummy(),
+        };
+        let resolver = izel_resolve::Resolver::new(None);
+        resolver
+            .def_ids
+            .write()
+            .unwrap()
+            .insert(Span::dummy(), DefId(7));
+        let mut def_types = FxHashMap::default();
+        def_types.insert(DefId(7), concrete_ptr.clone());
+        let lowerer_with_res = HirLowerer::new(&resolver, &def_types);
+        let hir_stmt = lowerer_with_res.lower_stmt(&stmt);
+        match hir_stmt {
+            HirStmt::Let { ty, .. } => assert_eq!(ty, concrete_ptr),
+            other => panic!("expected HirStmt::Let, got {other:?}"),
+        }
     }
 
     #[test]

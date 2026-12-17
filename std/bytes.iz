@@ -87,14 +87,11 @@ forge bytes_hex_is_valid(s: str) -> bool {
 }
 
 forge bytes_hex_decode_byte(s: str, byte_index: int) -> int {
-    given byte_index < 0 {
-        give -1
-    }
     let n = bytes_str_len(s)
-    let pos = byte_index * 2
-    given pos + 1 >= n {
+    given byte_index < 0 || byte_index >= n / 2 {
         give -1
     }
+    let pos = byte_index * 2
     let hi = bytes_hex_nibble_val(bytes_byte_at(s, pos))
     let lo = bytes_hex_nibble_val(bytes_byte_at(s, pos + 1))
     given hi < 0 || lo < 0 {

@@ -1341,3 +1341,90 @@ fn dce_prunes_unreachable_predecessor_from_phi_and_enables_const_fold() {
         Instruction::Assign(Local(3), Rvalue::Use(Operand::Constant(Constant::Int(123))))
     ));
 }
+
+#[test]
+fn const_fold_guards_non_ssa_parallel_and_mixed_type_phis() {
+    // 1. Non-SSA loop accumulator Phi (def_count(dst) > 1): must NOT fold away self-ref.
+    let mut loop_body = MirBody::new();
+    loop_body.locals.push(int_local("c0"));
+    loop_body.locals.push(int_local("acc"));
+    let entry = loop_body.entry;
+    let header = loop_body.blocks.add_node(BasicBlock {
+        instructions: vec![],
+        terminator: None,
+    });
+    let back = loop_body.blocks.add_node(BasicBlock {
+        instructions: vec![Instruction::Assign(
+            Local(1),
+            Rvalue::Binary(
+                BinOp::Add,
+                Operand::Copy(Local(1)),
+                Operand::Constant(Constant::Int(1)),
+            ),
+        )],
+        terminator: Some(Terminator::Return(Some(Operand::Copy(Local(1))))),
+    });
+    loop_body.blocks[entry]
+        .instructions
+        .push(Instruction::Assign(
+            Local(0),
+            Rvalue::Use(Operand::Constant(Constant::Int(0))),
+        ));
+    loop_body.blocks[entry].terminator = Some(Terminator::Goto(header));
+    loop_body.blocks[header].instructions.push(Instruction::Phi(
+        Local(1),
+        vec![(entry, Local(0)), (back, Local(1))],
+    ));
+    loop_body.blocks[header].terminator = Some(Terminator::Goto(back));
+    assert!(!ConstFold::run_changed(&mut loop_body));
+    assert!(matches!(
+        loop_body.blocks[header].instructions[0],
+        Instruction::Phi(Local(1), _)
+    ));
+
+    // 2. Parallel Phi in same block where Phi(a, [(entry, b)]) reads another Phi's destination b: must NOT copy-fold.
+    let mut par_body = MirBody::new();
+    par_body.arg_count = 1;
+    par_body.locals.push(int_local("arg"));
+    par_body.locals.push(int_local("a"));
+    par_body.locals.push(int_local("b"));
+    let p_entry = par_body.entry;
+    let p_join = par_body.blocks.add_node(BasicBlock {
+        instructions: vec![
+            Instruction::Phi(Local(1), vec![(p_entry, Local(2))]),
+            Instruction::Phi(Local(2), vec![(p_entry, Local(0))]),
+        ],
+        terminator: Some(Terminator::Return(Some(Operand::Copy(Local(1))))),
+    });
+    par_body.blocks[p_entry].terminator = Some(Terminator::Goto(p_join));
+    let _ = ConstFold::run_changed(&mut par_body);
+    assert!(matches!(
+        par_body.blocks[p_join].instructions[0],
+        Instruction::Phi(Local(1), _)
+    ));
+
+    // 3. Mixed-type Phi (dst: i64, incoming: i32): must NOT fold.
+    let mut mix_body = MirBody::new();
+    mix_body.locals.push(int_local("narrow"));
+    mix_body.locals.push(LocalData {
+        ty: Type::Prim(PrimType::I64),
+        name: "wide".to_string(),
+    });
+    let m_entry = mix_body.entry;
+    let m_join = mix_body.blocks.add_node(BasicBlock {
+        instructions: vec![Instruction::Phi(Local(1), vec![(m_entry, Local(0))])],
+        terminator: Some(Terminator::Return(Some(Operand::Copy(Local(1))))),
+    });
+    mix_body.blocks[m_entry]
+        .instructions
+        .push(Instruction::Assign(
+            Local(0),
+            Rvalue::Use(Operand::Constant(Constant::Int(7))),
+        ));
+    mix_body.blocks[m_entry].terminator = Some(Terminator::Goto(m_join));
+    assert!(!ConstFold::run_changed(&mut mix_body));
+    assert!(matches!(
+        mix_body.blocks[m_join].instructions[0],
+        Instruction::Phi(Local(1), _)
+    ));
+}

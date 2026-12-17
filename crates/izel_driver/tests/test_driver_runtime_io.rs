@@ -1283,7 +1283,7 @@ forge main() -> int {
         println("FAIL_HEXVAL")
         give 1
     }
-    given bytes_hex_decode_byte("deadBEEF", 0) != 222 || bytes_hex_decode_byte("deadBEEF", 3) != 239 || bytes_hex_decode_byte("deadBEEF", 4) != -1 {
+    given bytes_hex_decode_byte("deadBEEF", 0) != 222 || bytes_hex_decode_byte("deadBEEF", 3) != 239 || bytes_hex_decode_byte("deadBEEF", 4) != -1 || bytes_hex_decode_byte("deadBEEF", -1) != -1 || bytes_hex_decode_byte("deadBEEF", 2147483647) != -1 {
         println("FAIL_HEXDEC")
         give 1
     }
