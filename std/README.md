@@ -18,5 +18,7 @@ This directory contains the **live, runtime-backed standard library modules** lo
 | `std/time.iz` | Runtime C-ABI intrinsics | `time_now_secs`, `time_mono_ms`, `time_mono_us`, `time_sleep_ms`, `time_elapsed_ms`, `time_elapsed_us`, `time_sleep_ok`, `time_secs_to_ms`, `time_ms_to_us` |
 | `std/rand.iz` | Runtime `xorshift64*` & pure Izel PRNG | `rand_seed`, `rand_seed_ok`, `rand_next`, `rand_next_nonneg`, `rand_range`, `rand_bool`, `lcg32_next`, `xorshift32_next` |
 | `std/json.iz` | Pure Izel RFC 8259 validator & inspector | `json_is_valid`, `json_find_key_value`, `json_has_key`, `json_get_int_or`, `json_get_bool_or`, `json_get_str_offset`, `json_get_str_len`, `json_array_len`, `json_object_len` |
+| `std/bytes.iz` | Pure Izel over `std/io` string intrinsics | `bytes_is_ascii_digit`, `bytes_is_ascii_alpha`, `bytes_is_ascii_hex`, `bytes_to_ascii_lower`, `bytes_to_ascii_upper`, `bytes_hex_nibble_val`, `bytes_hex_nibble_char`, `bytes_hex_is_valid`, `bytes_hex_decode_byte`, `bytes_eq_const_time`, `bytes_find_byte`, `bytes_count_byte`, `bytes_starts_with`, `bytes_ends_with`, `bytes_pack_u16_be`, `bytes_pack_u16_le`, `bytes_pack_u32_be`, `bytes_pack_u32_le`, `bytes_unpack_u16_hi`, `bytes_unpack_u16_lo` |
+| `std/csv.iz` | Pure Izel RFC 4180 CSV validator & inspector | `csv_is_valid`, `csv_row_count`, `csv_field_count`, `csv_field_is_quoted`, `csv_field_offset`, `csv_field_len`, `csv_field_get_int_or` |
 
 > **Note:** For future language-specification API surface fixtures (not yet runtime-backed), see [`library/std/README.md`](../library/std/README.md).

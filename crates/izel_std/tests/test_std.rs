@@ -5,7 +5,7 @@ use std::path::PathBuf;
 fn runtime_std_modules_are_backed_and_present() {
     let root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../..");
     let modules = runtime_std_modules();
-    assert_eq!(modules.len(), 14);
+    assert_eq!(modules.len(), 16);
     for entry in modules {
         assert_eq!(entry.status, StdModuleStatus::RuntimeBacked);
         assert!(is_runtime_backed(entry.name));

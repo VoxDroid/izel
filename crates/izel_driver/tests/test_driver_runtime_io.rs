@@ -1249,3 +1249,133 @@ forge main() -> int {
     );
     assert_eq!(stderr, "");
 }
+
+#[test]
+fn runtime_std_bytes_and_csv_end_to_end() {
+    let source = r#"
+draw std/io
+draw std/bytes
+draw std/csv
+
+forge main() -> int {
+    // std/bytes checks
+    given !bytes_is_ascii_digit(53) || bytes_is_ascii_digit(65) {
+        println("FAIL_DIGIT")
+        give 1
+    }
+    given !bytes_is_ascii_alpha(90) || !bytes_is_ascii_alnum(57) || !bytes_is_ascii_ws(10) {
+        println("FAIL_ALPHA")
+        give 1
+    }
+    given bytes_to_ascii_lower(65) != 97 || bytes_to_ascii_upper(122) != 90 {
+        println("FAIL_CASE")
+        give 1
+    }
+    given bytes_hex_nibble_val(70) != 15 || bytes_hex_nibble_val(97) != 10 || bytes_hex_nibble_val(71) != -1 {
+        println("FAIL_NIBVAL")
+        give 1
+    }
+    given bytes_hex_nibble_char(10) != 97 || bytes_hex_nibble_char(16) != -1 {
+        println("FAIL_NIBCH")
+        give 1
+    }
+    given !bytes_hex_is_valid("deadBEEF00") || bytes_hex_is_valid("abc") || bytes_hex_is_valid("zz") {
+        println("FAIL_HEXVAL")
+        give 1
+    }
+    given bytes_hex_decode_byte("deadBEEF", 0) != 222 || bytes_hex_decode_byte("deadBEEF", 3) != 239 || bytes_hex_decode_byte("deadBEEF", 4) != -1 {
+        println("FAIL_HEXDEC")
+        give 1
+    }
+    given !bytes_eq_const_time("izel-v18", "izel-v18") || bytes_eq_const_time("izel-v18", "izel-v17") || bytes_eq_const_time("izel", "izel!") {
+        println("FAIL_CTEQ")
+        give 1
+    }
+    given bytes_find_byte("a,b,c", 44, 0) != 1 || bytes_find_byte("a,b,c", 44, 2) != 3 || bytes_count_byte("a,b,c", 44) != 2 {
+        println("FAIL_FIND")
+        give 1
+    }
+    given !bytes_starts_with("izel_std", "izel") || !bytes_ends_with("izel_std", "_std") || bytes_ends_with("iz", "izel") {
+        println("FAIL_AFFX")
+        give 1
+    }
+    let u16_be = bytes_pack_u16_be(18, 52)
+    let u16_le = bytes_pack_u16_le(52, 18)
+    given u16_be != 4660 || u16_le != 4660 || bytes_unpack_u16_hi(u16_be) != 18 || bytes_unpack_u16_lo(u16_be) != 52 {
+        println("FAIL_U16")
+        give 1
+    }
+    let u32_be = bytes_pack_u32_be(0, 1, 2, 3)
+    let u32_le = bytes_pack_u32_le(3, 2, 1, 0)
+    given u32_be != 66051 || u32_le != 66051 {
+        println("FAIL_U32")
+        give 1
+    }
+
+    // std/csv checks
+    let table = "id,name,score\n1,\"Ada, \"\"Lovelace\"\"\",98\n2,Grace,-42\n3,Empty,\n"
+    given !csv_is_valid(table) || !csv_is_valid("") {
+        println("FAIL_CSV_VALID")
+        give 1
+    }
+    given csv_is_valid("a,\"unterminated") || csv_is_valid("a,\"b\"x") || csv_is_valid("a,b\"c") {
+        println("FAIL_CSV_INVALID")
+        give 1
+    }
+    given csv_row_count(table) != 4 || csv_row_count("") != 0 {
+        println("FAIL_CSV_ROWS")
+        give 1
+    }
+    given csv_field_count(table, 0) != 3 || csv_field_count(table, 1) != 3 || csv_field_count(table, 3) != 3 || csv_field_count(table, 4) != -1 {
+        println("FAIL_CSV_FIELDS")
+        give 1
+    }
+    given !csv_field_is_quoted(table, 1, 1) || csv_field_is_quoted(table, 2, 1) {
+        println("FAIL_CSV_QUOTED")
+        give 1
+    }
+    given csv_field_offset(table, 1, 1) != 17 || csv_field_len(table, 1, 1) != 17 {
+        println("FAIL_CSV_SPAN")
+        give 1
+    }
+    given csv_field_len(table, 3, 2) != 0 {
+        println("FAIL_CSV_TRAILING")
+        give 1
+    }
+    given csv_field_get_int_or(table, 1, 2, -1) != 98 || csv_field_get_int_or(table, 2, 2, 0) != -42 {
+        println("FAIL_CSV_INT")
+        give 1
+    }
+    given csv_field_get_int_or(table, 1, 1, 777) != 777 || csv_field_get_int_or("99999999999999", 0, 0, -9) != -9 {
+        println("FAIL_CSV_OVF")
+        give 1
+    }
+
+    // CRLF support
+    let crlf = "k,v\r\n\"x\r\ny\",+15\r\n"
+    given !csv_is_valid(crlf) || csv_row_count(crlf) != 2 || csv_field_get_int_or(crlf, 1, 1, -1) != 15 {
+        println("FAIL_CSV_CRLF")
+        give 1
+    }
+
+    println("BYTES_CSV_OK")
+    give 0
+}
+"#;
+    let input = temp_iz_file(source);
+    let input_arg = input.to_string_lossy().to_string();
+    let output = run_izelc_from_repo(&["--run", &input_arg]);
+    let _ = fs::remove_file(&input);
+
+    assert!(
+        output.status.success(),
+        "compile+run failed\nstdout:\n{}\nstderr:\n{}",
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr)
+    );
+
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert_eq!(extract_runtime_stdout(&stdout).trim(), "BYTES_CSV_OK");
+    assert_eq!(stderr, "");
+}
