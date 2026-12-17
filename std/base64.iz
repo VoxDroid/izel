@@ -1,0 +1,184 @@
+// Pure-Izel RFC 4648 Base64 & Base64URL validator, length calculator, and zero-allocation byte decoder.
+
+@intrinsic("str_len")
+forge b64_str_len(s: str) -> int
+
+@intrinsic("str_byte_at")
+forge b64_byte_at(s: str, idx: int) -> int
+
+// Returns 0..63 for standard RFC 4648 Base64 alphabet ('A'-'Z', 'a'-'z', '0'-'9', '+', '/'), or -1.
+forge b64_char_val(c: int) -> int {
+    given c >= 65 && c <= 90 {
+        give c - 65
+    }
+    given c >= 97 && c <= 122 {
+        give c - 71
+    }
+    given c >= 48 && c <= 57 {
+        give c + 4
+    }
+    given c == 43 {
+        give 62
+    }
+    given c == 47 {
+        give 63
+    }
+    give -1
+}
+
+// Returns 0..63 for URL-safe RFC 4648 Base64URL alphabet ('A'-'Z', 'a'-'z', '0'-'9', '-', '_'), or -1.
+forge b64_url_char_val(c: int) -> int {
+    given c >= 65 && c <= 90 {
+        give c - 65
+    }
+    given c >= 97 && c <= 122 {
+        give c - 71
+    }
+    given c >= 48 && c <= 57 {
+        give c + 4
+    }
+    given c == 45 {
+        give 62
+    }
+    given c == 95 {
+        give 63
+    }
+    give -1
+}
+
+forge b64_is_std_char(c: int) -> bool {
+    give b64_char_val(c) >= 0
+}
+
+forge b64_is_url_char(c: int) -> bool {
+    give b64_url_char_val(c) >= 0
+}
+
+// Encodes a 6-bit value (0..63) to its standard Base64 ASCII byte, or -1 if out of range.
+forge b64_encode_char(v: int) -> int {
+    given v >= 0 && v <= 25 {
+        give v + 65
+    }
+    given v >= 26 && v <= 51 {
+        give v + 71
+    }
+    given v >= 52 && v <= 61 {
+        give v - 4
+    }
+    given v == 62 {
+        give 43
+    }
+    given v == 63 {
+        give 47
+    }
+    give -1
+}
+
+// Encodes a 6-bit value (0..63) to its URL-safe Base64URL ASCII byte, or -1 if out of range.
+forge b64_url_encode_char(v: int) -> int {
+    given v == 62 {
+        give 45
+    }
+    given v == 63 {
+        give 95
+    }
+    give b64_encode_char(v)
+}
+
+// Returns the padded Base64 encoded byte length for `raw_len` input bytes, or -1 on negative/overflow.
+forge b64_encoded_len(raw_len: int) -> int {
+    given raw_len < 0 {
+        give -1
+    }
+    given raw_len == 0 {
+        give 0
+    }
+    given raw_len > 1610612733 {
+        give -1
+    }
+    let groups = (raw_len + 2) / 3
+    give groups * 4
+}
+
+// Strictly validates standard RFC 4648 padded Base64 (length % 4 == 0, valid alphabet, canonical zero padding bits).
+forge b64_is_valid(s: str) -> bool {
+    let n = b64_str_len(s)
+    given n == 0 {
+        give true
+    }
+    given n < 0 || (n % 4) != 0 {
+        give false
+    }
+    let ~i = 0
+    let body_end = n - 2
+    while i < body_end {
+        given b64_char_val(b64_byte_at(s, i)) < 0 {
+            give false
+        }
+        i += 1
+    }
+    let c1 = b64_byte_at(s, n - 3)
+    let c2 = b64_byte_at(s, n - 2)
+    let c3 = b64_byte_at(s, n - 1)
+    let v1 = b64_char_val(c1)
+    given c2 == 61 {
+        given c3 != 61 {
+            give false
+        }
+        given (v1 & 15) != 0 {
+            give false
+        }
+        give true
+    }
+    let v2 = b64_char_val(c2)
+    given v2 < 0 {
+        give false
+    }
+    given c3 == 61 {
+        given (v2 & 3) != 0 {
+            give false
+        }
+        give true
+    }
+    give b64_char_val(c3) >= 0
+}
+
+// Returns the decoded byte length of a valid standard Base64 string, or -1 if invalid.
+forge b64_decoded_len(s: str) -> int {
+    given !b64_is_valid(s) {
+        give -1
+    }
+    let n = b64_str_len(s)
+    given n == 0 {
+        give 0
+    }
+    let ~out = (n / 4) * 3
+    given b64_byte_at(s, n - 1) == 61 {
+        out -= 1
+    }
+    given b64_byte_at(s, n - 2) == 61 {
+        out -= 1
+    }
+    give out
+}
+
+// Decodes the `out_idx`-th raw byte (0..255) from a valid standard Base64 string, or -1 if invalid/OOB.
+forge b64_decode_byte_at(s: str, out_idx: int) -> int {
+    let dlen = b64_decoded_len(s)
+    given dlen < 0 || out_idx < 0 || out_idx >= dlen {
+        give -1
+    }
+    let q = (out_idx / 3) * 4
+    let rem = out_idx % 3
+    let v0 = b64_char_val(b64_byte_at(s, q))
+    let v1 = b64_char_val(b64_byte_at(s, q + 1))
+    given rem == 0 {
+        give ((v0 << 2) | (v1 >> 4)) & 255
+    }
+    let v2 = b64_char_val(b64_byte_at(s, q + 2))
+    given rem == 1 {
+        give (((v1 & 15) << 4) | (v2 >> 2)) & 255
+    }
+    let v3 = b64_char_val(b64_byte_at(s, q + 3))
+    give (((v2 & 3) << 6) | v3) & 255
+}

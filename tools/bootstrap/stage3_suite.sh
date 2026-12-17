@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# Stage-3 Pure-Izel Self-Hosted Compiler Verification Suite (36/36 End-to-End Tests)
-# Compiles and executes 35 standalone programs + 1 self-host fixed-point check (36/36) using ONLY izelc_stage3.
+# Stage-3 Pure-Izel Self-Hosted Compiler Verification Suite (39/39 End-to-End Tests)
+# Compiles and executes 38 standalone programs + 1 self-host fixed-point check (39/39) using ONLY izelc_stage3.
 set -euo pipefail
 
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
@@ -19,7 +19,7 @@ if [[ ! -x "${STAGE3_BIN}" ]]; then
 fi
 
 PASS=0
-TOTAL=36
+TOTAL=39
 
 run_case() {
     local id="$1"
@@ -699,5 +699,58 @@ forge main() -> int {
 }
 EOF
 run_case t36 "Stage-3 csv_field_count" "0 3 4 -1 -1" "${WORK_DIR}/t36.iz"
+
+# 37: Stage-3 b64_is_valid() RFC 4648 Base64 validator (incl. canonical pad-bit checks)
+cat << 'EOF' > "${WORK_DIR}/t37.iz"
+forge main() -> int {
+    print_int(b64_is_valid(""))
+    print(" ")
+    print_int(b64_is_valid("SXplbA=="))
+    print(" ")
+    print_int(b64_is_valid("SGk="))
+    print(" ")
+    print_int(b64_is_valid("SGj="))
+    print(" ")
+    print_int(b64_is_valid("SXplbB=="))
+    print(" ")
+    println_int(b64_is_valid("abc"))
+    give 0
+}
+EOF
+run_case t37 "Stage-3 b64_is_valid" "1 1 1 0 0 0" "${WORK_DIR}/t37.iz"
+
+# 38: Stage-3 b64_decoded_len() decoded byte length calculator
+cat << 'EOF' > "${WORK_DIR}/t38.iz"
+forge main() -> int {
+    print_int(b64_decoded_len(""))
+    print(" ")
+    print_int(b64_decoded_len("SXplbA=="))
+    print(" ")
+    print_int(b64_decoded_len("SGk="))
+    print(" ")
+    print_int(b64_decoded_len("Y2F0"))
+    print(" ")
+    println_int(b64_decoded_len("SGj="))
+    give 0
+}
+EOF
+run_case t38 "Stage-3 b64_decoded_len" "0 4 2 3 -1" "${WORK_DIR}/t38.iz"
+
+# 39: Stage-3 url_pct_is_valid() RFC 3986 percent-encoding validator
+cat << 'EOF' > "${WORK_DIR}/t39.iz"
+forge main() -> int {
+    print_int(url_pct_is_valid("hello%20world%2F"))
+    print(" ")
+    print_int(url_pct_is_valid(""))
+    print(" ")
+    print_int(url_pct_is_valid("bad%2"))
+    print(" ")
+    print_int(url_pct_is_valid("bad%2G"))
+    print(" ")
+    println_int(url_pct_is_valid("%"))
+    give 0
+}
+EOF
+run_case t39 "Stage-3 url_pct_is_valid" "1 1 0 0 0" "${WORK_DIR}/t39.iz"
 
 echo "=== Stage-3 Self-Hosted Suite: ${PASS}/${TOTAL} PASSED ==="

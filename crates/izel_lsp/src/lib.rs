@@ -19,6 +19,16 @@ enum DeclKind {
     Alias,
 }
 
+fn decl_kind_to_symbol_kind(kind: Option<DeclKind>) -> SymbolKind {
+    match kind {
+        Some(DeclKind::Function) | Some(DeclKind::Macro) => SymbolKind::FUNCTION,
+        Some(DeclKind::Type) => SymbolKind::STRUCT,
+        Some(DeclKind::Module) => SymbolKind::MODULE,
+        Some(DeclKind::Variable) | None => SymbolKind::VARIABLE,
+        Some(DeclKind::Alias) => SymbolKind::TYPE_PARAMETER,
+    }
+}
+
 #[derive(Debug, Clone)]
 struct SymbolOccurrence {
     name: String,
@@ -452,6 +462,100 @@ const BUILTIN_STD_SIGNATURES: &[(&str, &str)] = &[
     (
         "csv_field_get_int_or",
         "forge csv_field_get_int_or(s: str, row_idx: int, col_idx: int, fallback: int) -> int (std/csv)",
+    ),
+    // std/base64
+    (
+        "b64_char_val",
+        "forge b64_char_val(c: int) -> int (std/base64)",
+    ),
+    (
+        "b64_url_char_val",
+        "forge b64_url_char_val(c: int) -> int (std/base64)",
+    ),
+    (
+        "b64_is_std_char",
+        "forge b64_is_std_char(c: int) -> bool (std/base64)",
+    ),
+    (
+        "b64_is_url_char",
+        "forge b64_is_url_char(c: int) -> bool (std/base64)",
+    ),
+    (
+        "b64_encode_char",
+        "forge b64_encode_char(v: int) -> int (std/base64)",
+    ),
+    (
+        "b64_url_encode_char",
+        "forge b64_url_encode_char(v: int) -> int (std/base64)",
+    ),
+    (
+        "b64_encoded_len",
+        "forge b64_encoded_len(raw_len: int) -> int (std/base64)",
+    ),
+    (
+        "b64_is_valid",
+        "forge b64_is_valid(s: str) -> bool (std/base64)",
+    ),
+    (
+        "b64_decoded_len",
+        "forge b64_decoded_len(s: str) -> int (std/base64)",
+    ),
+    (
+        "b64_decode_byte_at",
+        "forge b64_decode_byte_at(s: str, out_idx: int) -> int (std/base64)",
+    ),
+    // std/url
+    (
+        "url_is_unreserved",
+        "forge url_is_unreserved(c: int) -> bool (std/url)",
+    ),
+    (
+        "url_is_scheme_char",
+        "forge url_is_scheme_char(c: int) -> bool (std/url)",
+    ),
+    (
+        "url_pct_is_valid",
+        "forge url_pct_is_valid(s: str) -> bool (std/url)",
+    ),
+    (
+        "url_pct_decoded_len",
+        "forge url_pct_decoded_len(s: str) -> int (std/url)",
+    ),
+    (
+        "url_pct_decode_byte_at",
+        "forge url_pct_decode_byte_at(s: str, out_idx: int) -> int (std/url)",
+    ),
+    (
+        "url_scheme_len",
+        "forge url_scheme_len(s: str) -> int (std/url)",
+    ),
+    (
+        "url_has_authority",
+        "forge url_has_authority(s: str) -> bool (std/url)",
+    ),
+    (
+        "url_host_offset",
+        "forge url_host_offset(s: str) -> int (std/url)",
+    ),
+    (
+        "url_host_len",
+        "forge url_host_len(s: str) -> int (std/url)",
+    ),
+    (
+        "url_port",
+        "forge url_port(s: str) -> int (std/url)",
+    ),
+    (
+        "url_path_offset",
+        "forge url_path_offset(s: str) -> int (std/url)",
+    ),
+    (
+        "url_query_offset",
+        "forge url_query_offset(s: str) -> int (std/url)",
+    ),
+    (
+        "url_fragment_offset",
+        "forge url_fragment_offset(s: str) -> int (std/url)",
     ),
 ];
 
@@ -2487,6 +2591,8 @@ impl LanguageServer for Backend {
                         },
                     ),
                 ),
+                document_symbol_provider: Some(OneOf::Left(true)),
+                workspace_symbol_provider: Some(OneOf::Left(true)),
                 document_formatting_provider: Some(OneOf::Left(true)),
                 document_range_formatting_provider: Some(OneOf::Left(true)),
                 workspace: Some(WorkspaceServerCapabilities {
@@ -2884,6 +2990,91 @@ impl LanguageServer for Backend {
             result_id: None,
             data: Self::build_semantic_tokens(&source, Some(params.range)),
         })))
+    }
+
+    async fn document_symbol(
+        &self,
+        params: DocumentSymbolParams,
+    ) -> Result<Option<DocumentSymbolResponse>> {
+        let uri = params.text_document.uri;
+        let Some(source) = self.get_document(&uri).await else {
+            return Ok(None);
+        };
+        let mut analyses = Self::analyze_documents(vec![(uri.clone(), source)]);
+        let analysis = analyses.remove(0);
+        let mut defs: Vec<&SymbolOccurrence> = analysis
+            .symbols
+            .iter()
+            .filter(|sym| sym.is_definition)
+            .collect();
+        defs.sort_by(|a, b| {
+            (a.range.start.line, a.range.start.character, a.name.as_str()).cmp(&(
+                b.range.start.line,
+                b.range.start.character,
+                b.name.as_str(),
+            ))
+        });
+
+        #[allow(deprecated)]
+        let symbols: Vec<DocumentSymbol> = defs
+            .into_iter()
+            .map(|sym| DocumentSymbol {
+                name: sym.name.clone(),
+                detail: sym.type_info.clone(),
+                kind: decl_kind_to_symbol_kind(sym.decl_kind),
+                tags: None,
+                deprecated: None,
+                range: sym.range,
+                selection_range: sym.range,
+                children: None,
+            })
+            .collect();
+
+        Ok(Some(DocumentSymbolResponse::Nested(symbols)))
+    }
+
+    async fn symbol(
+        &self,
+        params: WorkspaceSymbolParams,
+    ) -> Result<Option<Vec<SymbolInformation>>> {
+        let needle = params.query.trim().to_ascii_lowercase();
+        let analyses = self.collect_analyzed_documents(None).await;
+        let mut results: Vec<SymbolInformation> = Vec::new();
+        for doc in analyses {
+            for sym in doc.symbols.into_iter().filter(|s| s.is_definition) {
+                if !needle.is_empty() && !sym.name.to_ascii_lowercase().contains(&needle) {
+                    continue;
+                }
+                let kind = decl_kind_to_symbol_kind(sym.decl_kind);
+                #[allow(deprecated)]
+                results.push(SymbolInformation {
+                    name: sym.name,
+                    kind,
+                    tags: None,
+                    deprecated: None,
+                    location: Location {
+                        uri: doc.uri.clone(),
+                        range: sym.range,
+                    },
+                    container_name: None,
+                });
+            }
+        }
+        results.sort_by(|a, b| {
+            (
+                a.name.as_str(),
+                a.location.uri.as_str(),
+                a.location.range.start.line,
+                a.location.range.start.character,
+            )
+                .cmp(&(
+                    b.name.as_str(),
+                    b.location.uri.as_str(),
+                    b.location.range.start.line,
+                    b.location.range.start.character,
+                ))
+        });
+        Ok(Some(results))
     }
 
     async fn formatting(&self, params: DocumentFormattingParams) -> Result<Option<Vec<TextEdit>>> {
@@ -4426,5 +4617,149 @@ forge main() -> int {
         };
         assert!(fn_markup.value.contains("csv_field_count"));
         assert!(fn_markup.value.contains("std/csv"));
+    }
+
+    #[tokio::test]
+    async fn document_symbol_workspace_symbol_and_std_base64_url_work() {
+        assert!(Backend::builtin_std_signature("b64_is_valid").is_some());
+        assert!(Backend::builtin_std_signature("b64_decode_byte_at").is_some());
+        assert!(Backend::builtin_std_signature("url_pct_is_valid").is_some());
+        assert!(Backend::builtin_std_signature("url_port").is_some());
+
+        let backend = Backend::new(None);
+        let init = backend
+            .initialize(InitializeParams::default())
+            .await
+            .expect("initialize");
+        assert_eq!(
+            init.capabilities.document_symbol_provider,
+            Some(OneOf::Left(true))
+        );
+        assert_eq!(
+            init.capabilities.workspace_symbol_provider,
+            Some(OneOf::Left(true))
+        );
+
+        let uri_a = Url::parse("file:///workspace/alpha.iz").unwrap();
+        let src_a = "draw std/base64
+shape Packet { len: int }
+forge parse_url(u: str) -> int { give 0 }
+";
+        let uri_b = Url::parse("file:///workspace/beta.iz").unwrap();
+        let src_b = "forge encode_b64() -> int { give 1 }
+";
+
+        backend
+            .did_open(DidOpenTextDocumentParams {
+                text_document: TextDocumentItem {
+                    uri: uri_a.clone(),
+                    language_id: "izel".to_string(),
+                    version: 1,
+                    text: src_a.to_string(),
+                },
+            })
+            .await;
+        backend
+            .did_open(DidOpenTextDocumentParams {
+                text_document: TextDocumentItem {
+                    uri: uri_b.clone(),
+                    language_id: "izel".to_string(),
+                    version: 1,
+                    text: src_b.to_string(),
+                },
+            })
+            .await;
+
+        let doc_syms = backend
+            .document_symbol(DocumentSymbolParams {
+                text_document: TextDocumentIdentifier { uri: uri_a.clone() },
+                work_done_progress_params: Default::default(),
+                partial_result_params: Default::default(),
+            })
+            .await
+            .expect("document_symbol")
+            .expect("some doc symbols");
+        let DocumentSymbolResponse::Nested(items) = doc_syms else {
+            panic!("expected Nested DocumentSymbolResponse");
+        };
+        let names: Vec<&str> = items.iter().map(|i| i.name.as_str()).collect();
+        assert!(names.contains(&"Packet"), "got: {names:?}");
+        assert!(names.contains(&"parse_url"), "got: {names:?}");
+
+        // Unknown document returns None
+        let missing = backend
+            .document_symbol(DocumentSymbolParams {
+                text_document: TextDocumentIdentifier {
+                    uri: Url::parse("file:///workspace/missing.iz").unwrap(),
+                },
+                work_done_progress_params: Default::default(),
+                partial_result_params: Default::default(),
+            })
+            .await
+            .expect("missing doc_symbol");
+        assert!(missing.is_none());
+
+        // Workspace symbol: case-insensitive query across both open files
+        let ws_filtered = backend
+            .symbol(WorkspaceSymbolParams {
+                query: "B64".to_string(),
+                work_done_progress_params: Default::default(),
+                partial_result_params: Default::default(),
+            })
+            .await
+            .expect("workspace_symbol")
+            .expect("some ws symbols");
+        assert!(
+            ws_filtered.iter().any(|s| s.name == "encode_b64"),
+            "expected encode_b64 in {ws_filtered:?}"
+        );
+        assert!(
+            !ws_filtered.iter().any(|s| s.name == "parse_url"),
+            "did not expect parse_url in {ws_filtered:?}"
+        );
+
+        // Workspace symbol: empty query returns all definitions sorted deterministically
+        let ws_all = backend
+            .symbol(WorkspaceSymbolParams {
+                query: String::new(),
+                work_done_progress_params: Default::default(),
+                partial_result_params: Default::default(),
+            })
+            .await
+            .expect("workspace_symbol all")
+            .expect("some ws symbols");
+        let all_names: Vec<&str> = ws_all.iter().map(|s| s.name.as_str()).collect();
+        assert!(all_names.contains(&"Packet"));
+        assert!(all_names.contains(&"parse_url"));
+        assert!(all_names.contains(&"encode_b64"));
+        let mut sorted = all_names.clone();
+        sorted.sort();
+        assert_eq!(all_names, sorted);
+
+        assert_eq!(
+            decl_kind_to_symbol_kind(Some(DeclKind::Function)),
+            SymbolKind::FUNCTION
+        );
+        assert_eq!(
+            decl_kind_to_symbol_kind(Some(DeclKind::Macro)),
+            SymbolKind::FUNCTION
+        );
+        assert_eq!(
+            decl_kind_to_symbol_kind(Some(DeclKind::Type)),
+            SymbolKind::STRUCT
+        );
+        assert_eq!(
+            decl_kind_to_symbol_kind(Some(DeclKind::Module)),
+            SymbolKind::MODULE
+        );
+        assert_eq!(
+            decl_kind_to_symbol_kind(Some(DeclKind::Variable)),
+            SymbolKind::VARIABLE
+        );
+        assert_eq!(
+            decl_kind_to_symbol_kind(Some(DeclKind::Alias)),
+            SymbolKind::TYPE_PARAMETER
+        );
+        assert_eq!(decl_kind_to_symbol_kind(None), SymbolKind::VARIABLE);
     }
 }

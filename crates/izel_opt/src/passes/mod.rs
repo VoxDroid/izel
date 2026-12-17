@@ -1,4 +1,5 @@
 mod algebraic;
+mod cfg_simplify;
 mod const_fold;
 mod dce;
 mod escape;
@@ -10,6 +11,7 @@ mod sroa;
 mod tco;
 
 pub use algebraic::AlgebraicSimplifyPass;
+pub use cfg_simplify::CfgSimplifyPass;
 pub use const_fold::ConstFoldPass;
 pub use dce::DcePass;
 pub use escape::EscapePass;

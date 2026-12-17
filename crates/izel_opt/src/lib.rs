@@ -5,8 +5,8 @@ pub use pass::{IdentityPass, Pass, PassManager};
 
 use izel_mir::MirBody;
 use passes::{
-    AlgebraicSimplifyPass, ConstFoldPass, DcePass, EscapePass, GvnPass, InlinePass, IterFusePass,
-    LicmPass, SroaPass, TcoPass,
+    AlgebraicSimplifyPass, CfgSimplifyPass, ConstFoldPass, DcePass, EscapePass, GvnPass,
+    InlinePass, IterFusePass, LicmPass, SroaPass, TcoPass,
 };
 
 /// Build the default MIR optimizer pipeline.
@@ -15,6 +15,7 @@ pub fn default_mir_pass_manager() -> PassManager<MirBody> {
     pm.add(ConstFoldPass);
     pm.add(AlgebraicSimplifyPass);
     pm.add(DcePass);
+    pm.add(CfgSimplifyPass);
     pm.add(InlinePass);
     pm.add(LicmPass);
     pm.add(TcoPass);
