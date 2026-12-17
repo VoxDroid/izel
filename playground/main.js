@@ -125,6 +125,27 @@ forge main() -> int {
     println(json_get_bool_or(doc, "active", false))
     give 0
 }`,
+  std_bytes: `draw std/io
+draw std/bytes
+
+forge main() -> int {
+    println(bytes_hex_is_valid("deadBEEF"))
+    println_int(bytes_hex_decode_byte("deadBEEF", 0))
+    println(bytes_eq_const_time("izel-v0.18", "izel-v0.18"))
+    println_int(bytes_pack_u16_be(18, 52))
+    give 0
+}`,
+  std_csv: `draw std/io
+draw std/csv
+
+forge main() -> int {
+    let table = "id,name,score\\n1,\\"Ada, \\"\\"Lovelace\\"\\"\\",98\\n2,Grace,95\\n"
+    println(csv_is_valid(table))
+    println_int(csv_row_count(table))
+    println_int(csv_field_count(table, 1))
+    println_int(csv_field_get_int_or(table, 1, 2, 0))
+    give 0
+}`,
 };
 
 function formatResult(res) {
