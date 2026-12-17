@@ -6,7 +6,7 @@ use crate::pass::Pass;
 
 /// Control-flow graph simplification pass:
 /// 1. Collapses `SwitchInt` terminators whose arms all target the same block into `Goto`.
-/// 2. Threads jumps through empty unconditional forwarding blocks (`Phi`-safe).
+/// 2. Threads jumps through empty acyclic unconditional forwarding blocks (`Phi`-safe).
 /// 3. Merges single-predecessor `Goto` fallthrough blocks (`A -> Goto(B)`).
 pub struct CfgSimplifyPass;
 
@@ -107,45 +107,59 @@ impl CfgSimplifyPass {
         changed
     }
 
-    fn thread_empty_forwarders(body: &mut MirBody) -> bool {
-        let mut changed = false;
-        let preds = Self::compute_predecessors(body);
-        let bids: Vec<BlockId> = body.blocks.node_indices().collect();
-
-        // Identify trivial single-hop empty forwarding blocks: mid -> Goto(dst), mid != entry, dst != mid.
-        let mut forward_to: HashMap<BlockId, BlockId> = HashMap::new();
-        for &bid in &bids {
+    /// Collects empty unconditional forwarding blocks (`mid -> Goto(dst)`), excluding `entry`,
+    /// self-loops, and any block belonging to an empty forwarding cycle (`B1 -> B2 -> B1`).
+    fn collect_acyclic_forwarders(body: &MirBody, bids: &[BlockId]) -> HashMap<BlockId, BlockId> {
+        let mut raw: HashMap<BlockId, BlockId> = HashMap::new();
+        for &bid in bids {
             if bid == body.entry || !body.blocks[bid].instructions.is_empty() {
                 continue;
             }
             if let Some(Terminator::Goto(dst)) = body.blocks[bid].terminator {
                 if dst != bid {
-                    forward_to.insert(bid, dst);
+                    raw.insert(bid, dst);
                 }
             }
         }
+        let mut acyclic = HashMap::new();
+        for (&start, &first_dst) in &raw {
+            let mut visited = HashSet::new();
+            visited.insert(start);
+            let mut cur = first_dst;
+            let mut has_cycle = false;
+            while let Some(&next) = raw.get(&cur) {
+                if !visited.insert(cur) {
+                    has_cycle = true;
+                    break;
+                }
+                cur = next;
+            }
+            if !has_cycle {
+                acyclic.insert(start, first_dst);
+            }
+        }
+        acyclic
+    }
+
+    fn thread_empty_forwarders(body: &mut MirBody) -> bool {
+        let preds = Self::compute_predecessors(body);
+        let bids: Vec<BlockId> = body.blocks.node_indices().collect();
+        let forward_to = Self::collect_acyclic_forwarders(body, &bids);
         if forward_to.is_empty() {
             return false;
         }
 
         for bid in bids {
-            let mut term_changed = false;
-            let mut phi_rewrites: Vec<(BlockId, BlockId)> = Vec::new();
-
-            // Determine safe single-step forwarding for a target edge `bid -> mid`.
-            let can_thread = |mid: BlockId, body: &MirBody| -> Option<(BlockId, bool)> {
+            // Determine safe single-step forwarding for edge `bid -> mid`.
+            let can_thread = |mid: BlockId| -> Option<(BlockId, bool)> {
                 let &dst = forward_to.get(&mid)?;
-                if dst == mid {
-                    return None;
-                }
                 if !Self::block_has_phi(body, dst) {
                     return Some((dst, false));
                 }
                 // `dst` has Phi nodes: safe only when `mid` has `bid` as its sole predecessor
                 // and `bid` is not already a direct predecessor of `dst`.
                 let mid_preds = preds.get(&mid)?;
-                let dst_preds = preds.get(&dst);
-                let bid_already_pred_of_dst = dst_preds.is_some_and(|p| p.contains(&bid));
+                let bid_already_pred_of_dst = preds.get(&dst).is_some_and(|p| p.contains(&bid));
                 if mid_preds.len() == 1 && mid_preds[0] == bid && !bid_already_pred_of_dst {
                     Some((dst, true))
                 } else {
@@ -156,55 +170,54 @@ impl CfgSimplifyPass {
             let current_term = body.blocks[bid].terminator.clone();
             match current_term {
                 Some(Terminator::Goto(mid)) => {
-                    if let Some((dst, needs_phi_rewrite)) = can_thread(mid, body) {
+                    if let Some((dst, needs_phi_rewrite)) = can_thread(mid) {
                         body.blocks[bid].terminator = Some(Terminator::Goto(dst));
                         if needs_phi_rewrite {
-                            phi_rewrites.push((dst, mid));
+                            Self::rewrite_phi_pred(body, dst, mid, bid);
                         }
-                        term_changed = true;
+                        if preds.get(&mid).is_some_and(|p| p.len() == 1 && p[0] == bid) {
+                            body.blocks[mid].terminator = None;
+                            Self::sync_outgoing_edges(body, mid);
+                        }
+                        Self::sync_outgoing_edges(body, bid);
+                        return true;
                     }
                 }
                 Some(Terminator::SwitchInt(op, mut targets, mut otherwise)) => {
-                    for (_, target) in &mut targets {
-                        if let Some((dst, needs_phi_rewrite)) = can_thread(*target, body) {
-                            let old_mid = *target;
-                            *target = dst;
-                            if needs_phi_rewrite {
-                                phi_rewrites.push((dst, old_mid));
+                    // Find the first threadable forwarder target among all arms + otherwise,
+                    // then rewrite ALL occurrences of that `mid` atomically so `mid` cannot remain
+                    // live on a sibling arm after its `Phi` predecessor is rewritten to `bid`.
+                    let candidate = targets
+                        .iter()
+                        .map(|(_, t)| *t)
+                        .chain(std::iter::once(otherwise))
+                        .find_map(|mid| can_thread(mid).map(|(dst, phi)| (mid, dst, phi)));
+                    if let Some((mid, dst, needs_phi_rewrite)) = candidate {
+                        for (_, target) in &mut targets {
+                            if *target == mid {
+                                *target = dst;
                             }
-                            term_changed = true;
-                            break;
                         }
-                    }
-                    if !term_changed {
-                        if let Some((dst, needs_phi_rewrite)) = can_thread(otherwise, body) {
-                            let old_mid = otherwise;
+                        if otherwise == mid {
                             otherwise = dst;
-                            if needs_phi_rewrite {
-                                phi_rewrites.push((dst, old_mid));
-                            }
-                            term_changed = true;
                         }
-                    }
-                    if term_changed {
                         body.blocks[bid].terminator =
                             Some(Terminator::SwitchInt(op, targets, otherwise));
+                        if needs_phi_rewrite {
+                            Self::rewrite_phi_pred(body, dst, mid, bid);
+                        }
+                        if preds.get(&mid).is_some_and(|p| p.len() == 1 && p[0] == bid) {
+                            body.blocks[mid].terminator = None;
+                            Self::sync_outgoing_edges(body, mid);
+                        }
+                        Self::sync_outgoing_edges(body, bid);
+                        return true;
                     }
                 }
                 Some(Terminator::Return(_)) | Some(Terminator::Abort) | None => {}
             }
-
-            if term_changed {
-                for (dst, old_mid) in phi_rewrites {
-                    Self::rewrite_phi_pred(body, dst, old_mid, bid);
-                }
-                Self::sync_outgoing_edges(body, bid);
-                changed = true;
-                // Break so predecessor maps are recomputed cleanly on the next outer iteration.
-                break;
-            }
         }
-        changed
+        false
     }
 
     fn merge_single_pred_blocks(body: &mut MirBody) -> bool {
@@ -217,10 +230,7 @@ impl CfgSimplifyPass {
                 _ => continue,
             };
 
-            let Some(b_preds) = preds.get(&b) else {
-                continue;
-            };
-            if b_preds.len() != 1 || b_preds[0] != a {
+            if !preds.get(&b).is_some_and(|p| p.len() == 1 && p[0] == a) {
                 continue;
             }
             if Self::block_has_phi(body, b) {
@@ -322,7 +332,6 @@ mod tests {
 
         let changed = CfgSimplifyPass.run(&mut body);
         assert!(changed);
-        // After SwitchInt -> Goto(join), single-pred merge also folds join into entry.
         assert!(matches!(
             body.blocks[entry].terminator,
             Some(Terminator::Return(None))
@@ -330,7 +339,7 @@ mod tests {
     }
 
     #[test]
-    fn threads_empty_forwarder_and_preserves_phi_edges() {
+    fn threads_empty_forwarder_and_preserves_phi_edges_and_clears_orphan() {
         let mut body = MirBody::new();
         let entry = body.entry;
         let mid_true = add_block(&mut body);
@@ -360,7 +369,6 @@ mod tests {
         body.blocks
             .add_edge(entry, mid_false, ControlFlow::Conditional(false));
 
-        // Both empty forwarders go to `join`, which has a Phi distinguishing them.
         body.blocks[mid_true].terminator = Some(Terminator::Goto(join));
         body.blocks
             .add_edge(mid_true, join, ControlFlow::Unconditional);
@@ -374,71 +382,253 @@ mod tests {
         ));
         body.blocks[join].terminator = Some(Terminator::Return(Some(Operand::Copy(res))));
 
-        let _ = CfgSimplifyPass.run(&mut body);
-        // After threading one arm (entry -> join), the second arm cannot also collapse
-        // into `entry -> join` because `entry` is already a predecessor of `join` (Phi safety).
+        let changed = CfgSimplifyPass.run(&mut body);
+        assert!(changed);
+        // `mid_true` was threaded to `join` and orphaned cleanly (terminator & edges cleared).
+        assert!(body.blocks[mid_true].terminator.is_none());
+        assert_eq!(body.blocks.neighbors(mid_true).count(), 0);
+        // Second arm stays via `mid_false` so Phi predecessors remain distinct.
         let Instruction::Phi(_, incoming) = &body.blocks[join].instructions[0] else {
             panic!("expected Phi in join block");
         };
-        assert_eq!(incoming.len(), 2);
-        assert_ne!(
-            incoming[0].0, incoming[1].0,
-            "Phi incoming predecessors must remain distinct"
-        );
+        assert_eq!(incoming, &vec![(entry, v_a), (mid_false, v_b)]);
     }
 
     #[test]
-    fn merges_single_predecessor_chain_and_rewrites_successor_phi() {
+    fn threads_multi_arm_switch_to_same_forwarder_atomically() {
+        let mut body = MirBody::new();
+        let entry = body.entry;
+        let mid = add_block(&mut body);
+        let alt = add_block(&mut body);
+        let join = add_block(&mut body);
+
+        let cond = add_local(&mut body, "c", Type::Prim(PrimType::I32));
+        let v_a = add_local(&mut body, "a", Type::Prim(PrimType::I32));
+        let v_b = add_local(&mut body, "b", Type::Prim(PrimType::I32));
+        let res = add_local(&mut body, "r", Type::Prim(PrimType::I32));
+
+        // Multiple arms (1, 2) target `mid`, while otherwise targets `alt` (non-empty).
+        body.blocks[entry].terminator = Some(Terminator::SwitchInt(
+            Operand::Copy(cond),
+            vec![(1, mid), (2, mid)],
+            alt,
+        ));
+        body.blocks
+            .add_edge(entry, mid, ControlFlow::Conditional(true));
+        body.blocks
+            .add_edge(entry, alt, ControlFlow::Conditional(false));
+
+        body.blocks[mid].terminator = Some(Terminator::Goto(join));
+        body.blocks.add_edge(mid, join, ControlFlow::Unconditional);
+
+        body.blocks[alt].instructions.push(Instruction::Assign(
+            v_b,
+            Rvalue::Use(Operand::Constant(Constant::Int(99))),
+        ));
+        body.blocks[alt].terminator = Some(Terminator::Goto(join));
+        body.blocks.add_edge(alt, join, ControlFlow::Unconditional);
+
+        body.blocks[join]
+            .instructions
+            .push(Instruction::Phi(res, vec![(mid, v_a), (alt, v_b)]));
+        body.blocks[join].terminator = Some(Terminator::Return(Some(Operand::Copy(res))));
+
+        assert!(CfgSimplifyPass.run(&mut body));
+        // Both arms (1 and 2) must now target `join` atomically, and `mid` must be cleared.
+        let Some(Terminator::SwitchInt(_, arms, otherwise)) = &body.blocks[entry].terminator else {
+            panic!("expected SwitchInt in entry");
+        };
+        assert_eq!(arms, &vec![(1, join), (2, join)]);
+        assert_eq!(*otherwise, alt);
+        assert!(body.blocks[mid].terminator.is_none());
+        let Instruction::Phi(_, incoming) = &body.blocks[join].instructions[0] else {
+            panic!("expected Phi in join");
+        };
+        assert_eq!(incoming, &vec![(entry, v_a), (alt, v_b)]);
+    }
+
+    #[test]
+    fn threads_goto_and_switch_otherwise_into_non_phi_and_merges_switch_block_with_phi_rewrite() {
+        let mut body = MirBody::new();
+        let entry = body.entry;
+        let b1 = add_block(&mut body);
+        let fwd_goto = add_block(&mut body);
+        let fwd_else = add_block(&mut body);
+        let target_a = add_block(&mut body);
+        let target_b = add_block(&mut body);
+        let join = add_block(&mut body);
+
+        let cond = add_local(&mut body, "c", Type::Prim(PrimType::Bool));
+        let v_a = add_local(&mut body, "a", Type::Prim(PrimType::I32));
+        let v_b = add_local(&mut body, "b", Type::Prim(PrimType::I32));
+        let res = add_local(&mut body, "r", Type::Prim(PrimType::I32));
+
+        // entry -> fwd_goto -> b1 (SwitchInt -> target_a | fwd_else -> target_b)
+        body.blocks[entry].terminator = Some(Terminator::Goto(fwd_goto));
+        body.blocks
+            .add_edge(entry, fwd_goto, ControlFlow::Unconditional);
+        body.blocks[fwd_goto].terminator = Some(Terminator::Goto(b1));
+        body.blocks
+            .add_edge(fwd_goto, b1, ControlFlow::Unconditional);
+
+        body.blocks[b1].instructions.push(Instruction::Assign(
+            v_a,
+            Rvalue::Use(Operand::Constant(Constant::Int(1))),
+        ));
+        body.blocks[b1].terminator = Some(Terminator::SwitchInt(
+            Operand::Copy(cond),
+            vec![(1, target_a)],
+            fwd_else,
+        ));
+        body.blocks
+            .add_edge(b1, target_a, ControlFlow::Conditional(true));
+        body.blocks
+            .add_edge(b1, fwd_else, ControlFlow::Conditional(false));
+
+        body.blocks[fwd_else].terminator = Some(Terminator::Goto(target_b));
+        body.blocks
+            .add_edge(fwd_else, target_b, ControlFlow::Unconditional);
+
+        body.blocks[target_a].instructions.push(Instruction::Assign(
+            v_a,
+            Rvalue::Use(Operand::Constant(Constant::Int(2))),
+        ));
+        body.blocks[target_a].terminator = Some(Terminator::Goto(join));
+        body.blocks
+            .add_edge(target_a, join, ControlFlow::Unconditional);
+
+        body.blocks[target_b].instructions.push(Instruction::Assign(
+            v_b,
+            Rvalue::Use(Operand::Constant(Constant::Int(3))),
+        ));
+        body.blocks[target_b].terminator = Some(Terminator::Goto(join));
+        body.blocks
+            .add_edge(target_b, join, ControlFlow::Unconditional);
+
+        body.blocks[join].instructions.push(Instruction::Phi(
+            res,
+            vec![(target_a, v_a), (target_b, v_b)],
+        ));
+        body.blocks[join].terminator = Some(Terminator::Return(Some(Operand::Copy(res))));
+
+        assert!(CfgSimplifyPass.run(&mut body));
+        // entry absorbed b1's SwitchInt, and `otherwise` threaded through `fwd_else` to `target_b`.
+        let Some(Terminator::SwitchInt(_, arms, otherwise)) = &body.blocks[entry].terminator else {
+            panic!("expected SwitchInt merged into entry");
+        };
+        assert_eq!(arms, &vec![(1, target_a)]);
+        assert_eq!(*otherwise, target_b);
+        assert!(body.blocks[b1].terminator.is_none());
+    }
+
+    #[test]
+    fn skips_merging_single_predecessor_block_with_phi_and_rewrites_successor_phi_on_merge() {
         let mut body = MirBody::new();
         let entry = body.entry;
         let b1 = add_block(&mut body);
         let b2 = add_block(&mut body);
+        let join = add_block(&mut body);
+
+        let cond = add_local(&mut body, "c", Type::Prim(PrimType::Bool));
         let x = add_local(&mut body, "x", Type::Prim(PrimType::I32));
         let y = add_local(&mut body, "y", Type::Prim(PrimType::I32));
+        let res = add_local(&mut body, "r", Type::Prim(PrimType::I32));
 
-        body.blocks[entry].instructions.push(Instruction::Assign(
-            x,
-            Rvalue::Use(Operand::Constant(Constant::Int(1))),
+        body.blocks[entry].terminator = Some(Terminator::SwitchInt(
+            Operand::Copy(cond),
+            vec![(1, b1)],
+            b2,
         ));
-        body.blocks[entry].terminator = Some(Terminator::Goto(b1));
-        body.blocks.add_edge(entry, b1, ControlFlow::Unconditional);
+        body.blocks
+            .add_edge(entry, b1, ControlFlow::Conditional(true));
+        body.blocks
+            .add_edge(entry, b2, ControlFlow::Conditional(false));
 
+        // b1 has a Phi so merge_single_pred_blocks would skip it if targeted by Goto;
+        // also b1 -> b1_cont (non-empty) -> join tests Phi rewrite on merge!
+        let b1_cont = add_block(&mut body);
         body.blocks[b1]
             .instructions
-            .push(Instruction::Assign(y, Rvalue::Use(Operand::Copy(x))));
-        body.blocks[b1].terminator = Some(Terminator::Goto(b2));
-        body.blocks.add_edge(b1, b2, ControlFlow::Unconditional);
+            .push(Instruction::Phi(x, vec![(entry, x)]));
+        body.blocks[b1].terminator = Some(Terminator::Goto(b1_cont));
+        body.blocks
+            .add_edge(b1, b1_cont, ControlFlow::Unconditional);
 
-        body.blocks[b2].terminator = Some(Terminator::Return(Some(Operand::Copy(y))));
-
-        let changed = CfgSimplifyPass.run(&mut body);
-        assert!(changed);
-        assert_eq!(body.blocks[entry].instructions.len(), 2);
-        assert!(matches!(
-            body.blocks[entry].terminator,
-            Some(Terminator::Return(Some(Operand::Copy(Local(1)))))
+        body.blocks[b1_cont].instructions.push(Instruction::Assign(
+            x,
+            Rvalue::Use(Operand::Constant(Constant::Int(10))),
         ));
-        assert!(body.blocks[b1].terminator.is_none());
-        assert!(body.blocks[b2].terminator.is_none());
+        body.blocks[b1_cont].terminator = Some(Terminator::Goto(join));
+        body.blocks
+            .add_edge(b1_cont, join, ControlFlow::Unconditional);
+
+        body.blocks[b2].instructions.push(Instruction::Assign(
+            y,
+            Rvalue::Use(Operand::Constant(Constant::Int(20))),
+        ));
+        body.blocks[b2].terminator = Some(Terminator::Goto(join));
+        body.blocks.add_edge(b2, join, ControlFlow::Unconditional);
+
+        body.blocks[join]
+            .instructions
+            .push(Instruction::Phi(res, vec![(b1_cont, x), (b2, y)]));
+        body.blocks[join].terminator = Some(Terminator::Return(Some(Operand::Copy(res))));
+
+        assert!(CfgSimplifyPass.run(&mut body));
+        // `b1_cont` merged into `b1`, rewriting `join`'s Phi from `b1_cont` -> `b1`.
+        assert!(body.blocks[b1_cont].terminator.is_none());
+        let Instruction::Phi(_, incoming) = &body.blocks[join].instructions[0] else {
+            panic!("expected Phi in join");
+        };
+        assert_eq!(incoming, &vec![(b1, x), (b2, y)]);
+
+        // Also test single-predecessor block containing a Phi is NOT merged.
+        let mut body2 = MirBody::new();
+        let e2 = body2.entry;
+        let phi_bb = add_block(&mut body2);
+        let z = add_local(&mut body2, "z", Type::Prim(PrimType::I32));
+        body2.blocks[e2].terminator = Some(Terminator::Goto(phi_bb));
+        body2
+            .blocks
+            .add_edge(e2, phi_bb, ControlFlow::Unconditional);
+        body2.blocks[phi_bb]
+            .instructions
+            .push(Instruction::Phi(z, vec![(e2, z)]));
+        body2.blocks[phi_bb].terminator = Some(Terminator::Return(Some(Operand::Copy(z))));
+        assert!(!CfgSimplifyPass.run(&mut body2));
     }
 
     #[test]
-    fn preserves_empty_self_loop() {
+    fn preserves_empty_self_loop_and_empty_two_block_cycle_without_oscillation() {
+        // Self-loop
         let mut body = MirBody::new();
         let entry = body.entry;
         let spin = add_block(&mut body);
-
         body.blocks[entry].terminator = Some(Terminator::Goto(spin));
         body.blocks
             .add_edge(entry, spin, ControlFlow::Unconditional);
         body.blocks[spin].terminator = Some(Terminator::Goto(spin));
         body.blocks.add_edge(spin, spin, ControlFlow::Unconditional);
+        assert!(!CfgSimplifyPass.run(&mut body));
 
-        let changed = CfgSimplifyPass.run(&mut body);
-        assert!(!changed);
-        assert!(matches!(
-            body.blocks[spin].terminator,
-            Some(Terminator::Goto(t)) if t == spin
+        // 2-block empty cycle: entry SwitchInt -> (B1, B2), B1 -> B2, B2 -> B1
+        let mut cyc = MirBody::new();
+        let ce = cyc.entry;
+        let b1 = add_block(&mut cyc);
+        let b2 = add_block(&mut cyc);
+        let c = add_local(&mut cyc, "c", Type::Prim(PrimType::I32));
+        cyc.blocks[ce].terminator = Some(Terminator::SwitchInt(
+            Operand::Copy(c),
+            vec![(1, b1), (2, b2)],
+            b1,
         ));
+        cyc.blocks.add_edge(ce, b1, ControlFlow::Conditional(true));
+        cyc.blocks.add_edge(ce, b2, ControlFlow::Conditional(true));
+        cyc.blocks[b1].terminator = Some(Terminator::Goto(b2));
+        cyc.blocks.add_edge(b1, b2, ControlFlow::Unconditional);
+        cyc.blocks[b2].terminator = Some(Terminator::Goto(b1));
+        cyc.blocks.add_edge(b2, b1, ControlFlow::Unconditional);
+
+        assert!(!CfgSimplifyPass.run(&mut cyc));
     }
 }

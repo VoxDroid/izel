@@ -19,6 +19,16 @@ enum DeclKind {
     Alias,
 }
 
+fn decl_kind_to_symbol_kind(kind: Option<DeclKind>) -> SymbolKind {
+    match kind {
+        Some(DeclKind::Function) | Some(DeclKind::Macro) => SymbolKind::FUNCTION,
+        Some(DeclKind::Type) => SymbolKind::STRUCT,
+        Some(DeclKind::Module) => SymbolKind::MODULE,
+        Some(DeclKind::Variable) | None => SymbolKind::VARIABLE,
+        Some(DeclKind::Alias) => SymbolKind::TYPE_PARAMETER,
+    }
+}
+
 #[derive(Debug, Clone)]
 struct SymbolOccurrence {
     name: String,
@@ -2990,12 +3000,8 @@ impl LanguageServer for Backend {
         let Some(source) = self.get_document(&uri).await else {
             return Ok(None);
         };
-        let Some(analysis) = Self::analyze_documents(vec![(uri.clone(), source)])
-            .into_iter()
-            .next()
-        else {
-            return Ok(None);
-        };
+        let mut analyses = Self::analyze_documents(vec![(uri.clone(), source)]);
+        let analysis = analyses.remove(0);
         let mut defs: Vec<&SymbolOccurrence> = analysis
             .symbols
             .iter()
@@ -3012,26 +3018,15 @@ impl LanguageServer for Backend {
         #[allow(deprecated)]
         let symbols: Vec<DocumentSymbol> = defs
             .into_iter()
-            .map(|sym| {
-                let kind = match sym.decl_kind {
-                    Some(DeclKind::Function) => SymbolKind::FUNCTION,
-                    Some(DeclKind::Type) => SymbolKind::STRUCT,
-                    Some(DeclKind::Module) => SymbolKind::MODULE,
-                    Some(DeclKind::Variable) => SymbolKind::VARIABLE,
-                    Some(DeclKind::Macro) => SymbolKind::FUNCTION,
-                    Some(DeclKind::Alias) => SymbolKind::TYPE_PARAMETER,
-                    None => SymbolKind::VARIABLE,
-                };
-                DocumentSymbol {
-                    name: sym.name.clone(),
-                    detail: sym.type_info.clone(),
-                    kind,
-                    tags: None,
-                    deprecated: None,
-                    range: sym.range,
-                    selection_range: sym.range,
-                    children: None,
-                }
+            .map(|sym| DocumentSymbol {
+                name: sym.name.clone(),
+                detail: sym.type_info.clone(),
+                kind: decl_kind_to_symbol_kind(sym.decl_kind),
+                tags: None,
+                deprecated: None,
+                range: sym.range,
+                selection_range: sym.range,
+                children: None,
             })
             .collect();
 
@@ -3050,15 +3045,7 @@ impl LanguageServer for Backend {
                 if !needle.is_empty() && !sym.name.to_ascii_lowercase().contains(&needle) {
                     continue;
                 }
-                let kind = match sym.decl_kind {
-                    Some(DeclKind::Function) => SymbolKind::FUNCTION,
-                    Some(DeclKind::Type) => SymbolKind::STRUCT,
-                    Some(DeclKind::Module) => SymbolKind::MODULE,
-                    Some(DeclKind::Variable) => SymbolKind::VARIABLE,
-                    Some(DeclKind::Macro) => SymbolKind::FUNCTION,
-                    Some(DeclKind::Alias) => SymbolKind::TYPE_PARAMETER,
-                    None => SymbolKind::VARIABLE,
-                };
+                let kind = decl_kind_to_symbol_kind(sym.decl_kind);
                 #[allow(deprecated)]
                 results.push(SymbolInformation {
                     name: sym.name,
@@ -4748,5 +4735,31 @@ forge parse_url(u: str) -> int { give 0 }
         let mut sorted = all_names.clone();
         sorted.sort();
         assert_eq!(all_names, sorted);
+
+        assert_eq!(
+            decl_kind_to_symbol_kind(Some(DeclKind::Function)),
+            SymbolKind::FUNCTION
+        );
+        assert_eq!(
+            decl_kind_to_symbol_kind(Some(DeclKind::Macro)),
+            SymbolKind::FUNCTION
+        );
+        assert_eq!(
+            decl_kind_to_symbol_kind(Some(DeclKind::Type)),
+            SymbolKind::STRUCT
+        );
+        assert_eq!(
+            decl_kind_to_symbol_kind(Some(DeclKind::Module)),
+            SymbolKind::MODULE
+        );
+        assert_eq!(
+            decl_kind_to_symbol_kind(Some(DeclKind::Variable)),
+            SymbolKind::VARIABLE
+        );
+        assert_eq!(
+            decl_kind_to_symbol_kind(Some(DeclKind::Alias)),
+            SymbolKind::TYPE_PARAMETER
+        );
+        assert_eq!(decl_kind_to_symbol_kind(None), SymbolKind::VARIABLE);
     }
 }

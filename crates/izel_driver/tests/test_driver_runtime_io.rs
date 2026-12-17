@@ -1484,6 +1484,28 @@ forge main() -> int {
         give 1
     }
 
+    // Extra RFC 4648 & RFC 3986 edge cases
+    given b64_is_valid("AA=A") || b64_is_valid("AAA!") || b64_decode_byte_at("SGj=", 0) != -1 {
+        println("FAIL_B64_EDGE")
+        give 1
+    }
+    given url_pct_decode_byte_at("x%2f", 1) != 47 || url_pct_decode_byte_at("abc", -1) != -1 {
+        println("FAIL_URL_PCT_EDGE")
+        give 1
+    }
+    given url_host_len("http://[]/") != -1 || url_port("http://[]:80/") != -1 || url_host_len("http://[[::1]:80/") != -1 {
+        println("FAIL_URL_V6_BAD")
+        give 1
+    }
+    given url_host_len("http://[::1/p") != -1 || url_host_len("http://[::1]x/") != -1 || url_host_len("http://foo[bar]/") != -1 || url_host_len("http://example.com]/") != -1 {
+        println("FAIL_URL_BRACKETS")
+        give 1
+    }
+    given url_host_offset("http://:80/") != -1 || url_host_offset("http://user@:80/") != -1 || url_port("http://example.com:80a/") != -1 || url_path_offset("a/b") != 0 {
+        println("FAIL_URL_EMPTYHOST")
+        give 1
+    }
+
     println("STD_BASE64_URL_OK")
     give 0
 }
