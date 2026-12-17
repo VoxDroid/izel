@@ -146,6 +146,27 @@ forge main() -> int {
     println_int(csv_field_get_int_or(table, 1, 2, 0))
     give 0
 }`,
+  std_base64: `draw std/io
+draw std/base64
+
+forge main() -> int {
+    println(b64_is_valid("SXplbA=="))
+    println_int(b64_decoded_len("SXplbA=="))
+    println_int(b64_decode_byte_at("SXplbA==", 0))
+    println_int(b64_encoded_len(4))
+    give 0
+}`,
+  std_url: `draw std/io
+draw std/url
+
+forge main() -> int {
+    let u = "https://user:pw@example.com:8443/v1/items?q=1#top"
+    println(url_pct_is_valid("hello%20world%21"))
+    println_int(url_scheme_len(u))
+    println_int(url_host_len(u))
+    println_int(url_port(u))
+    give 0
+}`,
 };
 
 function formatResult(res) {
