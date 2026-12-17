@@ -1084,3 +1084,113 @@ forge main() -> int {
     );
     assert_eq!(stderr, "");
 }
+
+#[test]
+fn runtime_std_time_rand_and_json_end_to_end() {
+    let source = r#"
+draw std/io
+draw std/time
+draw std/rand
+draw std/json
+
+forge main() -> int {
+    // std/time
+    let now = time_now_secs()
+    given now > 1500000000 {
+        println_int(1)
+    } else {
+        println_int(0)
+    }
+    let t0 = time_mono_us()
+    given time_sleep_ok(0) {
+        println_int(1)
+    } else {
+        println_int(0)
+    }
+    given time_elapsed_us(t0) >= 0 && time_elapsed_ms(0) >= 0 {
+        println_int(1)
+    } else {
+        println_int(0)
+    }
+    given time_secs_to_ms(2) == 2000 && time_ms_to_us(3) == 3000 {
+        println_int(1)
+    } else {
+        println_int(0)
+    }
+
+    // std/rand
+    given rand_seed_ok(1337) {
+        println_int(1)
+    } else {
+        println_int(0)
+    }
+    let r1 = rand_next()
+    let r2 = rand_next()
+    let _s = rand_seed(1337)
+    let r1b = rand_next()
+    given r1 == r1b && r1 != r2 {
+        println_int(1)
+    } else {
+        println_int(0)
+    }
+    let in_rng = rand_range(10, 20)
+    given in_rng >= 10 && in_rng < 20 {
+        println_int(1)
+    } else {
+        println_int(0)
+    }
+    given lcg32_next(1) >= 0 && xorshift32_next(0) != 0 {
+        println_int(1)
+    } else {
+        println_int(0)
+    }
+
+    // std/json
+    let payload = "{\"name\":\"izel\",\"ver\":17,\"neg\":-42,\"ok\":true,\"off\":false,\"arr\":[1,2,3]}"
+    given json_is_valid(payload) && !json_is_valid("{\"bad\":}") {
+        println_int(1)
+    } else {
+        println_int(0)
+    }
+    given json_has_key(payload, "name") && !json_has_key(payload, "missing") {
+        println_int(1)
+    } else {
+        println_int(0)
+    }
+    println_int(json_get_int_or(payload, "ver", -1))
+    println_int(json_get_int_or(payload, "neg", 0))
+    println_int(json_get_int_or(payload, "missing", 99))
+    given json_get_bool_or(payload, "ok", false) && !json_get_bool_or(payload, "off", true) {
+        println_int(1)
+    } else {
+        println_int(0)
+    }
+    println_int(json_get_str_len(payload, "name"))
+    println_int(json_object_len(payload))
+    println_int(json_array_len("[10, \"x\", true, null]"))
+    println_int(json_array_len("[]"))
+    println_int(json_array_len("[1,2,]"))
+    give 0
+}
+"#;
+
+    let input = temp_iz_file(source);
+    let input_arg = input.to_string_lossy().to_string();
+    let output = run_izelc_from_repo(&["--run", &input_arg]);
+    let _ = fs::remove_file(&input);
+
+    assert!(
+        output.status.success(),
+        "compile+run failed\nstdout:\n{}\nstderr:\n{}",
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr)
+    );
+
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert_eq!(
+        extract_runtime_stdout(&stdout),
+        "1\n1\n1\n1\n1\n1\n1\n1\n1\n1\n17\n-42\n99\n1\n4\n6\n4\n0\n-1\n"
+    );
+    assert_eq!(stderr, "");
+}

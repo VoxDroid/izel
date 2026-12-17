@@ -1,0 +1,33 @@
+// Wall-clock, monotonic timer, and sleep helpers backed by runtime intrinsics.
+
+@intrinsic("time_now_secs")
+forge time_now_secs() -> i64
+
+@intrinsic("time_mono_ms")
+forge time_mono_ms() -> i64
+
+@intrinsic("time_mono_us")
+forge time_mono_us() -> i64
+
+@intrinsic("time_sleep_ms")
+forge time_sleep_ms(ms: i64) -> int
+
+forge time_elapsed_ms(start_ms: i64) -> i64 {
+    give time_mono_ms() - start_ms
+}
+
+forge time_elapsed_us(start_us: i64) -> i64 {
+    give time_mono_us() - start_us
+}
+
+forge time_sleep_ok(ms: i64) -> bool {
+    give time_sleep_ms(ms) == 0
+}
+
+forge time_secs_to_ms(secs: i64) -> i64 {
+    give secs * 1000
+}
+
+forge time_ms_to_us(ms: i64) -> i64 {
+    give ms * 1000
+}

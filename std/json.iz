@@ -1,0 +1,440 @@
+// Pure-Izel RFC 8259 JSON validator and top-level key/element inspector.
+
+@intrinsic("str_len")
+forge json_str_len(s: str) -> int
+
+@intrinsic("str_byte_at")
+forge json_byte_at(s: str, idx: int) -> int
+
+forge json_is_ws(b: int) -> bool {
+    give b == 32 || b == 9 || b == 10 || b == 13
+}
+
+forge json_is_digit(b: int) -> bool {
+    give b >= 48 && b <= 57
+}
+
+forge json_is_hex(b: int) -> bool {
+    give (b >= 48 && b <= 57) || (b >= 65 && b <= 70) || (b >= 97 && b <= 102)
+}
+
+forge json_skip_ws(s: str, pos: int) -> int {
+    let n = json_str_len(s)
+    let ~i = pos
+    while i < n && json_is_ws(json_byte_at(s, i)) {
+        i += 1
+    }
+    give i
+}
+
+forge json_parse_string_end(s: str, pos: int) -> int {
+    let n = json_str_len(s)
+    given pos >= n || json_byte_at(s, pos) != 34 {
+        give -1
+    }
+    let ~i = pos + 1
+    while i < n {
+        let b = json_byte_at(s, i)
+        given b == 34 {
+            give i + 1
+        }
+        given b < 32 {
+            give -1
+        }
+        given b == 92 {
+            i += 1
+            given i >= n {
+                give -1
+            }
+            let esc = json_byte_at(s, i)
+            given esc == 34 || esc == 92 || esc == 47 || esc == 98 || esc == 102 || esc == 110 || esc == 114 || esc == 116 {
+                i += 1
+            } else {
+                given esc == 117 {
+                    given i + 4 >= n {
+                        give -1
+                    }
+                    given !json_is_hex(json_byte_at(s, i + 1)) || !json_is_hex(json_byte_at(s, i + 2)) || !json_is_hex(json_byte_at(s, i + 3)) || !json_is_hex(json_byte_at(s, i + 4)) {
+                        give -1
+                    }
+                    i += 5
+                } else {
+                    give -1
+                }
+            }
+        } else {
+            i += 1
+        }
+    }
+    give -1
+}
+
+forge json_parse_number_end(s: str, pos: int) -> int {
+    let n = json_str_len(s)
+    let ~i = pos
+    given i < n && json_byte_at(s, i) == 45 {
+        i += 1
+    }
+    given i >= n || !json_is_digit(json_byte_at(s, i)) {
+        give -1
+    }
+    given json_byte_at(s, i) == 48 {
+        i += 1
+    } else {
+        while i < n && json_is_digit(json_byte_at(s, i)) {
+            i += 1
+        }
+    }
+    given i < n && json_byte_at(s, i) == 46 {
+        i += 1
+        given i >= n || !json_is_digit(json_byte_at(s, i)) {
+            give -1
+        }
+        while i < n && json_is_digit(json_byte_at(s, i)) {
+            i += 1
+        }
+    }
+    given i < n && (json_byte_at(s, i) == 101 || json_byte_at(s, i) == 69) {
+        i += 1
+        given i < n && (json_byte_at(s, i) == 43 || json_byte_at(s, i) == 45) {
+            i += 1
+        }
+        given i >= n || !json_is_digit(json_byte_at(s, i)) {
+            give -1
+        }
+        while i < n && json_is_digit(json_byte_at(s, i)) {
+            i += 1
+        }
+    }
+    give i
+}
+
+forge json_parse_value_end_depth(s: str, pos: int, depth: int) -> int {
+    given depth > 64 {
+        give -1
+    }
+    let n = json_str_len(s)
+    let i = json_skip_ws(s, pos)
+    given i >= n {
+        give -1
+    }
+    let b = json_byte_at(s, i)
+    // String: '"'
+    given b == 34 {
+        give json_parse_string_end(s, i)
+    }
+    // Number: '-' or '0'..'9'
+    given b == 45 || json_is_digit(b) {
+        give json_parse_number_end(s, i)
+    }
+    // true
+    given b == 116 {
+        given i + 4 <= n && json_byte_at(s, i + 1) == 114 && json_byte_at(s, i + 2) == 117 && json_byte_at(s, i + 3) == 101 {
+            give i + 4
+        }
+        give -1
+    }
+    // false
+    given b == 102 {
+        given i + 5 <= n && json_byte_at(s, i + 1) == 97 && json_byte_at(s, i + 2) == 108 && json_byte_at(s, i + 3) == 115 && json_byte_at(s, i + 4) == 101 {
+            give i + 5
+        }
+        give -1
+    }
+    // null
+    given b == 110 {
+        given i + 4 <= n && json_byte_at(s, i + 1) == 117 && json_byte_at(s, i + 2) == 108 && json_byte_at(s, i + 3) == 108 {
+            give i + 4
+        }
+        give -1
+    }
+    // Array: '['
+    given b == 91 {
+        let ~cur = json_skip_ws(s, i + 1)
+        given cur < n && json_byte_at(s, cur) == 93 {
+            give cur + 1
+        }
+        while cur < n {
+            let elem_end = json_parse_value_end_depth(s, cur, depth + 1)
+            given elem_end < 0 {
+                give -1
+            }
+            cur = json_skip_ws(s, elem_end)
+            given cur >= n {
+                give -1
+            }
+            let sep = json_byte_at(s, cur)
+            given sep == 93 {
+                give cur + 1
+            }
+            given sep != 44 {
+                give -1
+            }
+            cur = json_skip_ws(s, cur + 1)
+        }
+        give -1
+    }
+    // Object: '{'
+    given b == 123 {
+        let ~cur = json_skip_ws(s, i + 1)
+        given cur < n && json_byte_at(s, cur) == 125 {
+            give cur + 1
+        }
+        while cur < n {
+            let key_end = json_parse_string_end(s, cur)
+            given key_end < 0 {
+                give -1
+            }
+            cur = json_skip_ws(s, key_end)
+            given cur >= n || json_byte_at(s, cur) != 58 {
+                give -1
+            }
+            let val_end = json_parse_value_end_depth(s, cur + 1, depth + 1)
+            given val_end < 0 {
+                give -1
+            }
+            cur = json_skip_ws(s, val_end)
+            given cur >= n {
+                give -1
+            }
+            let sep = json_byte_at(s, cur)
+            given sep == 125 {
+                give cur + 1
+            }
+            given sep != 44 {
+                give -1
+            }
+            cur = json_skip_ws(s, cur + 1)
+        }
+        give -1
+    }
+    give -1
+}
+
+forge json_is_valid(s: str) -> bool {
+    let end = json_parse_value_end_depth(s, 0, 0)
+    given end < 0 {
+        give false
+    }
+    give json_skip_ws(s, end) == json_str_len(s)
+}
+
+forge json_key_matches(s: str, key_start: int, key_end: int, key: str) -> bool {
+    let klen = json_str_len(key)
+    let raw_len = (key_end - 1) - (key_start + 1)
+    given raw_len != klen {
+        give false
+    }
+    let ~i = 0
+    while i < klen {
+        given json_byte_at(s, key_start + 1 + i) != json_byte_at(key, i) {
+            give false
+        }
+        i += 1
+    }
+    give true
+}
+
+// Returns the byte offset of the value for a top-level object key, or -1.
+forge json_find_key_value(s: str, key: str) -> int {
+    let n = json_str_len(s)
+    let start = json_skip_ws(s, 0)
+    given start >= n || json_byte_at(s, start) != 123 {
+        give -1
+    }
+    let ~cur = json_skip_ws(s, start + 1)
+    given cur < n && json_byte_at(s, cur) == 125 {
+        give -1
+    }
+    while cur < n {
+        let key_start = cur
+        let key_end = json_parse_string_end(s, cur)
+        given key_end < 0 {
+            give -1
+        }
+        cur = json_skip_ws(s, key_end)
+        given cur >= n || json_byte_at(s, cur) != 58 {
+            give -1
+        }
+        let val_start = json_skip_ws(s, cur + 1)
+        given json_key_matches(s, key_start, key_end, key) {
+            give val_start
+        }
+        let val_end = json_parse_value_end_depth(s, val_start, 1)
+        given val_end < 0 {
+            give -1
+        }
+        cur = json_skip_ws(s, val_end)
+        given cur >= n {
+            give -1
+        }
+        let sep = json_byte_at(s, cur)
+        given sep == 125 {
+            give -1
+        }
+        given sep != 44 {
+            give -1
+        }
+        cur = json_skip_ws(s, cur + 1)
+    }
+    give -1
+}
+
+forge json_has_key(s: str, key: str) -> bool {
+    give json_find_key_value(s, key) >= 0
+}
+
+forge json_get_int_or(s: str, key: str, default_val: int) -> int {
+    let pos = json_find_key_value(s, key)
+    given pos < 0 {
+        give default_val
+    }
+    let n = json_str_len(s)
+    let ~i = pos
+    let ~neg = false
+    given i < n && json_byte_at(s, i) == 45 {
+        neg = true
+        i += 1
+    }
+    given i >= n || !json_is_digit(json_byte_at(s, i)) {
+        give default_val
+    }
+    let ~acc = 0
+    while i < n && json_is_digit(json_byte_at(s, i)) {
+        acc = acc * 10 + (json_byte_at(s, i) - 48)
+        i += 1
+    }
+    given neg {
+        give -acc
+    }
+    give acc
+}
+
+forge json_get_bool_or(s: str, key: str, default_val: bool) -> bool {
+    let pos = json_find_key_value(s, key)
+    given pos < 0 {
+        give default_val
+    }
+    let n = json_str_len(s)
+    given pos + 4 <= n && json_byte_at(s, pos) == 116 && json_byte_at(s, pos + 1) == 114 && json_byte_at(s, pos + 2) == 117 && json_byte_at(s, pos + 3) == 101 {
+        give true
+    }
+    given pos + 5 <= n && json_byte_at(s, pos) == 102 && json_byte_at(s, pos + 1) == 97 && json_byte_at(s, pos + 2) == 108 && json_byte_at(s, pos + 3) == 115 && json_byte_at(s, pos + 4) == 101 {
+        give false
+    }
+    give default_val
+}
+
+// Returns the byte offset of the string content (after opening quote), or -1.
+forge json_get_str_offset(s: str, key: str) -> int {
+    let pos = json_find_key_value(s, key)
+    given pos < 0 {
+        give -1
+    }
+    let end = json_parse_string_end(s, pos)
+    given end < 0 {
+        give -1
+    }
+    give pos + 1
+}
+
+// Returns the raw byte length inside the quotes of a string value, or -1.
+forge json_get_str_len(s: str, key: str) -> int {
+    let pos = json_find_key_value(s, key)
+    given pos < 0 {
+        give -1
+    }
+    let end = json_parse_string_end(s, pos)
+    given end < 0 {
+        give -1
+    }
+    give (end - 1) - (pos + 1)
+}
+
+// Returns the number of elements in a top-level JSON array, or -1 if invalid.
+forge json_array_len(s: str) -> int {
+    let n = json_str_len(s)
+    let start = json_skip_ws(s, 0)
+    given start >= n || json_byte_at(s, start) != 91 {
+        give -1
+    }
+    let ~cur = json_skip_ws(s, start + 1)
+    given cur < n && json_byte_at(s, cur) == 93 {
+        given json_skip_ws(s, cur + 1) == n {
+            give 0
+        }
+        give -1
+    }
+    let ~count = 0
+    while cur < n {
+        let elem_end = json_parse_value_end_depth(s, cur, 1)
+        given elem_end < 0 {
+            give -1
+        }
+        count += 1
+        cur = json_skip_ws(s, elem_end)
+        given cur >= n {
+            give -1
+        }
+        let sep = json_byte_at(s, cur)
+        given sep == 93 {
+            given json_skip_ws(s, cur + 1) == n {
+                give count
+            }
+            give -1
+        }
+        given sep != 44 {
+            give -1
+        }
+        cur = json_skip_ws(s, cur + 1)
+    }
+    give -1
+}
+
+// Returns the number of top-level keys in a JSON object, or -1 if invalid.
+forge json_object_len(s: str) -> int {
+    let n = json_str_len(s)
+    let start = json_skip_ws(s, 0)
+    given start >= n || json_byte_at(s, start) != 123 {
+        give -1
+    }
+    let ~cur = json_skip_ws(s, start + 1)
+    given cur < n && json_byte_at(s, cur) == 125 {
+        given json_skip_ws(s, cur + 1) == n {
+            give 0
+        }
+        give -1
+    }
+    let ~count = 0
+    while cur < n {
+        let key_end = json_parse_string_end(s, cur)
+        given key_end < 0 {
+            give -1
+        }
+        cur = json_skip_ws(s, key_end)
+        given cur >= n || json_byte_at(s, cur) != 58 {
+            give -1
+        }
+        let val_end = json_parse_value_end_depth(s, cur + 1, 1)
+        given val_end < 0 {
+            give -1
+        }
+        count += 1
+        cur = json_skip_ws(s, val_end)
+        given cur >= n {
+            give -1
+        }
+        let sep = json_byte_at(s, cur)
+        given sep == 125 {
+            given json_skip_ws(s, cur + 1) == n {
+                give count
+            }
+            give -1
+        }
+        given sep != 44 {
+            give -1
+        }
+        cur = json_skip_ws(s, cur + 1)
+    }
+    give -1
+}
