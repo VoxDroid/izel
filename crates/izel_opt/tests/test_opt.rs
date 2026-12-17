@@ -1210,11 +1210,134 @@ fn const_fold_switch_int_prunes_phi_and_collapses_parallel_edges() {
     assert_eq!(out_edges.len(), 1);
     assert!(matches!(out_edges[0].weight(), ControlFlow::Unconditional));
 
-    match &body.blocks[merge_bb].instructions[0] {
-        Instruction::Phi(_, incoming) => {
-            assert_eq!(incoming.len(), 1);
-            assert_eq!(incoming[0].0, then_bb);
-        }
-        other => panic!("expected Phi, got {other:?}"),
+    // After pruning `(entry, v2)` from the Phi, the remaining single incoming
+    // `(then_bb, v1)` is folded directly into a copy assignment.
+    assert!(matches!(
+        &body.blocks[merge_bb].instructions[0],
+        Instruction::Assign(dst, Rvalue::Use(Operand::Copy(src))) if *dst == phi_dst && *src == v1
+    ));
+}
+
+#[test]
+fn const_fold_simplifies_trivial_and_uniform_constant_phis() {
+    let mut body = MirBody::new();
+    body.arg_count = 1;
+    for name in [
+        "arg0",
+        "c1",
+        "c2",
+        "c3",
+        "phi_const",
+        "phi_copy",
+        "phi_kept",
+    ] {
+        body.locals.push(int_local(name));
     }
+
+    let entry = body.entry;
+    let left = body.blocks.add_node(BasicBlock {
+        instructions: vec![
+            Instruction::Assign(Local(1), Rvalue::Use(Operand::Constant(Constant::Int(42)))),
+            Instruction::Assign(Local(3), Rvalue::Use(Operand::Constant(Constant::Int(7)))),
+        ],
+        terminator: None,
+    });
+    let right = body.blocks.add_node(BasicBlock {
+        instructions: vec![Instruction::Assign(
+            Local(2),
+            Rvalue::Use(Operand::Constant(Constant::Int(42))),
+        )],
+        terminator: None,
+    });
+    let join = body.blocks.add_node(BasicBlock {
+        instructions: vec![
+            // Uniform constant across distinct locals -> folds to Constant::Int(42)
+            Instruction::Phi(Local(4), vec![(left, Local(1)), (right, Local(2))]),
+            // Trivial self-referencing single-value phi -> folds to Copy(Local(0))
+            Instruction::Phi(Local(5), vec![(left, Local(0)), (right, Local(5))]),
+            // Non-uniform values -> preserved as Phi
+            Instruction::Phi(Local(6), vec![(left, Local(3)), (right, Local(2))]),
+        ],
+        terminator: Some(Terminator::Return(Some(Operand::Copy(Local(6))))),
+    });
+
+    body.blocks[entry].terminator = Some(Terminator::SwitchInt(
+        Operand::Copy(Local(0)),
+        vec![(1, left)],
+        right,
+    ));
+    body.blocks
+        .add_edge(entry, left, ControlFlow::Conditional(true));
+    body.blocks
+        .add_edge(entry, right, ControlFlow::Conditional(false));
+    body.blocks[left].terminator = Some(Terminator::Goto(join));
+    body.blocks[right].terminator = Some(Terminator::Goto(join));
+    body.blocks.add_edge(left, join, ControlFlow::Unconditional);
+    body.blocks
+        .add_edge(right, join, ControlFlow::Unconditional);
+
+    assert!(ConstFold::run_changed(&mut body));
+    assert!(matches!(
+        body.blocks[join].instructions[0],
+        Instruction::Assign(Local(4), Rvalue::Use(Operand::Constant(Constant::Int(42))))
+    ));
+    assert!(matches!(
+        body.blocks[join].instructions[1],
+        Instruction::Assign(Local(5), Rvalue::Use(Operand::Copy(Local(0))))
+    ));
+    assert!(matches!(
+        body.blocks[join].instructions[2],
+        Instruction::Phi(Local(6), ref incoming) if incoming.len() == 2
+    ));
+}
+
+#[test]
+fn dce_prunes_unreachable_predecessor_from_phi_and_enables_const_fold() {
+    let mut body = MirBody::new();
+    for name in ["ret", "live_val", "dead_val", "merged"] {
+        body.locals.push(int_local(name));
+    }
+
+    let entry = body.entry;
+    let dead_bb = body.blocks.add_node(BasicBlock {
+        instructions: vec![Instruction::Assign(
+            Local(2),
+            Rvalue::Use(Operand::Constant(Constant::Int(999))),
+        )],
+        terminator: None,
+    });
+    let join = body.blocks.add_node(BasicBlock {
+        instructions: vec![Instruction::Phi(
+            Local(3),
+            vec![(entry, Local(1)), (dead_bb, Local(2))],
+        )],
+        terminator: Some(Terminator::Return(Some(Operand::Copy(Local(3))))),
+    });
+
+    body.blocks[entry].instructions.push(Instruction::Assign(
+        Local(1),
+        Rvalue::Use(Operand::Constant(Constant::Int(123))),
+    ));
+    body.blocks[entry].terminator = Some(Terminator::Goto(join));
+    body.blocks
+        .add_edge(entry, join, ControlFlow::Unconditional);
+    body.blocks[dead_bb].terminator = Some(Terminator::Goto(join));
+    body.blocks
+        .add_edge(dead_bb, join, ControlFlow::Unconditional);
+
+    // Dce alone must clear dead_bb and prune (dead_bb, Local(2)) from join's Phi
+    assert!(Dce::run_changed(&mut body));
+    assert!(body.blocks[dead_bb].instructions.is_empty());
+    assert!(body.blocks[dead_bb].terminator.is_none());
+    assert!(matches!(
+        &body.blocks[join].instructions[0],
+        Instruction::Phi(Local(3), incoming) if incoming == &vec![(entry, Local(1))]
+    ));
+
+    // ConstFold then folds the single-incoming Phi directly to Constant::Int(123)
+    assert!(ConstFold::run_changed(&mut body));
+    assert!(matches!(
+        body.blocks[join].instructions[0],
+        Instruction::Assign(Local(3), Rvalue::Use(Operand::Constant(Constant::Int(123))))
+    ));
 }

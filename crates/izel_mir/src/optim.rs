@@ -285,6 +285,89 @@ impl ConstFold {
                 changed = true;
             }
         }
+
+        // Phi-aware constant & trivial-copy propagation:
+        // Fold Phi nodes whose non-self incoming locals all evaluate to the same single-def
+        // constant, or all refer to the same single incoming local.
+        let mut def_counts: HashMap<Local, usize> = HashMap::new();
+        let mut ref_taken: HashSet<Local> = HashSet::new();
+        let mut const_defs: HashMap<Local, Constant> = HashMap::new();
+        for block in body.blocks.node_weights() {
+            for instr in &block.instructions {
+                match instr {
+                    Instruction::Assign(dst, rv) => {
+                        *def_counts.entry(*dst).or_insert(0) += 1;
+                        if let Rvalue::Ref(target, _) = rv {
+                            ref_taken.insert(*target);
+                        }
+                        if let Rvalue::Use(Operand::Constant(c)) = rv {
+                            if !matches!(c, Constant::Float(_)) && dst.0 >= body.arg_count {
+                                const_defs.insert(*dst, c.clone());
+                            }
+                        }
+                    }
+                    Instruction::Phi(dst, _) | Instruction::Call(Some(dst), _, _) => {
+                        *def_counts.entry(*dst).or_insert(0) += 1;
+                    }
+                    _ => {}
+                }
+            }
+        }
+        const_defs.retain(|local, _| {
+            def_counts.get(local).copied().unwrap_or(0) == 1 && !ref_taken.contains(local)
+        });
+
+        let same_exact_const = |a: &Constant, b: &Constant| -> bool {
+            match (a, b) {
+                (Constant::Int(x), Constant::Int(y)) => x == y,
+                (Constant::Bool(x), Constant::Bool(y)) => x == y,
+                (Constant::Str(x), Constant::Str(y)) => x == y,
+                _ => false,
+            }
+        };
+
+        for block in body.blocks.node_weights_mut() {
+            for instr in &mut block.instructions {
+                let replacement = if let Instruction::Phi(dst, incoming) = instr {
+                    let non_self: Vec<Local> = incoming
+                        .iter()
+                        .map(|(_, l)| *l)
+                        .filter(|l| l != dst)
+                        .collect();
+                    if let Some(&first) = non_self.first() {
+                        if let Some(first_c) = const_defs.get(&first) {
+                            if non_self.iter().all(|l| {
+                                const_defs
+                                    .get(l)
+                                    .is_some_and(|c| same_exact_const(first_c, c))
+                            }) {
+                                Some(Instruction::Assign(
+                                    *dst,
+                                    Rvalue::Use(Operand::Constant(first_c.clone())),
+                                ))
+                            } else if non_self.iter().all(|&l| l == first) {
+                                Some(Instruction::Assign(*dst, Rvalue::Use(Operand::Copy(first))))
+                            } else {
+                                None
+                            }
+                        } else if non_self.iter().all(|&l| l == first) {
+                            Some(Instruction::Assign(*dst, Rvalue::Use(Operand::Copy(first))))
+                        } else {
+                            None
+                        }
+                    } else {
+                        None
+                    }
+                } else {
+                    None
+                };
+                if let Some(new_instr) = replacement {
+                    *instr = new_instr;
+                    changed = true;
+                }
+            }
+        }
+
         changed
     }
 }
