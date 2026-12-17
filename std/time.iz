@@ -38,17 +38,23 @@ forge time_sleep_ok(ms: i64) -> bool {
     give time_sleep_ms(ms) == 0
 }
 
+forge time_as_i64(x: i64) -> i64 {
+    give x
+}
+
 forge time_mul_1000_sat(v: i64) -> i64 {
-    let zero = v - v
-    let scale = zero + 1000
+    let zero = time_as_i64(0)
+    let scale = time_as_i64(1000)
     let res = v * scale
     given res / scale != v {
-        let one = zero + 1
-        let max_i64 = ((one << 62) - one) + (one << 62)
+        let one = time_as_i64(1)
+        let sh62 = time_as_i64(62)
+        let half = time_as_i64(one << sh62)
+        let max_i64 = time_as_i64((half - one) + half)
         given v > zero {
             give max_i64
         }
-        give -max_i64 - one
+        give (zero - max_i64) - one
     }
     give res
 }

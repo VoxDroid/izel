@@ -10,10 +10,14 @@ forge rand_seed_ok(seed: i64) -> bool {
     give rand_seed(seed) == 0
 }
 
+forge rand_as_i64(x: i64) -> i64 {
+    give x
+}
+
 forge rand_next_nonneg() -> i64 {
     let v = rand_next()
-    let zero = v - v
-    let one = zero + 1
+    let zero = rand_as_i64(0)
+    let one = rand_as_i64(1)
     given v < zero {
         give -(v + one)
     }
@@ -24,12 +28,14 @@ forge rand_range(min_inclusive: i64, max_exclusive: i64) -> i64 {
     given max_exclusive <= min_inclusive {
         give min_inclusive
     }
-    let zero = min_inclusive - min_inclusive
-    let one = zero + 1
-    let max_i64 = ((one << 62) - one) + (one << 62)
+    let zero = rand_as_i64(0)
+    let one = rand_as_i64(1)
+    let sh62 = rand_as_i64(62)
+    let half = rand_as_i64(one << sh62)
+    let max_i64 = rand_as_i64((half - one) + half)
     // When max_exclusive - min_inclusive would overflow signed i64, the target interval
     // covers more than half of the 64-bit space; rejection sampling avoids overflow cleanly.
-    given min_inclusive < zero && max_exclusive > zero && max_exclusive > max_i64 + min_inclusive {
+    given min_inclusive < zero && max_exclusive >= zero && max_exclusive > max_i64 + min_inclusive {
         let ~candidate = rand_next()
         while candidate < min_inclusive || candidate >= max_exclusive {
             candidate = rand_next()
@@ -42,8 +48,8 @@ forge rand_range(min_inclusive: i64, max_exclusive: i64) -> i64 {
 
 forge rand_bool() -> bool {
     let v = rand_next()
-    let zero = v - v
-    let one = zero + 1
+    let zero = rand_as_i64(0)
+    let one = rand_as_i64(1)
     give (v & one) != zero
 }
 

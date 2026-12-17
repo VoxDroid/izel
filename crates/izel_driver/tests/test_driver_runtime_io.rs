@@ -1093,6 +1093,15 @@ draw std/time
 draw std/rand
 draw std/json
 
+forge test_i64_max(z: i64) -> i64 {
+    let one = z + 1
+    give ((one << 62) - one) + (one << 62)
+}
+
+forge test_i64_min(z: i64) -> i64 {
+    give (z - test_i64_max(z)) - 1
+}
+
 forge main() -> int {
     // std/time
     let now = time_now_secs()
@@ -1177,9 +1186,40 @@ forge main() -> int {
     }
     given json_get_int_or("{\"a\":1,\"bad\":}", "a", -7) == -7
         && json_get_int_or("{\"big\":999999999999999}", "big", -5) == -5
+        && json_get_int_or("{\"max\":2147483647}", "max", 0) == 2147483647
+        && json_get_int_or("{\"ovf\":2147483648}", "ovf", -8) == -8
         && json_get_int_or("{\"min\":-2147483648}", "min", 0) == -2147483648
+        && json_get_int_or("{\"und\":-2147483649}", "und", -9) == -9
+        && json_get_int_or("{\"exp\":1e3}", "exp", -4) == -4
         && json_get_int_or("{\"f\":12.5}", "f", -3) == -3
         && !json_get_bool_or("{\"t\":true1}", "t", false)
+        && json_parse_number_end("", -1) == -1
+    {
+        println_int(1)
+    } else {
+        println_int(0)
+    }
+    let z64 = t0 - t0
+    let imax = test_i64_max(z64)
+    let imin = test_i64_min(z64)
+    let neg_sample = rand_range(imin, z64)
+    given time_elapsed_ms(z64 - 5) == z64
+        && time_elapsed_us(z64 - 5) == z64
+        && time_secs_to_ms(imax) == imax
+        && time_secs_to_ms(imin) == imin
+        && neg_sample >= imin
+        && neg_sample < z64
+    {
+        println_int(1)
+    } else {
+        println_int(0)
+    }
+    let esc_doc = "{\"a\\\"b\":1,\"c\\\\d\":2,\"e\\nf\":3,\"\\u0041\":4,\"\\u00e9\":5}"
+    given json_get_int_or(esc_doc, "a\"b", 0) == 1
+        && json_get_int_or(esc_doc, "c\\d", 0) == 2
+        && json_get_int_or(esc_doc, "e\nf", 0) == 3
+        && json_get_int_or(esc_doc, "A", 0) == 4
+        && json_get_int_or(esc_doc, "é", 0) == 5
     {
         println_int(1)
     } else {
@@ -1205,7 +1245,7 @@ forge main() -> int {
     let stderr = String::from_utf8_lossy(&output.stderr);
     assert_eq!(
         extract_runtime_stdout(&stdout),
-        "1\n1\n1\n1\n1\n1\n1\n1\n1\n1\n17\n-42\n99\n1\n4\n6\n4\n0\n-1\n1\n1\n"
+        "1\n1\n1\n1\n1\n1\n1\n1\n1\n1\n17\n-42\n99\n1\n4\n6\n4\n0\n-1\n1\n1\n1\n1\n"
     );
     assert_eq!(stderr, "");
 }

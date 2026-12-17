@@ -73,6 +73,9 @@ forge json_parse_string_end(s: str, pos: int) -> int {
 }
 
 forge json_parse_number_end(s: str, pos: int) -> int {
+    given pos < 0 {
+        give -1
+    }
     let n = json_str_len(s)
     let ~i = pos
     given i < n && json_byte_at(s, i) == 45 {
@@ -245,6 +248,9 @@ forge json_is_delim(s: str, pos: int) -> bool {
 }
 
 forge json_key_matches(s: str, key_start: int, key_end: int, key: str) -> bool {
+    given key_start < 0 || key_end > json_str_len(s) || key_end - key_start < 2 {
+        give false
+    }
     let klen = json_str_len(key)
     let ~si = key_start + 1
     let slimit = key_end - 1
@@ -281,11 +287,45 @@ forge json_key_matches(s: str, key_start: int, key_end: int, key: str) -> bool {
                 let h1 = json_hex_val(json_byte_at(s, si + 2))
                 let h2 = json_hex_val(json_byte_at(s, si + 3))
                 let h3 = json_hex_val(json_byte_at(s, si + 4))
-                given h0 != 0 || h1 != 0 || h2 < 0 || h3 < 0 {
+                given h0 < 0 || h1 < 0 || h2 < 0 || h3 < 0 {
                     give false
                 }
-                decoded = h2 * 16 + h3
-                si += 4
+                let cp = h0 * 4096 + h1 * 256 + h2 * 16 + h3
+                given cp >= 55296 && cp <= 57343 {
+                    give false
+                }
+                given cp < 128 {
+                    given cp != json_byte_at(key, ki) {
+                        give false
+                    }
+                    ki += 1
+                } else given cp < 2048 {
+                    given ki + 1 >= klen {
+                        give false
+                    }
+                    let b0 = 192 + (cp / 64)
+                    let b1 = 128 + (cp % 64)
+                    given b0 != json_byte_at(key, ki) || b1 != json_byte_at(key, ki + 1) {
+                        give false
+                    }
+                    ki += 2
+                } else {
+                    given ki + 2 >= klen {
+                        give false
+                    }
+                    let b0 = 224 + (cp / 4096)
+                    let b1 = 128 + ((cp / 64) % 64)
+                    let b2 = 128 + (cp % 64)
+                    given b0 != json_byte_at(key, ki)
+                        || b1 != json_byte_at(key, ki + 1)
+                        || b2 != json_byte_at(key, ki + 2)
+                    {
+                        give false
+                    }
+                    ki += 3
+                }
+                si += 5
+                next
             } else {
                 give false
             }
