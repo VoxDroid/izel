@@ -4,6 +4,13 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
+## [0.18.0] - 2026-12-17
+
+### Added
+- **Native HIR/MIR `let` Type Propagation & Runtime Stdlib (`izel_hir`, `izel_mir`, `std/bytes.iz`, `std/csv.iz`, `std/time.iz`, `std/rand.iz`, `izel_std`, `izel_driver`)**: Propagated explicit `let` type annotations natively through HIR and MIR lowering and removed the `time_as_i64` / `rand_as_i64` helper workarounds from `std/time.iz` and `std/rand.iz`; shipped live pure-Izel `std/bytes.iz` (hex validation/decoding, constant-time byte comparison, big/little-endian integer packing) and RFC 4180 `std/csv.iz` (quoted fields, doubled-quote escaping, row/field counting, typed integer field extraction), bringing live `std/` modules to 16; expanded `izel_std` catalog/surface tests and added live `izelc --run` end-to-end verification (`runtime_std_bytes_and_csv_end_to_end`).
+- **MIR `Phi` Propagation & Stage-3 Parity (`izel_mir`, `izel_opt`, `compiler/izelc.iz`, `stage3_suite.sh`, `ci.yml`)**: Added `Phi`-aware constant and copy propagation in `izel_mir::optim` alongside a dedicated unreachable-block `Phi`-pruning `Dce` regression test in `izel_opt`; added Stage-3 `bytes_hex_val`, `bytes_eq_const_time`, and `csv_field_count` helpers; expanded `stage3_suite.sh` to **36/36 PASS** with verified Stage-3 == Stage-4 == Stage-5 bit-for-bit fixed-point SHA-256 `1058c110d743ab8555b4e58a78d4b029be255f158bc464f7ed37fcee1bbb9f11`.
+- **LSP & WASM Playground (`izel_lsp`, `tools/playground/`)**: Added `std/bytes` and `std/csv` signatures to `BUILTIN_STD_SIGNATURES` and implemented cross-module `draw std/<mod>` go-to-definition and hover resolution in `izel_lsp`; hardened `tools/playground/wasm` with `usize::try_from` bounds guards in `Vec::get` and `Expr::Index` for `wasm32` safety plus call-site `i64` literal width preservation; embedded `std/bytes` and `std/csv` with 2 new runnable presets (`std_bytes`, `std_csv` — 11 presets total) and rebuilt `tools/playground/pkg/` on `v0.18.0`.
+
 ## [0.17.0] - 2026-12-16
 
 ### Added
