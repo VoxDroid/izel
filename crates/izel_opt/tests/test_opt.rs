@@ -1073,3 +1073,148 @@ fn const_fold_simplifies_constant_switch_int_to_goto() {
     assert!(body.blocks.find_edge(entry, then_bb).is_some());
     assert!(body.blocks.find_edge(entry, else_bb).is_none());
 }
+
+#[test]
+fn algebraic_strength_reduction_guards_mixed_types_and_boundaries() {
+    use izel_mir::{BinOp, Constant, Instruction, Local, LocalData, MirBody, Operand, Rvalue};
+    use izel_opt::Pass;
+    use izel_typeck::type_system::{PrimType, Type};
+
+    let mut body = MirBody::new();
+    let add_loc = |b: &mut MirBody, name: &str, ty: Type| -> Local {
+        let id = Local(b.locals.len());
+        b.locals.push(LocalData {
+            name: name.to_string(),
+            ty,
+        });
+        id
+    };
+    let x_i32 = add_loc(&mut body, "x_i32", Type::Prim(PrimType::I32));
+    let x_u8 = add_loc(&mut body, "x_u8", Type::Prim(PrimType::U8));
+    let dst_i64 = add_loc(&mut body, "dst_i64", Type::Prim(PrimType::I64));
+    let dst_u32 = add_loc(&mut body, "dst_u32", Type::Prim(PrimType::U32));
+    let dst_u8 = add_loc(&mut body, "dst_u8", Type::Prim(PrimType::U8));
+    let bb = body.entry;
+
+    body.blocks[bb].instructions.push(Instruction::Assign(
+        dst_i64,
+        Rvalue::Binary(
+            BinOp::Mul,
+            Operand::Copy(x_i32),
+            Operand::Constant(Constant::Int(1i128 << 32)),
+        ),
+    ));
+    body.blocks[bb].instructions.push(Instruction::Assign(
+        dst_u32,
+        Rvalue::Binary(
+            BinOp::Div,
+            Operand::Copy(x_i32),
+            Operand::Constant(Constant::Int(8)),
+        ),
+    ));
+    body.blocks[bb].instructions.push(Instruction::Assign(
+        dst_u32,
+        Rvalue::Binary(
+            BinOp::Rem,
+            Operand::Copy(x_i32),
+            Operand::Constant(Constant::Int(8)),
+        ),
+    ));
+    body.blocks[bb].instructions.push(Instruction::Assign(
+        dst_u8,
+        Rvalue::Binary(
+            BinOp::Mul,
+            Operand::Copy(x_u8),
+            Operand::Constant(Constant::Int(256)),
+        ),
+    ));
+    body.blocks[bb].instructions.push(Instruction::Assign(
+        dst_u8,
+        Rvalue::Binary(
+            BinOp::Div,
+            Operand::Copy(x_u8),
+            Operand::Constant(Constant::Int(0)),
+        ),
+    ));
+    body.blocks[bb].instructions.push(Instruction::Assign(
+        dst_u8,
+        Rvalue::Binary(
+            BinOp::Mul,
+            Operand::Copy(x_u8),
+            Operand::Constant(Constant::Int(-4)),
+        ),
+    ));
+
+    assert!(!izel_opt::passes::AlgebraicSimplifyPass.run(&mut body));
+}
+
+#[test]
+fn const_fold_switch_int_prunes_phi_and_collapses_parallel_edges() {
+    use izel_mir::{
+        BasicBlock, Constant, ControlFlow, Instruction, Local, LocalData, MirBody, Operand,
+        Terminator,
+    };
+    use izel_typeck::type_system::{PrimType, Type};
+
+    let mut body = MirBody::new();
+    let add_loc = |b: &mut MirBody, name: &str| -> Local {
+        let id = Local(b.locals.len());
+        b.locals.push(LocalData {
+            name: name.to_string(),
+            ty: Type::Prim(PrimType::I32),
+        });
+        id
+    };
+    let v1 = add_loc(&mut body, "v1");
+    let v2 = add_loc(&mut body, "v2");
+    let phi_dst = add_loc(&mut body, "phi_dst");
+
+    let entry = body.entry;
+    let then_bb = body.blocks.add_node(BasicBlock {
+        instructions: vec![],
+        terminator: None,
+    });
+    let merge_bb = body.blocks.add_node(BasicBlock {
+        instructions: vec![],
+        terminator: None,
+    });
+
+    // Two arms point to then_bb (parallel edges), otherwise points to merge_bb
+    body.blocks[entry].terminator = Some(Terminator::SwitchInt(
+        Operand::Constant(Constant::Int(7)),
+        vec![(7, then_bb), (8, then_bb)],
+        merge_bb,
+    ));
+    body.blocks
+        .add_edge(entry, then_bb, ControlFlow::Conditional(true));
+    body.blocks
+        .add_edge(entry, then_bb, ControlFlow::Conditional(true));
+    body.blocks
+        .add_edge(entry, merge_bb, ControlFlow::Conditional(false));
+
+    body.blocks[then_bb].terminator = Some(Terminator::Goto(merge_bb));
+    body.blocks
+        .add_edge(then_bb, merge_bb, ControlFlow::Unconditional);
+
+    body.blocks[merge_bb]
+        .instructions
+        .push(Instruction::Phi(phi_dst, vec![(then_bb, v1), (entry, v2)]));
+    body.blocks[merge_bb].terminator = Some(Terminator::Return(Some(Operand::Copy(phi_dst))));
+
+    assert!(izel_mir::optim::ConstFold::run_changed(&mut body));
+    assert!(matches!(
+        body.blocks[entry].terminator,
+        Some(Terminator::Goto(t)) if t == then_bb
+    ));
+    let out_edges: Vec<_> = body.blocks.edges(entry).collect();
+    assert_eq!(out_edges.len(), 1);
+    assert!(matches!(out_edges[0].weight(), ControlFlow::Unconditional));
+
+    match &body.blocks[merge_bb].instructions[0] {
+        Instruction::Phi(_, incoming) => {
+            assert_eq!(incoming.len(), 1);
+            assert_eq!(incoming[0].0, then_bb);
+        }
+        other => panic!("expected Phi, got {other:?}"),
+    }
+}
