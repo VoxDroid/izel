@@ -12,6 +12,8 @@ const STD_STR_SRC: &str = include_str!("../../../../std/str.iz");
 const STD_PATH_SRC: &str = include_str!("../../../../std/path.iz");
 const STD_HASH_SRC: &str = include_str!("../../../../std/hash.iz");
 const STD_JSON_SRC: &str = include_str!("../../../../std/json.iz");
+const STD_BYTES_SRC: &str = include_str!("../../../../std/bytes.iz");
+const STD_CSV_SRC: &str = include_str!("../../../../std/csv.iz");
 
 #[derive(Debug, Clone, PartialEq)]
 enum Value {
@@ -483,8 +485,8 @@ impl Evaluator {
                 Err("unsupported member assignment target".to_string())
             }
             Expr::Index(base, idx_expr) => {
-                let idx = match self.eval_expr(idx_expr)? {
-                    ControlFlow::Value(v) => v.as_int()? as usize,
+                let raw_idx = match self.eval_expr(idx_expr)? {
+                    ControlFlow::Value(v) => v.as_int()?,
                     _ => return Err("invalid index expression".to_string()),
                 };
                 if let Expr::Ident(var_name, _) = base.as_ref() {
@@ -492,12 +494,13 @@ impl Evaluator {
                         .lookup_var(var_name)
                         .ok_or_else(|| format!("undefined variable `{var_name}`"))?;
                     if let Value::Vec(items) = &mut current {
-                        if idx >= items.len() {
+                        let idx = usize::try_from(raw_idx).ok().filter(|&i| i < items.len());
+                        let Some(idx) = idx else {
                             return Err(format!(
-                                "index {idx} out of bounds for Vec of length {}",
+                                "index {raw_idx} out of bounds for Vec of length {}",
                                 items.len()
                             ));
-                        }
+                        };
                         items[idx] = val;
                         return self.assign_var(var_name, current);
                     }
@@ -690,18 +693,19 @@ impl Evaluator {
                     ControlFlow::Value(v) => v,
                     cf => return Ok(cf),
                 };
-                let idx = match self.eval_expr(idx_expr)? {
-                    ControlFlow::Value(v) => v.as_int()? as usize,
+                let raw_idx = match self.eval_expr(idx_expr)? {
+                    ControlFlow::Value(v) => v.as_int()?,
                     cf => return Ok(cf),
                 };
                 match target {
-                    Value::Vec(items) => items
-                        .get(idx)
+                    Value::Vec(items) => usize::try_from(raw_idx)
+                        .ok()
+                        .and_then(|idx| items.get(idx))
                         .cloned()
                         .map(ControlFlow::Value)
                         .ok_or_else(|| {
                             format!(
-                                "index {idx} out of bounds for Vec of length {}",
+                                "index {raw_idx} out of bounds for Vec of length {}",
                                 items.len()
                             )
                         }),
@@ -869,19 +873,45 @@ impl Evaluator {
                 .map(ControlFlow::Value);
         }
 
-        let mut eval_args = Vec::with_capacity(args.len());
-        for arg in args {
-            match self.eval_expr(&arg.value)? {
-                ControlFlow::Value(v) => eval_args.push(v),
-                cf => return Ok(cf),
-            }
-        }
-
         let callee_name = match callee {
             Expr::Ident(name, _) => name.clone(),
             Expr::Path(segments, _) => segments.join("::"),
             _ => return Err("unsupported call target".to_string()),
         };
+
+        let resolved_target = self.functions.get(&callee_name).cloned().or_else(|| {
+            if let Some(Value::Str(ward)) = self.lookup_var("__ward__") {
+                self.functions
+                    .get(&format!("{ward}::{callee_name}"))
+                    .cloned()
+            } else {
+                None
+            }
+        });
+
+        let mut eval_args = Vec::with_capacity(args.len());
+        for (idx, arg) in args.iter().enumerate() {
+            let param_is_i64 = resolved_target
+                .as_ref()
+                .and_then(|f| f.params.get(idx))
+                .is_some_and(|p| {
+                    matches!(
+                        &p.ty,
+                        Type::Prim(name)
+                            if matches!(name.as_str(), "i64" | "u64" | "isize" | "usize")
+                    )
+                });
+            let prev_width = self.int_width;
+            if param_is_i64 && self.int_width == IntWidth::I32 {
+                self.int_width = IntWidth::I64;
+            }
+            let arg_res = self.eval_expr(&arg.value);
+            self.int_width = prev_width;
+            match arg_res? {
+                ControlFlow::Value(v) => eval_args.push(v),
+                cf => return Ok(cf),
+            }
+        }
 
         // Builtin associated constructors
         if callee_name == "Vec::new" {
@@ -954,7 +984,8 @@ impl Evaluator {
             "free_str" => {
                 return Ok(ControlFlow::Value(Value::Nil));
             }
-            "len" | "path_str_len" | "hash_str_len" | "json_str_len" => {
+            "len" | "path_str_len" | "hash_str_len" | "json_str_len" | "bytes_str_len"
+            | "csv_str_len" => {
                 let first = eval_args
                     .first()
                     .ok_or_else(|| "len requires 1 argument".to_string())?;
@@ -970,7 +1001,8 @@ impl Evaluator {
                 };
                 return Ok(ControlFlow::Value(Value::Int(n)));
             }
-            "byte_at" | "path_byte_at" | "hash_byte_at" | "json_byte_at" => {
+            "byte_at" | "path_byte_at" | "hash_byte_at" | "json_byte_at" | "bytes_byte_at"
+            | "csv_byte_at" => {
                 if eval_args.len() < 2 {
                     return Err("byte_at requires 2 arguments".to_string());
                 }
@@ -1054,11 +1086,15 @@ impl Evaluator {
                 "len" => Ok(Value::Int(items.len() as i128)),
                 "is_empty" => Ok(Value::Bool(items.is_empty())),
                 "get" => {
-                    let idx = args
+                    let raw_idx = args
                         .first()
                         .ok_or_else(|| "Vec::get requires 1 index argument".to_string())?
-                        .as_int()? as usize;
-                    Ok(items.get(idx).cloned().unwrap_or(Value::Nil))
+                        .as_int()?;
+                    Ok(usize::try_from(raw_idx)
+                        .ok()
+                        .and_then(|idx| items.get(idx))
+                        .cloned()
+                        .unwrap_or(Value::Nil))
                 }
                 _ => Err(format!("unknown Vec method `{method_name}`")),
             },
@@ -1194,6 +1230,8 @@ fn merge_embedded_stdlib(user_ast: &Module) -> Module {
     let mut need_path = false;
     let mut need_hash = false;
     let mut need_json = false;
+    let mut need_bytes = false;
+    let mut need_csv = false;
 
     for item in &user_ast.items {
         if let Item::Draw(d) = item {
@@ -1203,12 +1241,14 @@ fn merge_embedded_stdlib(user_ast: &Module) -> Module {
                 "std/path" => need_path = true,
                 "std/hash" => need_hash = true,
                 "std/json" => need_json = true,
+                "std/bytes" => need_bytes = true,
+                "std/csv" => need_csv = true,
                 _ => {}
             }
         }
     }
 
-    if !need_str && !need_path && !need_hash && !need_json {
+    if !need_str && !need_path && !need_hash && !need_json && !need_bytes && !need_csv {
         return user_ast.clone();
     }
 
@@ -1219,6 +1259,8 @@ fn merge_embedded_stdlib(user_ast: &Module) -> Module {
         (need_path, STD_PATH_SRC),
         (need_hash, STD_HASH_SRC),
         (need_json, STD_JSON_SRC),
+        (need_bytes, STD_BYTES_SRC),
+        (need_csv, STD_CSV_SRC),
     ] {
         if enabled {
             let m = parse_embedded_module(src, next_id);
@@ -1697,5 +1739,58 @@ forge main() -> int {
         let out = run_playground(src);
         assert!(out.contains("\"runtime_ok\":true"), "out: {out}");
         assert!(out.contains("\"stdout\":\"50\\n\""), "out: {out}");
+    }
+
+    #[test]
+    fn wasm_playground_executes_std_bytes_and_std_csv() {
+        let src = r#"
+draw std/io
+draw std/bytes
+draw std/csv
+
+forge main() -> int {
+    println(bytes_hex_is_valid("deadBEEF"))
+    println_int(bytes_hex_decode_byte("deadBEEF", 0))
+    println(bytes_eq_const_time("izel", "izel"))
+    println_int(bytes_pack_u16_be(18, 52))
+    let csv = "k,v\n1,\"a,b\"\n2,42\n"
+    println(csv_is_valid(csv))
+    println_int(csv_row_count(csv))
+    println_int(csv_field_count(csv, 1))
+    println_int(csv_field_get_int_or(csv, 2, 1, -1))
+    give 0
+}
+"#;
+        let out = run_playground(src);
+        assert!(out.contains("\"runtime_ok\":true"), "output: {out}");
+        assert!(
+            out.contains("true\\n222\\ntrue\\n4660\\ntrue\\n3\\n2\\n42\\n"),
+            "unexpected stdout: {out}"
+        );
+    }
+
+    #[test]
+    fn wasm_playground_guards_vec_get_bounds_and_preserves_i64_call_args() {
+        let src = r#"
+draw std/io
+
+forge echo_i64(x: i64) -> i64 {
+    give x
+}
+
+forge main() -> int {
+    let ~v = Vec::new()
+    v.push(10)
+    println(v.get(-1))
+    println_int(echo_i64(5000000000))
+    give 0
+}
+"#;
+        let out = run_playground(src);
+        assert!(out.contains("\"runtime_ok\":true"), "output: {out}");
+        assert!(
+            out.contains("nil\\n5000000000\\n"),
+            "unexpected stdout: {out}"
+        );
     }
 }
