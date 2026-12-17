@@ -14,6 +14,8 @@ const STD_HASH_SRC: &str = include_str!("../../../../std/hash.iz");
 const STD_JSON_SRC: &str = include_str!("../../../../std/json.iz");
 const STD_BYTES_SRC: &str = include_str!("../../../../std/bytes.iz");
 const STD_CSV_SRC: &str = include_str!("../../../../std/csv.iz");
+const STD_BASE64_SRC: &str = include_str!("../../../../std/base64.iz");
+const STD_URL_SRC: &str = include_str!("../../../../std/url.iz");
 
 #[derive(Debug, Clone, PartialEq)]
 enum Value {
@@ -985,7 +987,7 @@ impl Evaluator {
                 return Ok(ControlFlow::Value(Value::Nil));
             }
             "len" | "path_str_len" | "hash_str_len" | "json_str_len" | "bytes_str_len"
-            | "csv_str_len" => {
+            | "csv_str_len" | "b64_str_len" | "url_str_len" => {
                 let first = eval_args
                     .first()
                     .ok_or_else(|| "len requires 1 argument".to_string())?;
@@ -1002,7 +1004,7 @@ impl Evaluator {
                 return Ok(ControlFlow::Value(Value::Int(n)));
             }
             "byte_at" | "path_byte_at" | "hash_byte_at" | "json_byte_at" | "bytes_byte_at"
-            | "csv_byte_at" => {
+            | "csv_byte_at" | "b64_byte_at" | "url_byte_at" => {
                 if eval_args.len() < 2 {
                     return Err("byte_at requires 2 arguments".to_string());
                 }
@@ -1232,6 +1234,8 @@ fn merge_embedded_stdlib(user_ast: &Module) -> Module {
     let mut need_json = false;
     let mut need_bytes = false;
     let mut need_csv = false;
+    let mut need_base64 = false;
+    let mut need_url = false;
 
     for item in &user_ast.items {
         if let Item::Draw(d) = item {
@@ -1243,12 +1247,22 @@ fn merge_embedded_stdlib(user_ast: &Module) -> Module {
                 "std/json" => need_json = true,
                 "std/bytes" => need_bytes = true,
                 "std/csv" => need_csv = true,
+                "std/base64" => need_base64 = true,
+                "std/url" => need_url = true,
                 _ => {}
             }
         }
     }
 
-    if !need_str && !need_path && !need_hash && !need_json && !need_bytes && !need_csv {
+    if !need_str
+        && !need_path
+        && !need_hash
+        && !need_json
+        && !need_bytes
+        && !need_csv
+        && !need_base64
+        && !need_url
+    {
         return user_ast.clone();
     }
 
@@ -1261,6 +1275,8 @@ fn merge_embedded_stdlib(user_ast: &Module) -> Module {
         (need_json, STD_JSON_SRC),
         (need_bytes, STD_BYTES_SRC),
         (need_csv, STD_CSV_SRC),
+        (need_base64, STD_BASE64_SRC),
+        (need_url, STD_URL_SRC),
     ] {
         if enabled {
             let m = parse_embedded_module(src, next_id);
@@ -1791,6 +1807,32 @@ forge main() -> int {
         assert!(
             out.contains("nil\\n5000000000\\n"),
             "unexpected stdout: {out}"
+        );
+    }
+
+    #[test]
+    fn wasm_playground_executes_std_base64_and_std_url() {
+        let src = r#"
+draw std/io
+draw std/base64
+draw std/url
+
+forge main() -> int {
+    println(b64_is_valid("SXplbA=="))
+    println_int(b64_decoded_len("SXplbA=="))
+    println_int(b64_decode_byte_at("SXplbA==", 0))
+    println(url_pct_is_valid("hello%20world%21"))
+    let u = "https://user:pw@example.com:8443/v1/items?q=1#top"
+    println_int(url_port(u))
+    println_int(url_query_offset(u))
+    give 0
+}
+"#;
+        let out = run_playground(src);
+        assert!(out.contains("\"runtime_ok\":true"), "out: {out}");
+        assert!(
+            out.contains("\"stdout\":\"true\\n4\\n73\\ntrue\\n8443\\n42\\n\""),
+            "out: {out}"
         );
     }
 }
