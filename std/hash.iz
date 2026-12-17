@@ -1,0 +1,72 @@
+@intrinsic("str_len")
+forge hash_str_len(s: str) -> int
+
+@intrinsic("str_byte_at")
+forge hash_byte_at(s: str, idx: int) -> int
+
+// 32-bit FNV-1a offset basis (0x811c9dc5 as signed i32).
+forge fnv1a_32_init() -> int {
+    give -2128831035
+}
+
+// Updates a 32-bit FNV-1a hash with one byte.
+forge fnv1a_32_step(h: int, byte: int) -> int {
+    give (h ^ (byte & 255)) * 16777619
+}
+
+// Computes the 32-bit FNV-1a hash of a string.
+forge fnv1a_32_str(s: str) -> int {
+    let n = hash_str_len(s)
+    let ~h = fnv1a_32_init()
+    let ~i = 0
+    while i < n {
+        h = fnv1a_32_step(h, hash_byte_at(s, i))
+        i += 1
+    }
+    give h
+}
+
+// Computes the classic DJB2 hash of a string (seed 5381, h * 33 + b).
+forge djb2_str(s: str) -> int {
+    let n = hash_str_len(s)
+    let ~h = 5381
+    let ~i = 0
+    while i < n {
+        h = ((h << 5) + h) + (hash_byte_at(s, i) & 255)
+        i += 1
+    }
+    give h
+}
+
+// Computes the SDBM hash of a string.
+forge sdbm_str(s: str) -> int {
+    let n = hash_str_len(s)
+    let ~h = 0
+    let ~i = 0
+    while i < n {
+        h = (hash_byte_at(s, i) & 255) + (h << 6) + (h << 16) - h
+        i += 1
+    }
+    give h
+}
+
+// Avalanche finalizer for 32-bit integers (Murmur3 fmix32 style).
+forge hash_i32(x: int) -> int {
+    let ~h = x
+    h = h ^ ((h >> 16) & 65535)
+    h = h * -2048144789
+    h = h ^ ((h >> 13) & 524287)
+    h = h * -1028477387
+    h = h ^ ((h >> 16) & 65535)
+    give h
+}
+
+// Combines two hash values using the golden-ratio constant (0x9e3779b9 as signed i32).
+forge hash_combine(seed: int, val: int) -> int {
+    give seed ^ (val + -1640531527 + (seed << 6) + ((seed >> 2) & 1073741823))
+}
+
+// Non-negative 31-bit string hash suitable for direct table/bucket modulo indexing.
+forge hash_str_nonneg(s: str) -> int {
+    give fnv1a_32_str(s) & 2147483647
+}

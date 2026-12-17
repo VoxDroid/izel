@@ -23,6 +23,27 @@ pub struct LocalData {
     pub ty: Type,
 }
 
+impl LocalData {
+    pub fn is_integer(&self) -> bool {
+        use izel_typeck::type_system::PrimType;
+        matches!(
+            self.ty,
+            Type::Prim(
+                PrimType::I8
+                    | PrimType::I16
+                    | PrimType::I32
+                    | PrimType::I64
+                    | PrimType::I128
+                    | PrimType::U8
+                    | PrimType::U16
+                    | PrimType::U32
+                    | PrimType::U64
+                    | PrimType::U128
+            )
+        )
+    }
+}
+
 #[derive(Debug, Clone)]
 pub struct BasicBlock {
     pub instructions: Vec<Instruction>,

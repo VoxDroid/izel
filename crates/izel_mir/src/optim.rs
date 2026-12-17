@@ -198,6 +198,42 @@ impl ConstFold {
                             *rv = Rvalue::Use(Operand::Constant(Constant::Bool(!*b)));
                             changed = true;
                         }
+                        Rvalue::Unary(UnOp::Not, Operand::Constant(Constant::Int(a)))
+                            if matches!(
+                                dst_prim,
+                                Some(
+                                    PrimType::I8
+                                        | PrimType::I16
+                                        | PrimType::I32
+                                        | PrimType::I64
+                                        | PrimType::I128
+                                        | PrimType::U8
+                                        | PrimType::U16
+                                        | PrimType::U32
+                                        | PrimType::U64
+                                        | PrimType::U128
+                                )
+                            ) =>
+                        {
+                            *rv = Rvalue::Use(Operand::Constant(Constant::Int(wrap_int(!*a))));
+                            changed = true;
+                        }
+                        Rvalue::Binary(
+                            BinOp::Eq,
+                            Operand::Constant(Constant::Bool(a)),
+                            Operand::Constant(Constant::Bool(b)),
+                        ) => {
+                            *rv = Rvalue::Use(Operand::Constant(Constant::Bool(a == b)));
+                            changed = true;
+                        }
+                        Rvalue::Binary(
+                            BinOp::Ne,
+                            Operand::Constant(Constant::Bool(a)),
+                            Operand::Constant(Constant::Bool(b)),
+                        ) => {
+                            *rv = Rvalue::Use(Operand::Constant(Constant::Bool(a != b)));
+                            changed = true;
+                        }
                         _ => {}
                     }
                 }

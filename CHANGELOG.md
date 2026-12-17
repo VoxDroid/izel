@@ -4,6 +4,13 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
+## [0.16.0] - 2026-12-16
+
+### Added
+- **Runtime-Backed Standard Library (`std/env.iz`, `std/path.iz`, `std/hash.iz`, `std/collections.iz`, `izel_std`, `izel_lsp`)**: Added thread-safe `izel_env_*` C-ABI runtime intrinsics and JIT mappings; shipped live `std/env.iz`, `std/path.iz` (Unix + Windows drive root handling), and `std/hash.iz` (FNV-1a 32-bit, DJB2, SDBM, `hash_i32`, `hash_combine`, `hash_str_nonneg`), bringing live `std/` modules to 11; added hashed string-key `IntMap` helpers (`map_put_str`, `map_contains_str`, `map_get_str_or`, `map_remove_str`) in `std/collections.iz`; expanded `izel_std` catalog/surface tests and `izel_lsp` hover signatures across all new modules, plus live `izelc --run` end-to-end tests.
+- **Compiler Depth & Stage-3 Parity (`izel_parser`, `izel_opt`, `izel_mir`, `compiler/izelc.iz`, `stage3_suite.sh`)**: Fixed bare void `give` parsing with newline-aware trivia and statement/declaration boundary recovery; expanded `AlgebraicSimplifyPass` with integer-gated bitwise/self/shift/div/rem identities and `ConstFold` with integer-guarded bitwise `!` and boolean `==`/`!=`; added Stage-3 `fnv1a_32_str`, `djb2_str`, `hash_combine`, `path_basename_offset`, `path_ext_offset`, and `env_has` builtins; expanded `stage3_suite.sh` to **30/30 PASS** with verified Stage-3 == Stage-4 == Stage-5 bit-for-bit fixed-point SHA-256 `87cccb3ecc9616168b4686fdb6381cbfc1360b7e5d4509385301e3d9db38276e`.
+- **WASM Playground (`tools/playground/pkg/`)**: Rebuilt tracked browser WASM bundle on `v0.16.0` with the bare void `give` parser fix and verified `run_playground`, `inspect_ast`, and `repl_eval` in Node.js.
+
 ## [0.15.1] - 2026-12-15
 
 ### Fixed

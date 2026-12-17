@@ -988,3 +988,99 @@ forge main() -> int {
         stderr
     );
 }
+
+#[test]
+fn runtime_std_env_path_hash_and_str_map_end_to_end() {
+    let source = r#"draw std/io
+draw std/env
+draw std/path
+draw std/hash
+draw std/collections
+
+forge main() -> int {
+    let ok = env_set("IZEL_E2E_V0160", "alpha42")
+    println_int(ok)
+    println_int(env_has("IZEL_E2E_V0160"))
+    let val = env_get("IZEL_E2E_V0160")
+    println(val)
+    env_free_str(val)
+    let u = env_unset("IZEL_E2E_V0160")
+    println_int(u)
+    println_int(env_has("IZEL_E2E_V0160"))
+    let cwd = env_cwd()
+    given str_len(cwd) > 0 {
+        println_int(1)
+    } else {
+        println_int(0)
+    }
+    env_free_str(cwd)
+
+    given path_is_abs("/usr/local/bin/izelc") {
+        println_int(1)
+    } else {
+        println_int(0)
+    }
+    println_int(path_basename_offset("dir/sub/hello.iz"))
+    println_int(path_dirname_len("dir/sub/hello.iz"))
+    println_int(path_ext_offset("dir/sub/hello.iz"))
+    println_int(path_stem_len("dir/sub/hello.iz"))
+    println_int(path_ext_offset("/home/user/.gitignore"))
+    given path_is_hidden("/home/user/.gitignore") {
+        println_int(1)
+    } else {
+        println_int(0)
+    }
+    println_int(path_depth("/a/b/c/"))
+
+    let h1 = fnv1a_32_str("izel")
+    let h2 = fnv1a_32_str("izel")
+    let h3 = fnv1a_32_str("rust")
+    given h1 == h2 && h1 != h3 {
+        println_int(1)
+    } else {
+        println_int(0)
+    }
+    given hash_str_nonneg("izel") >= 0 {
+        println_int(1)
+    } else {
+        println_int(0)
+    }
+    let hc = hash_combine(h1, djb2_str("v0.16.0"))
+    given hc != 0 {
+        println_int(1)
+    } else {
+        println_int(0)
+    }
+
+    let m = map_new(8)
+    let _p1 = map_put_str(m, "alpha", 100)
+    let _p2 = map_put_str(m, "beta", 200)
+    println_int(map_get_str_or(m, "alpha", -1))
+    println_int(map_get_str_or(m, "beta", -1))
+    let _rm = map_remove_str(m, "alpha")
+    println_int(map_get_str_or(m, "alpha", -1))
+    map_free(m)
+    give 0
+}
+"#;
+
+    let input = temp_iz_file(source);
+    let input_arg = input.to_string_lossy().to_string();
+    let output = run_izelc_from_repo(&["--run", &input_arg]);
+    let _ = fs::remove_file(&input);
+
+    assert!(
+        output.status.success(),
+        "compile+run failed\nstdout:\n{}\nstderr:\n{}",
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr)
+    );
+
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert_eq!(
+        extract_runtime_stdout(&stdout),
+        "0\n1\nalpha42\n0\n0\n1\n1\n8\n7\n13\n5\n-1\n1\n3\n1\n1\n1\n100\n200\n-1\n"
+    );
+    assert_eq!(stderr, "");
+}

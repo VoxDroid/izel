@@ -1141,11 +1141,54 @@ impl Backend {
             "ends_with" => Some("forge ends_with(s: str, suffix: str) -> bool (std/str)"),
             "contains" => Some("forge contains(s: str, needle: str) -> bool (std/str)"),
             "index_of" => Some("forge index_of(s: str, needle: str) -> int (std/str)"),
-            "count_byte" => Some("forge count_byte(s: str, needle_byte: int) -> int (std/str)"),
+            "count_byte" => Some("forge count_byte(s: str, target: int) -> int (std/str)"),
             "is_ascii_whitespace" => Some("forge is_ascii_whitespace(b: int) -> bool (std/str)"),
             "trim_start_offset" => Some("forge trim_start_offset(s: str) -> int (std/str)"),
             "trim_end_offset" => Some("forge trim_end_offset(s: str) -> int (std/str)"),
             "utf8_char_count" => Some("forge utf8_char_count(s: str) -> int (std/str)"),
+            "map_put_str" => {
+                Some("forge map_put_str(m: ptr, key: str, val: int) -> bool (std/collections)")
+            }
+            "map_contains_str" => {
+                Some("forge map_contains_str(m: ptr, key: str) -> bool (std/collections)")
+            }
+            "map_get_str_or" => Some(
+                "forge map_get_str_or(m: ptr, key: str, default_val: int) -> int (std/collections)",
+            ),
+            "map_remove_str" => {
+                Some("forge map_remove_str(m: ptr, key: str) -> bool (std/collections)")
+            }
+            "env_free_str" => Some("forge env_free_str(s: str) (std/env)"),
+            "env_get" => Some("forge env_get(name: str) -> str (std/env)"),
+            "env_has" => Some("forge env_has(name: str) -> int (std/env)"),
+            "env_has_bool" => Some("forge env_has_bool(name: str) -> bool (std/env)"),
+            "env_set" => Some("forge env_set(name: str, value: str) -> int (std/env)"),
+            "env_set_ok" => Some("forge env_set_ok(name: str, value: str) -> bool (std/env)"),
+            "env_unset" => Some("forge env_unset(name: str) -> int (std/env)"),
+            "env_unset_ok" => Some("forge env_unset_ok(name: str) -> bool (std/env)"),
+            "env_cwd" => Some("forge env_cwd() -> str (std/env)"),
+            "env_temp_dir" => Some("forge env_temp_dir() -> str (std/env)"),
+            "env_argc" => Some("forge env_argc() -> int (std/env)"),
+            "env_argv" => Some("forge env_argv(idx: int) -> str (std/env)"),
+            "path_is_sep" => Some("forge path_is_sep(b: int) -> bool (std/path)"),
+            "path_is_abs" => Some("forge path_is_abs(p: str) -> bool (std/path)"),
+            "path_is_rel" => Some("forge path_is_rel(p: str) -> bool (std/path)"),
+            "path_trimmed_len" => Some("forge path_trimmed_len(p: str) -> int (std/path)"),
+            "path_basename_offset" => Some("forge path_basename_offset(p: str) -> int (std/path)"),
+            "path_dirname_len" => Some("forge path_dirname_len(p: str) -> int (std/path)"),
+            "path_ext_offset" => Some("forge path_ext_offset(p: str) -> int (std/path)"),
+            "path_has_ext" => Some("forge path_has_ext(p: str) -> bool (std/path)"),
+            "path_stem_len" => Some("forge path_stem_len(p: str) -> int (std/path)"),
+            "path_is_hidden" => Some("forge path_is_hidden(p: str) -> bool (std/path)"),
+            "path_depth" => Some("forge path_depth(p: str) -> int (std/path)"),
+            "fnv1a_32_init" => Some("forge fnv1a_32_init() -> int (std/hash)"),
+            "fnv1a_32_step" => Some("forge fnv1a_32_step(h: int, byte: int) -> int (std/hash)"),
+            "fnv1a_32_str" => Some("forge fnv1a_32_str(s: str) -> int (std/hash)"),
+            "djb2_str" => Some("forge djb2_str(s: str) -> int (std/hash)"),
+            "sdbm_str" => Some("forge sdbm_str(s: str) -> int (std/hash)"),
+            "hash_i32" => Some("forge hash_i32(x: int) -> int (std/hash)"),
+            "hash_combine" => Some("forge hash_combine(seed: int, val: int) -> int (std/hash)"),
+            "hash_str_nonneg" => Some("forge hash_str_nonneg(s: str) -> int (std/hash)"),
             _ => None,
         }
     }
@@ -3095,6 +3138,19 @@ forge use_it() -> i32 { helper_fn(1) }"
         let md = Backend::build_hover_markdown(&sym, &[]);
         assert!(md.contains("forge vec_new(cap: int) -> ptr (std/collections)"));
         assert!(Backend::builtin_std_signature("utf8_char_count").is_some());
+        assert!(Backend::builtin_std_signature("env_free_str").is_some());
+        assert!(Backend::builtin_std_signature("env_get").is_some());
+        assert!(Backend::builtin_std_signature("env_set_ok").is_some());
+        assert!(Backend::builtin_std_signature("env_unset_ok").is_some());
+        assert!(Backend::builtin_std_signature("env_cwd").is_some());
+        assert!(Backend::builtin_std_signature("path_is_sep").is_some());
+        assert!(Backend::builtin_std_signature("path_is_rel").is_some());
+        assert!(Backend::builtin_std_signature("path_trimmed_len").is_some());
+        assert!(Backend::builtin_std_signature("path_basename_offset").is_some());
+        assert!(Backend::builtin_std_signature("fnv1a_32_init").is_some());
+        assert!(Backend::builtin_std_signature("fnv1a_32_step").is_some());
+        assert!(Backend::builtin_std_signature("fnv1a_32_str").is_some());
+        assert!(Backend::builtin_std_signature("map_put_str").is_some());
         assert!(Backend::builtin_std_signature("unknown_fn_xyz").is_none());
     }
 }

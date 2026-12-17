@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# Stage-3 Pure-Izel Self-Hosted Compiler Verification Suite (27/27 End-to-End Tests)
-# Compiles and executes 27 standalone programs using ONLY izelc_stage3 (no Rust compiler).
+# Stage-3 Pure-Izel Self-Hosted Compiler Verification Suite (30/30 End-to-End Tests)
+# Compiles and executes 30 standalone programs using ONLY izelc_stage3 (no Rust compiler).
 set -euo pipefail
 
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
@@ -19,7 +19,7 @@ if [[ ! -x "${STAGE3_BIN}" ]]; then
 fi
 
 PASS=0
-TOTAL=27
+TOTAL=30
 
 run_case() {
     local id="$1"
@@ -540,5 +540,59 @@ forge main() -> int {
 }
 EOF
 run_case t27 "Stage-3 tagged sum-type pack/match + i64_rotl/rotr/bswap" "42 93 16 1 123456789" "${WORK_DIR}/t27.iz"
+
+
+# 28: Stage-3 fnv1a_32_str(), djb2_str(), hash_combine()
+cat << 'EOF' > "${WORK_DIR}/t28.iz"
+forge main() -> int {
+    print_int(fnv1a_32_str("izel"))
+    print(" ")
+    print_int(djb2_str("izel"))
+    print(" ")
+    println_int(hash_combine(123, 456))
+    give 0
+}
+EOF
+run_case t28 "Stage-3 fnv1a_32_str + djb2_str + hash_combine" "2429893139 2090383289 2654444068" "${WORK_DIR}/t28.iz"
+
+# 29: Stage-3 path_basename_offset() + path_ext_offset() (incl. trailing sep, root, ..)
+cat << 'EOF' > "${WORK_DIR}/t29.iz"
+forge main() -> int {
+    print_int(path_basename_offset("/usr/local/bin/izelc"))
+    print(" ")
+    print_int(path_basename_offset("/a/b/"))
+    print(" ")
+    print_int(path_basename_offset("/"))
+    print(" ")
+    print_int(path_basename_offset("main.iz"))
+    print(" ")
+    print_int(path_ext_offset("/a/b/file.tar.gz"))
+    print(" ")
+    print_int(path_ext_offset("/a/b.txt/"))
+    print(" ")
+    print_int(path_ext_offset("/a/b/.gitignore"))
+    print(" ")
+    print_int(path_ext_offset(".."))
+    print(" ")
+    println_int(path_ext_offset("Makefile"))
+    give 0
+}
+EOF
+run_case t29 "Stage-3 path_basename_offset + path_ext_offset" "15 3 0 0 13 4 -1 -1 -1" "${WORK_DIR}/t29.iz"
+
+# 30: Stage-3 env_has() (incl. empty and '=' guard)
+cat << 'EOF' > "${WORK_DIR}/t30.iz"
+forge main() -> int {
+    print_int(env_has("PATH"))
+    print(" ")
+    print_int(env_has(""))
+    print(" ")
+    print_int(env_has("A=B"))
+    print(" ")
+    println_int(env_has("IZEL_DEFINITELY_UNSET_STAGE3_VAR_999"))
+    give 0
+}
+EOF
+run_case t30 "Stage-3 env_has" "1 0 0 0" "${WORK_DIR}/t30.iz"
 
 echo "=== Stage-3 Self-Hosted Suite: ${PASS}/${TOTAL} PASSED ==="

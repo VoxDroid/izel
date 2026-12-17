@@ -446,6 +446,132 @@ pub extern "C" fn izel_io_read_stdin_float() -> f64 {
     read_stdin_float_from(&mut lock)
 }
 
+fn env_overlay() -> &'static std::sync::Mutex<std::collections::HashMap<String, Option<String>>> {
+    static ENV_OVERLAY: std::sync::OnceLock<
+        std::sync::Mutex<std::collections::HashMap<String, Option<String>>>,
+    > = std::sync::OnceLock::new();
+    ENV_OVERLAY.get_or_init(|| std::sync::Mutex::new(std::collections::HashMap::new()))
+}
+
+fn is_valid_env_key(key: &str) -> bool {
+    !key.is_empty() && !key.contains('=') && !key.contains('\0')
+}
+
+pub extern "C" fn izel_env_get(name: *const c_char) -> *mut c_char {
+    let Some(name) = c_ptr_to_string(name) else {
+        set_io_last_status(-1);
+        return alloc_runtime_string("");
+    };
+    if !is_valid_env_key(&name) {
+        set_io_last_status(-1);
+        return alloc_runtime_string("");
+    }
+    if let Ok(map) = env_overlay().lock() {
+        if let Some(entry) = map.get(&name) {
+            return match entry {
+                Some(val) => {
+                    set_io_last_status(0);
+                    alloc_runtime_string(val)
+                }
+                None => {
+                    set_io_last_status(2);
+                    alloc_runtime_string("")
+                }
+            };
+        }
+    }
+    match std::env::var_os(&name) {
+        Some(val) => {
+            set_io_last_status(0);
+            alloc_runtime_string(&val.to_string_lossy())
+        }
+        None => {
+            set_io_last_status(2);
+            alloc_runtime_string("")
+        }
+    }
+}
+
+pub extern "C" fn izel_env_has(name: *const c_char) -> i32 {
+    let Some(name) = c_ptr_to_string(name) else {
+        set_io_last_status(-1);
+        return 0;
+    };
+    if !is_valid_env_key(&name) {
+        set_io_last_status(-1);
+        return 0;
+    }
+    if let Ok(map) = env_overlay().lock() {
+        if let Some(entry) = map.get(&name) {
+            set_io_last_status(0);
+            return if entry.is_some() { 1 } else { 0 };
+        }
+    }
+    if std::env::var_os(&name).is_some() {
+        set_io_last_status(0);
+        1
+    } else {
+        set_io_last_status(0);
+        0
+    }
+}
+
+pub extern "C" fn izel_env_set(name: *const c_char, value: *const c_char) -> i32 {
+    let (Some(name), Some(value)) = (c_ptr_to_string(name), c_ptr_to_string(value)) else {
+        set_io_last_status(-1);
+        return -1;
+    };
+    if !is_valid_env_key(&name) || value.contains('\0') {
+        set_io_last_status(-1);
+        return -1;
+    }
+    if let Ok(mut map) = env_overlay().lock() {
+        map.insert(name, Some(value));
+        set_io_last_status(0);
+        0
+    } else {
+        set_io_last_status(-1);
+        -1
+    }
+}
+
+pub extern "C" fn izel_env_unset(name: *const c_char) -> i32 {
+    let Some(name) = c_ptr_to_string(name) else {
+        set_io_last_status(-1);
+        return -1;
+    };
+    if !is_valid_env_key(&name) {
+        set_io_last_status(-1);
+        return -1;
+    }
+    if let Ok(mut map) = env_overlay().lock() {
+        map.insert(name, None);
+        set_io_last_status(0);
+        0
+    } else {
+        set_io_last_status(-1);
+        -1
+    }
+}
+
+pub extern "C" fn izel_env_cwd() -> *mut c_char {
+    match std::env::current_dir() {
+        Ok(p) => {
+            set_io_last_status(0);
+            alloc_runtime_string(&p.to_string_lossy())
+        }
+        Err(err) => {
+            set_io_last_status(io_status_from_error(&err));
+            alloc_runtime_string("")
+        }
+    }
+}
+
+pub extern "C" fn izel_env_temp_dir() -> *mut c_char {
+    set_io_last_status(0);
+    alloc_runtime_string(&std::env::temp_dir().to_string_lossy())
+}
+
 thread_local! {
     static RT_VECS: RefCell<Vec<Vec<i32>>> = const { RefCell::new(Vec::new()) };
     static RT_MAPS: RefCell<Vec<std::collections::HashMap<usize, usize>>> = const { RefCell::new(Vec::new()) };
@@ -2298,6 +2424,94 @@ impl<'ctx, 'a> Codegen<'ctx, 'a> {
                 )?;
                 self.builder.build_return(Some(&exists_bool))?;
             }
+            "env_get" => {
+                let name = function.get_nth_param(0).unwrap().into_pointer_value();
+                let rt = self.get_izel_env_get()?;
+                let call = self.builder.build_call(rt, &[name.into()], "rt_env_get")?;
+                let val = call
+                    .try_as_basic_value()
+                    .left()
+                    .expect("izel_env_get did not return a buffer")
+                    .into_pointer_value();
+                self.builder.build_return(Some(&val))?;
+            }
+            "env_has" => {
+                let name = function.get_nth_param(0).unwrap().into_pointer_value();
+                let rt = self.get_izel_env_has()?;
+                let call = self.builder.build_call(rt, &[name.into()], "rt_env_has")?;
+                let exists = call
+                    .try_as_basic_value()
+                    .left()
+                    .expect("izel_env_has did not return an i32")
+                    .into_int_value();
+                self.builder.build_return(Some(&exists))?;
+            }
+            "env_has_bool" => {
+                let name = function.get_nth_param(0).unwrap().into_pointer_value();
+                let rt = self.get_izel_env_has()?;
+                let call = self
+                    .builder
+                    .build_call(rt, &[name.into()], "rt_env_has_bool")?;
+                let exists_i32 = call
+                    .try_as_basic_value()
+                    .left()
+                    .expect("izel_env_has did not return an i32")
+                    .into_int_value();
+                let exists_bool = self.builder.build_int_compare(
+                    IntPredicate::EQ,
+                    exists_i32,
+                    self.context.i32_type().const_int(1, false),
+                    "env_has_bool",
+                )?;
+                self.builder.build_return(Some(&exists_bool))?;
+            }
+            "env_set" => {
+                let name = function.get_nth_param(0).unwrap().into_pointer_value();
+                let value = function.get_nth_param(1).unwrap().into_pointer_value();
+                let rt = self.get_izel_env_set()?;
+                let call =
+                    self.builder
+                        .build_call(rt, &[name.into(), value.into()], "rt_env_set")?;
+                let status = call
+                    .try_as_basic_value()
+                    .left()
+                    .expect("izel_env_set did not return a status code")
+                    .into_int_value();
+                self.builder.build_return(Some(&status))?;
+            }
+            "env_unset" => {
+                let name = function.get_nth_param(0).unwrap().into_pointer_value();
+                let rt = self.get_izel_env_unset()?;
+                let call = self
+                    .builder
+                    .build_call(rt, &[name.into()], "rt_env_unset")?;
+                let status = call
+                    .try_as_basic_value()
+                    .left()
+                    .expect("izel_env_unset did not return a status code")
+                    .into_int_value();
+                self.builder.build_return(Some(&status))?;
+            }
+            "env_cwd" => {
+                let rt = self.get_izel_env_cwd()?;
+                let call = self.builder.build_call(rt, &[], "rt_env_cwd")?;
+                let cwd = call
+                    .try_as_basic_value()
+                    .left()
+                    .expect("izel_env_cwd did not return a buffer")
+                    .into_pointer_value();
+                self.builder.build_return(Some(&cwd))?;
+            }
+            "env_temp_dir" => {
+                let rt = self.get_izel_env_temp_dir()?;
+                let call = self.builder.build_call(rt, &[], "rt_env_temp_dir")?;
+                let tmp = call
+                    .try_as_basic_value()
+                    .left()
+                    .expect("izel_env_temp_dir did not return a buffer")
+                    .into_pointer_value();
+                self.builder.build_return(Some(&tmp))?;
+            }
             "io_list_dir" => {
                 let path = function.get_nth_param(0).unwrap().into_pointer_value();
                 let rt = self.get_izel_io_list_dir()?;
@@ -3769,6 +3983,81 @@ impl<'ctx, 'a> Codegen<'ctx, 'a> {
             .add_function("izel_io_last_error_kind", fn_type, None))
     }
 
+    fn get_izel_env_get(&self) -> Result<FunctionValue<'ctx>> {
+        if let Some(f) = self.module.get_function("izel_env_get") {
+            return Ok(f);
+        }
+        let ptr_type = self
+            .context
+            .i8_type()
+            .ptr_type(inkwell::AddressSpace::from(0));
+        let fn_type = ptr_type.fn_type(&[ptr_type.into()], false);
+        Ok(self.module.add_function("izel_env_get", fn_type, None))
+    }
+
+    fn get_izel_env_has(&self) -> Result<FunctionValue<'ctx>> {
+        if let Some(f) = self.module.get_function("izel_env_has") {
+            return Ok(f);
+        }
+        let ptr_type = self
+            .context
+            .i8_type()
+            .ptr_type(inkwell::AddressSpace::from(0));
+        let i32_type = self.context.i32_type();
+        let fn_type = i32_type.fn_type(&[ptr_type.into()], false);
+        Ok(self.module.add_function("izel_env_has", fn_type, None))
+    }
+
+    fn get_izel_env_set(&self) -> Result<FunctionValue<'ctx>> {
+        if let Some(f) = self.module.get_function("izel_env_set") {
+            return Ok(f);
+        }
+        let ptr_type = self
+            .context
+            .i8_type()
+            .ptr_type(inkwell::AddressSpace::from(0));
+        let i32_type = self.context.i32_type();
+        let fn_type = i32_type.fn_type(&[ptr_type.into(), ptr_type.into()], false);
+        Ok(self.module.add_function("izel_env_set", fn_type, None))
+    }
+
+    fn get_izel_env_unset(&self) -> Result<FunctionValue<'ctx>> {
+        if let Some(f) = self.module.get_function("izel_env_unset") {
+            return Ok(f);
+        }
+        let ptr_type = self
+            .context
+            .i8_type()
+            .ptr_type(inkwell::AddressSpace::from(0));
+        let i32_type = self.context.i32_type();
+        let fn_type = i32_type.fn_type(&[ptr_type.into()], false);
+        Ok(self.module.add_function("izel_env_unset", fn_type, None))
+    }
+
+    fn get_izel_env_cwd(&self) -> Result<FunctionValue<'ctx>> {
+        if let Some(f) = self.module.get_function("izel_env_cwd") {
+            return Ok(f);
+        }
+        let ptr_type = self
+            .context
+            .i8_type()
+            .ptr_type(inkwell::AddressSpace::from(0));
+        let fn_type = ptr_type.fn_type(&[], false);
+        Ok(self.module.add_function("izel_env_cwd", fn_type, None))
+    }
+
+    fn get_izel_env_temp_dir(&self) -> Result<FunctionValue<'ctx>> {
+        if let Some(f) = self.module.get_function("izel_env_temp_dir") {
+            return Ok(f);
+        }
+        let ptr_type = self
+            .context
+            .i8_type()
+            .ptr_type(inkwell::AddressSpace::from(0));
+        let fn_type = ptr_type.fn_type(&[], false);
+        Ok(self.module.add_function("izel_env_temp_dir", fn_type, None))
+    }
+
     fn get_snprintf(&self) -> Result<FunctionValue<'ctx>> {
         if let Some(f) = self.module.get_function("snprintf") {
             return Ok(f);
@@ -4177,6 +4466,24 @@ impl<'ctx, 'a> Codegen<'ctx, 'a> {
         if let Some(f) = self.module.get_function("izel_io_last_error_kind") {
             execution_engine.add_global_mapping(&f, izel_io_last_error_kind as *const () as usize);
         }
+        if let Some(f) = self.module.get_function("izel_env_get") {
+            execution_engine.add_global_mapping(&f, izel_env_get as *const () as usize);
+        }
+        if let Some(f) = self.module.get_function("izel_env_has") {
+            execution_engine.add_global_mapping(&f, izel_env_has as *const () as usize);
+        }
+        if let Some(f) = self.module.get_function("izel_env_set") {
+            execution_engine.add_global_mapping(&f, izel_env_set as *const () as usize);
+        }
+        if let Some(f) = self.module.get_function("izel_env_unset") {
+            execution_engine.add_global_mapping(&f, izel_env_unset as *const () as usize);
+        }
+        if let Some(f) = self.module.get_function("izel_env_cwd") {
+            execution_engine.add_global_mapping(&f, izel_env_cwd as *const () as usize);
+        }
+        if let Some(f) = self.module.get_function("izel_env_temp_dir") {
+            execution_engine.add_global_mapping(&f, izel_env_temp_dir as *const () as usize);
+        }
         let rt_mappings: &[(&str, usize)] = &[
             ("_iz_Vec::new", izel_rt_vec_new as *const () as usize),
             ("_iz_push", izel_rt_vec_push as *const () as usize),
@@ -4231,6 +4538,7 @@ impl<'ctx, 'a> Codegen<'ctx, 'a> {
                 let is_rt_mapped = rt_mappings.iter().any(|(sym, _)| *sym == name.as_ref());
                 if !name.starts_with("llvm.")
                     && !name.starts_with("izel_io_")
+                    && !name.starts_with("izel_env_")
                     && !is_rt_mapped
                     && !KNOWN_C_SYMBOLS.contains(&name.as_ref())
                 {
@@ -7856,5 +8164,153 @@ mod tests {
             cg.module.verify().is_ok(),
             "AOT zone module must verify cleanly"
         );
+    }
+
+    #[test]
+    fn env_runtime_intrinsics_roundtrip_and_guards() {
+        use std::ffi::{CStr, CString};
+        extern "C" {
+            fn free(p: *mut c_void);
+        }
+
+        let key = CString::new("IZEL_TEST_ENV_V0160").unwrap();
+        let val = CString::new("hello_izel_016").unwrap();
+        let bad_empty = CString::new("").unwrap();
+        let bad_eq = CString::new("BAD=KEY").unwrap();
+
+        assert_eq!(izel_env_set(std::ptr::null(), val.as_ptr()), -1);
+        assert_eq!(izel_env_set(key.as_ptr(), std::ptr::null()), -1);
+        assert_eq!(izel_env_set(bad_empty.as_ptr(), val.as_ptr()), -1);
+        assert_eq!(izel_env_set(bad_eq.as_ptr(), val.as_ptr()), -1);
+        assert_eq!(izel_env_unset(std::ptr::null()), -1);
+        assert_eq!(izel_env_unset(bad_empty.as_ptr()), -1);
+        assert_eq!(izel_env_has(std::ptr::null()), 0);
+        assert_eq!(izel_env_has(bad_eq.as_ptr()), 0);
+
+        let null_get = izel_env_get(std::ptr::null());
+        unsafe {
+            assert_eq!(CStr::from_ptr(null_get).to_str().unwrap(), "");
+            free(null_get as *mut c_void);
+        }
+        let bad_get = izel_env_get(bad_eq.as_ptr());
+        unsafe {
+            assert_eq!(CStr::from_ptr(bad_get).to_str().unwrap(), "");
+            free(bad_get as *mut c_void);
+        }
+
+        assert_eq!(izel_env_unset(key.as_ptr()), 0);
+        assert_eq!(izel_env_has(key.as_ptr()), 0);
+        let missing = izel_env_get(key.as_ptr());
+        unsafe {
+            assert_eq!(CStr::from_ptr(missing).to_str().unwrap(), "");
+            free(missing as *mut c_void);
+        }
+
+        assert_eq!(izel_env_set(key.as_ptr(), val.as_ptr()), 0);
+        assert_eq!(izel_env_has(key.as_ptr()), 1);
+        let got = izel_env_get(key.as_ptr());
+        unsafe {
+            assert_eq!(CStr::from_ptr(got).to_str().unwrap(), "hello_izel_016");
+            free(got as *mut c_void);
+        }
+        assert_eq!(izel_env_unset(key.as_ptr()), 0);
+        assert_eq!(izel_env_has(key.as_ptr()), 0);
+
+        let cwd = izel_env_cwd();
+        unsafe {
+            assert!(!CStr::from_ptr(cwd).to_str().unwrap().is_empty());
+            free(cwd as *mut c_void);
+        }
+        let tmp = izel_env_temp_dir();
+        unsafe {
+            assert!(!CStr::from_ptr(tmp).to_str().unwrap().is_empty());
+            free(tmp as *mut c_void);
+        }
+    }
+
+    #[test]
+    fn env_intrinsics_emit_llvm_ir_and_reuse_decls() -> Result<()> {
+        let context = Context::create();
+        let mut codegen = Codegen::new(&context, "env_test", "");
+        let mir_bodies = HashMap::new();
+
+        let items = vec![
+            HirItem::Forge(Box::new(intrinsic_forge(
+                901,
+                "e_get",
+                "env_get",
+                vec![param(902, "k", Type::Prim(PrimType::Str))],
+                Type::Prim(PrimType::Str),
+            ))),
+            HirItem::Forge(Box::new(intrinsic_forge(
+                903,
+                "e_has",
+                "env_has",
+                vec![param(904, "k", Type::Prim(PrimType::Str))],
+                Type::Prim(PrimType::I32),
+            ))),
+            HirItem::Forge(Box::new(intrinsic_forge(
+                905,
+                "e_has_b",
+                "env_has_bool",
+                vec![param(906, "k", Type::Prim(PrimType::Str))],
+                Type::Prim(PrimType::Bool),
+            ))),
+            HirItem::Forge(Box::new(intrinsic_forge(
+                907,
+                "e_set",
+                "env_set",
+                vec![
+                    param(908, "k", Type::Prim(PrimType::Str)),
+                    param(909, "v", Type::Prim(PrimType::Str)),
+                ],
+                Type::Prim(PrimType::I32),
+            ))),
+            HirItem::Forge(Box::new(intrinsic_forge(
+                910,
+                "e_unset",
+                "env_unset",
+                vec![param(911, "k", Type::Prim(PrimType::Str))],
+                Type::Prim(PrimType::I32),
+            ))),
+            HirItem::Forge(Box::new(intrinsic_forge(
+                912,
+                "e_cwd",
+                "env_cwd",
+                vec![],
+                Type::Prim(PrimType::Str),
+            ))),
+            HirItem::Forge(Box::new(intrinsic_forge(
+                913,
+                "e_tmp",
+                "env_temp_dir",
+                vec![],
+                Type::Prim(PrimType::Str),
+            ))),
+        ];
+
+        codegen.gen_module(&HirModule { items }, &mir_bodies)?;
+        let ir = codegen.module.print_to_string().to_string();
+        assert!(ir.contains("declare ptr @izel_env_get(ptr)"));
+        assert!(ir.contains("declare i32 @izel_env_has(ptr)"));
+        assert!(ir.contains("declare i32 @izel_env_set(ptr, ptr)"));
+        assert!(ir.contains("declare i32 @izel_env_unset(ptr)"));
+        assert!(ir.contains("declare ptr @izel_env_cwd()"));
+        assert!(ir.contains("declare ptr @izel_env_temp_dir()"));
+
+        assert_eq!(codegen.get_izel_env_get()?, codegen.get_izel_env_get()?);
+        assert_eq!(codegen.get_izel_env_has()?, codegen.get_izel_env_has()?);
+        assert_eq!(codegen.get_izel_env_set()?, codegen.get_izel_env_set()?);
+        assert_eq!(codegen.get_izel_env_unset()?, codegen.get_izel_env_unset()?);
+        assert_eq!(codegen.get_izel_env_cwd()?, codegen.get_izel_env_cwd()?);
+        assert_eq!(
+            codegen.get_izel_env_temp_dir()?,
+            codegen.get_izel_env_temp_dir()?
+        );
+        codegen
+            .module
+            .verify()
+            .map_err(|e| anyhow!("LLVM module verify failed: {}", e.to_string()))?;
+        Ok(())
     }
 }
