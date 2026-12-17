@@ -79,6 +79,138 @@ enum ControlFlow {
     Next,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum IntWidth {
+    I32,
+    I64,
+    I128,
+}
+
+impl IntWidth {
+    fn for_forge(forge: &ast::Forge) -> Self {
+        let mut width = IntWidth::I32;
+        let check_ty = |ty: &Type, current: &mut IntWidth| {
+            let name = type_name(ty);
+            match name.as_str() {
+                "i128" | "u128" => *current = IntWidth::I128,
+                "i64" | "u64" | "isize" | "usize" if *current == IntWidth::I32 => {
+                    *current = IntWidth::I64;
+                }
+                _ => {}
+            }
+        };
+        for param in &forge.params {
+            check_ty(&param.ty, &mut width);
+        }
+        check_ty(&forge.ret_type, &mut width);
+        width
+    }
+
+    fn wrap(self, n: i128) -> i128 {
+        match self {
+            IntWidth::I32 => (n as i32) as i128,
+            IntWidth::I64 => (n as i64) as i128,
+            IntWidth::I128 => n,
+        }
+    }
+
+    fn wrapping_neg(self, n: i128) -> i128 {
+        match self {
+            IntWidth::I32 => (n as i32).wrapping_neg() as i128,
+            IntWidth::I64 => (n as i64).wrapping_neg() as i128,
+            IntWidth::I128 => n.wrapping_neg(),
+        }
+    }
+
+    fn bit_not(self, n: i128) -> i128 {
+        match self {
+            IntWidth::I32 => (!(n as i32)) as i128,
+            IntWidth::I64 => (!(n as i64)) as i128,
+            IntWidth::I128 => !n,
+        }
+    }
+
+    fn wrapping_add(self, a: i128, b: i128) -> i128 {
+        match self {
+            IntWidth::I32 => (a as i32).wrapping_add(b as i32) as i128,
+            IntWidth::I64 => (a as i64).wrapping_add(b as i64) as i128,
+            IntWidth::I128 => a.wrapping_add(b),
+        }
+    }
+
+    fn wrapping_sub(self, a: i128, b: i128) -> i128 {
+        match self {
+            IntWidth::I32 => (a as i32).wrapping_sub(b as i32) as i128,
+            IntWidth::I64 => (a as i64).wrapping_sub(b as i64) as i128,
+            IntWidth::I128 => a.wrapping_sub(b),
+        }
+    }
+
+    fn wrapping_mul(self, a: i128, b: i128) -> i128 {
+        match self {
+            IntWidth::I32 => (a as i32).wrapping_mul(b as i32) as i128,
+            IntWidth::I64 => (a as i64).wrapping_mul(b as i64) as i128,
+            IntWidth::I128 => a.wrapping_mul(b),
+        }
+    }
+
+    fn wrapping_div(self, a: i128, b: i128) -> i128 {
+        match self {
+            IntWidth::I32 => (a as i32).wrapping_div(b as i32) as i128,
+            IntWidth::I64 => (a as i64).wrapping_div(b as i64) as i128,
+            IntWidth::I128 => a.wrapping_div(b),
+        }
+    }
+
+    fn wrapping_rem(self, a: i128, b: i128) -> i128 {
+        match self {
+            IntWidth::I32 => (a as i32).wrapping_rem(b as i32) as i128,
+            IntWidth::I64 => (a as i64).wrapping_rem(b as i64) as i128,
+            IntWidth::I128 => a.wrapping_rem(b),
+        }
+    }
+
+    fn bit_and(self, a: i128, b: i128) -> i128 {
+        match self {
+            IntWidth::I32 => ((a as i32) & (b as i32)) as i128,
+            IntWidth::I64 => ((a as i64) & (b as i64)) as i128,
+            IntWidth::I128 => a & b,
+        }
+    }
+
+    fn bit_or(self, a: i128, b: i128) -> i128 {
+        match self {
+            IntWidth::I32 => ((a as i32) | (b as i32)) as i128,
+            IntWidth::I64 => ((a as i64) | (b as i64)) as i128,
+            IntWidth::I128 => a | b,
+        }
+    }
+
+    fn bit_xor(self, a: i128, b: i128) -> i128 {
+        match self {
+            IntWidth::I32 => ((a as i32) ^ (b as i32)) as i128,
+            IntWidth::I64 => ((a as i64) ^ (b as i64)) as i128,
+            IntWidth::I128 => a ^ b,
+        }
+    }
+
+    fn wrapping_shl(self, a: i128, b: i128) -> i128 {
+        match self {
+            IntWidth::I32 => (a as i32).wrapping_shl(b as u32) as i128,
+            IntWidth::I64 => (a as i64).wrapping_shl(b as u32) as i128,
+            IntWidth::I128 => a.wrapping_shl(b as u32),
+        }
+    }
+
+    fn wrapping_shr(self, a: i128, b: i128) -> i128 {
+        match self {
+            IntWidth::I32 => (a as i32).wrapping_shr(b as u32) as i128,
+            IntWidth::I64 => (a as i64).wrapping_shr(b as u32) as i128,
+            IntWidth::I128 => a.wrapping_shr(b as u32),
+        }
+    }
+}
+
 struct Evaluator {
     functions: HashMap<String, ast::Forge>,
     methods: HashMap<(String, String), ast::Forge>,
@@ -88,6 +220,7 @@ struct Evaluator {
     stderr: String,
     steps: usize,
     depth: usize,
+    int_width: IntWidth,
 }
 
 impl Evaluator {
@@ -101,6 +234,7 @@ impl Evaluator {
             stderr: String::new(),
             steps: 0,
             depth: 0,
+            int_width: IntWidth::I32,
         };
         eval.register_items(&module.items, None);
         eval
@@ -225,6 +359,8 @@ impl Evaluator {
         self.depth += 1;
 
         let saved_scopes = std::mem::replace(&mut self.scopes, vec![HashMap::new()]);
+        let saved_int_width = self.int_width;
+        self.int_width = IntWidth::for_forge(forge);
         if let Some(ward) = ward_context {
             self.define_var("__ward__".to_string(), Value::Str(ward.to_string()));
         }
@@ -252,6 +388,7 @@ impl Evaluator {
         };
 
         self.scopes = saved_scopes;
+        self.int_width = saved_int_width;
         self.depth -= 1;
         result
     }
@@ -374,7 +511,13 @@ impl Evaluator {
     fn eval_expr(&mut self, expr: &Expr) -> Result<ControlFlow, String> {
         self.tick()?;
         match expr {
-            Expr::Literal(lit) => Ok(ControlFlow::Value(eval_literal(lit))),
+            Expr::Literal(lit) => {
+                let v = match eval_literal(lit) {
+                    Value::Int(n) => Value::Int(self.int_width.wrap(n)),
+                    other => other,
+                };
+                Ok(ControlFlow::Value(v))
+            }
             Expr::Ident(name, _) => {
                 if let Some(val) = self.lookup_var(name) {
                     Ok(ControlFlow::Value(val))
@@ -389,12 +532,12 @@ impl Evaluator {
                 };
                 let res = match op {
                     UnaryOp::Neg => match val {
-                        Value::Int(n) => Value::Int(-n),
+                        Value::Int(n) => Value::Int(self.int_width.wrapping_neg(n)),
                         Value::Float(f) => Value::Float(-f),
                         _ => return Err("cannot negate non-numeric value".to_string()),
                     },
                     UnaryOp::Not => Value::Bool(!val.as_bool()?),
-                    UnaryOp::BitNot => Value::Int(!val.as_int()?),
+                    UnaryOp::BitNot => Value::Int(self.int_width.bit_not(val.as_int()?)),
                     UnaryOp::Deref | UnaryOp::Ref(_) => val,
                 };
                 Ok(ControlFlow::Value(res))
@@ -658,7 +801,7 @@ impl Evaluator {
 
         let result = match op {
             BinaryOp::Add => match (lv, rv) {
-                (Value::Int(a), Value::Int(b)) => Value::Int(a.wrapping_add(b)),
+                (Value::Int(a), Value::Int(b)) => Value::Int(self.int_width.wrapping_add(a, b)),
                 (Value::Float(a), Value::Float(b)) => Value::Float(a + b),
                 (Value::Str(a), Value::Str(b)) => Value::Str(format!("{a}{b}")),
                 (a, b) => {
@@ -670,12 +813,12 @@ impl Evaluator {
                 }
             },
             BinaryOp::Sub => match (lv, rv) {
-                (Value::Int(a), Value::Int(b)) => Value::Int(a.wrapping_sub(b)),
+                (Value::Int(a), Value::Int(b)) => Value::Int(self.int_width.wrapping_sub(a, b)),
                 (Value::Float(a), Value::Float(b)) => Value::Float(a - b),
                 _ => return Err("cannot subtract non-numeric values".to_string()),
             },
             BinaryOp::Mul => match (lv, rv) {
-                (Value::Int(a), Value::Int(b)) => Value::Int(a.wrapping_mul(b)),
+                (Value::Int(a), Value::Int(b)) => Value::Int(self.int_width.wrapping_mul(a, b)),
                 (Value::Float(a), Value::Float(b)) => Value::Float(a * b),
                 _ => return Err("cannot multiply non-numeric values".to_string()),
             },
@@ -683,7 +826,7 @@ impl Evaluator {
                 (Value::Int(_), Value::Int(0)) => {
                     return Err("runtime error: division by zero".to_string())
                 }
-                (Value::Int(a), Value::Int(b)) => Value::Int(a / b),
+                (Value::Int(a), Value::Int(b)) => Value::Int(self.int_width.wrapping_div(a, b)),
                 (Value::Float(a), Value::Float(b)) => Value::Float(a / b),
                 _ => return Err("cannot divide non-numeric values".to_string()),
             },
@@ -691,7 +834,7 @@ impl Evaluator {
                 (Value::Int(_), Value::Int(0)) => {
                     return Err("runtime error: remainder by zero".to_string())
                 }
-                (Value::Int(a), Value::Int(b)) => Value::Int(a % b),
+                (Value::Int(a), Value::Int(b)) => Value::Int(self.int_width.wrapping_rem(a, b)),
                 _ => return Err("cannot compute remainder of non-integer values".to_string()),
             },
             BinaryOp::Eq => Value::Bool(lv == rv),
@@ -700,11 +843,11 @@ impl Evaluator {
             BinaryOp::Le => Value::Bool(compare_values(&lv, &rv)? <= 0),
             BinaryOp::Gt => Value::Bool(compare_values(&lv, &rv)? > 0),
             BinaryOp::Ge => Value::Bool(compare_values(&lv, &rv)? >= 0),
-            BinaryOp::BitAnd => Value::Int(lv.as_int()? & rv.as_int()?),
-            BinaryOp::BitOr => Value::Int(lv.as_int()? | rv.as_int()?),
-            BinaryOp::BitXor => Value::Int(lv.as_int()? ^ rv.as_int()?),
-            BinaryOp::Shl => Value::Int(lv.as_int()?.wrapping_shl(rv.as_int()? as u32)),
-            BinaryOp::Shr => Value::Int(lv.as_int()?.wrapping_shr(rv.as_int()? as u32)),
+            BinaryOp::BitAnd => Value::Int(self.int_width.bit_and(lv.as_int()?, rv.as_int()?)),
+            BinaryOp::BitOr => Value::Int(self.int_width.bit_or(lv.as_int()?, rv.as_int()?)),
+            BinaryOp::BitXor => Value::Int(self.int_width.bit_xor(lv.as_int()?, rv.as_int()?)),
+            BinaryOp::Shl => Value::Int(self.int_width.wrapping_shl(lv.as_int()?, rv.as_int()?)),
+            BinaryOp::Shr => Value::Int(self.int_width.wrapping_shr(lv.as_int()?, rv.as_int()?)),
             BinaryOp::And | BinaryOp::Or => unreachable!(),
             BinaryOp::Pipeline => rv,
         };
@@ -748,7 +891,25 @@ impl Evaluator {
             return Ok(ControlFlow::Value(Value::Witness));
         }
 
-        // Builtin I/O and utility functions
+        // Direct or ward-qualified forge lookup first (allows user shadowing of builtins)
+        if let Some(forge) = self.functions.get(&callee_name).cloned() {
+            let ward_ctx = callee_name
+                .rsplit_once("::")
+                .map(|(prefix, _)| prefix.to_string());
+            let res = self.invoke_forge(&forge, eval_args, ward_ctx.as_deref())?;
+            return Ok(ControlFlow::Value(res));
+        }
+
+        // Unqualified lookup inside current ward
+        if let Some(Value::Str(ward)) = self.lookup_var("__ward__") {
+            let qualified = format!("{ward}::{callee_name}");
+            if let Some(forge) = self.functions.get(&qualified).cloned() {
+                let res = self.invoke_forge(&forge, eval_args, Some(&ward))?;
+                return Ok(ControlFlow::Value(res));
+            }
+        }
+
+        // Builtin I/O, intrinsic, and utility functions
         match callee_name.as_str() {
             "println" => {
                 if let Some(first) = eval_args.first() {
@@ -823,7 +984,7 @@ impl Evaluator {
                     }
                 };
                 let idx = eval_args[1].as_int()?;
-                let b = if idx < 0 || (idx as usize) >= s.len() {
+                let b = if idx < 0 || idx >= s.len() as i128 {
                     -1i128
                 } else {
                     s.as_bytes()[idx as usize] as i128
@@ -854,24 +1015,6 @@ impl Evaluator {
                 return Ok(ControlFlow::Value(Value::Nil));
             }
             _ => {}
-        }
-
-        // Direct or ward-qualified forge lookup
-        if let Some(forge) = self.functions.get(&callee_name).cloned() {
-            let ward_ctx = callee_name
-                .rsplit_once("::")
-                .map(|(prefix, _)| prefix.to_string());
-            let res = self.invoke_forge(&forge, eval_args, ward_ctx.as_deref())?;
-            return Ok(ControlFlow::Value(res));
-        }
-
-        // Unqualified lookup inside current ward
-        if let Some(Value::Str(ward)) = self.lookup_var("__ward__") {
-            let qualified = format!("{ward}::{callee_name}");
-            if let Some(forge) = self.functions.get(&qualified).cloned() {
-                let res = self.invoke_forge(&forge, eval_args, Some(&ward))?;
-                return Ok(ControlFlow::Value(res));
-            }
         }
 
         Err(format!("unknown function `{callee_name}`"))
@@ -1057,18 +1200,9 @@ fn merge_embedded_stdlib(user_ast: &Module) -> Module {
             let joined = d.path.join("/");
             match joined.as_str() {
                 "std/str" => need_str = true,
-                "std/path" => {
-                    need_str = true;
-                    need_path = true;
-                }
-                "std/hash" => {
-                    need_str = true;
-                    need_hash = true;
-                }
-                "std/json" => {
-                    need_str = true;
-                    need_json = true;
-                }
+                "std/path" => need_path = true,
+                "std/hash" => need_hash = true,
+                "std/json" => need_json = true,
                 _ => {}
             }
         }
@@ -1521,6 +1655,10 @@ forge main() -> int {
             hash_out.contains("\"runtime_ok\":true"),
             "hash_out: {hash_out}"
         );
+        assert!(
+            hash_out.contains("\"stdout\":\"-461291867\\n282409491\\n\""),
+            "hash_out: {hash_out}"
+        );
 
         let json_src = r#"draw std/io
 draw std/json
@@ -1542,5 +1680,22 @@ forge main() -> int {
             json_out.contains("true\\n3\\n17\\ntrue"),
             "json_out: {json_out}"
         );
+    }
+
+    #[test]
+    fn run_playground_allows_user_defined_len_shadowing() {
+        let src = r#"draw std/io
+
+forge len(x: int) -> int {
+    give x + 42
+}
+
+forge main() -> int {
+    println_int(len(8))
+    give 0
+}"#;
+        let out = run_playground(src);
+        assert!(out.contains("\"runtime_ok\":true"), "out: {out}");
+        assert!(out.contains("\"stdout\":\"50\\n\""), "out: {out}");
     }
 }
