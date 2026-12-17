@@ -15,5 +15,8 @@ This directory contains the **live, runtime-backed standard library modules** lo
 | `std/env.iz` | Runtime C-ABI intrinsics | `env_get`, `env_has`, `env_has_bool`, `env_set`, `env_set_ok`, `env_unset`, `env_unset_ok`, `env_cwd`, `env_temp_dir`, `env_free_str`, `env_argc`, `env_argv` |
 | `std/path.iz` | Pure Izel over `std/io` string intrinsics | `path_is_sep`, `path_is_abs`, `path_is_rel`, `path_trimmed_len`, `path_basename_offset`, `path_dirname_len`, `path_ext_offset`, `path_has_ext`, `path_stem_len`, `path_is_hidden`, `path_depth` |
 | `std/hash.iz` | Pure Izel deterministic hashing | `fnv1a_32_init`, `fnv1a_32_step`, `fnv1a_32_str`, `djb2_str`, `sdbm_str`, `hash_i32`, `hash_combine`, `hash_str_nonneg` |
+| `std/time.iz` | Runtime C-ABI intrinsics | `time_now_secs`, `time_mono_ms`, `time_mono_us`, `time_sleep_ms`, `time_elapsed_ms`, `time_elapsed_us`, `time_sleep_ok`, `time_secs_to_ms`, `time_ms_to_us` |
+| `std/rand.iz` | Runtime `xorshift64*` & pure Izel PRNG | `rand_seed`, `rand_seed_ok`, `rand_next`, `rand_next_nonneg`, `rand_range`, `rand_bool`, `lcg32_next`, `xorshift32_next` |
+| `std/json.iz` | Pure Izel RFC 8259 validator & inspector | `json_is_valid`, `json_find_key_value`, `json_has_key`, `json_get_int_or`, `json_get_bool_or`, `json_get_str_offset`, `json_get_str_len`, `json_array_len`, `json_object_len` |
 
 > **Note:** For future language-specification API surface fixtures (not yet runtime-backed), see [`library/std/README.md`](../library/std/README.md).

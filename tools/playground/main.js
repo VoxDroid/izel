@@ -93,6 +93,38 @@ forge main() -> int {
     println_int(geometry::perimeter(box_b))
     give 0
 }`,
+  std_path: `draw std/io
+draw std/path
+
+forge main() -> int {
+    let p = "/workspace/src/main.iz"
+    println_int(path_depth(p))
+    println_int(path_basename_offset(p))
+    println_int(path_ext_offset(p))
+    println(path_has_ext(p))
+    give 0
+}`,
+  std_hash: `draw std/io
+draw std/hash
+
+forge main() -> int {
+    let h1 = fnv1a_32_str("izel")
+    let h2 = djb2_str("izel")
+    println_int(hash_combine(h1, h2))
+    println_int(hash_str_nonneg("izel"))
+    give 0
+}`,
+  std_json: `draw std/io
+draw std/json
+
+forge main() -> int {
+    let doc = "{\\"name\\":\\"izel\\",\\"version\\":17,\\"active\\":true}"
+    println(json_is_valid(doc))
+    println_int(json_object_len(doc))
+    println_int(json_get_int_or(doc, "version", 0))
+    println(json_get_bool_or(doc, "active", false))
+    give 0
+}`,
 };
 
 function formatResult(res) {

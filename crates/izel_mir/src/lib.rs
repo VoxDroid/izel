@@ -24,21 +24,28 @@ pub struct LocalData {
 }
 
 impl LocalData {
+    pub fn int_bit_width(&self) -> Option<u32> {
+        use izel_typeck::type_system::PrimType;
+        match self.ty {
+            Type::Prim(PrimType::I8 | PrimType::U8) => Some(8),
+            Type::Prim(PrimType::I16 | PrimType::U16) => Some(16),
+            Type::Prim(PrimType::I32 | PrimType::U32) => Some(32),
+            Type::Prim(PrimType::I64 | PrimType::U64) => Some(64),
+            Type::Prim(PrimType::I128 | PrimType::U128) => Some(128),
+            _ => None,
+        }
+    }
+
     pub fn is_integer(&self) -> bool {
+        self.int_bit_width().is_some()
+    }
+
+    pub fn is_unsigned_integer(&self) -> bool {
         use izel_typeck::type_system::PrimType;
         matches!(
             self.ty,
             Type::Prim(
-                PrimType::I8
-                    | PrimType::I16
-                    | PrimType::I32
-                    | PrimType::I64
-                    | PrimType::I128
-                    | PrimType::U8
-                    | PrimType::U16
-                    | PrimType::U32
-                    | PrimType::U64
-                    | PrimType::U128
+                PrimType::U8 | PrimType::U16 | PrimType::U32 | PrimType::U64 | PrimType::U128
             )
         )
     }

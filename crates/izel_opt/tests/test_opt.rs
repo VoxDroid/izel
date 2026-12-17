@@ -879,3 +879,342 @@ fn algebraic_simplify_skips_non_integer_destinations() {
         "AlgebraicSimplifyPass must not rewrite non-integer locals"
     );
 }
+
+#[test]
+fn algebraic_strength_reduces_mul_and_unsigned_div_rem_by_power_of_two() {
+    let mut body = MirBody::new();
+    body.locals.push(LocalData {
+        name: "signed_x".into(),
+        ty: Type::Prim(PrimType::I32),
+    });
+    body.locals.push(LocalData {
+        name: "unsigned_x".into(),
+        ty: Type::Prim(PrimType::U32),
+    });
+    body.locals.push(LocalData {
+        name: "s_mul".into(),
+        ty: Type::Prim(PrimType::I32),
+    });
+    body.locals.push(LocalData {
+        name: "s_div".into(),
+        ty: Type::Prim(PrimType::I32),
+    });
+    body.locals.push(LocalData {
+        name: "s_rem".into(),
+        ty: Type::Prim(PrimType::I32),
+    });
+    body.locals.push(LocalData {
+        name: "u_mul".into(),
+        ty: Type::Prim(PrimType::U32),
+    });
+    body.locals.push(LocalData {
+        name: "u_div".into(),
+        ty: Type::Prim(PrimType::U32),
+    });
+    body.locals.push(LocalData {
+        name: "u_rem".into(),
+        ty: Type::Prim(PrimType::U32),
+    });
+    let entry = body.entry;
+    body.blocks[entry].instructions = vec![
+        Instruction::Assign(
+            Local(2),
+            Rvalue::Binary(
+                BinOp::Mul,
+                Operand::Copy(Local(0)),
+                Operand::Constant(Constant::Int(8)),
+            ),
+        ),
+        Instruction::Assign(
+            Local(3),
+            Rvalue::Binary(
+                BinOp::Div,
+                Operand::Copy(Local(0)),
+                Operand::Constant(Constant::Int(8)),
+            ),
+        ),
+        Instruction::Assign(
+            Local(4),
+            Rvalue::Binary(
+                BinOp::Rem,
+                Operand::Copy(Local(0)),
+                Operand::Constant(Constant::Int(8)),
+            ),
+        ),
+        Instruction::Assign(
+            Local(5),
+            Rvalue::Binary(
+                BinOp::Mul,
+                Operand::Constant(Constant::Int(16)),
+                Operand::Copy(Local(1)),
+            ),
+        ),
+        Instruction::Assign(
+            Local(6),
+            Rvalue::Binary(
+                BinOp::Div,
+                Operand::Copy(Local(1)),
+                Operand::Constant(Constant::Int(16)),
+            ),
+        ),
+        Instruction::Assign(
+            Local(7),
+            Rvalue::Binary(
+                BinOp::Rem,
+                Operand::Copy(Local(1)),
+                Operand::Constant(Constant::Int(16)),
+            ),
+        ),
+    ];
+
+    let changed = izel_opt::passes::AlgebraicSimplifyPass.run(&mut body);
+    assert!(changed);
+    let instrs = &body.blocks[entry].instructions;
+    assert!(matches!(
+        &instrs[0],
+        Instruction::Assign(
+            Local(2),
+            Rvalue::Binary(
+                BinOp::Shl,
+                Operand::Copy(Local(0)),
+                Operand::Constant(Constant::Int(3)),
+            ),
+        )
+    ));
+    assert!(matches!(
+        &instrs[1],
+        Instruction::Assign(
+            Local(3),
+            Rvalue::Binary(
+                BinOp::Div,
+                Operand::Copy(Local(0)),
+                Operand::Constant(Constant::Int(8)),
+            ),
+        )
+    ));
+    assert!(matches!(
+        &instrs[2],
+        Instruction::Assign(
+            Local(4),
+            Rvalue::Binary(
+                BinOp::Rem,
+                Operand::Copy(Local(0)),
+                Operand::Constant(Constant::Int(8)),
+            ),
+        )
+    ));
+    assert!(matches!(
+        &instrs[3],
+        Instruction::Assign(
+            Local(5),
+            Rvalue::Binary(
+                BinOp::Shl,
+                Operand::Copy(Local(1)),
+                Operand::Constant(Constant::Int(4)),
+            ),
+        )
+    ));
+    assert!(matches!(
+        &instrs[4],
+        Instruction::Assign(
+            Local(6),
+            Rvalue::Binary(
+                BinOp::Shr,
+                Operand::Copy(Local(1)),
+                Operand::Constant(Constant::Int(4)),
+            ),
+        )
+    ));
+    assert!(matches!(
+        &instrs[5],
+        Instruction::Assign(
+            Local(7),
+            Rvalue::Binary(
+                BinOp::BitAnd,
+                Operand::Copy(Local(1)),
+                Operand::Constant(Constant::Int(15)),
+            ),
+        )
+    ));
+}
+
+#[test]
+fn const_fold_simplifies_constant_switch_int_to_goto() {
+    let mut body = MirBody::new();
+    let entry = body.entry;
+    let then_bb = body.blocks.add_node(BasicBlock {
+        instructions: vec![],
+        terminator: Some(Terminator::Return(Some(Operand::Constant(Constant::Int(
+            1,
+        ))))),
+    });
+    let else_bb = body.blocks.add_node(BasicBlock {
+        instructions: vec![],
+        terminator: Some(Terminator::Return(Some(Operand::Constant(Constant::Int(
+            0,
+        ))))),
+    });
+    body.blocks[entry].terminator = Some(Terminator::SwitchInt(
+        Operand::Constant(Constant::Bool(true)),
+        vec![(1, then_bb)],
+        else_bb,
+    ));
+    body.blocks
+        .add_edge(entry, then_bb, ControlFlow::Conditional(true));
+    body.blocks
+        .add_edge(entry, else_bb, ControlFlow::Conditional(false));
+
+    let changed = izel_mir::optim::ConstFold::run_changed(&mut body);
+    assert!(changed);
+    assert!(matches!(
+        body.blocks[entry].terminator,
+        Some(Terminator::Goto(target)) if target == then_bb
+    ));
+    assert!(body.blocks.find_edge(entry, then_bb).is_some());
+    assert!(body.blocks.find_edge(entry, else_bb).is_none());
+}
+
+#[test]
+fn algebraic_strength_reduction_guards_mixed_types_and_boundaries() {
+    use izel_mir::{BinOp, Constant, Instruction, Local, LocalData, MirBody, Operand, Rvalue};
+    use izel_opt::Pass;
+    use izel_typeck::type_system::{PrimType, Type};
+
+    let mut body = MirBody::new();
+    let add_loc = |b: &mut MirBody, name: &str, ty: Type| -> Local {
+        let id = Local(b.locals.len());
+        b.locals.push(LocalData {
+            name: name.to_string(),
+            ty,
+        });
+        id
+    };
+    let x_i32 = add_loc(&mut body, "x_i32", Type::Prim(PrimType::I32));
+    let x_u8 = add_loc(&mut body, "x_u8", Type::Prim(PrimType::U8));
+    let dst_i64 = add_loc(&mut body, "dst_i64", Type::Prim(PrimType::I64));
+    let dst_u32 = add_loc(&mut body, "dst_u32", Type::Prim(PrimType::U32));
+    let dst_u8 = add_loc(&mut body, "dst_u8", Type::Prim(PrimType::U8));
+    let bb = body.entry;
+
+    body.blocks[bb].instructions.push(Instruction::Assign(
+        dst_i64,
+        Rvalue::Binary(
+            BinOp::Mul,
+            Operand::Copy(x_i32),
+            Operand::Constant(Constant::Int(1i128 << 32)),
+        ),
+    ));
+    body.blocks[bb].instructions.push(Instruction::Assign(
+        dst_u32,
+        Rvalue::Binary(
+            BinOp::Div,
+            Operand::Copy(x_i32),
+            Operand::Constant(Constant::Int(8)),
+        ),
+    ));
+    body.blocks[bb].instructions.push(Instruction::Assign(
+        dst_u32,
+        Rvalue::Binary(
+            BinOp::Rem,
+            Operand::Copy(x_i32),
+            Operand::Constant(Constant::Int(8)),
+        ),
+    ));
+    body.blocks[bb].instructions.push(Instruction::Assign(
+        dst_u8,
+        Rvalue::Binary(
+            BinOp::Mul,
+            Operand::Copy(x_u8),
+            Operand::Constant(Constant::Int(256)),
+        ),
+    ));
+    body.blocks[bb].instructions.push(Instruction::Assign(
+        dst_u8,
+        Rvalue::Binary(
+            BinOp::Div,
+            Operand::Copy(x_u8),
+            Operand::Constant(Constant::Int(0)),
+        ),
+    ));
+    body.blocks[bb].instructions.push(Instruction::Assign(
+        dst_u8,
+        Rvalue::Binary(
+            BinOp::Mul,
+            Operand::Copy(x_u8),
+            Operand::Constant(Constant::Int(-4)),
+        ),
+    ));
+
+    assert!(!izel_opt::passes::AlgebraicSimplifyPass.run(&mut body));
+}
+
+#[test]
+fn const_fold_switch_int_prunes_phi_and_collapses_parallel_edges() {
+    use izel_mir::{
+        BasicBlock, Constant, ControlFlow, Instruction, Local, LocalData, MirBody, Operand,
+        Terminator,
+    };
+    use izel_typeck::type_system::{PrimType, Type};
+
+    let mut body = MirBody::new();
+    let add_loc = |b: &mut MirBody, name: &str| -> Local {
+        let id = Local(b.locals.len());
+        b.locals.push(LocalData {
+            name: name.to_string(),
+            ty: Type::Prim(PrimType::I32),
+        });
+        id
+    };
+    let v1 = add_loc(&mut body, "v1");
+    let v2 = add_loc(&mut body, "v2");
+    let phi_dst = add_loc(&mut body, "phi_dst");
+
+    let entry = body.entry;
+    let then_bb = body.blocks.add_node(BasicBlock {
+        instructions: vec![],
+        terminator: None,
+    });
+    let merge_bb = body.blocks.add_node(BasicBlock {
+        instructions: vec![],
+        terminator: None,
+    });
+
+    // Two arms point to then_bb (parallel edges), otherwise points to merge_bb
+    body.blocks[entry].terminator = Some(Terminator::SwitchInt(
+        Operand::Constant(Constant::Int(7)),
+        vec![(7, then_bb), (8, then_bb)],
+        merge_bb,
+    ));
+    body.blocks
+        .add_edge(entry, then_bb, ControlFlow::Conditional(true));
+    body.blocks
+        .add_edge(entry, then_bb, ControlFlow::Conditional(true));
+    body.blocks
+        .add_edge(entry, merge_bb, ControlFlow::Conditional(false));
+
+    body.blocks[then_bb].terminator = Some(Terminator::Goto(merge_bb));
+    body.blocks
+        .add_edge(then_bb, merge_bb, ControlFlow::Unconditional);
+
+    body.blocks[merge_bb]
+        .instructions
+        .push(Instruction::Phi(phi_dst, vec![(then_bb, v1), (entry, v2)]));
+    body.blocks[merge_bb].terminator = Some(Terminator::Return(Some(Operand::Copy(phi_dst))));
+
+    assert!(izel_mir::optim::ConstFold::run_changed(&mut body));
+    assert!(matches!(
+        body.blocks[entry].terminator,
+        Some(Terminator::Goto(t)) if t == then_bb
+    ));
+    let out_edges: Vec<_> = body.blocks.edges(entry).collect();
+    assert_eq!(out_edges.len(), 1);
+    assert!(matches!(out_edges[0].weight(), ControlFlow::Unconditional));
+
+    match &body.blocks[merge_bb].instructions[0] {
+        Instruction::Phi(_, incoming) => {
+            assert_eq!(incoming.len(), 1);
+            assert_eq!(incoming[0].0, then_bb);
+        }
+        other => panic!("expected Phi, got {other:?}"),
+    }
+}

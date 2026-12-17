@@ -36,6 +36,299 @@ struct DocumentAnalysis {
     symbols: Vec<SymbolOccurrence>,
 }
 
+const BUILTIN_STD_SIGNATURES: &[(&str, &str)] = &[
+    // std/collections
+    (
+        "vec_new",
+        "forge vec_new(cap: int) -> ptr (std/collections)",
+    ),
+    (
+        "vec_new_in_zone",
+        "forge vec_new_in_zone(arena: ptr, cap: int) -> ptr (std/collections)",
+    ),
+    ("vec_len", "forge vec_len(v: ptr) -> int (std/collections)"),
+    ("vec_cap", "forge vec_cap(v: ptr) -> int (std/collections)"),
+    (
+        "vec_is_empty",
+        "forge vec_is_empty(v: ptr) -> bool (std/collections)",
+    ),
+    (
+        "vec_push",
+        "forge vec_push(v: ptr, val: int) -> bool (std/collections)",
+    ),
+    (
+        "vec_get",
+        "forge vec_get(v: ptr, idx: int) -> int (std/collections)",
+    ),
+    (
+        "vec_set",
+        "forge vec_set(v: ptr, idx: int, val: int) -> bool (std/collections)",
+    ),
+    ("vec_pop", "forge vec_pop(v: ptr) -> int (std/collections)"),
+    ("vec_clear", "forge vec_clear(v: ptr) (std/collections)"),
+    ("vec_free", "forge vec_free(v: ptr) (std/collections)"),
+    (
+        "map_new",
+        "forge map_new(cap: int) -> ptr (std/collections)",
+    ),
+    ("map_len", "forge map_len(m: ptr) -> int (std/collections)"),
+    ("map_cap", "forge map_cap(m: ptr) -> int (std/collections)"),
+    (
+        "map_put",
+        "forge map_put(m: ptr, key: int, val: int) -> bool (std/collections)",
+    ),
+    (
+        "map_get_or",
+        "forge map_get_or(m: ptr, key: int, default_val: int) -> int (std/collections)",
+    ),
+    (
+        "map_contains",
+        "forge map_contains(m: ptr, key: int) -> bool (std/collections)",
+    ),
+    (
+        "map_remove",
+        "forge map_remove(m: ptr, key: int) -> bool (std/collections)",
+    ),
+    ("map_free", "forge map_free(m: ptr) (std/collections)"),
+    (
+        "map_put_str",
+        "forge map_put_str(m: ptr, key: str, val: int) -> bool (std/collections)",
+    ),
+    (
+        "map_contains_str",
+        "forge map_contains_str(m: ptr, key: str) -> bool (std/collections)",
+    ),
+    (
+        "map_get_str_or",
+        "forge map_get_str_or(m: ptr, key: str, default_val: int) -> int (std/collections)",
+    ),
+    (
+        "map_remove_str",
+        "forge map_remove_str(m: ptr, key: str) -> bool (std/collections)",
+    ),
+    // std/str
+    ("len", "forge len(s: str) -> int (std/str)"),
+    (
+        "byte_at",
+        "forge byte_at(s: str, idx: int) -> int (std/str)",
+    ),
+    ("is_empty", "forge is_empty(s: str) -> bool (std/str)"),
+    ("eq", "forge eq(a: str, b: str) -> bool (std/str)"),
+    (
+        "starts_with",
+        "forge starts_with(s: str, prefix: str) -> bool (std/str)",
+    ),
+    (
+        "ends_with",
+        "forge ends_with(s: str, suffix: str) -> bool (std/str)",
+    ),
+    (
+        "contains",
+        "forge contains(s: str, needle: str) -> bool (std/str)",
+    ),
+    (
+        "index_of",
+        "forge index_of(s: str, needle: str) -> int (std/str)",
+    ),
+    (
+        "count_byte",
+        "forge count_byte(s: str, target: int) -> int (std/str)",
+    ),
+    (
+        "is_ascii_whitespace",
+        "forge is_ascii_whitespace(b: int) -> bool (std/str)",
+    ),
+    (
+        "trim_start_offset",
+        "forge trim_start_offset(s: str) -> int (std/str)",
+    ),
+    (
+        "trim_end_offset",
+        "forge trim_end_offset(s: str) -> int (std/str)",
+    ),
+    (
+        "utf8_char_count",
+        "forge utf8_char_count(s: str) -> int (std/str)",
+    ),
+    // std/env
+    ("env_free_str", "forge env_free_str(s: str) (std/env)"),
+    ("env_get", "forge env_get(name: str) -> str (std/env)"),
+    ("env_has", "forge env_has(name: str) -> int (std/env)"),
+    (
+        "env_has_bool",
+        "forge env_has_bool(name: str) -> bool (std/env)",
+    ),
+    (
+        "env_set",
+        "forge env_set(name: str, value: str) -> int (std/env)",
+    ),
+    (
+        "env_set_ok",
+        "forge env_set_ok(name: str, value: str) -> bool (std/env)",
+    ),
+    ("env_unset", "forge env_unset(name: str) -> int (std/env)"),
+    (
+        "env_unset_ok",
+        "forge env_unset_ok(name: str) -> bool (std/env)",
+    ),
+    ("env_cwd", "forge env_cwd() -> str (std/env)"),
+    ("env_temp_dir", "forge env_temp_dir() -> str (std/env)"),
+    ("env_argc", "forge env_argc() -> int (std/env)"),
+    ("env_argv", "forge env_argv(idx: int) -> str (std/env)"),
+    // std/path
+    (
+        "path_is_sep",
+        "forge path_is_sep(b: int) -> bool (std/path)",
+    ),
+    (
+        "path_is_abs",
+        "forge path_is_abs(p: str) -> bool (std/path)",
+    ),
+    (
+        "path_is_rel",
+        "forge path_is_rel(p: str) -> bool (std/path)",
+    ),
+    (
+        "path_trimmed_len",
+        "forge path_trimmed_len(p: str) -> int (std/path)",
+    ),
+    (
+        "path_basename_offset",
+        "forge path_basename_offset(p: str) -> int (std/path)",
+    ),
+    (
+        "path_dirname_len",
+        "forge path_dirname_len(p: str) -> int (std/path)",
+    ),
+    (
+        "path_ext_offset",
+        "forge path_ext_offset(p: str) -> int (std/path)",
+    ),
+    (
+        "path_has_ext",
+        "forge path_has_ext(p: str) -> bool (std/path)",
+    ),
+    (
+        "path_stem_len",
+        "forge path_stem_len(p: str) -> int (std/path)",
+    ),
+    (
+        "path_is_hidden",
+        "forge path_is_hidden(p: str) -> bool (std/path)",
+    ),
+    ("path_depth", "forge path_depth(p: str) -> int (std/path)"),
+    // std/hash
+    ("fnv1a_32_init", "forge fnv1a_32_init() -> int (std/hash)"),
+    (
+        "fnv1a_32_step",
+        "forge fnv1a_32_step(h: int, byte: int) -> int (std/hash)",
+    ),
+    (
+        "fnv1a_32_str",
+        "forge fnv1a_32_str(s: str) -> int (std/hash)",
+    ),
+    ("djb2_str", "forge djb2_str(s: str) -> int (std/hash)"),
+    ("sdbm_str", "forge sdbm_str(s: str) -> int (std/hash)"),
+    ("hash_i32", "forge hash_i32(x: int) -> int (std/hash)"),
+    (
+        "hash_combine",
+        "forge hash_combine(seed: int, val: int) -> int (std/hash)",
+    ),
+    (
+        "hash_str_nonneg",
+        "forge hash_str_nonneg(s: str) -> int (std/hash)",
+    ),
+    // std/time
+    ("time_now_secs", "forge time_now_secs() -> i64 (std/time)"),
+    ("time_mono_ms", "forge time_mono_ms() -> i64 (std/time)"),
+    ("time_mono_us", "forge time_mono_us() -> i64 (std/time)"),
+    (
+        "time_sleep_ms",
+        "forge time_sleep_ms(ms: i64) -> int (std/time)",
+    ),
+    (
+        "time_elapsed_ms",
+        "forge time_elapsed_ms(start_ms: i64) -> i64 (std/time)",
+    ),
+    (
+        "time_elapsed_us",
+        "forge time_elapsed_us(start_us: i64) -> i64 (std/time)",
+    ),
+    (
+        "time_sleep_ok",
+        "forge time_sleep_ok(ms: i64) -> bool (std/time)",
+    ),
+    (
+        "time_secs_to_ms",
+        "forge time_secs_to_ms(secs: i64) -> i64 (std/time)",
+    ),
+    (
+        "time_ms_to_us",
+        "forge time_ms_to_us(ms: i64) -> i64 (std/time)",
+    ),
+    // std/rand
+    ("rand_seed", "forge rand_seed(seed: i64) -> int (std/rand)"),
+    ("rand_next", "forge rand_next() -> i64 (std/rand)"),
+    (
+        "rand_seed_ok",
+        "forge rand_seed_ok(seed: i64) -> bool (std/rand)",
+    ),
+    (
+        "rand_next_nonneg",
+        "forge rand_next_nonneg() -> i64 (std/rand)",
+    ),
+    (
+        "rand_range",
+        "forge rand_range(min_inclusive: i64, max_exclusive: i64) -> i64 (std/rand)",
+    ),
+    ("rand_bool", "forge rand_bool() -> bool (std/rand)"),
+    (
+        "lcg32_next",
+        "forge lcg32_next(state: int) -> int (std/rand)",
+    ),
+    (
+        "xorshift32_next",
+        "forge xorshift32_next(state: int) -> int (std/rand)",
+    ),
+    // std/json
+    (
+        "json_is_valid",
+        "forge json_is_valid(s: str) -> bool (std/json)",
+    ),
+    (
+        "json_find_key_value",
+        "forge json_find_key_value(s: str, key: str) -> int (std/json)",
+    ),
+    (
+        "json_has_key",
+        "forge json_has_key(s: str, key: str) -> bool (std/json)",
+    ),
+    (
+        "json_get_int_or",
+        "forge json_get_int_or(s: str, key: str, default_val: int) -> int (std/json)",
+    ),
+    (
+        "json_get_bool_or",
+        "forge json_get_bool_or(s: str, key: str, default_val: bool) -> bool (std/json)",
+    ),
+    (
+        "json_get_str_offset",
+        "forge json_get_str_offset(s: str, key: str) -> int (std/json)",
+    ),
+    (
+        "json_get_str_len",
+        "forge json_get_str_len(s: str, key: str) -> int (std/json)",
+    ),
+    (
+        "json_array_len",
+        "forge json_array_len(s: str) -> int (std/json)",
+    ),
+    (
+        "json_object_len",
+        "forge json_object_len(s: str) -> int (std/json)",
+    ),
+];
+
 #[derive(Debug)]
 pub struct Backend {
     client: Option<Client>,
@@ -203,6 +496,28 @@ impl Backend {
         }
 
         Position::new(line, col)
+    }
+
+    fn position_to_byte(source: &str, position: Position) -> usize {
+        let mut line = 0u32;
+        let mut col = 0u32;
+
+        for (idx, ch) in source.char_indices() {
+            if line == position.line && col >= position.character {
+                return idx;
+            }
+            if ch == '\n' {
+                if line == position.line {
+                    return idx;
+                }
+                line += 1;
+                col = 0;
+            } else {
+                col += ch.len_utf16() as u32;
+            }
+        }
+
+        source.len()
     }
 
     fn range_from_bytes(source: &str, start: usize, end: usize) -> Range {
@@ -1054,7 +1369,16 @@ impl Backend {
             });
         }
 
-        for document in documents {
+        let mut ordered_docs: Vec<&DocumentAnalysis> = Vec::with_capacity(documents.len());
+        ordered_docs.push(current_document);
+        let mut other_docs: Vec<&DocumentAnalysis> = documents
+            .iter()
+            .filter(|doc| doc.uri != current_document.uri)
+            .collect();
+        other_docs.sort_by(|a, b| a.uri.as_str().cmp(b.uri.as_str()));
+        ordered_docs.extend(other_docs);
+
+        for document in ordered_docs {
             for occ in document.symbols.iter().filter(|occ| occ.is_definition) {
                 if !seen.insert(occ.name.clone()) {
                     continue;
@@ -1094,6 +1418,22 @@ impl Backend {
             }
         }
 
+        for (name, sig) in BUILTIN_STD_SIGNATURES {
+            if !seen.insert((*name).to_string()) {
+                continue;
+            }
+            items.push(CompletionItem {
+                label: (*name).to_string(),
+                kind: Some(CompletionItemKind::FUNCTION),
+                detail: Some((*sig).to_string()),
+                documentation: Some(Documentation::String(format!(
+                    "Standard library function: `{sig}`"
+                ))),
+                sort_text: Some(format!("2_{name}")),
+                ..Default::default()
+            });
+        }
+
         items.sort_by(|a, b| {
             let left = a.sort_text.as_deref().unwrap_or(&a.label);
             let right = b.sort_text.as_deref().unwrap_or(&b.label);
@@ -1103,94 +1443,436 @@ impl Backend {
     }
 
     fn builtin_std_signature(name: &str) -> Option<&'static str> {
-        match name {
-            "vec_new" => Some("forge vec_new(cap: int) -> ptr (std/collections)"),
-            "vec_new_in_zone" => {
-                Some("forge vec_new_in_zone(arena: ptr, cap: int) -> ptr (std/collections)")
+        BUILTIN_STD_SIGNATURES
+            .iter()
+            .find(|(fn_name, _)| *fn_name == name)
+            .map(|(_, sig)| *sig)
+    }
+
+    fn is_ident_byte(b: u8) -> bool {
+        b.is_ascii_alphanumeric() || b == b'_'
+    }
+
+    fn find_active_call(source: &str, cursor_byte: usize) -> Option<(String, u32)> {
+        let prefix = &source[..cursor_byte.min(source.len())];
+        let bytes = prefix.as_bytes();
+        let mut stack: Vec<(Option<String>, u32, i32)> = Vec::new();
+        let mut i = 0usize;
+
+        while i < bytes.len() {
+            let b = bytes[i];
+
+            // Skip line comments
+            if b == b'/' && i + 1 < bytes.len() && bytes[i + 1] == b'/' {
+                i += 2;
+                while i < bytes.len() && bytes[i] != b'\n' {
+                    i += 1;
+                }
+                continue;
             }
-            "vec_len" => Some("forge vec_len(v: ptr) -> int (std/collections)"),
-            "vec_cap" => Some("forge vec_cap(v: ptr) -> int (std/collections)"),
-            "vec_is_empty" => Some("forge vec_is_empty(v: ptr) -> bool (std/collections)"),
-            "vec_push" => Some("forge vec_push(v: ptr, val: int) -> bool (std/collections)"),
-            "vec_get" => Some("forge vec_get(v: ptr, idx: int) -> int (std/collections)"),
-            "vec_set" => {
-                Some("forge vec_set(v: ptr, idx: int, val: int) -> bool (std/collections)")
+
+            // Skip nested Izel `/~ ... ~/` block comments
+            if b == b'/' && i + 1 < bytes.len() && bytes[i + 1] == b'~' {
+                i += 2;
+                let mut comment_depth = 1usize;
+                while i < bytes.len() && comment_depth > 0 {
+                    if bytes[i] == b'/' && i + 1 < bytes.len() && bytes[i + 1] == b'~' {
+                        comment_depth += 1;
+                        i += 2;
+                    } else if bytes[i] == b'~' && i + 1 < bytes.len() && bytes[i + 1] == b'/' {
+                        comment_depth -= 1;
+                        i += 2;
+                    } else {
+                        i += 1;
+                    }
+                }
+                continue;
             }
-            "vec_pop" => Some("forge vec_pop(v: ptr) -> int (std/collections)"),
-            "vec_clear" => Some("forge vec_clear(v: ptr) (std/collections)"),
-            "vec_free" => Some("forge vec_free(v: ptr) (std/collections)"),
-            "map_new" => Some("forge map_new(cap: int) -> ptr (std/collections)"),
-            "map_len" => Some("forge map_len(m: ptr) -> int (std/collections)"),
-            "map_cap" => Some("forge map_cap(m: ptr) -> int (std/collections)"),
-            "map_put" => {
-                Some("forge map_put(m: ptr, key: int, val: int) -> bool (std/collections)")
+
+            // Skip string literals
+            if b == b'"' {
+                i += 1;
+                while i < bytes.len() {
+                    if bytes[i] == b'\\' {
+                        i += 2;
+                        continue;
+                    }
+                    if bytes[i] == b'"' {
+                        i += 1;
+                        break;
+                    }
+                    i += 1;
+                }
+                continue;
             }
-            "map_get_or" => Some(
-                "forge map_get_or(m: ptr, key: int, default_val: int) -> int (std/collections)",
-            ),
-            "map_contains" => {
-                Some("forge map_contains(m: ptr, key: int) -> bool (std/collections)")
+
+            // Skip char literals
+            if b == b'\'' {
+                i += 1;
+                while i < bytes.len() {
+                    if bytes[i] == b'\\' {
+                        i += 2;
+                        continue;
+                    }
+                    if bytes[i] == b'\'' {
+                        i += 1;
+                        break;
+                    }
+                    i += 1;
+                }
+                continue;
             }
-            "map_remove" => Some("forge map_remove(m: ptr, key: int) -> bool (std/collections)"),
-            "map_free" => Some("forge map_free(m: ptr) (std/collections)"),
-            "len" => Some("forge len(s: str) -> int (std/str)"),
-            "byte_at" => Some("forge byte_at(s: str, idx: int) -> int (std/str)"),
-            "is_empty" => Some("forge is_empty(s: str) -> bool (std/str)"),
-            "eq" => Some("forge eq(a: str, b: str) -> bool (std/str)"),
-            "starts_with" => Some("forge starts_with(s: str, prefix: str) -> bool (std/str)"),
-            "ends_with" => Some("forge ends_with(s: str, suffix: str) -> bool (std/str)"),
-            "contains" => Some("forge contains(s: str, needle: str) -> bool (std/str)"),
-            "index_of" => Some("forge index_of(s: str, needle: str) -> int (std/str)"),
-            "count_byte" => Some("forge count_byte(s: str, target: int) -> int (std/str)"),
-            "is_ascii_whitespace" => Some("forge is_ascii_whitespace(b: int) -> bool (std/str)"),
-            "trim_start_offset" => Some("forge trim_start_offset(s: str) -> int (std/str)"),
-            "trim_end_offset" => Some("forge trim_end_offset(s: str) -> int (std/str)"),
-            "utf8_char_count" => Some("forge utf8_char_count(s: str) -> int (std/str)"),
-            "map_put_str" => {
-                Some("forge map_put_str(m: ptr, key: str, val: int) -> bool (std/collections)")
+
+            match b {
+                b'(' => {
+                    // Find identifier immediately before '(' (skipping whitespace)
+                    let mut end = i;
+                    while end > 0 && bytes[end - 1].is_ascii_whitespace() {
+                        end -= 1;
+                    }
+                    let mut start = end;
+                    while start > 0 && Self::is_ident_byte(bytes[start - 1]) {
+                        start -= 1;
+                    }
+
+                    let callee = if start < end {
+                        let ident = &prefix[start..end];
+                        // Ignore keywords and `forge <name>(` declarations
+                        let is_keyword = matches!(
+                            ident,
+                            "given" | "while" | "for" | "match" | "if" | "else" | "give" | "return"
+                        );
+                        let mut prev_end = start;
+                        while prev_end > 0 && bytes[prev_end - 1].is_ascii_whitespace() {
+                            prev_end -= 1;
+                        }
+                        let mut prev_start = prev_end;
+                        while prev_start > 0 && Self::is_ident_byte(bytes[prev_start - 1]) {
+                            prev_start -= 1;
+                        }
+                        let is_decl =
+                            prev_start < prev_end && &prefix[prev_start..prev_end] == "forge";
+
+                        if !is_keyword && !is_decl {
+                            Some(ident.to_string())
+                        } else {
+                            None
+                        }
+                    } else {
+                        None
+                    };
+                    stack.push((callee, 0, 0));
+                }
+                b')' => {
+                    stack.pop();
+                }
+                b'[' | b'{' => {
+                    if let Some(top) = stack.last_mut() {
+                        top.2 += 1;
+                    }
+                }
+                b']' | b'}' => {
+                    if let Some(top) = stack.last_mut() {
+                        if top.2 > 0 {
+                            top.2 -= 1;
+                        }
+                    }
+                }
+                b',' => {
+                    if let Some(top) = stack.last_mut() {
+                        if top.2 == 0 {
+                            top.1 += 1;
+                        }
+                    }
+                }
+                _ => {}
             }
-            "map_contains_str" => {
-                Some("forge map_contains_str(m: ptr, key: str) -> bool (std/collections)")
-            }
-            "map_get_str_or" => Some(
-                "forge map_get_str_or(m: ptr, key: str, default_val: int) -> int (std/collections)",
-            ),
-            "map_remove_str" => {
-                Some("forge map_remove_str(m: ptr, key: str) -> bool (std/collections)")
-            }
-            "env_free_str" => Some("forge env_free_str(s: str) (std/env)"),
-            "env_get" => Some("forge env_get(name: str) -> str (std/env)"),
-            "env_has" => Some("forge env_has(name: str) -> int (std/env)"),
-            "env_has_bool" => Some("forge env_has_bool(name: str) -> bool (std/env)"),
-            "env_set" => Some("forge env_set(name: str, value: str) -> int (std/env)"),
-            "env_set_ok" => Some("forge env_set_ok(name: str, value: str) -> bool (std/env)"),
-            "env_unset" => Some("forge env_unset(name: str) -> int (std/env)"),
-            "env_unset_ok" => Some("forge env_unset_ok(name: str) -> bool (std/env)"),
-            "env_cwd" => Some("forge env_cwd() -> str (std/env)"),
-            "env_temp_dir" => Some("forge env_temp_dir() -> str (std/env)"),
-            "env_argc" => Some("forge env_argc() -> int (std/env)"),
-            "env_argv" => Some("forge env_argv(idx: int) -> str (std/env)"),
-            "path_is_sep" => Some("forge path_is_sep(b: int) -> bool (std/path)"),
-            "path_is_abs" => Some("forge path_is_abs(p: str) -> bool (std/path)"),
-            "path_is_rel" => Some("forge path_is_rel(p: str) -> bool (std/path)"),
-            "path_trimmed_len" => Some("forge path_trimmed_len(p: str) -> int (std/path)"),
-            "path_basename_offset" => Some("forge path_basename_offset(p: str) -> int (std/path)"),
-            "path_dirname_len" => Some("forge path_dirname_len(p: str) -> int (std/path)"),
-            "path_ext_offset" => Some("forge path_ext_offset(p: str) -> int (std/path)"),
-            "path_has_ext" => Some("forge path_has_ext(p: str) -> bool (std/path)"),
-            "path_stem_len" => Some("forge path_stem_len(p: str) -> int (std/path)"),
-            "path_is_hidden" => Some("forge path_is_hidden(p: str) -> bool (std/path)"),
-            "path_depth" => Some("forge path_depth(p: str) -> int (std/path)"),
-            "fnv1a_32_init" => Some("forge fnv1a_32_init() -> int (std/hash)"),
-            "fnv1a_32_step" => Some("forge fnv1a_32_step(h: int, byte: int) -> int (std/hash)"),
-            "fnv1a_32_str" => Some("forge fnv1a_32_str(s: str) -> int (std/hash)"),
-            "djb2_str" => Some("forge djb2_str(s: str) -> int (std/hash)"),
-            "sdbm_str" => Some("forge sdbm_str(s: str) -> int (std/hash)"),
-            "hash_i32" => Some("forge hash_i32(x: int) -> int (std/hash)"),
-            "hash_combine" => Some("forge hash_combine(seed: int, val: int) -> int (std/hash)"),
-            "hash_str_nonneg" => Some("forge hash_str_nonneg(s: str) -> int (std/hash)"),
-            _ => None,
+
+            i += 1;
         }
+
+        stack
+            .into_iter()
+            .rev()
+            .find_map(|(callee, commas, _)| callee.map(|name| (name, commas)))
+    }
+
+    fn extract_local_forge_signature(source: &str, fn_name: &str) -> Option<String> {
+        let bytes = source.as_bytes();
+        let needle = b"forge";
+        let mut i = 0usize;
+
+        while i < bytes.len() {
+            let b = bytes[i];
+
+            // Skip line comments
+            if b == b'/' && i + 1 < bytes.len() && bytes[i + 1] == b'/' {
+                i += 2;
+                while i < bytes.len() && bytes[i] != b'\n' {
+                    i += 1;
+                }
+                continue;
+            }
+
+            // Skip nested Izel `/~ ... ~/` block comments
+            if b == b'/' && i + 1 < bytes.len() && bytes[i + 1] == b'~' {
+                i += 2;
+                let mut comment_depth = 1usize;
+                while i < bytes.len() && comment_depth > 0 {
+                    if bytes[i] == b'/' && i + 1 < bytes.len() && bytes[i + 1] == b'~' {
+                        comment_depth += 1;
+                        i += 2;
+                    } else if bytes[i] == b'~' && i + 1 < bytes.len() && bytes[i + 1] == b'/' {
+                        comment_depth -= 1;
+                        i += 2;
+                    } else {
+                        i += 1;
+                    }
+                }
+                continue;
+            }
+
+            // Skip string literals
+            if b == b'"' {
+                i += 1;
+                while i < bytes.len() {
+                    if bytes[i] == b'\\' {
+                        i += 2;
+                        continue;
+                    }
+                    if bytes[i] == b'"' {
+                        i += 1;
+                        break;
+                    }
+                    i += 1;
+                }
+                continue;
+            }
+
+            // Skip char literals
+            if b == b'\'' {
+                i += 1;
+                while i < bytes.len() {
+                    if bytes[i] == b'\\' {
+                        i += 2;
+                        continue;
+                    }
+                    if bytes[i] == b'\'' {
+                        i += 1;
+                        break;
+                    }
+                    i += 1;
+                }
+                continue;
+            }
+
+            // Check for `forge` keyword at a word boundary
+            if i + needle.len() <= bytes.len()
+                && &bytes[i..i + needle.len()] == needle
+                && (i == 0 || !Self::is_ident_byte(bytes[i - 1]))
+                && i + needle.len() < bytes.len()
+                && bytes[i + needle.len()].is_ascii_whitespace()
+            {
+                let kw_start = i;
+                let mut idx = i + needle.len();
+                i = idx;
+
+                while idx < bytes.len() && bytes[idx].is_ascii_whitespace() {
+                    idx += 1;
+                }
+                let name_start = idx;
+                while idx < bytes.len() && Self::is_ident_byte(bytes[idx]) {
+                    idx += 1;
+                }
+                if &source[name_start..idx] != fn_name {
+                    continue;
+                }
+
+                while idx < bytes.len() && bytes[idx].is_ascii_whitespace() {
+                    idx += 1;
+                }
+
+                // Allow optional generic parameter list `<...>` before `(`
+                if idx < bytes.len() && bytes[idx] == b'<' {
+                    let mut angle_depth = 0i32;
+                    while idx < bytes.len() {
+                        if bytes[idx] == b'<' {
+                            angle_depth += 1;
+                        } else if bytes[idx] == b'>' && !(idx > 0 && bytes[idx - 1] == b'-') {
+                            angle_depth -= 1;
+                            if angle_depth == 0 {
+                                idx += 1;
+                                break;
+                            }
+                        }
+                        idx += 1;
+                    }
+                    if angle_depth != 0 {
+                        continue;
+                    }
+                    while idx < bytes.len() && bytes[idx].is_ascii_whitespace() {
+                        idx += 1;
+                    }
+                }
+
+                if idx >= bytes.len() || bytes[idx] != b'(' {
+                    continue;
+                }
+
+                // Match closing ')' (skipping strings inside default parameter expressions)
+                let mut depth = 0i32;
+                while idx < bytes.len() {
+                    if bytes[idx] == b'"' {
+                        idx += 1;
+                        while idx < bytes.len() {
+                            if bytes[idx] == b'\\' {
+                                idx += 2;
+                                continue;
+                            }
+                            if bytes[idx] == b'"' {
+                                idx += 1;
+                                break;
+                            }
+                            idx += 1;
+                        }
+                        continue;
+                    }
+                    match bytes[idx] {
+                        b'(' => depth += 1,
+                        b')' => {
+                            depth -= 1;
+                            if depth == 0 {
+                                idx += 1;
+                                break;
+                            }
+                        }
+                        _ => {}
+                    }
+                    idx += 1;
+                }
+                if depth != 0 {
+                    continue;
+                }
+
+                // Capture optional return type up to '{', newline, `//`, or `/~`
+                let mut sig_end = idx;
+                while sig_end < bytes.len() {
+                    if bytes[sig_end] == b'{' || bytes[sig_end] == b'\n' {
+                        break;
+                    }
+                    if bytes[sig_end] == b'/'
+                        && sig_end + 1 < bytes.len()
+                        && (bytes[sig_end + 1] == b'/' || bytes[sig_end + 1] == b'~')
+                    {
+                        break;
+                    }
+                    sig_end += 1;
+                }
+                let raw = source[kw_start..sig_end].trim();
+                if !raw.is_empty() {
+                    return Some(raw.to_string());
+                }
+            } else {
+                i += 1;
+            }
+        }
+
+        None
+    }
+
+    fn parse_signature_params(signature: &str) -> Vec<ParameterInformation> {
+        let Some(open_idx) = signature.find('(') else {
+            return Vec::new();
+        };
+        let mut depth = 0i32;
+        let mut close_idx = None;
+        for (offset, ch) in signature[open_idx..].char_indices() {
+            match ch {
+                '(' => depth += 1,
+                ')' => {
+                    depth -= 1;
+                    if depth == 0 {
+                        close_idx = Some(open_idx + offset);
+                        break;
+                    }
+                }
+                _ => {}
+            }
+        }
+        let Some(close_idx) = close_idx else {
+            return Vec::new();
+        };
+
+        let inner = signature[open_idx + 1..close_idx].trim();
+        if inner.is_empty() {
+            return Vec::new();
+        }
+
+        let mut params = Vec::new();
+        let mut start = 0usize;
+        let mut angle_depth = 0i32;
+        let mut paren_depth = 0i32;
+        let mut bracket_depth = 0i32;
+        let inner_bytes = inner.as_bytes();
+
+        for (idx, ch) in inner.char_indices() {
+            match ch {
+                '<' => angle_depth += 1,
+                '>' => {
+                    if !(idx > 0 && inner_bytes[idx - 1] == b'-') {
+                        angle_depth = (angle_depth - 1).max(0);
+                    }
+                }
+                '(' => paren_depth += 1,
+                ')' => paren_depth = (paren_depth - 1).max(0),
+                '[' => bracket_depth += 1,
+                ']' => bracket_depth = (bracket_depth - 1).max(0),
+                ',' if angle_depth == 0 && paren_depth == 0 && bracket_depth == 0 => {
+                    let part = inner[start..idx].trim();
+                    if !part.is_empty() {
+                        params.push(ParameterInformation {
+                            label: ParameterLabel::Simple(part.to_string()),
+                            documentation: None,
+                        });
+                    }
+                    start = idx + 1;
+                }
+                _ => {}
+            }
+        }
+        let last = inner[start..].trim();
+        if !last.is_empty() {
+            params.push(ParameterInformation {
+                label: ParameterLabel::Simple(last.to_string()),
+                documentation: None,
+            });
+        }
+        params
+    }
+
+    fn build_signature_help(source: &str, position: Position) -> Option<SignatureHelp> {
+        let cursor_byte = Self::position_to_byte(source, position);
+        let (callee, active_param) = Self::find_active_call(source, cursor_byte)?;
+        let signature = Self::extract_local_forge_signature(source, &callee)
+            .or_else(|| Self::builtin_std_signature(&callee).map(str::to_string))?;
+
+        let params = Self::parse_signature_params(&signature);
+        let clamped_active = if params.is_empty() {
+            None
+        } else {
+            Some(active_param.min((params.len() - 1) as u32))
+        };
+
+        Some(SignatureHelp {
+            signatures: vec![SignatureInformation {
+                label: signature,
+                documentation: None,
+                parameters: Some(params),
+                active_parameter: clamped_active,
+            }],
+            active_signature: Some(0),
+            active_parameter: clamped_active,
+        })
     }
 
     fn build_hover_markdown(
@@ -1543,6 +2225,11 @@ impl LanguageServer for Backend {
                     all_commit_characters: None,
                     completion_item: None,
                 }),
+                signature_help_provider: Some(SignatureHelpOptions {
+                    trigger_characters: Some(vec!["(".to_string(), ",".to_string()]),
+                    retrigger_characters: Some(vec![",".to_string()]),
+                    work_done_progress_options: WorkDoneProgressOptions::default(),
+                }),
                 code_action_provider: Some(CodeActionProviderCapability::Options(
                     CodeActionOptions {
                         code_action_kinds: Some(vec![
@@ -1845,6 +2532,17 @@ impl LanguageServer for Backend {
         } else {
             Ok(Some(CompletionResponse::Array(items)))
         }
+    }
+
+    async fn signature_help(&self, params: SignatureHelpParams) -> Result<Option<SignatureHelp>> {
+        let uri = params.text_document_position_params.text_document.uri;
+        let Some(source) = self.get_document(&uri).await else {
+            return Ok(None);
+        };
+        Ok(Self::build_signature_help(
+            &source,
+            params.text_document_position_params.position,
+        ))
     }
 
     async fn code_action(&self, params: CodeActionParams) -> Result<Option<CodeActionResponse>> {
@@ -3151,6 +3849,189 @@ forge use_it() -> i32 { helper_fn(1) }"
         assert!(Backend::builtin_std_signature("fnv1a_32_step").is_some());
         assert!(Backend::builtin_std_signature("fnv1a_32_str").is_some());
         assert!(Backend::builtin_std_signature("map_put_str").is_some());
+        assert!(Backend::builtin_std_signature("time_now_secs").is_some());
+        assert!(Backend::builtin_std_signature("time_mono_ms").is_some());
+        assert!(Backend::builtin_std_signature("time_elapsed_us").is_some());
+        assert!(Backend::builtin_std_signature("rand_seed").is_some());
+        assert!(Backend::builtin_std_signature("rand_range").is_some());
+        assert!(Backend::builtin_std_signature("xorshift32_next").is_some());
+        assert!(Backend::builtin_std_signature("json_is_valid").is_some());
+        assert!(Backend::builtin_std_signature("json_get_int_or").is_some());
+        assert!(Backend::builtin_std_signature("json_object_len").is_some());
         assert!(Backend::builtin_std_signature("unknown_fn_xyz").is_none());
+    }
+
+    #[test]
+    fn completion_includes_live_std_functions_and_respects_local_precedence() {
+        let uri = Url::parse("file:///tmp/std_comp.iz").unwrap();
+        let src = "forge time_mono_ms() -> i64 { give 0 }\nforge main() -> int { give 0 }\n";
+        let analyses = Backend::analyze_documents(vec![(uri.clone(), src.to_string())]);
+        let items = Backend::build_completion_items(&analyses[0], &analyses);
+
+        // Local definition shadows builtin std entry (no duplicate)
+        let mono_items: Vec<_> = items.iter().filter(|i| i.label == "time_mono_ms").collect();
+        assert_eq!(mono_items.len(), 1);
+        assert!(mono_items[0]
+            .detail
+            .as_deref()
+            .unwrap_or("")
+            .contains("current document"));
+
+        // Unshadowed std/time, std/rand, std/json functions appear with FUNCTION kind
+        for name in [
+            "time_now_secs",
+            "rand_range",
+            "json_get_int_or",
+            "path_depth",
+            "fnv1a_32_str",
+        ] {
+            let item = items
+                .iter()
+                .find(|i| i.label == name)
+                .unwrap_or_else(|| panic!("expected completion item for {name}"));
+            assert_eq!(item.kind, Some(CompletionItemKind::FUNCTION));
+            assert!(item.detail.as_deref().unwrap_or("").contains(name));
+        }
+    }
+
+    #[test]
+    fn signature_help_tracks_active_parameter_for_std_nested_and_local_calls() {
+        // 1. std/json 3-arg call on 3rd parameter (index 2)
+        let src = "forge main() -> int {\n    let v = json_get_int_or(\"{\\\"a\\\":1}\", \"a\", 9)\n    give v\n}\n";
+        let help = Backend::build_signature_help(src, Position::new(1, 47)).expect("sig help");
+        assert_eq!(help.active_signature, Some(0));
+        assert_eq!(help.active_parameter, Some(2));
+        let sig = &help.signatures[0];
+        assert_eq!(
+            sig.label,
+            "forge json_get_int_or(s: str, key: str, default_val: int) -> int (std/json)"
+        );
+        let params = sig.parameters.as_ref().unwrap();
+        assert_eq!(params.len(), 3);
+
+        // 2. Nested call: inside inner call vs outer call 2nd param
+        let nested = "forge main() -> int {\n    let r = rand_range(time_secs_to_ms(1), 100)\n    give 0\n}\n";
+        let inner = Backend::build_signature_help(nested, Position::new(1, 40)).expect("inner");
+        assert!(inner.signatures[0].label.contains("time_secs_to_ms"));
+        assert_eq!(inner.active_parameter, Some(0));
+
+        let outer = Backend::build_signature_help(nested, Position::new(1, 46)).expect("outer");
+        assert!(outer.signatures[0].label.contains("rand_range"));
+        assert_eq!(outer.active_parameter, Some(1));
+
+        // 3. String literal containing commas and parens does not confuse active param
+        let quoted = "forge main() -> int {\n    let idx = json_find_key_value(\"a,b(c)\", \"k\")\n    give idx\n}\n";
+        let qhelp = Backend::build_signature_help(quoted, Position::new(1, 46)).expect("quoted");
+        assert!(qhelp.signatures[0].label.contains("json_find_key_value"));
+        assert_eq!(qhelp.active_parameter, Some(1));
+
+        // 4. Local forge signature fallback
+        let local = "forge add_pair(x: i32, y: i32) -> i32 { give x + y }\nforge main() -> int {\n    give add_pair(1, 2)\n}\n";
+        let lhelp = Backend::build_signature_help(local, Position::new(2, 21)).expect("local");
+        assert_eq!(
+            lhelp.signatures[0].label,
+            "forge add_pair(x: i32, y: i32) -> i32"
+        );
+        assert_eq!(lhelp.active_parameter, Some(1));
+    }
+
+    #[tokio::test]
+    async fn lsp_initialize_advertises_signature_help_and_serves_request() {
+        let backend = Backend::new(None);
+        let init = backend
+            .initialize(InitializeParams::default())
+            .await
+            .unwrap();
+        assert!(init.capabilities.signature_help_provider.is_some());
+
+        let uri = Url::parse("file:///tmp/sig_help_rpc.iz").unwrap();
+        let src = "forge main() -> int {\n    let r = rand_range(1, 10)\n    give 0\n}\n";
+        backend.upsert_document(uri.clone(), src.to_string()).await;
+
+        let resp = backend
+            .signature_help(SignatureHelpParams {
+                text_document_position_params: TextDocumentPositionParams {
+                    text_document: TextDocumentIdentifier { uri },
+                    position: Position::new(1, 25),
+                },
+                work_done_progress_params: WorkDoneProgressParams::default(),
+                context: None,
+            })
+            .await
+            .unwrap()
+            .expect("signature help response");
+        assert_eq!(resp.active_parameter, Some(1));
+        assert!(resp.signatures[0].label.contains("rand_range"));
+    }
+
+    #[test]
+    fn signature_help_handles_nested_block_comments_generics_and_complex_params() {
+        // 1. Nested `/~ ... ~/` block comments containing fake calls/commas are ignored
+        let commented = "forge main() -> int {\n    let r = rand_range(/~ fake(1, /~ inner, ~/ 2) ~/ 1, 10)\n    give 0\n}\n";
+        let help = Backend::build_signature_help(commented, Position::new(1, 57)).expect("sig");
+        assert!(help.signatures[0].label.contains("rand_range"));
+        assert_eq!(help.active_parameter, Some(1));
+
+        // 2. Local forge signature skips commented/quoted fake forge declarations,
+        // supports generics `<T>`, and strips trailing `//` comments
+        let generic_src = concat!(
+            "// forge transform(fake: int) -> int\n",
+            "/~ forge transform(blocked: int) -> int ~/\n",
+            "forge transform<T>(f: Fn<int, fn(int) -> int>, items: [T, int]) -> T // trailing\n",
+            "{ give items }\n",
+            "forge main() -> int {\n",
+            "    transform(a, b)\n",
+            "}\n",
+        );
+        let ghelp =
+            Backend::build_signature_help(generic_src, Position::new(5, 17)).expect("generic");
+        assert_eq!(
+            ghelp.signatures[0].label,
+            "forge transform<T>(f: Fn<int, fn(int) -> int>, items: [T, int]) -> T"
+        );
+        let gparams = ghelp.signatures[0].parameters.as_ref().unwrap();
+        assert_eq!(gparams.len(), 2);
+        assert_eq!(
+            gparams[0].label,
+            ParameterLabel::Simple("f: Fn<int, fn(int) -> int>".to_string())
+        );
+        assert_eq!(
+            gparams[1].label,
+            ParameterLabel::Simple("items: [T, int]".to_string())
+        );
+        assert_eq!(ghelp.active_parameter, Some(1));
+    }
+
+    #[test]
+    fn completion_prefers_current_document_symbols_deterministically() {
+        let other_uri = Url::parse("file:///tmp/a_other.iz").unwrap();
+        let current_uri = Url::parse("file:///tmp/z_current.iz").unwrap();
+        let docs = Backend::analyze_documents(vec![
+            (
+                other_uri,
+                "forge shared_fn() -> int { give 1 }\n".to_string(),
+            ),
+            (
+                current_uri,
+                "forge shared_fn() -> int { give 2 }\n".to_string(),
+            ),
+        ]);
+
+        // Even when `other_doc` appears before `current_doc` in the slice, `current_doc` wins
+        let items = Backend::build_completion_items(&docs[1], &docs);
+        let shared = items
+            .iter()
+            .find(|i| i.label == "shared_fn")
+            .expect("shared_fn completion");
+        assert!(
+            shared
+                .detail
+                .as_deref()
+                .unwrap_or("")
+                .contains("current document"),
+            "expected current document to win deduplication, got {:?}",
+            shared.detail
+        );
+        assert_eq!(shared.sort_text.as_deref(), Some("0_shared_fn"));
     }
 }

@@ -239,6 +239,52 @@ impl ConstFold {
                 }
             }
         }
+
+        // Fold constant-condition SwitchInt terminators into direct Goto edges.
+        let block_ids: Vec<BlockId> = body.blocks.node_indices().collect();
+        for bid in block_ids {
+            let chosen_target = match &body.blocks[bid].terminator {
+                Some(Terminator::SwitchInt(Operand::Constant(c), targets, otherwise)) => {
+                    let discr = match c {
+                        Constant::Bool(b) => Some(if *b { 1u128 } else { 0u128 }),
+                        Constant::Int(v) if *v >= 0 => Some(*v as u128),
+                        _ => None,
+                    };
+                    discr.map(|val| {
+                        targets
+                            .iter()
+                            .find(|(case_val, _)| *case_val == val)
+                            .map(|(_, tgt)| *tgt)
+                            .unwrap_or(*otherwise)
+                    })
+                }
+                _ => None,
+            };
+            if let Some(chosen) = chosen_target {
+                let pruned_succs: Vec<BlockId> = body
+                    .blocks
+                    .neighbors(bid)
+                    .filter(|&dst| dst != chosen)
+                    .collect::<HashSet<_>>()
+                    .into_iter()
+                    .collect();
+
+                body.blocks[bid].terminator = Some(Terminator::Goto(chosen));
+                body.blocks
+                    .retain_edges(|g, e| g.edge_endpoints(e).unwrap().0 != bid);
+                body.blocks
+                    .add_edge(bid, chosen, ControlFlow::Unconditional);
+
+                for succ in pruned_succs {
+                    for instr in &mut body.blocks[succ].instructions {
+                        if let Instruction::Phi(_, incoming) = instr {
+                            incoming.retain(|(pred, _)| *pred != bid);
+                        }
+                    }
+                }
+                changed = true;
+            }
+        }
         changed
     }
 }
@@ -310,13 +356,32 @@ impl Dce {
         }
 
         for idx in body.blocks.node_indices().collect::<Vec<_>>() {
-            if !reachable.contains(&idx)
-                && (!body.blocks[idx].instructions.is_empty()
-                    || body.blocks[idx].terminator.is_some())
-            {
-                body.blocks[idx].instructions.clear();
-                body.blocks[idx].terminator = None;
-                any_changed = true;
+            if !reachable.contains(&idx) {
+                let dead_succs: Vec<BlockId> = body
+                    .blocks
+                    .neighbors(idx)
+                    .collect::<HashSet<_>>()
+                    .into_iter()
+                    .collect();
+                let had_content = !body.blocks[idx].instructions.is_empty()
+                    || body.blocks[idx].terminator.is_some()
+                    || !dead_succs.is_empty();
+                if had_content {
+                    body.blocks[idx].instructions.clear();
+                    body.blocks[idx].terminator = None;
+                    if !dead_succs.is_empty() {
+                        body.blocks
+                            .retain_edges(|g, e| g.edge_endpoints(e).unwrap().0 != idx);
+                        for succ in dead_succs {
+                            for instr in &mut body.blocks[succ].instructions {
+                                if let Instruction::Phi(_, incoming) = instr {
+                                    incoming.retain(|(pred, _)| *pred != idx);
+                                }
+                            }
+                        }
+                    }
+                    any_changed = true;
+                }
             }
         }
 

@@ -1,7 +1,7 @@
 //! Inventory and surface-contract verification for Izel's standard library.
 //!
 //! Distinguishes the live runtime-backed modules under `std/` (`io`, `mem`, `math`,
-//! `fs`, `tui`, `str`, `bits`, `collections`, `env`, `path`, `hash`) from the future language-specification fixtures under `library/std/`.
+//! `fs`, `tui`, `str`, `bits`, `collections`, `env`, `path`, `hash`, `time`, `rand`, `json`) from the future language-specification fixtures under `library/std/`.
 
 /// Execution backing status of a standard library module.
 #[derive(Debug, PartialEq, Eq)]
@@ -78,6 +78,21 @@ pub fn runtime_std_modules() -> &'static [StdModuleEntry] {
             path: "std/hash.iz",
             status: StdModuleStatus::RuntimeBacked,
         },
+        StdModuleEntry {
+            name: "time",
+            path: "std/time.iz",
+            status: StdModuleStatus::RuntimeBacked,
+        },
+        StdModuleEntry {
+            name: "rand",
+            path: "std/rand.iz",
+            status: StdModuleStatus::RuntimeBacked,
+        },
+        StdModuleEntry {
+            name: "json",
+            path: "std/json.iz",
+            status: StdModuleStatus::RuntimeBacked,
+        },
     ]
 }
 
@@ -96,7 +111,7 @@ mod tests {
     fn runtime_std_catalog_matches_files_on_disk() {
         let repo_root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../..");
         let mods = runtime_std_modules();
-        assert_eq!(mods.len(), 11);
+        assert_eq!(mods.len(), 14);
         for entry in mods {
             assert_eq!(entry.status, StdModuleStatus::RuntimeBacked);
             assert!(is_runtime_backed(entry.name));
@@ -672,6 +687,57 @@ mod tests {
                 "missing std/collections string-key symbol: {}",
                 sym
             );
+        }
+    }
+
+    #[test]
+    fn runtime_std_time_rand_json_surface_verified() {
+        let repo_root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../..");
+        let time_mod =
+            fs::read_to_string(repo_root.join("std/time.iz")).expect("failed to read std/time.iz");
+        for sym in [
+            "forge time_now_secs(",
+            "forge time_mono_ms(",
+            "forge time_mono_us(",
+            "forge time_sleep_ms(",
+            "forge time_elapsed_ms(",
+            "forge time_elapsed_us(",
+            "forge time_sleep_ok(",
+            "forge time_secs_to_ms(",
+            "forge time_ms_to_us(",
+        ] {
+            assert!(time_mod.contains(sym), "missing std/time symbol: {}", sym);
+        }
+
+        let rand_mod =
+            fs::read_to_string(repo_root.join("std/rand.iz")).expect("failed to read std/rand.iz");
+        for sym in [
+            "forge rand_seed(",
+            "forge rand_next(",
+            "forge rand_seed_ok(",
+            "forge rand_next_nonneg(",
+            "forge rand_range(",
+            "forge rand_bool(",
+            "forge lcg32_next(",
+            "forge xorshift32_next(",
+        ] {
+            assert!(rand_mod.contains(sym), "missing std/rand symbol: {}", sym);
+        }
+
+        let json_mod =
+            fs::read_to_string(repo_root.join("std/json.iz")).expect("failed to read std/json.iz");
+        for sym in [
+            "forge json_is_valid(",
+            "forge json_find_key_value(",
+            "forge json_has_key(",
+            "forge json_get_int_or(",
+            "forge json_get_bool_or(",
+            "forge json_get_str_offset(",
+            "forge json_get_str_len(",
+            "forge json_array_len(",
+            "forge json_object_len(",
+        ] {
+            assert!(json_mod.contains(sym), "missing std/json symbol: {}", sym);
         }
     }
 }

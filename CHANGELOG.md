@@ -4,6 +4,13 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
+## [0.17.0] - 2026-12-16
+
+### Added
+- **Runtime-Backed Standard Library (`std/time.iz`, `std/rand.iz`, `std/json.iz`, `izel_codegen`, `izel_std`, `izel_driver`)**: Added `izel_time_now_secs`, `izel_time_mono_ms`, `izel_time_mono_us`, `izel_time_sleep_ms`, `izel_rand_seed`, and `izel_rand_next` (portable lock-free `AtomicU64` xorshift64*) runtime intrinsics and JIT/AOT mappings; shipped live `std/time.iz`, `std/rand.iz`, and pure-Izel RFC 8259 `std/json.iz` (with 64-level recursion guard), bringing live `std/` modules to 14; expanded `izel_std` catalog/surface tests and added live `izelc --run` end-to-end tests (`runtime_std_time_rand_and_json_end_to_end`).
+- **MIR Optimization & Stage-3 Parity (`izel_mir`, `izel_opt`, `compiler/izelc.iz`, `stage3_suite.sh`, `ci.yml`)**: Added power-of-two strength reduction (`Mul` → `Shl` for signed/unsigned, unsigned-only `Div` → `Shr` and `Rem` → `BitAnd`) in `AlgebraicSimplifyPass` and constant `SwitchInt` → `Goto` CFG folding with dead-edge pruning in `ConstFold`; added Stage-3 `time_mono_ns` (POSIX `clock_gettime`), `rand_xorshift64` (`xorshift64*`), and `json_is_valid` (RFC 8259 recursive-descent validator with 64-level depth cap); expanded `stage3_suite.sh` to **33/33 PASS** with verified Stage-3 == Stage-4 == Stage-5 bit-for-bit fixed-point SHA-256 `d5b7c28b098b674720f486872aab795b378890c9bdeda85b0bf56c3be27bc09f`.
+- **LSP & WASM Playground (`izel_lsp`, `tools/playground/`)**: Implemented `textDocument/signatureHelp` with nested-call and string-literal active-parameter tracking plus local `forge` fallback; consolidated all live `std/*` signatures (including `std/time`, `std/rand`, `std/json`) into `BUILTIN_STD_SIGNATURES` and surfaced them in `textDocument/completion`; embedded pure-Izel `std/str`, `std/path`, `std/hash`, and `std/json` into the WASM playground runtime with 3 new runnable presets (`std_path`, `std_hash`, `std_json`) and rebuilt `tools/playground/pkg/` on `v0.17.0`.
+
 ## [0.16.0] - 2026-12-16
 
 ### Added

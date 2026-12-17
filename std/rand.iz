@@ -1,0 +1,71 @@
+// Thread-safe runtime xorshift64* PRNG and deterministic pure-Izel PRNG helpers.
+
+@intrinsic("rand_seed")
+forge rand_seed(seed: i64) -> int
+
+@intrinsic("rand_next")
+forge rand_next() -> i64
+
+forge rand_seed_ok(seed: i64) -> bool {
+    give rand_seed(seed) == 0
+}
+
+forge rand_as_i64(x: i64) -> i64 {
+    give x
+}
+
+forge rand_next_nonneg() -> i64 {
+    let v = rand_next()
+    let zero = rand_as_i64(0)
+    let one = rand_as_i64(1)
+    given v < zero {
+        give -(v + one)
+    }
+    give v
+}
+
+forge rand_range(min_inclusive: i64, max_exclusive: i64) -> i64 {
+    given max_exclusive <= min_inclusive {
+        give min_inclusive
+    }
+    let zero = rand_as_i64(0)
+    let one = rand_as_i64(1)
+    let sh62 = rand_as_i64(62)
+    let half = rand_as_i64(one << sh62)
+    let max_i64 = rand_as_i64((half - one) + half)
+    // When max_exclusive - min_inclusive would overflow signed i64, the target interval
+    // covers more than half of the 64-bit space; rejection sampling avoids overflow cleanly.
+    given min_inclusive < zero && max_exclusive >= zero && max_exclusive > max_i64 + min_inclusive {
+        let ~candidate = rand_next()
+        while candidate < min_inclusive || candidate >= max_exclusive {
+            candidate = rand_next()
+        }
+        give candidate
+    }
+    let span = max_exclusive - min_inclusive
+    give min_inclusive + (rand_next_nonneg() % span)
+}
+
+forge rand_bool() -> bool {
+    let v = rand_next()
+    let zero = rand_as_i64(0)
+    let one = rand_as_i64(1)
+    give (v & one) != zero
+}
+
+// Pure deterministic 32-bit ANSI LCG step returning a non-negative 31-bit value.
+forge lcg32_next(state: int) -> int {
+    give (state * 1103515245 + 12345) & 2147483647
+}
+
+// Pure deterministic 32-bit xorshift step (normalizes 0 to a non-zero seed).
+forge xorshift32_next(state: int) -> int {
+    let ~x = state
+    given x == 0 {
+        x = 123456789
+    }
+    x = x ^ (x << 13)
+    x = x ^ ((x >> 17) & 32767)
+    x = x ^ (x << 5)
+    give x
+}

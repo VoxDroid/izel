@@ -1084,3 +1084,168 @@ forge main() -> int {
     );
     assert_eq!(stderr, "");
 }
+
+#[test]
+fn runtime_std_time_rand_and_json_end_to_end() {
+    let source = r#"
+draw std/io
+draw std/time
+draw std/rand
+draw std/json
+
+forge test_i64_max(z: i64) -> i64 {
+    let one = z + 1
+    give ((one << 62) - one) + (one << 62)
+}
+
+forge test_i64_min(z: i64) -> i64 {
+    give (z - test_i64_max(z)) - 1
+}
+
+forge main() -> int {
+    // std/time
+    let now = time_now_secs()
+    given now > 1500000000 {
+        println_int(1)
+    } else {
+        println_int(0)
+    }
+    let t0 = time_mono_us()
+    given time_sleep_ok(0) {
+        println_int(1)
+    } else {
+        println_int(0)
+    }
+    given time_elapsed_us(t0) >= 0 && time_elapsed_ms(0) >= 0 {
+        println_int(1)
+    } else {
+        println_int(0)
+    }
+    given time_secs_to_ms(2) == 2000 && time_ms_to_us(3) == 3000 {
+        println_int(1)
+    } else {
+        println_int(0)
+    }
+
+    // std/rand
+    given rand_seed_ok(1337) {
+        println_int(1)
+    } else {
+        println_int(0)
+    }
+    let r1 = rand_next()
+    let r2 = rand_next()
+    let _s = rand_seed(1337)
+    let r1b = rand_next()
+    given r1 == r1b && r1 != r2 {
+        println_int(1)
+    } else {
+        println_int(0)
+    }
+    let in_rng = rand_range(10, 20)
+    given in_rng >= 10 && in_rng < 20 {
+        println_int(1)
+    } else {
+        println_int(0)
+    }
+    given lcg32_next(1) >= 0 && xorshift32_next(0) != 0 {
+        println_int(1)
+    } else {
+        println_int(0)
+    }
+
+    // std/json
+    let payload = "{\"name\":\"izel\",\"ver\":17,\"neg\":-42,\"ok\":true,\"off\":false,\"arr\":[1,2,3]}"
+    given json_is_valid(payload) && !json_is_valid("{\"bad\":}") {
+        println_int(1)
+    } else {
+        println_int(0)
+    }
+    given json_has_key(payload, "name") && !json_has_key(payload, "missing") {
+        println_int(1)
+    } else {
+        println_int(0)
+    }
+    println_int(json_get_int_or(payload, "ver", -1))
+    println_int(json_get_int_or(payload, "neg", 0))
+    println_int(json_get_int_or(payload, "missing", 99))
+    given json_get_bool_or(payload, "ok", false) && !json_get_bool_or(payload, "off", true) {
+        println_int(1)
+    } else {
+        println_int(0)
+    }
+    println_int(json_get_str_len(payload, "name"))
+    println_int(json_object_len(payload))
+    println_int(json_array_len("[10, \"x\", true, null]"))
+    println_int(json_array_len("[]"))
+    println_int(json_array_len("[1,2,]"))
+    given !time_sleep_ok(-1) && time_elapsed_us(t0 + 1000000000) == 0 {
+        println_int(1)
+    } else {
+        println_int(0)
+    }
+    given json_get_int_or("{\"a\":1,\"bad\":}", "a", -7) == -7
+        && json_get_int_or("{\"big\":999999999999999}", "big", -5) == -5
+        && json_get_int_or("{\"max\":2147483647}", "max", 0) == 2147483647
+        && json_get_int_or("{\"ovf\":2147483648}", "ovf", -8) == -8
+        && json_get_int_or("{\"min\":-2147483648}", "min", 0) == -2147483648
+        && json_get_int_or("{\"und\":-2147483649}", "und", -9) == -9
+        && json_get_int_or("{\"exp\":1e3}", "exp", -4) == -4
+        && json_get_int_or("{\"f\":12.5}", "f", -3) == -3
+        && !json_get_bool_or("{\"t\":true1}", "t", false)
+        && json_parse_number_end("", -1) == -1
+    {
+        println_int(1)
+    } else {
+        println_int(0)
+    }
+    let z64 = t0 - t0
+    let imax = test_i64_max(z64)
+    let imin = test_i64_min(z64)
+    let neg_sample = rand_range(imin, z64)
+    given time_elapsed_ms(z64 - 5) == z64
+        && time_elapsed_us(z64 - 5) == z64
+        && time_secs_to_ms(imax) == imax
+        && time_secs_to_ms(imin) == imin
+        && neg_sample >= imin
+        && neg_sample < z64
+    {
+        println_int(1)
+    } else {
+        println_int(0)
+    }
+    let esc_doc = "{\"a\\\"b\":1,\"c\\\\d\":2,\"e\\nf\":3,\"\\u0041\":4,\"\\u00e9\":5}"
+    given json_get_int_or(esc_doc, "a\"b", 0) == 1
+        && json_get_int_or(esc_doc, "c\\d", 0) == 2
+        && json_get_int_or(esc_doc, "e\nf", 0) == 3
+        && json_get_int_or(esc_doc, "A", 0) == 4
+        && json_get_int_or(esc_doc, "é", 0) == 5
+    {
+        println_int(1)
+    } else {
+        println_int(0)
+    }
+    give 0
+}
+"#;
+
+    let input = temp_iz_file(source);
+    let input_arg = input.to_string_lossy().to_string();
+    let output = run_izelc_from_repo(&["--run", &input_arg]);
+    let _ = fs::remove_file(&input);
+
+    assert!(
+        output.status.success(),
+        "compile+run failed\nstdout:\n{}\nstderr:\n{}",
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr)
+    );
+
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert_eq!(
+        extract_runtime_stdout(&stdout),
+        "1\n1\n1\n1\n1\n1\n1\n1\n1\n1\n17\n-42\n99\n1\n4\n6\n4\n0\n-1\n1\n1\n1\n1\n"
+    );
+    assert_eq!(stderr, "");
+}

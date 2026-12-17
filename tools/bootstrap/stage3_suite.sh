@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# Stage-3 Pure-Izel Self-Hosted Compiler Verification Suite (30/30 End-to-End Tests)
-# Compiles and executes 30 standalone programs using ONLY izelc_stage3 (no Rust compiler).
+# Stage-3 Pure-Izel Self-Hosted Compiler Verification Suite (33/33 End-to-End Tests)
+# Compiles and executes 33 standalone programs using ONLY izelc_stage3 (no Rust compiler).
 set -euo pipefail
 
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
@@ -19,7 +19,7 @@ if [[ ! -x "${STAGE3_BIN}" ]]; then
 fi
 
 PASS=0
-TOTAL=30
+TOTAL=33
 
 run_case() {
     local id="$1"
@@ -594,5 +594,61 @@ forge main() -> int {
 }
 EOF
 run_case t30 "Stage-3 env_has" "1 0 0 0" "${WORK_DIR}/t30.iz"
+
+# 31: Stage-3 time_mono_ns() monotonic clock
+cat << 'EOF' > "${WORK_DIR}/t31.iz"
+forge main() -> int {
+    let t0 = time_mono_ns()
+    let t1 = time_mono_ns()
+    let ok0 = 0
+    given t0 > 0 { ok0 = 1 }
+    let ok1 = 0
+    given t1 >= t0 { ok1 = 1 }
+    print_int(ok0)
+    print(" ")
+    println_int(ok1)
+    give 0
+}
+EOF
+run_case t31 "Stage-3 time_mono_ns" "1 1" "${WORK_DIR}/t31.iz"
+
+# 32: Stage-3 rand_xorshift64() deterministic xorshift64* (including 0-seed guard)
+cat << 'EOF' > "${WORK_DIR}/t32.iz"
+forge main() -> int {
+    let a = rand_xorshift64(42)
+    let b = rand_xorshift64(42)
+    let c = rand_xorshift64(0)
+    let same = 0
+    given a == b { same = 1 }
+    let nz = 0
+    given c != 0 { nz = 1 }
+    let diff = 0
+    given a != c { diff = 1 }
+    print_int(same)
+    print(" ")
+    print_int(nz)
+    print(" ")
+    println_int(diff)
+    give 0
+}
+EOF
+run_case t32 "Stage-3 rand_xorshift64" "1 1 1" "${WORK_DIR}/t32.iz"
+
+# 33: Stage-3 json_is_valid() RFC 8259 validator
+cat << 'EOF' > "${WORK_DIR}/t33.iz"
+forge main() -> int {
+    print_int(json_is_valid("{\"a\":1,\"b\":[true,false,null,\"hi\\n\\u0041\"]}"))
+    print(" ")
+    print_int(json_is_valid(" -12.34e+5 "))
+    print(" ")
+    print_int(json_is_valid("{\"bad\":}"))
+    print(" ")
+    print_int(json_is_valid("[1,2,]"))
+    print(" ")
+    println_int(json_is_valid("true false"))
+    give 0
+}
+EOF
+run_case t33 "Stage-3 json_is_valid" "1 1 0 0 0" "${WORK_DIR}/t33.iz"
 
 echo "=== Stage-3 Self-Hosted Suite: ${PASS}/${TOTAL} PASSED ==="
