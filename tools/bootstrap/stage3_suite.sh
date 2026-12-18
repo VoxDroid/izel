@@ -19,7 +19,7 @@ if [[ ! -x "${STAGE3_BIN}" ]]; then
 fi
 
 PASS=0
-TOTAL=52
+TOTAL=56
 
 run_case() {
     local id="$1"
@@ -978,5 +978,57 @@ forge main() -> int {
 }
 EOF
 run_case t52 "Stage-3 crypto_luhn_is_valid" "1 0 1 0" "${WORK_DIR}/t52.iz"
+
+
+# 53: Stage-3 adler32_str() RFC 1950 Adler-32 checksum
+cat << 'EOF' > "${WORK_DIR}/t53.iz"
+forge main() -> int {
+    print_int(adler32_str(""))
+    print(" ")
+    print_int(adler32_str("Wikipedia"))
+    print(" ")
+    println_int(adler32_str("izel"))
+    give 0
+}
+EOF
+run_case t53 "Stage-3 adler32_str" "1 300286872 72090037" "${WORK_DIR}/t53.iz"
+
+# 54: Stage-3 fnv1a_64_str() 64-bit FNV-1a hash
+cat << 'EOF' > "${WORK_DIR}/t54.iz"
+forge main() -> int {
+    print_int(fnv1a_64_str(""))
+    print(" ")
+    print_int(fnv1a_64_str("foobar"))
+    print(" ")
+    println_int(fnv1a_64_str("izel"))
+    give 0
+}
+EOF
+run_case t54 "Stage-3 fnv1a_64_str" "-3750763034362895579 -8821353812377114648 -6685352003969245645" "${WORK_DIR}/t54.iz"
+
+# 55: Stage-3 proc_pid() POSIX process ID
+cat << 'EOF' > "${WORK_DIR}/t55.iz"
+forge main() -> int {
+    let p1 = proc_pid()
+    let p2 = proc_pid()
+    let ok = (p1 > 0) && (p1 == p2)
+    println_int(ok)
+    give 0
+}
+EOF
+run_case t55 "Stage-3 proc_pid" "1" "${WORK_DIR}/t55.iz"
+
+# 56: Stage-3 proc_is_ok() exit status predicate
+cat << 'EOF' > "${WORK_DIR}/t56.iz"
+forge main() -> int {
+    print_int(proc_is_ok(0))
+    print(" ")
+    print_int(proc_is_ok(1))
+    print(" ")
+    println_int(proc_is_ok(127))
+    give 0
+}
+EOF
+run_case t56 "Stage-3 proc_is_ok" "1 0 0" "${WORK_DIR}/t56.iz"
 
 echo "=== Stage-3 Self-Hosted Suite: ${PASS}/${TOTAL} PASSED ==="
