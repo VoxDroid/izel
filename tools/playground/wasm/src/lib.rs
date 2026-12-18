@@ -16,6 +16,8 @@ const STD_BYTES_SRC: &str = include_str!("../../../../std/bytes.iz");
 const STD_CSV_SRC: &str = include_str!("../../../../std/csv.iz");
 const STD_BASE64_SRC: &str = include_str!("../../../../std/base64.iz");
 const STD_URL_SRC: &str = include_str!("../../../../std/url.iz");
+const STD_SEMVER_SRC: &str = include_str!("../../../../std/semver.iz");
+const STD_UUID_SRC: &str = include_str!("../../../../std/uuid.iz");
 
 #[derive(Debug, Clone, PartialEq)]
 enum Value {
@@ -987,7 +989,7 @@ impl Evaluator {
                 return Ok(ControlFlow::Value(Value::Nil));
             }
             "len" | "path_str_len" | "hash_str_len" | "json_str_len" | "bytes_str_len"
-            | "csv_str_len" | "b64_str_len" | "url_str_len" => {
+            | "csv_str_len" | "b64_str_len" | "url_str_len" | "semver_str_len" | "uuid_str_len" => {
                 let first = eval_args
                     .first()
                     .ok_or_else(|| "len requires 1 argument".to_string())?;
@@ -1004,7 +1006,8 @@ impl Evaluator {
                 return Ok(ControlFlow::Value(Value::Int(n)));
             }
             "byte_at" | "path_byte_at" | "hash_byte_at" | "json_byte_at" | "bytes_byte_at"
-            | "csv_byte_at" | "b64_byte_at" | "url_byte_at" => {
+            | "csv_byte_at" | "b64_byte_at" | "url_byte_at" | "semver_byte_at"
+            | "uuid_byte_raw" => {
                 if eval_args.len() < 2 {
                     return Err("byte_at requires 2 arguments".to_string());
                 }
@@ -1236,6 +1239,8 @@ fn merge_embedded_stdlib(user_ast: &Module) -> Module {
     let mut need_csv = false;
     let mut need_base64 = false;
     let mut need_url = false;
+    let mut need_semver = false;
+    let mut need_uuid = false;
 
     for item in &user_ast.items {
         if let Item::Draw(d) = item {
@@ -1249,6 +1254,8 @@ fn merge_embedded_stdlib(user_ast: &Module) -> Module {
                 "std/csv" => need_csv = true,
                 "std/base64" => need_base64 = true,
                 "std/url" => need_url = true,
+                "std/semver" => need_semver = true,
+                "std/uuid" => need_uuid = true,
                 _ => {}
             }
         }
@@ -1262,6 +1269,8 @@ fn merge_embedded_stdlib(user_ast: &Module) -> Module {
         && !need_csv
         && !need_base64
         && !need_url
+        && !need_semver
+        && !need_uuid
     {
         return user_ast.clone();
     }
@@ -1277,6 +1286,8 @@ fn merge_embedded_stdlib(user_ast: &Module) -> Module {
         (need_csv, STD_CSV_SRC),
         (need_base64, STD_BASE64_SRC),
         (need_url, STD_URL_SRC),
+        (need_semver, STD_SEMVER_SRC),
+        (need_uuid, STD_UUID_SRC),
     ] {
         if enabled {
             let m = parse_embedded_module(src, next_id);
@@ -1832,6 +1843,34 @@ forge main() -> int {
         assert!(out.contains("\"runtime_ok\":true"), "out: {out}");
         assert!(
             out.contains("\"stdout\":\"true\\n4\\n73\\ntrue\\n8443\\n42\\n\""),
+            "out: {out}"
+        );
+    }
+
+    #[test]
+    fn wasm_playground_executes_std_semver_and_std_uuid() {
+        let src = r#"
+draw std/io
+draw std/semver
+draw std/uuid
+
+forge main() -> int {
+    println(semver_is_valid("1.2.3-rc.1+build.42"))
+    println_int(semver_major("1.2.3-rc.1+build.42"))
+    println_int(semver_compare("1.2.3-rc.1", "1.2.3"))
+    println(semver_is_compatible("1.2.0", "1.9.4"))
+    let u = "550e8400-e29b-41d4-a716-446655440000"
+    println(uuid_is_valid(u))
+    println_int(uuid_version(u))
+    println_int(uuid_variant(u))
+    println_int(uuid_byte_at(u, 0))
+    give 0
+}
+"#;
+        let out = run_playground(src);
+        assert!(out.contains("\"runtime_ok\":true"), "out: {out}");
+        assert!(
+            out.contains("\"stdout\":\"true\\n1\\n-1\\ntrue\\ntrue\\n4\\n1\\n85\\n\""),
             "out: {out}"
         );
     }
