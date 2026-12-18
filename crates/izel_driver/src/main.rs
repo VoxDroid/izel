@@ -146,7 +146,10 @@ fn main() -> Result<()> {
     if session.options.abi_version {
         println!("izelc {}", env!("CARGO_PKG_VERSION"));
         println!("runtime_abi: {}", izel_session::IZEL_RUNTIME_ABI_VERSION);
-        println!("language_freeze: {}", izel_session::IZEL_LANGUAGE_FREEZE_SPEC);
+        println!(
+            "language_freeze: {}",
+            izel_session::IZEL_LANGUAGE_FREEZE_SPEC
+        );
         println!("target_arch: {}", std::env::consts::ARCH);
         println!("target_os: {}", std::env::consts::OS);
         return Ok(());

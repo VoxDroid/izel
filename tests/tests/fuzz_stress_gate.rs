@@ -66,10 +66,58 @@ fn run_frontend_no_panic(source: &str) {
 #[test]
 fn fuzz_lexer_random_ascii_and_utf8_never_panics() {
     let alphabet: &[&str] = &[
-        "a", "z", "0", "9", "_", " ", "\t", "\n", "\r\n", "\"", "'", "/", "//", "/*", "*/",
-        "{", "}", "(", ")", "[", "]", ";", ":", ",", ".", "+", "-", "*", "%", "=", "==", "!=",
-        "<", "<=", ">", ">=", "&&", "||", "!", "~", "@", "->", "=>", "::", "#", "?", "\\",
-        "λ", "⬡", "日本語", "🦀", "\0",
+        "a",
+        "z",
+        "0",
+        "9",
+        "_",
+        " ",
+        "\t",
+        "\n",
+        "\r\n",
+        "\"",
+        "'",
+        "/",
+        "//",
+        "/*",
+        "*/",
+        "{",
+        "}",
+        "(",
+        ")",
+        "[",
+        "]",
+        ";",
+        ":",
+        ",",
+        ".",
+        "+",
+        "-",
+        "*",
+        "%",
+        "=",
+        "==",
+        "!=",
+        "<",
+        "<=",
+        ">",
+        ">=",
+        "&&",
+        "||",
+        "!",
+        "~",
+        "@",
+        "->",
+        "=>",
+        "::",
+        "#",
+        "?",
+        "\\",
+        "λ",
+        "⬡",
+        "日本語",
+        "🦀",
+        "\0",
     ];
     let mut rng = XorShift64::new(0x2800_1e4e_5eed);
     for _ in 0..400 {
@@ -96,11 +144,61 @@ fn fuzz_lexer_random_ascii_and_utf8_never_panics() {
 #[test]
 fn fuzz_parser_token_soup_and_nested_delimiters_never_panics() {
     let vocab: &[&str] = &[
-        "forge", "let", "~", "give", "given", "else", "while", "zone", "ward", "draw",
-        "match", "form", "enum", "trait", "impl", "raw", "proof", "true", "false",
-        "int", "i32", "bool", "str", "f64", "!io", "!alloc", "@requires", "@ensures",
-        "main", "x", "y", "0", "1", "42", "\"hi\"", "{", "}", "(", ")", "[", "]",
-        ";", ":", ",", "->", "=", "+", "-", "*", "/", "==", "<=", "&&", "||", "\n",
+        "forge",
+        "let",
+        "~",
+        "give",
+        "given",
+        "else",
+        "while",
+        "zone",
+        "ward",
+        "draw",
+        "match",
+        "form",
+        "enum",
+        "trait",
+        "impl",
+        "raw",
+        "proof",
+        "true",
+        "false",
+        "int",
+        "i32",
+        "bool",
+        "str",
+        "f64",
+        "!io",
+        "!alloc",
+        "@requires",
+        "@ensures",
+        "main",
+        "x",
+        "y",
+        "0",
+        "1",
+        "42",
+        "\"hi\"",
+        "{",
+        "}",
+        "(",
+        ")",
+        "[",
+        "]",
+        ";",
+        ":",
+        ",",
+        "->",
+        "=",
+        "+",
+        "-",
+        "*",
+        "/",
+        "==",
+        "<=",
+        "&&",
+        "||",
+        "\n",
     ];
     let mut rng = XorShift64::new(0x2800_ba5e_f00d);
     for _ in 0..250 {
@@ -117,12 +215,18 @@ fn fuzz_parser_token_soup_and_nested_delimiters_never_panics() {
     for depth in [16usize, 32, 48] {
         let open_parens = "(".repeat(depth);
         let close_parens = ")".repeat(depth);
-        let expr_prog = format!("forge main() -> int {{ give {}42{}; }}", open_parens, close_parens);
+        let expr_prog = format!(
+            "forge main() -> int {{ give {}42{}; }}",
+            open_parens, close_parens
+        );
         run_frontend_no_panic(&expr_prog);
 
         let open_braces = "{ ".repeat(depth);
         let close_braces = " }".repeat(depth);
-        let block_prog = format!("forge main() -> int {{ {}let x = 1;{} give 0; }}", open_braces, close_braces);
+        let block_prog = format!(
+            "forge main() -> int {{ {}let x = 1;{} give 0; }}",
+            open_braces, close_braces
+        );
         run_frontend_no_panic(&block_prog);
     }
 }

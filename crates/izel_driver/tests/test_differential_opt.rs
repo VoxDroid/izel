@@ -371,7 +371,6 @@ forge main() -> i32 {
     );
 }
 
-
 #[test]
 fn diff_opt_zone_arena_and_mutability() {
     let src = r#"
