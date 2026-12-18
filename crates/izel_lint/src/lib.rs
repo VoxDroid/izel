@@ -459,10 +459,12 @@ impl Lint<ast::Module> for SnakeCaseForgeLint {
                             "W0001",
                             format!("forge '{}' should use snake_case naming", f.name),
                         )
-                        .with_labels(vec![izel_diagnostics::primary_label(
-                            f.name_span,
-                            format!("consider renaming to '{}'", to_snake_case(&f.name)),
-                        )]),
+                        .with_labels(vec![
+                            izel_diagnostics::primary_label(
+                                f.name_span,
+                                format!("consider renaming to '{}'", to_snake_case(&f.name)),
+                            ),
+                        ]),
                     );
                 }
             }
@@ -625,10 +627,9 @@ impl SelfAssignLint {
                             "W0006",
                             format!("redundant self-assignment to '{lhs}'"),
                         )
-                        .with_labels(vec![izel_diagnostics::primary_label(
-                            *span,
-                            "redundant self-assignment",
-                        )]),
+                        .with_labels(vec![
+                            izel_diagnostics::primary_label(*span, "redundant self-assignment"),
+                        ]),
                     );
                 }
             }
@@ -860,10 +861,14 @@ impl Lint<ast::Module> for UnusedVariableLint {
                                 "W0009",
                                 format!("unused local variable '{name}'"),
                             )
-                            .with_labels(vec![izel_diagnostics::primary_label(
-                                span,
-                                format!("unused variable; prefix with '_{name}' if intentional"),
-                            )]),
+                            .with_labels(vec![
+                                izel_diagnostics::primary_label(
+                                    span,
+                                    format!(
+                                        "unused variable; prefix with '_{name}' if intentional"
+                                    ),
+                                ),
+                            ]),
                         );
                     }
                 }
@@ -1121,9 +1126,7 @@ impl Lint<ast::Module> for OverSpecifiedEffectLint {
             // If the body calls an arbitrary user function we cannot statically prove its effects
             // without interprocedural analysis — unless the body makes NO calls at all or only
             // calls known stdlib effect primitives that do not match the declared effect.
-            let has_opaque_call = calls
-                .iter()
-                .any(|c| !Self::is_known_builtin_effect_call(c));
+            let has_opaque_call = calls.iter().any(|c| !Self::is_known_builtin_effect_call(c));
 
             for effect in &f.effects {
                 let eff = effect.to_ascii_lowercase();
@@ -1143,10 +1146,12 @@ impl Lint<ast::Module> for OverSpecifiedEffectLint {
                                 f.name, effect
                             ),
                         )
-                        .with_labels(vec![izel_diagnostics::primary_label(
-                            f.name_span,
-                            format!("effect '{effect}' is not exercised in body"),
-                        )]),
+                        .with_labels(vec![
+                            izel_diagnostics::primary_label(
+                                f.name_span,
+                                format!("effect '{effect}' is not exercised in body"),
+                            ),
+                        ]),
                     );
                 }
             }
@@ -1169,7 +1174,11 @@ pub fn collect_fixits(module: &ast::Module, source: &str) -> Vec<Fixit> {
         if tok.kind == TokenKind::Ident {
             let lo = tok.span.lo.0 as usize;
             let hi = tok.span.hi.0 as usize;
-            if lo < hi && hi <= source.len() && source.is_char_boundary(lo) && source.is_char_boundary(hi) {
+            if lo < hi
+                && hi <= source.len()
+                && source.is_char_boundary(lo)
+                && source.is_char_boundary(hi)
+            {
                 ident_tokens.push((source[lo..hi].to_string(), tok.span));
             }
         }
@@ -1186,7 +1195,8 @@ pub fn collect_fixits(module: &ast::Module, source: &str) -> Vec<Fixit> {
                     return;
                 }
                 let target = to_snake_case(&f.name);
-                if existing_idents.contains(target.as_str()) || !seen_targets.insert(target.clone()) {
+                if existing_idents.contains(target.as_str()) || !seen_targets.insert(target.clone())
+                {
                     return;
                 }
                 let edits: Vec<TextEdit> = ident_tokens

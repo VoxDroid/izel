@@ -3385,10 +3385,9 @@ impl Backend {
         if !typeck.diagnostics.is_empty() {
             for diag in &typeck.diagnostics {
                 let range = Self::lsp_diagnostic_range(&diag.labels, source);
-                let code = diag
-                    .code
-                    .clone()
-                    .unwrap_or_else(|| izel_diagnostics::infer_error_code(&diag.message).to_string());
+                let code = diag.code.clone().unwrap_or_else(|| {
+                    izel_diagnostics::infer_error_code(&diag.message).to_string()
+                });
 
                 diagnostics.push(Diagnostic {
                     range,
@@ -6363,10 +6362,26 @@ forge use_it() -> i32 { helper_fn(1) }"
                 _ => None,
             })
             .collect();
-        assert!(codes.iter().any(|c| c == "W0001"), "expected W0001 in {:?}", codes);
-        assert!(codes.iter().any(|c| c == "W0009"), "expected W0009 in {:?}", codes);
-        assert!(codes.iter().any(|c| c == "W0010"), "expected W0010 in {:?}", codes);
-        assert!(codes.iter().any(|c| c == "W0011"), "expected W0011 in {:?}", codes);
+        assert!(
+            codes.iter().any(|c| c == "W0001"),
+            "expected W0001 in {:?}",
+            codes
+        );
+        assert!(
+            codes.iter().any(|c| c == "W0009"),
+            "expected W0009 in {:?}",
+            codes
+        );
+        assert!(
+            codes.iter().any(|c| c == "W0010"),
+            "expected W0010 in {:?}",
+            codes
+        );
+        assert!(
+            codes.iter().any(|c| c == "W0011"),
+            "expected W0011 in {:?}",
+            codes
+        );
 
         let params = CodeActionParams {
             text_document: TextDocumentIdentifier { uri: uri.clone() },
@@ -6388,17 +6403,23 @@ forge use_it() -> i32 { helper_fn(1) }"
             })
             .collect();
         assert!(
-            titles.iter().any(|t| t.contains("[W0001]") && t.contains("my_helper")),
+            titles
+                .iter()
+                .any(|t| t.contains("[W0001]") && t.contains("my_helper")),
             "expected W0001 multi-edit QuickFix in {:?}",
             titles
         );
         assert!(
-            titles.iter().any(|t| t.contains("[W0009]") && t.contains("unused_x")),
+            titles
+                .iter()
+                .any(|t| t.contains("[W0009]") && t.contains("unused_x")),
             "expected W0009 QuickFix in {:?}",
             titles
         );
         assert!(
-            titles.iter().any(|t| t.contains("[W0010]") && t.contains("helper_mod")),
+            titles
+                .iter()
+                .any(|t| t.contains("[W0010]") && t.contains("helper_mod")),
             "expected W0010 QuickFix in {:?}",
             titles
         );

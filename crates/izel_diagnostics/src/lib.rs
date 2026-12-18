@@ -279,14 +279,19 @@ pub fn infer_error_code(msg: &str) -> &'static str {
         "E0404"
     } else if lower.contains("effect") || lower.contains("using(") || lower.contains("using (") {
         "E0307"
-    } else if lower.contains("contract") || lower.contains("@requires") || lower.contains("@ensures")
+    } else if lower.contains("contract")
+        || lower.contains("@requires")
+        || lower.contains("@ensures")
     {
         "E0308"
     } else if lower.contains("witness") || lower.contains("refinement") {
         "E0309"
     } else if lower.contains("generic") || lower.contains("weave") || lower.contains("trait") {
         "E0310"
-    } else if lower.contains("argument") || lower.contains("arity") || lower.contains("expects") && lower.contains("arg") {
+    } else if lower.contains("argument")
+        || lower.contains("arity")
+        || lower.contains("expects") && lower.contains("arg")
+    {
         "E0303"
     } else if lower.contains("return") || lower.contains("give") {
         "E0305"
@@ -345,11 +350,7 @@ impl Fixit {
         }
     }
 
-    pub fn multi(
-        title: impl Into<String>,
-        code: impl Into<String>,
-        edits: Vec<TextEdit>,
-    ) -> Self {
+    pub fn multi(title: impl Into<String>, code: impl Into<String>, edits: Vec<TextEdit>) -> Self {
         Self {
             title: title.into(),
             code: code.into(),

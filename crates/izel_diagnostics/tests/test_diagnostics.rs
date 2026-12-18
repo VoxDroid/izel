@@ -101,5 +101,8 @@ fn diagnostic_catalog_and_fixits_work() {
             },
         ],
     );
-    assert_eq!(apply_fixit(source, &fixit), "forge my_func() { my_func(); }");
+    assert_eq!(
+        apply_fixit(source, &fixit),
+        "forge my_func() { my_func(); }"
+    );
 }

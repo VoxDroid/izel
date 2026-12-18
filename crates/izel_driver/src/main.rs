@@ -22,12 +22,20 @@ fn main() -> Result<()> {
 
     if let Some(code) = &session.options.explain {
         if let Some(entry) = izel_diagnostics::lookup_code(code) {
-            println!("{} [{}]: {}", entry.code, entry.category.as_str(), entry.title);
+            println!(
+                "{} [{}]: {}",
+                entry.code,
+                entry.category.as_str(),
+                entry.title
+            );
             println!();
             println!("{}", entry.explanation);
             return Ok(());
         }
-        anyhow::bail!("Unknown diagnostic code '{}'. Try e.g. E0301 or W0009.", code);
+        anyhow::bail!(
+            "Unknown diagnostic code '{}'. Try e.g. E0301 or W0009.",
+            code
+        );
     }
 
     if !matches!(

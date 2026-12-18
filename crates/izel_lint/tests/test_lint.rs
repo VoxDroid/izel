@@ -374,7 +374,11 @@ forge main() -> i32 {
         .iter()
         .find(|f| f.code == "W0001")
         .expect("expected W0001 multi-edit fixit");
-    assert_eq!(rename.edits.len(), 2, "should rename both declaration and call site");
+    assert_eq!(
+        rename.edits.len(),
+        2,
+        "should rename both declaration and call site"
+    );
     let renamed = apply_fixit(src, rename);
     assert!(renamed.contains("forge compute_val("));
     assert!(renamed.contains("give compute_val(41);"));
@@ -486,7 +490,10 @@ forge collide_name() -> i32 { give 4; }
         .map(|f| f.title.as_str())
         .collect();
     assert_eq!(
-        w0001_titles.iter().filter(|t| t.contains("MyHelper")).count(),
+        w0001_titles
+            .iter()
+            .filter(|t| t.contains("MyHelper"))
+            .count(),
         1,
         "MyHelper must only produce one deduplicated W0001 fixit: {:?}",
         w0001_titles

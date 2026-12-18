@@ -928,11 +928,26 @@ fn debug_flag_emits_dwarf_metadata_in_llvm_ir_and_object_file() {
         String::from_utf8_lossy(&ir_out.stderr)
     );
     let ir_stdout = String::from_utf8_lossy(&ir_out.stdout);
-    assert!(ir_stdout.contains("!llvm.dbg.cu"), "missing !llvm.dbg.cu in IR");
-    assert!(ir_stdout.contains("!DICompileUnit"), "missing !DICompileUnit in IR");
-    assert!(ir_stdout.contains("!DISubprogram"), "missing !DISubprogram in IR");
-    assert!(ir_stdout.contains("!DILocation"), "missing !DILocation in IR");
-    assert!(ir_stdout.contains("Dwarf Version"), "missing Dwarf Version flag in IR");
+    assert!(
+        ir_stdout.contains("!llvm.dbg.cu"),
+        "missing !llvm.dbg.cu in IR"
+    );
+    assert!(
+        ir_stdout.contains("!DICompileUnit"),
+        "missing !DICompileUnit in IR"
+    );
+    assert!(
+        ir_stdout.contains("!DISubprogram"),
+        "missing !DISubprogram in IR"
+    );
+    assert!(
+        ir_stdout.contains("!DILocation"),
+        "missing !DILocation in IR"
+    );
+    assert!(
+        ir_stdout.contains("Dwarf Version"),
+        "missing Dwarf Version flag in IR"
+    );
     assert!(
         ir_stdout.contains("Debug Info Version"),
         "missing Debug Info Version flag in IR"

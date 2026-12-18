@@ -3,8 +3,8 @@
 use inkwell::basic_block::BasicBlock as LlvmBasicBlock;
 use inkwell::context::Context;
 use inkwell::debug_info::{
-    AsDIScope, DICompileUnit, DIFile, DILocation, DISubprogram, DIType, DWARFEmissionKind,
-    DWARFSourceLanguage, DebugInfoBuilder, DIFlags, DIFlagsConstants,
+    AsDIScope, DICompileUnit, DIFile, DIFlags, DIFlagsConstants, DILocation, DISubprogram, DIType,
+    DWARFEmissionKind, DWARFSourceLanguage, DebugInfoBuilder,
 };
 use inkwell::module::{FlagBehavior, Module};
 use inkwell::values::{FunctionValue, PointerValue};
@@ -176,12 +176,9 @@ impl<'ctx> DebugEmitter<'ctx> {
             .iter()
             .filter_map(|t| self.di_type_for(t))
             .collect();
-        let subroutine_type = self.dibuilder.create_subroutine_type(
-            self.file,
-            di_ret,
-            &di_params,
-            DIFlags::ZERO,
-        );
+        let subroutine_type =
+            self.dibuilder
+                .create_subroutine_type(self.file, di_ret, &di_params, DIFlags::ZERO);
         let subprogram = self.dibuilder.create_function(
             self.file.as_debug_info_scope(),
             izel_name,
