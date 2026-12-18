@@ -60,3 +60,46 @@ fn builders_and_rendering_work() {
     bag.clear();
     assert!(bag.is_empty());
 }
+
+#[test]
+fn diagnostic_catalog_and_fixits_work() {
+    use izel_diagnostics::{
+        apply_fixit, error_with_code, infer_error_code, lookup_code, warning_with_code,
+        DiagnosticCategory, Fixit, TextEdit, DIAGNOSTIC_CATALOG,
+    };
+
+    assert!(DIAGNOSTIC_CATALOG.len() >= 30);
+    let e301 = lookup_code("E0301").expect("E0301 should exist");
+    assert_eq!(e301.category, DiagnosticCategory::TypeChecker);
+    let w009 = lookup_code("W0009").expect("W0009 should exist");
+    assert_eq!(w009.category, DiagnosticCategory::Lint);
+    assert!(lookup_code("Z9999").is_none());
+
+    assert_eq!(infer_error_code("use of moved value x"), "E0401");
+    assert_eq!(infer_error_code("effect io not declared"), "E0307");
+    assert_eq!(infer_error_code("undefined identifier foo"), "E0302");
+    assert_eq!(infer_error_code("type mismatch: expected i32"), "E0301");
+
+    let e = error_with_code("E0301", "mismatch");
+    assert_eq!(e.code.as_deref(), Some("E0301"));
+    let w = warning_with_code("W0009", "unused");
+    assert_eq!(w.code.as_deref(), Some("W0009"));
+
+    // Multi-edit fixit applied safely in descending offset order
+    let source = "forge myFunc() { myFunc(); }";
+    let fixit = Fixit::multi(
+        "Rename `myFunc` to `my_func`",
+        "W0001",
+        vec![
+            TextEdit {
+                span: Span::new(BytePos(6), BytePos(12), SourceId(0)),
+                replacement: "my_func".to_string(),
+            },
+            TextEdit {
+                span: Span::new(BytePos(17), BytePos(23), SourceId(0)),
+                replacement: "my_func".to_string(),
+            },
+        ],
+    );
+    assert_eq!(apply_fixit(source, &fixit), "forge my_func() { my_func(); }");
+}

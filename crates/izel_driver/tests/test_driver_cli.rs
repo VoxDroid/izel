@@ -913,3 +913,106 @@ forge main() -> int {
     assert!(stdout.contains("big: 50\n"), "stdout: {stdout}");
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn debug_flag_emits_dwarf_metadata_in_llvm_ir_and_object_file() {
+    let fixture = temp_file(
+        "iz",
+        "forge add_vals(a: i32, b: i32) -> i32 {\n    let sum: i32 = a + b;\n    give sum;\n}\nforge main() -> i32 {\n    give add_vals(20, 22);\n}\n",
+    );
+
+    let ir_out = run_izelc(&["-g", fixture.to_str().unwrap(), "--emit", "llvm-ir"]);
+    assert!(
+        ir_out.status.success(),
+        "izelc -g --emit llvm-ir failed: {}",
+        String::from_utf8_lossy(&ir_out.stderr)
+    );
+    let ir_stdout = String::from_utf8_lossy(&ir_out.stdout);
+    assert!(ir_stdout.contains("!llvm.dbg.cu"), "missing !llvm.dbg.cu in IR");
+    assert!(ir_stdout.contains("!DICompileUnit"), "missing !DICompileUnit in IR");
+    assert!(ir_stdout.contains("!DISubprogram"), "missing !DISubprogram in IR");
+    assert!(ir_stdout.contains("!DILocation"), "missing !DILocation in IR");
+    assert!(ir_stdout.contains("Dwarf Version"), "missing Dwarf Version flag in IR");
+    assert!(
+        ir_stdout.contains("Debug Info Version"),
+        "missing Debug Info Version flag in IR"
+    );
+
+    let obj_path = fixture.with_extension("o");
+    let obj_out = run_izelc(&[
+        "-g",
+        fixture.to_str().unwrap(),
+        "--emit",
+        "obj",
+        "-o",
+        obj_path.to_str().unwrap(),
+    ]);
+    assert!(
+        obj_out.status.success(),
+        "izelc -g --emit obj failed: {}",
+        String::from_utf8_lossy(&obj_out.stderr)
+    );
+    let obj_bytes = fs::read(&obj_path).expect("object file should exist");
+    let obj_lossy = String::from_utf8_lossy(&obj_bytes);
+    assert!(
+        obj_lossy.contains(".debug_info") || obj_lossy.contains("__debug_info"),
+        "compiled object missing DWARF .debug_info section"
+    );
+    assert!(
+        obj_lossy.contains(".debug_line") || obj_lossy.contains("__debug_line"),
+        "compiled object missing DWARF .debug_line section"
+    );
+
+    let _ = fs::remove_file(&obj_path);
+    let _ = fs::remove_file(&fixture);
+}
+
+#[test]
+fn explain_flag_and_json_error_codes_work() {
+    let explain_ok = run_izelc(&["--explain", "E0301"]);
+    assert!(explain_ok.status.success());
+    let stdout = String::from_utf8_lossy(&explain_ok.stdout);
+    assert!(stdout.contains("E0301 [typeck]: Type mismatch"));
+
+    let explain_warn = run_izelc(&["--explain", "W0009"]);
+    assert!(explain_warn.status.success());
+    assert!(String::from_utf8_lossy(&explain_warn.stdout).contains("W0009 [lint]:"));
+
+    let explain_bad = run_izelc(&["--explain", "Z9999"]);
+    assert!(!explain_bad.status.success());
+
+    let bad_fixture = temp_file(
+        "iz",
+        "forge main() -> i32 {\n    let x: i32 = \"not_an_int\";\n    give x;\n}\n",
+    );
+    let json_err = run_izelc(&[bad_fixture.to_str().unwrap(), "--error-format", "json"]);
+    assert!(!json_err.status.success());
+    let stderr = String::from_utf8_lossy(&json_err.stderr);
+    assert!(
+        stderr.contains("\"code\":\"E0"),
+        "expected structured JSON error code, got: {}",
+        stderr
+    );
+    let _ = fs::remove_file(&bad_fixture);
+}
+
+#[test]
+fn fmt_check_flag_detects_unformatted_and_accepts_formatted() {
+    let unformatted = temp_file("iz", "forge main()->i32{give 0;}\n");
+    let check_fail = run_izelc(&["fmt", "--check", unformatted.to_str().unwrap()]);
+    assert!(!check_fail.status.success());
+
+    let fmt_out = run_izelc(&["fmt", unformatted.to_str().unwrap()]);
+    assert!(fmt_out.status.success());
+    let formatted_text = String::from_utf8_lossy(&fmt_out.stdout);
+    let formatted_file = temp_file("iz", &formatted_text);
+    let check_ok = run_izelc(&["fmt", "--check", formatted_file.to_str().unwrap()]);
+    assert!(
+        check_ok.status.success(),
+        "expected formatted output to pass fmt --check, stderr: {}",
+        String::from_utf8_lossy(&check_ok.stderr)
+    );
+
+    let _ = fs::remove_file(&unformatted);
+    let _ = fs::remove_file(&formatted_file);
+}

@@ -1,6 +1,8 @@
 //! LLVM code generation for Izel.
 
+mod debug_info;
 mod sys_runtime;
+pub use debug_info::DebugEmitter;
 pub use sys_runtime::*;
 
 use anyhow::{anyhow, Result};
@@ -1053,6 +1055,7 @@ pub struct Codegen<'ctx, 'a> {
     pub variables: HashMap<String, PointerValue<'ctx>>,
     pub known_shapes: HashSet<String>,
     pub shape_field_indices: HashMap<String, usize>,
+    pub debug_emitter: Option<DebugEmitter<'ctx>>,
 }
 
 pub struct MirCodegen<'ctx, 'a> {
@@ -2284,7 +2287,19 @@ impl<'ctx, 'a> Codegen<'ctx, 'a> {
             variables: HashMap::new(),
             known_shapes: HashSet::new(),
             shape_field_indices: HashMap::new(),
+            debug_emitter: None,
         }
+    }
+
+    /// Enable DWARF debug info emission (`izelc -g`) for this module.
+    pub fn enable_debug_info(&mut self, filename: &str, directory: &str, is_optimized: bool) {
+        self.debug_emitter = Some(DebugEmitter::new(
+            self.context,
+            &self.module,
+            filename,
+            directory,
+            is_optimized,
+        ));
     }
 
     fn collect_shapes_from_items(
@@ -2326,6 +2341,11 @@ impl<'ctx, 'a> Codegen<'ctx, 'a> {
         // Second pass: Generate all bodies
         for item in &module.items {
             self.gen_item(item, mir_bodies)?;
+        }
+
+        if let Some(ref dbg) = self.debug_emitter {
+            self.builder.unset_current_debug_location();
+            dbg.finalize();
         }
         Ok(())
     }
@@ -2397,10 +2417,46 @@ impl<'ctx, 'a> Codegen<'ctx, 'a> {
         }
 
         if let Some(body) = mir_bodies.get(&f.def_id) {
+            let debug_ctx = if let Some(ref dbg) = self.debug_emitter {
+                let (line, col) = DebugEmitter::line_col(self.source, f.span.lo.0);
+                let param_types: Vec<&Type> = f.params.iter().map(|p| &p.ty).collect();
+                let (subprogram, loc) = dbg.attach_function(
+                    self.context,
+                    function,
+                    &f.name,
+                    &gen_name,
+                    line,
+                    col,
+                    &f.ret_type,
+                    &param_types,
+                );
+                self.builder.set_current_debug_location(loc);
+                Some((subprogram, line, col))
+            } else {
+                None
+            };
+
             let mut mir_codegen = MirCodegen::new(self.context, &self.module, &self.builder)
                 .with_known_shapes(self.known_shapes.clone())
                 .with_shape_field_indices(self.shape_field_indices.clone());
             mir_codegen.gen_mir_body(function, body)?;
+
+            if let (Some(ref dbg), Some((subprogram, line, col))) = (&self.debug_emitter, debug_ctx)
+            {
+                if let Some(&entry_bb) = mir_codegen.blocks.get(&body.entry) {
+                    dbg.declare_locals(
+                        self.context,
+                        subprogram,
+                        line,
+                        col,
+                        f.params.len(),
+                        body,
+                        &mir_codegen.locals,
+                        entry_bb,
+                    );
+                }
+                self.builder.unset_current_debug_location();
+            }
         } else if f.body.is_some() {
             // If we have a body but no MIR, it might be an issue or just not lowered yet
             // Execution currently consumes MIR-lowered bodies.

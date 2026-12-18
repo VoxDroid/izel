@@ -26,9 +26,13 @@ pub struct SessionOptions {
     #[arg(short = 'O', long, default_value = "0")]
     pub opt: String,
 
-    /// Emit debug information.
-    #[arg(long)]
+    /// Emit DWARF debug information (-g / --debug).
+    #[arg(short = 'g', long)]
     pub debug: bool,
+
+    /// Explain a structured diagnostic code (e.g. --explain E0301 or W0009).
+    #[arg(long)]
+    pub explain: Option<String>,
 
     /// Exclude standard library.
     #[arg(long)]
@@ -88,6 +92,9 @@ pub enum Command {
     Fmt {
         /// The file to format
         input: PathBuf,
+        /// Check formatting without modifying the file (exits non-zero if unformatted)
+        #[arg(long)]
+        check: bool,
     },
     /// Start the language server
     Lsp,
