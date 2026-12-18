@@ -553,8 +553,8 @@ mod tests {
 
     #[test]
     fn test_v0292_cache_100_percent_coverage() {
-        let h1 = Sha256::digest_hex(&vec![b'a'; 128]);
-        let h2 = Sha256::digest_hex(&vec![b'b'; 60]);
+        let h1 = Sha256::digest_hex(&[b'a'; 128]);
+        let h2 = Sha256::digest_hex(&[b'b'; 60]);
         assert_eq!(h1.len(), 64);
         assert_eq!(h2.len(), 64);
 
