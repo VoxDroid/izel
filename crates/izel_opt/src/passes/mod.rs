@@ -9,6 +9,7 @@ mod gvn;
 mod inline;
 mod iter_fuse;
 mod licm;
+mod sccp;
 mod sroa;
 mod tco;
 
@@ -23,5 +24,6 @@ pub use gvn::GvnPass;
 pub use inline::InlinePass;
 pub use iter_fuse::IterFusePass;
 pub use licm::LicmPass;
+pub use sccp::SccpPass;
 pub use sroa::SroaPass;
 pub use tco::TcoPass;

@@ -1,0 +1,751 @@
+use std::collections::{HashMap, HashSet};
+
+use izel_mir::{
+    BinOp, BlockId, Constant, ControlFlow, Instruction, Local, MirBody, Operand, Rvalue,
+    Terminator, UnOp,
+};
+use crate::pass::Pass;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum ConstVal {
+    Int(i128),
+    Bool(bool),
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Lattice {
+    Top,
+    Const(ConstVal),
+    Overdefined,
+}
+
+impl Lattice {
+    fn meet(self, other: Self) -> Self {
+        match (self, other) {
+            (Lattice::Top, x) | (x, Lattice::Top) => x,
+            (Lattice::Const(a), Lattice::Const(b)) if a == b => Lattice::Const(a),
+            _ => Lattice::Overdefined,
+        }
+    }
+}
+
+/// Sound Sparse Conditional Constant Propagation (SCCP) pass for MIR.
+///
+/// Combines lattice-based constant propagation across single-definition (SSA) locals,
+/// `Phi` nodes, and conditional `SwitchInt` branches in a single fixed-point analysis:
+/// - Function parameters (`1..=arg_count`), address-taken locals (`Rvalue::Ref`),
+///   `Call` destinations, and multi-definition locals are conservatively `Overdefined`.
+/// - `Phi` nodes only merge values from **executable** incoming CFG edges.
+/// - Constant `SwitchInt` discriminants fold to `Terminator::Goto(target)` and prune
+///   non-taken CFG edges; single-executable-edge `Phi` nodes collapse to `Assign`.
+pub struct SccpPass;
+
+impl SccpPass {
+    fn collect_non_ssa_locals(body: &MirBody) -> HashSet<Local> {
+        let mut non_ssa = HashSet::new();
+        let mut def_counts: HashMap<Local, usize> = HashMap::new();
+
+        // Parameters 1..=arg_count enter with unknown runtime values.
+        for idx in 1..=body.arg_count {
+            non_ssa.insert(Local(idx));
+        }
+
+        for bid in body.blocks.node_indices() {
+            for inst in &body.blocks[bid].instructions {
+                match inst {
+                    Instruction::Assign(dst, rv) => {
+                        *def_counts.entry(*dst).or_insert(0) += 1;
+                        if let Rvalue::Ref(local, _) = rv {
+                            non_ssa.insert(*local);
+                        }
+                    }
+                    Instruction::Phi(dst, _) => {
+                        *def_counts.entry(*dst).or_insert(0) += 1;
+                    }
+                    Instruction::Call(dst, _, _) => {
+                        if let Some(d) = dst {
+                            non_ssa.insert(*d);
+                            *def_counts.entry(*d).or_insert(0) += 1;
+                        }
+                    }
+                    _ => {}
+                }
+            }
+        }
+
+        for (local, count) in def_counts {
+            if count > 1 {
+                non_ssa.insert(local);
+            }
+        }
+
+        non_ssa
+    }
+
+    fn int_prim_info(body: &MirBody, local: Local) -> Option<(u32, bool)> {
+        let data = body.locals.get(local.0)?;
+        Some((data.int_bit_width()?, !data.is_unsigned_integer()))
+    }
+
+    fn wrap_int(v: i128, bits: u32, signed: bool) -> i128 {
+        match (bits, signed) {
+            (8, true) => (v as i8) as i128,
+            (16, true) => (v as i16) as i128,
+            (32, true) => (v as i32) as i128,
+            (64, true) => (v as i64) as i128,
+            (128, true) => v,
+            (8, false) => (v as u8) as i128,
+            (16, false) => (v as u16) as i128,
+            (32, false) => (v as u32) as i128,
+            (64, false) => (v as u64) as i128,
+            (128, false) => v,
+            _ => v,
+        }
+    }
+
+    fn signed_min(bits: u32) -> i128 {
+        match bits {
+            8 => i8::MIN as i128,
+            16 => i16::MIN as i128,
+            32 => i32::MIN as i128,
+            64 => i64::MIN as i128,
+            _ => i128::MIN,
+        }
+    }
+
+    fn eval_operand(op: &Operand, lattice: &HashMap<Local, Lattice>) -> Lattice {
+        match op {
+            Operand::Constant(Constant::Int(v)) => Lattice::Const(ConstVal::Int(*v)),
+            Operand::Constant(Constant::Bool(b)) => Lattice::Const(ConstVal::Bool(*b)),
+            Operand::Constant(_) => Lattice::Overdefined,
+            Operand::Copy(local) | Operand::Move(local) => {
+                *lattice.get(local).unwrap_or(&Lattice::Top)
+            }
+        }
+    }
+
+    fn eval_unary(
+        op: UnOp,
+        inner: Lattice,
+        body: &MirBody,
+        dst: Local,
+    ) -> Lattice {
+        match inner {
+            Lattice::Top => Lattice::Top,
+            Lattice::Overdefined => Lattice::Overdefined,
+            Lattice::Const(ConstVal::Bool(b)) => match op {
+                UnOp::Not => Lattice::Const(ConstVal::Bool(!b)),
+                UnOp::Neg => Lattice::Overdefined,
+            },
+            Lattice::Const(ConstVal::Int(v)) => {
+                let Some((bits, signed)) = Self::int_prim_info(body, dst) else {
+                    return Lattice::Overdefined;
+                };
+                let w = Self::wrap_int(v, bits, signed);
+                match op {
+                    UnOp::Neg => Lattice::Const(ConstVal::Int(Self::wrap_int(
+                        w.wrapping_neg(),
+                        bits,
+                        signed,
+                    ))),
+                    UnOp::Not => Lattice::Const(ConstVal::Int(Self::wrap_int(!w, bits, signed))),
+                }
+            }
+        }
+    }
+
+    fn eval_binary(
+        op: BinOp,
+        lhs: Lattice,
+        rhs: Lattice,
+        body: &MirBody,
+        dst: Local,
+        lhs_op: &Operand,
+    ) -> Lattice {
+        if matches!(lhs, Lattice::Overdefined) || matches!(rhs, Lattice::Overdefined) {
+            return Lattice::Overdefined;
+        }
+        let (Lattice::Const(lv), Lattice::Const(rv)) = (lhs, rhs) else {
+            return Lattice::Top;
+        };
+
+        match (lv, rv) {
+            (ConstVal::Bool(a), ConstVal::Bool(b)) => match op {
+                BinOp::Eq => Lattice::Const(ConstVal::Bool(a == b)),
+                BinOp::Ne => Lattice::Const(ConstVal::Bool(a != b)),
+                BinOp::BitAnd => Lattice::Const(ConstVal::Bool(a && b)),
+                BinOp::BitOr => Lattice::Const(ConstVal::Bool(a || b)),
+                BinOp::BitXor => Lattice::Const(ConstVal::Bool(a ^ b)),
+                _ => Lattice::Overdefined,
+            },
+            (ConstVal::Int(a), ConstVal::Int(b)) => {
+                // For comparisons, infer width/signedness from lhs local if available, else default i32.
+                let (bits, signed) = match op {
+                    BinOp::Eq | BinOp::Ne | BinOp::Lt | BinOp::Le | BinOp::Gt | BinOp::Ge => {
+                        match lhs_op {
+                            Operand::Copy(l) | Operand::Move(l) => {
+                                Self::int_prim_info(body, *l).unwrap_or((32, true))
+                            }
+                            _ => (32, true),
+                        }
+                    }
+                    _ => match Self::int_prim_info(body, dst) {
+                        Some(info) => info,
+                        None => return Lattice::Overdefined,
+                    },
+                };
+
+                let wa = Self::wrap_int(a, bits, signed);
+                let wb = Self::wrap_int(b, bits, signed);
+
+                match op {
+                    BinOp::Add => {
+                        Lattice::Const(ConstVal::Int(Self::wrap_int(wa.wrapping_add(wb), bits, signed)))
+                    }
+                    BinOp::Sub => {
+                        Lattice::Const(ConstVal::Int(Self::wrap_int(wa.wrapping_sub(wb), bits, signed)))
+                    }
+                    BinOp::Mul => {
+                        Lattice::Const(ConstVal::Int(Self::wrap_int(wa.wrapping_mul(wb), bits, signed)))
+                    }
+                    BinOp::Div => {
+                        if wb == 0 || (signed && wa == Self::signed_min(bits) && wb == -1) {
+                            Lattice::Overdefined
+                        } else if signed {
+                            Lattice::Const(ConstVal::Int(Self::wrap_int(wa / wb, bits, true)))
+                        } else {
+                            let res = ((wa as u128) / (wb as u128)) as i128;
+                            Lattice::Const(ConstVal::Int(Self::wrap_int(res, bits, false)))
+                        }
+                    }
+                    BinOp::Rem => {
+                        if wb == 0 || (signed && wa == Self::signed_min(bits) && wb == -1) {
+                            Lattice::Overdefined
+                        } else if signed {
+                            Lattice::Const(ConstVal::Int(Self::wrap_int(wa % wb, bits, true)))
+                        } else {
+                            let res = ((wa as u128) % (wb as u128)) as i128;
+                            Lattice::Const(ConstVal::Int(Self::wrap_int(res, bits, false)))
+                        }
+                    }
+                    BinOp::BitAnd => {
+                        Lattice::Const(ConstVal::Int(Self::wrap_int(wa & wb, bits, signed)))
+                    }
+                    BinOp::BitOr => {
+                        Lattice::Const(ConstVal::Int(Self::wrap_int(wa | wb, bits, signed)))
+                    }
+                    BinOp::BitXor => {
+                        Lattice::Const(ConstVal::Int(Self::wrap_int(wa ^ wb, bits, signed)))
+                    }
+                    BinOp::Shl => {
+                        let sh = (wb as u32) & (bits - 1);
+                        Lattice::Const(ConstVal::Int(Self::wrap_int(wa.wrapping_shl(sh), bits, signed)))
+                    }
+                    BinOp::Shr => {
+                        let sh = (wb as u32) & (bits - 1);
+                        let res = if signed {
+                            wa.wrapping_shr(sh)
+                        } else {
+                            ((wa as u128).wrapping_shr(sh)) as i128
+                        };
+                        Lattice::Const(ConstVal::Int(Self::wrap_int(res, bits, signed)))
+                    }
+                    BinOp::Eq => Lattice::Const(ConstVal::Bool(wa == wb)),
+                    BinOp::Ne => Lattice::Const(ConstVal::Bool(wa != wb)),
+                    BinOp::Lt => Lattice::Const(ConstVal::Bool(if signed {
+                        wa < wb
+                    } else {
+                        (wa as u128) < (wb as u128)
+                    })),
+                    BinOp::Le => Lattice::Const(ConstVal::Bool(if signed {
+                        wa <= wb
+                    } else {
+                        (wa as u128) <= (wb as u128)
+                    })),
+                    BinOp::Gt => Lattice::Const(ConstVal::Bool(if signed {
+                        wa > wb
+                    } else {
+                        (wa as u128) > (wb as u128)
+                    })),
+                    BinOp::Ge => Lattice::Const(ConstVal::Bool(if signed {
+                        wa >= wb
+                    } else {
+                        (wa as u128) >= (wb as u128)
+                    })),
+                }
+            }
+            _ => Lattice::Overdefined,
+        }
+    }
+
+    fn const_to_switch_key(c: ConstVal) -> u128 {
+        match c {
+            ConstVal::Bool(b) => u128::from(b),
+            ConstVal::Int(v) => v as u128,
+        }
+    }
+
+    fn const_to_operand(c: ConstVal) -> Operand {
+        match c {
+            ConstVal::Int(v) => Operand::Constant(Constant::Int(v)),
+            ConstVal::Bool(b) => Operand::Constant(Constant::Bool(b)),
+        }
+    }
+
+    fn substitute_operand(op: &mut Operand, lattice: &HashMap<Local, Lattice>) -> bool {
+        if let Operand::Copy(local) = *op {
+            if let Some(Lattice::Const(c)) = lattice.get(&local) {
+                *op = Self::const_to_operand(*c);
+                return true;
+            }
+        }
+        false
+    }
+}
+
+impl Pass<MirBody> for SccpPass {
+    fn name(&self) -> &'static str {
+        "sccp"
+    }
+
+    fn run(&self, body: &mut MirBody) -> bool {
+        if body.blocks.node_count() == 0 {
+            return false;
+        }
+
+        let non_ssa = Self::collect_non_ssa_locals(body);
+        let mut lattice: HashMap<Local, Lattice> = HashMap::new();
+        for &l in &non_ssa {
+            lattice.insert(l, Lattice::Overdefined);
+        }
+
+        let mut reachable_blocks: HashSet<BlockId> = HashSet::new();
+        let mut exec_edges: HashSet<(BlockId, BlockId)> = HashSet::new();
+        reachable_blocks.insert(body.entry);
+
+        // Fixed-point propagation over reachable blocks, executable edges, and SSA lattice values.
+        const MAX_ITERS: usize = 64;
+        for _ in 0..MAX_ITERS {
+            let mut iter_changed = false;
+            let current_blocks: Vec<BlockId> = reachable_blocks.iter().copied().collect();
+
+            for bid in current_blocks {
+                // 1. Evaluate instructions in reachable block.
+                for inst in &body.blocks[bid].instructions {
+                    match inst {
+                        Instruction::Phi(dst, incoming) => {
+                            if non_ssa.contains(dst) {
+                                continue;
+                            }
+                            let mut val = Lattice::Top;
+                            for (pred, src) in incoming {
+                                if exec_edges.contains(&(*pred, bid)) {
+                                    let src_val = *lattice.get(src).unwrap_or(&Lattice::Top);
+                                    val = val.meet(src_val);
+                                }
+                            }
+                            let prev = *lattice.get(dst).unwrap_or(&Lattice::Top);
+                            let next = prev.meet(val);
+                            if next != prev {
+                                lattice.insert(*dst, next);
+                                iter_changed = true;
+                            }
+                        }
+                        Instruction::Assign(dst, rv) => {
+                            if non_ssa.contains(dst) {
+                                continue;
+                            }
+                            let val = match rv {
+                                Rvalue::Use(op) => Self::eval_operand(op, &lattice),
+                                Rvalue::Unary(op, inner) => {
+                                    let iv = Self::eval_operand(inner, &lattice);
+                                    Self::eval_unary(*op, iv, body, *dst)
+                                }
+                                Rvalue::Binary(op, lhs, rhs) => {
+                                    let lv = Self::eval_operand(lhs, &lattice);
+                                    let rv = Self::eval_operand(rhs, &lattice);
+                                    Self::eval_binary(*op, lv, rv, body, *dst, lhs)
+                                }
+                                Rvalue::Ref(_, _) => Lattice::Overdefined,
+                            };
+                            let prev = *lattice.get(dst).unwrap_or(&Lattice::Top);
+                            let next = prev.meet(val);
+                            if next != prev {
+                                lattice.insert(*dst, next);
+                                iter_changed = true;
+                            }
+                        }
+                        _ => {}
+                    }
+                }
+
+                // 2. Evaluate terminator to discover executable CFG edges.
+                if let Some(term) = &body.blocks[bid].terminator {
+                    match term {
+                        Terminator::Goto(target) => {
+                            if exec_edges.insert((bid, *target)) {
+                                iter_changed = true;
+                            }
+                            if reachable_blocks.insert(*target) {
+                                iter_changed = true;
+                            }
+                        }
+                        Terminator::SwitchInt(discr, targets, otherwise) => {
+                            match Self::eval_operand(discr, &lattice) {
+                                Lattice::Const(c) => {
+                                    let key = Self::const_to_switch_key(c);
+                                    let chosen = targets
+                                        .iter()
+                                        .find(|(v, _)| *v == key)
+                                        .map(|(_, t)| *t)
+                                        .unwrap_or(*otherwise);
+                                    if exec_edges.insert((bid, chosen)) {
+                                        iter_changed = true;
+                                    }
+                                    if reachable_blocks.insert(chosen) {
+                                        iter_changed = true;
+                                    }
+                                }
+                                Lattice::Overdefined => {
+                                    for (_, t) in targets {
+                                        if exec_edges.insert((bid, *t)) {
+                                            iter_changed = true;
+                                        }
+                                        if reachable_blocks.insert(*t) {
+                                            iter_changed = true;
+                                        }
+                                    }
+                                    if exec_edges.insert((bid, *otherwise)) {
+                                        iter_changed = true;
+                                    }
+                                    if reachable_blocks.insert(*otherwise) {
+                                        iter_changed = true;
+                                    }
+                                }
+                                Lattice::Top => {}
+                            }
+                        }
+                        Terminator::Return(_) | Terminator::Abort => {}
+                    }
+                }
+            }
+
+            if !iter_changed {
+                break;
+            }
+        }
+
+        // Conservative safety check: if any reachable SwitchInt still has a Top discriminant
+        // (e.g. from an uninitialized local), bail out of CFG pruning to avoid dropping live paths.
+        let mut has_unresolved_switch = false;
+        for &bid in &reachable_blocks {
+            if let Some(Terminator::SwitchInt(discr, _, _)) = &body.blocks[bid].terminator {
+                if matches!(Self::eval_operand(discr, &lattice), Lattice::Top) {
+                    has_unresolved_switch = true;
+                    break;
+                }
+            }
+        }
+        if has_unresolved_switch {
+            return false;
+        }
+
+        // Rewrite phase: substitute proven constants and fold constant SwitchInt / single-edge Phi.
+        let mut changed = false;
+        let reachable_list: Vec<BlockId> = reachable_blocks.iter().copied().collect();
+
+        for bid in reachable_list {
+            let insts = &mut body.blocks[bid].instructions;
+            for inst in insts.iter_mut() {
+                match inst {
+                    Instruction::Phi(dst, incoming) => {
+                        let orig_len = incoming.len();
+                        incoming.retain(|(pred, _)| exec_edges.contains(&(*pred, bid)));
+                        if incoming.len() != orig_len {
+                            changed = true;
+                        }
+                        if incoming.len() == 1 {
+                            let src = incoming[0].1;
+                            let replacement = match lattice.get(&src) {
+                                Some(Lattice::Const(c)) => Self::const_to_operand(*c),
+                                _ => Operand::Copy(src),
+                            };
+                            *inst = Instruction::Assign(*dst, Rvalue::Use(replacement));
+                            changed = true;
+                        } else if let Some(Lattice::Const(c)) = lattice.get(dst) {
+                            *inst =
+                                Instruction::Assign(*dst, Rvalue::Use(Self::const_to_operand(*c)));
+                            changed = true;
+                        }
+                    }
+                    Instruction::Assign(dst, rv) => {
+                        // Do not rewrite the constant-defining assignment to itself if already constant.
+                        if let Some(Lattice::Const(c)) = lattice.get(dst) {
+                            let desired = Rvalue::Use(Self::const_to_operand(*c));
+                            if *rv != desired {
+                                *rv = desired;
+                                changed = true;
+                            }
+                            continue;
+                        }
+                        match rv {
+                            Rvalue::Use(op) | Rvalue::Unary(_, op) => {
+                                if Self::substitute_operand(op, &lattice) {
+                                    changed = true;
+                                }
+                            }
+                            Rvalue::Binary(_, lhs, rhs) => {
+                                if Self::substitute_operand(lhs, &lattice) {
+                                    changed = true;
+                                }
+                                if Self::substitute_operand(rhs, &lattice) {
+                                    changed = true;
+                                }
+                            }
+                            Rvalue::Ref(_, _) => {}
+                        }
+                    }
+                    Instruction::Call(_, _, args) => {
+                        for arg in args.iter_mut() {
+                            if Self::substitute_operand(arg, &lattice) {
+                                changed = true;
+                            }
+                        }
+                    }
+                    Instruction::Assert(op, _) => {
+                        if Self::substitute_operand(op, &lattice) {
+                            changed = true;
+                        }
+                    }
+                    _ => {}
+                }
+            }
+
+            // Fold constant SwitchInt and substitute constant Return operand.
+            let mut fold_target: Option<BlockId> = None;
+            if let Some(term) = &mut body.blocks[bid].terminator {
+                match term {
+                    Terminator::SwitchInt(discr, targets, otherwise) => {
+                        if let Lattice::Const(c) = Self::eval_operand(discr, &lattice) {
+                            let key = Self::const_to_switch_key(c);
+                            let chosen = targets
+                                .iter()
+                                .find(|(v, _)| *v == key)
+                                .map(|(_, t)| *t)
+                                .unwrap_or(*otherwise);
+                            *term = Terminator::Goto(chosen);
+                            fold_target = Some(chosen);
+                            changed = true;
+                        } else if Self::substitute_operand(discr, &lattice) {
+                            changed = true;
+                        }
+                    }
+                    Terminator::Return(Some(op)) => {
+                        if Self::substitute_operand(op, &lattice) {
+                            changed = true;
+                        }
+                    }
+                    _ => {}
+                }
+            }
+
+            if let Some(chosen) = fold_target {
+                let neighbors: Vec<BlockId> = body.blocks.neighbors(bid).collect();
+                for dst in neighbors {
+                    while let Some(edge) = body.blocks.find_edge(bid, dst) {
+                        body.blocks.remove_edge(edge);
+                    }
+                }
+                body.blocks
+                    .add_edge(bid, chosen, ControlFlow::Unconditional);
+            }
+        }
+
+        changed
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use izel_mir::{BasicBlock, LocalData};
+    use izel_typeck::type_system::{PrimType, Type};
+
+    fn i32_local(name: &str) -> LocalData {
+        LocalData {
+            name: name.to_string(),
+            ty: Type::Prim(PrimType::I32),
+        }
+    }
+
+    fn bool_local(name: &str) -> LocalData {
+        LocalData {
+            name: name.to_string(),
+            ty: Type::Prim(PrimType::Bool),
+        }
+    }
+
+    #[test]
+    fn sccp_folds_constant_branch_and_collapses_phi() {
+        let mut body = MirBody::new();
+        body.locals.push(i32_local("ret")); // 0
+        body.locals.push(bool_local("cond")); // 1
+        body.locals.push(i32_local("a")); // 2
+        body.locals.push(i32_local("b")); // 3
+        body.locals.push(i32_local("res")); // 4
+
+        let entry = body.entry;
+        let then_bb = body.blocks.add_node(BasicBlock {
+            instructions: vec![Instruction::Assign(
+                Local(2),
+                Rvalue::Use(Operand::Constant(Constant::Int(42))),
+            )],
+            terminator: None,
+        });
+        let else_bb = body.blocks.add_node(BasicBlock {
+            instructions: vec![Instruction::Assign(
+                Local(3),
+                Rvalue::Use(Operand::Constant(Constant::Int(99))),
+            )],
+            terminator: None,
+        });
+        let join_bb = body.blocks.add_node(BasicBlock {
+            instructions: vec![Instruction::Phi(
+                Local(4),
+                vec![(then_bb, Local(2)), (else_bb, Local(3))],
+            )],
+            terminator: Some(Terminator::Return(Some(Operand::Copy(Local(4))))),
+        });
+
+        body.blocks[entry].instructions.push(Instruction::Assign(
+            Local(1),
+            Rvalue::Binary(
+                BinOp::Lt,
+                Operand::Constant(Constant::Int(1)),
+                Operand::Constant(Constant::Int(2)),
+            ),
+        ));
+        body.blocks[entry].terminator = Some(Terminator::SwitchInt(
+            Operand::Copy(Local(1)),
+            vec![(1, then_bb)],
+            else_bb,
+        ));
+        body.blocks[then_bb].terminator = Some(Terminator::Goto(join_bb));
+        body.blocks[else_bb].terminator = Some(Terminator::Goto(join_bb));
+
+        body.blocks
+            .add_edge(entry, then_bb, ControlFlow::Conditional(true));
+        body.blocks
+            .add_edge(entry, else_bb, ControlFlow::Conditional(false));
+        body.blocks
+            .add_edge(then_bb, join_bb, ControlFlow::Unconditional);
+        body.blocks
+            .add_edge(else_bb, join_bb, ControlFlow::Unconditional);
+
+        assert!(SccpPass.run(&mut body));
+        assert!(matches!(
+            body.blocks[entry].terminator,
+            Some(Terminator::Goto(t)) if t == then_bb
+        ));
+        assert!(matches!(
+            body.blocks[join_bb].instructions[0],
+            Instruction::Assign(Local(4), Rvalue::Use(Operand::Constant(Constant::Int(42))))
+        ));
+        assert!(matches!(
+            body.blocks[join_bb].terminator,
+            Some(Terminator::Return(Some(Operand::Constant(Constant::Int(42)))))
+        ));
+        // Fixed point on second run.
+        assert!(!SccpPass.run(&mut body));
+    }
+
+    #[test]
+    fn sccp_preserves_parameter_and_addr_taken_and_conflicting_phi() {
+        let mut body = MirBody::new();
+        body.arg_count = 1;
+        body.locals.push(i32_local("ret")); // 0
+        body.locals.push(i32_local("param")); // 1 (arg)
+        body.locals.push(i32_local("a")); // 2
+        body.locals.push(i32_local("b")); // 3
+        body.locals.push(i32_local("merged")); // 4
+        body.locals.push(i32_local("addr_var")); // 5
+        body.locals.push(i32_local("ptr")); // 6
+
+        let entry = body.entry;
+        let then_bb = body.blocks.add_node(BasicBlock {
+            instructions: vec![Instruction::Assign(
+                Local(2),
+                Rvalue::Use(Operand::Constant(Constant::Int(10))),
+            )],
+            terminator: None,
+        });
+        let else_bb = body.blocks.add_node(BasicBlock {
+            instructions: vec![Instruction::Assign(
+                Local(3),
+                Rvalue::Use(Operand::Constant(Constant::Int(20))),
+            )],
+            terminator: None,
+        });
+        let join_bb = body.blocks.add_node(BasicBlock {
+            instructions: vec![
+                Instruction::Phi(Local(4), vec![(then_bb, Local(2)), (else_bb, Local(3))]),
+                Instruction::Assign(
+                    Local(5),
+                    Rvalue::Use(Operand::Constant(Constant::Int(7))),
+                ),
+                Instruction::Assign(Local(6), Rvalue::Ref(Local(5), true)),
+                Instruction::Assign(
+                    Local(0),
+                    Rvalue::Binary(BinOp::Add, Operand::Copy(Local(4)), Operand::Copy(Local(5))),
+                ),
+            ],
+            terminator: Some(Terminator::Return(Some(Operand::Copy(Local(0))))),
+        });
+
+        body.blocks[entry].terminator = Some(Terminator::SwitchInt(
+            Operand::Copy(Local(1)),
+            vec![(0, else_bb)],
+            then_bb,
+        ));
+        body.blocks[then_bb].terminator = Some(Terminator::Goto(join_bb));
+        body.blocks[else_bb].terminator = Some(Terminator::Goto(join_bb));
+        body.blocks
+            .add_edge(entry, then_bb, ControlFlow::Conditional(true));
+        body.blocks
+            .add_edge(entry, else_bb, ControlFlow::Conditional(false));
+        body.blocks
+            .add_edge(then_bb, join_bb, ControlFlow::Unconditional);
+        body.blocks
+            .add_edge(else_bb, join_bb, ControlFlow::Unconditional);
+
+        // Both branches are executable, Phi merges 10 and 20 -> Overdefined, and Local(5) is addr-taken.
+        assert!(!SccpPass.run(&mut body));
+        assert!(matches!(
+            body.blocks[entry].terminator,
+            Some(Terminator::SwitchInt(Operand::Copy(Local(1)), _, _))
+        ));
+        assert!(matches!(
+            body.blocks[join_bb].instructions[0],
+            Instruction::Phi(Local(4), _)
+        ));
+    }
+
+    #[test]
+    fn sccp_does_not_fold_trapping_div_by_zero() {
+        let mut body = MirBody::new();
+        body.locals.push(i32_local("ret"));
+        body.locals.push(i32_local("q"));
+        let entry = body.entry;
+        body.blocks[entry].instructions = vec![Instruction::Assign(
+            Local(1),
+            Rvalue::Binary(
+                BinOp::Div,
+                Operand::Constant(Constant::Int(10)),
+                Operand::Constant(Constant::Int(0)),
+            ),
+        )];
+        body.blocks[entry].terminator = Some(Terminator::Return(Some(Operand::Copy(Local(1)))));
+
+        assert!(!SccpPass.run(&mut body));
+    }
+}

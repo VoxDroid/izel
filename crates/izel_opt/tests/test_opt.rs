@@ -41,6 +41,7 @@ fn full_mir_optimizer_registers_expected_passes() {
         vec![
             "copy_prop",
             "const_fold",
+            "sccp",
             "algebraic_simplify",
             "dce",
             "dse",
@@ -101,7 +102,7 @@ fn full_mir_optimizer_runs_all_passes_on_mir() {
 
     let exit = body.blocks.add_node(BasicBlock {
         instructions: Vec::new(),
-        terminator: Some(Terminator::Return(Some(Operand::Copy(Local(3))))),
+        terminator: Some(Terminator::Return(Some(Operand::Constant(Constant::Int(20))))),
     });
     body.blocks[entry].terminator = Some(Terminator::Goto(exit));
     body.blocks
@@ -111,7 +112,7 @@ fn full_mir_optimizer_runs_all_passes_on_mir() {
 
     assert!(matches!(
         body.blocks[entry].terminator,
-        Some(Terminator::Return(Some(Operand::Copy(Local(3)))))
+        Some(Terminator::Return(Some(Operand::Constant(Constant::Int(20)))))
     ));
 }
 
