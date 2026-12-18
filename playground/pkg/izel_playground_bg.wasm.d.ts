@@ -1,7 +1,10 @@
 /* tslint:disable */
 /* eslint-disable */
 export const memory: WebAssembly.Memory;
+export const explain_code: (a: number, b: number) => [number, number];
+export const format_izel: (a: number, b: number) => [number, number];
 export const inspect_ast: (a: number, b: number) => [number, number];
+export const lint_izel: (a: number, b: number) => [number, number];
 export const repl_eval: (a: number, b: number) => [number, number];
 export const run_playground: (a: number, b: number) => [number, number];
 export const __wbindgen_externrefs: WebAssembly.Table;
