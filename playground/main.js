@@ -277,6 +277,56 @@ forge main() -> int {
     give 0
 }
 `,
+  std_net: `draw std/io
+draw std/net
+
+forge main() -> int {
+    let u1 = net_udp_bind("127.0.0.1:0");
+    let u2 = net_udp_bind("127.0.0.1:0");
+    let p2 = net_udp_local_port(u2);
+    let sent = net_udp_send_to_port(u1, "127.0.0.1", p2, "hello-izel-net");
+    let msg = net_udp_recv(u2, 64, 100);
+    println(msg);
+    println_int(sent);
+    net_free_str(msg);
+    let _c1 = net_udp_close(u1);
+    let _c2 = net_udp_close(u2);
+    give 0;
+}`,
+  std_sync: `draw std/io
+draw std/sync
+
+forge main() -> int {
+    let a = sync_atomic_new(10);
+    let swapped = sync_atomic_cas(a, 10, 25);
+    let prev = sync_atomic_fetch_add(a, 17);
+    let cur = sync_atomic_load(a);
+    let _fa = sync_atomic_free(a);
+    let ch = sync_chan_new();
+    let _s = sync_chan_send(ch, cur);
+    let got = sync_chan_recv(ch, 50);
+    let _fc = sync_chan_free(ch);
+    given swapped && prev == 25 {
+        println_int(got);
+    }
+    give 0;
+}`,
+  std_thread: `draw std/io
+draw std/sync
+draw std/thread
+
+forge main() -> int {
+    let a = sync_atomic_new(0);
+    let w1 = thread_spawn_add(a, 3, 25);
+    let w2 = thread_spawn_add(a, 5, 25);
+    let _r1 = thread_join(w1);
+    let _r2 = thread_join(w2);
+    println_int(sync_atomic_load(a));
+    println_int(thread_available_parallelism());
+    let _fa = sync_atomic_free(a);
+    give 0;
+}`
+
 };
 
 function formatResult(res) {
