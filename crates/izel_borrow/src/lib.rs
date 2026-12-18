@@ -268,7 +268,7 @@ impl BorrowChecker {
                         Instruction::StorageDead(local) => {
                             state.remove(local);
                         }
-                        Instruction::Phi(dest, _) => {
+                        Instruction::Phi(dest, incoming) if !incoming.is_empty() => {
                             state.insert(*dest);
                         }
                         Instruction::Assert(op, _) => {
@@ -588,7 +588,7 @@ impl BorrowChecker {
                             Some(inst_idx),
                         );
                     }
-                    Instruction::Phi(dest, incoming) => {
+                    Instruction::Phi(dest, incoming) if !incoming.is_empty() => {
                         for (_, src_local) in incoming {
                             if let Some(&target) = ref_sources.get(src_local) {
                                 ref_sources.insert(*dest, target);
