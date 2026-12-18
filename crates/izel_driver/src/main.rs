@@ -379,6 +379,15 @@ fn main() -> Result<()> {
     println!("Generating LLVM IR...");
     let context = inkwell::context::Context::create();
     let mut codegen = izel_codegen::Codegen::new(&context, "main", &source);
+    if session.options.test && session.options.output.is_some() {
+        anyhow::bail!("--test (JIT) cannot be combined with -o/--output");
+    }
+    if session.options.test && session.options.emit.is_some() {
+        anyhow::bail!("--test (JIT) cannot be combined with --emit");
+    }
+    if session.options.test_filter.is_some() && !session.options.test {
+        anyhow::bail!("--test-filter requires --test");
+    }
     if let Some(triple) = &session.options.target {
         if session.options.run || session.options.test {
             anyhow::bail!(
@@ -462,7 +471,10 @@ fn main() -> Result<()> {
             println!("Wrote executable to {}", out_path.display());
             return Ok(());
         }
-        None if !session.options.run && session.options.output.is_some() => {
+        None if !session.options.run
+            && !session.options.test
+            && session.options.output.is_some() =>
+        {
             codegen.ensure_c_main_wrapper()?;
             let out_path = session.options.output.as_ref().unwrap();
             let obj_path = if out_path.extension().and_then(|e| e.to_str()) == Some("o") {

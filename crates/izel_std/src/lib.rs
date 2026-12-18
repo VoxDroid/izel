@@ -1,7 +1,7 @@
 //! Inventory and surface-contract verification for Izel's standard library.
 //!
 //! Distinguishes the live runtime-backed modules under `std/` (`io`, `mem`, `math`,
-//! `fs`, `tui`, `str`, `bits`, `collections`, `env`, `path`, `hash`, `time`, `rand`, `json`, `bytes`, `csv`, `base64`, `url`, `semver`, `uuid`, `toml`, `glob`, `datetime`, `ip`, `regex`, `crypto`) from the future language-specification fixtures under `library/std/`.
+//! `fs`, `tui`, `str`, `bits`, `collections`, `env`, `path`, `hash`, `time`, `rand`, `json`, `bytes`, `csv`, `base64`, `url`, `semver`, `uuid`, `toml`, `glob`, `datetime`, `ip`, `regex`, `crypto`, `args`, `process`) from the future language-specification fixtures under `library/std/`.
 
 /// Execution backing status of a standard library module.
 #[derive(Debug, PartialEq, Eq)]

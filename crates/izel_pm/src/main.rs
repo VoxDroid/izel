@@ -960,17 +960,23 @@ fn check_izel_project() -> Result<(), String> {
 
 fn test_izel_project(filter: Option<&str>) -> Result<(), String> {
     let mut files = collect_iz_sources(Path::new("tests"));
+    let src_files = collect_iz_sources(Path::new("src"));
+    for sf in src_files {
+        if !files.contains(&sf) {
+            files.push(sf);
+        }
+    }
     if files.is_empty() {
-        files = collect_iz_sources(Path::new("src"));
+        if let Ok(entry) = resolve_izel_entry_source() {
+            files.push(entry);
+        }
     }
     for file in files {
         let s = file.to_string_lossy().to_string();
-        let mut args = vec![s.clone(), "--test".to_string()];
+        let mut args = vec![s, "--test".to_string()];
         if let Some(f) = filter {
-            if !s.contains(f) {
-                args.push("--test-filter".to_string());
-                args.push(f.to_string());
-            }
+            args.push("--test-filter".to_string());
+            args.push(f.to_string());
         }
         run_izelc(&args)?;
     }

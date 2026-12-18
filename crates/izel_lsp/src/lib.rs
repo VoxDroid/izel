@@ -3002,14 +3002,16 @@ impl Backend {
 
         if Self::action_kind_allowed(&CodeActionKind::QUICKFIX, &params.context.only) {
             let mut suggested_modules: HashSet<&'static str> = HashSet::new();
-            let insert_line = source
-                .lines()
+            let drawn_std_modules: HashSet<String> = Self::extract_drawn_std_modules(source)
+                .into_iter()
+                .collect();
+            let source_lines: Vec<&str> = source.lines().collect();
+            let last_draw_idx = source_lines
+                .iter()
                 .enumerate()
-                .filter(|(_, line)| line.trim_start().starts_with("draw "))
-                .map(|(idx, _)| (idx + 1) as u32)
-                .last()
-                .unwrap_or(0);
-            let insert_pos = Position::new(insert_line, 0);
+                .filter(|(_, line)| Self::parse_draw_any_line(line).is_some())
+                .map(|(idx, _)| idx)
+                .next_back();
 
             for diagnostic in &params.context.diagnostics {
                 let candidate = Self::extract_unresolved_ident(source, diagnostic);
@@ -3019,23 +3021,36 @@ impl Backend {
                 let Some(std_mod) = Self::std_module_for_builtin(&ident) else {
                     continue;
                 };
+                let mod_short = std_mod.strip_prefix("std/").unwrap_or(std_mod);
                 let import_stmt = format!("draw {};", std_mod);
-                if source.lines().any(|line| line.trim() == import_stmt)
-                    || !suggested_modules.insert(std_mod)
-                {
+                if drawn_std_modules.contains(mod_short) || !suggested_modules.insert(std_mod) {
                     continue;
                 }
+
+                let (insert_pos, new_text) = match last_draw_idx {
+                    Some(last_idx) => {
+                        if last_idx + 1 >= source_lines.len() && !source.ends_with('\n') {
+                            let end_col = source_lines[last_idx].encode_utf16().count() as u32;
+                            (
+                                Position::new(last_idx as u32, end_col),
+                                format!("\n{}", import_stmt),
+                            )
+                        } else {
+                            (
+                                Position::new((last_idx + 1) as u32, 0),
+                                format!("{}\n", import_stmt),
+                            )
+                        }
+                    }
+                    None => (Position::new(0, 0), format!("{}\n", import_stmt)),
+                };
 
                 let mut edits = HashMap::new();
                 edits.insert(
                     uri.clone(),
                     vec![TextEdit {
                         range: Range::new(insert_pos, insert_pos),
-                        new_text: format!(
-                            "{}
-",
-                            import_stmt
-                        ),
+                        new_text,
                     }],
                 );
 
@@ -3078,30 +3093,35 @@ impl Backend {
         }
 
         for delim in ['`', '\'', '"'] {
-            if let Some(start) = diagnostic.message.find(delim) {
-                let rest = &diagnostic.message[start + 1..];
-                if let Some(end) = rest.find(delim) {
-                    let ident = rest[..end].trim();
-                    if !ident.is_empty()
-                        && ident.chars().all(|c| c.is_ascii_alphanumeric() || c == '_')
-                    {
-                        return Some(ident.to_string());
-                    }
+            let mut search = diagnostic.message.as_str();
+            while let Some(start) = search.find(delim) {
+                let rest = &search[start + delim.len_utf8()..];
+                let Some(end) = rest.find(delim) else {
+                    break;
+                };
+                let ident = rest[..end].trim();
+                if !ident.is_empty() && ident.chars().all(|c| c.is_ascii_alphanumeric() || c == '_')
+                {
+                    return Some(ident.to_string());
                 }
+                search = &rest[end + delim.len_utf8()..];
             }
         }
 
-        let line = source.lines().nth(diagnostic.range.start.line as usize)?;
-        let start_col = diagnostic.range.start.character as usize;
-        let end_col = diagnostic.range.end.character as usize;
-        if start_col < end_col
-            && end_col <= line.len()
-            && line.is_char_boundary(start_col)
-            && line.is_char_boundary(end_col)
-        {
-            let slice = line[start_col..end_col].trim();
-            if !slice.is_empty() && slice.chars().all(|c| c.is_ascii_alphanumeric() || c == '_') {
-                return Some(slice.to_string());
+        if diagnostic.range.start.line == diagnostic.range.end.line {
+            let start_byte = Self::position_to_byte(source, diagnostic.range.start);
+            let end_byte = Self::position_to_byte(source, diagnostic.range.end);
+            if start_byte < end_byte {
+                if let Some(slice) = source.get(start_byte..end_byte) {
+                    let trimmed = slice.trim();
+                    if !trimmed.is_empty()
+                        && trimmed
+                            .chars()
+                            .all(|c| c.is_ascii_alphanumeric() || c == '_')
+                    {
+                        return Some(trimmed.to_string());
+                    }
+                }
             }
         }
         None
@@ -7311,10 +7331,80 @@ forge main() -> int {
             .expect("workspace edit for uri");
         assert_eq!(edits.len(), 1);
         assert_eq!(edits[0].range.start, Position::new(1, 0));
-        assert_eq!(
-            edits[0].new_text,
-            "draw std/process;
-"
+        assert_eq!(edits[0].new_text, "draw std/process;\n");
+    }
+
+    #[test]
+    fn code_action_auto_import_handles_utf16_dedup_and_eof_without_newline() {
+        // 1) Duplicate suppression for semicolon-free `draw std/process`
+        let uri1 = Url::parse("file:///test_dedup.iz").unwrap();
+        let src1 = "draw std/process\nforge main() -> int { give proc_pid(); }\n";
+        let diag1 = Diagnostic {
+            range: Range::new(Position::new(1, 27), Position::new(1, 35)),
+            severity: Some(DiagnosticSeverity::ERROR),
+            message: "undefined function `proc_pid`".to_string(),
+            ..Default::default()
+        };
+        let actions1 = Backend::build_code_actions_for_document(
+            &uri1,
+            src1,
+            &CodeActionParams {
+                text_document: TextDocumentIdentifier { uri: uri1.clone() },
+                range: diag1.range,
+                context: CodeActionContext {
+                    diagnostics: vec![diag1],
+                    only: Some(vec![CodeActionKind::QUICKFIX]),
+                    trigger_kind: None,
+                },
+                work_done_progress_params: Default::default(),
+                partial_result_params: Default::default(),
+            },
         );
+        assert!(
+            actions1.is_empty(),
+            "should not suggest duplicate import when `draw std/process` already exists"
+        );
+
+        // 2) UTF-16 fallback slicing on a line with non-ASCII chars + EOF draw line without trailing newline
+        let uri2 = Url::parse("file:///test_utf16_eof.iz").unwrap();
+        let src2 = "let s = \"café\"; proc_pid()\ndraw std/io;";
+        // On line 0: `let s = "café"; ` is 16 UTF-16 code units, `proc_pid` is [16..24] in UTF-16 (17..25 in UTF-8 bytes)
+        let diag2 = Diagnostic {
+            range: Range::new(Position::new(0, 16), Position::new(0, 24)),
+            severity: Some(DiagnosticSeverity::ERROR),
+            message: "unresolved identifier".to_string(),
+            ..Default::default()
+        };
+        let actions2 = Backend::build_code_actions_for_document(
+            &uri2,
+            src2,
+            &CodeActionParams {
+                text_document: TextDocumentIdentifier { uri: uri2.clone() },
+                range: diag2.range,
+                context: CodeActionContext {
+                    diagnostics: vec![diag2],
+                    only: Some(vec![CodeActionKind::QUICKFIX]),
+                    trigger_kind: None,
+                },
+                work_done_progress_params: Default::default(),
+                partial_result_params: Default::default(),
+            },
+        );
+        let quickfix = actions2
+            .into_iter()
+            .find_map(|item| match item {
+                CodeActionOrCommand::CodeAction(ca) if ca.title.contains("draw std/process;") => {
+                    Some(ca)
+                }
+                _ => None,
+            })
+            .expect("expected quickfix via UTF-16 range fallback");
+        let edits = quickfix
+            .edit
+            .and_then(|e| e.changes)
+            .and_then(|mut c| c.remove(&uri2))
+            .expect("edit for uri2");
+        assert_eq!(edits[0].range.start, Position::new(1, 12));
+        assert_eq!(edits[0].new_text, "\ndraw std/process;");
     }
 }

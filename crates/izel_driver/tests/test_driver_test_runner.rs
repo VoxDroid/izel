@@ -166,3 +166,59 @@ forge test_noop() -> i32 {
         stderr
     );
 }
+
+#[test]
+fn izelc_test_i64_high_bit_nonzero_fails() {
+    let src = r#"
+@test
+forge test_i64_high_bit() -> i64 {
+    let a: i64 = 65536;
+    give a * a;
+}
+"#;
+    let file = unique_temp_iz("i64_high", src);
+    let output = Command::new(izelc_bin())
+        .arg(&file)
+        .arg("--test")
+        .output()
+        .expect("run izelc --test");
+    let _ = fs::remove_file(&file);
+
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    assert!(
+        !output.status.success(),
+        "expected non-zero i64 (1<<32) to fail, stdout:\n{}",
+        stdout
+    );
+    assert!(stdout.contains("test test_i64_high_bit ... FAILED"));
+    assert!(stdout.contains("test result: FAILED. 0 passed; 1 failed"));
+}
+
+#[test]
+fn izelc_test_rejects_output_flag() {
+    let src = r#"
+@test
+forge test_fail_guard() -> i32 {
+    give 1;
+}
+"#;
+    let file = unique_temp_iz("test_out_flag", src);
+    let out_bin = file.with_extension("bin");
+    let output = Command::new(izelc_bin())
+        .arg(&file)
+        .arg("--test")
+        .arg("-o")
+        .arg(&out_bin)
+        .output()
+        .expect("run izelc --test -o");
+    let _ = fs::remove_file(&file);
+    let _ = fs::remove_file(&out_bin);
+
+    assert!(!output.status.success());
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(
+        stderr.contains("cannot be combined with -o/--output"),
+        "stderr:\n{}",
+        stderr
+    );
+}

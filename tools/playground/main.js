@@ -325,7 +325,7 @@ async function loadPlayground() {
 
   const params = new URLSearchParams(window.location.search);
   const initialPreset = params.get("preset");
-  if (initialPreset && PRESETS[initialPreset]) {
+  if (initialPreset && Object.prototype.hasOwnProperty.call(PRESETS, initialPreset)) {
     preset.value = initialPreset;
     source.value = PRESETS[initialPreset];
   }

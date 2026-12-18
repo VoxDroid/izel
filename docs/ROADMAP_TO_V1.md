@@ -1,7 +1,7 @@
 # Izel Roadmap to `v0.28.0` & `v1.0.0-rc1`
 
-**Current Milestone:** `v0.24.0` (Implementation Complete — Pending Adversarial Audit & Release)  
-**Last Updated:** 2026-12-18  
+**Current Milestone:** `v0.24.0` (Implementation Complete — Pending Adversarial Audit & Release)
+**Last Updated:** 2026-12-18
 **Repository:** [VoxDroid/izel](https://github.com/VoxDroid/izel)
 
 This document monitors and tracks Izel's progression from the `v0.23.0` baseline through `v0.28.0` and into `v1.0.0-rc1`, recording live verification metrics, shipped capabilities, and remaining acceptance criteria for each milestone.
@@ -16,7 +16,7 @@ This document monitors and tracks Izel's progression from the `v0.23.0` baseline
 | **`v0.22.0`** | `std/datetime`, `std/ip`, MIR SCCP, Call Hierarchy, Stage-3 48/48 | **Shipped** | 24 std modules · 48/48 Stage-3 · 19 WASM presets |
 | **`v0.23.0`** | `std/regex`, `std/crypto`, MIR Jump Threading, TypeDef/Impl LSP, Stage-3 52/52 | **Shipped** | 26 std modules · 52/52 Stage-3 · 21 WASM presets |
 | **`v0.24.0`** | OS/Systems Stdlib (`std/args`, `std/process`), Native `@test` Runner, `-O0` vs `-O2` Differential Suite, LSP Auto-Import Quick Fixes, Stage-3 56/56 | **Implemented (In Audit)** | 28 std modules · 56/56 Stage-3 · 10/10 diff-opt · 23/23 WASM presets |
-| **`v0.25.0`** | Systems & Networking Runtime (`std/fs`, `std/net` TCP/UDP, `std/sync` Atomics/Mutex, `std/thread`) | **Planned** | 32 std modules · OS-backed runtime intrinsics · AOT + JIT parity |
+| **`v0.25.0`** | Systems & Networking Runtime (`std/fs` expansion, `std/net` TCP/UDP, `std/sync` Atomics/Mutex, `std/thread`) | **Planned** | 31 std modules · OS-backed runtime intrinsics · AOT + JIT parity |
 | **`v0.26.0`** | Debugger & Diagnostics (`DWARF` debuginfo in LLVM IR, `izel fmt` / `izel lint` polish, structured error codes + fixits) | **Planned** | Source-level GDB/LLDB stepping · diagnostic code catalog · LSP fixit coverage |
 | **`v0.27.0`** | Package Registry, Lockfile Security & Incremental Compilation (`izel.lock` SHA-256 verification, incremental MIR/object cache, `izel bench`) | **Planned** | Reproducible lockfile hashing · incremental rebuilds · native benchmark harness |
 | **`v0.28.0`** | Language Freeze, Spec Conformance Suite & Pre-`1.0` Hardening (full normative spec matrix, fuzzing corpus, cross-platform CI x86_64/arm64, Stage-3 parity audit) | **Planned** | 100% normative spec tests · fuzzing zero-crash gate · release-candidate readiness (`v1.0.0-rc1`) |

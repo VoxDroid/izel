@@ -13,7 +13,7 @@ forge proc_pid() -> int {
 }
 
 // Executes shell command `cmd` synchronously and returns its exit status:
-// 0..=127 normal exit, 129..=255 terminated by signal (128 + signum), or -1 on spawn/invalid error.
+// 0..=255 normal exit, 129..=255 terminated by signal (128 + signum), or -1 on spawn/invalid error.
 forge proc_run(cmd: str) -> int {
     give proc_raw_run(cmd);
 }

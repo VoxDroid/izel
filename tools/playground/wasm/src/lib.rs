@@ -1048,11 +1048,10 @@ impl Evaluator {
                     .ok_or_else(|| "args_raw_get requires 1 argument".to_string())?
                     .as_int()?;
                 let demo_args = ["izel-playground", "--mode", "wasm", "demo.iz"];
-                let val = if idx >= 0 && (idx as usize) < demo_args.len() {
-                    demo_args[idx as usize]
-                } else {
-                    ""
-                };
+                let val = usize::try_from(idx)
+                    .ok()
+                    .and_then(|i| demo_args.get(i).copied())
+                    .unwrap_or("");
                 return Ok(ControlFlow::Value(Value::Str(val.to_string())));
             }
             "args_raw_free" => {
@@ -2056,13 +2055,19 @@ forge main() -> int {
     println_int(proc_signal_num(137))
     println(proc_run_ok("true"))
     println_int(proc_run("false"))
+    println(check_oob_64(4294967296))
+    println(check_oob_64(4294967297))
     give 0
+}
+
+forge check_oob_64(idx: i64) -> str {
+    give args_raw_get(idx)
 }
 "##;
         let out = run_playground(src);
         assert!(out.contains("\"runtime_ok\":true"), "out: {out}");
         assert!(
-            out.contains("\"stdout\":\"4\\nizel-playground\\ntrue\\n1\\n2\\n1000\\ntrue\\ntrue\\ntrue\\n9\\ntrue\\n1\\n\""),
+            out.contains("\"stdout\":\"4\\nizel-playground\\ntrue\\n1\\n2\\n1000\\ntrue\\ntrue\\ntrue\\n9\\ntrue\\n1\\n\\n\\n\""),
             "out: {out}"
         );
     }
