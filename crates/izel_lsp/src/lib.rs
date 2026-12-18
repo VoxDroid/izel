@@ -985,7 +985,9 @@ impl Backend {
 
     /// Extracts top-level `forge <name>(...) { ... }` spans:
     /// `(name, name_lo, name_hi, decl_lo, decl_hi, body_lo, body_hi)`.
-    fn extract_forge_spans(source: &str) -> Vec<(String, usize, usize, usize, usize, usize, usize)> {
+    fn extract_forge_spans(
+        source: &str,
+    ) -> Vec<(String, usize, usize, usize, usize, usize, usize)> {
         let mut out = Vec::new();
         let mut lexer = Lexer::new(source, izel_span::SourceId(0));
         let mut non_trivia = Vec::new();
@@ -3985,11 +3987,12 @@ impl LanguageServer for Backend {
             for (caller_name, name_lo, name_hi, decl_lo, decl_hi, body_lo, body_hi) in
                 Self::extract_forge_spans(doc_src)
             {
-                let from_ranges: Vec<Range> = Self::collect_calls_in_span(doc_src, body_lo, body_hi)
-                    .into_iter()
-                    .filter(|(callee, _, _)| callee == &target_name)
-                    .map(|(_, lo, hi)| Self::range_from_bytes(doc_src, lo, hi))
-                    .collect();
+                let from_ranges: Vec<Range> =
+                    Self::collect_calls_in_span(doc_src, body_lo, body_hi)
+                        .into_iter()
+                        .filter(|(callee, _, _)| callee == &target_name)
+                        .map(|(_, lo, hi)| Self::range_from_bytes(doc_src, lo, hi))
+                        .collect();
                 if !from_ranges.is_empty() {
                     incoming.push(CallHierarchyIncomingCall {
                         from: Self::make_call_hierarchy_item(

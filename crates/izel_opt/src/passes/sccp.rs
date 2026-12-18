@@ -1,10 +1,10 @@
 use std::collections::{HashMap, HashSet};
 
+use crate::pass::Pass;
 use izel_mir::{
     BinOp, BlockId, Constant, ControlFlow, Instruction, Local, MirBody, Operand, Rvalue,
     Terminator, UnOp,
 };
-use crate::pass::Pass;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum ConstVal {
@@ -62,11 +62,9 @@ impl SccpPass {
                     Instruction::Phi(dst, _) => {
                         *def_counts.entry(*dst).or_insert(0) += 1;
                     }
-                    Instruction::Call(dst, _, _) => {
-                        if let Some(d) = dst {
-                            non_ssa.insert(*d);
-                            *def_counts.entry(*d).or_insert(0) += 1;
-                        }
+                    Instruction::Call(Some(d), _, _) => {
+                        non_ssa.insert(*d);
+                        *def_counts.entry(*d).or_insert(0) += 1;
                     }
                     _ => {}
                 }
@@ -124,12 +122,7 @@ impl SccpPass {
         }
     }
 
-    fn eval_unary(
-        op: UnOp,
-        inner: Lattice,
-        body: &MirBody,
-        dst: Local,
-    ) -> Lattice {
+    fn eval_unary(op: UnOp, inner: Lattice, body: &MirBody, dst: Local) -> Lattice {
         match inner {
             Lattice::Top => Lattice::Top,
             Lattice::Overdefined => Lattice::Overdefined,
@@ -199,15 +192,21 @@ impl SccpPass {
                 let wb = Self::wrap_int(b, bits, signed);
 
                 match op {
-                    BinOp::Add => {
-                        Lattice::Const(ConstVal::Int(Self::wrap_int(wa.wrapping_add(wb), bits, signed)))
-                    }
-                    BinOp::Sub => {
-                        Lattice::Const(ConstVal::Int(Self::wrap_int(wa.wrapping_sub(wb), bits, signed)))
-                    }
-                    BinOp::Mul => {
-                        Lattice::Const(ConstVal::Int(Self::wrap_int(wa.wrapping_mul(wb), bits, signed)))
-                    }
+                    BinOp::Add => Lattice::Const(ConstVal::Int(Self::wrap_int(
+                        wa.wrapping_add(wb),
+                        bits,
+                        signed,
+                    ))),
+                    BinOp::Sub => Lattice::Const(ConstVal::Int(Self::wrap_int(
+                        wa.wrapping_sub(wb),
+                        bits,
+                        signed,
+                    ))),
+                    BinOp::Mul => Lattice::Const(ConstVal::Int(Self::wrap_int(
+                        wa.wrapping_mul(wb),
+                        bits,
+                        signed,
+                    ))),
                     BinOp::Div => {
                         if wb == 0 || (signed && wa == Self::signed_min(bits) && wb == -1) {
                             Lattice::Overdefined
@@ -239,7 +238,11 @@ impl SccpPass {
                     }
                     BinOp::Shl => {
                         let sh = (wb as u32) & (bits - 1);
-                        Lattice::Const(ConstVal::Int(Self::wrap_int(wa.wrapping_shl(sh), bits, signed)))
+                        Lattice::Const(ConstVal::Int(Self::wrap_int(
+                            wa.wrapping_shl(sh),
+                            bits,
+                            signed,
+                        )))
                     }
                     BinOp::Shr => {
                         let sh = (wb as u32) & (bits - 1);
@@ -653,7 +656,9 @@ mod tests {
         ));
         assert!(matches!(
             body.blocks[join_bb].terminator,
-            Some(Terminator::Return(Some(Operand::Constant(Constant::Int(42)))))
+            Some(Terminator::Return(Some(Operand::Constant(Constant::Int(
+                42
+            )))))
         ));
         // Fixed point on second run.
         assert!(!SccpPass.run(&mut body));
@@ -689,10 +694,7 @@ mod tests {
         let join_bb = body.blocks.add_node(BasicBlock {
             instructions: vec![
                 Instruction::Phi(Local(4), vec![(then_bb, Local(2)), (else_bb, Local(3))]),
-                Instruction::Assign(
-                    Local(5),
-                    Rvalue::Use(Operand::Constant(Constant::Int(7))),
-                ),
+                Instruction::Assign(Local(5), Rvalue::Use(Operand::Constant(Constant::Int(7)))),
                 Instruction::Assign(Local(6), Rvalue::Ref(Local(5), true)),
                 Instruction::Assign(
                     Local(0),

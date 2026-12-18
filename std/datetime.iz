@@ -240,27 +240,53 @@ forge datetime_tz_offset_mins(s: str) -> int {
     give mins;
 }
 
+// Widen a bounded `int` (`i32`) to `i64` without relying on implicit coercion.
+forge dt_i32_to_i64(v: int) -> i64 {
+    let ~neg = false;
+    let ~u = v;
+    given u < 0 {
+        neg = true;
+        u = 0 - u;
+    }
+    let ~acc: i64 = 0;
+    let ~bit: i64 = 1;
+    let two: i64 = 2;
+    while u > 0 {
+        given (u % 2) != 0 {
+            acc = acc + bit;
+        }
+        u = u / 2;
+        bit = bit * two;
+    }
+    given neg {
+        let zero: i64 = 0;
+        give zero - acc;
+    }
+    give acc;
+}
+
 // Convert a valid ISO-8601 / RFC 3339 string to UTC Unix seconds (`i64`).
 // Date-only strings are treated as `00:00:00Z`. Returns -999999999999 if invalid.
 forge datetime_to_unix_secs(s: str) -> i64 {
     given !datetime_is_valid(s) {
-        let invalid: i64 = -999999999999;
-        give invalid;
+        let zero: i64 = 0;
+        let mag: i64 = 999999999999;
+        give zero - mag;
     }
     let year = dt_parse_4(s, 0);
     let month = dt_parse_2(s, 5);
     let day = dt_parse_2(s, 8);
     let days_i32 = datetime_days_since_epoch(year, month, day);
-    let days: i64 = days_i32;
+    let days: i64 = dt_i32_to_i64(days_i32);
     let sec_per_day: i64 = 86400;
     let n = dt_str_len(s);
     given n == 10 {
         give days * sec_per_day;
     }
-    let hour: i64 = dt_parse_2(s, 11);
-    let min: i64 = dt_parse_2(s, 14);
-    let sec: i64 = dt_parse_2(s, 17);
-    let tz_mins: i64 = datetime_tz_offset_mins(s);
+    let hour: i64 = dt_i32_to_i64(dt_parse_2(s, 11));
+    let min: i64 = dt_i32_to_i64(dt_parse_2(s, 14));
+    let sec: i64 = dt_i32_to_i64(dt_parse_2(s, 17));
+    let tz_mins: i64 = dt_i32_to_i64(datetime_tz_offset_mins(s));
     let sec_per_hour: i64 = 3600;
     let sec_per_min: i64 = 60;
     give days * sec_per_day + hour * sec_per_hour + min * sec_per_min + sec - tz_mins * sec_per_min;

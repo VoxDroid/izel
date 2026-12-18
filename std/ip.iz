@@ -104,16 +104,33 @@ forge ip_v4_octet_slice(s: str, start: int, end: int, index: int) -> int {
     give -1;
 }
 
+// Widen a non-negative `int` (`i32`) to `i64` without relying on implicit coercion.
+forge ip_u32_to_i64(v: int) -> i64 {
+    let ~u = v;
+    let ~acc: i64 = 0;
+    let ~bit: i64 = 1;
+    let two: i64 = 2;
+    while u > 0 {
+        given (u % 2) != 0 {
+            acc = acc + bit;
+        }
+        u = u / 2;
+        bit = bit * two;
+    }
+    give acc;
+}
+
 // Pack valid IPv4 slice `s[start..end)` into unsigned 32-bit integer in `i64`, or -1 if invalid.
 forge ip_v4_to_u32_slice(s: str, start: int, end: int) -> i64 {
     given !ip_is_valid_v4_slice(s, start, end) {
-        let bad: i64 = -1;
-        give bad;
+        let zero: i64 = 0;
+        let one: i64 = 1;
+        give zero - one;
     }
-    let o0: i64 = ip_v4_octet_slice(s, start, end, 0);
-    let o1: i64 = ip_v4_octet_slice(s, start, end, 1);
-    let o2: i64 = ip_v4_octet_slice(s, start, end, 2);
-    let o3: i64 = ip_v4_octet_slice(s, start, end, 3);
+    let o0: i64 = ip_u32_to_i64(ip_v4_octet_slice(s, start, end, 0));
+    let o1: i64 = ip_u32_to_i64(ip_v4_octet_slice(s, start, end, 1));
+    let o2: i64 = ip_u32_to_i64(ip_v4_octet_slice(s, start, end, 2));
+    let o3: i64 = ip_u32_to_i64(ip_v4_octet_slice(s, start, end, 3));
     let s24: i64 = 24;
     let s16: i64 = 16;
     let s8: i64 = 8;
@@ -196,7 +213,7 @@ forge ip_v4_in_cidr(ip: str, cidr: str) -> bool {
     }
     let ip_val = ip_v4_to_u32(ip);
     let net_val = ip_v4_to_u32_slice(cidr, 0, slash);
-    let shift: i64 = 32 - prefix;
+    let shift: i64 = ip_u32_to_i64(32 - prefix);
     give (ip_val >> shift) == (net_val >> shift);
 }
 

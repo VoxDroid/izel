@@ -4,6 +4,13 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
+## [0.22.0] - 2026-12-18
+
+### Added
+- **Runtime Standard Library (`std/datetime.iz`, `std/ip.iz`, `izel_std`, `izel_driver`)**: Shipped live pure-Izel ISO-8601 / RFC 3339 `std/datetime.iz` (12 public functions: Gregorian leap-year/month-length/date validation, day-of-year, Howard Hinnant days-since-epoch and ISO weekday, full timestamp validation with fractional seconds and UTC/`±HH:MM` offsets, component extraction, and `i64` UTC Unix seconds conversion) and IPv4/IPv6 + CIDR `std/ip.iz` (10 public functions: strict dotted-quad validation without leading zeros, `i64` unsigned 32-bit packing, octet extraction, loopback/RFC 1918 private checks, IPv4 CIDR validation and subnet membership, full IPv6 validation with `::` compression and embedded IPv4 tail, IPv6 CIDR validation, and IPv6 loopback detection), bringing live `std/` modules to 24; expanded `izel_std` catalog/surface tests and added live `izelc --run` end-to-end verification (`runtime_std_datetime_and_ip_end_to_end`).
+- **MIR Sparse Conditional Constant Propagation & Stage-3 Parity (`izel_opt`, `compiler/izelc.iz`, `stage3_suite.sh`, `ci.yml`)**: Added `SccpPass` to the default MIR optimizer pipeline (registered after `ConstFoldPass`) for sound lattice-based Sparse Conditional Constant Propagation across SSA locals, executable `Phi` incoming edges, and constant `SwitchInt` branch folding with parameter, address-taken (`&`/`&mut`), call-destination, multi-definition, and trapping `Div`/`Rem` safety guards; added Stage-3 `datetime_is_valid`, `ip_is_valid_v4`, and `ip_is_valid_v6` runtime builtins; expanded `stage3_suite.sh` to **48/48 PASS** with verified Stage-3 == Stage-4 == Stage-5 bit-for-bit fixed-point SHA-256 `976ff918158fa3191e0f84fcd2f803cbec5d10f3883e79ef993a0b579ddb03f8`.
+- **LSP & WASM Playground (`izel_lsp`, `tools/playground/`)**: Implemented `textDocument/callHierarchy` (`prepareCallHierarchy`, `incomingCalls`, `outgoingCalls`) and `textDocument/documentLink` (resolving `draw std/<mod>` and local file imports) alongside 22 new `std/datetime` and `std/ip` signatures in `BUILTIN_STD_SIGNATURES`; embedded `std/datetime` and `std/ip` into the WASM playground runtime with 2 new runnable presets (`std_datetime`, `std_ip` — 19 presets total) and rebuilt `tools/playground/pkg/` on `v0.22.0`.
+
 ## [0.21.0] - 2026-12-17
 
 ### Added
