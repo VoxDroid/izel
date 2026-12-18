@@ -633,6 +633,80 @@ const BUILTIN_STD_SIGNATURES: &[(&str, &str)] = &[
         "uuid_compare",
         "forge uuid_compare(a: str, b: str) -> int (std/uuid)",
     ),
+    // std/toml
+    (
+        "toml_is_valid",
+        "forge toml_is_valid(s: str) -> bool (std/toml)",
+    ),
+    (
+        "toml_section_count",
+        "forge toml_section_count(s: str) -> int (std/toml)",
+    ),
+    (
+        "toml_key_count",
+        "forge toml_key_count(s: str) -> int (std/toml)",
+    ),
+    (
+        "toml_has_section",
+        "forge toml_has_section(s: str, section: str) -> bool (std/toml)",
+    ),
+    (
+        "toml_has_key",
+        "forge toml_has_key(s: str, key: str) -> bool (std/toml)",
+    ),
+    (
+        "toml_find_value_offset",
+        "forge toml_find_value_offset(s: str, key: str) -> int (std/toml)",
+    ),
+    (
+        "toml_find_value_len",
+        "forge toml_find_value_len(s: str, key: str) -> int (std/toml)",
+    ),
+    (
+        "toml_find_in_section",
+        "forge toml_find_in_section(s: str, section: str, key: str) -> int (std/toml)",
+    ),
+    (
+        "toml_get_int_or",
+        "forge toml_get_int_or(s: str, key: str, fallback: int) -> int (std/toml)",
+    ),
+    (
+        "toml_get_bool_or",
+        "forge toml_get_bool_or(s: str, key: str, fallback: bool) -> bool (std/toml)",
+    ),
+    // std/glob
+    (
+        "glob_is_valid",
+        "forge glob_is_valid(pat: str) -> bool (std/glob)",
+    ),
+    (
+        "glob_match",
+        "forge glob_match(pat: str, text: str) -> bool (std/glob)",
+    ),
+    (
+        "glob_match_nocase",
+        "forge glob_match_nocase(pat: str, text: str) -> bool (std/glob)",
+    ),
+    (
+        "glob_match_path",
+        "forge glob_match_path(pat: str, path: str) -> bool (std/glob)",
+    ),
+    (
+        "glob_has_meta",
+        "forge glob_has_meta(pat: str) -> bool (std/glob)",
+    ),
+    (
+        "glob_literal_prefix_len",
+        "forge glob_literal_prefix_len(pat: str) -> int (std/glob)",
+    ),
+    (
+        "glob_star_count",
+        "forge glob_star_count(pat: str) -> int (std/glob)",
+    ),
+    (
+        "glob_is_exact",
+        "forge glob_is_exact(pat: str) -> bool (std/glob)",
+    ),
 ];
 
 #[derive(Debug)]
@@ -2681,6 +2755,10 @@ impl LanguageServer for Backend {
                 workspace_symbol_provider: Some(OneOf::Left(true)),
                 document_highlight_provider: Some(OneOf::Left(true)),
                 folding_range_provider: Some(FoldingRangeProviderCapability::Simple(true)),
+                selection_range_provider: Some(SelectionRangeProviderCapability::Simple(true)),
+                code_lens_provider: Some(CodeLensOptions {
+                    resolve_provider: Some(false),
+                }),
                 document_formatting_provider: Some(OneOf::Left(true)),
                 document_range_formatting_provider: Some(OneOf::Left(true)),
                 workspace: Some(WorkspaceServerCapabilities {
@@ -3333,6 +3411,237 @@ impl LanguageServer for Backend {
         Ok(self
             .formatting_edits_for_uri(&params.text_document.uri)
             .await)
+    }
+
+    async fn selection_range(
+        &self,
+        params: SelectionRangeParams,
+    ) -> Result<Option<Vec<SelectionRange>>> {
+        let source = {
+            let docs = self.documents.read().await;
+            docs.get(&params.text_document.uri).cloned()
+        };
+        let Some(source) = source else {
+            return Ok(None);
+        };
+
+        let mut token_spans: Vec<(usize, usize)> = Vec::new();
+        let mut delim_spans: Vec<(usize, usize)> = Vec::new();
+        let mut brace_stack: Vec<usize> = Vec::new();
+        let mut paren_stack: Vec<usize> = Vec::new();
+        let mut bracket_stack: Vec<usize> = Vec::new();
+
+        let mut lexer = Lexer::new(&source, izel_span::SourceId(0));
+        loop {
+            let token = lexer.next_token();
+            if token.kind == TokenKind::Eof {
+                break;
+            }
+            let lo = token.span.lo.0 as usize;
+            let hi = token.span.hi.0 as usize;
+            if token.kind != TokenKind::Whitespace && token.kind != TokenKind::Comment {
+                token_spans.push((lo, hi));
+            }
+            match token.kind {
+                TokenKind::OpenBrace => brace_stack.push(lo),
+                TokenKind::CloseBrace => {
+                    if let Some(open_lo) = brace_stack.pop() {
+                        delim_spans.push((open_lo, hi));
+                    }
+                }
+                TokenKind::OpenParen => paren_stack.push(lo),
+                TokenKind::CloseParen => {
+                    if let Some(open_lo) = paren_stack.pop() {
+                        delim_spans.push((open_lo, hi));
+                    }
+                }
+                TokenKind::OpenBracket => bracket_stack.push(lo),
+                TokenKind::CloseBracket => {
+                    if let Some(open_lo) = bracket_stack.pop() {
+                        delim_spans.push((open_lo, hi));
+                    }
+                }
+                _ => {}
+            }
+        }
+
+        let full_len = source.len();
+        let mut results: Vec<SelectionRange> = Vec::with_capacity(params.positions.len());
+
+        for pos in params.positions {
+            let offset = Self::position_to_byte(&source, pos).min(full_len);
+            let mut candidates: Vec<(usize, usize)> = Vec::new();
+
+            if let Some(&(lo, hi)) = token_spans
+                .iter()
+                .find(|&&(lo, hi)| offset >= lo && offset <= hi)
+            {
+                candidates.push((lo, hi));
+            } else {
+                candidates.push((offset, offset));
+            }
+
+            let line_start = source[..offset].rfind('\n').map(|i| i + 1).unwrap_or(0);
+            let line_end = source[offset..]
+                .find('\n')
+                .map(|i| offset + i)
+                .unwrap_or(full_len);
+            candidates.push((line_start, line_end));
+
+            for &(lo, hi) in &delim_spans {
+                if offset >= lo && offset <= hi {
+                    candidates.push((lo, hi));
+                }
+            }
+
+            candidates.push((0, full_len));
+
+            candidates.sort_by_key(|&(lo, hi)| (hi.saturating_sub(lo), std::cmp::Reverse(lo)));
+
+            let mut chain: Vec<(usize, usize)> = Vec::new();
+            for (lo, hi) in candidates {
+                match chain.last().copied() {
+                    None => chain.push((lo, hi)),
+                    Some((prev_lo, prev_hi)) => {
+                        if lo <= prev_lo && hi >= prev_hi && (lo < prev_lo || hi > prev_hi) {
+                            chain.push((lo, hi));
+                        }
+                    }
+                }
+            }
+
+            let mut current: Option<SelectionRange> = None;
+            for (lo, hi) in chain.into_iter().rev() {
+                let range = Self::range_from_bytes(&source, lo, hi);
+                current = Some(SelectionRange {
+                    range,
+                    parent: current.map(Box::new),
+                });
+            }
+            if let Some(sel) = current {
+                results.push(sel);
+            }
+        }
+
+        Ok(Some(results))
+    }
+
+    async fn code_lens(&self, params: CodeLensParams) -> Result<Option<Vec<CodeLens>>> {
+        let (source, all_sources) = {
+            let docs = self.documents.read().await;
+            let Some(source) = docs.get(&params.text_document.uri).cloned() else {
+                return Ok(None);
+            };
+            let all_sources: Vec<(Url, String)> =
+                docs.iter().map(|(u, s)| (u.clone(), s.clone())).collect();
+            (source, all_sources)
+        };
+
+        let mut decls: Vec<(TokenKind, String, usize, usize)> = Vec::new();
+        let mut depth: usize = 0;
+        let mut expect_decl: Option<TokenKind> = None;
+
+        let mut lexer = Lexer::new(&source, izel_span::SourceId(0));
+        loop {
+            let token = lexer.next_token();
+            if token.kind == TokenKind::Eof {
+                break;
+            }
+            if token.kind == TokenKind::Whitespace || token.kind == TokenKind::Comment {
+                continue;
+            }
+            match token.kind {
+                TokenKind::OpenBrace => {
+                    depth += 1;
+                    expect_decl = None;
+                }
+                TokenKind::CloseBrace => {
+                    depth = depth.saturating_sub(1);
+                    expect_decl = None;
+                }
+                TokenKind::Forge
+                | TokenKind::Shape
+                | TokenKind::Scroll
+                | TokenKind::Weave
+                | TokenKind::Ward
+                    if depth == 0 =>
+                {
+                    expect_decl = Some(token.kind);
+                }
+                TokenKind::Ident => {
+                    if let Some(decl_kind) = expect_decl.take() {
+                        let lo = token.span.lo.0 as usize;
+                        let hi = token.span.hi.0 as usize;
+                        let name = source[lo..hi].to_string();
+                        decls.push((decl_kind, name, lo, hi));
+                    }
+                }
+                _ => {
+                    expect_decl = None;
+                }
+            }
+        }
+
+        let mut ident_counts: std::collections::HashMap<String, usize> =
+            std::collections::HashMap::new();
+        for (_doc_uri, doc_src) in &all_sources {
+            let mut l = Lexer::new(doc_src, izel_span::SourceId(0));
+            loop {
+                let tok = l.next_token();
+                if tok.kind == TokenKind::Eof {
+                    break;
+                }
+                if tok.kind == TokenKind::Ident {
+                    let lo = tok.span.lo.0 as usize;
+                    let hi = tok.span.hi.0 as usize;
+                    *ident_counts.entry(doc_src[lo..hi].to_string()).or_insert(0) += 1;
+                }
+            }
+        }
+
+        let mut lenses: Vec<CodeLens> = Vec::new();
+        for (decl_kind, name, lo, hi) in decls {
+            let range = Self::range_from_bytes(&source, lo, hi);
+            let total = ident_counts.get(&name).copied().unwrap_or(0);
+            let refs = total.saturating_sub(1);
+            let ref_title = if refs == 1 {
+                "1 reference".to_string()
+            } else {
+                format!("{refs} references")
+            };
+            lenses.push(CodeLens {
+                range,
+                command: Some(Command {
+                    title: ref_title,
+                    command: "izel.showReferences".to_string(),
+                    arguments: None,
+                }),
+                data: None,
+            });
+            if decl_kind == TokenKind::Forge && name == "main" {
+                lenses.push(CodeLens {
+                    range,
+                    command: Some(Command {
+                        title: "▶ Run".to_string(),
+                        command: "izel.run".to_string(),
+                        arguments: None,
+                    }),
+                    data: None,
+                });
+            } else if decl_kind == TokenKind::Forge && name.starts_with("test_") {
+                lenses.push(CodeLens {
+                    range,
+                    command: Some(Command {
+                        title: "▶ Run Test".to_string(),
+                        command: "izel.runTest".to_string(),
+                        arguments: None,
+                    }),
+                    data: None,
+                });
+            }
+        }
+
+        Ok(Some(lenses))
     }
 }
 
@@ -5189,6 +5498,180 @@ forge main() -> int {
             "uuid_byte_at",
             "uuid_eq",
             "uuid_compare",
+        ] {
+            assert!(
+                BUILTIN_STD_SIGNATURES.iter().any(|(name, _)| *name == sym),
+                "missing BUILTIN_STD_SIGNATURES entry: {sym}"
+            );
+        }
+    }
+
+    #[tokio::test]
+    async fn selection_range_code_lens_and_std_toml_glob_work() {
+        let backend = Backend::new(None);
+        let init = backend
+            .initialize(InitializeParams::default())
+            .await
+            .expect("initialize");
+        assert_eq!(
+            init.capabilities.selection_range_provider,
+            Some(SelectionRangeProviderCapability::Simple(true))
+        );
+        assert_eq!(
+            init.capabilities.code_lens_provider,
+            Some(CodeLensOptions {
+                resolve_provider: Some(false),
+            })
+        );
+
+        let uri = Url::parse("file:///v21_lsp_test.iz").expect("uri");
+        let doc = concat!(
+            "// helper mentioned in comment should not count as reference\n",
+            "shape Config {\n",
+            "    name: str\n",
+            "}\n",
+            "forge helper(x: int) -> int {\n",
+            "    give x + 1\n",
+            "}\n",
+            "forge test_glob() -> bool {\n",
+            "    give glob_match(\"*.iz\", \"main.iz\")\n",
+            "}\n",
+            "forge main() -> int {\n",
+            "    let ok = toml_is_valid(\"k = 1\")\n",
+            "    let a = helper(41)\n",
+            "    let b = helper(a)\n",
+            "    give b\n",
+            "}\n",
+        );
+
+        assert!(backend
+            .selection_range(SelectionRangeParams {
+                text_document: TextDocumentIdentifier { uri: uri.clone() },
+                positions: vec![Position::new(0, 0)],
+                work_done_progress_params: Default::default(),
+                partial_result_params: Default::default(),
+            })
+            .await
+            .expect("missing selection_range")
+            .is_none());
+        assert!(backend
+            .code_lens(CodeLensParams {
+                text_document: TextDocumentIdentifier { uri: uri.clone() },
+                work_done_progress_params: Default::default(),
+                partial_result_params: Default::default(),
+            })
+            .await
+            .expect("missing code_lens")
+            .is_none());
+
+        backend
+            .did_open(DidOpenTextDocumentParams {
+                text_document: TextDocumentItem {
+                    uri: uri.clone(),
+                    language_id: "izel".to_string(),
+                    version: 1,
+                    text: doc.to_string(),
+                },
+            })
+            .await;
+
+        let sel = backend
+            .selection_range(SelectionRangeParams {
+                text_document: TextDocumentIdentifier { uri: uri.clone() },
+                positions: vec![Position::new(12, 20)],
+                work_done_progress_params: Default::default(),
+                partial_result_params: Default::default(),
+            })
+            .await
+            .expect("selection_range")
+            .expect("some selection_range");
+        assert_eq!(sel.len(), 1);
+        let mut depth = 0;
+        let mut cur = Some(&sel[0]);
+        while let Some(node) = cur {
+            if let Some(parent) = node.parent.as_deref() {
+                assert!(parent.range.start <= node.range.start);
+                assert!(parent.range.end >= node.range.end);
+                assert_ne!(parent.range, node.range);
+            }
+            depth += 1;
+            cur = node.parent.as_deref();
+        }
+        assert!(
+            depth >= 4,
+            "expected >= 4 nested selection ranges, got {depth}"
+        );
+
+        let lenses = backend
+            .code_lens(CodeLensParams {
+                text_document: TextDocumentIdentifier { uri: uri.clone() },
+                work_done_progress_params: Default::default(),
+                partial_result_params: Default::default(),
+            })
+            .await
+            .expect("code_lens")
+            .expect("some code_lens");
+        let titles: Vec<String> = lenses
+            .iter()
+            .filter_map(|l| l.command.as_ref().map(|c| c.title.clone()))
+            .collect();
+        assert!(
+            titles.contains(&"2 references".to_string()),
+            "titles: {titles:?}"
+        );
+        assert!(titles.contains(&"▶ Run".to_string()), "titles: {titles:?}");
+        assert!(
+            titles.contains(&"▶ Run Test".to_string()),
+            "titles: {titles:?}"
+        );
+
+        let toml_hover = backend
+            .hover(HoverParams {
+                text_document_position_params: TextDocumentPositionParams {
+                    text_document: TextDocumentIdentifier { uri: uri.clone() },
+                    position: Position::new(11, 16),
+                },
+                work_done_progress_params: Default::default(),
+            })
+            .await
+            .expect("hover toml")
+            .expect("some hover toml");
+        let toml_text = format!("{:?}", toml_hover.contents);
+        assert!(toml_text.contains("toml_is_valid") && toml_text.contains("std/toml"));
+
+        let glob_hover = backend
+            .hover(HoverParams {
+                text_document_position_params: TextDocumentPositionParams {
+                    text_document: TextDocumentIdentifier { uri: uri.clone() },
+                    position: Position::new(8, 12),
+                },
+                work_done_progress_params: Default::default(),
+            })
+            .await
+            .expect("hover glob")
+            .expect("some hover glob");
+        let glob_text = format!("{:?}", glob_hover.contents);
+        assert!(glob_text.contains("glob_match") && glob_text.contains("std/glob"));
+
+        for sym in [
+            "toml_is_valid",
+            "toml_section_count",
+            "toml_key_count",
+            "toml_has_section",
+            "toml_has_key",
+            "toml_find_value_offset",
+            "toml_find_value_len",
+            "toml_find_in_section",
+            "toml_get_int_or",
+            "toml_get_bool_or",
+            "glob_is_valid",
+            "glob_match",
+            "glob_match_nocase",
+            "glob_match_path",
+            "glob_has_meta",
+            "glob_literal_prefix_len",
+            "glob_star_count",
+            "glob_is_exact",
         ] {
             assert!(
                 BUILTIN_STD_SIGNATURES.iter().any(|(name, _)| *name == sym),
