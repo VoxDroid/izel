@@ -183,7 +183,17 @@ fn is_ignored_file(name: &str) -> bool {
 fn collect_files_sorted(current: &Path, out: &mut Vec<PathBuf>) -> Result<(), String> {
     let entries = fs::read_dir(current)
         .map_err(|e| format!("failed to read directory {}: {}", current.display(), e))?;
-    let mut paths: Vec<PathBuf> = entries.flatten().map(|e| e.path()).collect();
+    let mut paths: Vec<PathBuf> = Vec::new();
+    for entry_res in entries {
+        let entry = entry_res.map_err(|e| {
+            format!(
+                "failed to read directory entry in {}: {}",
+                current.display(),
+                e
+            )
+        })?;
+        paths.push(entry.path());
+    }
     paths.sort();
 
     for path in paths {
@@ -216,21 +226,23 @@ pub fn sha256_directory(dir: &Path) -> Result<String, String> {
     }
     let mut files = Vec::new();
     collect_files_sorted(dir, &mut files)?;
-    files.sort_by(|a, b| {
-        let ra = a.strip_prefix(dir).unwrap_or(a);
-        let rb = b.strip_prefix(dir).unwrap_or(b);
-        ra.cmp(rb)
-    });
+    let mut norm_files: Vec<(String, PathBuf)> = files
+        .into_iter()
+        .map(|file| {
+            let rel = file.strip_prefix(dir).unwrap_or(&file);
+            let normalized = rel
+                .components()
+                .map(|c| c.as_os_str().to_string_lossy().into_owned())
+                .collect::<Vec<_>>()
+                .join("/");
+            (normalized, file)
+        })
+        .collect();
+    norm_files.sort_by(|a, b| a.0.cmp(&b.0));
 
     let mut hasher = Sha256::new();
     hasher.update(b"izel-pkg-dir-v1\0");
-    for file in files {
-        let rel = file.strip_prefix(dir).unwrap_or(&file);
-        let normalized = rel
-            .components()
-            .map(|c| c.as_os_str().to_string_lossy().into_owned())
-            .collect::<Vec<_>>()
-            .join("/");
+    for (normalized, file) in norm_files {
         let bytes =
             fs::read(&file).map_err(|e| format!("failed to read {}: {}", file.display(), e))?;
         hasher.update(normalized.as_bytes());

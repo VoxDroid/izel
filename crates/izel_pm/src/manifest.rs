@@ -44,18 +44,55 @@ pub enum Dependency {
 
 /// Extract the quoted path value from an inline-table path dependency like `{ path = "../core" }`.
 pub fn extract_path_from_dep(raw: &str) -> Option<String> {
-    let idx = raw.find("path")?;
-    let rest = &raw[idx + 4..];
-    let eq = rest.find('=')?;
-    let after_eq = rest[eq + 1..].trim_start();
-    let quote_start = after_eq.strip_prefix('"')?;
-    let quote_end = quote_start.find('"')?;
-    let extracted = &quote_start[..quote_end];
-    if extracted.is_empty() {
-        None
-    } else {
-        Some(extracted.to_string())
+    let trimmed = raw.trim();
+    let inner = trimmed.strip_prefix('{')?.strip_suffix('}')?;
+    let mut parts = Vec::new();
+    let mut start = 0usize;
+    let mut in_quote: Option<char> = None;
+    let mut escaped = false;
+    for (idx, ch) in inner.char_indices() {
+        if let Some(q) = in_quote {
+            if escaped {
+                escaped = false;
+            } else if ch == '\\' && q == '"' {
+                escaped = true;
+            } else if ch == q {
+                in_quote = None;
+            }
+        } else {
+            match ch {
+                '"' | '\'' => in_quote = Some(ch),
+                ',' => {
+                    parts.push(&inner[start..idx]);
+                    start = idx + 1;
+                }
+                _ => {}
+            }
+        }
     }
+    if in_quote.is_some() {
+        return None;
+    }
+    parts.push(&inner[start..]);
+
+    for part in parts {
+        let Some((k, v)) = part.split_once('=') else {
+            continue;
+        };
+        if k.trim() != "path" {
+            continue;
+        }
+        let val = v.trim();
+        let extracted = val
+            .strip_prefix('"')
+            .and_then(|s| s.strip_suffix('"'))
+            .or_else(|| val.strip_prefix('\'').and_then(|s| s.strip_suffix('\'')))?;
+        if extracted.is_empty() {
+            return None;
+        }
+        return Some(extracted.to_string());
+    }
+    None
 }
 
 pub fn parse_manifest(input: &str) -> Result<Manifest, String> {
@@ -141,8 +178,8 @@ fn manifest(input: &mut &str) -> ModalResult<Manifest> {
                 }
             }
             "dependencies" => {
-                // Inline-table dependency values are treated as path/complex specs.
-                if value.contains("path") {
+                // Only inline-table dependency values (`{ ... }`) with a `path` key are path deps.
+                if value.trim().starts_with('{') && extract_path_from_dep(value).is_some() {
                     dependencies.insert(key.to_string(), Dependency::Path(value.to_string()));
                 } else {
                     dependencies.insert(key.to_string(), Dependency::Version(value.to_string()));

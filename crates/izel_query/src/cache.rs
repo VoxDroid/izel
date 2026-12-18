@@ -6,9 +6,13 @@
 //! atomically on disk.
 
 use std::collections::BTreeMap;
-use std::fs;
+use std::fs::{self, OpenOptions};
+use std::io::Write;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{SystemTime, UNIX_EPOCH};
+
+static TMP_COUNTER: AtomicU64 = AtomicU64::new(0);
 
 const K: [u32; 64] = [
     0x428a2f98, 0x71374491, 0xb5c0fbcf, 0xe9b5dba5, 0x3956c25b, 0x59f111f1, 0x923f82a4, 0xab1c5ed5,
@@ -141,6 +145,12 @@ impl Sha256 {
         state[6] = state[6].wrapping_add(g);
         state[7] = state[7].wrapping_add(h);
     }
+
+    fn digest_hex(data: &[u8]) -> String {
+        let mut h = Self::new();
+        h.update(data);
+        h.finalize_hex()
+    }
 }
 
 /// Deterministic content-addressed build fingerprint inputs.
@@ -163,11 +173,26 @@ pub struct BuildFingerprintInput {
     pub sources: BTreeMap<String, String>,
 }
 
+fn hash_len_prefixed(h: &mut Sha256, bytes: &[u8]) {
+    h.update(&(bytes.len() as u64).to_be_bytes());
+    h.update(bytes);
+}
+
+fn hash_opt_str(h: &mut Sha256, opt: Option<&str>) {
+    match opt {
+        Some(s) => {
+            h.update(b"\x01");
+            hash_len_prefixed(h, s.as_bytes());
+        }
+        None => h.update(b"\x00"),
+    }
+}
+
 impl BuildFingerprintInput {
     /// Compute the 64-character lowercase hex SHA-256 build fingerprint.
     pub fn compute_fingerprint(&self) -> String {
         let mut h = Sha256::new();
-        h.update(b"izel-inc-cache-v1\0");
+        h.update(b"izel-inc-cache-v2\0");
         for (k, v) in [
             ("compiler_version", self.compiler_version.as_str()),
             ("emit_kind", self.emit_kind.as_str()),
@@ -186,22 +211,20 @@ impl BuildFingerprintInput {
                 if self.keep_witnesses { "1" } else { "0" },
             ),
             ("edition", self.edition.as_str()),
-            ("target", self.target.as_deref().unwrap_or("")),
-            ("target_cpu", self.target_cpu.as_deref().unwrap_or("")),
         ] {
-            h.update(k.as_bytes());
-            h.update(b"=");
-            h.update(v.as_bytes());
-            h.update(b"\0");
+            hash_len_prefixed(&mut h, k.as_bytes());
+            hash_len_prefixed(&mut h, v.as_bytes());
         }
+        hash_len_prefixed(&mut h, b"target");
+        hash_opt_str(&mut h, self.target.as_deref());
+        hash_len_prefixed(&mut h, b"target_cpu");
+        hash_opt_str(&mut h, self.target_cpu.as_deref());
+
         h.update(b"sources\0");
+        h.update(&(self.sources.len() as u64).to_be_bytes());
         for (path, content) in &self.sources {
-            h.update(path.as_bytes());
-            h.update(b"\0");
-            h.update(&(content.len() as u64).to_be_bytes());
-            h.update(b"\0");
-            h.update(content.as_bytes());
-            h.update(b"\0");
+            hash_len_prefixed(&mut h, path.as_bytes());
+            hash_len_prefixed(&mut h, content.as_bytes());
         }
         h.finalize_hex()
     }
@@ -223,7 +246,11 @@ impl IncrementalCache {
     }
 
     fn validate_key(fingerprint: &str) -> Result<(), String> {
-        if fingerprint.len() != 64 || !fingerprint.bytes().all(|b| b.is_ascii_hexdigit()) {
+        if fingerprint.len() != 64
+            || !fingerprint
+                .bytes()
+                .all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))
+        {
             return Err(format!("invalid cache fingerprint '{}'", fingerprint));
         }
         Ok(())
@@ -237,17 +264,98 @@ impl IncrementalCache {
         self.root.join(format!("{}.meta", fingerprint))
     }
 
-    /// Look up a cached artifact by its 64-hex SHA-256 fingerprint.
-    pub fn lookup(&self, fingerprint: &str) -> Option<Vec<u8>> {
-        Self::validate_key(fingerprint).ok()?;
-        let path = self.artifact_path(fingerprint);
-        if !path.is_file() {
-            return None;
+    fn write_atomic(
+        &self,
+        fingerprint: &str,
+        suffix: &str,
+        final_path: &Path,
+        bytes: &[u8],
+    ) -> Result<(), String> {
+        let nonce = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map(|d| d.as_nanos())
+            .unwrap_or(0);
+        let pid = std::process::id();
+        let seq = TMP_COUNTER.fetch_add(1, Ordering::Relaxed);
+        let tmp_path = self.root.join(format!(
+            ".{}.{}.{}.{}.{}.tmp",
+            fingerprint, pid, nonce, seq, suffix
+        ));
+
+        let write_res = (|| -> std::io::Result<()> {
+            let mut f = OpenOptions::new()
+                .write(true)
+                .create_new(true)
+                .open(&tmp_path)?;
+            f.write_all(bytes)?;
+            f.sync_all()?;
+            Ok(())
+        })();
+
+        if let Err(e) = write_res {
+            let _ = fs::remove_file(&tmp_path);
+            return Err(format!(
+                "failed to write temp cache file {}: {}",
+                tmp_path.display(),
+                e
+            ));
         }
-        fs::read(path).ok()
+
+        fs::rename(&tmp_path, final_path).map_err(|e| {
+            let _ = fs::remove_file(&tmp_path);
+            format!(
+                "failed to commit cache file {}: {}",
+                final_path.display(),
+                e
+            )
+        })
     }
 
-    /// Atomically store an artifact and its metadata in the cache directory.
+    /// Look up a cached artifact by its 64-hex SHA-256 fingerprint, verifying metadata and SHA-256 integrity.
+    pub fn lookup(&self, fingerprint: &str) -> Option<Vec<u8>> {
+        Self::validate_key(fingerprint).ok()?;
+        let artifact_path = self.artifact_path(fingerprint);
+        let meta_path = self.meta_path(fingerprint);
+
+        let art_meta = fs::symlink_metadata(&artifact_path).ok()?;
+        if !art_meta.file_type().is_file() {
+            return None;
+        }
+        let m_meta = fs::symlink_metadata(&meta_path).ok()?;
+        if !m_meta.file_type().is_file() {
+            return None;
+        }
+
+        let meta_text = fs::read_to_string(&meta_path).ok()?;
+        let mut expected_fp: Option<&str> = None;
+        let mut expected_size: Option<usize> = None;
+        let mut expected_sha256: Option<&str> = None;
+        for line in meta_text.lines() {
+            if let Some(v) = line.strip_prefix("fingerprint=") {
+                expected_fp = Some(v);
+            } else if let Some(v) = line.strip_prefix("size_bytes=") {
+                expected_size = v.parse::<usize>().ok();
+            } else if let Some(v) = line.strip_prefix("sha256=") {
+                expected_sha256 = Some(v);
+            }
+        }
+        if expected_fp != Some(fingerprint) {
+            return None;
+        }
+        let expected_size = expected_size?;
+        let expected_sha256 = expected_sha256?;
+
+        let bytes = fs::read(&artifact_path).ok()?;
+        if bytes.len() != expected_size {
+            return None;
+        }
+        if Sha256::digest_hex(&bytes) != expected_sha256 {
+            return None;
+        }
+        Some(bytes)
+    }
+
+    /// Atomically store an artifact and its integrity-checked metadata in the cache directory.
     pub fn store(
         &self,
         fingerprint: &str,
@@ -263,39 +371,19 @@ impl IncrementalCache {
             )
         })?;
 
-        let nonce = SystemTime::now()
-            .duration_since(UNIX_EPOCH)
-            .map(|d| d.as_nanos())
-            .unwrap_or(0);
-        let pid = std::process::id();
-
-        let tmp_artifact = self
-            .root
-            .join(format!(".{}.{}.{}.tmp", fingerprint, pid, nonce));
         let final_artifact = self.artifact_path(fingerprint);
-        fs::write(&tmp_artifact, bytes).map_err(|e| {
-            format!(
-                "failed to write temp cache artifact {}: {}",
-                tmp_artifact.display(),
-                e
-            )
-        })?;
-        fs::rename(&tmp_artifact, &final_artifact).map_err(|e| {
-            let _ = fs::remove_file(&tmp_artifact);
-            format!(
-                "failed to commit cache artifact {}: {}",
-                final_artifact.display(),
-                e
-            )
-        })?;
-
+        let final_meta = self.meta_path(fingerprint);
+        let payload_sha256 = Sha256::digest_hex(bytes);
         let meta = format!(
-            "fingerprint={}\nemit_kind={}\nsize_bytes={}\n",
+            "fingerprint={}\nemit_kind={}\nsize_bytes={}\nsha256={}\n",
             fingerprint,
             emit_kind,
-            bytes.len()
+            bytes.len(),
+            payload_sha256
         );
-        let _ = fs::write(self.meta_path(fingerprint), meta);
+
+        self.write_atomic(fingerprint, "art", &final_artifact, bytes)?;
+        self.write_atomic(fingerprint, "meta", &final_meta, meta.as_bytes())?;
         Ok(final_artifact)
     }
 
@@ -327,8 +415,10 @@ impl IncrementalCache {
 
 #[cfg(test)]
 mod tests {
+    use super::Sha256;
     use super::{BuildFingerprintInput, IncrementalCache};
     use std::collections::BTreeMap;
+    use std::fs;
     use std::time::{SystemTime, UNIX_EPOCH};
 
     fn sample_input() -> BuildFingerprintInput {
@@ -399,5 +489,65 @@ mod tests {
         cache.clear().expect("clear cache");
         assert!(cache.lookup(&fp).is_none());
         assert_eq!(cache.entry_count(), 0);
+    }
+
+    #[test]
+    fn sha256_known_answer_vectors_and_cache_integrity_hardening() {
+        assert_eq!(
+            Sha256::digest_hex(b""),
+            "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+        );
+        assert_eq!(
+            Sha256::digest_hex(b"abc"),
+            "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
+        );
+
+        let dir = std::env::temp_dir().join(format!(
+            "izel_inc_hardening_{}_{}",
+            std::process::id(),
+            SystemTime::now()
+                .duration_since(UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        let _ = fs::remove_dir_all(&dir);
+        let cache = IncrementalCache::new(dir.clone());
+
+        assert!(cache.store("../evil", "bin", b"x").is_err());
+        let upper = "A".repeat(64);
+        assert!(cache.store(&upper, "bin", b"x").is_err());
+        assert!(cache.lookup(&upper).is_none());
+
+        let fp = Sha256::digest_hex(b"valid-fp");
+        cache.store(&fp, "bin", b"hello-binary").unwrap();
+        assert_eq!(
+            cache.lookup(&fp).as_deref(),
+            Some(b"hello-binary".as_slice())
+        );
+
+        fs::write(dir.join(format!("{}.artifact", fp)), b"hello-binar!").unwrap();
+        assert!(cache.lookup(&fp).is_none());
+
+        cache.store(&fp, "bin", b"hello-binary").unwrap();
+        fs::write(dir.join(format!("{}.meta", fp)), [0xff, 0xfe, 0x00]).unwrap();
+        assert!(cache.lookup(&fp).is_none());
+
+        cache.store(&fp, "bin", b"hello-binary").unwrap();
+        fs::remove_file(dir.join(format!("{}.meta", fp))).unwrap();
+        assert!(cache.lookup(&fp).is_none());
+
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::symlink;
+            cache.store(&fp, "bin", b"hello-binary").unwrap();
+            let art_path = dir.join(format!("{}.artifact", fp));
+            let decoy = dir.join("decoy.txt");
+            fs::write(&decoy, b"hello-binary").unwrap();
+            fs::remove_file(&art_path).unwrap();
+            symlink(&decoy, &art_path).unwrap();
+            assert!(cache.lookup(&fp).is_none());
+        }
+
+        let _ = fs::remove_dir_all(&dir);
     }
 }

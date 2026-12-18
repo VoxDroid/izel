@@ -1,7 +1,6 @@
 //! Deterministic SHA-256 `Izel.lock` generation, parsing, rendering, and verification.
 
 use crate::manifest::{extract_path_from_dep, parse_manifest, Dependency, Manifest};
-use crate::resolve::compute_package_checksum;
 use crate::sha256::{sha256_directory, Sha256};
 use std::collections::BTreeMap;
 use std::fs;
@@ -125,10 +124,11 @@ pub fn parse_lockfile(content: &str) -> Result<Lockfile, String> {
         if let Some((key, val)) = line.split_once('=') {
             let key = key.trim();
             if current.is_none() && key == "version" {
-                if let Ok(v) = val.trim().parse::<u32>() {
-                    version = v;
-                    continue;
-                }
+                version = val
+                    .trim()
+                    .parse::<u32>()
+                    .map_err(|_| format!("invalid Izel.lock version: '{}'", val.trim()))?;
+                continue;
             }
             let entry = current.get_or_insert_with(|| LockedPackage {
                 name: String::new(),
@@ -176,6 +176,16 @@ pub fn render_lockfile(lock: &Lockfile) -> String {
         }
     }
     out
+}
+
+fn validate_lockfile_rel_path(rel_path: &str, pkg_name: &str) -> Result<(), String> {
+    if rel_path.is_empty() || rel_path.contains('\0') || Path::new(rel_path).is_absolute() {
+        return Err(format!(
+            "invalid relative path '{}' for package '{}'",
+            rel_path, pkg_name
+        ));
+    }
+    Ok(())
 }
 
 fn read_dep_package_version(dep_dir: &Path) -> String {
@@ -242,9 +252,7 @@ pub fn generate_lockfile_from_manifest(
                         dep_name, raw_spec
                     )
                 })?;
-                if rel_path.contains('\0') {
-                    return Err(format!("invalid path for dependency '{}'", dep_name));
-                }
+                validate_lockfile_rel_path(&rel_path, dep_name)?;
                 let dep_dir = project_root.join(&rel_path);
                 let checksum = sha256_directory(&dep_dir)?;
                 let version = read_dep_package_version(&dep_dir);
@@ -322,6 +330,12 @@ pub fn verify_project_lockfile(
                     manifest.package.name, pkg.version, manifest.package.version
                 ));
             }
+            Some(pkg) if lock.version >= 2 && pkg.source.as_deref() != Some("path+.") => {
+                return Err(format!(
+                    "Izel.lock v{} root package '{}' must have source 'path+.' (found {:?})",
+                    lock.version, manifest.package.name, pkg.source
+                ));
+            }
             Some(_) => {}
         }
     }
@@ -342,16 +356,30 @@ pub fn verify_project_lockfile(
                         dep_name, pkg.version, ver
                     ));
                 }
-            }
-            Dependency::Path(raw_spec) => {
-                if let Some(rel_path) = extract_path_from_dep(raw_spec) {
-                    let expected_src = format!("path+{}", rel_path);
+                if lock.version >= 2 {
+                    let expected_src = format!("registry+{}", manifest.registry.index);
                     if pkg.source.as_deref() != Some(expected_src.as_str()) {
                         return Err(format!(
-                            "Izel.lock path source mismatch for '{}': locked {:?} != expected '{}'",
-                            dep_name, pkg.source, expected_src
+                            "Izel.lock v{} registry source mismatch for '{}': locked {:?} != expected '{}'",
+                            lock.version, dep_name, pkg.source, expected_src
                         ));
                     }
+                }
+            }
+            Dependency::Path(raw_spec) => {
+                let rel_path = extract_path_from_dep(raw_spec).ok_or_else(|| {
+                    format!(
+                        "invalid path dependency specification for '{}': {}",
+                        dep_name, raw_spec
+                    )
+                })?;
+                validate_lockfile_rel_path(&rel_path, dep_name)?;
+                let expected_src = format!("path+{}", rel_path);
+                if pkg.source.as_deref() != Some(expected_src.as_str()) {
+                    return Err(format!(
+                        "Izel.lock path source mismatch for '{}': locked {:?} != expected '{}'",
+                        dep_name, pkg.source, expected_src
+                    ));
                 }
             }
         }
@@ -370,17 +398,28 @@ pub fn verify_project_lockfile(
         };
 
         let Some(source) = &pkg.source else {
+            if lock.version >= 2 {
+                return Err(format!(
+                    "Izel.lock v{} entry '{}@{}' is missing a source",
+                    lock.version, pkg.name, pkg.version
+                ));
+            }
             continue;
         };
 
         if let Some(hex_part) = checksum.strip_prefix("sha256:") {
-            if hex_part.len() != 64 || !hex_part.bytes().all(|b| b.is_ascii_hexdigit()) {
+            if hex_part.len() != 64
+                || !hex_part
+                    .bytes()
+                    .all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))
+            {
                 return Err(format!(
                     "Izel.lock malformed SHA-256 checksum for '{}@{}': {}",
                     pkg.name, pkg.version, checksum
                 ));
             }
             let expected = if let Some(rel_path) = source.strip_prefix("path+") {
+                validate_lockfile_rel_path(rel_path, &pkg.name)?;
                 let target_dir = if rel_path == "." {
                     project_root.to_path_buf()
                 } else {
@@ -398,7 +437,14 @@ pub fn verify_project_lockfile(
                 ));
             }
         } else if checksum.starts_with("fnv1a64:") {
-            let expected = compute_package_checksum(&pkg.name, &pkg.version, source);
+            if lock.version >= 2 {
+                return Err(format!(
+                    "Izel.lock v{} forbids legacy fnv1a64 checksum for '{}@{}'; regenerate with `izel lock`",
+                    lock.version, pkg.name, pkg.version
+                ));
+            }
+            let expected =
+                crate::resolve::compute_package_checksum(&pkg.name, &pkg.version, source);
             if checksum != &expected {
                 return Err(format!(
                     "Izel.lock checksum mismatch for '{}@{}': locked {} != expected {}",
@@ -518,5 +564,85 @@ mod tests {
         assert!(err.contains("Izel.lock not found"));
 
         let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn v2_lockfile_rejects_missing_source_and_fnv1a64_downgrade_and_absolute_path() {
+        let dir = std::env::temp_dir().join(format!(
+            "izel_lock_sec_{}_{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(dir.join("src")).unwrap();
+        fs::write(
+            dir.join("Izel.toml"),
+            "[package]\nname = \"secapp\"\nversion = \"0.1.0\"\n\n[dependencies]\nfoo = \"1.0.0\"\n",
+        )
+        .unwrap();
+        fs::write(dir.join("src/main.iz"), "forge main() -> int { give 0 }\n").unwrap();
+
+        let missing_source = concat!(
+            "version = 2\n\n",
+            "[[package]]\n",
+            "name = \"secapp\"\n",
+            "version = \"0.1.0\"\n",
+            "checksum = \"sha256:0000000000000000000000000000000000000000000000000000000000000000\"\n"
+        );
+        fs::write(dir.join("Izel.lock"), missing_source).unwrap();
+        let err = verify_project_lockfile(&dir, None, true).unwrap_err();
+        assert!(err.contains("source"), "unexpected error: {}", err);
+
+        let legacy_chk = crate::resolve::compute_package_checksum("secapp", "0.1.0", "path+.");
+        let foo_chk = crate::resolve::compute_package_checksum(
+            "foo",
+            "1.0.0",
+            "registry+https://registry.izel.dev/index",
+        );
+        let downgrade = format!(
+            "version = 2\n\n[[package]]\nname = \"secapp\"\nversion = \"0.1.0\"\nsource = \"path+.\"\nchecksum = \"{}\"\n\n[[package]]\nname = \"foo\"\nversion = \"1.0.0\"\nsource = \"registry+https://registry.izel.dev/index\"\nchecksum = \"{}\"\n",
+            legacy_chk, foo_chk
+        );
+        fs::write(dir.join("Izel.lock"), downgrade).unwrap();
+        let err = verify_project_lockfile(&dir, None, true).unwrap_err();
+        assert!(
+            err.contains("forbids legacy fnv1a64"),
+            "unexpected error: {}",
+            err
+        );
+
+        fs::write(
+            dir.join("Izel.toml"),
+            "[package]\nname = \"secapp\"\nversion = \"0.1.0\"\n\n[dependencies]\nevil = { path = \"/etc\" }\n",
+        )
+        .unwrap();
+        let err = generate_lockfile(&dir, None).unwrap_err();
+        assert!(
+            err.contains("invalid relative path"),
+            "unexpected error: {}",
+            err
+        );
+
+        assert_eq!(
+            crate::manifest::extract_path_from_dep(r#"{ subpath = "evil", path = "../real" }"#),
+            Some("../real".to_string())
+        );
+        assert_eq!(
+            crate::manifest::extract_path_from_dep("{ path = '../single' }"),
+            Some("../single".to_string())
+        );
+        assert_eq!(
+            crate::manifest::extract_path_from_dep(r#"{ path_foo = "bar" }"#),
+            None
+        );
+        assert_eq!(
+            crate::manifest::extract_path_from_dep(r#""1.0.0-path""#),
+            None
+        );
+
+        let _ = fs::remove_dir_all(&dir);
     }
 }

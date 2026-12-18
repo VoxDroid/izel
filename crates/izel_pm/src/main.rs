@@ -21,6 +21,7 @@ enum Command {
         release: bool,
         target: Option<String>,
         locked: bool,
+        frozen: bool,
         incremental: bool,
     },
     Run {
@@ -38,6 +39,7 @@ enum Command {
     },
     Check {
         locked: bool,
+        frozen: bool,
     },
     Lock {
         check: bool,
@@ -116,10 +118,22 @@ fn parse_command(args: &[String]) -> Result<Command, String> {
         "bench" => parse_bench_command(args),
         "check" => {
             if args.len() == 1 {
-                return Ok(Command::Check { locked: false });
+                return Ok(Command::Check {
+                    locked: false,
+                    frozen: false,
+                });
             }
-            if args.len() == 2 && matches!(args[1].as_str(), "--locked" | "--frozen") {
-                return Ok(Command::Check { locked: true });
+            if args.len() == 2 && args[1] == "--locked" {
+                return Ok(Command::Check {
+                    locked: true,
+                    frozen: false,
+                });
+            }
+            if args.len() == 2 && args[1] == "--frozen" {
+                return Ok(Command::Check {
+                    locked: true,
+                    frozen: true,
+                });
             }
             Err("usage: izel check [--locked | --frozen]".to_string())
         }
@@ -249,6 +263,7 @@ fn parse_build_command(args: &[String]) -> Result<Command, String> {
     let mut release = false;
     let mut target = None;
     let mut locked = false;
+    let mut frozen = false;
     let mut incremental = false;
 
     let mut idx = 1usize;
@@ -258,8 +273,13 @@ fn parse_build_command(args: &[String]) -> Result<Command, String> {
                 release = true;
                 idx += 1;
             }
-            "--locked" | "--frozen" => {
+            "--locked" => {
                 locked = true;
+                idx += 1;
+            }
+            "--frozen" => {
+                locked = true;
+                frozen = true;
                 idx += 1;
             }
             "--incremental" => {
@@ -269,7 +289,7 @@ fn parse_build_command(args: &[String]) -> Result<Command, String> {
             "--target" => {
                 if idx + 1 >= args.len() {
                     return Err(
-                        "usage: izel build [--release] [--target <triple>] [--locked | --frozen]"
+                        "usage: izel build [--release] [--target <triple>] [--locked | --frozen] [--incremental]"
                             .to_string(),
                     );
                 }
@@ -278,7 +298,7 @@ fn parse_build_command(args: &[String]) -> Result<Command, String> {
             }
             _ => {
                 return Err(
-                    "usage: izel build [--release] [--target <triple>] [--locked | --frozen]"
+                    "usage: izel build [--release] [--target <triple>] [--locked | --frozen] [--incremental]"
                         .to_string(),
                 );
             }
@@ -289,6 +309,7 @@ fn parse_build_command(args: &[String]) -> Result<Command, String> {
         release,
         target,
         locked,
+        frozen,
         incremental,
     })
 }
@@ -334,11 +355,6 @@ fn parse_bench_command(args: &[String]) -> Result<Command, String> {
     let mut json = false;
     let mut idx = 1usize;
 
-    if idx < args.len() && !args[idx].starts_with('-') {
-        filter = Some(args[idx].clone());
-        idx += 1;
-    }
-
     while idx < args.len() {
         match args[idx].as_str() {
             "--json" => {
@@ -373,6 +389,10 @@ fn parse_bench_command(args: &[String]) -> Result<Command, String> {
                     .map_err(|_| "--warmup expects a non-negative integer".to_string())?;
                 warmup = Some(n);
                 idx += 2;
+            }
+            other if !other.starts_with('-') && filter.is_none() => {
+                filter = Some(other.to_string());
+                idx += 1;
             }
             _ => {
                 return Err(
@@ -1159,6 +1179,7 @@ fn execute_command(command: Command) -> Result<(), String> {
             release,
             target,
             locked,
+            frozen,
             incremental,
         } => {
             match detect_project_layout() {
@@ -1167,7 +1188,9 @@ fn execute_command(command: Command) -> Result<(), String> {
                     if release {
                         args.push("--release".to_string());
                     }
-                    if locked {
+                    if frozen {
+                        args.push("--frozen".to_string());
+                    } else if locked {
                         args.push("--locked".to_string());
                     }
                     if let Some(t) = target {
@@ -1243,15 +1266,19 @@ fn execute_command(command: Command) -> Result<(), String> {
                 args.extend(filter);
                 run_cargo(&args)?;
             }
-            println!("Bench run finished.");
+            if !json {
+                println!("Bench run finished.");
+            }
             Ok(())
         }
-        Command::Check { locked } => {
+        Command::Check { locked, frozen } => {
             if detect_project_layout() == ProjectLayout::Izel {
                 check_izel_project(locked)?;
             } else {
                 let mut args = vec!["check".to_string()];
-                if locked {
+                if frozen {
+                    args.push("--frozen".to_string());
+                } else if locked {
                     args.push("--locked".to_string());
                 }
                 run_cargo(&args)?;
@@ -1422,6 +1449,7 @@ mod tests {
                 release: false,
                 target: None,
                 locked: false,
+                frozen: false,
                 incremental: false,
             }
         );
@@ -1442,6 +1470,7 @@ mod tests {
                 release: true,
                 target: Some("wasm32-unknown-unknown".to_string()),
                 locked: false,
+                frozen: false,
                 incremental: false,
             }
         );
@@ -1510,7 +1539,10 @@ mod tests {
         );
         assert_eq!(
             parse_command(&["check".into()]).unwrap(),
-            Command::Check { locked: false }
+            Command::Check {
+                locked: false,
+                frozen: false
+            }
         );
         assert_eq!(
             parse_command(&["fmt".into()]).unwrap(),
@@ -1993,5 +2025,61 @@ mod tests {
         assert!(super::verify_lockfile_integrity(&dir).is_ok());
 
         let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn parse_v027_cli_commands_and_flags() {
+        assert_eq!(
+            parse_command(&["lock".to_string()]),
+            Ok(Command::Lock { check: false })
+        );
+        assert_eq!(
+            parse_command(&["lock".to_string(), "--check".to_string()]),
+            Ok(Command::Lock { check: true })
+        );
+        assert_eq!(parse_command(&["verify".to_string()]), Ok(Command::Verify));
+        assert_eq!(
+            parse_command(&[
+                "build".to_string(),
+                "--frozen".to_string(),
+                "--incremental".to_string()
+            ]),
+            Ok(Command::Build {
+                release: false,
+                target: None,
+                locked: true,
+                frozen: true,
+                incremental: true,
+            })
+        );
+        assert_eq!(
+            parse_command(&["check".to_string(), "--frozen".to_string()]),
+            Ok(Command::Check {
+                locked: true,
+                frozen: true,
+            })
+        );
+        assert_eq!(
+            parse_command(&[
+                "bench".to_string(),
+                "--json".to_string(),
+                "--iters".to_string(),
+                "25".to_string(),
+                "--warmup".to_string(),
+                "3".to_string(),
+                "sum".to_string(),
+            ]),
+            Ok(Command::Bench {
+                filter: Some("sum".to_string()),
+                iters: Some(25),
+                warmup: Some(3),
+                json: true,
+            })
+        );
+        assert!(
+            parse_command(&["bench".to_string(), "--iters".to_string(), "0".to_string()]).is_err()
+        );
+        let build_err = parse_command(&["build".to_string(), "--unknown".to_string()]).unwrap_err();
+        assert!(build_err.contains("[--incremental]"), "err: {}", build_err);
     }
 }

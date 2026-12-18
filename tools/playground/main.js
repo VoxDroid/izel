@@ -341,10 +341,12 @@ forge bench_checksum_loop() -> i32 {
 }
 
 forge main() -> i32 !io {
-    let digest = crypto::sha256_hex("izel-v0.27.0-lockfile");
+    let ok = sha256_matches_hex("abc", "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad");
     let score = bench_checksum_loop();
-    io::println(digest);
-    io::println_i32(score);
+    given ok {
+        println("v0.27.0 SHA-256 lockfile verified");
+    }
+    println_int(score);
     give 0;
 }
 `,

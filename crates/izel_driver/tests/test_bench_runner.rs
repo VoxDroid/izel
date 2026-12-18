@@ -108,11 +108,21 @@ forge main() -> i32 {
         String::from_utf8_lossy(&out_json.stderr)
     );
     let json_stdout = String::from_utf8_lossy(&out_json.stdout);
-    let json_line = json_stdout
-        .lines()
-        .rev()
-        .find(|l| l.trim_start().starts_with('{'))
-        .expect("expected JSON object line in stdout");
+    let json_line = json_stdout.trim();
+    assert!(
+        json_line.starts_with('{') && json_line.ends_with('}') && !json_line.contains('\n'),
+        "expected pure single-line JSON on stdout without compiler log pollution, got: {}",
+        json_stdout
+    );
+
+    let out_zero = Command::new(izelc)
+        .args([file.to_str().unwrap(), "--bench", "--bench-iters", "0"])
+        .output()
+        .unwrap();
+    assert!(
+        !out_zero.status.success(),
+        "expected --bench-iters 0 to fail"
+    );
 
     let extract_u64 = |key: &str| -> u64 {
         let needle = format!("\"{}\":", key);

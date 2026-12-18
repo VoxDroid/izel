@@ -18,7 +18,7 @@ This document monitors and tracks Izel's progression from the `v0.23.0` baseline
 | **`v0.24.0`** | OS/Systems Stdlib (`std/args`, `std/process`), Native `@test` Runner, `-O0` vs `-O2` Differential Suite, LSP Auto-Import Quick Fixes, Stage-3 56/56 | **Shipped** | 28 std modules · 56/56 Stage-3 · 10/10 diff-opt · 23/23 WASM presets · PR #92 |
 | **`v0.25.0`** | Systems & Networking Runtime (`std/fs` expansion, `std/net` TCP/UDP, `std/sync` Atomics/Mutex/Channels, `std/thread`), Stage-3 60/60, WASM 26/26 | **Shipped** | 31 std modules · 44 C-ABI intrinsics · 60/60 Stage-3 · 26/26 WASM presets · PR #94 |
 | **`v0.26.0`** | Debugger & Diagnostics (`DWARF` debuginfo in LLVM IR, `izel fmt --check` / `izel lint` polish, structured `E0xxx`/`W0xxx` codes + multi-edit LSP fixits) | **Shipped** | DWARF v4 `-g` · 35-code catalog · W0001–W0011 lints · 27/27 WASM presets · PR #97 |
-| **`v0.27.0`** | Package Registry, Lockfile Security & Incremental Compilation (`izel.lock` SHA-256 verification, incremental MIR/object cache, `izel bench`) | **Implemented (In Audit)** | SHA-256 `Izel.lock` v2 · content-addressed `--incremental` cache · `@bench` JSON/stats · 28/28 WASM presets |
+| **`v0.27.0`** | Package Registry, Lockfile Security & Incremental Compilation (`Izel.lock` SHA-256 verification, incremental MIR/object cache, `izel bench`) | **Implemented (In Audit)** | SHA-256 `Izel.lock` v2 · content-addressed `--incremental` cache · `@bench` JSON/stats · 28/28 WASM presets |
 | **`v0.28.0`** | Language Freeze, Spec Conformance Suite & Pre-`1.0` Hardening (full normative spec matrix, fuzzing corpus, cross-platform CI x86_64/arm64, Stage-3 parity audit) | **Planned** | 100% normative spec tests · fuzzing zero-crash gate · release-candidate readiness (`v1.0.0-rc1`) |
 
 ---
@@ -65,7 +65,7 @@ This document monitors and tracks Izel's progression from the `v0.23.0` baseline
 ---
 
 ### `v0.27.0` — Package Manager Security, Incremental Builds & Benchmarking (`Implemented — In Audit`)
-- [x] **Deterministic `izel.lock` Verification**: Pure-Rust FIPS 180-4 SHA-256 lockfile v2 (`izel lock [--check]`, `izel verify`, `--locked`/`--frozen`) for root, local path, and registry dependencies in `izel_pm`.
+- [x] **Deterministic `Izel.lock` Verification**: Pure-Rust FIPS 180-4 SHA-256 lockfile v2 (`izel lock [--check]`, `izel verify`, `--locked`/`--frozen`) for root, local path, and registry dependencies in `izel_pm`.
 - [x] **Incremental Compilation Cache**: Content-addressed SHA-256 artifact cache (`izel_query::cache`, `izelc --incremental`, `izel build --incremental`) hashing compiler version, flags, and transitive loaded module sources with atomic writes and instant cache hits.
 - [x] **Native `izel bench` Harness**: `@bench` JIT discovery (`izelc --bench`, `--bench-filter`, `--bench-iters`, `--bench-warmup`, `--bench-json`, `izel bench`) with warmup loops, `black_box`, min/median/mean/p95/max ns, `ops/sec`, and JSON export.
 - [ ] **10-Agent Deep Adversarial Audit + 10×10 Unanimous Peer-Review Matrix (`100/100 APPROVE`)** before release tagging and `gh-pages` sync.

@@ -1038,7 +1038,6 @@ pub extern "C" fn izel_rt_iter_fold(_iter: i32, init: i32, _f: *const c_void) ->
     init
 }
 
-/// Outcome of a single `@test` function executed via LLVM JIT.
 /// Statistical timing outcome of a single `@bench`-annotated function executed via JIT.
 #[derive(Debug, Clone)]
 pub struct JitBenchOutcome {
@@ -1055,6 +1054,7 @@ pub struct JitBenchOutcome {
     pub error: Option<String>,
 }
 
+/// Outcome of a single `@test` function executed via LLVM JIT.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct JitTestOutcome {
     pub name: String,
@@ -6635,11 +6635,12 @@ impl<'ctx, 'a> Codegen<'ctx, 'a> {
                         bw => Err(format!("unsupported @bench integer return width i{}", bw)),
                     },
                     Some(inkwell::types::BasicTypeEnum::FloatType(ft)) => {
-                        let ty_str = ft.print_to_string().to_string();
-                        if ty_str.contains("double") {
+                        if ft == self.context.f64_type() {
                             measure_fn!(unsafe extern "C" fn() -> f64)
-                        } else {
+                        } else if ft == self.context.f32_type() {
                             measure_fn!(unsafe extern "C" fn() -> f32)
+                        } else {
+                            Err(format!("unsupported @bench float return type {:?}", ft))
                         }
                     }
                     Some(other) => Err(format!("unsupported @bench return type {:?}", other)),

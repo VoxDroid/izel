@@ -29,8 +29,9 @@ fn incremental_emit_label(session: &Session, emit_kind: Option<&str>) -> Option<
         Some("asm") => Some("asm"),
         Some("bin") => Some("bin"),
         Some("mir") => Some("mir"),
-        Some("llvm") => Some("llvm"),
+        Some("llvm") | Some("llvm-ir") | Some("ir") => Some("llvm"),
         None if session.options.output.is_some() => Some("bin"),
+        None => Some("llvm"),
         _ => None,
     }
 }
@@ -88,6 +89,56 @@ fn restore_cached_artifact(
     Ok(())
 }
 
+fn store_incremental_bytes(
+    inc_state: &Option<(izel_query::IncrementalCache, String, &'static str)>,
+    bytes: &[u8],
+) {
+    if let Some((cache, fp, label)) = inc_state {
+        match cache.store(fp, label, bytes) {
+            Ok(_) => println!(
+                "Incremental cache miss ({}): stored in {}",
+                &fp[..12],
+                cache.root().display()
+            ),
+            Err(e) => eprintln!("warning: failed to store incremental cache entry: {}", e),
+        }
+    }
+}
+
+fn store_incremental_file(
+    inc_state: &Option<(izel_query::IncrementalCache, String, &'static str)>,
+    out_path: &std::path::Path,
+) {
+    if inc_state.is_some() {
+        match std::fs::read(out_path) {
+            Ok(bytes) => store_incremental_bytes(inc_state, &bytes),
+            Err(e) => eprintln!(
+                "warning: failed to read {} for incremental cache: {}",
+                out_path.display(),
+                e
+            ),
+        }
+    }
+}
+
+fn json_escape(s: &str) -> String {
+    let mut out = String::with_capacity(s.len());
+    for ch in s.chars() {
+        match ch {
+            '\\' => out.push_str("\\\\"),
+            '"' => out.push_str("\\\""),
+            '\n' => out.push_str("\\n"),
+            '\r' => out.push_str("\\r"),
+            '\t' => out.push_str("\\t"),
+            c if (c as u32) < 0x20 => {
+                let _ = write!(out, "\\u{:04x}", c as u32);
+            }
+            c => out.push(c),
+        }
+    }
+    out
+}
+
 fn main() -> Result<()> {
     let options = SessionOptions::parse();
     let session = Session::new(options);
@@ -110,13 +161,47 @@ fn main() -> Result<()> {
         );
     }
 
-    if !matches!(
-        session.options.command,
-        Some(izel_session::Command::Lsp | izel_session::Command::Fmt { .. })
-    ) {
+    let quiet_logs = session.options.bench_json;
+    if !quiet_logs
+        && !matches!(
+            session.options.command,
+            Some(izel_session::Command::Lsp | izel_session::Command::Fmt { .. })
+        )
+    {
         println!("⬡ Izel Compiler (izelc) — Active Prototype Pipeline.");
         println!("Creator: @VoxDroid <izeno.contact@gmail.com>");
         println!("Repository: https://github.com/VoxDroid/izel\n");
+    }
+
+    if session.options.test && session.options.output.is_some() {
+        anyhow::bail!("--test (JIT) cannot be combined with -o/--output");
+    }
+    if session.options.test && session.options.emit.is_some() {
+        anyhow::bail!("--test (JIT) cannot be combined with --emit");
+    }
+    if session.options.test_filter.is_some() && !session.options.test {
+        anyhow::bail!("--test-filter requires --test");
+    }
+    if session.options.bench && session.options.test {
+        anyhow::bail!("--bench cannot be combined with --test");
+    }
+    if session.options.bench && session.options.run {
+        anyhow::bail!("--bench cannot be combined with --run");
+    }
+    if session.options.bench && session.options.output.is_some() {
+        anyhow::bail!("--bench (JIT) cannot be combined with -o/--output");
+    }
+    if session.options.bench && session.options.emit.is_some() {
+        anyhow::bail!("--bench (JIT) cannot be combined with --emit");
+    }
+    if session.options.bench && session.options.bench_iters == 0 {
+        anyhow::bail!("--bench-iters must be a positive integer");
+    }
+    if session.options.bench_filter.is_some() && !session.options.bench {
+        anyhow::bail!("--bench-filter requires --bench");
+    }
+    if session.options.bench_json && !session.options.bench {
+        anyhow::bail!("--bench-json requires --bench");
     }
 
     if let Some(cmd) = &session.options.command {
@@ -198,7 +283,9 @@ fn main() -> Result<()> {
         .expect("acyclic source query");
     let source = (*source_arc).clone();
     let source_id = izel_span::SourceId(0);
-    println!("Lexing file: {:?}", session.options.input);
+    if !quiet_logs {
+        println!("Lexing file: {:?}", session.options.input);
+    }
     query_db.record_dependency(
         &format!("tokens:{input_key}"),
         &format!("source:{input_key}"),
@@ -226,7 +313,9 @@ fn main() -> Result<()> {
         return Ok(());
     }
 
-    println!("Parsing CST...");
+    if !quiet_logs {
+        println!("Parsing CST...");
+    }
     query_db.record_dependency(&format!("cst:{input_key}"), &format!("tokens:{input_key}"));
     let cst_arc = query_db
         .execute(&format!("cst:{input_key}"), |_| {
@@ -247,14 +336,18 @@ fn main() -> Result<()> {
         return Ok(());
     }
 
-    println!("Resolving symbols...");
+    if !quiet_logs {
+        println!("Resolving symbols...");
+    }
     let base_path = std::path::Path::new(input_path)
         .parent()
         .map(|p| p.to_path_buf());
     let mut resolver = izel_resolve::Resolver::new(base_path);
     resolver.resolve_source_file(&cst, &source);
 
-    println!("Desugaring AST...");
+    if !quiet_logs {
+        println!("Desugaring AST...");
+    }
     query_db.record_dependency(&format!("ast:{input_key}"), &format!("cst:{input_key}"));
     let ast_arc = query_db
         .execute(&format!("ast:{input_key}"), |_| {
@@ -356,7 +449,9 @@ fn main() -> Result<()> {
             None
         };
 
-    println!("Type checking...");
+    if !quiet_logs {
+        println!("Type checking...");
+    }
     let mut typeck = izel_typeck::TypeChecker::with_builtins();
     typeck.span_to_def = resolver.def_ids.clone();
 
@@ -411,7 +506,9 @@ fn main() -> Result<()> {
         std::process::exit(1);
     }
 
-    println!("Lowering AST to HIR...");
+    if !quiet_logs {
+        println!("Lowering AST to HIR...");
+    }
     let hir_lowerer = izel_hir::lower::HirLowerer::new(&resolver, &typeck.def_types);
     let mut all_hir_items = Vec::new();
 
@@ -427,7 +524,9 @@ fn main() -> Result<()> {
     // Lower all loaded modules (reusing memoized ASTs from query_db)
     let loaded_csts_hir = resolver.loaded_csts.read().unwrap();
     for name in loaded_csts_hir.keys() {
-        println!("Lowering module to HIR: {}", name);
+        if !quiet_logs {
+            println!("Lowering module to HIR: {}", name);
+        }
         let mod_ast = query_db
             .fetch::<izel_parser::ast::Module>(&format!("ast_mod:{name}"))
             .expect("cached module ast");
@@ -468,13 +567,15 @@ fn main() -> Result<()> {
         return Ok(());
     }
 
-    if session.options.no_std {
+    if session.options.no_std && !quiet_logs {
         println!("Mode: #![no_std]");
     }
-    if session.options.check_effects {
+    if session.options.check_effects && !quiet_logs {
         println!("Mode: strict effect verification enabled");
     }
-    println!("Borrow checking & lowering to MIR...");
+    if !quiet_logs {
+        println!("Borrow checking & lowering to MIR...");
+    }
     let mut mir_lowerer = izel_mir::lower::MirLowerer::new();
     mir_lowerer.check_contracts = session.options.check_contracts || session.options.keep_witnesses;
     let mut borrow_checker = izel_borrow::BorrowChecker::new();
@@ -536,11 +637,14 @@ fn main() -> Result<()> {
 
     if emit_kind == Some("mir") {
         let rendered = format!("{:#?}", mir_bodies);
+        store_incremental_bytes(&inc_state, rendered.as_bytes());
         emit_output(&session, &rendered, Some("MIR"))?;
         return Ok(());
     }
 
-    println!("Generating LLVM IR...");
+    if !quiet_logs {
+        println!("Generating LLVM IR...");
+    }
     let context = inkwell::context::Context::create();
     let mut codegen = izel_codegen::Codegen::new(&context, "main", &source);
     if session.options.debug {
@@ -560,33 +664,6 @@ fn main() -> Result<()> {
             })
             .unwrap_or(".");
         codegen.enable_debug_info(filename, directory, session.options.opt != "0");
-    }
-    if session.options.test && session.options.output.is_some() {
-        anyhow::bail!("--test (JIT) cannot be combined with -o/--output");
-    }
-    if session.options.test && session.options.emit.is_some() {
-        anyhow::bail!("--test (JIT) cannot be combined with --emit");
-    }
-    if session.options.test_filter.is_some() && !session.options.test {
-        anyhow::bail!("--test-filter requires --test");
-    }
-    if session.options.bench && session.options.test {
-        anyhow::bail!("--bench cannot be combined with --test");
-    }
-    if session.options.bench && session.options.run {
-        anyhow::bail!("--bench cannot be combined with --run");
-    }
-    if session.options.bench && session.options.output.is_some() {
-        anyhow::bail!("--bench (JIT) cannot be combined with -o/--output");
-    }
-    if session.options.bench && session.options.emit.is_some() {
-        anyhow::bail!("--bench (JIT) cannot be combined with --emit");
-    }
-    if session.options.bench_filter.is_some() && !session.options.bench {
-        anyhow::bail!("--bench-filter requires --bench");
-    }
-    if session.options.bench_json && !session.options.bench {
-        anyhow::bail!("--bench-json requires --bench");
     }
     if let Some(triple) = &session.options.target {
         if session.options.run || session.options.test || session.options.bench {
@@ -624,16 +701,7 @@ fn main() -> Result<()> {
                 llvm_opt,
                 session.options.lto,
             )?;
-            if let Some((cache, fp, label)) = &inc_state {
-                if let Ok(bytes) = std::fs::read(&out_path) {
-                    let _ = cache.store(fp, label, &bytes);
-                    println!(
-                        "Incremental cache miss ({}): stored in {}",
-                        &fp[..12],
-                        cache.root().display()
-                    );
-                }
-            }
+            store_incremental_file(&inc_state, &out_path);
             println!("Wrote object file to {}", out_path.display());
             return Ok(());
         }
@@ -651,16 +719,7 @@ fn main() -> Result<()> {
                 llvm_opt,
                 session.options.lto,
             )?;
-            if let Some((cache, fp, label)) = &inc_state {
-                if let Ok(bytes) = std::fs::read(&out_path) {
-                    let _ = cache.store(fp, label, &bytes);
-                    println!(
-                        "Incremental cache miss ({}): stored in {}",
-                        &fp[..12],
-                        cache.root().display()
-                    );
-                }
-            }
+            store_incremental_file(&inc_state, &out_path);
             println!("Wrote assembly to {}", out_path.display());
             return Ok(());
         }
@@ -688,16 +747,7 @@ fn main() -> Result<()> {
                 izel_codegen::Codegen::link_executable(&obj_path, &out_path, strip_symbols);
             let _ = std::fs::remove_file(&obj_path);
             link_res?;
-            if let Some((cache, fp, label)) = &inc_state {
-                if let Ok(bytes) = std::fs::read(&out_path) {
-                    let _ = cache.store(fp, label, &bytes);
-                    println!(
-                        "Incremental cache miss ({}): stored in {}",
-                        &fp[..12],
-                        cache.root().display()
-                    );
-                }
-            }
+            store_incremental_file(&inc_state, &out_path);
             println!("Wrote executable to {}", out_path.display());
             return Ok(());
         }
@@ -725,16 +775,7 @@ fn main() -> Result<()> {
                 izel_codegen::Codegen::link_executable(&obj_path, out_path, strip_symbols);
             let _ = std::fs::remove_file(&obj_path);
             link_res?;
-            if let Some((cache, fp, label)) = &inc_state {
-                if let Ok(bytes) = std::fs::read(out_path) {
-                    let _ = cache.store(fp, label, &bytes);
-                    println!(
-                        "Incremental cache miss ({}): stored in {}",
-                        &fp[..12],
-                        cache.root().display()
-                    );
-                }
-            }
+            store_incremental_file(&inc_state, out_path);
             println!("Wrote executable to {}", out_path.display());
             return Ok(());
         }
@@ -788,15 +829,20 @@ fn main() -> Result<()> {
         if session.options.bench_json {
             let mut entries = Vec::with_capacity(outcomes.len());
             for o in &outcomes {
-                let name_esc = o.name.replace('\\', "\\\\").replace('"', "\\\"");
+                let name_esc = json_escape(&o.name);
                 let err_json = match &o.error {
-                    Some(e) => format!(
-                        "\"{}\"",
-                        e.replace('\\', "\\\\")
-                            .replace('"', "\\\"")
-                            .replace('\n', "\\n")
-                    ),
+                    Some(e) => format!("\"{}\"", json_escape(e)),
                     None => "null".to_string(),
+                };
+                let mean_ns = if o.mean_ns.is_finite() {
+                    o.mean_ns
+                } else {
+                    0.0
+                };
+                let ops_per_sec = if o.ops_per_sec.is_finite() {
+                    o.ops_per_sec
+                } else {
+                    0.0
                 };
                 entries.push(format!(
                     "{{\"name\":\"{}\",\"warmup\":{},\"iterations\":{},\"min_ns\":{},\"median_ns\":{},\"mean_ns\":{:.2},\"p95_ns\":{},\"max_ns\":{},\"total_ns\":{},\"ops_per_sec\":{:.2},\"error\":{}}}",
@@ -805,11 +851,11 @@ fn main() -> Result<()> {
                     o.iterations,
                     o.min_ns,
                     o.median_ns,
-                    o.mean_ns,
+                    mean_ns,
                     o.p95_ns,
                     o.max_ns,
                     o.total_ns,
-                    o.ops_per_sec,
+                    ops_per_sec,
                     err_json
                 ));
             }
@@ -915,14 +961,7 @@ fn main() -> Result<()> {
     }
 
     let ir = codegen.emit_llvm_ir();
-    if let Some((cache, fp, label)) = &inc_state {
-        let _ = cache.store(fp, label, ir.as_bytes());
-        println!(
-            "Incremental cache miss ({}): stored in {}",
-            &fp[..12],
-            cache.root().display()
-        );
-    }
+    store_incremental_bytes(&inc_state, ir.as_bytes());
     emit_output(&session, &ir, Some("LLVM IR"))?;
 
     if session.options.run {
