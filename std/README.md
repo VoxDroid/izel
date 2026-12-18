@@ -30,5 +30,7 @@ This directory contains the **live, runtime-backed standard library modules** lo
 | `std/ip.iz` | Pure Izel IPv4 / IPv6 & CIDR subnet validator, packer & classifier | `ip_is_valid_v4`, `ip_v4_to_u32`, `ip_v4_octet`, `ip_v4_is_loopback`, `ip_v4_is_private`, `ip_is_valid_cidr_v4`, `ip_v4_in_cidr`, `ip_is_valid_v6`, `ip_is_valid_cidr_v6`, `ip_v6_is_loopback` |
 | `std/regex.iz` | Pure Izel bounded regular expression engine | `regex_is_valid`, `regex_match_at`, `regex_match_full`, `regex_is_match`, `regex_find_from`, `regex_find_start`, `regex_find_end`, `regex_count` |
 | `std/crypto.iz` | Pure Izel SHA-256, CRC-32, Adler-32, FNV-1a-64, Luhn & constant-time helpers | `crypto_hex_nibble`, `crypto_is_hex_digest`, `crypto_ct_eq`, `crc32_update`, `crc32_str`, `adler32_str`, `fnv1a_64_str`, `crypto_luhn_is_valid`, `sha256_word`, `sha256_matches_hex` |
+| `std/args.iz` | Runtime C-ABI intrinsics & flag parser | `args_count`, `args_get`, `args_free_str`, `args_program`, `args_is_flag`, `args_find_flag`, `args_has_flag`, `args_positional_count` |
+| `std/process.iz` | Runtime C-ABI OS process & exit-status helpers | `proc_pid`, `proc_run`, `proc_is_ok`, `proc_is_error`, `proc_is_signaled`, `proc_signal_num`, `proc_exit_code`, `proc_run_ok` |
 
 > **Note:** For future language-specification API surface fixtures (not yet runtime-backed), see [`library/std/README.md`](../library/std/README.md).

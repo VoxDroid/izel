@@ -1,0 +1,119 @@
+// Izel Standard Library: std/args
+// Process command-line argument inspection and flag parsing over C-ABI runtime intrinsics.
+
+@intrinsic("args_count")
+forge args_raw_count() -> int;
+
+@intrinsic("args_get")
+forge args_raw_get(idx: int) -> str;
+
+@intrinsic("mem_free")
+forge args_raw_free(p: str) -> void;
+
+@intrinsic("str_len")
+forge args_str_len(s: str) -> int;
+
+@intrinsic("str_byte_at")
+forge args_byte_at(s: str, idx: int) -> int;
+
+// Internal helper: exact byte equality between two strings.
+forge args_str_eq(a: str, b: str) -> bool {
+    let na = args_str_len(a);
+    let nb = args_str_len(b);
+    given na != nb {
+        give false;
+    }
+    let ~i = 0;
+    while i < na {
+        given args_byte_at(a, i) != args_byte_at(b, i) {
+            give false;
+        }
+        i += 1;
+    }
+    give true;
+}
+
+// Returns the number of command-line arguments (including argv[0]).
+forge args_count() -> int {
+    give args_raw_count();
+}
+
+// Returns the argument at `idx` (0-based), or "" if out of bounds.
+// Callers may release the returned buffer with `args_free_str`.
+forge args_get(idx: int) -> str {
+    give args_raw_get(idx);
+}
+
+// Releases a string buffer returned by `args_get` or `args_program`.
+forge args_free_str(s: str) -> void {
+    args_raw_free(s);
+}
+
+// Returns argv[0] (the program name/path), or "" if unavailable.
+forge args_program() -> str {
+    given args_raw_count() <= 0 {
+        give args_raw_get(-1);
+    }
+    give args_raw_get(0);
+}
+
+// Returns true iff `arg` looks like a CLI flag (starts with '-' and has length >= 2, excluding "--").
+forge args_is_flag(arg: str) -> bool {
+    let n = args_str_len(arg);
+    given n < 2 {
+        give false;
+    }
+    given args_byte_at(arg, 0) != 45 {
+        give false;
+    }
+    given n == 2 && args_byte_at(arg, 1) == 45 {
+        give false;
+    }
+    give true;
+}
+
+// Searches argv[1..args_count()] for an exact match to `flag`.
+// Returns the 1-based argument index on match, or -1 if not found (stops before "--").
+forge args_find_flag(flag: str) -> int {
+    let n = args_raw_count();
+    let ~i = 1;
+    while i < n {
+        let cur = args_raw_get(i);
+        let is_sep = args_str_len(cur) == 2 && args_byte_at(cur, 0) == 45 && args_byte_at(cur, 1) == 45;
+        given is_sep {
+            args_raw_free(cur);
+            give -1;
+        }
+        let matched = args_str_eq(cur, flag);
+        args_raw_free(cur);
+        given matched {
+            give i;
+        }
+        i += 1;
+    }
+    give -1;
+}
+
+// Returns true iff `flag` appears in argv[1..] before any "--" separator.
+forge args_has_flag(flag: str) -> bool {
+    give args_find_flag(flag) >= 0;
+}
+
+// Counts positional (non-flag) arguments in argv[1..], treating all args after "--" as positional.
+forge args_positional_count() -> int {
+    let n = args_raw_count();
+    let ~i = 1;
+    let ~count = 0;
+    let ~after_sep = false;
+    while i < n {
+        let cur = args_raw_get(i);
+        given !after_sep && args_str_len(cur) == 2 && args_byte_at(cur, 0) == 45 && args_byte_at(cur, 1) == 45 {
+            after_sep = true;
+        } else given after_sep || !args_is_flag(cur) {
+            count += 1;
+        }
+        args_raw_free(cur);
+        i += 1;
+    }
+    give count;
+}

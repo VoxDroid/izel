@@ -1,0 +1,55 @@
+// Izel Standard Library: std/process
+// OS process inspection, subprocess execution, and exit-status helpers over C-ABI intrinsics.
+
+@intrinsic("proc_pid")
+forge proc_raw_pid() -> int;
+
+@intrinsic("proc_run")
+forge proc_raw_run(cmd: str) -> int;
+
+// Returns the current OS process identifier (PID).
+forge proc_pid() -> int {
+    give proc_raw_pid();
+}
+
+// Executes shell command `cmd` synchronously and returns its exit status:
+// 0..=127 normal exit, 129..=255 terminated by signal (128 + signum), or -1 on spawn/invalid error.
+forge proc_run(cmd: str) -> int {
+    give proc_raw_run(cmd);
+}
+
+// Returns true iff `code` indicates a successful exit (0).
+forge proc_is_ok(code: int) -> bool {
+    give code == 0;
+}
+
+// Returns true iff `code` indicates a non-zero exit or error.
+forge proc_is_error(code: int) -> bool {
+    give code != 0;
+}
+
+// Returns true iff `code` encodes Unix signal termination (129..=255).
+forge proc_is_signaled(code: int) -> bool {
+    give code > 128 && code <= 255;
+}
+
+// Extracts the terminating signal number (1..=127) from a signaled status, or 0 otherwise.
+forge proc_signal_num(code: int) -> int {
+    given code > 128 && code <= 255 {
+        give code - 128;
+    }
+    give 0;
+}
+
+// Normalizes a process status into 0..=255, or -1 if negative / out of range.
+forge proc_exit_code(code: int) -> int {
+    given code >= 0 && code <= 255 {
+        give code;
+    }
+    give -1;
+}
+
+// Executes `cmd` and returns true iff it exited with status 0.
+forge proc_run_ok(cmd: str) -> bool {
+    give proc_raw_run(cmd) == 0;
+}

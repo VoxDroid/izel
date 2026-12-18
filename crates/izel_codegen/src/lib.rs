@@ -457,6 +457,84 @@ fn is_valid_env_key(key: &str) -> bool {
     !key.is_empty() && !key.contains('=') && !key.contains('\0')
 }
 
+pub extern "C" fn izel_args_count() -> i32 {
+    let count = std::env::args().count();
+    set_io_last_status(0);
+    count.min(i32::MAX as usize) as i32
+}
+
+pub extern "C" fn izel_args_get(idx: i32) -> *mut c_char {
+    if idx < 0 {
+        set_io_last_status(-1);
+        return alloc_runtime_string("");
+    }
+    match std::env::args().nth(idx as usize) {
+        Some(arg) => {
+            set_io_last_status(0);
+            alloc_runtime_string(&arg)
+        }
+        None => {
+            set_io_last_status(-1);
+            alloc_runtime_string("")
+        }
+    }
+}
+
+pub extern "C" fn izel_proc_pid() -> i32 {
+    set_io_last_status(0);
+    std::process::id().min(i32::MAX as u32) as i32
+}
+
+pub extern "C" fn izel_proc_run(cmd: *const c_char) -> i32 {
+    let Some(cmd_str) = c_ptr_to_string(cmd) else {
+        set_io_last_status(-1);
+        return -1;
+    };
+    if cmd_str.is_empty() || cmd_str.contains('\0') {
+        set_io_last_status(-1);
+        return -1;
+    }
+    #[cfg(unix)]
+    let status_res = std::process::Command::new("/bin/sh")
+        .arg("-c")
+        .arg(&cmd_str)
+        .status();
+    #[cfg(not(unix))]
+    let status_res = std::process::Command::new("cmd")
+        .arg("/C")
+        .arg(&cmd_str)
+        .status();
+    match status_res {
+        Ok(status) => {
+            if let Some(code) = status.code() {
+                set_io_last_status(0);
+                code
+            } else {
+                #[cfg(unix)]
+                {
+                    use std::os::unix::process::ExitStatusExt;
+                    let sig = status.signal().unwrap_or(0);
+                    set_io_last_status(0);
+                    if sig > 0 && sig <= 127 {
+                        128 + sig
+                    } else {
+                        -1
+                    }
+                }
+                #[cfg(not(unix))]
+                {
+                    set_io_last_status(-1);
+                    -1
+                }
+            }
+        }
+        Err(_) => {
+            set_io_last_status(-1);
+            -1
+        }
+    }
+}
+
 pub extern "C" fn izel_env_get(name: *const c_char) -> *mut c_char {
     let Some(name) = c_ptr_to_string(name) else {
         set_io_last_status(-1);
@@ -2484,6 +2562,48 @@ impl<'ctx, 'a> Codegen<'ctx, 'a> {
                 )?;
                 self.builder.build_return(Some(&exists_bool))?;
             }
+            "args_count" => {
+                let rt = self.get_izel_args_count()?;
+                let call = self.builder.build_call(rt, &[], "rt_args_count")?;
+                let val = call
+                    .try_as_basic_value()
+                    .left()
+                    .expect("izel_args_count did not return an i32")
+                    .into_int_value();
+                self.builder.build_return(Some(&val))?;
+            }
+            "args_get" => {
+                let idx = function.get_nth_param(0).unwrap().into_int_value();
+                let rt = self.get_izel_args_get()?;
+                let call = self.builder.build_call(rt, &[idx.into()], "rt_args_get")?;
+                let val = call
+                    .try_as_basic_value()
+                    .left()
+                    .expect("izel_args_get did not return a buffer")
+                    .into_pointer_value();
+                self.builder.build_return(Some(&val))?;
+            }
+            "proc_pid" => {
+                let rt = self.get_izel_proc_pid()?;
+                let call = self.builder.build_call(rt, &[], "rt_proc_pid")?;
+                let val = call
+                    .try_as_basic_value()
+                    .left()
+                    .expect("izel_proc_pid did not return an i32")
+                    .into_int_value();
+                self.builder.build_return(Some(&val))?;
+            }
+            "proc_run" => {
+                let cmd = function.get_nth_param(0).unwrap().into_pointer_value();
+                let rt = self.get_izel_proc_run()?;
+                let call = self.builder.build_call(rt, &[cmd.into()], "rt_proc_run")?;
+                let val = call
+                    .try_as_basic_value()
+                    .left()
+                    .expect("izel_proc_run did not return an i32")
+                    .into_int_value();
+                self.builder.build_return(Some(&val))?;
+            }
             "env_get" => {
                 let name = function.get_nth_param(0).unwrap().into_pointer_value();
                 let rt = self.get_izel_env_get()?;
@@ -4109,6 +4229,48 @@ impl<'ctx, 'a> Codegen<'ctx, 'a> {
             .add_function("izel_io_last_error_kind", fn_type, None))
     }
 
+    fn get_izel_args_count(&self) -> Result<FunctionValue<'ctx>> {
+        if let Some(f) = self.module.get_function("izel_args_count") {
+            return Ok(f);
+        }
+        let fn_type = self.context.i32_type().fn_type(&[], false);
+        Ok(self.module.add_function("izel_args_count", fn_type, None))
+    }
+
+    fn get_izel_args_get(&self) -> Result<FunctionValue<'ctx>> {
+        if let Some(f) = self.module.get_function("izel_args_get") {
+            return Ok(f);
+        }
+        let ptr_type = self
+            .context
+            .i8_type()
+            .ptr_type(inkwell::AddressSpace::from(0));
+        let i32_type = self.context.i32_type();
+        let fn_type = ptr_type.fn_type(&[i32_type.into()], false);
+        Ok(self.module.add_function("izel_args_get", fn_type, None))
+    }
+
+    fn get_izel_proc_pid(&self) -> Result<FunctionValue<'ctx>> {
+        if let Some(f) = self.module.get_function("izel_proc_pid") {
+            return Ok(f);
+        }
+        let fn_type = self.context.i32_type().fn_type(&[], false);
+        Ok(self.module.add_function("izel_proc_pid", fn_type, None))
+    }
+
+    fn get_izel_proc_run(&self) -> Result<FunctionValue<'ctx>> {
+        if let Some(f) = self.module.get_function("izel_proc_run") {
+            return Ok(f);
+        }
+        let ptr_type = self
+            .context
+            .i8_type()
+            .ptr_type(inkwell::AddressSpace::from(0));
+        let i32_type = self.context.i32_type();
+        let fn_type = i32_type.fn_type(&[ptr_type.into()], false);
+        Ok(self.module.add_function("izel_proc_run", fn_type, None))
+    }
+
     fn get_izel_env_get(&self) -> Result<FunctionValue<'ctx>> {
         if let Some(f) = self.module.get_function("izel_env_get") {
             return Ok(f);
@@ -4652,6 +4814,18 @@ impl<'ctx, 'a> Codegen<'ctx, 'a> {
         if let Some(f) = self.module.get_function("izel_io_last_error_kind") {
             execution_engine.add_global_mapping(&f, izel_io_last_error_kind as *const () as usize);
         }
+        if let Some(f) = self.module.get_function("izel_args_count") {
+            execution_engine.add_global_mapping(&f, izel_args_count as *const () as usize);
+        }
+        if let Some(f) = self.module.get_function("izel_args_get") {
+            execution_engine.add_global_mapping(&f, izel_args_get as *const () as usize);
+        }
+        if let Some(f) = self.module.get_function("izel_proc_pid") {
+            execution_engine.add_global_mapping(&f, izel_proc_pid as *const () as usize);
+        }
+        if let Some(f) = self.module.get_function("izel_proc_run") {
+            execution_engine.add_global_mapping(&f, izel_proc_run as *const () as usize);
+        }
         if let Some(f) = self.module.get_function("izel_env_get") {
             execution_engine.add_global_mapping(&f, izel_env_get as *const () as usize);
         }
@@ -4745,6 +4919,8 @@ impl<'ctx, 'a> Codegen<'ctx, 'a> {
                     && !name.starts_with("izel_env_")
                     && !name.starts_with("izel_time_")
                     && !name.starts_with("izel_rand_")
+                    && !name.starts_with("izel_args_")
+                    && !name.starts_with("izel_proc_")
                     && !is_rt_mapped
                     && !KNOWN_C_SYMBOLS.contains(&name.as_ref())
                 {
@@ -8623,5 +8799,49 @@ mod tests {
             .verify()
             .map_err(|e| anyhow!("LLVM module verify failed: {}", e.to_string()))?;
         Ok(())
+    }
+
+    #[test]
+    fn args_and_process_runtime_intrinsics_roundtrip_and_guards() {
+        extern "C" {
+            fn free(p: *mut std::ffi::c_void);
+        }
+        let count = izel_args_count();
+        assert!(count >= 1, "expected at least argv[0]");
+
+        let argv0 = izel_args_get(0);
+        assert!(!argv0.is_null());
+        unsafe {
+            let s = std::ffi::CStr::from_ptr(argv0)
+                .to_string_lossy()
+                .into_owned();
+            assert!(!s.is_empty());
+            free(argv0 as *mut std::ffi::c_void);
+        }
+
+        let neg = izel_args_get(-1);
+        assert!(!neg.is_null());
+        unsafe {
+            assert_eq!(std::ffi::CStr::from_ptr(neg).to_str().unwrap(), "");
+            free(neg as *mut std::ffi::c_void);
+        }
+        let oob = izel_args_get(count + 100);
+        assert!(!oob.is_null());
+        unsafe {
+            assert_eq!(std::ffi::CStr::from_ptr(oob).to_str().unwrap(), "");
+            free(oob as *mut std::ffi::c_void);
+        }
+
+        let pid = izel_proc_pid();
+        assert!(pid > 0);
+        assert_eq!(pid as u32, std::process::id());
+
+        assert_eq!(izel_proc_run(std::ptr::null()), -1);
+        let empty = std::ffi::CString::new("").unwrap();
+        assert_eq!(izel_proc_run(empty.as_ptr()), -1);
+        let ok_cmd = std::ffi::CString::new("true").unwrap();
+        assert_eq!(izel_proc_run(ok_cmd.as_ptr()), 0);
+        let fail_cmd = std::ffi::CString::new("false").unwrap();
+        assert_ne!(izel_proc_run(fail_cmd.as_ptr()), 0);
     }
 }
