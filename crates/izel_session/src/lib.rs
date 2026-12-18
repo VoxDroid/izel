@@ -42,6 +42,14 @@ pub struct SessionOptions {
     #[arg(long)]
     pub run: bool,
 
+    /// Discover and execute `@test` functions via JIT.
+    #[arg(long)]
+    pub test: bool,
+
+    /// Only execute `@test` functions whose name contains this substring.
+    #[arg(long)]
+    pub test_filter: Option<String>,
+
     /// Enable runtime contract checking (inject @requires/@ensures assertions).
     #[arg(long)]
     pub check_contracts: bool,

@@ -1,5 +1,3 @@
-/* @ts-self-types="./izel_playground.d.ts" */
-
 /**
  * @param {string} source
  * @returns {string}

@@ -24,6 +24,8 @@ const STD_DATETIME_SRC: &str = include_str!("../../../../std/datetime.iz");
 const STD_IP_SRC: &str = include_str!("../../../../std/ip.iz");
 const STD_REGEX_SRC: &str = include_str!("../../../../std/regex.iz");
 const STD_CRYPTO_SRC: &str = include_str!("../../../../std/crypto.iz");
+const STD_ARGS_SRC: &str = include_str!("../../../../std/args.iz");
+const STD_PROCESS_SRC: &str = include_str!("../../../../std/process.iz");
 
 #[derive(Debug, Clone, PartialEq)]
 enum Value {
@@ -996,7 +998,8 @@ impl Evaluator {
             }
             "len" | "path_str_len" | "hash_str_len" | "json_str_len" | "bytes_str_len"
             | "csv_str_len" | "b64_str_len" | "url_str_len" | "semver_str_len" | "uuid_str_len"
-            | "toml_str_len" | "glob_str_len" | "dt_str_len" | "ip_str_len" | "re_str_len" | "crypto_str_len" => {
+            | "toml_str_len" | "glob_str_len" | "dt_str_len" | "ip_str_len" | "re_str_len"
+            | "crypto_str_len" | "args_str_len" => {
                 let first = eval_args
                     .first()
                     .ok_or_else(|| "len requires 1 argument".to_string())?;
@@ -1014,7 +1017,8 @@ impl Evaluator {
             }
             "byte_at" | "path_byte_at" | "hash_byte_at" | "json_byte_at" | "bytes_byte_at"
             | "csv_byte_at" | "b64_byte_at" | "url_byte_at" | "semver_byte_at"
-            | "uuid_byte_raw" | "toml_byte_at" | "glob_byte_at" | "dt_byte_at" | "ip_byte_at" | "re_byte_at" | "crypto_byte_at" => {
+            | "uuid_byte_raw" | "toml_byte_at" | "glob_byte_at" | "dt_byte_at" | "ip_byte_at"
+            | "re_byte_at" | "crypto_byte_at" | "args_byte_at" => {
                 if eval_args.len() < 2 {
                     return Err("byte_at requires 2 arguments".to_string());
                 }
@@ -1034,6 +1038,41 @@ impl Evaluator {
                     s.as_bytes()[idx as usize] as i128
                 };
                 return Ok(ControlFlow::Value(Value::Int(b)));
+            }
+            "args_raw_count" => {
+                return Ok(ControlFlow::Value(Value::Int(4)));
+            }
+            "args_raw_get" => {
+                let idx = eval_args
+                    .first()
+                    .ok_or_else(|| "args_raw_get requires 1 argument".to_string())?
+                    .as_int()?;
+                let demo_args = ["izel-playground", "--mode", "wasm", "demo.iz"];
+                let val = usize::try_from(idx)
+                    .ok()
+                    .and_then(|i| demo_args.get(i).copied())
+                    .unwrap_or("");
+                return Ok(ControlFlow::Value(Value::Str(val.to_string())));
+            }
+            "args_raw_free" => {
+                return Ok(ControlFlow::Value(Value::Nil));
+            }
+            "proc_raw_pid" => {
+                return Ok(ControlFlow::Value(Value::Int(1000)));
+            }
+            "proc_raw_run" => {
+                let cmd = match eval_args.first() {
+                    Some(Value::Str(s)) => s.trim(),
+                    _ => "",
+                };
+                let code = if cmd == "true" || cmd == ":" || cmd.starts_with("echo ") {
+                    0
+                } else if cmd == "false" {
+                    1
+                } else {
+                    126
+                };
+                return Ok(ControlFlow::Value(Value::Int(code)));
             }
             "assert" => {
                 let cond = eval_args
@@ -1254,6 +1293,8 @@ fn merge_embedded_stdlib(user_ast: &Module) -> Module {
     let mut need_ip = false;
     let mut need_regex = false;
     let mut need_crypto = false;
+    let mut need_args = false;
+    let mut need_process = false;
 
     for item in &user_ast.items {
         if let Item::Draw(d) = item {
@@ -1275,6 +1316,8 @@ fn merge_embedded_stdlib(user_ast: &Module) -> Module {
                 "std/ip" => need_ip = true,
                 "std/regex" => need_regex = true,
                 "std/crypto" => need_crypto = true,
+                "std/args" => need_args = true,
+                "std/process" => need_process = true,
                 _ => {}
             }
         }
@@ -1296,6 +1339,8 @@ fn merge_embedded_stdlib(user_ast: &Module) -> Module {
         && !need_ip
         && !need_regex
         && !need_crypto
+        && !need_args
+        && !need_process
     {
         return user_ast.clone();
     }
@@ -1319,6 +1364,8 @@ fn merge_embedded_stdlib(user_ast: &Module) -> Module {
         (need_ip, STD_IP_SRC),
         (need_regex, STD_REGEX_SRC),
         (need_crypto, STD_CRYPTO_SRC),
+        (need_args, STD_ARGS_SRC),
+        (need_process, STD_PROCESS_SRC),
     ] {
         if enabled {
             let m = parse_embedded_module(src, next_id);
@@ -1984,6 +2031,43 @@ forge main() -> int {
         assert!(out.contains("\"runtime_ok\":true"), "out: {out}");
         assert!(
             out.contains("\"stdout\":\"true\\ntrue\\n8\\n3\\n3421780262\\ntrue\\ntrue\\ntrue\\n\""),
+            "out: {out}"
+        );
+    }
+
+    #[test]
+    fn wasm_playground_executes_std_args_and_std_process() {
+        let src = r##"
+draw std/io
+draw std/args
+draw std/process
+
+forge main() -> int {
+    println_int(args_count())
+    println(args_program())
+    println(args_has_flag("--mode"))
+    println_int(args_find_flag("--mode"))
+    println_int(args_positional_count())
+    println_int(proc_pid())
+    println(proc_is_ok(0))
+    println(proc_is_error(1))
+    println(proc_is_signaled(137))
+    println_int(proc_signal_num(137))
+    println(proc_run_ok("true"))
+    println_int(proc_run("false"))
+    println(check_oob_64(4294967296))
+    println(check_oob_64(4294967297))
+    give 0
+}
+
+forge check_oob_64(idx: i64) -> str {
+    give args_raw_get(idx)
+}
+"##;
+        let out = run_playground(src);
+        assert!(out.contains("\"runtime_ok\":true"), "out: {out}");
+        assert!(
+            out.contains("\"stdout\":\"4\\nizel-playground\\ntrue\\n1\\n2\\n1000\\ntrue\\ntrue\\ntrue\\n9\\ntrue\\n1\\n\\n\\n\""),
             "out: {out}"
         );
     }

@@ -1,7 +1,7 @@
 //! Inventory and surface-contract verification for Izel's standard library.
 //!
 //! Distinguishes the live runtime-backed modules under `std/` (`io`, `mem`, `math`,
-//! `fs`, `tui`, `str`, `bits`, `collections`, `env`, `path`, `hash`, `time`, `rand`, `json`, `bytes`, `csv`, `base64`, `url`, `semver`, `uuid`, `toml`, `glob`, `datetime`, `ip`, `regex`, `crypto`) from the future language-specification fixtures under `library/std/`.
+//! `fs`, `tui`, `str`, `bits`, `collections`, `env`, `path`, `hash`, `time`, `rand`, `json`, `bytes`, `csv`, `base64`, `url`, `semver`, `uuid`, `toml`, `glob`, `datetime`, `ip`, `regex`, `crypto`, `args`, `process`) from the future language-specification fixtures under `library/std/`.
 
 /// Execution backing status of a standard library module.
 #[derive(Debug, PartialEq, Eq)]
@@ -153,6 +153,16 @@ pub fn runtime_std_modules() -> &'static [StdModuleEntry] {
             path: "std/crypto.iz",
             status: StdModuleStatus::RuntimeBacked,
         },
+        StdModuleEntry {
+            name: "args",
+            path: "std/args.iz",
+            status: StdModuleStatus::RuntimeBacked,
+        },
+        StdModuleEntry {
+            name: "process",
+            path: "std/process.iz",
+            status: StdModuleStatus::RuntimeBacked,
+        },
     ]
 }
 
@@ -171,7 +181,7 @@ mod tests {
     fn runtime_std_catalog_matches_files_on_disk() {
         let repo_root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../..");
         let mods = runtime_std_modules();
-        assert_eq!(mods.len(), 26);
+        assert_eq!(mods.len(), 28);
         for entry in mods {
             assert_eq!(entry.status, StdModuleStatus::RuntimeBacked);
             assert!(is_runtime_backed(entry.name));
@@ -1020,6 +1030,39 @@ mod tests {
             "forge sha256_matches_hex(",
         ] {
             assert!(cr_src.contains(sym), "missing std/crypto symbol: {sym}");
+        }
+    }
+
+    #[test]
+    fn runtime_std_args_and_process_surface_verified() {
+        let root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../..");
+        let args_src = fs::read_to_string(root.join("std/args.iz")).expect("read std/args.iz");
+        for sym in [
+            "forge args_count(",
+            "forge args_get(",
+            "forge args_free_str(",
+            "forge args_program(",
+            "forge args_is_flag(",
+            "forge args_find_flag(",
+            "forge args_has_flag(",
+            "forge args_positional_count(",
+        ] {
+            assert!(args_src.contains(sym), "std/args.iz missing {sym}");
+        }
+
+        let proc_src =
+            fs::read_to_string(root.join("std/process.iz")).expect("read std/process.iz");
+        for sym in [
+            "forge proc_pid(",
+            "forge proc_run(",
+            "forge proc_is_ok(",
+            "forge proc_is_error(",
+            "forge proc_is_signaled(",
+            "forge proc_signal_num(",
+            "forge proc_exit_code(",
+            "forge proc_run_ok(",
+        ] {
+            assert!(proc_src.contains(sym), "std/process.iz missing {sym}");
         }
     }
 }

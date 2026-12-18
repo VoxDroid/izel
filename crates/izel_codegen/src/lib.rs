@@ -457,6 +457,118 @@ fn is_valid_env_key(key: &str) -> bool {
     !key.is_empty() && !key.contains('=') && !key.contains('\0')
 }
 
+pub extern "C" fn izel_args_count() -> i32 {
+    let count = std::env::args_os().count();
+    set_io_last_status(0);
+    count.min(i32::MAX as usize) as i32
+}
+
+pub extern "C" fn izel_args_get(idx: i32) -> *mut c_char {
+    if idx < 0 {
+        set_io_last_status(-1);
+        return alloc_runtime_string("");
+    }
+    match std::env::args_os().nth(idx as usize) {
+        Some(arg) => {
+            set_io_last_status(0);
+            let lossy = arg.to_string_lossy();
+            alloc_runtime_string(&lossy)
+        }
+        None => {
+            set_io_last_status(-1);
+            alloc_runtime_string("")
+        }
+    }
+}
+
+pub extern "C" fn izel_proc_pid() -> i32 {
+    set_io_last_status(0);
+    std::process::id().min(i32::MAX as u32) as i32
+}
+
+pub extern "C" fn izel_proc_run(cmd: *const c_char) -> i32 {
+    let Some(cmd_str) = c_ptr_to_string(cmd) else {
+        set_io_last_status(-1);
+        return -1;
+    };
+    if cmd_str.is_empty() {
+        set_io_last_status(-1);
+        return -1;
+    }
+    #[cfg(unix)]
+    let mut command = {
+        let mut c = std::process::Command::new("/bin/sh");
+        c.arg("-c").arg(&cmd_str);
+        c
+    };
+    #[cfg(windows)]
+    let mut command = {
+        use std::os::windows::process::CommandExt;
+        let comspec = std::env::var_os("ComSpec")
+            .filter(|v| !v.is_empty())
+            .or_else(|| {
+                std::env::var_os("SystemRoot").map(|root| {
+                    let mut p = std::path::PathBuf::from(root);
+                    p.push("System32");
+                    p.push("cmd.exe");
+                    p.into_os_string()
+                })
+            })
+            .unwrap_or_else(|| std::ffi::OsString::from(r"C:\Windows\System32\cmd.exe"));
+        let mut c = std::process::Command::new(comspec);
+        c.raw_arg("/C").raw_arg(&cmd_str);
+        c
+    };
+    #[cfg(all(not(unix), not(windows)))]
+    let mut command = {
+        let mut c = std::process::Command::new("sh");
+        c.arg("-c").arg(&cmd_str);
+        c
+    };
+    if let Ok(overlay) = env_overlay().lock() {
+        for (k, v) in overlay.iter() {
+            match v {
+                Some(val) => {
+                    command.env(k, val);
+                }
+                None => {
+                    command.env_remove(k);
+                }
+            }
+        }
+    }
+    match command.status() {
+        Ok(status) => {
+            if let Some(code) = status.code() {
+                set_io_last_status(0);
+                code
+            } else {
+                #[cfg(unix)]
+                {
+                    use std::os::unix::process::ExitStatusExt;
+                    let sig = status.signal().unwrap_or(0);
+                    if sig > 0 && sig <= 127 {
+                        set_io_last_status(0);
+                        128 + sig
+                    } else {
+                        set_io_last_status(-1);
+                        -1
+                    }
+                }
+                #[cfg(not(unix))]
+                {
+                    set_io_last_status(-1);
+                    -1
+                }
+            }
+        }
+        Err(err) => {
+            set_io_last_status(io_status_from_error(&err));
+            -1
+        }
+    }
+}
+
 pub extern "C" fn izel_env_get(name: *const c_char) -> *mut c_char {
     let Some(name) = c_ptr_to_string(name) else {
         set_io_last_status(-1);
@@ -919,6 +1031,15 @@ pub extern "C" fn izel_rt_iter_take(iter: i32, _count: i32) -> i32 {
 
 pub extern "C" fn izel_rt_iter_fold(_iter: i32, init: i32, _f: *const c_void) -> i32 {
     init
+}
+
+/// Outcome of a single `@test` function executed via LLVM JIT.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct JitTestOutcome {
+    pub name: String,
+    pub passed: bool,
+    pub exit_code: i32,
+    pub error: Option<String>,
 }
 
 pub struct Codegen<'ctx, 'a> {
@@ -2483,6 +2604,48 @@ impl<'ctx, 'a> Codegen<'ctx, 'a> {
                     "exists_bool",
                 )?;
                 self.builder.build_return(Some(&exists_bool))?;
+            }
+            "args_count" => {
+                let rt = self.get_izel_args_count()?;
+                let call = self.builder.build_call(rt, &[], "rt_args_count")?;
+                let val = call
+                    .try_as_basic_value()
+                    .left()
+                    .expect("izel_args_count did not return an i32")
+                    .into_int_value();
+                self.builder.build_return(Some(&val))?;
+            }
+            "args_get" => {
+                let idx = function.get_nth_param(0).unwrap().into_int_value();
+                let rt = self.get_izel_args_get()?;
+                let call = self.builder.build_call(rt, &[idx.into()], "rt_args_get")?;
+                let val = call
+                    .try_as_basic_value()
+                    .left()
+                    .expect("izel_args_get did not return a buffer")
+                    .into_pointer_value();
+                self.builder.build_return(Some(&val))?;
+            }
+            "proc_pid" => {
+                let rt = self.get_izel_proc_pid()?;
+                let call = self.builder.build_call(rt, &[], "rt_proc_pid")?;
+                let val = call
+                    .try_as_basic_value()
+                    .left()
+                    .expect("izel_proc_pid did not return an i32")
+                    .into_int_value();
+                self.builder.build_return(Some(&val))?;
+            }
+            "proc_run" => {
+                let cmd = function.get_nth_param(0).unwrap().into_pointer_value();
+                let rt = self.get_izel_proc_run()?;
+                let call = self.builder.build_call(rt, &[cmd.into()], "rt_proc_run")?;
+                let val = call
+                    .try_as_basic_value()
+                    .left()
+                    .expect("izel_proc_run did not return an i32")
+                    .into_int_value();
+                self.builder.build_return(Some(&val))?;
             }
             "env_get" => {
                 let name = function.get_nth_param(0).unwrap().into_pointer_value();
@@ -4109,6 +4272,48 @@ impl<'ctx, 'a> Codegen<'ctx, 'a> {
             .add_function("izel_io_last_error_kind", fn_type, None))
     }
 
+    fn get_izel_args_count(&self) -> Result<FunctionValue<'ctx>> {
+        if let Some(f) = self.module.get_function("izel_args_count") {
+            return Ok(f);
+        }
+        let fn_type = self.context.i32_type().fn_type(&[], false);
+        Ok(self.module.add_function("izel_args_count", fn_type, None))
+    }
+
+    fn get_izel_args_get(&self) -> Result<FunctionValue<'ctx>> {
+        if let Some(f) = self.module.get_function("izel_args_get") {
+            return Ok(f);
+        }
+        let ptr_type = self
+            .context
+            .i8_type()
+            .ptr_type(inkwell::AddressSpace::from(0));
+        let i32_type = self.context.i32_type();
+        let fn_type = ptr_type.fn_type(&[i32_type.into()], false);
+        Ok(self.module.add_function("izel_args_get", fn_type, None))
+    }
+
+    fn get_izel_proc_pid(&self) -> Result<FunctionValue<'ctx>> {
+        if let Some(f) = self.module.get_function("izel_proc_pid") {
+            return Ok(f);
+        }
+        let fn_type = self.context.i32_type().fn_type(&[], false);
+        Ok(self.module.add_function("izel_proc_pid", fn_type, None))
+    }
+
+    fn get_izel_proc_run(&self) -> Result<FunctionValue<'ctx>> {
+        if let Some(f) = self.module.get_function("izel_proc_run") {
+            return Ok(f);
+        }
+        let ptr_type = self
+            .context
+            .i8_type()
+            .ptr_type(inkwell::AddressSpace::from(0));
+        let i32_type = self.context.i32_type();
+        let fn_type = i32_type.fn_type(&[ptr_type.into()], false);
+        Ok(self.module.add_function("izel_proc_run", fn_type, None))
+    }
+
     fn get_izel_env_get(&self) -> Result<FunctionValue<'ctx>> {
         if let Some(f) = self.module.get_function("izel_env_get") {
             return Ok(f);
@@ -4588,11 +4793,11 @@ impl<'ctx, 'a> Codegen<'ctx, 'a> {
         self.run_jit_with_opt(inkwell::OptimizationLevel::None, false)
     }
 
-    pub fn run_jit_with_opt(
+    fn prepare_jit_engine(
         &self,
         opt_level: inkwell::OptimizationLevel,
         lto: bool,
-    ) -> Result<i32> {
+    ) -> Result<inkwell::execution_engine::ExecutionEngine<'ctx>> {
         if let Err(err) = self.module.verify() {
             return Err(anyhow!(
                 "LLVM module verification failed: {}",
@@ -4605,7 +4810,7 @@ impl<'ctx, 'a> Codegen<'ctx, 'a> {
         let execution_engine = self
             .module
             .create_jit_execution_engine(opt_level)
-            .expect("Failed to create JIT execution engine");
+            .map_err(|e| anyhow!("Failed to create JIT execution engine: {}", e))?;
 
         if let Some(f) = self.module.get_function("izel_io_read_stdin") {
             execution_engine.add_global_mapping(&f, izel_io_read_stdin as *const () as usize);
@@ -4651,6 +4856,18 @@ impl<'ctx, 'a> Codegen<'ctx, 'a> {
         }
         if let Some(f) = self.module.get_function("izel_io_last_error_kind") {
             execution_engine.add_global_mapping(&f, izel_io_last_error_kind as *const () as usize);
+        }
+        if let Some(f) = self.module.get_function("izel_args_count") {
+            execution_engine.add_global_mapping(&f, izel_args_count as *const () as usize);
+        }
+        if let Some(f) = self.module.get_function("izel_args_get") {
+            execution_engine.add_global_mapping(&f, izel_args_get as *const () as usize);
+        }
+        if let Some(f) = self.module.get_function("izel_proc_pid") {
+            execution_engine.add_global_mapping(&f, izel_proc_pid as *const () as usize);
+        }
+        if let Some(f) = self.module.get_function("izel_proc_run") {
+            execution_engine.add_global_mapping(&f, izel_proc_run as *const () as usize);
         }
         if let Some(f) = self.module.get_function("izel_env_get") {
             execution_engine.add_global_mapping(&f, izel_env_get as *const () as usize);
@@ -4745,6 +4962,8 @@ impl<'ctx, 'a> Codegen<'ctx, 'a> {
                     && !name.starts_with("izel_env_")
                     && !name.starts_with("izel_time_")
                     && !name.starts_with("izel_rand_")
+                    && !name.starts_with("izel_args_")
+                    && !name.starts_with("izel_proc_")
                     && !is_rt_mapped
                     && !KNOWN_C_SYMBOLS.contains(&name.as_ref())
                 {
@@ -4755,6 +4974,16 @@ impl<'ctx, 'a> Codegen<'ctx, 'a> {
                 }
             }
         }
+
+        Ok(execution_engine)
+    }
+
+    pub fn run_jit_with_opt(
+        &self,
+        opt_level: inkwell::OptimizationLevel,
+        lto: bool,
+    ) -> Result<i32> {
+        let execution_engine = self.prepare_jit_engine(opt_level, lto)?;
 
         let ret_bw = self
             .module
@@ -4815,6 +5044,239 @@ impl<'ctx, 'a> Codegen<'ctx, 'a> {
             println!("----------------------");
             Ok(res)
         }
+    }
+
+    /// Execute a list of `@test`-annotated zero-argument functions via LLVM JIT.
+    ///
+    /// Return convention:
+    /// - `void` (`()`): passes (exit code 0)
+    /// - `bool` (`i1`): `true` passes (exit code 0), `false` fails (exit code 1)
+    /// - integer (`i8`/`i16`/`i32`/`i64`/`i128`): `0` passes, non-zero fails
+    pub fn run_jit_test_suite(
+        &self,
+        test_names: &[String],
+        opt_level: inkwell::OptimizationLevel,
+        lto: bool,
+    ) -> Result<Vec<JitTestOutcome>> {
+        let execution_engine = self.prepare_jit_engine(opt_level, lto)?;
+        let mut outcomes = Vec::with_capacity(test_names.len());
+
+        for name in test_names {
+            let sym = if self.module.get_function(&format!("_iz_{}", name)).is_some() {
+                format!("_iz_{}", name)
+            } else {
+                name.clone()
+            };
+            let Some(func) = self.module.get_function(&sym) else {
+                outcomes.push(JitTestOutcome {
+                    name: name.clone(),
+                    passed: false,
+                    exit_code: -1,
+                    error: Some(format!("symbol '{}' not found in LLVM module", sym)),
+                });
+                continue;
+            };
+            if func.count_params() != 0 || func.get_type().is_var_arg() {
+                outcomes.push(JitTestOutcome {
+                    name: name.clone(),
+                    passed: false,
+                    exit_code: -1,
+                    error: Some("@test function must take 0 non-variadic parameters".to_string()),
+                });
+                continue;
+            }
+            if func.count_basic_blocks() == 0 {
+                outcomes.push(JitTestOutcome {
+                    name: name.clone(),
+                    passed: false,
+                    exit_code: -1,
+                    error: Some(format!("@test function '{}' has no body", sym)),
+                });
+                continue;
+            }
+            let ret_type = func.get_type().get_return_type();
+            let outcome = unsafe {
+                match ret_type {
+                    None => match execution_engine.get_function::<unsafe extern "C" fn()>(&sym) {
+                        Ok(f) => {
+                            f.call();
+                            JitTestOutcome {
+                                name: name.clone(),
+                                passed: true,
+                                exit_code: 0,
+                                error: None,
+                            }
+                        }
+                        Err(e) => JitTestOutcome {
+                            name: name.clone(),
+                            passed: false,
+                            exit_code: -1,
+                            error: Some(format!("LLVM JIT Error: {}", e)),
+                        },
+                    },
+                    Some(inkwell::types::BasicTypeEnum::IntType(it)) => {
+                        let bw = it.get_bit_width();
+                        match bw {
+                            1 => match execution_engine
+                                .get_function::<unsafe extern "C" fn() -> u8>(&sym)
+                            {
+                                Ok(f) => {
+                                    let ok = (f.call() & 1) != 0;
+                                    JitTestOutcome {
+                                        name: name.clone(),
+                                        passed: ok,
+                                        exit_code: if ok { 0 } else { 1 },
+                                        error: if ok {
+                                            None
+                                        } else {
+                                            Some("returned false".to_string())
+                                        },
+                                    }
+                                }
+                                Err(e) => JitTestOutcome {
+                                    name: name.clone(),
+                                    passed: false,
+                                    exit_code: -1,
+                                    error: Some(format!("LLVM JIT Error: {}", e)),
+                                },
+                            },
+                            8 => match execution_engine
+                                .get_function::<unsafe extern "C" fn() -> i8>(&sym)
+                            {
+                                Ok(f) => {
+                                    let code = f.call() as i32;
+                                    JitTestOutcome {
+                                        name: name.clone(),
+                                        passed: code == 0,
+                                        exit_code: code,
+                                        error: None,
+                                    }
+                                }
+                                Err(e) => JitTestOutcome {
+                                    name: name.clone(),
+                                    passed: false,
+                                    exit_code: -1,
+                                    error: Some(format!("LLVM JIT Error: {}", e)),
+                                },
+                            },
+                            16 => match execution_engine
+                                .get_function::<unsafe extern "C" fn() -> i16>(&sym)
+                            {
+                                Ok(f) => {
+                                    let code = f.call() as i32;
+                                    JitTestOutcome {
+                                        name: name.clone(),
+                                        passed: code == 0,
+                                        exit_code: code,
+                                        error: None,
+                                    }
+                                }
+                                Err(e) => JitTestOutcome {
+                                    name: name.clone(),
+                                    passed: false,
+                                    exit_code: -1,
+                                    error: Some(format!("LLVM JIT Error: {}", e)),
+                                },
+                            },
+                            32 => match execution_engine
+                                .get_function::<unsafe extern "C" fn() -> i32>(&sym)
+                            {
+                                Ok(f) => {
+                                    let code = f.call();
+                                    JitTestOutcome {
+                                        name: name.clone(),
+                                        passed: code == 0,
+                                        exit_code: code,
+                                        error: None,
+                                    }
+                                }
+                                Err(e) => JitTestOutcome {
+                                    name: name.clone(),
+                                    passed: false,
+                                    exit_code: -1,
+                                    error: Some(format!("LLVM JIT Error: {}", e)),
+                                },
+                            },
+                            64 => match execution_engine
+                                .get_function::<unsafe extern "C" fn() -> i64>(&sym)
+                            {
+                                Ok(f) => {
+                                    let raw = f.call();
+                                    let passed = raw == 0;
+                                    let exit_code = if passed {
+                                        0
+                                    } else if (raw as i32) == 0 {
+                                        1
+                                    } else {
+                                        raw as i32
+                                    };
+                                    JitTestOutcome {
+                                        name: name.clone(),
+                                        passed,
+                                        exit_code,
+                                        error: None,
+                                    }
+                                }
+                                Err(e) => JitTestOutcome {
+                                    name: name.clone(),
+                                    passed: false,
+                                    exit_code: -1,
+                                    error: Some(format!("LLVM JIT Error: {}", e)),
+                                },
+                            },
+                            128 => match execution_engine
+                                .get_function::<unsafe extern "C" fn() -> i128>(&sym)
+                            {
+                                Ok(f) => {
+                                    let raw = f.call();
+                                    let passed = raw == 0;
+                                    let exit_code = if passed {
+                                        0
+                                    } else if (raw as i32) == 0 {
+                                        1
+                                    } else {
+                                        raw as i32
+                                    };
+                                    JitTestOutcome {
+                                        name: name.clone(),
+                                        passed,
+                                        exit_code,
+                                        error: None,
+                                    }
+                                }
+                                Err(e) => JitTestOutcome {
+                                    name: name.clone(),
+                                    passed: false,
+                                    exit_code: -1,
+                                    error: Some(format!("LLVM JIT Error: {}", e)),
+                                },
+                            },
+                            other => JitTestOutcome {
+                                name: name.clone(),
+                                passed: false,
+                                exit_code: -1,
+                                error: Some(format!(
+                                    "unsupported @test integer return width i{} (expected void, bool, i8, i16, i32, i64, or i128)",
+                                    other
+                                )),
+                            },
+                        }
+                    }
+                    Some(_) => JitTestOutcome {
+                        name: name.clone(),
+                        passed: false,
+                        exit_code: -1,
+                        error: Some(
+                            "unsupported @test return type (expected void, bool, or integer)"
+                                .to_string(),
+                        ),
+                    },
+                }
+            };
+            outcomes.push(outcome);
+        }
+
+        Ok(outcomes)
     }
 
     pub fn ensure_c_main_wrapper(&self) -> Result<()> {
@@ -8623,5 +9085,64 @@ mod tests {
             .verify()
             .map_err(|e| anyhow!("LLVM module verify failed: {}", e.to_string()))?;
         Ok(())
+    }
+
+    #[test]
+    fn args_and_process_runtime_intrinsics_roundtrip_and_guards() {
+        extern "C" {
+            fn free(p: *mut std::ffi::c_void);
+        }
+        let count = izel_args_count();
+        assert!(count >= 1, "expected at least argv[0]");
+
+        let argv0 = izel_args_get(0);
+        assert!(!argv0.is_null());
+        unsafe {
+            let s = std::ffi::CStr::from_ptr(argv0)
+                .to_string_lossy()
+                .into_owned();
+            assert!(!s.is_empty());
+            free(argv0 as *mut std::ffi::c_void);
+        }
+
+        let neg = izel_args_get(-1);
+        assert!(!neg.is_null());
+        unsafe {
+            assert_eq!(std::ffi::CStr::from_ptr(neg).to_str().unwrap(), "");
+            free(neg as *mut std::ffi::c_void);
+        }
+        let oob = izel_args_get(count + 100);
+        assert!(!oob.is_null());
+        unsafe {
+            assert_eq!(std::ffi::CStr::from_ptr(oob).to_str().unwrap(), "");
+            free(oob as *mut std::ffi::c_void);
+        }
+
+        let pid = izel_proc_pid();
+        assert!(pid > 0);
+        assert_eq!(pid as u32, std::process::id());
+
+        assert_eq!(izel_proc_run(std::ptr::null()), -1);
+        let empty = std::ffi::CString::new("").unwrap();
+        assert_eq!(izel_proc_run(empty.as_ptr()), -1);
+        let ok_cmd = std::ffi::CString::new("true").unwrap();
+        assert_eq!(izel_proc_run(ok_cmd.as_ptr()), 0);
+        let fail_cmd = std::ffi::CString::new("false").unwrap();
+        assert_ne!(izel_proc_run(fail_cmd.as_ptr()), 0);
+
+        #[cfg(unix)]
+        {
+            let k = std::ffi::CString::new("IZEL_AUDIT_PROC_ENV_TEST").unwrap();
+            let v = std::ffi::CString::new("overlay_ok_42").unwrap();
+            assert_eq!(izel_env_set(k.as_ptr(), v.as_ptr()), 0);
+            let check_set =
+                std::ffi::CString::new(r#"[ "$IZEL_AUDIT_PROC_ENV_TEST" = "overlay_ok_42" ]"#)
+                    .unwrap();
+            assert_eq!(izel_proc_run(check_set.as_ptr()), 0);
+            assert_eq!(izel_env_unset(k.as_ptr()), 0);
+            let check_unset =
+                std::ffi::CString::new(r#"[ -z "${IZEL_AUDIT_PROC_ENV_TEST:-}" ]"#).unwrap();
+            assert_eq!(izel_proc_run(check_unset.as_ptr()), 0);
+        }
     }
 }

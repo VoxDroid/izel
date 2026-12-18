@@ -74,6 +74,8 @@ fn session_wraps_options_without_mutation() {
         no_std: false,
         check_effects: true,
         run: false,
+        test: false,
+        test_filter: None,
         check_contracts: true,
         keep_witnesses: false,
         lto: true,

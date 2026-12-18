@@ -1,0 +1,355 @@
+use std::fs;
+use std::path::PathBuf;
+use std::process::Command;
+use std::sync::atomic::{AtomicU64, Ordering};
+
+static DIFF_COUNTER: AtomicU64 = AtomicU64::new(0);
+
+fn izelc_bin() -> &'static str {
+    env!("CARGO_BIN_EXE_izelc")
+}
+
+fn extract_jit_section(stdout: &str) -> String {
+    let start_marker = "--- JIT Execution ---";
+    if let Some(s_idx) = stdout.find(start_marker) {
+        return stdout[s_idx + start_marker.len()..].trim().to_string();
+    }
+    stdout.trim().to_string()
+}
+
+fn assert_o0_matches_o2(name: &str, src: &str, expected_stdout_substrings: &[&str]) {
+    let n = DIFF_COUNTER.fetch_add(1, Ordering::Relaxed);
+    let pid = std::process::id();
+    let path: PathBuf =
+        std::env::temp_dir().join(format!("izel_diff_opt_{}_{}_{}.iz", name, pid, n));
+    fs::write(&path, src).expect("write temp .iz");
+
+    let repo_root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let run_opt = |opt: &str| {
+        Command::new(izelc_bin())
+            .current_dir(&repo_root)
+            .arg(&path)
+            .arg("-O")
+            .arg(opt)
+            .arg("--run")
+            .output()
+            .expect("run izelc")
+    };
+
+    let out_o0 = run_opt("0");
+    let out_o2 = run_opt("2");
+    let _ = fs::remove_file(&path);
+
+    let stdout_o0 = String::from_utf8_lossy(&out_o0.stdout);
+    let stderr_o0 = String::from_utf8_lossy(&out_o0.stderr);
+    let stdout_o2 = String::from_utf8_lossy(&out_o2.stdout);
+    let stderr_o2 = String::from_utf8_lossy(&out_o2.stderr);
+
+    assert!(
+        out_o0.status.success(),
+        "[{}] -O0 failed (code {:?}):\nstdout:\n{}\nstderr:\n{}",
+        name,
+        out_o0.status.code(),
+        stdout_o0,
+        stderr_o0
+    );
+    assert!(
+        out_o2.status.success(),
+        "[{}] -O2 failed (code {:?}):\nstdout:\n{}\nstderr:\n{}",
+        name,
+        out_o2.status.code(),
+        stdout_o2,
+        stderr_o2
+    );
+
+    let jit_o0 = extract_jit_section(&stdout_o0);
+    let jit_o2 = extract_jit_section(&stdout_o2);
+
+    assert_eq!(
+        jit_o0, jit_o2,
+        "[{}] differential mismatch between -O0 and -O2!\n--- -O0 ---\n{}\n--- -O2 ---\n{}",
+        name, jit_o0, jit_o2
+    );
+
+    for needle in expected_stdout_substrings {
+        assert!(
+            jit_o0.contains(needle),
+            "[{}] expected '{}' in JIT output:\n{}",
+            name,
+            needle,
+            jit_o0
+        );
+    }
+}
+
+#[test]
+fn diff_opt_arithmetic_constant_folding_and_gvn() {
+    let src = r#"
+draw std/io;
+
+forge compute(x: i32, y: i32) -> i32 {
+    let a = (x + y) * 3 - (x + y) * 2;
+    let b = (x + y) + 0;
+    let c = (a * 1) + (b * 0) + (x * 4) / 2;
+    let d = (c % 7) + (y % 5);
+    give a + b + c + d;
+}
+
+forge main() -> i32 {
+    let r1 = compute(11, 13);
+    let r2 = compute(-9, 25);
+    let r3 = compute(100, -37);
+    println_int(r1);
+    println_int(r2);
+    println_int(r3);
+    give 0;
+}
+"#;
+    assert_o0_matches_o2("arith_gvn", src, &["JIT Exit Code: 0"]);
+}
+
+#[test]
+fn diff_opt_loops_and_licm_invariants() {
+    let src = r#"
+draw std/io;
+
+forge nested_sum(limit: i32, factor: i32) -> i32 {
+    let ~acc = 0;
+    let ~i = 0;
+    while i < limit {
+        let inv = factor * 7 + 3;
+        let ~j = 0;
+        while j < 5 {
+            acc = acc + inv + i * 2 - j;
+            j = j + 1;
+        }
+        i = i + 1;
+    }
+    give acc;
+}
+
+forge main() -> i32 {
+    println_int(nested_sum(12, 4));
+    println_int(nested_sum(0, 99));
+    give 0;
+}
+"#;
+    assert_o0_matches_o2("loops_licm", src, &["JIT Exit Code: 0"]);
+}
+
+#[test]
+fn diff_opt_branching_and_jump_threading() {
+    let src = r#"
+draw std/io;
+
+forge classify(n: i32) -> i32 {
+    let ~tag = 0;
+    given n < 0 {
+        tag = 1;
+    } else {
+        given n == 0 {
+            tag = 2;
+        } else {
+            given n > 10 && n < 20 {
+                tag = 3;
+            } else {
+                given n == 42 || n == 99 {
+                    tag = 4;
+                } else {
+                    tag = 5;
+                }
+            }
+        }
+    }
+    given tag == 3 {
+        give tag * 10 + n;
+    }
+    give tag * 10;
+}
+
+forge main() -> i32 {
+    println_int(classify(-5));
+    println_int(classify(0));
+    println_int(classify(15));
+    println_int(classify(42));
+    println_int(classify(100));
+    give 0;
+}
+"#;
+    assert_o0_matches_o2(
+        "jump_thread",
+        src,
+        &["10", "20", "45", "40", "50", "JIT Exit Code: 0"],
+    );
+}
+
+#[test]
+fn diff_opt_recursion_tco_and_fibonacci() {
+    let src = r#"
+draw std/io;
+
+forge gcd(a: i32, b: i32) -> i32 {
+    given b == 0 {
+        give a;
+    }
+    give gcd(b, a % b);
+}
+
+forge fib(n: i32) -> i32 {
+    given n <= 1 {
+        give n;
+    }
+    give fib(n - 1) + fib(n - 2);
+}
+
+forge main() -> i32 {
+    println_int(gcd(1071, 462));
+    println_int(fib(14));
+    give 0;
+}
+"#;
+    assert_o0_matches_o2("recursion_tco", src, &["21", "377", "JIT Exit Code: 0"]);
+}
+
+#[test]
+fn diff_opt_dead_stores_and_live_overwrites() {
+    let src = r#"
+draw std/io;
+
+forge dse_probe(flag: bool) -> i32 {
+    let ~x = 10;
+    x = 20;
+    let first = x;
+    x = 30;
+    given flag {
+        x = 40;
+    }
+    let second = x;
+    x = 50;
+    x = 60;
+    give first + second + x;
+}
+
+forge main() -> i32 {
+    println_int(dse_probe(true));
+    println_int(dse_probe(false));
+    give 0;
+}
+"#;
+    assert_o0_matches_o2("dse_live", src, &["120", "110", "JIT Exit Code: 0"]);
+}
+
+#[test]
+fn diff_opt_inline_and_sccp_constants() {
+    let src = r#"
+draw std/io;
+
+forge helper_double(v: i32) -> i32 {
+    give v * 2 + 1;
+}
+
+forge helper_chain(a: i32, b: i32) -> i32 {
+    let k = helper_double(a);
+    given k > 10 {
+        give k + helper_double(b);
+    }
+    give k - b;
+}
+
+forge main() -> i32 {
+    let c1 = helper_chain(6, 4);
+    let c2 = helper_chain(2, 4);
+    println_int(c1);
+    println_int(c2);
+    give 0;
+}
+"#;
+    assert_o0_matches_o2("inline_sccp", src, &["22", "1", "JIT Exit Code: 0"]);
+}
+
+#[test]
+fn diff_opt_std_crypto_and_hash_workload() {
+    let src = r#"
+draw std/io;
+draw std/crypto;
+
+forge main() -> i32 {
+    println_int(crc32_str("123456789"));
+    println_int(adler32_str("Wikipedia"));
+    println_int(fnv1a_64_str("izel"));
+    given crypto_luhn_is_valid("79927398713") {
+        println("LUHN_OK");
+    }
+    give 0;
+}
+"#;
+    assert_o0_matches_o2("std_crypto", src, &["LUHN_OK", "JIT Exit Code: 0"]);
+}
+
+#[test]
+fn diff_opt_std_regex_and_semver_workload() {
+    let src = r#"
+draw std/io;
+draw std/regex;
+draw std/semver;
+
+forge main() -> i32 {
+    given regex_is_match("v[0-9]+\\.[0-9]+\\.[0-9]+", "release v0.24.0 ready") {
+        println("REGEX_OK");
+    }
+    println_int(regex_count("[0-9]+", "a12b345c6"));
+    println_int(semver_compare("0.24.0", "0.23.0"));
+    println_int(semver_compare("1.0.0", "1.0.0"));
+    give 0;
+}
+"#;
+    assert_o0_matches_o2(
+        "std_regex_semver",
+        src,
+        &["REGEX_OK", "3", "1", "0", "JIT Exit Code: 0"],
+    );
+}
+
+#[test]
+fn diff_opt_std_json_and_csv_workload() {
+    let src = r#"
+draw std/io;
+draw std/json;
+draw std/csv;
+
+forge main() -> i32 {
+    given json_is_valid("{\"lang\":\"izel\",\"ver\":24,\"ok\":true}") {
+        println("JSON_OK");
+    }
+    println_int(csv_field_count("alpha,beta,\"gamma,delta\",epsilon", 0));
+    give 0;
+}
+"#;
+    assert_o0_matches_o2("std_json_csv", src, &["JSON_OK", "4", "JIT Exit Code: 0"]);
+}
+
+#[test]
+fn diff_opt_std_args_and_process_workload() {
+    let src = r#"
+draw std/io;
+draw std/args;
+draw std/process;
+
+forge main() -> i32 {
+    given args_count() >= 1 {
+        println("ARGS_OK");
+    }
+    given proc_is_ok(0) && proc_is_error(1) {
+        println("PROC_STATUS_OK");
+    }
+    let rc = proc_run("true");
+    println_int(rc);
+    give 0;
+}
+"#;
+    assert_o0_matches_o2(
+        "std_args_proc",
+        src,
+        &["ARGS_OK", "PROC_STATUS_OK", "0", "JIT Exit Code: 0"],
+    );
+}

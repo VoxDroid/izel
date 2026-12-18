@@ -1974,3 +1974,82 @@ forge main() -> int {
     );
     assert_eq!(stderr, "");
 }
+
+#[test]
+fn runtime_std_args_and_process_end_to_end() {
+    let source = r##"
+draw std/io;
+draw std/args;
+draw std/process;
+
+forge main() -> int {
+    // 1. std/args runtime inspection
+    let argc = args_count();
+    given argc < 1 {
+        println("FAIL_ARGS_COUNT"); give 1;
+    }
+    let prog = args_program();
+    given str_len(prog) == 0 {
+        args_free_str(prog);
+        println("FAIL_ARGS_PROG"); give 2;
+    }
+    args_free_str(prog);
+    let oob = args_get(9999);
+    given str_len(oob) != 0 {
+        args_free_str(oob);
+        println("FAIL_ARGS_OOB"); give 3;
+    }
+    args_free_str(oob);
+    given !args_is_flag("--run") || !args_is_flag("-v") || args_is_flag("-") || args_is_flag("--") || args_is_flag("file.iz") {
+        println("FAIL_ARGS_IS_FLAG"); give 4;
+    }
+    given !args_has_flag("--run") || args_find_flag("--run") < 1 || args_has_flag("--definitely-absent-flag-xyz") {
+        println("FAIL_ARGS_HAS_FLAG"); give 5;
+    }
+    given args_positional_count() < 1 {
+        println("FAIL_ARGS_POS"); give 6;
+    }
+
+    // 2. std/process runtime inspection & subprocess execution
+    let pid = proc_pid();
+    given pid <= 0 {
+        println("FAIL_PROC_PID"); give 7;
+    }
+    let ok_rc = proc_run("true");
+    given !proc_is_ok(ok_rc) || proc_is_error(ok_rc) || proc_exit_code(ok_rc) != 0 {
+        println("FAIL_PROC_TRUE"); give 8;
+    }
+    let err_rc = proc_run("exit 7");
+    given proc_is_ok(err_rc) || !proc_is_error(err_rc) || proc_exit_code(err_rc) != 7 {
+        println("FAIL_PROC_EXIT7"); give 9;
+    }
+    given !proc_run_ok("true") || proc_run_ok("false") {
+        println("FAIL_PROC_RUN_OK"); give 10;
+    }
+    given proc_run("") != -1 || proc_exit_code(-1) != -1 {
+        println("FAIL_PROC_EMPTY"); give 11;
+    }
+    given !proc_is_signaled(137) || proc_signal_num(137) != 9 || proc_is_signaled(0) || proc_signal_num(0) != 0 {
+        println("FAIL_PROC_SIG"); give 12;
+    }
+
+    println("STD_ARGS_PROCESS_OK");
+    give 0;
+}
+"##;
+    let input = temp_iz_file(source);
+    let input_arg = input.to_string_lossy().to_string();
+    let output = run_izelc_from_repo(&["--run", &input_arg]);
+    let _ = fs::remove_file(&input);
+    assert!(
+        output.status.success(),
+        "expected exit 0, stderr: {}, stdout: {}",
+        String::from_utf8_lossy(&output.stderr),
+        String::from_utf8_lossy(&output.stdout),
+    );
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    assert!(
+        stdout.contains("STD_ARGS_PROCESS_OK"),
+        "missing STD_ARGS_PROCESS_OK in stdout: {stdout}"
+    );
+}
