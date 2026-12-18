@@ -11114,4 +11114,324 @@ mod tests {
             assert!(cg.get_izel_rand_next().is_ok());
         }
     }
+
+    #[test]
+    fn test_v0292_codegen_gen_intrinsic_body_all_45_sys_intrinsics() {
+        let context = Context::create();
+        let mut cg = Codegen::new(&context, "v0292_sys_intrinsics", "");
+        {
+            let rt = cg.get_izel_fs_mkdir_all().unwrap();
+            let fn_ty = rt.get_type();
+            let wrapper = cg.module.add_function("wrap_fs_mkdir_all", fn_ty, None);
+            cg.gen_intrinsic_body(wrapper, "fs_mkdir_all", &[]).unwrap();
+        }
+        {
+            let rt = cg.get_izel_fs_remove_dir_all().unwrap();
+            let fn_ty = rt.get_type();
+            let wrapper = cg
+                .module
+                .add_function("wrap_fs_remove_dir_all", fn_ty, None);
+            cg.gen_intrinsic_body(wrapper, "fs_remove_dir_all", &[])
+                .unwrap();
+        }
+        {
+            let rt = cg.get_izel_fs_rename().unwrap();
+            let fn_ty = rt.get_type();
+            let wrapper = cg.module.add_function("wrap_fs_rename", fn_ty, None);
+            cg.gen_intrinsic_body(wrapper, "fs_rename", &[]).unwrap();
+        }
+        {
+            let rt = cg.get_izel_fs_copy().unwrap();
+            let fn_ty = rt.get_type();
+            let wrapper = cg.module.add_function("wrap_fs_copy", fn_ty, None);
+            cg.gen_intrinsic_body(wrapper, "fs_copy", &[]).unwrap();
+        }
+        {
+            let rt = cg.get_izel_fs_file_size().unwrap();
+            let fn_ty = rt.get_type();
+            let wrapper = cg.module.add_function("wrap_fs_file_size", fn_ty, None);
+            cg.gen_intrinsic_body(wrapper, "fs_file_size", &[]).unwrap();
+        }
+        {
+            let rt = cg.get_izel_fs_is_dir().unwrap();
+            let fn_ty = rt.get_type();
+            let wrapper = cg.module.add_function("wrap_fs_is_dir", fn_ty, None);
+            cg.gen_intrinsic_body(wrapper, "fs_is_dir", &[]).unwrap();
+        }
+        {
+            let rt = cg.get_izel_fs_is_file().unwrap();
+            let fn_ty = rt.get_type();
+            let wrapper = cg.module.add_function("wrap_fs_is_file", fn_ty, None);
+            cg.gen_intrinsic_body(wrapper, "fs_is_file", &[]).unwrap();
+        }
+        {
+            let rt = cg.get_izel_fs_mtime_secs().unwrap();
+            let fn_ty = rt.get_type();
+            let wrapper = cg.module.add_function("wrap_fs_mtime_secs", fn_ty, None);
+            cg.gen_intrinsic_body(wrapper, "fs_mtime_secs", &[])
+                .unwrap();
+        }
+        {
+            let rt = cg.get_izel_fs_temp_dir().unwrap();
+            let fn_ty = rt.get_type();
+            let wrapper = cg.module.add_function("wrap_fs_temp_dir", fn_ty, None);
+            cg.gen_intrinsic_body(wrapper, "fs_temp_dir", &[]).unwrap();
+        }
+        {
+            let rt = cg.get_izel_net_tcp_listen().unwrap();
+            let fn_ty = rt.get_type();
+            let wrapper = cg.module.add_function("wrap_net_tcp_listen", fn_ty, None);
+            cg.gen_intrinsic_body(wrapper, "net_tcp_listen", &[])
+                .unwrap();
+        }
+        {
+            let rt = cg.get_izel_net_tcp_local_port().unwrap();
+            let fn_ty = rt.get_type();
+            let wrapper = cg
+                .module
+                .add_function("wrap_net_tcp_local_port", fn_ty, None);
+            cg.gen_intrinsic_body(wrapper, "net_tcp_local_port", &[])
+                .unwrap();
+        }
+        {
+            let rt = cg.get_izel_net_tcp_accept().unwrap();
+            let fn_ty = rt.get_type();
+            let wrapper = cg.module.add_function("wrap_net_tcp_accept", fn_ty, None);
+            cg.gen_intrinsic_body(wrapper, "net_tcp_accept", &[])
+                .unwrap();
+        }
+        {
+            let rt = cg.get_izel_net_tcp_connect_port().unwrap();
+            let fn_ty = rt.get_type();
+            let wrapper = cg
+                .module
+                .add_function("wrap_net_tcp_connect_port", fn_ty, None);
+            cg.gen_intrinsic_body(wrapper, "net_tcp_connect_port", &[])
+                .unwrap();
+        }
+        {
+            let rt = cg.get_izel_net_tcp_connect().unwrap();
+            let fn_ty = rt.get_type();
+            let wrapper = cg.module.add_function("wrap_net_tcp_connect", fn_ty, None);
+            cg.gen_intrinsic_body(wrapper, "net_tcp_connect", &[])
+                .unwrap();
+        }
+        {
+            let rt = cg.get_izel_net_tcp_write().unwrap();
+            let fn_ty = rt.get_type();
+            let wrapper = cg.module.add_function("wrap_net_tcp_write", fn_ty, None);
+            cg.gen_intrinsic_body(wrapper, "net_tcp_write", &[])
+                .unwrap();
+        }
+        {
+            let rt = cg.get_izel_net_tcp_read().unwrap();
+            let fn_ty = rt.get_type();
+            let wrapper = cg.module.add_function("wrap_net_tcp_read", fn_ty, None);
+            cg.gen_intrinsic_body(wrapper, "net_tcp_read", &[]).unwrap();
+        }
+        {
+            let rt = cg.get_izel_net_tcp_close().unwrap();
+            let fn_ty = rt.get_type();
+            let wrapper = cg.module.add_function("wrap_net_tcp_close", fn_ty, None);
+            cg.gen_intrinsic_body(wrapper, "net_tcp_close", &[])
+                .unwrap();
+        }
+        {
+            let rt = cg.get_izel_net_udp_bind().unwrap();
+            let fn_ty = rt.get_type();
+            let wrapper = cg.module.add_function("wrap_net_udp_bind", fn_ty, None);
+            cg.gen_intrinsic_body(wrapper, "net_udp_bind", &[]).unwrap();
+        }
+        {
+            let rt = cg.get_izel_net_udp_local_port().unwrap();
+            let fn_ty = rt.get_type();
+            let wrapper = cg
+                .module
+                .add_function("wrap_net_udp_local_port", fn_ty, None);
+            cg.gen_intrinsic_body(wrapper, "net_udp_local_port", &[])
+                .unwrap();
+        }
+        {
+            let rt = cg.get_izel_net_udp_send_to_port().unwrap();
+            let fn_ty = rt.get_type();
+            let wrapper = cg
+                .module
+                .add_function("wrap_net_udp_send_to_port", fn_ty, None);
+            cg.gen_intrinsic_body(wrapper, "net_udp_send_to_port", &[])
+                .unwrap();
+        }
+        {
+            let rt = cg.get_izel_net_udp_send_to().unwrap();
+            let fn_ty = rt.get_type();
+            let wrapper = cg.module.add_function("wrap_net_udp_send_to", fn_ty, None);
+            cg.gen_intrinsic_body(wrapper, "net_udp_send_to", &[])
+                .unwrap();
+        }
+        {
+            let rt = cg.get_izel_net_udp_recv().unwrap();
+            let fn_ty = rt.get_type();
+            let wrapper = cg.module.add_function("wrap_net_udp_recv", fn_ty, None);
+            cg.gen_intrinsic_body(wrapper, "net_udp_recv", &[]).unwrap();
+        }
+        {
+            let rt = cg.get_izel_net_udp_close().unwrap();
+            let fn_ty = rt.get_type();
+            let wrapper = cg.module.add_function("wrap_net_udp_close", fn_ty, None);
+            cg.gen_intrinsic_body(wrapper, "net_udp_close", &[])
+                .unwrap();
+        }
+        {
+            let rt = cg.get_izel_sync_atomic_new().unwrap();
+            let fn_ty = rt.get_type();
+            let wrapper = cg.module.add_function("wrap_sync_atomic_new", fn_ty, None);
+            cg.gen_intrinsic_body(wrapper, "sync_atomic_new", &[])
+                .unwrap();
+        }
+        {
+            let rt = cg.get_izel_sync_atomic_load().unwrap();
+            let fn_ty = rt.get_type();
+            let wrapper = cg.module.add_function("wrap_sync_atomic_load", fn_ty, None);
+            cg.gen_intrinsic_body(wrapper, "sync_atomic_load", &[])
+                .unwrap();
+        }
+        {
+            let rt = cg.get_izel_sync_atomic_store().unwrap();
+            let fn_ty = rt.get_type();
+            let wrapper = cg
+                .module
+                .add_function("wrap_sync_atomic_store", fn_ty, None);
+            cg.gen_intrinsic_body(wrapper, "sync_atomic_store", &[])
+                .unwrap();
+        }
+        {
+            let rt = cg.get_izel_sync_atomic_fetch_add().unwrap();
+            let fn_ty = rt.get_type();
+            let wrapper = cg
+                .module
+                .add_function("wrap_sync_atomic_fetch_add", fn_ty, None);
+            cg.gen_intrinsic_body(wrapper, "sync_atomic_fetch_add", &[])
+                .unwrap();
+        }
+        {
+            let rt = cg.get_izel_sync_atomic_cas().unwrap();
+            let fn_ty = rt.get_type();
+            let wrapper = cg.module.add_function("wrap_sync_atomic_cas", fn_ty, None);
+            cg.gen_intrinsic_body(wrapper, "sync_atomic_cas", &[])
+                .unwrap();
+        }
+        {
+            let rt = cg.get_izel_sync_atomic_free().unwrap();
+            let fn_ty = rt.get_type();
+            let wrapper = cg.module.add_function("wrap_sync_atomic_free", fn_ty, None);
+            cg.gen_intrinsic_body(wrapper, "sync_atomic_free", &[])
+                .unwrap();
+        }
+        {
+            let rt = cg.get_izel_sync_mutex_new().unwrap();
+            let fn_ty = rt.get_type();
+            let wrapper = cg.module.add_function("wrap_sync_mutex_new", fn_ty, None);
+            cg.gen_intrinsic_body(wrapper, "sync_mutex_new", &[])
+                .unwrap();
+        }
+        {
+            let rt = cg.get_izel_sync_mutex_get().unwrap();
+            let fn_ty = rt.get_type();
+            let wrapper = cg.module.add_function("wrap_sync_mutex_get", fn_ty, None);
+            cg.gen_intrinsic_body(wrapper, "sync_mutex_get", &[])
+                .unwrap();
+        }
+        {
+            let rt = cg.get_izel_sync_mutex_set().unwrap();
+            let fn_ty = rt.get_type();
+            let wrapper = cg.module.add_function("wrap_sync_mutex_set", fn_ty, None);
+            cg.gen_intrinsic_body(wrapper, "sync_mutex_set", &[])
+                .unwrap();
+        }
+        {
+            let rt = cg.get_izel_sync_mutex_add().unwrap();
+            let fn_ty = rt.get_type();
+            let wrapper = cg.module.add_function("wrap_sync_mutex_add", fn_ty, None);
+            cg.gen_intrinsic_body(wrapper, "sync_mutex_add", &[])
+                .unwrap();
+        }
+        {
+            let rt = cg.get_izel_sync_mutex_free().unwrap();
+            let fn_ty = rt.get_type();
+            let wrapper = cg.module.add_function("wrap_sync_mutex_free", fn_ty, None);
+            cg.gen_intrinsic_body(wrapper, "sync_mutex_free", &[])
+                .unwrap();
+        }
+        {
+            let rt = cg.get_izel_sync_chan_new().unwrap();
+            let fn_ty = rt.get_type();
+            let wrapper = cg.module.add_function("wrap_sync_chan_new", fn_ty, None);
+            cg.gen_intrinsic_body(wrapper, "sync_chan_new", &[])
+                .unwrap();
+        }
+        {
+            let rt = cg.get_izel_sync_chan_send().unwrap();
+            let fn_ty = rt.get_type();
+            let wrapper = cg.module.add_function("wrap_sync_chan_send", fn_ty, None);
+            cg.gen_intrinsic_body(wrapper, "sync_chan_send", &[])
+                .unwrap();
+        }
+        {
+            let rt = cg.get_izel_sync_chan_recv().unwrap();
+            let fn_ty = rt.get_type();
+            let wrapper = cg.module.add_function("wrap_sync_chan_recv", fn_ty, None);
+            cg.gen_intrinsic_body(wrapper, "sync_chan_recv", &[])
+                .unwrap();
+        }
+        {
+            let rt = cg.get_izel_sync_chan_free().unwrap();
+            let fn_ty = rt.get_type();
+            let wrapper = cg.module.add_function("wrap_sync_chan_free", fn_ty, None);
+            cg.gen_intrinsic_body(wrapper, "sync_chan_free", &[])
+                .unwrap();
+        }
+        {
+            let rt = cg.get_izel_thread_available_parallelism().unwrap();
+            let fn_ty = rt.get_type();
+            let wrapper = cg
+                .module
+                .add_function("wrap_thread_available_parallelism", fn_ty, None);
+            cg.gen_intrinsic_body(wrapper, "thread_available_parallelism", &[])
+                .unwrap();
+        }
+        {
+            let rt = cg.get_izel_thread_current_id().unwrap();
+            let fn_ty = rt.get_type();
+            let wrapper = cg
+                .module
+                .add_function("wrap_thread_current_id", fn_ty, None);
+            cg.gen_intrinsic_body(wrapper, "thread_current_id", &[])
+                .unwrap();
+        }
+        {
+            let rt = cg.get_izel_thread_yield().unwrap();
+            let fn_ty = rt.get_type();
+            let wrapper = cg.module.add_function("wrap_thread_yield", fn_ty, None);
+            cg.gen_intrinsic_body(wrapper, "thread_yield", &[]).unwrap();
+        }
+        {
+            let rt = cg.get_izel_thread_sleep_ms().unwrap();
+            let fn_ty = rt.get_type();
+            let wrapper = cg.module.add_function("wrap_thread_sleep_ms", fn_ty, None);
+            cg.gen_intrinsic_body(wrapper, "thread_sleep_ms", &[])
+                .unwrap();
+        }
+        {
+            let rt = cg.get_izel_thread_spawn_add().unwrap();
+            let fn_ty = rt.get_type();
+            let wrapper = cg.module.add_function("wrap_thread_spawn_add", fn_ty, None);
+            cg.gen_intrinsic_body(wrapper, "thread_spawn_add", &[])
+                .unwrap();
+        }
+        {
+            let rt = cg.get_izel_thread_join().unwrap();
+            let fn_ty = rt.get_type();
+            let wrapper = cg.module.add_function("wrap_thread_join", fn_ty, None);
+            cg.gen_intrinsic_body(wrapper, "thread_join", &[]).unwrap();
+        }
+    }
 }
