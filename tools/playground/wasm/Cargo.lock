@@ -42,9 +42,28 @@ dependencies = [
 ]
 
 [[package]]
+name = "izel_fmt"
+version = "0.25.0"
+dependencies = [
+ "izel_lexer",
+ "izel_parser",
+ "izel_span",
+]
+
+[[package]]
 name = "izel_lexer"
 version = "0.25.0"
 dependencies = [
+ "izel_span",
+]
+
+[[package]]
+name = "izel_lint"
+version = "0.25.0"
+dependencies = [
+ "izel_diagnostics",
+ "izel_lexer",
+ "izel_parser",
  "izel_span",
 ]
 
@@ -59,10 +78,13 @@ dependencies = [
 
 [[package]]
 name = "izel_playground"
-version = "0.25.0"
+version = "0.26.0"
 dependencies = [
  "izel_ast_lower",
+ "izel_diagnostics",
+ "izel_fmt",
  "izel_lexer",
+ "izel_lint",
  "izel_parser",
  "izel_span",
  "izel_typeck",

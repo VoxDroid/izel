@@ -2083,6 +2083,45 @@ pub fn run_playground(source: &str) -> String {
     }
 }
 
+#[wasm_bindgen]
+pub fn format_izel(source: &str) -> String {
+    izel_fmt::format_source(source)
+}
+
+#[wasm_bindgen]
+pub fn lint_izel(source: &str) -> String {
+    let (_tokens, ast, _combined, _diags) = match compile_frontend(source) {
+        Ok(res) => res,
+        Err(msg) => return format!("Lint failed:\n{msg}"),
+    };
+    let diags = izel_lint::default_lint_manager().run(&ast);
+    if diags.is_empty() {
+        return "No lint warnings.".to_string();
+    }
+    diags
+        .into_iter()
+        .map(|d| match d.code {
+            Some(code) => format!("warning[{code}]: {}", d.message),
+            None => format!("warning: {}", d.message),
+        })
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
+#[wasm_bindgen]
+pub fn explain_code(code: &str) -> String {
+    match izel_diagnostics::lookup_code(code.trim()) {
+        Some(entry) => format!(
+            "{} [{}]: {}\n\n{}",
+            entry.code,
+            entry.category.as_str(),
+            entry.title,
+            entry.explanation
+        ),
+        None => format!("Unknown diagnostic code '{}'.", code.trim()),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::{repl_eval, run_playground};
@@ -2646,5 +2685,23 @@ forge main() -> int {
         let out = run_playground(src);
         assert!(out.contains("\"runtime_ok\":true"), "out={out}");
         assert!(out.contains("THREAD_OK_140"), "out={out}");
+    }
+
+    #[test]
+    fn wasm_format_lint_and_explain_work() {
+        use super::{explain_code, format_izel, lint_izel};
+        let formatted = format_izel("forge main()->i32{give 0;}");
+        assert_eq!(formatted, format_izel(&formatted));
+
+        let lint_out = lint_izel(
+            "draw unused_mod;\nforge badName() -> i32 !io {\n    let dead: i32 = 1;\n    give 0;\n}\n",
+        );
+        assert!(lint_out.contains("warning[W0001]:"));
+        assert!(lint_out.contains("warning[W0009]:"));
+        assert!(lint_out.contains("warning[W0010]:"));
+        assert!(lint_out.contains("warning[W0011]:"));
+
+        let exp = explain_code("E0301");
+        assert!(exp.contains("E0301 [typeck]: Type mismatch"));
     }
 }

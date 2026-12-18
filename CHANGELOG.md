@@ -4,6 +4,23 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
+## [0.26.0] - 2026-12-18
+
+### Added
+- **DWARF Debug Information (`izelc -g` / `--debug`)**:
+  - Added `DebugEmitter` (`crates/izel_codegen/src/debug_info.rs`) using LLVM 17 `DIBuilder` to emit `!llvm.dbg.cu`, `!DICompileUnit`, `!DIFile`, `!DISubprogram`, `!DILocation`, `!DILocalVariable` (`llvm.dbg.declare` for parameters and named locals), and `Dwarf Version` (4) / `Debug Info Version` (3) module flags.
+  - Wired `-g` / `--debug` into `izel_session` and `izel_driver`, verified end-to-end with LLVM IR verification and ELF `.debug_info`/`.debug_line` object file tests.
+- **Structured Diagnostic Catalog (`E0001`–`E0404`, `W0001`–`W0011`) & `--explain`**:
+  - Added 35-entry `DIAGNOSTIC_CATALOG`, `lookup_code`, `infer_error_code`, `error_with_code`, `warning_with_code`, and machine-applicable `Fixit`/`TextEdit`/`apply_fixit` in `izel_diagnostics`.
+  - Added `izelc --explain <CODE>` CLI support and structured `"code":"E0xxx"` fields in `--error-format json` and `TypeChecker` diagnostics.
+- **Linter Expansion (`W0001`–`W0011`), Multi-Edit LSP Quick Fixes & Formatter Idempotency**:
+  - Assigned `W0001`–`W0008` codes to all existing AST lints and added `UnusedVariableLint` (`W0009`), `DeadImportLint` (`W0010`), and `OverSpecifiedEffectLint` (`W0011`).
+  - Added token-accurate `izel_lint::collect_fixits` for single- and multi-edit fixits (e.g., renaming non-`snake_case` `forge` declarations + all call sites, prefixing unused variables with `_`, removing dead/duplicate `draw` imports) exposed in `izel_lsp` `textDocument/codeAction` alongside structured `E0xxx`/`W0xxx` diagnostic codes.
+  - Added `izelc fmt --check <file>` and fixed `!effect` clause spacing in `izel_fmt` for strict idempotency (`format(format(s)) == format(s)`).
+  - Updated `izel lint` in `izel_pm` to render structured `[W0xxx]` codes.
+- **WASM Playground (`26 → 27 presets`)**:
+  - Exported `format_izel`, `lint_izel`, and `explain_code` from `izel_playground` WASM and added the `v026_debug_lint` preset (**24/24** Rust unit tests + **27/27** Node.js ESM presets PASS).
+
 ## [0.25.0] - 2026-12-18
 
 ### Added
