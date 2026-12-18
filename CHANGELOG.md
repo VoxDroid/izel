@@ -4,6 +4,13 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
+## [0.20.0] - 2026-12-17
+
+### Added
+- **Runtime Standard Library (`std/semver.iz`, `std/uuid.iz`, `izel_std`, `izel_driver`)**: Shipped live pure-Izel SemVer 2.0.0 `std/semver.iz` (strict validation without leading-zero numeric identifiers, major/minor/patch parsing with `i32` overflow guard, prerelease/build offset inspection, full SemVer 2.0.0 precedence comparison, and caret-style compatibility checks) and RFC 9562/4122 `std/uuid.iz` (canonical 36-char and compact 32-char validation, Nil/Max detection, version nibble, variant decoding, 16-byte random-access decoding, case-insensitive equality, and lexicographical comparison), bringing live `std/` modules to 20; expanded `izel_std` catalog/surface tests and added live `izelc --run` end-to-end verification (`runtime_std_semver_and_uuid_end_to_end`).
+- **MIR Copy Propagation & Stage-3 Parity (`izel_opt`, `compiler/izelc.iz`, `stage3_suite.sh`, `ci.yml`)**: Added `CopyPropPass` to the default MIR optimizer pipeline (registered ahead of `ConstFoldPass`) for sound intra-block local-to-local copy propagation with address-taken (`&`/`&mut`) exclusion, call/write invalidation, and transitive chain tracking; added Stage-3 `semver_is_valid`, `uuid_is_valid`, and `uuid_version` runtime builtins; expanded `stage3_suite.sh` to **42/42 PASS** with verified Stage-3 == Stage-4 == Stage-5 bit-for-bit fixed-point SHA-256 `5c66f607cddf04c5c9d6ca91bd97d8a134e56039396f0278043e4aed0c70d7dc`.
+- **LSP & WASM Playground (`izel_lsp`, `tools/playground/`)**: Implemented `textDocument/foldingRange` (brace blocks, multi-line `/~ ... ~/` comments, and consecutive `//` comment runs) and `textDocument/documentHighlight` (scope-aware read/write classification) alongside 19 new `std/semver` and `std/uuid` signatures in `BUILTIN_STD_SIGNATURES`; embedded `std/semver` and `std/uuid` into the WASM playground runtime with 2 new runnable presets (`std_semver`, `std_uuid` — 15 presets total) and rebuilt `tools/playground/pkg/` on `v0.20.0`.
+
 ## [0.19.0] - 2026-12-17
 
 ### Added

@@ -22,5 +22,7 @@ This directory contains the **live, runtime-backed standard library modules** lo
 | `std/csv.iz` | Pure Izel RFC 4180 CSV validator & inspector | `csv_is_valid`, `csv_row_count`, `csv_field_count`, `csv_field_is_quoted`, `csv_field_offset`, `csv_field_len`, `csv_field_get_int_or` |
 | `std/base64.iz` | Pure Izel RFC 4648 Base64 & Base64URL validator & decoder | `b64_char_val`, `b64_url_char_val`, `b64_is_std_char`, `b64_is_url_char`, `b64_encode_char`, `b64_url_encode_char`, `b64_encoded_len`, `b64_is_valid`, `b64_decoded_len`, `b64_decode_byte_at` |
 | `std/url.iz` | Pure Izel RFC 3986 URL & percent-encoding inspector | `url_is_unreserved`, `url_is_scheme_char`, `url_pct_is_valid`, `url_pct_decoded_len`, `url_pct_decode_byte_at`, `url_scheme_len`, `url_has_authority`, `url_host_offset`, `url_host_len`, `url_port`, `url_path_offset`, `url_query_offset`, `url_fragment_offset` |
+| `std/semver.iz` | Pure Izel SemVer 2.0.0 validator, parser & comparator | `semver_is_valid`, `semver_major`, `semver_minor`, `semver_patch`, `semver_prerelease_offset`, `semver_has_prerelease`, `semver_build_offset`, `semver_has_build`, `semver_compare`, `semver_is_compatible` |
+| `std/uuid.iz` | Pure Izel RFC 9562 / RFC 4122 UUID validator & inspector | `uuid_is_valid`, `uuid_is_compact_valid`, `uuid_is_nil`, `uuid_is_max`, `uuid_version`, `uuid_variant`, `uuid_byte_at`, `uuid_eq`, `uuid_compare` |
 
 > **Note:** For future language-specification API surface fixtures (not yet runtime-backed), see [`library/std/README.md`](../library/std/README.md).
