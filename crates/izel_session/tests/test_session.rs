@@ -73,6 +73,7 @@ fn session_wraps_options_without_mutation() {
         opt: "3".to_string(),
         debug: false,
         explain: None,
+        abi_version: false,
         no_std: false,
         check_effects: true,
         run: false,
