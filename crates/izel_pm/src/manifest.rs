@@ -42,6 +42,23 @@ pub enum Dependency {
     Path(String),
 }
 
+
+/// Extract the quoted path value from an inline-table path dependency like `{ path = "../core" }`.
+pub fn extract_path_from_dep(raw: &str) -> Option<String> {
+    let idx = raw.find("path")?;
+    let rest = &raw[idx + 4..];
+    let eq = rest.find('=')?;
+    let after_eq = rest[eq + 1..].trim_start();
+    let quote_start = after_eq.strip_prefix('"')?;
+    let quote_end = quote_start.find('"')?;
+    let extracted = &quote_start[..quote_end];
+    if extracted.is_empty() {
+        None
+    } else {
+        Some(extracted.to_string())
+    }
+}
+
 pub fn parse_manifest(input: &str) -> Result<Manifest, String> {
     match manifest.parse(input) {
         Ok(m) => Ok(m),

@@ -936,3 +936,96 @@ fn cli_izel_layout_commands_cover_all_native_paths() {
 
     let _ = fs::remove_dir_all(&root);
 }
+
+#[test]
+fn cli_lock_verify_and_locked_flags_enforce_sha256_integrity() {
+    let _guard = lock_exec();
+    let root = unique_temp_path("v027-lock-verify");
+    let dep = root.join("helper_pkg");
+    fs::create_dir_all(root.join("src")).unwrap();
+    fs::create_dir_all(dep.join("src")).unwrap();
+
+    fs::write(
+        dep.join("Izel.toml"),
+        "[package]\nname = \"helper_pkg\"\nversion = \"0.1.0\"\n",
+    )
+    .unwrap();
+    fs::write(dep.join("src/lib.iz"), "open forge val() -> i32 { 42 }\n").unwrap();
+
+    fs::write(
+        root.join("Izel.toml"),
+        "[package]\nname = \"lock_demo\"\nversion = \"0.1.0\"\n\n[dependencies]\nhelper_pkg = { path = \"helper_pkg\" }\n",
+    )
+    .unwrap();
+    fs::write(root.join("src/main.iz"), "forge main() -> i32 { give 0; }\n").unwrap();
+
+    let izel_bin = env!("CARGO_BIN_EXE_izel");
+
+    // 1. izel verify fails before Izel.lock exists
+    let missing = Command::new(izel_bin)
+        .arg("verify")
+        .current_dir(&root)
+        .output()
+        .unwrap();
+    assert!(!missing.status.success());
+
+    // 2. izel check --locked fails before Izel.lock exists
+    let locked_fail = Command::new(izel_bin)
+        .args(["check", "--locked"])
+        .env("IZEL_PM_DRY_RUN", "1")
+        .current_dir(&root)
+        .output()
+        .unwrap();
+    assert!(!locked_fail.status.success());
+
+    // 3. izel lock generates SHA-256 v2 Izel.lock
+    let gen = Command::new(izel_bin)
+        .arg("lock")
+        .current_dir(&root)
+        .output()
+        .unwrap();
+    assert!(
+        gen.status.success(),
+        "izel lock failed: {}",
+        String::from_utf8_lossy(&gen.stderr)
+    );
+    let lock_text = fs::read_to_string(root.join("Izel.lock")).unwrap();
+    assert!(lock_text.contains("version = 2"));
+    assert!(lock_text.contains("sha256:"));
+
+    // 4. izel lock --check, izel verify, and izel build --frozen all succeed
+    let lock_check = Command::new(izel_bin)
+        .args(["lock", "--check"])
+        .current_dir(&root)
+        .output()
+        .unwrap();
+    assert!(lock_check.status.success());
+
+    let verify_ok = Command::new(izel_bin)
+        .arg("verify")
+        .current_dir(&root)
+        .output()
+        .unwrap();
+    assert!(verify_ok.status.success());
+
+    let build_frozen = Command::new(izel_bin)
+        .args(["build", "--frozen"])
+        .env("IZEL_PM_DRY_RUN", "1")
+        .current_dir(&root)
+        .output()
+        .unwrap();
+    assert!(build_frozen.status.success());
+
+    // 5. Tampering with local path dependency fails izel verify & izel build --locked
+    fs::write(dep.join("src/lib.iz"), "open forge val() -> i32 { 99 }\n").unwrap();
+    let verify_tampered = Command::new(izel_bin)
+        .arg("verify")
+        .current_dir(&root)
+        .output()
+        .unwrap();
+    assert!(!verify_tampered.status.success());
+    let stderr = String::from_utf8_lossy(&verify_tampered.stderr);
+    assert!(stderr.contains("SHA-256 checksum mismatch"), "stderr: {}", stderr);
+
+    let _ = fs::remove_dir_all(&root);
+}

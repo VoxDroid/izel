@@ -20,6 +20,7 @@ enum Command {
     Build {
         release: bool,
         target: Option<String>,
+        locked: bool,
     },
     Run {
         args: Vec<String>,
@@ -31,7 +32,13 @@ enum Command {
     Bench {
         filter: Option<String>,
     },
-    Check,
+    Check {
+        locked: bool,
+    },
+    Lock {
+        check: bool,
+    },
+    Verify,
     Fmt {
         check: bool,
     },
@@ -65,11 +72,13 @@ enum ProjectLayout {
 
 fn usage() -> &'static str {
     "izel new <name> [--lib | --bin | --workspace]\n\
-izel build [--release] [--target <triple>]\n\
+izel build [--release] [--target <triple>] [--locked | --frozen]\n\
 izel run [-- <args>]\n\
 izel test [filter] [--threads <n>]\n\
 izel bench [filter]\n\
-izel check\n\
+izel check [--locked | --frozen]\n\
+izel lock [--check]\n\
+izel verify\n\
 izel fmt [--check]\n\
 izel lint\n\
 izel doc [--open]\n\
@@ -109,10 +118,28 @@ fn parse_command(args: &[String]) -> Result<Command, String> {
             })
         }
         "check" => {
-            if args.len() != 1 {
-                return Err("usage: izel check".to_string());
+            if args.len() == 1 {
+                return Ok(Command::Check { locked: false });
             }
-            Ok(Command::Check)
+            if args.len() == 2 && matches!(args[1].as_str(), "--locked" | "--frozen") {
+                return Ok(Command::Check { locked: true });
+            }
+            Err("usage: izel check [--locked | --frozen]".to_string())
+        }
+        "lock" => {
+            if args.len() == 1 {
+                return Ok(Command::Lock { check: false });
+            }
+            if args.len() == 2 && args[1] == "--check" {
+                return Ok(Command::Lock { check: true });
+            }
+            Err("usage: izel lock [--check]".to_string())
+        }
+        "verify" => {
+            if args.len() != 1 {
+                return Err("usage: izel verify".to_string());
+            }
+            Ok(Command::Verify)
         }
         "fmt" => {
             if args.len() == 1 {
@@ -224,6 +251,7 @@ fn parse_new_command(args: &[String]) -> Result<Command, String> {
 fn parse_build_command(args: &[String]) -> Result<Command, String> {
     let mut release = false;
     let mut target = None;
+    let mut locked = false;
 
     let mut idx = 1usize;
     while idx < args.len() {
@@ -232,20 +260,34 @@ fn parse_build_command(args: &[String]) -> Result<Command, String> {
                 release = true;
                 idx += 1;
             }
+            "--locked" | "--frozen" => {
+                locked = true;
+                idx += 1;
+            }
             "--target" => {
                 if idx + 1 >= args.len() {
-                    return Err("usage: izel build [--release] [--target <triple>]".to_string());
+                    return Err(
+                        "usage: izel build [--release] [--target <triple>] [--locked | --frozen]"
+                            .to_string(),
+                    );
                 }
                 target = Some(args[idx + 1].clone());
                 idx += 2;
             }
             _ => {
-                return Err("usage: izel build [--release] [--target <triple>]".to_string());
+                return Err(
+                    "usage: izel build [--release] [--target <triple>] [--locked | --frozen]"
+                        .to_string(),
+                );
             }
         }
     }
 
-    Ok(Command::Build { release, target })
+    Ok(Command::Build {
+        release,
+        target,
+        locked,
+    })
 }
 
 fn parse_test_command(args: &[String]) -> Result<Command, String> {
@@ -845,111 +887,47 @@ fn run_izel_with_args(args: &[String]) -> Result<(), String> {
     run_external(&bin_str, args)
 }
 
-type LockfilePackageEntry = (String, String, Option<String>, Option<String>);
-
-fn parse_lockfile_quoted_value(raw: &str) -> Option<String> {
-    let trimmed = raw.trim();
-    if let Some(rest) = trimmed.strip_prefix('"') {
-        let end = rest.find('"')?;
-        return Some(rest[..end].to_string());
-    }
-    None
-}
-
-fn parse_lockfile_packages(lock_content: &str) -> Result<Vec<LockfilePackageEntry>, String> {
-    let mut packages: Vec<LockfilePackageEntry> = Vec::new();
-    let mut current: Option<LockfilePackageEntry> = None;
-
-    for raw_line in lock_content.lines() {
-        let line = raw_line.trim();
-        if line.is_empty() || line.starts_with('#') {
-            continue;
-        }
-        if line == "[[package]]" || line == "[package]" {
-            if let Some(entry) = current.take() {
-                packages.push(entry);
-            }
-            current = Some((String::new(), String::new(), None, None));
-            continue;
-        }
-        if line.starts_with('[') {
-            if let Some(entry) = current.take() {
-                packages.push(entry);
-            }
-            continue;
-        }
-        if let Some((key, val)) = line.split_once('=') {
-            let key = key.trim();
-            let entry = current.get_or_insert_with(|| (String::new(), String::new(), None, None));
-            {
-                if let Some(parsed) = parse_lockfile_quoted_value(val) {
-                    match key {
-                        "name" => entry.0 = parsed,
-                        "version" => entry.1 = parsed,
-                        "source" => entry.2 = Some(parsed),
-                        "checksum" => entry.3 = Some(parsed),
-                        _ => {}
-                    }
-                }
-            }
-        }
-    }
-    if let Some(entry) = current.take() {
-        packages.push(entry);
-    }
-    Ok(packages)
-}
-
+#[cfg(test)]
 fn verify_lockfile_integrity(project_root: &Path) -> Result<(), String> {
-    let manifest_path = project_root.join("Izel.toml");
-    let lock_path = project_root.join("Izel.lock");
-    if !lock_path.exists() {
+    izel_pm::lockfile::verify_project_lockfile(project_root, None, false).map(|_| ())
+}
+
+fn lock_izel_project(check: bool) -> Result<(), String> {
+    let root = env::current_dir().map_err(|e| format!("failed to read current directory: {}", e))?;
+    if check {
+        let report = izel_pm::lockfile::verify_project_lockfile(&root, None, true)?;
+        println!(
+            "Izel.lock verified ({} package(s), format v{}).",
+            report.verified_packages, report.lockfile_version
+        );
         return Ok(());
     }
-    let manifest_raw =
-        fs::read_to_string(&manifest_path).map_err(|e| format!("failed to read Izel.toml: {e}"))?;
-    let manifest = izel_pm::manifest::parse_manifest(&manifest_raw)?;
-    let lock_content =
-        fs::read_to_string(&lock_path).map_err(|e| format!("failed to read Izel.lock: {e}"))?;
-    let packages = parse_lockfile_packages(&lock_content)?;
-
-    if !manifest.package.name.is_empty() {
-        let matched = packages
-            .iter()
-            .find(|(name, _, _, _)| name == &manifest.package.name);
-        match matched {
-            None => {
-                return Err(format!(
-                    "Izel.lock missing root package entry '{}'",
-                    manifest.package.name
-                ));
-            }
-            Some((_, ver, _, _)) if ver != &manifest.package.version => {
-                return Err(format!(
-                    "Izel.lock package version mismatch for '{}': locked {} != manifest {}",
-                    manifest.package.name, ver, manifest.package.version
-                ));
-            }
-            Some(_) => {}
-        }
-    }
-
-    for (name, version, source, checksum) in &packages {
-        if let (Some(src), Some(sum)) = (source, checksum) {
-            let expected = izel_pm::resolve::compute_package_checksum(name, version, src);
-            if sum != &expected {
-                return Err(format!(
-                    "Izel.lock checksum mismatch for '{}@{}': locked {} != expected {}",
-                    name, version, sum, expected
-                ));
-            }
-        }
-    }
+    let lock = izel_pm::lockfile::generate_lockfile(&root, None)?;
+    let rendered = izel_pm::lockfile::render_lockfile(&lock);
+    let lock_path = root.join("Izel.lock");
+    fs::write(&lock_path, rendered)
+        .map_err(|e| format!("failed to write {}: {}", lock_path.display(), e))?;
+    println!(
+        "Wrote {} ({} package(s), SHA-256 v{}).",
+        lock_path.display(),
+        lock.packages.len(),
+        lock.version
+    );
     Ok(())
 }
 
-fn check_izel_project() -> Result<(), String> {
-    verify_lockfile_integrity(Path::new("."))?;
+fn verify_izel_project() -> Result<(), String> {
+    let root = env::current_dir().map_err(|e| format!("failed to read current directory: {}", e))?;
+    let report = izel_pm::lockfile::verify_project_lockfile(&root, None, true)?;
+    println!(
+        "Verified Izel.lock ({} package(s), format v{}): all checksums match.",
+        report.verified_packages, report.lockfile_version
+    );
+    Ok(())
+}
+
+fn check_izel_project(locked: bool) -> Result<(), String> {
+    izel_pm::lockfile::verify_project_lockfile(Path::new("."), None, locked)?;
     let entry = resolve_izel_entry_source()?;
     run_izelc(&[
         entry.to_string_lossy().to_string(),
@@ -1084,12 +1062,19 @@ fn execute_command(command: Command) -> Result<(), String> {
             println!("Created Izel project: {}", name);
             Ok(())
         }
-        Command::Build { release, target } => {
+        Command::Build {
+            release,
+            target,
+            locked,
+        } => {
             match detect_project_layout() {
                 ProjectLayout::Cargo => {
                     let mut args = vec!["build".to_string()];
                     if release {
                         args.push("--release".to_string());
+                    }
+                    if locked {
+                        args.push("--locked".to_string());
                     }
                     if let Some(t) = target {
                         args.push("--target".to_string());
@@ -1098,6 +1083,7 @@ fn execute_command(command: Command) -> Result<(), String> {
                     run_cargo(&args)?;
                 }
                 ProjectLayout::Izel => {
+                    izel_pm::lockfile::verify_project_lockfile(Path::new("."), None, locked)?;
                     build_izel_project(release, target, false)?;
                 }
                 ProjectLayout::Unknown => {
@@ -1161,15 +1147,21 @@ fn execute_command(command: Command) -> Result<(), String> {
             println!("Bench run finished.");
             Ok(())
         }
-        Command::Check => {
+        Command::Check { locked } => {
             if detect_project_layout() == ProjectLayout::Izel {
-                check_izel_project()?;
+                check_izel_project(locked)?;
             } else {
-                run_cargo(&["check".to_string()])?;
+                let mut args = vec!["check".to_string()];
+                if locked {
+                    args.push("--locked".to_string());
+                }
+                run_cargo(&args)?;
             }
             println!("Check finished.");
             Ok(())
         }
+        Command::Lock { check } => lock_izel_project(check),
+        Command::Verify => verify_izel_project(),
         Command::Fmt { check } => {
             if detect_project_layout() == ProjectLayout::Izel {
                 fmt_izel_project(check)?;
@@ -1330,6 +1322,7 @@ mod tests {
             Command::Build {
                 release: false,
                 target: None,
+                locked: false,
             }
         );
     }
@@ -1348,6 +1341,7 @@ mod tests {
             Command::Build {
                 release: true,
                 target: Some("wasm32-unknown-unknown".to_string()),
+                locked: false,
             }
         );
     }
@@ -1410,7 +1404,7 @@ mod tests {
                 filter: Some("core".to_string())
             }
         );
-        assert_eq!(parse_command(&["check".into()]).unwrap(), Command::Check);
+        assert_eq!(parse_command(&["check".into()]).unwrap(), Command::Check { locked: false });
         assert_eq!(
             parse_command(&["fmt".into()]).unwrap(),
             Command::Fmt { check: false }
