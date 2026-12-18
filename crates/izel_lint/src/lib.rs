@@ -80,15 +80,91 @@ fn visit_items(items: &[ast::Item], f: &mut impl FnMut(&ast::Item)) {
     }
 }
 
+/// Collect all identifier names referenced within a type annotation (recursively).
+fn collect_type_idents(ty: &ast::Type, out: &mut HashSet<String>) {
+    match ty {
+        ast::Type::Prim(name) => {
+            out.insert(name.clone());
+        }
+        ast::Type::Path(segs, generics) => {
+            for s in segs {
+                out.insert(s.clone());
+            }
+            for g in generics {
+                collect_generic_arg_idents(g, out);
+            }
+        }
+        ast::Type::Optional(inner)
+        | ast::Type::Cascade(inner)
+        | ast::Type::Pointer(inner, _)
+        | ast::Type::Slice(inner) => {
+            collect_type_idents(inner, out);
+        }
+        ast::Type::Witness(arg) => {
+            collect_generic_arg_idents(arg, out);
+        }
+        ast::Type::Function { params, ret, .. } => {
+            for p in params {
+                collect_type_idents(p, out);
+            }
+            collect_type_idents(ret, out);
+        }
+        ast::Type::SelfType | ast::Type::Error => {}
+    }
+}
+
+/// Collect all identifier names referenced within a generic argument.
+fn collect_generic_arg_idents(arg: &ast::GenericArg, out: &mut HashSet<String>) {
+    match arg {
+        ast::GenericArg::Type(t) => collect_type_idents(t, out),
+        ast::GenericArg::Expr(e) => collect_expr_idents(e, out),
+    }
+}
+
+/// Collect all type/variant path identifiers referenced within a pattern (recursively).
+fn collect_pattern_idents(pat: &ast::Pattern, out: &mut HashSet<String>) {
+    match pat {
+        ast::Pattern::Variant(name, subs) => {
+            out.insert(name.clone());
+            for seg in name.split("::") {
+                if !seg.is_empty() {
+                    out.insert(seg.to_string());
+                }
+            }
+            for s in subs {
+                collect_pattern_idents(s, out);
+            }
+        }
+        ast::Pattern::Struct { path, fields } => {
+            collect_type_idents(path, out);
+            for (_, p) in fields {
+                collect_pattern_idents(p, out);
+            }
+        }
+        ast::Pattern::Tuple(subs) | ast::Pattern::Slice(subs) | ast::Pattern::Or(subs) => {
+            for s in subs {
+                collect_pattern_idents(s, out);
+            }
+        }
+        ast::Pattern::Ident(_, _, _)
+        | ast::Pattern::Literal(_)
+        | ast::Pattern::Rest(_)
+        | ast::Pattern::Wildcard => {}
+    }
+}
+
 /// Collect all identifier names referenced within an expression (recursively).
 fn collect_expr_idents(expr: &ast::Expr, out: &mut HashSet<String>) {
     match expr {
         ast::Expr::Ident(name, _) => {
             out.insert(name.clone());
         }
-        ast::Expr::Path(segs, _) => {
+        ast::Expr::Path(segs, generics) => {
             for s in segs {
                 out.insert(s.clone());
+            }
+            for g in generics {
+                collect_generic_arg_idents(g, out);
             }
         }
         ast::Expr::Binary(_, lhs, rhs) => {
@@ -140,6 +216,7 @@ fn collect_expr_idents(expr: &ast::Expr, out: &mut HashSet<String>) {
         ast::Expr::Branch { target, arms } => {
             collect_expr_idents(target, out);
             for arm in arms {
+                collect_pattern_idents(&arm.pattern, out);
                 if let Some(guard) = &arm.guard {
                     collect_expr_idents(guard, out);
                 }
@@ -147,11 +224,7 @@ fn collect_expr_idents(expr: &ast::Expr, out: &mut HashSet<String>) {
             }
         }
         ast::Expr::StructLiteral { path, fields } => {
-            if let ast::Type::Path(segs, _) = path {
-                for s in segs {
-                    out.insert(s.clone());
-                }
-            }
+            collect_type_idents(path, out);
             for (_, v) in fields {
                 collect_expr_idents(v, out);
             }
@@ -173,10 +246,10 @@ fn collect_expr_idents(expr: &ast::Expr, out: &mut HashSet<String>) {
                 collect_block_idents(cb, out);
             }
         }
-        ast::Expr::Literal(_)
-        | ast::Expr::Next
-        | ast::Expr::Break
-        | ast::Expr::WitnessNew(_) => {}
+        ast::Expr::WitnessNew(arg) => {
+            collect_generic_arg_idents(arg, out);
+        }
+        ast::Expr::Literal(_) | ast::Expr::Next | ast::Expr::Break => {}
     }
 }
 
@@ -185,8 +258,15 @@ fn collect_block_idents(block: &ast::Block, out: &mut HashSet<String>) {
     for stmt in &block.stmts {
         match stmt {
             ast::Stmt::Expr(expr) => collect_expr_idents(expr, out),
-            ast::Stmt::Let { init: Some(expr), .. } => collect_expr_idents(expr, out),
-            ast::Stmt::Let { init: None, .. } => {}
+            ast::Stmt::Let { pat, ty, init, .. } => {
+                collect_pattern_idents(pat, out);
+                if let Some(t) = ty {
+                    collect_type_idents(t, out);
+                }
+                if let Some(expr) = init {
+                    collect_expr_idents(expr, out);
+                }
+            }
             ast::Stmt::Assign { target, expr, .. } => {
                 collect_expr_idents(target, out);
                 collect_expr_idents(expr, out);
@@ -800,12 +880,82 @@ impl DeadImportLint {
         let mut idents = HashSet::new();
         visit_items(&module.items, &mut |item| match item {
             ast::Item::Forge(f) => {
+                for gp in &f.generic_params {
+                    for b in &gp.bounds {
+                        idents.insert(b.clone());
+                    }
+                }
+                for p in &f.params {
+                    collect_type_idents(&p.ty, &mut idents);
+                    if let Some(def) = &p.default_value {
+                        collect_expr_idents(def, &mut idents);
+                    }
+                }
+                collect_type_idents(&f.ret_type, &mut idents);
+                for req in &f.requires {
+                    collect_expr_idents(req, &mut idents);
+                }
+                for ens in &f.ensures {
+                    collect_expr_idents(ens, &mut idents);
+                }
                 if let Some(body) = &f.body {
                     collect_block_idents(body, &mut idents);
                 }
             }
+            ast::Item::Shape(s) => {
+                for gp in &s.generic_params {
+                    for b in &gp.bounds {
+                        idents.insert(b.clone());
+                    }
+                }
+                for field in &s.fields {
+                    collect_type_idents(&field.ty, &mut idents);
+                }
+                for inv in &s.invariants {
+                    collect_expr_idents(inv, &mut idents);
+                }
+            }
+            ast::Item::Scroll(sc) => {
+                for v in &sc.variants {
+                    if let Some(fields) = &v.fields {
+                        for field in fields {
+                            collect_type_idents(&field.ty, &mut idents);
+                        }
+                    }
+                }
+            }
+            ast::Item::Impl(imp) => {
+                collect_type_idents(&imp.target, &mut idents);
+                if let Some(w) = &imp.weave {
+                    collect_type_idents(w, &mut idents);
+                }
+            }
+            ast::Item::Alias(a) => {
+                collect_type_idents(&a.ty, &mut idents);
+            }
+            ast::Item::Weave(w) => {
+                for parent in &w.parents {
+                    collect_type_idents(parent, &mut idents);
+                }
+            }
+            ast::Item::Dual(d) => {
+                for gp in &d.generic_params {
+                    for b in &gp.bounds {
+                        idents.insert(b.clone());
+                    }
+                }
+            }
             ast::Item::Static(s) => {
-                if let Some(val) = &s.value { collect_expr_idents(val, &mut idents); }
+                collect_type_idents(&s.ty, &mut idents);
+                if let Some(val) = &s.value {
+                    collect_expr_idents(val, &mut idents);
+                }
+            }
+            ast::Item::Echo(e) => {
+                collect_block_idents(&e.body, &mut idents);
+            }
+            ast::Item::Macro(m) => {
+                collect_block_idents(&m.body, &mut idents);
             }
             _ => {}
         });
@@ -899,8 +1049,20 @@ impl OverSpecifiedEffectLint {
                     || call.starts_with("vec_")
                     || call.starts_with("map_")
                     || call.starts_with("str_")
+                    || call.starts_with("fs_")
+                    || call.starts_with("net_")
+                    || call.starts_with("tcp_")
+                    || call.starts_with("udp_")
+                    || call.starts_with("http_")
+                    || call.starts_with("sync_")
+                    || call.starts_with("atomic_")
+                    || call.starts_with("mutex_")
+                    || call.starts_with("chan_")
+                    || call.starts_with("proc_")
+                    || call == "read_line"
             }
             "panic" => matches!(call, "panic" | "assert" | "unwrap" | "expect"),
+            "unsafe" => false,
             _ => true,
         }
     }
@@ -1014,10 +1176,19 @@ pub fn collect_fixits(module: &ast::Module, source: &str) -> Vec<Fixit> {
     }
 
     // 1. W0001: Multi-edit snake_case rename across declaration + all call sites
+    let existing_idents: HashSet<&str> = ident_tokens.iter().map(|(s, _)| s.as_str()).collect();
+    let mut seen_names: HashSet<String> = HashSet::new();
+    let mut seen_targets: HashSet<String> = HashSet::new();
     visit_items(&module.items, &mut |item| {
         if let ast::Item::Forge(f) = item {
             if f.name.chars().any(|c| c.is_ascii_uppercase()) {
+                if !seen_names.insert(f.name.clone()) {
+                    return;
+                }
                 let target = to_snake_case(&f.name);
+                if existing_idents.contains(target.as_str()) || !seen_targets.insert(target.clone()) {
+                    return;
+                }
                 let edits: Vec<TextEdit> = ident_tokens
                     .iter()
                     .filter(|(txt, _)| txt == &f.name)
@@ -1046,7 +1217,11 @@ pub fn collect_fixits(module: &ast::Module, source: &str) -> Vec<Fixit> {
                 for (name, span) in unused {
                     let lo = span.lo.0 as usize;
                     let hi = span.hi.0 as usize;
-                    if lo < hi && hi <= source.len() {
+                    if lo < hi
+                        && hi <= source.len()
+                        && source.is_char_boundary(lo)
+                        && source.is_char_boundary(hi)
+                    {
                         fixits.push(Fixit::single(
                             format!("Prefix unused variable '{name}' with '_'"),
                             "W0009",
@@ -1069,7 +1244,11 @@ pub fn collect_fixits(module: &ast::Module, source: &str) -> Vec<Fixit> {
         if hi < source.len() && source.as_bytes()[hi] == b'\n' {
             hi += 1;
         }
-        if lo < hi && hi <= source.len() {
+        if lo < hi
+            && hi <= source.len()
+            && source.is_char_boundary(lo)
+            && source.is_char_boundary(hi)
+        {
             let title = if is_dup {
                 format!("Remove duplicate import '{path}'")
             } else {
