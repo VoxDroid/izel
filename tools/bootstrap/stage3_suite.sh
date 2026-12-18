@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# Stage-3 Pure-Izel Self-Hosted Compiler Verification Suite (45/45 End-to-End Tests)
-# Compiles and executes 44 standalone programs + 1 self-host fixed-point check (45/45) using ONLY izelc_stage3.
+# Stage-3 Pure-Izel Self-Hosted Compiler Verification Suite (48/48 End-to-End Tests)
+# Compiles and executes 47 standalone programs + 1 self-host fixed-point check (48/48) using ONLY izelc_stage3.
 set -euo pipefail
 
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
@@ -19,7 +19,7 @@ if [[ ! -x "${STAGE3_BIN}" ]]; then
 fi
 
 PASS=0
-TOTAL=45
+TOTAL=48
 
 run_case() {
     local id="$1"
@@ -861,5 +861,60 @@ forge main() -> int {
 }
 EOF
 run_case t45 "Stage-3 glob_has_meta" "1 1 1 0 0" "${WORK_DIR}/t45.iz"
+
+# 46: Stage-3 datetime_is_valid() ISO-8601 / RFC 3339 validator
+cat << 'EOF' > "${WORK_DIR}/t46.iz"
+forge main() -> int {
+    print_int(datetime_is_valid("2026-12-18"))
+    print(" ")
+    print_int(datetime_is_valid("2026-12-18T10:30:45Z"))
+    print(" ")
+    print_int(datetime_is_valid("2024-02-29T23:59:59.123+08:00"))
+    print(" ")
+    print_int(datetime_is_valid("2026-02-29"))
+    print(" ")
+    print_int(datetime_is_valid("2026-12-18T24:00:00Z"))
+    print(" ")
+    println_int(datetime_is_valid("2026-12-18T10:30:45+25:00"))
+    give 0
+}
+EOF
+run_case t46 "Stage-3 datetime_is_valid" "1 1 1 0 0 0" "${WORK_DIR}/t46.iz"
+
+# 47: Stage-3 ip_is_valid_v4() strict dotted-quad IPv4 validator
+cat << 'EOF' > "${WORK_DIR}/t47.iz"
+forge main() -> int {
+    print_int(ip_is_valid_v4("0.0.0.0"))
+    print(" ")
+    print_int(ip_is_valid_v4("192.168.1.42"))
+    print(" ")
+    print_int(ip_is_valid_v4("256.0.0.1"))
+    print(" ")
+    print_int(ip_is_valid_v4("01.2.3.4"))
+    print(" ")
+    println_int(ip_is_valid_v4("1.2.3"))
+    give 0
+}
+EOF
+run_case t47 "Stage-3 ip_is_valid_v4" "1 1 0 0 0" "${WORK_DIR}/t47.iz"
+
+# 48: Stage-3 ip_is_valid_v6() RFC 4291 IPv6 validator
+cat << 'EOF' > "${WORK_DIR}/t48.iz"
+forge main() -> int {
+    print_int(ip_is_valid_v6("::1"))
+    print(" ")
+    print_int(ip_is_valid_v6("2001:db8::1"))
+    print(" ")
+    print_int(ip_is_valid_v6("::ffff:192.0.2.128"))
+    print(" ")
+    print_int(ip_is_valid_v6(":::"))
+    print(" ")
+    print_int(ip_is_valid_v6("2001::db8::1"))
+    print(" ")
+    println_int(ip_is_valid_v6("1:2:3:4:5:6:7:8::"))
+    give 0
+}
+EOF
+run_case t48 "Stage-3 ip_is_valid_v6" "1 1 1 0 0 0" "${WORK_DIR}/t48.iz"
 
 echo "=== Stage-3 Self-Hosted Suite: ${PASS}/${TOTAL} PASSED ==="
