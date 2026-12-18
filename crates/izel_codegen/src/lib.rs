@@ -4101,15 +4101,29 @@ impl<'ctx, 'a> Codegen<'ctx, 'a> {
                 self.builder.build_return(Some(&sum))?;
             }
             "simd_f64_dot" => {
+                for p_idx in 0..2u32 {
+                    for attr_name in ["noalias", "readonly", "nocapture"] {
+                        let kind = inkwell::attributes::Attribute::get_named_enum_kind_id(attr_name);
+                        let attr = self.context.create_enum_attribute(kind, 0);
+                        function.add_attribute(inkwell::attributes::AttributeLoc::Param(p_idx), attr);
+                    }
+                }
                 let ptr_a = function.get_nth_param(0).unwrap().into_pointer_value();
                 let ptr_b = function.get_nth_param(1).unwrap().into_pointer_value();
                 let n_i32 = function.get_nth_param(2).unwrap().into_int_value();
                 let i64_ty = self.context.i64_type();
                 let i32_ty = self.context.i32_type();
                 let f64_ty = self.context.f64_type();
-                let v4f64 = f64_ty.vec_type(4);
+                let v8f64 = f64_ty.vec_type(8);
+                let fmuladd_v8 = self
+                    .module
+                    .get_function("llvm.fmuladd.v8f64")
+                    .unwrap_or_else(|| {
+                        let fn_ty = v8f64.fn_type(&[v8f64.into(), v8f64.into(), v8f64.into()], false);
+                        self.module.add_function("llvm.fmuladd.v8f64", fn_ty, None)
+                    });
                 let n = self.builder.build_int_s_extend(n_i32, i64_ty, "n64")?;
-                let zero_v = v4f64.const_zero();
+                let zero_v = v8f64.const_zero();
                 let entry_bb = self.builder.get_insert_block().unwrap();
                 let vec_cond_bb = self.context.append_basic_block(function, "dot.vcond");
                 let vec_body_bb = self.context.append_basic_block(function, "dot.vbody");
@@ -4121,22 +4135,22 @@ impl<'ctx, 'a> Codegen<'ctx, 'a> {
 
                 self.builder.position_at_end(vec_cond_bb);
                 let phi_k = self.builder.build_phi(i64_ty, "k")?;
-                let phi_a0 = self.builder.build_phi(v4f64, "a0")?;
-                let phi_a1 = self.builder.build_phi(v4f64, "a1")?;
-                let phi_a2 = self.builder.build_phi(v4f64, "a2")?;
-                let phi_a3 = self.builder.build_phi(v4f64, "a3")?;
+                let phi_a0 = self.builder.build_phi(v8f64, "a0")?;
+                let phi_a1 = self.builder.build_phi(v8f64, "a1")?;
+                let phi_a2 = self.builder.build_phi(v8f64, "a2")?;
+                let phi_a3 = self.builder.build_phi(v8f64, "a3")?;
                 phi_k.add_incoming(&[(&i64_ty.const_zero(), entry_bb)]);
                 phi_a0.add_incoming(&[(&zero_v, entry_bb)]);
                 phi_a1.add_incoming(&[(&zero_v, entry_bb)]);
                 phi_a2.add_incoming(&[(&zero_v, entry_bb)]);
                 phi_a3.add_incoming(&[(&zero_v, entry_bb)]);
                 let k_val = phi_k.as_basic_value().into_int_value();
-                let k16 = self
+                let k32 = self
                     .builder
-                    .build_int_add(k_val, i64_ty.const_int(16, false), "k16")?;
+                    .build_int_add(k_val, i64_ty.const_int(32, false), "k32")?;
                 let vcond =
                     self.builder
-                        .build_int_compare(inkwell::IntPredicate::SLE, k16, n, "vcond")?;
+                        .build_int_compare(inkwell::IntPredicate::SLE, k32, n, "vcond")?;
                 self.builder
                     .build_conditional_branch(vcond, vec_body_bb, reduce_bb)?;
 
@@ -4151,7 +4165,7 @@ impl<'ctx, 'a> Codegen<'ctx, 'a> {
                 for lane in 0..4u64 {
                     let off = self.builder.build_int_add(
                         k_val,
-                        i64_ty.const_int(lane * 4, false),
+                        i64_ty.const_int(lane * 8, false),
                         "off",
                     )?;
                     let pa = unsafe {
@@ -4162,21 +4176,24 @@ impl<'ctx, 'a> Codegen<'ctx, 'a> {
                         self.builder
                             .build_in_bounds_gep(f64_ty, ptr_b, &[off], "pb")?
                     };
-                    let va = self.builder.build_load(v4f64, pa, "va")?;
+                    let va = self.builder.build_load(v8f64, pa, "va")?;
                     let _ = va.as_instruction_value().unwrap().set_alignment(8);
-                    let vb = self.builder.build_load(v4f64, pb, "vb")?;
+                    let vb = self.builder.build_load(v8f64, pb, "vb")?;
                     let _ = vb.as_instruction_value().unwrap().set_alignment(8);
-                    let prod = self.builder.build_float_mul(
-                        va.into_vector_value(),
-                        vb.into_vector_value(),
-                        "vp",
-                    )?;
                     let sumv = self
                         .builder
-                        .build_float_add(cur_accs[lane as usize], prod, "vs")?;
+                        .build_call(
+                            fmuladd_v8,
+                            &[va.into(), vb.into(), cur_accs[lane as usize].into()],
+                            "vfma",
+                        )?
+                        .try_as_basic_value()
+                        .left()
+                        .unwrap()
+                        .into_vector_value();
                     next_accs.push(sumv);
                 }
-                phi_k.add_incoming(&[(&k16, vec_body_bb)]);
+                phi_k.add_incoming(&[(&k32, vec_body_bb)]);
                 phi_a0.add_incoming(&[(&next_accs[0], vec_body_bb)]);
                 phi_a1.add_incoming(&[(&next_accs[1], vec_body_bb)]);
                 phi_a2.add_incoming(&[(&next_accs[2], vec_body_bb)]);
@@ -4195,25 +4212,21 @@ impl<'ctx, 'a> Codegen<'ctx, 'a> {
                     "v23",
                 )?;
                 let vtot = self.builder.build_float_add(v01, v23, "vtot")?;
-                let e0 = self
-                    .builder
-                    .build_extract_element(vtot, i32_ty.const_int(0, false), "e0")?
-                    .into_float_value();
-                let e1 = self
-                    .builder
-                    .build_extract_element(vtot, i32_ty.const_int(1, false), "e1")?
-                    .into_float_value();
-                let e2 = self
-                    .builder
-                    .build_extract_element(vtot, i32_ty.const_int(2, false), "e2")?
-                    .into_float_value();
-                let e3 = self
-                    .builder
-                    .build_extract_element(vtot, i32_ty.const_int(3, false), "e3")?
-                    .into_float_value();
-                let r01 = self.builder.build_float_add(e0, e1, "r01")?;
-                let r23 = self.builder.build_float_add(e2, e3, "r23")?;
-                let init_sum = self.builder.build_float_add(r01, r23, "rsum")?;
+                let mut elems = Vec::with_capacity(8);
+                for idx in 0..8u64 {
+                    elems.push(
+                        self.builder
+                            .build_extract_element(vtot, i32_ty.const_int(idx, false), "el")?
+                            .into_float_value(),
+                    );
+                }
+                let r01 = self.builder.build_float_add(elems[0], elems[1], "r01")?;
+                let r23 = self.builder.build_float_add(elems[2], elems[3], "r23")?;
+                let r45 = self.builder.build_float_add(elems[4], elems[5], "r45")?;
+                let r67 = self.builder.build_float_add(elems[6], elems[7], "r67")?;
+                let r03 = self.builder.build_float_add(r01, r23, "r03")?;
+                let r47 = self.builder.build_float_add(r45, r67, "r47")?;
+                let init_sum = self.builder.build_float_add(r03, r47, "rsum")?;
                 self.builder.build_unconditional_branch(tail_cond_bb)?;
 
                 self.builder.position_at_end(tail_cond_bb);
@@ -4262,15 +4275,29 @@ impl<'ctx, 'a> Codegen<'ctx, 'a> {
                 self.builder.build_return(Some(&ts_val))?;
             }
             "simd_f64_conv1d4" => {
+                for p_idx in 0..2u32 {
+                    for attr_name in ["noalias", "readonly", "nocapture"] {
+                        let kind = inkwell::attributes::Attribute::get_named_enum_kind_id(attr_name);
+                        let attr = self.context.create_enum_attribute(kind, 0);
+                        function.add_attribute(inkwell::attributes::AttributeLoc::Param(p_idx), attr);
+                    }
+                }
                 let ptr_sig = function.get_nth_param(0).unwrap().into_pointer_value();
                 let ptr_ker = function.get_nth_param(1).unwrap().into_pointer_value();
                 let n_i32 = function.get_nth_param(2).unwrap().into_int_value();
                 let i64_ty = self.context.i64_type();
                 let i32_ty = self.context.i32_type();
                 let f64_ty = self.context.f64_type();
-                let v4f64 = f64_ty.vec_type(4);
+                let v8f64 = f64_ty.vec_type(8);
+                let fmuladd_v8 = self
+                    .module
+                    .get_function("llvm.fmuladd.v8f64")
+                    .unwrap_or_else(|| {
+                        let fn_ty = v8f64.fn_type(&[v8f64.into(), v8f64.into(), v8f64.into()], false);
+                        self.module.add_function("llvm.fmuladd.v8f64", fn_ty, None)
+                    });
                 let n = self.builder.build_int_s_extend(n_i32, i64_ty, "n64")?;
-                let zero_v = v4f64.const_zero();
+                let zero_v = v8f64.const_zero();
                 let mut vk = Vec::with_capacity(4);
                 let mut ks = Vec::with_capacity(4);
                 for t in 0..4u64 {
@@ -4287,8 +4314,8 @@ impl<'ctx, 'a> Codegen<'ctx, 'a> {
                         .build_load(f64_ty, kp, "kv")?
                         .into_float_value();
                     ks.push(kv);
-                    let mut splat = v4f64.get_undef();
-                    for lane in 0..4u64 {
+                    let mut splat = v8f64.get_undef();
+                    for lane in 0..8u64 {
                         splat = self.builder.build_insert_element(
                             splat,
                             kv,
@@ -4309,22 +4336,22 @@ impl<'ctx, 'a> Codegen<'ctx, 'a> {
 
                 self.builder.position_at_end(vcond_bb);
                 let phi_k = self.builder.build_phi(i64_ty, "k")?;
-                let phi_a0 = self.builder.build_phi(v4f64, "a0")?;
-                let phi_a1 = self.builder.build_phi(v4f64, "a1")?;
-                let phi_a2 = self.builder.build_phi(v4f64, "a2")?;
-                let phi_a3 = self.builder.build_phi(v4f64, "a3")?;
+                let phi_a0 = self.builder.build_phi(v8f64, "a0")?;
+                let phi_a1 = self.builder.build_phi(v8f64, "a1")?;
+                let phi_a2 = self.builder.build_phi(v8f64, "a2")?;
+                let phi_a3 = self.builder.build_phi(v8f64, "a3")?;
                 phi_k.add_incoming(&[(&i64_ty.const_zero(), entry_bb)]);
                 phi_a0.add_incoming(&[(&zero_v, entry_bb)]);
                 phi_a1.add_incoming(&[(&zero_v, entry_bb)]);
                 phi_a2.add_incoming(&[(&zero_v, entry_bb)]);
                 phi_a3.add_incoming(&[(&zero_v, entry_bb)]);
                 let k_val = phi_k.as_basic_value().into_int_value();
-                let k4 = self
+                let k8 = self
                     .builder
-                    .build_int_add(k_val, i64_ty.const_int(4, false), "k4")?;
+                    .build_int_add(k_val, i64_ty.const_int(8, false), "k8")?;
                 let vcond =
                     self.builder
-                        .build_int_compare(inkwell::IntPredicate::SLE, k4, n, "vcond")?;
+                        .build_int_compare(inkwell::IntPredicate::SLE, k8, n, "vcond")?;
                 self.builder
                     .build_conditional_branch(vcond, vbody_bb, reduce_bb)?;
 
@@ -4344,19 +4371,22 @@ impl<'ctx, 'a> Codegen<'ctx, 'a> {
                         self.builder
                             .build_in_bounds_gep(f64_ty, ptr_sig, &[off], "ps")?
                     };
-                    let vs = self.builder.build_load(v4f64, ps, "vs")?;
+                    let vs = self.builder.build_load(v8f64, ps, "vs")?;
                     let _ = vs.as_instruction_value().unwrap().set_alignment(8);
-                    let prod = self.builder.build_float_mul(
-                        vs.into_vector_value(),
-                        vk[t as usize],
-                        "vp",
-                    )?;
                     let sumv = self
                         .builder
-                        .build_float_add(cur_accs[t as usize], prod, "va")?;
+                        .build_call(
+                            fmuladd_v8,
+                            &[vs.into(), vk[t as usize].into(), cur_accs[t as usize].into()],
+                            "vfma",
+                        )?
+                        .try_as_basic_value()
+                        .left()
+                        .unwrap()
+                        .into_vector_value();
                     next_accs.push(sumv);
                 }
-                phi_k.add_incoming(&[(&k4, vbody_bb)]);
+                phi_k.add_incoming(&[(&k8, vbody_bb)]);
                 phi_a0.add_incoming(&[(&next_accs[0], vbody_bb)]);
                 phi_a1.add_incoming(&[(&next_accs[1], vbody_bb)]);
                 phi_a2.add_incoming(&[(&next_accs[2], vbody_bb)]);
@@ -4375,25 +4405,21 @@ impl<'ctx, 'a> Codegen<'ctx, 'a> {
                     "v23",
                 )?;
                 let vtot = self.builder.build_float_add(v01, v23, "vtot")?;
-                let e0 = self
-                    .builder
-                    .build_extract_element(vtot, i32_ty.const_int(0, false), "e0")?
-                    .into_float_value();
-                let e1 = self
-                    .builder
-                    .build_extract_element(vtot, i32_ty.const_int(1, false), "e1")?
-                    .into_float_value();
-                let e2 = self
-                    .builder
-                    .build_extract_element(vtot, i32_ty.const_int(2, false), "e2")?
-                    .into_float_value();
-                let e3 = self
-                    .builder
-                    .build_extract_element(vtot, i32_ty.const_int(3, false), "e3")?
-                    .into_float_value();
-                let r01 = self.builder.build_float_add(e0, e1, "r01")?;
-                let r23 = self.builder.build_float_add(e2, e3, "r23")?;
-                let vec_sum = self.builder.build_float_add(r01, r23, "c1d_vsum")?;
+                let mut elems = Vec::with_capacity(8);
+                for idx in 0..8u64 {
+                    elems.push(
+                        self.builder
+                            .build_extract_element(vtot, i32_ty.const_int(idx, false), "el")?
+                            .into_float_value(),
+                    );
+                }
+                let r01 = self.builder.build_float_add(elems[0], elems[1], "r01")?;
+                let r23 = self.builder.build_float_add(elems[2], elems[3], "r23")?;
+                let r45 = self.builder.build_float_add(elems[4], elems[5], "r45")?;
+                let r67 = self.builder.build_float_add(elems[6], elems[7], "r67")?;
+                let r03 = self.builder.build_float_add(r01, r23, "r03")?;
+                let r47 = self.builder.build_float_add(r45, r67, "r47")?;
+                let vec_sum = self.builder.build_float_add(r03, r47, "c1d_vsum")?;
                 self.builder.build_unconditional_branch(tcond_bb)?;
 
                 self.builder.position_at_end(tcond_bb);
@@ -7353,9 +7379,33 @@ impl<'ctx, 'a> Codegen<'ctx, 'a> {
 
         let nounwind_kind = inkwell::attributes::Attribute::get_named_enum_kind_id("nounwind");
         let nounwind_attr = self.context.create_enum_attribute(nounwind_kind, 0);
+        let cpu_attr = if cpu != "generic" {
+            Some(self.context.create_string_attribute("target-cpu", cpu))
+        } else {
+            None
+        };
+        let tune_attr = if cpu != "generic" {
+            Some(self.context.create_string_attribute("tune-cpu", cpu))
+        } else {
+            None
+        };
+        let feat_attr = if !features.is_empty() {
+            Some(self.context.create_string_attribute("target-features", features))
+        } else {
+            None
+        };
         for f in self.module.get_functions() {
             if f.count_basic_blocks() > 0 {
                 f.add_attribute(inkwell::attributes::AttributeLoc::Function, nounwind_attr);
+                if let Some(a) = cpu_attr {
+                    f.add_attribute(inkwell::attributes::AttributeLoc::Function, a);
+                }
+                if let Some(a) = tune_attr {
+                    f.add_attribute(inkwell::attributes::AttributeLoc::Function, a);
+                }
+                if let Some(a) = feat_attr {
+                    f.add_attribute(inkwell::attributes::AttributeLoc::Function, a);
+                }
             }
         }
 
