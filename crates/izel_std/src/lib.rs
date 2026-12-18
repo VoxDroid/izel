@@ -1,7 +1,7 @@
 //! Inventory and surface-contract verification for Izel's standard library.
 //!
 //! Distinguishes the live runtime-backed modules under `std/` (`io`, `mem`, `math`,
-//! `fs`, `tui`, `str`, `bits`, `collections`, `env`, `path`, `hash`, `time`, `rand`, `json`, `bytes`, `csv`, `base64`, `url`, `semver`, `uuid`, `toml`, `glob`) from the future language-specification fixtures under `library/std/`.
+//! `fs`, `tui`, `str`, `bits`, `collections`, `env`, `path`, `hash`, `time`, `rand`, `json`, `bytes`, `csv`, `base64`, `url`, `semver`, `uuid`, `toml`, `glob`, `datetime`, `ip`) from the future language-specification fixtures under `library/std/`.
 
 /// Execution backing status of a standard library module.
 #[derive(Debug, PartialEq, Eq)]
@@ -133,6 +133,16 @@ pub fn runtime_std_modules() -> &'static [StdModuleEntry] {
             path: "std/glob.iz",
             status: StdModuleStatus::RuntimeBacked,
         },
+        StdModuleEntry {
+            name: "datetime",
+            path: "std/datetime.iz",
+            status: StdModuleStatus::RuntimeBacked,
+        },
+        StdModuleEntry {
+            name: "ip",
+            path: "std/ip.iz",
+            status: StdModuleStatus::RuntimeBacked,
+        },
     ]
 }
 
@@ -151,7 +161,7 @@ mod tests {
     fn runtime_std_catalog_matches_files_on_disk() {
         let repo_root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../..");
         let mods = runtime_std_modules();
-        assert_eq!(mods.len(), 22);
+        assert_eq!(mods.len(), 24);
         for entry in mods {
             assert_eq!(entry.status, StdModuleStatus::RuntimeBacked);
             assert!(is_runtime_backed(entry.name));
@@ -928,6 +938,44 @@ mod tests {
             "forge glob_is_exact(",
         ] {
             assert!(glob_src.contains(sym), "missing std/glob symbol: {sym}");
+        }
+    }
+
+    #[test]
+    fn runtime_std_datetime_and_ip_surface_verified() {
+        let root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../..");
+        let dt_src = fs::read_to_string(root.join("std/datetime.iz")).expect("std/datetime.iz");
+        for sym in [
+            "forge datetime_is_leap_year(",
+            "forge datetime_days_in_month(",
+            "forge datetime_is_valid_date(",
+            "forge datetime_day_of_year(",
+            "forge datetime_days_since_epoch(",
+            "forge datetime_weekday(",
+            "forge datetime_is_valid(",
+            "forge datetime_year(",
+            "forge datetime_month(",
+            "forge datetime_day(",
+            "forge datetime_tz_offset_mins(",
+            "forge datetime_to_unix_secs(",
+        ] {
+            assert!(dt_src.contains(sym), "missing std/datetime symbol: {sym}");
+        }
+
+        let ip_src = fs::read_to_string(root.join("std/ip.iz")).expect("std/ip.iz");
+        for sym in [
+            "forge ip_is_valid_v4(",
+            "forge ip_v4_to_u32(",
+            "forge ip_v4_octet(",
+            "forge ip_v4_is_loopback(",
+            "forge ip_v4_is_private(",
+            "forge ip_is_valid_cidr_v4(",
+            "forge ip_v4_in_cidr(",
+            "forge ip_is_valid_v6(",
+            "forge ip_is_valid_cidr_v6(",
+            "forge ip_v6_is_loopback(",
+        ] {
+            assert!(ip_src.contains(sym), "missing std/ip symbol: {sym}");
         }
     }
 }
