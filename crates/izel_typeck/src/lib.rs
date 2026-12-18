@@ -8740,4 +8740,49 @@ mod tests {
             "expected proof-mode witness rejection on struct literal field outside proof mode"
         );
     }
+
+    #[test]
+    fn test_v0292_typeck_diagnostics_zone_alloc_and_pointer_slice_index() {
+        let src = r#"
+forge bad_ops(s: &[int]) -> int {
+    let cmp_err = 1 < true
+    let neg_err = -true
+    let not_err = !123
+    let deref_err = *123
+    let elem = s[0]
+    given 42 {
+        let a = elem
+    }
+    while 42 {
+        let b = 1
+    }
+    zone z {
+        let p = z.alloc(42)
+    }
+    give true
+}
+"#;
+        let mut lexer = izel_lexer::Lexer::new(src, izel_span::SourceId(0));
+        let mut tokens = Vec::new();
+        loop {
+            let t = lexer.next_token();
+            let eof = t.kind == izel_lexer::TokenKind::Eof;
+            tokens.push(t);
+            if eof {
+                break;
+            }
+        }
+        let cst = izel_parser::Parser::new(tokens, src.to_string()).parse_source_file();
+        let mut resolver = izel_resolve::Resolver::new(None);
+        resolver.resolve_source_file(&cst, src);
+        let ast = izel_ast_lower::Lowerer::new(src).lower_module(&cst);
+        let mut tc = TypeChecker::with_builtins();
+        tc.span_to_def = resolver.def_ids.clone();
+        tc.check_ast(&ast);
+        assert!(
+            tc.diagnostics.len() >= 5,
+            "expected multiple type errors, got {}",
+            tc.diagnostics.len()
+        );
+    }
 }

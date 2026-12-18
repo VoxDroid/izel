@@ -2387,4 +2387,87 @@ mod tests {
         assert_eq!(shifted_local.ty, Type::Prim(PrimType::I64));
         assert_eq!(neg_local.ty, Type::Prim(PrimType::I64));
     }
+
+    #[test]
+    fn test_v0292_mir_lower_copyable_promote_assign_target_and_ref() {
+        use izel_hir::{HirExpr, HirStmt};
+        use izel_resolve::DefId;
+        use izel_span::Span;
+        use izel_typeck::type_system::{Lifetime, PrimType, Type};
+
+        // is_type_copyable arms
+        assert!(MirLowerer::is_type_copyable(&Type::Pointer(
+            Box::new(Type::Prim(PrimType::I32)),
+            false,
+            Lifetime::Static
+        )));
+        assert!(!MirLowerer::is_type_copyable(&Type::Pointer(
+            Box::new(Type::Prim(PrimType::I32)),
+            true,
+            Lifetime::Static
+        )));
+        assert!(MirLowerer::is_type_copyable(&Type::Optional(Box::new(
+            Type::Prim(PrimType::I32)
+        ))));
+        assert!(MirLowerer::is_type_copyable(&Type::Error));
+        assert!(!MirLowerer::is_type_copyable(&Type::Adt(DefId(99))));
+
+        // promote_binary_types all int ranks + error fallback
+        assert_eq!(
+            MirLowerer::promote_binary_types(Type::Prim(PrimType::I8), Type::Prim(PrimType::I16)),
+            Type::Prim(PrimType::I16)
+        );
+        assert_eq!(
+            MirLowerer::promote_binary_types(Type::Prim(PrimType::I16), Type::Prim(PrimType::I32)),
+            Type::Prim(PrimType::I32)
+        );
+        assert_eq!(
+            MirLowerer::promote_binary_types(Type::Prim(PrimType::I64), Type::Prim(PrimType::I128)),
+            Type::Prim(PrimType::I128)
+        );
+
+        // Lower AssignTarget (shape_set + fallback) and Unary Ref
+        let sp = Span::dummy();
+        let mut lowerer = MirLowerer::new();
+        let x_id = DefId(10);
+        let x_local = lowerer.new_local("x".into(), Type::Prim(PrimType::I64));
+        lowerer.write_variable(x_id, x_local);
+
+        let shape_target = HirExpr::Call(
+            Box::new(HirExpr::Ident(
+                "__izel_shape_get_field".into(),
+                DefId(1),
+                Type::Error,
+                sp,
+            )),
+            vec![
+                HirExpr::Ident("x".into(), x_id, Type::Prim(PrimType::I64), sp),
+                HirExpr::Literal(izel_parser::ast::Literal::Int(0)),
+            ],
+            vec![],
+            Type::Prim(PrimType::I64),
+        );
+        lowerer.lower_stmt(&HirStmt::AssignTarget {
+            target: shape_target,
+            expr: HirExpr::Literal(izel_parser::ast::Literal::Int(42)),
+            span: sp,
+        });
+        lowerer.lower_stmt(&HirStmt::AssignTarget {
+            target: HirExpr::Ident("x".into(), x_id, Type::Prim(PrimType::I64), sp),
+            expr: HirExpr::Unary(
+                izel_parser::ast::UnaryOp::Ref(false),
+                Box::new(HirExpr::Ident(
+                    "x".into(),
+                    x_id,
+                    Type::Prim(PrimType::I64),
+                    sp,
+                )),
+                Type::Pointer(Box::new(Type::Prim(PrimType::I64)), false, Lifetime::Static),
+            ),
+            span: sp,
+        });
+        assert!(!lowerer.body.blocks[lowerer.current_block]
+            .instructions
+            .is_empty());
+    }
 }
