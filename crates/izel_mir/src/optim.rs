@@ -1718,3 +1718,73 @@ fn collect_used_locals_operand(op: &Operand, used: &mut HashSet<Local>) {
         _ => {}
     }
 }
+
+#[cfg(test)]
+mod v0292_coverage_tests {
+    use super::*;
+    use crate::{
+        BasicBlock, BinOp, Constant, Instruction, Local, LocalData, MirBody, Operand, Rvalue,
+        Terminator,
+    };
+    use izel_typeck::type_system::{PrimType, Type};
+
+    #[test]
+    fn test_v0292_const_fold_all_integer_widths_and_ops() {
+        let prims = [
+            PrimType::I8,
+            PrimType::I16,
+            PrimType::I32,
+            PrimType::I64,
+            PrimType::U8,
+            PrimType::U16,
+            PrimType::U32,
+            PrimType::U64,
+            PrimType::I128,
+        ];
+        let ops = [
+            BinOp::Add,
+            BinOp::Sub,
+            BinOp::Mul,
+            BinOp::Div,
+            BinOp::Rem,
+            BinOp::BitAnd,
+            BinOp::BitOr,
+            BinOp::BitXor,
+            BinOp::Shl,
+            BinOp::Shr,
+            BinOp::Eq,
+            BinOp::Ne,
+            BinOp::Lt,
+            BinOp::Le,
+            BinOp::Gt,
+            BinOp::Ge,
+        ];
+        for prim in prims {
+            let mut body = MirBody::new();
+            for (i, op) in ops.iter().enumerate() {
+                body.locals.push(LocalData {
+                    name: format!("v{i}"),
+                    ty: Type::Prim(prim),
+                });
+                body.blocks[body.entry]
+                    .instructions
+                    .push(Instruction::Assign(
+                        Local(i),
+                        Rvalue::Binary(
+                            *op,
+                            Operand::Constant(Constant::Int(12)),
+                            Operand::Constant(Constant::Int(3)),
+                        ),
+                    ));
+            }
+            let last = Local(ops.len() - 1);
+            body.blocks[body.entry].terminator =
+                Some(Terminator::Return(Some(Operand::Copy(last))));
+            ConstFold::run(&mut body);
+        }
+        let _ = BasicBlock {
+            instructions: vec![],
+            terminator: None,
+        };
+    }
+}

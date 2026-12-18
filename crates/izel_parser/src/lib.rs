@@ -2291,3 +2291,76 @@ forge main() -> i32 {
         assert_eq!(bind_counts, vec![1]);
     }
 }
+
+#[cfg(test)]
+mod v0292_coverage_tests {
+    use super::*;
+    use crate::cst::{NodeKind, SyntaxElement, SyntaxNode};
+
+    fn parse_str(src: &str) -> SyntaxNode {
+        let mut lexer = izel_lexer::Lexer::new(src, izel_span::SourceId(0));
+        let mut tokens = Vec::new();
+        loop {
+            let tok = lexer.next_token();
+            let eof = tok.kind == izel_lexer::TokenKind::Eof;
+            tokens.push(tok);
+            if eof {
+                break;
+            }
+        }
+        let mut parser = Parser::new(tokens, src.to_string());
+        parser.parse_source_file()
+    }
+
+    #[test]
+    fn test_v0292_cst_eval_and_depth_guards() {
+        // cst.rs line 108: SyntaxNode::span() with an empty child SyntaxNode
+        let empty_child = SyntaxNode::new(NodeKind::Error, vec![]);
+        let parent = SyntaxNode::new(NodeKind::Error, vec![SyntaxElement::Node(empty_child)]);
+        let _ = parent.span();
+
+        // eval.rs lines 43, 46: bool true/false const eval
+        let empty_ctx = std::collections::HashMap::new();
+        assert_eq!(
+            crate::eval::eval_expr(
+                &crate::ast::Expr::Literal(crate::ast::Literal::Bool(true)),
+                &empty_ctx
+            ),
+            crate::eval::ConstValue::Bool(true)
+        );
+        assert_eq!(
+            crate::eval::eval_expr(
+                &crate::ast::Expr::Literal(crate::ast::Literal::Bool(false)),
+                &empty_ctx
+            ),
+            crate::eval::ConstValue::Bool(false)
+        );
+
+        // Deeply nested expressions (>260 parens) to hit expr.rs lines 56-60
+        let deep_expr = format!(
+            "forge f() {{ let x = {}1{} }}",
+            "(".repeat(270),
+            ")".repeat(270)
+        );
+        let _ = parse_str(&deep_expr);
+        // Deeply nested expressions ending in EOF to hit expr.rs line 60
+        let deep_eof = format!("forge f() {{ let x = {}", "(".repeat(270));
+        let _ = parse_str(&deep_eof);
+
+        // Deeply nested types (>260) to hit lib.rs type depth guard
+        let deep_ty = format!("forge f(x: {}i32{}) {{}}", "[".repeat(270), "]".repeat(270));
+        let _ = parse_str(&deep_ty);
+
+        // Deeply nested blocks (>260) to hit lib.rs block/stmt depth guard
+        let deep_blk = format!("forge f() {}", "{ ".repeat(270));
+        let _ = parse_str(&deep_blk);
+
+        // Deeply nested patterns (>260) to hit lib.rs pattern depth guard
+        let deep_pat = format!(
+            "forge f(x: i32) {{ seek x {{ {}0{} => 1 }} }}",
+            "(".repeat(270),
+            ")".repeat(270)
+        );
+        let _ = parse_str(&deep_pat);
+    }
+}

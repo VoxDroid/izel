@@ -171,3 +171,34 @@ impl MirBody {
         }
     }
 }
+
+#[cfg(test)]
+mod v0292_coverage_tests {
+    use super::*;
+    use izel_typeck::type_system::{PrimType, Type};
+
+    #[test]
+    fn test_v0292_local_data_int_helpers() {
+        for (ty, width, is_int, is_unsigned) in [
+            (Type::Prim(PrimType::I8), Some(8), true, false),
+            (Type::Prim(PrimType::U8), Some(8), true, true),
+            (Type::Prim(PrimType::I16), Some(16), true, false),
+            (Type::Prim(PrimType::U16), Some(16), true, true),
+            (Type::Prim(PrimType::I32), Some(32), true, false),
+            (Type::Prim(PrimType::U32), Some(32), true, true),
+            (Type::Prim(PrimType::I64), Some(64), true, false),
+            (Type::Prim(PrimType::U64), Some(64), true, true),
+            (Type::Prim(PrimType::I128), Some(128), true, false),
+            (Type::Prim(PrimType::U128), Some(128), true, true),
+            (Type::Prim(PrimType::Bool), None, false, false),
+        ] {
+            let ld = LocalData {
+                name: "v".to_string(),
+                ty,
+            };
+            assert_eq!(ld.int_bit_width(), width);
+            assert_eq!(ld.is_integer(), is_int);
+            assert_eq!(ld.is_unsigned_integer(), is_unsigned);
+        }
+    }
+}

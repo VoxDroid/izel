@@ -550,4 +550,59 @@ mod tests {
 
         let _ = fs::remove_dir_all(&dir);
     }
+
+    #[test]
+    fn test_v0292_cache_100_percent_coverage() {
+        let h1 = Sha256::digest_hex(&vec![b'a'; 128]);
+        let h2 = Sha256::digest_hex(&vec![b'b'; 60]);
+        assert_eq!(h1.len(), 64);
+        assert_eq!(h2.len(), 64);
+
+        let mut inp = sample_input();
+        inp.target = Some("x86_64-unknown-linux-gnu".to_string());
+        let fp = inp.compute_fingerprint();
+        assert_eq!(fp.len(), 64);
+
+        let base = std::env::temp_dir().join(format!("izel_qcache_v0292_{}", std::process::id()));
+        let _ = fs::remove_dir_all(&base);
+        fs::create_dir_all(&base).unwrap();
+
+        let root_dir = base.join("cache_dir");
+        let cache = IncrementalCache::new(root_dir.clone());
+        assert_eq!(cache.root(), root_dir.as_path());
+        cache.store(&fp, "obj", b"hello").unwrap();
+
+        let meta_p = cache.meta_path(&fp);
+        fs::remove_file(&meta_p).unwrap();
+        fs::create_dir_all(&meta_p).unwrap();
+        assert!(cache.lookup(&fp).is_none());
+        fs::remove_dir_all(&meta_p).unwrap();
+
+        fs::write(&meta_p, "fingerprint=0000\nsize_bytes=5\nsha256=abcd\n").unwrap();
+        assert!(cache.lookup(&fp).is_none());
+
+        fs::write(
+            &meta_p,
+            format!("fingerprint={fp}\nsize_bytes=999\nsha256=abcd\n"),
+        )
+        .unwrap();
+        assert!(cache.lookup(&fp).is_none());
+
+        let blocking_dir = root_dir.join("blocking_final");
+        fs::create_dir_all(blocking_dir.join("child")).unwrap();
+        assert!(cache.write_atomic(&fp, "art", &blocking_dir, b"x").is_err());
+
+        let missing_cache = IncrementalCache::new(base.join("nonexistent_root"));
+        assert!(missing_cache
+            .write_atomic(&fp, "art", &base.join("nonexistent_root/a"), b"x")
+            .is_err());
+
+        let file_as_root = base.join("not_a_dir");
+        fs::write(&file_as_root, b"file").unwrap();
+        let bad_cache = IncrementalCache::new(file_as_root);
+        assert!(bad_cache.store(&fp, "obj", b"hello").is_err());
+        assert!(bad_cache.clear().is_err());
+
+        let _ = fs::remove_dir_all(&base);
+    }
 }

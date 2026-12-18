@@ -1549,3 +1549,44 @@ mod tests {
         }
     }
 }
+
+#[cfg(test)]
+mod v0292_coverage_tests {
+    use super::*;
+    use izel_parser::ast;
+    use izel_typeck::type_system::{PrimType, Type};
+
+    #[test]
+    fn test_v0292_lower_ast_type_all_primitives_and_paths() {
+        for (name, expected) in [
+            ("i8", Type::Prim(PrimType::I8)),
+            ("i16", Type::Prim(PrimType::I16)),
+            ("i32", Type::Prim(PrimType::I32)),
+            ("int", Type::Prim(PrimType::I32)),
+            ("i64", Type::Prim(PrimType::I64)),
+            ("u8", Type::Prim(PrimType::U8)),
+            ("u16", Type::Prim(PrimType::U16)),
+            ("u32", Type::Prim(PrimType::U32)),
+            ("u64", Type::Prim(PrimType::U64)),
+            ("f32", Type::Prim(PrimType::F32)),
+            ("f64", Type::Prim(PrimType::F64)),
+            ("bool", Type::Prim(PrimType::Bool)),
+            ("str", Type::Prim(PrimType::Str)),
+            ("void", Type::Prim(PrimType::Void)),
+            ("unknown_prim", Type::Error),
+        ] {
+            assert_eq!(
+                HirLowerer::lower_ast_type(&ast::Type::Prim(name.to_string())),
+                expected
+            );
+            assert_eq!(
+                HirLowerer::lower_ast_type(&ast::Type::Path(vec![name.to_string()], vec![])),
+                expected
+            );
+        }
+        assert_eq!(
+            HirLowerer::lower_ast_type(&ast::Type::Path(vec!["a".into(), "b".into()], vec![])),
+            Type::Error
+        );
+    }
+}

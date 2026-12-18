@@ -297,4 +297,43 @@ mod tests {
         let pass = DsePass;
         let _ = pass.run(&mut body);
     }
+
+    #[test]
+    fn test_v0292_dse_pure_binop_and_addr_taken() {
+        use izel_mir::{LocalData, MirBody, Terminator};
+        use izel_typeck::type_system::{PrimType, Type};
+
+        let mut body = MirBody::new();
+        for n in ["a", "b", "c", "r"] {
+            body.locals.push(LocalData {
+                name: n.to_string(),
+                ty: Type::Prim(PrimType::I64),
+            });
+        }
+        let (a, b, c, r) = (Local(0), Local(1), Local(2), Local(3));
+        let bb = body.entry;
+        // Dead pure Add store (hits lines 40-41)
+        body.blocks[bb].instructions.push(Instruction::Assign(
+            a,
+            Rvalue::Binary(BinOp::Add, Operand::Copy(b), Operand::Copy(c)),
+        ));
+        body.blocks[bb].instructions.push(Instruction::Assign(
+            a,
+            Rvalue::Use(Operand::Constant(Constant::Int(1))),
+        ));
+        // Address-taken local `b` in Call dst & StorageDead (hits lines 102, 120)
+        body.blocks[bb]
+            .instructions
+            .push(Instruction::Assign(r, Rvalue::Ref(b, true)));
+        body.blocks[bb]
+            .instructions
+            .push(Instruction::Call(Some(b), "f".to_string(), vec![]));
+        body.blocks[bb]
+            .instructions
+            .push(Instruction::StorageDead(b));
+        body.blocks[bb].terminator = Some(Terminator::Return(Some(Operand::Copy(a))));
+
+        let pass = DsePass;
+        assert!(pass.run(&mut body));
+    }
 }

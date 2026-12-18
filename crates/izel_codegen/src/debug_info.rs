@@ -52,7 +52,7 @@ impl<'ctx> DebugEmitter<'ctx> {
             DWARFSourceLanguage::Rust,
             filename,
             directory,
-            "izelc 0.26.0",
+            concat!("izelc ", env!("CARGO_PKG_VERSION")),
             is_optimized,
             "",
             0,
@@ -290,5 +290,45 @@ impl<'ctx> DebugEmitter<'ctx> {
     /// Finalize all DWARF metadata in the compile unit.
     pub fn finalize(&self) {
         self.dibuilder.finalize();
+    }
+}
+
+#[cfg(test)]
+mod v0292_tests {
+    use super::*;
+
+    #[test]
+    fn test_v0292_debug_info_all_types_and_utf8_line_col() {
+        let ctx = Context::create();
+        let module = ctx.create_module("dbg_test");
+        let emitter = DebugEmitter::new(&ctx, &module, "test.iz", "/tmp", false);
+
+        // Non-UTF-8 char boundary clamping in line_col
+        let src = "a\néb";
+        assert_eq!(DebugEmitter::line_col(src, 3), (2, 1));
+        assert_eq!(DebugEmitter::line_col(src, 99), (2, 3));
+
+        // Cover every di_type_for arm
+        assert!(emitter.di_type_for(&Type::Prim(PrimType::Void)).is_none());
+        for ty in [
+            Type::Prim(PrimType::Bool),
+            Type::Prim(PrimType::I8),
+            Type::Prim(PrimType::I16),
+            Type::Prim(PrimType::I32),
+            Type::Prim(PrimType::I64),
+            Type::Prim(PrimType::U8),
+            Type::Prim(PrimType::U16),
+            Type::Prim(PrimType::U32),
+            Type::Prim(PrimType::U64),
+            Type::Prim(PrimType::F32),
+            Type::Prim(PrimType::F64),
+            Type::Prim(PrimType::I128),
+            Type::Prim(PrimType::U128),
+            Type::Prim(PrimType::Str),
+            Type::Error,
+        ] {
+            assert!(emitter.di_type_for(&ty).is_some());
+        }
+        emitter.finalize();
     }
 }
