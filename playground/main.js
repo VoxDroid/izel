@@ -167,6 +167,28 @@ forge main() -> int {
     println_int(url_port(u))
     give 0
 }`,
+  std_semver: `draw std/io
+draw std/semver
+
+forge main() -> int {
+    let v = "1.2.3-rc.1+build.42"
+    println(semver_is_valid(v))
+    println_int(semver_major(v))
+    println_int(semver_compare("1.2.3-rc.1", "1.2.3"))
+    println(semver_is_compatible("1.2.0", "1.9.4"))
+    give 0
+}`,
+  std_uuid: `draw std/io
+draw std/uuid
+
+forge main() -> int {
+    let u = "550e8400-e29b-41d4-a716-446655440000"
+    println(uuid_is_valid(u))
+    println_int(uuid_version(u))
+    println_int(uuid_variant(u))
+    println_int(uuid_byte_at(u, 0))
+    give 0
+}`,
 };
 
 function formatResult(res) {
