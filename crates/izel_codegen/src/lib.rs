@@ -4103,9 +4103,11 @@ impl<'ctx, 'a> Codegen<'ctx, 'a> {
             "simd_f64_dot" => {
                 for p_idx in 0..2u32 {
                     for attr_name in ["noalias", "readonly", "nocapture"] {
-                        let kind = inkwell::attributes::Attribute::get_named_enum_kind_id(attr_name);
+                        let kind =
+                            inkwell::attributes::Attribute::get_named_enum_kind_id(attr_name);
                         let attr = self.context.create_enum_attribute(kind, 0);
-                        function.add_attribute(inkwell::attributes::AttributeLoc::Param(p_idx), attr);
+                        function
+                            .add_attribute(inkwell::attributes::AttributeLoc::Param(p_idx), attr);
                     }
                 }
                 let ptr_a = function.get_nth_param(0).unwrap().into_pointer_value();
@@ -4119,7 +4121,8 @@ impl<'ctx, 'a> Codegen<'ctx, 'a> {
                     .module
                     .get_function("llvm.fmuladd.v8f64")
                     .unwrap_or_else(|| {
-                        let fn_ty = v8f64.fn_type(&[v8f64.into(), v8f64.into(), v8f64.into()], false);
+                        let fn_ty =
+                            v8f64.fn_type(&[v8f64.into(), v8f64.into(), v8f64.into()], false);
                         self.module.add_function("llvm.fmuladd.v8f64", fn_ty, None)
                     });
                 let n = self.builder.build_int_s_extend(n_i32, i64_ty, "n64")?;
@@ -4277,9 +4280,11 @@ impl<'ctx, 'a> Codegen<'ctx, 'a> {
             "simd_f64_conv1d4" => {
                 for p_idx in 0..2u32 {
                     for attr_name in ["noalias", "readonly", "nocapture"] {
-                        let kind = inkwell::attributes::Attribute::get_named_enum_kind_id(attr_name);
+                        let kind =
+                            inkwell::attributes::Attribute::get_named_enum_kind_id(attr_name);
                         let attr = self.context.create_enum_attribute(kind, 0);
-                        function.add_attribute(inkwell::attributes::AttributeLoc::Param(p_idx), attr);
+                        function
+                            .add_attribute(inkwell::attributes::AttributeLoc::Param(p_idx), attr);
                     }
                 }
                 let ptr_sig = function.get_nth_param(0).unwrap().into_pointer_value();
@@ -4293,7 +4298,8 @@ impl<'ctx, 'a> Codegen<'ctx, 'a> {
                     .module
                     .get_function("llvm.fmuladd.v8f64")
                     .unwrap_or_else(|| {
-                        let fn_ty = v8f64.fn_type(&[v8f64.into(), v8f64.into(), v8f64.into()], false);
+                        let fn_ty =
+                            v8f64.fn_type(&[v8f64.into(), v8f64.into(), v8f64.into()], false);
                         self.module.add_function("llvm.fmuladd.v8f64", fn_ty, None)
                     });
                 let n = self.builder.build_int_s_extend(n_i32, i64_ty, "n64")?;
@@ -4377,7 +4383,11 @@ impl<'ctx, 'a> Codegen<'ctx, 'a> {
                         .builder
                         .build_call(
                             fmuladd_v8,
-                            &[vs.into(), vk[t as usize].into(), cur_accs[t as usize].into()],
+                            &[
+                                vs.into(),
+                                vk[t as usize].into(),
+                                cur_accs[t as usize].into(),
+                            ],
                             "vfma",
                         )?
                         .try_as_basic_value()
@@ -7390,7 +7400,10 @@ impl<'ctx, 'a> Codegen<'ctx, 'a> {
             None
         };
         let feat_attr = if !features.is_empty() {
-            Some(self.context.create_string_attribute("target-features", features))
+            Some(
+                self.context
+                    .create_string_attribute("target-features", features),
+            )
         } else {
             None
         };

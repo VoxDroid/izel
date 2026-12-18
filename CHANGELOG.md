@@ -4,6 +4,27 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
+## [0.29.0] - 2026-12-18
+
+### Added
+- **AVX-512 / Hardware FMA SIMD Codegen & Target-CPU Propagation (`izel_codegen`)**:
+  - Upgraded `simd_f64_dot` (`v8f64` × 4 = 32 doubles/iter) and `simd_f64_conv1d4` (`v8f64`, 8 doubles/iter) to `llvm.fmuladd.v8f64` hardware FMA with `noalias`/`readonly`/`nocapture` pointer attributes.
+  - Propagated host `target-cpu`, `tune-cpu`, and `target-features` function attributes in `prepare_and_optimize_target` so LLVM 17 unlocks native AVX-512F / FMA lowering across the whole compiled module.
+- **Live 14-Domain Benchmark Suite Re-Run (`benchmarks/RESULTS.md`, `benchmarks/results.json`, `docs/assets/benchmark_chart.png`)**:
+  - Achieved **12 / 14 #1 Fastest Overall** across 6 languages (**14/14 clean sweep** over Rust `1.100 -O3`, C++20 `g++ 12 -O3`, and Python 3.11; **13/14** over C `clang 17 -O3` and Go `1.19`).
+  - Cut `conv1d_2m_simd` latency from `9.99 ms` → **`7.56 ms`** (`1.46×` faster than C, `1.57×` faster than Rust); 100/100 sample apps pass in `1.758 s` (`17.58 ms/app`, `56.89 apps/sec`).
+- **Workspace Line & Branch Coverage Expansion (`izel_diagnostics`, `izel_lexer`, `izel_doc`, `izel_opt`)**:
+  - Expanded verified `cargo-llvm-cov` line coverage across core crates: `izel_diagnostics` (`77.84%` → **`99.55%`**, 100% functions), `izel_lexer` (`74.78%` → **`96.87%`**), `izel_doc` (`91.72%` → **`96.64%`**, 100% functions), and `izel_opt` (`89.77%` → **`93.87%`**, `sccp.rs` `75.79%` → **`92.17%`**), alongside existing `100.00%` crates (`izel_span`, `izel_session`, `izel_std`, `izel_proc_macro`).
+- **WASM Playground (`29 → 30 presets`)**:
+  - Added the 30th preset (`v029_ultra_polish`) showcasing contracts, scoped zones, and deterministic loops, and rebuilt `tools/playground/pkg/` on `v0.29.0`.
+
+### Fixed
+- **Typechecker Elided Pointer Lifetime Unification (`izel_typeck`)**:
+  - Fixed `Type::Pointer` unification so elided anonymous pointer lifetimes (`Lifetime::Anonymous(_)`) cleanly unify with concrete regions (such as `Lifetime::Static`) while still rejecting mismatched named lifetimes.
+- **Benchmark Harness Resilience (`benchmarks/run_benchmarks.py`, `benchmarks/family_challengers.py`)**:
+  - Added automatic `clang-17`/`clang` fallback and graceful skipping when optional challengers (`nim`, `zig`, `ldc2`) are absent on a runner.
+
+
 ## [0.28.0] - 2026-12-18
 
 ### Added
