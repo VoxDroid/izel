@@ -1,11 +1,12 @@
 #!/usr/bin/env python3
-"""Reproducible live benchmark suite for Izel v0.3.0 (LLVM 17 + WASM) vs C, Rust, and Python."""
+"""Reproducible live benchmark suite for Izel v0.29.0 (LLVM 17 + WASM) vs C, C++20, Rust, Go, and Python."""
 
 import glob
 import json
 import sys
 import os
 import platform
+import shutil
 import statistics
 import subprocess
 import tempfile
@@ -14,6 +15,7 @@ import time
 REPO_ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), ".."))
 IZELC = os.path.join(REPO_ROOT, "target", "release", "izelc")
 WASM_DIR = os.path.join(REPO_ROOT, "tools", "playground", "pkg")
+CC_BIN = shutil.which("clang") or shutil.which("gcc") or "gcc"
 
 
 def run_timed(cmd, runs=7, warmup=1, expected_stdout=None, env=None):
@@ -49,7 +51,7 @@ def main():
             "cpu_model": next((line.split(":", 1)[1].strip() for line in open("/proc/cpuinfo") if "model name" in line), platform.processor()),
             "izelc": subprocess.check_output([IZELC, "--version"], text=True).strip(),
             "rustc": subprocess.check_output(["rustc", "--version"], text=True).strip(),
-            "clang": subprocess.check_output(["clang", "--version"], text=True).splitlines()[0].strip(),
+            "c_compiler": subprocess.check_output([CC_BIN, "--version"], text=True).splitlines()[0].strip(),
             "python3": subprocess.check_output(["python3", "--version"], text=True).strip(),
             "node": subprocess.check_output(["node", "--version"], text=True).strip(),
         },
@@ -95,7 +97,7 @@ def main():
                 "int fib(int n) { return n <= 1 ? n : fib(n - 1) + fib(n - 2); }\n"
                 "int main(void) { printf(\"%d\\n\", fib(32)); return 0; }\n"
             )
-        subprocess.run(["clang", "-O3", fib_c, "-o", fib_c_bin], check=True)
+        subprocess.run([CC_BIN, "-O3", fib_c, "-o", fib_c_bin], check=True)
 
         fib_rs = os.path.join(tmp, "fib.rs")
         fib_rs_bin = os.path.join(tmp, "fib_rs")
@@ -160,7 +162,7 @@ def main():
                 "    return 0;\n"
                 "}\n"
             )
-        subprocess.run(["clang", "-O3", loop_c, "-o", loop_c_bin], check=True)
+        subprocess.run([CC_BIN, "-O3", loop_c, "-o", loop_c_bin], check=True)
         expected_loop = subprocess.check_output([loop_c_bin], text=True).strip()
 
         loop_rs = os.path.join(tmp, "loop.rs")
@@ -242,7 +244,7 @@ def main():
                 "    return 0;\n"
                 "}\n"
             )
-        subprocess.run(["clang", "-O3", xor_c, "-o", xor_c_bin], check=True)
+        subprocess.run([CC_BIN, "-O3", xor_c, "-o", xor_c_bin], check=True)
         expected_xor = subprocess.check_output([xor_c_bin], text=True).strip()
 
         xor_rs = os.path.join(tmp, "xor.rs")
@@ -311,7 +313,7 @@ def main():
                 "    return 0;\n"
                 "}\n"
             )
-        subprocess.run(["clang", "-O3", sieve_c, "-o", sieve_c_bin], check=True)
+        subprocess.run([CC_BIN, "-O3", sieve_c, "-o", sieve_c_bin], check=True)
         sieve_rs = os.path.join(tmp, "sieve.rs")
         sieve_rs_bin = os.path.join(tmp, "sieve_rs")
         with open(sieve_rs, "w") as f:
@@ -381,7 +383,7 @@ def main():
                 "    return 0;\n"
                 "}\n"
             )
-        subprocess.run(["clang", "-O3", fp_c, "-lm", "-o", fp_c_bin], check=True)
+        subprocess.run([CC_BIN, "-O3", fp_c, "-lm", "-o", fp_c_bin], check=True)
         expected_fp = subprocess.check_output([fp_c_bin], text=True).strip()
         fp_rs = os.path.join(tmp, "fp.rs")
         fp_rs_bin = os.path.join(tmp, "fp_rs")
@@ -439,7 +441,7 @@ def main():
                 "    return 0;\n"
                 "}\n"
             )
-        subprocess.run(["clang", "-O3", zone_c, "-o", zone_c_bin], check=True)
+        subprocess.run([CC_BIN, "-O3", zone_c, "-o", zone_c_bin], check=True)
         expected_zone = subprocess.check_output([zone_c_bin], text=True).strip()
         zone_rs = os.path.join(tmp, "zone.rs")
         zone_rs_bin = os.path.join(tmp, "zone_rs")
@@ -505,7 +507,7 @@ def main():
                 "    return 0;\n"
                 "}\n"
             )
-        subprocess.run(["clang", "-O3", simd_c, "-o", simd_c_bin], check=True)
+        subprocess.run([CC_BIN, "-O3", simd_c, "-o", simd_c_bin], check=True)
         expected_simd = subprocess.check_output([simd_c_bin], text=True).strip()
         simd_rs = os.path.join(tmp, "simd_dot.rs")
         simd_rs_bin = os.path.join(tmp, "simd_dot_rs")
@@ -569,7 +571,7 @@ def main():
                 "    return 0;\n"
                 "}\n"
             )
-        subprocess.run(["clang", "-O3", lex_c, "-o", lex_c_bin], check=True)
+        subprocess.run([CC_BIN, "-O3", lex_c, "-o", lex_c_bin], check=True)
         expected_lex = subprocess.check_output([lex_c_bin], text=True).strip()
         lex_rs = os.path.join(tmp, "selfhost_lex.rs")
         lex_rs_bin = os.path.join(tmp, "selfhost_lex_rs")
@@ -660,7 +662,7 @@ def main():
                 "    return 0;\n"
                 "}\n"
             )
-        subprocess.run(["clang", "-O3", col_c, "-o", col_c_bin], check=True)
+        subprocess.run([CC_BIN, "-O3", col_c, "-o", col_c_bin], check=True)
         col_rs = os.path.join(tmp, "collatz.rs")
         col_rs_bin = os.path.join(tmp, "collatz_rs")
         with open(col_rs, "w") as f:
@@ -757,7 +759,7 @@ def main():
                 "print(fib(30)); print(gcd(1071, 462))\n"
             )
         results["stage3_selfhost_compile"]["izel_aot_O3"] = run_timed([stage3_bin, prog_iz, prog_ll], runs=7)
-        results["stage3_selfhost_compile"]["c_clang17_O3"] = run_timed(["clang", "-O3", "-S", "-emit-llvm", prog_c, "-o", prog_c_ll], runs=7)
+        results["stage3_selfhost_compile"]["c_clang17_O3"] = run_timed([CC_BIN, "-O3", "-S", prog_c, "-o", prog_c_ll], runs=7)
         results["stage3_selfhost_compile"]["rust_O3"] = run_timed(["rustc", "-C", "opt-level=3", "--emit=llvm-ir", prog_rs, "-o", prog_rs_ll], runs=5)
         results["stage3_selfhost_compile"]["python_3_11"] = run_timed(["python3", prog_py, prog_py_src], runs=7)
 
@@ -785,7 +787,7 @@ def main():
                 "int trib(int n) { if (n <= 0) return 0; if (n <= 2) return 1; return trib(n-1) + trib(n-2) + trib(n-3); }\n"
                 "int main(void) { printf(\"%d\\n\", trib(26)); return 0; }\n"
             )
-        subprocess.run(["clang", "-O3", trib_c, "-o", trib_c_bin], check=True)
+        subprocess.run([CC_BIN, "-O3", trib_c, "-o", trib_c_bin], check=True)
         trib_rs = os.path.join(tmp, "trib.rs")
         trib_rs_bin = os.path.join(tmp, "trib_rs")
         with open(trib_rs, "w") as f:
@@ -818,7 +820,7 @@ def main():
             f.write(
                 "draw std/io\n"
                 "draw std/mem\n"
-                "forge build_tree(arena: *u8, depth: int, val: int) -> *u8 {\n"
+                "forge build_tree(arena: *void, depth: int, val: int) -> *void {\n"
                 "    let node = zone_alloc(arena, 24)\n"
                 "    write_i32(node, 0, val)\n"
                 "    given depth == 0 {\n"
@@ -870,7 +872,7 @@ def main():
                 "    return 0;\n"
                 "}\n"
             )
-        subprocess.run(["clang", "-O3", tree_c, "-o", tree_c_bin], check=True)
+        subprocess.run([CC_BIN, "-O3", tree_c, "-o", tree_c_bin], check=True)
         tree_rs = os.path.join(tmp, "tree.rs")
         tree_rs_bin = os.path.join(tmp, "tree_rs")
         with open(tree_rs, "w") as f:
@@ -980,7 +982,7 @@ def main():
                 "    return 0;\n"
                 "}\n"
             )
-        subprocess.run(["clang", "-O3", mm_c, "-o", mm_c_bin], check=True)
+        subprocess.run([CC_BIN, "-O3", mm_c, "-o", mm_c_bin], check=True)
         mm_rs = os.path.join(tmp, "mm.rs")
         mm_rs_bin = os.path.join(tmp, "mm_rs")
         with open(mm_rs, "w") as f:
@@ -1073,7 +1075,7 @@ def main():
                 "    return 0;\n"
                 "}\n"
             )
-        subprocess.run(["clang", "-O3", conv_c, "-o", conv_c_bin], check=True)
+        subprocess.run([CC_BIN, "-O3", conv_c, "-o", conv_c_bin], check=True)
         expected_conv = subprocess.check_output([conv_c_bin], text=True).strip()
         conv_rs = os.path.join(tmp, "conv1d.rs")
         conv_rs_bin = os.path.join(tmp, "conv1d_rs")
