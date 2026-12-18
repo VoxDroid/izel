@@ -239,7 +239,11 @@ mod tests {
                 Instruction::Call(Some(Local(1)), "compute".into(), vec![]),
                 // Live store before Call that reads Local(1)
                 Instruction::Assign(Local(1), Rvalue::Use(Operand::Constant(Constant::Int(2)))),
-                Instruction::Call(Some(Local(1)), "use_it".into(), vec![Operand::Copy(Local(1))]),
+                Instruction::Call(
+                    Some(Local(1)),
+                    "use_it".into(),
+                    vec![Operand::Copy(Local(1))],
+                ),
                 // Dead store before StorageDead
                 Instruction::Assign(Local(2), Rvalue::Use(Operand::Constant(Constant::Int(7)))),
                 Instruction::StorageDead(Local(2)),
