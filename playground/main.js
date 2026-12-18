@@ -189,6 +189,27 @@ forge main() -> int {
     println_int(uuid_byte_at(u, 0))
     give 0
 }`,
+  std_toml: `draw std/io
+draw std/toml
+
+forge main() -> int {
+    let doc = "[package]\\nname = \\"izel\\"\\nver = 21\\nactive = true\\n"
+    println(toml_is_valid(doc))
+    println_int(toml_section_count(doc))
+    println_int(toml_get_int_or(doc, "ver", -1))
+    println(toml_get_bool_or(doc, "active", false))
+    give 0
+}`,
+  std_glob: `draw std/io
+draw std/glob
+
+forge main() -> int {
+    println(glob_match("src/*.iz", "src/main.iz"))
+    println(glob_match_path("src/**/*.iz", "src/a/b/main.iz"))
+    println(glob_has_meta("*.iz"))
+    println_int(glob_literal_prefix_len("src/app/*.iz"))
+    give 0
+}`,
 };
 
 function formatResult(res) {
