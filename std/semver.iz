@@ -1,0 +1,392 @@
+// Izel Standard Library: std/semver
+// Zero-allocation Semantic Versioning 2.0.0 validation, parsing, and precedence comparison.
+
+@intrinsic("str_len")
+forge semver_str_len(s: str) -> int;
+
+@intrinsic("str_byte_at")
+forge semver_byte_at(s: str, idx: int) -> int;
+
+forge semver_is_digit(c: int) -> bool {
+    give c >= 48 && c <= 57;
+}
+
+forge semver_is_ident_char(c: int) -> bool {
+    give (c >= 48 && c <= 57) || (c >= 65 && c <= 90) || (c >= 97 && c <= 122) || c == 45;
+}
+
+// Parse a non-negative SemVer numeric component (MAJOR/MINOR/PATCH) starting at `pos`.
+// Returns the index immediately after the component, or -1 if invalid or > i32::MAX.
+forge semver_scan_num(s: str, n: int, pos: int) -> int {
+    given pos >= n {
+        give -1;
+    }
+    let first = semver_byte_at(s, pos);
+    given !semver_is_digit(first) {
+        give -1;
+    }
+    let ~i = pos;
+    let ~val = 0;
+    while i < n && semver_is_digit(semver_byte_at(s, i)) {
+        let d = semver_byte_at(s, i) - 48;
+        given val > 214748364 || (val == 214748364 && d > 7) {
+            give -1;
+        }
+        val = val * 10 + d;
+        i = i + 1;
+    }
+    // SemVer 2.0.0: numeric identifiers MUST NOT include leading zeroes.
+    given i - pos > 1 && first == 48 {
+        give -1;
+    }
+    give i;
+}
+
+forge semver_parse_num(s: str, start: int, end: int) -> int {
+    let ~val = 0;
+    let ~i = start;
+    while i < end {
+        val = val * 10 + (semver_byte_at(s, i) - 48);
+        i = i + 1;
+    }
+    give val;
+}
+
+// Validate dot-separated prerelease or build identifiers in s[start..end].
+// When `forbid_leading_zero_numeric` is true (prerelease), purely numeric identifiers
+// with length > 1 starting with '0' are rejected per SemVer 2.0.0 Section 9.
+forge semver_validate_ident_list(
+    s: str,
+    start: int,
+    end: int,
+    forbid_leading_zero_numeric: bool,
+) -> bool {
+    given start >= end {
+        give false;
+    }
+    let ~seg_start = start;
+    let ~all_digits = true;
+    let ~i = start;
+    while i <= end {
+        let at_sep = i == end || semver_byte_at(s, i) == 46;
+        given at_sep {
+            let seg_len = i - seg_start;
+            given seg_len <= 0 {
+                give false;
+            }
+            given forbid_leading_zero_numeric && all_digits && seg_len > 1 && semver_byte_at(s, seg_start) == 48 {
+                give false;
+            }
+            seg_start = i + 1;
+            all_digits = true;
+        } else {
+            let c = semver_byte_at(s, i);
+            given !semver_is_ident_char(c) {
+                give false;
+            }
+            given !semver_is_digit(c) {
+                all_digits = false;
+            }
+        }
+        i = i + 1;
+    }
+    give true;
+}
+
+// Returns the byte index immediately after MAJOR.MINOR.PATCH, or -1 if the core triple is invalid.
+forge semver_scan_core_end(s: str) -> int {
+    let n = semver_str_len(s);
+    let p1 = semver_scan_num(s, n, 0);
+    given p1 < 0 || p1 >= n || semver_byte_at(s, p1) != 46 {
+        give -1;
+    }
+    let p2 = semver_scan_num(s, n, p1 + 1);
+    given p2 < 0 || p2 >= n || semver_byte_at(s, p2) != 46 {
+        give -1;
+    }
+    let p3 = semver_scan_num(s, n, p2 + 1);
+    given p3 < 0 {
+        give -1;
+    }
+    give p3;
+}
+
+// Validate a Semantic Versioning 2.0.0 string: MAJOR.MINOR.PATCH[-prerelease][+build].
+forge semver_is_valid(s: str) -> bool {
+    let n = semver_str_len(s);
+    let core_end = semver_scan_core_end(s);
+    given core_end < 0 {
+        give false;
+    }
+    given core_end == n {
+        give true;
+    }
+    let ~pos = core_end;
+    given semver_byte_at(s, pos) == 45 {
+        // '-' starts prerelease up to '+' or end-of-string.
+        let pre_start = pos + 1;
+        let ~pre_end = pre_start;
+        while pre_end < n && semver_byte_at(s, pre_end) != 43 {
+            pre_end = pre_end + 1;
+        }
+        given !semver_validate_ident_list(s, pre_start, pre_end, true) {
+            give false;
+        }
+        pos = pre_end;
+    }
+    given pos == n {
+        give true;
+    }
+    given semver_byte_at(s, pos) == 43 {
+        give semver_validate_ident_list(s, pos + 1, n, false);
+    }
+    give false;
+}
+
+// Extract MAJOR version (>= 0), or -1 if `s` is not a valid SemVer 2.0.0 string.
+forge semver_major(s: str) -> int {
+    given !semver_is_valid(s) {
+        give -1;
+    }
+    let n = semver_str_len(s);
+    let p1 = semver_scan_num(s, n, 0);
+    give semver_parse_num(s, 0, p1);
+}
+
+// Extract MINOR version (>= 0), or -1 if `s` is not a valid SemVer 2.0.0 string.
+forge semver_minor(s: str) -> int {
+    given !semver_is_valid(s) {
+        give -1;
+    }
+    let n = semver_str_len(s);
+    let p1 = semver_scan_num(s, n, 0);
+    let p2 = semver_scan_num(s, n, p1 + 1);
+    give semver_parse_num(s, p1 + 1, p2);
+}
+
+// Extract PATCH version (>= 0), or -1 if `s` is not a valid SemVer 2.0.0 string.
+forge semver_patch(s: str) -> int {
+    given !semver_is_valid(s) {
+        give -1;
+    }
+    let n = semver_str_len(s);
+    let p1 = semver_scan_num(s, n, 0);
+    let p2 = semver_scan_num(s, n, p1 + 1);
+    let p3 = semver_scan_num(s, n, p2 + 1);
+    give semver_parse_num(s, p2 + 1, p3);
+}
+
+// Byte offset of the prerelease identifier (immediately after '-'), or -1 if absent/invalid.
+forge semver_prerelease_offset(s: str) -> int {
+    given !semver_is_valid(s) {
+        give -1;
+    }
+    let n = semver_str_len(s);
+    let core_end = semver_scan_core_end(s);
+    given core_end < n && semver_byte_at(s, core_end) == 45 {
+        give core_end + 1;
+    }
+    give -1;
+}
+
+// Returns true iff `s` is a valid SemVer 2.0.0 string with a prerelease section.
+forge semver_has_prerelease(s: str) -> bool {
+    give semver_prerelease_offset(s) >= 0;
+}
+
+// Byte offset of the build metadata (immediately after '+'), or -1 if absent/invalid.
+forge semver_build_offset(s: str) -> int {
+    given !semver_is_valid(s) {
+        give -1;
+    }
+    let n = semver_str_len(s);
+    let ~i = semver_scan_core_end(s);
+    while i < n {
+        given semver_byte_at(s, i) == 43 {
+            give i + 1;
+        }
+        i = i + 1;
+    }
+    give -1;
+}
+
+// Returns true iff `s` is a valid SemVer 2.0.0 string with build metadata.
+forge semver_has_build(s: str) -> bool {
+    give semver_build_offset(s) >= 0;
+}
+
+forge semver_ident_is_numeric(s: str, start: int, end: int) -> bool {
+    let ~i = start;
+    while i < end {
+        given !semver_is_digit(semver_byte_at(s, i)) {
+            give false;
+        }
+        i = i + 1;
+    }
+    give end > start;
+}
+
+forge semver_compare_ident(a: str, a_start: int, a_end: int, b: str, b_start: int, b_end: int) -> int {
+    let a_num = semver_ident_is_numeric(a, a_start, a_end);
+    let b_num = semver_ident_is_numeric(b, b_start, b_end);
+    let a_len = a_end - a_start;
+    let b_len = b_end - b_start;
+    given a_num && b_num {
+        // Valid SemVer numeric identifiers have no leading zeros: length comparison is exact
+        // and overflow-free for arbitrarily large decimal integers.
+        given a_len < b_len {
+            give -1;
+        }
+        given a_len > b_len {
+            give 1;
+        }
+        let ~kn = 0;
+        while kn < a_len {
+            let ca = semver_byte_at(a, a_start + kn);
+            let cb = semver_byte_at(b, b_start + kn);
+            given ca < cb {
+                give -1;
+            }
+            given ca > cb {
+                give 1;
+            }
+            kn = kn + 1;
+        }
+        give 0;
+    }
+    // SemVer 2.0.0 Section 11.4.3: numeric identifiers always have lower precedence than non-numeric.
+    given a_num && !b_num {
+        give -1;
+    }
+    given !a_num && b_num {
+        give 1;
+    }
+    // Both non-numeric: ASCII lexical comparison.
+    let ~min_len = a_len;
+    given b_len < min_len {
+        min_len = b_len;
+    }
+    let ~kl = 0;
+    while kl < min_len {
+        let ca = semver_byte_at(a, a_start + kl);
+        let cb = semver_byte_at(b, b_start + kl);
+        given ca < cb {
+            give -1;
+        }
+        given ca > cb {
+            give 1;
+        }
+        kl = kl + 1;
+    }
+    given a_len < b_len {
+        give -1;
+    }
+    given a_len > b_len {
+        give 1;
+    }
+    give 0;
+}
+
+// Compare two SemVer 2.0.0 strings by precedence (ignoring build metadata).
+// Returns -1 if a < b, 0 if a == b, 1 if a > b, or -2 if either string is invalid.
+forge semver_compare(a: str, b: str) -> int {
+    given !semver_is_valid(a) || !semver_is_valid(b) {
+        give -2;
+    }
+    let ma = semver_major(a);
+    let mb = semver_major(b);
+    given ma < mb {
+        give -1;
+    }
+    given ma > mb {
+        give 1;
+    }
+    let mia = semver_minor(a);
+    let mib = semver_minor(b);
+    given mia < mib {
+        give -1;
+    }
+    given mia > mib {
+        give 1;
+    }
+    let pa = semver_patch(a);
+    let pb = semver_patch(b);
+    given pa < pb {
+        give -1;
+    }
+    given pa > pb {
+        give 1;
+    }
+
+    let pre_a = semver_prerelease_offset(a);
+    let pre_b = semver_prerelease_offset(b);
+    given pre_a < 0 && pre_b < 0 {
+        give 0;
+    }
+    // Normal version has higher precedence than a pre-release version.
+    given pre_a < 0 && pre_b >= 0 {
+        give 1;
+    }
+    given pre_a >= 0 && pre_b < 0 {
+        give -1;
+    }
+
+    let na = semver_str_len(a);
+    let nb = semver_str_len(b);
+    let ~end_a = pre_a;
+    while end_a < na && semver_byte_at(a, end_a) != 43 {
+        end_a = end_a + 1;
+    }
+    let ~end_b = pre_b;
+    while end_b < nb && semver_byte_at(b, end_b) != 43 {
+        end_b = end_b + 1;
+    }
+
+    let ~ia = pre_a;
+    let ~ib = pre_b;
+    while ia < end_a && ib < end_b {
+        let ~sa = ia;
+        while sa < end_a && semver_byte_at(a, sa) != 46 {
+            sa = sa + 1;
+        }
+        let ~sb = ib;
+        while sb < end_b && semver_byte_at(b, sb) != 46 {
+            sb = sb + 1;
+        }
+        let cmp = semver_compare_ident(a, ia, sa, b, ib, sb);
+        given cmp != 0 {
+            give cmp;
+        }
+        ia = sa + 1;
+        ib = sb + 1;
+    }
+    given ia < end_a {
+        give 1;
+    }
+    given ib < end_b {
+        give -1;
+    }
+    give 0;
+}
+
+// Caret-style SemVer compatibility check (^req): returns true iff `cand` is valid,
+// `cand >= req`, and `cand` stays within the same leftmost non-zero component as `req`.
+forge semver_is_compatible(req: str, cand: str) -> bool {
+    let cmp = semver_compare(cand, req);
+    given cmp < 0 {
+        give false;
+    }
+    let r_maj = semver_major(req);
+    let c_maj = semver_major(cand);
+    given r_maj > 0 {
+        give c_maj == r_maj;
+    }
+    let r_min = semver_minor(req);
+    let c_min = semver_minor(cand);
+    given r_min > 0 {
+        give c_maj == 0 && c_min == r_min;
+    }
+    let r_pat = semver_patch(req);
+    let c_pat = semver_patch(cand);
+    give c_maj == 0 && c_min == 0 && c_pat == r_pat;
+}

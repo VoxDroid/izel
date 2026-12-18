@@ -1,6 +1,7 @@
 mod algebraic;
 mod cfg_simplify;
 mod const_fold;
+mod copy_prop;
 mod dce;
 mod escape;
 mod gvn;
@@ -13,6 +14,7 @@ mod tco;
 pub use algebraic::AlgebraicSimplifyPass;
 pub use cfg_simplify::CfgSimplifyPass;
 pub use const_fold::ConstFoldPass;
+pub use copy_prop::CopyPropPass;
 pub use dce::DcePass;
 pub use escape::EscapePass;
 pub use gvn::GvnPass;

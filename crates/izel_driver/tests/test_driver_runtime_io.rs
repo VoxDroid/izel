@@ -1527,3 +1527,124 @@ forge main() -> int {
     assert_eq!(extract_runtime_stdout(&stdout).trim(), "STD_BASE64_URL_OK");
     assert_eq!(stderr, "");
 }
+
+#[test]
+fn runtime_std_semver_and_uuid_end_to_end() {
+    let source = r#"
+draw std/io
+draw std/semver
+draw std/uuid
+
+forge main() -> int {
+    // SemVer 2.0.0 validation (valid + invalid edge cases)
+    let sv_ok = semver_is_valid("1.2.3")
+        && semver_is_valid("0.0.0")
+        && semver_is_valid("2.10.4-alpha.1+build.001")
+        && semver_is_valid("1.0.0-01a")
+        && semver_is_valid("1.0.0-0")
+        && semver_is_valid("2147483647.0.0")
+        && !semver_is_valid("")
+        && !semver_is_valid("1.2")
+        && !semver_is_valid("01.2.3")
+        && !semver_is_valid("1.02.3")
+        && !semver_is_valid("1.2.03")
+        && !semver_is_valid("1.2.3-")
+        && !semver_is_valid("1.2.3+")
+        && !semver_is_valid("1.2.3-01")
+        && !semver_is_valid("1.2.3-a..b")
+        && !semver_is_valid("1.2.3+a..b")
+        && !semver_is_valid("1.2.3-+build")
+        && !semver_is_valid("2147483648.0.0")
+        && !semver_is_valid("1.2.3.4");
+    given !sv_ok { println("FAIL_SV_VALID"); give 1; }
+
+    // SemVer extraction & offsets
+    given semver_major("2.10.4-alpha.1+build.001") != 2 { println("FAIL_MAJ"); give 2; }
+    given semver_minor("2.10.4-alpha.1+build.001") != 10 { println("FAIL_MIN"); give 3; }
+    given semver_patch("2.10.4-alpha.1+build.001") != 4 { println("FAIL_PAT"); give 4; }
+    given semver_major("bad") != -1 || semver_minor("bad") != -1 || semver_patch("bad") != -1 { println("FAIL_BAD"); give 5; }
+    given !semver_has_prerelease("2.10.4-alpha.1+build.001") || semver_has_prerelease("2.10.4+build") { println("FAIL_PRE"); give 6; }
+    given semver_prerelease_offset("2.10.4-alpha.1+build.001") != 7 { println("FAIL_PRE_OFF"); give 7; }
+    given !semver_has_build("2.10.4-alpha.1+build.001") || semver_has_build("2.10.4-alpha.1") { println("FAIL_BLD"); give 8; }
+    given semver_build_offset("2.10.4-alpha.1+build.001") != 15 { println("FAIL_BLD_OFF"); give 9; }
+
+    // SemVer 2.0.0 precedence comparison (including build-metadata ignore & huge numeric prerelease)
+    let cmp_ok = semver_compare("1.0.0-alpha", "1.0.0-alpha.1") == -1
+        && semver_compare("1.0.0-alpha.1", "1.0.0-alpha.beta") == -1
+        && semver_compare("1.0.0-alpha.beta", "1.0.0-beta") == -1
+        && semver_compare("1.0.0-beta", "1.0.0-beta.2") == -1
+        && semver_compare("1.0.0-beta.2", "1.0.0-beta.11") == -1
+        && semver_compare("1.0.0-beta.11", "1.0.0-rc.1") == -1
+        && semver_compare("1.0.0-rc.1", "1.0.0") == -1
+        && semver_compare("1.0.0+20130313", "1.0.0+exp.sha") == 0
+        && semver_compare("1.0.0-2", "1.0.0-99999999999999999999") == -1
+        && semver_compare("1.0.0-1", "1.0.0-alpha") == -1
+        && semver_compare("2.0.0", "1.9.9") == 1
+        && semver_compare("bad", "1.0.0") == -2;
+    given !cmp_ok { println("FAIL_CMP"); give 10; }
+
+    // SemVer caret compatibility
+    let compat_ok = semver_is_compatible("1.2.3", "1.9.0")
+        && semver_is_compatible("1.2.3", "1.2.3")
+        && !semver_is_compatible("1.2.3", "2.0.0")
+        && !semver_is_compatible("1.2.3", "1.2.2")
+        && semver_is_compatible("0.2.3", "0.2.9")
+        && !semver_is_compatible("0.2.3", "0.3.0")
+        && semver_is_compatible("0.0.3", "0.0.3")
+        && !semver_is_compatible("0.0.3", "0.0.4")
+        && !semver_is_compatible("bad", "1.0.0");
+    given !compat_ok { println("FAIL_COMPAT"); give 11; }
+
+    // UUID validation, nil/max, version, variant, byte decoding, eq, compare
+    let u_v4 = "550e8400-e29b-41d4-a716-446655440000";
+    let u_v4_upper = "550E8400-E29B-41D4-A716-446655440000";
+    let u_v7 = "018f6b1c-9c3a-7b2e-8a10-123456789abc";
+    let u_nil = "00000000-0000-0000-0000-000000000000";
+    let u_max = "ffffffff-ffff-ffff-ffff-ffffffffffff";
+    let u_max_up = "FFFFFFFF-FFFF-FFFF-FFFF-FFFFFFFFFFFF";
+
+    let uuid_ok = uuid_is_valid(u_v4)
+        && uuid_is_valid(u_v4_upper)
+        && uuid_is_valid(u_nil)
+        && uuid_is_valid(u_max)
+        && !uuid_is_valid("")
+        && !uuid_is_valid("550e8400e29b41d4a716446655440000")
+        && !uuid_is_valid("550e8400-e29b-41d4-a716-44665544000g")
+        && !uuid_is_valid("550e8400_e29b-41d4-a716-446655440000")
+        && uuid_is_compact_valid("550e8400e29b41d4a716446655440000")
+        && !uuid_is_compact_valid(u_v4)
+        && !uuid_is_compact_valid("550e8400e29b41d4a71644665544000z");
+    given !uuid_ok { println("FAIL_UUID_VALID"); give 12; }
+
+    given !uuid_is_nil(u_nil) || uuid_is_nil(u_v4) || uuid_is_nil("bad") { println("FAIL_NIL"); give 13; }
+    given !uuid_is_max(u_max) || !uuid_is_max(u_max_up) || uuid_is_max(u_v4) { println("FAIL_MAX"); give 14; }
+    given uuid_version(u_v4) != 4 || uuid_version(u_v7) != 7 || uuid_version("bad") != -1 { println("FAIL_VER"); give 15; }
+    given uuid_variant(u_nil) != 0 || uuid_variant(u_v4) != 1 || uuid_variant("00000000-0000-4000-c000-000000000000") != 2 || uuid_variant(u_max) != 3 || uuid_variant("bad") != -1 { println("FAIL_VAR"); give 16; }
+
+    given uuid_byte_at(u_v4, 0) != 85 || uuid_byte_at(u_v4, 4) != 226 || uuid_byte_at(u_v4, 6) != 65 || uuid_byte_at(u_v4, 8) != 167 || uuid_byte_at(u_v4, 10) != 68 || uuid_byte_at(u_v4, 15) != 0 { println("FAIL_BYTE"); give 17; }
+    given uuid_byte_at(u_v4, -1) != -1 || uuid_byte_at(u_v4, 16) != -1 || uuid_byte_at("bad", 0) != -1 { println("FAIL_BYTE_OOB"); give 18; }
+
+    given !uuid_eq(u_v4, u_v4_upper) || uuid_eq(u_v4, u_v7) || uuid_eq("bad", "bad") { println("FAIL_EQ"); give 19; }
+    given uuid_compare(u_v4, u_v4_upper) != 0 || uuid_compare(u_v7, u_v4) != -1 || uuid_compare(u_v4, u_v7) != 1 || uuid_compare("bad", u_v4) != -2 { println("FAIL_UCMP"); give 20; }
+
+    println("STD_SEMVER_UUID_OK");
+    give 0;
+}
+"#;
+    let input = temp_iz_file(source);
+    let input_arg = input.to_string_lossy().to_string();
+    let output = run_izelc_from_repo(&["--run", &input_arg]);
+    let _ = fs::remove_file(&input);
+
+    assert!(
+        output.status.success(),
+        "compile+run failed\nstdout:\n{}\nstderr:\n{}",
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr)
+    );
+
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert_eq!(extract_runtime_stdout(&stdout).trim(), "STD_SEMVER_UUID_OK");
+    assert_eq!(stderr, "");
+}

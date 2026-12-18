@@ -7,7 +7,7 @@
 <p align="center">
   <a href="https://voxdroid.github.io/izel/"><img src="https://img.shields.io/badge/website-voxdroid.github.io%2Fizel-1B68CE?style=flat-square" alt="Website" /></a>
   <a href="https://voxdroid.github.io/izel/playground/"><img src="https://img.shields.io/badge/playground-WASM%20Live-0F1B2E?style=flat-square" alt="WASM Playground" /></a>
-  <a href="https://github.com/VoxDroid/izel/releases/tag/v0.19.0"><img src="https://img.shields.io/badge/release-v0.19.0-1B68CE?style=flat-square" alt="Release v0.19.0" /></a>
+  <a href="https://github.com/VoxDroid/izel/releases/tag/v0.20.0"><img src="https://img.shields.io/badge/release-v0.20.0-1B68CE?style=flat-square" alt="Release v0.20.0" /></a>
   <a href="https://github.com/VoxDroid/izel/actions"><img src="https://img.shields.io/badge/coverage-98%25%2B%20LCOV-0F1B2E?style=flat-square" alt="98%+ LCOV Coverage (95% CI Floor)" /></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-475569?style=flat-square" alt="MIT License" /></a>
 </p>
@@ -80,7 +80,7 @@ Every compilation phase lives in its own isolated Rust crate with **98%+ LCOV li
 | :--- | :--- | :--- |
 | **01 · Frontend** | `izel_span`, `izel_lexer`, `izel_parser`, `izel_diagnostics`, `izel_session`, `izel_proc_macro` | Lossless source spans, tokenization, recursive-descent AST, `DiagnosticBag`, compiler session config, proc-macro attributes |
 | **02 · Semantic & HIR** | `izel_ast_lower`, `izel_hir`, `izel_resolve`, `izel_typeck`, `izel_query` | Ward/module resolution, bidirectional type inference, effect rows, witness checking, incremental cycle-detecting query DB |
-| **03 · MIR & Analysis** | `izel_mir`, `izel_borrow`, `izel_opt` | Control-flow graph lowering, move/borrow enforcement across wards, constant folding, DCE, inlining, LICM, TCO, SROA, GVN |
+| **03 · MIR & Analysis** | `izel_mir`, `izel_borrow`, `izel_opt` | Control-flow graph lowering, move/borrow enforcement across wards, copy propagation, constant folding, CFG simplification, DCE, inlining, LICM, TCO, SROA, GVN |
 | **04 · Codegen, Stdlib & Tooling** | `izel_codegen`, `izel_driver`, `izel_std`, `izel_lsp`, `izel_fmt`, `izel_lint`, `izel_doc`, `izel_pm` | LLVM 17 native codegen, CLI driver (`izelc`), standard library crate, Language Server, formatter, multi-pass AST linter, Markdown/HTML doc generator, package manager |
 
 ---
@@ -187,19 +187,19 @@ forge main() -> int {
 
 ---
 
-## Stage-3 Fixed-Point Self-Hosting (`v0.19.0`)
+## Stage-3 Fixed-Point Self-Hosting (`v0.20.0`)
 
-Izel's pure-Izel compiler ([`compiler/izelc.iz`](compiler/izelc.iz), 3,110 lines) compiles itself to native LLVM IR and links standalone executables via `native_link_ll`, achieving **bit-for-bit fixed-point convergence** across Stages 3, 4, and 5 (`stage3.ll == stage4.ll == stage5.ll`):
+Izel's pure-Izel compiler ([`compiler/izelc.iz`](compiler/izelc.iz), 3,111 lines) compiles itself to native LLVM IR and links standalone executables via `native_link_ll`, achieving **bit-for-bit fixed-point convergence** across Stages 3, 4, and 5 (`stage3.ll == stage4.ll == stage5.ll`):
 
 | Stage | Compiler | Input | Output | Verification |
 | :--- | :--- | :--- | :--- | :--- |
 | **Stage 1 → 2** | Rust `izelc -O3` | `compiler/izelc.iz` | `izelc_stage2` (native ELF) | Compiles multi-function Izel + runtime |
-| **Stage 2 → 3** | `izelc_stage2` | `compiler/izelc.iz` | `stage3.ll` + `izelc_stage3` (109 KB) | 2,465 statements compiled |
+| **Stage 2 → 3** | `izelc_stage2` | `compiler/izelc.iz` | `stage3.ll` + `izelc_stage3` (118 KB) | 2,466 statements compiled |
 | **Stage 3 → 4 → 5** | `izelc_stage3` | `compiler/izelc.iz` | `stage4.ll` == `stage5.ll` | **SHA-256 bit-for-bit identical to `stage3.ll`** |
 
 Supported by the pure-Izel Stage-3 compiler (verified end-to-end by [`tools/bootstrap/stage3_suite.sh`](tools/bootstrap/stage3_suite.sh)):
 - **Control Flow & Pattern Matching**: `while`, `for i in start..end` / `..=`, `break`, `continue`, `given`/`else given`/`else` ladders, and `match` with wildcard `_` arms.
-- **Data Structures & Expressions**: Collision-free 32-slot `shape` fields with chained `.field` / `.field[idx]` reads & mutable assignment (`=`, `+=`, `-=`, `*=`), `[e0, e1, ...]` array literals, Stage-1-aligned precedence for short-circuit `&&`/`||`, bitwise `& | ^ << >>`, unary `!`, `~`, `-`, and full 64-bit decimal, hex (`0x`), binary (`0b`), and underscore-separated literals (39/39 CI-gated suite).
+- **Data Structures & Expressions**: Collision-free 32-slot `shape` fields with chained `.field` / `.field[idx]` reads & mutable assignment (`=`, `+=`, `-=`, `*=`), `[e0, e1, ...]` array literals, Stage-1-aligned precedence for short-circuit `&&`/`||`, bitwise `& | ^ << >>`, unary `!`, `~`, `-`, and full 64-bit decimal, hex (`0x`), binary (`0b`), and underscore-separated literals (42/42 CI-gated suite).
 - **Systems & Numerics**: Native IEEE-754 `f64` builtins, Zone Arenas, `str_eq`, `mem_zero`, and single-command multi-file native linking (`izelc_stage3 main.iz out.ll -m mod.iz -o out_bin`).
 
 Reproduce the full Stage-1 → Stage-4 fixed-point bootstrap and Stage-3 verification suite locally:

@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# Stage-3 Pure-Izel Self-Hosted Compiler Verification Suite (39/39 End-to-End Tests)
-# Compiles and executes 38 standalone programs + 1 self-host fixed-point check (39/39) using ONLY izelc_stage3.
+# Stage-3 Pure-Izel Self-Hosted Compiler Verification Suite (42/42 End-to-End Tests)
+# Compiles and executes 41 standalone programs + 1 self-host fixed-point check (42/42) using ONLY izelc_stage3.
 set -euo pipefail
 
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
@@ -19,7 +19,7 @@ if [[ ! -x "${STAGE3_BIN}" ]]; then
 fi
 
 PASS=0
-TOTAL=39
+TOTAL=42
 
 run_case() {
     local id="$1"
@@ -752,5 +752,55 @@ forge main() -> int {
 }
 EOF
 run_case t39 "Stage-3 url_pct_is_valid" "1 1 0 0 0" "${WORK_DIR}/t39.iz"
+
+
+# 40: Stage-3 semver_is_valid() SemVer 2.0.0 validator
+cat << 'EOF' > "${WORK_DIR}/t40.iz"
+forge main() -> int {
+    print_int(semver_is_valid("1.2.3"))
+    print(" ")
+    print_int(semver_is_valid("2.10.4-alpha.1+build.001"))
+    print(" ")
+    print_int(semver_is_valid("01.2.3"))
+    print(" ")
+    print_int(semver_is_valid("1.2.3-01"))
+    print(" ")
+    println_int(semver_is_valid("2147483648.0.0"))
+    give 0
+}
+EOF
+run_case t40 "Stage-3 semver_is_valid" "1 1 0 0 0" "${WORK_DIR}/t40.iz"
+
+# 41: Stage-3 uuid_is_valid() RFC 9562 canonical UUID validator
+cat << 'EOF' > "${WORK_DIR}/t41.iz"
+forge main() -> int {
+    print_int(uuid_is_valid("550e8400-e29b-41d4-a716-446655440000"))
+    print(" ")
+    print_int(uuid_is_valid("FFFFFFFF-FFFF-FFFF-FFFF-FFFFFFFFFFFF"))
+    print(" ")
+    print_int(uuid_is_valid("550e8400e29b41d4a716446655440000"))
+    print(" ")
+    print_int(uuid_is_valid("550e8400-e29b-41d4-a716-44665544000g"))
+    print(" ")
+    println_int(uuid_is_valid(""))
+    give 0
+}
+EOF
+run_case t41 "Stage-3 uuid_is_valid" "1 1 0 0 0" "${WORK_DIR}/t41.iz"
+
+# 42: Stage-3 uuid_version() UUID version nibble extractor
+cat << 'EOF' > "${WORK_DIR}/t42.iz"
+forge main() -> int {
+    print_int(uuid_version("550e8400-e29b-41d4-a716-446655440000"))
+    print(" ")
+    print_int(uuid_version("018f6b1c-9c3a-7b2e-8a10-123456789abc"))
+    print(" ")
+    print_int(uuid_version("00000000-0000-0000-0000-000000000000"))
+    print(" ")
+    println_int(uuid_version("not-a-uuid"))
+    give 0
+}
+EOF
+run_case t42 "Stage-3 uuid_version" "4 7 0 -1" "${WORK_DIR}/t42.iz"
 
 echo "=== Stage-3 Self-Hosted Suite: ${PASS}/${TOTAL} PASSED ==="

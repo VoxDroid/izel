@@ -1,0 +1,178 @@
+// Izel Standard Library: std/uuid
+// Zero-allocation RFC 9562 / RFC 4122 UUID validation, inspection, byte decoding, and comparison.
+
+@intrinsic("str_len")
+forge uuid_str_len(s: str) -> int;
+
+@intrinsic("str_byte_at")
+forge uuid_byte_raw(s: str, idx: int) -> int;
+
+forge uuid_hex_val(c: int) -> int {
+    given c >= 48 && c <= 57 {
+        give c - 48;
+    }
+    given c >= 65 && c <= 70 {
+        give c - 55;
+    }
+    given c >= 97 && c <= 102 {
+        give c - 87;
+    }
+    give -1;
+}
+
+// Validate a canonical 36-character hyphenated UUID (8-4-4-4-12 hex, case-insensitive).
+forge uuid_is_valid(s: str) -> bool {
+    given uuid_str_len(s) != 36 {
+        give false;
+    }
+    let ~i = 0;
+    while i < 36 {
+        let c = uuid_byte_raw(s, i);
+        given i == 8 || i == 13 || i == 18 || i == 23 {
+            given c != 45 {
+                give false;
+            }
+        } else {
+            given uuid_hex_val(c) < 0 {
+                give false;
+            }
+        }
+        i = i + 1;
+    }
+    give true;
+}
+
+// Validate a compact 32-character unhyphenated hex UUID (case-insensitive).
+forge uuid_is_compact_valid(s: str) -> bool {
+    given uuid_str_len(s) != 32 {
+        give false;
+    }
+    let ~i = 0;
+    while i < 32 {
+        given uuid_hex_val(uuid_byte_raw(s, i)) < 0 {
+            give false;
+        }
+        i = i + 1;
+    }
+    give true;
+}
+
+// Returns true iff `s` is the RFC 9562 Nil UUID (00000000-0000-0000-0000-000000000000).
+forge uuid_is_nil(s: str) -> bool {
+    given !uuid_is_valid(s) {
+        give false;
+    }
+    let ~i = 0;
+    while i < 36 {
+        given i != 8 && i != 13 && i != 18 && i != 23 {
+            given uuid_byte_raw(s, i) != 48 {
+                give false;
+            }
+        }
+        i = i + 1;
+    }
+    give true;
+}
+
+// Returns true iff `s` is the RFC 9562 Max UUID (ffffffff-ffff-ffff-ffff-ffffffffffff, case-insensitive).
+forge uuid_is_max(s: str) -> bool {
+    given !uuid_is_valid(s) {
+        give false;
+    }
+    let ~i = 0;
+    while i < 36 {
+        given i != 8 && i != 13 && i != 18 && i != 23 {
+            given uuid_hex_val(uuid_byte_raw(s, i)) != 15 {
+                give false;
+            }
+        }
+        i = i + 1;
+    }
+    give true;
+}
+
+// Extract the UUID version nibble (0..15) from a valid canonical UUID, or -1 if invalid.
+forge uuid_version(s: str) -> int {
+    given !uuid_is_valid(s) {
+        give -1;
+    }
+    give uuid_hex_val(uuid_byte_raw(s, 14));
+}
+
+// Extract the RFC 9562 variant from a valid canonical UUID:
+// 0 = NCS (0xxx), 1 = RFC 4122/9562 (10xx), 2 = Microsoft (110x), 3 = Future (111x), -1 = invalid.
+forge uuid_variant(s: str) -> int {
+    given !uuid_is_valid(s) {
+        give -1;
+    }
+    let nib = uuid_hex_val(uuid_byte_raw(s, 19));
+    given nib < 8 {
+        give 0;
+    }
+    given nib < 12 {
+        give 1;
+    }
+    given nib < 14 {
+        give 2;
+    }
+    give 3;
+}
+
+// Decode byte `byte_idx` (0..15) of a valid canonical UUID as an unsigned byte (0..255), or -1.
+forge uuid_byte_at(s: str, byte_idx: int) -> int {
+    given !uuid_is_valid(s) || byte_idx < 0 || byte_idx >= 16 {
+        give -1;
+    }
+    let ~off = byte_idx * 2;
+    given byte_idx >= 4 {
+        off = off + 1;
+    }
+    given byte_idx >= 6 {
+        off = off + 1;
+    }
+    given byte_idx >= 8 {
+        off = off + 1;
+    }
+    given byte_idx >= 10 {
+        off = off + 1;
+    }
+    let hi = uuid_hex_val(uuid_byte_raw(s, off));
+    let lo = uuid_hex_val(uuid_byte_raw(s, off + 1));
+    give hi * 16 + lo;
+}
+
+// Case-insensitive equality for two valid canonical UUIDs. Returns false if either is invalid.
+forge uuid_eq(a: str, b: str) -> bool {
+    given !uuid_is_valid(a) || !uuid_is_valid(b) {
+        give false;
+    }
+    let ~i = 0;
+    while i < 16 {
+        given uuid_byte_at(a, i) != uuid_byte_at(b, i) {
+            give false;
+        }
+        i = i + 1;
+    }
+    give true;
+}
+
+// Case-insensitive lexicographical byte comparison of two valid canonical UUIDs.
+// Returns -1 if a < b, 0 if a == b, 1 if a > b, or -2 if either is invalid.
+forge uuid_compare(a: str, b: str) -> int {
+    given !uuid_is_valid(a) || !uuid_is_valid(b) {
+        give -2;
+    }
+    let ~i = 0;
+    while i < 16 {
+        let ba = uuid_byte_at(a, i);
+        let bb = uuid_byte_at(b, i);
+        given ba < bb {
+            give -1;
+        }
+        given ba > bb {
+            give 1;
+        }
+        i = i + 1;
+    }
+    give 0;
+}

@@ -39,6 +39,7 @@ fn full_mir_optimizer_registers_expected_passes() {
     assert_eq!(
         names,
         vec![
+            "copy_prop",
             "const_fold",
             "algebraic_simplify",
             "dce",

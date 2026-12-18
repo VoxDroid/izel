@@ -557,6 +557,82 @@ const BUILTIN_STD_SIGNATURES: &[(&str, &str)] = &[
         "url_fragment_offset",
         "forge url_fragment_offset(s: str) -> int (std/url)",
     ),
+    (
+        "semver_is_valid",
+        "forge semver_is_valid(s: str) -> bool (std/semver)",
+    ),
+    (
+        "semver_major",
+        "forge semver_major(s: str) -> int (std/semver)",
+    ),
+    (
+        "semver_minor",
+        "forge semver_minor(s: str) -> int (std/semver)",
+    ),
+    (
+        "semver_patch",
+        "forge semver_patch(s: str) -> int (std/semver)",
+    ),
+    (
+        "semver_prerelease_offset",
+        "forge semver_prerelease_offset(s: str) -> int (std/semver)",
+    ),
+    (
+        "semver_has_prerelease",
+        "forge semver_has_prerelease(s: str) -> bool (std/semver)",
+    ),
+    (
+        "semver_build_offset",
+        "forge semver_build_offset(s: str) -> int (std/semver)",
+    ),
+    (
+        "semver_has_build",
+        "forge semver_has_build(s: str) -> bool (std/semver)",
+    ),
+    (
+        "semver_compare",
+        "forge semver_compare(a: str, b: str) -> int (std/semver)",
+    ),
+    (
+        "semver_is_compatible",
+        "forge semver_is_compatible(req: str, cand: str) -> bool (std/semver)",
+    ),
+    (
+        "uuid_is_valid",
+        "forge uuid_is_valid(s: str) -> bool (std/uuid)",
+    ),
+    (
+        "uuid_is_compact_valid",
+        "forge uuid_is_compact_valid(s: str) -> bool (std/uuid)",
+    ),
+    (
+        "uuid_is_nil",
+        "forge uuid_is_nil(s: str) -> bool (std/uuid)",
+    ),
+    (
+        "uuid_is_max",
+        "forge uuid_is_max(s: str) -> bool (std/uuid)",
+    ),
+    (
+        "uuid_version",
+        "forge uuid_version(s: str) -> int (std/uuid)",
+    ),
+    (
+        "uuid_variant",
+        "forge uuid_variant(s: str) -> int (std/uuid)",
+    ),
+    (
+        "uuid_byte_at",
+        "forge uuid_byte_at(s: str, byte_idx: int) -> int (std/uuid)",
+    ),
+    (
+        "uuid_eq",
+        "forge uuid_eq(a: str, b: str) -> bool (std/uuid)",
+    ),
+    (
+        "uuid_compare",
+        "forge uuid_compare(a: str, b: str) -> int (std/uuid)",
+    ),
 ];
 
 #[derive(Debug)]
@@ -1212,7 +1288,17 @@ impl Backend {
             let name = Self::source_slice(source, token).to_string();
 
             let prev_kind = Self::previous_significant_kind(&tokens, idx);
-            let decl_kind = Self::declaration_kind_from_prev(prev_kind);
+            let mut decl_kind = Self::declaration_kind_from_prev(prev_kind);
+            if decl_kind.is_none() && prev_kind == Some(TokenKind::Tilde) {
+                if let Some(tilde_idx) = (0..idx)
+                    .rev()
+                    .find(|&j| Self::is_significant_token(tokens[j].kind))
+                {
+                    if Self::previous_significant_kind(&tokens, tilde_idx) == Some(TokenKind::Let) {
+                        decl_kind = Some(DeclKind::Variable);
+                    }
+                }
+            }
             let is_definition = decl_kind.is_some();
             let range =
                 Self::range_from_bytes(source, token.span.lo.0 as usize, token.span.hi.0 as usize);
@@ -2593,6 +2679,8 @@ impl LanguageServer for Backend {
                 ),
                 document_symbol_provider: Some(OneOf::Left(true)),
                 workspace_symbol_provider: Some(OneOf::Left(true)),
+                document_highlight_provider: Some(OneOf::Left(true)),
+                folding_range_provider: Some(FoldingRangeProviderCapability::Simple(true)),
                 document_formatting_provider: Some(OneOf::Left(true)),
                 document_range_formatting_provider: Some(OneOf::Left(true)),
                 workspace: Some(WorkspaceServerCapabilities {
@@ -3075,6 +3163,161 @@ impl LanguageServer for Backend {
                 ))
         });
         Ok(Some(results))
+    }
+
+    async fn document_highlight(
+        &self,
+        params: DocumentHighlightParams,
+    ) -> Result<Option<Vec<DocumentHighlight>>> {
+        let uri = params.text_document_position_params.text_document.uri;
+        let position = params.text_document_position_params.position;
+
+        let documents = self.collect_analyzed_documents(Some(&uri)).await;
+        let Some(current_document) = documents.iter().find(|doc| doc.uri == uri) else {
+            return Ok(None);
+        };
+        let Some(symbol) = Self::symbol_at_position(current_document, position) else {
+            return Ok(None);
+        };
+
+        let source = {
+            let docs = self.documents.read().await;
+            docs.get(&uri).cloned().unwrap_or_default()
+        };
+        let tokens = Self::lex_tokens_with_source_id(&source, izel_span::SourceId(0));
+        let mut write_spans: HashSet<u32> = HashSet::new();
+        for (idx, token) in tokens.iter().enumerate() {
+            if token.kind != TokenKind::Ident {
+                continue;
+            }
+            let next_kind = tokens
+                .iter()
+                .skip(idx + 1)
+                .find(|t| Self::is_significant_token(t.kind))
+                .map(|t| t.kind);
+            if matches!(
+                next_kind,
+                Some(
+                    TokenKind::Equal
+                        | TokenKind::PlusEqual
+                        | TokenKind::MinusEqual
+                        | TokenKind::StarEqual
+                        | TokenKind::SlashEqual
+                        | TokenKind::PercentEqual
+                )
+            ) {
+                write_spans.insert(token.span.lo.0);
+            }
+        }
+
+        let highlights =
+            Self::find_references(std::slice::from_ref(current_document), &symbol, true)
+                .into_iter()
+                .map(|(_, occ)| DocumentHighlight {
+                    range: occ.range,
+                    kind: Some(
+                        if occ.is_definition || write_spans.contains(&occ.span.lo.0) {
+                            DocumentHighlightKind::WRITE
+                        } else {
+                            DocumentHighlightKind::READ
+                        },
+                    ),
+                })
+                .collect::<Vec<_>>();
+
+        Ok(Some(highlights))
+    }
+
+    async fn folding_range(&self, params: FoldingRangeParams) -> Result<Option<Vec<FoldingRange>>> {
+        let source = {
+            let docs = self.documents.read().await;
+            docs.get(&params.text_document.uri).cloned()
+        };
+        let Some(source) = source else {
+            return Ok(None);
+        };
+
+        let mut ranges: Vec<FoldingRange> = Vec::new();
+        let mut brace_stack: Vec<u32> = Vec::new();
+        let mut comment_run: Option<(u32, u32)> = None;
+
+        let flush_comment_run = |run: &mut Option<(u32, u32)>, out: &mut Vec<FoldingRange>| {
+            if let Some((start_line, end_line)) = run.take() {
+                if end_line > start_line {
+                    out.push(FoldingRange {
+                        start_line,
+                        start_character: None,
+                        end_line,
+                        end_character: None,
+                        kind: Some(FoldingRangeKind::Comment),
+                        collapsed_text: None,
+                    });
+                }
+            }
+        };
+
+        let mut lexer = Lexer::new(&source, izel_span::SourceId(0));
+        loop {
+            let token = lexer.next_token();
+            if token.kind == TokenKind::Eof {
+                break;
+            }
+            match token.kind {
+                TokenKind::Comment => {
+                    let start_line = Self::byte_to_position(&source, token.span.lo.0 as usize).line;
+                    let end_line = Self::byte_to_position(&source, token.span.hi.0 as usize).line;
+                    if end_line > start_line {
+                        flush_comment_run(&mut comment_run, &mut ranges);
+                        ranges.push(FoldingRange {
+                            start_line,
+                            start_character: None,
+                            end_line,
+                            end_character: None,
+                            kind: Some(FoldingRangeKind::Comment),
+                            collapsed_text: None,
+                        });
+                    } else if let Some((rs, re)) = comment_run {
+                        if start_line == re + 1 {
+                            comment_run = Some((rs, start_line));
+                        } else {
+                            flush_comment_run(&mut comment_run, &mut ranges);
+                            comment_run = Some((start_line, start_line));
+                        }
+                    } else {
+                        comment_run = Some((start_line, start_line));
+                    }
+                }
+                TokenKind::Whitespace => {}
+                TokenKind::OpenBrace => {
+                    flush_comment_run(&mut comment_run, &mut ranges);
+                    let start_line = Self::byte_to_position(&source, token.span.lo.0 as usize).line;
+                    brace_stack.push(start_line);
+                }
+                TokenKind::CloseBrace => {
+                    flush_comment_run(&mut comment_run, &mut ranges);
+                    let end_line = Self::byte_to_position(&source, token.span.hi.0 as usize).line;
+                    if let Some(start_line) = brace_stack.pop() {
+                        if end_line > start_line {
+                            ranges.push(FoldingRange {
+                                start_line,
+                                start_character: None,
+                                end_line,
+                                end_character: None,
+                                kind: Some(FoldingRangeKind::Region),
+                                collapsed_text: None,
+                            });
+                        }
+                    }
+                }
+                _ => {
+                    flush_comment_run(&mut comment_run, &mut ranges);
+                }
+            }
+        }
+        flush_comment_run(&mut comment_run, &mut ranges);
+
+        ranges.sort_by_key(|r| (r.start_line, r.end_line));
+        Ok(Some(ranges))
     }
 
     async fn formatting(&self, params: DocumentFormattingParams) -> Result<Option<Vec<TextEdit>>> {
@@ -4761,5 +5004,196 @@ forge parse_url(u: str) -> int { give 0 }
             SymbolKind::TYPE_PARAMETER
         );
         assert_eq!(decl_kind_to_symbol_kind(None), SymbolKind::VARIABLE);
+    }
+    #[tokio::test]
+    async fn folding_range_document_highlight_and_std_semver_uuid_work() {
+        let backend = Backend::new(None);
+        let init = backend
+            .initialize(InitializeParams::default())
+            .await
+            .expect("initialize");
+        assert_eq!(
+            init.capabilities.document_highlight_provider,
+            Some(OneOf::Left(true))
+        );
+        assert_eq!(
+            init.capabilities.folding_range_provider,
+            Some(FoldingRangeProviderCapability::Simple(true))
+        );
+
+        let uri = Url::parse("file:///tmp/izel_v020_lsp_test.iz").expect("uri");
+        let source = "\
+// Header line 1
+// Header line 2
+
+// Separated comment
+/~ Block comment
+   line 2 ~/
+forge compute(v: int) -> int {
+    let ~total = v + 1;
+    total = total + 2;
+    total += 3;
+    given total == 6 {
+        give total;
+    }
+    give 0;
+}
+
+forge main() -> int {
+    let ok = semver_is_valid(\"1.2.3\");
+    let uv = uuid_version(\"550e8400-e29b-41d4-a716-446655440000\");
+    give compute(uv);
+}
+";
+        backend
+            .upsert_document(uri.clone(), source.to_string())
+            .await;
+
+        // Folding ranges: contiguous line comments, separated single-line comment, block comment, and multi-line brace blocks
+        let folds = backend
+            .folding_range(FoldingRangeParams {
+                text_document: TextDocumentIdentifier { uri: uri.clone() },
+                work_done_progress_params: Default::default(),
+                partial_result_params: Default::default(),
+            })
+            .await
+            .expect("folding_range")
+            .expect("some folds");
+        assert!(folds.iter().any(|f| f.start_line == 0
+            && f.end_line == 1
+            && f.kind == Some(FoldingRangeKind::Comment)));
+        assert!(folds.iter().any(|f| f.start_line == 4
+            && f.end_line == 5
+            && f.kind == Some(FoldingRangeKind::Comment)));
+        assert!(folds.iter().any(|f| f.start_line == 6
+            && f.end_line == 14
+            && f.kind == Some(FoldingRangeKind::Region)));
+        assert!(folds.iter().any(|f| f.start_line == 10
+            && f.end_line == 12
+            && f.kind == Some(FoldingRangeKind::Region)));
+
+        // Missing URI returns None for folding_range and document_highlight
+        let missing_uri = Url::parse("file:///tmp/izel_missing_v020.iz").expect("missing uri");
+        assert!(backend
+            .folding_range(FoldingRangeParams {
+                text_document: TextDocumentIdentifier {
+                    uri: missing_uri.clone(),
+                },
+                work_done_progress_params: Default::default(),
+                partial_result_params: Default::default(),
+            })
+            .await
+            .expect("folding missing")
+            .is_none());
+        assert!(backend
+            .document_highlight(DocumentHighlightParams {
+                text_document_position_params: TextDocumentPositionParams {
+                    text_document: TextDocumentIdentifier {
+                        uri: missing_uri.clone(),
+                    },
+                    position: Position::new(0, 0),
+                },
+                work_done_progress_params: Default::default(),
+                partial_result_params: Default::default(),
+            })
+            .await
+            .expect("highlight missing")
+            .is_none());
+
+        // Non-symbol position (blank line 2) returns None for document_highlight
+        assert!(backend
+            .document_highlight(DocumentHighlightParams {
+                text_document_position_params: TextDocumentPositionParams {
+                    text_document: TextDocumentIdentifier { uri: uri.clone() },
+                    position: Position::new(2, 0),
+                },
+                work_done_progress_params: Default::default(),
+                partial_result_params: Default::default(),
+            })
+            .await
+            .expect("highlight blank")
+            .is_none());
+
+        // Document highlight on `total` (line 7, col 10): 3 WRITE (`let ~total`, `total =`, `total +=`) + 3 READ (`total + 2`, `total == 6`, `give total`)
+        let highlights = backend
+            .document_highlight(DocumentHighlightParams {
+                text_document_position_params: TextDocumentPositionParams {
+                    text_document: TextDocumentIdentifier { uri: uri.clone() },
+                    position: Position::new(7, 10),
+                },
+                work_done_progress_params: Default::default(),
+                partial_result_params: Default::default(),
+            })
+            .await
+            .expect("document_highlight")
+            .expect("some highlights");
+        assert_eq!(highlights.len(), 6);
+        let write_count = highlights
+            .iter()
+            .filter(|h| h.kind == Some(DocumentHighlightKind::WRITE))
+            .count();
+        let read_count = highlights
+            .iter()
+            .filter(|h| h.kind == Some(DocumentHighlightKind::READ))
+            .count();
+        assert_eq!(write_count, 3);
+        assert_eq!(read_count, 3);
+
+        // Hover on std/semver and std/uuid builtins
+        let sv_hover = backend
+            .hover(HoverParams {
+                text_document_position_params: TextDocumentPositionParams {
+                    text_document: TextDocumentIdentifier { uri: uri.clone() },
+                    position: Position::new(17, 15),
+                },
+                work_done_progress_params: Default::default(),
+            })
+            .await
+            .expect("hover semver")
+            .expect("some hover semver");
+        let sv_text = format!("{:?}", sv_hover.contents);
+        assert!(sv_text.contains("semver_is_valid") && sv_text.contains("std/semver"));
+
+        let uu_hover = backend
+            .hover(HoverParams {
+                text_document_position_params: TextDocumentPositionParams {
+                    text_document: TextDocumentIdentifier { uri: uri.clone() },
+                    position: Position::new(18, 15),
+                },
+                work_done_progress_params: Default::default(),
+            })
+            .await
+            .expect("hover uuid")
+            .expect("some hover uuid");
+        let uu_text = format!("{:?}", uu_hover.contents);
+        assert!(uu_text.contains("uuid_version") && uu_text.contains("std/uuid"));
+
+        // Verify all 19 new std/semver & std/uuid signatures are registered
+        for sym in [
+            "semver_is_valid",
+            "semver_major",
+            "semver_minor",
+            "semver_patch",
+            "semver_prerelease_offset",
+            "semver_has_prerelease",
+            "semver_build_offset",
+            "semver_has_build",
+            "semver_compare",
+            "semver_is_compatible",
+            "uuid_is_valid",
+            "uuid_is_compact_valid",
+            "uuid_is_nil",
+            "uuid_is_max",
+            "uuid_version",
+            "uuid_variant",
+            "uuid_byte_at",
+            "uuid_eq",
+            "uuid_compare",
+        ] {
+            assert!(
+                BUILTIN_STD_SIGNATURES.iter().any(|(name, _)| *name == sym),
+                "missing BUILTIN_STD_SIGNATURES entry: {sym}"
+            );
+        }
     }
 }
