@@ -322,6 +322,14 @@ impl TypeChecker {
 
         // Pass 3: Verify any delayed generic weave bounds now that type vars are unified.
         self.check_pending_bounds();
+
+        // Pass 4: Ensure every emitted diagnostic carries a structured E0xxx code.
+        for diag in &mut self.diagnostics {
+            if diag.code.is_none() {
+                let code = izel_diagnostics::infer_error_code(&diag.message);
+                diag.code = Some(code.to_string());
+            }
+        }
     }
 
     fn check_item(&mut self, item: &ast::Item) {

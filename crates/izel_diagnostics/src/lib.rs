@@ -1,4 +1,5 @@
-//! Types and utilities for high-fidelity error reporting.
+//! Types and utilities for high-fidelity error reporting, structured diagnostic codes,
+//! and machine-applicable fixits.
 
 use codespan_reporting::diagnostic::{Diagnostic as CsDiagnostic, Label as CsLabel};
 pub use codespan_reporting::diagnostic::{LabelStyle, Severity};
@@ -7,12 +8,397 @@ use izel_span::Span;
 pub type Diagnostic = CsDiagnostic<izel_span::SourceId>;
 pub type Label = CsLabel<izel_span::SourceId>;
 
+/// Broad compiler phase / category for a structured diagnostic code.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum DiagnosticCategory {
+    Lexer,
+    Parser,
+    Resolver,
+    TypeChecker,
+    BorrowChecker,
+    Lint,
+}
+
+impl DiagnosticCategory {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Lexer => "lexer",
+            Self::Parser => "parser",
+            Self::Resolver => "resolver",
+            Self::TypeChecker => "typeck",
+            Self::BorrowChecker => "borrow",
+            Self::Lint => "lint",
+        }
+    }
+}
+
+/// Metadata entry for a stable `E0xxx` or `W0xxx` diagnostic code.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct DiagnosticCode {
+    pub code: &'static str,
+    pub title: &'static str,
+    pub category: DiagnosticCategory,
+    pub explanation: &'static str,
+}
+
+/// Complete catalog of stable Izel compiler error (`E0xxx`) and lint warning (`W0xxx`) codes.
+pub const DIAGNOSTIC_CATALOG: &[DiagnosticCode] = &[
+    // Lexer errors (E0001..E0009)
+    DiagnosticCode {
+        code: "E0001",
+        title: "Unterminated string literal",
+        category: DiagnosticCategory::Lexer,
+        explanation: "A string literal was opened with `\"` but reached the end of the file before a closing `\"`. Add the missing closing quote or escape embedded quotes with `\\\"`.",
+    },
+    DiagnosticCode {
+        code: "E0002",
+        title: "Invalid numeric literal",
+        category: DiagnosticCategory::Lexer,
+        explanation: "A numeric literal contained invalid digits, radix prefix, or suffix. Check integer/float syntax (e.g., `42`, `0xff`, `3.14`).",
+    },
+    DiagnosticCode {
+        code: "E0003",
+        title: "Unknown token or character",
+        category: DiagnosticCategory::Lexer,
+        explanation: "The lexer encountered a character or symbol sequence that is not valid in Izel source code.",
+    },
+    // Parser errors (E0101..E0109)
+    DiagnosticCode {
+        code: "E0101",
+        title: "Unexpected token",
+        category: DiagnosticCategory::Parser,
+        explanation: "The parser encountered a token that is not valid in this grammatical position. Check for missing semicolons, braces, or keywords.",
+    },
+    DiagnosticCode {
+        code: "E0102",
+        title: "Expected expression",
+        category: DiagnosticCategory::Parser,
+        explanation: "An expression was expected here, such as a literal, identifier, call, or block.",
+    },
+    DiagnosticCode {
+        code: "E0103",
+        title: "Expected type annotation",
+        category: DiagnosticCategory::Parser,
+        explanation: "A type annotation (such as `i64`, `str`, `bool`, or a named `shape`) was expected here.",
+    },
+    DiagnosticCode {
+        code: "E0104",
+        title: "Invalid contract annotation",
+        category: DiagnosticCategory::Parser,
+        explanation: "A `@requires`, `@ensures`, or `@invariant` contract clause is malformed or missing its boolean predicate.",
+    },
+    // Resolver errors (E0201..E0209)
+    DiagnosticCode {
+        code: "E0201",
+        title: "Unresolved symbol",
+        category: DiagnosticCategory::Resolver,
+        explanation: "The referenced identifier could not be resolved in the current scope. Check spelling or import the module with `draw`.",
+    },
+    DiagnosticCode {
+        code: "E0202",
+        title: "Duplicate definition",
+        category: DiagnosticCategory::Resolver,
+        explanation: "Another item with the same name is already defined in this scope.",
+    },
+    DiagnosticCode {
+        code: "E0203",
+        title: "Unresolved module import",
+        category: DiagnosticCategory::Resolver,
+        explanation: "The module referenced by `draw` could not be found in the project or standard library.",
+    },
+    // Typechecker errors (E0301..E0310)
+    DiagnosticCode {
+        code: "E0301",
+        title: "Type mismatch",
+        category: DiagnosticCategory::TypeChecker,
+        explanation: "An expression's inferred type does not match the expected type required by its context, assignment, or parameter.",
+    },
+    DiagnosticCode {
+        code: "E0302",
+        title: "Undefined variable or function",
+        category: DiagnosticCategory::TypeChecker,
+        explanation: "The variable, function (`forge`), or type name is not defined in the current lexical scope or imported modules.",
+    },
+    DiagnosticCode {
+        code: "E0303",
+        title: "Argument count mismatch",
+        category: DiagnosticCategory::TypeChecker,
+        explanation: "A function call supplied a different number of arguments than declared in the `forge` signature.",
+    },
+    DiagnosticCode {
+        code: "E0304",
+        title: "Invalid operator for operand types",
+        category: DiagnosticCategory::TypeChecker,
+        explanation: "A unary or binary operator cannot be applied to operands of the given types.",
+    },
+    DiagnosticCode {
+        code: "E0305",
+        title: "Return type mismatch",
+        category: DiagnosticCategory::TypeChecker,
+        explanation: "The value returned via `give` or tail expression does not match the `forge`'s declared return type.",
+    },
+    DiagnosticCode {
+        code: "E0306",
+        title: "Unknown shape field or type",
+        category: DiagnosticCategory::TypeChecker,
+        explanation: "A field access, literal, or pattern referenced a field or `shape` that does not exist.",
+    },
+    DiagnosticCode {
+        code: "E0307",
+        title: "Effect violation",
+        category: DiagnosticCategory::TypeChecker,
+        explanation: "A `forge` performed an effectful operation (such as `io`, `net`, `fs`, or `alloc`) that is not listed in its `!effect` clause.",
+    },
+    DiagnosticCode {
+        code: "E0308",
+        title: "Contract verification error",
+        category: DiagnosticCategory::TypeChecker,
+        explanation: "A `@requires`, `@ensures`, or `@invariant` predicate did not typecheck as `bool` or failed static verification.",
+    },
+    DiagnosticCode {
+        code: "E0309",
+        title: "Witness or refinement check error",
+        category: DiagnosticCategory::TypeChecker,
+        explanation: "A witness proof or refinement type constraint could not be satisfied.",
+    },
+    DiagnosticCode {
+        code: "E0310",
+        title: "Generic or weave constraint error",
+        category: DiagnosticCategory::TypeChecker,
+        explanation: "A generic type argument, `weave` implementation, or associated type does not satisfy the required bounds.",
+    },
+    // Borrow checker errors (E0401..E0404)
+    DiagnosticCode {
+        code: "E0401",
+        title: "Use of moved value",
+        category: DiagnosticCategory::BorrowChecker,
+        explanation: "A value was moved out of a binding and then used again. Borrow it instead or clone it before moving.",
+    },
+    DiagnosticCode {
+        code: "E0402",
+        title: "Conflicting borrow",
+        category: DiagnosticCategory::BorrowChecker,
+        explanation: "A value cannot be borrowed mutably while another active mutable or immutable borrow exists.",
+    },
+    DiagnosticCode {
+        code: "E0403",
+        title: "Assignment to immutable binding",
+        category: DiagnosticCategory::BorrowChecker,
+        explanation: "Attempted to mutate a binding that was not declared mutable (`var` / `let mut`).",
+    },
+    DiagnosticCode {
+        code: "E0404",
+        title: "Escaping zone reference",
+        category: DiagnosticCategory::BorrowChecker,
+        explanation: "A reference allocated inside a `zone` arena cannot escape the lifetime of that `zone` block.",
+    },
+    // Linter warnings (W0001..W0011)
+    DiagnosticCode {
+        code: "W0001",
+        title: "Non-snake_case forge name",
+        category: DiagnosticCategory::Lint,
+        explanation: "By convention, `forge` function names in Izel use `snake_case` (e.g., `compute_sum` rather than `computeSum`).",
+    },
+    DiagnosticCode {
+        code: "W0002",
+        title: "Empty forge body",
+        category: DiagnosticCategory::Lint,
+        explanation: "A `forge` body contains no statements or tail expression. Remove it or implement its body.",
+    },
+    DiagnosticCode {
+        code: "W0003",
+        title: "Non-PascalCase type name",
+        category: DiagnosticCategory::Lint,
+        explanation: "Type declarations (`shape`, `scroll`, `weave`, `dual`) should start with an uppercase letter in `PascalCase`.",
+    },
+    DiagnosticCode {
+        code: "W0004",
+        title: "Duplicate parameter name",
+        category: DiagnosticCategory::Lint,
+        explanation: "A `forge` declares two parameters with the same name, shadowing the earlier parameter.",
+    },
+    DiagnosticCode {
+        code: "W0005",
+        title: "Empty zone block",
+        category: DiagnosticCategory::Lint,
+        explanation: "A `zone` arena block has an empty body and performs no allocations or work.",
+    },
+    DiagnosticCode {
+        code: "W0006",
+        title: "Redundant self-assignment",
+        category: DiagnosticCategory::Lint,
+        explanation: "Assigning a variable to itself (`x = x`) has no effect and is usually a typo.",
+    },
+    DiagnosticCode {
+        code: "W0007",
+        title: "Unreachable statement after `give`",
+        category: DiagnosticCategory::Lint,
+        explanation: "Statements placed after an unconditional `give` expression can never execute.",
+    },
+    DiagnosticCode {
+        code: "W0008",
+        title: "Redundant boolean literal comparison",
+        category: DiagnosticCategory::Lint,
+        explanation: "Comparing a boolean expression directly to `true` or `false` (e.g., `flag == true`) can be simplified to `flag` or `!flag`.",
+    },
+    DiagnosticCode {
+        code: "W0009",
+        title: "Unused local variable",
+        category: DiagnosticCategory::Lint,
+        explanation: "A local variable was bound with `let` but never read. Prefix its name with `_` if intentionally unused.",
+    },
+    DiagnosticCode {
+        code: "W0010",
+        title: "Dead or duplicate import",
+        category: DiagnosticCategory::Lint,
+        explanation: "A `draw` import is duplicated or never referenced in this module. Remove the unused `draw` statement.",
+    },
+    DiagnosticCode {
+        code: "W0011",
+        title: "Over-specified effect clause",
+        category: DiagnosticCategory::Lint,
+        explanation: "A `forge` declares an effect in its `!effect` clause that is not exercised by any operation in its body.",
+    },
+];
+
+/// Look up a diagnostic code entry by its stable identifier (e.g. `"E0301"`, `"W0009"`).
+pub fn lookup_code(code: &str) -> Option<&'static DiagnosticCode> {
+    DIAGNOSTIC_CATALOG.iter().find(|entry| entry.code == code)
+}
+
+/// Infer a stable `E0xxx` diagnostic code from an untagged compiler error message.
+pub fn infer_error_code(msg: &str) -> &'static str {
+    let lower = msg.to_ascii_lowercase();
+    if lower.contains("moved") || lower.contains("use after move") {
+        "E0401"
+    } else if lower.contains("borrow") || lower.contains("aliased") {
+        "E0402"
+    } else if lower.contains("immutable") {
+        "E0403"
+    } else if lower.contains("zone") && lower.contains("escape") {
+        "E0404"
+    } else if lower.contains("effect") || lower.contains("using(") || lower.contains("using (") {
+        "E0307"
+    } else if lower.contains("contract")
+        || lower.contains("@requires")
+        || lower.contains("@ensures")
+    {
+        "E0308"
+    } else if lower.contains("witness") || lower.contains("refinement") {
+        "E0309"
+    } else if lower.contains("generic") || lower.contains("weave") || lower.contains("trait") {
+        "E0310"
+    } else if lower.contains("argument")
+        || lower.contains("arity")
+        || lower.contains("expects") && lower.contains("arg")
+    {
+        "E0303"
+    } else if lower.contains("return") || lower.contains("give") {
+        "E0305"
+    } else if lower.contains("field") || lower.contains("shape") || lower.contains("variant") {
+        "E0306"
+    } else if lower.contains("operator") || lower.contains("binary") || lower.contains("unary") {
+        "E0304"
+    } else if lower.contains("undefined")
+        || lower.contains("unknown identifier")
+        || lower.contains("not found")
+        || lower.contains("unresolved")
+    {
+        "E0302"
+    } else if lower.contains("duplicate") {
+        "E0202"
+    } else if lower.contains("unterminated string") {
+        "E0001"
+    } else if lower.contains("unexpected token") {
+        "E0101"
+    } else {
+        "E0301"
+    }
+}
+
+/// A single byte-span replacement edit within a source file.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TextEdit {
+    pub span: Span,
+    pub replacement: String,
+}
+
+/// A machine-applicable fixit consisting of one or more non-overlapping [`TextEdit`]s.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Fixit {
+    pub title: String,
+    pub code: String,
+    pub edits: Vec<TextEdit>,
+    pub is_preferred: bool,
+}
+
+impl Fixit {
+    pub fn single(
+        title: impl Into<String>,
+        code: impl Into<String>,
+        span: Span,
+        replacement: impl Into<String>,
+    ) -> Self {
+        Self {
+            title: title.into(),
+            code: code.into(),
+            edits: vec![TextEdit {
+                span,
+                replacement: replacement.into(),
+            }],
+            is_preferred: true,
+        }
+    }
+
+    pub fn multi(title: impl Into<String>, code: impl Into<String>, edits: Vec<TextEdit>) -> Self {
+        Self {
+            title: title.into(),
+            code: code.into(),
+            edits,
+            is_preferred: true,
+        }
+    }
+}
+
+/// Apply a [`Fixit`] to `source`, returning the updated source text.
+/// Edits are sorted in descending byte-offset order so multi-edit fixits preserve spans.
+/// Out-of-bounds or overlapping edits are safely skipped.
+pub fn apply_fixit(source: &str, fixit: &Fixit) -> String {
+    let mut edits = fixit.edits.clone();
+    edits.sort_by_key(|a| std::cmp::Reverse(a.span.lo.0));
+
+    let mut out = source.to_string();
+    let mut last_lo = usize::MAX;
+    for edit in edits {
+        let lo = edit.span.lo.0 as usize;
+        let hi = edit.span.hi.0 as usize;
+        if lo <= hi
+            && hi <= out.len()
+            && hi <= last_lo
+            && out.is_char_boundary(lo)
+            && out.is_char_boundary(hi)
+        {
+            out.replace_range(lo..hi, &edit.replacement);
+            last_lo = lo;
+        }
+    }
+    out
+}
+
 pub fn error(msg: impl Into<String>) -> Diagnostic {
     Diagnostic::error().with_message(msg)
 }
 
+pub fn error_with_code(code: impl Into<String>, msg: impl Into<String>) -> Diagnostic {
+    Diagnostic::error().with_code(code).with_message(msg)
+}
+
 pub fn warning(msg: impl Into<String>) -> Diagnostic {
     Diagnostic::warning().with_message(msg)
+}
+
+pub fn warning_with_code(code: impl Into<String>, msg: impl Into<String>) -> Diagnostic {
+    Diagnostic::warning().with_code(code).with_message(msg)
 }
 
 pub fn note(msg: impl Into<String>) -> Diagnostic {

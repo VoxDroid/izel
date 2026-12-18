@@ -55,7 +55,8 @@ fn parse_fmt_subcommand() {
     let opts = SessionOptions::parse_from(["izelc", "fmt", "examples/hello.iz"]);
 
     match opts.command {
-        Some(Command::Fmt { input }) => {
+        Some(Command::Fmt { input, check }) => {
+            assert!(!check);
             assert_eq!(input, PathBuf::from("examples/hello.iz"));
         }
         other => panic!("expected fmt subcommand, got {:?}", other),
@@ -71,6 +72,7 @@ fn session_wraps_options_without_mutation() {
         emit: Some("llvm-ir".to_string()),
         opt: "3".to_string(),
         debug: false,
+        explain: None,
         no_std: false,
         check_effects: true,
         run: false,
@@ -100,4 +102,20 @@ fn session_wraps_options_without_mutation() {
     assert_eq!(session.options.error_format.as_deref(), Some("human"));
     assert_eq!(session.options.edition, "2025");
     assert!(matches!(session.options.command, Some(Command::Lsp)));
+}
+
+#[test]
+fn parses_short_debug_explain_and_fmt_check() {
+    let opts = SessionOptions::parse_from(["izelc", "-g", "--explain", "E0301"]);
+    assert!(opts.debug);
+    assert_eq!(opts.explain.as_deref(), Some("E0301"));
+
+    let fmt_check = SessionOptions::parse_from(["izelc", "fmt", "--check", "demo.iz"]);
+    match fmt_check.command {
+        Some(Command::Fmt { input, check }) => {
+            assert_eq!(input, PathBuf::from("demo.iz"));
+            assert!(check);
+        }
+        other => panic!("expected Fmt command, got {:?}", other),
+    }
 }

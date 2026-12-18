@@ -1,6 +1,6 @@
 # Izel Roadmap to `v0.28.0` & `v1.0.0-rc1`
 
-**Current Milestone:** `v0.25.0` (Implementation Complete — Pending Adversarial Audit & Release)
+**Current Milestone:** `v0.26.0` (Implementation Complete — Pending Adversarial Audit & Release)
 **Last Updated:** 2026-12-18
 **Repository:** [VoxDroid/izel](https://github.com/VoxDroid/izel)
 
@@ -16,8 +16,8 @@ This document monitors and tracks Izel's progression from the `v0.23.0` baseline
 | **`v0.22.0`** | `std/datetime`, `std/ip`, MIR SCCP, Call Hierarchy, Stage-3 48/48 | **Shipped** | 24 std modules · 48/48 Stage-3 · 19 WASM presets |
 | **`v0.23.0`** | `std/regex`, `std/crypto`, MIR Jump Threading, TypeDef/Impl LSP, Stage-3 52/52 | **Shipped** | 26 std modules · 52/52 Stage-3 · 21 WASM presets |
 | **`v0.24.0`** | OS/Systems Stdlib (`std/args`, `std/process`), Native `@test` Runner, `-O0` vs `-O2` Differential Suite, LSP Auto-Import Quick Fixes, Stage-3 56/56 | **Shipped** | 28 std modules · 56/56 Stage-3 · 10/10 diff-opt · 23/23 WASM presets · PR #92 |
-| **`v0.25.0`** | Systems & Networking Runtime (`std/fs` expansion, `std/net` TCP/UDP, `std/sync` Atomics/Mutex/Channels, `std/thread`), Stage-3 60/60, WASM 26/26 | **Implemented (In Audit)** | 31 std modules · 44 C-ABI intrinsics · 60/60 Stage-3 · 26/26 WASM presets |
-| **`v0.26.0`** | Debugger & Diagnostics (`DWARF` debuginfo in LLVM IR, `izel fmt` / `izel lint` polish, structured error codes + fixits) | **Planned** | Source-level GDB/LLDB stepping · diagnostic code catalog · LSP fixit coverage |
+| **`v0.25.0`** | Systems & Networking Runtime (`std/fs` expansion, `std/net` TCP/UDP, `std/sync` Atomics/Mutex/Channels, `std/thread`), Stage-3 60/60, WASM 26/26 | **Shipped** | 31 std modules · 44 C-ABI intrinsics · 60/60 Stage-3 · 26/26 WASM presets · PR #94 |
+| **`v0.26.0`** | Debugger & Diagnostics (`DWARF` debuginfo in LLVM IR, `izel fmt --check` / `izel lint` polish, structured `E0xxx`/`W0xxx` codes + multi-edit LSP fixits) | **Implemented (In Audit)** | DWARF v4 `-g` · 35-code catalog · W0001–W0011 lints · 27/27 WASM presets |
 | **`v0.27.0`** | Package Registry, Lockfile Security & Incremental Compilation (`izel.lock` SHA-256 verification, incremental MIR/object cache, `izel bench`) | **Planned** | Reproducible lockfile hashing · incremental rebuilds · native benchmark harness |
 | **`v0.28.0`** | Language Freeze, Spec Conformance Suite & Pre-`1.0` Hardening (full normative spec matrix, fuzzing corpus, cross-platform CI x86_64/arm64, Stage-3 parity audit) | **Planned** | 100% normative spec tests · fuzzing zero-crash gate · release-candidate readiness (`v1.0.0-rc1`) |
 
@@ -47,19 +47,20 @@ This document monitors and tracks Izel's progression from the `v0.23.0` baseline
 
 ---
 
-### `v0.25.0` — Systems, Filesystem, Networking & Concurrency Runtime (`Implemented — In Audit`)
+### `v0.25.0` — Systems, Filesystem, Networking & Concurrency Runtime (`Shipped`)
 - [x] **`std/fs` Expansion (`+11` helpers)**: `fs_mkdir_all`, `fs_remove_dir_all` (with empty/root/`.`/`..` guards), `fs_rename`, `fs_copy`, `fs_file_size`, `fs_is_dir`, `fs_is_file`, `fs_mtime_secs`, `fs_temp_dir`, `fs_free_str`, and `fs_is_ok` backed by safe C-ABI intrinsics.
 - [x] **`std/net` TCP & UDP Networking (`17` public functions)**: Loopback-tested TCP listener/accept/connect/connect_port/read/write/close and UDP bind/send_to/send_to_port/recv/close with bounded timeouts and lock-drop-before-I/O handle registries.
 - [x] **`std/sync` & `std/thread` (`15` + `6` public functions)**: SeqCst atomic `i64` (`new`/`load`/`store`/`fetch_add`/`cas`/`free`), deadlock-free mutex cells, MPSC channels with timeout, and OS thread inspection/yield/sleep/worker `thread_spawn_add` + `thread_join` (`28 → 31` live `std/` modules).
 - [x] **Stage-3 60/60, LSP 49 Signatures & WASM 26/26 Parity**: Stage-3 fixed-point bootstrap (`stage3.ll == stage4.ll == stage5.ll`, SHA-256 `dfac586d190e5c69dca778c0fe851230bb0876c9952643e5829c7807cb781372`) + `60/60 PASS`; 49 new LSP signatures + auto-import quick-fixes; deterministic browser-sandboxed WASM shims (**23/23** Rust unit tests + **26/26** Node.js ESM presets PASS).
-- [ ] **10-Agent Deep Adversarial Audit + 10×10 Unanimous Peer-Review Matrix (`100/100 APPROVE`)** before release tagging and `gh-pages` sync.
+- [x] **10-Agent Deep Adversarial Audit + 10×10 Unanimous Peer-Review Matrix (`100/100 APPROVE`)** — merged in PR #94, GPG-tagged `v0.25.0`, synced to `gh-pages` (PR #96), and backed up to Google Drive.
 
 ---
 
-### `v0.26.0` — Debugger Integration, Diagnostics & Formatter Polish (`Planned`)
-- [ ] **DWARF Debug Information (`izelc -g`)**: Emit LLVM `DIBuilder` compile units, subprograms, and source-line debug locations so GDB/LLDB can step through compiled Izel binaries with variable inspection.
-- [ ] **Structured Diagnostic Catalog & Machine-Applicable Fixits**: Assign stable `E0xxx`/`W0xxx` codes to all lexer, parser, resolver, typechecker, and borrow/effect diagnostics; expose multi-edit LSP quick fixes.
-- [ ] **Formatter & Linter (`izel fmt --check`, `izel lint`)**: Idempotent AST-preserving formatter checks and unused-variable / dead-import / effect-over-specification lints.
+### `v0.26.0` — Debugger Integration, Diagnostics & Formatter Polish (`Implemented — In Audit`)
+- [x] **DWARF Debug Information (`izelc -g`)**: Implemented LLVM 17 `DIBuilder` `DebugEmitter` (`DICompileUnit`, `DISubprogram`, `DILocation`, `DILocalVariable` via `llvm.dbg.declare`, DWARF v4 / Debug Info v3 flags) verified via LLVM IR and ELF `.debug_info`/`.debug_line` object emission tests.
+- [x] **Structured Diagnostic Catalog & Machine-Applicable Fixits**: Implemented 35-code `DIAGNOSTIC_CATALOG` (`E0001`–`E0404`, `W0001`–`W0011`), `izelc --explain <CODE>`, JSON error code output, and token-accurate multi-edit `Fixit`s exposed in `izel_lsp` `textDocument/codeAction`.
+- [x] **Formatter & Linter (`izel fmt --check`, `izelc fmt --check`, `izel lint`)**: Fixed `!effect` clause spacing for strict formatter idempotency; added `UnusedVariableLint` (`W0009`), `DeadImportLint` (`W0010`), and `OverSpecifiedEffectLint` (`W0011`); exported `format_izel`/`lint_izel`/`explain_code` in WASM playground (`27/27` presets PASS).
+- [ ] **10-Agent Deep Adversarial Audit + 10×10 Unanimous Peer-Review Matrix (`100/100 APPROVE`)** before release tagging and `gh-pages` sync.
 
 ---
 

@@ -20,6 +20,24 @@ fn main() -> Result<()> {
     let options = SessionOptions::parse();
     let session = Session::new(options);
 
+    if let Some(code) = &session.options.explain {
+        if let Some(entry) = izel_diagnostics::lookup_code(code) {
+            println!(
+                "{} [{}]: {}",
+                entry.code,
+                entry.category.as_str(),
+                entry.title
+            );
+            println!();
+            println!("{}", entry.explanation);
+            return Ok(());
+        }
+        anyhow::bail!(
+            "Unknown diagnostic code '{}'. Try e.g. E0301 or W0009.",
+            code
+        );
+    }
+
     if !matches!(
         session.options.command,
         Some(izel_session::Command::Lsp | izel_session::Command::Fmt { .. })
@@ -31,10 +49,16 @@ fn main() -> Result<()> {
 
     if let Some(cmd) = &session.options.command {
         match cmd {
-            izel_session::Command::Fmt { input } => {
+            izel_session::Command::Fmt { input, check } => {
                 let source = std::fs::read_to_string(input)?;
                 let formatted = izel_fmt::format_source(&source);
-                println!("{}", formatted);
+                if *check {
+                    if source != formatted {
+                        anyhow::bail!("formatting check failed for {}", input.display());
+                    }
+                    return Ok(());
+                }
+                print!("{}", formatted);
                 return Ok(());
             }
             izel_session::Command::Lsp => {
@@ -179,7 +203,10 @@ fn main() -> Result<()> {
         let diags = manager.run(&ast);
         let rendered = diags
             .iter()
-            .map(|d| format!("warning: {}", d.message))
+            .map(|d| match &d.code {
+                Some(code) => format!("warning[{}]: {}", code, d.message),
+                None => format!("warning: {}", d.message),
+            })
             .collect::<Vec<_>>()
             .join("\n");
         emit_output(&session, &rendered, Some("Lint"))?;
@@ -231,6 +258,10 @@ fn main() -> Result<()> {
         let mut source_map = izel_span::SourceMap::default();
         source_map.add(input_path.to_string_lossy().to_string(), source.clone());
         for diag in &typeck.diagnostics {
+            let code = diag
+                .code
+                .as_deref()
+                .unwrap_or_else(|| izel_diagnostics::infer_error_code(&diag.message));
             if json_mode {
                 let escaped = diag
                     .message
@@ -239,9 +270,17 @@ fn main() -> Result<()> {
                     .replace('\n', "\\n")
                     .replace('\r', "\\r")
                     .replace('\t', "\\t");
-                eprintln!("{{\"severity\":\"error\",\"message\":\"{}\"}}", escaped);
+                eprintln!(
+                    "{{\"severity\":\"error\",\"code\":\"{}\",\"message\":\"{}\"}}",
+                    code, escaped
+                );
             } else {
-                izel_diagnostics::emit(&source_map, diag);
+                let tagged = if diag.code.is_some() {
+                    diag.clone()
+                } else {
+                    diag.clone().with_code(code)
+                };
+                izel_diagnostics::emit(&source_map, &tagged);
             }
         }
         std::process::exit(1);
@@ -379,6 +418,24 @@ fn main() -> Result<()> {
     println!("Generating LLVM IR...");
     let context = inkwell::context::Context::create();
     let mut codegen = izel_codegen::Codegen::new(&context, "main", &source);
+    if session.options.debug {
+        let filename = input_path
+            .file_name()
+            .and_then(|s| s.to_str())
+            .unwrap_or("main.iz");
+        let directory = input_path
+            .parent()
+            .and_then(|p| {
+                let s = p.to_str()?;
+                if s.is_empty() {
+                    None
+                } else {
+                    Some(s)
+                }
+            })
+            .unwrap_or(".");
+        codegen.enable_debug_info(filename, directory, session.options.opt != "0");
+    }
     if session.options.test && session.options.output.is_some() {
         anyhow::bail!("--test (JIT) cannot be combined with -o/--output");
     }

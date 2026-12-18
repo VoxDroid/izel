@@ -1,0 +1,294 @@
+//! DWARF debug information emission via LLVM `DIBuilder` (`izelc -g`).
+
+use inkwell::basic_block::BasicBlock as LlvmBasicBlock;
+use inkwell::context::Context;
+use inkwell::debug_info::{
+    AsDIScope, DICompileUnit, DIFile, DIFlags, DIFlagsConstants, DILocation, DISubprogram, DIType,
+    DWARFEmissionKind, DWARFSourceLanguage, DebugInfoBuilder,
+};
+use inkwell::module::{FlagBehavior, Module};
+use inkwell::values::{FunctionValue, PointerValue};
+use izel_mir::{Local, MirBody};
+use izel_typeck::type_system::{PrimType, Type};
+use std::collections::HashMap;
+
+// Standard DWARF base-type encoding constants (DW_ATE_*).
+const DW_ATE_BOOLEAN: u32 = 0x02;
+const DW_ATE_FLOAT: u32 = 0x04;
+const DW_ATE_SIGNED: u32 = 0x05;
+const DW_ATE_UNSIGNED: u32 = 0x07;
+
+/// Manages LLVM `DIBuilder` state for a single Izel compilation unit.
+pub struct DebugEmitter<'ctx> {
+    pub dibuilder: DebugInfoBuilder<'ctx>,
+    pub compile_unit: DICompileUnit<'ctx>,
+    pub file: DIFile<'ctx>,
+    pub is_optimized: bool,
+}
+
+impl<'ctx> DebugEmitter<'ctx> {
+    /// Initialize DWARF debug info metadata and module flags on `module`.
+    pub fn new(
+        context: &'ctx Context,
+        module: &Module<'ctx>,
+        filename: &str,
+        directory: &str,
+        is_optimized: bool,
+    ) -> Self {
+        let i32_type = context.i32_type();
+        module.add_basic_value_flag(
+            "Debug Info Version",
+            FlagBehavior::Warning,
+            i32_type.const_int(3, false),
+        );
+        module.add_basic_value_flag(
+            "Dwarf Version",
+            FlagBehavior::Warning,
+            i32_type.const_int(4, false),
+        );
+
+        let (dibuilder, compile_unit) = module.create_debug_info_builder(
+            true,
+            DWARFSourceLanguage::Rust,
+            filename,
+            directory,
+            "izelc 0.26.0",
+            is_optimized,
+            "",
+            0,
+            "",
+            DWARFEmissionKind::Full,
+            0,
+            false,
+            false,
+            "",
+            "",
+        );
+        let file = compile_unit.get_file();
+
+        Self {
+            dibuilder,
+            compile_unit,
+            file,
+            is_optimized,
+        }
+    }
+
+    /// Convert a byte offset in `source` to 1-indexed `(line, column)`.
+    pub fn line_col(source: &str, byte_offset: u32) -> (u32, u32) {
+        let mut clamped = (byte_offset as usize).min(source.len());
+        while clamped > 0 && !source.is_char_boundary(clamped) {
+            clamped -= 1;
+        }
+        let prefix = &source[..clamped];
+        let line = prefix.bytes().filter(|&b| b == b'\n').count() as u32 + 1;
+        let col = prefix
+            .rsplit('\n')
+            .next()
+            .map(|s| s.chars().count() as u32 + 1)
+            .unwrap_or(1);
+        (line, col)
+    }
+
+    /// Map an Izel [`Type`] to a DWARF [`DIType`]. Returns `None` for `void`.
+    pub fn di_type_for(&self, ty: &Type) -> Option<DIType<'ctx>> {
+        let basic = match ty {
+            Type::Prim(PrimType::Void) => return None,
+            Type::Prim(PrimType::Bool) => {
+                self.dibuilder
+                    .create_basic_type("bool", 8, DW_ATE_BOOLEAN, DIFlags::ZERO)
+            }
+            Type::Prim(PrimType::I8) => {
+                self.dibuilder
+                    .create_basic_type("i8", 8, DW_ATE_SIGNED, DIFlags::ZERO)
+            }
+            Type::Prim(PrimType::I16) => {
+                self.dibuilder
+                    .create_basic_type("i16", 16, DW_ATE_SIGNED, DIFlags::ZERO)
+            }
+            Type::Prim(PrimType::I32) => {
+                self.dibuilder
+                    .create_basic_type("i32", 32, DW_ATE_SIGNED, DIFlags::ZERO)
+            }
+            Type::Prim(PrimType::I64) => {
+                self.dibuilder
+                    .create_basic_type("i64", 64, DW_ATE_SIGNED, DIFlags::ZERO)
+            }
+            Type::Prim(PrimType::U8) => {
+                self.dibuilder
+                    .create_basic_type("u8", 8, DW_ATE_UNSIGNED, DIFlags::ZERO)
+            }
+            Type::Prim(PrimType::U16) => {
+                self.dibuilder
+                    .create_basic_type("u16", 16, DW_ATE_UNSIGNED, DIFlags::ZERO)
+            }
+            Type::Prim(PrimType::U32) => {
+                self.dibuilder
+                    .create_basic_type("u32", 32, DW_ATE_UNSIGNED, DIFlags::ZERO)
+            }
+            Type::Prim(PrimType::U64) => {
+                self.dibuilder
+                    .create_basic_type("u64", 64, DW_ATE_UNSIGNED, DIFlags::ZERO)
+            }
+            Type::Prim(PrimType::F32) => {
+                self.dibuilder
+                    .create_basic_type("f32", 32, DW_ATE_FLOAT, DIFlags::ZERO)
+            }
+            Type::Prim(PrimType::F64) => {
+                self.dibuilder
+                    .create_basic_type("f64", 64, DW_ATE_FLOAT, DIFlags::ZERO)
+            }
+            Type::Prim(PrimType::I128) => {
+                self.dibuilder
+                    .create_basic_type("i128", 128, DW_ATE_SIGNED, DIFlags::ZERO)
+            }
+            Type::Prim(PrimType::U128) => {
+                self.dibuilder
+                    .create_basic_type("u128", 128, DW_ATE_UNSIGNED, DIFlags::ZERO)
+            }
+            Type::Prim(PrimType::Str) => {
+                self.dibuilder
+                    .create_basic_type("str", 64, DW_ATE_UNSIGNED, DIFlags::ZERO)
+            }
+            _ => self
+                .dibuilder
+                .create_basic_type("izel_val", 64, DW_ATE_SIGNED, DIFlags::ZERO),
+        };
+        basic.ok().map(|b| b.as_type())
+    }
+
+    /// Create and attach a `DISubprogram` to `function`, returning the subprogram
+    /// and its entry `DILocation`.
+    #[allow(clippy::too_many_arguments)]
+    pub fn attach_function(
+        &self,
+        context: &'ctx Context,
+        function: FunctionValue<'ctx>,
+        izel_name: &str,
+        linkage_name: &str,
+        line: u32,
+        col: u32,
+        ret_type: &Type,
+        param_types: &[&Type],
+    ) -> (DISubprogram<'ctx>, DILocation<'ctx>) {
+        let di_ret = self.di_type_for(ret_type);
+        let di_params: Vec<DIType<'ctx>> = param_types
+            .iter()
+            .filter_map(|t| self.di_type_for(t))
+            .collect();
+        let subroutine_type =
+            self.dibuilder
+                .create_subroutine_type(self.file, di_ret, &di_params, DIFlags::ZERO);
+        let subprogram = self.dibuilder.create_function(
+            self.file.as_debug_info_scope(),
+            izel_name,
+            Some(linkage_name),
+            self.file,
+            line,
+            subroutine_type,
+            false,
+            true,
+            line,
+            DIFlags::PUBLIC,
+            self.is_optimized,
+        );
+        function.set_subprogram(subprogram);
+        let loc = self.dibuilder.create_debug_location(
+            context,
+            line,
+            col,
+            subprogram.as_debug_info_scope(),
+            None,
+        );
+        (subprogram, loc)
+    }
+
+    /// Emit `llvm.dbg.declare` metadata for function parameters and named locals.
+    #[allow(clippy::too_many_arguments)]
+    pub fn declare_locals(
+        &self,
+        context: &'ctx Context,
+        subprogram: DISubprogram<'ctx>,
+        line: u32,
+        col: u32,
+        param_count: usize,
+        body: &MirBody,
+        locals: &HashMap<Local, PointerValue<'ctx>>,
+        entry_bb: LlvmBasicBlock<'ctx>,
+    ) {
+        let scope = subprogram.as_debug_info_scope();
+        let loc = self
+            .dibuilder
+            .create_debug_location(context, line, col, scope, None);
+
+        for (idx, local_data) in body.locals.iter().enumerate() {
+            let Some(&ptr) = locals.get(&Local(idx)) else {
+                continue;
+            };
+            let Some(di_ty) = self.di_type_for(&local_data.ty) else {
+                continue;
+            };
+            if idx < param_count {
+                let name = if local_data.name.is_empty() {
+                    format!("arg{idx}")
+                } else {
+                    local_data.name.clone()
+                };
+                let var = self.dibuilder.create_parameter_variable(
+                    scope,
+                    &name,
+                    (idx + 1) as u32,
+                    self.file,
+                    line,
+                    di_ty,
+                    true,
+                    DIFlags::ZERO,
+                );
+                if let Some(term) = entry_bb.get_terminator() {
+                    self.dibuilder.insert_declare_before_instruction(
+                        ptr,
+                        Some(var),
+                        None,
+                        loc,
+                        term,
+                    );
+                } else {
+                    self.dibuilder
+                        .insert_declare_at_end(ptr, Some(var), None, loc, entry_bb);
+                }
+            } else if !local_data.name.is_empty()
+                && !local_data.name.starts_with("_tmp")
+                && !local_data.name.starts_with("tmp")
+                && !local_data.name.starts_with('_')
+            {
+                let var = self.dibuilder.create_auto_variable(
+                    scope,
+                    &local_data.name,
+                    self.file,
+                    line,
+                    di_ty,
+                    true,
+                    DIFlags::ZERO,
+                    0,
+                );
+                if let Some(term) = entry_bb.get_terminator() {
+                    self.dibuilder.insert_declare_before_instruction(
+                        ptr,
+                        Some(var),
+                        None,
+                        loc,
+                        term,
+                    );
+                } else {
+                    self.dibuilder
+                        .insert_declare_at_end(ptr, Some(var), None, loc, entry_bb);
+                }
+            }
+        }
+    }
+
+    /// Finalize all DWARF metadata in the compile unit.
+    pub fn finalize(&self) {
+        self.dibuilder.finalize();
+    }
+}

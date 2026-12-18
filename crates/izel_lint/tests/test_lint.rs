@@ -324,3 +324,197 @@ fn boolean_comparison_lint_reports_redundant_bool_checks() {
         "boolean_comparison"
     );
 }
+
+#[test]
+fn v026_unused_var_dead_import_overspecified_effect_and_multi_edit_fixits() {
+    use izel_ast_lower::Lowerer;
+    use izel_diagnostics::apply_fixit;
+    use izel_lexer::{Lexer, TokenKind};
+    use izel_lint::{collect_fixits, default_lint_manager};
+    use izel_parser::Parser;
+    use izel_span::SourceId;
+
+    let src = "\
+draw std/math;
+draw std/math;
+draw helper_mod;
+
+forge computeVal(x: i32) -> i32 !io {
+    let unused_tmp: i32 = 99;
+    give x + 1;
+}
+
+forge main() -> i32 {
+    give computeVal(41);
+}
+";
+    let mut lexer = Lexer::new(src, SourceId(0));
+    let mut tokens = Vec::new();
+    loop {
+        let tok = lexer.next_token();
+        let k = tok.kind;
+        tokens.push(tok);
+        if k == TokenKind::Eof {
+            break;
+        }
+    }
+    let mut parser = Parser::new(tokens, src.to_string());
+    let cst = parser.parse_source_file();
+    let ast = Lowerer::new(src).lower_module(&cst);
+
+    let diags = default_lint_manager().run(&ast);
+    let codes: Vec<&str> = diags.iter().filter_map(|d| d.code.as_deref()).collect();
+    assert!(codes.contains(&"W0001"), "expected W0001 in {:?}", codes);
+    assert!(codes.contains(&"W0009"), "expected W0009 in {:?}", codes);
+    assert!(codes.contains(&"W0010"), "expected W0010 in {:?}", codes);
+    assert!(codes.contains(&"W0011"), "expected W0011 in {:?}", codes);
+
+    let fixits = collect_fixits(&ast, src);
+    let rename = fixits
+        .iter()
+        .find(|f| f.code == "W0001")
+        .expect("expected W0001 multi-edit fixit");
+    assert_eq!(
+        rename.edits.len(),
+        2,
+        "should rename both declaration and call site"
+    );
+    let renamed = apply_fixit(src, rename);
+    assert!(renamed.contains("forge compute_val("));
+    assert!(renamed.contains("give compute_val(41);"));
+
+    let unused_fix = fixits
+        .iter()
+        .find(|f| f.code == "W0009")
+        .expect("expected W0009 fixit");
+    let prefixed = apply_fixit(src, unused_fix);
+    assert!(prefixed.contains("let _unused_tmp: i32 = 99;"));
+
+    let dead_imp_fix = fixits
+        .iter()
+        .find(|f| f.code == "W0010")
+        .expect("expected W0010 fixit");
+    let cleaned = apply_fixit(src, dead_imp_fix);
+    assert!(cleaned.len() < src.len());
+}
+
+#[test]
+fn v026_regression_type_only_imports_unsafe_alloc_and_fixit_safety() {
+    use izel_ast_lower::Lowerer;
+    use izel_lexer::{Lexer, TokenKind};
+    use izel_lint::{collect_fixits, default_lint_manager};
+    use izel_parser::Parser;
+    use izel_span::SourceId;
+
+    let parse_src = |src: &str| {
+        let mut lexer = Lexer::new(src, SourceId(0));
+        let mut tokens = Vec::new();
+        loop {
+            let tok = lexer.next_token();
+            let k = tok.kind;
+            tokens.push(tok);
+            if k == TokenKind::Eof {
+                break;
+            }
+        }
+        let mut parser = Parser::new(tokens, src.to_string());
+        let cst = parser.parse_source_file();
+        Lowerer::new(src).lower_module(&cst)
+    };
+
+    // 1. Type-only import should NOT trigger W0010 dead import
+    let type_only_src = "\
+draw my_types;
+shape Wrapper {
+    inner: my_types,
+}
+forge use_type(x: my_types) -> my_types {
+    give x;
+}
+";
+    let ast1 = parse_src(type_only_src);
+    let diags1 = default_lint_manager().run(&ast1);
+    assert!(
+        !diags1.iter().any(|d| d.code.as_deref() == Some("W0010")),
+        "type-only import must not trigger W0010: {:?}",
+        diags1
+    );
+
+    // 2. !unsafe with println (no raw block) MUST trigger W0011
+    let unsafe_src = "\
+forge bad_unsafe() -> i32 !unsafe {
+    println(\"hello\");
+    give 0;
+}
+";
+    let ast2 = parse_src(unsafe_src);
+    let diags2 = default_lint_manager().run(&ast2);
+    assert!(
+        diags2.iter().any(|d| d.code.as_deref() == Some("W0011")),
+        "!unsafe with println must trigger W0011: {:?}",
+        diags2
+    );
+
+    // 3. !alloc with heap-allocating fs_temp_dir / sync_mutex_new must NOT trigger W0011
+    let alloc_src = "\
+forge good_alloc() -> i32 !alloc {
+    let _d = fs_temp_dir();
+    let _m = sync_mutex_new(0);
+    give 0;
+}
+";
+    let ast3 = parse_src(alloc_src);
+    let diags3 = default_lint_manager().run(&ast3);
+    assert!(
+        !diags3.iter().any(|d| d.code.as_deref() == Some("W0011")),
+        "!alloc with fs_temp_dir/sync_mutex_new must not trigger W0011: {:?}",
+        diags3
+    );
+
+    // 4. W0001 fixit deduplication across wards and collision avoidance when target exists
+    let dedup_src = "\
+ward a {
+    forge MyHelper() -> i32 { give 1; }
+}
+ward b {
+    forge MyHelper() -> i32 { give 2; }
+}
+forge CollideName() -> i32 { give 3; }
+forge collide_name() -> i32 { give 4; }
+";
+    let ast4 = parse_src(dedup_src);
+    let fixits4 = collect_fixits(&ast4, dedup_src);
+    let w0001_titles: Vec<&str> = fixits4
+        .iter()
+        .filter(|f| f.code == "W0001")
+        .map(|f| f.title.as_str())
+        .collect();
+    assert_eq!(
+        w0001_titles
+            .iter()
+            .filter(|t| t.contains("MyHelper"))
+            .count(),
+        1,
+        "MyHelper must only produce one deduplicated W0001 fixit: {:?}",
+        w0001_titles
+    );
+    assert!(
+        !w0001_titles.iter().any(|t| t.contains("CollideName")),
+        "CollideName must skip W0001 fixit when collide_name already exists: {:?}",
+        w0001_titles
+    );
+
+    // 5. UTF-8 boundary safety in W0009/W0010 fixits
+    let utf8_src = "\
+// café — 日本語 comment
+draw dead_utf8_mod;
+forge main() -> i32 {
+    let unused_val: i32 = 42;
+    give 0;
+}
+";
+    let ast5 = parse_src(utf8_src);
+    let fixits5 = collect_fixits(&ast5, utf8_src);
+    assert!(fixits5.iter().any(|f| f.code == "W0009"));
+    assert!(fixits5.iter().any(|f| f.code == "W0010"));
+}

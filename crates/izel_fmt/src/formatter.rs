@@ -151,6 +151,12 @@ impl<'a> Formatter<'a> {
                     }
                 }
             }
+            NodeKind::Effect => {
+                self.push_space();
+                for child in &node.children {
+                    self.format_element(child);
+                }
+            }
             NodeKind::Field
             | NodeKind::Variant
             | NodeKind::LetStmt

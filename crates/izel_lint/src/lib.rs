@@ -1,5 +1,7 @@
-use izel_diagnostics::Diagnostic;
+use izel_diagnostics::{Diagnostic, Fixit, TextEdit};
+use izel_lexer::{Lexer, TokenKind};
 use izel_parser::ast;
+use izel_span::{BytePos, SourceId, Span};
 use std::collections::HashSet;
 
 /// A static analysis lint pass.
@@ -78,6 +80,357 @@ fn visit_items(items: &[ast::Item], f: &mut impl FnMut(&ast::Item)) {
     }
 }
 
+/// Collect all identifier names referenced within a type annotation (recursively).
+fn collect_type_idents(ty: &ast::Type, out: &mut HashSet<String>) {
+    match ty {
+        ast::Type::Prim(name) => {
+            out.insert(name.clone());
+        }
+        ast::Type::Path(segs, generics) => {
+            for s in segs {
+                out.insert(s.clone());
+            }
+            for g in generics {
+                collect_generic_arg_idents(g, out);
+            }
+        }
+        ast::Type::Optional(inner)
+        | ast::Type::Cascade(inner)
+        | ast::Type::Pointer(inner, _)
+        | ast::Type::Slice(inner) => {
+            collect_type_idents(inner, out);
+        }
+        ast::Type::Witness(arg) => {
+            collect_generic_arg_idents(arg, out);
+        }
+        ast::Type::Function { params, ret, .. } => {
+            for p in params {
+                collect_type_idents(p, out);
+            }
+            collect_type_idents(ret, out);
+        }
+        ast::Type::SelfType | ast::Type::Error => {}
+    }
+}
+
+/// Collect all identifier names referenced within a generic argument.
+fn collect_generic_arg_idents(arg: &ast::GenericArg, out: &mut HashSet<String>) {
+    match arg {
+        ast::GenericArg::Type(t) => collect_type_idents(t, out),
+        ast::GenericArg::Expr(e) => collect_expr_idents(e, out),
+    }
+}
+
+/// Collect all type/variant path identifiers referenced within a pattern (recursively).
+fn collect_pattern_idents(pat: &ast::Pattern, out: &mut HashSet<String>) {
+    match pat {
+        ast::Pattern::Variant(name, subs) => {
+            out.insert(name.clone());
+            for seg in name.split("::") {
+                if !seg.is_empty() {
+                    out.insert(seg.to_string());
+                }
+            }
+            for s in subs {
+                collect_pattern_idents(s, out);
+            }
+        }
+        ast::Pattern::Struct { path, fields } => {
+            collect_type_idents(path, out);
+            for (_, p) in fields {
+                collect_pattern_idents(p, out);
+            }
+        }
+        ast::Pattern::Tuple(subs) | ast::Pattern::Slice(subs) | ast::Pattern::Or(subs) => {
+            for s in subs {
+                collect_pattern_idents(s, out);
+            }
+        }
+        ast::Pattern::Ident(_, _, _)
+        | ast::Pattern::Literal(_)
+        | ast::Pattern::Rest(_)
+        | ast::Pattern::Wildcard => {}
+    }
+}
+
+/// Collect all identifier names referenced within an expression (recursively).
+fn collect_expr_idents(expr: &ast::Expr, out: &mut HashSet<String>) {
+    match expr {
+        ast::Expr::Ident(name, _) => {
+            out.insert(name.clone());
+        }
+        ast::Expr::Path(segs, generics) => {
+            for s in segs {
+                out.insert(s.clone());
+            }
+            for g in generics {
+                collect_generic_arg_idents(g, out);
+            }
+        }
+        ast::Expr::Binary(_, lhs, rhs) => {
+            collect_expr_idents(lhs, out);
+            collect_expr_idents(rhs, out);
+        }
+        ast::Expr::Unary(_, inner)
+        | ast::Expr::Return(inner)
+        | ast::Expr::Raw(inner)
+        | ast::Expr::Tide(inner) => {
+            collect_expr_idents(inner, out);
+        }
+        ast::Expr::Call(callee, args) => {
+            collect_expr_idents(callee, out);
+            for a in args {
+                collect_expr_idents(&a.value, out);
+            }
+        }
+        ast::Expr::Member(receiver, field, _) => {
+            collect_expr_idents(receiver, out);
+            out.insert(field.clone());
+        }
+        ast::Expr::Index(base, index) => {
+            collect_expr_idents(base, out);
+            collect_expr_idents(index, out);
+        }
+        ast::Expr::Given {
+            cond,
+            then_block,
+            else_expr,
+        } => {
+            collect_expr_idents(cond, out);
+            collect_block_idents(then_block, out);
+            if let Some(el) = else_expr {
+                collect_expr_idents(el, out);
+            }
+        }
+        ast::Expr::While { cond, body } => {
+            collect_expr_idents(cond, out);
+            collect_block_idents(body, out);
+        }
+        ast::Expr::Each { iter, body, .. } => {
+            collect_expr_idents(iter, out);
+            collect_block_idents(body, out);
+        }
+        ast::Expr::Loop(body) | ast::Expr::Block(body) | ast::Expr::Zone { body, .. } => {
+            collect_block_idents(body, out);
+        }
+        ast::Expr::Branch { target, arms } => {
+            collect_expr_idents(target, out);
+            for arm in arms {
+                collect_pattern_idents(&arm.pattern, out);
+                if let Some(guard) = &arm.guard {
+                    collect_expr_idents(guard, out);
+                }
+                collect_expr_idents(&arm.body, out);
+            }
+        }
+        ast::Expr::StructLiteral { path, fields } => {
+            collect_type_idents(path, out);
+            for (_, v) in fields {
+                collect_expr_idents(v, out);
+            }
+        }
+        ast::Expr::Bind { body, .. } => {
+            collect_expr_idents(body, out);
+        }
+        ast::Expr::Cascade { expr, context } => {
+            collect_expr_idents(expr, out);
+            if let Some(ctx) = context {
+                collect_expr_idents(ctx, out);
+            }
+        }
+        ast::Expr::Seek {
+            body, catch_body, ..
+        } => {
+            collect_block_idents(body, out);
+            if let Some(cb) = catch_body {
+                collect_block_idents(cb, out);
+            }
+        }
+        ast::Expr::WitnessNew(arg) => {
+            collect_generic_arg_idents(arg, out);
+        }
+        ast::Expr::Literal(_) | ast::Expr::Next | ast::Expr::Break => {}
+    }
+}
+
+/// Collect all identifier names referenced within a block (recursively).
+fn collect_block_idents(block: &ast::Block, out: &mut HashSet<String>) {
+    for stmt in &block.stmts {
+        match stmt {
+            ast::Stmt::Expr(expr) => collect_expr_idents(expr, out),
+            ast::Stmt::Let { pat, ty, init, .. } => {
+                collect_pattern_idents(pat, out);
+                if let Some(t) = ty {
+                    collect_type_idents(t, out);
+                }
+                if let Some(expr) = init {
+                    collect_expr_idents(expr, out);
+                }
+            }
+            ast::Stmt::Assign { target, expr, .. } => {
+                collect_expr_idents(target, out);
+                collect_expr_idents(expr, out);
+            }
+        }
+    }
+    if let Some(expr) = &block.expr {
+        collect_expr_idents(expr, out);
+    }
+}
+
+/// Collect called function/method names and effectful constructs inside a block.
+fn collect_block_calls(
+    block: &ast::Block,
+    calls: &mut HashSet<String>,
+    has_zone: &mut bool,
+    has_raw: &mut bool,
+) {
+    fn visit_expr(
+        expr: &ast::Expr,
+        calls: &mut HashSet<String>,
+        has_zone: &mut bool,
+        has_raw: &mut bool,
+    ) {
+        match expr {
+            ast::Expr::Call(callee, args) => {
+                match callee.as_ref() {
+                    ast::Expr::Ident(name, _) => {
+                        calls.insert(name.clone());
+                    }
+                    ast::Expr::Path(segs, _) => {
+                        if let Some(last) = segs.last() {
+                            calls.insert(last.clone());
+                        }
+                    }
+                    ast::Expr::Member(recv, method, _) => {
+                        calls.insert(method.clone());
+                        visit_expr(recv, calls, has_zone, has_raw);
+                    }
+                    other => visit_expr(other, calls, has_zone, has_raw),
+                }
+                for a in args {
+                    visit_expr(&a.value, calls, has_zone, has_raw);
+                }
+            }
+            ast::Expr::Member(recv, _, _) => visit_expr(recv, calls, has_zone, has_raw),
+            ast::Expr::Zone { body, .. } => {
+                *has_zone = true;
+                collect_block_calls(body, calls, has_zone, has_raw);
+            }
+            ast::Expr::Raw(inner) => {
+                *has_raw = true;
+                visit_expr(inner, calls, has_zone, has_raw);
+            }
+            ast::Expr::Binary(_, l, r) => {
+                visit_expr(l, calls, has_zone, has_raw);
+                visit_expr(r, calls, has_zone, has_raw);
+            }
+            ast::Expr::Unary(_, e) | ast::Expr::Return(e) | ast::Expr::Tide(e) => {
+                visit_expr(e, calls, has_zone, has_raw);
+            }
+            ast::Expr::Index(base, index) => {
+                visit_expr(base, calls, has_zone, has_raw);
+                visit_expr(index, calls, has_zone, has_raw);
+            }
+            ast::Expr::Given {
+                cond,
+                then_block,
+                else_expr,
+            } => {
+                visit_expr(cond, calls, has_zone, has_raw);
+                collect_block_calls(then_block, calls, has_zone, has_raw);
+                if let Some(el) = else_expr {
+                    visit_expr(el, calls, has_zone, has_raw);
+                }
+            }
+            ast::Expr::While { cond, body } => {
+                visit_expr(cond, calls, has_zone, has_raw);
+                collect_block_calls(body, calls, has_zone, has_raw);
+            }
+            ast::Expr::Each { iter, body, .. } => {
+                visit_expr(iter, calls, has_zone, has_raw);
+                collect_block_calls(body, calls, has_zone, has_raw);
+            }
+            ast::Expr::Loop(body) | ast::Expr::Block(body) => {
+                collect_block_calls(body, calls, has_zone, has_raw);
+            }
+            ast::Expr::Branch { target, arms } => {
+                visit_expr(target, calls, has_zone, has_raw);
+                for arm in arms {
+                    if let Some(g) = &arm.guard {
+                        visit_expr(g, calls, has_zone, has_raw);
+                    }
+                    visit_expr(&arm.body, calls, has_zone, has_raw);
+                }
+            }
+            ast::Expr::StructLiteral { fields, .. } => {
+                for (_, e) in fields {
+                    visit_expr(e, calls, has_zone, has_raw);
+                }
+            }
+            ast::Expr::Bind { body, .. } => {
+                visit_expr(body, calls, has_zone, has_raw);
+            }
+            ast::Expr::Cascade { expr, context } => {
+                visit_expr(expr, calls, has_zone, has_raw);
+                if let Some(ctx) = context {
+                    visit_expr(ctx, calls, has_zone, has_raw);
+                }
+            }
+            ast::Expr::Seek {
+                body, catch_body, ..
+            } => {
+                collect_block_calls(body, calls, has_zone, has_raw);
+                if let Some(cb) = catch_body {
+                    collect_block_calls(cb, calls, has_zone, has_raw);
+                }
+            }
+            ast::Expr::Literal(_)
+            | ast::Expr::Ident(_, _)
+            | ast::Expr::Path(_, _)
+            | ast::Expr::Next
+            | ast::Expr::Break
+            | ast::Expr::WitnessNew(_) => {}
+        }
+    }
+
+    for stmt in &block.stmts {
+        match stmt {
+            ast::Stmt::Expr(e) => visit_expr(e, calls, has_zone, has_raw),
+            ast::Stmt::Let { init: Some(e), .. } => {
+                visit_expr(e, calls, has_zone, has_raw);
+            }
+            ast::Stmt::Let { init: None, .. } => {}
+            ast::Stmt::Assign { target, expr, .. } => {
+                visit_expr(target, calls, has_zone, has_raw);
+                visit_expr(expr, calls, has_zone, has_raw);
+            }
+        }
+    }
+    if let Some(e) = &block.expr {
+        visit_expr(e, calls, has_zone, has_raw);
+    }
+}
+
+/// Convert a camelCase or PascalCase identifier into snake_case.
+pub fn to_snake_case(name: &str) -> String {
+    let mut out = String::with_capacity(name.len() + 4);
+    let mut prev_is_lower_or_digit = false;
+    for ch in name.chars() {
+        if ch.is_ascii_uppercase() {
+            if prev_is_lower_or_digit && !out.ends_with('_') {
+                out.push('_');
+            }
+            out.push(ch.to_ascii_lowercase());
+            prev_is_lower_or_digit = false;
+        } else {
+            out.push(ch);
+            prev_is_lower_or_digit = ch.is_ascii_lowercase() || ch.is_ascii_digit();
+        }
+    }
+    out
+}
+
 /// An example lint that does nothing (can be expanded).
 pub struct NoOpLint;
 
@@ -89,7 +442,7 @@ impl<AST> Lint<AST> for NoOpLint {
     fn check(&self, _ast: &AST, _context: &mut LintContext) {}
 }
 
-/// Reports non-snake_case `forge` names across modules, wards, and duals.
+/// Reports non-snake_case `forge` names across modules, wards, and duals (`W0001`).
 pub struct SnakeCaseForgeLint;
 
 impl Lint<ast::Module> for SnakeCaseForgeLint {
@@ -101,17 +454,25 @@ impl Lint<ast::Module> for SnakeCaseForgeLint {
         visit_items(&module.items, &mut |item| {
             if let ast::Item::Forge(f) = item {
                 if f.name.chars().any(|c| c.is_ascii_uppercase()) {
-                    context.report(izel_diagnostics::warning(format!(
-                        "forge '{}' should use snake_case naming",
-                        f.name
-                    )));
+                    context.report(
+                        izel_diagnostics::warning_with_code(
+                            "W0001",
+                            format!("forge '{}' should use snake_case naming", f.name),
+                        )
+                        .with_labels(vec![
+                            izel_diagnostics::primary_label(
+                                f.name_span,
+                                format!("consider renaming to '{}'", to_snake_case(&f.name)),
+                            ),
+                        ]),
+                    );
                 }
             }
         });
     }
 }
 
-/// Reports `forge` definitions with an empty body block.
+/// Reports `forge` definitions with an empty body block (`W0002`).
 pub struct EmptyForgeBodyLint;
 
 impl Lint<ast::Module> for EmptyForgeBodyLint {
@@ -125,10 +486,10 @@ impl Lint<ast::Module> for EmptyForgeBodyLint {
                 if let Some(body) = &f.body {
                     if body.stmts.is_empty() && body.expr.is_none() {
                         context.report(
-                            izel_diagnostics::warning(format!(
-                                "forge '{}' has an empty body",
-                                f.name
-                            ))
+                            izel_diagnostics::warning_with_code(
+                                "W0002",
+                                format!("forge '{}' has an empty body", f.name),
+                            )
                             .with_labels(vec![
                                 izel_diagnostics::primary_label(f.span, "empty forge body"),
                             ]),
@@ -140,7 +501,7 @@ impl Lint<ast::Module> for EmptyForgeBodyLint {
     }
 }
 
-/// Reports type declarations (`shape`, `scroll`, `weave`, `dual`) that do not start with an uppercase letter.
+/// Reports type declarations (`shape`, `scroll`, `weave`, `dual`) that do not start with an uppercase letter (`W0003`).
 pub struct PascalCaseTypeLint;
 
 impl Lint<ast::Module> for PascalCaseTypeLint {
@@ -159,9 +520,10 @@ impl Lint<ast::Module> for PascalCaseTypeLint {
             };
             if name.chars().next().is_some_and(|c| !c.is_ascii_uppercase()) {
                 context.report(
-                    izel_diagnostics::warning(format!(
-                        "{kind} '{name}' should use PascalCase naming"
-                    ))
+                    izel_diagnostics::warning_with_code(
+                        "W0003",
+                        format!("{kind} '{name}' should use PascalCase naming"),
+                    )
                     .with_labels(vec![izel_diagnostics::primary_label(
                         span,
                         "expected PascalCase identifier",
@@ -172,7 +534,7 @@ impl Lint<ast::Module> for PascalCaseTypeLint {
     }
 }
 
-/// Reports duplicate parameter names in a `forge` signature.
+/// Reports duplicate parameter names in a `forge` signature (`W0004`).
 pub struct DuplicateParamLint;
 
 impl Lint<ast::Module> for DuplicateParamLint {
@@ -187,10 +549,10 @@ impl Lint<ast::Module> for DuplicateParamLint {
                 for p in &f.params {
                     if p.name != "_" && !seen.insert(p.name.as_str()) {
                         context.report(
-                            izel_diagnostics::warning(format!(
-                                "forge '{}' has duplicate parameter '{}'",
-                                f.name, p.name
-                            ))
+                            izel_diagnostics::warning_with_code(
+                                "W0004",
+                                format!("forge '{}' has duplicate parameter '{}'", f.name, p.name),
+                            )
                             .with_labels(vec![
                                 izel_diagnostics::primary_label(p.span, "duplicate parameter"),
                             ]),
@@ -202,7 +564,7 @@ impl Lint<ast::Module> for DuplicateParamLint {
     }
 }
 
-/// Reports empty `zone` blocks inside `forge` bodies.
+/// Reports empty `zone` blocks inside `forge` bodies (`W0005`).
 pub struct EmptyZoneLint;
 
 impl EmptyZoneLint {
@@ -220,9 +582,10 @@ impl EmptyZoneLint {
     fn check_expr(expr: &ast::Expr, context: &mut LintContext) {
         if let ast::Expr::Zone { name, body } = expr {
             if body.stmts.is_empty() && body.expr.is_none() {
-                context.report(izel_diagnostics::warning(format!(
-                    "zone '{name}' has an empty body"
-                )));
+                context.report(izel_diagnostics::warning_with_code(
+                    "W0005",
+                    format!("zone '{name}' has an empty body"),
+                ));
             } else {
                 Self::check_block(body, context);
             }
@@ -246,7 +609,7 @@ impl Lint<ast::Module> for EmptyZoneLint {
     }
 }
 
-/// Reports redundant self-assignments (`x = x`) inside `forge` bodies.
+/// Reports redundant self-assignments (`x = x`) inside `forge` bodies (`W0006`).
 pub struct SelfAssignLint;
 
 impl SelfAssignLint {
@@ -255,13 +618,19 @@ impl SelfAssignLint {
             if let ast::Stmt::Assign {
                 target: ast::Expr::Ident(lhs, _),
                 expr: ast::Expr::Ident(rhs, _),
-                ..
+                span,
             } = stmt
             {
                 if lhs == rhs {
-                    context.report(izel_diagnostics::warning(format!(
-                        "redundant self-assignment to '{lhs}'"
-                    )));
+                    context.report(
+                        izel_diagnostics::warning_with_code(
+                            "W0006",
+                            format!("redundant self-assignment to '{lhs}'"),
+                        )
+                        .with_labels(vec![
+                            izel_diagnostics::primary_label(*span, "redundant self-assignment"),
+                        ]),
+                    );
                 }
             }
         }
@@ -284,7 +653,7 @@ impl Lint<ast::Module> for SelfAssignLint {
     }
 }
 
-/// Reports statements appearing after an unconditional `give` in a block.
+/// Reports statements appearing after an unconditional `give` in a block (`W0007`).
 pub struct UnreachableAfterGiveLint;
 
 impl UnreachableAfterGiveLint {
@@ -292,7 +661,8 @@ impl UnreachableAfterGiveLint {
         let mut saw_give = false;
         for stmt in &block.stmts {
             if saw_give {
-                context.report(izel_diagnostics::warning(
+                context.report(izel_diagnostics::warning_with_code(
+                    "W0007",
                     "unreachable statement after `give`",
                 ));
                 break;
@@ -320,7 +690,7 @@ impl Lint<ast::Module> for UnreachableAfterGiveLint {
     }
 }
 
-/// Reports redundant comparisons with boolean literals (`x == true`, `flag != false`).
+/// Reports redundant comparisons with boolean literals (`x == true`, `flag != false`) (`W0008`).
 pub struct BooleanComparisonLint;
 
 impl BooleanComparisonLint {
@@ -346,13 +716,15 @@ impl BooleanComparisonLint {
             ast::Expr::Binary(op, lhs, rhs) => {
                 if matches!(op, ast::BinaryOp::Eq | ast::BinaryOp::Ne) {
                     if let ast::Expr::Literal(ast::Literal::Bool(b)) = lhs.as_ref() {
-                        context.report(izel_diagnostics::warning(format!(
-                            "redundant comparison with boolean literal '{b}'"
-                        )));
+                        context.report(izel_diagnostics::warning_with_code(
+                            "W0008",
+                            format!("redundant comparison with boolean literal '{b}'"),
+                        ));
                     } else if let ast::Expr::Literal(ast::Literal::Bool(b)) = rhs.as_ref() {
-                        context.report(izel_diagnostics::warning(format!(
-                            "redundant comparison with boolean literal '{b}'"
-                        )));
+                        context.report(izel_diagnostics::warning_with_code(
+                            "W0008",
+                            format!("redundant comparison with boolean literal '{b}'"),
+                        ));
                     }
                 }
                 Self::check_expr(lhs, context);
@@ -398,6 +770,512 @@ impl Lint<ast::Module> for BooleanComparisonLint {
     }
 }
 
+/// Reports local `let` bindings that are never referenced in their enclosing block (`W0009`).
+pub struct UnusedVariableLint;
+
+impl UnusedVariableLint {
+    fn find_unused_in_block(block: &ast::Block, out: &mut Vec<(String, Span)>) {
+        for (idx, stmt) in block.stmts.iter().enumerate() {
+            if let ast::Stmt::Let {
+                pat: ast::Pattern::Ident(name, _, span),
+                ..
+            } = stmt
+            {
+                if name.starts_with('_') {
+                    continue;
+                }
+                let mut used = HashSet::new();
+                for later in &block.stmts[idx + 1..] {
+                    match later {
+                        ast::Stmt::Expr(e) => collect_expr_idents(e, &mut used),
+                        ast::Stmt::Let { init: Some(e), .. } => collect_expr_idents(e, &mut used),
+                        ast::Stmt::Let { init: None, .. } => {}
+                        ast::Stmt::Assign { target, expr, .. } => {
+                            // Reading a variable on RHS or indexing/field-accessing it counts as a use.
+                            collect_expr_idents(expr, &mut used);
+                            if !matches!(target, ast::Expr::Ident(t, _) if t == name) {
+                                collect_expr_idents(target, &mut used);
+                            }
+                        }
+                    }
+                }
+                if let Some(tail) = &block.expr {
+                    collect_expr_idents(tail, &mut used);
+                }
+                if !used.contains(name) {
+                    out.push((name.clone(), *span));
+                }
+            }
+            // Recurse into nested blocks
+            match stmt {
+                ast::Stmt::Expr(e) | ast::Stmt::Assign { expr: e, .. } => {
+                    Self::find_unused_in_expr(e, out);
+                }
+                ast::Stmt::Let { init: Some(e), .. } => Self::find_unused_in_expr(e, out),
+                ast::Stmt::Let { init: None, .. } => {}
+            }
+        }
+        if let Some(tail) = &block.expr {
+            Self::find_unused_in_expr(tail, out);
+        }
+    }
+
+    fn find_unused_in_expr(expr: &ast::Expr, out: &mut Vec<(String, Span)>) {
+        match expr {
+            ast::Expr::Given {
+                then_block,
+                else_expr,
+                ..
+            } => {
+                Self::find_unused_in_block(then_block, out);
+                if let Some(el) = else_expr {
+                    Self::find_unused_in_expr(el, out);
+                }
+            }
+            ast::Expr::While { body, .. }
+            | ast::Expr::Each { body, .. }
+            | ast::Expr::Loop(body)
+            | ast::Expr::Block(body)
+            | ast::Expr::Zone { body, .. } => {
+                Self::find_unused_in_block(body, out);
+            }
+            _ => {}
+        }
+    }
+}
+
+impl Lint<ast::Module> for UnusedVariableLint {
+    fn name(&self) -> &str {
+        "unused_variable"
+    }
+
+    fn check(&self, module: &ast::Module, context: &mut LintContext) {
+        visit_items(&module.items, &mut |item| {
+            if let ast::Item::Forge(f) = item {
+                if let Some(body) = &f.body {
+                    let mut unused = Vec::new();
+                    Self::find_unused_in_block(body, &mut unused);
+                    for (name, span) in unused {
+                        context.report(
+                            izel_diagnostics::warning_with_code(
+                                "W0009",
+                                format!("unused local variable '{name}'"),
+                            )
+                            .with_labels(vec![
+                                izel_diagnostics::primary_label(
+                                    span,
+                                    format!(
+                                        "unused variable; prefix with '_{name}' if intentional"
+                                    ),
+                                ),
+                            ]),
+                        );
+                    }
+                }
+            }
+        });
+    }
+}
+
+/// Reports duplicate or unused `draw` imports (`W0010`).
+pub struct DeadImportLint;
+
+impl DeadImportLint {
+    fn collect_module_idents(module: &ast::Module) -> HashSet<String> {
+        let mut idents = HashSet::new();
+        visit_items(&module.items, &mut |item| match item {
+            ast::Item::Forge(f) => {
+                for gp in &f.generic_params {
+                    for b in &gp.bounds {
+                        idents.insert(b.clone());
+                    }
+                }
+                for p in &f.params {
+                    collect_type_idents(&p.ty, &mut idents);
+                    if let Some(def) = &p.default_value {
+                        collect_expr_idents(def, &mut idents);
+                    }
+                }
+                collect_type_idents(&f.ret_type, &mut idents);
+                for req in &f.requires {
+                    collect_expr_idents(req, &mut idents);
+                }
+                for ens in &f.ensures {
+                    collect_expr_idents(ens, &mut idents);
+                }
+                if let Some(body) = &f.body {
+                    collect_block_idents(body, &mut idents);
+                }
+            }
+            ast::Item::Shape(s) => {
+                for gp in &s.generic_params {
+                    for b in &gp.bounds {
+                        idents.insert(b.clone());
+                    }
+                }
+                for field in &s.fields {
+                    collect_type_idents(&field.ty, &mut idents);
+                }
+                for inv in &s.invariants {
+                    collect_expr_idents(inv, &mut idents);
+                }
+            }
+            ast::Item::Scroll(sc) => {
+                for v in &sc.variants {
+                    if let Some(fields) = &v.fields {
+                        for field in fields {
+                            collect_type_idents(&field.ty, &mut idents);
+                        }
+                    }
+                }
+            }
+            ast::Item::Impl(imp) => {
+                collect_type_idents(&imp.target, &mut idents);
+                if let Some(w) = &imp.weave {
+                    collect_type_idents(w, &mut idents);
+                }
+            }
+            ast::Item::Alias(a) => {
+                collect_type_idents(&a.ty, &mut idents);
+            }
+            ast::Item::Weave(w) => {
+                for parent in &w.parents {
+                    collect_type_idents(parent, &mut idents);
+                }
+            }
+            ast::Item::Dual(d) => {
+                for gp in &d.generic_params {
+                    for b in &gp.bounds {
+                        idents.insert(b.clone());
+                    }
+                }
+            }
+            ast::Item::Static(s) => {
+                collect_type_idents(&s.ty, &mut idents);
+                if let Some(val) = &s.value {
+                    collect_expr_idents(val, &mut idents);
+                }
+            }
+            ast::Item::Echo(e) => {
+                collect_block_idents(&e.body, &mut idents);
+            }
+            ast::Item::Macro(m) => {
+                collect_block_idents(&m.body, &mut idents);
+            }
+            _ => {}
+        });
+        idents
+    }
+
+    fn find_dead_draws(module: &ast::Module) -> Vec<(String, Span, bool)> {
+        let mut seen_paths = HashSet::new();
+        let used_idents = Self::collect_module_idents(module);
+        let mut dead = Vec::new();
+
+        for item in &module.items {
+            if let ast::Item::Draw(draw) = item {
+                let joined = draw.path.join("/");
+                if !seen_paths.insert(joined.clone()) {
+                    dead.push((joined, draw.span, true));
+                    continue;
+                }
+                // For non-std single-module imports (not wildcard), check if the module or any
+                // prefixed identifier is referenced in the module body.
+                let is_std = draw.path.first().map(|s| s.as_str()) == Some("std");
+                if !is_std && !draw.is_wildcard {
+                    if let Some(last) = draw.path.last() {
+                        let prefix = format!("{last}_");
+                        let referenced = used_idents.contains(last)
+                            || used_idents.iter().any(|id| id.starts_with(&prefix));
+                        if !referenced {
+                            dead.push((joined, draw.span, false));
+                        }
+                    }
+                }
+            }
+        }
+        dead
+    }
+}
+
+impl Lint<ast::Module> for DeadImportLint {
+    fn name(&self) -> &str {
+        "dead_import"
+    }
+
+    fn check(&self, module: &ast::Module, context: &mut LintContext) {
+        for (path, span, is_dup) in Self::find_dead_draws(module) {
+            let msg = if is_dup {
+                format!("duplicate draw import '{path}'")
+            } else {
+                format!("unused draw import '{path}'")
+            };
+            context.report(
+                izel_diagnostics::warning_with_code("W0010", msg).with_labels(vec![
+                    izel_diagnostics::primary_label(span, "dead import can be removed"),
+                ]),
+            );
+        }
+    }
+}
+
+/// Reports `forge` functions that declare an effect in `!effect` clause not exercised in their body (`W0011`).
+pub struct OverSpecifiedEffectLint;
+
+impl OverSpecifiedEffectLint {
+    fn call_matches_effect(call: &str, effect: &str) -> bool {
+        match effect {
+            "io" => {
+                matches!(
+                    call,
+                    "print" | "println" | "eprint" | "eprintln" | "read_line" | "write" | "flush"
+                ) || call.starts_with("io_")
+                    || call.starts_with("fs_")
+                    || call.starts_with("proc_")
+            }
+            "fs" => call.starts_with("fs_"),
+            "net" => {
+                call.starts_with("net_")
+                    || call.starts_with("tcp_")
+                    || call.starts_with("udp_")
+                    || call.starts_with("http_")
+            }
+            "sync" => {
+                call.starts_with("sync_")
+                    || call.starts_with("atomic_")
+                    || call.starts_with("mutex_")
+                    || call.starts_with("chan_")
+            }
+            "thread" => call.starts_with("thread_"),
+            "proc" | "process" => call.starts_with("proc_"),
+            "alloc" => {
+                call.starts_with("alloc")
+                    || call.starts_with("malloc")
+                    || call.starts_with("vec_")
+                    || call.starts_with("map_")
+                    || call.starts_with("str_")
+                    || call.starts_with("fs_")
+                    || call.starts_with("net_")
+                    || call.starts_with("tcp_")
+                    || call.starts_with("udp_")
+                    || call.starts_with("http_")
+                    || call.starts_with("sync_")
+                    || call.starts_with("atomic_")
+                    || call.starts_with("mutex_")
+                    || call.starts_with("chan_")
+                    || call.starts_with("proc_")
+                    || call == "read_line"
+            }
+            "panic" => matches!(call, "panic" | "assert" | "unwrap" | "expect"),
+            "unsafe" => false,
+            _ => true,
+        }
+    }
+
+    fn is_known_builtin_effect_call(call: &str) -> bool {
+        matches!(
+            call,
+            "print"
+                | "println"
+                | "eprint"
+                | "eprintln"
+                | "read_line"
+                | "write"
+                | "flush"
+                | "panic"
+                | "assert"
+                | "unwrap"
+                | "expect"
+        ) || call.starts_with("io_")
+            || call.starts_with("fs_")
+            || call.starts_with("net_")
+            || call.starts_with("tcp_")
+            || call.starts_with("udp_")
+            || call.starts_with("http_")
+            || call.starts_with("sync_")
+            || call.starts_with("atomic_")
+            || call.starts_with("mutex_")
+            || call.starts_with("chan_")
+            || call.starts_with("thread_")
+            || call.starts_with("proc_")
+    }
+}
+
+impl Lint<ast::Module> for OverSpecifiedEffectLint {
+    fn name(&self) -> &str {
+        "over_specified_effect"
+    }
+
+    fn check(&self, module: &ast::Module, context: &mut LintContext) {
+        visit_items(&module.items, &mut |item| {
+            let ast::Item::Forge(f) = item else {
+                return;
+            };
+            if f.effects.is_empty() {
+                return;
+            }
+            let Some(body) = &f.body else {
+                return;
+            };
+
+            let mut calls = HashSet::new();
+            let mut has_zone = false;
+            let mut has_raw = false;
+            collect_block_calls(body, &mut calls, &mut has_zone, &mut has_raw);
+
+            // If the body calls an arbitrary user function we cannot statically prove its effects
+            // without interprocedural analysis — unless the body makes NO calls at all or only
+            // calls known stdlib effect primitives that do not match the declared effect.
+            let has_opaque_call = calls.iter().any(|c| !Self::is_known_builtin_effect_call(c));
+
+            for effect in &f.effects {
+                let eff = effect.to_ascii_lowercase();
+                if eff == "alloc" && has_zone {
+                    continue;
+                }
+                if eff == "unsafe" && has_raw {
+                    continue;
+                }
+                let matched_call = calls.iter().any(|c| Self::call_matches_effect(c, &eff));
+                if !matched_call && (calls.is_empty() || !has_opaque_call) {
+                    context.report(
+                        izel_diagnostics::warning_with_code(
+                            "W0011",
+                            format!(
+                                "forge '{}' declares unused effect '{}' in `!effect` clause",
+                                f.name, effect
+                            ),
+                        )
+                        .with_labels(vec![
+                            izel_diagnostics::primary_label(
+                                f.name_span,
+                                format!("effect '{effect}' is not exercised in body"),
+                            ),
+                        ]),
+                    );
+                }
+            }
+        });
+    }
+}
+
+/// Collect machine-applicable single- and multi-edit [`Fixit`]s for a parsed module and source.
+pub fn collect_fixits(module: &ast::Module, source: &str) -> Vec<Fixit> {
+    let mut fixits = Vec::new();
+
+    // Pre-lex identifier tokens once for accurate multi-edit renames (ignoring comments/strings).
+    let mut ident_tokens: Vec<(String, Span)> = Vec::new();
+    let mut lexer = Lexer::new(source, SourceId(0));
+    loop {
+        let tok = lexer.next_token();
+        if tok.kind == TokenKind::Eof {
+            break;
+        }
+        if tok.kind == TokenKind::Ident {
+            let lo = tok.span.lo.0 as usize;
+            let hi = tok.span.hi.0 as usize;
+            if lo < hi
+                && hi <= source.len()
+                && source.is_char_boundary(lo)
+                && source.is_char_boundary(hi)
+            {
+                ident_tokens.push((source[lo..hi].to_string(), tok.span));
+            }
+        }
+    }
+
+    // 1. W0001: Multi-edit snake_case rename across declaration + all call sites
+    let existing_idents: HashSet<&str> = ident_tokens.iter().map(|(s, _)| s.as_str()).collect();
+    let mut seen_names: HashSet<String> = HashSet::new();
+    let mut seen_targets: HashSet<String> = HashSet::new();
+    visit_items(&module.items, &mut |item| {
+        if let ast::Item::Forge(f) = item {
+            if f.name.chars().any(|c| c.is_ascii_uppercase()) {
+                if !seen_names.insert(f.name.clone()) {
+                    return;
+                }
+                let target = to_snake_case(&f.name);
+                if existing_idents.contains(target.as_str()) || !seen_targets.insert(target.clone())
+                {
+                    return;
+                }
+                let edits: Vec<TextEdit> = ident_tokens
+                    .iter()
+                    .filter(|(txt, _)| txt == &f.name)
+                    .map(|(_, span)| TextEdit {
+                        span: *span,
+                        replacement: target.clone(),
+                    })
+                    .collect();
+                if !edits.is_empty() {
+                    fixits.push(Fixit::multi(
+                        format!("Rename forge '{}' to '{}'", f.name, target),
+                        "W0001",
+                        edits,
+                    ));
+                }
+            }
+        }
+    });
+
+    // 2. W0009: Prefix unused local variable with `_`
+    visit_items(&module.items, &mut |item| {
+        if let ast::Item::Forge(f) = item {
+            if let Some(body) = &f.body {
+                let mut unused = Vec::new();
+                UnusedVariableLint::find_unused_in_block(body, &mut unused);
+                for (name, span) in unused {
+                    let lo = span.lo.0 as usize;
+                    let hi = span.hi.0 as usize;
+                    if lo < hi
+                        && hi <= source.len()
+                        && source.is_char_boundary(lo)
+                        && source.is_char_boundary(hi)
+                    {
+                        fixits.push(Fixit::single(
+                            format!("Prefix unused variable '{name}' with '_'"),
+                            "W0009",
+                            span,
+                            format!("_{name}"),
+                        ));
+                    }
+                }
+            }
+        }
+    });
+
+    // 3. W0010: Remove dead or duplicate `draw` import
+    for (path, span, is_dup) in DeadImportLint::find_dead_draws(module) {
+        let lo = span.lo.0 as usize;
+        let mut hi = span.hi.0 as usize;
+        if hi < source.len() && source.as_bytes()[hi] == b'\r' {
+            hi += 1;
+        }
+        if hi < source.len() && source.as_bytes()[hi] == b'\n' {
+            hi += 1;
+        }
+        if lo < hi
+            && hi <= source.len()
+            && source.is_char_boundary(lo)
+            && source.is_char_boundary(hi)
+        {
+            let title = if is_dup {
+                format!("Remove duplicate import '{path}'")
+            } else {
+                format!("Remove unused import '{path}'")
+            };
+            fixits.push(Fixit::single(
+                title,
+                "W0010",
+                Span::new(BytePos(lo as u32), BytePos(hi as u32), span.source_id),
+                "",
+            ));
+        }
+    }
+
+    fixits
+}
+
 /// Builds the default AST lint manager.
 pub fn default_lint_manager() -> LintManager<ast::Module> {
     let mut manager = LintManager::new();
@@ -409,5 +1287,8 @@ pub fn default_lint_manager() -> LintManager<ast::Module> {
     manager.add(SelfAssignLint);
     manager.add(UnreachableAfterGiveLint);
     manager.add(BooleanComparisonLint);
+    manager.add(UnusedVariableLint);
+    manager.add(DeadImportLint);
+    manager.add(OverSpecifiedEffectLint);
     manager
 }

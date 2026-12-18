@@ -1026,7 +1026,10 @@ fn lint_izel_project() -> Result<(), String> {
     for file in collect_iz_sources(Path::new("src")) {
         let module = parse_ast_from_file(&file)?;
         for diag in manager.run(&module) {
-            println!("{}: {}", file.display(), diag.message);
+            match &diag.code {
+                Some(code) => println!("{}: warning[{}]: {}", file.display(), code, diag.message),
+                None => println!("{}: warning: {}", file.display(), diag.message),
+            }
         }
     }
     Ok(())

@@ -9,7 +9,9 @@ description.workspace = true
 
 [dependencies]
 izel_diagnostics = { workspace = true }
+izel_lexer = { workspace = true }
 izel_parser = { workspace = true }
+izel_span = { workspace = true }
 
 [dev-dependencies]
-izel_span = { workspace = true }
+izel_ast_lower = { workspace = true }
