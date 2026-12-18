@@ -6545,13 +6545,6 @@ impl<'ctx, 'a> Codegen<'ctx, 'a> {
         }
     }
 
-    /// Execute a list of `@test`-annotated zero-argument functions via LLVM JIT.
-    ///
-    /// Return convention:
-    /// - `void` (`()`): passes (exit code 0)
-    /// - `bool` (`i1`): `true` passes (exit code 0), `false` fails (exit code 1)
-    /// - integer (`i8`/`i16`/`i32`/`i64`/`i128`): `0` passes, non-zero fails
-
     /// Execute a list of `@bench`-annotated zero-argument functions via LLVM JIT,
     /// collecting warmup + per-iteration timing statistics (min/median/mean/p95/max ns).
     pub fn run_jit_bench_suite(
@@ -6694,6 +6687,12 @@ impl<'ctx, 'a> Codegen<'ctx, 'a> {
         Ok(outcomes)
     }
 
+    /// Execute a list of `@test`-annotated zero-argument functions via LLVM JIT.
+    ///
+    /// Return convention:
+    /// - `void` (`()`): passes (exit code 0)
+    /// - `bool` (`i1`): `true` passes (exit code 0), `false` fails (exit code 1)
+    /// - integer (`i8`/`i16`/`i32`/`i64`/`i128`): `0` passes, non-zero fails
     pub fn run_jit_test_suite(
         &self,
         test_names: &[String],

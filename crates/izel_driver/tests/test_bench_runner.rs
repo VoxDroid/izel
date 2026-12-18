@@ -139,11 +139,7 @@ forge main() -> i32 {
         "json: {}",
         json_line
     );
-    assert!(
-        json_line.contains("\"error\":null"),
-        "json: {}",
-        json_line
-    );
+    assert!(json_line.contains("\"error\":null"), "json: {}", json_line);
 
     let min_ns = extract_u64("min_ns");
     let median_ns = extract_u64("median_ns");

@@ -957,7 +957,11 @@ fn cli_lock_verify_and_locked_flags_enforce_sha256_integrity() {
         "[package]\nname = \"lock_demo\"\nversion = \"0.1.0\"\n\n[dependencies]\nhelper_pkg = { path = \"helper_pkg\" }\n",
     )
     .unwrap();
-    fs::write(root.join("src/main.iz"), "forge main() -> i32 { give 0; }\n").unwrap();
+    fs::write(
+        root.join("src/main.iz"),
+        "forge main() -> i32 { give 0; }\n",
+    )
+    .unwrap();
 
     let izel_bin = env!("CARGO_BIN_EXE_izel");
 
@@ -1025,7 +1029,11 @@ fn cli_lock_verify_and_locked_flags_enforce_sha256_integrity() {
         .unwrap();
     assert!(!verify_tampered.status.success());
     let stderr = String::from_utf8_lossy(&verify_tampered.stderr);
-    assert!(stderr.contains("SHA-256 checksum mismatch"), "stderr: {}", stderr);
+    assert!(
+        stderr.contains("SHA-256 checksum mismatch"),
+        "stderr: {}",
+        stderr
+    );
 
     let _ = fs::remove_dir_all(&root);
 }

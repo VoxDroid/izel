@@ -327,7 +327,6 @@ fn parse_test_command(args: &[String]) -> Result<Command, String> {
     Ok(Command::Test { filter, threads })
 }
 
-
 fn parse_bench_command(args: &[String]) -> Result<Command, String> {
     let mut filter = None;
     let mut iters = None;
@@ -348,7 +347,10 @@ fn parse_bench_command(args: &[String]) -> Result<Command, String> {
             }
             "--iters" => {
                 if idx + 1 >= args.len() {
-                    return Err("usage: izel bench [filter] [--iters <n>] [--warmup <n>] [--json]".to_string());
+                    return Err(
+                        "usage: izel bench [filter] [--iters <n>] [--warmup <n>] [--json]"
+                            .to_string(),
+                    );
                 }
                 let n = args[idx + 1]
                     .parse::<usize>()
@@ -361,7 +363,10 @@ fn parse_bench_command(args: &[String]) -> Result<Command, String> {
             }
             "--warmup" => {
                 if idx + 1 >= args.len() {
-                    return Err("usage: izel bench [filter] [--iters <n>] [--warmup <n>] [--json]".to_string());
+                    return Err(
+                        "usage: izel bench [filter] [--iters <n>] [--warmup <n>] [--json]"
+                            .to_string(),
+                    );
                 }
                 let n = args[idx + 1]
                     .parse::<usize>()
@@ -370,7 +375,9 @@ fn parse_bench_command(args: &[String]) -> Result<Command, String> {
                 idx += 2;
             }
             _ => {
-                return Err("usage: izel bench [filter] [--iters <n>] [--warmup <n>] [--json]".to_string());
+                return Err(
+                    "usage: izel bench [filter] [--iters <n>] [--warmup <n>] [--json]".to_string(),
+                );
             }
         }
     }
@@ -957,7 +964,8 @@ fn verify_lockfile_integrity(project_root: &Path) -> Result<(), String> {
 }
 
 fn lock_izel_project(check: bool) -> Result<(), String> {
-    let root = env::current_dir().map_err(|e| format!("failed to read current directory: {}", e))?;
+    let root =
+        env::current_dir().map_err(|e| format!("failed to read current directory: {}", e))?;
     if check {
         let report = izel_pm::lockfile::verify_project_lockfile(&root, None, true)?;
         println!(
@@ -981,7 +989,8 @@ fn lock_izel_project(check: bool) -> Result<(), String> {
 }
 
 fn verify_izel_project() -> Result<(), String> {
-    let root = env::current_dir().map_err(|e| format!("failed to read current directory: {}", e))?;
+    let root =
+        env::current_dir().map_err(|e| format!("failed to read current directory: {}", e))?;
     let report = izel_pm::lockfile::verify_project_lockfile(&root, None, true)?;
     println!(
         "Verified Izel.lock ({} package(s), format v{}): all checksums match.",
@@ -1499,7 +1508,10 @@ mod tests {
                 json: false,
             }
         );
-        assert_eq!(parse_command(&["check".into()]).unwrap(), Command::Check { locked: false });
+        assert_eq!(
+            parse_command(&["check".into()]).unwrap(),
+            Command::Check { locked: false }
+        );
         assert_eq!(
             parse_command(&["fmt".into()]).unwrap(),
             Command::Fmt { check: false }

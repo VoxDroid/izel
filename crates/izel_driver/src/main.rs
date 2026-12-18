@@ -16,9 +16,12 @@ fn emit_output(session: &Session, content: &str, banner: Option<&str>) -> Result
     Ok(())
 }
 
-
 fn incremental_emit_label(session: &Session, emit_kind: Option<&str>) -> Option<&'static str> {
-    if !session.options.incremental || session.options.run || session.options.test || session.options.bench {
+    if !session.options.incremental
+        || session.options.run
+        || session.options.test
+        || session.options.bench
+    {
         return None;
     }
     match emit_kind {
@@ -334,7 +337,7 @@ fn main() -> Result<()> {
             };
             let fp = fp_input.compute_fingerprint();
             if let Some(cached_bytes) = cache.lookup(&fp) {
-                if let Some(out_path) = incremental_output_path(&session, &input_path, label) {
+                if let Some(out_path) = incremental_output_path(&session, input_path, label) {
                     restore_cached_artifact(&out_path, &cached_bytes, label == "bin")?;
                     println!(
                         "Incremental cache hit ({}): {}",
@@ -723,7 +726,7 @@ fn main() -> Result<()> {
             let _ = std::fs::remove_file(&obj_path);
             link_res?;
             if let Some((cache, fp, label)) = &inc_state {
-                if let Ok(bytes) = std::fs::read(&out_path) {
+                if let Ok(bytes) = std::fs::read(out_path) {
                     let _ = cache.store(fp, label, &bytes);
                     println!(
                         "Incremental cache miss ({}): stored in {}",
@@ -737,7 +740,6 @@ fn main() -> Result<()> {
         }
         _ => {}
     }
-
 
     if session.options.bench {
         fn collect_bench_names(

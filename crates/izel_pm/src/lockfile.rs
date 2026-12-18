@@ -227,8 +227,7 @@ pub fn generate_lockfile_from_manifest(
             Dependency::Version(ver) => {
                 let source = format!("registry+{}", manifest.registry.index);
                 let archive = resolve_cached_archive(cache_dir, dep_name, ver);
-                let checksum =
-                    compute_registry_sha256(dep_name, ver, &source, archive.as_deref())?;
+                let checksum = compute_registry_sha256(dep_name, ver, &source, archive.as_deref())?;
                 packages.push(LockedPackage {
                     name: dep_name.clone(),
                     version: ver.clone(),
@@ -294,8 +293,8 @@ pub fn verify_project_lockfile(
     let manifest_raw = fs::read_to_string(&manifest_path)
         .map_err(|e| format!("failed to read Izel.toml: {}", e))?;
     let manifest = parse_manifest(&manifest_raw)?;
-    let lock_content = fs::read_to_string(&lock_path)
-        .map_err(|e| format!("failed to read Izel.lock: {}", e))?;
+    let lock_content =
+        fs::read_to_string(&lock_path).map_err(|e| format!("failed to read Izel.lock: {}", e))?;
     let lock = parse_lockfile(&lock_content)?;
 
     let mut locked_by_name: BTreeMap<&str, &LockedPackage> = BTreeMap::new();
@@ -374,10 +373,8 @@ pub fn verify_project_lockfile(
             continue;
         };
 
-        if checksum.starts_with("sha256:") {
-            if checksum.len() != 7 + 64
-                || !checksum[7..].bytes().all(|b| b.is_ascii_hexdigit())
-            {
+        if let Some(hex_part) = checksum.strip_prefix("sha256:") {
+            if hex_part.len() != 64 || !hex_part.bytes().all(|b| b.is_ascii_hexdigit()) {
                 return Err(format!(
                     "Izel.lock malformed SHA-256 checksum for '{}@{}': {}",
                     pkg.name, pkg.version, checksum
@@ -451,15 +448,22 @@ mod tests {
             "[package]\nname = \"local_math\"\nversion = \"0.2.0\"\n",
         )
         .unwrap();
-        fs::write(dep.join("src/lib.iz"), "open forge add(a: i32, b: i32) -> i32 { a + b }\n")
-            .unwrap();
+        fs::write(
+            dep.join("src/lib.iz"),
+            "open forge add(a: i32, b: i32) -> i32 { a + b }\n",
+        )
+        .unwrap();
 
         fs::write(
             root.join("Izel.toml"),
             "[package]\nname = \"app\"\nversion = \"0.1.0\"\n\n[dependencies]\nlocal_math = { path = \"local_math\" }\nstd_ext = \"1.2.3\"\n",
         )
         .unwrap();
-        fs::write(root.join("src/main.iz"), "forge main() -> i32 { give 0; }\n").unwrap();
+        fs::write(
+            root.join("src/main.iz"),
+            "forge main() -> i32 { give 0; }\n",
+        )
+        .unwrap();
 
         let lock = generate_lockfile(&root, None).expect("generate lockfile");
         assert_eq!(lock.version, LOCKFILE_VERSION);

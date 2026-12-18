@@ -113,8 +113,8 @@ impl Sha256 {
 
     fn compress(state: &mut [u32; 8], block: &[u8; 64]) {
         let mut w = [0u32; 64];
-        for (i, chunk) in block.chunks_exact(4).enumerate() {
-            w[i] = u32::from_be_bytes([chunk[0], chunk[1], chunk[2], chunk[3]]);
+        for (i, chunk) in block.as_chunks::<4>().0.iter().enumerate() {
+            w[i] = u32::from_be_bytes(*chunk);
         }
         for i in 16..64 {
             let s0 = w[i - 15].rotate_right(7) ^ w[i - 15].rotate_right(18) ^ (w[i - 15] >> 3);
@@ -180,7 +180,7 @@ fn is_ignored_file(name: &str) -> bool {
     matches!(name, "Izel.lock" | "Cargo.lock")
 }
 
-fn collect_files_sorted(root: &Path, current: &Path, out: &mut Vec<PathBuf>) -> Result<(), String> {
+fn collect_files_sorted(current: &Path, out: &mut Vec<PathBuf>) -> Result<(), String> {
     let entries = fs::read_dir(current)
         .map_err(|e| format!("failed to read directory {}: {}", current.display(), e))?;
     let mut paths: Vec<PathBuf> = entries.flatten().map(|e| e.path()).collect();
@@ -197,7 +197,7 @@ fn collect_files_sorted(root: &Path, current: &Path, out: &mut Vec<PathBuf>) -> 
             if is_ignored_dir(name) {
                 continue;
             }
-            collect_files_sorted(root, &path, out)?;
+            collect_files_sorted(&path, out)?;
         } else if meta.is_file() {
             if is_ignored_file(name) {
                 continue;
@@ -215,7 +215,7 @@ pub fn sha256_directory(dir: &Path) -> Result<String, String> {
         return Err(format!("package directory not found: {}", dir.display()));
     }
     let mut files = Vec::new();
-    collect_files_sorted(dir, dir, &mut files)?;
+    collect_files_sorted(dir, &mut files)?;
     files.sort_by(|a, b| {
         let ra = a.strip_prefix(dir).unwrap_or(a);
         let rb = b.strip_prefix(dir).unwrap_or(b);
@@ -231,8 +231,8 @@ pub fn sha256_directory(dir: &Path) -> Result<String, String> {
             .map(|c| c.as_os_str().to_string_lossy().into_owned())
             .collect::<Vec<_>>()
             .join("/");
-        let bytes = fs::read(&file)
-            .map_err(|e| format!("failed to read {}: {}", file.display(), e))?;
+        let bytes =
+            fs::read(&file).map_err(|e| format!("failed to read {}: {}", file.display(), e))?;
         hasher.update(normalized.as_bytes());
         hasher.update(b"\0");
         hasher.update(&(bytes.len() as u64).to_be_bytes());
@@ -285,8 +285,11 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("izel-sha256-dir-{}", nonce));
         fs::create_dir_all(dir.join("src")).unwrap();
         fs::create_dir_all(dir.join("target")).unwrap();
-        fs::write(dir.join("Izel.toml"), "[package]\nname = \"demo\"\nversion = \"0.1.0\"\n")
-            .unwrap();
+        fs::write(
+            dir.join("Izel.toml"),
+            "[package]\nname = \"demo\"\nversion = \"0.1.0\"\n",
+        )
+        .unwrap();
         fs::write(dir.join("src/main.iz"), "forge main() -> i32 { give 0; }\n").unwrap();
         fs::write(dir.join("target/ignored.o"), "ignored build artifact").unwrap();
 

@@ -4,6 +4,22 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
+## [0.27.0] - 2026-12-18
+
+### Added
+- **Deterministic SHA-256 `Izel.lock` Security (`izel_pm`)**:
+  - Added pure-Rust FIPS 180-4 SHA-256 hasher and deterministic directory content digesting (`crates/izel_pm/src/sha256.rs`).
+  - Added `Izel.lock` v2 generator, parser, renderer, and verifier (`crates/izel_pm/src/lockfile.rs`) supporting `sha256:<64-hex>` content-addressed digests for root, local path, and registry dependencies (with backward-compatible `fnv1a64:` v1 verification).
+  - Added `izel lock [--check]`, `izel verify`, and `--locked`/`--frozen` flags on `izel build` and `izel check`.
+- **Content-Addressed Incremental Compilation Cache (`izel_query`, `izel_session`, `izel_driver`, `izel_pm`)**:
+  - Added atomic persistent `IncrementalCache` and `BuildFingerprintInput` (`crates/izel_query/src/cache.rs`) hashing compiler version, all compilation flags, and transitive loaded module sources.
+  - Added `izelc --incremental` / `--cache-dir <dir>` and `izel build --incremental` with cache hit/miss reporting, automatic invalidation on source/import/flag changes, and `.izel-cache/` cleanup in `izel clean`.
+- **Native `@bench` Harness (`izel_codegen`, `izel_driver`, `izel_pm`)**:
+  - Added `JitBenchOutcome` and `Codegen::run_jit_bench_suite` in `izel_codegen` with `black_box` anti-DCE, warmup loops, and per-iteration `min`/`median`/`mean`/`p95`/`max` ns and `ops/sec` statistics.
+  - Wired `izelc --bench`, `--bench-filter`, `--bench-iters`, `--bench-warmup`, and `--bench-json`, and upgraded `izel bench [filter] [--iters <n>] [--warmup <n>] [--json]` in `izel_pm`.
+- **WASM Playground (`27 → 28 presets`)**:
+  - Added the `v027_bench_lock` preset showcasing `@bench` and `std/crypto` SHA-256 hashing and rebuilt `tools/playground/pkg/` on `v0.27.0`.
+
 ## [0.26.0] - 2026-12-18
 
 ### Added

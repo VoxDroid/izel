@@ -42,7 +42,6 @@ pub enum Dependency {
     Path(String),
 }
 
-
 /// Extract the quoted path value from an inline-table path dependency like `{ path = "../core" }`.
 pub fn extract_path_from_dep(raw: &str) -> Option<String> {
     let idx = raw.find("path")?;

@@ -326,6 +326,28 @@ forge main() -> int {
     let _fa = sync_atomic_free(a);
     give 0;
 }`,
+  v027_bench_lock: `draw std/io
+draw std/crypto
+
+@bench
+forge bench_checksum_loop() -> i32 {
+    let ~acc = 0;
+    let ~i = 0;
+    while i < 50 {
+        acc = acc + i * 3;
+        i = i + 1;
+    }
+    give acc;
+}
+
+forge main() -> i32 !io {
+    let digest = crypto::sha256_hex("izel-v0.27.0-lockfile");
+    let score = bench_checksum_loop();
+    io::println(digest);
+    io::println_i32(score);
+    give 0;
+}
+`,
   v026_debug_lint: `draw std/io
 
 forge compute_sum(a: i32, b: i32) -> i32 {

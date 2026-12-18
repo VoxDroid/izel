@@ -1,6 +1,6 @@
 # Izel Roadmap to `v0.28.0` & `v1.0.0-rc1`
 
-**Current Milestone:** `v0.26.0` (Implementation Complete — Pending Adversarial Audit & Release)
+**Current Milestone:** `v0.27.0` (Implementation Complete — Pending Adversarial Audit & Release)
 **Last Updated:** 2026-12-18
 **Repository:** [VoxDroid/izel](https://github.com/VoxDroid/izel)
 
@@ -17,8 +17,8 @@ This document monitors and tracks Izel's progression from the `v0.23.0` baseline
 | **`v0.23.0`** | `std/regex`, `std/crypto`, MIR Jump Threading, TypeDef/Impl LSP, Stage-3 52/52 | **Shipped** | 26 std modules · 52/52 Stage-3 · 21 WASM presets |
 | **`v0.24.0`** | OS/Systems Stdlib (`std/args`, `std/process`), Native `@test` Runner, `-O0` vs `-O2` Differential Suite, LSP Auto-Import Quick Fixes, Stage-3 56/56 | **Shipped** | 28 std modules · 56/56 Stage-3 · 10/10 diff-opt · 23/23 WASM presets · PR #92 |
 | **`v0.25.0`** | Systems & Networking Runtime (`std/fs` expansion, `std/net` TCP/UDP, `std/sync` Atomics/Mutex/Channels, `std/thread`), Stage-3 60/60, WASM 26/26 | **Shipped** | 31 std modules · 44 C-ABI intrinsics · 60/60 Stage-3 · 26/26 WASM presets · PR #94 |
-| **`v0.26.0`** | Debugger & Diagnostics (`DWARF` debuginfo in LLVM IR, `izel fmt --check` / `izel lint` polish, structured `E0xxx`/`W0xxx` codes + multi-edit LSP fixits) | **Implemented (In Audit)** | DWARF v4 `-g` · 35-code catalog · W0001–W0011 lints · 27/27 WASM presets |
-| **`v0.27.0`** | Package Registry, Lockfile Security & Incremental Compilation (`izel.lock` SHA-256 verification, incremental MIR/object cache, `izel bench`) | **Planned** | Reproducible lockfile hashing · incremental rebuilds · native benchmark harness |
+| **`v0.26.0`** | Debugger & Diagnostics (`DWARF` debuginfo in LLVM IR, `izel fmt --check` / `izel lint` polish, structured `E0xxx`/`W0xxx` codes + multi-edit LSP fixits) | **Shipped** | DWARF v4 `-g` · 35-code catalog · W0001–W0011 lints · 27/27 WASM presets · PR #97 |
+| **`v0.27.0`** | Package Registry, Lockfile Security & Incremental Compilation (`izel.lock` SHA-256 verification, incremental MIR/object cache, `izel bench`) | **Implemented (In Audit)** | SHA-256 `Izel.lock` v2 · content-addressed `--incremental` cache · `@bench` JSON/stats · 28/28 WASM presets |
 | **`v0.28.0`** | Language Freeze, Spec Conformance Suite & Pre-`1.0` Hardening (full normative spec matrix, fuzzing corpus, cross-platform CI x86_64/arm64, Stage-3 parity audit) | **Planned** | 100% normative spec tests · fuzzing zero-crash gate · release-candidate readiness (`v1.0.0-rc1`) |
 
 ---
@@ -56,18 +56,19 @@ This document monitors and tracks Izel's progression from the `v0.23.0` baseline
 
 ---
 
-### `v0.26.0` — Debugger Integration, Diagnostics & Formatter Polish (`Implemented — In Audit`)
+### `v0.26.0` — Debugger Integration, Diagnostics & Formatter Polish (`Shipped`)
 - [x] **DWARF Debug Information (`izelc -g`)**: Implemented LLVM 17 `DIBuilder` `DebugEmitter` (`DICompileUnit`, `DISubprogram`, `DILocation`, `DILocalVariable` via `llvm.dbg.declare`, DWARF v4 / Debug Info v3 flags) verified via LLVM IR and ELF `.debug_info`/`.debug_line` object emission tests.
 - [x] **Structured Diagnostic Catalog & Machine-Applicable Fixits**: Implemented 35-code `DIAGNOSTIC_CATALOG` (`E0001`–`E0404`, `W0001`–`W0011`), `izelc --explain <CODE>`, JSON error code output, and token-accurate multi-edit `Fixit`s exposed in `izel_lsp` `textDocument/codeAction`.
 - [x] **Formatter & Linter (`izel fmt --check`, `izelc fmt --check`, `izel lint`)**: Fixed `!effect` clause spacing for strict formatter idempotency; added `UnusedVariableLint` (`W0009`), `DeadImportLint` (`W0010`), and `OverSpecifiedEffectLint` (`W0011`); exported `format_izel`/`lint_izel`/`explain_code` in WASM playground (`27/27` presets PASS).
-- [ ] **10-Agent Deep Adversarial Audit + 10×10 Unanimous Peer-Review Matrix (`100/100 APPROVE`)** before release tagging and `gh-pages` sync.
+- [x] **10-Agent Deep Adversarial Audit + 10×10 Unanimous Peer-Review Matrix (`100/100 APPROVE`)** — merged in PR #97, GPG-tagged `v0.26.0`, synced to `gh-pages` (PR #98), and backed up to Google Drive.
 
 ---
 
-### `v0.27.0` — Package Manager Security, Incremental Builds & Benchmarking (`Planned`)
-- [ ] **Deterministic `izel.lock` Verification**: SHA-256 content-addressed lockfile verification for local path and registry dependencies in `izel_pm`.
-- [ ] **Incremental Compilation Cache**: Per-module content hashing for HIR/MIR/LLVM object caching to cut incremental rebuild latency.
-- [ ] **Native `izel bench` Harness**: `@bench` attribute discovery with warmup iterations, median/p95 timing reports, and JSON export for regression tracking.
+### `v0.27.0` — Package Manager Security, Incremental Builds & Benchmarking (`Implemented — In Audit`)
+- [x] **Deterministic `izel.lock` Verification**: Pure-Rust FIPS 180-4 SHA-256 lockfile v2 (`izel lock [--check]`, `izel verify`, `--locked`/`--frozen`) for root, local path, and registry dependencies in `izel_pm`.
+- [x] **Incremental Compilation Cache**: Content-addressed SHA-256 artifact cache (`izel_query::cache`, `izelc --incremental`, `izel build --incremental`) hashing compiler version, flags, and transitive loaded module sources with atomic writes and instant cache hits.
+- [x] **Native `izel bench` Harness**: `@bench` JIT discovery (`izelc --bench`, `--bench-filter`, `--bench-iters`, `--bench-warmup`, `--bench-json`, `izel bench`) with warmup loops, `black_box`, min/median/mean/p95/max ns, `ops/sec`, and JSON export.
+- [ ] **10-Agent Deep Adversarial Audit + 10×10 Unanimous Peer-Review Matrix (`100/100 APPROVE`)** before release tagging and `gh-pages` sync.
 
 ---
 
