@@ -116,14 +116,66 @@ pub extern "C" fn izel_fs_mkdir_all(path: *const c_char) -> i32 {
     }
 }
 
+fn is_safe_remove_dir_target(p: &str) -> bool {
+    let trimmed = p.trim();
+    if trimmed.is_empty() {
+        return false;
+    }
+    // Reject bare Windows drive roots (e.g., "C:", "C:\\", "C:/") even on Unix hosts
+    let bytes = trimmed.as_bytes();
+    if bytes.len() >= 2 && bytes[0].is_ascii_alphabetic() && bytes[1] == b':' {
+        let rest = &trimmed[2..];
+        if rest.is_empty() || rest.chars().all(|c| c == '/' || c == '\\') {
+            return false;
+        }
+    }
+    if trimmed.chars().all(|c| c == '/' || c == '\\' || c == '.') {
+        return false;
+    }
+    let path = Path::new(p);
+    let mut has_normal = false;
+    for comp in path.components() {
+        match comp {
+            std::path::Component::ParentDir => return false,
+            std::path::Component::Normal(_) => has_normal = true,
+            _ => {}
+        }
+    }
+    if !has_normal {
+        return false;
+    }
+    // Strip trailing separators to inspect the top-level entry itself (prevents "link/" traversal)
+    let no_trail = p.trim_end_matches(['/', '\\']);
+    if no_trail.is_empty() {
+        return false;
+    }
+    if let Ok(meta) = std::fs::symlink_metadata(no_trail) {
+        if meta.file_type().is_symlink() {
+            return false;
+        }
+    }
+    if let Ok(canon) = std::fs::canonicalize(no_trail) {
+        let canon_has_normal = canon
+            .components()
+            .any(|c| matches!(c, std::path::Component::Normal(_)));
+        if !canon_has_normal {
+            return false;
+        }
+        if let Ok(cwd) = std::env::current_dir() {
+            if canon == cwd {
+                return false;
+            }
+        }
+    }
+    true
+}
+
 pub extern "C" fn izel_fs_remove_dir_all(path: *const c_char) -> i32 {
     let Some(p) = c_ptr_to_string(path) else {
         set_io_last_status(-1);
         return -1;
     };
-    let trimmed = p.trim();
-    if trimmed.is_empty() || trimmed == "/" || trimmed == "\\" || trimmed == "." || trimmed == ".."
-    {
+    if !is_safe_remove_dir_target(&p) {
         set_io_last_status(-1);
         return -1;
     }
@@ -1052,27 +1104,32 @@ pub extern "C" fn izel_thread_spawn_add(atomic_handle: i32, delta: i64, iteratio
         set_io_last_status(-1);
         return -1;
     }
-    let atom = {
-        let reg = sync_registry().lock().unwrap_or_else(|e| e.into_inner());
-        reg.atomics.get(&atomic_handle).cloned()
+    let reserved = {
+        let mut reg = sync_registry().lock().unwrap_or_else(|e| e.into_inner());
+        let Some(atom_arc) = reg.atomics.get(&atomic_handle).cloned() else {
+            set_io_last_status(-1);
+            return -1;
+        };
+        let Some(id) = reg.alloc_id() else {
+            set_io_last_status(-1);
+            return -1;
+        };
+        (atom_arc, id)
     };
-    let Some(atom_arc) = atom else {
-        set_io_last_status(-1);
-        return -1;
-    };
-    let join_handle = std::thread::spawn(move || {
+    let (atom_arc, id) = reserved;
+    let join_handle = match std::thread::Builder::new().spawn(move || {
         for _ in 0..iterations {
             atom_arc.fetch_add(delta, Ordering::SeqCst);
         }
         atom_arc.load(Ordering::SeqCst)
-    });
-    let mut reg = sync_registry().lock().unwrap_or_else(|e| e.into_inner());
-    let Some(id) = reg.alloc_id() else {
-        drop(reg);
-        let _ = join_handle.join();
-        set_io_last_status(-1);
-        return -1;
+    }) {
+        Ok(jh) => jh,
+        Err(err) => {
+            set_io_last_status(io_status_from_error(&err));
+            return -1;
+        }
     };
+    let mut reg = sync_registry().lock().unwrap_or_else(|e| e.into_inner());
     reg.threads.insert(id, join_handle);
     set_io_last_status(0);
     id
@@ -1150,16 +1207,31 @@ mod tests {
         assert_eq!(izel_fs_is_file(f2_c.as_ptr()), 0);
         assert_eq!(izel_fs_is_file(f3_c.as_ptr()), 1);
 
-        // Dangerous remove_dir_all guards
-        let root_c = CString::new("/").unwrap();
-        let dot_c = CString::new(".").unwrap();
-        let dotdot_c = CString::new("..").unwrap();
-        let empty_c = CString::new("").unwrap();
-        assert_eq!(izel_fs_remove_dir_all(root_c.as_ptr()), -1);
-        assert_eq!(izel_fs_remove_dir_all(dot_c.as_ptr()), -1);
-        assert_eq!(izel_fs_remove_dir_all(dotdot_c.as_ptr()), -1);
-        assert_eq!(izel_fs_remove_dir_all(empty_c.as_ptr()), -1);
+        // Dangerous remove_dir_all guards (normalized root/CWD/parent/drive/symlink)
+        for dangerous in [
+            "/", "//", "///", "/.", "/..", ".", "./", ".//", "./.", "..", "../", "..//", "./..",
+            "/tmp/..", "C:", "C:\\", "C:/", "", "   ",
+        ] {
+            let d_c = CString::new(dangerous).unwrap();
+            assert_eq!(
+                izel_fs_remove_dir_all(d_c.as_ptr()),
+                -1,
+                "expected remove_dir_all to reject {dangerous:?}"
+            );
+        }
         assert_eq!(izel_fs_remove_dir_all(std::ptr::null()), -1);
+
+        #[cfg(unix)]
+        {
+            let link_path = base.join("sym_to_nested");
+            std::os::unix::fs::symlink(&nested, &link_path).unwrap();
+            let link_slash = CString::new(format!("{}/", link_path.to_string_lossy())).unwrap();
+            assert_eq!(izel_fs_remove_dir_all(link_slash.as_ptr()), -1);
+            // Target directory must remain intact
+            assert_eq!(izel_fs_is_dir(nested_c.as_ptr()), 1);
+            assert_eq!(izel_fs_is_file(f3_c.as_ptr()), 1);
+            let _ = std::fs::remove_file(&link_path);
+        }
 
         assert_eq!(izel_fs_remove_dir_all(base_c.as_ptr()), 0);
         assert_eq!(izel_fs_is_dir(base_c.as_ptr()), 0);
@@ -1263,6 +1335,19 @@ mod tests {
         assert_eq!(izel_thread_sleep_ms(1), 0);
         assert_eq!(izel_thread_sleep_ms(-5), -1);
         assert_eq!(izel_thread_spawn_add(-1, 1, 10), -1);
+        assert_eq!(izel_thread_spawn_add(999_999, 1, 10), -1);
+        let a_guard = izel_sync_atomic_new(1);
+        assert_eq!(izel_thread_spawn_add(a_guard, 1, -1), -1);
+        assert_eq!(izel_thread_spawn_add(a_guard, 1, MAX_THREAD_ITERS + 1), -1);
+        let t0 = izel_thread_spawn_add(a_guard, 5, 0);
+        assert!(t0 >= 1);
+        assert_eq!(izel_thread_join(t0), 1);
+        assert_eq!(izel_sync_atomic_free(a_guard), 0);
+        assert_eq!(izel_sync_atomic_cas(999_999, 0, 1), -1);
+        let c_to = izel_sync_chan_new();
+        assert_eq!(izel_sync_chan_recv(c_to, 5), 0);
+        assert_ne!(crate::izel_io_last_status(), 0);
+        assert_eq!(izel_sync_chan_free(c_to), 0);
         assert_eq!(izel_thread_join(999_999), 0);
         assert_ne!(crate::izel_io_last_status(), 0);
     }

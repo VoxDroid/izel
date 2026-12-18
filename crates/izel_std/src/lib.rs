@@ -197,15 +197,30 @@ mod tests {
         let repo_root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../..");
         let mods = runtime_std_modules();
         assert_eq!(mods.len(), 31);
+        let mut catalog_paths = std::collections::BTreeSet::new();
         for entry in mods {
             assert_eq!(entry.status, StdModuleStatus::RuntimeBacked);
             assert!(is_runtime_backed(entry.name));
+            assert!(
+                catalog_paths.insert(entry.path.to_string()),
+                "duplicate catalog path {}",
+                entry.path
+            );
             assert!(
                 repo_root.join(entry.path).exists(),
                 "missing {}",
                 entry.path
             );
         }
+        let disk_paths: std::collections::BTreeSet<String> = fs::read_dir(repo_root.join("std"))
+            .expect("failed to read std/ directory")
+            .filter_map(|e| e.ok())
+            .filter_map(|e| {
+                let name = e.file_name().into_string().ok()?;
+                name.ends_with(".iz").then(|| format!("std/{name}"))
+            })
+            .collect();
+        assert_eq!(catalog_paths, disk_paths);
         assert!(!is_runtime_backed("nonexistent_module"));
         assert_ne!(StdModuleStatus::RuntimeBacked, StdModuleStatus::SpecFixture);
         assert!(format!("{:?}", mods[0]).contains("RuntimeBacked"));

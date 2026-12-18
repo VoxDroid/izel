@@ -2134,13 +2134,14 @@ forge main() -> int {{
     }}
     let w1 = thread_spawn_add(atom, 3, 50);
     let w2 = thread_spawn_add(atom, 4, 50);
-    let _r1 = thread_join(w1);
-    let _r2 = thread_join(w2);
-    given sync_atomic_load(atom) != 475 {{ println("FAIL_THREAD_ADD"); give 23; }}
+    given w1 < 1 || w2 < 1 {{ println("FAIL_THREAD_HANDLE"); give 23; }}
+    let r1 = thread_join(w1);
+    let r2 = thread_join(w2);
+    given r1 <= 0 || r2 <= 0 || sync_atomic_load(atom) != 475 {{ println("FAIL_THREAD_ADD"); give 23; }}
     given sync_atomic_free(atom) != 0 {{ println("FAIL_ATOMIC_FREE"); give 24; }}
 
     let mtx = sync_mutex_new(5);
-    given sync_mutex_add(mtx, 37) != 42 || sync_mutex_get(mtx) != 42 || sync_mutex_set(mtx, 9) != 0 || sync_mutex_free(mtx) != 0 {{
+    given sync_mutex_add(mtx, 37) != 42 || sync_mutex_get(mtx) != 42 || sync_mutex_set(mtx, 9) != 0 || sync_mutex_get(mtx) != 9 || sync_mutex_free(mtx) != 0 {{
         println("FAIL_MUTEX"); give 25;
     }}
 

@@ -20,7 +20,6 @@ All notable changes to this project will be documented in this file.
 - **Stage-3 Self-Hosted Compiler (`compiler/izelc.iz`, `stage3_suite.sh`)**: Added LLVM 17 IR builtins `adler32_str`, `fnv1a_64_str`, `proc_pid`, and `proc_is_ok`; expanded `stage3_suite.sh` to **56/56 PASS** with verified Stage-3 == Stage-4 == Stage-5 bit-for-bit fixed-point SHA-256 `28b1deeb871b41fc2313681da822929d99b0e00ae09e5f9a5e80b07bafe28673`.
 - **LSP Quick-Fix Code Actions, WASM Playground & Roadmap (`izel_lsp`, `tools/playground/`, `docs/ROADMAP_TO_V1.md`)**: Upgraded `textDocument/codeAction` with preferred `QuickFix` actions to auto-insert `draw std/<mod>;` for unresolved stdlib identifiers and registered all 16 `std/args` + `std/process` signatures in `BUILTIN_STD_SIGNATURES`; embedded `std/args` and `std/process` into the WASM playground with browser-sandboxed shims and 2 new runnable presets (`std_args`, `std_process` — **23/23 presets PASS**); added [`docs/ROADMAP_TO_V1.md`](docs/ROADMAP_TO_V1.md) monitoring roadmap progress through `v0.28.0` → `v1.0.0-rc1`.
 
-
 ## [0.23.0] - 2026-12-18
 
 ### Added
