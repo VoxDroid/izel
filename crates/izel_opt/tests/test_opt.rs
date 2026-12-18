@@ -43,6 +43,7 @@ fn full_mir_optimizer_registers_expected_passes() {
             "const_fold",
             "algebraic_simplify",
             "dce",
+            "dse",
             "cfg_simplify",
             "inline",
             "licm",

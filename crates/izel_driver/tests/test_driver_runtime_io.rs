@@ -1648,3 +1648,112 @@ forge main() -> int {
     assert_eq!(extract_runtime_stdout(&stdout).trim(), "STD_SEMVER_UUID_OK");
     assert_eq!(stderr, "");
 }
+
+#[test]
+fn runtime_std_toml_and_glob_end_to_end() {
+    let source = r##"
+draw std/io;
+draw std/toml;
+draw std/glob;
+
+forge main() -> int {
+    let doc = "# Izel package\nname = \"izel\"\nport = 8_080\ndebug = true\n\n[package]\nversion = '0.21.0'\nretries = -3\nflags = [1, 2, 3,]\n\n[[bin]]\nname = \"izelc\"\nenabled = false\n";
+
+    given !toml_is_valid(doc) { println("FAIL_TOML_VALID"); give 1; }
+    given toml_is_valid("bad line without equals") { println("FAIL_TOML_BAD1"); give 2; }
+    given toml_is_valid("[unclosed\na = 1") { println("FAIL_TOML_BAD2"); give 3; }
+    given toml_is_valid("x = 01") { println("FAIL_TOML_BAD3"); give 4; }
+    given toml_is_valid("x = \"unterminated") { println("FAIL_TOML_BAD4"); give 5; }
+    given toml_is_valid("x = [1, 2") { println("FAIL_TOML_BAD5"); give 6; }
+
+    given toml_section_count(doc) != 2 { println("FAIL_TOML_SECS"); give 7; }
+    given toml_key_count(doc) != 8 { println("FAIL_TOML_KEYS"); give 8; }
+    given !toml_has_section(doc, "package") || !toml_has_section(doc, "bin") || toml_has_section(doc, "missing") {
+        println("FAIL_TOML_HAS_SEC"); give 9;
+    }
+    given !toml_has_key(doc, "name") || !toml_has_key(doc, "retries") || toml_has_key(doc, "nope") {
+        println("FAIL_TOML_HAS_KEY"); give 10;
+    }
+    given toml_find_value_offset(doc, "name") <= 0 || toml_find_value_len(doc, "name") != 6 {
+        println("FAIL_TOML_OFF_LEN"); give 11;
+    }
+    given toml_find_in_section(doc, "", "port") <= 0 || toml_find_in_section(doc, "package", "version") <= 0 || toml_find_in_section(doc, "bin", "enabled") <= 0 || toml_find_in_section(doc, "package", "port") != -1 {
+        println("FAIL_TOML_IN_SEC"); give 12;
+    }
+    given toml_get_int_or(doc, "port", -1) != 8080 || toml_get_int_or(doc, "retries", 0) != -3 || toml_get_int_or(doc, "name", 99) != 99 || toml_get_int_or("big = 999999999999", "big", -7) != -7 {
+        println("FAIL_TOML_INT"); give 13;
+    }
+    given !toml_get_bool_or(doc, "debug", false) || toml_get_bool_or(doc, "enabled", true) || !toml_get_bool_or(doc, "missing", true) {
+        println("FAIL_TOML_BOOL"); give 14;
+    }
+
+    // Glob validation, wildcard matching, case-insensitive, path-aware `**`, metadata helpers
+    given !glob_is_valid("src/**/*.iz") || !glob_is_valid("[a-z0-9_]?.txt") || !glob_is_valid("[!0-9]*") {
+        println("FAIL_GLOB_VALID"); give 15;
+    }
+    given glob_is_valid("[abc") || glob_is_valid("[]") || glob_is_valid("[z-a]") || glob_is_valid("trail\\") {
+        println("FAIL_GLOB_INVALID"); give 16;
+    }
+    given !glob_match("*.iz", "main.iz") || glob_match("*.iz", "main.rs") || !glob_match("a?c", "abc") || glob_match("a?c", "abbc") {
+        println("FAIL_GLOB_MATCH1"); give 17;
+    }
+    given !glob_match("[a-z][0-9]*", "k7_test") || glob_match("[a-z][0-9]*", "K7_test") || !glob_match("[!0-9]foo", "afoo") || glob_match("[!0-9]foo", "5foo") {
+        println("FAIL_GLOB_MATCH2"); give 18;
+    }
+    given !glob_match("a\\*b", "a*b") || glob_match("a\\*b", "axb") {
+        println("FAIL_GLOB_ESC"); give 19;
+    }
+    given !glob_match_nocase("*.IZ", "Main.iz") || !glob_match_nocase("[a-z]*", "Zebra") || glob_match_nocase("foo*", "bar") {
+        println("FAIL_GLOB_NOCASE"); give 20;
+    }
+    given !glob_match_path("src/*.iz", "src/main.iz") || glob_match_path("src/*.iz", "src/sub/main.iz") {
+        println("FAIL_GLOB_PATH1"); give 21;
+    }
+    given !glob_match_path("src/**/*.iz", "src/main.iz") || !glob_match_path("src/**/*.iz", "src/a/b/main.iz") || glob_match_path("src/**/*.iz", "lib/a/main.iz") {
+        println("FAIL_GLOB_PATH2"); give 22;
+    }
+    given !glob_match_path("**/test_*.iz", "test_a.iz") || !glob_match_path("**/test_*.iz", "x/y/test_b.iz") || !glob_match_path("docs/**", "docs/guide/intro.md") {
+        println("FAIL_GLOB_PATH3"); give 23;
+    }
+    given !glob_has_meta("a*.iz") || glob_has_meta("plain.iz") || glob_has_meta("a\\*b") {
+        println("FAIL_GLOB_META"); give 24;
+    }
+    given glob_literal_prefix_len("src/std/*.iz") != 8 || glob_literal_prefix_len("exact") != 5 || glob_star_count("src/**/*.iz") != 3 || !glob_is_exact("plain.iz") || glob_is_exact("a*") || glob_is_exact("[bad") {
+        println("FAIL_GLOB_HELPERS"); give 25;
+    }
+
+    given toml_is_valid("a = 1\rb = 2") { println("FAIL_TOML_BARE_CR"); give 26; }
+    given !toml_is_valid("a = 1\r\nb = 2\r\n") { println("FAIL_TOML_CRLF"); give 27; }
+    given toml_is_valid("a = [1,\r2]") { println("FAIL_TOML_ARR_CR"); give 28; }
+    given !toml_is_valid("a = [\r\n  1, # comment\r\n  2,\r\n]\r\n") { println("FAIL_TOML_ARR_CRLF"); give 29; }
+    given !glob_match_nocase("[Z-a]", "z") || !glob_match_nocase("[Z-a]", "A") || !glob_match_nocase("[A-z]", "m") {
+        println("FAIL_GLOB_NOCASE_RNG"); give 30;
+    }
+    given glob_match_path("a**/c", "ac") || !glob_match_path("a**/c", "ab/c") {
+        println("FAIL_GLOB_DSTAR_SEG"); give 31;
+    }
+    given glob_star_count("[*]") != 0 || glob_star_count("[*]a*") != 1 {
+        println("FAIL_GLOB_STAR_CLS"); give 32;
+    }
+
+    println("STD_TOML_GLOB_OK");
+    give 0;
+}
+"##;
+    let input = temp_iz_file(source);
+    let input_arg = input.to_string_lossy().to_string();
+    let output = run_izelc_from_repo(&["--run", &input_arg]);
+    let _ = fs::remove_file(&input);
+
+    assert!(
+        output.status.success(),
+        "compile+run failed\nstdout:\n{}\nstderr:\n{}",
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr)
+    );
+
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert_eq!(extract_runtime_stdout(&stdout).trim(), "STD_TOML_GLOB_OK");
+    assert_eq!(stderr, "");
+}

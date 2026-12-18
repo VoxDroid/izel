@@ -1,0 +1,670 @@
+// Izel Standard Library: std/toml
+// Zero-allocation pure-Izel TOML v1.0.0 subset validator and key/section inspector.
+
+@intrinsic("str_len")
+forge toml_str_len(s: str) -> int;
+
+@intrinsic("str_byte_at")
+forge toml_byte_at(s: str, idx: int) -> int;
+
+forge toml_is_ws(c: int) -> bool {
+    give c == 32 || c == 9;
+}
+
+forge toml_is_digit(c: int) -> bool {
+    give c >= 48 && c <= 57;
+}
+
+forge toml_is_bare_key_char(c: int) -> bool {
+    give (c >= 65 && c <= 90)
+        || (c >= 97 && c <= 122)
+        || (c >= 48 && c <= 57)
+        || c == 45
+        || c == 95;
+}
+
+forge toml_skip_ws(s: str, n: int, pos: int) -> int {
+    let ~i = pos;
+    while i < n && toml_is_ws(toml_byte_at(s, i)) {
+        i = i + 1;
+    }
+    give i;
+}
+
+forge toml_skip_to_eol(s: str, n: int, pos: int) -> int {
+    let ~i = pos;
+    while i < n && toml_byte_at(s, i) != 10 {
+        i = i + 1;
+    }
+    given i < n && toml_byte_at(s, i) == 10 {
+        i = i + 1;
+    }
+    give i;
+}
+
+forge toml_is_value_delim(c: int) -> bool {
+    give c == 32 || c == 9 || c == 10 || c == 13 || c == 35 || c == 44 || c == 93;
+}
+
+forge toml_scan_basic_string(s: str, n: int, pos: int) -> int {
+    given pos >= n || toml_byte_at(s, pos) != 34 {
+        give -1;
+    }
+    let ~i = pos + 1;
+    while i < n {
+        let c = toml_byte_at(s, i);
+        given c == 34 {
+            give i + 1;
+        }
+        given c == 10 || c == 13 || (c < 32 && c != 9) {
+            give -1;
+        }
+        given c == 92 {
+            given i + 1 >= n {
+                give -1;
+            }
+            let esc = toml_byte_at(s, i + 1);
+            given esc != 34 && esc != 92 && esc != 98 && esc != 102 && esc != 110 && esc != 114 && esc != 116 {
+                give -1;
+            }
+            i = i + 2;
+        } else {
+            i = i + 1;
+        }
+    }
+    give -1;
+}
+
+forge toml_scan_literal_string(s: str, n: int, pos: int) -> int {
+    given pos >= n || toml_byte_at(s, pos) != 39 {
+        give -1;
+    }
+    let ~i = pos + 1;
+    while i < n {
+        let c = toml_byte_at(s, i);
+        given c == 39 {
+            give i + 1;
+        }
+        given c == 10 || c == 13 || (c < 32 && c != 9) {
+            give -1;
+        }
+        i = i + 1;
+    }
+    give -1;
+}
+
+forge toml_scan_key_segment(s: str, n: int, pos: int) -> int {
+    given pos >= n {
+        give -1;
+    }
+    let c = toml_byte_at(s, pos);
+    given c == 34 {
+        give toml_scan_basic_string(s, n, pos);
+    }
+    given c == 39 {
+        give toml_scan_literal_string(s, n, pos);
+    }
+    let ~i = pos;
+    while i < n && toml_is_bare_key_char(toml_byte_at(s, i)) {
+        i = i + 1;
+    }
+    given i == pos {
+        give -1;
+    }
+    give i;
+}
+
+forge toml_scan_dotted_key(s: str, n: int, pos: int) -> int {
+    let ~i = toml_scan_key_segment(s, n, pos);
+    given i < 0 {
+        give -1;
+    }
+    while i < n {
+        let after_ws = toml_skip_ws(s, n, i);
+        given after_ws < n && toml_byte_at(s, after_ws) == 46 {
+            let next_start = toml_skip_ws(s, n, after_ws + 1);
+            let next_end = toml_scan_key_segment(s, n, next_start);
+            given next_end < 0 {
+                give -1;
+            }
+            i = next_end;
+        } else {
+            give i;
+        }
+    }
+    give i;
+}
+
+forge toml_scan_int(s: str, n: int, pos: int) -> int {
+    let ~i = pos;
+    given i < n && (toml_byte_at(s, i) == 43 || toml_byte_at(s, i) == 45) {
+        i = i + 1;
+    }
+    given i >= n || !toml_is_digit(toml_byte_at(s, i)) {
+        give -1;
+    }
+    let first_digit = toml_byte_at(s, i);
+    let ~digits = 1;
+    let ~prev_underscore = false;
+    i = i + 1;
+    while i < n {
+        let c = toml_byte_at(s, i);
+        given toml_is_digit(c) {
+            given digits == 1 && first_digit == 48 {
+                give -1;
+            }
+            digits = digits + 1;
+            prev_underscore = false;
+            i = i + 1;
+        } else {
+            given c == 95 {
+                given prev_underscore || (digits == 1 && first_digit == 48) {
+                    give -1;
+                }
+                prev_underscore = true;
+                i = i + 1;
+            } else {
+                given prev_underscore {
+                    give -1;
+                }
+                given toml_is_value_delim(c) {
+                    give i;
+                }
+                give -1;
+            }
+        }
+    }
+    given prev_underscore {
+        give -1;
+    }
+    give i;
+}
+
+forge toml_match_lit_at(s: str, n: int, pos: int, lit: str) -> bool {
+    let ln = toml_str_len(lit);
+    given pos + ln > n {
+        give false;
+    }
+    let ~i = 0;
+    while i < ln {
+        given toml_byte_at(s, pos + i) != toml_byte_at(lit, i) {
+            give false;
+        }
+        i = i + 1;
+    }
+    give true;
+}
+
+forge toml_skip_array_trivia(s: str, n: int, pos: int) -> int {
+    let ~i = pos;
+    while i < n {
+        let c = toml_byte_at(s, i);
+        given c == 32 || c == 9 || c == 10 {
+            i = i + 1;
+        } else {
+            given c == 13 && i + 1 < n && toml_byte_at(s, i + 1) == 10 {
+                i = i + 2;
+            } else {
+                given c == 35 {
+                    i = toml_skip_to_eol(s, n, i);
+                } else {
+                    give i;
+                }
+            }
+        }
+    }
+    give i;
+}
+
+forge toml_scan_value(s: str, n: int, pos: int, depth: int) -> int {
+    given pos >= n || depth > 32 {
+        give -1;
+    }
+    let c = toml_byte_at(s, pos);
+    given c == 34 {
+        give toml_scan_basic_string(s, n, pos);
+    }
+    given c == 39 {
+        give toml_scan_literal_string(s, n, pos);
+    }
+    given c == 91 {
+        let ~i = toml_skip_array_trivia(s, n, pos + 1);
+        given i < n && toml_byte_at(s, i) == 93 {
+            give i + 1;
+        }
+        while i < n {
+            let vend = toml_scan_value(s, n, i, depth + 1);
+            given vend < 0 {
+                give -1;
+            }
+            i = toml_skip_array_trivia(s, n, vend);
+            given i >= n {
+                give -1;
+            }
+            let sep = toml_byte_at(s, i);
+            given sep == 93 {
+                give i + 1;
+            }
+            given sep != 44 {
+                give -1;
+            }
+            i = toml_skip_array_trivia(s, n, i + 1);
+            given i < n && toml_byte_at(s, i) == 93 {
+                give i + 1;
+            }
+        }
+        give -1;
+    }
+    given toml_match_lit_at(s, n, pos, "true") {
+        let end_t = pos + 4;
+        given end_t == n || toml_is_value_delim(toml_byte_at(s, end_t)) {
+            give end_t;
+        }
+        give -1;
+    }
+    given toml_match_lit_at(s, n, pos, "false") {
+        let end_f = pos + 5;
+        given end_f == n || toml_is_value_delim(toml_byte_at(s, end_f)) {
+            give end_f;
+        }
+        give -1;
+    }
+    give toml_scan_int(s, n, pos);
+}
+
+forge toml_check_line_tail(s: str, n: int, pos: int) -> int {
+    let i = toml_skip_ws(s, n, pos);
+    given i >= n {
+        give n;
+    }
+    let c = toml_byte_at(s, i);
+    given c == 10 {
+        give i + 1;
+    }
+    given c == 13 {
+        given i + 1 < n && toml_byte_at(s, i + 1) == 10 {
+            give i + 2;
+        }
+        give -1;
+    }
+    given c == 35 {
+        give toml_skip_to_eol(s, n, i);
+    }
+    give -1;
+}
+
+forge toml_slice_eq(s: str, start: int, end: int, target: str) -> bool {
+    let tn = toml_str_len(target);
+    given end - start == tn {
+        let ~i = 0;
+        let ~exact = true;
+        while i < tn {
+            given toml_byte_at(s, start + i) != toml_byte_at(target, i) {
+                exact = false;
+            }
+            i = i + 1;
+        }
+        given exact {
+            give true;
+        }
+    }
+    // Also match unquoted interior for single-segment "..." or '...' keys.
+    given end - start == tn + 2 {
+        let first = toml_byte_at(s, start);
+        let last = toml_byte_at(s, end - 1);
+        given (first == 34 && last == 34) || (first == 39 && last == 39) {
+            let ~j = 0;
+            while j < tn {
+                given toml_byte_at(s, start + 1 + j) != toml_byte_at(target, j) {
+                    give false;
+                }
+                j = j + 1;
+            }
+            give true;
+        }
+    }
+    give false;
+}
+
+// Validate a TOML document (tables, array-of-tables, comments, dotted/quoted keys,
+// strings, integers, booleans, and inline arrays).
+forge toml_is_valid(src: str) -> bool {
+    let n = toml_str_len(src);
+    let ~i = 0;
+    while i < n {
+        i = toml_skip_ws(src, n, i);
+        given i >= n {
+            give true;
+        }
+        let c = toml_byte_at(src, i);
+        given c == 10 {
+            i = i + 1;
+        } else {
+            given c == 13 {
+                given i + 1 < n && toml_byte_at(src, i + 1) == 10 {
+                    i = i + 2;
+                } else {
+                    give false;
+                }
+            } else {
+                given c == 35 {
+                    i = toml_skip_to_eol(src, n, i);
+                } else {
+                    given c == 91 {
+                        let ~is_array = false;
+                        let ~hdr_start = i + 1;
+                        given hdr_start < n && toml_byte_at(src, hdr_start) == 91 {
+                            is_array = true;
+                            hdr_start = hdr_start + 1;
+                        }
+                        hdr_start = toml_skip_ws(src, n, hdr_start);
+                        let hdr_end = toml_scan_dotted_key(src, n, hdr_start);
+                        given hdr_end < 0 {
+                            give false;
+                        }
+                        let close_pos = toml_skip_ws(src, n, hdr_end);
+                        given is_array {
+                            given close_pos + 1 >= n
+                                || toml_byte_at(src, close_pos) != 93
+                                || toml_byte_at(src, close_pos + 1) != 93
+                            {
+                                give false;
+                            }
+                            let next_i = toml_check_line_tail(src, n, close_pos + 2);
+                            given next_i < 0 {
+                                give false;
+                            }
+                            i = next_i;
+                        } else {
+                            given close_pos >= n || toml_byte_at(src, close_pos) != 93 {
+                                give false;
+                            }
+                            let next_i = toml_check_line_tail(src, n, close_pos + 1);
+                            given next_i < 0 {
+                                give false;
+                            }
+                            i = next_i;
+                        }
+                    } else {
+                        let kend = toml_scan_dotted_key(src, n, i);
+                        given kend < 0 {
+                            give false;
+                        }
+                        let eq_pos = toml_skip_ws(src, n, kend);
+                        given eq_pos >= n || toml_byte_at(src, eq_pos) != 61 {
+                            give false;
+                        }
+                        let val_start = toml_skip_ws(src, n, eq_pos + 1);
+                        let val_end = toml_scan_value(src, n, val_start, 0);
+                        given val_end < 0 {
+                            give false;
+                        }
+                        let next_i = toml_check_line_tail(src, n, val_end);
+                        given next_i < 0 {
+                            give false;
+                        }
+                        i = next_i;
+                    }
+                }
+            }
+        }
+    }
+    give true;
+}
+
+// Count [section] and [[array]] headers in a valid TOML document (or -1 if invalid).
+forge toml_section_count(src: str) -> int {
+    given !toml_is_valid(src) {
+        give -1;
+    }
+    let n = toml_str_len(src);
+    let ~i = 0;
+    let ~count = 0;
+    while i < n {
+        i = toml_skip_ws(src, n, i);
+        given i >= n {
+            give count;
+        }
+        let c = toml_byte_at(src, i);
+        given c == 91 {
+            count = count + 1;
+            i = toml_skip_to_eol(src, n, i);
+        } else {
+            given c == 10 || c == 13 || c == 35 {
+                i = toml_skip_to_eol(src, n, i);
+            } else {
+                let kend = toml_scan_dotted_key(src, n, i);
+                let eq_pos = toml_skip_ws(src, n, kend);
+                let val_start = toml_skip_ws(src, n, eq_pos + 1);
+                let val_end = toml_scan_value(src, n, val_start, 0);
+                i = toml_check_line_tail(src, n, val_end);
+            }
+        }
+    }
+    give count;
+}
+
+// Count key = value entries in a valid TOML document (or -1 if invalid).
+forge toml_key_count(src: str) -> int {
+    given !toml_is_valid(src) {
+        give -1;
+    }
+    let n = toml_str_len(src);
+    let ~i = 0;
+    let ~count = 0;
+    while i < n {
+        i = toml_skip_ws(src, n, i);
+        given i >= n {
+            give count;
+        }
+        let c = toml_byte_at(src, i);
+        given c == 91 || c == 10 || c == 13 || c == 35 {
+            i = toml_skip_to_eol(src, n, i);
+        } else {
+            let kend = toml_scan_dotted_key(src, n, i);
+            let eq_pos = toml_skip_ws(src, n, kend);
+            let val_start = toml_skip_ws(src, n, eq_pos + 1);
+            let val_end = toml_scan_value(src, n, val_start, 0);
+            count = count + 1;
+            i = toml_check_line_tail(src, n, val_end);
+        }
+    }
+    give count;
+}
+
+// Return true if the TOML document contains a [section] or [[section]] header.
+forge toml_has_section(src: str, section: str) -> bool {
+    given !toml_is_valid(src) {
+        give false;
+    }
+    let n = toml_str_len(src);
+    let ~i = 0;
+    while i < n {
+        i = toml_skip_ws(src, n, i);
+        given i >= n {
+            give false;
+        }
+        let c = toml_byte_at(src, i);
+        given c == 91 {
+            let ~hdr_start = i + 1;
+            given hdr_start < n && toml_byte_at(src, hdr_start) == 91 {
+                hdr_start = hdr_start + 1;
+            }
+            hdr_start = toml_skip_ws(src, n, hdr_start);
+            let hdr_end = toml_scan_dotted_key(src, n, hdr_start);
+            given hdr_end > hdr_start && toml_slice_eq(src, hdr_start, hdr_end, section) {
+                give true;
+            }
+            i = toml_skip_to_eol(src, n, i);
+        } else {
+            given c == 10 || c == 13 || c == 35 {
+                i = toml_skip_to_eol(src, n, i);
+            } else {
+                let kend = toml_scan_dotted_key(src, n, i);
+                let eq_pos = toml_skip_ws(src, n, kend);
+                let val_start = toml_skip_ws(src, n, eq_pos + 1);
+                let val_end = toml_scan_value(src, n, val_start, 0);
+                i = toml_check_line_tail(src, n, val_end);
+            }
+        }
+    }
+    give false;
+}
+
+// Find byte offset of the value for the first occurrence of `key` in a valid TOML document, or -1.
+forge toml_find_value_offset(src: str, key: str) -> int {
+    given !toml_is_valid(src) {
+        give -1;
+    }
+    let n = toml_str_len(src);
+    let ~i = 0;
+    while i < n {
+        i = toml_skip_ws(src, n, i);
+        given i >= n {
+            give -1;
+        }
+        let c = toml_byte_at(src, i);
+        given c == 91 || c == 10 || c == 13 || c == 35 {
+            i = toml_skip_to_eol(src, n, i);
+        } else {
+            let kend = toml_scan_dotted_key(src, n, i);
+            let eq_pos = toml_skip_ws(src, n, kend);
+            let val_start = toml_skip_ws(src, n, eq_pos + 1);
+            given toml_slice_eq(src, i, kend, key) {
+                give val_start;
+            }
+            let val_end = toml_scan_value(src, n, val_start, 0);
+            i = toml_check_line_tail(src, n, val_end);
+        }
+    }
+    give -1;
+}
+
+// Return true if `key` appears in a valid TOML document.
+forge toml_has_key(src: str, key: str) -> bool {
+    give toml_find_value_offset(src, key) >= 0;
+}
+
+// Return the byte length of the raw value token for `key`, or -1 if not found/invalid.
+forge toml_find_value_len(src: str, key: str) -> int {
+    let off = toml_find_value_offset(src, key);
+    given off < 0 {
+        give -1;
+    }
+    let n = toml_str_len(src);
+    let end = toml_scan_value(src, n, off, 0);
+    given end < 0 {
+        give -1;
+    }
+    give end - off;
+}
+
+// Find byte offset of `key`'s value inside `[section]` (or `[[section]]`), or -1.
+// Pass empty string "" for `section` to search top-level keys before the first header.
+forge toml_find_in_section(src: str, section: str, key: str) -> int {
+    given !toml_is_valid(src) {
+        give -1;
+    }
+    let n = toml_str_len(src);
+    let ~in_target = toml_str_len(section) == 0;
+    let ~i = 0;
+    while i < n {
+        i = toml_skip_ws(src, n, i);
+        given i >= n {
+            give -1;
+        }
+        let c = toml_byte_at(src, i);
+        given c == 91 {
+            let ~hdr_start = i + 1;
+            given hdr_start < n && toml_byte_at(src, hdr_start) == 91 {
+                hdr_start = hdr_start + 1;
+            }
+            hdr_start = toml_skip_ws(src, n, hdr_start);
+            let hdr_end = toml_scan_dotted_key(src, n, hdr_start);
+            in_target = hdr_end > hdr_start && toml_slice_eq(src, hdr_start, hdr_end, section);
+            i = toml_skip_to_eol(src, n, i);
+        } else {
+            given c == 10 || c == 13 || c == 35 {
+                i = toml_skip_to_eol(src, n, i);
+            } else {
+                let kend = toml_scan_dotted_key(src, n, i);
+                let eq_pos = toml_skip_ws(src, n, kend);
+                let val_start = toml_skip_ws(src, n, eq_pos + 1);
+                given in_target && toml_slice_eq(src, i, kend, key) {
+                    give val_start;
+                }
+                let val_end = toml_scan_value(src, n, val_start, 0);
+                i = toml_check_line_tail(src, n, val_end);
+            }
+        }
+    }
+    give -1;
+}
+
+// Parse a decimal integer value (supporting `_` separators and leading +/-) for `key`,
+// returning `fallback` if missing, non-integer, or out of i32 range.
+forge toml_get_int_or(src: str, key: str, fallback: int) -> int {
+    let off = toml_find_value_offset(src, key);
+    given off < 0 {
+        give fallback;
+    }
+    let n = toml_str_len(src);
+    let end = toml_scan_int(src, n, off);
+    given end < 0 {
+        give fallback;
+    }
+    let ~i = off;
+    let ~neg = false;
+    given toml_byte_at(src, i) == 45 {
+        neg = true;
+        i = i + 1;
+    } else {
+        given toml_byte_at(src, i) == 43 {
+            i = i + 1;
+        }
+    }
+    let ~acc = 0;
+    while i < end {
+        let c = toml_byte_at(src, i);
+        given toml_is_digit(c) {
+            let d = c - 48;
+            given neg {
+                // Guard against underflow below i32::MIN (-2147483648).
+                given acc < -214748364 || (acc == -214748364 && d > 8) {
+                    give fallback;
+                }
+                acc = acc * 10 - d;
+            } else {
+                // Guard against overflow above i32::MAX (2147483647).
+                given acc > 214748364 || (acc == 214748364 && d > 7) {
+                    give fallback;
+                }
+                acc = acc * 10 + d;
+            }
+        }
+        i = i + 1;
+    }
+    give acc;
+}
+
+// Parse a boolean value (`true`/`false`) for `key`, returning `fallback` if missing or non-boolean.
+forge toml_get_bool_or(src: str, key: str, fallback: bool) -> bool {
+    let off = toml_find_value_offset(src, key);
+    given off < 0 {
+        give fallback;
+    }
+    let n = toml_str_len(src);
+    given toml_match_lit_at(src, n, off, "true") {
+        let end_t = off + 4;
+        given end_t == n || toml_is_value_delim(toml_byte_at(src, end_t)) {
+            give true;
+        }
+    }
+    given toml_match_lit_at(src, n, off, "false") {
+        let end_f = off + 5;
+        given end_f == n || toml_is_value_delim(toml_byte_at(src, end_f)) {
+            give false;
+        }
+    }
+    give fallback;
+}

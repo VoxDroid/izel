@@ -1,7 +1,7 @@
 //! Inventory and surface-contract verification for Izel's standard library.
 //!
 //! Distinguishes the live runtime-backed modules under `std/` (`io`, `mem`, `math`,
-//! `fs`, `tui`, `str`, `bits`, `collections`, `env`, `path`, `hash`, `time`, `rand`, `json`, `bytes`, `csv`, `base64`, `url`, `semver`, `uuid`) from the future language-specification fixtures under `library/std/`.
+//! `fs`, `tui`, `str`, `bits`, `collections`, `env`, `path`, `hash`, `time`, `rand`, `json`, `bytes`, `csv`, `base64`, `url`, `semver`, `uuid`, `toml`, `glob`) from the future language-specification fixtures under `library/std/`.
 
 /// Execution backing status of a standard library module.
 #[derive(Debug, PartialEq, Eq)]
@@ -123,6 +123,16 @@ pub fn runtime_std_modules() -> &'static [StdModuleEntry] {
             path: "std/uuid.iz",
             status: StdModuleStatus::RuntimeBacked,
         },
+        StdModuleEntry {
+            name: "toml",
+            path: "std/toml.iz",
+            status: StdModuleStatus::RuntimeBacked,
+        },
+        StdModuleEntry {
+            name: "glob",
+            path: "std/glob.iz",
+            status: StdModuleStatus::RuntimeBacked,
+        },
     ]
 }
 
@@ -141,7 +151,7 @@ mod tests {
     fn runtime_std_catalog_matches_files_on_disk() {
         let repo_root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../..");
         let mods = runtime_std_modules();
-        assert_eq!(mods.len(), 20);
+        assert_eq!(mods.len(), 22);
         for entry in mods {
             assert_eq!(entry.status, StdModuleStatus::RuntimeBacked);
             assert!(is_runtime_backed(entry.name));
@@ -884,6 +894,40 @@ mod tests {
             "forge uuid_compare(",
         ] {
             assert!(uuid_src.contains(sym), "missing std/uuid symbol: {sym}");
+        }
+    }
+
+    #[test]
+    fn runtime_std_toml_and_glob_surface_verified() {
+        let root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../..");
+        let toml_src = fs::read_to_string(root.join("std/toml.iz")).expect("std/toml.iz");
+        for sym in [
+            "forge toml_is_valid(",
+            "forge toml_section_count(",
+            "forge toml_key_count(",
+            "forge toml_has_section(",
+            "forge toml_has_key(",
+            "forge toml_find_value_offset(",
+            "forge toml_find_value_len(",
+            "forge toml_find_in_section(",
+            "forge toml_get_int_or(",
+            "forge toml_get_bool_or(",
+        ] {
+            assert!(toml_src.contains(sym), "missing std/toml symbol: {sym}");
+        }
+
+        let glob_src = fs::read_to_string(root.join("std/glob.iz")).expect("std/glob.iz");
+        for sym in [
+            "forge glob_is_valid(",
+            "forge glob_match(",
+            "forge glob_match_nocase(",
+            "forge glob_match_path(",
+            "forge glob_has_meta(",
+            "forge glob_literal_prefix_len(",
+            "forge glob_star_count(",
+            "forge glob_is_exact(",
+        ] {
+            assert!(glob_src.contains(sym), "missing std/glob symbol: {sym}");
         }
     }
 }

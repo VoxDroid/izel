@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# Stage-3 Pure-Izel Self-Hosted Compiler Verification Suite (42/42 End-to-End Tests)
-# Compiles and executes 41 standalone programs + 1 self-host fixed-point check (42/42) using ONLY izelc_stage3.
+# Stage-3 Pure-Izel Self-Hosted Compiler Verification Suite (45/45 End-to-End Tests)
+# Compiles and executes 44 standalone programs + 1 self-host fixed-point check (45/45) using ONLY izelc_stage3.
 set -euo pipefail
 
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
@@ -19,7 +19,7 @@ if [[ ! -x "${STAGE3_BIN}" ]]; then
 fi
 
 PASS=0
-TOTAL=42
+TOTAL=45
 
 run_case() {
     local id="$1"
@@ -802,5 +802,64 @@ forge main() -> int {
 }
 EOF
 run_case t42 "Stage-3 uuid_version" "4 7 0 -1" "${WORK_DIR}/t42.iz"
+
+# 43: Stage-3 toml_is_valid() TOML v1.0.0 subset validator
+cat << 'EOF' > "${WORK_DIR}/t43.iz"
+forge main() -> int {
+    print_int(toml_is_valid("[package]\nname = \"izel\"\nver = 21\nok = true\n"))
+    print(" ")
+    print_int(toml_is_valid("[[bin]]\na.b = 'lit'\ntags = [\n  \"x\", # comment\n  \"y\",\n]\n"))
+    print(" ")
+    print_int(toml_is_valid("a = 1\r\nb = 2\r\n"))
+    print(" ")
+    print_int(toml_is_valid("a = 1\rb = 2"))
+    print(" ")
+    print_int(toml_is_valid("x = 3.14\n"))
+    print(" ")
+    print_int(toml_is_valid("[unclosed\nk = 1\n"))
+    print(" ")
+    print_int(toml_is_valid("k =\n"))
+    print(" ")
+    println_int(toml_is_valid("not_a_pair"))
+    give 0
+}
+EOF
+run_case t43 "Stage-3 toml_is_valid" "1 1 1 0 0 0 0 0" "${WORK_DIR}/t43.iz"
+
+# 44: Stage-3 glob_match() linear-space wildcard & character class matcher
+cat << 'EOF' > "${WORK_DIR}/t44.iz"
+forge main() -> int {
+    print_int(glob_match("*.iz", "main.iz"))
+    print(" ")
+    print_int(glob_match("src/a?c/[0-9].iz", "src/abc/7.iz"))
+    print(" ")
+    print_int(glob_match("[!0-9]*", "izel"))
+    print(" ")
+    print_int(glob_match("[!0-9]*", "9izel"))
+    print(" ")
+    print_int(glob_match("a\\*b", "a*b"))
+    print(" ")
+    println_int(glob_match("[unclosed", "a"))
+    give 0
+}
+EOF
+run_case t44 "Stage-3 glob_match" "1 1 1 0 1 0" "${WORK_DIR}/t44.iz"
+
+# 45: Stage-3 glob_has_meta() unescaped glob metacharacter detector
+cat << 'EOF' > "${WORK_DIR}/t45.iz"
+forge main() -> int {
+    print_int(glob_has_meta("*.iz"))
+    print(" ")
+    print_int(glob_has_meta("a?b"))
+    print(" ")
+    print_int(glob_has_meta("[a-z]"))
+    print(" ")
+    print_int(glob_has_meta("plain.iz"))
+    print(" ")
+    println_int(glob_has_meta("a\\*b\\?c"))
+    give 0
+}
+EOF
+run_case t45 "Stage-3 glob_has_meta" "1 1 1 0 0" "${WORK_DIR}/t45.iz"
 
 echo "=== Stage-3 Self-Hosted Suite: ${PASS}/${TOTAL} PASSED ==="

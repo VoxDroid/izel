@@ -1,0 +1,262 @@
+use std::collections::HashSet;
+
+use izel_mir::{BinOp, Instruction, Local, MirBody, Operand, Rvalue};
+
+use crate::pass::Pass;
+
+/// Sound intra-block MIR Dead Store Elimination (DSE) pass.
+///
+/// Walks each basic block backward and removes pure `Instruction::Assign(dst, rv)`
+/// statements whose destination local is unconditionally overwritten (or killed by
+/// `StorageDead`) later in the same block before any intervening read:
+/// - Locals whose address is taken anywhere via `Rvalue::Ref` are excluded.
+/// - Potentially trapping rvalues (`BinOp::Div`, `BinOp::Rem`) and ownership-moving
+///   operands (`Operand::Move`) are never eliminated.
+/// - `ZoneEnter` / `ZoneExit` act as conservative barriers.
+pub struct DsePass;
+
+impl DsePass {
+    fn collect_addr_taken(body: &MirBody) -> HashSet<Local> {
+        let mut taken = HashSet::new();
+        for bid in body.blocks.node_indices() {
+            for inst in &body.blocks[bid].instructions {
+                if let Instruction::Assign(_, Rvalue::Ref(local, _)) = inst {
+                    taken.insert(*local);
+                }
+            }
+        }
+        taken
+    }
+
+    fn operand_is_pure(op: &Operand) -> bool {
+        !matches!(op, Operand::Move(_))
+    }
+
+    fn rvalue_is_pure(rv: &Rvalue) -> bool {
+        match rv {
+            Rvalue::Use(op) | Rvalue::Unary(_, op) => Self::operand_is_pure(op),
+            Rvalue::Binary(op, lhs, rhs) => {
+                !matches!(op, BinOp::Div | BinOp::Rem)
+                    && Self::operand_is_pure(lhs)
+                    && Self::operand_is_pure(rhs)
+            }
+            Rvalue::Ref(_, _) => true,
+        }
+    }
+
+    fn mark_operand_read(op: &Operand, overwritten: &mut HashSet<Local>) {
+        if let Operand::Copy(local) | Operand::Move(local) = op {
+            overwritten.remove(local);
+        }
+    }
+
+    fn mark_rvalue_reads(rv: &Rvalue, overwritten: &mut HashSet<Local>) {
+        match rv {
+            Rvalue::Use(op) | Rvalue::Unary(_, op) => Self::mark_operand_read(op, overwritten),
+            Rvalue::Binary(_, lhs, rhs) => {
+                Self::mark_operand_read(lhs, overwritten);
+                Self::mark_operand_read(rhs, overwritten);
+            }
+            Rvalue::Ref(local, _) => {
+                overwritten.remove(local);
+            }
+        }
+    }
+}
+
+impl Pass<MirBody> for DsePass {
+    fn name(&self) -> &'static str {
+        "dse"
+    }
+
+    fn run(&self, body: &mut MirBody) -> bool {
+        let addr_taken = Self::collect_addr_taken(body);
+        let mut changed = false;
+
+        let bids: Vec<_> = body.blocks.node_indices().collect();
+        for bid in bids {
+            let insts = &mut body.blocks[bid].instructions;
+            let mut overwritten: HashSet<Local> = HashSet::new();
+            let mut keep = vec![true; insts.len()];
+
+            for idx in (0..insts.len()).rev() {
+                match &insts[idx] {
+                    Instruction::Assign(dst, rv) => {
+                        if overwritten.contains(dst)
+                            && !addr_taken.contains(dst)
+                            && Self::rvalue_is_pure(rv)
+                        {
+                            keep[idx] = false;
+                            changed = true;
+                        } else {
+                            if !addr_taken.contains(dst) {
+                                overwritten.insert(*dst);
+                            }
+                            Self::mark_rvalue_reads(rv, &mut overwritten);
+                        }
+                    }
+                    Instruction::Call(dst, _, args) => {
+                        if let Some(d) = dst {
+                            if !addr_taken.contains(d) {
+                                overwritten.insert(*d);
+                            }
+                        }
+                        for arg in args {
+                            Self::mark_operand_read(arg, &mut overwritten);
+                        }
+                    }
+                    Instruction::Phi(dst, incoming) => {
+                        overwritten.remove(dst);
+                        for (_, src) in incoming {
+                            overwritten.remove(src);
+                        }
+                    }
+                    Instruction::Assert(op, _) => {
+                        Self::mark_operand_read(op, &mut overwritten);
+                    }
+                    Instruction::StorageDead(local) => {
+                        if !addr_taken.contains(local) {
+                            overwritten.insert(*local);
+                        }
+                    }
+                    Instruction::StorageLive(local) => {
+                        overwritten.remove(local);
+                    }
+                    Instruction::ZoneEnter(_) | Instruction::ZoneExit(_) => {
+                        overwritten.clear();
+                    }
+                }
+            }
+
+            if keep.iter().any(|&k| !k) {
+                let mut i = 0;
+                insts.retain(|_| {
+                    let k = keep[i];
+                    i += 1;
+                    k
+                });
+            }
+        }
+
+        changed
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use izel_mir::{Constant, LocalData, Terminator};
+    use izel_typeck::type_system::{PrimType, Type};
+
+    fn make_body(num_locals: usize, instructions: Vec<Instruction>, term: Terminator) -> MirBody {
+        let mut body = MirBody::new();
+        let entry = body.entry;
+        body.locals.clear();
+        for i in 0..num_locals {
+            body.locals.push(LocalData {
+                name: format!("l{i}"),
+                ty: Type::Prim(PrimType::I32),
+            });
+        }
+        body.blocks[entry].instructions = instructions;
+        body.blocks[entry].terminator = Some(term);
+        body
+    }
+
+    #[test]
+    fn eliminates_overwritten_pure_store() {
+        let mut body = make_body(
+            2,
+            vec![
+                Instruction::Assign(Local(1), Rvalue::Use(Operand::Constant(Constant::Int(10)))),
+                Instruction::Assign(Local(1), Rvalue::Use(Operand::Constant(Constant::Int(20)))),
+            ],
+            Terminator::Return(Some(Operand::Copy(Local(1)))),
+        );
+        let pass = DsePass;
+        assert_eq!(pass.name(), "dse");
+        assert!(pass.run(&mut body));
+        assert_eq!(body.blocks[body.entry].instructions.len(), 1);
+        assert!(matches!(
+            body.blocks[body.entry].instructions[0],
+            Instruction::Assign(Local(1), Rvalue::Use(Operand::Constant(Constant::Int(20))))
+        ));
+    }
+
+    #[test]
+    fn preserves_store_read_before_overwrite() {
+        let mut body = make_body(
+            3,
+            vec![
+                Instruction::Assign(Local(1), Rvalue::Use(Operand::Constant(Constant::Int(10)))),
+                Instruction::Assign(
+                    Local(1),
+                    Rvalue::Binary(
+                        BinOp::Add,
+                        Operand::Copy(Local(1)),
+                        Operand::Constant(Constant::Int(1)),
+                    ),
+                ),
+            ],
+            Terminator::Return(Some(Operand::Copy(Local(1)))),
+        );
+        assert!(!DsePass.run(&mut body));
+        assert_eq!(body.blocks[body.entry].instructions.len(), 2);
+    }
+
+    #[test]
+    fn preserves_address_taken_and_trapping_and_move_stores() {
+        let mut body = make_body(
+            4,
+            vec![
+                Instruction::Assign(Local(2), Rvalue::Ref(Local(1), true)),
+                Instruction::Assign(Local(1), Rvalue::Use(Operand::Constant(Constant::Int(1)))),
+                Instruction::Assign(Local(1), Rvalue::Use(Operand::Constant(Constant::Int(2)))),
+                Instruction::Assign(
+                    Local(3),
+                    Rvalue::Binary(
+                        BinOp::Div,
+                        Operand::Constant(Constant::Int(10)),
+                        Operand::Copy(Local(1)),
+                    ),
+                ),
+                Instruction::Assign(Local(3), Rvalue::Use(Operand::Move(Local(2)))),
+                Instruction::Assign(Local(3), Rvalue::Use(Operand::Constant(Constant::Int(99)))),
+            ],
+            Terminator::Return(Some(Operand::Copy(Local(3)))),
+        );
+        assert!(!DsePass.run(&mut body));
+        assert_eq!(body.blocks[body.entry].instructions.len(), 6);
+    }
+
+    #[test]
+    fn handles_call_storage_dead_assert_and_zone_barriers() {
+        let mut body = make_body(
+            4,
+            vec![
+                // Dead store before Call overwrite (not passed as arg)
+                Instruction::Assign(Local(1), Rvalue::Use(Operand::Constant(Constant::Int(1)))),
+                Instruction::Call(Some(Local(1)), "compute".into(), vec![]),
+                // Live store before Call that reads Local(1)
+                Instruction::Assign(Local(1), Rvalue::Use(Operand::Constant(Constant::Int(2)))),
+                Instruction::Call(
+                    Some(Local(1)),
+                    "use_it".into(),
+                    vec![Operand::Copy(Local(1))],
+                ),
+                // Dead store before StorageDead
+                Instruction::Assign(Local(2), Rvalue::Use(Operand::Constant(Constant::Int(7)))),
+                Instruction::StorageDead(Local(2)),
+                // Store preserved across ZoneExit barrier
+                Instruction::Assign(Local(3), Rvalue::Use(Operand::Constant(Constant::Int(3)))),
+                Instruction::ZoneExit("z".into()),
+                Instruction::Assign(Local(3), Rvalue::Use(Operand::Constant(Constant::Int(4)))),
+                Instruction::Assert(Operand::Copy(Local(3)), "ok".into()),
+            ],
+            Terminator::Return(Some(Operand::Copy(Local(1)))),
+        );
+        assert!(DsePass.run(&mut body));
+        // Removed: initial Local(1)=1 and Local(2)=7 -> 8 instructions remain
+        assert_eq!(body.blocks[body.entry].instructions.len(), 8);
+    }
+}
