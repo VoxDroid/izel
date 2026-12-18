@@ -1,0 +1,507 @@
+// Izel Standard Library: std/crypto
+// Pure-Izel zero-allocation cryptographic & integrity primitives:
+// FIPS 180-4 SHA-256, IEEE 802.3 CRC-32, RFC 1950 Adler-32, 64-bit FNV-1a,
+// constant-time comparison, hex digest validation, and ISO/IEC 7812 Luhn check.
+
+@intrinsic("str_len")
+forge crypto_str_len(s: str) -> int;
+
+@intrinsic("str_byte_at")
+forge crypto_byte_at(s: str, idx: int) -> int;
+
+// Internal helper: fixed-iteration widening of a non-negative int (0..=2147483647) to i64.
+forge crypto_u32_to_i64(v: int) -> i64 {
+    let ~acc: i64 = 0;
+    let ~bit: i64 = 1;
+    let ~u = v;
+    given u < 0 {
+        u = 0;
+    }
+    let ~k = 0;
+    while k < 31 {
+        let ~add: i64 = 0;
+        given (u & 1) != 0 {
+            add = bit;
+        }
+        acc = acc + add;
+        u = u >> 1;
+        bit = bit + bit;
+        k += 1;
+    }
+    give acc;
+}
+
+// Fixed 8-iteration widening of an unsigned byte (0..255) to i64.
+forge crypto_byte_to_i64(v: int) -> i64 {
+    let ~acc: i64 = 0;
+    let ~bit: i64 = 1;
+    let ~u = v & 255;
+    let ~k = 0;
+    while k < 8 {
+        let ~add: i64 = 0;
+        given (u & 1) != 0 {
+            add = bit;
+        }
+        acc = acc + add;
+        u = u >> 1;
+        bit = bit + bit;
+        k += 1;
+    }
+    give acc;
+}
+
+// Fixed 4-iteration widening of a hex nibble (0..15) to i64.
+forge crypto_nibble_to_i64(v: int) -> i64 {
+    let ~acc: i64 = 0;
+    let ~bit: i64 = 1;
+    let ~u = v & 15;
+    let ~k = 0;
+    while k < 4 {
+        let ~add: i64 = 0;
+        given (u & 1) != 0 {
+            add = bit;
+        }
+        acc = acc + add;
+        u = u >> 1;
+        bit = bit + bit;
+        k += 1;
+    }
+    give acc;
+}
+
+// Decodes an ASCII hex digit ('0'-'9', 'a'-'f', 'A'-'F') to 0..15, or -1 if invalid.
+forge crypto_hex_nibble(c: int) -> int {
+    given c >= 48 && c <= 57 {
+        give c - 48;
+    }
+    given c >= 97 && c <= 102 {
+        give c - 87;
+    }
+    given c >= 65 && c <= 70 {
+        give c - 55;
+    }
+    give -1;
+}
+
+// Returns true iff `s` is a valid hex-encoded digest representing `expected_bytes` bytes.
+forge crypto_is_hex_digest(s: str, expected_bytes: int) -> bool {
+    given expected_bytes <= 0 || expected_bytes > 1073741823 {
+        give false;
+    }
+    let n = crypto_str_len(s);
+    given n != expected_bytes * 2 {
+        give false;
+    }
+    let ~ok = true;
+    let ~i = 0;
+    while i < n {
+        given crypto_hex_nibble(crypto_byte_at(s, i)) < 0 {
+            ok = false;
+        }
+        i += 1;
+    }
+    give ok;
+}
+
+// Constant-time string equality (scans all bytes of equal-length inputs without early byte exit).
+forge crypto_ct_eq(a: str, b: str) -> bool {
+    let na = crypto_str_len(a);
+    let nb = crypto_str_len(b);
+    let ~diff = na ^ nb;
+    let ~n = na;
+    given nb < n {
+        n = nb;
+    }
+    let ~i = 0;
+    while i < n {
+        diff = diff | (crypto_byte_at(a, i) ^ crypto_byte_at(b, i));
+        i += 1;
+    }
+    give diff == 0;
+}
+
+// Single-byte IEEE 802.3 CRC-32 update step (reflected polynomial 0xEDB88320).
+// Pass `crc = 4294967295` (0xFFFFFFFF) initially and XOR final result with `4294967295`.
+forge crc32_update(crc: i64, byte: int) -> i64 {
+    let mask32: i64 = 4294967295;
+    let poly: i64 = 3988292384;
+    let b = crypto_byte_to_i64(byte);
+    let ~c = (crc ^ b) & mask32;
+    let ~k = 0;
+    while k < 8 {
+        let zero64: i64 = 0;
+        given (c & 1) != zero64 {
+            c = ((c >> 1) ^ poly) & mask32;
+        } else {
+            c = (c >> 1) & mask32;
+        }
+        k += 1;
+    }
+    give c;
+}
+
+// Computes the IEEE 802.3 CRC-32 checksum of `s` as an unsigned 32-bit value in i64 (0..=0xFFFFFFFF).
+forge crc32_str(s: str) -> i64 {
+    let mask32: i64 = 4294967295;
+    let n = crypto_str_len(s);
+    let ~crc: i64 = mask32;
+    let ~i = 0;
+    while i < n {
+        crc = crc32_update(crc, crypto_byte_at(s, i));
+        i += 1;
+    }
+    give (crc ^ mask32) & mask32;
+}
+
+// Computes the RFC 1950 Adler-32 checksum of `s` as an unsigned 32-bit value in i64.
+forge adler32_str(s: str) -> i64 {
+    let mod_adler: i64 = 65521;
+    let n = crypto_str_len(s);
+    let ~a: i64 = 1;
+    let ~b: i64 = 0;
+    let ~i = 0;
+    while i < n {
+        a = (a + crypto_u32_to_i64(crypto_byte_at(s, i) & 255)) % mod_adler;
+        b = (b + a) % mod_adler;
+        i += 1;
+    }
+    give (b << 16) | a;
+}
+
+// Computes the 64-bit FNV-1a hash of `s` (offset basis 0xcbf29ce484222325, prime 0x100000001b3).
+forge fnv1a_64_str(s: str) -> i64 {
+    let n = crypto_str_len(s);
+    let zero64: i64 = 0;
+    let offset_mag: i64 = 3750763034362895579;
+    let ~h: i64 = zero64 - offset_mag;
+    let prime: i64 = 1099511628211;
+    let ~i = 0;
+    while i < n {
+        h = (h ^ crypto_u32_to_i64(crypto_byte_at(s, i) & 255)) * prime;
+        i += 1;
+    }
+    give h;
+}
+
+// ISO/IEC 7812 Luhn check-digit validator. Requires >= 2 ASCII digits; rejects non-digits.
+forge crypto_luhn_is_valid(digits: str) -> bool {
+    let n = crypto_str_len(digits);
+    given n < 2 {
+        give false;
+    }
+    let ~sum = 0;
+    let ~dbl = false;
+    let ~i = n - 1;
+    while i >= 0 {
+        let c = crypto_byte_at(digits, i);
+        given c < 48 || c > 57 {
+            give false;
+        }
+        let ~d = c - 48;
+        given dbl {
+            d = d * 2;
+            given d > 9 {
+                d = d - 9;
+            }
+        }
+        sum += d;
+        dbl = !dbl;
+        i -= 1;
+    }
+    give (sum % 10) == 0;
+}
+
+// --- FIPS 180-4 SHA-256 (zero-allocation 16-word sliding schedule) ---
+
+forge sha256_rotr(x: i64, n: i64) -> i64 {
+    let mask32: i64 = 4294967295;
+    let v = x & mask32;
+    give ((v >> n) | ((v << (32 - n)) & mask32)) & mask32;
+}
+
+forge sha256_k(idx: int) -> i64 {
+    given idx == 0 { let v: i64 = 1116352408; give v; }
+    given idx == 1 { let v: i64 = 1899447441; give v; }
+    given idx == 2 { let v: i64 = 3049323471; give v; }
+    given idx == 3 { let v: i64 = 3921009573; give v; }
+    given idx == 4 { let v: i64 = 961987163; give v; }
+    given idx == 5 { let v: i64 = 1508970993; give v; }
+    given idx == 6 { let v: i64 = 2453635748; give v; }
+    given idx == 7 { let v: i64 = 2870763221; give v; }
+    given idx == 8 { let v: i64 = 3624381080; give v; }
+    given idx == 9 { let v: i64 = 310598401; give v; }
+    given idx == 10 { let v: i64 = 607225278; give v; }
+    given idx == 11 { let v: i64 = 1426881987; give v; }
+    given idx == 12 { let v: i64 = 1925078388; give v; }
+    given idx == 13 { let v: i64 = 2162078206; give v; }
+    given idx == 14 { let v: i64 = 2614888103; give v; }
+    given idx == 15 { let v: i64 = 3248222580; give v; }
+    given idx == 16 { let v: i64 = 3835390401; give v; }
+    given idx == 17 { let v: i64 = 4022224774; give v; }
+    given idx == 18 { let v: i64 = 264347078; give v; }
+    given idx == 19 { let v: i64 = 604807628; give v; }
+    given idx == 20 { let v: i64 = 770255983; give v; }
+    given idx == 21 { let v: i64 = 1249150122; give v; }
+    given idx == 22 { let v: i64 = 1555081692; give v; }
+    given idx == 23 { let v: i64 = 1996064986; give v; }
+    given idx == 24 { let v: i64 = 2554220882; give v; }
+    given idx == 25 { let v: i64 = 2821834349; give v; }
+    given idx == 26 { let v: i64 = 2952996808; give v; }
+    given idx == 27 { let v: i64 = 3210313671; give v; }
+    given idx == 28 { let v: i64 = 3336571891; give v; }
+    given idx == 29 { let v: i64 = 3584528711; give v; }
+    given idx == 30 { let v: i64 = 113926993; give v; }
+    given idx == 31 { let v: i64 = 338241895; give v; }
+    given idx == 32 { let v: i64 = 666307205; give v; }
+    given idx == 33 { let v: i64 = 773529912; give v; }
+    given idx == 34 { let v: i64 = 1294757372; give v; }
+    given idx == 35 { let v: i64 = 1396182291; give v; }
+    given idx == 36 { let v: i64 = 1695183700; give v; }
+    given idx == 37 { let v: i64 = 1986661051; give v; }
+    given idx == 38 { let v: i64 = 2177026350; give v; }
+    given idx == 39 { let v: i64 = 2456956037; give v; }
+    given idx == 40 { let v: i64 = 2730485921; give v; }
+    given idx == 41 { let v: i64 = 2820302411; give v; }
+    given idx == 42 { let v: i64 = 3259730800; give v; }
+    given idx == 43 { let v: i64 = 3345764771; give v; }
+    given idx == 44 { let v: i64 = 3516065817; give v; }
+    given idx == 45 { let v: i64 = 3600352804; give v; }
+    given idx == 46 { let v: i64 = 4094571909; give v; }
+    given idx == 47 { let v: i64 = 275423344; give v; }
+    given idx == 48 { let v: i64 = 430227734; give v; }
+    given idx == 49 { let v: i64 = 506948616; give v; }
+    given idx == 50 { let v: i64 = 659060556; give v; }
+    given idx == 51 { let v: i64 = 883997877; give v; }
+    given idx == 52 { let v: i64 = 958139571; give v; }
+    given idx == 53 { let v: i64 = 1322822218; give v; }
+    given idx == 54 { let v: i64 = 1537002063; give v; }
+    given idx == 55 { let v: i64 = 1747873779; give v; }
+    given idx == 56 { let v: i64 = 1955562222; give v; }
+    given idx == 57 { let v: i64 = 2024104815; give v; }
+    given idx == 58 { let v: i64 = 2227730452; give v; }
+    given idx == 59 { let v: i64 = 2361852424; give v; }
+    given idx == 60 { let v: i64 = 2428436474; give v; }
+    given idx == 61 { let v: i64 = 2756734187; give v; }
+    given idx == 62 { let v: i64 = 3204031479; give v; }
+    let v63: i64 = 3329325298;
+    give v63;
+}
+
+// Returns byte `pos` of the SHA-256 padded message for `s` (length `n`, total padded length `total`).
+forge sha256_padded_byte(s: str, n: int, total: int, pos: int) -> i64 {
+    given pos < n {
+        give crypto_byte_to_i64(crypto_byte_at(s, pos));
+    }
+    given pos == n {
+        let b128: i64 = 128;
+        give b128;
+    }
+    let len_start = total - 8;
+    given pos < len_start {
+        let b0: i64 = 0;
+        give b0;
+    }
+    let bit_len = crypto_u32_to_i64(n) * 8;
+    let shift = crypto_u32_to_i64((total - 1 - pos) * 8);
+    give (bit_len >> shift) & 255;
+}
+
+forge sha256_block_word(s: str, n: int, total: int, blk_off: int, w_idx: int) -> i64 {
+    let p = blk_off + w_idx * 4;
+    let b0 = sha256_padded_byte(s, n, total, p);
+    let b1 = sha256_padded_byte(s, n, total, p + 1);
+    let b2 = sha256_padded_byte(s, n, total, p + 2);
+    let b3 = sha256_padded_byte(s, n, total, p + 3);
+    give (b0 << 24) | (b1 << 16) | (b2 << 8) | b3;
+}
+
+forge sha256_diff_word(word: i64, expected_hex: str, wi: int) -> i64 {
+    given wi < 0 || wi > 7 || crypto_str_len(expected_hex) < 64 {
+        let err: i64 = 1;
+        give err;
+    }
+    let ~diff: i64 = 0;
+    let ~ni = 0;
+    while ni < 8 {
+        let shift = crypto_byte_to_i64((7 - ni) * 4);
+        let raw_nib = crypto_hex_nibble(crypto_byte_at(expected_hex, wi * 8 + ni));
+        let expected_nib = crypto_nibble_to_i64(raw_nib);
+        let actual_nib = (word >> shift) & 15;
+        diff = diff | (actual_nib ^ expected_nib);
+        given raw_nib < 0 {
+            diff = diff | 1;
+        }
+        ni += 1;
+    }
+    give diff;
+}
+
+// Single-pass SHA-256 engine: word_idx 0..7 returns h[word_idx]; word_idx == 8 returns
+// constant-time nibble-XOR diff against 64-char hex string `expected_hex`.
+forge sha256_exec(s: str, word_idx: int, expected_hex: str) -> i64 {
+    let mask32: i64 = 4294967295;
+    let n = crypto_str_len(s);
+    given n < 0 || n > 2147483575 {
+        let z: i64 = 0;
+        give z - 1;
+    }
+    given word_idx == 8 && crypto_str_len(expected_hex) < 64 {
+        let z: i64 = 0;
+        give z - 1;
+    }
+    let rem = (n + 9) % 64;
+    let ~total = n + 9;
+    given rem != 0 {
+        total = total + (64 - rem);
+    }
+
+    let ~h0: i64 = 1779033703;
+    let ~h1: i64 = 3144134277;
+    let ~h2: i64 = 1013904242;
+    let ~h3: i64 = 2773480762;
+    let ~h4: i64 = 1359893119;
+    let ~h5: i64 = 2600822924;
+    let ~h6: i64 = 528734635;
+    let ~h7: i64 = 1541459225;
+
+    let ~blk_off = 0;
+    while blk_off < total {
+        let ~w0 = sha256_block_word(s, n, total, blk_off, 0);
+        let ~w1 = sha256_block_word(s, n, total, blk_off, 1);
+        let ~w2 = sha256_block_word(s, n, total, blk_off, 2);
+        let ~w3 = sha256_block_word(s, n, total, blk_off, 3);
+        let ~w4 = sha256_block_word(s, n, total, blk_off, 4);
+        let ~w5 = sha256_block_word(s, n, total, blk_off, 5);
+        let ~w6 = sha256_block_word(s, n, total, blk_off, 6);
+        let ~w7 = sha256_block_word(s, n, total, blk_off, 7);
+        let ~w8 = sha256_block_word(s, n, total, blk_off, 8);
+        let ~w9 = sha256_block_word(s, n, total, blk_off, 9);
+        let ~w10 = sha256_block_word(s, n, total, blk_off, 10);
+        let ~w11 = sha256_block_word(s, n, total, blk_off, 11);
+        let ~w12 = sha256_block_word(s, n, total, blk_off, 12);
+        let ~w13 = sha256_block_word(s, n, total, blk_off, 13);
+        let ~w14 = sha256_block_word(s, n, total, blk_off, 14);
+        let ~w15 = sha256_block_word(s, n, total, blk_off, 15);
+
+        let ~a = h0;
+        let ~b = h1;
+        let ~c = h2;
+        let ~d = h3;
+        let ~e = h4;
+        let ~f = h5;
+        let ~g = h6;
+        let ~h = h7;
+
+        let ~r = 0;
+        while r < 64 {
+            let ~wt: i64 = 0;
+            given r < 16 {
+                given r == 0 { wt = w0; }
+                else given r == 1 { wt = w1; }
+                else given r == 2 { wt = w2; }
+                else given r == 3 { wt = w3; }
+                else given r == 4 { wt = w4; }
+                else given r == 5 { wt = w5; }
+                else given r == 6 { wt = w6; }
+                else given r == 7 { wt = w7; }
+                else given r == 8 { wt = w8; }
+                else given r == 9 { wt = w9; }
+                else given r == 10 { wt = w10; }
+                else given r == 11 { wt = w11; }
+                else given r == 12 { wt = w12; }
+                else given r == 13 { wt = w13; }
+                else given r == 14 { wt = w14; }
+                else { wt = w15; }
+            } else {
+                let s0 = (sha256_rotr(w1, 7) ^ sha256_rotr(w1, 18) ^ (w1 >> 3)) & mask32;
+                let s1 = (sha256_rotr(w14, 17) ^ sha256_rotr(w14, 19) ^ (w14 >> 10)) & mask32;
+                wt = (w0 + s0 + w9 + s1) & mask32;
+                w0 = w1;
+                w1 = w2;
+                w2 = w3;
+                w3 = w4;
+                w4 = w5;
+                w5 = w6;
+                w6 = w7;
+                w7 = w8;
+                w8 = w9;
+                w9 = w10;
+                w10 = w11;
+                w11 = w12;
+                w12 = w13;
+                w13 = w14;
+                w14 = w15;
+                w15 = wt;
+            }
+
+            let big_s1 = (sha256_rotr(e, 6) ^ sha256_rotr(e, 11) ^ sha256_rotr(e, 25)) & mask32;
+            let ch = ((e & f) ^ (((e ^ mask32) & mask32) & g)) & mask32;
+            let temp1 = (h + big_s1 + ch + sha256_k(r) + wt) & mask32;
+            let big_s0 = (sha256_rotr(a, 2) ^ sha256_rotr(a, 13) ^ sha256_rotr(a, 22)) & mask32;
+            let maj = ((a & b) ^ (a & c) ^ (b & c)) & mask32;
+            let temp2 = (big_s0 + maj) & mask32;
+
+            h = g;
+            g = f;
+            f = e;
+            e = (d + temp1) & mask32;
+            d = c;
+            c = b;
+            b = a;
+            a = (temp1 + temp2) & mask32;
+            r += 1;
+        }
+
+        h0 = (h0 + a) & mask32;
+        h1 = (h1 + b) & mask32;
+        h2 = (h2 + c) & mask32;
+        h3 = (h3 + d) & mask32;
+        h4 = (h4 + e) & mask32;
+        h5 = (h5 + f) & mask32;
+        h6 = (h6 + g) & mask32;
+        h7 = (h7 + h) & mask32;
+        blk_off += 64;
+    }
+
+    given word_idx == 8 {
+        let ~diff: i64 = 0;
+        diff = diff | sha256_diff_word(h0, expected_hex, 0);
+        diff = diff | sha256_diff_word(h1, expected_hex, 1);
+        diff = diff | sha256_diff_word(h2, expected_hex, 2);
+        diff = diff | sha256_diff_word(h3, expected_hex, 3);
+        diff = diff | sha256_diff_word(h4, expected_hex, 4);
+        diff = diff | sha256_diff_word(h5, expected_hex, 5);
+        diff = diff | sha256_diff_word(h6, expected_hex, 6);
+        diff = diff | sha256_diff_word(h7, expected_hex, 7);
+        give diff;
+    }
+    given word_idx == 0 { give h0; }
+    given word_idx == 1 { give h1; }
+    given word_idx == 2 { give h2; }
+    given word_idx == 3 { give h3; }
+    given word_idx == 4 { give h4; }
+    given word_idx == 5 { give h5; }
+    given word_idx == 6 { give h6; }
+    give h7;
+}
+
+// Computes FIPS 180-4 SHA-256 of `s` and returns 32-bit digest word `word_idx` (0..7) as i64 (0..=0xFFFFFFFF).
+// Returns -1 if `word_idx` is outside 0..7.
+forge sha256_word(s: str, word_idx: int) -> i64 {
+    let zero64: i64 = 0;
+    given word_idx < 0 || word_idx > 7 {
+        give zero64 - 1;
+    }
+    give sha256_exec(s, word_idx, "");
+}
+
+// Verifies whether the SHA-256 digest of `s` equals the 64-character hex string `expected_hex`
+// in a single SHA-256 pass with constant-time comparison across all 64 nibbles.
+forge sha256_matches_hex(s: str, expected_hex: str) -> bool {
+    given !crypto_is_hex_digest(expected_hex, 32) {
+        give false;
+    }
+    let diff = sha256_exec(s, 8, expected_hex);
+    let zero64: i64 = 0;
+    give diff == zero64;
+}

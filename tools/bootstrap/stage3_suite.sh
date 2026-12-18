@@ -19,7 +19,7 @@ if [[ ! -x "${STAGE3_BIN}" ]]; then
 fi
 
 PASS=0
-TOTAL=48
+TOTAL=52
 
 run_case() {
     local id="$1"
@@ -916,5 +916,67 @@ forge main() -> int {
 }
 EOF
 run_case t48 "Stage-3 ip_is_valid_v6" "1 1 1 0 0 0" "${WORK_DIR}/t48.iz"
+
+# 49: Stage-3 regex_is_match() anchors, classes, escapes, and quantifiers
+cat << 'EOF' > "${WORK_DIR}/t49.iz"
+forge main() -> int {
+    print_int(regex_is_match("^[a-z]+-[0-9]+$", "izel-230"))
+    print(" ")
+    print_int(regex_is_match("\\d+\\.\\d+", "ver 0.23 ok"))
+    print(" ")
+    print_int(regex_is_match("^foo.*bar$", "fooxxxbar"))
+    print(" ")
+    print_int(regex_is_match("^\\w+$", "abc_123"))
+    print(" ")
+    print_int(regex_is_match("^[0-9]+$", "12a4"))
+    print(" ")
+    println_int(regex_is_match("colou?r", "color"))
+    give 0
+}
+EOF
+run_case t49 "Stage-3 regex_is_match" "1 1 1 1 0 1" "${WORK_DIR}/t49.iz"
+
+# 50: Stage-3 crc32_str() IEEE 802.3 CRC-32 checksum
+cat << 'EOF' > "${WORK_DIR}/t50.iz"
+forge main() -> int {
+    print_int(crc32_str(""))
+    print(" ")
+    print_int(crc32_str("123456789"))
+    print(" ")
+    println_int(crc32_str("izel"))
+    give 0
+}
+EOF
+run_case t50 "Stage-3 crc32_str" "0 3421780262 1652701314" "${WORK_DIR}/t50.iz"
+
+# 51: Stage-3 crypto_ct_eq() constant-time string equality
+cat << 'EOF' > "${WORK_DIR}/t51.iz"
+forge main() -> int {
+    print_int(crypto_ct_eq("deadbeef", "deadbeef"))
+    print(" ")
+    print_int(crypto_ct_eq("deadbeef", "deadbeee"))
+    print(" ")
+    print_int(crypto_ct_eq("short", "shorter"))
+    print(" ")
+    println_int(crypto_ct_eq("", ""))
+    give 0
+}
+EOF
+run_case t51 "Stage-3 crypto_ct_eq" "1 0 0 1" "${WORK_DIR}/t51.iz"
+
+# 52: Stage-3 crypto_luhn_is_valid() Luhn check-digit validator
+cat << 'EOF' > "${WORK_DIR}/t52.iz"
+forge main() -> int {
+    print_int(crypto_luhn_is_valid("79927398713"))
+    print(" ")
+    print_int(crypto_luhn_is_valid("79927398714"))
+    print(" ")
+    print_int(crypto_luhn_is_valid("49927398716"))
+    print(" ")
+    println_int(crypto_luhn_is_valid("1"))
+    give 0
+}
+EOF
+run_case t52 "Stage-3 crypto_luhn_is_valid" "1 0 1 0" "${WORK_DIR}/t52.iz"
 
 echo "=== Stage-3 Self-Hosted Suite: ${PASS}/${TOTAL} PASSED ==="

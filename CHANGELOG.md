@@ -4,6 +4,13 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
+## [0.23.0] - 2026-12-18
+
+### Added
+- **Runtime Standard Library (`std/regex.iz`, `std/crypto.iz`, `izel_std`, `izel_driver`)**: Shipped live pure-Izel zero-allocation regex engine `std/regex.iz` (8 public functions: syntax validation, anchored/full/unanchored matching, search/end offsets, and non-overlapping match counting supporting anchors `^`/`$`, `.`, character classes `[a-z]`/`[^...]`, shorthand escapes `\d`/`\w`/`\s`/`\D`/`\W`/`\S`, quantifiers `*`/`+`/`?`, grouping `(...)`, and alternation `|`) and cryptographic/checksum module `std/crypto.iz` (10 public functions: hex nibble/digest validation, constant-time string equality, IEEE 802.3 CRC-32, Adler-32, FNV-1a 64-bit, Luhn check-digit validation, and single-pass zero-allocation FIPS 180-4 SHA-256 with 16-word sliding schedule), bringing live `std/` modules to 26; expanded `izel_std` catalog/surface tests and added live `izelc --run` end-to-end verification (`runtime_std_regex_and_crypto_end_to_end`).
+- **MIR Jump Threading & Stage-3 Parity (`izel_opt`, `compiler/izelc.iz`, `stage3_suite.sh`)**: Added `JumpThreadPass` to the default MIR optimizer pipeline (registered after `SccpPass`) for sound CFG jump threading across constant predecessor assignments, dead-`Phi` switches, and correlated `SwitchInt` branch edges with `Phi`-safety and side-effect barriers; added Stage-3 `regex_is_match`, `crc32_str`, `crypto_ct_eq`, and `crypto_luhn_is_valid` runtime builtins; expanded `stage3_suite.sh` to **52/52 PASS** with verified Stage-3 == Stage-4 == Stage-5 bit-for-bit fixed-point SHA-256 `b052f43f9cd5f11bd92b5304e1a067ae667fcced74bc2344bf1bca4329231f8a`.
+- **LSP & WASM Playground (`izel_lsp`, `tools/playground/`)**: Implemented `textDocument/typeDefinition` (resolving `adt#DefId`, `type_info`, definition types, and AST param/alias/return annotations) and `textDocument/implementation` (resolving `weave ... for ...` impl blocks and implementing methods across workspace documents) alongside 18 new `std/regex` and `std/crypto` signatures in `BUILTIN_STD_SIGNATURES`; embedded `std/regex` and `std/crypto` into the WASM playground runtime with 2 new runnable presets (`std_regex`, `std_crypto` — 21 presets total) and rebuilt `tools/playground/pkg/` on `v0.23.0`.
+
 ## [0.22.0] - 2026-12-18
 
 ### Added

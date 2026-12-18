@@ -1858,3 +1858,119 @@ forge main() -> int {
     assert_eq!(extract_runtime_stdout(&stdout).trim(), "STD_DATETIME_IP_OK");
     assert_eq!(stderr, "");
 }
+
+#[test]
+fn runtime_std_regex_and_crypto_end_to_end() {
+    let source = r##"
+draw std/io;
+draw std/regex;
+draw std/crypto;
+
+forge main() -> int {
+    // 1. std/regex validation
+    given !regex_is_valid("^[a-z]+-[0-9]+$") || !regex_is_valid("^[a-z]+-\\d+$") {
+        println("FAIL_RE_VALID"); give 1;
+    }
+    given regex_is_valid("(abc") || regex_is_valid("[a-z") || regex_is_valid("*abc") || regex_is_valid("a**b") || regex_is_valid("trail\\") || regex_is_valid("[]") || regex_is_valid("[z-a]") || regex_is_valid("[a-\\d]") || regex_is_valid("[\\d-z]") {
+        println("FAIL_RE_INVALID"); give 2;
+    }
+
+    // 2. std/regex matching, anchors, classes, escapes, alternation, groups, quantifiers, backtracking
+    given !regex_match_full("^v\\d+\\.\\d+\\.\\d+$", "v0.23.0") || regex_match_full("^v\\d+\\.\\d+\\.\\d+$", "v0.23.x") {
+        println("FAIL_RE_FULL"); give 3;
+    }
+    given !regex_match_full("(a+)a", "aa") || !regex_match_full("(a*)a", "a") || !regex_match_full("(a|ab)", "ab") || !regex_match_full("(a|ab)?c", "abc") || !regex_match_full("(a|ab)+c", "abc") || !regex_match_full("(|a)*b", "ab") {
+        println("FAIL_RE_BACKTRACK"); give 22;
+    }
+    given !regex_is_match("(cat|dog)s?", "two dogs here") || regex_is_match("(cat|dog)s?", "two birds here") {
+        println("FAIL_RE_ALT"); give 4;
+    }
+    given regex_find_start("\\d+", "port=8080, next=9090") != 5 || regex_find_end("\\d+", "port=8080, next=9090") != 9 {
+        println("FAIL_RE_FIND"); give 5;
+    }
+    given regex_find_from("\\d+", "port=8080, next=9090", 9) != 16 {
+        println("FAIL_RE_FIND_FROM"); give 6;
+    }
+    given regex_match_at("[A-Za-z_]+", "123_izel_99", 3) != 9 {
+        println("FAIL_RE_MATCH_AT"); give 7;
+    }
+    given regex_count("\\d+", "a1 b22 c333 d") != 3 || regex_count("(ab)+", "ababxab") != 2 {
+        println("FAIL_RE_COUNT"); give 8;
+    }
+    given !regex_match_full("[^0-9]+", "izel") || regex_match_full("[^0-9]+", "iz3l") {
+        println("FAIL_RE_NEG_CLS"); give 9;
+    }
+
+    // 3. std/crypto: CRC-32, Adler-32, FNV-1a-64, Luhn, hex/ct_eq
+    let zero64: i64 = 0;
+    let exp_crc: i64 = 3421780262;
+    let crc_init: i64 = 4294967295;
+    let crc_step = crc32_update(crc_init, 97) ^ crc_init;
+    given crc32_str("123456789") != exp_crc || crc_step != crc32_str("a") {
+        println("FAIL_CRC32"); give 10;
+    }
+    let exp_adler: i64 = 300286872;
+    given adler32_str("Wikipedia") != exp_adler {
+        println("FAIL_ADLER32"); give 11;
+    }
+    let fnv_mag: i64 = 3750763034362895579;
+    let exp_fnv: i64 = zero64 - fnv_mag;
+    given fnv1a_64_str("") != exp_fnv || fnv1a_64_str("a") == fnv1a_64_str("b") {
+        println("FAIL_FNV64"); give 12;
+    }
+    given !crypto_ct_eq("izel-v0.23.0", "izel-v0.23.0") || crypto_ct_eq("izel-v0.23.0", "izel-v0.23.1") || crypto_ct_eq("abc", "abcd") {
+        println("FAIL_CT_EQ"); give 13;
+    }
+    given crypto_hex_nibble(48) != 0 || crypto_hex_nibble(97) != 10 || crypto_hex_nibble(70) != 15 || crypto_hex_nibble(122) != -1 {
+        println("FAIL_HEX_NIB"); give 14;
+    }
+    given !crypto_is_hex_digest("e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855", 32) || crypto_is_hex_digest("zzzz", 2) {
+        println("FAIL_IS_HEX"); give 15;
+    }
+    given !crypto_luhn_is_valid("79927398713") || crypto_luhn_is_valid("79927398714") || crypto_luhn_is_valid("1") || crypto_luhn_is_valid("12a4") {
+        println("FAIL_LUHN"); give 16;
+    }
+
+    // 4. std/crypto: FIPS 180-4 SHA-256 (empty, "abc", and 56-byte 2-block NIST vector)
+    let neg1: i64 = zero64 - 1;
+    let exp_sha0: i64 = 3820012610;
+    given sha256_word("", 0) != exp_sha0 || sha256_word("", 8) != neg1 {
+        println("FAIL_SHA256_WORD"); give 17;
+    }
+    given !sha256_matches_hex("", "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855") {
+        println("FAIL_SHA256_EMPTY"); give 18;
+    }
+    given !sha256_matches_hex("abc", "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad") {
+        println("FAIL_SHA256_ABC"); give 19;
+    }
+    given !sha256_matches_hex("abcdbcdecdefdefgefghfghighijhijkijkljklmklmnlmnomnopnopq", "248d6a61d20638b8e5c026930c3e6039a33ce45964ff2167f6ecedd419db06c1") {
+        println("FAIL_SHA256_2BLK"); give 20;
+    }
+    given sha256_matches_hex("abc", "0000000000000000000000000000000000000000000000000000000000000000") {
+        println("FAIL_SHA256_NEG"); give 21;
+    }
+
+    println("STD_REGEX_CRYPTO_OK");
+    give 0;
+}
+"##;
+    let input = temp_iz_file(source);
+    let input_arg = input.to_string_lossy().to_string();
+    let output = run_izelc_from_repo(&["--run", &input_arg]);
+    let _ = fs::remove_file(&input);
+
+    assert!(
+        output.status.success(),
+        "compile+run failed\nstdout:\n{}\nstderr:\n{}",
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr)
+    );
+
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert_eq!(
+        extract_runtime_stdout(&stdout).trim(),
+        "STD_REGEX_CRYPTO_OK"
+    );
+    assert_eq!(stderr, "");
+}

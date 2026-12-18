@@ -49,6 +49,11 @@ impl LocalData {
             )
         )
     }
+
+    pub fn is_bool(&self) -> bool {
+        use izel_typeck::type_system::PrimType;
+        matches!(self.ty, Type::Prim(PrimType::Bool))
+    }
 }
 
 #[derive(Debug, Clone)]

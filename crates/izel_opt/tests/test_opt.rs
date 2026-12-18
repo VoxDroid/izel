@@ -42,6 +42,7 @@ fn full_mir_optimizer_registers_expected_passes() {
             "copy_prop",
             "const_fold",
             "sccp",
+            "jump_thread",
             "algebraic_simplify",
             "dce",
             "dse",
@@ -1497,4 +1498,113 @@ fn const_fold_guards_reversed_parallel_phi_and_mutated_arg_self_ref() {
         arg_body.blocks[a_header].instructions[0],
         Instruction::Phi(Local(1), _)
     ));
+}
+
+#[test]
+fn default_pipeline_includes_jump_thread_and_threads_diamond_branches() {
+    let pm = default_mir_pass_manager();
+    assert!(
+        pm.passes.iter().any(|p| p.name() == "jump_thread"),
+        "default_mir_pass_manager must include jump_thread"
+    );
+
+    let mut body = MirBody::new();
+    body.arg_count = 1;
+    body.locals.push(LocalData {
+        name: "arg".to_string(),
+        ty: Type::Prim(PrimType::Bool),
+    });
+    body.locals.push(LocalData {
+        name: "flag".to_string(),
+        ty: Type::Prim(PrimType::Bool),
+    });
+
+    let entry = body.entry;
+    let bb_left = body.blocks.add_node(BasicBlock {
+        instructions: vec![Instruction::Assign(
+            Local(1),
+            Rvalue::Use(Operand::Constant(Constant::Bool(true))),
+        )],
+        terminator: None,
+    });
+    let bb_right = body.blocks.add_node(BasicBlock {
+        instructions: vec![Instruction::Assign(
+            Local(1),
+            Rvalue::Use(Operand::Constant(Constant::Bool(false))),
+        )],
+        terminator: None,
+    });
+    let bb_mid = body.blocks.add_node(BasicBlock {
+        instructions: vec![],
+        terminator: None,
+    });
+    let bb_then = body.blocks.add_node(BasicBlock {
+        instructions: vec![],
+        terminator: Some(Terminator::Return(Some(Operand::Constant(Constant::Int(
+            42,
+        ))))),
+    });
+    let bb_else = body.blocks.add_node(BasicBlock {
+        instructions: vec![],
+        terminator: Some(Terminator::Return(Some(Operand::Constant(Constant::Int(
+            7,
+        ))))),
+    });
+
+    body.blocks[entry].terminator = Some(Terminator::SwitchInt(
+        Operand::Copy(Local(0)),
+        vec![(1, bb_left)],
+        bb_right,
+    ));
+    body.blocks[bb_left].terminator = Some(Terminator::Goto(bb_mid));
+    body.blocks[bb_right].terminator = Some(Terminator::Goto(bb_mid));
+    body.blocks[bb_mid].terminator = Some(Terminator::SwitchInt(
+        Operand::Copy(Local(1)),
+        vec![(1, bb_then)],
+        bb_else,
+    ));
+
+    body.blocks
+        .add_edge(entry, bb_left, ControlFlow::Conditional(true));
+    body.blocks
+        .add_edge(entry, bb_right, ControlFlow::Conditional(false));
+    body.blocks
+        .add_edge(bb_left, bb_mid, ControlFlow::Unconditional);
+    body.blocks
+        .add_edge(bb_right, bb_mid, ControlFlow::Unconditional);
+    body.blocks
+        .add_edge(bb_mid, bb_then, ControlFlow::Conditional(true));
+    body.blocks
+        .add_edge(bb_mid, bb_else, ControlFlow::Conditional(false));
+
+    optimize_mir(&mut body);
+
+    // After jump threading + CFG simplify + DCE, entry branches directly to return blocks.
+    match &body.blocks[entry].terminator {
+        Some(Terminator::SwitchInt(_, arms, otherwise)) => {
+            let t_left = arms[0].1;
+            let t_right = *otherwise;
+            assert!(
+                matches!(
+                    body.blocks[t_left].terminator,
+                    Some(Terminator::Return(Some(Operand::Constant(Constant::Int(
+                        42
+                    )))))
+                ),
+                "unexpected left target block: {:?}",
+                body.blocks[t_left]
+            );
+            assert!(
+                matches!(
+                    body.blocks[t_right].terminator,
+                    Some(Terminator::Return(Some(Operand::Constant(Constant::Int(
+                        7
+                    )))))
+                ),
+                "unexpected right target block: {:?}",
+                body.blocks[t_right]
+            );
+        }
+        other => panic!("expected SwitchInt at entry, got {other:?}"),
+    }
 }

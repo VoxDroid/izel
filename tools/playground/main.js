@@ -231,6 +231,26 @@ forge main() -> int {
     println(ip_is_valid_v6("2001:db8::1"))
     give 0
 }`,
+  std_regex: `draw std/io
+draw std/regex
+
+forge main() -> int {
+    println(regex_is_valid("^[a-z]+-[0-9]+$"))
+    println(regex_is_match("^[a-z]+-[0-9]+$", "izel-230"))
+    println_int(regex_find_start("\\d+", "release 230 ready"))
+    println_int(regex_count("[a-z]+", "one 2 two 3 three"))
+    give 0
+}`,
+  std_crypto: `draw std/io
+draw std/crypto
+
+forge main() -> int {
+    println_int(crc32_str("123456789"))
+    println(crypto_ct_eq("izel", "izel"))
+    println(crypto_luhn_is_valid("79927398713"))
+    println(sha256_matches_hex("abc", "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"))
+    give 0
+}`,
 };
 
 function formatResult(res) {

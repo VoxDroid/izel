@@ -795,6 +795,80 @@ const BUILTIN_STD_SIGNATURES: &[(&str, &str)] = &[
         "ip_v6_is_loopback",
         "forge ip_v6_is_loopback(s: str) -> bool (std/ip)",
     ),
+    // std/regex
+    (
+        "regex_is_valid",
+        "forge regex_is_valid(pat: str) -> bool (std/regex)",
+    ),
+    (
+        "regex_match_at",
+        "forge regex_match_at(pat: str, text: str, pos: int) -> int (std/regex)",
+    ),
+    (
+        "regex_match_full",
+        "forge regex_match_full(pat: str, text: str) -> bool (std/regex)",
+    ),
+    (
+        "regex_is_match",
+        "forge regex_is_match(pat: str, text: str) -> bool (std/regex)",
+    ),
+    (
+        "regex_find_from",
+        "forge regex_find_from(pat: str, text: str, from: int) -> int (std/regex)",
+    ),
+    (
+        "regex_find_start",
+        "forge regex_find_start(pat: str, text: str) -> int (std/regex)",
+    ),
+    (
+        "regex_find_end",
+        "forge regex_find_end(pat: str, text: str) -> int (std/regex)",
+    ),
+    (
+        "regex_count",
+        "forge regex_count(pat: str, text: str) -> int (std/regex)",
+    ),
+    // std/crypto
+    (
+        "crypto_hex_nibble",
+        "forge crypto_hex_nibble(c: int) -> int (std/crypto)",
+    ),
+    (
+        "crypto_is_hex_digest",
+        "forge crypto_is_hex_digest(s: str, expected_bytes: int) -> bool (std/crypto)",
+    ),
+    (
+        "crypto_ct_eq",
+        "forge crypto_ct_eq(a: str, b: str) -> bool (std/crypto)",
+    ),
+    (
+        "crc32_update",
+        "forge crc32_update(crc: i64, byte: int) -> i64 (std/crypto)",
+    ),
+    (
+        "crc32_str",
+        "forge crc32_str(s: str) -> i64 (std/crypto)",
+    ),
+    (
+        "adler32_str",
+        "forge adler32_str(s: str) -> i64 (std/crypto)",
+    ),
+    (
+        "fnv1a_64_str",
+        "forge fnv1a_64_str(s: str) -> i64 (std/crypto)",
+    ),
+    (
+        "crypto_luhn_is_valid",
+        "forge crypto_luhn_is_valid(digits: str) -> bool (std/crypto)",
+    ),
+    (
+        "sha256_word",
+        "forge sha256_word(s: str, word_idx: int) -> i64 (std/crypto)",
+    ),
+    (
+        "sha256_matches_hex",
+        "forge sha256_matches_hex(s: str, expected_hex: str) -> bool (std/crypto)",
+    ),
 ];
 
 #[derive(Debug)]
@@ -2961,6 +3035,216 @@ impl Backend {
     }
 }
 
+impl Backend {
+    fn extract_type_identifiers(type_str: &str) -> Vec<String> {
+        // Strip internal sentinel/type-variable tokens (`<type-error>`, `T#<id>`, `adt#<id>`)
+        // so malformed or partially inferred types still allow AST fallback resolution.
+        let cleaned = type_str.replace("<type-error>", " ");
+        let mut out = Vec::new();
+        let bytes = cleaned.as_bytes();
+        let mut i = 0;
+        while i < bytes.len() {
+            if bytes[i].is_ascii_alphanumeric() || bytes[i] == b'_' {
+                let start = i;
+                while i < bytes.len() && (bytes[i].is_ascii_alphanumeric() || bytes[i] == b'_') {
+                    i += 1;
+                }
+                let tok = &cleaned[start..i];
+                // Skip `T#<digits>` / `adt#<digits>` sentinel prefixes.
+                if i < bytes.len() && bytes[i] == b'#' && matches!(tok, "T" | "adt") {
+                    i += 1;
+                    while i < bytes.len() && bytes[i].is_ascii_digit() {
+                        i += 1;
+                    }
+                    continue;
+                }
+                if !Self::is_builtin_type_keyword(tok) && !out.iter().any(|s| s == tok) {
+                    out.push(tok.to_string());
+                }
+            } else {
+                i += 1;
+            }
+        }
+        out
+    }
+
+    fn extract_adt_def_ids(type_str: &str) -> Vec<usize> {
+        let mut out = Vec::new();
+        let mut rest = type_str;
+        while let Some(idx) = rest.find("adt#") {
+            let after = &rest[idx + 4..];
+            let digits: String = after.chars().take_while(|c| c.is_ascii_digit()).collect();
+            if let Ok(id) = digits.parse::<usize>() {
+                if !out.contains(&id) {
+                    out.push(id);
+                }
+            }
+            rest = after;
+        }
+        out
+    }
+
+    fn is_builtin_type_keyword(ident: &str) -> bool {
+        ident.chars().all(|c| c.is_ascii_digit())
+            || matches!(
+                ident,
+                "adt"
+                    | "int"
+                    | "i8"
+                    | "i16"
+                    | "i32"
+                    | "i64"
+                    | "i128"
+                    | "u8"
+                    | "u16"
+                    | "u32"
+                    | "u64"
+                    | "u128"
+                    | "f32"
+                    | "f64"
+                    | "bool"
+                    | "str"
+                    | "void"
+                    | "ptr"
+                    | "char"
+                    | "forge"
+                    | "fn"
+                    | "with"
+                    | "none"
+                    | "never"
+                    | "zone_alloc"
+                    | "predicate"
+                    | "pure"
+            )
+    }
+
+    fn ast_type_base_name(ty: &izel_parser::ast::Type) -> Option<String> {
+        match ty {
+            izel_parser::ast::Type::Prim(name) => Some(name.clone()),
+            izel_parser::ast::Type::Path(segments, _) => segments.last().cloned(),
+            izel_parser::ast::Type::Optional(inner)
+            | izel_parser::ast::Type::Cascade(inner)
+            | izel_parser::ast::Type::Pointer(inner, _)
+            | izel_parser::ast::Type::Slice(inner) => Self::ast_type_base_name(inner),
+            _ => None,
+        }
+    }
+
+    fn collect_impl_locations_in_items(
+        uri: &Url,
+        source: &str,
+        items: &[izel_parser::ast::Item],
+        symbol_name: &str,
+        out: &mut Vec<Location>,
+    ) {
+        for item in items {
+            match item {
+                izel_parser::ast::Item::Impl(imp) => {
+                    let target_match =
+                        Self::ast_type_base_name(&imp.target).as_deref() == Some(symbol_name);
+                    let weave_match = imp
+                        .weave
+                        .as_ref()
+                        .and_then(Self::ast_type_base_name)
+                        .as_deref()
+                        == Some(symbol_name);
+                    if target_match || weave_match {
+                        out.push(Location {
+                            uri: uri.clone(),
+                            range: Self::range_from_bytes(
+                                source,
+                                imp.span.lo.0 as usize,
+                                imp.span.hi.0 as usize,
+                            ),
+                        });
+                    }
+                    for sub in &imp.items {
+                        if let izel_parser::ast::Item::Forge(f) = sub {
+                            if f.name == symbol_name {
+                                out.push(Location {
+                                    uri: uri.clone(),
+                                    range: Self::range_from_bytes(
+                                        source,
+                                        f.name_span.lo.0 as usize,
+                                        f.name_span.hi.0 as usize,
+                                    ),
+                                });
+                            }
+                        }
+                    }
+                }
+                izel_parser::ast::Item::Ward(ward) => {
+                    Self::collect_impl_locations_in_items(
+                        uri,
+                        source,
+                        &ward.items,
+                        symbol_name,
+                        out,
+                    );
+                }
+                _ => {}
+            }
+        }
+    }
+
+    fn collect_declared_type_names_for_var(
+        items: &[izel_parser::ast::Item],
+        var_name: &str,
+        out: &mut Vec<String>,
+    ) {
+        for item in items {
+            match item {
+                izel_parser::ast::Item::Forge(f) => {
+                    for param in &f.params {
+                        if param.name == var_name {
+                            if let Some(ty_name) = Self::ast_type_base_name(&param.ty) {
+                                if !Self::is_builtin_type_keyword(&ty_name)
+                                    && !out.contains(&ty_name)
+                                {
+                                    out.push(ty_name);
+                                }
+                            }
+                        }
+                    }
+                    if f.name == var_name {
+                        if let Some(ty_name) = Self::ast_type_base_name(&f.ret_type) {
+                            if !Self::is_builtin_type_keyword(&ty_name) && !out.contains(&ty_name) {
+                                out.push(ty_name);
+                            }
+                        }
+                    }
+                }
+                izel_parser::ast::Item::Impl(imp) => {
+                    Self::collect_declared_type_names_for_var(&imp.items, var_name, out);
+                }
+                izel_parser::ast::Item::Ward(ward) => {
+                    Self::collect_declared_type_names_for_var(&ward.items, var_name, out);
+                }
+                izel_parser::ast::Item::Alias(alias) if alias.name == var_name => {
+                    if let Some(ty_name) = Self::ast_type_base_name(&alias.ty) {
+                        if !Self::is_builtin_type_keyword(&ty_name) && !out.contains(&ty_name) {
+                            out.push(ty_name);
+                        }
+                    }
+                }
+                _ => {}
+            }
+        }
+    }
+
+    fn collect_impl_locations_for_symbol(
+        uri: &Url,
+        source: &str,
+        symbol_name: &str,
+        out: &mut Vec<Location>,
+    ) {
+        let tokens = Self::lex_tokens_with_source_id(source, izel_span::SourceId(0));
+        let cst = izel_parser::Parser::new(tokens, source.to_string()).parse_source_file();
+        let module = izel_ast_lower::Lowerer::new(source).lower_module(&cst);
+        Self::collect_impl_locations_in_items(uri, source, &module.items, symbol_name, out);
+    }
+}
+
 #[tower_lsp::async_trait]
 impl LanguageServer for Backend {
     async fn initialize(&self, params: InitializeParams) -> Result<InitializeResult> {
@@ -2973,6 +3257,8 @@ impl LanguageServer for Backend {
                 )),
                 hover_provider: Some(HoverProviderCapability::Simple(true)),
                 definition_provider: Some(OneOf::Left(true)),
+                type_definition_provider: Some(TypeDefinitionProviderCapability::Simple(true)),
+                implementation_provider: Some(ImplementationProviderCapability::Simple(true)),
                 references_provider: Some(OneOf::Left(true)),
                 rename_provider: Some(OneOf::Right(RenameOptions {
                     prepare_provider: Some(true),
@@ -3248,6 +3534,146 @@ impl LanguageServer for Backend {
             Ok(None)
         } else {
             Ok(Some(GotoDefinitionResponse::Array(locations)))
+        }
+    }
+
+    async fn goto_type_definition(
+        &self,
+        params: request::GotoTypeDefinitionParams,
+    ) -> Result<Option<request::GotoTypeDefinitionResponse>> {
+        let uri = params.text_document_position_params.text_document.uri;
+        let position = params.text_document_position_params.position;
+
+        let documents = self.collect_analyzed_documents(Some(&uri)).await;
+        let Some(current_document) = documents.iter().find(|doc| doc.uri == uri) else {
+            return Ok(None);
+        };
+        let Some(symbol) = Self::symbol_at_position(current_document, position) else {
+            return Ok(None);
+        };
+
+        let mut candidate_types: Vec<String> = Vec::new();
+        let mut candidate_def_ids: Vec<usize> = Vec::new();
+        let mut alias_fallback_names: Vec<String> = Vec::new();
+        let mut is_alias_symbol =
+            matches!(symbol.decl_kind, Some(DeclKind::Alias | DeclKind::Type));
+        if is_alias_symbol {
+            alias_fallback_names.push(symbol.name.clone());
+        }
+        if let Some(ty) = &symbol.type_info {
+            for id in Self::extract_adt_def_ids(ty) {
+                if !candidate_def_ids.contains(&id) {
+                    candidate_def_ids.push(id);
+                }
+            }
+            for ident in Self::extract_type_identifiers(ty) {
+                if !candidate_types.contains(&ident) {
+                    candidate_types.push(ident);
+                }
+            }
+        }
+        // If symbol itself has no direct type_info (e.g. a variable reference), consult its definition.
+        for (_, def_occ) in Self::find_definitions(&documents, &symbol) {
+            if matches!(def_occ.decl_kind, Some(DeclKind::Type | DeclKind::Alias)) {
+                is_alias_symbol = true;
+                if !alias_fallback_names.contains(&def_occ.name) {
+                    alias_fallback_names.push(def_occ.name.clone());
+                }
+            }
+            if let Some(ty) = &def_occ.type_info {
+                for id in Self::extract_adt_def_ids(ty) {
+                    if !candidate_def_ids.contains(&id) {
+                        candidate_def_ids.push(id);
+                    }
+                }
+                for ident in Self::extract_type_identifiers(ty) {
+                    if !candidate_types.contains(&ident) {
+                        candidate_types.push(ident);
+                    }
+                }
+            }
+        }
+
+        if (candidate_types.is_empty() && candidate_def_ids.is_empty()) || is_alias_symbol {
+            let all_sources = self.collect_all_documents(Some(&uri)).await;
+            for (_, source) in &all_sources {
+                let tokens = Self::lex_tokens_with_source_id(source, izel_span::SourceId(0));
+                let cst = izel_parser::Parser::new(tokens, source.clone()).parse_source_file();
+                let module = izel_ast_lower::Lowerer::new(source).lower_module(&cst);
+                Self::collect_declared_type_names_for_var(
+                    &module.items,
+                    &symbol.name,
+                    &mut candidate_types,
+                );
+            }
+        }
+        if candidate_types.is_empty() && candidate_def_ids.is_empty() {
+            candidate_types.extend(alias_fallback_names);
+        }
+
+        let mut locations: Vec<Location> = Vec::new();
+        for doc in &documents {
+            for occ in &doc.symbols {
+                let matches_def_id = occ
+                    .resolved_def
+                    .is_some_and(|d| candidate_def_ids.contains(&d.0));
+                let matches_name = candidate_types.iter().any(|name| name == &occ.name);
+                if occ.is_definition
+                    && matches!(occ.decl_kind, Some(DeclKind::Type | DeclKind::Alias))
+                    && (matches_def_id || matches_name)
+                {
+                    let loc = Location {
+                        uri: doc.uri.clone(),
+                        range: occ.range,
+                    };
+                    if !locations.contains(&loc) {
+                        locations.push(loc);
+                    }
+                }
+            }
+        }
+
+        if locations.is_empty() {
+            Ok(None)
+        } else {
+            Ok(Some(request::GotoTypeDefinitionResponse::Array(locations)))
+        }
+    }
+
+    async fn goto_implementation(
+        &self,
+        params: request::GotoImplementationParams,
+    ) -> Result<Option<request::GotoImplementationResponse>> {
+        let uri = params.text_document_position_params.text_document.uri;
+        let position = params.text_document_position_params.position;
+
+        let documents = self.collect_analyzed_documents(Some(&uri)).await;
+        let Some(current_document) = documents.iter().find(|doc| doc.uri == uri) else {
+            return Ok(None);
+        };
+        let Some(symbol) = Self::symbol_at_position(current_document, position) else {
+            return Ok(None);
+        };
+
+        let all_sources = self.collect_all_documents(Some(&uri)).await;
+        let mut locations: Vec<Location> = Vec::new();
+        for (doc_uri, source) in &all_sources {
+            Self::collect_impl_locations_for_symbol(doc_uri, source, &symbol.name, &mut locations);
+        }
+
+        locations.sort_by(|a, b| {
+            a.uri
+                .as_str()
+                .cmp(b.uri.as_str())
+                .then_with(|| a.range.start.line.cmp(&b.range.start.line))
+                .then_with(|| a.range.start.character.cmp(&b.range.start.character))
+        });
+        locations.dedup();
+
+        if locations.is_empty() {
+            Ok(None)
+        } else {
+            Ok(Some(request::GotoImplementationResponse::Array(locations)))
         }
     }
 
@@ -6438,6 +6864,198 @@ forge main() -> int {
                 BUILTIN_STD_SIGNATURES.iter().any(|(n, _)| *n == sym),
                 "missing std/datetime or std/ip signature: {sym}"
             );
+        }
+    }
+
+    #[tokio::test]
+    async fn goto_type_definition_and_implementation_and_regex_crypto_signatures() {
+        let backend = Backend::new(None);
+
+        // Capabilities must advertise both typeDefinitionProvider and implementationProvider.
+        let init = backend
+            .initialize(InitializeParams::default())
+            .await
+            .expect("initialize ok");
+        assert!(init.capabilities.type_definition_provider.is_some());
+        assert!(init.capabilities.implementation_provider.is_some());
+
+        let uri = Url::parse("file:///tmp/izel_lsp_v23_test.iz").unwrap();
+        let src = r#"weave Printable {
+    forge show(self) -> int
+}
+
+shape Point {
+    x: int,
+    y: int,
+}
+
+weave Printable for Point {
+    forge show(self) -> int {
+        give self.x
+    }
+}
+
+forge use_point(p: Point) -> int {
+    give p.x
+}
+"#;
+        backend
+            .did_open(DidOpenTextDocumentParams {
+                text_document: TextDocumentItem {
+                    uri: uri.clone(),
+                    language_id: "izel".to_string(),
+                    version: 1,
+                    text: src.to_string(),
+                },
+            })
+            .await;
+
+        // 1. textDocument/typeDefinition on parameter `p` (line 15, col 16) -> `shape Point` (line 4).
+        let td = backend
+            .goto_type_definition(request::GotoTypeDefinitionParams {
+                text_document_position_params: TextDocumentPositionParams {
+                    text_document: TextDocumentIdentifier { uri: uri.clone() },
+                    position: Position::new(15, 16),
+                },
+                work_done_progress_params: Default::default(),
+                partial_result_params: Default::default(),
+            })
+            .await
+            .expect("goto_type_definition ok");
+        match td {
+            Some(request::GotoTypeDefinitionResponse::Array(locs)) => {
+                assert!(
+                    locs.iter().any(|l| l.uri == uri && l.range.start.line == 4),
+                    "expected Point definition on line 4, got {locs:?}"
+                );
+            }
+            other => panic!("expected Array response for typeDefinition, got {other:?}"),
+        }
+
+        // 2. textDocument/implementation on `Printable` (line 0, col 7) -> `impl Printable for Point` (line 9).
+        let imp_weave = backend
+            .goto_implementation(request::GotoImplementationParams {
+                text_document_position_params: TextDocumentPositionParams {
+                    text_document: TextDocumentIdentifier { uri: uri.clone() },
+                    position: Position::new(0, 7),
+                },
+                work_done_progress_params: Default::default(),
+                partial_result_params: Default::default(),
+            })
+            .await
+            .expect("goto_implementation on weave ok");
+        match imp_weave {
+            Some(request::GotoImplementationResponse::Array(locs)) => {
+                assert!(
+                    locs.iter().any(|l| l.uri == uri && l.range.start.line == 9),
+                    "expected weave-for impl block on line 9, got {locs:?}"
+                );
+            }
+            other => panic!("expected Array response for implementation, got {other:?}"),
+        }
+
+        // 3. textDocument/implementation on `show` (line 1, col 11) -> `forge show` inside impl (line 10).
+        let imp_method = backend
+            .goto_implementation(request::GotoImplementationParams {
+                text_document_position_params: TextDocumentPositionParams {
+                    text_document: TextDocumentIdentifier { uri: uri.clone() },
+                    position: Position::new(1, 11),
+                },
+                work_done_progress_params: Default::default(),
+                partial_result_params: Default::default(),
+            })
+            .await
+            .expect("goto_implementation on method ok");
+        match imp_method {
+            Some(request::GotoImplementationResponse::Array(locs)) => {
+                assert!(
+                    locs.iter()
+                        .any(|l| l.uri == uri && l.range.start.line == 10),
+                    "expected impl method on line 10, got {locs:?}"
+                );
+            }
+            other => panic!("expected Array response for method implementation, got {other:?}"),
+        }
+
+        // 4. All 18 std/regex + std/crypto signatures must be registered.
+        for sym in [
+            "regex_is_valid",
+            "regex_match_at",
+            "regex_match_full",
+            "regex_is_match",
+            "regex_find_from",
+            "regex_find_start",
+            "regex_find_end",
+            "regex_count",
+            "crypto_hex_nibble",
+            "crypto_is_hex_digest",
+            "crypto_ct_eq",
+            "crc32_update",
+            "crc32_str",
+            "adler32_str",
+            "fnv1a_64_str",
+            "crypto_luhn_is_valid",
+            "sha256_word",
+            "sha256_matches_hex",
+        ] {
+            assert!(
+                BUILTIN_STD_SIGNATURES.iter().any(|(n, _)| *n == sym),
+                "missing std/regex or std/crypto signature: {sym}"
+            );
+        }
+    }
+
+    #[tokio::test]
+    async fn type_definition_resolves_alias_target_and_filters_sentinels() {
+        assert!(Backend::extract_type_identifiers("<type-error>").is_empty());
+        assert!(Backend::extract_type_identifiers("T#0").is_empty());
+        assert!(Backend::extract_type_identifiers("none").is_empty());
+        assert_eq!(
+            Backend::extract_type_identifiers("adt#42 -> Point"),
+            vec!["Point".to_string()]
+        );
+
+        let backend = Backend::new(None);
+        let uri = Url::parse("file:///tmp/izel_lsp_alias_type_def.iz").unwrap();
+        let source = r#"shape Point {
+    x: int,
+}
+type Coord = Point
+forge use_coord(c: Coord) -> int {
+    give 0
+}
+"#;
+        backend
+            .did_open(DidOpenTextDocumentParams {
+                text_document: TextDocumentItem {
+                    uri: uri.clone(),
+                    language_id: "izel".to_string(),
+                    version: 1,
+                    text: source.to_string(),
+                },
+            })
+            .await;
+
+        // Cursor on `Coord` in `type Coord = Point` (line 3, col 5) should jump to `shape Point` (line 0).
+        let td = backend
+            .goto_type_definition(request::GotoTypeDefinitionParams {
+                text_document_position_params: TextDocumentPositionParams {
+                    text_document: TextDocumentIdentifier { uri: uri.clone() },
+                    position: Position::new(3, 5),
+                },
+                work_done_progress_params: Default::default(),
+                partial_result_params: Default::default(),
+            })
+            .await
+            .expect("goto_type_definition on alias ok");
+        match td {
+            Some(request::GotoTypeDefinitionResponse::Array(locs)) => {
+                assert!(
+                    locs.iter().any(|l| l.uri == uri && l.range.start.line == 0),
+                    "expected alias Coord to resolve to shape Point on line 0, got {locs:?}"
+                );
+            }
+            other => panic!("expected Array response for alias typeDefinition, got {other:?}"),
         }
     }
 }
