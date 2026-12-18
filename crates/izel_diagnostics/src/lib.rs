@@ -365,7 +365,7 @@ impl Fixit {
 /// Out-of-bounds or overlapping edits are safely skipped.
 pub fn apply_fixit(source: &str, fixit: &Fixit) -> String {
     let mut edits = fixit.edits.clone();
-    edits.sort_by(|a, b| b.span.lo.0.cmp(&a.span.lo.0));
+    edits.sort_by_key(|a| std::cmp::Reverse(a.span.lo.0));
 
     let mut out = source.to_string();
     let mut last_lo = usize::MAX;
