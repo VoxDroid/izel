@@ -1945,7 +1945,12 @@ impl TypeChecker {
             (Type::Cascade(c1), Type::Cascade(c2)) => self.unify(c1, c2),
             (Type::Slice(s1), Type::Slice(s2)) => self.unify(s1, s2),
             (Type::Pointer(p1, m1, l1), Type::Pointer(p2, m2, l2)) => {
-                m1 == m2 && l1 == l2 && self.unify(p1, p2)
+                let lifetimes_compat = l1 == l2
+                    || matches!(
+                        (l1, l2),
+                        (Lifetime::Anonymous(_), _) | (_, Lifetime::Anonymous(_))
+                    );
+                m1 == m2 && lifetimes_compat && self.unify(p1, p2)
             }
             (Type::Witness(w1), Type::Witness(w2)) => self.unify(w1, w2),
             // Built-in witness types: same kind + inner unification
