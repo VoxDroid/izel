@@ -1787,4 +1787,141 @@ mod v0292_coverage_tests {
             terminator: None,
         };
     }
+
+    #[test]
+    fn test_v0292_mir_optim_all_passes_comprehensive() {
+        use crate::{
+            BasicBlock, BinOp, Constant, ControlFlow, Instruction, Local, LocalData, MirBody,
+            Operand, Rvalue, Terminator,
+        };
+        use izel_typeck::type_system::{PrimType, Type};
+
+        let mut body = MirBody::new();
+        let a = Local(0);
+        let b = Local(1);
+        let c = Local(2);
+        let d = Local(3);
+        let e = Local(4);
+        for name in ["a", "b", "c", "d", "e"] {
+            body.locals.push(LocalData {
+                name: name.into(),
+                ty: Type::Prim(PrimType::I64),
+            });
+        }
+        let bb0 = body.entry;
+        let bb1 = body.blocks.add_node(BasicBlock {
+            instructions: vec![],
+            terminator: None,
+        });
+        let bb2 = body.blocks.add_node(BasicBlock {
+            instructions: vec![],
+            terminator: None,
+        });
+
+        body.blocks[bb0].instructions.extend([
+            Instruction::Assign(a, Rvalue::Use(Operand::Constant(Constant::Int(10)))),
+            Instruction::Assign(b, Rvalue::Use(Operand::Constant(Constant::Int(20)))),
+            // Duplicate expression for GVN
+            Instruction::Assign(
+                c,
+                Rvalue::Binary(BinOp::Add, Operand::Copy(a), Operand::Copy(b)),
+            ),
+            Instruction::Assign(
+                d,
+                Rvalue::Binary(BinOp::Add, Operand::Copy(a), Operand::Copy(b)),
+            ),
+            // Dead assignment for DCE
+            Instruction::Assign(e, Rvalue::Use(Operand::Constant(Constant::Int(999)))),
+            // Shape alloc/set/get for SROA & Escape
+            Instruction::Call(
+                Some(e),
+                "izel_rt_shape_alloc".into(),
+                vec![Operand::Constant(Constant::Int(2))],
+            ),
+            Instruction::Call(
+                None,
+                "izel_rt_shape_set".into(),
+                vec![
+                    Operand::Copy(e),
+                    Operand::Constant(Constant::Int(0)),
+                    Operand::Copy(c),
+                ],
+            ),
+            Instruction::Call(
+                Some(d),
+                "izel_rt_shape_get".into(),
+                vec![Operand::Copy(e), Operand::Constant(Constant::Int(0))],
+            ),
+        ]);
+        body.blocks[bb0].terminator = Some(Terminator::Goto(bb1));
+        body.blocks.add_edge(bb0, bb1, ControlFlow::Unconditional);
+
+        // Loop block for LICM
+        body.blocks[bb1].instructions.push(Instruction::Assign(
+            c,
+            Rvalue::Binary(BinOp::Add, Operand::Copy(a), Operand::Copy(b)),
+        ));
+        body.blocks[bb1].terminator =
+            Some(Terminator::SwitchInt(Operand::Copy(d), vec![(0, bb2)], bb1));
+        body.blocks
+            .add_edge(bb1, bb2, ControlFlow::Conditional(true));
+        body.blocks
+            .add_edge(bb1, bb1, ControlFlow::Conditional(false));
+
+        body.blocks[bb2].terminator = Some(Terminator::Return(Some(Operand::Copy(d))));
+
+        Gvn::run(&mut body);
+        Sroa::run(&mut body);
+        Escape::run(&mut body);
+        Licm::run(&mut body);
+        PipelineFusion::run(&mut body);
+        Dce::run(&mut body);
+        Inline::run(&mut body);
+        Tco::run(&mut body);
+
+        // Inline::run_module with small leaf callee + caller
+        let mut callee = MirBody::new();
+        callee.locals.push(LocalData {
+            name: "x".into(),
+            ty: Type::Prim(PrimType::I64),
+        });
+        callee.locals.push(LocalData {
+            name: "r".into(),
+            ty: Type::Prim(PrimType::I64),
+        });
+        callee.blocks[callee.entry]
+            .instructions
+            .push(Instruction::Assign(
+                Local(1),
+                Rvalue::Binary(
+                    BinOp::Add,
+                    Operand::Copy(Local(0)),
+                    Operand::Constant(Constant::Int(1)),
+                ),
+            ));
+        callee.blocks[callee.entry].terminator =
+            Some(Terminator::Return(Some(Operand::Copy(Local(1)))));
+
+        let mut caller = MirBody::new();
+        caller.locals.push(LocalData {
+            name: "v".into(),
+            ty: Type::Prim(PrimType::I64),
+        });
+        caller.blocks[caller.entry]
+            .instructions
+            .push(Instruction::Call(
+                Some(Local(0)),
+                "leaf_inc".into(),
+                vec![Operand::Constant(Constant::Int(41))],
+            ));
+        caller.blocks[caller.entry].terminator =
+            Some(Terminator::Return(Some(Operand::Copy(Local(0)))));
+
+        let mut module_bodies = vec![
+            ("leaf_inc".to_string(), callee),
+            ("caller".to_string(), caller),
+        ];
+        let _ = Inline::run_module(&mut module_bodies);
+        assert_eq!(module_bodies.len(), 2);
+    }
 }

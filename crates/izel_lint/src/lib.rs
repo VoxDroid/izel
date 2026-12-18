@@ -1586,4 +1586,73 @@ forge EmptyForge() {}
         NoOpLint.check(&module, &mut LintContext::default());
         let _ = LintManager::<Module>::default().run(&module);
     }
+
+    #[test]
+    fn test_v0292_lint_effect_matchers_and_all_names() {
+        // Exercise every branch of call_matches_effect & is_known_builtin_effect_call
+        let cases = [
+            ("print", "io", true),
+            ("io_read", "io", true),
+            ("fs_read", "io", true),
+            ("proc_run", "io", true),
+            ("fs_open", "fs", true),
+            ("net_get", "net", true),
+            ("tcp_connect", "net", true),
+            ("udp_bind", "net", true),
+            ("http_get", "net", true),
+            ("sync_lock", "sync", true),
+            ("atomic_load", "sync", true),
+            ("mutex_new", "sync", true),
+            ("chan_send", "sync", true),
+            ("thread_spawn", "thread", true),
+            ("proc_exec", "proc", true),
+            ("proc_exec", "process", true),
+            ("alloc_buf", "alloc", true),
+            ("malloc", "alloc", true),
+            ("vec_new", "alloc", true),
+            ("map_new", "alloc", true),
+            ("str_cat", "alloc", true),
+            ("fs_read", "alloc", true),
+            ("net_get", "alloc", true),
+            ("tcp_read", "alloc", true),
+            ("udp_recv", "alloc", true),
+            ("http_post", "alloc", true),
+            ("sync_wait", "alloc", true),
+            ("atomic_add", "alloc", true),
+            ("mutex_lock", "alloc", true),
+            ("chan_recv", "alloc", true),
+            ("proc_spawn", "alloc", true),
+            ("read_line", "alloc", true),
+            ("panic", "panic", true),
+            ("assert", "panic", true),
+            ("unwrap", "panic", true),
+            ("expect", "panic", true),
+            ("anything", "unsafe", false),
+            ("anything", "custom_effect", true),
+        ];
+        for (call, eff, expected) in cases {
+            assert_eq!(
+                OverSpecifiedEffectLint::call_matches_effect(call, eff),
+                expected,
+                "{call}/{eff}"
+            );
+            let _ = OverSpecifiedEffectLint::is_known_builtin_effect_call(call);
+        }
+        assert!(!OverSpecifiedEffectLint::is_known_builtin_effect_call(
+            "pure_helper"
+        ));
+
+        // Exercise .name() on every built-in lint
+        assert_eq!(SnakeCaseForgeLint.name(), "snake_case_forge");
+        assert_eq!(EmptyForgeBodyLint.name(), "empty_forge_body");
+        assert_eq!(PascalCaseTypeLint.name(), "pascal_case_type");
+        assert_eq!(DuplicateParamLint.name(), "duplicate_param");
+        assert_eq!(EmptyZoneLint.name(), "empty_zone");
+        assert_eq!(SelfAssignLint.name(), "self_assign");
+        assert_eq!(UnreachableAfterGiveLint.name(), "unreachable_after_give");
+        assert_eq!(BooleanComparisonLint.name(), "boolean_comparison");
+        assert_eq!(UnusedVariableLint.name(), "unused_variable");
+        assert_eq!(DeadImportLint.name(), "dead_import");
+        assert_eq!(OverSpecifiedEffectLint.name(), "over_specified_effect");
+    }
 }
