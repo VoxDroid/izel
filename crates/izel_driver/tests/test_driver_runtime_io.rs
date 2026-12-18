@@ -1868,16 +1868,19 @@ draw std/crypto;
 
 forge main() -> int {
     // 1. std/regex validation
-    given !regex_is_valid("^[a-z]+-[0-9]{0}$") && !regex_is_valid("^[a-z]+-\\d+$") {
+    given !regex_is_valid("^[a-z]+-[0-9]+$") || !regex_is_valid("^[a-z]+-\\d+$") {
         println("FAIL_RE_VALID"); give 1;
     }
-    given regex_is_valid("(abc") || regex_is_valid("[a-z") || regex_is_valid("*abc") || regex_is_valid("a**b") || regex_is_valid("trail\\") || regex_is_valid("[]") {
+    given regex_is_valid("(abc") || regex_is_valid("[a-z") || regex_is_valid("*abc") || regex_is_valid("a**b") || regex_is_valid("trail\\") || regex_is_valid("[]") || regex_is_valid("[z-a]") || regex_is_valid("[a-\\d]") {
         println("FAIL_RE_INVALID"); give 2;
     }
 
-    // 2. std/regex matching, anchors, classes, escapes, alternation, groups, quantifiers
+    // 2. std/regex matching, anchors, classes, escapes, alternation, groups, quantifiers, backtracking
     given !regex_match_full("^v\\d+\\.\\d+\\.\\d+$", "v0.23.0") || regex_match_full("^v\\d+\\.\\d+\\.\\d+$", "v0.23.x") {
         println("FAIL_RE_FULL"); give 3;
+    }
+    given !regex_match_full("(a+)a", "aa") || !regex_match_full("(a*)a", "a") || !regex_match_full("(a|ab)", "ab") || !regex_match_full("(a|ab)?c", "abc") || !regex_match_full("(a|ab)+c", "abc") || !regex_match_full("(|a)*b", "ab") {
+        println("FAIL_RE_BACKTRACK"); give 22;
     }
     given !regex_is_match("(cat|dog)s?", "two dogs here") || regex_is_match("(cat|dog)s?", "two birds here") {
         println("FAIL_RE_ALT"); give 4;
@@ -1901,7 +1904,9 @@ forge main() -> int {
     // 3. std/crypto: CRC-32, Adler-32, FNV-1a-64, Luhn, hex/ct_eq
     let zero64: i64 = 0;
     let exp_crc: i64 = 3421780262;
-    given crc32_str("123456789") != exp_crc {
+    let crc_init: i64 = 4294967295;
+    let crc_step = crc32_update(crc_init, 97) ^ crc_init;
+    given crc32_str("123456789") != exp_crc || crc_step != crc32_str("a") {
         println("FAIL_CRC32"); give 10;
     }
     let exp_adler: i64 = 300286872;

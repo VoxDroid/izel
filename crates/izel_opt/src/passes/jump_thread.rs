@@ -162,6 +162,16 @@ impl JumpThreadPass {
                     if Self::is_local_used_outside(body, *dst, mid) {
                         return None;
                     }
+                    // Reject loop-carried / intra-block Phi self- or cross-references inside `mid`.
+                    let used_in_mid_phi = bb.instructions.iter().any(|other| {
+                        matches!(
+                            other,
+                            Instruction::Phi(_, incoming) if incoming.iter().any(|(_, l)| *l == *dst)
+                        )
+                    });
+                    if used_in_mid_phi {
+                        return None;
+                    }
                 }
                 _ => return None,
             }
@@ -205,27 +215,71 @@ impl JumpThreadPass {
         }
     }
 
+    /// Collects all locals that have their mutable address taken anywhere in `body`.
+    fn collect_mut_borrowed_locals(body: &MirBody) -> HashSet<Local> {
+        let mut out = HashSet::new();
+        for bid in body.blocks.node_indices() {
+            for inst in &body.blocks[bid].instructions {
+                if let Instruction::Assign(_, Rvalue::Ref(l, true)) = inst {
+                    out.insert(*l);
+                }
+            }
+        }
+        out
+    }
+
+    /// Returns `true` if `target` can reach `mid` solely through threadable `SwitchInt`
+    /// blocks, preventing multi-block `SwitchInt` oscillation cycles.
+    fn target_reaches_mid_through_threadable(
+        body: &MirBody,
+        target: BlockId,
+        mid: BlockId,
+    ) -> bool {
+        let mut stack = vec![target];
+        let mut visited = HashSet::new();
+        while let Some(cur) = stack.pop() {
+            if cur == mid {
+                return true;
+            }
+            if !visited.insert(cur) {
+                continue;
+            }
+            if Self::is_threadable_mid(body, cur).is_some() {
+                for next in Self::terminator_targets(&body.blocks[cur].terminator) {
+                    if !visited.contains(&next) {
+                        stack.push(next);
+                    }
+                }
+            }
+        }
+        false
+    }
+
     /// Scans `pred`'s instructions backwards to determine if `local` holds a known
-    /// switch-key constant at the end of `pred`. Follows simple `Copy`/`Move` chains.
-    fn eval_local_at_block_exit(body: &MirBody, pred: BlockId, mut local: Local) -> Option<u128> {
+    /// switch-key constant at the end of `pred`. Follows simple `Copy`/`Move` chains,
+    /// bailing out if any local in the chain is mutably borrowed anywhere in `body`.
+    fn eval_local_at_block_exit(
+        body: &MirBody,
+        pred: BlockId,
+        mut local: Local,
+        mut_borrowed: &HashSet<Local>,
+    ) -> Option<u128> {
+        if mut_borrowed.contains(&local) {
+            return None;
+        }
         let mut visited = HashSet::new();
         visited.insert(local);
 
         for inst in body.blocks[pred].instructions.iter().rev() {
             match inst {
                 Instruction::Assign(dst, rv) => {
-                    if let Rvalue::Ref(ref_local, true) = rv {
-                        if *ref_local == local {
-                            return None;
-                        }
-                    }
                     if *dst == local {
                         match rv {
                             Rvalue::Use(Operand::Constant(c)) => {
                                 return Self::const_to_switch_key(c);
                             }
                             Rvalue::Use(Operand::Copy(src) | Operand::Move(src)) => {
-                                if !visited.insert(*src) {
+                                if mut_borrowed.contains(src) || !visited.insert(*src) {
                                     return None;
                                 }
                                 local = *src;
@@ -328,6 +382,7 @@ impl Pass<MirBody> for JumpThreadPass {
 
     fn run(&self, body: &mut MirBody) -> bool {
         let mut any_changed = false;
+        let mut_borrowed = Self::collect_mut_borrowed_locals(body);
         let bids: Vec<BlockId> = body.blocks.node_indices().collect();
 
         for pred in bids {
@@ -348,13 +403,18 @@ impl Pass<MirBody> for JumpThreadPass {
                     else {
                         continue;
                     };
-                    let Some(key) = Self::eval_local_at_block_exit(body, pred, src_local) else {
+                    let Some(key) =
+                        Self::eval_local_at_block_exit(body, pred, src_local, &mut_borrowed)
+                    else {
                         continue;
                     };
                     let Some(target) = Self::resolve_switch_target(body, mid, key) else {
                         continue;
                     };
-                    if target == mid || !Self::is_target_phi_safe(body, pred, mid, target) {
+                    if target == mid
+                        || Self::target_reaches_mid_through_threadable(body, target, mid)
+                        || !Self::is_target_phi_safe(body, pred, mid, target)
+                    {
                         continue;
                     }
 
@@ -390,7 +450,7 @@ impl Pass<MirBody> for JumpThreadPass {
                         let key = if pred_cond_local == Some(src_local) {
                             Some(*arm_val)
                         } else {
-                            Self::eval_local_at_block_exit(body, pred, src_local)
+                            Self::eval_local_at_block_exit(body, pred, src_local, &mut_borrowed)
                         };
                         let Some(key) = key else {
                             continue;
@@ -398,7 +458,10 @@ impl Pass<MirBody> for JumpThreadPass {
                         let Some(target) = Self::resolve_switch_target(body, mid, key) else {
                             continue;
                         };
-                        if target == mid || !Self::is_target_phi_safe(body, pred, mid, target) {
+                        if target == mid
+                            || Self::target_reaches_mid_through_threadable(body, target, mid)
+                            || !Self::is_target_phi_safe(body, pred, mid, target)
+                        {
                             continue;
                         }
 
@@ -428,13 +491,21 @@ impl Pass<MirBody> for JumpThreadPass {
                                     None
                                 };
                                 let key = bool_correlated_key.or_else(|| {
-                                    Self::eval_local_at_block_exit(body, pred, src_local)
+                                    Self::eval_local_at_block_exit(
+                                        body,
+                                        pred,
+                                        src_local,
+                                        &mut_borrowed,
+                                    )
                                 });
                                 if let Some(key) = key {
                                     if let Some(target) =
                                         Self::resolve_switch_target(body, mid, key)
                                     {
                                         if target != mid
+                                            && !Self::target_reaches_mid_through_threadable(
+                                                body, target, mid,
+                                            )
                                             && Self::is_target_phi_safe(body, pred, mid, target)
                                         {
                                             Self::add_phi_incoming_from_mid(
@@ -738,5 +809,151 @@ mod tests {
             }
             other => panic!("expected Phi, got {other:?}"),
         }
+    }
+
+    #[test]
+    fn skips_loop_carried_self_referencing_phi_in_mid() {
+        let mut body = MirBody::new();
+        let entry = body.entry;
+        let mid = body.blocks.add_node(BasicBlock {
+            instructions: vec![],
+            terminator: None,
+        });
+        let target = body.blocks.add_node(BasicBlock {
+            instructions: vec![],
+            terminator: None,
+        });
+        let back = body.blocks.add_node(BasicBlock {
+            instructions: vec![],
+            terminator: None,
+        });
+        let exit = body.blocks.add_node(BasicBlock {
+            instructions: vec![],
+            terminator: None,
+        });
+
+        let init = add_local(&mut body, "init", Type::Prim(PrimType::I64));
+        let loop_phi = add_local(&mut body, "loop_phi", Type::Prim(PrimType::I64));
+
+        body.blocks[entry].instructions.push(Instruction::Assign(
+            init,
+            Rvalue::Use(Operand::Constant(Constant::Int(1))),
+        ));
+        body.blocks[entry].terminator = Some(Terminator::Goto(mid));
+
+        body.blocks[mid].instructions.push(Instruction::Phi(
+            loop_phi,
+            vec![(entry, init), (back, loop_phi)],
+        ));
+        body.blocks[mid].terminator = Some(Terminator::SwitchInt(
+            Operand::Copy(loop_phi),
+            vec![(1, target)],
+            exit,
+        ));
+
+        body.blocks[target].terminator = Some(Terminator::Goto(back));
+        body.blocks[back].terminator = Some(Terminator::Goto(mid));
+        body.blocks[exit].terminator = Some(Terminator::Return(None));
+
+        let pass = JumpThreadPass;
+        assert!(!pass.run(&mut body));
+        assert!(matches!(
+            body.blocks[entry].terminator,
+            Some(Terminator::Goto(t)) if t == mid
+        ));
+    }
+
+    #[test]
+    fn skips_mutably_borrowed_local_across_call() {
+        let mut body = MirBody::new();
+        let entry = body.entry;
+        let mid = body.blocks.add_node(BasicBlock {
+            instructions: vec![],
+            terminator: None,
+        });
+        let t_bb = body.blocks.add_node(BasicBlock {
+            instructions: vec![],
+            terminator: None,
+        });
+        let f_bb = body.blocks.add_node(BasicBlock {
+            instructions: vec![],
+            terminator: None,
+        });
+
+        let x = add_local(&mut body, "x", Type::Prim(PrimType::I64));
+        let ptr = add_local(&mut body, "ptr", Type::Prim(PrimType::I64));
+
+        body.blocks[entry]
+            .instructions
+            .push(Instruction::Assign(ptr, Rvalue::Ref(x, true)));
+        body.blocks[entry].instructions.push(Instruction::Assign(
+            x,
+            Rvalue::Use(Operand::Constant(Constant::Int(1))),
+        ));
+        body.blocks[entry].instructions.push(Instruction::Call(
+            None,
+            "mutate".to_string(),
+            vec![Operand::Copy(ptr)],
+        ));
+        body.blocks[entry].terminator = Some(Terminator::Goto(mid));
+
+        body.blocks[mid].terminator = Some(Terminator::SwitchInt(
+            Operand::Copy(x),
+            vec![(1, t_bb)],
+            f_bb,
+        ));
+        body.blocks[t_bb].terminator = Some(Terminator::Return(None));
+        body.blocks[f_bb].terminator = Some(Terminator::Return(None));
+
+        let pass = JumpThreadPass;
+        assert!(!pass.run(&mut body));
+        assert!(matches!(
+            body.blocks[entry].terminator,
+            Some(Terminator::Goto(t)) if t == mid
+        ));
+    }
+
+    #[test]
+    fn avoids_oscillation_on_two_block_switch_cycle() {
+        let mut body = MirBody::new();
+        let entry = body.entry;
+        let b1 = body.blocks.add_node(BasicBlock {
+            instructions: vec![],
+            terminator: None,
+        });
+        let b2 = body.blocks.add_node(BasicBlock {
+            instructions: vec![],
+            terminator: None,
+        });
+        let exit = body.blocks.add_node(BasicBlock {
+            instructions: vec![],
+            terminator: None,
+        });
+
+        let x = add_local(&mut body, "x", Type::Prim(PrimType::I64));
+        let y = add_local(&mut body, "y", Type::Prim(PrimType::I64));
+
+        body.blocks[entry].instructions.push(Instruction::Assign(
+            x,
+            Rvalue::Use(Operand::Constant(Constant::Int(1))),
+        ));
+        body.blocks[entry].instructions.push(Instruction::Assign(
+            y,
+            Rvalue::Use(Operand::Constant(Constant::Int(1))),
+        ));
+        body.blocks[entry].terminator = Some(Terminator::Goto(b1));
+
+        body.blocks[b1].terminator =
+            Some(Terminator::SwitchInt(Operand::Copy(x), vec![(1, b2)], exit));
+        body.blocks[b2].terminator =
+            Some(Terminator::SwitchInt(Operand::Copy(y), vec![(1, b1)], exit));
+        body.blocks[exit].terminator = Some(Terminator::Return(None));
+
+        let pass = JumpThreadPass;
+        assert!(!pass.run(&mut body));
+        assert!(matches!(
+            body.blocks[entry].terminator,
+            Some(Terminator::Goto(t)) if t == b1
+        ));
     }
 }

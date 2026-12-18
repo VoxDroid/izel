@@ -798,44 +798,44 @@ const BUILTIN_STD_SIGNATURES: &[(&str, &str)] = &[
     // std/regex
     (
         "regex_is_valid",
-        "forge regex_is_valid(pattern: str) -> bool (std/regex)",
+        "forge regex_is_valid(pat: str) -> bool (std/regex)",
     ),
     (
         "regex_match_at",
-        "forge regex_match_at(pattern: str, text: str, start: int) -> int (std/regex)",
+        "forge regex_match_at(pat: str, text: str, pos: int) -> int (std/regex)",
     ),
     (
         "regex_match_full",
-        "forge regex_match_full(pattern: str, text: str) -> bool (std/regex)",
+        "forge regex_match_full(pat: str, text: str) -> bool (std/regex)",
     ),
     (
         "regex_is_match",
-        "forge regex_is_match(pattern: str, text: str) -> bool (std/regex)",
+        "forge regex_is_match(pat: str, text: str) -> bool (std/regex)",
     ),
     (
         "regex_find_from",
-        "forge regex_find_from(pattern: str, text: str, from: int) -> int (std/regex)",
+        "forge regex_find_from(pat: str, text: str, from: int) -> int (std/regex)",
     ),
     (
         "regex_find_start",
-        "forge regex_find_start(pattern: str, text: str) -> int (std/regex)",
+        "forge regex_find_start(pat: str, text: str) -> int (std/regex)",
     ),
     (
         "regex_find_end",
-        "forge regex_find_end(pattern: str, text: str) -> int (std/regex)",
+        "forge regex_find_end(pat: str, text: str) -> int (std/regex)",
     ),
     (
         "regex_count",
-        "forge regex_count(pattern: str, text: str) -> int (std/regex)",
+        "forge regex_count(pat: str, text: str) -> int (std/regex)",
     ),
     // std/crypto
     (
         "crypto_hex_nibble",
-        "forge crypto_hex_nibble(ch: int) -> int (std/crypto)",
+        "forge crypto_hex_nibble(c: int) -> int (std/crypto)",
     ),
     (
         "crypto_is_hex_digest",
-        "forge crypto_is_hex_digest(s: str, expected_len: int) -> bool (std/crypto)",
+        "forge crypto_is_hex_digest(s: str, expected_bytes: int) -> bool (std/crypto)",
     ),
     (
         "crypto_ct_eq",
@@ -3037,21 +3037,33 @@ impl Backend {
 
 impl Backend {
     fn extract_type_identifiers(type_str: &str) -> Vec<String> {
+        // Strip internal sentinel/type-variable tokens (`<type-error>`, `T#<id>`, `adt#<id>`)
+        // so malformed or partially inferred types still allow AST fallback resolution.
+        let cleaned = type_str.replace("<type-error>", " ");
         let mut out = Vec::new();
-        let mut cur = String::new();
-        for ch in type_str.chars() {
-            if ch.is_ascii_alphanumeric() || ch == '_' {
-                cur.push(ch);
-            } else if !cur.is_empty() {
-                if !Self::is_builtin_type_keyword(&cur) && !out.contains(&cur) {
-                    out.push(std::mem::take(&mut cur));
-                } else {
-                    cur.clear();
+        let bytes = cleaned.as_bytes();
+        let mut i = 0;
+        while i < bytes.len() {
+            if bytes[i].is_ascii_alphanumeric() || bytes[i] == b'_' {
+                let start = i;
+                while i < bytes.len() && (bytes[i].is_ascii_alphanumeric() || bytes[i] == b'_') {
+                    i += 1;
                 }
+                let tok = &cleaned[start..i];
+                // Skip `T#<digits>` / `adt#<digits>` sentinel prefixes.
+                if i < bytes.len() && bytes[i] == b'#' && matches!(tok, "T" | "adt") {
+                    i += 1;
+                    while i < bytes.len() && bytes[i].is_ascii_digit() {
+                        i += 1;
+                    }
+                    continue;
+                }
+                if !Self::is_builtin_type_keyword(tok) && !out.iter().any(|s| s == tok) {
+                    out.push(tok.to_string());
+                }
+            } else {
+                i += 1;
             }
-        }
-        if !cur.is_empty() && !Self::is_builtin_type_keyword(&cur) && !out.contains(&cur) {
-            out.push(cur);
         }
         out
     }
@@ -3098,6 +3110,11 @@ impl Backend {
                     | "forge"
                     | "fn"
                     | "with"
+                    | "none"
+                    | "never"
+                    | "zone_alloc"
+                    | "predicate"
+                    | "pure"
             )
     }
 
@@ -3537,8 +3554,11 @@ impl LanguageServer for Backend {
 
         let mut candidate_types: Vec<String> = Vec::new();
         let mut candidate_def_ids: Vec<usize> = Vec::new();
-        if matches!(symbol.decl_kind, Some(DeclKind::Type | DeclKind::Alias)) {
-            candidate_types.push(symbol.name.clone());
+        let mut alias_fallback_names: Vec<String> = Vec::new();
+        let mut is_alias_symbol =
+            matches!(symbol.decl_kind, Some(DeclKind::Alias | DeclKind::Type));
+        if is_alias_symbol {
+            alias_fallback_names.push(symbol.name.clone());
         }
         if let Some(ty) = &symbol.type_info {
             for id in Self::extract_adt_def_ids(ty) {
@@ -3554,10 +3574,11 @@ impl LanguageServer for Backend {
         }
         // If symbol itself has no direct type_info (e.g. a variable reference), consult its definition.
         for (_, def_occ) in Self::find_definitions(&documents, &symbol) {
-            if matches!(def_occ.decl_kind, Some(DeclKind::Type | DeclKind::Alias))
-                && !candidate_types.contains(&def_occ.name)
-            {
-                candidate_types.push(def_occ.name.clone());
+            if matches!(def_occ.decl_kind, Some(DeclKind::Type | DeclKind::Alias)) {
+                is_alias_symbol = true;
+                if !alias_fallback_names.contains(&def_occ.name) {
+                    alias_fallback_names.push(def_occ.name.clone());
+                }
             }
             if let Some(ty) = &def_occ.type_info {
                 for id in Self::extract_adt_def_ids(ty) {
@@ -3573,7 +3594,7 @@ impl LanguageServer for Backend {
             }
         }
 
-        if candidate_types.is_empty() && candidate_def_ids.is_empty() {
+        if (candidate_types.is_empty() && candidate_def_ids.is_empty()) || is_alias_symbol {
             let all_sources = self.collect_all_documents(Some(&uri)).await;
             for (_, source) in &all_sources {
                 let tokens = Self::lex_tokens_with_source_id(source, izel_span::SourceId(0));
@@ -3585,6 +3606,9 @@ impl LanguageServer for Backend {
                     &mut candidate_types,
                 );
             }
+        }
+        if candidate_types.is_empty() && candidate_def_ids.is_empty() {
+            candidate_types.extend(alias_fallback_names);
         }
 
         let mut locations: Vec<Location> = Vec::new();
@@ -6978,6 +7002,60 @@ forge use_point(p: Point) -> int {
                 BUILTIN_STD_SIGNATURES.iter().any(|(n, _)| *n == sym),
                 "missing std/regex or std/crypto signature: {sym}"
             );
+        }
+    }
+
+    #[tokio::test]
+    async fn type_definition_resolves_alias_target_and_filters_sentinels() {
+        assert!(Backend::extract_type_identifiers("<type-error>").is_empty());
+        assert!(Backend::extract_type_identifiers("T#0").is_empty());
+        assert!(Backend::extract_type_identifiers("none").is_empty());
+        assert_eq!(
+            Backend::extract_type_identifiers("adt#42 -> Point"),
+            vec!["Point".to_string()]
+        );
+
+        let backend = Backend::new(None);
+        let uri = Url::parse("file:///tmp/izel_lsp_alias_type_def.iz").unwrap();
+        let source = r#"shape Point {
+    x: int,
+}
+type Coord = Point
+forge use_coord(c: Coord) -> int {
+    give 0
+}
+"#;
+        backend
+            .did_open(DidOpenTextDocumentParams {
+                text_document: TextDocumentItem {
+                    uri: uri.clone(),
+                    language_id: "izel".to_string(),
+                    version: 1,
+                    text: source.to_string(),
+                },
+            })
+            .await;
+
+        // Cursor on `Coord` in `type Coord = Point` (line 3, col 5) should jump to `shape Point` (line 0).
+        let td = backend
+            .goto_type_definition(request::GotoTypeDefinitionParams {
+                text_document_position_params: TextDocumentPositionParams {
+                    text_document: TextDocumentIdentifier { uri: uri.clone() },
+                    position: Position::new(3, 5),
+                },
+                work_done_progress_params: Default::default(),
+                partial_result_params: Default::default(),
+            })
+            .await
+            .expect("goto_type_definition on alias ok");
+        match td {
+            Some(request::GotoTypeDefinitionResponse::Array(locs)) => {
+                assert!(
+                    locs.iter().any(|l| l.uri == uri && l.range.start.line == 0),
+                    "expected alias Coord to resolve to shape Point on line 0, got {locs:?}"
+                );
+            }
+            other => panic!("expected Array response for alias typeDefinition, got {other:?}"),
         }
     }
 }

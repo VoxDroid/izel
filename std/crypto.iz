@@ -9,17 +9,62 @@ forge crypto_str_len(s: str) -> int;
 @intrinsic("str_byte_at")
 forge crypto_byte_at(s: str, idx: int) -> int;
 
-// Internal helper: widen a non-negative int (0..=2147483647) to i64 (returns 0 if negative).
+// Internal helper: fixed-iteration widening of a non-negative int (0..=2147483647) to i64.
 forge crypto_u32_to_i64(v: int) -> i64 {
     let ~acc: i64 = 0;
     let ~bit: i64 = 1;
     let ~u = v;
-    while u > 0 {
+    given u < 0 {
+        u = 0;
+    }
+    let ~k = 0;
+    while k < 31 {
+        let ~add: i64 = 0;
         given (u & 1) != 0 {
-            acc = acc + bit;
+            add = bit;
         }
+        acc = acc + add;
         u = u >> 1;
         bit = bit + bit;
+        k += 1;
+    }
+    give acc;
+}
+
+// Fixed 8-iteration widening of an unsigned byte (0..255) to i64.
+forge crypto_byte_to_i64(v: int) -> i64 {
+    let ~acc: i64 = 0;
+    let ~bit: i64 = 1;
+    let ~u = v & 255;
+    let ~k = 0;
+    while k < 8 {
+        let ~add: i64 = 0;
+        given (u & 1) != 0 {
+            add = bit;
+        }
+        acc = acc + add;
+        u = u >> 1;
+        bit = bit + bit;
+        k += 1;
+    }
+    give acc;
+}
+
+// Fixed 4-iteration widening of a hex nibble (0..15) to i64.
+forge crypto_nibble_to_i64(v: int) -> i64 {
+    let ~acc: i64 = 0;
+    let ~bit: i64 = 1;
+    let ~u = v & 15;
+    let ~k = 0;
+    while k < 4 {
+        let ~add: i64 = 0;
+        given (u & 1) != 0 {
+            add = bit;
+        }
+        acc = acc + add;
+        u = u >> 1;
+        bit = bit + bit;
+        k += 1;
     }
     give acc;
 }
@@ -40,21 +85,22 @@ forge crypto_hex_nibble(c: int) -> int {
 
 // Returns true iff `s` is a valid hex-encoded digest representing `expected_bytes` bytes.
 forge crypto_is_hex_digest(s: str, expected_bytes: int) -> bool {
-    given expected_bytes <= 0 {
+    given expected_bytes <= 0 || expected_bytes > 1073741823 {
         give false;
     }
     let n = crypto_str_len(s);
     given n != expected_bytes * 2 {
         give false;
     }
+    let ~ok = true;
     let ~i = 0;
     while i < n {
         given crypto_hex_nibble(crypto_byte_at(s, i)) < 0 {
-            give false;
+            ok = false;
         }
         i += 1;
     }
-    give true;
+    give ok;
 }
 
 // Constant-time string equality (scans all bytes of equal-length inputs without early byte exit).
@@ -79,7 +125,7 @@ forge crypto_ct_eq(a: str, b: str) -> bool {
 forge crc32_update(crc: i64, byte: int) -> i64 {
     let mask32: i64 = 4294967295;
     let poly: i64 = 3988292384;
-    let b = crypto_u32_to_i64(byte & 255);
+    let b = crypto_byte_to_i64(byte);
     let ~c = (crc ^ b) & mask32;
     let ~k = 0;
     while k < 8 {
@@ -244,7 +290,7 @@ forge sha256_k(idx: int) -> i64 {
 // Returns byte `pos` of the SHA-256 padded message for `s` (length `n`, total padded length `total`).
 forge sha256_padded_byte(s: str, n: int, total: int, pos: int) -> i64 {
     given pos < n {
-        give crypto_u32_to_i64(crypto_byte_at(s, pos) & 255);
+        give crypto_byte_to_i64(crypto_byte_at(s, pos));
     }
     given pos == n {
         let b128: i64 = 128;
@@ -270,13 +316,21 @@ forge sha256_block_word(s: str, n: int, total: int, blk_off: int, w_idx: int) ->
 }
 
 forge sha256_diff_word(word: i64, expected_hex: str, wi: int) -> i64 {
+    given wi < 0 || wi > 7 || crypto_str_len(expected_hex) < 64 {
+        let err: i64 = 1;
+        give err;
+    }
     let ~diff: i64 = 0;
     let ~ni = 0;
     while ni < 8 {
-        let shift = crypto_u32_to_i64((7 - ni) * 4);
-        let expected_nib = crypto_u32_to_i64(crypto_hex_nibble(crypto_byte_at(expected_hex, wi * 8 + ni)));
+        let shift = crypto_byte_to_i64((7 - ni) * 4);
+        let raw_nib = crypto_hex_nibble(crypto_byte_at(expected_hex, wi * 8 + ni));
+        let expected_nib = crypto_nibble_to_i64(raw_nib);
         let actual_nib = (word >> shift) & 15;
         diff = diff | (actual_nib ^ expected_nib);
+        given raw_nib < 0 {
+            diff = diff | 1;
+        }
         ni += 1;
     }
     give diff;
@@ -287,6 +341,14 @@ forge sha256_diff_word(word: i64, expected_hex: str, wi: int) -> i64 {
 forge sha256_exec(s: str, word_idx: int, expected_hex: str) -> i64 {
     let mask32: i64 = 4294967295;
     let n = crypto_str_len(s);
+    given n < 0 || n > 2147483583 {
+        let z: i64 = 0;
+        give z - 1;
+    }
+    given word_idx == 8 && crypto_str_len(expected_hex) < 64 {
+        let z: i64 = 0;
+        give z - 1;
+    }
     let rem = (n + 9) % 64;
     let ~total = n + 9;
     given rem != 0 {
