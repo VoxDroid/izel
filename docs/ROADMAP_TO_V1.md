@@ -1,0 +1,76 @@
+# Izel Roadmap to `v0.28.0` & `v1.0.0-rc1`
+
+**Current Milestone:** `v0.24.0` (Implementation Complete — Pending Adversarial Audit & Release)  
+**Last Updated:** 2026-12-18  
+**Repository:** [VoxDroid/izel](https://github.com/VoxDroid/izel)
+
+This document monitors and tracks Izel's progression from the `v0.23.0` baseline through `v0.28.0` and into `v1.0.0-rc1`, recording live verification metrics, shipped capabilities, and remaining acceptance criteria for each milestone.
+
+---
+
+## Milestone Status Overview
+
+| Milestone | Theme | Status | Key Metrics / Targets |
+| :--- | :--- | :--- | :--- |
+| **`v0.21.0`** | `std/toml`, `std/glob`, MIR DSE, Stage-3 45/45 | **Shipped** | 22 std modules · 45/45 Stage-3 · 17 WASM presets |
+| **`v0.22.0`** | `std/datetime`, `std/ip`, MIR SCCP, Call Hierarchy, Stage-3 48/48 | **Shipped** | 24 std modules · 48/48 Stage-3 · 19 WASM presets |
+| **`v0.23.0`** | `std/regex`, `std/crypto`, MIR Jump Threading, TypeDef/Impl LSP, Stage-3 52/52 | **Shipped** | 26 std modules · 52/52 Stage-3 · 21 WASM presets |
+| **`v0.24.0`** | OS/Systems Stdlib (`std/args`, `std/process`), Native `@test` Runner, `-O0` vs `-O2` Differential Suite, LSP Auto-Import Quick Fixes, Stage-3 56/56 | **Implemented (In Audit)** | 28 std modules · 56/56 Stage-3 · 10/10 diff-opt · 23/23 WASM presets |
+| **`v0.25.0`** | Systems & Networking Runtime (`std/fs`, `std/net` TCP/UDP, `std/sync` Atomics/Mutex, `std/thread`) | **Planned** | 32 std modules · OS-backed runtime intrinsics · AOT + JIT parity |
+| **`v0.26.0`** | Debugger & Diagnostics (`DWARF` debuginfo in LLVM IR, `izel fmt` / `izel lint` polish, structured error codes + fixits) | **Planned** | Source-level GDB/LLDB stepping · diagnostic code catalog · LSP fixit coverage |
+| **`v0.27.0`** | Package Registry, Lockfile Security & Incremental Compilation (`izel.lock` SHA-256 verification, incremental MIR/object cache, `izel bench`) | **Planned** | Reproducible lockfile hashing · incremental rebuilds · native benchmark harness |
+| **`v0.28.0`** | Language Freeze, Spec Conformance Suite & Pre-`1.0` Hardening (full normative spec matrix, fuzzing corpus, cross-platform CI x86_64/arm64, Stage-3 parity audit) | **Planned** | 100% normative spec tests · fuzzing zero-crash gate · release-candidate readiness (`v1.0.0-rc1`) |
+
+---
+
+## Detailed Milestone Tracking
+
+### `v0.24.0` — Developer Ergonomics, Systems Stdlib & Differential Verification (`Implemented — In Audit`)
+- [x] **Systems & OS Standard Library (`26 → 28` live modules)**:
+  - `std/args.iz` (8 public functions: `args_count`, `args_get`, `args_free_str`, `args_program`, `args_is_flag`, `args_find_flag`, `args_has_flag`, `args_positional_count`) backed by C-ABI runtime intrinsics `izel_args_count` and `izel_args_get`.
+  - `std/process.iz` (8 public functions: `proc_pid`, `proc_run`, `proc_is_ok`, `proc_is_error`, `proc_is_signaled`, `proc_signal_num`, `proc_exit_code`, `proc_run_ok`) backed by `izel_proc_pid` and `izel_proc_run` (with safe empty/NUL-byte validation and JIT allowlist registration).
+- [x] **Native `@test` Runner (`izelc --test`, `--test-filter`, `izel test`)**:
+  - `@test` attribute discovery across `HirItem::Forge` items in `izel_driver`.
+  - Extracted reusable `prepare_jit_engine` and added `JitTestOutcome` + `run_jit_test_suite` in `izel_codegen` with Rust-style `running N tests` / `test ... ok|FAILED` reporting and non-zero exit code on failures.
+  - Upgraded `izel test` in `izel_pm` to execute `izelc <file> --test` with optional `--test-filter` forwarding.
+- [x] **Differential `-O0` vs `-O2` Optimizer Verification (`10/10 PASS`)**:
+  - Added `crates/izel_driver/tests/test_differential_opt.rs` verifying bit-for-bit identical JIT stdout and exit codes across `-O0` and `-O2` for arithmetic/GVN, nested loops/LICM, jump threading, recursion/TCO, dead-store elimination, inlining/SCCP, `std/crypto`, `std/regex` + `std/semver`, `std/json` + `std/csv`, and `std/args` + `std/process`.
+- [x] **Stage-3 Self-Hosted Compiler (`52/52 → 56/56 PASS`)**:
+  - Added LLVM 17 IR builtins `adler32_str`, `fnv1a_64_str`, `proc_pid`, and `proc_is_ok` to `compiler/izelc.iz`.
+  - Verified bit-for-bit fixed-point convergence (`Stage-3 == Stage-4 == Stage-5`, SHA-256 `28b1deeb871b41fc2313681da822929d99b0e00ae09e5f9a5e80b07bafe28673`).
+- [x] **LSP Quick-Fix Code Actions & Signatures (`izel_lsp`)**:
+  - Upgraded `textDocument/codeAction` with preferred `QuickFix` actions to auto-insert `draw std/<mod>;` for unresolved stdlib symbols (with deduplication and placement after existing `draw` imports).
+  - Registered all 16 `std/args` and `std/process` signatures in `BUILTIN_STD_SIGNATURES`.
+- [x] **WASM Playground (`21 → 23 presets`)**:
+  - Embedded `std/args` and `std/process` with deterministic, browser-sandboxed WASM shims (never executing host shell commands in the browser) and added `std_args` and `std_process` presets (20/20 Rust unit tests + 23/23 Node.js ESM presets PASS).
+- [ ] **10-Agent Deep Adversarial Audit + 10×10 Unanimous Peer-Review Matrix (`100/100 APPROVE`)** before release tagging and `gh-pages` sync.
+
+---
+
+### `v0.25.0` — Systems, Filesystem, Networking & Concurrency Runtime (`Planned`)
+- [ ] **`std/fs`**: Directory traversal, metadata queries (size, mtime, is_dir/is_file), atomic rename, recursive mkdir/rmdir, and temp-file helpers backed by safe C-ABI intrinsics.
+- [ ] **`std/net`**: Loopback-tested TCP listener/stream and UDP datagram bindings with timeout controls and explicit `! Net` effect annotations.
+- [ ] **`std/sync` & `std/thread`**: OS thread spawn/join, atomic `i64` CAS/fetch-add intrinsics, and mutex/channel primitives aligned with Izel's lexical zone/effect safety rules.
+- [ ] **Stage-3 & WASM Parity**: Stage-3 bootstrap suite expansion to 60/60 and deterministic browser-sandboxed WASM shims for all new non-host-escaping helpers.
+
+---
+
+### `v0.26.0` — Debugger Integration, Diagnostics & Formatter Polish (`Planned`)
+- [ ] **DWARF Debug Information (`izelc -g`)**: Emit LLVM `DIBuilder` compile units, subprograms, and source-line debug locations so GDB/LLDB can step through compiled Izel binaries with variable inspection.
+- [ ] **Structured Diagnostic Catalog & Machine-Applicable Fixits**: Assign stable `E0xxx`/`W0xxx` codes to all lexer, parser, resolver, typechecker, and borrow/effect diagnostics; expose multi-edit LSP quick fixes.
+- [ ] **Formatter & Linter (`izel fmt --check`, `izel lint`)**: Idempotent AST-preserving formatter checks and unused-variable / dead-import / effect-over-specification lints.
+
+---
+
+### `v0.27.0` — Package Manager Security, Incremental Builds & Benchmarking (`Planned`)
+- [ ] **Deterministic `izel.lock` Verification**: SHA-256 content-addressed lockfile verification for local path and registry dependencies in `izel_pm`.
+- [ ] **Incremental Compilation Cache**: Per-module content hashing for HIR/MIR/LLVM object caching to cut incremental rebuild latency.
+- [ ] **Native `izel bench` Harness**: `@bench` attribute discovery with warmup iterations, median/p95 timing reports, and JSON export for regression tracking.
+
+---
+
+### `v0.28.0` — Language Freeze & `v1.0.0-rc1` Readiness Gate (`Planned`)
+- [ ] **Normative Specification Conformance Suite**: 1:1 executable test mapping for every clause in the normative language spec (types, effects, witnesses, zone arenas, generics, traits/weaves, memory model).
+- [ ] **Continuous Fuzzing & Differential Stress Gate**: Extended `cargo-fuzz` / property-based lexer, parser, typechecker, and `-O0` vs `-O2`/`-O3` differential fuzzing with zero panics or miscompilations.
+- [ ] **Cross-Platform Release Matrix**: Reproducible CI artifacts and self-hosting verification on Linux `x86_64`, Linux `aarch64`, and macOS `arm64`.
+- [ ] **Stability Guarantee & `v1.0.0-rc1` Cut**: Freeze core syntax, stdlib module stability tiers, and C-ABI runtime symbol versioning.
