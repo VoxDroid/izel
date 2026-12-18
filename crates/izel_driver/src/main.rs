@@ -567,10 +567,28 @@ fn main() -> Result<()> {
     if session.options.test_filter.is_some() && !session.options.test {
         anyhow::bail!("--test-filter requires --test");
     }
+    if session.options.bench && session.options.test {
+        anyhow::bail!("--bench cannot be combined with --test");
+    }
+    if session.options.bench && session.options.run {
+        anyhow::bail!("--bench cannot be combined with --run");
+    }
+    if session.options.bench && session.options.output.is_some() {
+        anyhow::bail!("--bench (JIT) cannot be combined with -o/--output");
+    }
+    if session.options.bench && session.options.emit.is_some() {
+        anyhow::bail!("--bench (JIT) cannot be combined with --emit");
+    }
+    if session.options.bench_filter.is_some() && !session.options.bench {
+        anyhow::bail!("--bench-filter requires --bench");
+    }
+    if session.options.bench_json && !session.options.bench {
+        anyhow::bail!("--bench-json requires --bench");
+    }
     if let Some(triple) = &session.options.target {
-        if session.options.run || session.options.test {
+        if session.options.run || session.options.test || session.options.bench {
             anyhow::bail!(
-                "--run/--test (JIT) cannot be combined with cross-compilation --target '{}'",
+                "--run/--test/--bench (JIT) cannot be combined with cross-compilation --target '{}'",
                 triple
             );
         }
@@ -682,6 +700,7 @@ fn main() -> Result<()> {
         }
         None if !session.options.run
             && !session.options.test
+            && !session.options.bench
             && session.options.output.is_some() =>
         {
             codegen.ensure_c_main_wrapper()?;
@@ -717,6 +736,117 @@ fn main() -> Result<()> {
             return Ok(());
         }
         _ => {}
+    }
+
+
+    if session.options.bench {
+        fn collect_bench_names(
+            items: &[izel_hir::HirItem],
+            filter: Option<&str>,
+            out: &mut Vec<String>,
+        ) {
+            for item in items {
+                match item {
+                    izel_hir::HirItem::Forge(f) => {
+                        let is_bench = f.attributes.iter().any(|a| a.name == "bench");
+                        if is_bench && filter.is_none_or(|sub| f.name.contains(sub)) {
+                            out.push(f.name.clone());
+                        }
+                    }
+                    izel_hir::HirItem::Ward(w) => {
+                        collect_bench_names(&w.items, filter, out);
+                    }
+                    _ => {}
+                }
+            }
+        }
+
+        let mut bench_names = Vec::new();
+        collect_bench_names(
+            &hir_module.items,
+            session.options.bench_filter.as_deref(),
+            &mut bench_names,
+        );
+
+        let outcomes = if bench_names.is_empty() {
+            Vec::new()
+        } else {
+            codegen.run_jit_bench_suite(
+                &bench_names,
+                session.options.bench_warmup,
+                session.options.bench_iters,
+                llvm_opt,
+                session.options.lto,
+            )?
+        };
+
+        let failed = outcomes.iter().filter(|o| o.error.is_some()).count();
+        let measured = outcomes.len() - failed;
+
+        if session.options.bench_json {
+            let mut entries = Vec::with_capacity(outcomes.len());
+            for o in &outcomes {
+                let name_esc = o.name.replace('\\', "\\\\").replace('"', "\\\"");
+                let err_json = match &o.error {
+                    Some(e) => format!(
+                        "\"{}\"",
+                        e.replace('\\', "\\\\")
+                            .replace('"', "\\\"")
+                            .replace('\n', "\\n")
+                    ),
+                    None => "null".to_string(),
+                };
+                entries.push(format!(
+                    "{{\"name\":\"{}\",\"warmup\":{},\"iterations\":{},\"min_ns\":{},\"median_ns\":{},\"mean_ns\":{:.2},\"p95_ns\":{},\"max_ns\":{},\"total_ns\":{},\"ops_per_sec\":{:.2},\"error\":{}}}",
+                    name_esc,
+                    o.warmup,
+                    o.iterations,
+                    o.min_ns,
+                    o.median_ns,
+                    o.mean_ns,
+                    o.p95_ns,
+                    o.max_ns,
+                    o.total_ns,
+                    o.ops_per_sec,
+                    err_json
+                ));
+            }
+            println!(
+                "{{\"measured\":{},\"failed\":{},\"benchmarks\":[{}]}}",
+                measured,
+                failed,
+                entries.join(",")
+            );
+        } else {
+            println!("running {} benchmark(s)", bench_names.len());
+            for o in &outcomes {
+                if let Some(err) = &o.error {
+                    println!("bench {} ... FAILED ({})", o.name, err);
+                } else {
+                    println!(
+                        "bench {} ... median {} ns/iter (mean {:.1} ns, p95 {} ns, min {} ns, max {} ns, {:.0} ops/s, {} iters)",
+                        o.name,
+                        o.median_ns,
+                        o.mean_ns,
+                        o.p95_ns,
+                        o.min_ns,
+                        o.max_ns,
+                        o.ops_per_sec,
+                        o.iterations
+                    );
+                }
+            }
+            let summary_status = if failed == 0 { "ok" } else { "FAILED" };
+            println!(
+                "bench result: {}. {} measured; {} failed",
+                summary_status, measured, failed
+            );
+        }
+
+        if failed > 0 {
+            anyhow::bail!("{} benchmark(s) failed", failed);
+        }
+        return Ok(());
     }
 
     if session.options.test {

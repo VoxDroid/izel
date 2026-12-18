@@ -32,6 +32,9 @@ enum Command {
     },
     Bench {
         filter: Option<String>,
+        iters: Option<usize>,
+        warmup: Option<usize>,
+        json: bool,
     },
     Check {
         locked: bool,
@@ -76,7 +79,7 @@ fn usage() -> &'static str {
 izel build [--release] [--target <triple>] [--locked | --frozen] [--incremental]\n\
 izel run [-- <args>]\n\
 izel test [filter] [--threads <n>]\n\
-izel bench [filter]\n\
+izel bench [filter] [--iters <n>] [--warmup <n>] [--json]\n\
 izel check [--locked | --frozen]\n\
 izel lock [--check]\n\
 izel verify\n\
@@ -110,14 +113,7 @@ fn parse_command(args: &[String]) -> Result<Command, String> {
             Ok(Command::Run { args: forwarded })
         }
         "test" => parse_test_command(args),
-        "bench" => {
-            if args.len() > 2 {
-                return Err("usage: izel bench [filter]".to_string());
-            }
-            Ok(Command::Bench {
-                filter: args.get(1).cloned(),
-            })
-        }
+        "bench" => parse_bench_command(args),
         "check" => {
             if args.len() == 1 {
                 return Ok(Command::Check { locked: false });
@@ -329,6 +325,62 @@ fn parse_test_command(args: &[String]) -> Result<Command, String> {
     }
 
     Ok(Command::Test { filter, threads })
+}
+
+
+fn parse_bench_command(args: &[String]) -> Result<Command, String> {
+    let mut filter = None;
+    let mut iters = None;
+    let mut warmup = None;
+    let mut json = false;
+    let mut idx = 1usize;
+
+    if idx < args.len() && !args[idx].starts_with('-') {
+        filter = Some(args[idx].clone());
+        idx += 1;
+    }
+
+    while idx < args.len() {
+        match args[idx].as_str() {
+            "--json" => {
+                json = true;
+                idx += 1;
+            }
+            "--iters" => {
+                if idx + 1 >= args.len() {
+                    return Err("usage: izel bench [filter] [--iters <n>] [--warmup <n>] [--json]".to_string());
+                }
+                let n = args[idx + 1]
+                    .parse::<usize>()
+                    .map_err(|_| "--iters expects a positive integer".to_string())?;
+                if n == 0 {
+                    return Err("--iters expects a positive integer".to_string());
+                }
+                iters = Some(n);
+                idx += 2;
+            }
+            "--warmup" => {
+                if idx + 1 >= args.len() {
+                    return Err("usage: izel bench [filter] [--iters <n>] [--warmup <n>] [--json]".to_string());
+                }
+                let n = args[idx + 1]
+                    .parse::<usize>()
+                    .map_err(|_| "--warmup expects a non-negative integer".to_string())?;
+                warmup = Some(n);
+                idx += 2;
+            }
+            _ => {
+                return Err("usage: izel bench [filter] [--iters <n>] [--warmup <n>] [--json]".to_string());
+            }
+        }
+    }
+
+    Ok(Command::Bench {
+        filter,
+        iters,
+        warmup,
+        json,
+    })
 }
 
 fn parse_add_command(args: &[String]) -> Result<Command, String> {
@@ -973,22 +1025,40 @@ fn test_izel_project(filter: Option<&str>) -> Result<(), String> {
     Ok(())
 }
 
-fn bench_izel_project(filter: Option<&str>) -> Result<(), String> {
+fn bench_izel_project(
+    filter: Option<&str>,
+    iters: Option<usize>,
+    warmup: Option<usize>,
+    json: bool,
+) -> Result<(), String> {
     let mut files = collect_iz_sources(Path::new("benches"));
     if files.is_empty() {
         files = collect_iz_sources(Path::new("src"));
     }
+    if files.is_empty() {
+        if let Ok(entry) = resolve_izel_entry_source() {
+            files.push(entry);
+        }
+    }
     for file in files {
         let s = file.to_string_lossy().to_string();
-        if filter.is_none_or(|f| s.contains(f)) {
-            run_izelc(&[
-                s,
-                "-O".to_string(),
-                "3".to_string(),
-                "--emit".to_string(),
-                "mir".to_string(),
-            ])?;
+        let mut args = vec![s, "-O".to_string(), "3".to_string(), "--bench".to_string()];
+        if let Some(f) = filter {
+            args.push("--bench-filter".to_string());
+            args.push(f.to_string());
         }
+        if let Some(n) = iters {
+            args.push("--bench-iters".to_string());
+            args.push(n.to_string());
+        }
+        if let Some(w) = warmup {
+            args.push("--bench-warmup".to_string());
+            args.push(w.to_string());
+        }
+        if json {
+            args.push("--bench-json".to_string());
+        }
+        run_izelc(&args)?;
     }
     Ok(())
 }
@@ -1151,9 +1221,14 @@ fn execute_command(command: Command) -> Result<(), String> {
             println!("Tests finished.");
             Ok(())
         }
-        Command::Bench { filter } => {
+        Command::Bench {
+            filter,
+            iters,
+            warmup,
+            json,
+        } => {
             if detect_project_layout() == ProjectLayout::Izel {
-                bench_izel_project(filter.as_deref())?;
+                bench_izel_project(filter.as_deref(), iters, warmup, json)?;
             } else {
                 let mut args = vec!["bench".to_string()];
                 args.extend(filter);
@@ -1418,7 +1493,10 @@ mod tests {
         assert_eq!(
             parse_command(&["bench".into(), "core".into()]).unwrap(),
             Command::Bench {
-                filter: Some("core".to_string())
+                filter: Some("core".to_string()),
+                iters: None,
+                warmup: None,
+                json: false,
             }
         );
         assert_eq!(parse_command(&["check".into()]).unwrap(), Command::Check { locked: false });
