@@ -1370,4 +1370,220 @@ forge EmptyForge() {}
         assert_eq!(to_snake_case("MyServer"), "my_server");
         assert_eq!(to_snake_case("already_snake"), "already_snake");
     }
+
+    #[test]
+    fn test_v0292_lint_exhaustive_ast_walkers_and_rules() {
+        use izel_parser::ast::{
+            Arg, Arm, BinaryOp, Block, Expr, Forge, GenericArg, Impl, Item, Literal, Module, Param,
+            Pattern, Stmt, Type, UnaryOp, Visibility, Weave,
+        };
+        use izel_span::Span;
+        use std::collections::HashSet;
+
+        let sp = Span::dummy();
+        let id = |name: &str| Expr::Ident(name.to_string(), sp);
+        let blk = |stmts: Vec<Stmt>| Block {
+            stmts,
+            expr: None,
+            span: sp,
+        };
+
+        // 1. All ast::Type & GenericArg variants
+        let mut out = HashSet::new();
+        let ty_path = Type::Path(
+            vec!["Mod".into(), "Thing".into()],
+            vec![
+                GenericArg::Type(Type::Prim("int".into())),
+                GenericArg::Expr(id("N")),
+            ],
+        );
+        let ty_all = vec![
+            ty_path.clone(),
+            Type::Optional(Box::new(Type::Prim("u8".into()))),
+            Type::Cascade(Box::new(Type::Prim("u16".into()))),
+            Type::Pointer(Box::new(Type::Prim("u32".into())), false),
+            Type::Slice(Box::new(Type::Prim("u64".into()))),
+            Type::Witness(Box::new(GenericArg::Type(Type::Prim("Proof".into())))),
+            Type::Function {
+                params: vec![Type::Prim("A".into())],
+                ret: Box::new(Type::Prim("B".into())),
+                effects: vec![],
+            },
+            Type::SelfType,
+            Type::Error,
+        ];
+        for t in &ty_all {
+            collect_type_idents(t, &mut out);
+        }
+        assert!(
+            out.contains("Mod") && out.contains("N") && out.contains("Proof") && out.contains("B")
+        );
+
+        // 2. All ast::Pattern variants
+        let pat_all = Pattern::Or(vec![
+            Pattern::Variant("Enum::Var".into(), vec![Pattern::Wildcard]),
+            Pattern::Struct {
+                path: ty_path.clone(),
+                fields: vec![("f".into(), Pattern::Ident("x".into(), false, sp))],
+            },
+            Pattern::Tuple(vec![
+                Pattern::Literal(Literal::Int(1)),
+                Pattern::Rest("rest".into()),
+            ]),
+            Pattern::Slice(vec![Pattern::Wildcard]),
+        ]);
+        collect_pattern_idents(&pat_all, &mut out);
+        assert!(out.contains("Enum") && out.contains("Var"));
+
+        // 3. All ast::Expr variants (hits collect_expr_idents & collect_block_calls!)
+        let call_expr = |name: &str| {
+            Expr::Call(
+                Box::new(id(name)),
+                vec![Arg {
+                    label: None,
+                    value: id("arg_val"),
+                    span: sp,
+                }],
+            )
+        };
+        let member_call = Expr::Call(
+            Box::new(Expr::Member(Box::new(id("obj")), "method_call".into(), sp)),
+            vec![],
+        );
+        let path_call = Expr::Call(
+            Box::new(Expr::Path(
+                vec!["fs".into(), "read_file".into()],
+                vec![GenericArg::Type(Type::Prim("T".into()))],
+            )),
+            vec![],
+        );
+        let exprs = vec![
+            Expr::Path(
+                vec!["P".into(), "Q".into()],
+                vec![GenericArg::Expr(id("K"))],
+            ),
+            Expr::Binary(
+                BinaryOp::Add,
+                Box::new(call_expr("lhs_fn")),
+                Box::new(call_expr("rhs_fn")),
+            ),
+            Expr::Unary(UnaryOp::Neg, Box::new(call_expr("un_fn"))),
+            Expr::Return(Box::new(call_expr("ret_fn"))),
+            Expr::Raw(Box::new(call_expr("raw_fn"))),
+            Expr::Tide(Box::new(call_expr("tide_fn"))),
+            member_call,
+            path_call,
+            Expr::Index(Box::new(call_expr("arr_fn")), Box::new(call_expr("idx_fn"))),
+            Expr::Given {
+                cond: Box::new(call_expr("cond_fn")),
+                then_block: blk(vec![Stmt::Expr(call_expr("then_fn"))]),
+                else_expr: Some(Box::new(call_expr("else_fn"))),
+            },
+            Expr::While {
+                cond: Box::new(call_expr("wcond_fn")),
+                body: blk(vec![Stmt::Expr(call_expr("wbody_fn"))]),
+            },
+            Expr::Each {
+                var: "i".into(),
+                iter: Box::new(call_expr("iter_fn")),
+                body: blk(vec![Stmt::Expr(call_expr("ebody_fn"))]),
+            },
+            Expr::Loop(blk(vec![Stmt::Expr(call_expr("loop_fn"))])),
+            Expr::Block(blk(vec![Stmt::Expr(call_expr("blk_fn"))])),
+            Expr::Zone {
+                name: "z".into(),
+                body: blk(vec![Stmt::Expr(call_expr("zone_fn"))]),
+            },
+            Expr::Branch {
+                target: Box::new(call_expr("br_tgt")),
+                arms: vec![Arm {
+                    pattern: pat_all.clone(),
+                    guard: Some(call_expr("guard_fn")),
+                    body: call_expr("arm_fn"),
+                    span: sp,
+                }],
+            },
+            Expr::StructLiteral {
+                path: ty_path.clone(),
+                fields: vec![("f".into(), call_expr("field_fn"))],
+            },
+            Expr::Bind {
+                params: vec![],
+                body: Box::new(call_expr("bind_fn")),
+            },
+            Expr::Cascade {
+                expr: Box::new(call_expr("casc_fn")),
+                context: Some(Box::new(call_expr("ctx_fn"))),
+            },
+            Expr::Seek {
+                body: blk(vec![Stmt::Expr(call_expr("seek_fn"))]),
+                catch_var: Some("e".into()),
+                catch_body: Some(blk(vec![Stmt::Expr(call_expr("catch_fn"))])),
+            },
+            Expr::WitnessNew(Box::new(GenericArg::Type(Type::Prim("W".into())))),
+            Expr::Literal(Literal::Bool(true)),
+            Expr::Next,
+            Expr::Break,
+        ];
+        let mut big_block = blk(exprs.into_iter().map(Stmt::Expr).collect());
+        big_block.expr = Some(Box::new(call_expr("tail_fn")));
+        collect_block_idents(&big_block, &mut out);
+        let mut calls = HashSet::new();
+        let mut has_zone = false;
+        let mut has_raw = false;
+        collect_block_calls(&big_block, &mut calls, &mut has_zone, &mut has_raw);
+        assert!(has_zone && has_raw);
+        assert!(!calls.is_empty());
+        assert!(calls.contains("catch_fn"));
+        assert!(calls.contains("guard_fn"));
+        assert!(calls.contains("tail_fn"));
+
+        // 4. visit_items over Impl + Weave
+        let dummy_forge = Forge {
+            name: "BadMethod".into(),
+            name_span: sp,
+            visibility: Visibility::Open,
+            is_flow: false,
+            generic_params: vec![],
+            params: vec![Param {
+                name: "a".into(),
+                ty: Type::Prim("int".into()),
+                default_value: None,
+                is_variadic: false,
+                span: sp,
+            }],
+            ret_type: Type::Prim("void".into()),
+            effects: vec![],
+            attributes: vec![],
+            requires: vec![],
+            ensures: vec![],
+            body: Some(blk(vec![])),
+            span: sp,
+        };
+        let module = Module {
+            items: vec![
+                Item::Impl(Impl {
+                    target: Type::Prim("MyType".into()),
+                    weave: None,
+                    items: vec![Item::Forge(dummy_forge.clone())],
+                    attributes: vec![],
+                    span: sp,
+                }),
+                Item::Weave(Weave {
+                    name: "badWeave".into(),
+                    visibility: Visibility::Open,
+                    parents: vec![],
+                    associated_types: vec![],
+                    methods: vec![dummy_forge],
+                    attributes: vec![],
+                    span: sp,
+                }),
+            ],
+        };
+        let diags = default_lint_manager().run(&module);
+        assert!(!diags.is_empty());
+        let _ = <NoOpLint as Lint<Module>>::name(&NoOpLint);
+        NoOpLint.check(&module, &mut LintContext::default());
+        let _ = LintManager::<Module>::default().run(&module);
+    }
 }
