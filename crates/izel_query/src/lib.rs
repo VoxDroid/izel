@@ -235,3 +235,29 @@ impl QueryContext for Database {
         self
     }
 }
+
+#[cfg(test)]
+mod v0291_tests {
+    use super::*;
+
+    #[test]
+    fn test_v0291_query_panic_unwind_and_clear_deps() {
+        let mut db = Database::new();
+        let res = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            let _ = db.execute("boom", |_db| -> Result<i32, QueryError> {
+                panic!("simulated query panic");
+            });
+        }));
+        assert!(res.is_err());
+
+        db.execute("leaf", |_| Ok(1i32)).unwrap();
+        db.execute("parent", |db| {
+            let v = db.execute("leaf", |_| Ok(1i32))?;
+            Ok(*v + 1)
+        })
+        .unwrap();
+        db.invalidate("parent");
+        let v2 = db.execute("parent", |_| Ok(42i32)).unwrap();
+        assert_eq!(*v2, 42);
+    }
+}

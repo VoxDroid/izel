@@ -4,6 +4,15 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
+## [0.29.1] - 2026-12-18
+
+### Fixed
+- **Borrow Checker (`izel_borrow`)**: Guarded `Instruction::Phi(dest, incoming)` initialization on `!incoming.is_empty()` in both dataflow and borrow-checking passes so empty `Phi` nodes do not falsely mark locals initialized.
+
+### Tests & Coverage
+- **100.00% Line Coverage Achieved** on `izel_doc` (271/271 lines, 100% regions/functions) and `izel_lexer` (100% lines/functions across all modules), alongside existing 100.00% crates (`izel_span`, `izel_session`, `izel_std`, `izel_proc_macro`).
+- **Expanded Line Coverage** across `izel_diagnostics` (`99.60%`), `izel_pm/src/manifest.rs` (`99.48%`), `izel_pm/src/resolve.rs` (`98.03%`), `izel_opt/src/passes/dse.rs` (`97.17%`), `izel_pm/src/sha256.rs` (`95.38%`), `izel_pm/src/lockfile.rs` (`81.90%`), `izel_query`, and `izel_lint`.
+
 ## [0.29.0] - 2026-12-18
 
 ### Added

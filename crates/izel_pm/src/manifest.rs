@@ -259,4 +259,33 @@ std = "1.0.0"
             "https://example.registry/crates"
         );
     }
+
+    #[test]
+    fn test_v0291_manifest_inline_table_and_toml_comments() {
+        assert_eq!(
+            super::extract_path_from_dep(r#"{ path = "foo\"bar" }"#),
+            Some(r#"foo\"bar"#.to_string())
+        );
+        assert_eq!(
+            super::extract_path_from_dep(r#"{ path = "unterminated }"#),
+            None
+        );
+        assert_eq!(
+            super::extract_path_from_dep(r#"{ bare_token, path = "" }"#),
+            None
+        );
+
+        let src = r#"
+# full line comment
+[package]
+name = "demo" # inline comment
+version = "0.1.0"
+
+[[bin]]
+name = "cli"
+"#;
+        let m = super::parse_manifest(src).expect("manifest should parse");
+        assert_eq!(m.package.name, "demo");
+        assert_eq!(m.package.version, "0.1.0");
+    }
 }

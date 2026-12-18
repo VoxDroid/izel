@@ -386,4 +386,14 @@ mod tests {
 
         assert!(!CopyPropPass.run(&mut body));
     }
+
+    #[test]
+    fn test_v0291_copy_prop_rewrite_operand_branch() {
+        let mut map = std::collections::HashMap::new();
+        map.insert(Local(1), Local(0));
+        let mut op = Operand::Copy(Local(1));
+        assert!(CopyPropPass::rewrite_operand(&mut op, &map));
+        assert_eq!(op, Operand::Copy(Local(0)));
+        assert!(!CopyPropPass::rewrite_operand(&mut op, &map));
+    }
 }

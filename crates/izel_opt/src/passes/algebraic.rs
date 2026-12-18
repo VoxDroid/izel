@@ -144,3 +144,39 @@ impl Pass<MirBody> for AlgebraicSimplifyPass {
         changed
     }
 }
+
+#[cfg(test)]
+mod v0291_tests {
+    use super::*;
+
+    #[test]
+    fn test_v0291_algebraic_edge_branches() {
+        use izel_mir::{Local, LocalData, MirBody};
+        use izel_typeck::type_system::{PrimType, Type};
+
+        assert_eq!(AlgebraicSimplifyPass::power_of_two_shift(3, 64), None);
+        assert_eq!(AlgebraicSimplifyPass::power_of_two_shift(1, 64), None);
+        assert_eq!(
+            AlgebraicSimplifyPass::power_of_two_shift(1i128 << 64, 64),
+            None
+        );
+
+        let mut body = MirBody::new();
+        body.locals.push(LocalData {
+            name: "x".to_string(),
+            ty: Type::Prim(PrimType::I64),
+        });
+        let x = Local(0);
+        assert_eq!(
+            AlgebraicSimplifyPass::operand_int_info(
+                &Operand::Constant(Constant::Int(5)),
+                &body.locals
+            ),
+            None
+        );
+        let rv = Rvalue::Binary(BinOp::Add, Operand::Copy(x), Operand::Copy(x));
+        assert!(
+            AlgebraicSimplifyPass::simplify_rvalue(&rv, Some(64), false, &body.locals).is_none()
+        );
+    }
+}

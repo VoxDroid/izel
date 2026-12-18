@@ -71,6 +71,10 @@ impl DocGenerator {
     /// Generate a standalone HTML documentation page matching Izel's Glacial Monograph theme.
     pub fn generate_html(&mut self, title: &str, module: &ast::Module) -> String {
         let md = self.generate(module);
+        Self::render_markdown_html(title, &md)
+    }
+
+    fn render_markdown_html(title: &str, md: &str) -> String {
         let escaped_title = Self::escape_html(title);
         let mut body = String::new();
         let mut in_code = false;
@@ -312,5 +316,38 @@ mod v029_coverage_tests {
         assert!(html.contains("MyWard"));
         assert!(html.contains("<ul>"));
         assert!(html.contains("<pre><code>"));
+    }
+
+    #[test]
+    fn test_v0291_markdown_to_html_all_list_and_unclosed_code_transitions() {
+        let md = "- item1
+# H1
+- item2
+## H2
+- item3
+plain para
+- item4";
+        let html = DocGenerator::render_markdown_html("T", md);
+        assert!(html.contains(
+            "</ul>
+<h1>H1</h1>"
+        ));
+        assert!(html.contains(
+            "</ul>
+<h2>H2</h2>"
+        ));
+        assert!(html.contains(
+            "</ul>
+<p>plain para</p>"
+        ));
+        assert!(html.contains(
+            "<li>item4</li>
+</ul>"
+        ));
+
+        let unclosed_code = "```izel
+forge main() {}";
+        let html2 = DocGenerator::render_markdown_html("C", unclosed_code);
+        assert!(html2.contains("</code></pre>"));
     }
 }
