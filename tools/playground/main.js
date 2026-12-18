@@ -326,6 +326,30 @@ forge main() -> int {
     let _fa = sync_atomic_free(a);
     give 0;
 }`,
+  v027_bench_lock: `draw std/io
+draw std/crypto
+
+@bench
+forge bench_checksum_loop() -> i32 {
+    let ~acc = 0;
+    let ~i = 0;
+    while i < 50 {
+        acc = acc + i * 3;
+        i = i + 1;
+    }
+    give acc;
+}
+
+forge main() -> i32 !io {
+    let ok = sha256_matches_hex("abc", "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad");
+    let score = bench_checksum_loop();
+    given ok {
+        println("v0.27.0 SHA-256 lockfile verified");
+    }
+    println_int(score);
+    give 0;
+}
+`,
   v026_debug_lint: `draw std/io
 
 forge compute_sum(a: i32, b: i32) -> i32 {

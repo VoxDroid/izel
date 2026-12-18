@@ -54,6 +54,34 @@ pub struct SessionOptions {
     #[arg(long)]
     pub test_filter: Option<String>,
 
+    /// Discover and execute `@bench` functions via JIT with timing statistics.
+    #[arg(long)]
+    pub bench: bool,
+
+    /// Only execute `@bench` functions whose name contains this substring.
+    #[arg(long)]
+    pub bench_filter: Option<String>,
+
+    /// Number of measured iterations per `@bench` function (default: 100).
+    #[arg(long, default_value_t = 100)]
+    pub bench_iters: usize,
+
+    /// Number of warmup iterations per `@bench` function before timing (default: 10).
+    #[arg(long, default_value_t = 10)]
+    pub bench_warmup: usize,
+
+    /// Emit `@bench` results as structured JSON.
+    #[arg(long)]
+    pub bench_json: bool,
+
+    /// Enable content-addressed incremental compilation artifact caching.
+    #[arg(long)]
+    pub incremental: bool,
+
+    /// Directory for incremental compilation cache artifacts (default: .izel-cache).
+    #[arg(long)]
+    pub cache_dir: Option<PathBuf>,
+
     /// Enable runtime contract checking (inject @requires/@ensures assertions).
     #[arg(long)]
     pub check_contracts: bool,

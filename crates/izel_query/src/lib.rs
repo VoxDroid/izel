@@ -2,6 +2,9 @@
 //!
 //! Wired into `izel_driver` for memoized source, CST, and module AST lowering.
 
+pub mod cache;
+pub use cache::{BuildFingerprintInput, IncrementalCache};
+
 use std::any::Any;
 use std::collections::{HashMap, HashSet};
 use std::fmt;

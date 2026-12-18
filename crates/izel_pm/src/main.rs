@@ -20,6 +20,9 @@ enum Command {
     Build {
         release: bool,
         target: Option<String>,
+        locked: bool,
+        frozen: bool,
+        incremental: bool,
     },
     Run {
         args: Vec<String>,
@@ -30,8 +33,18 @@ enum Command {
     },
     Bench {
         filter: Option<String>,
+        iters: Option<usize>,
+        warmup: Option<usize>,
+        json: bool,
     },
-    Check,
+    Check {
+        locked: bool,
+        frozen: bool,
+    },
+    Lock {
+        check: bool,
+    },
+    Verify,
     Fmt {
         check: bool,
     },
@@ -65,11 +78,13 @@ enum ProjectLayout {
 
 fn usage() -> &'static str {
     "izel new <name> [--lib | --bin | --workspace]\n\
-izel build [--release] [--target <triple>]\n\
+izel build [--release] [--target <triple>] [--locked | --frozen] [--incremental]\n\
 izel run [-- <args>]\n\
 izel test [filter] [--threads <n>]\n\
-izel bench [filter]\n\
-izel check\n\
+izel bench [filter] [--iters <n>] [--warmup <n>] [--json]\n\
+izel check [--locked | --frozen]\n\
+izel lock [--check]\n\
+izel verify\n\
 izel fmt [--check]\n\
 izel lint\n\
 izel doc [--open]\n\
@@ -100,19 +115,42 @@ fn parse_command(args: &[String]) -> Result<Command, String> {
             Ok(Command::Run { args: forwarded })
         }
         "test" => parse_test_command(args),
-        "bench" => {
-            if args.len() > 2 {
-                return Err("usage: izel bench [filter]".to_string());
-            }
-            Ok(Command::Bench {
-                filter: args.get(1).cloned(),
-            })
-        }
+        "bench" => parse_bench_command(args),
         "check" => {
-            if args.len() != 1 {
-                return Err("usage: izel check".to_string());
+            if args.len() == 1 {
+                return Ok(Command::Check {
+                    locked: false,
+                    frozen: false,
+                });
             }
-            Ok(Command::Check)
+            if args.len() == 2 && args[1] == "--locked" {
+                return Ok(Command::Check {
+                    locked: true,
+                    frozen: false,
+                });
+            }
+            if args.len() == 2 && args[1] == "--frozen" {
+                return Ok(Command::Check {
+                    locked: true,
+                    frozen: true,
+                });
+            }
+            Err("usage: izel check [--locked | --frozen]".to_string())
+        }
+        "lock" => {
+            if args.len() == 1 {
+                return Ok(Command::Lock { check: false });
+            }
+            if args.len() == 2 && args[1] == "--check" {
+                return Ok(Command::Lock { check: true });
+            }
+            Err("usage: izel lock [--check]".to_string())
+        }
+        "verify" => {
+            if args.len() != 1 {
+                return Err("usage: izel verify".to_string());
+            }
+            Ok(Command::Verify)
         }
         "fmt" => {
             if args.len() == 1 {
@@ -224,6 +262,9 @@ fn parse_new_command(args: &[String]) -> Result<Command, String> {
 fn parse_build_command(args: &[String]) -> Result<Command, String> {
     let mut release = false;
     let mut target = None;
+    let mut locked = false;
+    let mut frozen = false;
+    let mut incremental = false;
 
     let mut idx = 1usize;
     while idx < args.len() {
@@ -232,20 +273,45 @@ fn parse_build_command(args: &[String]) -> Result<Command, String> {
                 release = true;
                 idx += 1;
             }
+            "--locked" => {
+                locked = true;
+                idx += 1;
+            }
+            "--frozen" => {
+                locked = true;
+                frozen = true;
+                idx += 1;
+            }
+            "--incremental" => {
+                incremental = true;
+                idx += 1;
+            }
             "--target" => {
                 if idx + 1 >= args.len() {
-                    return Err("usage: izel build [--release] [--target <triple>]".to_string());
+                    return Err(
+                        "usage: izel build [--release] [--target <triple>] [--locked | --frozen] [--incremental]"
+                            .to_string(),
+                    );
                 }
                 target = Some(args[idx + 1].clone());
                 idx += 2;
             }
             _ => {
-                return Err("usage: izel build [--release] [--target <triple>]".to_string());
+                return Err(
+                    "usage: izel build [--release] [--target <triple>] [--locked | --frozen] [--incremental]"
+                        .to_string(),
+                );
             }
         }
     }
 
-    Ok(Command::Build { release, target })
+    Ok(Command::Build {
+        release,
+        target,
+        locked,
+        frozen,
+        incremental,
+    })
 }
 
 fn parse_test_command(args: &[String]) -> Result<Command, String> {
@@ -280,6 +346,68 @@ fn parse_test_command(args: &[String]) -> Result<Command, String> {
     }
 
     Ok(Command::Test { filter, threads })
+}
+
+fn parse_bench_command(args: &[String]) -> Result<Command, String> {
+    let mut filter = None;
+    let mut iters = None;
+    let mut warmup = None;
+    let mut json = false;
+    let mut idx = 1usize;
+
+    while idx < args.len() {
+        match args[idx].as_str() {
+            "--json" => {
+                json = true;
+                idx += 1;
+            }
+            "--iters" => {
+                if idx + 1 >= args.len() {
+                    return Err(
+                        "usage: izel bench [filter] [--iters <n>] [--warmup <n>] [--json]"
+                            .to_string(),
+                    );
+                }
+                let n = args[idx + 1]
+                    .parse::<usize>()
+                    .map_err(|_| "--iters expects a positive integer".to_string())?;
+                if n == 0 {
+                    return Err("--iters expects a positive integer".to_string());
+                }
+                iters = Some(n);
+                idx += 2;
+            }
+            "--warmup" => {
+                if idx + 1 >= args.len() {
+                    return Err(
+                        "usage: izel bench [filter] [--iters <n>] [--warmup <n>] [--json]"
+                            .to_string(),
+                    );
+                }
+                let n = args[idx + 1]
+                    .parse::<usize>()
+                    .map_err(|_| "--warmup expects a non-negative integer".to_string())?;
+                warmup = Some(n);
+                idx += 2;
+            }
+            other if !other.starts_with('-') && filter.is_none() => {
+                filter = Some(other.to_string());
+                idx += 1;
+            }
+            _ => {
+                return Err(
+                    "usage: izel bench [filter] [--iters <n>] [--warmup <n>] [--json]".to_string(),
+                );
+            }
+        }
+    }
+
+    Ok(Command::Bench {
+        filter,
+        iters,
+        warmup,
+        json,
+    })
 }
 
 fn parse_add_command(args: &[String]) -> Result<Command, String> {
@@ -588,6 +716,7 @@ fn build_izel_project(
     release: bool,
     target: Option<String>,
     run_after_build: bool,
+    incremental: bool,
 ) -> Result<(), String> {
     let entry = resolve_izel_entry_source()?;
     let mut args = vec![entry.to_string_lossy().to_string()];
@@ -600,6 +729,10 @@ fn build_izel_project(
     if let Some(t) = target {
         args.push("--target".to_string());
         args.push(t);
+    }
+
+    if incremental && !run_after_build {
+        args.push("--incremental".to_string());
     }
 
     if run_after_build {
@@ -845,111 +978,49 @@ fn run_izel_with_args(args: &[String]) -> Result<(), String> {
     run_external(&bin_str, args)
 }
 
-type LockfilePackageEntry = (String, String, Option<String>, Option<String>);
-
-fn parse_lockfile_quoted_value(raw: &str) -> Option<String> {
-    let trimmed = raw.trim();
-    if let Some(rest) = trimmed.strip_prefix('"') {
-        let end = rest.find('"')?;
-        return Some(rest[..end].to_string());
-    }
-    None
-}
-
-fn parse_lockfile_packages(lock_content: &str) -> Result<Vec<LockfilePackageEntry>, String> {
-    let mut packages: Vec<LockfilePackageEntry> = Vec::new();
-    let mut current: Option<LockfilePackageEntry> = None;
-
-    for raw_line in lock_content.lines() {
-        let line = raw_line.trim();
-        if line.is_empty() || line.starts_with('#') {
-            continue;
-        }
-        if line == "[[package]]" || line == "[package]" {
-            if let Some(entry) = current.take() {
-                packages.push(entry);
-            }
-            current = Some((String::new(), String::new(), None, None));
-            continue;
-        }
-        if line.starts_with('[') {
-            if let Some(entry) = current.take() {
-                packages.push(entry);
-            }
-            continue;
-        }
-        if let Some((key, val)) = line.split_once('=') {
-            let key = key.trim();
-            let entry = current.get_or_insert_with(|| (String::new(), String::new(), None, None));
-            {
-                if let Some(parsed) = parse_lockfile_quoted_value(val) {
-                    match key {
-                        "name" => entry.0 = parsed,
-                        "version" => entry.1 = parsed,
-                        "source" => entry.2 = Some(parsed),
-                        "checksum" => entry.3 = Some(parsed),
-                        _ => {}
-                    }
-                }
-            }
-        }
-    }
-    if let Some(entry) = current.take() {
-        packages.push(entry);
-    }
-    Ok(packages)
-}
-
+#[cfg(test)]
 fn verify_lockfile_integrity(project_root: &Path) -> Result<(), String> {
-    let manifest_path = project_root.join("Izel.toml");
-    let lock_path = project_root.join("Izel.lock");
-    if !lock_path.exists() {
+    izel_pm::lockfile::verify_project_lockfile(project_root, None, false).map(|_| ())
+}
+
+fn lock_izel_project(check: bool) -> Result<(), String> {
+    let root =
+        env::current_dir().map_err(|e| format!("failed to read current directory: {}", e))?;
+    if check {
+        let report = izel_pm::lockfile::verify_project_lockfile(&root, None, true)?;
+        println!(
+            "Izel.lock verified ({} package(s), format v{}).",
+            report.verified_packages, report.lockfile_version
+        );
         return Ok(());
     }
-    let manifest_raw =
-        fs::read_to_string(&manifest_path).map_err(|e| format!("failed to read Izel.toml: {e}"))?;
-    let manifest = izel_pm::manifest::parse_manifest(&manifest_raw)?;
-    let lock_content =
-        fs::read_to_string(&lock_path).map_err(|e| format!("failed to read Izel.lock: {e}"))?;
-    let packages = parse_lockfile_packages(&lock_content)?;
-
-    if !manifest.package.name.is_empty() {
-        let matched = packages
-            .iter()
-            .find(|(name, _, _, _)| name == &manifest.package.name);
-        match matched {
-            None => {
-                return Err(format!(
-                    "Izel.lock missing root package entry '{}'",
-                    manifest.package.name
-                ));
-            }
-            Some((_, ver, _, _)) if ver != &manifest.package.version => {
-                return Err(format!(
-                    "Izel.lock package version mismatch for '{}': locked {} != manifest {}",
-                    manifest.package.name, ver, manifest.package.version
-                ));
-            }
-            Some(_) => {}
-        }
-    }
-
-    for (name, version, source, checksum) in &packages {
-        if let (Some(src), Some(sum)) = (source, checksum) {
-            let expected = izel_pm::resolve::compute_package_checksum(name, version, src);
-            if sum != &expected {
-                return Err(format!(
-                    "Izel.lock checksum mismatch for '{}@{}': locked {} != expected {}",
-                    name, version, sum, expected
-                ));
-            }
-        }
-    }
+    let lock = izel_pm::lockfile::generate_lockfile(&root, None)?;
+    let rendered = izel_pm::lockfile::render_lockfile(&lock);
+    let lock_path = root.join("Izel.lock");
+    fs::write(&lock_path, rendered)
+        .map_err(|e| format!("failed to write {}: {}", lock_path.display(), e))?;
+    println!(
+        "Wrote {} ({} package(s), SHA-256 v{}).",
+        lock_path.display(),
+        lock.packages.len(),
+        lock.version
+    );
     Ok(())
 }
 
-fn check_izel_project() -> Result<(), String> {
-    verify_lockfile_integrity(Path::new("."))?;
+fn verify_izel_project() -> Result<(), String> {
+    let root =
+        env::current_dir().map_err(|e| format!("failed to read current directory: {}", e))?;
+    let report = izel_pm::lockfile::verify_project_lockfile(&root, None, true)?;
+    println!(
+        "Verified Izel.lock ({} package(s), format v{}): all checksums match.",
+        report.verified_packages, report.lockfile_version
+    );
+    Ok(())
+}
+
+fn check_izel_project(locked: bool) -> Result<(), String> {
+    izel_pm::lockfile::verify_project_lockfile(Path::new("."), None, locked)?;
     let entry = resolve_izel_entry_source()?;
     run_izelc(&[
         entry.to_string_lossy().to_string(),
@@ -983,22 +1054,40 @@ fn test_izel_project(filter: Option<&str>) -> Result<(), String> {
     Ok(())
 }
 
-fn bench_izel_project(filter: Option<&str>) -> Result<(), String> {
+fn bench_izel_project(
+    filter: Option<&str>,
+    iters: Option<usize>,
+    warmup: Option<usize>,
+    json: bool,
+) -> Result<(), String> {
     let mut files = collect_iz_sources(Path::new("benches"));
     if files.is_empty() {
         files = collect_iz_sources(Path::new("src"));
     }
+    if files.is_empty() {
+        if let Ok(entry) = resolve_izel_entry_source() {
+            files.push(entry);
+        }
+    }
     for file in files {
         let s = file.to_string_lossy().to_string();
-        if filter.is_none_or(|f| s.contains(f)) {
-            run_izelc(&[
-                s,
-                "-O".to_string(),
-                "3".to_string(),
-                "--emit".to_string(),
-                "mir".to_string(),
-            ])?;
+        let mut args = vec![s, "-O".to_string(), "3".to_string(), "--bench".to_string()];
+        if let Some(f) = filter {
+            args.push("--bench-filter".to_string());
+            args.push(f.to_string());
         }
+        if let Some(n) = iters {
+            args.push("--bench-iters".to_string());
+            args.push(n.to_string());
+        }
+        if let Some(w) = warmup {
+            args.push("--bench-warmup".to_string());
+            args.push(w.to_string());
+        }
+        if json {
+            args.push("--bench-json".to_string());
+        }
+        run_izelc(&args)?;
     }
     Ok(())
 }
@@ -1060,10 +1149,12 @@ fn doc_izel_project() -> Result<(), String> {
 }
 
 fn clean_izel_project() -> Result<(), String> {
-    let target = Path::new("target");
-    if target.exists() {
-        fs::remove_dir_all(target)
-            .map_err(|e| format!("failed to remove target directory: {}", e))?;
+    for dir_name in ["target", ".izel-cache"] {
+        let dir = Path::new(dir_name);
+        if dir.exists() {
+            fs::remove_dir_all(dir)
+                .map_err(|e| format!("failed to remove {} directory: {}", dir_name, e))?;
+        }
     }
     Ok(())
 }
@@ -1084,12 +1175,23 @@ fn execute_command(command: Command) -> Result<(), String> {
             println!("Created Izel project: {}", name);
             Ok(())
         }
-        Command::Build { release, target } => {
+        Command::Build {
+            release,
+            target,
+            locked,
+            frozen,
+            incremental,
+        } => {
             match detect_project_layout() {
                 ProjectLayout::Cargo => {
                     let mut args = vec!["build".to_string()];
                     if release {
                         args.push("--release".to_string());
+                    }
+                    if frozen {
+                        args.push("--frozen".to_string());
+                    } else if locked {
+                        args.push("--locked".to_string());
                     }
                     if let Some(t) = target {
                         args.push("--target".to_string());
@@ -1098,7 +1200,8 @@ fn execute_command(command: Command) -> Result<(), String> {
                     run_cargo(&args)?;
                 }
                 ProjectLayout::Izel => {
-                    build_izel_project(release, target, false)?;
+                    izel_pm::lockfile::verify_project_lockfile(Path::new("."), None, locked)?;
+                    build_izel_project(release, target, false, incremental)?;
                 }
                 ProjectLayout::Unknown => {
                     return Err(
@@ -1121,7 +1224,7 @@ fn execute_command(command: Command) -> Result<(), String> {
                 }
                 ProjectLayout::Izel => {
                     if args.is_empty() {
-                        build_izel_project(false, None, true)?;
+                        build_izel_project(false, None, true, false)?;
                     } else {
                         run_izel_with_args(&args)?;
                     }
@@ -1150,26 +1253,41 @@ fn execute_command(command: Command) -> Result<(), String> {
             println!("Tests finished.");
             Ok(())
         }
-        Command::Bench { filter } => {
+        Command::Bench {
+            filter,
+            iters,
+            warmup,
+            json,
+        } => {
             if detect_project_layout() == ProjectLayout::Izel {
-                bench_izel_project(filter.as_deref())?;
+                bench_izel_project(filter.as_deref(), iters, warmup, json)?;
             } else {
                 let mut args = vec!["bench".to_string()];
                 args.extend(filter);
                 run_cargo(&args)?;
             }
-            println!("Bench run finished.");
+            if !json {
+                println!("Bench run finished.");
+            }
             Ok(())
         }
-        Command::Check => {
+        Command::Check { locked, frozen } => {
             if detect_project_layout() == ProjectLayout::Izel {
-                check_izel_project()?;
+                check_izel_project(locked)?;
             } else {
-                run_cargo(&["check".to_string()])?;
+                let mut args = vec!["check".to_string()];
+                if frozen {
+                    args.push("--frozen".to_string());
+                } else if locked {
+                    args.push("--locked".to_string());
+                }
+                run_cargo(&args)?;
             }
             println!("Check finished.");
             Ok(())
         }
+        Command::Lock { check } => lock_izel_project(check),
+        Command::Verify => verify_izel_project(),
         Command::Fmt { check } => {
             if detect_project_layout() == ProjectLayout::Izel {
                 fmt_izel_project(check)?;
@@ -1330,6 +1448,9 @@ mod tests {
             Command::Build {
                 release: false,
                 target: None,
+                locked: false,
+                frozen: false,
+                incremental: false,
             }
         );
     }
@@ -1348,6 +1469,9 @@ mod tests {
             Command::Build {
                 release: true,
                 target: Some("wasm32-unknown-unknown".to_string()),
+                locked: false,
+                frozen: false,
+                incremental: false,
             }
         );
     }
@@ -1407,10 +1531,19 @@ mod tests {
         assert_eq!(
             parse_command(&["bench".into(), "core".into()]).unwrap(),
             Command::Bench {
-                filter: Some("core".to_string())
+                filter: Some("core".to_string()),
+                iters: None,
+                warmup: None,
+                json: false,
             }
         );
-        assert_eq!(parse_command(&["check".into()]).unwrap(), Command::Check);
+        assert_eq!(
+            parse_command(&["check".into()]).unwrap(),
+            Command::Check {
+                locked: false,
+                frozen: false
+            }
+        );
         assert_eq!(
             parse_command(&["fmt".into()]).unwrap(),
             Command::Fmt { check: false }
@@ -1892,5 +2025,61 @@ mod tests {
         assert!(super::verify_lockfile_integrity(&dir).is_ok());
 
         let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn parse_v027_cli_commands_and_flags() {
+        assert_eq!(
+            parse_command(&["lock".to_string()]),
+            Ok(Command::Lock { check: false })
+        );
+        assert_eq!(
+            parse_command(&["lock".to_string(), "--check".to_string()]),
+            Ok(Command::Lock { check: true })
+        );
+        assert_eq!(parse_command(&["verify".to_string()]), Ok(Command::Verify));
+        assert_eq!(
+            parse_command(&[
+                "build".to_string(),
+                "--frozen".to_string(),
+                "--incremental".to_string()
+            ]),
+            Ok(Command::Build {
+                release: false,
+                target: None,
+                locked: true,
+                frozen: true,
+                incremental: true,
+            })
+        );
+        assert_eq!(
+            parse_command(&["check".to_string(), "--frozen".to_string()]),
+            Ok(Command::Check {
+                locked: true,
+                frozen: true,
+            })
+        );
+        assert_eq!(
+            parse_command(&[
+                "bench".to_string(),
+                "--json".to_string(),
+                "--iters".to_string(),
+                "25".to_string(),
+                "--warmup".to_string(),
+                "3".to_string(),
+                "sum".to_string(),
+            ]),
+            Ok(Command::Bench {
+                filter: Some("sum".to_string()),
+                iters: Some(25),
+                warmup: Some(3),
+                json: true,
+            })
+        );
+        assert!(
+            parse_command(&["bench".to_string(), "--iters".to_string(), "0".to_string()]).is_err()
+        );
+        let build_err = parse_command(&["build".to_string(), "--unknown".to_string()]).unwrap_err();
+        assert!(build_err.contains("[--incremental]"), "err: {}", build_err);
     }
 }

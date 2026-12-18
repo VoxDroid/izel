@@ -1038,6 +1038,22 @@ pub extern "C" fn izel_rt_iter_fold(_iter: i32, init: i32, _f: *const c_void) ->
     init
 }
 
+/// Statistical timing outcome of a single `@bench`-annotated function executed via JIT.
+#[derive(Debug, Clone)]
+pub struct JitBenchOutcome {
+    pub name: String,
+    pub warmup: usize,
+    pub iterations: usize,
+    pub total_ns: u128,
+    pub min_ns: u64,
+    pub median_ns: u64,
+    pub mean_ns: f64,
+    pub p95_ns: u64,
+    pub max_ns: u64,
+    pub ops_per_sec: f64,
+    pub error: Option<String>,
+}
+
 /// Outcome of a single `@test` function executed via LLVM JIT.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct JitTestOutcome {
@@ -6527,6 +6543,149 @@ impl<'ctx, 'a> Codegen<'ctx, 'a> {
             println!("----------------------");
             Ok(res)
         }
+    }
+
+    /// Execute a list of `@bench`-annotated zero-argument functions via LLVM JIT,
+    /// collecting warmup + per-iteration timing statistics (min/median/mean/p95/max ns).
+    pub fn run_jit_bench_suite(
+        &self,
+        bench_names: &[String],
+        warmup: usize,
+        iterations: usize,
+        opt_level: inkwell::OptimizationLevel,
+        lto: bool,
+    ) -> Result<Vec<JitBenchOutcome>> {
+        let execution_engine = self.prepare_jit_engine(opt_level, lto)?;
+        let iters = iterations.max(1);
+        let mut outcomes = Vec::with_capacity(bench_names.len());
+
+        let err_outcome = |name: &str, msg: String| JitBenchOutcome {
+            name: name.to_string(),
+            warmup,
+            iterations: iters,
+            total_ns: 0,
+            min_ns: 0,
+            median_ns: 0,
+            mean_ns: 0.0,
+            p95_ns: 0,
+            max_ns: 0,
+            ops_per_sec: 0.0,
+            error: Some(msg),
+        };
+
+        for name in bench_names {
+            let sym = if self.module.get_function(&format!("_iz_{}", name)).is_some() {
+                format!("_iz_{}", name)
+            } else {
+                name.clone()
+            };
+            let Some(func) = self.module.get_function(&sym) else {
+                outcomes.push(err_outcome(
+                    name,
+                    format!("symbol '{}' not found in LLVM module", sym),
+                ));
+                continue;
+            };
+            if func.count_params() != 0 || func.get_type().is_var_arg() {
+                outcomes.push(err_outcome(
+                    name,
+                    "@bench function must take 0 non-variadic parameters".to_string(),
+                ));
+                continue;
+            }
+            if func.count_basic_blocks() == 0 {
+                outcomes.push(err_outcome(
+                    name,
+                    format!("@bench function '{}' has no body", sym),
+                ));
+                continue;
+            }
+
+            let ret_type = func.get_type().get_return_type();
+            let sample_res: std::result::Result<Vec<u64>, String> = unsafe {
+                macro_rules! measure_fn {
+                    ($fty:ty) => {
+                        match execution_engine.get_function::<$fty>(&sym) {
+                            Ok(f) => {
+                                for _ in 0..warmup {
+                                    std::hint::black_box(f.call());
+                                }
+                                let mut samples = Vec::with_capacity(iters);
+                                for _ in 0..iters {
+                                    let t0 = std::time::Instant::now();
+                                    std::hint::black_box(f.call());
+                                    let dt = t0.elapsed().as_nanos().min(u64::MAX as u128) as u64;
+                                    samples.push(dt);
+                                }
+                                Ok(samples)
+                            }
+                            Err(e) => Err(format!("LLVM JIT Error: {}", e)),
+                        }
+                    };
+                }
+
+                match ret_type {
+                    None => measure_fn!(unsafe extern "C" fn()),
+                    Some(inkwell::types::BasicTypeEnum::IntType(it)) => match it.get_bit_width() {
+                        1 | 8 => measure_fn!(unsafe extern "C" fn() -> u8),
+                        16 => measure_fn!(unsafe extern "C" fn() -> i16),
+                        32 => measure_fn!(unsafe extern "C" fn() -> i32),
+                        64 => measure_fn!(unsafe extern "C" fn() -> i64),
+                        128 => measure_fn!(unsafe extern "C" fn() -> i128),
+                        bw => Err(format!("unsupported @bench integer return width i{}", bw)),
+                    },
+                    Some(inkwell::types::BasicTypeEnum::FloatType(ft)) => {
+                        if ft == self.context.f64_type() {
+                            measure_fn!(unsafe extern "C" fn() -> f64)
+                        } else if ft == self.context.f32_type() {
+                            measure_fn!(unsafe extern "C" fn() -> f32)
+                        } else {
+                            Err(format!("unsupported @bench float return type {:?}", ft))
+                        }
+                    }
+                    Some(other) => Err(format!("unsupported @bench return type {:?}", other)),
+                }
+            };
+
+            match sample_res {
+                Ok(mut samples) => {
+                    let total_ns: u128 = samples.iter().map(|&v| v as u128).sum();
+                    samples.sort_unstable();
+                    let n = samples.len();
+                    let min_ns = samples[0];
+                    let max_ns = samples[n - 1];
+                    let median_ns = if n % 2 == 1 {
+                        samples[n / 2]
+                    } else {
+                        ((samples[n / 2 - 1] as u128 + samples[n / 2] as u128) / 2) as u64
+                    };
+                    let p95_idx = ((n * 95).div_ceil(100)).saturating_sub(1).min(n - 1);
+                    let p95_ns = samples[p95_idx];
+                    let mean_ns = total_ns as f64 / n as f64;
+                    let ops_per_sec = if mean_ns > 0.0 {
+                        1_000_000_000.0 / mean_ns
+                    } else {
+                        1_000_000_000.0
+                    };
+                    outcomes.push(JitBenchOutcome {
+                        name: name.clone(),
+                        warmup,
+                        iterations: n,
+                        total_ns,
+                        min_ns,
+                        median_ns,
+                        mean_ns,
+                        p95_ns,
+                        max_ns,
+                        ops_per_sec,
+                        error: None,
+                    });
+                }
+                Err(msg) => outcomes.push(err_outcome(name, msg)),
+            }
+        }
+
+        Ok(outcomes)
     }
 
     /// Execute a list of `@test`-annotated zero-argument functions via LLVM JIT.
