@@ -1,7 +1,7 @@
 //! Inventory and surface-contract verification for Izel's standard library.
 //!
 //! Distinguishes the live runtime-backed modules under `std/` (`io`, `mem`, `math`,
-//! `fs`, `tui`, `str`, `bits`, `collections`, `env`, `path`, `hash`, `time`, `rand`, `json`, `bytes`, `csv`, `base64`, `url`, `semver`, `uuid`, `toml`, `glob`, `datetime`, `ip`) from the future language-specification fixtures under `library/std/`.
+//! `fs`, `tui`, `str`, `bits`, `collections`, `env`, `path`, `hash`, `time`, `rand`, `json`, `bytes`, `csv`, `base64`, `url`, `semver`, `uuid`, `toml`, `glob`, `datetime`, `ip`, `regex`, `crypto`) from the future language-specification fixtures under `library/std/`.
 
 /// Execution backing status of a standard library module.
 #[derive(Debug, PartialEq, Eq)]
@@ -143,6 +143,16 @@ pub fn runtime_std_modules() -> &'static [StdModuleEntry] {
             path: "std/ip.iz",
             status: StdModuleStatus::RuntimeBacked,
         },
+        StdModuleEntry {
+            name: "regex",
+            path: "std/regex.iz",
+            status: StdModuleStatus::RuntimeBacked,
+        },
+        StdModuleEntry {
+            name: "crypto",
+            path: "std/crypto.iz",
+            status: StdModuleStatus::RuntimeBacked,
+        },
     ]
 }
 
@@ -161,7 +171,7 @@ mod tests {
     fn runtime_std_catalog_matches_files_on_disk() {
         let repo_root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../..");
         let mods = runtime_std_modules();
-        assert_eq!(mods.len(), 24);
+        assert_eq!(mods.len(), 26);
         for entry in mods {
             assert_eq!(entry.status, StdModuleStatus::RuntimeBacked);
             assert!(is_runtime_backed(entry.name));
@@ -976,6 +986,40 @@ mod tests {
             "forge ip_v6_is_loopback(",
         ] {
             assert!(ip_src.contains(sym), "missing std/ip symbol: {sym}");
+        }
+    }
+
+    #[test]
+    fn runtime_std_regex_and_crypto_surface_verified() {
+        let root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../..");
+        let re_src = fs::read_to_string(root.join("std/regex.iz")).expect("std/regex.iz");
+        for sym in [
+            "forge regex_is_valid(",
+            "forge regex_match_at(",
+            "forge regex_match_full(",
+            "forge regex_is_match(",
+            "forge regex_find_from(",
+            "forge regex_find_start(",
+            "forge regex_find_end(",
+            "forge regex_count(",
+        ] {
+            assert!(re_src.contains(sym), "missing std/regex symbol: {sym}");
+        }
+
+        let cr_src = fs::read_to_string(root.join("std/crypto.iz")).expect("std/crypto.iz");
+        for sym in [
+            "forge crypto_hex_nibble(",
+            "forge crypto_is_hex_digest(",
+            "forge crypto_ct_eq(",
+            "forge crc32_update(",
+            "forge crc32_str(",
+            "forge adler32_str(",
+            "forge fnv1a_64_str(",
+            "forge crypto_luhn_is_valid(",
+            "forge sha256_word(",
+            "forge sha256_matches_hex(",
+        ] {
+            assert!(cr_src.contains(sym), "missing std/crypto symbol: {sym}");
         }
     }
 }
