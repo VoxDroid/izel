@@ -1871,7 +1871,7 @@ forge main() -> int {
     given !regex_is_valid("^[a-z]+-[0-9]+$") || !regex_is_valid("^[a-z]+-\\d+$") {
         println("FAIL_RE_VALID"); give 1;
     }
-    given regex_is_valid("(abc") || regex_is_valid("[a-z") || regex_is_valid("*abc") || regex_is_valid("a**b") || regex_is_valid("trail\\") || regex_is_valid("[]") || regex_is_valid("[z-a]") || regex_is_valid("[a-\\d]") {
+    given regex_is_valid("(abc") || regex_is_valid("[a-z") || regex_is_valid("*abc") || regex_is_valid("a**b") || regex_is_valid("trail\\") || regex_is_valid("[]") || regex_is_valid("[z-a]") || regex_is_valid("[a-\\d]") || regex_is_valid("[\\d-z]") {
         println("FAIL_RE_INVALID"); give 2;
     }
 

@@ -60,6 +60,10 @@ forge re_match_escape(esc: int, ch: int) -> bool {
 
 // Find the closing ']' for a character class starting at `start` (pointing at '['), or -1 if unclosed.
 forge re_find_class_end(pat: str, start: int, pat_end: int) -> int {
+    let p_len = re_str_len(pat);
+    given start < 0 || pat_end > p_len || start >= pat_end {
+        give -1;
+    }
     let ~i = start + 1;
     given i >= pat_end {
         give -1;
@@ -89,6 +93,10 @@ forge re_find_class_end(pat: str, start: int, pat_end: int) -> int {
 
 // Find the matching ')' for a group starting at `start` (pointing at '('), or -1 if unbalanced.
 forge re_find_group_end(pat: str, start: int, pat_end: int) -> int {
+    let p_len = re_str_len(pat);
+    given start < 0 || pat_end > p_len || start >= pat_end {
+        give -1;
+    }
     let ~depth = 1;
     let ~i = start + 1;
     while i < pat_end {
@@ -160,6 +168,9 @@ forge re_validate_class(pat: str, cls_start: int, cls_end: int) -> bool {
             }
             let esc = re_byte_at(pat, i + 1);
             given re_is_shorthand_esc(esc) {
+                given i + 3 < cls_end && re_byte_at(pat, i + 2) == 45 {
+                    give false;
+                }
                 i += 2;
             } else {
                 let lo = re_class_char_val(esc);
@@ -321,7 +332,7 @@ forge re_match_class(pat: str, cls_start: int, cls_end: int, ch: int) -> bool {
 
 // Validate regex syntax in slice `pat[p_start..p_end]` with recursion depth limit.
 forge re_validate_slice(pat: str, p_start: int, p_end: int, depth: int) -> bool {
-    given depth > 32 {
+    given depth > 32 || p_start < 0 || p_end > re_str_len(pat) {
         give false;
     }
     let ~i = p_start;
@@ -406,6 +417,10 @@ forge re_match_single_atom(pat: str, p_idx: int, p_atom_end: int, ch: int) -> bo
 
 // Find next top-level '|' in `pat[p_start..p_end]`, or `p_end` if none.
 forge re_find_branch_end(pat: str, p_start: int, p_end: int) -> int {
+    let p_len = re_str_len(pat);
+    given p_start < 0 || p_end > p_len || p_start > p_end {
+        give p_end;
+    }
     let ~depth = 0;
     let ~i = p_start;
     while i < p_end {
@@ -436,7 +451,7 @@ forge re_find_branch_end(pat: str, p_start: int, p_end: int) -> int {
 // Match alternation slice `pat[p_start..p_end]` at `text[t_pos]`, then continue with
 // `cont_start..cont_end` (and enforce `t_pos == t_len` at the end when `require_end` is true).
 forge re_match_alt(pat: str, p_start: int, p_end: int, cont_start: int, cont_end: int, require_end: bool, text: str, t_len: int, t_pos: int, depth: int) -> int {
-    given depth > 128 {
+    given depth > 128 || p_start < 0 || p_end > re_str_len(pat) || t_len < 0 || t_len > re_str_len(text) || t_pos < 0 || t_pos > t_len {
         give -1;
     }
     let ~b_start = p_start;
@@ -461,7 +476,7 @@ forge re_match_seq(pat: str, p_idx: int, p_end: int, cont_start: int, cont_end: 
         give -1;
     }
     let p_len = re_str_len(pat);
-    given p_idx < 0 || p_end > p_len || t_pos < 0 || t_pos > t_len {
+    given p_idx < 0 || p_end > p_len || t_len < 0 || t_len > re_str_len(text) || t_pos < 0 || t_pos > t_len {
         give -1;
     }
     given p_idx >= p_end {
@@ -633,7 +648,7 @@ forge re_match_seq(pat: str, p_idx: int, p_end: int, cont_start: int, cont_end: 
 // Greedy repetition helper for grouped sub-expressions `(...)*` and `(...)+`.
 // Backtracks across all alternation branches of the group before falling back to continuation.
 forge re_match_group_rep(pat: str, g_start: int, g_end: int, next_p: int, p_end: int, cont_start: int, cont_end: int, require_end: bool, text: str, t_len: int, t_pos: int, min_reps: int, reps: int, depth: int) -> int {
-    given depth > 128 || reps > 64 {
+    given depth > 128 || reps > 64 || g_start < 0 || g_end > re_str_len(pat) || t_len < 0 || t_len > re_str_len(text) || t_pos < 0 || t_pos > t_len {
         give -1;
     }
     let ~saw_empty = false;

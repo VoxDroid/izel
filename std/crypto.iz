@@ -341,7 +341,7 @@ forge sha256_diff_word(word: i64, expected_hex: str, wi: int) -> i64 {
 forge sha256_exec(s: str, word_idx: int, expected_hex: str) -> i64 {
     let mask32: i64 = 4294967295;
     let n = crypto_str_len(s);
-    given n < 0 || n > 2147483583 {
+    given n < 0 || n > 2147483575 {
         let z: i64 = 0;
         give z - 1;
     }
