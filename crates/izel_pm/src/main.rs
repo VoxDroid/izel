@@ -965,9 +965,14 @@ fn test_izel_project(filter: Option<&str>) -> Result<(), String> {
     }
     for file in files {
         let s = file.to_string_lossy().to_string();
-        if filter.is_none_or(|f| s.contains(f)) {
-            run_izelc(&[s, "--emit".to_string(), "mir".to_string()])?;
+        let mut args = vec![s.clone(), "--test".to_string()];
+        if let Some(f) = filter {
+            if !s.contains(f) {
+                args.push("--test-filter".to_string());
+                args.push(f.to_string());
+            }
         }
+        run_izelc(&args)?;
     }
     Ok(())
 }

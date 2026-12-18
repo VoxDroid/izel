@@ -380,9 +380,9 @@ fn main() -> Result<()> {
     let context = inkwell::context::Context::create();
     let mut codegen = izel_codegen::Codegen::new(&context, "main", &source);
     if let Some(triple) = &session.options.target {
-        if session.options.run {
+        if session.options.run || session.options.test {
             anyhow::bail!(
-                "--run (JIT) cannot be combined with cross-compilation --target '{}'",
+                "--run/--test (JIT) cannot be combined with cross-compilation --target '{}'",
                 triple
             );
         }
@@ -486,6 +486,69 @@ fn main() -> Result<()> {
             return Ok(());
         }
         _ => {}
+    }
+
+    if session.options.test {
+        fn collect_test_names(
+            items: &[izel_hir::HirItem],
+            filter: Option<&str>,
+            out: &mut Vec<String>,
+        ) {
+            for item in items {
+                match item {
+                    izel_hir::HirItem::Forge(f) => {
+                        let is_test = f.attributes.iter().any(|a| a.name == "test");
+                        if is_test && filter.is_none_or(|sub| f.name.contains(sub)) {
+                            out.push(f.name.clone());
+                        }
+                    }
+                    izel_hir::HirItem::Ward(w) => {
+                        collect_test_names(&w.items, filter, out);
+                    }
+                    _ => {}
+                }
+            }
+        }
+
+        let mut test_names = Vec::new();
+        collect_test_names(
+            &hir_module.items,
+            session.options.test_filter.as_deref(),
+            &mut test_names,
+        );
+        println!("running {} test(s)", test_names.len());
+        if test_names.is_empty() {
+            println!("test result: ok. 0 passed; 0 failed");
+            return Ok(());
+        }
+        let outcomes = codegen.run_jit_test_suite(&test_names, llvm_opt, session.options.lto)?;
+        let mut passed = 0usize;
+        let mut failed = 0usize;
+        for outcome in &outcomes {
+            if outcome.passed {
+                passed += 1;
+                println!("test {} ... ok", outcome.name);
+            } else {
+                failed += 1;
+                if let Some(err) = &outcome.error {
+                    println!("test {} ... FAILED ({})", outcome.name, err);
+                } else {
+                    println!(
+                        "test {} ... FAILED (exit code {})",
+                        outcome.name, outcome.exit_code
+                    );
+                }
+            }
+        }
+        let summary_status = if failed == 0 { "ok" } else { "FAILED" };
+        println!(
+            "test result: {}. {} passed; {} failed",
+            summary_status, passed, failed
+        );
+        if failed > 0 {
+            anyhow::bail!("{} test(s) failed", failed);
+        }
+        return Ok(());
     }
 
     let ir = codegen.emit_llvm_ir();

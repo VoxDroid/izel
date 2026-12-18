@@ -999,6 +999,15 @@ pub extern "C" fn izel_rt_iter_fold(_iter: i32, init: i32, _f: *const c_void) ->
     init
 }
 
+/// Outcome of a single `@test` function executed via LLVM JIT.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct JitTestOutcome {
+    pub name: String,
+    pub passed: bool,
+    pub exit_code: i32,
+    pub error: Option<String>,
+}
+
 pub struct Codegen<'ctx, 'a> {
     pub context: &'ctx Context,
     pub module: Module<'ctx>,
@@ -4750,11 +4759,11 @@ impl<'ctx, 'a> Codegen<'ctx, 'a> {
         self.run_jit_with_opt(inkwell::OptimizationLevel::None, false)
     }
 
-    pub fn run_jit_with_opt(
+    fn prepare_jit_engine(
         &self,
         opt_level: inkwell::OptimizationLevel,
         lto: bool,
-    ) -> Result<i32> {
+    ) -> Result<inkwell::execution_engine::ExecutionEngine<'ctx>> {
         if let Err(err) = self.module.verify() {
             return Err(anyhow!(
                 "LLVM module verification failed: {}",
@@ -4932,6 +4941,16 @@ impl<'ctx, 'a> Codegen<'ctx, 'a> {
             }
         }
 
+        Ok(execution_engine)
+    }
+
+    pub fn run_jit_with_opt(
+        &self,
+        opt_level: inkwell::OptimizationLevel,
+        lto: bool,
+    ) -> Result<i32> {
+        let execution_engine = self.prepare_jit_engine(opt_level, lto)?;
+
         let ret_bw = self
             .module
             .get_function("_iz_main")
@@ -4991,6 +5010,205 @@ impl<'ctx, 'a> Codegen<'ctx, 'a> {
             println!("----------------------");
             Ok(res)
         }
+    }
+
+    /// Execute a list of `@test`-annotated zero-argument functions via LLVM JIT.
+    ///
+    /// Return convention:
+    /// - `void` (`()`): passes (exit code 0)
+    /// - `bool` (`i1`): `true` passes (exit code 0), `false` fails (exit code 1)
+    /// - integer (`i8`/`i16`/`i32`/`i64`/`i128`): `0` passes, non-zero fails
+    pub fn run_jit_test_suite(
+        &self,
+        test_names: &[String],
+        opt_level: inkwell::OptimizationLevel,
+        lto: bool,
+    ) -> Result<Vec<JitTestOutcome>> {
+        let execution_engine = self.prepare_jit_engine(opt_level, lto)?;
+        let mut outcomes = Vec::with_capacity(test_names.len());
+
+        for name in test_names {
+            let sym = if self.module.get_function(&format!("_iz_{}", name)).is_some() {
+                format!("_iz_{}", name)
+            } else {
+                name.clone()
+            };
+            let Some(func) = self.module.get_function(&sym) else {
+                outcomes.push(JitTestOutcome {
+                    name: name.clone(),
+                    passed: false,
+                    exit_code: -1,
+                    error: Some(format!("symbol '{}' not found in LLVM module", sym)),
+                });
+                continue;
+            };
+            if func.count_params() != 0 {
+                outcomes.push(JitTestOutcome {
+                    name: name.clone(),
+                    passed: false,
+                    exit_code: -1,
+                    error: Some("@test function must take 0 parameters".to_string()),
+                });
+                continue;
+            }
+            let ret_type = func.get_type().get_return_type();
+            let outcome = unsafe {
+                match ret_type {
+                    None => match execution_engine.get_function::<unsafe extern "C" fn()>(&sym) {
+                        Ok(f) => {
+                            f.call();
+                            JitTestOutcome {
+                                name: name.clone(),
+                                passed: true,
+                                exit_code: 0,
+                                error: None,
+                            }
+                        }
+                        Err(e) => JitTestOutcome {
+                            name: name.clone(),
+                            passed: false,
+                            exit_code: -1,
+                            error: Some(format!("LLVM JIT Error: {}", e)),
+                        },
+                    },
+                    Some(inkwell::types::BasicTypeEnum::IntType(it)) => {
+                        let bw = it.get_bit_width();
+                        match bw {
+                            1 => match execution_engine
+                                .get_function::<unsafe extern "C" fn() -> u8>(&sym)
+                            {
+                                Ok(f) => {
+                                    let ok = (f.call() & 1) != 0;
+                                    JitTestOutcome {
+                                        name: name.clone(),
+                                        passed: ok,
+                                        exit_code: if ok { 0 } else { 1 },
+                                        error: if ok {
+                                            None
+                                        } else {
+                                            Some("returned false".to_string())
+                                        },
+                                    }
+                                }
+                                Err(e) => JitTestOutcome {
+                                    name: name.clone(),
+                                    passed: false,
+                                    exit_code: -1,
+                                    error: Some(format!("LLVM JIT Error: {}", e)),
+                                },
+                            },
+                            8 => match execution_engine
+                                .get_function::<unsafe extern "C" fn() -> i8>(&sym)
+                            {
+                                Ok(f) => {
+                                    let code = f.call() as i32;
+                                    JitTestOutcome {
+                                        name: name.clone(),
+                                        passed: code == 0,
+                                        exit_code: code,
+                                        error: None,
+                                    }
+                                }
+                                Err(e) => JitTestOutcome {
+                                    name: name.clone(),
+                                    passed: false,
+                                    exit_code: -1,
+                                    error: Some(format!("LLVM JIT Error: {}", e)),
+                                },
+                            },
+                            16 => match execution_engine
+                                .get_function::<unsafe extern "C" fn() -> i16>(&sym)
+                            {
+                                Ok(f) => {
+                                    let code = f.call() as i32;
+                                    JitTestOutcome {
+                                        name: name.clone(),
+                                        passed: code == 0,
+                                        exit_code: code,
+                                        error: None,
+                                    }
+                                }
+                                Err(e) => JitTestOutcome {
+                                    name: name.clone(),
+                                    passed: false,
+                                    exit_code: -1,
+                                    error: Some(format!("LLVM JIT Error: {}", e)),
+                                },
+                            },
+                            64 => match execution_engine
+                                .get_function::<unsafe extern "C" fn() -> i64>(&sym)
+                            {
+                                Ok(f) => {
+                                    let code = f.call() as i32;
+                                    JitTestOutcome {
+                                        name: name.clone(),
+                                        passed: code == 0,
+                                        exit_code: code,
+                                        error: None,
+                                    }
+                                }
+                                Err(e) => JitTestOutcome {
+                                    name: name.clone(),
+                                    passed: false,
+                                    exit_code: -1,
+                                    error: Some(format!("LLVM JIT Error: {}", e)),
+                                },
+                            },
+                            128 => match execution_engine
+                                .get_function::<unsafe extern "C" fn() -> i128>(&sym)
+                            {
+                                Ok(f) => {
+                                    let code = f.call() as i32;
+                                    JitTestOutcome {
+                                        name: name.clone(),
+                                        passed: code == 0,
+                                        exit_code: code,
+                                        error: None,
+                                    }
+                                }
+                                Err(e) => JitTestOutcome {
+                                    name: name.clone(),
+                                    passed: false,
+                                    exit_code: -1,
+                                    error: Some(format!("LLVM JIT Error: {}", e)),
+                                },
+                            },
+                            _ => match execution_engine
+                                .get_function::<unsafe extern "C" fn() -> i32>(&sym)
+                            {
+                                Ok(f) => {
+                                    let code = f.call();
+                                    JitTestOutcome {
+                                        name: name.clone(),
+                                        passed: code == 0,
+                                        exit_code: code,
+                                        error: None,
+                                    }
+                                }
+                                Err(e) => JitTestOutcome {
+                                    name: name.clone(),
+                                    passed: false,
+                                    exit_code: -1,
+                                    error: Some(format!("LLVM JIT Error: {}", e)),
+                                },
+                            },
+                        }
+                    }
+                    Some(_) => JitTestOutcome {
+                        name: name.clone(),
+                        passed: false,
+                        exit_code: -1,
+                        error: Some(
+                            "unsupported @test return type (expected void, bool, or integer)"
+                                .to_string(),
+                        ),
+                    },
+                }
+            };
+            outcomes.push(outcome);
+        }
+
+        Ok(outcomes)
     }
 
     pub fn ensure_c_main_wrapper(&self) -> Result<()> {
