@@ -16,6 +16,75 @@ fn emit_output(session: &Session, content: &str, banner: Option<&str>) -> Result
     Ok(())
 }
 
+
+fn incremental_emit_label(session: &Session, emit_kind: Option<&str>) -> Option<&'static str> {
+    if !session.options.incremental || session.options.run || session.options.test || session.options.bench {
+        return None;
+    }
+    match emit_kind {
+        Some("obj") => Some("obj"),
+        Some("asm") => Some("asm"),
+        Some("bin") => Some("bin"),
+        Some("mir") => Some("mir"),
+        Some("llvm") => Some("llvm"),
+        None if session.options.output.is_some() => Some("bin"),
+        _ => None,
+    }
+}
+
+fn incremental_output_path(
+    session: &Session,
+    input_path: &std::path::Path,
+    label: &str,
+) -> Option<std::path::PathBuf> {
+    match label {
+        "obj" => Some(
+            session
+                .options
+                .output
+                .clone()
+                .unwrap_or_else(|| input_path.with_extension("o")),
+        ),
+        "asm" => Some(
+            session
+                .options
+                .output
+                .clone()
+                .unwrap_or_else(|| input_path.with_extension("s")),
+        ),
+        "bin" => Some(
+            session
+                .options
+                .output
+                .clone()
+                .unwrap_or_else(|| input_path.with_extension("")),
+        ),
+        "mir" | "llvm" => session.options.output.clone(),
+        _ => None,
+    }
+}
+
+fn restore_cached_artifact(
+    out_path: &std::path::Path,
+    bytes: &[u8],
+    is_bin: bool,
+) -> anyhow::Result<()> {
+    if let Some(parent) = out_path.parent() {
+        if !parent.as_os_str().is_empty() {
+            std::fs::create_dir_all(parent)?;
+        }
+    }
+    std::fs::write(out_path, bytes)?;
+    #[cfg(unix)]
+    if is_bin {
+        use std::os::unix::fs::PermissionsExt;
+        let mut perms = std::fs::metadata(out_path)?.permissions();
+        perms.set_mode(0o755);
+        std::fs::set_permissions(out_path, perms)?;
+    }
+    Ok(())
+}
+
 fn main() -> Result<()> {
     let options = SessionOptions::parse();
     let session = Session::new(options);
@@ -230,6 +299,59 @@ fn main() -> Result<()> {
         emit_output(&session, &rendered, Some("DocHtml"))?;
         return Ok(());
     }
+
+    let inc_state: Option<(izel_query::IncrementalCache, String, &'static str)> =
+        if let Some(label) = incremental_emit_label(&session, emit_kind) {
+            let cache_root = session
+                .options
+                .cache_dir
+                .clone()
+                .unwrap_or_else(|| std::path::PathBuf::from(".izel-cache"));
+            let cache = izel_query::IncrementalCache::new(cache_root);
+            let mut sources = std::collections::BTreeMap::new();
+            sources.insert(input_key.clone(), source.clone());
+            {
+                let loaded = resolver.loaded_csts.read().unwrap();
+                for (mod_name, (_, mod_src)) in loaded.iter() {
+                    sources.insert(format!("mod:{}", mod_name), mod_src.clone());
+                }
+            }
+            let fp_input = izel_query::BuildFingerprintInput {
+                compiler_version: env!("CARGO_PKG_VERSION").to_string(),
+                emit_kind: label.to_string(),
+                opt_level: session.options.opt.clone(),
+                debug: session.options.debug,
+                lto: session.options.lto,
+                strip: session.options.strip,
+                no_std: session.options.no_std,
+                check_effects: session.options.check_effects,
+                check_contracts: session.options.check_contracts,
+                keep_witnesses: session.options.keep_witnesses,
+                edition: session.options.edition.clone(),
+                target: session.options.target.clone(),
+                target_cpu: session.options.target_cpu.clone(),
+                sources,
+            };
+            let fp = fp_input.compute_fingerprint();
+            if let Some(cached_bytes) = cache.lookup(&fp) {
+                if let Some(out_path) = incremental_output_path(&session, &input_path, label) {
+                    restore_cached_artifact(&out_path, &cached_bytes, label == "bin")?;
+                    println!(
+                        "Incremental cache hit ({}): {}",
+                        &fp[..12],
+                        out_path.display()
+                    );
+                } else {
+                    let text = String::from_utf8_lossy(&cached_bytes);
+                    emit_output(&session, &text, Some(label))?;
+                    println!("Incremental cache hit ({}): stdout", &fp[..12]);
+                }
+                return Ok(());
+            }
+            Some((cache, fp, label))
+        } else {
+            None
+        };
 
     println!("Type checking...");
     let mut typeck = izel_typeck::TypeChecker::with_builtins();
@@ -481,6 +603,16 @@ fn main() -> Result<()> {
                 llvm_opt,
                 session.options.lto,
             )?;
+            if let Some((cache, fp, label)) = &inc_state {
+                if let Ok(bytes) = std::fs::read(&out_path) {
+                    let _ = cache.store(fp, label, &bytes);
+                    println!(
+                        "Incremental cache miss ({}): stored in {}",
+                        &fp[..12],
+                        cache.root().display()
+                    );
+                }
+            }
             println!("Wrote object file to {}", out_path.display());
             return Ok(());
         }
@@ -498,6 +630,16 @@ fn main() -> Result<()> {
                 llvm_opt,
                 session.options.lto,
             )?;
+            if let Some((cache, fp, label)) = &inc_state {
+                if let Ok(bytes) = std::fs::read(&out_path) {
+                    let _ = cache.store(fp, label, &bytes);
+                    println!(
+                        "Incremental cache miss ({}): stored in {}",
+                        &fp[..12],
+                        cache.root().display()
+                    );
+                }
+            }
             println!("Wrote assembly to {}", out_path.display());
             return Ok(());
         }
@@ -525,6 +667,16 @@ fn main() -> Result<()> {
                 izel_codegen::Codegen::link_executable(&obj_path, &out_path, strip_symbols);
             let _ = std::fs::remove_file(&obj_path);
             link_res?;
+            if let Some((cache, fp, label)) = &inc_state {
+                if let Ok(bytes) = std::fs::read(&out_path) {
+                    let _ = cache.store(fp, label, &bytes);
+                    println!(
+                        "Incremental cache miss ({}): stored in {}",
+                        &fp[..12],
+                        cache.root().display()
+                    );
+                }
+            }
             println!("Wrote executable to {}", out_path.display());
             return Ok(());
         }
@@ -551,6 +703,16 @@ fn main() -> Result<()> {
                 izel_codegen::Codegen::link_executable(&obj_path, out_path, strip_symbols);
             let _ = std::fs::remove_file(&obj_path);
             link_res?;
+            if let Some((cache, fp, label)) = &inc_state {
+                if let Ok(bytes) = std::fs::read(&out_path) {
+                    let _ = cache.store(fp, label, &bytes);
+                    println!(
+                        "Incremental cache miss ({}): stored in {}",
+                        &fp[..12],
+                        cache.root().display()
+                    );
+                }
+            }
             println!("Wrote executable to {}", out_path.display());
             return Ok(());
         }
@@ -621,6 +783,14 @@ fn main() -> Result<()> {
     }
 
     let ir = codegen.emit_llvm_ir();
+    if let Some((cache, fp, label)) = &inc_state {
+        let _ = cache.store(fp, label, ir.as_bytes());
+        println!(
+            "Incremental cache miss ({}): stored in {}",
+            &fp[..12],
+            cache.root().display()
+        );
+    }
     emit_output(&session, &ir, Some("LLVM IR"))?;
 
     if session.options.run {

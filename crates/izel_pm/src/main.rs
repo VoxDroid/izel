@@ -21,6 +21,7 @@ enum Command {
         release: bool,
         target: Option<String>,
         locked: bool,
+        incremental: bool,
     },
     Run {
         args: Vec<String>,
@@ -72,7 +73,7 @@ enum ProjectLayout {
 
 fn usage() -> &'static str {
     "izel new <name> [--lib | --bin | --workspace]\n\
-izel build [--release] [--target <triple>] [--locked | --frozen]\n\
+izel build [--release] [--target <triple>] [--locked | --frozen] [--incremental]\n\
 izel run [-- <args>]\n\
 izel test [filter] [--threads <n>]\n\
 izel bench [filter]\n\
@@ -252,6 +253,7 @@ fn parse_build_command(args: &[String]) -> Result<Command, String> {
     let mut release = false;
     let mut target = None;
     let mut locked = false;
+    let mut incremental = false;
 
     let mut idx = 1usize;
     while idx < args.len() {
@@ -262,6 +264,10 @@ fn parse_build_command(args: &[String]) -> Result<Command, String> {
             }
             "--locked" | "--frozen" => {
                 locked = true;
+                idx += 1;
+            }
+            "--incremental" => {
+                incremental = true;
                 idx += 1;
             }
             "--target" => {
@@ -287,6 +293,7 @@ fn parse_build_command(args: &[String]) -> Result<Command, String> {
         release,
         target,
         locked,
+        incremental,
     })
 }
 
@@ -630,6 +637,7 @@ fn build_izel_project(
     release: bool,
     target: Option<String>,
     run_after_build: bool,
+    incremental: bool,
 ) -> Result<(), String> {
     let entry = resolve_izel_entry_source()?;
     let mut args = vec![entry.to_string_lossy().to_string()];
@@ -642,6 +650,10 @@ fn build_izel_project(
     if let Some(t) = target {
         args.push("--target".to_string());
         args.push(t);
+    }
+
+    if incremental && !run_after_build {
+        args.push("--incremental".to_string());
     }
 
     if run_after_build {
@@ -1038,10 +1050,12 @@ fn doc_izel_project() -> Result<(), String> {
 }
 
 fn clean_izel_project() -> Result<(), String> {
-    let target = Path::new("target");
-    if target.exists() {
-        fs::remove_dir_all(target)
-            .map_err(|e| format!("failed to remove target directory: {}", e))?;
+    for dir_name in ["target", ".izel-cache"] {
+        let dir = Path::new(dir_name);
+        if dir.exists() {
+            fs::remove_dir_all(dir)
+                .map_err(|e| format!("failed to remove {} directory: {}", dir_name, e))?;
+        }
     }
     Ok(())
 }
@@ -1066,6 +1080,7 @@ fn execute_command(command: Command) -> Result<(), String> {
             release,
             target,
             locked,
+            incremental,
         } => {
             match detect_project_layout() {
                 ProjectLayout::Cargo => {
@@ -1084,7 +1099,7 @@ fn execute_command(command: Command) -> Result<(), String> {
                 }
                 ProjectLayout::Izel => {
                     izel_pm::lockfile::verify_project_lockfile(Path::new("."), None, locked)?;
-                    build_izel_project(release, target, false)?;
+                    build_izel_project(release, target, false, incremental)?;
                 }
                 ProjectLayout::Unknown => {
                     return Err(
@@ -1107,7 +1122,7 @@ fn execute_command(command: Command) -> Result<(), String> {
                 }
                 ProjectLayout::Izel => {
                     if args.is_empty() {
-                        build_izel_project(false, None, true)?;
+                        build_izel_project(false, None, true, false)?;
                     } else {
                         run_izel_with_args(&args)?;
                     }
@@ -1323,6 +1338,7 @@ mod tests {
                 release: false,
                 target: None,
                 locked: false,
+                incremental: false,
             }
         );
     }
@@ -1342,6 +1358,7 @@ mod tests {
                 release: true,
                 target: Some("wasm32-unknown-unknown".to_string()),
                 locked: false,
+                incremental: false,
             }
         );
     }
