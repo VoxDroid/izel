@@ -1,483 +1,67 @@
-<!DOCTYPE html>
+<!doctype html>
 <html lang="en">
 <head>
-  <meta charset="UTF-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>Welcome to Izel — Systems Programming Language</title>
-  <meta name="description" content="Official home of the Izel Programming Language: ahead-of-time LLVM 17 compiler with algebraic effects, proof witnesses, deterministic zones, and Stage-3 self-hosting.">
-  <link rel="icon" type="image/png" href="assets/izel_icon.png">
-  <link rel="preconnect" href="https://fonts.googleapis.com">
-  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-  <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500;600&family=IBM+Plex+Sans:wght@400;500;600;700&family=Newsreader:ital,opsz,wght@0,6..72,400;0,6..72,500;0,6..72,600;1,6..72,400&display=swap" rel="stylesheet">
-  <link rel="stylesheet" href="site.css">
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Izel Playground</title>
+  <link rel="icon" type="image/png" href="../../docs/assets/izel_icon.png" />
+  <link rel="stylesheet" href="styles.css" />
 </head>
 <body>
-  <div class="utility-bar">
-    <div class="utility-inner">
-      <div class="utility-links">
-        <a href="index.html" class="active">Izel</a>
-        <a href="downloads/" class="">Releases</a>
-        <a href="docs/" class="">Docs</a>
-        <a href="community/" class="">IEPs</a>
-        <a href="examples/" class="">100 Samples</a>
-        <a href="playground/" class="">WASM REPL</a>
-      </div>
-      <div class="utility-status">
-        <span>Stage-3 Fixed-Point Self-Hosted</span>
-        <span>&middot;</span>
-        <span>100.0% LCOV (28,087 lines)</span>
-      </div>
-    </div>
-  </div>
-  <header class="masthead">
-    <div class="masthead-inner">
-      <a class="brand" href="index.html">
-        <img class="brand-mark" src="assets/izel_icon.png" alt="Izel logo" width="32" height="32">
-        <span class="brand-name">izel</span>
-        <span class="brand-ver">v0.24.0</span>
-      </a>
-      <nav class="main-nav" aria-label="Primary navigation">
-        <a class="nav-link" href="about/">About</a>
-        <a class="nav-link" href="downloads/">Downloads</a>
-        <a class="nav-link" href="docs/">Documentation</a>
-        <a class="nav-link" href="spec/">Spec</a>
-        <a class="nav-link" href="community/">Community</a>
-        <a class="nav-link" href="news/">News</a>
-        <a class="nav-link" href="examples/">Examples</a>
-        <a class="nav-link" href="playground/">Playground</a>
-      </nav>
-      <a class="repo-link" href="https://github.com/VoxDroid/izel" target="_blank" rel="noopener">
-        <img src="assets/icon_github.png" alt="" width="18" height="18">
-        <span>VoxDroid/izel</span>
-      </a>
-    </div>
-  </header>
-  <main>
-  <section class="hero-band">
-    <div class="wrap hero-grid">
-      <div>
-        <div class="hero-kicker">
-          <strong>IZEL LANGUAGE</strong>
-          <span>&middot;</span>
-          <span>v0.7.0 RELEASE &middot; STAGE-3 SELF-HOSTED</span>
-        </div>
-        <h1 class="hero-title">
-          Systems code with <em>algebraic effects</em>, proof witnesses, and deterministic zones.
-        </h1>
-        <p class="hero-summary">
-          Izel is an ahead-of-time compiled systems programming language targeting LLVM 17 and WebAssembly.
-          Write fast, memory-safe native binaries with lexical effect rows, zero-cost compile-time proof witnesses,
-          and O(1) zone arenas—backed by a self-hosting compiler and 100.0% LCOV-tested toolchain.
-        </p>
-        <div class="hero-cmd">
-          <div><span class="hero-cmd-prompt">$</span><code>izelc sample_applications/100_release_health_command_center.iz --run</code></div>
-          <button class="code-copy" type="button" data-copy data-copy-text="izelc sample_applications/100_release_health_command_center.iz --run">Copy</button>
-        </div>
-        <div class="hero-actions">
-          <a class="btn btn-primary" href="downloads/">
-            <img src="assets/icon_compiler.png" alt="" width="18" height="18">
-            <span>Download Izel v0.7.0</span>
-          </a>
-          <a class="btn btn-secondary" href="playground/">
-            <img src="assets/icon_playground.png" alt="" width="18" height="18">
-            <span>Try in WASM Playground</span>
-          </a>
-          <a class="btn btn-secondary" href="docs/">
-            <img src="assets/icon_book.png" alt="" width="18" height="18">
-            <span>Read the Book</span>
-          </a>
-        </div>
-        <div class="hero-facts">
-          <div>
-            <div class="fact-val">LLVM 17</div>
-            <div class="fact-lbl">Native &amp; WASM</div>
-          </div>
-          <div>
-            <div class="fact-val">100.0%</div>
-            <div class="fact-lbl">28,087 LCOV Lines</div>
-          </div>
-          <div>
-            <div class="fact-val">Stage-3</div>
-            <div class="fact-lbl">Fixed-Point Compiler</div>
-          </div>
-          <div>
-            <div class="fact-val">100 / 100</div>
-            <div class="fact-lbl">Hand-Crafted Apps</div>
-          </div>
-        </div>
-      </div>
-
-      <div class="hero-plate-wrap">
-        <img class="hero-plate-img" src="assets/hero_plate.png" alt="Blender architectural maquette of the Izel compiler pipeline: Source prisms, Algebraic Effect gates, Witness keystone lock, and Zone Memory Arena">
-        <div class="plate-caption">
-          <span>FIG. 00 &mdash; COMPILER ARCHITECTURE MAQUETTE</span>
-          <span>SOURCE &rarr; EFFECTS &rarr; WITNESS &rarr; ZONES</span>
-        </div>
-      </div>
-    </div>
-  </section>
-
-  <!-- python.org-style 4-column Quick-Start Grid -->
-  <section class="section-band recessed">
-    <div class="wrap">
-      <div class="quick-grid">
-        <article class="quick-card">
-          <div>
-            <div class="quick-kicker">01 / Get Started</div>
-            <h3>New to Izel?</h3>
-            <p>Whether you come from Rust, C++, Go, or Python, The Izel Book walks through ownership, algebraic effects, witnesses, and zones step by step.</p>
-          </div>
-          <a class="quick-more" href="docs/">Start with The Izel Book &rarr;</a>
-        </article>
-        <article class="quick-card">
-          <div>
-            <div class="quick-kicker">02 / Download</div>
-            <h3>Izel v0.7.0 Binaries</h3>
-            <p>Pre-built native binaries for Linux (x86_64), macOS (Apple Silicon), and Windows (x86_64) with verified SHA256SUMS and Stage-3 source.</p>
-          </div>
-          <a class="quick-more" href="downloads/">Download v0.7.0 &rarr;</a>
-        </article>
-        <article class="quick-card">
-          <div>
-            <div class="quick-kicker">03 / Docs &amp; Examples</div>
-            <h3>100 Real Applications</h3>
-            <p>Browse 100 individually hand-crafted, JIT-verified Izel applications covering finance, dashboards, SIMD, IoT, risk scoring, and release gating.</p>
-          </div>
-          <a class="quick-more" href="examples/">Browse 100 Examples &rarr;</a>
-        </article>
-        <article class="quick-card">
-          <div>
-            <div class="quick-kicker">04 / Community &amp; IEPs</div>
-            <h3>Shape the Language</h3>
-            <p>Read active Izel Enhancement Proposals (IEPs), inspect the formal Language Specification, or contribute directly to the 22-crate toolchain.</p>
-          </div>
-          <a class="quick-more" href="community/">Visit Community &amp; IEPs &rarr;</a>
-        </article>
-      </div>
-    </div>
-  </section>
-
-  <!-- Interactive 5-Tab Syntax Workbench -->
-  <section class="section-band pure">
-    <div class="wrap">
-      <div class="section-header">
-        <div class="section-index">01 / Syntax</div>
+  <main class="shell">
+    <header class="topbar">
+      <div class="brand">
+        <img src="../../docs/assets/izel_icon.png" alt="Izel" class="logo" onerror="this.style.display='none'" />
         <div>
-          <h2 class="section-title">Inspect real Izel programs and compiler traces</h2>
-          <p class="section-lead">
-            Explore five core pillars of Izel v0.7.0—from zero-cost proof witnesses and lexical effects to deterministic zones, 4&times;YMM SIMD, and Stage-3 self-hosting.
-          </p>
+          <h1>Izel Playground</h1>
+          <p class="subtitle">In-browser WASM compiler frontend &amp; interpreter</p>
         </div>
       </div>
+      <label class="preset-picker">
+        <span>Example</span>
+        <select id="preset">
+          <option value="hello">Hello World</option>
+          <option value="collections">Collections (Vec)</option>
+          <option value="witness">Proof Witness</option>
+          <option value="fibonacci">Recursive Fibonacci</option>
+          <option value="zone_arena">Zone Arena Telemetry</option>
+          <option value="shapes_ward">Wards &amp; Shapes</option>
+          <option value="std_path">Path Inspection (std/path)</option>
+          <option value="std_hash">Deterministic Hashing (std/hash)</option>
+          <option value="std_json">JSON Parsing (std/json)</option>
+          <option value="std_bytes">Byte &amp; Hex Utilities (std/bytes)</option>
+          <option value="std_csv">CSV Parsing (std/csv)</option>
+          <option value="std_base64">Base64 Codec (std/base64)</option>
+          <option value="std_url">URL &amp; Percent-Encoding (std/url)</option>
+          <option value="std_semver">SemVer 2.0.0 (std/semver)</option>
+          <option value="std_uuid">UUID RFC 9562 (std/uuid)</option>
+          <option value="std_toml">TOML v1.0 (std/toml)</option>
+          <option value="std_glob">Glob Matching (std/glob)</option>
+          <option value="std_datetime">Date &amp; Time RFC 3339 (std/datetime)</option>
+          <option value="std_ip">IP &amp; CIDR Validation (std/ip)</option>
+          <option value="std_regex">Regex Engine (std/regex)</option>
+          <option value="std_crypto">Crypto &amp; SHA-256 (std/crypto)</option>
+          <option value="std_args">CLI Arguments (std/args)</option>
+          <option value="std_process">OS Process Control (std/process)</option>
+          <option value="std_net">TCP &amp; UDP Networking (std/net)</option>
+          <option value="std_sync">Atomics, Mutex &amp; Channels (std/sync)</option>
+          <option value="std_thread">OS Threading &amp; Workers (std/thread)</option>
+        </select>
+      </label>
+    </header>
+    <textarea id="source" spellcheck="false">draw std/io
 
-      <div class="workbench">
-        <div class="workbench-tabs">
-          <div class="tab-group">
-            <button class="wb-tab active" type="button" data-tab="witness">Proof Witnesses</button>
-            <button class="wb-tab" type="button" data-tab="effects">Algebraic Effects</button>
-            <button class="wb-tab" type="button" data-tab="zones">Zone Arenas</button>
-            <button class="wb-tab" type="button" data-tab="simd">4&times;YMM SIMD</button>
-            <button class="wb-tab" type="button" data-tab="stage3">Stage-3 Self-Host</button>
-          </div>
-          <a id="wb-open" class="wb-open-link" href="playground/?preset=witness">
-            <img src="assets/icon_playground.png" alt="" width="16" height="16">
-            <span>Open in Playground &rarr;</span>
-          </a>
-        </div>
-        <div class="workbench-panes">
-          <div class="wb-code-pane"><pre><code id="wb-code"></code></pre></div>
-          <div class="wb-trace-pane">
-            <div>
-              <div class="wb-trace-label">Compiler Pipeline &amp; Output</div>
-              <pre id="wb-trace"></pre>
-            </div>
-            <p id="wb-note" class="wb-note"></p>
-          </div>
-        </div>
-      </div>
-      <script id="wb-data" type="application/json">{"witness": {"preset": "witness", "code": "draw std/io\n\n// Zero-cost proof-carrying witness verified at compile time\nshape PositiveGroup {}\n\n@proof forge prove_positive_group(travelers: i32) -> Witness<PositiveGroup> {\n    Witness::<PositiveGroup>::new()\n}\n\nforge per_person_budget(total_cost: i32, travelers: i32, _ok: Witness<PositiveGroup>) -> i32 {\n    let with_buffer = total_cost + (total_cost * 15) / 100\n    give (with_buffer + travelers - 1) / travelers\n}\n\nforge main() -> int {\n    let proof = prove_positive_group(4)\n    println_int(per_person_budget(4540, 4, proof))\n    give 0\n}", "trace": "$ izelc 010_trip_budget_optimizer.iz --run\n[lex/parse]  0 errors\n[typecheck]  Witness<PositiveGroup> verified at call site\n[borrow/mir] 0 borrow violations\n[llvm-17]    emitted native code (0 bytes runtime witness overhead)\n--- stdout ---\n1306", "note": "Witness<T> tokens are erased before LLVM codegen. Invariants are proved once and carried statically through the type system."}, "effects": {"preset": "hello", "code": "draw std/io\n\neffect Logger {\n    forge log(msg: str)\n}\n\nforge compute(x: i32) -> i32 ! Logger {\n    perform Logger::log(\"computing metric\")\n    give x * 2\n}\n\nforge main() -> int {\n    handle compute(21) with {\n        Logger::log(msg) => println(msg)\n    }\n    give 0\n}", "trace": "$ izelc effects.iz --run\n[typecheck]  effect row ! Logger discharged by handle block\n[borrow/mir] handler continuation verified\n[llvm-17]    native execution completed (exit 0)\n--- stdout ---\ncomputing metric", "note": "Side effects are tracked in function signatures (! Effect) and handled lexically without hidden global state or exception unwinding."}, "zones": {"preset": "collections", "code": "draw std/io\n\n// Deterministic region-scoped zone arena \u2014 zero GC pauses\nforge main() -> int {\n    let ~alerts = 0\n    zone render_frame {\n        let cpu_pct = 48\n        let mem_pct = 74\n        let disk_pct = 89\n        given disk_pct >= 85 {\n            alerts = alerts + 2\n        }\n        given mem_pct >= 60 {\n            alerts = alerts + 1\n        }\n    }\n    println_int(alerts)\n    give 0\n}", "trace": "$ izelc 033_terminal_dashboard_gui.iz --run\n[borrow/mir] zone render_frame region lifetime checked (no escaping refs)\n[llvm-17]    O(1) region bump reset at zone exit\n--- stdout ---\n3", "note": "Zone blocks allocate from a deterministic arena that resets in O(1) upon lexical exit with compile-time escape checking."}, "simd": {"preset": "fibonacci", "code": "// 4xYMM (256-bit AVX2) unrolled f64 dot product & 1D convolution\n// Built into izel_codegen with exact scalar tail loop for arbitrary N\nforge main() -> int {\n    // Compiled directly to vfmadd231pd + exact scalar remainder loop\n    // Benchmarked at 0.25 ms vs C -O3 (0.31 ms) and Rust (0.28 ms)\n    give 0\n}", "trace": "$ izelc simd_bench.iz --release --run\n[opt/mir]    vectorized 4xYMM AVX2 inner loop + exact tail loop\n[llvm-17]    vfmadd231pd x4 unroll emitted\n--- benchmark ---\nIzel v0.7.0:  0.25 ms  (1.24x faster than C -O3)\nRust 1.84:    0.28 ms\nC (gcc -O3):  0.31 ms", "note": "Native LLVM 17 SIMD lowering with 4xYMM unrolling and a verified scalar tail loop (fixed & JIT-tested in v0.5.1)."}, "stage3": {"preset": "witness", "code": "// Stage-3 Self-Hosted Compiler (compiler/izelc.iz \u2014 2,956 lines)\n// Compiles itself to identical LLVM IR across Stage-3, Stage-4, and Stage-5:\n//   stage3.ll == stage4.ll == stage5.ll\n//   SHA-256: 45a4788e1e547d3e3369c08423e4941594eedeacd0ba5d1b1c53a3989ed37738\n//\n// Supports 64-bit decimal, 0x hex, 0b binary, _ separators, full operator\n// precedence, recursive else-given ladders, and chained .field[idx] mutation.", "trace": "$ bash tools/bootstrap/stage3_suite.sh\n[stage3] izelc_stage3 compiled compiler/izelc.iz -> stage4.ll\n[stage4] izelc_stage4 compiled compiler/izelc.iz -> stage5.ll\n[verify] SHA-256 match: 45a4788e1e54...9ed37738 (EXACT FIXED POINT)\n[suite]  19 / 19 Stage-3 self-host tests PASSED", "note": "Izel's self-hosted compiler reaches a bit-for-bit LLVM IR fixed point and is gated on every PR in GitHub Actions CI."}}</script>
+forge main() -> int {
+    println("Hello from Izel playground")
+    give 0
+}</textarea>
+    <div class="actions">
+      <button id="run">Run (Ctrl/Cmd+Enter)</button>
+      <button id="inspect" class="secondary" type="button">Inspect AST</button>
+      <button id="reset" class="secondary" type="button">Reset</button>
     </div>
-  </section>
-
-  <!-- python.org-style 2-Column Latest News & IEPs Feed -->
-  <section class="section-band">
-    <div class="wrap">
-      <div class="feed-grid">
-        <div class="feed-panel">
-          <div class="feed-head">
-            <h3>Latest News &amp; Releases</h3>
-            <a class="quick-more" href="news/">All News &rarr;</a>
-          </div>
-          <ul class="feed-list">
-            <li>
-              <span class="feed-date">2026-12-12</span>
-              <span><span class="feed-tag">RELEASE</span><a href="news/#v0-7-0">Izel v0.7.0 released: IEP-007 Async Zones, Stage-3 flow/tide &amp; core compiler audit</a></span>
-            </li>
-            <li>
-              <span class="feed-date">2026-12-12</span>
-              <span><span class="feed-tag">SAMPLES</span><a href="examples/">All 100 sample applications rebuilt by hand &amp; verified 100/100 via JIT</a></span>
-            </li>
-            <li>
-              <span class="feed-date">2026-12-12</span>
-              <span><span class="feed-tag">RELEASE</span><a href="downloads/">Izel v0.5.1 released: Stage-3 64-bit literals, SIMD tail fix &amp; CI gate</a></span>
-            </li>
-            <li>
-              <span class="feed-date">2026-12-12</span>
-              <span><span class="feed-tag">RELEASE</span><a href="news/#v0-5-0">Izel v0.5.0: Complete Stage-3 self-hosted compiler &amp; 4&times;YMM AVX2 SIMD</a></span>
-            </li>
-            <li>
-              <span class="feed-date">2026-12-12</span>
-              <span><span class="feed-tag">BENCH</span><a href="#benchmarks">9-Language Showdown: Izel vs C, C++, Rust, Go, Java, Node, Python</a></span>
-            </li>
-            <li>
-              <span class="feed-date">2026-12-12</span>
-              <span><span class="feed-tag">PAPER</span><a href="papers/Izel_Technical_Monograph_v0.4.0.pdf" target="_blank" rel="noopener">Izel Technical Monograph v0.4.0 published (PDF &amp; DOCX)</a></span>
-            </li>
-          </ul>
-        </div>
-
-        <div class="feed-panel">
-          <div class="feed-head">
-            <h3>Active Roadmap &amp; IEPs</h3>
-            <a class="quick-more" href="community/#ieps">IEP Index &rarr;</a>
-          </div>
-          <ul class="feed-list">
-            <li>
-              <span class="feed-date">IEP-001</span>
-              <span><span class="feed-tag">FINAL</span><a href="spec/">Lexical Algebraic Effect Rows &amp; Zero-Cost Handlers</a></span>
-            </li>
-            <li>
-              <span class="feed-date">IEP-002</span>
-              <span><span class="feed-tag">FINAL</span><a href="spec/">Proof-Carrying Witness&lt;T&gt; Erased Invariants</a></span>
-            </li>
-            <li>
-              <span class="feed-date">IEP-003</span>
-              <span><span class="feed-tag">FINAL</span><a href="spec/">Deterministic Region-Scoped Zone Memory Arenas</a></span>
-            </li>
-            <li>
-              <span class="feed-date">IEP-004</span>
-              <span><span class="feed-tag">FINAL</span><a href="about/#self-hosting">Stage-3 Fixed-Point Self-Hosting Bootstrap (2,956 LOC)</a></span>
-            </li>
-            <li>
-              <span class="feed-date">IEP-007</span>
-              <span><span class="feed-tag">FINAL</span><a href="news/#v0-7-0">Cooperative Async Effect Scheduler &amp; Structured Concurrency Zones</a></span>
-            </li>
-          </ul>
-        </div>
-      </div>
-    </div>
-  </section>
-
-  <!-- Three Core Mechanisms (Glacial Monograph Blender Plates) -->
-  <section class="section-band pure">
-    <div class="wrap">
-      <div class="section-header">
-        <div class="section-index">02 / Pillars</div>
-        <div>
-          <h2 class="section-title">Three mechanisms, one coherent type system</h2>
-          <p class="section-lead">
-            Every design choice in Izel eliminates a class of runtime uncertainty—hidden side effects, unchecked invariants, and unpredictable garbage-collection pauses.
-          </p>
-        </div>
-      </div>
-
-      <div class="spread">
-        <div class="spread-copy">
-          <div class="spread-kicker">Pillar 01 &middot; Algebraic Effects</div>
-          <h3>Track every side effect in the function signature</h3>
-          <p>Functions declare what effects they perform (<code>! IO</code>, <code>! Logger</code>, <code>! Fail</code>). Callers discharge effects lexically with <code>handle ... with</code> blocks—enabling deterministic testing and clean dependency injection without monad transformers.</p>
-          <a class="quick-more" href="docs/#effects">Read Effects in The Book &rarr;</a>
-        </div>
-        <div class="spread-media">
-          <img src="assets/plate_effects.png" alt="Architectural Blender plate illustrating Izel Algebraic Effect gates">
-        </div>
-      </div>
-
-      <div class="spread reverse">
-        <div class="spread-copy">
-          <div class="spread-kicker">Pillar 02 &middot; Proof Witnesses</div>
-          <h3>Verify invariants once, erase them before codegen</h3>
-          <p><code>@proof forge</code> functions mint zero-sized <code>Witness&lt;T&gt;</code> tokens proving domain invariants (such as positive divisors, bounded indices, or liquidity covenants). Downstream code requires the witness statically with zero runtime bytes or branches.</p>
-          <a class="quick-more" href="docs/#witnesses">Read Witnesses in The Book &rarr;</a>
-        </div>
-        <div class="spread-media">
-          <img src="assets/plate_witness.png" alt="Architectural Blender plate illustrating Izel Proof Witness keystone lock">
-        </div>
-      </div>
-
-      <div class="spread">
-        <div class="spread-copy">
-          <div class="spread-kicker">Pillar 03 &middot; Deterministic Zones</div>
-          <h3>O(1) arena lifetimes checked by the borrow checker</h3>
-          <p>Wrap high-churn allocations inside <code>zone frame { ... }</code> blocks. Memory is bump-allocated and reclaimed in constant time when the lexical scope closes, while the borrow checker statically prevents references from escaping.</p>
-          <a class="quick-more" href="docs/#zones">Read Zones in The Book &rarr;</a>
-        </div>
-        <div class="spread-media">
-          <img src="assets/plate_zones.png" alt="Architectural Blender plate illustrating Izel deterministic Zone memory arena">
-        </div>
-      </div>
-    </div>
-  </section>
-
-  <!-- Use Izel For (python.org Use Cases section) -->
-  <section class="section-band recessed">
-    <div class="wrap">
-      <div class="section-header">
-        <div class="section-index">03 / Applications</div>
-        <div>
-          <h2 class="section-title">Use Izel for&hellip;</h2>
-          <p class="section-lead">
-            From self-hosted compilers and AVX2 numerical kernels to deterministic operations dashboards and WebAssembly modules.
-          </p>
-        </div>
-      </div>
-      <div class="use-cases-grid">
-        <article class="use-card">
-          <h3>Systems &amp; Compilers</h3>
-          <p>Ahead-of-time native LLVM 17 binaries with zero GC pauses, explicit ownership, and a 2,956-line self-hosted Stage-3 compiler.</p>
-          <div class="pill-row"><span class="pill">izelc</span><span class="pill">LLVM 17</span><span class="pill">Stage-3</span></div>
-        </article>
-        <article class="use-card">
-          <h3>Quantitative &amp; FinTech</h3>
-          <p>Exact integer basis-point arithmetic and proof-carrying covenants for risk engines, portfolio rebalancing, and margin guards.</p>
-          <div class="pill-row"><span class="pill">Witness&lt;T&gt;</span><span class="pill">BPS Math</span><span class="pill">Zero Drift</span></div>
-        </article>
-        <article class="use-card">
-          <h3>Numerical &amp; SIMD Kernels</h3>
-          <p>4&times;YMM AVX2 vectorized dot products and 1D convolutions with verified scalar remainder loops outperforming C -O3 on tight kernels.</p>
-          <div class="pill-row"><span class="pill">AVX2</span><span class="pill">4&times;YMM</span><span class="pill">f64</span></div>
-        </article>
-        <article class="use-card">
-          <h3>Operations &amp; Telemetry</h3>
-          <p>Real-time terminal dashboards, IoT sensor watchdogs, SLA burn-rate monitors, and predictive maintenance schedulers.</p>
-          <div class="pill-row"><span class="pill">Zone Arenas</span><span class="pill">O(1) Reset</span><span class="pill">CLI</span></div>
-        </article>
-        <article class="use-card">
-          <h3>Simulation &amp; Games</h3>
-          <p>Deterministic LCG simulations, hypergeometric probability engines, combat DPS loops, and frame-scoped zone memory.</p>
-          <div class="pill-row"><span class="pill">Deterministic</span><span class="pill">Zero Pause</span><span class="pill">Frame Zones</span></div>
-        </article>
-        <article class="use-card">
-          <h3>Browser &amp; WebAssembly</h3>
-          <p>Compile and execute Izel directly in the browser via the official WebAssembly playground with zero server round-trips.</p>
-          <div class="pill-row"><span class="pill">WASM</span><span class="pill">Browser REPL</span><span class="pill">Instant</span></div>
-        </article>
-      </div>
-    </div>
-  </section>
-
-  <!-- 9-Language Benchmarks & Self-Hosting Verification -->
-  <section class="section-band pure" id="benchmarks">
-    <div class="wrap">
-      <div class="section-header">
-        <div class="section-index">04 / Verification</div>
-        <div>
-          <h2 class="section-title">9-Language Showdown &amp; Stage-3 Fixed Point</h2>
-          <p class="section-lead">
-            Measured native LLVM 17 performance alongside bit-for-bit reproducible Stage-3 &rarr; Stage-4 &rarr; Stage-5 self-hosting verified on every CI commit.
-          </p>
-        </div>
-      </div>
-
-      <div class="hero-plate-wrap" style="margin-bottom:32px;">
-        <img src="assets/benchmark_chart.png" alt="Izel 9-Language Showdown Benchmark Chart comparing Izel against C, C++, Rust, Go, Java, Node.js, and Python">
-        <div class="plate-caption">
-          <span>FIG. 04 &mdash; 9-LANGUAGE NATIVE BENCHMARK SHOWDOWN</span>
-          <span>LLVM 17 AOT &middot; 4&times;YMM SIMD &middot; ZERO GC</span>
-        </div>
-      </div>
-
-      <div class="download-grid">
-        <article class="download-card featured">
-          <div class="quick-kicker">Fixed-Point Bootstrap</div>
-          <h3>Stage-3 == Stage-4 == Stage-5</h3>
-          <p style="margin:0;color:var(--ink-soft);font-size:0.9rem;"><code>compiler/izelc.iz</code> (2,956 lines, 2,345 statements) compiles itself to bit-identical LLVM IR with SHA-256 <code>45a4788e1e54&hellip;9ed37738</code>.</p>
-        </article>
-        <article class="download-card">
-          <div class="quick-kicker">Exhaustive Test Coverage</div>
-          <h3>28,087 / 28,087 (100.0%)</h3>
-          <p style="margin:0;color:var(--ink-soft);font-size:0.9rem;">Every single executable line across all 22 Rust compiler crates is verified at 100.00% LCOV coverage with zero Clippy warnings.</p>
-        </article>
-        <article class="download-card">
-          <div class="quick-kicker">Cross-Platform CI</div>
-          <h3>Linux &middot; macOS &middot; Windows</h3>
-          <p style="margin:0;color:var(--ink-soft);font-size:0.9rem;">Automated GitHub Actions pipelines run <code>lint-and-test</code>, <code>coverage</code>, <code>self-host-stage3</code>, and 3-OS release packaging.</p>
-        </article>
-      </div>
-    </div>
-  </section>
+    <pre id="output">Loading WebAssembly compiler...</pre>
   </main>
-  <footer class="colophon">
-    <div class="colophon-inner">
-      <div class="sitemap-grid">
-        <div class="colophon-left">
-          <img src="assets/izel_icon.png" alt="" width="28" height="28">
-          <div>
-            <strong>Izel Programming Language</strong>
-            <p>Ahead-of-time compiled systems language combining algebraic effects, proof-carrying witnesses, and deterministic zone memory on LLVM 17.</p>
-          </div>
-        </div>
-        <div class="sitemap-col">
-          <h4>About</h4>
-          <ul>
-            <li><a href="about/">Language Overview</a></li>
-            <li><a href="about/#architecture">22-Crate Architecture</a></li>
-            <li><a href="about/#self-hosting">Stage-3 Self-Hosting</a></li>
-            <li><a href="about/#monographs">Technical Monographs</a></li>
-          </ul>
-        </div>
-        <div class="sitemap-col">
-          <h4>Downloads</h4>
-          <ul>
-            <li><a href="downloads/">All Releases (v0.24.0)</a></li>
-            <li><a href="https://github.com/VoxDroid/izel/releases/latest/download/izel-linux-x86_64.tar.gz">Linux x86_64</a></li>
-            <li><a href="https://github.com/VoxDroid/izel/releases/latest/download/izel-macos-aarch64.tar.gz">macOS Apple Silicon</a></li>
-            <li><a href="https://github.com/VoxDroid/izel/releases/latest/download/izel-windows-x86_64.zip">Windows x86_64</a></li>
-            <li><a href="https://github.com/VoxDroid/izel/releases/latest/download/SHA256SUMS.txt">SHA256SUMS</a></li>
-          </ul>
-        </div>
-        <div class="sitemap-col">
-          <h4>Documentation</h4>
-          <ul>
-            <li><a href="docs/">The Izel Book</a></li>
-            <li><a href="spec/">Language Specification</a></li>
-            <li><a href="examples/">100 Hand-Crafted Apps</a></li>
-            <li><a href="papers/Izel_Technical_Monograph_v0.4.0.pdf" target="_blank" rel="noopener">Monograph v0.4.0 (PDF)</a></li>
-            <li><a href="papers/Izel_Technical_Monograph_v0.4.0.docx" download>Monograph v0.4.0 (DOCX)</a></li>
-          </ul>
-        </div>
-        <div class="sitemap-col">
-          <h4>Community</h4>
-          <ul>
-            <li><a href="community/">Community Hub</a></li>
-            <li><a href="community/#ieps">IEP Index (Proposals)</a></li>
-            <li><a href="https://github.com/VoxDroid/izel/issues" target="_blank" rel="noopener">Issue Tracker</a></li>
-            <li><a href="https://github.com/VoxDroid/izel/pulls" target="_blank" rel="noopener">Pull Requests</a></li>
-          </ul>
-        </div>
-        <div class="sitemap-col">
-          <h4>Interactive</h4>
-          <ul>
-            <li><a href="playground/">WASM Playground</a></li>
-            <li><a href="news/">Release News</a></li>
-            <li><a href="index.html#benchmarks">9-Language Benchmarks</a></li>
-            <li><a href="https://github.com/VoxDroid/izel" target="_blank" rel="noopener">GitHub Repository</a></li>
-          </ul>
-        </div>
-      </div>
-      <div class="colophon-meta">
-        <span>MIT License</span>
-        <span>&middot;</span>
-        <span>Izel v0.24.0</span>
-        <span>&middot;</span>
-        <span>LLVM 17 Native &amp; WebAssembly</span>
-        <span>&middot;</span>
-        <span>100.0% LCOV Verified</span>
-        <span>&middot;</span>
-        <span>Glacial Monograph Portal</span>
-      </div>
-    </div>
-  </footer>
-  <script src="site.js"></script>
+  <script type="module" src="main.js"></script>
 </body>
 </html>
