@@ -1047,7 +1047,17 @@ impl Backend {
                                 | TokenKind::Draw
                                 | TokenKind::Bridge
                                 | TokenKind::Echo
-                                | TokenKind::Macro => {
+                                | TokenKind::Macro
+                                | TokenKind::Type
+                                | TokenKind::Static
+                                | TokenKind::Extern
+                                | TokenKind::Open
+                                | TokenKind::Hidden
+                                | TokenKind::Pkg
+                                | TokenKind::Pure
+                                | TokenKind::Sole
+                                | TokenKind::Flow
+                                | TokenKind::Comptime => {
                                     break;
                                 }
                                 _ => j += 1,
@@ -3948,12 +3958,10 @@ impl LanguageServer for Backend {
         let Some(source) = self.get_document(&uri).await else {
             return Ok(None);
         };
-        let line_utf16_len = source
-            .lines()
-            .nth(pos.line as usize)
-            .map(|l| l.encode_utf16().count() as u32)
-            .unwrap_or(0);
-        if pos.character > line_utf16_len {
+        let Some(line) = source.lines().nth(pos.line as usize) else {
+            return Ok(None);
+        };
+        if pos.character > line.encode_utf16().count() as u32 {
             return Ok(None);
         }
         let byte_off = Self::position_to_byte(&source, pos);
@@ -4134,12 +4142,12 @@ impl LanguageServer for Backend {
                 Position::new(line_idx as u32, start_col),
                 Position::new(line_idx as u32, end_col),
             );
-            let resolved = if let Some(mod_name) = mod_path.strip_prefix("std/") {
+            let clean_path = mod_path.strip_suffix(".iz").unwrap_or(&mod_path);
+            let resolved = if let Some(mod_name) = clean_path.strip_prefix("std/") {
                 Self::resolve_std_module_path(&roots, Some(&uri), mod_name)
             } else if let Ok(file_path) = uri.to_file_path() {
                 file_path.parent().and_then(|dir| {
-                    let stem = mod_path.strip_suffix(".iz").unwrap_or(&mod_path);
-                    let candidate = dir.join(format!("{stem}.iz"));
+                    let candidate = dir.join(format!("{clean_path}.iz"));
                     if candidate.is_file() {
                         Some(candidate)
                     } else {
@@ -6351,6 +6359,55 @@ forge main() -> int {
         assert_eq!(outgoing.len(), 1);
         assert_eq!(outgoing[0].to.name, "helper");
         assert_eq!(outgoing[0].from_ranges.len(), 2);
+
+        // 4b. Regression checks: std/datetime.iz suffix, bodyless forge before extern, past-EOF position
+        let edge_uri = Url::from_file_path(repo_root.join("examples/call_hier_edge.iz")).unwrap();
+        let edge_src = "draw std/datetime.iz\nforge decl_only() -> int\nextern \"C\" { forge c_fn() -> int; }\nforge real_fn() -> int { give helper(1) }";
+        backend
+            .did_open(DidOpenTextDocumentParams {
+                text_document: TextDocumentItem {
+                    uri: edge_uri.clone(),
+                    language_id: "izel".to_string(),
+                    version: 1,
+                    text: edge_src.to_string(),
+                },
+            })
+            .await;
+        let edge_links = backend
+            .document_link(DocumentLinkParams {
+                text_document: TextDocumentIdentifier {
+                    uri: edge_uri.clone(),
+                },
+                work_done_progress_params: WorkDoneProgressParams::default(),
+                partial_result_params: PartialResultParams::default(),
+            })
+            .await
+            .expect("edge document_link")
+            .expect("edge links");
+        assert_eq!(edge_links.len(), 1);
+        assert!(edge_links[0]
+            .target
+            .as_ref()
+            .unwrap()
+            .as_str()
+            .ends_with("std/datetime.iz"));
+        let edge_spans = Backend::extract_forge_spans(edge_src);
+        assert!(
+            !edge_spans.iter().any(|s| s.0 == "decl_only"),
+            "bodyless forge must not consume extern block"
+        );
+        assert!(edge_spans.iter().any(|s| s.0 == "real_fn"));
+        let past_eof = backend
+            .prepare_call_hierarchy(CallHierarchyPrepareParams {
+                text_document_position_params: TextDocumentPositionParams {
+                    text_document: TextDocumentIdentifier { uri: edge_uri },
+                    position: Position::new(99, 0),
+                },
+                work_done_progress_params: WorkDoneProgressParams::default(),
+            })
+            .await
+            .expect("past_eof prepare_call_hierarchy");
+        assert!(past_eof.is_none());
 
         // 5. Verify all 22 std/datetime & std/ip signatures are registered
         for sym in [
