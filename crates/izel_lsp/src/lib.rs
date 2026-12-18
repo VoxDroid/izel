@@ -1288,7 +1288,17 @@ impl Backend {
             let name = Self::source_slice(source, token).to_string();
 
             let prev_kind = Self::previous_significant_kind(&tokens, idx);
-            let decl_kind = Self::declaration_kind_from_prev(prev_kind);
+            let mut decl_kind = Self::declaration_kind_from_prev(prev_kind);
+            if decl_kind.is_none() && prev_kind == Some(TokenKind::Tilde) {
+                if let Some(tilde_idx) = (0..idx)
+                    .rev()
+                    .find(|&j| Self::is_significant_token(tokens[j].kind))
+                {
+                    if Self::previous_significant_kind(&tokens, tilde_idx) == Some(TokenKind::Let) {
+                        decl_kind = Some(DeclKind::Variable);
+                    }
+                }
+            }
             let is_definition = decl_kind.is_some();
             let range =
                 Self::range_from_bytes(source, token.span.lo.0 as usize, token.span.hi.0 as usize);
@@ -3170,24 +3180,52 @@ impl LanguageServer for Backend {
             return Ok(None);
         };
 
+        let source = {
+            let docs = self.documents.read().await;
+            docs.get(&uri).cloned().unwrap_or_default()
+        };
+        let tokens = Self::lex_tokens_with_source_id(&source, izel_span::SourceId(0));
+        let mut write_spans: HashSet<u32> = HashSet::new();
+        for (idx, token) in tokens.iter().enumerate() {
+            if token.kind != TokenKind::Ident {
+                continue;
+            }
+            let next_kind = tokens
+                .iter()
+                .skip(idx + 1)
+                .find(|t| Self::is_significant_token(t.kind))
+                .map(|t| t.kind);
+            if matches!(
+                next_kind,
+                Some(
+                    TokenKind::Equal
+                        | TokenKind::PlusEqual
+                        | TokenKind::MinusEqual
+                        | TokenKind::StarEqual
+                        | TokenKind::SlashEqual
+                        | TokenKind::PercentEqual
+                )
+            ) {
+                write_spans.insert(token.span.lo.0);
+            }
+        }
+
         let highlights =
             Self::find_references(std::slice::from_ref(current_document), &symbol, true)
                 .into_iter()
                 .map(|(_, occ)| DocumentHighlight {
                     range: occ.range,
-                    kind: Some(if occ.is_definition {
-                        DocumentHighlightKind::WRITE
-                    } else {
-                        DocumentHighlightKind::READ
-                    }),
+                    kind: Some(
+                        if occ.is_definition || write_spans.contains(&occ.span.lo.0) {
+                            DocumentHighlightKind::WRITE
+                        } else {
+                            DocumentHighlightKind::READ
+                        },
+                    ),
                 })
                 .collect::<Vec<_>>();
 
-        if highlights.is_empty() {
-            Ok(None)
-        } else {
-            Ok(Some(highlights))
-        }
+        Ok(Some(highlights))
     }
 
     async fn folding_range(&self, params: FoldingRangeParams) -> Result<Option<Vec<FoldingRange>>> {
@@ -4987,11 +5025,15 @@ forge parse_url(u: str) -> int { give 0 }
         let source = "\
 // Header line 1
 // Header line 2
+
+// Separated comment
 /~ Block comment
    line 2 ~/
 forge compute(v: int) -> int {
-    let total = v + 1;
-    given total > 0 {
+    let ~total = v + 1;
+    total = total + 2;
+    total += 3;
+    given total == 6 {
         give total;
     }
     give 0;
@@ -5007,7 +5049,7 @@ forge main() -> int {
             .upsert_document(uri.clone(), source.to_string())
             .await;
 
-        // Folding ranges: contiguous line comments, block comment, and multi-line brace blocks
+        // Folding ranges: contiguous line comments, separated single-line comment, block comment, and multi-line brace blocks
         let folds = backend
             .folding_range(FoldingRangeParams {
                 text_document: TextDocumentIdentifier { uri: uri.clone() },
@@ -5020,14 +5062,14 @@ forge main() -> int {
         assert!(folds.iter().any(|f| f.start_line == 0
             && f.end_line == 1
             && f.kind == Some(FoldingRangeKind::Comment)));
-        assert!(folds.iter().any(|f| f.start_line == 2
-            && f.end_line == 3
-            && f.kind == Some(FoldingRangeKind::Comment)));
         assert!(folds.iter().any(|f| f.start_line == 4
-            && f.end_line == 10
-            && f.kind == Some(FoldingRangeKind::Region)));
+            && f.end_line == 5
+            && f.kind == Some(FoldingRangeKind::Comment)));
         assert!(folds.iter().any(|f| f.start_line == 6
-            && f.end_line == 8
+            && f.end_line == 14
+            && f.kind == Some(FoldingRangeKind::Region)));
+        assert!(folds.iter().any(|f| f.start_line == 10
+            && f.end_line == 12
             && f.kind == Some(FoldingRangeKind::Region)));
 
         // Missing URI returns None for folding_range and document_highlight
@@ -5043,13 +5085,41 @@ forge main() -> int {
             .await
             .expect("folding missing")
             .is_none());
+        assert!(backend
+            .document_highlight(DocumentHighlightParams {
+                text_document_position_params: TextDocumentPositionParams {
+                    text_document: TextDocumentIdentifier {
+                        uri: missing_uri.clone(),
+                    },
+                    position: Position::new(0, 0),
+                },
+                work_done_progress_params: Default::default(),
+                partial_result_params: Default::default(),
+            })
+            .await
+            .expect("highlight missing")
+            .is_none());
 
-        // Document highlight on `total` (line 5, col 9): 1 WRITE + 2 READ occurrences
+        // Non-symbol position (blank line 2) returns None for document_highlight
+        assert!(backend
+            .document_highlight(DocumentHighlightParams {
+                text_document_position_params: TextDocumentPositionParams {
+                    text_document: TextDocumentIdentifier { uri: uri.clone() },
+                    position: Position::new(2, 0),
+                },
+                work_done_progress_params: Default::default(),
+                partial_result_params: Default::default(),
+            })
+            .await
+            .expect("highlight blank")
+            .is_none());
+
+        // Document highlight on `total` (line 7, col 10): 3 WRITE (`let ~total`, `total =`, `total +=`) + 3 READ (`total + 2`, `total == 6`, `give total`)
         let highlights = backend
             .document_highlight(DocumentHighlightParams {
                 text_document_position_params: TextDocumentPositionParams {
                     text_document: TextDocumentIdentifier { uri: uri.clone() },
-                    position: Position::new(5, 9),
+                    position: Position::new(7, 10),
                 },
                 work_done_progress_params: Default::default(),
                 partial_result_params: Default::default(),
@@ -5057,20 +5127,24 @@ forge main() -> int {
             .await
             .expect("document_highlight")
             .expect("some highlights");
-        assert_eq!(highlights.len(), 3);
-        assert!(highlights
+        assert_eq!(highlights.len(), 6);
+        let write_count = highlights
             .iter()
-            .any(|h| h.kind == Some(DocumentHighlightKind::WRITE)));
-        assert!(highlights
+            .filter(|h| h.kind == Some(DocumentHighlightKind::WRITE))
+            .count();
+        let read_count = highlights
             .iter()
-            .any(|h| h.kind == Some(DocumentHighlightKind::READ)));
+            .filter(|h| h.kind == Some(DocumentHighlightKind::READ))
+            .count();
+        assert_eq!(write_count, 3);
+        assert_eq!(read_count, 3);
 
         // Hover on std/semver and std/uuid builtins
         let sv_hover = backend
             .hover(HoverParams {
                 text_document_position_params: TextDocumentPositionParams {
                     text_document: TextDocumentIdentifier { uri: uri.clone() },
-                    position: Position::new(13, 15),
+                    position: Position::new(17, 15),
                 },
                 work_done_progress_params: Default::default(),
             })
@@ -5084,7 +5158,7 @@ forge main() -> int {
             .hover(HoverParams {
                 text_document_position_params: TextDocumentPositionParams {
                     text_document: TextDocumentIdentifier { uri: uri.clone() },
-                    position: Position::new(14, 15),
+                    position: Position::new(18, 15),
                 },
                 work_done_progress_params: Default::default(),
             })

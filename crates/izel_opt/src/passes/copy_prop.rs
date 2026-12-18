@@ -52,6 +52,12 @@ impl CopyPropPass {
         }
         false
     }
+
+    fn invalidate_if_move(op: &Operand, copies: &mut HashMap<Local, Local>) {
+        if let Operand::Move(src) = op {
+            Self::invalidate(copies, *src);
+        }
+    }
 }
 
 impl Pass<MirBody> for CopyPropPass {
@@ -98,11 +104,14 @@ impl Pass<MirBody> for CopyPropPass {
                             }
                             Rvalue::Binary(_, lhs, rhs) => {
                                 changed |= Self::rewrite_operand(lhs, &copies);
+                                Self::invalidate_if_move(lhs, &mut copies);
                                 changed |= Self::rewrite_operand(rhs, &copies);
+                                Self::invalidate_if_move(rhs, &mut copies);
                                 Self::invalidate(&mut copies, dst);
                             }
                             Rvalue::Unary(_, op) => {
                                 changed |= Self::rewrite_operand(op, &copies);
+                                Self::invalidate_if_move(op, &mut copies);
                                 Self::invalidate(&mut copies, dst);
                             }
                             Rvalue::Ref(_, _) => {
@@ -116,6 +125,7 @@ impl Pass<MirBody> for CopyPropPass {
                     Instruction::Call(ret, _, args) => {
                         for arg in args.iter_mut() {
                             changed |= Self::rewrite_operand(arg, &copies);
+                            Self::invalidate_if_move(arg, &mut copies);
                         }
                         if let Some(dst) = ret {
                             Self::invalidate(&mut copies, *dst);
@@ -123,6 +133,7 @@ impl Pass<MirBody> for CopyPropPass {
                     }
                     Instruction::Assert(cond, _) => {
                         changed |= Self::rewrite_operand(cond, &copies);
+                        Self::invalidate_if_move(cond, &mut copies);
                     }
                     Instruction::StorageLive(l) | Instruction::StorageDead(l) => {
                         Self::invalidate(&mut copies, *l);
@@ -284,10 +295,20 @@ mod tests {
             Instruction::Phi(a, vec![(entry, a)]),
             Instruction::Assign(b, Rvalue::Use(Operand::Copy(a))),
             Instruction::Call(Some(a), "recompute".to_string(), vec![]),
+            // After Call(Some(a), ...), b -> a is invalidated so Copy(b) must stay b.
             Instruction::Assign(c, Rvalue::Use(Operand::Copy(b))),
             Instruction::StorageDead(b),
+            // After StorageDead(b), c -> b is invalidated so Copy(c) must stay c.
+            Instruction::Call(
+                None,
+                "after_storage_dead".to_string(),
+                vec![Operand::Copy(c)],
+            ),
+            Instruction::Assign(c, Rvalue::Use(Operand::Copy(a))),
             Instruction::ZoneEnter("z".to_string()),
             Instruction::ZoneExit("z".to_string()),
+            // After ZoneExit, c -> a is cleared so Copy(c) must stay c.
+            Instruction::Call(None, "after_zone_exit".to_string(), vec![Operand::Copy(c)]),
             Instruction::Assign(c, Rvalue::Use(Operand::Copy(a))),
         ]);
         body.blocks[entry].terminator = Some(Terminator::SwitchInt(
@@ -298,8 +319,71 @@ mod tests {
 
         assert!(CopyPropPass.run(&mut body));
         assert!(matches!(
+            body.blocks[entry].instructions[3],
+            Instruction::Assign(dst, Rvalue::Use(Operand::Copy(src))) if dst == c && src == b
+        ));
+        assert!(matches!(
+            &body.blocks[entry].instructions[5],
+            Instruction::Call(None, name, args)
+                if name == "after_storage_dead" && args == &vec![Operand::Copy(c)]
+        ));
+        assert!(matches!(
+            &body.blocks[entry].instructions[9],
+            Instruction::Call(None, name, args)
+                if name == "after_zone_exit" && args == &vec![Operand::Copy(c)]
+        ));
+        assert!(matches!(
             body.blocks[entry].terminator,
             Some(Terminator::SwitchInt(Operand::Copy(l), _, _)) if l == a
         ));
+    }
+
+    #[test]
+    fn invalidates_on_move_in_binary_unary_call_and_assert_and_handles_missing_local() {
+        let mut body = MirBody::new();
+        let entry = body.entry;
+        let a = add_local(&mut body, "a", Type::Prim(PrimType::I32));
+        let b = add_local(&mut body, "b", Type::Prim(PrimType::I32));
+        let out = add_local(&mut body, "out", Type::Prim(PrimType::I32));
+        let cond = add_local(&mut body, "cond", Type::Prim(PrimType::Bool));
+        let cond_copy = add_local(&mut body, "cond_copy", Type::Prim(PrimType::Bool));
+        let missing = Local(999);
+
+        body.blocks[entry].instructions.extend([
+            // Move in Call invalidates earlier alias even within the same argument list
+            Instruction::Assign(b, Rvalue::Use(Operand::Copy(a))),
+            Instruction::Call(
+                None,
+                "consume_pair".to_string(),
+                vec![Operand::Move(a), Operand::Copy(b)],
+            ),
+            // Move in Binary invalidates alias before RHS and subsequent uses
+            Instruction::Assign(b, Rvalue::Use(Operand::Copy(a))),
+            Instruction::Assign(
+                out,
+                Rvalue::Binary(BinOp::Add, Operand::Move(a), Operand::Copy(b)),
+            ),
+            // Move in Unary invalidates alias for subsequent uses
+            Instruction::Assign(b, Rvalue::Use(Operand::Copy(a))),
+            Instruction::Assign(out, Rvalue::Unary(UnOp::Neg, Operand::Move(a))),
+            Instruction::Call(None, "after_unary_move".to_string(), vec![Operand::Copy(b)]),
+            // Move in Assert invalidates alias for subsequent uses
+            Instruction::Assign(cond_copy, Rvalue::Use(Operand::Copy(cond))),
+            Instruction::Assert(Operand::Move(cond), "moved".to_string()),
+            Instruction::Call(
+                None,
+                "after_assert_move".to_string(),
+                vec![Operand::Copy(cond_copy)],
+            ),
+            // Out-of-bounds local ID hits same_type `_ => false` guard safely
+            Instruction::Assign(missing, Rvalue::Use(Operand::Copy(a))),
+            Instruction::Call(
+                None,
+                "after_missing".to_string(),
+                vec![Operand::Copy(missing)],
+            ),
+        ]);
+
+        assert!(!CopyPropPass.run(&mut body));
     }
 }

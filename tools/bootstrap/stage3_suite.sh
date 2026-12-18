@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Stage-3 Pure-Izel Self-Hosted Compiler Verification Suite (39/39 End-to-End Tests)
+# Stage-3 Pure-Izel Self-Hosted Compiler Verification Suite (42/42 End-to-End Tests)
 # Compiles and executes 41 standalone programs + 1 self-host fixed-point check (42/42) using ONLY izelc_stage3.
 set -euo pipefail
 
