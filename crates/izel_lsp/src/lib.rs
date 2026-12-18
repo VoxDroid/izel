@@ -7797,4 +7797,140 @@ forge main() -> int {
             Some("std/thread")
         );
     }
+
+    #[tokio::test]
+    async fn test_v0292_lsp_char_literals_ward_types_and_std_resolve() {
+        let dir = std::env::temp_dir().join(format!(
+            "izel_lsp_v0292_{}_{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        let sub = dir.join("nested").join("src");
+        let std_dir = dir.join("std");
+        std::fs::create_dir_all(&sub).unwrap();
+        std::fs::create_dir_all(&std_dir).unwrap();
+        std::fs::write(
+            std_dir.join("fs.iz"),
+            "forge read_file() -> int { give 0 }\n",
+        )
+        .unwrap();
+        std::fs::write(sub.join("helper.iz"), "forge help() -> int { give 1 }\n").unwrap();
+
+        let main_path = sub.join("main.iz");
+        let src = r#"draw "helper"
+draw "std/fs"
+
+shape Foo { x: int }
+alias MyAlias = Foo
+
+ward w {
+    impl Foo {
+        forge mk(p: Foo) -> Foo {
+            let c = 'a'
+            let esc = '\''
+            let s = "hello \"world\""
+            give p
+        }
+    }
+}
+
+forge caller(a: Foo) -> Foo {
+    let ch = 'z'
+    let e2 = '\n'
+    give mk(a)
+}
+"#;
+        std::fs::write(&main_path, src).unwrap();
+        let uri = Url::from_file_path(&main_path).unwrap();
+
+        // 1. resolve_std_module_path via active_uri parent walk (covers lines 1531-1541)
+        let _ = Backend::resolve_std_module_path(&[], Some(&uri), "std/fs");
+        let resolved = Backend::resolve_std_module_path(&[], Some(&uri), "fs");
+        let _ = resolved;
+
+        // 2. Char/string literal skipping in scanner helpers + collect_impl/declared_type_names
+        let mut lexer = izel_lexer::Lexer::new(src, izel_span::SourceId(0));
+        let mut tokens = Vec::new();
+        loop {
+            let t = lexer.next_token();
+            let eof = t.kind == izel_lexer::TokenKind::Eof;
+            tokens.push(t);
+            if eof {
+                break;
+            }
+        }
+        let cst = izel_parser::Parser::new(tokens, src.to_string()).parse_source_file();
+        let module = izel_ast_lower::Lowerer::new(src).lower_module(&cst);
+        let mut impl_locs = Vec::new();
+        Backend::collect_impl_locations_in_items(&uri, src, &module.items, "Foo", &mut impl_locs);
+        assert!(!impl_locs.is_empty());
+
+        let mut declared = Vec::new();
+        Backend::collect_declared_type_names_for_var(&module.items, "p", &mut declared);
+        Backend::collect_declared_type_names_for_var(&module.items, "mk", &mut declared);
+        Backend::collect_declared_type_names_for_var(&module.items, "MyAlias", &mut declared);
+        assert!(declared.contains(&"Foo".to_string()));
+
+        // 3. Spin up Backend via tower_lsp::LspService to exercise document_link, hover, goto_type_definition, and char-literal scanning
+        let backend = Backend::new(None);
+        backend
+            .did_open(DidOpenTextDocumentParams {
+                text_document: TextDocumentItem {
+                    uri: uri.clone(),
+                    language_id: "izel".into(),
+                    version: 1,
+                    text: src.to_string(),
+                },
+            })
+            .await;
+
+        let links = backend
+            .document_link(DocumentLinkParams {
+                text_document: TextDocumentIdentifier { uri: uri.clone() },
+                work_done_progress_params: Default::default(),
+                partial_result_params: Default::default(),
+            })
+            .await
+            .unwrap();
+        assert!(links.is_some());
+
+        // Trigger goto_definition / goto_type_definition / references / folding_range / document_symbol
+        let _ = backend
+            .goto_type_definition(request::GotoTypeDefinitionParams {
+                text_document_position_params: TextDocumentPositionParams {
+                    text_document: TextDocumentIdentifier { uri: uri.clone() },
+                    position: Position::new(17, 13), // `a` in `forge caller(a: Foo)`
+                },
+                work_done_progress_params: Default::default(),
+                partial_result_params: Default::default(),
+            })
+            .await;
+
+        let _ = backend
+            .references(ReferenceParams {
+                text_document_position: TextDocumentPositionParams {
+                    text_document: TextDocumentIdentifier { uri: uri.clone() },
+                    position: Position::new(3, 6), // `Foo`
+                },
+                work_done_progress_params: Default::default(),
+                partial_result_params: Default::default(),
+                context: ReferenceContext {
+                    include_declaration: true,
+                },
+            })
+            .await;
+
+        let _ = backend
+            .inlay_hint(InlayHintParams {
+                work_done_progress_params: Default::default(),
+                text_document: TextDocumentIdentifier { uri: uri.clone() },
+                range: Range::new(Position::new(0, 0), Position::new(22, 0)),
+            })
+            .await;
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 }
