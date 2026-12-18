@@ -350,6 +350,33 @@ forge main() -> i32 !io {
     give 0;
 }
 `,
+  v028_spec_freeze: `draw std/io
+draw std/semver
+
+@requires(n >= 0)
+@ensures(result >= 0)
+forge tri_sum(n: i32) -> i32 {
+    let ~acc = 0;
+    let ~i = 1;
+    while i <= n {
+        acc = acc + i;
+        i = i + 1;
+    }
+    give acc;
+}
+
+forge main() -> i32 !io {
+    let ~total = 0;
+    zone freeze_arena {
+        total = tri_sum(10);
+    }
+    given semver_is_valid("1.0.0-rc1") {
+        println("v0.28.0 izel-2026-v1.0-freeze verified");
+    }
+    println_int(total);
+    give 0;
+}
+`,
   v026_debug_lint: `draw std/io
 
 forge compute_sum(a: i32, b: i32) -> i32 {
