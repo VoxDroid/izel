@@ -391,6 +391,33 @@ forge main() -> i32 !io {
     give 0
 }
 `,
+,
+  v029_ultra_polish: `draw std/io
+
+// Izel v0.29.0: Scoped Zones + Contracts + Deterministic Loops
+@requires(limit > 0)
+@ensures(result >= 0)
+forge fib_iter(limit: i32) -> i32 {
+    let ~a = 0;
+    let ~b = 1;
+    let ~i = 0;
+    while i < limit {
+        let next = a + b;
+        a = b;
+        b = next;
+        i = i + 1;
+    }
+    give a;
+}
+
+forge main() -> i32 {
+    zone scratch {
+        let f10 = fib_iter(10);
+        println_int(f10);
+    }
+    give 0;
+}
+`
 };
 
 function formatResult(res) {
