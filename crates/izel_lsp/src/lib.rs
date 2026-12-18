@@ -912,6 +912,202 @@ const BUILTIN_STD_SIGNATURES: &[(&str, &str)] = &[
         "proc_run_ok",
         "forge proc_run_ok(cmd: str) -> bool (std/process)",
     ),
+    (
+        "fs_mkdir_all",
+        "forge fs_mkdir_all(path: str) -> int (std/fs)",
+    ),
+    (
+        "fs_remove_dir_all",
+        "forge fs_remove_dir_all(path: str) -> int (std/fs)",
+    ),
+    (
+        "fs_rename",
+        "forge fs_rename(from: str, to: str) -> int (std/fs)",
+    ),
+    (
+        "fs_copy",
+        "forge fs_copy(from: str, to: str) -> i64 (std/fs)",
+    ),
+    (
+        "fs_file_size",
+        "forge fs_file_size(path: str) -> i64 (std/fs)",
+    ),
+    (
+        "fs_is_dir",
+        "forge fs_is_dir(path: str) -> bool (std/fs)",
+    ),
+    (
+        "fs_is_file",
+        "forge fs_is_file(path: str) -> bool (std/fs)",
+    ),
+    (
+        "fs_mtime_secs",
+        "forge fs_mtime_secs(path: str) -> i64 (std/fs)",
+    ),
+    (
+        "fs_temp_dir",
+        "forge fs_temp_dir() -> str (std/fs)",
+    ),
+    (
+        "fs_free_str",
+        "forge fs_free_str(s: str) -> void (std/fs)",
+    ),
+    (
+        "fs_is_ok",
+        "forge fs_is_ok(code: int) -> bool (std/fs)",
+    ),
+    (
+        "net_tcp_listen",
+        "forge net_tcp_listen(addr: str) -> int (std/net)",
+    ),
+    (
+        "net_tcp_local_port",
+        "forge net_tcp_local_port(listener: int) -> int (std/net)",
+    ),
+    (
+        "net_tcp_accept",
+        "forge net_tcp_accept(listener: int, timeout_ms: int) -> int (std/net)",
+    ),
+    (
+        "net_tcp_connect",
+        "forge net_tcp_connect(addr: str, timeout_ms: int) -> int (std/net)",
+    ),
+    (
+        "net_tcp_connect_port",
+        "forge net_tcp_connect_port(host: str, port: int, timeout_ms: int) -> int (std/net)",
+    ),
+    (
+        "net_tcp_write",
+        "forge net_tcp_write(stream: int, data: str) -> int (std/net)",
+    ),
+    (
+        "net_tcp_read",
+        "forge net_tcp_read(stream: int, max_bytes: int, timeout_ms: int) -> str (std/net)",
+    ),
+    (
+        "net_tcp_close",
+        "forge net_tcp_close(handle: int) -> int (std/net)",
+    ),
+    (
+        "net_udp_bind",
+        "forge net_udp_bind(addr: str) -> int (std/net)",
+    ),
+    (
+        "net_udp_local_port",
+        "forge net_udp_local_port(sock: int) -> int (std/net)",
+    ),
+    (
+        "net_udp_send_to",
+        "forge net_udp_send_to(sock: int, addr: str, data: str) -> int (std/net)",
+    ),
+    (
+        "net_udp_send_to_port",
+        "forge net_udp_send_to_port(sock: int, host: str, port: int, data: str) -> int (std/net)",
+    ),
+    (
+        "net_udp_recv",
+        "forge net_udp_recv(sock: int, max_bytes: int, timeout_ms: int) -> str (std/net)",
+    ),
+    (
+        "net_udp_close",
+        "forge net_udp_close(sock: int) -> int (std/net)",
+    ),
+    (
+        "net_free_str",
+        "forge net_free_str(s: str) -> void (std/net)",
+    ),
+    (
+        "net_is_valid_port",
+        "forge net_is_valid_port(port: int) -> bool (std/net)",
+    ),
+    (
+        "net_is_ok",
+        "forge net_is_ok(code: int) -> bool (std/net)",
+    ),
+    (
+        "sync_atomic_new",
+        "forge sync_atomic_new(initial: i64) -> int (std/sync)",
+    ),
+    (
+        "sync_atomic_load",
+        "forge sync_atomic_load(handle: int) -> i64 (std/sync)",
+    ),
+    (
+        "sync_atomic_store",
+        "forge sync_atomic_store(handle: int, val: i64) -> int (std/sync)",
+    ),
+    (
+        "sync_atomic_fetch_add",
+        "forge sync_atomic_fetch_add(handle: int, delta: i64) -> i64 (std/sync)",
+    ),
+    (
+        "sync_atomic_cas",
+        "forge sync_atomic_cas(handle: int, expected: i64, desired: i64) -> bool (std/sync)",
+    ),
+    (
+        "sync_atomic_free",
+        "forge sync_atomic_free(handle: int) -> int (std/sync)",
+    ),
+    (
+        "sync_mutex_new",
+        "forge sync_mutex_new(initial: i64) -> int (std/sync)",
+    ),
+    (
+        "sync_mutex_get",
+        "forge sync_mutex_get(handle: int) -> i64 (std/sync)",
+    ),
+    (
+        "sync_mutex_set",
+        "forge sync_mutex_set(handle: int, val: i64) -> int (std/sync)",
+    ),
+    (
+        "sync_mutex_add",
+        "forge sync_mutex_add(handle: int, delta: i64) -> i64 (std/sync)",
+    ),
+    (
+        "sync_mutex_free",
+        "forge sync_mutex_free(handle: int) -> int (std/sync)",
+    ),
+    (
+        "sync_chan_new",
+        "forge sync_chan_new() -> int (std/sync)",
+    ),
+    (
+        "sync_chan_send",
+        "forge sync_chan_send(handle: int, val: i64) -> int (std/sync)",
+    ),
+    (
+        "sync_chan_recv",
+        "forge sync_chan_recv(handle: int, timeout_ms: int) -> i64 (std/sync)",
+    ),
+    (
+        "sync_chan_free",
+        "forge sync_chan_free(handle: int) -> int (std/sync)",
+    ),
+    (
+        "thread_available_parallelism",
+        "forge thread_available_parallelism() -> int (std/thread)",
+    ),
+    (
+        "thread_current_id",
+        "forge thread_current_id() -> i64 (std/thread)",
+    ),
+    (
+        "thread_yield",
+        "forge thread_yield() -> void (std/thread)",
+    ),
+    (
+        "thread_sleep_ms",
+        "forge thread_sleep_ms(ms: int) -> int (std/thread)",
+    ),
+    (
+        "thread_spawn_add",
+        "forge thread_spawn_add(atomic_handle: int, delta: i64, iterations: int) -> int (std/thread)",
+    ),
+    (
+        "thread_join",
+        "forge thread_join(handle: int) -> i64 (std/thread)",
+    ),
 ];
 
 #[derive(Debug)]
@@ -7406,5 +7602,82 @@ forge main() -> int {
             .expect("edit for uri2");
         assert_eq!(edits[0].range.start, Position::new(1, 12));
         assert_eq!(edits[0].new_text, "\ndraw std/process;");
+    }
+
+    #[test]
+    fn lsp_exposes_v025_fs_net_sync_thread_signatures_and_quick_fixes() {
+        let expected = [
+            "fs_mkdir_all",
+            "fs_remove_dir_all",
+            "fs_rename",
+            "fs_copy",
+            "fs_file_size",
+            "fs_is_dir",
+            "fs_is_file",
+            "fs_mtime_secs",
+            "fs_temp_dir",
+            "fs_free_str",
+            "fs_is_ok",
+            "net_tcp_listen",
+            "net_tcp_local_port",
+            "net_tcp_accept",
+            "net_tcp_connect",
+            "net_tcp_connect_port",
+            "net_tcp_write",
+            "net_tcp_read",
+            "net_tcp_close",
+            "net_udp_bind",
+            "net_udp_local_port",
+            "net_udp_send_to",
+            "net_udp_send_to_port",
+            "net_udp_recv",
+            "net_udp_close",
+            "net_free_str",
+            "net_is_valid_port",
+            "net_is_ok",
+            "sync_atomic_new",
+            "sync_atomic_load",
+            "sync_atomic_store",
+            "sync_atomic_fetch_add",
+            "sync_atomic_cas",
+            "sync_atomic_free",
+            "sync_mutex_new",
+            "sync_mutex_get",
+            "sync_mutex_set",
+            "sync_mutex_add",
+            "sync_mutex_free",
+            "sync_chan_new",
+            "sync_chan_send",
+            "sync_chan_recv",
+            "sync_chan_free",
+            "thread_available_parallelism",
+            "thread_current_id",
+            "thread_yield",
+            "thread_sleep_ms",
+            "thread_spawn_add",
+            "thread_join",
+        ];
+        for sym in expected {
+            assert!(
+                BUILTIN_STD_SIGNATURES.iter().any(|(n, _)| *n == sym),
+                "missing BUILTIN_STD_SIGNATURES entry: {sym}"
+            );
+        }
+        assert_eq!(
+            Backend::std_module_for_builtin("fs_mkdir_all"),
+            Some("std/fs")
+        );
+        assert_eq!(
+            Backend::std_module_for_builtin("net_tcp_listen"),
+            Some("std/net")
+        );
+        assert_eq!(
+            Backend::std_module_for_builtin("sync_atomic_new"),
+            Some("std/sync")
+        );
+        assert_eq!(
+            Backend::std_module_for_builtin("thread_spawn_add"),
+            Some("std/thread")
+        );
     }
 }
