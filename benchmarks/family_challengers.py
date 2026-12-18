@@ -7,6 +7,8 @@
 """
 
 import os
+import shutil
+HAS_NIM = shutil.which("nim") is not None
 import subprocess
 import tempfile
 from typing import Callable, Dict, Any
@@ -32,7 +34,9 @@ def _compile_go(tmp: str, name: str, code: str) -> str:
     return out
 
 
-def _compile_nim(tmp: str, name: str, code: str) -> str:
+def _compile_nim(tmp: str, name: str, code: str):
+    if not shutil.which('nim'):
+        return None
     src = os.path.join(tmp, f"{name}.nim")
     out = os.path.join(tmp, f"{name}_nim")
     cache = os.path.join(tmp, f"nimcache_{name}")
@@ -72,7 +76,8 @@ echo fib(32)
 """)
         results["fib32"]["cpp_gpp12_O3"] = run_timed([cpp_b], runs=7, expected_stdout=exp)
         results["fib32"]["go_1_19"] = run_timed([go_b], runs=7, expected_stdout=exp)
-        results["fib32"]["nim_1_6_release"] = run_timed([nim_b], runs=7, expected_stdout=exp)
+        if HAS_NIM:
+            results["fib32"]["nim_1_6_release"] = run_timed([nim_b], runs=7, expected_stdout=exp)
 
         # 02. loop_5m
         cpp_b = _compile_cpp(tmp, "loop5m", """
@@ -112,7 +117,8 @@ echo acc
 """)
         results["loop_5m"]["cpp_gpp12_O3"] = run_timed([cpp_b], runs=7, expected_stdout=exp)
         results["loop_5m"]["go_1_19"] = run_timed([go_b], runs=7, expected_stdout=exp)
-        results["loop_5m"]["nim_1_6_release"] = run_timed([nim_b], runs=7, expected_stdout=exp)
+        if HAS_NIM:
+            results["loop_5m"]["nim_1_6_release"] = run_timed([nim_b], runs=7, expected_stdout=exp)
 
         # 03. xorshift_10m == 64802528
         exp = results["xorshift_10m"]["expected"]
@@ -159,7 +165,8 @@ echo acc
 """)
         results["xorshift_10m"]["cpp_gpp12_O3"] = run_timed([cpp_b], runs=7, expected_stdout=exp)
         results["xorshift_10m"]["go_1_19"] = run_timed([go_b], runs=7, expected_stdout=exp)
-        results["xorshift_10m"]["nim_1_6_release"] = run_timed([nim_b], runs=7, expected_stdout=exp)
+        if HAS_NIM:
+            results["xorshift_10m"]["nim_1_6_release"] = run_timed([nim_b], runs=7, expected_stdout=exp)
 
         # 04. sieve_1m == 78498
         exp = results["sieve_1m"]["expected"]
@@ -216,7 +223,8 @@ echo cnt
 """)
         results["sieve_1m"]["cpp_gpp12_O3"] = run_timed([cpp_b], runs=7, expected_stdout=exp)
         results["sieve_1m"]["go_1_19"] = run_timed([go_b], runs=7, expected_stdout=exp)
-        results["sieve_1m"]["nim_1_6_release"] = run_timed([nim_b], runs=7, expected_stdout=exp)
+        if HAS_NIM:
+            results["sieve_1m"]["nim_1_6_release"] = run_timed([nim_b], runs=7, expected_stdout=exp)
 
         # 05. fp_sqrt_10m
         exp = results["fp_sqrt_10m"]["expected"]
@@ -249,7 +257,8 @@ echo fmt"{acc:.6f}"
 """)
         results["fp_sqrt_10m"]["cpp_gpp12_O3"] = run_timed([cpp_b], runs=7, expected_stdout=exp)
         results["fp_sqrt_10m"]["go_1_19"] = run_timed([go_b], runs=7, expected_stdout=exp)
-        results["fp_sqrt_10m"]["nim_1_6_release"] = run_timed([nim_b], runs=7, expected_stdout=exp)
+        if HAS_NIM:
+            results["fp_sqrt_10m"]["nim_1_6_release"] = run_timed([nim_b], runs=7, expected_stdout=exp)
 
         # 06. zone_arena_1m == 340768960
         exp = results["zone_arena_1m"]["expected"]
@@ -306,7 +315,8 @@ echo total
 """)
         results["zone_arena_1m"]["cpp_gpp12_O3"] = run_timed([cpp_b], runs=7, expected_stdout=exp)
         results["zone_arena_1m"]["go_1_19"] = run_timed([go_b], runs=5, expected_stdout=exp)
-        results["zone_arena_1m"]["nim_1_6_release"] = run_timed([nim_b], runs=5, expected_stdout=exp)
+        if HAS_NIM:
+            results["zone_arena_1m"]["nim_1_6_release"] = run_timed([nim_b], runs=5, expected_stdout=exp)
 
         # 07. simd_dot_4m
         exp = results["simd_dot_4m"]["expected"]
@@ -352,7 +362,8 @@ echo fmt"{acc:.6f}"
 """)
         results["simd_dot_4m"]["cpp_gpp12_O3"] = run_timed([cpp_b], runs=7, expected_stdout=exp)
         results["simd_dot_4m"]["go_1_19"] = run_timed([go_b], runs=7, expected_stdout=exp)
-        results["simd_dot_4m"]["nim_1_6_release"] = run_timed([nim_b], runs=7, expected_stdout=exp)
+        if HAS_NIM:
+            results["simd_dot_4m"]["nim_1_6_release"] = run_timed([nim_b], runs=7, expected_stdout=exp)
 
         # 08. selfhost_lexer_1mb == 380000
         exp = results["selfhost_lexer_1mb"]["expected"]
@@ -450,7 +461,8 @@ echo toks.len
 """)
         results["selfhost_lexer_1mb"]["cpp_gpp12_O3"] = run_timed([cpp_b], runs=7, expected_stdout=exp)
         results["selfhost_lexer_1mb"]["go_1_19"] = run_timed([go_b], runs=5, expected_stdout=exp)
-        results["selfhost_lexer_1mb"]["nim_1_6_release"] = run_timed([nim_b], runs=5, expected_stdout=exp)
+        if HAS_NIM:
+            results["selfhost_lexer_1mb"]["nim_1_6_release"] = run_timed([nim_b], runs=5, expected_stdout=exp)
 
         # 09. collatz_100k == 10753840
         exp = results["collatz_100k"]["expected"]
@@ -492,7 +504,8 @@ echo total
 """)
         results["collatz_100k"]["cpp_gpp12_O3"] = run_timed([cpp_b], runs=7, expected_stdout=exp)
         results["collatz_100k"]["go_1_19"] = run_timed([go_b], runs=7, expected_stdout=exp)
-        results["collatz_100k"]["nim_1_6_release"] = run_timed([nim_b], runs=7, expected_stdout=exp)
+        if HAS_NIM:
+            results["collatz_100k"]["nim_1_6_release"] = run_timed([nim_b], runs=7, expected_stdout=exp)
 
         # 10. stage3_selfhost_compile — compiler frontend -> IR/ASM/build speed
         p_cpp = os.path.join(tmp, "comp_prog.cpp")
@@ -528,7 +541,8 @@ echo total
             )
         results["stage3_selfhost_compile"]["cpp_gpp12_O3"] = run_timed(["g++", "-O3", "-S", p_cpp, "-o", p_cpp_s], runs=7)
         results["stage3_selfhost_compile"]["go_1_19"] = run_timed(["go", "build", "-a", "-o", p_go_o, p_go], runs=3)
-        results["stage3_selfhost_compile"]["nim_1_6_release"] = run_timed(
+        if HAS_NIM:
+            results["stage3_selfhost_compile"]["nim_1_6_release"] = run_timed(
             ["nim", "c", "--compileOnly", "--hints:off", "--warnings:off", f"--nimcache:{p_nim_c}", p_nim], runs=5
         )
 
@@ -557,7 +571,8 @@ echo trib(26)
 """)
         results["tribonacci_26"]["cpp_gpp12_O3"] = run_timed([cpp_b], runs=7, expected_stdout=exp)
         results["tribonacci_26"]["go_1_19"] = run_timed([go_b], runs=7, expected_stdout=exp)
-        results["tribonacci_26"]["nim_1_6_release"] = run_timed([nim_b], runs=7, expected_stdout=exp)
+        if HAS_NIM:
+            results["tribonacci_26"]["nim_1_6_release"] = run_timed([nim_b], runs=7, expected_stdout=exp)
 
         # 12. zone_tree_2m == 1427723612
         exp = results["zone_tree_2m"]["expected"]
@@ -611,7 +626,8 @@ echo cast[int32](acc)
 """)
         results["zone_tree_2m"]["cpp_gpp12_O3"] = run_timed([cpp_b], runs=5, expected_stdout=exp)
         results["zone_tree_2m"]["go_1_19"] = run_timed([go_b], runs=5, expected_stdout=exp)
-        results["zone_tree_2m"]["nim_1_6_release"] = run_timed([nim_b], runs=3, expected_stdout=exp)
+        if HAS_NIM:
+            results["zone_tree_2m"]["nim_1_6_release"] = run_timed([nim_b], runs=3, expected_stdout=exp)
 
         # 13. matmul_256_simd == 377487360.000000
         exp = results["matmul_256_simd"]["expected"]
@@ -676,7 +692,8 @@ echo fmt"{checksum:.6f}"
 """)
         results["matmul_256_simd"]["cpp_gpp12_O3"] = run_timed([cpp_b], runs=7, expected_stdout=exp)
         results["matmul_256_simd"]["go_1_19"] = run_timed([go_b], runs=7, expected_stdout=exp)
-        results["matmul_256_simd"]["nim_1_6_release"] = run_timed([nim_b], runs=7, expected_stdout=exp)
+        if HAS_NIM:
+            results["matmul_256_simd"]["nim_1_6_release"] = run_timed([nim_b], runs=7, expected_stdout=exp)
 
         # 14. conv1d_2m_simd == 170000000.000000
         exp = results["conv1d_2m_simd"]["expected"]
@@ -724,16 +741,18 @@ echo fmt"{acc:.6f}"
 """)
         results["conv1d_2m_simd"]["cpp_gpp12_O3"] = run_timed([cpp_b], runs=7, expected_stdout=exp)
         results["conv1d_2m_simd"]["go_1_19"] = run_timed([go_b], runs=7, expected_stdout=exp)
-        results["conv1d_2m_simd"]["nim_1_6_release"] = run_timed([nim_b], runs=7, expected_stdout=exp)
+        if HAS_NIM:
+            results["conv1d_2m_simd"]["nim_1_6_release"] = run_timed([nim_b], runs=7, expected_stdout=exp)
 
     # Record challenger toolchain versions
     from zig_d_challengers import _find_zig, run_zig_d_challengers
     sys_info = results.setdefault("system", {})
     sys_info["gpp"] = subprocess.check_output(["g++", "--version"], text=True).splitlines()[0].strip()
     sys_info["go"] = subprocess.check_output(["go", "version"], text=True).strip()
-    sys_info["nim"] = subprocess.check_output(["nim", "--version"], text=True).splitlines()[0].strip()
-    sys_info["zig"] = f"zig {subprocess.check_output([_find_zig(), 'version'], text=True).strip()}"
-    sys_info["ldc2"] = subprocess.check_output(["ldc2", "--version"], text=True).splitlines()[0].strip()
+    sys_info["nim"] = subprocess.check_output(["nim", "--version"], text=True).splitlines()[0].strip() if HAS_NIM else "not installed"
+    sys_info["zig"] = f"zig {subprocess.check_output([_find_zig(), 'version'], text=True).strip()}" if shutil.which("zig") else "not installed"
+    sys_info["ldc2"] = subprocess.check_output(["ldc2", "--version"], text=True).splitlines()[0].strip() if shutil.which("ldc2") else "not installed"
 
     # Run Zig 0.13 (-OReleaseFast) and D (ldc2 1.30 -O3 -release) across all 14 domains
-    run_zig_d_challengers(results, run_timed)
+    if shutil.which('zig') or shutil.which('ldc2'):
+        run_zig_d_challengers(results, run_timed)

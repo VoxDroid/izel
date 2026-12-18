@@ -500,3 +500,71 @@ impl DiagnosticBag {
         self.diagnostics.clear();
     }
 }
+
+#[cfg(test)]
+mod v029_coverage_tests {
+    use super::*;
+
+    #[test]
+    fn test_diagnostic_category_as_str_and_infer_error_code_all_branches() {
+        assert_eq!(DiagnosticCategory::Lexer.as_str(), "lexer");
+        assert_eq!(DiagnosticCategory::Parser.as_str(), "parser");
+        assert_eq!(DiagnosticCategory::Resolver.as_str(), "resolver");
+        assert_eq!(DiagnosticCategory::TypeChecker.as_str(), "typeck");
+        assert_eq!(DiagnosticCategory::BorrowChecker.as_str(), "borrow");
+        assert_eq!(DiagnosticCategory::Lint.as_str(), "lint");
+
+        assert_eq!(infer_error_code("use after move of x"), "E0401");
+        assert_eq!(infer_error_code("cannot borrow mutably"), "E0402");
+        assert_eq!(
+            infer_error_code("cannot assign to immutable binding"),
+            "E0403"
+        );
+        assert_eq!(infer_error_code("value escapes zone arena"), "E0404");
+        assert_eq!(infer_error_code("missing effect !io"), "E0307");
+        assert_eq!(infer_error_code("failed @requires contract"), "E0308");
+        assert_eq!(infer_error_code("missing refinement witness"), "E0309");
+        assert_eq!(infer_error_code("trait weave bound unsatisfied"), "E0310");
+        assert_eq!(infer_error_code("wrong argument arity"), "E0303");
+        assert_eq!(infer_error_code("invalid return give type"), "E0305");
+        assert_eq!(infer_error_code("unknown shape field"), "E0306");
+        assert_eq!(infer_error_code("invalid binary operator"), "E0304");
+        assert_eq!(infer_error_code("undefined symbol foo"), "E0302");
+        assert_eq!(infer_error_code("duplicate definition of bar"), "E0202");
+        assert_eq!(infer_error_code("unterminated string literal"), "E0001");
+        assert_eq!(infer_error_code("unexpected token }"), "E0101");
+        assert_eq!(infer_error_code("type mismatch"), "E0301");
+    }
+
+    #[test]
+    fn test_fixit_single_and_multi_and_diagnostic_builders() {
+        let sp = Span::new(
+            izel_span::BytePos(0),
+            izel_span::BytePos(4),
+            izel_span::SourceId(0),
+        );
+        let f1 = Fixit::single("Fix one", "W0001", sp, "let _x");
+        assert_eq!(f1.edits.len(), 1);
+        assert!(f1.is_preferred);
+        let f2 = Fixit::multi(
+            "Fix multi",
+            "W0002",
+            vec![
+                TextEdit {
+                    span: sp,
+                    replacement: "a".into(),
+                },
+                TextEdit {
+                    span: Span::new(
+                        izel_span::BytePos(5),
+                        izel_span::BytePos(8),
+                        izel_span::SourceId(0),
+                    ),
+                    replacement: "b".into(),
+                },
+            ],
+        );
+        assert_eq!(f2.edits.len(), 2);
+        assert_eq!(f2.code, "W0002");
+    }
+}

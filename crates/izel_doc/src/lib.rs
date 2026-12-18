@@ -237,3 +237,80 @@ impl DocGenerator {
         None
     }
 }
+
+#[cfg(test)]
+mod v029_coverage_tests {
+    use super::*;
+    use izel_span::Span;
+
+    #[test]
+    fn test_generate_html_and_all_item_kinds() {
+        let doc_attr = ast::Attribute {
+            name: "doc".to_string(),
+            args: vec![ast::Expr::Literal(ast::Literal::Str(
+                "Summary <tag> & \"quote\"\n- item one\n- item two\n```izel\nlet x = 1 < 2\n```\n# Subheading\n- trailing".to_string(),
+            ))],
+            span: Span::dummy(),
+        };
+        let other_attr = ast::Attribute {
+            name: "inline".to_string(),
+            args: vec![],
+            span: Span::dummy(),
+        };
+        let f = ast::Forge {
+            name: "compute".to_string(),
+            name_span: Span::dummy(),
+            visibility: ast::Visibility::Open,
+            is_flow: false,
+            generic_params: vec![],
+            params: vec![],
+            ret_type: ast::Type::Prim("i32".to_string()),
+            effects: vec![],
+            attributes: vec![doc_attr.clone(), other_attr],
+            requires: vec![],
+            ensures: vec![],
+            body: None,
+            span: Span::dummy(),
+        };
+        let s = ast::Shape {
+            name: "Vec2".to_string(),
+            visibility: ast::Visibility::Open,
+            generic_params: vec![],
+            fields: vec![],
+            attributes: vec![doc_attr],
+            invariants: vec![],
+            span: Span::dummy(),
+        };
+        let module = ast::Module {
+            items: vec![
+                ast::Item::Forge(f.clone()),
+                ast::Item::Shape(s),
+                ast::Item::Dual(ast::Dual {
+                    name: "MyDual".to_string(),
+                    visibility: ast::Visibility::Open,
+                    generic_params: vec![],
+                    items: vec![ast::Item::Forge(f.clone())],
+                    attributes: vec![],
+                    span: Span::dummy(),
+                }),
+                ast::Item::Ward(ast::Ward {
+                    name: "MyWard".to_string(),
+                    visibility: ast::Visibility::Open,
+                    items: vec![ast::Item::Forge(f)],
+                    attributes: vec![],
+                    span: Span::dummy(),
+                }),
+            ],
+        };
+        let mut gen = DocGenerator::default();
+        let html = gen.generate_html("Test <Doc> & \"API\"", &module);
+        assert!(html.contains("<!DOCTYPE html>"));
+        assert!(html.contains("Test &lt;Doc&gt; &amp; &quot;API&quot;"));
+        assert!(html.contains("compute"));
+        assert!(html.contains("Vec2"));
+        assert!(html.contains("MyDual"));
+        assert!(html.contains("MyWard"));
+        assert!(html.contains("<ul>"));
+        assert!(html.contains("<pre><code>"));
+    }
+}

@@ -179,7 +179,19 @@ pub fn render_lockfile(lock: &Lockfile) -> String {
 }
 
 fn validate_lockfile_rel_path(rel_path: &str, pkg_name: &str) -> Result<(), String> {
-    if rel_path.is_empty() || rel_path.contains('\0') || Path::new(rel_path).is_absolute() {
+    let p = Path::new(rel_path);
+    if rel_path.is_empty()
+        || rel_path.contains('\0')
+        || p.is_absolute()
+        || p.components().any(|c| {
+            matches!(
+                c,
+                std::path::Component::ParentDir
+                    | std::path::Component::RootDir
+                    | std::path::Component::Prefix(_)
+            )
+        })
+    {
         return Err(format!(
             "invalid relative path '{}' for package '{}'",
             rel_path, pkg_name
@@ -304,6 +316,12 @@ pub fn verify_project_lockfile(
     let lock_content =
         fs::read_to_string(&lock_path).map_err(|e| format!("failed to read Izel.lock: {}", e))?;
     let lock = parse_lockfile(&lock_content)?;
+    if require_lockfile && lock.version < 2 {
+        return Err(format!(
+            "Izel.lock version {} is below required v2 (run `izel lock` to upgrade with SHA-256 checksums)",
+            lock.version
+        ));
+    }
 
     let mut locked_by_name: BTreeMap<&str, &LockedPackage> = BTreeMap::new();
     for pkg in &lock.packages {

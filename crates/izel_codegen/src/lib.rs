@@ -879,12 +879,28 @@ pub unsafe extern "C" fn izel_rt_map_len(map_ptr: *const i32) -> i32 {
     })
 }
 
+#[no_mangle]
+pub extern "C" fn izel_runtime_abi_version() -> u32 {
+    1
+}
+
 pub extern "C" fn izel_rt_shape_alloc(field_count: i32) -> i32 {
     let count = usize::try_from(field_count).unwrap_or(0);
+    if count > 65_536 {
+        return 0;
+    }
+    let mut fields = Vec::new();
+    if fields.try_reserve_exact(count).is_err() {
+        return 0;
+    }
+    fields.resize(count, 0);
     RT_SHAPES.with(|shapes| {
         let mut shapes = shapes.borrow_mut();
-        shapes.push(vec![0; count]);
-        i32::try_from(shapes.len()).unwrap_or(i32::MAX)
+        if shapes.len() >= i32::MAX as usize {
+            return 0;
+        }
+        shapes.push(fields);
+        i32::try_from(shapes.len()).unwrap_or(0)
     })
 }
 
@@ -966,10 +982,10 @@ pub unsafe extern "C" fn izel_rt_zone_exit(_name: *const c_char) {
         let mut s = sched.borrow_mut();
         if let Some(mut frame) = s.frames.pop() {
             // Structured concurrency guarantee: drain all child tasks before leaving zone
-            let drained = frame.pending_tasks.len() as i32;
+            let drained = i32::try_from(frame.pending_tasks.len()).unwrap_or(i32::MAX);
             frame.pending_tasks.clear();
-            frame.completed += drained;
-            s.root_completed += frame.completed;
+            frame.completed = frame.completed.saturating_add(drained);
+            s.root_completed = s.root_completed.saturating_add(frame.completed);
         }
     });
 }
@@ -977,7 +993,7 @@ pub unsafe extern "C" fn izel_rt_zone_exit(_name: *const c_char) {
 pub extern "C" fn izel_rt_tide_spawn(task_id: i32) -> i32 {
     RT_ZONE_SCHEDULER.with(|sched| {
         let mut s = sched.borrow_mut();
-        s.next_handle += 1;
+        s.next_handle = s.next_handle.saturating_add(1);
         let handle = s.next_handle;
         if let Some(frame) = s.frames.last_mut() {
             frame.pending_tasks.push_back(task_id);
@@ -993,14 +1009,14 @@ pub extern "C" fn izel_rt_tide_yield() -> i32 {
         let mut s = sched.borrow_mut();
         if let Some(frame) = s.frames.last_mut() {
             if frame.pending_tasks.pop_front().is_some() {
-                frame.completed += 1;
+                frame.completed = frame.completed.saturating_add(1);
             }
-            frame.pending_tasks.len() as i32
+            i32::try_from(frame.pending_tasks.len()).unwrap_or(i32::MAX)
         } else {
             if s.root_tasks.pop_front().is_some() {
-                s.root_completed += 1;
+                s.root_completed = s.root_completed.saturating_add(1);
             }
-            s.root_tasks.len() as i32
+            i32::try_from(s.root_tasks.len()).unwrap_or(i32::MAX)
         }
     })
 }
@@ -1009,14 +1025,14 @@ pub extern "C" fn izel_rt_tide_join_all() -> i32 {
     RT_ZONE_SCHEDULER.with(|sched| {
         let mut s = sched.borrow_mut();
         if let Some(frame) = s.frames.last_mut() {
-            let drained = frame.pending_tasks.len() as i32;
+            let drained = i32::try_from(frame.pending_tasks.len()).unwrap_or(i32::MAX);
             frame.pending_tasks.clear();
-            frame.completed += drained;
+            frame.completed = frame.completed.saturating_add(drained);
             frame.completed
         } else {
-            let drained = s.root_tasks.len() as i32;
+            let drained = i32::try_from(s.root_tasks.len()).unwrap_or(i32::MAX);
             s.root_tasks.clear();
-            s.root_completed += drained;
+            s.root_completed = s.root_completed.saturating_add(drained);
             s.root_completed
         }
     })
@@ -3638,10 +3654,22 @@ impl<'ctx, 'a> Codegen<'ctx, 'a> {
                 function.add_attribute(inkwell::attributes::AttributeLoc::Return, noalias_attr);
                 let size = function.get_nth_param(0).unwrap().into_int_value();
                 let i64_ty = self.context.i64_type();
-                let size64 = if size.get_type().get_bit_width() < 64 {
-                    self.builder.build_int_z_extend(size, i64_ty, "malloc_sz")?
+                let zero_sz = size.get_type().const_zero();
+                let is_neg = self.builder.build_int_compare(
+                    inkwell::IntPredicate::SLT,
+                    size,
+                    zero_sz,
+                    "malloc_neg",
+                )?;
+                let clamped = self
+                    .builder
+                    .build_select(is_neg, zero_sz, size, "malloc_clamped")?
+                    .into_int_value();
+                let size64 = if clamped.get_type().get_bit_width() < 64 {
+                    self.builder
+                        .build_int_z_extend(clamped, i64_ty, "malloc_sz")?
                 } else {
-                    size
+                    clamped
                 };
                 let malloc = self.get_malloc()?;
                 let call = self
@@ -3666,10 +3694,22 @@ impl<'ctx, 'a> Codegen<'ctx, 'a> {
                     .module
                     .get_function("calloc")
                     .unwrap_or_else(|| self.module.add_function("calloc", fn_ty, None));
-                let size64 = if size.get_type().get_bit_width() < 64 {
-                    self.builder.build_int_z_extend(size, i64_ty, "calloc_sz")?
+                let zero_sz = size.get_type().const_zero();
+                let is_neg = self.builder.build_int_compare(
+                    inkwell::IntPredicate::SLT,
+                    size,
+                    zero_sz,
+                    "calloc_neg",
+                )?;
+                let clamped = self
+                    .builder
+                    .build_select(is_neg, zero_sz, size, "calloc_clamped")?
+                    .into_int_value();
+                let size64 = if clamped.get_type().get_bit_width() < 64 {
+                    self.builder
+                        .build_int_z_extend(clamped, i64_ty, "calloc_sz")?
                 } else {
-                    size
+                    clamped
                 };
                 let call = self.builder.build_call(
                     calloc_fn,
@@ -3914,13 +3954,28 @@ impl<'ctx, 'a> Codegen<'ctx, 'a> {
                     .build_load(i64_ty, cap_slot, "cap")?
                     .into_int_value();
                 let sz64 = self.builder.build_int_z_extend(size_i32, i64_ty, "sz64")?;
-                let next_off = self.builder.build_int_add(off, sz64, "next_off")?;
-                let overflow = self.builder.build_int_compare(
+                let sz_plus7 =
+                    self.builder
+                        .build_int_add(sz64, i64_ty.const_int(7, false), "sz_plus7")?;
+                let aligned_sz = self.builder.build_and(
+                    sz_plus7,
+                    i64_ty.const_int(!7u64, false),
+                    "aligned_sz",
+                )?;
+                let next_off = self.builder.build_int_add(off, aligned_sz, "next_off")?;
+                let wrapped = self.builder.build_int_compare(
+                    inkwell::IntPredicate::ULT,
+                    next_off,
+                    off,
+                    "za_wrap",
+                )?;
+                let gt_cap = self.builder.build_int_compare(
                     inkwell::IntPredicate::UGT,
                     next_off,
                     cap,
-                    "za_overflow",
+                    "za_gt_cap",
                 )?;
+                let overflow = self.builder.build_or(wrapped, gt_cap, "za_overflow")?;
                 let ok_bb = self.context.append_basic_block(function, "za_ok");
                 self.builder
                     .build_conditional_branch(overflow, oob_bb, ok_bb)?;
@@ -4101,15 +4156,32 @@ impl<'ctx, 'a> Codegen<'ctx, 'a> {
                 self.builder.build_return(Some(&sum))?;
             }
             "simd_f64_dot" => {
+                for p_idx in 0..2u32 {
+                    for attr_name in ["noalias", "readonly", "nocapture"] {
+                        let kind =
+                            inkwell::attributes::Attribute::get_named_enum_kind_id(attr_name);
+                        let attr = self.context.create_enum_attribute(kind, 0);
+                        function
+                            .add_attribute(inkwell::attributes::AttributeLoc::Param(p_idx), attr);
+                    }
+                }
                 let ptr_a = function.get_nth_param(0).unwrap().into_pointer_value();
                 let ptr_b = function.get_nth_param(1).unwrap().into_pointer_value();
                 let n_i32 = function.get_nth_param(2).unwrap().into_int_value();
                 let i64_ty = self.context.i64_type();
                 let i32_ty = self.context.i32_type();
                 let f64_ty = self.context.f64_type();
-                let v4f64 = f64_ty.vec_type(4);
+                let v8f64 = f64_ty.vec_type(8);
+                let fmuladd_v8 = self
+                    .module
+                    .get_function("llvm.fmuladd.v8f64")
+                    .unwrap_or_else(|| {
+                        let fn_ty =
+                            v8f64.fn_type(&[v8f64.into(), v8f64.into(), v8f64.into()], false);
+                        self.module.add_function("llvm.fmuladd.v8f64", fn_ty, None)
+                    });
                 let n = self.builder.build_int_s_extend(n_i32, i64_ty, "n64")?;
-                let zero_v = v4f64.const_zero();
+                let zero_v = v8f64.const_zero();
                 let entry_bb = self.builder.get_insert_block().unwrap();
                 let vec_cond_bb = self.context.append_basic_block(function, "dot.vcond");
                 let vec_body_bb = self.context.append_basic_block(function, "dot.vbody");
@@ -4121,22 +4193,22 @@ impl<'ctx, 'a> Codegen<'ctx, 'a> {
 
                 self.builder.position_at_end(vec_cond_bb);
                 let phi_k = self.builder.build_phi(i64_ty, "k")?;
-                let phi_a0 = self.builder.build_phi(v4f64, "a0")?;
-                let phi_a1 = self.builder.build_phi(v4f64, "a1")?;
-                let phi_a2 = self.builder.build_phi(v4f64, "a2")?;
-                let phi_a3 = self.builder.build_phi(v4f64, "a3")?;
+                let phi_a0 = self.builder.build_phi(v8f64, "a0")?;
+                let phi_a1 = self.builder.build_phi(v8f64, "a1")?;
+                let phi_a2 = self.builder.build_phi(v8f64, "a2")?;
+                let phi_a3 = self.builder.build_phi(v8f64, "a3")?;
                 phi_k.add_incoming(&[(&i64_ty.const_zero(), entry_bb)]);
                 phi_a0.add_incoming(&[(&zero_v, entry_bb)]);
                 phi_a1.add_incoming(&[(&zero_v, entry_bb)]);
                 phi_a2.add_incoming(&[(&zero_v, entry_bb)]);
                 phi_a3.add_incoming(&[(&zero_v, entry_bb)]);
                 let k_val = phi_k.as_basic_value().into_int_value();
-                let k16 = self
+                let k32 = self
                     .builder
-                    .build_int_add(k_val, i64_ty.const_int(16, false), "k16")?;
+                    .build_int_add(k_val, i64_ty.const_int(32, false), "k32")?;
                 let vcond =
                     self.builder
-                        .build_int_compare(inkwell::IntPredicate::SLE, k16, n, "vcond")?;
+                        .build_int_compare(inkwell::IntPredicate::SLE, k32, n, "vcond")?;
                 self.builder
                     .build_conditional_branch(vcond, vec_body_bb, reduce_bb)?;
 
@@ -4151,7 +4223,7 @@ impl<'ctx, 'a> Codegen<'ctx, 'a> {
                 for lane in 0..4u64 {
                     let off = self.builder.build_int_add(
                         k_val,
-                        i64_ty.const_int(lane * 4, false),
+                        i64_ty.const_int(lane * 8, false),
                         "off",
                     )?;
                     let pa = unsafe {
@@ -4162,21 +4234,24 @@ impl<'ctx, 'a> Codegen<'ctx, 'a> {
                         self.builder
                             .build_in_bounds_gep(f64_ty, ptr_b, &[off], "pb")?
                     };
-                    let va = self.builder.build_load(v4f64, pa, "va")?;
+                    let va = self.builder.build_load(v8f64, pa, "va")?;
                     let _ = va.as_instruction_value().unwrap().set_alignment(8);
-                    let vb = self.builder.build_load(v4f64, pb, "vb")?;
+                    let vb = self.builder.build_load(v8f64, pb, "vb")?;
                     let _ = vb.as_instruction_value().unwrap().set_alignment(8);
-                    let prod = self.builder.build_float_mul(
-                        va.into_vector_value(),
-                        vb.into_vector_value(),
-                        "vp",
-                    )?;
                     let sumv = self
                         .builder
-                        .build_float_add(cur_accs[lane as usize], prod, "vs")?;
+                        .build_call(
+                            fmuladd_v8,
+                            &[va.into(), vb.into(), cur_accs[lane as usize].into()],
+                            "vfma",
+                        )?
+                        .try_as_basic_value()
+                        .left()
+                        .unwrap()
+                        .into_vector_value();
                     next_accs.push(sumv);
                 }
-                phi_k.add_incoming(&[(&k16, vec_body_bb)]);
+                phi_k.add_incoming(&[(&k32, vec_body_bb)]);
                 phi_a0.add_incoming(&[(&next_accs[0], vec_body_bb)]);
                 phi_a1.add_incoming(&[(&next_accs[1], vec_body_bb)]);
                 phi_a2.add_incoming(&[(&next_accs[2], vec_body_bb)]);
@@ -4195,25 +4270,21 @@ impl<'ctx, 'a> Codegen<'ctx, 'a> {
                     "v23",
                 )?;
                 let vtot = self.builder.build_float_add(v01, v23, "vtot")?;
-                let e0 = self
-                    .builder
-                    .build_extract_element(vtot, i32_ty.const_int(0, false), "e0")?
-                    .into_float_value();
-                let e1 = self
-                    .builder
-                    .build_extract_element(vtot, i32_ty.const_int(1, false), "e1")?
-                    .into_float_value();
-                let e2 = self
-                    .builder
-                    .build_extract_element(vtot, i32_ty.const_int(2, false), "e2")?
-                    .into_float_value();
-                let e3 = self
-                    .builder
-                    .build_extract_element(vtot, i32_ty.const_int(3, false), "e3")?
-                    .into_float_value();
-                let r01 = self.builder.build_float_add(e0, e1, "r01")?;
-                let r23 = self.builder.build_float_add(e2, e3, "r23")?;
-                let init_sum = self.builder.build_float_add(r01, r23, "rsum")?;
+                let mut elems = Vec::with_capacity(8);
+                for idx in 0..8u64 {
+                    elems.push(
+                        self.builder
+                            .build_extract_element(vtot, i32_ty.const_int(idx, false), "el")?
+                            .into_float_value(),
+                    );
+                }
+                let r01 = self.builder.build_float_add(elems[0], elems[1], "r01")?;
+                let r23 = self.builder.build_float_add(elems[2], elems[3], "r23")?;
+                let r45 = self.builder.build_float_add(elems[4], elems[5], "r45")?;
+                let r67 = self.builder.build_float_add(elems[6], elems[7], "r67")?;
+                let r03 = self.builder.build_float_add(r01, r23, "r03")?;
+                let r47 = self.builder.build_float_add(r45, r67, "r47")?;
+                let init_sum = self.builder.build_float_add(r03, r47, "rsum")?;
                 self.builder.build_unconditional_branch(tail_cond_bb)?;
 
                 self.builder.position_at_end(tail_cond_bb);
@@ -4262,15 +4333,45 @@ impl<'ctx, 'a> Codegen<'ctx, 'a> {
                 self.builder.build_return(Some(&ts_val))?;
             }
             "simd_f64_conv1d4" => {
+                for p_idx in 0..2u32 {
+                    for attr_name in ["noalias", "readonly", "nocapture"] {
+                        let kind =
+                            inkwell::attributes::Attribute::get_named_enum_kind_id(attr_name);
+                        let attr = self.context.create_enum_attribute(kind, 0);
+                        function
+                            .add_attribute(inkwell::attributes::AttributeLoc::Param(p_idx), attr);
+                    }
+                }
                 let ptr_sig = function.get_nth_param(0).unwrap().into_pointer_value();
                 let ptr_ker = function.get_nth_param(1).unwrap().into_pointer_value();
                 let n_i32 = function.get_nth_param(2).unwrap().into_int_value();
                 let i64_ty = self.context.i64_type();
                 let i32_ty = self.context.i32_type();
                 let f64_ty = self.context.f64_type();
-                let v4f64 = f64_ty.vec_type(4);
+                let v8f64 = f64_ty.vec_type(8);
+                let fmuladd_v8 = self
+                    .module
+                    .get_function("llvm.fmuladd.v8f64")
+                    .unwrap_or_else(|| {
+                        let fn_ty =
+                            v8f64.fn_type(&[v8f64.into(), v8f64.into(), v8f64.into()], false);
+                        self.module.add_function("llvm.fmuladd.v8f64", fn_ty, None)
+                    });
                 let n = self.builder.build_int_s_extend(n_i32, i64_ty, "n64")?;
-                let zero_v = v4f64.const_zero();
+                let zero_n = self.builder.build_int_compare(
+                    inkwell::IntPredicate::SLE,
+                    n,
+                    i64_ty.const_zero(),
+                    "conv_empty",
+                )?;
+                let empty_bb = self.context.append_basic_block(function, "conv_early_zero");
+                let start_bb = self.context.append_basic_block(function, "conv_start");
+                self.builder
+                    .build_conditional_branch(zero_n, empty_bb, start_bb)?;
+                self.builder.position_at_end(empty_bb);
+                self.builder.build_return(Some(&f64_ty.const_float(0.0)))?;
+                self.builder.position_at_end(start_bb);
+                let zero_v = v8f64.const_zero();
                 let mut vk = Vec::with_capacity(4);
                 let mut ks = Vec::with_capacity(4);
                 for t in 0..4u64 {
@@ -4287,8 +4388,8 @@ impl<'ctx, 'a> Codegen<'ctx, 'a> {
                         .build_load(f64_ty, kp, "kv")?
                         .into_float_value();
                     ks.push(kv);
-                    let mut splat = v4f64.get_undef();
-                    for lane in 0..4u64 {
+                    let mut splat = v8f64.get_undef();
+                    for lane in 0..8u64 {
                         splat = self.builder.build_insert_element(
                             splat,
                             kv,
@@ -4309,22 +4410,22 @@ impl<'ctx, 'a> Codegen<'ctx, 'a> {
 
                 self.builder.position_at_end(vcond_bb);
                 let phi_k = self.builder.build_phi(i64_ty, "k")?;
-                let phi_a0 = self.builder.build_phi(v4f64, "a0")?;
-                let phi_a1 = self.builder.build_phi(v4f64, "a1")?;
-                let phi_a2 = self.builder.build_phi(v4f64, "a2")?;
-                let phi_a3 = self.builder.build_phi(v4f64, "a3")?;
+                let phi_a0 = self.builder.build_phi(v8f64, "a0")?;
+                let phi_a1 = self.builder.build_phi(v8f64, "a1")?;
+                let phi_a2 = self.builder.build_phi(v8f64, "a2")?;
+                let phi_a3 = self.builder.build_phi(v8f64, "a3")?;
                 phi_k.add_incoming(&[(&i64_ty.const_zero(), entry_bb)]);
                 phi_a0.add_incoming(&[(&zero_v, entry_bb)]);
                 phi_a1.add_incoming(&[(&zero_v, entry_bb)]);
                 phi_a2.add_incoming(&[(&zero_v, entry_bb)]);
                 phi_a3.add_incoming(&[(&zero_v, entry_bb)]);
                 let k_val = phi_k.as_basic_value().into_int_value();
-                let k4 = self
+                let k8 = self
                     .builder
-                    .build_int_add(k_val, i64_ty.const_int(4, false), "k4")?;
+                    .build_int_add(k_val, i64_ty.const_int(8, false), "k8")?;
                 let vcond =
                     self.builder
-                        .build_int_compare(inkwell::IntPredicate::SLE, k4, n, "vcond")?;
+                        .build_int_compare(inkwell::IntPredicate::SLE, k8, n, "vcond")?;
                 self.builder
                     .build_conditional_branch(vcond, vbody_bb, reduce_bb)?;
 
@@ -4344,19 +4445,26 @@ impl<'ctx, 'a> Codegen<'ctx, 'a> {
                         self.builder
                             .build_in_bounds_gep(f64_ty, ptr_sig, &[off], "ps")?
                     };
-                    let vs = self.builder.build_load(v4f64, ps, "vs")?;
+                    let vs = self.builder.build_load(v8f64, ps, "vs")?;
                     let _ = vs.as_instruction_value().unwrap().set_alignment(8);
-                    let prod = self.builder.build_float_mul(
-                        vs.into_vector_value(),
-                        vk[t as usize],
-                        "vp",
-                    )?;
                     let sumv = self
                         .builder
-                        .build_float_add(cur_accs[t as usize], prod, "va")?;
+                        .build_call(
+                            fmuladd_v8,
+                            &[
+                                vs.into(),
+                                vk[t as usize].into(),
+                                cur_accs[t as usize].into(),
+                            ],
+                            "vfma",
+                        )?
+                        .try_as_basic_value()
+                        .left()
+                        .unwrap()
+                        .into_vector_value();
                     next_accs.push(sumv);
                 }
-                phi_k.add_incoming(&[(&k4, vbody_bb)]);
+                phi_k.add_incoming(&[(&k8, vbody_bb)]);
                 phi_a0.add_incoming(&[(&next_accs[0], vbody_bb)]);
                 phi_a1.add_incoming(&[(&next_accs[1], vbody_bb)]);
                 phi_a2.add_incoming(&[(&next_accs[2], vbody_bb)]);
@@ -4375,25 +4483,21 @@ impl<'ctx, 'a> Codegen<'ctx, 'a> {
                     "v23",
                 )?;
                 let vtot = self.builder.build_float_add(v01, v23, "vtot")?;
-                let e0 = self
-                    .builder
-                    .build_extract_element(vtot, i32_ty.const_int(0, false), "e0")?
-                    .into_float_value();
-                let e1 = self
-                    .builder
-                    .build_extract_element(vtot, i32_ty.const_int(1, false), "e1")?
-                    .into_float_value();
-                let e2 = self
-                    .builder
-                    .build_extract_element(vtot, i32_ty.const_int(2, false), "e2")?
-                    .into_float_value();
-                let e3 = self
-                    .builder
-                    .build_extract_element(vtot, i32_ty.const_int(3, false), "e3")?
-                    .into_float_value();
-                let r01 = self.builder.build_float_add(e0, e1, "r01")?;
-                let r23 = self.builder.build_float_add(e2, e3, "r23")?;
-                let vec_sum = self.builder.build_float_add(r01, r23, "c1d_vsum")?;
+                let mut elems = Vec::with_capacity(8);
+                for idx in 0..8u64 {
+                    elems.push(
+                        self.builder
+                            .build_extract_element(vtot, i32_ty.const_int(idx, false), "el")?
+                            .into_float_value(),
+                    );
+                }
+                let r01 = self.builder.build_float_add(elems[0], elems[1], "r01")?;
+                let r23 = self.builder.build_float_add(elems[2], elems[3], "r23")?;
+                let r45 = self.builder.build_float_add(elems[4], elems[5], "r45")?;
+                let r67 = self.builder.build_float_add(elems[6], elems[7], "r67")?;
+                let r03 = self.builder.build_float_add(r01, r23, "r03")?;
+                let r47 = self.builder.build_float_add(r45, r67, "r47")?;
+                let vec_sum = self.builder.build_float_add(r03, r47, "c1d_vsum")?;
                 self.builder.build_unconditional_branch(tcond_bb)?;
 
                 self.builder.position_at_end(tcond_bb);
@@ -4459,6 +4563,15 @@ impl<'ctx, 'a> Codegen<'ctx, 'a> {
             }
             "str_len" => {
                 let ptr = function.get_nth_param(0).unwrap().into_pointer_value();
+                let i32_ty = self.context.i32_type();
+                let is_null = self.builder.build_is_null(ptr, "str_null")?;
+                let null_bb = self.context.append_basic_block(function, "str_len_null");
+                let ok_bb = self.context.append_basic_block(function, "str_len_ok");
+                self.builder
+                    .build_conditional_branch(is_null, null_bb, ok_bb)?;
+                self.builder.position_at_end(null_bb);
+                self.builder.build_return(Some(&i32_ty.const_zero()))?;
+                self.builder.position_at_end(ok_bb);
                 let strlen = self.get_strlen()?;
                 let len_call = self.builder.build_call(strlen, &[ptr.into()], "strlen")?;
                 let len64 = len_call
@@ -4466,11 +4579,9 @@ impl<'ctx, 'a> Codegen<'ctx, 'a> {
                     .left()
                     .unwrap()
                     .into_int_value();
-                let len32 = self.builder.build_int_truncate(
-                    len64,
-                    self.context.i32_type(),
-                    "str_len_i32",
-                )?;
+                let len32 = self
+                    .builder
+                    .build_int_truncate(len64, i32_ty, "str_len_i32")?;
                 self.builder.build_return(Some(&len32))?;
             }
             "native_write_file" => {
@@ -7353,9 +7464,36 @@ impl<'ctx, 'a> Codegen<'ctx, 'a> {
 
         let nounwind_kind = inkwell::attributes::Attribute::get_named_enum_kind_id("nounwind");
         let nounwind_attr = self.context.create_enum_attribute(nounwind_kind, 0);
+        let cpu_attr = if cpu != "generic" {
+            Some(self.context.create_string_attribute("target-cpu", cpu))
+        } else {
+            None
+        };
+        let tune_attr = if cpu != "generic" {
+            Some(self.context.create_string_attribute("tune-cpu", cpu))
+        } else {
+            None
+        };
+        let feat_attr = if !features.is_empty() {
+            Some(
+                self.context
+                    .create_string_attribute("target-features", features),
+            )
+        } else {
+            None
+        };
         for f in self.module.get_functions() {
             if f.count_basic_blocks() > 0 {
                 f.add_attribute(inkwell::attributes::AttributeLoc::Function, nounwind_attr);
+                if let Some(a) = cpu_attr {
+                    f.add_attribute(inkwell::attributes::AttributeLoc::Function, a);
+                }
+                if let Some(a) = tune_attr {
+                    f.add_attribute(inkwell::attributes::AttributeLoc::Function, a);
+                }
+                if let Some(a) = feat_attr {
+                    f.add_attribute(inkwell::attributes::AttributeLoc::Function, a);
+                }
             }
         }
 
@@ -10094,26 +10232,59 @@ mod tests {
         }
         .unwrap();
 
-        // n = 19 (16 vector + 3 scalar tail)
-        let a: Vec<f64> = (1..=19).map(|i| i as f64).collect();
-        let b: Vec<f64> = (1..=19).map(|i| (i * 2) as f64).collect();
-        let expected_dot: f64 = a.iter().zip(b.iter()).map(|(x, y)| x * y).sum();
-        let got_dot = unsafe { dot_fn.call(a.as_ptr(), b.as_ptr(), 19) };
-        assert!((got_dot - expected_dot).abs() < 1e-9);
-        assert_eq!(unsafe { dot_fn.call(a.as_ptr(), b.as_ptr(), 0) }, 0.0);
-
-        // n = 7 (4 vector + 3 scalar tail), sig needs n + 3 = 10 elements
-        let sig: Vec<f64> = (1..=10).map(|i| i as f64).collect();
         let ker = [0.25_f64, 0.5, 0.75, 1.0];
-        let mut expected_conv = 0.0_f64;
-        for k in 0..7 {
-            for t in 0..4 {
-                expected_conv += sig[k + t] * ker[t];
+        for n in [0usize, 1, 3, 7, 8, 15, 19, 31, 32, 35, 67] {
+            let a: Vec<f64> = (1..=n).map(|i| (i as f64) * 0.5 - 3.0).collect();
+            let b: Vec<f64> = (1..=n).map(|i| (i as f64) * 1.25 + 1.0).collect();
+            let expected_dot: f64 = a.iter().zip(b.iter()).map(|(x, y)| x * y).sum();
+            let got_dot = unsafe { dot_fn.call(a.as_ptr(), b.as_ptr(), n as i32) };
+            assert!(
+                (got_dot - expected_dot).abs() < 1e-7,
+                "dot mismatch at n={n}: got={got_dot}, expected={expected_dot}"
+            );
+
+            // Aliasing check (a == b)
+            let expected_self: f64 = a.iter().map(|x| x * x).sum();
+            let got_self = unsafe { dot_fn.call(a.as_ptr(), a.as_ptr(), n as i32) };
+            assert!(
+                (got_self - expected_self).abs() < 1e-7,
+                "self-dot mismatch at n={n}: got={got_self}, expected={expected_self}"
+            );
+
+            let sig: Vec<f64> = (1..=(n + 3)).map(|i| (i as f64) * 0.75).collect();
+            let mut expected_conv = 0.0_f64;
+            for k in 0..n {
+                for t in 0..4 {
+                    expected_conv += sig[k + t] * ker[t];
+                }
             }
+            let got_conv = unsafe { conv_fn.call(sig.as_ptr(), ker.as_ptr(), n as i32) };
+            assert!(
+                (got_conv - expected_conv).abs() < 1e-7,
+                "conv1d4 mismatch at n={n}: got={got_conv}, expected={expected_conv}"
+            );
         }
-        let got_conv = unsafe { conv_fn.call(sig.as_ptr(), ker.as_ptr(), 7) };
-        assert!((got_conv - expected_conv).abs() < 1e-9);
-        assert_eq!(unsafe { conv_fn.call(sig.as_ptr(), ker.as_ptr(), 0) }, 0.0);
+
+        // n <= 0 must not dereference ker or sig
+        assert_eq!(
+            unsafe { conv_fn.call(std::ptr::null(), std::ptr::null(), 0) },
+            0.0
+        );
+        assert_eq!(
+            unsafe { conv_fn.call(std::ptr::null(), std::ptr::null(), -5) },
+            0.0
+        );
+        assert_eq!(
+            unsafe { dot_fn.call(std::ptr::null(), std::ptr::null(), -5) },
+            0.0
+        );
+
+        // NaN propagation
+        let nan_a = [1.0, f64::NAN, 3.0, 4.0, 5.0, 6.0, 7.0, 8.0, 9.0];
+        let ones = [1.0; 9];
+        assert!(unsafe { dot_fn.call(nan_a.as_ptr(), ones.as_ptr(), 9) }.is_nan());
+        assert!(unsafe { conv_fn.call(nan_a.as_ptr(), ker.as_ptr(), 6) }.is_nan());
+        assert_eq!(izel_runtime_abi_version(), 1);
     }
 
     #[test]

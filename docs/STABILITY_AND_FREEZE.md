@@ -41,7 +41,7 @@ Compiled Izel binaries and JIT modules interact with the Izel C-ABI runtime (`iz
 | **Tier 1** | `linux-aarch64` | `ubuntu-24.04-arm` (LLVM 17) | Release binary build + `--version` / `--abi-version` smoke test |
 | **Tier 1** | `macos-aarch64` | `macos-latest` (Homebrew `llvm@17`) | Release binary build + `--version` / `--abi-version` smoke test |
 | **Tier 1** | `windows-x86_64` | `windows-latest` (LLVM 17 MSVC) | Release binary build + `--version` / `--abi-version` smoke test |
-| **Tier 1 (Web)** | `wasm32-unknown-unknown` | `izel_playground` (`tools/playground/wasm`) + `wasm-bindgen` | Browser/Node WASM playground verification across all 29 presets |
+| **Tier 1 (Web)** | `wasm32-unknown-unknown` | `izel_playground` (`tools/playground/wasm`) + `wasm-bindgen` | Browser/Node WASM playground verification across all 30 presets |
 
 ---
 

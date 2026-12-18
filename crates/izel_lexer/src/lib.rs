@@ -239,3 +239,120 @@ mod tests {
         }
     }
 }
+
+#[cfg(test)]
+mod v029_coverage_tests {
+    use super::*;
+
+    fn lex_all(src: &str) -> Vec<Token> {
+        let mut l = Lexer::new(src, izel_span::SourceId(0));
+        let mut out = Vec::new();
+        loop {
+            let t = l.next_token();
+            let is_eof = t.kind == TokenKind::Eof;
+            out.push(t);
+            if is_eof {
+                break;
+            }
+        }
+        out
+    }
+
+    #[test]
+    fn test_lex_all_keywords_sigils_operators_and_literals() {
+        let src = r##"
+forge shape scroll weave ward macro echo branch given else loop each while break next give
+let raw bridge flow tide zone dual seek catch draw open hidden pkg pure sole self Self
+true false nil as in of is not and or comptime static extern type alias impl for bind
+~ &~ ?? ! != @ |> || | :: : -> -= - => == = ..= .. . += + *= * /= / %= % <= << < >= >> > && & ^ ? ; , ( ) [ ] { }
+0x1F 0b1010 0o77 123_456 3.14 'a' '\n' b'x' b"rawbytes" r#"rawstr"# "hello\n\t\"\\" `hi {name}`
+// line comment
+/~ block /~ nested ~/ comment ~/
+"##;
+        let tokens = lex_all(src);
+        assert!(
+            !tokens.iter().any(|t| t.kind == TokenKind::Unknown),
+            "unexpected TokenKind::Unknown: {:?}",
+            tokens
+                .iter()
+                .filter(|t| t.kind == TokenKind::Unknown)
+                .collect::<Vec<_>>()
+        );
+        for expected in [
+            TokenKind::Forge,
+            TokenKind::Bind,
+            TokenKind::Pipe,
+            TokenKind::DotDotEq,
+            TokenKind::FatArrow,
+            TokenKind::NotEq,
+            TokenKind::Tilde,
+            TokenKind::AmpersandTilde,
+            TokenKind::QuestionQuestion,
+            TokenKind::Int {
+                base: Base::Hexadecimal,
+                empty_int: false,
+            },
+            TokenKind::Int {
+                base: Base::Binary,
+                empty_int: false,
+            },
+            TokenKind::Int {
+                base: Base::Octal,
+                empty_int: false,
+            },
+            TokenKind::Int {
+                base: Base::Decimal,
+                empty_int: false,
+            },
+            TokenKind::Float,
+            TokenKind::Char { terminated: true },
+            TokenKind::Byte { terminated: true },
+            TokenKind::ByteStr { terminated: true },
+            TokenKind::Str { terminated: true },
+            TokenKind::InterpolatedStr { terminated: true },
+            TokenKind::Comment,
+        ] {
+            assert!(
+                tokens.iter().any(|t| t.kind == expected),
+                "missing expected token kind {:?}",
+                expected
+            );
+        }
+    }
+
+    #[test]
+    fn test_lex_edge_cases_unterminated_and_unknown() {
+        assert!(lex_all("\"unterminated")
+            .iter()
+            .any(|t| t.kind == TokenKind::Str { terminated: false }));
+        assert!(lex_all("'u")
+            .iter()
+            .any(|t| t.kind == TokenKind::Char { terminated: false }));
+        assert!(lex_all("b\"unterminated")
+            .iter()
+            .any(|t| t.kind == TokenKind::ByteStr { terminated: false }));
+        assert!(lex_all("b'z")
+            .iter()
+            .any(|t| t.kind == TokenKind::Byte { terminated: false }));
+        assert!(lex_all("0x").iter().any(|t| t.kind
+            == TokenKind::Int {
+                base: Base::Hexadecimal,
+                empty_int: true,
+            }));
+        assert!(lex_all("0b").iter().any(|t| t.kind
+            == TokenKind::Int {
+                base: Base::Binary,
+                empty_int: true,
+            }));
+        assert!(lex_all("0o").iter().any(|t| t.kind
+            == TokenKind::Int {
+                base: Base::Octal,
+                empty_int: true,
+            }));
+        assert!(lex_all("$").iter().any(|t| t.kind == TokenKind::Unknown));
+        assert!(lex_all("\\").iter().any(|t| t.kind == TokenKind::Unknown));
+        assert!(lex_all("/~ unterminated block")
+            .iter()
+            .any(|t| t.kind == TokenKind::Comment));
+    }
+}
