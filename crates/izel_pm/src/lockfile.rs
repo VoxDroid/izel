@@ -733,4 +733,145 @@ mod tests {
 
         let _ = fs::remove_dir_all(&dir);
     }
+
+    #[test]
+    fn test_v0292_lockfile_error_paths_and_edge_cases() {
+        let dir = std::env::temp_dir().join(format!(
+            "izel_lock_v0292_{}_{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+
+        // 1. Missing Izel.toml for generate & verify
+        assert!(super::generate_lockfile(&dir, None).is_err());
+        assert!(super::verify_project_lockfile(&dir, None, true).is_err());
+
+        // 2. parse_lockfile with unknown section and unknown key
+        let parsed = super::parse_lockfile(
+            "version = 2\n\n[[package]]\nname = \"a\"\nversion = \"1.0.0\"\nunknown_key = \"x\"\n\n[other_section]\nfoo = \"bar\"\n",
+        )
+        .unwrap();
+        assert!(!parsed.packages.is_empty());
+        assert_eq!(super::extract_path_from_dep("not_a_path"), None);
+
+        // 3. Invalid path dependency spec in generate_lockfile
+        fs::write(
+            dir.join("Izel.toml"),
+            "[package]\nname = \"app\"\nversion = \"0.1.0\"\n\n[dependencies]\nbad = { path = }\n",
+        )
+        .unwrap();
+        let _ = super::generate_lockfile(&dir, None);
+
+        // 4. Valid project with registry + path dep
+        let dep_dir = dir.join("dep_a");
+        fs::create_dir_all(&dep_dir).unwrap();
+        fs::write(
+            dep_dir.join("Izel.toml"),
+            "[package]\nname = \"dep_a\"\nversion = \"0.2.0\"\n",
+        )
+        .unwrap();
+        fs::write(dep_dir.join("main.iz"), "forge ok() -> int { give 1 }\n").unwrap();
+        fs::write(
+            dir.join("Izel.toml"),
+            "[package]\nname = \"app\"\nversion = \"0.1.0\"\n\n[dependencies]\ndep_a = { path = \"dep_a\" }\nreg_b = \"1.2.3\"\n",
+        )
+        .unwrap();
+        let cache = dir.join("cache");
+        fs::create_dir_all(&cache).unwrap();
+
+        // Missing cached archive -> checksum_cached_registry_package error via unreadable dir path
+        let bad_archive = cache.join("reg_b-1.2.3.tar.gz");
+        fs::create_dir_all(&bad_archive).unwrap(); // directory instead of file triggers fs::read error!
+        let _ = super::generate_lockfile(&dir, Some(&cache));
+        let _ = fs::remove_dir_all(&bad_archive);
+
+        // Now valid lockfile generation
+        let lock = super::generate_lockfile(&dir, Some(&cache)).unwrap();
+        assert!(lock.packages.len() >= 3);
+
+        // 5. verify_project_lockfile error branches:
+        // (a) v1 lockfile with require_lockfile=true
+        fs::write(dir.join("Izel.lock"), "version = 1\n").unwrap();
+        assert!(super::verify_project_lockfile(&dir, Some(&cache), true).is_err());
+
+        // (b) duplicate package entry
+        fs::write(
+            dir.join("Izel.lock"),
+            "version = 2\n\n[[package]]\nname = \"app\"\nversion = \"0.1.0\"\n\n[[package]]\nname = \"app\"\nversion = \"0.1.0\"\n",
+        )
+        .unwrap();
+        assert!(super::verify_project_lockfile(&dir, Some(&cache), true).is_err());
+
+        // (c) missing root package entry
+        fs::write(
+            dir.join("Izel.lock"),
+            "version = 2\n\n[[package]]\nname = \"other\"\nversion = \"0.1.0\"\n",
+        )
+        .unwrap();
+        assert!(super::verify_project_lockfile(&dir, Some(&cache), true).is_err());
+
+        // (d) missing dependency in lockfile
+        fs::write(
+            dir.join("Izel.lock"),
+            "version = 2\n\n[[package]]\nname = \"app\"\nversion = \"0.1.0\"\nsource = \"path+.\"\nchecksum = \"sha256:0000000000000000000000000000000000000000000000000000000000000000\"\n",
+        )
+        .unwrap();
+        assert!(super::verify_project_lockfile(&dir, Some(&cache), true).is_err());
+
+        // (e) registry version mismatch
+        fs::write(
+            dir.join("Izel.lock"),
+            "version = 2\n\n[[package]]\nname = \"app\"\nversion = \"0.1.0\"\nsource = \"path+.\"\nchecksum = \"sha256:0000000000000000000000000000000000000000000000000000000000000000\"\n\n[[package]]\nname = \"dep_a\"\nversion = \"0.2.0\"\nsource = \"path+dep_a\"\nchecksum = \"sha256:0000000000000000000000000000000000000000000000000000000000000000\"\n\n[[package]]\nname = \"reg_b\"\nversion = \"9.9.9\"\nsource = \"registry+wrong\"\nchecksum = \"sha256:0000000000000000000000000000000000000000000000000000000000000000\"\n",
+        )
+        .unwrap();
+        assert!(super::verify_project_lockfile(&dir, Some(&cache), true).is_err());
+
+        // (f) registry source mismatch
+        fs::write(
+            dir.join("Izel.lock"),
+            "version = 2\n\n[[package]]\nname = \"app\"\nversion = \"0.1.0\"\nsource = \"path+.\"\nchecksum = \"sha256:0000000000000000000000000000000000000000000000000000000000000000\"\n\n[[package]]\nname = \"dep_a\"\nversion = \"0.2.0\"\nsource = \"path+dep_a\"\nchecksum = \"sha256:0000000000000000000000000000000000000000000000000000000000000000\"\n\n[[package]]\nname = \"reg_b\"\nversion = \"1.2.3\"\nsource = \"registry+wrong\"\nchecksum = \"sha256:0000000000000000000000000000000000000000000000000000000000000000\"\n",
+        )
+        .unwrap();
+        assert!(super::verify_project_lockfile(&dir, Some(&cache), true).is_err());
+
+        // (g) path source mismatch
+        fs::write(
+            dir.join("Izel.lock"),
+            "version = 2\n\n[[package]]\nname = \"app\"\nversion = \"0.1.0\"\nsource = \"path+.\"\nchecksum = \"sha256:0000000000000000000000000000000000000000000000000000000000000000\"\n\n[[package]]\nname = \"dep_a\"\nversion = \"0.2.0\"\nsource = \"path+wrong\"\nchecksum = \"sha256:0000000000000000000000000000000000000000000000000000000000000000\"\n\n[[package]]\nname = \"reg_b\"\nversion = \"1.2.3\"\nsource = \"registry+https://registry.izel-lang.org\"\nchecksum = \"sha256:0000000000000000000000000000000000000000000000000000000000000000\"\n",
+        )
+        .unwrap();
+        assert!(super::verify_project_lockfile(&dir, Some(&cache), true).is_err());
+
+        // (h) missing checksum in v2
+        let base_ok = super::render_lockfile(&lock);
+        let no_ck = base_ok
+            .lines()
+            .filter(|l| !l.starts_with("checksum ="))
+            .collect::<Vec<_>>()
+            .join("\n");
+        fs::write(dir.join("Izel.lock"), &no_ck).unwrap();
+        assert!(super::verify_project_lockfile(&dir, Some(&cache), true).is_err());
+
+        // (i) malformed sha256 checksum
+        let bad_hex = base_ok.replacen("sha256:", "sha256:ZZZZ", 1);
+        fs::write(dir.join("Izel.lock"), &bad_hex).unwrap();
+        assert!(super::verify_project_lockfile(&dir, Some(&cache), true).is_err());
+
+        // (j) unsupported checksum algorithm
+        let bad_alg = base_ok.replacen("sha256:", "md5:", 1);
+        fs::write(dir.join("Izel.lock"), &bad_alg).unwrap();
+        assert!(super::verify_project_lockfile(&dir, Some(&cache), true).is_err());
+
+        // (k) missing source in v2 (extra package with checksum but no source)
+        let extra_no_src = format!("{}\n[[package]]\nname = \"orphan\"\nversion = \"0.1.0\"\nchecksum = \"sha256:0000000000000000000000000000000000000000000000000000000000000000\"\n", base_ok);
+        fs::write(dir.join("Izel.lock"), &extra_no_src).unwrap();
+        assert!(super::verify_project_lockfile(&dir, Some(&cache), true).is_err());
+
+        let _ = fs::remove_dir_all(&dir);
+    }
 }

@@ -956,4 +956,108 @@ mod tests {
             Some(Terminator::Goto(t)) if t == b1
         ));
     }
+
+    #[test]
+    fn test_v0292_jump_thread_helpers_and_bool_otherwise() {
+        use izel_mir::{BinOp, UnOp};
+
+        assert_eq!(
+            JumpThreadPass::const_to_switch_key(&Constant::Bool(true)),
+            Some(1)
+        );
+        assert_eq!(
+            JumpThreadPass::const_to_switch_key(&Constant::Int(-1)),
+            None
+        );
+
+        let mut body = MirBody::new();
+        let l0 = add_local(&mut body, "cond", Type::Prim(PrimType::Bool));
+        let l1 = add_local(&mut body, "tmp", Type::Prim(PrimType::I64));
+        let l2 = add_local(&mut body, "out", Type::Prim(PrimType::I64));
+
+        assert!(JumpThreadPass::rvalue_reads_local(
+            &Rvalue::Binary(
+                BinOp::Add,
+                Operand::Copy(l0),
+                Operand::Constant(Constant::Int(1))
+            ),
+            l0
+        ));
+        assert!(JumpThreadPass::rvalue_reads_local(
+            &Rvalue::Unary(UnOp::Neg, Operand::Move(l0)),
+            l0
+        ));
+        assert!(JumpThreadPass::rvalue_reads_local(
+            &Rvalue::Ref(l0, false),
+            l0
+        ));
+
+        let pred = body.entry;
+        let mid = body.blocks.add_node(BasicBlock {
+            instructions: vec![],
+            terminator: None,
+        });
+        let t_true = body.blocks.add_node(BasicBlock {
+            instructions: vec![],
+            terminator: None,
+        });
+        let t_false = body.blocks.add_node(BasicBlock {
+            instructions: vec![],
+            terminator: None,
+        });
+        let sink = body.blocks.add_node(BasicBlock {
+            instructions: vec![],
+            terminator: None,
+        });
+
+        body.blocks[pred].terminator = Some(Terminator::SwitchInt(
+            Operand::Copy(l0),
+            vec![(0, t_true)],
+            mid,
+        ));
+        body.blocks
+            .add_edge(pred, t_true, ControlFlow::Conditional(true));
+        body.blocks
+            .add_edge(pred, mid, ControlFlow::Conditional(false));
+
+        body.blocks[mid].terminator = Some(Terminator::SwitchInt(
+            Operand::Copy(l0),
+            vec![(1, t_false)],
+            sink,
+        ));
+        body.blocks
+            .add_edge(mid, t_false, ControlFlow::Conditional(true));
+        body.blocks
+            .add_edge(mid, sink, ControlFlow::Conditional(false));
+
+        body.blocks[t_true].instructions.extend([
+            Instruction::Assign(l2, Rvalue::Use(Operand::Copy(l1))),
+            Instruction::Phi(l2, vec![(pred, l1)]),
+            Instruction::Call(None, "f".into(), vec![Operand::Copy(l1)]),
+            Instruction::Assert(Operand::Copy(l1), "ok".into()),
+            Instruction::StorageLive(l1),
+        ]);
+        body.blocks[t_true].terminator = Some(Terminator::Return(Some(Operand::Copy(l1))));
+
+        body.blocks[t_false]
+            .instructions
+            .push(Instruction::Phi(l2, vec![(mid, l1)]));
+        body.blocks[t_false].terminator = Some(Terminator::Return(None));
+        body.blocks[sink].terminator = Some(Terminator::Abort);
+
+        assert!(JumpThreadPass::is_local_used_outside(&body, l1, mid));
+        assert!(JumpThreadPass::is_target_phi_safe(
+            &body, pred, mid, t_false
+        ));
+        assert!(!JumpThreadPass::is_target_phi_safe(
+            &body, pred, mid, t_true
+        ));
+
+        let changed = JumpThreadPass.run(&mut body);
+        assert!(changed);
+        assert!(matches!(
+            body.blocks[pred].terminator,
+            Some(Terminator::SwitchInt(_, _, ow)) if ow == t_false
+        ));
+    }
 }
