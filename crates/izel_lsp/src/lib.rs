@@ -7933,4 +7933,36 @@ forge caller(a: Foo) -> Foo {
 
         let _ = std::fs::remove_dir_all(&dir);
     }
+
+    #[test]
+    fn test_v0292_lsp_signature_and_call_scanners_full_edge_cases() {
+        // find_active_call with char literals (escaped and plain) + space before '('
+        let src_call = "forge main() { let c = '\\''; let d = 'a'; foo (1, 2) }";
+        let pos = src_call.find("1, 2").unwrap() + 1;
+        let active = Backend::find_active_call(src_call, pos);
+        assert_eq!(active, Some(("foo".to_string(), 0)));
+
+        // find_forge_signature with char literals, whitespace before <T>, unclosed <T>,
+        // missing '(', string with escape in default param, and unclosed '('
+        let src_sigs = r#"
+let c = '\'';
+let d = 'x';
+forge bad_angle <T
+forge no_paren <T> {}
+forge unclosed (a: i32
+forge good <T> (s: string = "a\"b", n: i32) -> i32 {
+    give n
+}
+"#;
+        assert!(Backend::extract_local_forge_signature(src_sigs, "bad_angle").is_none());
+        assert!(Backend::extract_local_forge_signature(src_sigs, "no_paren").is_none());
+        assert!(Backend::extract_local_forge_signature(src_sigs, "unclosed").is_none());
+        let sig = Backend::extract_local_forge_signature(src_sigs, "good").unwrap();
+        assert!(sig.contains("forge good"), "sig: {sig}");
+
+        // parse_signature_params edge cases: no '(', unclosed '(', empty '()'
+        assert!(Backend::parse_signature_params("no_parens").is_empty());
+        assert!(Backend::parse_signature_params("forge f(a: i32").is_empty());
+        assert!(Backend::parse_signature_params("forge f() -> i32").is_empty());
+    }
 }

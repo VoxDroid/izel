@@ -1655,4 +1655,69 @@ forge EmptyForge() {}
         assert_eq!(DeadImportLint.name(), "dead_import");
         assert_eq!(OverSpecifiedEffectLint.name(), "over_specified_effect");
     }
+
+    #[test]
+    fn test_v0292_lint_item_idents_and_stmt_visitors() {
+        let src = r#"
+draw std::io;
+draw std::math::UNUSED_THING;
+
+weave Base {}
+weave Child: Base {}
+
+shape Boxed<T: Base> {
+    val: T,
+    invariant val > 0,
+}
+
+scroll Choice {
+    Empty,
+    Payload { item: i32 },
+}
+
+dual Pair<T: Base> {
+    encode(x: T) -> i32 { give 1 }
+    decode(y: i32) -> i32 { give y }
+}
+
+static GLOBAL_N: i32 = 42;
+
+macro my_mac() {
+    let m = 1;
+    give m
+}
+
+forge helper<T: Base>(a: T = GLOBAL_N) -> i32
+    requires a > 0
+    ensures result >= 0
+{
+    let uninit;
+    let obj = Boxed { val: a };
+    uninit = obj.val;
+    give uninit
+}
+
+forge main() {
+    let x = 1;
+    x
+}
+"#;
+        let mut lexer = izel_lexer::Lexer::new(src, izel_span::SourceId(0));
+        let mut tokens = Vec::new();
+        loop {
+            let tok = lexer.next_token();
+            let eof = tok.kind == izel_lexer::TokenKind::Eof;
+            tokens.push(tok);
+            if eof {
+                break;
+            }
+        }
+        let mut parser = izel_parser::Parser::new(tokens, src.to_string());
+        let cst = parser.parse_source_file();
+        let lowerer = izel_ast_lower::Lowerer::new(src);
+        let module = lowerer.lower_module(&cst);
+        let mgr = default_lint_manager();
+        let _ = mgr.run(&module);
+        let _ = collect_fixits(&module, src);
+    }
 }
