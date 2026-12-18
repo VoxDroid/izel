@@ -1963,6 +1963,9 @@ forge main() -> int {
 
     let stdout = String::from_utf8_lossy(&output.stdout);
     let stderr = String::from_utf8_lossy(&output.stderr);
-    assert_eq!(extract_runtime_stdout(&stdout).trim(), "STD_REGEX_CRYPTO_OK");
+    assert_eq!(
+        extract_runtime_stdout(&stdout).trim(),
+        "STD_REGEX_CRYPTO_OK"
+    );
     assert_eq!(stderr, "");
 }
