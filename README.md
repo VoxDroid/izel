@@ -189,7 +189,7 @@ forge main() -> int {
 
 ## Stage-3 Fixed-Point Self-Hosting (`v0.21.0`)
 
-Izel's pure-Izel compiler ([`compiler/izelc.iz`](compiler/izelc.iz), 3,111 lines) compiles itself to native LLVM IR and links standalone executables via `native_link_ll`, achieving **bit-for-bit fixed-point convergence** across Stages 3, 4, and 5 (`stage3.ll == stage4.ll == stage5.ll`):
+Izel's pure-Izel compiler ([`compiler/izelc.iz`](compiler/izelc.iz), 3,112 lines) compiles itself to native LLVM IR and links standalone executables via `native_link_ll`, achieving **bit-for-bit fixed-point convergence** across Stages 3, 4, and 5 (`stage3.ll == stage4.ll == stage5.ll`):
 
 | Stage | Compiler | Input | Output | Verification |
 | :--- | :--- | :--- | :--- | :--- |

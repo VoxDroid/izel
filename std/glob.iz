@@ -81,7 +81,6 @@ forge glob_match_class(pat: str, pn: int, pos: int, ch: int, nocase: bool) -> in
         negate = true;
         i = i + 1;
     }
-    let cmp_ch = given nocase { glob_to_lower(ch) } else { ch };
     let ~matched = false;
     while i < pn {
         let c = glob_byte_at(pat, i);
@@ -108,10 +107,22 @@ forge glob_match_class(pat: str, pn: int, pos: int, ch: int, nocase: bool) -> in
             } else {
                 i = i + 1;
             }
-            let cmp_lo = given nocase { glob_to_lower(lo) } else { lo };
-            let cmp_hi = given nocase { glob_to_lower(hi) } else { hi };
-            given cmp_ch >= cmp_lo && cmp_ch <= cmp_hi {
+            given ch >= lo && ch <= hi {
                 matched = true;
+            } else {
+                given nocase {
+                    let ~alt = ch;
+                    given ch >= 65 && ch <= 90 {
+                        alt = ch + 32;
+                    } else {
+                        given ch >= 97 && ch <= 122 {
+                            alt = ch - 32;
+                        }
+                    }
+                    given alt >= lo && alt <= hi {
+                        matched = true;
+                    }
+                }
             }
         } else {
             given glob_byte_eq(lo, ch, nocase) {
@@ -247,10 +258,11 @@ forge glob_match_path(pat: str, path: str) -> bool {
             let pc = glob_byte_at(pat, p);
             given pc == 42 {
                 given p + 1 < pn && glob_byte_at(pat, p + 1) == 42 {
+                    let at_seg_start = p == 0 || glob_byte_at(pat, p - 1) == 47;
                     while p < pn && glob_byte_at(pat, p) == 42 {
                         p = p + 1;
                     }
-                    given p < pn && glob_byte_at(pat, p) == 47 {
+                    given at_seg_start && p < pn && glob_byte_at(pat, p) == 47 {
                         p = p + 1;
                         dstar_slash = true;
                     } else {
@@ -331,10 +343,11 @@ forge glob_match_path(pat: str, path: str) -> bool {
     while p < pn {
         given glob_byte_at(pat, p) == 42 {
             given p + 1 < pn && glob_byte_at(pat, p + 1) == 42 {
+                let at_seg_start = p == 0 || glob_byte_at(pat, p - 1) == 47;
                 while p < pn && glob_byte_at(pat, p) == 42 {
                     p = p + 1;
                 }
-                given p < pn && glob_byte_at(pat, p) == 47 {
+                given at_seg_start && p < pn && glob_byte_at(pat, p) == 47 {
                     p = p + 1;
                 }
             } else {
@@ -396,10 +409,19 @@ forge glob_star_count(pat: str) -> int {
         given c == 92 {
             i = i + 2;
         } else {
-            given c == 42 {
-                count = count + 1;
+            given c == 91 {
+                let next_i = glob_scan_class(pat, pn, i);
+                given next_i >= 0 {
+                    i = next_i;
+                } else {
+                    i = i + 1;
+                }
+            } else {
+                given c == 42 {
+                    count = count + 1;
+                }
+                i = i + 1;
             }
-            i = i + 1;
         }
     }
     give count;

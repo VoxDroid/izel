@@ -636,43 +636,43 @@ const BUILTIN_STD_SIGNATURES: &[(&str, &str)] = &[
     // std/toml
     (
         "toml_is_valid",
-        "forge toml_is_valid(s: str) -> bool (std/toml)",
+        "forge toml_is_valid(src: str) -> bool (std/toml)",
     ),
     (
         "toml_section_count",
-        "forge toml_section_count(s: str) -> int (std/toml)",
+        "forge toml_section_count(src: str) -> int (std/toml)",
     ),
     (
         "toml_key_count",
-        "forge toml_key_count(s: str) -> int (std/toml)",
+        "forge toml_key_count(src: str) -> int (std/toml)",
     ),
     (
         "toml_has_section",
-        "forge toml_has_section(s: str, section: str) -> bool (std/toml)",
+        "forge toml_has_section(src: str, section: str) -> bool (std/toml)",
     ),
     (
         "toml_has_key",
-        "forge toml_has_key(s: str, key: str) -> bool (std/toml)",
+        "forge toml_has_key(src: str, key: str) -> bool (std/toml)",
     ),
     (
         "toml_find_value_offset",
-        "forge toml_find_value_offset(s: str, key: str) -> int (std/toml)",
+        "forge toml_find_value_offset(src: str, key: str) -> int (std/toml)",
     ),
     (
         "toml_find_value_len",
-        "forge toml_find_value_len(s: str, key: str) -> int (std/toml)",
+        "forge toml_find_value_len(src: str, key: str) -> int (std/toml)",
     ),
     (
         "toml_find_in_section",
-        "forge toml_find_in_section(s: str, section: str, key: str) -> int (std/toml)",
+        "forge toml_find_in_section(src: str, section: str, key: str) -> int (std/toml)",
     ),
     (
         "toml_get_int_or",
-        "forge toml_get_int_or(s: str, key: str, fallback: int) -> int (std/toml)",
+        "forge toml_get_int_or(src: str, key: str, fallback: int) -> int (std/toml)",
     ),
     (
         "toml_get_bool_or",
-        "forge toml_get_bool_or(s: str, key: str, fallback: bool) -> bool (std/toml)",
+        "forge toml_get_bool_or(src: str, key: str, fallback: bool) -> bool (std/toml)",
     ),
     // std/glob
     (
@@ -3584,17 +3584,51 @@ impl LanguageServer for Backend {
 
         let mut ident_counts: std::collections::HashMap<String, usize> =
             std::collections::HashMap::new();
+        let mut decl_counts: std::collections::HashMap<String, usize> =
+            std::collections::HashMap::new();
         for (_doc_uri, doc_src) in &all_sources {
             let mut l = Lexer::new(doc_src, izel_span::SourceId(0));
+            let mut doc_depth: usize = 0;
+            let mut doc_expect_decl = false;
             loop {
                 let tok = l.next_token();
                 if tok.kind == TokenKind::Eof {
                     break;
                 }
-                if tok.kind == TokenKind::Ident {
-                    let lo = tok.span.lo.0 as usize;
-                    let hi = tok.span.hi.0 as usize;
-                    *ident_counts.entry(doc_src[lo..hi].to_string()).or_insert(0) += 1;
+                if tok.kind == TokenKind::Whitespace || tok.kind == TokenKind::Comment {
+                    continue;
+                }
+                match tok.kind {
+                    TokenKind::OpenBrace => {
+                        doc_depth += 1;
+                        doc_expect_decl = false;
+                    }
+                    TokenKind::CloseBrace => {
+                        doc_depth = doc_depth.saturating_sub(1);
+                        doc_expect_decl = false;
+                    }
+                    TokenKind::Forge
+                    | TokenKind::Shape
+                    | TokenKind::Scroll
+                    | TokenKind::Weave
+                    | TokenKind::Ward
+                        if doc_depth == 0 =>
+                    {
+                        doc_expect_decl = true;
+                    }
+                    TokenKind::Ident => {
+                        let lo = tok.span.lo.0 as usize;
+                        let hi = tok.span.hi.0 as usize;
+                        let ident = doc_src[lo..hi].to_string();
+                        *ident_counts.entry(ident.clone()).or_insert(0) += 1;
+                        if doc_expect_decl {
+                            *decl_counts.entry(ident).or_insert(0) += 1;
+                            doc_expect_decl = false;
+                        }
+                    }
+                    _ => {
+                        doc_expect_decl = false;
+                    }
                 }
             }
         }
@@ -3603,7 +3637,8 @@ impl LanguageServer for Backend {
         for (decl_kind, name, lo, hi) in decls {
             let range = Self::range_from_bytes(&source, lo, hi);
             let total = ident_counts.get(&name).copied().unwrap_or(0);
-            let refs = total.saturating_sub(1);
+            let num_decls = decl_counts.get(&name).copied().unwrap_or(1);
+            let refs = total.saturating_sub(num_decls);
             let ref_title = if refs == 1 {
                 "1 reference".to_string()
             } else {
@@ -5637,7 +5672,40 @@ forge main() -> int {
             .expect("hover toml")
             .expect("some hover toml");
         let toml_text = format!("{:?}", toml_hover.contents);
-        assert!(toml_text.contains("toml_is_valid") && toml_text.contains("std/toml"));
+        assert!(
+            toml_text.contains("toml_is_valid(src: str)") && toml_text.contains("std/toml"),
+            "unexpected toml hover: {toml_text}"
+        );
+
+        // Multi-file sibling declaration should not inflate reference counts.
+        let uri2 = Url::parse("file:///test_v021_sibling.iz").unwrap();
+        backend
+            .did_open(DidOpenTextDocumentParams {
+                text_document: TextDocumentItem {
+                    uri: uri2.clone(),
+                    language_id: "izel".to_string(),
+                    version: 1,
+                    text: "forge main() -> int { give 0 }\n".to_string(),
+                },
+            })
+            .await;
+        let lenses2 = backend
+            .code_lens(CodeLensParams {
+                text_document: TextDocumentIdentifier { uri: uri2 },
+                work_done_progress_params: Default::default(),
+                partial_result_params: Default::default(),
+            })
+            .await
+            .expect("sibling code_lens")
+            .expect("some sibling code_lens");
+        let titles2: Vec<String> = lenses2
+            .iter()
+            .filter_map(|l| l.command.as_ref().map(|c| c.title.clone()))
+            .collect();
+        assert!(
+            titles2.contains(&"0 references".to_string()),
+            "sibling main() should report 0 references, got {titles2:?}"
+        );
 
         let glob_hover = backend
             .hover(HoverParams {

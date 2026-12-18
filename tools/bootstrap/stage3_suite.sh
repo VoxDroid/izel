@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# Stage-3 Pure-Izel Self-Hosted Compiler Verification Suite (42/42 End-to-End Tests)
-# Compiles and executes 41 standalone programs + 1 self-host fixed-point check (42/42) using ONLY izelc_stage3.
+# Stage-3 Pure-Izel Self-Hosted Compiler Verification Suite (45/45 End-to-End Tests)
+# Compiles and executes 44 standalone programs + 1 self-host fixed-point check (45/45) using ONLY izelc_stage3.
 set -euo pipefail
 
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
@@ -808,7 +808,13 @@ cat << 'EOF' > "${WORK_DIR}/t43.iz"
 forge main() -> int {
     print_int(toml_is_valid("[package]\nname = \"izel\"\nver = 21\nok = true\n"))
     print(" ")
-    print_int(toml_is_valid("[[bin]]\na.b = 'lit'\ntags = [\"x\", \"y\",]\n"))
+    print_int(toml_is_valid("[[bin]]\na.b = 'lit'\ntags = [\n  \"x\", # comment\n  \"y\",\n]\n"))
+    print(" ")
+    print_int(toml_is_valid("a = 1\r\nb = 2\r\n"))
+    print(" ")
+    print_int(toml_is_valid("a = 1\rb = 2"))
+    print(" ")
+    print_int(toml_is_valid("x = 3.14\n"))
     print(" ")
     print_int(toml_is_valid("[unclosed\nk = 1\n"))
     print(" ")
@@ -818,7 +824,7 @@ forge main() -> int {
     give 0
 }
 EOF
-run_case t43 "Stage-3 toml_is_valid" "1 1 0 0 0" "${WORK_DIR}/t43.iz"
+run_case t43 "Stage-3 toml_is_valid" "1 1 1 0 0 0 0 0" "${WORK_DIR}/t43.iz"
 
 # 44: Stage-3 glob_match() linear-space wildcard & character class matcher
 cat << 'EOF' > "${WORK_DIR}/t44.iz"

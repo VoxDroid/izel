@@ -1722,6 +1722,20 @@ forge main() -> int {
         println("FAIL_GLOB_HELPERS"); give 25;
     }
 
+    given toml_is_valid("a = 1\rb = 2") { println("FAIL_TOML_BARE_CR"); give 26; }
+    given !toml_is_valid("a = 1\r\nb = 2\r\n") { println("FAIL_TOML_CRLF"); give 27; }
+    given toml_is_valid("a = [1,\r2]") { println("FAIL_TOML_ARR_CR"); give 28; }
+    given !toml_is_valid("a = [\r\n  1, # comment\r\n  2,\r\n]\r\n") { println("FAIL_TOML_ARR_CRLF"); give 29; }
+    given !glob_match_nocase("[Z-a]", "z") || !glob_match_nocase("[Z-a]", "A") || !glob_match_nocase("[A-z]", "m") {
+        println("FAIL_GLOB_NOCASE_RNG"); give 30;
+    }
+    given glob_match_path("a**/c", "ac") || !glob_match_path("a**/c", "ab/c") {
+        println("FAIL_GLOB_DSTAR_SEG"); give 31;
+    }
+    given glob_star_count("[*]") != 0 || glob_star_count("[*]a*") != 1 {
+        println("FAIL_GLOB_STAR_CLS"); give 32;
+    }
+
     println("STD_TOML_GLOB_OK");
     give 0;
 }

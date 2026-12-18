@@ -199,13 +199,17 @@ forge toml_skip_array_trivia(s: str, n: int, pos: int) -> int {
     let ~i = pos;
     while i < n {
         let c = toml_byte_at(s, i);
-        given c == 32 || c == 9 || c == 10 || c == 13 {
+        given c == 32 || c == 9 || c == 10 {
             i = i + 1;
         } else {
-            given c == 35 {
-                i = toml_skip_to_eol(s, n, i);
+            given c == 13 && i + 1 < n && toml_byte_at(s, i + 1) == 10 {
+                i = i + 2;
             } else {
-                give i;
+                given c == 35 {
+                    i = toml_skip_to_eol(s, n, i);
+                } else {
+                    give i;
+                }
             }
         }
     }
@@ -281,7 +285,7 @@ forge toml_check_line_tail(s: str, n: int, pos: int) -> int {
         given i + 1 < n && toml_byte_at(s, i + 1) == 10 {
             give i + 2;
         }
-        give i + 1;
+        give -1;
     }
     given c == 35 {
         give toml_skip_to_eol(s, n, i);
@@ -340,7 +344,7 @@ forge toml_is_valid(src: str) -> bool {
                 given i + 1 < n && toml_byte_at(src, i + 1) == 10 {
                     i = i + 2;
                 } else {
-                    i = i + 1;
+                    give false;
                 }
             } else {
                 given c == 35 {
