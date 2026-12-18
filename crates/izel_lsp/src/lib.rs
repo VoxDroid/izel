@@ -2181,7 +2181,7 @@ impl Backend {
             typeck.check_ast(&ast);
         }
 
-        let span_to_def = resolver.def_ids.read().unwrap();
+        let span_to_def = resolver.def_ids.read().unwrap_or_else(|e| e.into_inner());
         parsed_docs
             .into_iter()
             .map(|parsed| {
@@ -2996,7 +2996,7 @@ impl Backend {
         typeck.span_to_def = resolver.def_ids.clone();
         let ast = izel_ast_lower::Lowerer::new(source).lower_module(&cst);
         typeck.check_ast(&ast);
-        let def_ids = resolver.def_ids.read().unwrap();
+        let def_ids = resolver.def_ids.read().unwrap_or_else(|e| e.into_inner());
 
         let mut hints = Vec::new();
 

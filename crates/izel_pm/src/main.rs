@@ -646,13 +646,15 @@ fn discover_izelc_candidates_with(
         let explicit = explicit.trim();
         if !explicit.is_empty() {
             out.push(explicit.to_string());
+            return out;
         }
     }
 
-    out.push("izelc".to_string());
+    let izelc_bin = format!("izelc{}", env::consts::EXE_SUFFIX);
+    out.push(izelc_bin.clone());
 
     if let Some(current_exe) = current_exe {
-        let sibling = current_exe.with_file_name("izelc");
+        let sibling = current_exe.with_file_name(&izelc_bin);
         if sibling.exists() {
             out.push(sibling.to_string_lossy().to_string());
         }
@@ -1879,10 +1881,7 @@ mod tests {
         let none_cands = super::discover_izelc_candidates_with(None, None);
         assert_eq!(none_cands, vec!["izelc".to_string()]);
         let some_cands = super::discover_izelc_candidates_with(Some("/opt/izelc"), None);
-        assert_eq!(
-            some_cands,
-            vec!["/opt/izelc".to_string(), "izelc".to_string()]
-        );
+        assert_eq!(some_cands, vec!["/opt/izelc".to_string()]);
         let _ = fs::remove_dir_all(&dir);
     }
 

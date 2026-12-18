@@ -221,7 +221,15 @@ fn collect_files_sorted(current: &Path, out: &mut Vec<PathBuf>) -> Result<(), St
 /// Compute a deterministic content-addressed `sha256:<64-hex>` digest of all
 /// non-ignored source files in `dir` (sorted by normalized relative path).
 pub fn sha256_directory(dir: &Path) -> Result<String, String> {
-    if !dir.is_dir() {
+    let meta = fs::symlink_metadata(dir)
+        .map_err(|_| format!("package directory not found: {}", dir.display()))?;
+    if meta.file_type().is_symlink() {
+        return Err(format!(
+            "package directory must not be a symlink: {}",
+            dir.display()
+        ));
+    }
+    if !meta.is_dir() {
         return Err(format!("package directory not found: {}", dir.display()));
     }
     let mut files = Vec::new();
