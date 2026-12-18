@@ -18,6 +18,8 @@ const STD_BASE64_SRC: &str = include_str!("../../../../std/base64.iz");
 const STD_URL_SRC: &str = include_str!("../../../../std/url.iz");
 const STD_SEMVER_SRC: &str = include_str!("../../../../std/semver.iz");
 const STD_UUID_SRC: &str = include_str!("../../../../std/uuid.iz");
+const STD_TOML_SRC: &str = include_str!("../../../../std/toml.iz");
+const STD_GLOB_SRC: &str = include_str!("../../../../std/glob.iz");
 
 #[derive(Debug, Clone, PartialEq)]
 enum Value {
@@ -989,7 +991,8 @@ impl Evaluator {
                 return Ok(ControlFlow::Value(Value::Nil));
             }
             "len" | "path_str_len" | "hash_str_len" | "json_str_len" | "bytes_str_len"
-            | "csv_str_len" | "b64_str_len" | "url_str_len" | "semver_str_len" | "uuid_str_len" => {
+            | "csv_str_len" | "b64_str_len" | "url_str_len" | "semver_str_len" | "uuid_str_len"
+            | "toml_str_len" | "glob_str_len" => {
                 let first = eval_args
                     .first()
                     .ok_or_else(|| "len requires 1 argument".to_string())?;
@@ -1007,7 +1010,7 @@ impl Evaluator {
             }
             "byte_at" | "path_byte_at" | "hash_byte_at" | "json_byte_at" | "bytes_byte_at"
             | "csv_byte_at" | "b64_byte_at" | "url_byte_at" | "semver_byte_at"
-            | "uuid_byte_raw" => {
+            | "uuid_byte_raw" | "toml_byte_at" | "glob_byte_at" => {
                 if eval_args.len() < 2 {
                     return Err("byte_at requires 2 arguments".to_string());
                 }
@@ -1241,6 +1244,8 @@ fn merge_embedded_stdlib(user_ast: &Module) -> Module {
     let mut need_url = false;
     let mut need_semver = false;
     let mut need_uuid = false;
+    let mut need_toml = false;
+    let mut need_glob = false;
 
     for item in &user_ast.items {
         if let Item::Draw(d) = item {
@@ -1256,6 +1261,8 @@ fn merge_embedded_stdlib(user_ast: &Module) -> Module {
                 "std/url" => need_url = true,
                 "std/semver" => need_semver = true,
                 "std/uuid" => need_uuid = true,
+                "std/toml" => need_toml = true,
+                "std/glob" => need_glob = true,
                 _ => {}
             }
         }
@@ -1271,6 +1278,8 @@ fn merge_embedded_stdlib(user_ast: &Module) -> Module {
         && !need_url
         && !need_semver
         && !need_uuid
+        && !need_toml
+        && !need_glob
     {
         return user_ast.clone();
     }
@@ -1288,6 +1297,8 @@ fn merge_embedded_stdlib(user_ast: &Module) -> Module {
         (need_url, STD_URL_SRC),
         (need_semver, STD_SEMVER_SRC),
         (need_uuid, STD_UUID_SRC),
+        (need_toml, STD_TOML_SRC),
+        (need_glob, STD_GLOB_SRC),
     ] {
         if enabled {
             let m = parse_embedded_module(src, next_id);
@@ -1871,6 +1882,33 @@ forge main() -> int {
         assert!(out.contains("\"runtime_ok\":true"), "out: {out}");
         assert!(
             out.contains("\"stdout\":\"true\\n1\\n-1\\ntrue\\ntrue\\n4\\n1\\n85\\n\""),
+            "out: {out}"
+        );
+    }
+
+    #[test]
+    fn wasm_playground_executes_std_toml_and_std_glob() {
+        let src = r##"
+draw std/io
+draw std/toml
+draw std/glob
+
+forge main() -> int {
+    let doc = "[package]\nname = \"izel\"\nver = 21\nactive = true\n"
+    println(toml_is_valid(doc))
+    println_int(toml_section_count(doc))
+    println_int(toml_get_int_or(doc, "ver", -1))
+    println(toml_get_bool_or(doc, "active", false))
+    println(glob_match("src/*.iz", "src/main.iz"))
+    println(glob_match_path("src/**/*.iz", "src/a/b/main.iz"))
+    println(glob_has_meta("*.iz"))
+    give 0
+}
+"##;
+        let out = run_playground(src);
+        assert!(out.contains("\"runtime_ok\":true"), "out: {out}");
+        assert!(
+            out.contains("\"stdout\":\"true\\n1\\n21\\ntrue\\ntrue\\ntrue\\ntrue\\n\""),
             "out: {out}"
         );
     }
