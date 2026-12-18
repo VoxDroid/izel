@@ -1,0 +1,383 @@
+// Izel Standard Library: std/ip
+// Pure-Izel IPv4 / IPv6 address and CIDR subnet validation, packing, and classification.
+
+@intrinsic("str_len")
+forge ip_str_len(s: str) -> int;
+
+@intrinsic("str_byte_at")
+forge ip_byte_at(s: str, idx: int) -> int;
+
+forge ip_is_digit(c: int) -> bool {
+    give c >= 48 && c <= 57;
+}
+
+forge ip_is_hex(c: int) -> bool {
+    give (c >= 48 && c <= 57) || (c >= 65 && c <= 70) || (c >= 97 && c <= 102);
+}
+
+forge ip_hex_val(c: int) -> int {
+    given c >= 48 && c <= 57 {
+        give c - 48;
+    }
+    given c >= 65 && c <= 70 {
+        give c - 55;
+    }
+    given c >= 97 && c <= 102 {
+        give c - 87;
+    }
+    give -1;
+}
+
+// Parse a decimal integer in `s[start..end)` with no leading zeros (except "0") and max `max_val`.
+// Returns -1 if malformed or out of range.
+forge ip_parse_dec_range(s: str, start: int, end: int, max_val: int) -> int {
+    let len = end - start;
+    given len < 1 || len > 3 {
+        give -1;
+    }
+    given len > 1 && ip_byte_at(s, start) == 48 {
+        give -1;
+    }
+    let ~val = 0;
+    let ~i = start;
+    while i < end {
+        let c = ip_byte_at(s, i);
+        given !ip_is_digit(c) {
+            give -1;
+        }
+        val = val * 10 + (c - 48);
+        i = i + 1;
+    }
+    given val > max_val {
+        give -1;
+    }
+    give val;
+}
+
+// Validate IPv4 dotted-quad substring `s[start..end)`.
+forge ip_is_valid_v4_slice(s: str, start: int, end: int) -> bool {
+    given end <= start {
+        give false;
+    }
+    let ~pos = start;
+    let ~octets = 0;
+    while octets < 4 {
+        let ~seg_end = pos;
+        while seg_end < end && ip_byte_at(s, seg_end) != 46 {
+            seg_end = seg_end + 1;
+        }
+        let oct = ip_parse_dec_range(s, pos, seg_end, 255);
+        given oct < 0 {
+            give false;
+        }
+        octets = octets + 1;
+        given octets < 4 {
+            given seg_end >= end || ip_byte_at(s, seg_end) != 46 {
+                give false;
+            }
+            pos = seg_end + 1;
+        } else {
+            give seg_end == end;
+        }
+    }
+    give false;
+}
+
+// Extract octet `index` (0..3) from valid IPv4 slice `s[start..end)`, or -1 if invalid.
+forge ip_v4_octet_slice(s: str, start: int, end: int, index: int) -> int {
+    given index < 0 || index > 3 || !ip_is_valid_v4_slice(s, start, end) {
+        give -1;
+    }
+    let ~pos = start;
+    let ~octets = 0;
+    while octets < 4 {
+        let ~seg_end = pos;
+        while seg_end < end && ip_byte_at(s, seg_end) != 46 {
+            seg_end = seg_end + 1;
+        }
+        given octets == index {
+            give ip_parse_dec_range(s, pos, seg_end, 255);
+        }
+        pos = seg_end + 1;
+        octets = octets + 1;
+    }
+    give -1;
+}
+
+// Internal helper: widen a non-negative `int` (0..=2147483647) to `i64` (returns 0 if negative).
+forge ip_u32_to_i64(v: int) -> i64 {
+    let ~u = v;
+    let ~acc: i64 = 0;
+    let ~bit: i64 = 1;
+    let two: i64 = 2;
+    while u > 0 {
+        given (u % 2) != 0 {
+            acc = acc + bit;
+        }
+        u = u / 2;
+        bit = bit * two;
+    }
+    give acc;
+}
+
+// Pack valid IPv4 slice `s[start..end)` into unsigned 32-bit integer in `i64`, or -1 if invalid.
+forge ip_v4_to_u32_slice(s: str, start: int, end: int) -> i64 {
+    given !ip_is_valid_v4_slice(s, start, end) {
+        let zero: i64 = 0;
+        let one: i64 = 1;
+        give zero - one;
+    }
+    let o0: i64 = ip_u32_to_i64(ip_v4_octet_slice(s, start, end, 0));
+    let o1: i64 = ip_u32_to_i64(ip_v4_octet_slice(s, start, end, 1));
+    let o2: i64 = ip_u32_to_i64(ip_v4_octet_slice(s, start, end, 2));
+    let o3: i64 = ip_u32_to_i64(ip_v4_octet_slice(s, start, end, 3));
+    let s24: i64 = 24;
+    let s16: i64 = 16;
+    let s8: i64 = 8;
+    give (o0 << s24) | (o1 << s16) | (o2 << s8) | o3;
+}
+
+// Strict dotted-quad IPv4 validator (no leading zeros, octets 0..255).
+forge ip_is_valid_v4(s: str) -> bool {
+    give ip_is_valid_v4_slice(s, 0, ip_str_len(s));
+}
+
+// Pack valid IPv4 into unsigned 32-bit value in `i64` (0..4294967295), or -1 if invalid.
+forge ip_v4_to_u32(s: str) -> i64 {
+    give ip_v4_to_u32_slice(s, 0, ip_str_len(s));
+}
+
+// Return octet `index` (0..3) of a valid IPv4 address, or -1 if invalid.
+forge ip_v4_octet(s: str, index: int) -> int {
+    give ip_v4_octet_slice(s, 0, ip_str_len(s), index);
+}
+
+// True if `s` is a valid IPv4 loopback address (`127.0.0.0/8`).
+forge ip_v4_is_loopback(s: str) -> bool {
+    give ip_v4_octet(s, 0) == 127;
+}
+
+// True if `s` is a valid RFC 1918 private IPv4 address (`10/8`, `172.16/12`, `192.168/16`).
+forge ip_v4_is_private(s: str) -> bool {
+    let o0 = ip_v4_octet(s, 0);
+    given o0 < 0 {
+        give false;
+    }
+    given o0 == 10 {
+        give true;
+    }
+    let o1 = ip_v4_octet(s, 1);
+    given o0 == 172 && o1 >= 16 && o1 <= 31 {
+        give true;
+    }
+    give o0 == 192 && o1 == 168;
+}
+
+// Find `/` delimiter index in `s`, or -1 if absent.
+forge ip_find_slash(s: str) -> int {
+    let n = ip_str_len(s);
+    let ~i = 0;
+    while i < n {
+        given ip_byte_at(s, i) == 47 {
+            give i;
+        }
+        i = i + 1;
+    }
+    give -1;
+}
+
+// Strict IPv4 CIDR validator (`a.b.c.d/prefix`, prefix 0..32, no leading zeros).
+forge ip_is_valid_cidr_v4(s: str) -> bool {
+    let n = ip_str_len(s);
+    let slash = ip_find_slash(s);
+    given slash <= 0 || slash + 1 >= n {
+        give false;
+    }
+    given !ip_is_valid_v4_slice(s, 0, slash) {
+        give false;
+    }
+    let prefix = ip_parse_dec_range(s, slash + 1, n, 32);
+    give prefix >= 0;
+}
+
+// True if valid IPv4 `ip` belongs to valid IPv4 CIDR subnet `cidr`.
+forge ip_v4_in_cidr(ip: str, cidr: str) -> bool {
+    given !ip_is_valid_v4(ip) || !ip_is_valid_cidr_v4(cidr) {
+        give false;
+    }
+    let n = ip_str_len(cidr);
+    let slash = ip_find_slash(cidr);
+    let prefix = ip_parse_dec_range(cidr, slash + 1, n, 32);
+    given prefix == 0 {
+        give true;
+    }
+    let ip_val = ip_v4_to_u32(ip);
+    let net_val = ip_v4_to_u32_slice(cidr, 0, slash);
+    let shift: i64 = ip_u32_to_i64(32 - prefix);
+    give (ip_val >> shift) == (net_val >> shift);
+}
+
+// Validate IPv6 substring `s[start..end)` (supports `::` compression and embedded IPv4 tail).
+forge ip_is_valid_v6_slice(s: str, start: int, end: int) -> bool {
+    let len = end - start;
+    given len < 2 || len > 45 {
+        give false;
+    }
+    let ~pos = start;
+    let ~groups = 0;
+    let ~seen_compress = false;
+
+    // Leading `::` is valid; single leading `:` is invalid.
+    given ip_byte_at(s, pos) == 58 {
+        given pos + 1 >= end || ip_byte_at(s, pos + 1) != 58 {
+            give false;
+        }
+        seen_compress = true;
+        pos = pos + 2;
+        given pos == end {
+            give true;
+        }
+    }
+
+    while pos < end {
+        given groups >= 8 {
+            give false;
+        }
+        // Scan until next `:` or `end`.
+        let ~seg_end = pos;
+        let ~has_dot = false;
+        while seg_end < end && ip_byte_at(s, seg_end) != 58 {
+            given ip_byte_at(s, seg_end) == 46 {
+                has_dot = true;
+            }
+            seg_end = seg_end + 1;
+        }
+        given has_dot {
+            // Embedded IPv4 must be the final segment and occupies 2 hextets.
+            given seg_end != end {
+                give false;
+            }
+            given !ip_is_valid_v4_slice(s, pos, end) {
+                give false;
+            }
+            groups = groups + 2;
+            pos = end;
+        } else {
+            let seg_len = seg_end - pos;
+            given seg_len < 1 || seg_len > 4 {
+                give false;
+            }
+            let ~k = pos;
+            while k < seg_end {
+                given !ip_is_hex(ip_byte_at(s, k)) {
+                    give false;
+                }
+                k = k + 1;
+            }
+            groups = groups + 1;
+            given seg_end == end {
+                pos = end;
+            } else {
+                // Current byte at `seg_end` is `:`.
+                given seg_end + 1 == end {
+                    // Trailing single `:` is invalid.
+                    give false;
+                }
+                given ip_byte_at(s, seg_end + 1) == 58 {
+                    given seen_compress {
+                        give false;
+                    }
+                    seen_compress = true;
+                    pos = seg_end + 2;
+                    // Trailing `::` is valid if groups < 8.
+                    given pos == end {
+                        give groups < 8;
+                    }
+                    // `:::` is invalid.
+                    given ip_byte_at(s, pos) == 58 {
+                        give false;
+                    }
+                } else {
+                    pos = seg_end + 1;
+                }
+            }
+        }
+    }
+
+    given seen_compress {
+        give groups < 8;
+    }
+    give groups == 8;
+}
+
+// Strict RFC 4291 IPv6 validator.
+forge ip_is_valid_v6(s: str) -> bool {
+    give ip_is_valid_v6_slice(s, 0, ip_str_len(s));
+}
+
+// Strict IPv6 CIDR validator (`<ipv6>/<prefix>`, prefix 0..128, no leading zeros).
+forge ip_is_valid_cidr_v6(s: str) -> bool {
+    let n = ip_str_len(s);
+    let slash = ip_find_slash(s);
+    given slash <= 0 || slash + 1 >= n {
+        give false;
+    }
+    given !ip_is_valid_v6_slice(s, 0, slash) {
+        give false;
+    }
+    let prefix = ip_parse_dec_range(s, slash + 1, n, 128);
+    give prefix >= 0;
+}
+
+// True if `s` is a valid IPv6 loopback address (`::1`, `0:0:0:0:0:0:0:1`, `0::0.0.0.1`, etc.).
+forge ip_v6_is_loopback(s: str) -> bool {
+    let n = ip_str_len(s);
+    given !ip_is_valid_v6_slice(s, 0, n) {
+        give false;
+    }
+    // Walk groups: every group before the final 16-bit unit must be 0, and the final unit must be 1.
+    // Note: if `s` ends with `::`, final unit is 0 so not loopback.
+    given n >= 2 && ip_byte_at(s, n - 1) == 58 && ip_byte_at(s, n - 2) == 58 {
+        give false;
+    }
+    let ~pos = 0;
+    given ip_byte_at(s, 0) == 58 {
+        pos = 2;
+    }
+    let ~last_val = 0;
+    while pos < n {
+        let ~seg_end = pos;
+        let ~has_dot = false;
+        while seg_end < n && ip_byte_at(s, seg_end) != 58 {
+            given ip_byte_at(s, seg_end) == 46 {
+                has_dot = true;
+            }
+            seg_end = seg_end + 1;
+        }
+        given has_dot {
+            let v4 = ip_v4_to_u32_slice(s, pos, n);
+            let one: i64 = 1;
+            give v4 == one;
+        }
+        let ~val = 0;
+        let ~k = pos;
+        while k < seg_end {
+            val = val * 16 + ip_hex_val(ip_byte_at(s, k));
+            k = k + 1;
+        }
+        given seg_end == n {
+            last_val = val;
+            pos = n;
+        } else {
+            given val != 0 {
+                give false;
+            }
+            given ip_byte_at(s, seg_end + 1) == 58 {
+                pos = seg_end + 2;
+            } else {
+                pos = seg_end + 1;
+            }
+        }
+    }
+    give last_val == 1;
+}

@@ -1757,3 +1757,104 @@ forge main() -> int {
     assert_eq!(extract_runtime_stdout(&stdout).trim(), "STD_TOML_GLOB_OK");
     assert_eq!(stderr, "");
 }
+
+#[test]
+fn runtime_std_datetime_and_ip_end_to_end() {
+    let source = r##"
+draw std/io
+draw std/datetime
+draw std/ip
+
+forge main() -> int {
+    // std/datetime: leap years, calendar math, weekday, ISO-8601/RFC 3339, Unix seconds
+    given !datetime_is_leap_year(2000) || datetime_is_leap_year(1900) || !datetime_is_leap_year(2024) || datetime_is_leap_year(2026) {
+        println("FAIL_DT_LEAP"); give 1;
+    }
+    given datetime_days_in_month(2024, 2) != 29 || datetime_days_in_month(2026, 2) != 28 || datetime_days_in_month(2026, 4) != 30 || datetime_days_in_month(2026, 13) != 0 {
+        println("FAIL_DT_DIM"); give 2;
+    }
+    given !datetime_is_valid_date(2024, 2, 29) || datetime_is_valid_date(2026, 2, 29) || datetime_is_valid_date(2026, 0, 1) {
+        println("FAIL_DT_VALID_DATE"); give 3;
+    }
+    given datetime_day_of_year(2024, 3, 1) != 61 || datetime_day_of_year(2026, 3, 1) != 60 || datetime_day_of_year(2026, 12, 31) != 365 || datetime_day_of_year(2024, 12, 31) != 366 {
+        println("FAIL_DT_DOY"); give 4;
+    }
+    given datetime_days_since_epoch(1970, 1, 1) != 0 || datetime_days_since_epoch(1970, 1, 2) != 1 || datetime_days_since_epoch(1969, 12, 31) != -1 || datetime_days_since_epoch(2000, 1, 1) != 10957 {
+        println("FAIL_DT_EPOCH"); give 5;
+    }
+    given datetime_weekday(1970, 1, 1) != 4 || datetime_weekday(2026, 12, 18) != 5 || datetime_weekday(2000, 1, 1) != 6 {
+        println("FAIL_DT_WDAY"); give 6;
+    }
+    given !datetime_is_valid("2026-12-18") || !datetime_is_valid("2026-12-18T10:30:45Z") || !datetime_is_valid("2026-12-18T18:30:45.123456+08:00") || !datetime_is_valid("2024-02-29 23:59:59-05:30") {
+        println("FAIL_DT_ISO_OK"); give 7;
+    }
+    given datetime_is_valid("2026-02-29") || datetime_is_valid("2026-12-18T24:00:00Z") || datetime_is_valid("2026-12-18T10:30:45") || datetime_is_valid("2026-12-18T10:30:45.Z") || datetime_is_valid("2026-12-18T10:30:45+25:00") {
+        println("FAIL_DT_ISO_BAD"); give 8;
+    }
+    given datetime_year("2026-12-18T10:30:45Z") != 2026 || datetime_month("2026-12-18T10:30:45Z") != 12 || datetime_day("2026-12-18T10:30:45Z") != 18 || datetime_year("bad") != -1 {
+        println("FAIL_DT_PARTS"); give 9;
+    }
+    given datetime_tz_offset_mins("2026-12-18T10:30:45Z") != 0 || datetime_tz_offset_mins("2026-12-18T18:30:45+08:00") != 480 || datetime_tz_offset_mins("2026-12-18T05:00:45-05:30") != -330 {
+        println("FAIL_DT_TZ"); give 10;
+    }
+    let u0: i64 = 0;
+    let u_eq1 = datetime_to_unix_secs("2026-12-18T10:30:45Z");
+    let u_eq2 = datetime_to_unix_secs("2026-12-18T18:30:45+08:00");
+    given datetime_to_unix_secs("1970-01-01") != u0 || datetime_to_unix_secs("1970-01-01T00:00:00Z") != u0 || u_eq1 != u_eq2 {
+        println("FAIL_DT_UNIX"); give 11;
+    }
+
+    // std/ip: IPv4, IPv6, CIDR validation, packing, classification, containment
+    given !ip_is_valid_v4("0.0.0.0") || !ip_is_valid_v4("192.168.1.42") || !ip_is_valid_v4("255.255.255.255") {
+        println("FAIL_IP_V4_OK"); give 12;
+    }
+    given ip_is_valid_v4("256.0.0.1") || ip_is_valid_v4("01.2.3.4") || ip_is_valid_v4("1.2.3") || ip_is_valid_v4("1.2.3.4.5") || ip_is_valid_v4("1.2.3.-1") {
+        println("FAIL_IP_V4_BAD"); give 13;
+    }
+    let packed_loop: i64 = 2130706433;
+    given ip_v4_to_u32("127.0.0.1") != packed_loop || ip_v4_octet("192.168.1.42", 2) != 1 || ip_v4_octet("192.168.1.42", 4) != -1 {
+        println("FAIL_IP_V4_PACK"); give 14;
+    }
+    given !ip_v4_is_loopback("127.0.0.1") || ip_v4_is_loopback("128.0.0.1") || !ip_v4_is_private("10.0.0.1") || !ip_v4_is_private("172.16.5.1") || !ip_v4_is_private("192.168.0.1") || ip_v4_is_private("172.32.0.1") || ip_v4_is_private("8.8.8.8") {
+        println("FAIL_IP_V4_CLASS"); give 15;
+    }
+    given !ip_is_valid_cidr_v4("10.0.0.0/8") || !ip_is_valid_cidr_v4("0.0.0.0/0") || !ip_is_valid_cidr_v4("192.168.1.1/32") || ip_is_valid_cidr_v4("10.0.0.0/33") || ip_is_valid_cidr_v4("10.0.0.0/08") {
+        println("FAIL_IP_CIDR4"); give 16;
+    }
+    given !ip_v4_in_cidr("192.168.1.42", "192.168.1.0/24") || ip_v4_in_cidr("192.168.2.42", "192.168.1.0/24") || !ip_v4_in_cidr("8.8.8.8", "0.0.0.0/0") || !ip_v4_in_cidr("10.0.0.5", "10.0.0.5/32") || ip_v4_in_cidr("10.0.0.6", "10.0.0.5/32") {
+        println("FAIL_IP_IN_CIDR4"); give 17;
+    }
+    given !ip_is_valid_v6("::1") || !ip_is_valid_v6("::") || !ip_is_valid_v6("2001:db8::1") || !ip_is_valid_v6("fe80::1ff:fe23:4567:890a") || !ip_is_valid_v6("2001:0db8:0000:0000:0000:ff00:0042:8329") || !ip_is_valid_v6("::ffff:192.0.2.128") {
+        println("FAIL_IP_V6_OK"); give 18;
+    }
+    given ip_is_valid_v6(":::") || ip_is_valid_v6("2001::db8::1") || ip_is_valid_v6("1:2:3:4:5:6:7:8:9") || ip_is_valid_v6("1:2:3:4:5:6:7:8::") || ip_is_valid_v6("2001:db8:gggg::1") || ip_is_valid_v6(":1") {
+        println("FAIL_IP_V6_BAD"); give 19;
+    }
+    given !ip_is_valid_cidr_v6("2001:db8::/32") || !ip_is_valid_cidr_v6("::/0") || !ip_is_valid_cidr_v6("::1/128") || ip_is_valid_cidr_v6("::1/129") || ip_is_valid_cidr_v6("::1/08") {
+        println("FAIL_IP_CIDR6"); give 20;
+    }
+    given !ip_v6_is_loopback("::1") || !ip_v6_is_loopback("0:0:0:0:0:0:0:1") || !ip_v6_is_loopback("0000::0001") || !ip_v6_is_loopback("::0.0.0.1") || ip_v6_is_loopback("::") || ip_v6_is_loopback("2001:db8::1") {
+        println("FAIL_IP_V6_LOOP"); give 21;
+    }
+
+    println("STD_DATETIME_IP_OK");
+    give 0;
+}
+"##;
+    let input = temp_iz_file(source);
+    let input_arg = input.to_string_lossy().to_string();
+    let output = run_izelc_from_repo(&["--run", &input_arg]);
+    let _ = fs::remove_file(&input);
+
+    assert!(
+        output.status.success(),
+        "compile+run failed\nstdout:\n{}\nstderr:\n{}",
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr)
+    );
+
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert_eq!(extract_runtime_stdout(&stdout).trim(), "STD_DATETIME_IP_OK");
+    assert_eq!(stderr, "");
+}

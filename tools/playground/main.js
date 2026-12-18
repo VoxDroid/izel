@@ -210,6 +210,27 @@ forge main() -> int {
     println_int(glob_literal_prefix_len("src/app/*.iz"))
     give 0
 }`,
+  std_datetime: `draw std/io
+draw std/datetime
+
+forge main() -> int {
+    let ts = "2024-02-29T12:30:45Z"
+    println(datetime_is_valid(ts))
+    println_int(datetime_year(ts))
+    println_int(datetime_day_of_year(2024, 2, 29))
+    println_int(datetime_weekday(2024, 2, 29))
+    give 0
+}`,
+  std_ip: `draw std/io
+draw std/ip
+
+forge main() -> int {
+    println(ip_is_valid_v4("10.0.0.42"))
+    println(ip_v4_is_private("10.0.0.42"))
+    println(ip_v4_in_cidr("10.0.0.42", "10.0.0.0/8"))
+    println(ip_is_valid_v6("2001:db8::1"))
+    give 0
+}`,
 };
 
 function formatResult(res) {
