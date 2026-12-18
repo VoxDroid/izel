@@ -679,11 +679,11 @@ forge BadName() -> int {
     );
     let stdout = String::from_utf8_lossy(&output.stdout);
     assert!(
-        stdout.contains("warning: forge 'BadName' should use snake_case naming"),
+        stdout.contains("warning[W0001]: forge 'BadName' should use snake_case naming"),
         "stdout: {stdout}"
     );
     assert!(
-        stdout.contains("warning: redundant self-assignment to 'x'"),
+        stdout.contains("warning[W0006]: redundant self-assignment to 'x'"),
         "stdout: {stdout}"
     );
     let _ = std::fs::remove_dir_all(&dir);
