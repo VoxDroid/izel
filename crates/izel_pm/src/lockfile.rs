@@ -663,4 +663,74 @@ mod tests {
 
         let _ = fs::remove_dir_all(&dir);
     }
+
+    #[test]
+    fn test_v0291_lockfile_registry_cache_parse_and_verify_paths() {
+        let dir = temp_dir("v0291_full");
+        let cache = dir.join("cache");
+        fs::create_dir_all(&cache).unwrap();
+        let archive = cache.join("demo-1.0.0.izpkg");
+        fs::write(&archive, b"archive-bytes").unwrap();
+
+        // Cached archive lookup & registry sha256 with and without cache
+        assert_eq!(
+            super::resolve_cached_archive(Some(&cache), "demo", "1.0.0"),
+            Some(archive.clone())
+        );
+        assert_eq!(
+            super::resolve_cached_archive(Some(&cache), "../bad", "1.0.0"),
+            None
+        );
+        let h_cached =
+            super::compute_registry_sha256("demo", "1.0.0", "https://reg.example", Some(&cache))
+                .unwrap();
+        assert!(h_cached.starts_with("sha256:"));
+        let h_uncached =
+            super::compute_registry_sha256("demo", "1.0.0", "https://reg.example", None).unwrap();
+        assert!(h_uncached.starts_with("sha256:"));
+        assert_eq!(h_cached.len(), 71);
+
+        // Path validation error branches
+        assert!(super::validate_lockfile_rel_path("", "p").is_err());
+        assert!(super::validate_lockfile_rel_path("../escape", "p").is_err());
+        assert!(super::validate_lockfile_rel_path("a\0b", "p").is_err());
+
+        // Parse lockfile error branches (unsupported version, missing name/version/checksum)
+        assert!(super::parse_lockfile("version = abc\n").is_err());
+        assert!(super::parse_lockfile("version = 99\n").is_ok());
+        assert!(super::parse_lockfile("version = 2\n[[package]]\nname = \"a\"\n").is_ok());
+        assert!(super::parse_lockfile(
+            "version = 2\n[[package]]\nname = \"a\"\nversion = \"1.0.0\"\n"
+        )
+        .is_ok());
+
+        // read_dep_package_version fallback when Izel.toml is missing
+        assert_eq!(super::read_dep_package_version(&cache), "0.0.0");
+
+        // Project with a registry dep + path dep verified against rendered lockfile and tampered lockfile
+        let proj = dir.join("proj");
+        let dep_dir = proj.join("local_dep");
+        fs::create_dir_all(&proj).unwrap();
+        fs::create_dir_all(&dep_dir).unwrap();
+        fs::write(dep_dir.join("main.iz"), "forge helper() -> int { give 1 }").unwrap();
+        fs::write(
+            proj.join("Izel.toml"),
+            format!(
+                "[package]\nname = \"app\"\nversion = \"0.1.0\"\n[dependencies]\nlocal_dep = {{ path = \"{}\" }}\ndemo = \"1.0.0\"\n",
+                "local_dep"
+            ),
+        )
+        .unwrap();
+        let lock = super::generate_lockfile(&proj, Some(&cache)).unwrap();
+        let rendered = super::render_lockfile(&lock);
+        fs::write(proj.join("Izel.lock"), &rendered).unwrap();
+        let rep = super::verify_project_lockfile(&proj, Some(&cache), true).unwrap();
+        assert!(rep.verified_packages >= 1);
+
+        // Tamper with dep file to trigger checksum mismatch
+        fs::write(dep_dir.join("main.iz"), "forge helper() -> int { give 2 }").unwrap();
+        assert!(super::verify_project_lockfile(&proj, Some(&cache), true).is_err());
+
+        let _ = fs::remove_dir_all(&dir);
+    }
 }

@@ -567,4 +567,22 @@ mod v029_coverage_tests {
         assert_eq!(f2.edits.len(), 2);
         assert_eq!(f2.code, "W0002");
     }
+
+    #[test]
+    fn test_v0291_apply_fixit_skips_invalid_ranges() {
+        let fix = Fixit {
+            title: "invalid".to_string(),
+            code: "E0001".to_string(),
+            edits: vec![TextEdit {
+                span: Span::new(
+                    izel_span::BytePos(10),
+                    izel_span::BytePos(5),
+                    izel_span::SourceId(0),
+                ),
+                replacement: "x".to_string(),
+            }],
+            is_preferred: true,
+        };
+        assert_eq!(apply_fixit("abc", &fix), "abc");
+    }
 }

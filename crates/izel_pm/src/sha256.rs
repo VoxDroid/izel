@@ -330,4 +330,39 @@ mod tests {
 
         let _ = fs::remove_dir_all(&dir);
     }
+
+    #[test]
+    fn test_v0291_sha256_default_and_directory_edge_errors() {
+        let mut h = Sha256::default();
+        h.update(b"abc");
+        assert_eq!(h.finalize_hex(), sha256_hex(b"abc"));
+
+        let base = std::env::temp_dir().join(format!("izel_sha256_v0291_{}", std::process::id()));
+        let _ = fs::remove_dir_all(&base);
+        fs::create_dir_all(&base).unwrap();
+        let file_p = base.join("a.iz");
+        fs::write(&file_p, "forge main() -> int { give 0 }").unwrap();
+
+        // Missing directory error
+        assert!(sha256_directory(&base.join("does_not_exist")).is_err());
+        // Non-directory file error
+        assert!(sha256_directory(&file_p).is_err());
+
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::symlink;
+            let inner_link = base.join("link.iz");
+            symlink(&file_p, &inner_link).unwrap();
+            // Inner symlink is skipped cleanly
+            assert!(sha256_directory(&base).is_ok());
+
+            let root_link =
+                std::env::temp_dir().join(format!("izel_sha256_rootlink_{}", std::process::id()));
+            let _ = fs::remove_file(&root_link);
+            symlink(&base, &root_link).unwrap();
+            assert!(sha256_directory(&root_link).is_err());
+            let _ = fs::remove_file(&root_link);
+        }
+        let _ = fs::remove_dir_all(&base);
+    }
 }

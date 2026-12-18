@@ -270,13 +270,14 @@ true false nil as in of is not and or comptime static extern type alias impl for
 /~ block /~ nested ~/ comment ~/
 "##;
         let tokens = lex_all(src);
+        let unknowns: Vec<_> = tokens
+            .iter()
+            .filter(|t| t.kind == TokenKind::Unknown)
+            .collect();
         assert!(
-            !tokens.iter().any(|t| t.kind == TokenKind::Unknown),
+            unknowns.is_empty(),
             "unexpected TokenKind::Unknown: {:?}",
-            tokens
-                .iter()
-                .filter(|t| t.kind == TokenKind::Unknown)
-                .collect::<Vec<_>>()
+            unknowns
         );
         for expected in [
             TokenKind::Forge,

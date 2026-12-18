@@ -1292,3 +1292,82 @@ pub fn default_lint_manager() -> LintManager<ast::Module> {
     manager.add(OverSpecifiedEffectLint);
     manager
 }
+
+#[cfg(test)]
+mod v0291_tests {
+    use super::*;
+
+    #[test]
+    fn test_v0291_lint_all_ast_forms_effects_and_fixits() {
+        let src = r#"
+draw std/io
+draw std/net
+
+shape bad_shape<T> {
+    val: T,
+    arr: [i32; 4],
+    tup: (i32, bool),
+}
+
+enum BadEnum {
+    Some(i32),
+    None,
+}
+
+forge BadName(x: i32, x: i32) -> i32 ! IO, Net {
+    let ~a = x
+    a = a
+    let unused_val = 42
+    let b = (a == true)
+    let c = (false != b)
+    zone empty_z {}
+    given c {
+        let arr = [1, 2, 3]
+        let t = (1, 2)
+        println_int(arr[0])
+    } else {
+        println_int(0)
+    }
+    cycle i in 0..3 {
+        let _ = i
+    }
+    seek a {
+        0 => println_int(0),
+        _ => println_int(1),
+    }
+    give a
+    let dead = 99
+}
+
+forge EmptyForge() {}
+"#;
+        let mut lexer = izel_lexer::Lexer::new(src, izel_span::SourceId(0));
+        let mut tokens = Vec::new();
+        loop {
+            let tok = lexer.next_token();
+            let eof = tok.kind == izel_lexer::TokenKind::Eof;
+            tokens.push(tok);
+            if eof {
+                break;
+            }
+        }
+        let mut parser = izel_parser::Parser::new(tokens, src.to_string());
+        let cst = parser.parse_source_file();
+        let lowerer = izel_ast_lower::Lowerer::new(src);
+        let module = lowerer.lower_module(&cst);
+
+        let mut mgr = default_lint_manager();
+        mgr.add(NoOpLint);
+        let diags = mgr.run(&module);
+        assert!(!diags.is_empty());
+
+        let fixits = collect_fixits(&module, src);
+        assert!(!fixits.is_empty());
+
+        // Exercise LintContext::default and LintManager::default and to_snake_case
+        let _ = LintContext::default();
+        let _ = LintManager::<ast::Module>::default();
+        assert_eq!(to_snake_case("MyServer"), "my_server");
+        assert_eq!(to_snake_case("already_snake"), "already_snake");
+    }
+}

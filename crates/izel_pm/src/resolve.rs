@@ -301,4 +301,30 @@ mod tests {
         let err_sum = verify_lockfile_integrity(&resolved, &tampered, source).unwrap_err();
         assert!(err_sum.contains("checksum mismatch"));
     }
+
+    #[test]
+    fn test_v0291_caret_zero_zero_and_bad_cache_segments() {
+        let v001 = super::SemVer::parse("0.0.1").unwrap();
+        let v002 = super::SemVer::parse("0.0.2").unwrap();
+        assert!(v001.satisfies_caret(v001));
+        assert!(!v002.satisfies_caret(v001));
+
+        let dir = std::env::temp_dir();
+        let reg = crate::manifest::RegistryConfig::default();
+        let mut deps = std::collections::HashMap::new();
+        deps.insert(
+            "../evil".to_string(),
+            crate::manifest::Dependency::Version("1.0.0".to_string()),
+        );
+        let err = super::resolve_with_cache(&deps, &reg, &dir, true).unwrap_err();
+        assert!(err.contains("Invalid package identifier"));
+
+        let mut deps2 = std::collections::HashMap::new();
+        deps2.insert(
+            "ok".to_string(),
+            crate::manifest::Dependency::Version("1.0/0".to_string()),
+        );
+        let err2 = super::resolve_with_cache(&deps2, &reg, &dir, true).unwrap_err();
+        assert!(err2.contains("Invalid package identifier"));
+    }
 }

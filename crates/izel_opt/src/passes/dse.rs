@@ -259,4 +259,42 @@ mod tests {
         // Removed: initial Local(1)=1 and Local(2)=7 -> 8 instructions remain
         assert_eq!(body.blocks[body.entry].instructions.len(), 8);
     }
+
+    #[test]
+    fn test_v0291_dse_all_instruction_and_rvalue_branches() {
+        use izel_mir::{LocalData, MirBody, Terminator};
+        use izel_typeck::type_system::{PrimType, Type};
+
+        let mut body = MirBody::new();
+        for n in ["a", "b", "c"] {
+            body.locals.push(LocalData {
+                name: n.to_string(),
+                ty: Type::Prim(PrimType::I64),
+            });
+        }
+        let (a, b, c) = (Local(0), Local(1), Local(2));
+        let bb = body.entry;
+        body.blocks[bb].instructions.push(Instruction::Assign(
+            a,
+            Rvalue::Binary(BinOp::Div, Operand::Copy(b), Operand::Copy(c)),
+        ));
+        body.blocks[bb]
+            .instructions
+            .push(Instruction::Assign(a, Rvalue::Ref(b, false)));
+        body.blocks[bb].instructions.push(Instruction::Call(
+            Some(a),
+            "f".to_string(),
+            vec![Operand::Copy(c)],
+        ));
+        body.blocks[bb]
+            .instructions
+            .push(Instruction::Phi(c, vec![(bb, b)]));
+        body.blocks[bb]
+            .instructions
+            .push(Instruction::StorageDead(a));
+        body.blocks[bb].terminator = Some(Terminator::Return(Some(Operand::Copy(c))));
+
+        let pass = DsePass;
+        let _ = pass.run(&mut body);
+    }
 }
