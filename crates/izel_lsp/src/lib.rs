@@ -869,6 +869,49 @@ const BUILTIN_STD_SIGNATURES: &[(&str, &str)] = &[
         "sha256_matches_hex",
         "forge sha256_matches_hex(s: str, expected_hex: str) -> bool (std/crypto)",
     ),
+    ("args_count", "forge args_count() -> int (std/args)"),
+    ("args_get", "forge args_get(idx: int) -> str (std/args)"),
+    ("args_free_str", "forge args_free_str(s: str) -> void (std/args)"),
+    ("args_program", "forge args_program() -> str (std/args)"),
+    ("args_is_flag", "forge args_is_flag(arg: str) -> bool (std/args)"),
+    (
+        "args_find_flag",
+        "forge args_find_flag(flag: str) -> int (std/args)",
+    ),
+    (
+        "args_has_flag",
+        "forge args_has_flag(flag: str) -> bool (std/args)",
+    ),
+    (
+        "args_positional_count",
+        "forge args_positional_count() -> int (std/args)",
+    ),
+    ("proc_pid", "forge proc_pid() -> int (std/process)"),
+    ("proc_run", "forge proc_run(cmd: str) -> int (std/process)"),
+    (
+        "proc_is_ok",
+        "forge proc_is_ok(code: int) -> bool (std/process)",
+    ),
+    (
+        "proc_is_error",
+        "forge proc_is_error(code: int) -> bool (std/process)",
+    ),
+    (
+        "proc_is_signaled",
+        "forge proc_is_signaled(code: int) -> bool (std/process)",
+    ),
+    (
+        "proc_signal_num",
+        "forge proc_signal_num(code: int) -> int (std/process)",
+    ),
+    (
+        "proc_exit_code",
+        "forge proc_exit_code(code: int) -> int (std/process)",
+    ),
+    (
+        "proc_run_ok",
+        "forge proc_run_ok(cmd: str) -> bool (std/process)",
+    ),
 ];
 
 #[derive(Debug)]
@@ -2957,7 +3000,111 @@ impl Backend {
             actions.push(CodeActionOrCommand::CodeAction(action));
         }
 
+        if Self::action_kind_allowed(&CodeActionKind::QUICKFIX, &params.context.only) {
+            let mut suggested_modules: HashSet<&'static str> = HashSet::new();
+            let insert_line = source
+                .lines()
+                .enumerate()
+                .filter(|(_, line)| line.trim_start().starts_with("draw "))
+                .map(|(idx, _)| (idx + 1) as u32)
+                .last()
+                .unwrap_or(0);
+            let insert_pos = Position::new(insert_line, 0);
+
+            for diagnostic in &params.context.diagnostics {
+                let candidate = Self::extract_unresolved_ident(source, diagnostic);
+                let Some(ident) = candidate else {
+                    continue;
+                };
+                let Some(std_mod) = Self::std_module_for_builtin(&ident) else {
+                    continue;
+                };
+                let import_stmt = format!("draw {};", std_mod);
+                if source.lines().any(|line| line.trim() == import_stmt)
+                    || !suggested_modules.insert(std_mod)
+                {
+                    continue;
+                }
+
+                let mut edits = HashMap::new();
+                edits.insert(
+                    uri.clone(),
+                    vec![TextEdit {
+                        range: Range::new(insert_pos, insert_pos),
+                        new_text: format!(
+                            "{}
+",
+                            import_stmt
+                        ),
+                    }],
+                );
+
+                let action = CodeAction {
+                    title: format!("Import `{}` (`{}`)", ident, import_stmt),
+                    kind: Some(CodeActionKind::QUICKFIX),
+                    diagnostics: Some(vec![diagnostic.clone()]),
+                    is_preferred: Some(true),
+                    edit: Some(WorkspaceEdit {
+                        changes: Some(edits),
+                        ..Default::default()
+                    }),
+                    ..Default::default()
+                };
+                actions.push(CodeActionOrCommand::CodeAction(action));
+            }
+        }
+
         actions
+    }
+
+    fn std_module_for_builtin(symbol: &str) -> Option<&'static str> {
+        let (_, sig) = BUILTIN_STD_SIGNATURES
+            .iter()
+            .find(|(name, _)| *name == symbol)?;
+        let open = sig.rfind("(std/")?;
+        let close = sig[open..].find(')')?;
+        Some(&sig[open + 1..open + close])
+    }
+
+    fn extract_unresolved_ident(source: &str, diagnostic: &Diagnostic) -> Option<String> {
+        let msg_lower = diagnostic.message.to_ascii_lowercase();
+        let looks_unresolved = msg_lower.contains("undefined")
+            || msg_lower.contains("unresolved")
+            || msg_lower.contains("not found")
+            || msg_lower.contains("unknown identifier")
+            || msg_lower.contains("unknown function");
+        if !looks_unresolved {
+            return None;
+        }
+
+        for delim in ['`', '\'', '"'] {
+            if let Some(start) = diagnostic.message.find(delim) {
+                let rest = &diagnostic.message[start + 1..];
+                if let Some(end) = rest.find(delim) {
+                    let ident = rest[..end].trim();
+                    if !ident.is_empty()
+                        && ident.chars().all(|c| c.is_ascii_alphanumeric() || c == '_')
+                    {
+                        return Some(ident.to_string());
+                    }
+                }
+            }
+        }
+
+        let line = source.lines().nth(diagnostic.range.start.line as usize)?;
+        let start_col = diagnostic.range.start.character as usize;
+        let end_col = diagnostic.range.end.character as usize;
+        if start_col < end_col
+            && end_col <= line.len()
+            && line.is_char_boundary(start_col)
+            && line.is_char_boundary(end_col)
+        {
+            let slice = line[start_col..end_col].trim();
+            if !slice.is_empty() && slice.chars().all(|c| c.is_ascii_alphanumeric() || c == '_') {
+                return Some(slice.to_string());
+            }
+        }
+        None
     }
 
     fn lsp_diagnostic_range(labels: &[izel_diagnostics::Label], source: &str) -> Range {
@@ -7057,5 +7204,117 @@ forge use_coord(c: Coord) -> int {
             }
             other => panic!("expected Array response for alias typeDefinition, got {other:?}"),
         }
+    }
+
+    #[test]
+    fn lsp_registers_std_args_and_process_signatures() {
+        let expected = [
+            "args_count",
+            "args_get",
+            "args_free_str",
+            "args_program",
+            "args_is_flag",
+            "args_find_flag",
+            "args_has_flag",
+            "args_positional_count",
+            "proc_pid",
+            "proc_run",
+            "proc_is_ok",
+            "proc_is_error",
+            "proc_is_signaled",
+            "proc_signal_num",
+            "proc_exit_code",
+            "proc_run_ok",
+        ];
+        for sym in expected {
+            assert!(
+                BUILTIN_STD_SIGNATURES.iter().any(|(n, _)| *n == sym),
+                "missing BUILTIN_STD_SIGNATURES entry: {sym}"
+            );
+        }
+        assert_eq!(
+            Backend::std_module_for_builtin("args_count"),
+            Some("std/args")
+        );
+        assert_eq!(
+            Backend::std_module_for_builtin("proc_pid"),
+            Some("std/process")
+        );
+        assert_eq!(
+            Backend::std_module_for_builtin("crc32_str"),
+            Some("std/crypto")
+        );
+        assert_eq!(Backend::std_module_for_builtin("nonexistent_fn"), None);
+    }
+
+    #[tokio::test]
+    async fn lsp_code_action_offers_std_auto_import_quickfix() {
+        let backend = Backend::new(None);
+        let uri = Url::parse("file:///auto_import_test.iz").unwrap();
+        let source = "draw std/io;
+
+forge main() -> int {
+    let p = proc_pid();
+    println_int(p);
+    give 0;
+}
+";
+        backend
+            .did_open(DidOpenTextDocumentParams {
+                text_document: TextDocumentItem {
+                    uri: uri.clone(),
+                    language_id: "izel".to_string(),
+                    version: 1,
+                    text: source.to_string(),
+                },
+            })
+            .await;
+
+        let diag = Diagnostic {
+            range: Range::new(Position::new(3, 12), Position::new(3, 20)),
+            severity: Some(DiagnosticSeverity::ERROR),
+            message: "Undefined function `proc_pid`".to_string(),
+            ..Default::default()
+        };
+        let params = CodeActionParams {
+            text_document: TextDocumentIdentifier { uri: uri.clone() },
+            range: diag.range,
+            context: CodeActionContext {
+                diagnostics: vec![diag],
+                only: Some(vec![CodeActionKind::QUICKFIX]),
+                trigger_kind: None,
+            },
+            work_done_progress_params: Default::default(),
+            partial_result_params: Default::default(),
+        };
+
+        let resp = backend
+            .code_action(params)
+            .await
+            .expect("code_action ok")
+            .expect("some actions");
+        let quickfix = resp
+            .into_iter()
+            .find_map(|item| match item {
+                CodeActionOrCommand::CodeAction(ca) if ca.title.contains("draw std/process;") => {
+                    Some(ca)
+                }
+                _ => None,
+            })
+            .expect("expected auto-import quickfix for std/process");
+        assert_eq!(quickfix.kind, Some(CodeActionKind::QUICKFIX));
+        assert_eq!(quickfix.is_preferred, Some(true));
+        let edits = quickfix
+            .edit
+            .and_then(|e| e.changes)
+            .and_then(|mut c| c.remove(&uri))
+            .expect("workspace edit for uri");
+        assert_eq!(edits.len(), 1);
+        assert_eq!(edits[0].range.start, Position::new(1, 0));
+        assert_eq!(
+            edits[0].new_text,
+            "draw std/process;
+"
+        );
     }
 }
