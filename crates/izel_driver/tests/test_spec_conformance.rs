@@ -57,7 +57,12 @@ fn run_spec_pass(clause: &str, src: &str, extra_args: &[&str], expected_substrin
     }
 }
 
-fn run_spec_compile_fail(clause: &str, src: &str, extra_args: &[&str]) {
+fn run_spec_compile_pass(
+    clause: &str,
+    src: &str,
+    extra_args: &[&str],
+    expected_substrings: &[&str],
+) {
     let path = write_temp_iz(clause, src);
     let mut cmd = Command::new(izelc_bin());
     cmd.current_dir(repo_root()).arg(&path);
@@ -67,11 +72,58 @@ fn run_spec_compile_fail(clause: &str, src: &str, extra_args: &[&str]) {
     let out = cmd.output().expect("execute izelc");
     let _ = fs::remove_file(&path);
 
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    let combined = format!("{}\n{}", stdout, stderr);
+    assert!(
+        out.status.success(),
+        "[{}] expected compile PASS but failed (code {:?}):\n{}",
+        clause,
+        out.status.code(),
+        combined
+    );
+    for needle in expected_substrings {
+        assert!(
+            combined.contains(needle),
+            "[{}] expected '{}' in compiler output:\n{}",
+            clause,
+            needle,
+            combined
+        );
+    }
+}
+
+fn run_spec_compile_fail(
+    clause: &str,
+    src: &str,
+    extra_args: &[&str],
+    expected_error_substring: &str,
+) {
+    let path = write_temp_iz(clause, src);
+    let mut cmd = Command::new(izelc_bin());
+    cmd.current_dir(repo_root()).arg(&path);
+    for a in extra_args {
+        cmd.arg(a);
+    }
+    let out = cmd.output().expect("execute izelc");
+    let _ = fs::remove_file(&path);
+
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    let combined = format!("{}\n{}", stdout, stderr);
+
     assert!(
         !out.status.success(),
         "[{}] expected compile failure, but succeeded:\nstdout:\n{}",
         clause,
-        String::from_utf8_lossy(&out.stdout)
+        stdout
+    );
+    assert!(
+        combined.contains(expected_error_substring),
+        "[{}] expected diagnostic containing '{}', got:\n{}",
+        clause,
+        expected_error_substring,
+        combined
     );
 }
 
@@ -84,8 +136,9 @@ fn spec_01_lexical_comments_literals_and_operators() {
     let src = r#"draw std/io
 
 // Single-line comment
-/* Multi-line
-   block comment */
+/~ Multi-line
+   /~ nested ~/
+   block comment ~/
 forge main() -> int !io {
     let dec = 42;
     let neg = -12;
@@ -107,7 +160,7 @@ fn spec_01_lexical_rejects_unterminated_string() {
     give 0;
 }
 "#;
-    run_spec_compile_fail("01_lexical_fail", src, &[]);
+    run_spec_compile_fail("01_lexical_fail", src, &[], "error[");
 }
 
 // ============================================================================
@@ -115,7 +168,7 @@ fn spec_01_lexical_rejects_unterminated_string() {
 // ============================================================================
 
 #[test]
-fn spec_02_syntax_given_otherwise_while_and_recursion() {
+fn spec_02_syntax_given_else_while_and_recursion() {
     let src = r#"draw std/io
 
 forge fact(n: int) -> int {
@@ -149,6 +202,11 @@ forge main() -> int !io {
 fn spec_03_types_primitives_structs_and_inference() {
     let src = r#"draw std/io
 
+shape Point {
+    x: int,
+    y: int,
+}
+
 forge manhattan(x: int, y: int) -> int {
     let dx = x;
     let dy = y;
@@ -156,7 +214,8 @@ forge manhattan(x: int, y: int) -> int {
 }
 
 forge main() -> int !io {
-    let d = manhattan(14, 28);
+    let p = Point { x: 14, y: 28 };
+    let d = manhattan(p.x, p.y);
     let ok = d == 42;
     let label = "spec-types";
     given ok {
@@ -166,7 +225,7 @@ forge main() -> int !io {
     give 0;
 }
 "#;
-    run_spec_pass("03_types", src, &[], &["42"]);
+    run_spec_pass("03_types", src, &[], &["spec-types", "42"]);
 }
 
 #[test]
@@ -176,7 +235,7 @@ fn spec_03_types_rejects_type_mismatch() {
 }
 forge main() -> int { give 0; }
 "#;
-    run_spec_compile_fail("03_types_fail", src, &[]);
+    run_spec_compile_fail("03_types_fail", src, &[], "E301");
 }
 
 // ============================================================================
@@ -198,6 +257,18 @@ forge main() -> int !io {
 }
 "#;
     run_spec_pass("04_effects", src, &["--check-effects"], &["42"]);
+}
+
+#[test]
+fn spec_04_effects_rejects_io_in_pure_function() {
+    let src = r#"forge io_step() !io {
+}
+
+forge main() !pure {
+    io_step()
+}
+"#;
+    run_spec_compile_fail("04_effects_fail", src, &["--check-effects"], "E0307");
 }
 
 // ============================================================================
@@ -231,15 +302,13 @@ forge main() -> int !io {
 fn spec_06_witnesses_zero_cost_and_retained_modes() {
     let src = r#"draw std/io
 
-forge safe_div(a: int, b: int) -> int {
-    given b == 0 {
-        give 0;
-    }
+forge safe_div(a: int, b: NonZero<int>) -> int {
     give a / b;
 }
 
 forge main() -> int !io {
-    println_int(safe_div(84, 2));
+    let nz: NonZero<int> = raw 2;
+    println_int(safe_div(84, nz));
     give 0;
 }
 "#;
@@ -267,6 +336,20 @@ forge main() -> int !io {
 }
 "#;
     run_spec_pass("07_contracts", src, &["--check-contracts"], &["49"]);
+}
+
+#[test]
+fn spec_07_contracts_rejects_requires_violation() {
+    let src = r#"@requires(n >= 0)
+forge must_pos(n: int) -> int {
+    give n;
+}
+
+forge main() -> int {
+    give must_pos(-5);
+}
+"#;
+    run_spec_compile_fail("07_contracts_fail", src, &["--check-contracts"], "E-REQ-0");
 }
 
 // ============================================================================
@@ -297,7 +380,24 @@ forge main() -> int !io {
 
 #[test]
 fn spec_09_duality_wards_and_std_modules() {
-    let src = r#"draw std/io
+    let dual_src = r#"dual shape Codec<T> {
+    forge tag(&self) -> int {
+        give 42;
+    }
+}
+
+forge main() -> int {
+    give 0;
+}
+"#;
+    run_spec_compile_pass(
+        "09_duality_decl",
+        dual_src,
+        &[],
+        &["Proving round-trip for pure dual shape 'Codec'"],
+    );
+
+    let ward_src = r#"draw std/io
 draw std/crypto
 
 ward math_util {
@@ -314,7 +414,7 @@ forge main() -> int !io {
     give 0;
 }
 "#;
-    run_spec_pass("09_duality", src, &[], &["42"]);
+    run_spec_pass("09_duality_ward", ward_src, &[], &["42"]);
 }
 
 // ============================================================================

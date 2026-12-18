@@ -68,12 +68,13 @@ This document monitors and tracks Izel's progression from the `v0.23.0` baseline
 - [x] **Deterministic `Izel.lock` Verification**: Pure-Rust FIPS 180-4 SHA-256 lockfile v2 (`izel lock [--check]`, `izel verify`, `--locked`/`--frozen`) for root, local path, and registry dependencies in `izel_pm`.
 - [x] **Incremental Compilation Cache**: Content-addressed SHA-256 artifact cache (`izel_query::cache`, `izelc --incremental`, `izel build --incremental`) hashing compiler version, flags, and transitive loaded module sources with atomic writes and instant cache hits.
 - [x] **Native `izel bench` Harness**: `@bench` JIT discovery (`izelc --bench`, `--bench-filter`, `--bench-iters`, `--bench-warmup`, `--bench-json`, `izel bench`) with warmup loops, `black_box`, min/median/mean/p95/max ns, `ops/sec`, and JSON export.
-- [ ] **10-Agent Deep Adversarial Audit + 10×10 Unanimous Peer-Review Matrix (`100/100 APPROVE`)** before release tagging and `gh-pages` sync.
+- [x] **10-Agent Deep Adversarial Audit + 10×10 Unanimous Peer-Review Matrix (`100/100 APPROVE`)** — merged in PR #99, GPG-tagged `v0.27.0`, synced to `gh-pages` (PR #100), and backed up to Google Drive.
 
 ---
 
-### `v0.28.0` — Language Freeze & `v1.0.0-rc1` Readiness Gate (`Planned`)
-- [ ] **Normative Specification Conformance Suite**: 1:1 executable test mapping for every clause in the normative language spec (types, effects, witnesses, zone arenas, generics, traits/weaves, memory model).
-- [ ] **Continuous Fuzzing & Differential Stress Gate**: Extended `cargo-fuzz` / property-based lexer, parser, typechecker, and `-O0` vs `-O2`/`-O3` differential fuzzing with zero panics or miscompilations.
-- [ ] **Cross-Platform Release Matrix**: Reproducible CI artifacts and self-hosting verification on Linux `x86_64`, Linux `aarch64`, and macOS `arm64`.
-- [ ] **Stability Guarantee & `v1.0.0-rc1` Cut**: Freeze core syntax, stdlib module stability tiers, and C-ABI runtime symbol versioning.
+### `v0.28.0` — Language Freeze & `v1.0.0-rc1` Readiness Gate (`Implemented — In Audit`)
+- [x] **Normative Specification Conformance Suite**: 1:1 executable test mapping (`crates/izel_driver/tests/test_spec_conformance.rs`, `14` tests covering Chapters 01–09 and Appendices A–C, including negative diagnostic tests) tracked in `docs/SPEC_CONFORMANCE_MATRIX.md`.
+- [x] **Continuous Fuzzing & Differential Stress Gate**: Deterministic zero-panic seeded fuzz/mutation harness (`tests/tests/fuzz_stress_gate.rs`, `4` suites) and 3-way `-O0` vs `-O2` vs `-O3` exact-output differential suite (`crates/izel_driver/tests/test_differential_opt.rs`, `14/14` tests).
+- [x] **Cross-Platform Release Matrix**: Added `linux-aarch64` (`ubuntu-24.04-arm`) alongside `linux-x86_64`, `macos-aarch64`, and `windows-x86_64` in `.github/workflows/release.yml` with `--version` / `--abi-version` smoke tests and `29`-preset WASM playground parity.
+- [x] **Stability Guarantee & `v1.0.0-rc1` Cut**: Frozen language spec (`izel-2026-v1.0-freeze`), C-ABI runtime version (`1.0.0-rc1`), `izelc --abi-version` CLI contract (`test_abi_version.rs`), and `docs/STABILITY_AND_FREEZE.md`.
+- [ ] **10-Agent Deep Adversarial Audit** before release tagging and `gh-pages` sync.

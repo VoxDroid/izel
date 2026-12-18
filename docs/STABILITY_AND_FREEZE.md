@@ -1,7 +1,7 @@
 # Izel Stability Guarantees, C-ABI Versioning & Language Freeze (`izel-2026-v1.0-freeze`)
 
-**Status:** Active starting `v0.28.0` (Pre-1.0 Language Freeze & Hardening)  
-**Runtime C-ABI Version:** `1.0.0-rc1` (`izel_session::IZEL_RUNTIME_ABI_VERSION`)  
+**Status:** Active starting `v0.28.0` (Pre-1.0 Language Freeze & Hardening)
+**Runtime C-ABI Version:** `1.0.0-rc1` (`izel_session::IZEL_RUNTIME_ABI_VERSION`)
 **Language Freeze Spec ID:** `izel-2026-v1.0-freeze` (`izel_session::IZEL_LANGUAGE_FREEZE_SPEC`)
 
 ---
@@ -18,7 +18,7 @@ Starting with **`v0.28.0`**, the core Izel language grammar, type system, effect
 
 ## 2. C-ABI Runtime Versioning (`1.0.0-rc1`)
 
-Compiled Izel binaries and JIT modules interact with the Izel C-ABI runtime (`izel_io_*`, `izel_runtime_*`, and standard LLVM/C symbols).
+Compiled Izel binaries and JIT modules interact with the Izel C-ABI runtime (`izel_io_*`, `izel_fs_*`, `izel_net_*`, `izel_sync_*`, `izel_thread_*`, `izel_proc_*`, `izel_rt_*`, `izel_args_*`, `izel_env_*`, `izel_time_*`, `izel_rand_*`, and standard LLVM/C symbols).
 
 - Query the compiler's runtime ABI and freeze metadata at any time:
   ```bash
@@ -41,7 +41,7 @@ Compiled Izel binaries and JIT modules interact with the Izel C-ABI runtime (`iz
 | **Tier 1** | `linux-aarch64` | `ubuntu-24.04-arm` (LLVM 17) | Release binary build + `--version` / `--abi-version` smoke test |
 | **Tier 1** | `macos-aarch64` | `macos-latest` (Homebrew `llvm@17`) | Release binary build + `--version` / `--abi-version` smoke test |
 | **Tier 1** | `windows-x86_64` | `windows-latest` (LLVM 17 MSVC) | Release binary build + `--version` / `--abi-version` smoke test |
-| **Tier 1 (Web)** | `wasm32-unknown-unknown` | `izel_wasm` + `wasm-bindgen` | Browser/Node WASM playground verification across all 29 presets |
+| **Tier 1 (Web)** | `wasm32-unknown-unknown` | `izel_playground` (`tools/playground/wasm`) + `wasm-bindgen` | Browser/Node WASM playground verification across all 29 presets |
 
 ---
 

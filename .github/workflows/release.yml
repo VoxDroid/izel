@@ -93,6 +93,7 @@ jobs:
         shell: pwsh
         run: |
           $ErrorActionPreference = "Stop"
+          $PSNativeCommandUseErrorActionPreference = $true
           .\target\release\izelc.exe --version
           .\target\release\izelc.exe --abi-version
           .\target\release\izel.exe --version

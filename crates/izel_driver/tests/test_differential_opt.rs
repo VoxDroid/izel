@@ -17,7 +17,19 @@ fn extract_jit_section(stdout: &str) -> String {
     stdout.trim().to_string()
 }
 
-fn assert_o0_matches_o2(name: &str, src: &str, expected_stdout_substrings: &[&str]) {
+fn extract_jit_program_lines(jit_section: &str) -> Vec<&str> {
+    jit_section
+        .lines()
+        .map(str::trim)
+        .filter(|line| {
+            !line.is_empty()
+                && !line.starts_with("JIT Exit Code:")
+                && !line.chars().all(|c| c == '-')
+        })
+        .collect()
+}
+
+fn assert_o0_o2_o3_match(name: &str, src: &str, expected_lines: &[&str]) {
     let n = DIFF_COUNTER.fetch_add(1, Ordering::Relaxed);
     let pid = std::process::id();
     let path: PathBuf =
@@ -88,15 +100,18 @@ fn assert_o0_matches_o2(name: &str, src: &str, expected_stdout_substrings: &[&st
         name, jit_o0, jit_o3
     );
 
-    for needle in expected_stdout_substrings {
-        assert!(
-            jit_o0.contains(needle),
-            "[{}] expected '{}' in JIT output:\n{}",
-            name,
-            needle,
-            jit_o0
-        );
-    }
+    assert!(
+        jit_o0.contains("JIT Exit Code: 0"),
+        "[{}] expected 'JIT Exit Code: 0' in JIT output:\n{}",
+        name,
+        jit_o0
+    );
+    let actual_lines = extract_jit_program_lines(&jit_o0);
+    assert_eq!(
+        actual_lines, expected_lines,
+        "[{}] unexpected exact JIT output lines!\nactual: {:?}\nexpected: {:?}\nfull JIT output:\n{}",
+        name, actual_lines, expected_lines, jit_o0
+    );
 }
 
 #[test]
@@ -122,7 +137,7 @@ forge main() -> i32 {
     give 0;
 }
 "#;
-    assert_o0_matches_o2("arith_gvn", src, &["JIT Exit Code: 0"]);
+    assert_o0_o2_o3_match("arith_gvn", src, &["101", "28", "391"]);
 }
 
 #[test]
@@ -151,7 +166,7 @@ forge main() -> i32 {
     give 0;
 }
 "#;
-    assert_o0_matches_o2("loops_licm", src, &["JIT Exit Code: 0"]);
+    assert_o0_o2_o3_match("loops_licm", src, &["2400", "0"]);
 }
 
 #[test]
@@ -193,11 +208,7 @@ forge main() -> i32 {
     give 0;
 }
 "#;
-    assert_o0_matches_o2(
-        "jump_thread",
-        src,
-        &["10", "20", "45", "40", "50", "JIT Exit Code: 0"],
-    );
+    assert_o0_o2_o3_match("jump_thread", src, &["10", "20", "45", "40", "50"]);
 }
 
 #[test]
@@ -225,7 +236,7 @@ forge main() -> i32 {
     give 0;
 }
 "#;
-    assert_o0_matches_o2("recursion_tco", src, &["21", "377", "JIT Exit Code: 0"]);
+    assert_o0_o2_o3_match("recursion_tco", src, &["21", "377"]);
 }
 
 #[test]
@@ -253,7 +264,7 @@ forge main() -> i32 {
     give 0;
 }
 "#;
-    assert_o0_matches_o2("dse_live", src, &["120", "110", "JIT Exit Code: 0"]);
+    assert_o0_o2_o3_match("dse_live", src, &["120", "110"]);
 }
 
 #[test]
@@ -281,7 +292,7 @@ forge main() -> i32 {
     give 0;
 }
 "#;
-    assert_o0_matches_o2("inline_sccp", src, &["22", "1", "JIT Exit Code: 0"]);
+    assert_o0_o2_o3_match("inline_sccp", src, &["22", "1"]);
 }
 
 #[test]
@@ -300,7 +311,11 @@ forge main() -> i32 {
     give 0;
 }
 "#;
-    assert_o0_matches_o2("std_crypto", src, &["LUHN_OK", "JIT Exit Code: 0"]);
+    assert_o0_o2_o3_match(
+        "std_crypto",
+        src,
+        &["-873187034", "300286872", "-587751885", "LUHN_OK"],
+    );
 }
 
 #[test]
@@ -320,11 +335,7 @@ forge main() -> i32 {
     give 0;
 }
 "#;
-    assert_o0_matches_o2(
-        "std_regex_semver",
-        src,
-        &["REGEX_OK", "3", "1", "0", "JIT Exit Code: 0"],
-    );
+    assert_o0_o2_o3_match("std_regex_semver", src, &["REGEX_OK", "3", "1", "0"]);
 }
 
 #[test]
@@ -342,7 +353,7 @@ forge main() -> i32 {
     give 0;
 }
 "#;
-    assert_o0_matches_o2("std_json_csv", src, &["JSON_OK", "4", "JIT Exit Code: 0"]);
+    assert_o0_o2_o3_match("std_json_csv", src, &["JSON_OK", "4"]);
 }
 
 #[test]
@@ -364,11 +375,7 @@ forge main() -> i32 {
     give 0;
 }
 "#;
-    assert_o0_matches_o2(
-        "std_args_proc",
-        src,
-        &["ARGS_OK", "PROC_STATUS_OK", "0", "JIT Exit Code: 0"],
-    );
+    assert_o0_o2_o3_match("std_args_proc", src, &["ARGS_OK", "PROC_STATUS_OK", "0"]);
 }
 
 #[test]
@@ -391,7 +398,7 @@ forge main() -> i32 {
     give 0;
 }
 "#;
-    assert_o0_matches_o2("zone_arena", src, &["118", "JIT Exit Code: 0"]);
+    assert_o0_o2_o3_match("zone_arena", src, &["118"]);
 }
 
 #[test]
@@ -417,7 +424,7 @@ forge main() -> i32 {
     give 0;
 }
 "#;
-    assert_o0_matches_o2("contracts_pure", src, &["55", "210", "JIT Exit Code: 0"]);
+    assert_o0_o2_o3_match("contracts_pure", src, &["55", "210"]);
 }
 
 #[test]
@@ -442,7 +449,7 @@ forge main() -> i32 {
     give 0;
 }
 "#;
-    assert_o0_matches_o2("deep_arith_logic", src, &["JIT Exit Code: 0"]);
+    assert_o0_o2_o3_match("deep_arith_logic", src, &["56", "8", "-36"]);
 }
 
 #[test]
@@ -471,5 +478,5 @@ forge main() -> i32 {
     give 0;
 }
 "#;
-    assert_o0_matches_o2("mutual_rec", src, &["1", "1", "0", "JIT Exit Code: 0"]);
+    assert_o0_o2_o3_match("mutual_rec", src, &["1", "1", "0"]);
 }

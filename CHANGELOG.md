@@ -8,7 +8,7 @@ All notable changes to this project will be documented in this file.
 
 ### Added
 - **Normative Specification Conformance Suite (`izel_driver`, `docs/SPEC_CONFORMANCE_MATRIX.md`)**:
-  - Added 1:1 executable specification conformance tests (`crates/izel_driver/tests/test_spec_conformance.rs`, 12 tests) covering Chapters 01–09 (`docs/spec/01-lexical.md`–`09-duality.md`) and Appendices A–C, tracked in `docs/SPEC_CONFORMANCE_MATRIX.md`.
+  - Added 1:1 executable specification conformance tests (`crates/izel_driver/tests/test_spec_conformance.rs`, 14 tests) covering Chapters 01–09 (`docs/spec/01-lexical.md`–`09-duality.md`) and Appendices A–C, tracked in `docs/SPEC_CONFORMANCE_MATRIX.md`.
 - **Continuous Fuzzing & 3-Way Differential Stress Gate (`tests/`, `izel_driver`)**:
   - Added deterministic zero-panic seeded fuzzing and mutation stress harness (`tests/tests/fuzz_stress_gate.rs`, 4 suites across lexer, parser, resolver, AST lowerer, and typechecker).
   - Upgraded `crates/izel_driver/tests/test_differential_opt.rs` to 3-way `-O0` vs `-O2` vs `-O3` equivalence verification with 4 additional stress cases (`14/14` tests).
@@ -18,7 +18,6 @@ All notable changes to this project will be documented in this file.
   - Published `docs/STABILITY_AND_FREEZE.md` documenting language freeze scope, C-ABI stability rules, and cross-platform support tiers.
 - **WASM Playground (`28 → 29 presets`)**:
   - Added the `v028_spec_freeze` preset demonstrating contracts, scoped zones, and SemVer validation under `izel-2026-v1.0-freeze`, and rebuilt `tools/playground/pkg/` on `v0.28.0`.
-
 
 ## [0.27.0] - 2026-12-18
 
