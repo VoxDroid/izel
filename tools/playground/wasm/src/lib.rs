@@ -22,6 +22,8 @@ const STD_TOML_SRC: &str = include_str!("../../../../std/toml.iz");
 const STD_GLOB_SRC: &str = include_str!("../../../../std/glob.iz");
 const STD_DATETIME_SRC: &str = include_str!("../../../../std/datetime.iz");
 const STD_IP_SRC: &str = include_str!("../../../../std/ip.iz");
+const STD_REGEX_SRC: &str = include_str!("../../../../std/regex.iz");
+const STD_CRYPTO_SRC: &str = include_str!("../../../../std/crypto.iz");
 
 #[derive(Debug, Clone, PartialEq)]
 enum Value {
@@ -994,7 +996,7 @@ impl Evaluator {
             }
             "len" | "path_str_len" | "hash_str_len" | "json_str_len" | "bytes_str_len"
             | "csv_str_len" | "b64_str_len" | "url_str_len" | "semver_str_len" | "uuid_str_len"
-            | "toml_str_len" | "glob_str_len" | "dt_str_len" | "ip_str_len" => {
+            | "toml_str_len" | "glob_str_len" | "dt_str_len" | "ip_str_len" | "re_str_len" | "crypto_str_len" => {
                 let first = eval_args
                     .first()
                     .ok_or_else(|| "len requires 1 argument".to_string())?;
@@ -1012,7 +1014,7 @@ impl Evaluator {
             }
             "byte_at" | "path_byte_at" | "hash_byte_at" | "json_byte_at" | "bytes_byte_at"
             | "csv_byte_at" | "b64_byte_at" | "url_byte_at" | "semver_byte_at"
-            | "uuid_byte_raw" | "toml_byte_at" | "glob_byte_at" | "dt_byte_at" | "ip_byte_at" => {
+            | "uuid_byte_raw" | "toml_byte_at" | "glob_byte_at" | "dt_byte_at" | "ip_byte_at" | "re_byte_at" | "crypto_byte_at" => {
                 if eval_args.len() < 2 {
                     return Err("byte_at requires 2 arguments".to_string());
                 }
@@ -1250,6 +1252,8 @@ fn merge_embedded_stdlib(user_ast: &Module) -> Module {
     let mut need_glob = false;
     let mut need_datetime = false;
     let mut need_ip = false;
+    let mut need_regex = false;
+    let mut need_crypto = false;
 
     for item in &user_ast.items {
         if let Item::Draw(d) = item {
@@ -1269,6 +1273,8 @@ fn merge_embedded_stdlib(user_ast: &Module) -> Module {
                 "std/glob" => need_glob = true,
                 "std/datetime" => need_datetime = true,
                 "std/ip" => need_ip = true,
+                "std/regex" => need_regex = true,
+                "std/crypto" => need_crypto = true,
                 _ => {}
             }
         }
@@ -1288,6 +1294,8 @@ fn merge_embedded_stdlib(user_ast: &Module) -> Module {
         && !need_glob
         && !need_datetime
         && !need_ip
+        && !need_regex
+        && !need_crypto
     {
         return user_ast.clone();
     }
@@ -1309,6 +1317,8 @@ fn merge_embedded_stdlib(user_ast: &Module) -> Module {
         (need_glob, STD_GLOB_SRC),
         (need_datetime, STD_DATETIME_SRC),
         (need_ip, STD_IP_SRC),
+        (need_regex, STD_REGEX_SRC),
+        (need_crypto, STD_CRYPTO_SRC),
     ] {
         if enabled {
             let m = parse_embedded_module(src, next_id);
@@ -1947,6 +1957,33 @@ forge main() -> int {
         assert!(out.contains("\"runtime_ok\":true"), "out: {out}");
         assert!(
             out.contains("\"stdout\":\"true\\n2024\\n60\\n4\\ntrue\\ntrue\\ntrue\\ntrue\\n\""),
+            "out: {out}"
+        );
+    }
+
+    #[test]
+    fn wasm_playground_executes_std_regex_and_std_crypto() {
+        let src = r##"
+draw std/io
+draw std/regex
+draw std/crypto
+
+forge main() -> int {
+    println(regex_is_valid("^[a-z]+-[0-9]+$"))
+    println(regex_is_match("^[a-z]+-[0-9]+$", "izel-230"))
+    println_int(regex_find_start("\d+", "release 230 ready"))
+    println_int(regex_count("[a-z]+", "one 2 two 3 three"))
+    println_int(crc32_str("123456789"))
+    println(crypto_ct_eq("izel", "izel"))
+    println(crypto_luhn_is_valid("79927398713"))
+    println(sha256_matches_hex("abc", "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"))
+    give 0
+}
+"##;
+        let out = run_playground(src);
+        assert!(out.contains("\"runtime_ok\":true"), "out: {out}");
+        assert!(
+            out.contains("\"stdout\":\"true\\ntrue\\n8\\n3\\n3421780262\\ntrue\\ntrue\\ntrue\\n\""),
             "out: {out}"
         );
     }

@@ -174,70 +174,71 @@ forge sha256_rotr(x: i64, n: i64) -> i64 {
 }
 
 forge sha256_k(idx: int) -> i64 {
-    given idx == 0 { give 1116352408; }
-    given idx == 1 { give 1899447441; }
-    given idx == 2 { give 3049323471; }
-    given idx == 3 { give 3921009573; }
-    given idx == 4 { give 961987163; }
-    given idx == 5 { give 1508970993; }
-    given idx == 6 { give 2453635748; }
-    given idx == 7 { give 2870763221; }
-    given idx == 8 { give 3624381080; }
-    given idx == 9 { give 310598401; }
-    given idx == 10 { give 607225278; }
-    given idx == 11 { give 1426881987; }
-    given idx == 12 { give 1925078388; }
-    given idx == 13 { give 2162078206; }
-    given idx == 14 { give 2614888103; }
-    given idx == 15 { give 3248222580; }
-    given idx == 16 { give 3835390401; }
-    given idx == 17 { give 4022224774; }
-    given idx == 18 { give 264347078; }
-    given idx == 19 { give 604807628; }
-    given idx == 20 { give 770255983; }
-    given idx == 21 { give 1249150122; }
-    given idx == 22 { give 1555081692; }
-    given idx == 23 { give 1996064986; }
-    given idx == 24 { give 2554220882; }
-    given idx == 25 { give 2821834349; }
-    given idx == 26 { give 2952996808; }
-    given idx == 27 { give 3210313671; }
-    given idx == 28 { give 3336571891; }
-    given idx == 29 { give 3584528711; }
-    given idx == 30 { give 113926993; }
-    given idx == 31 { give 338241895; }
-    given idx == 32 { give 666307205; }
-    given idx == 33 { give 773529912; }
-    given idx == 34 { give 1294757372; }
-    given idx == 35 { give 1396182291; }
-    given idx == 36 { give 1695183700; }
-    given idx == 37 { give 1986661051; }
-    given idx == 38 { give 2177026350; }
-    given idx == 39 { give 2456956037; }
-    given idx == 40 { give 2730485921; }
-    given idx == 41 { give 2820302411; }
-    given idx == 42 { give 3259730800; }
-    given idx == 43 { give 3345764771; }
-    given idx == 44 { give 3516065817; }
-    given idx == 45 { give 3600352804; }
-    given idx == 46 { give 4094571909; }
-    given idx == 47 { give 275423344; }
-    given idx == 48 { give 430227734; }
-    given idx == 49 { give 506948616; }
-    given idx == 50 { give 659060556; }
-    given idx == 51 { give 883997877; }
-    given idx == 52 { give 958139571; }
-    given idx == 53 { give 1322822218; }
-    given idx == 54 { give 1537002063; }
-    given idx == 55 { give 1747873779; }
-    given idx == 56 { give 1955562222; }
-    given idx == 57 { give 2024104815; }
-    given idx == 58 { give 2227730452; }
-    given idx == 59 { give 2361852424; }
-    given idx == 60 { give 2428436474; }
-    given idx == 61 { give 2756734187; }
-    given idx == 62 { give 3204031479; }
-    give 3329325298;
+    given idx == 0 { let v: i64 = 1116352408; give v; }
+    given idx == 1 { let v: i64 = 1899447441; give v; }
+    given idx == 2 { let v: i64 = 3049323471; give v; }
+    given idx == 3 { let v: i64 = 3921009573; give v; }
+    given idx == 4 { let v: i64 = 961987163; give v; }
+    given idx == 5 { let v: i64 = 1508970993; give v; }
+    given idx == 6 { let v: i64 = 2453635748; give v; }
+    given idx == 7 { let v: i64 = 2870763221; give v; }
+    given idx == 8 { let v: i64 = 3624381080; give v; }
+    given idx == 9 { let v: i64 = 310598401; give v; }
+    given idx == 10 { let v: i64 = 607225278; give v; }
+    given idx == 11 { let v: i64 = 1426881987; give v; }
+    given idx == 12 { let v: i64 = 1925078388; give v; }
+    given idx == 13 { let v: i64 = 2162078206; give v; }
+    given idx == 14 { let v: i64 = 2614888103; give v; }
+    given idx == 15 { let v: i64 = 3248222580; give v; }
+    given idx == 16 { let v: i64 = 3835390401; give v; }
+    given idx == 17 { let v: i64 = 4022224774; give v; }
+    given idx == 18 { let v: i64 = 264347078; give v; }
+    given idx == 19 { let v: i64 = 604807628; give v; }
+    given idx == 20 { let v: i64 = 770255983; give v; }
+    given idx == 21 { let v: i64 = 1249150122; give v; }
+    given idx == 22 { let v: i64 = 1555081692; give v; }
+    given idx == 23 { let v: i64 = 1996064986; give v; }
+    given idx == 24 { let v: i64 = 2554220882; give v; }
+    given idx == 25 { let v: i64 = 2821834349; give v; }
+    given idx == 26 { let v: i64 = 2952996808; give v; }
+    given idx == 27 { let v: i64 = 3210313671; give v; }
+    given idx == 28 { let v: i64 = 3336571891; give v; }
+    given idx == 29 { let v: i64 = 3584528711; give v; }
+    given idx == 30 { let v: i64 = 113926993; give v; }
+    given idx == 31 { let v: i64 = 338241895; give v; }
+    given idx == 32 { let v: i64 = 666307205; give v; }
+    given idx == 33 { let v: i64 = 773529912; give v; }
+    given idx == 34 { let v: i64 = 1294757372; give v; }
+    given idx == 35 { let v: i64 = 1396182291; give v; }
+    given idx == 36 { let v: i64 = 1695183700; give v; }
+    given idx == 37 { let v: i64 = 1986661051; give v; }
+    given idx == 38 { let v: i64 = 2177026350; give v; }
+    given idx == 39 { let v: i64 = 2456956037; give v; }
+    given idx == 40 { let v: i64 = 2730485921; give v; }
+    given idx == 41 { let v: i64 = 2820302411; give v; }
+    given idx == 42 { let v: i64 = 3259730800; give v; }
+    given idx == 43 { let v: i64 = 3345764771; give v; }
+    given idx == 44 { let v: i64 = 3516065817; give v; }
+    given idx == 45 { let v: i64 = 3600352804; give v; }
+    given idx == 46 { let v: i64 = 4094571909; give v; }
+    given idx == 47 { let v: i64 = 275423344; give v; }
+    given idx == 48 { let v: i64 = 430227734; give v; }
+    given idx == 49 { let v: i64 = 506948616; give v; }
+    given idx == 50 { let v: i64 = 659060556; give v; }
+    given idx == 51 { let v: i64 = 883997877; give v; }
+    given idx == 52 { let v: i64 = 958139571; give v; }
+    given idx == 53 { let v: i64 = 1322822218; give v; }
+    given idx == 54 { let v: i64 = 1537002063; give v; }
+    given idx == 55 { let v: i64 = 1747873779; give v; }
+    given idx == 56 { let v: i64 = 1955562222; give v; }
+    given idx == 57 { let v: i64 = 2024104815; give v; }
+    given idx == 58 { let v: i64 = 2227730452; give v; }
+    given idx == 59 { let v: i64 = 2361852424; give v; }
+    given idx == 60 { let v: i64 = 2428436474; give v; }
+    given idx == 61 { let v: i64 = 2756734187; give v; }
+    given idx == 62 { let v: i64 = 3204031479; give v; }
+    let v63: i64 = 3329325298;
+    give v63;
 }
 
 // Returns byte `pos` of the SHA-256 padded message for `s` (length `n`, total padded length `total`).
@@ -246,11 +247,13 @@ forge sha256_padded_byte(s: str, n: int, total: int, pos: int) -> i64 {
         give crypto_u32_to_i64(crypto_byte_at(s, pos) & 255);
     }
     given pos == n {
-        give 128;
+        let b128: i64 = 128;
+        give b128;
     }
     let len_start = total - 8;
     given pos < len_start {
-        give 0;
+        let b0: i64 = 0;
+        give b0;
     }
     let bit_len = crypto_u32_to_i64(n) * 8;
     let shift = crypto_u32_to_i64((total - 1 - pos) * 8);
@@ -266,13 +269,22 @@ forge sha256_block_word(s: str, n: int, total: int, blk_off: int, w_idx: int) ->
     give (b0 << 24) | (b1 << 16) | (b2 << 8) | b3;
 }
 
-// Computes FIPS 180-4 SHA-256 of `s` and returns 32-bit digest word `word_idx` (0..7) as i64 (0..=0xFFFFFFFF).
-// Returns -1 if `word_idx` is outside 0..7.
-forge sha256_word(s: str, word_idx: int) -> i64 {
-    let zero64: i64 = 0;
-    given word_idx < 0 || word_idx > 7 {
-        give zero64 - 1;
+forge sha256_diff_word(word: i64, expected_hex: str, wi: int) -> i64 {
+    let ~diff: i64 = 0;
+    let ~ni = 0;
+    while ni < 8 {
+        let shift = crypto_u32_to_i64((7 - ni) * 4);
+        let expected_nib = crypto_u32_to_i64(crypto_hex_nibble(crypto_byte_at(expected_hex, wi * 8 + ni)));
+        let actual_nib = (word >> shift) & 15;
+        diff = diff | (actual_nib ^ expected_nib);
+        ni += 1;
     }
+    give diff;
+}
+
+// Single-pass SHA-256 engine: word_idx 0..7 returns h[word_idx]; word_idx == 8 returns
+// constant-time nibble-XOR diff against 64-char hex string `expected_hex`.
+forge sha256_exec(s: str, word_idx: int, expected_hex: str) -> i64 {
     let mask32: i64 = 4294967295;
     let n = crypto_str_len(s);
     let rem = (n + 9) % 64;
@@ -389,6 +401,18 @@ forge sha256_word(s: str, word_idx: int) -> i64 {
         blk_off += 64;
     }
 
+    given word_idx == 8 {
+        let ~diff: i64 = 0;
+        diff = diff | sha256_diff_word(h0, expected_hex, 0);
+        diff = diff | sha256_diff_word(h1, expected_hex, 1);
+        diff = diff | sha256_diff_word(h2, expected_hex, 2);
+        diff = diff | sha256_diff_word(h3, expected_hex, 3);
+        diff = diff | sha256_diff_word(h4, expected_hex, 4);
+        diff = diff | sha256_diff_word(h5, expected_hex, 5);
+        diff = diff | sha256_diff_word(h6, expected_hex, 6);
+        diff = diff | sha256_diff_word(h7, expected_hex, 7);
+        give diff;
+    }
     given word_idx == 0 { give h0; }
     given word_idx == 1 { give h1; }
     given word_idx == 2 { give h2; }
@@ -399,26 +423,23 @@ forge sha256_word(s: str, word_idx: int) -> i64 {
     give h7;
 }
 
+// Computes FIPS 180-4 SHA-256 of `s` and returns 32-bit digest word `word_idx` (0..7) as i64 (0..=0xFFFFFFFF).
+// Returns -1 if `word_idx` is outside 0..7.
+forge sha256_word(s: str, word_idx: int) -> i64 {
+    let zero64: i64 = 0;
+    given word_idx < 0 || word_idx > 7 {
+        give zero64 - 1;
+    }
+    give sha256_exec(s, word_idx, "");
+}
+
 // Verifies whether the SHA-256 digest of `s` equals the 64-character hex string `expected_hex`
-// in constant time across all 64 nibbles (case-insensitive hex).
+// in a single SHA-256 pass with constant-time comparison across all 64 nibbles.
 forge sha256_matches_hex(s: str, expected_hex: str) -> bool {
     given !crypto_is_hex_digest(expected_hex, 32) {
         give false;
     }
-    let ~diff: i64 = 0;
-    let ~wi = 0;
-    while wi < 8 {
-        let word = sha256_word(s, wi);
-        let ~ni = 0;
-        while ni < 8 {
-            let shift = crypto_u32_to_i64((7 - ni) * 4);
-            let expected_nib = crypto_u32_to_i64(crypto_hex_nibble(crypto_byte_at(expected_hex, wi * 8 + ni)));
-            let actual_nib = (word >> shift) & 15;
-            diff = diff | (actual_nib ^ expected_nib);
-            ni += 1;
-        }
-        wi += 1;
-    }
+    let diff = sha256_exec(s, 8, expected_hex);
     let zero64: i64 = 0;
     give diff == zero64;
 }
