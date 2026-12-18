@@ -3265,6 +3265,41 @@ impl Backend {
             }
         }
 
+        if Self::action_kind_allowed(&CodeActionKind::QUICKFIX, &params.context.only) {
+            let mut parser = izel_parser::Parser::new(Self::lex_tokens(source), source.to_string());
+            let cst = parser.parse_source_file();
+            let ast = izel_ast_lower::Lowerer::new(source).lower_module(&cst);
+            for fixit in izel_lint::collect_fixits(&ast, source) {
+                let text_edits: Vec<TextEdit> = fixit
+                    .edits
+                    .iter()
+                    .map(|e| TextEdit {
+                        range: Self::range_from_bytes(
+                            source,
+                            e.span.lo.0 as usize,
+                            e.span.hi.0 as usize,
+                        ),
+                        new_text: e.replacement.clone(),
+                    })
+                    .collect();
+                if text_edits.is_empty() {
+                    continue;
+                }
+                let mut changes = HashMap::new();
+                changes.insert(uri.clone(), text_edits);
+                actions.push(CodeActionOrCommand::CodeAction(CodeAction {
+                    title: format!("[{}] {}", fixit.code, fixit.title),
+                    kind: Some(CodeActionKind::QUICKFIX),
+                    is_preferred: Some(fixit.is_preferred),
+                    edit: Some(WorkspaceEdit {
+                        changes: Some(changes),
+                        ..Default::default()
+                    }),
+                    ..Default::default()
+                }));
+            }
+        }
+
         actions
     }
 
@@ -3350,10 +3385,16 @@ impl Backend {
         if !typeck.diagnostics.is_empty() {
             for diag in &typeck.diagnostics {
                 let range = Self::lsp_diagnostic_range(&diag.labels, source);
+                let code = diag
+                    .code
+                    .clone()
+                    .unwrap_or_else(|| izel_diagnostics::infer_error_code(&diag.message).to_string());
 
                 diagnostics.push(Diagnostic {
                     range,
                     severity: Some(DiagnosticSeverity::ERROR),
+                    code: Some(NumberOrString::String(code)),
+                    source: Some("izel_typeck".to_string()),
                     message: diag.message.clone(),
                     ..Default::default()
                 });
@@ -3366,6 +3407,7 @@ impl Backend {
             diagnostics.push(Diagnostic {
                 range,
                 severity: Some(DiagnosticSeverity::WARNING),
+                code: diag.code.map(NumberOrString::String),
                 source: Some("izel_lint".to_string()),
                 message: diag.message,
                 ..Default::default()
@@ -6306,6 +6348,60 @@ forge use_it() -> i32 { helper_fn(1) }"
             .expect("signature help response");
         assert_eq!(resp.active_parameter, Some(1));
         assert!(resp.signatures[0].label.contains("rand_range"));
+    }
+
+    #[test]
+    fn v026_lsp_diagnostics_include_codes_and_multi_edit_quickfixes() {
+        let uri = Url::parse("file:///v026_test.iz").unwrap();
+        let src = "draw helper_mod;\nforge myHelper(a: i32) -> i32 !io {\n    let unused_x: i32 = 5;\n    give a + 1;\n}\nforge main() -> i32 {\n    give myHelper(10);\n}\n";
+
+        let diags = Backend::build_diagnostics(src);
+        let codes: Vec<String> = diags
+            .iter()
+            .filter_map(|d| match &d.code {
+                Some(NumberOrString::String(s)) => Some(s.clone()),
+                _ => None,
+            })
+            .collect();
+        assert!(codes.iter().any(|c| c == "W0001"), "expected W0001 in {:?}", codes);
+        assert!(codes.iter().any(|c| c == "W0009"), "expected W0009 in {:?}", codes);
+        assert!(codes.iter().any(|c| c == "W0010"), "expected W0010 in {:?}", codes);
+        assert!(codes.iter().any(|c| c == "W0011"), "expected W0011 in {:?}", codes);
+
+        let params = CodeActionParams {
+            text_document: TextDocumentIdentifier { uri: uri.clone() },
+            range: Range::default(),
+            context: CodeActionContext {
+                diagnostics: diags,
+                only: Some(vec![CodeActionKind::QUICKFIX]),
+                trigger_kind: None,
+            },
+            work_done_progress_params: Default::default(),
+            partial_result_params: Default::default(),
+        };
+        let actions = Backend::build_code_actions_for_document(&uri, src, &params);
+        let titles: Vec<String> = actions
+            .iter()
+            .filter_map(|a| match a {
+                CodeActionOrCommand::CodeAction(ca) => Some(ca.title.clone()),
+                _ => None,
+            })
+            .collect();
+        assert!(
+            titles.iter().any(|t| t.contains("[W0001]") && t.contains("my_helper")),
+            "expected W0001 multi-edit QuickFix in {:?}",
+            titles
+        );
+        assert!(
+            titles.iter().any(|t| t.contains("[W0009]") && t.contains("unused_x")),
+            "expected W0009 QuickFix in {:?}",
+            titles
+        );
+        assert!(
+            titles.iter().any(|t| t.contains("[W0010]") && t.contains("helper_mod")),
+            "expected W0010 QuickFix in {:?}",
+            titles
+        );
     }
 
     #[test]

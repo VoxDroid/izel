@@ -62,3 +62,17 @@ fn format_source_preserves_ast_semantics() {
         _ => panic!("expected Forge items before and after formatting"),
     }
 }
+
+#[test]
+fn format_source_is_idempotent_across_complex_constructs() {
+    let cases = [
+        "draw std/math;\nforge main() -> i32 { let x: i32 = 1 + 2; give x; }\n",
+        "shape Point { x: i32, y: i32 }\nforge sum(p: Point) -> i32 { give p.x + p.y; }\n",
+        "forge io_demo() -> i32 !io { given true { give 1; } else { give 0; } }\n",
+    ];
+    for src in cases {
+        let once = format_source(src);
+        let twice = format_source(&once);
+        assert_eq!(once, twice, "formatter not idempotent for: {src}");
+    }
+}

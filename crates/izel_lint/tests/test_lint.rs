@@ -324,3 +324,72 @@ fn boolean_comparison_lint_reports_redundant_bool_checks() {
         "boolean_comparison"
     );
 }
+
+#[test]
+fn v026_unused_var_dead_import_overspecified_effect_and_multi_edit_fixits() {
+    use izel_ast_lower::Lowerer;
+    use izel_diagnostics::apply_fixit;
+    use izel_lexer::{Lexer, TokenKind};
+    use izel_lint::{collect_fixits, default_lint_manager};
+    use izel_parser::Parser;
+    use izel_span::SourceId;
+
+    let src = "\
+draw std/math;
+draw std/math;
+draw helper_mod;
+
+forge computeVal(x: i32) -> i32 !io {
+    let unused_tmp: i32 = 99;
+    give x + 1;
+}
+
+forge main() -> i32 {
+    give computeVal(41);
+}
+";
+    let mut lexer = Lexer::new(src, SourceId(0));
+    let mut tokens = Vec::new();
+    loop {
+        let tok = lexer.next_token();
+        let k = tok.kind;
+        tokens.push(tok);
+        if k == TokenKind::Eof {
+            break;
+        }
+    }
+    let mut parser = Parser::new(tokens, src.to_string());
+    let cst = parser.parse_source_file();
+    let ast = Lowerer::new(src).lower_module(&cst);
+
+    let diags = default_lint_manager().run(&ast);
+    let codes: Vec<&str> = diags.iter().filter_map(|d| d.code.as_deref()).collect();
+    assert!(codes.contains(&"W0001"), "expected W0001 in {:?}", codes);
+    assert!(codes.contains(&"W0009"), "expected W0009 in {:?}", codes);
+    assert!(codes.contains(&"W0010"), "expected W0010 in {:?}", codes);
+    assert!(codes.contains(&"W0011"), "expected W0011 in {:?}", codes);
+
+    let fixits = collect_fixits(&ast, src);
+    let rename = fixits
+        .iter()
+        .find(|f| f.code == "W0001")
+        .expect("expected W0001 multi-edit fixit");
+    assert_eq!(rename.edits.len(), 2, "should rename both declaration and call site");
+    let renamed = apply_fixit(src, rename);
+    assert!(renamed.contains("forge compute_val("));
+    assert!(renamed.contains("give compute_val(41);"));
+
+    let unused_fix = fixits
+        .iter()
+        .find(|f| f.code == "W0009")
+        .expect("expected W0009 fixit");
+    let prefixed = apply_fixit(src, unused_fix);
+    assert!(prefixed.contains("let _unused_tmp: i32 = 99;"));
+
+    let dead_imp_fix = fixits
+        .iter()
+        .find(|f| f.code == "W0010")
+        .expect("expected W0010 fixit");
+    let cleaned = apply_fixit(src, dead_imp_fix);
+    assert!(cleaned.len() < src.len());
+}

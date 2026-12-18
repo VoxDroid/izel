@@ -147,7 +147,7 @@ pub const DIAGNOSTIC_CATALOG: &[DiagnosticCode] = &[
         code: "E0307",
         title: "Effect violation",
         category: DiagnosticCategory::TypeChecker,
-        explanation: "A `forge` performed an effectful operation (such as `io`, `net`, `fs`, or `alloc`) that is not listed in its `using (...)` effect clause.",
+        explanation: "A `forge` performed an effectful operation (such as `io`, `net`, `fs`, or `alloc`) that is not listed in its `!effect` clause.",
     },
     DiagnosticCode {
         code: "E0308",
@@ -257,7 +257,7 @@ pub const DIAGNOSTIC_CATALOG: &[DiagnosticCode] = &[
         code: "W0011",
         title: "Over-specified effect clause",
         category: DiagnosticCategory::Lint,
-        explanation: "A `forge` declares an effect in its `using (...)` clause that is not exercised by any operation in its body.",
+        explanation: "A `forge` declares an effect in its `!effect` clause that is not exercised by any operation in its body.",
     },
 ];
 
