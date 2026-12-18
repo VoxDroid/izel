@@ -1493,7 +1493,7 @@ impl TypeChecker {
     }
 
     fn effect_set_from_names(&self, names: &[String]) -> EffectSet {
-        if names.is_empty() || names.iter().any(|e| e == "pure") {
+        if names.is_empty() || names.iter().all(|e| e == "pure") {
             return EffectSet::Concrete(vec![Effect::Pure]);
         }
 
@@ -1945,11 +1945,21 @@ impl TypeChecker {
             (Type::Cascade(c1), Type::Cascade(c2)) => self.unify(c1, c2),
             (Type::Slice(s1), Type::Slice(s2)) => self.unify(s1, s2),
             (Type::Pointer(p1, m1, l1), Type::Pointer(p2, m2, l2)) => {
+                let is_void_ptr = matches!(p1.as_ref(), Type::Prim(PrimType::Void))
+                    || matches!(p2.as_ref(), Type::Prim(PrimType::Void));
                 let lifetimes_compat = l1 == l2
                     || matches!(
                         (l1, l2),
-                        (Lifetime::Anonymous(_), _) | (_, Lifetime::Anonymous(_))
-                    );
+                        (Lifetime::Anonymous(_), Lifetime::Anonymous(_))
+                            | (Lifetime::Anonymous(_), Lifetime::Param(_))
+                            | (Lifetime::Param(_), Lifetime::Anonymous(_))
+                    )
+                    || (is_void_ptr
+                        && matches!(
+                            (l1, l2),
+                            (Lifetime::Anonymous(_), Lifetime::Static)
+                                | (Lifetime::Static, Lifetime::Anonymous(_))
+                        ));
                 m1 == m2 && lifetimes_compat && self.unify(p1, p2)
             }
             (Type::Witness(w1), Type::Witness(w2)) => self.unify(w1, w2),
@@ -1996,7 +2006,7 @@ impl TypeChecker {
             (Type::Optional(o), t) => self.unify(o, t),
             (Type::Cascade(c), t) => self.unify(c, t),
 
-            // Explicit `raw` witness satisfies BuiltinWitness<T>
+            // Explicit `raw` witness (which itself requires proof/raw mode to construct) satisfies BuiltinWitness<T>
             (Type::BuiltinWitness(_, inner), Type::Witness(w))
             | (Type::Witness(w), Type::BuiltinWitness(_, inner)) => self.unify(inner, w),
 
@@ -8655,5 +8665,51 @@ mod tests {
         assert!(!tc.diagnostics.is_empty());
 
         tc.pop_scope();
+    }
+
+    #[test]
+    fn test_v029_pointer_lifetime_and_struct_witness_soundness() {
+        let mut tc = TypeChecker::new();
+        // Elided *void unifies with 'static *void (zone/C FFI handle)
+        let void_anon = Type::Pointer(
+            Box::new(Type::Prim(PrimType::Void)),
+            false,
+            Lifetime::Anonymous(0),
+        );
+        let void_static = Type::Pointer(
+            Box::new(Type::Prim(PrimType::Void)),
+            false,
+            Lifetime::Static,
+        );
+        assert!(tc.unify(&void_anon, &void_static));
+        assert!(tc.unify(&void_static, &void_anon));
+
+        // Typed local pointer (&i32 with Anonymous) MUST NOT widen silently into &'static i32
+        let i32_anon = Type::Pointer(
+            Box::new(Type::Prim(PrimType::I32)),
+            false,
+            Lifetime::Anonymous(0),
+        );
+        let i32_static =
+            Type::Pointer(Box::new(Type::Prim(PrimType::I32)), false, Lifetime::Static);
+        assert!(!tc.unify(&i32_anon, &i32_static));
+        assert!(!tc.unify(&i32_static, &i32_anon));
+
+        // Mismatched named lifetimes must still be rejected
+        let i32_a = Type::Pointer(
+            Box::new(Type::Prim(PrimType::I32)),
+            false,
+            Lifetime::Param("a".into()),
+        );
+        let i32_b = Type::Pointer(
+            Box::new(Type::Prim(PrimType::I32)),
+            false,
+            Lifetime::Param("b".into()),
+        );
+        assert!(!tc.unify(&i32_a, &i32_b));
+
+        // effect_set_from_names must not drop !io when "pure" is also present
+        let eff = tc.effect_set_from_names(&["pure".into(), "io".into()]);
+        assert_ne!(eff, EffectSet::Concrete(vec![Effect::Pure]));
     }
 }

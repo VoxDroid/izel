@@ -879,12 +879,28 @@ pub unsafe extern "C" fn izel_rt_map_len(map_ptr: *const i32) -> i32 {
     })
 }
 
+#[no_mangle]
+pub extern "C" fn izel_runtime_abi_version() -> u32 {
+    1
+}
+
 pub extern "C" fn izel_rt_shape_alloc(field_count: i32) -> i32 {
     let count = usize::try_from(field_count).unwrap_or(0);
+    if count > 65_536 {
+        return 0;
+    }
+    let mut fields = Vec::new();
+    if fields.try_reserve_exact(count).is_err() {
+        return 0;
+    }
+    fields.resize(count, 0);
     RT_SHAPES.with(|shapes| {
         let mut shapes = shapes.borrow_mut();
-        shapes.push(vec![0; count]);
-        i32::try_from(shapes.len()).unwrap_or(i32::MAX)
+        if shapes.len() >= i32::MAX as usize {
+            return 0;
+        }
+        shapes.push(fields);
+        i32::try_from(shapes.len()).unwrap_or(0)
     })
 }
 
@@ -966,10 +982,10 @@ pub unsafe extern "C" fn izel_rt_zone_exit(_name: *const c_char) {
         let mut s = sched.borrow_mut();
         if let Some(mut frame) = s.frames.pop() {
             // Structured concurrency guarantee: drain all child tasks before leaving zone
-            let drained = frame.pending_tasks.len() as i32;
+            let drained = i32::try_from(frame.pending_tasks.len()).unwrap_or(i32::MAX);
             frame.pending_tasks.clear();
-            frame.completed += drained;
-            s.root_completed += frame.completed;
+            frame.completed = frame.completed.saturating_add(drained);
+            s.root_completed = s.root_completed.saturating_add(frame.completed);
         }
     });
 }
@@ -977,7 +993,7 @@ pub unsafe extern "C" fn izel_rt_zone_exit(_name: *const c_char) {
 pub extern "C" fn izel_rt_tide_spawn(task_id: i32) -> i32 {
     RT_ZONE_SCHEDULER.with(|sched| {
         let mut s = sched.borrow_mut();
-        s.next_handle += 1;
+        s.next_handle = s.next_handle.saturating_add(1);
         let handle = s.next_handle;
         if let Some(frame) = s.frames.last_mut() {
             frame.pending_tasks.push_back(task_id);
@@ -993,14 +1009,14 @@ pub extern "C" fn izel_rt_tide_yield() -> i32 {
         let mut s = sched.borrow_mut();
         if let Some(frame) = s.frames.last_mut() {
             if frame.pending_tasks.pop_front().is_some() {
-                frame.completed += 1;
+                frame.completed = frame.completed.saturating_add(1);
             }
-            frame.pending_tasks.len() as i32
+            i32::try_from(frame.pending_tasks.len()).unwrap_or(i32::MAX)
         } else {
             if s.root_tasks.pop_front().is_some() {
-                s.root_completed += 1;
+                s.root_completed = s.root_completed.saturating_add(1);
             }
-            s.root_tasks.len() as i32
+            i32::try_from(s.root_tasks.len()).unwrap_or(i32::MAX)
         }
     })
 }
@@ -1009,14 +1025,14 @@ pub extern "C" fn izel_rt_tide_join_all() -> i32 {
     RT_ZONE_SCHEDULER.with(|sched| {
         let mut s = sched.borrow_mut();
         if let Some(frame) = s.frames.last_mut() {
-            let drained = frame.pending_tasks.len() as i32;
+            let drained = i32::try_from(frame.pending_tasks.len()).unwrap_or(i32::MAX);
             frame.pending_tasks.clear();
-            frame.completed += drained;
+            frame.completed = frame.completed.saturating_add(drained);
             frame.completed
         } else {
-            let drained = s.root_tasks.len() as i32;
+            let drained = i32::try_from(s.root_tasks.len()).unwrap_or(i32::MAX);
             s.root_tasks.clear();
-            s.root_completed += drained;
+            s.root_completed = s.root_completed.saturating_add(drained);
             s.root_completed
         }
     })
@@ -3638,10 +3654,22 @@ impl<'ctx, 'a> Codegen<'ctx, 'a> {
                 function.add_attribute(inkwell::attributes::AttributeLoc::Return, noalias_attr);
                 let size = function.get_nth_param(0).unwrap().into_int_value();
                 let i64_ty = self.context.i64_type();
-                let size64 = if size.get_type().get_bit_width() < 64 {
-                    self.builder.build_int_z_extend(size, i64_ty, "malloc_sz")?
+                let zero_sz = size.get_type().const_zero();
+                let is_neg = self.builder.build_int_compare(
+                    inkwell::IntPredicate::SLT,
+                    size,
+                    zero_sz,
+                    "malloc_neg",
+                )?;
+                let clamped = self
+                    .builder
+                    .build_select(is_neg, zero_sz, size, "malloc_clamped")?
+                    .into_int_value();
+                let size64 = if clamped.get_type().get_bit_width() < 64 {
+                    self.builder
+                        .build_int_z_extend(clamped, i64_ty, "malloc_sz")?
                 } else {
-                    size
+                    clamped
                 };
                 let malloc = self.get_malloc()?;
                 let call = self
@@ -3666,10 +3694,22 @@ impl<'ctx, 'a> Codegen<'ctx, 'a> {
                     .module
                     .get_function("calloc")
                     .unwrap_or_else(|| self.module.add_function("calloc", fn_ty, None));
-                let size64 = if size.get_type().get_bit_width() < 64 {
-                    self.builder.build_int_z_extend(size, i64_ty, "calloc_sz")?
+                let zero_sz = size.get_type().const_zero();
+                let is_neg = self.builder.build_int_compare(
+                    inkwell::IntPredicate::SLT,
+                    size,
+                    zero_sz,
+                    "calloc_neg",
+                )?;
+                let clamped = self
+                    .builder
+                    .build_select(is_neg, zero_sz, size, "calloc_clamped")?
+                    .into_int_value();
+                let size64 = if clamped.get_type().get_bit_width() < 64 {
+                    self.builder
+                        .build_int_z_extend(clamped, i64_ty, "calloc_sz")?
                 } else {
-                    size
+                    clamped
                 };
                 let call = self.builder.build_call(
                     calloc_fn,
@@ -3914,13 +3954,28 @@ impl<'ctx, 'a> Codegen<'ctx, 'a> {
                     .build_load(i64_ty, cap_slot, "cap")?
                     .into_int_value();
                 let sz64 = self.builder.build_int_z_extend(size_i32, i64_ty, "sz64")?;
-                let next_off = self.builder.build_int_add(off, sz64, "next_off")?;
-                let overflow = self.builder.build_int_compare(
+                let sz_plus7 =
+                    self.builder
+                        .build_int_add(sz64, i64_ty.const_int(7, false), "sz_plus7")?;
+                let aligned_sz = self.builder.build_and(
+                    sz_plus7,
+                    i64_ty.const_int(!7u64, false),
+                    "aligned_sz",
+                )?;
+                let next_off = self.builder.build_int_add(off, aligned_sz, "next_off")?;
+                let wrapped = self.builder.build_int_compare(
+                    inkwell::IntPredicate::ULT,
+                    next_off,
+                    off,
+                    "za_wrap",
+                )?;
+                let gt_cap = self.builder.build_int_compare(
                     inkwell::IntPredicate::UGT,
                     next_off,
                     cap,
-                    "za_overflow",
+                    "za_gt_cap",
                 )?;
+                let overflow = self.builder.build_or(wrapped, gt_cap, "za_overflow")?;
                 let ok_bb = self.context.append_basic_block(function, "za_ok");
                 self.builder
                     .build_conditional_branch(overflow, oob_bb, ok_bb)?;
@@ -4303,6 +4358,19 @@ impl<'ctx, 'a> Codegen<'ctx, 'a> {
                         self.module.add_function("llvm.fmuladd.v8f64", fn_ty, None)
                     });
                 let n = self.builder.build_int_s_extend(n_i32, i64_ty, "n64")?;
+                let zero_n = self.builder.build_int_compare(
+                    inkwell::IntPredicate::SLE,
+                    n,
+                    i64_ty.const_zero(),
+                    "conv_empty",
+                )?;
+                let empty_bb = self.context.append_basic_block(function, "conv_early_zero");
+                let start_bb = self.context.append_basic_block(function, "conv_start");
+                self.builder
+                    .build_conditional_branch(zero_n, empty_bb, start_bb)?;
+                self.builder.position_at_end(empty_bb);
+                self.builder.build_return(Some(&f64_ty.const_float(0.0)))?;
+                self.builder.position_at_end(start_bb);
                 let zero_v = v8f64.const_zero();
                 let mut vk = Vec::with_capacity(4);
                 let mut ks = Vec::with_capacity(4);
@@ -4495,6 +4563,15 @@ impl<'ctx, 'a> Codegen<'ctx, 'a> {
             }
             "str_len" => {
                 let ptr = function.get_nth_param(0).unwrap().into_pointer_value();
+                let i32_ty = self.context.i32_type();
+                let is_null = self.builder.build_is_null(ptr, "str_null")?;
+                let null_bb = self.context.append_basic_block(function, "str_len_null");
+                let ok_bb = self.context.append_basic_block(function, "str_len_ok");
+                self.builder
+                    .build_conditional_branch(is_null, null_bb, ok_bb)?;
+                self.builder.position_at_end(null_bb);
+                self.builder.build_return(Some(&i32_ty.const_zero()))?;
+                self.builder.position_at_end(ok_bb);
                 let strlen = self.get_strlen()?;
                 let len_call = self.builder.build_call(strlen, &[ptr.into()], "strlen")?;
                 let len64 = len_call
@@ -4502,11 +4579,9 @@ impl<'ctx, 'a> Codegen<'ctx, 'a> {
                     .left()
                     .unwrap()
                     .into_int_value();
-                let len32 = self.builder.build_int_truncate(
-                    len64,
-                    self.context.i32_type(),
-                    "str_len_i32",
-                )?;
+                let len32 = self
+                    .builder
+                    .build_int_truncate(len64, i32_ty, "str_len_i32")?;
                 self.builder.build_return(Some(&len32))?;
             }
             "native_write_file" => {
@@ -10157,26 +10232,59 @@ mod tests {
         }
         .unwrap();
 
-        // n = 19 (16 vector + 3 scalar tail)
-        let a: Vec<f64> = (1..=19).map(|i| i as f64).collect();
-        let b: Vec<f64> = (1..=19).map(|i| (i * 2) as f64).collect();
-        let expected_dot: f64 = a.iter().zip(b.iter()).map(|(x, y)| x * y).sum();
-        let got_dot = unsafe { dot_fn.call(a.as_ptr(), b.as_ptr(), 19) };
-        assert!((got_dot - expected_dot).abs() < 1e-9);
-        assert_eq!(unsafe { dot_fn.call(a.as_ptr(), b.as_ptr(), 0) }, 0.0);
-
-        // n = 7 (4 vector + 3 scalar tail), sig needs n + 3 = 10 elements
-        let sig: Vec<f64> = (1..=10).map(|i| i as f64).collect();
         let ker = [0.25_f64, 0.5, 0.75, 1.0];
-        let mut expected_conv = 0.0_f64;
-        for k in 0..7 {
-            for t in 0..4 {
-                expected_conv += sig[k + t] * ker[t];
+        for n in [0usize, 1, 3, 7, 8, 15, 19, 31, 32, 35, 67] {
+            let a: Vec<f64> = (1..=n).map(|i| (i as f64) * 0.5 - 3.0).collect();
+            let b: Vec<f64> = (1..=n).map(|i| (i as f64) * 1.25 + 1.0).collect();
+            let expected_dot: f64 = a.iter().zip(b.iter()).map(|(x, y)| x * y).sum();
+            let got_dot = unsafe { dot_fn.call(a.as_ptr(), b.as_ptr(), n as i32) };
+            assert!(
+                (got_dot - expected_dot).abs() < 1e-7,
+                "dot mismatch at n={n}: got={got_dot}, expected={expected_dot}"
+            );
+
+            // Aliasing check (a == b)
+            let expected_self: f64 = a.iter().map(|x| x * x).sum();
+            let got_self = unsafe { dot_fn.call(a.as_ptr(), a.as_ptr(), n as i32) };
+            assert!(
+                (got_self - expected_self).abs() < 1e-7,
+                "self-dot mismatch at n={n}: got={got_self}, expected={expected_self}"
+            );
+
+            let sig: Vec<f64> = (1..=(n + 3)).map(|i| (i as f64) * 0.75).collect();
+            let mut expected_conv = 0.0_f64;
+            for k in 0..n {
+                for t in 0..4 {
+                    expected_conv += sig[k + t] * ker[t];
+                }
             }
+            let got_conv = unsafe { conv_fn.call(sig.as_ptr(), ker.as_ptr(), n as i32) };
+            assert!(
+                (got_conv - expected_conv).abs() < 1e-7,
+                "conv1d4 mismatch at n={n}: got={got_conv}, expected={expected_conv}"
+            );
         }
-        let got_conv = unsafe { conv_fn.call(sig.as_ptr(), ker.as_ptr(), 7) };
-        assert!((got_conv - expected_conv).abs() < 1e-9);
-        assert_eq!(unsafe { conv_fn.call(sig.as_ptr(), ker.as_ptr(), 0) }, 0.0);
+
+        // n <= 0 must not dereference ker or sig
+        assert_eq!(
+            unsafe { conv_fn.call(std::ptr::null(), std::ptr::null(), 0) },
+            0.0
+        );
+        assert_eq!(
+            unsafe { conv_fn.call(std::ptr::null(), std::ptr::null(), -5) },
+            0.0
+        );
+        assert_eq!(
+            unsafe { dot_fn.call(std::ptr::null(), std::ptr::null(), -5) },
+            0.0
+        );
+
+        // NaN propagation
+        let nan_a = [1.0, f64::NAN, 3.0, 4.0, 5.0, 6.0, 7.0, 8.0, 9.0];
+        let ones = [1.0; 9];
+        assert!(unsafe { dot_fn.call(nan_a.as_ptr(), ones.as_ptr(), 9) }.is_nan());
+        assert!(unsafe { conv_fn.call(nan_a.as_ptr(), ker.as_ptr(), 6) }.is_nan());
+        assert_eq!(izel_runtime_abi_version(), 1);
     }
 
     #[test]

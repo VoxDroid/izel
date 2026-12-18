@@ -265,6 +265,15 @@ impl BorrowChecker {
                                 state.insert(*p);
                             }
                         }
+                        Instruction::StorageDead(local) => {
+                            state.remove(local);
+                        }
+                        Instruction::Phi(dest, _) => {
+                            state.insert(*dest);
+                        }
+                        Instruction::Assert(op, _) => {
+                            self.transfer_operand(op, &mut state, mir);
+                        }
                         _ => {}
                     }
                 }
@@ -403,11 +412,15 @@ impl BorrowChecker {
                                                     Instruction::Call(_, _, args) => args.iter().any(|a| {
                                                         matches!(a, Operand::Copy(x) | Operand::Move(x) if ref_locals.contains(x))
                                                     }),
+                                                    Instruction::Assert(op, _) => {
+                                                        matches!(op, Operand::Copy(x) | Operand::Move(x) if ref_locals.contains(x))
+                                                    }
                                                     _ => false,
                                                 }
                                             }) || matches!(
                                                 &block.terminator,
                                                 Some(Terminator::Return(Some(Operand::Copy(l) | Operand::Move(l))))
+                                                    | Some(Terminator::SwitchInt(Operand::Copy(l) | Operand::Move(l), _, _))
                                                     if ref_locals.contains(l)
                                             ));
                                         let escapes = b.region.iter().any(|rb| {
@@ -494,7 +507,10 @@ impl BorrowChecker {
                                 node,
                                 Some(inst_idx),
                             );
-                            if callee.starts_with("tide") {
+                            if callee.starts_with("tide")
+                                || callee == "thread_spawn"
+                                || callee.starts_with("thread_spawn")
+                            {
                                 if let Operand::Copy(l) | Operand::Move(l) = arg {
                                     let origin = ref_sources.get(l).copied().unwrap_or(*l);
                                     for zone_name in &active_zones {
@@ -541,6 +557,45 @@ impl BorrowChecker {
                                 }
                             }
                         }
+                    }
+                    Instruction::StorageDead(local) => {
+                        if let Some(borrows) = active_borrows.get(local) {
+                            if borrows.iter().any(|b| {
+                                b.region.contains(&node)
+                                    && (node != b.origin_block || inst_idx > b.origin_inst)
+                            }) {
+                                let name = mir
+                                    .locals
+                                    .get(local.0)
+                                    .map(|l| l.name.as_str())
+                                    .unwrap_or("<unknown>");
+                                self.errors.push(format!(
+                                    "Cannot drop {} because it is currently borrowed",
+                                    name
+                                ));
+                            }
+                        }
+                        initialized.remove(local);
+                        ref_sources.remove(local);
+                    }
+                    Instruction::Assert(op, _) => {
+                        self.check_operand(
+                            op,
+                            &mut initialized,
+                            mir,
+                            active_borrows,
+                            node,
+                            Some(inst_idx),
+                        );
+                    }
+                    Instruction::Phi(dest, incoming) => {
+                        for (_, src_local) in incoming {
+                            if let Some(&target) = ref_sources.get(src_local) {
+                                ref_sources.insert(*dest, target);
+                                break;
+                            }
+                        }
+                        initialized.insert(*dest);
                     }
                     _ => {}
                 }
@@ -747,6 +802,17 @@ impl LivenessAnalysis {
                     if let Some(l) = local {
                         defs.insert(*l);
                     }
+                }
+                Instruction::Assert(op, _) => {
+                    Self::get_operand_use(op, &mut uses, &defs);
+                }
+                Instruction::Phi(dest, incoming) => {
+                    for (_, src_local) in incoming {
+                        if !defs.contains(src_local) {
+                            uses.insert(*src_local);
+                        }
+                    }
+                    defs.insert(*dest);
                 }
                 _ => {}
             }
@@ -1179,5 +1245,74 @@ mod tests {
         });
         mir.blocks[b1].terminator = Some(Terminator::Goto(b2));
         let _ = checker.check(&mir);
+    }
+
+    #[test]
+    fn test_v029_storage_dead_assert_phi_and_thread_spawn_zone_escape() {
+        use izel_mir::{Constant, LocalData};
+        use izel_resolve::DefId;
+        use izel_typeck::type_system::{Lifetime, PrimType};
+
+        let mut mir = MirBody::new();
+        mir.locals.push(LocalData {
+            name: "x".to_string(),
+            ty: Type::Adt(DefId(1)),
+        });
+        mir.locals.push(LocalData {
+            name: "r".to_string(),
+            ty: Type::Pointer(Box::new(Type::Prim(PrimType::I32)), false, Lifetime::Static),
+        });
+        mir.locals.push(LocalData {
+            name: "p".to_string(),
+            ty: Type::Prim(PrimType::I32),
+        });
+        let x = Local(0);
+        let r = Local(1);
+        let phi_dst = Local(2);
+
+        let b0 = mir.entry;
+        mir.blocks[b0]
+            .instructions
+            .push(Instruction::ZoneEnter("z".to_string()));
+        mir.blocks[b0].instructions.push(Instruction::Assign(
+            x,
+            Rvalue::Use(Operand::Constant(Constant::Int(1))),
+        ));
+        mir.blocks[b0].instructions.push(Instruction::Call(
+            None,
+            "thread_spawn".to_string(),
+            vec![Operand::Copy(x)],
+        ));
+        mir.blocks[b0]
+            .instructions
+            .push(Instruction::Assign(r, Rvalue::Ref(x, false)));
+        mir.blocks[b0]
+            .instructions
+            .push(Instruction::ZoneExit("z".to_string()));
+        mir.blocks[b0]
+            .instructions
+            .push(Instruction::StorageDead(x));
+        mir.blocks[b0].instructions.push(Instruction::Assert(
+            Operand::Move(x),
+            "post-dead".to_string(),
+        ));
+        mir.blocks[b0]
+            .instructions
+            .push(Instruction::Phi(phi_dst, vec![(b0, r)]));
+        mir.blocks[b0].terminator =
+            Some(Terminator::SwitchInt(Operand::Copy(r), vec![(0, b0)], b0));
+
+        let mut bc = BorrowChecker::new();
+        let res = bc.check(&mir);
+        assert!(res.is_err(), "expected borrow/zone errors");
+        let errs = res.unwrap_err().join("\n");
+        assert!(
+            errs.contains("thread_spawn"),
+            "expected thread_spawn zone escape error, got: {errs}"
+        );
+        assert!(
+            errs.contains("uninitialized or moved"),
+            "expected post-StorageDead Assert use error, got: {errs}"
+        );
     }
 }

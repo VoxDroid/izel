@@ -111,70 +111,94 @@ impl ConstFold {
                                 BinOp::BitOr => Some(Constant::Int(wrap_int(*a | *b))),
                                 BinOp::BitXor => Some(Constant::Int(wrap_int(*a ^ *b))),
                                 BinOp::Shl => {
-                                    let val = match dst_prim {
-                                        Some(PrimType::I8) => {
-                                            ((*a as i8).wrapping_shl((*b as u32) & 7)) as i128
-                                        }
-                                        Some(PrimType::I16) => {
-                                            ((*a as i16).wrapping_shl((*b as u32) & 15)) as i128
-                                        }
-                                        Some(PrimType::I32) => {
-                                            ((*a as i32).wrapping_shl((*b as u32) & 31)) as i128
-                                        }
-                                        Some(PrimType::I64) => {
-                                            ((*a as i64).wrapping_shl((*b as u32) & 63)) as i128
-                                        }
-                                        Some(PrimType::U8) => {
-                                            ((*a as u8).wrapping_shl((*b as u32) & 7)) as i128
-                                        }
-                                        Some(PrimType::U16) => {
-                                            ((*a as u16).wrapping_shl((*b as u32) & 15)) as i128
-                                        }
-                                        Some(PrimType::U32) => {
-                                            ((*a as u32).wrapping_shl((*b as u32) & 31)) as i128
-                                        }
-                                        Some(PrimType::U64) => {
-                                            ((*a as u64).wrapping_shl((*b as u32) & 63)) as i128
-                                        }
-                                        Some(PrimType::U128) => {
-                                            ((*a as u128).wrapping_shl((*b as u32) & 127)) as i128
-                                        }
-                                        _ => a.wrapping_shl((*b as u32) & 127),
+                                    let max_bits: i128 = match dst_prim {
+                                        Some(PrimType::I8 | PrimType::U8) => 8,
+                                        Some(PrimType::I16 | PrimType::U16) => 16,
+                                        Some(PrimType::I32 | PrimType::U32) => 32,
+                                        Some(PrimType::I64 | PrimType::U64) => 64,
+                                        _ => 128,
                                     };
-                                    Some(Constant::Int(val))
+                                    if *b < 0 || *b >= max_bits {
+                                        None
+                                    } else {
+                                        let val = match dst_prim {
+                                            Some(PrimType::I8) => {
+                                                ((*a as i8).wrapping_shl((*b as u32) & 7)) as i128
+                                            }
+                                            Some(PrimType::I16) => {
+                                                ((*a as i16).wrapping_shl((*b as u32) & 15)) as i128
+                                            }
+                                            Some(PrimType::I32) => {
+                                                ((*a as i32).wrapping_shl((*b as u32) & 31)) as i128
+                                            }
+                                            Some(PrimType::I64) => {
+                                                ((*a as i64).wrapping_shl((*b as u32) & 63)) as i128
+                                            }
+                                            Some(PrimType::U8) => {
+                                                ((*a as u8).wrapping_shl((*b as u32) & 7)) as i128
+                                            }
+                                            Some(PrimType::U16) => {
+                                                ((*a as u16).wrapping_shl((*b as u32) & 15)) as i128
+                                            }
+                                            Some(PrimType::U32) => {
+                                                ((*a as u32).wrapping_shl((*b as u32) & 31)) as i128
+                                            }
+                                            Some(PrimType::U64) => {
+                                                ((*a as u64).wrapping_shl((*b as u32) & 63)) as i128
+                                            }
+                                            Some(PrimType::U128) => {
+                                                ((*a as u128).wrapping_shl((*b as u32) & 127))
+                                                    as i128
+                                            }
+                                            _ => a.wrapping_shl((*b as u32) & 127),
+                                        };
+                                        Some(Constant::Int(val))
+                                    }
                                 }
                                 BinOp::Shr => {
-                                    let val = match dst_prim {
-                                        Some(PrimType::I8) => {
-                                            ((*a as i8).wrapping_shr((*b as u32) & 7)) as i128
-                                        }
-                                        Some(PrimType::I16) => {
-                                            ((*a as i16).wrapping_shr((*b as u32) & 15)) as i128
-                                        }
-                                        Some(PrimType::I32) => {
-                                            ((*a as i32).wrapping_shr((*b as u32) & 31)) as i128
-                                        }
-                                        Some(PrimType::I64) => {
-                                            ((*a as i64).wrapping_shr((*b as u32) & 63)) as i128
-                                        }
-                                        Some(PrimType::U8) => {
-                                            ((*a as u8).wrapping_shr((*b as u32) & 7)) as i128
-                                        }
-                                        Some(PrimType::U16) => {
-                                            ((*a as u16).wrapping_shr((*b as u32) & 15)) as i128
-                                        }
-                                        Some(PrimType::U32) => {
-                                            ((*a as u32).wrapping_shr((*b as u32) & 31)) as i128
-                                        }
-                                        Some(PrimType::U64) => {
-                                            ((*a as u64).wrapping_shr((*b as u32) & 63)) as i128
-                                        }
-                                        Some(PrimType::U128) => {
-                                            ((*a as u128).wrapping_shr((*b as u32) & 127)) as i128
-                                        }
-                                        _ => a.wrapping_shr((*b as u32) & 127),
+                                    let max_bits: i128 = match dst_prim {
+                                        Some(PrimType::I8 | PrimType::U8) => 8,
+                                        Some(PrimType::I16 | PrimType::U16) => 16,
+                                        Some(PrimType::I32 | PrimType::U32) => 32,
+                                        Some(PrimType::I64 | PrimType::U64) => 64,
+                                        _ => 128,
                                     };
-                                    Some(Constant::Int(val))
+                                    if *b < 0 || *b >= max_bits {
+                                        None
+                                    } else {
+                                        let val = match dst_prim {
+                                            Some(PrimType::I8) => {
+                                                ((*a as i8).wrapping_shr((*b as u32) & 7)) as i128
+                                            }
+                                            Some(PrimType::I16) => {
+                                                ((*a as i16).wrapping_shr((*b as u32) & 15)) as i128
+                                            }
+                                            Some(PrimType::I32) => {
+                                                ((*a as i32).wrapping_shr((*b as u32) & 31)) as i128
+                                            }
+                                            Some(PrimType::I64) => {
+                                                ((*a as i64).wrapping_shr((*b as u32) & 63)) as i128
+                                            }
+                                            Some(PrimType::U8) => {
+                                                ((*a as u8).wrapping_shr((*b as u32) & 7)) as i128
+                                            }
+                                            Some(PrimType::U16) => {
+                                                ((*a as u16).wrapping_shr((*b as u32) & 15)) as i128
+                                            }
+                                            Some(PrimType::U32) => {
+                                                ((*a as u32).wrapping_shr((*b as u32) & 31)) as i128
+                                            }
+                                            Some(PrimType::U64) => {
+                                                ((*a as u64).wrapping_shr((*b as u32) & 63)) as i128
+                                            }
+                                            Some(PrimType::U128) => {
+                                                ((*a as u128).wrapping_shr((*b as u32) & 127))
+                                                    as i128
+                                            }
+                                            _ => a.wrapping_shr((*b as u32) & 127),
+                                        };
+                                        Some(Constant::Int(val))
+                                    }
                                 }
                                 BinOp::Eq => Some(Constant::Bool(a == b)),
                                 BinOp::Ne => Some(Constant::Bool(a != b)),
@@ -681,7 +705,7 @@ impl Licm {
                     .blocks
                     .neighbors_directed(node, petgraph::Direction::Incoming)
                 {
-                    if pred != header && pred.index() >= header.index() && loop_nodes.insert(pred) {
+                    if pred != header && loop_nodes.insert(pred) {
                         work.push(pred);
                     }
                 }

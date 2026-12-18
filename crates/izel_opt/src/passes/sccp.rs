@@ -266,7 +266,10 @@ impl SccpPass {
                         Lattice::Const(ConstVal::Int(Self::wrap_int(wa ^ wb, bits, signed)))
                     }
                     BinOp::Shl => {
-                        let sh = (wb as u32) & (bits - 1);
+                        if wb < 0 || wb >= bits as i128 {
+                            return Lattice::Overdefined;
+                        }
+                        let sh = wb as u32;
                         Lattice::Const(ConstVal::Int(Self::wrap_int(
                             wa.wrapping_shl(sh),
                             bits,
@@ -274,7 +277,10 @@ impl SccpPass {
                         )))
                     }
                     BinOp::Shr => {
-                        let sh = (wb as u32) & (bits - 1);
+                        if wb < 0 || wb >= bits as i128 {
+                            return Lattice::Overdefined;
+                        }
+                        let sh = wb as u32;
                         let res = if signed {
                             wa.wrapping_shr(sh)
                         } else {
@@ -904,25 +910,23 @@ mod tests {
 
     #[test]
     fn sccp_evaluates_all_widths_unops_binops_and_guards() {
-        // Cover wrap_int and signed_min for all widths & signedness
-        for &(bits, signed) in &[
-            (8, true),
-            (16, true),
-            (32, true),
-            (64, true),
-            (128, true),
-            (8, false),
-            (16, false),
-            (32, false),
-            (64, false),
-            (128, false),
-            (24, true),
-        ] {
-            let _ = SccpPass::wrap_int(300, bits, signed);
-            let _ = SccpPass::signed_min(bits);
-        }
+        assert_eq!(SccpPass::wrap_int(300, 8, true), 44);
+        assert_eq!(SccpPass::wrap_int(300, 16, true), 300);
+        assert_eq!(SccpPass::wrap_int(300, 32, true), 300);
+        assert_eq!(SccpPass::wrap_int(300, 64, true), 300);
+        assert_eq!(SccpPass::wrap_int(300, 128, true), 300);
+        assert_eq!(SccpPass::wrap_int(300, 8, false), 44);
+        assert_eq!(SccpPass::wrap_int(300, 16, false), 300);
+        assert_eq!(SccpPass::wrap_int(300, 32, false), 300);
+        assert_eq!(SccpPass::wrap_int(300, 64, false), 300);
+        assert_eq!(SccpPass::wrap_int(300, 128, false), 300);
+        assert_eq!(SccpPass::wrap_int(300, 24, true), 300);
+        assert_eq!(SccpPass::signed_min(8), i8::MIN as i128);
+        assert_eq!(SccpPass::signed_min(16), i16::MIN as i128);
+        assert_eq!(SccpPass::signed_min(32), i32::MIN as i128);
+        assert_eq!(SccpPass::signed_min(64), i64::MIN as i128);
+        assert_eq!(SccpPass::signed_min(128), i128::MIN);
 
-        // Build a MIR body with locals of various types to test eval_unary & eval_binary thoroughly
         let mut body = MirBody::new();
         let mut add_l = |ty: Type| -> Local {
             let id = Local(body.locals.len());
@@ -939,7 +943,6 @@ mod tests {
         let l_bool = add_l(Type::Prim(PrimType::Bool));
         let l_f64 = add_l(Type::Prim(PrimType::F64));
 
-        // Unary ops
         assert_eq!(
             SccpPass::eval_unary(UnOp::Not, Lattice::Top, &body, l_bool),
             Lattice::Top
@@ -979,30 +982,41 @@ mod tests {
             Lattice::Overdefined
         );
 
-        // Eval operand on float constant -> Overdefined
         let map = HashMap::new();
         assert_eq!(
             SccpPass::eval_operand(&Operand::Constant(Constant::Float(1.5)), &map),
             Lattice::Overdefined
         );
 
-        // Bool binary ops
         let bt = Lattice::Const(ConstVal::Bool(true));
         let bf = Lattice::Const(ConstVal::Bool(false));
         let op_t = Operand::Constant(Constant::Bool(true));
         let op_f = Operand::Constant(Constant::Bool(false));
-        for op in [
-            BinOp::Eq,
-            BinOp::Ne,
-            BinOp::BitAnd,
-            BinOp::BitOr,
-            BinOp::BitXor,
-            BinOp::Add,
-        ] {
-            let _ = SccpPass::eval_binary(op, bt, bf, &body, l_bool, &op_t, &op_f);
-        }
+        assert_eq!(
+            SccpPass::eval_binary(BinOp::Eq, bt, bf, &body, l_bool, &op_t, &op_f),
+            Lattice::Const(ConstVal::Bool(false))
+        );
+        assert_eq!(
+            SccpPass::eval_binary(BinOp::Ne, bt, bf, &body, l_bool, &op_t, &op_f),
+            Lattice::Const(ConstVal::Bool(true))
+        );
+        assert_eq!(
+            SccpPass::eval_binary(BinOp::BitAnd, bt, bf, &body, l_bool, &op_t, &op_f),
+            Lattice::Const(ConstVal::Bool(false))
+        );
+        assert_eq!(
+            SccpPass::eval_binary(BinOp::BitOr, bt, bf, &body, l_bool, &op_t, &op_f),
+            Lattice::Const(ConstVal::Bool(true))
+        );
+        assert_eq!(
+            SccpPass::eval_binary(BinOp::BitXor, bt, bf, &body, l_bool, &op_t, &op_f),
+            Lattice::Const(ConstVal::Bool(true))
+        );
+        assert_eq!(
+            SccpPass::eval_binary(BinOp::Add, bt, bf, &body, l_bool, &op_t, &op_f),
+            Lattice::Overdefined
+        );
 
-        // Int binary ops (signed & unsigned, plus div/rem edge cases and mixed widths)
         let c10 = Lattice::Const(ConstVal::Int(10));
         let c3 = Lattice::Const(ConstVal::Int(3));
         let c0 = Lattice::Const(ConstVal::Int(0));
@@ -1011,31 +1025,97 @@ mod tests {
         let op_i64 = Operand::Copy(l_i64);
         let op_u64 = Operand::Copy(l_u64);
         let op_const = Operand::Constant(Constant::Int(3));
-        for op in [
-            BinOp::Add,
-            BinOp::Sub,
-            BinOp::Mul,
-            BinOp::Div,
-            BinOp::Rem,
-            BinOp::BitAnd,
-            BinOp::BitOr,
-            BinOp::BitXor,
-            BinOp::Shl,
-            BinOp::Shr,
-            BinOp::Eq,
-            BinOp::Ne,
-            BinOp::Lt,
-            BinOp::Le,
-            BinOp::Gt,
-            BinOp::Ge,
-        ] {
-            let _ = SccpPass::eval_binary(op, c10, c3, &body, l_i64, &op_i64, &op_i64);
-            let _ = SccpPass::eval_binary(op, c10, c3, &body, l_u64, &op_u64, &op_u64);
-            let _ = SccpPass::eval_binary(op, c10, c3, &body, l_i64, &op_i64, &op_const);
-            let _ = SccpPass::eval_binary(op, c10, c3, &body, l_i64, &op_const, &op_const);
-            let _ = SccpPass::eval_binary(op, c10, c3, &body, l_f64, &op_i64, &op_u64);
-        }
-        // Trapping / boundary cases: div by 0, rem by 0, MIN / -1, MIN % -1, shift >= bits, unsigned div/rem 0
+
+        assert_eq!(
+            SccpPass::eval_binary(BinOp::Add, c10, c3, &body, l_i64, &op_i64, &op_i64),
+            Lattice::Const(ConstVal::Int(13))
+        );
+        assert_eq!(
+            SccpPass::eval_binary(BinOp::Sub, c10, c3, &body, l_i64, &op_i64, &op_i64),
+            Lattice::Const(ConstVal::Int(7))
+        );
+        assert_eq!(
+            SccpPass::eval_binary(BinOp::Mul, c10, c3, &body, l_i64, &op_i64, &op_i64),
+            Lattice::Const(ConstVal::Int(30))
+        );
+        assert_eq!(
+            SccpPass::eval_binary(BinOp::Div, c10, c3, &body, l_i64, &op_i64, &op_i64),
+            Lattice::Const(ConstVal::Int(3))
+        );
+        assert_eq!(
+            SccpPass::eval_binary(BinOp::Rem, c10, c3, &body, l_i64, &op_i64, &op_i64),
+            Lattice::Const(ConstVal::Int(1))
+        );
+        assert_eq!(
+            SccpPass::eval_binary(BinOp::Div, c10, c3, &body, l_u64, &op_u64, &op_u64),
+            Lattice::Const(ConstVal::Int(3))
+        );
+        assert_eq!(
+            SccpPass::eval_binary(BinOp::Rem, c10, c3, &body, l_u64, &op_u64, &op_u64),
+            Lattice::Const(ConstVal::Int(1))
+        );
+        assert_eq!(
+            SccpPass::eval_binary(BinOp::BitAnd, c10, c3, &body, l_i64, &op_i64, &op_i64),
+            Lattice::Const(ConstVal::Int(2))
+        );
+        assert_eq!(
+            SccpPass::eval_binary(BinOp::BitOr, c10, c3, &body, l_i64, &op_i64, &op_i64),
+            Lattice::Const(ConstVal::Int(11))
+        );
+        assert_eq!(
+            SccpPass::eval_binary(BinOp::BitXor, c10, c3, &body, l_i64, &op_i64, &op_i64),
+            Lattice::Const(ConstVal::Int(9))
+        );
+        assert_eq!(
+            SccpPass::eval_binary(BinOp::Shl, c10, c3, &body, l_i64, &op_i64, &op_i64),
+            Lattice::Const(ConstVal::Int(80))
+        );
+        assert_eq!(
+            SccpPass::eval_binary(BinOp::Shr, c10, c3, &body, l_i64, &op_i64, &op_i64),
+            Lattice::Const(ConstVal::Int(1))
+        );
+        assert_eq!(
+            SccpPass::eval_binary(BinOp::Shl, c10, c3, &body, l_u64, &op_u64, &op_u64),
+            Lattice::Const(ConstVal::Int(80))
+        );
+        assert_eq!(
+            SccpPass::eval_binary(BinOp::Shr, c10, c3, &body, l_u64, &op_u64, &op_u64),
+            Lattice::Const(ConstVal::Int(1))
+        );
+        assert_eq!(
+            SccpPass::eval_binary(BinOp::Eq, c10, c3, &body, l_bool, &op_i64, &op_const),
+            Lattice::Const(ConstVal::Bool(false))
+        );
+        assert_eq!(
+            SccpPass::eval_binary(BinOp::Ne, c10, c3, &body, l_bool, &op_const, &op_const),
+            Lattice::Const(ConstVal::Bool(true))
+        );
+        assert_eq!(
+            SccpPass::eval_binary(BinOp::Lt, c10, c3, &body, l_bool, &op_u64, &op_u64),
+            Lattice::Const(ConstVal::Bool(false))
+        );
+        assert_eq!(
+            SccpPass::eval_binary(BinOp::Le, c10, c3, &body, l_bool, &op_i64, &op_i64),
+            Lattice::Const(ConstVal::Bool(false))
+        );
+        assert_eq!(
+            SccpPass::eval_binary(BinOp::Gt, c10, c3, &body, l_bool, &op_u64, &op_u64),
+            Lattice::Const(ConstVal::Bool(true))
+        );
+        assert_eq!(
+            SccpPass::eval_binary(BinOp::Ge, c10, c3, &body, l_bool, &op_i64, &op_i64),
+            Lattice::Const(ConstVal::Bool(true))
+        );
+        assert_eq!(
+            SccpPass::eval_binary(BinOp::Lt, c10, c3, &body, l_bool, &op_i64, &op_u64),
+            Lattice::Overdefined
+        );
+        assert_eq!(
+            SccpPass::eval_binary(BinOp::Add, c10, c3, &body, l_f64, &op_i64, &op_i64),
+            Lattice::Overdefined
+        );
+
+        // Trapping / LLVM-poison boundary cases must remain Overdefined
         assert_eq!(
             SccpPass::eval_binary(BinOp::Div, c10, c0, &body, l_i8, &op_const, &op_const),
             Lattice::Overdefined
@@ -1060,23 +1140,29 @@ mod tests {
             SccpPass::eval_binary(BinOp::Rem, c10, c0, &body, l_u8, &op_const, &op_const),
             Lattice::Overdefined
         );
-        let _ = SccpPass::eval_binary(
-            BinOp::Shl,
-            c10,
-            Lattice::Const(ConstVal::Int(64)),
-            &body,
-            l_i8,
-            &op_const,
-            &op_const,
+        assert_eq!(
+            SccpPass::eval_binary(
+                BinOp::Shl,
+                c10,
+                Lattice::Const(ConstVal::Int(64)),
+                &body,
+                l_i8,
+                &op_const,
+                &op_const
+            ),
+            Lattice::Overdefined
         );
-        let _ = SccpPass::eval_binary(
-            BinOp::Shr,
-            c10,
-            Lattice::Const(ConstVal::Int(-1)),
-            &body,
-            l_i8,
-            &op_const,
-            &op_const,
+        assert_eq!(
+            SccpPass::eval_binary(
+                BinOp::Shr,
+                c10,
+                Lattice::Const(ConstVal::Int(-1)),
+                &body,
+                l_i8,
+                &op_const,
+                &op_const
+            ),
+            Lattice::Overdefined
         );
         assert_eq!(
             SccpPass::eval_binary(
