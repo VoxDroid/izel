@@ -1,0 +1,122 @@
+// Izel Standard Library: std/sync
+// Thread-safe atomic i64 counters, deadlock-free mutex cells, and MPSC channels over C-ABI intrinsics.
+
+@intrinsic("sync_atomic_new")
+forge sync_raw_atomic_new(initial: i64) -> int;
+
+@intrinsic("sync_atomic_load")
+forge sync_raw_atomic_load(handle: int) -> i64;
+
+@intrinsic("sync_atomic_store")
+forge sync_raw_atomic_store(handle: int, val: i64) -> int;
+
+@intrinsic("sync_atomic_fetch_add")
+forge sync_raw_atomic_fetch_add(handle: int, delta: i64) -> i64;
+
+@intrinsic("sync_atomic_cas")
+forge sync_raw_atomic_cas(handle: int, expected: i64, desired: i64) -> int;
+
+@intrinsic("sync_atomic_free")
+forge sync_raw_atomic_free(handle: int) -> int;
+
+@intrinsic("sync_mutex_new")
+forge sync_raw_mutex_new(initial: i64) -> int;
+
+@intrinsic("sync_mutex_get")
+forge sync_raw_mutex_get(handle: int) -> i64;
+
+@intrinsic("sync_mutex_set")
+forge sync_raw_mutex_set(handle: int, val: i64) -> int;
+
+@intrinsic("sync_mutex_add")
+forge sync_raw_mutex_add(handle: int, delta: i64) -> i64;
+
+@intrinsic("sync_mutex_free")
+forge sync_raw_mutex_free(handle: int) -> int;
+
+@intrinsic("sync_chan_new")
+forge sync_raw_chan_new() -> int;
+
+@intrinsic("sync_chan_send")
+forge sync_raw_chan_send(handle: int, val: i64) -> int;
+
+@intrinsic("sync_chan_recv")
+forge sync_raw_chan_recv(handle: int, timeout_ms: int) -> i64;
+
+@intrinsic("sync_chan_free")
+forge sync_raw_chan_free(handle: int) -> int;
+
+// Allocates a new atomic i64 initialized to `initial`. Returns handle >= 1, or -1 on error.
+forge sync_atomic_new(initial: i64) -> int {
+    give sync_raw_atomic_new(initial);
+}
+
+// Loads the current value of atomic `handle` with SeqCst ordering.
+forge sync_atomic_load(handle: int) -> i64 {
+    give sync_raw_atomic_load(handle);
+}
+
+// Stores `val` into atomic `handle` with SeqCst ordering. Returns 0 on success, -1 if invalid.
+forge sync_atomic_store(handle: int, val: i64) -> int {
+    give sync_raw_atomic_store(handle, val);
+}
+
+// Atomically adds `delta` to `handle` and returns the previous value.
+forge sync_atomic_fetch_add(handle: int, delta: i64) -> i64 {
+    give sync_raw_atomic_fetch_add(handle, delta);
+}
+
+// Atomically compares `handle` against `expected` and swaps in `desired` on match.
+forge sync_atomic_cas(handle: int, expected: i64, desired: i64) -> bool {
+    give sync_raw_atomic_cas(handle, expected, desired) == 1;
+}
+
+// Frees atomic `handle`. Returns 0 on success, -1 if invalid.
+forge sync_atomic_free(handle: int) -> int {
+    give sync_raw_atomic_free(handle);
+}
+
+// Allocates a mutex-protected i64 cell initialized to `initial`. Returns handle >= 1, or -1.
+forge sync_mutex_new(initial: i64) -> int {
+    give sync_raw_mutex_new(initial);
+}
+
+// Locks mutex `handle` and returns its current i64 value.
+forge sync_mutex_get(handle: int) -> i64 {
+    give sync_raw_mutex_get(handle);
+}
+
+// Locks mutex `handle` and stores `val`. Returns 0 on success, -1 if invalid.
+forge sync_mutex_set(handle: int, val: i64) -> int {
+    give sync_raw_mutex_set(handle, val);
+}
+
+// Locks mutex `handle`, adds `delta`, and returns the updated value.
+forge sync_mutex_add(handle: int, delta: i64) -> i64 {
+    give sync_raw_mutex_add(handle, delta);
+}
+
+// Frees mutex `handle`. Returns 0 on success, -1 if invalid.
+forge sync_mutex_free(handle: int) -> int {
+    give sync_raw_mutex_free(handle);
+}
+
+// Creates a new unbounded i64 MPSC channel. Returns handle >= 1, or -1 on error.
+forge sync_chan_new() -> int {
+    give sync_raw_chan_new();
+}
+
+// Sends `val` on channel `handle`. Returns 0 on success, -1 on error.
+forge sync_chan_send(handle: int, val: i64) -> int {
+    give sync_raw_chan_send(handle, val);
+}
+
+// Receives an i64 from channel `handle` waiting up to `timeout_ms` (0 = non-blocking try_recv).
+forge sync_chan_recv(handle: int, timeout_ms: int) -> i64 {
+    give sync_raw_chan_recv(handle, timeout_ms);
+}
+
+// Closes and frees channel `handle`. Returns 0 on success, -1 if invalid.
+forge sync_chan_free(handle: int) -> int {
+    give sync_raw_chan_free(handle);
+}

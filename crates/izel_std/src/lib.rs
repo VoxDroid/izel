@@ -1,7 +1,7 @@
 //! Inventory and surface-contract verification for Izel's standard library.
 //!
 //! Distinguishes the live runtime-backed modules under `std/` (`io`, `mem`, `math`,
-//! `fs`, `tui`, `str`, `bits`, `collections`, `env`, `path`, `hash`, `time`, `rand`, `json`, `bytes`, `csv`, `base64`, `url`, `semver`, `uuid`, `toml`, `glob`, `datetime`, `ip`, `regex`, `crypto`, `args`, `process`) from the future language-specification fixtures under `library/std/`.
+//! `fs`, `tui`, `str`, `bits`, `collections`, `env`, `path`, `hash`, `time`, `rand`, `json`, `bytes`, `csv`, `base64`, `url`, `semver`, `uuid`, `toml`, `glob`, `datetime`, `ip`, `regex`, `crypto`, `args`, `process`, `net`, `sync`, `thread`) from the future language-specification fixtures under `library/std/`.
 
 /// Execution backing status of a standard library module.
 #[derive(Debug, PartialEq, Eq)]
@@ -163,6 +163,21 @@ pub fn runtime_std_modules() -> &'static [StdModuleEntry] {
             path: "std/process.iz",
             status: StdModuleStatus::RuntimeBacked,
         },
+        StdModuleEntry {
+            name: "net",
+            path: "std/net.iz",
+            status: StdModuleStatus::RuntimeBacked,
+        },
+        StdModuleEntry {
+            name: "sync",
+            path: "std/sync.iz",
+            status: StdModuleStatus::RuntimeBacked,
+        },
+        StdModuleEntry {
+            name: "thread",
+            path: "std/thread.iz",
+            status: StdModuleStatus::RuntimeBacked,
+        },
     ]
 }
 
@@ -181,7 +196,7 @@ mod tests {
     fn runtime_std_catalog_matches_files_on_disk() {
         let repo_root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../..");
         let mods = runtime_std_modules();
-        assert_eq!(mods.len(), 28);
+        assert_eq!(mods.len(), 31);
         for entry in mods {
             assert_eq!(entry.status, StdModuleStatus::RuntimeBacked);
             assert!(is_runtime_backed(entry.name));
@@ -191,7 +206,7 @@ mod tests {
                 entry.path
             );
         }
-        assert!(!is_runtime_backed("thread"));
+        assert!(!is_runtime_backed("nonexistent_module"));
         assert_ne!(StdModuleStatus::RuntimeBacked, StdModuleStatus::SpecFixture);
         assert!(format!("{:?}", mods[0]).contains("RuntimeBacked"));
         assert_eq!(format!("{:?}", StdModuleStatus::SpecFixture), "SpecFixture");
@@ -1063,6 +1078,84 @@ mod tests {
             "forge proc_run_ok(",
         ] {
             assert!(proc_src.contains(sym), "std/process.iz missing {sym}");
+        }
+    }
+
+    #[test]
+    fn runtime_std_fs_net_sync_thread_surface_verified() {
+        let root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../..");
+        let fs_src = fs::read_to_string(root.join("std/fs.iz")).expect("read std/fs.iz");
+        for sym in [
+            "forge fs_mkdir_all(",
+            "forge fs_remove_dir_all(",
+            "forge fs_rename(",
+            "forge fs_copy(",
+            "forge fs_file_size(",
+            "forge fs_is_dir(",
+            "forge fs_is_file(",
+            "forge fs_mtime_secs(",
+            "forge fs_temp_dir(",
+            "forge fs_free_str(",
+            "forge fs_is_ok(",
+        ] {
+            assert!(fs_src.contains(sym), "std/fs.iz missing {sym}");
+        }
+
+        let net_src = fs::read_to_string(root.join("std/net.iz")).expect("read std/net.iz");
+        for sym in [
+            "forge net_tcp_listen(",
+            "forge net_tcp_local_port(",
+            "forge net_tcp_accept(",
+            "forge net_tcp_connect(",
+            "forge net_tcp_connect_port(",
+            "forge net_tcp_write(",
+            "forge net_tcp_read(",
+            "forge net_tcp_close(",
+            "forge net_udp_bind(",
+            "forge net_udp_local_port(",
+            "forge net_udp_send_to(",
+            "forge net_udp_send_to_port(",
+            "forge net_udp_recv(",
+            "forge net_udp_close(",
+            "forge net_free_str(",
+            "forge net_is_valid_port(",
+            "forge net_is_ok(",
+        ] {
+            assert!(net_src.contains(sym), "std/net.iz missing {sym}");
+        }
+
+        let sync_src = fs::read_to_string(root.join("std/sync.iz")).expect("read std/sync.iz");
+        for sym in [
+            "forge sync_atomic_new(",
+            "forge sync_atomic_load(",
+            "forge sync_atomic_store(",
+            "forge sync_atomic_fetch_add(",
+            "forge sync_atomic_cas(",
+            "forge sync_atomic_free(",
+            "forge sync_mutex_new(",
+            "forge sync_mutex_get(",
+            "forge sync_mutex_set(",
+            "forge sync_mutex_add(",
+            "forge sync_mutex_free(",
+            "forge sync_chan_new(",
+            "forge sync_chan_send(",
+            "forge sync_chan_recv(",
+            "forge sync_chan_free(",
+        ] {
+            assert!(sync_src.contains(sym), "std/sync.iz missing {sym}");
+        }
+
+        let thread_src =
+            fs::read_to_string(root.join("std/thread.iz")).expect("read std/thread.iz");
+        for sym in [
+            "forge thread_available_parallelism(",
+            "forge thread_current_id(",
+            "forge thread_yield(",
+            "forge thread_sleep_ms(",
+            "forge thread_spawn_add(",
+            "forge thread_join(",
+        ] {
+            assert!(thread_src.contains(sym), "std/thread.iz missing {sym}");
         }
     }
 }
