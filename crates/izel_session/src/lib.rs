@@ -3,6 +3,12 @@
 use clap::Parser;
 use std::path::PathBuf;
 
+/// Frozen C-ABI runtime compatibility version for pre-1.0 / 1.0 release candidates.
+pub const IZEL_RUNTIME_ABI_VERSION: &str = "1.0.0-rc1";
+
+/// Normative language freeze specification identifier.
+pub const IZEL_LANGUAGE_FREEZE_SPEC: &str = "izel-2026-v1.0-freeze";
+
 /// The primary configuration for an Izel compilation session.
 #[derive(Parser, Debug)]
 #[command(name = "izelc", author, version, about, long_about = None)]
@@ -33,6 +39,10 @@ pub struct SessionOptions {
     /// Explain a structured diagnostic code (e.g. --explain E0301 or W0009).
     #[arg(long)]
     pub explain: Option<String>,
+
+    /// Print C-ABI runtime version and language freeze specification metadata.
+    #[arg(long)]
+    pub abi_version: bool,
 
     /// Exclude standard library.
     #[arg(long)]

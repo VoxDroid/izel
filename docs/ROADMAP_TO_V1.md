@@ -1,6 +1,6 @@
 # Izel Roadmap to `v0.28.0` & `v1.0.0-rc1`
 
-**Current Milestone:** `v0.27.0` (Implementation Complete — Pending Adversarial Audit & Release)
+**Current Milestone:** `v0.28.0` (Implementation Complete — Pending Adversarial Audit & Release)
 **Last Updated:** 2026-12-18
 **Repository:** [VoxDroid/izel](https://github.com/VoxDroid/izel)
 
@@ -18,8 +18,8 @@ This document monitors and tracks Izel's progression from the `v0.23.0` baseline
 | **`v0.24.0`** | OS/Systems Stdlib (`std/args`, `std/process`), Native `@test` Runner, `-O0` vs `-O2` Differential Suite, LSP Auto-Import Quick Fixes, Stage-3 56/56 | **Shipped** | 28 std modules · 56/56 Stage-3 · 10/10 diff-opt · 23/23 WASM presets · PR #92 |
 | **`v0.25.0`** | Systems & Networking Runtime (`std/fs` expansion, `std/net` TCP/UDP, `std/sync` Atomics/Mutex/Channels, `std/thread`), Stage-3 60/60, WASM 26/26 | **Shipped** | 31 std modules · 44 C-ABI intrinsics · 60/60 Stage-3 · 26/26 WASM presets · PR #94 |
 | **`v0.26.0`** | Debugger & Diagnostics (`DWARF` debuginfo in LLVM IR, `izel fmt --check` / `izel lint` polish, structured `E0xxx`/`W0xxx` codes + multi-edit LSP fixits) | **Shipped** | DWARF v4 `-g` · 35-code catalog · W0001–W0011 lints · 27/27 WASM presets · PR #97 |
-| **`v0.27.0`** | Package Registry, Lockfile Security & Incremental Compilation (`Izel.lock` SHA-256 verification, incremental MIR/object cache, `izel bench`) | **Implemented (In Audit)** | SHA-256 `Izel.lock` v2 · content-addressed `--incremental` cache · `@bench` JSON/stats · 28/28 WASM presets |
-| **`v0.28.0`** | Language Freeze, Spec Conformance Suite & Pre-`1.0` Hardening (full normative spec matrix, fuzzing corpus, cross-platform CI x86_64/arm64, Stage-3 parity audit) | **Planned** | 100% normative spec tests · fuzzing zero-crash gate · release-candidate readiness (`v1.0.0-rc1`) |
+| **`v0.27.0`** | Package Registry, Lockfile Security & Incremental Compilation (`Izel.lock` SHA-256 verification, incremental MIR/object cache, `izel bench`) | **Shipped** | PR #99 (`main` @ `9e5c5e8`) · `gh-pages` PR #100 · SHA-256 `Izel.lock` v2 · `--incremental` cache · `@bench` · 28/28 WASM presets |
+| **`v0.28.0`** | Language Freeze, Spec Conformance Suite & Pre-`1.0` Hardening (full normative spec matrix, fuzzing corpus, cross-platform CI x86_64/arm64, Stage-3 parity audit) | **Implemented (In Audit)** | 14/14 spec conformance · zero-panic fuzz gate · 14/14 3-way `-O0`/`-O2`/`-O3` · arm64 CI · C-ABI `1.0.0-rc1` · 29/29 WASM presets |
 
 ---
 
@@ -64,16 +64,17 @@ This document monitors and tracks Izel's progression from the `v0.23.0` baseline
 
 ---
 
-### `v0.27.0` — Package Manager Security, Incremental Builds & Benchmarking (`Implemented — In Audit`)
+### `v0.27.0` — Package Manager Security, Incremental Builds & Benchmarking (`Shipped` — PR #99, `gh-pages` PR #100)
 - [x] **Deterministic `Izel.lock` Verification**: Pure-Rust FIPS 180-4 SHA-256 lockfile v2 (`izel lock [--check]`, `izel verify`, `--locked`/`--frozen`) for root, local path, and registry dependencies in `izel_pm`.
 - [x] **Incremental Compilation Cache**: Content-addressed SHA-256 artifact cache (`izel_query::cache`, `izelc --incremental`, `izel build --incremental`) hashing compiler version, flags, and transitive loaded module sources with atomic writes and instant cache hits.
 - [x] **Native `izel bench` Harness**: `@bench` JIT discovery (`izelc --bench`, `--bench-filter`, `--bench-iters`, `--bench-warmup`, `--bench-json`, `izel bench`) with warmup loops, `black_box`, min/median/mean/p95/max ns, `ops/sec`, and JSON export.
-- [ ] **10-Agent Deep Adversarial Audit + 10×10 Unanimous Peer-Review Matrix (`100/100 APPROVE`)** before release tagging and `gh-pages` sync.
+- [x] **10-Agent Deep Adversarial Audit + 10×10 Unanimous Peer-Review Matrix (`100/100 APPROVE`)** — merged in PR #99, GPG-tagged `v0.27.0`, synced to `gh-pages` (PR #100), and backed up to Google Drive.
 
 ---
 
-### `v0.28.0` — Language Freeze & `v1.0.0-rc1` Readiness Gate (`Planned`)
-- [ ] **Normative Specification Conformance Suite**: 1:1 executable test mapping for every clause in the normative language spec (types, effects, witnesses, zone arenas, generics, traits/weaves, memory model).
-- [ ] **Continuous Fuzzing & Differential Stress Gate**: Extended `cargo-fuzz` / property-based lexer, parser, typechecker, and `-O0` vs `-O2`/`-O3` differential fuzzing with zero panics or miscompilations.
-- [ ] **Cross-Platform Release Matrix**: Reproducible CI artifacts and self-hosting verification on Linux `x86_64`, Linux `aarch64`, and macOS `arm64`.
-- [ ] **Stability Guarantee & `v1.0.0-rc1` Cut**: Freeze core syntax, stdlib module stability tiers, and C-ABI runtime symbol versioning.
+### `v0.28.0` — Language Freeze & `v1.0.0-rc1` Readiness Gate (`Implemented — In Audit`)
+- [x] **Normative Specification Conformance Suite**: 1:1 executable test mapping (`crates/izel_driver/tests/test_spec_conformance.rs`, `14` tests covering Chapters 01–09 and Appendices A–C, including negative diagnostic tests) tracked in `docs/SPEC_CONFORMANCE_MATRIX.md`.
+- [x] **Continuous Fuzzing & Differential Stress Gate**: Deterministic zero-panic seeded fuzz/mutation harness (`tests/tests/fuzz_stress_gate.rs`, `4` suites) and 3-way `-O0` vs `-O2` vs `-O3` exact-output differential suite (`crates/izel_driver/tests/test_differential_opt.rs`, `14/14` tests).
+- [x] **Cross-Platform Release Matrix**: Added `linux-aarch64` (`ubuntu-24.04-arm`) alongside `linux-x86_64`, `macos-aarch64`, and `windows-x86_64` in `.github/workflows/release.yml` with `--version` / `--abi-version` smoke tests and `29`-preset WASM playground parity.
+- [x] **Stability Guarantee & `v1.0.0-rc1` Cut**: Frozen language spec (`izel-2026-v1.0-freeze`), C-ABI runtime version (`1.0.0-rc1`), `izelc --abi-version` CLI contract (`test_abi_version.rs`), and `docs/STABILITY_AND_FREEZE.md`.
+- [ ] **10-Agent Deep Adversarial Audit** before release tagging and `gh-pages` sync.
