@@ -1,6 +1,6 @@
 # Izel Roadmap to `v0.28.0` & `v1.0.0-rc1`
 
-**Current Milestone:** `v0.24.0` (Implementation Complete — Pending Adversarial Audit & Release)
+**Current Milestone:** `v0.25.0` (Implementation Complete — Pending Adversarial Audit & Release)
 **Last Updated:** 2026-12-18
 **Repository:** [VoxDroid/izel](https://github.com/VoxDroid/izel)
 
@@ -15,8 +15,8 @@ This document monitors and tracks Izel's progression from the `v0.23.0` baseline
 | **`v0.21.0`** | `std/toml`, `std/glob`, MIR DSE, Stage-3 45/45 | **Shipped** | 22 std modules · 45/45 Stage-3 · 17 WASM presets |
 | **`v0.22.0`** | `std/datetime`, `std/ip`, MIR SCCP, Call Hierarchy, Stage-3 48/48 | **Shipped** | 24 std modules · 48/48 Stage-3 · 19 WASM presets |
 | **`v0.23.0`** | `std/regex`, `std/crypto`, MIR Jump Threading, TypeDef/Impl LSP, Stage-3 52/52 | **Shipped** | 26 std modules · 52/52 Stage-3 · 21 WASM presets |
-| **`v0.24.0`** | OS/Systems Stdlib (`std/args`, `std/process`), Native `@test` Runner, `-O0` vs `-O2` Differential Suite, LSP Auto-Import Quick Fixes, Stage-3 56/56 | **Implemented (In Audit)** | 28 std modules · 56/56 Stage-3 · 10/10 diff-opt · 23/23 WASM presets |
-| **`v0.25.0`** | Systems & Networking Runtime (`std/fs` expansion, `std/net` TCP/UDP, `std/sync` Atomics/Mutex, `std/thread`) | **Planned** | 31 std modules · OS-backed runtime intrinsics · AOT + JIT parity |
+| **`v0.24.0`** | OS/Systems Stdlib (`std/args`, `std/process`), Native `@test` Runner, `-O0` vs `-O2` Differential Suite, LSP Auto-Import Quick Fixes, Stage-3 56/56 | **Shipped** | 28 std modules · 56/56 Stage-3 · 10/10 diff-opt · 23/23 WASM presets · PR #92 |
+| **`v0.25.0`** | Systems & Networking Runtime (`std/fs` expansion, `std/net` TCP/UDP, `std/sync` Atomics/Mutex/Channels, `std/thread`), Stage-3 60/60, WASM 26/26 | **Implemented (In Audit)** | 31 std modules · 44 C-ABI intrinsics · 60/60 Stage-3 · 26/26 WASM presets |
 | **`v0.26.0`** | Debugger & Diagnostics (`DWARF` debuginfo in LLVM IR, `izel fmt` / `izel lint` polish, structured error codes + fixits) | **Planned** | Source-level GDB/LLDB stepping · diagnostic code catalog · LSP fixit coverage |
 | **`v0.27.0`** | Package Registry, Lockfile Security & Incremental Compilation (`izel.lock` SHA-256 verification, incremental MIR/object cache, `izel bench`) | **Planned** | Reproducible lockfile hashing · incremental rebuilds · native benchmark harness |
 | **`v0.28.0`** | Language Freeze, Spec Conformance Suite & Pre-`1.0` Hardening (full normative spec matrix, fuzzing corpus, cross-platform CI x86_64/arm64, Stage-3 parity audit) | **Planned** | 100% normative spec tests · fuzzing zero-crash gate · release-candidate readiness (`v1.0.0-rc1`) |
@@ -25,7 +25,7 @@ This document monitors and tracks Izel's progression from the `v0.23.0` baseline
 
 ## Detailed Milestone Tracking
 
-### `v0.24.0` — Developer Ergonomics, Systems Stdlib & Differential Verification (`Implemented — In Audit`)
+### `v0.24.0` — Developer Ergonomics, Systems Stdlib & Differential Verification (`Shipped`)
 - [x] **Systems & OS Standard Library (`26 → 28` live modules)**:
   - `std/args.iz` (8 public functions: `args_count`, `args_get`, `args_free_str`, `args_program`, `args_is_flag`, `args_find_flag`, `args_has_flag`, `args_positional_count`) backed by C-ABI runtime intrinsics `izel_args_count` and `izel_args_get`.
   - `std/process.iz` (8 public functions: `proc_pid`, `proc_run`, `proc_is_ok`, `proc_is_error`, `proc_is_signaled`, `proc_signal_num`, `proc_exit_code`, `proc_run_ok`) backed by `izel_proc_pid` and `izel_proc_run` (with safe empty/NUL-byte validation and JIT allowlist registration).
@@ -43,15 +43,16 @@ This document monitors and tracks Izel's progression from the `v0.23.0` baseline
   - Registered all 16 `std/args` and `std/process` signatures in `BUILTIN_STD_SIGNATURES`.
 - [x] **WASM Playground (`21 → 23 presets`)**:
   - Embedded `std/args` and `std/process` with deterministic, browser-sandboxed WASM shims (never executing host shell commands in the browser) and added `std_args` and `std_process` presets (20/20 Rust unit tests + 23/23 Node.js ESM presets PASS).
-- [ ] **10-Agent Deep Adversarial Audit + 10×10 Unanimous Peer-Review Matrix (`100/100 APPROVE`)** before release tagging and `gh-pages` sync.
+- [x] **10-Agent Deep Adversarial Audit + 10×10 Unanimous Peer-Review Matrix (`100/100 APPROVE`)** — merged in PR #92, GPG-tagged `v0.24.0`, synced to `gh-pages` (PR #93), and backed up to Google Drive.
 
 ---
 
-### `v0.25.0` — Systems, Filesystem, Networking & Concurrency Runtime (`Planned`)
-- [ ] **`std/fs`**: Directory traversal, metadata queries (size, mtime, is_dir/is_file), atomic rename, recursive mkdir/rmdir, and temp-file helpers backed by safe C-ABI intrinsics.
-- [ ] **`std/net`**: Loopback-tested TCP listener/stream and UDP datagram bindings with timeout controls and explicit `! Net` effect annotations.
-- [ ] **`std/sync` & `std/thread`**: OS thread spawn/join, atomic `i64` CAS/fetch-add intrinsics, and mutex/channel primitives aligned with Izel's lexical zone/effect safety rules.
-- [ ] **Stage-3 & WASM Parity**: Stage-3 bootstrap suite expansion to 60/60 and deterministic browser-sandboxed WASM shims for all new non-host-escaping helpers.
+### `v0.25.0` — Systems, Filesystem, Networking & Concurrency Runtime (`Implemented — In Audit`)
+- [x] **`std/fs` Expansion (`+11` helpers)**: `fs_mkdir_all`, `fs_remove_dir_all` (with empty/root/`.`/`..` guards), `fs_rename`, `fs_copy`, `fs_file_size`, `fs_is_dir`, `fs_is_file`, `fs_mtime_secs`, `fs_temp_dir`, `fs_free_str`, and `fs_is_ok` backed by safe C-ABI intrinsics.
+- [x] **`std/net` TCP & UDP Networking (`17` public functions)**: Loopback-tested TCP listener/accept/connect/connect_port/read/write/close and UDP bind/send_to/send_to_port/recv/close with bounded timeouts and lock-drop-before-I/O handle registries.
+- [x] **`std/sync` & `std/thread` (`15` + `6` public functions)**: SeqCst atomic `i64` (`new`/`load`/`store`/`fetch_add`/`cas`/`free`), deadlock-free mutex cells, MPSC channels with timeout, and OS thread inspection/yield/sleep/worker `thread_spawn_add` + `thread_join` (`28 → 31` live `std/` modules).
+- [x] **Stage-3 60/60, LSP 49 Signatures & WASM 26/26 Parity**: Stage-3 fixed-point bootstrap (`stage3.ll == stage4.ll == stage5.ll`, SHA-256 `dfac586d190e5c69dca778c0fe851230bb0876c9952643e5829c7807cb781372`) + `60/60 PASS`; 49 new LSP signatures + auto-import quick-fixes; deterministic browser-sandboxed WASM shims (**23/23** Rust unit tests + **26/26** Node.js ESM presets PASS).
+- [ ] **10-Agent Deep Adversarial Audit + 10×10 Unanimous Peer-Review Matrix (`100/100 APPROVE`)** before release tagging and `gh-pages` sync.
 
 ---
 

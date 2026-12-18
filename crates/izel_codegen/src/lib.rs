@@ -1,5 +1,8 @@
 //! LLVM code generation for Izel.
 
+mod sys_runtime;
+pub use sys_runtime::*;
+
 use anyhow::{anyhow, Result};
 use inkwell::basic_block::BasicBlock as LlvmBasicBlock;
 use inkwell::builder::Builder;
@@ -33,11 +36,11 @@ unsafe extern "C" {
     fn malloc(size: usize) -> *mut c_void;
 }
 
-fn set_io_last_status(status: i32) {
+pub(crate) fn set_io_last_status(status: i32) {
     IO_LAST_STATUS.with(|cell| cell.set(status));
 }
 
-fn io_status_from_error(err: &std::io::Error) -> i32 {
+pub(crate) fn io_status_from_error(err: &std::io::Error) -> i32 {
     err.raw_os_error().unwrap_or(-1)
 }
 
@@ -93,7 +96,7 @@ fn decode_hex(text: &str) -> Result<Vec<u8>, i32> {
     Ok(out)
 }
 
-fn c_ptr_to_string(ptr: *const c_char) -> Option<String> {
+pub(crate) fn c_ptr_to_string(ptr: *const c_char) -> Option<String> {
     if ptr.is_null() {
         return None;
     }
@@ -114,7 +117,7 @@ unsafe fn alloc_c_buffer(len: usize) -> *mut u8 {
     out
 }
 
-fn alloc_runtime_string(value: &str) -> *mut c_char {
+pub(crate) fn alloc_runtime_string(value: &str) -> *mut c_char {
     let mut sanitized = Vec::with_capacity(value.len() + 1);
     sanitized.extend(value.as_bytes().iter().copied().filter(|b| *b != 0));
     sanitized.push(0);
@@ -2801,6 +2804,618 @@ impl<'ctx, 'a> Codegen<'ctx, 'a> {
                     .into_int_value();
                 self.builder.build_return(Some(&val))?;
             }
+            "fs_mkdir_all" => {
+                let path = function.get_nth_param(0).unwrap().into_pointer_value();
+                let rt = self.get_izel_fs_mkdir_all()?;
+                let call = self
+                    .builder
+                    .build_call(rt, &[path.into()], "rt_fs_mkdir_all")?;
+                let val = call
+                    .try_as_basic_value()
+                    .left()
+                    .expect("izel_fs_mkdir_all did not return a value")
+                    .into_int_value();
+                self.builder.build_return(Some(&val))?;
+            }
+            "fs_remove_dir_all" => {
+                let path = function.get_nth_param(0).unwrap().into_pointer_value();
+                let rt = self.get_izel_fs_remove_dir_all()?;
+                let call = self
+                    .builder
+                    .build_call(rt, &[path.into()], "rt_fs_remove_dir_all")?;
+                let val = call
+                    .try_as_basic_value()
+                    .left()
+                    .expect("izel_fs_remove_dir_all did not return a value")
+                    .into_int_value();
+                self.builder.build_return(Some(&val))?;
+            }
+            "fs_rename" => {
+                let from = function.get_nth_param(0).unwrap().into_pointer_value();
+                let to = function.get_nth_param(1).unwrap().into_pointer_value();
+                let rt = self.get_izel_fs_rename()?;
+                let call =
+                    self.builder
+                        .build_call(rt, &[from.into(), to.into()], "rt_fs_rename")?;
+                let val = call
+                    .try_as_basic_value()
+                    .left()
+                    .expect("izel_fs_rename did not return a value")
+                    .into_int_value();
+                self.builder.build_return(Some(&val))?;
+            }
+            "fs_copy" => {
+                let from = function.get_nth_param(0).unwrap().into_pointer_value();
+                let to = function.get_nth_param(1).unwrap().into_pointer_value();
+                let rt = self.get_izel_fs_copy()?;
+                let call = self
+                    .builder
+                    .build_call(rt, &[from.into(), to.into()], "rt_fs_copy")?;
+                let val = call
+                    .try_as_basic_value()
+                    .left()
+                    .expect("izel_fs_copy did not return a value")
+                    .into_int_value();
+                self.builder.build_return(Some(&val))?;
+            }
+            "fs_file_size" => {
+                let path = function.get_nth_param(0).unwrap().into_pointer_value();
+                let rt = self.get_izel_fs_file_size()?;
+                let call = self
+                    .builder
+                    .build_call(rt, &[path.into()], "rt_fs_file_size")?;
+                let val = call
+                    .try_as_basic_value()
+                    .left()
+                    .expect("izel_fs_file_size did not return a value")
+                    .into_int_value();
+                self.builder.build_return(Some(&val))?;
+            }
+            "fs_is_dir" => {
+                let path = function.get_nth_param(0).unwrap().into_pointer_value();
+                let rt = self.get_izel_fs_is_dir()?;
+                let call = self
+                    .builder
+                    .build_call(rt, &[path.into()], "rt_fs_is_dir")?;
+                let val = call
+                    .try_as_basic_value()
+                    .left()
+                    .expect("izel_fs_is_dir did not return a value")
+                    .into_int_value();
+                self.builder.build_return(Some(&val))?;
+            }
+            "fs_is_file" => {
+                let path = function.get_nth_param(0).unwrap().into_pointer_value();
+                let rt = self.get_izel_fs_is_file()?;
+                let call = self
+                    .builder
+                    .build_call(rt, &[path.into()], "rt_fs_is_file")?;
+                let val = call
+                    .try_as_basic_value()
+                    .left()
+                    .expect("izel_fs_is_file did not return a value")
+                    .into_int_value();
+                self.builder.build_return(Some(&val))?;
+            }
+            "fs_mtime_secs" => {
+                let path = function.get_nth_param(0).unwrap().into_pointer_value();
+                let rt = self.get_izel_fs_mtime_secs()?;
+                let call = self
+                    .builder
+                    .build_call(rt, &[path.into()], "rt_fs_mtime_secs")?;
+                let val = call
+                    .try_as_basic_value()
+                    .left()
+                    .expect("izel_fs_mtime_secs did not return a value")
+                    .into_int_value();
+                self.builder.build_return(Some(&val))?;
+            }
+            "fs_temp_dir" => {
+                let rt = self.get_izel_fs_temp_dir()?;
+                let call = self.builder.build_call(rt, &[], "rt_fs_temp_dir")?;
+                let val = call
+                    .try_as_basic_value()
+                    .left()
+                    .expect("izel_fs_temp_dir did not return a value")
+                    .into_pointer_value();
+                self.builder.build_return(Some(&val))?;
+            }
+            "net_tcp_listen" => {
+                let addr = function.get_nth_param(0).unwrap().into_pointer_value();
+                let rt = self.get_izel_net_tcp_listen()?;
+                let call = self
+                    .builder
+                    .build_call(rt, &[addr.into()], "rt_net_tcp_listen")?;
+                let val = call
+                    .try_as_basic_value()
+                    .left()
+                    .expect("izel_net_tcp_listen did not return a value")
+                    .into_int_value();
+                self.builder.build_return(Some(&val))?;
+            }
+            "net_tcp_local_port" => {
+                let handle = function.get_nth_param(0).unwrap().into_int_value();
+                let rt = self.get_izel_net_tcp_local_port()?;
+                let call =
+                    self.builder
+                        .build_call(rt, &[handle.into()], "rt_net_tcp_local_port")?;
+                let val = call
+                    .try_as_basic_value()
+                    .left()
+                    .expect("izel_net_tcp_local_port did not return a value")
+                    .into_int_value();
+                self.builder.build_return(Some(&val))?;
+            }
+            "net_tcp_accept" => {
+                let handle = function.get_nth_param(0).unwrap().into_int_value();
+                let timeout_ms = function.get_nth_param(1).unwrap().into_int_value();
+                let rt = self.get_izel_net_tcp_accept()?;
+                let call = self.builder.build_call(
+                    rt,
+                    &[handle.into(), timeout_ms.into()],
+                    "rt_net_tcp_accept",
+                )?;
+                let val = call
+                    .try_as_basic_value()
+                    .left()
+                    .expect("izel_net_tcp_accept did not return a value")
+                    .into_int_value();
+                self.builder.build_return(Some(&val))?;
+            }
+            "net_tcp_connect_port" => {
+                let host = function.get_nth_param(0).unwrap().into_pointer_value();
+                let port = function.get_nth_param(1).unwrap().into_int_value();
+                let timeout_ms = function.get_nth_param(2).unwrap().into_int_value();
+                let rt = self.get_izel_net_tcp_connect_port()?;
+                let call = self.builder.build_call(
+                    rt,
+                    &[host.into(), port.into(), timeout_ms.into()],
+                    "rt_net_tcp_connect_port",
+                )?;
+                let val = call
+                    .try_as_basic_value()
+                    .left()
+                    .expect("izel_net_tcp_connect_port did not return a value")
+                    .into_int_value();
+                self.builder.build_return(Some(&val))?;
+            }
+            "net_tcp_connect" => {
+                let addr = function.get_nth_param(0).unwrap().into_pointer_value();
+                let timeout_ms = function.get_nth_param(1).unwrap().into_int_value();
+                let rt = self.get_izel_net_tcp_connect()?;
+                let call = self.builder.build_call(
+                    rt,
+                    &[addr.into(), timeout_ms.into()],
+                    "rt_net_tcp_connect",
+                )?;
+                let val = call
+                    .try_as_basic_value()
+                    .left()
+                    .expect("izel_net_tcp_connect did not return a value")
+                    .into_int_value();
+                self.builder.build_return(Some(&val))?;
+            }
+            "net_tcp_write" => {
+                let handle = function.get_nth_param(0).unwrap().into_int_value();
+                let data = function.get_nth_param(1).unwrap().into_pointer_value();
+                let rt = self.get_izel_net_tcp_write()?;
+                let call = self.builder.build_call(
+                    rt,
+                    &[handle.into(), data.into()],
+                    "rt_net_tcp_write",
+                )?;
+                let val = call
+                    .try_as_basic_value()
+                    .left()
+                    .expect("izel_net_tcp_write did not return a value")
+                    .into_int_value();
+                self.builder.build_return(Some(&val))?;
+            }
+            "net_tcp_read" => {
+                let handle = function.get_nth_param(0).unwrap().into_int_value();
+                let max_bytes = function.get_nth_param(1).unwrap().into_int_value();
+                let timeout_ms = function.get_nth_param(2).unwrap().into_int_value();
+                let rt = self.get_izel_net_tcp_read()?;
+                let call = self.builder.build_call(
+                    rt,
+                    &[handle.into(), max_bytes.into(), timeout_ms.into()],
+                    "rt_net_tcp_read",
+                )?;
+                let val = call
+                    .try_as_basic_value()
+                    .left()
+                    .expect("izel_net_tcp_read did not return a value")
+                    .into_pointer_value();
+                self.builder.build_return(Some(&val))?;
+            }
+            "net_tcp_close" => {
+                let handle = function.get_nth_param(0).unwrap().into_int_value();
+                let rt = self.get_izel_net_tcp_close()?;
+                let call = self
+                    .builder
+                    .build_call(rt, &[handle.into()], "rt_net_tcp_close")?;
+                let val = call
+                    .try_as_basic_value()
+                    .left()
+                    .expect("izel_net_tcp_close did not return a value")
+                    .into_int_value();
+                self.builder.build_return(Some(&val))?;
+            }
+            "net_udp_bind" => {
+                let addr = function.get_nth_param(0).unwrap().into_pointer_value();
+                let rt = self.get_izel_net_udp_bind()?;
+                let call = self
+                    .builder
+                    .build_call(rt, &[addr.into()], "rt_net_udp_bind")?;
+                let val = call
+                    .try_as_basic_value()
+                    .left()
+                    .expect("izel_net_udp_bind did not return a value")
+                    .into_int_value();
+                self.builder.build_return(Some(&val))?;
+            }
+            "net_udp_local_port" => {
+                let handle = function.get_nth_param(0).unwrap().into_int_value();
+                let rt = self.get_izel_net_udp_local_port()?;
+                let call =
+                    self.builder
+                        .build_call(rt, &[handle.into()], "rt_net_udp_local_port")?;
+                let val = call
+                    .try_as_basic_value()
+                    .left()
+                    .expect("izel_net_udp_local_port did not return a value")
+                    .into_int_value();
+                self.builder.build_return(Some(&val))?;
+            }
+            "net_udp_send_to_port" => {
+                let handle = function.get_nth_param(0).unwrap().into_int_value();
+                let host = function.get_nth_param(1).unwrap().into_pointer_value();
+                let port = function.get_nth_param(2).unwrap().into_int_value();
+                let data = function.get_nth_param(3).unwrap().into_pointer_value();
+                let rt = self.get_izel_net_udp_send_to_port()?;
+                let call = self.builder.build_call(
+                    rt,
+                    &[handle.into(), host.into(), port.into(), data.into()],
+                    "rt_net_udp_send_to_port",
+                )?;
+                let val = call
+                    .try_as_basic_value()
+                    .left()
+                    .expect("izel_net_udp_send_to_port did not return a value")
+                    .into_int_value();
+                self.builder.build_return(Some(&val))?;
+            }
+            "net_udp_send_to" => {
+                let handle = function.get_nth_param(0).unwrap().into_int_value();
+                let addr = function.get_nth_param(1).unwrap().into_pointer_value();
+                let data = function.get_nth_param(2).unwrap().into_pointer_value();
+                let rt = self.get_izel_net_udp_send_to()?;
+                let call = self.builder.build_call(
+                    rt,
+                    &[handle.into(), addr.into(), data.into()],
+                    "rt_net_udp_send_to",
+                )?;
+                let val = call
+                    .try_as_basic_value()
+                    .left()
+                    .expect("izel_net_udp_send_to did not return a value")
+                    .into_int_value();
+                self.builder.build_return(Some(&val))?;
+            }
+            "net_udp_recv" => {
+                let handle = function.get_nth_param(0).unwrap().into_int_value();
+                let max_bytes = function.get_nth_param(1).unwrap().into_int_value();
+                let timeout_ms = function.get_nth_param(2).unwrap().into_int_value();
+                let rt = self.get_izel_net_udp_recv()?;
+                let call = self.builder.build_call(
+                    rt,
+                    &[handle.into(), max_bytes.into(), timeout_ms.into()],
+                    "rt_net_udp_recv",
+                )?;
+                let val = call
+                    .try_as_basic_value()
+                    .left()
+                    .expect("izel_net_udp_recv did not return a value")
+                    .into_pointer_value();
+                self.builder.build_return(Some(&val))?;
+            }
+            "net_udp_close" => {
+                let handle = function.get_nth_param(0).unwrap().into_int_value();
+                let rt = self.get_izel_net_udp_close()?;
+                let call = self
+                    .builder
+                    .build_call(rt, &[handle.into()], "rt_net_udp_close")?;
+                let val = call
+                    .try_as_basic_value()
+                    .left()
+                    .expect("izel_net_udp_close did not return a value")
+                    .into_int_value();
+                self.builder.build_return(Some(&val))?;
+            }
+            "sync_atomic_new" => {
+                let initial = function.get_nth_param(0).unwrap().into_int_value();
+                let rt = self.get_izel_sync_atomic_new()?;
+                let call = self
+                    .builder
+                    .build_call(rt, &[initial.into()], "rt_sync_atomic_new")?;
+                let val = call
+                    .try_as_basic_value()
+                    .left()
+                    .expect("izel_sync_atomic_new did not return a value")
+                    .into_int_value();
+                self.builder.build_return(Some(&val))?;
+            }
+            "sync_atomic_load" => {
+                let handle = function.get_nth_param(0).unwrap().into_int_value();
+                let rt = self.get_izel_sync_atomic_load()?;
+                let call = self
+                    .builder
+                    .build_call(rt, &[handle.into()], "rt_sync_atomic_load")?;
+                let val = call
+                    .try_as_basic_value()
+                    .left()
+                    .expect("izel_sync_atomic_load did not return a value")
+                    .into_int_value();
+                self.builder.build_return(Some(&val))?;
+            }
+            "sync_atomic_store" => {
+                let handle = function.get_nth_param(0).unwrap().into_int_value();
+                let val = function.get_nth_param(1).unwrap().into_int_value();
+                let rt = self.get_izel_sync_atomic_store()?;
+                let call = self.builder.build_call(
+                    rt,
+                    &[handle.into(), val.into()],
+                    "rt_sync_atomic_store",
+                )?;
+                let val = call
+                    .try_as_basic_value()
+                    .left()
+                    .expect("izel_sync_atomic_store did not return a value")
+                    .into_int_value();
+                self.builder.build_return(Some(&val))?;
+            }
+            "sync_atomic_fetch_add" => {
+                let handle = function.get_nth_param(0).unwrap().into_int_value();
+                let delta = function.get_nth_param(1).unwrap().into_int_value();
+                let rt = self.get_izel_sync_atomic_fetch_add()?;
+                let call = self.builder.build_call(
+                    rt,
+                    &[handle.into(), delta.into()],
+                    "rt_sync_atomic_fetch_add",
+                )?;
+                let val = call
+                    .try_as_basic_value()
+                    .left()
+                    .expect("izel_sync_atomic_fetch_add did not return a value")
+                    .into_int_value();
+                self.builder.build_return(Some(&val))?;
+            }
+            "sync_atomic_cas" => {
+                let handle = function.get_nth_param(0).unwrap().into_int_value();
+                let expected = function.get_nth_param(1).unwrap().into_int_value();
+                let desired = function.get_nth_param(2).unwrap().into_int_value();
+                let rt = self.get_izel_sync_atomic_cas()?;
+                let call = self.builder.build_call(
+                    rt,
+                    &[handle.into(), expected.into(), desired.into()],
+                    "rt_sync_atomic_cas",
+                )?;
+                let val = call
+                    .try_as_basic_value()
+                    .left()
+                    .expect("izel_sync_atomic_cas did not return a value")
+                    .into_int_value();
+                self.builder.build_return(Some(&val))?;
+            }
+            "sync_atomic_free" => {
+                let handle = function.get_nth_param(0).unwrap().into_int_value();
+                let rt = self.get_izel_sync_atomic_free()?;
+                let call = self
+                    .builder
+                    .build_call(rt, &[handle.into()], "rt_sync_atomic_free")?;
+                let val = call
+                    .try_as_basic_value()
+                    .left()
+                    .expect("izel_sync_atomic_free did not return a value")
+                    .into_int_value();
+                self.builder.build_return(Some(&val))?;
+            }
+            "sync_mutex_new" => {
+                let initial = function.get_nth_param(0).unwrap().into_int_value();
+                let rt = self.get_izel_sync_mutex_new()?;
+                let call = self
+                    .builder
+                    .build_call(rt, &[initial.into()], "rt_sync_mutex_new")?;
+                let val = call
+                    .try_as_basic_value()
+                    .left()
+                    .expect("izel_sync_mutex_new did not return a value")
+                    .into_int_value();
+                self.builder.build_return(Some(&val))?;
+            }
+            "sync_mutex_get" => {
+                let handle = function.get_nth_param(0).unwrap().into_int_value();
+                let rt = self.get_izel_sync_mutex_get()?;
+                let call = self
+                    .builder
+                    .build_call(rt, &[handle.into()], "rt_sync_mutex_get")?;
+                let val = call
+                    .try_as_basic_value()
+                    .left()
+                    .expect("izel_sync_mutex_get did not return a value")
+                    .into_int_value();
+                self.builder.build_return(Some(&val))?;
+            }
+            "sync_mutex_set" => {
+                let handle = function.get_nth_param(0).unwrap().into_int_value();
+                let val = function.get_nth_param(1).unwrap().into_int_value();
+                let rt = self.get_izel_sync_mutex_set()?;
+                let call = self.builder.build_call(
+                    rt,
+                    &[handle.into(), val.into()],
+                    "rt_sync_mutex_set",
+                )?;
+                let val = call
+                    .try_as_basic_value()
+                    .left()
+                    .expect("izel_sync_mutex_set did not return a value")
+                    .into_int_value();
+                self.builder.build_return(Some(&val))?;
+            }
+            "sync_mutex_add" => {
+                let handle = function.get_nth_param(0).unwrap().into_int_value();
+                let delta = function.get_nth_param(1).unwrap().into_int_value();
+                let rt = self.get_izel_sync_mutex_add()?;
+                let call = self.builder.build_call(
+                    rt,
+                    &[handle.into(), delta.into()],
+                    "rt_sync_mutex_add",
+                )?;
+                let val = call
+                    .try_as_basic_value()
+                    .left()
+                    .expect("izel_sync_mutex_add did not return a value")
+                    .into_int_value();
+                self.builder.build_return(Some(&val))?;
+            }
+            "sync_mutex_free" => {
+                let handle = function.get_nth_param(0).unwrap().into_int_value();
+                let rt = self.get_izel_sync_mutex_free()?;
+                let call = self
+                    .builder
+                    .build_call(rt, &[handle.into()], "rt_sync_mutex_free")?;
+                let val = call
+                    .try_as_basic_value()
+                    .left()
+                    .expect("izel_sync_mutex_free did not return a value")
+                    .into_int_value();
+                self.builder.build_return(Some(&val))?;
+            }
+            "sync_chan_new" => {
+                let rt = self.get_izel_sync_chan_new()?;
+                let call = self.builder.build_call(rt, &[], "rt_sync_chan_new")?;
+                let val = call
+                    .try_as_basic_value()
+                    .left()
+                    .expect("izel_sync_chan_new did not return a value")
+                    .into_int_value();
+                self.builder.build_return(Some(&val))?;
+            }
+            "sync_chan_send" => {
+                let handle = function.get_nth_param(0).unwrap().into_int_value();
+                let val = function.get_nth_param(1).unwrap().into_int_value();
+                let rt = self.get_izel_sync_chan_send()?;
+                let call = self.builder.build_call(
+                    rt,
+                    &[handle.into(), val.into()],
+                    "rt_sync_chan_send",
+                )?;
+                let val = call
+                    .try_as_basic_value()
+                    .left()
+                    .expect("izel_sync_chan_send did not return a value")
+                    .into_int_value();
+                self.builder.build_return(Some(&val))?;
+            }
+            "sync_chan_recv" => {
+                let handle = function.get_nth_param(0).unwrap().into_int_value();
+                let timeout_ms = function.get_nth_param(1).unwrap().into_int_value();
+                let rt = self.get_izel_sync_chan_recv()?;
+                let call = self.builder.build_call(
+                    rt,
+                    &[handle.into(), timeout_ms.into()],
+                    "rt_sync_chan_recv",
+                )?;
+                let val = call
+                    .try_as_basic_value()
+                    .left()
+                    .expect("izel_sync_chan_recv did not return a value")
+                    .into_int_value();
+                self.builder.build_return(Some(&val))?;
+            }
+            "sync_chan_free" => {
+                let handle = function.get_nth_param(0).unwrap().into_int_value();
+                let rt = self.get_izel_sync_chan_free()?;
+                let call = self
+                    .builder
+                    .build_call(rt, &[handle.into()], "rt_sync_chan_free")?;
+                let val = call
+                    .try_as_basic_value()
+                    .left()
+                    .expect("izel_sync_chan_free did not return a value")
+                    .into_int_value();
+                self.builder.build_return(Some(&val))?;
+            }
+            "thread_available_parallelism" => {
+                let rt = self.get_izel_thread_available_parallelism()?;
+                let call = self
+                    .builder
+                    .build_call(rt, &[], "rt_thread_available_parallelism")?;
+                let val = call
+                    .try_as_basic_value()
+                    .left()
+                    .expect("izel_thread_available_parallelism did not return a value")
+                    .into_int_value();
+                self.builder.build_return(Some(&val))?;
+            }
+            "thread_current_id" => {
+                let rt = self.get_izel_thread_current_id()?;
+                let call = self.builder.build_call(rt, &[], "rt_thread_current_id")?;
+                let val = call
+                    .try_as_basic_value()
+                    .left()
+                    .expect("izel_thread_current_id did not return a value")
+                    .into_int_value();
+                self.builder.build_return(Some(&val))?;
+            }
+            "thread_yield" => {
+                let rt = self.get_izel_thread_yield()?;
+                self.builder.build_call(rt, &[], "rt_thread_yield")?;
+                self.builder.build_return(None)?;
+            }
+            "thread_sleep_ms" => {
+                let ms = function.get_nth_param(0).unwrap().into_int_value();
+                let rt = self.get_izel_thread_sleep_ms()?;
+                let call = self
+                    .builder
+                    .build_call(rt, &[ms.into()], "rt_thread_sleep_ms")?;
+                let val = call
+                    .try_as_basic_value()
+                    .left()
+                    .expect("izel_thread_sleep_ms did not return a value")
+                    .into_int_value();
+                self.builder.build_return(Some(&val))?;
+            }
+            "thread_spawn_add" => {
+                let atomic_handle = function.get_nth_param(0).unwrap().into_int_value();
+                let delta = function.get_nth_param(1).unwrap().into_int_value();
+                let iterations = function.get_nth_param(2).unwrap().into_int_value();
+                let rt = self.get_izel_thread_spawn_add()?;
+                let call = self.builder.build_call(
+                    rt,
+                    &[atomic_handle.into(), delta.into(), iterations.into()],
+                    "rt_thread_spawn_add",
+                )?;
+                let val = call
+                    .try_as_basic_value()
+                    .left()
+                    .expect("izel_thread_spawn_add did not return a value")
+                    .into_int_value();
+                self.builder.build_return(Some(&val))?;
+            }
+            "thread_join" => {
+                let handle = function.get_nth_param(0).unwrap().into_int_value();
+                let rt = self.get_izel_thread_join()?;
+                let call = self
+                    .builder
+                    .build_call(rt, &[handle.into()], "rt_thread_join")?;
+                let val = call
+                    .try_as_basic_value()
+                    .left()
+                    .expect("izel_thread_join did not return a value")
+                    .into_int_value();
+                self.builder.build_return(Some(&val))?;
+            }
             "io_list_dir" => {
                 let path = function.get_nth_param(0).unwrap().into_pointer_value();
                 let rt = self.get_izel_io_list_dir()?;
@@ -4430,6 +5045,675 @@ impl<'ctx, 'a> Codegen<'ctx, 'a> {
             .add_function("izel_time_sleep_ms", fn_type, None))
     }
 
+    fn get_izel_fs_mkdir_all(&self) -> Result<FunctionValue<'ctx>> {
+        if let Some(f) = self.module.get_function("izel_fs_mkdir_all") {
+            return Ok(f);
+        }
+        let fn_type = self.context.i32_type().fn_type(
+            &[self
+                .context
+                .i8_type()
+                .ptr_type(inkwell::AddressSpace::from(0))
+                .into()],
+            false,
+        );
+        Ok(self.module.add_function("izel_fs_mkdir_all", fn_type, None))
+    }
+
+    fn get_izel_fs_remove_dir_all(&self) -> Result<FunctionValue<'ctx>> {
+        if let Some(f) = self.module.get_function("izel_fs_remove_dir_all") {
+            return Ok(f);
+        }
+        let fn_type = self.context.i32_type().fn_type(
+            &[self
+                .context
+                .i8_type()
+                .ptr_type(inkwell::AddressSpace::from(0))
+                .into()],
+            false,
+        );
+        Ok(self
+            .module
+            .add_function("izel_fs_remove_dir_all", fn_type, None))
+    }
+
+    fn get_izel_fs_rename(&self) -> Result<FunctionValue<'ctx>> {
+        if let Some(f) = self.module.get_function("izel_fs_rename") {
+            return Ok(f);
+        }
+        let fn_type = self.context.i32_type().fn_type(
+            &[
+                self.context
+                    .i8_type()
+                    .ptr_type(inkwell::AddressSpace::from(0))
+                    .into(),
+                self.context
+                    .i8_type()
+                    .ptr_type(inkwell::AddressSpace::from(0))
+                    .into(),
+            ],
+            false,
+        );
+        Ok(self.module.add_function("izel_fs_rename", fn_type, None))
+    }
+
+    fn get_izel_fs_copy(&self) -> Result<FunctionValue<'ctx>> {
+        if let Some(f) = self.module.get_function("izel_fs_copy") {
+            return Ok(f);
+        }
+        let fn_type = self.context.i64_type().fn_type(
+            &[
+                self.context
+                    .i8_type()
+                    .ptr_type(inkwell::AddressSpace::from(0))
+                    .into(),
+                self.context
+                    .i8_type()
+                    .ptr_type(inkwell::AddressSpace::from(0))
+                    .into(),
+            ],
+            false,
+        );
+        Ok(self.module.add_function("izel_fs_copy", fn_type, None))
+    }
+
+    fn get_izel_fs_file_size(&self) -> Result<FunctionValue<'ctx>> {
+        if let Some(f) = self.module.get_function("izel_fs_file_size") {
+            return Ok(f);
+        }
+        let fn_type = self.context.i64_type().fn_type(
+            &[self
+                .context
+                .i8_type()
+                .ptr_type(inkwell::AddressSpace::from(0))
+                .into()],
+            false,
+        );
+        Ok(self.module.add_function("izel_fs_file_size", fn_type, None))
+    }
+
+    fn get_izel_fs_is_dir(&self) -> Result<FunctionValue<'ctx>> {
+        if let Some(f) = self.module.get_function("izel_fs_is_dir") {
+            return Ok(f);
+        }
+        let fn_type = self.context.i32_type().fn_type(
+            &[self
+                .context
+                .i8_type()
+                .ptr_type(inkwell::AddressSpace::from(0))
+                .into()],
+            false,
+        );
+        Ok(self.module.add_function("izel_fs_is_dir", fn_type, None))
+    }
+
+    fn get_izel_fs_is_file(&self) -> Result<FunctionValue<'ctx>> {
+        if let Some(f) = self.module.get_function("izel_fs_is_file") {
+            return Ok(f);
+        }
+        let fn_type = self.context.i32_type().fn_type(
+            &[self
+                .context
+                .i8_type()
+                .ptr_type(inkwell::AddressSpace::from(0))
+                .into()],
+            false,
+        );
+        Ok(self.module.add_function("izel_fs_is_file", fn_type, None))
+    }
+
+    fn get_izel_fs_mtime_secs(&self) -> Result<FunctionValue<'ctx>> {
+        if let Some(f) = self.module.get_function("izel_fs_mtime_secs") {
+            return Ok(f);
+        }
+        let fn_type = self.context.i64_type().fn_type(
+            &[self
+                .context
+                .i8_type()
+                .ptr_type(inkwell::AddressSpace::from(0))
+                .into()],
+            false,
+        );
+        Ok(self
+            .module
+            .add_function("izel_fs_mtime_secs", fn_type, None))
+    }
+
+    fn get_izel_fs_temp_dir(&self) -> Result<FunctionValue<'ctx>> {
+        if let Some(f) = self.module.get_function("izel_fs_temp_dir") {
+            return Ok(f);
+        }
+        let fn_type = self
+            .context
+            .i8_type()
+            .ptr_type(inkwell::AddressSpace::from(0))
+            .fn_type(&[], false);
+        Ok(self.module.add_function("izel_fs_temp_dir", fn_type, None))
+    }
+
+    fn get_izel_net_tcp_listen(&self) -> Result<FunctionValue<'ctx>> {
+        if let Some(f) = self.module.get_function("izel_net_tcp_listen") {
+            return Ok(f);
+        }
+        let fn_type = self.context.i32_type().fn_type(
+            &[self
+                .context
+                .i8_type()
+                .ptr_type(inkwell::AddressSpace::from(0))
+                .into()],
+            false,
+        );
+        Ok(self
+            .module
+            .add_function("izel_net_tcp_listen", fn_type, None))
+    }
+
+    fn get_izel_net_tcp_local_port(&self) -> Result<FunctionValue<'ctx>> {
+        if let Some(f) = self.module.get_function("izel_net_tcp_local_port") {
+            return Ok(f);
+        }
+        let fn_type = self
+            .context
+            .i32_type()
+            .fn_type(&[self.context.i32_type().into()], false);
+        Ok(self
+            .module
+            .add_function("izel_net_tcp_local_port", fn_type, None))
+    }
+
+    fn get_izel_net_tcp_accept(&self) -> Result<FunctionValue<'ctx>> {
+        if let Some(f) = self.module.get_function("izel_net_tcp_accept") {
+            return Ok(f);
+        }
+        let fn_type = self.context.i32_type().fn_type(
+            &[
+                self.context.i32_type().into(),
+                self.context.i32_type().into(),
+            ],
+            false,
+        );
+        Ok(self
+            .module
+            .add_function("izel_net_tcp_accept", fn_type, None))
+    }
+
+    fn get_izel_net_tcp_connect_port(&self) -> Result<FunctionValue<'ctx>> {
+        if let Some(f) = self.module.get_function("izel_net_tcp_connect_port") {
+            return Ok(f);
+        }
+        let fn_type = self.context.i32_type().fn_type(
+            &[
+                self.context
+                    .i8_type()
+                    .ptr_type(inkwell::AddressSpace::from(0))
+                    .into(),
+                self.context.i32_type().into(),
+                self.context.i32_type().into(),
+            ],
+            false,
+        );
+        Ok(self
+            .module
+            .add_function("izel_net_tcp_connect_port", fn_type, None))
+    }
+
+    fn get_izel_net_udp_send_to_port(&self) -> Result<FunctionValue<'ctx>> {
+        if let Some(f) = self.module.get_function("izel_net_udp_send_to_port") {
+            return Ok(f);
+        }
+        let ptr_ty = self
+            .context
+            .i8_type()
+            .ptr_type(inkwell::AddressSpace::from(0));
+        let i32_ty = self.context.i32_type();
+        let fn_type = i32_ty.fn_type(
+            &[i32_ty.into(), ptr_ty.into(), i32_ty.into(), ptr_ty.into()],
+            false,
+        );
+        Ok(self
+            .module
+            .add_function("izel_net_udp_send_to_port", fn_type, None))
+    }
+
+    fn get_izel_net_tcp_connect(&self) -> Result<FunctionValue<'ctx>> {
+        if let Some(f) = self.module.get_function("izel_net_tcp_connect") {
+            return Ok(f);
+        }
+        let fn_type = self.context.i32_type().fn_type(
+            &[
+                self.context
+                    .i8_type()
+                    .ptr_type(inkwell::AddressSpace::from(0))
+                    .into(),
+                self.context.i32_type().into(),
+            ],
+            false,
+        );
+        Ok(self
+            .module
+            .add_function("izel_net_tcp_connect", fn_type, None))
+    }
+
+    fn get_izel_net_tcp_write(&self) -> Result<FunctionValue<'ctx>> {
+        if let Some(f) = self.module.get_function("izel_net_tcp_write") {
+            return Ok(f);
+        }
+        let fn_type = self.context.i32_type().fn_type(
+            &[
+                self.context.i32_type().into(),
+                self.context
+                    .i8_type()
+                    .ptr_type(inkwell::AddressSpace::from(0))
+                    .into(),
+            ],
+            false,
+        );
+        Ok(self
+            .module
+            .add_function("izel_net_tcp_write", fn_type, None))
+    }
+
+    fn get_izel_net_tcp_read(&self) -> Result<FunctionValue<'ctx>> {
+        if let Some(f) = self.module.get_function("izel_net_tcp_read") {
+            return Ok(f);
+        }
+        let fn_type = self
+            .context
+            .i8_type()
+            .ptr_type(inkwell::AddressSpace::from(0))
+            .fn_type(
+                &[
+                    self.context.i32_type().into(),
+                    self.context.i32_type().into(),
+                    self.context.i32_type().into(),
+                ],
+                false,
+            );
+        Ok(self.module.add_function("izel_net_tcp_read", fn_type, None))
+    }
+
+    fn get_izel_net_tcp_close(&self) -> Result<FunctionValue<'ctx>> {
+        if let Some(f) = self.module.get_function("izel_net_tcp_close") {
+            return Ok(f);
+        }
+        let fn_type = self
+            .context
+            .i32_type()
+            .fn_type(&[self.context.i32_type().into()], false);
+        Ok(self
+            .module
+            .add_function("izel_net_tcp_close", fn_type, None))
+    }
+
+    fn get_izel_net_udp_bind(&self) -> Result<FunctionValue<'ctx>> {
+        if let Some(f) = self.module.get_function("izel_net_udp_bind") {
+            return Ok(f);
+        }
+        let fn_type = self.context.i32_type().fn_type(
+            &[self
+                .context
+                .i8_type()
+                .ptr_type(inkwell::AddressSpace::from(0))
+                .into()],
+            false,
+        );
+        Ok(self.module.add_function("izel_net_udp_bind", fn_type, None))
+    }
+
+    fn get_izel_net_udp_local_port(&self) -> Result<FunctionValue<'ctx>> {
+        if let Some(f) = self.module.get_function("izel_net_udp_local_port") {
+            return Ok(f);
+        }
+        let fn_type = self
+            .context
+            .i32_type()
+            .fn_type(&[self.context.i32_type().into()], false);
+        Ok(self
+            .module
+            .add_function("izel_net_udp_local_port", fn_type, None))
+    }
+
+    fn get_izel_net_udp_send_to(&self) -> Result<FunctionValue<'ctx>> {
+        if let Some(f) = self.module.get_function("izel_net_udp_send_to") {
+            return Ok(f);
+        }
+        let fn_type = self.context.i32_type().fn_type(
+            &[
+                self.context.i32_type().into(),
+                self.context
+                    .i8_type()
+                    .ptr_type(inkwell::AddressSpace::from(0))
+                    .into(),
+                self.context
+                    .i8_type()
+                    .ptr_type(inkwell::AddressSpace::from(0))
+                    .into(),
+            ],
+            false,
+        );
+        Ok(self
+            .module
+            .add_function("izel_net_udp_send_to", fn_type, None))
+    }
+
+    fn get_izel_net_udp_recv(&self) -> Result<FunctionValue<'ctx>> {
+        if let Some(f) = self.module.get_function("izel_net_udp_recv") {
+            return Ok(f);
+        }
+        let fn_type = self
+            .context
+            .i8_type()
+            .ptr_type(inkwell::AddressSpace::from(0))
+            .fn_type(
+                &[
+                    self.context.i32_type().into(),
+                    self.context.i32_type().into(),
+                    self.context.i32_type().into(),
+                ],
+                false,
+            );
+        Ok(self.module.add_function("izel_net_udp_recv", fn_type, None))
+    }
+
+    fn get_izel_net_udp_close(&self) -> Result<FunctionValue<'ctx>> {
+        if let Some(f) = self.module.get_function("izel_net_udp_close") {
+            return Ok(f);
+        }
+        let fn_type = self
+            .context
+            .i32_type()
+            .fn_type(&[self.context.i32_type().into()], false);
+        Ok(self
+            .module
+            .add_function("izel_net_udp_close", fn_type, None))
+    }
+
+    fn get_izel_sync_atomic_new(&self) -> Result<FunctionValue<'ctx>> {
+        if let Some(f) = self.module.get_function("izel_sync_atomic_new") {
+            return Ok(f);
+        }
+        let fn_type = self
+            .context
+            .i32_type()
+            .fn_type(&[self.context.i64_type().into()], false);
+        Ok(self
+            .module
+            .add_function("izel_sync_atomic_new", fn_type, None))
+    }
+
+    fn get_izel_sync_atomic_load(&self) -> Result<FunctionValue<'ctx>> {
+        if let Some(f) = self.module.get_function("izel_sync_atomic_load") {
+            return Ok(f);
+        }
+        let fn_type = self
+            .context
+            .i64_type()
+            .fn_type(&[self.context.i32_type().into()], false);
+        Ok(self
+            .module
+            .add_function("izel_sync_atomic_load", fn_type, None))
+    }
+
+    fn get_izel_sync_atomic_store(&self) -> Result<FunctionValue<'ctx>> {
+        if let Some(f) = self.module.get_function("izel_sync_atomic_store") {
+            return Ok(f);
+        }
+        let fn_type = self.context.i32_type().fn_type(
+            &[
+                self.context.i32_type().into(),
+                self.context.i64_type().into(),
+            ],
+            false,
+        );
+        Ok(self
+            .module
+            .add_function("izel_sync_atomic_store", fn_type, None))
+    }
+
+    fn get_izel_sync_atomic_fetch_add(&self) -> Result<FunctionValue<'ctx>> {
+        if let Some(f) = self.module.get_function("izel_sync_atomic_fetch_add") {
+            return Ok(f);
+        }
+        let fn_type = self.context.i64_type().fn_type(
+            &[
+                self.context.i32_type().into(),
+                self.context.i64_type().into(),
+            ],
+            false,
+        );
+        Ok(self
+            .module
+            .add_function("izel_sync_atomic_fetch_add", fn_type, None))
+    }
+
+    fn get_izel_sync_atomic_cas(&self) -> Result<FunctionValue<'ctx>> {
+        if let Some(f) = self.module.get_function("izel_sync_atomic_cas") {
+            return Ok(f);
+        }
+        let fn_type = self.context.i32_type().fn_type(
+            &[
+                self.context.i32_type().into(),
+                self.context.i64_type().into(),
+                self.context.i64_type().into(),
+            ],
+            false,
+        );
+        Ok(self
+            .module
+            .add_function("izel_sync_atomic_cas", fn_type, None))
+    }
+
+    fn get_izel_sync_atomic_free(&self) -> Result<FunctionValue<'ctx>> {
+        if let Some(f) = self.module.get_function("izel_sync_atomic_free") {
+            return Ok(f);
+        }
+        let fn_type = self
+            .context
+            .i32_type()
+            .fn_type(&[self.context.i32_type().into()], false);
+        Ok(self
+            .module
+            .add_function("izel_sync_atomic_free", fn_type, None))
+    }
+
+    fn get_izel_sync_mutex_new(&self) -> Result<FunctionValue<'ctx>> {
+        if let Some(f) = self.module.get_function("izel_sync_mutex_new") {
+            return Ok(f);
+        }
+        let fn_type = self
+            .context
+            .i32_type()
+            .fn_type(&[self.context.i64_type().into()], false);
+        Ok(self
+            .module
+            .add_function("izel_sync_mutex_new", fn_type, None))
+    }
+
+    fn get_izel_sync_mutex_get(&self) -> Result<FunctionValue<'ctx>> {
+        if let Some(f) = self.module.get_function("izel_sync_mutex_get") {
+            return Ok(f);
+        }
+        let fn_type = self
+            .context
+            .i64_type()
+            .fn_type(&[self.context.i32_type().into()], false);
+        Ok(self
+            .module
+            .add_function("izel_sync_mutex_get", fn_type, None))
+    }
+
+    fn get_izel_sync_mutex_set(&self) -> Result<FunctionValue<'ctx>> {
+        if let Some(f) = self.module.get_function("izel_sync_mutex_set") {
+            return Ok(f);
+        }
+        let fn_type = self.context.i32_type().fn_type(
+            &[
+                self.context.i32_type().into(),
+                self.context.i64_type().into(),
+            ],
+            false,
+        );
+        Ok(self
+            .module
+            .add_function("izel_sync_mutex_set", fn_type, None))
+    }
+
+    fn get_izel_sync_mutex_add(&self) -> Result<FunctionValue<'ctx>> {
+        if let Some(f) = self.module.get_function("izel_sync_mutex_add") {
+            return Ok(f);
+        }
+        let fn_type = self.context.i64_type().fn_type(
+            &[
+                self.context.i32_type().into(),
+                self.context.i64_type().into(),
+            ],
+            false,
+        );
+        Ok(self
+            .module
+            .add_function("izel_sync_mutex_add", fn_type, None))
+    }
+
+    fn get_izel_sync_mutex_free(&self) -> Result<FunctionValue<'ctx>> {
+        if let Some(f) = self.module.get_function("izel_sync_mutex_free") {
+            return Ok(f);
+        }
+        let fn_type = self
+            .context
+            .i32_type()
+            .fn_type(&[self.context.i32_type().into()], false);
+        Ok(self
+            .module
+            .add_function("izel_sync_mutex_free", fn_type, None))
+    }
+
+    fn get_izel_sync_chan_new(&self) -> Result<FunctionValue<'ctx>> {
+        if let Some(f) = self.module.get_function("izel_sync_chan_new") {
+            return Ok(f);
+        }
+        let fn_type = self.context.i32_type().fn_type(&[], false);
+        Ok(self
+            .module
+            .add_function("izel_sync_chan_new", fn_type, None))
+    }
+
+    fn get_izel_sync_chan_send(&self) -> Result<FunctionValue<'ctx>> {
+        if let Some(f) = self.module.get_function("izel_sync_chan_send") {
+            return Ok(f);
+        }
+        let fn_type = self.context.i32_type().fn_type(
+            &[
+                self.context.i32_type().into(),
+                self.context.i64_type().into(),
+            ],
+            false,
+        );
+        Ok(self
+            .module
+            .add_function("izel_sync_chan_send", fn_type, None))
+    }
+
+    fn get_izel_sync_chan_recv(&self) -> Result<FunctionValue<'ctx>> {
+        if let Some(f) = self.module.get_function("izel_sync_chan_recv") {
+            return Ok(f);
+        }
+        let fn_type = self.context.i64_type().fn_type(
+            &[
+                self.context.i32_type().into(),
+                self.context.i32_type().into(),
+            ],
+            false,
+        );
+        Ok(self
+            .module
+            .add_function("izel_sync_chan_recv", fn_type, None))
+    }
+
+    fn get_izel_sync_chan_free(&self) -> Result<FunctionValue<'ctx>> {
+        if let Some(f) = self.module.get_function("izel_sync_chan_free") {
+            return Ok(f);
+        }
+        let fn_type = self
+            .context
+            .i32_type()
+            .fn_type(&[self.context.i32_type().into()], false);
+        Ok(self
+            .module
+            .add_function("izel_sync_chan_free", fn_type, None))
+    }
+
+    fn get_izel_thread_available_parallelism(&self) -> Result<FunctionValue<'ctx>> {
+        if let Some(f) = self
+            .module
+            .get_function("izel_thread_available_parallelism")
+        {
+            return Ok(f);
+        }
+        let fn_type = self.context.i32_type().fn_type(&[], false);
+        Ok(self
+            .module
+            .add_function("izel_thread_available_parallelism", fn_type, None))
+    }
+
+    fn get_izel_thread_current_id(&self) -> Result<FunctionValue<'ctx>> {
+        if let Some(f) = self.module.get_function("izel_thread_current_id") {
+            return Ok(f);
+        }
+        let fn_type = self.context.i64_type().fn_type(&[], false);
+        Ok(self
+            .module
+            .add_function("izel_thread_current_id", fn_type, None))
+    }
+
+    fn get_izel_thread_yield(&self) -> Result<FunctionValue<'ctx>> {
+        if let Some(f) = self.module.get_function("izel_thread_yield") {
+            return Ok(f);
+        }
+        let fn_type = self.context.void_type().fn_type(&[], false);
+        Ok(self.module.add_function("izel_thread_yield", fn_type, None))
+    }
+
+    fn get_izel_thread_sleep_ms(&self) -> Result<FunctionValue<'ctx>> {
+        if let Some(f) = self.module.get_function("izel_thread_sleep_ms") {
+            return Ok(f);
+        }
+        let fn_type = self
+            .context
+            .i32_type()
+            .fn_type(&[self.context.i32_type().into()], false);
+        Ok(self
+            .module
+            .add_function("izel_thread_sleep_ms", fn_type, None))
+    }
+
+    fn get_izel_thread_spawn_add(&self) -> Result<FunctionValue<'ctx>> {
+        if let Some(f) = self.module.get_function("izel_thread_spawn_add") {
+            return Ok(f);
+        }
+        let fn_type = self.context.i32_type().fn_type(
+            &[
+                self.context.i32_type().into(),
+                self.context.i64_type().into(),
+                self.context.i32_type().into(),
+            ],
+            false,
+        );
+        Ok(self
+            .module
+            .add_function("izel_thread_spawn_add", fn_type, None))
+    }
+
+    fn get_izel_thread_join(&self) -> Result<FunctionValue<'ctx>> {
+        if let Some(f) = self.module.get_function("izel_thread_join") {
+            return Ok(f);
+        }
+        let fn_type = self
+            .context
+            .i64_type()
+            .fn_type(&[self.context.i32_type().into()], false);
+        Ok(self.module.add_function("izel_thread_join", fn_type, None))
+    }
+
     fn get_izel_rand_seed(&self) -> Result<FunctionValue<'ctx>> {
         if let Some(f) = self.module.get_function("izel_rand_seed") {
             return Ok(f);
@@ -4905,6 +6189,145 @@ impl<'ctx, 'a> Codegen<'ctx, 'a> {
         if let Some(f) = self.module.get_function("izel_rand_next") {
             execution_engine.add_global_mapping(&f, izel_rand_next as *const () as usize);
         }
+        if let Some(f) = self.module.get_function("izel_fs_mkdir_all") {
+            execution_engine.add_global_mapping(&f, izel_fs_mkdir_all as *const () as usize);
+        }
+        if let Some(f) = self.module.get_function("izel_fs_remove_dir_all") {
+            execution_engine.add_global_mapping(&f, izel_fs_remove_dir_all as *const () as usize);
+        }
+        if let Some(f) = self.module.get_function("izel_fs_rename") {
+            execution_engine.add_global_mapping(&f, izel_fs_rename as *const () as usize);
+        }
+        if let Some(f) = self.module.get_function("izel_fs_copy") {
+            execution_engine.add_global_mapping(&f, izel_fs_copy as *const () as usize);
+        }
+        if let Some(f) = self.module.get_function("izel_fs_file_size") {
+            execution_engine.add_global_mapping(&f, izel_fs_file_size as *const () as usize);
+        }
+        if let Some(f) = self.module.get_function("izel_fs_is_dir") {
+            execution_engine.add_global_mapping(&f, izel_fs_is_dir as *const () as usize);
+        }
+        if let Some(f) = self.module.get_function("izel_fs_is_file") {
+            execution_engine.add_global_mapping(&f, izel_fs_is_file as *const () as usize);
+        }
+        if let Some(f) = self.module.get_function("izel_fs_mtime_secs") {
+            execution_engine.add_global_mapping(&f, izel_fs_mtime_secs as *const () as usize);
+        }
+        if let Some(f) = self.module.get_function("izel_fs_temp_dir") {
+            execution_engine.add_global_mapping(&f, izel_fs_temp_dir as *const () as usize);
+        }
+        if let Some(f) = self.module.get_function("izel_net_tcp_listen") {
+            execution_engine.add_global_mapping(&f, izel_net_tcp_listen as *const () as usize);
+        }
+        if let Some(f) = self.module.get_function("izel_net_tcp_local_port") {
+            execution_engine.add_global_mapping(&f, izel_net_tcp_local_port as *const () as usize);
+        }
+        if let Some(f) = self.module.get_function("izel_net_tcp_accept") {
+            execution_engine.add_global_mapping(&f, izel_net_tcp_accept as *const () as usize);
+        }
+        if let Some(f) = self.module.get_function("izel_net_tcp_connect_port") {
+            execution_engine
+                .add_global_mapping(&f, izel_net_tcp_connect_port as *const () as usize);
+        }
+        if let Some(f) = self.module.get_function("izel_net_udp_send_to_port") {
+            execution_engine
+                .add_global_mapping(&f, izel_net_udp_send_to_port as *const () as usize);
+        }
+        if let Some(f) = self.module.get_function("izel_net_tcp_connect") {
+            execution_engine.add_global_mapping(&f, izel_net_tcp_connect as *const () as usize);
+        }
+        if let Some(f) = self.module.get_function("izel_net_tcp_write") {
+            execution_engine.add_global_mapping(&f, izel_net_tcp_write as *const () as usize);
+        }
+        if let Some(f) = self.module.get_function("izel_net_tcp_read") {
+            execution_engine.add_global_mapping(&f, izel_net_tcp_read as *const () as usize);
+        }
+        if let Some(f) = self.module.get_function("izel_net_tcp_close") {
+            execution_engine.add_global_mapping(&f, izel_net_tcp_close as *const () as usize);
+        }
+        if let Some(f) = self.module.get_function("izel_net_udp_bind") {
+            execution_engine.add_global_mapping(&f, izel_net_udp_bind as *const () as usize);
+        }
+        if let Some(f) = self.module.get_function("izel_net_udp_local_port") {
+            execution_engine.add_global_mapping(&f, izel_net_udp_local_port as *const () as usize);
+        }
+        if let Some(f) = self.module.get_function("izel_net_udp_send_to") {
+            execution_engine.add_global_mapping(&f, izel_net_udp_send_to as *const () as usize);
+        }
+        if let Some(f) = self.module.get_function("izel_net_udp_recv") {
+            execution_engine.add_global_mapping(&f, izel_net_udp_recv as *const () as usize);
+        }
+        if let Some(f) = self.module.get_function("izel_net_udp_close") {
+            execution_engine.add_global_mapping(&f, izel_net_udp_close as *const () as usize);
+        }
+        if let Some(f) = self.module.get_function("izel_sync_atomic_new") {
+            execution_engine.add_global_mapping(&f, izel_sync_atomic_new as *const () as usize);
+        }
+        if let Some(f) = self.module.get_function("izel_sync_atomic_load") {
+            execution_engine.add_global_mapping(&f, izel_sync_atomic_load as *const () as usize);
+        }
+        if let Some(f) = self.module.get_function("izel_sync_atomic_store") {
+            execution_engine.add_global_mapping(&f, izel_sync_atomic_store as *const () as usize);
+        }
+        if let Some(f) = self.module.get_function("izel_sync_atomic_fetch_add") {
+            execution_engine
+                .add_global_mapping(&f, izel_sync_atomic_fetch_add as *const () as usize);
+        }
+        if let Some(f) = self.module.get_function("izel_sync_atomic_cas") {
+            execution_engine.add_global_mapping(&f, izel_sync_atomic_cas as *const () as usize);
+        }
+        if let Some(f) = self.module.get_function("izel_sync_atomic_free") {
+            execution_engine.add_global_mapping(&f, izel_sync_atomic_free as *const () as usize);
+        }
+        if let Some(f) = self.module.get_function("izel_sync_mutex_new") {
+            execution_engine.add_global_mapping(&f, izel_sync_mutex_new as *const () as usize);
+        }
+        if let Some(f) = self.module.get_function("izel_sync_mutex_get") {
+            execution_engine.add_global_mapping(&f, izel_sync_mutex_get as *const () as usize);
+        }
+        if let Some(f) = self.module.get_function("izel_sync_mutex_set") {
+            execution_engine.add_global_mapping(&f, izel_sync_mutex_set as *const () as usize);
+        }
+        if let Some(f) = self.module.get_function("izel_sync_mutex_add") {
+            execution_engine.add_global_mapping(&f, izel_sync_mutex_add as *const () as usize);
+        }
+        if let Some(f) = self.module.get_function("izel_sync_mutex_free") {
+            execution_engine.add_global_mapping(&f, izel_sync_mutex_free as *const () as usize);
+        }
+        if let Some(f) = self.module.get_function("izel_sync_chan_new") {
+            execution_engine.add_global_mapping(&f, izel_sync_chan_new as *const () as usize);
+        }
+        if let Some(f) = self.module.get_function("izel_sync_chan_send") {
+            execution_engine.add_global_mapping(&f, izel_sync_chan_send as *const () as usize);
+        }
+        if let Some(f) = self.module.get_function("izel_sync_chan_recv") {
+            execution_engine.add_global_mapping(&f, izel_sync_chan_recv as *const () as usize);
+        }
+        if let Some(f) = self.module.get_function("izel_sync_chan_free") {
+            execution_engine.add_global_mapping(&f, izel_sync_chan_free as *const () as usize);
+        }
+        if let Some(f) = self
+            .module
+            .get_function("izel_thread_available_parallelism")
+        {
+            execution_engine
+                .add_global_mapping(&f, izel_thread_available_parallelism as *const () as usize);
+        }
+        if let Some(f) = self.module.get_function("izel_thread_current_id") {
+            execution_engine.add_global_mapping(&f, izel_thread_current_id as *const () as usize);
+        }
+        if let Some(f) = self.module.get_function("izel_thread_yield") {
+            execution_engine.add_global_mapping(&f, izel_thread_yield as *const () as usize);
+        }
+        if let Some(f) = self.module.get_function("izel_thread_sleep_ms") {
+            execution_engine.add_global_mapping(&f, izel_thread_sleep_ms as *const () as usize);
+        }
+        if let Some(f) = self.module.get_function("izel_thread_spawn_add") {
+            execution_engine.add_global_mapping(&f, izel_thread_spawn_add as *const () as usize);
+        }
+        if let Some(f) = self.module.get_function("izel_thread_join") {
+            execution_engine.add_global_mapping(&f, izel_thread_join as *const () as usize);
+        }
         let rt_mappings: &[(&str, usize)] = &[
             ("_iz_Vec::new", izel_rt_vec_new as *const () as usize),
             ("_iz_push", izel_rt_vec_push as *const () as usize),
@@ -4964,6 +6387,10 @@ impl<'ctx, 'a> Codegen<'ctx, 'a> {
                     && !name.starts_with("izel_rand_")
                     && !name.starts_with("izel_args_")
                     && !name.starts_with("izel_proc_")
+                    && !name.starts_with("izel_fs_")
+                    && !name.starts_with("izel_net_")
+                    && !name.starts_with("izel_sync_")
+                    && !name.starts_with("izel_thread_")
                     && !is_rt_mapped
                     && !KNOWN_C_SYMBOLS.contains(&name.as_ref())
                 {

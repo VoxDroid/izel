@@ -1,37 +1,125 @@
+// Izel Standard Library: std/fs
+// Filesystem read/write, directory traversal, metadata, atomic rename, copy, and temp-dir helpers.
+
 draw std/io
 
+@intrinsic("fs_mkdir_all")
+forge fs_raw_mkdir_all(path: str) -> int;
+
+@intrinsic("fs_remove_dir_all")
+forge fs_raw_remove_dir_all(path: str) -> int;
+
+@intrinsic("fs_rename")
+forge fs_raw_rename(from: str, to: str) -> int;
+
+@intrinsic("fs_copy")
+forge fs_raw_copy(from: str, to: str) -> i64;
+
+@intrinsic("fs_file_size")
+forge fs_raw_file_size(path: str) -> i64;
+
+@intrinsic("fs_is_dir")
+forge fs_raw_is_dir(path: str) -> int;
+
+@intrinsic("fs_is_file")
+forge fs_raw_is_file(path: str) -> int;
+
+@intrinsic("fs_mtime_secs")
+forge fs_raw_mtime_secs(path: str) -> i64;
+
+@intrinsic("fs_temp_dir")
+forge fs_raw_temp_dir() -> str;
+
+@intrinsic("mem_free")
+forge fs_raw_free(ptr: str) -> void;
+
 forge read_to_string_checked(path: str) -> str {
-    give try_read_file(path)
+    give try_read_file(path);
 }
 
 forge write_checked(path: str, contents: str) -> int {
-    give try_write_file(path, contents)
+    give try_write_file(path, contents);
 }
 
 forge append(path: str, contents: str) -> int {
-    give try_append_file(path, contents)
+    give try_append_file(path, contents);
 }
 
 forge remove(path: str) -> int {
-    give try_remove_file(path)
+    give try_remove_file(path);
 }
 
 forge exists(path: str) -> bool {
-    give file_exists_bool(path)
+    give file_exists_bool(path);
 }
 
 forge list(path: str) -> str {
-    give try_list_dir(path)
+    give try_list_dir(path);
 }
 
 forge list_structured(path: str) -> str {
-    give try_list_dir_structured(path)
+    give try_list_dir_structured(path);
 }
 
 forge read_bytes_hex(path: str) -> str {
-    give try_read_file_bytes_hex(path)
+    give try_read_file_bytes_hex(path);
 }
 
 forge write_bytes_hex(path: str, contents_hex: str) -> int {
-    give try_write_file_bytes_hex(path, contents_hex)
+    give try_write_file_bytes_hex(path, contents_hex);
+}
+
+// Recursively creates a directory and all missing parent directories. Returns 0 on success, -1 on error.
+forge fs_mkdir_all(path: str) -> int {
+    give fs_raw_mkdir_all(path);
+}
+
+// Recursively removes a directory tree (guards against empty, root, '.', and '..'). Returns 0 on success, -1 on error.
+forge fs_remove_dir_all(path: str) -> int {
+    give fs_raw_remove_dir_all(path);
+}
+
+// Atomically renames or moves `from` to `to`. Returns 0 on success, -1 on error.
+forge fs_rename(from: str, to: str) -> int {
+    give fs_raw_rename(from, to);
+}
+
+// Copies file contents from `from` to `to`, returning bytes copied or -1 on error.
+forge fs_copy(from: str, to: str) -> i64 {
+    give fs_raw_copy(from, to);
+}
+
+// Returns file size in bytes, or -1 on error.
+forge fs_file_size(path: str) -> i64 {
+    give fs_raw_file_size(path);
+}
+
+// Returns true iff `path` exists and is a directory.
+forge fs_is_dir(path: str) -> bool {
+    give fs_raw_is_dir(path) != 0;
+}
+
+// Returns true iff `path` exists and is a regular file.
+forge fs_is_file(path: str) -> bool {
+    give fs_raw_is_file(path) != 0;
+}
+
+// Returns file modification time in seconds since UNIX epoch, or -1 on error.
+forge fs_mtime_secs(path: str) -> i64 {
+    give fs_raw_mtime_secs(path);
+}
+
+// Returns the OS temporary directory path (heap-allocated; release with `fs_free_str`).
+forge fs_temp_dir() -> str {
+    give fs_raw_temp_dir();
+}
+
+// Frees a heap-allocated string returned by `fs_temp_dir`.
+forge fs_free_str(s: str) -> void {
+    fs_raw_free(s);
+}
+
+// Returns true iff a filesystem operation status code indicates success (0).
+forge fs_is_ok(code: int) -> bool {
+    give code == 0;
 }

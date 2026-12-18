@@ -1,0 +1,1354 @@
+//! OS-backed C-ABI runtime intrinsics for `std/fs` expansion, `std/net`, `std/sync`, and `std/thread`.
+//!
+//! Safety invariants:
+//! - None of these `extern "C"` functions unwind or panic across the FFI boundary.
+//! - Global registries are NEVER held across blocking I/O, channel waits, or `JoinHandle::join`.
+//! - All handles are positive `i32` IDs (`>= 1`); invalid or closed handles return `-1` / `0` with
+//!   `io_last_status` updated appropriately.
+
+use std::collections::HashMap;
+use std::io::{Read, Write};
+use std::net::{TcpListener, TcpStream, ToSocketAddrs, UdpSocket};
+use std::os::raw::c_char;
+use std::path::Path;
+use std::sync::atomic::{AtomicI64, Ordering};
+use std::sync::{mpsc, Arc, Mutex, OnceLock};
+use std::time::{Duration, Instant, UNIX_EPOCH};
+
+use crate::{alloc_runtime_string, c_ptr_to_string, io_status_from_error, set_io_last_status};
+
+const MAX_IO_BYTES: usize = 65_536;
+const MAX_TIMEOUT_MS: u64 = 60_000;
+const MAX_THREAD_ITERS: i32 = 1_000_000;
+
+fn clamp_timeout_ms(ms: i32) -> u64 {
+    if ms <= 0 {
+        0
+    } else {
+        (ms as u64).min(MAX_TIMEOUT_MS)
+    }
+}
+
+struct NetRegistry {
+    next_id: i32,
+    tcp_listeners: HashMap<i32, TcpListener>,
+    tcp_streams: HashMap<i32, TcpStream>,
+    udp_sockets: HashMap<i32, UdpSocket>,
+}
+
+impl NetRegistry {
+    fn new() -> Self {
+        Self {
+            next_id: 1,
+            tcp_listeners: HashMap::new(),
+            tcp_streams: HashMap::new(),
+            udp_sockets: HashMap::new(),
+        }
+    }
+
+    fn alloc_id(&mut self) -> Option<i32> {
+        let id = self.next_id;
+        self.next_id = self.next_id.checked_add(1)?;
+        Some(id)
+    }
+}
+
+fn net_registry() -> &'static Mutex<NetRegistry> {
+    static REG: OnceLock<Mutex<NetRegistry>> = OnceLock::new();
+    REG.get_or_init(|| Mutex::new(NetRegistry::new()))
+}
+
+type SyncChanEntry = (mpsc::Sender<i64>, Arc<Mutex<mpsc::Receiver<i64>>>);
+
+struct SyncRegistry {
+    next_id: i32,
+    atomics: HashMap<i32, Arc<AtomicI64>>,
+    mutexes: HashMap<i32, Arc<Mutex<i64>>>,
+    channels: HashMap<i32, SyncChanEntry>,
+    threads: HashMap<i32, std::thread::JoinHandle<i64>>,
+}
+
+impl SyncRegistry {
+    fn new() -> Self {
+        Self {
+            next_id: 1,
+            atomics: HashMap::new(),
+            mutexes: HashMap::new(),
+            channels: HashMap::new(),
+            threads: HashMap::new(),
+        }
+    }
+
+    fn alloc_id(&mut self) -> Option<i32> {
+        let id = self.next_id;
+        self.next_id = self.next_id.checked_add(1)?;
+        Some(id)
+    }
+}
+
+fn sync_registry() -> &'static Mutex<SyncRegistry> {
+    static REG: OnceLock<Mutex<SyncRegistry>> = OnceLock::new();
+    REG.get_or_init(|| Mutex::new(SyncRegistry::new()))
+}
+
+// ============================================================================
+// Filesystem expansion intrinsics (`std/fs`)
+// ============================================================================
+
+pub extern "C" fn izel_fs_mkdir_all(path: *const c_char) -> i32 {
+    let Some(p) = c_ptr_to_string(path) else {
+        set_io_last_status(-1);
+        return -1;
+    };
+    if p.is_empty() {
+        set_io_last_status(-1);
+        return -1;
+    }
+    match std::fs::create_dir_all(&p) {
+        Ok(()) => {
+            set_io_last_status(0);
+            0
+        }
+        Err(err) => {
+            set_io_last_status(io_status_from_error(&err));
+            -1
+        }
+    }
+}
+
+fn is_safe_remove_dir_target(p: &str) -> bool {
+    let trimmed = p.trim();
+    if trimmed.is_empty() {
+        return false;
+    }
+    // Reject bare Windows drive roots (e.g., "C:", "C:\\", "C:/") even on Unix hosts
+    let bytes = trimmed.as_bytes();
+    if bytes.len() >= 2 && bytes[0].is_ascii_alphabetic() && bytes[1] == b':' {
+        let rest = &trimmed[2..];
+        if rest.is_empty() || rest.chars().all(|c| c == '/' || c == '\\') {
+            return false;
+        }
+    }
+    if trimmed.chars().all(|c| c == '/' || c == '\\' || c == '.') {
+        return false;
+    }
+    let path = Path::new(p);
+    let mut has_normal = false;
+    for comp in path.components() {
+        match comp {
+            std::path::Component::ParentDir => return false,
+            std::path::Component::Normal(_) => has_normal = true,
+            _ => {}
+        }
+    }
+    if !has_normal {
+        return false;
+    }
+    // Strip trailing separators to inspect the top-level entry itself (prevents "link/" traversal)
+    let no_trail = p.trim_end_matches(['/', '\\']);
+    if no_trail.is_empty() {
+        return false;
+    }
+    if let Ok(meta) = std::fs::symlink_metadata(no_trail) {
+        if meta.file_type().is_symlink() {
+            return false;
+        }
+    }
+    if let Ok(canon) = std::fs::canonicalize(no_trail) {
+        let canon_has_normal = canon
+            .components()
+            .any(|c| matches!(c, std::path::Component::Normal(_)));
+        if !canon_has_normal {
+            return false;
+        }
+        if let Ok(cwd) = std::env::current_dir() {
+            if canon == cwd {
+                return false;
+            }
+        }
+    }
+    true
+}
+
+pub extern "C" fn izel_fs_remove_dir_all(path: *const c_char) -> i32 {
+    let Some(p) = c_ptr_to_string(path) else {
+        set_io_last_status(-1);
+        return -1;
+    };
+    if !is_safe_remove_dir_target(&p) {
+        set_io_last_status(-1);
+        return -1;
+    }
+    match std::fs::remove_dir_all(&p) {
+        Ok(()) => {
+            set_io_last_status(0);
+            0
+        }
+        Err(err) => {
+            set_io_last_status(io_status_from_error(&err));
+            -1
+        }
+    }
+}
+
+pub extern "C" fn izel_fs_rename(from: *const c_char, to: *const c_char) -> i32 {
+    let (Some(src), Some(dst)) = (c_ptr_to_string(from), c_ptr_to_string(to)) else {
+        set_io_last_status(-1);
+        return -1;
+    };
+    if src.is_empty() || dst.is_empty() {
+        set_io_last_status(-1);
+        return -1;
+    }
+    match std::fs::rename(&src, &dst) {
+        Ok(()) => {
+            set_io_last_status(0);
+            0
+        }
+        Err(err) => {
+            set_io_last_status(io_status_from_error(&err));
+            -1
+        }
+    }
+}
+
+pub extern "C" fn izel_fs_copy(from: *const c_char, to: *const c_char) -> i64 {
+    let (Some(src), Some(dst)) = (c_ptr_to_string(from), c_ptr_to_string(to)) else {
+        set_io_last_status(-1);
+        return -1;
+    };
+    if src.is_empty() || dst.is_empty() {
+        set_io_last_status(-1);
+        return -1;
+    }
+    match std::fs::copy(&src, &dst) {
+        Ok(bytes) => {
+            set_io_last_status(0);
+            bytes.min(i64::MAX as u64) as i64
+        }
+        Err(err) => {
+            set_io_last_status(io_status_from_error(&err));
+            -1
+        }
+    }
+}
+
+pub extern "C" fn izel_fs_file_size(path: *const c_char) -> i64 {
+    let Some(p) = c_ptr_to_string(path) else {
+        set_io_last_status(-1);
+        return -1;
+    };
+    if p.is_empty() {
+        set_io_last_status(-1);
+        return -1;
+    }
+    match std::fs::metadata(&p) {
+        Ok(meta) => {
+            set_io_last_status(0);
+            meta.len().min(i64::MAX as u64) as i64
+        }
+        Err(err) => {
+            set_io_last_status(io_status_from_error(&err));
+            -1
+        }
+    }
+}
+
+pub extern "C" fn izel_fs_is_dir(path: *const c_char) -> i32 {
+    let Some(p) = c_ptr_to_string(path) else {
+        set_io_last_status(-1);
+        return 0;
+    };
+    if p.is_empty() {
+        set_io_last_status(-1);
+        return 0;
+    }
+    set_io_last_status(0);
+    if Path::new(&p).is_dir() {
+        1
+    } else {
+        0
+    }
+}
+
+pub extern "C" fn izel_fs_is_file(path: *const c_char) -> i32 {
+    let Some(p) = c_ptr_to_string(path) else {
+        set_io_last_status(-1);
+        return 0;
+    };
+    if p.is_empty() {
+        set_io_last_status(-1);
+        return 0;
+    }
+    set_io_last_status(0);
+    if Path::new(&p).is_file() {
+        1
+    } else {
+        0
+    }
+}
+
+pub extern "C" fn izel_fs_mtime_secs(path: *const c_char) -> i64 {
+    let Some(p) = c_ptr_to_string(path) else {
+        set_io_last_status(-1);
+        return -1;
+    };
+    if p.is_empty() {
+        set_io_last_status(-1);
+        return -1;
+    }
+    match std::fs::metadata(&p).and_then(|m| m.modified()) {
+        Ok(st) => match st.duration_since(UNIX_EPOCH) {
+            Ok(d) => {
+                set_io_last_status(0);
+                d.as_secs().min(i64::MAX as u64) as i64
+            }
+            Err(_) => {
+                set_io_last_status(0);
+                0
+            }
+        },
+        Err(err) => {
+            set_io_last_status(io_status_from_error(&err));
+            -1
+        }
+    }
+}
+
+pub extern "C" fn izel_fs_temp_dir() -> *mut c_char {
+    set_io_last_status(0);
+    let dir = std::env::temp_dir();
+    let lossy = dir.to_string_lossy();
+    alloc_runtime_string(&lossy)
+}
+
+// ============================================================================
+// Networking intrinsics (`std/net`: TCP & UDP)
+// ============================================================================
+
+pub extern "C" fn izel_net_tcp_listen(addr: *const c_char) -> i32 {
+    let Some(addr_str) = c_ptr_to_string(addr) else {
+        set_io_last_status(-1);
+        return -1;
+    };
+    if addr_str.is_empty() {
+        set_io_last_status(-1);
+        return -1;
+    }
+    match TcpListener::bind(&addr_str) {
+        Ok(listener) => {
+            let mut reg = net_registry().lock().unwrap_or_else(|e| e.into_inner());
+            let Some(id) = reg.alloc_id() else {
+                set_io_last_status(-1);
+                return -1;
+            };
+            reg.tcp_listeners.insert(id, listener);
+            set_io_last_status(0);
+            id
+        }
+        Err(err) => {
+            set_io_last_status(io_status_from_error(&err));
+            -1
+        }
+    }
+}
+
+pub extern "C" fn izel_net_tcp_local_port(handle: i32) -> i32 {
+    if handle <= 0 {
+        set_io_last_status(-1);
+        return -1;
+    }
+    let reg = net_registry().lock().unwrap_or_else(|e| e.into_inner());
+    let Some(listener) = reg.tcp_listeners.get(&handle) else {
+        set_io_last_status(-1);
+        return -1;
+    };
+    match listener.local_addr() {
+        Ok(addr) => {
+            set_io_last_status(0);
+            addr.port() as i32
+        }
+        Err(err) => {
+            set_io_last_status(io_status_from_error(&err));
+            -1
+        }
+    }
+}
+
+pub extern "C" fn izel_net_tcp_accept(handle: i32, timeout_ms: i32) -> i32 {
+    if handle <= 0 {
+        set_io_last_status(-1);
+        return -1;
+    }
+    let listener = {
+        let reg = net_registry().lock().unwrap_or_else(|e| e.into_inner());
+        match reg
+            .tcp_listeners
+            .get(&handle)
+            .and_then(|l| l.try_clone().ok())
+        {
+            Some(l) => l,
+            None => {
+                set_io_last_status(-1);
+                return -1;
+            }
+        }
+    };
+
+    let ms = clamp_timeout_ms(timeout_ms);
+    let accepted = if ms > 0 {
+        let _ = listener.set_nonblocking(true);
+        let deadline = Instant::now() + Duration::from_millis(ms);
+        let res = loop {
+            match listener.accept() {
+                Ok((stream, _)) => break Ok(stream),
+                Err(err) if err.kind() == std::io::ErrorKind::WouldBlock => {
+                    if Instant::now() >= deadline {
+                        break Err(std::io::Error::new(
+                            std::io::ErrorKind::TimedOut,
+                            "tcp accept timed out",
+                        ));
+                    }
+                    std::thread::sleep(Duration::from_millis(2));
+                }
+                Err(err) => break Err(err),
+            }
+        };
+        let _ = listener.set_nonblocking(false);
+        res
+    } else {
+        listener.accept().map(|(s, _)| s)
+    };
+
+    match accepted {
+        Ok(stream) => {
+            let _ = stream.set_nonblocking(false);
+            let mut reg = net_registry().lock().unwrap_or_else(|e| e.into_inner());
+            let Some(id) = reg.alloc_id() else {
+                set_io_last_status(-1);
+                return -1;
+            };
+            reg.tcp_streams.insert(id, stream);
+            set_io_last_status(0);
+            id
+        }
+        Err(err) => {
+            set_io_last_status(io_status_from_error(&err));
+            -1
+        }
+    }
+}
+
+pub extern "C" fn izel_net_tcp_connect(addr: *const c_char, timeout_ms: i32) -> i32 {
+    let Some(addr_str) = c_ptr_to_string(addr) else {
+        set_io_last_status(-1);
+        return -1;
+    };
+    if addr_str.is_empty() {
+        set_io_last_status(-1);
+        return -1;
+    }
+    let sock_addr = match addr_str.to_socket_addrs().ok().and_then(|mut it| it.next()) {
+        Some(a) => a,
+        None => {
+            set_io_last_status(-1);
+            return -1;
+        }
+    };
+    let ms = if timeout_ms <= 0 {
+        5_000
+    } else {
+        clamp_timeout_ms(timeout_ms)
+    };
+    match TcpStream::connect_timeout(&sock_addr, Duration::from_millis(ms)) {
+        Ok(stream) => {
+            let mut reg = net_registry().lock().unwrap_or_else(|e| e.into_inner());
+            let Some(id) = reg.alloc_id() else {
+                set_io_last_status(-1);
+                return -1;
+            };
+            reg.tcp_streams.insert(id, stream);
+            set_io_last_status(0);
+            id
+        }
+        Err(err) => {
+            set_io_last_status(io_status_from_error(&err));
+            -1
+        }
+    }
+}
+
+pub extern "C" fn izel_net_tcp_connect_port(
+    host: *const c_char,
+    port: i32,
+    timeout_ms: i32,
+) -> i32 {
+    if !(1..=65535).contains(&port) {
+        set_io_last_status(-1);
+        return -1;
+    }
+    let Some(host_str) = c_ptr_to_string(host) else {
+        set_io_last_status(-1);
+        return -1;
+    };
+    let addr_str = format!("{host_str}:{port}");
+    let Ok(c_addr) = std::ffi::CString::new(addr_str) else {
+        set_io_last_status(-1);
+        return -1;
+    };
+    izel_net_tcp_connect(c_addr.as_ptr(), timeout_ms)
+}
+
+pub extern "C" fn izel_net_tcp_write(handle: i32, data: *const c_char) -> i32 {
+    if handle <= 0 {
+        set_io_last_status(-1);
+        return -1;
+    }
+    let Some(payload) = c_ptr_to_string(data) else {
+        set_io_last_status(-1);
+        return -1;
+    };
+    let mut stream = {
+        let reg = net_registry().lock().unwrap_or_else(|e| e.into_inner());
+        match reg
+            .tcp_streams
+            .get(&handle)
+            .and_then(|s| s.try_clone().ok())
+        {
+            Some(s) => s,
+            None => {
+                set_io_last_status(-1);
+                return -1;
+            }
+        }
+    };
+    let bytes = payload.as_bytes();
+    match stream.write_all(bytes).and_then(|()| stream.flush()) {
+        Ok(()) => {
+            set_io_last_status(0);
+            bytes.len().min(i32::MAX as usize) as i32
+        }
+        Err(err) => {
+            set_io_last_status(io_status_from_error(&err));
+            -1
+        }
+    }
+}
+
+pub extern "C" fn izel_net_tcp_read(handle: i32, max_bytes: i32, timeout_ms: i32) -> *mut c_char {
+    if handle <= 0 || max_bytes <= 0 {
+        set_io_last_status(-1);
+        return alloc_runtime_string("");
+    }
+    let mut stream = {
+        let reg = net_registry().lock().unwrap_or_else(|e| e.into_inner());
+        match reg
+            .tcp_streams
+            .get(&handle)
+            .and_then(|s| s.try_clone().ok())
+        {
+            Some(s) => s,
+            None => {
+                set_io_last_status(-1);
+                return alloc_runtime_string("");
+            }
+        }
+    };
+    let ms = clamp_timeout_ms(timeout_ms);
+    let _ = stream.set_read_timeout(if ms > 0 {
+        Some(Duration::from_millis(ms))
+    } else {
+        None
+    });
+    let cap = (max_bytes as usize).min(MAX_IO_BYTES);
+    let mut buf = vec![0u8; cap];
+    match stream.read(&mut buf) {
+        Ok(n) => {
+            set_io_last_status(0);
+            let s = String::from_utf8_lossy(&buf[..n]);
+            alloc_runtime_string(&s)
+        }
+        Err(err) => {
+            set_io_last_status(io_status_from_error(&err));
+            alloc_runtime_string("")
+        }
+    }
+}
+
+pub extern "C" fn izel_net_tcp_close(handle: i32) -> i32 {
+    if handle <= 0 {
+        set_io_last_status(-1);
+        return -1;
+    }
+    let mut reg = net_registry().lock().unwrap_or_else(|e| e.into_inner());
+    let removed =
+        reg.tcp_streams.remove(&handle).is_some() || reg.tcp_listeners.remove(&handle).is_some();
+    if removed {
+        set_io_last_status(0);
+        0
+    } else {
+        set_io_last_status(-1);
+        -1
+    }
+}
+
+pub extern "C" fn izel_net_udp_bind(addr: *const c_char) -> i32 {
+    let Some(addr_str) = c_ptr_to_string(addr) else {
+        set_io_last_status(-1);
+        return -1;
+    };
+    if addr_str.is_empty() {
+        set_io_last_status(-1);
+        return -1;
+    }
+    match UdpSocket::bind(&addr_str) {
+        Ok(sock) => {
+            let mut reg = net_registry().lock().unwrap_or_else(|e| e.into_inner());
+            let Some(id) = reg.alloc_id() else {
+                set_io_last_status(-1);
+                return -1;
+            };
+            reg.udp_sockets.insert(id, sock);
+            set_io_last_status(0);
+            id
+        }
+        Err(err) => {
+            set_io_last_status(io_status_from_error(&err));
+            -1
+        }
+    }
+}
+
+pub extern "C" fn izel_net_udp_local_port(handle: i32) -> i32 {
+    if handle <= 0 {
+        set_io_last_status(-1);
+        return -1;
+    }
+    let reg = net_registry().lock().unwrap_or_else(|e| e.into_inner());
+    let Some(sock) = reg.udp_sockets.get(&handle) else {
+        set_io_last_status(-1);
+        return -1;
+    };
+    match sock.local_addr() {
+        Ok(addr) => {
+            set_io_last_status(0);
+            addr.port() as i32
+        }
+        Err(err) => {
+            set_io_last_status(io_status_from_error(&err));
+            -1
+        }
+    }
+}
+
+pub extern "C" fn izel_net_udp_send_to(
+    handle: i32,
+    addr: *const c_char,
+    data: *const c_char,
+) -> i32 {
+    if handle <= 0 {
+        set_io_last_status(-1);
+        return -1;
+    }
+    let (Some(addr_str), Some(payload)) = (c_ptr_to_string(addr), c_ptr_to_string(data)) else {
+        set_io_last_status(-1);
+        return -1;
+    };
+    if addr_str.is_empty() {
+        set_io_last_status(-1);
+        return -1;
+    }
+    let sock = {
+        let reg = net_registry().lock().unwrap_or_else(|e| e.into_inner());
+        match reg
+            .udp_sockets
+            .get(&handle)
+            .and_then(|s| s.try_clone().ok())
+        {
+            Some(s) => s,
+            None => {
+                set_io_last_status(-1);
+                return -1;
+            }
+        }
+    };
+    match sock.send_to(payload.as_bytes(), &addr_str) {
+        Ok(n) => {
+            set_io_last_status(0);
+            n.min(i32::MAX as usize) as i32
+        }
+        Err(err) => {
+            set_io_last_status(io_status_from_error(&err));
+            -1
+        }
+    }
+}
+
+pub extern "C" fn izel_net_udp_send_to_port(
+    handle: i32,
+    host: *const c_char,
+    port: i32,
+    data: *const c_char,
+) -> i32 {
+    if !(1..=65535).contains(&port) {
+        set_io_last_status(-1);
+        return -1;
+    }
+    let Some(host_str) = c_ptr_to_string(host) else {
+        set_io_last_status(-1);
+        return -1;
+    };
+    let addr_str = format!("{host_str}:{port}");
+    let Ok(c_addr) = std::ffi::CString::new(addr_str) else {
+        set_io_last_status(-1);
+        return -1;
+    };
+    izel_net_udp_send_to(handle, c_addr.as_ptr(), data)
+}
+
+pub extern "C" fn izel_net_udp_recv(handle: i32, max_bytes: i32, timeout_ms: i32) -> *mut c_char {
+    if handle <= 0 || max_bytes <= 0 {
+        set_io_last_status(-1);
+        return alloc_runtime_string("");
+    }
+    let sock = {
+        let reg = net_registry().lock().unwrap_or_else(|e| e.into_inner());
+        match reg
+            .udp_sockets
+            .get(&handle)
+            .and_then(|s| s.try_clone().ok())
+        {
+            Some(s) => s,
+            None => {
+                set_io_last_status(-1);
+                return alloc_runtime_string("");
+            }
+        }
+    };
+    let ms = clamp_timeout_ms(timeout_ms);
+    let _ = sock.set_read_timeout(if ms > 0 {
+        Some(Duration::from_millis(ms))
+    } else {
+        None
+    });
+    let cap = (max_bytes as usize).min(MAX_IO_BYTES);
+    let mut buf = vec![0u8; cap];
+    match sock.recv(&mut buf) {
+        Ok(n) => {
+            set_io_last_status(0);
+            let s = String::from_utf8_lossy(&buf[..n]);
+            alloc_runtime_string(&s)
+        }
+        Err(err) => {
+            set_io_last_status(io_status_from_error(&err));
+            alloc_runtime_string("")
+        }
+    }
+}
+
+pub extern "C" fn izel_net_udp_close(handle: i32) -> i32 {
+    if handle <= 0 {
+        set_io_last_status(-1);
+        return -1;
+    }
+    let mut reg = net_registry().lock().unwrap_or_else(|e| e.into_inner());
+    if reg.udp_sockets.remove(&handle).is_some() {
+        set_io_last_status(0);
+        0
+    } else {
+        set_io_last_status(-1);
+        -1
+    }
+}
+
+// ============================================================================
+// Sync intrinsics (`std/sync`: Atomics, Mutex, Channels)
+// ============================================================================
+
+pub extern "C" fn izel_sync_atomic_new(initial: i64) -> i32 {
+    let mut reg = sync_registry().lock().unwrap_or_else(|e| e.into_inner());
+    let Some(id) = reg.alloc_id() else {
+        set_io_last_status(-1);
+        return -1;
+    };
+    reg.atomics.insert(id, Arc::new(AtomicI64::new(initial)));
+    set_io_last_status(0);
+    id
+}
+
+pub extern "C" fn izel_sync_atomic_load(handle: i32) -> i64 {
+    if handle <= 0 {
+        set_io_last_status(-1);
+        return 0;
+    }
+    let atom = {
+        let reg = sync_registry().lock().unwrap_or_else(|e| e.into_inner());
+        reg.atomics.get(&handle).cloned()
+    };
+    match atom {
+        Some(a) => {
+            set_io_last_status(0);
+            a.load(Ordering::SeqCst)
+        }
+        None => {
+            set_io_last_status(-1);
+            0
+        }
+    }
+}
+
+pub extern "C" fn izel_sync_atomic_store(handle: i32, val: i64) -> i32 {
+    if handle <= 0 {
+        set_io_last_status(-1);
+        return -1;
+    }
+    let atom = {
+        let reg = sync_registry().lock().unwrap_or_else(|e| e.into_inner());
+        reg.atomics.get(&handle).cloned()
+    };
+    match atom {
+        Some(a) => {
+            a.store(val, Ordering::SeqCst);
+            set_io_last_status(0);
+            0
+        }
+        None => {
+            set_io_last_status(-1);
+            -1
+        }
+    }
+}
+
+pub extern "C" fn izel_sync_atomic_fetch_add(handle: i32, delta: i64) -> i64 {
+    if handle <= 0 {
+        set_io_last_status(-1);
+        return 0;
+    }
+    let atom = {
+        let reg = sync_registry().lock().unwrap_or_else(|e| e.into_inner());
+        reg.atomics.get(&handle).cloned()
+    };
+    match atom {
+        Some(a) => {
+            set_io_last_status(0);
+            a.fetch_add(delta, Ordering::SeqCst)
+        }
+        None => {
+            set_io_last_status(-1);
+            0
+        }
+    }
+}
+
+pub extern "C" fn izel_sync_atomic_cas(handle: i32, expected: i64, desired: i64) -> i32 {
+    if handle <= 0 {
+        set_io_last_status(-1);
+        return -1;
+    }
+    let atom = {
+        let reg = sync_registry().lock().unwrap_or_else(|e| e.into_inner());
+        reg.atomics.get(&handle).cloned()
+    };
+    match atom {
+        Some(a) => {
+            set_io_last_status(0);
+            if a.compare_exchange(expected, desired, Ordering::SeqCst, Ordering::SeqCst)
+                .is_ok()
+            {
+                1
+            } else {
+                0
+            }
+        }
+        None => {
+            set_io_last_status(-1);
+            -1
+        }
+    }
+}
+
+pub extern "C" fn izel_sync_atomic_free(handle: i32) -> i32 {
+    if handle <= 0 {
+        set_io_last_status(-1);
+        return -1;
+    }
+    let mut reg = sync_registry().lock().unwrap_or_else(|e| e.into_inner());
+    if reg.atomics.remove(&handle).is_some() {
+        set_io_last_status(0);
+        0
+    } else {
+        set_io_last_status(-1);
+        -1
+    }
+}
+
+pub extern "C" fn izel_sync_mutex_new(initial: i64) -> i32 {
+    let mut reg = sync_registry().lock().unwrap_or_else(|e| e.into_inner());
+    let Some(id) = reg.alloc_id() else {
+        set_io_last_status(-1);
+        return -1;
+    };
+    reg.mutexes.insert(id, Arc::new(Mutex::new(initial)));
+    set_io_last_status(0);
+    id
+}
+
+pub extern "C" fn izel_sync_mutex_get(handle: i32) -> i64 {
+    if handle <= 0 {
+        set_io_last_status(-1);
+        return 0;
+    }
+    let cell = {
+        let reg = sync_registry().lock().unwrap_or_else(|e| e.into_inner());
+        reg.mutexes.get(&handle).cloned()
+    };
+    match cell {
+        Some(m) => {
+            let guard = m.lock().unwrap_or_else(|e| e.into_inner());
+            set_io_last_status(0);
+            *guard
+        }
+        None => {
+            set_io_last_status(-1);
+            0
+        }
+    }
+}
+
+pub extern "C" fn izel_sync_mutex_set(handle: i32, val: i64) -> i32 {
+    if handle <= 0 {
+        set_io_last_status(-1);
+        return -1;
+    }
+    let cell = {
+        let reg = sync_registry().lock().unwrap_or_else(|e| e.into_inner());
+        reg.mutexes.get(&handle).cloned()
+    };
+    match cell {
+        Some(m) => {
+            let mut guard = m.lock().unwrap_or_else(|e| e.into_inner());
+            *guard = val;
+            set_io_last_status(0);
+            0
+        }
+        None => {
+            set_io_last_status(-1);
+            -1
+        }
+    }
+}
+
+pub extern "C" fn izel_sync_mutex_add(handle: i32, delta: i64) -> i64 {
+    if handle <= 0 {
+        set_io_last_status(-1);
+        return 0;
+    }
+    let cell = {
+        let reg = sync_registry().lock().unwrap_or_else(|e| e.into_inner());
+        reg.mutexes.get(&handle).cloned()
+    };
+    match cell {
+        Some(m) => {
+            let mut guard = m.lock().unwrap_or_else(|e| e.into_inner());
+            *guard = guard.wrapping_add(delta);
+            set_io_last_status(0);
+            *guard
+        }
+        None => {
+            set_io_last_status(-1);
+            0
+        }
+    }
+}
+
+pub extern "C" fn izel_sync_mutex_free(handle: i32) -> i32 {
+    if handle <= 0 {
+        set_io_last_status(-1);
+        return -1;
+    }
+    let mut reg = sync_registry().lock().unwrap_or_else(|e| e.into_inner());
+    if reg.mutexes.remove(&handle).is_some() {
+        set_io_last_status(0);
+        0
+    } else {
+        set_io_last_status(-1);
+        -1
+    }
+}
+
+pub extern "C" fn izel_sync_chan_new() -> i32 {
+    let (tx, rx) = mpsc::channel();
+    let mut reg = sync_registry().lock().unwrap_or_else(|e| e.into_inner());
+    let Some(id) = reg.alloc_id() else {
+        set_io_last_status(-1);
+        return -1;
+    };
+    reg.channels.insert(id, (tx, Arc::new(Mutex::new(rx))));
+    set_io_last_status(0);
+    id
+}
+
+pub extern "C" fn izel_sync_chan_send(handle: i32, val: i64) -> i32 {
+    if handle <= 0 {
+        set_io_last_status(-1);
+        return -1;
+    }
+    let tx = {
+        let reg = sync_registry().lock().unwrap_or_else(|e| e.into_inner());
+        reg.channels.get(&handle).map(|(tx, _)| tx.clone())
+    };
+    match tx {
+        Some(sender) => match sender.send(val) {
+            Ok(()) => {
+                set_io_last_status(0);
+                0
+            }
+            Err(_) => {
+                set_io_last_status(-1);
+                -1
+            }
+        },
+        None => {
+            set_io_last_status(-1);
+            -1
+        }
+    }
+}
+
+pub extern "C" fn izel_sync_chan_recv(handle: i32, timeout_ms: i32) -> i64 {
+    if handle <= 0 {
+        set_io_last_status(-1);
+        return 0;
+    }
+    let rx = {
+        let reg = sync_registry().lock().unwrap_or_else(|e| e.into_inner());
+        reg.channels.get(&handle).map(|(_, rx)| rx.clone())
+    };
+    let Some(rx_arc) = rx else {
+        set_io_last_status(-1);
+        return 0;
+    };
+    let guard = rx_arc.lock().unwrap_or_else(|e| e.into_inner());
+    let ms = clamp_timeout_ms(timeout_ms);
+    let res = if ms == 0 {
+        guard.try_recv().ok()
+    } else {
+        guard.recv_timeout(Duration::from_millis(ms)).ok()
+    };
+    match res {
+        Some(val) => {
+            set_io_last_status(0);
+            val
+        }
+        None => {
+            set_io_last_status(-1);
+            0
+        }
+    }
+}
+
+pub extern "C" fn izel_sync_chan_free(handle: i32) -> i32 {
+    if handle <= 0 {
+        set_io_last_status(-1);
+        return -1;
+    }
+    let mut reg = sync_registry().lock().unwrap_or_else(|e| e.into_inner());
+    if reg.channels.remove(&handle).is_some() {
+        set_io_last_status(0);
+        0
+    } else {
+        set_io_last_status(-1);
+        -1
+    }
+}
+
+// ============================================================================
+// Thread intrinsics (`std/thread`)
+// ============================================================================
+
+pub extern "C" fn izel_thread_available_parallelism() -> i32 {
+    set_io_last_status(0);
+    std::thread::available_parallelism()
+        .map(|n| n.get())
+        .unwrap_or(1)
+        .min(i32::MAX as usize) as i32
+}
+
+pub extern "C" fn izel_thread_current_id() -> i64 {
+    static NEXT_TID: AtomicI64 = AtomicI64::new(1);
+    thread_local! {
+        static THIS_TID: i64 = NEXT_TID.fetch_add(1, Ordering::Relaxed);
+    }
+    set_io_last_status(0);
+    THIS_TID.with(|id| *id)
+}
+
+pub extern "C" fn izel_thread_yield() {
+    set_io_last_status(0);
+    std::thread::yield_now();
+}
+
+pub extern "C" fn izel_thread_sleep_ms(ms: i32) -> i32 {
+    if ms < 0 {
+        set_io_last_status(-1);
+        return -1;
+    }
+    let clamped = (ms as u64).min(MAX_TIMEOUT_MS);
+    std::thread::sleep(Duration::from_millis(clamped));
+    set_io_last_status(0);
+    0
+}
+
+pub extern "C" fn izel_thread_spawn_add(atomic_handle: i32, delta: i64, iterations: i32) -> i32 {
+    if atomic_handle <= 0 || !(0..=MAX_THREAD_ITERS).contains(&iterations) {
+        set_io_last_status(-1);
+        return -1;
+    }
+    let reserved = {
+        let mut reg = sync_registry().lock().unwrap_or_else(|e| e.into_inner());
+        let Some(atom_arc) = reg.atomics.get(&atomic_handle).cloned() else {
+            set_io_last_status(-1);
+            return -1;
+        };
+        let Some(id) = reg.alloc_id() else {
+            set_io_last_status(-1);
+            return -1;
+        };
+        (atom_arc, id)
+    };
+    let (atom_arc, id) = reserved;
+    let join_handle = match std::thread::Builder::new().spawn(move || {
+        for _ in 0..iterations {
+            atom_arc.fetch_add(delta, Ordering::SeqCst);
+        }
+        atom_arc.load(Ordering::SeqCst)
+    }) {
+        Ok(jh) => jh,
+        Err(err) => {
+            set_io_last_status(io_status_from_error(&err));
+            return -1;
+        }
+    };
+    let mut reg = sync_registry().lock().unwrap_or_else(|e| e.into_inner());
+    reg.threads.insert(id, join_handle);
+    set_io_last_status(0);
+    id
+}
+
+pub extern "C" fn izel_thread_join(handle: i32) -> i64 {
+    if handle <= 0 {
+        set_io_last_status(-1);
+        return 0;
+    }
+    let join_handle = {
+        let mut reg = sync_registry().lock().unwrap_or_else(|e| e.into_inner());
+        reg.threads.remove(&handle)
+    };
+    let Some(jh) = join_handle else {
+        set_io_last_status(-1);
+        return 0;
+    };
+    match jh.join() {
+        Ok(val) => {
+            set_io_last_status(0);
+            val
+        }
+        Err(_) => {
+            set_io_last_status(-1);
+            0
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::ffi::{CStr, CString};
+
+    unsafe extern "C" {
+        fn free(ptr: *mut std::ffi::c_void);
+    }
+
+    #[test]
+    fn fs_expansion_roundtrip_and_guards() {
+        let tmp_ptr = izel_fs_temp_dir();
+        assert!(!tmp_ptr.is_null());
+        let tmp_str = unsafe { CStr::from_ptr(tmp_ptr).to_string_lossy().into_owned() };
+        unsafe { free(tmp_ptr.cast()) };
+        assert!(!tmp_str.is_empty());
+
+        let base = std::env::temp_dir().join(format!(
+            "izel_sys_rt_fs_{}_{}",
+            std::process::id(),
+            izel_thread_current_id()
+        ));
+        let nested = base.join("a/b/c");
+        let nested_c = CString::new(nested.to_string_lossy().as_ref()).unwrap();
+        let base_c = CString::new(base.to_string_lossy().as_ref()).unwrap();
+
+        assert_eq!(izel_fs_mkdir_all(nested_c.as_ptr()), 0);
+        assert_eq!(izel_fs_is_dir(nested_c.as_ptr()), 1);
+        assert_eq!(izel_fs_is_file(nested_c.as_ptr()), 0);
+
+        let f1 = nested.join("one.txt");
+        let f2 = nested.join("two.txt");
+        let f3 = nested.join("three.txt");
+        std::fs::write(&f1, b"hello izel v0.25").unwrap();
+        let f1_c = CString::new(f1.to_string_lossy().as_ref()).unwrap();
+        let f2_c = CString::new(f2.to_string_lossy().as_ref()).unwrap();
+        let f3_c = CString::new(f3.to_string_lossy().as_ref()).unwrap();
+
+        assert_eq!(izel_fs_is_file(f1_c.as_ptr()), 1);
+        assert_eq!(izel_fs_is_dir(f1_c.as_ptr()), 0);
+        assert_eq!(izel_fs_file_size(f1_c.as_ptr()), 16);
+        assert!(izel_fs_mtime_secs(f1_c.as_ptr()) > 0);
+        assert_eq!(izel_fs_copy(f1_c.as_ptr(), f2_c.as_ptr()), 16);
+        assert_eq!(izel_fs_rename(f2_c.as_ptr(), f3_c.as_ptr()), 0);
+        assert_eq!(izel_fs_is_file(f2_c.as_ptr()), 0);
+        assert_eq!(izel_fs_is_file(f3_c.as_ptr()), 1);
+
+        // Dangerous remove_dir_all guards (normalized root/CWD/parent/drive/symlink)
+        for dangerous in [
+            "/", "//", "///", "/.", "/..", ".", "./", ".//", "./.", "..", "../", "..//", "./..",
+            "/tmp/..", "C:", "C:\\", "C:/", "", "   ",
+        ] {
+            let d_c = CString::new(dangerous).unwrap();
+            assert_eq!(
+                izel_fs_remove_dir_all(d_c.as_ptr()),
+                -1,
+                "expected remove_dir_all to reject {dangerous:?}"
+            );
+        }
+        assert_eq!(izel_fs_remove_dir_all(std::ptr::null()), -1);
+
+        #[cfg(unix)]
+        {
+            let link_path = base.join("sym_to_nested");
+            std::os::unix::fs::symlink(&nested, &link_path).unwrap();
+            let link_slash = CString::new(format!("{}/", link_path.to_string_lossy())).unwrap();
+            assert_eq!(izel_fs_remove_dir_all(link_slash.as_ptr()), -1);
+            // Target directory must remain intact
+            assert_eq!(izel_fs_is_dir(nested_c.as_ptr()), 1);
+            assert_eq!(izel_fs_is_file(f3_c.as_ptr()), 1);
+            let _ = std::fs::remove_file(&link_path);
+        }
+
+        assert_eq!(izel_fs_remove_dir_all(base_c.as_ptr()), 0);
+        assert_eq!(izel_fs_is_dir(base_c.as_ptr()), 0);
+    }
+
+    #[test]
+    fn net_tcp_and_udp_loopback_roundtrip_and_guards() {
+        let bind_c = CString::new("127.0.0.1:0").unwrap();
+        let listener = izel_net_tcp_listen(bind_c.as_ptr());
+        assert!(listener >= 1);
+        let port = izel_net_tcp_local_port(listener);
+        assert!((1..=65535).contains(&port));
+
+        let addr_c = CString::new(format!("127.0.0.1:{port}")).unwrap();
+        let client = izel_net_tcp_connect(addr_c.as_ptr(), 1000);
+        assert!(client >= 1);
+        let server = izel_net_tcp_accept(listener, 1000);
+        assert!(server >= 1);
+
+        let payload_c = CString::new("ping-v025").unwrap();
+        assert_eq!(izel_net_tcp_write(client, payload_c.as_ptr()), 9);
+        let recv_ptr = izel_net_tcp_read(server, 64, 1000);
+        assert!(!recv_ptr.is_null());
+        let recv_str = unsafe { CStr::from_ptr(recv_ptr).to_string_lossy().into_owned() };
+        unsafe { free(recv_ptr.cast()) };
+        assert_eq!(recv_str, "ping-v025");
+
+        assert_eq!(izel_net_tcp_close(client), 0);
+        assert_eq!(izel_net_tcp_close(server), 0);
+        assert_eq!(izel_net_tcp_close(listener), 0);
+        assert_eq!(izel_net_tcp_close(listener), -1);
+        assert_eq!(izel_net_tcp_local_port(999_999), -1);
+
+        // UDP loopback
+        let u1 = izel_net_udp_bind(bind_c.as_ptr());
+        let u2 = izel_net_udp_bind(bind_c.as_ptr());
+        assert!(u1 >= 1 && u2 >= 1);
+        let p2 = izel_net_udp_local_port(u2);
+        assert!((1..=65535).contains(&p2));
+        let u2_addr = CString::new(format!("127.0.0.1:{p2}")).unwrap();
+        let udp_msg = CString::new("udp-ok").unwrap();
+        assert_eq!(
+            izel_net_udp_send_to(u1, u2_addr.as_ptr(), udp_msg.as_ptr()),
+            6
+        );
+        let u_ptr = izel_net_udp_recv(u2, 64, 1000);
+        assert!(!u_ptr.is_null());
+        let u_str = unsafe { CStr::from_ptr(u_ptr).to_string_lossy().into_owned() };
+        unsafe { free(u_ptr.cast()) };
+        assert_eq!(u_str, "udp-ok");
+        assert_eq!(izel_net_udp_close(u1), 0);
+        assert_eq!(izel_net_udp_close(u2), 0);
+        assert_eq!(izel_net_udp_close(u2), -1);
+    }
+
+    #[test]
+    fn sync_and_thread_concurrency_roundtrip_and_guards() {
+        // Atomics + multi-threaded workers
+        let a = izel_sync_atomic_new(10);
+        assert!(a >= 1);
+        assert_eq!(izel_sync_atomic_load(a), 10);
+        assert_eq!(izel_sync_atomic_cas(a, 99, 50), 0);
+        assert_eq!(izel_sync_atomic_cas(a, 10, 20), 1);
+        assert_eq!(izel_sync_atomic_fetch_add(a, 5), 20);
+        assert_eq!(izel_sync_atomic_load(a), 25);
+
+        let t1 = izel_thread_spawn_add(a, 2, 100);
+        let t2 = izel_thread_spawn_add(a, 3, 100);
+        assert!(t1 >= 1 && t2 >= 1);
+        let _ = izel_thread_join(t1);
+        let _ = izel_thread_join(t2);
+        assert_eq!(izel_sync_atomic_load(a), 25 + 200 + 300);
+        assert_eq!(izel_sync_atomic_free(a), 0);
+        assert_eq!(izel_sync_atomic_free(a), -1);
+
+        // Mutex
+        let m = izel_sync_mutex_new(7);
+        assert!(m >= 1);
+        assert_eq!(izel_sync_mutex_get(m), 7);
+        assert_eq!(izel_sync_mutex_set(m, 12), 0);
+        assert_eq!(izel_sync_mutex_add(m, 30), 42);
+        assert_eq!(izel_sync_mutex_free(m), 0);
+        assert_eq!(izel_sync_mutex_free(m), -1);
+
+        // Channel
+        let c = izel_sync_chan_new();
+        assert!(c >= 1);
+        assert_eq!(izel_sync_chan_recv(c, 0), 0);
+        assert_ne!(crate::izel_io_last_status(), 0);
+        assert_eq!(izel_sync_chan_send(c, 1234), 0);
+        assert_eq!(izel_sync_chan_send(c, 5678), 0);
+        assert_eq!(izel_sync_chan_recv(c, 100), 1234);
+        assert_eq!(izel_sync_chan_recv(c, 100), 5678);
+        assert_eq!(izel_sync_chan_free(c), 0);
+        assert_eq!(izel_sync_chan_free(c), -1);
+
+        // Thread helpers
+        assert!(izel_thread_available_parallelism() >= 1);
+        assert!(izel_thread_current_id() >= 1);
+        izel_thread_yield();
+        assert_eq!(izel_thread_sleep_ms(1), 0);
+        assert_eq!(izel_thread_sleep_ms(-5), -1);
+        assert_eq!(izel_thread_spawn_add(-1, 1, 10), -1);
+        assert_eq!(izel_thread_spawn_add(999_999, 1, 10), -1);
+        let a_guard = izel_sync_atomic_new(1);
+        assert_eq!(izel_thread_spawn_add(a_guard, 1, -1), -1);
+        assert_eq!(izel_thread_spawn_add(a_guard, 1, MAX_THREAD_ITERS + 1), -1);
+        let t0 = izel_thread_spawn_add(a_guard, 5, 0);
+        assert!(t0 >= 1);
+        assert_eq!(izel_thread_join(t0), 1);
+        assert_eq!(izel_sync_atomic_free(a_guard), 0);
+        assert_eq!(izel_sync_atomic_cas(999_999, 0, 1), -1);
+        let c_to = izel_sync_chan_new();
+        assert_eq!(izel_sync_chan_recv(c_to, 5), 0);
+        assert_ne!(crate::izel_io_last_status(), 0);
+        assert_eq!(izel_sync_chan_free(c_to), 0);
+        assert_eq!(izel_thread_join(999_999), 0);
+        assert_ne!(crate::izel_io_last_status(), 0);
+    }
+}

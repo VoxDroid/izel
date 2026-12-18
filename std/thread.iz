@@ -1,0 +1,51 @@
+// Izel Standard Library: std/thread
+// OS thread inspection, scheduling, sleep, and worker spawn/join over C-ABI runtime intrinsics.
+
+@intrinsic("thread_available_parallelism")
+forge thread_raw_available_parallelism() -> int;
+
+@intrinsic("thread_current_id")
+forge thread_raw_current_id() -> i64;
+
+@intrinsic("thread_yield")
+forge thread_raw_yield() -> void;
+
+@intrinsic("thread_sleep_ms")
+forge thread_raw_sleep_ms(ms: int) -> int;
+
+@intrinsic("thread_spawn_add")
+forge thread_raw_spawn_add(atomic_handle: int, delta: i64, iterations: int) -> int;
+
+@intrinsic("thread_join")
+forge thread_raw_join(handle: int) -> i64;
+
+// Returns the number of available OS hardware threads (>= 1).
+forge thread_available_parallelism() -> int {
+    give thread_raw_available_parallelism();
+}
+
+// Returns a positive monotonic identifier for the calling OS thread.
+forge thread_current_id() -> i64 {
+    give thread_raw_current_id();
+}
+
+// Cooperatively yields the current thread timeslice to the OS scheduler.
+forge thread_yield() -> void {
+    thread_raw_yield();
+}
+
+// Sleeps the current thread for `ms` milliseconds (clamped to 0..=60000). Returns 0 on success, -1 if ms < 0.
+forge thread_sleep_ms(ms: int) -> int {
+    give thread_raw_sleep_ms(ms);
+}
+
+// Spawns an OS worker thread that performs `iterations` atomic additions of `delta` on `atomic_handle`.
+// Returns join handle >= 1, or -1 on invalid arguments.
+forge thread_spawn_add(atomic_handle: int, delta: i64, iterations: int) -> int {
+    give thread_raw_spawn_add(atomic_handle, delta, iterations);
+}
+
+// Joins spawned thread `handle` and returns the worker's final i64 value.
+forge thread_join(handle: int) -> i64 {
+    give thread_raw_join(handle);
+}

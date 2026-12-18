@@ -19,7 +19,7 @@ if [[ ! -x "${STAGE3_BIN}" ]]; then
 fi
 
 PASS=0
-TOTAL=56
+TOTAL=60
 
 run_case() {
     local id="$1"
@@ -1030,5 +1030,60 @@ forge main() -> int {
 }
 EOF
 run_case t56 "Stage-3 proc_is_ok" "1 0 0" "${WORK_DIR}/t56.iz"
+
+
+# 57: Stage-3 net_is_valid_port() port range predicate
+cat << 'EOF' > "${WORK_DIR}/t57.iz"
+forge main() -> int {
+    print_int(net_is_valid_port(0))
+    print(" ")
+    print_int(net_is_valid_port(80))
+    print(" ")
+    print_int(net_is_valid_port(65535))
+    print(" ")
+    println_int(net_is_valid_port(65536))
+    give 0
+}
+EOF
+run_case t57 "Stage-3 net_is_valid_port" "0 1 1 0" "${WORK_DIR}/t57.iz"
+
+# 58: Stage-3 fs_is_ok() filesystem status predicate
+cat << 'EOF' > "${WORK_DIR}/t58.iz"
+forge main() -> int {
+    print_int(fs_is_ok(0))
+    print(" ")
+    print_int(fs_is_ok(-1))
+    print(" ")
+    println_int(fs_is_ok(2))
+    give 0
+}
+EOF
+run_case t58 "Stage-3 fs_is_ok" "1 0 0" "${WORK_DIR}/t58.iz"
+
+# 59: Stage-3 sync_clamp_timeout() bounded timeout clamp (0..=60000)
+cat << 'EOF' > "${WORK_DIR}/t59.iz"
+forge main() -> int {
+    print_int(sync_clamp_timeout(-5))
+    print(" ")
+    print_int(sync_clamp_timeout(250))
+    print(" ")
+    println_int(sync_clamp_timeout(999999))
+    give 0
+}
+EOF
+run_case t59 "Stage-3 sync_clamp_timeout" "0 250 60000" "${WORK_DIR}/t59.iz"
+
+# 60: Stage-3 thread_clamp_iters() bounded worker iteration clamp (0..=1000000)
+cat << 'EOF' > "${WORK_DIR}/t60.iz"
+forge main() -> int {
+    print_int(thread_clamp_iters(-10))
+    print(" ")
+    print_int(thread_clamp_iters(500))
+    print(" ")
+    println_int(thread_clamp_iters(5000000))
+    give 0
+}
+EOF
+run_case t60 "Stage-3 thread_clamp_iters" "0 500 1000000" "${WORK_DIR}/t60.iz"
 
 echo "=== Stage-3 Self-Hosted Suite: ${PASS}/${TOTAL} PASSED ==="

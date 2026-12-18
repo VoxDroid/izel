@@ -1,0 +1,132 @@
+// Izel Standard Library: std/net
+// OS-backed TCP listener/stream and UDP datagram networking over C-ABI runtime intrinsics.
+
+@intrinsic("net_tcp_listen")
+forge net_raw_tcp_listen(addr: str) -> int;
+
+@intrinsic("net_tcp_local_port")
+forge net_raw_tcp_local_port(handle: int) -> int;
+
+@intrinsic("net_tcp_accept")
+forge net_raw_tcp_accept(handle: int, timeout_ms: int) -> int;
+
+@intrinsic("net_tcp_connect")
+forge net_raw_tcp_connect(addr: str, timeout_ms: int) -> int;
+
+@intrinsic("net_tcp_connect_port")
+forge net_raw_tcp_connect_port(host: str, port: int, timeout_ms: int) -> int;
+
+@intrinsic("net_tcp_write")
+forge net_raw_tcp_write(handle: int, data: str) -> int;
+
+@intrinsic("net_tcp_read")
+forge net_raw_tcp_read(handle: int, max_bytes: int, timeout_ms: int) -> str;
+
+@intrinsic("net_tcp_close")
+forge net_raw_tcp_close(handle: int) -> int;
+
+@intrinsic("net_udp_bind")
+forge net_raw_udp_bind(addr: str) -> int;
+
+@intrinsic("net_udp_local_port")
+forge net_raw_udp_local_port(handle: int) -> int;
+
+@intrinsic("net_udp_send_to")
+forge net_raw_udp_send_to(handle: int, addr: str, data: str) -> int;
+
+@intrinsic("net_udp_send_to_port")
+forge net_raw_udp_send_to_port(handle: int, host: str, port: int, data: str) -> int;
+
+@intrinsic("net_udp_recv")
+forge net_raw_udp_recv(handle: int, max_bytes: int, timeout_ms: int) -> str;
+
+@intrinsic("net_udp_close")
+forge net_raw_udp_close(handle: int) -> int;
+
+@intrinsic("mem_free")
+forge net_raw_free(ptr: str) -> void;
+
+// Binds a TCP listener to `addr` (e.g. "127.0.0.1:0"). Returns handle >= 1, or -1 on error.
+forge net_tcp_listen(addr: str) -> int {
+    give net_raw_tcp_listen(addr);
+}
+
+// Returns the bound TCP port (1..=65535) for `listener`, or -1 on error.
+forge net_tcp_local_port(listener: int) -> int {
+    give net_raw_tcp_local_port(listener);
+}
+
+// Accepts a TCP connection on `listener` waiting up to `timeout_ms`. Returns stream handle >= 1, or -1.
+forge net_tcp_accept(listener: int, timeout_ms: int) -> int {
+    give net_raw_tcp_accept(listener, timeout_ms);
+}
+
+// Connects to TCP `addr` with `timeout_ms`. Returns stream handle >= 1, or -1 on error.
+forge net_tcp_connect(addr: str, timeout_ms: int) -> int {
+    give net_raw_tcp_connect(addr, timeout_ms);
+}
+
+// Connects to TCP `host` on numeric `port` with `timeout_ms`. Returns stream handle >= 1, or -1 on error.
+forge net_tcp_connect_port(host: str, port: int, timeout_ms: int) -> int {
+    give net_raw_tcp_connect_port(host, port, timeout_ms);
+}
+
+// Writes `data` to TCP `stream`. Returns bytes written, or -1 on error.
+forge net_tcp_write(stream: int, data: str) -> int {
+    give net_raw_tcp_write(stream, data);
+}
+
+// Reads up to `max_bytes` from TCP `stream` with `timeout_ms`. Release result with `net_free_str`.
+forge net_tcp_read(stream: int, max_bytes: int, timeout_ms: int) -> str {
+    give net_raw_tcp_read(stream, max_bytes, timeout_ms);
+}
+
+// Closes a TCP listener or stream handle. Returns 0 on success, -1 if invalid.
+forge net_tcp_close(handle: int) -> int {
+    give net_raw_tcp_close(handle);
+}
+
+// Binds a UDP socket to `addr`. Returns handle >= 1, or -1 on error.
+forge net_udp_bind(addr: str) -> int {
+    give net_raw_udp_bind(addr);
+}
+
+// Returns the bound UDP port (1..=65535) for `sock`, or -1 on error.
+forge net_udp_local_port(sock: int) -> int {
+    give net_raw_udp_local_port(sock);
+}
+
+// Sends a UDP datagram `data` from `sock` to `addr`. Returns bytes sent, or -1 on error.
+forge net_udp_send_to(sock: int, addr: str, data: str) -> int {
+    give net_raw_udp_send_to(sock, addr, data);
+}
+
+// Sends a UDP datagram `data` from `sock` to `host` on numeric `port`. Returns bytes sent, or -1 on error.
+forge net_udp_send_to_port(sock: int, host: str, port: int, data: str) -> int {
+    give net_raw_udp_send_to_port(sock, host, port, data);
+}
+
+// Receives up to `max_bytes` on UDP `sock` with `timeout_ms`. Release result with `net_free_str`.
+forge net_udp_recv(sock: int, max_bytes: int, timeout_ms: int) -> str {
+    give net_raw_udp_recv(sock, max_bytes, timeout_ms);
+}
+
+// Closes a UDP socket handle. Returns 0 on success, -1 if invalid.
+forge net_udp_close(sock: int) -> int {
+    give net_raw_udp_close(sock);
+}
+
+// Frees a heap-allocated string returned by `net_tcp_read` or `net_udp_recv`.
+forge net_free_str(s: str) -> void {
+    net_raw_free(s);
+}
+
+// Returns true iff `port` is a valid non-zero TCP/UDP port (1..=65535).
+forge net_is_valid_port(port: int) -> bool {
+    give port >= 1 && port <= 65535;
+}
+
+// Returns true iff a networking handle or status code is non-negative.
+forge net_is_ok(code: int) -> bool {
+    give code >= 0;
+}

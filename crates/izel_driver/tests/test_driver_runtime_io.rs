@@ -2053,3 +2053,128 @@ forge main() -> int {
         "missing STD_ARGS_PROCESS_OK in stdout: {stdout}"
     );
 }
+
+#[test]
+fn std_fs_net_sync_thread_e2e_runtime_works() {
+    let base_dir = std::env::temp_dir().join(format!("izel_v025_e2e_{}", std::process::id()));
+    let _ = fs::remove_dir_all(&base_dir);
+    let base_str = base_dir.to_string_lossy().replace('\\', "/");
+
+    let source = format!(
+        r##"
+draw std/io
+draw std/str
+draw std/fs
+draw std/net
+draw std/sync
+draw std/thread
+
+forge main() -> int {{
+    // 1. std/fs expansion
+    let tmp = fs_temp_dir();
+    given str_len(tmp) == 0 {{
+        fs_free_str(tmp);
+        println("FAIL_FS_TMP"); give 1;
+    }}
+    fs_free_str(tmp);
+
+    let root_dir = "{base_str}";
+    let sub_dir = "{base_str}/nested/deep";
+    let f_a = "{base_str}/nested/deep/a.txt";
+    let f_b = "{base_str}/nested/deep/b.txt";
+    let f_c = "{base_str}/nested/deep/c.txt";
+
+    given !fs_is_ok(fs_mkdir_all(sub_dir)) {{ println("FAIL_FS_MKDIR"); give 2; }}
+    given !fs_is_dir(sub_dir) || fs_is_file(sub_dir) {{ println("FAIL_FS_IS_DIR"); give 3; }}
+    given !fs_is_ok(write_checked(f_a, "izel-v025-sys")) {{ println("FAIL_FS_WRITE"); give 4; }}
+    given !fs_is_file(f_a) || fs_is_dir(f_a) {{ println("FAIL_FS_IS_FILE"); give 5; }}
+    given fs_file_size(f_a) != 13 || fs_mtime_secs(f_a) <= 0 {{ println("FAIL_FS_META"); give 6; }}
+    given fs_copy(f_a, f_b) != 13 {{ println("FAIL_FS_COPY"); give 7; }}
+    given !fs_is_ok(fs_rename(f_b, f_c)) {{ println("FAIL_FS_RENAME"); give 8; }}
+    given fs_is_file(f_b) || !fs_is_file(f_c) {{ println("FAIL_FS_RENAME_CHK"); give 9; }}
+    given fs_is_ok(fs_remove_dir_all("/")) {{ println("FAIL_FS_ROOT_GUARD"); give 10; }}
+    given !fs_is_ok(fs_remove_dir_all(root_dir)) {{ println("FAIL_FS_RMDIR"); give 11; }}
+    given fs_is_dir(root_dir) {{ println("FAIL_FS_RMDIR_CHK"); give 12; }}
+
+    // 2. std/net TCP & UDP loopback
+    let listener = net_tcp_listen("127.0.0.1:0");
+    let port = net_tcp_local_port(listener);
+    given !net_is_ok(listener) || !net_is_valid_port(port) {{ println("FAIL_TCP_LISTEN"); give 13; }}
+    let client = net_tcp_connect_port("127.0.0.1", port, 1000);
+    let server = net_tcp_accept(listener, 1000);
+    given !net_is_ok(client) || !net_is_ok(server) {{ println("FAIL_TCP_CONN"); give 14; }}
+    given net_tcp_write(client, "hello-tcp") != 9 {{ println("FAIL_TCP_WRITE"); give 15; }}
+    let tcp_in = net_tcp_read(server, 64, 1000);
+    given str_len(tcp_in) != 9 || !eq(tcp_in, "hello-tcp") {{
+        net_free_str(tcp_in);
+        println("FAIL_TCP_READ"); give 16;
+    }}
+    net_free_str(tcp_in);
+    given net_tcp_close(client) != 0 || net_tcp_close(server) != 0 || net_tcp_close(listener) != 0 {{
+        println("FAIL_TCP_CLOSE"); give 17;
+    }}
+
+    let u1 = net_udp_bind("127.0.0.1:0");
+    let u2 = net_udp_bind("127.0.0.1:0");
+    let up2 = net_udp_local_port(u2);
+    given !net_is_ok(u1) || !net_is_ok(u2) || !net_is_valid_port(up2) {{ println("FAIL_UDP_BIND"); give 18; }}
+    given net_udp_send_to_port(u1, "127.0.0.1", up2, "hello-udp") != 9 {{ println("FAIL_UDP_SEND"); give 19; }}
+    let udp_in = net_udp_recv(u2, 64, 1000);
+    given str_len(udp_in) != 9 || !eq(udp_in, "hello-udp") {{
+        net_free_str(udp_in);
+        println("FAIL_UDP_RECV"); give 20;
+    }}
+    net_free_str(udp_in);
+    given net_udp_close(u1) != 0 || net_udp_close(u2) != 0 {{ println("FAIL_UDP_CLOSE"); give 21; }}
+
+    // 3. std/sync & std/thread
+    let atom = sync_atomic_new(10);
+    given !sync_atomic_cas(atom, 10, 100) || sync_atomic_fetch_add(atom, 25) != 100 {{
+        println("FAIL_ATOMIC"); give 22;
+    }}
+    let w1 = thread_spawn_add(atom, 3, 50);
+    let w2 = thread_spawn_add(atom, 4, 50);
+    given w1 < 1 || w2 < 1 {{ println("FAIL_THREAD_HANDLE"); give 23; }}
+    let r1 = thread_join(w1);
+    let r2 = thread_join(w2);
+    given r1 <= 0 || r2 <= 0 || sync_atomic_load(atom) != 475 {{ println("FAIL_THREAD_ADD"); give 23; }}
+    given sync_atomic_free(atom) != 0 {{ println("FAIL_ATOMIC_FREE"); give 24; }}
+
+    let mtx = sync_mutex_new(5);
+    given sync_mutex_add(mtx, 37) != 42 || sync_mutex_get(mtx) != 42 || sync_mutex_set(mtx, 9) != 0 || sync_mutex_get(mtx) != 9 || sync_mutex_free(mtx) != 0 {{
+        println("FAIL_MUTEX"); give 25;
+    }}
+
+    let ch = sync_chan_new();
+    given sync_chan_send(ch, 777) != 0 || sync_chan_recv(ch, 500) != 777 || sync_chan_free(ch) != 0 {{
+        println("FAIL_CHAN"); give 26;
+    }}
+
+    given thread_available_parallelism() < 1 || thread_current_id() < 1 || thread_sleep_ms(1) != 0 {{
+        println("FAIL_THREAD_META"); give 27;
+    }}
+    thread_yield();
+
+    println("STD_SYS_NET_SYNC_THREAD_OK");
+    give 0;
+}}
+"##
+    );
+
+    let input = temp_iz_file(&source);
+    let input_arg = input.to_string_lossy().to_string();
+    let output = run_izelc_from_repo(&["--run", &input_arg]);
+    let _ = fs::remove_file(&input);
+    let _ = fs::remove_dir_all(&base_dir);
+    assert!(
+        output.status.success(),
+        "expected exit 0, stderr: {}, stdout: {}",
+        String::from_utf8_lossy(&output.stderr),
+        String::from_utf8_lossy(&output.stdout),
+    );
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    assert!(
+        stdout.contains("STD_SYS_NET_SYNC_THREAD_OK"),
+        "missing STD_SYS_NET_SYNC_THREAD_OK in stdout: {stdout}"
+    );
+}
