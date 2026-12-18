@@ -38,12 +38,15 @@ fn assert_o0_matches_o2(name: &str, src: &str, expected_stdout_substrings: &[&st
 
     let out_o0 = run_opt("0");
     let out_o2 = run_opt("2");
+    let out_o3 = run_opt("3");
     let _ = fs::remove_file(&path);
 
     let stdout_o0 = String::from_utf8_lossy(&out_o0.stdout);
     let stderr_o0 = String::from_utf8_lossy(&out_o0.stderr);
     let stdout_o2 = String::from_utf8_lossy(&out_o2.stdout);
     let stderr_o2 = String::from_utf8_lossy(&out_o2.stderr);
+    let stdout_o3 = String::from_utf8_lossy(&out_o3.stdout);
+    let stderr_o3 = String::from_utf8_lossy(&out_o3.stderr);
 
     assert!(
         out_o0.status.success(),
@@ -61,14 +64,28 @@ fn assert_o0_matches_o2(name: &str, src: &str, expected_stdout_substrings: &[&st
         stdout_o2,
         stderr_o2
     );
+    assert!(
+        out_o3.status.success(),
+        "[{}] -O3 failed (code {:?}):\nstdout:\n{}\nstderr:\n{}",
+        name,
+        out_o3.status.code(),
+        stdout_o3,
+        stderr_o3
+    );
 
     let jit_o0 = extract_jit_section(&stdout_o0);
     let jit_o2 = extract_jit_section(&stdout_o2);
+    let jit_o3 = extract_jit_section(&stdout_o3);
 
     assert_eq!(
         jit_o0, jit_o2,
         "[{}] differential mismatch between -O0 and -O2!\n--- -O0 ---\n{}\n--- -O2 ---\n{}",
         name, jit_o0, jit_o2
+    );
+    assert_eq!(
+        jit_o0, jit_o3,
+        "[{}] differential mismatch between -O0 and -O3!\n--- -O0 ---\n{}\n--- -O3 ---\n{}",
+        name, jit_o0, jit_o3
     );
 
     for needle in expected_stdout_substrings {
@@ -352,4 +369,108 @@ forge main() -> i32 {
         src,
         &["ARGS_OK", "PROC_STATUS_OK", "0", "JIT Exit Code: 0"],
     );
+}
+
+
+#[test]
+fn diff_opt_zone_arena_and_mutability() {
+    let src = r#"
+draw std/io;
+
+forge main() -> i32 {
+    let ~acc = 0;
+    let ~round = 1;
+    while round <= 4 {
+        zone scratch {
+            let a = round * 10;
+            let b = round + 2;
+            acc = acc + a + b;
+        }
+        round = round + 1;
+    }
+    println_int(acc);
+    give 0;
+}
+"#;
+    assert_o0_matches_o2("zone_arena", src, &["118", "JIT Exit Code: 0"]);
+}
+
+#[test]
+fn diff_opt_contracts_and_pure_helpers() {
+    let src = r#"
+draw std/io;
+
+@requires(n >= 0)
+@ensures(result >= 0)
+forge tri(n: i32) -> i32 {
+    let ~s = 0;
+    let ~i = 1;
+    while i <= n {
+        s = s + i;
+        i = i + 1;
+    }
+    give s;
+}
+
+forge main() -> i32 {
+    println_int(tri(10));
+    println_int(tri(20));
+    give 0;
+}
+"#;
+    assert_o0_matches_o2("contracts_pure", src, &["55", "210", "JIT Exit Code: 0"]);
+}
+
+#[test]
+fn diff_opt_deep_arithmetic_and_short_circuit_logic() {
+    let src = r#"
+draw std/io;
+
+forge mix(a: i32, b: i32, c: i32) -> i32 {
+    let ~v = (a * 3 + b * 5 - c * 2) / 2;
+    given (a > 0 && b > 0) || (c < 0 && v != 0) {
+        v = v + (a % 7) * (b % 5);
+    } else {
+        v = v - 13;
+    }
+    give v;
+}
+
+forge main() -> i32 {
+    println_int(mix(12, 9, 4));
+    println_int(mix(-3, 8, -2));
+    println_int(mix(-5, -5, 3));
+    give 0;
+}
+"#;
+    assert_o0_matches_o2("deep_arith_logic", src, &["JIT Exit Code: 0"]);
+}
+
+#[test]
+fn diff_opt_mutual_recursion_and_early_returns() {
+    let src = r#"
+draw std/io;
+
+forge is_even_rec(n: i32) -> i32 {
+    given n == 0 {
+        give 1;
+    }
+    give is_odd_rec(n - 1);
+}
+
+forge is_odd_rec(n: i32) -> i32 {
+    given n == 0 {
+        give 0;
+    }
+    give is_even_rec(n - 1);
+}
+
+forge main() -> i32 {
+    println_int(is_even_rec(18));
+    println_int(is_odd_rec(17));
+    println_int(is_even_rec(15));
+    give 0;
+}
+"#;
+    assert_o0_matches_o2("mutual_rec", src, &["1", "1", "0", "JIT Exit Code: 0"]);
 }
