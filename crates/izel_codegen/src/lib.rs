@@ -11434,4 +11434,33 @@ mod tests {
             cg.gen_intrinsic_body(wrapper, "thread_join", &[]).unwrap();
         }
     }
+
+    #[test]
+    fn test_v0292_codegen_args_proc_intrinsics_and_debug_info() {
+        let context = Context::create();
+        let mut cg = Codegen::new(&context, "v0292_extra_intrinsics", "");
+        cg.enable_debug_info("main.iz", ".", false);
+        {
+            let rt = cg.get_izel_args_count().unwrap();
+            let wrapper = cg
+                .module
+                .add_function("wrap_args_count", rt.get_type(), None);
+            cg.gen_intrinsic_body(wrapper, "args_count", &[]).unwrap();
+        }
+        {
+            let rt = cg.get_izel_args_get().unwrap();
+            let wrapper = cg.module.add_function("wrap_args_get", rt.get_type(), None);
+            cg.gen_intrinsic_body(wrapper, "args_get", &[]).unwrap();
+        }
+        {
+            let rt = cg.get_izel_proc_pid().unwrap();
+            let wrapper = cg.module.add_function("wrap_proc_pid", rt.get_type(), None);
+            cg.gen_intrinsic_body(wrapper, "proc_pid", &[]).unwrap();
+        }
+        {
+            let rt = cg.get_izel_proc_run().unwrap();
+            let wrapper = cg.module.add_function("wrap_proc_run", rt.get_type(), None);
+            cg.gen_intrinsic_body(wrapper, "proc_run", &[]).unwrap();
+        }
+    }
 }
