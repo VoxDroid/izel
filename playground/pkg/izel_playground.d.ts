@@ -1,7 +1,13 @@
 /* tslint:disable */
 /* eslint-disable */
 
+export function explain_code(code: string): string;
+
+export function format_izel(source: string): string;
+
 export function inspect_ast(source: string): string;
+
+export function lint_izel(source: string): string;
 
 export function repl_eval(source: string): string;
 
@@ -11,7 +17,10 @@ export type InitInput = RequestInfo | URL | Response | BufferSource | WebAssembl
 
 export interface InitOutput {
     readonly memory: WebAssembly.Memory;
+    readonly explain_code: (a: number, b: number) => [number, number];
+    readonly format_izel: (a: number, b: number) => [number, number];
     readonly inspect_ast: (a: number, b: number) => [number, number];
+    readonly lint_izel: (a: number, b: number) => [number, number];
     readonly repl_eval: (a: number, b: number) => [number, number];
     readonly run_playground: (a: number, b: number) => [number, number];
     readonly __wbindgen_externrefs: WebAssembly.Table;

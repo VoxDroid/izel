@@ -325,8 +325,21 @@ forge main() -> int {
     println_int(thread_available_parallelism());
     let _fa = sync_atomic_free(a);
     give 0;
-}`
+}`,
+  v026_debug_lint: `draw std/io
 
+forge compute_sum(a: i32, b: i32) -> i32 {
+    let total: i32 = a + b
+    give total
+}
+
+forge main() -> i32 !io {
+    let ans: i32 = compute_sum(20, 22)
+    println("v0.26.0 debug & diagnostics ready")
+    println(ans)
+    give 0
+}
+`,
 };
 
 function formatResult(res) {
