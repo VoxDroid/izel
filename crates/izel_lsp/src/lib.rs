@@ -707,6 +707,94 @@ const BUILTIN_STD_SIGNATURES: &[(&str, &str)] = &[
         "glob_is_exact",
         "forge glob_is_exact(pat: str) -> bool (std/glob)",
     ),
+    (
+        "datetime_is_leap_year",
+        "forge datetime_is_leap_year(year: int) -> bool (std/datetime)",
+    ),
+    (
+        "datetime_days_in_month",
+        "forge datetime_days_in_month(year: int, month: int) -> int (std/datetime)",
+    ),
+    (
+        "datetime_is_valid_date",
+        "forge datetime_is_valid_date(year: int, month: int, day: int) -> bool (std/datetime)",
+    ),
+    (
+        "datetime_day_of_year",
+        "forge datetime_day_of_year(year: int, month: int, day: int) -> int (std/datetime)",
+    ),
+    (
+        "datetime_days_since_epoch",
+        "forge datetime_days_since_epoch(year: int, month: int, day: int) -> int (std/datetime)",
+    ),
+    (
+        "datetime_weekday",
+        "forge datetime_weekday(year: int, month: int, day: int) -> int (std/datetime)",
+    ),
+    (
+        "datetime_is_valid",
+        "forge datetime_is_valid(s: str) -> bool (std/datetime)",
+    ),
+    (
+        "datetime_year",
+        "forge datetime_year(s: str) -> int (std/datetime)",
+    ),
+    (
+        "datetime_month",
+        "forge datetime_month(s: str) -> int (std/datetime)",
+    ),
+    (
+        "datetime_day",
+        "forge datetime_day(s: str) -> int (std/datetime)",
+    ),
+    (
+        "datetime_tz_offset_mins",
+        "forge datetime_tz_offset_mins(s: str) -> int (std/datetime)",
+    ),
+    (
+        "datetime_to_unix_secs",
+        "forge datetime_to_unix_secs(s: str) -> i64 (std/datetime)",
+    ),
+    (
+        "ip_is_valid_v4",
+        "forge ip_is_valid_v4(s: str) -> bool (std/ip)",
+    ),
+    (
+        "ip_v4_to_u32",
+        "forge ip_v4_to_u32(s: str) -> i64 (std/ip)",
+    ),
+    (
+        "ip_v4_octet",
+        "forge ip_v4_octet(s: str, index: int) -> int (std/ip)",
+    ),
+    (
+        "ip_v4_is_loopback",
+        "forge ip_v4_is_loopback(s: str) -> bool (std/ip)",
+    ),
+    (
+        "ip_v4_is_private",
+        "forge ip_v4_is_private(s: str) -> bool (std/ip)",
+    ),
+    (
+        "ip_is_valid_cidr_v4",
+        "forge ip_is_valid_cidr_v4(s: str) -> bool (std/ip)",
+    ),
+    (
+        "ip_v4_in_cidr",
+        "forge ip_v4_in_cidr(ip: str, cidr: str) -> bool (std/ip)",
+    ),
+    (
+        "ip_is_valid_v6",
+        "forge ip_is_valid_v6(s: str) -> bool (std/ip)",
+    ),
+    (
+        "ip_is_valid_cidr_v6",
+        "forge ip_is_valid_cidr_v6(s: str) -> bool (std/ip)",
+    ),
+    (
+        "ip_v6_is_loopback",
+        "forge ip_v6_is_loopback(s: str) -> bool (std/ip)",
+    ),
 ];
 
 #[derive(Debug)]
@@ -893,6 +981,157 @@ impl Backend {
             }
         }
         out
+    }
+
+    /// Extracts top-level `forge <name>(...) { ... }` spans:
+    /// `(name, name_lo, name_hi, decl_lo, decl_hi, body_lo, body_hi)`.
+    fn extract_forge_spans(source: &str) -> Vec<(String, usize, usize, usize, usize, usize, usize)> {
+        let mut out = Vec::new();
+        let mut lexer = Lexer::new(source, izel_span::SourceId(0));
+        let mut non_trivia = Vec::new();
+        loop {
+            let tok = lexer.next_token();
+            if tok.kind == TokenKind::Eof {
+                break;
+            }
+            if !matches!(tok.kind, TokenKind::Whitespace | TokenKind::Comment) {
+                non_trivia.push(tok);
+            }
+        }
+
+        let mut i = 0usize;
+        let mut depth = 0usize;
+        while i < non_trivia.len() {
+            let tok = &non_trivia[i];
+            if tok.kind == TokenKind::Forge && depth == 0 {
+                let decl_lo = tok.span.lo.0 as usize;
+                if let Some(name_tok) = non_trivia.get(i + 1) {
+                    if name_tok.kind == TokenKind::Ident {
+                        let name_lo = name_tok.span.lo.0 as usize;
+                        let name_hi = name_tok.span.hi.0 as usize;
+                        let name = source[name_lo..name_hi].to_string();
+                        let mut j = i + 2;
+                        let mut found_body = None;
+                        while j < non_trivia.len() {
+                            match non_trivia[j].kind {
+                                TokenKind::OpenBrace => {
+                                    let body_lo = non_trivia[j].span.hi.0 as usize;
+                                    let mut bdepth = 1usize;
+                                    let mut k = j + 1;
+                                    while k < non_trivia.len() && bdepth > 0 {
+                                        match non_trivia[k].kind {
+                                            TokenKind::OpenBrace => bdepth += 1,
+                                            TokenKind::CloseBrace => bdepth -= 1,
+                                            _ => {}
+                                        }
+                                        if bdepth == 0 {
+                                            let body_hi = non_trivia[k].span.lo.0 as usize;
+                                            let decl_hi = non_trivia[k].span.hi.0 as usize;
+                                            found_body = Some((body_lo, body_hi, decl_hi, k));
+                                            break;
+                                        }
+                                        k += 1;
+                                    }
+                                    break;
+                                }
+                                TokenKind::Semicolon | TokenKind::Forge => {
+                                    break;
+                                }
+                                _ => j += 1,
+                            }
+                        }
+                        if let Some((body_lo, body_hi, decl_hi, end_idx)) = found_body {
+                            out.push((name, name_lo, name_hi, decl_lo, decl_hi, body_lo, body_hi));
+                            i = end_idx + 1;
+                            continue;
+                        }
+                    }
+                }
+            }
+            match tok.kind {
+                TokenKind::OpenBrace => depth += 1,
+                TokenKind::CloseBrace => depth = depth.saturating_sub(1),
+                _ => {}
+            }
+            i += 1;
+        }
+        out
+    }
+
+    /// Collects `ident(` call-sites within `source[body_lo..body_hi]`, returning `(callee_name, lo, hi)`.
+    fn collect_calls_in_span(
+        source: &str,
+        body_lo: usize,
+        body_hi: usize,
+    ) -> Vec<(String, usize, usize)> {
+        if body_lo >= body_hi || body_hi > source.len() {
+            return Vec::new();
+        }
+        let slice = &source[body_lo..body_hi];
+        let mut lexer = Lexer::new(slice, izel_span::SourceId(0));
+        let mut tokens = Vec::new();
+        loop {
+            let tok = lexer.next_token();
+            if tok.kind == TokenKind::Eof {
+                break;
+            }
+            if !matches!(tok.kind, TokenKind::Whitespace | TokenKind::Comment) {
+                tokens.push(tok);
+            }
+        }
+        let mut calls = Vec::new();
+        for idx in 0..tokens.len().saturating_sub(1) {
+            if tokens[idx].kind == TokenKind::Ident && tokens[idx + 1].kind == TokenKind::OpenParen
+            {
+                let lo = body_lo + tokens[idx].span.lo.0 as usize;
+                let hi = body_lo + tokens[idx].span.hi.0 as usize;
+                calls.push((source[lo..hi].to_string(), lo, hi));
+            }
+        }
+        calls
+    }
+
+    fn make_call_hierarchy_item(
+        uri: &Url,
+        source: &str,
+        name: &str,
+        name_lo: usize,
+        name_hi: usize,
+        decl_lo: usize,
+        decl_hi: usize,
+    ) -> CallHierarchyItem {
+        CallHierarchyItem {
+            name: name.to_string(),
+            kind: SymbolKind::FUNCTION,
+            tags: None,
+            detail: Some("forge".to_string()),
+            uri: uri.clone(),
+            range: Self::range_from_bytes(source, decl_lo, decl_hi),
+            selection_range: Self::range_from_bytes(source, name_lo, name_hi),
+            data: None,
+        }
+    }
+
+    /// Parses any `draw <path>` line (both `std/<mod>` and local relative modules).
+    fn parse_draw_any_line(line: &str) -> Option<(String, (u32, u32))> {
+        let trimmed = line.trim_start();
+        let leading = line.len() - trimmed.len();
+        let rest = trimmed.strip_prefix("draw")?;
+        if !rest.starts_with(char::is_whitespace) {
+            return None;
+        }
+        let after_ws = rest.trim_start();
+        let path_start = leading + 4 + (rest.len() - after_ws.len());
+        let path_len = after_ws
+            .bytes()
+            .take_while(|b| b.is_ascii_alphanumeric() || matches!(*b, b'_' | b'/' | b'-' | b'.'))
+            .count();
+        if path_len == 0 {
+            return None;
+        }
+        let mod_path = &after_ws[..path_len];
+        let end_col = path_start + path_len;
+        Some((mod_path.to_string(), (path_start as u32, end_col as u32)))
     }
 
     /// Parses a `draw std/<mod>` line, returning `(module_name, (start_col, end_col))` for the `std/<mod>` token.
@@ -2759,6 +2998,11 @@ impl LanguageServer for Backend {
                 code_lens_provider: Some(CodeLensOptions {
                     resolve_provider: Some(false),
                 }),
+                call_hierarchy_provider: Some(CallHierarchyServerCapability::Simple(true)),
+                document_link_provider: Some(DocumentLinkOptions {
+                    resolve_provider: Some(false),
+                    work_done_progress_options: WorkDoneProgressOptions::default(),
+                }),
                 document_formatting_provider: Some(OneOf::Left(true)),
                 document_range_formatting_provider: Some(OneOf::Left(true)),
                 workspace: Some(WorkspaceServerCapabilities {
@@ -3677,6 +3921,193 @@ impl LanguageServer for Backend {
         }
 
         Ok(Some(lenses))
+    }
+
+    async fn prepare_call_hierarchy(
+        &self,
+        params: CallHierarchyPrepareParams,
+    ) -> Result<Option<Vec<CallHierarchyItem>>> {
+        let uri = params.text_document_position_params.text_document.uri;
+        let pos = params.text_document_position_params.position;
+        let Some(source) = self.get_document(&uri).await else {
+            return Ok(None);
+        };
+        let byte_off = Self::position_to_byte(&source, pos);
+        let mut lexer = Lexer::new(&source, izel_span::SourceId(0));
+        let mut target_name = None;
+        loop {
+            let tok = lexer.next_token();
+            if tok.kind == TokenKind::Eof {
+                break;
+            }
+            if tok.kind == TokenKind::Ident {
+                let lo = tok.span.lo.0 as usize;
+                let hi = tok.span.hi.0 as usize;
+                if byte_off >= lo && byte_off <= hi {
+                    target_name = Some(source[lo..hi].to_string());
+                    break;
+                }
+            }
+        }
+        let Some(target_name) = target_name else {
+            return Ok(None);
+        };
+
+        let docs = self.collect_all_documents(Some(&uri)).await;
+        let mut items = Vec::new();
+        for (doc_uri, doc_src) in &docs {
+            for (name, name_lo, name_hi, decl_lo, decl_hi, _, _) in
+                Self::extract_forge_spans(doc_src)
+            {
+                if name == target_name {
+                    items.push(Self::make_call_hierarchy_item(
+                        doc_uri, doc_src, &name, name_lo, name_hi, decl_lo, decl_hi,
+                    ));
+                }
+            }
+        }
+        if items.is_empty() {
+            Ok(None)
+        } else {
+            Ok(Some(items))
+        }
+    }
+
+    async fn incoming_calls(
+        &self,
+        params: CallHierarchyIncomingCallsParams,
+    ) -> Result<Option<Vec<CallHierarchyIncomingCall>>> {
+        let target_name = params.item.name;
+        let docs = self.collect_all_documents(Some(&params.item.uri)).await;
+        let mut incoming = Vec::new();
+
+        for (doc_uri, doc_src) in &docs {
+            for (caller_name, name_lo, name_hi, decl_lo, decl_hi, body_lo, body_hi) in
+                Self::extract_forge_spans(doc_src)
+            {
+                let from_ranges: Vec<Range> = Self::collect_calls_in_span(doc_src, body_lo, body_hi)
+                    .into_iter()
+                    .filter(|(callee, _, _)| callee == &target_name)
+                    .map(|(_, lo, hi)| Self::range_from_bytes(doc_src, lo, hi))
+                    .collect();
+                if !from_ranges.is_empty() {
+                    incoming.push(CallHierarchyIncomingCall {
+                        from: Self::make_call_hierarchy_item(
+                            doc_uri,
+                            doc_src,
+                            &caller_name,
+                            name_lo,
+                            name_hi,
+                            decl_lo,
+                            decl_hi,
+                        ),
+                        from_ranges,
+                    });
+                }
+            }
+        }
+
+        Ok(Some(incoming))
+    }
+
+    async fn outgoing_calls(
+        &self,
+        params: CallHierarchyOutgoingCallsParams,
+    ) -> Result<Option<Vec<CallHierarchyOutgoingCall>>> {
+        let caller_uri = params.item.uri;
+        let caller_name = params.item.name;
+        let docs = self.collect_all_documents(Some(&caller_uri)).await;
+
+        let Some((_, caller_src)) = docs.iter().find(|(u, _)| *u == caller_uri) else {
+            return Ok(Some(Vec::new()));
+        };
+
+        let mut decl_map: HashMap<String, CallHierarchyItem> = HashMap::new();
+        for (doc_uri, doc_src) in &docs {
+            for (name, name_lo, name_hi, decl_lo, decl_hi, _, _) in
+                Self::extract_forge_spans(doc_src)
+            {
+                decl_map.entry(name.clone()).or_insert_with(|| {
+                    Self::make_call_hierarchy_item(
+                        doc_uri, doc_src, &name, name_lo, name_hi, decl_lo, decl_hi,
+                    )
+                });
+            }
+        }
+
+        let mut grouped: HashMap<String, Vec<Range>> = HashMap::new();
+        let mut order: Vec<String> = Vec::new();
+        for (name, _, _, _, _, body_lo, body_hi) in Self::extract_forge_spans(caller_src) {
+            if name == caller_name {
+                for (callee, lo, hi) in Self::collect_calls_in_span(caller_src, body_lo, body_hi) {
+                    if decl_map.contains_key(&callee) {
+                        let entry = grouped.entry(callee.clone()).or_insert_with(|| {
+                            order.push(callee);
+                            Vec::new()
+                        });
+                        entry.push(Self::range_from_bytes(caller_src, lo, hi));
+                    }
+                }
+                break;
+            }
+        }
+
+        let outgoing: Vec<CallHierarchyOutgoingCall> = order
+            .into_iter()
+            .filter_map(|callee| {
+                let to = decl_map.get(&callee)?.clone();
+                let from_ranges = grouped.remove(&callee)?;
+                Some(CallHierarchyOutgoingCall { to, from_ranges })
+            })
+            .collect();
+
+        Ok(Some(outgoing))
+    }
+
+    async fn document_link(&self, params: DocumentLinkParams) -> Result<Option<Vec<DocumentLink>>> {
+        let uri = params.text_document.uri;
+        let Some(source) = self.get_document(&uri).await else {
+            return Ok(None);
+        };
+        let roots = self.workspace_roots.read().await.clone();
+        let mut links = Vec::new();
+
+        for (line_idx, line) in source.lines().enumerate() {
+            let Some((mod_path, (start_col, end_col))) = Self::parse_draw_any_line(line) else {
+                continue;
+            };
+            let range = Range::new(
+                Position::new(line_idx as u32, start_col),
+                Position::new(line_idx as u32, end_col),
+            );
+            let resolved = if let Some(mod_name) = mod_path.strip_prefix("std/") {
+                Self::resolve_std_module_path(&roots, Some(&uri), mod_name)
+            } else if let Ok(file_path) = uri.to_file_path() {
+                file_path.parent().and_then(|dir| {
+                    let candidate = dir.join(format!("{mod_path}.iz"));
+                    if candidate.is_file() {
+                        Some(candidate)
+                    } else {
+                        None
+                    }
+                })
+            } else {
+                None
+            };
+
+            if let Some(target_path) = resolved {
+                if let Ok(target_uri) = Url::from_file_path(&target_path) {
+                    links.push(DocumentLink {
+                        range,
+                        target: Some(target_uri),
+                        tooltip: Some(format!("Open {mod_path}")),
+                        data: None,
+                    });
+                }
+            }
+        }
+
+        Ok(Some(links))
     }
 }
 
@@ -5744,6 +6175,156 @@ forge main() -> int {
             assert!(
                 BUILTIN_STD_SIGNATURES.iter().any(|(name, _)| *name == sym),
                 "missing BUILTIN_STD_SIGNATURES entry: {sym}"
+            );
+        }
+    }
+
+    #[tokio::test]
+    async fn call_hierarchy_document_link_and_datetime_ip_signatures_work() {
+        let backend = Backend::new(None);
+
+        let repo_root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../..");
+        let root_uri = Url::from_file_path(&repo_root).expect("repo root uri");
+        let init = backend
+            .initialize(InitializeParams {
+                workspace_folders: Some(vec![WorkspaceFolder {
+                    uri: root_uri,
+                    name: "izel".to_string(),
+                }]),
+                ..InitializeParams::default()
+            })
+            .await
+            .expect("initialize");
+        assert_eq!(
+            init.capabilities.call_hierarchy_provider,
+            Some(CallHierarchyServerCapability::Simple(true))
+        );
+        assert!(init.capabilities.document_link_provider.is_some());
+
+        let uri = Url::from_file_path(repo_root.join("examples/call_hier_test.iz")).unwrap();
+        let src = r#"draw std/datetime
+draw std/ip
+
+forge helper(x: int) -> int {
+    give x + 1
+}
+
+forge caller() -> int {
+    let a = helper(1)
+    let b = helper(2)
+    give a + b
+}
+
+forge main() -> int {
+    give caller()
+}
+"#;
+        backend
+            .did_open(DidOpenTextDocumentParams {
+                text_document: TextDocumentItem {
+                    uri: uri.clone(),
+                    language_id: "izel".to_string(),
+                    version: 1,
+                    text: src.to_string(),
+                },
+            })
+            .await;
+
+        // 1. document_link resolves `draw std/datetime` and `draw std/ip`
+        let links = backend
+            .document_link(DocumentLinkParams {
+                text_document: TextDocumentIdentifier { uri: uri.clone() },
+                work_done_progress_params: WorkDoneProgressParams::default(),
+                partial_result_params: PartialResultParams::default(),
+            })
+            .await
+            .expect("document_link")
+            .expect("links");
+        assert_eq!(links.len(), 2);
+        assert!(links[0]
+            .target
+            .as_ref()
+            .unwrap()
+            .as_str()
+            .ends_with("std/datetime.iz"));
+        assert!(links[1]
+            .target
+            .as_ref()
+            .unwrap()
+            .as_str()
+            .ends_with("std/ip.iz"));
+
+        // 2. prepare_call_hierarchy on `caller` (line 7, col 8)
+        let prepared = backend
+            .prepare_call_hierarchy(CallHierarchyPrepareParams {
+                text_document_position_params: TextDocumentPositionParams {
+                    text_document: TextDocumentIdentifier { uri: uri.clone() },
+                    position: Position::new(7, 8),
+                },
+                work_done_progress_params: WorkDoneProgressParams::default(),
+            })
+            .await
+            .expect("prepare_call_hierarchy")
+            .expect("items");
+        assert_eq!(prepared.len(), 1);
+        assert_eq!(prepared[0].name, "caller");
+
+        // 3. incoming_calls to `caller` -> `main` (1 call-site)
+        let incoming = backend
+            .incoming_calls(CallHierarchyIncomingCallsParams {
+                item: prepared[0].clone(),
+                work_done_progress_params: WorkDoneProgressParams::default(),
+                partial_result_params: PartialResultParams::default(),
+            })
+            .await
+            .expect("incoming_calls")
+            .expect("incoming");
+        assert_eq!(incoming.len(), 1);
+        assert_eq!(incoming[0].from.name, "main");
+        assert_eq!(incoming[0].from_ranges.len(), 1);
+
+        // 4. outgoing_calls from `caller` -> `helper` (2 call-sites)
+        let outgoing = backend
+            .outgoing_calls(CallHierarchyOutgoingCallsParams {
+                item: prepared[0].clone(),
+                work_done_progress_params: WorkDoneProgressParams::default(),
+                partial_result_params: PartialResultParams::default(),
+            })
+            .await
+            .expect("outgoing_calls")
+            .expect("outgoing");
+        assert_eq!(outgoing.len(), 1);
+        assert_eq!(outgoing[0].to.name, "helper");
+        assert_eq!(outgoing[0].from_ranges.len(), 2);
+
+        // 5. Verify all 22 std/datetime & std/ip signatures are registered
+        for sym in [
+            "datetime_is_leap_year",
+            "datetime_days_in_month",
+            "datetime_is_valid_date",
+            "datetime_day_of_year",
+            "datetime_days_since_epoch",
+            "datetime_weekday",
+            "datetime_is_valid",
+            "datetime_year",
+            "datetime_month",
+            "datetime_day",
+            "datetime_tz_offset_mins",
+            "datetime_to_unix_secs",
+            "ip_is_valid_v4",
+            "ip_v4_to_u32",
+            "ip_v4_octet",
+            "ip_v4_is_loopback",
+            "ip_v4_is_private",
+            "ip_is_valid_cidr_v4",
+            "ip_v4_in_cidr",
+            "ip_is_valid_v6",
+            "ip_is_valid_cidr_v6",
+            "ip_v6_is_loopback",
+        ] {
+            assert!(
+                BUILTIN_STD_SIGNATURES.iter().any(|(n, _)| *n == sym),
+                "missing std/datetime or std/ip signature: {sym}"
             );
         }
     }
