@@ -812,7 +812,8 @@ enum OperandKey {
 
 fn operand_to_key(op: &Operand) -> Option<OperandKey> {
     match op {
-        Operand::Copy(l) | Operand::Move(l) => Some(OperandKey::Local(*l)),
+        Operand::Copy(l) => Some(OperandKey::Local(*l)),
+        Operand::Move(_) => None,
         Operand::Constant(Constant::Int(i)) => Some(OperandKey::Int(*i)),
         Operand::Constant(Constant::Bool(b)) => Some(OperandKey::Bool(*b)),
         Operand::Constant(Constant::Str(s)) => Some(OperandKey::Str(s.clone())),
@@ -912,6 +913,13 @@ impl Gvn {
                                     && !mut_ref_taken.iter().any(|l| key_uses_local(k, *l))
                             });
                         }
+                    }
+                    Instruction::StorageLive(l) | Instruction::StorageDead(l) => {
+                        let dead = *l;
+                        table.retain(|k, v| *v != dead && !key_uses_local(k, dead));
+                    }
+                    Instruction::ZoneExit(_) => {
+                        table.clear();
                     }
                     _ => {}
                 }

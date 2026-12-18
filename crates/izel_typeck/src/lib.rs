@@ -2636,7 +2636,14 @@ impl TypeChecker {
                     for (fname, fexpr) in fields {
                         if let Some((_, fty)) = st_fields.iter().find(|(n, _)| n == fname) {
                             let et = self.infer_expr(fexpr);
-                            self.unify(&et, fty);
+                            if !self.unify(fty, &et) {
+                                self.diagnostics.push(
+                                    izel_diagnostics::Diagnostic::error().with_message(format!(
+                                        "Type mismatch in struct field '{}'. Expected {:?}, found {:?}",
+                                        fname, fty, et
+                                    )),
+                                );
+                            }
                         }
                     }
                 }
@@ -8711,5 +8718,26 @@ mod tests {
         // effect_set_from_names must not drop !io when "pure" is also present
         let eff = tc.effect_set_from_names(&["pure".into(), "io".into()]);
         assert_ne!(eff, EffectSet::Concrete(vec![Effect::Pure]));
+        // Struct literal field must unify (expected fty, actual et) so witness proof-mode holds
+        let mut tc_sl = TypeChecker::with_builtins();
+        tc_sl.define(
+            "Wrap".to_string(),
+            Type::Static(vec![(
+                "nz".to_string(),
+                Type::BuiltinWitness(
+                    type_system::BuiltinWitness::NonZero,
+                    Box::new(Type::Prim(PrimType::I32)),
+                ),
+            )]),
+        );
+        let sl_expr = ast::Expr::StructLiteral {
+            path: ast::Type::Prim("Wrap".to_string()),
+            fields: vec![("nz".to_string(), ast::Expr::Literal(ast::Literal::Int(0)))],
+        };
+        let _ = tc_sl.infer_expr(&sl_expr);
+        assert!(
+            !tc_sl.diagnostics.is_empty(),
+            "expected proof-mode witness rejection on struct literal field outside proof mode"
+        );
     }
 }
