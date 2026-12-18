@@ -1288,4 +1288,32 @@ mod tests {
         let pass = SccpPass;
         let _ = pass.run(&mut body);
     }
+
+    #[test]
+    fn test_v0292_sccp_negative_switch_and_assert_substitution() {
+        let mut body = MirBody::new();
+        body.locals.push(i32_local("x"));
+        let x = Local(0);
+        let b0 = body.entry;
+        let b1 = body.blocks.add_node(BasicBlock {
+            instructions: vec![],
+            terminator: None,
+        });
+        let b2 = body.blocks.add_node(BasicBlock {
+            instructions: vec![],
+            terminator: None,
+        });
+        body.blocks[b0].instructions.extend([
+            Instruction::Assign(x, Rvalue::Use(Operand::Constant(Constant::Int(-1)))),
+            Instruction::Assert(Operand::Copy(x), "check".into()),
+        ]);
+        body.blocks[b0].terminator =
+            Some(Terminator::SwitchInt(Operand::Copy(x), vec![(1, b1)], b2));
+        body.blocks.add_edge(b0, b1, ControlFlow::Conditional(true));
+        body.blocks
+            .add_edge(b0, b2, ControlFlow::Conditional(false));
+        body.blocks[b1].terminator = Some(Terminator::Return(None));
+        body.blocks[b2].terminator = Some(Terminator::Return(Some(Operand::Copy(x))));
+        assert!(SccpPass.run(&mut body));
+    }
 }

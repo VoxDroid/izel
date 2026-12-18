@@ -2081,4 +2081,24 @@ mod tests {
         let build_err = parse_command(&["build".to_string(), "--unknown".to_string()]).unwrap_err();
         assert!(build_err.contains("[--incremental]"), "err: {}", build_err);
     }
+
+    #[test]
+    fn test_v0292_pm_bench_args_and_invalid_project_name() {
+        assert!(parse_command(&["bench".into(), "--iters".into()]).is_err());
+        assert!(parse_command(&["bench".into(), "--iters".into(), "abc".into()]).is_err());
+        assert!(parse_command(&["bench".into(), "--iters".into(), "0".into()]).is_err());
+        assert!(parse_command(&["bench".into(), "--warmup".into()]).is_err());
+        assert!(parse_command(&["bench".into(), "--warmup".into(), "xyz".into()]).is_err());
+        assert!(parse_command(&[
+            "bench".into(),
+            "filt".into(),
+            "--iters".into(),
+            "5".into(),
+            "--warmup".into(),
+            "2".into(),
+            "--json".into(),
+        ])
+        .is_ok());
+        assert!(create_project("../bad_name", NewProjectKind::Bin).is_err());
+    }
 }
