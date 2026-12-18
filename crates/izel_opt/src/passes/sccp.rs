@@ -2,7 +2,7 @@ use std::collections::{HashMap, HashSet};
 
 use crate::pass::Pass;
 use izel_mir::{
-    BinOp, BlockId, Constant, ControlFlow, Instruction, Local, MirBody, Operand, Rvalue,
+    BinOp, BlockId, Constant, ControlFlow, Instruction, Local, LocalData, MirBody, Operand, Rvalue,
     Terminator, UnOp,
 };
 
@@ -33,7 +33,7 @@ impl Lattice {
 ///
 /// Combines lattice-based constant propagation across single-definition (SSA) locals,
 /// `Phi` nodes, and conditional `SwitchInt` branches in a single fixed-point analysis:
-/// - Function parameters (`1..=arg_count`), address-taken locals (`Rvalue::Ref`),
+/// - Function parameters (`0..arg_count`), address-taken locals (`Rvalue::Ref`),
 ///   `Call` destinations, and multi-definition locals are conservatively `Overdefined`.
 /// - `Phi` nodes only merge values from **executable** incoming CFG edges.
 /// - Constant `SwitchInt` discriminants fold to `Terminator::Goto(target)` and prune
@@ -45,8 +45,8 @@ impl SccpPass {
         let mut non_ssa = HashSet::new();
         let mut def_counts: HashMap<Local, usize> = HashMap::new();
 
-        // Parameters 1..=arg_count enter with unknown runtime values.
-        for idx in 1..=body.arg_count {
+        // Parameters 0..arg_count enter with unknown runtime values.
+        for idx in 0..body.arg_count {
             non_ssa.insert(Local(idx));
         }
 
@@ -83,6 +83,25 @@ impl SccpPass {
     fn int_prim_info(body: &MirBody, local: Local) -> Option<(u32, bool)> {
         let data = body.locals.get(local.0)?;
         Some((data.int_bit_width()?, !data.is_unsigned_integer()))
+    }
+
+    fn local_types_compatible(locals: &[LocalData], src: Local, dst: Local) -> bool {
+        match (locals.get(src.0), locals.get(dst.0)) {
+            (Some(s), Some(d)) => s.ty == d.ty,
+            _ => false,
+        }
+    }
+
+    fn wrap_lattice_for_local(body: &MirBody, dst: Local, val: Lattice) -> Lattice {
+        match val {
+            Lattice::Const(ConstVal::Int(v)) => match Self::int_prim_info(body, dst) {
+                Some((bits, signed)) => {
+                    Lattice::Const(ConstVal::Int(Self::wrap_int(v, bits, signed)))
+                }
+                None => Lattice::Overdefined,
+            },
+            other => other,
+        }
     }
 
     fn wrap_int(v: i128, bits: u32, signed: bool) -> i128 {
@@ -154,6 +173,7 @@ impl SccpPass {
         body: &MirBody,
         dst: Local,
         lhs_op: &Operand,
+        rhs_op: &Operand,
     ) -> Lattice {
         if matches!(lhs, Lattice::Overdefined) || matches!(rhs, Lattice::Overdefined) {
             return Lattice::Overdefined;
@@ -172,14 +192,23 @@ impl SccpPass {
                 _ => Lattice::Overdefined,
             },
             (ConstVal::Int(a), ConstVal::Int(b)) => {
-                // For comparisons, infer width/signedness from lhs local if available, else default i32.
+                // For comparisons, infer width/signedness from typed local operands (never truncating
+                // wider/unsigned values to i32); if both are raw constants, compare directly as i128.
                 let (bits, signed) = match op {
                     BinOp::Eq | BinOp::Ne | BinOp::Lt | BinOp::Le | BinOp::Gt | BinOp::Ge => {
-                        match lhs_op {
-                            Operand::Copy(l) | Operand::Move(l) => {
-                                Self::int_prim_info(body, *l).unwrap_or((32, true))
-                            }
-                            _ => (32, true),
+                        let l_info = match lhs_op {
+                            Operand::Copy(l) | Operand::Move(l) => Self::int_prim_info(body, *l),
+                            _ => None,
+                        };
+                        let r_info = match rhs_op {
+                            Operand::Copy(r) | Operand::Move(r) => Self::int_prim_info(body, *r),
+                            _ => None,
+                        };
+                        match (l_info, r_info) {
+                            (Some(li), Some(ri)) if li == ri => li,
+                            (Some(_), Some(_)) => return Lattice::Overdefined,
+                            (Some(info), None) | (None, Some(info)) => info,
+                            (None, None) => (128, true),
                         }
                     }
                     _ => match Self::int_prim_info(body, dst) {
@@ -281,10 +310,11 @@ impl SccpPass {
         }
     }
 
-    fn const_to_switch_key(c: ConstVal) -> u128 {
+    fn const_to_switch_key(c: ConstVal) -> Option<u128> {
         match c {
-            ConstVal::Bool(b) => u128::from(b),
-            ConstVal::Int(v) => v as u128,
+            ConstVal::Bool(b) => Some(u128::from(b)),
+            ConstVal::Int(v) if v >= 0 => Some(v as u128),
+            ConstVal::Int(_) => None,
         }
     }
 
@@ -327,7 +357,8 @@ impl Pass<MirBody> for SccpPass {
         reachable_blocks.insert(body.entry);
 
         // Fixed-point propagation over reachable blocks, executable edges, and SSA lattice values.
-        const MAX_ITERS: usize = 64;
+        const MAX_ITERS: usize = 256;
+        let mut converged = false;
         for _ in 0..MAX_ITERS {
             let mut iter_changed = false;
             let current_blocks: Vec<BlockId> = reachable_blocks.iter().copied().collect();
@@ -343,10 +374,16 @@ impl Pass<MirBody> for SccpPass {
                             let mut val = Lattice::Top;
                             for (pred, src) in incoming {
                                 if exec_edges.contains(&(*pred, bid)) {
-                                    let src_val = *lattice.get(src).unwrap_or(&Lattice::Top);
+                                    let src_val =
+                                        if Self::local_types_compatible(&body.locals, *src, *dst) {
+                                            *lattice.get(src).unwrap_or(&Lattice::Top)
+                                        } else {
+                                            Lattice::Overdefined
+                                        };
                                     val = val.meet(src_val);
                                 }
                             }
+                            let val = Self::wrap_lattice_for_local(body, *dst, val);
                             let prev = *lattice.get(dst).unwrap_or(&Lattice::Top);
                             let next = prev.meet(val);
                             if next != prev {
@@ -359,7 +396,22 @@ impl Pass<MirBody> for SccpPass {
                                 continue;
                             }
                             let val = match rv {
-                                Rvalue::Use(op) => Self::eval_operand(op, &lattice),
+                                Rvalue::Use(op) => match op {
+                                    Operand::Copy(src) | Operand::Move(src)
+                                        if !Self::local_types_compatible(
+                                            &body.locals,
+                                            *src,
+                                            *dst,
+                                        ) =>
+                                    {
+                                        Lattice::Overdefined
+                                    }
+                                    _ => Self::wrap_lattice_for_local(
+                                        body,
+                                        *dst,
+                                        Self::eval_operand(op, &lattice),
+                                    ),
+                                },
                                 Rvalue::Unary(op, inner) => {
                                     let iv = Self::eval_operand(inner, &lattice);
                                     Self::eval_unary(*op, iv, body, *dst)
@@ -367,7 +419,7 @@ impl Pass<MirBody> for SccpPass {
                                 Rvalue::Binary(op, lhs, rhs) => {
                                     let lv = Self::eval_operand(lhs, &lattice);
                                     let rv = Self::eval_operand(rhs, &lattice);
-                                    Self::eval_binary(*op, lv, rv, body, *dst, lhs)
+                                    Self::eval_binary(*op, lv, rv, body, *dst, lhs, rhs)
                                 }
                                 Rvalue::Ref(_, _) => Lattice::Overdefined,
                             };
@@ -396,17 +448,33 @@ impl Pass<MirBody> for SccpPass {
                         Terminator::SwitchInt(discr, targets, otherwise) => {
                             match Self::eval_operand(discr, &lattice) {
                                 Lattice::Const(c) => {
-                                    let key = Self::const_to_switch_key(c);
-                                    let chosen = targets
-                                        .iter()
-                                        .find(|(v, _)| *v == key)
-                                        .map(|(_, t)| *t)
-                                        .unwrap_or(*otherwise);
-                                    if exec_edges.insert((bid, chosen)) {
-                                        iter_changed = true;
-                                    }
-                                    if reachable_blocks.insert(chosen) {
-                                        iter_changed = true;
+                                    if let Some(key) = Self::const_to_switch_key(c) {
+                                        let chosen = targets
+                                            .iter()
+                                            .find(|(v, _)| *v == key)
+                                            .map(|(_, t)| *t)
+                                            .unwrap_or(*otherwise);
+                                        if exec_edges.insert((bid, chosen)) {
+                                            iter_changed = true;
+                                        }
+                                        if reachable_blocks.insert(chosen) {
+                                            iter_changed = true;
+                                        }
+                                    } else {
+                                        for (_, t) in targets {
+                                            if exec_edges.insert((bid, *t)) {
+                                                iter_changed = true;
+                                            }
+                                            if reachable_blocks.insert(*t) {
+                                                iter_changed = true;
+                                            }
+                                        }
+                                        if exec_edges.insert((bid, *otherwise)) {
+                                            iter_changed = true;
+                                        }
+                                        if reachable_blocks.insert(*otherwise) {
+                                            iter_changed = true;
+                                        }
                                     }
                                 }
                                 Lattice::Overdefined => {
@@ -434,8 +502,12 @@ impl Pass<MirBody> for SccpPass {
             }
 
             if !iter_changed {
+                converged = true;
                 break;
             }
+        }
+        if !converged {
+            return false;
         }
 
         // Conservative safety check: if any reachable SwitchInt still has a Top discriminant
@@ -458,6 +530,19 @@ impl Pass<MirBody> for SccpPass {
         let reachable_list: Vec<BlockId> = reachable_blocks.iter().copied().collect();
 
         for bid in reachable_list {
+            let mut phi_defs: HashSet<Local> = HashSet::new();
+            let mut phi_uses: HashSet<Local> = HashSet::new();
+            for inst in &body.blocks[bid].instructions {
+                if let Instruction::Phi(dst, incoming) = inst {
+                    phi_defs.insert(*dst);
+                    for (pred, src) in incoming {
+                        if exec_edges.contains(&(*pred, bid)) {
+                            phi_uses.insert(*src);
+                        }
+                    }
+                }
+            }
+
             let insts = &mut body.blocks[bid].instructions;
             for inst in insts.iter_mut() {
                 match inst {
@@ -467,14 +552,21 @@ impl Pass<MirBody> for SccpPass {
                         if incoming.len() != orig_len {
                             changed = true;
                         }
+                        if phi_uses.contains(dst) {
+                            continue;
+                        }
                         if incoming.len() == 1 {
                             let src = incoming[0].1;
-                            let replacement = match lattice.get(&src) {
-                                Some(Lattice::Const(c)) => Self::const_to_operand(*c),
-                                _ => Operand::Copy(src),
-                            };
-                            *inst = Instruction::Assign(*dst, Rvalue::Use(replacement));
-                            changed = true;
+                            if !phi_defs.contains(&src)
+                                && Self::local_types_compatible(&body.locals, src, *dst)
+                            {
+                                let replacement = match lattice.get(&src) {
+                                    Some(Lattice::Const(c)) => Self::const_to_operand(*c),
+                                    _ => Operand::Copy(src),
+                                };
+                                *inst = Instruction::Assign(*dst, Rvalue::Use(replacement));
+                                changed = true;
+                            }
                         } else if let Some(Lattice::Const(c)) = lattice.get(dst) {
                             *inst =
                                 Instruction::Assign(*dst, Rvalue::Use(Self::const_to_operand(*c)));
@@ -530,15 +622,16 @@ impl Pass<MirBody> for SccpPass {
                 match term {
                     Terminator::SwitchInt(discr, targets, otherwise) => {
                         if let Lattice::Const(c) = Self::eval_operand(discr, &lattice) {
-                            let key = Self::const_to_switch_key(c);
-                            let chosen = targets
-                                .iter()
-                                .find(|(v, _)| *v == key)
-                                .map(|(_, t)| *t)
-                                .unwrap_or(*otherwise);
-                            *term = Terminator::Goto(chosen);
-                            fold_target = Some(chosen);
-                            changed = true;
+                            if let Some(key) = Self::const_to_switch_key(c) {
+                                let chosen = targets
+                                    .iter()
+                                    .find(|(v, _)| *v == key)
+                                    .map(|(_, t)| *t)
+                                    .unwrap_or(*otherwise);
+                                *term = Terminator::Goto(chosen);
+                                fold_target = Some(chosen);
+                                changed = true;
+                            }
                         } else if Self::substitute_operand(discr, &lattice) {
                             changed = true;
                         }
@@ -668,8 +761,8 @@ mod tests {
     fn sccp_preserves_parameter_and_addr_taken_and_conflicting_phi() {
         let mut body = MirBody::new();
         body.arg_count = 1;
-        body.locals.push(i32_local("ret")); // 0
-        body.locals.push(i32_local("param")); // 1 (arg)
+        body.locals.push(i32_local("param")); // 0 (arg)
+        body.locals.push(i32_local("ret")); // 1
         body.locals.push(i32_local("a")); // 2
         body.locals.push(i32_local("b")); // 3
         body.locals.push(i32_local("merged")); // 4
@@ -697,15 +790,15 @@ mod tests {
                 Instruction::Assign(Local(5), Rvalue::Use(Operand::Constant(Constant::Int(7)))),
                 Instruction::Assign(Local(6), Rvalue::Ref(Local(5), true)),
                 Instruction::Assign(
-                    Local(0),
+                    Local(1),
                     Rvalue::Binary(BinOp::Add, Operand::Copy(Local(4)), Operand::Copy(Local(5))),
                 ),
             ],
-            terminator: Some(Terminator::Return(Some(Operand::Copy(Local(0))))),
+            terminator: Some(Terminator::Return(Some(Operand::Copy(Local(1))))),
         });
 
         body.blocks[entry].terminator = Some(Terminator::SwitchInt(
-            Operand::Copy(Local(1)),
+            Operand::Copy(Local(0)),
             vec![(0, else_bb)],
             then_bb,
         ));
@@ -724,7 +817,7 @@ mod tests {
         assert!(!SccpPass.run(&mut body));
         assert!(matches!(
             body.blocks[entry].terminator,
-            Some(Terminator::SwitchInt(Operand::Copy(Local(1)), _, _))
+            Some(Terminator::SwitchInt(Operand::Copy(Local(0)), _, _))
         ));
         assert!(matches!(
             body.blocks[join_bb].instructions[0],
@@ -749,5 +842,63 @@ mod tests {
         body.blocks[entry].terminator = Some(Terminator::Return(Some(Operand::Copy(Local(1)))));
 
         assert!(!SccpPass.run(&mut body));
+    }
+
+    #[test]
+    fn sccp_respects_unsigned_comparison_and_parallel_phi_guards() {
+        let mut body = MirBody::new();
+        body.locals.push(LocalData {
+            name: "u".to_string(),
+            ty: Type::Prim(PrimType::U32),
+        });
+        body.locals.push(bool_local("cmp"));
+        let entry = body.entry;
+        body.blocks[entry].instructions.push(Instruction::Assign(
+            Local(0),
+            Rvalue::Use(Operand::Constant(Constant::Int(0x8000_0000))),
+        ));
+        body.blocks[entry].instructions.push(Instruction::Assign(
+            Local(1),
+            Rvalue::Binary(
+                BinOp::Lt,
+                Operand::Constant(Constant::Int(0)),
+                Operand::Copy(Local(0)),
+            ),
+        ));
+        body.blocks[entry].terminator = Some(Terminator::Return(Some(Operand::Copy(Local(1)))));
+
+        assert!(SccpPass.run(&mut body));
+        assert!(matches!(
+            body.blocks[entry].terminator,
+            Some(Terminator::Return(Some(Operand::Constant(Constant::Bool(
+                true
+            )))))
+        ));
+
+        let mut pbody = MirBody::new();
+        pbody.arg_count = 1;
+        pbody.locals.push(i32_local("arg"));
+        pbody.locals.push(i32_local("a"));
+        pbody.locals.push(i32_local("b"));
+        let e = pbody.entry;
+        let j = pbody.blocks.add_node(BasicBlock {
+            instructions: vec![
+                Instruction::Phi(Local(1), vec![(e, Local(0))]),
+                Instruction::Phi(Local(2), vec![(e, Local(1))]),
+            ],
+            terminator: Some(Terminator::Return(Some(Operand::Copy(Local(2))))),
+        });
+        pbody.blocks[e].terminator = Some(Terminator::Goto(j));
+        pbody.blocks.add_edge(e, j, ControlFlow::Unconditional);
+
+        assert!(!SccpPass.run(&mut pbody));
+        assert!(matches!(
+            pbody.blocks[j].instructions[0],
+            Instruction::Phi(Local(1), _)
+        ));
+        assert!(matches!(
+            pbody.blocks[j].instructions[1],
+            Instruction::Phi(Local(2), _)
+        ));
     }
 }

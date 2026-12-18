@@ -121,8 +121,8 @@ forge datetime_weekday(year: int, month: int, day: int) -> int {
     give w;
 }
 
-// Validate ISO-8601 / RFC 3339 date (`YYYY-MM-DD`) or date-time
-// (`YYYY-MM-DD(T|t| )HH:MM:SS(.frac)?(Z|z|+HH:MM|-HH:MM)`).
+// Validate ISO-8601 / POSIX-compatible RFC 3339 date (`YYYY-MM-DD`) or date-time
+// (`YYYY-MM-DD(T|t| )HH:MM:SS(.frac{1..9})?(Z|z|+HH:MM|-HH:MM)`, seconds `00..59`).
 forge datetime_is_valid(s: str) -> bool {
     let n = dt_str_len(s);
     given n < 10 {
@@ -240,8 +240,13 @@ forge datetime_tz_offset_mins(s: str) -> int {
     give mins;
 }
 
-// Widen a bounded `int` (`i32`) to `i64` without relying on implicit coercion.
+// Widen any `int` (`i32`, including `i32::MIN`) to `i64` without relying on implicit coercion.
 forge dt_i32_to_i64(v: int) -> i64 {
+    given v == -2147483647 - 1 {
+        let zero: i64 = 0;
+        let min_mag: i64 = 2147483648;
+        give zero - min_mag;
+    }
     let ~neg = false;
     let ~u = v;
     given u < 0 {

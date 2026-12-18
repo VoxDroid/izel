@@ -1036,7 +1036,18 @@ impl Backend {
                                     }
                                     break;
                                 }
-                                TokenKind::Semicolon | TokenKind::Forge => {
+                                TokenKind::Semicolon
+                                | TokenKind::Forge
+                                | TokenKind::Shape
+                                | TokenKind::Scroll
+                                | TokenKind::Weave
+                                | TokenKind::Impl
+                                | TokenKind::Ward
+                                | TokenKind::Dual
+                                | TokenKind::Draw
+                                | TokenKind::Bridge
+                                | TokenKind::Echo
+                                | TokenKind::Macro => {
                                     break;
                                 }
                                 _ => j += 1,
@@ -1085,6 +1096,9 @@ impl Backend {
         for idx in 0..tokens.len().saturating_sub(1) {
             if tokens[idx].kind == TokenKind::Ident && tokens[idx + 1].kind == TokenKind::OpenParen
             {
+                if idx > 0 && matches!(tokens[idx - 1].kind, TokenKind::Forge | TokenKind::Dot) {
+                    continue;
+                }
                 let lo = body_lo + tokens[idx].span.lo.0 as usize;
                 let hi = body_lo + tokens[idx].span.hi.0 as usize;
                 calls.push((source[lo..hi].to_string(), lo, hi));
@@ -3934,6 +3948,14 @@ impl LanguageServer for Backend {
         let Some(source) = self.get_document(&uri).await else {
             return Ok(None);
         };
+        let line_utf16_len = source
+            .lines()
+            .nth(pos.line as usize)
+            .map(|l| l.encode_utf16().count() as u32)
+            .unwrap_or(0);
+        if pos.character > line_utf16_len {
+            return Ok(None);
+        }
         let byte_off = Self::position_to_byte(&source, pos);
         let mut lexer = Lexer::new(&source, izel_span::SourceId(0));
         let mut target_name = None;
@@ -3955,19 +3977,31 @@ impl LanguageServer for Backend {
             return Ok(None);
         };
 
-        let docs = self.collect_all_documents(Some(&uri)).await;
-        let mut items = Vec::new();
+        let mut docs = self.collect_all_documents(Some(&uri)).await;
+        docs.sort_by(|a, b| a.0.as_str().cmp(b.0.as_str()));
+        let mut local_items = Vec::new();
+        let mut workspace_items = Vec::new();
         for (doc_uri, doc_src) in &docs {
             for (name, name_lo, name_hi, decl_lo, decl_hi, _, _) in
                 Self::extract_forge_spans(doc_src)
             {
                 if name == target_name {
-                    items.push(Self::make_call_hierarchy_item(
+                    let item = Self::make_call_hierarchy_item(
                         doc_uri, doc_src, &name, name_lo, name_hi, decl_lo, decl_hi,
-                    ));
+                    );
+                    if doc_uri == &uri {
+                        local_items.push(item);
+                    } else {
+                        workspace_items.push(item);
+                    }
                 }
             }
         }
+        let items = if !local_items.is_empty() {
+            local_items
+        } else {
+            workspace_items
+        };
         if items.is_empty() {
             Ok(None)
         } else {
@@ -3980,7 +4014,8 @@ impl LanguageServer for Backend {
         params: CallHierarchyIncomingCallsParams,
     ) -> Result<Option<Vec<CallHierarchyIncomingCall>>> {
         let target_name = params.item.name;
-        let docs = self.collect_all_documents(Some(&params.item.uri)).await;
+        let mut docs = self.collect_all_documents(Some(&params.item.uri)).await;
+        docs.sort_by(|a, b| a.0.as_str().cmp(b.0.as_str()));
         let mut incoming = Vec::new();
 
         for (doc_uri, doc_src) in &docs {
@@ -4019,7 +4054,13 @@ impl LanguageServer for Backend {
     ) -> Result<Option<Vec<CallHierarchyOutgoingCall>>> {
         let caller_uri = params.item.uri;
         let caller_name = params.item.name;
-        let docs = self.collect_all_documents(Some(&caller_uri)).await;
+        let caller_sel = params.item.selection_range;
+        let mut docs = self.collect_all_documents(Some(&caller_uri)).await;
+        docs.sort_by(|a, b| {
+            (a.0 != caller_uri)
+                .cmp(&(b.0 != caller_uri))
+                .then_with(|| a.0.as_str().cmp(b.0.as_str()))
+        });
 
         let Some((_, caller_src)) = docs.iter().find(|(u, _)| *u == caller_uri) else {
             return Ok(Some(Vec::new()));
@@ -4038,20 +4079,30 @@ impl LanguageServer for Backend {
             }
         }
 
+        let caller_spans = Self::extract_forge_spans(caller_src);
+        let matched_caller = caller_spans
+            .iter()
+            .find(|(name, name_lo, name_hi, _, _, _, _)| {
+                name == &caller_name
+                    && Self::range_from_bytes(caller_src, *name_lo, *name_hi) == caller_sel
+            })
+            .or_else(|| {
+                caller_spans
+                    .iter()
+                    .find(|(name, _, _, _, _, _, _)| name == &caller_name)
+            });
+
         let mut grouped: HashMap<String, Vec<Range>> = HashMap::new();
         let mut order: Vec<String> = Vec::new();
-        for (name, _, _, _, _, body_lo, body_hi) in Self::extract_forge_spans(caller_src) {
-            if name == caller_name {
-                for (callee, lo, hi) in Self::collect_calls_in_span(caller_src, body_lo, body_hi) {
-                    if decl_map.contains_key(&callee) {
-                        let entry = grouped.entry(callee.clone()).or_insert_with(|| {
-                            order.push(callee);
-                            Vec::new()
-                        });
-                        entry.push(Self::range_from_bytes(caller_src, lo, hi));
-                    }
+        if let Some((_, _, _, _, _, body_lo, body_hi)) = matched_caller {
+            for (callee, lo, hi) in Self::collect_calls_in_span(caller_src, *body_lo, *body_hi) {
+                if decl_map.contains_key(&callee) {
+                    let entry = grouped.entry(callee.clone()).or_insert_with(|| {
+                        order.push(callee);
+                        Vec::new()
+                    });
+                    entry.push(Self::range_from_bytes(caller_src, lo, hi));
                 }
-                break;
             }
         }
 
@@ -4087,7 +4138,8 @@ impl LanguageServer for Backend {
                 Self::resolve_std_module_path(&roots, Some(&uri), mod_name)
             } else if let Ok(file_path) = uri.to_file_path() {
                 file_path.parent().and_then(|dir| {
-                    let candidate = dir.join(format!("{mod_path}.iz"));
+                    let stem = mod_path.strip_suffix(".iz").unwrap_or(&mod_path);
+                    let candidate = dir.join(format!("{stem}.iz"));
                     if candidate.is_file() {
                         Some(candidate)
                     } else {
