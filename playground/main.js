@@ -251,6 +251,32 @@ forge main() -> int {
     println(sha256_matches_hex("abc", "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"))
     give 0
 }`,
+  std_args: `draw std/io
+draw std/args
+
+forge main() -> int {
+    println_int(args_count())
+    println(args_program())
+    println(args_has_flag("--mode"))
+    println_int(args_find_flag("--mode"))
+    println_int(args_positional_count())
+    give 0
+}
+`,
+  std_process: `draw std/io
+draw std/process
+
+forge main() -> int {
+    println_int(proc_pid())
+    println(proc_is_ok(0))
+    println(proc_is_error(1))
+    println(proc_is_signaled(137))
+    println_int(proc_signal_num(137))
+    println(proc_run_ok("true"))
+    println_int(proc_run("false"))
+    give 0
+}
+`,
 };
 
 function formatResult(res) {
@@ -299,7 +325,7 @@ async function loadPlayground() {
 
   const params = new URLSearchParams(window.location.search);
   const initialPreset = params.get("preset");
-  if (initialPreset && PRESETS[initialPreset]) {
+  if (initialPreset && Object.prototype.hasOwnProperty.call(PRESETS, initialPreset)) {
     preset.value = initialPreset;
     source.value = PRESETS[initialPreset];
   }
