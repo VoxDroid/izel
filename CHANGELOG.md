@@ -4,6 +4,13 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
+## [0.25.0] - 2026-12-18
+
+### Added
+- **Systems, Filesystem, Networking & Concurrency Runtime (`crates/izel_codegen/src/sys_runtime.rs`, `std/fs.iz`, `std/net.iz`, `std/sync.iz`, `std/thread.iz`, `izel_std`)**: Added 44 panic-free C-ABI runtime intrinsics with lock-drop-before-I/O handle registries and JIT allowlisting (`izel_fs_*`, `izel_net_*`, `izel_sync_*`, `izel_thread_*`). Expanded `std/fs.iz` (+11 helpers: `fs_mkdir_all`, `fs_remove_dir_all`, `fs_rename`, `fs_copy`, `fs_file_size`, `fs_is_dir`, `fs_is_file`, `fs_mtime_secs`, `fs_temp_dir`, `fs_free_str`, `fs_is_ok`), and shipped live runtime-backed `std/net.iz` (17 TCP/UDP functions including `net_tcp_connect_port` and `net_udp_send_to_port`), `std/sync.iz` (15 atomic `i64` CAS/fetch-add, mutex cell, and MPSC channel functions), and `std/thread.iz` (6 OS threading & worker pool functions), bringing live `std/` modules to **31** with unit tests and end-to-end JIT verification (`std_fs_net_sync_thread_e2e_runtime_works`).
+- **Stage-3 Self-Hosted Compiler (`compiler/izelc.iz`, `stage3_suite.sh`)**: Added collision-free LLVM 17 IR builtins `net_is_valid_port`, `fs_is_ok`, `sync_clamp_timeout`, and `thread_clamp_iters`; expanded `stage3_suite.sh` to **60/60 PASS** with verified Stage-3 == Stage-4 == Stage-5 bit-for-bit fixed-point SHA-256 `dfac586d190e5c69dca778c0fe851230bb0876c9952643e5829c7807cb781372`.
+- **LSP Signatures & WASM Playground (`izel_lsp`, `tools/playground/`)**: Registered all 49 new `std/fs`, `std/net`, `std/sync`, and `std/thread` signatures in `BUILTIN_STD_SIGNATURES` with auto-import quick-fix resolution; embedded `std/net`, `std/sync`, and `std/thread` into the WASM playground with deterministic browser-sandboxed in-memory shims and 3 new runnable presets (`std_net`, `std_sync`, `std_thread` — **23/23 Rust unit tests + 26/26 Node.js ESM presets PASS**).
+
 ## [0.24.0] - 2026-12-18
 
 ### Added

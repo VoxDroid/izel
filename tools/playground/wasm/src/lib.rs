@@ -1,4 +1,4 @@
-use std::collections::HashMap;
+use std::collections::{HashMap, VecDeque};
 
 use izel_parser::ast::{
     self, BinaryOp, Block, Expr, Item, Literal, Module, Pattern, Stmt, Type, UnaryOp,
@@ -26,6 +26,9 @@ const STD_REGEX_SRC: &str = include_str!("../../../../std/regex.iz");
 const STD_CRYPTO_SRC: &str = include_str!("../../../../std/crypto.iz");
 const STD_ARGS_SRC: &str = include_str!("../../../../std/args.iz");
 const STD_PROCESS_SRC: &str = include_str!("../../../../std/process.iz");
+const STD_NET_SRC: &str = include_str!("../../../../std/net.iz");
+const STD_SYNC_SRC: &str = include_str!("../../../../std/sync.iz");
+const STD_THREAD_SRC: &str = include_str!("../../../../std/thread.iz");
 
 #[derive(Debug, Clone, PartialEq)]
 enum Value {
@@ -235,6 +238,13 @@ struct Evaluator {
     steps: usize,
     depth: usize,
     int_width: IntWidth,
+    next_handle: i128,
+    atomics: HashMap<i128, i128>,
+    mutexes: HashMap<i128, i128>,
+    channels: HashMap<i128, VecDeque<i128>>,
+    threads: HashMap<i128, i128>,
+    net_ports: HashMap<i128, i128>,
+    net_bufs: HashMap<i128, VecDeque<String>>,
 }
 
 impl Evaluator {
@@ -249,6 +259,13 @@ impl Evaluator {
             steps: 0,
             depth: 0,
             int_width: IntWidth::I32,
+            next_handle: 1,
+            atomics: HashMap::new(),
+            mutexes: HashMap::new(),
+            channels: HashMap::new(),
+            threads: HashMap::new(),
+            net_ports: HashMap::new(),
+            net_bufs: HashMap::new(),
         };
         eval.register_items(&module.items, None);
         eval
@@ -1074,6 +1091,477 @@ impl Evaluator {
                 };
                 return Ok(ControlFlow::Value(Value::Int(code)));
             }
+            "net_raw_tcp_listen" => {
+                let addr = match eval_args.first() {
+                    Some(Value::Str(s)) => s.trim(),
+                    _ => "",
+                };
+                if addr.is_empty() || !addr.contains(':') {
+                    return Ok(ControlFlow::Value(Value::Int(-1)));
+                }
+                let h = self.next_handle;
+                self.next_handle += 1;
+                let port = addr
+                    .rsplit(':')
+                    .next()
+                    .and_then(|p| p.parse::<i128>().ok())
+                    .filter(|p| (1..=65535).contains(p))
+                    .unwrap_or(40000 + (h % 20000));
+                self.net_ports.insert(h, port);
+                self.net_bufs.insert(h, VecDeque::new());
+                return Ok(ControlFlow::Value(Value::Int(h)));
+            }
+            "net_raw_tcp_local_port" | "net_raw_udp_local_port" => {
+                let h = eval_args
+                    .first()
+                    .map(|v| v.as_int())
+                    .transpose()?
+                    .unwrap_or(-1);
+                let port = self.net_ports.get(&h).copied().unwrap_or(-1);
+                return Ok(ControlFlow::Value(Value::Int(port)));
+            }
+            "net_raw_tcp_accept" => {
+                let h = eval_args
+                    .first()
+                    .map(|v| v.as_int())
+                    .transpose()?
+                    .unwrap_or(-1);
+                if !self.net_ports.contains_key(&h) {
+                    return Ok(ControlFlow::Value(Value::Int(-1)));
+                }
+                let s = self.next_handle;
+                self.next_handle += 1;
+                self.net_bufs.insert(s, VecDeque::new());
+                return Ok(ControlFlow::Value(Value::Int(s)));
+            }
+            "net_raw_tcp_connect" => {
+                let addr = match eval_args.first() {
+                    Some(Value::Str(s)) => s.trim(),
+                    _ => "",
+                };
+                if addr.is_empty() || !addr.contains(':') {
+                    return Ok(ControlFlow::Value(Value::Int(-1)));
+                }
+                let s = self.next_handle;
+                self.next_handle += 1;
+                self.net_bufs.insert(s, VecDeque::new());
+                return Ok(ControlFlow::Value(Value::Int(s)));
+            }
+            "net_raw_tcp_connect_port" => {
+                let host = match eval_args.first() {
+                    Some(Value::Str(s)) => s.trim(),
+                    _ => "",
+                };
+                let port = eval_args
+                    .get(1)
+                    .map(|v| v.as_int())
+                    .transpose()?
+                    .unwrap_or(-1);
+                if host.is_empty() || !(1..=65535).contains(&port) {
+                    return Ok(ControlFlow::Value(Value::Int(-1)));
+                }
+                let s = self.next_handle;
+                self.next_handle += 1;
+                self.net_bufs.insert(s, VecDeque::new());
+                return Ok(ControlFlow::Value(Value::Int(s)));
+            }
+            "net_raw_tcp_write" => {
+                let h = eval_args
+                    .first()
+                    .map(|v| v.as_int())
+                    .transpose()?
+                    .unwrap_or(-1);
+                let data = match eval_args.get(1) {
+                    Some(Value::Str(s)) => s.clone(),
+                    _ => return Ok(ControlFlow::Value(Value::Int(-1))),
+                };
+                if let Some(q) = self.net_bufs.get_mut(&h) {
+                    let len = data.len() as i128;
+                    q.push_back(data);
+                    return Ok(ControlFlow::Value(Value::Int(len)));
+                }
+                return Ok(ControlFlow::Value(Value::Int(-1)));
+            }
+            "net_raw_tcp_read" | "net_raw_udp_recv" => {
+                let h = eval_args
+                    .first()
+                    .map(|v| v.as_int())
+                    .transpose()?
+                    .unwrap_or(-1);
+                let max_bytes = eval_args
+                    .get(1)
+                    .map(|v| v.as_int())
+                    .transpose()?
+                    .unwrap_or(0);
+                let cap = usize::try_from(max_bytes).unwrap_or(0).min(65536);
+                let msg = self
+                    .net_bufs
+                    .get_mut(&h)
+                    .and_then(|q| q.pop_front())
+                    .unwrap_or_default();
+                let out: String = msg.chars().take(cap).collect();
+                return Ok(ControlFlow::Value(Value::Str(out)));
+            }
+            "net_raw_tcp_close" | "net_raw_udp_close" => {
+                let h = eval_args
+                    .first()
+                    .map(|v| v.as_int())
+                    .transpose()?
+                    .unwrap_or(-1);
+                let removed_p = self.net_ports.remove(&h).is_some();
+                let removed_b = self.net_bufs.remove(&h).is_some();
+                let rc = if removed_p || removed_b { 0 } else { -1 };
+                return Ok(ControlFlow::Value(Value::Int(rc)));
+            }
+            "net_raw_udp_bind" => {
+                let addr = match eval_args.first() {
+                    Some(Value::Str(s)) => s.trim(),
+                    _ => "",
+                };
+                if addr.is_empty() || !addr.contains(':') {
+                    return Ok(ControlFlow::Value(Value::Int(-1)));
+                }
+                let h = self.next_handle;
+                self.next_handle += 1;
+                let port = addr
+                    .rsplit(':')
+                    .next()
+                    .and_then(|p| p.parse::<i128>().ok())
+                    .filter(|p| (1..=65535).contains(p))
+                    .unwrap_or(50000 + (h % 15000));
+                self.net_ports.insert(h, port);
+                self.net_bufs.insert(h, VecDeque::new());
+                return Ok(ControlFlow::Value(Value::Int(h)));
+            }
+            "net_raw_udp_send_to" => {
+                let h = eval_args
+                    .first()
+                    .map(|v| v.as_int())
+                    .transpose()?
+                    .unwrap_or(-1);
+                let addr = match eval_args.get(1) {
+                    Some(Value::Str(s)) => s.trim().to_string(),
+                    _ => return Ok(ControlFlow::Value(Value::Int(-1))),
+                };
+                let data = match eval_args.get(2) {
+                    Some(Value::Str(s)) => s.clone(),
+                    _ => return Ok(ControlFlow::Value(Value::Int(-1))),
+                };
+                if !self.net_ports.contains_key(&h) {
+                    return Ok(ControlFlow::Value(Value::Int(-1)));
+                }
+                let target_port = addr.rsplit(':').next().and_then(|p| p.parse::<i128>().ok());
+                let target_h = target_port.and_then(|tp| {
+                    self.net_ports
+                        .iter()
+                        .find_map(|(&id, &p)| if p == tp { Some(id) } else { None })
+                });
+                let len = data.len() as i128;
+                if let Some(th) = target_h {
+                    if let Some(q) = self.net_bufs.get_mut(&th) {
+                        q.push_back(data);
+                    }
+                }
+                return Ok(ControlFlow::Value(Value::Int(len)));
+            }
+            "net_raw_udp_send_to_port" => {
+                let h = eval_args
+                    .first()
+                    .map(|v| v.as_int())
+                    .transpose()?
+                    .unwrap_or(-1);
+                let port = eval_args
+                    .get(2)
+                    .map(|v| v.as_int())
+                    .transpose()?
+                    .unwrap_or(-1);
+                let data = match eval_args.get(3) {
+                    Some(Value::Str(s)) => s.clone(),
+                    _ => return Ok(ControlFlow::Value(Value::Int(-1))),
+                };
+                if !self.net_ports.contains_key(&h) || !(1..=65535).contains(&port) {
+                    return Ok(ControlFlow::Value(Value::Int(-1)));
+                }
+                let target_h =
+                    self.net_ports
+                        .iter()
+                        .find_map(|(&id, &p)| if p == port { Some(id) } else { None });
+                let len = data.len() as i128;
+                if let Some(th) = target_h {
+                    if let Some(q) = self.net_bufs.get_mut(&th) {
+                        q.push_back(data);
+                    }
+                }
+                return Ok(ControlFlow::Value(Value::Int(len)));
+            }
+            "net_raw_free" => {
+                return Ok(ControlFlow::Value(Value::Nil));
+            }
+            "sync_raw_atomic_new" => {
+                let init = eval_args
+                    .first()
+                    .map(|v| v.as_int())
+                    .transpose()?
+                    .unwrap_or(0);
+                let h = self.next_handle;
+                self.next_handle += 1;
+                self.atomics.insert(h, init);
+                return Ok(ControlFlow::Value(Value::Int(h)));
+            }
+            "sync_raw_atomic_load" => {
+                let h = eval_args
+                    .first()
+                    .map(|v| v.as_int())
+                    .transpose()?
+                    .unwrap_or(-1);
+                let v = self.atomics.get(&h).copied().unwrap_or(0);
+                return Ok(ControlFlow::Value(Value::Int(v)));
+            }
+            "sync_raw_atomic_store" => {
+                let h = eval_args
+                    .first()
+                    .map(|v| v.as_int())
+                    .transpose()?
+                    .unwrap_or(-1);
+                let val = eval_args
+                    .get(1)
+                    .map(|v| v.as_int())
+                    .transpose()?
+                    .unwrap_or(0);
+                if let Some(slot) = self.atomics.get_mut(&h) {
+                    *slot = val;
+                    return Ok(ControlFlow::Value(Value::Int(0)));
+                }
+                return Ok(ControlFlow::Value(Value::Int(-1)));
+            }
+            "sync_raw_atomic_fetch_add" => {
+                let h = eval_args
+                    .first()
+                    .map(|v| v.as_int())
+                    .transpose()?
+                    .unwrap_or(-1);
+                let delta = eval_args
+                    .get(1)
+                    .map(|v| v.as_int())
+                    .transpose()?
+                    .unwrap_or(0);
+                if let Some(slot) = self.atomics.get_mut(&h) {
+                    let prev = *slot;
+                    *slot = prev.wrapping_add(delta);
+                    return Ok(ControlFlow::Value(Value::Int(prev)));
+                }
+                return Ok(ControlFlow::Value(Value::Int(0)));
+            }
+            "sync_raw_atomic_cas" => {
+                let h = eval_args
+                    .first()
+                    .map(|v| v.as_int())
+                    .transpose()?
+                    .unwrap_or(-1);
+                let expected = eval_args
+                    .get(1)
+                    .map(|v| v.as_int())
+                    .transpose()?
+                    .unwrap_or(0);
+                let desired = eval_args
+                    .get(2)
+                    .map(|v| v.as_int())
+                    .transpose()?
+                    .unwrap_or(0);
+                if let Some(slot) = self.atomics.get_mut(&h) {
+                    if *slot == expected {
+                        *slot = desired;
+                        return Ok(ControlFlow::Value(Value::Int(1)));
+                    }
+                    return Ok(ControlFlow::Value(Value::Int(0)));
+                }
+                return Ok(ControlFlow::Value(Value::Int(-1)));
+            }
+            "sync_raw_atomic_free" => {
+                let h = eval_args
+                    .first()
+                    .map(|v| v.as_int())
+                    .transpose()?
+                    .unwrap_or(-1);
+                let rc = if self.atomics.remove(&h).is_some() {
+                    0
+                } else {
+                    -1
+                };
+                return Ok(ControlFlow::Value(Value::Int(rc)));
+            }
+            "sync_raw_mutex_new" => {
+                let init = eval_args
+                    .first()
+                    .map(|v| v.as_int())
+                    .transpose()?
+                    .unwrap_or(0);
+                let h = self.next_handle;
+                self.next_handle += 1;
+                self.mutexes.insert(h, init);
+                return Ok(ControlFlow::Value(Value::Int(h)));
+            }
+            "sync_raw_mutex_get" => {
+                let h = eval_args
+                    .first()
+                    .map(|v| v.as_int())
+                    .transpose()?
+                    .unwrap_or(-1);
+                let v = self.mutexes.get(&h).copied().unwrap_or(0);
+                return Ok(ControlFlow::Value(Value::Int(v)));
+            }
+            "sync_raw_mutex_set" => {
+                let h = eval_args
+                    .first()
+                    .map(|v| v.as_int())
+                    .transpose()?
+                    .unwrap_or(-1);
+                let val = eval_args
+                    .get(1)
+                    .map(|v| v.as_int())
+                    .transpose()?
+                    .unwrap_or(0);
+                if let Some(slot) = self.mutexes.get_mut(&h) {
+                    *slot = val;
+                    return Ok(ControlFlow::Value(Value::Int(0)));
+                }
+                return Ok(ControlFlow::Value(Value::Int(-1)));
+            }
+            "sync_raw_mutex_add" => {
+                let h = eval_args
+                    .first()
+                    .map(|v| v.as_int())
+                    .transpose()?
+                    .unwrap_or(-1);
+                let delta = eval_args
+                    .get(1)
+                    .map(|v| v.as_int())
+                    .transpose()?
+                    .unwrap_or(0);
+                if let Some(slot) = self.mutexes.get_mut(&h) {
+                    *slot = slot.wrapping_add(delta);
+                    return Ok(ControlFlow::Value(Value::Int(*slot)));
+                }
+                return Ok(ControlFlow::Value(Value::Int(0)));
+            }
+            "sync_raw_mutex_free" => {
+                let h = eval_args
+                    .first()
+                    .map(|v| v.as_int())
+                    .transpose()?
+                    .unwrap_or(-1);
+                let rc = if self.mutexes.remove(&h).is_some() {
+                    0
+                } else {
+                    -1
+                };
+                return Ok(ControlFlow::Value(Value::Int(rc)));
+            }
+            "sync_raw_chan_new" => {
+                let h = self.next_handle;
+                self.next_handle += 1;
+                self.channels.insert(h, VecDeque::new());
+                return Ok(ControlFlow::Value(Value::Int(h)));
+            }
+            "sync_raw_chan_send" => {
+                let h = eval_args
+                    .first()
+                    .map(|v| v.as_int())
+                    .transpose()?
+                    .unwrap_or(-1);
+                let val = eval_args
+                    .get(1)
+                    .map(|v| v.as_int())
+                    .transpose()?
+                    .unwrap_or(0);
+                if let Some(q) = self.channels.get_mut(&h) {
+                    q.push_back(val);
+                    return Ok(ControlFlow::Value(Value::Int(0)));
+                }
+                return Ok(ControlFlow::Value(Value::Int(-1)));
+            }
+            "sync_raw_chan_recv" => {
+                let h = eval_args
+                    .first()
+                    .map(|v| v.as_int())
+                    .transpose()?
+                    .unwrap_or(-1);
+                let v = self
+                    .channels
+                    .get_mut(&h)
+                    .and_then(|q| q.pop_front())
+                    .unwrap_or(0);
+                return Ok(ControlFlow::Value(Value::Int(v)));
+            }
+            "sync_raw_chan_free" => {
+                let h = eval_args
+                    .first()
+                    .map(|v| v.as_int())
+                    .transpose()?
+                    .unwrap_or(-1);
+                let rc = if self.channels.remove(&h).is_some() {
+                    0
+                } else {
+                    -1
+                };
+                return Ok(ControlFlow::Value(Value::Int(rc)));
+            }
+            "thread_raw_available_parallelism" => {
+                return Ok(ControlFlow::Value(Value::Int(4)));
+            }
+            "thread_raw_current_id" => {
+                return Ok(ControlFlow::Value(Value::Int(1)));
+            }
+            "thread_raw_yield" => {
+                return Ok(ControlFlow::Value(Value::Nil));
+            }
+            "thread_raw_sleep_ms" => {
+                let ms = eval_args
+                    .first()
+                    .map(|v| v.as_int())
+                    .transpose()?
+                    .unwrap_or(-1);
+                let rc = if ms < 0 { -1 } else { 0 };
+                return Ok(ControlFlow::Value(Value::Int(rc)));
+            }
+            "thread_raw_spawn_add" => {
+                let atom_h = eval_args
+                    .first()
+                    .map(|v| v.as_int())
+                    .transpose()?
+                    .unwrap_or(-1);
+                let delta = eval_args
+                    .get(1)
+                    .map(|v| v.as_int())
+                    .transpose()?
+                    .unwrap_or(0);
+                let iters = eval_args
+                    .get(2)
+                    .map(|v| v.as_int())
+                    .transpose()?
+                    .unwrap_or(-1);
+                if !(0..=1_000_000).contains(&iters) {
+                    return Ok(ControlFlow::Value(Value::Int(-1)));
+                }
+                if let Some(slot) = self.atomics.get_mut(&atom_h) {
+                    *slot = slot.wrapping_add(delta.wrapping_mul(iters));
+                    let final_val = *slot;
+                    let th = self.next_handle;
+                    self.next_handle += 1;
+                    self.threads.insert(th, final_val);
+                    return Ok(ControlFlow::Value(Value::Int(th)));
+                }
+                return Ok(ControlFlow::Value(Value::Int(-1)));
+            }
+            "thread_raw_join" => {
+                let th = eval_args
+                    .first()
+                    .map(|v| v.as_int())
+                    .transpose()?
+                    .unwrap_or(-1);
+                let v = self.threads.remove(&th).unwrap_or(0);
+                return Ok(ControlFlow::Value(Value::Int(v)));
+            }
             "assert" => {
                 let cond = eval_args
                     .first()
@@ -1295,6 +1783,9 @@ fn merge_embedded_stdlib(user_ast: &Module) -> Module {
     let mut need_crypto = false;
     let mut need_args = false;
     let mut need_process = false;
+    let mut need_net = false;
+    let mut need_sync = false;
+    let mut need_thread = false;
 
     for item in &user_ast.items {
         if let Item::Draw(d) = item {
@@ -1318,6 +1809,9 @@ fn merge_embedded_stdlib(user_ast: &Module) -> Module {
                 "std/crypto" => need_crypto = true,
                 "std/args" => need_args = true,
                 "std/process" => need_process = true,
+                "std/net" => need_net = true,
+                "std/sync" => need_sync = true,
+                "std/thread" => need_thread = true,
                 _ => {}
             }
         }
@@ -1341,6 +1835,9 @@ fn merge_embedded_stdlib(user_ast: &Module) -> Module {
         && !need_crypto
         && !need_args
         && !need_process
+        && !need_net
+        && !need_sync
+        && !need_thread
     {
         return user_ast.clone();
     }
@@ -1366,6 +1863,9 @@ fn merge_embedded_stdlib(user_ast: &Module) -> Module {
         (need_crypto, STD_CRYPTO_SRC),
         (need_args, STD_ARGS_SRC),
         (need_process, STD_PROCESS_SRC),
+        (need_net, STD_NET_SRC),
+        (need_sync, STD_SYNC_SRC),
+        (need_thread, STD_THREAD_SRC),
     ] {
         if enabled {
             let m = parse_embedded_module(src, next_id);
@@ -2070,5 +2570,81 @@ forge check_oob_64(idx: i64) -> str {
             out.contains("\"stdout\":\"4\\nizel-playground\\ntrue\\n1\\n2\\n1000\\ntrue\\ntrue\\ntrue\\n9\\ntrue\\n1\\n\\n\\n\""),
             "out: {out}"
         );
+    }
+
+    #[test]
+    fn run_playground_supports_std_net_preset() {
+        let src = r#"
+draw std/io
+draw std/net
+forge main() -> int {
+    let u1 = net_udp_bind("127.0.0.1:0");
+    let u2 = net_udp_bind("127.0.0.1:0");
+    let p2 = net_udp_local_port(u2);
+    let sent = net_udp_send_to_port(u1, "127.0.0.1", p2, "hello-net");
+    let msg = net_udp_recv(u2, 64, 100);
+    println(msg);
+    println_int(sent);
+    net_free_str(msg);
+    let _c1 = net_udp_close(u1);
+    let _c2 = net_udp_close(u2);
+    give 0;
+}
+"#;
+        let out = run_playground(src);
+        assert!(out.contains("\"runtime_ok\":true"), "out={out}");
+        assert!(out.contains("hello-net"), "out={out}");
+        assert!(out.contains("9"), "out={out}");
+    }
+
+    #[test]
+    fn run_playground_supports_std_sync_preset() {
+        let src = r#"
+draw std/io
+draw std/sync
+forge main() -> int {
+    let a = sync_atomic_new(10);
+    let ok = sync_atomic_cas(a, 10, 25);
+    let prev = sync_atomic_fetch_add(a, 17);
+    let cur = sync_atomic_load(a);
+    let _fa = sync_atomic_free(a);
+    let ch = sync_chan_new();
+    let _s = sync_chan_send(ch, cur);
+    let got = sync_chan_recv(ch, 50);
+    let _fc = sync_chan_free(ch);
+    given ok && prev == 25 && got == 42 {
+        println("SYNC_OK_42");
+    }
+    give 0;
+}
+"#;
+        let out = run_playground(src);
+        assert!(out.contains("\"runtime_ok\":true"), "out={out}");
+        assert!(out.contains("SYNC_OK_42"), "out={out}");
+    }
+
+    #[test]
+    fn run_playground_supports_std_thread_preset() {
+        let src = r#"
+draw std/io
+draw std/sync
+draw std/thread
+forge main() -> int {
+    let a = sync_atomic_new(0);
+    let w1 = thread_spawn_add(a, 3, 20);
+    let w2 = thread_spawn_add(a, 4, 20);
+    let _j1 = thread_join(w1);
+    let _j2 = thread_join(w2);
+    let total = sync_atomic_load(a);
+    let _fa = sync_atomic_free(a);
+    given thread_available_parallelism() >= 1 && total == 140 {
+        println("THREAD_OK_140");
+    }
+    give 0;
+}
+"#;
+        let out = run_playground(src);
+        assert!(out.contains("\"runtime_ok\":true"), "out={out}");
+        assert!(out.contains("THREAD_OK_140"), "out={out}");
     }
 }
