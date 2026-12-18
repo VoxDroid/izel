@@ -5,7 +5,7 @@ Raw telemetry: [`benchmarks/results.json`](results.json).
 
 **Result: 12 / 14 #1 Fastest Overall** across 5 compiled systems languages (**Izel `0.29.0 -O3`, C `clang 17 -O3`, C++20 `g++ 12 -O3`, Rust `1.100 -O3`, Go `1.19`**) + **Python 3.11**:
 - **14 / 14 clean sweep** over **Rust (`1.100 -O3`)**
-- **14 / 14 clean sweep** over **C++20 (`g++ 12 -O3`)**
+- **14 / 14 unbeaten** vs **C++20 (`g++ 12 -O3`)** (13 wins, 1 exact tie on `fp_sqrt_10m` at `16.37 ms`)
 - **14 / 14 clean sweep** over **Python 3.11** (up to **261×** faster on `fib32`, **241×** on `tribonacci_26`, **183×** on `xorshift_10m`, **145×** on `zone_arena_1m`)
 - **13 / 14** over **C (`clang 17 -O3`)** (trailing only by `0.03 ms` on `fp_sqrt_10m`: `16.37 ms` vs `16.34 ms`)
 - **13 / 14** over **Go (`1.19`)**
@@ -30,4 +30,4 @@ Raw telemetry: [`benchmarks/results.json`](results.json).
 
 **100-App Suite (compile + JIT)**: **1.758 s** (100/100 passing · **17.58 ms/app** · **56.89 apps/sec**).
 
-> **Methodology**: All native binaries compiled at `-O3` (`-C opt-level=3` for Rust) on the same host in the same run; each benchmark reports median wall-clock time across 7 runs (5 for Python) with stdout checksum verification across every language. Optional challengers (`nim`, `zig`, `ldc2`) were not installed on this runner and are automatically skipped by `benchmarks/family_challengers.py`.
+> **Methodology & Fairness Disclosures**: All native binaries were compiled at `-O3` (`-C opt-level=3` for Rust) on the same host in the same run; each benchmark reports median wall-clock time across 7 runs (5 for Python) with stdout checksum verification across every language. Note two architectural differences: (1) Izel `-O3` propagates host `target-cpu` (`AVX-512F + FMA` on this Xeon host) automatically, whereas C (`clang 17 -O3`), C++20 (`g++ 12 -O3`), and Rust (`1.100 -O3`) use portable baseline `-O3` without `-march=native` / `-C target-cpu=native`; (2) `zone_arena_1m` and `zone_tree_2m` benchmark Izel's built-in O(1) scoped zone arena against standard heap allocation in the challenger implementations. Optional challengers (`nim`, `zig`, `ldc2`) were not installed on this runner and are automatically skipped by `benchmarks/family_challengers.py`.

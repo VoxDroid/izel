@@ -4,7 +4,7 @@
 **Last Updated:** 2026-12-18
 **Repository:** [VoxDroid/izel](https://github.com/VoxDroid/izel)
 
-This document monitors and tracks Izel's progression from the `v0.23.0` baseline through `v0.28.0` and into `v1.0.0-rc1`, recording live verification metrics, shipped capabilities, and remaining acceptance criteria for each milestone.
+This document monitors and tracks Izel's progression from the `v0.23.0` baseline through `v0.29.0` and into `v1.0.0-rc1`, recording live verification metrics, shipped capabilities, and remaining acceptance criteria for each milestone.
 
 ---
 
@@ -20,6 +20,7 @@ This document monitors and tracks Izel's progression from the `v0.23.0` baseline
 | **`v0.26.0`** | Debugger & Diagnostics (`DWARF` debuginfo in LLVM IR, `izel fmt --check` / `izel lint` polish, structured `E0xxx`/`W0xxx` codes + multi-edit LSP fixits) | **Shipped** | DWARF v4 `-g` · 35-code catalog · W0001–W0011 lints · 27/27 WASM presets · PR #97 |
 | **`v0.27.0`** | Package Registry, Lockfile Security & Incremental Compilation (`Izel.lock` SHA-256 verification, incremental MIR/object cache, `izel bench`) | **Shipped** | PR #99 (`main` @ `9e5c5e8`) · `gh-pages` PR #100 · SHA-256 `Izel.lock` v2 · `--incremental` cache · `@bench` · 28/28 WASM presets |
 | **`v0.28.0`** | Language Freeze, Spec Conformance Suite & Pre-`1.0` Hardening (full normative spec matrix, fuzzing corpus, cross-platform CI x86_64/arm64, Stage-3 parity audit) | **Shipped** | 14/14 spec conformance · zero-panic fuzz gate · 14/14 3-way `-O0`/`-O2`/`-O3` · arm64 CI · C-ABI `1.0.0-rc1` · 29/29 WASM presets |
+| **`v0.29.0`** | Ultra Polish, AVX-512/FMA SIMD, Coverage Expansion & 10-Agent Root-to-Leaf Adversarial Audit | **In Final Audit** | 12/14 #1 fastest overall · `conv1d_2m_simd` 7.56 ms · 93.87%–99.55% expanded crate line coverage · 30/30 WASM presets |
 
 ---
 
@@ -72,9 +73,18 @@ This document monitors and tracks Izel's progression from the `v0.23.0` baseline
 
 ---
 
-### `v0.28.0` — Language Freeze & `v1.0.0-rc1` Readiness Gate (`Implemented — In Audit`)
+### `v0.28.0` — Language Freeze & `v1.0.0-rc1` Readiness Gate (`Shipped` — PR #101, `gh-pages` PR #103)
 - [x] **Normative Specification Conformance Suite**: 1:1 executable test mapping (`crates/izel_driver/tests/test_spec_conformance.rs`, `14` tests covering Chapters 01–09 and Appendices A–C, including negative diagnostic tests) tracked in `docs/SPEC_CONFORMANCE_MATRIX.md`.
 - [x] **Continuous Fuzzing & Differential Stress Gate**: Deterministic zero-panic seeded fuzz/mutation harness (`tests/tests/fuzz_stress_gate.rs`, `4` suites) and 3-way `-O0` vs `-O2` vs `-O3` exact-output differential suite (`crates/izel_driver/tests/test_differential_opt.rs`, `14/14` tests).
 - [x] **Cross-Platform Release Matrix**: Added `linux-aarch64` (`ubuntu-24.04-arm`) alongside `linux-x86_64`, `macos-aarch64`, and `windows-x86_64` in `.github/workflows/release.yml` with `--version` / `--abi-version` smoke tests and `29`-preset WASM playground parity.
 - [x] **Stability Guarantee & `v1.0.0-rc1` Cut**: Frozen language spec (`izel-2026-v1.0-freeze`), C-ABI runtime version (`1.0.0-rc1`), `izelc --abi-version` CLI contract (`test_abi_version.rs`), and `docs/STABILITY_AND_FREEZE.md`.
-- [ ] **10-Agent Deep Adversarial Audit** before release tagging and `gh-pages` sync.
+- [x] **10-Agent Deep Adversarial Audit (`10/10 PASS`)** — merged in PR #101, GPG-tagged `v0.28.0`, synced to `gh-pages` (PR #103), and backed up to Google Drive.
+
+---
+
+### `v0.29.0` — Ultra Polish, AVX-512/FMA SIMD, Coverage & Root-to-Leaf Audit (`Implemented — Phase B Audit`)
+- [x] **AVX-512 / Hardware FMA SIMD & Host Target-CPU Propagation (`izel_codegen`)**: Upgraded `simd_f64_dot` and `simd_f64_conv1d4` to `llvm.fmuladd.v8f64` with `noalias`/`readonly`/`nocapture` attributes and host `target-cpu`/`tune-cpu`/`target-features` propagation; live 14-domain benchmark rerun achieved **12/14 #1 Fastest Overall** (`conv1d_2m_simd` `9.99 ms` → `7.56 ms`).
+- [x] **Workspace Line Coverage Expansion**: Expanded verified `cargo-llvm-cov` line coverage across `izel_diagnostics` (`99.55%`), `izel_lexer` (`96.87%`), `izel_doc` (`96.64%`), and `izel_opt` (`93.87%`), alongside `100.00%` crates (`izel_span`, `izel_session`, `izel_std`, `izel_proc_macro`).
+- [x] **Root-to-Leaf Soundness, Runtime & Lockfile Hardening**: Remediated all Phase A 10-subagent findings across `izel_typeck`, `izel_borrow`, `izel_mir`, `izel_opt`, `izel_codegen`, `izel_pm`, `izel_lsp`, and `tests/fuzz_stress_gate.rs`.
+- [x] **WASM Playground (`29 → 30 presets`)**: Added verified `v029_ultra_polish` preset (contracts, scoped zones, deterministic loops) and rebuilt `tools/playground/pkg/` on `v0.29.0`.
+- [ ] **Phase B 10-Agent Re-Audit (`10/10 PASS`)**, release tagging, `gh-pages` sync, and Google Drive backup.

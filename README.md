@@ -218,11 +218,11 @@ bash tools/bootstrap/stage3_suite.sh
 </p>
 
 Measured back-to-back on `Intel(R) Xeon(R) 6985P-C` (2 vCPUs, Linux x86_64, AVX-512F + FMA) via `python3 benchmarks/run_benchmarks.py`.
-Raw telemetry: [`benchmarks/results.json`](results.json).
+Raw telemetry: [`benchmarks/results.json`](benchmarks/results.json).
 
 **Result: 12 / 14 #1 Fastest Overall** across 5 compiled systems languages (**Izel `0.29.0 -O3`, C `clang 17 -O3`, C++20 `g++ 12 -O3`, Rust `1.100 -O3`, Go `1.19`**) + **Python 3.11**:
 - **14 / 14 clean sweep** over **Rust (`1.100 -O3`)**
-- **14 / 14 clean sweep** over **C++20 (`g++ 12 -O3`)**
+- **14 / 14 unbeaten** vs **C++20 (`g++ 12 -O3`)** (13 wins, 1 exact tie on `fp_sqrt_10m` at `16.37 ms`)
 - **14 / 14 clean sweep** over **Python 3.11** (up to **261×** faster on `fib32`, **241×** on `tribonacci_26`, **183×** on `xorshift_10m`, **145×** on `zone_arena_1m`)
 - **13 / 14** over **C (`clang 17 -O3`)** (trailing only by `0.03 ms` on `fp_sqrt_10m`: `16.37 ms` vs `16.34 ms`)
 - **13 / 14** over **Go (`1.19`)**

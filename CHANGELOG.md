@@ -11,7 +11,7 @@ All notable changes to this project will be documented in this file.
   - Upgraded `simd_f64_dot` (`v8f64` × 4 = 32 doubles/iter) and `simd_f64_conv1d4` (`v8f64`, 8 doubles/iter) to `llvm.fmuladd.v8f64` hardware FMA with `noalias`/`readonly`/`nocapture` pointer attributes.
   - Propagated host `target-cpu`, `tune-cpu`, and `target-features` function attributes in `prepare_and_optimize_target` so LLVM 17 unlocks native AVX-512F / FMA lowering across the whole compiled module.
 - **Live 14-Domain Benchmark Suite Re-Run (`benchmarks/RESULTS.md`, `benchmarks/results.json`, `docs/assets/benchmark_chart.png`)**:
-  - Achieved **12 / 14 #1 Fastest Overall** across 6 languages (**14/14 clean sweep** over Rust `1.100 -O3`, C++20 `g++ 12 -O3`, and Python 3.11; **13/14** over C `clang 17 -O3` and Go `1.19`).
+  - Achieved **12 / 14 #1 Fastest Overall** across 6 languages (**14/14 clean sweep** over Rust `1.100 -O3` and Python 3.11; **14/14 unbeaten** vs C++20 `g++ 12 -O3` with 13 wins and 1 tie on `fp_sqrt_10m`; **13/14** over C `clang 17 -O3` and Go `1.19`).
   - Cut `conv1d_2m_simd` latency from `9.99 ms` → **`7.56 ms`** (`1.46×` faster than C, `1.57×` faster than Rust); 100/100 sample apps pass in `1.758 s` (`17.58 ms/app`, `56.89 apps/sec`).
 - **Workspace Line & Branch Coverage Expansion (`izel_diagnostics`, `izel_lexer`, `izel_doc`, `izel_opt`)**:
   - Expanded verified `cargo-llvm-cov` line coverage across core crates: `izel_diagnostics` (`77.84%` → **`99.55%`**, 100% functions), `izel_lexer` (`74.78%` → **`96.87%`**), `izel_doc` (`91.72%` → **`96.64%`**, 100% functions), and `izel_opt` (`89.77%` → **`93.87%`**, `sccp.rs` `75.79%` → **`92.17%`**), alongside existing `100.00%` crates (`izel_span`, `izel_session`, `izel_std`, `izel_proc_macro`).
@@ -23,7 +23,12 @@ All notable changes to this project will be documented in this file.
   - Fixed `Type::Pointer` unification so elided anonymous pointer lifetimes (`Lifetime::Anonymous(_)`) cleanly unify with concrete regions (such as `Lifetime::Static`) while still rejecting mismatched named lifetimes.
 - **Benchmark Harness Resilience (`benchmarks/run_benchmarks.py`, `benchmarks/family_challengers.py`)**:
   - Added automatic `clang-17`/`clang` fallback and graceful skipping when optional challengers (`nim`, `zig`, `ldc2`) are absent on a runner.
-
+- **10-Subagent Adversarial Audit Hardening (`izel_typeck`, `izel_borrow`, `izel_mir`, `izel_opt`, `izel_codegen`, `izel_pm`, `izel_lsp`)**:
+  - Restricted anonymous-to-`'static` pointer unification to opaque `*void`, fixed `effect_set_from_names` purity checks, and enforced struct-literal witness unification direction in `izel_typeck`.
+  - Added `StorageDead`, `Assert`, `Phi`, `SwitchInt` post-zone-exit, and `thread_spawn` zone-escape enforcement in `izel_borrow`.
+  - Guarded out-of-range shift counts in MIR `ConstFold` and `izel_opt` SCCP, removed reverse-index assumption in MIR `Licm`, and prevented `Gvn` from deduplicating `Operand::Move` or crossing `StorageLive`/`StorageDead`/`ZoneExit`.
+  - Hardened runtime intrinsics in `izel_codegen` (`simd_f64_conv1d4` early `n <= 0` guard, negative-size clamping in `mem_alloc`/`mem_calloc`, 8-byte alignment + wrap checks in `zone_arena_alloc`, bounded `try_reserve_exact` in `izel_rt_shape_alloc`, `saturating_add` on zone/tide counters, `str_len` null guard, and `izel_runtime_abi_version()` export).
+  - Hardened `izel_pm` lockfile verification (prevented v1 downgrade bypass under `--locked`, rejected `..` path traversal, rejected symlinked package roots, and fail-fast on explicit `IZEL_PM_IZELC`) and poison-safe lock recovery in `izel_lsp`.
 
 ## [0.28.0] - 2026-12-18
 
