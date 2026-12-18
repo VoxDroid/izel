@@ -331,4 +331,48 @@ mod v0292_tests {
         }
         emitter.finalize();
     }
+
+    #[test]
+    fn test_v0292_debug_info_attach_function_declare_locals_and_finalize() {
+        use izel_mir::{Local, LocalData, MirBody};
+        let context = Context::create();
+        let module = context.create_module("di_v0292");
+        let builder = context.create_builder();
+        let emitter = DebugEmitter::new(&context, &module, "test.iz", ".", false);
+        let i64_ty = context.i64_type();
+        let fn_ty = i64_ty.fn_type(&[i64_ty.into()], false);
+        let func = module.add_function("foo", fn_ty, None);
+        let entry = context.append_basic_block(func, "entry");
+        builder.position_at_end(entry);
+        let a_ptr = builder.build_alloca(i64_ty, "a").unwrap();
+        let b_ptr = builder.build_alloca(i64_ty, "b").unwrap();
+        builder
+            .build_return(Some(&i64_ty.const_int(0, false)))
+            .unwrap();
+
+        let (sp, _loc) = emitter.attach_function(
+            &context,
+            func,
+            "foo",
+            "foo",
+            1,
+            1,
+            &Type::Prim(PrimType::I64),
+            &[&Type::Prim(PrimType::I64)],
+        );
+        let mut mir = MirBody::new();
+        mir.locals.push(LocalData {
+            name: "a".into(),
+            ty: Type::Prim(PrimType::I64),
+        });
+        mir.locals.push(LocalData {
+            name: "b".into(),
+            ty: Type::Prim(PrimType::I64),
+        });
+        let mut ptrs = std::collections::HashMap::new();
+        ptrs.insert(Local(0), a_ptr);
+        ptrs.insert(Local(1), b_ptr);
+        emitter.declare_locals(&context, sp, 1, 1, 1, &mir, &ptrs, entry);
+        emitter.finalize();
+    }
 }
