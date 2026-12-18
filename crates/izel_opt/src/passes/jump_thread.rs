@@ -1,0 +1,742 @@
+use std::collections::HashSet;
+
+use izel_mir::{
+    BlockId, Constant, ControlFlow, Instruction, Local, MirBody, Operand, Rvalue, Terminator,
+};
+
+use crate::pass::Pass;
+
+/// Sound MIR Jump Threading pass.
+///
+/// Threads control-flow edges `pred -> mid -> target` directly to `pred -> target`
+/// whenever `mid` terminates in a `SwitchInt` whose discriminant has a statically
+/// known constant value along the incoming edge from `pred`, and bypassing `mid`
+/// preserves all observable side effects, local assignments, and `Phi` invariants:
+///
+/// 1. **Direct constant assignment in predecessor**: `pred` assigns a constant
+///    (or copy chain from a constant) to the local tested by `mid`'s `SwitchInt`
+///    (directly or via a `Phi` in `mid`).
+/// 2. **Correlated branch edge**: `pred` itself terminates in `SwitchInt(x, ...)`
+///    where the edge `pred -> mid` statically implies `x == v` (either via an
+///    explicit arm value or the `otherwise` arm of a single-arm `bool` switch).
+pub struct JumpThreadPass;
+
+impl JumpThreadPass {
+    fn sync_outgoing_edges(body: &mut MirBody, bid: BlockId) {
+        let neighbors: Vec<BlockId> = body.blocks.neighbors(bid).collect();
+        for dst in neighbors {
+            while let Some(edge) = body.blocks.find_edge(bid, dst) {
+                body.blocks.remove_edge(edge);
+            }
+        }
+
+        let term = body.blocks[bid].terminator.clone();
+        match term {
+            Some(Terminator::Goto(target)) => {
+                body.blocks
+                    .add_edge(bid, target, ControlFlow::Unconditional);
+            }
+            Some(Terminator::SwitchInt(_, targets, otherwise)) => {
+                let mut seen = HashSet::new();
+                for (_, target) in targets {
+                    if seen.insert(target) {
+                        body.blocks
+                            .add_edge(bid, target, ControlFlow::Conditional(true));
+                    }
+                }
+                if seen.insert(otherwise) {
+                    body.blocks
+                        .add_edge(bid, otherwise, ControlFlow::Conditional(false));
+                }
+            }
+            Some(Terminator::Return(_)) | Some(Terminator::Abort) | None => {}
+        }
+    }
+
+    fn const_to_switch_key(c: &Constant) -> Option<u128> {
+        match c {
+            Constant::Bool(b) => Some(u128::from(*b)),
+            Constant::Int(v) if *v >= 0 => Some(*v as u128),
+            _ => None,
+        }
+    }
+
+    fn terminator_targets(term: &Option<Terminator>) -> Vec<BlockId> {
+        let mut out = Vec::new();
+        match term {
+            Some(Terminator::Goto(t)) => out.push(*t),
+            Some(Terminator::SwitchInt(_, arms, otherwise)) => {
+                for (_, t) in arms {
+                    if !out.contains(t) {
+                        out.push(*t);
+                    }
+                }
+                if !out.contains(otherwise) {
+                    out.push(*otherwise);
+                }
+            }
+            Some(Terminator::Return(_)) | Some(Terminator::Abort) | None => {}
+        }
+        out
+    }
+
+    fn operand_reads_local(op: &Operand, local: Local) -> bool {
+        matches!(op, Operand::Copy(l) | Operand::Move(l) if *l == local)
+    }
+
+    fn rvalue_reads_local(rv: &Rvalue, local: Local) -> bool {
+        match rv {
+            Rvalue::Use(op) => Self::operand_reads_local(op, local),
+            Rvalue::Binary(_, lhs, rhs) => {
+                Self::operand_reads_local(lhs, local) || Self::operand_reads_local(rhs, local)
+            }
+            Rvalue::Unary(_, op) => Self::operand_reads_local(op, local),
+            Rvalue::Ref(l, _) => *l == local,
+        }
+    }
+
+    /// Returns `true` if `local` is referenced anywhere in `body` outside `excluded_block`.
+    fn is_local_used_outside(body: &MirBody, local: Local, excluded_block: BlockId) -> bool {
+        for bid in body.blocks.node_indices() {
+            if bid == excluded_block {
+                continue;
+            }
+            let bb = &body.blocks[bid];
+            for inst in &bb.instructions {
+                match inst {
+                    Instruction::Assign(_, rv) => {
+                        if Self::rvalue_reads_local(rv, local) {
+                            return true;
+                        }
+                    }
+                    Instruction::Phi(_, incoming) => {
+                        if incoming.iter().any(|(_, l)| *l == local) {
+                            return true;
+                        }
+                    }
+                    Instruction::Call(_, _, args) => {
+                        if args.iter().any(|a| Self::operand_reads_local(a, local)) {
+                            return true;
+                        }
+                    }
+                    Instruction::Assert(op, _) => {
+                        if Self::operand_reads_local(op, local) {
+                            return true;
+                        }
+                    }
+                    Instruction::StorageLive(_)
+                    | Instruction::StorageDead(_)
+                    | Instruction::ZoneEnter(_)
+                    | Instruction::ZoneExit(_) => {}
+                }
+            }
+            if let Some(Terminator::Return(Some(op)) | Terminator::SwitchInt(op, _, _)) =
+                &bb.terminator
+            {
+                if Self::operand_reads_local(op, local) {
+                    return true;
+                }
+            }
+        }
+        false
+    }
+
+    /// Checks whether `mid` can be soundly bypassed along an incoming edge:
+    /// - `mid` is not the entry block
+    /// - `mid` terminates in `SwitchInt(Copy(cond) | Move(cond), ..)`
+    /// - `mid` contains only `Phi` instructions (or is empty), and every `Phi` destination
+    ///   in `mid` is dead outside `mid` (so skipping `mid` never drops a live SSA value).
+    fn is_threadable_mid(body: &MirBody, mid: BlockId) -> Option<Local> {
+        if mid == body.entry {
+            return None;
+        }
+        let bb = &body.blocks[mid];
+        let cond_local = match &bb.terminator {
+            Some(Terminator::SwitchInt(Operand::Copy(l) | Operand::Move(l), _, _)) => *l,
+            _ => return None,
+        };
+
+        for inst in &bb.instructions {
+            match inst {
+                Instruction::Phi(dst, _) => {
+                    if Self::is_local_used_outside(body, *dst, mid) {
+                        return None;
+                    }
+                }
+                _ => return None,
+            }
+        }
+        Some(cond_local)
+    }
+
+    /// Resolves the local in `pred` that supplies `cond_local` upon entering `mid`.
+    /// If `cond_local` is defined by a `Phi` in `mid`, returns the unique incoming
+    /// local from `pred`. Otherwise returns `Some(cond_local)`.
+    fn resolve_incoming_local(
+        body: &MirBody,
+        mid: BlockId,
+        pred: BlockId,
+        cond_local: Local,
+    ) -> Option<Local> {
+        let mut phi_match: Option<Local> = None;
+        let mut defined_by_phi = false;
+        for inst in &body.blocks[mid].instructions {
+            if let Instruction::Phi(dst, incoming) = inst {
+                if *dst == cond_local {
+                    defined_by_phi = true;
+                    for &(in_bb, in_local) in incoming {
+                        if in_bb == pred {
+                            if let Some(prev) = phi_match {
+                                if prev != in_local {
+                                    return None;
+                                }
+                            } else {
+                                phi_match = Some(in_local);
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        if defined_by_phi {
+            phi_match
+        } else {
+            Some(cond_local)
+        }
+    }
+
+    /// Scans `pred`'s instructions backwards to determine if `local` holds a known
+    /// switch-key constant at the end of `pred`. Follows simple `Copy`/`Move` chains.
+    fn eval_local_at_block_exit(body: &MirBody, pred: BlockId, mut local: Local) -> Option<u128> {
+        let mut visited = HashSet::new();
+        visited.insert(local);
+
+        for inst in body.blocks[pred].instructions.iter().rev() {
+            match inst {
+                Instruction::Assign(dst, rv) => {
+                    if let Rvalue::Ref(ref_local, true) = rv {
+                        if *ref_local == local {
+                            return None;
+                        }
+                    }
+                    if *dst == local {
+                        match rv {
+                            Rvalue::Use(Operand::Constant(c)) => {
+                                return Self::const_to_switch_key(c);
+                            }
+                            Rvalue::Use(Operand::Copy(src) | Operand::Move(src)) => {
+                                if !visited.insert(*src) {
+                                    return None;
+                                }
+                                local = *src;
+                            }
+                            _ => return None,
+                        }
+                    }
+                }
+                Instruction::Call(Some(dst), _, _) | Instruction::Phi(dst, _) if *dst == local => {
+                    return None;
+                }
+                _ => {}
+            }
+        }
+        None
+    }
+
+    fn resolve_switch_target(body: &MirBody, mid: BlockId, key: u128) -> Option<BlockId> {
+        match &body.blocks[mid].terminator {
+            Some(Terminator::SwitchInt(_, arms, otherwise)) => {
+                let target = arms
+                    .iter()
+                    .find(|(v, _)| *v == key)
+                    .map(|(_, t)| *t)
+                    .unwrap_or(*otherwise);
+                Some(target)
+            }
+            _ => None,
+        }
+    }
+
+    fn block_has_phi(body: &MirBody, bid: BlockId) -> bool {
+        body.blocks[bid]
+            .instructions
+            .iter()
+            .any(|inst| matches!(inst, Instruction::Phi(_, _)))
+    }
+
+    /// Checks whether threading `pred -> mid -> target` is `Phi`-safe at `target`.
+    /// If `target` contains `Phi` nodes, `pred` must not already be a predecessor of
+    /// `target` (to avoid conflicting duplicate incoming entries), and every `Phi` in
+    /// `target` must have a unique entry for `mid`.
+    fn is_target_phi_safe(body: &MirBody, pred: BlockId, mid: BlockId, target: BlockId) -> bool {
+        if !Self::block_has_phi(body, target) {
+            return true;
+        }
+        if Self::terminator_targets(&body.blocks[pred].terminator).contains(&target) {
+            return false;
+        }
+        for inst in &body.blocks[target].instructions {
+            if let Instruction::Phi(_, incoming) = inst {
+                if incoming.iter().any(|(bb, _)| *bb == pred) {
+                    return false;
+                }
+                let mut mid_vals = incoming.iter().filter(|(bb, _)| *bb == mid);
+                let Some((_, first_val)) = mid_vals.next() else {
+                    return false;
+                };
+                if mid_vals.any(|(_, v)| v != first_val) {
+                    return false;
+                }
+            }
+        }
+        true
+    }
+
+    fn add_phi_incoming_from_mid(body: &mut MirBody, pred: BlockId, mid: BlockId, target: BlockId) {
+        for inst in &mut body.blocks[target].instructions {
+            if let Instruction::Phi(_, incoming) = inst {
+                if incoming.iter().any(|(bb, _)| *bb == pred) {
+                    continue;
+                }
+                if let Some((_, val)) = incoming.iter().find(|(bb, _)| *bb == mid).copied() {
+                    incoming.push((pred, val));
+                }
+            }
+        }
+    }
+
+    fn prune_phi_pred_if_disconnected(body: &mut MirBody, pred: BlockId, mid: BlockId) {
+        if Self::terminator_targets(&body.blocks[pred].terminator).contains(&mid) {
+            return;
+        }
+        for inst in &mut body.blocks[mid].instructions {
+            if let Instruction::Phi(_, incoming) = inst {
+                incoming.retain(|(bb, _)| *bb != pred);
+            }
+        }
+    }
+
+    fn is_bool_local(body: &MirBody, local: Local) -> bool {
+        body.locals.get(local.0).is_some_and(|data| data.is_bool())
+    }
+}
+
+impl Pass<MirBody> for JumpThreadPass {
+    fn name(&self) -> &str {
+        "jump_thread"
+    }
+
+    fn run(&self, body: &mut MirBody) -> bool {
+        let mut any_changed = false;
+        let bids: Vec<BlockId> = body.blocks.node_indices().collect();
+
+        for pred in bids {
+            let term = match body.blocks[pred].terminator.clone() {
+                Some(t) => t,
+                None => continue,
+            };
+
+            match term {
+                Terminator::Goto(mid) => {
+                    if pred == mid {
+                        continue;
+                    }
+                    let Some(cond_local) = Self::is_threadable_mid(body, mid) else {
+                        continue;
+                    };
+                    let Some(src_local) = Self::resolve_incoming_local(body, mid, pred, cond_local)
+                    else {
+                        continue;
+                    };
+                    let Some(key) = Self::eval_local_at_block_exit(body, pred, src_local) else {
+                        continue;
+                    };
+                    let Some(target) = Self::resolve_switch_target(body, mid, key) else {
+                        continue;
+                    };
+                    if target == mid || !Self::is_target_phi_safe(body, pred, mid, target) {
+                        continue;
+                    }
+
+                    Self::add_phi_incoming_from_mid(body, pred, mid, target);
+                    body.blocks[pred].terminator = Some(Terminator::Goto(target));
+                    Self::sync_outgoing_edges(body, pred);
+                    Self::prune_phi_pred_if_disconnected(body, pred, mid);
+                    any_changed = true;
+                }
+                Terminator::SwitchInt(pred_cond, mut arms, mut otherwise) => {
+                    let pred_cond_local = match &pred_cond {
+                        Operand::Copy(l) | Operand::Move(l) => Some(*l),
+                        Operand::Constant(_) => None,
+                    };
+                    let mut pred_changed = false;
+                    let mut touched_mids: Vec<BlockId> = Vec::new();
+
+                    // Try threading each explicit arm `(arm_val, mid)`.
+                    for (arm_val, arm_target) in &mut arms {
+                        let mid = *arm_target;
+                        if pred == mid {
+                            continue;
+                        }
+                        let Some(cond_local) = Self::is_threadable_mid(body, mid) else {
+                            continue;
+                        };
+                        let Some(src_local) =
+                            Self::resolve_incoming_local(body, mid, pred, cond_local)
+                        else {
+                            continue;
+                        };
+
+                        let key = if pred_cond_local == Some(src_local) {
+                            Some(*arm_val)
+                        } else {
+                            Self::eval_local_at_block_exit(body, pred, src_local)
+                        };
+                        let Some(key) = key else {
+                            continue;
+                        };
+                        let Some(target) = Self::resolve_switch_target(body, mid, key) else {
+                            continue;
+                        };
+                        if target == mid || !Self::is_target_phi_safe(body, pred, mid, target) {
+                            continue;
+                        }
+
+                        Self::add_phi_incoming_from_mid(body, pred, mid, target);
+                        *arm_target = target;
+                        touched_mids.push(mid);
+                        pred_changed = true;
+                    }
+
+                    // Try threading the `otherwise` arm.
+                    let mid = otherwise;
+                    if pred != mid {
+                        if let Some(cond_local) = Self::is_threadable_mid(body, mid) {
+                            if let Some(src_local) =
+                                Self::resolve_incoming_local(body, mid, pred, cond_local)
+                            {
+                                let bool_correlated_key = if pred_cond_local == Some(src_local)
+                                    && Self::is_bool_local(body, src_local)
+                                    && arms.len() == 1
+                                {
+                                    match arms[0].0 {
+                                        1 => Some(0u128),
+                                        0 => Some(1u128),
+                                        _ => None,
+                                    }
+                                } else {
+                                    None
+                                };
+                                let key = bool_correlated_key.or_else(|| {
+                                    Self::eval_local_at_block_exit(body, pred, src_local)
+                                });
+                                if let Some(key) = key {
+                                    if let Some(target) =
+                                        Self::resolve_switch_target(body, mid, key)
+                                    {
+                                        if target != mid
+                                            && Self::is_target_phi_safe(body, pred, mid, target)
+                                        {
+                                            Self::add_phi_incoming_from_mid(
+                                                body, pred, mid, target,
+                                            );
+                                            otherwise = target;
+                                            touched_mids.push(mid);
+                                            pred_changed = true;
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+
+                    if pred_changed {
+                        body.blocks[pred].terminator =
+                            Some(Terminator::SwitchInt(pred_cond, arms, otherwise));
+                        Self::sync_outgoing_edges(body, pred);
+                        for mid in touched_mids {
+                            Self::prune_phi_pred_if_disconnected(body, pred, mid);
+                        }
+                        any_changed = true;
+                    }
+                }
+                Terminator::Return(_) | Terminator::Abort => {}
+            }
+        }
+
+        any_changed
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use izel_mir::{
+        BasicBlock, Constant, ControlFlow, Instruction, Local, LocalData, MirBody, Operand, Rvalue,
+        Terminator,
+    };
+
+    use izel_typeck::type_system::{PrimType, Type};
+
+    use super::JumpThreadPass;
+    use crate::pass::Pass;
+
+    fn add_local(body: &mut MirBody, name: &str, ty: Type) -> Local {
+        let id = Local(body.locals.len());
+        body.locals.push(LocalData {
+            name: name.to_string(),
+            ty,
+        });
+        id
+    }
+
+    #[test]
+    fn threads_goto_through_switch_from_constant_assignment() {
+        let mut body = MirBody::new();
+        let entry = body.entry;
+        let cond = add_local(&mut body, "cond", Type::Prim(PrimType::Bool));
+        let flag = add_local(&mut body, "flag", Type::Prim(PrimType::Bool));
+
+        let bb_left = body.blocks.add_node(BasicBlock {
+            instructions: vec![Instruction::Assign(
+                flag,
+                Rvalue::Use(Operand::Constant(Constant::Bool(true))),
+            )],
+            terminator: None,
+        });
+        let bb_right = body.blocks.add_node(BasicBlock {
+            instructions: vec![Instruction::Assign(
+                flag,
+                Rvalue::Use(Operand::Constant(Constant::Bool(false))),
+            )],
+            terminator: None,
+        });
+        let bb_mid = body.blocks.add_node(BasicBlock {
+            instructions: vec![],
+            terminator: None,
+        });
+        let bb_then = body.blocks.add_node(BasicBlock {
+            instructions: vec![],
+            terminator: Some(Terminator::Return(Some(Operand::Constant(Constant::Int(
+                10,
+            ))))),
+        });
+        let bb_else = body.blocks.add_node(BasicBlock {
+            instructions: vec![],
+            terminator: Some(Terminator::Return(Some(Operand::Constant(Constant::Int(
+                20,
+            ))))),
+        });
+
+        body.blocks[entry].terminator = Some(Terminator::SwitchInt(
+            Operand::Copy(cond),
+            vec![(1, bb_left)],
+            bb_right,
+        ));
+        body.blocks[bb_left].terminator = Some(Terminator::Goto(bb_mid));
+        body.blocks[bb_right].terminator = Some(Terminator::Goto(bb_mid));
+        body.blocks[bb_mid].terminator = Some(Terminator::SwitchInt(
+            Operand::Copy(flag),
+            vec![(1, bb_then)],
+            bb_else,
+        ));
+
+        body.blocks
+            .add_edge(entry, bb_left, ControlFlow::Conditional(true));
+        body.blocks
+            .add_edge(entry, bb_right, ControlFlow::Conditional(false));
+        body.blocks
+            .add_edge(bb_left, bb_mid, ControlFlow::Unconditional);
+        body.blocks
+            .add_edge(bb_right, bb_mid, ControlFlow::Unconditional);
+        body.blocks
+            .add_edge(bb_mid, bb_then, ControlFlow::Conditional(true));
+        body.blocks
+            .add_edge(bb_mid, bb_else, ControlFlow::Conditional(false));
+
+        assert!(JumpThreadPass.run(&mut body));
+        assert!(matches!(
+            body.blocks[bb_left].terminator,
+            Some(Terminator::Goto(t)) if t == bb_then
+        ));
+        assert!(matches!(
+            body.blocks[bb_right].terminator,
+            Some(Terminator::Goto(t)) if t == bb_else
+        ));
+        // Second run is a fixed point.
+        assert!(!JumpThreadPass.run(&mut body));
+    }
+
+    #[test]
+    fn threads_correlated_branch_edges_and_bool_otherwise() {
+        let mut body = MirBody::new();
+        let entry = body.entry;
+        let b = add_local(&mut body, "b", Type::Prim(PrimType::Bool));
+
+        let bb_mid = body.blocks.add_node(BasicBlock {
+            instructions: vec![],
+            terminator: None,
+        });
+        let bb_true = body.blocks.add_node(BasicBlock {
+            instructions: vec![],
+            terminator: Some(Terminator::Return(Some(Operand::Constant(Constant::Int(
+                1,
+            ))))),
+        });
+        let bb_false = body.blocks.add_node(BasicBlock {
+            instructions: vec![],
+            terminator: Some(Terminator::Return(Some(Operand::Constant(Constant::Int(
+                0,
+            ))))),
+        });
+
+        // entry switches on b: both 1 and otherwise go to bb_mid, which switches on b again.
+        body.blocks[entry].terminator = Some(Terminator::SwitchInt(
+            Operand::Copy(b),
+            vec![(1, bb_mid)],
+            bb_mid,
+        ));
+        body.blocks[bb_mid].terminator = Some(Terminator::SwitchInt(
+            Operand::Copy(b),
+            vec![(1, bb_true)],
+            bb_false,
+        ));
+        body.blocks
+            .add_edge(entry, bb_mid, ControlFlow::Conditional(true));
+        body.blocks
+            .add_edge(bb_mid, bb_true, ControlFlow::Conditional(true));
+        body.blocks
+            .add_edge(bb_mid, bb_false, ControlFlow::Conditional(false));
+
+        assert!(JumpThreadPass.run(&mut body));
+        match &body.blocks[entry].terminator {
+            Some(Terminator::SwitchInt(_, arms, otherwise)) => {
+                assert_eq!(arms, &vec![(1, bb_true)]);
+                assert_eq!(*otherwise, bb_false);
+            }
+            other => panic!("unexpected terminator: {other:?}"),
+        }
+    }
+
+    #[test]
+    fn skips_threading_when_mid_has_side_effect_or_live_phi() {
+        let mut body = MirBody::new();
+        let entry = body.entry;
+        let x = add_local(&mut body, "x", Type::Prim(PrimType::I32));
+        let y = add_local(&mut body, "y", Type::Prim(PrimType::I32));
+
+        let bb_mid = body.blocks.add_node(BasicBlock {
+            instructions: vec![Instruction::Call(
+                Some(y),
+                "side_effect".to_string(),
+                vec![],
+            )],
+            terminator: None,
+        });
+        let bb_then = body.blocks.add_node(BasicBlock {
+            instructions: vec![],
+            terminator: Some(Terminator::Return(Some(Operand::Copy(y)))),
+        });
+        let bb_else = body.blocks.add_node(BasicBlock {
+            instructions: vec![],
+            terminator: Some(Terminator::Return(Some(Operand::Constant(Constant::Int(
+                0,
+            ))))),
+        });
+
+        body.blocks[entry].instructions.push(Instruction::Assign(
+            x,
+            Rvalue::Use(Operand::Constant(Constant::Int(1))),
+        ));
+        body.blocks[entry].terminator = Some(Terminator::Goto(bb_mid));
+        body.blocks[bb_mid].terminator = Some(Terminator::SwitchInt(
+            Operand::Copy(x),
+            vec![(1, bb_then)],
+            bb_else,
+        ));
+        body.blocks
+            .add_edge(entry, bb_mid, ControlFlow::Unconditional);
+        body.blocks
+            .add_edge(bb_mid, bb_then, ControlFlow::Conditional(true));
+        body.blocks
+            .add_edge(bb_mid, bb_else, ControlFlow::Conditional(false));
+
+        assert!(!JumpThreadPass.run(&mut body));
+        assert!(matches!(
+            body.blocks[entry].terminator,
+            Some(Terminator::Goto(t)) if t == bb_mid
+        ));
+    }
+
+    #[test]
+    fn threads_through_dead_phi_and_updates_target_phi() {
+        let mut body = MirBody::new();
+        let entry = body.entry;
+        let cond = add_local(&mut body, "cond", Type::Prim(PrimType::Bool));
+        let c1 = add_local(&mut body, "c1", Type::Prim(PrimType::I32));
+        let c0 = add_local(&mut body, "c0", Type::Prim(PrimType::I32));
+        let phi_discr = add_local(&mut body, "phi_discr", Type::Prim(PrimType::I32));
+        let res = add_local(&mut body, "res", Type::Prim(PrimType::I32));
+
+        let bb_left = body.blocks.add_node(BasicBlock {
+            instructions: vec![Instruction::Assign(
+                c1,
+                Rvalue::Use(Operand::Constant(Constant::Int(1))),
+            )],
+            terminator: None,
+        });
+        let bb_right = body.blocks.add_node(BasicBlock {
+            instructions: vec![Instruction::Assign(
+                c0,
+                Rvalue::Use(Operand::Constant(Constant::Int(0))),
+            )],
+            terminator: None,
+        });
+        let bb_mid = body.blocks.add_node(BasicBlock {
+            instructions: vec![Instruction::Phi(
+                phi_discr,
+                vec![(bb_left, c1), (bb_right, c0)],
+            )],
+            terminator: None,
+        });
+        let bb_then = body.blocks.add_node(BasicBlock {
+            instructions: vec![Instruction::Phi(res, vec![(bb_mid, c1)])],
+            terminator: Some(Terminator::Return(Some(Operand::Copy(res)))),
+        });
+        let bb_else = body.blocks.add_node(BasicBlock {
+            instructions: vec![],
+            terminator: Some(Terminator::Return(Some(Operand::Constant(Constant::Int(
+                99,
+            ))))),
+        });
+
+        body.blocks[entry].terminator = Some(Terminator::SwitchInt(
+            Operand::Copy(cond),
+            vec![(1, bb_left)],
+            bb_right,
+        ));
+        body.blocks[bb_left].terminator = Some(Terminator::Goto(bb_mid));
+        body.blocks[bb_right].terminator = Some(Terminator::Goto(bb_mid));
+        body.blocks[bb_mid].terminator = Some(Terminator::SwitchInt(
+            Operand::Copy(phi_discr),
+            vec![(1, bb_then)],
+            bb_else,
+        ));
+
+        assert!(JumpThreadPass.run(&mut body));
+        assert!(matches!(
+            body.blocks[bb_left].terminator,
+            Some(Terminator::Goto(t)) if t == bb_then
+        ));
+        assert!(matches!(
+            body.blocks[bb_right].terminator,
+            Some(Terminator::Goto(t)) if t == bb_else
+        ));
+        // Target Phi should now include (bb_left, c1).
+        match &body.blocks[bb_then].instructions[0] {
+            Instruction::Phi(_, incoming) => {
+                assert!(incoming.contains(&(bb_left, c1)));
+            }
+            other => panic!("expected Phi, got {other:?}"),
+        }
+    }
+}
