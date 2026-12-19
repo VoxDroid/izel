@@ -1589,4 +1589,37 @@ mod v0292_coverage_tests {
             Type::Error
         );
     }
+
+    #[test]
+    fn test_v0292_hir_lower_assign_not_self_and_member_access() {
+        let src = r#"
+shape Pt { x: i32 }
+forge f(p: Pt) -> bool {
+    let ~v = p.x
+    v = p.x + 1
+    let q = Pt { x: p.x }
+    let arr = [p.x]
+    let b = !false
+    give b
+}
+"#;
+        let mut lexer = izel_lexer::Lexer::new(src, izel_span::SourceId(0));
+        let mut tokens = Vec::new();
+        loop {
+            let tok = lexer.next_token();
+            let eof = tok.kind == izel_lexer::TokenKind::Eof;
+            tokens.push(tok);
+            if eof {
+                break;
+            }
+        }
+        let mut parser = izel_parser::Parser::new(tokens, src.to_string());
+        let cst = parser.parse_source_file();
+        let mut resolver = izel_resolve::Resolver::new(None);
+        resolver.resolve_source_file(&cst, src);
+        let ast_mod = izel_ast_lower::Lowerer::new(src).lower_module(&cst);
+        let def_types = rustc_hash::FxHashMap::default();
+        let lowerer = HirLowerer::new(&resolver, &def_types);
+        let _hir = lowerer.lower_module(&ast_mod);
+    }
 }

@@ -11463,4 +11463,218 @@ mod tests {
             cg.gen_intrinsic_body(wrapper, "proc_run", &[]).unwrap();
         }
     }
+
+    #[test]
+    fn test_v0292_jit_test_and_bench_suites_all_return_types_and_errors() {
+        fn populate<'ctx>(context: &'ctx Context) -> Codegen<'ctx, 'static> {
+            let cg = Codegen::new(context, "v0292_jit_suites", "");
+            let add_void = |name: &str| {
+                let f = cg
+                    .module
+                    .add_function(name, context.void_type().fn_type(&[], false), None);
+                let bb = context.append_basic_block(f, "entry");
+                cg.builder.position_at_end(bb);
+                cg.builder.build_return(None).unwrap();
+            };
+            let add_int = |name: &str, bits: u32, val: u64| {
+                let it = context.custom_width_int_type(bits);
+                let f = cg.module.add_function(name, it.fn_type(&[], false), None);
+                let bb = context.append_basic_block(f, "entry");
+                cg.builder.position_at_end(bb);
+                cg.builder
+                    .build_return(Some(&it.const_int(val, false)))
+                    .unwrap();
+            };
+            let add_f32 = |name: &str| {
+                let ft = context.f32_type();
+                let f = cg.module.add_function(name, ft.fn_type(&[], false), None);
+                let bb = context.append_basic_block(f, "entry");
+                cg.builder.position_at_end(bb);
+                cg.builder.build_return(Some(&ft.const_float(1.5))).unwrap();
+            };
+            let add_f64 = |name: &str| {
+                let ft = context.f64_type();
+                let f = cg.module.add_function(name, ft.fn_type(&[], false), None);
+                let bb = context.append_basic_block(f, "entry");
+                cg.builder.position_at_end(bb);
+                cg.builder.build_return(Some(&ft.const_float(2.5))).unwrap();
+            };
+            let add_f16 = |name: &str| {
+                let ft = context.f16_type();
+                let f = cg.module.add_function(name, ft.fn_type(&[], false), None);
+                let bb = context.append_basic_block(f, "entry");
+                cg.builder.position_at_end(bb);
+                cg.builder.build_return(Some(&ft.const_float(0.0))).unwrap();
+            };
+            let add_ptr = |name: &str| {
+                let pt = context.i8_type().ptr_type(inkwell::AddressSpace::default());
+                let f = cg.module.add_function(name, pt.fn_type(&[], false), None);
+                let bb = context.append_basic_block(f, "entry");
+                cg.builder.position_at_end(bb);
+                cg.builder.build_return(Some(&pt.const_null())).unwrap();
+            };
+
+            add_void("_iz_t_void");
+            add_int("t_bool_ok", 1, 1);
+            add_int("t_bool_fail", 1, 0);
+            add_int("t_i8", 8, 0);
+            add_int("t_i16", 16, 0);
+            add_int("t_i32", 32, 0);
+            add_int("t_i64", 64, 0);
+            add_int("t_i128", 128, 0);
+            add_int("t_i24", 24, 0);
+            add_f32("t_f32");
+            add_f64("t_f64");
+            add_f16("t_f16");
+            add_ptr("t_ptr");
+
+            let f_param = cg.module.add_function(
+                "t_param",
+                context
+                    .i32_type()
+                    .fn_type(&[context.i32_type().into()], false),
+                None,
+            );
+            let bb_p = context.append_basic_block(f_param, "entry");
+            cg.builder.position_at_end(bb_p);
+            cg.builder
+                .build_return(Some(&context.i32_type().const_int(0, false)))
+                .unwrap();
+
+            let _ = cg.get_izel_proc_pid().unwrap();
+            cg
+        }
+
+        let names: Vec<String> = [
+            "t_void",
+            "t_bool_ok",
+            "t_bool_fail",
+            "t_i8",
+            "t_i16",
+            "t_i32",
+            "t_i64",
+            "t_i128",
+            "t_i24",
+            "t_f32",
+            "t_f64",
+            "t_f16",
+            "t_ptr",
+            "t_param",
+            "izel_proc_pid",
+            "t_missing_sym",
+        ]
+        .into_iter()
+        .map(String::from)
+        .collect();
+
+        let ctx1 = Context::create();
+        let cg1 = populate(&ctx1);
+        let test_outcomes = cg1
+            .run_jit_test_suite(&names, inkwell::OptimizationLevel::None, false)
+            .unwrap();
+        assert_eq!(test_outcomes.len(), names.len());
+        assert!(test_outcomes[0].passed);
+        assert!(test_outcomes[1].passed);
+        assert!(!test_outcomes[2].passed);
+        assert!(test_outcomes[3].passed);
+        assert!(test_outcomes[4].passed);
+        assert!(test_outcomes[5].passed);
+        assert!(test_outcomes[6].passed);
+        assert!(test_outcomes[7].passed);
+        assert!(!test_outcomes[8].passed);
+        assert!(!test_outcomes[9].passed);
+        assert!(!test_outcomes[13].passed);
+        assert!(!test_outcomes[14].passed);
+        assert!(!test_outcomes[15].passed);
+
+        let ctx2 = Context::create();
+        let cg2 = populate(&ctx2);
+        let bench_outcomes = cg2
+            .run_jit_bench_suite(&names, 1, 3, inkwell::OptimizationLevel::None, false)
+            .unwrap();
+        assert_eq!(bench_outcomes.len(), names.len());
+        assert!(bench_outcomes[0].error.is_none());
+        assert!(bench_outcomes[5].error.is_none());
+        assert!(bench_outcomes[9].error.is_none());
+        assert!(bench_outcomes[10].error.is_none());
+        assert!(bench_outcomes[11].error.is_some());
+        assert!(bench_outcomes[12].error.is_some());
+        assert!(bench_outcomes[13].error.is_some());
+        assert!(bench_outcomes[14].error.is_some());
+        assert!(bench_outcomes[15].error.is_some());
+    }
+
+    #[test]
+    fn test_v0292_compile_forge_with_debug_info_enabled() {
+        let context = Context::create();
+        let src = "forge add_dbg(a: i32, b: i32) -> i32 { give a + b }\n";
+        let mut cg = Codegen::new(&context, "v0292_dbg_forge", src);
+        cg.enable_debug_info("dbg_test.iz", ".", false);
+
+        let mut mir = izel_mir::MirBody::new();
+        mir.arg_count = 2;
+        mir.locals.push(izel_mir::LocalData {
+            name: "a".into(),
+            ty: Type::Prim(PrimType::I32),
+        });
+        mir.locals.push(izel_mir::LocalData {
+            name: "b".into(),
+            ty: Type::Prim(PrimType::I32),
+        });
+        mir.locals.push(izel_mir::LocalData {
+            name: "sum".into(),
+            ty: Type::Prim(PrimType::I32),
+        });
+        let e = mir.entry;
+        mir.blocks[e]
+            .instructions
+            .push(izel_mir::Instruction::Assign(
+                izel_mir::Local(2),
+                izel_mir::Rvalue::Binary(
+                    izel_mir::BinOp::Add,
+                    izel_mir::Operand::Copy(izel_mir::Local(0)),
+                    izel_mir::Operand::Copy(izel_mir::Local(1)),
+                ),
+            ));
+        mir.blocks[e].terminator = Some(izel_mir::Terminator::Return(Some(
+            izel_mir::Operand::Copy(izel_mir::Local(2)),
+        )));
+
+        let def_id = izel_resolve::DefId(700);
+        let forge = izel_hir::HirForge {
+            name: "add_dbg".into(),
+            name_span: izel_span::Span::dummy(),
+            def_id,
+            params: vec![
+                izel_hir::HirParam {
+                    name: "a".into(),
+                    def_id: izel_resolve::DefId(701),
+                    ty: Type::Prim(PrimType::I32),
+                    default_value: None,
+                    is_variadic: false,
+                    span: izel_span::Span::dummy(),
+                },
+                izel_hir::HirParam {
+                    name: "b".into(),
+                    def_id: izel_resolve::DefId(702),
+                    ty: Type::Prim(PrimType::I32),
+                    default_value: None,
+                    is_variadic: false,
+                    span: izel_span::Span::dummy(),
+                },
+            ],
+            ret_type: Type::Prim(PrimType::I32),
+            attributes: vec![],
+            body: None,
+            requires: vec![],
+            ensures: vec![],
+            span: izel_span::Span::dummy(),
+        };
+        let hir_mod = izel_hir::HirModule {
+            items: vec![izel_hir::HirItem::Forge(Box::new(forge))],
+        };
+        let mut mir_map = std::collections::HashMap::new();
+        mir_map.insert(def_id, mir);
+        cg.gen_module(&hir_mod, &mir_map).unwrap();
+    }
 }
