@@ -4,6 +4,24 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
+## [0.30.2] - 2026-12-19
+
+### Added
+- Comprehensive Wave 1–6 unit and integration coverage suites across `izel_lexer`, `izel_parser`, `izel_ast_lower`, `izel_hir`, `izel_resolve`, `izel_typeck`, `izel_borrow`, `izel_lint`, `izel_fmt`, `izel_mir`, `izel_opt`, `izel_query`, `izel_codegen`, `izel_lsp`, `izel_driver`, and `izel_pm`.
+- Added `crates/izel_lexer/tests/rlib_coverage_w6.rs` bringing `crates/izel_lexer/src/lexer.rs` to 100.00% line, branch, region, and function coverage.
+- Added full `LspService` client-connected async endpoint tests in `izel_lsp`.
+
+### Fixed
+- Removed mathematically redundant `!addr_taken.contains(dst)` branch in `izel_opt::passes::dse::DsePass` (since `overwritten` only tracks non-address-taken locals).
+- Cleaned unreachable short-circuit branches in `izel_parser/src/eval.rs` and `izel_lint/src/lib.rs`.
+
+### Coverage (Verified CI `cargo +nightly llvm-cov --workspace --all-features --branch`)
+- **Functions**: 100.00% (1,737 / 1,737)
+- **Lines**: 99.18% (27,289 / 27,515)
+- **Regions**: 98.49% (27,417 / 27,836)
+- **Branches**: 96.91% (6,338 / 6,540, up +5.10pp from 91.81% in v0.30.1)
+- **Stable LCOV**: 99.79%
+
 ## [0.30.1] - 2026-12-19
 
 ### Testing & Coverage
