@@ -134,4 +134,78 @@ document.addEventListener("DOMContentLoaded", () => {
       updateFromScroll();
     }
   }
+
+  // 4. Live dynamic release version & CI coverage hydration
+  (() => {
+    const applyVersion = (tag) => {
+      if (!tag) return;
+      document.querySelectorAll("[data-live-version]").forEach((el) => {
+        el.textContent = tag;
+      });
+      document.querySelectorAll("[data-live-version-upper]").forEach((el) => {
+        el.textContent = tag.toUpperCase();
+      });
+    };
+
+    const applyCoverage = (data) => {
+      if (!data || !data.percent) return;
+      const pct = String(data.percent);
+      const total = typeof data.total === "number" ? data.total.toLocaleString("en-US") : null;
+      const covered = typeof data.covered === "number" ? data.covered.toLocaleString("en-US") : null;
+
+      document.querySelectorAll("[data-live-coverage-pct]").forEach((el) => {
+        el.textContent = pct;
+      });
+      if (total) {
+        document.querySelectorAll("[data-live-coverage-total]").forEach((el) => {
+          el.textContent = total;
+        });
+        document.querySelectorAll("[data-live-coverage-full]").forEach((el) => {
+          el.textContent = `${pct} LCOV (${total} lines)`;
+        });
+      }
+      if (covered && total) {
+        document.querySelectorAll("[data-live-coverage-ratio]").forEach((el) => {
+          el.textContent = `${covered} / ${total} (${pct})`;
+        });
+      }
+    };
+
+    const scriptEl = document.querySelector('script[src*="site.js"]');
+    const baseUrl = scriptEl
+      ? new URL("./", scriptEl.src).href
+      : new URL("./", window.location.href).href;
+
+    fetch(`${baseUrl}badges/coverage.json`, { cache: "no-cache" })
+      .then((r) => (r.ok ? r.json() : null))
+      .then((data) => applyCoverage(data))
+      .catch(() => {});
+
+    const CACHE_KEY = "izel_latest_release_v1";
+    const CACHE_TTL_MS = 10 * 60 * 1000;
+    try {
+      const cached = JSON.parse(sessionStorage.getItem(CACHE_KEY) || "null");
+      if (cached && cached.tag && Date.now() - cached.ts < CACHE_TTL_MS) {
+        applyVersion(cached.tag);
+        return;
+      }
+    } catch (_) {}
+
+    fetch("https://api.github.com/repos/VoxDroid/izel/releases/latest", {
+      headers: { Accept: "application/vnd.github+json" },
+    })
+      .then((r) => (r.ok ? r.json() : null))
+      .then((rel) => {
+        if (rel && rel.tag_name) {
+          applyVersion(rel.tag_name);
+          try {
+            sessionStorage.setItem(
+              CACHE_KEY,
+              JSON.stringify({ tag: rel.tag_name, ts: Date.now() })
+            );
+          } catch (_) {}
+        }
+      })
+      .catch(() => {});
+  })();
 });

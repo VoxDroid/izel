@@ -1,0 +1,11 @@
+{
+  "schemaVersion": 1,
+  "label": "coverage",
+  "message": "99.24% LCOV",
+  "color": "0F1B2E",
+  "percent": "99.24%",
+  "covered": 49837,
+  "total": 50221,
+  "uncovered": 384,
+  "commit": "ab327f4"
+}
