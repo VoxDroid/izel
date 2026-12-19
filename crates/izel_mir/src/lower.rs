@@ -2470,4 +2470,16 @@ mod tests {
             .instructions
             .is_empty());
     }
+
+    #[test]
+    fn test_v0292_mir_lower_bind_param_and_rvalue_ref_type() {
+        let mut lowerer = MirLowerer::new();
+        lowerer.active_bind_params.push("bp".to_string());
+        let loc =
+            lowerer.resolve_ident_local("bp", izel_resolve::DefId(900), &Type::Prim(PrimType::I32));
+        assert!(loc.0 < lowerer.body.locals.len());
+
+        let ref_ty = lowerer.infer_rvalue_type(&Rvalue::Ref(loc, false));
+        assert!(matches!(ref_ty, Type::Pointer(_, false, _)));
+    }
 }

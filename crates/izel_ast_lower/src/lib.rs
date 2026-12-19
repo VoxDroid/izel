@@ -5319,4 +5319,41 @@ forge demo(p: Pair) -> int {
         let module = Lowerer::new(src).lower_module(&cst);
         assert!(module.items.len() >= 2);
     }
+
+    #[test]
+    fn test_v0292_ast_lower_struct_pattern_or_and_macro_loop() {
+        let src = r#"
+shape Pt { x: i32, y: i32 }
+macro rep(body) {
+    loop {
+        body
+        break
+    }
+}
+forge main(p: Pt) -> i32 {
+    when p {
+        Pt { x, y: z } => give x + z,
+    }
+    let n = 2
+    when n {
+        1 | 2 | 3 => give 1,
+        _ => give 0,
+    }
+}
+"#;
+        let mut lexer = izel_lexer::Lexer::new(src, izel_span::SourceId(0));
+        let mut tokens = Vec::new();
+        loop {
+            let t = lexer.next_token();
+            let eof = t.kind == izel_lexer::TokenKind::Eof;
+            tokens.push(t);
+            if eof {
+                break;
+            }
+        }
+        let cst = izel_parser::Parser::new(tokens, src.to_string()).parse_source_file();
+        let lowerer = Lowerer::new(src);
+        let module = lowerer.lower_module(&cst);
+        assert!(module.items.len() >= 3);
+    }
 }

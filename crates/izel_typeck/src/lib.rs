@@ -8785,4 +8785,47 @@ forge bad_ops(s: &[int]) -> int {
             tc.diagnostics.len()
         );
     }
+
+    #[test]
+    fn test_v0292_typeck_var_neg_deref_prims_and_derived_weave() {
+        let src = r#"
+@derive(Clone)
+shape Boxed { x: i16, y: i128, z: u128 }
+
+forge use_clone<T: Clone>(v: T) -> T { give v }
+
+forge main() {
+    let f = bind(x, p) {
+        let a = -x
+        let b = *p
+        give a
+    }
+    let bx = Boxed { x: 1, y: 2, z: 3 }
+    let _ = use_clone(bx)
+}
+"#;
+        let mut lexer = izel_lexer::Lexer::new(src, izel_span::SourceId(0));
+        let mut tokens = Vec::new();
+        loop {
+            let t = lexer.next_token();
+            let eof = t.kind == izel_lexer::TokenKind::Eof;
+            tokens.push(t);
+            if eof {
+                break;
+            }
+        }
+        let cst = izel_parser::Parser::new(tokens, src.to_string()).parse_source_file();
+        let mut resolver = izel_resolve::Resolver::new(None);
+        resolver.resolve_source_file(&cst, src);
+        let ast = izel_ast_lower::Lowerer::new(src).lower_module(&cst);
+        let mut tc = TypeChecker::with_builtins();
+        tc.span_to_def = resolver.def_ids.clone();
+        tc.check_ast(&ast);
+
+        // Also test Type::Prim(None) unifying with Pointer and prune(Witness)
+        let ptr_ty = Type::Pointer(Box::new(Type::Prim(PrimType::I8)), false, Lifetime::Static);
+        assert!(tc.unify(&Type::Prim(PrimType::None), &ptr_ty));
+        let w = Type::Witness(Box::new(Type::Prim(PrimType::I32)));
+        assert_eq!(tc.prune(&w), w);
+    }
 }
