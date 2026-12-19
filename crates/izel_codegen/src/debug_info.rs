@@ -257,7 +257,6 @@ impl<'ctx> DebugEmitter<'ctx> {
                         .insert_declare_at_end(ptr, Some(var), None, loc, entry_bb);
                 }
             } else if !local_data.name.is_empty()
-                && !local_data.name.starts_with("_tmp")
                 && !local_data.name.starts_with("tmp")
                 && !local_data.name.starts_with('_')
             {
@@ -417,9 +416,28 @@ mod v0292_tests {
         });
 
         let mut locals = HashMap::new();
+        let v_empty = builder.build_alloca(ctx.i64_type(), "e").unwrap();
+        let v_tmp = builder.build_alloca(ctx.i64_type(), "t").unwrap();
+        let v_under = builder.build_alloca(ctx.i64_type(), "u").unwrap();
+        body.locals.push(LocalData {
+            name: String::new(),
+            ty: Type::Prim(PrimType::I64),
+        });
+        body.locals.push(LocalData {
+            name: "tmp0".into(),
+            ty: Type::Prim(PrimType::I64),
+        });
+        body.locals.push(LocalData {
+            name: "_hidden".into(),
+            ty: Type::Prim(PrimType::I64),
+        });
+
         locals.insert(Local(0), p0);
         locals.insert(Local(2), p_void);
         locals.insert(Local(3), v_auto);
+        locals.insert(Local(4), v_empty);
+        locals.insert(Local(5), v_tmp);
+        locals.insert(Local(6), v_under);
 
         di.declare_locals(&ctx, subprogram, 1, 1, 1, &body, &locals, entry);
         builder
