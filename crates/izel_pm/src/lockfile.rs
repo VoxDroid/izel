@@ -1108,4 +1108,56 @@ izel_http = { git = "https://github.com/VoxDroid/izel-http.git", tag = "v0.2.0" 
         assert!(err.contains("failed to read Izel.lock"));
         let _ = fs::remove_dir_all(&dir);
     }
+
+    #[test]
+    fn lockfile_edge_branches_validation_and_parsing() {
+        let dir = std::env::temp_dir().join(format!(
+            "izel_lockfile_edge_{}",
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        fs::create_dir_all(&dir).unwrap();
+
+        // resolve_cached_archive bad segments: empty, '/', '\'
+        for bad in ["", "a/b", r"a\b"] {
+            assert!(super::resolve_cached_archive(Some(&dir), bad, "1.0.0").is_none());
+            assert!(super::resolve_cached_archive(Some(&dir), "ok", bad).is_none());
+        }
+
+        // [package] singular header, non-'=' line, unquoted value, no source/checksum, version = 1
+        let raw = "version = 1\nnot_a_kv_line\n[package]\nname = unquoted\nname = \"alpha\"\nversion = \"0.1.0\"\n[[package]]\nname = \"beta\"\nversion = \"0.2.0\"\n";
+        let parsed = super::parse_lockfile(raw).unwrap();
+        assert_eq!(parsed.version, 1);
+        assert_eq!(parsed.packages.len(), 2);
+        let serialized = super::render_lockfile(&parsed);
+        assert!(serialized.contains("name = \"alpha\""));
+        assert!(!serialized.contains("source = "));
+
+        // Empty manifest package name in generate_lockfile_from_manifest
+        let manifest =
+            crate::manifest::parse_manifest("[package]\nname = \"\"\nversion = \"0.1.0\"\n")
+                .unwrap();
+        let gen = super::generate_lockfile_from_manifest(&dir, &manifest, None).unwrap();
+        assert!(gen.packages.is_empty());
+
+        // Non-hex checksum in v2 lockfile
+        fs::write(
+            dir.join("Izel.toml"),
+            "[package]\nname = \"root\"\nversion = \"1.0.0\"\n\n[dependencies]\npkg = \"1.0.0\"\n",
+        )
+        .unwrap();
+        let mut bad_hex = super::generate_lockfile(&dir, None).unwrap();
+        for pkg in &mut bad_hex.packages {
+            if pkg.name == "pkg" {
+                pkg.checksum = Some(format!("sha256:{}", "z".repeat(64)));
+            }
+        }
+        fs::write(dir.join("Izel.lock"), super::render_lockfile(&bad_hex)).unwrap();
+        let err = super::verify_project_lockfile(&dir, None, true).unwrap_err();
+        assert!(err.contains("malformed SHA-256 checksum"));
+
+        let _ = fs::remove_dir_all(&dir);
+    }
 }

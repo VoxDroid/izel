@@ -2518,4 +2518,52 @@ let y = bad
         let err = super::run_repl_loop(FailingReader, &mut out, |_| Ok(String::new())).unwrap_err();
         assert!(err.contains("failed to read repl input"));
     }
+
+    #[test]
+    fn pm_main_edge_branches_repl_and_validation() {
+        // format_repl_stmt edge branches
+        assert_eq!(
+            super::format_repl_stmt("print(1)"),
+            (false, "print(1);".to_string())
+        );
+        assert_eq!(
+            super::format_repl_stmt("println_f64(1.5)"),
+            (false, "println_f64(1.5);".to_string())
+        );
+        assert_eq!(
+            super::format_repl_stmt("eprintln(\"x\")"),
+            (false, "eprintln(\"x\");".to_string())
+        );
+        assert_eq!(
+            super::format_repl_stmt("foo();"),
+            (false, "foo();".to_string())
+        );
+        assert_eq!(
+            super::format_repl_stmt("\"unterminated"),
+            (false, "println_int(\"unterminated);".to_string())
+        );
+
+        // run_repl_loop struct and enum definitions
+        let mut out = Vec::new();
+        super::run_repl_loop(
+            std::io::Cursor::new(
+                b"struct Point { x: int }\nenum Color { Red }\n:quit\n".as_slice(),
+            ),
+            &mut out,
+            |_| Ok(String::new()),
+        )
+        .unwrap();
+
+        // create_project invalid name characters
+        for bad in ["", "a\"b", "a\nb", "a\rb", "a[b", "a]b", "a=b"] {
+            assert!(super::create_project(bad, super::NewProjectKind::Bin).is_err());
+        }
+
+        // add_dependency_to_manifest invalid characters
+        for bad in [
+            "", "a\nb", "a\rb", "a[b", "a]b", "a=b", "a#b", "a..b", "a/b", r"a\b",
+        ] {
+            assert!(super::add_dependency_to_manifest(bad, None, false).is_err());
+        }
+    }
 }

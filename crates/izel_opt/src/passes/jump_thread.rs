@@ -1294,4 +1294,124 @@ mod tests {
         JumpThreadPass::sync_outgoing_edges(&mut b_nonbool, mid);
         assert!(!JumpThreadPass.run(&mut b_nonbool));
     }
+
+    #[test]
+    fn jump_thread_edge_branches_helpers() {
+        use izel_mir::LocalData;
+        use std::collections::HashSet;
+        // rvalue_reads_local: Binary where neither lhs nor rhs reads target local
+        let rv = Rvalue::Binary(
+            izel_mir::BinOp::Add,
+            Operand::Copy(Local(1)),
+            Operand::Copy(Local(2)),
+        );
+        assert!(!JumpThreadPass::rvalue_reads_local(&rv, Local(0)));
+
+        // resolve_incoming_local: non-Phi inst, other-dst Phi, duplicate pred same/diff local
+        let mut body = MirBody::new();
+        for i in 0..4 {
+            body.locals.push(LocalData {
+                name: format!("l{}", i),
+                ty: Type::Prim(PrimType::I64),
+            });
+        }
+        let e = body.entry;
+        let mid = body.blocks.add_node(BasicBlock {
+            instructions: vec![
+                Instruction::Assign(Local(3), Rvalue::Use(Operand::Constant(Constant::Int(1)))),
+                Instruction::Phi(Local(3), vec![(e, Local(1))]),
+                Instruction::Phi(Local(0), vec![(e, Local(1)), (e, Local(1))]),
+            ],
+            terminator: Some(Terminator::Return(None)),
+        });
+        assert_eq!(
+            JumpThreadPass::resolve_incoming_local(&body, mid, e, Local(0)),
+            Some(Local(1))
+        );
+        body.blocks[mid]
+            .instructions
+            .push(Instruction::Phi(Local(0), vec![(e, Local(2))]));
+        assert_eq!(
+            JumpThreadPass::resolve_incoming_local(&body, mid, e, Local(0)),
+            None
+        );
+
+        // target_reaches_mid_through_threadable: diamond/cycle hits visited guards
+        let mut b2 = MirBody::new();
+        b2.locals.push(LocalData {
+            name: "c".to_string(),
+            ty: Type::Prim(PrimType::I64),
+        });
+        let m0 = b2.blocks.add_node(BasicBlock {
+            instructions: vec![],
+            terminator: None,
+        });
+        let m1 = b2.blocks.add_node(BasicBlock {
+            instructions: vec![],
+            terminator: None,
+        });
+        let m2 = b2.blocks.add_node(BasicBlock {
+            instructions: vec![],
+            terminator: None,
+        });
+        let exit = b2.blocks.add_node(BasicBlock {
+            instructions: vec![],
+            terminator: Some(Terminator::Return(None)),
+        });
+        b2.blocks[m1].terminator = Some(Terminator::SwitchInt(
+            Operand::Copy(Local(0)),
+            vec![(1, m2), (2, m2)],
+            m1,
+        ));
+        b2.blocks[m2].terminator = Some(Terminator::SwitchInt(
+            Operand::Copy(Local(0)),
+            vec![(1, m1)],
+            exit,
+        ));
+        assert!(!JumpThreadPass::target_reaches_mid_through_threadable(
+            &b2, m1, m0
+        ));
+
+        // eval_local_at_block_exit: mut_borrowed src, cyclic copy, Call/Phi defining local
+        let mut b3 = MirBody::new();
+        for i in 0..3 {
+            b3.locals.push(LocalData {
+                name: format!("v{}", i),
+                ty: Type::Prim(PrimType::I64),
+            });
+        }
+        let bb = b3.entry;
+        let mut mut_b = HashSet::new();
+        mut_b.insert(Local(1));
+        b3.blocks[bb].instructions = vec![Instruction::Assign(
+            Local(0),
+            Rvalue::Use(Operand::Copy(Local(1))),
+        )];
+        assert_eq!(
+            JumpThreadPass::eval_local_at_block_exit(&b3, bb, Local(0), &mut_b),
+            None
+        );
+
+        b3.blocks[bb].instructions = vec![Instruction::Assign(
+            Local(0),
+            Rvalue::Use(Operand::Copy(Local(0))),
+        )];
+        assert_eq!(
+            JumpThreadPass::eval_local_at_block_exit(&b3, bb, Local(0), &HashSet::new()),
+            None
+        );
+
+        b3.blocks[bb].instructions =
+            vec![Instruction::Call(Some(Local(0)), "f".to_string(), vec![])];
+        assert_eq!(
+            JumpThreadPass::eval_local_at_block_exit(&b3, bb, Local(0), &HashSet::new()),
+            None
+        );
+
+        b3.blocks[bb].instructions = vec![Instruction::Phi(Local(0), vec![])];
+        assert_eq!(
+            JumpThreadPass::eval_local_at_block_exit(&b3, bb, Local(0), &HashSet::new()),
+            None
+        );
+    }
 }

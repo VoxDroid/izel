@@ -648,4 +648,37 @@ mod tests {
         let err = super::run_git_cmd(&mut cmd, "Failed to invoke git for", "demo").unwrap_err();
         assert!(err.contains("Failed to invoke git for 'demo'"));
     }
+
+    #[test]
+    fn resolve_edge_branches_caret_and_bad_segments() {
+        use super::SemVer;
+        let reg = crate::RegistryConfig::default();
+        let v100 = SemVer::parse("1.0.0").unwrap();
+        let v010 = SemVer::parse("0.1.0").unwrap();
+        let req020 = SemVer::parse("0.2.0").unwrap();
+        let req001 = SemVer::parse("0.0.1").unwrap();
+        assert!(!v100.satisfies_caret(req020));
+        assert!(!v100.satisfies_caret(req001));
+        assert!(!v010.satisfies_caret(req001));
+
+        let cache = std::env::temp_dir().join("izel_resolve_bad_seg_cache");
+        for bad in ["", r"a\b"] {
+            let mut deps = std::collections::HashMap::new();
+            deps.insert(
+                bad.to_string(),
+                crate::manifest::Dependency::Version("1.0.0".to_string()),
+            );
+            assert!(super::resolve_with_cache(&deps, &reg, &cache, true).is_err());
+        }
+
+        let spec = crate::manifest::GitDepSpec {
+            url: "https://example.com/repo.git".to_string(),
+            tag: None,
+            branch: None,
+            rev: None,
+        };
+        for bad in ["", "a/b", r"a\b"] {
+            assert!(super::fetch_git_dependency(bad, &spec, &cache, true).is_err());
+        }
+    }
 }
