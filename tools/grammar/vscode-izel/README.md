@@ -1,24 +1,20 @@
-# VS Code Izel Language Support
+# Izel Language Support for VS Code
 
-This extension package provides syntax highlighting and language configuration for `.iz` files.
+Syntax highlighting, language configuration, and quick **Run / Test / REPL** commands for `.iz` files.
 
-## Local Usage
+## Features
+- Full TextMate syntax highlighting and bracket/comment configuration for Izel (`.iz`)
+- Context-menu and Command Palette commands:
+  - **Izel: Run Current File** (`izelc <file> --run`)
+  - **Izel: Run Tests in Current File** (`izelc <file> --test`)
+  - **Izel: Open Interactive REPL** (`izel repl`)
+- Configurable `izel.compilerPath` and `izel.pmPath` settings
 
-1. Open this folder in VS Code:
-   - `tools/grammar/vscode-izel`
-2. Press `F5` to launch an Extension Development Host.
-3. Open any `.iz` file to verify highlighting.
-
-## Package as VSIX
-
+## Packaging & Publishing to the VS Code Marketplace
 ```bash
 cd tools/grammar/vscode-izel
-npm install
-npm run package
-```
-
-The produced `.vsix` can be installed with:
-
-```bash
-code --install-extension <generated-file>.vsix
+npm run package          # builds izel-language-support-0.30.0.vsix
+code --install-extension izel-language-support-0.30.0.vsix
+# Publish (requires Azure DevOps PAT for publisher 'voxdroid'):
+npx @vscode/vsce publish
 ```
