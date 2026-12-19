@@ -1752,5 +1752,14 @@ mod v0292_sys_runtime_tests {
         assert!(!r1.is_null());
         let r2 = izel_net_udp_recv(1, 0, 0);
         assert!(!r2.is_null());
+
+        // Wave 5D-2: cover backslash-only target (L150) and invalid handle / error paths
+        assert!(!is_safe_remove_dir_target(r"\"));
+        assert!(!is_safe_remove_dir_target(r"\."));
+        let bad_c = std::ffi::CString::new("/nonexistent_izel_w5d2_dir/sub/file").unwrap();
+        assert_eq!(izel_fs_remove_dir_all(bad_c.as_ptr()), -1);
+        assert_eq!(izel_net_tcp_connect(bad_c.as_ptr(), 100), -1);
+        assert_eq!(izel_net_tcp_listen(bad_c.as_ptr()), -1);
+        assert_eq!(izel_net_udp_bind(bad_c.as_ptr()), -1);
     }
 }

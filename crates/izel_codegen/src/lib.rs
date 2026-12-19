@@ -14363,5 +14363,105 @@ mod tests {
             .add_function("_iz_test_i1", i32_ty.fn_type(&[], false), None);
         let mut mcg = MirCodegen::new(&ctx, &cg_mir.module, &cg_mir.builder);
         mcg.gen_mir_body(test_fn, &body).unwrap();
+
+        // Wave 5D-2: cover remaining codegen unit branches:
+        // - empty Phi (L1743)
+        // - Constant::Int(< i32::MIN) (L2060)
+        // - unsigned u32/u64 binary op & call arg (L1399, L2241, L2251)
+        // - vararg printf call (L1602)
+        // - pred_bb without terminator on Phi (L1241)
+        let mut body2 = izel_mir::MirBody::new();
+        let u32_ty = Type::Prim(PrimType::U32);
+        let u64_ty = Type::Prim(PrimType::U64);
+        let i64_mty = Type::Prim(PrimType::I64);
+        let f64_mty = Type::Prim(PrimType::F64);
+        body2.locals.push(izel_mir::LocalData {
+            name: "u1".into(),
+            ty: u32_ty.clone(),
+        });
+        body2.locals.push(izel_mir::LocalData {
+            name: "u2".into(),
+            ty: u64_ty.clone(),
+        });
+        body2.locals.push(izel_mir::LocalData {
+            name: "negbig".into(),
+            ty: i64_mty.clone(),
+        });
+        body2.locals.push(izel_mir::LocalData {
+            name: "fval".into(),
+            ty: f64_mty.clone(),
+        });
+        body2.locals.push(izel_mir::LocalData {
+            name: "phi_empty".into(),
+            ty: i64_mty.clone(),
+        });
+        body2.locals.push(izel_mir::LocalData {
+            name: "sum".into(),
+            ty: u64_ty.clone(),
+        });
+        let e0 = body2.entry;
+        let e1 = body2.blocks.add_node(izel_mir::BasicBlock {
+            instructions: vec![],
+            terminator: None,
+        });
+        body2.blocks[e0].instructions = vec![
+            izel_mir::Instruction::Assign(
+                izel_mir::Local(0),
+                izel_mir::Rvalue::Use(izel_mir::Operand::Constant(izel_mir::Constant::Int(5))),
+            ),
+            izel_mir::Instruction::Assign(
+                izel_mir::Local(1),
+                izel_mir::Rvalue::Use(izel_mir::Operand::Constant(izel_mir::Constant::Int(10))),
+            ),
+            izel_mir::Instruction::Assign(
+                izel_mir::Local(2),
+                izel_mir::Rvalue::Use(izel_mir::Operand::Constant(izel_mir::Constant::Int(
+                    (i32::MIN as i128) - 10,
+                ))),
+            ),
+            izel_mir::Instruction::Assign(
+                izel_mir::Local(5),
+                izel_mir::Rvalue::Binary(
+                    izel_mir::BinOp::Add,
+                    izel_mir::Operand::Copy(izel_mir::Local(0)),
+                    izel_mir::Operand::Copy(izel_mir::Local(1)),
+                ),
+            ),
+            izel_mir::Instruction::Call(
+                None,
+                "_iz_takes_u64".into(),
+                vec![izel_mir::Operand::Copy(izel_mir::Local(0))],
+            ),
+            izel_mir::Instruction::Call(Some(izel_mir::Local(3)), "_iz_ret_f64".into(), vec![]),
+            izel_mir::Instruction::Call(
+                None,
+                "printf".into(),
+                vec![izel_mir::Operand::Constant(izel_mir::Constant::Str(
+                    "%d\n".into(),
+                ))],
+            ),
+            izel_mir::Instruction::Phi(izel_mir::Local(4), vec![]),
+        ];
+        body2.blocks[e0].terminator = Some(izel_mir::Terminator::Goto(e1));
+        body2.blocks[e1].terminator = Some(izel_mir::Terminator::Return(Some(
+            izel_mir::Operand::Constant(izel_mir::Constant::Int(0)),
+        )));
+
+        let i64_llvm = ctx.i64_type();
+        let f64_llvm = ctx.f64_type();
+        cg_mir.module.add_function(
+            "_iz_takes_u64",
+            ctx.void_type().fn_type(&[i64_llvm.into()], false),
+            None,
+        );
+        cg_mir
+            .module
+            .add_function("_iz_ret_f64", f64_llvm.fn_type(&[], false), None);
+        let test_fn2 =
+            cg_mir
+                .module
+                .add_function("_iz_test_w5d2", i32_ty.fn_type(&[], false), None);
+        let mut mcg2 = MirCodegen::new(&ctx, &cg_mir.module, &cg_mir.builder);
+        mcg2.gen_mir_body(test_fn2, &body2).unwrap();
     }
 }
