@@ -1619,4 +1619,37 @@ mod v0292_sys_runtime_tests {
         assert_eq!(izel_sync_chan_free(bogus_handle), -1);
         assert_eq!(izel_thread_spawn_add(bogus_handle, 1, 1), -1);
     }
+
+    #[test]
+    fn test_v0292_sys_runtime_empty_strings_invalid_ports_and_refused_connect() {
+        let empty = std::ffi::CString::new("").unwrap();
+        let ep = empty.as_ptr();
+        assert_eq!(izel_fs_file_size(ep), -1);
+        assert_eq!(izel_fs_is_dir(ep), 0);
+        assert_eq!(izel_fs_is_file(ep), 0);
+        assert_eq!(izel_fs_mtime_secs(ep), -1);
+        assert_eq!(izel_fs_mkdir_all(ep), -1);
+        assert_eq!(izel_fs_remove_dir_all(ep), -1);
+        assert_eq!(izel_fs_rename(ep, ep), -1);
+        assert_eq!(izel_fs_copy(ep, ep), -1);
+        assert_eq!(izel_net_tcp_listen(ep), -1);
+        assert_eq!(izel_net_tcp_connect(ep, 10), -1);
+        assert_eq!(izel_net_udp_bind(ep), -1);
+
+        let host = std::ffi::CString::new("127.0.0.1").unwrap();
+        assert_eq!(izel_net_tcp_connect_port(host.as_ptr(), 0, 10), -1);
+        assert_eq!(izel_net_tcp_connect_port(host.as_ptr(), 70000, 10), -1);
+        assert_eq!(izel_net_udp_send_to_port(1, host.as_ptr(), 0, ep), -1);
+        let refused = std::ffi::CString::new("127.0.0.1:1").unwrap();
+        assert_eq!(izel_net_tcp_connect(refused.as_ptr(), 50), -1);
+        assert_eq!(izel_net_tcp_connect_port(host.as_ptr(), 1, 50), -1);
+
+        let missing = std::ffi::CString::new("/tmp/izel_nonexistent_v0292_xyz").unwrap();
+        let mp = missing.as_ptr();
+        assert_eq!(izel_fs_rename(mp, mp), -1);
+        assert_eq!(izel_fs_copy(mp, mp), -1);
+        assert_eq!(izel_fs_remove_dir_all(mp), -1);
+        assert_eq!(izel_fs_file_size(mp), -1);
+        assert_eq!(izel_fs_mtime_secs(mp), -1);
+    }
 }

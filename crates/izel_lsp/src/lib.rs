@@ -7965,4 +7965,114 @@ forge good <T> (s: string = "a\"b", n: i32) -> i32 {
         assert!(Backend::parse_signature_params("forge f(a: i32").is_empty());
         assert!(Backend::parse_signature_params("forge f() -> i32").is_empty());
     }
+
+    #[tokio::test]
+    async fn test_v0292_lsp_ondisk_fallback_multi_impl_sort_and_local_links() {
+        let dir = std::env::temp_dir().join(format!("izel_lsp_w7_{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+
+        let helper_path = dir.join("helper_mod.iz");
+        std::fs::write(&helper_path, "forge helper_fn() -> i32 { give 1 }\n").unwrap();
+
+        let main_path = dir.join("main.iz");
+        let main_src = r#"draw helper_mod
+shape Item { x: i32 }
+impl Item { forge a(self) -> i32 { give self.x } }
+impl Item { forge b(self) -> i32 { give self.x } }
+forge caller() -> i32 { give helper_fn() }
+"#;
+        std::fs::write(&main_path, main_src).unwrap();
+
+        let main_uri = Url::from_file_path(&main_path).unwrap();
+        let backend = Backend::new(None);
+        backend.workspace_roots.write().await.push(dir.clone());
+
+        // 1. On-disk fallback (URI NOT inserted into backend.documents) for hover & goto_definition
+        let _ = backend
+            .hover(HoverParams {
+                text_document_position_params: TextDocumentPositionParams {
+                    text_document: TextDocumentIdentifier {
+                        uri: main_uri.clone(),
+                    },
+                    position: Position::new(1, 7),
+                },
+                work_done_progress_params: Default::default(),
+            })
+            .await;
+        let _ = backend
+            .goto_definition(GotoDefinitionParams {
+                text_document_position_params: TextDocumentPositionParams {
+                    text_document: TextDocumentIdentifier {
+                        uri: main_uri.clone(),
+                    },
+                    position: Position::new(1, 7),
+                },
+                work_done_progress_params: Default::default(),
+                partial_result_params: Default::default(),
+            })
+            .await;
+
+        // 2. Multi-impl goto_implementation triggers location sorting
+        let _ = backend
+            .goto_implementation(GotoDefinitionParams {
+                text_document_position_params: TextDocumentPositionParams {
+                    text_document: TextDocumentIdentifier {
+                        uri: main_uri.clone(),
+                    },
+                    position: Position::new(1, 7),
+                },
+                work_done_progress_params: Default::default(),
+                partial_result_params: Default::default(),
+            })
+            .await;
+
+        // 3. document_link with local `draw helper_mod`
+        backend
+            .documents
+            .write()
+            .await
+            .insert(main_uri.clone(), main_src.to_string());
+        let links = backend
+            .document_link(DocumentLinkParams {
+                text_document: TextDocumentIdentifier {
+                    uri: main_uri.clone(),
+                },
+                work_done_progress_params: Default::default(),
+                partial_result_params: Default::default(),
+            })
+            .await
+            .unwrap();
+        assert!(links.is_some());
+
+        // 4. outgoing_calls fallback when selection_range doesn't match exact name span
+        let item = CallHierarchyItem {
+            name: "caller".to_string(),
+            kind: SymbolKind::FUNCTION,
+            tags: None,
+            detail: None,
+            uri: main_uri.clone(),
+            range: Range::new(Position::new(0, 0), Position::new(0, 1)),
+            selection_range: Range::new(Position::new(0, 0), Position::new(0, 1)),
+            data: None,
+        };
+        let _ = backend
+            .outgoing_calls(CallHierarchyOutgoingCallsParams {
+                item,
+                work_done_progress_params: Default::default(),
+                partial_result_params: Default::default(),
+            })
+            .await;
+
+        // 5. ast_type_base_name on Slice
+        let slice_ty = izel_parser::ast::Type::Slice(Box::new(izel_parser::ast::Type::Prim(
+            "i32".to_string(),
+        )));
+        assert_eq!(
+            Backend::ast_type_base_name(&slice_ty),
+            Some("i32".to_string())
+        );
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 }
