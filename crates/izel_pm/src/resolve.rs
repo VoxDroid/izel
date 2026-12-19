@@ -679,5 +679,49 @@ mod tests {
         for bad in ["", "a/b", r"a\b"] {
             assert!(super::fetch_git_dependency(bad, &spec, &cache, true).is_err());
         }
+
+        // Wave 5D-1: cover SemVer error/0.x/caret branches, resolve_dependency_graph, and resolve_with_cache cached/offline
+        assert!(super::SemVer::parse("1.2.3.4").is_err());
+        assert!(super::SemVer::parse("x.2.3").is_err());
+        assert!(super::SemVer::parse("1.x.3").is_err());
+        assert!(super::SemVer::parse("1.2.x").is_err());
+        let v01 = super::SemVer::parse("0.1.2").unwrap();
+        let v02 = super::SemVer::parse("0.2.0").unwrap();
+        let v10 = super::SemVer::parse("1.0.0").unwrap();
+        let v11 = super::SemVer::parse("1.1.0").unwrap();
+        assert!(!v01.satisfies_caret(v02));
+        assert!(v01.satisfies_caret(super::SemVer::parse("0.1.0").unwrap()));
+        assert!(!v02.satisfies_caret(v01));
+        assert!(v11.satisfies_caret(v10));
+
+        let mut avail = std::collections::BTreeMap::new();
+        avail.insert("a", vec!["1.0.0", "1.2.0"]);
+        avail.insert("b", vec!["0.1.0", "0.1.5"]);
+        let mut edges = std::collections::BTreeMap::new();
+        edges.insert(("a", "1.2.0"), vec![("b", "0.1.0")]);
+        let sel = super::resolve_dependency_graph(&[("a", "1.0.0")], &edges, &avail).unwrap();
+        assert_eq!(sel.get("a").map(String::as_str), Some("1.2.0"));
+        assert_eq!(sel.get("b").map(String::as_str), Some("0.1.5"));
+        assert!(super::resolve_dependency_graph(&[("missing", "1.0.0")], &edges, &avail).is_err());
+        assert!(super::resolve_dependency_graph(&[("a", "2.0.0")], &edges, &avail).is_err());
+
+        // Cached .izpkg hit + offline miss in resolve_with_cache
+        let _ = std::fs::create_dir_all(&cache);
+        let cached_pkg = cache.join("cachedpkg-1.0.0.izpkg");
+        std::fs::write(&cached_pkg, b"pkg").unwrap();
+        let mut deps_ok = std::collections::HashMap::new();
+        deps_ok.insert(
+            "cachedpkg".to_string(),
+            crate::manifest::Dependency::Version("1.0.0".to_string()),
+        );
+        let res_cached = super::resolve_with_cache(&deps_ok, &reg, &cache, true).unwrap();
+        assert_eq!(res_cached.len(), 1);
+        let mut deps_miss = std::collections::HashMap::new();
+        deps_miss.insert(
+            "uncached".to_string(),
+            crate::manifest::Dependency::Version("1.0.0".to_string()),
+        );
+        assert!(super::resolve_with_cache(&deps_miss, &reg, &cache, true).is_err());
+        let _ = std::fs::remove_dir_all(&cache);
     }
 }

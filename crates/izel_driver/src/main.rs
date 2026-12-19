@@ -1119,5 +1119,68 @@ mod tests {
         assert_eq!(std::fs::read(tmp.join("bare.out")).unwrap(), b"hi");
         std::env::set_current_dir(&orig).unwrap();
         let _ = std::fs::remove_dir_all(&tmp);
+
+        // Wave 5D-1: cover emit_output(None banner), incremental_emit_label, incremental_output_path,
+        // sanitize_finite(NaN/Inf), json_escape (all escape chars + control char), print_cst
+        let mk_opts = |inc: bool| {
+            let mut o = izel_session::SessionOptions::parse_from(["izelc", "demo.iz"]);
+            o.incremental = inc;
+            o
+        };
+        let sess_plain = izel_session::Session::new(mk_opts(false));
+        crate::emit_output(&sess_plain, "hello", None).unwrap();
+
+        let sess_inc = izel_session::Session::new(mk_opts(true));
+        assert_eq!(
+            crate::incremental_emit_label(&sess_inc, Some("asm")),
+            Some("asm")
+        );
+        assert_eq!(
+            crate::incremental_emit_label(&sess_inc, Some("mir")),
+            Some("mir")
+        );
+        assert_eq!(
+            crate::incremental_emit_label(&sess_inc, Some("unknown")),
+            None
+        );
+        let inp = std::path::Path::new("demo.iz");
+        assert!(crate::incremental_output_path(&sess_inc, inp, "obj").is_some());
+        assert!(crate::incremental_output_path(&sess_inc, inp, "asm").is_some());
+        assert!(crate::incremental_output_path(&sess_inc, inp, "bin").is_some());
+        assert!(crate::incremental_output_path(&sess_inc, inp, "other").is_none());
+
+        let mut opts_out = mk_opts(true);
+        opts_out.output = Some(std::path::PathBuf::from("out_bin"));
+        let sess_out = izel_session::Session::new(opts_out);
+        assert_eq!(crate::incremental_emit_label(&sess_out, None), Some("bin"));
+
+        for flag in ["run", "test", "bench"] {
+            let mut o = mk_opts(true);
+            match flag {
+                "run" => o.run = true,
+                "test" => o.test = true,
+                _ => o.bench = true,
+            }
+            let s = izel_session::Session::new(o);
+            assert_eq!(crate::incremental_emit_label(&s, Some("obj")), None);
+        }
+
+        assert_eq!(crate::sanitize_finite(f64::NAN), 0.0);
+        assert_eq!(crate::sanitize_finite(f64::INFINITY), 0.0);
+        assert_eq!(crate::sanitize_finite(3.5), 3.5);
+        assert_eq!(
+            crate::json_escape("\\\"\n\r\t\x07a"),
+            "\\\\\\\"\\n\\r\\t\\u0007a"
+        );
+
+        let tok = izel_lexer::Token {
+            kind: izel_lexer::TokenKind::Ident,
+            span: izel_span::Span::new(
+                izel_span::BytePos(0),
+                izel_span::BytePos(1),
+                izel_span::SourceId(0),
+            ),
+        };
+        crate::print_cst(&izel_parser::cst::SyntaxElement::Token(tok), 0);
     }
 }

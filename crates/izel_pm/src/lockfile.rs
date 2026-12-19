@@ -1194,6 +1194,26 @@ izel_http = { git = "https://github.com/VoxDroid/izel-http.git", tag = "v0.2.0" 
         assert_eq!(report.lockfile_version, 1);
         assert_eq!(report.verified_packages, 2);
 
+        // Wave 5D-1: cover version mismatch (L376-379), empty package name (L368), checksum mismatch (L503-507), lock v2 (L444)
+        fs::write(
+            dir.join("Izel.toml"),
+            "[package]\nname = \"app\"\nversion = \"0.2.0\"\n",
+        )
+        .unwrap();
+        assert!(super::verify_project_lockfile(&dir, None, false).is_err());
+
+        fs::write(dir.join("Izel.toml"), "[workspace]\nmembers = []\n").unwrap();
+        let _ = super::verify_project_lockfile(&dir, None, false);
+
+        fs::write(
+            dir.join("Izel.toml"),
+            "[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+        )
+        .unwrap();
+        let bad_lock = "version = 2\n\n[[package]]\nname = \"app\"\nversion = \"0.1.0\"\nsource = \"path+.\"\nchecksum = \"0000\"\n";
+        fs::write(dir.join("Izel.lock"), bad_lock).unwrap();
+        assert!(super::verify_project_lockfile(&dir, None, false).is_err());
+
         let _ = fs::remove_dir_all(&dir);
     }
 }

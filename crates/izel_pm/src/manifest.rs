@@ -513,4 +513,11 @@ misc = { foo = "bar" }
         assert_eq!(parsed.package.name, "demo#1");
         assert_eq!(parsed.package.version, "0.1.0");
     }
+
+    #[test]
+    fn test_v0302_manifest_empty_and_inline() {
+        let m = parse_manifest("").unwrap();
+        assert!(m.package.name.is_empty());
+        let _ = parse_manifest("[dependencies]\na = \"{unclosed\"\n");
+    }
 }
