@@ -9249,4 +9249,118 @@ forge main() -> i32 { give pick(42) }
         tc.check_ast(&ast);
         assert!(tc.diagnostics.is_empty(), "diags: {:?}", tc.diagnostics);
     }
+
+    #[test]
+    fn wave8_unit_typeck_closure() {
+        use izel_parser::ast;
+        use izel_span::{BytePos, SourceId, Span};
+
+        let cases = [
+        // bridge static without and with initializer (L627 F & T)
+        "bridge \"C\" { static A: i64\n static B: i64 = 1 }",
+        // echo with evaluable expr (L751 F)
+        "echo { 1 + 2 }",
+        // impl on slice type (L891/893 F)
+        "impl [i64] { forge len(self) -> i64 { give 0 } }",
+        // #[error] on impl (L931-932) and #[error] on scroll (L1197-1198, L1215 F)
+        "shape Foo { x: i64 }\n#[error] impl Foo {}\n#[error] scroll MyErr { A }",
+        // generic bounds on shape (L1094) and dual (L1145)
+        "weave Show { forge show(self) -> str }\nshape Boxed<T: Show> { x: T }\ndual D<T: Show> { shape S { x: T } }",
+        // top-level forge with self (L1449 F) and #[intrinsic(123)] non-str arg (L1484 F) and #[proof] (L2196 T)
+        "forge top_self(self) -> i64 { give 0 }\n#[intrinsic(123)] forge bad_intr() -> i64 { give 0 }\n#[proof] forge pf() -> i64 { give 0 }",
+        // member assign type mismatch (L1756 F) and non-ident assign target (L1764)
+        "shape Pt { x: i64 }\nforge bad_assign(p: Pt) { p.x = true; 1 = 2; }",
+        // float + int literal (!is_integer_prim L2273 F)
+        "forge flt() -> f64 { let f: f64 = 1.0; give f + 1 }",
+        // Witness on RHS of binary op (L1630) and Witness as index (L2423)
+        "forge wit(w: Witness<i64>, arr: [i64]) -> i64 { let a = 1 + w; let b = arr[w]; give a + b }",
+        // Ambiguous overload tie (L2947 F)
+        "forge dup(x: i64) -> i64 { give x }\nforge dup(x: i64) -> i64 { give x }\nforge call_dup() -> i64 { give dup(1) }",
+    ];
+        for src in cases {
+            let mut lexer = izel_lexer::Lexer::new(src, SourceId(0));
+            let mut toks = Vec::new();
+            loop {
+                let t = lexer.next_token();
+                let eof = t.kind == izel_lexer::TokenKind::Eof;
+                toks.push(t);
+                if eof {
+                    break;
+                }
+            }
+            let root = izel_parser::Parser::new(toks, src.to_string()).parse_source_file();
+            let m = izel_ast_lower::Lowerer::new(src).lower_module(&root);
+            let mut tc = TypeChecker::new();
+            tc.check_ast(&m);
+        }
+
+        // Synthetic AST items for:
+        // - Dual with encode only (decode_fn.is_none() L388 T)
+        // - Impl with empty weave name (L945 F) and Path target (L988)
+        // - Static with span_to_def populated (L1033-1034)
+        let sp = Span {
+            lo: BytePos(1),
+            hi: BytePos(2),
+            source_id: SourceId(0),
+        };
+        let mut tc = TypeChecker::new();
+        tc.span_to_def
+            .write()
+            .unwrap()
+            .insert(sp, izel_resolve::DefId(999));
+        let syn_mod = ast::Module {
+            items: vec![
+                ast::Item::Dual(ast::Dual {
+                    name: "EncOnly".into(),
+                    generic_params: vec![],
+                    items: vec![ast::Item::Forge(ast::Forge {
+                        name: "encode".into(),
+                        generic_params: vec![],
+                        params: vec![],
+                        ret_type: ast::Type::Prim("i64".into()),
+                        effects: vec![],
+                        requires: vec![],
+                        ensures: vec![],
+                        body: Some(ast::Block {
+                            stmts: vec![],
+                            expr: None,
+                            span: sp,
+                        }),
+                        visibility: ast::Visibility::Open,
+                        attributes: vec![],
+                        name_span: sp,
+                        is_flow: false,
+                        span: sp,
+                    })],
+                    visibility: ast::Visibility::Open,
+                    attributes: vec![],
+                    span: sp,
+                }),
+                ast::Item::Impl(ast::Impl {
+                    target: ast::Type::Path(vec!["Mod".into(), "Target".into()], vec![]),
+                    weave: Some(ast::Type::Prim(String::new())),
+                    items: vec![],
+                    attributes: vec![],
+                    span: sp,
+                }),
+                ast::Item::Static(ast::Static {
+                    name: "S_DEF".into(),
+                    ty: ast::Type::Prim("i64".into()),
+                    value: Some(ast::Expr::Literal(ast::Literal::Int(1))),
+                    is_mut: false,
+                    visibility: ast::Visibility::Open,
+                    attributes: vec![],
+                    span: sp,
+                }),
+            ],
+        };
+        tc.check_ast(&syn_mod);
+
+        // L2141: add_single_effect on EffectSet::Concrete and EffectSet::Param
+        {
+            let mut tc2 = TypeChecker::new();
+            tc2.add_single_effect(&EffectSet::Concrete(vec![]), Effect::IO);
+            tc2.add_single_effect(&EffectSet::Param("E".into()), Effect::IO);
+        }
+    }
 }
