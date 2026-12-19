@@ -75,10 +75,18 @@ mod tests {
     #[test]
     fn test_pass_manager_stops_at_max_iterations() {
         let hits = Arc::new(AtomicUsize::new(0));
-        let mut pm = PassManager::new();
-        pm.add(AlwaysChangedPass(Arc::clone(&hits)));
+        let pass = AlwaysChangedPass(Arc::clone(&hits));
+        assert_eq!(pass.name(), "always-changed");
+        let mut pm = PassManager::default();
+        pm.add(pass);
         let mut ir = ();
         pm.run(&mut ir);
         assert_eq!(hits.load(Ordering::SeqCst), 64);
+
+        let id = IdentityPass;
+        assert_eq!(Pass::<()>::name(&id), "identity");
+        let mut pm_idle = PassManager::new();
+        pm_idle.add(id);
+        pm_idle.run(&mut ir);
     }
 }
