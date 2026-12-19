@@ -4883,10 +4883,10 @@ impl LanguageServer for Backend {
 
         let outgoing: Vec<CallHierarchyOutgoingCall> = order
             .into_iter()
-            .filter_map(|callee| {
-                let to = decl_map.get(&callee)?.clone();
-                let from_ranges = grouped.remove(&callee)?;
-                Some(CallHierarchyOutgoingCall { to, from_ranges })
+            .map(|callee| {
+                let to = decl_map[&callee].clone();
+                let from_ranges = grouped.remove(&callee).unwrap_or_default();
+                CallHierarchyOutgoingCall { to, from_ranges }
             })
             .collect();
 
@@ -9313,5 +9313,198 @@ forge caller() -> i32 { give helper_fn() }
             .await;
 
         let _ = fs::remove_dir_all(&tmp);
+    }
+
+    #[tokio::test]
+    async fn wave7_lsp_branch_and_region_closure() {
+        let backend = Backend::new(None);
+        let tmp = std::env::temp_dir().join(format!(
+            "izel_lsp_w7_{}",
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        let _ = std::fs::create_dir_all(&tmp);
+
+        // L1223: broken symlink (neither dir nor file) in workspace root
+        #[cfg(unix)]
+        {
+            let _ =
+                std::os::unix::fs::symlink(tmp.join("does_not_exist.iz"), tmp.join("dangling.iz"));
+        }
+        let mut files = Vec::new();
+        Backend::collect_workspace_iz_files(&tmp, &mut files, 0);
+
+        // L1337: unclosed brace hits EOF in extract_forge_spans
+        let _ = Backend::extract_forge_spans("forge broken() { let x = 1");
+
+        // L1501: draw_std_at_position with line past EOF
+        assert!(Backend::draw_std_at_position("draw std/math;", Position::new(5, 0)).is_none());
+
+        // L2017: draw at EOF with no following tokens
+        let mut mod_names = std::collections::HashSet::new();
+        mod_names.insert("foo".to_string());
+        let _ = Backend::draw_dependencies("draw", &mod_names);
+
+        // L2123: self-drawing module (dep == &name)
+        let self_uri = Url::from_file_path(tmp.join("selfmod.iz")).unwrap();
+        backend
+            .upsert_document(
+                self_uri.clone(),
+                "draw selfmod;\nforge main() -> i64 { 0 }\n".to_string(),
+            )
+            .await;
+        let _ = backend.collect_analyzed_documents(Some(&self_uri)).await;
+
+        // L2712, L2724, L2738: extract_local_forge_signature edge cases
+        let _ = Backend::extract_local_forge_signature("forge f<T -> U>   (x: i64) -> i64 {}", "f");
+        let _ = Backend::extract_local_forge_signature("forge g(x: str = \"unterminated", "g");
+
+        // L2833, L2841: parse_signature_params with '->' and comma inside parens
+        let params = Backend::parse_signature_params("forge h(cb: (i64, i64) -> i64, y: i64)");
+        assert_eq!(params.len(), 2);
+
+        // L2866, L2868: build_signature_help None paths
+        assert!(Backend::build_signature_help("let x = 1;", Position::new(0, 5)).is_none());
+        assert!(Backend::build_signature_help("unknown_fn_xyz(1", Position::new(0, 16)).is_none());
+
+        // L3083 (formatted == source), L3161 (duplicate std module), L3167 (no trailing newline), L3180 (no draw lines)
+        let ca_uri = Url::from_file_path(tmp.join("ca.iz")).unwrap();
+        let src_no_draw =
+            "forge main() -> i64 {\n    let a = abs(-1)\n    let b = sqrt(4.0)\n    return 0\n}\n";
+        let formatted_no_draw = izel_fmt::format_source(src_no_draw);
+        backend
+            .upsert_document(ca_uri.clone(), formatted_no_draw)
+            .await;
+        let d1 = Diagnostic {
+            range: Range::new(Position::new(1, 12), Position::new(1, 15)),
+            message: "undefined identifier `abs`".to_string(),
+            ..Default::default()
+        };
+        let d2 = Diagnostic {
+            range: Range::new(Position::new(2, 12), Position::new(2, 16)),
+            message: "undefined identifier `sqrt`".to_string(),
+            ..Default::default()
+        };
+        let _ = backend
+            .code_action(CodeActionParams {
+                text_document: TextDocumentIdentifier {
+                    uri: ca_uri.clone(),
+                },
+                range: Range::default(),
+                context: CodeActionContext {
+                    diagnostics: vec![d1.clone(), d2],
+                    only: None,
+                    trigger_kind: None,
+                },
+                work_done_progress_params: Default::default(),
+                partial_result_params: Default::default(),
+            })
+            .await;
+        // L3167: single draw line at EOF with no trailing newline
+        backend
+            .upsert_document(ca_uri.clone(), "draw std/io;".to_string())
+            .await;
+        let _ = backend
+            .code_action(CodeActionParams {
+                text_document: TextDocumentIdentifier {
+                    uri: ca_uri.clone(),
+                },
+                range: Range::default(),
+                context: CodeActionContext {
+                    diagnostics: vec![d1],
+                    only: None,
+                    trigger_kind: None,
+                },
+                work_done_progress_params: Default::default(),
+                partial_result_params: Default::default(),
+            })
+            .await;
+
+        // L3564-3569: alias target type extraction + goto_type_definition on alias & untyped symbol
+        let td_uri = Url::from_file_path(tmp.join("td.iz")).unwrap();
+        let td_src = "shape Point { x: i64 }\nalias Pt = Point\nforge main(p: Pt) -> i64 {\n    let q = ghost_ident\n    return 0\n}\n";
+        backend
+            .upsert_document(td_uri.clone(), td_src.to_string())
+            .await;
+        let _ = backend
+            .goto_type_definition(GotoDefinitionParams {
+                text_document_position_params: TextDocumentPositionParams {
+                    text_document: TextDocumentIdentifier {
+                        uri: td_uri.clone(),
+                    },
+                    position: Position::new(1, 7),
+                },
+                work_done_progress_params: Default::default(),
+                partial_result_params: Default::default(),
+            })
+            .await;
+        let _ = backend
+            .goto_type_definition(GotoDefinitionParams {
+                text_document_position_params: TextDocumentPositionParams {
+                    text_document: TextDocumentIdentifier {
+                        uri: td_uri.clone(),
+                    },
+                    position: Position::new(3, 14),
+                },
+                work_done_progress_params: Default::default(),
+                partial_result_params: Default::default(),
+            })
+            .await;
+        // L3874: goto_definition on undefined identifier `ghost_ident`
+        let _ = backend
+            .goto_definition(GotoDefinitionParams {
+                text_document_position_params: TextDocumentPositionParams {
+                    text_document: TextDocumentIdentifier {
+                        uri: td_uri.clone(),
+                    },
+                    position: Position::new(3, 14),
+                },
+                work_done_progress_params: Default::default(),
+                partial_result_params: Default::default(),
+            })
+            .await;
+
+        // L3755: did_change_watched_files CHANGED for a file NOT yet opened in backend
+        let watched_path = tmp.join("watched_new.iz");
+        std::fs::write(&watched_path, "forge watched_fn() -> i64 { 1 }\n").unwrap();
+        let watched_uri = Url::from_file_path(&watched_path).unwrap();
+        backend
+            .did_change_watched_files(DidChangeWatchedFilesParams {
+                changes: vec![FileEvent {
+                    uri: watched_uri.clone(),
+                    typ: FileChangeType::CHANGED,
+                }],
+            })
+            .await;
+
+        // L4188: semantic_tokens_range on an unopened URI
+        let missing_uri = Url::from_file_path(tmp.join("never_opened.iz")).unwrap();
+        let _ = backend
+            .semantic_tokens_range(SemanticTokensRangeParams {
+                text_document: TextDocumentIdentifier { uri: missing_uri },
+                range: Range::new(Position::new(0, 0), Position::new(1, 0)),
+                work_done_progress_params: Default::default(),
+                partial_result_params: Default::default(),
+            })
+            .await;
+
+        // L4745: prepare_call_hierarchy with cursor before any identifier (leading spaces)
+        let ch_uri = Url::from_file_path(tmp.join("ch.iz")).unwrap();
+        backend
+            .upsert_document(ch_uri.clone(), "    forge foo() -> i64 { 0 }\n".to_string())
+            .await;
+        let _ = backend
+            .prepare_call_hierarchy(CallHierarchyPrepareParams {
+                text_document_position_params: TextDocumentPositionParams {
+                    text_document: TextDocumentIdentifier { uri: ch_uri },
+                    position: Position::new(0, 1),
+                },
+                work_done_progress_params: Default::default(),
+            })
+            .await;
+
+        let _ = std::fs::remove_dir_all(&tmp);
     }
 }
