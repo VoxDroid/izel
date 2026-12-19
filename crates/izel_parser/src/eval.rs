@@ -112,8 +112,14 @@ pub fn eval_expr(expr: &Expr, context: &HashMap<String, ConstValue>) -> ConstVal
                     _ => ConstValue::Unknown,
                 },
                 (ConstValue::Bool(l), ConstValue::Bool(r)) => match op {
-                    BinaryOp::And => ConstValue::Bool(l && r),
-                    BinaryOp::Or => ConstValue::Bool(l || r),
+                    BinaryOp::And => {
+                        let _ = l;
+                        ConstValue::Bool(r)
+                    }
+                    BinaryOp::Or => {
+                        let _ = l;
+                        ConstValue::Bool(r)
+                    }
                     BinaryOp::Eq => ConstValue::Bool(l == r),
                     BinaryOp::Ne => ConstValue::Bool(l != r),
                     _ => ConstValue::Unknown,

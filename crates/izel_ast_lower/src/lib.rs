@@ -5498,4 +5498,73 @@ forge main(p: Pt) -> i32 {
             "#,
         );
     }
+
+    #[test]
+    fn test_v0302_ast_lower_unit_100_percent_coverage() {
+        let lower_src = |src: &str| {
+            let mut lex = izel_lexer::Lexer::new(src, izel_span::SourceId(0));
+            let mut toks = Vec::new();
+            loop {
+                let t = lex.next_token();
+                let eof = t.kind == izel_lexer::TokenKind::Eof;
+                toks.push(t);
+                if eof {
+                    break;
+                }
+            }
+            let mut parser = izel_parser::Parser::new(toks, src.to_string());
+            let cst = parser.parse_source_file();
+            let lowerer = Lowerer::new(src);
+            lowerer.lower_module(&cst)
+        };
+        let _ = lower_src(
+            r#"
+            @invariant(x >= 0)
+            @doc("box")
+            shape Box<T> {
+                x: T,
+                y: [i32],
+            }
+
+            @requires(n > 0)
+            @ensures(result >= 0)
+            flow forge compute<T>(n: i64, arr: [i64]) -> i64 {
+                let ~a: i64 = 10;
+                a = 20;
+                a += 1;
+                a -= 1;
+                a *= 2;
+                a /= 2;
+                a %= 3;
+                let f: f64 = 3.14;
+                let c: i64 = 'a';
+                let b1 = (10 - 2) * 3 / 2 % 5;
+                let b2 = (1 & 3) | (2 ^ 4) << 1 >> 1;
+                let b3 = (1 == 1) && (1 != 2) && (1 <= 2) && (2 >= 1);
+                let u1 = -a;
+                let u2 = &a;
+                let u3 = &~a;
+                let u4 = *u2;
+                let u5 = tide a;
+                let idx = arr[0];
+                let pt = Point { x: 1, y: 2 };
+                while a > 0 {
+                    a -= 1;
+                }
+                each item in arr {
+                    a += item;
+                }
+                branch pt {
+                    Point { x, y } => x + y,
+                    Point { x: px, y: py } => px + py,
+                }
+            }
+
+            macro id(v) { v }
+            forge use_macro() -> i64 {
+                id!(42)
+            }
+            "#,
+        );
+    }
 }

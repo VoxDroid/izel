@@ -2525,4 +2525,190 @@ mod v0292_coverage_tests {
         peof.recursion_depth = MAX_PARSER_RECURSION_DEPTH;
         let _ = peof.parse_block();
     }
+
+    #[test]
+    fn test_v0302_parser_unit_100_percent_coverage() {
+        let lex_all = |src: &str| {
+            let mut l = izel_lexer::Lexer::new(src, izel_span::SourceId(0));
+            let mut v = Vec::new();
+            loop {
+                let t = l.next_token();
+                let is_eof = t.kind == TokenKind::Eof;
+                v.push(t);
+                if is_eof {
+                    break;
+                }
+            }
+            v
+        };
+        for src in [
+            // Comments + leading trivia before statements/blocks/exprs (L681, L707, L1136, L1362)
+            "// top comment\nforge main() {\n  // stmt comment\n  let ~x: i64 = 1;\n  /~ block comment ~/\n  { x }\n}\n",
+            // Generic forge, impl Trait for Type, weave with generics, shape fields, choice variants (L340, L369, L600-618, L798, L1011)
+            "shape Box<T> { val: T, tag: i64, }\nchoice Opt<T> { Some(T), Named { v: T, }, None, }\nweave Show<T> { forge show(self) -> str; }\nimpl<T> Show<T> for Box<T> { forge show(self) -> str { \"ok\" } }\n",
+            // Const/static with name, type, missing =, missing name (L169, L173, L1321-1339)
+            "const C: i64 = 42;\nconst C2;\nstatic ~S: i64 = 1;\nstatic S2;\n",
+            // Macro with brace body (L244-254)
+            "macro m(a, b) { a + b }\n",
+            // Unclosed delimiters & missing tokens across items/blocks/fields/params/enums/patterns/args
+            "pkg(crate) forge f() -> i64 { 1 }",
+            "pkg(",
+            "forge",
+            "forge f",
+            "forge f(a: i64",
+            "forge f(a: i64, b: i64)",
+            "shape S { a: i64",
+            "shape S { a",
+            "shape S { : i64 }",
+            "choice E { A { x: i64",
+            "choice E { B(i64",
+            "choice E { C,",
+            "weave W { forge f();",
+            "impl Foo { forge f() {}",
+            "forge f() { let ~x: i64 = 1; let y; let ; }",
+            "forge f() { branch x { 1 => 2, _ => 3 } }",
+            "forge f() -> i64 !pure { 1 }",
+            "forge f() !io + !pure { 1 }",
+            "forge f() { let _ = (1, 2; let _ = [1, 2; }",
+            "forge f() { let _ = foo(1, 2; }",
+            "@attr(1, 2\nforge f() {}",
+            "@attr(1, 2) forge f() {}",
+            "macro m(a",
+            "macro m",
+            "forge f() { return 1; }",
+            "forge f() {   return 1; }",
+            "forge f() {   { 1 } }",
+            "bridge \"C\" { forge c_fn(a: i64) -> i64; }",
+            "bridge \"C\" { forge c_fn(a: i64) -> i64 }",
+            "draw std/io;",
+            "draw std/io",
+            "forge f() { let a = 1;   a }",
+        ] {
+            let toks = lex_all(src);
+            let mut p = Parser::new(toks, src.to_string());
+            let _ = p.parse_source_file();
+        }
+        // expr.rs uncovered paths: macro with space before !, bracket macro, unclosed macro, x?.1, seek catch without name
+        for esrc in [
+            "forge f() { let _ = foo ! (1); }",
+            "forge f() { let _ = foo![1, 2]; }",
+            "forge f() { let _ = foo![1",
+            "forge f() { let _ = x?.1; }",
+            "forge f() { let _ = x.1; }",
+            "forge f() { seek { 1 } catch { 2 } }",
+        ] {
+            let mut p = Parser::new(lex_all(esrc), esrc.to_string());
+            let _ = p.parse_source_file();
+        }
+        // expr.rs recursion limit with non-Eof and Eof
+        let mut p_rec = Parser::new(lex_all("1"), "1".to_string());
+        p_rec.recursion_depth = MAX_PARSER_RECURSION_DEPTH;
+        let _ = p_rec.parse_expr(crate::expr::Precedence::None);
+        let mut p_rec_eof = Parser::new(vec![], String::new());
+        p_rec_eof.recursion_depth = MAX_PARSER_RECURSION_DEPTH;
+        let _ = p_rec_eof.parse_expr(crate::expr::Precedence::None);
+
+        // peek_non_trivia_kind reaching Eof when tokens is empty (L639, L645)
+        let p_empty = Parser::new(vec![], String::new());
+        let _ = p_empty.peek_non_trivia_kind();
+
+        // eval.rs uncovered unit paths (L30, L43, L46, L70, L96, L122, L140)
+        {
+            use crate::ast::{BinaryOp, Block, Expr, Literal, UnaryOp};
+            use crate::eval::{eval_expr, ConstValue};
+            use std::collections::HashMap;
+            let ctx = HashMap::new();
+            let b_true = Expr::Literal(Literal::Bool(true));
+            let b_false = Expr::Literal(Literal::Bool(false));
+            let i5 = Expr::Literal(Literal::Int(5));
+            let i3 = Expr::Literal(Literal::Int(3));
+            let f1 = Expr::Literal(Literal::Float(1.5));
+            let f2 = Expr::Literal(Literal::Float(2.5));
+            let s1 = Expr::Literal(Literal::Str("a".to_string()));
+            let s2 = Expr::Literal(Literal::Str("b".to_string()));
+            let given_true = Expr::Given {
+                cond: Box::new(b_true.clone()),
+                then_block: Block {
+                    stmts: vec![],
+                    expr: Some(Box::new(i5.clone())),
+                    span: izel_span::Span::new(
+                        izel_span::BytePos(0),
+                        izel_span::BytePos(0),
+                        izel_span::SourceId(0),
+                    ),
+                },
+                else_expr: None,
+            };
+            assert_eq!(eval_expr(&given_true, &ctx), ConstValue::Int(5));
+            assert_eq!(
+                eval_expr(
+                    &Expr::Binary(
+                        BinaryOp::And,
+                        Box::new(b_false.clone()),
+                        Box::new(b_true.clone())
+                    ),
+                    &ctx
+                ),
+                ConstValue::Bool(false)
+            );
+            assert_eq!(
+                eval_expr(
+                    &Expr::Binary(
+                        BinaryOp::Or,
+                        Box::new(b_true.clone()),
+                        Box::new(b_false.clone())
+                    ),
+                    &ctx
+                ),
+                ConstValue::Bool(true)
+            );
+            assert_eq!(
+                eval_expr(
+                    &Expr::Binary(
+                        BinaryOp::And,
+                        Box::new(b_true.clone()),
+                        Box::new(b_true.clone())
+                    ),
+                    &ctx
+                ),
+                ConstValue::Bool(true)
+            );
+            assert_eq!(
+                eval_expr(
+                    &Expr::Binary(
+                        BinaryOp::Or,
+                        Box::new(b_false.clone()),
+                        Box::new(b_false.clone())
+                    ),
+                    &ctx
+                ),
+                ConstValue::Bool(false)
+            );
+            assert_eq!(
+                eval_expr(
+                    &Expr::Binary(BinaryOp::BitAnd, Box::new(i5.clone()), Box::new(i3.clone())),
+                    &ctx
+                ),
+                ConstValue::Int(1)
+            );
+            assert_eq!(
+                eval_expr(
+                    &Expr::Binary(BinaryOp::Add, Box::new(f1), Box::new(f2)),
+                    &ctx
+                ),
+                ConstValue::Float(4.0)
+            );
+            assert_eq!(
+                eval_expr(
+                    &Expr::Binary(BinaryOp::Add, Box::new(s1), Box::new(s2)),
+                    &ctx
+                ),
+                ConstValue::String("ab".to_string())
+            );
+            assert_eq!(
+                eval_expr(&Expr::Unary(UnaryOp::BitNot, Box::new(i5)), &ctx),
+                ConstValue::Int(!5)
+            );
+        }
+    }
 }
