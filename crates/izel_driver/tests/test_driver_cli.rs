@@ -1031,3 +1031,82 @@ fn fmt_check_flag_detects_unformatted_and_accepts_formatted() {
     let _ = fs::remove_file(&unformatted);
     let _ = fs::remove_file(&formatted_file);
 }
+
+#[test]
+fn test_v0292_cli_test_flag_conflicts_zero_tests_ward_and_incremental_ir_cache() {
+    let bin = env!("CARGO_BIN_EXE_izelc");
+    let dir = std::env::temp_dir().join(format!("izel_drv_v0292_{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let src_path = dir.join("sample.iz");
+    std::fs::write(&src_path, "forge main() {}\n").unwrap();
+
+    let o1 = std::process::Command::new(bin)
+        .args([src_path.to_str().unwrap(), "--test", "--emit", "mir"])
+        .output()
+        .unwrap();
+    assert!(!o1.status.success());
+
+    let o2 = std::process::Command::new(bin)
+        .args([src_path.to_str().unwrap(), "--test-filter", "foo"])
+        .output()
+        .unwrap();
+    assert!(!o2.status.success());
+
+    let o3 = std::process::Command::new(bin)
+        .args([src_path.to_str().unwrap(), "--test"])
+        .output()
+        .unwrap();
+    assert!(o3.status.success());
+    assert!(String::from_utf8_lossy(&o3.stdout).contains("0 passed; 0 failed"));
+
+    let o4 = std::process::Command::new(bin)
+        .current_dir(&dir)
+        .args([
+            src_path.to_str().unwrap(),
+            "--incremental",
+            "--emit",
+            "llvm-ir",
+        ])
+        .output()
+        .unwrap();
+    assert!(o4.status.success());
+    let o5 = std::process::Command::new(bin)
+        .current_dir(&dir)
+        .args([
+            src_path.to_str().unwrap(),
+            "--incremental",
+            "--emit",
+            "llvm-ir",
+        ])
+        .output()
+        .unwrap();
+    assert!(o5.status.success());
+
+    let ward_path = dir.join("ward_tb.iz");
+    std::fs::write(
+        &ward_path,
+        "ward sub {\n    #[test]\n    forge t_in_ward() {}\n    #[bench]\n    forge b_in_ward() {}\n}\n",
+    )
+    .unwrap();
+    let o6 = std::process::Command::new(bin)
+        .args([ward_path.to_str().unwrap(), "--test"])
+        .output()
+        .unwrap();
+    assert!(o6.status.success());
+    let o7 = std::process::Command::new(bin)
+        .args([
+            ward_path.to_str().unwrap(),
+            "--bench",
+            "--bench-iters",
+            "2",
+            "--bench-warmup",
+            "1",
+            "--bench-json",
+        ])
+        .output()
+        .unwrap();
+    assert!(o7.status.success());
+
+    let _ = std::fs::remove_dir_all(&dir);
+}
