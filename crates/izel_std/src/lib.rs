@@ -178,6 +178,11 @@ pub fn runtime_std_modules() -> &'static [StdModuleEntry] {
             path: "std/thread.iz",
             status: StdModuleStatus::RuntimeBacked,
         },
+        StdModuleEntry {
+            name: "http",
+            path: "std/http.iz",
+            status: StdModuleStatus::RuntimeBacked,
+        },
     ]
 }
 
@@ -196,7 +201,7 @@ mod tests {
     fn runtime_std_catalog_matches_files_on_disk() {
         let repo_root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../..");
         let mods = runtime_std_modules();
-        assert_eq!(mods.len(), 31);
+        assert_eq!(mods.len(), 32);
         let mut catalog_paths = std::collections::BTreeSet::new();
         for entry in mods {
             assert_eq!(entry.status, StdModuleStatus::RuntimeBacked);
@@ -1171,6 +1176,30 @@ mod tests {
             "forge thread_join(",
         ] {
             assert!(thread_src.contains(sym), "std/thread.iz missing {sym}");
+        }
+    }
+
+    #[test]
+    fn std_http_module_exports_expected_surface() {
+        assert!(is_runtime_backed("http"));
+        let root = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join("..")
+            .join("..");
+        let http_src = fs::read_to_string(root.join("std/http.iz")).expect("read std/http.iz");
+        for sym in [
+            "forge http_raw_request(",
+            "forge http_get(",
+            "forge http_post(",
+            "forge http_send_response(",
+            "forge http_status_code(",
+            "forge http_body_offset(",
+            "forge http_is_success(",
+            "forge http_is_redirect(",
+            "forge http_is_client_error(",
+            "forge http_is_server_error(",
+            "forge http_free_str(",
+        ] {
+            assert!(http_src.contains(sym), "std/http.iz missing {sym}");
         }
     }
 }

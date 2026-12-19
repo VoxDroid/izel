@@ -65,6 +65,9 @@ enum Command {
     Clean,
     Tree,
     Audit,
+    Repl {
+        eval: Option<String>,
+    },
     Version,
     Help,
 }
@@ -95,6 +98,7 @@ izel publish\n\
 izel clean\n\
 izel tree\n\
 izel audit\n\
+izel repl [--eval <expr>]\n\
 izel version | --version | -V"
 }
 
@@ -215,10 +219,260 @@ fn parse_command(args: &[String]) -> Result<Command, String> {
             }
             Ok(Command::Audit)
         }
+        "repl" => parse_repl_command(args),
         "--version" | "-V" | "version" => Ok(Command::Version),
         "--help" | "-h" | "help" => Ok(Command::Help),
         other => Err(format!("unknown command: {}", other)),
     }
+}
+
+fn parse_repl_command(args: &[String]) -> Result<Command, String> {
+    if args.len() == 1 {
+        return Ok(Command::Repl { eval: None });
+    }
+    if args.len() == 3 && (args[1] == "--eval" || args[1] == "-e") {
+        if args[2].trim().is_empty() {
+            return Err("usage: izel repl [--eval <expr>]".to_string());
+        }
+        return Ok(Command::Repl {
+            eval: Some(args[2].clone()),
+        });
+    }
+    Err("usage: izel repl [--eval <expr>]".to_string())
+}
+
+#[derive(Debug, Default, Clone)]
+struct ReplSession {
+    imports: Vec<String>,
+    defs: Vec<String>,
+    stmts: Vec<String>,
+}
+
+impl ReplSession {
+    fn render_source(&self, extra_stmt: Option<&str>) -> String {
+        let mut out = String::new();
+        let has_io = self.imports.iter().any(|i| i.trim() == "draw std/io");
+        if !has_io {
+            out.push_str("draw std/io\n");
+        }
+        for imp in &self.imports {
+            out.push_str(imp);
+            out.push('\n');
+        }
+        for def in &self.defs {
+            out.push_str(def);
+            out.push('\n');
+        }
+        out.push_str("forge main() -> int {\n");
+        for st in &self.stmts {
+            out.push_str("    ");
+            out.push_str(st);
+            out.push('\n');
+        }
+        if let Some(stmt) = extra_stmt {
+            out.push_str("    ");
+            out.push_str(stmt);
+            out.push('\n');
+        }
+        out.push_str("    give 0;\n}\n");
+        out
+    }
+
+    fn clear(&mut self) {
+        self.imports.clear();
+        self.defs.clear();
+        self.stmts.clear();
+    }
+}
+
+fn extract_jit_stdout(raw: &str) -> String {
+    let marker = "----------------------\n";
+    if let Some(pos) = raw.rfind(marker) {
+        raw[pos + marker.len()..].to_string()
+    } else {
+        raw.to_string()
+    }
+}
+
+fn format_repl_stmt(line: &str) -> (bool, String) {
+    let trimmed = line.trim();
+    if trimmed.starts_with("let ") {
+        let stmt = if trimmed.ends_with(';') {
+            trimmed.to_string()
+        } else {
+            format!("{};", trimmed)
+        };
+        (true, stmt)
+    } else if trimmed.starts_with("print(")
+        || trimmed.starts_with("println(")
+        || trimmed.starts_with("println_int(")
+        || trimmed.starts_with("println_f64(")
+        || trimmed.starts_with("eprintln(")
+        || trimmed.ends_with(';')
+    {
+        let stmt = if trimmed.ends_with(';') {
+            trimmed.to_string()
+        } else {
+            format!("{};", trimmed)
+        };
+        (false, stmt)
+    } else if trimmed.starts_with('"') && trimmed.ends_with('"') {
+        (false, format!("println({});", trimmed))
+    } else {
+        (false, format!("println_int({});", trimmed))
+    }
+}
+
+fn eval_izel_source_with_izelc(source: &str) -> Result<String, String> {
+    let izelc = discover_izelc_candidates()
+        .into_iter()
+        .next()
+        .unwrap_or_else(|| "izelc".to_string());
+    let nanos = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_nanos())
+        .unwrap_or(0);
+    let tmp = env::temp_dir().join(format!("izel_repl_{}_{}.iz", std::process::id(), nanos));
+    fs::write(&tmp, source).map_err(|e| format!("failed to write repl temp file: {}", e))?;
+    let output = ProcessCommand::new(&izelc)
+        .arg("--run")
+        .arg(&tmp)
+        .output()
+        .map_err(|e| format!("failed to run {}: {}", izelc, e));
+    let _ = fs::remove_file(&tmp);
+    let output = output?;
+    if !output.status.success() {
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        let stdout = String::from_utf8_lossy(&output.stdout);
+        let msg = if !stderr.trim().is_empty() {
+            stderr.trim().to_string()
+        } else {
+            stdout.trim().to_string()
+        };
+        return Err(msg);
+    }
+    Ok(extract_jit_stdout(&String::from_utf8_lossy(&output.stdout)))
+}
+
+fn run_repl_loop<R, W, F>(reader: R, mut writer: W, mut eval_fn: F) -> Result<(), String>
+where
+    R: io::BufRead,
+    W: io::Write,
+    F: FnMut(&str) -> Result<String, String>,
+{
+    let mut session = ReplSession::default();
+    let _ = writeln!(
+        writer,
+        "Izel v{} REPL — type :help for commands, :quit to exit",
+        env!("CARGO_PKG_VERSION")
+    );
+    let mut lines = reader.lines();
+    loop {
+        let _ = write!(writer, "izel> ");
+        let _ = writer.flush();
+        let Some(next) = lines.next() else {
+            break;
+        };
+        let line = next.map_err(|e| format!("failed to read repl input: {}", e))?;
+        let trimmed = line.trim();
+        if trimmed.is_empty() {
+            continue;
+        }
+        if trimmed == ":quit" || trimmed == ":exit" {
+            break;
+        }
+        if trimmed == ":help" {
+            let _ = writeln!(
+                writer,
+                "Commands: :help, :vars, :clear, :load <file>, :quit"
+            );
+            continue;
+        }
+        if trimmed == ":clear" {
+            session.clear();
+            let _ = writeln!(writer, "Session cleared.");
+            continue;
+        }
+        if trimmed == ":vars" {
+            let _ = writeln!(
+                writer,
+                "imports: {}, defs: {}, stmts: {}",
+                session.imports.len(),
+                session.defs.len(),
+                session.stmts.len()
+            );
+            for s in &session.stmts {
+                let _ = writeln!(writer, "  {}", s);
+            }
+            continue;
+        }
+        if let Some(path_arg) = trimmed.strip_prefix(":load ") {
+            let path = path_arg.trim();
+            match fs::read_to_string(path) {
+                Ok(content) => {
+                    session.defs.push(content);
+                    let _ = writeln!(writer, "Loaded {}", path);
+                }
+                Err(e) => {
+                    let _ = writeln!(writer, "error: failed to load {}: {}", path, e);
+                }
+            }
+            continue;
+        }
+        if trimmed.starts_with("draw ") {
+            session.imports.push(trimmed.to_string());
+            let src = session.render_source(None);
+            if let Err(e) = eval_fn(&src) {
+                session.imports.pop();
+                let _ = writeln!(writer, "error: {}", e);
+            }
+            continue;
+        }
+        if trimmed.starts_with("forge ")
+            || trimmed.starts_with("struct ")
+            || trimmed.starts_with("enum ")
+        {
+            session.defs.push(trimmed.to_string());
+            let src = session.render_source(None);
+            if let Err(e) = eval_fn(&src) {
+                session.defs.pop();
+                let _ = writeln!(writer, "error: {}", e);
+            }
+            continue;
+        }
+        let (persist, stmt) = format_repl_stmt(trimmed);
+        let src = session.render_source(Some(&stmt));
+        match eval_fn(&src) {
+            Ok(out) => {
+                if !out.is_empty() {
+                    let _ = write!(writer, "{}", out);
+                }
+                if persist {
+                    session.stmts.push(stmt);
+                }
+            }
+            Err(e) => {
+                let _ = writeln!(writer, "error: {}", e);
+            }
+        }
+    }
+    Ok(())
+}
+
+fn execute_repl(eval: Option<String>) -> Result<(), String> {
+    if let Some(expr) = eval {
+        let session = ReplSession::default();
+        let (_, stmt) = format_repl_stmt(&expr);
+        let src = session.render_source(Some(&stmt));
+        let out = eval_izel_source_with_izelc(&src)?;
+        if !out.is_empty() {
+            print!("{}", out);
+        }
+        return Ok(());
+    }
+    let stdin = io::stdin();
+    let stdout = io::stdout();
+    run_repl_loop(stdin.lock(), stdout.lock(), eval_izel_source_with_izelc)
 }
 
 fn parse_new_command(args: &[String]) -> Result<Command, String> {
@@ -1163,6 +1417,7 @@ fn clean_izel_project() -> Result<(), String> {
 
 fn execute_command(command: Command) -> Result<(), String> {
     match command {
+        Command::Repl { eval } => execute_repl(eval),
         Command::Version => {
             println!("izel {}", env!("CARGO_PKG_VERSION"));
             Ok(())
@@ -2120,5 +2375,92 @@ mod tests {
             dev: false,
         })
         .is_err());
+    }
+
+    #[test]
+    fn parse_repl_command_handles_interactive_and_eval_modes() {
+        assert_eq!(
+            parse_command(&["repl".to_string()]),
+            Ok(Command::Repl { eval: None })
+        );
+        assert_eq!(
+            parse_command(&[
+                "repl".to_string(),
+                "--eval".to_string(),
+                "1 + 2".to_string()
+            ]),
+            Ok(Command::Repl {
+                eval: Some("1 + 2".to_string())
+            })
+        );
+        assert_eq!(
+            parse_command(&["repl".to_string(), "-e".to_string(), "42".to_string()]),
+            Ok(Command::Repl {
+                eval: Some("42".to_string())
+            })
+        );
+        assert!(
+            parse_command(&["repl".to_string(), "--eval".to_string(), " ".to_string()]).is_err()
+        );
+        assert!(parse_command(&["repl".to_string(), "--bad".to_string()]).is_err());
+    }
+
+    #[test]
+    fn run_repl_loop_handles_commands_state_and_errors() {
+        let input = r#"
+:help
+draw std/math
+forge add(a: int, b: int) -> int { give a + b; }
+let x = 40
+add(x, 2)
+"hello"
+println_int(7)
+:vars
+:load /nonexistent/repl_missing.iz
+:clear
+:vars
+:quit
+"#;
+        let mut out = Vec::new();
+        let res = super::run_repl_loop(std::io::Cursor::new(input.as_bytes()), &mut out, |src| {
+            if src.contains("println_int(add(x, 2))") {
+                Ok("42\n".to_string())
+            } else if src.contains("println(\"hello\")") {
+                Ok("hello\n".to_string())
+            } else {
+                Ok(String::new())
+            }
+        });
+        assert!(res.is_ok());
+        let text = String::from_utf8(out).unwrap();
+        assert!(text.contains("Commands: :help, :vars, :clear, :load <file>, :quit"));
+        assert!(text.contains("42\n"));
+        assert!(text.contains("hello\n"));
+        assert!(text.contains("imports: 1, defs: 1, stmts: 1"));
+        assert!(text.contains("Session cleared."));
+        assert!(text.contains("imports: 0, defs: 0, stmts: 0"));
+        assert!(text.contains("failed to load"));
+
+        // Verify extract_jit_stdout trims compiler banner
+        let sample =
+            "banner\n--- JIT Execution ---\nJIT Exit Code: 0\n----------------------\n99\n";
+        assert_eq!(super::extract_jit_stdout(sample), "99\n");
+        assert_eq!(super::extract_jit_stdout("plain"), "plain");
+
+        // Verify rollback on eval error
+        let mut err_out = Vec::new();
+        let err_input = "draw std/bad
+forge bad() {}
+let y = bad
+:exit
+";
+        super::run_repl_loop(
+            std::io::Cursor::new(err_input.as_bytes()),
+            &mut err_out,
+            |_| Err("compile error".to_string()),
+        )
+        .unwrap();
+        let err_text = String::from_utf8(err_out).unwrap();
+        assert!(err_text.contains("error: compile error"));
     }
 }
