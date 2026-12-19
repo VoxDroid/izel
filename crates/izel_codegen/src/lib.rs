@@ -531,7 +531,8 @@ pub extern "C" fn izel_proc_run(cmd: *const c_char) -> i32 {
         c.arg("-c").arg(&cmd_str);
         c
     };
-    if let Ok(overlay) = env_overlay().lock() {
+    {
+        let overlay = env_overlay().lock().unwrap_or_else(|e| e.into_inner());
         for (k, v) in overlay.iter() {
             match v {
                 Some(val) => {
@@ -584,7 +585,8 @@ pub extern "C" fn izel_env_get(name: *const c_char) -> *mut c_char {
         set_io_last_status(-1);
         return alloc_runtime_string("");
     }
-    if let Ok(map) = env_overlay().lock() {
+    {
+        let map = env_overlay().lock().unwrap_or_else(|e| e.into_inner());
         if let Some(entry) = map.get(&name) {
             return match entry {
                 Some(val) => {
@@ -619,7 +621,8 @@ pub extern "C" fn izel_env_has(name: *const c_char) -> i32 {
         set_io_last_status(-1);
         return 0;
     }
-    if let Ok(map) = env_overlay().lock() {
+    {
+        let map = env_overlay().lock().unwrap_or_else(|e| e.into_inner());
         if let Some(entry) = map.get(&name) {
             set_io_last_status(0);
             return if entry.is_some() { 1 } else { 0 };
@@ -643,14 +646,10 @@ pub extern "C" fn izel_env_set(name: *const c_char, value: *const c_char) -> i32
         set_io_last_status(-1);
         return -1;
     }
-    if let Ok(mut map) = env_overlay().lock() {
-        map.insert(name, Some(value));
-        set_io_last_status(0);
-        0
-    } else {
-        set_io_last_status(-1);
-        -1
-    }
+    let mut map = env_overlay().lock().unwrap_or_else(|e| e.into_inner());
+    map.insert(name, Some(value));
+    set_io_last_status(0);
+    0
 }
 
 pub extern "C" fn izel_env_unset(name: *const c_char) -> i32 {
@@ -662,14 +661,10 @@ pub extern "C" fn izel_env_unset(name: *const c_char) -> i32 {
         set_io_last_status(-1);
         return -1;
     }
-    if let Ok(mut map) = env_overlay().lock() {
-        map.insert(name, None);
-        set_io_last_status(0);
-        0
-    } else {
-        set_io_last_status(-1);
-        -1
-    }
+    let mut map = env_overlay().lock().unwrap_or_else(|e| e.into_inner());
+    map.insert(name, None);
+    set_io_last_status(0);
+    0
 }
 
 pub extern "C" fn izel_env_cwd() -> *mut c_char {
@@ -14126,5 +14121,15 @@ mod tests {
     fn jit_lookup_err_formats_message() {
         let err = jit_lookup_err("missing _iz_main");
         assert!(err.to_string().contains("LLVM JIT Error: missing _iz_main"));
+    }
+
+    #[test]
+    fn codegen_rt_negative_index_and_env_guards() {
+        let mut h: i32 = 1;
+        unsafe {
+            assert_eq!(izel_rt_vec_get(&h as *const i32, -1), 0);
+            izel_rt_shape_set(&mut h as *mut i32, -1, 42);
+            assert_eq!(izel_rt_shape_get(&h as *const i32, -1), 0);
+        }
     }
 }

@@ -1750,4 +1750,23 @@ mod v0292_sys_runtime_tests {
         assert_eq!(alloc_handle_in(&mut ok_next, &mut map, 99), 1);
         assert_eq!(map.get(&1), Some(&99));
     }
+
+    #[test]
+    fn sys_runtime_remove_dir_safety_and_net_edge_guards() {
+        assert!(!is_safe_remove_dir_target(""));
+        assert!(!is_safe_remove_dir_target("C:"));
+        assert!(!is_safe_remove_dir_target("C:/"));
+        assert!(!is_safe_remove_dir_target(r"C:\"));
+        assert!(is_safe_remove_dir_target("C:/nonexistent_safe_sub"));
+        assert!(!is_safe_remove_dir_target("..."));
+        assert!(!is_safe_remove_dir_target("/"));
+        assert!(!is_safe_remove_dir_target("."));
+        assert!(is_safe_remove_dir_target("nonexistent_rel_dir_for_test"));
+
+        // max_bytes <= 0 guards on tcp_read and udp_recv
+        let r1 = izel_net_tcp_read(1, 0, 0);
+        assert!(!r1.is_null());
+        let r2 = izel_net_udp_recv(1, 0, 0);
+        assert!(!r2.is_null());
+    }
 }
