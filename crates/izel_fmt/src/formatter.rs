@@ -400,4 +400,29 @@ mod tests {
 
         assert!(formatter.output.is_empty());
     }
+
+    #[test]
+    fn formatter_covers_whitespace_indent_push_space_and_control_flow_in_block() {
+        let mut f = Formatter::new("");
+        f.indent();
+        // needs_indent == true && s.trim().is_empty() == true (L61 false branch)
+        f.push_str("   ");
+        // output ends with newline so push_space is a no-op (L92 false branch)
+        f.push_newline();
+        let after_nl = f.output.clone();
+        f.push_space();
+        assert_eq!(f.output, after_nl);
+
+        // Block containing GivenExpr, WhileExpr, LoopExpr (L144-146)
+        let src = r#"forge demo(x: i64) -> i64 {
+given x > 0 { give 1 }
+while x > 1 { break }
+loop { break }
+give 0
+}"#;
+        let out = crate::format_source(src);
+        assert!(out.contains("given"));
+        assert!(out.contains("while"));
+        assert!(out.contains("loop"));
+    }
 }

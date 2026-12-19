@@ -357,5 +357,19 @@ mod tests {
             eval_expr(&block_with_non_ident_pattern, &ctx),
             ConstValue::Unknown
         );
+
+        // Short-circuit branches of BinaryOp::And and BinaryOp::Or (L115-116)
+        let and_false = Expr::Binary(
+            BinaryOp::And,
+            Box::new(Expr::Literal(Literal::Bool(false))),
+            Box::new(Expr::Literal(Literal::Bool(true))),
+        );
+        assert_eq!(eval_expr(&and_false, &ctx), ConstValue::Bool(false));
+        let or_true = Expr::Binary(
+            BinaryOp::Or,
+            Box::new(Expr::Literal(Literal::Bool(true))),
+            Box::new(Expr::Literal(Literal::Bool(false))),
+        );
+        assert_eq!(eval_expr(&or_true, &ctx), ConstValue::Bool(true));
     }
 }

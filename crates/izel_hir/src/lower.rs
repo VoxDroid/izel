@@ -1795,5 +1795,64 @@ forge use_ptr(p: *Boxed) -> i64 {
         tc2.check_ast(&ast2);
         let lowerer2 = HirLowerer::new(&res2, &tc2.def_types);
         let _ = lowerer2.lower_module(&ast2);
+
+        // Directly test L272 (!receiver_is_ptr == false) and L282 (Ident with Type::Pointer)
+        let sp_ptr = izel_span::Span::new(
+            izel_span::BytePos(10),
+            izel_span::BytePos(11),
+            izel_span::SourceId(0),
+        );
+        let sp_meth = izel_span::Span::new(
+            izel_span::BytePos(12),
+            izel_span::BytePos(15),
+            izel_span::SourceId(0),
+        );
+        let sp_err_meth = izel_span::Span::new(
+            izel_span::BytePos(20),
+            izel_span::BytePos(23),
+            izel_span::SourceId(0),
+        );
+        let res_direct = izel_resolve::Resolver::new(None);
+        {
+            let mut defs = res_direct.def_ids.write().unwrap();
+            defs.insert(sp_ptr, izel_resolve::DefId(900));
+            defs.insert(sp_meth, izel_resolve::DefId(901));
+            defs.insert(sp_err_meth, izel_resolve::DefId(902));
+        }
+        let mut dt = rustc_hash::FxHashMap::default();
+        let ptr_ty = Type::Pointer(
+            Box::new(Type::Prim(PrimType::I64)),
+            false,
+            izel_typeck::type_system::Lifetime::Static,
+        );
+        dt.insert(izel_resolve::DefId(900), ptr_ty.clone());
+        dt.insert(
+            izel_resolve::DefId(901),
+            Type::Function {
+                params: vec![ptr_ty],
+                ret: Box::new(Type::Prim(PrimType::I64)),
+                effects: izel_typeck::type_system::EffectSet::Concrete(vec![]),
+            },
+        );
+        dt.insert(izel_resolve::DefId(902), Type::Error);
+        let lowerer_direct = HirLowerer::new(&res_direct, &dt);
+        let call_ptr_fn = ast::Expr::Call(
+            Box::new(ast::Expr::Member(
+                Box::new(ast::Expr::Ident("p".into(), sp_ptr)),
+                "get".into(),
+                sp_meth,
+            )),
+            vec![],
+        );
+        let _ = lowerer_direct.lower_expr(&call_ptr_fn);
+        let call_ptr_err = ast::Expr::Call(
+            Box::new(ast::Expr::Member(
+                Box::new(ast::Expr::Ident("p".into(), sp_ptr)),
+                "missing".into(),
+                sp_err_meth,
+            )),
+            vec![],
+        );
+        let _ = lowerer_direct.lower_expr(&call_ptr_err);
     }
 }

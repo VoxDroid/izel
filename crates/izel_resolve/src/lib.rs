@@ -770,5 +770,71 @@ mod v0292_resolve_tests {
             children: vec![],
         };
         resolver.resolve_node(&synthetic_each, src);
+
+        // Cover impl resolving known type (L270), empty branch (L378), let pattern node (L455-457, L488),
+        // param with extra ident token (L556), and ward with non-ident token (L577).
+        let extra_src = r#"
+            form Boxed { v: i64 }
+            impl Boxed {
+                forge get(self: &Boxed) -> i64 { give 0; }
+            }
+            forge f(x: i64) -> i64 {
+                let (a, b) = (1, 2);
+                branch x {}
+                give a + b;
+            }
+        "#;
+        let cst2 = parse_cst(extra_src);
+        let mut res2 = Resolver::new(None);
+        res2.resolve_node(&cst2, extra_src);
+
+        // Synthetic nodes to hit remaining resolver guard branches cleanly
+        let tok = |kind, start, end| {
+            SyntaxElement::Token(izel_lexer::Token {
+                kind,
+                span: izel_span::Span::new(
+                    izel_span::BytePos(start),
+                    izel_span::BytePos(end),
+                    izel_span::SourceId(0),
+                ),
+            })
+        };
+        let let_ident_node = SyntaxNode {
+            kind: NodeKind::LetStmt,
+            children: vec![
+                tok(TokenKind::Let, 0, 3),
+                SyntaxElement::Node(SyntaxNode {
+                    kind: NodeKind::Ident,
+                    children: vec![tok(TokenKind::Ident, 4, 5)],
+                }),
+            ],
+        };
+        res2.resolve_node(&let_ident_node, "let a");
+        let let_identifier_node = SyntaxNode {
+            kind: NodeKind::LetStmt,
+            children: vec![
+                tok(TokenKind::Let, 0, 3),
+                SyntaxElement::Node(SyntaxNode {
+                    kind: NodeKind::Identifier,
+                    children: vec![tok(TokenKind::Ident, 4, 5)],
+                }),
+            ],
+        };
+        res2.resolve_node(&let_identifier_node, "let a");
+        let let_no_binding = SyntaxNode {
+            kind: NodeKind::LetStmt,
+            children: vec![tok(TokenKind::Let, 0, 3), tok(TokenKind::Semicolon, 3, 4)],
+        };
+        res2.resolve_node(&let_no_binding, "let;");
+        let param_two_idents = SyntaxNode {
+            kind: NodeKind::Param,
+            children: vec![tok(TokenKind::Ident, 0, 1), tok(TokenKind::Ident, 2, 3)],
+        };
+        res2.resolve_node(&param_two_idents, "a b");
+        let ward_non_ident = SyntaxNode {
+            kind: NodeKind::WardDecl,
+            children: vec![tok(TokenKind::Ward, 0, 4), tok(TokenKind::Semicolon, 4, 5)],
+        };
+        res2.resolve_node(&ward_non_ident, "ward;");
     }
 }

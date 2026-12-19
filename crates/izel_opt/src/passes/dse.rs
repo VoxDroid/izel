@@ -337,4 +337,35 @@ mod tests {
         let pass = DsePass;
         assert!(pass.run(&mut body));
     }
+
+    #[test]
+    fn test_v0302_dse_impure_lhs_and_addr_taken_overwrite() {
+        let mut body = MirBody::new();
+        for name in ["a", "b", "r"] {
+            body.locals.push(LocalData {
+                name: name.to_string(),
+                ty: Type::Prim(PrimType::I64),
+            });
+        }
+        let (a, b, r) = (Local(0), Local(1), Local(2));
+        let bb = body.entry;
+        // Impure Move on lhs of Binary Add is preserved even when overwritten
+        body.blocks[bb].instructions = vec![
+            Instruction::Assign(
+                a,
+                Rvalue::Binary(
+                    BinOp::Add,
+                    Operand::Move(b),
+                    Operand::Constant(Constant::Int(1)),
+                ),
+            ),
+            Instruction::Assign(a, Rvalue::Use(Operand::Constant(Constant::Int(2)))),
+            // Address-taken local b overwritten twice (hits !addr_taken.contains(dst) == false)
+            Instruction::Assign(r, Rvalue::Ref(b, true)),
+            Instruction::Assign(b, Rvalue::Use(Operand::Constant(Constant::Int(10)))),
+            Instruction::Assign(b, Rvalue::Use(Operand::Constant(Constant::Int(20)))),
+        ];
+        body.blocks[bb].terminator = Some(Terminator::Return(Some(Operand::Copy(a))));
+        assert!(!DsePass.run(&mut body));
+    }
 }

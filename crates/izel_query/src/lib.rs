@@ -177,9 +177,9 @@ impl Database {
     fn clear_dependencies_of(&mut self, key: &str) {
         if let Some(old_deps) = self.deps.remove(key) {
             for dep in old_deps {
-                if let Some(rev) = self.dependents.get_mut(&dep) {
+                self.dependents.entry(dep).and_modify(|rev| {
                     rev.remove(key);
-                }
+                });
             }
         }
     }

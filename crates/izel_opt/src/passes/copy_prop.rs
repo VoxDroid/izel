@@ -44,10 +44,8 @@ impl CopyPropPass {
     fn rewrite_operand(op: &mut Operand, copies: &HashMap<Local, Local>) -> bool {
         if let Operand::Copy(local) = op {
             if let Some(&root) = copies.get(local) {
-                if root != *local {
-                    *local = root;
-                    return true;
-                }
+                *local = root;
+                return true;
             }
         }
         false
@@ -396,5 +394,34 @@ mod tests {
         assert!(CopyPropPass::rewrite_operand(&mut op, &map));
         assert_eq!(op, Operand::Copy(Local(0)));
         assert!(!CopyPropPass::rewrite_operand(&mut op, &map));
+    }
+
+    #[test]
+    fn test_v0302_copy_prop_addr_taken_dst_not_tracked() {
+        let mut body = MirBody::new();
+        for (name, ty) in [
+            ("src", Type::Prim(PrimType::I64)),
+            ("dst", Type::Prim(PrimType::I64)),
+            (
+                "ptr",
+                Type::Pointer(
+                    Box::new(Type::Prim(PrimType::I64)),
+                    false,
+                    izel_typeck::type_system::Lifetime::Static,
+                ),
+            ),
+        ] {
+            body.locals.push(LocalData {
+                name: name.to_string(),
+                ty,
+            });
+        }
+        let bb = body.entry;
+        body.blocks[bb].instructions = vec![
+            Instruction::Assign(Local(2), Rvalue::Ref(Local(1), false)),
+            Instruction::Assign(Local(1), Rvalue::Use(Operand::Copy(Local(0)))),
+        ];
+        body.blocks[bb].terminator = Some(Terminator::Return(Some(Operand::Copy(Local(1)))));
+        assert!(!CopyPropPass.run(&mut body));
     }
 }

@@ -52,3 +52,33 @@ impl<IR> Pass<IR> for IdentityPass {
         false
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    use std::sync::Arc;
+
+    struct AlwaysChangedPass(Arc<AtomicUsize>);
+
+    impl Pass<()> for AlwaysChangedPass {
+        fn name(&self) -> &str {
+            "always-changed"
+        }
+
+        fn run(&self, _ir: &mut ()) -> bool {
+            self.0.fetch_add(1, Ordering::SeqCst);
+            true
+        }
+    }
+
+    #[test]
+    fn test_pass_manager_stops_at_max_iterations() {
+        let hits = Arc::new(AtomicUsize::new(0));
+        let mut pm = PassManager::new();
+        pm.add(AlwaysChangedPass(Arc::clone(&hits)));
+        let mut ir = ();
+        pm.run(&mut ir);
+        assert_eq!(hits.load(Ordering::SeqCst), 64);
+    }
+}

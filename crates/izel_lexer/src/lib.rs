@@ -358,5 +358,11 @@ true false nil as in of is not and or comptime static extern type alias impl for
         assert!(lex_all("/~ unterminated block")
             .iter()
             .any(|t| t.kind == TokenKind::Comment));
+        assert!(lex_all(r#"r"plain raw""#)
+            .iter()
+            .any(|t| t.kind == TokenKind::Str { terminated: true }));
+        assert!(lex_all(r###"r#"hi"##"###)
+            .iter()
+            .any(|t| t.kind == TokenKind::Str { terminated: true }));
     }
 }

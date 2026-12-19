@@ -1132,5 +1132,141 @@ mod tests {
             ret: Box::new(t2.clone()),
             effects: vec![]
         }));
+
+        // Reflexive (true) alpha_eq checks so unit-test instantiation covers both T and F branches
+        let arg = Arg {
+            label: Some("a".into()),
+            value: e1.clone(),
+            span: sp,
+        };
+        assert!(Expr::Call(Box::new(e1.clone()), vec![arg.clone()])
+            .alpha_eq(&Expr::Call(Box::new(e1.clone()), vec![arg])));
+        assert!(
+            Expr::Path(vec!["A".into()], vec![GenericArg::Type(t1.clone())]).alpha_eq(&Expr::Path(
+                vec!["A".into()],
+                vec![GenericArg::Type(t1.clone())]
+            ))
+        );
+        assert!(Expr::Given {
+            cond: Box::new(e1.clone()),
+            then_block: b1.clone(),
+            else_expr: Some(Box::new(e2.clone()))
+        }
+        .alpha_eq(&Expr::Given {
+            cond: Box::new(e1.clone()),
+            then_block: b1.clone(),
+            else_expr: Some(Box::new(e2.clone()))
+        }));
+        let arm = Arm {
+            pattern: p1.clone(),
+            guard: Some(e1.clone()),
+            body: e1.clone(),
+            span: sp,
+        };
+        assert!(Expr::Branch {
+            target: Box::new(e1.clone()),
+            arms: vec![arm.clone()]
+        }
+        .alpha_eq(&Expr::Branch {
+            target: Box::new(e1.clone()),
+            arms: vec![arm]
+        }));
+        assert!(Expr::While {
+            cond: Box::new(e1.clone()),
+            body: b1.clone()
+        }
+        .alpha_eq(&Expr::While {
+            cond: Box::new(e1.clone()),
+            body: b1.clone()
+        }));
+        assert!(Expr::Each {
+            var: "i".into(),
+            iter: Box::new(e1.clone()),
+            body: b1.clone()
+        }
+        .alpha_eq(&Expr::Each {
+            var: "i".into(),
+            iter: Box::new(e1.clone()),
+            body: b1.clone()
+        }));
+        assert!(Expr::Bind {
+            params: vec!["x".into()],
+            body: Box::new(e1.clone())
+        }
+        .alpha_eq(&Expr::Bind {
+            params: vec!["x".into()],
+            body: Box::new(e1.clone())
+        }));
+        assert!(Expr::StructLiteral {
+            path: t1.clone(),
+            fields: vec![("x".into(), e1.clone())]
+        }
+        .alpha_eq(&Expr::StructLiteral {
+            path: t1.clone(),
+            fields: vec![("x".into(), e1.clone())]
+        }));
+        assert!(Expr::Cascade {
+            expr: Box::new(e1.clone()),
+            context: None
+        }
+        .alpha_eq(&Expr::Cascade {
+            expr: Box::new(e1.clone()),
+            context: None
+        }));
+        assert!(Expr::Seek {
+            body: b1.clone(),
+            catch_var: Some("e".into()),
+            catch_body: None
+        }
+        .alpha_eq(&Expr::Seek {
+            body: b1.clone(),
+            catch_var: Some("e".into()),
+            catch_body: None
+        }));
+        assert!(Stmt::Let {
+            pat: p1.clone(),
+            ty: Some(t1.clone()),
+            init: Some(e1.clone()),
+            span: sp
+        }
+        .alpha_eq(&Stmt::Let {
+            pat: p1.clone(),
+            ty: Some(t1.clone()),
+            init: Some(e1.clone()),
+            span: sp
+        }));
+        assert!(Stmt::Assign {
+            target: e1.clone(),
+            expr: e1.clone(),
+            span: sp
+        }
+        .alpha_eq(&Stmt::Assign {
+            target: e1.clone(),
+            expr: e1.clone(),
+            span: sp
+        }));
+        assert!(Pattern::Variant("A".into(), vec![p1.clone()])
+            .alpha_eq(&Pattern::Variant("A".into(), vec![p1.clone()])));
+        assert!(Pattern::Struct {
+            path: t1.clone(),
+            fields: vec![("a".into(), p1.clone())]
+        }
+        .alpha_eq(&Pattern::Struct {
+            path: t1.clone(),
+            fields: vec![("a".into(), p1.clone())]
+        }));
+        assert!(Pattern::Or(vec![p1.clone()]).alpha_eq(&Pattern::Or(vec![p1.clone()])));
+        assert!(Type::Pointer(Box::new(t1.clone()), true)
+            .alpha_eq(&Type::Pointer(Box::new(t1.clone()), true)));
+        assert!(Type::Function {
+            params: vec![t1.clone()],
+            ret: Box::new(t1.clone()),
+            effects: vec![]
+        }
+        .alpha_eq(&Type::Function {
+            params: vec![t1.clone()],
+            ret: Box::new(t1.clone()),
+            effects: vec![]
+        }));
     }
 }

@@ -55,3 +55,16 @@ impl<'a> Cursor<'a> {
         source.len() - self.chars.as_str().len()
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn test_eat_while_stops_at_eof() {
+        let mut cursor = Cursor::new("abc");
+        cursor.eat_while(|_| true);
+        assert!(cursor.is_eof());
+        assert_eq!(cursor.pos_within("abc"), 3);
+    }
+}
