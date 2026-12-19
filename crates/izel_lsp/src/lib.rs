@@ -8785,4 +8785,533 @@ forge caller() -> i32 { give helper_fn() }
             .await;
         assert!(backend.formatting_edits_for_uri(&fmt_uri).await.is_none());
     }
+
+    #[tokio::test]
+    async fn wave6_lsp_remaining_branches_and_client_paths() {
+        use std::fs;
+        use tower_lsp::LspService;
+
+        let tmp = std::env::temp_dir().join(format!("izel_lsp_w6_{}", std::process::id()));
+        let _ = fs::remove_dir_all(&tmp);
+        let std_dir = tmp.join("std");
+        fs::create_dir_all(&std_dir).unwrap();
+        fs::write(tmp.join("notes.txt"), "not izel").unwrap();
+        fs::write(std_dir.join("math.iz"), "forge sin(x: f64) -> f64 { x }\n").unwrap();
+        let main_path = tmp.join("main.iz");
+        let main_src = "draw std/math;\ndraw std/math;\ndraw missing_local;\nforge alpha() -> i64 { beta() }\n";
+        fs::write(&main_path, main_src).unwrap();
+        let other_path = tmp.join("other.iz");
+        let other_src = "forge beta() -> i64 { unknown_callee() }\n";
+        fs::write(&other_path, other_src).unwrap();
+
+        // 1. collect_workspace_iz_files skips non-.iz files (L1223 F)
+        let mut iz_files = Vec::new();
+        Backend::collect_workspace_iz_files(&tmp, &mut iz_files, 0);
+        assert!(iz_files
+            .iter()
+            .all(|p| p.extension().and_then(|s| s.to_str()) == Some("iz")));
+
+        // 2. extract_drawn_std_modules deduplicates (L1292 F)
+        let mods = Backend::extract_drawn_std_modules("draw std/math;\ndraw std/math;\n");
+        assert_eq!(mods, vec!["math".to_string()]);
+
+        // 3. extract_forge_spans edge cases: EOF after `forge`, unclosed `{`
+        assert!(Backend::extract_forge_spans("forge").is_empty());
+        assert!(Backend::extract_forge_spans("forge f() { let x = 1;").is_empty());
+
+        // 4. collect_calls_in_span invalid span (L1404 T)
+        assert!(Backend::collect_calls_in_span("forge a() {}", 10, 5).is_empty());
+        assert!(Backend::collect_calls_in_span("forge a() {}", 0, 999).is_empty());
+
+        // 5. draw_std_at_position past end_col (L1503 F)
+        assert!(Backend::draw_std_at_position("draw std/math;   ", Position::new(0, 16)).is_none());
+
+        // 6. resolve_std_module_path misses: missing in root, non-file URI, root file
+        let non_file = Url::parse("untitled:foo.iz").unwrap();
+        assert!(Backend::resolve_std_module_path(
+            std::slice::from_ref(&tmp),
+            Some(&non_file),
+            "nope"
+        )
+        .is_none());
+        let root_file = Url::parse("file:///a.iz").unwrap();
+        assert!(Backend::resolve_std_module_path(&[], Some(&root_file), "nope").is_none());
+
+        // 7. call context edge cases (L2645 F, L2651 F)
+        assert!(Backend::find_active_call("a, b", 4).is_none());
+        let _ = Backend::find_active_call("f(]", 3);
+
+        // 8. extract_local_forge_signature edge cases (L2684-2785)
+        assert!(Backend::extract_local_forge_signature("forge", "f").is_none());
+        assert!(Backend::extract_local_forge_signature("forge(x)", "f").is_none());
+        assert!(Backend::extract_local_forge_signature("forge   ", "f").is_none());
+        assert!(
+            Backend::extract_local_forge_signature("forge f<T -> U>(x: T) -> i64 { x }", "f")
+                .is_some()
+        );
+        assert!(Backend::extract_local_forge_signature("forge f   ", "f").is_none());
+        assert!(Backend::extract_local_forge_signature("forge f(x: i64", "f").is_none());
+        assert!(Backend::extract_local_forge_signature("forge f() -> i64 /", "f").is_some());
+        assert!(Backend::extract_local_forge_signature("forge f() -> i64 / a", "f").is_some());
+        assert!(Backend::extract_local_forge_signature("forge f() -> i64 /~ c ~/", "f").is_some());
+
+        // 9. parse_signature_params edge cases (L2833-2848)
+        let params = Backend::parse_signature_params(
+            "forge f(cb: Box<fn(i64) -> i64>, , arr: [i64, 2], x: i64)",
+        );
+        assert_eq!(params.len(), 3);
+
+        // 10. extract_unresolved_ident edge cases (L3269-3295)
+        let mk_diag = |msg: &str, range: Range| Diagnostic {
+            range,
+            message: msg.to_string(),
+            ..Default::default()
+        };
+        assert!(Backend::extract_unresolved_ident(
+            "x",
+            &mk_diag(
+                "Undefined 'unclosed",
+                Range::new(Position::new(0, 0), Position::new(0, 0))
+            )
+        )
+        .is_none());
+        assert!(Backend::extract_unresolved_ident(
+            "   ",
+            &mk_diag(
+                "Undefined '' and 'a-b'",
+                Range::new(Position::new(0, 0), Position::new(0, 3))
+            )
+        )
+        .is_none());
+        assert_eq!(
+            Backend::extract_unresolved_ident(
+                "foo",
+                &mk_diag(
+                    "Undefined symbol",
+                    Range::new(Position::new(0, 0), Position::new(0, 3))
+                )
+            )
+            .as_deref(),
+            Some("foo")
+        );
+
+        // 11. extract_adt_def_ids non-digit and duplicate (L3418-3422)
+        assert_eq!(Backend::extract_adt_def_ids("adt# adt#7 adt#7"), vec![7]);
+
+        // 12. collect_declared_type_names_for_var edge cases (L3541-3569)
+        let decl_src = "shape Foo { a: i64 }\nalias MyA = Foo;\nalias MyB = i64;\nalias MyTup = (i64, i64);\nforge f1(p: Foo, p: Foo, q: i64, r: (i64, i64)) -> Foo { 0 }\nforge f2() -> i64 { 0 }\nforge f3() -> (i64, i64) { (0, 0) }\n";
+        let toks = Backend::lex_tokens_with_source_id(decl_src, izel_span::SourceId(0));
+        let cst = izel_parser::Parser::new(toks, decl_src.to_string()).parse_source_file();
+        let ast = izel_ast_lower::Lowerer::new(decl_src).lower_module(&cst);
+        let mut out_types = Vec::new();
+        Backend::collect_declared_type_names_for_var(&ast.items, "p", &mut out_types);
+        Backend::collect_declared_type_names_for_var(&ast.items, "q", &mut out_types);
+        Backend::collect_declared_type_names_for_var(&ast.items, "r", &mut out_types);
+        Backend::collect_declared_type_names_for_var(&ast.items, "f1", &mut out_types);
+        Backend::collect_declared_type_names_for_var(&ast.items, "f2", &mut out_types);
+        Backend::collect_declared_type_names_for_var(&ast.items, "f3", &mut out_types);
+        Backend::collect_declared_type_names_for_var(&ast.items, "MyA", &mut out_types);
+        Backend::collect_declared_type_names_for_var(&ast.items, "MyB", &mut out_types);
+        Backend::collect_declared_type_names_for_var(&ast.items, "MyTup", &mut out_types);
+        assert_eq!(out_types, vec!["Foo".to_string()]);
+
+        // 13. Backend WITH real client via LspService::new(|c| Backend::new(Some(c)))
+        let (service, socket) = LspService::new(|c| Backend::new(Some(c)));
+        let (_stdin_tx, stdin_rx) = tokio::io::duplex(64);
+        let _drain = tokio::spawn(async move {
+            let (dummy_svc, _) = LspService::new(|_| Backend::new(None));
+            tower_lsp::Server::new(stdin_rx, tokio::io::sink(), socket)
+                .serve(dummy_svc)
+                .await;
+        });
+        let backend_with_client = service.inner();
+        backend_with_client.initialized(InitializedParams {}).await;
+        let main_uri = Url::from_file_path(&main_path).unwrap();
+        let other_uri = Url::from_file_path(&other_path).unwrap();
+        backend_with_client
+            .did_open(DidOpenTextDocumentParams {
+                text_document: TextDocumentItem {
+                    uri: main_uri.clone(),
+                    language_id: "izel".into(),
+                    version: 1,
+                    text: main_src.to_string(),
+                },
+            })
+            .await;
+        // collect_all_documents loads std/math.iz into Vacant entry (L1271 T, L1273 T)
+        let all_docs = backend_with_client
+            .collect_all_documents(Some(&main_uri))
+            .await;
+        assert!(all_docs
+            .iter()
+            .any(|(u, _)| u.path().ends_with("std/math.iz")));
+
+        // did_change_workspace_folders with non-file URI (L3732 F)
+        backend_with_client
+            .did_change_workspace_folders(DidChangeWorkspaceFoldersParams {
+                event: WorkspaceFoldersChangeEvent {
+                    added: vec![
+                        WorkspaceFolder {
+                            uri: non_file.clone(),
+                            name: "nf".into(),
+                        },
+                        WorkspaceFolder {
+                            uri: Url::from_file_path(&tmp).unwrap(),
+                            name: "tmp".into(),
+                        },
+                    ],
+                    removed: vec![],
+                },
+            })
+            .await;
+
+        // did_change_watched_files: CHANGED on open doc (L3755 T), CREATED on non-file & missing file, DELETED with client
+        backend_with_client
+            .did_change_watched_files(DidChangeWatchedFilesParams {
+                changes: vec![
+                    FileEvent {
+                        uri: main_uri.clone(),
+                        typ: FileChangeType::CHANGED,
+                    },
+                    FileEvent {
+                        uri: Url::parse("untitled:bad.iz").unwrap(),
+                        typ: FileChangeType::CREATED,
+                    },
+                    FileEvent {
+                        uri: Url::from_file_path(tmp.join("does_not_exist.iz")).unwrap(),
+                        typ: FileChangeType::CREATED,
+                    },
+                    FileEvent {
+                        uri: main_uri.clone(),
+                        typ: FileChangeType::DELETED,
+                    },
+                ],
+            })
+            .await;
+        backend_with_client
+            .did_close(DidCloseTextDocumentParams {
+                text_document: TextDocumentIdentifier {
+                    uri: main_uri.clone(),
+                },
+            })
+            .await;
+
+        // 14. Async endpoints edge cases on headless backend
+        let backend = Backend::new(None);
+        backend.initialized(InitializedParams {}).await;
+        backend
+            .did_open(DidOpenTextDocumentParams {
+                text_document: TextDocumentItem {
+                    uri: main_uri.clone(),
+                    language_id: "izel".into(),
+                    version: 1,
+                    text: main_src.to_string(),
+                },
+            })
+            .await;
+        backend
+            .did_open(DidOpenTextDocumentParams {
+                text_document: TextDocumentItem {
+                    uri: other_uri.clone(),
+                    language_id: "izel".into(),
+                    version: 1,
+                    text: other_src.to_string(),
+                },
+            })
+            .await;
+
+        // document_link with missing_local (L4918 F -> L4921 None)
+        let links = backend
+            .document_link(DocumentLinkParams {
+                text_document: TextDocumentIdentifier {
+                    uri: main_uri.clone(),
+                },
+                work_done_progress_params: Default::default(),
+                partial_result_params: Default::default(),
+            })
+            .await
+            .unwrap();
+        assert!(links.is_some());
+
+        // prepare_call_hierarchy on workspace-only symbol `beta` from `main.iz` (L4767 F, L4775 F) & non-forge ident (L4780 T)
+        let ch_ws = backend
+            .prepare_call_hierarchy(CallHierarchyPrepareParams {
+                text_document_position_params: TextDocumentPositionParams {
+                    text_document: TextDocumentIdentifier {
+                        uri: main_uri.clone(),
+                    },
+                    position: Position::new(3, 24),
+                },
+                work_done_progress_params: Default::default(),
+            })
+            .await
+            .unwrap();
+        assert!(ch_ws.is_some());
+        let ch_none = backend
+            .prepare_call_hierarchy(CallHierarchyPrepareParams {
+                text_document_position_params: TextDocumentPositionParams {
+                    text_document: TextDocumentIdentifier {
+                        uri: other_uri.clone(),
+                    },
+                    position: Position::new(0, 24),
+                },
+                work_done_progress_params: Default::default(),
+            })
+            .await
+            .unwrap();
+        assert!(ch_none.is_none());
+
+        // outgoing_calls on unknown caller (L4872 F) and caller calling unknown_callee (L4874 F)
+        let out_missing = backend
+            .outgoing_calls(CallHierarchyOutgoingCallsParams {
+                item: CallHierarchyItem {
+                    name: "no_such_fn".into(),
+                    kind: SymbolKind::FUNCTION,
+                    tags: None,
+                    detail: None,
+                    uri: main_uri.clone(),
+                    range: Range::default(),
+                    selection_range: Range::default(),
+                    data: None,
+                },
+                work_done_progress_params: Default::default(),
+                partial_result_params: Default::default(),
+            })
+            .await
+            .unwrap();
+        assert!(out_missing.unwrap().is_empty());
+        let out_unknown_callee = backend
+            .outgoing_calls(CallHierarchyOutgoingCallsParams {
+                item: CallHierarchyItem {
+                    name: "beta".into(),
+                    kind: SymbolKind::FUNCTION,
+                    tags: None,
+                    detail: None,
+                    uri: other_uri.clone(),
+                    range: Range::default(),
+                    selection_range: Range::default(),
+                    data: None,
+                },
+                work_done_progress_params: Default::default(),
+                partial_result_params: Default::default(),
+            })
+            .await
+            .unwrap();
+        assert!(out_unknown_callee.unwrap().is_empty());
+
+        // goto_implementation: unopened URI (L3992 F), whitespace (L3995 F), symbol without impl (L4014 T)
+        let unopened = Url::parse("file:///tmp/unopened_w6.iz").unwrap();
+        assert!(backend
+            .goto_implementation(request::GotoImplementationParams {
+                text_document_position_params: TextDocumentPositionParams {
+                    text_document: TextDocumentIdentifier {
+                        uri: unopened.clone()
+                    },
+                    position: Position::new(0, 0),
+                },
+                work_done_progress_params: Default::default(),
+                partial_result_params: Default::default(),
+            })
+            .await
+            .unwrap()
+            .is_none());
+        assert!(backend
+            .goto_implementation(request::GotoImplementationParams {
+                text_document_position_params: TextDocumentPositionParams {
+                    text_document: TextDocumentIdentifier {
+                        uri: main_uri.clone()
+                    },
+                    position: Position::new(3, 5),
+                },
+                work_done_progress_params: Default::default(),
+                partial_result_params: Default::default(),
+            })
+            .await
+            .unwrap()
+            .is_none());
+        assert!(backend
+            .goto_implementation(request::GotoImplementationParams {
+                text_document_position_params: TextDocumentPositionParams {
+                    text_document: TextDocumentIdentifier {
+                        uri: main_uri.clone()
+                    },
+                    position: Position::new(3, 7),
+                },
+                work_done_progress_params: Default::default(),
+                partial_result_params: Default::default(),
+            })
+            .await
+            .unwrap()
+            .is_none());
+
+        // goto_type_definition returning None (L3977 T)
+        assert!(backend
+            .goto_type_definition(request::GotoTypeDefinitionParams {
+                text_document_position_params: TextDocumentPositionParams {
+                    text_document: TextDocumentIdentifier {
+                        uri: main_uri.clone()
+                    },
+                    position: Position::new(3, 7),
+                },
+                work_done_progress_params: Default::default(),
+                partial_result_params: Default::default(),
+            })
+            .await
+            .unwrap()
+            .is_none());
+
+        // code_action: no draw lines (L3180 None), last draw line without trailing newline (L3167 T), duplicate module (L3161 T)
+        let ca_uri = Url::parse("file:///tmp/w6_ca.iz").unwrap();
+        backend
+            .did_open(DidOpenTextDocumentParams {
+                text_document: TextDocumentItem {
+                    uri: ca_uri.clone(),
+                    language_id: "izel".into(),
+                    version: 1,
+                    text: "forge f() -> f64 { sin(1.0) + cos(1.0) }".into(),
+                },
+            })
+            .await;
+        let _ = backend
+            .code_action(CodeActionParams {
+                text_document: TextDocumentIdentifier {
+                    uri: ca_uri.clone(),
+                },
+                range: Range::new(Position::new(0, 0), Position::new(0, 10)),
+                context: CodeActionContext {
+                    diagnostics: vec![
+                        mk_diag(
+                            "Undefined 'sin'",
+                            Range::new(Position::new(0, 19), Position::new(0, 22)),
+                        ),
+                        mk_diag(
+                            "Undefined 'cos'",
+                            Range::new(Position::new(0, 30), Position::new(0, 33)),
+                        ),
+                    ],
+                    only: Some(vec![CodeActionKind::QUICKFIX]),
+                    trigger_kind: None,
+                },
+                work_done_progress_params: Default::default(),
+                partial_result_params: Default::default(),
+            })
+            .await;
+        let ca_uri2 = Url::parse("file:///tmp/w6_ca2.iz").unwrap();
+        backend
+            .did_open(DidOpenTextDocumentParams {
+                text_document: TextDocumentItem {
+                    uri: ca_uri2.clone(),
+                    language_id: "izel".into(),
+                    version: 1,
+                    text: "draw std/io;".into(),
+                },
+            })
+            .await;
+        let _ = backend
+            .code_action(CodeActionParams {
+                text_document: TextDocumentIdentifier {
+                    uri: ca_uri2.clone(),
+                },
+                range: Range::new(Position::new(0, 0), Position::new(0, 12)),
+                context: CodeActionContext {
+                    diagnostics: vec![mk_diag(
+                        "Undefined 'sin'",
+                        Range::new(Position::new(0, 0), Position::new(0, 3)),
+                    )],
+                    only: Some(vec![CodeActionKind::QUICKFIX]),
+                    trigger_kind: None,
+                },
+                work_done_progress_params: Default::default(),
+                partial_result_params: Default::default(),
+            })
+            .await;
+        // code_action returning None (L4147 T)
+        let ca_none = backend
+            .code_action(CodeActionParams {
+                text_document: TextDocumentIdentifier {
+                    uri: ca_uri2.clone(),
+                },
+                range: Range::default(),
+                context: CodeActionContext {
+                    diagnostics: vec![],
+                    only: Some(vec![CodeActionKind::REFACTOR]),
+                    trigger_kind: None,
+                },
+                work_done_progress_params: Default::default(),
+                partial_result_params: Default::default(),
+            })
+            .await
+            .unwrap();
+        assert!(ca_none.is_none());
+
+        // selection_range on whitespace (L4514 F) + code_lens with nested forge inside block (L4604 F, L4652 F)
+        let nested_uri = Url::parse("file:///tmp/w6_nested.iz").unwrap();
+        backend
+            .did_open(DidOpenTextDocumentParams {
+                text_document: TextDocumentItem {
+                    uri: nested_uri.clone(),
+                    language_id: "izel".into(),
+                    version: 1,
+                    text: "   \nforge outer() { forge inner() {} }\n".into(),
+                },
+            })
+            .await;
+        let _ = backend
+            .selection_range(SelectionRangeParams {
+                text_document: TextDocumentIdentifier {
+                    uri: nested_uri.clone(),
+                },
+                positions: vec![Position::new(0, 1), Position::new(1, 23)],
+                work_done_progress_params: Default::default(),
+                partial_result_params: Default::default(),
+            })
+            .await;
+        let _ = backend
+            .code_lens(CodeLensParams {
+                text_document: TextDocumentIdentifier {
+                    uri: nested_uri.clone(),
+                },
+                work_done_progress_params: Default::default(),
+                partial_result_params: Default::default(),
+            })
+            .await;
+
+        // hover/goto_definition on missing std module (L3792 F, L3852 F, L3874 T)
+        let bad_std_uri = Url::parse("file:///tmp/w6_bad_std.iz").unwrap();
+        backend
+            .did_open(DidOpenTextDocumentParams {
+                text_document: TextDocumentItem {
+                    uri: bad_std_uri.clone(),
+                    language_id: "izel".into(),
+                    version: 1,
+                    text: "draw std/missing_mod;\n".into(),
+                },
+            })
+            .await;
+        let _ = backend
+            .hover(HoverParams {
+                text_document_position_params: TextDocumentPositionParams {
+                    text_document: TextDocumentIdentifier {
+                        uri: bad_std_uri.clone(),
+                    },
+                    position: Position::new(0, 10),
+                },
+                work_done_progress_params: Default::default(),
+            })
+            .await;
+        let _ = backend
+            .goto_definition(GotoDefinitionParams {
+                text_document_position_params: TextDocumentPositionParams {
+                    text_document: TextDocumentIdentifier {
+                        uri: bad_std_uri.clone(),
+                    },
+                    position: Position::new(0, 10),
+                },
+                work_done_progress_params: Default::default(),
+                partial_result_params: Default::default(),
+            })
+            .await;
+
+        let _ = fs::remove_dir_all(&tmp);
+    }
 }
