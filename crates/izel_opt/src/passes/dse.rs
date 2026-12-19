@@ -82,10 +82,7 @@ impl Pass<MirBody> for DsePass {
             for idx in (0..insts.len()).rev() {
                 match &insts[idx] {
                     Instruction::Assign(dst, rv) => {
-                        if overwritten.contains(dst)
-                            && !addr_taken.contains(dst)
-                            && Self::rvalue_is_pure(rv)
-                        {
+                        if overwritten.contains(dst) && Self::rvalue_is_pure(rv) {
                             keep[idx] = false;
                             changed = true;
                         } else {

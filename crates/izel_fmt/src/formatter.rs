@@ -445,4 +445,13 @@ forge second() -> i64 { 2 }
         assert!(out2.contains("forge second"));
         assert!(out2.contains("!io"));
     }
+
+    #[test]
+    fn wave6_formatter_control_flow_stmt_newlines() {
+        let src = "forge f(x: i64) -> i64 { given x > 0 { 1 } else { 2 } while x > 0 { break; } loop { break; } 0 }";
+        let out = crate::format_source(src);
+        assert!(out.contains("given"));
+        assert!(out.contains("while"));
+        assert!(out.contains("loop"));
+    }
 }

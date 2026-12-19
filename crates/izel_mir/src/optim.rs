@@ -4331,4 +4331,114 @@ mod v0292_coverage_tests {
         sri.blocks[se].terminator = Some(Terminator::Return(Some(Operand::Copy(Local(1)))));
         assert!(!SelfRecInline::run_for_name(&mut sri, "rec"));
     }
+
+    #[test]
+    fn wave6_mir_optim_remaining_branches() {
+        use crate::{BasicBlock, Constant, ControlFlow, Rvalue};
+        use izel_typeck::type_system::{PrimType, Type};
+
+        let mk_local = || LocalData {
+            ty: Type::Prim(PrimType::I64),
+            name: String::new(),
+        };
+
+        // 1. PipelineFusion negative guards + Escape StorageLive active
+        let mut b = MirBody::new();
+        b.arg_count = 1;
+        for _ in 0..4 {
+            b.locals.push(mk_local());
+        }
+        let entry = b.entry;
+        b.blocks[entry].instructions.push(Instruction::Call(
+            Some(Local(1)),
+            "stream_map".into(),
+            vec![Operand::Copy(Local(0))],
+        ));
+        b.blocks[entry].instructions.push(Instruction::Call(
+            Some(Local(2)),
+            "not_a_sink".into(),
+            vec![Operand::Copy(Local(1))],
+        ));
+        b.blocks[entry].instructions.push(Instruction::Call(
+            Some(Local(2)),
+            "stream_map".into(),
+            vec![Operand::Copy(Local(0))],
+        ));
+        b.blocks[entry].instructions.push(Instruction::Call(
+            Some(Local(3)),
+            "stream_collect".into(),
+            vec![Operand::Copy(Local(2)), Operand::Copy(Local(2))],
+        ));
+        b.blocks[entry].instructions.push(Instruction::Call(
+            Some(Local(3)),
+            "stream_filter".into(),
+            vec![Operand::Copy(Local(0))],
+        ));
+        b.blocks[entry].instructions.push(Instruction::Call(
+            Some(Local(0)),
+            "stream_collect".into(),
+            vec![Operand::Copy(Local(1)), Operand::Copy(Local(3))],
+        ));
+        b.blocks[entry]
+            .instructions
+            .push(Instruction::StorageLive(Local(0)));
+        b.blocks[entry].terminator = Some(Terminator::Return(Some(Operand::Copy(Local(0)))));
+        let _ = PipelineFusion::run_changed(&mut b);
+        let _ = Escape::run_changed(&mut b);
+
+        // 2. Inline::run_changed with empty dst block (dst_term.is_none() && dst_instrs.is_empty())
+        let mut mb = MirBody::new();
+        let mb_entry = mb.entry;
+        let empty_dst = mb.blocks.add_node(BasicBlock {
+            instructions: vec![],
+            terminator: None,
+        });
+        mb.blocks[mb_entry].terminator = Some(Terminator::Goto(empty_dst));
+        mb.blocks
+            .add_edge(mb_entry, empty_dst, ControlFlow::Unconditional);
+        let _ = Inline::run_changed(&mut mb);
+
+        // 3. Inline::run_module with >6 instructions callee
+        let mut big = MirBody::new();
+        big.locals.push(mk_local());
+        let big_entry = big.entry;
+        for _ in 0..7 {
+            big.blocks[big_entry].instructions.push(Instruction::Assign(
+                Local(0),
+                Rvalue::Use(Operand::Constant(Constant::Int(1))),
+            ));
+        }
+        big.blocks[big_entry].terminator = Some(Terminator::Return(Some(Operand::Copy(Local(0)))));
+        let mut caller = MirBody::new();
+        caller.locals.push(mk_local());
+        let c_entry = caller.entry;
+        caller.blocks[c_entry].instructions.push(Instruction::Call(
+            Some(Local(0)),
+            "big_fn".into(),
+            vec![],
+        ));
+        caller.blocks[c_entry].terminator = Some(Terminator::Return(Some(Operand::Copy(Local(0)))));
+        let mut bodies = vec![("big_fn".to_string(), big), ("caller".to_string(), caller)];
+        let _ = Inline::run_module(&mut bodies);
+
+        // 4. Tco + SelfRecInline negative guards
+        let mut rec = MirBody::new();
+        rec.arg_count = 1;
+        rec.locals.push(mk_local());
+        rec.locals.push(mk_local());
+        let r_entry = rec.entry;
+        rec.blocks[r_entry].instructions.push(Instruction::Call(
+            Some(Local(1)),
+            "other_fn".into(),
+            vec![Operand::Copy(Local(0))],
+        ));
+        rec.blocks[r_entry].instructions.push(Instruction::Call(
+            Some(Local(1)),
+            "rec_fn".into(),
+            vec![Operand::Copy(Local(0)), Operand::Copy(Local(1))],
+        ));
+        rec.blocks[r_entry].terminator = Some(Terminator::Return(Some(Operand::Copy(Local(0)))));
+        let _ = Tco::run_for_name(&mut rec, "rec_fn");
+        let _ = SelfRecInline::run_for_name(&mut rec, "rec_fn");
+    }
 }

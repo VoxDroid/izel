@@ -762,4 +762,35 @@ mod tests {
         body3.blocks[dst3].terminator = Some(Terminator::Return(Some(Operand::Copy(Local(1)))));
         let _ = CfgSimplifyPass.run(&mut body3);
     }
+
+    #[test]
+    fn wave6_cfg_simplify_duplicate_switch_targets() {
+        use izel_mir::{BasicBlock, ControlFlow, LocalData, Operand, Terminator};
+        use izel_typeck::type_system::{PrimType, Type};
+        let mut body = MirBody::new();
+        body.arg_count = 1;
+        body.locals.push(LocalData {
+            ty: Type::Prim(PrimType::I64),
+            name: String::new(),
+        });
+        let entry = body.entry;
+        let t1 = body.blocks.add_node(BasicBlock {
+            instructions: vec![],
+            terminator: Some(Terminator::Return(None)),
+        });
+        let t2 = body.blocks.add_node(BasicBlock {
+            instructions: vec![],
+            terminator: Some(Terminator::Return(None)),
+        });
+        body.blocks[entry].terminator = Some(Terminator::SwitchInt(
+            Operand::Copy(Local(0)),
+            vec![(0, t1), (1, t1), (2, t2)],
+            t1,
+        ));
+        body.blocks
+            .add_edge(entry, t1, ControlFlow::Conditional(true));
+        body.blocks
+            .add_edge(entry, t2, ControlFlow::Conditional(false));
+        let _ = CfgSimplifyPass.run(&mut body);
+    }
 }
