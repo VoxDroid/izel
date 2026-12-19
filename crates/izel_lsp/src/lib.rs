@@ -2182,7 +2182,10 @@ impl Backend {
             typeck.check_ast(&ast);
         }
 
-        let span_to_def = resolver.def_ids.read().unwrap_or_else(|e| e.into_inner());
+        let span_to_def = resolver
+            .def_ids
+            .read()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         parsed_docs
             .into_iter()
             .map(|parsed| {
@@ -2997,7 +3000,10 @@ impl Backend {
         typeck.span_to_def = resolver.def_ids.clone();
         let ast = izel_ast_lower::Lowerer::new(source).lower_module(&cst);
         typeck.check_ast(&ast);
-        let def_ids = resolver.def_ids.read().unwrap_or_else(|e| e.into_inner());
+        let def_ids = resolver
+            .def_ids
+            .read()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
 
         let mut hints = Vec::new();
 
@@ -3386,9 +3392,7 @@ impl Backend {
         if !typeck.diagnostics.is_empty() {
             for diag in &typeck.diagnostics {
                 let range = Self::lsp_diagnostic_range(&diag.labels, source);
-                let code = diag.code.clone().unwrap_or_else(|| {
-                    izel_diagnostics::infer_error_code(&diag.message).to_string()
-                });
+                let code = izel_diagnostics::resolved_code(diag).to_string();
 
                 diagnostics.push(Diagnostic {
                     range,
@@ -4067,11 +4071,11 @@ impl LanguageServer for Backend {
         }
 
         locations.sort_by(|a, b| {
-            a.uri
-                .as_str()
-                .cmp(b.uri.as_str())
-                .then_with(|| a.range.start.line.cmp(&b.range.start.line))
-                .then_with(|| a.range.start.character.cmp(&b.range.start.character))
+            (a.uri.as_str(), a.range.start.line, a.range.start.character).cmp(&(
+                b.uri.as_str(),
+                b.range.start.line,
+                b.range.start.character,
+            ))
         });
         locations.dedup();
 
@@ -8139,5 +8143,11 @@ forge caller() -> i32 { give helper_fn() }
         let mut out = Vec::new();
         Backend::collect_declared_type_names_for_var(&ast.items, "mk_widget", &mut out);
         assert_eq!(out, vec!["Widget".to_string()]);
+    }
+
+    #[test]
+    fn extract_type_identifiers_deduplicates_and_skips_builtins() {
+        let ids = Backend::extract_type_identifiers("Foo<Bar, Foo, int, bool>");
+        assert_eq!(ids, vec!["Foo".to_string(), "Bar".to_string()]);
     }
 }

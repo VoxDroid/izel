@@ -491,10 +491,7 @@ fn main() -> Result<()> {
         let mut source_map = izel_span::SourceMap::default();
         source_map.add(input_path.to_string_lossy().to_string(), source.clone());
         for diag in &typeck.diagnostics {
-            let code = diag
-                .code
-                .as_deref()
-                .unwrap_or_else(|| izel_diagnostics::infer_error_code(&diag.message));
+            let code = izel_diagnostics::resolved_code(diag);
             if json_mode {
                 let escaped = diag
                     .message

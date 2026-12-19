@@ -161,7 +161,7 @@ impl Resolver {
             return None;
         }
 
-        let canonical = std::fs::canonicalize(&file_path).unwrap_or_else(|_| file_path.clone());
+        let canonical = std::fs::canonicalize(&file_path).unwrap_or(file_path.clone());
         {
             let mut loading = self.loading_modules.write().unwrap();
             if !loading.insert(canonical.clone()) {

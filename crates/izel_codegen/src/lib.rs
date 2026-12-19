@@ -1072,6 +1072,10 @@ pub struct JitBenchOutcome {
 }
 
 /// Outcome of a single `@test` function executed via LLVM JIT.
+fn jit_lookup_err(err: impl std::fmt::Display) -> anyhow::Error {
+    anyhow!("LLVM JIT Error: {}", err)
+}
+
 fn jit_test_error(name: &str, e: impl std::fmt::Display) -> JitTestOutcome {
     JitTestOutcome {
         name: name.to_string(),
@@ -6619,44 +6623,44 @@ impl<'ctx, 'a> Codegen<'ctx, 'a> {
                 None => {
                     let main_fn = execution_engine
                         .get_function::<unsafe extern "C" fn()>("_iz_main")
-                        .map_err(|e| anyhow!("LLVM JIT Error: {}", e))?;
+                        .map_err(jit_lookup_err)?;
                     main_fn.call();
                     0
                 }
                 Some(1) => {
                     let main_fn = execution_engine
                         .get_function::<unsafe extern "C" fn() -> u8>("_iz_main")
-                        .map_err(|e| anyhow!("LLVM JIT Error: {}", e))?;
+                        .map_err(jit_lookup_err)?;
                     (main_fn.call() & 1) as i32
                 }
                 Some(8) => {
                     let main_fn = execution_engine
                         .get_function::<unsafe extern "C" fn() -> i8>("_iz_main")
-                        .map_err(|e| anyhow!("LLVM JIT Error: {}", e))?;
+                        .map_err(jit_lookup_err)?;
                     main_fn.call() as i32
                 }
                 Some(16) => {
                     let main_fn = execution_engine
                         .get_function::<unsafe extern "C" fn() -> i16>("_iz_main")
-                        .map_err(|e| anyhow!("LLVM JIT Error: {}", e))?;
+                        .map_err(jit_lookup_err)?;
                     main_fn.call() as i32
                 }
                 Some(64) => {
                     let main_fn = execution_engine
                         .get_function::<unsafe extern "C" fn() -> i64>("_iz_main")
-                        .map_err(|e| anyhow!("LLVM JIT Error: {}", e))?;
+                        .map_err(jit_lookup_err)?;
                     main_fn.call() as i32
                 }
                 Some(128) => {
                     let main_fn = execution_engine
                         .get_function::<unsafe extern "C" fn() -> i128>("_iz_main")
-                        .map_err(|e| anyhow!("LLVM JIT Error: {}", e))?;
+                        .map_err(jit_lookup_err)?;
                     main_fn.call() as i32
                 }
                 Some(_) => {
                     let main_fn = execution_engine
                         .get_function::<unsafe extern "C" fn() -> i32>("_iz_main")
-                        .map_err(|e| anyhow!("LLVM JIT Error: {}", e))?;
+                        .map_err(jit_lookup_err)?;
                     main_fn.call()
                 }
             };
@@ -13069,5 +13073,11 @@ mod tests {
             out.error.as_deref(),
             Some("LLVM JIT Error: symbol lookup failed")
         );
+    }
+
+    #[test]
+    fn jit_lookup_err_formats_message() {
+        let err = jit_lookup_err("missing _iz_main");
+        assert!(err.to_string().contains("LLVM JIT Error: missing _iz_main"));
     }
 }

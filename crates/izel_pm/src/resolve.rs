@@ -219,6 +219,17 @@ pub fn validate_git_url(url: &str) -> Result<(), String> {
     Ok(())
 }
 
+fn run_git_cmd(
+    cmd: &mut Command,
+    prefix: &str,
+    name: &str,
+) -> Result<std::process::Output, String> {
+    match cmd.output() {
+        Ok(out) => Ok(out),
+        Err(e) => Err(format!("{} '{}': {}", prefix, name, e)),
+    }
+}
+
 pub fn fetch_git_dependency(
     name: &str,
     spec: &GitDepSpec,
@@ -252,7 +263,7 @@ pub fn fetch_git_dependency(
         std::fs::create_dir_all(parent)
             .map_err(|e| format!("Failed to create git cache directory: {}", e))?;
     }
-    let mut cmd = Command::new("git");
+    let mut cmd = std::process::Command::new("git");
     cmd.arg("clone");
     if spec.rev.is_none() {
         cmd.args(["--depth", "1"]);
@@ -263,9 +274,7 @@ pub fn fetch_git_dependency(
         cmd.args(["--branch", branch]);
     }
     cmd.arg("--").arg(&spec.url).arg(&checkout_dir);
-    let out = cmd
-        .output()
-        .map_err(|e| format!("Failed to invoke git for '{}': {}", name, e))?;
+    let out = run_git_cmd(&mut cmd, "Failed to invoke git for", name)?;
     if !out.status.success() {
         let _ = std::fs::remove_dir_all(&checkout_dir);
         return Err(format!(
@@ -276,11 +285,11 @@ pub fn fetch_git_dependency(
         ));
     }
     if let Some(rev) = &spec.rev {
-        let co = Command::new("git")
+        let mut co_cmd = Command::new("git");
+        co_cmd
             .current_dir(&checkout_dir)
-            .args(["checkout", "--quiet", rev])
-            .output()
-            .map_err(|e| format!("Failed to invoke git checkout for '{}': {}", name, e))?;
+            .args(["checkout", "--quiet", rev]);
+        let co = run_git_cmd(&mut co_cmd, "Failed to invoke git checkout for", name)?;
         if !co.status.success() {
             let _ = std::fs::remove_dir_all(&checkout_dir);
             return Err(format!(
@@ -631,5 +640,12 @@ mod tests {
         assert!(super::fetch_git_dependency("edge2", &branch_spec, &file_cache, false).is_err());
 
         let _ = std::fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn run_git_cmd_reports_spawn_error() {
+        let mut cmd = std::process::Command::new("__nonexistent_izel_git_binary__");
+        let err = super::run_git_cmd(&mut cmd, "Failed to invoke git for", "demo").unwrap_err();
+        assert!(err.contains("Failed to invoke git for 'demo'"));
     }
 }

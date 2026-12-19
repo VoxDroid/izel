@@ -324,17 +324,28 @@ fn format_repl_stmt(line: &str) -> (bool, String) {
     }
 }
 
+fn map_io<T>(res: std::io::Result<T>, context: &str) -> Result<T, String> {
+    match res {
+        Ok(v) => Ok(v),
+        Err(e) => Err(format!("{}: {}", context, e)),
+    }
+}
+
+fn current_dir_or_err() -> Result<PathBuf, String> {
+    map_io(env::current_dir(), "failed to read current directory")
+}
+
 fn eval_izel_source_with_izelc(source: &str) -> Result<String, String> {
-    let izelc = discover_izelc_candidates()
-        .into_iter()
-        .next()
-        .unwrap_or_else(|| "izelc".to_string());
+    let izelc = match discover_izelc_candidates().into_iter().next() {
+        Some(path) => path,
+        None => "izelc".to_string(),
+    };
     let nanos = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map(|d| d.as_nanos())
         .unwrap_or(0);
     let tmp = env::temp_dir().join(format!("izel_repl_{}_{}.iz", std::process::id(), nanos));
-    fs::write(&tmp, source).map_err(|e| format!("failed to write repl temp file: {}", e))?;
+    map_io(fs::write(&tmp, source), "failed to write repl temp file")?;
     let output = ProcessCommand::new(&izelc)
         .arg("--run")
         .arg(&tmp)
@@ -374,7 +385,7 @@ where
         let Some(next) = lines.next() else {
             break;
         };
-        let line = next.map_err(|e| format!("failed to read repl input: {}", e))?;
+        let line = map_io(next, "failed to read repl input")?;
         let trimmed = line.trim();
         if trimmed.is_empty() {
             continue;
@@ -809,7 +820,10 @@ fn run_cargo(args: &[String]) -> Result<(), String> {
 }
 
 fn detect_project_layout() -> ProjectLayout {
-    let cwd = env::current_dir().unwrap_or_else(|_| PathBuf::from("."));
+    let cwd = match env::current_dir() {
+        Ok(dir) => dir,
+        Err(_) => PathBuf::from("."),
+    };
     if cwd.join("Cargo.toml").exists() {
         ProjectLayout::Cargo
     } else if cwd.join("Izel.toml").exists() {
@@ -852,7 +866,7 @@ fn parse_bin_path_from_manifest(manifest_src: &str) -> Option<String> {
 }
 
 fn resolve_izel_entry_source() -> Result<PathBuf, String> {
-    let cwd = env::current_dir().map_err(|e| format!("failed to read current directory: {}", e))?;
+    let cwd = current_dir_or_err()?;
     let manifest_path = cwd.join("Izel.toml");
     let mut candidates = Vec::new();
 
@@ -1242,8 +1256,7 @@ fn verify_lockfile_integrity(project_root: &Path) -> Result<(), String> {
 }
 
 fn lock_izel_project(check: bool) -> Result<(), String> {
-    let root =
-        env::current_dir().map_err(|e| format!("failed to read current directory: {}", e))?;
+    let root = current_dir_or_err()?;
     if check {
         let report = izel_pm::lockfile::verify_project_lockfile(&root, None, true)?;
         println!(
@@ -1255,8 +1268,10 @@ fn lock_izel_project(check: bool) -> Result<(), String> {
     let lock = izel_pm::lockfile::generate_lockfile(&root, None)?;
     let rendered = izel_pm::lockfile::render_lockfile(&lock);
     let lock_path = root.join("Izel.lock");
-    fs::write(&lock_path, rendered)
-        .map_err(|e| format!("failed to write {}: {}", lock_path.display(), e))?;
+    map_io(
+        fs::write(&lock_path, rendered),
+        &format!("failed to write {}", lock_path.display()),
+    )?;
     println!(
         "Wrote {} ({} package(s), SHA-256 v{}).",
         lock_path.display(),
@@ -1267,8 +1282,7 @@ fn lock_izel_project(check: bool) -> Result<(), String> {
 }
 
 fn verify_izel_project() -> Result<(), String> {
-    let root =
-        env::current_dir().map_err(|e| format!("failed to read current directory: {}", e))?;
+    let root = current_dir_or_err()?;
     let report = izel_pm::lockfile::verify_project_lockfile(&root, None, true)?;
     println!(
         "Verified Izel.lock ({} package(s), format v{}): all checksums match.",
@@ -2484,5 +2498,24 @@ let y = bad
         let _ = std::fs::remove_file(&tmp_load);
         let eof_text = String::from_utf8(eof_out).unwrap();
         assert!(eof_text.contains("Loaded "));
+    }
+
+    #[test]
+    fn run_repl_loop_propagates_reader_error() {
+        struct FailingReader;
+        impl std::io::Read for FailingReader {
+            fn read(&mut self, _buf: &mut [u8]) -> std::io::Result<usize> {
+                Err(std::io::Error::other("simulated repl read error"))
+            }
+        }
+        impl std::io::BufRead for FailingReader {
+            fn fill_buf(&mut self) -> std::io::Result<&[u8]> {
+                Err(std::io::Error::other("simulated repl read error"))
+            }
+            fn consume(&mut self, _amt: usize) {}
+        }
+        let mut out = Vec::new();
+        let err = super::run_repl_loop(FailingReader, &mut out, |_| Ok(String::new())).unwrap_err();
+        assert!(err.contains("failed to read repl input"));
     }
 }

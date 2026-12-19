@@ -5425,4 +5425,13 @@ forge main(p: Pt) -> i32 {
         let _ = lowerer.substitute_expr(&dummy_expr, &subst);
         lowerer.depth.set(0);
     }
+
+    #[test]
+    fn lowers_here_macro_with_line_count() {
+        let src = "forge main() {\n    let loc = here!()\n}\n";
+        let tokens = tokenize(src);
+        let cst = Parser::new(tokens, src.to_string()).parse_source_file();
+        let ast = Lowerer::new(src).lower_module(&cst);
+        assert_eq!(ast.items.len(), 1);
+    }
 }

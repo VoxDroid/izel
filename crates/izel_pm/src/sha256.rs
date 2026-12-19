@@ -180,25 +180,24 @@ fn is_ignored_file(name: &str) -> bool {
     matches!(name, "Izel.lock" | "Cargo.lock")
 }
 
+fn map_path_io<T>(res: std::io::Result<T>, action: &str, path: &Path) -> Result<T, String> {
+    match res {
+        Ok(v) => Ok(v),
+        Err(e) => Err(format!("{} {}: {}", action, path.display(), e)),
+    }
+}
+
 fn collect_files_sorted(current: &Path, out: &mut Vec<PathBuf>) -> Result<(), String> {
-    let entries = fs::read_dir(current)
-        .map_err(|e| format!("failed to read directory {}: {}", current.display(), e))?;
+    let entries = map_path_io(fs::read_dir(current), "failed to read directory", current)?;
     let mut paths: Vec<PathBuf> = Vec::new();
     for entry_res in entries {
-        let entry = entry_res.map_err(|e| {
-            format!(
-                "failed to read directory entry in {}: {}",
-                current.display(),
-                e
-            )
-        })?;
+        let entry = map_path_io(entry_res, "failed to read directory entry in", current)?;
         paths.push(entry.path());
     }
     paths.sort();
 
     for path in paths {
-        let meta = fs::symlink_metadata(&path)
-            .map_err(|e| format!("failed to stat {}: {}", path.display(), e))?;
+        let meta = map_path_io(fs::symlink_metadata(&path), "failed to stat", &path)?;
         if meta.file_type().is_symlink() {
             continue;
         }
@@ -251,8 +250,7 @@ pub fn sha256_directory(dir: &Path) -> Result<String, String> {
     let mut hasher = Sha256::new();
     hasher.update(b"izel-pkg-dir-v1\0");
     for (normalized, file) in norm_files {
-        let bytes =
-            fs::read(&file).map_err(|e| format!("failed to read {}: {}", file.display(), e))?;
+        let bytes = map_path_io(fs::read(&file), "failed to read", &file)?;
         hasher.update(normalized.as_bytes());
         hasher.update(b"\0");
         hasher.update(&(bytes.len() as u64).to_be_bytes());
@@ -365,5 +363,13 @@ mod tests {
             let _ = fs::remove_file(&root_link);
         }
         let _ = fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn sha256_directory_reports_missing_dir_error() {
+        let missing = std::path::Path::new("/nonexistent_izel_sha256_dir_xyz");
+        let mut out = Vec::new();
+        let err = super::collect_files_sorted(missing, &mut out).unwrap_err();
+        assert!(err.contains("failed to read directory"));
     }
 }
