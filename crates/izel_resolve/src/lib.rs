@@ -689,3 +689,84 @@ pub fn resolve_std_module_path(
     }
     std::path::PathBuf::from("std").join(rel)
 }
+
+#[cfg(test)]
+mod v0292_resolve_tests {
+    use super::*;
+    use izel_lexer::Lexer;
+    use izel_parser::{cst::SyntaxNode, Parser};
+    use izel_span::SourceId;
+
+    fn parse_cst(src: &str) -> SyntaxNode {
+        let mut lexer = Lexer::new(src, SourceId(0));
+        let mut tokens = Vec::new();
+        loop {
+            let tok = lexer.next_token();
+            let eof = tok.kind == izel_lexer::TokenKind::Eof;
+            tokens.push(tok);
+            if eof {
+                break;
+            }
+        }
+        let mut parser = Parser::new(tokens, src.to_string());
+        parser.parse_source_file()
+    }
+
+    #[test]
+    fn test_v0292_resolve_each_expr_and_cycle_guard() {
+        // 1. Resolve `each x in xs { let y = x; }`
+        let src = "forge main() { let xs = [1, 2]; each x in xs { let y = x; } }";
+        let cst = parse_cst(src);
+        let mut resolver = Resolver::new(None);
+        resolver.resolve_source_file(&cst, src);
+
+        // 2. Cycle guard and unreadable file in load_module
+        let dir = std::env::temp_dir().join(format!("izel_res_cyc_{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let a_path = dir.join("a.iz");
+        let b_path = dir.join("b.iz");
+        std::fs::write(&a_path, "draw b\nforge fa() -> i32 { give 1 }\n").unwrap();
+        std::fs::write(&b_path, "draw a\nforge fb() -> i32 { give 2 }\n").unwrap();
+
+        let src_a = std::fs::read_to_string(&a_path).unwrap();
+        let cst_a = parse_cst(&src_a);
+        let mut res2 = Resolver::new(Some(dir.clone()));
+        res2.resolve_source_file(&cst_a, &src_a);
+
+        // Unreadable path (directory as file) hits read_to_string Err branch
+        let subdir = dir.join("not_a_file.iz");
+        std::fs::create_dir_all(&subdir).unwrap();
+        assert!(res2.load_module("not_a_file").is_none());
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn test_v0292_resolve_branch_zone_wildcard_and_non_module_draw() {
+        let src = r#"
+            forge demo(x: i64) -> i64 {
+                let existing = 1;
+                draw existing;
+                let z = zone scratch {
+                    let v = scratch;
+                    v
+                };
+                branch x {
+                    a => a,
+                    _ => 0,
+                }
+            }
+        "#;
+        let cst = parse_cst(src);
+        let mut resolver = Resolver::new(None);
+        resolver.resolve_node(&cst, src);
+
+        // Also cover EachExpr without `in` token -> else branch resolve_children (L423)
+        let synthetic_each = SyntaxNode {
+            kind: NodeKind::EachExpr,
+            children: vec![],
+        };
+        resolver.resolve_node(&synthetic_each, src);
+    }
+}

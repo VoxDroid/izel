@@ -1251,7 +1251,7 @@ mod tests {
     fn test_v029_storage_dead_assert_phi_and_thread_spawn_zone_escape() {
         use izel_mir::{Constant, LocalData};
         use izel_resolve::DefId;
-        use izel_typeck::type_system::{Lifetime, PrimType};
+        use izel_typeck::type_system::Lifetime;
 
         let mut mir = MirBody::new();
         mir.locals.push(LocalData {
@@ -1260,11 +1260,15 @@ mod tests {
         });
         mir.locals.push(LocalData {
             name: "r".to_string(),
-            ty: Type::Pointer(Box::new(Type::Prim(PrimType::I32)), false, Lifetime::Static),
+            ty: Type::Pointer(
+                Box::new(Type::Prim(izel_typeck::type_system::PrimType::I32)),
+                false,
+                Lifetime::Static,
+            ),
         });
         mir.locals.push(LocalData {
             name: "p".to_string(),
-            ty: Type::Prim(PrimType::I32),
+            ty: Type::Prim(izel_typeck::type_system::PrimType::I32),
         });
         let x = Local(0);
         let r = Local(1);
@@ -1314,5 +1318,219 @@ mod tests {
             errs.contains("uninitialized or moved"),
             "expected post-StorageDead Assert use error, got: {errs}"
         );
+    }
+
+    #[test]
+    fn test_v0292_borrow_full_edge_cases() {
+        use izel_mir::{BasicBlock, BinOp, Constant, LocalData};
+        use izel_resolve::DefId;
+        use izel_typeck::type_system::Lifetime;
+
+        let mut mir = MirBody::new();
+        let l_s = Local(0);
+        let l_s2 = Local(1);
+        let l_rmut = Local(2);
+        let l_ra1 = Local(3);
+        let l_ra2 = Local(4);
+        let l_opt = Local(5);
+        let l_err = Local(6);
+        let l_z = Local(7);
+        let l_rz = Local(8);
+        let l_phi = Local(9);
+        mir.locals.push(LocalData {
+            name: "s".into(),
+            ty: Type::Adt(DefId(1)),
+        });
+        mir.locals.push(LocalData {
+            name: "s2".into(),
+            ty: Type::Adt(DefId(2)),
+        });
+        mir.locals.push(LocalData {
+            name: "r_mut".into(),
+            ty: Type::Pointer(Box::new(Type::Adt(DefId(1))), true, Lifetime::Static),
+        });
+        mir.locals.push(LocalData {
+            name: "r_alias".into(),
+            ty: Type::Pointer(Box::new(Type::Adt(DefId(1))), true, Lifetime::Static),
+        });
+        mir.locals.push(LocalData {
+            name: "r_alias2".into(),
+            ty: Type::Pointer(Box::new(Type::Adt(DefId(1))), true, Lifetime::Static),
+        });
+        mir.locals.push(LocalData {
+            name: "opt".into(),
+            ty: Type::Optional(Box::new(Type::Prim(
+                izel_typeck::type_system::PrimType::I32,
+            ))),
+        });
+        mir.locals.push(LocalData {
+            name: "err".into(),
+            ty: Type::Error,
+        });
+        mir.locals.push(LocalData {
+            name: "z".into(),
+            ty: Type::Prim(izel_typeck::type_system::PrimType::I32),
+        });
+        mir.locals.push(LocalData {
+            name: "rz".into(),
+            ty: Type::Pointer(
+                Box::new(Type::Prim(izel_typeck::type_system::PrimType::I32)),
+                false,
+                Lifetime::Static,
+            ),
+        });
+        mir.locals.push(LocalData {
+            name: "phi_dst".into(),
+            ty: Type::Prim(izel_typeck::type_system::PrimType::I32),
+        });
+
+        let bb0 = mir.entry;
+        let bb1 = mir.blocks.add_node(BasicBlock {
+            instructions: vec![],
+            terminator: None,
+        });
+        let bb2 = mir.blocks.add_node(BasicBlock {
+            instructions: vec![],
+            terminator: None,
+        });
+
+        mir.blocks[bb0].instructions.extend([
+            Instruction::Assign(l_s, Rvalue::Use(Operand::Constant(Constant::Int(1)))),
+            Instruction::Assign(l_s2, Rvalue::Use(Operand::Constant(Constant::Int(2)))),
+            Instruction::Assign(l_opt, Rvalue::Use(Operand::Constant(Constant::Int(3)))),
+            Instruction::Assign(l_err, Rvalue::Use(Operand::Constant(Constant::Int(4)))),
+            Instruction::Assign(l_rmut, Rvalue::Ref(l_s, true)),
+            Instruction::Assign(l_ra1, Rvalue::Use(Operand::Copy(l_rmut))),
+            Instruction::Assign(l_ra2, Rvalue::Use(Operand::Copy(l_ra1))),
+            Instruction::Assign(l_s, Rvalue::Use(Operand::Constant(Constant::Int(5)))),
+            Instruction::Call(Some(l_s), "make_str".into(), vec![]),
+            Instruction::Assign(l_opt, Rvalue::Use(Operand::Copy(l_s))),
+            Instruction::Assign(
+                l_err,
+                Rvalue::Binary(BinOp::Add, Operand::Move(l_s2), Operand::Copy(l_opt)),
+            ),
+            Instruction::Assign(l_err, Rvalue::Use(Operand::Copy(Local(999)))),
+            Instruction::ZoneEnter("z".into()),
+            Instruction::Assign(l_z, Rvalue::Use(Operand::Constant(Constant::Int(10)))),
+            Instruction::Assign(l_rz, Rvalue::Ref(l_z, false)),
+            Instruction::ZoneExit("z".into()),
+            Instruction::Assign(
+                l_opt,
+                Rvalue::Binary(
+                    BinOp::Add,
+                    Operand::Copy(l_rz),
+                    Operand::Constant(Constant::Int(1)),
+                ),
+            ),
+            Instruction::Call(None, "sink".into(), vec![Operand::Copy(l_rz)]),
+        ]);
+        mir.blocks[bb0].terminator = Some(Terminator::SwitchInt(
+            Operand::Copy(l_rz),
+            vec![(1, bb1)],
+            bb2,
+        ));
+        mir.blocks
+            .add_edge(bb0, bb1, ControlFlow::Conditional(true));
+        mir.blocks
+            .add_edge(bb0, bb2, ControlFlow::Conditional(false));
+
+        mir.blocks[bb1].instructions.extend([
+            Instruction::Phi(l_phi, vec![(bb0, l_ra2)]),
+            Instruction::StorageDead(l_ra2),
+        ]);
+        mir.blocks[bb1].terminator = Some(Terminator::Goto(bb2));
+        mir.blocks.add_edge(bb1, bb2, ControlFlow::Unconditional);
+
+        mir.blocks[bb2].instructions.push(Instruction::Call(
+            None,
+            "use_ref".into(),
+            vec![Operand::Copy(l_ra1)],
+        ));
+        mir.blocks[bb2].terminator = Some(Terminator::Return(Some(Operand::Copy(l_opt))));
+
+        let mut bc = BorrowChecker::new();
+        assert!(bc.is_type_copyable(&Type::Optional(Box::new(Type::Prim(
+            izel_typeck::type_system::PrimType::I32
+        )))));
+        assert!(bc.is_type_copyable(&Type::Error));
+        let res = bc.check(&mir);
+        assert!(res.is_err());
+        let errs = res.unwrap_err().join("\n");
+        assert!(
+            errs.contains("Cannot assign to s because it is currently borrowed"),
+            "{errs}"
+        );
+        assert!(
+            errs.contains("Cannot read s because it is currently mutably borrowed"),
+            "{errs}"
+        );
+    }
+
+    #[test]
+    fn test_v0292_zone_escape_after_exit_in_binary_call_and_terminator() {
+        use izel_mir::{BasicBlock, BinOp, Constant, ControlFlow, LocalData, Terminator};
+        // Test Binary, Call, and SwitchInt/Return using a zone-ref after ZoneExit
+        for mode in 0..3 {
+            let mut mir = MirBody::new();
+            let ptr_ty = Type::Pointer(
+                Box::new(Type::Adt(izel_resolve::DefId(0))),
+                false,
+                izel_typeck::type_system::Lifetime::Anonymous(0),
+            );
+            for name in ["zval", "other", "r_z", "r_other", "out"] {
+                mir.locals.push(LocalData {
+                    name: name.into(),
+                    ty: ptr_ty.clone(),
+                });
+            }
+            let e = mir.entry;
+            let b_after = mir.blocks.add_node(BasicBlock {
+                instructions: vec![],
+                terminator: None,
+            });
+            mir.blocks.add_edge(e, b_after, ControlFlow::Unconditional);
+            mir.blocks[e].instructions.extend([
+                Instruction::ZoneEnter("scratch".into()),
+                Instruction::StorageLive(Local(0)),
+                Instruction::Assign(Local(0), Rvalue::Use(Operand::Constant(Constant::Int(1)))),
+                Instruction::Assign(Local(1), Rvalue::Use(Operand::Constant(Constant::Int(2)))),
+                Instruction::Assign(Local(2), Rvalue::Ref(Local(0), false)),
+                Instruction::Assign(Local(3), Rvalue::Ref(Local(1), false)),
+                Instruction::ZoneExit("scratch".into()),
+            ]);
+            match mode {
+                0 => {
+                    mir.blocks[e].instructions.push(Instruction::Assign(
+                        Local(4),
+                        Rvalue::Binary(
+                            BinOp::Add,
+                            Operand::Copy(Local(2)),
+                            Operand::Constant(Constant::Int(1)),
+                        ),
+                    ));
+                    mir.blocks[e].terminator = Some(Terminator::Goto(b_after));
+                }
+                1 => {
+                    mir.blocks[e].instructions.push(Instruction::Call(
+                        None,
+                        "sink".into(),
+                        vec![Operand::Copy(Local(2))],
+                    ));
+                    mir.blocks[e].terminator = Some(Terminator::Goto(b_after));
+                }
+                _ => {
+                    mir.blocks[e].terminator = Some(Terminator::SwitchInt(
+                        Operand::Copy(Local(2)),
+                        vec![(1, b_after)],
+                        b_after,
+                    ));
+                }
+            }
+            mir.blocks[b_after].terminator = Some(Terminator::Return(None));
+
+            let mut bc = BorrowChecker::new();
+            let res = bc.check(&mir);
+            assert!(res.is_err(), "mode {mode} should detect zone escape");
+        }
     }
 }

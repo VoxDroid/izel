@@ -4,6 +4,12 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
+## [0.29.2] - 2026-12-18
+
+### Testing & Coverage
+- Expanded unit test coverage across `izel_codegen` (`sys_runtime` C-ABI shims, all 74 `get_izel_*` LLVM declaration helpers, and DWARF `DebugEmitter` function/local emission), `izel_lint` (all AST type/pattern/expr/stmt/item walkers and call collectors), `izel_lsp` (char/string literal scanners, ward type collection, and std path resolution), `izel_borrow` (aliasing chains, mutable borrow conflicts, zone escapes, and phi propagation), `izel_opt` (`dse`, `cfg_simplify`, `sccp`, `jump_thread`), `izel_pm` (`lockfile` error/integrity paths), `izel_query` (`cache`), `izel_parser`, `izel_hir`, and `izel_mir`.
+- Fixed hardcoded DWARF producer version in `izel_codegen/src/debug_info.rs` to derive dynamically from `CARGO_PKG_VERSION`.
+
 ## [0.29.1] - 2026-12-18
 
 ### Fixed

@@ -1031,3 +1031,221 @@ fn fmt_check_flag_detects_unformatted_and_accepts_formatted() {
     let _ = fs::remove_file(&unformatted);
     let _ = fs::remove_file(&formatted_file);
 }
+
+#[test]
+fn test_v0292_cli_test_flag_conflicts_zero_tests_ward_and_incremental_ir_cache() {
+    let bin = env!("CARGO_BIN_EXE_izelc");
+    let dir = std::env::temp_dir().join(format!("izel_drv_v0292_{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let src_path = dir.join("sample.iz");
+    std::fs::write(&src_path, "forge main() {}\n").unwrap();
+
+    let o1 = std::process::Command::new(bin)
+        .args([src_path.to_str().unwrap(), "--test", "--emit", "mir"])
+        .output()
+        .unwrap();
+    assert!(!o1.status.success());
+
+    let o2 = std::process::Command::new(bin)
+        .args([src_path.to_str().unwrap(), "--test-filter", "foo"])
+        .output()
+        .unwrap();
+    assert!(!o2.status.success());
+
+    let o3 = std::process::Command::new(bin)
+        .args([src_path.to_str().unwrap(), "--test"])
+        .output()
+        .unwrap();
+    assert!(o3.status.success());
+    assert!(String::from_utf8_lossy(&o3.stdout).contains("0 passed; 0 failed"));
+
+    let o4 = std::process::Command::new(bin)
+        .current_dir(&dir)
+        .args([
+            src_path.to_str().unwrap(),
+            "--incremental",
+            "--emit",
+            "llvm-ir",
+        ])
+        .output()
+        .unwrap();
+    assert!(o4.status.success());
+    let o5 = std::process::Command::new(bin)
+        .current_dir(&dir)
+        .args([
+            src_path.to_str().unwrap(),
+            "--incremental",
+            "--emit",
+            "llvm-ir",
+        ])
+        .output()
+        .unwrap();
+    assert!(o5.status.success());
+
+    let ward_path = dir.join("ward_tb.iz");
+    std::fs::write(
+        &ward_path,
+        "ward sub {\n    #[test]\n    forge t_in_ward() {}\n    #[bench]\n    forge b_in_ward() {}\n}\n",
+    )
+    .unwrap();
+    let o6 = std::process::Command::new(bin)
+        .args([ward_path.to_str().unwrap(), "--test"])
+        .output()
+        .unwrap();
+    assert!(o6.status.success());
+    let o7 = std::process::Command::new(bin)
+        .args([
+            ward_path.to_str().unwrap(),
+            "--bench",
+            "--bench-iters",
+            "2",
+            "--bench-warmup",
+            "1",
+            "--bench-json",
+        ])
+        .output()
+        .unwrap();
+    assert!(o7.status.success());
+
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn test_driver_cli_bench_flags_opt_level_and_dot_o_output() {
+    let bin = env!("CARGO_BIN_EXE_izelc");
+    let dir = std::env::temp_dir().join(format!("izel_driver_w15_{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+
+    let src = dir.join("prog.iz");
+    std::fs::write(&src, "forge main() -> i32 { give 0 }\n").unwrap();
+    let src_str = src.to_str().unwrap();
+
+    // L201: --bench + --run
+    let o = std::process::Command::new(bin)
+        .args([src_str, "--bench", "--run"])
+        .output()
+        .unwrap();
+    assert!(!o.status.success());
+
+    // L204: --bench + -o
+    let o = std::process::Command::new(bin)
+        .args([
+            src_str,
+            "--bench",
+            "-o",
+            dir.join("out_b").to_str().unwrap(),
+        ])
+        .output()
+        .unwrap();
+    assert!(!o.status.success());
+
+    // L207: --bench + --emit
+    let o = std::process::Command::new(bin)
+        .args([src_str, "--bench", "--emit", "llvm-ir"])
+        .output()
+        .unwrap();
+    assert!(!o.status.success());
+
+    // L213: --bench-filter without --bench
+    let o = std::process::Command::new(bin)
+        .args([src_str, "--bench-filter", "foo"])
+        .output()
+        .unwrap();
+    assert!(!o.status.success());
+
+    // L279-281: unsupported -O level
+    let o = std::process::Command::new(bin)
+        .args([src_str, "-O", "9"])
+        .output()
+        .unwrap();
+    assert!(!o.status.success());
+
+    // L827: --bench with 0 matching benchmarks
+    let o = std::process::Command::new(bin)
+        .args([src_str, "--bench", "--bench-json"])
+        .output()
+        .unwrap();
+    assert!(o.status.success());
+
+    // L746: --emit bin with .o output filename
+    let out_o1 = dir.join("bin_named.o");
+    let o = std::process::Command::new(bin)
+        .args([src_str, "--emit", "bin", "-o", out_o1.to_str().unwrap()])
+        .output()
+        .unwrap();
+    assert!(o.status.success());
+
+    // L774: default executable emit with .o output filename
+    let out_o2 = dir.join("bin_default.o");
+    let o = std::process::Command::new(bin)
+        .args([src_str, "-o", out_o2.to_str().unwrap()])
+        .output()
+        .unwrap();
+    assert!(o.status.success());
+
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn test_v0292_driver_bare_debug_path_and_bench_test_non_forge_items() {
+    let bin = env!("CARGO_BIN_EXE_izelc");
+    let dir = std::env::temp_dir().join(format!("izel_drv_wave19_{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+
+    // L672: -g with a bare relative filename whose parent() is ""
+    std::fs::write(dir.join("bare.iz"), "forge main() -> i32 { 0 }\n").unwrap();
+    let o = std::process::Command::new(bin)
+        .current_dir(&dir)
+        .args(["-g", "bare.iz", "--emit", "ir"])
+        .output()
+        .unwrap();
+    assert!(
+        o.status.success(),
+        "stderr: {}",
+        String::from_utf8_lossy(&o.stderr)
+    );
+
+    // L814 & L846: --bench --bench-json with a non-Forge item (shape) and an erroring @bench fn
+    let bench_src = dir.join("bench_items.iz");
+    std::fs::write(
+        &bench_src,
+        "shape Dummy { x: i32 }\n@bench\nforge bad_bench(x: i32) -> i32 { x }\n",
+    )
+    .unwrap();
+    let o = std::process::Command::new(bin)
+        .args([
+            bench_src.to_str().unwrap(),
+            "--bench",
+            "--bench-json",
+            "--bench-warmup",
+            "0",
+            "--bench-iters",
+            "1",
+        ])
+        .output()
+        .unwrap();
+    let stdout = String::from_utf8_lossy(&o.stdout);
+    assert!(stdout.contains("bad_bench"), "stdout: {}", stdout);
+
+    // L929: --test with a non-Forge item (shape)
+    let test_src = dir.join("test_items.iz");
+    std::fs::write(
+        &test_src,
+        "shape Dummy { x: i32 }\n@test\nforge ok_t() -> i32 { 0 }\n",
+    )
+    .unwrap();
+    let o = std::process::Command::new(bin)
+        .args([test_src.to_str().unwrap(), "--test"])
+        .output()
+        .unwrap();
+    assert!(
+        o.status.success(),
+        "stderr: {}",
+        String::from_utf8_lossy(&o.stderr)
+    );
+
+    let _ = std::fs::remove_dir_all(&dir);
+}

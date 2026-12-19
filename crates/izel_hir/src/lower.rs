@@ -1549,3 +1549,149 @@ mod tests {
         }
     }
 }
+
+#[cfg(test)]
+mod v0292_coverage_tests {
+    use super::*;
+    use izel_parser::ast;
+    use izel_typeck::type_system::{PrimType, Type};
+
+    #[test]
+    fn test_v0292_lower_ast_type_all_primitives_and_paths() {
+        for (name, expected) in [
+            ("i8", Type::Prim(PrimType::I8)),
+            ("i16", Type::Prim(PrimType::I16)),
+            ("i32", Type::Prim(PrimType::I32)),
+            ("int", Type::Prim(PrimType::I32)),
+            ("i64", Type::Prim(PrimType::I64)),
+            ("u8", Type::Prim(PrimType::U8)),
+            ("u16", Type::Prim(PrimType::U16)),
+            ("u32", Type::Prim(PrimType::U32)),
+            ("u64", Type::Prim(PrimType::U64)),
+            ("f32", Type::Prim(PrimType::F32)),
+            ("f64", Type::Prim(PrimType::F64)),
+            ("bool", Type::Prim(PrimType::Bool)),
+            ("str", Type::Prim(PrimType::Str)),
+            ("void", Type::Prim(PrimType::Void)),
+            ("unknown_prim", Type::Error),
+        ] {
+            assert_eq!(
+                HirLowerer::lower_ast_type(&ast::Type::Prim(name.to_string())),
+                expected
+            );
+            assert_eq!(
+                HirLowerer::lower_ast_type(&ast::Type::Path(vec![name.to_string()], vec![])),
+                expected
+            );
+        }
+        assert_eq!(
+            HirLowerer::lower_ast_type(&ast::Type::Path(vec!["a".into(), "b".into()], vec![])),
+            Type::Error
+        );
+    }
+
+    #[test]
+    fn test_v0292_hir_lower_assign_not_self_and_member_access() {
+        let src = r#"
+shape Pt { x: i32 }
+forge f(p: Pt) -> bool {
+    let ~v = p.x
+    v = p.x + 1
+    let q = Pt { x: p.x }
+    let arr = [p.x]
+    let b = !false
+    give b
+}
+"#;
+        let mut lexer = izel_lexer::Lexer::new(src, izel_span::SourceId(0));
+        let mut tokens = Vec::new();
+        loop {
+            let tok = lexer.next_token();
+            let eof = tok.kind == izel_lexer::TokenKind::Eof;
+            tokens.push(tok);
+            if eof {
+                break;
+            }
+        }
+        let mut parser = izel_parser::Parser::new(tokens, src.to_string());
+        let cst = parser.parse_source_file();
+        let mut resolver = izel_resolve::Resolver::new(None);
+        resolver.resolve_source_file(&cst, src);
+        let ast_mod = izel_ast_lower::Lowerer::new(src).lower_module(&cst);
+        let def_types = rustc_hash::FxHashMap::default();
+        let lowerer = HirLowerer::new(&resolver, &def_types);
+        let _hir = lowerer.lower_module(&ast_mod);
+    }
+
+    #[test]
+    fn test_v0292_hir_zone_alloc_self_struct_and_member_access_helpers() {
+        let resolver = izel_resolve::Resolver::new(None);
+        let def_types = rustc_hash::FxHashMap::default();
+        let lowerer = HirLowerer::new(&resolver, &def_types);
+        let sp = izel_span::Span::dummy();
+
+        // Method call on `zone.allocator()` with unknown (Type::Error) method_ty -> hits L275-283
+        let call_expr = ast::Expr::Call(
+            Box::new(ast::Expr::Member(
+                Box::new(ast::Expr::Ident("zone".into(), sp)),
+                "allocator".into(),
+                sp,
+            )),
+            vec![],
+        );
+        let _ = lowerer.lower_expr(&call_expr);
+
+        // Method call on non-zone receiver with Type::Error -> should_borrow_receiver = true
+        let call_other = ast::Expr::Call(
+            Box::new(ast::Expr::Member(
+                Box::new(ast::Expr::Ident("obj".into(), sp)),
+                "ping".into(),
+                sp,
+            )),
+            vec![],
+        );
+        let _ = lowerer.lower_expr(&call_other);
+
+        // StructLiteral with SelfType and Error type -> hits L416-417
+        let sl_self = ast::Expr::StructLiteral {
+            path: ast::Type::SelfType,
+            fields: vec![("x".into(), ast::Expr::Literal(ast::Literal::Int(1)))],
+        };
+        let _ = lowerer.lower_expr(&sl_self);
+        let sl_err = ast::Expr::StructLiteral {
+            path: ast::Type::Error,
+            fields: vec![],
+        };
+        let _ = lowerer.lower_expr(&sl_err);
+
+        // expr_uses_member_access / block_uses_member_access on Assign, Binary, Branch, StructLiteral
+        let mem = ast::Expr::Member(Box::new(ast::Expr::Ident("a".into(), sp)), "b".into(), sp);
+        assert!(block_uses_member_access(&ast::Block {
+            stmts: vec![ast::Stmt::Assign {
+                target: ast::Expr::Ident("x".into(), sp),
+                expr: mem.clone(),
+                span: sp,
+            }],
+            expr: None,
+            span: sp,
+        }));
+        assert!(expr_uses_member_access(&ast::Expr::Binary(
+            ast::BinaryOp::Add,
+            Box::new(ast::Expr::Literal(ast::Literal::Int(1))),
+            Box::new(mem.clone()),
+        )));
+        assert!(expr_uses_member_access(&ast::Expr::Branch {
+            target: Box::new(ast::Expr::Literal(ast::Literal::Int(0))),
+            arms: vec![ast::Arm {
+                pattern: ast::Pattern::Wildcard,
+                guard: Some(mem.clone()),
+                body: ast::Expr::Literal(ast::Literal::Int(1)),
+                span: sp,
+            }],
+        }));
+        assert!(expr_uses_member_access(&ast::Expr::StructLiteral {
+            path: ast::Type::SelfType,
+            fields: vec![("f".into(), mem)],
+        }));
+    }
+}

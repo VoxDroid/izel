@@ -956,4 +956,280 @@ mod tests {
             Some(Terminator::Goto(t)) if t == b1
         ));
     }
+
+    #[test]
+    fn test_v0292_jump_thread_helpers_and_bool_otherwise() {
+        use izel_mir::{BinOp, UnOp};
+
+        assert_eq!(
+            JumpThreadPass::const_to_switch_key(&Constant::Bool(true)),
+            Some(1)
+        );
+        assert_eq!(
+            JumpThreadPass::const_to_switch_key(&Constant::Int(-1)),
+            None
+        );
+
+        let mut body = MirBody::new();
+        let l0 = add_local(&mut body, "cond", Type::Prim(PrimType::Bool));
+        let l1 = add_local(&mut body, "tmp", Type::Prim(PrimType::I64));
+        let l2 = add_local(&mut body, "out", Type::Prim(PrimType::I64));
+
+        assert!(JumpThreadPass::rvalue_reads_local(
+            &Rvalue::Binary(
+                BinOp::Add,
+                Operand::Copy(l0),
+                Operand::Constant(Constant::Int(1))
+            ),
+            l0
+        ));
+        assert!(JumpThreadPass::rvalue_reads_local(
+            &Rvalue::Unary(UnOp::Neg, Operand::Move(l0)),
+            l0
+        ));
+        assert!(JumpThreadPass::rvalue_reads_local(
+            &Rvalue::Ref(l0, false),
+            l0
+        ));
+
+        let pred = body.entry;
+        let mid = body.blocks.add_node(BasicBlock {
+            instructions: vec![],
+            terminator: None,
+        });
+        let t_true = body.blocks.add_node(BasicBlock {
+            instructions: vec![],
+            terminator: None,
+        });
+        let t_false = body.blocks.add_node(BasicBlock {
+            instructions: vec![],
+            terminator: None,
+        });
+        let sink = body.blocks.add_node(BasicBlock {
+            instructions: vec![],
+            terminator: None,
+        });
+
+        body.blocks[pred].terminator = Some(Terminator::SwitchInt(
+            Operand::Copy(l0),
+            vec![(0, t_true)],
+            mid,
+        ));
+        body.blocks
+            .add_edge(pred, t_true, ControlFlow::Conditional(true));
+        body.blocks
+            .add_edge(pred, mid, ControlFlow::Conditional(false));
+
+        body.blocks[mid].terminator = Some(Terminator::SwitchInt(
+            Operand::Copy(l0),
+            vec![(1, t_false)],
+            sink,
+        ));
+        body.blocks
+            .add_edge(mid, t_false, ControlFlow::Conditional(true));
+        body.blocks
+            .add_edge(mid, sink, ControlFlow::Conditional(false));
+
+        body.blocks[t_true].instructions.extend([
+            Instruction::Assign(l2, Rvalue::Use(Operand::Copy(l1))),
+            Instruction::Phi(l2, vec![(pred, l1)]),
+            Instruction::Call(None, "f".into(), vec![Operand::Copy(l1)]),
+            Instruction::Assert(Operand::Copy(l1), "ok".into()),
+            Instruction::StorageLive(l1),
+        ]);
+        body.blocks[t_true].terminator = Some(Terminator::Return(Some(Operand::Copy(l1))));
+
+        body.blocks[t_false]
+            .instructions
+            .push(Instruction::Phi(l2, vec![(mid, l1)]));
+        body.blocks[t_false].terminator = Some(Terminator::Return(None));
+        body.blocks[sink].terminator = Some(Terminator::Abort);
+
+        assert!(JumpThreadPass::is_local_used_outside(&body, l1, mid));
+        assert!(JumpThreadPass::is_target_phi_safe(
+            &body, pred, mid, t_false
+        ));
+        assert!(!JumpThreadPass::is_target_phi_safe(
+            &body, pred, mid, t_true
+        ));
+
+        let changed = JumpThreadPass.run(&mut body);
+        assert!(changed);
+        assert!(matches!(
+            body.blocks[pred].terminator,
+            Some(Terminator::SwitchInt(_, _, ow)) if ow == t_false
+        ));
+    }
+
+    #[test]
+    fn test_v0292_jump_thread_helper_edge_cases() {
+        use izel_mir::{BasicBlock, BinOp};
+        use std::collections::HashSet;
+        let mut body = MirBody::new();
+        for i in 0..6 {
+            body.locals.push(LocalData {
+                name: format!("l{i}"),
+                ty: Type::Prim(PrimType::I32),
+            });
+        }
+        let b0 = body.entry;
+        let b1 = body.blocks.add_node(BasicBlock {
+            instructions: vec![],
+            terminator: None,
+        });
+        let b2 = body.blocks.add_node(BasicBlock {
+            instructions: vec![],
+            terminator: None,
+        });
+        let b3 = body.blocks.add_node(BasicBlock {
+            instructions: vec![],
+            terminator: None,
+        });
+
+        // Exercise is_local_used_outside across Phi, Call, Assert, StorageLive/ZoneExit, Return, SwitchInt
+        body.blocks[b0].instructions.extend([
+            Instruction::StorageLive(Local(0)),
+            Instruction::ZoneEnter("z".into()),
+            Instruction::ZoneExit("z".into()),
+            Instruction::Phi(Local(1), vec![(b1, Local(0))]),
+        ]);
+        body.blocks[b0].terminator = Some(Terminator::Abort);
+        assert!(JumpThreadPass::is_local_used_outside(&body, Local(0), b1));
+
+        body.blocks[b1].instructions.push(Instruction::Call(
+            None,
+            "f".into(),
+            vec![Operand::Copy(Local(2))],
+        ));
+        body.blocks[b1].terminator = Some(Terminator::Return(None));
+        assert!(JumpThreadPass::is_local_used_outside(&body, Local(2), b0));
+
+        body.blocks[b2]
+            .instructions
+            .push(Instruction::Assert(Operand::Copy(Local(3)), "m".into()));
+        body.blocks[b2].terminator = Some(Terminator::Return(Some(Operand::Copy(Local(4)))));
+        assert!(JumpThreadPass::is_local_used_outside(&body, Local(3), b0));
+        assert!(JumpThreadPass::is_local_used_outside(&body, Local(4), b0));
+
+        // is_threadable_mid: entry block returns None
+        assert!(JumpThreadPass::is_threadable_mid(&body, b0).is_none());
+
+        // is_threadable_mid: Phi destination used outside returns None
+        body.blocks[b3]
+            .instructions
+            .push(Instruction::Phi(Local(4), vec![(b0, Local(0))]));
+        body.blocks[b3].terminator = Some(Terminator::SwitchInt(
+            Operand::Copy(Local(4)),
+            vec![(1, b1)],
+            b2,
+        ));
+        assert!(JumpThreadPass::is_threadable_mid(&body, b3).is_none());
+
+        // resolve_incoming_local: conflicting duplicate pred entries return None
+        body.blocks[b3].instructions = vec![Instruction::Phi(
+            Local(5),
+            vec![(b0, Local(0)), (b0, Local(1))],
+        )];
+        assert!(JumpThreadPass::resolve_incoming_local(&body, b3, b0, Local(5)).is_none());
+
+        // eval_local_at_block_exit: copy chain, mut_borrowed, cycle, binary rvalue, Call/Phi def
+        let mut mut_borrowed = HashSet::new();
+        mut_borrowed.insert(Local(1));
+        body.blocks[b0].instructions = vec![
+            Instruction::Assign(Local(2), Rvalue::Use(Operand::Copy(Local(1)))),
+            Instruction::Assign(
+                Local(3),
+                Rvalue::Binary(
+                    BinOp::Add,
+                    Operand::Constant(Constant::Int(1)),
+                    Operand::Constant(Constant::Int(2)),
+                ),
+            ),
+            Instruction::Call(Some(Local(4)), "g".into(), vec![]),
+        ];
+        assert!(
+            JumpThreadPass::eval_local_at_block_exit(&body, b0, Local(2), &mut_borrowed).is_none()
+        );
+        assert!(
+            JumpThreadPass::eval_local_at_block_exit(&body, b0, Local(3), &mut_borrowed).is_none()
+        );
+        assert!(
+            JumpThreadPass::eval_local_at_block_exit(&body, b0, Local(4), &mut_borrowed).is_none()
+        );
+
+        // resolve_switch_target on non-SwitchInt
+        assert!(JumpThreadPass::resolve_switch_target(&body, b0, 0).is_none());
+
+        // is_target_phi_safe: pred already in Phi, missing mid in Phi, conflicting duplicate mid
+        body.blocks[b1].instructions = vec![Instruction::Phi(Local(0), vec![(b0, Local(1))])];
+        assert!(!JumpThreadPass::is_target_phi_safe(&body, b0, b2, b1));
+        body.blocks[b1].instructions = vec![Instruction::Phi(Local(0), vec![(b3, Local(1))])];
+        assert!(!JumpThreadPass::is_target_phi_safe(&body, b0, b2, b1));
+        body.blocks[b1].instructions = vec![Instruction::Phi(
+            Local(0),
+            vec![(b2, Local(1)), (b2, Local(2))],
+        )];
+        assert!(!JumpThreadPass::is_target_phi_safe(&body, b0, b2, b1));
+
+        // add_phi_incoming_from_mid when pred already present
+        body.blocks[b1].instructions = vec![Instruction::Phi(
+            Local(0),
+            vec![(b0, Local(1)), (b2, Local(2))],
+        )];
+        JumpThreadPass::add_phi_incoming_from_mid(&mut body, b0, b2, b1);
+
+        // prune_phi_pred_if_disconnected when pred still targets mid
+        body.blocks[b0].terminator = Some(Terminator::Goto(b3));
+        JumpThreadPass::prune_phi_pred_if_disconnected(&mut body, b0, b3);
+    }
+
+    #[test]
+    fn test_v0292_jump_thread_switch_const_and_otherwise_eval() {
+        use izel_mir::{BasicBlock, ControlFlow};
+        let mut body = MirBody::new();
+        body.locals.push(LocalData {
+            name: "x".into(),
+            ty: Type::Prim(PrimType::I32),
+        });
+        let pred = body.entry;
+        let mid = body.blocks.add_node(BasicBlock {
+            instructions: vec![],
+            terminator: None,
+        });
+        let t0 = body.blocks.add_node(BasicBlock {
+            instructions: vec![],
+            terminator: None,
+        });
+        let t1 = body.blocks.add_node(BasicBlock {
+            instructions: vec![],
+            terminator: None,
+        });
+        body.blocks.add_edge(pred, mid, ControlFlow::Unconditional);
+        body.blocks.add_edge(mid, t0, ControlFlow::Unconditional);
+        body.blocks.add_edge(mid, t1, ControlFlow::Unconditional);
+
+        body.blocks[pred].instructions.push(Instruction::Assign(
+            Local(0),
+            Rvalue::Use(Operand::Constant(Constant::Int(1))),
+        ));
+        body.blocks[pred].terminator = Some(Terminator::SwitchInt(
+            Operand::Constant(Constant::Int(5)),
+            vec![(5, pred)],
+            mid,
+        ));
+        body.blocks[mid].terminator = Some(Terminator::SwitchInt(
+            Operand::Copy(Local(0)),
+            vec![(1, t1)],
+            t0,
+        ));
+        body.blocks[t0].terminator = Some(Terminator::Return(None));
+        body.blocks[t1].terminator = Some(Terminator::Return(None));
+
+        let changed = JumpThreadPass.run(&mut body);
+        assert!(changed);
+        assert!(matches!(
+            body.blocks[pred].terminator,
+            Some(Terminator::SwitchInt(_, _, ow)) if ow == t1
+        ));
+    }
 }

@@ -2387,4 +2387,163 @@ mod tests {
         assert_eq!(shifted_local.ty, Type::Prim(PrimType::I64));
         assert_eq!(neg_local.ty, Type::Prim(PrimType::I64));
     }
+
+    #[test]
+    fn test_v0292_mir_lower_copyable_promote_assign_target_and_ref() {
+        use izel_hir::{HirExpr, HirStmt};
+        use izel_resolve::DefId;
+        use izel_span::Span;
+        use izel_typeck::type_system::{Lifetime, PrimType, Type};
+
+        // is_type_copyable arms
+        assert!(MirLowerer::is_type_copyable(&Type::Pointer(
+            Box::new(Type::Prim(PrimType::I32)),
+            false,
+            Lifetime::Static
+        )));
+        assert!(!MirLowerer::is_type_copyable(&Type::Pointer(
+            Box::new(Type::Prim(PrimType::I32)),
+            true,
+            Lifetime::Static
+        )));
+        assert!(MirLowerer::is_type_copyable(&Type::Optional(Box::new(
+            Type::Prim(PrimType::I32)
+        ))));
+        assert!(MirLowerer::is_type_copyable(&Type::Error));
+        assert!(!MirLowerer::is_type_copyable(&Type::Adt(DefId(99))));
+
+        // promote_binary_types all int ranks + error fallback
+        assert_eq!(
+            MirLowerer::promote_binary_types(Type::Prim(PrimType::I8), Type::Prim(PrimType::I16)),
+            Type::Prim(PrimType::I16)
+        );
+        assert_eq!(
+            MirLowerer::promote_binary_types(Type::Prim(PrimType::I16), Type::Prim(PrimType::I32)),
+            Type::Prim(PrimType::I32)
+        );
+        assert_eq!(
+            MirLowerer::promote_binary_types(Type::Prim(PrimType::I64), Type::Prim(PrimType::I128)),
+            Type::Prim(PrimType::I128)
+        );
+
+        // Lower AssignTarget (shape_set + fallback) and Unary Ref
+        let sp = Span::dummy();
+        let mut lowerer = MirLowerer::new();
+        let x_id = DefId(10);
+        let x_local = lowerer.new_local("x".into(), Type::Prim(PrimType::I64));
+        lowerer.write_variable(x_id, x_local);
+
+        let shape_target = HirExpr::Call(
+            Box::new(HirExpr::Ident(
+                "__izel_shape_get_field".into(),
+                DefId(1),
+                Type::Error,
+                sp,
+            )),
+            vec![
+                HirExpr::Ident("x".into(), x_id, Type::Prim(PrimType::I64), sp),
+                HirExpr::Literal(izel_parser::ast::Literal::Int(0)),
+            ],
+            vec![],
+            Type::Prim(PrimType::I64),
+        );
+        lowerer.lower_stmt(&HirStmt::AssignTarget {
+            target: shape_target,
+            expr: HirExpr::Literal(izel_parser::ast::Literal::Int(42)),
+            span: sp,
+        });
+        lowerer.lower_stmt(&HirStmt::AssignTarget {
+            target: HirExpr::Ident("x".into(), x_id, Type::Prim(PrimType::I64), sp),
+            expr: HirExpr::Unary(
+                izel_parser::ast::UnaryOp::Ref(false),
+                Box::new(HirExpr::Ident(
+                    "x".into(),
+                    x_id,
+                    Type::Prim(PrimType::I64),
+                    sp,
+                )),
+                Type::Pointer(Box::new(Type::Prim(PrimType::I64)), false, Lifetime::Static),
+            ),
+            span: sp,
+        });
+        assert!(!lowerer.body.blocks[lowerer.current_block]
+            .instructions
+            .is_empty());
+    }
+
+    #[test]
+    fn test_v0292_mir_lower_bind_param_and_rvalue_ref_type() {
+        let mut lowerer = MirLowerer::new();
+        lowerer.active_bind_params.push("bp".to_string());
+        let loc =
+            lowerer.resolve_ident_local("bp", izel_resolve::DefId(900), &Type::Prim(PrimType::I32));
+        assert!(loc.0 < lowerer.body.locals.len());
+
+        let ref_ty = lowerer.infer_rvalue_type(&Rvalue::Ref(loc, false));
+        assert!(matches!(ref_ty, Type::Pointer(_, false, _)));
+    }
+
+    #[test]
+    fn test_v0292_mir_lower_move_early_return_zone_error_and_diverging_branches() {
+        let sp = izel_span::Span::new(
+            izel_span::BytePos(0),
+            izel_span::BytePos(0),
+            izel_span::SourceId(0),
+        );
+        let mut lowerer = MirLowerer::new();
+
+        // 1. active_zones with Type::Error -> ZoneAllocator (L135)
+        lowerer.active_zones.push("z0".to_string());
+        let zloc = lowerer.resolve_ident_local("z0", izel_resolve::DefId(901), &Type::Error);
+        assert_eq!(
+            lowerer.body.locals[zloc.0].ty,
+            Type::Prim(PrimType::ZoneAllocator)
+        );
+
+        // 2. Non-copyable Ident (&mut i64) -> Operand::Move (L372)
+        let non_copy_ty = Type::Pointer(
+            Box::new(Type::Prim(PrimType::I64)),
+            true,
+            izel_typeck::type_system::Lifetime::Static,
+        );
+        let nc_id = izel_resolve::DefId(902);
+        let nc_loc = lowerer.new_local("nc".into(), non_copy_ty.clone());
+        lowerer.write_variable(nc_id, nc_loc);
+        let rv = lowerer.lower_expr(&HirExpr::Ident("nc".into(), nc_id, non_copy_ty, sp));
+        assert!(matches!(rv, Rvalue::Use(Operand::Move(_))));
+
+        // 3. lower_block with statement after early return (L173)
+        let mut l2 = MirLowerer::new();
+        let blk = HirBlock {
+            stmts: vec![
+                HirStmt::Expr(HirExpr::Return(None)),
+                HirStmt::Expr(HirExpr::Literal(izel_parser::ast::Literal::Int(1))),
+            ],
+            expr: None,
+            span: sp,
+        };
+        let rv2 = l2.lower_block(&blk);
+        assert!(matches!(
+            rv2,
+            Rvalue::Use(Operand::Constant(Constant::Bool(false)))
+        ));
+
+        // 4. Given where both branches return early -> L809
+        let mut l3 = MirLowerer::new();
+        let ret_blk = HirBlock {
+            stmts: vec![HirStmt::Expr(HirExpr::Return(None))],
+            expr: None,
+            span: sp,
+        };
+        let rv3 = l3.lower_expr(&HirExpr::Given {
+            cond: Box::new(HirExpr::Literal(izel_parser::ast::Literal::Bool(true))),
+            then_block: ret_blk.clone(),
+            else_expr: Some(Box::new(HirExpr::Block {
+                block: ret_blk,
+                ty: Type::Prim(PrimType::Void),
+            })),
+            ty: Type::Prim(PrimType::Void),
+        });
+        let _ = rv3;
+    }
 }

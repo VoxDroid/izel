@@ -1197,4 +1197,123 @@ mod tests {
             Lattice::Overdefined
         );
     }
+
+    #[test]
+    fn test_v0292_sccp_unsigned_cmp_unary_and_overdefined_switch() {
+        use izel_mir::{LocalData, MirBody, Terminator, UnOp};
+        use izel_typeck::type_system::{PrimType, Type};
+
+        let mut body = MirBody::new();
+        for (n, ty) in [
+            ("u1", Type::Prim(PrimType::U64)),
+            ("u2", Type::Prim(PrimType::U64)),
+            ("r_le", Type::Prim(PrimType::Bool)),
+            ("r_gt", Type::Prim(PrimType::Bool)),
+            ("r_ge", Type::Prim(PrimType::Bool)),
+            ("s1", Type::Prim(PrimType::I64)),
+            ("r_sgt", Type::Prim(PrimType::Bool)),
+            ("neg", Type::Prim(PrimType::I64)),
+            ("unk", Type::Prim(PrimType::I64)),
+        ] {
+            body.locals.push(LocalData {
+                name: n.to_string(),
+                ty,
+            });
+        }
+        let b0 = body.entry;
+        let b1 = body.blocks.add_node(izel_mir::BasicBlock {
+            instructions: vec![],
+            terminator: None,
+        });
+        let b2 = body.blocks.add_node(izel_mir::BasicBlock {
+            instructions: vec![],
+            terminator: None,
+        });
+        let b3 = body.blocks.add_node(izel_mir::BasicBlock {
+            instructions: vec![],
+            terminator: None,
+        });
+
+        body.blocks[b0].instructions.push(Instruction::Assign(
+            Local(0),
+            Rvalue::Use(Operand::Constant(Constant::Int(2))),
+        ));
+        body.blocks[b0].instructions.push(Instruction::Assign(
+            Local(1),
+            Rvalue::Use(Operand::Constant(Constant::Int(5))),
+        ));
+        body.blocks[b0].instructions.push(Instruction::Assign(
+            Local(2),
+            Rvalue::Binary(BinOp::Le, Operand::Copy(Local(0)), Operand::Copy(Local(1))),
+        ));
+        body.blocks[b0].instructions.push(Instruction::Assign(
+            Local(3),
+            Rvalue::Binary(BinOp::Gt, Operand::Copy(Local(1)), Operand::Copy(Local(0))),
+        ));
+        body.blocks[b0].instructions.push(Instruction::Assign(
+            Local(4),
+            Rvalue::Binary(BinOp::Ge, Operand::Copy(Local(1)), Operand::Copy(Local(0))),
+        ));
+        body.blocks[b0].instructions.push(Instruction::Assign(
+            Local(5),
+            Rvalue::Use(Operand::Constant(Constant::Int(-3))),
+        ));
+        body.blocks[b0].instructions.push(Instruction::Assign(
+            Local(6),
+            Rvalue::Binary(
+                BinOp::Gt,
+                Operand::Copy(Local(5)),
+                Operand::Constant(Constant::Int(-5)),
+            ),
+        ));
+        body.blocks[b0].instructions.push(Instruction::Assign(
+            Local(7),
+            Rvalue::Unary(UnOp::Neg, Operand::Copy(Local(5))),
+        ));
+        // Non-SSA Call def -> Overdefined -> SwitchInt explores all targets
+        body.blocks[b0].instructions.push(Instruction::Call(
+            Some(Local(8)),
+            "ext".to_string(),
+            vec![],
+        ));
+        body.blocks[b0].terminator = Some(Terminator::SwitchInt(
+            Operand::Copy(Local(8)),
+            vec![(0, b1)],
+            b2,
+        ));
+        body.blocks[b1].terminator = Some(Terminator::Goto(b3));
+        body.blocks[b2].terminator = Some(Terminator::Goto(b3));
+        body.blocks[b3].terminator = Some(Terminator::Return(Some(Operand::Copy(Local(7)))));
+
+        let pass = SccpPass;
+        let _ = pass.run(&mut body);
+    }
+
+    #[test]
+    fn test_v0292_sccp_negative_switch_and_assert_substitution() {
+        let mut body = MirBody::new();
+        body.locals.push(i32_local("x"));
+        let x = Local(0);
+        let b0 = body.entry;
+        let b1 = body.blocks.add_node(BasicBlock {
+            instructions: vec![],
+            terminator: None,
+        });
+        let b2 = body.blocks.add_node(BasicBlock {
+            instructions: vec![],
+            terminator: None,
+        });
+        body.blocks[b0].instructions.extend([
+            Instruction::Assign(x, Rvalue::Use(Operand::Constant(Constant::Int(-1)))),
+            Instruction::Assert(Operand::Copy(x), "check".into()),
+        ]);
+        body.blocks[b0].terminator =
+            Some(Terminator::SwitchInt(Operand::Copy(x), vec![(1, b1)], b2));
+        body.blocks.add_edge(b0, b1, ControlFlow::Conditional(true));
+        body.blocks
+            .add_edge(b0, b2, ControlFlow::Conditional(false));
+        body.blocks[b1].terminator = Some(Terminator::Return(None));
+        body.blocks[b2].terminator = Some(Terminator::Return(Some(Operand::Copy(x))));
+        assert!(SccpPass.run(&mut body));
+    }
 }

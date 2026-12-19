@@ -1370,4 +1370,637 @@ forge EmptyForge() {}
         assert_eq!(to_snake_case("MyServer"), "my_server");
         assert_eq!(to_snake_case("already_snake"), "already_snake");
     }
+
+    #[test]
+    fn test_v0292_lint_exhaustive_ast_walkers_and_rules() {
+        use izel_parser::ast::{
+            Arg, Arm, BinaryOp, Block, Expr, Forge, GenericArg, Impl, Item, Literal, Module, Param,
+            Pattern, Stmt, Type, UnaryOp, Visibility, Weave,
+        };
+        use izel_span::Span;
+        use std::collections::HashSet;
+
+        let sp = Span::dummy();
+        let id = |name: &str| Expr::Ident(name.to_string(), sp);
+        let blk = |stmts: Vec<Stmt>| Block {
+            stmts,
+            expr: None,
+            span: sp,
+        };
+
+        // 1. All ast::Type & GenericArg variants
+        let mut out = HashSet::new();
+        let ty_path = Type::Path(
+            vec!["Mod".into(), "Thing".into()],
+            vec![
+                GenericArg::Type(Type::Prim("int".into())),
+                GenericArg::Expr(id("N")),
+            ],
+        );
+        let ty_all = vec![
+            ty_path.clone(),
+            Type::Optional(Box::new(Type::Prim("u8".into()))),
+            Type::Cascade(Box::new(Type::Prim("u16".into()))),
+            Type::Pointer(Box::new(Type::Prim("u32".into())), false),
+            Type::Slice(Box::new(Type::Prim("u64".into()))),
+            Type::Witness(Box::new(GenericArg::Type(Type::Prim("Proof".into())))),
+            Type::Function {
+                params: vec![Type::Prim("A".into())],
+                ret: Box::new(Type::Prim("B".into())),
+                effects: vec![],
+            },
+            Type::SelfType,
+            Type::Error,
+        ];
+        for t in &ty_all {
+            collect_type_idents(t, &mut out);
+        }
+        assert!(
+            out.contains("Mod") && out.contains("N") && out.contains("Proof") && out.contains("B")
+        );
+
+        // 2. All ast::Pattern variants
+        let pat_all = Pattern::Or(vec![
+            Pattern::Variant("Enum::Var".into(), vec![Pattern::Wildcard]),
+            Pattern::Struct {
+                path: ty_path.clone(),
+                fields: vec![("f".into(), Pattern::Ident("x".into(), false, sp))],
+            },
+            Pattern::Tuple(vec![
+                Pattern::Literal(Literal::Int(1)),
+                Pattern::Rest("rest".into()),
+            ]),
+            Pattern::Slice(vec![Pattern::Wildcard]),
+        ]);
+        collect_pattern_idents(&pat_all, &mut out);
+        assert!(out.contains("Enum") && out.contains("Var"));
+
+        // 3. All ast::Expr variants (hits collect_expr_idents & collect_block_calls!)
+        let call_expr = |name: &str| {
+            Expr::Call(
+                Box::new(id(name)),
+                vec![Arg {
+                    label: None,
+                    value: id("arg_val"),
+                    span: sp,
+                }],
+            )
+        };
+        let member_call = Expr::Call(
+            Box::new(Expr::Member(Box::new(id("obj")), "method_call".into(), sp)),
+            vec![],
+        );
+        let path_call = Expr::Call(
+            Box::new(Expr::Path(
+                vec!["fs".into(), "read_file".into()],
+                vec![GenericArg::Type(Type::Prim("T".into()))],
+            )),
+            vec![],
+        );
+        let exprs = vec![
+            Expr::Path(
+                vec!["P".into(), "Q".into()],
+                vec![GenericArg::Expr(id("K"))],
+            ),
+            Expr::Binary(
+                BinaryOp::Add,
+                Box::new(call_expr("lhs_fn")),
+                Box::new(call_expr("rhs_fn")),
+            ),
+            Expr::Unary(UnaryOp::Neg, Box::new(call_expr("un_fn"))),
+            Expr::Return(Box::new(call_expr("ret_fn"))),
+            Expr::Raw(Box::new(call_expr("raw_fn"))),
+            Expr::Tide(Box::new(call_expr("tide_fn"))),
+            member_call,
+            path_call,
+            Expr::Index(Box::new(call_expr("arr_fn")), Box::new(call_expr("idx_fn"))),
+            Expr::Given {
+                cond: Box::new(call_expr("cond_fn")),
+                then_block: blk(vec![Stmt::Expr(call_expr("then_fn"))]),
+                else_expr: Some(Box::new(call_expr("else_fn"))),
+            },
+            Expr::While {
+                cond: Box::new(call_expr("wcond_fn")),
+                body: blk(vec![Stmt::Expr(call_expr("wbody_fn"))]),
+            },
+            Expr::Each {
+                var: "i".into(),
+                iter: Box::new(call_expr("iter_fn")),
+                body: blk(vec![Stmt::Expr(call_expr("ebody_fn"))]),
+            },
+            Expr::Loop(blk(vec![Stmt::Expr(call_expr("loop_fn"))])),
+            Expr::Block(blk(vec![Stmt::Expr(call_expr("blk_fn"))])),
+            Expr::Zone {
+                name: "z".into(),
+                body: blk(vec![Stmt::Expr(call_expr("zone_fn"))]),
+            },
+            Expr::Branch {
+                target: Box::new(call_expr("br_tgt")),
+                arms: vec![Arm {
+                    pattern: pat_all.clone(),
+                    guard: Some(call_expr("guard_fn")),
+                    body: call_expr("arm_fn"),
+                    span: sp,
+                }],
+            },
+            Expr::StructLiteral {
+                path: ty_path.clone(),
+                fields: vec![("f".into(), call_expr("field_fn"))],
+            },
+            Expr::Bind {
+                params: vec![],
+                body: Box::new(call_expr("bind_fn")),
+            },
+            Expr::Cascade {
+                expr: Box::new(call_expr("casc_fn")),
+                context: Some(Box::new(call_expr("ctx_fn"))),
+            },
+            Expr::Seek {
+                body: blk(vec![Stmt::Expr(call_expr("seek_fn"))]),
+                catch_var: Some("e".into()),
+                catch_body: Some(blk(vec![Stmt::Expr(call_expr("catch_fn"))])),
+            },
+            Expr::WitnessNew(Box::new(GenericArg::Type(Type::Prim("W".into())))),
+            Expr::Literal(Literal::Bool(true)),
+            Expr::Next,
+            Expr::Break,
+        ];
+        let mut big_block = blk(exprs.into_iter().map(Stmt::Expr).collect());
+        big_block.expr = Some(Box::new(call_expr("tail_fn")));
+        collect_block_idents(&big_block, &mut out);
+        let mut calls = HashSet::new();
+        let mut has_zone = false;
+        let mut has_raw = false;
+        collect_block_calls(&big_block, &mut calls, &mut has_zone, &mut has_raw);
+        assert!(has_zone && has_raw);
+        assert!(!calls.is_empty());
+        assert!(calls.contains("catch_fn"));
+        assert!(calls.contains("guard_fn"));
+        assert!(calls.contains("tail_fn"));
+
+        // 4. visit_items over Impl + Weave
+        let dummy_forge = Forge {
+            name: "BadMethod".into(),
+            name_span: sp,
+            visibility: Visibility::Open,
+            is_flow: false,
+            generic_params: vec![],
+            params: vec![Param {
+                name: "a".into(),
+                ty: Type::Prim("int".into()),
+                default_value: None,
+                is_variadic: false,
+                span: sp,
+            }],
+            ret_type: Type::Prim("void".into()),
+            effects: vec![],
+            attributes: vec![],
+            requires: vec![],
+            ensures: vec![],
+            body: Some(blk(vec![])),
+            span: sp,
+        };
+        let module = Module {
+            items: vec![
+                Item::Impl(Impl {
+                    target: Type::Prim("MyType".into()),
+                    weave: None,
+                    items: vec![Item::Forge(dummy_forge.clone())],
+                    attributes: vec![],
+                    span: sp,
+                }),
+                Item::Weave(Weave {
+                    name: "badWeave".into(),
+                    visibility: Visibility::Open,
+                    parents: vec![],
+                    associated_types: vec![],
+                    methods: vec![dummy_forge],
+                    attributes: vec![],
+                    span: sp,
+                }),
+            ],
+        };
+        let diags = default_lint_manager().run(&module);
+        assert!(!diags.is_empty());
+        let _ = <NoOpLint as Lint<Module>>::name(&NoOpLint);
+        NoOpLint.check(&module, &mut LintContext::default());
+        let _ = LintManager::<Module>::default().run(&module);
+    }
+
+    #[test]
+    fn test_v0292_lint_effect_matchers_and_all_names() {
+        // Exercise every branch of call_matches_effect & is_known_builtin_effect_call
+        let cases = [
+            ("print", "io", true),
+            ("io_read", "io", true),
+            ("fs_read", "io", true),
+            ("proc_run", "io", true),
+            ("fs_open", "fs", true),
+            ("net_get", "net", true),
+            ("tcp_connect", "net", true),
+            ("udp_bind", "net", true),
+            ("http_get", "net", true),
+            ("sync_lock", "sync", true),
+            ("atomic_load", "sync", true),
+            ("mutex_new", "sync", true),
+            ("chan_send", "sync", true),
+            ("thread_spawn", "thread", true),
+            ("proc_exec", "proc", true),
+            ("proc_exec", "process", true),
+            ("alloc_buf", "alloc", true),
+            ("malloc", "alloc", true),
+            ("vec_new", "alloc", true),
+            ("map_new", "alloc", true),
+            ("str_cat", "alloc", true),
+            ("fs_read", "alloc", true),
+            ("net_get", "alloc", true),
+            ("tcp_read", "alloc", true),
+            ("udp_recv", "alloc", true),
+            ("http_post", "alloc", true),
+            ("sync_wait", "alloc", true),
+            ("atomic_add", "alloc", true),
+            ("mutex_lock", "alloc", true),
+            ("chan_recv", "alloc", true),
+            ("proc_spawn", "alloc", true),
+            ("read_line", "alloc", true),
+            ("panic", "panic", true),
+            ("assert", "panic", true),
+            ("unwrap", "panic", true),
+            ("expect", "panic", true),
+            ("anything", "unsafe", false),
+            ("anything", "custom_effect", true),
+        ];
+        for (call, eff, expected) in cases {
+            assert_eq!(
+                OverSpecifiedEffectLint::call_matches_effect(call, eff),
+                expected,
+                "{call}/{eff}"
+            );
+            let _ = OverSpecifiedEffectLint::is_known_builtin_effect_call(call);
+        }
+        assert!(!OverSpecifiedEffectLint::is_known_builtin_effect_call(
+            "pure_helper"
+        ));
+
+        // Exercise .name() on every built-in lint
+        assert_eq!(SnakeCaseForgeLint.name(), "snake_case_forge");
+        assert_eq!(EmptyForgeBodyLint.name(), "empty_forge_body");
+        assert_eq!(PascalCaseTypeLint.name(), "pascal_case_type");
+        assert_eq!(DuplicateParamLint.name(), "duplicate_param");
+        assert_eq!(EmptyZoneLint.name(), "empty_zone");
+        assert_eq!(SelfAssignLint.name(), "self_assign");
+        assert_eq!(UnreachableAfterGiveLint.name(), "unreachable_after_give");
+        assert_eq!(BooleanComparisonLint.name(), "boolean_comparison");
+        assert_eq!(UnusedVariableLint.name(), "unused_variable");
+        assert_eq!(DeadImportLint.name(), "dead_import");
+        assert_eq!(OverSpecifiedEffectLint.name(), "over_specified_effect");
+    }
+
+    #[test]
+    fn test_v0292_lint_item_idents_and_stmt_visitors() {
+        let src = r#"
+draw std::io;
+draw std::math::UNUSED_THING;
+
+weave Base {}
+weave Child: Base {}
+
+shape Boxed<T: Base> {
+    val: T,
+    invariant val > 0,
+}
+
+scroll Choice {
+    Empty,
+    Payload { item: i32 },
+}
+
+dual Pair<T: Base> {
+    encode(x: T) -> i32 { give 1 }
+    decode(y: i32) -> i32 { give y }
+}
+
+static GLOBAL_N: i32 = 42;
+
+macro my_mac() {
+    let m = 1;
+    give m
+}
+
+forge helper<T: Base>(a: T = GLOBAL_N) -> i32
+    requires a > 0
+    ensures result >= 0
+{
+    let uninit;
+    let obj = Boxed { val: a };
+    uninit = obj.val;
+    give uninit
+}
+
+forge main() {
+    let x = 1;
+    x
+}
+"#;
+        let mut lexer = izel_lexer::Lexer::new(src, izel_span::SourceId(0));
+        let mut tokens = Vec::new();
+        loop {
+            let tok = lexer.next_token();
+            let eof = tok.kind == izel_lexer::TokenKind::Eof;
+            tokens.push(tok);
+            if eof {
+                break;
+            }
+        }
+        let mut parser = izel_parser::Parser::new(tokens, src.to_string());
+        let cst = parser.parse_source_file();
+        let lowerer = izel_ast_lower::Lowerer::new(src);
+        let module = lowerer.lower_module(&cst);
+        let mgr = default_lint_manager();
+        let _ = mgr.run(&module);
+        let _ = collect_fixits(&module, src);
+    }
+
+    #[test]
+    fn test_v0292_lint_effects_dead_imports_crlf_and_stmt_walkers() {
+        let src = concat!(
+            "draw std::io::UnusedCrlf;\r\n",
+            "draw pkg::UsedReq;\r\n",
+            "draw pkg::UsedEns;\r\n",
+            "draw pkg::UsedInv;\r\n",
+            "draw pkg::UsedField;\r\n",
+            "draw pkg::UsedWeave;\r\n",
+            "draw pkg::UsedAlias;\r\n",
+            "draw pkg::UsedParent;\r\n",
+            "draw pkg::UsedConst;\r\n",
+            "draw pkg::UsedEcho;\r\n",
+            "alias MyAlias = UsedAlias;\r\n",
+            "const MY_C: i32 = UsedConst;\r\n",
+            "weave ChildW: UsedParent { forge ping(self) -> i32; }\r\n",
+            "shape InvShape { x: i32, invariant UsedInv > 0 }\r\n",
+            "scroll StructScr { S { f: UsedField } }\r\n",
+            "impl UsedWeave for InvShape { forge ping(self) -> i32 { give 1 } }\r\n",
+            "echo MyEcho { let e = UsedEcho; give e }\r\n",
+            "forge eff_alloc(obj: InvShape, arr: [i32]) -> i32\r\n",
+            "    effects(alloc)\r\n",
+            "    requires UsedReq > 0\r\n",
+            "    ensures UsedEns > 0\r\n",
+            "{\r\n",
+            "    let uninit;\r\n",
+            "    let a = obj.x;\r\n",
+            "    let b = a;\r\n",
+            "    uninit = b;\r\n",
+            "    let _c = (arr[0])(1);\r\n",
+            "    zone z { let _u = uninit; give _u }\r\n",
+            "}\r\n",
+            "forge eff_unsafe() -> i32 effects(unsafe) {\r\n",
+            "    raw { give 1 }\r\n",
+            "}\r\n",
+        );
+        let mut lexer = izel_lexer::Lexer::new(src, izel_span::SourceId(0));
+        let mut tokens = Vec::new();
+        loop {
+            let tok = lexer.next_token();
+            let eof = tok.kind == izel_lexer::TokenKind::Eof;
+            tokens.push(tok);
+            if eof {
+                break;
+            }
+        }
+        let mut parser = izel_parser::Parser::new(tokens, src.to_string());
+        let cst = parser.parse_source_file();
+        let lowerer = izel_ast_lower::Lowerer::new(src);
+        let module = lowerer.lower_module(&cst);
+        let mgr = default_lint_manager();
+        let _ = mgr.run(&module);
+        let fixits = collect_fixits(&module, src);
+        assert!(!fixits.is_empty());
+    }
+
+    #[test]
+    fn test_v0292_lint_effects_zone_raw_contracts_and_scroll_weave_idents() {
+        let src = r#"
+            draw std/math;
+            weave Base {}
+            weave Child: Base {}
+            shape Boxed {
+                v: i64,
+                invariant v >= 0
+            }
+            scroll Kind {
+                Pair { a: i64, b: i64 },
+                Empty
+            }
+            forge ok_alloc() -> i64 ~ [alloc]
+                requires true
+                ensures true
+            {
+                let x: i64;
+                let ~y = 1;
+                y = 2;
+                let b = Boxed { v: 1 };
+                let _ = b.v;
+                let _ = (bind || 1)();
+                zone scratch { give 1 }
+            }
+            forge ok_unsafe() -> i64 ~ [unsafe] {
+                raw { give 1 }
+            }
+        "#;
+        let tokens = {
+            let mut lex = izel_lexer::Lexer::new(src, izel_span::SourceId(0));
+            let mut v = Vec::new();
+            loop {
+                let t = lex.next_token();
+                let eof = t.kind == izel_lexer::TokenKind::Eof;
+                v.push(t);
+                if eof {
+                    break;
+                }
+            }
+            v
+        };
+        let cst = izel_parser::Parser::new(tokens, src.to_string()).parse_source_file();
+        let ast = izel_ast_lower::Lowerer::new(src).lower_module(&cst);
+        let mgr = default_lint_manager();
+        let _ = mgr.run(&ast);
+    }
+
+    #[test]
+    fn test_v0292_lint_unused_effects_imports_and_assign_branches() {
+        let sp = izel_span::Span::new(
+            izel_span::BytePos(0),
+            izel_span::BytePos(1),
+            izel_span::SourceId(0),
+        );
+        let ident_expr = |s: &str| ast::Expr::Ident(s.to_string(), sp);
+        let path_ty = |s: &str| ast::Type::Path(vec![s.to_string()], vec![]);
+
+        let module = ast::Module {
+            items: vec![
+                ast::Item::Draw(ast::Draw {
+                    path: vec!["std".to_string(), "used_req".to_string()],
+                    is_wildcard: false,
+                    span: sp,
+                }),
+                ast::Item::Draw(ast::Draw {
+                    path: vec!["std".to_string(), "used_ens".to_string()],
+                    is_wildcard: false,
+                    span: sp,
+                }),
+                ast::Item::Draw(ast::Draw {
+                    path: vec!["std".to_string(), "used_inv".to_string()],
+                    is_wildcard: false,
+                    span: sp,
+                }),
+                ast::Item::Draw(ast::Draw {
+                    path: vec!["std".to_string(), "used_scroll".to_string()],
+                    is_wildcard: false,
+                    span: sp,
+                }),
+                ast::Item::Draw(ast::Draw {
+                    path: vec!["std".to_string(), "used_alias".to_string()],
+                    is_wildcard: false,
+                    span: sp,
+                }),
+                ast::Item::Draw(ast::Draw {
+                    path: vec!["std".to_string(), "used_parent".to_string()],
+                    is_wildcard: false,
+                    span: sp,
+                }),
+                ast::Item::Forge(ast::Forge {
+                    name: "f_alloc_zone".to_string(),
+                    name_span: sp,
+                    visibility: ast::Visibility::Hidden,
+                    is_flow: false,
+                    generic_params: vec![],
+                    params: vec![],
+                    ret_type: path_ty("i32"),
+                    effects: vec!["alloc".to_string()],
+                    attributes: vec![],
+                    requires: vec![ident_expr("used_req")],
+                    ensures: vec![ident_expr("used_ens")],
+                    body: Some(ast::Block {
+                        stmts: vec![
+                            ast::Stmt::Let {
+                                pat: ast::Pattern::Ident("uninit_var".to_string(), false, sp),
+                                ty: Some(path_ty("i32")),
+                                init: None,
+                                span: sp,
+                            },
+                            ast::Stmt::Let {
+                                pat: ast::Pattern::Ident("a".to_string(), true, sp),
+                                ty: None,
+                                init: Some(ast::Expr::Literal(ast::Literal::Int(1))),
+                                span: sp,
+                            },
+                            ast::Stmt::Let {
+                                pat: ast::Pattern::Ident("b".to_string(), false, sp),
+                                ty: None,
+                                init: Some(ident_expr("a")),
+                                span: sp,
+                            },
+                            ast::Stmt::Assign {
+                                target: ident_expr("a"),
+                                expr: ast::Expr::Member(
+                                    Box::new(ident_expr("b")),
+                                    "field".to_string(),
+                                    sp,
+                                ),
+                                span: sp,
+                            },
+                            ast::Stmt::Expr(ast::Expr::Call(
+                                Box::new(ast::Expr::Call(Box::new(ident_expr("get_fn")), vec![])),
+                                vec![],
+                            )),
+                        ],
+                        expr: Some(Box::new(ast::Expr::Zone {
+                            name: "z".to_string(),
+                            body: ast::Block {
+                                stmts: vec![],
+                                expr: Some(Box::new(ident_expr("a"))),
+                                span: sp,
+                            },
+                        })),
+                        span: sp,
+                    }),
+                    span: sp,
+                }),
+                ast::Item::Forge(ast::Forge {
+                    name: "f_unsafe_raw".to_string(),
+                    name_span: sp,
+                    visibility: ast::Visibility::Hidden,
+                    is_flow: false,
+                    generic_params: vec![],
+                    params: vec![],
+                    ret_type: path_ty("i32"),
+                    effects: vec!["unsafe".to_string()],
+                    attributes: vec![],
+                    requires: vec![],
+                    ensures: vec![],
+                    body: Some(ast::Block {
+                        stmts: vec![],
+                        expr: Some(Box::new(ast::Expr::Raw(Box::new(ast::Expr::Literal(
+                            ast::Literal::Int(1),
+                        ))))),
+                        span: sp,
+                    }),
+                    span: sp,
+                }),
+                ast::Item::Shape(ast::Shape {
+                    name: "S".to_string(),
+                    visibility: ast::Visibility::Hidden,
+                    generic_params: vec![],
+                    fields: vec![],
+                    attributes: vec![],
+                    invariants: vec![ident_expr("used_inv")],
+                    span: sp,
+                }),
+                ast::Item::Scroll(ast::Scroll {
+                    name: "Sc".to_string(),
+                    visibility: ast::Visibility::Hidden,
+                    variants: vec![ast::Variant {
+                        name: "V".to_string(),
+                        fields: Some(vec![ast::Field {
+                            name: "x".to_string(),
+                            visibility: ast::Visibility::Hidden,
+                            ty: path_ty("used_scroll"),
+                            span: sp,
+                        }]),
+                        span: sp,
+                    }],
+                    attributes: vec![],
+                    span: sp,
+                }),
+                ast::Item::Alias(ast::Alias {
+                    name: "Al".to_string(),
+                    visibility: ast::Visibility::Hidden,
+                    ty: path_ty("used_alias"),
+                    attributes: vec![],
+                    span: sp,
+                }),
+                ast::Item::Weave(ast::Weave {
+                    name: "Wv".to_string(),
+                    visibility: ast::Visibility::Hidden,
+                    parents: vec![path_ty("used_parent")],
+                    associated_types: vec![],
+                    methods: vec![],
+                    attributes: vec![],
+                    span: sp,
+                }),
+            ],
+        };
+        let mgr = default_lint_manager();
+        let diags = mgr.run(&module);
+        assert!(
+            !diags.iter().any(|d| d.code.as_deref() == Some("W0002")),
+            "expected all imports used, got: {:?}",
+            diags
+        );
+        assert!(
+            !diags.iter().any(|d| d.code.as_deref() == Some("W0011")),
+            "expected effects used via zone/raw, got: {:?}",
+            diags
+        );
+    }
 }

@@ -5276,4 +5276,109 @@ mod tests {
         let lowered_idx = lowerer.substitute_expr(&idx_expr, &subst);
         assert!(matches!(lowered_idx, ast::Expr::Index(_, _)));
     }
+
+    #[test]
+    fn test_v0292_ast_lower_radices_char_escapes_and_struct_patterns() {
+        let src = r#"
+shape Pair { a: int, b: int }
+
+forge demo(p: Pair) -> int {
+    let h = 0x1A
+    let b = 0b1010
+    let o = 0o77
+    let c1 = '\n'
+    let c2 = '\r'
+    let c3 = '\t'
+    let c4 = '\0'
+    let c5 = '\\'
+    let c6 = '\''
+    let c7 = '\"'
+    branch h {
+        0x1A => 1,
+        0b1010 => 2,
+        0o77 => 3,
+        _ => 0,
+    }
+    branch p {
+        Pair { a, b: 1 } => give a + b + o + c1 + c2 + c3 + c4 + c5 + c6 + c7,
+        _ => give 0,
+    }
+}
+"#;
+        let mut lexer = izel_lexer::Lexer::new(src, izel_span::SourceId(0));
+        let mut tokens = Vec::new();
+        loop {
+            let t = lexer.next_token();
+            let eof = t.kind == izel_lexer::TokenKind::Eof;
+            tokens.push(t);
+            if eof {
+                break;
+            }
+        }
+        let cst = izel_parser::Parser::new(tokens, src.to_string()).parse_source_file();
+        let module = Lowerer::new(src).lower_module(&cst);
+        assert!(module.items.len() >= 2);
+    }
+
+    #[test]
+    fn test_v0292_ast_lower_struct_pattern_or_and_macro_loop() {
+        let src = r#"
+shape Pt { x: i32, y: i32 }
+macro rep(body) {
+    loop {
+        body
+        break
+    }
+}
+forge main(p: Pt) -> i32 {
+    when p {
+        Pt { x, y: z } => give x + z,
+    }
+    let n = 2
+    when n {
+        1 | 2 | 3 => give 1,
+        _ => give 0,
+    }
+}
+"#;
+        let mut lexer = izel_lexer::Lexer::new(src, izel_span::SourceId(0));
+        let mut tokens = Vec::new();
+        loop {
+            let t = lexer.next_token();
+            let eof = t.kind == izel_lexer::TokenKind::Eof;
+            tokens.push(t);
+            if eof {
+                break;
+            }
+        }
+        let cst = izel_parser::Parser::new(tokens, src.to_string()).parse_source_file();
+        let lowerer = Lowerer::new(src);
+        let module = lowerer.lower_module(&cst);
+        assert!(module.items.len() >= 3);
+    }
+
+    #[test]
+    fn test_ast_lower_struct_pattern_shorthand_nested_or_and_loop_subst() {
+        let src = "Pt { x, y: yy, z }";
+        let pat_node = parse_pattern_node(src);
+        let lowerer = Lowerer::new(src);
+        let pat = lowerer.lower_pattern(&pat_node);
+        assert!(matches!(pat, ast::Pattern::Struct { .. }));
+
+        let or_src = "1 | 2 | 3";
+        let or_node = parse_pattern_node(or_src);
+        let or_lowerer = Lowerer::new(or_src);
+        let or_pat = or_lowerer.lower_pattern(&or_node);
+        assert!(matches!(or_pat, ast::Pattern::Or(_)));
+
+        let mut subst = std::collections::HashMap::new();
+        subst.insert("x".to_string(), ast::Expr::Literal(ast::Literal::Int(1)));
+        let loop_expr = ast::Expr::Loop(ast::Block {
+            stmts: vec![],
+            expr: None,
+            span: Span::new(BytePos(0), BytePos(0), SourceId(0)),
+        });
+        let res = lowerer.substitute_expr(&loop_expr, &subst);
+        assert!(matches!(res, ast::Expr::Loop(_)));
+    }
 }

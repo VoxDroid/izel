@@ -2291,3 +2291,175 @@ forge main() -> i32 {
         assert_eq!(bind_counts, vec![1]);
     }
 }
+
+#[cfg(test)]
+mod v0292_coverage_tests {
+    use super::*;
+    use crate::cst::{NodeKind, SyntaxElement, SyntaxNode};
+
+    fn parse_str(src: &str) -> SyntaxNode {
+        let mut lexer = izel_lexer::Lexer::new(src, izel_span::SourceId(0));
+        let mut tokens = Vec::new();
+        loop {
+            let tok = lexer.next_token();
+            let eof = tok.kind == izel_lexer::TokenKind::Eof;
+            tokens.push(tok);
+            if eof {
+                break;
+            }
+        }
+        let mut parser = Parser::new(tokens, src.to_string());
+        parser.parse_source_file()
+    }
+
+    #[test]
+    fn test_v0292_cst_eval_and_depth_guards() {
+        // cst.rs line 108: SyntaxNode::span() with an empty child SyntaxNode
+        let empty_child = SyntaxNode::new(NodeKind::Error, vec![]);
+        let parent = SyntaxNode::new(NodeKind::Error, vec![SyntaxElement::Node(empty_child)]);
+        let _ = parent.span();
+
+        // eval.rs lines 43, 46: bool true/false const eval
+        let empty_ctx = std::collections::HashMap::new();
+        assert_eq!(
+            crate::eval::eval_expr(
+                &crate::ast::Expr::Literal(crate::ast::Literal::Bool(true)),
+                &empty_ctx
+            ),
+            crate::eval::ConstValue::Bool(true)
+        );
+        assert_eq!(
+            crate::eval::eval_expr(
+                &crate::ast::Expr::Literal(crate::ast::Literal::Bool(false)),
+                &empty_ctx
+            ),
+            crate::eval::ConstValue::Bool(false)
+        );
+
+        // Deeply nested expressions (>260 parens) to hit expr.rs lines 56-60
+        let deep_expr = format!(
+            "forge f() {{ let x = {}1{} }}",
+            "(".repeat(270),
+            ")".repeat(270)
+        );
+        let _ = parse_str(&deep_expr);
+        // Deeply nested expressions ending in EOF to hit expr.rs line 60
+        let deep_eof = format!("forge f() {{ let x = {}", "(".repeat(270));
+        let _ = parse_str(&deep_eof);
+
+        // Deeply nested types (>260) to hit lib.rs type depth guard
+        let deep_ty = format!("forge f(x: {}i32{}) {{}}", "[".repeat(270), "]".repeat(270));
+        let _ = parse_str(&deep_ty);
+
+        // Deeply nested blocks (>260) to hit lib.rs block/stmt depth guard
+        let deep_blk = format!("forge f() {}", "{ ".repeat(270));
+        let _ = parse_str(&deep_blk);
+
+        // Deeply nested patterns (>260) to hit lib.rs pattern depth guard
+        let deep_pat = format!(
+            "forge f(x: i32) {{ seek x {{ {}0{} => 1 }} }}",
+            "(".repeat(270),
+            ")".repeat(270)
+        );
+        let _ = parse_str(&deep_pat);
+    }
+
+    #[test]
+    fn test_v0292_eval_short_circuit_and_parser_depth_limits() {
+        use crate::ast::{BinaryOp, Expr, Literal};
+        use crate::eval::{eval_expr, ConstValue};
+        use crate::expr::Precedence;
+        use std::collections::HashMap;
+        let lex_all = |src: &str| {
+            let mut lexer = izel_lexer::Lexer::new(src, izel_span::SourceId(0));
+            let mut tokens = Vec::new();
+            loop {
+                let tok = lexer.next_token();
+                let eof = tok.kind == izel_lexer::TokenKind::Eof;
+                tokens.push(tok);
+                if eof {
+                    break;
+                }
+            }
+            tokens
+        };
+        let dummy = izel_span::Span::new(
+            izel_span::BytePos(0),
+            izel_span::BytePos(0),
+            izel_span::SourceId(0),
+        );
+        let env = HashMap::new();
+        let and_short = Expr::Binary(
+            BinaryOp::And,
+            Box::new(Expr::Literal(Literal::Bool(false))),
+            Box::new(Expr::Ident("unknown_rhs".into(), dummy)),
+        );
+        assert_eq!(eval_expr(&and_short, &env), ConstValue::Bool(false));
+        let or_short = Expr::Binary(
+            BinaryOp::Or,
+            Box::new(Expr::Literal(Literal::Bool(true))),
+            Box::new(Expr::Ident("unknown_rhs".into(), dummy)),
+        );
+        assert_eq!(eval_expr(&or_short, &env), ConstValue::Bool(true));
+
+        let depth = MAX_PARSER_RECURSION_DEPTH + 4;
+        let deep_blocks = format!(
+            "forge f() {{ {} {} }}",
+            "{ ".repeat(depth),
+            "} ".repeat(depth)
+        );
+        let _ = Parser::new(lex_all(&deep_blocks), deep_blocks.clone()).parse_source_file();
+
+        let deep_types = format!(
+            "forge f(x: {}Int{}) {{}}",
+            "List<".repeat(depth),
+            ">".repeat(depth)
+        );
+        let _ = Parser::new(lex_all(&deep_types), deep_types.clone()).parse_source_file();
+
+        let deep_given = format!(
+            "forge f() {{ {} 1 {} }}",
+            "given true { ".repeat(depth),
+            "} ".repeat(depth)
+        );
+        let _ = Parser::new(lex_all(&deep_given), deep_given.clone()).parse_source_file();
+
+        let mut p_eof = Parser::new(lex_all(""), String::new());
+        p_eof.recursion_depth = MAX_PARSER_RECURSION_DEPTH;
+        let _ = p_eof.parse_expr(Precedence::None);
+        let _ = p_eof.parse_stmt();
+
+        let trivia_src =
+            "forge f() { /* c */ { let x = 1; } branch x { /* p */ A::B => 1, _ => 2 }; }";
+        let _ = Parser::new(lex_all(trivia_src), trivia_src.to_string()).parse_source_file();
+    }
+
+    #[test]
+    fn test_v0292_parser_depth_limit_decl_stmt_type_and_eof() {
+        let src = "forge a() {}";
+        let mut lex = izel_lexer::Lexer::new(src, izel_span::SourceId(0));
+        let mut toks = Vec::new();
+        loop {
+            let t = lex.next_token();
+            let eof = t.kind == izel_lexer::TokenKind::Eof;
+            toks.push(t);
+            if eof {
+                break;
+            }
+        }
+        // Depth-limit parse_decl (L51-55)
+        let mut p1 = Parser::new(toks.clone(), src.to_string());
+        p1.recursion_depth = 1000;
+        let _ = p1.parse_decl();
+
+        // Depth-limit parse_stmt (L395-399)
+        let mut p2 = Parser::new(toks.clone(), src.to_string());
+        p2.recursion_depth = 1000;
+        let _ = p2.parse_stmt();
+
+        // Depth-limit parse_type (L1176)
+        let mut p3 = Parser::new(toks, src.to_string());
+        p3.recursion_depth = 1000;
+        let _ = p3.parse_type();
+    }
+}

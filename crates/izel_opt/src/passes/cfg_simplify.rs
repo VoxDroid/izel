@@ -631,4 +631,37 @@ mod tests {
 
         assert!(!CfgSimplifyPass.run(&mut cyc));
     }
+
+    #[test]
+    fn test_v0292_cfg_simplify_phi_pred_rewrite_through_trampoline() {
+        let mut body = MirBody::new();
+        for n in ["x", "y"] {
+            body.locals.push(LocalData {
+                name: n.to_string(),
+                ty: Type::Prim(PrimType::I64),
+            });
+        }
+        let entry = body.entry;
+        let mid = body.blocks.add_node(izel_mir::BasicBlock {
+            instructions: vec![],
+            terminator: None,
+        });
+        let join = body.blocks.add_node(izel_mir::BasicBlock {
+            instructions: vec![],
+            terminator: None,
+        });
+        body.blocks[entry].instructions.push(Instruction::Assign(
+            Local(0),
+            Rvalue::Use(Operand::Constant(Constant::Int(7))),
+        ));
+        body.blocks[entry].terminator = Some(Terminator::Goto(mid));
+        body.blocks[mid].terminator = Some(Terminator::Goto(join));
+        body.blocks[join]
+            .instructions
+            .push(Instruction::Phi(Local(1), vec![(mid, Local(0))]));
+        body.blocks[join].terminator = Some(Terminator::Return(Some(Operand::Copy(Local(1)))));
+
+        let pass = CfgSimplifyPass;
+        assert!(pass.run(&mut body));
+    }
 }

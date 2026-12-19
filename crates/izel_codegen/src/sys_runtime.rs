@@ -1352,3 +1352,378 @@ mod tests {
         assert_ne!(crate::izel_io_last_status(), 0);
     }
 }
+
+#[cfg(test)]
+mod v0292_sys_runtime_tests {
+    use super::*;
+    use std::ffi::{CStr, CString};
+    use std::ptr;
+
+    #[test]
+    fn test_v0292_fs_net_sync_thread_runtime_shims() {
+        // --- FS shims (happy + null + error paths) ---
+        let tmp_ptr = izel_fs_temp_dir();
+        assert!(!tmp_ptr.is_null());
+        let tmp_dir = unsafe { CStr::from_ptr(tmp_ptr).to_string_lossy().into_owned() };
+        let base = format!("{}/izel_sysrt_v0292_{}", tmp_dir, std::process::id());
+        let sub = format!("{}/a/b", base);
+        let f1 = format!("{}/f1.txt", sub);
+        let f2 = format!("{}/f2.txt", sub);
+        let f3 = format!("{}/f3.txt", sub);
+
+        let c_base = CString::new(base.clone()).unwrap();
+        let c_sub = CString::new(sub.clone()).unwrap();
+        let c_f1 = CString::new(f1.clone()).unwrap();
+        let c_f2 = CString::new(f2.clone()).unwrap();
+        let c_f3 = CString::new(f3.clone()).unwrap();
+        let c_missing = CString::new(format!("{}/nope", base)).unwrap();
+
+        assert_eq!(izel_fs_mkdir_all(ptr::null()), -1);
+        assert_eq!(izel_fs_mkdir_all(c_sub.as_ptr()), 0);
+        assert_eq!(izel_fs_is_dir(ptr::null()), 0);
+        assert_eq!(izel_fs_is_dir(c_sub.as_ptr()), 1);
+        assert_eq!(izel_fs_is_file(ptr::null()), 0);
+        assert_eq!(izel_fs_is_file(c_sub.as_ptr()), 0);
+
+        std::fs::write(&f1, "hello-izel").unwrap();
+        assert_eq!(izel_fs_is_file(c_f1.as_ptr()), 1);
+        assert_eq!(izel_fs_file_size(ptr::null()), -1);
+        assert_eq!(izel_fs_file_size(c_missing.as_ptr()), -1);
+        assert_eq!(izel_fs_file_size(c_f1.as_ptr()), 10);
+        assert_eq!(izel_fs_mtime_secs(ptr::null()), -1);
+        assert_eq!(izel_fs_mtime_secs(c_missing.as_ptr()), -1);
+        assert!(izel_fs_mtime_secs(c_f1.as_ptr()) > 0);
+
+        assert_eq!(izel_fs_copy(ptr::null(), c_f2.as_ptr()), -1);
+        assert_eq!(izel_fs_copy(c_missing.as_ptr(), c_f2.as_ptr()), -1);
+        assert_eq!(izel_fs_copy(c_f1.as_ptr(), c_f2.as_ptr()), 10);
+
+        assert_eq!(izel_fs_rename(ptr::null(), c_f3.as_ptr()), -1);
+        assert_eq!(izel_fs_rename(c_missing.as_ptr(), c_f3.as_ptr()), -1);
+        assert_eq!(izel_fs_rename(c_f2.as_ptr(), c_f3.as_ptr()), 0);
+
+        assert_eq!(izel_fs_remove_dir_all(ptr::null()), -1);
+        assert_eq!(izel_fs_remove_dir_all(c_missing.as_ptr()), -1);
+        assert_eq!(izel_fs_remove_dir_all(c_base.as_ptr()), 0);
+
+        // --- Sync Atomic shims ---
+        assert_eq!(izel_sync_atomic_load(-1), 0);
+        assert_eq!(izel_sync_atomic_store(-1, 1), -1);
+        assert_eq!(izel_sync_atomic_fetch_add(-1, 1), 0);
+        assert_eq!(izel_sync_atomic_cas(-1, 0, 1), -1);
+        assert_eq!(izel_sync_atomic_free(-1), -1);
+        let ah = izel_sync_atomic_new(10);
+        assert!(ah >= 0);
+        assert_eq!(izel_sync_atomic_load(ah), 10);
+        assert_eq!(izel_sync_atomic_store(ah, 20), 0);
+        assert_eq!(izel_sync_atomic_fetch_add(ah, 5), 20);
+        assert_eq!(izel_sync_atomic_cas(ah, 99, 100), 0);
+        assert_eq!(izel_sync_atomic_cas(ah, 25, 30), 1);
+        assert_eq!(izel_sync_atomic_load(ah), 30);
+
+        // --- Thread shims ---
+        assert!(izel_thread_available_parallelism() >= 1);
+        assert!(izel_thread_current_id() != 0);
+        izel_thread_yield();
+        let _ = izel_thread_sleep_ms(-1);
+        assert_eq!(izel_thread_sleep_ms(1), 0);
+        assert_eq!(izel_thread_spawn_add(-1, 1, 1), -1);
+        assert_eq!(izel_thread_join(-1), 0);
+        assert_eq!(izel_thread_join(999_999), 0);
+        let th = izel_thread_spawn_add(ah, 2, 5);
+        assert!(th >= 0);
+        let _ = izel_thread_join(th);
+        assert_eq!(izel_sync_atomic_free(ah), 0);
+
+        // --- Sync Mutex shims ---
+        assert_eq!(izel_sync_mutex_get(-1), 0);
+        assert_eq!(izel_sync_mutex_set(-1, 1), -1);
+        assert_eq!(izel_sync_mutex_add(-1, 1), 0);
+        assert_eq!(izel_sync_mutex_free(-1), -1);
+        let mh = izel_sync_mutex_new(7);
+        assert!(mh >= 0);
+        assert_eq!(izel_sync_mutex_get(mh), 7);
+        assert_eq!(izel_sync_mutex_set(mh, 12), 0);
+        assert_eq!(izel_sync_mutex_add(mh, 8), 20);
+        assert_eq!(izel_sync_mutex_free(mh), 0);
+
+        // --- Sync Channel shims ---
+        assert_eq!(izel_sync_chan_send(-1, 1), -1);
+        let _ = izel_sync_chan_recv(-1, 1);
+        assert_eq!(izel_sync_chan_free(-1), -1);
+        let ch = izel_sync_chan_new();
+        assert!(ch >= 0);
+        let _ = izel_sync_chan_recv(ch, 1);
+        assert_eq!(izel_sync_chan_send(ch, 1234), 0);
+        assert_eq!(izel_sync_chan_recv(ch, 100), 1234);
+        assert_eq!(izel_sync_chan_free(ch), 0);
+
+        // --- Net TCP shims ---
+        let c_bind = CString::new("127.0.0.1:0").unwrap();
+        let c_host = CString::new("127.0.0.1").unwrap();
+        let c_bad = CString::new("invalid:addr:99999").unwrap();
+        let c_msg = CString::new("ping").unwrap();
+        assert_eq!(izel_net_tcp_listen(ptr::null()), -1);
+        assert_eq!(izel_net_tcp_listen(c_bad.as_ptr()), -1);
+        assert_eq!(izel_net_tcp_local_port(-1), -1);
+        assert_eq!(izel_net_tcp_accept(-1, 10), -1);
+        assert_eq!(izel_net_tcp_connect(ptr::null(), 10), -1);
+        assert_eq!(izel_net_tcp_connect(c_bad.as_ptr(), 10), -1);
+        assert_eq!(izel_net_tcp_connect_port(ptr::null(), 80, 10), -1);
+        assert_eq!(izel_net_tcp_write(-1, c_msg.as_ptr()), -1);
+        assert_eq!(izel_net_tcp_write(0, ptr::null()), -1);
+        assert!(!izel_net_tcp_read(-1, 16, 10).is_null());
+        assert_eq!(izel_net_tcp_close(-1), -1);
+
+        let srv = izel_net_tcp_listen(c_bind.as_ptr());
+        assert!(srv >= 0);
+        let port = izel_net_tcp_local_port(srv);
+        assert!(port > 0);
+        let cli = izel_net_tcp_connect_port(c_host.as_ptr(), port, 1000);
+        assert!(cli >= 0);
+        let acc = izel_net_tcp_accept(srv, 1000);
+        assert!(acc >= 0);
+        assert_eq!(izel_net_tcp_write(cli, c_msg.as_ptr()), 4);
+        let got_ptr = izel_net_tcp_read(acc, 16, 1000);
+        assert!(!got_ptr.is_null());
+        let got = unsafe { CStr::from_ptr(got_ptr).to_string_lossy().into_owned() };
+        assert_eq!(got, "ping");
+        assert_eq!(izel_net_tcp_close(acc), 0);
+        assert_eq!(izel_net_tcp_close(cli), 0);
+        assert_eq!(izel_net_tcp_close(srv), 0);
+
+        // --- Net UDP shims ---
+        assert_eq!(izel_net_udp_bind(ptr::null()), -1);
+        assert_eq!(izel_net_udp_bind(c_bad.as_ptr()), -1);
+        assert_eq!(izel_net_udp_local_port(-1), -1);
+        assert_eq!(
+            izel_net_udp_send_to(-1, c_bind.as_ptr(), c_msg.as_ptr()),
+            -1
+        );
+        assert_eq!(
+            izel_net_udp_send_to_port(-1, ptr::null(), 80, c_msg.as_ptr()),
+            -1
+        );
+        assert!(!izel_net_udp_recv(-1, 16, 10).is_null());
+        assert_eq!(izel_net_udp_close(-1), -1);
+
+        let u1 = izel_net_udp_bind(c_bind.as_ptr());
+        let u2 = izel_net_udp_bind(c_bind.as_ptr());
+        assert!(u1 >= 0 && u2 >= 0);
+        let p2 = izel_net_udp_local_port(u2);
+        assert!(p2 > 0);
+        assert_eq!(
+            izel_net_udp_send_to_port(u1, c_host.as_ptr(), p2, c_msg.as_ptr()),
+            4
+        );
+        let ugot_ptr = izel_net_udp_recv(u2, 16, 1000);
+        assert!(!ugot_ptr.is_null());
+        let ugot = unsafe { CStr::from_ptr(ugot_ptr).to_string_lossy().into_owned() };
+        assert_eq!(ugot, "ping");
+        assert_eq!(izel_net_udp_close(u1), 0);
+        assert_eq!(izel_net_udp_close(u2), 0);
+    }
+
+    #[test]
+    fn test_v0292_sys_runtime_null_ptrs_missing_handles_and_timeouts() {
+        use std::ffi::CString;
+        let null = std::ptr::null();
+        let bad = CString::new("/nonexistent_izel_v0292_dir/does/not/exist").unwrap();
+        let bad_addr = CString::new("not_a_valid_addr:999999").unwrap();
+        let empty = CString::new("").unwrap();
+        let valid_host = CString::new("127.0.0.1").unwrap();
+        let payload = CString::new("hi").unwrap();
+        let bogus_handle = 999_999;
+
+        // Null pointer guards across FS shims
+        assert_eq!(izel_fs_mkdir_all(null), -1);
+        assert_eq!(izel_fs_mkdir_all(empty.as_ptr()), -1);
+        assert_eq!(izel_fs_remove_dir_all(null), -1);
+        assert_eq!(izel_fs_remove_dir_all(bad.as_ptr()), -1);
+        assert_eq!(izel_fs_rename(null, bad.as_ptr()), -1);
+        assert_eq!(izel_fs_rename(bad.as_ptr(), null), -1);
+        assert_eq!(izel_fs_rename(bad.as_ptr(), empty.as_ptr()), -1);
+        assert_eq!(izel_fs_copy(null, bad.as_ptr()), -1);
+        assert_eq!(izel_fs_copy(bad.as_ptr(), null), -1);
+        assert_eq!(izel_fs_copy(bad.as_ptr(), empty.as_ptr()), -1);
+        assert_eq!(izel_fs_file_size(null), -1);
+        assert_eq!(izel_fs_file_size(bad.as_ptr()), -1);
+        assert_eq!(izel_fs_is_dir(null), 0);
+        assert_eq!(izel_fs_is_file(null), 0);
+        assert_eq!(izel_fs_mtime_secs(null), -1);
+        assert_eq!(izel_fs_mtime_secs(bad.as_ptr()), -1);
+
+        // Null / invalid address / missing handle guards across Net TCP & UDP shims
+        assert_eq!(izel_net_tcp_listen(null), -1);
+        assert_eq!(izel_net_tcp_listen(bad_addr.as_ptr()), -1);
+        assert_eq!(izel_net_tcp_local_port(bogus_handle), -1);
+        assert_eq!(izel_net_tcp_accept(bogus_handle, 1), -1);
+        assert_eq!(izel_net_tcp_connect(null, 5), -1);
+        assert_eq!(izel_net_tcp_connect(bad_addr.as_ptr(), 5), -1);
+        assert_eq!(izel_net_tcp_connect_port(null, 80, 5), -1);
+        assert_eq!(izel_net_tcp_connect_port(bad_addr.as_ptr(), 80, 5), -1);
+        assert_eq!(izel_net_tcp_write(bogus_handle, payload.as_ptr()), -1);
+        assert_eq!(izel_net_tcp_write(bogus_handle, null), -1);
+        let _ = izel_net_tcp_read(bogus_handle, 16, 1);
+        assert_eq!(izel_net_tcp_close(bogus_handle), -1);
+
+        assert_eq!(izel_net_udp_bind(null), -1);
+        assert_eq!(izel_net_udp_bind(bad_addr.as_ptr()), -1);
+        assert_eq!(izel_net_udp_local_port(bogus_handle), -1);
+        assert_eq!(
+            izel_net_udp_send_to(bogus_handle, null, payload.as_ptr()),
+            -1
+        );
+        assert_eq!(
+            izel_net_udp_send_to(bogus_handle, bad_addr.as_ptr(), null),
+            -1
+        );
+        assert_eq!(
+            izel_net_udp_send_to(bogus_handle, bad_addr.as_ptr(), payload.as_ptr()),
+            -1
+        );
+        assert_eq!(
+            izel_net_udp_send_to_port(bogus_handle, null, 9999, payload.as_ptr()),
+            -1
+        );
+        assert_eq!(
+            izel_net_udp_send_to_port(bogus_handle, valid_host.as_ptr(), 9999, null),
+            -1
+        );
+        assert_eq!(
+            izel_net_udp_send_to_port(bogus_handle, valid_host.as_ptr(), 9999, payload.as_ptr()),
+            -1
+        );
+        let _ = izel_net_udp_recv(bogus_handle, 16, 1);
+        assert_eq!(izel_net_udp_close(bogus_handle), -1);
+
+        // Real TCP listener accept timeout (covers WouldBlock + deadline loop lines 405-412!)
+        let bind_addr = CString::new("127.0.0.1:0").unwrap();
+        let lh = izel_net_tcp_listen(bind_addr.as_ptr());
+        assert!(lh > 0);
+        assert_eq!(izel_net_tcp_accept(lh, 10), -1);
+        assert_eq!(izel_net_tcp_close(lh), 0);
+
+        // Missing-handle guards across Sync Atomic, Mutex, Channel & Thread shims
+        assert_eq!(izel_sync_atomic_load(bogus_handle), 0);
+        assert_eq!(izel_sync_atomic_store(bogus_handle, 1), -1);
+        assert_eq!(izel_sync_atomic_fetch_add(bogus_handle, 1), 0);
+        assert_eq!(izel_sync_atomic_cas(bogus_handle, 0, 1), -1);
+        assert_eq!(izel_sync_atomic_free(bogus_handle), -1);
+        assert_eq!(izel_sync_mutex_get(bogus_handle), 0);
+        assert_eq!(izel_sync_mutex_set(bogus_handle, 1), -1);
+        assert_eq!(izel_sync_mutex_add(bogus_handle, 1), 0);
+        assert_eq!(izel_sync_mutex_free(bogus_handle), -1);
+        assert_eq!(izel_sync_chan_send(bogus_handle, 1), -1);
+        let _ = izel_sync_chan_recv(bogus_handle, 1);
+        assert_eq!(izel_sync_chan_free(bogus_handle), -1);
+        assert_eq!(izel_thread_spawn_add(bogus_handle, 1, 1), -1);
+    }
+
+    #[test]
+    fn test_v0292_sys_runtime_empty_strings_invalid_ports_and_refused_connect() {
+        let empty = std::ffi::CString::new("").unwrap();
+        let ep = empty.as_ptr();
+        assert_eq!(izel_fs_file_size(ep), -1);
+        assert_eq!(izel_fs_is_dir(ep), 0);
+        assert_eq!(izel_fs_is_file(ep), 0);
+        assert_eq!(izel_fs_mtime_secs(ep), -1);
+        assert_eq!(izel_fs_mkdir_all(ep), -1);
+        assert_eq!(izel_fs_remove_dir_all(ep), -1);
+        assert_eq!(izel_fs_rename(ep, ep), -1);
+        assert_eq!(izel_fs_copy(ep, ep), -1);
+        assert_eq!(izel_net_tcp_listen(ep), -1);
+        assert_eq!(izel_net_tcp_connect(ep, 10), -1);
+        assert_eq!(izel_net_udp_bind(ep), -1);
+
+        let host = std::ffi::CString::new("127.0.0.1").unwrap();
+        assert_eq!(izel_net_tcp_connect_port(host.as_ptr(), 0, 10), -1);
+        assert_eq!(izel_net_tcp_connect_port(host.as_ptr(), 70000, 10), -1);
+        assert_eq!(izel_net_udp_send_to_port(1, host.as_ptr(), 0, ep), -1);
+        let refused = std::ffi::CString::new("127.0.0.1:1").unwrap();
+        assert_eq!(izel_net_tcp_connect(refused.as_ptr(), 50), -1);
+        assert_eq!(izel_net_tcp_connect_port(host.as_ptr(), 1, 50), -1);
+
+        let missing = std::ffi::CString::new("/tmp/izel_nonexistent_v0292_xyz").unwrap();
+        let mp = missing.as_ptr();
+        assert_eq!(izel_fs_rename(mp, mp), -1);
+        assert_eq!(izel_fs_copy(mp, mp), -1);
+        assert_eq!(izel_fs_remove_dir_all(mp), -1);
+        assert_eq!(izel_fs_file_size(mp), -1);
+        assert_eq!(izel_fs_mtime_secs(mp), -1);
+    }
+
+    #[test]
+    fn test_v0292_sys_runtime_blocking_timeouts_and_remove_guards() {
+        use std::ffi::CString;
+
+        // is_safe_remove_target guards: no normal components ("/") and cwd canonical match
+        let root_c = CString::new("/").unwrap();
+        assert_eq!(izel_fs_remove_dir_all(root_c.as_ptr()), -1);
+        if let Ok(cwd) = std::env::current_dir() {
+            if let Ok(cwd_c) = CString::new(cwd.to_string_lossy().as_ref()) {
+                assert_eq!(izel_fs_remove_dir_all(cwd_c.as_ptr()), -1);
+            }
+        }
+
+        // TCP blocking accept (timeout_ms = 0), default connect timeout (timeout_ms = 0),
+        // blocking read (timeout_ms = 0), and timed-out read (Err branch)
+        let bind_addr = CString::new("127.0.0.1:0").unwrap();
+        let listener_h = izel_net_tcp_listen(bind_addr.as_ptr());
+        assert!(listener_h > 0);
+        let port = izel_net_tcp_local_port(listener_h);
+        assert!(port > 0);
+
+        let connect_addr = CString::new(format!("127.0.0.1:{port}")).unwrap();
+        let t = std::thread::spawn(move || {
+            let client_h = izel_net_tcp_connect(connect_addr.as_ptr(), 0);
+            assert!(client_h > 0);
+            let msg = CString::new("hi").unwrap();
+            assert_eq!(izel_net_tcp_write(client_h, msg.as_ptr()), 2);
+            // Keep open briefly so server can hit read timeout after reading "hi"
+            std::thread::sleep(std::time::Duration::from_millis(60));
+            izel_net_tcp_close(client_h);
+        });
+
+        let srv_h = izel_net_tcp_accept(listener_h, 0);
+        assert!(srv_h > 0);
+        // Blocking read (timeout_ms = 0 -> None timeout)
+        let got_ptr = izel_net_tcp_read(srv_h, 16, 0);
+        assert!(!got_ptr.is_null());
+        // Short timeout read while peer is sleeping -> hits Err(WouldBlock/TimedOut)
+        let timeout_ptr = izel_net_tcp_read(srv_h, 16, 10);
+        assert!(!timeout_ptr.is_null());
+        t.join().unwrap();
+        izel_net_tcp_close(srv_h);
+        izel_net_tcp_close(listener_h);
+
+        // UDP empty addr, invalid addr, blocking recv (timeout_ms = 0), and timed-out recv
+        let u1 = izel_net_udp_bind(bind_addr.as_ptr());
+        assert!(u1 > 0);
+        let u1_port = izel_net_udp_local_port(u1);
+        let empty_c = CString::new("").unwrap();
+        let payload_c = CString::new("ping").unwrap();
+        assert_eq!(
+            izel_net_udp_send_to(u1, empty_c.as_ptr(), payload_c.as_ptr()),
+            -1
+        );
+        let bad_addr_c = CString::new("not-a-valid-socket-addr").unwrap();
+        assert_eq!(
+            izel_net_udp_send_to(u1, bad_addr_c.as_ptr(), payload_c.as_ptr()),
+            -1
+        );
+
+        // Send to self, then blocking recv (timeout_ms = 0)
+        let self_addr_c = CString::new(format!("127.0.0.1:{u1_port}")).unwrap();
+        assert_eq!(
+            izel_net_udp_send_to(u1, self_addr_c.as_ptr(), payload_c.as_ptr()),
+            4
+        );
+        let u_got = izel_net_udp_recv(u1, 16, 0);
+        assert!(!u_got.is_null());
+        // Now recv with short timeout -> hits Err(WouldBlock/TimedOut)
+        let u_to = izel_net_udp_recv(u1, 16, 10);
+        assert!(!u_to.is_null());
+        izel_net_udp_close(u1);
+    }
+}

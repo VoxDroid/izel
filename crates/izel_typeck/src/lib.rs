@@ -8740,4 +8740,146 @@ mod tests {
             "expected proof-mode witness rejection on struct literal field outside proof mode"
         );
     }
+
+    #[test]
+    fn test_v0292_typeck_diagnostics_zone_alloc_and_pointer_slice_index() {
+        let src = r#"
+forge bad_ops(s: &[int]) -> int {
+    let cmp_err = 1 < true
+    let neg_err = -true
+    let not_err = !123
+    let deref_err = *123
+    let elem = s[0]
+    given 42 {
+        let a = elem
+    }
+    while 42 {
+        let b = 1
+    }
+    zone z {
+        let p = z.alloc(42)
+    }
+    give true
+}
+"#;
+        let mut lexer = izel_lexer::Lexer::new(src, izel_span::SourceId(0));
+        let mut tokens = Vec::new();
+        loop {
+            let t = lexer.next_token();
+            let eof = t.kind == izel_lexer::TokenKind::Eof;
+            tokens.push(t);
+            if eof {
+                break;
+            }
+        }
+        let cst = izel_parser::Parser::new(tokens, src.to_string()).parse_source_file();
+        let mut resolver = izel_resolve::Resolver::new(None);
+        resolver.resolve_source_file(&cst, src);
+        let ast = izel_ast_lower::Lowerer::new(src).lower_module(&cst);
+        let mut tc = TypeChecker::with_builtins();
+        tc.span_to_def = resolver.def_ids.clone();
+        tc.check_ast(&ast);
+        assert!(
+            tc.diagnostics.len() >= 5,
+            "expected multiple type errors, got {}",
+            tc.diagnostics.len()
+        );
+    }
+
+    #[test]
+    fn test_v0292_typeck_var_neg_deref_prims_and_derived_weave() {
+        let src = r#"
+@derive(Clone)
+shape Boxed { x: i16, y: i128, z: u128 }
+
+forge use_clone<T: Clone>(v: T) -> T { give v }
+
+forge main() {
+    let f = bind(x, p) {
+        let a = -x
+        let b = *p
+        give a
+    }
+    let bx = Boxed { x: 1, y: 2, z: 3 }
+    let _ = use_clone(bx)
+}
+"#;
+        let mut lexer = izel_lexer::Lexer::new(src, izel_span::SourceId(0));
+        let mut tokens = Vec::new();
+        loop {
+            let t = lexer.next_token();
+            let eof = t.kind == izel_lexer::TokenKind::Eof;
+            tokens.push(t);
+            if eof {
+                break;
+            }
+        }
+        let cst = izel_parser::Parser::new(tokens, src.to_string()).parse_source_file();
+        let mut resolver = izel_resolve::Resolver::new(None);
+        resolver.resolve_source_file(&cst, src);
+        let ast = izel_ast_lower::Lowerer::new(src).lower_module(&cst);
+        let mut tc = TypeChecker::with_builtins();
+        tc.span_to_def = resolver.def_ids.clone();
+        tc.check_ast(&ast);
+
+        // Also test Type::Prim(None) unifying with Pointer and prune(Witness)
+        let ptr_ty = Type::Pointer(Box::new(Type::Prim(PrimType::I8)), false, Lifetime::Static);
+        assert!(tc.unify(&Type::Prim(PrimType::None), &ptr_ty));
+        let w = Type::Witness(Box::new(Type::Prim(PrimType::I32)));
+        assert_eq!(tc.prune(&w), w);
+    }
+
+    #[test]
+    fn test_v0292_typeck_unary_var_deref_indirect_call_and_method_target_names() {
+        let mut tc = TypeChecker::with_builtins();
+        let sp = izel_span::Span::dummy();
+
+        // Unary Neg on Type::Var (L2334-2335) & Unary Deref on Type::Error and Type::Var (L2366-2377)
+        let v_neg = tc.new_var();
+        let v_deref = tc.new_var();
+        tc.define("v_neg".into(), v_neg);
+        tc.define("v_deref".into(), v_deref);
+        tc.define("v_err".into(), Type::Error);
+
+        let _ = tc.infer_expr(&ast::Expr::Unary(
+            ast::UnaryOp::Neg,
+            Box::new(ast::Expr::Ident("v_neg".into(), sp)),
+        ));
+        let _ = tc.infer_expr(&ast::Expr::Unary(
+            ast::UnaryOp::Deref,
+            Box::new(ast::Expr::Ident("v_deref".into(), sp)),
+        ));
+        let _ = tc.infer_expr(&ast::Expr::Unary(
+            ast::UnaryOp::Deref,
+            Box::new(ast::Expr::Ident("v_err".into(), sp)),
+        ));
+
+        // Indirect Call where callee is Bind expression (L2602)
+        let indirect = ast::Expr::Call(
+            Box::new(ast::Expr::Bind {
+                params: vec![],
+                body: Box::new(ast::Expr::Literal(ast::Literal::Int(1))),
+            }),
+            vec![],
+        );
+        let _ = tc.infer_expr(&indirect);
+
+        // method_target_name on Adt, Pointer, Slice (L2873-2875)
+        let adt_id = izel_resolve::DefId(99901);
+        tc.adt_names.insert(adt_id, "MyShape".into());
+        assert_eq!(
+            tc.method_target_name(&Type::Adt(adt_id)),
+            Some("MyShape".into())
+        );
+        let ptr_ty = Type::Pointer(
+            Box::new(Type::Adt(adt_id)),
+            false,
+            type_system::Lifetime::Anonymous(0),
+        );
+        assert_eq!(tc.method_target_name(&ptr_ty), Some("MyShape".into()));
+        assert_eq!(
+            tc.method_target_name(&Type::Slice(Box::new(Type::Prim(PrimType::I32)))),
+            Some("slice".into())
+        );
+    }
 }

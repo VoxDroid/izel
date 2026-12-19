@@ -1028,4 +1028,73 @@ mod tests {
         print_cst(&node, 0);
         print_cst(&leaf, 1);
     }
+
+    #[test]
+    fn test_v0292_driver_incremental_helpers_and_json_escape() {
+        use clap::Parser;
+        use std::path::Path;
+        let opts = crate::SessionOptions::parse_from(["izelc", "sample.iz"]);
+        let sess = crate::Session::new(opts);
+        assert_eq!(crate::incremental_emit_label(&sess, Some("obj")), None);
+
+        let inc_opts = crate::SessionOptions::parse_from(["izelc", "--incremental", "sample.iz"]);
+        let inc_sess = crate::Session::new(inc_opts);
+        assert_eq!(
+            crate::incremental_emit_label(&inc_sess, Some("obj")),
+            Some("obj")
+        );
+        assert_eq!(
+            crate::incremental_emit_label(&inc_sess, Some("asm")),
+            Some("asm")
+        );
+        assert_eq!(
+            crate::incremental_emit_label(&inc_sess, Some("bin")),
+            Some("bin")
+        );
+        assert_eq!(
+            crate::incremental_emit_label(&inc_sess, Some("mir")),
+            Some("mir")
+        );
+        assert_eq!(
+            crate::incremental_emit_label(&inc_sess, Some("llvm-ir")),
+            Some("llvm")
+        );
+        assert_eq!(crate::incremental_emit_label(&inc_sess, None), Some("llvm"));
+        assert_eq!(
+            crate::incremental_emit_label(&inc_sess, Some("unknown")),
+            None
+        );
+
+        let out_opts = crate::SessionOptions::parse_from([
+            "izelc",
+            "--incremental",
+            "-o",
+            "/tmp/out_bin",
+            "sample.iz",
+        ]);
+        let out_sess = crate::Session::new(out_opts);
+        assert_eq!(crate::incremental_emit_label(&out_sess, None), Some("bin"));
+
+        let inp = Path::new("/tmp/sample.iz");
+        assert_eq!(
+            crate::incremental_output_path(&inc_sess, inp, "obj"),
+            Some(std::path::PathBuf::from("/tmp/sample.o"))
+        );
+        assert_eq!(
+            crate::incremental_output_path(&inc_sess, inp, "asm"),
+            Some(std::path::PathBuf::from("/tmp/sample.s"))
+        );
+        assert_eq!(
+            crate::incremental_output_path(&inc_sess, inp, "bin"),
+            Some(std::path::PathBuf::from("/tmp/sample"))
+        );
+        assert_eq!(crate::incremental_output_path(&inc_sess, inp, "mir"), None);
+        assert_eq!(
+            crate::incremental_output_path(&inc_sess, inp, "other"),
+            None
+        );
+
+        let esc = crate::json_escape("\\\"\n\r\t\x01ok");
+        assert_eq!(esc, "\\\\\\\"\\n\\r\\t\\u0001ok");
+    }
 }

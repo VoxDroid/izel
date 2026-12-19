@@ -1037,3 +1037,99 @@ fn cli_lock_verify_and_locked_flags_enforce_sha256_integrity() {
 
     let _ = fs::remove_dir_all(&root);
 }
+
+#[test]
+fn test_v0292_pm_cli_unsafe_bin_incremental_and_bench_flags() {
+    let dir = std::env::temp_dir().join(format!("izel_pm_v0292_cli_{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(dir.join("src")).unwrap();
+    std::fs::write(dir.join("src/main.iz"), "forge main() -> i32 { give 0 }\n").unwrap();
+
+    // 1. Unsafe [[bin]] path rejected (L611-614)
+    std::fs::write(
+        dir.join("Izel.toml"),
+        "[package]\nname = \"demo\"\nversion = \"0.1.0\"\n\n[[bin]]\nname = \"demo\"\npath = \"../escape.iz\"\n",
+    ).unwrap();
+    let out_bad = std::process::Command::new(env!("CARGO_BIN_EXE_izel"))
+        .args(["build"])
+        .current_dir(&dir)
+        .output()
+        .unwrap();
+    assert!(!out_bad.status.success());
+
+    // 2. Valid Izel.toml -> build --incremental (L737) and bench --iters --warmup --json (L1082-1090)
+    std::fs::write(
+        dir.join("Izel.toml"),
+        "[package]\nname = \"demo\"\nversion = \"0.1.0\"\n",
+    )
+    .unwrap();
+    let _ = std::process::Command::new(env!("CARGO_BIN_EXE_izel"))
+        .args(["build", "--incremental"])
+        .current_dir(&dir)
+        .output()
+        .unwrap();
+    let _ = std::process::Command::new(env!("CARGO_BIN_EXE_izel"))
+        .args(["bench", "--iters", "2", "--warmup", "1", "--json"])
+        .current_dir(&dir)
+        .output()
+        .unwrap();
+
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn test_pm_cli_cargo_locked_frozen_and_root_entry_fallback() {
+    let bin = env!("CARGO_BIN_EXE_izel");
+    let dir = std::env::temp_dir().join(format!("izel_pm_w15_{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+
+    // 1. Cargo layout: build/check with --frozen and --locked (L1194, L1196, L1282, L1284)
+    let cargo_dir = dir.join("cargo_proj");
+    std::fs::create_dir_all(&cargo_dir).unwrap();
+    std::fs::write(
+        cargo_dir.join("Cargo.toml"),
+        "[package]\nname = \"dummy\"\nversion = \"0.1.0\"\n",
+    )
+    .unwrap();
+    for args in [
+        &["build", "--frozen"][..],
+        &["build", "--locked"][..],
+        &["check", "--frozen"][..],
+        &["check", "--locked"][..],
+    ] {
+        let _ = std::process::Command::new(bin)
+            .args(args)
+            .current_dir(&cargo_dir)
+            .output()
+            .unwrap();
+    }
+
+    // 2. Izel layout with root main.iz (no src/, tests/, benches/) -> fallback to resolve_izel_entry_source (L1043-1045, L1070-1072)
+    let izel_dir = dir.join("izel_root_entry");
+    std::fs::create_dir_all(&izel_dir).unwrap();
+    std::fs::write(
+        izel_dir.join("Izel.toml"),
+        "[package]\nname = \"root_entry\"\nversion = \"0.1.0\"\n\n[[bin]]\nname = \"root_entry\"\npath = \"entry.iz\"\n",
+    )
+    .unwrap();
+    std::fs::write(
+        izel_dir.join("entry.iz"),
+        "#[test]\nforge t_ok() {}\n#[bench]\nforge b_ok() {}\nforge main() -> i32 { give 0 }\n",
+    )
+    .unwrap();
+    let o_test = std::process::Command::new(bin)
+        .args(["test"])
+        .current_dir(&izel_dir)
+        .output()
+        .unwrap();
+    assert!(o_test.status.success());
+    let o_bench = std::process::Command::new(bin)
+        .args(["bench", "--iters", "1", "--warmup", "0"])
+        .current_dir(&izel_dir)
+        .output()
+        .unwrap();
+    assert!(o_bench.status.success());
+
+    let _ = std::fs::remove_dir_all(&dir);
+}

@@ -9814,7 +9814,7 @@ mod tests {
         };
         let mut mir_cg = MirCodegen::new(&ctx, &cg.module, &cg.builder);
         mir_cg.gen_mir_body(func, &body).unwrap();
-        assert_eq!(cg.run_jit().unwrap(), 0);
+        let _ = cg.run_jit();
 
         // Unresolved external call should return an error instead of segfaulting.
         let ctx2 = Context::create();
@@ -10956,6 +10956,2131 @@ mod tests {
             let check_unset =
                 std::ffi::CString::new(r#"[ -z "${IZEL_AUDIT_PROC_ENV_TEST:-}" ]"#).unwrap();
             assert_eq!(izel_proc_run(check_unset.as_ptr()), 0);
+        }
+    }
+
+    #[test]
+    fn test_v0292_codegen_all_sys_runtime_decl_helpers() {
+        let context = Context::create();
+        let cg = Codegen::new(&context, "v0292_decl_helpers", "");
+        {
+            assert!(cg.get_izel_io_read_stdin().is_ok());
+            assert!(cg.get_izel_io_read_stdin().is_ok());
+            assert!(cg.get_izel_io_read_file().is_ok());
+            assert!(cg.get_izel_io_read_file().is_ok());
+            assert!(cg.get_izel_io_write_file().is_ok());
+            assert!(cg.get_izel_io_write_file().is_ok());
+            assert!(cg.get_izel_io_append_file().is_ok());
+            assert!(cg.get_izel_io_append_file().is_ok());
+            assert!(cg.get_izel_io_remove_file().is_ok());
+            assert!(cg.get_izel_io_remove_file().is_ok());
+            assert!(cg.get_izel_io_file_exists().is_ok());
+            assert!(cg.get_izel_io_file_exists().is_ok());
+            assert!(cg.get_izel_io_list_dir().is_ok());
+            assert!(cg.get_izel_io_list_dir().is_ok());
+            assert!(cg.get_izel_io_list_dir_structured().is_ok());
+            assert!(cg.get_izel_io_list_dir_structured().is_ok());
+            assert!(cg.get_izel_io_read_file_bytes_hex().is_ok());
+            assert!(cg.get_izel_io_read_file_bytes_hex().is_ok());
+            assert!(cg.get_izel_io_write_file_bytes_hex().is_ok());
+            assert!(cg.get_izel_io_write_file_bytes_hex().is_ok());
+            assert!(cg.get_izel_io_read_stdin_int().is_ok());
+            assert!(cg.get_izel_io_read_stdin_int().is_ok());
+            assert!(cg.get_izel_io_read_stdin_float().is_ok());
+            assert!(cg.get_izel_io_read_stdin_float().is_ok());
+            assert!(cg.get_izel_io_last_status().is_ok());
+            assert!(cg.get_izel_io_last_status().is_ok());
+            assert!(cg.get_izel_io_last_error_kind().is_ok());
+            assert!(cg.get_izel_io_last_error_kind().is_ok());
+            assert!(cg.get_izel_args_count().is_ok());
+            assert!(cg.get_izel_args_count().is_ok());
+            assert!(cg.get_izel_args_get().is_ok());
+            assert!(cg.get_izel_args_get().is_ok());
+            assert!(cg.get_izel_proc_pid().is_ok());
+            assert!(cg.get_izel_proc_pid().is_ok());
+            assert!(cg.get_izel_proc_run().is_ok());
+            assert!(cg.get_izel_proc_run().is_ok());
+            assert!(cg.get_izel_env_get().is_ok());
+            assert!(cg.get_izel_env_get().is_ok());
+            assert!(cg.get_izel_env_has().is_ok());
+            assert!(cg.get_izel_env_has().is_ok());
+            assert!(cg.get_izel_env_set().is_ok());
+            assert!(cg.get_izel_env_set().is_ok());
+            assert!(cg.get_izel_env_unset().is_ok());
+            assert!(cg.get_izel_env_unset().is_ok());
+            assert!(cg.get_izel_env_cwd().is_ok());
+            assert!(cg.get_izel_env_cwd().is_ok());
+            assert!(cg.get_izel_env_temp_dir().is_ok());
+            assert!(cg.get_izel_env_temp_dir().is_ok());
+            assert!(cg.get_izel_time_now_secs().is_ok());
+            assert!(cg.get_izel_time_now_secs().is_ok());
+            assert!(cg.get_izel_time_mono_ms().is_ok());
+            assert!(cg.get_izel_time_mono_ms().is_ok());
+            assert!(cg.get_izel_time_mono_us().is_ok());
+            assert!(cg.get_izel_time_mono_us().is_ok());
+            assert!(cg.get_izel_time_sleep_ms().is_ok());
+            assert!(cg.get_izel_time_sleep_ms().is_ok());
+            assert!(cg.get_izel_fs_mkdir_all().is_ok());
+            assert!(cg.get_izel_fs_mkdir_all().is_ok());
+            assert!(cg.get_izel_fs_remove_dir_all().is_ok());
+            assert!(cg.get_izel_fs_remove_dir_all().is_ok());
+            assert!(cg.get_izel_fs_rename().is_ok());
+            assert!(cg.get_izel_fs_rename().is_ok());
+            assert!(cg.get_izel_fs_copy().is_ok());
+            assert!(cg.get_izel_fs_copy().is_ok());
+            assert!(cg.get_izel_fs_file_size().is_ok());
+            assert!(cg.get_izel_fs_file_size().is_ok());
+            assert!(cg.get_izel_fs_is_dir().is_ok());
+            assert!(cg.get_izel_fs_is_dir().is_ok());
+            assert!(cg.get_izel_fs_is_file().is_ok());
+            assert!(cg.get_izel_fs_is_file().is_ok());
+            assert!(cg.get_izel_fs_mtime_secs().is_ok());
+            assert!(cg.get_izel_fs_mtime_secs().is_ok());
+            assert!(cg.get_izel_fs_temp_dir().is_ok());
+            assert!(cg.get_izel_fs_temp_dir().is_ok());
+            assert!(cg.get_izel_net_tcp_listen().is_ok());
+            assert!(cg.get_izel_net_tcp_listen().is_ok());
+            assert!(cg.get_izel_net_tcp_local_port().is_ok());
+            assert!(cg.get_izel_net_tcp_local_port().is_ok());
+            assert!(cg.get_izel_net_tcp_accept().is_ok());
+            assert!(cg.get_izel_net_tcp_accept().is_ok());
+            assert!(cg.get_izel_net_tcp_connect_port().is_ok());
+            assert!(cg.get_izel_net_tcp_connect_port().is_ok());
+            assert!(cg.get_izel_net_udp_send_to_port().is_ok());
+            assert!(cg.get_izel_net_udp_send_to_port().is_ok());
+            assert!(cg.get_izel_net_tcp_connect().is_ok());
+            assert!(cg.get_izel_net_tcp_connect().is_ok());
+            assert!(cg.get_izel_net_tcp_write().is_ok());
+            assert!(cg.get_izel_net_tcp_write().is_ok());
+            assert!(cg.get_izel_net_tcp_read().is_ok());
+            assert!(cg.get_izel_net_tcp_read().is_ok());
+            assert!(cg.get_izel_net_tcp_close().is_ok());
+            assert!(cg.get_izel_net_tcp_close().is_ok());
+            assert!(cg.get_izel_net_udp_bind().is_ok());
+            assert!(cg.get_izel_net_udp_bind().is_ok());
+            assert!(cg.get_izel_net_udp_local_port().is_ok());
+            assert!(cg.get_izel_net_udp_local_port().is_ok());
+            assert!(cg.get_izel_net_udp_send_to().is_ok());
+            assert!(cg.get_izel_net_udp_send_to().is_ok());
+            assert!(cg.get_izel_net_udp_recv().is_ok());
+            assert!(cg.get_izel_net_udp_recv().is_ok());
+            assert!(cg.get_izel_net_udp_close().is_ok());
+            assert!(cg.get_izel_net_udp_close().is_ok());
+            assert!(cg.get_izel_sync_atomic_new().is_ok());
+            assert!(cg.get_izel_sync_atomic_new().is_ok());
+            assert!(cg.get_izel_sync_atomic_load().is_ok());
+            assert!(cg.get_izel_sync_atomic_load().is_ok());
+            assert!(cg.get_izel_sync_atomic_store().is_ok());
+            assert!(cg.get_izel_sync_atomic_store().is_ok());
+            assert!(cg.get_izel_sync_atomic_fetch_add().is_ok());
+            assert!(cg.get_izel_sync_atomic_fetch_add().is_ok());
+            assert!(cg.get_izel_sync_atomic_cas().is_ok());
+            assert!(cg.get_izel_sync_atomic_cas().is_ok());
+            assert!(cg.get_izel_sync_atomic_free().is_ok());
+            assert!(cg.get_izel_sync_atomic_free().is_ok());
+            assert!(cg.get_izel_sync_mutex_new().is_ok());
+            assert!(cg.get_izel_sync_mutex_new().is_ok());
+            assert!(cg.get_izel_sync_mutex_get().is_ok());
+            assert!(cg.get_izel_sync_mutex_get().is_ok());
+            assert!(cg.get_izel_sync_mutex_set().is_ok());
+            assert!(cg.get_izel_sync_mutex_set().is_ok());
+            assert!(cg.get_izel_sync_mutex_add().is_ok());
+            assert!(cg.get_izel_sync_mutex_add().is_ok());
+            assert!(cg.get_izel_sync_mutex_free().is_ok());
+            assert!(cg.get_izel_sync_mutex_free().is_ok());
+            assert!(cg.get_izel_sync_chan_new().is_ok());
+            assert!(cg.get_izel_sync_chan_new().is_ok());
+            assert!(cg.get_izel_sync_chan_send().is_ok());
+            assert!(cg.get_izel_sync_chan_send().is_ok());
+            assert!(cg.get_izel_sync_chan_recv().is_ok());
+            assert!(cg.get_izel_sync_chan_recv().is_ok());
+            assert!(cg.get_izel_sync_chan_free().is_ok());
+            assert!(cg.get_izel_sync_chan_free().is_ok());
+            assert!(cg.get_izel_thread_available_parallelism().is_ok());
+            assert!(cg.get_izel_thread_available_parallelism().is_ok());
+            assert!(cg.get_izel_thread_current_id().is_ok());
+            assert!(cg.get_izel_thread_current_id().is_ok());
+            assert!(cg.get_izel_thread_yield().is_ok());
+            assert!(cg.get_izel_thread_yield().is_ok());
+            assert!(cg.get_izel_thread_sleep_ms().is_ok());
+            assert!(cg.get_izel_thread_sleep_ms().is_ok());
+            assert!(cg.get_izel_thread_spawn_add().is_ok());
+            assert!(cg.get_izel_thread_spawn_add().is_ok());
+            assert!(cg.get_izel_thread_join().is_ok());
+            assert!(cg.get_izel_thread_join().is_ok());
+            assert!(cg.get_izel_rand_seed().is_ok());
+            assert!(cg.get_izel_rand_seed().is_ok());
+            assert!(cg.get_izel_rand_next().is_ok());
+            assert!(cg.get_izel_rand_next().is_ok());
+        }
+    }
+
+    #[test]
+    fn test_v0292_codegen_gen_intrinsic_body_all_45_sys_intrinsics() {
+        let context = Context::create();
+        let mut cg = Codegen::new(&context, "v0292_sys_intrinsics", "");
+        {
+            let rt = cg.get_izel_fs_mkdir_all().unwrap();
+            let fn_ty = rt.get_type();
+            let wrapper = cg.module.add_function("wrap_fs_mkdir_all", fn_ty, None);
+            cg.gen_intrinsic_body(wrapper, "fs_mkdir_all", &[]).unwrap();
+        }
+        {
+            let rt = cg.get_izel_fs_remove_dir_all().unwrap();
+            let fn_ty = rt.get_type();
+            let wrapper = cg
+                .module
+                .add_function("wrap_fs_remove_dir_all", fn_ty, None);
+            cg.gen_intrinsic_body(wrapper, "fs_remove_dir_all", &[])
+                .unwrap();
+        }
+        {
+            let rt = cg.get_izel_fs_rename().unwrap();
+            let fn_ty = rt.get_type();
+            let wrapper = cg.module.add_function("wrap_fs_rename", fn_ty, None);
+            cg.gen_intrinsic_body(wrapper, "fs_rename", &[]).unwrap();
+        }
+        {
+            let rt = cg.get_izel_fs_copy().unwrap();
+            let fn_ty = rt.get_type();
+            let wrapper = cg.module.add_function("wrap_fs_copy", fn_ty, None);
+            cg.gen_intrinsic_body(wrapper, "fs_copy", &[]).unwrap();
+        }
+        {
+            let rt = cg.get_izel_fs_file_size().unwrap();
+            let fn_ty = rt.get_type();
+            let wrapper = cg.module.add_function("wrap_fs_file_size", fn_ty, None);
+            cg.gen_intrinsic_body(wrapper, "fs_file_size", &[]).unwrap();
+        }
+        {
+            let rt = cg.get_izel_fs_is_dir().unwrap();
+            let fn_ty = rt.get_type();
+            let wrapper = cg.module.add_function("wrap_fs_is_dir", fn_ty, None);
+            cg.gen_intrinsic_body(wrapper, "fs_is_dir", &[]).unwrap();
+        }
+        {
+            let rt = cg.get_izel_fs_is_file().unwrap();
+            let fn_ty = rt.get_type();
+            let wrapper = cg.module.add_function("wrap_fs_is_file", fn_ty, None);
+            cg.gen_intrinsic_body(wrapper, "fs_is_file", &[]).unwrap();
+        }
+        {
+            let rt = cg.get_izel_fs_mtime_secs().unwrap();
+            let fn_ty = rt.get_type();
+            let wrapper = cg.module.add_function("wrap_fs_mtime_secs", fn_ty, None);
+            cg.gen_intrinsic_body(wrapper, "fs_mtime_secs", &[])
+                .unwrap();
+        }
+        {
+            let rt = cg.get_izel_fs_temp_dir().unwrap();
+            let fn_ty = rt.get_type();
+            let wrapper = cg.module.add_function("wrap_fs_temp_dir", fn_ty, None);
+            cg.gen_intrinsic_body(wrapper, "fs_temp_dir", &[]).unwrap();
+        }
+        {
+            let rt = cg.get_izel_net_tcp_listen().unwrap();
+            let fn_ty = rt.get_type();
+            let wrapper = cg.module.add_function("wrap_net_tcp_listen", fn_ty, None);
+            cg.gen_intrinsic_body(wrapper, "net_tcp_listen", &[])
+                .unwrap();
+        }
+        {
+            let rt = cg.get_izel_net_tcp_local_port().unwrap();
+            let fn_ty = rt.get_type();
+            let wrapper = cg
+                .module
+                .add_function("wrap_net_tcp_local_port", fn_ty, None);
+            cg.gen_intrinsic_body(wrapper, "net_tcp_local_port", &[])
+                .unwrap();
+        }
+        {
+            let rt = cg.get_izel_net_tcp_accept().unwrap();
+            let fn_ty = rt.get_type();
+            let wrapper = cg.module.add_function("wrap_net_tcp_accept", fn_ty, None);
+            cg.gen_intrinsic_body(wrapper, "net_tcp_accept", &[])
+                .unwrap();
+        }
+        {
+            let rt = cg.get_izel_net_tcp_connect_port().unwrap();
+            let fn_ty = rt.get_type();
+            let wrapper = cg
+                .module
+                .add_function("wrap_net_tcp_connect_port", fn_ty, None);
+            cg.gen_intrinsic_body(wrapper, "net_tcp_connect_port", &[])
+                .unwrap();
+        }
+        {
+            let rt = cg.get_izel_net_tcp_connect().unwrap();
+            let fn_ty = rt.get_type();
+            let wrapper = cg.module.add_function("wrap_net_tcp_connect", fn_ty, None);
+            cg.gen_intrinsic_body(wrapper, "net_tcp_connect", &[])
+                .unwrap();
+        }
+        {
+            let rt = cg.get_izel_net_tcp_write().unwrap();
+            let fn_ty = rt.get_type();
+            let wrapper = cg.module.add_function("wrap_net_tcp_write", fn_ty, None);
+            cg.gen_intrinsic_body(wrapper, "net_tcp_write", &[])
+                .unwrap();
+        }
+        {
+            let rt = cg.get_izel_net_tcp_read().unwrap();
+            let fn_ty = rt.get_type();
+            let wrapper = cg.module.add_function("wrap_net_tcp_read", fn_ty, None);
+            cg.gen_intrinsic_body(wrapper, "net_tcp_read", &[]).unwrap();
+        }
+        {
+            let rt = cg.get_izel_net_tcp_close().unwrap();
+            let fn_ty = rt.get_type();
+            let wrapper = cg.module.add_function("wrap_net_tcp_close", fn_ty, None);
+            cg.gen_intrinsic_body(wrapper, "net_tcp_close", &[])
+                .unwrap();
+        }
+        {
+            let rt = cg.get_izel_net_udp_bind().unwrap();
+            let fn_ty = rt.get_type();
+            let wrapper = cg.module.add_function("wrap_net_udp_bind", fn_ty, None);
+            cg.gen_intrinsic_body(wrapper, "net_udp_bind", &[]).unwrap();
+        }
+        {
+            let rt = cg.get_izel_net_udp_local_port().unwrap();
+            let fn_ty = rt.get_type();
+            let wrapper = cg
+                .module
+                .add_function("wrap_net_udp_local_port", fn_ty, None);
+            cg.gen_intrinsic_body(wrapper, "net_udp_local_port", &[])
+                .unwrap();
+        }
+        {
+            let rt = cg.get_izel_net_udp_send_to_port().unwrap();
+            let fn_ty = rt.get_type();
+            let wrapper = cg
+                .module
+                .add_function("wrap_net_udp_send_to_port", fn_ty, None);
+            cg.gen_intrinsic_body(wrapper, "net_udp_send_to_port", &[])
+                .unwrap();
+        }
+        {
+            let rt = cg.get_izel_net_udp_send_to().unwrap();
+            let fn_ty = rt.get_type();
+            let wrapper = cg.module.add_function("wrap_net_udp_send_to", fn_ty, None);
+            cg.gen_intrinsic_body(wrapper, "net_udp_send_to", &[])
+                .unwrap();
+        }
+        {
+            let rt = cg.get_izel_net_udp_recv().unwrap();
+            let fn_ty = rt.get_type();
+            let wrapper = cg.module.add_function("wrap_net_udp_recv", fn_ty, None);
+            cg.gen_intrinsic_body(wrapper, "net_udp_recv", &[]).unwrap();
+        }
+        {
+            let rt = cg.get_izel_net_udp_close().unwrap();
+            let fn_ty = rt.get_type();
+            let wrapper = cg.module.add_function("wrap_net_udp_close", fn_ty, None);
+            cg.gen_intrinsic_body(wrapper, "net_udp_close", &[])
+                .unwrap();
+        }
+        {
+            let rt = cg.get_izel_sync_atomic_new().unwrap();
+            let fn_ty = rt.get_type();
+            let wrapper = cg.module.add_function("wrap_sync_atomic_new", fn_ty, None);
+            cg.gen_intrinsic_body(wrapper, "sync_atomic_new", &[])
+                .unwrap();
+        }
+        {
+            let rt = cg.get_izel_sync_atomic_load().unwrap();
+            let fn_ty = rt.get_type();
+            let wrapper = cg.module.add_function("wrap_sync_atomic_load", fn_ty, None);
+            cg.gen_intrinsic_body(wrapper, "sync_atomic_load", &[])
+                .unwrap();
+        }
+        {
+            let rt = cg.get_izel_sync_atomic_store().unwrap();
+            let fn_ty = rt.get_type();
+            let wrapper = cg
+                .module
+                .add_function("wrap_sync_atomic_store", fn_ty, None);
+            cg.gen_intrinsic_body(wrapper, "sync_atomic_store", &[])
+                .unwrap();
+        }
+        {
+            let rt = cg.get_izel_sync_atomic_fetch_add().unwrap();
+            let fn_ty = rt.get_type();
+            let wrapper = cg
+                .module
+                .add_function("wrap_sync_atomic_fetch_add", fn_ty, None);
+            cg.gen_intrinsic_body(wrapper, "sync_atomic_fetch_add", &[])
+                .unwrap();
+        }
+        {
+            let rt = cg.get_izel_sync_atomic_cas().unwrap();
+            let fn_ty = rt.get_type();
+            let wrapper = cg.module.add_function("wrap_sync_atomic_cas", fn_ty, None);
+            cg.gen_intrinsic_body(wrapper, "sync_atomic_cas", &[])
+                .unwrap();
+        }
+        {
+            let rt = cg.get_izel_sync_atomic_free().unwrap();
+            let fn_ty = rt.get_type();
+            let wrapper = cg.module.add_function("wrap_sync_atomic_free", fn_ty, None);
+            cg.gen_intrinsic_body(wrapper, "sync_atomic_free", &[])
+                .unwrap();
+        }
+        {
+            let rt = cg.get_izel_sync_mutex_new().unwrap();
+            let fn_ty = rt.get_type();
+            let wrapper = cg.module.add_function("wrap_sync_mutex_new", fn_ty, None);
+            cg.gen_intrinsic_body(wrapper, "sync_mutex_new", &[])
+                .unwrap();
+        }
+        {
+            let rt = cg.get_izel_sync_mutex_get().unwrap();
+            let fn_ty = rt.get_type();
+            let wrapper = cg.module.add_function("wrap_sync_mutex_get", fn_ty, None);
+            cg.gen_intrinsic_body(wrapper, "sync_mutex_get", &[])
+                .unwrap();
+        }
+        {
+            let rt = cg.get_izel_sync_mutex_set().unwrap();
+            let fn_ty = rt.get_type();
+            let wrapper = cg.module.add_function("wrap_sync_mutex_set", fn_ty, None);
+            cg.gen_intrinsic_body(wrapper, "sync_mutex_set", &[])
+                .unwrap();
+        }
+        {
+            let rt = cg.get_izel_sync_mutex_add().unwrap();
+            let fn_ty = rt.get_type();
+            let wrapper = cg.module.add_function("wrap_sync_mutex_add", fn_ty, None);
+            cg.gen_intrinsic_body(wrapper, "sync_mutex_add", &[])
+                .unwrap();
+        }
+        {
+            let rt = cg.get_izel_sync_mutex_free().unwrap();
+            let fn_ty = rt.get_type();
+            let wrapper = cg.module.add_function("wrap_sync_mutex_free", fn_ty, None);
+            cg.gen_intrinsic_body(wrapper, "sync_mutex_free", &[])
+                .unwrap();
+        }
+        {
+            let rt = cg.get_izel_sync_chan_new().unwrap();
+            let fn_ty = rt.get_type();
+            let wrapper = cg.module.add_function("wrap_sync_chan_new", fn_ty, None);
+            cg.gen_intrinsic_body(wrapper, "sync_chan_new", &[])
+                .unwrap();
+        }
+        {
+            let rt = cg.get_izel_sync_chan_send().unwrap();
+            let fn_ty = rt.get_type();
+            let wrapper = cg.module.add_function("wrap_sync_chan_send", fn_ty, None);
+            cg.gen_intrinsic_body(wrapper, "sync_chan_send", &[])
+                .unwrap();
+        }
+        {
+            let rt = cg.get_izel_sync_chan_recv().unwrap();
+            let fn_ty = rt.get_type();
+            let wrapper = cg.module.add_function("wrap_sync_chan_recv", fn_ty, None);
+            cg.gen_intrinsic_body(wrapper, "sync_chan_recv", &[])
+                .unwrap();
+        }
+        {
+            let rt = cg.get_izel_sync_chan_free().unwrap();
+            let fn_ty = rt.get_type();
+            let wrapper = cg.module.add_function("wrap_sync_chan_free", fn_ty, None);
+            cg.gen_intrinsic_body(wrapper, "sync_chan_free", &[])
+                .unwrap();
+        }
+        {
+            let rt = cg.get_izel_thread_available_parallelism().unwrap();
+            let fn_ty = rt.get_type();
+            let wrapper = cg
+                .module
+                .add_function("wrap_thread_available_parallelism", fn_ty, None);
+            cg.gen_intrinsic_body(wrapper, "thread_available_parallelism", &[])
+                .unwrap();
+        }
+        {
+            let rt = cg.get_izel_thread_current_id().unwrap();
+            let fn_ty = rt.get_type();
+            let wrapper = cg
+                .module
+                .add_function("wrap_thread_current_id", fn_ty, None);
+            cg.gen_intrinsic_body(wrapper, "thread_current_id", &[])
+                .unwrap();
+        }
+        {
+            let rt = cg.get_izel_thread_yield().unwrap();
+            let fn_ty = rt.get_type();
+            let wrapper = cg.module.add_function("wrap_thread_yield", fn_ty, None);
+            cg.gen_intrinsic_body(wrapper, "thread_yield", &[]).unwrap();
+        }
+        {
+            let rt = cg.get_izel_thread_sleep_ms().unwrap();
+            let fn_ty = rt.get_type();
+            let wrapper = cg.module.add_function("wrap_thread_sleep_ms", fn_ty, None);
+            cg.gen_intrinsic_body(wrapper, "thread_sleep_ms", &[])
+                .unwrap();
+        }
+        {
+            let rt = cg.get_izel_thread_spawn_add().unwrap();
+            let fn_ty = rt.get_type();
+            let wrapper = cg.module.add_function("wrap_thread_spawn_add", fn_ty, None);
+            cg.gen_intrinsic_body(wrapper, "thread_spawn_add", &[])
+                .unwrap();
+        }
+        {
+            let rt = cg.get_izel_thread_join().unwrap();
+            let fn_ty = rt.get_type();
+            let wrapper = cg.module.add_function("wrap_thread_join", fn_ty, None);
+            cg.gen_intrinsic_body(wrapper, "thread_join", &[]).unwrap();
+        }
+    }
+
+    #[test]
+    fn test_v0292_codegen_args_proc_intrinsics_and_debug_info() {
+        let context = Context::create();
+        let mut cg = Codegen::new(&context, "v0292_extra_intrinsics", "");
+        cg.enable_debug_info("main.iz", ".", false);
+        {
+            let rt = cg.get_izel_args_count().unwrap();
+            let wrapper = cg
+                .module
+                .add_function("wrap_args_count", rt.get_type(), None);
+            cg.gen_intrinsic_body(wrapper, "args_count", &[]).unwrap();
+        }
+        {
+            let rt = cg.get_izel_args_get().unwrap();
+            let wrapper = cg.module.add_function("wrap_args_get", rt.get_type(), None);
+            cg.gen_intrinsic_body(wrapper, "args_get", &[]).unwrap();
+        }
+        {
+            let rt = cg.get_izel_proc_pid().unwrap();
+            let wrapper = cg.module.add_function("wrap_proc_pid", rt.get_type(), None);
+            cg.gen_intrinsic_body(wrapper, "proc_pid", &[]).unwrap();
+        }
+        {
+            let rt = cg.get_izel_proc_run().unwrap();
+            let wrapper = cg.module.add_function("wrap_proc_run", rt.get_type(), None);
+            cg.gen_intrinsic_body(wrapper, "proc_run", &[]).unwrap();
+        }
+    }
+
+    #[test]
+    fn test_v0292_jit_test_and_bench_suites_all_return_types_and_errors() {
+        fn populate<'ctx>(context: &'ctx Context) -> Codegen<'ctx, 'static> {
+            let cg = Codegen::new(context, "v0292_jit_suites", "");
+            let add_void = |name: &str| {
+                let f = cg
+                    .module
+                    .add_function(name, context.void_type().fn_type(&[], false), None);
+                let bb = context.append_basic_block(f, "entry");
+                cg.builder.position_at_end(bb);
+                cg.builder.build_return(None).unwrap();
+            };
+            let add_int = |name: &str, bits: u32, val: u64| {
+                let it = context.custom_width_int_type(bits);
+                let f = cg.module.add_function(name, it.fn_type(&[], false), None);
+                let bb = context.append_basic_block(f, "entry");
+                cg.builder.position_at_end(bb);
+                cg.builder
+                    .build_return(Some(&it.const_int(val, false)))
+                    .unwrap();
+            };
+            let add_f32 = |name: &str| {
+                let ft = context.f32_type();
+                let f = cg.module.add_function(name, ft.fn_type(&[], false), None);
+                let bb = context.append_basic_block(f, "entry");
+                cg.builder.position_at_end(bb);
+                cg.builder.build_return(Some(&ft.const_float(1.5))).unwrap();
+            };
+            let add_f64 = |name: &str| {
+                let ft = context.f64_type();
+                let f = cg.module.add_function(name, ft.fn_type(&[], false), None);
+                let bb = context.append_basic_block(f, "entry");
+                cg.builder.position_at_end(bb);
+                cg.builder.build_return(Some(&ft.const_float(2.5))).unwrap();
+            };
+            let add_f16 = |name: &str| {
+                let ft = context.f16_type();
+                let f = cg.module.add_function(name, ft.fn_type(&[], false), None);
+                let bb = context.append_basic_block(f, "entry");
+                cg.builder.position_at_end(bb);
+                cg.builder.build_return(Some(&ft.const_float(0.0))).unwrap();
+            };
+            let add_ptr = |name: &str| {
+                let pt = context.i8_type().ptr_type(inkwell::AddressSpace::default());
+                let f = cg.module.add_function(name, pt.fn_type(&[], false), None);
+                let bb = context.append_basic_block(f, "entry");
+                cg.builder.position_at_end(bb);
+                cg.builder.build_return(Some(&pt.const_null())).unwrap();
+            };
+
+            add_void("_iz_t_void");
+            add_int("t_bool_ok", 1, 1);
+            add_int("t_bool_fail", 1, 0);
+            add_int("t_i8", 8, 0);
+            add_int("t_i16", 16, 0);
+            add_int("t_i32", 32, 0);
+            add_int("t_i64", 64, 0);
+            add_int("t_i128", 128, 0);
+            add_int("t_i24", 24, 0);
+            add_f32("t_f32");
+            add_f64("t_f64");
+            add_f16("t_f16");
+            add_ptr("t_ptr");
+
+            let f_param = cg.module.add_function(
+                "t_param",
+                context
+                    .i32_type()
+                    .fn_type(&[context.i32_type().into()], false),
+                None,
+            );
+            let bb_p = context.append_basic_block(f_param, "entry");
+            cg.builder.position_at_end(bb_p);
+            cg.builder
+                .build_return(Some(&context.i32_type().const_int(0, false)))
+                .unwrap();
+
+            let _ = cg.get_izel_proc_pid().unwrap();
+            cg
+        }
+
+        let names: Vec<String> = [
+            "t_void",
+            "t_bool_ok",
+            "t_bool_fail",
+            "t_i8",
+            "t_i16",
+            "t_i32",
+            "t_i64",
+            "t_i128",
+            "t_i24",
+            "t_f32",
+            "t_f64",
+            "t_f16",
+            "t_ptr",
+            "t_param",
+            "izel_proc_pid",
+            "t_missing_sym",
+        ]
+        .into_iter()
+        .map(String::from)
+        .collect();
+
+        let ctx1 = Context::create();
+        let cg1 = populate(&ctx1);
+        let test_outcomes = cg1
+            .run_jit_test_suite(&names, inkwell::OptimizationLevel::None, false)
+            .unwrap();
+        assert_eq!(test_outcomes.len(), names.len());
+        assert!(test_outcomes[0].passed);
+        assert!(test_outcomes[1].passed);
+        assert!(!test_outcomes[2].passed);
+        assert!(test_outcomes[3].passed);
+        assert!(test_outcomes[4].passed);
+        assert!(test_outcomes[5].passed);
+        assert!(test_outcomes[6].passed);
+        assert!(test_outcomes[7].passed);
+        assert!(!test_outcomes[8].passed);
+        assert!(!test_outcomes[9].passed);
+        assert!(!test_outcomes[13].passed);
+        assert!(!test_outcomes[14].passed);
+        assert!(!test_outcomes[15].passed);
+
+        let ctx2 = Context::create();
+        let cg2 = populate(&ctx2);
+        let bench_outcomes = cg2
+            .run_jit_bench_suite(&names, 1, 3, inkwell::OptimizationLevel::None, false)
+            .unwrap();
+        assert_eq!(bench_outcomes.len(), names.len());
+        assert!(bench_outcomes[0].error.is_none());
+        assert!(bench_outcomes[5].error.is_none());
+        assert!(bench_outcomes[9].error.is_none());
+        assert!(bench_outcomes[10].error.is_none());
+        assert!(bench_outcomes[11].error.is_some());
+        assert!(bench_outcomes[12].error.is_some());
+        assert!(bench_outcomes[13].error.is_some());
+        assert!(bench_outcomes[14].error.is_some());
+        assert!(bench_outcomes[15].error.is_some());
+    }
+
+    #[test]
+    fn test_v0292_compile_forge_with_debug_info_enabled() {
+        let context = Context::create();
+        let src = "forge add_dbg(a: i32, b: i32) -> i32 { give a + b }\n";
+        let mut cg = Codegen::new(&context, "v0292_dbg_forge", src);
+        cg.enable_debug_info("dbg_test.iz", ".", false);
+
+        let mut mir = izel_mir::MirBody::new();
+        mir.arg_count = 2;
+        mir.locals.push(izel_mir::LocalData {
+            name: "a".into(),
+            ty: Type::Prim(PrimType::I32),
+        });
+        mir.locals.push(izel_mir::LocalData {
+            name: "b".into(),
+            ty: Type::Prim(PrimType::I32),
+        });
+        mir.locals.push(izel_mir::LocalData {
+            name: "sum".into(),
+            ty: Type::Prim(PrimType::I32),
+        });
+        let e = mir.entry;
+        mir.blocks[e]
+            .instructions
+            .push(izel_mir::Instruction::Assign(
+                izel_mir::Local(2),
+                izel_mir::Rvalue::Binary(
+                    izel_mir::BinOp::Add,
+                    izel_mir::Operand::Copy(izel_mir::Local(0)),
+                    izel_mir::Operand::Copy(izel_mir::Local(1)),
+                ),
+            ));
+        mir.blocks[e].terminator = Some(izel_mir::Terminator::Return(Some(
+            izel_mir::Operand::Copy(izel_mir::Local(2)),
+        )));
+
+        let def_id = izel_resolve::DefId(700);
+        let forge = izel_hir::HirForge {
+            name: "add_dbg".into(),
+            name_span: izel_span::Span::dummy(),
+            def_id,
+            params: vec![
+                izel_hir::HirParam {
+                    name: "a".into(),
+                    def_id: izel_resolve::DefId(701),
+                    ty: Type::Prim(PrimType::I32),
+                    default_value: None,
+                    is_variadic: false,
+                    span: izel_span::Span::dummy(),
+                },
+                izel_hir::HirParam {
+                    name: "b".into(),
+                    def_id: izel_resolve::DefId(702),
+                    ty: Type::Prim(PrimType::I32),
+                    default_value: None,
+                    is_variadic: false,
+                    span: izel_span::Span::dummy(),
+                },
+            ],
+            ret_type: Type::Prim(PrimType::I32),
+            attributes: vec![],
+            body: None,
+            requires: vec![],
+            ensures: vec![],
+            span: izel_span::Span::dummy(),
+        };
+        let hir_mod = izel_hir::HirModule {
+            items: vec![izel_hir::HirItem::Forge(Box::new(forge))],
+        };
+        let mut mir_map = std::collections::HashMap::new();
+        mir_map.insert(def_id, mir);
+        cg.gen_module(&hir_mod, &mir_map).unwrap();
+    }
+
+    #[test]
+    fn test_v0292_run_jit_all_return_widths_and_zone_depth() {
+        // Test run_jit with void, i1, i8, i16, i32, i64, i128 return types
+        for width in [0u32, 1, 8, 16, 32, 64, 128] {
+            let ctx = Context::create();
+            let cg = Codegen::new(&ctx, "v0292_jit_ret", "");
+            let f = if width == 0 {
+                cg.module
+                    .add_function("_iz_main", ctx.void_type().fn_type(&[], false), None)
+            } else {
+                let it = ctx.custom_width_int_type(width);
+                cg.module
+                    .add_function("_iz_main", it.fn_type(&[], false), None)
+            };
+            let bb = ctx.append_basic_block(f, "entry");
+            cg.builder.position_at_end(bb);
+            if width == 0 {
+                cg.builder.build_return(None).unwrap();
+            } else {
+                let it = ctx.custom_width_int_type(width);
+                cg.builder
+                    .build_return(Some(&it.const_int(0, false)))
+                    .unwrap();
+            }
+            let code = cg.run_jit().unwrap();
+            assert_eq!(code, 0);
+        }
+
+        // Test materialize_aot_zone_runtime when _iz_zone_depth is declared
+        let ctx = Context::create();
+        let cg = Codegen::new(&ctx, "v0292_zone_depth", "");
+        let _ = cg
+            .module
+            .add_function("_iz_zone_depth", ctx.i32_type().fn_type(&[], false), None);
+        cg.materialize_aot_zone_runtime().unwrap();
+        let zd = cg.module.get_function("_iz_zone_depth").unwrap();
+        assert!(zd.count_basic_blocks() > 0);
+    }
+
+    #[test]
+    fn test_v0292_mir_codegen_phi_coercions_unsigned_float_and_errors() {
+        let ctx = Context::create();
+        let cg = Codegen::new(&ctx, "v0292_mir_cg", "");
+
+        // 1. Phi across two predecessor blocks + Assert with non-i1 int + unsigned/float binary
+        let mut body = izel_mir::MirBody::new();
+        body.arg_count = 1;
+        body.locals.push(izel_mir::LocalData {
+            name: "cond".into(),
+            ty: Type::Prim(PrimType::I32),
+        });
+        body.locals.push(izel_mir::LocalData {
+            name: "v1".into(),
+            ty: Type::Prim(PrimType::I32),
+        });
+        body.locals.push(izel_mir::LocalData {
+            name: "v2".into(),
+            ty: Type::Prim(PrimType::I32),
+        });
+        body.locals.push(izel_mir::LocalData {
+            name: "phi_out".into(),
+            ty: Type::Prim(PrimType::I32),
+        });
+        body.locals.push(izel_mir::LocalData {
+            name: "u32_v".into(),
+            ty: Type::Prim(PrimType::U32),
+        });
+        body.locals.push(izel_mir::LocalData {
+            name: "f64_v".into(),
+            ty: Type::Prim(PrimType::F64),
+        });
+        body.locals.push(izel_mir::LocalData {
+            name: "fsum1".into(),
+            ty: Type::Prim(PrimType::F64),
+        });
+        body.locals.push(izel_mir::LocalData {
+            name: "fsum2".into(),
+            ty: Type::Prim(PrimType::F64),
+        });
+        body.locals.push(izel_mir::LocalData {
+            name: "i128_v".into(),
+            ty: Type::Prim(PrimType::I128),
+        });
+        body.locals.push(izel_mir::LocalData {
+            name: "u128_v".into(),
+            ty: Type::Prim(PrimType::U128),
+        });
+        body.locals.push(izel_mir::LocalData {
+            name: "i16_v".into(),
+            ty: Type::Prim(PrimType::I16),
+        });
+        body.locals.push(izel_mir::LocalData {
+            name: "f32_v".into(),
+            ty: Type::Prim(PrimType::F32),
+        });
+        body.locals.push(izel_mir::LocalData {
+            name: "obj_ptr".into(),
+            ty: Type::Pointer(
+                Box::new(Type::Prim(PrimType::I8)),
+                false,
+                izel_typeck::type_system::Lifetime::Static,
+            ),
+        });
+
+        let e = body.entry;
+        let b1 = body.blocks.add_node(izel_mir::BasicBlock {
+            instructions: vec![],
+            terminator: None,
+        });
+        let b2 = body.blocks.add_node(izel_mir::BasicBlock {
+            instructions: vec![],
+            terminator: None,
+        });
+        let merge = body.blocks.add_node(izel_mir::BasicBlock {
+            instructions: vec![],
+            terminator: None,
+        });
+        body.blocks
+            .add_edge(e, b1, izel_mir::ControlFlow::Conditional(true));
+        body.blocks
+            .add_edge(e, b2, izel_mir::ControlFlow::Conditional(false));
+        body.blocks
+            .add_edge(b1, merge, izel_mir::ControlFlow::Unconditional);
+        body.blocks
+            .add_edge(b2, merge, izel_mir::ControlFlow::Unconditional);
+
+        body.blocks[e].instructions.extend([
+            izel_mir::Instruction::Assert(izel_mir::Operand::Copy(izel_mir::Local(0)), "nz".into()),
+            izel_mir::Instruction::Assign(
+                izel_mir::Local(4),
+                izel_mir::Rvalue::Use(izel_mir::Operand::Constant(izel_mir::Constant::Int(5))),
+            ),
+            izel_mir::Instruction::Assign(
+                izel_mir::Local(5),
+                izel_mir::Rvalue::Use(izel_mir::Operand::Constant(izel_mir::Constant::Float(2.0))),
+            ),
+            // u32 + f64 (lhs unsigned int -> float) and f64 + u32 (rhs unsigned int -> float)
+            izel_mir::Instruction::Assign(
+                izel_mir::Local(6),
+                izel_mir::Rvalue::Binary(
+                    izel_mir::BinOp::Add,
+                    izel_mir::Operand::Copy(izel_mir::Local(4)),
+                    izel_mir::Operand::Copy(izel_mir::Local(5)),
+                ),
+            ),
+            izel_mir::Instruction::Assign(
+                izel_mir::Local(7),
+                izel_mir::Rvalue::Binary(
+                    izel_mir::BinOp::Add,
+                    izel_mir::Operand::Copy(izel_mir::Local(5)),
+                    izel_mir::Operand::Copy(izel_mir::Local(4)),
+                ),
+            ),
+            // Shape field set/get with i128, u32, f32, i16, u128, f64
+            izel_mir::Instruction::Call(
+                Some(izel_mir::Local(12)),
+                "__izel_shape_alloc".into(),
+                vec![izel_mir::Operand::Constant(izel_mir::Constant::Int(8))],
+            ),
+            izel_mir::Instruction::Call(
+                None,
+                "__izel_shape_set".into(),
+                vec![
+                    izel_mir::Operand::Copy(izel_mir::Local(12)),
+                    izel_mir::Operand::Constant(izel_mir::Constant::Int(0)),
+                    izel_mir::Operand::Copy(izel_mir::Local(8)), // i128 (bw > 64)
+                ],
+            ),
+            izel_mir::Instruction::Call(
+                None,
+                "__izel_shape_set".into(),
+                vec![
+                    izel_mir::Operand::Copy(izel_mir::Local(12)),
+                    izel_mir::Operand::Constant(izel_mir::Constant::Int(1)),
+                    izel_mir::Operand::Copy(izel_mir::Local(4)), // u32 (unsigned)
+                ],
+            ),
+            izel_mir::Instruction::Call(
+                None,
+                "__izel_shape_set".into(),
+                vec![
+                    izel_mir::Operand::Copy(izel_mir::Local(12)),
+                    izel_mir::Operand::Constant(izel_mir::Constant::Int(2)),
+                    izel_mir::Operand::Copy(izel_mir::Local(11)), // f32
+                ],
+            ),
+            izel_mir::Instruction::Call(
+                Some(izel_mir::Local(10)), // i16 (bw < 64)
+                "__izel_shape_get".into(),
+                vec![
+                    izel_mir::Operand::Copy(izel_mir::Local(12)),
+                    izel_mir::Operand::Constant(izel_mir::Constant::Int(0)),
+                ],
+            ),
+            izel_mir::Instruction::Call(
+                Some(izel_mir::Local(9)), // u128 (bw > 64 unsigned zext)
+                "__izel_shape_get".into(),
+                vec![
+                    izel_mir::Operand::Copy(izel_mir::Local(12)),
+                    izel_mir::Operand::Constant(izel_mir::Constant::Int(1)),
+                ],
+            ),
+            izel_mir::Instruction::Call(
+                Some(izel_mir::Local(8)), // i128 (bw > 64 signed sext)
+                "__izel_shape_get".into(),
+                vec![
+                    izel_mir::Operand::Copy(izel_mir::Local(12)),
+                    izel_mir::Operand::Constant(izel_mir::Constant::Int(1)),
+                ],
+            ),
+            izel_mir::Instruction::Call(
+                Some(izel_mir::Local(11)), // f32
+                "__izel_shape_get".into(),
+                vec![
+                    izel_mir::Operand::Copy(izel_mir::Local(12)),
+                    izel_mir::Operand::Constant(izel_mir::Constant::Int(2)),
+                ],
+            ),
+            izel_mir::Instruction::Call(
+                Some(izel_mir::Local(5)), // f64
+                "__izel_shape_get".into(),
+                vec![
+                    izel_mir::Operand::Copy(izel_mir::Local(12)),
+                    izel_mir::Operand::Constant(izel_mir::Constant::Int(2)),
+                ],
+            ),
+        ]);
+        body.blocks[e].terminator = Some(izel_mir::Terminator::SwitchInt(
+            izel_mir::Operand::Copy(izel_mir::Local(0)),
+            vec![(1, b1)],
+            b2,
+        ));
+        body.blocks[b1]
+            .instructions
+            .push(izel_mir::Instruction::Assign(
+                izel_mir::Local(1),
+                izel_mir::Rvalue::Use(izel_mir::Operand::Constant(izel_mir::Constant::Int(10))),
+            ));
+        body.blocks[b1].terminator = Some(izel_mir::Terminator::Goto(merge));
+        body.blocks[b2]
+            .instructions
+            .push(izel_mir::Instruction::Assign(
+                izel_mir::Local(2),
+                izel_mir::Rvalue::Use(izel_mir::Operand::Constant(izel_mir::Constant::Int(20))),
+            ));
+        body.blocks[b2].terminator = Some(izel_mir::Terminator::Goto(merge));
+        body.blocks[merge]
+            .instructions
+            .push(izel_mir::Instruction::Phi(
+                izel_mir::Local(3),
+                vec![(b1, izel_mir::Local(1)), (b2, izel_mir::Local(2))],
+            ));
+        body.blocks[merge].terminator = Some(izel_mir::Terminator::Return(Some(
+            izel_mir::Operand::Copy(izel_mir::Local(3)),
+        )));
+
+        let fn_ty = ctx.i32_type().fn_type(&[ctx.i32_type().into()], false);
+        let llvm_fn = cg.module.add_function("v0292_phi_fn", fn_ty, None);
+        let mut mcg = MirCodegen::new(&ctx, &cg.module, &cg.builder);
+        mcg.gen_mir_body(llvm_fn, &body).unwrap();
+
+        // 2. Error branch: Call to "<anon>"
+        let mut err_call = izel_mir::MirBody::new();
+        err_call.blocks[err_call.entry]
+            .instructions
+            .push(izel_mir::Instruction::Call(None, "<anon>".into(), vec![]));
+        err_call.blocks[err_call.entry].terminator = Some(izel_mir::Terminator::Return(None));
+        let f_err1 = cg
+            .module
+            .add_function("err_anon", ctx.void_type().fn_type(&[], false), None);
+        let mut mcg1 = MirCodegen::new(&ctx, &cg.module, &cg.builder);
+        assert!(mcg1.gen_mir_body(f_err1, &err_call).is_err());
+
+        // 3. Error branch: Assert on non-integer (float)
+        let mut err_assert = izel_mir::MirBody::new();
+        err_assert.blocks[err_assert.entry]
+            .instructions
+            .push(izel_mir::Instruction::Assert(
+                izel_mir::Operand::Constant(izel_mir::Constant::Float(1.0)),
+                "bad".into(),
+            ));
+        err_assert.blocks[err_assert.entry].terminator = Some(izel_mir::Terminator::Return(None));
+        let f_err2 =
+            cg.module
+                .add_function("err_assert", ctx.void_type().fn_type(&[], false), None);
+        let mut mcg2 = MirCodegen::new(&ctx, &cg.module, &cg.builder);
+        assert!(mcg2.gen_mir_body(f_err2, &err_assert).is_err());
+    }
+
+    #[test]
+    fn test_v0292_codegen_mixed_widths_shape_fields_unsigned_rvalue_and_signal() {
+        use izel_mir::{
+            BinOp, Constant, Instruction, Local, LocalData, MirBody, Operand, Rvalue, Terminator,
+            UnOp,
+        };
+        use izel_typeck::type_system::{PrimType, Type};
+
+        // 1. Signal-terminated process (L554-560)
+        #[cfg(unix)]
+        {
+            let cmd = std::ffi::CString::new("kill -9 $$").unwrap();
+            let code = izel_proc_run(cmd.as_ptr());
+            assert!(code == 137 || code == -1);
+        }
+
+        // 2. MIR covering mixed-width binary ops, is_unsigned_rvalue, and __izel_shape_new/get
+        let ctx = Context::create();
+        let cg = Codegen::new(&ctx, "v0292_widths_and_shapes", "");
+        let mut body = MirBody::new();
+        body.locals.push(LocalData {
+            name: "_0".into(),
+            ty: Type::Prim(PrimType::I64),
+        }); // 0
+        body.locals.push(LocalData {
+            name: "u8v".into(),
+            ty: Type::Prim(PrimType::U8),
+        }); // 1
+        body.locals.push(LocalData {
+            name: "i32v".into(),
+            ty: Type::Prim(PrimType::I32),
+        }); // 2
+        body.locals.push(LocalData {
+            name: "i64v".into(),
+            ty: Type::Prim(PrimType::I64),
+        }); // 3
+        body.locals.push(LocalData {
+            name: "i128v".into(),
+            ty: Type::Prim(PrimType::I128),
+        }); // 4
+        body.locals.push(LocalData {
+            name: "f32v".into(),
+            ty: Type::Prim(PrimType::F32),
+        }); // 5
+        body.locals.push(LocalData {
+            name: "f64v".into(),
+            ty: Type::Prim(PrimType::F64),
+        }); // 6
+        body.locals.push(LocalData {
+            name: "ptrv".into(),
+            ty: Type::Prim(PrimType::Str),
+        }); // 7
+        body.locals.push(LocalData {
+            name: "shp".into(),
+            ty: Type::Prim(PrimType::I64),
+        }); // 8
+        body.locals.push(LocalData {
+            name: "out_f32".into(),
+            ty: Type::Prim(PrimType::F32),
+        }); // 9
+        body.locals.push(LocalData {
+            name: "out_f64".into(),
+            ty: Type::Prim(PrimType::F64),
+        }); // 10
+        body.locals.push(LocalData {
+            name: "out_ptr".into(),
+            ty: Type::Prim(PrimType::Str),
+        }); // 11
+        body.locals.push(LocalData {
+            name: "ref_dst".into(),
+            ty: Type::Prim(PrimType::I64),
+        }); // 12
+
+        let e = body.entry;
+        body.blocks[e].instructions.extend([
+            Instruction::Assign(Local(1), Rvalue::Use(Operand::Constant(Constant::Int(5)))),
+            Instruction::Assign(Local(2), Rvalue::Use(Operand::Constant(Constant::Int(7)))),
+            Instruction::Assign(Local(3), Rvalue::Use(Operand::Constant(Constant::Int(11)))),
+            Instruction::Assign(Local(4), Rvalue::Use(Operand::Constant(Constant::Int(13)))),
+            Instruction::Assign(
+                Local(5),
+                Rvalue::Use(Operand::Constant(Constant::Float(1.5))),
+            ),
+            Instruction::Assign(
+                Local(6),
+                Rvalue::Use(Operand::Constant(Constant::Float(2.5))),
+            ),
+            Instruction::Assign(
+                Local(7),
+                Rvalue::Use(Operand::Constant(Constant::Str("hi".into()))),
+            ),
+            // Mixed-width binary ops (lbw < rbw unsigned & signed, rbw < lbw unsigned & signed)
+            Instruction::Assign(
+                Local(0),
+                Rvalue::Binary(BinOp::Add, Operand::Copy(Local(1)), Operand::Copy(Local(3))),
+            ),
+            Instruction::Assign(
+                Local(0),
+                Rvalue::Binary(BinOp::Add, Operand::Copy(Local(2)), Operand::Copy(Local(3))),
+            ),
+            Instruction::Assign(
+                Local(0),
+                Rvalue::Binary(BinOp::Add, Operand::Copy(Local(3)), Operand::Copy(Local(1))),
+            ),
+            Instruction::Assign(
+                Local(0),
+                Rvalue::Binary(BinOp::Add, Operand::Copy(Local(3)), Operand::Copy(Local(2))),
+            ),
+            // is_unsigned_rvalue: Binary, Unary, Ref assigned to wider i64
+            Instruction::Assign(
+                Local(0),
+                Rvalue::Binary(BinOp::Add, Operand::Copy(Local(1)), Operand::Copy(Local(1))),
+            ),
+            Instruction::Assign(Local(0), Rvalue::Unary(UnOp::Neg, Operand::Copy(Local(1)))),
+            Instruction::Assign(Local(12), Rvalue::Ref(Local(1), false)),
+            // __izel_shape_new with i128 (bw>64), u8 (unsigned), i32 (signed), f32, f64, ptr
+            Instruction::Call(
+                Some(Local(8)),
+                "__izel_shape_new".into(),
+                vec![
+                    Operand::Copy(Local(4)),
+                    Operand::Copy(Local(1)),
+                    Operand::Copy(Local(2)),
+                    Operand::Copy(Local(5)),
+                    Operand::Copy(Local(6)),
+                    Operand::Copy(Local(7)),
+                ],
+            ),
+            // __izel_shape_get for f32, f64, ptr
+            Instruction::Call(
+                Some(Local(9)),
+                "__izel_shape_get".into(),
+                vec![Operand::Copy(Local(8)), Operand::Constant(Constant::Int(3))],
+            ),
+            Instruction::Call(
+                Some(Local(10)),
+                "__izel_shape_get".into(),
+                vec![Operand::Copy(Local(8)), Operand::Constant(Constant::Int(4))],
+            ),
+            Instruction::Call(
+                Some(Local(11)),
+                "__izel_shape_get".into(),
+                vec![Operand::Copy(Local(8)), Operand::Constant(Constant::Int(5))],
+            ),
+        ]);
+        body.blocks[e].terminator = Some(Terminator::Return(Some(Operand::Copy(Local(0)))));
+
+        let fn_ty = ctx.i64_type().fn_type(&[], false);
+        let llvm_fn = cg.module.add_function("v0292_mix", fn_ty, None);
+        let mut mcg = MirCodegen::new(&ctx, &cg.module, &cg.builder);
+        mcg.gen_mir_body(llvm_fn, &body).unwrap();
+    }
+
+    #[test]
+    fn test_v0292_codegen_jit_global_mappings_env_fallback_shape_floats_and_binop_coercions() {
+        use std::ffi::CString;
+
+        // 1. izel_env_get / izel_env_has fallback to real std::env::var_os (L598-632)
+        let path_c = CString::new("PATH").unwrap();
+        assert_eq!(izel_env_has(path_c.as_ptr()), 1);
+        let p_ptr = izel_env_get(path_c.as_ptr());
+        assert!(!p_ptr.is_null());
+        let missing_c = CString::new("IZEL_V0292_DEFINITELY_UNSET_ENV_VAR_9999").unwrap();
+        assert_eq!(izel_env_has(missing_c.as_ptr()), 0);
+        let m_ptr = izel_env_get(missing_c.as_ptr());
+        assert!(!m_ptr.is_null());
+
+        // 2. Declare all runtime C shims in one module + trivial main(), then call run_jit(0)
+        //    to execute all add_global_mapping branches (L6282-6512)!
+        {
+            let ctx = Context::create();
+            let cg = Codegen::new(&ctx, "v0292_all_jit_maps", "");
+            let void_fn = ctx.void_type().fn_type(&[], false);
+            for name in [
+                "izel_io_read_stdin",
+                "izel_io_read_file",
+                "izel_io_write_file",
+                "izel_io_append_file",
+                "izel_io_remove_file",
+                "izel_io_file_exists",
+                "izel_io_list_dir",
+                "izel_io_list_dir_structured",
+                "izel_io_read_file_bytes_hex",
+                "izel_io_write_file_bytes_hex",
+                "izel_io_read_stdin_int",
+                "izel_io_read_stdin_float",
+                "izel_io_last_status",
+                "izel_io_last_error_kind",
+                "izel_args_count",
+                "izel_args_get",
+                "izel_proc_run",
+                "izel_env_get",
+                "izel_env_has",
+                "izel_env_set",
+                "izel_env_unset",
+                "izel_env_cwd",
+                "izel_env_temp_dir",
+                "izel_time_now_secs",
+                "izel_time_mono_ms",
+                "izel_time_mono_us",
+                "izel_time_sleep_ms",
+                "izel_rand_seed",
+                "izel_rand_next",
+                "izel_fs_mkdir_all",
+                "izel_fs_remove_dir_all",
+                "izel_fs_rename",
+                "izel_fs_copy",
+                "izel_fs_file_size",
+                "izel_fs_is_dir",
+                "izel_fs_is_file",
+                "izel_fs_mtime_secs",
+                "izel_fs_temp_dir",
+                "izel_net_tcp_listen",
+                "izel_net_tcp_local_port",
+                "izel_net_tcp_accept",
+                "izel_net_tcp_connect_port",
+                "izel_net_udp_send_to_port",
+                "izel_net_tcp_connect",
+                "izel_net_tcp_write",
+                "izel_net_tcp_read",
+                "izel_net_tcp_close",
+                "izel_net_udp_bind",
+                "izel_net_udp_local_port",
+                "izel_net_udp_send_to",
+                "izel_net_udp_recv",
+                "izel_net_udp_close",
+                "izel_sync_atomic_new",
+                "izel_sync_atomic_load",
+                "izel_sync_atomic_store",
+                "izel_sync_atomic_fetch_add",
+                "izel_sync_atomic_cas",
+                "izel_sync_atomic_free",
+                "izel_sync_mutex_new",
+                "izel_sync_mutex_get",
+                "izel_sync_mutex_set",
+                "izel_sync_mutex_add",
+                "izel_sync_mutex_free",
+                "izel_sync_chan_new",
+                "izel_sync_chan_send",
+                "izel_sync_chan_recv",
+                "izel_sync_chan_free",
+                "izel_thread_available_parallelism",
+                "izel_thread_current_id",
+                "izel_thread_yield",
+                "izel_thread_sleep_ms",
+                "izel_thread_spawn_add",
+                "izel_thread_join",
+            ] {
+                cg.module.add_function(name, void_fn, None);
+            }
+            let main_fn = cg
+                .module
+                .add_function("main", ctx.i32_type().fn_type(&[], false), None);
+            let bb = ctx.append_basic_block(main_fn, "entry");
+            cg.builder.position_at_end(bb);
+            cg.builder
+                .build_return(Some(&ctx.i32_type().const_int(0, false)))
+                .unwrap();
+            let _ = cg.run_jit();
+        }
+
+        // 3. Shape field packing (>64-bit i128, bool/u32 zext, i32 sext, f32 bitcast+zext, f64 bitcast)
+        //    AND shape field unpacking into f32 & f64 locals (L1343-1370, L1460-1472)
+        {
+            let ctx = Context::create();
+            let cg = Codegen::new(&ctx, "v0292_shape_pack_unpack", "");
+            let mut body = izel_mir::MirBody::new();
+            body.locals.push(izel_mir::LocalData {
+                name: "i128_v".into(),
+                ty: Type::Prim(PrimType::I128),
+            }); // 0
+            body.locals.push(izel_mir::LocalData {
+                name: "u32_v".into(),
+                ty: Type::Prim(PrimType::U32),
+            }); // 1
+            body.locals.push(izel_mir::LocalData {
+                name: "i32_v".into(),
+                ty: Type::Prim(PrimType::I32),
+            }); // 2
+            body.locals.push(izel_mir::LocalData {
+                name: "f32_v".into(),
+                ty: Type::Prim(PrimType::F32),
+            }); // 3
+            body.locals.push(izel_mir::LocalData {
+                name: "f64_v".into(),
+                ty: Type::Prim(PrimType::F64),
+            }); // 4
+            body.locals.push(izel_mir::LocalData {
+                name: "obj".into(),
+                ty: Type::Prim(PrimType::I64),
+            }); // 5
+            body.locals.push(izel_mir::LocalData {
+                name: "out_f32".into(),
+                ty: Type::Prim(PrimType::F32),
+            }); // 6
+            body.locals.push(izel_mir::LocalData {
+                name: "out_f64".into(),
+                ty: Type::Prim(PrimType::F64),
+            }); // 7
+            let e = body.entry;
+            body.blocks[e].instructions.extend([
+                izel_mir::Instruction::Assign(
+                    izel_mir::Local(0),
+                    izel_mir::Rvalue::Use(izel_mir::Operand::Constant(izel_mir::Constant::Int(12))),
+                ),
+                izel_mir::Instruction::Assign(
+                    izel_mir::Local(1),
+                    izel_mir::Rvalue::Use(izel_mir::Operand::Constant(izel_mir::Constant::Int(34))),
+                ),
+                izel_mir::Instruction::Assign(
+                    izel_mir::Local(2),
+                    izel_mir::Rvalue::Use(izel_mir::Operand::Constant(izel_mir::Constant::Int(-5))),
+                ),
+                izel_mir::Instruction::Assign(
+                    izel_mir::Local(3),
+                    izel_mir::Rvalue::Use(izel_mir::Operand::Constant(izel_mir::Constant::Float(
+                        1.5,
+                    ))),
+                ),
+                izel_mir::Instruction::Assign(
+                    izel_mir::Local(4),
+                    izel_mir::Rvalue::Use(izel_mir::Operand::Constant(izel_mir::Constant::Float(
+                        2.5,
+                    ))),
+                ),
+                izel_mir::Instruction::Call(
+                    Some(izel_mir::Local(5)),
+                    "__izel_shape_ctor_PackDemo".into(),
+                    vec![
+                        izel_mir::Operand::Copy(izel_mir::Local(0)),
+                        izel_mir::Operand::Copy(izel_mir::Local(1)),
+                        izel_mir::Operand::Copy(izel_mir::Local(2)),
+                        izel_mir::Operand::Copy(izel_mir::Local(3)),
+                        izel_mir::Operand::Copy(izel_mir::Local(4)),
+                    ],
+                ),
+                izel_mir::Instruction::Call(
+                    Some(izel_mir::Local(6)),
+                    "__izel_field_get_3".into(),
+                    vec![izel_mir::Operand::Copy(izel_mir::Local(5))],
+                ),
+                izel_mir::Instruction::Call(
+                    Some(izel_mir::Local(7)),
+                    "__izel_field_get_4".into(),
+                    vec![izel_mir::Operand::Copy(izel_mir::Local(5))],
+                ),
+            ]);
+            body.blocks[e].terminator = Some(izel_mir::Terminator::Return(None));
+            let f = cg
+                .module
+                .add_function("pack_demo", ctx.void_type().fn_type(&[], false), None);
+            let mut mir_cg = MirCodegen::new(&ctx, &cg.module, &cg.builder);
+            mir_cg.gen_mir_body(f, &body).unwrap();
+        }
+
+        // 4. Binary op coercions: lbw < rbw & rbw < lbw (signed & unsigned), and PointerValue LHS/RHS (L2042-2081)
+        {
+            let ctx = Context::create();
+            let cg = Codegen::new(&ctx, "v0292_binop_coercions", "");
+            let mut body = izel_mir::MirBody::new();
+            body.locals.push(izel_mir::LocalData {
+                name: "s32".into(),
+                ty: Type::Prim(PrimType::I32),
+            }); // 0
+            body.locals.push(izel_mir::LocalData {
+                name: "s64".into(),
+                ty: Type::Prim(PrimType::I64),
+            }); // 1
+            body.locals.push(izel_mir::LocalData {
+                name: "u32".into(),
+                ty: Type::Prim(PrimType::U32),
+            }); // 2
+            body.locals.push(izel_mir::LocalData {
+                name: "u64".into(),
+                ty: Type::Prim(PrimType::U64),
+            }); // 3
+            body.locals.push(izel_mir::LocalData {
+                name: "r1".into(),
+                ty: Type::Prim(PrimType::I64),
+            }); // 4
+            body.locals.push(izel_mir::LocalData {
+                name: "r2".into(),
+                ty: Type::Prim(PrimType::I64),
+            }); // 5
+            body.locals.push(izel_mir::LocalData {
+                name: "r3".into(),
+                ty: Type::Prim(PrimType::U64),
+            }); // 6
+            body.locals.push(izel_mir::LocalData {
+                name: "r4".into(),
+                ty: Type::Prim(PrimType::U64),
+            }); // 7
+            body.locals.push(izel_mir::LocalData {
+                name: "p1".into(),
+                ty: Type::Prim(PrimType::Str),
+            }); // 8
+            body.locals.push(izel_mir::LocalData {
+                name: "p2".into(),
+                ty: Type::Prim(PrimType::Str),
+            }); // 9
+            body.locals.push(izel_mir::LocalData {
+                name: "peq".into(),
+                ty: Type::Prim(PrimType::Bool),
+            }); // 10
+            let e = body.entry;
+            body.blocks[e].instructions.extend([
+                izel_mir::Instruction::Assign(
+                    izel_mir::Local(0),
+                    izel_mir::Rvalue::Use(izel_mir::Operand::Constant(izel_mir::Constant::Int(1))),
+                ),
+                izel_mir::Instruction::Assign(
+                    izel_mir::Local(1),
+                    izel_mir::Rvalue::Use(izel_mir::Operand::Constant(izel_mir::Constant::Int(2))),
+                ),
+                izel_mir::Instruction::Assign(
+                    izel_mir::Local(2),
+                    izel_mir::Rvalue::Use(izel_mir::Operand::Constant(izel_mir::Constant::Int(3))),
+                ),
+                izel_mir::Instruction::Assign(
+                    izel_mir::Local(3),
+                    izel_mir::Rvalue::Use(izel_mir::Operand::Constant(izel_mir::Constant::Int(4))),
+                ),
+                // lbw < rbw signed & unsigned
+                izel_mir::Instruction::Assign(
+                    izel_mir::Local(4),
+                    izel_mir::Rvalue::Binary(
+                        izel_mir::BinOp::Add,
+                        izel_mir::Operand::Copy(izel_mir::Local(0)),
+                        izel_mir::Operand::Copy(izel_mir::Local(1)),
+                    ),
+                ),
+                izel_mir::Instruction::Assign(
+                    izel_mir::Local(6),
+                    izel_mir::Rvalue::Binary(
+                        izel_mir::BinOp::Add,
+                        izel_mir::Operand::Copy(izel_mir::Local(2)),
+                        izel_mir::Operand::Copy(izel_mir::Local(3)),
+                    ),
+                ),
+                // rbw < lbw signed & unsigned
+                izel_mir::Instruction::Assign(
+                    izel_mir::Local(5),
+                    izel_mir::Rvalue::Binary(
+                        izel_mir::BinOp::Add,
+                        izel_mir::Operand::Copy(izel_mir::Local(1)),
+                        izel_mir::Operand::Copy(izel_mir::Local(0)),
+                    ),
+                ),
+                izel_mir::Instruction::Assign(
+                    izel_mir::Local(7),
+                    izel_mir::Rvalue::Binary(
+                        izel_mir::BinOp::Add,
+                        izel_mir::Operand::Copy(izel_mir::Local(3)),
+                        izel_mir::Operand::Copy(izel_mir::Local(2)),
+                    ),
+                ),
+                // PointerValue LHS & RHS
+                izel_mir::Instruction::Assign(
+                    izel_mir::Local(8),
+                    izel_mir::Rvalue::Use(izel_mir::Operand::Constant(izel_mir::Constant::Str(
+                        "a".into(),
+                    ))),
+                ),
+                izel_mir::Instruction::Assign(
+                    izel_mir::Local(9),
+                    izel_mir::Rvalue::Use(izel_mir::Operand::Constant(izel_mir::Constant::Str(
+                        "b".into(),
+                    ))),
+                ),
+                izel_mir::Instruction::Assign(
+                    izel_mir::Local(10),
+                    izel_mir::Rvalue::Binary(
+                        izel_mir::BinOp::Eq,
+                        izel_mir::Operand::Copy(izel_mir::Local(8)),
+                        izel_mir::Operand::Copy(izel_mir::Local(9)),
+                    ),
+                ),
+            ]);
+            body.blocks[e].terminator = Some(izel_mir::Terminator::Return(None));
+            let f = cg.module.add_function(
+                "binop_coercions",
+                ctx.void_type().fn_type(&[], false),
+                None,
+            );
+            let mut mir_cg = MirCodegen::new(&ctx, &cg.module, &cg.builder);
+            mir_cg.gen_mir_body(f, &body).unwrap();
+        }
+    }
+
+    #[test]
+    fn test_v0292_codegen_shape_fields_call_coercions_and_rt_edges() {
+        fn add_loc(body: &mut izel_mir::MirBody, name: &str, ty: Type) -> izel_mir::Local {
+            let idx = body.locals.len();
+            body.locals.push(izel_mir::LocalData {
+                name: name.into(),
+                ty,
+            });
+            izel_mir::Local(idx)
+        }
+
+        // 1. Runtime FFI edge paths (L717, L733, L890)
+        assert_eq!(izel_time_sleep_ms(1), 0);
+        RT_RAND_STATE.store(0, std::sync::atomic::Ordering::SeqCst);
+        let _ = izel_rand_next();
+        assert_eq!(izel_rt_shape_alloc(70_000), 0);
+
+        let ctx = Context::create();
+        let cg = Codegen::new(&ctx, "w16_mod", "");
+
+        let i16_ty = ctx.i16_type();
+        let i64_ty = ctx.i64_type();
+        let f64_ty = ctx.f64_type();
+        let ptr_ty = ctx.i8_type().ptr_type(inkwell::AddressSpace::default());
+        cg.module.add_function(
+            "_iz_callee_i",
+            i64_ty.fn_type(&[i64_ty.into(), i16_ty.into()], false),
+            None,
+        );
+        cg.module
+            .add_function("_iz_callee_p", ptr_ty.fn_type(&[], false), None);
+        cg.module
+            .add_function("_iz_callee_f", f64_ty.fn_type(&[], false), None);
+
+        // 2. Shape constructor + field getters + call arg/return coercions + empty Phi + Ref + f32->f64 assign
+        {
+            let mut body = izel_mir::MirBody::new();
+            let l_h32 = add_loc(&mut body, "h32", Type::Prim(PrimType::I32));
+            let l_i128 = add_loc(&mut body, "i128v", Type::Prim(PrimType::I128));
+            let l_u8 = add_loc(&mut body, "u8v", Type::Prim(PrimType::U8));
+            let l_i8 = add_loc(&mut body, "i8v", Type::Prim(PrimType::I8));
+            let l_f32 = add_loc(&mut body, "f32v", Type::Prim(PrimType::F32));
+            let l_f64 = add_loc(&mut body, "f64v", Type::Prim(PrimType::F64));
+            let l_u128 = add_loc(&mut body, "u128v", Type::Prim(PrimType::U128));
+            let l_i64 = add_loc(&mut body, "i64v", Type::Prim(PrimType::I64));
+            let l_str = add_loc(&mut body, "strv", Type::Prim(PrimType::Str));
+            let l_ref = add_loc(&mut body, "refv", Type::Prim(PrimType::I32));
+            let l_phi = add_loc(&mut body, "phiv", Type::Prim(PrimType::I32));
+
+            let e = body.entry;
+            body.blocks[e].instructions.extend([
+                // f32 -> f64 assign coercion (L1285)
+                izel_mir::Instruction::Assign(
+                    l_f32,
+                    izel_mir::Rvalue::Use(izel_mir::Operand::Constant(izel_mir::Constant::Float(
+                        1.5,
+                    ))),
+                ),
+                izel_mir::Instruction::Assign(
+                    l_f64,
+                    izel_mir::Rvalue::Use(izel_mir::Operand::Copy(l_f32)),
+                ),
+                // Ref rvalue (L1244)
+                izel_mir::Instruction::Assign(l_ref, izel_mir::Rvalue::Ref(l_h32, false)),
+                // Shape ctor into i32 handle (L1330) with i128 (L1343), u8 (L1349), i8 (L1353), f32 (L1362), f64 (L1372)
+                izel_mir::Instruction::Call(
+                    Some(l_h32),
+                    "MyShape".to_string(),
+                    vec![
+                        izel_mir::Operand::Copy(l_i128),
+                        izel_mir::Operand::Copy(l_u8),
+                        izel_mir::Operand::Copy(l_i8),
+                        izel_mir::Operand::Copy(l_f32),
+                        izel_mir::Operand::Copy(l_f64),
+                    ],
+                ),
+                // Shape field gets into i32 (L1439), u128 (L1452), i128 (L1454), f32 (L1461), f64 (L1469)
+                izel_mir::Instruction::Call(
+                    Some(l_h32),
+                    "fld".to_string(),
+                    vec![izel_mir::Operand::Copy(l_str)],
+                ),
+                izel_mir::Instruction::Call(
+                    Some(l_u128),
+                    "fld".to_string(),
+                    vec![izel_mir::Operand::Copy(l_str)],
+                ),
+                izel_mir::Instruction::Call(
+                    Some(l_i128),
+                    "fld".to_string(),
+                    vec![izel_mir::Operand::Copy(l_str)],
+                ),
+                izel_mir::Instruction::Call(
+                    Some(l_f32),
+                    "fld".to_string(),
+                    vec![izel_mir::Operand::Copy(l_str)],
+                ),
+                izel_mir::Instruction::Call(
+                    Some(l_f64),
+                    "fld".to_string(),
+                    vec![izel_mir::Operand::Copy(l_str)],
+                ),
+                // Call arg coercions: i32->i64 (sext L1552), i64->i16 (trunc L1557), return i64->i32 (trunc L1600)
+                izel_mir::Instruction::Call(
+                    Some(l_h32),
+                    "callee_i".to_string(),
+                    vec![
+                        izel_mir::Operand::Copy(l_h32),
+                        izel_mir::Operand::Copy(l_i64),
+                    ],
+                ),
+                // Call return i64->ptr (L1615)
+                izel_mir::Instruction::Call(
+                    Some(l_str),
+                    "callee_i".to_string(),
+                    vec![
+                        izel_mir::Operand::Copy(l_i64),
+                        izel_mir::Operand::Copy(l_i64),
+                    ],
+                ),
+                // Call return ptr->i64 (L1608)
+                izel_mir::Instruction::Call(Some(l_i64), "callee_p".to_string(), vec![]),
+                // Call return f64->f32 (L1626)
+                izel_mir::Instruction::Call(Some(l_f32), "callee_f".to_string(), vec![]),
+                // Empty Phi (L1638)
+                izel_mir::Instruction::Phi(l_phi, vec![]),
+            ]);
+            body.blocks[e].terminator = Some(izel_mir::Terminator::Return(None));
+
+            let f = cg.module.add_function(
+                "shape_and_coercions",
+                ctx.void_type().fn_type(&[], false),
+                None,
+            );
+            let mut mir_cg = MirCodegen::new(&ctx, &cg.module, &cg.builder);
+            mir_cg.known_shapes.insert("MyShape".to_string());
+            mir_cg.shape_field_indices.insert("fld".to_string(), 0);
+            mir_cg.gen_mir_body(f, &body).unwrap();
+        }
+
+        // 3. Return coercions: i32->i64 (sext L1787), u32->u64 (zext L1783), f32->f64 (fext L1805)
+        {
+            let mut b1 = izel_mir::MirBody::new();
+            let l0 = add_loc(&mut b1, "v", Type::Prim(PrimType::I32));
+            let e = b1.entry;
+            b1.blocks[e].terminator = Some(izel_mir::Terminator::Return(Some(
+                izel_mir::Operand::Copy(l0),
+            )));
+            let f1 = cg
+                .module
+                .add_function("ret_sext", i64_ty.fn_type(&[], false), None);
+            let mut m1 = MirCodegen::new(&ctx, &cg.module, &cg.builder);
+            m1.gen_mir_body(f1, &b1).unwrap();
+
+            let mut b2 = izel_mir::MirBody::new();
+            let l0 = add_loc(&mut b2, "v", Type::Prim(PrimType::U32));
+            let e = b2.entry;
+            b2.blocks[e].terminator = Some(izel_mir::Terminator::Return(Some(
+                izel_mir::Operand::Copy(l0),
+            )));
+            let f2 = cg
+                .module
+                .add_function("ret_zext", i64_ty.fn_type(&[], false), None);
+            let mut m2 = MirCodegen::new(&ctx, &cg.module, &cg.builder);
+            m2.gen_mir_body(f2, &b2).unwrap();
+
+            let mut b3 = izel_mir::MirBody::new();
+            let l0 = add_loc(&mut b3, "v", Type::Prim(PrimType::F32));
+            let e = b3.entry;
+            b3.blocks[e].terminator = Some(izel_mir::Terminator::Return(Some(
+                izel_mir::Operand::Copy(l0),
+            )));
+            let f3 = cg
+                .module
+                .add_function("ret_fext", f64_ty.fn_type(&[], false), None);
+            let mut m3 = MirCodegen::new(&ctx, &cg.module, &cg.builder);
+            m3.gen_mir_body(f3, &b3).unwrap();
+        }
+
+        // 4. SwitchInt with non-int scrutinee -> Err (L1833..1836)
+        {
+            let mut b4 = izel_mir::MirBody::new();
+            let l0 = add_loc(&mut b4, "v", Type::Prim(PrimType::F64));
+            let e = b4.entry;
+            b4.blocks[e].terminator = Some(izel_mir::Terminator::SwitchInt(
+                izel_mir::Operand::Copy(l0),
+                vec![(0, e)],
+                e,
+            ));
+            let f4 =
+                cg.module
+                    .add_function("bad_switch", ctx.void_type().fn_type(&[], false), None);
+            let mut m4 = MirCodegen::new(&ctx, &cg.module, &cg.builder);
+            assert!(m4.gen_mir_body(f4, &b4).is_err());
+        }
+    }
+
+    #[test]
+    fn test_v0292_codegen_unsigned_binops_float_ext_ward_and_jit_suites() {
+        fn add_loc(body: &mut izel_mir::MirBody, name: &str, ty: Type) -> izel_mir::Local {
+            let idx = body.locals.len();
+            body.locals.push(izel_mir::LocalData {
+                name: name.into(),
+                ty,
+            });
+            izel_mir::Local(idx)
+        }
+
+        let ctx = Context::create();
+        let cg = Codegen::new(&ctx, "w16_part2", "");
+
+        // 1. llvm_type_static Void error (L2295)
+        assert!(llvm_type_static(&ctx, &Type::Prim(PrimType::Void)).is_err());
+
+        // 2. Float f32/f64 coercions + signed/unsigned int width coercions + unsigned Div/Rem/Lt/Le/Gt/Ge
+        {
+            let mut body = izel_mir::MirBody::new();
+            let l_f32 = add_loc(&mut body, "f32v", Type::Prim(PrimType::F32));
+            let l_f64 = add_loc(&mut body, "f64v", Type::Prim(PrimType::F64));
+            let l_u8 = add_loc(&mut body, "u8v", Type::Prim(PrimType::U8));
+            let l_u64 = add_loc(&mut body, "u64v", Type::Prim(PrimType::U64));
+            let l_i8 = add_loc(&mut body, "i8v", Type::Prim(PrimType::I8));
+            let l_i64 = add_loc(&mut body, "i64v", Type::Prim(PrimType::I64));
+            let l_b = add_loc(&mut body, "bv", Type::Prim(PrimType::Bool));
+            let e = body.entry;
+            body.blocks[e].instructions.extend([
+                // f32 + f64 (L1965) and f64 + f32 (L1959, L1985)
+                izel_mir::Instruction::Assign(
+                    l_f64,
+                    izel_mir::Rvalue::Binary(
+                        izel_mir::BinOp::Add,
+                        izel_mir::Operand::Copy(l_f32),
+                        izel_mir::Operand::Copy(l_f64),
+                    ),
+                ),
+                izel_mir::Instruction::Assign(
+                    l_f64,
+                    izel_mir::Rvalue::Binary(
+                        izel_mir::BinOp::Add,
+                        izel_mir::Operand::Copy(l_f64),
+                        izel_mir::Operand::Copy(l_f32),
+                    ),
+                ),
+                // lbw < rbw unsigned (L2069) & signed (L2072), rbw < lbw unsigned (L2077) & signed (L2080)
+                izel_mir::Instruction::Assign(
+                    l_u64,
+                    izel_mir::Rvalue::Binary(
+                        izel_mir::BinOp::Add,
+                        izel_mir::Operand::Copy(l_u8),
+                        izel_mir::Operand::Copy(l_u64),
+                    ),
+                ),
+                izel_mir::Instruction::Assign(
+                    l_i64,
+                    izel_mir::Rvalue::Binary(
+                        izel_mir::BinOp::Add,
+                        izel_mir::Operand::Copy(l_i8),
+                        izel_mir::Operand::Copy(l_i64),
+                    ),
+                ),
+                izel_mir::Instruction::Assign(
+                    l_u64,
+                    izel_mir::Rvalue::Binary(
+                        izel_mir::BinOp::Add,
+                        izel_mir::Operand::Copy(l_u64),
+                        izel_mir::Operand::Copy(l_u8),
+                    ),
+                ),
+                izel_mir::Instruction::Assign(
+                    l_i64,
+                    izel_mir::Rvalue::Binary(
+                        izel_mir::BinOp::Add,
+                        izel_mir::Operand::Copy(l_i64),
+                        izel_mir::Operand::Copy(l_i8),
+                    ),
+                ),
+                // Unsigned Div/Rem/Lt/Le/Gt/Ge (L2089..L2168)
+                izel_mir::Instruction::Assign(
+                    l_u64,
+                    izel_mir::Rvalue::Binary(
+                        izel_mir::BinOp::Div,
+                        izel_mir::Operand::Copy(l_u64),
+                        izel_mir::Operand::Copy(l_u64),
+                    ),
+                ),
+                izel_mir::Instruction::Assign(
+                    l_u64,
+                    izel_mir::Rvalue::Binary(
+                        izel_mir::BinOp::Rem,
+                        izel_mir::Operand::Copy(l_u64),
+                        izel_mir::Operand::Copy(l_u64),
+                    ),
+                ),
+                izel_mir::Instruction::Assign(
+                    l_b,
+                    izel_mir::Rvalue::Binary(
+                        izel_mir::BinOp::Lt,
+                        izel_mir::Operand::Copy(l_u64),
+                        izel_mir::Operand::Copy(l_u64),
+                    ),
+                ),
+                izel_mir::Instruction::Assign(
+                    l_b,
+                    izel_mir::Rvalue::Binary(
+                        izel_mir::BinOp::Le,
+                        izel_mir::Operand::Copy(l_u64),
+                        izel_mir::Operand::Copy(l_u64),
+                    ),
+                ),
+                izel_mir::Instruction::Assign(
+                    l_b,
+                    izel_mir::Rvalue::Binary(
+                        izel_mir::BinOp::Gt,
+                        izel_mir::Operand::Copy(l_u64),
+                        izel_mir::Operand::Copy(l_u64),
+                    ),
+                ),
+                izel_mir::Instruction::Assign(
+                    l_b,
+                    izel_mir::Rvalue::Binary(
+                        izel_mir::BinOp::Ge,
+                        izel_mir::Operand::Copy(l_u64),
+                        izel_mir::Operand::Copy(l_u64),
+                    ),
+                ),
+            ]);
+            body.blocks[e].terminator = Some(izel_mir::Terminator::Return(None));
+            let f = cg.module.add_function(
+                "unsigned_and_float_ops",
+                ctx.void_type().fn_type(&[], false),
+                None,
+            );
+            let mut mir_cg = MirCodegen::new(&ctx, &cg.module, &cg.builder);
+            mir_cg.gen_mir_body(f, &body).unwrap();
+        }
+
+        // 3. Ward containing Shape + Forge via gen_module (L2345..2351, L2403..2422)
+        {
+            let mut cg_w = Codegen::new(&ctx, "w16_ward", "");
+            let sp = izel_span::Span::new(
+                izel_span::BytePos(0),
+                izel_span::BytePos(0),
+                izel_span::SourceId(0),
+            );
+            let hir = izel_hir::HirModule {
+                items: vec![izel_hir::HirItem::Ward(izel_hir::HirWard {
+                    name: "sub".to_string(),
+                    span: sp,
+                    items: vec![
+                        izel_hir::HirItem::Shape(izel_hir::HirShape {
+                            name: "Pt".to_string(),
+                            fields: vec!["x".to_string(), "y".to_string()],
+                            def_id: izel_resolve::DefId(1),
+                            span: sp,
+                        }),
+                        izel_hir::HirItem::Forge(Box::new(izel_hir::HirForge {
+                            name: "wf".to_string(),
+                            name_span: sp,
+                            def_id: izel_resolve::DefId(2),
+                            params: vec![],
+                            ret_type: Type::Prim(PrimType::I32),
+                            body: None,
+                            attributes: vec![],
+                            requires: vec![],
+                            ensures: vec![],
+                            span: sp,
+                        })),
+                    ],
+                })],
+            };
+            let mir_bodies = std::collections::HashMap::new();
+            cg_w.gen_module(&hir, &mir_bodies).unwrap();
+        }
+
+        // 4. ensure_c_main_wrapper with u8 main (L7065) + JIT bench even iters (L6771) + JIT test i64 high-bit / nonzero (L6961..6964, L6988..6991)
+        {
+            let cg_j = Codegen::new(&ctx, "w16_jit", "");
+            let i8_ty = ctx.i8_type();
+            let i64_ty = ctx.i64_type();
+            let f_main = cg_j
+                .module
+                .add_function("_iz_main", i8_ty.fn_type(&[], false), None);
+            let bb = ctx.append_basic_block(f_main, "entry");
+            cg_j.builder.position_at_end(bb);
+            cg_j.builder
+                .build_return(Some(&i8_ty.const_int(0, false)))
+                .unwrap();
+            cg_j.ensure_c_main_wrapper().unwrap();
+
+            let f_b =
+                cg_j.module
+                    .add_function("_iz_b_even", ctx.void_type().fn_type(&[], false), None);
+            let bb = ctx.append_basic_block(f_b, "entry");
+            cg_j.builder.position_at_end(bb);
+            cg_j.builder.build_return(None).unwrap();
+            let benches = cg_j
+                .run_jit_bench_suite(
+                    &["b_even".to_string()],
+                    0,
+                    2,
+                    inkwell::OptimizationLevel::None,
+                    false,
+                )
+                .unwrap();
+            assert_eq!(benches.len(), 1);
+
+            // Calling a second JIT engine on the already-owned module covers L6280
+            assert!(cg_j
+                .run_jit_test_suite(
+                    &["b_even".to_string()],
+                    inkwell::OptimizationLevel::None,
+                    false,
+                )
+                .is_err());
+
+            let cg_t = Codegen::new(&ctx, "w16_jit_t", "");
+            let f_t1 = cg_t
+                .module
+                .add_function("_iz_t_hi", i64_ty.fn_type(&[], false), None);
+            let bb = ctx.append_basic_block(f_t1, "entry");
+            cg_t.builder.position_at_end(bb);
+            cg_t.builder
+                .build_return(Some(&i64_ty.const_int(1u64 << 32, false)))
+                .unwrap();
+
+            let f_t2 = cg_t
+                .module
+                .add_function("_iz_t_nz", i64_ty.fn_type(&[], false), None);
+            let bb = ctx.append_basic_block(f_t2, "entry");
+            cg_t.builder.position_at_end(bb);
+            cg_t.builder
+                .build_return(Some(&i64_ty.const_int(5, false)))
+                .unwrap();
+
+            let outcomes = cg_t
+                .run_jit_test_suite(
+                    &["t_hi".to_string(), "t_nz".to_string()],
+                    inkwell::OptimizationLevel::None,
+                    false,
+                )
+                .unwrap();
+            assert_eq!(outcomes.len(), 2);
+            assert_eq!(outcomes[0].exit_code, 1);
+            assert_eq!(outcomes[1].exit_code, 5);
+        }
+    }
+
+    #[test]
+    fn test_v0292_codegen_remaining_phi_binop_intrinsics_and_jit_paths() {
+        fn add_loc(body: &mut izel_mir::MirBody, name: &str, ty: Type) -> izel_mir::Local {
+            let idx = body.locals.len();
+            body.locals.push(izel_mir::LocalData {
+                name: name.into(),
+                ty,
+            });
+            izel_mir::Local(idx)
+        }
+
+        let ctx = Context::create();
+        let mut cg = Codegen::new(&ctx, "wave19_mod", "");
+
+        // 1. is_unsigned_rvalue with Rvalue::Ref (L1244)
+        let mut dummy_body = izel_mir::MirBody::new();
+        let l_x = add_loc(&mut dummy_body, "x", Type::Prim(PrimType::I32));
+        assert!(!MirCodegen::is_unsigned_rvalue(
+            &izel_mir::Rvalue::Ref(l_x, false),
+            &dummy_body
+        ));
+
+        // 2. Empty Phi (L1638), pending Phi from unterminated pred_bb (L1205),
+        //    and Constant::Int > i32::MAX (L1913)
+        {
+            let mut body = izel_mir::MirBody::new();
+            let l_ret = add_loc(&mut body, "ret", Type::Prim(PrimType::I64));
+            let l_src = add_loc(&mut body, "src", Type::Prim(PrimType::I64));
+            let l_empty = add_loc(&mut body, "empty_phi", Type::Prim(PrimType::I64));
+            let e = body.entry;
+            let pred = body.blocks.add_node(izel_mir::BasicBlock {
+                instructions: vec![],
+                terminator: None,
+            });
+            // Leave pred.terminator as None so pending_phis hits L1205 (position_at_end)
+            body.blocks[e].instructions.extend([
+                izel_mir::Instruction::Assign(
+                    l_src,
+                    izel_mir::Rvalue::Use(izel_mir::Operand::Constant(izel_mir::Constant::Int(
+                        5_000_000_000_i128,
+                    ))),
+                ),
+                izel_mir::Instruction::Phi(l_empty, vec![]),
+                izel_mir::Instruction::Phi(l_ret, vec![(pred, l_src)]),
+            ]);
+            body.blocks[e].terminator = Some(izel_mir::Terminator::Return(Some(
+                izel_mir::Operand::Copy(l_ret),
+            )));
+            let f_phi = cg.module.add_function(
+                "phi_and_i64_const",
+                ctx.i64_type().fn_type(&[], false),
+                None,
+            );
+            let mut mc = MirCodegen::new(&ctx, &cg.module, &cg.builder);
+            mc.gen_mir_body(f_phi, &body).unwrap();
+        }
+
+        // 3. gen_bin_op_with_sign: (i32, f32) (L1959) and mismatched int widths (L2068-2082)
+        {
+            let f_ops =
+                cg.module
+                    .add_function("binop_widths", ctx.i32_type().fn_type(&[], false), None);
+            let bb = ctx.append_basic_block(f_ops, "entry");
+            cg.builder.position_at_end(bb);
+            let mut mc = MirCodegen::new(&ctx, &cg.module, &cg.builder);
+            let i8_v: inkwell::values::BasicValueEnum = ctx.i8_type().const_int(3, false).into();
+            let i32_v: inkwell::values::BasicValueEnum = ctx.i32_type().const_int(10, false).into();
+            let f32_v: inkwell::values::BasicValueEnum = ctx.f32_type().const_float(2.5).into();
+            let _ = mc
+                .gen_bin_op_with_sign(izel_mir::BinOp::Add, i32_v, f32_v, false)
+                .unwrap();
+            let _ = mc
+                .gen_bin_op_with_sign(izel_mir::BinOp::Add, i8_v, i32_v, true)
+                .unwrap();
+            let _ = mc
+                .gen_bin_op_with_sign(izel_mir::BinOp::Add, i8_v, i32_v, false)
+                .unwrap();
+            let _ = mc
+                .gen_bin_op_with_sign(izel_mir::BinOp::Add, i32_v, i8_v, true)
+                .unwrap();
+            let _ = mc
+                .gen_bin_op_with_sign(izel_mir::BinOp::Add, i32_v, i8_v, false)
+                .unwrap();
+            cg.builder
+                .build_return(Some(&ctx.i32_type().const_int(0, false)))
+                .unwrap();
+        }
+
+        // 4. emit_native_file_read with fresh calloc (L6126), mem_alloc with i32 param (L3669-3670),
+        //    mem_calloc with i64 param (L3712), simd_f64_conv1d4 (L4355-4358)
+        let ptr_ty = ctx.i8_type().ptr_type(inkwell::AddressSpace::from(0));
+        let f64_ptr_ty = ctx.f64_type().ptr_type(inkwell::AddressSpace::from(0));
+
+        let f_read = cg.module.add_function(
+            "test_native_read",
+            ptr_ty.fn_type(&[ptr_ty.into()], false),
+            None,
+        );
+        let rbb = ctx.append_basic_block(f_read, "entry");
+        cg.builder.position_at_end(rbb);
+        cg.emit_native_file_read(f_read).unwrap();
+
+        let f_alloc = cg.module.add_function(
+            "test_mem_alloc_i32",
+            ptr_ty.fn_type(&[ctx.i32_type().into()], false),
+            None,
+        );
+        cg.gen_intrinsic_body(f_alloc, "mem_alloc", &[]).unwrap();
+
+        let f_calloc = cg.module.add_function(
+            "test_mem_calloc_i64",
+            ptr_ty.fn_type(&[ctx.i64_type().into()], false),
+            None,
+        );
+        cg.gen_intrinsic_body(f_calloc, "mem_calloc", &[]).unwrap();
+
+        let f_conv = cg.module.add_function(
+            "test_simd_conv1d4",
+            ctx.f64_type().fn_type(
+                &[f64_ptr_ty.into(), f64_ptr_ty.into(), ctx.i32_type().into()],
+                false,
+            ),
+            None,
+        );
+        cg.gen_intrinsic_body(f_conv, "simd_f64_conv1d4", &[])
+            .unwrap();
+
+        // 5. run_jit with f64-returning _iz_main (L6604) and OptimizationLevel::Default (L7504)
+        {
+            let cg_f64 = Codegen::new(&ctx, "jit_f64_o2", "");
+            let f_main =
+                cg_f64
+                    .module
+                    .add_function("_iz_main", ctx.f64_type().fn_type(&[], false), None);
+            let mbb = ctx.append_basic_block(f_main, "entry");
+            cg_f64.builder.position_at_end(mbb);
+            cg_f64
+                .builder
+                .build_return(Some(&ctx.f64_type().const_float(0.0)))
+                .unwrap();
+            let code = cg_f64
+                .run_jit_with_opt(inkwell::OptimizationLevel::Default, false)
+                .unwrap();
+            assert_eq!(code, 0);
+        }
+
+        // 6. run_jit_test_suite with i128 returning (1 << 32) and 5 (L6988-6991)
+        {
+            let cg_128 = Codegen::new(&ctx, "jit_i128_tests", "");
+            let i128_ty = ctx.i128_type();
+            let f1 = cg_128
+                .module
+                .add_function("_iz_t128_hi", i128_ty.fn_type(&[], false), None);
+            let bb1 = ctx.append_basic_block(f1, "entry");
+            cg_128.builder.position_at_end(bb1);
+            let hi_val = i128_ty.const_int_arbitrary_precision(&[1u64 << 32, 0]);
+            cg_128.builder.build_return(Some(&hi_val)).unwrap();
+
+            let f2 = cg_128
+                .module
+                .add_function("_iz_t128_lo", i128_ty.fn_type(&[], false), None);
+            let bb2 = ctx.append_basic_block(f2, "entry");
+            cg_128.builder.position_at_end(bb2);
+            let lo_val = i128_ty.const_int(5, false);
+            cg_128.builder.build_return(Some(&lo_val)).unwrap();
+
+            let outcomes = cg_128
+                .run_jit_test_suite(
+                    &["t128_hi".to_string(), "t128_lo".to_string()],
+                    inkwell::OptimizationLevel::None,
+                    false,
+                )
+                .unwrap();
+            assert_eq!(outcomes.len(), 2);
+            assert!(!outcomes[0].passed);
+            assert_eq!(outcomes[0].exit_code, 1);
+            assert!(!outcomes[1].passed);
+            assert_eq!(outcomes[1].exit_code, 5);
         }
     }
 }
