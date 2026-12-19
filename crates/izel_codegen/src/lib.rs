@@ -11966,4 +11966,157 @@ mod tests {
         let mut mcg2 = MirCodegen::new(&ctx, &cg.module, &cg.builder);
         assert!(mcg2.gen_mir_body(f_err2, &err_assert).is_err());
     }
+
+    #[test]
+    fn test_v0292_codegen_mixed_widths_shape_fields_unsigned_rvalue_and_signal() {
+        use izel_mir::{
+            BinOp, Constant, Instruction, Local, LocalData, MirBody, Operand, Rvalue, Terminator,
+            UnOp,
+        };
+        use izel_typeck::type_system::{PrimType, Type};
+
+        // 1. Signal-terminated process (L554-560)
+        #[cfg(unix)]
+        {
+            let cmd = std::ffi::CString::new("kill -9 $$").unwrap();
+            let code = izel_proc_run(cmd.as_ptr());
+            assert!(code == 137 || code == -1);
+        }
+
+        // 2. MIR covering mixed-width binary ops, is_unsigned_rvalue, and __izel_shape_new/get
+        let ctx = Context::create();
+        let cg = Codegen::new(&ctx, "v0292_widths_and_shapes", "");
+        let mut body = MirBody::new();
+        body.locals.push(LocalData {
+            name: "_0".into(),
+            ty: Type::Prim(PrimType::I64),
+        }); // 0
+        body.locals.push(LocalData {
+            name: "u8v".into(),
+            ty: Type::Prim(PrimType::U8),
+        }); // 1
+        body.locals.push(LocalData {
+            name: "i32v".into(),
+            ty: Type::Prim(PrimType::I32),
+        }); // 2
+        body.locals.push(LocalData {
+            name: "i64v".into(),
+            ty: Type::Prim(PrimType::I64),
+        }); // 3
+        body.locals.push(LocalData {
+            name: "i128v".into(),
+            ty: Type::Prim(PrimType::I128),
+        }); // 4
+        body.locals.push(LocalData {
+            name: "f32v".into(),
+            ty: Type::Prim(PrimType::F32),
+        }); // 5
+        body.locals.push(LocalData {
+            name: "f64v".into(),
+            ty: Type::Prim(PrimType::F64),
+        }); // 6
+        body.locals.push(LocalData {
+            name: "ptrv".into(),
+            ty: Type::Prim(PrimType::Str),
+        }); // 7
+        body.locals.push(LocalData {
+            name: "shp".into(),
+            ty: Type::Prim(PrimType::I64),
+        }); // 8
+        body.locals.push(LocalData {
+            name: "out_f32".into(),
+            ty: Type::Prim(PrimType::F32),
+        }); // 9
+        body.locals.push(LocalData {
+            name: "out_f64".into(),
+            ty: Type::Prim(PrimType::F64),
+        }); // 10
+        body.locals.push(LocalData {
+            name: "out_ptr".into(),
+            ty: Type::Prim(PrimType::Str),
+        }); // 11
+        body.locals.push(LocalData {
+            name: "ref_dst".into(),
+            ty: Type::Prim(PrimType::I64),
+        }); // 12
+
+        let e = body.entry;
+        body.blocks[e].instructions.extend([
+            Instruction::Assign(Local(1), Rvalue::Use(Operand::Constant(Constant::Int(5)))),
+            Instruction::Assign(Local(2), Rvalue::Use(Operand::Constant(Constant::Int(7)))),
+            Instruction::Assign(Local(3), Rvalue::Use(Operand::Constant(Constant::Int(11)))),
+            Instruction::Assign(Local(4), Rvalue::Use(Operand::Constant(Constant::Int(13)))),
+            Instruction::Assign(
+                Local(5),
+                Rvalue::Use(Operand::Constant(Constant::Float(1.5))),
+            ),
+            Instruction::Assign(
+                Local(6),
+                Rvalue::Use(Operand::Constant(Constant::Float(2.5))),
+            ),
+            Instruction::Assign(
+                Local(7),
+                Rvalue::Use(Operand::Constant(Constant::Str("hi".into()))),
+            ),
+            // Mixed-width binary ops (lbw < rbw unsigned & signed, rbw < lbw unsigned & signed)
+            Instruction::Assign(
+                Local(0),
+                Rvalue::Binary(BinOp::Add, Operand::Copy(Local(1)), Operand::Copy(Local(3))),
+            ),
+            Instruction::Assign(
+                Local(0),
+                Rvalue::Binary(BinOp::Add, Operand::Copy(Local(2)), Operand::Copy(Local(3))),
+            ),
+            Instruction::Assign(
+                Local(0),
+                Rvalue::Binary(BinOp::Add, Operand::Copy(Local(3)), Operand::Copy(Local(1))),
+            ),
+            Instruction::Assign(
+                Local(0),
+                Rvalue::Binary(BinOp::Add, Operand::Copy(Local(3)), Operand::Copy(Local(2))),
+            ),
+            // is_unsigned_rvalue: Binary, Unary, Ref assigned to wider i64
+            Instruction::Assign(
+                Local(0),
+                Rvalue::Binary(BinOp::Add, Operand::Copy(Local(1)), Operand::Copy(Local(1))),
+            ),
+            Instruction::Assign(Local(0), Rvalue::Unary(UnOp::Neg, Operand::Copy(Local(1)))),
+            Instruction::Assign(Local(12), Rvalue::Ref(Local(1), false)),
+            // __izel_shape_new with i128 (bw>64), u8 (unsigned), i32 (signed), f32, f64, ptr
+            Instruction::Call(
+                Some(Local(8)),
+                "__izel_shape_new".into(),
+                vec![
+                    Operand::Copy(Local(4)),
+                    Operand::Copy(Local(1)),
+                    Operand::Copy(Local(2)),
+                    Operand::Copy(Local(5)),
+                    Operand::Copy(Local(6)),
+                    Operand::Copy(Local(7)),
+                ],
+            ),
+            // __izel_shape_get for f32, f64, ptr
+            Instruction::Call(
+                Some(Local(9)),
+                "__izel_shape_get".into(),
+                vec![Operand::Copy(Local(8)), Operand::Constant(Constant::Int(3))],
+            ),
+            Instruction::Call(
+                Some(Local(10)),
+                "__izel_shape_get".into(),
+                vec![Operand::Copy(Local(8)), Operand::Constant(Constant::Int(4))],
+            ),
+            Instruction::Call(
+                Some(Local(11)),
+                "__izel_shape_get".into(),
+                vec![Operand::Copy(Local(8)), Operand::Constant(Constant::Int(5))],
+            ),
+        ]);
+        body.blocks[e].terminator = Some(Terminator::Return(Some(Operand::Copy(Local(0)))));
+
+        let fn_ty = ctx.i64_type().fn_type(&[], false);
+        let llvm_fn = cg.module.add_function("v0292_mix", fn_ty, None);
+        let mut mcg = MirCodegen::new(&ctx, &cg.module, &cg.builder);
+        mcg.gen_mir_body(llvm_fn, &body).unwrap();
+    }
 }

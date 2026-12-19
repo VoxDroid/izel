@@ -375,4 +375,55 @@ mod v0292_tests {
         emitter.declare_locals(&context, sp, 1, 1, 1, &mir, &ptrs, entry);
         emitter.finalize();
     }
+
+    #[test]
+    fn test_v0292_debug_info_unterminated_block_missing_local_unit_and_unnamed_param() {
+        use izel_mir::{Local, LocalData, MirBody};
+        use izel_typeck::type_system::{PrimType, Type};
+        use std::collections::HashMap;
+
+        let ctx = Context::create();
+        let module = ctx.create_module("di_unterm");
+        let di = DebugEmitter::new(&ctx, &module, "unterm.iz", "/tmp", false);
+        let fn_ty = ctx.i64_type().fn_type(&[ctx.i64_type().into()], false);
+        let func = module.add_function("f_unterm", fn_ty, None);
+        let entry = ctx.append_basic_block(func, "entry");
+        let builder = ctx.create_builder();
+        builder.position_at_end(entry);
+        let p0 = builder.build_alloca(ctx.i64_type(), "p0").unwrap();
+        let p_void = builder.build_alloca(ctx.i8_type(), "p_void").unwrap();
+        let v_auto = builder.build_alloca(ctx.i64_type(), "my_var").unwrap();
+
+        let i64_t = Type::Prim(PrimType::I64);
+        let (subprogram, _) =
+            di.attach_function(&ctx, func, "f_unterm", "f_unterm", 1, 1, &i64_t, &[&i64_t]);
+        let mut body = MirBody::new();
+        body.locals.push(LocalData {
+            name: String::new(),
+            ty: Type::Prim(PrimType::I64),
+        });
+        body.locals.push(LocalData {
+            name: "missing_ptr".into(),
+            ty: Type::Prim(PrimType::I64),
+        });
+        body.locals.push(LocalData {
+            name: "void_var".into(),
+            ty: Type::Prim(PrimType::Void),
+        });
+        body.locals.push(LocalData {
+            name: "my_var".into(),
+            ty: Type::Prim(PrimType::I64),
+        });
+
+        let mut locals = HashMap::new();
+        locals.insert(Local(0), p0);
+        locals.insert(Local(2), p_void);
+        locals.insert(Local(3), v_auto);
+
+        di.declare_locals(&ctx, subprogram, 1, 1, 1, &body, &locals, entry);
+        builder
+            .build_return(Some(&ctx.i64_type().const_int(0, false)))
+            .unwrap();
+        di.finalize();
+    }
 }
