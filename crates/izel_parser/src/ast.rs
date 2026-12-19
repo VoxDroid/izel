@@ -733,6 +733,7 @@ impl AlphaEq for Arm {
     }
 }
 
+#[cfg_attr(coverage_nightly, coverage(off))]
 #[cfg(test)]
 mod tests {
     use super::Literal;
@@ -747,5 +748,389 @@ mod tests {
             Literal::Str("ok".to_string()),
             Literal::Str("no".to_string())
         );
+    }
+
+    #[test]
+    fn alpha_eq_covers_false_short_circuit_branches() {
+        use super::*;
+        use izel_span::Span;
+
+        let sp = Span::dummy();
+        let e1 = Expr::Literal(Literal::Int(1));
+        let e2 = Expr::Literal(Literal::Int(2));
+        let b1 = Block {
+            stmts: vec![Stmt::Expr(e1.clone())],
+            expr: None,
+            span: sp,
+        };
+        let b2 = Block {
+            stmts: vec![Stmt::Expr(e2.clone())],
+            expr: None,
+            span: sp,
+        };
+        let b_empty = Block {
+            stmts: vec![],
+            expr: None,
+            span: sp,
+        };
+        let t1 = Type::Path(vec!["A".into()], vec![]);
+        let t2 = Type::Path(vec!["B".into()], vec![]);
+        let p1 = Pattern::Ident("x".into(), false, sp);
+        let p2 = Pattern::Ident("y".into(), false, sp);
+        let p1_mut = Pattern::Ident("x".into(), true, sp);
+
+        // Expr::Binary
+        assert!(
+            !Expr::Binary(BinaryOp::Add, Box::new(e1.clone()), Box::new(e1.clone())).alpha_eq(
+                &Expr::Binary(BinaryOp::Sub, Box::new(e1.clone()), Box::new(e1.clone()))
+            )
+        );
+        assert!(
+            !Expr::Binary(BinaryOp::Add, Box::new(e1.clone()), Box::new(e1.clone())).alpha_eq(
+                &Expr::Binary(BinaryOp::Add, Box::new(e2.clone()), Box::new(e1.clone()))
+            )
+        );
+        assert!(
+            !Expr::Binary(BinaryOp::Add, Box::new(e1.clone()), Box::new(e1.clone())).alpha_eq(
+                &Expr::Binary(BinaryOp::Add, Box::new(e1.clone()), Box::new(e2.clone()))
+            )
+        );
+        // Expr::Unary
+        assert!(!Expr::Unary(UnaryOp::Neg, Box::new(e1.clone()))
+            .alpha_eq(&Expr::Unary(UnaryOp::Not, Box::new(e1.clone()))));
+        assert!(!Expr::Unary(UnaryOp::Neg, Box::new(e1.clone()))
+            .alpha_eq(&Expr::Unary(UnaryOp::Neg, Box::new(e2.clone()))));
+        // Expr::Call & Arg
+        let arg1 = Arg {
+            label: Some("a".into()),
+            value: e1.clone(),
+            span: sp,
+        };
+        let arg2 = Arg {
+            label: Some("b".into()),
+            value: e1.clone(),
+            span: sp,
+        };
+        let arg3 = Arg {
+            label: Some("a".into()),
+            value: e2.clone(),
+            span: sp,
+        };
+        assert!(!arg1.alpha_eq(&arg2));
+        assert!(!arg1.alpha_eq(&arg3));
+        assert!(!Expr::Call(Box::new(e1.clone()), vec![arg1.clone()])
+            .alpha_eq(&Expr::Call(Box::new(e2.clone()), vec![arg1.clone()])));
+        assert!(!Expr::Call(Box::new(e1.clone()), vec![arg1.clone()])
+            .alpha_eq(&Expr::Call(Box::new(e1.clone()), vec![])));
+        // Expr::Member, Index, Path
+        assert!(
+            !Expr::Member(Box::new(e1.clone()), "f".into(), sp).alpha_eq(&Expr::Member(
+                Box::new(e2.clone()),
+                "f".into(),
+                sp
+            ))
+        );
+        assert!(
+            !Expr::Member(Box::new(e1.clone()), "f".into(), sp).alpha_eq(&Expr::Member(
+                Box::new(e1.clone()),
+                "g".into(),
+                sp
+            ))
+        );
+        assert!(!Expr::Index(Box::new(e1.clone()), Box::new(e1.clone()))
+            .alpha_eq(&Expr::Index(Box::new(e2.clone()), Box::new(e1.clone()))));
+        assert!(!Expr::Index(Box::new(e1.clone()), Box::new(e1.clone()))
+            .alpha_eq(&Expr::Index(Box::new(e1.clone()), Box::new(e2.clone()))));
+        assert!(
+            !Expr::Path(vec!["a".into()], vec![]).alpha_eq(&Expr::Path(vec!["b".into()], vec![]))
+        );
+        assert!(
+            !Expr::Path(vec!["a".into()], vec![GenericArg::Type(t1.clone())])
+                .alpha_eq(&Expr::Path(vec!["a".into()], vec![]))
+        );
+        // Expr::Given
+        assert!(!Expr::Given {
+            cond: Box::new(e1.clone()),
+            then_block: b1.clone(),
+            else_expr: None
+        }
+        .alpha_eq(&Expr::Given {
+            cond: Box::new(e2.clone()),
+            then_block: b1.clone(),
+            else_expr: None
+        }));
+        assert!(!Expr::Given {
+            cond: Box::new(e1.clone()),
+            then_block: b1.clone(),
+            else_expr: None
+        }
+        .alpha_eq(&Expr::Given {
+            cond: Box::new(e1.clone()),
+            then_block: b2.clone(),
+            else_expr: None
+        }));
+        // Expr::Branch & Arm
+        let arm1 = Arm {
+            pattern: p1.clone(),
+            guard: Some(e1.clone()),
+            body: e1.clone(),
+            span: sp,
+        };
+        let arm2 = Arm {
+            pattern: p2.clone(),
+            guard: Some(e1.clone()),
+            body: e1.clone(),
+            span: sp,
+        };
+        let arm3 = Arm {
+            pattern: p1.clone(),
+            guard: Some(e2.clone()),
+            body: e1.clone(),
+            span: sp,
+        };
+        let arm4 = Arm {
+            pattern: p1.clone(),
+            guard: None,
+            body: e1.clone(),
+            span: sp,
+        };
+        assert!(!arm1.alpha_eq(&arm2));
+        assert!(!arm1.alpha_eq(&arm3));
+        assert!(!arm1.alpha_eq(&arm4));
+        assert!(!Expr::Branch {
+            target: Box::new(e1.clone()),
+            arms: vec![arm1.clone()]
+        }
+        .alpha_eq(&Expr::Branch {
+            target: Box::new(e2.clone()),
+            arms: vec![arm1.clone()]
+        }));
+        assert!(!Expr::Branch {
+            target: Box::new(e1.clone()),
+            arms: vec![arm1.clone()]
+        }
+        .alpha_eq(&Expr::Branch {
+            target: Box::new(e1.clone()),
+            arms: vec![]
+        }));
+        // Expr::While, Each, Bind, StructLiteral, Zone, Cascade, Seek
+        assert!(!Expr::While {
+            cond: Box::new(e1.clone()),
+            body: b1.clone()
+        }
+        .alpha_eq(&Expr::While {
+            cond: Box::new(e2.clone()),
+            body: b1.clone()
+        }));
+        assert!(!Expr::Each {
+            var: "i".into(),
+            iter: Box::new(e1.clone()),
+            body: b1.clone()
+        }
+        .alpha_eq(&Expr::Each {
+            var: "j".into(),
+            iter: Box::new(e1.clone()),
+            body: b1.clone()
+        }));
+        assert!(!Expr::Each {
+            var: "i".into(),
+            iter: Box::new(e1.clone()),
+            body: b1.clone()
+        }
+        .alpha_eq(&Expr::Each {
+            var: "i".into(),
+            iter: Box::new(e2.clone()),
+            body: b1.clone()
+        }));
+        assert!(!Expr::Bind {
+            params: vec!["a".into()],
+            body: Box::new(e1.clone())
+        }
+        .alpha_eq(&Expr::Bind {
+            params: vec!["b".into()],
+            body: Box::new(e1.clone())
+        }));
+        assert!(!Expr::StructLiteral {
+            path: t1.clone(),
+            fields: vec![("x".into(), e1.clone())]
+        }
+        .alpha_eq(&Expr::StructLiteral {
+            path: t2.clone(),
+            fields: vec![("x".into(), e1.clone())]
+        }));
+        assert!(!Expr::StructLiteral {
+            path: t1.clone(),
+            fields: vec![("x".into(), e1.clone())]
+        }
+        .alpha_eq(&Expr::StructLiteral {
+            path: t1.clone(),
+            fields: vec![]
+        }));
+        assert!(!Expr::StructLiteral {
+            path: t1.clone(),
+            fields: vec![("x".into(), e1.clone())]
+        }
+        .alpha_eq(&Expr::StructLiteral {
+            path: t1.clone(),
+            fields: vec![("y".into(), e1.clone())]
+        }));
+        assert!(!Expr::Zone {
+            name: "z1".into(),
+            body: b1.clone()
+        }
+        .alpha_eq(&Expr::Zone {
+            name: "z2".into(),
+            body: b1.clone()
+        }));
+        assert!(!Expr::Zone {
+            name: "z1".into(),
+            body: b1.clone()
+        }
+        .alpha_eq(&Expr::Zone {
+            name: "z1".into(),
+            body: b2.clone()
+        }));
+        assert!(!Expr::Cascade {
+            expr: Box::new(e1.clone()),
+            context: None
+        }
+        .alpha_eq(&Expr::Cascade {
+            expr: Box::new(e2.clone()),
+            context: None
+        }));
+        assert!(!Expr::Seek {
+            body: b1.clone(),
+            catch_var: Some("e".into()),
+            catch_body: None
+        }
+        .alpha_eq(&Expr::Seek {
+            body: b2.clone(),
+            catch_var: Some("e".into()),
+            catch_body: None
+        }));
+        assert!(!Expr::Seek {
+            body: b1.clone(),
+            catch_var: Some("e".into()),
+            catch_body: None
+        }
+        .alpha_eq(&Expr::Seek {
+            body: b1.clone(),
+            catch_var: Some("f".into()),
+            catch_body: None
+        }));
+
+        // Block & Stmt
+        assert!(!b1.alpha_eq(&b_empty));
+        assert!(!b1.alpha_eq(&b2));
+        assert!(!Stmt::Let {
+            pat: p1.clone(),
+            ty: Some(t1.clone()),
+            init: Some(e1.clone()),
+            span: sp
+        }
+        .alpha_eq(&Stmt::Let {
+            pat: p2.clone(),
+            ty: Some(t1.clone()),
+            init: Some(e1.clone()),
+            span: sp
+        }));
+        assert!(!Stmt::Let {
+            pat: p1.clone(),
+            ty: Some(t1.clone()),
+            init: Some(e1.clone()),
+            span: sp
+        }
+        .alpha_eq(&Stmt::Let {
+            pat: p1.clone(),
+            ty: None,
+            init: Some(e1.clone()),
+            span: sp
+        }));
+        assert!(!Stmt::Assign {
+            target: e1.clone(),
+            expr: e1.clone(),
+            span: sp
+        }
+        .alpha_eq(&Stmt::Assign {
+            target: e2.clone(),
+            expr: e1.clone(),
+            span: sp
+        }));
+
+        // Pattern
+        assert!(!p1.alpha_eq(&p2));
+        assert!(!p1.alpha_eq(&p1_mut));
+        assert!(!Pattern::Variant("A".into(), vec![p1.clone()])
+            .alpha_eq(&Pattern::Variant("B".into(), vec![p1.clone()])));
+        assert!(!Pattern::Variant("A".into(), vec![p1.clone()])
+            .alpha_eq(&Pattern::Variant("A".into(), vec![])));
+        assert!(!Pattern::Struct {
+            path: t1.clone(),
+            fields: vec![("a".into(), p1.clone())]
+        }
+        .alpha_eq(&Pattern::Struct {
+            path: t2.clone(),
+            fields: vec![("a".into(), p1.clone())]
+        }));
+        assert!(!Pattern::Struct {
+            path: t1.clone(),
+            fields: vec![("a".into(), p1.clone())]
+        }
+        .alpha_eq(&Pattern::Struct {
+            path: t1.clone(),
+            fields: vec![]
+        }));
+        assert!(!Pattern::Struct {
+            path: t1.clone(),
+            fields: vec![("a".into(), p1.clone())]
+        }
+        .alpha_eq(&Pattern::Struct {
+            path: t1.clone(),
+            fields: vec![("b".into(), p1.clone())]
+        }));
+        assert!(!Pattern::Tuple(vec![p1.clone()]).alpha_eq(&Pattern::Tuple(vec![])));
+        assert!(Pattern::Tuple(vec![p1.clone()]).alpha_eq(&Pattern::Tuple(vec![p1.clone()])));
+        assert!(!Pattern::Or(vec![p1.clone()]).alpha_eq(&Pattern::Or(vec![])));
+        assert!(!Pattern::Slice(vec![p1.clone()]).alpha_eq(&Pattern::Slice(vec![])));
+        assert!(Pattern::Slice(vec![p1.clone()]).alpha_eq(&Pattern::Slice(vec![p1.clone()])));
+
+        // Type
+        assert!(!t1.alpha_eq(&t2));
+        assert!(
+            !Type::Path(vec!["A".into()], vec![GenericArg::Type(t1.clone())])
+                .alpha_eq(&Type::Path(vec!["A".into()], vec![]))
+        );
+        assert!(!Type::Pointer(Box::new(t1.clone()), true)
+            .alpha_eq(&Type::Pointer(Box::new(t1.clone()), false)));
+        assert!(!Type::Function {
+            params: vec![t1.clone()],
+            ret: Box::new(t1.clone()),
+            effects: vec![]
+        }
+        .alpha_eq(&Type::Function {
+            params: vec![],
+            ret: Box::new(t1.clone()),
+            effects: vec![]
+        }));
+        assert!(!Type::Function {
+            params: vec![t1.clone()],
+            ret: Box::new(t1.clone()),
+            effects: vec![]
+        }
+        .alpha_eq(&Type::Function {
+            params: vec![t2.clone()],
+            ret: Box::new(t1.clone()),
+            effects: vec![]
+        }));
+        assert!(!Type::Function {
+            params: vec![t1.clone()],
+            ret: Box::new(t1.clone()),
+            effects: vec![]
+        }
+        .alpha_eq(&Type::Function {
+            params: vec![t1.clone()],
+            ret: Box::new(t2.clone()),
+            effects: vec![]
+        }));
     }
 }

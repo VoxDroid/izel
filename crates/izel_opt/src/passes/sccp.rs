@@ -667,6 +667,7 @@ impl Pass<MirBody> for SccpPass {
     }
 }
 
+#[cfg_attr(coverage_nightly, coverage(off))]
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1315,5 +1316,188 @@ mod tests {
         body.blocks[b1].terminator = Some(Terminator::Return(None));
         body.blocks[b2].terminator = Some(Terminator::Return(Some(Operand::Copy(x))));
         assert!(SccpPass.run(&mut body));
+    }
+
+    #[test]
+    fn test_v0301_sccp_empty_non_ssa_and_operand_substitutions() {
+        // 1. Empty MirBody (0 blocks) -> false
+        let mut empty = MirBody::new();
+        empty.blocks.clear();
+        assert!(!SccpPass.run(&mut empty));
+
+        // 2. same_local_type with out-of-bounds local -> false
+        let body_oob = MirBody::new();
+        assert!(!SccpPass::local_types_compatible(
+            &body_oob.locals,
+            Local(99),
+            Local(100)
+        ));
+
+        // 3. Constant substitution across Unary, Binary (lhs/rhs), Call args, SwitchInt, and non-SSA local
+        let mut body = MirBody::new();
+        body.arg_count = 1;
+        body.locals.push(i32_local("arg")); // Local(0) - Overdefined
+        body.locals.push(i32_local("c1")); // Local(1) = 7
+        body.locals.push(i32_local("u")); // Local(2) = -arg (tests Unary)
+        body.locals.push(i32_local("b1")); // Local(3) = c1 + arg (substitutes lhs)
+        body.locals.push(i32_local("b2")); // Local(4) = arg + c1 (substitutes rhs)
+        body.locals.push(i32_local("res")); // Local(5) = call(c1)
+        body.locals.push(i32_local("ns")); // Local(6) = non-SSA (assigned twice)
+        let b0 = body.entry;
+        body.blocks[b0].instructions = vec![
+            Instruction::Assign(Local(1), Rvalue::Use(Operand::Constant(Constant::Int(7)))),
+            Instruction::Assign(Local(2), Rvalue::Unary(UnOp::Neg, Operand::Copy(Local(0)))),
+            Instruction::Assign(
+                Local(3),
+                Rvalue::Binary(BinOp::Add, Operand::Copy(Local(1)), Operand::Copy(Local(0))),
+            ),
+            Instruction::Assign(
+                Local(4),
+                Rvalue::Binary(BinOp::Add, Operand::Copy(Local(0)), Operand::Copy(Local(1))),
+            ),
+            Instruction::Call(
+                Some(Local(5)),
+                "ext_fn".to_string(),
+                vec![Operand::Copy(Local(1))],
+            ),
+            Instruction::Assign(Local(6), Rvalue::Use(Operand::Constant(Constant::Int(1)))),
+            Instruction::Assign(Local(6), Rvalue::Use(Operand::Constant(Constant::Int(2)))),
+        ];
+        body.blocks[b0].terminator = Some(Terminator::Return(Some(Operand::Copy(Local(5)))));
+        assert!(SccpPass.run(&mut body));
+    }
+
+    #[test]
+    fn sccp_edge_branches_bool_bitops_overflow_shifts_and_neg_switch() {
+        let mut body = MirBody::new();
+        let i64_ty = Type::Prim(PrimType::I64);
+        let bool_ty = Type::Prim(PrimType::Bool);
+        let i32_ty = Type::Prim(PrimType::I32);
+        for (name, ty) in [
+            ("b_and", bool_ty.clone()),    // 0
+            ("b_or", bool_ty.clone()),     // 1
+            ("div_ovf", i64_ty.clone()),   // 2
+            ("rem_ovf", i64_ty.clone()),   // 3
+            ("shl_neg", i64_ty.clone()),   // 4
+            ("shl_big", i64_ty.clone()),   // 5
+            ("shr_neg", i64_ty.clone()),   // 6
+            ("shr_big", i64_ty.clone()),   // 7
+            ("neg_c", i64_ty.clone()),     // 8
+            ("non_ssa", i64_ty.clone()),   // 9
+            ("mis_phi", i32_ty.clone()),   // 10
+            ("const_dst", i64_ty.clone()), // 11
+            ("one", i64_ty.clone()),       // 12
+        ] {
+            body.locals.push(LocalData {
+                name: name.into(),
+                ty,
+            });
+        }
+        let b0 = body.entry;
+        let b1 = body.blocks.add_node(BasicBlock {
+            instructions: vec![],
+            terminator: None, // hits terminator == None branches
+        });
+        let b2 = body.blocks.add_node(BasicBlock {
+            instructions: vec![],
+            terminator: Some(Terminator::Return(None)),
+        });
+        body.blocks.add_edge(b0, b1, ControlFlow::Conditional(true));
+        body.blocks
+            .add_edge(b0, b2, ControlFlow::Conditional(false));
+        body.blocks[b0].instructions = vec![
+            Instruction::Assign(
+                Local(0),
+                Rvalue::Binary(
+                    BinOp::BitAnd,
+                    Operand::Constant(Constant::Bool(false)),
+                    Operand::Constant(Constant::Bool(true)),
+                ),
+            ),
+            Instruction::Assign(
+                Local(1),
+                Rvalue::Binary(
+                    BinOp::BitOr,
+                    Operand::Constant(Constant::Bool(true)),
+                    Operand::Constant(Constant::Bool(false)),
+                ),
+            ),
+            Instruction::Assign(
+                Local(2),
+                Rvalue::Binary(
+                    BinOp::Div,
+                    Operand::Constant(Constant::Int(i64::MIN as i128)),
+                    Operand::Constant(Constant::Int(-1)),
+                ),
+            ),
+            Instruction::Assign(
+                Local(3),
+                Rvalue::Binary(
+                    BinOp::Rem,
+                    Operand::Constant(Constant::Int(i64::MIN as i128)),
+                    Operand::Constant(Constant::Int(-1)),
+                ),
+            ),
+            Instruction::Assign(
+                Local(4),
+                Rvalue::Binary(
+                    BinOp::Shl,
+                    Operand::Constant(Constant::Int(1)),
+                    Operand::Constant(Constant::Int(-1)),
+                ),
+            ),
+            Instruction::Assign(
+                Local(5),
+                Rvalue::Binary(
+                    BinOp::Shl,
+                    Operand::Constant(Constant::Int(1)),
+                    Operand::Constant(Constant::Int(64)),
+                ),
+            ),
+            Instruction::Assign(
+                Local(6),
+                Rvalue::Binary(
+                    BinOp::Shr,
+                    Operand::Constant(Constant::Int(8)),
+                    Operand::Constant(Constant::Int(-1)),
+                ),
+            ),
+            Instruction::Assign(
+                Local(7),
+                Rvalue::Binary(
+                    BinOp::Shr,
+                    Operand::Constant(Constant::Int(8)),
+                    Operand::Constant(Constant::Int(64)),
+                ),
+            ),
+            Instruction::Assign(Local(8), Rvalue::Use(Operand::Constant(Constant::Int(-5)))),
+            Instruction::Assign(Local(9), Rvalue::Use(Operand::Constant(Constant::Int(1)))),
+            Instruction::Assign(Local(9), Rvalue::Use(Operand::Constant(Constant::Int(2)))),
+            Instruction::Assign(Local(12), Rvalue::Use(Operand::Constant(Constant::Int(1)))),
+            Instruction::Assign(
+                Local(11),
+                Rvalue::Binary(
+                    BinOp::Add,
+                    Operand::Copy(Local(12)),
+                    Operand::Constant(Constant::Int(2)),
+                ),
+            ),
+            Instruction::Assert(Operand::Copy(Local(12)), "check".into()),
+        ];
+        // SwitchInt on negative constant local -> discr is ConstVal::Int(-5) (< 0), exercises substitute_operand on SwitchInt
+        body.blocks[b0].terminator = Some(Terminator::SwitchInt(
+            Operand::Copy(Local(8)),
+            vec![(1, b1)],
+            b2,
+        ));
+        body.blocks[b1].instructions = vec![
+            // Phi targeting non_ssa local
+            Instruction::Phi(Local(9), vec![(b0, Local(12))]),
+            // Phi with mismatched local types (i32 dst, i64 src)
+            Instruction::Phi(Local(10), vec![(b0, Local(12))]),
+            // Assert on non-constant local
+            Instruction::Assert(Operand::Copy(Local(2)), "nonconst".into()),
+        ];
+        let _ = SccpPass.run(&mut body);
     }
 }

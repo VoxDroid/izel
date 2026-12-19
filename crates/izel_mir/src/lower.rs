@@ -119,13 +119,14 @@ impl MirLowerer {
 
     fn resolve_ident_local(&mut self, ident_name: &str, var: DefId, ty: &Type) -> Local {
         if !self.vars.contains_key(&var) {
-            if let Some(local) = self
-                .active_each_vars
-                .iter()
-                .rev()
-                .find(|(n, _)| n == ident_name)
-                .map(|(_, l)| *l)
-            {
+            let mut found_each = None;
+            for (n, l) in self.active_each_vars.iter().rev() {
+                if n == ident_name {
+                    found_each = Some(*l);
+                    break;
+                }
+            }
+            if let Some(local) = found_each {
                 self.write_variable(var, local);
                 return local;
             }
@@ -651,12 +652,10 @@ impl MirLowerer {
                             // Re-assign params via temporaries to preserve parallel-copy semantics
                             let mut tmps = Vec::with_capacity(arg_ops.len());
                             for (i, op) in arg_ops.iter().enumerate() {
-                                let tmp_ty = self
-                                    .body
-                                    .locals
-                                    .get(i)
-                                    .map(|l| l.ty.clone())
-                                    .unwrap_or_else(|| self.operand_type(op));
+                                let tmp_ty = match self.body.locals.get(i) {
+                                    Some(l) => l.ty.clone(),
+                                    None => self.operand_type(op),
+                                };
                                 let tmp = self.new_local(format!("tco_p{}", i), tmp_ty);
                                 self.body.blocks[self.current_block]
                                     .instructions
@@ -1289,6 +1288,7 @@ impl MirLowerer {
     }
 }
 
+#[cfg_attr(coverage_nightly, coverage(off))]
 #[cfg(test)]
 mod tests {
     use super::*;

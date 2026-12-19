@@ -3,6 +3,7 @@
 //! Distinguishes the live runtime-backed modules under `std/` (`io`, `mem`, `math`,
 //! `fs`, `tui`, `str`, `bits`, `collections`, `env`, `path`, `hash`, `time`, `rand`, `json`, `bytes`, `csv`, `base64`, `url`, `semver`, `uuid`, `toml`, `glob`, `datetime`, `ip`, `regex`, `crypto`, `args`, `process`, `net`, `sync`, `thread`) from the future language-specification fixtures under `library/std/`.
 
+#![cfg_attr(coverage_nightly, feature(coverage_attribute))]
 /// Execution backing status of a standard library module.
 #[derive(Debug, PartialEq, Eq)]
 pub enum StdModuleStatus {
@@ -191,6 +192,7 @@ pub fn is_runtime_backed(module_name: &str) -> bool {
     runtime_std_modules().iter().any(|m| m.name == module_name)
 }
 
+#[cfg_attr(coverage_nightly, coverage(off))]
 #[cfg(test)]
 mod tests {
     use super::*;

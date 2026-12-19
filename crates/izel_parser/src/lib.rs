@@ -1,3 +1,4 @@
+#![cfg_attr(coverage_nightly, feature(coverage_attribute))]
 #![allow(clippy::match_like_matches_macro, clippy::useless_conversion)]
 pub mod ast;
 pub mod contracts;
@@ -1548,6 +1549,7 @@ impl Parser {
     }
 }
 
+#[cfg_attr(coverage_nightly, coverage(off))]
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -2292,6 +2294,7 @@ forge main() -> i32 {
     }
 }
 
+#[cfg_attr(coverage_nightly, coverage(off))]
 #[cfg(test)]
 mod v0292_coverage_tests {
     use super::*;
@@ -2461,5 +2464,55 @@ mod v0292_coverage_tests {
         let mut p3 = Parser::new(toks, src.to_string());
         p3.recursion_depth = 1000;
         let _ = p3.parse_type();
+    }
+
+    #[test]
+    fn parser_edge_branches_depth_eof_raw_effects_and_paths() {
+        let lex_all = |src: &str| {
+            let mut lex = izel_lexer::Lexer::new(src, izel_span::SourceId(0));
+            let mut toks = Vec::new();
+            loop {
+                let t = lex.next_token();
+                let eof = t.kind == izel_lexer::TokenKind::Eof;
+                toks.push(t);
+                if eof {
+                    break;
+                }
+            }
+            toks
+        };
+
+        // Depth limit at EOF (hits current_kind() != Eof false branch) and non-EOF for parse_pattern
+        let eof_toks = lex_all("");
+        for f in [
+            Parser::parse_decl as fn(&mut Parser) -> SyntaxNode,
+            Parser::parse_pattern,
+            Parser::parse_stmt,
+            Parser::parse_type,
+        ] {
+            let mut p = Parser::new(eof_toks.clone(), String::new());
+            p.recursion_depth = MAX_PARSER_RECURSION_DEPTH;
+            let _ = f(&mut p);
+        }
+        let non_eof = lex_all("x");
+        let mut pp = Parser::new(non_eof, "x".to_string());
+        pp.recursion_depth = MAX_PARSER_RECURSION_DEPTH;
+        let _ = pp.parse_pattern();
+
+        // Leading trivia before raw expr, path with trailing :: non-ident, !pure effect, unclosed blocks/impls
+        for src in [
+            "forge f() {   raw { 1 } }",
+            "forge f() -> Foo::123 { 1 }",
+            "forge f() !pure { 1 }",
+            "impl Foo",
+            "impl Foo {",
+            "shape S {",
+            "forge f(",
+            "match x { 1 =>",
+        ] {
+            let toks = lex_all(src);
+            let mut p = Parser::new(toks, src.to_string());
+            let _ = p.parse_source_file();
+        }
     }
 }

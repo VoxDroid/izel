@@ -319,6 +319,7 @@ fn manifest(input: &mut &str) -> ModalResult<Manifest> {
     })
 }
 
+#[cfg_attr(coverage_nightly, coverage(off))]
 #[cfg(test)]
 mod tests {
     use super::{parse_manifest, Dependency};
@@ -402,7 +403,8 @@ name = "cli"
     }
 
     #[test]
-    fn parse_manifest_supports_git_dependencies() {
+    fn parse_manifest_supports_git_dependencies_and_edge_cases() {
+        use super::{extract_git_from_dep, GitDepSpec};
         let input = r#"
 [package]
 name = "app"
@@ -413,39 +415,90 @@ http_ext = { git = "https://github.com/VoxDroid/izel-http.git", tag = "v0.1.0" }
 utils = { git = "https://github.com/VoxDroid/izel-utils.git", branch = "main" }
 pinned = { git = "https://github.com/VoxDroid/izel-pinned.git", rev = "abc1234" }
 head_dep = { git = "https://github.com/VoxDroid/izel-head.git" }
+misc = { foo = "bar" }
 "#;
         let manifest = parse_manifest(input).expect("manifest with git deps should parse");
-        match manifest.dependencies.get("http_ext") {
-            Some(Dependency::Git(spec)) => {
-                assert_eq!(spec.url, "https://github.com/VoxDroid/izel-http.git");
-                assert_eq!(spec.tag.as_deref(), Some("v0.1.0"));
-                assert_eq!(spec.ref_label(), "tag=v0.1.0");
-                assert_eq!(
-                    spec.canonical_source(),
-                    "git+https://github.com/VoxDroid/izel-http.git#tag=v0.1.0"
-                );
-            }
-            other => panic!("expected Git dep, got {:?}", other),
-        }
-        match manifest.dependencies.get("utils") {
-            Some(Dependency::Git(spec)) => {
-                assert_eq!(spec.branch.as_deref(), Some("main"));
-                assert_eq!(spec.ref_label(), "branch=main");
-            }
-            other => panic!("expected Git dep, got {:?}", other),
-        }
-        match manifest.dependencies.get("pinned") {
-            Some(Dependency::Git(spec)) => {
-                assert_eq!(spec.rev.as_deref(), Some("abc1234"));
-                assert_eq!(spec.ref_label(), "rev=abc1234");
-            }
-            other => panic!("expected Git dep, got {:?}", other),
-        }
-        match manifest.dependencies.get("head_dep") {
-            Some(Dependency::Git(spec)) => {
-                assert_eq!(spec.ref_label(), "HEAD");
-            }
-            other => panic!("expected Git dep, got {:?}", other),
-        }
+        assert_eq!(
+            manifest.dependencies.get("http_ext"),
+            Some(&Dependency::Git(GitDepSpec {
+                url: "https://github.com/VoxDroid/izel-http.git".to_string(),
+                tag: Some("v0.1.0".to_string()),
+                branch: None,
+                rev: None,
+            }))
+        );
+        assert_eq!(
+            manifest.dependencies.get("utils"),
+            Some(&Dependency::Git(GitDepSpec {
+                url: "https://github.com/VoxDroid/izel-utils.git".to_string(),
+                tag: None,
+                branch: Some("main".to_string()),
+                rev: None,
+            }))
+        );
+        assert_eq!(
+            manifest.dependencies.get("pinned"),
+            Some(&Dependency::Git(GitDepSpec {
+                url: "https://github.com/VoxDroid/izel-pinned.git".to_string(),
+                tag: None,
+                branch: None,
+                rev: Some("abc1234".to_string()),
+            }))
+        );
+        assert_eq!(
+            manifest.dependencies.get("head_dep"),
+            Some(&Dependency::Git(GitDepSpec {
+                url: "https://github.com/VoxDroid/izel-head.git".to_string(),
+                tag: None,
+                branch: None,
+                rev: None,
+            }))
+        );
+        assert_eq!(
+            manifest.dependencies.get("misc"),
+            Some(&Dependency::Version(r#"{ foo = "bar" }"#.to_string()))
+        );
+
+        let s1 = GitDepSpec {
+            url: "https://github.com/VoxDroid/izel-http.git".to_string(),
+            tag: Some("v0.1.0".to_string()),
+            branch: None,
+            rev: None,
+        };
+        assert_eq!(s1.ref_label(), "tag=v0.1.0");
+        assert_eq!(
+            s1.canonical_source(),
+            "git+https://github.com/VoxDroid/izel-http.git#tag=v0.1.0"
+        );
+        let s2 = GitDepSpec {
+            url: "https://github.com/VoxDroid/izel-utils.git".to_string(),
+            tag: None,
+            branch: Some("main".to_string()),
+            rev: None,
+        };
+        assert_eq!(s2.ref_label(), "branch=main");
+        let s3 = GitDepSpec {
+            url: "https://github.com/VoxDroid/izel-pinned.git".to_string(),
+            tag: None,
+            branch: None,
+            rev: Some("abc1234".to_string()),
+        };
+        assert_eq!(s3.ref_label(), "rev=abc1234");
+        let s4 = GitDepSpec {
+            url: "https://github.com/VoxDroid/izel-head.git".to_string(),
+            tag: None,
+            branch: None,
+            rev: None,
+        };
+        assert_eq!(s4.ref_label(), "HEAD");
+
+        // Inline table edge cases: escaped quotes, unknown keys, missing '=', empty values, unclosed quotes, spaces in URL
+        assert!(extract_git_from_dep(
+            r#"{ git = "https://example.com/a\"b.git", extra = "ignored", bare_token, empty = "" }"#
+        )
+        .is_some());
+        assert!(extract_git_from_dep(r#"{ git = "unterminated }"#).is_none());
+        assert!(extract_git_from_dep(r#"{ git = "https://example.com/has space.git" }"#).is_none());
+        assert!(extract_git_from_dep(r#"{ git = 'https://example.com/single.git' }"#).is_some());
     }
 }

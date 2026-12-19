@@ -9,3 +9,5 @@ repository.workspace = true
 [dependencies]
 clap = { workspace = true }
 
+[lints]
+workspace = true

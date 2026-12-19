@@ -20,3 +20,6 @@ izel_doc = { workspace = true }
 [[bin]]
 name = "izel"
 path = "src/main.rs"
+
+[lints]
+workspace = true

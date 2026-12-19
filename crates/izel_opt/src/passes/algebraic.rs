@@ -145,6 +145,7 @@ impl Pass<MirBody> for AlgebraicSimplifyPass {
     }
 }
 
+#[cfg_attr(coverage_nightly, coverage(off))]
 #[cfg(test)]
 mod v0291_tests {
     use super::*;

@@ -1,5 +1,6 @@
 //! LLVM code generation for Izel.
 
+#![cfg_attr(coverage_nightly, feature(coverage_attribute))]
 mod debug_info;
 mod sys_runtime;
 pub use debug_info::DebugEmitter;
@@ -530,7 +531,10 @@ pub extern "C" fn izel_proc_run(cmd: *const c_char) -> i32 {
         c.arg("-c").arg(&cmd_str);
         c
     };
-    if let Ok(overlay) = env_overlay().lock() {
+    {
+        let overlay = env_overlay()
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         for (k, v) in overlay.iter() {
             match v {
                 Some(val) => {
@@ -583,7 +587,10 @@ pub extern "C" fn izel_env_get(name: *const c_char) -> *mut c_char {
         set_io_last_status(-1);
         return alloc_runtime_string("");
     }
-    if let Ok(map) = env_overlay().lock() {
+    {
+        let map = env_overlay()
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         if let Some(entry) = map.get(&name) {
             return match entry {
                 Some(val) => {
@@ -618,7 +625,10 @@ pub extern "C" fn izel_env_has(name: *const c_char) -> i32 {
         set_io_last_status(-1);
         return 0;
     }
-    if let Ok(map) = env_overlay().lock() {
+    {
+        let map = env_overlay()
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         if let Some(entry) = map.get(&name) {
             set_io_last_status(0);
             return if entry.is_some() { 1 } else { 0 };
@@ -642,14 +652,12 @@ pub extern "C" fn izel_env_set(name: *const c_char, value: *const c_char) -> i32
         set_io_last_status(-1);
         return -1;
     }
-    if let Ok(mut map) = env_overlay().lock() {
-        map.insert(name, Some(value));
-        set_io_last_status(0);
-        0
-    } else {
-        set_io_last_status(-1);
-        -1
-    }
+    let mut map = env_overlay()
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    map.insert(name, Some(value));
+    set_io_last_status(0);
+    0
 }
 
 pub extern "C" fn izel_env_unset(name: *const c_char) -> i32 {
@@ -661,14 +669,12 @@ pub extern "C" fn izel_env_unset(name: *const c_char) -> i32 {
         set_io_last_status(-1);
         return -1;
     }
-    if let Ok(mut map) = env_overlay().lock() {
-        map.insert(name, None);
-        set_io_last_status(0);
-        0
-    } else {
-        set_io_last_status(-1);
-        -1
-    }
+    let mut map = env_overlay()
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    map.insert(name, None);
+    set_io_last_status(0);
+    0
 }
 
 pub extern "C" fn izel_env_cwd() -> *mut c_char {
@@ -1071,6 +1077,19 @@ pub struct JitBenchOutcome {
 }
 
 /// Outcome of a single `@test` function executed via LLVM JIT.
+fn jit_lookup_err(err: impl std::fmt::Display) -> anyhow::Error {
+    anyhow!("LLVM JIT Error: {}", err)
+}
+
+fn jit_test_error(name: &str, e: impl std::fmt::Display) -> JitTestOutcome {
+    JitTestOutcome {
+        name: name.to_string(),
+        passed: false,
+        exit_code: -1,
+        error: Some(format!("LLVM JIT Error: {}", e)),
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct JitTestOutcome {
     pub name: String,
@@ -1140,7 +1159,10 @@ impl<'ctx, 'a> MirCodegen<'ctx, 'a> {
         self.builder.position_at_end(entry_bb);
         for (i, local_data) in body.locals.iter().enumerate() {
             let ty = llvm_type_static(self.context, &local_data.ty)?;
-            let ptr = self.builder.build_alloca(ty, &local_data.name)?;
+            let ptr = self
+                .builder
+                .build_alloca(ty, &local_data.name)
+                .expect("LLVM IR builder");
             self.locals.insert(Local(i), ptr);
         }
 
@@ -1150,7 +1172,9 @@ impl<'ctx, 'a> MirCodegen<'ctx, 'a> {
                 .locals
                 .get(&Local(i))
                 .ok_or_else(|| anyhow!("missing local slot for parameter {}", i))?;
-            self.builder.build_store(ptr, llvm_param)?;
+            self.builder
+                .build_store(ptr, llvm_param)
+                .expect("LLVM IR builder");
         }
 
         // 3. Lower each block (emit all Phis first at block top, wire incoming edges after all blocks)
@@ -1168,7 +1192,10 @@ impl<'ctx, 'a> MirCodegen<'ctx, 'a> {
                 if let Instruction::Phi(local, entries) = inst {
                     if !entries.is_empty() {
                         let ty = llvm_type_static(self.context, &body.locals[local.0].ty)?;
-                        let phi = self.builder.build_phi(ty, "phi_tmp")?;
+                        let phi = self
+                            .builder
+                            .build_phi(ty, "phi_tmp")
+                            .expect("LLVM IR builder");
                         block_phi_stores.push((*local, phi.as_basic_value()));
                         pending_phis.push((phi, entries.clone()));
                     }
@@ -1176,7 +1203,7 @@ impl<'ctx, 'a> MirCodegen<'ctx, 'a> {
             }
             for (local, val) in block_phi_stores {
                 let ptr = self.locals[&local];
-                self.builder.build_store(ptr, val)?;
+                self.builder.build_store(ptr, val).expect("LLVM IR builder");
             }
 
             for inst in &mir_bb.instructions {
@@ -1189,7 +1216,7 @@ impl<'ctx, 'a> MirCodegen<'ctx, 'a> {
             if let Some(term) = &mir_bb.terminator {
                 self.gen_terminator(term, body)?;
             } else {
-                self.builder.build_unreachable()?;
+                self.builder.build_unreachable().expect("LLVM IR builder");
             }
         }
 
@@ -1206,7 +1233,9 @@ impl<'ctx, 'a> MirCodegen<'ctx, 'a> {
                     }
                     let src_ptr = self.locals[src_local];
                     let src_ty = llvm_type_static(self.context, &body.locals[src_local.0].ty)?;
-                    let loaded = temp_builder.build_load(src_ty, src_ptr, "phi_in")?;
+                    let loaded = temp_builder
+                        .build_load(src_ty, src_ptr, "phi_in")
+                        .expect("LLVM IR builder");
                     incoming_values.push((loaded, pred_bb));
                 }
                 let incoming_refs = incoming_values
@@ -1258,17 +1287,20 @@ impl<'ctx, 'a> MirCodegen<'ctx, 'a> {
                     if src_bw < dst_bw {
                         val = if src_bw == 1 || Self::is_unsigned_rvalue(rvalue, body) {
                             self.builder
-                                .build_int_z_extend(iv, it, "assign_zext")?
+                                .build_int_z_extend(iv, it, "assign_zext")
+                                .expect("LLVM IR builder")
                                 .into()
                         } else {
                             self.builder
-                                .build_int_s_extend(iv, it, "assign_sext")?
+                                .build_int_s_extend(iv, it, "assign_sext")
+                                .expect("LLVM IR builder")
                                 .into()
                         };
                     } else if src_bw > dst_bw {
                         val = self
                             .builder
-                            .build_int_truncate(iv, it, "assign_trunc")?
+                            .build_int_truncate(iv, it, "assign_trunc")
+                            .expect("LLVM IR builder")
                             .into();
                     }
                 } else if let (
@@ -1279,15 +1311,19 @@ impl<'ctx, 'a> MirCodegen<'ctx, 'a> {
                     if fv.get_type() != ft {
                         val = if ft == self.context.f32_type() {
                             self.builder
-                                .build_float_trunc(fv, ft, "assign_ftrunc")?
+                                .build_float_trunc(fv, ft, "assign_ftrunc")
+                                .expect("LLVM IR builder")
                                 .into()
                         } else {
-                            self.builder.build_float_ext(fv, ft, "assign_fext")?.into()
+                            self.builder
+                                .build_float_ext(fv, ft, "assign_fext")
+                                .expect("LLVM IR builder")
+                                .into()
                         };
                     }
                 }
                 let ptr = self.locals[local];
-                self.builder.build_store(ptr, val)?;
+                self.builder.build_store(ptr, val).expect("LLVM IR builder");
             }
             Instruction::Call(dest, name, args) => {
                 if self.known_shapes.contains(name.as_str()) && !args.is_empty() {
@@ -1321,7 +1357,8 @@ impl<'ctx, 'a> MirCodegen<'ctx, 'a> {
                             let count_val = i32_ty.const_int(args.len() as u64, false);
                             let handle_val = self
                                 .builder
-                                .build_call(alloc_fn, &[count_val.into()], "shape_handle")?
+                                .build_call(alloc_fn, &[count_val.into()], "shape_handle")
+                                .expect("LLVM IR builder")
                                 .try_as_basic_value()
                                 .left()
                                 .expect("shape alloc returns i32")
@@ -1330,9 +1367,12 @@ impl<'ctx, 'a> MirCodegen<'ctx, 'a> {
                                 handle_val
                             } else {
                                 self.builder
-                                    .build_int_s_extend(handle_val, it, "shape_h_ext")?
+                                    .build_int_s_extend(handle_val, it, "shape_h_ext")
+                                    .expect("LLVM IR builder")
                             };
-                            self.builder.build_store(ptr, stored)?;
+                            self.builder
+                                .build_store(ptr, stored)
+                                .expect("LLVM IR builder");
                             for (idx, arg) in args.iter().enumerate() {
                                 let val = self.gen_operand(arg, body)?;
                                 let val_i64 = match val {
@@ -1341,51 +1381,56 @@ impl<'ctx, 'a> MirCodegen<'ctx, 'a> {
                                         if bw == 64 {
                                             iv
                                         } else if bw > 64 {
-                                            self.builder.build_int_truncate(
-                                                iv,
-                                                i64_ty,
-                                                "fld_trunc",
-                                            )?
+                                            self.builder
+                                                .build_int_truncate(iv, i64_ty, "fld_trunc")
+                                                .expect("LLVM IR builder")
                                         } else if bw == 1 || Self::is_unsigned_operand(arg, body) {
                                             self.builder
-                                                .build_int_z_extend(iv, i64_ty, "fld_zext")?
+                                                .build_int_z_extend(iv, i64_ty, "fld_zext")
+                                                .expect("LLVM IR builder")
                                         } else {
                                             self.builder
-                                                .build_int_s_extend(iv, i64_ty, "fld_ext")?
+                                                .build_int_s_extend(iv, i64_ty, "fld_ext")
+                                                .expect("LLVM IR builder")
                                         }
                                     }
-                                    BasicValueEnum::PointerValue(pv) => {
-                                        self.builder.build_ptr_to_int(pv, i64_ty, "fld_ptr_i64")?
-                                    }
+                                    BasicValueEnum::PointerValue(pv) => self
+                                        .builder
+                                        .build_ptr_to_int(pv, i64_ty, "fld_ptr_i64")
+                                        .expect("LLVM IR builder"),
                                     BasicValueEnum::FloatValue(fv) => {
                                         if fv.get_type() == self.context.f32_type() {
                                             let bits32 = self
                                                 .builder
-                                                .build_bitcast(fv, i32_ty, "fld_f32_i32")?
+                                                .build_bitcast(fv, i32_ty, "fld_f32_i32")
+                                                .expect("LLVM IR builder")
                                                 .into_int_value();
-                                            self.builder.build_int_z_extend(
-                                                bits32,
-                                                i64_ty,
-                                                "fld_f32_i64",
-                                            )?
+                                            self.builder
+                                                .build_int_z_extend(bits32, i64_ty, "fld_f32_i64")
+                                                .expect("LLVM IR builder")
                                         } else {
                                             self.builder
-                                                .build_bitcast(fv, i64_ty, "fld_f64_i64")?
+                                                .build_bitcast(fv, i64_ty, "fld_f64_i64")
+                                                .expect("LLVM IR builder")
                                                 .into_int_value()
                                         }
                                     }
                                     _ => i64_ty.const_zero(),
                                 };
                                 let idx_val = i32_ty.const_int(idx as u64, false);
-                                self.builder.build_call(
-                                    set_fn,
-                                    &[ptr.into(), idx_val.into(), val_i64.into()],
-                                    "",
-                                )?;
+                                self.builder
+                                    .build_call(
+                                        set_fn,
+                                        &[ptr.into(), idx_val.into(), val_i64.into()],
+                                        "",
+                                    )
+                                    .expect("LLVM IR builder");
                             }
                             return Ok(());
                         }
-                        self.builder.build_store(ptr, ty.const_zero())?;
+                        self.builder
+                            .build_store(ptr, ty.const_zero())
+                            .expect("LLVM IR builder");
                     }
                     return Ok(());
                 }
@@ -1396,7 +1441,9 @@ impl<'ctx, 'a> MirCodegen<'ctx, 'a> {
                     if let Some(dest_local) = dest {
                         let ty = llvm_type_static(self.context, &body.locals[dest_local.0].ty)?;
                         let ptr = self.locals[dest_local];
-                        self.builder.build_store(ptr, ty.const_zero())?;
+                        self.builder
+                            .build_store(ptr, ty.const_zero())
+                            .expect("LLVM IR builder");
                     }
                     return Ok(());
                 }
@@ -1423,7 +1470,8 @@ impl<'ctx, 'a> MirCodegen<'ctx, 'a> {
                         let idx_val = i32_ty.const_int(field_idx as u64, false);
                         let raw = self
                             .builder
-                            .build_call(get_fn, &[recv_ptr.into(), idx_val.into()], "shape_fld")?
+                            .build_call(get_fn, &[recv_ptr.into(), idx_val.into()], "shape_fld")
+                            .expect("LLVM IR builder")
                             .try_as_basic_value()
                             .left()
                             .expect("shape get returns i64")
@@ -1437,7 +1485,9 @@ impl<'ctx, 'a> MirCodegen<'ctx, 'a> {
                                 let cast = if bw == 64 {
                                     raw
                                 } else if bw < 64 {
-                                    self.builder.build_int_truncate(raw, it, "fld_trunc")?
+                                    self.builder
+                                        .build_int_truncate(raw, it, "fld_trunc")
+                                        .expect("LLVM IR builder")
                                 } else if matches!(
                                     body.locals[dest_local.0].ty,
                                     Type::Prim(
@@ -1449,26 +1499,42 @@ impl<'ctx, 'a> MirCodegen<'ctx, 'a> {
                                             | PrimType::Bool
                                     )
                                 ) {
-                                    self.builder.build_int_z_extend(raw, it, "fld_zext")?
+                                    self.builder
+                                        .build_int_z_extend(raw, it, "fld_zext")
+                                        .expect("LLVM IR builder")
                                 } else {
-                                    self.builder.build_int_s_extend(raw, it, "fld_sext")?
+                                    self.builder
+                                        .build_int_s_extend(raw, it, "fld_sext")
+                                        .expect("LLVM IR builder")
                                 };
-                                self.builder.build_store(ptr, cast)?;
+                                self.builder
+                                    .build_store(ptr, cast)
+                                    .expect("LLVM IR builder");
                             } else if let inkwell::types::BasicTypeEnum::PointerType(pt) = dest_ty {
-                                let pval = self.builder.build_int_to_ptr(raw, pt, "fld_i64_ptr")?;
-                                self.builder.build_store(ptr, pval)?;
+                                let pval = self
+                                    .builder
+                                    .build_int_to_ptr(raw, pt, "fld_i64_ptr")
+                                    .expect("LLVM IR builder");
+                                self.builder
+                                    .build_store(ptr, pval)
+                                    .expect("LLVM IR builder");
                             } else if let inkwell::types::BasicTypeEnum::FloatType(ft) = dest_ty {
                                 let fval = if ft == self.context.f32_type() {
-                                    let bits32 = self.builder.build_int_truncate(
-                                        raw,
-                                        i32_ty,
-                                        "fld_i64_i32",
-                                    )?;
-                                    self.builder.build_bitcast(bits32, ft, "fld_i32_f32")?
+                                    let bits32 = self
+                                        .builder
+                                        .build_int_truncate(raw, i32_ty, "fld_i64_i32")
+                                        .expect("LLVM IR builder");
+                                    self.builder
+                                        .build_bitcast(bits32, ft, "fld_i32_f32")
+                                        .expect("LLVM IR builder")
                                 } else {
-                                    self.builder.build_bitcast(raw, ft, "fld_i64_f64")?
+                                    self.builder
+                                        .build_bitcast(raw, ft, "fld_i64_f64")
+                                        .expect("LLVM IR builder")
                                 };
-                                self.builder.build_store(ptr, fval)?;
+                                self.builder
+                                    .build_store(ptr, fval)
+                                    .expect("LLVM IR builder");
                             }
                         }
                         return Ok(());
@@ -1533,8 +1599,10 @@ impl<'ctx, 'a> MirCodegen<'ctx, 'a> {
                                 BasicMetadataValueEnum::PointerValue(pv),
                                 inkwell::types::BasicTypeEnum::IntType(it),
                             ) => {
-                                let cast =
-                                    self.builder.build_ptr_to_int(pv, it, "arg_ptr_to_int")?;
+                                let cast = self
+                                    .builder
+                                    .build_ptr_to_int(pv, it, "arg_ptr_to_int")
+                                    .expect("LLVM IR builder");
                                 *arg = cast.into();
                             }
                             (
@@ -1547,14 +1615,20 @@ impl<'ctx, 'a> MirCodegen<'ctx, 'a> {
                                     let cast = if src_bw == 1
                                         || Self::is_unsigned_operand(mir_arg, body)
                                     {
-                                        self.builder.build_int_z_extend(iv, it, "arg_zext")?
+                                        self.builder
+                                            .build_int_z_extend(iv, it, "arg_zext")
+                                            .expect("LLVM IR builder")
                                     } else {
-                                        self.builder.build_int_s_extend(iv, it, "arg_sext")?
+                                        self.builder
+                                            .build_int_s_extend(iv, it, "arg_sext")
+                                            .expect("LLVM IR builder")
                                     };
                                     *arg = cast.into();
                                 } else if src_bw > dst_bw {
-                                    let cast =
-                                        self.builder.build_int_truncate(iv, it, "arg_trunc")?;
+                                    let cast = self
+                                        .builder
+                                        .build_int_truncate(iv, it, "arg_trunc")
+                                        .expect("LLVM IR builder");
                                     *arg = cast.into();
                                 }
                             }
@@ -1563,7 +1637,10 @@ impl<'ctx, 'a> MirCodegen<'ctx, 'a> {
                     }
                 }
 
-                let call = self.builder.build_call(function, &llvm_args, "call_tmp")?;
+                let call = self
+                    .builder
+                    .build_call(function, &llvm_args, "call_tmp")
+                    .expect("LLVM IR builder");
                 if let Some((dest_local, val)) = dest.as_ref().and_then(|dest_local| {
                     call.try_as_basic_value()
                         .left()
@@ -1592,12 +1669,21 @@ impl<'ctx, 'a> MirCodegen<'ctx, 'a> {
                                         )
                                     );
                                 if is_u {
-                                    self.builder.build_int_z_extend(iv, it, "ret_zext")?.into()
+                                    self.builder
+                                        .build_int_z_extend(iv, it, "ret_zext")
+                                        .expect("LLVM IR builder")
+                                        .into()
                                 } else {
-                                    self.builder.build_int_s_extend(iv, it, "ret_sext")?.into()
+                                    self.builder
+                                        .build_int_s_extend(iv, it, "ret_sext")
+                                        .expect("LLVM IR builder")
+                                        .into()
                                 }
                             } else if src_bw > dst_bw {
-                                self.builder.build_int_truncate(iv, it, "ret_trunc")?.into()
+                                self.builder
+                                    .build_int_truncate(iv, it, "ret_trunc")
+                                    .expect("LLVM IR builder")
+                                    .into()
                             } else {
                                 iv.into()
                             }
@@ -1607,30 +1693,38 @@ impl<'ctx, 'a> MirCodegen<'ctx, 'a> {
                             inkwell::types::BasicTypeEnum::IntType(it),
                         ) => self
                             .builder
-                            .build_ptr_to_int(pv, it, "ret_ptr_to_int")?
+                            .build_ptr_to_int(pv, it, "ret_ptr_to_int")
+                            .expect("LLVM IR builder")
                             .into(),
                         (
                             BasicValueEnum::IntValue(iv),
                             inkwell::types::BasicTypeEnum::PointerType(pt),
                         ) => self
                             .builder
-                            .build_int_to_ptr(iv, pt, "ret_int_to_ptr")?
+                            .build_int_to_ptr(iv, pt, "ret_int_to_ptr")
+                            .expect("LLVM IR builder")
                             .into(),
                         (
                             BasicValueEnum::FloatValue(fv),
                             inkwell::types::BasicTypeEnum::FloatType(ft),
                         ) if fv.get_type() != ft => {
                             if ft == self.context.f64_type() {
-                                self.builder.build_float_ext(fv, ft, "ret_fpext")?.into()
+                                self.builder
+                                    .build_float_ext(fv, ft, "ret_fpext")
+                                    .expect("LLVM IR builder")
+                                    .into()
                             } else {
                                 self.builder
-                                    .build_float_trunc(fv, ft, "ret_fptrunc")?
+                                    .build_float_trunc(fv, ft, "ret_fptrunc")
+                                    .expect("LLVM IR builder")
                                     .into()
                             }
                         }
                         _ => val,
                     };
-                    self.builder.build_store(ptr, coerced)?;
+                    self.builder
+                        .build_store(ptr, coerced)
+                        .expect("LLVM IR builder");
                 }
             }
             Instruction::Phi(local, entries) => {
@@ -1639,7 +1733,10 @@ impl<'ctx, 'a> MirCodegen<'ctx, 'a> {
                 }
 
                 let ty = llvm_type_static(self.context, &body.locals[local.0].ty)?;
-                let phi = self.builder.build_phi(ty, "phi_tmp")?;
+                let phi = self
+                    .builder
+                    .build_phi(ty, "phi_tmp")
+                    .expect("LLVM IR builder");
 
                 let mut incoming_values = Vec::new();
                 let temp_builder = self.context.create_builder();
@@ -1654,7 +1751,9 @@ impl<'ctx, 'a> MirCodegen<'ctx, 'a> {
 
                     let src_ptr = self.locals[src_local];
                     let src_ty = llvm_type_static(self.context, &body.locals[src_local.0].ty)?;
-                    let loaded = temp_builder.build_load(src_ty, src_ptr, "phi_in")?;
+                    let loaded = temp_builder
+                        .build_load(src_ty, src_ptr, "phi_in")
+                        .expect("LLVM IR builder");
                     incoming_values.push((loaded, pred_bb));
                 }
 
@@ -1665,7 +1764,9 @@ impl<'ctx, 'a> MirCodegen<'ctx, 'a> {
                 phi.add_incoming(&incoming_refs);
 
                 let ptr = self.locals[local];
-                self.builder.build_store(ptr, phi.as_basic_value())?;
+                self.builder
+                    .build_store(ptr, phi.as_basic_value())
+                    .expect("LLVM IR builder");
             }
             Instruction::Assert(op, _msg) => {
                 let cond_raw = match self.gen_operand(op, body)? {
@@ -1680,12 +1781,14 @@ impl<'ctx, 'a> MirCodegen<'ctx, 'a> {
                 let cond = if cond_raw.get_type().get_bit_width() == 1 {
                     cond_raw
                 } else {
-                    self.builder.build_int_compare(
-                        inkwell::IntPredicate::NE,
-                        cond_raw,
-                        cond_raw.get_type().const_zero(),
-                        "assert_i1",
-                    )?
+                    self.builder
+                        .build_int_compare(
+                            inkwell::IntPredicate::NE,
+                            cond_raw,
+                            cond_raw.get_type().const_zero(),
+                            "assert_i1",
+                        )
+                        .expect("LLVM IR builder")
                 };
                 let current_fn = self
                     .builder
@@ -1697,7 +1800,8 @@ impl<'ctx, 'a> MirCodegen<'ctx, 'a> {
                 let fail_bb = self.context.append_basic_block(current_fn, "assert_fail");
 
                 self.builder
-                    .build_conditional_branch(cond, ok_bb, fail_bb)?;
+                    .build_conditional_branch(cond, ok_bb, fail_bb)
+                    .expect("LLVM IR builder");
 
                 // Fail block: trap deterministically before unreachable
                 self.builder.position_at_end(fail_bb);
@@ -1705,8 +1809,10 @@ impl<'ctx, 'a> MirCodegen<'ctx, 'a> {
                     let fn_ty = self.context.void_type().fn_type(&[], false);
                     self.module.add_function("llvm.trap", fn_ty, None)
                 });
-                self.builder.build_call(trap_fn, &[], "")?;
-                self.builder.build_unreachable()?;
+                self.builder
+                    .build_call(trap_fn, &[], "")
+                    .expect("LLVM IR builder");
+                self.builder.build_unreachable().expect("LLVM IR builder");
 
                 // OK block: continue
                 self.builder.position_at_end(ok_bb);
@@ -1727,9 +1833,13 @@ impl<'ctx, 'a> MirCodegen<'ctx, 'a> {
                     let fn_ty = self.context.void_type().fn_type(&[ptr_ty.into()], false);
                     self.module.add_function(fn_name, fn_ty, None)
                 };
-                let label = self.builder.build_global_string_ptr(name, "zone_name")?;
+                let label = self
+                    .builder
+                    .build_global_string_ptr(name, "zone_name")
+                    .expect("LLVM IR builder");
                 self.builder
-                    .build_call(helper, &[label.as_pointer_value().into()], "")?;
+                    .build_call(helper, &[label.as_pointer_value().into()], "")
+                    .expect("LLVM IR builder");
             }
             Instruction::StorageLive(local) | Instruction::StorageDead(local) => {
                 let intrinsic_name = if matches!(inst, Instruction::StorageLive(_)) {
@@ -1754,7 +1864,8 @@ impl<'ctx, 'a> MirCodegen<'ctx, 'a> {
                 if let Some(&ptr) = self.locals.get(local) {
                     let size = i64_ty.const_all_ones();
                     self.builder
-                        .build_call(intrinsic, &[size.into(), ptr.into()], "")?;
+                        .build_call(intrinsic, &[size.into(), ptr.into()], "")
+                        .expect("LLVM IR builder");
                 }
             }
         }
@@ -1782,49 +1893,66 @@ impl<'ctx, 'a> MirCodegen<'ctx, 'a> {
                                     if iv.get_type().get_bit_width() == 1
                                         || Self::is_unsigned_operand(o, body)
                                     {
-                                        self.builder.build_int_z_extend(iv, it, "ret_ext")?
+                                        self.builder
+                                            .build_int_z_extend(iv, it, "ret_ext")
+                                            .expect("LLVM IR builder")
                                     } else {
-                                        self.builder.build_int_s_extend(iv, it, "ret_ext")?
+                                        self.builder
+                                            .build_int_s_extend(iv, it, "ret_ext")
+                                            .expect("LLVM IR builder")
                                     }
                                 } else {
-                                    self.builder.build_int_truncate_or_bit_cast(
-                                        iv,
-                                        it,
-                                        "ret_trunc",
-                                    )?
+                                    self.builder
+                                        .build_int_truncate_or_bit_cast(iv, it, "ret_trunc")
+                                        .expect("LLVM IR builder")
                                 };
-                                self.builder.build_return(Some(&cast))?;
+                                self.builder
+                                    .build_return(Some(&cast))
+                                    .expect("LLVM IR builder");
                             } else if let (
                                 BasicValueEnum::FloatValue(fv),
                                 inkwell::types::BasicTypeEnum::FloatType(ft),
                             ) = (val, expected_ty)
                             {
                                 let cast = if ft == self.context.f32_type() {
-                                    self.builder.build_float_trunc(fv, ft, "ret_ftrunc")?
+                                    self.builder
+                                        .build_float_trunc(fv, ft, "ret_ftrunc")
+                                        .expect("LLVM IR builder")
                                 } else {
-                                    self.builder.build_float_ext(fv, ft, "ret_fext")?
+                                    self.builder
+                                        .build_float_ext(fv, ft, "ret_fext")
+                                        .expect("LLVM IR builder")
                                 };
-                                self.builder.build_return(Some(&cast))?;
+                                self.builder
+                                    .build_return(Some(&cast))
+                                    .expect("LLVM IR builder");
                             } else {
                                 let zero = expected_ty.const_zero();
-                                self.builder.build_return(Some(&zero))?;
+                                self.builder
+                                    .build_return(Some(&zero))
+                                    .expect("LLVM IR builder");
                             }
                         } else {
-                            self.builder.build_return(Some(&val))?;
+                            self.builder
+                                .build_return(Some(&val))
+                                .expect("LLVM IR builder");
                         }
                     } else {
-                        self.builder.build_return(None)?;
+                        self.builder.build_return(None).expect("LLVM IR builder");
                     }
                 } else if let Some(expected_ty) = expected_ret {
                     let zero = expected_ty.const_zero();
-                    self.builder.build_return(Some(&zero))?;
+                    self.builder
+                        .build_return(Some(&zero))
+                        .expect("LLVM IR builder");
                 } else {
-                    self.builder.build_return(None)?;
+                    self.builder.build_return(None).expect("LLVM IR builder");
                 }
             }
             Terminator::Goto(target) => {
                 self.builder
-                    .build_unconditional_branch(self.blocks[target])?;
+                    .build_unconditional_branch(self.blocks[target])
+                    .expect("LLVM IR builder");
             }
             Terminator::SwitchInt(op, targets, default) => {
                 let val = match self.gen_operand(op, body)? {
@@ -1841,10 +1969,11 @@ impl<'ctx, 'a> MirCodegen<'ctx, 'a> {
                     .map(|(k, v)| (val.get_type().const_int(*k as u64, false), self.blocks[v]))
                     .collect();
                 self.builder
-                    .build_switch(val, self.blocks[default], &cases)?;
+                    .build_switch(val, self.blocks[default], &cases)
+                    .expect("LLVM IR builder");
             }
             Terminator::Abort => {
-                self.builder.build_unreachable()?;
+                self.builder.build_unreachable().expect("LLVM IR builder");
             }
         }
         Ok(())
@@ -1862,19 +1991,23 @@ impl<'ctx, 'a> MirCodegen<'ctx, 'a> {
                     if lbw < rbw {
                         let ext = if lbw == 1 || Self::is_unsigned_operand(lhs, body) {
                             self.builder
-                                .build_int_z_extend(li, ri.get_type(), "bin_l_zext")?
+                                .build_int_z_extend(li, ri.get_type(), "bin_l_zext")
+                                .expect("LLVM IR builder")
                         } else {
                             self.builder
-                                .build_int_s_extend(li, ri.get_type(), "bin_l_sext")?
+                                .build_int_s_extend(li, ri.get_type(), "bin_l_sext")
+                                .expect("LLVM IR builder")
                         };
                         l = ext.into();
                     } else if rbw < lbw {
                         let ext = if rbw == 1 || Self::is_unsigned_operand(rhs, body) {
                             self.builder
-                                .build_int_z_extend(ri, li.get_type(), "bin_r_zext")?
+                                .build_int_z_extend(ri, li.get_type(), "bin_r_zext")
+                                .expect("LLVM IR builder")
                         } else {
                             self.builder
-                                .build_int_s_extend(ri, li.get_type(), "bin_r_sext")?
+                                .build_int_s_extend(ri, li.get_type(), "bin_r_sext")
+                                .expect("LLVM IR builder")
                         };
                         r = ext.into();
                     }
@@ -1905,7 +2038,10 @@ impl<'ctx, 'a> MirCodegen<'ctx, 'a> {
             Operand::Copy(l) | Operand::Move(l) => {
                 let ptr = self.locals[l];
                 let ty = llvm_type_static(self.context, &body.locals[l.0].ty)?;
-                Ok(self.builder.build_load(ty, ptr, "load_tmp")?)
+                Ok(self
+                    .builder
+                    .build_load(ty, ptr, "load_tmp")
+                    .expect("LLVM IR builder"))
             }
             Operand::Constant(c) => match c {
                 Constant::Int(i) => {
@@ -1923,7 +2059,8 @@ impl<'ctx, 'a> MirCodegen<'ctx, 'a> {
                     let literal = decode_izel_string_literal(s);
                     let global = self
                         .builder
-                        .build_global_string_ptr(&literal, "str_const")?;
+                        .build_global_string_ptr(&literal, "str_const")
+                        .expect("LLVM IR builder");
                     Ok(global.as_pointer_value().into())
                 }
             },
@@ -1962,72 +2099,94 @@ impl<'ctx, 'a> MirCodegen<'ctx, 'a> {
             let l = if lhs.is_float_value() {
                 let lf = lhs.into_float_value();
                 if lf.get_type() != target_ft {
-                    self.builder.build_float_ext(lf, target_ft, "lhs_fpext")?
+                    self.builder
+                        .build_float_ext(lf, target_ft, "lhs_fpext")
+                        .expect("LLVM IR builder")
                 } else {
                     lf
                 }
             } else if is_unsigned {
-                self.builder.build_unsigned_int_to_float(
-                    lhs.into_int_value(),
-                    target_ft,
-                    "lhs_uitofp",
-                )?
+                self.builder
+                    .build_unsigned_int_to_float(lhs.into_int_value(), target_ft, "lhs_uitofp")
+                    .expect("LLVM IR builder")
             } else {
-                self.builder.build_signed_int_to_float(
-                    lhs.into_int_value(),
-                    target_ft,
-                    "lhs_sitofp",
-                )?
+                self.builder
+                    .build_signed_int_to_float(lhs.into_int_value(), target_ft, "lhs_sitofp")
+                    .expect("LLVM IR builder")
             };
             let r = if rhs.is_float_value() {
                 let rf = rhs.into_float_value();
                 if rf.get_type() != target_ft {
-                    self.builder.build_float_ext(rf, target_ft, "rhs_fpext")?
+                    self.builder
+                        .build_float_ext(rf, target_ft, "rhs_fpext")
+                        .expect("LLVM IR builder")
                 } else {
                     rf
                 }
             } else if is_unsigned {
-                self.builder.build_unsigned_int_to_float(
-                    rhs.into_int_value(),
-                    target_ft,
-                    "rhs_uitofp",
-                )?
+                self.builder
+                    .build_unsigned_int_to_float(rhs.into_int_value(), target_ft, "rhs_uitofp")
+                    .expect("LLVM IR builder")
             } else {
-                self.builder.build_signed_int_to_float(
-                    rhs.into_int_value(),
-                    target_ft,
-                    "rhs_sitofp",
-                )?
+                self.builder
+                    .build_signed_int_to_float(rhs.into_int_value(), target_ft, "rhs_sitofp")
+                    .expect("LLVM IR builder")
             };
             return match op {
-                BinOp::Add => Ok(self.builder.build_float_add(l, r, "fadd_tmp")?.into()),
-                BinOp::Sub => Ok(self.builder.build_float_sub(l, r, "fsub_tmp")?.into()),
-                BinOp::Mul => Ok(self.builder.build_float_mul(l, r, "fmul_tmp")?.into()),
-                BinOp::Div => Ok(self.builder.build_float_div(l, r, "fdiv_tmp")?.into()),
-                BinOp::Rem => Ok(self.builder.build_float_rem(l, r, "frem_tmp")?.into()),
+                BinOp::Add => Ok(self
+                    .builder
+                    .build_float_add(l, r, "fadd_tmp")
+                    .expect("LLVM IR builder")
+                    .into()),
+                BinOp::Sub => Ok(self
+                    .builder
+                    .build_float_sub(l, r, "fsub_tmp")
+                    .expect("LLVM IR builder")
+                    .into()),
+                BinOp::Mul => Ok(self
+                    .builder
+                    .build_float_mul(l, r, "fmul_tmp")
+                    .expect("LLVM IR builder")
+                    .into()),
+                BinOp::Div => Ok(self
+                    .builder
+                    .build_float_div(l, r, "fdiv_tmp")
+                    .expect("LLVM IR builder")
+                    .into()),
+                BinOp::Rem => Ok(self
+                    .builder
+                    .build_float_rem(l, r, "frem_tmp")
+                    .expect("LLVM IR builder")
+                    .into()),
                 BinOp::Eq => Ok(self
                     .builder
-                    .build_float_compare(FloatPredicate::OEQ, l, r, "feq_tmp")?
+                    .build_float_compare(FloatPredicate::OEQ, l, r, "feq_tmp")
+                    .expect("LLVM IR builder")
                     .into()),
                 BinOp::Ne => Ok(self
                     .builder
-                    .build_float_compare(FloatPredicate::UNE, l, r, "fne_tmp")?
+                    .build_float_compare(FloatPredicate::UNE, l, r, "fne_tmp")
+                    .expect("LLVM IR builder")
                     .into()),
                 BinOp::Lt => Ok(self
                     .builder
-                    .build_float_compare(FloatPredicate::OLT, l, r, "flt_tmp")?
+                    .build_float_compare(FloatPredicate::OLT, l, r, "flt_tmp")
+                    .expect("LLVM IR builder")
                     .into()),
                 BinOp::Le => Ok(self
                     .builder
-                    .build_float_compare(FloatPredicate::OLE, l, r, "fle_tmp")?
+                    .build_float_compare(FloatPredicate::OLE, l, r, "fle_tmp")
+                    .expect("LLVM IR builder")
                     .into()),
                 BinOp::Gt => Ok(self
                     .builder
-                    .build_float_compare(FloatPredicate::OGT, l, r, "fgt_tmp")?
+                    .build_float_compare(FloatPredicate::OGT, l, r, "fgt_tmp")
+                    .expect("LLVM IR builder")
                     .into()),
                 BinOp::Ge => Ok(self
                     .builder
-                    .build_float_compare(FloatPredicate::OGE, l, r, "fge_tmp")?
+                    .build_float_compare(FloatPredicate::OGE, l, r, "fge_tmp")
+                    .expect("LLVM IR builder")
                     .into()),
                 BinOp::BitAnd | BinOp::BitOr | BinOp::BitXor | BinOp::Shl | BinOp::Shr => Err(
                     anyhow!("Bitwise operator {:?} is not supported on floats", op),
@@ -2038,9 +2197,10 @@ impl<'ctx, 'a> MirCodegen<'ctx, 'a> {
         let i64_ty = self.context.i64_type();
         let mut l = match lhs {
             BasicValueEnum::IntValue(iv) => iv,
-            BasicValueEnum::PointerValue(pv) => {
-                self.builder.build_ptr_to_int(pv, i64_ty, "lhs_ptr_i64")?
-            }
+            BasicValueEnum::PointerValue(pv) => self
+                .builder
+                .build_ptr_to_int(pv, i64_ty, "lhs_ptr_i64")
+                .expect("LLVM IR builder"),
             other => {
                 return Err(anyhow!(
                     "Unsupported LHS operand type {:?} for binary op {:?}",
@@ -2051,9 +2211,10 @@ impl<'ctx, 'a> MirCodegen<'ctx, 'a> {
         };
         let mut r = match rhs {
             BasicValueEnum::IntValue(iv) => iv,
-            BasicValueEnum::PointerValue(pv) => {
-                self.builder.build_ptr_to_int(pv, i64_ty, "rhs_ptr_i64")?
-            }
+            BasicValueEnum::PointerValue(pv) => self
+                .builder
+                .build_ptr_to_int(pv, i64_ty, "rhs_ptr_i64")
+                .expect("LLVM IR builder"),
             other => {
                 return Err(anyhow!(
                     "Unsupported RHS operand type {:?} for binary op {:?}",
@@ -2067,53 +2228,96 @@ impl<'ctx, 'a> MirCodegen<'ctx, 'a> {
         if lbw < rbw {
             l = if is_unsigned || lbw == 1 {
                 self.builder
-                    .build_int_z_extend(l, r.get_type(), "lhs_zext")?
+                    .build_int_z_extend(l, r.get_type(), "lhs_zext")
+                    .expect("LLVM IR builder")
             } else {
                 self.builder
-                    .build_int_s_extend(l, r.get_type(), "lhs_sext")?
+                    .build_int_s_extend(l, r.get_type(), "lhs_sext")
+                    .expect("LLVM IR builder")
             };
         } else if rbw < lbw {
             r = if is_unsigned || rbw == 1 {
                 self.builder
-                    .build_int_z_extend(r, l.get_type(), "rhs_zext")?
+                    .build_int_z_extend(r, l.get_type(), "rhs_zext")
+                    .expect("LLVM IR builder")
             } else {
                 self.builder
-                    .build_int_s_extend(r, l.get_type(), "rhs_sext")?
+                    .build_int_s_extend(r, l.get_type(), "rhs_sext")
+                    .expect("LLVM IR builder")
             };
         }
         match op {
-            BinOp::Add => Ok(self.builder.build_int_add(l, r, "add_tmp")?.into()),
-            BinOp::Sub => Ok(self.builder.build_int_sub(l, r, "sub_tmp")?.into()),
-            BinOp::Mul => Ok(self.builder.build_int_mul(l, r, "mul_tmp")?.into()),
+            BinOp::Add => Ok(self
+                .builder
+                .build_int_add(l, r, "add_tmp")
+                .expect("LLVM IR builder")
+                .into()),
+            BinOp::Sub => Ok(self
+                .builder
+                .build_int_sub(l, r, "sub_tmp")
+                .expect("LLVM IR builder")
+                .into()),
+            BinOp::Mul => Ok(self
+                .builder
+                .build_int_mul(l, r, "mul_tmp")
+                .expect("LLVM IR builder")
+                .into()),
             BinOp::Div => Ok(if is_unsigned {
                 self.builder
-                    .build_int_unsigned_div(l, r, "udiv_tmp")?
+                    .build_int_unsigned_div(l, r, "udiv_tmp")
+                    .expect("LLVM IR builder")
                     .into()
             } else {
-                self.builder.build_int_signed_div(l, r, "div_tmp")?.into()
+                self.builder
+                    .build_int_signed_div(l, r, "div_tmp")
+                    .expect("LLVM IR builder")
+                    .into()
             }),
             BinOp::Rem => Ok(if is_unsigned {
                 self.builder
-                    .build_int_unsigned_rem(l, r, "urem_tmp")?
+                    .build_int_unsigned_rem(l, r, "urem_tmp")
+                    .expect("LLVM IR builder")
                     .into()
             } else {
-                self.builder.build_int_signed_rem(l, r, "rem_tmp")?.into()
+                self.builder
+                    .build_int_signed_rem(l, r, "rem_tmp")
+                    .expect("LLVM IR builder")
+                    .into()
             }),
-            BinOp::BitAnd => Ok(self.builder.build_and(l, r, "and_tmp")?.into()),
-            BinOp::BitOr => Ok(self.builder.build_or(l, r, "or_tmp")?.into()),
-            BinOp::BitXor => Ok(self.builder.build_xor(l, r, "xor_tmp")?.into()),
-            BinOp::Shl => Ok(self.builder.build_left_shift(l, r, "shl_tmp")?.into()),
+            BinOp::BitAnd => Ok(self
+                .builder
+                .build_and(l, r, "and_tmp")
+                .expect("LLVM IR builder")
+                .into()),
+            BinOp::BitOr => Ok(self
+                .builder
+                .build_or(l, r, "or_tmp")
+                .expect("LLVM IR builder")
+                .into()),
+            BinOp::BitXor => Ok(self
+                .builder
+                .build_xor(l, r, "xor_tmp")
+                .expect("LLVM IR builder")
+                .into()),
+            BinOp::Shl => Ok(self
+                .builder
+                .build_left_shift(l, r, "shl_tmp")
+                .expect("LLVM IR builder")
+                .into()),
             BinOp::Shr => Ok(self
                 .builder
-                .build_right_shift(l, r, !is_unsigned, "shr_tmp")?
+                .build_right_shift(l, r, !is_unsigned, "shr_tmp")
+                .expect("LLVM IR builder")
                 .into()),
             BinOp::Eq => Ok(self
                 .builder
-                .build_int_compare(IntPredicate::EQ, l, r, "eq_tmp")?
+                .build_int_compare(IntPredicate::EQ, l, r, "eq_tmp")
+                .expect("LLVM IR builder")
                 .into()),
             BinOp::Ne => Ok(self
                 .builder
-                .build_int_compare(IntPredicate::NE, l, r, "ne_tmp")?
+                .build_int_compare(IntPredicate::NE, l, r, "ne_tmp")
+                .expect("LLVM IR builder")
                 .into()),
             BinOp::Lt => Ok(self
                 .builder
@@ -2126,7 +2330,8 @@ impl<'ctx, 'a> MirCodegen<'ctx, 'a> {
                     l,
                     r,
                     "lt_tmp",
-                )?
+                )
+                .expect("LLVM IR builder")
                 .into()),
             BinOp::Le => Ok(self
                 .builder
@@ -2139,7 +2344,8 @@ impl<'ctx, 'a> MirCodegen<'ctx, 'a> {
                     l,
                     r,
                     "le_tmp",
-                )?
+                )
+                .expect("LLVM IR builder")
                 .into()),
             BinOp::Gt => Ok(self
                 .builder
@@ -2152,7 +2358,8 @@ impl<'ctx, 'a> MirCodegen<'ctx, 'a> {
                     l,
                     r,
                     "gt_tmp",
-                )?
+                )
+                .expect("LLVM IR builder")
                 .into()),
             BinOp::Ge => Ok(self
                 .builder
@@ -2165,7 +2372,8 @@ impl<'ctx, 'a> MirCodegen<'ctx, 'a> {
                     l,
                     r,
                     "ge_tmp",
-                )?
+                )
+                .expect("LLVM IR builder")
                 .into()),
         }
     }
@@ -2174,7 +2382,11 @@ impl<'ctx, 'a> MirCodegen<'ctx, 'a> {
         if val.is_float_value() {
             let v = val.into_float_value();
             return match op {
-                UnOp::Neg => Ok(self.builder.build_float_neg(v, "fneg_tmp")?.into()),
+                UnOp::Neg => Ok(self
+                    .builder
+                    .build_float_neg(v, "fneg_tmp")
+                    .expect("LLVM IR builder")
+                    .into()),
                 UnOp::Not => Err(anyhow!("cannot apply logical not to float value")),
             };
         }
@@ -2188,8 +2400,16 @@ impl<'ctx, 'a> MirCodegen<'ctx, 'a> {
 
         let v = val.into_int_value();
         match op {
-            UnOp::Not => Ok(self.builder.build_not(v, "not_tmp")?.into()),
-            UnOp::Neg => Ok(self.builder.build_int_neg(v, "neg_tmp")?.into()),
+            UnOp::Not => Ok(self
+                .builder
+                .build_not(v, "not_tmp")
+                .expect("LLVM IR builder")
+                .into()),
+            UnOp::Neg => Ok(self
+                .builder
+                .build_int_neg(v, "neg_tmp")
+                .expect("LLVM IR builder")
+                .into()),
         }
     }
 }
@@ -2515,59 +2735,82 @@ impl<'ctx, 'a> Codegen<'ctx, 'a> {
                     val.into(),
                     self.context.bool_type().const_int(0, false).into(),
                 ];
-                let call = self.builder.build_call(abs_intrinsic, &abs_args, "abs")?;
+                let call = self
+                    .builder
+                    .build_call(abs_intrinsic, &abs_args, "abs")
+                    .expect("LLVM IR builder");
                 self.builder
-                    .build_return(Some(&call.try_as_basic_value().left().unwrap()))?;
+                    .build_return(Some(&call.try_as_basic_value().left().unwrap()))
+                    .expect("LLVM IR builder");
             }
             "f64_sqrt" => {
                 let val = function.get_nth_param(0).unwrap().into_float_value();
                 let sqrt_intrinsic = self.get_intrinsic("llvm.sqrt.f64")?;
                 let call = self
                     .builder
-                    .build_call(sqrt_intrinsic, &[val.into()], "sqrt")?;
+                    .build_call(sqrt_intrinsic, &[val.into()], "sqrt")
+                    .expect("LLVM IR builder");
                 self.builder
-                    .build_return(Some(&call.try_as_basic_value().left().unwrap()))?;
+                    .build_return(Some(&call.try_as_basic_value().left().unwrap()))
+                    .expect("LLVM IR builder");
             }
             "f64_ceil" => {
                 let val = function.get_nth_param(0).unwrap().into_float_value();
                 let ceil_intrinsic = self.get_intrinsic("llvm.ceil.f64")?;
                 let call = self
                     .builder
-                    .build_call(ceil_intrinsic, &[val.into()], "ceil")?;
+                    .build_call(ceil_intrinsic, &[val.into()], "ceil")
+                    .expect("LLVM IR builder");
                 self.builder
-                    .build_return(Some(&call.try_as_basic_value().left().unwrap()))?;
+                    .build_return(Some(&call.try_as_basic_value().left().unwrap()))
+                    .expect("LLVM IR builder");
             }
             "f64_floor" => {
                 let val = function.get_nth_param(0).unwrap().into_float_value();
                 let floor_intrinsic = self.get_intrinsic("llvm.floor.f64")?;
                 let call = self
                     .builder
-                    .build_call(floor_intrinsic, &[val.into()], "floor")?;
+                    .build_call(floor_intrinsic, &[val.into()], "floor")
+                    .expect("LLVM IR builder");
                 self.builder
-                    .build_return(Some(&call.try_as_basic_value().left().unwrap()))?;
+                    .build_return(Some(&call.try_as_basic_value().left().unwrap()))
+                    .expect("LLVM IR builder");
             }
             "io_print_int" => {
                 let val = function.get_nth_param(0).unwrap();
-                let printf = self.get_printf()?;
-                let format_str = self.builder.build_global_string_ptr("%d", "format_int")?;
+                let printf = self.get_printf();
+                let format_str = self
+                    .builder
+                    .build_global_string_ptr("%d", "format_int")
+                    .expect("LLVM IR builder");
                 let printf_args = [format_str.as_pointer_value().into(), val.into()];
-                self.builder.build_call(printf, &printf_args, "printf")?;
-                self.builder.build_return(None)?;
+                self.builder
+                    .build_call(printf, &printf_args, "printf")
+                    .expect("LLVM IR builder");
+                self.builder.build_return(None).expect("LLVM IR builder");
             }
             "io_print_str" => {
                 let val = function.get_nth_param(0).unwrap();
-                let printf = self.get_printf()?;
-                let format_str = self.builder.build_global_string_ptr("%s", "format_str")?;
+                let printf = self.get_printf();
+                let format_str = self
+                    .builder
+                    .build_global_string_ptr("%s", "format_str")
+                    .expect("LLVM IR builder");
                 let printf_args = [format_str.as_pointer_value().into(), val.into()];
-                self.builder.build_call(printf, &printf_args, "printf")?;
-                self.builder.build_return(None)?;
+                self.builder
+                    .build_call(printf, &printf_args, "printf")
+                    .expect("LLVM IR builder");
+                self.builder.build_return(None).expect("LLVM IR builder");
             }
             "io_eprint_str" => {
                 let val = function.get_nth_param(0).unwrap().into_pointer_value();
-                let write = self.get_write()?;
-                let strlen = self.get_strlen()?;
+                let write = self.get_write();
+                let strlen = self.get_strlen();
 
-                let len_call = self.builder.build_call(strlen, &[val.into()], "strlen")?;
+                let len_call = self
+                    .builder
+                    .build_call(strlen, &[val.into()], "strlen")
+                    .expect("LLVM IR builder");
                 let len = len_call
                     .try_as_basic_value()
                     .left()
@@ -2575,1062 +2818,1357 @@ impl<'ctx, 'a> Codegen<'ctx, 'a> {
                     .into_int_value();
 
                 let stderr_fd = self.context.i32_type().const_int(2, false);
-                self.builder.build_call(
-                    write,
-                    &[stderr_fd.into(), val.into(), len.into()],
-                    "write_stderr",
-                )?;
+                self.builder
+                    .build_call(
+                        write,
+                        &[stderr_fd.into(), val.into(), len.into()],
+                        "write_stderr",
+                    )
+                    .expect("LLVM IR builder");
 
-                let newline = self.builder.build_global_string_ptr("\n", "stderr_nl")?;
+                let newline = self
+                    .builder
+                    .build_global_string_ptr("\n", "stderr_nl")
+                    .expect("LLVM IR builder");
                 let one = self.context.i64_type().const_int(1, false);
-                self.builder.build_call(
-                    write,
-                    &[
-                        stderr_fd.into(),
-                        newline.as_pointer_value().into(),
-                        one.into(),
-                    ],
-                    "write_stderr_nl",
-                )?;
+                self.builder
+                    .build_call(
+                        write,
+                        &[
+                            stderr_fd.into(),
+                            newline.as_pointer_value().into(),
+                            one.into(),
+                        ],
+                        "write_stderr_nl",
+                    )
+                    .expect("LLVM IR builder");
 
-                self.builder.build_return(None)?;
+                self.builder.build_return(None).expect("LLVM IR builder");
             }
             "io_read_stdin" => {
-                let rt = self.get_izel_io_read_stdin()?;
-                let call = self.builder.build_call(rt, &[], "rt_read_stdin")?;
+                let rt = self.get_izel_io_read_stdin();
+                let call = self
+                    .builder
+                    .build_call(rt, &[], "rt_read_stdin")
+                    .expect("LLVM IR builder");
                 let buf = call
                     .try_as_basic_value()
                     .left()
                     .expect("izel_io_read_stdin did not return a buffer")
                     .into_pointer_value();
-                self.builder.build_return(Some(&buf))?;
+                self.builder
+                    .build_return(Some(&buf))
+                    .expect("LLVM IR builder");
             }
             "io_read_file" => {
                 let path = function.get_nth_param(0).unwrap().into_pointer_value();
-                let rt = self.get_izel_io_read_file()?;
+                let rt = self.get_izel_io_read_file();
                 let call = self
                     .builder
-                    .build_call(rt, &[path.into()], "rt_read_file")?;
+                    .build_call(rt, &[path.into()], "rt_read_file")
+                    .expect("LLVM IR builder");
                 let buf = call
                     .try_as_basic_value()
                     .left()
                     .expect("izel_io_read_file did not return a buffer")
                     .into_pointer_value();
-                self.builder.build_return(Some(&buf))?;
+                self.builder
+                    .build_return(Some(&buf))
+                    .expect("LLVM IR builder");
             }
             "io_write_file" => {
                 let path = function.get_nth_param(0).unwrap().into_pointer_value();
                 let content = function.get_nth_param(1).unwrap().into_pointer_value();
-                let rt = self.get_izel_io_write_file()?;
-                let call =
-                    self.builder
-                        .build_call(rt, &[path.into(), content.into()], "rt_write_file")?;
+                let rt = self.get_izel_io_write_file();
+                let call = self
+                    .builder
+                    .build_call(rt, &[path.into(), content.into()], "rt_write_file")
+                    .expect("LLVM IR builder");
                 let written = call
                     .try_as_basic_value()
                     .left()
                     .expect("izel_io_write_file did not return status")
                     .into_int_value();
-                self.builder.build_return(Some(&written))?;
+                self.builder
+                    .build_return(Some(&written))
+                    .expect("LLVM IR builder");
             }
             "io_append_file" => {
                 let path = function.get_nth_param(0).unwrap().into_pointer_value();
                 let content = function.get_nth_param(1).unwrap().into_pointer_value();
-                let rt = self.get_izel_io_append_file()?;
-                let call = self.builder.build_call(
-                    rt,
-                    &[path.into(), content.into()],
-                    "rt_append_file",
-                )?;
+                let rt = self.get_izel_io_append_file();
+                let call = self
+                    .builder
+                    .build_call(rt, &[path.into(), content.into()], "rt_append_file")
+                    .expect("LLVM IR builder");
                 let written = call
                     .try_as_basic_value()
                     .left()
                     .expect("izel_io_append_file did not return status")
                     .into_int_value();
-                self.builder.build_return(Some(&written))?;
+                self.builder
+                    .build_return(Some(&written))
+                    .expect("LLVM IR builder");
             }
             "io_remove_file" => {
                 let path = function.get_nth_param(0).unwrap().into_pointer_value();
-                let rt = self.get_izel_io_remove_file()?;
+                let rt = self.get_izel_io_remove_file();
 
                 let call = self
                     .builder
-                    .build_call(rt, &[path.into()], "rt_remove_file")?;
+                    .build_call(rt, &[path.into()], "rt_remove_file")
+                    .expect("LLVM IR builder");
                 let status = call
                     .try_as_basic_value()
                     .left()
                     .expect("izel_io_remove_file did not return a status code")
                     .into_int_value();
-                self.builder.build_return(Some(&status))?;
+                self.builder
+                    .build_return(Some(&status))
+                    .expect("LLVM IR builder");
             }
             "io_file_exists" => {
                 let path = function.get_nth_param(0).unwrap().into_pointer_value();
-                let rt = self.get_izel_io_file_exists()?;
+                let rt = self.get_izel_io_file_exists();
 
                 let call = self
                     .builder
-                    .build_call(rt, &[path.into()], "rt_file_exists")?;
+                    .build_call(rt, &[path.into()], "rt_file_exists")
+                    .expect("LLVM IR builder");
                 let exists = call
                     .try_as_basic_value()
                     .left()
                     .expect("izel_io_file_exists did not return a status code")
                     .into_int_value();
-                self.builder.build_return(Some(&exists))?;
+                self.builder
+                    .build_return(Some(&exists))
+                    .expect("LLVM IR builder");
             }
             "io_file_exists_bool" => {
                 let path = function.get_nth_param(0).unwrap().into_pointer_value();
-                let rt = self.get_izel_io_file_exists()?;
+                let rt = self.get_izel_io_file_exists();
 
                 let call = self
                     .builder
-                    .build_call(rt, &[path.into()], "rt_file_exists_bool")?;
+                    .build_call(rt, &[path.into()], "rt_file_exists_bool")
+                    .expect("LLVM IR builder");
                 let exists_i32 = call
                     .try_as_basic_value()
                     .left()
                     .expect("izel_io_file_exists did not return a status code")
                     .into_int_value();
-                let exists_bool = self.builder.build_int_compare(
-                    IntPredicate::EQ,
-                    exists_i32,
-                    self.context.i32_type().const_int(1, false),
-                    "exists_bool",
-                )?;
-                self.builder.build_return(Some(&exists_bool))?;
+                let exists_bool = self
+                    .builder
+                    .build_int_compare(
+                        IntPredicate::EQ,
+                        exists_i32,
+                        self.context.i32_type().const_int(1, false),
+                        "exists_bool",
+                    )
+                    .expect("LLVM IR builder");
+                self.builder
+                    .build_return(Some(&exists_bool))
+                    .expect("LLVM IR builder");
             }
             "args_count" => {
-                let rt = self.get_izel_args_count()?;
-                let call = self.builder.build_call(rt, &[], "rt_args_count")?;
+                let rt = self.get_izel_args_count();
+                let call = self
+                    .builder
+                    .build_call(rt, &[], "rt_args_count")
+                    .expect("LLVM IR builder");
                 let val = call
                     .try_as_basic_value()
                     .left()
                     .expect("izel_args_count did not return an i32")
                     .into_int_value();
-                self.builder.build_return(Some(&val))?;
+                self.builder
+                    .build_return(Some(&val))
+                    .expect("LLVM IR builder");
             }
             "args_get" => {
                 let idx = function.get_nth_param(0).unwrap().into_int_value();
-                let rt = self.get_izel_args_get()?;
-                let call = self.builder.build_call(rt, &[idx.into()], "rt_args_get")?;
+                let rt = self.get_izel_args_get();
+                let call = self
+                    .builder
+                    .build_call(rt, &[idx.into()], "rt_args_get")
+                    .expect("LLVM IR builder");
                 let val = call
                     .try_as_basic_value()
                     .left()
                     .expect("izel_args_get did not return a buffer")
                     .into_pointer_value();
-                self.builder.build_return(Some(&val))?;
+                self.builder
+                    .build_return(Some(&val))
+                    .expect("LLVM IR builder");
             }
             "proc_pid" => {
-                let rt = self.get_izel_proc_pid()?;
-                let call = self.builder.build_call(rt, &[], "rt_proc_pid")?;
+                let rt = self.get_izel_proc_pid();
+                let call = self
+                    .builder
+                    .build_call(rt, &[], "rt_proc_pid")
+                    .expect("LLVM IR builder");
                 let val = call
                     .try_as_basic_value()
                     .left()
                     .expect("izel_proc_pid did not return an i32")
                     .into_int_value();
-                self.builder.build_return(Some(&val))?;
+                self.builder
+                    .build_return(Some(&val))
+                    .expect("LLVM IR builder");
             }
             "proc_run" => {
                 let cmd = function.get_nth_param(0).unwrap().into_pointer_value();
-                let rt = self.get_izel_proc_run()?;
-                let call = self.builder.build_call(rt, &[cmd.into()], "rt_proc_run")?;
+                let rt = self.get_izel_proc_run();
+                let call = self
+                    .builder
+                    .build_call(rt, &[cmd.into()], "rt_proc_run")
+                    .expect("LLVM IR builder");
                 let val = call
                     .try_as_basic_value()
                     .left()
                     .expect("izel_proc_run did not return an i32")
                     .into_int_value();
-                self.builder.build_return(Some(&val))?;
+                self.builder
+                    .build_return(Some(&val))
+                    .expect("LLVM IR builder");
             }
             "env_get" => {
                 let name = function.get_nth_param(0).unwrap().into_pointer_value();
-                let rt = self.get_izel_env_get()?;
-                let call = self.builder.build_call(rt, &[name.into()], "rt_env_get")?;
+                let rt = self.get_izel_env_get();
+                let call = self
+                    .builder
+                    .build_call(rt, &[name.into()], "rt_env_get")
+                    .expect("LLVM IR builder");
                 let val = call
                     .try_as_basic_value()
                     .left()
                     .expect("izel_env_get did not return a buffer")
                     .into_pointer_value();
-                self.builder.build_return(Some(&val))?;
+                self.builder
+                    .build_return(Some(&val))
+                    .expect("LLVM IR builder");
             }
             "env_has" => {
                 let name = function.get_nth_param(0).unwrap().into_pointer_value();
-                let rt = self.get_izel_env_has()?;
-                let call = self.builder.build_call(rt, &[name.into()], "rt_env_has")?;
+                let rt = self.get_izel_env_has();
+                let call = self
+                    .builder
+                    .build_call(rt, &[name.into()], "rt_env_has")
+                    .expect("LLVM IR builder");
                 let exists = call
                     .try_as_basic_value()
                     .left()
                     .expect("izel_env_has did not return an i32")
                     .into_int_value();
-                self.builder.build_return(Some(&exists))?;
+                self.builder
+                    .build_return(Some(&exists))
+                    .expect("LLVM IR builder");
             }
             "env_has_bool" => {
                 let name = function.get_nth_param(0).unwrap().into_pointer_value();
-                let rt = self.get_izel_env_has()?;
+                let rt = self.get_izel_env_has();
                 let call = self
                     .builder
-                    .build_call(rt, &[name.into()], "rt_env_has_bool")?;
+                    .build_call(rt, &[name.into()], "rt_env_has_bool")
+                    .expect("LLVM IR builder");
                 let exists_i32 = call
                     .try_as_basic_value()
                     .left()
                     .expect("izel_env_has did not return an i32")
                     .into_int_value();
-                let exists_bool = self.builder.build_int_compare(
-                    IntPredicate::EQ,
-                    exists_i32,
-                    self.context.i32_type().const_int(1, false),
-                    "env_has_bool",
-                )?;
-                self.builder.build_return(Some(&exists_bool))?;
+                let exists_bool = self
+                    .builder
+                    .build_int_compare(
+                        IntPredicate::EQ,
+                        exists_i32,
+                        self.context.i32_type().const_int(1, false),
+                        "env_has_bool",
+                    )
+                    .expect("LLVM IR builder");
+                self.builder
+                    .build_return(Some(&exists_bool))
+                    .expect("LLVM IR builder");
             }
             "env_set" => {
                 let name = function.get_nth_param(0).unwrap().into_pointer_value();
                 let value = function.get_nth_param(1).unwrap().into_pointer_value();
-                let rt = self.get_izel_env_set()?;
-                let call =
-                    self.builder
-                        .build_call(rt, &[name.into(), value.into()], "rt_env_set")?;
+                let rt = self.get_izel_env_set();
+                let call = self
+                    .builder
+                    .build_call(rt, &[name.into(), value.into()], "rt_env_set")
+                    .expect("LLVM IR builder");
                 let status = call
                     .try_as_basic_value()
                     .left()
                     .expect("izel_env_set did not return a status code")
                     .into_int_value();
-                self.builder.build_return(Some(&status))?;
+                self.builder
+                    .build_return(Some(&status))
+                    .expect("LLVM IR builder");
             }
             "env_unset" => {
                 let name = function.get_nth_param(0).unwrap().into_pointer_value();
-                let rt = self.get_izel_env_unset()?;
+                let rt = self.get_izel_env_unset();
                 let call = self
                     .builder
-                    .build_call(rt, &[name.into()], "rt_env_unset")?;
+                    .build_call(rt, &[name.into()], "rt_env_unset")
+                    .expect("LLVM IR builder");
                 let status = call
                     .try_as_basic_value()
                     .left()
                     .expect("izel_env_unset did not return a status code")
                     .into_int_value();
-                self.builder.build_return(Some(&status))?;
+                self.builder
+                    .build_return(Some(&status))
+                    .expect("LLVM IR builder");
             }
             "env_cwd" => {
-                let rt = self.get_izel_env_cwd()?;
-                let call = self.builder.build_call(rt, &[], "rt_env_cwd")?;
+                let rt = self.get_izel_env_cwd();
+                let call = self
+                    .builder
+                    .build_call(rt, &[], "rt_env_cwd")
+                    .expect("LLVM IR builder");
                 let cwd = call
                     .try_as_basic_value()
                     .left()
                     .expect("izel_env_cwd did not return a buffer")
                     .into_pointer_value();
-                self.builder.build_return(Some(&cwd))?;
+                self.builder
+                    .build_return(Some(&cwd))
+                    .expect("LLVM IR builder");
             }
             "env_temp_dir" => {
-                let rt = self.get_izel_env_temp_dir()?;
-                let call = self.builder.build_call(rt, &[], "rt_env_temp_dir")?;
+                let rt = self.get_izel_env_temp_dir();
+                let call = self
+                    .builder
+                    .build_call(rt, &[], "rt_env_temp_dir")
+                    .expect("LLVM IR builder");
                 let tmp = call
                     .try_as_basic_value()
                     .left()
                     .expect("izel_env_temp_dir did not return a buffer")
                     .into_pointer_value();
-                self.builder.build_return(Some(&tmp))?;
+                self.builder
+                    .build_return(Some(&tmp))
+                    .expect("LLVM IR builder");
             }
             "time_now_secs" => {
-                let rt = self.get_izel_time_now_secs()?;
-                let call = self.builder.build_call(rt, &[], "rt_time_now_secs")?;
+                let rt = self.get_izel_time_now_secs();
+                let call = self
+                    .builder
+                    .build_call(rt, &[], "rt_time_now_secs")
+                    .expect("LLVM IR builder");
                 let val = call
                     .try_as_basic_value()
                     .left()
                     .expect("izel_time_now_secs did not return i64")
                     .into_int_value();
-                self.builder.build_return(Some(&val))?;
+                self.builder
+                    .build_return(Some(&val))
+                    .expect("LLVM IR builder");
             }
             "time_mono_ms" => {
-                let rt = self.get_izel_time_mono_ms()?;
-                let call = self.builder.build_call(rt, &[], "rt_time_mono_ms")?;
+                let rt = self.get_izel_time_mono_ms();
+                let call = self
+                    .builder
+                    .build_call(rt, &[], "rt_time_mono_ms")
+                    .expect("LLVM IR builder");
                 let val = call
                     .try_as_basic_value()
                     .left()
                     .expect("izel_time_mono_ms did not return i64")
                     .into_int_value();
-                self.builder.build_return(Some(&val))?;
+                self.builder
+                    .build_return(Some(&val))
+                    .expect("LLVM IR builder");
             }
             "time_mono_us" => {
-                let rt = self.get_izel_time_mono_us()?;
-                let call = self.builder.build_call(rt, &[], "rt_time_mono_us")?;
+                let rt = self.get_izel_time_mono_us();
+                let call = self
+                    .builder
+                    .build_call(rt, &[], "rt_time_mono_us")
+                    .expect("LLVM IR builder");
                 let val = call
                     .try_as_basic_value()
                     .left()
                     .expect("izel_time_mono_us did not return i64")
                     .into_int_value();
-                self.builder.build_return(Some(&val))?;
+                self.builder
+                    .build_return(Some(&val))
+                    .expect("LLVM IR builder");
             }
             "time_sleep_ms" => {
                 let ms = function.get_nth_param(0).unwrap().into_int_value();
-                let rt = self.get_izel_time_sleep_ms()?;
+                let rt = self.get_izel_time_sleep_ms();
                 let call = self
                     .builder
-                    .build_call(rt, &[ms.into()], "rt_time_sleep_ms")?;
+                    .build_call(rt, &[ms.into()], "rt_time_sleep_ms")
+                    .expect("LLVM IR builder");
                 let status = call
                     .try_as_basic_value()
                     .left()
                     .expect("izel_time_sleep_ms did not return a status code")
                     .into_int_value();
-                self.builder.build_return(Some(&status))?;
+                self.builder
+                    .build_return(Some(&status))
+                    .expect("LLVM IR builder");
             }
             "rand_seed" => {
                 let seed = function.get_nth_param(0).unwrap().into_int_value();
-                let rt = self.get_izel_rand_seed()?;
+                let rt = self.get_izel_rand_seed();
                 let call = self
                     .builder
-                    .build_call(rt, &[seed.into()], "rt_rand_seed")?;
+                    .build_call(rt, &[seed.into()], "rt_rand_seed")
+                    .expect("LLVM IR builder");
                 let status = call
                     .try_as_basic_value()
                     .left()
                     .expect("izel_rand_seed did not return a status code")
                     .into_int_value();
-                self.builder.build_return(Some(&status))?;
+                self.builder
+                    .build_return(Some(&status))
+                    .expect("LLVM IR builder");
             }
             "rand_next" => {
-                let rt = self.get_izel_rand_next()?;
-                let call = self.builder.build_call(rt, &[], "rt_rand_next")?;
+                let rt = self.get_izel_rand_next();
+                let call = self
+                    .builder
+                    .build_call(rt, &[], "rt_rand_next")
+                    .expect("LLVM IR builder");
                 let val = call
                     .try_as_basic_value()
                     .left()
                     .expect("izel_rand_next did not return i64")
                     .into_int_value();
-                self.builder.build_return(Some(&val))?;
+                self.builder
+                    .build_return(Some(&val))
+                    .expect("LLVM IR builder");
             }
             "fs_mkdir_all" => {
                 let path = function.get_nth_param(0).unwrap().into_pointer_value();
-                let rt = self.get_izel_fs_mkdir_all()?;
+                let rt = self.get_izel_fs_mkdir_all();
                 let call = self
                     .builder
-                    .build_call(rt, &[path.into()], "rt_fs_mkdir_all")?;
+                    .build_call(rt, &[path.into()], "rt_fs_mkdir_all")
+                    .expect("LLVM IR builder");
                 let val = call
                     .try_as_basic_value()
                     .left()
                     .expect("izel_fs_mkdir_all did not return a value")
                     .into_int_value();
-                self.builder.build_return(Some(&val))?;
+                self.builder
+                    .build_return(Some(&val))
+                    .expect("LLVM IR builder");
             }
             "fs_remove_dir_all" => {
                 let path = function.get_nth_param(0).unwrap().into_pointer_value();
-                let rt = self.get_izel_fs_remove_dir_all()?;
+                let rt = self.get_izel_fs_remove_dir_all();
                 let call = self
                     .builder
-                    .build_call(rt, &[path.into()], "rt_fs_remove_dir_all")?;
+                    .build_call(rt, &[path.into()], "rt_fs_remove_dir_all")
+                    .expect("LLVM IR builder");
                 let val = call
                     .try_as_basic_value()
                     .left()
                     .expect("izel_fs_remove_dir_all did not return a value")
                     .into_int_value();
-                self.builder.build_return(Some(&val))?;
+                self.builder
+                    .build_return(Some(&val))
+                    .expect("LLVM IR builder");
             }
             "fs_rename" => {
                 let from = function.get_nth_param(0).unwrap().into_pointer_value();
                 let to = function.get_nth_param(1).unwrap().into_pointer_value();
-                let rt = self.get_izel_fs_rename()?;
-                let call =
-                    self.builder
-                        .build_call(rt, &[from.into(), to.into()], "rt_fs_rename")?;
+                let rt = self.get_izel_fs_rename();
+                let call = self
+                    .builder
+                    .build_call(rt, &[from.into(), to.into()], "rt_fs_rename")
+                    .expect("LLVM IR builder");
                 let val = call
                     .try_as_basic_value()
                     .left()
                     .expect("izel_fs_rename did not return a value")
                     .into_int_value();
-                self.builder.build_return(Some(&val))?;
+                self.builder
+                    .build_return(Some(&val))
+                    .expect("LLVM IR builder");
             }
             "fs_copy" => {
                 let from = function.get_nth_param(0).unwrap().into_pointer_value();
                 let to = function.get_nth_param(1).unwrap().into_pointer_value();
-                let rt = self.get_izel_fs_copy()?;
+                let rt = self.get_izel_fs_copy();
                 let call = self
                     .builder
-                    .build_call(rt, &[from.into(), to.into()], "rt_fs_copy")?;
+                    .build_call(rt, &[from.into(), to.into()], "rt_fs_copy")
+                    .expect("LLVM IR builder");
                 let val = call
                     .try_as_basic_value()
                     .left()
                     .expect("izel_fs_copy did not return a value")
                     .into_int_value();
-                self.builder.build_return(Some(&val))?;
+                self.builder
+                    .build_return(Some(&val))
+                    .expect("LLVM IR builder");
             }
             "fs_file_size" => {
                 let path = function.get_nth_param(0).unwrap().into_pointer_value();
-                let rt = self.get_izel_fs_file_size()?;
+                let rt = self.get_izel_fs_file_size();
                 let call = self
                     .builder
-                    .build_call(rt, &[path.into()], "rt_fs_file_size")?;
+                    .build_call(rt, &[path.into()], "rt_fs_file_size")
+                    .expect("LLVM IR builder");
                 let val = call
                     .try_as_basic_value()
                     .left()
                     .expect("izel_fs_file_size did not return a value")
                     .into_int_value();
-                self.builder.build_return(Some(&val))?;
+                self.builder
+                    .build_return(Some(&val))
+                    .expect("LLVM IR builder");
             }
             "fs_is_dir" => {
                 let path = function.get_nth_param(0).unwrap().into_pointer_value();
-                let rt = self.get_izel_fs_is_dir()?;
+                let rt = self.get_izel_fs_is_dir();
                 let call = self
                     .builder
-                    .build_call(rt, &[path.into()], "rt_fs_is_dir")?;
+                    .build_call(rt, &[path.into()], "rt_fs_is_dir")
+                    .expect("LLVM IR builder");
                 let val = call
                     .try_as_basic_value()
                     .left()
                     .expect("izel_fs_is_dir did not return a value")
                     .into_int_value();
-                self.builder.build_return(Some(&val))?;
+                self.builder
+                    .build_return(Some(&val))
+                    .expect("LLVM IR builder");
             }
             "fs_is_file" => {
                 let path = function.get_nth_param(0).unwrap().into_pointer_value();
-                let rt = self.get_izel_fs_is_file()?;
+                let rt = self.get_izel_fs_is_file();
                 let call = self
                     .builder
-                    .build_call(rt, &[path.into()], "rt_fs_is_file")?;
+                    .build_call(rt, &[path.into()], "rt_fs_is_file")
+                    .expect("LLVM IR builder");
                 let val = call
                     .try_as_basic_value()
                     .left()
                     .expect("izel_fs_is_file did not return a value")
                     .into_int_value();
-                self.builder.build_return(Some(&val))?;
+                self.builder
+                    .build_return(Some(&val))
+                    .expect("LLVM IR builder");
             }
             "fs_mtime_secs" => {
                 let path = function.get_nth_param(0).unwrap().into_pointer_value();
-                let rt = self.get_izel_fs_mtime_secs()?;
+                let rt = self.get_izel_fs_mtime_secs();
                 let call = self
                     .builder
-                    .build_call(rt, &[path.into()], "rt_fs_mtime_secs")?;
+                    .build_call(rt, &[path.into()], "rt_fs_mtime_secs")
+                    .expect("LLVM IR builder");
                 let val = call
                     .try_as_basic_value()
                     .left()
                     .expect("izel_fs_mtime_secs did not return a value")
                     .into_int_value();
-                self.builder.build_return(Some(&val))?;
+                self.builder
+                    .build_return(Some(&val))
+                    .expect("LLVM IR builder");
             }
             "fs_temp_dir" => {
-                let rt = self.get_izel_fs_temp_dir()?;
-                let call = self.builder.build_call(rt, &[], "rt_fs_temp_dir")?;
+                let rt = self.get_izel_fs_temp_dir();
+                let call = self
+                    .builder
+                    .build_call(rt, &[], "rt_fs_temp_dir")
+                    .expect("LLVM IR builder");
                 let val = call
                     .try_as_basic_value()
                     .left()
                     .expect("izel_fs_temp_dir did not return a value")
                     .into_pointer_value();
-                self.builder.build_return(Some(&val))?;
+                self.builder
+                    .build_return(Some(&val))
+                    .expect("LLVM IR builder");
             }
             "net_tcp_listen" => {
                 let addr = function.get_nth_param(0).unwrap().into_pointer_value();
-                let rt = self.get_izel_net_tcp_listen()?;
+                let rt = self.get_izel_net_tcp_listen();
                 let call = self
                     .builder
-                    .build_call(rt, &[addr.into()], "rt_net_tcp_listen")?;
+                    .build_call(rt, &[addr.into()], "rt_net_tcp_listen")
+                    .expect("LLVM IR builder");
                 let val = call
                     .try_as_basic_value()
                     .left()
                     .expect("izel_net_tcp_listen did not return a value")
                     .into_int_value();
-                self.builder.build_return(Some(&val))?;
+                self.builder
+                    .build_return(Some(&val))
+                    .expect("LLVM IR builder");
             }
             "net_tcp_local_port" => {
                 let handle = function.get_nth_param(0).unwrap().into_int_value();
-                let rt = self.get_izel_net_tcp_local_port()?;
-                let call =
-                    self.builder
-                        .build_call(rt, &[handle.into()], "rt_net_tcp_local_port")?;
+                let rt = self.get_izel_net_tcp_local_port();
+                let call = self
+                    .builder
+                    .build_call(rt, &[handle.into()], "rt_net_tcp_local_port")
+                    .expect("LLVM IR builder");
                 let val = call
                     .try_as_basic_value()
                     .left()
                     .expect("izel_net_tcp_local_port did not return a value")
                     .into_int_value();
-                self.builder.build_return(Some(&val))?;
+                self.builder
+                    .build_return(Some(&val))
+                    .expect("LLVM IR builder");
             }
             "net_tcp_accept" => {
                 let handle = function.get_nth_param(0).unwrap().into_int_value();
                 let timeout_ms = function.get_nth_param(1).unwrap().into_int_value();
-                let rt = self.get_izel_net_tcp_accept()?;
-                let call = self.builder.build_call(
-                    rt,
-                    &[handle.into(), timeout_ms.into()],
-                    "rt_net_tcp_accept",
-                )?;
+                let rt = self.get_izel_net_tcp_accept();
+                let call = self
+                    .builder
+                    .build_call(rt, &[handle.into(), timeout_ms.into()], "rt_net_tcp_accept")
+                    .expect("LLVM IR builder");
                 let val = call
                     .try_as_basic_value()
                     .left()
                     .expect("izel_net_tcp_accept did not return a value")
                     .into_int_value();
-                self.builder.build_return(Some(&val))?;
+                self.builder
+                    .build_return(Some(&val))
+                    .expect("LLVM IR builder");
             }
             "net_tcp_connect_port" => {
                 let host = function.get_nth_param(0).unwrap().into_pointer_value();
                 let port = function.get_nth_param(1).unwrap().into_int_value();
                 let timeout_ms = function.get_nth_param(2).unwrap().into_int_value();
-                let rt = self.get_izel_net_tcp_connect_port()?;
-                let call = self.builder.build_call(
-                    rt,
-                    &[host.into(), port.into(), timeout_ms.into()],
-                    "rt_net_tcp_connect_port",
-                )?;
+                let rt = self.get_izel_net_tcp_connect_port();
+                let call = self
+                    .builder
+                    .build_call(
+                        rt,
+                        &[host.into(), port.into(), timeout_ms.into()],
+                        "rt_net_tcp_connect_port",
+                    )
+                    .expect("LLVM IR builder");
                 let val = call
                     .try_as_basic_value()
                     .left()
                     .expect("izel_net_tcp_connect_port did not return a value")
                     .into_int_value();
-                self.builder.build_return(Some(&val))?;
+                self.builder
+                    .build_return(Some(&val))
+                    .expect("LLVM IR builder");
             }
             "net_tcp_connect" => {
                 let addr = function.get_nth_param(0).unwrap().into_pointer_value();
                 let timeout_ms = function.get_nth_param(1).unwrap().into_int_value();
-                let rt = self.get_izel_net_tcp_connect()?;
-                let call = self.builder.build_call(
-                    rt,
-                    &[addr.into(), timeout_ms.into()],
-                    "rt_net_tcp_connect",
-                )?;
+                let rt = self.get_izel_net_tcp_connect();
+                let call = self
+                    .builder
+                    .build_call(rt, &[addr.into(), timeout_ms.into()], "rt_net_tcp_connect")
+                    .expect("LLVM IR builder");
                 let val = call
                     .try_as_basic_value()
                     .left()
                     .expect("izel_net_tcp_connect did not return a value")
                     .into_int_value();
-                self.builder.build_return(Some(&val))?;
+                self.builder
+                    .build_return(Some(&val))
+                    .expect("LLVM IR builder");
             }
             "net_tcp_write" => {
                 let handle = function.get_nth_param(0).unwrap().into_int_value();
                 let data = function.get_nth_param(1).unwrap().into_pointer_value();
-                let rt = self.get_izel_net_tcp_write()?;
-                let call = self.builder.build_call(
-                    rt,
-                    &[handle.into(), data.into()],
-                    "rt_net_tcp_write",
-                )?;
+                let rt = self.get_izel_net_tcp_write();
+                let call = self
+                    .builder
+                    .build_call(rt, &[handle.into(), data.into()], "rt_net_tcp_write")
+                    .expect("LLVM IR builder");
                 let val = call
                     .try_as_basic_value()
                     .left()
                     .expect("izel_net_tcp_write did not return a value")
                     .into_int_value();
-                self.builder.build_return(Some(&val))?;
+                self.builder
+                    .build_return(Some(&val))
+                    .expect("LLVM IR builder");
             }
             "net_tcp_read" => {
                 let handle = function.get_nth_param(0).unwrap().into_int_value();
                 let max_bytes = function.get_nth_param(1).unwrap().into_int_value();
                 let timeout_ms = function.get_nth_param(2).unwrap().into_int_value();
-                let rt = self.get_izel_net_tcp_read()?;
-                let call = self.builder.build_call(
-                    rt,
-                    &[handle.into(), max_bytes.into(), timeout_ms.into()],
-                    "rt_net_tcp_read",
-                )?;
+                let rt = self.get_izel_net_tcp_read();
+                let call = self
+                    .builder
+                    .build_call(
+                        rt,
+                        &[handle.into(), max_bytes.into(), timeout_ms.into()],
+                        "rt_net_tcp_read",
+                    )
+                    .expect("LLVM IR builder");
                 let val = call
                     .try_as_basic_value()
                     .left()
                     .expect("izel_net_tcp_read did not return a value")
                     .into_pointer_value();
-                self.builder.build_return(Some(&val))?;
+                self.builder
+                    .build_return(Some(&val))
+                    .expect("LLVM IR builder");
             }
             "net_tcp_close" => {
                 let handle = function.get_nth_param(0).unwrap().into_int_value();
-                let rt = self.get_izel_net_tcp_close()?;
+                let rt = self.get_izel_net_tcp_close();
                 let call = self
                     .builder
-                    .build_call(rt, &[handle.into()], "rt_net_tcp_close")?;
+                    .build_call(rt, &[handle.into()], "rt_net_tcp_close")
+                    .expect("LLVM IR builder");
                 let val = call
                     .try_as_basic_value()
                     .left()
                     .expect("izel_net_tcp_close did not return a value")
                     .into_int_value();
-                self.builder.build_return(Some(&val))?;
+                self.builder
+                    .build_return(Some(&val))
+                    .expect("LLVM IR builder");
             }
             "net_udp_bind" => {
                 let addr = function.get_nth_param(0).unwrap().into_pointer_value();
-                let rt = self.get_izel_net_udp_bind()?;
+                let rt = self.get_izel_net_udp_bind();
                 let call = self
                     .builder
-                    .build_call(rt, &[addr.into()], "rt_net_udp_bind")?;
+                    .build_call(rt, &[addr.into()], "rt_net_udp_bind")
+                    .expect("LLVM IR builder");
                 let val = call
                     .try_as_basic_value()
                     .left()
                     .expect("izel_net_udp_bind did not return a value")
                     .into_int_value();
-                self.builder.build_return(Some(&val))?;
+                self.builder
+                    .build_return(Some(&val))
+                    .expect("LLVM IR builder");
             }
             "net_udp_local_port" => {
                 let handle = function.get_nth_param(0).unwrap().into_int_value();
-                let rt = self.get_izel_net_udp_local_port()?;
-                let call =
-                    self.builder
-                        .build_call(rt, &[handle.into()], "rt_net_udp_local_port")?;
+                let rt = self.get_izel_net_udp_local_port();
+                let call = self
+                    .builder
+                    .build_call(rt, &[handle.into()], "rt_net_udp_local_port")
+                    .expect("LLVM IR builder");
                 let val = call
                     .try_as_basic_value()
                     .left()
                     .expect("izel_net_udp_local_port did not return a value")
                     .into_int_value();
-                self.builder.build_return(Some(&val))?;
+                self.builder
+                    .build_return(Some(&val))
+                    .expect("LLVM IR builder");
             }
             "net_udp_send_to_port" => {
                 let handle = function.get_nth_param(0).unwrap().into_int_value();
                 let host = function.get_nth_param(1).unwrap().into_pointer_value();
                 let port = function.get_nth_param(2).unwrap().into_int_value();
                 let data = function.get_nth_param(3).unwrap().into_pointer_value();
-                let rt = self.get_izel_net_udp_send_to_port()?;
-                let call = self.builder.build_call(
-                    rt,
-                    &[handle.into(), host.into(), port.into(), data.into()],
-                    "rt_net_udp_send_to_port",
-                )?;
+                let rt = self.get_izel_net_udp_send_to_port();
+                let call = self
+                    .builder
+                    .build_call(
+                        rt,
+                        &[handle.into(), host.into(), port.into(), data.into()],
+                        "rt_net_udp_send_to_port",
+                    )
+                    .expect("LLVM IR builder");
                 let val = call
                     .try_as_basic_value()
                     .left()
                     .expect("izel_net_udp_send_to_port did not return a value")
                     .into_int_value();
-                self.builder.build_return(Some(&val))?;
+                self.builder
+                    .build_return(Some(&val))
+                    .expect("LLVM IR builder");
             }
             "net_udp_send_to" => {
                 let handle = function.get_nth_param(0).unwrap().into_int_value();
                 let addr = function.get_nth_param(1).unwrap().into_pointer_value();
                 let data = function.get_nth_param(2).unwrap().into_pointer_value();
-                let rt = self.get_izel_net_udp_send_to()?;
-                let call = self.builder.build_call(
-                    rt,
-                    &[handle.into(), addr.into(), data.into()],
-                    "rt_net_udp_send_to",
-                )?;
+                let rt = self.get_izel_net_udp_send_to();
+                let call = self
+                    .builder
+                    .build_call(
+                        rt,
+                        &[handle.into(), addr.into(), data.into()],
+                        "rt_net_udp_send_to",
+                    )
+                    .expect("LLVM IR builder");
                 let val = call
                     .try_as_basic_value()
                     .left()
                     .expect("izel_net_udp_send_to did not return a value")
                     .into_int_value();
-                self.builder.build_return(Some(&val))?;
+                self.builder
+                    .build_return(Some(&val))
+                    .expect("LLVM IR builder");
             }
             "net_udp_recv" => {
                 let handle = function.get_nth_param(0).unwrap().into_int_value();
                 let max_bytes = function.get_nth_param(1).unwrap().into_int_value();
                 let timeout_ms = function.get_nth_param(2).unwrap().into_int_value();
-                let rt = self.get_izel_net_udp_recv()?;
-                let call = self.builder.build_call(
-                    rt,
-                    &[handle.into(), max_bytes.into(), timeout_ms.into()],
-                    "rt_net_udp_recv",
-                )?;
+                let rt = self.get_izel_net_udp_recv();
+                let call = self
+                    .builder
+                    .build_call(
+                        rt,
+                        &[handle.into(), max_bytes.into(), timeout_ms.into()],
+                        "rt_net_udp_recv",
+                    )
+                    .expect("LLVM IR builder");
                 let val = call
                     .try_as_basic_value()
                     .left()
                     .expect("izel_net_udp_recv did not return a value")
                     .into_pointer_value();
-                self.builder.build_return(Some(&val))?;
+                self.builder
+                    .build_return(Some(&val))
+                    .expect("LLVM IR builder");
             }
             "net_udp_close" => {
                 let handle = function.get_nth_param(0).unwrap().into_int_value();
-                let rt = self.get_izel_net_udp_close()?;
+                let rt = self.get_izel_net_udp_close();
                 let call = self
                     .builder
-                    .build_call(rt, &[handle.into()], "rt_net_udp_close")?;
+                    .build_call(rt, &[handle.into()], "rt_net_udp_close")
+                    .expect("LLVM IR builder");
                 let val = call
                     .try_as_basic_value()
                     .left()
                     .expect("izel_net_udp_close did not return a value")
                     .into_int_value();
-                self.builder.build_return(Some(&val))?;
+                self.builder
+                    .build_return(Some(&val))
+                    .expect("LLVM IR builder");
             }
             "sync_atomic_new" => {
                 let initial = function.get_nth_param(0).unwrap().into_int_value();
-                let rt = self.get_izel_sync_atomic_new()?;
+                let rt = self.get_izel_sync_atomic_new();
                 let call = self
                     .builder
-                    .build_call(rt, &[initial.into()], "rt_sync_atomic_new")?;
+                    .build_call(rt, &[initial.into()], "rt_sync_atomic_new")
+                    .expect("LLVM IR builder");
                 let val = call
                     .try_as_basic_value()
                     .left()
                     .expect("izel_sync_atomic_new did not return a value")
                     .into_int_value();
-                self.builder.build_return(Some(&val))?;
+                self.builder
+                    .build_return(Some(&val))
+                    .expect("LLVM IR builder");
             }
             "sync_atomic_load" => {
                 let handle = function.get_nth_param(0).unwrap().into_int_value();
-                let rt = self.get_izel_sync_atomic_load()?;
+                let rt = self.get_izel_sync_atomic_load();
                 let call = self
                     .builder
-                    .build_call(rt, &[handle.into()], "rt_sync_atomic_load")?;
+                    .build_call(rt, &[handle.into()], "rt_sync_atomic_load")
+                    .expect("LLVM IR builder");
                 let val = call
                     .try_as_basic_value()
                     .left()
                     .expect("izel_sync_atomic_load did not return a value")
                     .into_int_value();
-                self.builder.build_return(Some(&val))?;
+                self.builder
+                    .build_return(Some(&val))
+                    .expect("LLVM IR builder");
             }
             "sync_atomic_store" => {
                 let handle = function.get_nth_param(0).unwrap().into_int_value();
                 let val = function.get_nth_param(1).unwrap().into_int_value();
-                let rt = self.get_izel_sync_atomic_store()?;
-                let call = self.builder.build_call(
-                    rt,
-                    &[handle.into(), val.into()],
-                    "rt_sync_atomic_store",
-                )?;
+                let rt = self.get_izel_sync_atomic_store();
+                let call = self
+                    .builder
+                    .build_call(rt, &[handle.into(), val.into()], "rt_sync_atomic_store")
+                    .expect("LLVM IR builder");
                 let val = call
                     .try_as_basic_value()
                     .left()
                     .expect("izel_sync_atomic_store did not return a value")
                     .into_int_value();
-                self.builder.build_return(Some(&val))?;
+                self.builder
+                    .build_return(Some(&val))
+                    .expect("LLVM IR builder");
             }
             "sync_atomic_fetch_add" => {
                 let handle = function.get_nth_param(0).unwrap().into_int_value();
                 let delta = function.get_nth_param(1).unwrap().into_int_value();
-                let rt = self.get_izel_sync_atomic_fetch_add()?;
-                let call = self.builder.build_call(
-                    rt,
-                    &[handle.into(), delta.into()],
-                    "rt_sync_atomic_fetch_add",
-                )?;
+                let rt = self.get_izel_sync_atomic_fetch_add();
+                let call = self
+                    .builder
+                    .build_call(
+                        rt,
+                        &[handle.into(), delta.into()],
+                        "rt_sync_atomic_fetch_add",
+                    )
+                    .expect("LLVM IR builder");
                 let val = call
                     .try_as_basic_value()
                     .left()
                     .expect("izel_sync_atomic_fetch_add did not return a value")
                     .into_int_value();
-                self.builder.build_return(Some(&val))?;
+                self.builder
+                    .build_return(Some(&val))
+                    .expect("LLVM IR builder");
             }
             "sync_atomic_cas" => {
                 let handle = function.get_nth_param(0).unwrap().into_int_value();
                 let expected = function.get_nth_param(1).unwrap().into_int_value();
                 let desired = function.get_nth_param(2).unwrap().into_int_value();
-                let rt = self.get_izel_sync_atomic_cas()?;
-                let call = self.builder.build_call(
-                    rt,
-                    &[handle.into(), expected.into(), desired.into()],
-                    "rt_sync_atomic_cas",
-                )?;
+                let rt = self.get_izel_sync_atomic_cas();
+                let call = self
+                    .builder
+                    .build_call(
+                        rt,
+                        &[handle.into(), expected.into(), desired.into()],
+                        "rt_sync_atomic_cas",
+                    )
+                    .expect("LLVM IR builder");
                 let val = call
                     .try_as_basic_value()
                     .left()
                     .expect("izel_sync_atomic_cas did not return a value")
                     .into_int_value();
-                self.builder.build_return(Some(&val))?;
+                self.builder
+                    .build_return(Some(&val))
+                    .expect("LLVM IR builder");
             }
             "sync_atomic_free" => {
                 let handle = function.get_nth_param(0).unwrap().into_int_value();
-                let rt = self.get_izel_sync_atomic_free()?;
+                let rt = self.get_izel_sync_atomic_free();
                 let call = self
                     .builder
-                    .build_call(rt, &[handle.into()], "rt_sync_atomic_free")?;
+                    .build_call(rt, &[handle.into()], "rt_sync_atomic_free")
+                    .expect("LLVM IR builder");
                 let val = call
                     .try_as_basic_value()
                     .left()
                     .expect("izel_sync_atomic_free did not return a value")
                     .into_int_value();
-                self.builder.build_return(Some(&val))?;
+                self.builder
+                    .build_return(Some(&val))
+                    .expect("LLVM IR builder");
             }
             "sync_mutex_new" => {
                 let initial = function.get_nth_param(0).unwrap().into_int_value();
-                let rt = self.get_izel_sync_mutex_new()?;
+                let rt = self.get_izel_sync_mutex_new();
                 let call = self
                     .builder
-                    .build_call(rt, &[initial.into()], "rt_sync_mutex_new")?;
+                    .build_call(rt, &[initial.into()], "rt_sync_mutex_new")
+                    .expect("LLVM IR builder");
                 let val = call
                     .try_as_basic_value()
                     .left()
                     .expect("izel_sync_mutex_new did not return a value")
                     .into_int_value();
-                self.builder.build_return(Some(&val))?;
+                self.builder
+                    .build_return(Some(&val))
+                    .expect("LLVM IR builder");
             }
             "sync_mutex_get" => {
                 let handle = function.get_nth_param(0).unwrap().into_int_value();
-                let rt = self.get_izel_sync_mutex_get()?;
+                let rt = self.get_izel_sync_mutex_get();
                 let call = self
                     .builder
-                    .build_call(rt, &[handle.into()], "rt_sync_mutex_get")?;
+                    .build_call(rt, &[handle.into()], "rt_sync_mutex_get")
+                    .expect("LLVM IR builder");
                 let val = call
                     .try_as_basic_value()
                     .left()
                     .expect("izel_sync_mutex_get did not return a value")
                     .into_int_value();
-                self.builder.build_return(Some(&val))?;
+                self.builder
+                    .build_return(Some(&val))
+                    .expect("LLVM IR builder");
             }
             "sync_mutex_set" => {
                 let handle = function.get_nth_param(0).unwrap().into_int_value();
                 let val = function.get_nth_param(1).unwrap().into_int_value();
-                let rt = self.get_izel_sync_mutex_set()?;
-                let call = self.builder.build_call(
-                    rt,
-                    &[handle.into(), val.into()],
-                    "rt_sync_mutex_set",
-                )?;
+                let rt = self.get_izel_sync_mutex_set();
+                let call = self
+                    .builder
+                    .build_call(rt, &[handle.into(), val.into()], "rt_sync_mutex_set")
+                    .expect("LLVM IR builder");
                 let val = call
                     .try_as_basic_value()
                     .left()
                     .expect("izel_sync_mutex_set did not return a value")
                     .into_int_value();
-                self.builder.build_return(Some(&val))?;
+                self.builder
+                    .build_return(Some(&val))
+                    .expect("LLVM IR builder");
             }
             "sync_mutex_add" => {
                 let handle = function.get_nth_param(0).unwrap().into_int_value();
                 let delta = function.get_nth_param(1).unwrap().into_int_value();
-                let rt = self.get_izel_sync_mutex_add()?;
-                let call = self.builder.build_call(
-                    rt,
-                    &[handle.into(), delta.into()],
-                    "rt_sync_mutex_add",
-                )?;
+                let rt = self.get_izel_sync_mutex_add();
+                let call = self
+                    .builder
+                    .build_call(rt, &[handle.into(), delta.into()], "rt_sync_mutex_add")
+                    .expect("LLVM IR builder");
                 let val = call
                     .try_as_basic_value()
                     .left()
                     .expect("izel_sync_mutex_add did not return a value")
                     .into_int_value();
-                self.builder.build_return(Some(&val))?;
+                self.builder
+                    .build_return(Some(&val))
+                    .expect("LLVM IR builder");
             }
             "sync_mutex_free" => {
                 let handle = function.get_nth_param(0).unwrap().into_int_value();
-                let rt = self.get_izel_sync_mutex_free()?;
+                let rt = self.get_izel_sync_mutex_free();
                 let call = self
                     .builder
-                    .build_call(rt, &[handle.into()], "rt_sync_mutex_free")?;
+                    .build_call(rt, &[handle.into()], "rt_sync_mutex_free")
+                    .expect("LLVM IR builder");
                 let val = call
                     .try_as_basic_value()
                     .left()
                     .expect("izel_sync_mutex_free did not return a value")
                     .into_int_value();
-                self.builder.build_return(Some(&val))?;
+                self.builder
+                    .build_return(Some(&val))
+                    .expect("LLVM IR builder");
             }
             "sync_chan_new" => {
-                let rt = self.get_izel_sync_chan_new()?;
-                let call = self.builder.build_call(rt, &[], "rt_sync_chan_new")?;
+                let rt = self.get_izel_sync_chan_new();
+                let call = self
+                    .builder
+                    .build_call(rt, &[], "rt_sync_chan_new")
+                    .expect("LLVM IR builder");
                 let val = call
                     .try_as_basic_value()
                     .left()
                     .expect("izel_sync_chan_new did not return a value")
                     .into_int_value();
-                self.builder.build_return(Some(&val))?;
+                self.builder
+                    .build_return(Some(&val))
+                    .expect("LLVM IR builder");
             }
             "sync_chan_send" => {
                 let handle = function.get_nth_param(0).unwrap().into_int_value();
                 let val = function.get_nth_param(1).unwrap().into_int_value();
-                let rt = self.get_izel_sync_chan_send()?;
-                let call = self.builder.build_call(
-                    rt,
-                    &[handle.into(), val.into()],
-                    "rt_sync_chan_send",
-                )?;
+                let rt = self.get_izel_sync_chan_send();
+                let call = self
+                    .builder
+                    .build_call(rt, &[handle.into(), val.into()], "rt_sync_chan_send")
+                    .expect("LLVM IR builder");
                 let val = call
                     .try_as_basic_value()
                     .left()
                     .expect("izel_sync_chan_send did not return a value")
                     .into_int_value();
-                self.builder.build_return(Some(&val))?;
+                self.builder
+                    .build_return(Some(&val))
+                    .expect("LLVM IR builder");
             }
             "sync_chan_recv" => {
                 let handle = function.get_nth_param(0).unwrap().into_int_value();
                 let timeout_ms = function.get_nth_param(1).unwrap().into_int_value();
-                let rt = self.get_izel_sync_chan_recv()?;
-                let call = self.builder.build_call(
-                    rt,
-                    &[handle.into(), timeout_ms.into()],
-                    "rt_sync_chan_recv",
-                )?;
+                let rt = self.get_izel_sync_chan_recv();
+                let call = self
+                    .builder
+                    .build_call(rt, &[handle.into(), timeout_ms.into()], "rt_sync_chan_recv")
+                    .expect("LLVM IR builder");
                 let val = call
                     .try_as_basic_value()
                     .left()
                     .expect("izel_sync_chan_recv did not return a value")
                     .into_int_value();
-                self.builder.build_return(Some(&val))?;
+                self.builder
+                    .build_return(Some(&val))
+                    .expect("LLVM IR builder");
             }
             "sync_chan_free" => {
                 let handle = function.get_nth_param(0).unwrap().into_int_value();
-                let rt = self.get_izel_sync_chan_free()?;
+                let rt = self.get_izel_sync_chan_free();
                 let call = self
                     .builder
-                    .build_call(rt, &[handle.into()], "rt_sync_chan_free")?;
+                    .build_call(rt, &[handle.into()], "rt_sync_chan_free")
+                    .expect("LLVM IR builder");
                 let val = call
                     .try_as_basic_value()
                     .left()
                     .expect("izel_sync_chan_free did not return a value")
                     .into_int_value();
-                self.builder.build_return(Some(&val))?;
+                self.builder
+                    .build_return(Some(&val))
+                    .expect("LLVM IR builder");
             }
             "thread_available_parallelism" => {
-                let rt = self.get_izel_thread_available_parallelism()?;
+                let rt = self.get_izel_thread_available_parallelism();
                 let call = self
                     .builder
-                    .build_call(rt, &[], "rt_thread_available_parallelism")?;
+                    .build_call(rt, &[], "rt_thread_available_parallelism")
+                    .expect("LLVM IR builder");
                 let val = call
                     .try_as_basic_value()
                     .left()
                     .expect("izel_thread_available_parallelism did not return a value")
                     .into_int_value();
-                self.builder.build_return(Some(&val))?;
+                self.builder
+                    .build_return(Some(&val))
+                    .expect("LLVM IR builder");
             }
             "thread_current_id" => {
-                let rt = self.get_izel_thread_current_id()?;
-                let call = self.builder.build_call(rt, &[], "rt_thread_current_id")?;
+                let rt = self.get_izel_thread_current_id();
+                let call = self
+                    .builder
+                    .build_call(rt, &[], "rt_thread_current_id")
+                    .expect("LLVM IR builder");
                 let val = call
                     .try_as_basic_value()
                     .left()
                     .expect("izel_thread_current_id did not return a value")
                     .into_int_value();
-                self.builder.build_return(Some(&val))?;
+                self.builder
+                    .build_return(Some(&val))
+                    .expect("LLVM IR builder");
             }
             "thread_yield" => {
-                let rt = self.get_izel_thread_yield()?;
-                self.builder.build_call(rt, &[], "rt_thread_yield")?;
-                self.builder.build_return(None)?;
+                let rt = self.get_izel_thread_yield();
+                self.builder
+                    .build_call(rt, &[], "rt_thread_yield")
+                    .expect("LLVM IR builder");
+                self.builder.build_return(None).expect("LLVM IR builder");
             }
             "thread_sleep_ms" => {
                 let ms = function.get_nth_param(0).unwrap().into_int_value();
-                let rt = self.get_izel_thread_sleep_ms()?;
+                let rt = self.get_izel_thread_sleep_ms();
                 let call = self
                     .builder
-                    .build_call(rt, &[ms.into()], "rt_thread_sleep_ms")?;
+                    .build_call(rt, &[ms.into()], "rt_thread_sleep_ms")
+                    .expect("LLVM IR builder");
                 let val = call
                     .try_as_basic_value()
                     .left()
                     .expect("izel_thread_sleep_ms did not return a value")
                     .into_int_value();
-                self.builder.build_return(Some(&val))?;
+                self.builder
+                    .build_return(Some(&val))
+                    .expect("LLVM IR builder");
             }
             "thread_spawn_add" => {
                 let atomic_handle = function.get_nth_param(0).unwrap().into_int_value();
                 let delta = function.get_nth_param(1).unwrap().into_int_value();
                 let iterations = function.get_nth_param(2).unwrap().into_int_value();
-                let rt = self.get_izel_thread_spawn_add()?;
-                let call = self.builder.build_call(
-                    rt,
-                    &[atomic_handle.into(), delta.into(), iterations.into()],
-                    "rt_thread_spawn_add",
-                )?;
+                let rt = self.get_izel_thread_spawn_add();
+                let call = self
+                    .builder
+                    .build_call(
+                        rt,
+                        &[atomic_handle.into(), delta.into(), iterations.into()],
+                        "rt_thread_spawn_add",
+                    )
+                    .expect("LLVM IR builder");
                 let val = call
                     .try_as_basic_value()
                     .left()
                     .expect("izel_thread_spawn_add did not return a value")
                     .into_int_value();
-                self.builder.build_return(Some(&val))?;
+                self.builder
+                    .build_return(Some(&val))
+                    .expect("LLVM IR builder");
             }
             "thread_join" => {
                 let handle = function.get_nth_param(0).unwrap().into_int_value();
-                let rt = self.get_izel_thread_join()?;
+                let rt = self.get_izel_thread_join();
                 let call = self
                     .builder
-                    .build_call(rt, &[handle.into()], "rt_thread_join")?;
+                    .build_call(rt, &[handle.into()], "rt_thread_join")
+                    .expect("LLVM IR builder");
                 let val = call
                     .try_as_basic_value()
                     .left()
                     .expect("izel_thread_join did not return a value")
                     .into_int_value();
-                self.builder.build_return(Some(&val))?;
+                self.builder
+                    .build_return(Some(&val))
+                    .expect("LLVM IR builder");
             }
             "io_list_dir" => {
                 let path = function.get_nth_param(0).unwrap().into_pointer_value();
-                let rt = self.get_izel_io_list_dir()?;
-                let call = self.builder.build_call(rt, &[path.into()], "rt_list_dir")?;
+                let rt = self.get_izel_io_list_dir();
+                let call = self
+                    .builder
+                    .build_call(rt, &[path.into()], "rt_list_dir")
+                    .expect("LLVM IR builder");
                 let out_buf = call
                     .try_as_basic_value()
                     .left()
                     .expect("izel_io_list_dir did not return a buffer")
                     .into_pointer_value();
-                self.builder.build_return(Some(&out_buf))?;
+                self.builder
+                    .build_return(Some(&out_buf))
+                    .expect("LLVM IR builder");
             }
             "io_list_dir_structured" => {
                 let path = function.get_nth_param(0).unwrap().into_pointer_value();
-                let rt = self.get_izel_io_list_dir_structured()?;
+                let rt = self.get_izel_io_list_dir_structured();
                 let call = self
                     .builder
-                    .build_call(rt, &[path.into()], "rt_list_dir_structured")?;
+                    .build_call(rt, &[path.into()], "rt_list_dir_structured")
+                    .expect("LLVM IR builder");
                 let out_buf = call
                     .try_as_basic_value()
                     .left()
                     .expect("izel_io_list_dir_structured did not return a buffer")
                     .into_pointer_value();
-                self.builder.build_return(Some(&out_buf))?;
+                self.builder
+                    .build_return(Some(&out_buf))
+                    .expect("LLVM IR builder");
             }
             "io_read_file_bytes_hex" => {
                 let path = function.get_nth_param(0).unwrap().into_pointer_value();
-                let rt = self.get_izel_io_read_file_bytes_hex()?;
+                let rt = self.get_izel_io_read_file_bytes_hex();
                 let call = self
                     .builder
-                    .build_call(rt, &[path.into()], "rt_read_file_bytes_hex")?;
+                    .build_call(rt, &[path.into()], "rt_read_file_bytes_hex")
+                    .expect("LLVM IR builder");
                 let out_buf = call
                     .try_as_basic_value()
                     .left()
                     .expect("izel_io_read_file_bytes_hex did not return a buffer")
                     .into_pointer_value();
-                self.builder.build_return(Some(&out_buf))?;
+                self.builder
+                    .build_return(Some(&out_buf))
+                    .expect("LLVM IR builder");
             }
             "io_write_file_bytes_hex" => {
                 let path = function.get_nth_param(0).unwrap().into_pointer_value();
                 let content_hex = function.get_nth_param(1).unwrap().into_pointer_value();
-                let rt = self.get_izel_io_write_file_bytes_hex()?;
-                let call = self.builder.build_call(
-                    rt,
-                    &[path.into(), content_hex.into()],
-                    "rt_write_file_bytes_hex",
-                )?;
+                let rt = self.get_izel_io_write_file_bytes_hex();
+                let call = self
+                    .builder
+                    .build_call(
+                        rt,
+                        &[path.into(), content_hex.into()],
+                        "rt_write_file_bytes_hex",
+                    )
+                    .expect("LLVM IR builder");
                 let written = call
                     .try_as_basic_value()
                     .left()
                     .expect("izel_io_write_file_bytes_hex did not return status")
                     .into_int_value();
-                self.builder.build_return(Some(&written))?;
+                self.builder
+                    .build_return(Some(&written))
+                    .expect("LLVM IR builder");
             }
             "io_read_stdin_int" => {
-                let rt = self.get_izel_io_read_stdin_int()?;
-                let call = self.builder.build_call(rt, &[], "rt_read_stdin_int")?;
+                let rt = self.get_izel_io_read_stdin_int();
+                let call = self
+                    .builder
+                    .build_call(rt, &[], "rt_read_stdin_int")
+                    .expect("LLVM IR builder");
                 let parsed = call
                     .try_as_basic_value()
                     .left()
                     .expect("izel_io_read_stdin_int did not return a value")
                     .into_int_value();
-                self.builder.build_return(Some(&parsed))?;
+                self.builder
+                    .build_return(Some(&parsed))
+                    .expect("LLVM IR builder");
             }
             "io_read_stdin_float" => {
-                let rt = self.get_izel_io_read_stdin_float()?;
-                let call = self.builder.build_call(rt, &[], "rt_read_stdin_float")?;
+                let rt = self.get_izel_io_read_stdin_float();
+                let call = self
+                    .builder
+                    .build_call(rt, &[], "rt_read_stdin_float")
+                    .expect("LLVM IR builder");
                 let parsed = call
                     .try_as_basic_value()
                     .left()
                     .expect("izel_io_read_stdin_float did not return a value")
                     .into_float_value();
-                self.builder.build_return(Some(&parsed))?;
+                self.builder
+                    .build_return(Some(&parsed))
+                    .expect("LLVM IR builder");
             }
             "io_last_status" => {
-                let rt = self.get_izel_io_last_status()?;
-                let call = self.builder.build_call(rt, &[], "rt_io_last_status")?;
+                let rt = self.get_izel_io_last_status();
+                let call = self
+                    .builder
+                    .build_call(rt, &[], "rt_io_last_status")
+                    .expect("LLVM IR builder");
                 let status = call
                     .try_as_basic_value()
                     .left()
                     .expect("izel_io_last_status did not return a status")
                     .into_int_value();
-                self.builder.build_return(Some(&status))?;
+                self.builder
+                    .build_return(Some(&status))
+                    .expect("LLVM IR builder");
             }
             "io_last_error_kind" => {
-                let rt = self.get_izel_io_last_error_kind()?;
-                let call = self.builder.build_call(rt, &[], "rt_io_last_error_kind")?;
+                let rt = self.get_izel_io_last_error_kind();
+                let call = self
+                    .builder
+                    .build_call(rt, &[], "rt_io_last_error_kind")
+                    .expect("LLVM IR builder");
                 let kind = call
                     .try_as_basic_value()
                     .left()
                     .expect("izel_io_last_error_kind did not return a kind")
                     .into_int_value();
-                self.builder.build_return(Some(&kind))?;
+                self.builder
+                    .build_return(Some(&kind))
+                    .expect("LLVM IR builder");
             }
             "io_print_newline" => {
-                let printf = self.get_printf()?;
-                let format_str = self.builder.build_global_string_ptr("\n", "format_nl")?;
+                let printf = self.get_printf();
+                let format_str = self
+                    .builder
+                    .build_global_string_ptr("\n", "format_nl")
+                    .expect("LLVM IR builder");
                 let printf_args = [format_str.as_pointer_value().into()];
-                self.builder.build_call(printf, &printf_args, "printf")?;
-                self.builder.build_return(None)?;
+                self.builder
+                    .build_call(printf, &printf_args, "printf")
+                    .expect("LLVM IR builder");
+                self.builder.build_return(None).expect("LLVM IR builder");
             }
             "i32_to_str" => {
                 let val = function.get_nth_param(0).unwrap().into_int_value();
-                let malloc = self.get_malloc()?;
-                let snprintf = self.get_snprintf()?;
+                let malloc = self.get_malloc();
+                let snprintf = self.get_snprintf();
 
                 let capacity = self.context.i64_type().const_int(32, false);
                 let buf_call = self
                     .builder
-                    .build_call(malloc, &[capacity.into()], "str_buf")?;
+                    .build_call(malloc, &[capacity.into()], "str_buf")
+                    .expect("LLVM IR builder");
                 let buf = buf_call
                     .try_as_basic_value()
                     .left()
                     .expect("malloc did not return a buffer pointer")
                     .into_pointer_value();
-                let is_null = self.builder.build_is_null(buf, "buf_is_null")?;
+                let is_null = self
+                    .builder
+                    .build_is_null(buf, "buf_is_null")
+                    .expect("LLVM IR builder");
                 let null_bb = self.context.append_basic_block(function, "i32_str_null");
                 let ok_bb = self.context.append_basic_block(function, "i32_str_ok");
                 self.builder
-                    .build_conditional_branch(is_null, null_bb, ok_bb)?;
+                    .build_conditional_branch(is_null, null_bb, ok_bb)
+                    .expect("LLVM IR builder");
 
                 self.builder.position_at_end(null_bb);
-                self.builder.build_return(Some(&buf))?;
+                self.builder
+                    .build_return(Some(&buf))
+                    .expect("LLVM IR builder");
 
                 self.builder.position_at_end(ok_bb);
                 let format_str = self
                     .builder
-                    .build_global_string_ptr("%d", "format_i32_to_str")?;
+                    .build_global_string_ptr("%d", "format_i32_to_str")
+                    .expect("LLVM IR builder");
                 let snprintf_args = [
                     buf.into(),
                     capacity.into(),
@@ -3638,14 +4176,19 @@ impl<'ctx, 'a> Codegen<'ctx, 'a> {
                     val.into(),
                 ];
                 self.builder
-                    .build_call(snprintf, &snprintf_args, "snprintf")?;
-                self.builder.build_return(Some(&buf))?;
+                    .build_call(snprintf, &snprintf_args, "snprintf")
+                    .expect("LLVM IR builder");
+                self.builder
+                    .build_return(Some(&buf))
+                    .expect("LLVM IR builder");
             }
             "str_free" => {
                 let ptr = function.get_nth_param(0).unwrap().into_pointer_value();
-                let free = self.get_free()?;
-                self.builder.build_call(free, &[ptr.into()], "free_str")?;
-                self.builder.build_return(None)?;
+                let free = self.get_free();
+                self.builder
+                    .build_call(free, &[ptr.into()], "free_str")
+                    .expect("LLVM IR builder");
+                self.builder.build_return(None).expect("LLVM IR builder");
             }
             "mem_alloc" => {
                 let noalias_kind =
@@ -3655,28 +4198,30 @@ impl<'ctx, 'a> Codegen<'ctx, 'a> {
                 let size = function.get_nth_param(0).unwrap().into_int_value();
                 let i64_ty = self.context.i64_type();
                 let zero_sz = size.get_type().const_zero();
-                let is_neg = self.builder.build_int_compare(
-                    inkwell::IntPredicate::SLT,
-                    size,
-                    zero_sz,
-                    "malloc_neg",
-                )?;
+                let is_neg = self
+                    .builder
+                    .build_int_compare(inkwell::IntPredicate::SLT, size, zero_sz, "malloc_neg")
+                    .expect("LLVM IR builder");
                 let clamped = self
                     .builder
-                    .build_select(is_neg, zero_sz, size, "malloc_clamped")?
+                    .build_select(is_neg, zero_sz, size, "malloc_clamped")
+                    .expect("LLVM IR builder")
                     .into_int_value();
                 let size64 = if clamped.get_type().get_bit_width() < 64 {
                     self.builder
-                        .build_int_z_extend(clamped, i64_ty, "malloc_sz")?
+                        .build_int_z_extend(clamped, i64_ty, "malloc_sz")
+                        .expect("LLVM IR builder")
                 } else {
                     clamped
                 };
-                let malloc = self.get_malloc()?;
+                let malloc = self.get_malloc();
                 let call = self
                     .builder
-                    .build_call(malloc, &[size64.into()], "malloc")?;
+                    .build_call(malloc, &[size64.into()], "malloc")
+                    .expect("LLVM IR builder");
                 self.builder
-                    .build_return(Some(&call.try_as_basic_value().left().unwrap()))?;
+                    .build_return(Some(&call.try_as_basic_value().left().unwrap()))
+                    .expect("LLVM IR builder");
             }
             "mem_calloc" => {
                 let noalias_kind =
@@ -3695,35 +4240,41 @@ impl<'ctx, 'a> Codegen<'ctx, 'a> {
                     .get_function("calloc")
                     .unwrap_or_else(|| self.module.add_function("calloc", fn_ty, None));
                 let zero_sz = size.get_type().const_zero();
-                let is_neg = self.builder.build_int_compare(
-                    inkwell::IntPredicate::SLT,
-                    size,
-                    zero_sz,
-                    "calloc_neg",
-                )?;
+                let is_neg = self
+                    .builder
+                    .build_int_compare(inkwell::IntPredicate::SLT, size, zero_sz, "calloc_neg")
+                    .expect("LLVM IR builder");
                 let clamped = self
                     .builder
-                    .build_select(is_neg, zero_sz, size, "calloc_clamped")?
+                    .build_select(is_neg, zero_sz, size, "calloc_clamped")
+                    .expect("LLVM IR builder")
                     .into_int_value();
                 let size64 = if clamped.get_type().get_bit_width() < 64 {
                     self.builder
-                        .build_int_z_extend(clamped, i64_ty, "calloc_sz")?
+                        .build_int_z_extend(clamped, i64_ty, "calloc_sz")
+                        .expect("LLVM IR builder")
                 } else {
                     clamped
                 };
-                let call = self.builder.build_call(
-                    calloc_fn,
-                    &[i64_ty.const_int(1, false).into(), size64.into()],
-                    "calloc",
-                )?;
+                let call = self
+                    .builder
+                    .build_call(
+                        calloc_fn,
+                        &[i64_ty.const_int(1, false).into(), size64.into()],
+                        "calloc",
+                    )
+                    .expect("LLVM IR builder");
                 self.builder
-                    .build_return(Some(&call.try_as_basic_value().left().unwrap()))?;
+                    .build_return(Some(&call.try_as_basic_value().left().unwrap()))
+                    .expect("LLVM IR builder");
             }
             "mem_free" => {
                 let ptr = function.get_nth_param(0).unwrap().into_pointer_value();
-                let free = self.get_free()?;
-                self.builder.build_call(free, &[ptr.into()], "free")?;
-                self.builder.build_return(None)?;
+                let free = self.get_free();
+                self.builder
+                    .build_call(free, &[ptr.into()], "free")
+                    .expect("LLVM IR builder");
+                self.builder.build_return(None).expect("LLVM IR builder");
             }
             "mem_read_i32" => {
                 let base = function.get_nth_param(0).unwrap().into_pointer_value();
@@ -3731,10 +4282,16 @@ impl<'ctx, 'a> Codegen<'ctx, 'a> {
                 let i32_ty = self.context.i32_type();
                 let elem_ptr = unsafe {
                     self.builder
-                        .build_in_bounds_gep(i32_ty, base, &[idx], "elem_ptr")?
+                        .build_in_bounds_gep(i32_ty, base, &[idx], "elem_ptr")
+                        .expect("LLVM IR builder")
                 };
-                let val = self.builder.build_load(i32_ty, elem_ptr, "elem_val")?;
-                self.builder.build_return(Some(&val))?;
+                let val = self
+                    .builder
+                    .build_load(i32_ty, elem_ptr, "elem_val")
+                    .expect("LLVM IR builder");
+                self.builder
+                    .build_return(Some(&val))
+                    .expect("LLVM IR builder");
             }
             "mem_write_i32" => {
                 let base = function.get_nth_param(0).unwrap().into_pointer_value();
@@ -3743,10 +4300,13 @@ impl<'ctx, 'a> Codegen<'ctx, 'a> {
                 let i32_ty = self.context.i32_type();
                 let elem_ptr = unsafe {
                     self.builder
-                        .build_in_bounds_gep(i32_ty, base, &[idx], "elem_ptr")?
+                        .build_in_bounds_gep(i32_ty, base, &[idx], "elem_ptr")
+                        .expect("LLVM IR builder")
                 };
-                self.builder.build_store(elem_ptr, val)?;
-                self.builder.build_return(None)?;
+                self.builder
+                    .build_store(elem_ptr, val)
+                    .expect("LLVM IR builder");
+                self.builder.build_return(None).expect("LLVM IR builder");
             }
             "mem_read_u8" => {
                 let base = function.get_nth_param(0).unwrap().into_pointer_value();
@@ -3755,14 +4315,21 @@ impl<'ctx, 'a> Codegen<'ctx, 'a> {
                 let i32_ty = self.context.i32_type();
                 let elem_ptr = unsafe {
                     self.builder
-                        .build_in_bounds_gep(i8_ty, base, &[idx], "byte_ptr")?
+                        .build_in_bounds_gep(i8_ty, base, &[idx], "byte_ptr")
+                        .expect("LLVM IR builder")
                 };
                 let byte = self
                     .builder
-                    .build_load(i8_ty, elem_ptr, "byte_val")?
+                    .build_load(i8_ty, elem_ptr, "byte_val")
+                    .expect("LLVM IR builder")
                     .into_int_value();
-                let widened = self.builder.build_int_z_extend(byte, i32_ty, "byte_zext")?;
-                self.builder.build_return(Some(&widened))?;
+                let widened = self
+                    .builder
+                    .build_int_z_extend(byte, i32_ty, "byte_zext")
+                    .expect("LLVM IR builder");
+                self.builder
+                    .build_return(Some(&widened))
+                    .expect("LLVM IR builder");
             }
             "mem_write_u8" => {
                 let base = function.get_nth_param(0).unwrap().into_pointer_value();
@@ -3771,32 +4338,44 @@ impl<'ctx, 'a> Codegen<'ctx, 'a> {
                 let i8_ty = self.context.i8_type();
                 let elem_ptr = unsafe {
                     self.builder
-                        .build_in_bounds_gep(i8_ty, base, &[idx], "byte_ptr")?
+                        .build_in_bounds_gep(i8_ty, base, &[idx], "byte_ptr")
+                        .expect("LLVM IR builder")
                 };
-                let byte = self.builder.build_int_truncate(val, i8_ty, "byte_trunc")?;
-                self.builder.build_store(elem_ptr, byte)?;
-                self.builder.build_return(None)?;
+                let byte = self
+                    .builder
+                    .build_int_truncate(val, i8_ty, "byte_trunc")
+                    .expect("LLVM IR builder");
+                self.builder
+                    .build_store(elem_ptr, byte)
+                    .expect("LLVM IR builder");
+                self.builder.build_return(None).expect("LLVM IR builder");
             }
             "io_print_f64" => {
                 let val = function.get_nth_param(0).unwrap();
-                let printf = self.get_printf()?;
+                let printf = self.get_printf();
                 let format_str = self
                     .builder
-                    .build_global_string_ptr("%.6f\n", "format_f64")?;
-                self.builder.build_call(
-                    printf,
-                    &[format_str.as_pointer_value().into(), val.into()],
-                    "printf_f64",
-                )?;
-                self.builder.build_return(None)?;
+                    .build_global_string_ptr("%.6f\n", "format_f64")
+                    .expect("LLVM IR builder");
+                self.builder
+                    .build_call(
+                        printf,
+                        &[format_str.as_pointer_value().into(), val.into()],
+                        "printf_f64",
+                    )
+                    .expect("LLVM IR builder");
+                self.builder.build_return(None).expect("LLVM IR builder");
             }
             "i32_to_f64" => {
                 let val = function.get_nth_param(0).unwrap().into_int_value();
                 let f64_ty = self.context.f64_type();
                 let conv = self
                     .builder
-                    .build_signed_int_to_float(val, f64_ty, "i32_to_f64")?;
-                self.builder.build_return(Some(&conv))?;
+                    .build_signed_int_to_float(val, f64_ty, "i32_to_f64")
+                    .expect("LLVM IR builder");
+                self.builder
+                    .build_return(Some(&conv))
+                    .expect("LLVM IR builder");
             }
             "zone_arena_new" => {
                 let cap_i32 = function.get_nth_param(0).unwrap().into_int_value();
@@ -3805,13 +4384,16 @@ impl<'ctx, 'a> Codegen<'ctx, 'a> {
                     .context
                     .i8_type()
                     .ptr_type(inkwell::AddressSpace::default());
-                let malloc = self.get_malloc()?;
-                let is_neg = self.builder.build_int_compare(
-                    inkwell::IntPredicate::SLT,
-                    cap_i32,
-                    self.context.i32_type().const_zero(),
-                    "cap_neg",
-                )?;
+                let malloc = self.get_malloc();
+                let is_neg = self
+                    .builder
+                    .build_int_compare(
+                        inkwell::IntPredicate::SLT,
+                        cap_i32,
+                        self.context.i32_type().const_zero(),
+                        "cap_neg",
+                    )
+                    .expect("LLVM IR builder");
                 let safe_cap32 = self
                     .builder
                     .build_select(
@@ -3819,79 +4401,106 @@ impl<'ctx, 'a> Codegen<'ctx, 'a> {
                         self.context.i32_type().const_zero(),
                         cap_i32,
                         "safe_cap32",
-                    )?
+                    )
+                    .expect("LLVM IR builder")
                     .into_int_value();
                 let cap_i64 = self
                     .builder
-                    .build_int_z_extend(safe_cap32, i64_ty, "cap64")?;
+                    .build_int_z_extend(safe_cap32, i64_ty, "cap64")
+                    .expect("LLVM IR builder");
                 let hdr = self
                     .builder
-                    .build_call(malloc, &[i64_ty.const_int(24, false).into()], "zone_hdr")?
+                    .build_call(malloc, &[i64_ty.const_int(24, false).into()], "zone_hdr")
+                    .expect("LLVM IR builder")
                     .try_as_basic_value()
                     .left()
                     .unwrap()
                     .into_pointer_value();
-                let hdr_null = self.builder.build_is_null(hdr, "hdr_null")?;
+                let hdr_null = self
+                    .builder
+                    .build_is_null(hdr, "hdr_null")
+                    .expect("LLVM IR builder");
                 let oom_hdr_bb = self.context.append_basic_block(function, "za_new_oom_hdr");
                 let alloc_slab_bb = self.context.append_basic_block(function, "za_new_slab");
                 self.builder
-                    .build_conditional_branch(hdr_null, oom_hdr_bb, alloc_slab_bb)?;
+                    .build_conditional_branch(hdr_null, oom_hdr_bb, alloc_slab_bb)
+                    .expect("LLVM IR builder");
                 self.builder.position_at_end(oom_hdr_bb);
-                self.builder.build_return(Some(&ptr_ty.const_null()))?;
+                self.builder
+                    .build_return(Some(&ptr_ty.const_null()))
+                    .expect("LLVM IR builder");
                 self.builder.position_at_end(alloc_slab_bb);
                 let slab = self
                     .builder
-                    .build_call(malloc, &[cap_i64.into()], "zone_slab")?
+                    .build_call(malloc, &[cap_i64.into()], "zone_slab")
+                    .expect("LLVM IR builder")
                     .try_as_basic_value()
                     .left()
                     .unwrap()
                     .into_pointer_value();
-                let slab_null = self.builder.build_is_null(slab, "slab_null")?;
-                let cap_nonzero = self.builder.build_int_compare(
-                    inkwell::IntPredicate::NE,
-                    cap_i64,
-                    i64_ty.const_zero(),
-                    "cap_nz",
-                )?;
-                let slab_oom = self.builder.build_and(slab_null, cap_nonzero, "slab_oom")?;
+                let slab_null = self
+                    .builder
+                    .build_is_null(slab, "slab_null")
+                    .expect("LLVM IR builder");
+                let cap_nonzero = self
+                    .builder
+                    .build_int_compare(
+                        inkwell::IntPredicate::NE,
+                        cap_i64,
+                        i64_ty.const_zero(),
+                        "cap_nz",
+                    )
+                    .expect("LLVM IR builder");
+                let slab_oom = self
+                    .builder
+                    .build_and(slab_null, cap_nonzero, "slab_oom")
+                    .expect("LLVM IR builder");
                 let oom_slab_bb = self.context.append_basic_block(function, "za_new_oom_slab");
                 let init_hdr_bb = self.context.append_basic_block(function, "za_new_init");
                 self.builder
-                    .build_conditional_branch(slab_oom, oom_slab_bb, init_hdr_bb)?;
+                    .build_conditional_branch(slab_oom, oom_slab_bb, init_hdr_bb)
+                    .expect("LLVM IR builder");
                 self.builder.position_at_end(oom_slab_bb);
-                let free_fn = self.get_free()?;
+                let free_fn = self.get_free();
                 self.builder
-                    .build_call(free_fn, &[hdr.into()], "free_oom_hdr")?;
-                self.builder.build_return(Some(&ptr_ty.const_null()))?;
+                    .build_call(free_fn, &[hdr.into()], "free_oom_hdr")
+                    .expect("LLVM IR builder");
+                self.builder
+                    .build_return(Some(&ptr_ty.const_null()))
+                    .expect("LLVM IR builder");
                 self.builder.position_at_end(init_hdr_bb);
                 let base_slot = unsafe {
-                    self.builder.build_in_bounds_gep(
-                        ptr_ty,
-                        hdr,
-                        &[i64_ty.const_int(0, false)],
-                        "base_slot",
-                    )?
+                    self.builder
+                        .build_in_bounds_gep(
+                            ptr_ty,
+                            hdr,
+                            &[i64_ty.const_int(0, false)],
+                            "base_slot",
+                        )
+                        .expect("LLVM IR builder")
                 };
                 let off_slot = unsafe {
-                    self.builder.build_in_bounds_gep(
-                        i64_ty,
-                        hdr,
-                        &[i64_ty.const_int(1, false)],
-                        "off_slot",
-                    )?
+                    self.builder
+                        .build_in_bounds_gep(i64_ty, hdr, &[i64_ty.const_int(1, false)], "off_slot")
+                        .expect("LLVM IR builder")
                 };
                 let cap_slot = unsafe {
-                    self.builder.build_in_bounds_gep(
-                        i64_ty,
-                        hdr,
-                        &[i64_ty.const_int(2, false)],
-                        "cap_slot",
-                    )?
+                    self.builder
+                        .build_in_bounds_gep(i64_ty, hdr, &[i64_ty.const_int(2, false)], "cap_slot")
+                        .expect("LLVM IR builder")
                 };
-                self.builder.build_store(base_slot, slab)?;
-                self.builder.build_store(off_slot, i64_ty.const_zero())?;
-                self.builder.build_store(cap_slot, cap_i64)?;
-                self.builder.build_return(Some(&hdr))?;
+                self.builder
+                    .build_store(base_slot, slab)
+                    .expect("LLVM IR builder");
+                self.builder
+                    .build_store(off_slot, i64_ty.const_zero())
+                    .expect("LLVM IR builder");
+                self.builder
+                    .build_store(cap_slot, cap_i64)
+                    .expect("LLVM IR builder");
+                self.builder
+                    .build_return(Some(&hdr))
+                    .expect("LLVM IR builder");
             }
             "zone_arena_alloc" => {
                 let hdr = function.get_nth_param(0).unwrap().into_pointer_value();
@@ -3900,115 +4509,140 @@ impl<'ctx, 'a> Codegen<'ctx, 'a> {
                 let i32_ty = self.context.i32_type();
                 let i64_ty = self.context.i64_type();
                 let ptr_ty = i8_ty.ptr_type(inkwell::AddressSpace::default());
-                let hdr_null = self.builder.build_is_null(hdr, "hdr_null")?;
-                let bad_sz = self.builder.build_int_compare(
-                    inkwell::IntPredicate::SLT,
-                    size_i32,
-                    i32_ty.const_zero(),
-                    "bad_sz",
-                )?;
-                let bad_input = self.builder.build_or(hdr_null, bad_sz, "bad_input")?;
+                let hdr_null = self
+                    .builder
+                    .build_is_null(hdr, "hdr_null")
+                    .expect("LLVM IR builder");
+                let bad_sz = self
+                    .builder
+                    .build_int_compare(
+                        inkwell::IntPredicate::SLT,
+                        size_i32,
+                        i32_ty.const_zero(),
+                        "bad_sz",
+                    )
+                    .expect("LLVM IR builder");
+                let bad_input = self
+                    .builder
+                    .build_or(hdr_null, bad_sz, "bad_input")
+                    .expect("LLVM IR builder");
                 let oob_bb = self.context.append_basic_block(function, "za_oob");
                 let chk_bb = self.context.append_basic_block(function, "za_chk");
                 self.builder
-                    .build_conditional_branch(bad_input, oob_bb, chk_bb)?;
+                    .build_conditional_branch(bad_input, oob_bb, chk_bb)
+                    .expect("LLVM IR builder");
 
                 self.builder.position_at_end(oob_bb);
-                self.builder.build_return(Some(&ptr_ty.const_null()))?;
+                self.builder
+                    .build_return(Some(&ptr_ty.const_null()))
+                    .expect("LLVM IR builder");
 
                 self.builder.position_at_end(chk_bb);
                 let base_slot = unsafe {
-                    self.builder.build_in_bounds_gep(
-                        ptr_ty,
-                        hdr,
-                        &[i64_ty.const_int(0, false)],
-                        "base_slot",
-                    )?
+                    self.builder
+                        .build_in_bounds_gep(
+                            ptr_ty,
+                            hdr,
+                            &[i64_ty.const_int(0, false)],
+                            "base_slot",
+                        )
+                        .expect("LLVM IR builder")
                 };
                 let off_slot = unsafe {
-                    self.builder.build_in_bounds_gep(
-                        i64_ty,
-                        hdr,
-                        &[i64_ty.const_int(1, false)],
-                        "off_slot",
-                    )?
+                    self.builder
+                        .build_in_bounds_gep(i64_ty, hdr, &[i64_ty.const_int(1, false)], "off_slot")
+                        .expect("LLVM IR builder")
                 };
                 let cap_slot = unsafe {
-                    self.builder.build_in_bounds_gep(
-                        i64_ty,
-                        hdr,
-                        &[i64_ty.const_int(2, false)],
-                        "cap_slot",
-                    )?
+                    self.builder
+                        .build_in_bounds_gep(i64_ty, hdr, &[i64_ty.const_int(2, false)], "cap_slot")
+                        .expect("LLVM IR builder")
                 };
                 let base = self
                     .builder
-                    .build_load(ptr_ty, base_slot, "base")?
+                    .build_load(ptr_ty, base_slot, "base")
+                    .expect("LLVM IR builder")
                     .into_pointer_value();
                 let off = self
                     .builder
-                    .build_load(i64_ty, off_slot, "off")?
+                    .build_load(i64_ty, off_slot, "off")
+                    .expect("LLVM IR builder")
                     .into_int_value();
                 let cap = self
                     .builder
-                    .build_load(i64_ty, cap_slot, "cap")?
+                    .build_load(i64_ty, cap_slot, "cap")
+                    .expect("LLVM IR builder")
                     .into_int_value();
-                let sz64 = self.builder.build_int_z_extend(size_i32, i64_ty, "sz64")?;
-                let sz_plus7 =
-                    self.builder
-                        .build_int_add(sz64, i64_ty.const_int(7, false), "sz_plus7")?;
-                let aligned_sz = self.builder.build_and(
-                    sz_plus7,
-                    i64_ty.const_int(!7u64, false),
-                    "aligned_sz",
-                )?;
-                let next_off = self.builder.build_int_add(off, aligned_sz, "next_off")?;
-                let wrapped = self.builder.build_int_compare(
-                    inkwell::IntPredicate::ULT,
-                    next_off,
-                    off,
-                    "za_wrap",
-                )?;
-                let gt_cap = self.builder.build_int_compare(
-                    inkwell::IntPredicate::UGT,
-                    next_off,
-                    cap,
-                    "za_gt_cap",
-                )?;
-                let overflow = self.builder.build_or(wrapped, gt_cap, "za_overflow")?;
+                let sz64 = self
+                    .builder
+                    .build_int_z_extend(size_i32, i64_ty, "sz64")
+                    .expect("LLVM IR builder");
+                let sz_plus7 = self
+                    .builder
+                    .build_int_add(sz64, i64_ty.const_int(7, false), "sz_plus7")
+                    .expect("LLVM IR builder");
+                let aligned_sz = self
+                    .builder
+                    .build_and(sz_plus7, i64_ty.const_int(!7u64, false), "aligned_sz")
+                    .expect("LLVM IR builder");
+                let next_off = self
+                    .builder
+                    .build_int_add(off, aligned_sz, "next_off")
+                    .expect("LLVM IR builder");
+                let wrapped = self
+                    .builder
+                    .build_int_compare(inkwell::IntPredicate::ULT, next_off, off, "za_wrap")
+                    .expect("LLVM IR builder");
+                let gt_cap = self
+                    .builder
+                    .build_int_compare(inkwell::IntPredicate::UGT, next_off, cap, "za_gt_cap")
+                    .expect("LLVM IR builder");
+                let overflow = self
+                    .builder
+                    .build_or(wrapped, gt_cap, "za_overflow")
+                    .expect("LLVM IR builder");
                 let ok_bb = self.context.append_basic_block(function, "za_ok");
                 self.builder
-                    .build_conditional_branch(overflow, oob_bb, ok_bb)?;
+                    .build_conditional_branch(overflow, oob_bb, ok_bb)
+                    .expect("LLVM IR builder");
 
                 self.builder.position_at_end(ok_bb);
-                self.builder.build_store(off_slot, next_off)?;
+                self.builder
+                    .build_store(off_slot, next_off)
+                    .expect("LLVM IR builder");
                 let out_ptr = unsafe {
                     self.builder
-                        .build_in_bounds_gep(i8_ty, base, &[off], "bump_ptr")?
+                        .build_in_bounds_gep(i8_ty, base, &[off], "bump_ptr")
+                        .expect("LLVM IR builder")
                 };
-                self.builder.build_return(Some(&out_ptr))?;
+                self.builder
+                    .build_return(Some(&out_ptr))
+                    .expect("LLVM IR builder");
             }
             "zone_arena_reset" => {
                 let hdr = function.get_nth_param(0).unwrap().into_pointer_value();
                 let i64_ty = self.context.i64_type();
-                let is_null = self.builder.build_is_null(hdr, "hdr_null")?;
+                let is_null = self
+                    .builder
+                    .build_is_null(hdr, "hdr_null")
+                    .expect("LLVM IR builder");
                 let done_bb = self.context.append_basic_block(function, "za_rst_done");
                 let body_bb = self.context.append_basic_block(function, "za_rst_body");
                 self.builder
-                    .build_conditional_branch(is_null, done_bb, body_bb)?;
+                    .build_conditional_branch(is_null, done_bb, body_bb)
+                    .expect("LLVM IR builder");
                 self.builder.position_at_end(done_bb);
-                self.builder.build_return(None)?;
+                self.builder.build_return(None).expect("LLVM IR builder");
                 self.builder.position_at_end(body_bb);
                 let off_slot = unsafe {
-                    self.builder.build_in_bounds_gep(
-                        i64_ty,
-                        hdr,
-                        &[i64_ty.const_int(1, false)],
-                        "off_slot",
-                    )?
+                    self.builder
+                        .build_in_bounds_gep(i64_ty, hdr, &[i64_ty.const_int(1, false)], "off_slot")
+                        .expect("LLVM IR builder")
                 };
-                self.builder.build_store(off_slot, i64_ty.const_zero())?;
-                self.builder.build_return(None)?;
+                self.builder
+                    .build_store(off_slot, i64_ty.const_zero())
+                    .expect("LLVM IR builder");
+                self.builder.build_return(None).expect("LLVM IR builder");
             }
             "zone_arena_free" => {
                 let hdr = function.get_nth_param(0).unwrap().into_pointer_value();
@@ -4017,30 +4651,41 @@ impl<'ctx, 'a> Codegen<'ctx, 'a> {
                     .context
                     .i8_type()
                     .ptr_type(inkwell::AddressSpace::default());
-                let is_null = self.builder.build_is_null(hdr, "hdr_null")?;
+                let is_null = self
+                    .builder
+                    .build_is_null(hdr, "hdr_null")
+                    .expect("LLVM IR builder");
                 let done_bb = self.context.append_basic_block(function, "za_free_done");
                 let body_bb = self.context.append_basic_block(function, "za_free_body");
                 self.builder
-                    .build_conditional_branch(is_null, done_bb, body_bb)?;
+                    .build_conditional_branch(is_null, done_bb, body_bb)
+                    .expect("LLVM IR builder");
                 self.builder.position_at_end(done_bb);
-                self.builder.build_return(None)?;
+                self.builder.build_return(None).expect("LLVM IR builder");
                 self.builder.position_at_end(body_bb);
-                let free = self.get_free()?;
+                let free = self.get_free();
                 let base_slot = unsafe {
-                    self.builder.build_in_bounds_gep(
-                        ptr_ty,
-                        hdr,
-                        &[i64_ty.const_int(0, false)],
-                        "base_slot",
-                    )?
+                    self.builder
+                        .build_in_bounds_gep(
+                            ptr_ty,
+                            hdr,
+                            &[i64_ty.const_int(0, false)],
+                            "base_slot",
+                        )
+                        .expect("LLVM IR builder")
                 };
                 let base = self
                     .builder
-                    .build_load(ptr_ty, base_slot, "base")?
+                    .build_load(ptr_ty, base_slot, "base")
+                    .expect("LLVM IR builder")
                     .into_pointer_value();
-                self.builder.build_call(free, &[base.into()], "free_slab")?;
-                self.builder.build_call(free, &[hdr.into()], "free_hdr")?;
-                self.builder.build_return(None)?;
+                self.builder
+                    .build_call(free, &[base.into()], "free_slab")
+                    .expect("LLVM IR builder");
+                self.builder
+                    .build_call(free, &[hdr.into()], "free_hdr")
+                    .expect("LLVM IR builder");
+                self.builder.build_return(None).expect("LLVM IR builder");
             }
             "mem_read_f64" => {
                 let ptr = function.get_nth_param(0).unwrap().into_pointer_value();
@@ -4048,13 +4693,17 @@ impl<'ctx, 'a> Codegen<'ctx, 'a> {
                 let f64_ty = self.context.f64_type();
                 let elem_ptr = unsafe {
                     self.builder
-                        .build_in_bounds_gep(f64_ty, ptr, &[idx], "f64_ptr")?
+                        .build_in_bounds_gep(f64_ty, ptr, &[idx], "f64_ptr")
+                        .expect("LLVM IR builder")
                 };
                 let val = self
                     .builder
-                    .build_load(f64_ty, elem_ptr, "f64_val")?
+                    .build_load(f64_ty, elem_ptr, "f64_val")
+                    .expect("LLVM IR builder")
                     .into_float_value();
-                self.builder.build_return(Some(&val))?;
+                self.builder
+                    .build_return(Some(&val))
+                    .expect("LLVM IR builder");
             }
             "mem_write_f64" => {
                 let ptr = function.get_nth_param(0).unwrap().into_pointer_value();
@@ -4063,10 +4712,13 @@ impl<'ctx, 'a> Codegen<'ctx, 'a> {
                 let f64_ty = self.context.f64_type();
                 let elem_ptr = unsafe {
                     self.builder
-                        .build_in_bounds_gep(f64_ty, ptr, &[idx], "f64_ptr")?
+                        .build_in_bounds_gep(f64_ty, ptr, &[idx], "f64_ptr")
+                        .expect("LLVM IR builder")
                 };
-                self.builder.build_store(elem_ptr, val)?;
-                self.builder.build_return(None)?;
+                self.builder
+                    .build_store(elem_ptr, val)
+                    .expect("LLVM IR builder");
+                self.builder.build_return(None).expect("LLVM IR builder");
             }
             "simd_f64x4_dot_off" => {
                 let ptr_a = function.get_nth_param(0).unwrap().into_pointer_value();
@@ -4077,40 +4729,66 @@ impl<'ctx, 'a> Codegen<'ctx, 'a> {
                 let v4f64 = f64_ty.vec_type(4);
                 let pa = unsafe {
                     self.builder
-                        .build_in_bounds_gep(f64_ty, ptr_a, &[off_a], "pa")?
+                        .build_in_bounds_gep(f64_ty, ptr_a, &[off_a], "pa")
+                        .expect("LLVM IR builder")
                 };
                 let pb = unsafe {
                     self.builder
-                        .build_in_bounds_gep(f64_ty, ptr_b, &[off_b], "pb")?
+                        .build_in_bounds_gep(f64_ty, ptr_b, &[off_b], "pb")
+                        .expect("LLVM IR builder")
                 };
-                let va_val = self.builder.build_load(v4f64, pa, "va")?;
+                let va_val = self
+                    .builder
+                    .build_load(v4f64, pa, "va")
+                    .expect("LLVM IR builder");
                 let _ = va_val.as_instruction_value().unwrap().set_alignment(8);
                 let va = va_val.into_vector_value();
-                let vb_val = self.builder.build_load(v4f64, pb, "vb")?;
+                let vb_val = self
+                    .builder
+                    .build_load(v4f64, pb, "vb")
+                    .expect("LLVM IR builder");
                 let _ = vb_val.as_instruction_value().unwrap().set_alignment(8);
                 let vb = vb_val.into_vector_value();
-                let prod = self.builder.build_float_mul(va, vb, "vprod")?;
+                let prod = self
+                    .builder
+                    .build_float_mul(va, vb, "vprod")
+                    .expect("LLVM IR builder");
                 let i32_ty = self.context.i32_type();
                 let e0 = self
                     .builder
-                    .build_extract_element(prod, i32_ty.const_int(0, false), "e0")?
+                    .build_extract_element(prod, i32_ty.const_int(0, false), "e0")
+                    .expect("LLVM IR builder")
                     .into_float_value();
                 let e1 = self
                     .builder
-                    .build_extract_element(prod, i32_ty.const_int(1, false), "e1")?
+                    .build_extract_element(prod, i32_ty.const_int(1, false), "e1")
+                    .expect("LLVM IR builder")
                     .into_float_value();
                 let e2 = self
                     .builder
-                    .build_extract_element(prod, i32_ty.const_int(2, false), "e2")?
+                    .build_extract_element(prod, i32_ty.const_int(2, false), "e2")
+                    .expect("LLVM IR builder")
                     .into_float_value();
                 let e3 = self
                     .builder
-                    .build_extract_element(prod, i32_ty.const_int(3, false), "e3")?
+                    .build_extract_element(prod, i32_ty.const_int(3, false), "e3")
+                    .expect("LLVM IR builder")
                     .into_float_value();
-                let s01 = self.builder.build_float_add(e0, e1, "s01")?;
-                let s23 = self.builder.build_float_add(e2, e3, "s23")?;
-                let sum = self.builder.build_float_add(s01, s23, "simd_dot4_off")?;
-                self.builder.build_return(Some(&sum))?;
+                let s01 = self
+                    .builder
+                    .build_float_add(e0, e1, "s01")
+                    .expect("LLVM IR builder");
+                let s23 = self
+                    .builder
+                    .build_float_add(e2, e3, "s23")
+                    .expect("LLVM IR builder");
+                let sum = self
+                    .builder
+                    .build_float_add(s01, s23, "simd_dot4_off")
+                    .expect("LLVM IR builder");
+                self.builder
+                    .build_return(Some(&sum))
+                    .expect("LLVM IR builder");
             }
             "simd_f64x4_dot_at" => {
                 let ptr_a = function.get_nth_param(0).unwrap().into_pointer_value();
@@ -4120,40 +4798,66 @@ impl<'ctx, 'a> Codegen<'ctx, 'a> {
                 let v4f64 = f64_ty.vec_type(4);
                 let pa = unsafe {
                     self.builder
-                        .build_in_bounds_gep(f64_ty, ptr_a, &[idx], "pa")?
+                        .build_in_bounds_gep(f64_ty, ptr_a, &[idx], "pa")
+                        .expect("LLVM IR builder")
                 };
                 let pb = unsafe {
                     self.builder
-                        .build_in_bounds_gep(f64_ty, ptr_b, &[idx], "pb")?
+                        .build_in_bounds_gep(f64_ty, ptr_b, &[idx], "pb")
+                        .expect("LLVM IR builder")
                 };
-                let va_val = self.builder.build_load(v4f64, pa, "va")?;
+                let va_val = self
+                    .builder
+                    .build_load(v4f64, pa, "va")
+                    .expect("LLVM IR builder");
                 let _ = va_val.as_instruction_value().unwrap().set_alignment(8);
                 let va = va_val.into_vector_value();
-                let vb_val = self.builder.build_load(v4f64, pb, "vb")?;
+                let vb_val = self
+                    .builder
+                    .build_load(v4f64, pb, "vb")
+                    .expect("LLVM IR builder");
                 let _ = vb_val.as_instruction_value().unwrap().set_alignment(8);
                 let vb = vb_val.into_vector_value();
-                let prod = self.builder.build_float_mul(va, vb, "vprod")?;
+                let prod = self
+                    .builder
+                    .build_float_mul(va, vb, "vprod")
+                    .expect("LLVM IR builder");
                 let i32_ty = self.context.i32_type();
                 let e0 = self
                     .builder
-                    .build_extract_element(prod, i32_ty.const_int(0, false), "e0")?
+                    .build_extract_element(prod, i32_ty.const_int(0, false), "e0")
+                    .expect("LLVM IR builder")
                     .into_float_value();
                 let e1 = self
                     .builder
-                    .build_extract_element(prod, i32_ty.const_int(1, false), "e1")?
+                    .build_extract_element(prod, i32_ty.const_int(1, false), "e1")
+                    .expect("LLVM IR builder")
                     .into_float_value();
                 let e2 = self
                     .builder
-                    .build_extract_element(prod, i32_ty.const_int(2, false), "e2")?
+                    .build_extract_element(prod, i32_ty.const_int(2, false), "e2")
+                    .expect("LLVM IR builder")
                     .into_float_value();
                 let e3 = self
                     .builder
-                    .build_extract_element(prod, i32_ty.const_int(3, false), "e3")?
+                    .build_extract_element(prod, i32_ty.const_int(3, false), "e3")
+                    .expect("LLVM IR builder")
                     .into_float_value();
-                let s01 = self.builder.build_float_add(e0, e1, "s01")?;
-                let s23 = self.builder.build_float_add(e2, e3, "s23")?;
-                let sum = self.builder.build_float_add(s01, s23, "simd_dot4")?;
-                self.builder.build_return(Some(&sum))?;
+                let s01 = self
+                    .builder
+                    .build_float_add(e0, e1, "s01")
+                    .expect("LLVM IR builder");
+                let s23 = self
+                    .builder
+                    .build_float_add(e2, e3, "s23")
+                    .expect("LLVM IR builder");
+                let sum = self
+                    .builder
+                    .build_float_add(s01, s23, "simd_dot4")
+                    .expect("LLVM IR builder");
+                self.builder
+                    .build_return(Some(&sum))
+                    .expect("LLVM IR builder");
             }
             "simd_f64_dot" => {
                 for p_idx in 0..2u32 {
@@ -4180,7 +4884,10 @@ impl<'ctx, 'a> Codegen<'ctx, 'a> {
                             v8f64.fn_type(&[v8f64.into(), v8f64.into(), v8f64.into()], false);
                         self.module.add_function("llvm.fmuladd.v8f64", fn_ty, None)
                     });
-                let n = self.builder.build_int_s_extend(n_i32, i64_ty, "n64")?;
+                let n = self
+                    .builder
+                    .build_int_s_extend(n_i32, i64_ty, "n64")
+                    .expect("LLVM IR builder");
                 let zero_v = v8f64.const_zero();
                 let entry_bb = self.builder.get_insert_block().unwrap();
                 let vec_cond_bb = self.context.append_basic_block(function, "dot.vcond");
@@ -4189,14 +4896,31 @@ impl<'ctx, 'a> Codegen<'ctx, 'a> {
                 let tail_cond_bb = self.context.append_basic_block(function, "dot.tcond");
                 let tail_body_bb = self.context.append_basic_block(function, "dot.tbody");
                 let exit_bb = self.context.append_basic_block(function, "dot.exit");
-                self.builder.build_unconditional_branch(vec_cond_bb)?;
+                self.builder
+                    .build_unconditional_branch(vec_cond_bb)
+                    .expect("LLVM IR builder");
 
                 self.builder.position_at_end(vec_cond_bb);
-                let phi_k = self.builder.build_phi(i64_ty, "k")?;
-                let phi_a0 = self.builder.build_phi(v8f64, "a0")?;
-                let phi_a1 = self.builder.build_phi(v8f64, "a1")?;
-                let phi_a2 = self.builder.build_phi(v8f64, "a2")?;
-                let phi_a3 = self.builder.build_phi(v8f64, "a3")?;
+                let phi_k = self
+                    .builder
+                    .build_phi(i64_ty, "k")
+                    .expect("LLVM IR builder");
+                let phi_a0 = self
+                    .builder
+                    .build_phi(v8f64, "a0")
+                    .expect("LLVM IR builder");
+                let phi_a1 = self
+                    .builder
+                    .build_phi(v8f64, "a1")
+                    .expect("LLVM IR builder");
+                let phi_a2 = self
+                    .builder
+                    .build_phi(v8f64, "a2")
+                    .expect("LLVM IR builder");
+                let phi_a3 = self
+                    .builder
+                    .build_phi(v8f64, "a3")
+                    .expect("LLVM IR builder");
                 phi_k.add_incoming(&[(&i64_ty.const_zero(), entry_bb)]);
                 phi_a0.add_incoming(&[(&zero_v, entry_bb)]);
                 phi_a1.add_incoming(&[(&zero_v, entry_bb)]);
@@ -4205,12 +4929,15 @@ impl<'ctx, 'a> Codegen<'ctx, 'a> {
                 let k_val = phi_k.as_basic_value().into_int_value();
                 let k32 = self
                     .builder
-                    .build_int_add(k_val, i64_ty.const_int(32, false), "k32")?;
-                let vcond =
-                    self.builder
-                        .build_int_compare(inkwell::IntPredicate::SLE, k32, n, "vcond")?;
+                    .build_int_add(k_val, i64_ty.const_int(32, false), "k32")
+                    .expect("LLVM IR builder");
+                let vcond = self
+                    .builder
+                    .build_int_compare(inkwell::IntPredicate::SLE, k32, n, "vcond")
+                    .expect("LLVM IR builder");
                 self.builder
-                    .build_conditional_branch(vcond, vec_body_bb, reduce_bb)?;
+                    .build_conditional_branch(vcond, vec_body_bb, reduce_bb)
+                    .expect("LLVM IR builder");
 
                 self.builder.position_at_end(vec_body_bb);
                 let mut next_accs = Vec::with_capacity(4);
@@ -4221,22 +4948,29 @@ impl<'ctx, 'a> Codegen<'ctx, 'a> {
                     phi_a3.as_basic_value().into_vector_value(),
                 ];
                 for lane in 0..4u64 {
-                    let off = self.builder.build_int_add(
-                        k_val,
-                        i64_ty.const_int(lane * 8, false),
-                        "off",
-                    )?;
+                    let off = self
+                        .builder
+                        .build_int_add(k_val, i64_ty.const_int(lane * 8, false), "off")
+                        .expect("LLVM IR builder");
                     let pa = unsafe {
                         self.builder
-                            .build_in_bounds_gep(f64_ty, ptr_a, &[off], "pa")?
+                            .build_in_bounds_gep(f64_ty, ptr_a, &[off], "pa")
+                            .expect("LLVM IR builder")
                     };
                     let pb = unsafe {
                         self.builder
-                            .build_in_bounds_gep(f64_ty, ptr_b, &[off], "pb")?
+                            .build_in_bounds_gep(f64_ty, ptr_b, &[off], "pb")
+                            .expect("LLVM IR builder")
                     };
-                    let va = self.builder.build_load(v8f64, pa, "va")?;
+                    let va = self
+                        .builder
+                        .build_load(v8f64, pa, "va")
+                        .expect("LLVM IR builder");
                     let _ = va.as_instruction_value().unwrap().set_alignment(8);
-                    let vb = self.builder.build_load(v8f64, pb, "vb")?;
+                    let vb = self
+                        .builder
+                        .build_load(v8f64, pb, "vb")
+                        .expect("LLVM IR builder");
                     let _ = vb.as_instruction_value().unwrap().set_alignment(8);
                     let sumv = self
                         .builder
@@ -4244,7 +4978,8 @@ impl<'ctx, 'a> Codegen<'ctx, 'a> {
                             fmuladd_v8,
                             &[va.into(), vb.into(), cur_accs[lane as usize].into()],
                             "vfma",
-                        )?
+                        )
+                        .expect("LLVM IR builder")
                         .try_as_basic_value()
                         .left()
                         .unwrap()
@@ -4256,81 +4991,136 @@ impl<'ctx, 'a> Codegen<'ctx, 'a> {
                 phi_a1.add_incoming(&[(&next_accs[1], vec_body_bb)]);
                 phi_a2.add_incoming(&[(&next_accs[2], vec_body_bb)]);
                 phi_a3.add_incoming(&[(&next_accs[3], vec_body_bb)]);
-                self.builder.build_unconditional_branch(vec_cond_bb)?;
+                self.builder
+                    .build_unconditional_branch(vec_cond_bb)
+                    .expect("LLVM IR builder");
 
                 self.builder.position_at_end(reduce_bb);
-                let v01 = self.builder.build_float_add(
-                    phi_a0.as_basic_value().into_vector_value(),
-                    phi_a1.as_basic_value().into_vector_value(),
-                    "v01",
-                )?;
-                let v23 = self.builder.build_float_add(
-                    phi_a2.as_basic_value().into_vector_value(),
-                    phi_a3.as_basic_value().into_vector_value(),
-                    "v23",
-                )?;
-                let vtot = self.builder.build_float_add(v01, v23, "vtot")?;
+                let v01 = self
+                    .builder
+                    .build_float_add(
+                        phi_a0.as_basic_value().into_vector_value(),
+                        phi_a1.as_basic_value().into_vector_value(),
+                        "v01",
+                    )
+                    .expect("LLVM IR builder");
+                let v23 = self
+                    .builder
+                    .build_float_add(
+                        phi_a2.as_basic_value().into_vector_value(),
+                        phi_a3.as_basic_value().into_vector_value(),
+                        "v23",
+                    )
+                    .expect("LLVM IR builder");
+                let vtot = self
+                    .builder
+                    .build_float_add(v01, v23, "vtot")
+                    .expect("LLVM IR builder");
                 let mut elems = Vec::with_capacity(8);
                 for idx in 0..8u64 {
                     elems.push(
                         self.builder
-                            .build_extract_element(vtot, i32_ty.const_int(idx, false), "el")?
+                            .build_extract_element(vtot, i32_ty.const_int(idx, false), "el")
+                            .expect("LLVM IR builder")
                             .into_float_value(),
                     );
                 }
-                let r01 = self.builder.build_float_add(elems[0], elems[1], "r01")?;
-                let r23 = self.builder.build_float_add(elems[2], elems[3], "r23")?;
-                let r45 = self.builder.build_float_add(elems[4], elems[5], "r45")?;
-                let r67 = self.builder.build_float_add(elems[6], elems[7], "r67")?;
-                let r03 = self.builder.build_float_add(r01, r23, "r03")?;
-                let r47 = self.builder.build_float_add(r45, r67, "r47")?;
-                let init_sum = self.builder.build_float_add(r03, r47, "rsum")?;
-                self.builder.build_unconditional_branch(tail_cond_bb)?;
+                let r01 = self
+                    .builder
+                    .build_float_add(elems[0], elems[1], "r01")
+                    .expect("LLVM IR builder");
+                let r23 = self
+                    .builder
+                    .build_float_add(elems[2], elems[3], "r23")
+                    .expect("LLVM IR builder");
+                let r45 = self
+                    .builder
+                    .build_float_add(elems[4], elems[5], "r45")
+                    .expect("LLVM IR builder");
+                let r67 = self
+                    .builder
+                    .build_float_add(elems[6], elems[7], "r67")
+                    .expect("LLVM IR builder");
+                let r03 = self
+                    .builder
+                    .build_float_add(r01, r23, "r03")
+                    .expect("LLVM IR builder");
+                let r47 = self
+                    .builder
+                    .build_float_add(r45, r67, "r47")
+                    .expect("LLVM IR builder");
+                let init_sum = self
+                    .builder
+                    .build_float_add(r03, r47, "rsum")
+                    .expect("LLVM IR builder");
+                self.builder
+                    .build_unconditional_branch(tail_cond_bb)
+                    .expect("LLVM IR builder");
 
                 self.builder.position_at_end(tail_cond_bb);
-                let phi_tk = self.builder.build_phi(i64_ty, "tk")?;
-                let phi_ts = self.builder.build_phi(f64_ty, "ts")?;
+                let phi_tk = self
+                    .builder
+                    .build_phi(i64_ty, "tk")
+                    .expect("LLVM IR builder");
+                let phi_ts = self
+                    .builder
+                    .build_phi(f64_ty, "ts")
+                    .expect("LLVM IR builder");
                 phi_tk.add_incoming(&[(&k_val, reduce_bb)]);
                 phi_ts.add_incoming(&[(&init_sum, reduce_bb)]);
                 let tk_val = phi_tk.as_basic_value().into_int_value();
                 let ts_val = phi_ts.as_basic_value().into_float_value();
-                let tcond = self.builder.build_int_compare(
-                    inkwell::IntPredicate::SLT,
-                    tk_val,
-                    n,
-                    "tcond",
-                )?;
+                let tcond = self
+                    .builder
+                    .build_int_compare(inkwell::IntPredicate::SLT, tk_val, n, "tcond")
+                    .expect("LLVM IR builder");
                 self.builder
-                    .build_conditional_branch(tcond, tail_body_bb, exit_bb)?;
+                    .build_conditional_branch(tcond, tail_body_bb, exit_bb)
+                    .expect("LLVM IR builder");
 
                 self.builder.position_at_end(tail_body_bb);
                 let tpa = unsafe {
                     self.builder
-                        .build_in_bounds_gep(f64_ty, ptr_a, &[tk_val], "tpa")?
+                        .build_in_bounds_gep(f64_ty, ptr_a, &[tk_val], "tpa")
+                        .expect("LLVM IR builder")
                 };
                 let tpb = unsafe {
                     self.builder
-                        .build_in_bounds_gep(f64_ty, ptr_b, &[tk_val], "tpb")?
+                        .build_in_bounds_gep(f64_ty, ptr_b, &[tk_val], "tpb")
+                        .expect("LLVM IR builder")
                 };
                 let tva = self
                     .builder
-                    .build_load(f64_ty, tpa, "tva")?
+                    .build_load(f64_ty, tpa, "tva")
+                    .expect("LLVM IR builder")
                     .into_float_value();
                 let tvb = self
                     .builder
-                    .build_load(f64_ty, tpb, "tvb")?
+                    .build_load(f64_ty, tpb, "tvb")
+                    .expect("LLVM IR builder")
                     .into_float_value();
-                let tprod = self.builder.build_float_mul(tva, tvb, "tprod")?;
-                let tnext_s = self.builder.build_float_add(ts_val, tprod, "tnext_s")?;
-                let tnext_k =
-                    self.builder
-                        .build_int_add(tk_val, i64_ty.const_int(1, false), "tnext_k")?;
+                let tprod = self
+                    .builder
+                    .build_float_mul(tva, tvb, "tprod")
+                    .expect("LLVM IR builder");
+                let tnext_s = self
+                    .builder
+                    .build_float_add(ts_val, tprod, "tnext_s")
+                    .expect("LLVM IR builder");
+                let tnext_k = self
+                    .builder
+                    .build_int_add(tk_val, i64_ty.const_int(1, false), "tnext_k")
+                    .expect("LLVM IR builder");
                 phi_tk.add_incoming(&[(&tnext_k, tail_body_bb)]);
                 phi_ts.add_incoming(&[(&tnext_s, tail_body_bb)]);
-                self.builder.build_unconditional_branch(tail_cond_bb)?;
+                self.builder
+                    .build_unconditional_branch(tail_cond_bb)
+                    .expect("LLVM IR builder");
 
                 self.builder.position_at_end(exit_bb);
-                self.builder.build_return(Some(&ts_val))?;
+                self.builder
+                    .build_return(Some(&ts_val))
+                    .expect("LLVM IR builder");
             }
             "simd_f64_conv1d4" => {
                 for p_idx in 0..2u32 {
@@ -4357,45 +5147,60 @@ impl<'ctx, 'a> Codegen<'ctx, 'a> {
                             v8f64.fn_type(&[v8f64.into(), v8f64.into(), v8f64.into()], false);
                         self.module.add_function("llvm.fmuladd.v8f64", fn_ty, None)
                     });
-                let n = self.builder.build_int_s_extend(n_i32, i64_ty, "n64")?;
-                let zero_n = self.builder.build_int_compare(
-                    inkwell::IntPredicate::SLE,
-                    n,
-                    i64_ty.const_zero(),
-                    "conv_empty",
-                )?;
+                let n = self
+                    .builder
+                    .build_int_s_extend(n_i32, i64_ty, "n64")
+                    .expect("LLVM IR builder");
+                let zero_n = self
+                    .builder
+                    .build_int_compare(
+                        inkwell::IntPredicate::SLE,
+                        n,
+                        i64_ty.const_zero(),
+                        "conv_empty",
+                    )
+                    .expect("LLVM IR builder");
                 let empty_bb = self.context.append_basic_block(function, "conv_early_zero");
                 let start_bb = self.context.append_basic_block(function, "conv_start");
                 self.builder
-                    .build_conditional_branch(zero_n, empty_bb, start_bb)?;
+                    .build_conditional_branch(zero_n, empty_bb, start_bb)
+                    .expect("LLVM IR builder");
                 self.builder.position_at_end(empty_bb);
-                self.builder.build_return(Some(&f64_ty.const_float(0.0)))?;
+                self.builder
+                    .build_return(Some(&f64_ty.const_float(0.0)))
+                    .expect("LLVM IR builder");
                 self.builder.position_at_end(start_bb);
                 let zero_v = v8f64.const_zero();
                 let mut vk = Vec::with_capacity(4);
                 let mut ks = Vec::with_capacity(4);
                 for t in 0..4u64 {
                     let kp = unsafe {
-                        self.builder.build_in_bounds_gep(
-                            f64_ty,
-                            ptr_ker,
-                            &[i64_ty.const_int(t, false)],
-                            "kp",
-                        )?
+                        self.builder
+                            .build_in_bounds_gep(
+                                f64_ty,
+                                ptr_ker,
+                                &[i64_ty.const_int(t, false)],
+                                "kp",
+                            )
+                            .expect("LLVM IR builder")
                     };
                     let kv = self
                         .builder
-                        .build_load(f64_ty, kp, "kv")?
+                        .build_load(f64_ty, kp, "kv")
+                        .expect("LLVM IR builder")
                         .into_float_value();
                     ks.push(kv);
                     let mut splat = v8f64.get_undef();
                     for lane in 0..8u64 {
-                        splat = self.builder.build_insert_element(
-                            splat,
-                            kv,
-                            i32_ty.const_int(lane, false),
-                            "ksplat",
-                        )?;
+                        splat = self
+                            .builder
+                            .build_insert_element(
+                                splat,
+                                kv,
+                                i32_ty.const_int(lane, false),
+                                "ksplat",
+                            )
+                            .expect("LLVM IR builder");
                     }
                     vk.push(splat);
                 }
@@ -4406,14 +5211,31 @@ impl<'ctx, 'a> Codegen<'ctx, 'a> {
                 let tcond_bb = self.context.append_basic_block(function, "c1d.tcond");
                 let tbody_bb = self.context.append_basic_block(function, "c1d.tbody");
                 let exit_bb = self.context.append_basic_block(function, "c1d.exit");
-                self.builder.build_unconditional_branch(vcond_bb)?;
+                self.builder
+                    .build_unconditional_branch(vcond_bb)
+                    .expect("LLVM IR builder");
 
                 self.builder.position_at_end(vcond_bb);
-                let phi_k = self.builder.build_phi(i64_ty, "k")?;
-                let phi_a0 = self.builder.build_phi(v8f64, "a0")?;
-                let phi_a1 = self.builder.build_phi(v8f64, "a1")?;
-                let phi_a2 = self.builder.build_phi(v8f64, "a2")?;
-                let phi_a3 = self.builder.build_phi(v8f64, "a3")?;
+                let phi_k = self
+                    .builder
+                    .build_phi(i64_ty, "k")
+                    .expect("LLVM IR builder");
+                let phi_a0 = self
+                    .builder
+                    .build_phi(v8f64, "a0")
+                    .expect("LLVM IR builder");
+                let phi_a1 = self
+                    .builder
+                    .build_phi(v8f64, "a1")
+                    .expect("LLVM IR builder");
+                let phi_a2 = self
+                    .builder
+                    .build_phi(v8f64, "a2")
+                    .expect("LLVM IR builder");
+                let phi_a3 = self
+                    .builder
+                    .build_phi(v8f64, "a3")
+                    .expect("LLVM IR builder");
                 phi_k.add_incoming(&[(&i64_ty.const_zero(), entry_bb)]);
                 phi_a0.add_incoming(&[(&zero_v, entry_bb)]);
                 phi_a1.add_incoming(&[(&zero_v, entry_bb)]);
@@ -4422,12 +5244,15 @@ impl<'ctx, 'a> Codegen<'ctx, 'a> {
                 let k_val = phi_k.as_basic_value().into_int_value();
                 let k8 = self
                     .builder
-                    .build_int_add(k_val, i64_ty.const_int(8, false), "k8")?;
-                let vcond =
-                    self.builder
-                        .build_int_compare(inkwell::IntPredicate::SLE, k8, n, "vcond")?;
+                    .build_int_add(k_val, i64_ty.const_int(8, false), "k8")
+                    .expect("LLVM IR builder");
+                let vcond = self
+                    .builder
+                    .build_int_compare(inkwell::IntPredicate::SLE, k8, n, "vcond")
+                    .expect("LLVM IR builder");
                 self.builder
-                    .build_conditional_branch(vcond, vbody_bb, reduce_bb)?;
+                    .build_conditional_branch(vcond, vbody_bb, reduce_bb)
+                    .expect("LLVM IR builder");
 
                 self.builder.position_at_end(vbody_bb);
                 let cur_accs = [
@@ -4438,14 +5263,19 @@ impl<'ctx, 'a> Codegen<'ctx, 'a> {
                 ];
                 let mut next_accs = Vec::with_capacity(4);
                 for t in 0..4u64 {
-                    let off =
-                        self.builder
-                            .build_int_add(k_val, i64_ty.const_int(t, false), "off")?;
+                    let off = self
+                        .builder
+                        .build_int_add(k_val, i64_ty.const_int(t, false), "off")
+                        .expect("LLVM IR builder");
                     let ps = unsafe {
                         self.builder
-                            .build_in_bounds_gep(f64_ty, ptr_sig, &[off], "ps")?
+                            .build_in_bounds_gep(f64_ty, ptr_sig, &[off], "ps")
+                            .expect("LLVM IR builder")
                     };
-                    let vs = self.builder.build_load(v8f64, ps, "vs")?;
+                    let vs = self
+                        .builder
+                        .build_load(v8f64, ps, "vs")
+                        .expect("LLVM IR builder");
                     let _ = vs.as_instruction_value().unwrap().set_alignment(8);
                     let sumv = self
                         .builder
@@ -4457,7 +5287,8 @@ impl<'ctx, 'a> Codegen<'ctx, 'a> {
                                 cur_accs[t as usize].into(),
                             ],
                             "vfma",
-                        )?
+                        )
+                        .expect("LLVM IR builder")
                         .try_as_basic_value()
                         .left()
                         .unwrap()
@@ -4469,79 +5300,133 @@ impl<'ctx, 'a> Codegen<'ctx, 'a> {
                 phi_a1.add_incoming(&[(&next_accs[1], vbody_bb)]);
                 phi_a2.add_incoming(&[(&next_accs[2], vbody_bb)]);
                 phi_a3.add_incoming(&[(&next_accs[3], vbody_bb)]);
-                self.builder.build_unconditional_branch(vcond_bb)?;
+                self.builder
+                    .build_unconditional_branch(vcond_bb)
+                    .expect("LLVM IR builder");
 
                 self.builder.position_at_end(reduce_bb);
-                let v01 = self.builder.build_float_add(
-                    phi_a0.as_basic_value().into_vector_value(),
-                    phi_a1.as_basic_value().into_vector_value(),
-                    "v01",
-                )?;
-                let v23 = self.builder.build_float_add(
-                    phi_a2.as_basic_value().into_vector_value(),
-                    phi_a3.as_basic_value().into_vector_value(),
-                    "v23",
-                )?;
-                let vtot = self.builder.build_float_add(v01, v23, "vtot")?;
+                let v01 = self
+                    .builder
+                    .build_float_add(
+                        phi_a0.as_basic_value().into_vector_value(),
+                        phi_a1.as_basic_value().into_vector_value(),
+                        "v01",
+                    )
+                    .expect("LLVM IR builder");
+                let v23 = self
+                    .builder
+                    .build_float_add(
+                        phi_a2.as_basic_value().into_vector_value(),
+                        phi_a3.as_basic_value().into_vector_value(),
+                        "v23",
+                    )
+                    .expect("LLVM IR builder");
+                let vtot = self
+                    .builder
+                    .build_float_add(v01, v23, "vtot")
+                    .expect("LLVM IR builder");
                 let mut elems = Vec::with_capacity(8);
                 for idx in 0..8u64 {
                     elems.push(
                         self.builder
-                            .build_extract_element(vtot, i32_ty.const_int(idx, false), "el")?
+                            .build_extract_element(vtot, i32_ty.const_int(idx, false), "el")
+                            .expect("LLVM IR builder")
                             .into_float_value(),
                     );
                 }
-                let r01 = self.builder.build_float_add(elems[0], elems[1], "r01")?;
-                let r23 = self.builder.build_float_add(elems[2], elems[3], "r23")?;
-                let r45 = self.builder.build_float_add(elems[4], elems[5], "r45")?;
-                let r67 = self.builder.build_float_add(elems[6], elems[7], "r67")?;
-                let r03 = self.builder.build_float_add(r01, r23, "r03")?;
-                let r47 = self.builder.build_float_add(r45, r67, "r47")?;
-                let vec_sum = self.builder.build_float_add(r03, r47, "c1d_vsum")?;
-                self.builder.build_unconditional_branch(tcond_bb)?;
+                let r01 = self
+                    .builder
+                    .build_float_add(elems[0], elems[1], "r01")
+                    .expect("LLVM IR builder");
+                let r23 = self
+                    .builder
+                    .build_float_add(elems[2], elems[3], "r23")
+                    .expect("LLVM IR builder");
+                let r45 = self
+                    .builder
+                    .build_float_add(elems[4], elems[5], "r45")
+                    .expect("LLVM IR builder");
+                let r67 = self
+                    .builder
+                    .build_float_add(elems[6], elems[7], "r67")
+                    .expect("LLVM IR builder");
+                let r03 = self
+                    .builder
+                    .build_float_add(r01, r23, "r03")
+                    .expect("LLVM IR builder");
+                let r47 = self
+                    .builder
+                    .build_float_add(r45, r67, "r47")
+                    .expect("LLVM IR builder");
+                let vec_sum = self
+                    .builder
+                    .build_float_add(r03, r47, "c1d_vsum")
+                    .expect("LLVM IR builder");
+                self.builder
+                    .build_unconditional_branch(tcond_bb)
+                    .expect("LLVM IR builder");
 
                 self.builder.position_at_end(tcond_bb);
-                let phi_tk = self.builder.build_phi(i64_ty, "tk")?;
-                let phi_tsum = self.builder.build_phi(f64_ty, "tsum")?;
+                let phi_tk = self
+                    .builder
+                    .build_phi(i64_ty, "tk")
+                    .expect("LLVM IR builder");
+                let phi_tsum = self
+                    .builder
+                    .build_phi(f64_ty, "tsum")
+                    .expect("LLVM IR builder");
                 phi_tk.add_incoming(&[(&k_val, reduce_bb)]);
                 phi_tsum.add_incoming(&[(&vec_sum, reduce_bb)]);
                 let tk_val = phi_tk.as_basic_value().into_int_value();
-                let tcond = self.builder.build_int_compare(
-                    inkwell::IntPredicate::SLT,
-                    tk_val,
-                    n,
-                    "tcond",
-                )?;
+                let tcond = self
+                    .builder
+                    .build_int_compare(inkwell::IntPredicate::SLT, tk_val, n, "tcond")
+                    .expect("LLVM IR builder");
                 self.builder
-                    .build_conditional_branch(tcond, tbody_bb, exit_bb)?;
+                    .build_conditional_branch(tcond, tbody_bb, exit_bb)
+                    .expect("LLVM IR builder");
 
                 self.builder.position_at_end(tbody_bb);
                 let mut acc_t = phi_tsum.as_basic_value().into_float_value();
                 for t in 0..4u64 {
-                    let off =
-                        self.builder
-                            .build_int_add(tk_val, i64_ty.const_int(t, false), "toff")?;
+                    let off = self
+                        .builder
+                        .build_int_add(tk_val, i64_ty.const_int(t, false), "toff")
+                        .expect("LLVM IR builder");
                     let ps = unsafe {
                         self.builder
-                            .build_in_bounds_gep(f64_ty, ptr_sig, &[off], "tps")?
+                            .build_in_bounds_gep(f64_ty, ptr_sig, &[off], "tps")
+                            .expect("LLVM IR builder")
                     };
                     let sv = self
                         .builder
-                        .build_load(f64_ty, ps, "tsv")?
+                        .build_load(f64_ty, ps, "tsv")
+                        .expect("LLVM IR builder")
                         .into_float_value();
-                    let tp = self.builder.build_float_mul(sv, ks[t as usize], "tp")?;
-                    acc_t = self.builder.build_float_add(acc_t, tp, "ta")?;
+                    let tp = self
+                        .builder
+                        .build_float_mul(sv, ks[t as usize], "tp")
+                        .expect("LLVM IR builder");
+                    acc_t = self
+                        .builder
+                        .build_float_add(acc_t, tp, "ta")
+                        .expect("LLVM IR builder");
                 }
-                let tk_next =
-                    self.builder
-                        .build_int_add(tk_val, i64_ty.const_int(1, false), "tk_next")?;
+                let tk_next = self
+                    .builder
+                    .build_int_add(tk_val, i64_ty.const_int(1, false), "tk_next")
+                    .expect("LLVM IR builder");
                 phi_tk.add_incoming(&[(&tk_next, tbody_bb)]);
                 phi_tsum.add_incoming(&[(&acc_t, tbody_bb)]);
-                self.builder.build_unconditional_branch(tcond_bb)?;
+                self.builder
+                    .build_unconditional_branch(tcond_bb)
+                    .expect("LLVM IR builder");
 
                 self.builder.position_at_end(exit_bb);
                 let total = phi_tsum.as_basic_value().into_float_value();
-                self.builder.build_return(Some(&total))?;
+                self.builder
+                    .build_return(Some(&total))
+                    .expect("LLVM IR builder");
             }
             "str_byte_at" => {
                 let ptr = function.get_nth_param(0).unwrap().into_pointer_value();
@@ -4550,30 +5435,44 @@ impl<'ctx, 'a> Codegen<'ctx, 'a> {
                 let i32_ty = self.context.i32_type();
                 let byte_ptr = unsafe {
                     self.builder
-                        .build_in_bounds_gep(i8_ty, ptr, &[idx], "str_byte_ptr")?
+                        .build_in_bounds_gep(i8_ty, ptr, &[idx], "str_byte_ptr")
+                        .expect("LLVM IR builder")
                 };
                 let byte_val = self
                     .builder
-                    .build_load(i8_ty, byte_ptr, "str_byte")?
+                    .build_load(i8_ty, byte_ptr, "str_byte")
+                    .expect("LLVM IR builder")
                     .into_int_value();
                 let zext = self
                     .builder
-                    .build_int_z_extend(byte_val, i32_ty, "str_byte_i32")?;
-                self.builder.build_return(Some(&zext))?;
+                    .build_int_z_extend(byte_val, i32_ty, "str_byte_i32")
+                    .expect("LLVM IR builder");
+                self.builder
+                    .build_return(Some(&zext))
+                    .expect("LLVM IR builder");
             }
             "str_len" => {
                 let ptr = function.get_nth_param(0).unwrap().into_pointer_value();
                 let i32_ty = self.context.i32_type();
-                let is_null = self.builder.build_is_null(ptr, "str_null")?;
+                let is_null = self
+                    .builder
+                    .build_is_null(ptr, "str_null")
+                    .expect("LLVM IR builder");
                 let null_bb = self.context.append_basic_block(function, "str_len_null");
                 let ok_bb = self.context.append_basic_block(function, "str_len_ok");
                 self.builder
-                    .build_conditional_branch(is_null, null_bb, ok_bb)?;
+                    .build_conditional_branch(is_null, null_bb, ok_bb)
+                    .expect("LLVM IR builder");
                 self.builder.position_at_end(null_bb);
-                self.builder.build_return(Some(&i32_ty.const_zero()))?;
+                self.builder
+                    .build_return(Some(&i32_ty.const_zero()))
+                    .expect("LLVM IR builder");
                 self.builder.position_at_end(ok_bb);
-                let strlen = self.get_strlen()?;
-                let len_call = self.builder.build_call(strlen, &[ptr.into()], "strlen")?;
+                let strlen = self.get_strlen();
+                let len_call = self
+                    .builder
+                    .build_call(strlen, &[ptr.into()], "strlen")
+                    .expect("LLVM IR builder");
                 let len64 = len_call
                     .try_as_basic_value()
                     .left()
@@ -4581,8 +5480,11 @@ impl<'ctx, 'a> Codegen<'ctx, 'a> {
                     .into_int_value();
                 let len32 = self
                     .builder
-                    .build_int_truncate(len64, i32_ty, "str_len_i32")?;
-                self.builder.build_return(Some(&len32))?;
+                    .build_int_truncate(len64, i32_ty, "str_len_i32")
+                    .expect("LLVM IR builder");
+                self.builder
+                    .build_return(Some(&len32))
+                    .expect("LLVM IR builder");
             }
             "native_write_file" => {
                 self.emit_native_file_write(function, "wb", "mode_wb")?;
@@ -4624,45 +5526,55 @@ impl<'ctx, 'a> Codegen<'ctx, 'a> {
 
                 let arg_clang = self
                     .builder
-                    .build_global_string_ptr("clang", "arg_clang")?
+                    .build_global_string_ptr("clang", "arg_clang")
+                    .expect("LLVM IR builder")
                     .as_pointer_value();
                 let arg_o3 = self
                     .builder
-                    .build_global_string_ptr("-O3", "arg_o3")?
+                    .build_global_string_ptr("-O3", "arg_o3")
+                    .expect("LLVM IR builder")
                     .as_pointer_value();
                 let arg_no_warn = self
                     .builder
-                    .build_global_string_ptr("-Wno-override-module", "arg_nowarn")?
+                    .build_global_string_ptr("-Wno-override-module", "arg_nowarn")
+                    .expect("LLVM IR builder")
                     .as_pointer_value();
                 let arg_dash_o = self
                     .builder
-                    .build_global_string_ptr("-o", "arg_dash_o")?
+                    .build_global_string_ptr("-o", "arg_dash_o")
+                    .expect("LLVM IR builder")
                     .as_pointer_value();
 
                 let pid = self
                     .builder
-                    .build_call(fork_fn, &[], "pid")?
+                    .build_call(fork_fn, &[], "pid")
+                    .expect("LLVM IR builder")
                     .try_as_basic_value()
                     .left()
                     .unwrap()
                     .into_int_value();
-                let is_child = self.builder.build_int_compare(
-                    inkwell::IntPredicate::EQ,
-                    pid,
-                    i32_ty.const_zero(),
-                    "is_child",
-                )?;
+                let is_child = self
+                    .builder
+                    .build_int_compare(
+                        inkwell::IntPredicate::EQ,
+                        pid,
+                        i32_ty.const_zero(),
+                        "is_child",
+                    )
+                    .expect("LLVM IR builder");
                 let child_bb = self.context.append_basic_block(function, "link_child");
                 let parent_bb = self.context.append_basic_block(function, "link_parent");
                 let err_bb = self.context.append_basic_block(function, "link_err");
                 let wait_bb = self.context.append_basic_block(function, "link_wait");
                 self.builder
-                    .build_conditional_branch(is_child, child_bb, parent_bb)?;
+                    .build_conditional_branch(is_child, child_bb, parent_bb)
+                    .expect("LLVM IR builder");
 
                 self.builder.position_at_end(child_bb);
                 let argv = self
                     .builder
-                    .build_alloca(ptr_ty.array_type(7), "link_argv")?;
+                    .build_alloca(ptr_ty.array_type(7), "link_argv")
+                    .expect("LLVM IR builder");
                 let args: [inkwell::values::PointerValue; 7] = [
                     arg_clang,
                     arg_o3,
@@ -4674,80 +5586,106 @@ impl<'ctx, 'a> Codegen<'ctx, 'a> {
                 ];
                 for (idx, val) in args.iter().enumerate() {
                     let slot = unsafe {
-                        self.builder.build_in_bounds_gep(
-                            ptr_ty,
-                            argv,
-                            &[i64_ty.const_int(idx as u64, false)],
-                            &format!("argv_{idx}"),
-                        )?
+                        self.builder
+                            .build_in_bounds_gep(
+                                ptr_ty,
+                                argv,
+                                &[i64_ty.const_int(idx as u64, false)],
+                                &format!("argv_{idx}"),
+                            )
+                            .expect("LLVM IR builder")
                     };
-                    self.builder.build_store(slot, *val)?;
+                    self.builder
+                        .build_store(slot, *val)
+                        .expect("LLVM IR builder");
                 }
                 self.builder
-                    .build_call(execvp_fn, &[arg_clang.into(), argv.into()], "exec_rc")?;
+                    .build_call(execvp_fn, &[arg_clang.into(), argv.into()], "exec_rc")
+                    .expect("LLVM IR builder");
                 self.builder
-                    .build_call(exit_fn, &[i32_ty.const_int(127, false).into()], "")?;
-                self.builder.build_unreachable()?;
+                    .build_call(exit_fn, &[i32_ty.const_int(127, false).into()], "")
+                    .expect("LLVM IR builder");
+                self.builder.build_unreachable().expect("LLVM IR builder");
 
                 self.builder.position_at_end(parent_bb);
-                let is_err = self.builder.build_int_compare(
-                    inkwell::IntPredicate::SLT,
-                    pid,
-                    i32_ty.const_zero(),
-                    "fork_err",
-                )?;
+                let is_err = self
+                    .builder
+                    .build_int_compare(
+                        inkwell::IntPredicate::SLT,
+                        pid,
+                        i32_ty.const_zero(),
+                        "fork_err",
+                    )
+                    .expect("LLVM IR builder");
                 self.builder
-                    .build_conditional_branch(is_err, err_bb, wait_bb)?;
+                    .build_conditional_branch(is_err, err_bb, wait_bb)
+                    .expect("LLVM IR builder");
 
                 self.builder.position_at_end(err_bb);
                 let neg1 = i32_ty.const_int((-1i32) as u64, true);
-                self.builder.build_return(Some(&neg1))?;
+                self.builder
+                    .build_return(Some(&neg1))
+                    .expect("LLVM IR builder");
 
                 self.builder.position_at_end(wait_bb);
-                let status_ptr = self.builder.build_alloca(i32_ty, "wait_status")?;
-                self.builder.build_store(status_ptr, i32_ty.const_zero())?;
-                self.builder.build_call(
-                    waitpid_fn,
-                    &[pid.into(), status_ptr.into(), i32_ty.const_zero().into()],
-                    "wrc",
-                )?;
+                let status_ptr = self
+                    .builder
+                    .build_alloca(i32_ty, "wait_status")
+                    .expect("LLVM IR builder");
+                self.builder
+                    .build_store(status_ptr, i32_ty.const_zero())
+                    .expect("LLVM IR builder");
+                self.builder
+                    .build_call(
+                        waitpid_fn,
+                        &[pid.into(), status_ptr.into(), i32_ty.const_zero().into()],
+                        "wrc",
+                    )
+                    .expect("LLVM IR builder");
                 let st = self
                     .builder
-                    .build_load(i32_ty, status_ptr, "st")?
+                    .build_load(i32_ty, status_ptr, "st")
+                    .expect("LLVM IR builder")
                     .into_int_value();
                 let sig = self
                     .builder
-                    .build_and(st, i32_ty.const_int(0x7f, false), "sig")?;
-                let exited = self.builder.build_int_compare(
-                    inkwell::IntPredicate::EQ,
-                    sig,
-                    i32_ty.const_zero(),
-                    "exited",
-                )?;
-                let shifted = self.builder.build_right_shift(
-                    st,
-                    i32_ty.const_int(8, false),
-                    false,
-                    "shifted",
-                )?;
-                let code =
-                    self.builder
-                        .build_and(shifted, i32_ty.const_int(0xff, false), "exit_code")?;
-                let res = self.builder.build_select(
-                    exited,
-                    code,
-                    i32_ty.const_int(1, false),
-                    "link_res",
-                )?;
-                self.builder.build_return(Some(&res))?;
+                    .build_and(st, i32_ty.const_int(0x7f, false), "sig")
+                    .expect("LLVM IR builder");
+                let exited = self
+                    .builder
+                    .build_int_compare(
+                        inkwell::IntPredicate::EQ,
+                        sig,
+                        i32_ty.const_zero(),
+                        "exited",
+                    )
+                    .expect("LLVM IR builder");
+                let shifted = self
+                    .builder
+                    .build_right_shift(st, i32_ty.const_int(8, false), false, "shifted")
+                    .expect("LLVM IR builder");
+                let code = self
+                    .builder
+                    .build_and(shifted, i32_ty.const_int(0xff, false), "exit_code")
+                    .expect("LLVM IR builder");
+                let res = self
+                    .builder
+                    .build_select(exited, code, i32_ty.const_int(1, false), "link_res")
+                    .expect("LLVM IR builder");
+                self.builder
+                    .build_return(Some(&res))
+                    .expect("LLVM IR builder");
             }
             "native_argc" => {
                 let (g_argc, _) = self.get_or_declare_aot_arg_globals();
                 let val = self
                     .builder
-                    .build_load(self.context.i32_type(), g_argc.as_pointer_value(), "argc")?
+                    .build_load(self.context.i32_type(), g_argc.as_pointer_value(), "argc")
+                    .expect("LLVM IR builder")
                     .into_int_value();
-                self.builder.build_return(Some(&val))?;
+                self.builder
+                    .build_return(Some(&val))
+                    .expect("LLVM IR builder");
             }
             "native_argv" => {
                 let idx = function.get_nth_param(0).unwrap().into_int_value();
@@ -4760,50 +5698,71 @@ impl<'ctx, 'a> Codegen<'ctx, 'a> {
                     .ptr_type(inkwell::AddressSpace::default());
                 let argc = self
                     .builder
-                    .build_load(i32_ty, g_argc.as_pointer_value(), "argc")?
+                    .build_load(i32_ty, g_argc.as_pointer_value(), "argc")
+                    .expect("LLVM IR builder")
                     .into_int_value();
                 let argv = self
                     .builder
-                    .build_load(ptr_ty, g_argv.as_pointer_value(), "argv")?
+                    .build_load(ptr_ty, g_argv.as_pointer_value(), "argv")
+                    .expect("LLVM IR builder")
                     .into_pointer_value();
-                let ge_zero = self.builder.build_int_compare(
-                    inkwell::IntPredicate::SGE,
-                    idx,
-                    i32_ty.const_zero(),
-                    "ge_zero",
-                )?;
-                let lt_argc = self.builder.build_int_compare(
-                    inkwell::IntPredicate::SLT,
-                    idx,
-                    argc,
-                    "lt_argc",
-                )?;
-                let in_bounds = self.builder.build_and(ge_zero, lt_argc, "in_bounds")?;
+                let ge_zero = self
+                    .builder
+                    .build_int_compare(
+                        inkwell::IntPredicate::SGE,
+                        idx,
+                        i32_ty.const_zero(),
+                        "ge_zero",
+                    )
+                    .expect("LLVM IR builder");
+                let lt_argc = self
+                    .builder
+                    .build_int_compare(inkwell::IntPredicate::SLT, idx, argc, "lt_argc")
+                    .expect("LLVM IR builder");
+                let in_bounds = self
+                    .builder
+                    .build_and(ge_zero, lt_argc, "in_bounds")
+                    .expect("LLVM IR builder");
                 let ok_bb = self.context.append_basic_block(function, "argv_ok");
                 let empty_bb = self.context.append_basic_block(function, "argv_empty");
                 self.builder
-                    .build_conditional_branch(in_bounds, ok_bb, empty_bb)?;
+                    .build_conditional_branch(in_bounds, ok_bb, empty_bb)
+                    .expect("LLVM IR builder");
 
                 self.builder.position_at_end(ok_bb);
-                let idx64 = self.builder.build_int_s_extend(idx, i64_ty, "idx64")?;
+                let idx64 = self
+                    .builder
+                    .build_int_s_extend(idx, i64_ty, "idx64")
+                    .expect("LLVM IR builder");
                 let slot = unsafe {
                     self.builder
-                        .build_in_bounds_gep(ptr_ty, argv, &[idx64], "argv_slot")?
+                        .build_in_bounds_gep(ptr_ty, argv, &[idx64], "argv_slot")
+                        .expect("LLVM IR builder")
                 };
-                let arg_ptr = self.builder.build_load(ptr_ty, slot, "arg_str")?;
-                self.builder.build_return(Some(&arg_ptr))?;
+                let arg_ptr = self
+                    .builder
+                    .build_load(ptr_ty, slot, "arg_str")
+                    .expect("LLVM IR builder");
+                self.builder
+                    .build_return(Some(&arg_ptr))
+                    .expect("LLVM IR builder");
 
                 self.builder.position_at_end(empty_bb);
                 let empty = self
                     .builder
-                    .build_global_string_ptr("", "empty_arg")?
+                    .build_global_string_ptr("", "empty_arg")
+                    .expect("LLVM IR builder")
                     .as_pointer_value();
-                self.builder.build_return(Some(&empty))?;
+                self.builder
+                    .build_return(Some(&empty))
+                    .expect("LLVM IR builder");
             }
             "bool_not" => {
                 let val = function.get_nth_param(0).unwrap().into_int_value();
-                let res = self.builder.build_not(val, "not")?;
-                self.builder.build_return(Some(&res))?;
+                let res = self.builder.build_not(val, "not").expect("LLVM IR builder");
+                self.builder
+                    .build_return(Some(&res))
+                    .expect("LLVM IR builder");
             }
             "simd_i32x4_sum" => {
                 let v4i32 = self.context.i32_type().vec_type(4);
@@ -4814,15 +5773,19 @@ impl<'ctx, 'a> Codegen<'ctx, 'a> {
                     let lane_index = self.context.i32_type().const_int(i as u64, false);
                     vec = self
                         .builder
-                        .build_insert_element(vec, lane, lane_index, "ins")?;
+                        .build_insert_element(vec, lane, lane_index, "ins")
+                        .expect("LLVM IR builder");
                 }
 
                 let reduce_add = self.get_intrinsic("llvm.vector.reduce.add.v4i32")?;
                 let call = self
                     .builder
-                    .build_call(reduce_add, &[vec.into()], "simd_reduce_add")?;
+                    .build_call(reduce_add, &[vec.into()], "simd_reduce_add")
+                    .expect("LLVM IR builder");
                 let sum = call.try_as_basic_value().left().unwrap().into_int_value();
-                self.builder.build_return(Some(&sum))?;
+                self.builder
+                    .build_return(Some(&sum))
+                    .expect("LLVM IR builder");
             }
             _ => {
                 return Err(anyhow!("Unknown intrinsic: {}", name));
@@ -4832,9 +5795,9 @@ impl<'ctx, 'a> Codegen<'ctx, 'a> {
         Ok(())
     }
 
-    fn get_printf(&self) -> Result<FunctionValue<'ctx>> {
+    fn get_printf(&self) -> FunctionValue<'ctx> {
         if let Some(f) = self.module.get_function("printf") {
-            return Ok(f);
+            return f;
         }
         let i32_type = self.context.i32_type();
         let ptr_type = self
@@ -4842,12 +5805,12 @@ impl<'ctx, 'a> Codegen<'ctx, 'a> {
             .i8_type()
             .ptr_type(inkwell::AddressSpace::from(0));
         let fn_type = i32_type.fn_type(&[ptr_type.into()], true);
-        Ok(self.module.add_function("printf", fn_type, None))
+        self.module.add_function("printf", fn_type, None)
     }
 
-    fn get_malloc(&self) -> Result<FunctionValue<'ctx>> {
+    fn get_malloc(&self) -> FunctionValue<'ctx> {
         if let Some(f) = self.module.get_function("malloc") {
-            return Ok(f);
+            return f;
         }
         let ptr_type = self
             .context
@@ -4855,12 +5818,12 @@ impl<'ctx, 'a> Codegen<'ctx, 'a> {
             .ptr_type(inkwell::AddressSpace::from(0));
         let size_type = self.context.i64_type(); // Runtime ABI uses 64-bit size_t.
         let fn_type = ptr_type.fn_type(&[size_type.into()], false);
-        Ok(self.module.add_function("malloc", fn_type, None))
+        self.module.add_function("malloc", fn_type, None)
     }
 
-    fn get_strlen(&self) -> Result<FunctionValue<'ctx>> {
+    fn get_strlen(&self) -> FunctionValue<'ctx> {
         if let Some(f) = self.module.get_function("strlen") {
-            return Ok(f);
+            return f;
         }
         let size_type = self.context.i64_type();
         let ptr_type = self
@@ -4868,12 +5831,12 @@ impl<'ctx, 'a> Codegen<'ctx, 'a> {
             .i8_type()
             .ptr_type(inkwell::AddressSpace::from(0));
         let fn_type = size_type.fn_type(&[ptr_type.into()], false);
-        Ok(self.module.add_function("strlen", fn_type, None))
+        self.module.add_function("strlen", fn_type, None)
     }
 
-    fn get_write(&self) -> Result<FunctionValue<'ctx>> {
+    fn get_write(&self) -> FunctionValue<'ctx> {
         if let Some(f) = self.module.get_function("write") {
-            return Ok(f);
+            return f;
         }
         let i32_type = self.context.i32_type();
         let i64_type = self.context.i64_type();
@@ -4882,38 +5845,37 @@ impl<'ctx, 'a> Codegen<'ctx, 'a> {
             .i8_type()
             .ptr_type(inkwell::AddressSpace::from(0));
         let fn_type = i64_type.fn_type(&[i32_type.into(), ptr_type.into(), i64_type.into()], false);
-        Ok(self.module.add_function("write", fn_type, None))
+        self.module.add_function("write", fn_type, None)
     }
 
-    fn get_izel_io_read_stdin(&self) -> Result<FunctionValue<'ctx>> {
+    fn get_izel_io_read_stdin(&self) -> FunctionValue<'ctx> {
         if let Some(f) = self.module.get_function("izel_io_read_stdin") {
-            return Ok(f);
+            return f;
         }
         let ptr_type = self
             .context
             .i8_type()
             .ptr_type(inkwell::AddressSpace::from(0));
         let fn_type = ptr_type.fn_type(&[], false);
-        Ok(self
-            .module
-            .add_function("izel_io_read_stdin", fn_type, None))
+        self.module
+            .add_function("izel_io_read_stdin", fn_type, None)
     }
 
-    fn get_izel_io_read_file(&self) -> Result<FunctionValue<'ctx>> {
+    fn get_izel_io_read_file(&self) -> FunctionValue<'ctx> {
         if let Some(f) = self.module.get_function("izel_io_read_file") {
-            return Ok(f);
+            return f;
         }
         let ptr_type = self
             .context
             .i8_type()
             .ptr_type(inkwell::AddressSpace::from(0));
         let fn_type = ptr_type.fn_type(&[ptr_type.into()], false);
-        Ok(self.module.add_function("izel_io_read_file", fn_type, None))
+        self.module.add_function("izel_io_read_file", fn_type, None)
     }
 
-    fn get_izel_io_write_file(&self) -> Result<FunctionValue<'ctx>> {
+    fn get_izel_io_write_file(&self) -> FunctionValue<'ctx> {
         if let Some(f) = self.module.get_function("izel_io_write_file") {
-            return Ok(f);
+            return f;
         }
         let ptr_type = self
             .context
@@ -4921,14 +5883,13 @@ impl<'ctx, 'a> Codegen<'ctx, 'a> {
             .ptr_type(inkwell::AddressSpace::from(0));
         let i32_type = self.context.i32_type();
         let fn_type = i32_type.fn_type(&[ptr_type.into(), ptr_type.into()], false);
-        Ok(self
-            .module
-            .add_function("izel_io_write_file", fn_type, None))
+        self.module
+            .add_function("izel_io_write_file", fn_type, None)
     }
 
-    fn get_izel_io_append_file(&self) -> Result<FunctionValue<'ctx>> {
+    fn get_izel_io_append_file(&self) -> FunctionValue<'ctx> {
         if let Some(f) = self.module.get_function("izel_io_append_file") {
-            return Ok(f);
+            return f;
         }
         let ptr_type = self
             .context
@@ -4936,14 +5897,13 @@ impl<'ctx, 'a> Codegen<'ctx, 'a> {
             .ptr_type(inkwell::AddressSpace::from(0));
         let i32_type = self.context.i32_type();
         let fn_type = i32_type.fn_type(&[ptr_type.into(), ptr_type.into()], false);
-        Ok(self
-            .module
-            .add_function("izel_io_append_file", fn_type, None))
+        self.module
+            .add_function("izel_io_append_file", fn_type, None)
     }
 
-    fn get_izel_io_remove_file(&self) -> Result<FunctionValue<'ctx>> {
+    fn get_izel_io_remove_file(&self) -> FunctionValue<'ctx> {
         if let Some(f) = self.module.get_function("izel_io_remove_file") {
-            return Ok(f);
+            return f;
         }
         let ptr_type = self
             .context
@@ -4951,14 +5911,13 @@ impl<'ctx, 'a> Codegen<'ctx, 'a> {
             .ptr_type(inkwell::AddressSpace::from(0));
         let i32_type = self.context.i32_type();
         let fn_type = i32_type.fn_type(&[ptr_type.into()], false);
-        Ok(self
-            .module
-            .add_function("izel_io_remove_file", fn_type, None))
+        self.module
+            .add_function("izel_io_remove_file", fn_type, None)
     }
 
-    fn get_izel_io_file_exists(&self) -> Result<FunctionValue<'ctx>> {
+    fn get_izel_io_file_exists(&self) -> FunctionValue<'ctx> {
         if let Some(f) = self.module.get_function("izel_io_file_exists") {
-            return Ok(f);
+            return f;
         }
         let ptr_type = self
             .context
@@ -4966,54 +5925,51 @@ impl<'ctx, 'a> Codegen<'ctx, 'a> {
             .ptr_type(inkwell::AddressSpace::from(0));
         let i32_type = self.context.i32_type();
         let fn_type = i32_type.fn_type(&[ptr_type.into()], false);
-        Ok(self
-            .module
-            .add_function("izel_io_file_exists", fn_type, None))
+        self.module
+            .add_function("izel_io_file_exists", fn_type, None)
     }
 
-    fn get_izel_io_list_dir(&self) -> Result<FunctionValue<'ctx>> {
+    fn get_izel_io_list_dir(&self) -> FunctionValue<'ctx> {
         if let Some(f) = self.module.get_function("izel_io_list_dir") {
-            return Ok(f);
+            return f;
         }
         let ptr_type = self
             .context
             .i8_type()
             .ptr_type(inkwell::AddressSpace::from(0));
         let fn_type = ptr_type.fn_type(&[ptr_type.into()], false);
-        Ok(self.module.add_function("izel_io_list_dir", fn_type, None))
+        self.module.add_function("izel_io_list_dir", fn_type, None)
     }
 
-    fn get_izel_io_list_dir_structured(&self) -> Result<FunctionValue<'ctx>> {
+    fn get_izel_io_list_dir_structured(&self) -> FunctionValue<'ctx> {
         if let Some(f) = self.module.get_function("izel_io_list_dir_structured") {
-            return Ok(f);
+            return f;
         }
         let ptr_type = self
             .context
             .i8_type()
             .ptr_type(inkwell::AddressSpace::from(0));
         let fn_type = ptr_type.fn_type(&[ptr_type.into()], false);
-        Ok(self
-            .module
-            .add_function("izel_io_list_dir_structured", fn_type, None))
+        self.module
+            .add_function("izel_io_list_dir_structured", fn_type, None)
     }
 
-    fn get_izel_io_read_file_bytes_hex(&self) -> Result<FunctionValue<'ctx>> {
+    fn get_izel_io_read_file_bytes_hex(&self) -> FunctionValue<'ctx> {
         if let Some(f) = self.module.get_function("izel_io_read_file_bytes_hex") {
-            return Ok(f);
+            return f;
         }
         let ptr_type = self
             .context
             .i8_type()
             .ptr_type(inkwell::AddressSpace::from(0));
         let fn_type = ptr_type.fn_type(&[ptr_type.into()], false);
-        Ok(self
-            .module
-            .add_function("izel_io_read_file_bytes_hex", fn_type, None))
+        self.module
+            .add_function("izel_io_read_file_bytes_hex", fn_type, None)
     }
 
-    fn get_izel_io_write_file_bytes_hex(&self) -> Result<FunctionValue<'ctx>> {
+    fn get_izel_io_write_file_bytes_hex(&self) -> FunctionValue<'ctx> {
         if let Some(f) = self.module.get_function("izel_io_write_file_bytes_hex") {
-            return Ok(f);
+            return f;
         }
         let ptr_type = self
             .context
@@ -5021,66 +5977,61 @@ impl<'ctx, 'a> Codegen<'ctx, 'a> {
             .ptr_type(inkwell::AddressSpace::from(0));
         let i32_type = self.context.i32_type();
         let fn_type = i32_type.fn_type(&[ptr_type.into(), ptr_type.into()], false);
-        Ok(self
-            .module
-            .add_function("izel_io_write_file_bytes_hex", fn_type, None))
+        self.module
+            .add_function("izel_io_write_file_bytes_hex", fn_type, None)
     }
 
-    fn get_izel_io_read_stdin_int(&self) -> Result<FunctionValue<'ctx>> {
+    fn get_izel_io_read_stdin_int(&self) -> FunctionValue<'ctx> {
         if let Some(f) = self.module.get_function("izel_io_read_stdin_int") {
-            return Ok(f);
+            return f;
         }
         let i32_type = self.context.i32_type();
         let fn_type = i32_type.fn_type(&[], false);
-        Ok(self
-            .module
-            .add_function("izel_io_read_stdin_int", fn_type, None))
+        self.module
+            .add_function("izel_io_read_stdin_int", fn_type, None)
     }
 
-    fn get_izel_io_read_stdin_float(&self) -> Result<FunctionValue<'ctx>> {
+    fn get_izel_io_read_stdin_float(&self) -> FunctionValue<'ctx> {
         if let Some(f) = self.module.get_function("izel_io_read_stdin_float") {
-            return Ok(f);
+            return f;
         }
         let f64_type = self.context.f64_type();
         let fn_type = f64_type.fn_type(&[], false);
-        Ok(self
-            .module
-            .add_function("izel_io_read_stdin_float", fn_type, None))
+        self.module
+            .add_function("izel_io_read_stdin_float", fn_type, None)
     }
 
-    fn get_izel_io_last_status(&self) -> Result<FunctionValue<'ctx>> {
+    fn get_izel_io_last_status(&self) -> FunctionValue<'ctx> {
         if let Some(f) = self.module.get_function("izel_io_last_status") {
-            return Ok(f);
+            return f;
         }
         let i32_type = self.context.i32_type();
         let fn_type = i32_type.fn_type(&[], false);
-        Ok(self
-            .module
-            .add_function("izel_io_last_status", fn_type, None))
+        self.module
+            .add_function("izel_io_last_status", fn_type, None)
     }
 
-    fn get_izel_io_last_error_kind(&self) -> Result<FunctionValue<'ctx>> {
+    fn get_izel_io_last_error_kind(&self) -> FunctionValue<'ctx> {
         if let Some(f) = self.module.get_function("izel_io_last_error_kind") {
-            return Ok(f);
+            return f;
         }
         let i32_type = self.context.i32_type();
         let fn_type = i32_type.fn_type(&[], false);
-        Ok(self
-            .module
-            .add_function("izel_io_last_error_kind", fn_type, None))
+        self.module
+            .add_function("izel_io_last_error_kind", fn_type, None)
     }
 
-    fn get_izel_args_count(&self) -> Result<FunctionValue<'ctx>> {
+    fn get_izel_args_count(&self) -> FunctionValue<'ctx> {
         if let Some(f) = self.module.get_function("izel_args_count") {
-            return Ok(f);
+            return f;
         }
         let fn_type = self.context.i32_type().fn_type(&[], false);
-        Ok(self.module.add_function("izel_args_count", fn_type, None))
+        self.module.add_function("izel_args_count", fn_type, None)
     }
 
-    fn get_izel_args_get(&self) -> Result<FunctionValue<'ctx>> {
+    fn get_izel_args_get(&self) -> FunctionValue<'ctx> {
         if let Some(f) = self.module.get_function("izel_args_get") {
-            return Ok(f);
+            return f;
         }
         let ptr_type = self
             .context
@@ -5088,20 +6039,20 @@ impl<'ctx, 'a> Codegen<'ctx, 'a> {
             .ptr_type(inkwell::AddressSpace::from(0));
         let i32_type = self.context.i32_type();
         let fn_type = ptr_type.fn_type(&[i32_type.into()], false);
-        Ok(self.module.add_function("izel_args_get", fn_type, None))
+        self.module.add_function("izel_args_get", fn_type, None)
     }
 
-    fn get_izel_proc_pid(&self) -> Result<FunctionValue<'ctx>> {
+    fn get_izel_proc_pid(&self) -> FunctionValue<'ctx> {
         if let Some(f) = self.module.get_function("izel_proc_pid") {
-            return Ok(f);
+            return f;
         }
         let fn_type = self.context.i32_type().fn_type(&[], false);
-        Ok(self.module.add_function("izel_proc_pid", fn_type, None))
+        self.module.add_function("izel_proc_pid", fn_type, None)
     }
 
-    fn get_izel_proc_run(&self) -> Result<FunctionValue<'ctx>> {
+    fn get_izel_proc_run(&self) -> FunctionValue<'ctx> {
         if let Some(f) = self.module.get_function("izel_proc_run") {
-            return Ok(f);
+            return f;
         }
         let ptr_type = self
             .context
@@ -5109,24 +6060,24 @@ impl<'ctx, 'a> Codegen<'ctx, 'a> {
             .ptr_type(inkwell::AddressSpace::from(0));
         let i32_type = self.context.i32_type();
         let fn_type = i32_type.fn_type(&[ptr_type.into()], false);
-        Ok(self.module.add_function("izel_proc_run", fn_type, None))
+        self.module.add_function("izel_proc_run", fn_type, None)
     }
 
-    fn get_izel_env_get(&self) -> Result<FunctionValue<'ctx>> {
+    fn get_izel_env_get(&self) -> FunctionValue<'ctx> {
         if let Some(f) = self.module.get_function("izel_env_get") {
-            return Ok(f);
+            return f;
         }
         let ptr_type = self
             .context
             .i8_type()
             .ptr_type(inkwell::AddressSpace::from(0));
         let fn_type = ptr_type.fn_type(&[ptr_type.into()], false);
-        Ok(self.module.add_function("izel_env_get", fn_type, None))
+        self.module.add_function("izel_env_get", fn_type, None)
     }
 
-    fn get_izel_env_has(&self) -> Result<FunctionValue<'ctx>> {
+    fn get_izel_env_has(&self) -> FunctionValue<'ctx> {
         if let Some(f) = self.module.get_function("izel_env_has") {
-            return Ok(f);
+            return f;
         }
         let ptr_type = self
             .context
@@ -5134,12 +6085,12 @@ impl<'ctx, 'a> Codegen<'ctx, 'a> {
             .ptr_type(inkwell::AddressSpace::from(0));
         let i32_type = self.context.i32_type();
         let fn_type = i32_type.fn_type(&[ptr_type.into()], false);
-        Ok(self.module.add_function("izel_env_has", fn_type, None))
+        self.module.add_function("izel_env_has", fn_type, None)
     }
 
-    fn get_izel_env_set(&self) -> Result<FunctionValue<'ctx>> {
+    fn get_izel_env_set(&self) -> FunctionValue<'ctx> {
         if let Some(f) = self.module.get_function("izel_env_set") {
-            return Ok(f);
+            return f;
         }
         let ptr_type = self
             .context
@@ -5147,12 +6098,12 @@ impl<'ctx, 'a> Codegen<'ctx, 'a> {
             .ptr_type(inkwell::AddressSpace::from(0));
         let i32_type = self.context.i32_type();
         let fn_type = i32_type.fn_type(&[ptr_type.into(), ptr_type.into()], false);
-        Ok(self.module.add_function("izel_env_set", fn_type, None))
+        self.module.add_function("izel_env_set", fn_type, None)
     }
 
-    fn get_izel_env_unset(&self) -> Result<FunctionValue<'ctx>> {
+    fn get_izel_env_unset(&self) -> FunctionValue<'ctx> {
         if let Some(f) = self.module.get_function("izel_env_unset") {
-            return Ok(f);
+            return f;
         }
         let ptr_type = self
             .context
@@ -5160,77 +6111,75 @@ impl<'ctx, 'a> Codegen<'ctx, 'a> {
             .ptr_type(inkwell::AddressSpace::from(0));
         let i32_type = self.context.i32_type();
         let fn_type = i32_type.fn_type(&[ptr_type.into()], false);
-        Ok(self.module.add_function("izel_env_unset", fn_type, None))
+        self.module.add_function("izel_env_unset", fn_type, None)
     }
 
-    fn get_izel_env_cwd(&self) -> Result<FunctionValue<'ctx>> {
+    fn get_izel_env_cwd(&self) -> FunctionValue<'ctx> {
         if let Some(f) = self.module.get_function("izel_env_cwd") {
-            return Ok(f);
+            return f;
         }
         let ptr_type = self
             .context
             .i8_type()
             .ptr_type(inkwell::AddressSpace::from(0));
         let fn_type = ptr_type.fn_type(&[], false);
-        Ok(self.module.add_function("izel_env_cwd", fn_type, None))
+        self.module.add_function("izel_env_cwd", fn_type, None)
     }
 
-    fn get_izel_env_temp_dir(&self) -> Result<FunctionValue<'ctx>> {
+    fn get_izel_env_temp_dir(&self) -> FunctionValue<'ctx> {
         if let Some(f) = self.module.get_function("izel_env_temp_dir") {
-            return Ok(f);
+            return f;
         }
         let ptr_type = self
             .context
             .i8_type()
             .ptr_type(inkwell::AddressSpace::from(0));
         let fn_type = ptr_type.fn_type(&[], false);
-        Ok(self.module.add_function("izel_env_temp_dir", fn_type, None))
+        self.module.add_function("izel_env_temp_dir", fn_type, None)
     }
 
-    fn get_izel_time_now_secs(&self) -> Result<FunctionValue<'ctx>> {
+    fn get_izel_time_now_secs(&self) -> FunctionValue<'ctx> {
         if let Some(f) = self.module.get_function("izel_time_now_secs") {
-            return Ok(f);
+            return f;
         }
         let i64_type = self.context.i64_type();
         let fn_type = i64_type.fn_type(&[], false);
-        Ok(self
-            .module
-            .add_function("izel_time_now_secs", fn_type, None))
+        self.module
+            .add_function("izel_time_now_secs", fn_type, None)
     }
 
-    fn get_izel_time_mono_ms(&self) -> Result<FunctionValue<'ctx>> {
+    fn get_izel_time_mono_ms(&self) -> FunctionValue<'ctx> {
         if let Some(f) = self.module.get_function("izel_time_mono_ms") {
-            return Ok(f);
+            return f;
         }
         let i64_type = self.context.i64_type();
         let fn_type = i64_type.fn_type(&[], false);
-        Ok(self.module.add_function("izel_time_mono_ms", fn_type, None))
+        self.module.add_function("izel_time_mono_ms", fn_type, None)
     }
 
-    fn get_izel_time_mono_us(&self) -> Result<FunctionValue<'ctx>> {
+    fn get_izel_time_mono_us(&self) -> FunctionValue<'ctx> {
         if let Some(f) = self.module.get_function("izel_time_mono_us") {
-            return Ok(f);
+            return f;
         }
         let i64_type = self.context.i64_type();
         let fn_type = i64_type.fn_type(&[], false);
-        Ok(self.module.add_function("izel_time_mono_us", fn_type, None))
+        self.module.add_function("izel_time_mono_us", fn_type, None)
     }
 
-    fn get_izel_time_sleep_ms(&self) -> Result<FunctionValue<'ctx>> {
+    fn get_izel_time_sleep_ms(&self) -> FunctionValue<'ctx> {
         if let Some(f) = self.module.get_function("izel_time_sleep_ms") {
-            return Ok(f);
+            return f;
         }
         let i64_type = self.context.i64_type();
         let i32_type = self.context.i32_type();
         let fn_type = i32_type.fn_type(&[i64_type.into()], false);
-        Ok(self
-            .module
-            .add_function("izel_time_sleep_ms", fn_type, None))
+        self.module
+            .add_function("izel_time_sleep_ms", fn_type, None)
     }
 
-    fn get_izel_fs_mkdir_all(&self) -> Result<FunctionValue<'ctx>> {
+    fn get_izel_fs_mkdir_all(&self) -> FunctionValue<'ctx> {
         if let Some(f) = self.module.get_function("izel_fs_mkdir_all") {
-            return Ok(f);
+            return f;
         }
         let fn_type = self.context.i32_type().fn_type(
             &[self
@@ -5240,12 +6189,12 @@ impl<'ctx, 'a> Codegen<'ctx, 'a> {
                 .into()],
             false,
         );
-        Ok(self.module.add_function("izel_fs_mkdir_all", fn_type, None))
+        self.module.add_function("izel_fs_mkdir_all", fn_type, None)
     }
 
-    fn get_izel_fs_remove_dir_all(&self) -> Result<FunctionValue<'ctx>> {
+    fn get_izel_fs_remove_dir_all(&self) -> FunctionValue<'ctx> {
         if let Some(f) = self.module.get_function("izel_fs_remove_dir_all") {
-            return Ok(f);
+            return f;
         }
         let fn_type = self.context.i32_type().fn_type(
             &[self
@@ -5255,14 +6204,13 @@ impl<'ctx, 'a> Codegen<'ctx, 'a> {
                 .into()],
             false,
         );
-        Ok(self
-            .module
-            .add_function("izel_fs_remove_dir_all", fn_type, None))
+        self.module
+            .add_function("izel_fs_remove_dir_all", fn_type, None)
     }
 
-    fn get_izel_fs_rename(&self) -> Result<FunctionValue<'ctx>> {
+    fn get_izel_fs_rename(&self) -> FunctionValue<'ctx> {
         if let Some(f) = self.module.get_function("izel_fs_rename") {
-            return Ok(f);
+            return f;
         }
         let fn_type = self.context.i32_type().fn_type(
             &[
@@ -5277,12 +6225,12 @@ impl<'ctx, 'a> Codegen<'ctx, 'a> {
             ],
             false,
         );
-        Ok(self.module.add_function("izel_fs_rename", fn_type, None))
+        self.module.add_function("izel_fs_rename", fn_type, None)
     }
 
-    fn get_izel_fs_copy(&self) -> Result<FunctionValue<'ctx>> {
+    fn get_izel_fs_copy(&self) -> FunctionValue<'ctx> {
         if let Some(f) = self.module.get_function("izel_fs_copy") {
-            return Ok(f);
+            return f;
         }
         let fn_type = self.context.i64_type().fn_type(
             &[
@@ -5297,12 +6245,12 @@ impl<'ctx, 'a> Codegen<'ctx, 'a> {
             ],
             false,
         );
-        Ok(self.module.add_function("izel_fs_copy", fn_type, None))
+        self.module.add_function("izel_fs_copy", fn_type, None)
     }
 
-    fn get_izel_fs_file_size(&self) -> Result<FunctionValue<'ctx>> {
+    fn get_izel_fs_file_size(&self) -> FunctionValue<'ctx> {
         if let Some(f) = self.module.get_function("izel_fs_file_size") {
-            return Ok(f);
+            return f;
         }
         let fn_type = self.context.i64_type().fn_type(
             &[self
@@ -5312,12 +6260,12 @@ impl<'ctx, 'a> Codegen<'ctx, 'a> {
                 .into()],
             false,
         );
-        Ok(self.module.add_function("izel_fs_file_size", fn_type, None))
+        self.module.add_function("izel_fs_file_size", fn_type, None)
     }
 
-    fn get_izel_fs_is_dir(&self) -> Result<FunctionValue<'ctx>> {
+    fn get_izel_fs_is_dir(&self) -> FunctionValue<'ctx> {
         if let Some(f) = self.module.get_function("izel_fs_is_dir") {
-            return Ok(f);
+            return f;
         }
         let fn_type = self.context.i32_type().fn_type(
             &[self
@@ -5327,12 +6275,12 @@ impl<'ctx, 'a> Codegen<'ctx, 'a> {
                 .into()],
             false,
         );
-        Ok(self.module.add_function("izel_fs_is_dir", fn_type, None))
+        self.module.add_function("izel_fs_is_dir", fn_type, None)
     }
 
-    fn get_izel_fs_is_file(&self) -> Result<FunctionValue<'ctx>> {
+    fn get_izel_fs_is_file(&self) -> FunctionValue<'ctx> {
         if let Some(f) = self.module.get_function("izel_fs_is_file") {
-            return Ok(f);
+            return f;
         }
         let fn_type = self.context.i32_type().fn_type(
             &[self
@@ -5342,12 +6290,12 @@ impl<'ctx, 'a> Codegen<'ctx, 'a> {
                 .into()],
             false,
         );
-        Ok(self.module.add_function("izel_fs_is_file", fn_type, None))
+        self.module.add_function("izel_fs_is_file", fn_type, None)
     }
 
-    fn get_izel_fs_mtime_secs(&self) -> Result<FunctionValue<'ctx>> {
+    fn get_izel_fs_mtime_secs(&self) -> FunctionValue<'ctx> {
         if let Some(f) = self.module.get_function("izel_fs_mtime_secs") {
-            return Ok(f);
+            return f;
         }
         let fn_type = self.context.i64_type().fn_type(
             &[self
@@ -5357,26 +6305,25 @@ impl<'ctx, 'a> Codegen<'ctx, 'a> {
                 .into()],
             false,
         );
-        Ok(self
-            .module
-            .add_function("izel_fs_mtime_secs", fn_type, None))
+        self.module
+            .add_function("izel_fs_mtime_secs", fn_type, None)
     }
 
-    fn get_izel_fs_temp_dir(&self) -> Result<FunctionValue<'ctx>> {
+    fn get_izel_fs_temp_dir(&self) -> FunctionValue<'ctx> {
         if let Some(f) = self.module.get_function("izel_fs_temp_dir") {
-            return Ok(f);
+            return f;
         }
         let fn_type = self
             .context
             .i8_type()
             .ptr_type(inkwell::AddressSpace::from(0))
             .fn_type(&[], false);
-        Ok(self.module.add_function("izel_fs_temp_dir", fn_type, None))
+        self.module.add_function("izel_fs_temp_dir", fn_type, None)
     }
 
-    fn get_izel_net_tcp_listen(&self) -> Result<FunctionValue<'ctx>> {
+    fn get_izel_net_tcp_listen(&self) -> FunctionValue<'ctx> {
         if let Some(f) = self.module.get_function("izel_net_tcp_listen") {
-            return Ok(f);
+            return f;
         }
         let fn_type = self.context.i32_type().fn_type(
             &[self
@@ -5386,27 +6333,25 @@ impl<'ctx, 'a> Codegen<'ctx, 'a> {
                 .into()],
             false,
         );
-        Ok(self
-            .module
-            .add_function("izel_net_tcp_listen", fn_type, None))
+        self.module
+            .add_function("izel_net_tcp_listen", fn_type, None)
     }
 
-    fn get_izel_net_tcp_local_port(&self) -> Result<FunctionValue<'ctx>> {
+    fn get_izel_net_tcp_local_port(&self) -> FunctionValue<'ctx> {
         if let Some(f) = self.module.get_function("izel_net_tcp_local_port") {
-            return Ok(f);
+            return f;
         }
         let fn_type = self
             .context
             .i32_type()
             .fn_type(&[self.context.i32_type().into()], false);
-        Ok(self
-            .module
-            .add_function("izel_net_tcp_local_port", fn_type, None))
+        self.module
+            .add_function("izel_net_tcp_local_port", fn_type, None)
     }
 
-    fn get_izel_net_tcp_accept(&self) -> Result<FunctionValue<'ctx>> {
+    fn get_izel_net_tcp_accept(&self) -> FunctionValue<'ctx> {
         if let Some(f) = self.module.get_function("izel_net_tcp_accept") {
-            return Ok(f);
+            return f;
         }
         let fn_type = self.context.i32_type().fn_type(
             &[
@@ -5415,14 +6360,13 @@ impl<'ctx, 'a> Codegen<'ctx, 'a> {
             ],
             false,
         );
-        Ok(self
-            .module
-            .add_function("izel_net_tcp_accept", fn_type, None))
+        self.module
+            .add_function("izel_net_tcp_accept", fn_type, None)
     }
 
-    fn get_izel_net_tcp_connect_port(&self) -> Result<FunctionValue<'ctx>> {
+    fn get_izel_net_tcp_connect_port(&self) -> FunctionValue<'ctx> {
         if let Some(f) = self.module.get_function("izel_net_tcp_connect_port") {
-            return Ok(f);
+            return f;
         }
         let fn_type = self.context.i32_type().fn_type(
             &[
@@ -5435,14 +6379,13 @@ impl<'ctx, 'a> Codegen<'ctx, 'a> {
             ],
             false,
         );
-        Ok(self
-            .module
-            .add_function("izel_net_tcp_connect_port", fn_type, None))
+        self.module
+            .add_function("izel_net_tcp_connect_port", fn_type, None)
     }
 
-    fn get_izel_net_udp_send_to_port(&self) -> Result<FunctionValue<'ctx>> {
+    fn get_izel_net_udp_send_to_port(&self) -> FunctionValue<'ctx> {
         if let Some(f) = self.module.get_function("izel_net_udp_send_to_port") {
-            return Ok(f);
+            return f;
         }
         let ptr_ty = self
             .context
@@ -5453,14 +6396,13 @@ impl<'ctx, 'a> Codegen<'ctx, 'a> {
             &[i32_ty.into(), ptr_ty.into(), i32_ty.into(), ptr_ty.into()],
             false,
         );
-        Ok(self
-            .module
-            .add_function("izel_net_udp_send_to_port", fn_type, None))
+        self.module
+            .add_function("izel_net_udp_send_to_port", fn_type, None)
     }
 
-    fn get_izel_net_tcp_connect(&self) -> Result<FunctionValue<'ctx>> {
+    fn get_izel_net_tcp_connect(&self) -> FunctionValue<'ctx> {
         if let Some(f) = self.module.get_function("izel_net_tcp_connect") {
-            return Ok(f);
+            return f;
         }
         let fn_type = self.context.i32_type().fn_type(
             &[
@@ -5472,14 +6414,13 @@ impl<'ctx, 'a> Codegen<'ctx, 'a> {
             ],
             false,
         );
-        Ok(self
-            .module
-            .add_function("izel_net_tcp_connect", fn_type, None))
+        self.module
+            .add_function("izel_net_tcp_connect", fn_type, None)
     }
 
-    fn get_izel_net_tcp_write(&self) -> Result<FunctionValue<'ctx>> {
+    fn get_izel_net_tcp_write(&self) -> FunctionValue<'ctx> {
         if let Some(f) = self.module.get_function("izel_net_tcp_write") {
-            return Ok(f);
+            return f;
         }
         let fn_type = self.context.i32_type().fn_type(
             &[
@@ -5491,14 +6432,13 @@ impl<'ctx, 'a> Codegen<'ctx, 'a> {
             ],
             false,
         );
-        Ok(self
-            .module
-            .add_function("izel_net_tcp_write", fn_type, None))
+        self.module
+            .add_function("izel_net_tcp_write", fn_type, None)
     }
 
-    fn get_izel_net_tcp_read(&self) -> Result<FunctionValue<'ctx>> {
+    fn get_izel_net_tcp_read(&self) -> FunctionValue<'ctx> {
         if let Some(f) = self.module.get_function("izel_net_tcp_read") {
-            return Ok(f);
+            return f;
         }
         let fn_type = self
             .context
@@ -5512,25 +6452,24 @@ impl<'ctx, 'a> Codegen<'ctx, 'a> {
                 ],
                 false,
             );
-        Ok(self.module.add_function("izel_net_tcp_read", fn_type, None))
+        self.module.add_function("izel_net_tcp_read", fn_type, None)
     }
 
-    fn get_izel_net_tcp_close(&self) -> Result<FunctionValue<'ctx>> {
+    fn get_izel_net_tcp_close(&self) -> FunctionValue<'ctx> {
         if let Some(f) = self.module.get_function("izel_net_tcp_close") {
-            return Ok(f);
+            return f;
         }
         let fn_type = self
             .context
             .i32_type()
             .fn_type(&[self.context.i32_type().into()], false);
-        Ok(self
-            .module
-            .add_function("izel_net_tcp_close", fn_type, None))
+        self.module
+            .add_function("izel_net_tcp_close", fn_type, None)
     }
 
-    fn get_izel_net_udp_bind(&self) -> Result<FunctionValue<'ctx>> {
+    fn get_izel_net_udp_bind(&self) -> FunctionValue<'ctx> {
         if let Some(f) = self.module.get_function("izel_net_udp_bind") {
-            return Ok(f);
+            return f;
         }
         let fn_type = self.context.i32_type().fn_type(
             &[self
@@ -5540,25 +6479,24 @@ impl<'ctx, 'a> Codegen<'ctx, 'a> {
                 .into()],
             false,
         );
-        Ok(self.module.add_function("izel_net_udp_bind", fn_type, None))
+        self.module.add_function("izel_net_udp_bind", fn_type, None)
     }
 
-    fn get_izel_net_udp_local_port(&self) -> Result<FunctionValue<'ctx>> {
+    fn get_izel_net_udp_local_port(&self) -> FunctionValue<'ctx> {
         if let Some(f) = self.module.get_function("izel_net_udp_local_port") {
-            return Ok(f);
+            return f;
         }
         let fn_type = self
             .context
             .i32_type()
             .fn_type(&[self.context.i32_type().into()], false);
-        Ok(self
-            .module
-            .add_function("izel_net_udp_local_port", fn_type, None))
+        self.module
+            .add_function("izel_net_udp_local_port", fn_type, None)
     }
 
-    fn get_izel_net_udp_send_to(&self) -> Result<FunctionValue<'ctx>> {
+    fn get_izel_net_udp_send_to(&self) -> FunctionValue<'ctx> {
         if let Some(f) = self.module.get_function("izel_net_udp_send_to") {
-            return Ok(f);
+            return f;
         }
         let fn_type = self.context.i32_type().fn_type(
             &[
@@ -5574,14 +6512,13 @@ impl<'ctx, 'a> Codegen<'ctx, 'a> {
             ],
             false,
         );
-        Ok(self
-            .module
-            .add_function("izel_net_udp_send_to", fn_type, None))
+        self.module
+            .add_function("izel_net_udp_send_to", fn_type, None)
     }
 
-    fn get_izel_net_udp_recv(&self) -> Result<FunctionValue<'ctx>> {
+    fn get_izel_net_udp_recv(&self) -> FunctionValue<'ctx> {
         if let Some(f) = self.module.get_function("izel_net_udp_recv") {
-            return Ok(f);
+            return f;
         }
         let fn_type = self
             .context
@@ -5595,51 +6532,48 @@ impl<'ctx, 'a> Codegen<'ctx, 'a> {
                 ],
                 false,
             );
-        Ok(self.module.add_function("izel_net_udp_recv", fn_type, None))
+        self.module.add_function("izel_net_udp_recv", fn_type, None)
     }
 
-    fn get_izel_net_udp_close(&self) -> Result<FunctionValue<'ctx>> {
+    fn get_izel_net_udp_close(&self) -> FunctionValue<'ctx> {
         if let Some(f) = self.module.get_function("izel_net_udp_close") {
-            return Ok(f);
+            return f;
         }
         let fn_type = self
             .context
             .i32_type()
             .fn_type(&[self.context.i32_type().into()], false);
-        Ok(self
-            .module
-            .add_function("izel_net_udp_close", fn_type, None))
+        self.module
+            .add_function("izel_net_udp_close", fn_type, None)
     }
 
-    fn get_izel_sync_atomic_new(&self) -> Result<FunctionValue<'ctx>> {
+    fn get_izel_sync_atomic_new(&self) -> FunctionValue<'ctx> {
         if let Some(f) = self.module.get_function("izel_sync_atomic_new") {
-            return Ok(f);
+            return f;
         }
         let fn_type = self
             .context
             .i32_type()
             .fn_type(&[self.context.i64_type().into()], false);
-        Ok(self
-            .module
-            .add_function("izel_sync_atomic_new", fn_type, None))
+        self.module
+            .add_function("izel_sync_atomic_new", fn_type, None)
     }
 
-    fn get_izel_sync_atomic_load(&self) -> Result<FunctionValue<'ctx>> {
+    fn get_izel_sync_atomic_load(&self) -> FunctionValue<'ctx> {
         if let Some(f) = self.module.get_function("izel_sync_atomic_load") {
-            return Ok(f);
+            return f;
         }
         let fn_type = self
             .context
             .i64_type()
             .fn_type(&[self.context.i32_type().into()], false);
-        Ok(self
-            .module
-            .add_function("izel_sync_atomic_load", fn_type, None))
+        self.module
+            .add_function("izel_sync_atomic_load", fn_type, None)
     }
 
-    fn get_izel_sync_atomic_store(&self) -> Result<FunctionValue<'ctx>> {
+    fn get_izel_sync_atomic_store(&self) -> FunctionValue<'ctx> {
         if let Some(f) = self.module.get_function("izel_sync_atomic_store") {
-            return Ok(f);
+            return f;
         }
         let fn_type = self.context.i32_type().fn_type(
             &[
@@ -5648,14 +6582,13 @@ impl<'ctx, 'a> Codegen<'ctx, 'a> {
             ],
             false,
         );
-        Ok(self
-            .module
-            .add_function("izel_sync_atomic_store", fn_type, None))
+        self.module
+            .add_function("izel_sync_atomic_store", fn_type, None)
     }
 
-    fn get_izel_sync_atomic_fetch_add(&self) -> Result<FunctionValue<'ctx>> {
+    fn get_izel_sync_atomic_fetch_add(&self) -> FunctionValue<'ctx> {
         if let Some(f) = self.module.get_function("izel_sync_atomic_fetch_add") {
-            return Ok(f);
+            return f;
         }
         let fn_type = self.context.i64_type().fn_type(
             &[
@@ -5664,14 +6597,13 @@ impl<'ctx, 'a> Codegen<'ctx, 'a> {
             ],
             false,
         );
-        Ok(self
-            .module
-            .add_function("izel_sync_atomic_fetch_add", fn_type, None))
+        self.module
+            .add_function("izel_sync_atomic_fetch_add", fn_type, None)
     }
 
-    fn get_izel_sync_atomic_cas(&self) -> Result<FunctionValue<'ctx>> {
+    fn get_izel_sync_atomic_cas(&self) -> FunctionValue<'ctx> {
         if let Some(f) = self.module.get_function("izel_sync_atomic_cas") {
-            return Ok(f);
+            return f;
         }
         let fn_type = self.context.i32_type().fn_type(
             &[
@@ -5681,53 +6613,49 @@ impl<'ctx, 'a> Codegen<'ctx, 'a> {
             ],
             false,
         );
-        Ok(self
-            .module
-            .add_function("izel_sync_atomic_cas", fn_type, None))
+        self.module
+            .add_function("izel_sync_atomic_cas", fn_type, None)
     }
 
-    fn get_izel_sync_atomic_free(&self) -> Result<FunctionValue<'ctx>> {
+    fn get_izel_sync_atomic_free(&self) -> FunctionValue<'ctx> {
         if let Some(f) = self.module.get_function("izel_sync_atomic_free") {
-            return Ok(f);
+            return f;
         }
         let fn_type = self
             .context
             .i32_type()
             .fn_type(&[self.context.i32_type().into()], false);
-        Ok(self
-            .module
-            .add_function("izel_sync_atomic_free", fn_type, None))
+        self.module
+            .add_function("izel_sync_atomic_free", fn_type, None)
     }
 
-    fn get_izel_sync_mutex_new(&self) -> Result<FunctionValue<'ctx>> {
+    fn get_izel_sync_mutex_new(&self) -> FunctionValue<'ctx> {
         if let Some(f) = self.module.get_function("izel_sync_mutex_new") {
-            return Ok(f);
+            return f;
         }
         let fn_type = self
             .context
             .i32_type()
             .fn_type(&[self.context.i64_type().into()], false);
-        Ok(self
-            .module
-            .add_function("izel_sync_mutex_new", fn_type, None))
+        self.module
+            .add_function("izel_sync_mutex_new", fn_type, None)
     }
 
-    fn get_izel_sync_mutex_get(&self) -> Result<FunctionValue<'ctx>> {
+    fn get_izel_sync_mutex_get(&self) -> FunctionValue<'ctx> {
         if let Some(f) = self.module.get_function("izel_sync_mutex_get") {
-            return Ok(f);
+            return f;
         }
         let fn_type = self
             .context
             .i64_type()
             .fn_type(&[self.context.i32_type().into()], false);
-        Ok(self
-            .module
-            .add_function("izel_sync_mutex_get", fn_type, None))
+        self.module
+            .add_function("izel_sync_mutex_get", fn_type, None)
     }
 
-    fn get_izel_sync_mutex_set(&self) -> Result<FunctionValue<'ctx>> {
+    fn get_izel_sync_mutex_set(&self) -> FunctionValue<'ctx> {
         if let Some(f) = self.module.get_function("izel_sync_mutex_set") {
-            return Ok(f);
+            return f;
         }
         let fn_type = self.context.i32_type().fn_type(
             &[
@@ -5736,14 +6664,13 @@ impl<'ctx, 'a> Codegen<'ctx, 'a> {
             ],
             false,
         );
-        Ok(self
-            .module
-            .add_function("izel_sync_mutex_set", fn_type, None))
+        self.module
+            .add_function("izel_sync_mutex_set", fn_type, None)
     }
 
-    fn get_izel_sync_mutex_add(&self) -> Result<FunctionValue<'ctx>> {
+    fn get_izel_sync_mutex_add(&self) -> FunctionValue<'ctx> {
         if let Some(f) = self.module.get_function("izel_sync_mutex_add") {
-            return Ok(f);
+            return f;
         }
         let fn_type = self.context.i64_type().fn_type(
             &[
@@ -5752,37 +6679,34 @@ impl<'ctx, 'a> Codegen<'ctx, 'a> {
             ],
             false,
         );
-        Ok(self
-            .module
-            .add_function("izel_sync_mutex_add", fn_type, None))
+        self.module
+            .add_function("izel_sync_mutex_add", fn_type, None)
     }
 
-    fn get_izel_sync_mutex_free(&self) -> Result<FunctionValue<'ctx>> {
+    fn get_izel_sync_mutex_free(&self) -> FunctionValue<'ctx> {
         if let Some(f) = self.module.get_function("izel_sync_mutex_free") {
-            return Ok(f);
+            return f;
         }
         let fn_type = self
             .context
             .i32_type()
             .fn_type(&[self.context.i32_type().into()], false);
-        Ok(self
-            .module
-            .add_function("izel_sync_mutex_free", fn_type, None))
+        self.module
+            .add_function("izel_sync_mutex_free", fn_type, None)
     }
 
-    fn get_izel_sync_chan_new(&self) -> Result<FunctionValue<'ctx>> {
+    fn get_izel_sync_chan_new(&self) -> FunctionValue<'ctx> {
         if let Some(f) = self.module.get_function("izel_sync_chan_new") {
-            return Ok(f);
+            return f;
         }
         let fn_type = self.context.i32_type().fn_type(&[], false);
-        Ok(self
-            .module
-            .add_function("izel_sync_chan_new", fn_type, None))
+        self.module
+            .add_function("izel_sync_chan_new", fn_type, None)
     }
 
-    fn get_izel_sync_chan_send(&self) -> Result<FunctionValue<'ctx>> {
+    fn get_izel_sync_chan_send(&self) -> FunctionValue<'ctx> {
         if let Some(f) = self.module.get_function("izel_sync_chan_send") {
-            return Ok(f);
+            return f;
         }
         let fn_type = self.context.i32_type().fn_type(
             &[
@@ -5791,14 +6715,13 @@ impl<'ctx, 'a> Codegen<'ctx, 'a> {
             ],
             false,
         );
-        Ok(self
-            .module
-            .add_function("izel_sync_chan_send", fn_type, None))
+        self.module
+            .add_function("izel_sync_chan_send", fn_type, None)
     }
 
-    fn get_izel_sync_chan_recv(&self) -> Result<FunctionValue<'ctx>> {
+    fn get_izel_sync_chan_recv(&self) -> FunctionValue<'ctx> {
         if let Some(f) = self.module.get_function("izel_sync_chan_recv") {
-            return Ok(f);
+            return f;
         }
         let fn_type = self.context.i64_type().fn_type(
             &[
@@ -5807,71 +6730,66 @@ impl<'ctx, 'a> Codegen<'ctx, 'a> {
             ],
             false,
         );
-        Ok(self
-            .module
-            .add_function("izel_sync_chan_recv", fn_type, None))
+        self.module
+            .add_function("izel_sync_chan_recv", fn_type, None)
     }
 
-    fn get_izel_sync_chan_free(&self) -> Result<FunctionValue<'ctx>> {
+    fn get_izel_sync_chan_free(&self) -> FunctionValue<'ctx> {
         if let Some(f) = self.module.get_function("izel_sync_chan_free") {
-            return Ok(f);
+            return f;
         }
         let fn_type = self
             .context
             .i32_type()
             .fn_type(&[self.context.i32_type().into()], false);
-        Ok(self
-            .module
-            .add_function("izel_sync_chan_free", fn_type, None))
+        self.module
+            .add_function("izel_sync_chan_free", fn_type, None)
     }
 
-    fn get_izel_thread_available_parallelism(&self) -> Result<FunctionValue<'ctx>> {
+    fn get_izel_thread_available_parallelism(&self) -> FunctionValue<'ctx> {
         if let Some(f) = self
             .module
             .get_function("izel_thread_available_parallelism")
         {
-            return Ok(f);
+            return f;
         }
         let fn_type = self.context.i32_type().fn_type(&[], false);
-        Ok(self
-            .module
-            .add_function("izel_thread_available_parallelism", fn_type, None))
+        self.module
+            .add_function("izel_thread_available_parallelism", fn_type, None)
     }
 
-    fn get_izel_thread_current_id(&self) -> Result<FunctionValue<'ctx>> {
+    fn get_izel_thread_current_id(&self) -> FunctionValue<'ctx> {
         if let Some(f) = self.module.get_function("izel_thread_current_id") {
-            return Ok(f);
+            return f;
         }
         let fn_type = self.context.i64_type().fn_type(&[], false);
-        Ok(self
-            .module
-            .add_function("izel_thread_current_id", fn_type, None))
+        self.module
+            .add_function("izel_thread_current_id", fn_type, None)
     }
 
-    fn get_izel_thread_yield(&self) -> Result<FunctionValue<'ctx>> {
+    fn get_izel_thread_yield(&self) -> FunctionValue<'ctx> {
         if let Some(f) = self.module.get_function("izel_thread_yield") {
-            return Ok(f);
+            return f;
         }
         let fn_type = self.context.void_type().fn_type(&[], false);
-        Ok(self.module.add_function("izel_thread_yield", fn_type, None))
+        self.module.add_function("izel_thread_yield", fn_type, None)
     }
 
-    fn get_izel_thread_sleep_ms(&self) -> Result<FunctionValue<'ctx>> {
+    fn get_izel_thread_sleep_ms(&self) -> FunctionValue<'ctx> {
         if let Some(f) = self.module.get_function("izel_thread_sleep_ms") {
-            return Ok(f);
+            return f;
         }
         let fn_type = self
             .context
             .i32_type()
             .fn_type(&[self.context.i32_type().into()], false);
-        Ok(self
-            .module
-            .add_function("izel_thread_sleep_ms", fn_type, None))
+        self.module
+            .add_function("izel_thread_sleep_ms", fn_type, None)
     }
 
-    fn get_izel_thread_spawn_add(&self) -> Result<FunctionValue<'ctx>> {
+    fn get_izel_thread_spawn_add(&self) -> FunctionValue<'ctx> {
         if let Some(f) = self.module.get_function("izel_thread_spawn_add") {
-            return Ok(f);
+            return f;
         }
         let fn_type = self.context.i32_type().fn_type(
             &[
@@ -5881,44 +6799,43 @@ impl<'ctx, 'a> Codegen<'ctx, 'a> {
             ],
             false,
         );
-        Ok(self
-            .module
-            .add_function("izel_thread_spawn_add", fn_type, None))
+        self.module
+            .add_function("izel_thread_spawn_add", fn_type, None)
     }
 
-    fn get_izel_thread_join(&self) -> Result<FunctionValue<'ctx>> {
+    fn get_izel_thread_join(&self) -> FunctionValue<'ctx> {
         if let Some(f) = self.module.get_function("izel_thread_join") {
-            return Ok(f);
+            return f;
         }
         let fn_type = self
             .context
             .i64_type()
             .fn_type(&[self.context.i32_type().into()], false);
-        Ok(self.module.add_function("izel_thread_join", fn_type, None))
+        self.module.add_function("izel_thread_join", fn_type, None)
     }
 
-    fn get_izel_rand_seed(&self) -> Result<FunctionValue<'ctx>> {
+    fn get_izel_rand_seed(&self) -> FunctionValue<'ctx> {
         if let Some(f) = self.module.get_function("izel_rand_seed") {
-            return Ok(f);
+            return f;
         }
         let i64_type = self.context.i64_type();
         let i32_type = self.context.i32_type();
         let fn_type = i32_type.fn_type(&[i64_type.into()], false);
-        Ok(self.module.add_function("izel_rand_seed", fn_type, None))
+        self.module.add_function("izel_rand_seed", fn_type, None)
     }
 
-    fn get_izel_rand_next(&self) -> Result<FunctionValue<'ctx>> {
+    fn get_izel_rand_next(&self) -> FunctionValue<'ctx> {
         if let Some(f) = self.module.get_function("izel_rand_next") {
-            return Ok(f);
+            return f;
         }
         let i64_type = self.context.i64_type();
         let fn_type = i64_type.fn_type(&[], false);
-        Ok(self.module.add_function("izel_rand_next", fn_type, None))
+        self.module.add_function("izel_rand_next", fn_type, None)
     }
 
-    fn get_snprintf(&self) -> Result<FunctionValue<'ctx>> {
+    fn get_snprintf(&self) -> FunctionValue<'ctx> {
         if let Some(f) = self.module.get_function("snprintf") {
-            return Ok(f);
+            return f;
         }
         let i32_type = self.context.i32_type();
         let ptr_type = self
@@ -5927,12 +6844,12 @@ impl<'ctx, 'a> Codegen<'ctx, 'a> {
             .ptr_type(inkwell::AddressSpace::from(0));
         let size_type = self.context.i64_type();
         let fn_type = i32_type.fn_type(&[ptr_type.into(), size_type.into(), ptr_type.into()], true);
-        Ok(self.module.add_function("snprintf", fn_type, None))
+        self.module.add_function("snprintf", fn_type, None)
     }
 
-    fn get_free(&self) -> Result<FunctionValue<'ctx>> {
+    fn get_free(&self) -> FunctionValue<'ctx> {
         if let Some(f) = self.module.get_function("free") {
-            return Ok(f);
+            return f;
         }
         let void_type = self.context.void_type();
         let ptr_type = self
@@ -5940,24 +6857,24 @@ impl<'ctx, 'a> Codegen<'ctx, 'a> {
             .i8_type()
             .ptr_type(inkwell::AddressSpace::from(0));
         let fn_type = void_type.fn_type(&[ptr_type.into()], false);
-        Ok(self.module.add_function("free", fn_type, None))
+        self.module.add_function("free", fn_type, None)
     }
 
-    fn get_fopen(&self) -> Result<FunctionValue<'ctx>> {
+    fn get_fopen(&self) -> FunctionValue<'ctx> {
         if let Some(f) = self.module.get_function("fopen") {
-            return Ok(f);
+            return f;
         }
         let ptr_ty = self
             .context
             .i8_type()
             .ptr_type(inkwell::AddressSpace::default());
         let fn_ty = ptr_ty.fn_type(&[ptr_ty.into(), ptr_ty.into()], false);
-        Ok(self.module.add_function("fopen", fn_ty, None))
+        self.module.add_function("fopen", fn_ty, None)
     }
 
-    fn get_fwrite(&self) -> Result<FunctionValue<'ctx>> {
+    fn get_fwrite(&self) -> FunctionValue<'ctx> {
         if let Some(f) = self.module.get_function("fwrite") {
-            return Ok(f);
+            return f;
         }
         let ptr_ty = self
             .context
@@ -5968,19 +6885,19 @@ impl<'ctx, 'a> Codegen<'ctx, 'a> {
             &[ptr_ty.into(), i64_ty.into(), i64_ty.into(), ptr_ty.into()],
             false,
         );
-        Ok(self.module.add_function("fwrite", fn_ty, None))
+        self.module.add_function("fwrite", fn_ty, None)
     }
 
-    fn get_fclose(&self) -> Result<FunctionValue<'ctx>> {
+    fn get_fclose(&self) -> FunctionValue<'ctx> {
         if let Some(f) = self.module.get_function("fclose") {
-            return Ok(f);
+            return f;
         }
         let ptr_ty = self
             .context
             .i8_type()
             .ptr_type(inkwell::AddressSpace::default());
         let fn_ty = self.context.i32_type().fn_type(&[ptr_ty.into()], false);
-        Ok(self.module.add_function("fclose", fn_ty, None))
+        self.module.add_function("fclose", fn_ty, None)
     }
 
     fn emit_native_file_write(
@@ -5991,48 +6908,63 @@ impl<'ctx, 'a> Codegen<'ctx, 'a> {
     ) -> Result<()> {
         let path = function.get_nth_param(0).unwrap().into_pointer_value();
         let content = function.get_nth_param(1).unwrap().into_pointer_value();
-        let fopen = self.get_fopen()?;
-        let strlen = self.get_strlen()?;
-        let fwrite = self.get_fwrite()?;
-        let fclose = self.get_fclose()?;
+        let fopen = self.get_fopen();
+        let strlen = self.get_strlen();
+        let fwrite = self.get_fwrite();
+        let fclose = self.get_fclose();
         let mode_ptr = self
             .builder
-            .build_global_string_ptr(mode, mode_name)?
+            .build_global_string_ptr(mode, mode_name)
+            .expect("LLVM IR builder")
             .as_pointer_value();
         let fp = self
             .builder
-            .build_call(fopen, &[path.into(), mode_ptr.into()], "fp")?
+            .build_call(fopen, &[path.into(), mode_ptr.into()], "fp")
+            .expect("LLVM IR builder")
             .try_as_basic_value()
             .left()
             .unwrap()
             .into_pointer_value();
-        let is_null = self.builder.build_is_null(fp, "fp_is_null")?;
+        let is_null = self
+            .builder
+            .build_is_null(fp, "fp_is_null")
+            .expect("LLVM IR builder");
         let err_bb = self.context.append_basic_block(function, "io_err");
         let ok_bb = self.context.append_basic_block(function, "io_ok");
         self.builder
-            .build_conditional_branch(is_null, err_bb, ok_bb)?;
+            .build_conditional_branch(is_null, err_bb, ok_bb)
+            .expect("LLVM IR builder");
 
         self.builder.position_at_end(err_bb);
         let neg_one = self.context.i32_type().const_int((-1i32) as u64, true);
-        self.builder.build_return(Some(&neg_one))?;
+        self.builder
+            .build_return(Some(&neg_one))
+            .expect("LLVM IR builder");
 
         self.builder.position_at_end(ok_bb);
         let len = self
             .builder
-            .build_call(strlen, &[content.into()], "content_len")?
+            .build_call(strlen, &[content.into()], "content_len")
+            .expect("LLVM IR builder")
             .try_as_basic_value()
             .left()
             .unwrap()
             .into_int_value();
         let one = self.context.i64_type().const_int(1, false);
-        self.builder.build_call(
-            fwrite,
-            &[content.into(), one.into(), len.into(), fp.into()],
-            "written",
-        )?;
-        self.builder.build_call(fclose, &[fp.into()], "closed")?;
+        self.builder
+            .build_call(
+                fwrite,
+                &[content.into(), one.into(), len.into(), fp.into()],
+                "written",
+            )
+            .expect("LLVM IR builder");
+        self.builder
+            .build_call(fclose, &[fp.into()], "closed")
+            .expect("LLVM IR builder");
         let zero = self.context.i32_type().const_zero();
-        self.builder.build_return(Some(&zero))?;
+        self.builder
+            .build_return(Some(&zero))
+            .expect("LLVM IR builder");
         Ok(())
     }
 
@@ -6086,9 +7018,9 @@ impl<'ctx, 'a> Codegen<'ctx, 'a> {
         let i64_ty = self.context.i64_type();
         let ptr_ty = i8_ty.ptr_type(inkwell::AddressSpace::default());
 
-        let fopen = self.get_fopen()?;
-        let fclose = self.get_fclose()?;
-        let malloc = self.get_malloc()?;
+        let fopen = self.get_fopen();
+        let fclose = self.get_fclose();
+        let malloc = self.get_malloc();
         let fseek = self.get_or_declare_c_fn(
             "fseek",
             i32_ty.fn_type(&[ptr_ty.into(), i64_ty.into(), i32_ty.into()], false),
@@ -6104,20 +7036,26 @@ impl<'ctx, 'a> Codegen<'ctx, 'a> {
 
         let mode_rb = self
             .builder
-            .build_global_string_ptr("rb", "mode_rb")?
+            .build_global_string_ptr("rb", "mode_rb")
+            .expect("LLVM IR builder")
             .as_pointer_value();
         let fp = self
             .builder
-            .build_call(fopen, &[path.into(), mode_rb.into()], "fp")?
+            .build_call(fopen, &[path.into(), mode_rb.into()], "fp")
+            .expect("LLVM IR builder")
             .try_as_basic_value()
             .left()
             .unwrap()
             .into_pointer_value();
-        let is_null = self.builder.build_is_null(fp, "fp_null")?;
+        let is_null = self
+            .builder
+            .build_is_null(fp, "fp_null")
+            .expect("LLVM IR builder");
         let err_bb = self.context.append_basic_block(function, "read_err");
         let ok_bb = self.context.append_basic_block(function, "read_ok");
         self.builder
-            .build_conditional_branch(is_null, err_bb, ok_bb)?;
+            .build_conditional_branch(is_null, err_bb, ok_bb)
+            .expect("LLVM IR builder");
 
         let calloc_fn_ty = ptr_ty.fn_type(&[i64_ty.into(), i64_ty.into()], false);
         let calloc = self
@@ -6133,67 +7071,85 @@ impl<'ctx, 'a> Codegen<'ctx, 'a> {
                 calloc,
                 &[one64_init.into(), one64_init.into()],
                 "read_empty",
-            )?
+            )
+            .expect("LLVM IR builder")
             .try_as_basic_value()
             .left()
             .unwrap()
             .into_pointer_value();
-        self.builder.build_return(Some(&empty_err))?;
+        self.builder
+            .build_return(Some(&empty_err))
+            .expect("LLVM IR builder");
 
         self.builder.position_at_end(ok_bb);
         let zero64 = i64_ty.const_zero();
         let seek_end = i32_ty.const_int(2, false);
         let seek_set = i32_ty.const_zero();
         self.builder
-            .build_call(fseek, &[fp.into(), zero64.into(), seek_end.into()], "se")?;
+            .build_call(fseek, &[fp.into(), zero64.into(), seek_end.into()], "se")
+            .expect("LLVM IR builder");
         let size = self
             .builder
-            .build_call(ftell, &[fp.into()], "fsize")?
+            .build_call(ftell, &[fp.into()], "fsize")
+            .expect("LLVM IR builder")
             .try_as_basic_value()
             .left()
             .unwrap()
             .into_int_value();
-        let bad_size =
-            self.builder
-                .build_int_compare(inkwell::IntPredicate::SLT, size, zero64, "bad_size")?;
+        let bad_size = self
+            .builder
+            .build_int_compare(inkwell::IntPredicate::SLT, size, zero64, "bad_size")
+            .expect("LLVM IR builder");
         let size_err_bb = self.context.append_basic_block(function, "read_size_err");
         let alloc_bb = self.context.append_basic_block(function, "read_alloc");
         self.builder
-            .build_conditional_branch(bad_size, size_err_bb, alloc_bb)?;
+            .build_conditional_branch(bad_size, size_err_bb, alloc_bb)
+            .expect("LLVM IR builder");
 
         self.builder.position_at_end(size_err_bb);
         self.builder
-            .build_call(fclose, &[fp.into()], "closed_err")?;
+            .build_call(fclose, &[fp.into()], "closed_err")
+            .expect("LLVM IR builder");
         let empty_size_err = self
             .builder
             .build_call(
                 calloc,
                 &[one64_init.into(), one64_init.into()],
                 "read_size_empty",
-            )?
+            )
+            .expect("LLVM IR builder")
             .try_as_basic_value()
             .left()
             .unwrap()
             .into_pointer_value();
-        self.builder.build_return(Some(&empty_size_err))?;
+        self.builder
+            .build_return(Some(&empty_size_err))
+            .expect("LLVM IR builder");
 
         self.builder.position_at_end(alloc_bb);
         self.builder
-            .build_call(fseek, &[fp.into(), zero64.into(), seek_set.into()], "ss")?;
+            .build_call(fseek, &[fp.into(), zero64.into(), seek_set.into()], "ss")
+            .expect("LLVM IR builder");
         let alloc_sz = self
             .builder
-            .build_int_add(size, i64_ty.const_int(1, false), "alloc_sz")?;
+            .build_int_add(size, i64_ty.const_int(1, false), "alloc_sz")
+            .expect("LLVM IR builder");
         let buf = self
             .builder
-            .build_call(malloc, &[alloc_sz.into()], "buf")?
+            .build_call(malloc, &[alloc_sz.into()], "buf")
+            .expect("LLVM IR builder")
             .try_as_basic_value()
             .left()
             .unwrap()
             .into_pointer_value();
-        let buf_null = self.builder.build_is_null(buf, "buf_null")?;
+        let buf_null = self
+            .builder
+            .build_is_null(buf, "buf_null")
+            .expect("LLVM IR builder");
         let read_ok_bb = self.context.append_basic_block(function, "read_do");
         self.builder
-            .build_conditional_branch(buf_null, size_err_bb, read_ok_bb)?;
+            .build_conditional_branch(buf_null, size_err_bb, read_ok_bb)
+            .expect("LLVM IR builder");
         self.builder.position_at_end(read_ok_bb);
         let one64 = i64_ty.const_int(1, false);
         let nread = self
@@ -6202,18 +7158,26 @@ impl<'ctx, 'a> Codegen<'ctx, 'a> {
                 fread,
                 &[buf.into(), one64.into(), size.into(), fp.into()],
                 "nread",
-            )?
+            )
+            .expect("LLVM IR builder")
             .try_as_basic_value()
             .left()
             .unwrap()
             .into_int_value();
         let nul_ptr = unsafe {
             self.builder
-                .build_in_bounds_gep(i8_ty, buf, &[nread], "nul")?
+                .build_in_bounds_gep(i8_ty, buf, &[nread], "nul")
+                .expect("LLVM IR builder")
         };
-        self.builder.build_store(nul_ptr, i8_ty.const_zero())?;
-        self.builder.build_call(fclose, &[fp.into()], "closed")?;
-        self.builder.build_return(Some(&buf))?;
+        self.builder
+            .build_store(nul_ptr, i8_ty.const_zero())
+            .expect("LLVM IR builder");
+        self.builder
+            .build_call(fclose, &[fp.into()], "closed")
+            .expect("LLVM IR builder");
+        self.builder
+            .build_return(Some(&buf))
+            .expect("LLVM IR builder");
         Ok(())
     }
 
@@ -6609,44 +7573,44 @@ impl<'ctx, 'a> Codegen<'ctx, 'a> {
                 None => {
                     let main_fn = execution_engine
                         .get_function::<unsafe extern "C" fn()>("_iz_main")
-                        .map_err(|e| anyhow!("LLVM JIT Error: {}", e))?;
+                        .map_err(jit_lookup_err)?;
                     main_fn.call();
                     0
                 }
                 Some(1) => {
                     let main_fn = execution_engine
                         .get_function::<unsafe extern "C" fn() -> u8>("_iz_main")
-                        .map_err(|e| anyhow!("LLVM JIT Error: {}", e))?;
+                        .map_err(jit_lookup_err)?;
                     (main_fn.call() & 1) as i32
                 }
                 Some(8) => {
                     let main_fn = execution_engine
                         .get_function::<unsafe extern "C" fn() -> i8>("_iz_main")
-                        .map_err(|e| anyhow!("LLVM JIT Error: {}", e))?;
+                        .map_err(jit_lookup_err)?;
                     main_fn.call() as i32
                 }
                 Some(16) => {
                     let main_fn = execution_engine
                         .get_function::<unsafe extern "C" fn() -> i16>("_iz_main")
-                        .map_err(|e| anyhow!("LLVM JIT Error: {}", e))?;
+                        .map_err(jit_lookup_err)?;
                     main_fn.call() as i32
                 }
                 Some(64) => {
                     let main_fn = execution_engine
                         .get_function::<unsafe extern "C" fn() -> i64>("_iz_main")
-                        .map_err(|e| anyhow!("LLVM JIT Error: {}", e))?;
+                        .map_err(jit_lookup_err)?;
                     main_fn.call() as i32
                 }
                 Some(128) => {
                     let main_fn = execution_engine
                         .get_function::<unsafe extern "C" fn() -> i128>("_iz_main")
-                        .map_err(|e| anyhow!("LLVM JIT Error: {}", e))?;
+                        .map_err(jit_lookup_err)?;
                     main_fn.call() as i32
                 }
                 Some(_) => {
                     let main_fn = execution_engine
                         .get_function::<unsafe extern "C" fn() -> i32>("_iz_main")
-                        .map_err(|e| anyhow!("LLVM JIT Error: {}", e))?;
+                        .map_err(jit_lookup_err)?;
                     main_fn.call()
                 }
             };
@@ -6860,12 +7824,7 @@ impl<'ctx, 'a> Codegen<'ctx, 'a> {
                                 error: None,
                             }
                         }
-                        Err(e) => JitTestOutcome {
-                            name: name.clone(),
-                            passed: false,
-                            exit_code: -1,
-                            error: Some(format!("LLVM JIT Error: {}", e)),
-                        },
+                        Err(e) => jit_test_error(name, e),
                     },
                     Some(inkwell::types::BasicTypeEnum::IntType(it)) => {
                         let bw = it.get_bit_width();
@@ -6886,12 +7845,7 @@ impl<'ctx, 'a> Codegen<'ctx, 'a> {
                                         },
                                     }
                                 }
-                                Err(e) => JitTestOutcome {
-                                    name: name.clone(),
-                                    passed: false,
-                                    exit_code: -1,
-                                    error: Some(format!("LLVM JIT Error: {}", e)),
-                                },
+                                Err(e) => jit_test_error(name, e),
                             },
                             8 => match execution_engine
                                 .get_function::<unsafe extern "C" fn() -> i8>(&sym)
@@ -6905,12 +7859,7 @@ impl<'ctx, 'a> Codegen<'ctx, 'a> {
                                         error: None,
                                     }
                                 }
-                                Err(e) => JitTestOutcome {
-                                    name: name.clone(),
-                                    passed: false,
-                                    exit_code: -1,
-                                    error: Some(format!("LLVM JIT Error: {}", e)),
-                                },
+                                Err(e) => jit_test_error(name, e),
                             },
                             16 => match execution_engine
                                 .get_function::<unsafe extern "C" fn() -> i16>(&sym)
@@ -6924,12 +7873,7 @@ impl<'ctx, 'a> Codegen<'ctx, 'a> {
                                         error: None,
                                     }
                                 }
-                                Err(e) => JitTestOutcome {
-                                    name: name.clone(),
-                                    passed: false,
-                                    exit_code: -1,
-                                    error: Some(format!("LLVM JIT Error: {}", e)),
-                                },
+                                Err(e) => jit_test_error(name, e),
                             },
                             32 => match execution_engine
                                 .get_function::<unsafe extern "C" fn() -> i32>(&sym)
@@ -6943,12 +7887,7 @@ impl<'ctx, 'a> Codegen<'ctx, 'a> {
                                         error: None,
                                     }
                                 }
-                                Err(e) => JitTestOutcome {
-                                    name: name.clone(),
-                                    passed: false,
-                                    exit_code: -1,
-                                    error: Some(format!("LLVM JIT Error: {}", e)),
-                                },
+                                Err(e) => jit_test_error(name, e),
                             },
                             64 => match execution_engine
                                 .get_function::<unsafe extern "C" fn() -> i64>(&sym)
@@ -6970,12 +7909,7 @@ impl<'ctx, 'a> Codegen<'ctx, 'a> {
                                         error: None,
                                     }
                                 }
-                                Err(e) => JitTestOutcome {
-                                    name: name.clone(),
-                                    passed: false,
-                                    exit_code: -1,
-                                    error: Some(format!("LLVM JIT Error: {}", e)),
-                                },
+                                Err(e) => jit_test_error(name, e),
                             },
                             128 => match execution_engine
                                 .get_function::<unsafe extern "C" fn() -> i128>(&sym)
@@ -6997,12 +7931,7 @@ impl<'ctx, 'a> Codegen<'ctx, 'a> {
                                         error: None,
                                     }
                                 }
-                                Err(e) => JitTestOutcome {
-                                    name: name.clone(),
-                                    passed: false,
-                                    exit_code: -1,
-                                    error: Some(format!("LLVM JIT Error: {}", e)),
-                                },
+                                Err(e) => jit_test_error(name, e),
                             },
                             other => JitTestOutcome {
                                 name: name.clone(),
@@ -7052,9 +7981,15 @@ impl<'ctx, 'a> Codegen<'ctx, 'a> {
         let (g_argc, g_argv) = self.get_or_declare_aot_arg_globals();
         let argc_param = c_main.get_nth_param(0).unwrap().into_int_value();
         let argv_param = c_main.get_nth_param(1).unwrap().into_pointer_value();
-        builder.build_store(g_argc.as_pointer_value(), argc_param)?;
-        builder.build_store(g_argv.as_pointer_value(), argv_param)?;
-        let call = builder.build_call(iz_main, &[], "iz_main_ret")?;
+        builder
+            .build_store(g_argc.as_pointer_value(), argc_param)
+            .expect("LLVM IR builder");
+        builder
+            .build_store(g_argv.as_pointer_value(), argv_param)
+            .expect("LLVM IR builder");
+        let call = builder
+            .build_call(iz_main, &[], "iz_main_ret")
+            .expect("LLVM IR builder");
         let ret_val = match call.try_as_basic_value().left() {
             Some(val) if val.is_int_value() => {
                 let int_val = val.into_int_value();
@@ -7062,14 +7997,20 @@ impl<'ctx, 'a> Codegen<'ctx, 'a> {
                 if bw == 32 {
                     int_val
                 } else if bw < 32 {
-                    builder.build_int_z_extend(int_val, i32_ty, "ret_i32")?
+                    builder
+                        .build_int_z_extend(int_val, i32_ty, "ret_i32")
+                        .expect("LLVM IR builder")
                 } else {
-                    builder.build_int_truncate(int_val, i32_ty, "ret_i32")?
+                    builder
+                        .build_int_truncate(int_val, i32_ty, "ret_i32")
+                        .expect("LLVM IR builder")
                 }
             }
             _ => i32_ty.const_zero(),
         };
-        builder.build_return(Some(&ret_val))?;
+        builder
+            .build_return(Some(&ret_val))
+            .expect("LLVM IR builder");
         self.materialize_aot_shape_runtime()?;
         self.materialize_aot_zone_runtime()?;
         for f in self.module.get_functions() {
@@ -7116,11 +8057,15 @@ impl<'ctx, 'a> Codegen<'ctx, 'a> {
                 let b = self.context.create_builder();
                 b.position_at_end(entry);
                 let cur = b
-                    .build_load(i32_ty, g_depth.as_pointer_value(), "zd")?
+                    .build_load(i32_ty, g_depth.as_pointer_value(), "zd")
+                    .expect("LLVM IR builder")
                     .into_int_value();
-                let next = b.build_int_add(cur, i32_ty.const_int(1, false), "zd_inc")?;
-                b.build_store(g_depth.as_pointer_value(), next)?;
-                b.build_return(None)?;
+                let next = b
+                    .build_int_add(cur, i32_ty.const_int(1, false), "zd_inc")
+                    .expect("LLVM IR builder");
+                b.build_store(g_depth.as_pointer_value(), next)
+                    .expect("LLVM IR builder");
+                b.build_return(None).expect("LLVM IR builder");
             }
         }
         if needs_exit {
@@ -7129,14 +8074,21 @@ impl<'ctx, 'a> Codegen<'ctx, 'a> {
                 let b = self.context.create_builder();
                 b.position_at_end(entry);
                 let cur = b
-                    .build_load(i32_ty, g_depth.as_pointer_value(), "zd")?
+                    .build_load(i32_ty, g_depth.as_pointer_value(), "zd")
+                    .expect("LLVM IR builder")
                     .into_int_value();
-                let is_pos =
-                    b.build_int_compare(IntPredicate::SGT, cur, i32_ty.const_zero(), "zd_pos")?;
-                let dec = b.build_int_sub(cur, i32_ty.const_int(1, false), "zd_dec")?;
-                let next = b.build_select(is_pos, dec, i32_ty.const_zero(), "zd_clamped")?;
-                b.build_store(g_depth.as_pointer_value(), next)?;
-                b.build_return(None)?;
+                let is_pos = b
+                    .build_int_compare(IntPredicate::SGT, cur, i32_ty.const_zero(), "zd_pos")
+                    .expect("LLVM IR builder");
+                let dec = b
+                    .build_int_sub(cur, i32_ty.const_int(1, false), "zd_dec")
+                    .expect("LLVM IR builder");
+                let next = b
+                    .build_select(is_pos, dec, i32_ty.const_zero(), "zd_clamped")
+                    .expect("LLVM IR builder");
+                b.build_store(g_depth.as_pointer_value(), next)
+                    .expect("LLVM IR builder");
+                b.build_return(None).expect("LLVM IR builder");
             }
         }
         if needs_depth {
@@ -7144,8 +8096,10 @@ impl<'ctx, 'a> Codegen<'ctx, 'a> {
                 let entry = self.context.append_basic_block(f, "entry");
                 let b = self.context.create_builder();
                 b.position_at_end(entry);
-                let cur = b.build_load(i32_ty, g_depth.as_pointer_value(), "zd")?;
-                b.build_return(Some(&cur))?;
+                let cur = b
+                    .build_load(i32_ty, g_depth.as_pointer_value(), "zd")
+                    .expect("LLVM IR builder");
+                b.build_return(Some(&cur)).expect("LLVM IR builder");
             }
         }
         Ok(())
@@ -7206,52 +8160,73 @@ impl<'ctx, 'a> Codegen<'ctx, 'a> {
             b.position_at_end(bb);
             let count = f.get_nth_param(0).unwrap().into_int_value();
             let h = b
-                .build_load(i32_ty, g_next_handle.as_pointer_value(), "h")?
+                .build_load(i32_ty, g_next_handle.as_pointer_value(), "h")
+                .expect("LLVM IR builder")
                 .into_int_value();
             let off = b
-                .build_load(i32_ty, g_next_off.as_pointer_value(), "off")?
+                .build_load(i32_ty, g_next_off.as_pointer_value(), "off")
+                .expect("LLVM IR builder")
                 .into_int_value();
-            let h_ok = b.build_int_compare(
-                inkwell::IntPredicate::ULT,
-                h,
-                i32_ty.const_int(8192, false),
-                "h_ok",
-            )?;
-            let count_ok = b.build_int_compare(
-                inkwell::IntPredicate::SGE,
-                count,
-                i32_ty.const_zero(),
-                "cnt_ok",
-            )?;
-            let off_next = b.build_int_add(off, count, "off_next")?;
-            let data_ok = b.build_int_compare(
-                inkwell::IntPredicate::ULE,
-                off_next,
-                i32_ty.const_int(65536, false),
-                "data_ok",
-            )?;
-            let ok_1 = b.build_and(h_ok, count_ok, "ok1")?;
-            let ok_all = b.build_and(ok_1, data_ok, "ok_all")?;
+            let h_ok = b
+                .build_int_compare(
+                    inkwell::IntPredicate::ULT,
+                    h,
+                    i32_ty.const_int(8192, false),
+                    "h_ok",
+                )
+                .expect("LLVM IR builder");
+            let count_ok = b
+                .build_int_compare(
+                    inkwell::IntPredicate::SGE,
+                    count,
+                    i32_ty.const_zero(),
+                    "cnt_ok",
+                )
+                .expect("LLVM IR builder");
+            let off_next = b
+                .build_int_add(off, count, "off_next")
+                .expect("LLVM IR builder");
+            let data_ok = b
+                .build_int_compare(
+                    inkwell::IntPredicate::ULE,
+                    off_next,
+                    i32_ty.const_int(65536, false),
+                    "data_ok",
+                )
+                .expect("LLVM IR builder");
+            let ok_1 = b.build_and(h_ok, count_ok, "ok1").expect("LLVM IR builder");
+            let ok_all = b
+                .build_and(ok_1, data_ok, "ok_all")
+                .expect("LLVM IR builder");
             let ok_bb = self.context.append_basic_block(f, "alloc_ok");
             let oob_bb = self.context.append_basic_block(f, "alloc_oob");
-            b.build_conditional_branch(ok_all, ok_bb, oob_bb)?;
+            b.build_conditional_branch(ok_all, ok_bb, oob_bb)
+                .expect("LLVM IR builder");
             b.position_at_end(oob_bb);
-            b.build_return(Some(&i32_ty.const_zero()))?;
+            b.build_return(Some(&i32_ty.const_zero()))
+                .expect("LLVM IR builder");
             b.position_at_end(ok_bb);
-            let h_next = b.build_int_add(h, i32_ty.const_int(1, false), "h_next")?;
-            b.build_store(g_next_handle.as_pointer_value(), h_next)?;
-            b.build_store(g_next_off.as_pointer_value(), off_next)?;
-            let h64 = b.build_int_z_extend(h, i64_ty, "h64")?;
+            let h_next = b
+                .build_int_add(h, i32_ty.const_int(1, false), "h_next")
+                .expect("LLVM IR builder");
+            b.build_store(g_next_handle.as_pointer_value(), h_next)
+                .expect("LLVM IR builder");
+            b.build_store(g_next_off.as_pointer_value(), off_next)
+                .expect("LLVM IR builder");
+            let h64 = b
+                .build_int_z_extend(h, i64_ty, "h64")
+                .expect("LLVM IR builder");
             let off_ptr = unsafe {
                 b.build_in_bounds_gep(
                     offs_arr_ty,
                     g_offs.as_pointer_value(),
                     &[zero64, h64],
                     "off_ptr",
-                )?
+                )
+                .expect("LLVM IR builder")
             };
-            b.build_store(off_ptr, off)?;
-            b.build_return(Some(&h))?;
+            b.build_store(off_ptr, off).expect("LLVM IR builder");
+            b.build_return(Some(&h)).expect("LLVM IR builder");
         }
 
         if needs_set {
@@ -7265,68 +8240,95 @@ impl<'ctx, 'a> Codegen<'ctx, 'a> {
             let handle_ptr = f.get_nth_param(0).unwrap().into_pointer_value();
             let idx = f.get_nth_param(1).unwrap().into_int_value();
             let val = f.get_nth_param(2).unwrap().into_int_value();
-            let ptr_null = b.build_is_null(handle_ptr, "ptr_null")?;
-            let idx_neg = b.build_int_compare(
-                inkwell::IntPredicate::SLT,
-                idx,
-                i32_ty.const_zero(),
-                "idx_neg",
-            )?;
-            let bad0 = b.build_or(ptr_null, idx_neg, "bad0")?;
-            b.build_conditional_branch(bad0, oob_bb, load_h_bb)?;
+            let ptr_null = b
+                .build_is_null(handle_ptr, "ptr_null")
+                .expect("LLVM IR builder");
+            let idx_neg = b
+                .build_int_compare(
+                    inkwell::IntPredicate::SLT,
+                    idx,
+                    i32_ty.const_zero(),
+                    "idx_neg",
+                )
+                .expect("LLVM IR builder");
+            let bad0 = b
+                .build_or(ptr_null, idx_neg, "bad0")
+                .expect("LLVM IR builder");
+            b.build_conditional_branch(bad0, oob_bb, load_h_bb)
+                .expect("LLVM IR builder");
 
             b.position_at_end(load_h_bb);
-            let h = b.build_load(i32_ty, handle_ptr, "h")?.into_int_value();
-            let h_ge1 = b.build_int_compare(
-                inkwell::IntPredicate::SGE,
-                h,
-                i32_ty.const_int(1, false),
-                "h_ge1",
-            )?;
-            let h_lt = b.build_int_compare(
-                inkwell::IntPredicate::SLT,
-                h,
-                i32_ty.const_int(8192, false),
-                "h_lt",
-            )?;
-            let h_ok = b.build_and(h_ge1, h_lt, "h_ok")?;
-            b.build_conditional_branch(h_ok, load_base_bb, oob_bb)?;
+            let h = b
+                .build_load(i32_ty, handle_ptr, "h")
+                .expect("LLVM IR builder")
+                .into_int_value();
+            let h_ge1 = b
+                .build_int_compare(
+                    inkwell::IntPredicate::SGE,
+                    h,
+                    i32_ty.const_int(1, false),
+                    "h_ge1",
+                )
+                .expect("LLVM IR builder");
+            let h_lt = b
+                .build_int_compare(
+                    inkwell::IntPredicate::SLT,
+                    h,
+                    i32_ty.const_int(8192, false),
+                    "h_lt",
+                )
+                .expect("LLVM IR builder");
+            let h_ok = b.build_and(h_ge1, h_lt, "h_ok").expect("LLVM IR builder");
+            b.build_conditional_branch(h_ok, load_base_bb, oob_bb)
+                .expect("LLVM IR builder");
 
             b.position_at_end(load_base_bb);
-            let h64 = b.build_int_z_extend(h, i64_ty, "h64")?;
+            let h64 = b
+                .build_int_z_extend(h, i64_ty, "h64")
+                .expect("LLVM IR builder");
             let off_ptr = unsafe {
                 b.build_in_bounds_gep(
                     offs_arr_ty,
                     g_offs.as_pointer_value(),
                     &[zero64, h64],
                     "off_ptr",
-                )?
+                )
+                .expect("LLVM IR builder")
             };
-            let base = b.build_load(i32_ty, off_ptr, "base")?.into_int_value();
-            let slot = b.build_int_add(base, idx, "slot")?;
-            let slot_ok = b.build_int_compare(
-                inkwell::IntPredicate::ULT,
-                slot,
-                i32_ty.const_int(65536, false),
-                "slot_ok",
-            )?;
-            b.build_conditional_branch(slot_ok, store_bb, oob_bb)?;
+            let base = b
+                .build_load(i32_ty, off_ptr, "base")
+                .expect("LLVM IR builder")
+                .into_int_value();
+            let slot = b.build_int_add(base, idx, "slot").expect("LLVM IR builder");
+            let slot_ok = b
+                .build_int_compare(
+                    inkwell::IntPredicate::ULT,
+                    slot,
+                    i32_ty.const_int(65536, false),
+                    "slot_ok",
+                )
+                .expect("LLVM IR builder");
+            b.build_conditional_branch(slot_ok, store_bb, oob_bb)
+                .expect("LLVM IR builder");
 
             b.position_at_end(store_bb);
-            let slot64 = b.build_int_z_extend(slot, i64_ty, "slot64")?;
+            let slot64 = b
+                .build_int_z_extend(slot, i64_ty, "slot64")
+                .expect("LLVM IR builder");
             let val_ptr = unsafe {
                 b.build_in_bounds_gep(
                     data_arr_ty,
                     g_data.as_pointer_value(),
                     &[zero64, slot64],
                     "val_ptr",
-                )?
+                )
+                .expect("LLVM IR builder")
             };
-            b.build_store(val_ptr, val)?;
-            b.build_return(None)?;
+            b.build_store(val_ptr, val).expect("LLVM IR builder");
+            b.build_return(None).expect("LLVM IR builder");
 
             b.position_at_end(oob_bb);
-            b.build_return(None)?;
+            b.build_return(None).expect("LLVM IR builder");
         }
 
         if needs_get {
@@ -7339,68 +8341,97 @@ impl<'ctx, 'a> Codegen<'ctx, 'a> {
             b.position_at_end(bb);
             let handle_ptr = f.get_nth_param(0).unwrap().into_pointer_value();
             let idx = f.get_nth_param(1).unwrap().into_int_value();
-            let ptr_null = b.build_is_null(handle_ptr, "ptr_null")?;
-            let idx_neg = b.build_int_compare(
-                inkwell::IntPredicate::SLT,
-                idx,
-                i32_ty.const_zero(),
-                "idx_neg",
-            )?;
-            let bad0 = b.build_or(ptr_null, idx_neg, "bad0")?;
-            b.build_conditional_branch(bad0, oob_bb, load_h_bb)?;
+            let ptr_null = b
+                .build_is_null(handle_ptr, "ptr_null")
+                .expect("LLVM IR builder");
+            let idx_neg = b
+                .build_int_compare(
+                    inkwell::IntPredicate::SLT,
+                    idx,
+                    i32_ty.const_zero(),
+                    "idx_neg",
+                )
+                .expect("LLVM IR builder");
+            let bad0 = b
+                .build_or(ptr_null, idx_neg, "bad0")
+                .expect("LLVM IR builder");
+            b.build_conditional_branch(bad0, oob_bb, load_h_bb)
+                .expect("LLVM IR builder");
 
             b.position_at_end(load_h_bb);
-            let h = b.build_load(i32_ty, handle_ptr, "h")?.into_int_value();
-            let h_ge1 = b.build_int_compare(
-                inkwell::IntPredicate::SGE,
-                h,
-                i32_ty.const_int(1, false),
-                "h_ge1",
-            )?;
-            let h_lt = b.build_int_compare(
-                inkwell::IntPredicate::SLT,
-                h,
-                i32_ty.const_int(8192, false),
-                "h_lt",
-            )?;
-            let h_ok = b.build_and(h_ge1, h_lt, "h_ok")?;
-            b.build_conditional_branch(h_ok, load_base_bb, oob_bb)?;
+            let h = b
+                .build_load(i32_ty, handle_ptr, "h")
+                .expect("LLVM IR builder")
+                .into_int_value();
+            let h_ge1 = b
+                .build_int_compare(
+                    inkwell::IntPredicate::SGE,
+                    h,
+                    i32_ty.const_int(1, false),
+                    "h_ge1",
+                )
+                .expect("LLVM IR builder");
+            let h_lt = b
+                .build_int_compare(
+                    inkwell::IntPredicate::SLT,
+                    h,
+                    i32_ty.const_int(8192, false),
+                    "h_lt",
+                )
+                .expect("LLVM IR builder");
+            let h_ok = b.build_and(h_ge1, h_lt, "h_ok").expect("LLVM IR builder");
+            b.build_conditional_branch(h_ok, load_base_bb, oob_bb)
+                .expect("LLVM IR builder");
 
             b.position_at_end(load_base_bb);
-            let h64 = b.build_int_z_extend(h, i64_ty, "h64")?;
+            let h64 = b
+                .build_int_z_extend(h, i64_ty, "h64")
+                .expect("LLVM IR builder");
             let off_ptr = unsafe {
                 b.build_in_bounds_gep(
                     offs_arr_ty,
                     g_offs.as_pointer_value(),
                     &[zero64, h64],
                     "off_ptr",
-                )?
+                )
+                .expect("LLVM IR builder")
             };
-            let base = b.build_load(i32_ty, off_ptr, "base")?.into_int_value();
-            let slot = b.build_int_add(base, idx, "slot")?;
-            let slot_ok = b.build_int_compare(
-                inkwell::IntPredicate::ULT,
-                slot,
-                i32_ty.const_int(65536, false),
-                "slot_ok",
-            )?;
-            b.build_conditional_branch(slot_ok, load_val_bb, oob_bb)?;
+            let base = b
+                .build_load(i32_ty, off_ptr, "base")
+                .expect("LLVM IR builder")
+                .into_int_value();
+            let slot = b.build_int_add(base, idx, "slot").expect("LLVM IR builder");
+            let slot_ok = b
+                .build_int_compare(
+                    inkwell::IntPredicate::ULT,
+                    slot,
+                    i32_ty.const_int(65536, false),
+                    "slot_ok",
+                )
+                .expect("LLVM IR builder");
+            b.build_conditional_branch(slot_ok, load_val_bb, oob_bb)
+                .expect("LLVM IR builder");
 
             b.position_at_end(load_val_bb);
-            let slot64 = b.build_int_z_extend(slot, i64_ty, "slot64")?;
+            let slot64 = b
+                .build_int_z_extend(slot, i64_ty, "slot64")
+                .expect("LLVM IR builder");
             let val_ptr = unsafe {
                 b.build_in_bounds_gep(
                     data_arr_ty,
                     g_data.as_pointer_value(),
                     &[zero64, slot64],
                     "val_ptr",
-                )?
+                )
+                .expect("LLVM IR builder")
             };
-            let val = b.build_load(i64_ty, val_ptr, "val")?;
-            b.build_return(Some(&val))?;
+            let val = b
+                .build_load(i64_ty, val_ptr, "val")
+                .expect("LLVM IR builder");
+            b.build_return(Some(&val)).expect("LLVM IR builder");
 
             b.position_at_end(oob_bb);
-            b.build_return(Some(&zero64))?;
+            b.build_return(Some(&zero64)).expect("LLVM IR builder");
         }
 
         Ok(())
@@ -7567,6 +8598,7 @@ impl<'ctx, 'a> Codegen<'ctx, 'a> {
     }
 }
 
+#[cfg_attr(coverage_nightly, coverage(off))]
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -8182,141 +9214,141 @@ mod tests {
         assert!(ir.contains("call double @llvm.floor.f64(double %0)"));
 
         // Repeated lookups should return existing declarations.
-        let printf1 = codegen.get_printf()?;
-        let printf2 = codegen.get_printf()?;
+        let printf1 = codegen.get_printf();
+        let printf2 = codegen.get_printf();
         assert_eq!(
             printf1.as_global_value().as_pointer_value(),
             printf2.as_global_value().as_pointer_value()
         );
 
-        let malloc1 = codegen.get_malloc()?;
-        let malloc2 = codegen.get_malloc()?;
+        let malloc1 = codegen.get_malloc();
+        let malloc2 = codegen.get_malloc();
         assert_eq!(
             malloc1.as_global_value().as_pointer_value(),
             malloc2.as_global_value().as_pointer_value()
         );
 
-        let snprintf1 = codegen.get_snprintf()?;
-        let snprintf2 = codegen.get_snprintf()?;
+        let snprintf1 = codegen.get_snprintf();
+        let snprintf2 = codegen.get_snprintf();
         assert_eq!(
             snprintf1.as_global_value().as_pointer_value(),
             snprintf2.as_global_value().as_pointer_value()
         );
 
-        let strlen1 = codegen.get_strlen()?;
-        let strlen2 = codegen.get_strlen()?;
+        let strlen1 = codegen.get_strlen();
+        let strlen2 = codegen.get_strlen();
         assert_eq!(
             strlen1.as_global_value().as_pointer_value(),
             strlen2.as_global_value().as_pointer_value()
         );
 
-        let write1 = codegen.get_write()?;
-        let write2 = codegen.get_write()?;
+        let write1 = codegen.get_write();
+        let write2 = codegen.get_write();
         assert_eq!(
             write1.as_global_value().as_pointer_value(),
             write2.as_global_value().as_pointer_value()
         );
 
-        let rt_read_stdin1 = codegen.get_izel_io_read_stdin()?;
-        let rt_read_stdin2 = codegen.get_izel_io_read_stdin()?;
+        let rt_read_stdin1 = codegen.get_izel_io_read_stdin();
+        let rt_read_stdin2 = codegen.get_izel_io_read_stdin();
         assert_eq!(
             rt_read_stdin1.as_global_value().as_pointer_value(),
             rt_read_stdin2.as_global_value().as_pointer_value()
         );
 
-        let rt_read_file1 = codegen.get_izel_io_read_file()?;
-        let rt_read_file2 = codegen.get_izel_io_read_file()?;
+        let rt_read_file1 = codegen.get_izel_io_read_file();
+        let rt_read_file2 = codegen.get_izel_io_read_file();
         assert_eq!(
             rt_read_file1.as_global_value().as_pointer_value(),
             rt_read_file2.as_global_value().as_pointer_value()
         );
 
-        let rt_write_file1 = codegen.get_izel_io_write_file()?;
-        let rt_write_file2 = codegen.get_izel_io_write_file()?;
+        let rt_write_file1 = codegen.get_izel_io_write_file();
+        let rt_write_file2 = codegen.get_izel_io_write_file();
         assert_eq!(
             rt_write_file1.as_global_value().as_pointer_value(),
             rt_write_file2.as_global_value().as_pointer_value()
         );
 
-        let rt_append_file1 = codegen.get_izel_io_append_file()?;
-        let rt_append_file2 = codegen.get_izel_io_append_file()?;
+        let rt_append_file1 = codegen.get_izel_io_append_file();
+        let rt_append_file2 = codegen.get_izel_io_append_file();
         assert_eq!(
             rt_append_file1.as_global_value().as_pointer_value(),
             rt_append_file2.as_global_value().as_pointer_value()
         );
 
-        let rt_remove_file1 = codegen.get_izel_io_remove_file()?;
-        let rt_remove_file2 = codegen.get_izel_io_remove_file()?;
+        let rt_remove_file1 = codegen.get_izel_io_remove_file();
+        let rt_remove_file2 = codegen.get_izel_io_remove_file();
         assert_eq!(
             rt_remove_file1.as_global_value().as_pointer_value(),
             rt_remove_file2.as_global_value().as_pointer_value()
         );
 
-        let rt_exists1 = codegen.get_izel_io_file_exists()?;
-        let rt_exists2 = codegen.get_izel_io_file_exists()?;
+        let rt_exists1 = codegen.get_izel_io_file_exists();
+        let rt_exists2 = codegen.get_izel_io_file_exists();
         assert_eq!(
             rt_exists1.as_global_value().as_pointer_value(),
             rt_exists2.as_global_value().as_pointer_value()
         );
 
-        let rt_list_dir1 = codegen.get_izel_io_list_dir()?;
-        let rt_list_dir2 = codegen.get_izel_io_list_dir()?;
+        let rt_list_dir1 = codegen.get_izel_io_list_dir();
+        let rt_list_dir2 = codegen.get_izel_io_list_dir();
         assert_eq!(
             rt_list_dir1.as_global_value().as_pointer_value(),
             rt_list_dir2.as_global_value().as_pointer_value()
         );
 
-        let rt_list_dir_structured1 = codegen.get_izel_io_list_dir_structured()?;
-        let rt_list_dir_structured2 = codegen.get_izel_io_list_dir_structured()?;
+        let rt_list_dir_structured1 = codegen.get_izel_io_list_dir_structured();
+        let rt_list_dir_structured2 = codegen.get_izel_io_list_dir_structured();
         assert_eq!(
             rt_list_dir_structured1.as_global_value().as_pointer_value(),
             rt_list_dir_structured2.as_global_value().as_pointer_value()
         );
 
-        let rt_read_bytes_hex1 = codegen.get_izel_io_read_file_bytes_hex()?;
-        let rt_read_bytes_hex2 = codegen.get_izel_io_read_file_bytes_hex()?;
+        let rt_read_bytes_hex1 = codegen.get_izel_io_read_file_bytes_hex();
+        let rt_read_bytes_hex2 = codegen.get_izel_io_read_file_bytes_hex();
         assert_eq!(
             rt_read_bytes_hex1.as_global_value().as_pointer_value(),
             rt_read_bytes_hex2.as_global_value().as_pointer_value()
         );
 
-        let rt_write_bytes_hex1 = codegen.get_izel_io_write_file_bytes_hex()?;
-        let rt_write_bytes_hex2 = codegen.get_izel_io_write_file_bytes_hex()?;
+        let rt_write_bytes_hex1 = codegen.get_izel_io_write_file_bytes_hex();
+        let rt_write_bytes_hex2 = codegen.get_izel_io_write_file_bytes_hex();
         assert_eq!(
             rt_write_bytes_hex1.as_global_value().as_pointer_value(),
             rt_write_bytes_hex2.as_global_value().as_pointer_value()
         );
 
-        let rt_read_stdin_int1 = codegen.get_izel_io_read_stdin_int()?;
-        let rt_read_stdin_int2 = codegen.get_izel_io_read_stdin_int()?;
+        let rt_read_stdin_int1 = codegen.get_izel_io_read_stdin_int();
+        let rt_read_stdin_int2 = codegen.get_izel_io_read_stdin_int();
         assert_eq!(
             rt_read_stdin_int1.as_global_value().as_pointer_value(),
             rt_read_stdin_int2.as_global_value().as_pointer_value()
         );
 
-        let rt_read_stdin_float1 = codegen.get_izel_io_read_stdin_float()?;
-        let rt_read_stdin_float2 = codegen.get_izel_io_read_stdin_float()?;
+        let rt_read_stdin_float1 = codegen.get_izel_io_read_stdin_float();
+        let rt_read_stdin_float2 = codegen.get_izel_io_read_stdin_float();
         assert_eq!(
             rt_read_stdin_float1.as_global_value().as_pointer_value(),
             rt_read_stdin_float2.as_global_value().as_pointer_value()
         );
 
-        let rt_last_status1 = codegen.get_izel_io_last_status()?;
-        let rt_last_status2 = codegen.get_izel_io_last_status()?;
+        let rt_last_status1 = codegen.get_izel_io_last_status();
+        let rt_last_status2 = codegen.get_izel_io_last_status();
         assert_eq!(
             rt_last_status1.as_global_value().as_pointer_value(),
             rt_last_status2.as_global_value().as_pointer_value()
         );
 
-        let rt_last_error_kind1 = codegen.get_izel_io_last_error_kind()?;
-        let rt_last_error_kind2 = codegen.get_izel_io_last_error_kind()?;
+        let rt_last_error_kind1 = codegen.get_izel_io_last_error_kind();
+        let rt_last_error_kind2 = codegen.get_izel_io_last_error_kind();
         assert_eq!(
             rt_last_error_kind1.as_global_value().as_pointer_value(),
             rt_last_error_kind2.as_global_value().as_pointer_value()
         );
 
-        let free1 = codegen.get_free()?;
-        let free2 = codegen.get_free()?;
+        let free1 = codegen.get_free();
+        let free2 = codegen.get_free();
         assert_eq!(
             free1.as_global_value().as_pointer_value(),
             free2.as_global_value().as_pointer_value()
@@ -9158,7 +10190,7 @@ mod tests {
         let null_bb = context.append_basic_block(func, "null_ptr");
         codegen.builder.position_at_end(entry);
 
-        let malloc_fn = codegen.get_malloc()?;
+        let malloc_fn = codegen.get_malloc();
         let size = i64_ty.const_int(8, false);
         let alloc_ptr = codegen
             .builder
@@ -10779,14 +11811,14 @@ mod tests {
         assert!(ir.contains("declare ptr @izel_env_cwd()"));
         assert!(ir.contains("declare ptr @izel_env_temp_dir()"));
 
-        assert_eq!(codegen.get_izel_env_get()?, codegen.get_izel_env_get()?);
-        assert_eq!(codegen.get_izel_env_has()?, codegen.get_izel_env_has()?);
-        assert_eq!(codegen.get_izel_env_set()?, codegen.get_izel_env_set()?);
-        assert_eq!(codegen.get_izel_env_unset()?, codegen.get_izel_env_unset()?);
-        assert_eq!(codegen.get_izel_env_cwd()?, codegen.get_izel_env_cwd()?);
+        assert_eq!(codegen.get_izel_env_get(), codegen.get_izel_env_get());
+        assert_eq!(codegen.get_izel_env_has(), codegen.get_izel_env_has());
+        assert_eq!(codegen.get_izel_env_set(), codegen.get_izel_env_set());
+        assert_eq!(codegen.get_izel_env_unset(), codegen.get_izel_env_unset());
+        assert_eq!(codegen.get_izel_env_cwd(), codegen.get_izel_env_cwd());
         assert_eq!(
-            codegen.get_izel_env_temp_dir()?,
-            codegen.get_izel_env_temp_dir()?
+            codegen.get_izel_env_temp_dir(),
+            codegen.get_izel_env_temp_dir()
         );
         codegen
             .module
@@ -10855,23 +11887,23 @@ mod tests {
         assert!(ir.contains("declare i64 @izel_rand_next()"));
 
         assert_eq!(
-            codegen.get_izel_time_now_secs()?,
-            codegen.get_izel_time_now_secs()?
+            codegen.get_izel_time_now_secs(),
+            codegen.get_izel_time_now_secs()
         );
         assert_eq!(
-            codegen.get_izel_time_mono_ms()?,
-            codegen.get_izel_time_mono_ms()?
+            codegen.get_izel_time_mono_ms(),
+            codegen.get_izel_time_mono_ms()
         );
         assert_eq!(
-            codegen.get_izel_time_mono_us()?,
-            codegen.get_izel_time_mono_us()?
+            codegen.get_izel_time_mono_us(),
+            codegen.get_izel_time_mono_us()
         );
         assert_eq!(
-            codegen.get_izel_time_sleep_ms()?,
-            codegen.get_izel_time_sleep_ms()?
+            codegen.get_izel_time_sleep_ms(),
+            codegen.get_izel_time_sleep_ms()
         );
-        assert_eq!(codegen.get_izel_rand_seed()?, codegen.get_izel_rand_seed()?);
-        assert_eq!(codegen.get_izel_rand_next()?, codegen.get_izel_rand_next()?);
+        assert_eq!(codegen.get_izel_rand_seed(), codegen.get_izel_rand_seed());
+        assert_eq!(codegen.get_izel_rand_next(), codegen.get_izel_rand_next());
 
         // Runtime C-ABI sanity checks
         assert!(izel_time_now_secs() > 1_500_000_000);
@@ -10964,154 +11996,154 @@ mod tests {
         let context = Context::create();
         let cg = Codegen::new(&context, "v0292_decl_helpers", "");
         {
-            assert!(cg.get_izel_io_read_stdin().is_ok());
-            assert!(cg.get_izel_io_read_stdin().is_ok());
-            assert!(cg.get_izel_io_read_file().is_ok());
-            assert!(cg.get_izel_io_read_file().is_ok());
-            assert!(cg.get_izel_io_write_file().is_ok());
-            assert!(cg.get_izel_io_write_file().is_ok());
-            assert!(cg.get_izel_io_append_file().is_ok());
-            assert!(cg.get_izel_io_append_file().is_ok());
-            assert!(cg.get_izel_io_remove_file().is_ok());
-            assert!(cg.get_izel_io_remove_file().is_ok());
-            assert!(cg.get_izel_io_file_exists().is_ok());
-            assert!(cg.get_izel_io_file_exists().is_ok());
-            assert!(cg.get_izel_io_list_dir().is_ok());
-            assert!(cg.get_izel_io_list_dir().is_ok());
-            assert!(cg.get_izel_io_list_dir_structured().is_ok());
-            assert!(cg.get_izel_io_list_dir_structured().is_ok());
-            assert!(cg.get_izel_io_read_file_bytes_hex().is_ok());
-            assert!(cg.get_izel_io_read_file_bytes_hex().is_ok());
-            assert!(cg.get_izel_io_write_file_bytes_hex().is_ok());
-            assert!(cg.get_izel_io_write_file_bytes_hex().is_ok());
-            assert!(cg.get_izel_io_read_stdin_int().is_ok());
-            assert!(cg.get_izel_io_read_stdin_int().is_ok());
-            assert!(cg.get_izel_io_read_stdin_float().is_ok());
-            assert!(cg.get_izel_io_read_stdin_float().is_ok());
-            assert!(cg.get_izel_io_last_status().is_ok());
-            assert!(cg.get_izel_io_last_status().is_ok());
-            assert!(cg.get_izel_io_last_error_kind().is_ok());
-            assert!(cg.get_izel_io_last_error_kind().is_ok());
-            assert!(cg.get_izel_args_count().is_ok());
-            assert!(cg.get_izel_args_count().is_ok());
-            assert!(cg.get_izel_args_get().is_ok());
-            assert!(cg.get_izel_args_get().is_ok());
-            assert!(cg.get_izel_proc_pid().is_ok());
-            assert!(cg.get_izel_proc_pid().is_ok());
-            assert!(cg.get_izel_proc_run().is_ok());
-            assert!(cg.get_izel_proc_run().is_ok());
-            assert!(cg.get_izel_env_get().is_ok());
-            assert!(cg.get_izel_env_get().is_ok());
-            assert!(cg.get_izel_env_has().is_ok());
-            assert!(cg.get_izel_env_has().is_ok());
-            assert!(cg.get_izel_env_set().is_ok());
-            assert!(cg.get_izel_env_set().is_ok());
-            assert!(cg.get_izel_env_unset().is_ok());
-            assert!(cg.get_izel_env_unset().is_ok());
-            assert!(cg.get_izel_env_cwd().is_ok());
-            assert!(cg.get_izel_env_cwd().is_ok());
-            assert!(cg.get_izel_env_temp_dir().is_ok());
-            assert!(cg.get_izel_env_temp_dir().is_ok());
-            assert!(cg.get_izel_time_now_secs().is_ok());
-            assert!(cg.get_izel_time_now_secs().is_ok());
-            assert!(cg.get_izel_time_mono_ms().is_ok());
-            assert!(cg.get_izel_time_mono_ms().is_ok());
-            assert!(cg.get_izel_time_mono_us().is_ok());
-            assert!(cg.get_izel_time_mono_us().is_ok());
-            assert!(cg.get_izel_time_sleep_ms().is_ok());
-            assert!(cg.get_izel_time_sleep_ms().is_ok());
-            assert!(cg.get_izel_fs_mkdir_all().is_ok());
-            assert!(cg.get_izel_fs_mkdir_all().is_ok());
-            assert!(cg.get_izel_fs_remove_dir_all().is_ok());
-            assert!(cg.get_izel_fs_remove_dir_all().is_ok());
-            assert!(cg.get_izel_fs_rename().is_ok());
-            assert!(cg.get_izel_fs_rename().is_ok());
-            assert!(cg.get_izel_fs_copy().is_ok());
-            assert!(cg.get_izel_fs_copy().is_ok());
-            assert!(cg.get_izel_fs_file_size().is_ok());
-            assert!(cg.get_izel_fs_file_size().is_ok());
-            assert!(cg.get_izel_fs_is_dir().is_ok());
-            assert!(cg.get_izel_fs_is_dir().is_ok());
-            assert!(cg.get_izel_fs_is_file().is_ok());
-            assert!(cg.get_izel_fs_is_file().is_ok());
-            assert!(cg.get_izel_fs_mtime_secs().is_ok());
-            assert!(cg.get_izel_fs_mtime_secs().is_ok());
-            assert!(cg.get_izel_fs_temp_dir().is_ok());
-            assert!(cg.get_izel_fs_temp_dir().is_ok());
-            assert!(cg.get_izel_net_tcp_listen().is_ok());
-            assert!(cg.get_izel_net_tcp_listen().is_ok());
-            assert!(cg.get_izel_net_tcp_local_port().is_ok());
-            assert!(cg.get_izel_net_tcp_local_port().is_ok());
-            assert!(cg.get_izel_net_tcp_accept().is_ok());
-            assert!(cg.get_izel_net_tcp_accept().is_ok());
-            assert!(cg.get_izel_net_tcp_connect_port().is_ok());
-            assert!(cg.get_izel_net_tcp_connect_port().is_ok());
-            assert!(cg.get_izel_net_udp_send_to_port().is_ok());
-            assert!(cg.get_izel_net_udp_send_to_port().is_ok());
-            assert!(cg.get_izel_net_tcp_connect().is_ok());
-            assert!(cg.get_izel_net_tcp_connect().is_ok());
-            assert!(cg.get_izel_net_tcp_write().is_ok());
-            assert!(cg.get_izel_net_tcp_write().is_ok());
-            assert!(cg.get_izel_net_tcp_read().is_ok());
-            assert!(cg.get_izel_net_tcp_read().is_ok());
-            assert!(cg.get_izel_net_tcp_close().is_ok());
-            assert!(cg.get_izel_net_tcp_close().is_ok());
-            assert!(cg.get_izel_net_udp_bind().is_ok());
-            assert!(cg.get_izel_net_udp_bind().is_ok());
-            assert!(cg.get_izel_net_udp_local_port().is_ok());
-            assert!(cg.get_izel_net_udp_local_port().is_ok());
-            assert!(cg.get_izel_net_udp_send_to().is_ok());
-            assert!(cg.get_izel_net_udp_send_to().is_ok());
-            assert!(cg.get_izel_net_udp_recv().is_ok());
-            assert!(cg.get_izel_net_udp_recv().is_ok());
-            assert!(cg.get_izel_net_udp_close().is_ok());
-            assert!(cg.get_izel_net_udp_close().is_ok());
-            assert!(cg.get_izel_sync_atomic_new().is_ok());
-            assert!(cg.get_izel_sync_atomic_new().is_ok());
-            assert!(cg.get_izel_sync_atomic_load().is_ok());
-            assert!(cg.get_izel_sync_atomic_load().is_ok());
-            assert!(cg.get_izel_sync_atomic_store().is_ok());
-            assert!(cg.get_izel_sync_atomic_store().is_ok());
-            assert!(cg.get_izel_sync_atomic_fetch_add().is_ok());
-            assert!(cg.get_izel_sync_atomic_fetch_add().is_ok());
-            assert!(cg.get_izel_sync_atomic_cas().is_ok());
-            assert!(cg.get_izel_sync_atomic_cas().is_ok());
-            assert!(cg.get_izel_sync_atomic_free().is_ok());
-            assert!(cg.get_izel_sync_atomic_free().is_ok());
-            assert!(cg.get_izel_sync_mutex_new().is_ok());
-            assert!(cg.get_izel_sync_mutex_new().is_ok());
-            assert!(cg.get_izel_sync_mutex_get().is_ok());
-            assert!(cg.get_izel_sync_mutex_get().is_ok());
-            assert!(cg.get_izel_sync_mutex_set().is_ok());
-            assert!(cg.get_izel_sync_mutex_set().is_ok());
-            assert!(cg.get_izel_sync_mutex_add().is_ok());
-            assert!(cg.get_izel_sync_mutex_add().is_ok());
-            assert!(cg.get_izel_sync_mutex_free().is_ok());
-            assert!(cg.get_izel_sync_mutex_free().is_ok());
-            assert!(cg.get_izel_sync_chan_new().is_ok());
-            assert!(cg.get_izel_sync_chan_new().is_ok());
-            assert!(cg.get_izel_sync_chan_send().is_ok());
-            assert!(cg.get_izel_sync_chan_send().is_ok());
-            assert!(cg.get_izel_sync_chan_recv().is_ok());
-            assert!(cg.get_izel_sync_chan_recv().is_ok());
-            assert!(cg.get_izel_sync_chan_free().is_ok());
-            assert!(cg.get_izel_sync_chan_free().is_ok());
-            assert!(cg.get_izel_thread_available_parallelism().is_ok());
-            assert!(cg.get_izel_thread_available_parallelism().is_ok());
-            assert!(cg.get_izel_thread_current_id().is_ok());
-            assert!(cg.get_izel_thread_current_id().is_ok());
-            assert!(cg.get_izel_thread_yield().is_ok());
-            assert!(cg.get_izel_thread_yield().is_ok());
-            assert!(cg.get_izel_thread_sleep_ms().is_ok());
-            assert!(cg.get_izel_thread_sleep_ms().is_ok());
-            assert!(cg.get_izel_thread_spawn_add().is_ok());
-            assert!(cg.get_izel_thread_spawn_add().is_ok());
-            assert!(cg.get_izel_thread_join().is_ok());
-            assert!(cg.get_izel_thread_join().is_ok());
-            assert!(cg.get_izel_rand_seed().is_ok());
-            assert!(cg.get_izel_rand_seed().is_ok());
-            assert!(cg.get_izel_rand_next().is_ok());
-            assert!(cg.get_izel_rand_next().is_ok());
+            let _ = cg.get_izel_io_read_stdin();
+            let _ = cg.get_izel_io_read_stdin();
+            let _ = cg.get_izel_io_read_file();
+            let _ = cg.get_izel_io_read_file();
+            let _ = cg.get_izel_io_write_file();
+            let _ = cg.get_izel_io_write_file();
+            let _ = cg.get_izel_io_append_file();
+            let _ = cg.get_izel_io_append_file();
+            let _ = cg.get_izel_io_remove_file();
+            let _ = cg.get_izel_io_remove_file();
+            let _ = cg.get_izel_io_file_exists();
+            let _ = cg.get_izel_io_file_exists();
+            let _ = cg.get_izel_io_list_dir();
+            let _ = cg.get_izel_io_list_dir();
+            let _ = cg.get_izel_io_list_dir_structured();
+            let _ = cg.get_izel_io_list_dir_structured();
+            let _ = cg.get_izel_io_read_file_bytes_hex();
+            let _ = cg.get_izel_io_read_file_bytes_hex();
+            let _ = cg.get_izel_io_write_file_bytes_hex();
+            let _ = cg.get_izel_io_write_file_bytes_hex();
+            let _ = cg.get_izel_io_read_stdin_int();
+            let _ = cg.get_izel_io_read_stdin_int();
+            let _ = cg.get_izel_io_read_stdin_float();
+            let _ = cg.get_izel_io_read_stdin_float();
+            let _ = cg.get_izel_io_last_status();
+            let _ = cg.get_izel_io_last_status();
+            let _ = cg.get_izel_io_last_error_kind();
+            let _ = cg.get_izel_io_last_error_kind();
+            let _ = cg.get_izel_args_count();
+            let _ = cg.get_izel_args_count();
+            let _ = cg.get_izel_args_get();
+            let _ = cg.get_izel_args_get();
+            let _ = cg.get_izel_proc_pid();
+            let _ = cg.get_izel_proc_pid();
+            let _ = cg.get_izel_proc_run();
+            let _ = cg.get_izel_proc_run();
+            let _ = cg.get_izel_env_get();
+            let _ = cg.get_izel_env_get();
+            let _ = cg.get_izel_env_has();
+            let _ = cg.get_izel_env_has();
+            let _ = cg.get_izel_env_set();
+            let _ = cg.get_izel_env_set();
+            let _ = cg.get_izel_env_unset();
+            let _ = cg.get_izel_env_unset();
+            let _ = cg.get_izel_env_cwd();
+            let _ = cg.get_izel_env_cwd();
+            let _ = cg.get_izel_env_temp_dir();
+            let _ = cg.get_izel_env_temp_dir();
+            let _ = cg.get_izel_time_now_secs();
+            let _ = cg.get_izel_time_now_secs();
+            let _ = cg.get_izel_time_mono_ms();
+            let _ = cg.get_izel_time_mono_ms();
+            let _ = cg.get_izel_time_mono_us();
+            let _ = cg.get_izel_time_mono_us();
+            let _ = cg.get_izel_time_sleep_ms();
+            let _ = cg.get_izel_time_sleep_ms();
+            let _ = cg.get_izel_fs_mkdir_all();
+            let _ = cg.get_izel_fs_mkdir_all();
+            let _ = cg.get_izel_fs_remove_dir_all();
+            let _ = cg.get_izel_fs_remove_dir_all();
+            let _ = cg.get_izel_fs_rename();
+            let _ = cg.get_izel_fs_rename();
+            let _ = cg.get_izel_fs_copy();
+            let _ = cg.get_izel_fs_copy();
+            let _ = cg.get_izel_fs_file_size();
+            let _ = cg.get_izel_fs_file_size();
+            let _ = cg.get_izel_fs_is_dir();
+            let _ = cg.get_izel_fs_is_dir();
+            let _ = cg.get_izel_fs_is_file();
+            let _ = cg.get_izel_fs_is_file();
+            let _ = cg.get_izel_fs_mtime_secs();
+            let _ = cg.get_izel_fs_mtime_secs();
+            let _ = cg.get_izel_fs_temp_dir();
+            let _ = cg.get_izel_fs_temp_dir();
+            let _ = cg.get_izel_net_tcp_listen();
+            let _ = cg.get_izel_net_tcp_listen();
+            let _ = cg.get_izel_net_tcp_local_port();
+            let _ = cg.get_izel_net_tcp_local_port();
+            let _ = cg.get_izel_net_tcp_accept();
+            let _ = cg.get_izel_net_tcp_accept();
+            let _ = cg.get_izel_net_tcp_connect_port();
+            let _ = cg.get_izel_net_tcp_connect_port();
+            let _ = cg.get_izel_net_udp_send_to_port();
+            let _ = cg.get_izel_net_udp_send_to_port();
+            let _ = cg.get_izel_net_tcp_connect();
+            let _ = cg.get_izel_net_tcp_connect();
+            let _ = cg.get_izel_net_tcp_write();
+            let _ = cg.get_izel_net_tcp_write();
+            let _ = cg.get_izel_net_tcp_read();
+            let _ = cg.get_izel_net_tcp_read();
+            let _ = cg.get_izel_net_tcp_close();
+            let _ = cg.get_izel_net_tcp_close();
+            let _ = cg.get_izel_net_udp_bind();
+            let _ = cg.get_izel_net_udp_bind();
+            let _ = cg.get_izel_net_udp_local_port();
+            let _ = cg.get_izel_net_udp_local_port();
+            let _ = cg.get_izel_net_udp_send_to();
+            let _ = cg.get_izel_net_udp_send_to();
+            let _ = cg.get_izel_net_udp_recv();
+            let _ = cg.get_izel_net_udp_recv();
+            let _ = cg.get_izel_net_udp_close();
+            let _ = cg.get_izel_net_udp_close();
+            let _ = cg.get_izel_sync_atomic_new();
+            let _ = cg.get_izel_sync_atomic_new();
+            let _ = cg.get_izel_sync_atomic_load();
+            let _ = cg.get_izel_sync_atomic_load();
+            let _ = cg.get_izel_sync_atomic_store();
+            let _ = cg.get_izel_sync_atomic_store();
+            let _ = cg.get_izel_sync_atomic_fetch_add();
+            let _ = cg.get_izel_sync_atomic_fetch_add();
+            let _ = cg.get_izel_sync_atomic_cas();
+            let _ = cg.get_izel_sync_atomic_cas();
+            let _ = cg.get_izel_sync_atomic_free();
+            let _ = cg.get_izel_sync_atomic_free();
+            let _ = cg.get_izel_sync_mutex_new();
+            let _ = cg.get_izel_sync_mutex_new();
+            let _ = cg.get_izel_sync_mutex_get();
+            let _ = cg.get_izel_sync_mutex_get();
+            let _ = cg.get_izel_sync_mutex_set();
+            let _ = cg.get_izel_sync_mutex_set();
+            let _ = cg.get_izel_sync_mutex_add();
+            let _ = cg.get_izel_sync_mutex_add();
+            let _ = cg.get_izel_sync_mutex_free();
+            let _ = cg.get_izel_sync_mutex_free();
+            let _ = cg.get_izel_sync_chan_new();
+            let _ = cg.get_izel_sync_chan_new();
+            let _ = cg.get_izel_sync_chan_send();
+            let _ = cg.get_izel_sync_chan_send();
+            let _ = cg.get_izel_sync_chan_recv();
+            let _ = cg.get_izel_sync_chan_recv();
+            let _ = cg.get_izel_sync_chan_free();
+            let _ = cg.get_izel_sync_chan_free();
+            let _ = cg.get_izel_thread_available_parallelism();
+            let _ = cg.get_izel_thread_available_parallelism();
+            let _ = cg.get_izel_thread_current_id();
+            let _ = cg.get_izel_thread_current_id();
+            let _ = cg.get_izel_thread_yield();
+            let _ = cg.get_izel_thread_yield();
+            let _ = cg.get_izel_thread_sleep_ms();
+            let _ = cg.get_izel_thread_sleep_ms();
+            let _ = cg.get_izel_thread_spawn_add();
+            let _ = cg.get_izel_thread_spawn_add();
+            let _ = cg.get_izel_thread_join();
+            let _ = cg.get_izel_thread_join();
+            let _ = cg.get_izel_rand_seed();
+            let _ = cg.get_izel_rand_seed();
+            let _ = cg.get_izel_rand_next();
+            let _ = cg.get_izel_rand_next();
         }
     }
 
@@ -11120,13 +12152,13 @@ mod tests {
         let context = Context::create();
         let mut cg = Codegen::new(&context, "v0292_sys_intrinsics", "");
         {
-            let rt = cg.get_izel_fs_mkdir_all().unwrap();
+            let rt = cg.get_izel_fs_mkdir_all();
             let fn_ty = rt.get_type();
             let wrapper = cg.module.add_function("wrap_fs_mkdir_all", fn_ty, None);
             cg.gen_intrinsic_body(wrapper, "fs_mkdir_all", &[]).unwrap();
         }
         {
-            let rt = cg.get_izel_fs_remove_dir_all().unwrap();
+            let rt = cg.get_izel_fs_remove_dir_all();
             let fn_ty = rt.get_type();
             let wrapper = cg
                 .module
@@ -11135,57 +12167,57 @@ mod tests {
                 .unwrap();
         }
         {
-            let rt = cg.get_izel_fs_rename().unwrap();
+            let rt = cg.get_izel_fs_rename();
             let fn_ty = rt.get_type();
             let wrapper = cg.module.add_function("wrap_fs_rename", fn_ty, None);
             cg.gen_intrinsic_body(wrapper, "fs_rename", &[]).unwrap();
         }
         {
-            let rt = cg.get_izel_fs_copy().unwrap();
+            let rt = cg.get_izel_fs_copy();
             let fn_ty = rt.get_type();
             let wrapper = cg.module.add_function("wrap_fs_copy", fn_ty, None);
             cg.gen_intrinsic_body(wrapper, "fs_copy", &[]).unwrap();
         }
         {
-            let rt = cg.get_izel_fs_file_size().unwrap();
+            let rt = cg.get_izel_fs_file_size();
             let fn_ty = rt.get_type();
             let wrapper = cg.module.add_function("wrap_fs_file_size", fn_ty, None);
             cg.gen_intrinsic_body(wrapper, "fs_file_size", &[]).unwrap();
         }
         {
-            let rt = cg.get_izel_fs_is_dir().unwrap();
+            let rt = cg.get_izel_fs_is_dir();
             let fn_ty = rt.get_type();
             let wrapper = cg.module.add_function("wrap_fs_is_dir", fn_ty, None);
             cg.gen_intrinsic_body(wrapper, "fs_is_dir", &[]).unwrap();
         }
         {
-            let rt = cg.get_izel_fs_is_file().unwrap();
+            let rt = cg.get_izel_fs_is_file();
             let fn_ty = rt.get_type();
             let wrapper = cg.module.add_function("wrap_fs_is_file", fn_ty, None);
             cg.gen_intrinsic_body(wrapper, "fs_is_file", &[]).unwrap();
         }
         {
-            let rt = cg.get_izel_fs_mtime_secs().unwrap();
+            let rt = cg.get_izel_fs_mtime_secs();
             let fn_ty = rt.get_type();
             let wrapper = cg.module.add_function("wrap_fs_mtime_secs", fn_ty, None);
             cg.gen_intrinsic_body(wrapper, "fs_mtime_secs", &[])
                 .unwrap();
         }
         {
-            let rt = cg.get_izel_fs_temp_dir().unwrap();
+            let rt = cg.get_izel_fs_temp_dir();
             let fn_ty = rt.get_type();
             let wrapper = cg.module.add_function("wrap_fs_temp_dir", fn_ty, None);
             cg.gen_intrinsic_body(wrapper, "fs_temp_dir", &[]).unwrap();
         }
         {
-            let rt = cg.get_izel_net_tcp_listen().unwrap();
+            let rt = cg.get_izel_net_tcp_listen();
             let fn_ty = rt.get_type();
             let wrapper = cg.module.add_function("wrap_net_tcp_listen", fn_ty, None);
             cg.gen_intrinsic_body(wrapper, "net_tcp_listen", &[])
                 .unwrap();
         }
         {
-            let rt = cg.get_izel_net_tcp_local_port().unwrap();
+            let rt = cg.get_izel_net_tcp_local_port();
             let fn_ty = rt.get_type();
             let wrapper = cg
                 .module
@@ -11194,14 +12226,14 @@ mod tests {
                 .unwrap();
         }
         {
-            let rt = cg.get_izel_net_tcp_accept().unwrap();
+            let rt = cg.get_izel_net_tcp_accept();
             let fn_ty = rt.get_type();
             let wrapper = cg.module.add_function("wrap_net_tcp_accept", fn_ty, None);
             cg.gen_intrinsic_body(wrapper, "net_tcp_accept", &[])
                 .unwrap();
         }
         {
-            let rt = cg.get_izel_net_tcp_connect_port().unwrap();
+            let rt = cg.get_izel_net_tcp_connect_port();
             let fn_ty = rt.get_type();
             let wrapper = cg
                 .module
@@ -11210,40 +12242,40 @@ mod tests {
                 .unwrap();
         }
         {
-            let rt = cg.get_izel_net_tcp_connect().unwrap();
+            let rt = cg.get_izel_net_tcp_connect();
             let fn_ty = rt.get_type();
             let wrapper = cg.module.add_function("wrap_net_tcp_connect", fn_ty, None);
             cg.gen_intrinsic_body(wrapper, "net_tcp_connect", &[])
                 .unwrap();
         }
         {
-            let rt = cg.get_izel_net_tcp_write().unwrap();
+            let rt = cg.get_izel_net_tcp_write();
             let fn_ty = rt.get_type();
             let wrapper = cg.module.add_function("wrap_net_tcp_write", fn_ty, None);
             cg.gen_intrinsic_body(wrapper, "net_tcp_write", &[])
                 .unwrap();
         }
         {
-            let rt = cg.get_izel_net_tcp_read().unwrap();
+            let rt = cg.get_izel_net_tcp_read();
             let fn_ty = rt.get_type();
             let wrapper = cg.module.add_function("wrap_net_tcp_read", fn_ty, None);
             cg.gen_intrinsic_body(wrapper, "net_tcp_read", &[]).unwrap();
         }
         {
-            let rt = cg.get_izel_net_tcp_close().unwrap();
+            let rt = cg.get_izel_net_tcp_close();
             let fn_ty = rt.get_type();
             let wrapper = cg.module.add_function("wrap_net_tcp_close", fn_ty, None);
             cg.gen_intrinsic_body(wrapper, "net_tcp_close", &[])
                 .unwrap();
         }
         {
-            let rt = cg.get_izel_net_udp_bind().unwrap();
+            let rt = cg.get_izel_net_udp_bind();
             let fn_ty = rt.get_type();
             let wrapper = cg.module.add_function("wrap_net_udp_bind", fn_ty, None);
             cg.gen_intrinsic_body(wrapper, "net_udp_bind", &[]).unwrap();
         }
         {
-            let rt = cg.get_izel_net_udp_local_port().unwrap();
+            let rt = cg.get_izel_net_udp_local_port();
             let fn_ty = rt.get_type();
             let wrapper = cg
                 .module
@@ -11252,7 +12284,7 @@ mod tests {
                 .unwrap();
         }
         {
-            let rt = cg.get_izel_net_udp_send_to_port().unwrap();
+            let rt = cg.get_izel_net_udp_send_to_port();
             let fn_ty = rt.get_type();
             let wrapper = cg
                 .module
@@ -11261,41 +12293,41 @@ mod tests {
                 .unwrap();
         }
         {
-            let rt = cg.get_izel_net_udp_send_to().unwrap();
+            let rt = cg.get_izel_net_udp_send_to();
             let fn_ty = rt.get_type();
             let wrapper = cg.module.add_function("wrap_net_udp_send_to", fn_ty, None);
             cg.gen_intrinsic_body(wrapper, "net_udp_send_to", &[])
                 .unwrap();
         }
         {
-            let rt = cg.get_izel_net_udp_recv().unwrap();
+            let rt = cg.get_izel_net_udp_recv();
             let fn_ty = rt.get_type();
             let wrapper = cg.module.add_function("wrap_net_udp_recv", fn_ty, None);
             cg.gen_intrinsic_body(wrapper, "net_udp_recv", &[]).unwrap();
         }
         {
-            let rt = cg.get_izel_net_udp_close().unwrap();
+            let rt = cg.get_izel_net_udp_close();
             let fn_ty = rt.get_type();
             let wrapper = cg.module.add_function("wrap_net_udp_close", fn_ty, None);
             cg.gen_intrinsic_body(wrapper, "net_udp_close", &[])
                 .unwrap();
         }
         {
-            let rt = cg.get_izel_sync_atomic_new().unwrap();
+            let rt = cg.get_izel_sync_atomic_new();
             let fn_ty = rt.get_type();
             let wrapper = cg.module.add_function("wrap_sync_atomic_new", fn_ty, None);
             cg.gen_intrinsic_body(wrapper, "sync_atomic_new", &[])
                 .unwrap();
         }
         {
-            let rt = cg.get_izel_sync_atomic_load().unwrap();
+            let rt = cg.get_izel_sync_atomic_load();
             let fn_ty = rt.get_type();
             let wrapper = cg.module.add_function("wrap_sync_atomic_load", fn_ty, None);
             cg.gen_intrinsic_body(wrapper, "sync_atomic_load", &[])
                 .unwrap();
         }
         {
-            let rt = cg.get_izel_sync_atomic_store().unwrap();
+            let rt = cg.get_izel_sync_atomic_store();
             let fn_ty = rt.get_type();
             let wrapper = cg
                 .module
@@ -11304,7 +12336,7 @@ mod tests {
                 .unwrap();
         }
         {
-            let rt = cg.get_izel_sync_atomic_fetch_add().unwrap();
+            let rt = cg.get_izel_sync_atomic_fetch_add();
             let fn_ty = rt.get_type();
             let wrapper = cg
                 .module
@@ -11313,84 +12345,84 @@ mod tests {
                 .unwrap();
         }
         {
-            let rt = cg.get_izel_sync_atomic_cas().unwrap();
+            let rt = cg.get_izel_sync_atomic_cas();
             let fn_ty = rt.get_type();
             let wrapper = cg.module.add_function("wrap_sync_atomic_cas", fn_ty, None);
             cg.gen_intrinsic_body(wrapper, "sync_atomic_cas", &[])
                 .unwrap();
         }
         {
-            let rt = cg.get_izel_sync_atomic_free().unwrap();
+            let rt = cg.get_izel_sync_atomic_free();
             let fn_ty = rt.get_type();
             let wrapper = cg.module.add_function("wrap_sync_atomic_free", fn_ty, None);
             cg.gen_intrinsic_body(wrapper, "sync_atomic_free", &[])
                 .unwrap();
         }
         {
-            let rt = cg.get_izel_sync_mutex_new().unwrap();
+            let rt = cg.get_izel_sync_mutex_new();
             let fn_ty = rt.get_type();
             let wrapper = cg.module.add_function("wrap_sync_mutex_new", fn_ty, None);
             cg.gen_intrinsic_body(wrapper, "sync_mutex_new", &[])
                 .unwrap();
         }
         {
-            let rt = cg.get_izel_sync_mutex_get().unwrap();
+            let rt = cg.get_izel_sync_mutex_get();
             let fn_ty = rt.get_type();
             let wrapper = cg.module.add_function("wrap_sync_mutex_get", fn_ty, None);
             cg.gen_intrinsic_body(wrapper, "sync_mutex_get", &[])
                 .unwrap();
         }
         {
-            let rt = cg.get_izel_sync_mutex_set().unwrap();
+            let rt = cg.get_izel_sync_mutex_set();
             let fn_ty = rt.get_type();
             let wrapper = cg.module.add_function("wrap_sync_mutex_set", fn_ty, None);
             cg.gen_intrinsic_body(wrapper, "sync_mutex_set", &[])
                 .unwrap();
         }
         {
-            let rt = cg.get_izel_sync_mutex_add().unwrap();
+            let rt = cg.get_izel_sync_mutex_add();
             let fn_ty = rt.get_type();
             let wrapper = cg.module.add_function("wrap_sync_mutex_add", fn_ty, None);
             cg.gen_intrinsic_body(wrapper, "sync_mutex_add", &[])
                 .unwrap();
         }
         {
-            let rt = cg.get_izel_sync_mutex_free().unwrap();
+            let rt = cg.get_izel_sync_mutex_free();
             let fn_ty = rt.get_type();
             let wrapper = cg.module.add_function("wrap_sync_mutex_free", fn_ty, None);
             cg.gen_intrinsic_body(wrapper, "sync_mutex_free", &[])
                 .unwrap();
         }
         {
-            let rt = cg.get_izel_sync_chan_new().unwrap();
+            let rt = cg.get_izel_sync_chan_new();
             let fn_ty = rt.get_type();
             let wrapper = cg.module.add_function("wrap_sync_chan_new", fn_ty, None);
             cg.gen_intrinsic_body(wrapper, "sync_chan_new", &[])
                 .unwrap();
         }
         {
-            let rt = cg.get_izel_sync_chan_send().unwrap();
+            let rt = cg.get_izel_sync_chan_send();
             let fn_ty = rt.get_type();
             let wrapper = cg.module.add_function("wrap_sync_chan_send", fn_ty, None);
             cg.gen_intrinsic_body(wrapper, "sync_chan_send", &[])
                 .unwrap();
         }
         {
-            let rt = cg.get_izel_sync_chan_recv().unwrap();
+            let rt = cg.get_izel_sync_chan_recv();
             let fn_ty = rt.get_type();
             let wrapper = cg.module.add_function("wrap_sync_chan_recv", fn_ty, None);
             cg.gen_intrinsic_body(wrapper, "sync_chan_recv", &[])
                 .unwrap();
         }
         {
-            let rt = cg.get_izel_sync_chan_free().unwrap();
+            let rt = cg.get_izel_sync_chan_free();
             let fn_ty = rt.get_type();
             let wrapper = cg.module.add_function("wrap_sync_chan_free", fn_ty, None);
             cg.gen_intrinsic_body(wrapper, "sync_chan_free", &[])
                 .unwrap();
         }
         {
-            let rt = cg.get_izel_thread_available_parallelism().unwrap();
+            let rt = cg.get_izel_thread_available_parallelism();
             let fn_ty = rt.get_type();
             let wrapper = cg
                 .module
@@ -11399,7 +12431,7 @@ mod tests {
                 .unwrap();
         }
         {
-            let rt = cg.get_izel_thread_current_id().unwrap();
+            let rt = cg.get_izel_thread_current_id();
             let fn_ty = rt.get_type();
             let wrapper = cg
                 .module
@@ -11408,27 +12440,27 @@ mod tests {
                 .unwrap();
         }
         {
-            let rt = cg.get_izel_thread_yield().unwrap();
+            let rt = cg.get_izel_thread_yield();
             let fn_ty = rt.get_type();
             let wrapper = cg.module.add_function("wrap_thread_yield", fn_ty, None);
             cg.gen_intrinsic_body(wrapper, "thread_yield", &[]).unwrap();
         }
         {
-            let rt = cg.get_izel_thread_sleep_ms().unwrap();
+            let rt = cg.get_izel_thread_sleep_ms();
             let fn_ty = rt.get_type();
             let wrapper = cg.module.add_function("wrap_thread_sleep_ms", fn_ty, None);
             cg.gen_intrinsic_body(wrapper, "thread_sleep_ms", &[])
                 .unwrap();
         }
         {
-            let rt = cg.get_izel_thread_spawn_add().unwrap();
+            let rt = cg.get_izel_thread_spawn_add();
             let fn_ty = rt.get_type();
             let wrapper = cg.module.add_function("wrap_thread_spawn_add", fn_ty, None);
             cg.gen_intrinsic_body(wrapper, "thread_spawn_add", &[])
                 .unwrap();
         }
         {
-            let rt = cg.get_izel_thread_join().unwrap();
+            let rt = cg.get_izel_thread_join();
             let fn_ty = rt.get_type();
             let wrapper = cg.module.add_function("wrap_thread_join", fn_ty, None);
             cg.gen_intrinsic_body(wrapper, "thread_join", &[]).unwrap();
@@ -11441,24 +12473,24 @@ mod tests {
         let mut cg = Codegen::new(&context, "v0292_extra_intrinsics", "");
         cg.enable_debug_info("main.iz", ".", false);
         {
-            let rt = cg.get_izel_args_count().unwrap();
+            let rt = cg.get_izel_args_count();
             let wrapper = cg
                 .module
                 .add_function("wrap_args_count", rt.get_type(), None);
             cg.gen_intrinsic_body(wrapper, "args_count", &[]).unwrap();
         }
         {
-            let rt = cg.get_izel_args_get().unwrap();
+            let rt = cg.get_izel_args_get();
             let wrapper = cg.module.add_function("wrap_args_get", rt.get_type(), None);
             cg.gen_intrinsic_body(wrapper, "args_get", &[]).unwrap();
         }
         {
-            let rt = cg.get_izel_proc_pid().unwrap();
+            let rt = cg.get_izel_proc_pid();
             let wrapper = cg.module.add_function("wrap_proc_pid", rt.get_type(), None);
             cg.gen_intrinsic_body(wrapper, "proc_pid", &[]).unwrap();
         }
         {
-            let rt = cg.get_izel_proc_run().unwrap();
+            let rt = cg.get_izel_proc_run();
             let wrapper = cg.module.add_function("wrap_proc_run", rt.get_type(), None);
             cg.gen_intrinsic_body(wrapper, "proc_run", &[]).unwrap();
         }
@@ -11541,7 +12573,7 @@ mod tests {
                 .build_return(Some(&context.i32_type().const_int(0, false)))
                 .unwrap();
 
-            let _ = cg.get_izel_proc_pid().unwrap();
+            let _ = cg.get_izel_proc_pid();
             cg
         }
 
@@ -13081,6 +14113,34 @@ mod tests {
             assert_eq!(outcomes[0].exit_code, 1);
             assert!(!outcomes[1].passed);
             assert_eq!(outcomes[1].exit_code, 5);
+        }
+    }
+
+    #[test]
+    fn test_v0301_jit_test_error_helper() {
+        let out = jit_test_error("sample_test", "symbol lookup failed");
+        assert!(!out.passed);
+        assert_eq!(out.exit_code, -1);
+        assert_eq!(
+            out.error.as_deref(),
+            Some("LLVM JIT Error: symbol lookup failed")
+        );
+    }
+
+    #[test]
+    fn jit_lookup_err_formats_message() {
+        let err = jit_lookup_err("missing _iz_main");
+        assert!(err.to_string().contains("LLVM JIT Error: missing _iz_main"));
+    }
+
+    #[test]
+    fn codegen_rt_negative_index_and_env_guards() {
+        assert!(izel_runtime_abi_version() >= 1);
+        let mut h: i32 = 1;
+        unsafe {
+            assert_eq!(izel_rt_vec_get(&h as *const i32, -1), 0);
+            izel_rt_shape_set(&mut h as *mut i32, -1, 42);
+            assert_eq!(izel_rt_shape_get(&h as *const i32, -1), 0);
         }
     }
 }

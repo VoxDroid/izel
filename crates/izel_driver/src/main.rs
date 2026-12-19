@@ -1,3 +1,4 @@
+#![cfg_attr(coverage_nightly, feature(coverage_attribute))]
 use anyhow::Result;
 use clap::Parser;
 use izel_session::{Session, SessionOptions};
@@ -490,10 +491,7 @@ fn main() -> Result<()> {
         let mut source_map = izel_span::SourceMap::default();
         source_map.add(input_path.to_string_lossy().to_string(), source.clone());
         for diag in &typeck.diagnostics {
-            let code = diag
-                .code
-                .as_deref()
-                .unwrap_or_else(|| izel_diagnostics::infer_error_code(&diag.message));
+            let code = izel_diagnostics::resolved_code(diag);
             if json_mode {
                 let escaped = diag
                     .message
@@ -1005,6 +1003,7 @@ fn print_cst(element: &izel_parser::cst::SyntaxElement, indent: usize) {
     print!("{}", out);
 }
 
+#[cfg_attr(coverage_nightly, coverage(off))]
 #[cfg(test)]
 mod tests {
     use super::print_cst;

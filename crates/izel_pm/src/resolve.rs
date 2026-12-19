@@ -219,6 +219,17 @@ pub fn validate_git_url(url: &str) -> Result<(), String> {
     Ok(())
 }
 
+fn run_git_cmd(
+    cmd: &mut Command,
+    prefix: &str,
+    name: &str,
+) -> Result<std::process::Output, String> {
+    match cmd.output() {
+        Ok(out) => Ok(out),
+        Err(e) => Err(format!("{} '{}': {}", prefix, name, e)),
+    }
+}
+
 pub fn fetch_git_dependency(
     name: &str,
     spec: &GitDepSpec,
@@ -252,7 +263,7 @@ pub fn fetch_git_dependency(
         std::fs::create_dir_all(parent)
             .map_err(|e| format!("Failed to create git cache directory: {}", e))?;
     }
-    let mut cmd = Command::new("git");
+    let mut cmd = std::process::Command::new("git");
     cmd.arg("clone");
     if spec.rev.is_none() {
         cmd.args(["--depth", "1"]);
@@ -263,9 +274,7 @@ pub fn fetch_git_dependency(
         cmd.args(["--branch", branch]);
     }
     cmd.arg("--").arg(&spec.url).arg(&checkout_dir);
-    let out = cmd
-        .output()
-        .map_err(|e| format!("Failed to invoke git for '{}': {}", name, e))?;
+    let out = run_git_cmd(&mut cmd, "Failed to invoke git for", name)?;
     if !out.status.success() {
         let _ = std::fs::remove_dir_all(&checkout_dir);
         return Err(format!(
@@ -276,11 +285,11 @@ pub fn fetch_git_dependency(
         ));
     }
     if let Some(rev) = &spec.rev {
-        let co = Command::new("git")
+        let mut co_cmd = Command::new("git");
+        co_cmd
             .current_dir(&checkout_dir)
-            .args(["checkout", "--quiet", rev])
-            .output()
-            .map_err(|e| format!("Failed to invoke git checkout for '{}': {}", name, e))?;
+            .args(["checkout", "--quiet", rev]);
+        let co = run_git_cmd(&mut co_cmd, "Failed to invoke git checkout for", name)?;
         if !co.status.success() {
             let _ = std::fs::remove_dir_all(&checkout_dir);
             return Err(format!(
@@ -359,6 +368,7 @@ pub fn verify_lockfile_integrity(
     Ok(())
 }
 
+#[cfg_attr(coverage_nightly, coverage(off))]
 #[cfg(test)]
 mod tests {
     use super::{build_download_url, resolve_dependencies_with_registry};
@@ -531,5 +541,144 @@ mod tests {
         assert!(super::fetch_git_dependency("../bad", &spec, &cache, false).is_err());
 
         let _ = std::fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn resolve_git_edge_branches_and_cache_integration() {
+        let nanos = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let base = std::env::temp_dir().join(format!("izel_pm_git_edges_{}", nanos));
+        let repo = base.join("origin_repo");
+        let cache = base.join("cache");
+        std::fs::create_dir_all(&repo).unwrap();
+        std::fs::write(
+            repo.join("Izel.toml"),
+            "[package]\nname = \"edge\"\nversion = \"0.1.0\"\n",
+        )
+        .unwrap();
+        let run_git = |args: &[&str]| {
+            let out = std::process::Command::new("git")
+                .current_dir(&repo)
+                .args(args)
+                .output()
+                .unwrap();
+            assert!(out.status.success());
+        };
+        run_git(&["init", "-b", "main"]);
+        run_git(&["config", "user.email", "test@izel.dev"]);
+        run_git(&["config", "user.name", "Izel Test"]);
+        run_git(&["config", "commit.gpgsign", "false"]);
+        run_git(&["config", "tag.gpgsign", "false"]);
+        run_git(&["add", "."]);
+        run_git(&["commit", "-m", "init"]);
+
+        // validate_git_url all branches
+        assert!(super::validate_git_url("").is_err());
+        assert!(super::validate_git_url("https://a b").is_err());
+        assert!(super::validate_git_url("-bad").is_err());
+        assert!(super::validate_git_url("ftp://unsupported.example/repo.git").is_err());
+        assert!(super::validate_git_url("https://example.com/repo.git").is_ok());
+        assert!(super::validate_git_url("http://example.com/repo.git").is_ok());
+        assert!(super::validate_git_url("ssh://git@example.com/repo.git").is_ok());
+        assert!(super::validate_git_url("git@example.com:org/repo.git").is_ok());
+        assert!(super::validate_git_url(&repo.to_string_lossy()).is_ok());
+
+        // branch clone + resolve_with_cache + resolve_dependencies_with_registry
+        let branch_spec = crate::manifest::GitDepSpec {
+            url: format!("file://{}", repo.display()),
+            tag: None,
+            branch: Some("main".to_string()),
+            rev: None,
+        };
+        let mut deps = std::collections::HashMap::new();
+        deps.insert(
+            "edge".to_string(),
+            crate::manifest::Dependency::Git(branch_spec.clone()),
+        );
+        deps.insert(
+            "local".to_string(),
+            crate::manifest::Dependency::Path("{ path = \".\" }".to_string()),
+        );
+        let reg_urls = super::resolve_dependencies_with_registry(
+            &deps,
+            &crate::manifest::RegistryConfig::default(),
+        )
+        .unwrap();
+        assert_eq!(reg_urls.len(), 1);
+        let cached_paths = super::resolve_with_cache(
+            &deps,
+            &crate::manifest::RegistryConfig::default(),
+            &cache,
+            false,
+        )
+        .unwrap();
+        assert_eq!(cached_paths.len(), 1);
+
+        // git clone failure (missing repo)
+        let missing_spec = crate::manifest::GitDepSpec {
+            url: format!("file://{}/does_not_exist", base.display()),
+            tag: None,
+            branch: None,
+            rev: None,
+        };
+        assert!(super::fetch_git_dependency("missing", &missing_spec, &cache, false).is_err());
+
+        // git checkout failure (bad rev)
+        let bad_rev_spec = crate::manifest::GitDepSpec {
+            url: format!("file://{}", repo.display()),
+            tag: None,
+            branch: None,
+            rev: Some("deadbeefdeadbeefdeadbeefdeadbeefdeadbeef".to_string()),
+        };
+        assert!(super::fetch_git_dependency("badrev", &bad_rev_spec, &cache, false).is_err());
+
+        // create_dir_all failure (file blocking cache dir)
+        let file_cache = base.join("file_not_dir");
+        std::fs::write(&file_cache, "x").unwrap();
+        assert!(super::fetch_git_dependency("edge2", &branch_spec, &file_cache, false).is_err());
+
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn run_git_cmd_reports_spawn_error() {
+        let mut cmd = std::process::Command::new("__nonexistent_izel_git_binary__");
+        let err = super::run_git_cmd(&mut cmd, "Failed to invoke git for", "demo").unwrap_err();
+        assert!(err.contains("Failed to invoke git for 'demo'"));
+    }
+
+    #[test]
+    fn resolve_edge_branches_caret_and_bad_segments() {
+        use super::SemVer;
+        let reg = crate::RegistryConfig::default();
+        let v100 = SemVer::parse("1.0.0").unwrap();
+        let v010 = SemVer::parse("0.1.0").unwrap();
+        let req020 = SemVer::parse("0.2.0").unwrap();
+        let req001 = SemVer::parse("0.0.1").unwrap();
+        assert!(!v100.satisfies_caret(req020));
+        assert!(!v100.satisfies_caret(req001));
+        assert!(!v010.satisfies_caret(req001));
+
+        let cache = std::env::temp_dir().join("izel_resolve_bad_seg_cache");
+        for bad in ["", r"a\b"] {
+            let mut deps = std::collections::HashMap::new();
+            deps.insert(
+                bad.to_string(),
+                crate::manifest::Dependency::Version("1.0.0".to_string()),
+            );
+            assert!(super::resolve_with_cache(&deps, &reg, &cache, true).is_err());
+        }
+
+        let spec = crate::manifest::GitDepSpec {
+            url: "https://example.com/repo.git".to_string(),
+            tag: None,
+            branch: None,
+            rev: None,
+        };
+        for bad in ["", "a/b", r"a\b"] {
+            assert!(super::fetch_git_dependency(bad, &spec, &cache, true).is_err());
+        }
     }
 }

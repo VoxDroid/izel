@@ -13,3 +13,6 @@ izel_resolve = { path = "../crates/izel_resolve" }
 izel_ast_lower = { path = "../crates/izel_ast_lower" }
 izel_typeck = { path = "../crates/izel_typeck" }
 bumpalo = { workspace = true }
+
+[lints]
+workspace = true

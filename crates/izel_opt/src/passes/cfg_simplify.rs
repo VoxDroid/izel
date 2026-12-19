@@ -292,6 +292,7 @@ impl Pass<MirBody> for CfgSimplifyPass {
     }
 }
 
+#[cfg_attr(coverage_nightly, coverage(off))]
 #[cfg(test)]
 mod tests {
     use super::*;

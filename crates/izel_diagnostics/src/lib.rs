@@ -1,6 +1,7 @@
 //! Types and utilities for high-fidelity error reporting, structured diagnostic codes,
 //! and machine-applicable fixits.
 
+#![cfg_attr(coverage_nightly, feature(coverage_attribute))]
 use codespan_reporting::diagnostic::{Diagnostic as CsDiagnostic, Label as CsLabel};
 pub use codespan_reporting::diagnostic::{LabelStyle, Severity};
 use izel_span::Span;
@@ -267,6 +268,13 @@ pub fn lookup_code(code: &str) -> Option<&'static DiagnosticCode> {
 }
 
 /// Infer a stable `E0xxx` diagnostic code from an untagged compiler error message.
+/// Return the explicit diagnostic code when present, or infer one from the message.
+pub fn resolved_code(diag: &Diagnostic) -> &str {
+    diag.code
+        .as_deref()
+        .unwrap_or_else(|| infer_error_code(&diag.message))
+}
+
 pub fn infer_error_code(msg: &str) -> &'static str {
     let lower = msg.to_ascii_lowercase();
     if lower.contains("moved") || lower.contains("use after move") {
@@ -501,6 +509,7 @@ impl DiagnosticBag {
     }
 }
 
+#[cfg_attr(coverage_nightly, coverage(off))]
 #[cfg(test)]
 mod v029_coverage_tests {
     use super::*;
@@ -584,5 +593,101 @@ mod v029_coverage_tests {
             is_preferred: true,
         };
         assert_eq!(apply_fixit("abc", &fix), "abc");
+    }
+
+    #[test]
+    fn infer_error_code_and_resolved_code_cover_all_branches() {
+        let cases = [
+            ("use after move of x", "E0401"),
+            ("value was moved here", "E0401"),
+            ("cannot borrow mutably", "E0402"),
+            ("aliased mutable reference", "E0402"),
+            ("cannot assign to immutable binding", "E0403"),
+            ("zone value cannot escape", "E0404"),
+            ("zone allocation ok", "E0301"),
+            ("missing effect IO", "E0307"),
+            ("requires using(IO)", "E0307"),
+            ("requires using (IO)", "E0307"),
+            ("contract violation", "E0308"),
+            ("@requires failed", "E0308"),
+            ("@ensures failed", "E0308"),
+            ("witness proof missing", "E0309"),
+            ("refinement failed", "E0309"),
+            ("generic bound unsatisfied", "E0310"),
+            ("weave mismatch", "E0310"),
+            ("trait bound not met", "E0310"),
+            ("wrong number of arguments", "E0303"),
+            ("arity mismatch", "E0303"),
+            ("function expects 2 arg", "E0303"),
+            ("function expects nothing", "E0301"),
+            ("return type mismatch", "E0305"),
+            ("give value incompatible", "E0305"),
+            ("unknown field foo", "E0306"),
+            ("missing shape bar", "E0306"),
+            ("unknown variant Baz", "E0306"),
+            ("invalid operator +", "E0304"),
+            ("binary op mismatch", "E0304"),
+            ("unary op mismatch", "E0304"),
+            ("undefined variable x", "E0302"),
+            ("unknown identifier y", "E0302"),
+            ("symbol not found", "E0302"),
+            ("unresolved path", "E0302"),
+            ("duplicate definition", "E0202"),
+            ("unterminated string literal", "E0001"),
+            ("unexpected token ';'", "E0101"),
+            ("some other type error", "E0301"),
+        ];
+        for (msg, expected) in cases {
+            assert_eq!(infer_error_code(msg), expected, "msg={}", msg);
+        }
+
+        let explicit = error_with_code("E9999", "custom");
+        assert_eq!(resolved_code(&explicit), "E9999");
+        let inferred = error("duplicate symbol");
+        assert_eq!(resolved_code(&inferred), "E0202");
+    }
+
+    #[test]
+    fn apply_fixit_skips_invalid_ranges_and_non_char_boundaries() {
+        let mk = |lo: u32, hi: u32| {
+            izel_span::Span::new(
+                izel_span::BytePos(lo),
+                izel_span::BytePos(hi),
+                izel_span::SourceId(0),
+            )
+        };
+        let src = "a\u{00e9}b";
+        let fx = Fixit::multi(
+            "edge ranges",
+            "E0001",
+            vec![
+                TextEdit {
+                    span: mk(3, 2),
+                    replacement: "X".into(),
+                },
+                TextEdit {
+                    span: mk(0, 99),
+                    replacement: "X".into(),
+                },
+                TextEdit {
+                    span: mk(2, 3),
+                    replacement: "X".into(),
+                },
+                TextEdit {
+                    span: mk(1, 2),
+                    replacement: "X".into(),
+                },
+                TextEdit {
+                    span: mk(3, 4),
+                    replacement: "B".into(),
+                },
+                TextEdit {
+                    span: mk(1, 4),
+                    replacement: "Y".into(),
+                },
+            ],
+        );
+        let out = apply_fixit(src, &fx);
+        assert_eq!(out, "a\u{00e9}B");
     }
 }

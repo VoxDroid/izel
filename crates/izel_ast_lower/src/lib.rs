@@ -1,3 +1,4 @@
+#![cfg_attr(coverage_nightly, feature(coverage_attribute))]
 #![allow(clippy::match_like_matches_macro)]
 use std::cell::RefCell;
 use std::collections::HashMap;
@@ -2587,6 +2588,7 @@ impl<'a> Lowerer<'a> {
     }
 }
 
+#[cfg_attr(coverage_nightly, coverage(off))]
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -5380,5 +5382,101 @@ forge main(p: Pt) -> i32 {
         });
         let res = lowerer.substitute_expr(&loop_expr, &subst);
         assert!(matches!(res, ast::Expr::Loop(_)));
+    }
+
+    #[test]
+    fn test_v0301_ast_lower_depth_guards_empty_nodes_and_struct_pat() {
+        let lowerer = Lowerer::new("Point { a, b }");
+
+        // Empty CST nodes hit defensive first-child guards
+        for kind in [
+            NodeKind::CallExpr,
+            NodeKind::MemberExpr,
+            NodeKind::StructLiteral,
+        ] {
+            let empty = SyntaxNode {
+                kind,
+                children: vec![],
+            };
+            let _ = lowerer.lower_expr(&empty);
+        }
+
+        // Struct pattern with shorthand fields via real parser
+        let pat_node = parse_pattern_node("Point { a, b }");
+        let pat = lowerer.lower_pattern(&pat_node);
+        assert!(matches!(pat, ast::Pattern::Struct { .. }));
+
+        // MAX_LOWER_DEPTH guards across block, type, pattern, expr, and substitute_expr
+        let dummy_node = SyntaxNode {
+            kind: NodeKind::Block,
+            children: vec![],
+        };
+        let dummy_expr = ast::Expr::Literal(ast::Literal::Int(1));
+        let subst = std::collections::HashMap::new();
+        lowerer.depth.set(MAX_LOWER_DEPTH);
+        let _ = lowerer.lower_module(&dummy_node);
+        lowerer.depth.set(MAX_LOWER_DEPTH);
+        let _ = lowerer.lower_type(&dummy_node);
+        lowerer.depth.set(MAX_LOWER_DEPTH);
+        let _ = lowerer.lower_pattern(&dummy_node);
+        lowerer.depth.set(MAX_LOWER_DEPTH);
+        let _ = lowerer.lower_expr(&dummy_node);
+        lowerer.depth.set(MAX_LOWER_DEPTH);
+        let _ = lowerer.substitute_expr(&dummy_expr, &subst);
+        lowerer.depth.set(0);
+    }
+
+    #[test]
+    fn lowers_here_macro_with_line_count() {
+        let src = "forge main() {\n    let loc = here!()\n}\n";
+        let tokens = tokenize(src);
+        let cst = Parser::new(tokens, src.to_string()).parse_source_file();
+        let ast = Lowerer::new(src).lower_module(&cst);
+        assert_eq!(ast.items.len(), 1);
+    }
+
+    #[test]
+    fn ast_lower_edge_branches_depth_and_patterns() {
+        let lower_src = |src: &str| {
+            let mut lex = izel_lexer::Lexer::new(src, izel_span::SourceId(0));
+            let mut toks = Vec::new();
+            loop {
+                let t = lex.next_token();
+                let eof = t.kind == izel_lexer::TokenKind::Eof;
+                toks.push(t);
+                if eof {
+                    break;
+                }
+            }
+            let mut parser = izel_parser::Parser::new(toks, src.to_string());
+            let cst = parser.parse_source_file();
+            let lowerer = Lowerer::new(src);
+            lowerer.lower_module(&cst)
+        };
+
+        // MAX_LOWER_DEPTH guard on lower_item
+        let dummy = SyntaxNode::new(NodeKind::SourceFile, vec![]);
+        let lowerer = Lowerer::new("");
+        lowerer.depth.set(MAX_LOWER_DEPTH);
+        assert!(lowerer.lower_item(&dummy).is_empty());
+
+        // Exercise optional/path/pointer types in params/impls, struct patterns with shorthand & rest, comments in expressions
+        let _ = lower_src(
+            r#"
+            forge f(self, a: ?i64, b: mod::Ty) -> i64 {
+                let x = 1; // trailing comment
+                match x {
+                    Point { a, b: 2, ..rest } => 1,
+                    _ => 0,
+                }
+            }
+            impl *i64 {
+                forge m() {}
+            }
+            impl ?i64 {
+                forge m() {}
+            }
+            "#,
+        );
     }
 }

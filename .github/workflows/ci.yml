@@ -100,6 +100,75 @@ jobs:
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
 
+  branch-coverage:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Install LLVM 17
+        run: |
+          sudo apt-get update
+          sudo DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends llvm-17-dev clang-17 libpolly-17-dev
+
+      - name: Setup Rust nightly toolchain
+        uses: dtolnay/rust-toolchain@nightly
+        with:
+          components: llvm-tools-preview
+
+      - name: Cache cargo artifacts
+        uses: Swatinem/rust-cache@v2
+
+      - name: Install cargo-llvm-cov
+        run: cargo install cargo-llvm-cov --locked
+
+      - name: Measure workspace line and branch coverage
+        shell: bash
+        env:
+          RUSTUP_TOOLCHAIN: nightly
+        run: |
+          set -euo pipefail
+          mkdir -p target/coverage
+          cargo +nightly llvm-cov --workspace --all-features --branch --json --output-path target/coverage/branch.json
+          python3 - << 'PY'
+          import json
+          data = json.load(open("target/coverage/branch.json"))["data"][0]
+          t = data["totals"]
+          l = t["lines"]
+          b = t["branches"]
+          r = t["regions"]
+          f = t["functions"]
+          print(f"Lines:     {l['covered']}/{l['count']} ({l['percent']:.2f}%) | missed: {l['count'] - l['covered']}")
+          print(f"Branches:  {b['covered']}/{b['count']} ({b['percent']:.2f}%) | missed: {b['count'] - b['covered']}")
+          print(f"Regions:   {r['covered']}/{r['count']} ({r['percent']:.2f}%) | missed: {r['count'] - r['covered']}")
+          print(f"Functions: {f['covered']}/{f['count']} ({f['percent']:.2f}%) | missed: {f['count'] - f['covered']}")
+          files = data["files"]
+          by_b = sorted(files, key=lambda x: -(x["summary"]["branches"]["count"] - x["summary"]["branches"]["covered"]))
+          print("\nTop 25 files by missed branches:")
+          for item in by_b[:25]:
+              sb = item["summary"]["branches"]
+              sl = item["summary"]["lines"]
+              mb = sb["count"] - sb["covered"]
+              ml = sl["count"] - sl["covered"]
+              if mb == 0 and ml == 0:
+                  continue
+              name = item["filename"].split("/izel/izel/")[-1]
+              print(f"  {mb:4d} missed branches ({sb['percent']:6.2f}%) | {ml:3d} missed lines ({sl['percent']:6.2f}%)  {name}")
+          missed_fns = [fn for fn in data.get("functions", []) if fn.get("count", 0) == 0]
+          print(f"\nMissed functions ({len(missed_fns)}):")
+          for fn in missed_fns[:40]:
+              fns = [f.split("/izel/izel/")[-1] for f in fn.get("filenames", [])]
+              print(f"  {fn.get('name', '?')}  ({', '.join(fns)})")
+          PY
+
+      - name: Upload branch coverage JSON artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: branch-coverage-json
+          path: target/coverage/branch.json
+          retention-days: 1
+
   self-host-stage3:
     runs-on: ubuntu-latest
     timeout-minutes: 20

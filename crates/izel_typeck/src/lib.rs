@@ -1,3 +1,4 @@
+#![cfg_attr(coverage_nightly, feature(coverage_attribute))]
 #![allow(clippy::collapsible_match, clippy::too_many_arguments)]
 pub mod type_system;
 
@@ -3012,6 +3013,7 @@ impl TypeChecker {
         }
     }
 
+    #[cfg_attr(coverage_nightly, coverage(off))]
     #[cfg(test)]
     fn apply_selected_call(
         &mut self,
@@ -3617,6 +3619,7 @@ impl TypeChecker {
     }
 }
 
+#[cfg_attr(coverage_nightly, coverage(off))]
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -8881,5 +8884,102 @@ forge main() {
             tc.method_target_name(&Type::Slice(Box::new(Type::Prim(PrimType::I32)))),
             Some("slice".into())
         );
+    }
+
+    #[test]
+    fn typeck_edge_branches_inline_align_unify_and_overload() {
+        let check_src = |src: &str| {
+            let mut lex = izel_lexer::Lexer::new(src, izel_span::SourceId(0));
+            let mut toks = Vec::new();
+            loop {
+                let t = lex.next_token();
+                let eof = t.kind == izel_lexer::TokenKind::Eof;
+                toks.push(t);
+                if eof {
+                    break;
+                }
+            }
+            let mut parser = izel_parser::Parser::new(toks, src.to_string());
+            let cst = parser.parse_source_file();
+            let ast = izel_ast_lower::Lowerer::new(src).lower_module(&cst);
+            let mut tc = TypeChecker::new();
+            tc.check_ast(&ast);
+            tc
+        };
+
+        let tc1 = check_src(
+            r#"
+            #[inline(never)]
+            forge f() -> i64 { return 1; }
+
+            #[align(0)]
+            shape BadAlignZero { x: i64 }
+
+            #[align(3)]
+            shape BadAlignThree { x: i64 }
+
+            shape InvBox {
+                x: i64,
+                invariant x >= 0
+            }
+            impl InvBox {
+                forge static_helper() -> i64 { return 1; }
+            }
+
+            forge calls(a: i64) {
+                let _ = a.alloc(1, 2);
+                let _ = a.allocator(1);
+                let _ = zone::other();
+            }
+            "#,
+        );
+        assert!(!tc1.diagnostics.is_empty());
+
+        let mut tc = TypeChecker::new();
+        let s1 = Type::Static(vec![("a".into(), Type::Prim(PrimType::I64))]);
+        let s2 = Type::Static(vec![("b".into(), Type::Prim(PrimType::I64))]);
+        let s3 = Type::Static(vec![("a".into(), Type::Prim(PrimType::Bool))]);
+        assert!(!tc.unify(&s1, &s2));
+        assert!(!tc.unify(&s1, &s3));
+
+        let p_a = Type::Pointer(
+            Box::new(Type::Prim(PrimType::I64)),
+            false,
+            type_system::Lifetime::Param("a".into()),
+        );
+        let p_b = Type::Pointer(
+            Box::new(Type::Prim(PrimType::I64)),
+            false,
+            type_system::Lifetime::Param("b".into()),
+        );
+        let p_mut = Type::Pointer(
+            Box::new(Type::Prim(PrimType::I64)),
+            true,
+            type_system::Lifetime::Param("a".into()),
+        );
+        assert!(!tc.unify(&p_a, &p_b));
+        assert!(!tc.type_compatible_for_overload(&p_a, &p_mut));
+
+        let w1 = Type::BuiltinWitness(
+            type_system::BuiltinWitness::NonZero,
+            Box::new(Type::Prim(PrimType::I64)),
+        );
+        let w2 = Type::BuiltinWitness(
+            type_system::BuiltinWitness::InBounds,
+            Box::new(Type::Prim(PrimType::I64)),
+        );
+        assert!(!tc.type_compatible_for_overload(&w1, &w2));
+
+        let fn1 = Type::Function {
+            params: vec![Type::Prim(PrimType::I64)],
+            ret: Box::new(Type::Prim(PrimType::Void)),
+            effects: EffectSet::Concrete(vec![]),
+        };
+        let fn2 = Type::Function {
+            params: vec![],
+            ret: Box::new(Type::Prim(PrimType::Void)),
+            effects: EffectSet::Concrete(vec![]),
+        };
+        assert!(!tc.type_compatible_for_overload(&fn1, &fn2));
     }
 }

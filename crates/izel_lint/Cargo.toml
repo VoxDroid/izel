@@ -15,3 +15,6 @@ izel_span = { workspace = true }
 
 [dev-dependencies]
 izel_ast_lower = { workspace = true }
+
+[lints]
+workspace = true

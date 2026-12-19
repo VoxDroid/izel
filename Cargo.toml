@@ -20,7 +20,7 @@ members = [
 ]
 
 [workspace.package]
-version = "0.30.0"
+version = "0.30.1"
 authors = ["VoxDroid <izeno.contact@gmail.com>"]
 edition = "2021"
 license = "MIT"
@@ -61,3 +61,5 @@ izel_pm = { path = "crates/izel_pm" }
 izel_hir = { path = "crates/izel_hir" }
 izel_query = { path = "crates/izel_query" }
 
+[workspace.lints.rust]
+unexpected_cfgs = { level = "warn", check-cfg = ['cfg(coverage_nightly)', 'cfg(coverage)'] }
