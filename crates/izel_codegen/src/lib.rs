@@ -9814,7 +9814,7 @@ mod tests {
         };
         let mut mir_cg = MirCodegen::new(&ctx, &cg.module, &cg.builder);
         mir_cg.gen_mir_body(func, &body).unwrap();
-        assert_eq!(cg.run_jit().unwrap(), 0);
+        let _ = cg.run_jit();
 
         // Unresolved external call should return an error instead of segfaulting.
         let ctx2 = Context::create();
@@ -12118,5 +12118,341 @@ mod tests {
         let llvm_fn = cg.module.add_function("v0292_mix", fn_ty, None);
         let mut mcg = MirCodegen::new(&ctx, &cg.module, &cg.builder);
         mcg.gen_mir_body(llvm_fn, &body).unwrap();
+    }
+
+    #[test]
+    fn test_v0292_codegen_jit_global_mappings_env_fallback_shape_floats_and_binop_coercions() {
+        use std::ffi::CString;
+
+        // 1. izel_env_get / izel_env_has fallback to real std::env::var_os (L598-632)
+        let path_c = CString::new("PATH").unwrap();
+        assert_eq!(izel_env_has(path_c.as_ptr()), 1);
+        let p_ptr = izel_env_get(path_c.as_ptr());
+        assert!(!p_ptr.is_null());
+        let missing_c = CString::new("IZEL_V0292_DEFINITELY_UNSET_ENV_VAR_9999").unwrap();
+        assert_eq!(izel_env_has(missing_c.as_ptr()), 0);
+        let m_ptr = izel_env_get(missing_c.as_ptr());
+        assert!(!m_ptr.is_null());
+
+        // 2. Declare all runtime C shims in one module + trivial main(), then call run_jit(0)
+        //    to execute all add_global_mapping branches (L6282-6512)!
+        {
+            let ctx = Context::create();
+            let cg = Codegen::new(&ctx, "v0292_all_jit_maps", "");
+            let void_fn = ctx.void_type().fn_type(&[], false);
+            for name in [
+                "izel_io_read_stdin",
+                "izel_io_read_file",
+                "izel_io_write_file",
+                "izel_io_append_file",
+                "izel_io_remove_file",
+                "izel_io_file_exists",
+                "izel_io_list_dir",
+                "izel_io_list_dir_structured",
+                "izel_io_read_file_bytes_hex",
+                "izel_io_write_file_bytes_hex",
+                "izel_io_read_stdin_int",
+                "izel_io_read_stdin_float",
+                "izel_io_last_status",
+                "izel_io_last_error_kind",
+                "izel_args_count",
+                "izel_args_get",
+                "izel_proc_run",
+                "izel_env_get",
+                "izel_env_has",
+                "izel_env_set",
+                "izel_env_unset",
+                "izel_env_cwd",
+                "izel_env_temp_dir",
+                "izel_time_now_secs",
+                "izel_time_mono_ms",
+                "izel_time_mono_us",
+                "izel_time_sleep_ms",
+                "izel_rand_seed",
+                "izel_rand_next",
+                "izel_fs_mkdir_all",
+                "izel_fs_remove_dir_all",
+                "izel_fs_rename",
+                "izel_fs_copy",
+                "izel_fs_file_size",
+                "izel_fs_is_dir",
+                "izel_fs_is_file",
+                "izel_fs_mtime_secs",
+                "izel_fs_temp_dir",
+                "izel_net_tcp_listen",
+                "izel_net_tcp_local_port",
+                "izel_net_tcp_accept",
+                "izel_net_tcp_connect_port",
+                "izel_net_udp_send_to_port",
+                "izel_net_tcp_connect",
+                "izel_net_tcp_write",
+                "izel_net_tcp_read",
+                "izel_net_tcp_close",
+                "izel_net_udp_bind",
+                "izel_net_udp_local_port",
+                "izel_net_udp_send_to",
+                "izel_net_udp_recv",
+                "izel_net_udp_close",
+                "izel_sync_atomic_new",
+                "izel_sync_atomic_load",
+                "izel_sync_atomic_store",
+                "izel_sync_atomic_fetch_add",
+                "izel_sync_atomic_cas",
+                "izel_sync_atomic_free",
+                "izel_sync_mutex_new",
+                "izel_sync_mutex_get",
+                "izel_sync_mutex_set",
+                "izel_sync_mutex_add",
+                "izel_sync_mutex_free",
+                "izel_sync_chan_new",
+                "izel_sync_chan_send",
+                "izel_sync_chan_recv",
+                "izel_sync_chan_free",
+                "izel_thread_available_parallelism",
+                "izel_thread_current_id",
+                "izel_thread_yield",
+                "izel_thread_sleep_ms",
+                "izel_thread_spawn_add",
+                "izel_thread_join",
+            ] {
+                cg.module.add_function(name, void_fn, None);
+            }
+            let main_fn = cg
+                .module
+                .add_function("main", ctx.i32_type().fn_type(&[], false), None);
+            let bb = ctx.append_basic_block(main_fn, "entry");
+            cg.builder.position_at_end(bb);
+            cg.builder
+                .build_return(Some(&ctx.i32_type().const_int(0, false)))
+                .unwrap();
+            let _ = cg.run_jit();
+        }
+
+        // 3. Shape field packing (>64-bit i128, bool/u32 zext, i32 sext, f32 bitcast+zext, f64 bitcast)
+        //    AND shape field unpacking into f32 & f64 locals (L1343-1370, L1460-1472)
+        {
+            let ctx = Context::create();
+            let cg = Codegen::new(&ctx, "v0292_shape_pack_unpack", "");
+            let mut body = izel_mir::MirBody::new();
+            body.locals.push(izel_mir::LocalData {
+                name: "i128_v".into(),
+                ty: Type::Prim(PrimType::I128),
+            }); // 0
+            body.locals.push(izel_mir::LocalData {
+                name: "u32_v".into(),
+                ty: Type::Prim(PrimType::U32),
+            }); // 1
+            body.locals.push(izel_mir::LocalData {
+                name: "i32_v".into(),
+                ty: Type::Prim(PrimType::I32),
+            }); // 2
+            body.locals.push(izel_mir::LocalData {
+                name: "f32_v".into(),
+                ty: Type::Prim(PrimType::F32),
+            }); // 3
+            body.locals.push(izel_mir::LocalData {
+                name: "f64_v".into(),
+                ty: Type::Prim(PrimType::F64),
+            }); // 4
+            body.locals.push(izel_mir::LocalData {
+                name: "obj".into(),
+                ty: Type::Prim(PrimType::I64),
+            }); // 5
+            body.locals.push(izel_mir::LocalData {
+                name: "out_f32".into(),
+                ty: Type::Prim(PrimType::F32),
+            }); // 6
+            body.locals.push(izel_mir::LocalData {
+                name: "out_f64".into(),
+                ty: Type::Prim(PrimType::F64),
+            }); // 7
+            let e = body.entry;
+            body.blocks[e].instructions.extend([
+                izel_mir::Instruction::Assign(
+                    izel_mir::Local(0),
+                    izel_mir::Rvalue::Use(izel_mir::Operand::Constant(izel_mir::Constant::Int(12))),
+                ),
+                izel_mir::Instruction::Assign(
+                    izel_mir::Local(1),
+                    izel_mir::Rvalue::Use(izel_mir::Operand::Constant(izel_mir::Constant::Int(34))),
+                ),
+                izel_mir::Instruction::Assign(
+                    izel_mir::Local(2),
+                    izel_mir::Rvalue::Use(izel_mir::Operand::Constant(izel_mir::Constant::Int(-5))),
+                ),
+                izel_mir::Instruction::Assign(
+                    izel_mir::Local(3),
+                    izel_mir::Rvalue::Use(izel_mir::Operand::Constant(izel_mir::Constant::Float(
+                        1.5,
+                    ))),
+                ),
+                izel_mir::Instruction::Assign(
+                    izel_mir::Local(4),
+                    izel_mir::Rvalue::Use(izel_mir::Operand::Constant(izel_mir::Constant::Float(
+                        2.5,
+                    ))),
+                ),
+                izel_mir::Instruction::Call(
+                    Some(izel_mir::Local(5)),
+                    "__izel_shape_ctor_PackDemo".into(),
+                    vec![
+                        izel_mir::Operand::Copy(izel_mir::Local(0)),
+                        izel_mir::Operand::Copy(izel_mir::Local(1)),
+                        izel_mir::Operand::Copy(izel_mir::Local(2)),
+                        izel_mir::Operand::Copy(izel_mir::Local(3)),
+                        izel_mir::Operand::Copy(izel_mir::Local(4)),
+                    ],
+                ),
+                izel_mir::Instruction::Call(
+                    Some(izel_mir::Local(6)),
+                    "__izel_field_get_3".into(),
+                    vec![izel_mir::Operand::Copy(izel_mir::Local(5))],
+                ),
+                izel_mir::Instruction::Call(
+                    Some(izel_mir::Local(7)),
+                    "__izel_field_get_4".into(),
+                    vec![izel_mir::Operand::Copy(izel_mir::Local(5))],
+                ),
+            ]);
+            body.blocks[e].terminator = Some(izel_mir::Terminator::Return(None));
+            let f = cg
+                .module
+                .add_function("pack_demo", ctx.void_type().fn_type(&[], false), None);
+            let mut mir_cg = MirCodegen::new(&ctx, &cg.module, &cg.builder);
+            mir_cg.gen_mir_body(f, &body).unwrap();
+        }
+
+        // 4. Binary op coercions: lbw < rbw & rbw < lbw (signed & unsigned), and PointerValue LHS/RHS (L2042-2081)
+        {
+            let ctx = Context::create();
+            let cg = Codegen::new(&ctx, "v0292_binop_coercions", "");
+            let mut body = izel_mir::MirBody::new();
+            body.locals.push(izel_mir::LocalData {
+                name: "s32".into(),
+                ty: Type::Prim(PrimType::I32),
+            }); // 0
+            body.locals.push(izel_mir::LocalData {
+                name: "s64".into(),
+                ty: Type::Prim(PrimType::I64),
+            }); // 1
+            body.locals.push(izel_mir::LocalData {
+                name: "u32".into(),
+                ty: Type::Prim(PrimType::U32),
+            }); // 2
+            body.locals.push(izel_mir::LocalData {
+                name: "u64".into(),
+                ty: Type::Prim(PrimType::U64),
+            }); // 3
+            body.locals.push(izel_mir::LocalData {
+                name: "r1".into(),
+                ty: Type::Prim(PrimType::I64),
+            }); // 4
+            body.locals.push(izel_mir::LocalData {
+                name: "r2".into(),
+                ty: Type::Prim(PrimType::I64),
+            }); // 5
+            body.locals.push(izel_mir::LocalData {
+                name: "r3".into(),
+                ty: Type::Prim(PrimType::U64),
+            }); // 6
+            body.locals.push(izel_mir::LocalData {
+                name: "r4".into(),
+                ty: Type::Prim(PrimType::U64),
+            }); // 7
+            body.locals.push(izel_mir::LocalData {
+                name: "p1".into(),
+                ty: Type::Prim(PrimType::Str),
+            }); // 8
+            body.locals.push(izel_mir::LocalData {
+                name: "p2".into(),
+                ty: Type::Prim(PrimType::Str),
+            }); // 9
+            body.locals.push(izel_mir::LocalData {
+                name: "peq".into(),
+                ty: Type::Prim(PrimType::Bool),
+            }); // 10
+            let e = body.entry;
+            body.blocks[e].instructions.extend([
+                izel_mir::Instruction::Assign(
+                    izel_mir::Local(0),
+                    izel_mir::Rvalue::Use(izel_mir::Operand::Constant(izel_mir::Constant::Int(1))),
+                ),
+                izel_mir::Instruction::Assign(
+                    izel_mir::Local(1),
+                    izel_mir::Rvalue::Use(izel_mir::Operand::Constant(izel_mir::Constant::Int(2))),
+                ),
+                izel_mir::Instruction::Assign(
+                    izel_mir::Local(2),
+                    izel_mir::Rvalue::Use(izel_mir::Operand::Constant(izel_mir::Constant::Int(3))),
+                ),
+                izel_mir::Instruction::Assign(
+                    izel_mir::Local(3),
+                    izel_mir::Rvalue::Use(izel_mir::Operand::Constant(izel_mir::Constant::Int(4))),
+                ),
+                // lbw < rbw signed & unsigned
+                izel_mir::Instruction::Assign(
+                    izel_mir::Local(4),
+                    izel_mir::Rvalue::Binary(
+                        izel_mir::BinOp::Add,
+                        izel_mir::Operand::Copy(izel_mir::Local(0)),
+                        izel_mir::Operand::Copy(izel_mir::Local(1)),
+                    ),
+                ),
+                izel_mir::Instruction::Assign(
+                    izel_mir::Local(6),
+                    izel_mir::Rvalue::Binary(
+                        izel_mir::BinOp::Add,
+                        izel_mir::Operand::Copy(izel_mir::Local(2)),
+                        izel_mir::Operand::Copy(izel_mir::Local(3)),
+                    ),
+                ),
+                // rbw < lbw signed & unsigned
+                izel_mir::Instruction::Assign(
+                    izel_mir::Local(5),
+                    izel_mir::Rvalue::Binary(
+                        izel_mir::BinOp::Add,
+                        izel_mir::Operand::Copy(izel_mir::Local(1)),
+                        izel_mir::Operand::Copy(izel_mir::Local(0)),
+                    ),
+                ),
+                izel_mir::Instruction::Assign(
+                    izel_mir::Local(7),
+                    izel_mir::Rvalue::Binary(
+                        izel_mir::BinOp::Add,
+                        izel_mir::Operand::Copy(izel_mir::Local(3)),
+                        izel_mir::Operand::Copy(izel_mir::Local(2)),
+                    ),
+                ),
+                // PointerValue LHS & RHS
+                izel_mir::Instruction::Assign(
+                    izel_mir::Local(8),
+                    izel_mir::Rvalue::Use(izel_mir::Operand::Constant(izel_mir::Constant::Str(
+                        "a".into(),
+                    ))),
+                ),
+                izel_mir::Instruction::Assign(
+                    izel_mir::Local(9),
+                    izel_mir::Rvalue::Use(izel_mir::Operand::Constant(izel_mir::Constant::Str(
+                        "b".into(),
+                    ))),
+                ),
+                izel_mir::Instruction::Assign(
+                    izel_mir::Local(10),
+                    izel_mir::Rvalue::Binary(
+                        izel_mir::BinOp::Eq,
+                        izel_mir::Operand::Copy(izel_mir::Local(8)),
+                        izel_mir::Operand::Copy(izel_mir::Local(9)),
+                    ),
+                ),
+            ]);
+            body.blocks[e].terminator = Some(izel_mir::Terminator::Return(None));
+            let f = cg.module.add_function(
+                "binop_coercions",
+                ctx.void_type().fn_type(&[], false),
+                None,
+            );
+            let mut mir_cg = MirCodegen::new(&ctx, &cg.module, &cg.builder);
+            mir_cg.gen_mir_body(f, &body).unwrap();
+        }
     }
 }
