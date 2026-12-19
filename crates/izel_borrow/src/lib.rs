@@ -25,6 +25,19 @@ impl Default for BorrowChecker {
 }
 
 impl BorrowChecker {
+    #[inline]
+    fn is_borrow_live_at(
+        b: &ActiveBorrow,
+        block: petgraph::graph::NodeIndex,
+        inst_idx: Option<usize>,
+    ) -> bool {
+        b.region.contains(&block)
+            && match inst_idx {
+                Some(idx) if block == b.origin_block => idx > b.origin_inst,
+                _ => true,
+            }
+    }
+
     pub fn new() -> Self {
         Self {
             errors: Vec::new(),
@@ -452,10 +465,10 @@ impl BorrowChecker {
                             Some(inst_idx),
                         );
                         if let Some(borrows) = active_borrows.get(place) {
-                            if borrows.iter().any(|b| {
-                                b.region.contains(&node)
-                                    && (node != b.origin_block || inst_idx > b.origin_inst)
-                            }) {
+                            if borrows
+                                .iter()
+                                .any(|b| Self::is_borrow_live_at(b, node, Some(inst_idx)))
+                            {
                                 let name = mir
                                     .locals
                                     .get(place.0)
@@ -529,10 +542,10 @@ impl BorrowChecker {
                         }
                         if let Some(p) = place {
                             if let Some(borrows) = active_borrows.get(p) {
-                                if borrows.iter().any(|b| {
-                                    b.region.contains(&node)
-                                        && (node != b.origin_block || inst_idx > b.origin_inst)
-                                }) {
+                                if borrows
+                                    .iter()
+                                    .any(|b| Self::is_borrow_live_at(b, node, Some(inst_idx)))
+                                {
                                     let name = mir
                                         .locals
                                         .get(p.0)
@@ -561,10 +574,10 @@ impl BorrowChecker {
                     }
                     Instruction::StorageDead(local) => {
                         if let Some(borrows) = active_borrows.get(local) {
-                            if borrows.iter().any(|b| {
-                                b.region.contains(&node)
-                                    && (node != b.origin_block || inst_idx > b.origin_inst)
-                            }) {
+                            if borrows
+                                .iter()
+                                .any(|b| Self::is_borrow_live_at(b, node, Some(inst_idx)))
+                            {
                                 let name = mir
                                     .locals
                                     .get(local.0)
@@ -687,13 +700,8 @@ impl BorrowChecker {
 
                 // Check if moving borrowed data or reading mutably borrowed data
                 if let Some(borrows) = active_borrows.get(local) {
-                    let is_live_at_point = |b: &ActiveBorrow| {
-                        b.region.contains(&block)
-                            && match inst_idx {
-                                Some(idx) if block == b.origin_block => idx > b.origin_inst,
-                                _ => true,
-                            }
-                    };
+                    let is_live_at_point =
+                        |b: &ActiveBorrow| Self::is_borrow_live_at(b, block, inst_idx);
                     if let Operand::Move(_) = op {
                         if borrows.iter().any(is_live_at_point) {
                             self.errors.push(format!(
@@ -1534,5 +1542,102 @@ mod tests {
             let res = bc.check(&mir);
             assert!(res.is_err(), "mode {mode} should detect zone escape");
         }
+    }
+
+    #[test]
+    fn test_borrow_checker_edge_branches() {
+        use izel_mir::{BasicBlock, BinOp, Constant, ControlFlow, LocalData, Terminator};
+        let ptr_ty = Type::Pointer(
+            Box::new(Type::Adt(izel_resolve::DefId(0))),
+            false,
+            izel_typeck::type_system::Lifetime::Anonymous(0),
+        );
+        // 1. Alias cycle (a = b; b = a) + borrow used in another block + Call/StorageDead before borrow
+        let mut mir = MirBody::new();
+        for (name, ty) in [
+            ("a", Type::Prim(izel_typeck::type_system::PrimType::I64)),
+            ("b", Type::Prim(izel_typeck::type_system::PrimType::I64)),
+            ("r", ptr_ty.clone()),
+        ] {
+            mir.locals.push(LocalData {
+                name: name.into(),
+                ty,
+            });
+        }
+        let (a, b, r) = (Local(0), Local(1), Local(2));
+        let bb0 = mir.entry;
+        let bb1 = mir.blocks.add_node(BasicBlock {
+            instructions: vec![],
+            terminator: None,
+        });
+        mir.blocks.add_edge(bb0, bb1, ControlFlow::Unconditional);
+        mir.blocks[bb0].instructions.extend([
+            Instruction::Call(Some(a), "init_a".into(), vec![]),
+            Instruction::StorageDead(a),
+            Instruction::Assign(a, Rvalue::Use(Operand::Constant(Constant::Int(1)))),
+            Instruction::Assign(b, Rvalue::Use(Operand::Copy(a))),
+            Instruction::Assign(a, Rvalue::Use(Operand::Copy(b))),
+            Instruction::Assign(r, Rvalue::Ref(a, false)),
+            Instruction::Phi(b, vec![(bb0, a)]),
+            Instruction::Assert(Operand::Move(Local(999)), "oob".into()),
+        ]);
+        mir.blocks[bb0].terminator = Some(Terminator::Goto(bb1));
+        mir.blocks[bb1]
+            .instructions
+            .push(Instruction::Assert(Operand::Copy(r), "use_r".into()));
+        mir.blocks[bb1].terminator = Some(Terminator::Return(Some(Operand::Move(a))));
+        let mut bc = BorrowChecker::new();
+        let _ = bc.check(&mir);
+
+        // 2. Zone with oob Assign/Call + ZoneExit with Assert/Binary rhs ref use + thread_spawn with ref origin
+        let mut mir2 = MirBody::new();
+        for name in ["z_ptr", "z_ref"] {
+            mir2.locals.push(LocalData {
+                name: name.into(),
+                ty: ptr_ty.clone(),
+            });
+        }
+        let (z_ptr, z_ref) = (Local(0), Local(1));
+        let e0 = mir2.entry;
+        mir2.blocks[e0].instructions.extend([
+            Instruction::ZoneEnter("z".into()),
+            Instruction::Assign(z_ptr, Rvalue::Use(Operand::Constant(Constant::Int(0)))),
+            Instruction::Assign(Local(999), Rvalue::Use(Operand::Constant(Constant::Int(0)))),
+            Instruction::Call(Some(Local(999)), "mk".into(), vec![]),
+            Instruction::Assign(z_ref, Rvalue::Ref(z_ptr, false)),
+            Instruction::Call(None, "thread_spawn".into(), vec![Operand::Copy(z_ref)]),
+            Instruction::ZoneExit("z".into()),
+            Instruction::Assign(
+                z_ptr,
+                Rvalue::Binary(
+                    BinOp::Add,
+                    Operand::Constant(Constant::Int(1)),
+                    Operand::Copy(z_ref),
+                ),
+            ),
+            Instruction::Assert(Operand::Copy(z_ref), "after_exit".into()),
+        ]);
+        mir2.blocks[e0].terminator = Some(Terminator::Return(None));
+        let mut bc2 = BorrowChecker::new();
+        assert!(bc2.check(&mir2).is_err());
+
+        // 3. ZoneExit where borrow has empty ref_locals (clobbered before ZoneExit)
+        let mut mir3 = MirBody::new();
+        mir3.locals.push(LocalData {
+            name: "x".into(),
+            ty: ptr_ty,
+        });
+        let x = Local(0);
+        let e3 = mir3.entry;
+        mir3.blocks[e3].instructions.extend([
+            Instruction::ZoneEnter("z3".into()),
+            Instruction::Assign(x, Rvalue::Use(Operand::Constant(Constant::Int(0)))),
+            Instruction::Assign(x, Rvalue::Ref(x, false)),
+            Instruction::Call(Some(x), "clobber".into(), vec![]),
+            Instruction::ZoneExit("z3".into()),
+        ]);
+        mir3.blocks[e3].terminator = Some(Terminator::Return(None));
+        let mut bc3 = BorrowChecker::new();
+        let _ = bc3.check(&mir3);
     }
 }

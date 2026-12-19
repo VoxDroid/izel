@@ -419,7 +419,7 @@ pub fn to_snake_case(name: &str) -> String {
     let mut prev_is_lower_or_digit = false;
     for ch in name.chars() {
         if ch.is_ascii_uppercase() {
-            if prev_is_lower_or_digit && !out.ends_with('_') {
+            if prev_is_lower_or_digit {
                 out.push('_');
             }
             out.push(ch.to_ascii_lowercase());
@@ -1160,6 +1160,11 @@ impl Lint<ast::Module> for OverSpecifiedEffectLint {
     }
 }
 
+#[inline]
+fn is_valid_span(source: &str, lo: usize, hi: usize) -> bool {
+    lo < hi && hi <= source.len() && source.is_char_boundary(lo) && source.is_char_boundary(hi)
+}
+
 /// Collect machine-applicable single- and multi-edit [`Fixit`]s for a parsed module and source.
 pub fn collect_fixits(module: &ast::Module, source: &str) -> Vec<Fixit> {
     let mut fixits = Vec::new();
@@ -1175,11 +1180,7 @@ pub fn collect_fixits(module: &ast::Module, source: &str) -> Vec<Fixit> {
         if tok.kind == TokenKind::Ident {
             let lo = tok.span.lo.0 as usize;
             let hi = tok.span.hi.0 as usize;
-            if lo < hi
-                && hi <= source.len()
-                && source.is_char_boundary(lo)
-                && source.is_char_boundary(hi)
-            {
+            if is_valid_span(source, lo, hi) {
                 ident_tokens.push((source[lo..hi].to_string(), tok.span));
             }
         }
@@ -1228,11 +1229,7 @@ pub fn collect_fixits(module: &ast::Module, source: &str) -> Vec<Fixit> {
                 for (name, span) in unused {
                     let lo = span.lo.0 as usize;
                     let hi = span.hi.0 as usize;
-                    if lo < hi
-                        && hi <= source.len()
-                        && source.is_char_boundary(lo)
-                        && source.is_char_boundary(hi)
-                    {
+                    if is_valid_span(source, lo, hi) {
                         fixits.push(Fixit::single(
                             format!("Prefix unused variable '{name}' with '_'"),
                             "W0009",
@@ -1255,11 +1252,7 @@ pub fn collect_fixits(module: &ast::Module, source: &str) -> Vec<Fixit> {
         if hi < source.len() && source.as_bytes()[hi] == b'\n' {
             hi += 1;
         }
-        if lo < hi
-            && hi <= source.len()
-            && source.is_char_boundary(lo)
-            && source.is_char_boundary(hi)
-        {
+        if is_valid_span(source, lo, hi) {
             let title = if is_dup {
                 format!("Remove duplicate import '{path}'")
             } else {
@@ -2056,5 +2049,119 @@ forge main() {
         let ast_mod2 = izel_ast_lower::Lowerer::new(clean_src).lower_module(&cst2);
         let fixits = collect_fixits(&ast_mod2, clean_src);
         assert!(fixits.is_empty());
+    }
+
+    #[test]
+    fn lint_and_fixit_edge_branches_all_covered() {
+        // is_valid_span false branches: lo >= hi, hi > len, non-char-boundary lo & hi
+        assert!(!is_valid_span("abc", 2, 2));
+        assert!(!is_valid_span("abc", 0, 10));
+        assert!(!is_valid_span("é", 1, 2));
+        assert!(!is_valid_span("é", 0, 1));
+        assert!(is_valid_span("abc", 0, 3));
+
+        // collect_pattern_idents with empty segment (::Foo)
+        let mut pat_idents = HashSet::new();
+        collect_pattern_idents(
+            &ast::Pattern::Variant("::Foo".into(), vec![]),
+            &mut pat_idents,
+        );
+        assert!(pat_idents.contains("Foo"));
+
+        // Comprehensive source hitting Given without else, Branch arm without guard,
+        // Cascade without context, Seek without catch, Assign lhs != rhs, Binary Eq without bool,
+        // Static without value, wildcard draw, opaque call in !effect, CRLF & EOF dead draw,
+        // and colliding snake_case rename targets (FooBar + fooBar).
+        let src = concat!(
+            "draw mymod/*
+",
+            "draw unused_crlf
+",
+            "forge opaque_helper() -> i64 { give 1; }
+",
+            "forge FooBar() -> i64 { give 1; }
+",
+            "forge fooBar() -> i64 { give 2; }
+",
+            "forge effect_opaque() -> i64 !io {
+",
+            "    let a = opaque_helper();
+",
+            "    let mut x = 1;
+",
+            "    let y = 2;
+",
+            "    x = y;
+",
+            "    given x == y { let z = x; }
+",
+            "    branch x { 1 => 2, _ => 3 }
+",
+            "    seek { x; }
+",
+            "    give a;
+",
+            "}
+",
+            "draw unused_eof"
+        );
+        let mut lex = izel_lexer::Lexer::new(src, izel_span::SourceId(0));
+        let mut toks = Vec::new();
+        loop {
+            let t = lex.next_token();
+            let eof = t.kind == izel_lexer::TokenKind::Eof;
+            toks.push(t);
+            if eof {
+                break;
+            }
+        }
+        let cst = izel_parser::Parser::new(toks, src.to_string()).parse_source_file();
+        let mut ast_mod = izel_ast_lower::Lowerer::new(src).lower_module(&cst);
+
+        // Add synthetic items to cover Static without value, Cascade without context,
+        // Call with empty path, and a PascalCase forge absent from `source` (edits.is_empty()).
+        let sp = Span::dummy();
+        ast_mod.items.push(ast::Item::Static(ast::Static {
+            name: "UNINIT_S".into(),
+            visibility: ast::Visibility::Hidden,
+            ty: ast::Type::Prim("i64".into()),
+            value: None,
+            is_mut: false,
+            attributes: vec![],
+            span: sp,
+        }));
+        ast_mod.items.push(ast::Item::Forge(ast::Forge {
+            name: "GhostCamel".into(),
+            name_span: sp,
+            visibility: ast::Visibility::Hidden,
+            is_flow: false,
+            generic_params: vec![],
+            params: vec![],
+            ret_type: ast::Type::Prim("void".into()),
+            effects: vec![],
+            attributes: vec![],
+            requires: vec![],
+            ensures: vec![],
+            body: Some(ast::Block {
+                stmts: vec![
+                    ast::Stmt::Expr(ast::Expr::Cascade {
+                        expr: Box::new(ast::Expr::Literal(ast::Literal::Int(1))),
+                        context: None,
+                    }),
+                    ast::Stmt::Expr(ast::Expr::Call(
+                        Box::new(ast::Expr::Path(vec![], vec![])),
+                        vec![],
+                    )),
+                ],
+                expr: None,
+                span: sp,
+            }),
+            span: sp,
+        }));
+
+        let mgr = default_lint_manager();
+        let _ = mgr.run(&ast_mod);
+        let fixits = collect_fixits(&ast_mod, src);
+        assert!(!fixits.is_empty());
     }
 }

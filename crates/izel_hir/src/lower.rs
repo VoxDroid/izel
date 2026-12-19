@@ -1693,7 +1693,107 @@ forge f(p: Pt) -> bool {
         }));
         assert!(expr_uses_member_access(&ast::Expr::StructLiteral {
             path: ast::Type::SelfType,
-            fields: vec![("f".into(), mem)],
+            fields: vec![("f".into(), mem.clone())],
         }));
+
+        // Exercise all short-circuit true branches of expr_uses_member_access / block_uses_member_access
+        let lit = ast::Expr::Literal(ast::Literal::Int(1));
+        let mem_blk = ast::Block {
+            stmts: vec![],
+            expr: Some(Box::new(mem.clone())),
+            span: sp,
+        };
+        let empty_blk = ast::Block {
+            stmts: vec![],
+            expr: None,
+            span: sp,
+        };
+        assert!(block_uses_member_access(&ast::Block {
+            stmts: vec![ast::Stmt::Assign {
+                target: mem.clone(),
+                expr: lit.clone(),
+                span: sp,
+            }],
+            expr: None,
+            span: sp,
+        }));
+        assert!(expr_uses_member_access(&ast::Expr::Call(
+            Box::new(mem.clone()),
+            vec![],
+        )));
+        assert!(expr_uses_member_access(&ast::Expr::Index(
+            Box::new(mem.clone()),
+            Box::new(lit.clone()),
+        )));
+        assert!(expr_uses_member_access(&ast::Expr::Given {
+            cond: Box::new(lit.clone()),
+            then_block: mem_blk.clone(),
+            else_expr: None,
+        }));
+        assert!(expr_uses_member_access(&ast::Expr::While {
+            cond: Box::new(mem.clone()),
+            body: empty_blk.clone(),
+        }));
+        assert!(expr_uses_member_access(&ast::Expr::Each {
+            var: "i".into(),
+            iter: Box::new(mem.clone()),
+            body: empty_blk.clone(),
+        }));
+        assert!(expr_uses_member_access(&ast::Expr::Branch {
+            target: Box::new(mem.clone()),
+            arms: vec![],
+        }));
+        assert!(expr_uses_member_access(&ast::Expr::Cascade {
+            expr: Box::new(mem.clone()),
+            context: None,
+        }));
+        assert!(expr_uses_member_access(&ast::Expr::Seek {
+            body: mem_blk,
+            catch_var: None,
+            catch_body: None,
+        }));
+
+        // Exercise method call auto-borrow false branches:
+        // 1) zone.other() (name == "zone" && method != "allocator")
+        // 2) receiver is already a pointer calling a Function method and a Type::Error method
+        let call_zone_other = ast::Expr::Call(
+            Box::new(ast::Expr::Member(
+                Box::new(ast::Expr::Ident("zone".into(), sp)),
+                "other".into(),
+                sp,
+            )),
+            vec![],
+        );
+        let _ = lowerer.lower_expr(&call_zone_other);
+
+        let ptr_src = r#"
+shape Boxed { v: i64 }
+impl Boxed {
+    forge get(self: *Boxed) -> i64 { give 0; }
+}
+forge use_ptr(p: *Boxed) -> i64 {
+    let a = p.get();
+    let b = p.missing_method();
+    give a;
+}
+"#;
+        let mut lex = izel_lexer::Lexer::new(ptr_src, izel_span::SourceId(0));
+        let mut toks = Vec::new();
+        loop {
+            let t = lex.next_token();
+            let eof = t.kind == izel_lexer::TokenKind::Eof;
+            toks.push(t);
+            if eof {
+                break;
+            }
+        }
+        let cst = izel_parser::Parser::new(toks, ptr_src.to_string()).parse_source_file();
+        let mut res2 = izel_resolve::Resolver::new(None);
+        res2.resolve_source_file(&cst, ptr_src);
+        let ast2 = izel_ast_lower::Lowerer::new(ptr_src).lower_module(&cst);
+        let mut tc2 = izel_typeck::TypeChecker::new();
+        tc2.check_ast(&ast2);
+        let lowerer2 = HirLowerer::new(&res2, &tc2.def_types);
+        let _ = lowerer2.lower_module(&ast2);
     }
 }

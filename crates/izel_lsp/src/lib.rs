@@ -8149,5 +8149,385 @@ forge caller() -> i32 { give helper_fn() }
     fn extract_type_identifiers_deduplicates_and_skips_builtins() {
         let ids = Backend::extract_type_identifiers("Foo<Bar, Foo, int, bool>");
         assert_eq!(ids, vec!["Foo".to_string(), "Bar".to_string()]);
+        assert_eq!(
+            Backend::extract_type_identifiers("123 _foo 456"),
+            vec!["_foo".to_string()]
+        );
+        assert!(!Backend::is_valid_identifier_name("123bad"));
+        assert!(!Backend::is_valid_identifier_name("bad-name"));
+        assert!(!Backend::is_valid_identifier_name(""));
+        assert!(Backend::is_valid_identifier_name("_ok_1"));
+
+        // Signature help & comment/string edge scanners
+        let sig_src = concat!(
+            "forge empty_fn() -> i64 { give 0; }\n",
+            "forge trail_fn(a: i64,) -> i64 { give a; }\n",
+            "forge gen_fn<T>(a: i64, b: i64) -> i64 // inline comment\n",
+            "{ give a; }\n",
+            "forge no_paren { }\n",
+            "forge caller() {\n",
+            "    /~ nested /~ comment ~/ ~/\n",
+            "    let s = \"hello\\\"\";\n",
+            "    let x = gen_fn(1, 2);\n",
+            "    let y = empty_fn();\n",
+            "    let z = trail_fn(1);\n",
+            "}\n",
+            "// trailing eof comment without newline"
+        );
+        let _ = Backend::find_active_call(sig_src, sig_src.find("1, 2").unwrap());
+        let _ = Backend::find_active_call(sig_src, sig_src.find("empty_fn()").unwrap() + 9);
+        let _ = Backend::find_active_call("foo(\"", 5);
+        let _ = Backend::find_active_call("foo(/~ unclosed", 15);
+        let _ = Backend::extract_local_forge_signature(sig_src, "gen_fn");
+        let _ = Backend::extract_local_forge_signature(sig_src, "empty_fn");
+        let _ = Backend::extract_local_forge_signature(sig_src, "trail_fn");
+        let _ = Backend::extract_local_forge_signature(sig_src, "no_paren");
+        let _ = Backend::extract_local_forge_signature("forge f(a: i64) /~ cmt ~/ {}", "f");
+        let _ = Backend::extract_local_forge_signature("forge f(a: i64) // eof", "f");
+        let _ = Backend::extract_local_forge_signature("forge f(a: i64)", "f");
+        assert_eq!(
+            Backend::parse_signature_params("forge f(a: i64, b: Map<i64, i64>, ) -> i64").len(),
+            2
+        );
+        assert!(Backend::parse_signature_params("forge f()").is_empty());
+
+        // extract_unresolved_ident variants: not found, unknown identifier, multiline range, bad range
+        let d_nf = Diagnostic {
+            range: Range::new(Position::new(0, 0), Position::new(1, 0)),
+            severity: Some(DiagnosticSeverity::ERROR),
+            message: "symbol not found: `sqrt`".into(),
+            ..Default::default()
+        };
+        assert_eq!(
+            Backend::extract_unresolved_ident("sqrt(4)", &d_nf),
+            Some("sqrt".into())
+        );
+        let d_unk = Diagnostic {
+            range: Range::new(Position::new(0, 0), Position::new(0, 4)),
+            severity: Some(DiagnosticSeverity::ERROR),
+            message: "unknown identifier".into(),
+            ..Default::default()
+        };
+        assert_eq!(
+            Backend::extract_unresolved_ident("sqrt(4)", &d_unk),
+            Some("sqrt".into())
+        );
+        let d_non_ident = Diagnostic {
+            range: Range::new(Position::new(0, 0), Position::new(0, 3)),
+            severity: Some(DiagnosticSeverity::ERROR),
+            message: "unknown identifier".into(),
+            ..Default::default()
+        };
+        assert_eq!(Backend::extract_unresolved_ident("+++", &d_non_ident), None);
+        let d_multi = Diagnostic {
+            range: Range::new(Position::new(0, 0), Position::new(1, 2)),
+            severity: Some(DiagnosticSeverity::ERROR),
+            message: "unknown identifier".into(),
+            ..Default::default()
+        };
+        assert_eq!(Backend::extract_unresolved_ident("a\nb", &d_multi), None);
+
+        // collect_declared_type_names_for_var with builtin types, duplicates, alias
+        let ty_src = "alias MyInt = i64;\nalias MyAlias = Foo;\nforge dup(x: Foo, y: i64) -> Foo { give x; }\n";
+        let mut lex = izel_lexer::Lexer::new(ty_src, izel_span::SourceId(0));
+        let mut toks = Vec::new();
+        loop {
+            let t = lex.next_token();
+            let done = t.kind == izel_lexer::TokenKind::Eof;
+            toks.push(t);
+            if done {
+                break;
+            }
+        }
+        let cst = izel_parser::Parser::new(toks, ty_src.to_string()).parse_source_file();
+        let ast = izel_ast_lower::Lowerer::new(ty_src).lower_module(&cst);
+        let mut out = Vec::new();
+        Backend::collect_declared_type_names_for_var(&ast.items, "dup", &mut out);
+        Backend::collect_declared_type_names_for_var(&ast.items, "MyInt", &mut out);
+        Backend::collect_declared_type_names_for_var(&ast.items, "MyAlias", &mut out);
+        assert_eq!(out, vec!["Foo".to_string()]);
+    }
+
+    #[tokio::test]
+    async fn lsp_handlers_missing_uri_empty_doc_and_edge_branches() {
+        let backend = Backend::new(None);
+        let missing = Url::parse("file:///nonexistent_missing_izel_doc.iz").unwrap();
+        let empty = Url::parse("file:///empty_izel_doc.iz").unwrap();
+        let nonfile = Url::parse("untitled:scratch.iz").unwrap();
+        let pos0 = Position::new(0, 0);
+
+        backend
+            .did_open(DidOpenTextDocumentParams {
+                text_document: TextDocumentItem {
+                    uri: empty.clone(),
+                    language_id: "izel".into(),
+                    version: 1,
+                    text: "   \n".into(),
+                },
+            })
+            .await;
+        backend
+            .did_open(DidOpenTextDocumentParams {
+                text_document: TextDocumentItem {
+                    uri: nonfile.clone(),
+                    language_id: "izel".into(),
+                    version: 1,
+                    text: "draw missing_local_mod\nforge single_ref() -> i64 { let arr = [1, 2]; give 0; }\nforge caller_one() -> i64 { give single_ref(); }".into(),
+                },
+            })
+            .await;
+
+        backend
+            .did_change(DidChangeTextDocumentParams {
+                text_document: VersionedTextDocumentIdentifier {
+                    uri: empty.clone(),
+                    version: 2,
+                },
+                content_changes: vec![],
+            })
+            .await;
+
+        let tmp_dir = std::env::temp_dir().join(format!("izel_lsp_watch_{}", std::process::id()));
+        let _ = std::fs::create_dir_all(&tmp_dir);
+        let created_path = tmp_dir.join("watched.iz");
+        std::fs::write(&created_path, "forge watched_fn() -> i64 { give 1; }\n").unwrap();
+        let created_uri = Url::from_file_path(&created_path).unwrap();
+        backend
+            .did_change_watched_files(DidChangeWatchedFilesParams {
+                changes: vec![
+                    FileEvent {
+                        uri: Url::parse("file:///ignore.txt").unwrap(),
+                        typ: FileChangeType::CHANGED,
+                    },
+                    FileEvent {
+                        uri: empty.clone(),
+                        typ: FileChangeType::CHANGED,
+                    },
+                    FileEvent {
+                        uri: created_uri.clone(),
+                        typ: FileChangeType::CREATED,
+                    },
+                ],
+            })
+            .await;
+        let _ = std::fs::remove_dir_all(&tmp_dir);
+
+        for uri in [&missing, &empty] {
+            let tdi = TextDocumentIdentifier { uri: uri.clone() };
+            let tdpp = TextDocumentPositionParams {
+                text_document: tdi.clone(),
+                position: pos0,
+            };
+            assert!(backend
+                .hover(HoverParams {
+                    text_document_position_params: tdpp.clone(),
+                    work_done_progress_params: Default::default(),
+                })
+                .await
+                .unwrap()
+                .is_none());
+            assert!(backend
+                .goto_definition(GotoDefinitionParams {
+                    text_document_position_params: tdpp.clone(),
+                    work_done_progress_params: Default::default(),
+                    partial_result_params: Default::default(),
+                })
+                .await
+                .unwrap()
+                .is_none());
+            assert!(backend
+                .goto_type_definition(GotoDefinitionParams {
+                    text_document_position_params: tdpp.clone(),
+                    work_done_progress_params: Default::default(),
+                    partial_result_params: Default::default(),
+                })
+                .await
+                .unwrap()
+                .is_none());
+            assert!(backend
+                .references(ReferenceParams {
+                    text_document_position: tdpp.clone(),
+                    work_done_progress_params: Default::default(),
+                    partial_result_params: Default::default(),
+                    context: ReferenceContext {
+                        include_declaration: true
+                    },
+                })
+                .await
+                .unwrap()
+                .is_none());
+            assert!(backend
+                .document_highlight(DocumentHighlightParams {
+                    text_document_position_params: tdpp.clone(),
+                    work_done_progress_params: Default::default(),
+                    partial_result_params: Default::default(),
+                })
+                .await
+                .unwrap()
+                .is_none());
+            assert!(backend
+                .prepare_rename(tdpp.clone())
+                .await
+                .unwrap()
+                .is_none());
+            assert!(backend
+                .rename(RenameParams {
+                    text_document_position: tdpp.clone(),
+                    new_name: "valid_name".into(),
+                    work_done_progress_params: Default::default(),
+                })
+                .await
+                .unwrap()
+                .is_none());
+            let _ = backend
+                .document_symbol(DocumentSymbolParams {
+                    text_document: tdi.clone(),
+                    work_done_progress_params: Default::default(),
+                    partial_result_params: Default::default(),
+                })
+                .await
+                .unwrap();
+            let _ = backend
+                .formatting(DocumentFormattingParams {
+                    text_document: tdi.clone(),
+                    options: FormattingOptions::default(),
+                    work_done_progress_params: Default::default(),
+                })
+                .await
+                .unwrap();
+            let _ = backend
+                .code_action(CodeActionParams {
+                    text_document: tdi.clone(),
+                    range: Range::new(pos0, pos0),
+                    context: CodeActionContext::default(),
+                    work_done_progress_params: Default::default(),
+                    partial_result_params: Default::default(),
+                })
+                .await
+                .unwrap();
+            let _ = backend
+                .inlay_hint(InlayHintParams {
+                    text_document: tdi.clone(),
+                    range: Range::new(pos0, pos0),
+                    work_done_progress_params: Default::default(),
+                })
+                .await
+                .unwrap();
+            let _ = backend
+                .semantic_tokens_full(SemanticTokensParams {
+                    text_document: tdi.clone(),
+                    work_done_progress_params: Default::default(),
+                    partial_result_params: Default::default(),
+                })
+                .await
+                .unwrap();
+            let _ = backend
+                .folding_range(FoldingRangeParams {
+                    text_document: tdi.clone(),
+                    work_done_progress_params: Default::default(),
+                    partial_result_params: Default::default(),
+                })
+                .await
+                .unwrap();
+            let _ = backend
+                .selection_range(SelectionRangeParams {
+                    text_document: tdi.clone(),
+                    positions: vec![pos0],
+                    work_done_progress_params: Default::default(),
+                    partial_result_params: Default::default(),
+                })
+                .await
+                .unwrap();
+            let _ = backend
+                .prepare_call_hierarchy(CallHierarchyPrepareParams {
+                    text_document_position_params: tdpp.clone(),
+                    work_done_progress_params: Default::default(),
+                })
+                .await
+                .unwrap();
+            let _ = backend
+                .document_link(DocumentLinkParams {
+                    text_document: tdi.clone(),
+                    work_done_progress_params: Default::default(),
+                    partial_result_params: Default::default(),
+                })
+                .await
+                .unwrap();
+        }
+
+        assert!(backend
+            .rename(RenameParams {
+                text_document_position: TextDocumentPositionParams {
+                    text_document: TextDocumentIdentifier {
+                        uri: nonfile.clone()
+                    },
+                    position: Position::new(1, 8),
+                },
+                new_name: "123invalid".into(),
+                work_done_progress_params: Default::default(),
+            })
+            .await
+            .is_err());
+
+        let _ = backend
+            .code_lens(CodeLensParams {
+                text_document: TextDocumentIdentifier {
+                    uri: nonfile.clone(),
+                },
+                work_done_progress_params: Default::default(),
+                partial_result_params: Default::default(),
+            })
+            .await
+            .unwrap();
+        let _ = backend
+            .selection_range(SelectionRangeParams {
+                text_document: TextDocumentIdentifier {
+                    uri: nonfile.clone(),
+                },
+                positions: vec![Position::new(1, 39)],
+                work_done_progress_params: Default::default(),
+                partial_result_params: Default::default(),
+            })
+            .await
+            .unwrap();
+        let _ = backend
+            .document_link(DocumentLinkParams {
+                text_document: TextDocumentIdentifier {
+                    uri: nonfile.clone(),
+                },
+                work_done_progress_params: Default::default(),
+                partial_result_params: Default::default(),
+            })
+            .await
+            .unwrap();
+        let _ = backend
+            .prepare_call_hierarchy(CallHierarchyPrepareParams {
+                text_document_position_params: TextDocumentPositionParams {
+                    text_document: TextDocumentIdentifier {
+                        uri: nonfile.clone(),
+                    },
+                    position: Position::new(1, 999),
+                },
+                work_done_progress_params: Default::default(),
+            })
+            .await
+            .unwrap();
+        let _ = backend
+            .outgoing_calls(CallHierarchyOutgoingCallsParams {
+                item: CallHierarchyItem {
+                    name: "ghost".into(),
+                    kind: SymbolKind::FUNCTION,
+                    tags: None,
+                    detail: None,
+                    uri: missing,
+                    range: Range::new(pos0, pos0),
+                    selection_range: Range::new(pos0, pos0),
+                    data: None,
+                },
+                work_done_progress_params: Default::default(),
+                partial_result_params: Default::default(),
+            })
+            .await
+            .unwrap();
     }
 }

@@ -3361,4 +3361,359 @@ mod v0292_coverage_tests {
             ConstFold::run(&mut body);
         }
     }
+
+    #[test]
+    fn test_v0301_optim_all_remaining_branches() {
+        let i64_ty = Type::Prim(PrimType::I64);
+        let bool_ty = Type::Prim(PrimType::Bool);
+
+        // 1. ConstFold: Shl/Shr out-of-range (<0 and >=64), SwitchInt Bool(false), Float const,
+        //    arg const def, same_exact_const mismatch (Int vs Bool), ref_taken on phi dst & first, oob dst_ty
+        {
+            let mut body = MirBody::new();
+            body.arg_count = 1;
+            for (name, ty) in [
+                ("arg0", i64_ty.clone()),
+                ("shl_neg", i64_ty.clone()),
+                ("shl_big", i64_ty.clone()),
+                ("shr_neg", i64_ty.clone()),
+                ("shr_big", i64_ty.clone()),
+                ("flt", Type::Prim(PrimType::F64)),
+                ("c_int", i64_ty.clone()),
+                ("c_bool", bool_ty.clone()),
+                ("phi_mis", i64_ty.clone()),
+                ("phi_ref", i64_ty.clone()),
+                ("ptr", i64_ty.clone()),
+            ] {
+                body.locals.push(LocalData {
+                    name: name.into(),
+                    ty,
+                });
+            }
+            let e = body.entry;
+            let b1 = body.blocks.add_node(BasicBlock {
+                instructions: vec![],
+                terminator: None,
+            });
+            let b2 = body.blocks.add_node(BasicBlock {
+                instructions: vec![],
+                terminator: None,
+            });
+            body.blocks.add_edge(e, b1, ControlFlow::Conditional(true));
+            body.blocks.add_edge(e, b2, ControlFlow::Conditional(false));
+            body.blocks.add_edge(b1, b2, ControlFlow::Unconditional);
+            body.blocks[e].instructions.extend([
+                Instruction::Assign(Local(0), Rvalue::Use(Operand::Constant(Constant::Int(1)))),
+                Instruction::Assign(
+                    Local(1),
+                    Rvalue::Binary(
+                        BinOp::Shl,
+                        Operand::Constant(Constant::Int(1)),
+                        Operand::Constant(Constant::Int(-1)),
+                    ),
+                ),
+                Instruction::Assign(
+                    Local(2),
+                    Rvalue::Binary(
+                        BinOp::Shl,
+                        Operand::Constant(Constant::Int(1)),
+                        Operand::Constant(Constant::Int(64)),
+                    ),
+                ),
+                Instruction::Assign(
+                    Local(3),
+                    Rvalue::Binary(
+                        BinOp::Shr,
+                        Operand::Constant(Constant::Int(8)),
+                        Operand::Constant(Constant::Int(-1)),
+                    ),
+                ),
+                Instruction::Assign(
+                    Local(4),
+                    Rvalue::Binary(
+                        BinOp::Shr,
+                        Operand::Constant(Constant::Int(8)),
+                        Operand::Constant(Constant::Int(64)),
+                    ),
+                ),
+                Instruction::Assign(
+                    Local(5),
+                    Rvalue::Use(Operand::Constant(Constant::Float(1.5))),
+                ),
+                Instruction::Assign(Local(6), Rvalue::Use(Operand::Constant(Constant::Int(7)))),
+                Instruction::Assign(
+                    Local(7),
+                    Rvalue::Use(Operand::Constant(Constant::Bool(true))),
+                ),
+                Instruction::Assign(Local(10), Rvalue::Ref(Local(9), true)),
+                Instruction::Assign(Local(10), Rvalue::Ref(Local(6), false)),
+            ]);
+            body.blocks[e].terminator = Some(Terminator::SwitchInt(
+                Operand::Constant(Constant::Bool(false)),
+                vec![(1, b1)],
+                b2,
+            ));
+            body.blocks[b1].terminator = Some(Terminator::Goto(b2));
+            body.blocks[b2].instructions.extend([
+                // same_exact_const mismatch (c_int vs c_bool) + type mismatch
+                Instruction::Phi(Local(8), vec![(e, Local(6)), (b1, Local(7))]),
+                // ref_taken contains dst (Local(9))
+                Instruction::Phi(Local(9), vec![(e, Local(6)), (b1, Local(6))]),
+                // dst_ty.is_none() (Local(999))
+                Instruction::Phi(Local(999), vec![(e, Local(6))]),
+            ]);
+            body.blocks[b2].terminator = Some(Terminator::Return(Some(Operand::Copy(Local(8)))));
+            ConstFold::run(&mut body);
+
+            // Also hit same_exact_const(Int, Bool) with matching local types (both i64_ty)
+            let mut body2 = MirBody::new();
+            for name in ["c1", "c2", "p"] {
+                body2.locals.push(LocalData {
+                    name: name.into(),
+                    ty: i64_ty.clone(),
+                });
+            }
+            let e2 = body2.entry;
+            body2.blocks[e2].instructions.extend([
+                Instruction::Assign(Local(0), Rvalue::Use(Operand::Constant(Constant::Int(1)))),
+                Instruction::Assign(
+                    Local(1),
+                    Rvalue::Use(Operand::Constant(Constant::Bool(true))),
+                ),
+                Instruction::Phi(Local(2), vec![(e2, Local(0)), (e2, Local(1))]),
+            ]);
+            body2.blocks[e2].terminator = Some(Terminator::Return(Some(Operand::Copy(Local(2)))));
+            ConstFold::run(&mut body2);
+        }
+
+        // 2. DCE (Div by 0 and -1, dead_succs with non-Phi), LICM (mut ref + Div by 0/-1 in loop),
+        //    GVN (mut_ref_taken + key_uses_local invalidation), CopyProp (arg, self-copy, ref_taken, phi non-mapped)
+        {
+            let mut body = MirBody::new();
+            body.arg_count = 1;
+            for name in ["arg0", "x", "y", "z", "r", "d0", "dm1", "k"] {
+                body.locals.push(LocalData {
+                    name: name.into(),
+                    ty: i64_ty.clone(),
+                });
+            }
+            let e = body.entry;
+            let hdr = body.blocks.add_node(BasicBlock {
+                instructions: vec![],
+                terminator: None,
+            });
+            let dead = body.blocks.add_node(BasicBlock {
+                instructions: vec![],
+                terminator: None,
+            });
+            let exit = body.blocks.add_node(BasicBlock {
+                instructions: vec![],
+                terminator: None,
+            });
+            body.blocks.add_edge(e, hdr, ControlFlow::Unconditional);
+            body.blocks
+                .add_edge(hdr, hdr, ControlFlow::Conditional(true));
+            body.blocks
+                .add_edge(hdr, exit, ControlFlow::Conditional(false));
+            body.blocks.add_edge(dead, exit, ControlFlow::Unconditional);
+
+            body.blocks[e].instructions.extend([
+                Instruction::Assign(Local(0), Rvalue::Use(Operand::Copy(Local(0)))),
+                Instruction::Assign(Local(1), Rvalue::Use(Operand::Constant(Constant::Int(10)))),
+                Instruction::Assign(Local(2), Rvalue::Use(Operand::Copy(Local(1)))),
+                Instruction::Assign(Local(4), Rvalue::Ref(Local(2), true)),
+                Instruction::Assign(
+                    Local(3),
+                    Rvalue::Binary(BinOp::Add, Operand::Copy(Local(1)), Operand::Copy(Local(2))),
+                ),
+                Instruction::Assign(Local(1), Rvalue::Use(Operand::Constant(Constant::Int(20)))),
+                Instruction::Assign(
+                    Local(5),
+                    Rvalue::Binary(
+                        BinOp::Div,
+                        Operand::Copy(Local(1)),
+                        Operand::Constant(Constant::Int(0)),
+                    ),
+                ),
+                Instruction::Assign(
+                    Local(6),
+                    Rvalue::Binary(
+                        BinOp::Rem,
+                        Operand::Copy(Local(1)),
+                        Operand::Constant(Constant::Int(-1)),
+                    ),
+                ),
+                Instruction::Call(Some(Local(2)), "clobber".into(), vec![]),
+            ]);
+            body.blocks[e].terminator = Some(Terminator::Goto(hdr));
+
+            body.blocks[hdr].instructions.extend([
+                Instruction::Assign(
+                    Local(7),
+                    Rvalue::Binary(
+                        BinOp::Div,
+                        Operand::Copy(Local(0)),
+                        Operand::Constant(Constant::Int(0)),
+                    ),
+                ),
+                Instruction::Assign(
+                    Local(7),
+                    Rvalue::Binary(
+                        BinOp::Rem,
+                        Operand::Copy(Local(0)),
+                        Operand::Constant(Constant::Int(-1)),
+                    ),
+                ),
+                Instruction::Assign(Local(4), Rvalue::Ref(Local(7), true)),
+            ]);
+            body.blocks[hdr].terminator = Some(Terminator::SwitchInt(
+                Operand::Copy(Local(0)),
+                vec![(1, hdr)],
+                exit,
+            ));
+
+            // Dead block with non-Phi instruction pointing to exit
+            body.blocks[dead].instructions.push(Instruction::Assign(
+                Local(3),
+                Rvalue::Use(Operand::Constant(Constant::Int(99))),
+            ));
+            body.blocks[dead].terminator = Some(Terminator::Goto(exit));
+
+            body.blocks[exit].instructions.extend([
+                Instruction::Phi(Local(3), vec![(hdr, Local(1)), (dead, Local(2))]),
+                Instruction::Assign(Local(1), Rvalue::Use(Operand::Copy(Local(3)))),
+            ]);
+            body.blocks[exit].terminator = Some(Terminator::Return(Some(Operand::Copy(Local(1)))));
+
+            Licm::run(&mut body);
+            Gvn::run(&mut body);
+            Sroa::run(&mut body);
+            Dce::run(&mut body);
+        }
+
+        // 3. SimplifyCfg edge branches: self-loop (dst == src), goto entry (dst == body.entry),
+        //    non-empty target block, phi with other pred, and entry with >6 instructions
+        {
+            let mut body = MirBody::new();
+            body.locals.push(LocalData {
+                name: "x".into(),
+                ty: i64_ty.clone(),
+            });
+            let e = body.entry;
+            let b1 = body.blocks.add_node(BasicBlock {
+                instructions: vec![],
+                terminator: None,
+            });
+            let b2 = body.blocks.add_node(BasicBlock {
+                instructions: vec![],
+                terminator: None,
+            });
+            body.blocks.add_edge(e, b1, ControlFlow::Unconditional);
+            body.blocks.add_edge(b1, e, ControlFlow::Unconditional);
+            body.blocks.add_edge(b2, b2, ControlFlow::Unconditional);
+            for i in 0..7 {
+                body.blocks[e].instructions.push(Instruction::Assign(
+                    Local(0),
+                    Rvalue::Use(Operand::Constant(Constant::Int(i))),
+                ));
+            }
+            body.blocks[e].terminator = Some(Terminator::Goto(b1));
+            body.blocks[b1].terminator = Some(Terminator::Goto(e));
+            body.blocks[b2].terminator = Some(Terminator::Goto(b2));
+            Inline::run(&mut body);
+        }
+
+        // 4. TailCallOpt & SelfRecursionUnroll negative branches:
+        //    - non-self call, mismatched call_dest != ret_l, wrong arg count, arg_count == 0,
+        //      block_count > 12, self_calls > 3
+        {
+            let mut body = MirBody::new();
+            body.arg_count = 1;
+            body.locals.push(LocalData {
+                name: "a".into(),
+                ty: i64_ty.clone(),
+            });
+            body.locals.push(LocalData {
+                name: "r".into(),
+                ty: i64_ty.clone(),
+            });
+            let e = body.entry;
+            body.blocks[e].instructions.push(Instruction::Call(
+                Some(Local(1)),
+                "other_fn".into(),
+                vec![Operand::Copy(Local(0))],
+            ));
+            body.blocks[e].terminator = Some(Terminator::Return(Some(Operand::Copy(Local(0)))));
+            Tco::run(&mut body);
+            let _ = SelfRecInline::run_for_name(&mut body, "self_fn");
+
+            // Wrong arg count in self call
+            let mut body2 = MirBody::new();
+            body2.arg_count = 2;
+            body2.locals.push(LocalData {
+                name: "a".into(),
+                ty: i64_ty.clone(),
+            });
+            body2.locals.push(LocalData {
+                name: "b".into(),
+                ty: i64_ty.clone(),
+            });
+            body2.locals.push(LocalData {
+                name: "r".into(),
+                ty: i64_ty.clone(),
+            });
+            let e2 = body2.entry;
+            body2.blocks[e2].instructions.push(Instruction::Call(
+                Some(Local(2)),
+                "self_fn".into(),
+                vec![Operand::Copy(Local(0))],
+            ));
+            body2.blocks[e2].terminator = Some(Terminator::Return(Some(Operand::Copy(Local(2)))));
+            Tco::run(&mut body2);
+            let _ = SelfRecInline::run_for_name(&mut body2, "self_fn");
+
+            // arg_count == 0
+            let mut body3 = MirBody::new();
+            body3.arg_count = 0;
+            body3.blocks[body3.entry].terminator = Some(Terminator::Return(None));
+            let _ = SelfRecInline::run_for_name(&mut body3, "self_fn");
+
+            // >3 self_calls
+            let mut body4 = MirBody::new();
+            body4.arg_count = 1;
+            body4.locals.push(LocalData {
+                name: "a".into(),
+                ty: i64_ty.clone(),
+            });
+            body4.locals.push(LocalData {
+                name: "r".into(),
+                ty: i64_ty.clone(),
+            });
+            let e4 = body4.entry;
+            for _ in 0..4 {
+                body4.blocks[e4].instructions.push(Instruction::Call(
+                    Some(Local(1)),
+                    "self_fn".into(),
+                    vec![Operand::Copy(Local(0))],
+                ));
+            }
+            body4.blocks[e4].terminator = Some(Terminator::Return(Some(Operand::Copy(Local(1)))));
+            let _ = SelfRecInline::run_for_name(&mut body4, "self_fn");
+
+            // >12 blocks
+            let mut body5 = MirBody::new();
+            body5.arg_count = 1;
+            body5.locals.push(LocalData {
+                name: "a".into(),
+                ty: i64_ty.clone(),
+            });
+            for _ in 0..13 {
+                body5.blocks.add_node(BasicBlock {
+                    instructions: vec![],
+                    terminator: Some(Terminator::Return(None)),
+                });
+            }
+            let _ = SelfRecInline::run_for_name(&mut body5, "self_fn");
+        }
+    }
 }
