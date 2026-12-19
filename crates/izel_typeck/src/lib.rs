@@ -8828,4 +8828,58 @@ forge main() {
         let w = Type::Witness(Box::new(Type::Prim(PrimType::I32)));
         assert_eq!(tc.prune(&w), w);
     }
+
+    #[test]
+    fn test_v0292_typeck_unary_var_deref_indirect_call_and_method_target_names() {
+        let mut tc = TypeChecker::with_builtins();
+        let sp = izel_span::Span::dummy();
+
+        // Unary Neg on Type::Var (L2334-2335) & Unary Deref on Type::Error and Type::Var (L2366-2377)
+        let v_neg = tc.new_var();
+        let v_deref = tc.new_var();
+        tc.define("v_neg".into(), v_neg);
+        tc.define("v_deref".into(), v_deref);
+        tc.define("v_err".into(), Type::Error);
+
+        let _ = tc.infer_expr(&ast::Expr::Unary(
+            ast::UnaryOp::Neg,
+            Box::new(ast::Expr::Ident("v_neg".into(), sp)),
+        ));
+        let _ = tc.infer_expr(&ast::Expr::Unary(
+            ast::UnaryOp::Deref,
+            Box::new(ast::Expr::Ident("v_deref".into(), sp)),
+        ));
+        let _ = tc.infer_expr(&ast::Expr::Unary(
+            ast::UnaryOp::Deref,
+            Box::new(ast::Expr::Ident("v_err".into(), sp)),
+        ));
+
+        // Indirect Call where callee is Bind expression (L2602)
+        let indirect = ast::Expr::Call(
+            Box::new(ast::Expr::Bind {
+                params: vec![],
+                body: Box::new(ast::Expr::Literal(ast::Literal::Int(1))),
+            }),
+            vec![],
+        );
+        let _ = tc.infer_expr(&indirect);
+
+        // method_target_name on Adt, Pointer, Slice (L2873-2875)
+        let adt_id = izel_resolve::DefId(99901);
+        tc.adt_names.insert(adt_id, "MyShape".into());
+        assert_eq!(
+            tc.method_target_name(&Type::Adt(adt_id)),
+            Some("MyShape".into())
+        );
+        let ptr_ty = Type::Pointer(
+            Box::new(Type::Adt(adt_id)),
+            false,
+            type_system::Lifetime::Anonymous(0),
+        );
+        assert_eq!(tc.method_target_name(&ptr_ty), Some("MyShape".into()));
+        assert_eq!(
+            tc.method_target_name(&Type::Slice(Box::new(Type::Prim(PrimType::I32)))),
+            Some("slice".into())
+        );
+    }
 }

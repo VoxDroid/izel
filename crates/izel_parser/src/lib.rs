@@ -2433,4 +2433,33 @@ mod v0292_coverage_tests {
             "forge f() { /* c */ { let x = 1; } branch x { /* p */ A::B => 1, _ => 2 }; }";
         let _ = Parser::new(lex_all(trivia_src), trivia_src.to_string()).parse_source_file();
     }
+
+    #[test]
+    fn test_v0292_parser_depth_limit_decl_stmt_type_and_eof() {
+        let src = "forge a() {}";
+        let mut lex = izel_lexer::Lexer::new(src, izel_span::SourceId(0));
+        let mut toks = Vec::new();
+        loop {
+            let t = lex.next_token();
+            let eof = t.kind == izel_lexer::TokenKind::Eof;
+            toks.push(t);
+            if eof {
+                break;
+            }
+        }
+        // Depth-limit parse_decl (L51-55)
+        let mut p1 = Parser::new(toks.clone(), src.to_string());
+        p1.recursion_depth = 1000;
+        let _ = p1.parse_decl();
+
+        // Depth-limit parse_stmt (L395-399)
+        let mut p2 = Parser::new(toks.clone(), src.to_string());
+        p2.recursion_depth = 1000;
+        let _ = p2.parse_stmt();
+
+        // Depth-limit parse_type (L1176)
+        let mut p3 = Parser::new(toks, src.to_string());
+        p3.recursion_depth = 1000;
+        let _ = p3.parse_type();
+    }
 }

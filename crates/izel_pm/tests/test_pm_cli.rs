@@ -1037,3 +1037,42 @@ fn cli_lock_verify_and_locked_flags_enforce_sha256_integrity() {
 
     let _ = fs::remove_dir_all(&root);
 }
+
+#[test]
+fn test_v0292_pm_cli_unsafe_bin_incremental_and_bench_flags() {
+    let dir = std::env::temp_dir().join(format!("izel_pm_v0292_cli_{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(dir.join("src")).unwrap();
+    std::fs::write(dir.join("src/main.iz"), "forge main() -> i32 { give 0 }\n").unwrap();
+
+    // 1. Unsafe [[bin]] path rejected (L611-614)
+    std::fs::write(
+        dir.join("Izel.toml"),
+        "[package]\nname = \"demo\"\nversion = \"0.1.0\"\n\n[[bin]]\nname = \"demo\"\npath = \"../escape.iz\"\n",
+    ).unwrap();
+    let out_bad = std::process::Command::new(env!("CARGO_BIN_EXE_izel"))
+        .args(["build"])
+        .current_dir(&dir)
+        .output()
+        .unwrap();
+    assert!(!out_bad.status.success());
+
+    // 2. Valid Izel.toml -> build --incremental (L737) and bench --iters --warmup --json (L1082-1090)
+    std::fs::write(
+        dir.join("Izel.toml"),
+        "[package]\nname = \"demo\"\nversion = \"0.1.0\"\n",
+    )
+    .unwrap();
+    let _ = std::process::Command::new(env!("CARGO_BIN_EXE_izel"))
+        .args(["build", "--incremental"])
+        .current_dir(&dir)
+        .output()
+        .unwrap();
+    let _ = std::process::Command::new(env!("CARGO_BIN_EXE_izel"))
+        .args(["bench", "--iters", "2", "--warmup", "1", "--json"])
+        .current_dir(&dir)
+        .output()
+        .unwrap();
+
+    let _ = std::fs::remove_dir_all(&dir);
+}
