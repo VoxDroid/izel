@@ -892,4 +892,62 @@ mod v0292_resolve_tests {
         };
         r_sym.resolve_node(&each_empty, "each in");
     }
+
+    #[test]
+    fn wave7_resolve_remaining_branches() {
+        use izel_lexer::{Token, TokenKind};
+        use izel_parser::cst::{NodeKind, SyntaxElement, SyntaxNode};
+        use izel_span::{BytePos, SourceId, Span};
+
+        // L270: ImplBlock referencing an already-defined type in scope
+        let src = "shape Foo { x: i64 } impl Foo { forge bar() -> i64 { give 1 } }";
+        let mut lexer = izel_lexer::Lexer::new(src, izel_span::SourceId(0));
+        let mut toks = Vec::new();
+        loop {
+            let t = lexer.next_token();
+            let eof = t.kind == TokenKind::Eof;
+            toks.push(t);
+            if eof {
+                break;
+            }
+        }
+        let mut parser = izel_parser::Parser::new(toks, src.to_string());
+        let root = parser.parse_source_file();
+        let mut resolver = Resolver::new(None);
+        resolver.resolve_source_file(&root, src);
+
+        // Synthetic LetStmt with extra Ident after binding (L447 F) and non-Pattern Node before binding (L457 F)
+        let let_src = "let x y = 1";
+        let mk_tok = |kind: TokenKind, s: usize, e: usize| {
+            SyntaxElement::Token(Token::new(
+                kind,
+                Span::new(BytePos(s as u32), BytePos(e as u32), SourceId(0)),
+            ))
+        };
+        let syn_let = SyntaxNode {
+            kind: NodeKind::LetStmt,
+            children: vec![
+                mk_tok(TokenKind::Let, 0, 3),
+                SyntaxElement::Node(SyntaxNode {
+                    kind: NodeKind::Literal,
+                    children: vec![mk_tok(TokenKind::Semicolon, 10, 11)],
+                }),
+                mk_tok(TokenKind::Ident, 4, 5),
+                mk_tok(TokenKind::Ident, 6, 7),
+            ],
+        };
+        resolver.resolve_let_stmt(&syn_let, let_src);
+
+        // Synthetic WardDecl with non-Ident token after Ward (L577 F)
+        let ward_src = "ward ; W";
+        let syn_ward = SyntaxNode {
+            kind: NodeKind::WardDecl,
+            children: vec![
+                mk_tok(TokenKind::Ward, 0, 4),
+                mk_tok(TokenKind::Semicolon, 5, 6),
+                mk_tok(TokenKind::Ident, 7, 8),
+            ],
+        };
+        resolver.resolve_ward_decl(&syn_ward, ward_src);
+    }
 }

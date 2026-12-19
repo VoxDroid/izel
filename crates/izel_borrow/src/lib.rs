@@ -1855,4 +1855,165 @@ mod tests {
         let mut bc_loop = BorrowChecker::new();
         let _ = bc_loop.check(&mir_loop);
     }
+
+    #[test]
+    fn wave7_borrow_remaining_branches() {
+        use izel_mir::{
+            BasicBlock, BinOp, Constant, ControlFlow, Instruction, Local, LocalData, MirBody,
+            Operand, Rvalue, Terminator,
+        };
+
+        // Case 1: L36 (block != b.origin_block), L424 (Binary rhs not in ref_locals & in ref_locals),
+        // L430 (Assert with ref_local & non-ref_local), L438 (Return/SwitchInt with ref_local & non-ref_local)
+        let mut body = MirBody::new();
+        body.locals.push(LocalData {
+            ty: izel_typeck::type_system::Type::Prim(izel_typeck::type_system::PrimType::I64),
+            name: "ret".into(),
+        }); // _0
+        body.locals.push(LocalData {
+            ty: izel_typeck::type_system::Type::Adt(izel_resolve::DefId(0)),
+            name: "zval".into(),
+        }); // _1
+        body.locals.push(LocalData {
+            ty: izel_typeck::type_system::Type::Prim(izel_typeck::type_system::PrimType::I64),
+            name: "r".into(),
+        }); // _2
+        body.locals.push(LocalData {
+            ty: izel_typeck::type_system::Type::Prim(izel_typeck::type_system::PrimType::I64),
+            name: "other".into(),
+        }); // _3
+
+        let b0 = body.blocks.add_node(BasicBlock {
+            instructions: vec![
+                Instruction::ZoneEnter("z".into()),
+                Instruction::Assign(Local(1), Rvalue::Use(Operand::Constant(Constant::Int(1)))),
+                Instruction::Assign(Local(2), Rvalue::Ref(Local(1), false)),
+                Instruction::ZoneExit("z".into()),
+                // Binary with neither operand in ref_locals (L424 F)
+                Instruction::Assign(
+                    Local(3),
+                    Rvalue::Binary(BinOp::Add, Operand::Copy(Local(3)), Operand::Copy(Local(3))),
+                ),
+                // Assert with non-ref local (L430 F)
+                Instruction::Assert(Operand::Copy(Local(3)), "ok".into()),
+                // Assert with ref local (L430 T)
+                Instruction::Assert(Operand::Copy(Local(2)), "ref".into()),
+            ],
+            terminator: None,
+        });
+        let b1 = body.blocks.add_node(BasicBlock {
+            instructions: vec![
+                // Use _1 in another block so borrow spans b0 -> b1 (L36 F when checking in b1)
+                Instruction::Assign(Local(3), Rvalue::Use(Operand::Copy(Local(1)))),
+            ],
+            terminator: Some(Terminator::Return(Some(Operand::Copy(Local(2))))),
+        });
+        body.blocks[b0].terminator = Some(Terminator::Goto(b1));
+        body.entry = b0;
+        body.blocks.add_edge(b0, b1, ControlFlow::Unconditional);
+        let mut checker = BorrowChecker::new();
+        let _ = checker.check(&body);
+        assert!(!checker.errors.is_empty());
+
+        // Case 2: L438 T and F on Return/SwitchInt after ZoneExit in same block
+        let mut body2 = MirBody::new();
+        body2.locals.push(LocalData {
+            ty: izel_typeck::type_system::Type::Prim(izel_typeck::type_system::PrimType::I64),
+            name: "ret".into(),
+        });
+        body2.locals.push(LocalData {
+            ty: izel_typeck::type_system::Type::Adt(izel_resolve::DefId(0)),
+            name: "zval".into(),
+        });
+        body2.locals.push(LocalData {
+            ty: izel_typeck::type_system::Type::Prim(izel_typeck::type_system::PrimType::I64),
+            name: "r".into(),
+        });
+        body2.locals.push(LocalData {
+            ty: izel_typeck::type_system::Type::Prim(izel_typeck::type_system::PrimType::I64),
+            name: "other".into(),
+        });
+        let b2_0 = body2.blocks.add_node(BasicBlock {
+            instructions: vec![
+                Instruction::ZoneEnter("z".into()),
+                Instruction::Assign(Local(1), Rvalue::Use(Operand::Constant(Constant::Int(1)))),
+                Instruction::Assign(Local(2), Rvalue::Ref(Local(1), false)),
+                Instruction::ZoneExit("z".into()),
+            ],
+            terminator: Some(Terminator::Return(Some(Operand::Copy(Local(2))))),
+        });
+        body2.entry = b2_0;
+        let mut c2 = BorrowChecker::new();
+        let _ = c2.check(&body2);
+        assert!(!c2.errors.is_empty());
+
+        let mut body3 = MirBody::new();
+        body3.locals.push(LocalData {
+            ty: izel_typeck::type_system::Type::Prim(izel_typeck::type_system::PrimType::I64),
+            name: "ret".into(),
+        });
+        body3.locals.push(LocalData {
+            ty: izel_typeck::type_system::Type::Adt(izel_resolve::DefId(0)),
+            name: "zval".into(),
+        });
+        body3.locals.push(LocalData {
+            ty: izel_typeck::type_system::Type::Prim(izel_typeck::type_system::PrimType::I64),
+            name: "r".into(),
+        });
+        body3.locals.push(LocalData {
+            ty: izel_typeck::type_system::Type::Prim(izel_typeck::type_system::PrimType::I64),
+            name: "other".into(),
+        });
+        let s0 = body3.blocks.add_node(BasicBlock {
+            instructions: vec![
+                Instruction::ZoneEnter("z".into()),
+                Instruction::Assign(Local(1), Rvalue::Use(Operand::Constant(Constant::Int(1)))),
+                Instruction::Assign(Local(2), Rvalue::Ref(Local(1), false)),
+                Instruction::ZoneExit("z".into()),
+            ],
+            terminator: None,
+        });
+        let s1 = body3.blocks.add_node(BasicBlock {
+            instructions: vec![],
+            terminator: Some(Terminator::Return(None)),
+        });
+        body3.blocks[s0].terminator =
+            Some(Terminator::SwitchInt(Operand::Copy(Local(3)), vec![], s1));
+        body3.entry = s0;
+        body3.blocks.add_edge(s0, s1, ControlFlow::Unconditional);
+        let mut c3 = BorrowChecker::new();
+        let _ = c3.check(&body3);
+
+        // Case 3: L532 (allocs.contains(&origin) == true when allocs.contains(l) == false)
+        // r is allocated outside zone (or not in allocs), points to zval which IS in allocs,
+        // and r is passed to thread_spawn while inside zone!
+        let mut body4 = MirBody::new();
+        body4.locals.push(LocalData {
+            ty: izel_typeck::type_system::Type::Prim(izel_typeck::type_system::PrimType::I64),
+            name: "ret".into(),
+        });
+        body4.locals.push(LocalData {
+            ty: izel_typeck::type_system::Type::Adt(izel_resolve::DefId(0)),
+            name: "zval".into(),
+        });
+        body4.locals.push(LocalData {
+            ty: izel_typeck::type_system::Type::Prim(izel_typeck::type_system::PrimType::I64),
+            name: "r".into(),
+        });
+        let b4_0 = body4.blocks.add_node(BasicBlock {
+            instructions: vec![
+                Instruction::ZoneEnter("z".into()),
+                Instruction::Assign(Local(1), Rvalue::Use(Operand::Constant(Constant::Int(1)))),
+                // r = &zval inside zone (r is Prim I64 so NOT in zone_allocations["z"], while ref_sources[r] == zval IS!)
+                Instruction::Assign(Local(2), Rvalue::Ref(Local(1), false)),
+                Instruction::Call(None, "thread_spawn".into(), vec![Operand::Copy(Local(2))]),
+                Instruction::ZoneExit("z".into()),
+            ],
+            terminator: Some(Terminator::Return(None)),
+        });
+        body4.entry = b4_0;
+        let mut c4 = BorrowChecker::new();
+        let _ = c4.check(&body4);
+        assert!(c4.errors.iter().any(|e| e.contains("thread_spawn")));
+    }
 }

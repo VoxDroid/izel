@@ -45,7 +45,7 @@ impl<'a> Cursor<'a> {
     where
         F: FnMut(char) -> bool,
     {
-        while mut_pred(self.first()) && !self.is_eof() {
+        while !self.is_eof() && mut_pred(self.first()) {
             self.bump();
         }
     }
