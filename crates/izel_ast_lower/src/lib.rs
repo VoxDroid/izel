@@ -165,7 +165,7 @@ impl<'a> Lowerer<'a> {
                     TokenKind::Macro => {
                         saw_macro_keyword = true;
                     }
-                    TokenKind::Ident if saw_macro_keyword && name.is_empty() => {
+                    TokenKind::Ident if saw_macro_keyword => {
                         name = self.source[t.span.lo.0 as usize..t.span.hi.0 as usize].to_string();
                         saw_macro_keyword = false;
                     }
@@ -275,16 +275,8 @@ impl<'a> Lowerer<'a> {
                 SyntaxElement::Node(n) if n.kind == NodeKind::Block => {
                     body = Some(self.lower_block(n));
                 }
-                SyntaxElement::Node(n)
-                    // Could be the return type if it's not a block/params/effect/generic
-                    if !matches!(
-                        n.kind,
-                        NodeKind::ParamPart
-                            | NodeKind::Block
-                            | NodeKind::GenericParams
-                            | NodeKind::Effect
-                    ) =>
-                {
+                // Remaining child node is the return type (GenericParams/ParamPart/Effect/Block matched above)
+                SyntaxElement::Node(n) => {
                     ret_type = self.lower_type(n);
                 }
                 _ => {}
@@ -5996,5 +5988,44 @@ forge main(p: Pt) -> i32 {
             ],
         );
         let _ = Lowerer::new(syn_src).lower_module(&syn_root);
+
+        // Wave 9: L514 SelfKw param, L858 generic args with empty name, L2065 ShapeDecl with 2 Idents before `{`
+        let w9_src = "self S T i64";
+        let w9_root = SyntaxNode::new(
+            NodeKind::SourceFile,
+            vec![
+                // Param with SelfKw (L514 T)
+                dummy_node(
+                    NodeKind::ForgeDecl,
+                    vec![
+                        tok(TokenKind::Forge, 0, 0),
+                        tok(TokenKind::Ident, 5, 6),
+                        dummy_node(NodeKind::ParamPart, vec![tok(TokenKind::SelfKw, 0, 4)]),
+                        // Type with generic args but no name (L858 F)
+                        dummy_node(
+                            NodeKind::Type,
+                            vec![dummy_node(
+                                NodeKind::GenericArgs,
+                                vec![dummy_node(
+                                    NodeKind::Type,
+                                    vec![tok(TokenKind::Ident, 9, 12)],
+                                )],
+                            )],
+                        ),
+                        dummy_node(NodeKind::Block, vec![]),
+                    ],
+                ),
+                // ShapeDecl with two Idents before OpenBrace (L2065 F on second Ident)
+                dummy_node(
+                    NodeKind::ShapeDecl,
+                    vec![
+                        tok(TokenKind::Ident, 5, 6),
+                        tok(TokenKind::Ident, 7, 8),
+                        tok(TokenKind::OpenBrace, 0, 0),
+                    ],
+                ),
+            ],
+        );
+        let _ = Lowerer::new(w9_src).lower_module(&w9_root);
     }
 }

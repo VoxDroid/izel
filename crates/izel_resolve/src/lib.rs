@@ -1028,7 +1028,15 @@ mod v0292_resolve_tests {
                 )),
                 SyntaxElement::Node(SyntaxNode::new(
                     NodeKind::LetStmt,
-                    vec![tok(TokenKind::Let, 0, 0)],
+                    vec![tok(TokenKind::Ident, 4, 5), tok(TokenKind::Let, 0, 0)],
+                )),
+                SyntaxElement::Node(SyntaxNode::new(
+                    NodeKind::WardDecl,
+                    vec![
+                        tok(TokenKind::Ident, 4, 5),
+                        tok(TokenKind::Ward, 0, 0),
+                        tok(TokenKind::Ident, 6, 7),
+                    ],
                 )),
                 SyntaxElement::Node(SyntaxNode::new(
                     NodeKind::Param,

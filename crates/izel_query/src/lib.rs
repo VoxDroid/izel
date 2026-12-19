@@ -308,4 +308,73 @@ mod v0291_tests {
         }));
         assert!(panicked.is_err());
     }
+
+    #[test]
+    fn wave9_execute_single_monomorphization_all_branches() {
+        use std::sync::atomic::{AtomicU8, Ordering};
+        static MODE: AtomicU8 = AtomicU8::new(0);
+
+        fn dispatch(db: &mut Database) -> Result<i32, QueryError> {
+            match MODE.load(Ordering::SeqCst) {
+                0 => Ok(10),
+                1 => {
+                    // Parent calls child through the EXACT same fn pointer instantiation
+                    MODE.store(0, Ordering::SeqCst);
+                    let child = db.execute::<i32, fn(&mut Database) -> Result<i32, QueryError>>(
+                        "w9_child", dispatch,
+                    )?;
+                    // Second call hits cache inside child/parent
+                    let cached = db.execute::<i32, fn(&mut Database) -> Result<i32, QueryError>>(
+                        "w9_child", dispatch,
+                    )?;
+                    Ok(*child + *cached)
+                }
+                2 => {
+                    // Self-cycle through the exact same fn pointer instantiation
+                    let _ = db.execute::<i32, fn(&mut Database) -> Result<i32, QueryError>>(
+                        "w9_cyc", dispatch,
+                    )?;
+                    Ok(0)
+                }
+                3 => Err(QueryError::Cycle(vec!["w9_err".into()])),
+                _ => panic!("w9_panic"),
+            }
+        }
+
+        let mut db = Database::new();
+        // Parent + child + cache hit
+        MODE.store(1, Ordering::SeqCst);
+        let v = db
+            .execute::<i32, fn(&mut Database) -> Result<i32, QueryError>>("w9_parent", dispatch)
+            .unwrap();
+        assert_eq!(*v, 20);
+
+        // Invalidate & recompute (computed_keys.contains(key) == true -> clear_dependencies_of)
+        db.invalidate("w9_child");
+        MODE.store(0, Ordering::SeqCst);
+        let v2 = db
+            .execute::<i32, fn(&mut Database) -> Result<i32, QueryError>>("w9_child", dispatch)
+            .unwrap();
+        assert_eq!(*v2, 10);
+
+        // Cycle detection
+        MODE.store(2, Ordering::SeqCst);
+        let cyc =
+            db.execute::<i32, fn(&mut Database) -> Result<i32, QueryError>>("w9_cyc", dispatch);
+        assert!(matches!(cyc, Err(QueryError::Cycle(_))));
+
+        // Error propagation
+        MODE.store(3, Ordering::SeqCst);
+        let err =
+            db.execute::<i32, fn(&mut Database) -> Result<i32, QueryError>>("w9_err", dispatch);
+        assert!(err.is_err());
+
+        // Panic propagation
+        MODE.store(4, Ordering::SeqCst);
+        let panicked = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            let _ = db
+                .execute::<i32, fn(&mut Database) -> Result<i32, QueryError>>("w9_panic", dispatch);
+        }));
+        assert!(panicked.is_err());
+    }
 }

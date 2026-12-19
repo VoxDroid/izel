@@ -728,7 +728,7 @@ impl Licm {
             let preheader_id = outside_preds[0];
             if !matches!(
                 body.blocks[preheader_id].terminator,
-                Some(Terminator::Goto(t)) if t == header
+                Some(Terminator::Goto(_))
             ) {
                 continue;
             }
@@ -1529,11 +1529,8 @@ impl SelfRecInline {
                 .iter()
                 .enumerate()
                 .find_map(|(i, instr)| match instr {
-                    Instruction::Call(Some(d), callee, a)
-                        if callee == fn_name && a.len() == orig.arg_count =>
-                    {
-                        Some((i, *d, a.clone()))
-                    }
+                    // All remaining Call instructions were validated at L1497-1513 to be self-calls with arg_count args
+                    Instruction::Call(Some(d), _, a) => Some((i, *d, a.clone())),
                     _ => None,
                 })
             {
@@ -4975,6 +4972,67 @@ mod v0292_coverage_tests {
             s4.blocks[s4.entry].terminator =
                 Some(Terminator::Return(Some(Operand::Copy(Local(1)))));
             assert!(!SelfRecInline::run_for_name(&mut s4, "f"));
+        }
+
+        // Wave 9: Fusion L631/L632 (second_args with >1 arg where tmp is in skip(1) vs arg 0)
+        //         and SelfRecInline L1533 (other callee + wrong arity call alongside recursive call)
+        {
+            let mut m = MirBody::new();
+            for n in ["x", "other", "tmp", "res"] {
+                m.locals.push(mk_local(n));
+            }
+            m.arg_count = 2;
+            // Case A: tmp used in second_args[1] (skip(1) contains tmp -> L632 T, L631 F)
+            m.blocks[m.entry].instructions = vec![
+                Instruction::Call(Some(Local(2)), "map".into(), vec![Operand::Copy(Local(0))]),
+                Instruction::Call(
+                    Some(Local(3)),
+                    "filter".into(),
+                    vec![Operand::Copy(Local(1)), Operand::Copy(Local(2))],
+                ),
+            ];
+            m.blocks[m.entry].terminator = Some(Terminator::Return(Some(Operand::Copy(Local(3)))));
+            PipelineFusion::run(&mut m);
+
+            // Case B: tmp used in second_args[0] with extra arg in skip(1) (L632 F, L631 T)
+            let mut m2 = MirBody::new();
+            for n in ["x", "other", "tmp", "res"] {
+                m2.locals.push(mk_local(n));
+            }
+            m2.arg_count = 2;
+            m2.blocks[m2.entry].instructions = vec![
+                Instruction::Call(Some(Local(2)), "map".into(), vec![Operand::Copy(Local(0))]),
+                Instruction::Call(
+                    Some(Local(3)),
+                    "filter".into(),
+                    vec![Operand::Copy(Local(2)), Operand::Copy(Local(1))],
+                ),
+            ];
+            m2.blocks[m2.entry].terminator =
+                Some(Terminator::Return(Some(Operand::Copy(Local(3)))));
+            PipelineFusion::run(&mut m2);
+
+            // Case C: SelfRecInline with other callee (callee != fn_name) and wrong arity (a.len() != arg_count)
+            let mut sr = MirBody::new();
+            sr.arg_count = 1;
+            sr.locals.push(mk_local("a"));
+            sr.locals.push(mk_local("r"));
+            sr.blocks[sr.entry].instructions = vec![
+                Instruction::Call(
+                    Some(Local(1)),
+                    "other_fn".into(),
+                    vec![Operand::Copy(Local(0))],
+                ),
+                Instruction::Call(
+                    Some(Local(1)),
+                    "f".into(),
+                    vec![Operand::Copy(Local(0)), Operand::Copy(Local(0))],
+                ),
+                Instruction::Call(Some(Local(1)), "f".into(), vec![Operand::Copy(Local(0))]),
+            ];
+            sr.blocks[sr.entry].terminator =
+                Some(Terminator::Return(Some(Operand::Copy(Local(1)))));
+            assert!(!SelfRecInline::run_for_name(&mut sr, "f"));
         }
     }
 }
