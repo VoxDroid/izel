@@ -1242,3 +1242,65 @@ fn cli_repl_eval_and_interactive_pipe_work() {
 
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn cli_empty_dir_test_bench_abs_bin_and_incremental_run_dry() {
+    let tmp = std::env::temp_dir().join(format!("izel_pm_cli_edge_{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&tmp);
+    std::fs::create_dir_all(&tmp).unwrap();
+
+    // Empty Izel.toml dir: test and bench hit resolve_izel_entry_source Err cleanly
+    std::fs::write(
+        tmp.join("Izel.toml"),
+        "[package]\nname = \"x\"\nversion = \"0.1.0\"\n",
+    )
+    .unwrap();
+    let out_test = std::process::Command::new(env!("CARGO_BIN_EXE_izel"))
+        .arg("test")
+        .current_dir(&tmp)
+        .output()
+        .unwrap();
+    assert!(out_test.status.success());
+    let out_bench = std::process::Command::new(env!("CARGO_BIN_EXE_izel"))
+        .arg("bench")
+        .current_dir(&tmp)
+        .output()
+        .unwrap();
+    assert!(out_bench.status.success());
+
+    // Absolute [[bin]] path rejection
+    std::fs::write(
+        tmp.join("Izel.toml"),
+        "[package]\nname = \"x\"\nversion = \"0.1.0\"\n[[bin]]\npath = \"/etc/passwd\"\n",
+    )
+    .unwrap();
+    let out_abs = std::process::Command::new(env!("CARGO_BIN_EXE_izel"))
+        .arg("build")
+        .env("IZEL_PM_DRY_RUN", "1")
+        .current_dir(&tmp)
+        .output()
+        .unwrap();
+    assert!(!out_abs.status.success());
+
+    // Dry-run izel run (incremental=true, run_after_build=true)
+    std::fs::create_dir_all(tmp.join("src")).unwrap();
+    std::fs::write(
+        tmp.join("Izel.toml"),
+        "[package]\nname = \"x\"\nversion = \"0.1.0\"\n",
+    )
+    .unwrap();
+    std::fs::write(
+        tmp.join("src/main.iz"),
+        "forge main() -> i32 { return 0; }\n",
+    )
+    .unwrap();
+    let out_run = std::process::Command::new(env!("CARGO_BIN_EXE_izel"))
+        .arg("run")
+        .env("IZEL_PM_DRY_RUN", "1")
+        .current_dir(&tmp)
+        .output()
+        .unwrap();
+    assert!(out_run.status.success());
+
+    let _ = std::fs::remove_dir_all(&tmp);
+}

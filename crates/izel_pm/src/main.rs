@@ -2608,45 +2608,5 @@ let y = bad
             "foo",
         );
         assert!(!r1.contains("foo =") && r1.contains("[unclosed"));
-
-        // Absolute [[bin]] path rejection + empty dir test/bench + dry-run incremental+run
-
-        let orig = std::env::current_dir().unwrap();
-        let tmp = std::env::temp_dir().join(format!("izel_pm_cov_edge_{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&tmp);
-        std::fs::create_dir_all(&tmp).unwrap();
-        std::env::set_current_dir(&tmp).unwrap();
-
-        // Empty dir: test_izel_project and bench_izel_project hit resolve_izel_entry_source Err
-        assert!(super::test_izel_project(None).is_ok());
-        assert!(super::bench_izel_project(None, None, None, false).is_ok());
-
-        // Absolute [[bin]] path
-        std::fs::write(
-            tmp.join("Izel.toml"),
-            "[package]\nname = \"x\"\nversion = \"0.1.0\"\n[[bin]]\npath = \"/etc/passwd\"\n",
-        )
-        .unwrap();
-        assert!(super::resolve_izel_entry_source().is_err());
-
-        // build_izel_project with incremental=true && run_after_build=true in dry-run
-        std::fs::create_dir_all(tmp.join("src")).unwrap();
-        std::fs::write(
-            tmp.join("Izel.toml"),
-            "[package]\nname = \"x\"\nversion = \"0.1.0\"\n",
-        )
-        .unwrap();
-        std::fs::write(
-            tmp.join("src/main.iz"),
-            "forge main() -> i32 { return 0; }\n",
-        )
-        .unwrap();
-        std::env::set_var("IZEL_PM_DRY_RUN", "1");
-        let build_res = super::build_izel_project(false, None, true, true);
-        std::env::remove_var("IZEL_PM_DRY_RUN");
-        assert!(build_res.is_ok());
-
-        std::env::set_current_dir(&orig).unwrap();
-        let _ = std::fs::remove_dir_all(&tmp);
     }
 }
