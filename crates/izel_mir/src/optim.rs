@@ -3182,4 +3182,182 @@ mod v0292_coverage_tests {
             assert!(Tco::run_for_name(&mut b3, "rec2"));
         }
     }
+
+    #[test]
+    fn test_v0292_mir_optim_licm_gvn_copyprop_and_phi_edges() {
+        let i64_ty = Type::Prim(PrimType::I64);
+        let f64_ty = Type::Prim(PrimType::F64);
+
+        // 1. LICM: SwitchInt preheader (L727), mut_ref_taken (L737), Call(None) (L749, L779), Div by 0 (L767)
+        {
+            let mut body = MirBody::new();
+            body.arg_count = 1;
+            body.locals.push(LocalData {
+                name: "a".into(),
+                ty: i64_ty.clone(),
+            });
+            body.locals.push(LocalData {
+                name: "r".into(),
+                ty: i64_ty.clone(),
+            });
+            body.locals.push(LocalData {
+                name: "d".into(),
+                ty: i64_ty.clone(),
+            });
+            let e = body.entry;
+            let hdr = body.blocks.add_node(BasicBlock {
+                instructions: vec![],
+                terminator: None,
+            });
+            let exit = body.blocks.add_node(BasicBlock {
+                instructions: vec![],
+                terminator: None,
+            });
+            body.blocks[e].terminator = Some(Terminator::SwitchInt(
+                Operand::Copy(Local(0)),
+                vec![(1, hdr)],
+                exit,
+            ));
+            body.blocks.add_edge(e, hdr, ControlFlow::Conditional(true));
+            body.blocks
+                .add_edge(e, exit, ControlFlow::Conditional(false));
+            body.blocks[hdr].terminator = Some(Terminator::SwitchInt(
+                Operand::Copy(Local(0)),
+                vec![(1, hdr)],
+                exit,
+            ));
+            body.blocks
+                .add_edge(hdr, hdr, ControlFlow::Conditional(true));
+            body.blocks
+                .add_edge(hdr, exit, ControlFlow::Conditional(false));
+            body.blocks[exit].terminator = Some(Terminator::Return(Some(Operand::Copy(Local(0)))));
+            Licm::run(&mut body);
+
+            let mut b2 = MirBody::new();
+            b2.arg_count = 1;
+            for n in ["a", "refm", "div0"] {
+                b2.locals.push(LocalData {
+                    name: n.into(),
+                    ty: i64_ty.clone(),
+                });
+            }
+            let e2 = b2.entry;
+            let h2 = b2.blocks.add_node(BasicBlock {
+                instructions: vec![],
+                terminator: None,
+            });
+            let x2 = b2.blocks.add_node(BasicBlock {
+                instructions: vec![],
+                terminator: None,
+            });
+            b2.blocks[e2].terminator = Some(Terminator::Goto(h2));
+            b2.blocks.add_edge(e2, h2, ControlFlow::Unconditional);
+            b2.blocks[h2].instructions.extend([
+                Instruction::Assign(Local(1), Rvalue::Ref(Local(0), true)),
+                Instruction::Call(None, "side_eff".into(), vec![]),
+                Instruction::Assign(
+                    Local(2),
+                    Rvalue::Binary(
+                        BinOp::Div,
+                        Operand::Copy(Local(0)),
+                        Operand::Constant(Constant::Int(0)),
+                    ),
+                ),
+            ]);
+            b2.blocks[h2].terminator = Some(Terminator::SwitchInt(
+                Operand::Copy(Local(0)),
+                vec![(1, h2)],
+                x2,
+            ));
+            b2.blocks.add_edge(h2, h2, ControlFlow::Conditional(true));
+            b2.blocks.add_edge(h2, x2, ControlFlow::Conditional(false));
+            b2.blocks[x2].terminator = Some(Terminator::Return(Some(Operand::Copy(Local(2)))));
+            Licm::run(&mut b2);
+        }
+
+        // 2. GVN: Float constant operand (L820) + Sroa multi-block acyclic Goto/Return reachability (L978..997)
+        {
+            let mut body = MirBody::new();
+            body.arg_count = 1;
+            body.locals.push(LocalData {
+                name: "x".into(),
+                ty: f64_ty.clone(),
+            });
+            body.locals.push(LocalData {
+                name: "y".into(),
+                ty: f64_ty.clone(),
+            });
+            body.locals.push(LocalData {
+                name: "z".into(),
+                ty: i64_ty.clone(),
+            });
+            body.locals.push(LocalData {
+                name: "w".into(),
+                ty: i64_ty.clone(),
+            });
+            let e = body.entry;
+            let b1 = body.blocks.add_node(BasicBlock {
+                instructions: vec![],
+                terminator: None,
+            });
+            let b2 = body.blocks.add_node(BasicBlock {
+                instructions: vec![],
+                terminator: None,
+            });
+            body.blocks[e].instructions.extend([
+                Instruction::Assign(
+                    Local(1),
+                    Rvalue::Binary(
+                        BinOp::Add,
+                        Operand::Copy(Local(0)),
+                        Operand::Constant(Constant::Float(1.5)),
+                    ),
+                ),
+                Instruction::Assign(Local(2), Rvalue::Use(Operand::Constant(Constant::Int(7)))),
+                Instruction::Assign(Local(3), Rvalue::Use(Operand::Copy(Local(2)))),
+            ]);
+            body.blocks[e].terminator = Some(Terminator::Goto(b1));
+            body.blocks.add_edge(e, b1, ControlFlow::Unconditional);
+            body.blocks[b1].instructions.push(Instruction::Assign(
+                Local(2),
+                Rvalue::Use(Operand::Constant(Constant::Int(8))),
+            ));
+            body.blocks[b1].terminator = Some(Terminator::Goto(b2));
+            body.blocks.add_edge(b1, b2, ControlFlow::Unconditional);
+            body.blocks[b2].terminator = Some(Terminator::Return(Some(Operand::Copy(Local(3)))));
+            Gvn::run(&mut body);
+            Sroa::run(&mut body);
+        }
+
+        // 3. ConstFold Phi simplification where dst is NOT single-def SSA (L396)
+        {
+            let mut body = MirBody::new();
+            body.arg_count = 1;
+            body.locals.push(LocalData {
+                name: "a".into(),
+                ty: i64_ty.clone(),
+            });
+            body.locals.push(LocalData {
+                name: "v".into(),
+                ty: i64_ty.clone(),
+            });
+            let e = body.entry;
+            let b1 = body.blocks.add_node(BasicBlock {
+                instructions: vec![],
+                terminator: None,
+            });
+            body.blocks[e].instructions.push(Instruction::Assign(
+                Local(1),
+                Rvalue::Use(Operand::Copy(Local(0))),
+            ));
+            body.blocks[e].terminator = Some(Terminator::Goto(b1));
+            body.blocks.add_edge(e, b1, ControlFlow::Unconditional);
+            body.blocks[b1].instructions.push(Instruction::Phi(
+                Local(1),
+                vec![(e, Local(0)), (b1, Local(0))],
+            ));
+            body.blocks[b1].terminator = Some(Terminator::Return(Some(Operand::Copy(Local(1)))));
+            ConstFold::run(&mut body);
+        }
+    }
 }

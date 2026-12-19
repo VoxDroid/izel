@@ -2482,4 +2482,68 @@ mod tests {
         let ref_ty = lowerer.infer_rvalue_type(&Rvalue::Ref(loc, false));
         assert!(matches!(ref_ty, Type::Pointer(_, false, _)));
     }
+
+    #[test]
+    fn test_v0292_mir_lower_move_early_return_zone_error_and_diverging_branches() {
+        let sp = izel_span::Span::new(
+            izel_span::BytePos(0),
+            izel_span::BytePos(0),
+            izel_span::SourceId(0),
+        );
+        let mut lowerer = MirLowerer::new();
+
+        // 1. active_zones with Type::Error -> ZoneAllocator (L135)
+        lowerer.active_zones.push("z0".to_string());
+        let zloc = lowerer.resolve_ident_local("z0", izel_resolve::DefId(901), &Type::Error);
+        assert_eq!(
+            lowerer.body.locals[zloc.0].ty,
+            Type::Prim(PrimType::ZoneAllocator)
+        );
+
+        // 2. Non-copyable Ident (&mut i64) -> Operand::Move (L372)
+        let non_copy_ty = Type::Pointer(
+            Box::new(Type::Prim(PrimType::I64)),
+            true,
+            izel_typeck::type_system::Lifetime::Static,
+        );
+        let nc_id = izel_resolve::DefId(902);
+        let nc_loc = lowerer.new_local("nc".into(), non_copy_ty.clone());
+        lowerer.write_variable(nc_id, nc_loc);
+        let rv = lowerer.lower_expr(&HirExpr::Ident("nc".into(), nc_id, non_copy_ty, sp));
+        assert!(matches!(rv, Rvalue::Use(Operand::Move(_))));
+
+        // 3. lower_block with statement after early return (L173)
+        let mut l2 = MirLowerer::new();
+        let blk = HirBlock {
+            stmts: vec![
+                HirStmt::Expr(HirExpr::Return(None)),
+                HirStmt::Expr(HirExpr::Literal(izel_parser::ast::Literal::Int(1))),
+            ],
+            expr: None,
+            span: sp,
+        };
+        let rv2 = l2.lower_block(&blk);
+        assert!(matches!(
+            rv2,
+            Rvalue::Use(Operand::Constant(Constant::Bool(false)))
+        ));
+
+        // 4. Given where both branches return early -> L809
+        let mut l3 = MirLowerer::new();
+        let ret_blk = HirBlock {
+            stmts: vec![HirStmt::Expr(HirExpr::Return(None))],
+            expr: None,
+            span: sp,
+        };
+        let rv3 = l3.lower_expr(&HirExpr::Given {
+            cond: Box::new(HirExpr::Literal(izel_parser::ast::Literal::Bool(true))),
+            then_block: ret_blk.clone(),
+            else_expr: Some(Box::new(HirExpr::Block {
+                block: ret_blk,
+                ty: Type::Prim(PrimType::Void),
+            })),
+            ty: Type::Prim(PrimType::Void),
+        });
+        let _ = rv3;
+    }
 }
