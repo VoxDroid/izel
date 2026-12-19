@@ -2032,7 +2032,7 @@ mod v0292_coverage_tests {
         body.blocks[b1].terminator = Some(Terminator::Return(Some(Operand::Copy(Local(0)))));
         body.blocks[b2].terminator = Some(Terminator::Return(Some(Operand::Copy(Local(4)))));
 
-        let _ = ConstFold::run(&mut body);
+        ConstFold::run(&mut body);
     }
 
     #[test]
@@ -2071,8 +2071,8 @@ mod v0292_coverage_tests {
             .instructions
             .push(Instruction::Phi(Local(4), vec![(e, Local(2))]));
         body.blocks[b1].terminator = Some(Terminator::Return(Some(Operand::Copy(Local(4)))));
-        let _ = Dce::run(&mut body);
-        let _ = PipelineFusion::run(&mut body);
+        Dce::run(&mut body);
+        PipelineFusion::run(&mut body);
         let _ = Inline::run_changed(&mut body);
 
         // 2. LICM with non-Goto preheader, mut_ref_taken, and non-const Div in loop
@@ -2118,7 +2118,7 @@ mod v0292_coverage_tests {
             exit,
         ));
         lbody.blocks[exit].terminator = Some(Terminator::Return(Some(Operand::Copy(Local(3)))));
-        let _ = Licm::run(&mut lbody);
+        Licm::run(&mut lbody);
 
         // 2b. LICM with Goto preheader + mut_ref_taken + non-const div
         let mut lbody2 = {
@@ -2172,7 +2172,7 @@ mod v0292_coverage_tests {
             ex2,
         ));
         lbody2.blocks[ex2].terminator = Some(Terminator::Return(Some(Operand::Copy(Local(4)))));
-        let _ = Licm::run(&mut lbody2);
+        Licm::run(&mut lbody2);
 
         // 3. GVN with mut_ref_taken + Call + StorageLive/Dead + ZoneExit
         let mut gbody = {
@@ -2207,7 +2207,7 @@ mod v0292_coverage_tests {
             Instruction::ZoneExit("z".into()),
         ]);
         gbody.blocks[ge].terminator = Some(Terminator::Return(Some(Operand::Copy(Local(3)))));
-        let _ = Gvn::run(&mut gbody);
+        Gvn::run(&mut gbody);
 
         // 4. CopyPropagation with Phi rewrite + loop check + out-of-bounds local
         let mut cbody = {
@@ -2242,7 +2242,7 @@ mod v0292_coverage_tests {
             .push(Instruction::Phi(Local(2), vec![(ce, Local(1))]));
         cbody.blocks[cb1].terminator = Some(Terminator::Goto(cb2));
         cbody.blocks[cb2].terminator = Some(Terminator::Return(Some(Operand::Copy(Local(2)))));
-        let _ = Sroa::run(&mut cbody);
+        Sroa::run(&mut cbody);
 
         // 5. InlinePass with Assert, ZoneEnter, ZoneExit, StorageDead, Phi
         let mut callee = {

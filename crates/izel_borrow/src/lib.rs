@@ -1251,7 +1251,7 @@ mod tests {
     fn test_v029_storage_dead_assert_phi_and_thread_spawn_zone_escape() {
         use izel_mir::{Constant, LocalData};
         use izel_resolve::DefId;
-        use izel_typeck::type_system::{Lifetime, PrimType};
+        use izel_typeck::type_system::Lifetime;
 
         let mut mir = MirBody::new();
         mir.locals.push(LocalData {
@@ -1324,7 +1324,7 @@ mod tests {
     fn test_v0292_borrow_full_edge_cases() {
         use izel_mir::{BasicBlock, BinOp, Constant, LocalData};
         use izel_resolve::DefId;
-        use izel_typeck::type_system::{Lifetime, PrimType};
+        use izel_typeck::type_system::Lifetime;
 
         let mut mir = MirBody::new();
         let l_s = Local(0);
