@@ -453,6 +453,16 @@ impl ConstFold {
     }
 }
 
+fn rvalue_may_trap(rv: &Rvalue) -> bool {
+    match rv {
+        Rvalue::Binary(BinOp::Div | BinOp::Rem, _, Operand::Constant(Constant::Int(c))) => {
+            *c == 0 || *c == -1
+        }
+        Rvalue::Binary(BinOp::Div | BinOp::Rem, _, _) => true,
+        _ => false,
+    }
+}
+
 pub struct Dce;
 
 impl Dce {
@@ -483,11 +493,7 @@ impl Dce {
                 while i < block.instructions.len() {
                     let mut remove = false;
                     if let Instruction::Assign(local, rv) = &block.instructions[i] {
-                        let may_trap = matches!(
-                            rv,
-                            Rvalue::Binary(BinOp::Div | BinOp::Rem, _, rhs)
-                                if !matches!(rhs, Operand::Constant(Constant::Int(c)) if *c != 0 && *c != -1)
-                        );
+                        let may_trap = rvalue_may_trap(rv);
                         if !may_trap && !used_locals.contains(local) {
                             remove = true;
                         }
@@ -760,12 +766,7 @@ impl Licm {
                 for instr in body.blocks[node].instructions.drain(..) {
                     let is_invariant = match &instr {
                         Instruction::Assign(dest, rv)
-                            if !matches!(rv, Rvalue::Ref(_, _))
-                                && !matches!(
-                                    rv,
-                                    Rvalue::Binary(BinOp::Div | BinOp::Rem, _, rhs)
-                                        if !matches!(rhs, Operand::Constant(Constant::Int(c)) if *c != 0 && *c != -1)
-                                ) =>
+                            if !matches!(rv, Rvalue::Ref(_, _)) && !rvalue_may_trap(rv) =>
                         {
                             let mut used = HashSet::new();
                             collect_used_locals_rvalue(rv, &mut used);
@@ -845,6 +846,9 @@ fn key_uses_local(key: &ValueKey, target: Local) -> bool {
         ValueKey::Ref(_, l) => *l == target,
     }
 }
+fn invalidate_cse_local(table: &mut HashMap<ValueKey, Local>, local: Local) {
+    table.retain(|k, v| *v != local && !key_uses_local(k, local));
+}
 
 /// Global Value Numbering (per-block pure expression deduplication).
 pub struct Gvn;
@@ -882,13 +886,9 @@ impl Gvn {
                                     *rv = Rvalue::Use(Operand::Copy(prev));
                                     changed = true;
                                 }
-                                table.retain(|k, v| {
-                                    *v != dst_local && !key_uses_local(k, dst_local)
-                                });
+                                invalidate_cse_local(&mut table, dst_local);
                             } else {
-                                table.retain(|k, v| {
-                                    *v != dst_local && !key_uses_local(k, dst_local)
-                                });
+                                invalidate_cse_local(&mut table, dst_local);
                                 if !key_uses_local(&key, dst_local)
                                     && !mut_ref_taken.contains(&dst_local)
                                 {
@@ -896,27 +896,22 @@ impl Gvn {
                                 }
                             }
                         } else {
-                            table.retain(|k, v| *v != dst_local && !key_uses_local(k, dst_local));
+                            invalidate_cse_local(&mut table, dst_local);
                         }
                     }
                     Instruction::Phi(dst, _) => {
-                        let dst_local = *dst;
-                        table.retain(|k, v| *v != dst_local && !key_uses_local(k, dst_local));
+                        invalidate_cse_local(&mut table, *dst);
                     }
                     Instruction::Call(dst_opt, _, _) => {
                         if let Some(dst_local) = *dst_opt {
-                            table.retain(|k, v| *v != dst_local && !key_uses_local(k, dst_local));
+                            invalidate_cse_local(&mut table, dst_local);
                         }
-                        if !mut_ref_taken.is_empty() {
-                            table.retain(|k, v| {
-                                !mut_ref_taken.contains(v)
-                                    && !mut_ref_taken.iter().any(|l| key_uses_local(k, *l))
-                            });
+                        for &l in &mut_ref_taken {
+                            invalidate_cse_local(&mut table, l);
                         }
                     }
                     Instruction::StorageLive(l) | Instruction::StorageDead(l) => {
-                        let dead = *l;
-                        table.retain(|k, v| *v != dead && !key_uses_local(k, dead));
+                        invalidate_cse_local(&mut table, *l);
                     }
                     Instruction::ZoneExit(_) => {
                         table.clear();
@@ -3715,5 +3710,104 @@ mod v0292_coverage_tests {
             }
             let _ = SelfRecInline::run_for_name(&mut body5, "self_fn");
         }
+    }
+    #[test]
+    fn optim_edge_branches_trap_fusion_licm_and_cse() {
+        assert!(rvalue_may_trap(&Rvalue::Binary(
+            BinOp::Div,
+            Operand::Copy(Local(0)),
+            Operand::Constant(Constant::Int(0)),
+        )));
+        assert!(rvalue_may_trap(&Rvalue::Binary(
+            BinOp::Rem,
+            Operand::Copy(Local(0)),
+            Operand::Constant(Constant::Int(-1)),
+        )));
+        assert!(!rvalue_may_trap(&Rvalue::Binary(
+            BinOp::Div,
+            Operand::Copy(Local(0)),
+            Operand::Constant(Constant::Int(2)),
+        )));
+        assert!(rvalue_may_trap(&Rvalue::Binary(
+            BinOp::Div,
+            Operand::Copy(Local(0)),
+            Operand::Copy(Local(1)),
+        )));
+        assert!(!rvalue_may_trap(&Rvalue::Use(Operand::Constant(
+            Constant::Int(1)
+        ))));
+
+        let i64_ty = Type::Prim(PrimType::I64);
+        let mut body = MirBody::new();
+        body.arg_count = 1;
+        for i in 0..5 {
+            body.locals.push(LocalData {
+                name: format!("l{}", i),
+                ty: i64_ty.clone(),
+            });
+        }
+        let e = body.entry;
+        body.blocks[e].instructions = vec![
+            Instruction::Call(
+                Some(Local(1)),
+                "iter_map".into(),
+                vec![Operand::Copy(Local(0))],
+            ),
+            Instruction::Call(
+                Some(Local(2)),
+                "not_a_sink".into(),
+                vec![Operand::Copy(Local(1))],
+            ),
+            Instruction::Call(
+                Some(Local(3)),
+                "iter_map".into(),
+                vec![Operand::Copy(Local(0))],
+            ),
+            Instruction::Call(
+                Some(Local(4)),
+                "iter_collect".into(),
+                vec![Operand::Copy(Local(0)), Operand::Copy(Local(3))],
+            ),
+        ];
+        body.blocks[e].terminator = Some(Terminator::Return(Some(Operand::Copy(Local(4)))));
+        PipelineFusion::run(&mut body);
+
+        let mut lbody = MirBody::new();
+        lbody.arg_count = 1;
+        for i in 0..4 {
+            lbody.locals.push(LocalData {
+                name: format!("v{}", i),
+                ty: i64_ty.clone(),
+            });
+        }
+        let pre = lbody.entry;
+        let hdr = lbody.blocks.add_node(BasicBlock {
+            instructions: vec![
+                Instruction::Assign(Local(2), Rvalue::Ref(Local(0), true)),
+                Instruction::Assign(
+                    Local(3),
+                    Rvalue::Binary(
+                        BinOp::Add,
+                        Operand::Copy(Local(0)),
+                        Operand::Constant(Constant::Int(1)),
+                    ),
+                ),
+            ],
+            terminator: None,
+        });
+        let exit = lbody.blocks.add_node(BasicBlock {
+            instructions: vec![],
+            terminator: Some(Terminator::Return(Some(Operand::Copy(Local(3))))),
+        });
+        lbody.blocks[pre].terminator = Some(Terminator::Goto(hdr));
+        lbody.blocks[hdr].terminator = Some(Terminator::SwitchInt(
+            Operand::Copy(Local(0)),
+            vec![(1, hdr)],
+            exit,
+        ));
+        lbody.blocks.add_edge(pre, hdr, ControlFlow::Unconditional);
+        lbody.blocks.add_edge(hdr, hdr, ControlFlow::Unconditional);
+        lbody.blocks.add_edge(hdr, exit, ControlFlow::Unconditional);
+        Licm::run(&mut lbody);
     }
 }
