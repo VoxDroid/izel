@@ -2640,4 +2640,239 @@ mod tests {
         );
         assert!(matches!(sub, HirExpr::Ident(n, ..) if n == "other"));
     }
+
+    #[test]
+    fn test_v0302_mir_lower_unit_100_percent_coverage() {
+        use izel_hir::{HirArm, HirBlock, HirExpr, HirForge, HirParam, HirStmt};
+        use izel_parser::ast::{BinaryOp, Literal, Pattern};
+        use izel_resolve::DefId;
+        use izel_span::Span;
+        use izel_typeck::type_system::{BuiltinWitness, PrimType, Type};
+
+        let sp = Span::dummy();
+
+        // 1) Extern/body-less forge (L79 false)
+        let extern_forge = HirForge {
+            name: "ext_fn".into(),
+            name_span: sp,
+            def_id: DefId(800),
+            params: vec![],
+            ret_type: Type::Prim(PrimType::Void),
+            attributes: vec![],
+            requires: vec![],
+            ensures: vec![],
+            body: None,
+            span: sp,
+        };
+        let mut l0 = MirLowerer::new();
+        let _ = l0.lower_forge(&extern_forge);
+
+        // 2) Non-void forge with tail expression (L82-89)
+        let tail_forge = HirForge {
+            name: "tail_fn".into(),
+            name_span: sp,
+            def_id: DefId(801),
+            params: vec![HirParam {
+                name: "x".into(),
+                def_id: DefId(802),
+                ty: Type::Prim(PrimType::I64),
+                default_value: None,
+                is_variadic: false,
+                span: sp,
+            }],
+            ret_type: Type::Prim(PrimType::I64),
+            attributes: vec![],
+            requires: vec![],
+            ensures: vec![],
+            body: Some(HirBlock {
+                stmts: vec![],
+                expr: Some(Box::new(HirExpr::Literal(Literal::Int(42)))),
+                span: sp,
+            }),
+            span: sp,
+        };
+        let mut l1 = MirLowerer::new();
+        let _ = l1.lower_forge(&tail_forge);
+
+        // 3) is_type_copyable for Witness & BuiltinWitness (L113)
+        assert!(MirLowerer::is_type_copyable(&Type::Witness(Box::new(
+            Type::Prim(PrimType::I64)
+        ))));
+        assert!(MirLowerer::is_type_copyable(&Type::BuiltinWitness(
+            BuiltinWitness::NonZero,
+            Box::new(Type::Prim(PrimType::I64)),
+        )));
+
+        let mut l = MirLowerer::new();
+        l.forge_name = "self_fn".into();
+        l.param_defs = vec![DefId(810)];
+        let p0 = l.new_local("p0".into(), Type::Prim(PrimType::I64));
+        l.write_variable(DefId(810), p0);
+
+        // 4) resolve_ident_local with two active_each_vars where inner != ident_name (L124-127)
+        let ea = l.new_local("outer_e".into(), Type::Prim(PrimType::I64));
+        let eb = l.new_local("inner_e".into(), Type::Prim(PrimType::I64));
+        l.active_each_vars.push(("outer_e".into(), ea));
+        l.active_each_vars.push(("inner_e".into(), eb));
+        let resolved = l.resolve_ident_local("outer_e", DefId(811), &Type::Prim(PrimType::I64));
+        assert_eq!(resolved, ea);
+        l.active_each_vars.clear();
+
+        // 5) HirStmt::Let for already-existing DefId in self.vars (L199-200)
+        l.lower_stmt(&HirStmt::Let {
+            name: "p0".into(),
+            def_id: DefId(810),
+            ty: Type::Prim(PrimType::I64),
+            init: Some(HirExpr::Literal(Literal::Int(7))),
+            span: sp,
+        });
+
+        // 6) __izel_shape_get_field with wrong arity (L236 false)
+        let _ = l.lower_expr(&HirExpr::Call(
+            Box::new(HirExpr::Ident(
+                "__izel_shape_get_field".into(),
+                DefId(812),
+                Type::Error,
+                sp,
+            )),
+            vec![HirExpr::Literal(Literal::Int(0))],
+            vec![],
+            Type::Prim(PrimType::I64),
+        ));
+
+        // 7) promote_binary_types(I64, Error) -> lhs (L284-285) and Error+Error -> I32 (L1238)
+        assert_eq!(
+            MirLowerer::promote_binary_types(Type::Prim(PrimType::I64), Type::Error),
+            Type::Prim(PrimType::I64)
+        );
+        let err_l = l.new_local("err_l".into(), Type::Error);
+        let inferred = l.infer_rvalue_type(&Rvalue::Binary(
+            BinOp::Add,
+            Operand::Copy(err_l),
+            Operand::Copy(err_l),
+        ));
+        assert_eq!(inferred, Type::Prim(PrimType::I32));
+
+        // 8) BinaryOp::Or (normal + terminating RHS), BinaryOp::And (terminating RHS),
+        //    and Rem, BitAnd, BitOr, BitXor, Shr (L321, L434, L448-522)
+        let _ = l.lower_expr(&HirExpr::Binary(
+            BinaryOp::Or,
+            Box::new(HirExpr::Literal(Literal::Bool(false))),
+            Box::new(HirExpr::Literal(Literal::Bool(true))),
+            Type::Prim(PrimType::Bool),
+        ));
+        let _ = l.lower_expr(&HirExpr::Binary(
+            BinaryOp::Or,
+            Box::new(HirExpr::Literal(Literal::Bool(false))),
+            Box::new(HirExpr::Return(None)),
+            Type::Prim(PrimType::Bool),
+        ));
+        let _ = l.lower_expr(&HirExpr::Binary(
+            BinaryOp::And,
+            Box::new(HirExpr::Literal(Literal::Bool(true))),
+            Box::new(HirExpr::Return(None)),
+            Type::Prim(PrimType::Bool),
+        ));
+        for op in [
+            BinaryOp::Rem,
+            BinaryOp::BitAnd,
+            BinaryOp::BitOr,
+            BinaryOp::BitXor,
+            BinaryOp::Shr,
+        ] {
+            let _ = l.lower_expr(&HirExpr::Binary(
+                op,
+                Box::new(HirExpr::Literal(Literal::Int(8))),
+                Box::new(HirExpr::Literal(Literal::Int(2))),
+                Type::Prim(PrimType::I64),
+            ));
+        }
+
+        // 9) Return Call TCO guards: different callee, active zone, and contracts+ensures (L641-644, L681)
+        let _ = l.lower_expr(&HirExpr::Return(Some(Box::new(HirExpr::Call(
+            Box::new(HirExpr::Ident(
+                "other_fn".into(),
+                DefId(813),
+                Type::Error,
+                sp,
+            )),
+            vec![HirExpr::Literal(Literal::Int(1))],
+            vec![],
+            Type::Prim(PrimType::I64),
+        )))));
+        l.active_zones.push("z".into());
+        let _ = l.lower_expr(&HirExpr::Return(Some(Box::new(HirExpr::Call(
+            Box::new(HirExpr::Ident(
+                "self_fn".into(),
+                DefId(814),
+                Type::Error,
+                sp,
+            )),
+            vec![HirExpr::Literal(Literal::Int(1))],
+            vec![],
+            Type::Prim(PrimType::I64),
+        )))));
+        l.active_zones.clear();
+        l.check_contracts = true;
+        l.current_ensures = vec![HirExpr::Literal(Literal::Bool(true))];
+        let _ = l.lower_expr(&HirExpr::Return(Some(Box::new(HirExpr::Call(
+            Box::new(HirExpr::Ident(
+                "self_fn".into(),
+                DefId(814),
+                Type::Error,
+                sp,
+            )),
+            vec![HirExpr::Literal(Literal::Int(1))],
+            vec![],
+            Type::Prim(PrimType::I64),
+        )))));
+        l.check_contracts = false;
+        l.current_ensures.clear();
+
+        // 10) When without else (needs_res=false -> L742..L799) and When with Void else (L777)
+        let void_call = HirExpr::Call(
+            Box::new(HirExpr::Ident("noop".into(), DefId(815), Type::Error, sp)),
+            vec![],
+            vec![],
+            Type::Prim(PrimType::Void),
+        );
+        let void_block = HirBlock {
+            stmts: vec![],
+            expr: Some(Box::new(void_call.clone())),
+            span: sp,
+        };
+        let _ = l.lower_expr(&HirExpr::Given {
+            cond: Box::new(HirExpr::Literal(Literal::Bool(true))),
+            then_block: void_block.clone(),
+            else_expr: None,
+            ty: Type::Prim(PrimType::Void),
+        });
+        let _ = l.lower_expr(&HirExpr::Given {
+            cond: Box::new(HirExpr::Literal(Literal::Bool(true))),
+            then_block: void_block,
+            else_expr: Some(Box::new(void_call.clone())),
+            ty: Type::Prim(PrimType::Void),
+        });
+
+        // 11) Branch with Void arm body (branch_res=None -> L1060, L1080/L1084, L1096/L1099)
+        //     and Branch arm with terminator (L1079 false -> L1092)
+        let _ = l.lower_expr(&HirExpr::Branch {
+            target: Box::new(HirExpr::Literal(Literal::Int(1))),
+            arms: vec![
+                HirArm {
+                    pattern: Pattern::Literal(Literal::Int(1)),
+                    bindings: vec![],
+                    guard: None,
+                    body: void_call,
+                },
+                HirArm {
+                    pattern: Pattern::Wildcard,
+                    bindings: vec![],
+                    guard: None,
+                    body: HirExpr::Return(None),
+                },
+            ],
+            ty: Type::Prim(PrimType::Void),
+        });
+    }
 }
