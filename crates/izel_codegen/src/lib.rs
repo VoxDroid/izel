@@ -31,7 +31,6 @@ use std::io::Write;
 
 thread_local! {
     static IO_LAST_STATUS: Cell<i32> = const { Cell::new(0) };
-    #[cfg_attr(coverage_nightly, coverage(off))]
     #[cfg(test)]
     static FORCE_ALLOC_NULL: Cell<bool> = const { Cell::new(false) };
 }
@@ -109,7 +108,6 @@ pub(crate) fn c_ptr_to_string(ptr: *const c_char) -> Option<String> {
 }
 
 unsafe fn alloc_c_buffer(len: usize) -> *mut u8 {
-    #[cfg_attr(coverage_nightly, coverage(off))]
     #[cfg(test)]
     if FORCE_ALLOC_NULL.with(|cell| cell.get()) {
         set_io_last_status(-12);

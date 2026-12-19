@@ -5383,4 +5383,46 @@ forge main(p: Pt) -> i32 {
         let res = lowerer.substitute_expr(&loop_expr, &subst);
         assert!(matches!(res, ast::Expr::Loop(_)));
     }
+
+    #[test]
+    fn test_v0301_ast_lower_depth_guards_empty_nodes_and_struct_pat() {
+        let lowerer = Lowerer::new("Point { a, b }");
+
+        // Empty CST nodes hit defensive first-child guards
+        for kind in [
+            NodeKind::CallExpr,
+            NodeKind::MemberExpr,
+            NodeKind::StructLiteral,
+        ] {
+            let empty = SyntaxNode {
+                kind,
+                children: vec![],
+            };
+            let _ = lowerer.lower_expr(&empty);
+        }
+
+        // Struct pattern with shorthand fields via real parser
+        let pat_node = parse_pattern_node("Point { a, b }");
+        let pat = lowerer.lower_pattern(&pat_node);
+        assert!(matches!(pat, ast::Pattern::Struct { .. }));
+
+        // MAX_LOWER_DEPTH guards across block, type, pattern, expr, and substitute_expr
+        let dummy_node = SyntaxNode {
+            kind: NodeKind::Block,
+            children: vec![],
+        };
+        let dummy_expr = ast::Expr::Literal(ast::Literal::Int(1));
+        let subst = std::collections::HashMap::new();
+        lowerer.depth.set(MAX_LOWER_DEPTH);
+        let _ = lowerer.lower_module(&dummy_node);
+        lowerer.depth.set(MAX_LOWER_DEPTH);
+        let _ = lowerer.lower_type(&dummy_node);
+        lowerer.depth.set(MAX_LOWER_DEPTH);
+        let _ = lowerer.lower_pattern(&dummy_node);
+        lowerer.depth.set(MAX_LOWER_DEPTH);
+        let _ = lowerer.lower_expr(&dummy_node);
+        lowerer.depth.set(MAX_LOWER_DEPTH);
+        let _ = lowerer.substitute_expr(&dummy_expr, &subst);
+        lowerer.depth.set(0);
+    }
 }

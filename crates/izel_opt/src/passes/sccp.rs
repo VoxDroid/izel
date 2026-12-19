@@ -1317,4 +1317,53 @@ mod tests {
         body.blocks[b2].terminator = Some(Terminator::Return(Some(Operand::Copy(x))));
         assert!(SccpPass.run(&mut body));
     }
+
+    #[test]
+    fn test_v0301_sccp_empty_non_ssa_and_operand_substitutions() {
+        // 1. Empty MirBody (0 blocks) -> false
+        let mut empty = MirBody::new();
+        empty.blocks.clear();
+        assert!(!SccpPass.run(&mut empty));
+
+        // 2. same_local_type with out-of-bounds local -> false
+        let body_oob = MirBody::new();
+        assert!(!SccpPass::local_types_compatible(
+            &body_oob.locals,
+            Local(99),
+            Local(100)
+        ));
+
+        // 3. Constant substitution across Unary, Binary (lhs/rhs), Call args, SwitchInt, and non-SSA local
+        let mut body = MirBody::new();
+        body.arg_count = 1;
+        body.locals.push(i32_local("arg")); // Local(0) - Overdefined
+        body.locals.push(i32_local("c1")); // Local(1) = 7
+        body.locals.push(i32_local("u")); // Local(2) = -arg (tests Unary)
+        body.locals.push(i32_local("b1")); // Local(3) = c1 + arg (substitutes lhs)
+        body.locals.push(i32_local("b2")); // Local(4) = arg + c1 (substitutes rhs)
+        body.locals.push(i32_local("res")); // Local(5) = call(c1)
+        body.locals.push(i32_local("ns")); // Local(6) = non-SSA (assigned twice)
+        let b0 = body.entry;
+        body.blocks[b0].instructions = vec![
+            Instruction::Assign(Local(1), Rvalue::Use(Operand::Constant(Constant::Int(7)))),
+            Instruction::Assign(Local(2), Rvalue::Unary(UnOp::Neg, Operand::Copy(Local(0)))),
+            Instruction::Assign(
+                Local(3),
+                Rvalue::Binary(BinOp::Add, Operand::Copy(Local(1)), Operand::Copy(Local(0))),
+            ),
+            Instruction::Assign(
+                Local(4),
+                Rvalue::Binary(BinOp::Add, Operand::Copy(Local(0)), Operand::Copy(Local(1))),
+            ),
+            Instruction::Call(
+                Some(Local(5)),
+                "ext_fn".to_string(),
+                vec![Operand::Copy(Local(1))],
+            ),
+            Instruction::Assign(Local(6), Rvalue::Use(Operand::Constant(Constant::Int(1)))),
+            Instruction::Assign(Local(6), Rvalue::Use(Operand::Constant(Constant::Int(2)))),
+        ];
+        body.blocks[b0].terminator = Some(Terminator::Return(Some(Operand::Copy(Local(5)))));
+        assert!(SccpPass.run(&mut body));
+    }
 }

@@ -2005,4 +2005,56 @@ forge main() {
             diags
         );
     }
+
+    #[test]
+    fn test_v0301_lint_none_branches_and_clean_fixits() {
+        let src = r#"
+            forge clean_fn(flag: bool, x: i64) -> i64 {
+                let uninit: i64;
+                when flag {
+                    let y = 1;
+                    let _ = y;
+                }
+                sift x {
+                    1 => 10,
+                    _ => 20
+                }
+                seek {
+                    let z = 3;
+                    let _ = z;
+                }
+                let used_var = 1;
+                give used_var;
+            }
+        "#;
+        let mut lex = izel_lexer::Lexer::new(src, izel_span::SourceId(0));
+        let mut toks = Vec::new();
+        loop {
+            let t = lex.next_token();
+            let eof = t.kind == izel_lexer::TokenKind::Eof;
+            toks.push(t);
+            if eof {
+                break;
+            }
+        }
+        let cst = izel_parser::Parser::new(toks, src.to_string()).parse_source_file();
+        let ast_mod = izel_ast_lower::Lowerer::new(src).lower_module(&cst);
+        let mgr = default_lint_manager();
+        let _ = mgr.run(&ast_mod);
+        let clean_src = "forge clean_fn() { let used_var = 1; give used_var; }\n";
+        let mut lex2 = izel_lexer::Lexer::new(clean_src, izel_span::SourceId(0));
+        let mut toks2 = Vec::new();
+        loop {
+            let t = lex2.next_token();
+            let eof = t.kind == izel_lexer::TokenKind::Eof;
+            toks2.push(t);
+            if eof {
+                break;
+            }
+        }
+        let cst2 = izel_parser::Parser::new(toks2, clean_src.to_string()).parse_source_file();
+        let ast_mod2 = izel_ast_lower::Lowerer::new(clean_src).lower_module(&cst2);
+        let fixits = collect_fixits(&ast_mod2, clean_src);
+        assert!(fixits.is_empty());
+    }
 }
