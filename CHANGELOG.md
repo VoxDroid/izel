@@ -4,6 +4,12 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
+## [0.30.1] - 2026-12-19
+
+### Testing & Coverage
+- **100.00% Function Coverage & 99.55% Stable LCOV Coverage**: Expanded unit and integration test suites across `izel_codegen`, `izel_pm`, `izel_opt`, `izel_mir`, `izel_hir`, `izel_borrow`, `izel_lint`, `izel_lsp`, `izel_parser`, `izel_ast_lower`, and `izel_typeck`, adding a loopback integration test for `std/http.iz` and a nightly `branch-coverage` CI job tracking lines, branches, regions, and functions.
+- **Compiler & Runtime Refactoring**: Unwrapped infallible LLVM IR builder calls in `izel_codegen`, deduplicated borrow-liveness closures in `izel_borrow`, consolidated duplicated comment/literal scanners in `izel_lsp`, extracted shared trap/CSE invalidation helpers in `izel_mir::optim`, and removed dead code branches in `izel_lint`.
+
 ## [0.30.0] - 2026-12-19
 
 ### Added
