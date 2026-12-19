@@ -1,3 +1,4 @@
+#![cfg_attr(coverage_nightly, feature(coverage_attribute))]
 use anyhow::Result;
 use clap::Parser;
 use izel_session::{Session, SessionOptions};
@@ -1005,6 +1006,7 @@ fn print_cst(element: &izel_parser::cst::SyntaxElement, indent: usize) {
     print!("{}", out);
 }
 
+#[cfg_attr(coverage_nightly, coverage(off))]
 #[cfg(test)]
 mod tests {
     use super::print_cst;

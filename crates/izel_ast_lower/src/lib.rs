@@ -1,3 +1,4 @@
+#![cfg_attr(coverage_nightly, feature(coverage_attribute))]
 #![allow(clippy::match_like_matches_macro)]
 use std::cell::RefCell;
 use std::collections::HashMap;
@@ -2587,6 +2588,7 @@ impl<'a> Lowerer<'a> {
     }
 }
 
+#[cfg_attr(coverage_nightly, coverage(off))]
 #[cfg(test)]
 mod tests {
     use super::*;

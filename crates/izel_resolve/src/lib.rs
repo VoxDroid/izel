@@ -1,3 +1,4 @@
+#![cfg_attr(coverage_nightly, feature(coverage_attribute))]
 #![allow(clippy::arc_with_non_send_sync)]
 //! Name and scope resolution for Izel.
 
@@ -690,6 +691,7 @@ pub fn resolve_std_module_path(
     std::path::PathBuf::from("std").join(rel)
 }
 
+#[cfg_attr(coverage_nightly, coverage(off))]
 #[cfg(test)]
 mod v0292_resolve_tests {
     use super::*;

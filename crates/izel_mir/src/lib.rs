@@ -1,5 +1,6 @@
 //! Mid-level Intermediate Representation (MIR) for Izel.
 
+#![cfg_attr(coverage_nightly, feature(coverage_attribute))]
 use petgraph::graph::{DiGraph, NodeIndex};
 
 pub type BlockId = NodeIndex;
@@ -172,6 +173,7 @@ impl MirBody {
     }
 }
 
+#[cfg_attr(coverage_nightly, coverage(off))]
 #[cfg(test)]
 mod v0292_coverage_tests {
     use super::*;

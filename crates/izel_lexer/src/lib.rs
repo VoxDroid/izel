@@ -1,5 +1,6 @@
 //! Lexical analyzer for the Izel programming language.
 
+#![cfg_attr(coverage_nightly, feature(coverage_attribute))]
 use izel_span::Span;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -156,6 +157,7 @@ pub mod string_reader;
 
 pub use lexer::Lexer;
 
+#[cfg_attr(coverage_nightly, coverage(off))]
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -240,6 +242,7 @@ mod tests {
     }
 }
 
+#[cfg_attr(coverage_nightly, coverage(off))]
 #[cfg(test)]
 mod v029_coverage_tests {
     use super::*;

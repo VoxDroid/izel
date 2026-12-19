@@ -10,3 +10,6 @@ repository.workspace = true
 izel_span = { path = "../izel_span" }
 izel_diagnostics = { path = "../izel_diagnostics" }
 izel_lexer = { path = "../izel_lexer" }
+
+[lints]
+workspace = true

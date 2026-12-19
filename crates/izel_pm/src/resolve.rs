@@ -359,6 +359,7 @@ pub fn verify_lockfile_integrity(
     Ok(())
 }
 
+#[cfg_attr(coverage_nightly, coverage(off))]
 #[cfg(test)]
 mod tests {
     use super::{build_download_url, resolve_dependencies_with_registry};

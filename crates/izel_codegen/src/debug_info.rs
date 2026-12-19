@@ -293,6 +293,7 @@ impl<'ctx> DebugEmitter<'ctx> {
     }
 }
 
+#[cfg_attr(coverage_nightly, coverage(off))]
 #[cfg(test)]
 mod v0292_tests {
     use super::*;

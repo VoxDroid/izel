@@ -1,3 +1,4 @@
+#![cfg_attr(coverage_nightly, feature(coverage_attribute))]
 use izel_parser::ast;
 use izel_resolve::DefId;
 use izel_span::Span;

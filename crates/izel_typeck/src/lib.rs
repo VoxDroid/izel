@@ -1,3 +1,4 @@
+#![cfg_attr(coverage_nightly, feature(coverage_attribute))]
 #![allow(clippy::collapsible_match, clippy::too_many_arguments)]
 pub mod type_system;
 
@@ -3012,6 +3013,7 @@ impl TypeChecker {
         }
     }
 
+    #[cfg_attr(coverage_nightly, coverage(off))]
     #[cfg(test)]
     fn apply_selected_call(
         &mut self,
@@ -3617,6 +3619,7 @@ impl TypeChecker {
     }
 }
 
+#[cfg_attr(coverage_nightly, coverage(off))]
 #[cfg(test)]
 mod tests {
     use super::*;

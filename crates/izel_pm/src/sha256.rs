@@ -263,6 +263,7 @@ pub fn sha256_directory(dir: &Path) -> Result<String, String> {
     Ok(format!("sha256:{}", hasher.finalize_hex()))
 }
 
+#[cfg_attr(coverage_nightly, coverage(off))]
 #[cfg(test)]
 mod tests {
     use super::{sha256_directory, sha256_hex, sha256_prefixed, Sha256};

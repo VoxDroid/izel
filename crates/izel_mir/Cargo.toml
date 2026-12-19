@@ -15,3 +15,6 @@ izel_hir = { workspace = true }
 izel_resolve = { workspace = true }
 petgraph = { workspace = true }
 indexmap = { workspace = true }
+
+[lints]
+workspace = true

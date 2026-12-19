@@ -10,3 +10,6 @@ izel_typeck = { workspace = true }
 izel_resolve = { workspace = true }
 petgraph = { workspace = true }
 rustc-hash = "1.1"
+
+[lints]
+workspace = true

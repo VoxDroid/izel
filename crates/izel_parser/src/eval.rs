@@ -207,6 +207,7 @@ fn eval_block(block: &crate::ast::Block, context: &HashMap<String, ConstValue>) 
     }
 }
 
+#[cfg_attr(coverage_nightly, coverage(off))]
 #[cfg(test)]
 mod tests {
     use super::{eval_expr, ConstValue};

@@ -584,6 +584,7 @@ fn expr_uses_member_access(e: &ast::Expr) -> bool {
     }
 }
 
+#[cfg_attr(coverage_nightly, coverage(off))]
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1550,6 +1551,7 @@ mod tests {
     }
 }
 
+#[cfg_attr(coverage_nightly, coverage(off))]
 #[cfg(test)]
 mod v0292_coverage_tests {
     use super::*;

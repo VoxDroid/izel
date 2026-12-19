@@ -16,3 +16,6 @@ izel_diagnostics = { workspace = true }
 [dev-dependencies]
 izel_lexer = { workspace = true }
 izel_ast_lower = { path = "../izel_ast_lower" }
+
+[lints]
+workspace = true

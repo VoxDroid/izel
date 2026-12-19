@@ -521,6 +521,7 @@ pub fn verify_project_lockfile(
     })
 }
 
+#[cfg_attr(coverage_nightly, coverage(off))]
 #[cfg(test)]
 mod tests {
     use super::{

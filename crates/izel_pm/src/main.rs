@@ -1,3 +1,4 @@
+#![cfg_attr(coverage_nightly, feature(coverage_attribute))]
 use std::env;
 use std::fs;
 use std::io::{self, ErrorKind};
@@ -1234,6 +1235,7 @@ fn run_izel_with_args(args: &[String]) -> Result<(), String> {
     run_external(&bin_str, args)
 }
 
+#[cfg_attr(coverage_nightly, coverage(off))]
 #[cfg(test)]
 fn verify_lockfile_integrity(project_root: &Path) -> Result<(), String> {
     izel_pm::lockfile::verify_project_lockfile(project_root, None, false).map(|_| ())
@@ -1644,6 +1646,7 @@ fn main() {
     }
 }
 
+#[cfg_attr(coverage_nightly, coverage(off))]
 #[cfg(test)]
 mod tests {
     use super::{

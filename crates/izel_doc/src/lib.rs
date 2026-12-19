@@ -1,3 +1,4 @@
+#![cfg_attr(coverage_nightly, feature(coverage_attribute))]
 use izel_parser::ast;
 
 /// Formats an AST type into readable Izel source syntax.
@@ -242,6 +243,7 @@ impl DocGenerator {
     }
 }
 
+#[cfg_attr(coverage_nightly, coverage(off))]
 #[cfg(test)]
 mod v029_coverage_tests {
     use super::*;

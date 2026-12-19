@@ -262,6 +262,7 @@ fn derive_encode_from_decode(decode: &ast::Forge) -> ast::Forge {
     })
 }
 
+#[cfg_attr(coverage_nightly, coverage(off))]
 #[cfg(test)]
 mod tests {
     use super::*;

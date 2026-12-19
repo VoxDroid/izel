@@ -1,3 +1,4 @@
+#![cfg_attr(coverage_nightly, feature(coverage_attribute))]
 use izel_diagnostics::{Diagnostic, Fixit, TextEdit};
 use izel_lexer::{Lexer, TokenKind};
 use izel_parser::ast;
@@ -1293,6 +1294,7 @@ pub fn default_lint_manager() -> LintManager<ast::Module> {
     manager
 }
 
+#[cfg_attr(coverage_nightly, coverage(off))]
 #[cfg(test)]
 mod v0291_tests {
     use super::*;

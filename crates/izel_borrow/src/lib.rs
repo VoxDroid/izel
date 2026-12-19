@@ -1,5 +1,6 @@
 //! Ownership and Borrow Checking for Izel.
 
+#![cfg_attr(coverage_nightly, feature(coverage_attribute))]
 use izel_mir::*;
 use izel_typeck::type_system::Type;
 use rustc_hash::{FxHashMap, FxHashSet};
@@ -854,6 +855,7 @@ impl LivenessAnalysis {
     }
 }
 
+#[cfg_attr(coverage_nightly, coverage(off))]
 #[cfg(test)]
 mod tests {
     use super::*;

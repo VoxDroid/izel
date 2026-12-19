@@ -9,3 +9,6 @@ description.workspace = true
 
 [dependencies]
 izel_lexer = { workspace = true }
+
+[lints]
+workspace = true

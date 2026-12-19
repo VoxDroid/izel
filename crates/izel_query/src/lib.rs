@@ -2,6 +2,7 @@
 //!
 //! Wired into `izel_driver` for memoized source, CST, and module AST lowering.
 
+#![cfg_attr(coverage_nightly, feature(coverage_attribute))]
 pub mod cache;
 pub use cache::{BuildFingerprintInput, IncrementalCache};
 
@@ -236,6 +237,7 @@ impl QueryContext for Database {
     }
 }
 
+#[cfg_attr(coverage_nightly, coverage(off))]
 #[cfg(test)]
 mod v0291_tests {
     use super::*;

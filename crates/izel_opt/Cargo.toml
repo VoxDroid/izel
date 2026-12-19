@@ -12,3 +12,6 @@ izel_mir = { workspace = true }
 
 [dev-dependencies]
 izel_typeck = { workspace = true }
+
+[lints]
+workspace = true

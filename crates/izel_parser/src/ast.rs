@@ -733,6 +733,7 @@ impl AlphaEq for Arm {
     }
 }
 
+#[cfg_attr(coverage_nightly, coverage(off))]
 #[cfg(test)]
 mod tests {
     use super::Literal;

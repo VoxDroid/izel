@@ -1,6 +1,7 @@
 //! Types and utilities for high-fidelity error reporting, structured diagnostic codes,
 //! and machine-applicable fixits.
 
+#![cfg_attr(coverage_nightly, feature(coverage_attribute))]
 use codespan_reporting::diagnostic::{Diagnostic as CsDiagnostic, Label as CsLabel};
 pub use codespan_reporting::diagnostic::{LabelStyle, Severity};
 use izel_span::Span;
@@ -501,6 +502,7 @@ impl DiagnosticBag {
     }
 }
 
+#[cfg_attr(coverage_nightly, coverage(off))]
 #[cfg(test)]
 mod v029_coverage_tests {
     use super::*;

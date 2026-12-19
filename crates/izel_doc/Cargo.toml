@@ -12,3 +12,6 @@ izel_parser = { workspace = true }
 
 [dev-dependencies]
 izel_span = { workspace = true }
+
+[lints]
+workspace = true

@@ -1,3 +1,4 @@
+#![cfg_attr(coverage_nightly, feature(coverage_attribute))]
 #![allow(clippy::match_like_matches_macro, clippy::useless_conversion)]
 pub mod ast;
 pub mod contracts;
@@ -1548,6 +1549,7 @@ impl Parser {
     }
 }
 
+#[cfg_attr(coverage_nightly, coverage(off))]
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -2292,6 +2294,7 @@ forge main() -> i32 {
     }
 }
 
+#[cfg_attr(coverage_nightly, coverage(off))]
 #[cfg(test)]
 mod v0292_coverage_tests {
     use super::*;

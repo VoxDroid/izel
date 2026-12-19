@@ -1160,6 +1160,7 @@ pub extern "C" fn izel_thread_join(handle: i32) -> i64 {
     }
 }
 
+#[cfg_attr(coverage_nightly, coverage(off))]
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1353,6 +1354,7 @@ mod tests {
     }
 }
 
+#[cfg_attr(coverage_nightly, coverage(off))]
 #[cfg(test)]
 mod v0292_sys_runtime_tests {
     use super::*;

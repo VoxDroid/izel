@@ -539,6 +539,7 @@ impl Pass<MirBody> for JumpThreadPass {
     }
 }
 
+#[cfg_attr(coverage_nightly, coverage(off))]
 #[cfg(test)]
 mod tests {
     use izel_mir::{

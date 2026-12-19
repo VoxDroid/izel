@@ -1719,6 +1719,7 @@ fn collect_used_locals_operand(op: &Operand, used: &mut HashSet<Local>) {
     }
 }
 
+#[cfg_attr(coverage_nightly, coverage(off))]
 #[cfg(test)]
 mod v0292_coverage_tests {
     use super::*;
