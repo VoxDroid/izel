@@ -4,6 +4,15 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
+## [0.30.0] - 2026-12-19
+
+### Added
+- **One-Line Prebuilt Installers (`install.sh`, `install.ps1`)**: Cross-platform curl/PowerShell installers fetching verified GitHub Release tarballs/zips for `linux_x86_64`, `linux_aarch64`, `macos_aarch64`, and `windows_x86_64` with SHA-256 verification and `--dry-run` support.
+- **Interactive `izel repl` (`izel_pm`)**: Interactive LLVM JIT REPL with persistent `draw`/`forge`/`struct`/`enum`/`let` session state, `:help`/`:vars`/`:clear`/`:load`/`:quit` meta-commands, and non-interactive `izel repl --eval <expr>` mode.
+- **Git-URL Dependencies (`izel_pm`)**: Full `Izel.toml` inline-table support for `{ git = "https://...", tag | branch | rev = "..." }`, deterministic local git cache checkout with offline cache hits, and lockfile v2 SHA-256 verification.
+- **Standard Library HTTP/1.1 (`std/http.iz`)**: Added the 32nd runtime-backed standard library module with `http_get`, `http_post`, `http_raw_request`, `http_send_response`, `http_status_code`, `http_body_offset`, and status classifiers built over `std/net`.
+- **Upgraded VS Code Extension (`tools/grammar/vscode-izel/`)**: Added `izel_lsp` language client integration, Glacial Monograph 256×256 extension icon, and v0.30.0 manifest updates.
+
 ## [0.29.2] - 2026-12-18
 
 ### Testing & Coverage
