@@ -1110,3 +1110,80 @@ fn test_v0292_cli_test_flag_conflicts_zero_tests_ward_and_incremental_ir_cache()
 
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn test_driver_cli_bench_flags_opt_level_and_dot_o_output() {
+    let bin = env!("CARGO_BIN_EXE_izelc");
+    let dir = std::env::temp_dir().join(format!("izel_driver_w15_{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+
+    let src = dir.join("prog.iz");
+    std::fs::write(&src, "forge main() -> i32 { give 0 }\n").unwrap();
+    let src_str = src.to_str().unwrap();
+
+    // L201: --bench + --run
+    let o = std::process::Command::new(bin)
+        .args([src_str, "--bench", "--run"])
+        .output()
+        .unwrap();
+    assert!(!o.status.success());
+
+    // L204: --bench + -o
+    let o = std::process::Command::new(bin)
+        .args([
+            src_str,
+            "--bench",
+            "-o",
+            dir.join("out_b").to_str().unwrap(),
+        ])
+        .output()
+        .unwrap();
+    assert!(!o.status.success());
+
+    // L207: --bench + --emit
+    let o = std::process::Command::new(bin)
+        .args([src_str, "--bench", "--emit", "llvm-ir"])
+        .output()
+        .unwrap();
+    assert!(!o.status.success());
+
+    // L213: --bench-filter without --bench
+    let o = std::process::Command::new(bin)
+        .args([src_str, "--bench-filter", "foo"])
+        .output()
+        .unwrap();
+    assert!(!o.status.success());
+
+    // L279-281: unsupported -O level
+    let o = std::process::Command::new(bin)
+        .args([src_str, "-O", "9"])
+        .output()
+        .unwrap();
+    assert!(!o.status.success());
+
+    // L827: --bench with 0 matching benchmarks
+    let o = std::process::Command::new(bin)
+        .args([src_str, "--bench", "--bench-json"])
+        .output()
+        .unwrap();
+    assert!(o.status.success());
+
+    // L746: --emit bin with .o output filename
+    let out_o1 = dir.join("bin_named.o");
+    let o = std::process::Command::new(bin)
+        .args([src_str, "--emit", "bin", "-o", out_o1.to_str().unwrap()])
+        .output()
+        .unwrap();
+    assert!(o.status.success());
+
+    // L774: default executable emit with .o output filename
+    let out_o2 = dir.join("bin_default.o");
+    let o = std::process::Command::new(bin)
+        .args([src_str, "-o", out_o2.to_str().unwrap()])
+        .output()
+        .unwrap();
+    assert!(o.status.success());
+
+    let _ = std::fs::remove_dir_all(&dir);
+}

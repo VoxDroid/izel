@@ -921,7 +921,9 @@ mod tests {
         )
         .unwrap();
         let mut lf = generate_lockfile(&dir, None).unwrap();
-        lf.packages[0].source = Some("path+other_dir".to_string());
+        if let Some(pkg) = lf.packages.iter_mut().find(|p| p.name == "dep_a") {
+            pkg.source = Some("path+other_dir".to_string());
+        }
         std::fs::write(dir.join("Izel.lock"), render_lockfile(&lf)).unwrap();
         let mismatch = verify_project_lockfile(&dir, None, true).unwrap_err();
         assert!(!mismatch.is_empty());

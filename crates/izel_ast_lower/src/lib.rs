@@ -5356,4 +5356,29 @@ forge main(p: Pt) -> i32 {
         let module = lowerer.lower_module(&cst);
         assert!(module.items.len() >= 3);
     }
+
+    #[test]
+    fn test_ast_lower_struct_pattern_shorthand_nested_or_and_loop_subst() {
+        let src = "Pt { x, y: yy, z }";
+        let pat_node = parse_pattern_node(src);
+        let lowerer = Lowerer::new(src);
+        let pat = lowerer.lower_pattern(&pat_node);
+        assert!(matches!(pat, ast::Pattern::Struct { .. }));
+
+        let or_src = "1 | 2 | 3";
+        let or_node = parse_pattern_node(or_src);
+        let or_lowerer = Lowerer::new(or_src);
+        let or_pat = or_lowerer.lower_pattern(&or_node);
+        assert!(matches!(or_pat, ast::Pattern::Or(_)));
+
+        let mut subst = std::collections::HashMap::new();
+        subst.insert("x".to_string(), ast::Expr::Literal(ast::Literal::Int(1)));
+        let loop_expr = ast::Expr::Loop(ast::Block {
+            stmts: vec![],
+            expr: None,
+            span: Span::new(BytePos(0), BytePos(0), SourceId(0)),
+        });
+        let res = lowerer.substitute_expr(&loop_expr, &subst);
+        assert!(matches!(res, ast::Expr::Loop(_)));
+    }
 }
