@@ -48,6 +48,8 @@ jobs:
   coverage:
     runs-on: ubuntu-latest
     timeout-minutes: 20
+    permissions:
+      contents: write
     steps:
       - name: Checkout
         uses: actions/checkout@v4
@@ -77,6 +79,26 @@ jobs:
         with:
           files: target/coverage/check_coverage.lcov
           fail_ci_if_error: false
+
+      - name: Publish dynamic coverage badge to gh-pages
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        shell: bash
+        run: |
+          set -euo pipefail
+          WORK="$(mktemp -d)"
+          git clone --depth 1 --branch gh-pages "https://x-access-token:${GITHUB_TOKEN}@github.com/${GITHUB_REPOSITORY}.git" "${WORK}"
+          mkdir -p "${WORK}/badges"
+          cp target/coverage/coverage-badge.json "${WORK}/badges/coverage.json"
+          cd "${WORK}"
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          if ! git diff --quiet -- badges/coverage.json || [ -n "$(git status --porcelain -- badges/coverage.json)" ]; then
+            git add badges/coverage.json
+            git commit -m "chore(badges): update coverage badge from main CI"
+            git push origin gh-pages
+          fi
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
 
   self-host-stage3:
     runs-on: ubuntu-latest

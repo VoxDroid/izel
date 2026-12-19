@@ -87,6 +87,22 @@ fi
 echo "LCOV covered lines: ${covered_lines}/${total_lines}"
 echo "LCOV uncovered lines: ${uncovered_lines}"
 
+badge_file="target/coverage/coverage-badge.json"
+commit_sha="$(git rev-parse --short HEAD 2>/dev/null || echo unknown)"
+cat >"$badge_file" <<EOF
+{
+  "schemaVersion": 1,
+  "label": "coverage",
+  "message": "${line_percent}% LCOV",
+  "color": "0F1B2E",
+  "percent": "${line_percent}%",
+  "covered": ${covered_lines},
+  "total": ${total_lines},
+  "uncovered": ${uncovered_lines},
+  "commit": "${commit_sha}"
+}
+EOF
+
 if [[ "$REPORT_ONLY" == true ]]; then
     echo "Report-only mode: measured line coverage is ${line_percent}%"
     exit 0

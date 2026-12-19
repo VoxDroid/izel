@@ -7,9 +7,10 @@
 <p align="center">
   <a href="https://voxdroid.github.io/izel/"><img src="https://img.shields.io/badge/website-voxdroid.github.io%2Fizel-1B68CE?style=flat-square" alt="Website" /></a>
   <a href="https://voxdroid.github.io/izel/playground/"><img src="https://img.shields.io/badge/playground-WASM%20Live-0F1B2E?style=flat-square" alt="WASM Playground" /></a>
-  <a href="https://github.com/VoxDroid/izel/releases/tag/v0.29.0"><img src="https://img.shields.io/badge/release-v0.29.0-1B68CE?style=flat-square" alt="Release v0.29.0" /></a>
-  <a href="https://github.com/VoxDroid/izel/actions"><img src="https://img.shields.io/badge/coverage-98%25%2B%20LCOV-0F1B2E?style=flat-square" alt="98%+ LCOV Coverage (95% CI Floor)" /></a>
-  <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-475569?style=flat-square" alt="MIT License" /></a>
+  <a href="https://github.com/VoxDroid/izel/releases/latest"><img src="https://img.shields.io/github/v/release/VoxDroid/izel?style=flat-square&color=1B68CE&label=release" alt="Latest Release" /></a>
+  <a href="https://github.com/VoxDroid/izel/actions/workflows/ci.yml"><img src="https://img.shields.io/github/actions/workflow/status/VoxDroid/izel/ci.yml?branch=main&style=flat-square&label=ci" alt="CI Status" /></a>
+  <a href="https://github.com/VoxDroid/izel/actions/workflows/ci.yml"><img src="https://img.shields.io/endpoint?url=https%3A%2F%2Fvoxdroid.github.io%2Fizel%2Fbadges%2Fcoverage.json&style=flat-square" alt="LCOV Coverage" /></a>
+  <a href="LICENSE"><img src="https://img.shields.io/github/license/VoxDroid/izel?style=flat-square&color=475569" alt="MIT License" /></a>
 </p>
 
 ---
