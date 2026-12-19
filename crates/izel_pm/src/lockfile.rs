@@ -1,6 +1,6 @@
 //! Deterministic SHA-256 `Izel.lock` generation, parsing, rendering, and verification.
 
-use crate::manifest::{extract_path_from_dep, parse_manifest, Dependency, Manifest};
+use crate::manifest::{extract_path_from_dep, parse_manifest, Dependency, GitDepSpec, Manifest};
 use crate::sha256::{sha256_directory, Sha256};
 use std::collections::BTreeMap;
 use std::fs;
@@ -63,6 +63,22 @@ pub fn compute_registry_sha256(
         }
     }
     Ok(format!("sha256:{}", hasher.finalize_hex()))
+}
+
+/// Compute a deterministic SHA-256 checksum for a Git dependency descriptor.
+pub fn compute_git_sha256(name: &str, version: &str, source: &str) -> String {
+    let mut hasher = Sha256::new();
+    hasher.update(b"izel-git-v2\0");
+    hasher.update(name.as_bytes());
+    hasher.update(b"@");
+    hasher.update(version.as_bytes());
+    hasher.update(b"\0");
+    hasher.update(source.as_bytes());
+    format!("sha256:{}", hasher.finalize_hex())
+}
+
+fn git_dep_version(spec: &GitDepSpec) -> String {
+    spec.ref_label()
 }
 
 fn resolve_cached_archive(cache_dir: Option<&Path>, name: &str, version: &str) -> Option<PathBuf> {
@@ -275,6 +291,17 @@ pub fn generate_lockfile_from_manifest(
                     checksum: Some(checksum),
                 });
             }
+            Dependency::Git(spec) => {
+                let source = spec.canonical_source();
+                let version = git_dep_version(spec);
+                let checksum = compute_git_sha256(dep_name, &version, &source);
+                packages.push(LockedPackage {
+                    name: dep_name.clone(),
+                    version,
+                    source: Some(source),
+                    checksum: Some(checksum),
+                });
+            }
         }
     }
 
@@ -400,6 +427,15 @@ pub fn verify_project_lockfile(
                     ));
                 }
             }
+            Dependency::Git(spec) => {
+                let expected_src = spec.canonical_source();
+                if pkg.source.as_deref() != Some(expected_src.as_str()) {
+                    return Err(format!(
+                        "Izel.lock git source mismatch for '{}': locked {:?} != expected '{}'",
+                        dep_name, pkg.source, expected_src
+                    ));
+                }
+            }
         }
     }
 
@@ -444,6 +480,8 @@ pub fn verify_project_lockfile(
                     project_root.join(rel_path)
                 };
                 sha256_directory(&target_dir)?
+            } else if source.starts_with("git+") {
+                compute_git_sha256(&pkg.name, &pkg.version, source)
             } else {
                 let archive = resolve_cached_archive(cache_dir, &pkg.name, &pkg.version);
                 compute_registry_sha256(&pkg.name, &pkg.version, source, archive.as_deref())?
@@ -961,5 +999,43 @@ mod tests {
         // v1 lockfile entry with checksum present and source absent hits L425 continue
         verify_project_lockfile(&dir, None, false).unwrap();
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn lockfile_roundtrip_and_verification_supports_git_dependencies() {
+        let dir = temp_dir("git_dep_lock");
+        fs::create_dir_all(dir.join("src")).unwrap();
+        fs::write(
+            dir.join("src/main.iz"),
+            "forge main() -> int { return 0; }\n",
+        )
+        .unwrap();
+        fs::write(
+            dir.join("Izel.toml"),
+            r#"[package]
+name = "git_app"
+version = "0.1.0"
+
+[dependencies]
+izel_http = { git = "https://github.com/VoxDroid/izel-http.git", tag = "v0.1.0" }
+"#,
+        )
+        .unwrap();
+
+        let lock = generate_lockfile(&dir, None).expect("lockfile with git dep should generate");
+        let rendered = render_lockfile(&lock);
+        fs::write(dir.join("Izel.lock"), &rendered).unwrap();
+
+        let parsed = parse_lockfile(&rendered).expect("rendered lockfile should parse");
+        assert_eq!(parsed.version, LOCKFILE_VERSION);
+        assert!(parsed.packages.iter().any(|p| p.name == "izel_http"
+            && p.source.as_deref()
+                == Some("git+https://github.com/VoxDroid/izel-http.git#tag=v0.1.0")));
+
+        let report =
+            verify_project_lockfile(&dir, None, true).expect("git lockfile should verify cleanly");
+        assert_eq!(report.verified_packages, 2);
+
+        let _ = fs::remove_dir_all(&dir);
     }
 }

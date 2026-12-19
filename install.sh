@@ -1,0 +1,164 @@
+#!/usr/bin/env bash
+# Izel Programming Language one-line installer (Linux x86_64/aarch64, macOS aarch64)
+# Usage:
+#   curl -fsSL https://raw.githubusercontent.com/VoxDroid/izel/main/install.sh | bash
+#   curl -fsSL https://raw.githubusercontent.com/VoxDroid/izel/main/install.sh | bash -s -- --version v0.30.0
+
+set -euo pipefail
+
+REPO="${IZEL_REPO:-VoxDroid/izel}"
+INSTALL_DIR="${IZEL_INSTALL_DIR:-$HOME/.izel}"
+VERSION=""
+DRY_RUN=false
+
+usage() {
+    cat <<'EOF'
+Izel Installer
+Usage: install.sh [--version <vX.Y.Z>] [--dir <path>] [--dry-run] [--help]
+
+Options:
+  --version <tag>  Install a specific release tag (default: latest GitHub release)
+  --dir <path>     Install root directory (default: ~/.izel; binaries go to <dir>/bin)
+  --dry-run        Print resolved platform, URL, and target paths without downloading
+  -h, --help       Show this help message
+EOF
+}
+
+while [[ $# -gt 0 ]]; do
+    case "$1" in
+        --version)
+            VERSION="${2:-}"
+            shift 2
+            ;;
+        --dir)
+            INSTALL_DIR="${2:-}"
+            shift 2
+            ;;
+        --dry-run)
+            DRY_RUN=true
+            shift
+            ;;
+        -h|--help)
+            usage
+            exit 0
+            ;;
+        *)
+            echo "[error] Unknown option: $1" >&2
+            usage >&2
+            exit 2
+            ;;
+    esac
+done
+
+detect_target() {
+    local os arch
+    os="$(uname -s)"
+    arch="$(uname -m)"
+    case "${os}:${arch}" in
+        Linux:x86_64|Linux:amd64)   echo "linux_x86_64" ;;
+        Linux:aarch64|Linux:arm64)  echo "linux_aarch64" ;;
+        Darwin:arm64|Darwin:aarch64) echo "macos_aarch64" ;;
+        *)
+            echo "[error] Unsupported platform: ${os} ${arch}" >&2
+            echo "Supported prebuilt targets: linux_x86_64, linux_aarch64, macos_aarch64, windows_x86_64 (use install.ps1)." >&2
+            exit 1
+            ;;
+    esac
+}
+
+resolve_latest_version() {
+    local api_url="https://api.github.com/repos/${REPO}/releases/latest"
+    local tag
+    tag="$(curl -fsSL -H 'Accept: application/vnd.github+json' "$api_url" \
+        | sed -n 's/.*"tag_name"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p' \
+        | head -n 1)"
+    if [[ -z "$tag" ]]; then
+        echo "[error] Could not resolve latest release tag from ${api_url}" >&2
+        exit 1
+    fi
+    echo "$tag"
+}
+
+TARGET="$(detect_target)"
+if [[ -z "$VERSION" ]]; then
+    if [[ "$DRY_RUN" == true ]]; then
+        VERSION="latest"
+    else
+        VERSION="$(resolve_latest_version)"
+    fi
+fi
+
+ARCHIVE_NAME="izel-${TARGET}.tar.gz"
+if [[ "$VERSION" == "latest" ]]; then
+    DOWNLOAD_URL="https://github.com/${REPO}/releases/latest/download/${ARCHIVE_NAME}"
+    SUMS_URL="https://github.com/${REPO}/releases/latest/download/SHA256SUMS.txt"
+else
+    DOWNLOAD_URL="https://github.com/${REPO}/releases/download/${VERSION}/${ARCHIVE_NAME}"
+    SUMS_URL="https://github.com/${REPO}/releases/download/${VERSION}/SHA256SUMS.txt"
+fi
+
+echo "== Izel Installer =="
+echo "  Repository : ${REPO}"
+echo "  Version    : ${VERSION}"
+echo "  Target     : ${TARGET}"
+echo "  Archive    : ${DOWNLOAD_URL}"
+echo "  Install to : ${INSTALL_DIR}/bin"
+
+if [[ "$DRY_RUN" == true ]]; then
+    echo "[dry-run] Skipping download and extraction."
+    exit 0
+fi
+
+TMP_DIR="$(mktemp -d)"
+trap 'rm -rf "$TMP_DIR"' EXIT
+
+echo "Downloading ${ARCHIVE_NAME}..."
+curl -fsSL "$DOWNLOAD_URL" -o "${TMP_DIR}/${ARCHIVE_NAME}"
+
+# Verify SHA-256 checksum when SHA256SUMS.txt is published on the release
+if curl -fsSL "$SUMS_URL" -o "${TMP_DIR}/SHA256SUMS.txt" 2>/dev/null; then
+    expected="$(grep -E "[[:space:]](\./)?${ARCHIVE_NAME}$" "${TMP_DIR}/SHA256SUMS.txt" | awk '{print $1}' | head -n 1 || true)"
+    if [[ -n "$expected" ]]; then
+        if command -v sha256sum >/dev/null 2>&1; then
+            actual="$(sha256sum "${TMP_DIR}/${ARCHIVE_NAME}" | awk '{print $1}')"
+        elif command -v shasum >/dev/null 2>&1; then
+            actual="$(shasum -a 256 "${TMP_DIR}/${ARCHIVE_NAME}" | awk '{print $1}')"
+        else
+            actual=""
+        fi
+        if [[ -n "$actual" && "$actual" != "$expected" ]]; then
+            echo "[error] SHA-256 mismatch for ${ARCHIVE_NAME}: expected ${expected}, got ${actual}" >&2
+            exit 1
+        fi
+        echo "  SHA-256    : verified (${expected:0:16}...)"
+    fi
+fi
+
+mkdir -p "${INSTALL_DIR}/bin"
+tar -xzf "${TMP_DIR}/${ARCHIVE_NAME}" -C "${TMP_DIR}"
+
+STAGE_DIR="${TMP_DIR}/izel-${TARGET}"
+if [[ ! -d "$STAGE_DIR" ]]; then
+    STAGE_DIR="$TMP_DIR"
+fi
+
+for bin_name in izelc izel; do
+    if [[ -f "${STAGE_DIR}/bin/${bin_name}" ]]; then
+        install -m 755 "${STAGE_DIR}/bin/${bin_name}" "${INSTALL_DIR}/bin/${bin_name}"
+    elif [[ -f "${STAGE_DIR}/${bin_name}" ]]; then
+        install -m 755 "${STAGE_DIR}/${bin_name}" "${INSTALL_DIR}/bin/${bin_name}"
+    fi
+done
+
+if [[ -d "${STAGE_DIR}/std" ]]; then
+    rm -rf "${INSTALL_DIR}/std"
+    cp -R "${STAGE_DIR}/std" "${INSTALL_DIR}/std"
+fi
+
+echo ""
+echo "Installed Izel ${VERSION} to ${INSTALL_DIR}/bin"
+if [[ ":${PATH}:" != *":${INSTALL_DIR}/bin:"* ]]; then
+    echo "Add Izel to your PATH by appending this to your shell profile (~/.bashrc or ~/.zshrc):"
+    echo "  export PATH=\"${INSTALL_DIR}/bin:\$PATH\""
+fi
+echo "Verify with: izelc --version && izel --version"

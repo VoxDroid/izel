@@ -1,0 +1,176 @@
+// Izel Standard Library: std/http
+// HTTP/1.1 client and server helpers built over OS-backed TCP sockets (std/net).
+
+@intrinsic("str_len")
+forge http_raw_str_len(s: str) -> int;
+
+@intrinsic("str_byte_at")
+forge http_raw_byte_at(s: str, idx: int) -> int;
+
+@intrinsic("i32_to_str")
+forge http_raw_to_str(val: int) -> str;
+
+@intrinsic("mem_free")
+forge http_raw_free(ptr: str) -> void;
+
+@intrinsic("str_free")
+forge http_raw_str_free(ptr: str) -> void;
+
+@intrinsic("net_tcp_connect_port")
+forge http_raw_tcp_connect_port(host: str, port: int, timeout_ms: int) -> int;
+
+@intrinsic("net_tcp_write")
+forge http_raw_tcp_write(handle: int, data: str) -> int;
+
+@intrinsic("net_tcp_read")
+forge http_raw_tcp_read(handle: int, max_bytes: int, timeout_ms: int) -> str;
+
+@intrinsic("net_tcp_close")
+forge http_raw_tcp_close(handle: int) -> int;
+
+// Sends a raw HTTP/1.1 request payload to `host:port` and returns the raw response string.
+// Caller should release the returned string via `http_free_str`.
+forge http_raw_request(host: str, port: int, raw_req: str, timeout_ms: int) -> str {
+    let stream = http_raw_tcp_connect_port(host, port, timeout_ms);
+    given stream < 1 {
+        give "";
+    }
+    let written = http_raw_tcp_write(stream, raw_req);
+    given written < 0 {
+        let rc = http_raw_tcp_close(stream);
+        give "";
+    }
+    let resp = http_raw_tcp_read(stream, 65536, timeout_ms);
+    let rc = http_raw_tcp_close(stream);
+    give resp;
+}
+
+// Performs an HTTP/1.1 GET request to `http://<host>:<port><path>` and returns the raw response.
+forge http_get(host: str, port: int, path: str, timeout_ms: int) -> str {
+    let stream = http_raw_tcp_connect_port(host, port, timeout_ms);
+    given stream < 1 {
+        give "";
+    }
+    let w1 = http_raw_tcp_write(stream, "GET ");
+    let w2 = http_raw_tcp_write(stream, path);
+    let w3 = http_raw_tcp_write(stream, " HTTP/1.1\r\nHost: ");
+    let w4 = http_raw_tcp_write(stream, host);
+    let w5 = http_raw_tcp_write(stream, "\r\nUser-Agent: izel-http/0.30.0\r\nConnection: close\r\n\r\n");
+    let resp = http_raw_tcp_read(stream, 65536, timeout_ms);
+    let rc = http_raw_tcp_close(stream);
+    give resp;
+}
+
+// Performs an HTTP/1.1 POST request with `content_type` and `body` and returns the raw response.
+forge http_post(host: str, port: int, path: str, content_type: str, body: str, timeout_ms: int) -> str {
+    let stream = http_raw_tcp_connect_port(host, port, timeout_ms);
+    given stream < 1 {
+        give "";
+    }
+    let body_len = http_raw_str_len(body);
+    let len_str = http_raw_to_str(body_len);
+    let w1 = http_raw_tcp_write(stream, "POST ");
+    let w2 = http_raw_tcp_write(stream, path);
+    let w3 = http_raw_tcp_write(stream, " HTTP/1.1\r\nHost: ");
+    let w4 = http_raw_tcp_write(stream, host);
+    let w5 = http_raw_tcp_write(stream, "\r\nUser-Agent: izel-http/0.30.0\r\nContent-Type: ");
+    let w6 = http_raw_tcp_write(stream, content_type);
+    let w7 = http_raw_tcp_write(stream, "\r\nContent-Length: ");
+    let w8 = http_raw_tcp_write(stream, len_str);
+    let w9 = http_raw_tcp_write(stream, "\r\nConnection: close\r\n\r\n");
+    let w10 = http_raw_tcp_write(stream, body);
+    http_raw_str_free(len_str);
+    let resp = http_raw_tcp_read(stream, 65536, timeout_ms);
+    let rc = http_raw_tcp_close(stream);
+    give resp;
+}
+
+// Writes an HTTP/1.1 response (e.g. status_line = "200 OK") to an accepted TCP stream handle.
+// Returns total bytes written, or -1 on error.
+forge http_send_response(stream: int, status_line: str, content_type: str, body: str) -> int {
+    given stream < 1 {
+        give -1;
+    }
+    let body_len = http_raw_str_len(body);
+    let len_str = http_raw_to_str(body_len);
+    let w1 = http_raw_tcp_write(stream, "HTTP/1.1 ");
+    let w2 = http_raw_tcp_write(stream, status_line);
+    let w3 = http_raw_tcp_write(stream, "\r\nContent-Type: ");
+    let w4 = http_raw_tcp_write(stream, content_type);
+    let w5 = http_raw_tcp_write(stream, "\r\nContent-Length: ");
+    let w6 = http_raw_tcp_write(stream, len_str);
+    let w7 = http_raw_tcp_write(stream, "\r\nConnection: close\r\n\r\n");
+    let w8 = http_raw_tcp_write(stream, body);
+    http_raw_str_free(len_str);
+    given w1 < 0 || w2 < 0 || w3 < 0 || w4 < 0 || w5 < 0 || w6 < 0 || w7 < 0 || w8 < 0 {
+        give -1;
+    }
+    give w1 + w2 + w3 + w4 + w5 + w6 + w7 + w8;
+}
+
+// Parses the 3-digit HTTP status code from a raw HTTP/1.x response (e.g. "HTTP/1.1 200 OK\r\n...").
+// Returns the status code (100..=599), or -1 if malformed.
+forge http_status_code(resp: str) -> int {
+    let n = http_raw_str_len(resp)
+    given n < 12 {
+        give -1
+    }
+    given http_raw_byte_at(resp, 0) != 72 || http_raw_byte_at(resp, 1) != 84 || http_raw_byte_at(resp, 2) != 84 || http_raw_byte_at(resp, 3) != 80 || http_raw_byte_at(resp, 4) != 47 {
+        give -1
+    }
+    let ~i = 5
+    while i < n && http_raw_byte_at(resp, i) != 32 {
+        i += 1
+    }
+    given i + 3 >= n {
+        give -1
+    }
+    let d1 = http_raw_byte_at(resp, i + 1)
+    let d2 = http_raw_byte_at(resp, i + 2)
+    let d3 = http_raw_byte_at(resp, i + 3)
+    given d1 < 48 || d1 > 57 || d2 < 48 || d2 > 57 || d3 < 48 || d3 > 57 {
+        give -1
+    }
+    give (d1 - 48) * 100 + (d2 - 48) * 10 + (d3 - 48)
+}
+
+// Returns the byte offset where the HTTP body begins (immediately after "\r\n\r\n"), or -1 if absent.
+forge http_body_offset(resp: str) -> int {
+    let n = http_raw_str_len(resp)
+    given n < 4 {
+        give -1
+    }
+    let ~i = 0
+    while i + 3 < n {
+        given http_raw_byte_at(resp, i) == 13 && http_raw_byte_at(resp, i + 1) == 10 && http_raw_byte_at(resp, i + 2) == 13 && http_raw_byte_at(resp, i + 3) == 10 {
+            give i + 4
+        }
+        i += 1
+    }
+    give -1
+}
+
+// Returns true if `status` is a 2xx success code.
+forge http_is_success(status: int) -> bool {
+    give status >= 200 && status < 300;
+}
+
+// Returns true if `status` is a 3xx redirection code.
+forge http_is_redirect(status: int) -> bool {
+    give status >= 300 && status < 400;
+}
+
+// Returns true if `status` is a 4xx client error code.
+forge http_is_client_error(status: int) -> bool {
+    give status >= 400 && status < 500;
+}
+
+// Returns true if `status` is a 5xx server error code.
+forge http_is_server_error(status: int) -> bool {
+    give status >= 500 && status < 600;
+}
+
+// Frees a heap string returned by `http_get`, `http_post`, or `http_raw_request`.
+forge http_free_str(s: str) -> void {
+    http_raw_free(s);
+}

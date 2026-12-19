@@ -86,6 +86,36 @@ Every compilation phase lives in its own isolated Rust crate with **98%+ LCOV li
 
 ---
 
+## Quick Install (Prebuilt Binaries)
+
+Install `izelc` and `izel` directly from GitHub Releases without building LLVM from source:
+
+```bash
+# Linux (x86_64 / aarch64) & macOS (Apple Silicon)
+curl -fsSL https://raw.githubusercontent.com/VoxDroid/izel/main/install.sh | bash
+```
+
+```powershell
+# Windows (x86_64 PowerShell)
+irm https://raw.githubusercontent.com/VoxDroid/izel/main/install.ps1 | iex
+```
+
+Start an interactive session or evaluate an expression immediately:
+
+```bash
+izel repl
+izel repl --eval "20 + 22"
+```
+
+Add Git-URL dependencies directly in `Izel.toml` with lockfile v2 SHA-256 verification:
+
+```toml
+[dependencies]
+http_utils = { git = "https://github.com/VoxDroid/izel-http.git", tag = "v0.1.0" }
+```
+
+---
+
 ## Prerequisites & Build
 
 - **Rust toolchain** (workspace default in `rust-toolchain.toml`)

@@ -1,6 +1,9 @@
-use crate::manifest::{Dependency, RegistryConfig};
+use crate::manifest::{Dependency, GitDepSpec, RegistryConfig};
+use crate::sha256::Sha256;
 use std::collections::{BTreeMap, HashMap, VecDeque};
 use std::path::Path;
+use std::path::PathBuf;
+use std::process::Command;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub struct SemVer {
@@ -107,31 +110,38 @@ pub fn resolve_with_cache(
     names.sort();
 
     for name in names {
-        if let Dependency::Version(version) = &deps[name] {
-            let bad_seg = |s: &str| {
-                s.is_empty()
-                    || s.contains("..")
-                    || s.contains('/')
-                    || s.contains('\\')
-                    || s.chars().any(|c| c.is_control())
-            };
-            if bad_seg(name) || bad_seg(version) {
-                return Err(format!(
-                    "Invalid package identifier or version for cache lookup: {}@{}",
-                    name, version
-                ));
+        match &deps[name] {
+            Dependency::Version(version) => {
+                let bad_seg = |s: &str| {
+                    s.is_empty()
+                        || s.contains("..")
+                        || s.contains('/')
+                        || s.contains('\\')
+                        || s.chars().any(|c| c.is_control())
+                };
+                if bad_seg(name) || bad_seg(version) {
+                    return Err(format!(
+                        "Invalid package identifier or version for cache lookup: {}@{}",
+                        name, version
+                    ));
+                }
+                let cached = cache_dir.join(format!("{}-{}.izpkg", name, version));
+                if cached.exists() {
+                    resolved.push(cached.to_string_lossy().into_owned());
+                } else if offline {
+                    return Err(format!(
+                        "Package {}@{} not found in offline cache",
+                        name, version
+                    ));
+                } else {
+                    resolved.push(fetch_package(name, version, registry)?);
+                }
             }
-            let cached = cache_dir.join(format!("{}-{}.izpkg", name, version));
-            if cached.exists() {
-                resolved.push(cached.to_string_lossy().into_owned());
-            } else if offline {
-                return Err(format!(
-                    "Package {}@{} not found in offline cache",
-                    name, version
-                ));
-            } else {
-                resolved.push(fetch_package(name, version, registry)?);
+            Dependency::Git(spec) => {
+                let checkout = fetch_git_dependency(name, spec, cache_dir, offline)?;
+                resolved.push(checkout.to_string_lossy().into_owned());
             }
+            Dependency::Path(_) => {}
         }
     }
     Ok(resolved)
@@ -161,9 +171,127 @@ pub fn resolve_dependencies_with_registry(
             Dependency::Path(p) => {
                 println!("Resolving {} via local path {}...", name, p);
             }
+            Dependency::Git(spec) => {
+                println!(
+                    "Resolving {} via git {} ({})...",
+                    name,
+                    spec.url,
+                    spec.ref_label()
+                );
+                resolved_downloads.push(spec.canonical_source());
+            }
         }
     }
     Ok(resolved_downloads)
+}
+
+pub fn git_cache_checkout_dir(cache_dir: &Path, name: &str, spec: &GitDepSpec) -> PathBuf {
+    let mut hasher = Sha256::new();
+    hasher.update(spec.canonical_source().as_bytes());
+    let hex = hasher.finalize_hex();
+    cache_dir
+        .join("git")
+        .join(format!("{}-{}", name, &hex[..16]))
+}
+
+pub fn validate_git_url(url: &str) -> Result<(), String> {
+    if url.is_empty() || url.chars().any(|c| c.is_whitespace() || c.is_control()) {
+        return Err(format!("Invalid git dependency URL: '{}'", url));
+    }
+    if url.starts_with('-') {
+        return Err(format!(
+            "Invalid git dependency URL (leading dash): '{}'",
+            url
+        ));
+    }
+    let allowed = url.starts_with("https://")
+        || url.starts_with("http://")
+        || url.starts_with("ssh://")
+        || url.starts_with("git@")
+        || url.starts_with("file://")
+        || Path::new(url).exists();
+    if !allowed {
+        return Err(format!(
+            "Unsupported git dependency URL scheme '{}'; expected https://, http://, ssh://, git@, or file://",
+            url
+        ));
+    }
+    Ok(())
+}
+
+pub fn fetch_git_dependency(
+    name: &str,
+    spec: &GitDepSpec,
+    cache_dir: &Path,
+    offline: bool,
+) -> Result<PathBuf, String> {
+    let bad_seg = |s: &str| {
+        s.is_empty()
+            || s.contains("..")
+            || s.contains('/')
+            || s.contains('\\')
+            || s.chars().any(|c| c.is_control())
+    };
+    if bad_seg(name) {
+        return Err(format!("Invalid git dependency package name: '{}'", name));
+    }
+    validate_git_url(&spec.url)?;
+    let checkout_dir = git_cache_checkout_dir(cache_dir, name, spec);
+    if checkout_dir.join(".git").exists() {
+        return Ok(checkout_dir);
+    }
+    if offline {
+        return Err(format!(
+            "Git dependency '{}' ({}) not found in offline cache at {}",
+            name,
+            spec.canonical_source(),
+            checkout_dir.display()
+        ));
+    }
+    if let Some(parent) = checkout_dir.parent() {
+        std::fs::create_dir_all(parent)
+            .map_err(|e| format!("Failed to create git cache directory: {}", e))?;
+    }
+    let mut cmd = Command::new("git");
+    cmd.arg("clone");
+    if spec.rev.is_none() {
+        cmd.args(["--depth", "1"]);
+    }
+    if let Some(tag) = &spec.tag {
+        cmd.args(["--branch", tag]);
+    } else if let Some(branch) = &spec.branch {
+        cmd.args(["--branch", branch]);
+    }
+    cmd.arg("--").arg(&spec.url).arg(&checkout_dir);
+    let out = cmd
+        .output()
+        .map_err(|e| format!("Failed to invoke git for '{}': {}", name, e))?;
+    if !out.status.success() {
+        let _ = std::fs::remove_dir_all(&checkout_dir);
+        return Err(format!(
+            "git clone failed for '{}' ({}): {}",
+            name,
+            spec.url,
+            String::from_utf8_lossy(&out.stderr).trim()
+        ));
+    }
+    if let Some(rev) = &spec.rev {
+        let co = Command::new("git")
+            .current_dir(&checkout_dir)
+            .args(["checkout", "--quiet", rev])
+            .output()
+            .map_err(|e| format!("Failed to invoke git checkout for '{}': {}", name, e))?;
+        if !co.status.success() {
+            let _ = std::fs::remove_dir_all(&checkout_dir);
+            return Err(format!(
+                "git checkout {} failed for '{}': {}",
+                rev,
+                name,
+                String::from_utf8_lossy(&co.stderr).trim()
+            ));
+        }
+    }
+    Ok(checkout_dir)
 }
 
 pub fn fetch_package(
@@ -326,5 +454,82 @@ mod tests {
         );
         let err2 = super::resolve_with_cache(&deps2, &reg, &dir, true).unwrap_err();
         assert!(err2.contains("Invalid package identifier"));
+    }
+
+    #[test]
+    fn fetch_git_dependency_clones_local_repo_and_hits_offline_cache() {
+        let nanos = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let base = std::env::temp_dir().join(format!("izel_pm_git_test_{}", nanos));
+        let repo = base.join("origin_repo");
+        let cache = base.join("cache");
+        std::fs::create_dir_all(&repo).unwrap();
+        std::fs::write(
+            repo.join("Izel.toml"),
+            "[package]\nname = \"greeter\"\nversion = \"0.2.0\"\n",
+        )
+        .unwrap();
+        let run_git = |args: &[&str]| {
+            let out = std::process::Command::new("git")
+                .current_dir(&repo)
+                .args(args)
+                .output()
+                .expect("git should run");
+            assert!(
+                out.status.success(),
+                "git {:?} failed: {}",
+                args,
+                String::from_utf8_lossy(&out.stderr)
+            );
+            String::from_utf8_lossy(&out.stdout).trim().to_string()
+        };
+        run_git(&["init", "-b", "main"]);
+        run_git(&["config", "user.email", "test@izel.dev"]);
+        run_git(&["config", "user.name", "Izel Test"]);
+        run_git(&["config", "commit.gpgsign", "false"]);
+        run_git(&["config", "tag.gpgsign", "false"]);
+        run_git(&["add", "."]);
+        run_git(&["commit", "-m", "init"]);
+        run_git(&["tag", "v0.2.0"]);
+        let rev = run_git(&["rev-parse", "HEAD"]);
+
+        let spec = crate::manifest::GitDepSpec {
+            url: format!("file://{}", repo.display()),
+            tag: Some("v0.2.0".to_string()),
+            branch: None,
+            rev: None,
+        };
+        // Offline before cache fails
+        assert!(super::fetch_git_dependency("greeter", &spec, &cache, true).is_err());
+        // Online clone succeeds
+        let dir = super::fetch_git_dependency("greeter", &spec, &cache, false).unwrap();
+        assert!(dir.join("Izel.toml").is_file());
+        // Offline after cache hits
+        let dir2 = super::fetch_git_dependency("greeter", &spec, &cache, true).unwrap();
+        assert_eq!(dir, dir2);
+
+        // Rev checkout also works
+        let rev_spec = crate::manifest::GitDepSpec {
+            url: format!("file://{}", repo.display()),
+            tag: None,
+            branch: None,
+            rev: Some(rev),
+        };
+        let dir_rev = super::fetch_git_dependency("greeter", &rev_spec, &cache, false).unwrap();
+        assert!(dir_rev.join("Izel.toml").is_file());
+
+        // Reject bad URL / bad name
+        let bad_spec = crate::manifest::GitDepSpec {
+            url: "--upload-pack=evil".to_string(),
+            tag: None,
+            branch: None,
+            rev: None,
+        };
+        assert!(super::fetch_git_dependency("greeter", &bad_spec, &cache, false).is_err());
+        assert!(super::fetch_git_dependency("../bad", &spec, &cache, false).is_err());
+
+        let _ = std::fs::remove_dir_all(&base);
     }
 }

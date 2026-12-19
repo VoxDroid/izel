@@ -1,9 +1,10 @@
 {
   "name": "izel-language-support",
   "displayName": "Izel Language Support",
-  "description": "Syntax highlighting and language configuration for Izel",
-  "version": "0.1.0",
+  "description": "Syntax highlighting, language configuration, and Run/Test/REPL commands for the Izel programming language.",
+  "version": "0.30.0",
   "publisher": "voxdroid",
+  "icon": "icon.png",
   "license": "MIT",
   "repository": {
     "type": "git",
@@ -13,13 +14,24 @@
   "bugs": {
     "url": "https://github.com/VoxDroid/izel/issues"
   },
-  "homepage": "https://github.com/VoxDroid/izel/tree/main/tools/grammar/vscode-izel",
+  "homepage": "https://voxdroid.github.io/izel/",
   "engines": {
     "vscode": "^1.85.0"
   },
   "categories": [
     "Programming Languages"
   ],
+  "keywords": [
+    "izel",
+    "systems",
+    "llvm",
+    "compiler",
+    "wasm"
+  ],
+  "activationEvents": [
+    "onLanguage:izel"
+  ],
+  "main": "./extension.js",
   "contributes": {
     "languages": [
       {
@@ -40,10 +52,54 @@
         "scopeName": "source.izel",
         "path": "./syntaxes/izel.tmLanguage.json"
       }
-    ]
+    ],
+    "commands": [
+      {
+        "command": "izel.runFile",
+        "title": "Izel: Run Current File"
+      },
+      {
+        "command": "izel.testFile",
+        "title": "Izel: Run Tests in Current File"
+      },
+      {
+        "command": "izel.openRepl",
+        "title": "Izel: Open Interactive REPL"
+      }
+    ],
+    "menus": {
+      "editor/context": [
+        {
+          "when": "editorLangId == izel",
+          "command": "izel.runFile",
+          "group": "izel@1"
+        },
+        {
+          "when": "editorLangId == izel",
+          "command": "izel.testFile",
+          "group": "izel@2"
+        }
+      ]
+    },
+    "configuration": {
+      "title": "Izel",
+      "properties": {
+        "izel.compilerPath": {
+          "type": "string",
+          "default": "izelc",
+          "description": "Path to the izelc compiler executable."
+        },
+        "izel.pmPath": {
+          "type": "string",
+          "default": "izel",
+          "description": "Path to the izel package manager executable."
+        }
+      }
+    }
   },
   "scripts": {
-    "package": "npx @vscode/vsce package"
+    "package": "npx @vscode/vsce package",
+    "publish": "npx @vscode/vsce publish"
   },
   "devDependencies": {
     "@vscode/vsce": "^3.2.1"

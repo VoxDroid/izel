@@ -36,10 +36,115 @@ impl Default for RegistryConfig {
     }
 }
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct GitDepSpec {
+    pub url: String,
+    pub tag: Option<String>,
+    pub branch: Option<String>,
+    pub rev: Option<String>,
+}
+
+impl GitDepSpec {
+    pub fn ref_label(&self) -> String {
+        if let Some(tag) = &self.tag {
+            format!("tag={}", tag)
+        } else if let Some(branch) = &self.branch {
+            format!("branch={}", branch)
+        } else if let Some(rev) = &self.rev {
+            format!("rev={}", rev)
+        } else {
+            "HEAD".to_string()
+        }
+    }
+
+    pub fn canonical_source(&self) -> String {
+        format!("git+{}#{}", self.url, self.ref_label())
+    }
+}
+
 #[derive(Debug, Clone, PartialEq)]
 pub enum Dependency {
     Version(String),
     Path(String),
+    Git(GitDepSpec),
+}
+
+fn split_inline_table_fields(raw: &str) -> Option<Vec<(String, String)>> {
+    let trimmed = raw.trim();
+    let inner = trimmed.strip_prefix('{')?.strip_suffix('}')?;
+    let mut parts = Vec::new();
+    let mut start = 0usize;
+    let mut in_quote: Option<char> = None;
+    let mut escaped = false;
+    for (idx, ch) in inner.char_indices() {
+        if let Some(q) = in_quote {
+            if escaped {
+                escaped = false;
+            } else if ch == '\\' && q == '"' {
+                escaped = true;
+            } else if ch == q {
+                in_quote = None;
+            }
+        } else {
+            match ch {
+                '"' | '\'' => in_quote = Some(ch),
+                ',' => {
+                    parts.push(&inner[start..idx]);
+                    start = idx + 1;
+                }
+                _ => {}
+            }
+        }
+    }
+    if in_quote.is_some() {
+        return None;
+    }
+    parts.push(&inner[start..]);
+
+    let mut out = Vec::new();
+    for part in parts {
+        let Some((k, v)) = part.split_once('=') else {
+            continue;
+        };
+        let val = v.trim();
+        let extracted = val
+            .strip_prefix('"')
+            .and_then(|s| s.strip_suffix('"'))
+            .or_else(|| val.strip_prefix('\'').and_then(|s| s.strip_suffix('\'')))?;
+        if !extracted.is_empty() {
+            out.push((k.trim().to_string(), extracted.to_string()));
+        }
+    }
+    Some(out)
+}
+
+/// Extract a Git dependency specification from an inline table like
+/// `{ git = "https://github.com/org/repo.git", tag = "v1.0.0" }`.
+pub fn extract_git_from_dep(raw: &str) -> Option<GitDepSpec> {
+    let fields = split_inline_table_fields(raw)?;
+    let mut url: Option<String> = None;
+    let mut tag: Option<String> = None;
+    let mut branch: Option<String> = None;
+    let mut rev: Option<String> = None;
+    for (k, v) in fields {
+        match k.as_str() {
+            "git" => url = Some(v),
+            "tag" => tag = Some(v),
+            "branch" => branch = Some(v),
+            "rev" => rev = Some(v),
+            _ => {}
+        }
+    }
+    let url = url?;
+    if url.chars().any(|c| c.is_whitespace() || c.is_control()) {
+        return None;
+    }
+    Some(GitDepSpec {
+        url,
+        tag,
+        branch,
+        rev,
+    })
 }
 
 /// Extract the quoted path value from an inline-table path dependency like `{ path = "../core" }`.
@@ -178,9 +283,16 @@ fn manifest(input: &mut &str) -> ModalResult<Manifest> {
                 }
             }
             "dependencies" => {
-                // Only inline-table dependency values (`{ ... }`) with a `path` key are path deps.
-                if value.trim().starts_with('{') && extract_path_from_dep(value).is_some() {
-                    dependencies.insert(key.to_string(), Dependency::Path(value.to_string()));
+                // Inline-table dependency values (`{ ... }`) support `path` and `git` dependencies.
+                if value.trim().starts_with('{') {
+                    if extract_path_from_dep(value).is_some() {
+                        dependencies.insert(key.to_string(), Dependency::Path(value.to_string()));
+                    } else if let Some(git_spec) = extract_git_from_dep(value) {
+                        dependencies.insert(key.to_string(), Dependency::Git(git_spec));
+                    } else {
+                        dependencies
+                            .insert(key.to_string(), Dependency::Version(value.to_string()));
+                    }
                 } else {
                     dependencies.insert(key.to_string(), Dependency::Version(value.to_string()));
                 }
@@ -287,5 +399,53 @@ name = "cli"
         let m = super::parse_manifest(src).expect("manifest should parse");
         assert_eq!(m.package.name, "demo");
         assert_eq!(m.package.version, "0.1.0");
+    }
+
+    #[test]
+    fn parse_manifest_supports_git_dependencies() {
+        let input = r#"
+[package]
+name = "app"
+version = "0.1.0"
+
+[dependencies]
+http_ext = { git = "https://github.com/VoxDroid/izel-http.git", tag = "v0.1.0" }
+utils = { git = "https://github.com/VoxDroid/izel-utils.git", branch = "main" }
+pinned = { git = "https://github.com/VoxDroid/izel-pinned.git", rev = "abc1234" }
+head_dep = { git = "https://github.com/VoxDroid/izel-head.git" }
+"#;
+        let manifest = parse_manifest(input).expect("manifest with git deps should parse");
+        match manifest.dependencies.get("http_ext") {
+            Some(Dependency::Git(spec)) => {
+                assert_eq!(spec.url, "https://github.com/VoxDroid/izel-http.git");
+                assert_eq!(spec.tag.as_deref(), Some("v0.1.0"));
+                assert_eq!(spec.ref_label(), "tag=v0.1.0");
+                assert_eq!(
+                    spec.canonical_source(),
+                    "git+https://github.com/VoxDroid/izel-http.git#tag=v0.1.0"
+                );
+            }
+            other => panic!("expected Git dep, got {:?}", other),
+        }
+        match manifest.dependencies.get("utils") {
+            Some(Dependency::Git(spec)) => {
+                assert_eq!(spec.branch.as_deref(), Some("main"));
+                assert_eq!(spec.ref_label(), "branch=main");
+            }
+            other => panic!("expected Git dep, got {:?}", other),
+        }
+        match manifest.dependencies.get("pinned") {
+            Some(Dependency::Git(spec)) => {
+                assert_eq!(spec.rev.as_deref(), Some("abc1234"));
+                assert_eq!(spec.ref_label(), "rev=abc1234");
+            }
+            other => panic!("expected Git dep, got {:?}", other),
+        }
+        match manifest.dependencies.get("head_dep") {
+            Some(Dependency::Git(spec)) => {
+                assert_eq!(spec.ref_label(), "HEAD");
+            }
+            other => panic!("expected Git dep, got {:?}", other),
+        }
     }
 }
