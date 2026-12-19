@@ -1137,11 +1137,34 @@ fn test_pm_cli_cargo_locked_frozen_and_root_entry_fallback() {
 #[test]
 fn cli_repl_eval_and_interactive_pipe_work() {
     let bin = env!("CARGO_BIN_EXE_izel");
-    let repo_root = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-        .join("..")
-        .join("..");
+    let dir = unique_temp_path("izel_pm_repl_cli");
+    std::fs::create_dir_all(&dir).unwrap();
+
+    // Self-contained mock izelc script so tests never depend on a prebuilt release binary.
+    let mock_izelc = dir.join("mock_izelc.sh");
+    std::fs::write(
+        &mock_izelc,
+        concat!(
+            "#!/bin/sh\n",
+            "src=\"$2\"\n",
+            "if grep -q 'invalid ???' \"$src\"; then echo 'parse error' >&2; exit 1; fi\n",
+            "if grep -q 'stdout_fail' \"$src\"; then echo 'stdout only error'; exit 1; fi\n",
+            "if grep -q 'silent_ok' \"$src\"; then exit 0; fi\n",
+            "echo '42'\n",
+        ),
+    )
+    .unwrap();
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let mut perms = std::fs::metadata(&mock_izelc).unwrap().permissions();
+        perms.set_mode(0o755);
+        std::fs::set_permissions(&mock_izelc, perms).unwrap();
+    }
+
     let ok = std::process::Command::new(bin)
-        .current_dir(&repo_root)
+        .current_dir(&dir)
+        .env("IZEL_PM_IZELC", &mock_izelc)
         .args(["repl", "--eval", "20 + 22"])
         .output()
         .expect("izel repl --eval should run");
@@ -1152,14 +1175,48 @@ fn cli_repl_eval_and_interactive_pipe_work() {
     );
     assert_eq!(String::from_utf8_lossy(&ok.stdout).trim(), "42");
 
+    // Trailing semicolon statement + empty stdout branch
+    let silent = std::process::Command::new(bin)
+        .current_dir(&dir)
+        .env("IZEL_PM_IZELC", &mock_izelc)
+        .args(["repl", "--eval", "let silent_ok = 1;"])
+        .output()
+        .expect("izel repl --eval silent should run");
+    assert!(silent.status.success());
+
+    // Failure with stderr
     let bad = std::process::Command::new(bin)
-        .current_dir(&repo_root)
+        .current_dir(&dir)
+        .env("IZEL_PM_IZELC", &mock_izelc)
         .args(["repl", "--eval", "invalid ??? syntax"])
         .output()
         .expect("izel repl --eval invalid should run");
     assert!(!bad.status.success());
 
+    // Failure with stdout only (empty stderr)
+    let bad_stdout = std::process::Command::new(bin)
+        .current_dir(&dir)
+        .env("IZEL_PM_IZELC", &mock_izelc)
+        .args(["repl", "--eval", "stdout_fail"])
+        .output()
+        .expect("izel repl --eval stdout_fail should run");
+    assert!(!bad_stdout.status.success());
+
+    // Failure when IZEL_PM_IZELC does not exist
+    let missing_bin = std::process::Command::new(bin)
+        .current_dir(&dir)
+        .env("IZEL_PM_IZELC", dir.join("no_such_izelc"))
+        .args(["repl", "--eval", "1 + 1"])
+        .output()
+        .expect("izel repl --eval missing bin should run");
+    assert!(!missing_bin.status.success());
+
+    // Interactive piped session with :help, :vars, :clear, :load, expression, and :quit
+    let load_file = dir.join("snippet.iz");
+    std::fs::write(&load_file, "let loaded = 99;\n").unwrap();
     let mut child = std::process::Command::new(bin)
+        .current_dir(&dir)
+        .env("IZEL_PM_IZELC", &mock_izelc)
         .arg("repl")
         .stdin(std::process::Stdio::piped())
         .stdout(std::process::Stdio::piped())
@@ -1170,10 +1227,18 @@ fn cli_repl_eval_and_interactive_pipe_work() {
         use std::io::Write;
         let stdin = child.stdin.as_mut().unwrap();
         writeln!(stdin, ":help").unwrap();
+        writeln!(stdin, "let x = 10;").unwrap();
+        writeln!(stdin, ":vars").unwrap();
+        writeln!(stdin, ":load {}", load_file.display()).unwrap();
+        writeln!(stdin, "20 + 22").unwrap();
+        writeln!(stdin, ":clear").unwrap();
         writeln!(stdin, ":quit").unwrap();
     }
     let out = child.wait_with_output().unwrap();
     assert!(out.status.success());
     let stdout = String::from_utf8_lossy(&out.stdout);
     assert!(stdout.contains("Commands: :help, :vars, :clear, :load <file>, :quit"));
+    assert!(stdout.contains("42"));
+
+    let _ = std::fs::remove_dir_all(&dir);
 }
