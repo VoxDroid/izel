@@ -1854,5 +1854,74 @@ forge use_ptr(p: *Boxed) -> i64 {
             vec![],
         );
         let _ = lowerer_direct.lower_expr(&call_ptr_err);
+
+        // Wave 5C: cover remaining hir/lower branches (L85, L308, L319, L528, L545, L561-562)
+        // L85 false branch: Impl containing a non-Forge item
+        let impl_with_non_forge = ast::Module {
+            items: vec![ast::Item::Impl(ast::Impl {
+                target: ast::Type::Path(vec!["S".into()], vec![]),
+                weave: None,
+                items: vec![ast::Item::Draw(ast::Draw {
+                    path: vec![],
+                    is_wildcard: false,
+                    span: sp_ptr,
+                })],
+                attributes: vec![],
+                span: sp_ptr,
+            })],
+        };
+        let _ = lowerer_direct.lower_module(&impl_with_non_forge);
+
+        // L308: method call on pointer with 1 argument
+        let call_ptr_with_arg = ast::Expr::Call(
+            Box::new(ast::Expr::Member(
+                Box::new(ast::Expr::Ident("p".into(), sp_ptr)),
+                "get".into(),
+                sp_meth,
+            )),
+            vec![ast::Arg {
+                label: None,
+                value: ast::Expr::Literal(ast::Literal::Int(7)),
+                span: sp_ptr,
+            }],
+        );
+        let _ = lowerer_direct.lower_expr(&call_ptr_with_arg);
+
+        // L319 false branch: direct call to Ident whose DefId maps to Type::Error (non-Function)
+        let direct_err_call = ast::Expr::Call(
+            Box::new(ast::Expr::Ident("missing".into(), sp_err_meth)),
+            vec![],
+        );
+        let _ = lowerer_direct.lower_expr(&direct_err_call);
+
+        // L528, L545, L561-562: expr_uses_member_access true branches on lhs/cond/arm.body
+        let mem = ast::Expr::Member(
+            Box::new(ast::Expr::Ident("p".into(), sp_ptr)),
+            "x".into(),
+            sp_meth,
+        );
+        assert!(expr_uses_member_access(&ast::Expr::Binary(
+            ast::BinaryOp::Add,
+            Box::new(mem.clone()),
+            Box::new(ast::Expr::Literal(ast::Literal::Int(1))),
+        )));
+        assert!(expr_uses_member_access(&ast::Expr::Given {
+            cond: Box::new(mem.clone()),
+            then_block: ast::Block {
+                stmts: vec![],
+                expr: None,
+                span: sp_ptr,
+            },
+            else_expr: None,
+        }));
+        assert!(expr_uses_member_access(&ast::Expr::Branch {
+            target: Box::new(ast::Expr::Literal(ast::Literal::Int(1))),
+            arms: vec![ast::Arm {
+                pattern: ast::Pattern::Wildcard,
+                guard: None,
+                body: mem,
+                span: sp_ptr,
+            }],
+        }));
     }
 }
