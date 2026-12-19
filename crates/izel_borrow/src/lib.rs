@@ -2055,15 +2055,28 @@ mod tests {
                 Instruction::ZoneEnter("empty_z".into()),
                 Instruction::ZoneExit("empty_z".into()),
             ],
-            // L438 F: Return(Some(Operand::Copy(non_ref_local)))
+            terminator: None,
+        });
+        let b2 = body.blocks.add_node(BasicBlock {
+            instructions: vec![Instruction::Assign(
+                Local(2),
+                Rvalue::Use(Operand::Copy(Local(4))),
+            )],
             terminator: Some(Terminator::Return(Some(Operand::Copy(Local(2))))),
         });
+        // L438 F: SwitchInt on non-ref Local(2) while z_ref (Local(4)) is live across ZoneExit into b2
+        body.blocks[b1].terminator = Some(Terminator::SwitchInt(
+            Operand::Copy(Local(2)),
+            vec![(1, b2)],
+            b2,
+        ));
         body.blocks[b0].instructions = vec![
             Instruction::Assign(Local(0), Rvalue::Use(Operand::Constant(Constant::Int(1)))),
             Instruction::Assign(Local(1), Rvalue::Ref(Local(0), false)),
         ];
         body.blocks[b0].terminator = Some(Terminator::Goto(b1));
         body.blocks.add_edge(b0, b1, ControlFlow::Unconditional);
+        body.blocks.add_edge(b1, b2, ControlFlow::Conditional(true));
         let mut bc = BorrowChecker::new();
         let _ = bc.check(&body);
     }
