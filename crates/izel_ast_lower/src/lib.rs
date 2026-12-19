@@ -5434,4 +5434,49 @@ forge main(p: Pt) -> i32 {
         let ast = Lowerer::new(src).lower_module(&cst);
         assert_eq!(ast.items.len(), 1);
     }
+
+    #[test]
+    fn ast_lower_edge_branches_depth_and_patterns() {
+        let lower_src = |src: &str| {
+            let mut lex = izel_lexer::Lexer::new(src, izel_span::SourceId(0));
+            let mut toks = Vec::new();
+            loop {
+                let t = lex.next_token();
+                let eof = t.kind == izel_lexer::TokenKind::Eof;
+                toks.push(t);
+                if eof {
+                    break;
+                }
+            }
+            let mut parser = izel_parser::Parser::new(toks, src.to_string());
+            let cst = parser.parse_source_file();
+            let lowerer = Lowerer::new(src);
+            lowerer.lower_module(&cst)
+        };
+
+        // MAX_LOWER_DEPTH guard on lower_item
+        let dummy = SyntaxNode::new(NodeKind::SourceFile, vec![]);
+        let lowerer = Lowerer::new("");
+        lowerer.depth.set(MAX_LOWER_DEPTH);
+        assert!(lowerer.lower_item(&dummy).is_empty());
+
+        // Exercise optional/path/pointer types in params/impls, struct patterns with shorthand & rest, comments in expressions
+        let _ = lower_src(
+            r#"
+            forge f(self, a: ?i64, b: mod::Ty) -> i64 {
+                let x = 1; // trailing comment
+                match x {
+                    Point { a, b: 2, ..rest } => 1,
+                    _ => 0,
+                }
+            }
+            impl *i64 {
+                forge m() {}
+            }
+            impl ?i64 {
+                forge m() {}
+            }
+            "#,
+        );
+    }
 }

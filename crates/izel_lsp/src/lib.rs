@@ -2532,6 +2532,52 @@ impl Backend {
         b.is_ascii_alphanumeric() || b == b'_'
     }
 
+    fn skip_comment_or_literal(bytes: &[u8], mut i: usize) -> Option<usize> {
+        let next_is = |idx: usize, expected: u8| bytes.get(idx + 1).copied() == Some(expected);
+        match bytes[i] {
+            b'/' if next_is(i, b'/') => {
+                i += 2;
+                while i < bytes.len() && bytes[i] != b'\n' {
+                    i += 1;
+                }
+                Some(i)
+            }
+            b'/' if next_is(i, b'~') => {
+                i += 2;
+                let mut comment_depth = 1usize;
+                while i < bytes.len() && comment_depth > 0 {
+                    if bytes[i] == b'/' && next_is(i, b'~') {
+                        comment_depth += 1;
+                        i += 2;
+                    } else if bytes[i] == b'~' && next_is(i, b'/') {
+                        comment_depth -= 1;
+                        i += 2;
+                    } else {
+                        i += 1;
+                    }
+                }
+                Some(i)
+            }
+            b'"' | b'\'' => {
+                let quote = bytes[i];
+                i += 1;
+                while i < bytes.len() {
+                    if bytes[i] == b'\\' {
+                        i += 2;
+                        continue;
+                    }
+                    if bytes[i] == quote {
+                        i += 1;
+                        break;
+                    }
+                    i += 1;
+                }
+                Some(i)
+            }
+            _ => None,
+        }
+    }
+
     fn find_active_call(source: &str, cursor_byte: usize) -> Option<(String, u32)> {
         let prefix = &source[..cursor_byte.min(source.len())];
         let bytes = prefix.as_bytes();
@@ -2541,64 +2587,8 @@ impl Backend {
         while i < bytes.len() {
             let b = bytes[i];
 
-            // Skip line comments
-            if b == b'/' && i + 1 < bytes.len() && bytes[i + 1] == b'/' {
-                i += 2;
-                while i < bytes.len() && bytes[i] != b'\n' {
-                    i += 1;
-                }
-                continue;
-            }
-
-            // Skip nested Izel `/~ ... ~/` block comments
-            if b == b'/' && i + 1 < bytes.len() && bytes[i + 1] == b'~' {
-                i += 2;
-                let mut comment_depth = 1usize;
-                while i < bytes.len() && comment_depth > 0 {
-                    if bytes[i] == b'/' && i + 1 < bytes.len() && bytes[i + 1] == b'~' {
-                        comment_depth += 1;
-                        i += 2;
-                    } else if bytes[i] == b'~' && i + 1 < bytes.len() && bytes[i + 1] == b'/' {
-                        comment_depth -= 1;
-                        i += 2;
-                    } else {
-                        i += 1;
-                    }
-                }
-                continue;
-            }
-
-            // Skip string literals
-            if b == b'"' {
-                i += 1;
-                while i < bytes.len() {
-                    if bytes[i] == b'\\' {
-                        i += 2;
-                        continue;
-                    }
-                    if bytes[i] == b'"' {
-                        i += 1;
-                        break;
-                    }
-                    i += 1;
-                }
-                continue;
-            }
-
-            // Skip char literals
-            if b == b'\'' {
-                i += 1;
-                while i < bytes.len() {
-                    if bytes[i] == b'\\' {
-                        i += 2;
-                        continue;
-                    }
-                    if bytes[i] == b'\'' {
-                        i += 1;
-                        break;
-                    }
-                    i += 1;
-                }
+            if let Some(next_i) = Self::skip_comment_or_literal(bytes, i) {
+                i = next_i;
                 continue;
             }
 
@@ -2682,66 +2672,8 @@ impl Backend {
         let mut i = 0usize;
 
         while i < bytes.len() {
-            let b = bytes[i];
-
-            // Skip line comments
-            if b == b'/' && i + 1 < bytes.len() && bytes[i + 1] == b'/' {
-                i += 2;
-                while i < bytes.len() && bytes[i] != b'\n' {
-                    i += 1;
-                }
-                continue;
-            }
-
-            // Skip nested Izel `/~ ... ~/` block comments
-            if b == b'/' && i + 1 < bytes.len() && bytes[i + 1] == b'~' {
-                i += 2;
-                let mut comment_depth = 1usize;
-                while i < bytes.len() && comment_depth > 0 {
-                    if bytes[i] == b'/' && i + 1 < bytes.len() && bytes[i + 1] == b'~' {
-                        comment_depth += 1;
-                        i += 2;
-                    } else if bytes[i] == b'~' && i + 1 < bytes.len() && bytes[i + 1] == b'/' {
-                        comment_depth -= 1;
-                        i += 2;
-                    } else {
-                        i += 1;
-                    }
-                }
-                continue;
-            }
-
-            // Skip string literals
-            if b == b'"' {
-                i += 1;
-                while i < bytes.len() {
-                    if bytes[i] == b'\\' {
-                        i += 2;
-                        continue;
-                    }
-                    if bytes[i] == b'"' {
-                        i += 1;
-                        break;
-                    }
-                    i += 1;
-                }
-                continue;
-            }
-
-            // Skip char literals
-            if b == b'\'' {
-                i += 1;
-                while i < bytes.len() {
-                    if bytes[i] == b'\\' {
-                        i += 2;
-                        continue;
-                    }
-                    if bytes[i] == b'\'' {
-                        i += 1;
-                        break;
-                    }
-                    i += 1;
-                }
+            if let Some(next_i) = Self::skip_comment_or_literal(bytes, i) {
+                i = next_i;
                 continue;
             }
 
@@ -8529,5 +8461,29 @@ forge caller() -> i32 { give helper_fn() }
             })
             .await
             .unwrap();
+    }
+
+    #[test]
+    fn lsp_scanner_comment_literal_and_call_edge_branches() {
+        // Exercise line comment with & without newline, nested /~ ... ~/ with stray '/' and '~',
+        // unclosed block comment, escaped & unterminated string/char literals, and stray '/'
+        let samples = [
+            "foo(a / b, // line comment\n 1)",
+            "foo(1, // trailing eof comment",
+            "foo(/~ outer / /~ inner ~ ~/ ~/, 1",
+            "foo(/~ unclosed block comment",
+            "foo(\"esc\\\"str\", 'a', '\\'', 1",
+            "foo(\"unterminated",
+            "foo('u",
+            "foo(1 /",
+        ];
+        for s in samples {
+            let _ = Backend::find_active_call(s, s.len());
+            let _ = Backend::extract_local_forge_signature(s, "foo");
+        }
+        assert_eq!(
+            Backend::find_active_call("foo(/~ /~ x ~/ ~/, \"a,b\", 1, ", 29),
+            Some(("foo".to_string(), 3))
+        );
     }
 }
