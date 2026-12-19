@@ -1622,4 +1622,76 @@ forge f(p: Pt) -> bool {
         let lowerer = HirLowerer::new(&resolver, &def_types);
         let _hir = lowerer.lower_module(&ast_mod);
     }
+
+    #[test]
+    fn test_v0292_hir_zone_alloc_self_struct_and_member_access_helpers() {
+        let resolver = izel_resolve::Resolver::new(None);
+        let def_types = rustc_hash::FxHashMap::default();
+        let lowerer = HirLowerer::new(&resolver, &def_types);
+        let sp = izel_span::Span::dummy();
+
+        // Method call on `zone.allocator()` with unknown (Type::Error) method_ty -> hits L275-283
+        let call_expr = ast::Expr::Call(
+            Box::new(ast::Expr::Member(
+                Box::new(ast::Expr::Ident("zone".into(), sp)),
+                "allocator".into(),
+                sp,
+            )),
+            vec![],
+        );
+        let _ = lowerer.lower_expr(&call_expr);
+
+        // Method call on non-zone receiver with Type::Error -> should_borrow_receiver = true
+        let call_other = ast::Expr::Call(
+            Box::new(ast::Expr::Member(
+                Box::new(ast::Expr::Ident("obj".into(), sp)),
+                "ping".into(),
+                sp,
+            )),
+            vec![],
+        );
+        let _ = lowerer.lower_expr(&call_other);
+
+        // StructLiteral with SelfType and Error type -> hits L416-417
+        let sl_self = ast::Expr::StructLiteral {
+            path: ast::Type::SelfType,
+            fields: vec![("x".into(), ast::Expr::Literal(ast::Literal::Int(1)))],
+        };
+        let _ = lowerer.lower_expr(&sl_self);
+        let sl_err = ast::Expr::StructLiteral {
+            path: ast::Type::Error,
+            fields: vec![],
+        };
+        let _ = lowerer.lower_expr(&sl_err);
+
+        // expr_uses_member_access / block_uses_member_access on Assign, Binary, Branch, StructLiteral
+        let mem = ast::Expr::Member(Box::new(ast::Expr::Ident("a".into(), sp)), "b".into(), sp);
+        assert!(block_uses_member_access(&ast::Block {
+            stmts: vec![ast::Stmt::Assign {
+                target: ast::Expr::Ident("x".into(), sp),
+                expr: mem.clone(),
+                span: sp,
+            }],
+            expr: None,
+            span: sp,
+        }));
+        assert!(expr_uses_member_access(&ast::Expr::Binary(
+            ast::BinaryOp::Add,
+            Box::new(ast::Expr::Literal(ast::Literal::Int(1))),
+            Box::new(mem.clone()),
+        )));
+        assert!(expr_uses_member_access(&ast::Expr::Branch {
+            target: Box::new(ast::Expr::Literal(ast::Literal::Int(0))),
+            arms: vec![ast::Arm {
+                pattern: ast::Pattern::Wildcard,
+                guard: Some(mem.clone()),
+                body: ast::Expr::Literal(ast::Literal::Int(1)),
+                span: sp,
+            }],
+        }));
+        assert!(expr_uses_member_access(&ast::Expr::StructLiteral {
+            path: ast::Type::SelfType,
+            fields: vec![("f".into(), mem)],
+        }));
+    }
 }

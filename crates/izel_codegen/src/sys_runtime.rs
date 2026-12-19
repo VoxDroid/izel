@@ -1652,4 +1652,78 @@ mod v0292_sys_runtime_tests {
         assert_eq!(izel_fs_file_size(mp), -1);
         assert_eq!(izel_fs_mtime_secs(mp), -1);
     }
+
+    #[test]
+    fn test_v0292_sys_runtime_blocking_timeouts_and_remove_guards() {
+        use std::ffi::CString;
+
+        // is_safe_remove_target guards: no normal components ("/") and cwd canonical match
+        let root_c = CString::new("/").unwrap();
+        assert_eq!(izel_fs_remove_dir_all(root_c.as_ptr()), -1);
+        if let Ok(cwd) = std::env::current_dir() {
+            if let Ok(cwd_c) = CString::new(cwd.to_string_lossy().as_ref()) {
+                assert_eq!(izel_fs_remove_dir_all(cwd_c.as_ptr()), -1);
+            }
+        }
+
+        // TCP blocking accept (timeout_ms = 0), default connect timeout (timeout_ms = 0),
+        // blocking read (timeout_ms = 0), and timed-out read (Err branch)
+        let bind_addr = CString::new("127.0.0.1:0").unwrap();
+        let listener_h = izel_net_tcp_listen(bind_addr.as_ptr());
+        assert!(listener_h > 0);
+        let port = izel_net_tcp_local_port(listener_h);
+        assert!(port > 0);
+
+        let connect_addr = CString::new(format!("127.0.0.1:{port}")).unwrap();
+        let t = std::thread::spawn(move || {
+            let client_h = izel_net_tcp_connect(connect_addr.as_ptr(), 0);
+            assert!(client_h > 0);
+            let msg = CString::new("hi").unwrap();
+            assert_eq!(izel_net_tcp_write(client_h, msg.as_ptr()), 2);
+            // Keep open briefly so server can hit read timeout after reading "hi"
+            std::thread::sleep(std::time::Duration::from_millis(60));
+            izel_net_tcp_close(client_h);
+        });
+
+        let srv_h = izel_net_tcp_accept(listener_h, 0);
+        assert!(srv_h > 0);
+        // Blocking read (timeout_ms = 0 -> None timeout)
+        let got_ptr = izel_net_tcp_read(srv_h, 16, 0);
+        assert!(!got_ptr.is_null());
+        // Short timeout read while peer is sleeping -> hits Err(WouldBlock/TimedOut)
+        let timeout_ptr = izel_net_tcp_read(srv_h, 16, 10);
+        assert!(!timeout_ptr.is_null());
+        t.join().unwrap();
+        izel_net_tcp_close(srv_h);
+        izel_net_tcp_close(listener_h);
+
+        // UDP empty addr, invalid addr, blocking recv (timeout_ms = 0), and timed-out recv
+        let u1 = izel_net_udp_bind(bind_addr.as_ptr());
+        assert!(u1 > 0);
+        let u1_port = izel_net_udp_local_port(u1);
+        let empty_c = CString::new("").unwrap();
+        let payload_c = CString::new("ping").unwrap();
+        assert_eq!(
+            izel_net_udp_send_to(u1, empty_c.as_ptr(), payload_c.as_ptr()),
+            -1
+        );
+        let bad_addr_c = CString::new("not-a-valid-socket-addr").unwrap();
+        assert_eq!(
+            izel_net_udp_send_to(u1, bad_addr_c.as_ptr(), payload_c.as_ptr()),
+            -1
+        );
+
+        // Send to self, then blocking recv (timeout_ms = 0)
+        let self_addr_c = CString::new(format!("127.0.0.1:{u1_port}")).unwrap();
+        assert_eq!(
+            izel_net_udp_send_to(u1, self_addr_c.as_ptr(), payload_c.as_ptr()),
+            4
+        );
+        let u_got = izel_net_udp_recv(u1, 16, 0);
+        assert!(!u_got.is_null());
+        // Now recv with short timeout -> hits Err(WouldBlock/TimedOut)
+        let u_to = izel_net_udp_recv(u1, 16, 10);
+        assert!(!u_to.is_null());
+        izel_net_udp_close(u1);
+    }
 }

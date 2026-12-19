@@ -741,4 +741,32 @@ mod v0292_resolve_tests {
 
         let _ = std::fs::remove_dir_all(&dir);
     }
+
+    #[test]
+    fn test_v0292_resolve_branch_zone_wildcard_and_non_module_draw() {
+        let src = r#"
+            forge demo(x: i64) -> i64 {
+                let existing = 1;
+                draw existing;
+                let z = zone scratch {
+                    let v = scratch;
+                    v
+                };
+                branch x {
+                    a => a,
+                    _ => 0,
+                }
+            }
+        "#;
+        let cst = parse_cst(src);
+        let mut resolver = Resolver::new(None);
+        resolver.resolve_node(&cst, src);
+
+        // Also cover EachExpr without `in` token -> else branch resolve_children (L423)
+        let synthetic_each = SyntaxNode {
+            kind: NodeKind::EachExpr,
+            children: vec![],
+        };
+        resolver.resolve_node(&synthetic_each, src);
+    }
 }

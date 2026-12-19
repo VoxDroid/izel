@@ -1776,4 +1776,53 @@ forge main() {
         let fixits = collect_fixits(&module, src);
         assert!(!fixits.is_empty());
     }
+
+    #[test]
+    fn test_v0292_lint_effects_zone_raw_contracts_and_scroll_weave_idents() {
+        let src = r#"
+            draw std/math;
+            weave Base {}
+            weave Child: Base {}
+            shape Boxed {
+                v: i64,
+                invariant v >= 0
+            }
+            scroll Kind {
+                Pair { a: i64, b: i64 },
+                Empty
+            }
+            forge ok_alloc() -> i64 ~ [alloc]
+                requires true
+                ensures true
+            {
+                let x: i64;
+                let ~y = 1;
+                y = 2;
+                let b = Boxed { v: 1 };
+                let _ = b.v;
+                let _ = (bind || 1)();
+                zone scratch { give 1 }
+            }
+            forge ok_unsafe() -> i64 ~ [unsafe] {
+                raw { give 1 }
+            }
+        "#;
+        let tokens = {
+            let mut lex = izel_lexer::Lexer::new(src, izel_span::SourceId(0));
+            let mut v = Vec::new();
+            loop {
+                let t = lex.next_token();
+                let eof = t.kind == izel_lexer::TokenKind::Eof;
+                v.push(t);
+                if eof {
+                    break;
+                }
+            }
+            v
+        };
+        let cst = izel_parser::Parser::new(tokens, src.to_string()).parse_source_file();
+        let ast = izel_ast_lower::Lowerer::new(src).lower_module(&cst);
+        let mgr = default_lint_manager();
+        let _ = mgr.run(&ast);
+    }
 }
