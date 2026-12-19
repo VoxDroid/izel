@@ -271,4 +271,41 @@ mod v0291_tests {
             panic!("boom_query");
         });
     }
+
+    #[test]
+    fn wave8_query_execute_same_type_full_coverage() {
+        let mut db = Database::new();
+        // 1. Nested parent -> child + cache hit on i32
+        let v: Arc<i32> = db
+            .execute("w8_parent", |db| {
+                let c1: Arc<i32> = db.execute("w8_child", |_| Ok(10i32))?;
+                let c2: Arc<i32> = db.execute("w8_child", |_| Ok(99i32))?; // cache hit
+                Ok(*c1 + *c2)
+            })
+            .unwrap();
+        assert_eq!(*v, 20);
+
+        // 2. Recompute after invalidation (computed_keys.contains(key) == true)
+        db.invalidate("w8_child");
+        let v2: Arc<i32> = db.execute("w8_child", |_| Ok(30i32)).unwrap();
+        assert_eq!(*v2, 30);
+
+        // 3. Cycle detection on i32
+        let cyc: Result<Arc<i32>, QueryError> = db.execute("w8_cyc", |db| {
+            let _: Arc<i32> = db.execute("w8_cyc", |_| Ok(1i32))?;
+            Ok(2i32)
+        });
+        assert!(matches!(cyc, Err(QueryError::Cycle(_))));
+
+        // 4. Error propagation on i32
+        let err: Result<Arc<i32>, QueryError> =
+            db.execute("w8_err", |_| Err(QueryError::Cycle(vec!["fail".into()])));
+        assert!(err.is_err());
+
+        // 5. Panic propagation on i32
+        let panicked = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            let _: Result<Arc<i32>, QueryError> = db.execute("w8_panic", |_| panic!("w8_boom"));
+        }));
+        assert!(panicked.is_err());
+    }
 }

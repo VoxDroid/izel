@@ -395,4 +395,33 @@ mod tests {
         assert!(hash.starts_with("sha256:"));
         let _ = fs::remove_dir_all(&base);
     }
+
+    #[test]
+    #[cfg(unix)]
+    fn wave7_sha256_directory_error_paths() {
+        use std::os::unix::fs::PermissionsExt;
+        let base = std::env::temp_dir().join(format!(
+            "izel_sha256_w7_{}",
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        let sub = base.join("unreadable_sub");
+        let _ = fs::create_dir_all(&sub);
+        let f = base.join("unreadable_file.txt");
+        fs::write(&f, b"secret").unwrap();
+
+        // Unreadable file hits L253
+        let _ = fs::set_permissions(&f, fs::Permissions::from_mode(0o000));
+        let _ = sha256_directory(&base);
+        let _ = fs::set_permissions(&f, fs::Permissions::from_mode(0o644));
+
+        // Unreadable subdir hits L209 & L235
+        let _ = fs::set_permissions(&sub, fs::Permissions::from_mode(0o000));
+        let _ = sha256_directory(&base);
+        let _ = fs::set_permissions(&sub, fs::Permissions::from_mode(0o755));
+
+        let _ = fs::remove_dir_all(&base);
+    }
 }

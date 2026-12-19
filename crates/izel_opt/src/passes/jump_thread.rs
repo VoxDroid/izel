@@ -1393,20 +1393,35 @@ mod tests {
             Rvalue::Use(Operand::Copy(Local(0))),
         )];
         assert_eq!(
-            JumpThreadPass::eval_local_at_block_exit(&b3, bb, Local(0), &HashSet::new()),
+            JumpThreadPass::eval_local_at_block_exit(
+                &b3,
+                bb,
+                Local(0),
+                &std::collections::HashSet::new()
+            ),
             None
         );
 
         b3.blocks[bb].instructions =
             vec![Instruction::Call(Some(Local(0)), "f".to_string(), vec![])];
         assert_eq!(
-            JumpThreadPass::eval_local_at_block_exit(&b3, bb, Local(0), &HashSet::new()),
+            JumpThreadPass::eval_local_at_block_exit(
+                &b3,
+                bb,
+                Local(0),
+                &std::collections::HashSet::new()
+            ),
             None
         );
 
         b3.blocks[bb].instructions = vec![Instruction::Phi(Local(0), vec![])];
         assert_eq!(
-            JumpThreadPass::eval_local_at_block_exit(&b3, bb, Local(0), &HashSet::new()),
+            JumpThreadPass::eval_local_at_block_exit(
+                &b3,
+                bb,
+                Local(0),
+                &std::collections::HashSet::new()
+            ),
             None
         );
     }
@@ -1643,5 +1658,235 @@ mod tests {
             t_b,
         ));
         let _ = JumpThreadPass.run(&mut b4);
+    }
+
+    #[test]
+    fn wave7_jump_thread_remaining_branches() {
+        // 1. L244: diamond of threadable blocks (s0 -> s1, s2; s1 -> s3; s2 -> s3; none reaches mid)
+        let mut b_dia = MirBody::new();
+        b_dia.locals.push(LocalData {
+            ty: izel_typeck::type_system::Type::Prim(izel_typeck::type_system::PrimType::I64),
+            name: "c".into(),
+        });
+        let mid = b_dia.blocks.add_node(BasicBlock {
+            instructions: vec![],
+            terminator: Some(Terminator::Return(None)),
+        });
+        let s0 = b_dia.blocks.add_node(BasicBlock {
+            instructions: vec![],
+            terminator: None,
+        });
+        let s1 = b_dia.blocks.add_node(BasicBlock {
+            instructions: vec![],
+            terminator: None,
+        });
+        let s2 = b_dia.blocks.add_node(BasicBlock {
+            instructions: vec![],
+            terminator: None,
+        });
+        let s3 = b_dia.blocks.add_node(BasicBlock {
+            instructions: vec![],
+            terminator: Some(Terminator::Return(None)),
+        });
+        b_dia.blocks[s0].terminator = Some(Terminator::SwitchInt(
+            Operand::Copy(Local(0)),
+            vec![(1, s1)],
+            s2,
+        ));
+        b_dia.blocks[s1].terminator = Some(Terminator::SwitchInt(
+            Operand::Copy(Local(0)),
+            vec![(1, s3)],
+            s3,
+        ));
+        b_dia.blocks[s2].terminator = Some(Terminator::SwitchInt(
+            Operand::Copy(Local(0)),
+            vec![(1, s3)],
+            s3,
+        ));
+        assert!(!JumpThreadPass::target_reaches_mid_through_threadable(
+            &b_dia, s0, mid
+        ));
+
+        // 2. L320: pick_safe_thread_target on non-SwitchInt mid returns None
+        assert_eq!(
+            JumpThreadPass::pick_safe_thread_target(&b_dia, s0, mid, 0),
+            None
+        );
+
+        // 3. L371: add_phi_incoming_from_mid when target's Phi has no entry for mid
+        let mut b_phi = MirBody::new();
+        b_phi.locals.push(LocalData {
+            ty: izel_typeck::type_system::Type::Prim(izel_typeck::type_system::PrimType::I64),
+            name: "x".into(),
+        });
+        let p0 = b_phi.blocks.add_node(BasicBlock {
+            instructions: vec![],
+            terminator: None,
+        });
+        let p1 = b_phi.blocks.add_node(BasicBlock {
+            instructions: vec![],
+            terminator: None,
+        });
+        let p2 = b_phi.blocks.add_node(BasicBlock {
+            instructions: vec![Instruction::Phi(Local(0), vec![(p0, Local(0))])],
+            terminator: Some(Terminator::Return(None)),
+        });
+        JumpThreadPass::add_phi_incoming_from_mid(&mut b_phi, p2, p1, p2);
+
+        // 4. L291: Call(Some(other_local), ...) in pred does not clobber local
+        let mut b_call = MirBody::new();
+        b_call.locals.push(LocalData {
+            ty: izel_typeck::type_system::Type::Prim(izel_typeck::type_system::PrimType::I64),
+            name: "a".into(),
+        });
+        b_call.locals.push(LocalData {
+            ty: izel_typeck::type_system::Type::Prim(izel_typeck::type_system::PrimType::I64),
+            name: "b".into(),
+        });
+        let pred = b_call.blocks.add_node(BasicBlock {
+            instructions: vec![
+                Instruction::Assign(Local(0), Rvalue::Use(Operand::Constant(Constant::Int(1)))),
+                Instruction::Call(Some(Local(1)), "foo".into(), vec![]),
+            ],
+            terminator: Some(Terminator::Return(None)),
+        });
+        assert_eq!(
+            JumpThreadPass::eval_local_at_block_exit(
+                &b_call,
+                pred,
+                Local(0),
+                &std::collections::HashSet::new()
+            ),
+            Some(1)
+        );
+
+        // 5. L454/L483: SwitchInt arm & otherwise pointing to mid with Phi missing pred
+        let mut b_miss = MirBody::new();
+        b_miss.locals.push(LocalData {
+            ty: izel_typeck::type_system::Type::Prim(izel_typeck::type_system::PrimType::Bool),
+            name: "c".into(),
+        });
+        b_miss.locals.push(LocalData {
+            ty: izel_typeck::type_system::Type::Prim(izel_typeck::type_system::PrimType::I64),
+            name: "p".into(),
+        });
+        let m_pred = b_miss.blocks.add_node(BasicBlock {
+            instructions: vec![],
+            terminator: None,
+        });
+        let m_other = b_miss.blocks.add_node(BasicBlock {
+            instructions: vec![],
+            terminator: Some(Terminator::Return(None)),
+        });
+        let m_mid = b_miss.blocks.add_node(BasicBlock {
+            instructions: vec![Instruction::Phi(Local(1), vec![(m_other, Local(1))])],
+            terminator: None,
+        });
+        let m_end = b_miss.blocks.add_node(BasicBlock {
+            instructions: vec![],
+            terminator: Some(Terminator::Return(None)),
+        });
+        b_miss.blocks[m_pred].terminator = Some(Terminator::SwitchInt(
+            Operand::Copy(Local(0)),
+            vec![(1, m_mid)],
+            m_mid,
+        ));
+        b_miss.blocks[m_mid].terminator = Some(Terminator::SwitchInt(
+            Operand::Copy(Local(1)),
+            vec![(1, m_end)],
+            m_end,
+        ));
+        assert!(!JumpThreadPass.run(&mut b_miss));
+
+        // 6. L488 (arms.len() != 1 on bool SwitchInt) & L507 (otherwise pick_safe_thread_target == None)
+        let mut b_two = MirBody::new();
+        b_two.locals.push(LocalData {
+            ty: izel_typeck::type_system::Type::Prim(izel_typeck::type_system::PrimType::Bool),
+            name: "c".into(),
+        });
+        let t_pred = b_two.blocks.add_node(BasicBlock {
+            instructions: vec![Instruction::Assign(
+                Local(0),
+                Rvalue::Use(Operand::Constant(Constant::Bool(true))),
+            )],
+            terminator: None,
+        });
+        let t_mid = b_two.blocks.add_node(BasicBlock {
+            instructions: vec![],
+            terminator: None,
+        });
+        let t_end = b_two.blocks.add_node(BasicBlock {
+            instructions: vec![],
+            terminator: Some(Terminator::Return(None)),
+        });
+        b_two.blocks[t_pred].terminator = Some(Terminator::SwitchInt(
+            Operand::Copy(Local(0)),
+            vec![(0, t_end), (1, t_end)],
+            t_mid,
+        ));
+        // t_mid loops to itself on key 1 so pick_safe_thread_target returns None!
+        b_two.blocks[t_mid].terminator = Some(Terminator::SwitchInt(
+            Operand::Copy(Local(0)),
+            vec![(1, t_mid)],
+            t_end,
+        ));
+        assert!(!JumpThreadPass.run(&mut b_two));
+    }
+
+    #[test]
+    fn wave8_jump_thread_remaining_branches() {
+        // L244 T / L245: cycle b0 -> b1 -> b0
+        // L282 F / L285: copy chain l2 = copy l1; l1 = const 1
+        // L291 F: Call(Some(other), ...) where other != local
+        // L367 F: non-Phi instruction in target block alongside Phi
+        let mut body = MirBody::new();
+        for name in ["a", "b", "other"] {
+            body.locals.push(LocalData {
+                name: name.into(),
+                ty: Type::Prim(PrimType::I64),
+            });
+        }
+        let b0 = body.entry;
+        let b1 = body.blocks.add_node(BasicBlock {
+            instructions: vec![],
+            terminator: None,
+        });
+        let b_mid = body.blocks.add_node(BasicBlock {
+            instructions: vec![],
+            terminator: None,
+        });
+        let b_end = body.blocks.add_node(BasicBlock {
+            instructions: vec![
+                Instruction::Assign(Local(2), Rvalue::Use(Operand::Constant(Constant::Int(0)))),
+                Instruction::Phi(Local(0), vec![(b_mid, Local(0))]),
+            ],
+            terminator: Some(Terminator::Return(Some(Operand::Copy(Local(0))))),
+        });
+        body.blocks[b0].instructions = vec![
+            Instruction::Assign(Local(0), Rvalue::Use(Operand::Constant(Constant::Int(1)))),
+            Instruction::Assign(Local(1), Rvalue::Use(Operand::Copy(Local(0)))),
+            Instruction::Call(Some(Local(2)), "noop".into(), vec![]),
+        ];
+        body.blocks[b0].terminator = Some(Terminator::SwitchInt(
+            Operand::Copy(Local(1)),
+            vec![(1, b_mid)],
+            b1,
+        ));
+        body.blocks[b1].terminator = Some(Terminator::Goto(b0));
+        body.blocks[b_mid].terminator = Some(Terminator::SwitchInt(
+            Operand::Copy(Local(1)),
+            vec![(1, b_end)],
+            b0,
+        ));
+        body.blocks
+            .add_edge(b0, b_mid, ControlFlow::Conditional(true));
+        body.blocks
+            .add_edge(b0, b1, ControlFlow::Conditional(false));
+        body.blocks.add_edge(b1, b0, ControlFlow::Unconditional);
+        body.blocks
+            .add_edge(b_mid, b_end, ControlFlow::Conditional(true));
+        body.blocks
+            .add_edge(b_mid, b0, ControlFlow::Conditional(false));
+        let _ = JumpThreadPass.run(&mut body);
     }
 }

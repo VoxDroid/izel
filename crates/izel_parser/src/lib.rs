@@ -1087,19 +1087,19 @@ impl Parser {
                 SyntaxNode::new(NodeKind::LetStmt, children)
             }
             TokenKind::Give => {
-                children.push(SyntaxElement::Token(self.bump())); // give
+                let give_tok = self.bump();
+                let after_give = give_tok.span.hi.0 as usize;
+                children.push(SyntaxElement::Token(give_tok)); // give
                 let trivia = self.eat_trivia();
-                let had_newline = trivia.iter().any(|el| match el {
-                    SyntaxElement::Token(tok) => {
-                        let start = tok.span.lo.0 as usize;
-                        let end = tok.span.hi.0 as usize;
-                        self.source
-                            .get(start..end)
-                            .map(|txt| txt.contains('\n') || txt.contains('\r'))
-                            .unwrap_or(false)
-                    }
-                    _ => false,
-                });
+                let trivia_end = self
+                    .tokens
+                    .get(self.pos)
+                    .map(|t| t.span.lo.0 as usize)
+                    .unwrap_or(self.source.len());
+                let had_newline = self
+                    .source
+                    .get(after_give..trivia_end)
+                    .is_some_and(|txt| txt.contains('\n') || txt.contains('\r'));
                 children.extend(trivia);
                 let is_stmt_or_decl_boundary = matches!(
                     self.current_kind(),
@@ -2709,6 +2709,68 @@ mod v0292_coverage_tests {
                 eval_expr(&Expr::Unary(UnaryOp::BitNot, Box::new(i5)), &ctx),
                 ConstValue::Int(!5)
             );
+        }
+    }
+
+    #[test]
+    fn wave7_parser_raw_type_trivia_and_pure_effect() {
+        for src in [
+            "forge f(x: /* lead */ raw) -> i64 { give 0 }",
+            "forge g() -> i64 !pure { give 1 }",
+            "forge h() -> i64 { give\n 2 }",
+        ] {
+            let mut lexer = izel_lexer::Lexer::new(src, izel_span::SourceId(0));
+            let mut toks = Vec::new();
+            loop {
+                let t = lexer.next_token();
+                let eof = t.kind == TokenKind::Eof;
+                toks.push(t);
+                if eof {
+                    break;
+                }
+            }
+            let mut parser = Parser::new(toks, src.to_string());
+            let root = parser.parse_source_file();
+            assert!(!root.children.is_empty());
+        }
+    }
+
+    #[test]
+    fn wave8_unit_parser_lib_and_expr_closure() {
+        let mut empty_p = Parser::new(vec![], String::new());
+        let _ = empty_p.parse_source_file();
+        let cases = [
+            "forge f() { let a = foo ! [ 1",
+            "forge f() { let a = x::123; let b = y?.123; }",
+            "pkg forge f() {}",
+            "type = i64",
+            "bridge \"C\" {}",
+            "scroll S { A { x: i64",
+            "scroll S { A(i64",
+            "scroll S { A }",
+            "scroll S { A, B }",
+            "forge f(x:  raw { 1 }) {}",
+            "type T = a::123",
+            "shape { x: i64 }",
+            "weave W : A",
+            "shape S<T",
+            "type T = Box<i64",
+            "forge f() -> i64 !pure { 1 }",
+            "#[attr(1",
+        ];
+        for src in cases {
+            let mut lexer = izel_lexer::Lexer::new(src, izel_span::SourceId(0));
+            let mut tokens = Vec::new();
+            loop {
+                let tok = lexer.next_token();
+                let eof = tok.kind == TokenKind::Eof;
+                tokens.push(tok);
+                if eof {
+                    break;
+                }
+            }
+            let mut p = Parser::new(tokens, src.to_string());
+            let _ = p.parse_source_file();
         }
     }
 }

@@ -220,14 +220,17 @@ fn manifest(input: &mut &str) -> ModalResult<Manifest> {
     // Parse line by line
     while !input.is_empty() {
         // Skip leading whitespace/newlines
-        let _ = winnow::ascii::multispace0::<_, winnow::error::ContextError>.parse_next(input)?;
+        let _ = winnow::ascii::multispace0::<_, winnow::error::ContextError>.parse_next(input);
         if input.is_empty() {
             break;
         }
 
         // Skip # comment lines
         if input.starts_with('#') {
-            let _ = take_till(0.., |c: char| c == '\n' || c == '\r').parse_next(input)?;
+            let _ = take_till::<_, _, winnow::error::ContextError>(0.., |c: char| {
+                c == '\n' || c == '\r'
+            })
+            .parse_next(input);
             continue;
         }
 
@@ -235,8 +238,7 @@ fn manifest(input: &mut &str) -> ModalResult<Manifest> {
         if input.starts_with("[[") {
             let section: &str = delimited("[[", take_till(1.., ']'), "]]").parse_next(input)?;
             current_section = section;
-            let _ =
-                winnow::ascii::multispace0::<_, winnow::error::ContextError>.parse_next(input)?;
+            let _ = winnow::ascii::multispace0::<_, winnow::error::ContextError>.parse_next(input);
             continue;
         }
 
@@ -244,8 +246,7 @@ fn manifest(input: &mut &str) -> ModalResult<Manifest> {
         if input.starts_with('[') {
             let section: &str = delimited('[', take_till(1.., ']'), ']').parse_next(input)?;
             current_section = section;
-            let _ =
-                winnow::ascii::multispace0::<_, winnow::error::ContextError>.parse_next(input)?;
+            let _ = winnow::ascii::multispace0::<_, winnow::error::ContextError>.parse_next(input);
             continue;
         }
 
@@ -519,5 +520,11 @@ misc = { foo = "bar" }
         let m = parse_manifest("").unwrap();
         assert!(m.package.name.is_empty());
         let _ = parse_manifest("[dependencies]\na = \"{unclosed\"\n");
+    }
+
+    #[test]
+    fn wave7_manifest_unclosed_inline_table() {
+        assert!(super::split_inline_table_fields("{ path = \"a\"").is_none());
+        assert!(super::split_inline_table_fields("path = \"a\" }").is_none());
     }
 }

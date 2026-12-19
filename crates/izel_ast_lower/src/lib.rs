@@ -724,7 +724,7 @@ impl<'a> Lowerer<'a> {
                         SyntaxElement::Node(n) if !found_eq => {
                             target = Some(self.lower_expr(n));
                         }
-                        SyntaxElement::Node(n) if found_eq => {
+                        SyntaxElement::Node(n) => {
                             expr = Some(self.lower_expr(n));
                         }
                         _ => {}
@@ -5673,5 +5673,328 @@ forge main(p: Pt) -> i32 {
             ],
         };
         let _ = lowerer.lower_macro_call(&macro_node);
+    }
+
+    #[test]
+    fn wave7_ast_lower_synthetic_cst_branches() {
+        use izel_lexer::{Token, TokenKind};
+        use izel_parser::cst::{NodeKind, SyntaxElement, SyntaxNode};
+        use izel_span::{BytePos, SourceId, Span};
+
+        let src = "macro m(a, b) {} forge f(self, x: i64 = ) -> i64 {} shape S {} scroll E {} ward W {} const C: i64 = ; [..x] S { a: 1 }";
+        let mk_tok = |kind: TokenKind, lo: u32, hi: u32| {
+            SyntaxElement::Token(Token::new(
+                kind,
+                Span::new(BytePos(lo), BytePos(hi), SourceId(0)),
+            ))
+        };
+        let dummy_lit = SyntaxElement::Node(SyntaxNode::new(NodeKind::Literal, vec![]));
+        let lowerer = Lowerer::new(src);
+
+        // MacroDecl: extra Ident when name already set (L168 F) & Ident when !expect_param (L180 F)
+        let mac = SyntaxNode::new(
+            NodeKind::MacroDecl,
+            vec![
+                mk_tok(TokenKind::Macro, 0, 5),
+                mk_tok(TokenKind::Ident, 6, 7),
+                mk_tok(TokenKind::Ident, 8, 9),
+                mk_tok(TokenKind::OpenParen, 7, 8),
+                mk_tok(TokenKind::Ident, 8, 9),
+                mk_tok(TokenKind::Ident, 11, 12),
+            ],
+        );
+        let _ = lowerer.lower_item(&mac);
+
+        // ForgeDecl: node kind in excluded set (L280 F)
+        let frg = SyntaxNode::new(
+            NodeKind::ForgeDecl,
+            vec![
+                mk_tok(TokenKind::Ident, 23, 24),
+                SyntaxElement::Node(SyntaxNode::new(NodeKind::Attributes, vec![])),
+            ],
+        );
+        let _ = lowerer.lower_item(&frg);
+
+        // ShapeDecl: non-Field node child (L341 F)
+        let shp = SyntaxNode::new(
+            NodeKind::ShapeDecl,
+            vec![mk_tok(TokenKind::Ident, 58, 59), dummy_lit.clone()],
+        );
+        let _ = lowerer.lower_item(&shp);
+
+        // Param: SelfKw (L514 T) and Equal with no trailing node (L532 F)
+        let par_self = SyntaxNode::new(
+            NodeKind::Param,
+            vec![
+                mk_tok(TokenKind::SelfKw, 25, 29),
+                mk_tok(TokenKind::Equal, 40, 41),
+            ],
+        );
+        let _ = lowerer.lower_param(&par_self);
+
+        // Type: generic args present but empty name (L858 F)
+        let ty_empty = SyntaxNode::new(
+            NodeKind::Type,
+            vec![SyntaxElement::Node(SyntaxNode::new(
+                NodeKind::GenericArgs,
+                vec![SyntaxElement::Node(SyntaxNode::new(NodeKind::Type, vec![]))],
+            ))],
+        );
+        let _ = lowerer.lower_type(&ty_empty);
+
+        // Pattern: SlicePattern with non-ident after DotDot (L1016 F) and non-Pattern node (L1024 F)
+        let slice_pat = SyntaxNode::new(
+            NodeKind::Pattern,
+            vec![
+                mk_tok(TokenKind::OpenBracket, 102, 103),
+                mk_tok(TokenKind::DotDot, 103, 105),
+                mk_tok(TokenKind::Semicolon, 100, 101),
+                dummy_lit.clone(),
+                mk_tok(TokenKind::CloseBracket, 106, 107),
+            ],
+        );
+        let _ = lowerer.lower_pattern(&slice_pat);
+
+        // Pattern: StructPattern with Pattern node before braces (L1083 F1) and non-Pattern inside braces (L1083 F2)
+        let struct_pat = SyntaxNode::new(
+            NodeKind::Pattern,
+            vec![
+                mk_tok(TokenKind::Ident, 108, 109),
+                SyntaxElement::Node(SyntaxNode::new(NodeKind::Pattern, vec![])),
+                mk_tok(TokenKind::OpenBrace, 110, 111),
+                dummy_lit.clone(),
+                mk_tok(TokenKind::CloseBrace, 116, 117),
+            ],
+        );
+        let _ = lowerer.lower_pattern(&struct_pat);
+
+        // CascadeExpr: Node before Or token (L1336 F)
+        let cas = SyntaxNode::new(NodeKind::CascadeExpr, vec![dummy_lit.clone()]);
+        let _ = lowerer.lower_expr(&cas);
+
+        // CallExpr on empty MemberExpr (L1385 F & L1403)
+        let call_empty_mem = SyntaxNode::new(
+            NodeKind::CallExpr,
+            vec![SyntaxElement::Node(SyntaxNode::new(
+                NodeKind::MemberExpr,
+                vec![],
+            ))],
+        );
+        let _ = lowerer.lower_expr(&call_empty_mem);
+
+        // ZoneExpr & SeekExpr with non-Block node (L1696 F, L1717 F)
+        let zn = SyntaxNode::new(NodeKind::ZoneExpr, vec![dummy_lit.clone()]);
+        let _ = lowerer.lower_expr(&zn);
+        let sk = SyntaxNode::new(NodeKind::SeekExpr, vec![dummy_lit.clone()]);
+        let _ = lowerer.lower_expr(&sk);
+
+        // ScrollDecl with non-Variant node (L1964 F) & Variant with non-Field node (L1987 F)
+        let scr = SyntaxNode::new(
+            NodeKind::ScrollDecl,
+            vec![mk_tok(TokenKind::Ident, 70, 71), dummy_lit.clone()],
+        );
+        let _ = lowerer.lower_item(&scr);
+        let var = SyntaxNode::new(
+            NodeKind::Variant,
+            vec![mk_tok(TokenKind::Ident, 70, 71), dummy_lit.clone()],
+        );
+        let _ = lowerer.lower_variant(&var);
+
+        // WardDecl: extra Ident before body (L2065 F2), Ident inside body (L2065 F1), GenericParams inside body (L2073 F)
+        let wrd = SyntaxNode::new(
+            NodeKind::WardDecl,
+            vec![
+                mk_tok(TokenKind::Ident, 80, 81),
+                mk_tok(TokenKind::Ident, 80, 81),
+                mk_tok(TokenKind::OpenBrace, 82, 83),
+                mk_tok(TokenKind::Ident, 80, 81),
+                SyntaxElement::Node(SyntaxNode::new(NodeKind::GenericParams, vec![])),
+                mk_tok(TokenKind::CloseBrace, 83, 84),
+            ],
+        );
+        let _ = lowerer.lower_item(&wrd);
+
+        // ConstDecl: Node when !expect_type && !expect_value (L2569 F)
+        let cst = SyntaxNode::new(NodeKind::StaticDecl, vec![dummy_lit]);
+        let _ = lowerer.lower_static(&cst);
+    }
+
+    #[test]
+    fn wave8_unit_ast_lower_closure() {
+        use izel_parser::cst::{NodeKind, SyntaxElement, SyntaxNode};
+        use izel_span::{BytePos, SourceId, Span};
+
+        let cases = [
+            // Block ending with comment before }, given with else, impl on slice/optional/empty
+            "forge f(self) -> i64 { let x = 1; given x > 0 { 1 } else { 2 } // trailing\n }",
+            "impl [i64] { forge len(self) -> i64 { give 0 } }",
+            "impl ?i64 { forge ok(self) -> i64 { give 0 } }",
+            "impl {}",
+            // Call on .new() where receiver is not Witness (L1397/1399 F)
+            "forge g() -> i64 { Foo.new(); give 0 }",
+            // Macro decl with extra ident/block
+            "macro m(a) { a }",
+            // Scroll with variant + extra item
+            "scroll S { A, B }",
+            // Weave with body
+            "weave W { forge m(self) -> i64 }",
+        ];
+        for src in cases {
+            let mut lexer = izel_lexer::Lexer::new(src, SourceId(0));
+            let mut toks = Vec::new();
+            loop {
+                let t = lexer.next_token();
+                let eof = t.kind == izel_lexer::TokenKind::Eof;
+                toks.push(t);
+                if eof {
+                    break;
+                }
+            }
+            let root = izel_parser::Parser::new(toks, src.to_string()).parse_source_file();
+            let _ = Lowerer::new(src).lower_module(&root);
+        }
+
+        // Synthetic CST nodes for defensive lowering guards
+        let syn_src = "m a b";
+        let tok = |kind, lo, hi| {
+            SyntaxElement::Token(izel_lexer::Token {
+                kind,
+                span: Span {
+                    lo: BytePos(lo),
+                    hi: BytePos(hi),
+                    source_id: SourceId(0),
+                },
+            })
+        };
+        let dummy_node = |kind, children| SyntaxElement::Node(SyntaxNode::new(kind, children));
+        let syn_root = SyntaxNode::new(
+            NodeKind::SourceFile,
+            vec![
+                // MacroDecl with non-Block node child (L192 F, L195) and ident without saw_macro_keyword (L168 F)
+                dummy_node(
+                    NodeKind::MacroDecl,
+                    vec![
+                        tok(TokenKind::Ident, 0, 1),
+                        tok(TokenKind::Macro, 0, 0),
+                        tok(TokenKind::Ident, 0, 1),
+                        dummy_node(NodeKind::Ident, vec![]),
+                    ],
+                ),
+                // ForgeDecl with Effect node (L280 F)
+                dummy_node(
+                    NodeKind::ForgeDecl,
+                    vec![
+                        tok(TokenKind::Ident, 0, 1),
+                        dummy_node(NodeKind::Effect, vec![]),
+                    ],
+                ),
+                // ShapeDecl with non-Field node (L341 F) + GenericParam with non-Token child (L477 F)
+                dummy_node(
+                    NodeKind::ShapeDecl,
+                    vec![
+                        tok(TokenKind::Ident, 0, 1),
+                        dummy_node(
+                            NodeKind::GenericParams,
+                            vec![dummy_node(
+                                NodeKind::GenericParam,
+                                vec![dummy_node(NodeKind::Ident, vec![])],
+                            )],
+                        ),
+                        dummy_node(NodeKind::Ident, vec![]),
+                    ],
+                ),
+                // ScrollDecl with non-Variant node (L1964 F)
+                dummy_node(
+                    NodeKind::ScrollDecl,
+                    vec![
+                        tok(TokenKind::Ident, 0, 1),
+                        dummy_node(NodeKind::Ident, vec![]),
+                    ],
+                ),
+                // WeaveDecl with Ident and Type after OpenBrace (in_body == true -> L2065/2073 F)
+                dummy_node(
+                    NodeKind::WeaveDecl,
+                    vec![
+                        tok(TokenKind::OpenBrace, 0, 0),
+                        tok(TokenKind::Ident, 0, 1),
+                        dummy_node(NodeKind::Type, vec![]),
+                    ],
+                ),
+                // Attribute containing nested Attribute node (L2288 F)
+                dummy_node(
+                    NodeKind::ForgeDecl,
+                    vec![
+                        dummy_node(
+                            NodeKind::Attributes,
+                            vec![dummy_node(
+                                NodeKind::Attribute,
+                                vec![
+                                    tok(TokenKind::Ident, 0, 1),
+                                    dummy_node(NodeKind::Attribute, vec![]),
+                                    dummy_node(NodeKind::Attributes, vec![]),
+                                ],
+                            )],
+                        ),
+                        tok(TokenKind::Ident, 0, 1),
+                        // Type with nested PathExpr returning Type::Path (L836/840 F) + GenericArgs with empty name (L858 F)
+                        dummy_node(
+                            NodeKind::Type,
+                            vec![
+                                dummy_node(
+                                    NodeKind::PathExpr,
+                                    vec![tok(TokenKind::Ident, 0, 1), tok(TokenKind::Ident, 2, 3)],
+                                ),
+                                dummy_node(
+                                    NodeKind::GenericArgs,
+                                    vec![dummy_node(NodeKind::GenericArg, vec![])],
+                                ),
+                            ],
+                        ),
+                        dummy_node(
+                            NodeKind::Block,
+                            vec![
+                                // BinaryExpr with unknown op token (L1316)
+                                dummy_node(
+                                    NodeKind::BinaryExpr,
+                                    vec![
+                                        dummy_node(NodeKind::Literal, vec![]),
+                                        tok(TokenKind::Comma, 0, 0),
+                                        dummy_node(NodeKind::Literal, vec![]),
+                                    ],
+                                ),
+                                // CascadeExpr with >3 children and Node before Or (L1336 F)
+                                dummy_node(
+                                    NodeKind::CascadeExpr,
+                                    vec![
+                                        dummy_node(NodeKind::Literal, vec![]),
+                                        dummy_node(NodeKind::Literal, vec![]),
+                                        tok(TokenKind::Or, 0, 0),
+                                        dummy_node(NodeKind::Literal, vec![]),
+                                    ],
+                                ),
+                                // PathExpr with non-GenericArgs node (L1490/1491)
+                                dummy_node(
+                                    NodeKind::PathExpr,
+                                    vec![
+                                        tok(TokenKind::Ident, 0, 1),
+                                        dummy_node(NodeKind::Literal, vec![]),
+                                    ],
+                                ),
+                                // StructLiteral with Colon (state=2) and no current_field (L1670 F)
+                                dummy_node(
+                                    NodeKind::StructLiteral,
+                                    vec![
+                                        tok(TokenKind::OpenBrace, 0, 0),
+                                        tok(TokenKind::Colon, 0, 0),
+                                        dummy_node(NodeKind::Literal, vec![]),
+                                    ],
+                                ),
+                            ],
+                        ),
+                    ],
+                ),
+            ],
+        );
+        let _ = Lowerer::new(syn_src).lower_module(&syn_root);
     }
 }

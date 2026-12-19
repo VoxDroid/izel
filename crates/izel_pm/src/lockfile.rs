@@ -1216,4 +1216,69 @@ izel_http = { git = "https://github.com/VoxDroid/izel-http.git", tag = "v0.2.0" 
 
         let _ = fs::remove_dir_all(&dir);
     }
+
+    #[test]
+    fn wave7_lockfile_error_paths() {
+        // L107: unclosed quoted value
+        assert!(super::parse_quoted("\"unterminated").is_none());
+
+        let base = std::env::temp_dir().join(format!(
+            "izel_lock_w7_{}",
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        let _ = std::fs::create_dir_all(&base);
+
+        // L248 / L346: invalid manifest syntax
+        std::fs::write(base.join("Izel.toml"), "[invalid\n").unwrap();
+        assert!(generate_lockfile(&base, None).is_err());
+        std::fs::write(base.join("Izel.lock"), "version = 1\n").unwrap();
+        assert!(verify_project_lockfile(&base, None, true).is_err());
+
+        // L349: valid manifest + invalid lockfile
+        std::fs::write(
+            base.join("Izel.toml"),
+            "[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+        )
+        .unwrap();
+        std::fs::write(base.join("Izel.lock"), "version = 999\n").unwrap();
+        assert!(verify_project_lockfile(&base, None, true).is_err());
+
+        // L289: missing path dependency directory
+        std::fs::write(
+            base.join("Izel.toml"),
+            "[package]\nname = \"app\"\nversion = \"0.1.0\"\n[dependencies]\nmissing = { path = \"deps/nope\" }\n",
+        )
+        .unwrap();
+        assert!(generate_lockfile(&base, None).is_err());
+
+        // L419 / L420: bad path dep spec & parent escape in verify
+        std::fs::write(
+            base.join("Izel.toml"),
+            "[package]\nname = \"app\"\nversion = \"0.1.0\"\n[dependencies]\nbad = { path = \"../escape\" }\n",
+        )
+        .unwrap();
+        let valid_lock = "version = 1\n\n[[package]]\nname = \"app\"\nversion = \"0.1.0\"\nsource = \"path+.\"\nchecksum = \"sha256:00\"\n";
+        std::fs::write(base.join("Izel.lock"), valid_lock).unwrap();
+        assert!(verify_project_lockfile(&base, None, true).is_err());
+
+        // L475: lockfile entry with invalid rel_path
+        let bad_lock = "version = 1\n\n[[package]]\nname = \"app\"\nversion = \"0.1.0\"\nsource = \"path+../escape\"\nchecksum = \"sha256:00\"\n";
+        std::fs::write(base.join("Izel.lock"), bad_lock).unwrap();
+        std::fs::write(
+            base.join("Izel.toml"),
+            "[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+        )
+        .unwrap();
+        assert!(verify_project_lockfile(&base, None, true).is_err());
+
+        // L481: lockfile entry with nonexistent path dir
+        let miss_dir_lock = "version = 1\n\n[[package]]\nname = \"app\"\nversion = \"0.1.0\"\nsource = \"path+no_such_dir\"\nchecksum = \"sha256:00\"\n";
+        std::fs::write(base.join("Izel.lock"), miss_dir_lock).unwrap();
+        assert!(verify_project_lockfile(&base, None, true).is_err());
+
+        let _ = std::fs::remove_dir_all(&base);
+    }
 }

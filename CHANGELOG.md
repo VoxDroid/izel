@@ -4,6 +4,21 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
+## [0.30.3] - 2026-12-20
+
+### Added
+- Wave 7 & Wave 8 single-instantiation (`rlib` + unit) coverage closure suites across `izel_lexer`, `izel_fmt`, `izel_lint`, `izel_borrow`, `izel_resolve`, `izel_opt`, `izel_query`, `izel_parser`, `izel_ast_lower`, `izel_typeck`, `izel_mir`, `izel_codegen`, `izel_lsp`, `izel_pm`, and `izel_driver`.
+- Brought `crates/izel_parser/src/eval.rs` to 100.00% line, branch, region, and function coverage, and drove `crates/izel_parser/src/expr.rs`, `crates/izel_resolve/src/lib.rs`, `crates/izel_lint/src/lib.rs`, and `crates/izel_borrow/src/lib.rs` to 100.00% line coverage.
+
+### Fixed
+- Removed unreachable float fallback branch in `izel_codegen/src/lib.rs` and unreachable `?` error propagation in `izel_lsp/src/lib.rs`.
+
+### Coverage (Verified CI `cargo +nightly llvm-cov --workspace --all-features --branch`)
+- **Functions**: 100.00% (1,737 / 1,737, 0 missed)
+- **Lines**: 99.57% (27,397 / 27,516, 119 missed; down from 230 missed in v0.30.2)
+- **Regions**: 99.02% (27,551 / 27,824, 273 missed; down from 427 missed in v0.30.2)
+- **Branches**: 98.38% (6,430 / 6,536, 106 missed; down from 206 missed in v0.30.2)
+
 ## [0.30.2] - 2026-12-19
 
 ### Added

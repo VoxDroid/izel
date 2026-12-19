@@ -2096,18 +2096,17 @@ impl<'ctx, 'a> MirCodegen<'ctx, 'a> {
         rhs: BasicValueEnum<'ctx>,
         is_unsigned: bool,
     ) -> Result<BasicValueEnum<'ctx>> {
-        if lhs.is_float_value() || rhs.is_float_value() {
-            let target_ft = match (lhs, rhs) {
-                (BasicValueEnum::FloatValue(lf), _) if lf.get_type() == self.context.f64_type() => {
-                    self.context.f64_type()
-                }
-                (_, BasicValueEnum::FloatValue(rf)) if rf.get_type() == self.context.f64_type() => {
-                    self.context.f64_type()
-                }
-                (BasicValueEnum::FloatValue(lf), _) => lf.get_type(),
-                (_, BasicValueEnum::FloatValue(rf)) => rf.get_type(),
-                _ => self.context.f64_type(),
-            };
+        if let Some(target_ft) = match (lhs, rhs) {
+            (BasicValueEnum::FloatValue(lf), _) if lf.get_type() == self.context.f64_type() => {
+                Some(self.context.f64_type())
+            }
+            (_, BasicValueEnum::FloatValue(rf)) if rf.get_type() == self.context.f64_type() => {
+                Some(self.context.f64_type())
+            }
+            (BasicValueEnum::FloatValue(lf), _) => Some(lf.get_type()),
+            (_, BasicValueEnum::FloatValue(rf)) => Some(rf.get_type()),
+            _ => None,
+        } {
             let l = if lhs.is_float_value() {
                 let lf = lhs.into_float_value();
                 if lf.get_type() != target_ft {
@@ -14463,5 +14462,185 @@ mod tests {
                 .add_function("_iz_test_w5d2", i32_ty.fn_type(&[], false), None);
         let mut mcg2 = MirCodegen::new(&ctx, &cg_mir.module, &cg_mir.builder);
         mcg2.gen_mir_body(test_fn2, &body2).unwrap();
+    }
+
+    #[test]
+    fn wave7_codegen_edge_paths() {
+        use izel_mir::{
+            BasicBlock, BinOp, Constant, Instruction, Local, LocalData, MirBody, Operand, Rvalue,
+            Terminator,
+        };
+        use izel_typeck::type_system::{Lifetime, PrimType, Type};
+
+        let ctx = Context::create();
+        let cg = Codegen::new(&ctx, "wave7_mod", "");
+
+        // 1. L8500-8525 (target_cpu != "generic") and L7251 (prepare_jit_engine with opt_level != None)
+        let f_simple =
+            cg.module
+                .add_function("_iz_w7_simple", ctx.i64_type().fn_type(&[], false), None);
+        let bb_s = ctx.append_basic_block(f_simple, "entry");
+        cg.builder.position_at_end(bb_s);
+        cg.builder
+            .build_return(Some(&ctx.i64_type().const_int(7, false)))
+            .unwrap();
+        let _ = cg
+            .prepare_and_optimize_target(
+                None,
+                Some("x86-64"),
+                inkwell::OptimizationLevel::Default,
+                false,
+            )
+            .unwrap();
+        let _ = cg
+            .prepare_jit_engine(inkwell::OptimizationLevel::Default, false)
+            .unwrap();
+
+        // 2. MIR edge paths
+        let ctx2 = Context::create();
+        let cg2 = Codegen::new(&ctx2, "wave7_mir", "");
+        let i8_ptr = ctx2.i8_type().ptr_type(inkwell::AddressSpace::default());
+        cg2.module.add_function(
+            "printf",
+            ctx2.i32_type().fn_type(&[i8_ptr.into()], true),
+            None,
+        );
+
+        let add_loc = |b: &mut MirBody, name: &str, ty: Type| -> Local {
+            let id = Local(b.locals.len());
+            b.locals.push(LocalData {
+                name: name.to_string(),
+                ty,
+            });
+            id
+        };
+
+        let mut body = MirBody::new();
+        let l_ret = add_loc(&mut body, "ret", Type::Prim(PrimType::I64));
+        let l_bool = add_loc(&mut body, "b", Type::Prim(PrimType::Bool));
+        let l_i64 = add_loc(&mut body, "i", Type::Prim(PrimType::I64));
+        let l_phi_empty = add_loc(&mut body, "pe", Type::Prim(PrimType::I64));
+        let l_phi_unterm = add_loc(&mut body, "pu", Type::Prim(PrimType::I64));
+        let l_arr = add_loc(
+            &mut body,
+            "arr",
+            Type::Slice(Box::new(Type::Prim(PrimType::I64))),
+        );
+        let l_tup = add_loc(
+            &mut body,
+            "tup",
+            Type::Slice(Box::new(Type::Prim(PrimType::I64))),
+        );
+        let l_vec = add_loc(
+            &mut body,
+            "vec",
+            Type::Optional(Box::new(Type::Prim(PrimType::I64))),
+        );
+        let l_shape = add_loc(
+            &mut body,
+            "shp",
+            Type::Pointer(Box::new(Type::Prim(PrimType::I8)), false, Lifetime::Static),
+        );
+        let l_str = add_loc(&mut body, "s", Type::Prim(PrimType::Str));
+
+        let b0 = body.entry;
+        let b_unterm = body.blocks.add_node(BasicBlock {
+            instructions: vec![],
+            terminator: None,
+        });
+        let b_merge = body.blocks.add_node(BasicBlock {
+            instructions: vec![],
+            terminator: None,
+        });
+
+        body.blocks[b0].instructions.push(Instruction::Assign(
+            l_bool,
+            Rvalue::Use(Operand::Constant(Constant::Bool(true))),
+        ));
+        body.blocks[b0].instructions.push(Instruction::Assign(
+            l_i64,
+            Rvalue::Use(Operand::Constant(Constant::Int(10))),
+        ));
+        // L2241: lbw == 1 < rbw == 64 (signed)
+        body.blocks[b0].instructions.push(Instruction::Assign(
+            l_ret,
+            Rvalue::Binary(BinOp::Add, Operand::Copy(l_bool), Operand::Copy(l_i64)),
+        ));
+        // L2251: rbw == 1 < lbw == 64 (signed)
+        body.blocks[b0].instructions.push(Instruction::Assign(
+            l_ret,
+            Rvalue::Binary(BinOp::Add, Operand::Copy(l_i64), Operand::Copy(l_bool)),
+        ));
+        // L1399: __izel_shape_alloc + __izel_shape_set with Bool arg
+        body.blocks[b0].instructions.push(Instruction::Call(
+            Some(l_shape),
+            "__izel_shape_alloc".to_string(),
+            vec![Operand::Constant(Constant::Int(2))],
+        ));
+        body.blocks[b0].instructions.push(Instruction::Call(
+            None,
+            "__izel_shape_set".to_string(),
+            vec![
+                Operand::Copy(l_shape),
+                Operand::Constant(Constant::Int(0)),
+                Operand::Copy(l_bool),
+            ],
+        ));
+        // L1533 F: __izel_shape_get with Array dest_ty (not Int/Ptr/Float)
+        body.blocks[b0].instructions.push(Instruction::Call(
+            Some(l_arr),
+            "__izel_shape_get".to_string(),
+            vec![Operand::Copy(l_shape), Operand::Constant(Constant::Int(0))],
+        ));
+        // L1602 F: vararg call to printf
+        body.blocks[b0].instructions.push(Instruction::Assign(
+            l_str,
+            Rvalue::Use(Operand::Constant(Constant::Str("\"hi\"".to_string()))),
+        ));
+        body.blocks[b0].instructions.push(Instruction::Call(
+            None,
+            "printf".to_string(),
+            vec![Operand::Copy(l_str), Operand::Copy(l_i64)],
+        ));
+        // L1584-1586: undeclared fn with Array, Struct (Tuple), Vector args
+        body.blocks[b0].instructions.push(Instruction::Call(
+            None,
+            "undeclared_w7_agg".to_string(),
+            vec![
+                Operand::Copy(l_arr),
+                Operand::Copy(l_tup),
+                Operand::Copy(l_vec),
+            ],
+        ));
+        // L1743-1744: empty Phi
+        body.blocks[b0]
+            .instructions
+            .push(Instruction::Phi(l_phi_empty, vec![]));
+        body.blocks[b0].terminator = Some(Terminator::Goto(b_merge));
+
+        // b_unterm intentionally has terminator: None -> hits L1241 F / L1244
+        body.blocks[b_unterm].instructions.push(Instruction::Assign(
+            l_i64,
+            Rvalue::Use(Operand::Constant(Constant::Int(20))),
+        ));
+        body.blocks[b_unterm].terminator = None;
+
+        body.blocks[b_merge].instructions.push(Instruction::Phi(
+            l_phi_unterm,
+            vec![(b0, l_i64), (b_unterm, l_i64)],
+        ));
+        body.blocks[b_merge].terminator = Some(Terminator::Return(Some(Operand::Copy(l_ret))));
+
+        let test_fn =
+            cg2.module
+                .add_function("_iz_w7_mir", ctx2.i64_type().fn_type(&[], false), None);
+        let mut mcg = MirCodegen::new(&ctx2, &cg2.module, &cg2.builder);
+        mcg.gen_mir_body(test_fn, &body).unwrap();
+
+        // 3. L2217 / L2231: unsupported LHS / RHS types in gen_binary_op
+        let sv: inkwell::values::BasicValueEnum = ctx2.struct_type(&[], false).const_zero().into();
+        let iv: inkwell::values::BasicValueEnum = ctx2.i64_type().const_int(1, false).into();
+        assert!(mcg.gen_bin_op(BinOp::Add, sv, iv).is_err());
+        assert!(mcg.gen_bin_op(BinOp::Add, iv, sv).is_err());
     }
 }

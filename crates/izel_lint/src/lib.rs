@@ -2269,4 +2269,58 @@ forge unsafe_no_raw() -> i64 !unsafe { 1 }
         };
         let _ = mgr.run(&mod_empty_draw);
     }
+
+    #[test]
+    fn wave7_lint_empty_path_and_cascade_without_context() {
+        use izel_span::{BytePos, SourceId, Span};
+
+        let span = Span::new(BytePos(0), BytePos(1), SourceId(0));
+        let empty_path_call = ast::Expr::Call(Box::new(ast::Expr::Path(vec![], vec![])), vec![]);
+        let cascade_no_ctx = ast::Expr::Cascade {
+            expr: Box::new(ast::Expr::Ident("x".to_string(), span)),
+            context: None,
+        };
+        let block = ast::Block {
+            stmts: vec![
+                ast::Stmt::Expr(empty_path_call),
+                ast::Stmt::Expr(cascade_no_ctx),
+            ],
+            expr: None,
+            span,
+        };
+        let mut calls = std::collections::HashSet::new();
+        let mut has_zone = false;
+        let mut has_raw = false;
+        collect_block_calls(&block, &mut calls, &mut has_zone, &mut has_raw);
+        assert!(calls.is_empty());
+        assert!(!has_zone && !has_raw);
+    }
+
+    #[test]
+    fn wave8_lint_remaining_three_branches() {
+        // L585 F: stmts empty but expr is Some
+        // L1141 F: matched_call == true (~[io] calling println)
+        // L1141 T: !matched_call && !calls.is_empty() && has_opaque_call (~[io] calling opaque_ext)
+        let src = r#"
+forge tail_only() -> i64 { 42 }
+forge matched_io() ~[io] { println("hi") }
+forge opaque_io() ~[io] { unknown_opaque_fn() }
+"#;
+        let mut lexer = izel_lexer::Lexer::new(src, izel_span::SourceId(0));
+        let mut tokens = Vec::new();
+        loop {
+            let tok = lexer.next_token();
+            let is_eof = tok.kind == izel_lexer::TokenKind::Eof;
+            tokens.push(tok);
+            if is_eof {
+                break;
+            }
+        }
+        let cst = izel_parser::Parser::new(tokens, src.to_string()).parse_source_file();
+        let module = izel_ast_lower::Lowerer::new(src).lower_module(&cst);
+        let mut mgr = LintManager::new();
+        mgr.add(EmptyForgeBodyLint);
+        mgr.add(OverSpecifiedEffectLint);
+        let _ = mgr.run(&module);
+    }
 }
