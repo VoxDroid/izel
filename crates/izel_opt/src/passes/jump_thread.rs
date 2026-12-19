@@ -1233,4 +1233,65 @@ mod tests {
             Some(Terminator::SwitchInt(_, _, ow)) if ow == t1
         ));
     }
+
+    #[test]
+    fn test_v0301_jump_thread_dedup_edges_and_non_bool_otherwise() {
+        // 1. SwitchInt with duplicate arm targets + otherwise matching an arm + Abort terminator
+        let mut body = MirBody::new();
+        body.locals.push(LocalData {
+            name: "x".to_string(),
+            ty: Type::Prim(PrimType::I32),
+        });
+        let b0 = body.entry;
+        let b1 = body.blocks.add_node(BasicBlock {
+            instructions: vec![],
+            terminator: Some(Terminator::Abort),
+        });
+        body.blocks[b0].terminator = Some(Terminator::SwitchInt(
+            Operand::Copy(Local(0)),
+            vec![(1, b1), (2, b1)],
+            b1,
+        ));
+        JumpThreadPass::sync_outgoing_edges(&mut body, b0);
+        JumpThreadPass::sync_outgoing_edges(&mut body, b1);
+        assert_eq!(
+            JumpThreadPass::terminator_targets(&body.blocks[b0].terminator),
+            vec![b1]
+        );
+        assert!(JumpThreadPass::terminator_targets(&body.blocks[b1].terminator).is_empty());
+
+        // 2. Non-0/1 single-arm switch on bool -> otherwise value is None (hits _ => None)
+        let mut b_nonbool = MirBody::new();
+        b_nonbool.arg_count = 1;
+        b_nonbool.locals.push(LocalData {
+            name: "flag".to_string(),
+            ty: Type::Prim(PrimType::Bool),
+        });
+        let e = b_nonbool.entry;
+        let mid = b_nonbool.blocks.add_node(BasicBlock {
+            instructions: vec![],
+            terminator: None,
+        });
+        let t1 = b_nonbool.blocks.add_node(BasicBlock {
+            instructions: vec![],
+            terminator: Some(Terminator::Return(None)),
+        });
+        let t2 = b_nonbool.blocks.add_node(BasicBlock {
+            instructions: vec![],
+            terminator: Some(Terminator::Return(None)),
+        });
+        b_nonbool.blocks[e].terminator = Some(Terminator::SwitchInt(
+            Operand::Copy(Local(0)),
+            vec![(5, t1)],
+            mid,
+        ));
+        b_nonbool.blocks[mid].terminator = Some(Terminator::SwitchInt(
+            Operand::Copy(Local(0)),
+            vec![(1, t1)],
+            t2,
+        ));
+        JumpThreadPass::sync_outgoing_edges(&mut b_nonbool, e);
+        JumpThreadPass::sync_outgoing_edges(&mut b_nonbool, mid);
+        assert!(!JumpThreadPass.run(&mut b_nonbool));
+    }
 }

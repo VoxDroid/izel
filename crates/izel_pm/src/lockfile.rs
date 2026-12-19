@@ -1058,4 +1058,35 @@ izel_http = { git = "https://github.com/VoxDroid/izel-http.git", tag = "v0.2.0" 
 
         let _ = fs::remove_dir_all(&dir);
     }
+
+    #[test]
+    fn test_v0301_lockfile_invalid_path_spec_and_empty_version() {
+        let dir = std::env::temp_dir().join(format!(
+            "izel_lock_v0301_{}_{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        std::fs::create_dir_all(&dir).unwrap();
+        let dep_dir = dir.join("sub");
+        std::fs::create_dir_all(&dep_dir).unwrap();
+        // Empty version in sub manifest -> falls back to "0.0.0"
+        std::fs::write(dep_dir.join("Izel.toml"), "[package]\nname = \"sub\"\n").unwrap();
+        assert_eq!(super::read_dep_package_version(&dep_dir), "0.0.0");
+
+        // Invalid path spec in generate_lockfile_from_manifest
+        let mut manifest =
+            crate::manifest::parse_manifest("[package]\nname = \"root\"\nversion = \"0.1.0\"\n")
+                .unwrap();
+        manifest.dependencies.insert(
+            "bad".to_string(),
+            crate::manifest::Dependency::Path("{ not_path = \"x\" }".to_string()),
+        );
+        let err = super::generate_lockfile_from_manifest(&dir, &manifest, None).unwrap_err();
+        assert!(err.contains("invalid path dependency specification"));
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 }

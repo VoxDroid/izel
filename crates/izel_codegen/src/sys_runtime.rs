@@ -64,6 +64,12 @@ fn net_registry() -> &'static Mutex<NetRegistry> {
     REG.get_or_init(|| Mutex::new(NetRegistry::new()))
 }
 
+fn lock_net() -> std::sync::MutexGuard<'static, NetRegistry> {
+    net_registry()
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+}
+
 type SyncChanEntry = (mpsc::Sender<i64>, Arc<Mutex<mpsc::Receiver<i64>>>);
 
 struct SyncRegistry {
@@ -95,6 +101,12 @@ impl SyncRegistry {
 fn sync_registry() -> &'static Mutex<SyncRegistry> {
     static REG: OnceLock<Mutex<SyncRegistry>> = OnceLock::new();
     REG.get_or_init(|| Mutex::new(SyncRegistry::new()))
+}
+
+fn lock_sync() -> std::sync::MutexGuard<'static, SyncRegistry> {
+    sync_registry()
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
 }
 
 // ============================================================================
@@ -343,7 +355,7 @@ pub extern "C" fn izel_net_tcp_listen(addr: *const c_char) -> i32 {
     }
     match TcpListener::bind(&addr_str) {
         Ok(listener) => {
-            let mut reg = net_registry().lock().unwrap_or_else(|e| e.into_inner());
+            let mut reg = lock_net();
             {
                 let r = &mut *reg;
                 alloc_handle_in(&mut r.next_id, &mut r.tcp_listeners, listener)
@@ -361,7 +373,7 @@ pub extern "C" fn izel_net_tcp_local_port(handle: i32) -> i32 {
         set_io_last_status(-1);
         return -1;
     }
-    let reg = net_registry().lock().unwrap_or_else(|e| e.into_inner());
+    let reg = lock_net();
     let Some(listener) = reg.tcp_listeners.get(&handle) else {
         set_io_last_status(-1);
         return -1;
@@ -384,7 +396,7 @@ pub extern "C" fn izel_net_tcp_accept(handle: i32, timeout_ms: i32) -> i32 {
         return -1;
     }
     let listener = {
-        let reg = net_registry().lock().unwrap_or_else(|e| e.into_inner());
+        let reg = lock_net();
         match reg
             .tcp_listeners
             .get(&handle)
@@ -426,7 +438,7 @@ pub extern "C" fn izel_net_tcp_accept(handle: i32, timeout_ms: i32) -> i32 {
     match accepted {
         Ok(stream) => {
             let _ = stream.set_nonblocking(false);
-            let mut reg = net_registry().lock().unwrap_or_else(|e| e.into_inner());
+            let mut reg = lock_net();
             {
                 let r = &mut *reg;
                 alloc_handle_in(&mut r.next_id, &mut r.tcp_streams, stream)
@@ -462,7 +474,7 @@ pub extern "C" fn izel_net_tcp_connect(addr: *const c_char, timeout_ms: i32) -> 
     };
     match TcpStream::connect_timeout(&sock_addr, Duration::from_millis(ms)) {
         Ok(stream) => {
-            let mut reg = net_registry().lock().unwrap_or_else(|e| e.into_inner());
+            let mut reg = lock_net();
             {
                 let r = &mut *reg;
                 alloc_handle_in(&mut r.next_id, &mut r.tcp_streams, stream)
@@ -506,7 +518,7 @@ pub extern "C" fn izel_net_tcp_write(handle: i32, data: *const c_char) -> i32 {
         return -1;
     };
     let mut stream = {
-        let reg = net_registry().lock().unwrap_or_else(|e| e.into_inner());
+        let reg = lock_net();
         match reg
             .tcp_streams
             .get(&handle)
@@ -538,7 +550,7 @@ pub extern "C" fn izel_net_tcp_read(handle: i32, max_bytes: i32, timeout_ms: i32
         return alloc_runtime_string("");
     }
     let mut stream = {
-        let reg = net_registry().lock().unwrap_or_else(|e| e.into_inner());
+        let reg = lock_net();
         match reg
             .tcp_streams
             .get(&handle)
@@ -577,7 +589,7 @@ pub extern "C" fn izel_net_tcp_close(handle: i32) -> i32 {
         set_io_last_status(-1);
         return -1;
     }
-    let mut reg = net_registry().lock().unwrap_or_else(|e| e.into_inner());
+    let mut reg = lock_net();
     let removed =
         reg.tcp_streams.remove(&handle).is_some() || reg.tcp_listeners.remove(&handle).is_some();
     if removed {
@@ -600,7 +612,7 @@ pub extern "C" fn izel_net_udp_bind(addr: *const c_char) -> i32 {
     }
     match UdpSocket::bind(&addr_str) {
         Ok(sock) => {
-            let mut reg = net_registry().lock().unwrap_or_else(|e| e.into_inner());
+            let mut reg = lock_net();
             {
                 let r = &mut *reg;
                 alloc_handle_in(&mut r.next_id, &mut r.udp_sockets, sock)
@@ -618,7 +630,7 @@ pub extern "C" fn izel_net_udp_local_port(handle: i32) -> i32 {
         set_io_last_status(-1);
         return -1;
     }
-    let reg = net_registry().lock().unwrap_or_else(|e| e.into_inner());
+    let reg = lock_net();
     let Some(sock) = reg.udp_sockets.get(&handle) else {
         set_io_last_status(-1);
         return -1;
@@ -653,7 +665,7 @@ pub extern "C" fn izel_net_udp_send_to(
         return -1;
     }
     let sock = {
-        let reg = net_registry().lock().unwrap_or_else(|e| e.into_inner());
+        let reg = lock_net();
         match reg
             .udp_sockets
             .get(&handle)
@@ -706,7 +718,7 @@ pub extern "C" fn izel_net_udp_recv(handle: i32, max_bytes: i32, timeout_ms: i32
         return alloc_runtime_string("");
     }
     let sock = {
-        let reg = net_registry().lock().unwrap_or_else(|e| e.into_inner());
+        let reg = lock_net();
         match reg
             .udp_sockets
             .get(&handle)
@@ -745,7 +757,7 @@ pub extern "C" fn izel_net_udp_close(handle: i32) -> i32 {
         set_io_last_status(-1);
         return -1;
     }
-    let mut reg = net_registry().lock().unwrap_or_else(|e| e.into_inner());
+    let mut reg = lock_net();
     if reg.udp_sockets.remove(&handle).is_some() {
         set_io_last_status(0);
         0
@@ -760,7 +772,7 @@ pub extern "C" fn izel_net_udp_close(handle: i32) -> i32 {
 // ============================================================================
 
 pub extern "C" fn izel_sync_atomic_new(initial: i64) -> i32 {
-    let mut reg = sync_registry().lock().unwrap_or_else(|e| e.into_inner());
+    let mut reg = lock_sync();
     {
         let r = &mut *reg;
         alloc_handle_in(
@@ -777,7 +789,7 @@ pub extern "C" fn izel_sync_atomic_load(handle: i32) -> i64 {
         return 0;
     }
     let atom = {
-        let reg = sync_registry().lock().unwrap_or_else(|e| e.into_inner());
+        let reg = lock_sync();
         reg.atomics.get(&handle).cloned()
     };
     match atom {
@@ -798,7 +810,7 @@ pub extern "C" fn izel_sync_atomic_store(handle: i32, val: i64) -> i32 {
         return -1;
     }
     let atom = {
-        let reg = sync_registry().lock().unwrap_or_else(|e| e.into_inner());
+        let reg = lock_sync();
         reg.atomics.get(&handle).cloned()
     };
     match atom {
@@ -820,7 +832,7 @@ pub extern "C" fn izel_sync_atomic_fetch_add(handle: i32, delta: i64) -> i64 {
         return 0;
     }
     let atom = {
-        let reg = sync_registry().lock().unwrap_or_else(|e| e.into_inner());
+        let reg = lock_sync();
         reg.atomics.get(&handle).cloned()
     };
     match atom {
@@ -841,7 +853,7 @@ pub extern "C" fn izel_sync_atomic_cas(handle: i32, expected: i64, desired: i64)
         return -1;
     }
     let atom = {
-        let reg = sync_registry().lock().unwrap_or_else(|e| e.into_inner());
+        let reg = lock_sync();
         reg.atomics.get(&handle).cloned()
     };
     match atom {
@@ -867,7 +879,7 @@ pub extern "C" fn izel_sync_atomic_free(handle: i32) -> i32 {
         set_io_last_status(-1);
         return -1;
     }
-    let mut reg = sync_registry().lock().unwrap_or_else(|e| e.into_inner());
+    let mut reg = lock_sync();
     if reg.atomics.remove(&handle).is_some() {
         set_io_last_status(0);
         0
@@ -878,7 +890,7 @@ pub extern "C" fn izel_sync_atomic_free(handle: i32) -> i32 {
 }
 
 pub extern "C" fn izel_sync_mutex_new(initial: i64) -> i32 {
-    let mut reg = sync_registry().lock().unwrap_or_else(|e| e.into_inner());
+    let mut reg = lock_sync();
     {
         let r = &mut *reg;
         alloc_handle_in(
@@ -895,12 +907,12 @@ pub extern "C" fn izel_sync_mutex_get(handle: i32) -> i64 {
         return 0;
     }
     let cell = {
-        let reg = sync_registry().lock().unwrap_or_else(|e| e.into_inner());
+        let reg = lock_sync();
         reg.mutexes.get(&handle).cloned()
     };
     match cell {
         Some(m) => {
-            let guard = m.lock().unwrap_or_else(|e| e.into_inner());
+            let guard = m.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
             set_io_last_status(0);
             *guard
         }
@@ -917,12 +929,12 @@ pub extern "C" fn izel_sync_mutex_set(handle: i32, val: i64) -> i32 {
         return -1;
     }
     let cell = {
-        let reg = sync_registry().lock().unwrap_or_else(|e| e.into_inner());
+        let reg = lock_sync();
         reg.mutexes.get(&handle).cloned()
     };
     match cell {
         Some(m) => {
-            let mut guard = m.lock().unwrap_or_else(|e| e.into_inner());
+            let mut guard = m.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
             *guard = val;
             set_io_last_status(0);
             0
@@ -940,12 +952,12 @@ pub extern "C" fn izel_sync_mutex_add(handle: i32, delta: i64) -> i64 {
         return 0;
     }
     let cell = {
-        let reg = sync_registry().lock().unwrap_or_else(|e| e.into_inner());
+        let reg = lock_sync();
         reg.mutexes.get(&handle).cloned()
     };
     match cell {
         Some(m) => {
-            let mut guard = m.lock().unwrap_or_else(|e| e.into_inner());
+            let mut guard = m.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
             *guard = guard.wrapping_add(delta);
             set_io_last_status(0);
             *guard
@@ -962,7 +974,7 @@ pub extern "C" fn izel_sync_mutex_free(handle: i32) -> i32 {
         set_io_last_status(-1);
         return -1;
     }
-    let mut reg = sync_registry().lock().unwrap_or_else(|e| e.into_inner());
+    let mut reg = lock_sync();
     if reg.mutexes.remove(&handle).is_some() {
         set_io_last_status(0);
         0
@@ -974,7 +986,7 @@ pub extern "C" fn izel_sync_mutex_free(handle: i32) -> i32 {
 
 pub extern "C" fn izel_sync_chan_new() -> i32 {
     let (tx, rx) = mpsc::channel();
-    let mut reg = sync_registry().lock().unwrap_or_else(|e| e.into_inner());
+    let mut reg = lock_sync();
     {
         let r = &mut *reg;
         alloc_handle_in(
@@ -991,7 +1003,7 @@ pub extern "C" fn izel_sync_chan_send(handle: i32, val: i64) -> i32 {
         return -1;
     }
     let tx = {
-        let reg = sync_registry().lock().unwrap_or_else(|e| e.into_inner());
+        let reg = lock_sync();
         reg.channels.get(&handle).map(|(tx, _)| tx.clone())
     };
     match tx {
@@ -1018,14 +1030,16 @@ pub extern "C" fn izel_sync_chan_recv(handle: i32, timeout_ms: i32) -> i64 {
         return 0;
     }
     let rx = {
-        let reg = sync_registry().lock().unwrap_or_else(|e| e.into_inner());
+        let reg = lock_sync();
         reg.channels.get(&handle).map(|(_, rx)| rx.clone())
     };
     let Some(rx_arc) = rx else {
         set_io_last_status(-1);
         return 0;
     };
-    let guard = rx_arc.lock().unwrap_or_else(|e| e.into_inner());
+    let guard = rx_arc
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
     let ms = clamp_timeout_ms(timeout_ms);
     let res = if ms == 0 {
         guard.try_recv().ok()
@@ -1049,7 +1063,7 @@ pub extern "C" fn izel_sync_chan_free(handle: i32) -> i32 {
         set_io_last_status(-1);
         return -1;
     }
-    let mut reg = sync_registry().lock().unwrap_or_else(|e| e.into_inner());
+    let mut reg = lock_sync();
     if reg.channels.remove(&handle).is_some() {
         set_io_last_status(0);
         0
@@ -1102,7 +1116,7 @@ pub extern "C" fn izel_thread_spawn_add(atomic_handle: i32, delta: i64, iteratio
         return -1;
     }
     let reserved = {
-        let mut reg = sync_registry().lock().unwrap_or_else(|e| e.into_inner());
+        let mut reg = lock_sync();
         let Some(atom_arc) = reg.atomics.get(&atomic_handle).cloned() else {
             set_io_last_status(-1);
             return -1;
@@ -1126,7 +1140,7 @@ pub extern "C" fn izel_thread_spawn_add(atomic_handle: i32, delta: i64, iteratio
             return -1;
         }
     };
-    let mut reg = sync_registry().lock().unwrap_or_else(|e| e.into_inner());
+    let mut reg = lock_sync();
     reg.threads.insert(id, join_handle);
     set_io_last_status(0);
     id
@@ -1138,7 +1152,7 @@ pub extern "C" fn izel_thread_join(handle: i32) -> i64 {
         return 0;
     }
     let join_handle = {
-        let mut reg = sync_registry().lock().unwrap_or_else(|e| e.into_inner());
+        let mut reg = lock_sync();
         reg.threads.remove(&handle)
     };
     let Some(jh) = join_handle else {
