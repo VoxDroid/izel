@@ -155,7 +155,19 @@ jobs:
                   continue
               name = item["filename"].split("/izel/izel/")[-1]
               print(f"  {mb:4d} missed branches ({sb['percent']:6.2f}%) | {ml:3d} missed lines ({sl['percent']:6.2f}%)  {name}")
+          missed_fns = [fn for fn in data.get("functions", []) if fn.get("count", 0) == 0]
+          print(f"\nMissed functions ({len(missed_fns)}):")
+          for fn in missed_fns[:40]:
+              fns = [f.split("/izel/izel/")[-1] for f in fn.get("filenames", [])]
+              print(f"  {fn.get('name', '?')}  ({', '.join(fns)})")
           PY
+
+      - name: Upload branch coverage JSON artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: branch-coverage-json
+          path: target/coverage/branch.json
+          retention-days: 1
 
   self-host-stage3:
     runs-on: ubuntu-latest

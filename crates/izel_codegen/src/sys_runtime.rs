@@ -29,6 +29,18 @@ fn clamp_timeout_ms(ms: i32) -> u64 {
     }
 }
 
+fn alloc_handle_in<V>(next_id: &mut i32, map: &mut HashMap<i32, V>, val: V) -> i32 {
+    let id = *next_id;
+    let Some(next) = id.checked_add(1) else {
+        set_io_last_status(-1);
+        return -1;
+    };
+    *next_id = next;
+    map.insert(id, val);
+    set_io_last_status(0);
+    id
+}
+
 struct NetRegistry {
     next_id: i32,
     tcp_listeners: HashMap<i32, TcpListener>,
@@ -44,12 +56,6 @@ impl NetRegistry {
             tcp_streams: HashMap::new(),
             udp_sockets: HashMap::new(),
         }
-    }
-
-    fn alloc_id(&mut self) -> Option<i32> {
-        let id = self.next_id;
-        self.next_id = self.next_id.checked_add(1)?;
-        Some(id)
     }
 }
 
@@ -338,13 +344,10 @@ pub extern "C" fn izel_net_tcp_listen(addr: *const c_char) -> i32 {
     match TcpListener::bind(&addr_str) {
         Ok(listener) => {
             let mut reg = net_registry().lock().unwrap_or_else(|e| e.into_inner());
-            let Some(id) = reg.alloc_id() else {
-                set_io_last_status(-1);
-                return -1;
-            };
-            reg.tcp_listeners.insert(id, listener);
-            set_io_last_status(0);
-            id
+            {
+                let r = &mut *reg;
+                alloc_handle_in(&mut r.next_id, &mut r.tcp_listeners, listener)
+            }
         }
         Err(err) => {
             set_io_last_status(io_status_from_error(&err));
@@ -424,13 +427,10 @@ pub extern "C" fn izel_net_tcp_accept(handle: i32, timeout_ms: i32) -> i32 {
         Ok(stream) => {
             let _ = stream.set_nonblocking(false);
             let mut reg = net_registry().lock().unwrap_or_else(|e| e.into_inner());
-            let Some(id) = reg.alloc_id() else {
-                set_io_last_status(-1);
-                return -1;
-            };
-            reg.tcp_streams.insert(id, stream);
-            set_io_last_status(0);
-            id
+            {
+                let r = &mut *reg;
+                alloc_handle_in(&mut r.next_id, &mut r.tcp_streams, stream)
+            }
         }
         Err(err) => {
             set_io_last_status(io_status_from_error(&err));
@@ -463,13 +463,10 @@ pub extern "C" fn izel_net_tcp_connect(addr: *const c_char, timeout_ms: i32) -> 
     match TcpStream::connect_timeout(&sock_addr, Duration::from_millis(ms)) {
         Ok(stream) => {
             let mut reg = net_registry().lock().unwrap_or_else(|e| e.into_inner());
-            let Some(id) = reg.alloc_id() else {
-                set_io_last_status(-1);
-                return -1;
-            };
-            reg.tcp_streams.insert(id, stream);
-            set_io_last_status(0);
-            id
+            {
+                let r = &mut *reg;
+                alloc_handle_in(&mut r.next_id, &mut r.tcp_streams, stream)
+            }
         }
         Err(err) => {
             set_io_last_status(io_status_from_error(&err));
@@ -604,13 +601,10 @@ pub extern "C" fn izel_net_udp_bind(addr: *const c_char) -> i32 {
     match UdpSocket::bind(&addr_str) {
         Ok(sock) => {
             let mut reg = net_registry().lock().unwrap_or_else(|e| e.into_inner());
-            let Some(id) = reg.alloc_id() else {
-                set_io_last_status(-1);
-                return -1;
-            };
-            reg.udp_sockets.insert(id, sock);
-            set_io_last_status(0);
-            id
+            {
+                let r = &mut *reg;
+                alloc_handle_in(&mut r.next_id, &mut r.udp_sockets, sock)
+            }
         }
         Err(err) => {
             set_io_last_status(io_status_from_error(&err));
@@ -767,13 +761,14 @@ pub extern "C" fn izel_net_udp_close(handle: i32) -> i32 {
 
 pub extern "C" fn izel_sync_atomic_new(initial: i64) -> i32 {
     let mut reg = sync_registry().lock().unwrap_or_else(|e| e.into_inner());
-    let Some(id) = reg.alloc_id() else {
-        set_io_last_status(-1);
-        return -1;
-    };
-    reg.atomics.insert(id, Arc::new(AtomicI64::new(initial)));
-    set_io_last_status(0);
-    id
+    {
+        let r = &mut *reg;
+        alloc_handle_in(
+            &mut r.next_id,
+            &mut r.atomics,
+            Arc::new(AtomicI64::new(initial)),
+        )
+    }
 }
 
 pub extern "C" fn izel_sync_atomic_load(handle: i32) -> i64 {
@@ -884,13 +879,14 @@ pub extern "C" fn izel_sync_atomic_free(handle: i32) -> i32 {
 
 pub extern "C" fn izel_sync_mutex_new(initial: i64) -> i32 {
     let mut reg = sync_registry().lock().unwrap_or_else(|e| e.into_inner());
-    let Some(id) = reg.alloc_id() else {
-        set_io_last_status(-1);
-        return -1;
-    };
-    reg.mutexes.insert(id, Arc::new(Mutex::new(initial)));
-    set_io_last_status(0);
-    id
+    {
+        let r = &mut *reg;
+        alloc_handle_in(
+            &mut r.next_id,
+            &mut r.mutexes,
+            Arc::new(Mutex::new(initial)),
+        )
+    }
 }
 
 pub extern "C" fn izel_sync_mutex_get(handle: i32) -> i64 {
@@ -979,13 +975,14 @@ pub extern "C" fn izel_sync_mutex_free(handle: i32) -> i32 {
 pub extern "C" fn izel_sync_chan_new() -> i32 {
     let (tx, rx) = mpsc::channel();
     let mut reg = sync_registry().lock().unwrap_or_else(|e| e.into_inner());
-    let Some(id) = reg.alloc_id() else {
-        set_io_last_status(-1);
-        return -1;
-    };
-    reg.channels.insert(id, (tx, Arc::new(Mutex::new(rx))));
-    set_io_last_status(0);
-    id
+    {
+        let r = &mut *reg;
+        alloc_handle_in(
+            &mut r.next_id,
+            &mut r.channels,
+            (tx, Arc::new(Mutex::new(rx))),
+        )
+    }
 }
 
 pub extern "C" fn izel_sync_chan_send(handle: i32, val: i64) -> i32 {
@@ -1727,5 +1724,16 @@ mod v0292_sys_runtime_tests {
         let u_to = izel_net_udp_recv(u1, 16, 10);
         assert!(!u_to.is_null());
         izel_net_udp_close(u1);
+    }
+
+    #[test]
+    fn test_v0301_alloc_handle_in_exhaustion() {
+        let mut map: HashMap<i32, i32> = HashMap::new();
+        let mut next = i32::MAX;
+        assert_eq!(alloc_handle_in(&mut next, &mut map, 42), -1);
+        assert!(map.is_empty());
+        let mut ok_next = 1;
+        assert_eq!(alloc_handle_in(&mut ok_next, &mut map, 99), 1);
+        assert_eq!(map.get(&1), Some(&99));
     }
 }

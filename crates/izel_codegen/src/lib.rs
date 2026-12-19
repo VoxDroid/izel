@@ -1072,6 +1072,15 @@ pub struct JitBenchOutcome {
 }
 
 /// Outcome of a single `@test` function executed via LLVM JIT.
+fn jit_test_error(name: &str, e: impl std::fmt::Display) -> JitTestOutcome {
+    JitTestOutcome {
+        name: name.to_string(),
+        passed: false,
+        exit_code: -1,
+        error: Some(format!("LLVM JIT Error: {}", e)),
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct JitTestOutcome {
     pub name: String,
@@ -6861,12 +6870,7 @@ impl<'ctx, 'a> Codegen<'ctx, 'a> {
                                 error: None,
                             }
                         }
-                        Err(e) => JitTestOutcome {
-                            name: name.clone(),
-                            passed: false,
-                            exit_code: -1,
-                            error: Some(format!("LLVM JIT Error: {}", e)),
-                        },
+                        Err(e) => jit_test_error(name, e),
                     },
                     Some(inkwell::types::BasicTypeEnum::IntType(it)) => {
                         let bw = it.get_bit_width();
@@ -6887,12 +6891,7 @@ impl<'ctx, 'a> Codegen<'ctx, 'a> {
                                         },
                                     }
                                 }
-                                Err(e) => JitTestOutcome {
-                                    name: name.clone(),
-                                    passed: false,
-                                    exit_code: -1,
-                                    error: Some(format!("LLVM JIT Error: {}", e)),
-                                },
+                                Err(e) => jit_test_error(name, e),
                             },
                             8 => match execution_engine
                                 .get_function::<unsafe extern "C" fn() -> i8>(&sym)
@@ -6906,12 +6905,7 @@ impl<'ctx, 'a> Codegen<'ctx, 'a> {
                                         error: None,
                                     }
                                 }
-                                Err(e) => JitTestOutcome {
-                                    name: name.clone(),
-                                    passed: false,
-                                    exit_code: -1,
-                                    error: Some(format!("LLVM JIT Error: {}", e)),
-                                },
+                                Err(e) => jit_test_error(name, e),
                             },
                             16 => match execution_engine
                                 .get_function::<unsafe extern "C" fn() -> i16>(&sym)
@@ -6925,12 +6919,7 @@ impl<'ctx, 'a> Codegen<'ctx, 'a> {
                                         error: None,
                                     }
                                 }
-                                Err(e) => JitTestOutcome {
-                                    name: name.clone(),
-                                    passed: false,
-                                    exit_code: -1,
-                                    error: Some(format!("LLVM JIT Error: {}", e)),
-                                },
+                                Err(e) => jit_test_error(name, e),
                             },
                             32 => match execution_engine
                                 .get_function::<unsafe extern "C" fn() -> i32>(&sym)
@@ -6944,12 +6933,7 @@ impl<'ctx, 'a> Codegen<'ctx, 'a> {
                                         error: None,
                                     }
                                 }
-                                Err(e) => JitTestOutcome {
-                                    name: name.clone(),
-                                    passed: false,
-                                    exit_code: -1,
-                                    error: Some(format!("LLVM JIT Error: {}", e)),
-                                },
+                                Err(e) => jit_test_error(name, e),
                             },
                             64 => match execution_engine
                                 .get_function::<unsafe extern "C" fn() -> i64>(&sym)
@@ -6971,12 +6955,7 @@ impl<'ctx, 'a> Codegen<'ctx, 'a> {
                                         error: None,
                                     }
                                 }
-                                Err(e) => JitTestOutcome {
-                                    name: name.clone(),
-                                    passed: false,
-                                    exit_code: -1,
-                                    error: Some(format!("LLVM JIT Error: {}", e)),
-                                },
+                                Err(e) => jit_test_error(name, e),
                             },
                             128 => match execution_engine
                                 .get_function::<unsafe extern "C" fn() -> i128>(&sym)
@@ -6998,12 +6977,7 @@ impl<'ctx, 'a> Codegen<'ctx, 'a> {
                                         error: None,
                                     }
                                 }
-                                Err(e) => JitTestOutcome {
-                                    name: name.clone(),
-                                    passed: false,
-                                    exit_code: -1,
-                                    error: Some(format!("LLVM JIT Error: {}", e)),
-                                },
+                                Err(e) => jit_test_error(name, e),
                             },
                             other => JitTestOutcome {
                                 name: name.clone(),
@@ -13084,5 +13058,16 @@ mod tests {
             assert!(!outcomes[1].passed);
             assert_eq!(outcomes[1].exit_code, 5);
         }
+    }
+
+    #[test]
+    fn test_v0301_jit_test_error_helper() {
+        let out = jit_test_error("sample_test", "symbol lookup failed");
+        assert!(!out.passed);
+        assert_eq!(out.exit_code, -1);
+        assert_eq!(
+            out.error.as_deref(),
+            Some("LLVM JIT Error: symbol lookup failed")
+        );
     }
 }
