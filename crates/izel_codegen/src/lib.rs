@@ -14643,4 +14643,103 @@ mod tests {
         assert!(mcg.gen_bin_op(BinOp::Add, sv, iv).is_err());
         assert!(mcg.gen_bin_op(BinOp::Add, iv, sv).is_err());
     }
+
+    #[test]
+    fn wave9_codegen_remaining_branches() {
+        use izel_mir::{
+            BasicBlock, BinOp, Constant, ControlFlow, Instruction, Local, LocalData, MirBody,
+            Operand, Rvalue, Terminator,
+        };
+        use izel_typeck::type_system::{PrimType, Type};
+
+        // L900-901: izel_runtime_abi_version
+        assert_eq!(izel_runtime_abi_version(), 1);
+
+        let ctx = Context::create();
+        let cg = Codegen::new(&ctx, "w9_cg", "");
+
+        // Declare vararg printf so L1602 F (!is_var_arg() == false) executes
+        let i8_ptr = ctx.i8_type().ptr_type(inkwell::AddressSpace::default());
+        let printf_ty = ctx.i32_type().fn_type(&[i8_ptr.into()], true);
+        cg.module.add_function("w9_vararg_fn", printf_ty, None);
+
+        let mut body = MirBody::new();
+        let l_bool = Local(0);
+        body.locals.push(LocalData {
+            name: "b".into(),
+            ty: Type::Prim(PrimType::Bool),
+        });
+        let l_i64 = Local(1);
+        body.locals.push(LocalData {
+            name: "n".into(),
+            ty: Type::Prim(PrimType::I64),
+        });
+        let l_phi_empty = Local(2);
+        body.locals.push(LocalData {
+            name: "pe".into(),
+            ty: Type::Prim(PrimType::I64),
+        });
+        let l_phi_unterm = Local(3);
+        body.locals.push(LocalData {
+            name: "pu".into(),
+            ty: Type::Prim(PrimType::I64),
+        });
+        let l_tuple = Local(4);
+        body.locals.push(LocalData {
+            name: "tup".into(),
+            ty: Type::Slice(Box::new(Type::Prim(PrimType::I64))),
+        });
+        let l_ptr = Local(5);
+        body.locals.push(LocalData {
+            name: "p".into(),
+            ty: Type::Prim(PrimType::Str),
+        });
+
+        let b0 = body.entry;
+        let b_unterm = body.blocks.add_node(BasicBlock {
+            instructions: vec![],
+            terminator: None,
+        });
+        let b_merge = body.blocks.add_node(BasicBlock {
+            instructions: vec![
+                // L1743-1744: empty Phi
+                Instruction::Phi(l_phi_empty, vec![]),
+                // L1241 F + L1244: Phi referencing unterminated pred b_unterm
+                Instruction::Phi(l_phi_unterm, vec![(b0, l_i64), (b_unterm, l_i64)]),
+                // L2240 T: lbw == 1 (Bool) < rbw == 64 (I64)
+                Instruction::Assign(
+                    l_i64,
+                    Rvalue::Binary(BinOp::Add, Operand::Copy(l_bool), Operand::Copy(l_i64)),
+                ),
+                // L1602 F: call vararg function
+                Instruction::Call(None, "w9_vararg_fn".into(), vec![Operand::Copy(l_ptr)]),
+                // L1533 F: __izel_shape_get_field into non-Int/non-Ptr/non-Float dest (Tuple)
+                Instruction::Call(
+                    Some(l_tuple),
+                    "__izel_shape_get_field".into(),
+                    vec![Operand::Copy(l_i64), Operand::Constant(Constant::Int(0))],
+                ),
+            ],
+            terminator: Some(Terminator::Return(Some(Operand::Copy(l_i64)))),
+        });
+        body.blocks[b0].instructions = vec![
+            Instruction::Assign(l_bool, Rvalue::Use(Operand::Constant(Constant::Bool(true)))),
+            Instruction::Assign(l_i64, Rvalue::Use(Operand::Constant(Constant::Int(5)))),
+            Instruction::Assign(
+                l_ptr,
+                Rvalue::Use(Operand::Constant(Constant::Str("hi".into()))),
+            ),
+        ];
+        body.blocks[b0].terminator = Some(Terminator::Goto(b_merge));
+        body.blocks
+            .add_edge(b0, b_merge, ControlFlow::Unconditional);
+        body.blocks
+            .add_edge(b_unterm, b_merge, ControlFlow::Unconditional);
+
+        let f = cg
+            .module
+            .add_function("w9_mir_fn", ctx.i64_type().fn_type(&[], false), None);
+        let mut mcg = MirCodegen::new(&ctx, &cg.module, &cg.builder);
+        mcg.gen_mir_body(f, &body).unwrap();
+    }
 }
