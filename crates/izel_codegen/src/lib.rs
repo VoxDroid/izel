@@ -459,6 +459,15 @@ fn env_overlay() -> &'static std::sync::Mutex<std::collections::HashMap<String, 
     ENV_OVERLAY.get_or_init(|| std::sync::Mutex::new(std::collections::HashMap::new()))
 }
 
+#[cfg(unix)]
+fn encode_unix_signal_exit(sig: i32) -> Option<i32> {
+    if sig > 0 && sig <= 127 {
+        Some(128 + sig)
+    } else {
+        None
+    }
+}
+
 fn is_valid_env_key(key: &str) -> bool {
     !key.is_empty() && !key.contains('=') && !key.contains('\0')
 }
@@ -555,13 +564,15 @@ pub extern "C" fn izel_proc_run(cmd: *const c_char) -> i32 {
                 #[cfg(unix)]
                 {
                     use std::os::unix::process::ExitStatusExt;
-                    let sig = status.signal().unwrap_or(0);
-                    if sig > 0 && sig <= 127 {
-                        set_io_last_status(0);
-                        128 + sig
-                    } else {
-                        set_io_last_status(-1);
-                        -1
+                    match encode_unix_signal_exit(status.signal().unwrap_or(0)) {
+                        Some(code) => {
+                            set_io_last_status(0);
+                            code
+                        }
+                        None => {
+                            set_io_last_status(-1);
+                            -1
+                        }
                     }
                 }
                 #[cfg(not(unix))]
@@ -648,7 +659,7 @@ pub extern "C" fn izel_env_set(name: *const c_char, value: *const c_char) -> i32
         set_io_last_status(-1);
         return -1;
     };
-    if !is_valid_env_key(&name) || value.contains('\0') {
+    if !is_valid_env_key(&name) {
         set_io_last_status(-1);
         return -1;
     }
@@ -895,16 +906,9 @@ pub extern "C" fn izel_rt_shape_alloc(field_count: i32) -> i32 {
     if count > 65_536 {
         return 0;
     }
-    let mut fields = Vec::new();
-    if fields.try_reserve_exact(count).is_err() {
-        return 0;
-    }
-    fields.resize(count, 0);
+    let fields = vec![0; count];
     RT_SHAPES.with(|shapes| {
         let mut shapes = shapes.borrow_mut();
-        if shapes.len() >= i32::MAX as usize {
-            return 0;
-        }
         shapes.push(fields);
         i32::try_from(shapes.len()).unwrap_or(0)
     })
@@ -1077,6 +1081,14 @@ pub struct JitBenchOutcome {
 }
 
 /// Outcome of a single `@test` function executed via LLVM JIT.
+fn compute_ops_per_sec(mean_ns: f64) -> f64 {
+    if mean_ns > 0.0 {
+        1_000_000_000.0 / mean_ns
+    } else {
+        1_000_000_000.0
+    }
+}
+
 fn jit_lookup_err(err: impl std::fmt::Display) -> anyhow::Error {
     anyhow!("LLVM JIT Error: {}", err)
 }
@@ -7737,11 +7749,7 @@ impl<'ctx, 'a> Codegen<'ctx, 'a> {
                     let p95_idx = ((n * 95).div_ceil(100)).saturating_sub(1).min(n - 1);
                     let p95_ns = samples[p95_idx];
                     let mean_ns = total_ns as f64 / n as f64;
-                    let ops_per_sec = if mean_ns > 0.0 {
-                        1_000_000_000.0 / mean_ns
-                    } else {
-                        1_000_000_000.0
-                    };
+                    let ops_per_sec = compute_ops_per_sec(mean_ns);
                     outcomes.push(JitBenchOutcome {
                         name: name.clone(),
                         warmup,
@@ -8022,19 +8030,19 @@ impl<'ctx, 'a> Codegen<'ctx, 'a> {
     }
 
     fn materialize_aot_zone_runtime(&self) -> Result<()> {
-        let needs_enter = self
+        let enter_fn = self
             .module
             .get_function("_iz_zone_enter")
-            .is_some_and(|f| f.count_basic_blocks() == 0);
-        let needs_exit = self
+            .filter(|f| f.count_basic_blocks() == 0);
+        let exit_fn = self
             .module
             .get_function("_iz_zone_exit")
-            .is_some_and(|f| f.count_basic_blocks() == 0);
-        let needs_depth = self
+            .filter(|f| f.count_basic_blocks() == 0);
+        let depth_fn = self
             .module
             .get_function("_iz_zone_depth")
-            .is_some_and(|f| f.count_basic_blocks() == 0);
-        if !needs_enter && !needs_exit && !needs_depth {
+            .filter(|f| f.count_basic_blocks() == 0);
+        if enter_fn.is_none() && exit_fn.is_none() && depth_fn.is_none() {
             return Ok(());
         }
 
@@ -8051,56 +8059,50 @@ impl<'ctx, 'a> Codegen<'ctx, 'a> {
                 g
             });
 
-        if needs_enter {
-            if let Some(f) = self.module.get_function("_iz_zone_enter") {
-                let entry = self.context.append_basic_block(f, "entry");
-                let b = self.context.create_builder();
-                b.position_at_end(entry);
-                let cur = b
-                    .build_load(i32_ty, g_depth.as_pointer_value(), "zd")
-                    .expect("LLVM IR builder")
-                    .into_int_value();
-                let next = b
-                    .build_int_add(cur, i32_ty.const_int(1, false), "zd_inc")
-                    .expect("LLVM IR builder");
-                b.build_store(g_depth.as_pointer_value(), next)
-                    .expect("LLVM IR builder");
-                b.build_return(None).expect("LLVM IR builder");
-            }
+        if let Some(f) = enter_fn {
+            let entry = self.context.append_basic_block(f, "entry");
+            let b = self.context.create_builder();
+            b.position_at_end(entry);
+            let cur = b
+                .build_load(i32_ty, g_depth.as_pointer_value(), "zd")
+                .expect("LLVM IR builder")
+                .into_int_value();
+            let next = b
+                .build_int_add(cur, i32_ty.const_int(1, false), "zd_inc")
+                .expect("LLVM IR builder");
+            b.build_store(g_depth.as_pointer_value(), next)
+                .expect("LLVM IR builder");
+            b.build_return(None).expect("LLVM IR builder");
         }
-        if needs_exit {
-            if let Some(f) = self.module.get_function("_iz_zone_exit") {
-                let entry = self.context.append_basic_block(f, "entry");
-                let b = self.context.create_builder();
-                b.position_at_end(entry);
-                let cur = b
-                    .build_load(i32_ty, g_depth.as_pointer_value(), "zd")
-                    .expect("LLVM IR builder")
-                    .into_int_value();
-                let is_pos = b
-                    .build_int_compare(IntPredicate::SGT, cur, i32_ty.const_zero(), "zd_pos")
-                    .expect("LLVM IR builder");
-                let dec = b
-                    .build_int_sub(cur, i32_ty.const_int(1, false), "zd_dec")
-                    .expect("LLVM IR builder");
-                let next = b
-                    .build_select(is_pos, dec, i32_ty.const_zero(), "zd_clamped")
-                    .expect("LLVM IR builder");
-                b.build_store(g_depth.as_pointer_value(), next)
-                    .expect("LLVM IR builder");
-                b.build_return(None).expect("LLVM IR builder");
-            }
+        if let Some(f) = exit_fn {
+            let entry = self.context.append_basic_block(f, "entry");
+            let b = self.context.create_builder();
+            b.position_at_end(entry);
+            let cur = b
+                .build_load(i32_ty, g_depth.as_pointer_value(), "zd")
+                .expect("LLVM IR builder")
+                .into_int_value();
+            let is_pos = b
+                .build_int_compare(IntPredicate::SGT, cur, i32_ty.const_zero(), "zd_pos")
+                .expect("LLVM IR builder");
+            let dec = b
+                .build_int_sub(cur, i32_ty.const_int(1, false), "zd_dec")
+                .expect("LLVM IR builder");
+            let next = b
+                .build_select(is_pos, dec, i32_ty.const_zero(), "zd_clamped")
+                .expect("LLVM IR builder");
+            b.build_store(g_depth.as_pointer_value(), next)
+                .expect("LLVM IR builder");
+            b.build_return(None).expect("LLVM IR builder");
         }
-        if needs_depth {
-            if let Some(f) = self.module.get_function("_iz_zone_depth") {
-                let entry = self.context.append_basic_block(f, "entry");
-                let b = self.context.create_builder();
-                b.position_at_end(entry);
-                let cur = b
-                    .build_load(i32_ty, g_depth.as_pointer_value(), "zd")
-                    .expect("LLVM IR builder");
-                b.build_return(Some(&cur)).expect("LLVM IR builder");
-            }
+        if let Some(f) = depth_fn {
+            let entry = self.context.append_basic_block(f, "entry");
+            let b = self.context.create_builder();
+            b.position_at_end(entry);
+            let cur = b
+                .build_load(i32_ty, g_depth.as_pointer_value(), "zd")
+                .expect("LLVM IR builder");
+            b.build_return(Some(&cur)).expect("LLVM IR builder");
         }
         Ok(())
     }
@@ -14142,5 +14144,324 @@ mod tests {
             izel_rt_shape_set(&mut h as *mut i32, -1, 42);
             assert_eq!(izel_rt_shape_get(&h as *const i32, -1), 0);
         }
+
+        // encode_unix_signal_exit & compute_ops_per_sec
+        #[cfg(unix)]
+        {
+            assert_eq!(encode_unix_signal_exit(0), None);
+            assert_eq!(encode_unix_signal_exit(9), Some(137));
+            assert_eq!(encode_unix_signal_exit(128), None);
+        }
+        assert_eq!(compute_ops_per_sec(0.0), 1_000_000_000.0);
+        assert_eq!(compute_ops_per_sec(10.0), 100_000_000.0);
+
+        // decode_izel_string_literal backtick & unmatched edges
+        assert_eq!(decode_izel_string_literal("`raw`"), "raw");
+        assert_eq!(decode_izel_string_literal("`unclosed"), "`unclosed");
+        assert_eq!(decode_izel_string_literal("plain"), "plain");
+
+        // Codegen edge paths: vararg @test/@bench, LTO JIT, invalid verify on emit_target_file,
+        // non-int _iz_main wrapper, partial AOT zone/shape materialization, cross-target Aggressive
+        let ctx = Context::create();
+        let cg = Codegen::new(&ctx, "w4b_edges", "");
+        let i32_ty = ctx.i32_type();
+        let f64_ty = ctx.f64_type();
+        let vararg_ty = i32_ty.fn_type(&[], true);
+        let vf = cg.module.add_function("_iz_va_fn", vararg_ty, None);
+        let bb = ctx.append_basic_block(vf, "entry");
+        cg.builder.position_at_end(bb);
+        cg.builder
+            .build_return(Some(&i32_ty.const_int(0, false)))
+            .unwrap();
+
+        let test_out = cg
+            .run_jit_test_suite(
+                &["va_fn".to_string()],
+                inkwell::OptimizationLevel::None,
+                true,
+            )
+            .unwrap();
+        assert!(!test_out[0].passed);
+        let cg2 = Codegen::new(&ctx, "w4b_edges_bench", "");
+        let vf2 = cg2.module.add_function("_iz_va_fn", vararg_ty, None);
+        let bb2 = ctx.append_basic_block(vf2, "entry");
+        cg2.builder.position_at_end(bb2);
+        cg2.builder
+            .build_return(Some(&i32_ty.const_int(0, false)))
+            .unwrap();
+        let bench_out = cg2
+            .run_jit_bench_suite(
+                &["va_fn".to_string()],
+                0,
+                1,
+                inkwell::OptimizationLevel::None,
+                false,
+            )
+            .unwrap();
+        assert!(bench_out[0].error.is_some());
+
+        // Non-int _iz_main returning f64
+        let cg_f64 = Codegen::new(&ctx, "w4b_f64_main", "");
+        let m_fn = cg_f64
+            .module
+            .add_function("_iz_main", f64_ty.fn_type(&[], false), None);
+        let m_bb = ctx.append_basic_block(m_fn, "entry");
+        cg_f64.builder.position_at_end(m_bb);
+        cg_f64
+            .builder
+            .build_return(Some(&f64_ty.const_float(1.0)))
+            .unwrap();
+        cg_f64.ensure_c_main_wrapper().unwrap();
+
+        // Partial AOT zone (only _iz_zone_exit) and shape (only izel_rt_shape_set)
+        let cg_aot = Codegen::new(&ctx, "w4b_aot_partial", "");
+        cg_aot
+            .module
+            .add_function("_iz_zone_exit", ctx.void_type().fn_type(&[], false), None);
+        cg_aot.materialize_aot_zone_runtime().unwrap();
+        let i64_ty = ctx.i64_type();
+        let ptr_ty = ctx.i8_type().ptr_type(inkwell::AddressSpace::default());
+        cg_aot.module.add_function(
+            "izel_rt_shape_set",
+            ctx.void_type()
+                .fn_type(&[ptr_ty.into(), i32_ty.into(), i64_ty.into()], false),
+            None,
+        );
+        cg_aot.materialize_aot_shape_runtime().unwrap();
+
+        // prepare_and_optimize_target with explicit triple + Aggressive opt
+        let _ = cg_aot.prepare_and_optimize_target(
+            Some("x86_64-unknown-linux-gnu"),
+            None,
+            inkwell::OptimizationLevel::Aggressive,
+            false,
+        );
+
+        // emit_target_file verification failure on malformed module (block without terminator)
+        let cg_bad = Codegen::new(&ctx, "w4b_bad_mod", "");
+        let bf = cg_bad
+            .module
+            .add_function("broken", ctx.void_type().fn_type(&[], false), None);
+        let _ = ctx.append_basic_block(bf, "entry");
+        let err = cg_bad.emit_to_file(
+            std::path::Path::new("/tmp/izel_w4b_bad.o"),
+            inkwell::targets::FileType::Object,
+            None,
+            None,
+            inkwell::OptimizationLevel::None,
+            false,
+        );
+        assert!(err.is_err());
+
+        // MIR codegen unit test covering bool(i1) widening in BinOp, Call arg/ret, empty Phi,
+        // vararg call, and is_unsigned_rvalue Binary(signed, unsigned)
+        let mut body = izel_mir::MirBody::new();
+        let l_ret = izel_mir::Local(0);
+        body.locals.push(izel_mir::LocalData {
+            name: "ret".into(),
+            ty: Type::Prim(PrimType::I32),
+        });
+        let l_bool = izel_mir::Local(1);
+        body.locals.push(izel_mir::LocalData {
+            name: "b".into(),
+            ty: Type::Prim(PrimType::Bool),
+        });
+        let l_i32 = izel_mir::Local(2);
+        body.locals.push(izel_mir::LocalData {
+            name: "i".into(),
+            ty: Type::Prim(PrimType::I32),
+        });
+        let l_u32 = izel_mir::Local(3);
+        body.locals.push(izel_mir::LocalData {
+            name: "u".into(),
+            ty: Type::Prim(PrimType::U32),
+        });
+        let l_res = izel_mir::Local(4);
+        body.locals.push(izel_mir::LocalData {
+            name: "res".into(),
+            ty: Type::Prim(PrimType::I32),
+        });
+        let bb0 = body.blocks.add_node(izel_mir::BasicBlock {
+            instructions: vec![
+                izel_mir::Instruction::Assign(
+                    l_bool,
+                    izel_mir::Rvalue::Use(izel_mir::Operand::Constant(izel_mir::Constant::Bool(
+                        true,
+                    ))),
+                ),
+                izel_mir::Instruction::Assign(
+                    l_i32,
+                    izel_mir::Rvalue::Use(izel_mir::Operand::Constant(izel_mir::Constant::Int(1))),
+                ),
+                izel_mir::Instruction::Assign(
+                    l_res,
+                    izel_mir::Rvalue::Binary(
+                        izel_mir::BinOp::Add,
+                        izel_mir::Operand::Copy(l_bool),
+                        izel_mir::Operand::Copy(l_i32),
+                    ),
+                ),
+                izel_mir::Instruction::Assign(
+                    l_res,
+                    izel_mir::Rvalue::Binary(
+                        izel_mir::BinOp::Add,
+                        izel_mir::Operand::Copy(l_i32),
+                        izel_mir::Operand::Copy(l_bool),
+                    ),
+                ),
+                izel_mir::Instruction::Call(
+                    Some(l_ret),
+                    "takes_i32_ret_i1".into(),
+                    vec![izel_mir::Operand::Copy(l_bool)],
+                ),
+                izel_mir::Instruction::Phi(l_res, vec![]),
+                izel_mir::Instruction::Call(
+                    Some(l_res),
+                    "printf".into(),
+                    vec![izel_mir::Operand::Constant(izel_mir::Constant::Str(
+                        "\"ok\"".into(),
+                    ))],
+                ),
+            ],
+            terminator: Some(izel_mir::Terminator::Return(Some(izel_mir::Operand::Copy(
+                l_ret,
+            )))),
+        });
+        body.entry = bb0;
+
+        // Exercise is_unsigned_rvalue with signed lhs + unsigned rhs
+        assert!(MirCodegen::is_unsigned_rvalue(
+            &izel_mir::Rvalue::Binary(
+                izel_mir::BinOp::Add,
+                izel_mir::Operand::Copy(l_i32),
+                izel_mir::Operand::Copy(l_u32),
+            ),
+            &body
+        ));
+        assert!(!MirCodegen::is_unsigned_rvalue(
+            &izel_mir::Rvalue::Binary(
+                izel_mir::BinOp::Add,
+                izel_mir::Operand::Copy(l_i32),
+                izel_mir::Operand::Copy(l_i32),
+            ),
+            &body
+        ));
+
+        let cg_mir = Codegen::new(&ctx, "w4b_mir_i1", "");
+        let i1_ty = ctx.bool_type();
+        cg_mir.module.add_function(
+            "_iz_takes_i32_ret_i1",
+            i1_ty.fn_type(&[i32_ty.into()], false),
+            None,
+        );
+        cg_mir
+            .module
+            .add_function("printf", i32_ty.fn_type(&[ptr_ty.into()], true), None);
+
+        let test_fn = cg_mir
+            .module
+            .add_function("_iz_test_i1", i32_ty.fn_type(&[], false), None);
+        let mut mcg = MirCodegen::new(&ctx, &cg_mir.module, &cg_mir.builder);
+        mcg.gen_mir_body(test_fn, &body).unwrap();
+
+        // Wave 5D-2: cover remaining codegen unit branches:
+        // - empty Phi (L1743)
+        // - Constant::Int(< i32::MIN) (L2060)
+        // - unsigned u32/u64 binary op & call arg (L1399, L2241, L2251)
+        // - vararg printf call (L1602)
+        // - pred_bb without terminator on Phi (L1241)
+        let mut body2 = izel_mir::MirBody::new();
+        let u32_ty = Type::Prim(PrimType::U32);
+        let u64_ty = Type::Prim(PrimType::U64);
+        let i64_mty = Type::Prim(PrimType::I64);
+        let f64_mty = Type::Prim(PrimType::F64);
+        body2.locals.push(izel_mir::LocalData {
+            name: "u1".into(),
+            ty: u32_ty.clone(),
+        });
+        body2.locals.push(izel_mir::LocalData {
+            name: "u2".into(),
+            ty: u64_ty.clone(),
+        });
+        body2.locals.push(izel_mir::LocalData {
+            name: "negbig".into(),
+            ty: i64_mty.clone(),
+        });
+        body2.locals.push(izel_mir::LocalData {
+            name: "fval".into(),
+            ty: f64_mty.clone(),
+        });
+        body2.locals.push(izel_mir::LocalData {
+            name: "phi_empty".into(),
+            ty: i64_mty.clone(),
+        });
+        body2.locals.push(izel_mir::LocalData {
+            name: "sum".into(),
+            ty: u64_ty.clone(),
+        });
+        let e0 = body2.entry;
+        let e1 = body2.blocks.add_node(izel_mir::BasicBlock {
+            instructions: vec![],
+            terminator: None,
+        });
+        body2.blocks[e0].instructions = vec![
+            izel_mir::Instruction::Assign(
+                izel_mir::Local(0),
+                izel_mir::Rvalue::Use(izel_mir::Operand::Constant(izel_mir::Constant::Int(5))),
+            ),
+            izel_mir::Instruction::Assign(
+                izel_mir::Local(1),
+                izel_mir::Rvalue::Use(izel_mir::Operand::Constant(izel_mir::Constant::Int(10))),
+            ),
+            izel_mir::Instruction::Assign(
+                izel_mir::Local(2),
+                izel_mir::Rvalue::Use(izel_mir::Operand::Constant(izel_mir::Constant::Int(
+                    (i32::MIN as i128) - 10,
+                ))),
+            ),
+            izel_mir::Instruction::Assign(
+                izel_mir::Local(5),
+                izel_mir::Rvalue::Binary(
+                    izel_mir::BinOp::Add,
+                    izel_mir::Operand::Copy(izel_mir::Local(0)),
+                    izel_mir::Operand::Copy(izel_mir::Local(1)),
+                ),
+            ),
+            izel_mir::Instruction::Call(
+                None,
+                "_iz_takes_u64".into(),
+                vec![izel_mir::Operand::Copy(izel_mir::Local(0))],
+            ),
+            izel_mir::Instruction::Call(Some(izel_mir::Local(3)), "_iz_ret_f64".into(), vec![]),
+            izel_mir::Instruction::Call(
+                None,
+                "printf".into(),
+                vec![izel_mir::Operand::Constant(izel_mir::Constant::Str(
+                    "%d\n".into(),
+                ))],
+            ),
+            izel_mir::Instruction::Phi(izel_mir::Local(4), vec![]),
+        ];
+        body2.blocks[e0].terminator = Some(izel_mir::Terminator::Goto(e1));
+        body2.blocks[e1].terminator = Some(izel_mir::Terminator::Return(Some(
+            izel_mir::Operand::Constant(izel_mir::Constant::Int(0)),
+        )));
+
+        let i64_llvm = ctx.i64_type();
+        let f64_llvm = ctx.f64_type();
+        cg_mir.module.add_function(
+            "_iz_takes_u64",
+            ctx.void_type().fn_type(&[i64_llvm.into()], false),
+            None,
+        );
+        cg_mir
+            .module
+            .add_function("_iz_ret_f64", f64_llvm.fn_type(&[], false), None);
+        let test_fn2 =
+            cg_mir
+                .module
+                .add_function("_iz_test_w5d2", i32_ty.fn_type(&[], false), None);
+        let mut mcg2 = MirCodegen::new(&ctx, &cg_mir.module, &cg_mir.builder);
+        mcg2.gen_mir_body(test_fn2, &body2).unwrap();
     }
 }

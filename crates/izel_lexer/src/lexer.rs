@@ -481,3 +481,35 @@ fn is_ident_start(c: char) -> bool {
 fn is_ident_continue(c: char) -> bool {
     c.is_alphanumeric() || c == '_'
 }
+
+#[cfg(test)]
+#[cfg_attr(coverage_nightly, coverage(off))]
+mod v0302_lexer_tests {
+    use super::*;
+    use crate::cursor::Cursor;
+
+    #[test]
+    fn test_v0302_lexer_unit_100_percent_coverage() {
+        // L222 (raw string r"..."), L375 (unterminated string hitting EOF), L432 (extra trailing # in raw string r#"a"##)
+        for src in [
+            "r\"hello\"",
+            "r#\"hi\"##",
+            "r#\"unterminated",
+            "\"unterminated",
+            "/~ unterminated block comment",
+            "r",
+        ] {
+            let mut l = Lexer::new(src, SourceId(0));
+            loop {
+                let t = l.next_token();
+                if t.kind == TokenKind::Eof {
+                    break;
+                }
+            }
+        }
+        // cursor.rs L48: eat_while hitting is_eof() while pred still returns true
+        let mut c = Cursor::new("abc");
+        c.eat_while(|_| true);
+        assert!(c.is_eof());
+    }
+}

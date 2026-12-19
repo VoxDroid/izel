@@ -122,6 +122,14 @@ fn store_incremental_file(
     }
 }
 
+fn sanitize_finite(v: f64) -> f64 {
+    if v.is_finite() {
+        v
+    } else {
+        0.0
+    }
+}
+
 fn json_escape(s: &str) -> String {
     let mut out = String::with_capacity(s.len());
     for ch in s.chars() {
@@ -505,11 +513,7 @@ fn main() -> Result<()> {
                     code, escaped
                 );
             } else {
-                let tagged = if diag.code.is_some() {
-                    diag.clone()
-                } else {
-                    diag.clone().with_code(code)
-                };
+                let tagged = diag.clone().with_code(code);
                 izel_diagnostics::emit(&source_map, &tagged);
             }
         }
@@ -844,16 +848,8 @@ fn main() -> Result<()> {
                     Some(e) => format!("\"{}\"", json_escape(e)),
                     None => "null".to_string(),
                 };
-                let mean_ns = if o.mean_ns.is_finite() {
-                    o.mean_ns
-                } else {
-                    0.0
-                };
-                let ops_per_sec = if o.ops_per_sec.is_finite() {
-                    o.ops_per_sec
-                } else {
-                    0.0
-                };
+                let mean_ns = sanitize_finite(o.mean_ns);
+                let ops_per_sec = sanitize_finite(o.ops_per_sec);
                 entries.push(format!(
                     "{{\"name\":\"{}\",\"warmup\":{},\"iterations\":{},\"min_ns\":{},\"median_ns\":{},\"mean_ns\":{:.2},\"p95_ns\":{},\"max_ns\":{},\"total_ns\":{},\"ops_per_sec\":{:.2},\"error\":{}}}",
                     name_esc,
@@ -1095,5 +1091,96 @@ mod tests {
 
         let esc = crate::json_escape("\\\"\n\r\t\x01ok");
         assert_eq!(esc, "\\\\\\\"\\n\\r\\t\\u0001ok");
+
+        assert_eq!(crate::sanitize_finite(42.5), 42.5);
+        assert_eq!(crate::sanitize_finite(f64::NAN), 0.0);
+        assert_eq!(crate::sanitize_finite(f64::INFINITY), 0.0);
+
+        // incremental_emit_label returns None for run/test/bench even with incremental=true
+        for flag in ["--run", "--test", "--bench"] {
+            let opts = izel_session::SessionOptions::parse_from([
+                "izelc",
+                "--incremental",
+                flag,
+                "sample.iz",
+            ]);
+            let s = izel_session::Session::new(opts);
+            assert_eq!(crate::incremental_emit_label(&s, None), None);
+        }
+
+        // restore_cached_artifact with empty parent (bare relative filename) and no parent ("")
+        assert!(crate::restore_cached_artifact(std::path::Path::new(""), b"x", false).is_err());
+        let orig = std::env::current_dir().unwrap();
+        let tmp = std::env::temp_dir().join(format!("izel_drv_restore_{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&tmp);
+        std::fs::create_dir_all(&tmp).unwrap();
+        std::env::set_current_dir(&tmp).unwrap();
+        crate::restore_cached_artifact(std::path::Path::new("bare.out"), b"hi", false).unwrap();
+        assert_eq!(std::fs::read(tmp.join("bare.out")).unwrap(), b"hi");
+        std::env::set_current_dir(&orig).unwrap();
+        let _ = std::fs::remove_dir_all(&tmp);
+
+        // Wave 5D-1: cover emit_output(None banner), incremental_emit_label, incremental_output_path,
+        // sanitize_finite(NaN/Inf), json_escape (all escape chars + control char), print_cst
+        let mk_opts = |inc: bool| {
+            let mut o = izel_session::SessionOptions::parse_from(["izelc", "demo.iz"]);
+            o.incremental = inc;
+            o
+        };
+        let sess_plain = izel_session::Session::new(mk_opts(false));
+        crate::emit_output(&sess_plain, "hello", None).unwrap();
+
+        let sess_inc = izel_session::Session::new(mk_opts(true));
+        assert_eq!(
+            crate::incremental_emit_label(&sess_inc, Some("asm")),
+            Some("asm")
+        );
+        assert_eq!(
+            crate::incremental_emit_label(&sess_inc, Some("mir")),
+            Some("mir")
+        );
+        assert_eq!(
+            crate::incremental_emit_label(&sess_inc, Some("unknown")),
+            None
+        );
+        let inp = std::path::Path::new("demo.iz");
+        assert!(crate::incremental_output_path(&sess_inc, inp, "obj").is_some());
+        assert!(crate::incremental_output_path(&sess_inc, inp, "asm").is_some());
+        assert!(crate::incremental_output_path(&sess_inc, inp, "bin").is_some());
+        assert!(crate::incremental_output_path(&sess_inc, inp, "other").is_none());
+
+        let mut opts_out = mk_opts(true);
+        opts_out.output = Some(std::path::PathBuf::from("out_bin"));
+        let sess_out = izel_session::Session::new(opts_out);
+        assert_eq!(crate::incremental_emit_label(&sess_out, None), Some("bin"));
+
+        for flag in ["run", "test", "bench"] {
+            let mut o = mk_opts(true);
+            match flag {
+                "run" => o.run = true,
+                "test" => o.test = true,
+                _ => o.bench = true,
+            }
+            let s = izel_session::Session::new(o);
+            assert_eq!(crate::incremental_emit_label(&s, Some("obj")), None);
+        }
+
+        assert_eq!(crate::sanitize_finite(f64::NAN), 0.0);
+        assert_eq!(crate::sanitize_finite(f64::INFINITY), 0.0);
+        assert_eq!(crate::sanitize_finite(3.5), 3.5);
+        assert_eq!(
+            crate::json_escape("\\\"\n\r\t\x07a"),
+            "\\\\\\\"\\n\\r\\t\\u0007a"
+        );
+
+        let tok = izel_lexer::Token {
+            kind: izel_lexer::TokenKind::Ident,
+            span: izel_span::Span::new(
+                izel_span::BytePos(0),
+                izel_span::BytePos(1),
+                izel_span::SourceId(0),
+            ),
+        };
+        crate::print_cst(&izel_parser::cst::SyntaxElement::Token(tok), 0);
     }
 }

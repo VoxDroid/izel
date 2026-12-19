@@ -158,9 +158,9 @@ impl CfgSimplifyPass {
                 }
                 // `dst` has Phi nodes: safe only when `mid` has `bid` as its sole predecessor
                 // and `bid` is not already a direct predecessor of `dst`.
-                let mid_preds = preds.get(&mid)?;
+                let mid_single_pred = preds.get(&mid).is_some_and(|p| p.len() == 1);
                 let bid_already_pred_of_dst = preds.get(&dst).is_some_and(|p| p.contains(&bid));
-                if mid_preds.len() == 1 && mid_preds[0] == bid && !bid_already_pred_of_dst {
+                if mid_single_pred && !bid_already_pred_of_dst {
                     Some((dst, true))
                 } else {
                     None
@@ -664,5 +664,133 @@ mod tests {
 
         let pass = CfgSimplifyPass;
         assert!(pass.run(&mut body));
+    }
+
+    #[test]
+    fn test_v0302_cfg_simplify_duplicate_switch_phi_and_entry_loop() {
+        // 1) SwitchInt with duplicate arm targets and otherwise matching an arm target,
+        //    plus a Goto back to entry (covers L36, L229, L251, L255).
+        let mut body = MirBody::new();
+        body.locals.push(LocalData {
+            name: "c".to_string(),
+            ty: Type::Prim(PrimType::I64),
+        });
+        let entry = body.entry;
+        let b = body.blocks.add_node(izel_mir::BasicBlock {
+            instructions: vec![],
+            terminator: None,
+        });
+        let t = body.blocks.add_node(izel_mir::BasicBlock {
+            instructions: vec![],
+            terminator: None,
+        });
+        body.blocks[entry].instructions.push(Instruction::Assign(
+            Local(0),
+            Rvalue::Use(Operand::Constant(Constant::Int(1))),
+        ));
+        body.blocks[entry].terminator = Some(Terminator::Goto(b));
+        body.blocks[b].terminator = Some(Terminator::SwitchInt(
+            Operand::Copy(Local(0)),
+            vec![(1, t), (2, t)],
+            t,
+        ));
+        body.blocks[t].terminator = Some(Terminator::Goto(entry));
+        assert!(CfgSimplifyPass.run(&mut body));
+
+        // 2) Phi dst where mid has 2 preds (mid_single_pred == false) and where bid is already a pred of dst
+        let mut body2 = MirBody::new();
+        for name in ["x", "y"] {
+            body2.locals.push(LocalData {
+                name: name.to_string(),
+                ty: Type::Prim(PrimType::I64),
+            });
+        }
+        let e = body2.entry;
+        let mid = body2.blocks.add_node(izel_mir::BasicBlock {
+            instructions: vec![],
+            terminator: None,
+        });
+        let alt = body2.blocks.add_node(izel_mir::BasicBlock {
+            instructions: vec![],
+            terminator: None,
+        });
+        let dst = body2.blocks.add_node(izel_mir::BasicBlock {
+            instructions: vec![],
+            terminator: None,
+        });
+        body2.blocks[e].terminator = Some(Terminator::SwitchInt(
+            Operand::Copy(Local(0)),
+            vec![(1, mid), (2, alt)],
+            dst,
+        ));
+        body2.blocks[alt].terminator = Some(Terminator::Goto(mid));
+        body2.blocks[mid].terminator = Some(Terminator::Goto(dst));
+        body2.blocks[dst].instructions.push(Instruction::Phi(
+            Local(1),
+            vec![(e, Local(0)), (mid, Local(0))],
+        ));
+        body2.blocks[dst].terminator = Some(Terminator::Return(Some(Operand::Copy(Local(1)))));
+        let _ = CfgSimplifyPass.run(&mut body2);
+
+        // 3) mid has single pred e, but e is ALREADY a direct pred of dst
+        let mut body3 = MirBody::new();
+        for name in ["x", "y"] {
+            body3.locals.push(LocalData {
+                name: name.to_string(),
+                ty: Type::Prim(PrimType::I64),
+            });
+        }
+        let e3 = body3.entry;
+        let mid3 = body3.blocks.add_node(izel_mir::BasicBlock {
+            instructions: vec![],
+            terminator: None,
+        });
+        let dst3 = body3.blocks.add_node(izel_mir::BasicBlock {
+            instructions: vec![],
+            terminator: None,
+        });
+        body3.blocks[e3].terminator = Some(Terminator::SwitchInt(
+            Operand::Copy(Local(0)),
+            vec![(1, mid3)],
+            dst3,
+        ));
+        body3.blocks[mid3].terminator = Some(Terminator::Goto(dst3));
+        body3.blocks[dst3].instructions.push(Instruction::Phi(
+            Local(1),
+            vec![(e3, Local(0)), (mid3, Local(0))],
+        ));
+        body3.blocks[dst3].terminator = Some(Terminator::Return(Some(Operand::Copy(Local(1)))));
+        let _ = CfgSimplifyPass.run(&mut body3);
+    }
+
+    #[test]
+    fn wave6_cfg_simplify_duplicate_switch_targets() {
+        use izel_mir::{BasicBlock, ControlFlow, LocalData, Operand, Terminator};
+        use izel_typeck::type_system::{PrimType, Type};
+        let mut body = MirBody::new();
+        body.arg_count = 1;
+        body.locals.push(LocalData {
+            ty: Type::Prim(PrimType::I64),
+            name: String::new(),
+        });
+        let entry = body.entry;
+        let t1 = body.blocks.add_node(BasicBlock {
+            instructions: vec![],
+            terminator: Some(Terminator::Return(None)),
+        });
+        let t2 = body.blocks.add_node(BasicBlock {
+            instructions: vec![],
+            terminator: Some(Terminator::Return(None)),
+        });
+        body.blocks[entry].terminator = Some(Terminator::SwitchInt(
+            Operand::Copy(Local(0)),
+            vec![(0, t1), (1, t1), (2, t2)],
+            t1,
+        ));
+        body.blocks
+            .add_edge(entry, t1, ControlFlow::Conditional(true));
+        body.blocks
+            .add_edge(entry, t2, ControlFlow::Conditional(false));
+        let _ = CfgSimplifyPass.run(&mut body);
     }
 }

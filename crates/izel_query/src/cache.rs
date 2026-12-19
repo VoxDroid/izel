@@ -604,6 +604,75 @@ mod tests {
         assert!(bad_cache.store(&fp, "obj", b"hello").is_err());
         assert!(bad_cache.clear().is_err());
 
+        // All-true boolean fingerprint flags (L201-211)
+        let all_true = BuildFingerprintInput {
+            compiler_version: "0.30.2".to_string(),
+            emit_kind: "obj".to_string(),
+            opt_level: "O3".to_string(),
+            debug: true,
+            lto: true,
+            strip: true,
+            no_std: true,
+            check_effects: true,
+            check_contracts: true,
+            keep_witnesses: true,
+            edition: "2026".to_string(),
+            target: Some("x86_64-unknown-linux-gnu".to_string()),
+            target_cpu: Some("native".to_string()),
+            sources: BTreeMap::new(),
+        };
+        assert_eq!(all_true.compute_fingerprint().len(), 64);
+
+        // clear() on non-existent directory (L403 false branch)
+        let ghost = IncrementalCache::new(base.join("does_not_exist_at_all"));
+        assert!(ghost.clear().is_ok());
+
+        // lookup() with missing size_bytes, missing sha256, and missing artifact file (L345-348)
+        let fp2 = "deadbeef".repeat(8);
+        let meta2 = root_dir.join(format!("{fp2}.meta"));
+        fs::write(
+            &meta2,
+            format!(
+                "fingerprint={fp2}
+sha256=abcd
+"
+            ),
+        )
+        .unwrap();
+        assert!(cache.lookup(&fp2).is_none());
+        fs::write(
+            &meta2,
+            format!(
+                "fingerprint={fp2}
+size_bytes=4
+"
+            ),
+        )
+        .unwrap();
+        assert!(cache.lookup(&fp2).is_none());
+        fs::write(
+            &meta2,
+            format!(
+                "fingerprint={fp2}
+size_bytes=4
+sha256=abcd
+"
+            ),
+        )
+        .unwrap();
+        assert!(cache.lookup(&fp2).is_none());
+
+        // Wave 5C: cover missing size_bytes (L345), missing sha256 (L346), and missing artifact file (L348)
+        fs::write(&meta2, format!("fingerprint={fp2}\n")).unwrap();
+        assert!(cache.lookup(&fp2).is_none());
+        fs::write(&meta2, format!("fingerprint={fp2}\nsize_bytes=4\n")).unwrap();
+        assert!(cache.lookup(&fp2).is_none());
+        let fp3 = "deadbeef0003";
+        let _ = cache.store(fp3, "ir", b"data");
+        let art3 = base.join("artifacts").join(format!("{fp3}.art"));
+        let _ = fs::remove_file(&art3);
+        assert!(cache.lookup(fp3).is_none());
+
         let _ = fs::remove_dir_all(&base);
     }
 }

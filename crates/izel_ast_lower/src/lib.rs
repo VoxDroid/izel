@@ -583,8 +583,6 @@ impl<'a> Lowerer<'a> {
                             self.source[t.span.lo.0 as usize..t.span.hi.0 as usize].to_string(),
                         );
                         i = next; // Skip colon
-                    } else if value.is_none() {
-                        // It's probably an ident expression
                     }
                 }
                 SyntaxElement::Node(n) => {
@@ -5478,5 +5476,202 @@ forge main(p: Pt) -> i32 {
             }
             "#,
         );
+
+        // Cover struct pattern shorthand & field:pat in `branch`, weave with pointer/optional/path supertraits,
+        // impl on PathExpr, comment in named arg, default param without expr, macro/attribute/static edge CSTs.
+        let _ = lower_src(
+            r#"
+            weave W : *i64 + ?i64 {
+                forge w(self) -> i64;
+            }
+            impl a::B {
+                forge m() {}
+            }
+            forge g(x: i64 = ) -> i64 {
+                let _ = f(a /~ c ~/ : 1);
+                branch x {
+                    Point { a, b, c: 2 } => a,
+                    [..rest, last] => last,
+                    _ => 0,
+                }
+            }
+            "#,
+        );
+    }
+
+    #[test]
+    fn test_v0302_ast_lower_unit_100_percent_coverage() {
+        let lower_src = |src: &str| {
+            let mut lex = izel_lexer::Lexer::new(src, izel_span::SourceId(0));
+            let mut toks = Vec::new();
+            loop {
+                let t = lex.next_token();
+                let eof = t.kind == izel_lexer::TokenKind::Eof;
+                toks.push(t);
+                if eof {
+                    break;
+                }
+            }
+            let mut parser = izel_parser::Parser::new(toks, src.to_string());
+            let cst = parser.parse_source_file();
+            let lowerer = Lowerer::new(src);
+            lowerer.lower_module(&cst)
+        };
+        let _ = lower_src(
+            r#"
+            @invariant(x >= 0)
+            @doc("box")
+            shape Box<T> {
+                x: T,
+                y: [i32],
+            }
+
+            @requires(n > 0)
+            @ensures(result >= 0)
+            flow forge compute<T>(n: i64, arr: [i64]) -> i64 {
+                let ~a: i64 = 10;
+                a = 20;
+                a += 1;
+                a -= 1;
+                a *= 2;
+                a /= 2;
+                a %= 3;
+                let f: f64 = 3.14;
+                let c: i64 = 'a';
+                let b1 = (10 - 2) * 3 / 2 % 5;
+                let b2 = (1 & 3) | (2 ^ 4) << 1 >> 1;
+                let b3 = (1 == 1) && (1 != 2) && (1 <= 2) && (2 >= 1);
+                let u1 = -a;
+                let u2 = &a;
+                let u3 = &~a;
+                let u4 = *u2;
+                let u5 = tide a;
+                let idx = arr[0];
+                let pt = Point { x: 1, y: 2 };
+                while a > 0 {
+                    a -= 1;
+                }
+                each item in arr {
+                    a += item;
+                }
+                branch pt {
+                    Point { x, y } => x + y,
+                    Point { x: px, y: py } => px + py,
+                }
+            }
+
+            macro id(v) { v }
+            forge use_macro() -> i64 {
+                id!(42)
+            }
+            "#,
+        );
+    }
+
+    #[test]
+    fn wave6_ast_lower_remaining_branches() {
+        use izel_lexer::{Token, TokenKind};
+        use izel_parser::cst::{NodeKind, SyntaxElement, SyntaxNode};
+        use izel_span::{BytePos, SourceId, Span};
+
+        let src = "Shape a b c self x y";
+        let sp = |lo: u32, hi: u32| Span {
+            source_id: SourceId(0),
+            lo: BytePos(lo),
+            hi: BytePos(hi),
+        };
+        let tok = |kind: TokenKind, lo: u32, hi: u32| {
+            SyntaxElement::Token(Token {
+                kind,
+                span: sp(lo, hi),
+            })
+        };
+        let lowerer = Lowerer::new(src);
+
+        // Struct pattern with shorthand `a`, shorthand `b` followed by `c: _`, and trailing shorthand `a` before `}`
+        let inner_pat = SyntaxNode {
+            kind: NodeKind::Pattern,
+            children: vec![tok(TokenKind::Ident, 6, 7)],
+        };
+        let struct_pat = SyntaxNode {
+            kind: NodeKind::Pattern,
+            children: vec![
+                tok(TokenKind::Ident, 0, 5),
+                tok(TokenKind::OpenBrace, 5, 6),
+                tok(TokenKind::Ident, 6, 7),
+                tok(TokenKind::Ident, 8, 9),
+                SyntaxElement::Node(inner_pat),
+                tok(TokenKind::Ident, 10, 11),
+                tok(TokenKind::CloseBrace, 11, 12),
+            ],
+        };
+        let lowered_pat = lowerer.lower_pattern(&struct_pat);
+        assert!(matches!(lowered_pat, ast::Pattern::Struct { .. }));
+
+        // Param with `self` token (L514 T)
+        let self_param = SyntaxNode {
+            kind: NodeKind::Param,
+            children: vec![tok(TokenKind::SelfKw, 12, 16)],
+        };
+        let p = lowerer.lower_param(&self_param);
+        assert_eq!(p.name, "self");
+
+        // BindExpr with extra Ident outside `|...|` and extra Node after body (L1751 F, L1756 F)
+        let bind_node = SyntaxNode {
+            kind: NodeKind::BindExpr,
+            children: vec![
+                tok(TokenKind::Ident, 6, 7),
+                tok(TokenKind::Bar, 0, 1),
+                tok(TokenKind::Ident, 8, 9),
+                tok(TokenKind::Bar, 1, 2),
+                SyntaxElement::Node(SyntaxNode {
+                    kind: NodeKind::Literal,
+                    children: vec![],
+                }),
+                SyntaxElement::Node(SyntaxNode {
+                    kind: NodeKind::Literal,
+                    children: vec![],
+                }),
+            ],
+        };
+        let _ = lowerer.lower_expr(&bind_node);
+
+        // BranchExpr with no child nodes (L1770 F)
+        let empty_branch = SyntaxNode {
+            kind: NodeKind::BranchExpr,
+            children: vec![tok(TokenKind::Ident, 6, 7)],
+        };
+        let _ = lowerer.lower_expr(&empty_branch);
+
+        // Attribute node with nested Attributes/Attribute children (L2288 F)
+        let nested_attr = SyntaxNode {
+            kind: NodeKind::Attribute,
+            children: vec![
+                tok(TokenKind::Ident, 0, 5),
+                SyntaxElement::Node(SyntaxNode {
+                    kind: NodeKind::Attributes,
+                    children: vec![],
+                }),
+                SyntaxElement::Node(SyntaxNode {
+                    kind: NodeKind::Attribute,
+                    children: vec![],
+                }),
+            ],
+        };
+        let _ = lowerer.lower_attribute(&nested_attr);
+
+        // MacroCall with two Idents and a non-Arg Node (L2339 F, L2343 F)
+        let macro_node = SyntaxNode {
+            kind: NodeKind::MacroCall,
+            children: vec![
+                tok(TokenKind::Ident, 0, 5),
+                tok(TokenKind::Ident, 6, 7),
+                SyntaxElement::Node(SyntaxNode {
+                    kind: NodeKind::Block,
+                    children: vec![],
+                }),
+            ],
+        };
+        let _ = lowerer.lower_macro_call(&macro_node);
     }
 }

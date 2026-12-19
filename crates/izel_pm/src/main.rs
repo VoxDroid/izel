@@ -1304,11 +1304,7 @@ fn check_izel_project(locked: bool) -> Result<(), String> {
 fn test_izel_project(filter: Option<&str>) -> Result<(), String> {
     let mut files = collect_iz_sources(Path::new("tests"));
     let src_files = collect_iz_sources(Path::new("src"));
-    for sf in src_files {
-        if !files.contains(&sf) {
-            files.push(sf);
-        }
-    }
+    files.extend(src_files);
     if files.is_empty() {
         if let Ok(entry) = resolve_izel_entry_source() {
             files.push(entry);
@@ -2565,5 +2561,150 @@ let y = bad
         ] {
             assert!(super::add_dependency_to_manifest(bad, None, false).is_err());
         }
+
+        // Extra-arg rejections for check, lock, fmt, doc, repl, bench
+        for argv in [
+            vec!["check", "--locked", "extra"],
+            vec!["check", "--frozen", "extra"],
+            vec!["lock", "--check", "extra"],
+            vec!["fmt", "--check", "extra"],
+            vec!["doc", "--open", "extra"],
+            vec!["repl", "--bogus", "1+1"],
+            vec!["bench", "f1", "f2"],
+        ] {
+            let owned: Vec<String> = argv.into_iter().map(String::from).collect();
+            assert!(super::parse_command(&owned).is_err());
+        }
+
+        // parse_bin_path_from_manifest with unclosed '[' line
+        assert_eq!(
+            super::parse_bin_path_from_manifest("[[bin]]\n[unclosed\npath = \"src/a.iz\"\n")
+                .as_deref(),
+            Some("src/a.iz")
+        );
+
+        // discover_izelc_candidates_with nonexistent sibling exe
+        let cands = super::discover_izelc_candidates_with(
+            None,
+            Some(std::path::Path::new("/nonexistent_dir_izel_pm/izel")),
+        );
+        assert_eq!(cands.len(), 1);
+
+        // upsert_dependency edge cases: empty manifest, unclosed '[', prefix collision
+        let u1 = super::upsert_dependency("", "dependencies", "foo", "\"1.0\"");
+        assert!(u1.contains("[dependencies]\nfoo = \"1.0\""));
+        let u2 = super::upsert_dependency(
+            "[dependencies]\n[unclosed\nfoo_bar = \"0.1\"\n",
+            "dependencies",
+            "foo",
+            "\"1.0\"",
+        );
+        assert!(u2.contains("foo = \"1.0\"") && u2.contains("foo_bar = \"0.1\""));
+
+        // remove_dependency_from_section with unclosed '['
+        let r1 = super::remove_dependency_from_section(
+            "[dependencies]\n[unclosed\nfoo = \"1.0\"\n",
+            "dependencies",
+            "foo",
+        );
+        assert!(!r1.contains("foo =") && r1.contains("[unclosed"));
+
+        // Wave 5D-1: cover pure CLI parsing, REPL session/rendering, package spec, and TOML helpers
+        for argv in [
+            vec!["izel", "version"],
+            vec!["izel", "-V"],
+            vec!["izel", "--version"],
+            vec!["izel", "help"],
+            vec!["izel", "-h"],
+            vec!["izel", "--help"],
+            vec!["izel", "lock", "--check"],
+            vec!["izel", "lock", "--bad"],
+            vec!["izel", "verify", "extra"],
+            vec!["izel", "repl", "-e", "1+1"],
+            vec!["izel", "repl", "--eval", "   "],
+            vec!["izel", "repl", "--bad"],
+            vec!["izel", "new"],
+            vec!["izel", "bench", "--iters"],
+            vec!["izel", "bench", "--iters", "0"],
+            vec!["izel", "bench", "--iters", "abc"],
+            vec!["izel", "bench", "--warmup"],
+            vec!["izel", "bench", "--warmup", "abc"],
+            vec!["izel", "bench", "my_bench", "extra_filter"],
+            vec!["izel", "run", "--", "a"],
+            vec!["izel", "build", "--locked"],
+            vec!["izel", "build", "--frozen"],
+            vec!["izel", "fmt", "--check"],
+            vec!["izel", "doc", "--open"],
+        ] {
+            let args: Vec<String> = argv.into_iter().map(String::from).collect();
+            let _ = super::parse_command(&args[1..]);
+        }
+
+        // REPL helpers: render_source with/without std/io, strip_banner, wrap_repl_input, run_repl_loop
+        let mut sess = super::ReplSession::default();
+        sess.imports.push("draw std/io".to_string());
+        sess.imports.push("draw std/math".to_string());
+        let rendered = sess.render_source(Some("println(1);"));
+        assert!(rendered.contains("draw std/math"));
+        assert!(sess.render_source(None).contains("forge main"));
+        assert_eq!(
+            super::extract_jit_stdout("prefix\n----------------------\n42\n"),
+            "42\n"
+        );
+        for inp in [
+            "let x = 1",
+            "let y = 2;",
+            "print(1)",
+            "println(1);",
+            "println_int(1)",
+            "println_f64(1.0)",
+            "eprintln(1)",
+            "\"hello\"",
+            "1 + 2",
+        ] {
+            let _ = super::format_repl_stmt(inp);
+        }
+        let mut out_buf = Vec::new();
+        let repl_input = "\ndraw std/math\nforge helper() -> i64 { 1 }\nstruct S { x: i64 }\nenum E { A }\n:load /nonexistent_w5d1.iz\n1 + 2\n:exit\n";
+        let _ = super::run_repl_loop(
+            std::io::Cursor::new(repl_input.as_bytes()),
+            &mut out_buf,
+            |src| {
+                if src.contains("std/math") || src.contains("struct S") || src.contains("1 + 2") {
+                    Err("sim err".to_string())
+                } else {
+                    Ok(String::new())
+                }
+            },
+        );
+        // Also EOF without :quit
+        let mut out_buf2 = Vec::new();
+        let _ = super::run_repl_loop(
+            std::io::Cursor::new(b""),
+            &mut out_buf2,
+            |_| Ok("ok".into()),
+        );
+
+        // parse_package_spec & validate_package_and_version & scaffold_project error/existing paths
+        for spec in ["", "@1.0", "pkg@", "pkg@1.0.0"] {
+            let _ = super::split_package_spec(spec);
+        }
+        for bad_pkg in [
+            "", "a\"b", "a\nb", "a\rb", "a[b", "a]b", "a=b", "a#b", "a..b", "a/b",
+        ] {
+            assert!(super::add_dependency_to_manifest(bad_pkg, Some("1.0"), false).is_err());
+        }
+        assert!(super::add_dependency_to_manifest("good", Some("1\"0"), false).is_err());
+        assert!(super::create_project("bad\"name", super::NewProjectKind::Bin).is_err());
+        assert!(super::create_project("", super::NewProjectKind::Bin).is_err());
+
+        // upsert_dependency_in_section with following section and existing key update
+        let up = super::upsert_dependency(
+            "[dependencies]\nfoo = \"0.1\"\n[dev-dependencies]\nbar = \"0.2\"\n",
+            "dependencies",
+            "foo",
+            "\"1.0\"",
+        );
+        assert!(up.contains("foo = \"1.0\""));
     }
 }

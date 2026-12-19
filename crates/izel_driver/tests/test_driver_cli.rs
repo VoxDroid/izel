@@ -1249,3 +1249,60 @@ fn test_v0292_driver_bare_debug_path_and_bench_test_non_forge_items() {
 
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn cli_quiet_run_flags_and_cross_target_bench_guard() {
+    let dir = std::env::temp_dir().join(format!("izel_cli_cov_w4a_{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+
+    let helper = dir.join("helper_mod.iz");
+    std::fs::write(
+        &helper,
+        "forge answer() -> i32 { return 7; }
+",
+    )
+    .unwrap();
+
+    let main_iz = dir.join("main.iz");
+    std::fs::write(
+        &main_iz,
+        "draw helper_mod;
+forge main() -> i32 { return helper_mod::answer(); }
+",
+    )
+    .unwrap();
+
+    // --run with loaded module (quiet_logs == true during loaded module HIR lowering)
+    let out = std::process::Command::new(env!("CARGO_BIN_EXE_izelc"))
+        .arg(&main_iz)
+        .arg("--run")
+        .output()
+        .unwrap();
+    assert!(out.status.success());
+
+    // --no-std --run and --check-effects --run (quiet_logs == true)
+    let simple = dir.join("simple.iz");
+    std::fs::write(
+        &simple,
+        "forge main() -> i32 { return 0; }
+",
+    )
+    .unwrap();
+    let out_nostd = std::process::Command::new(env!("CARGO_BIN_EXE_izelc"))
+        .arg(&simple)
+        .args(["--no-std", "--check-effects", "--run"])
+        .output()
+        .unwrap();
+    assert!(out_nostd.status.success());
+
+    // --target + --bench rejection
+    let out_bench = std::process::Command::new(env!("CARGO_BIN_EXE_izelc"))
+        .arg(&simple)
+        .args(["--target", "x86_64-unknown-linux-gnu", "--bench"])
+        .output()
+        .unwrap();
+    assert!(!out_bench.status.success());
+
+    let _ = std::fs::remove_dir_all(&dir);
+}

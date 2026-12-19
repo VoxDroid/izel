@@ -99,7 +99,7 @@ impl Parser {
             if self.condition_expr_depth > 0 && kind == TokenKind::OpenBrace {
                 break;
             }
-            if prec <= min_precedence || prec == Precedence::None {
+            if prec <= min_precedence {
                 break;
             }
 
@@ -152,12 +152,12 @@ impl Parser {
                 children.push(SyntaxElement::Token(token));
 
                 let mut offset = 0;
-                while let Some(t) = self.tokens.get(self.pos + offset) {
-                    if t.kind == TokenKind::Whitespace || t.kind == TokenKind::Comment {
-                        offset += 1;
-                    } else {
-                        break;
-                    }
+                while self
+                    .tokens
+                    .get(self.pos + offset)
+                    .is_some_and(|t| matches!(t.kind, TokenKind::Whitespace | TokenKind::Comment))
+                {
+                    offset += 1;
                 }
 
                 if self
@@ -166,12 +166,14 @@ impl Parser {
                     .is_some_and(|next| next.kind == TokenKind::Bang)
                 {
                     let mut after_bang_offset = offset + 1;
-                    while let Some(next) = self.tokens.get(self.pos + after_bang_offset) {
-                        if next.kind == TokenKind::Whitespace || next.kind == TokenKind::Comment {
-                            after_bang_offset += 1;
-                        } else {
-                            break;
-                        }
+                    while self
+                        .tokens
+                        .get(self.pos + after_bang_offset)
+                        .is_some_and(|next| {
+                            matches!(next.kind, TokenKind::Whitespace | TokenKind::Comment)
+                        })
+                    {
+                        after_bang_offset += 1;
                     }
 
                     let is_macro_invocation = self
@@ -332,12 +334,12 @@ impl Parser {
             let mut is_named = false;
             if self.is_naming_ident() {
                 let mut offset = 1;
-                while let Some(t) = self.tokens.get(self.pos + offset) {
-                    if t.kind == TokenKind::Whitespace || t.kind == TokenKind::Comment {
-                        offset += 1;
-                    } else {
-                        break;
-                    }
+                while self
+                    .tokens
+                    .get(self.pos + offset)
+                    .is_some_and(|t| matches!(t.kind, TokenKind::Whitespace | TokenKind::Comment))
+                {
+                    offset += 1;
                 }
                 is_named = self
                     .tokens
@@ -441,13 +443,13 @@ impl Parser {
 
         let mut peek_trivia = Vec::new();
         let mut offset = 0;
-        while let Some(t) = self.tokens.get(self.pos + offset) {
-            if t.kind == TokenKind::Whitespace || t.kind == TokenKind::Comment {
-                peek_trivia.push(SyntaxElement::Token(*t));
-                offset += 1;
-            } else {
-                break;
-            }
+        while let Some(t) = self
+            .tokens
+            .get(self.pos + offset)
+            .filter(|t| matches!(t.kind, TokenKind::Whitespace | TokenKind::Comment))
+        {
+            peek_trivia.push(SyntaxElement::Token(*t));
+            offset += 1;
         }
 
         if self

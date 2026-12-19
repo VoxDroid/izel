@@ -500,5 +500,24 @@ misc = { foo = "bar" }
         assert!(extract_git_from_dep(r#"{ git = "unterminated }"#).is_none());
         assert!(extract_git_from_dep(r#"{ git = "https://example.com/has space.git" }"#).is_none());
         assert!(extract_git_from_dep(r#"{ git = 'https://example.com/single.git' }"#).is_some());
+        // Single-quoted strings with backslashes (q != '"')
+        assert!(extract_git_from_dep(r#"{ git = 'https://example.com/a\b.git' }"#).is_some());
+        assert_eq!(
+            super::extract_path_from_dep(r#"{ path = 'sub\dir' }"#).as_deref(),
+            Some(r#"sub\dir"#)
+        );
+        // Key directly followed by '=' (no whitespace) and '#' inside quotes
+        let parsed =
+            parse_manifest("[package]\nname=\"demo#1\"\nversion=\"0.1.0\" # trailing comment\n")
+                .unwrap();
+        assert_eq!(parsed.package.name, "demo#1");
+        assert_eq!(parsed.package.version, "0.1.0");
+    }
+
+    #[test]
+    fn test_v0302_manifest_empty_and_inline() {
+        let m = parse_manifest("").unwrap();
+        assert!(m.package.name.is_empty());
+        let _ = parse_manifest("[dependencies]\na = \"{unclosed\"\n");
     }
 }

@@ -400,4 +400,58 @@ mod tests {
 
         assert!(formatter.output.is_empty());
     }
+
+    #[test]
+    fn formatter_covers_whitespace_indent_push_space_and_control_flow_in_block() {
+        let mut f = Formatter::new("");
+        f.indent();
+        // needs_indent == true && s.trim().is_empty() == true (L61 false branch)
+        f.push_str("   ");
+        // output ends with newline so push_space is a no-op (L92 false branch)
+        f.push_newline();
+        let after_nl = f.output.clone();
+        f.push_space();
+        assert_eq!(f.output, after_nl);
+
+        // Block containing GivenExpr, WhileExpr, LoopExpr (L144-146)
+        let src = r#"forge demo(x: i64) -> i64 {
+given x > 0 { give 1 }
+while x > 1 { break }
+loop { break }
+give 0
+}"#;
+        let out = crate::format_source(src);
+        assert!(out.contains("given"));
+        assert!(out.contains("while"));
+        assert!(out.contains("loop"));
+
+        // Wave 5C: cover SourceFile multi-items + trivia (L102-104), Effect (L155-157),
+        // Field/Variant/LetStmt/Param/GenericParam (L165-166), and Block vs non-Block (L141-146)
+        let src2 = r#"// leading comment
+shape Pair<T> { a: T, b: i64 }
+choice Opt { Some(i64), None }
+forge first(x: i64) -> i64 !io {
+    let y = x;
+    y + 1;
+    given y > 0 { give y; }
+    while y > 1 { break; }
+    loop { break; }
+    give 0
+}
+forge second() -> i64 { 2 }
+"#;
+        let out2 = crate::format_source(src2);
+        assert!(out2.contains("forge first"));
+        assert!(out2.contains("forge second"));
+        assert!(out2.contains("!io"));
+    }
+
+    #[test]
+    fn wave6_formatter_control_flow_stmt_newlines() {
+        let src = "forge f(x: i64) -> i64 { given x > 0 { 1 } else { 2 } while x > 0 { break; } loop { break; } 0 }";
+        let out = crate::format_source(src);
+        assert!(out.contains("given"));
+        assert!(out.contains("while"));
+        assert!(out.contains("loop"));
+    }
 }

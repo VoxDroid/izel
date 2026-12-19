@@ -770,5 +770,126 @@ mod v0292_resolve_tests {
             children: vec![],
         };
         resolver.resolve_node(&synthetic_each, src);
+
+        // Cover impl resolving known type (L270), empty branch (L378), let pattern node (L455-457, L488),
+        // param with extra ident token (L556), and ward with non-ident token (L577).
+        let extra_src = r#"
+            form Boxed { v: i64 }
+            impl Boxed {
+                forge get(self: &Boxed) -> i64 { give 0; }
+            }
+            forge f(x: i64) -> i64 {
+                let (a, b) = (1, 2);
+                branch x {}
+                give a + b;
+            }
+        "#;
+        let cst2 = parse_cst(extra_src);
+        let mut res2 = Resolver::new(None);
+        res2.resolve_node(&cst2, extra_src);
+
+        // Synthetic nodes to hit remaining resolver guard branches cleanly
+        let tok = |kind, start, end| {
+            SyntaxElement::Token(izel_lexer::Token {
+                kind,
+                span: izel_span::Span::new(
+                    izel_span::BytePos(start),
+                    izel_span::BytePos(end),
+                    izel_span::SourceId(0),
+                ),
+            })
+        };
+        let let_ident_node = SyntaxNode {
+            kind: NodeKind::LetStmt,
+            children: vec![
+                tok(TokenKind::Let, 0, 3),
+                SyntaxElement::Node(SyntaxNode {
+                    kind: NodeKind::Ident,
+                    children: vec![tok(TokenKind::Ident, 4, 5)],
+                }),
+            ],
+        };
+        res2.resolve_node(&let_ident_node, "let a");
+        let let_identifier_node = SyntaxNode {
+            kind: NodeKind::LetStmt,
+            children: vec![
+                tok(TokenKind::Let, 0, 3),
+                SyntaxElement::Node(SyntaxNode {
+                    kind: NodeKind::Identifier,
+                    children: vec![tok(TokenKind::Ident, 4, 5)],
+                }),
+            ],
+        };
+        res2.resolve_node(&let_identifier_node, "let a");
+        let let_no_binding = SyntaxNode {
+            kind: NodeKind::LetStmt,
+            children: vec![tok(TokenKind::Let, 0, 3), tok(TokenKind::Semicolon, 3, 4)],
+        };
+        res2.resolve_node(&let_no_binding, "let;");
+        let param_two_idents = SyntaxNode {
+            kind: NodeKind::Param,
+            children: vec![tok(TokenKind::Ident, 0, 1), tok(TokenKind::Ident, 2, 3)],
+        };
+        res2.resolve_node(&param_two_idents, "a b");
+        let ward_non_ident = SyntaxNode {
+            kind: NodeKind::WardDecl,
+            children: vec![tok(TokenKind::Ward, 0, 4), tok(TokenKind::Semicolon, 4, 5)],
+        };
+        res2.resolve_node(&ward_non_ident, "ward;");
+
+        // Wave 5C: cover circular load (L167-168), unreadable/invalid-UTF8 file (L174-176),
+        // existing symbol resolution (L270-271), EachExpr multi-body & empty (L413, L420, L424)
+        let tmp = std::env::temp_dir().join(format!("izel_res_w5c_{}", std::process::id()));
+        let _ = std::fs::create_dir_all(&tmp);
+        let a_path = tmp.join("cyc_a.iz");
+        let b_path = tmp.join("cyc_b.iz");
+        let bad_path = tmp.join("bad_utf8.iz");
+        std::fs::write(&a_path, "draw cyc_b;\nforge fa() -> i64 { 1 }\n").unwrap();
+        std::fs::write(&b_path, "draw cyc_a;\nforge fb() -> i64 { 2 }\n").unwrap();
+        std::fs::write(&bad_path, [0xFFu8, 0xFE, 0xFD]).unwrap();
+        let mut r_fs = Resolver::new(Some(tmp.clone()));
+        let _ = r_fs.load_module("cyc_a");
+        let _ = r_fs.load_module("bad_utf8");
+        let _ = std::fs::remove_dir_all(&tmp);
+
+        // Existing symbol resolution inside Ident node (L270-271) + EachExpr multi-body & empty (L413, L420, L424)
+        let mut r_sym = Resolver::new(None);
+        r_sym.current_scope.define(
+            "x".into(),
+            Span::new(izel_span::BytePos(0), izel_span::BytePos(1), SourceId(0)),
+            DefId(1),
+        );
+        let id_node = SyntaxNode {
+            kind: NodeKind::Ident,
+            children: vec![tok(TokenKind::Ident, 0, 1)],
+        };
+        r_sym.resolve_node(&id_node, "x");
+
+        let each_multi = SyntaxNode {
+            kind: NodeKind::EachExpr,
+            children: vec![
+                tok(TokenKind::Each, 0, 4),
+                tok(TokenKind::Ident, 5, 6),
+                tok(TokenKind::In, 7, 9),
+                SyntaxElement::Node(SyntaxNode {
+                    kind: NodeKind::Ident,
+                    children: vec![tok(TokenKind::Ident, 10, 11)],
+                }),
+                SyntaxElement::Node(SyntaxNode {
+                    kind: NodeKind::Block,
+                    children: vec![],
+                }),
+                SyntaxElement::Node(SyntaxNode {
+                    kind: NodeKind::Block,
+                    children: vec![],
+                }),
+            ],
+        };
+        r_sym.resolve_node(&each_multi, "each i in x {} {}");
+        let each_empty = SyntaxNode {
+            kind: NodeKind::EachExpr,
+            children: vec![tok(TokenKind::Each, 0, 4), tok(TokenKind::In, 5, 7)],
+        };
+        r_sym.resolve_node(&each_empty, "each in");
     }
 }

@@ -179,5 +179,32 @@ mod v0291_tests {
         assert!(
             AlgebraicSimplifyPass::simplify_rvalue(&rv, Some(64), false, &body.locals).is_none()
         );
+        // Out-of-bounds local in operand_int_info
+        assert_eq!(
+            AlgebraicSimplifyPass::operand_int_info(&Operand::Copy(Local(99)), &body.locals),
+            None
+        );
+        // Non-integer local in operand_int_info
+        body.locals.push(LocalData {
+            name: "flag".to_string(),
+            ty: Type::Prim(PrimType::Bool),
+        });
+        assert_eq!(
+            AlgebraicSimplifyPass::operand_int_info(&Operand::Copy(Local(1)), &body.locals),
+            None
+        );
+        // Constant * 2 hits operand_int_info None in Mul strength-reduction arm
+        let rv_const_mul = Rvalue::Binary(
+            BinOp::Mul,
+            Operand::Constant(Constant::Int(3)),
+            Operand::Constant(Constant::Int(2)),
+        );
+        assert!(AlgebraicSimplifyPass::simplify_rvalue(
+            &rv_const_mul,
+            Some(64),
+            false,
+            &body.locals
+        )
+        .is_none());
     }
 }

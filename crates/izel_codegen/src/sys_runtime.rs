@@ -151,38 +151,22 @@ fn is_safe_remove_dir_target(p: &str) -> bool {
         return false;
     }
     let path = Path::new(p);
-    let mut has_normal = false;
-    for comp in path.components() {
-        match comp {
-            std::path::Component::ParentDir => return false,
-            std::path::Component::Normal(_) => has_normal = true,
-            _ => {}
-        }
-    }
-    if !has_normal {
+    if path
+        .components()
+        .any(|comp| matches!(comp, std::path::Component::ParentDir))
+    {
         return false;
     }
     // Strip trailing separators to inspect the top-level entry itself (prevents "link/" traversal)
     let no_trail = p.trim_end_matches(['/', '\\']);
-    if no_trail.is_empty() {
-        return false;
-    }
     if let Ok(meta) = std::fs::symlink_metadata(no_trail) {
         if meta.file_type().is_symlink() {
             return false;
         }
     }
     if let Ok(canon) = std::fs::canonicalize(no_trail) {
-        let canon_has_normal = canon
-            .components()
-            .any(|c| matches!(c, std::path::Component::Normal(_)));
-        if !canon_has_normal {
+        if std::env::current_dir().ok().as_ref() == Some(&canon) {
             return false;
-        }
-        if let Ok(cwd) = std::env::current_dir() {
-            if canon == cwd {
-                return false;
-            }
         }
     }
     true
@@ -451,11 +435,7 @@ pub extern "C" fn izel_net_tcp_accept(handle: i32, timeout_ms: i32) -> i32 {
     }
 }
 
-pub extern "C" fn izel_net_tcp_connect(addr: *const c_char, timeout_ms: i32) -> i32 {
-    let Some(addr_str) = c_ptr_to_string(addr) else {
-        set_io_last_status(-1);
-        return -1;
-    };
+fn tcp_connect_str(addr_str: &str, timeout_ms: i32) -> i32 {
     if addr_str.is_empty() {
         set_io_last_status(-1);
         return -1;
@@ -487,6 +467,14 @@ pub extern "C" fn izel_net_tcp_connect(addr: *const c_char, timeout_ms: i32) -> 
     }
 }
 
+pub extern "C" fn izel_net_tcp_connect(addr: *const c_char, timeout_ms: i32) -> i32 {
+    let Some(addr_str) = c_ptr_to_string(addr) else {
+        set_io_last_status(-1);
+        return -1;
+    };
+    tcp_connect_str(&addr_str, timeout_ms)
+}
+
 pub extern "C" fn izel_net_tcp_connect_port(
     host: *const c_char,
     port: i32,
@@ -501,11 +489,7 @@ pub extern "C" fn izel_net_tcp_connect_port(
         return -1;
     };
     let addr_str = format!("{host_str}:{port}");
-    let Ok(c_addr) = std::ffi::CString::new(addr_str) else {
-        set_io_last_status(-1);
-        return -1;
-    };
-    izel_net_tcp_connect(c_addr.as_ptr(), timeout_ms)
+    tcp_connect_str(&addr_str, timeout_ms)
 }
 
 pub extern "C" fn izel_net_tcp_write(handle: i32, data: *const c_char) -> i32 {
@@ -647,19 +631,7 @@ pub extern "C" fn izel_net_udp_local_port(handle: i32) -> i32 {
     }
 }
 
-pub extern "C" fn izel_net_udp_send_to(
-    handle: i32,
-    addr: *const c_char,
-    data: *const c_char,
-) -> i32 {
-    if handle <= 0 {
-        set_io_last_status(-1);
-        return -1;
-    }
-    let (Some(addr_str), Some(payload)) = (c_ptr_to_string(addr), c_ptr_to_string(data)) else {
-        set_io_last_status(-1);
-        return -1;
-    };
+fn udp_send_to_str(handle: i32, addr_str: &str, payload: &str) -> i32 {
     if addr_str.is_empty() {
         set_io_last_status(-1);
         return -1;
@@ -678,7 +650,7 @@ pub extern "C" fn izel_net_udp_send_to(
             }
         }
     };
-    match sock.send_to(payload.as_bytes(), &addr_str) {
+    match sock.send_to(payload.as_bytes(), addr_str) {
         Ok(n) => {
             set_io_last_status(0);
             n.min(i32::MAX as usize) as i32
@@ -690,26 +662,38 @@ pub extern "C" fn izel_net_udp_send_to(
     }
 }
 
+pub extern "C" fn izel_net_udp_send_to(
+    handle: i32,
+    addr: *const c_char,
+    data: *const c_char,
+) -> i32 {
+    if handle <= 0 {
+        set_io_last_status(-1);
+        return -1;
+    }
+    let (Some(addr_str), Some(payload)) = (c_ptr_to_string(addr), c_ptr_to_string(data)) else {
+        set_io_last_status(-1);
+        return -1;
+    };
+    udp_send_to_str(handle, &addr_str, &payload)
+}
+
 pub extern "C" fn izel_net_udp_send_to_port(
     handle: i32,
     host: *const c_char,
     port: i32,
     data: *const c_char,
 ) -> i32 {
-    if !(1..=65535).contains(&port) {
+    if handle <= 0 || !(1..=65535).contains(&port) {
         set_io_last_status(-1);
         return -1;
     }
-    let Some(host_str) = c_ptr_to_string(host) else {
+    let (Some(host_str), Some(payload)) = (c_ptr_to_string(host), c_ptr_to_string(data)) else {
         set_io_last_status(-1);
         return -1;
     };
     let addr_str = format!("{host_str}:{port}");
-    let Ok(c_addr) = std::ffi::CString::new(addr_str) else {
-        set_io_last_status(-1);
-        return -1;
-    };
-    izel_net_udp_send_to(handle, c_addr.as_ptr(), data)
+    udp_send_to_str(handle, &addr_str, &payload)
 }
 
 pub extern "C" fn izel_net_udp_recv(handle: i32, max_bytes: i32, timeout_ms: i32) -> *mut c_char {
@@ -1768,5 +1752,14 @@ mod v0292_sys_runtime_tests {
         assert!(!r1.is_null());
         let r2 = izel_net_udp_recv(1, 0, 0);
         assert!(!r2.is_null());
+
+        // Wave 5D-2: cover backslash-only target (L150) and invalid handle / error paths
+        assert!(!is_safe_remove_dir_target(r"\"));
+        assert!(!is_safe_remove_dir_target(r"\."));
+        let bad_c = std::ffi::CString::new("/nonexistent_izel_w5d2_dir/sub/file").unwrap();
+        assert_eq!(izel_fs_remove_dir_all(bad_c.as_ptr()), -1);
+        assert_eq!(izel_net_tcp_connect(bad_c.as_ptr(), 100), -1);
+        assert_eq!(izel_net_tcp_listen(bad_c.as_ptr()), -1);
+        assert_eq!(izel_net_udp_bind(bad_c.as_ptr()), -1);
     }
 }

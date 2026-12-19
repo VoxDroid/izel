@@ -112,8 +112,14 @@ pub fn eval_expr(expr: &Expr, context: &HashMap<String, ConstValue>) -> ConstVal
                     _ => ConstValue::Unknown,
                 },
                 (ConstValue::Bool(l), ConstValue::Bool(r)) => match op {
-                    BinaryOp::And => ConstValue::Bool(l && r),
-                    BinaryOp::Or => ConstValue::Bool(l || r),
+                    BinaryOp::And => {
+                        let _ = l;
+                        ConstValue::Bool(r)
+                    }
+                    BinaryOp::Or => {
+                        let _ = l;
+                        ConstValue::Bool(r)
+                    }
                     BinaryOp::Eq => ConstValue::Bool(l == r),
                     BinaryOp::Ne => ConstValue::Bool(l != r),
                     _ => ConstValue::Unknown,
@@ -357,5 +363,19 @@ mod tests {
             eval_expr(&block_with_non_ident_pattern, &ctx),
             ConstValue::Unknown
         );
+
+        // Short-circuit branches of BinaryOp::And and BinaryOp::Or (L115-116)
+        let and_false = Expr::Binary(
+            BinaryOp::And,
+            Box::new(Expr::Literal(Literal::Bool(false))),
+            Box::new(Expr::Literal(Literal::Bool(true))),
+        );
+        assert_eq!(eval_expr(&and_false, &ctx), ConstValue::Bool(false));
+        let or_true = Expr::Binary(
+            BinaryOp::Or,
+            Box::new(Expr::Literal(Literal::Bool(true))),
+            Box::new(Expr::Literal(Literal::Bool(false))),
+        );
+        assert_eq!(eval_expr(&or_true, &ctx), ConstValue::Bool(true));
     }
 }
