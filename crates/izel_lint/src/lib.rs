@@ -1720,4 +1720,60 @@ forge main() {
         let _ = mgr.run(&module);
         let _ = collect_fixits(&module, src);
     }
+
+    #[test]
+    fn test_v0292_lint_effects_dead_imports_crlf_and_stmt_walkers() {
+        let src = concat!(
+            "draw std::io::UnusedCrlf;\r\n",
+            "draw pkg::UsedReq;\r\n",
+            "draw pkg::UsedEns;\r\n",
+            "draw pkg::UsedInv;\r\n",
+            "draw pkg::UsedField;\r\n",
+            "draw pkg::UsedWeave;\r\n",
+            "draw pkg::UsedAlias;\r\n",
+            "draw pkg::UsedParent;\r\n",
+            "draw pkg::UsedConst;\r\n",
+            "draw pkg::UsedEcho;\r\n",
+            "alias MyAlias = UsedAlias;\r\n",
+            "const MY_C: i32 = UsedConst;\r\n",
+            "weave ChildW: UsedParent { forge ping(self) -> i32; }\r\n",
+            "shape InvShape { x: i32, invariant UsedInv > 0 }\r\n",
+            "scroll StructScr { S { f: UsedField } }\r\n",
+            "impl UsedWeave for InvShape { forge ping(self) -> i32 { give 1 } }\r\n",
+            "echo MyEcho { let e = UsedEcho; give e }\r\n",
+            "forge eff_alloc(obj: InvShape, arr: [i32]) -> i32\r\n",
+            "    effects(alloc)\r\n",
+            "    requires UsedReq > 0\r\n",
+            "    ensures UsedEns > 0\r\n",
+            "{\r\n",
+            "    let uninit;\r\n",
+            "    let a = obj.x;\r\n",
+            "    let b = a;\r\n",
+            "    uninit = b;\r\n",
+            "    let _c = (arr[0])(1);\r\n",
+            "    zone z { let _u = uninit; give _u }\r\n",
+            "}\r\n",
+            "forge eff_unsafe() -> i32 effects(unsafe) {\r\n",
+            "    raw { give 1 }\r\n",
+            "}\r\n",
+        );
+        let mut lexer = izel_lexer::Lexer::new(src, izel_span::SourceId(0));
+        let mut tokens = Vec::new();
+        loop {
+            let tok = lexer.next_token();
+            let eof = tok.kind == izel_lexer::TokenKind::Eof;
+            tokens.push(tok);
+            if eof {
+                break;
+            }
+        }
+        let mut parser = izel_parser::Parser::new(tokens, src.to_string());
+        let cst = parser.parse_source_file();
+        let lowerer = izel_ast_lower::Lowerer::new(src);
+        let module = lowerer.lower_module(&cst);
+        let mgr = default_lint_manager();
+        let _ = mgr.run(&module);
+        let fixits = collect_fixits(&module, src);
+        assert!(!fixits.is_empty());
+    }
 }

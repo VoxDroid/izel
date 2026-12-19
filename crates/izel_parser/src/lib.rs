@@ -2363,4 +2363,74 @@ mod v0292_coverage_tests {
         );
         let _ = parse_str(&deep_pat);
     }
+
+    #[test]
+    fn test_v0292_eval_short_circuit_and_parser_depth_limits() {
+        use crate::ast::{BinaryOp, Expr, Literal};
+        use crate::eval::{eval_expr, ConstValue};
+        use crate::expr::Precedence;
+        use std::collections::HashMap;
+        let lex_all = |src: &str| {
+            let mut lexer = izel_lexer::Lexer::new(src, izel_span::SourceId(0));
+            let mut tokens = Vec::new();
+            loop {
+                let tok = lexer.next_token();
+                let eof = tok.kind == izel_lexer::TokenKind::Eof;
+                tokens.push(tok);
+                if eof {
+                    break;
+                }
+            }
+            tokens
+        };
+        let dummy = izel_span::Span::new(
+            izel_span::BytePos(0),
+            izel_span::BytePos(0),
+            izel_span::SourceId(0),
+        );
+        let env = HashMap::new();
+        let and_short = Expr::Binary(
+            BinaryOp::And,
+            Box::new(Expr::Literal(Literal::Bool(false))),
+            Box::new(Expr::Ident("unknown_rhs".into(), dummy)),
+        );
+        assert_eq!(eval_expr(&and_short, &env), ConstValue::Bool(false));
+        let or_short = Expr::Binary(
+            BinaryOp::Or,
+            Box::new(Expr::Literal(Literal::Bool(true))),
+            Box::new(Expr::Ident("unknown_rhs".into(), dummy)),
+        );
+        assert_eq!(eval_expr(&or_short, &env), ConstValue::Bool(true));
+
+        let depth = MAX_PARSER_RECURSION_DEPTH + 4;
+        let deep_blocks = format!(
+            "forge f() {{ {} {} }}",
+            "{ ".repeat(depth),
+            "} ".repeat(depth)
+        );
+        let _ = Parser::new(lex_all(&deep_blocks), deep_blocks.clone()).parse_source_file();
+
+        let deep_types = format!(
+            "forge f(x: {}Int{}) {{}}",
+            "List<".repeat(depth),
+            ">".repeat(depth)
+        );
+        let _ = Parser::new(lex_all(&deep_types), deep_types.clone()).parse_source_file();
+
+        let deep_given = format!(
+            "forge f() {{ {} 1 {} }}",
+            "given true { ".repeat(depth),
+            "} ".repeat(depth)
+        );
+        let _ = Parser::new(lex_all(&deep_given), deep_given.clone()).parse_source_file();
+
+        let mut p_eof = Parser::new(lex_all(""), String::new());
+        p_eof.recursion_depth = MAX_PARSER_RECURSION_DEPTH;
+        let _ = p_eof.parse_expr(Precedence::None);
+        let _ = p_eof.parse_stmt();
+
+        let trivia_src =
+            "forge f() { /* c */ { let x = 1; } branch x { /* p */ A::B => 1, _ => 2 }; }";
+        let _ = Parser::new(lex_all(trivia_src), trivia_src.to_string()).parse_source_file();
+    }
 }

@@ -874,4 +874,66 @@ mod tests {
 
         let _ = fs::remove_dir_all(&dir);
     }
+
+    #[test]
+    fn test_v0292_lockfile_missing_manifest_bad_path_and_source_mismatch() {
+        let dir = std::env::temp_dir().join(format!("izel_lock_v0292_{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+
+        // L314: verify_project_lockfile with missing Izel.toml
+        let err = verify_project_lockfile(&dir, None, true).unwrap_err();
+        assert!(err.contains("Izel.toml") || err.contains("Izel.lock"));
+        std::fs::write(dir.join("Izel.lock"), "version = 2\n").unwrap();
+        let err2 = verify_project_lockfile(&dir, None, true).unwrap_err();
+        assert!(err2.contains("Izel.toml"));
+
+        // L53-58: compute_registry_sha256 on unreadable archive file
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let unrd = dir.join("unreadable.izpkg");
+            std::fs::write(&unrd, b"secret").unwrap();
+            std::fs::set_permissions(&unrd, std::fs::Permissions::from_mode(0o000)).unwrap();
+            let _ = super::compute_registry_sha256("a", "1.0.0", "https://r", Some(&unrd));
+            let _ = std::fs::set_permissions(&unrd, std::fs::Permissions::from_mode(0o644));
+        }
+
+        // L262-266: generate_lockfile with malformed path dep spec
+        std::fs::write(
+            dir.join("Izel.toml"),
+            "[package]\nname = \"app\"\nversion = \"0.1.0\"\n[dependencies]\nbad = \"{ path = }\"\n",
+        )
+        .unwrap();
+        let _ = generate_lockfile(&dir, None);
+
+        // L397-400: path source mismatch in Izel.lock
+        let dep_dir = dir.join("dep_a");
+        std::fs::create_dir_all(&dep_dir).unwrap();
+        std::fs::write(
+            dep_dir.join("Izel.toml"),
+            "[package]\nname = \"dep_a\"\nversion = \"0.1.0\"\n",
+        )
+        .unwrap();
+        std::fs::write(
+            dir.join("Izel.toml"),
+            "[package]\nname = \"app\"\nversion = \"0.1.0\"\n[dependencies]\ndep_a = { path = \"dep_a\" }\n",
+        )
+        .unwrap();
+        let mut lf = generate_lockfile(&dir, None).unwrap();
+        lf.packages[0].source = Some("path+other_dir".to_string());
+        std::fs::write(dir.join("Izel.lock"), render_lockfile(&lf)).unwrap();
+        let mismatch = verify_project_lockfile(&dir, None, true).unwrap_err();
+        assert!(!mismatch.is_empty());
+
+        // L389-393: verify_project_lockfile with malformed path dep spec in manifest
+        std::fs::write(
+            dir.join("Izel.toml"),
+            "[package]\nname = \"app\"\nversion = \"0.1.0\"\n[dependencies]\ndep_a = \"{ path = }\"\n",
+        )
+        .unwrap();
+        let _ = verify_project_lockfile(&dir, None, true);
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 }

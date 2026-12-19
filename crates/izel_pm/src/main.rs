@@ -2101,4 +2101,24 @@ mod tests {
         .is_ok());
         assert!(create_project("../bad_name", NewProjectKind::Bin).is_err());
     }
+
+    #[test]
+    fn test_v0292_pm_lock_verify_errors_unsafe_bin_and_add_validation() {
+        assert!(parse_command(&["lock".into(), "--bogus".into()]).is_err());
+        assert!(parse_command(&["verify".into(), "extra".into()]).is_err());
+        let cmd = parse_command(&["build".into(), "--locked".into()]).unwrap();
+        assert!(matches!(cmd, Command::Build { locked: true, .. }));
+        assert!(crate::execute_command(Command::Add {
+            package: "bad\"pkg".into(),
+            version: Some("1.0".into()),
+            dev: false,
+        })
+        .is_err());
+        assert!(crate::execute_command(Command::Add {
+            package: "good_pkg".into(),
+            version: Some("1.0\"bad".into()),
+            dev: false,
+        })
+        .is_err());
+    }
 }
