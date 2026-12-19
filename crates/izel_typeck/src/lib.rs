@@ -9362,5 +9362,28 @@ forge main() -> i32 { give pick(42) }
             tc2.add_single_effect(&EffectSet::Concrete(vec![]), Effect::IO);
             tc2.add_single_effect(&EffectSet::Param("E".into()), Effect::IO);
         }
+
+        // Wave 9: L2947 F — two matching overloads with distinct specificity ranks (exact i64 vs generic T)
+        {
+            let src = r#"
+forge ov_pick(x: i64) -> i64 { x }
+forge ov_pick<T>(x: T) -> T { x }
+forge ov_caller() -> i64 { ov_pick(42) }
+"#;
+            let mut lexer = izel_lexer::Lexer::new(src, izel_span::SourceId(0));
+            let mut tokens = Vec::new();
+            loop {
+                let tok = lexer.next_token();
+                let eof = tok.kind == izel_lexer::TokenKind::Eof;
+                tokens.push(tok);
+                if eof {
+                    break;
+                }
+            }
+            let cst = izel_parser::Parser::new(tokens, src.to_string()).parse_source_file();
+            let ast_mod = izel_ast_lower::Lowerer::new(src).lower_module(&cst);
+            let mut tc3 = TypeChecker::new();
+            tc3.check_ast(&ast_mod);
+        }
     }
 }

@@ -2515,6 +2515,8 @@ mod v0292_coverage_tests {
             "weave A : { }",
             "forge f() ->   raw { 1 }",
             "forge f() -> i64 !pure { 1 }",
+            "forge f2() !pure -> i64 { 1 }",
+            "forge f3(a: /* c */ raw i32) {}",
         ] {
             let toks = lex_all(src);
             let mut p = Parser::new(toks, src.to_string());

@@ -2028,24 +2028,55 @@ mod tests {
             name: "r".into(),
             ty: Type::Prim(izel_typeck::type_system::PrimType::I64),
         });
+        body.locals.push(LocalData {
+            name: "out".into(),
+            ty: Type::Prim(izel_typeck::type_system::PrimType::I64),
+        });
+        body.locals.push(LocalData {
+            name: "z_val".into(),
+            ty: Type::Prim(izel_typeck::type_system::PrimType::I64),
+        });
+        body.locals.push(LocalData {
+            name: "z_ref".into(),
+            ty: Type::Prim(izel_typeck::type_system::PrimType::I64),
+        });
         let b0 = body.entry;
         let b1 = body.blocks.add_node(BasicBlock {
             instructions: vec![
-                // L36 F: borrow originated in b0, checked in b1 != b0
+                // L36 F: borrow `r` originated in b0 and is live in b1 (used below), so writing Local(0) checks is_borrow_live_at(b, b1, Some(0))
                 Instruction::Assign(Local(0), Rvalue::Use(Operand::Constant(Constant::Int(2)))),
+                Instruction::Assign(Local(2), Rvalue::Use(Operand::Copy(Local(1)))),
+                // Zone with allocation + ref, followed by ZoneExit and Return of non-ref Local(2) -> L438 F
+                Instruction::ZoneEnter("z1".into()),
+                Instruction::Assign(Local(3), Rvalue::Use(Operand::Constant(Constant::Int(7)))),
+                Instruction::Assign(Local(4), Rvalue::Ref(Local(3), false)),
+                Instruction::ZoneExit("z1".into()),
                 // L375 F: empty zone with no allocations
                 Instruction::ZoneEnter("empty_z".into()),
                 Instruction::ZoneExit("empty_z".into()),
             ],
-            // L438 F: Return(Some(Operand::Copy(non_ref_local)))
-            terminator: Some(Terminator::Return(Some(Operand::Copy(Local(0))))),
+            terminator: None,
         });
+        let b2 = body.blocks.add_node(BasicBlock {
+            instructions: vec![Instruction::Assign(
+                Local(2),
+                Rvalue::Use(Operand::Copy(Local(4))),
+            )],
+            terminator: Some(Terminator::Return(Some(Operand::Copy(Local(2))))),
+        });
+        // L438 F: SwitchInt on non-ref Local(2) while z_ref (Local(4)) is live across ZoneExit into b2
+        body.blocks[b1].terminator = Some(Terminator::SwitchInt(
+            Operand::Copy(Local(2)),
+            vec![(1, b2)],
+            b2,
+        ));
         body.blocks[b0].instructions = vec![
             Instruction::Assign(Local(0), Rvalue::Use(Operand::Constant(Constant::Int(1)))),
             Instruction::Assign(Local(1), Rvalue::Ref(Local(0), false)),
         ];
         body.blocks[b0].terminator = Some(Terminator::Goto(b1));
         body.blocks.add_edge(b0, b1, ControlFlow::Unconditional);
+        body.blocks.add_edge(b1, b2, ControlFlow::Conditional(true));
         let mut bc = BorrowChecker::new();
         let _ = bc.check(&body);
     }

@@ -2707,4 +2707,30 @@ let y = bad
         );
         assert!(up.contains("foo = \"1.0\""));
     }
+
+    #[test]
+    fn wave9_pm_remaining_branches() {
+        // L659 F: bench with two positional filter args
+        let args: Vec<String> = ["bench", "first_filter", "second_filter"]
+            .into_iter()
+            .map(String::from)
+            .collect();
+        assert!(super::parse_command(&args).is_err());
+
+        // L1005 F: build_izel_project with incremental=true and run_after_build=true
+        let tmp = std::env::temp_dir().join(format!("izel_pm_w9_{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&tmp);
+        std::fs::create_dir_all(tmp.join("src")).unwrap();
+        std::fs::write(
+            tmp.join("Izel.toml"),
+            "[package]\nname = \"w9_pm\"\nversion = \"0.1.0\"\n",
+        )
+        .unwrap();
+        std::fs::write(tmp.join("src/main.iz"), "forge main() -> i64 { 0 }\n").unwrap();
+        let orig = std::env::current_dir().unwrap();
+        let _ = std::env::set_current_dir(&tmp);
+        let _ = super::build_izel_project(false, None, true, true);
+        let _ = std::env::set_current_dir(&orig);
+        let _ = std::fs::remove_dir_all(&tmp);
+    }
 }

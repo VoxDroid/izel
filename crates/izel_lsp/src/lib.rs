@@ -1943,13 +1943,12 @@ impl Backend {
             let prev_kind = Self::previous_significant_kind(&tokens, idx);
             let mut decl_kind = Self::declaration_kind_from_prev(prev_kind);
             if decl_kind.is_none() && prev_kind == Some(TokenKind::Tilde) {
-                if let Some(tilde_idx) = (0..idx)
+                let tilde_idx = (0..idx)
                     .rev()
                     .find(|&j| Self::is_significant_token(tokens[j].kind))
-                {
-                    if Self::previous_significant_kind(&tokens, tilde_idx) == Some(TokenKind::Let) {
-                        decl_kind = Some(DeclKind::Variable);
-                    }
+                    .unwrap_or(0);
+                if Self::previous_significant_kind(&tokens, tilde_idx) == Some(TokenKind::Let) {
+                    decl_kind = Some(DeclKind::Variable);
                 }
             }
             let is_definition = decl_kind.is_some();
@@ -2780,9 +2779,7 @@ impl Backend {
                     sig_end += 1;
                 }
                 let raw = source[kw_start..sig_end].trim();
-                if !raw.is_empty() {
-                    return Some(raw.to_string());
-                }
+                return Some(raw.to_string());
             } else {
                 i += 1;
             }
@@ -9504,6 +9501,106 @@ forge caller() -> i32 { give helper_fn() }
                 work_done_progress_params: Default::default(),
             })
             .await;
+
+        let _ = std::fs::remove_dir_all(&tmp);
+    }
+
+    #[tokio::test]
+    async fn wave9_lsp_remaining_branches_closure() {
+        let tmp = std::env::temp_dir().join(format!("izel_lsp_w9_{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&tmp);
+        std::fs::create_dir_all(tmp.join("std")).unwrap();
+        std::fs::write(tmp.join("std/badutf8.iz"), [0xffu8, 0xfe, 0xfd]).unwrap();
+        std::fs::write(tmp.join("std/goodmod.iz"), "forge ok() -> i64 { give 1 }\n").unwrap();
+
+        let (service, _) = LspService::new(|c| Backend::new(Some(c)));
+        let uri = Url::from_file_path(tmp.join("main.iz")).unwrap();
+        let src = "draw std/badutf8;\ndraw std/goodmod;\nforge f() { let x = 1\n";
+        {
+            let mut roots = service.inner().workspace_roots.write().await;
+            roots.push(tmp.clone());
+            roots.push(std::path::PathBuf::from("rel_root_nonabs"));
+        }
+        {
+            let mut docs = service.inner().documents.write().await;
+            docs.insert(uri.clone(), src.to_string());
+        }
+        let _ = service.inner().collect_all_documents(Some(&uri)).await;
+
+        let _ = Backend::extract_forge_spans(src);
+        let _ = Backend::extract_drawn_std_modules("draw");
+        let sig_src = "forge f<T: fn() -> i64>(cb: fn() -> i64) -> i64 { give 0 }\nforge eof_g<T>";
+        let _ = Backend::extract_local_forge_signature(sig_src, "f");
+        let _ = Backend::extract_local_forge_signature(sig_src, "eof_g");
+        let _ = Backend::parse_signature_params("forge f(cb: fn() -> i64, x: i64) -> i64");
+
+        let dup_diag = |msg: &str| Diagnostic {
+            range: Range::new(Position::new(0, 0), Position::new(0, 5)),
+            severity: Some(DiagnosticSeverity::ERROR),
+            message: msg.to_string(),
+            ..Default::default()
+        };
+        let params = CodeActionParams {
+            text_document: TextDocumentIdentifier { uri: uri.clone() },
+            range: Range::new(Position::new(0, 0), Position::new(0, 5)),
+            context: CodeActionContext {
+                diagnostics: vec![
+                    dup_diag("Undefined function 'json_parse'"),
+                    dup_diag("Undefined function 'json_stringify'"),
+                ],
+                only: None,
+                trigger_kind: None,
+            },
+            work_done_progress_params: Default::default(),
+            partial_result_params: Default::default(),
+        };
+        let _ = Backend::build_code_actions_for_document(
+            &uri,
+            "forge main() { json_parse(\"a\"); json_stringify(1); }",
+            &params,
+        );
+        let _ = Backend::build_code_actions_for_document(
+            &uri,
+            "draw std/math;\nforge main() { json_parse(\"a\"); }\n",
+            &params,
+        );
+        let bad_utf8_diag = Diagnostic {
+            range: Range::new(Position::new(0, 0), Position::new(0, 100)),
+            severity: Some(DiagnosticSeverity::ERROR),
+            message: "unresolved symbol".to_string(),
+            ..Default::default()
+        };
+        let _ = Backend::extract_unresolved_ident("é", &bad_utf8_diag);
+
+        let ast_src = r#"
+shape Custom {}
+impl Custom {
+    const C: i64 = 1
+    forge m(self) -> i64 { give 0 }
+}
+type Other = Custom
+type MyVar = Custom
+type MyVar = Custom
+type MyVar = i64
+type MyVar = [i64]
+"#;
+        let mut lexer = izel_lexer::Lexer::new(ast_src, izel_span::SourceId(0));
+        let mut toks = Vec::new();
+        loop {
+            let t = lexer.next_token();
+            let eof = t.kind == izel_lexer::TokenKind::Eof;
+            toks.push(t);
+            if eof {
+                break;
+            }
+        }
+        let root = izel_parser::Parser::new(toks, ast_src.to_string()).parse_source_file();
+        let module = izel_ast_lower::Lowerer::new(ast_src).lower_module(&root);
+        let mut locs = Vec::new();
+        Backend::collect_impl_locations_in_items(&uri, ast_src, &module.items, "m", &mut locs);
+        let mut type_names = Vec::new();
+        Backend::collect_declared_type_names_for_var(&module.items, "MyVar", &mut type_names);
+        assert!(type_names.contains(&"Custom".to_string()));
 
         let _ = std::fs::remove_dir_all(&tmp);
     }

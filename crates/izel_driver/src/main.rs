@@ -1183,4 +1183,27 @@ mod tests {
         };
         crate::print_cst(&izel_parser::cst::SyntaxElement::Token(tok), 0);
     }
+
+    #[test]
+    fn wave9_driver_incremental_errors_and_quiet_logs() {
+        let tmp = std::env::temp_dir().join(format!("izel_driver_w9_{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&tmp);
+        std::fs::create_dir_all(&tmp).unwrap();
+
+        // L104: IncrementalCache rooted at a regular file so store() returns Err
+        let blocker_file = tmp.join("not_a_dir");
+        std::fs::write(&blocker_file, b"x").unwrap();
+        let bad_cache = izel_query::IncrementalCache::new(blocker_file);
+        let inc_state = Some((
+            bad_cache,
+            "0123456789abcdef0123456789abcdef".to_string(),
+            "ir",
+        ));
+        crate::store_incremental_bytes(&inc_state, b"hello");
+
+        // L116-119: store_incremental_file on a nonexistent path
+        crate::store_incremental_file(&inc_state, &tmp.join("does_not_exist.ir"));
+
+        let _ = std::fs::remove_dir_all(&tmp);
+    }
 }

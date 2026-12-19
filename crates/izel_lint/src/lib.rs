@@ -2302,9 +2302,11 @@ forge unsafe_no_raw() -> i64 !unsafe { 1 }
         // L1141 F: matched_call == true (~[io] calling println)
         // L1141 T: !matched_call && !calls.is_empty() && has_opaque_call (~[io] calling opaque_ext)
         let src = r#"
-forge tail_only() -> i64 { 42 }
-forge matched_io() ~[io] { println("hi") }
-forge opaque_io() ~[io] { unknown_opaque_fn() }
+forge tail_only() -> i64 { zone z { 42 } }
+forge matched_io() !io { println("hi") }
+forge opaque_io() !io { unknown_opaque_fn() }
+forge mismatch_io() !io { net_connect() }
+forge empty_io() !io { let x = 1; }
 "#;
         let mut lexer = izel_lexer::Lexer::new(src, izel_span::SourceId(0));
         let mut tokens = Vec::new();
@@ -2320,6 +2322,7 @@ forge opaque_io() ~[io] { unknown_opaque_fn() }
         let module = izel_ast_lower::Lowerer::new(src).lower_module(&cst);
         let mut mgr = LintManager::new();
         mgr.add(EmptyForgeBodyLint);
+        mgr.add(EmptyZoneLint);
         mgr.add(OverSpecifiedEffectLint);
         let _ = mgr.run(&module);
     }

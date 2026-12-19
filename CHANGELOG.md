@@ -4,6 +4,14 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
+## [0.30.4] - 2026-12-19
+
+### Changed
+- **Wave 9 Coverage Closure**:
+  - Nightly workspace coverage (`cargo +nightly llvm-cov --workspace --all-features --branch`): **100.00% Functions** (`1,737 / 1,737`), **99.61% Lines** (`27,401 / 27,507`, −13 missed), **99.07% Regions** (`27,558 / 27,817`, −14 missed), and **98.70% Branches** (`6,437 / 6,522`, −21 missed).
+  - Closed `izel_query/src/lib.rs` to **100.00% across all four metrics** via single function-pointer monomorphization of `Database::execute`.
+  - Closed remaining testable branches and removed mathematically dead/redundant guards across `izel_lsp`, `izel_opt` (`dse`, `sccp`, `cfg_simplify`, `jump_thread`), `izel_lint`, `izel_borrow`, `izel_mir`, `izel_typeck`, `izel_ast_lower`, `izel_parser`, `izel_resolve`, `izel_driver`, `izel_pm`, and `izel_codegen`.
+
 ## [0.30.3] - 2026-12-20
 
 ### Added
