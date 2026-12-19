@@ -424,5 +424,25 @@ give 0
         assert!(out.contains("given"));
         assert!(out.contains("while"));
         assert!(out.contains("loop"));
+
+        // Wave 5C: cover SourceFile multi-items + trivia (L102-104), Effect (L155-157),
+        // Field/Variant/LetStmt/Param/GenericParam (L165-166), and Block vs non-Block (L141-146)
+        let src2 = r#"// leading comment
+shape Pair<T> { a: T, b: i64 }
+choice Opt { Some(i64), None }
+forge first(x: i64) -> i64 !io {
+    let y = x;
+    y + 1;
+    given y > 0 { give y; }
+    while y > 1 { break; }
+    loop { break; }
+    give 0
+}
+forge second() -> i64 { 2 }
+"#;
+        let out2 = crate::format_source(src2);
+        assert!(out2.contains("forge first"));
+        assert!(out2.contains("forge second"));
+        assert!(out2.contains("!io"));
     }
 }

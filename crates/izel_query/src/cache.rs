@@ -662,6 +662,17 @@ sha256=abcd
         .unwrap();
         assert!(cache.lookup(&fp2).is_none());
 
+        // Wave 5C: cover missing size_bytes (L345), missing sha256 (L346), and missing artifact file (L348)
+        fs::write(&meta2, format!("fingerprint={fp2}\n")).unwrap();
+        assert!(cache.lookup(&fp2).is_none());
+        fs::write(&meta2, format!("fingerprint={fp2}\nsize_bytes=4\n")).unwrap();
+        assert!(cache.lookup(&fp2).is_none());
+        let fp3 = "deadbeef0003";
+        let _ = cache.store(fp3, "ir", b"data");
+        let art3 = base.join("artifacts").join(format!("{fp3}.art"));
+        let _ = fs::remove_file(&art3);
+        assert!(cache.lookup(fp3).is_none());
+
         let _ = fs::remove_dir_all(&base);
     }
 }

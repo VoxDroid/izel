@@ -262,4 +262,13 @@ mod v0291_tests {
         let v2 = db.execute("parent", |_| Ok(42i32)).unwrap();
         assert_eq!(*v2, 42);
     }
+
+    #[test]
+    #[should_panic(expected = "boom_query")]
+    fn test_v0302_query_panic_propagates() {
+        let mut db = Database::new();
+        let _: Result<Arc<i32>, QueryError> = db.execute("panic_q", |_| {
+            panic!("boom_query");
+        });
+    }
 }
