@@ -2295,4 +2295,32 @@ forge unsafe_no_raw() -> i64 !unsafe { 1 }
         assert!(calls.is_empty());
         assert!(!has_zone && !has_raw);
     }
+
+    #[test]
+    fn wave8_lint_remaining_three_branches() {
+        // L585 F: stmts empty but expr is Some
+        // L1141 F: matched_call == true (~[io] calling println)
+        // L1141 T: !matched_call && !calls.is_empty() && has_opaque_call (~[io] calling opaque_ext)
+        let src = r#"
+forge tail_only() -> i64 { 42 }
+forge matched_io() ~[io] { println("hi") }
+forge opaque_io() ~[io] { unknown_opaque_fn() }
+"#;
+        let mut lexer = izel_lexer::Lexer::new(src, izel_span::SourceId(0));
+        let mut tokens = Vec::new();
+        loop {
+            let tok = lexer.next_token();
+            let is_eof = tok.kind == izel_lexer::TokenKind::Eof;
+            tokens.push(tok);
+            if is_eof {
+                break;
+            }
+        }
+        let cst = izel_parser::Parser::new(tokens, src.to_string()).parse_source_file();
+        let module = izel_ast_lower::Lowerer::new(src).lower_module(&cst);
+        let mut mgr = LintManager::new();
+        mgr.add(EmptyForgeBodyLint);
+        mgr.add(OverSpecifiedEffectLint);
+        let _ = mgr.run(&module);
+    }
 }

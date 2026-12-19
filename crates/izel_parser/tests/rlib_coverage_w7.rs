@@ -30,3 +30,66 @@ fn wave7_rlib_parser_coverage() {
         let _ = p.parse_source_file();
     }
 }
+
+#[test]
+fn wave8_rlib_eval_expr_complete() {
+    use izel_parser::ast::{BinaryOp, Block, Expr, Literal, UnaryOp};
+    use izel_parser::eval::{eval_expr, ConstValue};
+    use izel_span::Span;
+    use std::collections::HashMap;
+
+    let ctx: HashMap<String, ConstValue> = HashMap::new();
+    // L30: Given with Bool(true)
+    let g = Expr::Given {
+        cond: Box::new(Expr::Literal(Literal::Bool(true))),
+        then_block: Block {
+            stmts: vec![],
+            expr: Some(Box::new(Expr::Literal(Literal::Int(7)))),
+            span: Span::dummy(),
+        },
+        else_expr: None,
+    };
+    assert_eq!(eval_expr(&g, &ctx), ConstValue::Int(7));
+
+    // L43 / L46: short-circuit And(false, _) and Or(true, _)
+    let and_f = Expr::Binary(
+        BinaryOp::And,
+        Box::new(Expr::Literal(Literal::Bool(false))),
+        Box::new(Expr::Literal(Literal::Bool(true))),
+    );
+    assert_eq!(eval_expr(&and_f, &ctx), ConstValue::Bool(false));
+    let or_t = Expr::Binary(
+        BinaryOp::Or,
+        Box::new(Expr::Literal(Literal::Bool(true))),
+        Box::new(Expr::Literal(Literal::Bool(false))),
+    );
+    assert_eq!(eval_expr(&or_t, &ctx), ConstValue::Bool(true));
+
+    // L70: BitAnd
+    let band = Expr::Binary(
+        BinaryOp::BitAnd,
+        Box::new(Expr::Literal(Literal::Int(6))),
+        Box::new(Expr::Literal(Literal::Int(3))),
+    );
+    assert_eq!(eval_expr(&band, &ctx), ConstValue::Int(2));
+
+    // L96: Float Add
+    let fadd = Expr::Binary(
+        BinaryOp::Add,
+        Box::new(Expr::Literal(Literal::Float(1.5))),
+        Box::new(Expr::Literal(Literal::Float(2.5))),
+    );
+    assert_eq!(eval_expr(&fadd, &ctx), ConstValue::Float(4.0));
+
+    // L128: String Add
+    let sadd = Expr::Binary(
+        BinaryOp::Add,
+        Box::new(Expr::Literal(Literal::Str("a".into()))),
+        Box::new(Expr::Literal(Literal::Str("b".into()))),
+    );
+    assert_eq!(eval_expr(&sadd, &ctx), ConstValue::String("ab".into()));
+
+    // L146: Unary BitNot
+    let bnot = Expr::Unary(UnaryOp::BitNot, Box::new(Expr::Literal(Literal::Int(5))));
+    assert_eq!(eval_expr(&bnot, &ctx), ConstValue::Int(!5));
+}

@@ -51,3 +51,19 @@ fn wave7_rlib_lint_coverage() {
         let _ = diags.len();
     }
 }
+
+#[test]
+fn wave8_rlib_lint_remaining_three_branches() {
+    let mut mgr = LintManager::new();
+    mgr.add(EmptyForgeBodyLint);
+    mgr.add(OverSpecifiedEffectLint);
+    let src = r#"
+forge tail_only() -> i64 { 42 }
+forge matched_io() ~[io] { println("hi") }
+forge opaque_io() ~[io] { unknown_opaque_fn() }
+"#;
+    let tokens = lex_all(src);
+    let cst = Parser::new(tokens, src.to_string()).parse_source_file();
+    let module = Lowerer::new(src).lower_module(&cst);
+    let _ = mgr.run(&module);
+}

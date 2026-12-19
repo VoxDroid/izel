@@ -1712,4 +1712,37 @@ mod tests {
         body_fl.blocks.add_edge(b0, b1, ControlFlow::Unconditional);
         assert!(SccpPass.run(&mut body_fl));
     }
+
+    #[test]
+    fn wave8_sccp_remaining_two_branches() {
+        // L594 T / L595: Call arg substituted with constant
+        // L640 F / L642: SwitchInt with Constant::Int(99) not in targets (already Constant so substitute_operand == false)
+        let mut body = MirBody::new();
+        body.locals.push(LocalData {
+            name: "k".into(),
+            ty: Type::Prim(PrimType::I64),
+        });
+        let b0 = body.entry;
+        let b1 = body.blocks.add_node(BasicBlock {
+            instructions: vec![],
+            terminator: Some(Terminator::Return(None)),
+        });
+        let b2 = body.blocks.add_node(BasicBlock {
+            instructions: vec![],
+            terminator: Some(Terminator::Return(None)),
+        });
+        body.blocks[b0].instructions = vec![
+            Instruction::Assign(Local(0), Rvalue::Use(Operand::Constant(Constant::Int(42)))),
+            Instruction::Call(None, "sink".into(), vec![Operand::Copy(Local(0))]),
+        ];
+        body.blocks[b0].terminator = Some(Terminator::SwitchInt(
+            Operand::Constant(Constant::Int(99)),
+            vec![(1, b1)],
+            b2,
+        ));
+        body.blocks.add_edge(b0, b1, ControlFlow::Conditional(true));
+        body.blocks
+            .add_edge(b0, b2, ControlFlow::Conditional(false));
+        assert!(SccpPass.run(&mut body));
+    }
 }

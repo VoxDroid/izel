@@ -2016,4 +2016,37 @@ mod tests {
         let _ = c4.check(&body4);
         assert!(c4.errors.iter().any(|e| e.contains("thread_spawn")));
     }
+
+    #[test]
+    fn wave8_borrow_remaining_three_branches() {
+        let mut body = MirBody::new();
+        body.locals.push(LocalData {
+            name: "x".into(),
+            ty: Type::Prim(izel_typeck::type_system::PrimType::I64),
+        });
+        body.locals.push(LocalData {
+            name: "r".into(),
+            ty: Type::Prim(izel_typeck::type_system::PrimType::I64),
+        });
+        let b0 = body.entry;
+        let b1 = body.blocks.add_node(BasicBlock {
+            instructions: vec![
+                // L36 F: borrow originated in b0, checked in b1 != b0
+                Instruction::Assign(Local(0), Rvalue::Use(Operand::Constant(Constant::Int(2)))),
+                // L375 F: empty zone with no allocations
+                Instruction::ZoneEnter("empty_z".into()),
+                Instruction::ZoneExit("empty_z".into()),
+            ],
+            // L438 F: Return(Some(Operand::Copy(non_ref_local)))
+            terminator: Some(Terminator::Return(Some(Operand::Copy(Local(0))))),
+        });
+        body.blocks[b0].instructions = vec![
+            Instruction::Assign(Local(0), Rvalue::Use(Operand::Constant(Constant::Int(1)))),
+            Instruction::Assign(Local(1), Rvalue::Ref(Local(0), false)),
+        ];
+        body.blocks[b0].terminator = Some(Terminator::Goto(b1));
+        body.blocks.add_edge(b0, b1, ControlFlow::Unconditional);
+        let mut bc = BorrowChecker::new();
+        let _ = bc.check(&body);
+    }
 }

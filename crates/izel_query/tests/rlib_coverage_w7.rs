@@ -37,3 +37,33 @@ fn wave7_rlib_query_engine_coverage() {
     assert!(panicked.is_err());
     assert_eq!(*qe.execute("boom", |_| Ok(7i64)).unwrap(), 7);
 }
+
+#[test]
+fn wave8_rlib_query_execute_same_type() {
+    use izel_query::{Database, QueryError};
+    use std::sync::Arc;
+    let mut db = Database::new();
+    let v: Arc<i32> = db
+        .execute("w8_r_parent", |db| {
+            let c1: Arc<i32> = db.execute("w8_r_child", |_| Ok(10i32))?;
+            let c2: Arc<i32> = db.execute("w8_r_child", |_| Ok(99i32))?;
+            Ok(*c1 + *c2)
+        })
+        .unwrap();
+    assert_eq!(*v, 20);
+    db.invalidate("w8_r_child");
+    let v2: Arc<i32> = db.execute("w8_r_child", |_| Ok(30i32)).unwrap();
+    assert_eq!(*v2, 30);
+    let cyc: Result<Arc<i32>, QueryError> = db.execute("w8_r_cyc", |db| {
+        let _: Arc<i32> = db.execute("w8_r_cyc", |_| Ok(1i32))?;
+        Ok(2i32)
+    });
+    assert!(matches!(cyc, Err(QueryError::Cycle(_))));
+    let err: Result<Arc<i32>, QueryError> =
+        db.execute("w8_r_err", |_| Err(QueryError::Cycle(vec!["fail".into()])));
+    assert!(err.is_err());
+    let panicked = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        let _: Result<Arc<i32>, QueryError> = db.execute("w8_r_panic", |_| panic!("w8_boom"));
+    }));
+    assert!(panicked.is_err());
+}

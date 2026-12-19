@@ -826,4 +826,39 @@ mod tests {
         let pass = CfgSimplifyPass;
         assert!(pass.run(&mut body));
     }
+
+    #[test]
+    fn wave8_cfg_simplify_remaining_four_branches() {
+        // L36 F, L251 F, L255 F: SwitchInt with duplicate targets AND otherwise == target
+        // L209 F: mid block with 2 predecessors (p.len() != 1)
+        let mut body = MirBody::new();
+        body.locals.push(LocalData {
+            name: "c".into(),
+            ty: Type::Prim(PrimType::I64),
+        });
+        let b0 = body.entry;
+        let b1 = body.blocks.add_node(BasicBlock {
+            instructions: vec![],
+            terminator: None,
+        });
+        let b2 = body.blocks.add_node(BasicBlock {
+            instructions: vec![],
+            terminator: Some(Terminator::Return(None)),
+        });
+        body.blocks[b0].terminator = Some(Terminator::SwitchInt(
+            Operand::Copy(Local(0)),
+            vec![(0, b1), (1, b1)],
+            b1,
+        ));
+        body.blocks[b1].terminator = Some(Terminator::SwitchInt(
+            Operand::Copy(Local(0)),
+            vec![(0, b2), (1, b2)],
+            b2,
+        ));
+        body.blocks.add_edge(b0, b1, ControlFlow::Conditional(true));
+        body.blocks
+            .add_edge(b0, b1, ControlFlow::Conditional(false));
+        body.blocks.add_edge(b1, b2, ControlFlow::Unconditional);
+        let _ = CfgSimplifyPass.run(&mut body);
+    }
 }

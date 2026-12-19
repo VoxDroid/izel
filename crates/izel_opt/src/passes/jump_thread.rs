@@ -1832,4 +1832,61 @@ mod tests {
         ));
         assert!(!JumpThreadPass.run(&mut b_two));
     }
+
+    #[test]
+    fn wave8_jump_thread_remaining_branches() {
+        // L244 T / L245: cycle b0 -> b1 -> b0
+        // L282 F / L285: copy chain l2 = copy l1; l1 = const 1
+        // L291 F: Call(Some(other), ...) where other != local
+        // L367 F: non-Phi instruction in target block alongside Phi
+        let mut body = MirBody::new();
+        for name in ["a", "b", "other"] {
+            body.locals.push(LocalData {
+                name: name.into(),
+                ty: Type::Prim(PrimType::I64),
+            });
+        }
+        let b0 = body.entry;
+        let b1 = body.blocks.add_node(BasicBlock {
+            instructions: vec![],
+            terminator: None,
+        });
+        let b_mid = body.blocks.add_node(BasicBlock {
+            instructions: vec![],
+            terminator: None,
+        });
+        let b_end = body.blocks.add_node(BasicBlock {
+            instructions: vec![
+                Instruction::Assign(Local(2), Rvalue::Use(Operand::Constant(Constant::Int(0)))),
+                Instruction::Phi(Local(0), vec![(b_mid, Local(0))]),
+            ],
+            terminator: Some(Terminator::Return(Some(Operand::Copy(Local(0))))),
+        });
+        body.blocks[b0].instructions = vec![
+            Instruction::Assign(Local(0), Rvalue::Use(Operand::Constant(Constant::Int(1)))),
+            Instruction::Assign(Local(1), Rvalue::Use(Operand::Copy(Local(0)))),
+            Instruction::Call(Some(Local(2)), "noop".into(), vec![]),
+        ];
+        body.blocks[b0].terminator = Some(Terminator::SwitchInt(
+            Operand::Copy(Local(1)),
+            vec![(1, b_mid)],
+            b1,
+        ));
+        body.blocks[b1].terminator = Some(Terminator::Goto(b0));
+        body.blocks[b_mid].terminator = Some(Terminator::SwitchInt(
+            Operand::Copy(Local(1)),
+            vec![(1, b_end)],
+            b0,
+        ));
+        body.blocks
+            .add_edge(b0, b_mid, ControlFlow::Conditional(true));
+        body.blocks
+            .add_edge(b0, b1, ControlFlow::Conditional(false));
+        body.blocks.add_edge(b1, b0, ControlFlow::Unconditional);
+        body.blocks
+            .add_edge(b_mid, b_end, ControlFlow::Conditional(true));
+        body.blocks
+            .add_edge(b_mid, b0, ControlFlow::Conditional(false));
+        let _ = JumpThreadPass.run(&mut body);
+    }
 }
