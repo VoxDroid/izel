@@ -30,3 +30,90 @@ fn wave7_rlib_resolve_coverage() {
         r.resolve_source_file(&root, src);
     }
 }
+
+#[test]
+fn wave8_rlib_resolve_closure() {
+    use izel_parser::cst::{NodeKind, SyntaxElement, SyntaxNode};
+    use izel_span::{BytePos, SourceId, Span};
+
+    let tmp = std::env::temp_dir().join(format!("izel_resolve_w8_{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&tmp);
+    std::fs::create_dir_all(&tmp).unwrap();
+
+    // 1. Circular module load (L167-168)
+    std::fs::write(tmp.join("a.iz"), "draw b\nforge fa() -> i64 { give 1 }\n").unwrap();
+    std::fs::write(tmp.join("b.iz"), "draw a\nforge fb() -> i64 { give 2 }\n").unwrap();
+    // 2. Unreadable/non-UTF8 module file (L175-176)
+    std::fs::write(tmp.join("bad.iz"), [0xffu8, 0xfe, 0xfd]).unwrap();
+
+    let src = "draw a\ndraw bad\nshape Foo { x: i64 }\nward 123 {}\n";
+    let mut p = Parser::new(lex_all(src), src.to_string());
+    let root = p.parse_source_file();
+    let mut r = Resolver::new(Some(tmp.clone()));
+    r.resolve_source_file(&root, src);
+
+    // 3. Synthetic CST nodes for remaining branches:
+    // - ImplBlock with direct Token(Ident) resolving to Foo (L270-271)
+    // - LetStmt with NodeKind::Ident, NodeKind::Identifier, NodeKind::Pattern, and no binding (L447/455-457/488)
+    // - Param with two Ident tokens (L556 F)
+    let syn_src = "Foo a b";
+    let tok = |kind, lo, hi| {
+        SyntaxElement::Token(izel_lexer::Token {
+            kind,
+            span: Span {
+                lo: BytePos(lo),
+                hi: BytePos(hi),
+                source_id: SourceId(0),
+            },
+        })
+    };
+    let impl_node = SyntaxNode::new(NodeKind::ImplBlock, vec![tok(TokenKind::Ident, 0, 3)]);
+    let let_ident = SyntaxNode::new(
+        NodeKind::LetStmt,
+        vec![
+            tok(TokenKind::Let, 0, 0),
+            SyntaxElement::Node(SyntaxNode::new(
+                NodeKind::Ident,
+                vec![tok(TokenKind::Ident, 4, 5)],
+            )),
+        ],
+    );
+    let let_identifier = SyntaxNode::new(
+        NodeKind::LetStmt,
+        vec![
+            tok(TokenKind::Let, 0, 0),
+            SyntaxElement::Node(SyntaxNode::new(
+                NodeKind::Identifier,
+                vec![tok(TokenKind::Ident, 4, 5)],
+            )),
+        ],
+    );
+    let let_pattern = SyntaxNode::new(
+        NodeKind::LetStmt,
+        vec![
+            tok(TokenKind::Let, 0, 0),
+            SyntaxElement::Node(SyntaxNode::new(
+                NodeKind::Pattern,
+                vec![tok(TokenKind::Ident, 6, 7)],
+            )),
+        ],
+    );
+    let let_empty = SyntaxNode::new(NodeKind::LetStmt, vec![tok(TokenKind::Let, 0, 0)]);
+    let param_two = SyntaxNode::new(
+        NodeKind::Param,
+        vec![tok(TokenKind::Ident, 4, 5), tok(TokenKind::Ident, 6, 7)],
+    );
+    let syn_root = SyntaxNode::new(
+        NodeKind::SourceFile,
+        vec![
+            SyntaxElement::Node(impl_node),
+            SyntaxElement::Node(let_ident),
+            SyntaxElement::Node(let_identifier),
+            SyntaxElement::Node(let_pattern),
+            SyntaxElement::Node(let_empty),
+            SyntaxElement::Node(param_two),
+        ],
+    );
+    r.resolve_source_file(&syn_root, syn_src);
+    let _ = std::fs::remove_dir_all(&tmp);
+}

@@ -93,3 +93,42 @@ fn wave8_rlib_eval_expr_complete() {
     let bnot = Expr::Unary(UnaryOp::BitNot, Box::new(Expr::Literal(Literal::Int(5))));
     assert_eq!(eval_expr(&bnot, &ctx), ConstValue::Int(!5));
 }
+
+#[test]
+fn wave8_rlib_parser_lib_and_expr_closure() {
+    // Empty token stream hits expr.rs L76 F
+    let mut empty_p = Parser::new(vec![], String::new());
+    let _ = empty_p.parse_source_file();
+
+    let cases = [
+        // expr.rs: whitespace before !, bracket macro args, EOF before ]
+        "forge f() { let a = foo ! [ 1",
+        // expr.rs: :: non-ident/non-<, ?. non-ident
+        "forge f() { let a = x::123; let b = y?.123; }",
+        // lib.rs: pkg without (, type without name, bridge with string ABI
+        "pkg forge f() {}",
+        "type = i64",
+        "bridge \"C\" {}",
+        // lib.rs: scroll variants unterminated { and (, with/without comma
+        "scroll S { A { x: i64",
+        "scroll S { A(i64",
+        "scroll S { A }",
+        "scroll S { A, B }",
+        // lib.rs: raw type with leading trivia so !children.is_empty() is true
+        "forge f(x:  raw { 1 }) {}",
+        // lib.rs: type path with non-ident after ::
+        "type T = a::123",
+        // lib.rs: shape without name, weave parent list EOF, generic params/args EOF
+        "shape { x: i64 }",
+        "weave W : A",
+        "shape S<T",
+        "type T = Box<i64",
+        // lib.rs: !pure effect, bracket attr unterminated (
+        "forge f() -> i64 !pure { 1 }",
+        "#[attr(1",
+    ];
+    for src in cases {
+        let mut p = Parser::new(lex_all(src), src.to_string());
+        let _ = p.parse_source_file();
+    }
+}

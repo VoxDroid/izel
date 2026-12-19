@@ -2734,4 +2734,43 @@ mod v0292_coverage_tests {
             assert!(!root.children.is_empty());
         }
     }
+
+    #[test]
+    fn wave8_unit_parser_lib_and_expr_closure() {
+        let mut empty_p = Parser::new(vec![], String::new());
+        let _ = empty_p.parse_source_file();
+        let cases = [
+            "forge f() { let a = foo ! [ 1",
+            "forge f() { let a = x::123; let b = y?.123; }",
+            "pkg forge f() {}",
+            "type = i64",
+            "bridge \"C\" {}",
+            "scroll S { A { x: i64",
+            "scroll S { A(i64",
+            "scroll S { A }",
+            "scroll S { A, B }",
+            "forge f(x:  raw { 1 }) {}",
+            "type T = a::123",
+            "shape { x: i64 }",
+            "weave W : A",
+            "shape S<T",
+            "type T = Box<i64",
+            "forge f() -> i64 !pure { 1 }",
+            "#[attr(1",
+        ];
+        for src in cases {
+            let mut lexer = izel_lexer::Lexer::new(src, izel_span::SourceId(0));
+            let mut tokens = Vec::new();
+            loop {
+                let tok = lexer.next_token();
+                let eof = tok.kind == TokenKind::Eof;
+                tokens.push(tok);
+                if eof {
+                    break;
+                }
+            }
+            let mut p = Parser::new(tokens, src.to_string());
+            let _ = p.parse_source_file();
+        }
+    }
 }
