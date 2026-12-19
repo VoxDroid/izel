@@ -12902,4 +12902,185 @@ mod tests {
             assert_eq!(outcomes[1].exit_code, 5);
         }
     }
+
+    #[test]
+    fn test_v0292_codegen_remaining_phi_binop_intrinsics_and_jit_paths() {
+        fn add_loc(body: &mut izel_mir::MirBody, name: &str, ty: Type) -> izel_mir::Local {
+            let idx = body.locals.len();
+            body.locals.push(izel_mir::LocalData {
+                name: name.into(),
+                ty,
+            });
+            izel_mir::Local(idx)
+        }
+
+        let ctx = Context::create();
+        let mut cg = Codegen::new(&ctx, "wave19_mod", "");
+
+        // 1. is_unsigned_rvalue with Rvalue::Ref (L1244)
+        let mut dummy_body = izel_mir::MirBody::new();
+        let l_x = add_loc(&mut dummy_body, "x", Type::Prim(PrimType::I32));
+        assert!(!MirCodegen::is_unsigned_rvalue(
+            &izel_mir::Rvalue::Ref(l_x, false),
+            &dummy_body
+        ));
+
+        // 2. Empty Phi (L1638), pending Phi from unterminated pred_bb (L1205),
+        //    and Constant::Int > i32::MAX (L1913)
+        {
+            let mut body = izel_mir::MirBody::new();
+            let l_ret = add_loc(&mut body, "ret", Type::Prim(PrimType::I64));
+            let l_src = add_loc(&mut body, "src", Type::Prim(PrimType::I64));
+            let l_empty = add_loc(&mut body, "empty_phi", Type::Prim(PrimType::I64));
+            let e = body.entry;
+            let pred = body.blocks.add_node(izel_mir::BasicBlock {
+                instructions: vec![],
+                terminator: None,
+            });
+            // Leave pred.terminator as None so pending_phis hits L1205 (position_at_end)
+            body.blocks[e].instructions.extend([
+                izel_mir::Instruction::Assign(
+                    l_src,
+                    izel_mir::Rvalue::Use(izel_mir::Operand::Constant(izel_mir::Constant::Int(
+                        5_000_000_000_i128,
+                    ))),
+                ),
+                izel_mir::Instruction::Phi(l_empty, vec![]),
+                izel_mir::Instruction::Phi(l_ret, vec![(pred, l_src)]),
+            ]);
+            body.blocks[e].terminator = Some(izel_mir::Terminator::Return(Some(
+                izel_mir::Operand::Copy(l_ret),
+            )));
+            let f_phi = cg.module.add_function(
+                "phi_and_i64_const",
+                ctx.i64_type().fn_type(&[], false),
+                None,
+            );
+            let mut mc = MirCodegen::new(&ctx, &cg.module, &cg.builder);
+            mc.gen_mir_body(f_phi, &body).unwrap();
+        }
+
+        // 3. gen_bin_op_with_sign: (i32, f32) (L1959) and mismatched int widths (L2068-2082)
+        {
+            let f_ops =
+                cg.module
+                    .add_function("binop_widths", ctx.i32_type().fn_type(&[], false), None);
+            let bb = ctx.append_basic_block(f_ops, "entry");
+            cg.builder.position_at_end(bb);
+            let mut mc = MirCodegen::new(&ctx, &cg.module, &cg.builder);
+            let i8_v: inkwell::values::BasicValueEnum = ctx.i8_type().const_int(3, false).into();
+            let i32_v: inkwell::values::BasicValueEnum = ctx.i32_type().const_int(10, false).into();
+            let f32_v: inkwell::values::BasicValueEnum = ctx.f32_type().const_float(2.5).into();
+            let _ = mc
+                .gen_bin_op_with_sign(izel_mir::BinOp::Add, i32_v, f32_v, false)
+                .unwrap();
+            let _ = mc
+                .gen_bin_op_with_sign(izel_mir::BinOp::Add, i8_v, i32_v, true)
+                .unwrap();
+            let _ = mc
+                .gen_bin_op_with_sign(izel_mir::BinOp::Add, i8_v, i32_v, false)
+                .unwrap();
+            let _ = mc
+                .gen_bin_op_with_sign(izel_mir::BinOp::Add, i32_v, i8_v, true)
+                .unwrap();
+            let _ = mc
+                .gen_bin_op_with_sign(izel_mir::BinOp::Add, i32_v, i8_v, false)
+                .unwrap();
+            cg.builder
+                .build_return(Some(&ctx.i32_type().const_int(0, false)))
+                .unwrap();
+        }
+
+        // 4. emit_native_file_read with fresh calloc (L6126), mem_alloc with i32 param (L3669-3670),
+        //    mem_calloc with i64 param (L3712), simd_f64_conv1d4 (L4355-4358)
+        let ptr_ty = ctx.i8_type().ptr_type(inkwell::AddressSpace::from(0));
+        let f64_ptr_ty = ctx.f64_type().ptr_type(inkwell::AddressSpace::from(0));
+
+        let f_read = cg.module.add_function(
+            "test_native_read",
+            ptr_ty.fn_type(&[ptr_ty.into()], false),
+            None,
+        );
+        let rbb = ctx.append_basic_block(f_read, "entry");
+        cg.builder.position_at_end(rbb);
+        cg.emit_native_file_read(f_read).unwrap();
+
+        let f_alloc = cg.module.add_function(
+            "test_mem_alloc_i32",
+            ptr_ty.fn_type(&[ctx.i32_type().into()], false),
+            None,
+        );
+        cg.gen_intrinsic_body(f_alloc, "mem_alloc", &[]).unwrap();
+
+        let f_calloc = cg.module.add_function(
+            "test_mem_calloc_i64",
+            ptr_ty.fn_type(&[ctx.i64_type().into()], false),
+            None,
+        );
+        cg.gen_intrinsic_body(f_calloc, "mem_calloc", &[]).unwrap();
+
+        let f_conv = cg.module.add_function(
+            "test_simd_conv1d4",
+            ctx.f64_type().fn_type(
+                &[f64_ptr_ty.into(), f64_ptr_ty.into(), ctx.i32_type().into()],
+                false,
+            ),
+            None,
+        );
+        cg.gen_intrinsic_body(f_conv, "simd_f64_conv1d4", &[])
+            .unwrap();
+
+        // 5. run_jit with f64-returning _iz_main (L6604) and OptimizationLevel::Default (L7504)
+        {
+            let cg_f64 = Codegen::new(&ctx, "jit_f64_o2", "");
+            let f_main =
+                cg_f64
+                    .module
+                    .add_function("_iz_main", ctx.f64_type().fn_type(&[], false), None);
+            let mbb = ctx.append_basic_block(f_main, "entry");
+            cg_f64.builder.position_at_end(mbb);
+            cg_f64
+                .builder
+                .build_return(Some(&ctx.f64_type().const_float(0.0)))
+                .unwrap();
+            let code = cg_f64
+                .run_jit_with_opt(inkwell::OptimizationLevel::Default, false)
+                .unwrap();
+            assert_eq!(code, 0);
+        }
+
+        // 6. run_jit_test_suite with i128 returning (1 << 32) and 5 (L6988-6991)
+        {
+            let cg_128 = Codegen::new(&ctx, "jit_i128_tests", "");
+            let i128_ty = ctx.i128_type();
+            let f1 = cg_128
+                .module
+                .add_function("_iz_t128_hi", i128_ty.fn_type(&[], false), None);
+            let bb1 = ctx.append_basic_block(f1, "entry");
+            cg_128.builder.position_at_end(bb1);
+            let hi_val = i128_ty.const_int_arbitrary_precision(&[1u64 << 32, 0]);
+            cg_128.builder.build_return(Some(&hi_val)).unwrap();
+
+            let f2 = cg_128
+                .module
+                .add_function("_iz_t128_lo", i128_ty.fn_type(&[], false), None);
+            let bb2 = ctx.append_basic_block(f2, "entry");
+            cg_128.builder.position_at_end(bb2);
+            let lo_val = i128_ty.const_int(5, false);
+            cg_128.builder.build_return(Some(&lo_val)).unwrap();
+
+            let outcomes = cg_128
+                .run_jit_test_suite(
+                    &["t128_hi".to_string(), "t128_lo".to_string()],
+                    inkwell::OptimizationLevel::None,
+                    false,
+                )
+                .unwrap();
+            assert_eq!(outcomes.len(), 2);
+            assert!(!outcomes[0].passed);
+            assert_eq!(outcomes[0].exit_code, 1);
+            assert!(!outcomes[1].passed);
+            assert_eq!(outcomes[1].exit_code, 5);
+        }
+    }
 }

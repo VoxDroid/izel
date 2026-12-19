@@ -938,4 +938,28 @@ mod tests {
 
         let _ = std::fs::remove_dir_all(&dir);
     }
+
+    #[test]
+    fn test_v0292_lockfile_v1_missing_source_skips_verification() {
+        let dir = std::env::temp_dir().join(format!("izel_lock_v1_nosrc_{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(
+            dir.join("Izel.toml"),
+            "[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+        )
+        .unwrap();
+        let valid_sha = "sha256:0000000000000000000000000000000000000000000000000000000000000000";
+        std::fs::write(
+            dir.join("Izel.lock"),
+            format!(
+                "version = 1\n\n[[package]]\nname = \"app\"\nversion = \"0.1.0\"\nchecksum = \"{}\"\n",
+                valid_sha
+            ),
+        )
+        .unwrap();
+        // v1 lockfile entry with checksum present and source absent hits L425 continue
+        verify_project_lockfile(&dir, None, false).unwrap();
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 }

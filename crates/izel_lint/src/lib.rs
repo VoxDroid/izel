@@ -1825,4 +1825,182 @@ forge main() {
         let mgr = default_lint_manager();
         let _ = mgr.run(&ast);
     }
+
+    #[test]
+    fn test_v0292_lint_unused_effects_imports_and_assign_branches() {
+        let sp = izel_span::Span::new(
+            izel_span::BytePos(0),
+            izel_span::BytePos(1),
+            izel_span::SourceId(0),
+        );
+        let ident_expr = |s: &str| ast::Expr::Ident(s.to_string(), sp);
+        let path_ty = |s: &str| ast::Type::Path(vec![s.to_string()], vec![]);
+
+        let module = ast::Module {
+            items: vec![
+                ast::Item::Draw(ast::Draw {
+                    path: vec!["std".to_string(), "used_req".to_string()],
+                    is_wildcard: false,
+                    span: sp,
+                }),
+                ast::Item::Draw(ast::Draw {
+                    path: vec!["std".to_string(), "used_ens".to_string()],
+                    is_wildcard: false,
+                    span: sp,
+                }),
+                ast::Item::Draw(ast::Draw {
+                    path: vec!["std".to_string(), "used_inv".to_string()],
+                    is_wildcard: false,
+                    span: sp,
+                }),
+                ast::Item::Draw(ast::Draw {
+                    path: vec!["std".to_string(), "used_scroll".to_string()],
+                    is_wildcard: false,
+                    span: sp,
+                }),
+                ast::Item::Draw(ast::Draw {
+                    path: vec!["std".to_string(), "used_alias".to_string()],
+                    is_wildcard: false,
+                    span: sp,
+                }),
+                ast::Item::Draw(ast::Draw {
+                    path: vec!["std".to_string(), "used_parent".to_string()],
+                    is_wildcard: false,
+                    span: sp,
+                }),
+                ast::Item::Forge(ast::Forge {
+                    name: "f_alloc_zone".to_string(),
+                    name_span: sp,
+                    visibility: ast::Visibility::Hidden,
+                    is_flow: false,
+                    generic_params: vec![],
+                    params: vec![],
+                    ret_type: path_ty("i32"),
+                    effects: vec!["alloc".to_string()],
+                    attributes: vec![],
+                    requires: vec![ident_expr("used_req")],
+                    ensures: vec![ident_expr("used_ens")],
+                    body: Some(ast::Block {
+                        stmts: vec![
+                            ast::Stmt::Let {
+                                pat: ast::Pattern::Ident("uninit_var".to_string(), false, sp),
+                                ty: Some(path_ty("i32")),
+                                init: None,
+                                span: sp,
+                            },
+                            ast::Stmt::Let {
+                                pat: ast::Pattern::Ident("a".to_string(), true, sp),
+                                ty: None,
+                                init: Some(ast::Expr::Literal(ast::Literal::Int(1))),
+                                span: sp,
+                            },
+                            ast::Stmt::Let {
+                                pat: ast::Pattern::Ident("b".to_string(), false, sp),
+                                ty: None,
+                                init: Some(ident_expr("a")),
+                                span: sp,
+                            },
+                            ast::Stmt::Assign {
+                                target: ident_expr("a"),
+                                expr: ast::Expr::Member(
+                                    Box::new(ident_expr("b")),
+                                    "field".to_string(),
+                                    sp,
+                                ),
+                                span: sp,
+                            },
+                            ast::Stmt::Expr(ast::Expr::Call(
+                                Box::new(ast::Expr::Call(Box::new(ident_expr("get_fn")), vec![])),
+                                vec![],
+                            )),
+                        ],
+                        expr: Some(Box::new(ast::Expr::Zone {
+                            name: "z".to_string(),
+                            body: ast::Block {
+                                stmts: vec![],
+                                expr: Some(Box::new(ident_expr("a"))),
+                                span: sp,
+                            },
+                        })),
+                        span: sp,
+                    }),
+                    span: sp,
+                }),
+                ast::Item::Forge(ast::Forge {
+                    name: "f_unsafe_raw".to_string(),
+                    name_span: sp,
+                    visibility: ast::Visibility::Hidden,
+                    is_flow: false,
+                    generic_params: vec![],
+                    params: vec![],
+                    ret_type: path_ty("i32"),
+                    effects: vec!["unsafe".to_string()],
+                    attributes: vec![],
+                    requires: vec![],
+                    ensures: vec![],
+                    body: Some(ast::Block {
+                        stmts: vec![],
+                        expr: Some(Box::new(ast::Expr::Raw(Box::new(ast::Expr::Literal(
+                            ast::Literal::Int(1),
+                        ))))),
+                        span: sp,
+                    }),
+                    span: sp,
+                }),
+                ast::Item::Shape(ast::Shape {
+                    name: "S".to_string(),
+                    visibility: ast::Visibility::Hidden,
+                    generic_params: vec![],
+                    fields: vec![],
+                    attributes: vec![],
+                    invariants: vec![ident_expr("used_inv")],
+                    span: sp,
+                }),
+                ast::Item::Scroll(ast::Scroll {
+                    name: "Sc".to_string(),
+                    visibility: ast::Visibility::Hidden,
+                    variants: vec![ast::Variant {
+                        name: "V".to_string(),
+                        fields: Some(vec![ast::Field {
+                            name: "x".to_string(),
+                            visibility: ast::Visibility::Hidden,
+                            ty: path_ty("used_scroll"),
+                            span: sp,
+                        }]),
+                        span: sp,
+                    }],
+                    attributes: vec![],
+                    span: sp,
+                }),
+                ast::Item::Alias(ast::Alias {
+                    name: "Al".to_string(),
+                    visibility: ast::Visibility::Hidden,
+                    ty: path_ty("used_alias"),
+                    attributes: vec![],
+                    span: sp,
+                }),
+                ast::Item::Weave(ast::Weave {
+                    name: "Wv".to_string(),
+                    visibility: ast::Visibility::Hidden,
+                    parents: vec![path_ty("used_parent")],
+                    associated_types: vec![],
+                    methods: vec![],
+                    attributes: vec![],
+                    span: sp,
+                }),
+            ],
+        };
+        let mgr = default_lint_manager();
+        let diags = mgr.run(&module);
+        assert!(
+            !diags.iter().any(|d| d.code.as_deref() == Some("W0002")),
+            "expected all imports used, got: {:?}",
+            diags
+        );
+        assert!(
+            !diags.iter().any(|d| d.code.as_deref() == Some("W0011")),
+            "expected effects used via zone/raw, got: {:?}",
+            diags
+        );
+    }
 }

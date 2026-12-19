@@ -1187,3 +1187,65 @@ fn test_driver_cli_bench_flags_opt_level_and_dot_o_output() {
 
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn test_v0292_driver_bare_debug_path_and_bench_test_non_forge_items() {
+    let bin = env!("CARGO_BIN_EXE_izelc");
+    let dir = std::env::temp_dir().join(format!("izel_drv_wave19_{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+
+    // L672: -g with a bare relative filename whose parent() is ""
+    std::fs::write(dir.join("bare.iz"), "forge main() -> i32 { 0 }\n").unwrap();
+    let o = std::process::Command::new(bin)
+        .current_dir(&dir)
+        .args(["-g", "bare.iz", "--emit", "ir"])
+        .output()
+        .unwrap();
+    assert!(
+        o.status.success(),
+        "stderr: {}",
+        String::from_utf8_lossy(&o.stderr)
+    );
+
+    // L814 & L846: --bench --bench-json with a non-Forge item (shape) and an erroring @bench fn
+    let bench_src = dir.join("bench_items.iz");
+    std::fs::write(
+        &bench_src,
+        "shape Dummy { x: i32 }\n@bench\nforge bad_bench(x: i32) -> i32 { x }\n",
+    )
+    .unwrap();
+    let o = std::process::Command::new(bin)
+        .args([
+            bench_src.to_str().unwrap(),
+            "--bench",
+            "--bench-json",
+            "--bench-warmup",
+            "0",
+            "--bench-iters",
+            "1",
+        ])
+        .output()
+        .unwrap();
+    let stdout = String::from_utf8_lossy(&o.stdout);
+    assert!(stdout.contains("bad_bench"), "stdout: {}", stdout);
+
+    // L929: --test with a non-Forge item (shape)
+    let test_src = dir.join("test_items.iz");
+    std::fs::write(
+        &test_src,
+        "shape Dummy { x: i32 }\n@test\nforge ok_t() -> i32 { 0 }\n",
+    )
+    .unwrap();
+    let o = std::process::Command::new(bin)
+        .args([test_src.to_str().unwrap(), "--test"])
+        .output()
+        .unwrap();
+    assert!(
+        o.status.success(),
+        "stderr: {}",
+        String::from_utf8_lossy(&o.stderr)
+    );
+
+    let _ = std::fs::remove_dir_all(&dir);
+}
