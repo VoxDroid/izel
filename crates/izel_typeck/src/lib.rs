@@ -9097,5 +9097,132 @@ forge main() {
         tc.adt_names
             .insert(izel_resolve::DefId(88889), "NoDerives".into());
         tc.verify_bound(&Type::Adt(izel_resolve::DefId(88889)), "Copy");
+
+        // Wave 5C-3: cover all remaining typeck unit branches/lines/regions
+        let parse_ast = |src: &str| {
+            let mut lex = izel_lexer::Lexer::new(src, izel_span::SourceId(0));
+            let mut toks = Vec::new();
+            loop {
+                let t = lex.next_token();
+                let eof = t.kind == izel_lexer::TokenKind::Eof;
+                toks.push(t);
+                if eof {
+                    break;
+                }
+            }
+            let cst = izel_parser::Parser::new(toks, src.to_string()).parse_source_file();
+            let mut res = izel_resolve::Resolver::new(None);
+            res.resolve_source_file(&cst, src);
+            let ast_mod = izel_ast_lower::Lowerer::new(src).lower_module(&cst);
+            (ast_mod, res)
+        };
+
+        // 1. check_project (L116-123)
+        {
+            let (m_main, res_m) = parse_ast("forge main() -> i64 { 1 }");
+            let (m_other, _) = parse_ast("forge helper() -> i64 { 2 }");
+            let mut tc_p = TypeChecker::new();
+            tc_p.span_to_def = res_m.def_ids.clone();
+            let mut others = std::collections::HashMap::new();
+            others.insert("other".to_string(), m_other);
+            tc_p.check_project(&m_main, others);
+        }
+
+        // 2. #[derive], #[bench(1)], #[inline(a, b)], #[error] on non-scroll items, asm!(),
+        //    never/f32 types, Rem (%), Stmt::Assign (match, mismatch, undefined, non-ident),
+        //    dual missing decode, const/comptime eval paths
+        {
+            let src_all = r#"
+#[derive]
+#[error]
+shape BadShape { x: i64 }
+
+#[error]
+weave BadWeave { forge w(self) -> i64; }
+
+#[error]
+dual BadDual {
+    forge encode(v: i64) -> i64 { v }
+}
+
+#[error]
+alias BadAlias = i64;
+
+#[error]
+echo BadEcho = 1;
+
+#[error]
+bridge "C" { forge ext_fn() -> i64; }
+
+#[bench(1)]
+#[inline(a, b)]
+#[error]
+forge bad_fn() -> float {
+    let ~a: i64 = 10 % 3;
+    let ~f: f32 = 1.5;
+    a = 2;
+    a = "wrong";
+    undef_var = 1;
+    let ~p: BadShape = BadShape { x: 1 };
+    let r: &BadShape = &p;
+    let _rx = r.x;
+    p.x = "nope";
+    raw {
+        asm!();
+    }
+    f
+}
+
+forge never_fn() -> never {
+    loop {}
+}
+
+#[comptime]
+forge bad_ct(x: i64) -> i64 {
+    let ~y: i64;
+    let ~z: i64 = 1;
+    z = 2;
+    z = x;
+    missing_ct = 3;
+    y = 4;
+    x
+}
+"#;
+            let (ast_m, res_m) = parse_ast(src_all);
+            let mut tc_all = TypeChecker::new();
+            tc_all.span_to_def = res_m.def_ids.clone();
+            tc_all.check_ast(&ast_m);
+        }
+
+        // 3. Orphan impl coherence check (!weave_is_local && !type_is_local, L970-978)
+        {
+            let (ast_orphan, res_o) =
+                parse_ast("impl ForeignWeave for i64 { forge f() -> i64 { 1 } }");
+            let mut tc_o = TypeChecker::new();
+            tc_o.span_to_def = res_o.def_ids.clone();
+            tc_o.check_ast(&ast_orphan);
+        }
+
+        // 4. unify(Var(id), Var(id)) (L1921), effect_var_levels update (L2188-2189),
+        //    Type::Pointer & Type::Witness member/prune paths (L1579, L1583-1586, L1632, L2425)
+        {
+            let v1 = Type::Var(500);
+            assert!(tc.unify(&v1, &v1));
+            let ev = 500;
+            tc.effect_var_levels.insert(ev, 5);
+            tc.adjust_effect_levels(1, &EffectSet::Var(ev));
+            let adt_id = izel_resolve::DefId(77777);
+            tc.shape_fields
+                .insert(adt_id, vec![("f".into(), Type::Prim(PrimType::I64))]);
+            let ptr_adt = Type::Pointer(
+                Box::new(Type::Adt(adt_id)),
+                false,
+                crate::type_system::Lifetime::Anonymous(0),
+            );
+            let wit_adt = Type::Witness(Box::new(Type::Adt(adt_id)));
+            let _ = tc.resolve_member_type(&ptr_adt, "f");
+            let _ = tc.resolve_member_type(&wit_adt, "f");
+            let _ = tc.resolve_member_type(&ptr_adt, "missing");
+        }
     }
 }
