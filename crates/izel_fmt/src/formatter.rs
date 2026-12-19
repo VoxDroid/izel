@@ -454,4 +454,55 @@ forge second() -> i64 { 2 }
         assert!(out.contains("while"));
         assert!(out.contains("loop"));
     }
+
+    #[test]
+    fn wave7_formatter_direct_control_flow_and_trailing_nl() {
+        use izel_lexer::{Token, TokenKind};
+        use izel_parser::cst::{NodeKind, SyntaxElement, SyntaxNode};
+        use izel_span::{BytePos, SourceId, Span};
+
+        let src = "{given x {} while x {} loop {} let a = 1;\n}";
+        let mk_tok = |kind: TokenKind, start: usize, end: usize| {
+            SyntaxElement::Token(Token::new(
+                kind,
+                Span::new(BytePos(start as u32), BytePos(end as u32), SourceId(0)),
+            ))
+        };
+        let block = SyntaxNode {
+            kind: NodeKind::Block,
+            children: vec![
+                mk_tok(TokenKind::OpenBrace, 0, 1),
+                SyntaxElement::Node(SyntaxNode {
+                    kind: NodeKind::GivenExpr,
+                    children: vec![mk_tok(TokenKind::Given, 1, 6)],
+                }),
+                SyntaxElement::Node(SyntaxNode {
+                    kind: NodeKind::WhileExpr,
+                    children: vec![mk_tok(TokenKind::While, 12, 17)],
+                }),
+                SyntaxElement::Node(SyntaxNode {
+                    kind: NodeKind::LoopExpr,
+                    children: vec![mk_tok(TokenKind::Loop, 23, 27)],
+                }),
+                // LetStmt containing a Block-like child or semicolon so output ends with '\n'
+                SyntaxElement::Node(SyntaxNode {
+                    kind: NodeKind::LetStmt,
+                    children: vec![SyntaxElement::Node(SyntaxNode {
+                        kind: NodeKind::Block,
+                        children: vec![
+                            mk_tok(TokenKind::OpenBrace, 0, 1),
+                            mk_tok(TokenKind::Semicolon, 40, 41),
+                        ],
+                    })],
+                }),
+                mk_tok(TokenKind::CloseBrace, 42, 43),
+            ],
+        };
+        let mut f = Formatter::new(src);
+        f.format_node(&block);
+        let out = f.output;
+        assert!(out.contains("given"));
+        assert!(out.contains("while"));
+        assert!(out.contains("loop"));
+    }
 }

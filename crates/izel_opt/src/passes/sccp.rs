@@ -637,9 +637,9 @@ impl Pass<MirBody> for SccpPass {
                                 *term = Terminator::Goto(chosen);
                                 fold_target = Some(chosen);
                                 changed = true;
+                            } else if Self::substitute_operand(discr, &lattice) {
+                                changed = true;
                             }
-                        } else if Self::substitute_operand(discr, &lattice) {
-                            changed = true;
                         }
                     }
                     Terminator::Return(Some(op)) => {
@@ -1652,5 +1652,64 @@ mod tests {
             bt,
         ));
         assert!(!SccpPass.run(&mut body_top));
+    }
+
+    #[test]
+    fn wave7_sccp_remaining_branches() {
+        // L84: int_prim_info on out-of-bounds local
+        let empty = MirBody::new();
+        assert_eq!(SccpPass::int_prim_info(&empty, Local(99)), None);
+
+        // L515-516: non-converging reverse copy chain exceeding max_iters (64)
+        let mut body_nc = MirBody::new();
+        for i in 0..260 {
+            body_nc.locals.push(LocalData {
+                ty: izel_typeck::type_system::Type::Prim(izel_typeck::type_system::PrimType::I64),
+                name: format!("v{}", i),
+            });
+        }
+        let mut insts = Vec::new();
+        for i in (1..260).rev() {
+            insts.push(Instruction::Assign(
+                Local(i),
+                Rvalue::Use(Operand::Copy(Local(i - 1))),
+            ));
+        }
+        insts.push(Instruction::Assign(
+            Local(0),
+            Rvalue::Use(Operand::Constant(Constant::Int(7))),
+        ));
+        let nc0 = body_nc.blocks.add_node(BasicBlock {
+            instructions: insts,
+            terminator: Some(Terminator::Return(Some(Operand::Copy(Local(259))))),
+        });
+        body_nc.entry = nc0;
+        assert!(!SccpPass.run(&mut body_nc));
+
+        // L641-642: SwitchInt on a Float-constant local (const_to_switch_key == None, substitute_operand == true)
+        let mut body_fl = MirBody::new();
+        body_fl.locals.push(LocalData {
+            ty: izel_typeck::type_system::Type::Prim(izel_typeck::type_system::PrimType::I64),
+            name: "f".into(),
+        });
+        let b0 = body_fl.blocks.add_node(BasicBlock {
+            instructions: vec![Instruction::Assign(
+                Local(0),
+                Rvalue::Use(Operand::Constant(Constant::Int(-1))),
+            )],
+            terminator: None,
+        });
+        let b1 = body_fl.blocks.add_node(BasicBlock {
+            instructions: vec![],
+            terminator: Some(Terminator::Return(None)),
+        });
+        body_fl.entry = b0;
+        body_fl.blocks[b0].terminator = Some(Terminator::SwitchInt(
+            Operand::Copy(Local(0)),
+            vec![(1, b1)],
+            b1,
+        ));
+        body_fl.blocks.add_edge(b0, b1, ControlFlow::Unconditional);
+        assert!(SccpPass.run(&mut body_fl));
     }
 }

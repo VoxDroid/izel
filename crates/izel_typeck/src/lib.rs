@@ -810,9 +810,7 @@ impl TypeChecker {
             let collected = self.current_effects.pop().unwrap();
 
             // Unify body effects with this forge's declared effects.
-            let declared_sig = self.collect_forge_signature(f);
-            #[rustfmt::skip]
-            let declared = match self.prune(&declared_sig.ty) { Type::Function { effects, .. } => effects, _ => EffectSet::Concrete(vec![]) };
+            let declared = self.effect_set_from_names(&f.effects);
             if !self.unify_effects(&collected, &declared) {
                 self.diagnostics
                     .push(izel_diagnostics::Diagnostic::error().with_message(format!(
@@ -9224,5 +9222,31 @@ forge bad_ct(x: i64) -> i64 {
             let _ = tc.resolve_member_type(&wit_adt, "f");
             let _ = tc.resolve_member_type(&ptr_adt, "missing");
         }
+    }
+
+    #[test]
+    fn wave7_typeck_overload_ranked_winner() {
+        // Two overloads where exact i64 match outscores generic T match (ranked.len() > 1 && ranked[0].0 != ranked[1].0)
+        let src = r#"
+forge pick(x: i32) -> i32 { give x }
+forge pick(x: i64) -> i64 { give x }
+forge main() -> i32 { give pick(42) }
+"#;
+        let mut lexer = izel_lexer::Lexer::new(src, izel_span::SourceId(0));
+        let mut toks = Vec::new();
+        loop {
+            let t = lexer.next_token();
+            let eof = t.kind == izel_lexer::TokenKind::Eof;
+            toks.push(t);
+            if eof {
+                break;
+            }
+        }
+        let mut parser = izel_parser::Parser::new(toks, src.to_string());
+        let root = parser.parse_source_file();
+        let ast = izel_ast_lower::Lowerer::new(src).lower_module(&root);
+        let mut tc = TypeChecker::new();
+        tc.check_ast(&ast);
+        assert!(tc.diagnostics.is_empty(), "diags: {:?}", tc.diagnostics);
     }
 }

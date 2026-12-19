@@ -2269,4 +2269,30 @@ forge unsafe_no_raw() -> i64 !unsafe { 1 }
         };
         let _ = mgr.run(&mod_empty_draw);
     }
+
+    #[test]
+    fn wave7_lint_empty_path_and_cascade_without_context() {
+        use izel_span::{BytePos, SourceId, Span};
+
+        let span = Span::new(BytePos(0), BytePos(1), SourceId(0));
+        let empty_path_call = ast::Expr::Call(Box::new(ast::Expr::Path(vec![], vec![])), vec![]);
+        let cascade_no_ctx = ast::Expr::Cascade {
+            expr: Box::new(ast::Expr::Ident("x".to_string(), span)),
+            context: None,
+        };
+        let block = ast::Block {
+            stmts: vec![
+                ast::Stmt::Expr(empty_path_call),
+                ast::Stmt::Expr(cascade_no_ctx),
+            ],
+            expr: None,
+            span,
+        };
+        let mut calls = std::collections::HashSet::new();
+        let mut has_zone = false;
+        let mut has_raw = false;
+        collect_block_calls(&block, &mut calls, &mut has_zone, &mut has_raw);
+        assert!(calls.is_empty());
+        assert!(!has_zone && !has_raw);
+    }
 }

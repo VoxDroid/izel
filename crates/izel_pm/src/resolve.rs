@@ -724,4 +724,37 @@ mod tests {
         assert!(super::resolve_with_cache(&deps_miss, &reg, &cache, true).is_err());
         let _ = std::fs::remove_dir_all(&cache);
     }
+
+    #[test]
+    fn wave7_resolve_error_paths() {
+        // L69 / L78: invalid semver requirement and invalid candidate semver
+        let edges = std::collections::BTreeMap::new();
+        let mut avail = std::collections::BTreeMap::new();
+        avail.insert("a", vec!["bad-ver"]);
+        assert!(super::resolve_dependency_graph(&[("a", "not-a-semver")], &edges, &avail).is_err());
+        assert!(super::resolve_dependency_graph(&[("a", "1.0.0")], &edges, &avail).is_err());
+
+        // L141: git dep offline with missing cache
+        let cache = std::env::temp_dir().join(format!(
+            "izel_res_w7_{}",
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        let mut deps = std::collections::HashMap::new();
+        deps.insert(
+            "gdep".to_string(),
+            crate::manifest::Dependency::Git(crate::manifest::GitDepSpec {
+                url: "https://example.invalid/repo.git".to_string(),
+                tag: None,
+                branch: None,
+                rev: Some("deadbeef".to_string()),
+            }),
+        );
+        assert!(
+            super::resolve_with_cache(&deps, &RegistryConfig::default(), &cache, true).is_err()
+        );
+        let _ = std::fs::remove_dir_all(&cache);
+    }
 }

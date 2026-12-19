@@ -793,4 +793,37 @@ mod tests {
             .add_edge(entry, t2, ControlFlow::Conditional(false));
         let _ = CfgSimplifyPass.run(&mut body);
     }
+
+    #[test]
+    fn wave7_cfg_simplify_merge_duplicate_switch_targets() {
+        let mut body = MirBody::new();
+        body.locals.push(LocalData {
+            ty: izel_typeck::type_system::Type::Prim(izel_typeck::type_system::PrimType::I64),
+            name: "c".into(),
+        });
+        let b0 = body.blocks.add_node(BasicBlock {
+            instructions: vec![],
+            terminator: None,
+        });
+        let b1 = body.blocks.add_node(BasicBlock {
+            instructions: vec![],
+            terminator: None,
+        });
+        let b2 = body.blocks.add_node(BasicBlock {
+            instructions: vec![],
+            terminator: Some(Terminator::Return(None)),
+        });
+        body.entry = b0;
+        body.blocks[b0].terminator = Some(Terminator::Goto(b1));
+        body.blocks[b1].terminator = Some(Terminator::SwitchInt(
+            Operand::Copy(Local(0)),
+            vec![(1, b2), (2, b2)],
+            b2,
+        ));
+        body.blocks.add_edge(b0, b1, ControlFlow::Unconditional);
+        body.blocks.add_edge(b1, b2, ControlFlow::Conditional(true));
+
+        let pass = CfgSimplifyPass;
+        assert!(pass.run(&mut body));
+    }
 }

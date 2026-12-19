@@ -1762,4 +1762,88 @@ mod v0292_sys_runtime_tests {
         assert_eq!(izel_net_tcp_listen(bad_c.as_ptr()), -1);
         assert_eq!(izel_net_udp_bind(bad_c.as_ptr()), -1);
     }
+
+    #[test]
+    fn wave7_sys_runtime_error_paths() {
+        let base = std::env::temp_dir().join(format!(
+            "izel_sysrt_w7_{}",
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        let _ = std::fs::create_dir_all(&base);
+
+        // L131-132: mkdir_all under an existing regular file -> ENOTDIR
+        let reg_file = base.join("blocker");
+        std::fs::write(&reg_file, b"x").unwrap();
+        let bad_dir = reg_file.join("child");
+        let bad_dir_c = std::ffi::CString::new(bad_dir.to_string_lossy().as_ref()).unwrap();
+        assert_eq!(izel_fs_mkdir_all(bad_dir_c.as_ptr()), -1);
+
+        // L309-310: mtime before UNIX_EPOCH
+        if let Ok(f) = std::fs::OpenOptions::new().write(true).open(&reg_file) {
+            let pre_epoch = UNIX_EPOCH - Duration::from_secs(60);
+            if f.set_modified(pre_epoch).is_ok() {
+                let f_c = std::ffi::CString::new(reg_file.to_string_lossy().as_ref()).unwrap();
+                assert_eq!(izel_fs_mtime_secs(f_c.as_ptr()), 0);
+            }
+        }
+
+        // L525-526: tcp_send error on shutdown socket
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let addr = listener.local_addr().unwrap();
+        let client = std::net::TcpStream::connect(addr).unwrap();
+        let _accepted = listener.accept().unwrap();
+        let _ = client.shutdown(std::net::Shutdown::Write);
+        let tcp_id = {
+            let mut reg = lock_net();
+            let id = reg.next_id;
+            reg.next_id += 1;
+            reg.tcp_streams.insert(id, client);
+            id
+        };
+        let msg = std::ffi::CString::new("hello").unwrap();
+        assert_eq!(izel_net_tcp_write(tcp_id, msg.as_ptr()), -1);
+        assert_eq!(izel_net_tcp_close(tcp_id), 0);
+
+        // L1000-1001: chan_send error when receiver is dropped
+        let (tx_dead, rx_drop) = std::sync::mpsc::channel::<i64>();
+        drop(rx_drop);
+        let (_tx2, rx_dummy) = std::sync::mpsc::channel::<i64>();
+        let ch_id = {
+            let mut reg = lock_sync();
+            let id = reg.alloc_id().unwrap();
+            reg.channels
+                .insert(id, (tx_dead, Arc::new(Mutex::new(rx_dummy))));
+            id
+        };
+        assert_eq!(izel_sync_chan_send(ch_id, 42), -1);
+        assert_eq!(izel_sync_chan_free(ch_id), 0);
+
+        // L1152-1153: thread_join on panicked thread
+        let panic_id = {
+            let jh = std::thread::spawn(|| -> i64 { panic!("intentional panic for coverage") });
+            let mut reg = lock_sync();
+            let id = reg.alloc_id().unwrap();
+            reg.threads.insert(id, jh);
+            id
+        };
+        assert_eq!(izel_thread_join(panic_id), 0);
+
+        // L96 / L1108-1110: alloc_id overflow when next_id == i32::MAX
+        let atom_h = izel_sync_atomic_new(0);
+        {
+            let mut reg = lock_sync();
+            let saved = reg.next_id;
+            reg.next_id = i32::MAX;
+            drop(reg);
+            assert_eq!(izel_thread_spawn_add(atom_h, 1, 1), -1);
+            let mut reg2 = lock_sync();
+            reg2.next_id = saved;
+        }
+        assert_eq!(izel_sync_atomic_free(atom_h), 0);
+
+        let _ = std::fs::remove_dir_all(&base);
+    }
 }

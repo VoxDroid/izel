@@ -675,4 +675,56 @@ sha256=abcd
 
         let _ = fs::remove_dir_all(&base);
     }
+
+    #[test]
+    fn wave7_cache_lookup_and_store_error_paths() {
+        let dir = std::env::temp_dir().join(format!(
+            "izel_cache_w7_{}",
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        let _ = fs::create_dir_all(&dir);
+        let cache = IncrementalCache::new(dir.clone());
+        let fp = "a".repeat(64);
+        let art = cache.artifact_path(&fp);
+        let meta = cache.meta_path(&fp);
+
+        // L345: missing size_bytes
+        fs::write(&art, b"hi").unwrap();
+        fs::write(&meta, format!("fingerprint={}\n", fp)).unwrap();
+        assert!(cache.lookup(&fp).is_none());
+
+        // L346: missing sha256
+        fs::write(&meta, format!("fingerprint={}\nsize_bytes=2\n", fp)).unwrap();
+        assert!(cache.lookup(&fp).is_none());
+
+        // L348: unreadable artifact file (Unix chmod 000)
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let sha = Sha256::digest_hex(b"hi");
+            fs::write(
+                &meta,
+                format!("fingerprint={}\nsize_bytes=2\nsha256={}\n", fp, sha),
+            )
+            .unwrap();
+            let _ = fs::set_permissions(&art, fs::Permissions::from_mode(0o000));
+            let _ = cache.lookup(&fp);
+            let _ = fs::set_permissions(&art, fs::Permissions::from_mode(0o644));
+        }
+
+        // L385: final_artifact is a directory -> first write_atomic fails
+        let fp_art_dir = "b".repeat(64);
+        fs::create_dir_all(cache.artifact_path(&fp_art_dir)).unwrap();
+        assert!(cache.store(&fp_art_dir, "obj", b"data").is_err());
+
+        // L386: final_meta is a directory -> second write_atomic fails
+        let fp_meta_dir = "c".repeat(64);
+        fs::create_dir_all(cache.meta_path(&fp_meta_dir)).unwrap();
+        assert!(cache.store(&fp_meta_dir, "obj", b"data").is_err());
+
+        let _ = fs::remove_dir_all(&dir);
+    }
 }
