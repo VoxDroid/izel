@@ -8075,4 +8075,67 @@ forge caller() -> i32 { give helper_fn() }
 
         let _ = std::fs::remove_dir_all(&dir);
     }
+
+    #[test]
+    fn test_v0292_lsp_helper_edge_branches() {
+        // L1460, L1482, L1493, L1511
+        assert!(Backend::parse_draw_any_line("drawing").is_none());
+        assert!(Backend::parse_draw_std_line("drawing").is_none());
+        assert!(Backend::parse_draw_std_line("draw std/").is_none());
+        assert!(Backend::draw_std_at_position("draw std/math", Position::new(0, 0)).is_none());
+
+        // L1576, L1585
+        assert_eq!(
+            Backend::position_to_byte("abc\ndef", Position::new(0, 99)),
+            3
+        );
+        assert_eq!(
+            Backend::position_to_byte("abc\ndef", Position::new(9, 0)),
+            7
+        );
+
+        // L3331, L3338, L3358
+        let diag = Diagnostic {
+            range: Range::new(Position::new(0, 0), Position::new(0, 0)),
+            severity: Some(DiagnosticSeverity::ERROR),
+            code: None,
+            code_description: None,
+            source: None,
+            message: "bad `not valid!` and `unclosed".to_string(),
+            related_information: None,
+            tags: None,
+            data: None,
+        };
+        assert!(Backend::extract_unresolved_ident("", &diag).is_none());
+
+        // L3528, L3533
+        assert_eq!(
+            Backend::ast_type_base_name(&izel_parser::ast::Type::Path(
+                vec!["a".into(), "Foo".into()],
+                vec![],
+            )),
+            Some("Foo".to_string())
+        );
+        assert!(Backend::ast_type_base_name(&izel_parser::ast::Type::Error).is_none());
+
+        // L3616: Forge return type collection
+        let src = "forge mk_widget() -> Widget {}\n";
+        let mut lexer = izel_lexer::Lexer::new(src, izel_span::SourceId(0));
+        let mut tokens = Vec::new();
+        loop {
+            let t = lexer.next_token();
+            let done = t.kind == izel_lexer::TokenKind::Eof;
+            tokens.push(t);
+            if done {
+                break;
+            }
+        }
+        let mut parser = izel_parser::Parser::new(tokens, src.to_string());
+        let cst = parser.parse_source_file();
+        let lowerer = izel_ast_lower::Lowerer::new(src);
+        let ast = lowerer.lower_module(&cst);
+        let mut out = Vec::new();
+        Backend::collect_declared_type_names_for_var(&ast.items, "mk_widget", &mut out);
+        assert_eq!(out, vec!["Widget".to_string()]);
+    }
 }
