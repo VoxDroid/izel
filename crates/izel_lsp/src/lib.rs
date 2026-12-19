@@ -8268,7 +8268,7 @@ forge caller() -> i32 { give helper_fn() }
                 .unwrap()
                 .is_none());
             assert!(backend
-                .goto_type_definition(GotoDefinitionParams {
+                .goto_type_definition(request::GotoTypeDefinitionParams {
                     text_document_position_params: tdpp.clone(),
                     work_done_progress_params: Default::default(),
                     partial_result_params: Default::default(),
@@ -8525,5 +8525,264 @@ forge caller() -> i32 { give helper_fn() }
         ] {
             let _ = Backend::find_active_call(src, off.min(src.len()));
         }
+
+        // Wave 5D-3: cover remaining izel_lsp helper branches
+        for (src, name) in [
+            ("forge foo() -> i64 // comment\n{ 1 }", "foo"),
+            ("forge foo() -> i64 /~ block ~/\n{ 1 }", "foo"),
+            ("forge foo<T: A -> B>(x: i64, ) -> i64 { 1 }", "foo"),
+            ("forge foo() { 1 }", "foo"),
+            ("forge foo ", "foo"),
+            ("forge foo", "foo"),
+        ] {
+            let _ = Backend::extract_local_forge_signature(src, name);
+        }
+        let _ = Backend::extract_adt_def_ids("Adt(1) Adt(1) Adt(999999999999999999999999999999)");
+        let _ = Backend::extract_type_identifiers("Foo Bar Foo i64");
+        let _ = Backend::std_module_for_builtin("nonexistent_builtin_xyz");
+        let diag_unclosed = Diagnostic {
+            range: Range::new(Position::new(0, 0), Position::new(0, 0)),
+            message: "unknown symbol 'unclosed and `bad!ident`".to_string(),
+            ..Default::default()
+        };
+        let _ = Backend::extract_unresolved_ident("", &diag_unclosed);
+        let diag_span = Diagnostic {
+            range: Range::new(Position::new(0, 0), Position::new(0, 3)),
+            message: "no quotes here".to_string(),
+            ..Default::default()
+        };
+        let _ = Backend::extract_unresolved_ident("   ", &diag_span);
+        let _ = Backend::lsp_diagnostic_range(&[], "forge a() {}");
+        let _ = Backend::lsp_diagnostic_range(&[], "");
+    }
+
+    #[tokio::test]
+    async fn test_v0302_lsp_async_empty_and_edge_paths() {
+        let backend = Backend::new(None);
+        let missing_uri = Url::parse("file:///nonexistent_w5d3.iz").unwrap();
+        let pos0 = Position::new(0, 0);
+
+        // Missing document paths across endpoints
+        assert!(backend
+            .formatting_edits_for_uri(&missing_uri)
+            .await
+            .is_none());
+        let _ = backend
+            .goto_definition(GotoDefinitionParams {
+                text_document_position_params: TextDocumentPositionParams {
+                    text_document: TextDocumentIdentifier {
+                        uri: missing_uri.clone(),
+                    },
+                    position: pos0,
+                },
+                work_done_progress_params: Default::default(),
+                partial_result_params: Default::default(),
+            })
+            .await;
+        let _ = backend
+            .goto_type_definition(request::GotoTypeDefinitionParams {
+                text_document_position_params: TextDocumentPositionParams {
+                    text_document: TextDocumentIdentifier {
+                        uri: missing_uri.clone(),
+                    },
+                    position: pos0,
+                },
+                work_done_progress_params: Default::default(),
+                partial_result_params: Default::default(),
+            })
+            .await;
+        let _ = backend
+            .references(ReferenceParams {
+                text_document_position: TextDocumentPositionParams {
+                    text_document: TextDocumentIdentifier {
+                        uri: missing_uri.clone(),
+                    },
+                    position: pos0,
+                },
+                work_done_progress_params: Default::default(),
+                partial_result_params: Default::default(),
+                context: ReferenceContext {
+                    include_declaration: true,
+                },
+            })
+            .await;
+        let _ = backend
+            .rename(RenameParams {
+                text_document_position: TextDocumentPositionParams {
+                    text_document: TextDocumentIdentifier {
+                        uri: missing_uri.clone(),
+                    },
+                    position: pos0,
+                },
+                new_name: "new_n".into(),
+                work_done_progress_params: Default::default(),
+            })
+            .await;
+        let _ = backend
+            .completion(CompletionParams {
+                text_document_position: TextDocumentPositionParams {
+                    text_document: TextDocumentIdentifier {
+                        uri: missing_uri.clone(),
+                    },
+                    position: pos0,
+                },
+                work_done_progress_params: Default::default(),
+                partial_result_params: Default::default(),
+                context: None,
+            })
+            .await;
+        let _ = backend
+            .code_action(CodeActionParams {
+                text_document: TextDocumentIdentifier {
+                    uri: missing_uri.clone(),
+                },
+                range: Range::default(),
+                context: CodeActionContext::default(),
+                work_done_progress_params: Default::default(),
+                partial_result_params: Default::default(),
+            })
+            .await;
+        let _ = backend
+            .signature_help(SignatureHelpParams {
+                text_document_position_params: TextDocumentPositionParams {
+                    text_document: TextDocumentIdentifier {
+                        uri: missing_uri.clone(),
+                    },
+                    position: pos0,
+                },
+                work_done_progress_params: Default::default(),
+                context: None,
+            })
+            .await;
+        let _ = backend
+            .folding_range(FoldingRangeParams {
+                text_document: TextDocumentIdentifier {
+                    uri: missing_uri.clone(),
+                },
+                work_done_progress_params: Default::default(),
+                partial_result_params: Default::default(),
+            })
+            .await;
+        let _ = backend
+            .selection_range(SelectionRangeParams {
+                text_document: TextDocumentIdentifier {
+                    uri: missing_uri.clone(),
+                },
+                positions: vec![pos0],
+                work_done_progress_params: Default::default(),
+                partial_result_params: Default::default(),
+            })
+            .await;
+        let _ = backend
+            .document_link(DocumentLinkParams {
+                text_document: TextDocumentIdentifier {
+                    uri: missing_uri.clone(),
+                },
+                work_done_progress_params: Default::default(),
+                partial_result_params: Default::default(),
+            })
+            .await;
+
+        // Open a document with already-formatted text, single-line braces, unmatched closers,
+        // empty-param call, and no-trailing-newline draw suggestion
+        let doc_uri = Url::parse("file:///tmp/w5d3_edges.iz").unwrap();
+        let src = "forge empty() -> i64 { 1 }\nforge caller() -> i64 { empty() } } ) ]";
+        backend
+            .did_open(DidOpenTextDocumentParams {
+                text_document: TextDocumentItem {
+                    uri: doc_uri.clone(),
+                    language_id: "izel".into(),
+                    version: 1,
+                    text: src.into(),
+                },
+            })
+            .await;
+        let _ = backend
+            .folding_range(FoldingRangeParams {
+                text_document: TextDocumentIdentifier {
+                    uri: doc_uri.clone(),
+                },
+                work_done_progress_params: Default::default(),
+                partial_result_params: Default::default(),
+            })
+            .await;
+        let _ = backend
+            .selection_range(SelectionRangeParams {
+                text_document: TextDocumentIdentifier {
+                    uri: doc_uri.clone(),
+                },
+                positions: vec![Position::new(1, 30), Position::new(50, 50)],
+                work_done_progress_params: Default::default(),
+                partial_result_params: Default::default(),
+            })
+            .await;
+        let _ = backend
+            .signature_help(SignatureHelpParams {
+                text_document_position_params: TextDocumentPositionParams {
+                    text_document: TextDocumentIdentifier {
+                        uri: doc_uri.clone(),
+                    },
+                    position: Position::new(1, 30),
+                },
+                work_done_progress_params: Default::default(),
+                context: None,
+            })
+            .await;
+        let _ = backend
+            .prepare_call_hierarchy(CallHierarchyPrepareParams {
+                text_document_position_params: TextDocumentPositionParams {
+                    text_document: TextDocumentIdentifier {
+                        uri: doc_uri.clone(),
+                    },
+                    position: Position::new(1, 7),
+                },
+                work_done_progress_params: Default::default(),
+            })
+            .await;
+        let _ = backend
+            .code_action(CodeActionParams {
+                text_document: TextDocumentIdentifier {
+                    uri: doc_uri.clone(),
+                },
+                range: Range::new(Position::new(0, 0), Position::new(1, 30)),
+                context: CodeActionContext {
+                    diagnostics: vec![
+                        Diagnostic {
+                            range: Range::new(Position::new(1, 24), Position::new(1, 29)),
+                            message: "Undefined identifier 'println'".into(),
+                            ..Default::default()
+                        },
+                        Diagnostic {
+                            range: Range::new(Position::new(1, 24), Position::new(1, 29)),
+                            message: "Undefined identifier 'println'".into(),
+                            ..Default::default()
+                        },
+                        Diagnostic {
+                            range: Range::new(Position::new(1, 24), Position::new(1, 29)),
+                            message: "Undefined identifier 'not_a_builtin'".into(),
+                            ..Default::default()
+                        },
+                    ],
+                    only: None,
+                    trigger_kind: None,
+                },
+                work_done_progress_params: Default::default(),
+                partial_result_params: Default::default(),
+            })
+            .await;
+        // Already-formatted document -> formatting_edits_for_uri returns None (L3083 false)
+        let fmt_uri = Url::parse("file:///tmp/w5d3_fmt.iz").unwrap();
+        let formatted_src = izel_fmt::format_source("forge a() -> i64 { 1 }\n");
+        backend
+            .did_open(DidOpenTextDocumentParams {
+                text_document: TextDocumentItem {
+                    uri: fmt_uri.clone(),
+                    language_id: "izel".into(),
+                    version: 1,
+                    text: formatted_src,
+                },
+            })
+            .await;
+        assert!(backend.formatting_edits_for_uri(&fmt_uri).await.is_none());
     }
 }
