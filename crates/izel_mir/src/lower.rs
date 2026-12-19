@@ -2875,4 +2875,46 @@ mod tests {
             ty: Type::Prim(PrimType::Void),
         });
     }
+
+    #[test]
+    fn wave7_mir_lower_shape_get_field_wrong_arity() {
+        use izel_hir::{HirBlock, HirExpr, HirForge, HirStmt};
+        use izel_resolve::DefId;
+        use izel_span::Span;
+        use izel_typeck::type_system::{PrimType, Type};
+
+        let forge = HirForge {
+            name: "main".into(),
+            name_span: Span::dummy(),
+            def_id: DefId(99),
+            params: vec![],
+            ret_type: Type::Prim(PrimType::I64),
+            attributes: vec![],
+            body: Some(HirBlock {
+                stmts: vec![HirStmt::AssignTarget {
+                    target: HirExpr::Call(
+                        Box::new(HirExpr::Ident(
+                            "__izel_shape_get_field".into(),
+                            DefId(1),
+                            Type::Error,
+                            Span::dummy(),
+                        )),
+                        vec![HirExpr::Literal(izel_parser::ast::Literal::Int(1))],
+                        vec![],
+                        Type::Prim(PrimType::I64),
+                    ),
+                    expr: HirExpr::Literal(izel_parser::ast::Literal::Int(2)),
+                    span: Span::dummy(),
+                }],
+                expr: None,
+                span: Span::dummy(),
+            }),
+            requires: vec![],
+            ensures: vec![],
+            span: Span::dummy(),
+        };
+        let mut lowerer = MirLowerer::new();
+        let mir = lowerer.lower_forge(&forge);
+        assert!(mir.blocks.node_count() > 0);
+    }
 }

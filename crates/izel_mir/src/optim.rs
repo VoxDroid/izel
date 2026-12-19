@@ -4441,4 +4441,222 @@ mod v0292_coverage_tests {
         let _ = Tco::run_for_name(&mut rec, "rec_fn");
         let _ = SelfRecInline::run_for_name(&mut rec, "rec_fn");
     }
+
+    #[test]
+    fn wave7_mir_optim_remaining_branches() {
+        use izel_typeck::type_system::{PrimType, Type};
+
+        let i64_ty = Type::Prim(PrimType::I64);
+        let mk_local = |name: &str| LocalData {
+            ty: i64_ty.clone(),
+            name: name.into(),
+        };
+
+        // 1. IterFuse L629-636: non-sink, use_count > 1, used in skip(1), first arg != tmp
+        let mut b_if = MirBody::new();
+        for n in ["a", "t1", "t2", "t3", "t4", "out"] {
+            b_if.locals.push(mk_local(n));
+        }
+        b_if.blocks[b_if.entry].instructions = vec![
+            // L629 F: second_fn is not sink_or_combinator
+            Instruction::Call(
+                Some(Local(1)),
+                "iter_map".into(),
+                vec![Operand::Copy(Local(0))],
+            ),
+            Instruction::Call(
+                Some(Local(5)),
+                "not_a_sink".into(),
+                vec![Operand::Copy(Local(1))],
+            ),
+            // L630 F: use_count == 2
+            Instruction::Call(
+                Some(Local(2)),
+                "iter_map".into(),
+                vec![Operand::Copy(Local(0))],
+            ),
+            Instruction::Call(
+                Some(Local(5)),
+                "iter_collect".into(),
+                vec![Operand::Copy(Local(2))],
+            ),
+            Instruction::Assign(Local(5), Rvalue::Use(Operand::Copy(Local(2)))),
+            // L631-632: tmp used in second_args[1]
+            Instruction::Call(
+                Some(Local(3)),
+                "iter_map".into(),
+                vec![Operand::Copy(Local(0))],
+            ),
+            Instruction::Call(
+                Some(Local(5)),
+                "iter_collect".into(),
+                vec![Operand::Copy(Local(0)), Operand::Copy(Local(3))],
+            ),
+            // L636 F: second_args[0] is not tmp (and tmp used once elsewhere)
+            Instruction::Call(
+                Some(Local(4)),
+                "iter_map".into(),
+                vec![Operand::Copy(Local(0))],
+            ),
+            Instruction::Call(
+                Some(Local(5)),
+                "iter_collect".into(),
+                vec![Operand::Copy(Local(0))],
+            ),
+            Instruction::Assign(Local(5), Rvalue::Use(Operand::Copy(Local(4)))),
+        ];
+        b_if.blocks[b_if.entry].terminator =
+            Some(Terminator::Return(Some(Operand::Copy(Local(5)))));
+        PipelineFusion::run(&mut b_if);
+
+        // 2. Licm L731 F: preheader has Goto(other != header) with synthetic incoming edge to header
+        let mut b_licm = MirBody::new();
+        b_licm.locals.push(mk_local("x"));
+        let pre = b_licm.entry;
+        let hdr = b_licm.blocks.add_node(BasicBlock {
+            instructions: vec![],
+            terminator: None,
+        });
+        let other = b_licm.blocks.add_node(BasicBlock {
+            instructions: vec![],
+            terminator: Some(Terminator::Return(None)),
+        });
+        b_licm.blocks[pre].terminator = Some(Terminator::Goto(other));
+        b_licm.blocks[hdr].terminator = Some(Terminator::Goto(hdr));
+        b_licm.blocks.add_edge(pre, hdr, ControlFlow::Unconditional);
+        b_licm.blocks.add_edge(hdr, hdr, ControlFlow::Unconditional);
+        Licm::run(&mut b_licm);
+
+        // 3. Sroa L1016 (non-dominating src) & L1017 (ref_taken contains dst)
+        let mut b_sroa = MirBody::new();
+        for n in ["c", "src", "dst", "r", "src2", "dst2"] {
+            b_sroa.locals.push(mk_local(n));
+        }
+        let e = b_sroa.entry;
+        let left = b_sroa.blocks.add_node(BasicBlock {
+            instructions: vec![Instruction::Assign(
+                Local(1),
+                Rvalue::Use(Operand::Constant(Constant::Int(1))),
+            )],
+            terminator: None,
+        });
+        let right = b_sroa.blocks.add_node(BasicBlock {
+            instructions: vec![],
+            terminator: None,
+        });
+        let join = b_sroa.blocks.add_node(BasicBlock {
+            instructions: vec![
+                // src (Local(1)) does not dominate join (L1016 F)
+                Instruction::Assign(Local(2), Rvalue::Use(Operand::Copy(Local(1)))),
+                // dst2 (Local(5)) has ref taken (L1017 F)
+                Instruction::Assign(Local(4), Rvalue::Use(Operand::Constant(Constant::Int(2)))),
+                Instruction::Assign(Local(5), Rvalue::Use(Operand::Copy(Local(4)))),
+                Instruction::Assign(Local(3), Rvalue::Ref(Local(5), false)),
+            ],
+            terminator: Some(Terminator::Return(Some(Operand::Copy(Local(2))))),
+        });
+        b_sroa.blocks[e].terminator = Some(Terminator::SwitchInt(
+            Operand::Copy(Local(0)),
+            vec![(1, left)],
+            right,
+        ));
+        b_sroa.blocks[left].terminator = Some(Terminator::Goto(join));
+        b_sroa.blocks[right].terminator = Some(Terminator::Goto(join));
+        b_sroa
+            .blocks
+            .add_edge(e, left, ControlFlow::Conditional(true));
+        b_sroa
+            .blocks
+            .add_edge(e, right, ControlFlow::Conditional(false));
+        b_sroa
+            .blocks
+            .add_edge(left, join, ControlFlow::Unconditional);
+        b_sroa
+            .blocks
+            .add_edge(right, join, ControlFlow::Unconditional);
+        Sroa::run(&mut b_sroa);
+
+        // 4. L1187 F: dst_term.is_none() && !dst_instrs.is_empty()
+        let mut b_cfg = MirBody::new();
+        b_cfg.locals.push(mk_local("a"));
+        let dst = b_cfg.blocks.add_node(BasicBlock {
+            instructions: vec![Instruction::Assign(
+                Local(0),
+                Rvalue::Use(Operand::Constant(Constant::Int(9))),
+            )],
+            terminator: None,
+        });
+        b_cfg.blocks[b_cfg.entry].terminator = Some(Terminator::Goto(dst));
+        b_cfg
+            .blocks
+            .add_edge(b_cfg.entry, dst, ControlFlow::Unconditional);
+        let _ = Inline::run_changed(&mut b_cfg);
+
+        // 5. L1324 (Inline callee containing Phi) + L1533 (Inline::run_module wrong callee & wrong arity)
+        let mut callee = MirBody::new();
+        callee.arg_count = 1;
+        callee.locals.push(mk_local("arg"));
+        callee.locals.push(mk_local("res"));
+        callee.blocks[callee.entry].instructions =
+            vec![Instruction::Phi(Local(1), vec![(callee.entry, Local(0))])];
+        callee.blocks[callee.entry].terminator =
+            Some(Terminator::Return(Some(Operand::Copy(Local(1)))));
+
+        let mut caller = MirBody::new();
+        caller.arg_count = 1;
+        caller.locals.push(mk_local("a"));
+        caller.locals.push(mk_local("r"));
+        caller.blocks[caller.entry].instructions = vec![
+            Instruction::Call(
+                Some(Local(1)),
+                "other_fn".into(),
+                vec![Operand::Copy(Local(0))],
+            ),
+            Instruction::Call(Some(Local(1)), "tiny".into(), vec![]), // wrong arity (L1533 F2)
+            Instruction::Call(Some(Local(1)), "tiny".into(), vec![Operand::Copy(Local(0))]),
+        ];
+        caller.blocks[caller.entry].terminator =
+            Some(Terminator::Return(Some(Operand::Copy(Local(1)))));
+        let mut bodies = vec![
+            ("tiny".to_string(), callee),
+            ("caller".to_string(), caller.clone()),
+        ];
+        let _ = Inline::run_module(&mut bodies);
+        // L1533: SelfRecInline with non-matching callee and wrong-arity self call
+        let mut srec = MirBody::new();
+        srec.arg_count = 1;
+        srec.locals.push(mk_local("a"));
+        srec.locals.push(mk_local("r"));
+        srec.blocks[srec.entry].instructions = vec![
+            Instruction::Call(
+                Some(Local(1)),
+                "other".into(),
+                vec![Operand::Copy(Local(0))],
+            ),
+            Instruction::Call(Some(Local(1)), "self_fn".into(), vec![]),
+            Instruction::Call(
+                Some(Local(1)),
+                "self_fn".into(),
+                vec![Operand::Copy(Local(0))],
+            ),
+        ];
+        srec.blocks[srec.entry].terminator =
+            Some(Terminator::Return(Some(Operand::Copy(Local(1)))));
+        let _ = SelfRecInline::run_for_name(&mut srec, "self_fn");
+
+        // 6. L1404 (Tco wrong arg count on self-recursive tail call)
+        let mut b_tco = MirBody::new();
+        b_tco.arg_count = 2;
+        b_tco.locals.push(mk_local("a"));
+        b_tco.locals.push(mk_local("b"));
+        b_tco.locals.push(mk_local("r"));
+        b_tco.blocks[b_tco.entry].instructions = vec![Instruction::Call(
+            Some(Local(2)),
+            "rec".into(),
+            vec![Operand::Copy(Local(0))], // 1 arg != arg_count (2)
+        )];
+        b_tco.blocks[b_tco.entry].terminator =
+            Some(Terminator::Return(Some(Operand::Copy(Local(2)))));
+        assert!(!Tco::run_for_name(&mut b_tco, "rec"));
+    }
 }
