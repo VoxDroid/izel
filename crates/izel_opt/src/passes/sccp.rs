@@ -1500,4 +1500,157 @@ mod tests {
         ];
         let _ = SccpPass.run(&mut body);
     }
+
+    #[test]
+    fn test_v0302_sccp_unit_100_percent_coverage() {
+        // 1) Bool BitOr with false || true (L190), signed_min / 2 and % 2 (L240, L250),
+        //    incompatible local copy (L407/L413), out-of-bounds local (L84),
+        //    single-edge Phi from overdefined param (L571), multi-edge Phi with same const (L576-579).
+        let mut body = MirBody::new();
+        body.arg_count = 1;
+        for (name, ty) in [
+            ("param", Type::Prim(PrimType::I64)),
+            ("bfalse", Type::Prim(PrimType::Bool)),
+            ("btrue", Type::Prim(PrimType::Bool)),
+            ("bor", Type::Prim(PrimType::Bool)),
+            ("smin", Type::Prim(PrimType::I64)),
+            ("sdiv", Type::Prim(PrimType::I64)),
+            ("srem", Type::Prim(PrimType::I64)),
+            ("bad_dst", Type::Prim(PrimType::Bool)),
+            ("c1", Type::Prim(PrimType::I64)),
+            ("c2", Type::Prim(PrimType::I64)),
+            ("phi_const", Type::Prim(PrimType::I64)),
+            ("phi_param", Type::Prim(PrimType::I64)),
+            ("pos_sw", Type::Prim(PrimType::I64)),
+            ("neg_sw", Type::Prim(PrimType::I64)),
+        ] {
+            body.locals.push(LocalData {
+                name: name.into(),
+                ty,
+            });
+        }
+        assert!(!SccpPass::local_types_compatible(
+            &body.locals,
+            Local(999),
+            Local(0)
+        ));
+
+        let e = body.entry;
+        let b1 = body.blocks.add_node(izel_mir::BasicBlock {
+            instructions: vec![],
+            terminator: None,
+        });
+        let b2 = body.blocks.add_node(izel_mir::BasicBlock {
+            instructions: vec![],
+            terminator: None,
+        });
+        let join = body.blocks.add_node(izel_mir::BasicBlock {
+            instructions: vec![],
+            terminator: None,
+        });
+        let b_pos = body.blocks.add_node(izel_mir::BasicBlock {
+            instructions: vec![],
+            terminator: None,
+        });
+        let b_end = body.blocks.add_node(izel_mir::BasicBlock {
+            instructions: vec![],
+            terminator: None,
+        });
+
+        body.blocks[e].instructions = vec![
+            Instruction::Assign(
+                Local(1),
+                Rvalue::Use(Operand::Constant(Constant::Bool(false))),
+            ),
+            Instruction::Assign(
+                Local(2),
+                Rvalue::Use(Operand::Constant(Constant::Bool(true))),
+            ),
+            Instruction::Assign(
+                Local(3),
+                Rvalue::Binary(
+                    BinOp::BitOr,
+                    Operand::Copy(Local(1)),
+                    Operand::Copy(Local(2)),
+                ),
+            ),
+            Instruction::Assign(
+                Local(4),
+                Rvalue::Use(Operand::Constant(Constant::Int(i64::MIN as i128))),
+            ),
+            Instruction::Assign(
+                Local(5),
+                Rvalue::Binary(
+                    BinOp::Div,
+                    Operand::Copy(Local(4)),
+                    Operand::Constant(Constant::Int(2)),
+                ),
+            ),
+            Instruction::Assign(
+                Local(6),
+                Rvalue::Binary(
+                    BinOp::Rem,
+                    Operand::Copy(Local(4)),
+                    Operand::Constant(Constant::Int(2)),
+                ),
+            ),
+            // Incompatible local types in Rvalue::Use (L407, L413)
+            Instruction::Assign(Local(7), Rvalue::Use(Operand::Copy(Local(0)))),
+            Instruction::Assign(Local(12), Rvalue::Use(Operand::Constant(Constant::Int(1)))),
+            Instruction::Assign(Local(13), Rvalue::Use(Operand::Constant(Constant::Int(-1)))),
+        ];
+        body.blocks[e].terminator = Some(Terminator::SwitchInt(
+            Operand::Copy(Local(0)),
+            vec![(1, b1)],
+            b2,
+        ));
+        body.blocks[b1].instructions = vec![
+            Instruction::Assign(Local(8), Rvalue::Use(Operand::Constant(Constant::Int(42)))),
+            // Single-edge Phi from overdefined param (L571)
+            Instruction::Phi(Local(11), vec![(e, Local(0))]),
+        ];
+        body.blocks[b1].terminator = Some(Terminator::Goto(join));
+        body.blocks[b2].instructions = vec![Instruction::Assign(
+            Local(9),
+            Rvalue::Use(Operand::Constant(Constant::Int(42))),
+        )];
+        body.blocks[b2].terminator = Some(Terminator::Goto(join));
+        body.blocks[join].instructions = vec![
+            // Multi-edge Phi where both live edges have Const(42) (L576-579)
+            Instruction::Phi(Local(10), vec![(b1, Local(8)), (b2, Local(9))]),
+        ];
+        // SwitchInt on positive constant local (L322)
+        body.blocks[join].terminator = Some(Terminator::SwitchInt(
+            Operand::Copy(Local(12)),
+            vec![(1, b_pos)],
+            b_end,
+        ));
+        // SwitchInt on negative constant local -> substitute_operand (L641-642)
+        body.blocks[b_pos].terminator = Some(Terminator::SwitchInt(
+            Operand::Copy(Local(13)),
+            vec![(1, b_end)],
+            b_end,
+        ));
+        body.blocks[b_end].terminator = Some(Terminator::Return(Some(Operand::Copy(Local(10)))));
+
+        assert!(SccpPass.run(&mut body));
+
+        // 2) Reachable SwitchInt on uninitialized (Top) local -> bails out cleanly (L502, L525-531)
+        let mut body_top = MirBody::new();
+        body_top.locals.push(LocalData {
+            name: "uninit".into(),
+            ty: Type::Prim(PrimType::I64),
+        });
+        let et = body_top.entry;
+        let bt = body_top.blocks.add_node(izel_mir::BasicBlock {
+            instructions: vec![],
+            terminator: Some(Terminator::Return(None)),
+        });
+        body_top.blocks[et].terminator = Some(Terminator::SwitchInt(
+            Operand::Copy(Local(0)),
+            vec![(1, bt)],
+            bt,
+        ));
+        assert!(!SccpPass.run(&mut body_top));
+    }
 }

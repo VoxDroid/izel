@@ -2164,4 +2164,54 @@ forge main() {
         let fixits = collect_fixits(&ast_mod, src);
         assert!(!fixits.is_empty());
     }
+
+    #[test]
+    fn test_v0302_lint_unit_100_percent_coverage() {
+        let src = r#"
+draw foo::bar;
+draw foo::bar;
+
+ward Inner {
+    forge unused_eff() -> i64 !effect(io) {
+        let mut x = 1;
+        x = x;
+        zone empty {}
+        given true {
+            let a = 1;
+        } else {
+            let unused_else = 2;
+        }
+        given false {
+            let b = 3;
+        }
+        while false {
+            let c = 4;
+        }
+        give 0;
+        let dead_after_give = 5;
+    }
+}
+"#;
+        let mut lex = izel_lexer::Lexer::new(src, izel_span::SourceId(0));
+        let mut toks = Vec::new();
+        loop {
+            let t = lex.next_token();
+            let eof = t.kind == izel_lexer::TokenKind::Eof;
+            toks.push(t);
+            if eof {
+                break;
+            }
+        }
+        let cst = izel_parser::Parser::new(toks, src.to_string()).parse_source_file();
+        let ast_mod = izel_ast_lower::Lowerer::new(src).lower_module(&cst);
+        let mgr = default_lint_manager();
+        let diags = mgr.run(&ast_mod);
+        assert!(!diags.is_empty());
+        let fixits = collect_fixits(&ast_mod, src);
+        assert!(!fixits.is_empty());
+
+        // Exercise invalid-span false branches in collect_fixits (L1183, L1232, L1255)
+        let bad_fixits = collect_fixits(&ast_mod, "");
+        assert!(bad_fixits.is_empty());
+    }
 }

@@ -1003,8 +1003,7 @@ impl Sroa {
                 .get(src)
                 .map(|(sb, _)| block_in_loop(*sb))
                 .unwrap_or(false);
-            let src_dominates = (src.0 < body.arg_count && src_defs == 0)
-                || src_defs == 0
+            let src_dominates = src_defs == 0
                 || matches!(
                     (def_loc.get(src), def_loc.get(dst)),
                     (Some((sb, si)), Some((db, di))) if sb == db && si < di
@@ -1482,7 +1481,7 @@ impl SelfRecInline {
             .node_weights()
             .map(|b| b.instructions.len())
             .sum();
-        if block_count == 0 || block_count > 12 || total_instrs > 36 || body.arg_count == 0 {
+        if block_count > 12 || total_instrs > 36 || body.arg_count == 0 {
             return false;
         }
 
@@ -3809,5 +3808,134 @@ mod v0292_coverage_tests {
         lbody.blocks.add_edge(hdr, hdr, ControlFlow::Unconditional);
         lbody.blocks.add_edge(hdr, exit, ControlFlow::Unconditional);
         Licm::run(&mut lbody);
+    }
+
+    #[test]
+    fn test_v0302_mir_optim_remaining_branches() {
+        // 1) Licm with mutable ref taken inside loop (L742-743, L774) and trapping Div (L769)
+        let mut lbody = MirBody::new();
+        lbody.arg_count = 1;
+        for name in ["n", "x", "r", "d"] {
+            lbody.locals.push(LocalData {
+                name: name.into(),
+                ty: Type::Prim(PrimType::I64),
+            });
+        }
+        let pre = lbody.entry;
+        let hdr = lbody.blocks.add_node(BasicBlock {
+            instructions: vec![
+                Instruction::Assign(Local(2), Rvalue::Ref(Local(1), true)),
+                Instruction::Assign(Local(1), Rvalue::Use(Operand::Constant(Constant::Int(5)))),
+                Instruction::Assign(
+                    Local(3),
+                    Rvalue::Binary(
+                        BinOp::Div,
+                        Operand::Constant(Constant::Int(10)),
+                        Operand::Copy(Local(0)),
+                    ),
+                ),
+            ],
+            terminator: None,
+        });
+        let exit = lbody.blocks.add_node(BasicBlock {
+            instructions: vec![],
+            terminator: Some(Terminator::Return(Some(Operand::Copy(Local(1))))),
+        });
+        lbody.blocks[pre].terminator = Some(Terminator::Goto(hdr));
+        lbody.blocks[hdr].terminator = Some(Terminator::SwitchInt(
+            Operand::Copy(Local(0)),
+            vec![(1, hdr)],
+            exit,
+        ));
+        lbody.blocks.add_edge(pre, hdr, ControlFlow::Unconditional);
+        lbody.blocks.add_edge(hdr, hdr, ControlFlow::Unconditional);
+        lbody.blocks.add_edge(hdr, exit, ControlFlow::Unconditional);
+        Licm::run(&mut lbody);
+
+        // 2) CopyProp: dst == src (L951), ref_taken dst (L1018), mutated arg (L1012), src not dominating (L1017)
+        let mut cbody = MirBody::new();
+        cbody.arg_count = 1;
+        for name in ["arg", "a", "b", "r"] {
+            cbody.locals.push(LocalData {
+                name: name.into(),
+                ty: Type::Prim(PrimType::I64),
+            });
+        }
+        let ce = cbody.entry;
+        let cb2 = cbody.blocks.add_node(BasicBlock {
+            instructions: vec![
+                Instruction::Assign(Local(1), Rvalue::Use(Operand::Copy(Local(1)))),
+                Instruction::Assign(Local(2), Rvalue::Use(Operand::Copy(Local(0)))),
+            ],
+            terminator: Some(Terminator::Return(Some(Operand::Copy(Local(2))))),
+        });
+        cbody.blocks[ce].instructions = vec![
+            Instruction::Assign(Local(0), Rvalue::Use(Operand::Constant(Constant::Int(1)))),
+            Instruction::Assign(Local(3), Rvalue::Ref(Local(2), false)),
+        ];
+        cbody.blocks[ce].terminator = Some(Terminator::Goto(cb2));
+        cbody.blocks.add_edge(ce, cb2, ControlFlow::Unconditional);
+        Sroa::run(&mut cbody);
+
+        // 3) BlockMerge: Goto(entry) (L1169), empty terminator-less dst (L1188)
+        let mut mbody = MirBody::new();
+        mbody.locals.push(LocalData {
+            name: "x".into(),
+            ty: Type::Prim(PrimType::I64),
+        });
+        let me = mbody.entry;
+        let empty_dst = mbody.blocks.add_node(BasicBlock {
+            instructions: vec![],
+            terminator: None,
+        });
+        let loop_b = mbody.blocks.add_node(BasicBlock {
+            instructions: vec![],
+            terminator: Some(Terminator::Goto(me)),
+        });
+        mbody.blocks[me].terminator = Some(Terminator::Goto(empty_dst));
+        mbody
+            .blocks
+            .add_edge(me, empty_dst, ControlFlow::Unconditional);
+        mbody
+            .blocks
+            .add_edge(loop_b, me, ControlFlow::Unconditional);
+        Inline::run(&mut mbody);
+
+        // 4) TailCallElim: wrong callee (L1405)
+        let mut tbody = MirBody::new();
+        tbody.arg_count = 1;
+        tbody.locals.push(LocalData {
+            name: "n".into(),
+            ty: Type::Prim(PrimType::I64),
+        });
+        tbody.locals.push(LocalData {
+            name: "r".into(),
+            ty: Type::Prim(PrimType::I64),
+        });
+        let te = tbody.entry;
+        tbody.blocks[te].instructions = vec![Instruction::Call(
+            Some(Local(1)),
+            "other_fn".into(),
+            vec![Operand::Copy(Local(0))],
+        )];
+        tbody.blocks[te].terminator = Some(Terminator::Return(Some(Operand::Copy(Local(1)))));
+        assert!(!Tco::run_for_name(&mut tbody, "self_fn"));
+
+        // 5) RecursiveSelfInline: total_instrs > 36 (L1485)
+        let mut rbody = MirBody::new();
+        rbody.arg_count = 1;
+        rbody.locals.push(LocalData {
+            name: "n".into(),
+            ty: Type::Prim(PrimType::I64),
+        });
+        let re = rbody.entry;
+        for _ in 0..38 {
+            rbody.blocks[re].instructions.push(Instruction::Assign(
+                Local(0),
+                Rvalue::Use(Operand::Constant(Constant::Int(1))),
+            ));
+        }
+        rbody.blocks[re].terminator = Some(Terminator::Return(Some(Operand::Copy(Local(0)))));
+        assert!(!SelfRecInline::run_for_name(&mut rbody, "rec"));
     }
 }

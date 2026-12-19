@@ -652,26 +652,17 @@ impl MirLowerer {
                             // Re-assign params via temporaries to preserve parallel-copy semantics
                             let mut tmps = Vec::with_capacity(arg_ops.len());
                             for (i, op) in arg_ops.iter().enumerate() {
-                                let tmp_ty = match self.body.locals.get(i) {
-                                    Some(l) => l.ty.clone(),
-                                    None => self.operand_type(op),
-                                };
+                                let tmp_ty = self.body.locals[i].ty.clone();
                                 let tmp = self.new_local(format!("tco_p{}", i), tmp_ty);
                                 self.body.blocks[self.current_block]
                                     .instructions
                                     .push(Instruction::Assign(tmp, Rvalue::Use(op.clone())));
                                 tmps.push(tmp);
                             }
-                            let param_count = self.param_defs.len();
                             for (i, tmp) in tmps.into_iter().enumerate() {
-                                if i < param_count {
-                                    self.body.blocks[self.current_block].instructions.push(
-                                        Instruction::Assign(
-                                            Local(i),
-                                            Rvalue::Use(Operand::Copy(tmp)),
-                                        ),
-                                    );
-                                }
+                                self.body.blocks[self.current_block].instructions.push(
+                                    Instruction::Assign(Local(i), Rvalue::Use(Operand::Copy(tmp))),
+                                );
                             }
                             self.body.blocks.add_edge(
                                 self.current_block,
@@ -2545,5 +2536,108 @@ mod tests {
             ty: Type::Prim(PrimType::Void),
         });
         let _ = rv3;
+    }
+
+    #[test]
+    fn test_v0302_mir_lower_remaining_branches() {
+        let sp = izel_span::Span::dummy();
+        let mut l = MirLowerer::new();
+        l.check_contracts = true;
+
+        // 1) resolve_ident_local finding active_each_var (L124-131)
+        let each_loc = l.new_local("item".into(), Type::Prim(PrimType::I64));
+        l.active_each_vars.push(("other".into(), each_loc));
+        l.active_each_vars.push(("item".into(), each_loc));
+        let found =
+            l.resolve_ident_local("item", izel_resolve::DefId(700), &Type::Prim(PrimType::I64));
+        assert_eq!(found, each_loc);
+
+        // 2) infer_expr_type on unknown ident -> Type::Error (L303, L306) and Unary Not with Type::Error -> Bool (L334)
+        let unk_ty = l.infer_expr_type(&HirExpr::Ident(
+            "ghost".into(),
+            izel_resolve::DefId(701),
+            Type::Error,
+            sp,
+        ));
+        assert_eq!(unk_ty, Type::Error);
+        let not_ty = l.infer_expr_type(&HirExpr::Unary(
+            izel_parser::ast::UnaryOp::Not,
+            Box::new(HirExpr::Literal(izel_parser::ast::Literal::Bool(true))),
+            Type::Error,
+        ));
+        assert_eq!(not_ty, Type::Prim(PrimType::Bool));
+
+        // 3) HirStmt::Let without init for already-defined DefId (L215 false branch)
+        l.lower_stmt(&HirStmt::Let {
+            name: "item".into(),
+            def_id: izel_resolve::DefId(700),
+            ty: Type::Prim(PrimType::I64),
+            init: None,
+            span: sp,
+        });
+
+        // 4) HirStmt::AssignTarget with non-Ident callee and non-shape callee (L235-236 false branches)
+        l.lower_stmt(&HirStmt::AssignTarget {
+            target: HirExpr::Call(
+                Box::new(HirExpr::Literal(izel_parser::ast::Literal::Int(0))),
+                vec![],
+                vec![],
+                Type::Prim(PrimType::Void),
+            ),
+            expr: HirExpr::Literal(izel_parser::ast::Literal::Int(1)),
+            span: sp,
+        });
+        l.lower_stmt(&HirStmt::AssignTarget {
+            target: HirExpr::Call(
+                Box::new(HirExpr::Ident(
+                    "other_fn".into(),
+                    izel_resolve::DefId(702),
+                    Type::Error,
+                    sp,
+                )),
+                vec![],
+                vec![],
+                Type::Prim(PrimType::Void),
+            ),
+            expr: HirExpr::Literal(izel_parser::ast::Literal::Int(1)),
+            span: sp,
+        });
+
+        // 5) Call to "divide" with < 2 args when check_contracts = true (L600 false branch)
+        let _ = l.lower_expr(&HirExpr::Call(
+            Box::new(HirExpr::Ident(
+                "divide".into(),
+                izel_resolve::DefId(703),
+                Type::Error,
+                sp,
+            )),
+            vec![HirExpr::Literal(izel_parser::ast::Literal::Int(10))],
+            vec![],
+            Type::Prim(PrimType::I64),
+        ));
+
+        // 6) Void-typed Branch expression (branch_res == None -> L1069, L1089, L1105-1108)
+        let _ = l.lower_expr(&HirExpr::Branch {
+            target: Box::new(HirExpr::Literal(izel_parser::ast::Literal::Int(1))),
+            arms: vec![izel_hir::HirArm {
+                pattern: izel_parser::ast::Pattern::Wildcard,
+                bindings: vec![],
+                guard: None,
+                body: HirExpr::Literal(izel_parser::ast::Literal::Int(0)),
+            }],
+            ty: Type::Prim(PrimType::Void),
+        });
+
+        // 7) substitute_result_expr with non-"result" Ident (L1263 false branch)
+        let sub = l.substitute_result_expr(
+            &HirExpr::Ident(
+                "other".into(),
+                izel_resolve::DefId(704),
+                Type::Prim(PrimType::I64),
+                sp,
+            ),
+            &HirExpr::Literal(izel_parser::ast::Literal::Int(9)),
+        );
+        assert!(matches!(sub, HirExpr::Ident(n, ..) if n == "other"));
     }
 }

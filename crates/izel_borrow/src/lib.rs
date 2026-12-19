@@ -1640,4 +1640,126 @@ mod tests {
         let mut bc3 = BorrowChecker::new();
         let _ = bc3.check(&mir3);
     }
+
+    #[test]
+    fn test_v0302_borrow_unit_100_percent_coverage() {
+        let mut bc_def = BorrowChecker::default();
+        assert!(bc_def.errors.is_empty());
+
+        let i64_ty = Type::Prim(izel_typeck::type_system::PrimType::I64);
+        let ptr_i64 = Type::Pointer(
+            Box::new(i64_ty.clone()),
+            false,
+            izel_typeck::type_system::Lifetime::Static,
+        );
+        let mut_ptr_i64 = Type::Pointer(
+            Box::new(i64_ty.clone()),
+            true,
+            izel_typeck::type_system::Lifetime::Static,
+        );
+        // Copyable Witness type (L740)
+        assert!(bc_def.is_type_copyable(&Type::Witness(Box::new(i64_ty.clone()))));
+
+        // Cover: arg_count >= 1 (L218), Unary (L196, L662, L847), Ref (L850),
+        // SwitchInt distinct default (L162), double mut borrow (L354), mismatched ZoneExit (L373),
+        // returning ref to local (L625-631), borrowing uninitialized local (L666-671),
+        // thread_spawn directly on zone-allocated local (L532), and post-ZoneExit ref uses (L424, L430, L438).
+        let mut mir = MirBody::new();
+        mir.arg_count = 1;
+        for (name, ty) in [
+            ("arg0", i64_ty.clone()),
+            ("loc", i64_ty.clone()),
+            ("uninit", i64_ty.clone()),
+            ("r1", mut_ptr_i64.clone()),
+            ("r2", mut_ptr_i64.clone()),
+            ("u", i64_ty.clone()),
+            ("zloc", i64_ty.clone()),
+            ("zref", ptr_i64.clone()),
+            ("zref2", ptr_i64.clone()),
+            ("tmp", i64_ty.clone()),
+        ] {
+            mir.locals.push(LocalData {
+                name: name.into(),
+                ty,
+            });
+        }
+        let e = mir.entry;
+        let b_then = mir.blocks.add_node(izel_mir::BasicBlock {
+            instructions: vec![],
+            terminator: None,
+        });
+        let b_def = mir.blocks.add_node(izel_mir::BasicBlock {
+            instructions: vec![],
+            terminator: None,
+        });
+        mir.blocks[e].instructions = vec![
+            Instruction::Assign(Local(1), Rvalue::Use(Operand::Copy(Local(0)))),
+            // Unary op on initialized local (L196, L662, L847)
+            Instruction::Assign(
+                Local(5),
+                Rvalue::Unary(izel_mir::UnOp::Neg, Operand::Copy(Local(1))),
+            ),
+            // Double mut borrow (L354)
+            Instruction::Assign(Local(3), Rvalue::Ref(Local(1), true)),
+            Instruction::Assign(Local(4), Rvalue::Ref(Local(1), true)),
+            // Borrow uninitialized local (L666-671)
+            Instruction::Assign(Local(9), Rvalue::Ref(Local(2), false)),
+            // Mismatched ZoneExit (L373)
+            Instruction::ZoneExit("wrong_zone".into()),
+            // ZoneEnter + zone-allocated local + thread_spawn on direct zone local (L532)
+            Instruction::ZoneEnter("z".into()),
+            Instruction::Call(Some(Local(6)), "z_alloc".into(), vec![]),
+            Instruction::Call(
+                None,
+                "thread_spawn_bg".into(),
+                vec![Operand::Copy(Local(6))],
+            ),
+            Instruction::Assign(Local(7), Rvalue::Ref(Local(6), false)),
+            // Alias copy twice (L93)
+            Instruction::Assign(Local(8), Rvalue::Use(Operand::Copy(Local(7)))),
+            Instruction::Assign(Local(8), Rvalue::Use(Operand::Copy(Local(7)))),
+            Instruction::ZoneExit("z".into()),
+            // Use zref on RHS of Binary (L424) and in Assert (L430) after ZoneExit
+            Instruction::Assign(
+                Local(9),
+                Rvalue::Binary(
+                    BinOp::Add,
+                    Operand::Constant(Constant::Int(1)),
+                    Operand::Copy(Local(7)),
+                ),
+            ),
+            Instruction::Assert(Operand::Copy(Local(7)), "check".into()),
+        ];
+        mir.blocks[e].terminator = Some(Terminator::SwitchInt(
+            Operand::Copy(Local(0)),
+            vec![(1, b_then)],
+            b_def,
+        ));
+        mir.blocks[b_then].terminator = Some(Terminator::Return(Some(Operand::Copy(Local(3)))));
+        mir.blocks[b_def].terminator = Some(Terminator::Return(Some(Operand::Copy(Local(7)))));
+
+        let res = bc_def.check(&mir);
+        assert!(res.is_err());
+
+        // Also test post-ZoneExit Terminator::Return using ref_local directly in same block (L438)
+        let mut mir_ret = MirBody::new();
+        mir_ret.locals.push(LocalData {
+            name: "zloc".into(),
+            ty: i64_ty,
+        });
+        mir_ret.locals.push(LocalData {
+            name: "zref".into(),
+            ty: ptr_i64,
+        });
+        let er = mir_ret.entry;
+        mir_ret.blocks[er].instructions = vec![
+            Instruction::ZoneEnter("z".into()),
+            Instruction::Call(Some(Local(0)), "z_alloc".into(), vec![]),
+            Instruction::Assign(Local(1), Rvalue::Ref(Local(0), false)),
+            Instruction::ZoneExit("z".into()),
+        ];
+        mir_ret.blocks[er].terminator = Some(Terminator::Return(Some(Operand::Copy(Local(1)))));
+        let mut bc_ret = BorrowChecker::new();
+        assert!(bc_ret.check(&mir_ret).is_err());
+    }
 }
