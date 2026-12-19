@@ -2178,3 +2178,70 @@ forge main() -> int {{
         "missing STD_SYS_NET_SYNC_THREAD_OK in stdout: {stdout}"
     );
 }
+
+#[test]
+fn std_http_loopback_client_server_roundtrip() {
+    let source = r##"
+draw std/io
+draw std/net
+draw std/http
+
+forge main() -> int {
+    let sample = "HTTP/1.1 200 OK\r\nContent-Type: text/plain\r\n\r\nhello-izel";
+    let code = http_status_code(sample);
+    let off = http_body_offset(sample);
+    given code != 200 || http_is_success(code) == false || http_is_redirect(code) {
+        give 1;
+    }
+    given http_is_redirect(302) == false || http_is_client_error(404) == false || http_is_server_error(503) == false {
+        give 2;
+    }
+    given off <= 0 || http_status_code("invalid") != -1 || http_body_offset("no-crlf") != -1 {
+        give 3;
+    }
+
+    let srv = net_tcp_listen("127.0.0.1:0");
+    given srv < 1 { give 10; }
+    let port = net_tcp_local_port(srv);
+    given port < 1 { give 11; }
+
+    let cli = net_tcp_connect_port("127.0.0.1", port, 2000);
+    given cli < 1 { give 12; }
+    let accepted = net_tcp_accept(srv, 2000);
+    given accepted < 1 { give 13; }
+    let w = net_tcp_write(cli, "GET /ping HTTP/1.1\r\nHost: 127.0.0.1\r\n\r\n");
+    given w <= 0 { give 14; }
+    let req = net_tcp_read(accepted, 1024, 2000);
+    net_free_str(req);
+    let sent = http_send_response(accepted, "201 Created", "application/json", "{\"ok\":true}");
+    given sent <= 0 { give 15; }
+    let ca = net_tcp_close(accepted);
+    given ca < 0 { give 16; }
+    let resp = net_tcp_read(cli, 4096, 2000);
+    let resp_code = http_status_code(resp);
+    let resp_off = http_body_offset(resp);
+    http_free_str(resp);
+    let cc = net_tcp_close(cli);
+    let cs = net_tcp_close(srv);
+    given cc < 0 || cs < 0 || resp_code != 201 || resp_off <= 0 { give 17; }
+
+    println("STD_HTTP_LOOPBACK_OK");
+    give 0;
+}
+"##;
+    let input = temp_iz_file(source);
+    let input_arg = input.to_string_lossy().to_string();
+    let output = run_izelc_from_repo(&["--run", &input_arg]);
+    let _ = fs::remove_file(&input);
+    assert!(
+        output.status.success(),
+        "expected exit 0, stderr: {}, stdout: {}",
+        String::from_utf8_lossy(&output.stderr),
+        String::from_utf8_lossy(&output.stdout),
+    );
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    assert!(
+        stdout.contains("STD_HTTP_LOOPBACK_OK"),
+        "missing STD_HTTP_LOOPBACK_OK in stdout: {stdout}"
+    );
+}

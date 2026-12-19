@@ -86,6 +86,10 @@ fi
 
 echo "LCOV covered lines: ${covered_lines}/${total_lines}"
 echo "LCOV uncovered lines: ${uncovered_lines}"
+if [[ "${uncovered_lines}" != "0" ]]; then
+    echo "Top uncovered files (from ${uncovered_file}):"
+    awk -F: '{count[$1]++} END {for (f in count) printf "  %4d  %s\n", count[f], f}' "$uncovered_file" | sort -rn | head -n 25
+fi
 
 badge_file="target/coverage/coverage-badge.json"
 commit_sha="$(git rev-parse --short HEAD 2>/dev/null || echo unknown)"

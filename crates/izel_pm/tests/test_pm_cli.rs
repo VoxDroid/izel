@@ -1133,3 +1133,47 @@ fn test_pm_cli_cargo_locked_frozen_and_root_entry_fallback() {
 
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn cli_repl_eval_and_interactive_pipe_work() {
+    let bin = env!("CARGO_BIN_EXE_izel");
+    let repo_root = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("..")
+        .join("..");
+    let ok = std::process::Command::new(bin)
+        .current_dir(&repo_root)
+        .args(["repl", "--eval", "20 + 22"])
+        .output()
+        .expect("izel repl --eval should run");
+    assert!(
+        ok.status.success(),
+        "repl --eval failed: {}",
+        String::from_utf8_lossy(&ok.stderr)
+    );
+    assert_eq!(String::from_utf8_lossy(&ok.stdout).trim(), "42");
+
+    let bad = std::process::Command::new(bin)
+        .current_dir(&repo_root)
+        .args(["repl", "--eval", "invalid ??? syntax"])
+        .output()
+        .expect("izel repl --eval invalid should run");
+    assert!(!bad.status.success());
+
+    let mut child = std::process::Command::new(bin)
+        .arg("repl")
+        .stdin(std::process::Stdio::piped())
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::piped())
+        .spawn()
+        .expect("izel repl interactive should spawn");
+    {
+        use std::io::Write;
+        let stdin = child.stdin.as_mut().unwrap();
+        writeln!(stdin, ":help").unwrap();
+        writeln!(stdin, ":quit").unwrap();
+    }
+    let out = child.wait_with_output().unwrap();
+    assert!(out.status.success());
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    assert!(stdout.contains("Commands: :help, :vars, :clear, :load <file>, :quit"));
+}

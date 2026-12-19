@@ -1036,6 +1036,25 @@ izel_http = { git = "https://github.com/VoxDroid/izel-http.git", tag = "v0.1.0" 
             verify_project_lockfile(&dir, None, true).expect("git lockfile should verify cleanly");
         assert_eq!(report.verified_packages, 2);
 
+        // Mutate git tag in manifest to trigger git source mismatch error
+        fs::write(
+            dir.join("Izel.toml"),
+            r#"[package]
+name = "git_app"
+version = "0.1.0"
+
+[dependencies]
+izel_http = { git = "https://github.com/VoxDroid/izel-http.git", tag = "v0.2.0" }
+"#,
+        )
+        .unwrap();
+        let err = verify_project_lockfile(&dir, None, true).unwrap_err();
+        assert!(
+            err.contains("git source mismatch"),
+            "unexpected err: {}",
+            err
+        );
+
         let _ = fs::remove_dir_all(&dir);
     }
 }

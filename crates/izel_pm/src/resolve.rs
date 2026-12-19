@@ -532,4 +532,103 @@ mod tests {
 
         let _ = std::fs::remove_dir_all(&base);
     }
+
+    #[test]
+    fn resolve_git_edge_branches_and_cache_integration() {
+        let nanos = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let base = std::env::temp_dir().join(format!("izel_pm_git_edges_{}", nanos));
+        let repo = base.join("origin_repo");
+        let cache = base.join("cache");
+        std::fs::create_dir_all(&repo).unwrap();
+        std::fs::write(
+            repo.join("Izel.toml"),
+            "[package]\nname = \"edge\"\nversion = \"0.1.0\"\n",
+        )
+        .unwrap();
+        let run_git = |args: &[&str]| {
+            let out = std::process::Command::new("git")
+                .current_dir(&repo)
+                .args(args)
+                .output()
+                .unwrap();
+            assert!(out.status.success());
+        };
+        run_git(&["init", "-b", "main"]);
+        run_git(&["config", "user.email", "test@izel.dev"]);
+        run_git(&["config", "user.name", "Izel Test"]);
+        run_git(&["config", "commit.gpgsign", "false"]);
+        run_git(&["config", "tag.gpgsign", "false"]);
+        run_git(&["add", "."]);
+        run_git(&["commit", "-m", "init"]);
+
+        // validate_git_url all branches
+        assert!(super::validate_git_url("").is_err());
+        assert!(super::validate_git_url("https://a b").is_err());
+        assert!(super::validate_git_url("-bad").is_err());
+        assert!(super::validate_git_url("ftp://unsupported.example/repo.git").is_err());
+        assert!(super::validate_git_url("https://example.com/repo.git").is_ok());
+        assert!(super::validate_git_url("http://example.com/repo.git").is_ok());
+        assert!(super::validate_git_url("ssh://git@example.com/repo.git").is_ok());
+        assert!(super::validate_git_url("git@example.com:org/repo.git").is_ok());
+        assert!(super::validate_git_url(&repo.to_string_lossy()).is_ok());
+
+        // branch clone + resolve_with_cache + resolve_dependencies_with_registry
+        let branch_spec = crate::manifest::GitDepSpec {
+            url: format!("file://{}", repo.display()),
+            tag: None,
+            branch: Some("main".to_string()),
+            rev: None,
+        };
+        let mut deps = std::collections::HashMap::new();
+        deps.insert(
+            "edge".to_string(),
+            crate::manifest::Dependency::Git(branch_spec.clone()),
+        );
+        deps.insert(
+            "local".to_string(),
+            crate::manifest::Dependency::Path("{ path = \".\" }".to_string()),
+        );
+        let reg_urls = super::resolve_dependencies_with_registry(
+            &deps,
+            &crate::manifest::RegistryConfig::default(),
+        )
+        .unwrap();
+        assert_eq!(reg_urls.len(), 1);
+        let cached_paths = super::resolve_with_cache(
+            &deps,
+            &crate::manifest::RegistryConfig::default(),
+            &cache,
+            false,
+        )
+        .unwrap();
+        assert_eq!(cached_paths.len(), 1);
+
+        // git clone failure (missing repo)
+        let missing_spec = crate::manifest::GitDepSpec {
+            url: format!("file://{}/does_not_exist", base.display()),
+            tag: None,
+            branch: None,
+            rev: None,
+        };
+        assert!(super::fetch_git_dependency("missing", &missing_spec, &cache, false).is_err());
+
+        // git checkout failure (bad rev)
+        let bad_rev_spec = crate::manifest::GitDepSpec {
+            url: format!("file://{}", repo.display()),
+            tag: None,
+            branch: None,
+            rev: Some("deadbeefdeadbeefdeadbeefdeadbeefdeadbeef".to_string()),
+        };
+        assert!(super::fetch_git_dependency("badrev", &bad_rev_spec, &cache, false).is_err());
+
+        // create_dir_all failure (file blocking cache dir)
+        let file_cache = base.join("file_not_dir");
+        std::fs::write(&file_cache, "x").unwrap();
+        assert!(super::fetch_git_dependency("edge2", &branch_spec, &file_cache, false).is_err());
+
+        let _ = std::fs::remove_dir_all(&base);
+    }
 }

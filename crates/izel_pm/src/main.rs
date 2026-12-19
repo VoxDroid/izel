@@ -2462,5 +2462,24 @@ let y = bad
         .unwrap();
         let err_text = String::from_utf8(err_out).unwrap();
         assert!(err_text.contains("error: compile error"));
+
+        // Cover :load on an existing file, explicit draw std/io, let with ';', println without ';', and EOF
+        let tmp_load =
+            std::env::temp_dir().join(format!("izel_repl_load_{}.iz", std::process::id()));
+        std::fs::write(&tmp_load, "forge helper() -> int { give 1; }\n").unwrap();
+        let eof_input = format!(
+            "draw std/io\n:load {}\nlet z = 1;\nprintln(\"ok\")\n",
+            tmp_load.display()
+        );
+        let mut eof_out = Vec::new();
+        super::run_repl_loop(
+            std::io::Cursor::new(eof_input.as_bytes()),
+            &mut eof_out,
+            |_| Ok(String::new()),
+        )
+        .unwrap();
+        let _ = std::fs::remove_file(&tmp_load);
+        let eof_text = String::from_utf8(eof_out).unwrap();
+        assert!(eof_text.contains("Loaded "));
     }
 }
