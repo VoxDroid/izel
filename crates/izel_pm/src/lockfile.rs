@@ -1160,4 +1160,40 @@ izel_http = { git = "https://github.com/VoxDroid/izel-http.git", tag = "v0.2.0" 
 
         let _ = fs::remove_dir_all(&dir);
     }
+
+    #[test]
+    fn lockfile_v1_valid_fnv1a64_and_header_and_bad_dep_manifest() {
+        // Section header before any [[package]] (current.take() is None)
+        let parsed = super::parse_lockfile("[meta]\nversion = 2\n").unwrap();
+        assert!(parsed.packages.is_empty());
+
+        let dir = std::env::temp_dir().join(format!("izel_lock_v1_valid_{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(dir.join("baddep")).unwrap();
+        // Unparseable Izel.toml in path dep falls back to 0.0.0
+        fs::write(dir.join("baddep/Izel.toml"), "[[unclosed\n").unwrap();
+        assert_eq!(
+            super::read_dep_package_version(&dir.join("baddep")),
+            "0.0.0"
+        );
+
+        // v1 lockfile with Dependency::Version and matching fnv1a64 checksum
+        fs::write(
+            dir.join("Izel.toml"),
+            "[package]\nname = \"app\"\nversion = \"0.1.0\"\n\n[dependencies]\nmath = \"1.0.0\"\n",
+        )
+        .unwrap();
+        let src = "registry+https://registry.izel-lang.org/index";
+        let app_sum = crate::resolve::compute_package_checksum("app", "0.1.0", "path+.");
+        let math_sum = crate::resolve::compute_package_checksum("math", "1.0.0", src);
+        let lock_txt = format!(
+            "version = 1\n\n[[package]]\nname = \"app\"\nversion = \"0.1.0\"\nsource = \"path+.\"\nchecksum = \"{app_sum}\"\n\n[[package]]\nname = \"math\"\nversion = \"1.0.0\"\nsource = \"{src}\"\nchecksum = \"{math_sum}\"\n"
+        );
+        fs::write(dir.join("Izel.lock"), lock_txt).unwrap();
+        let report = super::verify_project_lockfile(&dir, None, false).unwrap();
+        assert_eq!(report.lockfile_version, 1);
+        assert_eq!(report.verified_packages, 2);
+
+        let _ = fs::remove_dir_all(&dir);
+    }
 }

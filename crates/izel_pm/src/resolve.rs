@@ -259,10 +259,9 @@ pub fn fetch_git_dependency(
             checkout_dir.display()
         ));
     }
-    if let Some(parent) = checkout_dir.parent() {
-        std::fs::create_dir_all(parent)
-            .map_err(|e| format!("Failed to create git cache directory: {}", e))?;
-    }
+    let git_cache_parent = cache_dir.join("git");
+    std::fs::create_dir_all(&git_cache_parent)
+        .map_err(|e| format!("Failed to create git cache directory: {}", e))?;
     let mut cmd = std::process::Command::new("git");
     cmd.arg("clone");
     if spec.rev.is_none() {

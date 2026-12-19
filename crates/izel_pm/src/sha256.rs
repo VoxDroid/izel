@@ -372,4 +372,27 @@ mod tests {
         let err = super::collect_files_sorted(missing, &mut out).unwrap_err();
         assert!(err.contains("failed to read directory"));
     }
+
+    #[cfg(unix)]
+    #[test]
+    fn sha256_directory_ignores_special_fifo_entries() {
+        let base = std::env::temp_dir().join(format!("izel_sha256_fifo_{}", std::process::id()));
+        let _ = fs::remove_dir_all(&base);
+        fs::create_dir_all(&base).unwrap();
+        fs::write(
+            base.join("a.iz"),
+            "forge main() -> i32 { return 0; }
+",
+        )
+        .unwrap();
+        let fifo = base.join("pipe.fifo");
+        let status = std::process::Command::new("mkfifo")
+            .arg(&fifo)
+            .status()
+            .expect("mkfifo should run");
+        assert!(status.success());
+        let hash = sha256_directory(&base).unwrap();
+        assert!(hash.starts_with("sha256:"));
+        let _ = fs::remove_dir_all(&base);
+    }
 }

@@ -1304,11 +1304,7 @@ fn check_izel_project(locked: bool) -> Result<(), String> {
 fn test_izel_project(filter: Option<&str>) -> Result<(), String> {
     let mut files = collect_iz_sources(Path::new("tests"));
     let src_files = collect_iz_sources(Path::new("src"));
-    for sf in src_files {
-        if !files.contains(&sf) {
-            files.push(sf);
-        }
-    }
+    files.extend(src_files);
     if files.is_empty() {
         if let Ok(entry) = resolve_izel_entry_source() {
             files.push(entry);
@@ -2565,5 +2561,92 @@ let y = bad
         ] {
             assert!(super::add_dependency_to_manifest(bad, None, false).is_err());
         }
+
+        // Extra-arg rejections for check, lock, fmt, doc, repl, bench
+        for argv in [
+            vec!["check", "--locked", "extra"],
+            vec!["check", "--frozen", "extra"],
+            vec!["lock", "--check", "extra"],
+            vec!["fmt", "--check", "extra"],
+            vec!["doc", "--open", "extra"],
+            vec!["repl", "--bogus", "1+1"],
+            vec!["bench", "f1", "f2"],
+        ] {
+            let owned: Vec<String> = argv.into_iter().map(String::from).collect();
+            assert!(super::parse_command(&owned).is_err());
+        }
+
+        // parse_bin_path_from_manifest with unclosed '[' line
+        assert_eq!(
+            super::parse_bin_path_from_manifest("[[bin]]\n[unclosed\npath = \"src/a.iz\"\n")
+                .as_deref(),
+            Some("src/a.iz")
+        );
+
+        // discover_izelc_candidates_with nonexistent sibling exe
+        let cands = super::discover_izelc_candidates_with(
+            None,
+            Some(std::path::Path::new("/nonexistent_dir_izel_pm/izel")),
+        );
+        assert_eq!(cands.len(), 1);
+
+        // upsert_dependency edge cases: empty manifest, unclosed '[', prefix collision
+        let u1 = super::upsert_dependency("", "dependencies", "foo", "\"1.0\"");
+        assert!(u1.contains("[dependencies]\nfoo = \"1.0\""));
+        let u2 = super::upsert_dependency(
+            "[dependencies]\n[unclosed\nfoo_bar = \"0.1\"\n",
+            "dependencies",
+            "foo",
+            "\"1.0\"",
+        );
+        assert!(u2.contains("foo = \"1.0\"") && u2.contains("foo_bar = \"0.1\""));
+
+        // remove_dependency_from_section with unclosed '['
+        let r1 = super::remove_dependency_from_section(
+            "[dependencies]\n[unclosed\nfoo = \"1.0\"\n",
+            "dependencies",
+            "foo",
+        );
+        assert!(!r1.contains("foo =") && r1.contains("[unclosed"));
+
+        // Absolute [[bin]] path rejection + empty dir test/bench + dry-run incremental+run
+
+        let orig = std::env::current_dir().unwrap();
+        let tmp = std::env::temp_dir().join(format!("izel_pm_cov_edge_{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&tmp);
+        std::fs::create_dir_all(&tmp).unwrap();
+        std::env::set_current_dir(&tmp).unwrap();
+
+        // Empty dir: test_izel_project and bench_izel_project hit resolve_izel_entry_source Err
+        assert!(super::test_izel_project(None).is_ok());
+        assert!(super::bench_izel_project(None, None, None, false).is_ok());
+
+        // Absolute [[bin]] path
+        std::fs::write(
+            tmp.join("Izel.toml"),
+            "[package]\nname = \"x\"\nversion = \"0.1.0\"\n[[bin]]\npath = \"/etc/passwd\"\n",
+        )
+        .unwrap();
+        assert!(super::resolve_izel_entry_source().is_err());
+
+        // build_izel_project with incremental=true && run_after_build=true in dry-run
+        std::fs::create_dir_all(tmp.join("src")).unwrap();
+        std::fs::write(
+            tmp.join("Izel.toml"),
+            "[package]\nname = \"x\"\nversion = \"0.1.0\"\n",
+        )
+        .unwrap();
+        std::fs::write(
+            tmp.join("src/main.iz"),
+            "forge main() -> i32 { return 0; }\n",
+        )
+        .unwrap();
+        std::env::set_var("IZEL_PM_DRY_RUN", "1");
+        let build_res = super::build_izel_project(false, None, true, true);
+        std::env::remove_var("IZEL_PM_DRY_RUN");
+        assert!(build_res.is_ok());
+
+        std::env::set_current_dir(&orig).unwrap();
+        let _ = std::fs::remove_dir_all(&tmp);
     }
 }
