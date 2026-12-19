@@ -8485,5 +8485,45 @@ forge caller() -> i32 { give helper_fn() }
             Backend::find_active_call("foo(/~ /~ x ~/ ~/, \"a,b\", 1, ", 29),
             Some(("foo".to_string(), 3))
         );
+
+        // Additional edge inputs for extract_local_forge_signature, find_active_call, and param splitting
+        for (src, name) in [
+            ("forge foo", "foo"),
+            ("forge foo   ", "foo"),
+            ("forge foo<T>(a: i64, b: fn() -> i64) -> i64 { 1 }", "foo"),
+            (
+                "forge foo<T>  (a: Map<i64, str>, b: [i64], ) -> i64 /~ c ~/ { 1 }",
+                "foo",
+            ),
+            (
+                "forge foo() -> i64 // line comment
+{ 1 }",
+                "foo",
+            ),
+            (
+                "forge foo() -> i64
+{ 1 }",
+                "foo",
+            ),
+            ("forge foo(a: i64) -> i64", "foo"),
+            ("forge foo<T: A -> B>(x: i64) { 1 }", "foo"),
+            ("my_forge foo() {}", "foo"),
+            ("forge foo_bar() {}", "foo"),
+            ("forge foo<T", "foo"),
+            ("forge foo(unclosed", "foo"),
+            ("forge foo() {", "foo"),
+        ] {
+            let _ = Backend::extract_local_forge_signature(src, name);
+        }
+        for (src, off) in [
+            ("given (x, y)", 10),
+            ("forge f(x, y)", 11),
+            ("foo   (a, b)", 10),
+            ("foo(a, (b, c), [1, 2])", 15),
+            ("))foo(1)", 7),
+            ("   (1, 2)", 6),
+        ] {
+            let _ = Backend::find_active_call(src, off.min(src.len()));
+        }
     }
 }

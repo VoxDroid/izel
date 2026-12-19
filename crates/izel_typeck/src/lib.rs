@@ -898,7 +898,7 @@ impl TypeChecker {
                     if let ast::Item::Forge(f) = item {
                         // Check if this method mutates self (has ~self param)
                         let has_mut_self = f.params.iter().any(|p| p.name == "self");
-                        if !has_mut_self || invariants.is_empty() {
+                        if !has_mut_self {
                             continue;
                         }
                         // Record that invariants must hold as postconditions
@@ -2596,14 +2596,11 @@ impl TypeChecker {
                     );
                 }
 
-                let ct = if let ast::Expr::Member(_, field, _) = callee.as_ref() {
-                    if let Some(receiver_ty) = effective_arg_tys.first() {
+                let ct = match (callee.as_ref(), effective_arg_tys.first()) {
+                    (ast::Expr::Member(_, field, _), Some(receiver_ty)) => {
                         self.resolve_member_type(receiver_ty, field)
-                    } else {
-                        self.infer_expr(callee)
                     }
-                } else {
-                    self.infer_expr(callee)
+                    _ => self.infer_expr(callee),
                 };
                 if let Type::Function {
                     params,
@@ -8981,5 +8978,124 @@ forge main() {
             effects: EffectSet::Concrete(vec![]),
         };
         assert!(!tc.type_compatible_for_overload(&fn1, &fn2));
+    }
+
+    #[test]
+    fn test_v0302_typeck_remaining_branches() {
+        let sp = izel_span::Span::dummy();
+        let mut tc = TypeChecker::new();
+
+        // 1) Empty ast::Expr::Path in derive, inline, deprecated, effect boundary attributes (L432, L528, L562, L1299)
+        let empty_path = ast::Expr::Path(vec![], vec![]);
+        let mk_attr = |name: &str, args: Vec<ast::Expr>| ast::Attribute {
+            name: name.into(),
+            args,
+            span: sp,
+        };
+        let shape_item = ast::Item::Shape(ast::Shape {
+            name: "BadAttrShape".into(),
+            visibility: ast::Visibility::Hidden,
+            generic_params: vec![],
+            fields: vec![],
+            invariants: vec![],
+            attributes: vec![mk_attr("derive", vec![empty_path.clone()])],
+            span: sp,
+        });
+        let forge_item = ast::Item::Forge(ast::Forge {
+            name: "bad_attr_forge".into(),
+            name_span: sp,
+            visibility: ast::Visibility::Hidden,
+            is_flow: false,
+            generic_params: vec![],
+            params: vec![],
+            ret_type: ast::Type::Prim("void".into()),
+            effects: vec![],
+            requires: vec![],
+            ensures: vec![],
+            body: Some(ast::Block {
+                stmts: vec![],
+                expr: None,
+                span: sp,
+            }),
+            attributes: vec![
+                mk_attr("inline", vec![empty_path.clone()]),
+                mk_attr("deprecated", vec![empty_path.clone()]),
+                mk_attr("effect_boundary", vec![empty_path]),
+            ],
+            span: sp,
+        });
+        tc.check_ast(&ast::Module {
+            items: vec![shape_item, forge_item],
+        });
+
+        // 2) apply_effect_boundary leaving non-empty concrete effects (L1330 false branch)
+        let filtered = tc.apply_effect_boundary(
+            &EffectSet::Concrete(vec![Effect::IO, Effect::Alloc]),
+            &[Effect::IO],
+        );
+        assert!(matches!(filtered, EffectSet::Concrete(v) if v == vec![Effect::Alloc]));
+
+        // 3) resolve_member_type on Adt not in shape_fields (L1583 false branch)
+        let _ = tc.resolve_member_type(&Type::Adt(izel_resolve::DefId(99999)), "missing");
+
+        // 4) Pointer mutability mismatch in unify (L1964 false branch)
+        let p_imm = Type::Pointer(
+            Box::new(Type::Prim(PrimType::I64)),
+            false,
+            type_system::Lifetime::Static,
+        );
+        let p_mut = Type::Pointer(
+            Box::new(Type::Prim(PrimType::I64)),
+            true,
+            type_system::Lifetime::Static,
+        );
+        assert!(!tc.unify(&p_imm, &p_mut));
+
+        // 5) 3-segment path call (L2519 segments.len() != 2)
+        let _ = tc.infer_expr(&ast::Expr::Call(
+            Box::new(ast::Expr::Path(
+                vec!["a".into(), "b".into(), "c".into()],
+                vec![],
+            )),
+            vec![],
+        ));
+
+        // 6) WitnessNew in proof mode (!in_raw_block && is_proof_mode() -> L2749 false branch)
+        tc.in_raw_block = false;
+        tc.current_attributes.push(mk_attr("proof", vec![]));
+        let _ = tc.infer_expr(&ast::Expr::WitnessNew(Box::new(ast::GenericArg::Type(
+            ast::Type::Prim("i64".into()),
+        ))));
+        tc.current_attributes.clear();
+
+        // 7) Ambiguous overload call (L2952 ranked[0].0 == ranked[1].0)
+        let amb_scheme = Scheme {
+            vars: vec![],
+            effect_vars: vec![],
+            names: vec![],
+            bounds: vec![],
+            ty: Type::Function {
+                params: vec![Type::Prim(PrimType::I64)],
+                ret: Box::new(Type::Prim(PrimType::I64)),
+                effects: EffectSet::Concrete(vec![]),
+            },
+            param_names: vec!["x".into()],
+            requires: vec![],
+            ensures: vec![],
+            intrinsic: None,
+            visibility: ast::Visibility::Hidden,
+        };
+        let _ = tc.select_overload_candidates(
+            "amb",
+            vec![amb_scheme.clone(), amb_scheme],
+            &[Type::Prim(PrimType::I64)],
+            sp,
+        );
+
+        // 8) verify_bound on unknown Adt (L3367 false) and known Adt without weave (L3368 false)
+        tc.verify_bound(&Type::Adt(izel_resolve::DefId(88888)), "Copy");
+        tc.adt_names
+            .insert(izel_resolve::DefId(88889), "NoDerives".into());
+        tc.verify_bound(&Type::Adt(izel_resolve::DefId(88889)), "Copy");
     }
 }

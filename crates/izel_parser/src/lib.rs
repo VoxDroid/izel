@@ -2509,10 +2509,20 @@ mod v0292_coverage_tests {
             "shape S {",
             "forge f(",
             "match x { 1 =>",
+            "pkg(foo",
+            "bridge \"C\" { forge f();",
+            "weave A : B +",
+            "weave A : { }",
+            "forge f() ->   raw { 1 }",
+            "forge f() -> i64 !pure { 1 }",
         ] {
             let toks = lex_all(src);
             let mut p = Parser::new(toks, src.to_string());
             let _ = p.parse_source_file();
         }
+        // parse_block at max recursion depth when at Eof (L1173 false branch)
+        let mut peof = Parser::new(lex_all(""), String::new());
+        peof.recursion_depth = MAX_PARSER_RECURSION_DEPTH;
+        let _ = peof.parse_block();
     }
 }

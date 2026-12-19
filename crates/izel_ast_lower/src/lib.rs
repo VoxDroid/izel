@@ -583,8 +583,6 @@ impl<'a> Lowerer<'a> {
                             self.source[t.span.lo.0 as usize..t.span.hi.0 as usize].to_string(),
                         );
                         i = next; // Skip colon
-                    } else if value.is_none() {
-                        // It's probably an ident expression
                     }
                 }
                 SyntaxElement::Node(n) => {
@@ -5475,6 +5473,27 @@ forge main(p: Pt) -> i32 {
             }
             impl ?i64 {
                 forge m() {}
+            }
+            "#,
+        );
+
+        // Cover struct pattern shorthand & field:pat in `branch`, weave with pointer/optional/path supertraits,
+        // impl on PathExpr, comment in named arg, default param without expr, macro/attribute/static edge CSTs.
+        let _ = lower_src(
+            r#"
+            weave W : *i64 + ?i64 {
+                forge w(self) -> i64;
+            }
+            impl a::B {
+                forge m() {}
+            }
+            forge g(x: i64 = ) -> i64 {
+                let _ = f(a /~ c ~/ : 1);
+                branch x {
+                    Point { a, b, c: 2 } => a,
+                    [..rest, last] => last,
+                    _ => 0,
+                }
             }
             "#,
         );
