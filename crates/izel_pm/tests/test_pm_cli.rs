@@ -1302,5 +1302,14 @@ fn cli_empty_dir_test_bench_abs_bin_and_incremental_run_dry() {
         .unwrap();
     assert!(out_run.status.success());
 
+    // L115 F in CLI binary: `izel run foo` (args.len() > 1 && args[1] != "--")
+    let out_run_arg = std::process::Command::new(env!("CARGO_BIN_EXE_izel"))
+        .args(["run", "foo", "bar"])
+        .env("IZEL_PM_DRY_RUN", "1")
+        .current_dir(&tmp)
+        .output()
+        .unwrap();
+    assert!(out_run_arg.status.success());
+
     let _ = std::fs::remove_dir_all(&tmp);
 }

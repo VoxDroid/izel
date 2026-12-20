@@ -2080,4 +2080,26 @@ mod tests {
         let mut bc = BorrowChecker::new();
         let _ = bc.check(&body);
     }
+
+    #[test]
+    fn wave10_zone_exit_return_non_ref_local() {
+        let mut body = MirBody::new();
+        for _ in 0..4 {
+            body.locals.push(LocalData {
+                ty: izel_typeck::type_system::Type::Prim(izel_typeck::type_system::PrimType::I64),
+                name: String::new(),
+            });
+        }
+        let b0 = body.entry;
+        body.blocks[b0].instructions = vec![
+            Instruction::Assign(Local(0), Rvalue::Use(Operand::Constant(Constant::Int(1)))),
+            Instruction::ZoneEnter("z".to_string()),
+            Instruction::Assign(Local(1), Rvalue::Use(Operand::Constant(Constant::Int(2)))),
+            Instruction::Assign(Local(2), Rvalue::Ref(Local(1), false)),
+            Instruction::ZoneExit("z".to_string()),
+        ];
+        body.blocks[b0].terminator = Some(Terminator::Return(Some(Operand::Copy(Local(0)))));
+        let mut bc = BorrowChecker::new();
+        let _ = bc.check(&body);
+    }
 }

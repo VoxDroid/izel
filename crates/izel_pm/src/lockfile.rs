@@ -1279,6 +1279,15 @@ izel_http = { git = "https://github.com/VoxDroid/izel-http.git", tag = "v0.2.0" 
         std::fs::write(base.join("Izel.lock"), miss_dir_lock).unwrap();
         assert!(verify_project_lockfile(&base, None, true).is_err());
 
+        // L444 F (v1 lockfile with valid fnv1a64) & L503 T (v1 lockfile with mismatched fnv1a64)
+        let mismatch_fnv = "version = 1\n\n[[package]]\nname = \"app\"\nversion = \"0.1.0\"\nsource = \"path+.\"\nchecksum = \"fnv1a64:0000000000000000\"\n";
+        std::fs::write(base.join("Izel.lock"), mismatch_fnv).unwrap();
+        assert!(verify_project_lockfile(&base, None, false).is_err());
+
+        let no_cksum_v1 = "version = 1\n\n[[package]]\nname = \"app\"\nversion = \"0.1.0\"\nsource = \"path+.\"\n";
+        std::fs::write(base.join("Izel.lock"), no_cksum_v1).unwrap();
+        assert!(verify_project_lockfile(&base, None, false).is_ok());
+
         let _ = std::fs::remove_dir_all(&base);
     }
 }

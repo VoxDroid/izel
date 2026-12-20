@@ -365,4 +365,22 @@ mod tests {
         body.blocks[bb].terminator = Some(Terminator::Return(Some(Operand::Copy(a))));
         assert!(!DsePass.run(&mut body));
     }
+
+    #[test]
+    fn wave10_dse_storage_live_clears_overwritten() {
+        let mut body = MirBody::new();
+        body.locals.push(LocalData {
+            ty: Type::Prim(PrimType::I64),
+            name: String::new(),
+        });
+        let a = Local(0);
+        let bb = body.entry;
+        body.blocks[bb].instructions = vec![
+            Instruction::StorageLive(a),
+            Instruction::Assign(a, Rvalue::Use(Operand::Constant(Constant::Int(1)))),
+            Instruction::StorageDead(a),
+        ];
+        body.blocks[bb].terminator = Some(Terminator::Return(None));
+        assert!(DsePass.run(&mut body));
+    }
 }

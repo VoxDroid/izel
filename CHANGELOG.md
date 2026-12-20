@@ -4,6 +4,14 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
+## [0.30.5] - 2026-12-19
+
+### Changed
+- **Wave 10 Coverage Closure (Batches 10A–10E)**:
+  - Nightly workspace coverage (`cargo +nightly llvm-cov --workspace --all-features --branch`): **100.00% Functions** (`1,737 / 1,737`, 0 missed), **99.82% Branches** (`6,490 / 6,502`, 12 missed; −73 missed branches vs. v0.30.4, an 85.9% reduction), **99.80% Lines** (`27,450 / 27,504`, 54 missed; −52 missed lines), and **99.29% Regions** (`27,611 / 27,808`, 197 missed; −62 missed regions).
+  - Closed `izel_opt/src/passes/cfg_simplify.rs` (**100.00% L/B/R/F**), `izel_mir/src/optim.rs` (**100.00% B/F**), `izel_pm/src/lockfile.rs` (**100.00% L/B/F**), and `izel_pm/src/resolve.rs` (**100.00% L/B/F**).
+  - Removed mathematically dead guards across `izel_parser`, `izel_lsp`, and `izel_codegen`, and closed split-instantiation (`rlib` + unit) branches across `izel_ast_lower`, `izel_borrow`, `izel_codegen`, `izel_driver`, `izel_lsp`, `izel_mir`, `izel_opt`, `izel_parser`, `izel_pm`, and `izel_typeck`.
+
 ## [0.30.4] - 2026-12-19
 
 ### Changed

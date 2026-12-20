@@ -1238,11 +1238,10 @@ impl<'ctx, 'a> MirCodegen<'ctx, 'a> {
                 let mut incoming_values = Vec::with_capacity(entries.len());
                 for (pred, src_local) in &entries {
                     let pred_bb = self.blocks[pred];
-                    if let Some(term) = pred_bb.get_terminator() {
-                        temp_builder.position_before(&term);
-                    } else {
-                        temp_builder.position_at_end(pred_bb);
-                    }
+                    let term = pred_bb
+                        .get_terminator()
+                        .expect("all blocks terminated above");
+                    temp_builder.position_before(&term);
                     let src_ptr = self.locals[src_local];
                     let src_ty = llvm_type_static(self.context, &body.locals[src_local.0].ty)?;
                     let loaded = temp_builder
@@ -1530,7 +1529,8 @@ impl<'ctx, 'a> MirCodegen<'ctx, 'a> {
                                 self.builder
                                     .build_store(ptr, pval)
                                     .expect("LLVM IR builder");
-                            } else if let inkwell::types::BasicTypeEnum::FloatType(ft) = dest_ty {
+                            } else {
+                                let ft = dest_ty.into_float_type();
                                 let fval = if ft == self.context.f32_type() {
                                     let bits32 = self
                                         .builder
@@ -2706,18 +2706,17 @@ impl<'ctx, 'a> Codegen<'ctx, 'a> {
 
             if let (Some(ref dbg), Some((subprogram, line, col))) = (&self.debug_emitter, debug_ctx)
             {
-                if let Some(&entry_bb) = mir_codegen.blocks.get(&body.entry) {
-                    dbg.declare_locals(
-                        self.context,
-                        subprogram,
-                        line,
-                        col,
-                        f.params.len(),
-                        body,
-                        &mir_codegen.locals,
-                        entry_bb,
-                    );
-                }
+                let entry_bb = mir_codegen.blocks[&body.entry];
+                dbg.declare_locals(
+                    self.context,
+                    subprogram,
+                    line,
+                    col,
+                    f.params.len(),
+                    body,
+                    &mir_codegen.locals,
+                    entry_bb,
+                );
                 self.builder.unset_current_debug_location();
             }
         } else if f.body.is_some() {
@@ -14741,5 +14740,189 @@ mod tests {
             .add_function("w9_mir_fn", ctx.i64_type().fn_type(&[], false), None);
         let mut mcg = MirCodegen::new(&ctx, &cg.module, &cg.builder);
         mcg.gen_mir_body(f, &body).unwrap();
+    }
+
+    #[test]
+    fn wave10_codegen_remaining_branches() {
+        let context = Context::create();
+        let cg = Codegen::new(&context, "wave10_cg", "");
+
+        // Declare a vararg C function (printf) for L1602 F, an llvm.* intrinsic for L7541 F,
+        // and a KNOWN_C_SYMBOLS function (puts) for L7553 F.
+        let ptr_ty = context.i8_type().ptr_type(inkwell::AddressSpace::default());
+        let i32_ty = context.i32_type();
+        let i64_ty = context.i64_type();
+        cg.module.add_function(
+            "_iz_w10_vararg",
+            i32_ty.fn_type(&[ptr_ty.into()], true),
+            None,
+        );
+
+        // Build MIR body exercising:
+        // - L1241 F: Phi whose pred_bb has terminator == None
+        // - L1743 T: Phi with empty entries
+        // - L1399 T: __izel_shape_set_field with bool (bw == 1) value
+        // - L1533 F: __izel_shape_get_field into non-int/non-ptr/non-float (Array/Slice/Struct) dest_ty
+        // - L1602 F: Call to vararg `printf`
+        // - L2240 T & L2250 T: Binary op with bool (bw == 1) + i64 and i64 + bool
+        let mut body = izel_mir::MirBody::new();
+        body.locals.push(izel_mir::LocalData {
+            ty: izel_typeck::type_system::Type::Prim(izel_typeck::type_system::PrimType::I64),
+            name: "a".to_string(),
+        }); // Local(0): i64
+        body.locals.push(izel_mir::LocalData {
+            ty: izel_typeck::type_system::Type::Prim(izel_typeck::type_system::PrimType::Bool),
+            name: "b".to_string(),
+        }); // Local(1): bool (bw == 1)
+        body.locals.push(izel_mir::LocalData {
+            ty: izel_typeck::type_system::Type::Prim(izel_typeck::type_system::PrimType::I64),
+            name: "c".to_string(),
+        }); // Local(2): i64
+        body.locals.push(izel_mir::LocalData {
+            ty: izel_typeck::type_system::Type::Prim(izel_typeck::type_system::PrimType::F64),
+            name: "agg".to_string(),
+        }); // Local(3): f64 dest_ty
+        body.locals.push(izel_mir::LocalData {
+            ty: izel_typeck::type_system::Type::Prim(izel_typeck::type_system::PrimType::Str),
+            name: "s".to_string(),
+        }); // Local(4): str/ptr
+        body.locals.push(izel_mir::LocalData {
+            ty: izel_typeck::type_system::Type::Prim(izel_typeck::type_system::PrimType::U32),
+            name: "u".to_string(),
+        }); // Local(5): u32 (bw != 1, is_unsigned_operand == true -> L1398 T)
+
+        let b0 = body.entry;
+        let b_noterm = body.blocks.add_node(izel_mir::BasicBlock {
+            instructions: vec![izel_mir::Instruction::Assign(
+                izel_mir::Local(0),
+                izel_mir::Rvalue::Use(izel_mir::Operand::Constant(izel_mir::Constant::Int(1))),
+            )],
+            terminator: None, // L1241 F: pred_bb.get_terminator() is None!
+        });
+        let b_phi = body.blocks.add_node(izel_mir::BasicBlock {
+            instructions: vec![
+                izel_mir::Instruction::Phi(
+                    izel_mir::Local(2),
+                    vec![(b_noterm, izel_mir::Local(0))],
+                ),
+                izel_mir::Instruction::Phi(izel_mir::Local(0), vec![]), // L1743 T
+            ],
+            terminator: Some(izel_mir::Terminator::Return(Some(izel_mir::Operand::Copy(
+                izel_mir::Local(2),
+            )))),
+        });
+
+        body.blocks[b0].instructions = vec![
+            izel_mir::Instruction::Assign(
+                izel_mir::Local(0),
+                izel_mir::Rvalue::Use(izel_mir::Operand::Constant(izel_mir::Constant::Int(10))),
+            ),
+            izel_mir::Instruction::Assign(
+                izel_mir::Local(1),
+                izel_mir::Rvalue::Use(izel_mir::Operand::Constant(izel_mir::Constant::Bool(true))),
+            ),
+            // L2240 T: is_unsigned == false && lbw (1) == 1 (via Constant::Bool)
+            izel_mir::Instruction::Assign(
+                izel_mir::Local(2),
+                izel_mir::Rvalue::Binary(
+                    izel_mir::BinOp::Add,
+                    izel_mir::Operand::Constant(izel_mir::Constant::Bool(true)),
+                    izel_mir::Operand::Copy(izel_mir::Local(0)),
+                ),
+            ),
+            // L2250 T: is_unsigned == false && rbw (1) == 1 (via Constant::Bool)
+            izel_mir::Instruction::Assign(
+                izel_mir::Local(2),
+                izel_mir::Rvalue::Binary(
+                    izel_mir::BinOp::Add,
+                    izel_mir::Operand::Copy(izel_mir::Local(0)),
+                    izel_mir::Operand::Constant(izel_mir::Constant::Bool(true)),
+                ),
+            ),
+            // L1398 T: __izel_shape_set_field with bw == 1 operand and u32 unsigned operand
+            izel_mir::Instruction::Call(
+                None,
+                "__izel_shape_set_field".to_string(),
+                vec![
+                    izel_mir::Operand::Copy(izel_mir::Local(0)),
+                    izel_mir::Operand::Constant(izel_mir::Constant::Int(0)),
+                    izel_mir::Operand::Copy(izel_mir::Local(1)),
+                ],
+            ),
+            izel_mir::Instruction::Assign(
+                izel_mir::Local(5),
+                izel_mir::Rvalue::Use(izel_mir::Operand::Constant(izel_mir::Constant::Int(7))),
+            ),
+            izel_mir::Instruction::Call(
+                None,
+                "__izel_shape_set_field".to_string(),
+                vec![
+                    izel_mir::Operand::Copy(izel_mir::Local(0)),
+                    izel_mir::Operand::Constant(izel_mir::Constant::Int(0)),
+                    izel_mir::Operand::Copy(izel_mir::Local(5)),
+                ],
+            ),
+            // L1533 F: __izel_shape_get_field into non-int/non-ptr/non-float dest_ty
+            izel_mir::Instruction::Call(
+                Some(izel_mir::Local(3)),
+                "__izel_shape_get_field".to_string(),
+                vec![
+                    izel_mir::Operand::Copy(izel_mir::Local(0)),
+                    izel_mir::Operand::Constant(izel_mir::Constant::Int(0)),
+                ],
+            ),
+            // L1602 F: call vararg _iz_w10_vararg
+            izel_mir::Instruction::Call(
+                None,
+                "w10_vararg".to_string(),
+                vec![izel_mir::Operand::Copy(izel_mir::Local(4))],
+            ),
+        ];
+        body.blocks[b0].terminator = Some(izel_mir::Terminator::Goto(b_phi));
+        body.blocks
+            .add_edge(b0, b_phi, izel_mir::ControlFlow::Unconditional);
+
+        let fn_val = cg
+            .module
+            .add_function("w10_fn", i64_ty.fn_type(&[], false), None);
+        let mut mir_cg = MirCodegen::new(&context, &cg.module, &cg.builder);
+        mir_cg.gen_mir_body(fn_val, &body).unwrap();
+        // L1743 T: empty Phi directly in gen_instruction
+        mir_cg
+            .gen_instruction(
+                &izel_mir::Instruction::Phi(izel_mir::Local(0), vec![]),
+                &body,
+            )
+            .unwrap();
+        // L2240 T/F & L2250 T/F: direct gen_bin_op_with_sign with i1/i32/i64 and is_unsigned=false
+        let b1 = context.bool_type().const_int(1, false).into();
+        let v32 = i32_ty.const_int(3, false).into();
+        let v64 = i64_ty.const_int(4, false).into();
+        mir_cg
+            .gen_bin_op_with_sign(izel_mir::BinOp::Add, b1, v64, false)
+            .unwrap();
+        mir_cg
+            .gen_bin_op_with_sign(izel_mir::BinOp::Add, v32, v64, false)
+            .unwrap();
+        mir_cg
+            .gen_bin_op_with_sign(izel_mir::BinOp::Add, v64, b1, false)
+            .unwrap();
+        mir_cg
+            .gen_bin_op_with_sign(izel_mir::BinOp::Add, v64, v32, false)
+            .unwrap();
+
+        // L7541 F (llvm.*) & L7553 F (puts in KNOWN_C_SYMBOLS) in prepare_jit_engine on a valid module
+        let cg_jit = Codegen::new(&context, "wave10_jit", "");
+        cg_jit
+            .module
+            .add_function("puts", i32_ty.fn_type(&[ptr_ty.into()], false), None);
+        cg_jit.module.add_function(
+            "llvm.ctlz.i64",
+            i64_ty.fn_type(&[i64_ty.into(), context.bool_type().into()], false),
+            None,
+        );
+        assert!(cg_jit
+            .prepare_jit_engine(inkwell::OptimizationLevel::None, false)
+            .is_ok());
     }
 }

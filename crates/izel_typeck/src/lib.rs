@@ -9386,4 +9386,33 @@ forge ov_caller() -> i64 { ov_pick(42) }
             tc3.check_ast(&ast_mod);
         }
     }
+
+    #[test]
+    fn wave10_typeck_unit_branches() {
+        let src = r#"
+shape Boxed { val: i32 }
+forge ov_pick(x: i32) -> i32 { x }
+forge ov_pick<T>(x: T) -> i32 { 0 }
+forge main() -> i32 {
+    let ~b = Boxed { val: 1 };
+    b.val = 42;
+    ov_pick(b.val)
+}
+"#;
+        let mut lexer = izel_lexer::Lexer::new(src, izel_span::SourceId(0));
+        let mut tokens = Vec::new();
+        loop {
+            let tok = lexer.next_token();
+            let eof = tok.kind == izel_lexer::TokenKind::Eof;
+            tokens.push(tok);
+            if eof {
+                break;
+            }
+        }
+        let cst = izel_parser::Parser::new(tokens, src.to_string()).parse_source_file();
+        let ast_mod = izel_ast_lower::Lowerer::new(src).lower_module(&cst);
+        let mut tc = TypeChecker::new();
+        tc.check_ast(&ast_mod);
+        assert!(tc.diagnostics.is_empty(), "diags: {:?}", tc.diagnostics);
+    }
 }

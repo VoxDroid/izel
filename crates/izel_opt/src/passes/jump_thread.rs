@@ -1889,4 +1889,155 @@ mod tests {
             .add_edge(b_mid, b0, ControlFlow::Conditional(false));
         let _ = JumpThreadPass.run(&mut body);
     }
+
+    #[test]
+    fn wave10_jump_thread_remaining_branches() {
+        {
+            let mut body = MirBody::new();
+            body.locals.push(LocalData {
+                ty: Type::Prim(PrimType::I64),
+                name: String::new(),
+            });
+            let b0 = body.entry;
+            let b_mid = body.blocks.add_node(BasicBlock {
+                instructions: vec![],
+                terminator: None,
+            });
+            let b_a = body.blocks.add_node(BasicBlock {
+                instructions: vec![],
+                terminator: None,
+            });
+            let b_b = body.blocks.add_node(BasicBlock {
+                instructions: vec![],
+                terminator: None,
+            });
+            let b_c = body.blocks.add_node(BasicBlock {
+                instructions: vec![],
+                terminator: None,
+            });
+            let b_join = body.blocks.add_node(BasicBlock {
+                instructions: vec![],
+                terminator: None,
+            });
+            let b_end = body.blocks.add_node(BasicBlock {
+                instructions: vec![],
+                terminator: Some(Terminator::Return(None)),
+            });
+            body.blocks[b0].instructions = vec![Instruction::Assign(
+                Local(0),
+                Rvalue::Use(Operand::Constant(Constant::Int(1))),
+            )];
+            body.blocks[b0].terminator = Some(Terminator::Goto(b_mid));
+            body.blocks[b_mid].terminator = Some(Terminator::SwitchInt(
+                Operand::Copy(Local(0)),
+                vec![(1, b_a)],
+                b_end,
+            ));
+            body.blocks[b_a].terminator = Some(Terminator::SwitchInt(
+                Operand::Copy(Local(0)),
+                vec![(1, b_join)],
+                b_b,
+            ));
+            body.blocks[b_b].terminator = Some(Terminator::SwitchInt(
+                Operand::Copy(Local(0)),
+                vec![(1, b_join)],
+                b_c,
+            ));
+            body.blocks[b_c].terminator = Some(Terminator::Return(None));
+            body.blocks[b_join].terminator = Some(Terminator::Return(None));
+            for (u, v) in [
+                (b0, b_mid),
+                (b_mid, b_a),
+                (b_mid, b_end),
+                (b_a, b_join),
+                (b_a, b_b),
+                (b_b, b_join),
+                (b_b, b_c),
+            ] {
+                body.blocks.add_edge(u, v, ControlFlow::Unconditional);
+            }
+            let _ = JumpThreadPass.run(&mut body);
+        }
+
+        {
+            let mut body = MirBody::new();
+            for _ in 0..4 {
+                body.locals.push(LocalData {
+                    ty: Type::Prim(PrimType::I64),
+                    name: String::new(),
+                });
+            }
+            let b0 = body.entry;
+            let b_mid = body.blocks.add_node(BasicBlock {
+                instructions: vec![Instruction::Phi(
+                    Local(1),
+                    vec![(b0, Local(0)), (b0, Local(2))],
+                )],
+                terminator: None,
+            });
+            let b_end = body.blocks.add_node(BasicBlock {
+                instructions: vec![],
+                terminator: Some(Terminator::Return(None)),
+            });
+            body.blocks[b0].instructions = vec![
+                Instruction::Assign(Local(0), Rvalue::Use(Operand::Constant(Constant::Int(1)))),
+                Instruction::Call(Some(Local(3)), "noop".into(), vec![]),
+            ];
+            body.blocks[b0].terminator = Some(Terminator::SwitchInt(
+                Operand::Copy(Local(0)),
+                vec![(1, b_mid)],
+                b_mid,
+            ));
+            body.blocks[b_mid].terminator = Some(Terminator::SwitchInt(
+                Operand::Copy(Local(1)),
+                vec![(1, b_end)],
+                b_end,
+            ));
+            body.blocks
+                .add_edge(b0, b_mid, ControlFlow::Conditional(true));
+            body.blocks
+                .add_edge(b_mid, b_end, ControlFlow::Conditional(true));
+            let _ = JumpThreadPass.run(&mut body);
+        }
+
+        {
+            let mut body = MirBody::new();
+            for _ in 0..3 {
+                body.locals.push(LocalData {
+                    ty: Type::Prim(PrimType::I64),
+                    name: String::new(),
+                });
+            }
+            let b0 = body.entry;
+            let b_mid = body.blocks.add_node(BasicBlock {
+                instructions: vec![],
+                terminator: None,
+            });
+            let b_end = body.blocks.add_node(BasicBlock {
+                instructions: vec![],
+                terminator: Some(Terminator::Return(None)),
+            });
+            body.blocks[b0].instructions = vec![
+                Instruction::Assign(Local(1), Rvalue::Use(Operand::Constant(Constant::Int(1)))),
+                Instruction::Assign(Local(0), Rvalue::Use(Operand::Copy(Local(1)))),
+                Instruction::Call(Some(Local(2)), "noop".into(), vec![]),
+            ];
+            body.blocks[b0].terminator = Some(Terminator::Goto(b_mid));
+            let b_other = body.blocks.add_node(BasicBlock {
+                instructions: vec![],
+                terminator: Some(Terminator::Return(None)),
+            });
+            body.blocks[b_mid].terminator = Some(Terminator::SwitchInt(
+                Operand::Copy(Local(0)),
+                vec![(1, b_end)],
+                b_other,
+            ));
+            body.blocks.add_edge(b0, b_mid, ControlFlow::Unconditional);
+            body.blocks
+                .add_edge(b_mid, b_end, ControlFlow::Conditional(true));
+            body.blocks
+                .add_edge(b_mid, b_other, ControlFlow::Conditional(false));
+            let _ = JumpThreadPass.run(&mut body);
+        }
+    }
 }

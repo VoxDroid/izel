@@ -5035,4 +5035,66 @@ mod v0292_coverage_tests {
             assert!(!SelfRecInline::run_for_name(&mut sr, "f"));
         }
     }
+
+    #[test]
+    fn wave10_optim_unit_branches() {
+        {
+            let mut body = MirBody::new();
+            body.arg_count = 1;
+            body.locals.push(LocalData {
+                ty: Type::Prim(PrimType::I64),
+                name: String::new(),
+            });
+            body.locals.push(LocalData {
+                ty: Type::Prim(PrimType::I64),
+                name: String::new(),
+            });
+            let b0 = body.entry;
+            let b1 = body.blocks.add_node(BasicBlock {
+                instructions: vec![Instruction::Phi(
+                    Local(1),
+                    vec![(b0, Local(0)), (b0, Local(1))],
+                )],
+                terminator: Some(Terminator::Return(Some(Operand::Copy(Local(1))))),
+            });
+            body.blocks[b0].terminator = Some(Terminator::Goto(b1));
+            body.blocks.add_edge(b0, b1, ControlFlow::Unconditional);
+            assert!(ConstFold::run_changed(&mut body));
+        }
+
+        {
+            let mut body = MirBody::new();
+            body.locals.push(LocalData {
+                ty: Type::Prim(PrimType::I64),
+                name: String::new(),
+            });
+            body.locals.push(LocalData {
+                ty: Type::Prim(PrimType::I64),
+                name: String::new(),
+            });
+            let b0 = body.entry;
+            body.blocks[b0].instructions = vec![
+                Instruction::Assign(Local(0), Rvalue::Use(Operand::Constant(Constant::Int(5)))),
+                Instruction::Assign(Local(1), Rvalue::Use(Operand::Copy(Local(0)))),
+            ];
+            body.blocks[b0].terminator = None;
+            let _ = Sroa::run_changed(&mut body);
+
+            // L1009 F: same block, src defined AFTER dst (sb == db && !(si < di))
+            let mut body2 = MirBody::new();
+            for _ in 0..2 {
+                body2.locals.push(LocalData {
+                    ty: Type::Prim(PrimType::I64),
+                    name: String::new(),
+                });
+            }
+            let e = body2.entry;
+            body2.blocks[e].instructions = vec![
+                Instruction::Assign(Local(1), Rvalue::Use(Operand::Copy(Local(0)))),
+                Instruction::Assign(Local(0), Rvalue::Use(Operand::Constant(Constant::Int(5)))),
+            ];
+            body2.blocks[e].terminator = Some(Terminator::Return(Some(Operand::Copy(Local(1)))));
+            let _ = Sroa::run_changed(&mut body2);
+        }
+    }
 }

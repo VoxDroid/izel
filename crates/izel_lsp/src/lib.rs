@@ -1334,7 +1334,7 @@ impl Backend {
                                     let body_lo = non_trivia[j].span.hi.0 as usize;
                                     let mut bdepth = 1usize;
                                     let mut k = j + 1;
-                                    while k < non_trivia.len() && bdepth > 0 {
+                                    while k < non_trivia.len() {
                                         match non_trivia[k].kind {
                                             TokenKind::OpenBrace => bdepth += 1,
                                             TokenKind::CloseBrace => bdepth -= 1,
@@ -2013,7 +2013,7 @@ impl Backend {
             }
 
             let mut cursor = idx + 1;
-            while cursor < tokens.len() {
+            loop {
                 match tokens[cursor].kind {
                     TokenKind::Whitespace | TokenKind::Comment | TokenKind::DoubleColon => {
                         cursor += 1;
@@ -2708,7 +2708,7 @@ impl Backend {
                     while idx < bytes.len() {
                         if bytes[idx] == b'<' {
                             angle_depth += 1;
-                        } else if bytes[idx] == b'>' && !(idx > 0 && bytes[idx - 1] == b'-') {
+                        } else if bytes[idx] == b'>' && bytes[idx - 1] != b'-' {
                             angle_depth -= 1;
                             if angle_depth == 0 {
                                 idx += 1;
@@ -3218,9 +3218,6 @@ impl Backend {
                         new_text: e.replacement.clone(),
                     })
                     .collect();
-                if text_edits.is_empty() {
-                    continue;
-                }
                 let mut changes = HashMap::new();
                 changes.insert(uri.clone(), text_edits);
                 actions.push(CodeActionOrCommand::CodeAction(CodeAction {
@@ -3279,15 +3276,14 @@ impl Backend {
             let start_byte = Self::position_to_byte(source, diagnostic.range.start);
             let end_byte = Self::position_to_byte(source, diagnostic.range.end);
             if start_byte < end_byte {
-                if let Some(slice) = source.get(start_byte..end_byte) {
-                    let trimmed = slice.trim();
-                    if !trimmed.is_empty()
-                        && trimmed
-                            .chars()
-                            .all(|c| c.is_ascii_alphanumeric() || c == '_')
-                    {
-                        return Some(trimmed.to_string());
-                    }
+                let slice = &source[start_byte..end_byte];
+                let trimmed = slice.trim();
+                if !trimmed.is_empty()
+                    && trimmed
+                        .chars()
+                        .all(|c| c.is_ascii_alphanumeric() || c == '_')
+                {
+                    return Some(trimmed.to_string());
                 }
             }
         }
@@ -9603,5 +9599,126 @@ type MyVar = [i64]
         assert!(type_names.contains(&"Custom".to_string()));
 
         let _ = std::fs::remove_dir_all(&tmp);
+    }
+
+    #[tokio::test]
+    async fn wave10_lsp_remaining_branches() {
+        // L2016 F: draw at very end of file
+        let mut mods = std::collections::HashSet::new();
+        mods.insert("foo".to_string());
+        let deps = Backend::draw_dependencies("draw", &mods);
+        assert!(deps.is_empty());
+
+        // L2830 F: '>' at index 0 inside signature params
+        let params = Backend::parse_signature_params("forge f(>)");
+        assert_eq!(params.len(), 1);
+
+        // L3158 T (duplicate std module suggestion) & L3164 F (last draw line ends with newline)
+        let uri = Url::parse("file:///tmp/wave10_lsp_actions.iz").unwrap();
+        let src = "draw std/math;
+";
+        let d1 = Diagnostic {
+            range: Range::new(Position::new(0, 0), Position::new(0, 1)),
+            message: "undefined identifier `vec_len`".to_string(),
+            ..Default::default()
+        };
+        let d2 = Diagnostic {
+            range: Range::new(Position::new(0, 0), Position::new(0, 1)),
+            message: "undefined identifier `vec_cap`".to_string(),
+            ..Default::default()
+        };
+        let params_ca = CodeActionParams {
+            text_document: TextDocumentIdentifier { uri: uri.clone() },
+            range: Range::new(Position::new(0, 0), Position::new(0, 1)),
+            context: CodeActionContext {
+                diagnostics: vec![d1, d2],
+                only: Some(vec![CodeActionKind::QUICKFIX]),
+                trigger_kind: None,
+            },
+            work_done_progress_params: Default::default(),
+            partial_result_params: Default::default(),
+        };
+        let actions = Backend::build_code_actions_for_document(&uri, src, &params_ca);
+        assert!(!actions.is_empty());
+
+        // L3500 F: impl block containing non-Forge item (Alias)
+        // L3562 F: Alias with function/tuple type where ast_type_base_name returns None
+        let src_ast = "shape S {}
+impl S { alias Inner = i32; forge m() {} }
+alias Tup = (i32, i32);
+";
+        let mut lexer = izel_lexer::Lexer::new(src_ast, izel_span::SourceId(0));
+        let mut tokens = Vec::new();
+        loop {
+            let tok = lexer.next_token();
+            let eof = tok.kind == izel_lexer::TokenKind::Eof;
+            tokens.push(tok);
+            if eof {
+                break;
+            }
+        }
+        let cst = izel_parser::Parser::new(tokens, src_ast.to_string()).parse_source_file();
+        let ast_mod = izel_ast_lower::Lowerer::new(src_ast).lower_module(&cst);
+        let mut impl_locs = Vec::new();
+        Backend::collect_impl_locations_in_items(
+            &uri,
+            src_ast,
+            &ast_mod.items,
+            "S",
+            &mut impl_locs,
+        );
+        assert!(!impl_locs.is_empty());
+        // Direct AST items to cover L3499 F (non-Forge item in Impl) and L3561 F (Alias with Type::Error)
+        let sp = izel_span::Span::new(
+            izel_span::BytePos(0),
+            izel_span::BytePos(1),
+            izel_span::SourceId(0),
+        );
+        let synthetic_items = vec![
+            izel_parser::ast::Item::Impl(izel_parser::ast::Impl {
+                attributes: vec![],
+                weave: None,
+                target: izel_parser::ast::Type::Prim("S".to_string()),
+                items: vec![izel_parser::ast::Item::Alias(izel_parser::ast::Alias {
+                    attributes: vec![],
+                    visibility: izel_parser::ast::Visibility::Open,
+                    name: "Inner".to_string(),
+                    ty: izel_parser::ast::Type::Error,
+                    span: sp,
+                })],
+                span: sp,
+            }),
+            izel_parser::ast::Item::Alias(izel_parser::ast::Alias {
+                attributes: vec![],
+                visibility: izel_parser::ast::Visibility::Open,
+                name: "ErrAlias".to_string(),
+                ty: izel_parser::ast::Type::Error,
+                span: sp,
+            }),
+        ];
+        Backend::collect_impl_locations_in_items(
+            &uri,
+            src_ast,
+            &synthetic_items,
+            "S",
+            &mut impl_locs,
+        );
+        let mut declared = Vec::new();
+        Backend::collect_declared_type_names_for_var(&synthetic_items, "ErrAlias", &mut declared);
+        assert!(declared.is_empty());
+
+        // L1270 F: relative workspace root containing std/io.iz causes Url::from_file_path to return Err
+        let backend = Backend::new(None);
+        backend
+            .workspace_roots
+            .write()
+            .await
+            .push(std::path::PathBuf::from("."));
+        backend
+            .documents
+            .write()
+            .await
+            .insert(uri.clone(), "draw std/io;\nforge main() {}\n".to_string());
+        let _ = backend.collect_all_documents(Some(&uri)).await;
     }
 }

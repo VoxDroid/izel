@@ -502,9 +502,7 @@ impl<'a> Lowerer<'a> {
                 SyntaxElement::Token(token) if token.kind == TokenKind::DotDot => {
                     is_variadic = true;
                 }
-                SyntaxElement::Token(token)
-                    if self.is_naming_ident(token.kind) || token.kind == TokenKind::SelfKw =>
-                {
+                SyntaxElement::Token(token) if self.is_naming_ident(token.kind) => {
                     name =
                         self.source[token.span.lo.0 as usize..token.span.hi.0 as usize].to_string();
                     name_span = token.span;
@@ -6027,5 +6025,86 @@ forge main(p: Pt) -> i32 {
             ],
         );
         let _ = Lowerer::new(w9_src).lower_module(&w9_root);
+    }
+
+    #[test]
+    fn wave10_ast_lower_unit_branches() {
+        let src = "forge f(a: i64) -> i64 { a.other(); 1 // trailing comment
+}
+weave W Extra {}";
+        let mut lexer = izel_lexer::Lexer::new(src, izel_span::SourceId(0));
+        let mut tokens = Vec::new();
+        loop {
+            let tok = lexer.next_token();
+            let eof = tok.kind == izel_lexer::TokenKind::Eof;
+            tokens.push(tok);
+            if eof {
+                break;
+            }
+        }
+        let cst = izel_parser::Parser::new(tokens, src.to_string()).parse_source_file();
+        let _ = Lowerer::new(src).lower_module(&cst);
+
+        let sp = |lo: u32, hi: u32| izel_span::Span {
+            source_id: izel_span::SourceId(0),
+            lo: izel_span::BytePos(lo),
+            hi: izel_span::BytePos(hi),
+        };
+        let tok = |kind: TokenKind, lo: u32, hi: u32| {
+            SyntaxElement::Token(izel_lexer::Token {
+                kind,
+                span: sp(lo, hi),
+            })
+        };
+        let weave = SyntaxNode::new(
+            NodeKind::WeaveDecl,
+            vec![
+                tok(TokenKind::Ident, 0, 1),
+                tok(TokenKind::Ident, 2, 3),
+                tok(TokenKind::OpenBrace, 4, 5),
+            ],
+        );
+        let root = SyntaxNode::new(NodeKind::SourceFile, vec![SyntaxElement::Node(weave)]);
+        let _ = Lowerer::new("a b {}").lower_module(&root);
+
+        // L608 F: block with trailing comment
+        let src_c = "forge f() -> i32 { 1 // trailing\n}";
+        let mut lex_c = izel_lexer::Lexer::new(src_c, izel_span::SourceId(0));
+        let mut toks_c = Vec::new();
+        loop {
+            let t = lex_c.next_token();
+            let eof = t.kind == TokenKind::Eof;
+            toks_c.push(t);
+            if eof {
+                break;
+            }
+        }
+        let cst_c = izel_parser::Parser::new(toks_c, src_c.to_string()).parse_source_file();
+        let _ = Lowerer::new(src_c).lower_module(&cst_c);
+
+        // L826 F & L848 F: Type node with GenericArgs and no name, plus PathExpr child
+        let ga = SyntaxNode::new(
+            NodeKind::GenericArgs,
+            vec![SyntaxElement::Node(SyntaxNode::new(
+                NodeKind::GenericArg,
+                vec![SyntaxElement::Node(SyntaxNode::new(
+                    NodeKind::Type,
+                    vec![tok(TokenKind::Ident, 0, 3)],
+                ))],
+            ))],
+        );
+        let ty_anon = SyntaxNode::new(NodeKind::Type, vec![SyntaxElement::Node(ga)]);
+        let _ = Lowerer::new("i32").lower_type(&ty_anon);
+
+        let path_node = SyntaxNode::new(
+            NodeKind::PathExpr,
+            vec![
+                tok(TokenKind::Ident, 0, 1),
+                tok(TokenKind::DoubleColon, 1, 3),
+                tok(TokenKind::Ident, 3, 4),
+            ],
+        );
+        let ty_path = SyntaxNode::new(NodeKind::Type, vec![SyntaxElement::Node(path_node)]);
+        let _ = Lowerer::new("a::b").lower_type(&ty_path);
     }
 }

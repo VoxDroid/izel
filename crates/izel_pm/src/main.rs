@@ -366,19 +366,18 @@ fn eval_izel_source_with_izelc(source: &str) -> Result<String, String> {
     Ok(extract_jit_stdout(&String::from_utf8_lossy(&output.stdout)))
 }
 
-fn run_repl_loop<R, W, F>(reader: R, mut writer: W, mut eval_fn: F) -> Result<(), String>
-where
-    R: io::BufRead,
-    W: io::Write,
-    F: FnMut(&str) -> Result<String, String>,
-{
+fn run_repl_loop(
+    reader: &mut dyn io::BufRead,
+    writer: &mut dyn io::Write,
+    eval_fn: &mut dyn FnMut(&str) -> Result<String, String>,
+) -> Result<(), String> {
     let mut session = ReplSession::default();
     let _ = writeln!(
         writer,
         "Izel v{} REPL — type :help for commands, :quit to exit",
         env!("CARGO_PKG_VERSION")
     );
-    let mut lines = reader.lines();
+    let mut lines = io::BufRead::lines(reader);
     loop {
         let _ = write!(writer, "izel> ");
         let _ = writer.flush();
@@ -484,7 +483,10 @@ fn execute_repl(eval: Option<String>) -> Result<(), String> {
     }
     let stdin = io::stdin();
     let stdout = io::stdout();
-    run_repl_loop(stdin.lock(), stdout.lock(), eval_izel_source_with_izelc)
+    let mut stdin_lock = stdin.lock();
+    let mut stdout_lock = stdout.lock();
+    let mut eval = eval_izel_source_with_izelc;
+    run_repl_loop(&mut stdin_lock, &mut stdout_lock, &mut eval)
 }
 
 fn parse_new_command(args: &[String]) -> Result<Command, String> {
@@ -2435,7 +2437,8 @@ println_int(7)
 :quit
 "#;
         let mut out = Vec::new();
-        let res = super::run_repl_loop(std::io::Cursor::new(input.as_bytes()), &mut out, |src| {
+        let mut r1 = std::io::Cursor::new(input.as_bytes());
+        let mut f1 = |src: &str| {
             if src.contains("println_int(add(x, 2))") {
                 Ok("42\n".to_string())
             } else if src.contains("println(\"hello\")") {
@@ -2443,7 +2446,8 @@ println_int(7)
             } else {
                 Ok(String::new())
             }
-        });
+        };
+        let res = super::run_repl_loop(&mut r1, &mut out, &mut f1);
         assert!(res.is_ok());
         let text = String::from_utf8(out).unwrap();
         assert!(text.contains("Commands: :help, :vars, :clear, :load <file>, :quit"));
@@ -2468,9 +2472,9 @@ let y = bad
 :exit
 ";
         super::run_repl_loop(
-            std::io::Cursor::new(err_input.as_bytes()),
+            &mut std::io::Cursor::new(err_input.as_bytes()),
             &mut err_out,
-            |_| Err("compile error".to_string()),
+            &mut |_| Err("compile error".to_string()),
         )
         .unwrap();
         let err_text = String::from_utf8(err_out).unwrap();
@@ -2486,9 +2490,9 @@ let y = bad
         );
         let mut eof_out = Vec::new();
         super::run_repl_loop(
-            std::io::Cursor::new(eof_input.as_bytes()),
+            &mut std::io::Cursor::new(eof_input.as_bytes()),
             &mut eof_out,
-            |_| Ok(String::new()),
+            &mut |_| Ok(String::new()),
         )
         .unwrap();
         let _ = std::fs::remove_file(&tmp_load);
@@ -2511,7 +2515,8 @@ let y = bad
             fn consume(&mut self, _amt: usize) {}
         }
         let mut out = Vec::new();
-        let err = super::run_repl_loop(FailingReader, &mut out, |_| Ok(String::new())).unwrap_err();
+        let err = super::run_repl_loop(&mut FailingReader, &mut out, &mut |_| Ok(String::new()))
+            .unwrap_err();
         assert!(err.contains("failed to read repl input"));
     }
 
@@ -2542,11 +2547,11 @@ let y = bad
         // run_repl_loop struct and enum definitions
         let mut out = Vec::new();
         super::run_repl_loop(
-            std::io::Cursor::new(
+            &mut std::io::Cursor::new(
                 b"struct Point { x: int }\nenum Color { Red }\n:quit\n".as_slice(),
             ),
             &mut out,
-            |_| Ok(String::new()),
+            &mut |_| Ok(String::new()),
         )
         .unwrap();
 
@@ -2667,9 +2672,9 @@ let y = bad
         let mut out_buf = Vec::new();
         let repl_input = "\ndraw std/math\nforge helper() -> i64 { 1 }\nstruct S { x: i64 }\nenum E { A }\n:load /nonexistent_w5d1.iz\n1 + 2\n:exit\n";
         let _ = super::run_repl_loop(
-            std::io::Cursor::new(repl_input.as_bytes()),
+            &mut std::io::Cursor::new(repl_input.as_bytes()),
             &mut out_buf,
-            |src| {
+            &mut |src| {
                 if src.contains("std/math") || src.contains("struct S") || src.contains("1 + 2") {
                     Err("sim err".to_string())
                 } else {
@@ -2679,11 +2684,9 @@ let y = bad
         );
         // Also EOF without :quit
         let mut out_buf2 = Vec::new();
-        let _ = super::run_repl_loop(
-            std::io::Cursor::new(b""),
-            &mut out_buf2,
-            |_| Ok("ok".into()),
-        );
+        let _ = super::run_repl_loop(&mut std::io::Cursor::new(b""), &mut out_buf2, &mut |_| {
+            Ok("ok".into())
+        });
 
         // parse_package_spec & validate_package_and_version & scaffold_project error/existing paths
         for spec in ["", "@1.0", "pkg@", "pkg@1.0.0"] {
@@ -2732,5 +2735,61 @@ let y = bad
         let _ = super::build_izel_project(false, None, true, true);
         let _ = std::env::set_current_dir(&orig);
         let _ = std::fs::remove_dir_all(&tmp);
+    }
+
+    #[test]
+    fn wave10_pm_main_remaining_branches() {
+        // parse_command: run with non-'--' arg (L115 F) and check --locked (L131 T)
+        assert!(matches!(
+            super::parse_command(&["run".into(), "foo".into()]).unwrap(),
+            super::Command::Run { args } if args.is_empty()
+        ));
+        assert!(matches!(
+            super::parse_command(&["check".into(), "--locked".into()]).unwrap(),
+            super::Command::Check {
+                locked: true,
+                frozen: false
+            }
+        ));
+
+        // parse_bench_command: two positional filters & unknown short flag '-x' (L661 F)
+        assert!(super::parse_bench_command(&["bench".into(), "foo".into(), "bar".into()]).is_err());
+        assert!(super::parse_bench_command(&["bench".into(), "-x".into()]).is_err());
+
+        // remove_dependency_from_section: line starting with '[' not ending with ']' (L1074 F)
+        let out = super::remove_dependency_from_section(
+            r#"[broken
+[dependencies]
+foo = "1.0"
+"#,
+            "dependencies",
+            "foo",
+        );
+        assert!(out.contains("[broken"));
+        assert!(!out.contains("foo = "));
+
+        // add_dependency_to_manifest: bad package name (L1112 T), bad version (L1116 T), and valid (L1112 F, L1116 F)
+        assert!(super::add_dependency_to_manifest("bad/pkg", None, false).is_err());
+        assert!(super::add_dependency_to_manifest("ok_pkg", Some("bad=ver"), false).is_err());
+        let orig = std::env::current_dir().unwrap();
+        let tmp_pm = std::env::temp_dir().join(format!("izel_w10d_pm_{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&tmp_pm);
+        std::fs::create_dir_all(&tmp_pm).unwrap();
+        std::fs::write(
+            tmp_pm.join("Izel.toml"),
+            "[package]\nname = \"w10\"\nversion = \"0.1.0\"\n[dependencies]\n",
+        )
+        .unwrap();
+        std::fs::create_dir_all(tmp_pm.join("src")).unwrap();
+        std::fs::write(tmp_pm.join("src/main.iz"), "forge main() -> i32 { 0 }\n").unwrap();
+        std::env::set_current_dir(&tmp_pm).unwrap();
+        assert!(super::add_dependency_to_manifest("ok_pkg", Some("1.0.0"), false).is_ok());
+        assert!(super::add_dependency_to_manifest("ok_dev", None, true).is_ok());
+        unsafe { std::env::set_var("IZEL_PM_DRY_RUN", "1") };
+        let _ = super::build_izel_project(false, None, true, true);
+        let _ = super::build_izel_project(false, None, true, false);
+        unsafe { std::env::remove_var("IZEL_PM_DRY_RUN") };
+        std::env::set_current_dir(&orig).unwrap();
+        let _ = std::fs::remove_dir_all(&tmp_pm);
     }
 }

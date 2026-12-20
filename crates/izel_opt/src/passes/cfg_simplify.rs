@@ -861,4 +861,109 @@ mod tests {
         body.blocks.add_edge(b1, b2, ControlFlow::Unconditional);
         let _ = CfgSimplifyPass.run(&mut body);
     }
+
+    #[test]
+    fn wave10_cfg_simplify_duplicate_switch_and_multi_pred_mid() {
+        {
+            let mut body = MirBody::new();
+            body.locals.push(LocalData {
+                ty: Type::Prim(PrimType::I64),
+                name: String::new(),
+            });
+            let b0 = body.entry;
+            let b1 = body.blocks.add_node(BasicBlock {
+                instructions: vec![Instruction::Assign(
+                    Local(0),
+                    Rvalue::Use(Operand::Constant(Constant::Int(1))),
+                )],
+                terminator: None,
+            });
+            let b2 = body.blocks.add_node(BasicBlock {
+                instructions: vec![],
+                terminator: Some(Terminator::Return(Some(Operand::Copy(Local(0))))),
+            });
+            body.blocks[b0].terminator = Some(Terminator::Goto(b1));
+            body.blocks[b1].terminator = Some(Terminator::SwitchInt(
+                Operand::Copy(Local(0)),
+                vec![(0, b2), (1, b2)],
+                b2,
+            ));
+            body.blocks.add_edge(b0, b1, ControlFlow::Unconditional);
+            body.blocks.add_edge(b1, b2, ControlFlow::Conditional(true));
+            assert!(CfgSimplifyPass.run(&mut body));
+        }
+
+        {
+            let mut body = MirBody::new();
+            body.locals.push(LocalData {
+                ty: Type::Prim(PrimType::I64),
+                name: String::new(),
+            });
+            let b0 = body.entry;
+            let b_other = body.blocks.add_node(BasicBlock {
+                instructions: vec![Instruction::Assign(
+                    Local(0),
+                    Rvalue::Use(Operand::Constant(Constant::Int(2))),
+                )],
+                terminator: None,
+            });
+            let b_mid = body.blocks.add_node(BasicBlock {
+                instructions: vec![],
+                terminator: None,
+            });
+            let b_dst = body.blocks.add_node(BasicBlock {
+                instructions: vec![],
+                terminator: Some(Terminator::Return(Some(Operand::Copy(Local(0))))),
+            });
+            body.blocks[b0].terminator = Some(Terminator::SwitchInt(
+                Operand::Copy(Local(0)),
+                vec![(1, b_mid)],
+                b_other,
+            ));
+            body.blocks[b_other].terminator = Some(Terminator::Goto(b_mid));
+            body.blocks[b_mid].terminator = Some(Terminator::Goto(b_dst));
+            body.blocks
+                .add_edge(b0, b_mid, ControlFlow::Conditional(true));
+            body.blocks
+                .add_edge(b0, b_other, ControlFlow::Conditional(false));
+            body.blocks
+                .add_edge(b_other, b_mid, ControlFlow::Unconditional);
+            body.blocks
+                .add_edge(b_mid, b_dst, ControlFlow::Unconditional);
+            assert!(CfgSimplifyPass.run(&mut body));
+        }
+
+        // L36 F, L251 F, L255 F: merge b0 -> b1 where b1 has SwitchInt with duplicate targets and otherwise == target
+        {
+            let mut body = MirBody::new();
+            body.locals.push(LocalData {
+                ty: izel_typeck::type_system::Type::Prim(izel_typeck::type_system::PrimType::I64),
+                name: "c".to_string(),
+            });
+            let b0 = body.entry;
+            let b1 = body.blocks.add_node(BasicBlock {
+                instructions: vec![],
+                terminator: None,
+            });
+            let b2 = body.blocks.add_node(BasicBlock {
+                instructions: vec![],
+                terminator: Some(Terminator::Return(Some(Operand::Copy(Local(0))))),
+            });
+            let b3 = body.blocks.add_node(BasicBlock {
+                instructions: vec![],
+                terminator: Some(Terminator::Return(None)),
+            });
+            body.blocks[b0].terminator = Some(Terminator::Goto(b1));
+            body.blocks[b1].terminator = Some(Terminator::SwitchInt(
+                Operand::Copy(Local(0)),
+                vec![(0, b2), (1, b2), (2, b3)],
+                b2,
+            ));
+            body.blocks.add_edge(b0, b1, ControlFlow::Unconditional);
+            body.blocks.add_edge(b1, b2, ControlFlow::Conditional(true));
+            body.blocks
+                .add_edge(b1, b3, ControlFlow::Conditional(false));
+            assert!(CfgSimplifyPass.run(&mut body));
+        }
+    }
 }

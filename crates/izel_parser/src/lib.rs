@@ -1433,7 +1433,7 @@ impl Parser {
             let start = self.pos;
             let mut inner = vec![SyntaxElement::Token(self.bump())];
             inner.extend(self.eat_trivia());
-            if self.is_naming_ident() || self.current_kind() == TokenKind::Pure {
+            if self.is_naming_ident() {
                 inner.push(SyntaxElement::Token(self.bump()));
             }
             results.push(SyntaxElement::Node(SyntaxNode::new(
