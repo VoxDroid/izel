@@ -16,7 +16,7 @@ Please do not report security vulnerabilities in public issues or pull requests.
 Use one of these private channels:
 
 1. Preferred: GitHub Security Advisories (Report a vulnerability).
-2. Alternative: Email izeno.contact@gmaill.com.
+2. Alternative: Email izeno.contact@gmail.com.
 3. Fallback: Contact project maintainers privately through GitHub.
 
 ## What to Include

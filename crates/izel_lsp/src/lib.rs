@@ -889,6 +889,8 @@ const BUILTIN_STD_SIGNATURES: &[(&str, &str)] = &[
     ),
     ("proc_pid", "forge proc_pid() -> int (std/process)"),
     ("proc_run", "forge proc_run(cmd: str) -> int (std/process)"),
+    ("proc_spawn", "forge proc_spawn(program: str, args_nl: str) -> int (std/process)"),
+    ("proc_spawn_ok", "forge proc_spawn_ok(program: str, args_nl: str) -> bool (std/process)"),
     (
         "proc_is_ok",
         "forge proc_is_ok(code: int) -> bool (std/process)",
@@ -2309,6 +2311,32 @@ impl Backend {
                 .iter()
                 .filter(|occ| occ.name == query.name && (include_declaration || !occ.is_definition))
             {
+                refs.push((document.uri.clone(), symbol.clone()));
+            }
+        }
+        refs
+    }
+
+    fn find_references_for_rename(
+        documents: &[DocumentAnalysis],
+        query: &SymbolOccurrence,
+    ) -> Vec<(Url, SymbolOccurrence)> {
+        let mut refs = Vec::new();
+        if let Some(query_def_id) = query.resolved_def {
+            for document in documents {
+                for symbol in document.symbols.iter().filter(|occ| {
+                    occ.resolved_def == Some(query_def_id)
+                        || (occ.resolved_def.is_none() && occ.name == query.name)
+                }) {
+                    refs.push((document.uri.clone(), symbol.clone()));
+                }
+            }
+            return refs;
+        }
+        for document in documents {
+            for symbol in document.symbols.iter().filter(|occ| {
+                occ.name == query.name && (occ.resolved_def.is_none() || occ.is_definition)
+            }) {
                 refs.push((document.uri.clone(), symbol.clone()));
             }
         }
@@ -4084,7 +4112,7 @@ impl LanguageServer for Backend {
             return Ok(None);
         };
 
-        let refs = Self::find_references(&documents, &symbol, true);
+        let refs = Self::find_references_for_rename(&documents, &symbol);
 
         let mut changes: HashMap<Url, Vec<TextEdit>> = HashMap::new();
         for (ref_uri, occ) in refs {
@@ -9773,5 +9801,53 @@ alias Tup = (i32, i32);
             .await
             .unwrap();
         assert!(actions.is_some());
+    }
+
+    #[test]
+    fn test_find_references_for_rename_respects_resolved_def_boundaries() {
+        let uri_a = Url::parse("file:///a.iz").unwrap();
+        let uri_b = Url::parse("file:///b.iz").unwrap();
+        let r = Range::new(Position::new(0, 0), Position::new(0, 1));
+        let sp = izel_span::Span::new(
+            izel_span::BytePos(0),
+            izel_span::BytePos(1),
+            izel_span::SourceId(0),
+        );
+        let mk = |is_def: bool, def: Option<usize>| SymbolOccurrence {
+            name: "x".into(),
+            span: sp,
+            resolved_def: def.map(izel_resolve::DefId),
+            range: r,
+            is_definition: is_def,
+            decl_kind: None,
+            type_info: None,
+        };
+        let occ_def1 = mk(true, Some(1));
+        let occ_use1 = mk(false, Some(1));
+        let occ_def2 = mk(true, Some(2));
+        let occ_unres = mk(false, None);
+        let docs = vec![
+            DocumentAnalysis {
+                uri: uri_a.clone(),
+                symbols: vec![occ_def1.clone(), occ_use1.clone(), occ_def2.clone()],
+            },
+            DocumentAnalysis {
+                uri: uri_b.clone(),
+                symbols: vec![occ_unres.clone()],
+            },
+        ];
+        // Renaming resolved DefId(1) includes DefId(1) + unresolved cross-file ref, never DefId(2)
+        let refs_resolved = Backend::find_references_for_rename(&docs, &occ_def1);
+        assert_eq!(refs_resolved.len(), 3);
+        assert!(refs_resolved
+            .iter()
+            .all(|(_, o)| o.resolved_def != Some(izel_resolve::DefId(2))));
+
+        // Renaming unresolved ref includes unresolved + definitions, never resolved non-def use
+        let refs_unres = Backend::find_references_for_rename(&docs, &occ_unres);
+        assert_eq!(refs_unres.len(), 3);
+        assert!(refs_unres
+            .iter()
+            .all(|(_, o)| o.resolved_def.is_none() || o.is_definition));
     }
 }

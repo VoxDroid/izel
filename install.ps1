@@ -11,7 +11,7 @@ param(
 
 $ErrorActionPreference = "Stop"
 $Repo = if ($env:IZEL_REPO) { $env:IZEL_REPO } else { "VoxDroid/izel" }
-$Target = "windows_x86_64"
+$Target = "windows-x86_64"
 $ArchiveName = "izel-$Target.zip"
 
 if (-not $Version) {
@@ -51,6 +51,28 @@ try {
     $ZipPath = Join-Path $TmpDir $ArchiveName
     Write-Host "Downloading $ArchiveName..."
     Invoke-WebRequest -Uri $DownloadUrl -OutFile $ZipPath -UseBasicParsing
+
+    if ($env:IZEL_ALLOW_UNVERIFIED -eq "1") {
+        Write-Warning "Skipping SHA-256 verification because IZEL_ALLOW_UNVERIFIED=1"
+    } else {
+        $SumsUrl = if ($Version -eq "latest") {
+            "https://github.com/$Repo/releases/latest/download/SHA256SUMS.txt"
+        } else {
+            "https://github.com/$Repo/releases/download/$Version/SHA256SUMS.txt"
+        }
+        $SumsPath = Join-Path $TmpDir "SHA256SUMS.txt"
+        Invoke-WebRequest -Uri $SumsUrl -OutFile $SumsPath -UseBasicParsing
+        $ExpectedLine = Get-Content $SumsPath | Where-Object { $_ -match "\s(\./)?$([regex]::Escape($ArchiveName))$" } | Select-Object -First 1
+        if (-not $ExpectedLine) {
+            throw "No SHA-256 checksum entry found for $ArchiveName in SHA256SUMS.txt"
+        }
+        $Expected = ($ExpectedLine -split "\s+")[0].ToLowerInvariant()
+        $Actual = (Get-FileHash -Path $ZipPath -Algorithm SHA256).Hash.ToLowerInvariant()
+        if ($Actual -ne $Expected) {
+            throw "SHA-256 mismatch for $ArchiveName: expected $Expected, got $Actual"
+        }
+        Write-Host ("  SHA-256    : verified ({0}...)" -f $Expected.Substring(0, 16))
+    }
 
     $ExtractDir = Join-Path $TmpDir "extracted"
     Expand-Archive -Path $ZipPath -DestinationPath $ExtractDir -Force

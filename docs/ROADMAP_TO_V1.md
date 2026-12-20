@@ -1,7 +1,7 @@
-# Izel Roadmap to `v0.29.0` & `v1.0.0-rc1`
+# Izel Roadmap to `v0.31.0` & `v1.0.0`
 
-**Current Milestone:** `v0.29.0` (Ultra Polish, AVX-512/FMA SIMD, Coverage & Adversarial Audit)
-**Last Updated:** 2026-12-18
+**Current Milestone:** `v0.31.0` (Phase 1 Audit Remediation: Distribution, Security P0s, IDE LSP & Docs Truth)
+**Last Updated:** 2026-12-20
 **Repository:** [VoxDroid/izel](https://github.com/VoxDroid/izel)
 
 This document monitors and tracks Izel's progression from the `v0.23.0` baseline through `v0.29.0` and into `v1.0.0-rc1`, recording live verification metrics, shipped capabilities, and remaining acceptance criteria for each milestone.
@@ -21,6 +21,11 @@ This document monitors and tracks Izel's progression from the `v0.23.0` baseline
 | **`v0.27.0`** | Package Registry, Lockfile Security & Incremental Compilation (`Izel.lock` SHA-256 verification, incremental MIR/object cache, `izel bench`) | **Shipped** | PR #99 (`main` @ `9e5c5e8`) · `gh-pages` PR #100 · SHA-256 `Izel.lock` v2 · `--incremental` cache · `@bench` · 28/28 WASM presets |
 | **`v0.28.0`** | Language Freeze, Spec Conformance Suite & Pre-`1.0` Hardening (full normative spec matrix, fuzzing corpus, cross-platform CI x86_64/arm64, Stage-3 parity audit) | **Shipped** | 14/14 spec conformance · zero-panic fuzz gate · 14/14 3-way `-O0`/`-O2`/`-O3` · arm64 CI · C-ABI `1.0.0-rc1` · 29/29 WASM presets |
 | **`v0.29.0`** | Ultra Polish, AVX-512/FMA SIMD, Coverage Expansion & 10-Agent Root-to-Leaf Adversarial Audit | **Shipped** | 12/14 #1 fastest overall · `conv1d_2m_simd` 7.56 ms · 93.87%–99.55% expanded crate line coverage · 30/30 WASM presets |
+| **`v0.30.6`** | Literal 100.00% Nightly Coverage Closure (Functions, Branches, Lines, Regions) | **Shipped** | 100.00% F/B/L/R (0 missed workspace-wide) · PR #118 |
+| **`v0.31.0`** | Phase 1 Audit Remediation: Installers, Security P0s, VS Code LSP & Docs Truth | **Shipped** | Fail-closed installers · `std/` release bundling · `proc_spawn` · git ref validation · scoped LSP rename |
+| **`v0.32.0`** | Phase 2: Core Language Semantics & Type/Borrow Soundness | **Planned** | Real `scroll` payloads, bidirectional typecheck soundness, HIR/MIR completeness |
+| **`v0.33.0`** | Phase 3: Runtime, Stdlib & Package Manager Productionization | **Planned** | Dynamic collections, binary-safe HTTP/TLS, real `izel` dep wiring & workspaces |
+| **`v0.34.0`** | Phase 4: Reference Apps, Incremental LSP & Ecosystem Maturity | **Planned** | Multi-file real-world apps, cached LSP workspace index, final 10-track re-audit |
 
 ---
 

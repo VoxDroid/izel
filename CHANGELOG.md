@@ -4,6 +4,18 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
+## [0.31.0] - 2026-12-20
+
+### Added
+- **Shell-Free Process Execution (`std/process.iz`, `izel_codegen`, `izel_lint`, `izel_lsp`)**: Added `izel_proc_spawn` C-ABI intrinsic and `proc_spawn` / `proc_spawn_ok` helpers invoking `Command::new(program)` directly without `/bin/sh -c` or `cmd.exe /C`.
+- **Platform-Aware Linker Selection (`izel_codegen`)**: Added `IZEL_CC` override and Windows `clang` default in `CodeGen::link_executable` instead of hardcoding `cc`.
+- **VS Code LSP Client Wiring (`tools/grammar/vscode-izel`)**: Wired `vscode-languageclient` to launch `izelc lsp` over stdio with `izel.lsp.enabled` and `izel.lsp.path` settings, synced to `0.31.0`.
+
+### Fixed
+- **Release & Installer Parity (`install.sh`, `install.ps1`, `.github/workflows/release.yml`, `nightly.yml`, `ci.yml`)**: Aligned Unix and Windows installer target triples to hyphenated release artifact names (`linux-x86_64`, `linux-aarch64`, `macos-aarch64`, `windows-x86_64`), enforced fail-closed SHA-256 checksum verification in both installers, bundled `std/` inside release archives, added `examples/hello.iz --run` smoke tests, scheduled `nightly.yml` daily at `03:00 UTC`, and corrected stale `48/48` Stage-3 labels to `60/60`.
+- **Security & LSP Hardening (`SECURITY.md`, `izel_pm`, `izel_lsp`)**: Fixed `SECURITY.md` contact email typo; added `validate_git_ref` in `izel_pm` to reject leading `-`, `..`, whitespace, and control characters in git `tag`/`branch`/`rev` before invoking `git`; eliminated unsafe raw-name fallback in `izel_lsp` `rename` so unrelated resolved symbols with the same name are never overwritten.
+- **Documentation Accuracy**: Added `std/http.iz` and `proc_spawn` to `std/README.md`, updated `docs/book/00-intro.md`, corrected `docs/checklist.md` public registry status, fixed `v0.30.3` changelog date ordering, and updated `docs/ROADMAP_TO_V1.md`.
+
 ## [0.30.6] - 2026-12-20
 
 ### Changed
@@ -31,7 +43,7 @@ All notable changes to this project will be documented in this file.
   - Closed `izel_query/src/lib.rs` to **100.00% across all four metrics** via single function-pointer monomorphization of `Database::execute`.
   - Closed remaining testable branches and removed mathematically dead/redundant guards across `izel_lsp`, `izel_opt` (`dse`, `sccp`, `cfg_simplify`, `jump_thread`), `izel_lint`, `izel_borrow`, `izel_mir`, `izel_typeck`, `izel_ast_lower`, `izel_parser`, `izel_resolve`, `izel_driver`, `izel_pm`, and `izel_codegen`.
 
-## [0.30.3] - 2026-12-20
+## [0.30.3] - 2026-12-19
 
 ### Added
 - Wave 7 & Wave 8 single-instantiation (`rlib` + unit) coverage closure suites across `izel_lexer`, `izel_fmt`, `izel_lint`, `izel_borrow`, `izel_resolve`, `izel_opt`, `izel_query`, `izel_parser`, `izel_ast_lower`, `izel_typeck`, `izel_mir`, `izel_codegen`, `izel_lsp`, `izel_pm`, and `izel_driver`.

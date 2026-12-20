@@ -1,88 +1,85 @@
-const vscode = require("vscode");
-const { execFileSync } = require("child_process");
-
-let outputChannel = null;
-
-function resolveExecutable(settingKey, fallback) {
-  const cfg = vscode.workspace.getConfiguration("izel");
-  const configured = cfg.get(settingKey);
-  if (configured && String(configured).trim().length > 0) {
-    return String(configured).trim();
-  }
-  return fallback;
+const vscode = require('vscode');
+let LanguageClient;
+let TransportKind;
+try {
+    ({ LanguageClient, TransportKind } = require('vscode-languageclient/node'));
+} catch (_) {
+    LanguageClient = null;
 }
 
-function getOrCreateTerminal(name) {
-  const existing = vscode.window.terminals.find((t) => t.name === name);
-  if (existing) {
-    return existing;
-  }
-  return vscode.window.createTerminal({ name });
-}
+let client = null;
 
-function quotePath(p) {
-  return `"${String(p).replace(/"/g, '\\"')}"`;
+function startLanguageClient(context) {
+    const config = vscode.workspace.getConfiguration('izel');
+    if (!config.get('lsp.enabled', true) || !LanguageClient) {
+        return;
+    }
+
+    const command = config.get('lsp.path', 'izelc');
+    const serverOptions = {
+        run: { command, args: ['lsp'], transport: TransportKind.stdio },
+        debug: { command, args: ['lsp'], transport: TransportKind.stdio },
+    };
+    const clientOptions = {
+        documentSelector: [{ scheme: 'file', language: 'izel' }],
+    };
+
+    client = new LanguageClient(
+        'izelLanguageServer',
+        'Izel Language Server',
+        serverOptions,
+        clientOptions
+    );
+    client.start();
+    context.subscriptions.push({
+        dispose: () => {
+            if (client) {
+                return client.stop();
+            }
+            return undefined;
+        },
+    });
 }
 
 function activate(context) {
-  outputChannel = vscode.window.createOutputChannel("Izel");
-  context.subscriptions.push(outputChannel);
+    startLanguageClient(context);
 
-  const runFileCmd = vscode.commands.registerCommand("izel.runFile", async () => {
-    const editor = vscode.window.activeTextEditor;
-    if (!editor || editor.document.languageId !== "izel") {
-      vscode.window.showWarningMessage("Open an Izel (.iz) file to run.");
-      return;
-    }
-    await editor.document.save();
-    const compiler = resolveExecutable("compilerPath", "izelc");
-    const term = getOrCreateTerminal("Izel Run");
-    term.show(true);
-    term.sendText(`${compiler} ${quotePath(editor.document.fileName)} --run`);
-  });
+    const runFile = vscode.commands.registerCommand('izel.runFile', () => {
+        const editor = vscode.window.activeTextEditor;
+        if (!editor) {
+            return;
+        }
+        const terminal = vscode.window.createTerminal('Izel Run');
+        terminal.show();
+        terminal.sendText(`izelc "${editor.document.fileName}" --run`);
+    });
 
-  const testFileCmd = vscode.commands.registerCommand("izel.testFile", async () => {
-    const editor = vscode.window.activeTextEditor;
-    if (!editor || editor.document.languageId !== "izel") {
-      vscode.window.showWarningMessage("Open an Izel (.iz) file to run tests.");
-      return;
-    }
-    await editor.document.save();
-    const compiler = resolveExecutable("compilerPath", "izelc");
-    const term = getOrCreateTerminal("Izel Test");
-    term.show(true);
-    term.sendText(`${compiler} ${quotePath(editor.document.fileName)} --test`);
-  });
+    const testFile = vscode.commands.registerCommand('izel.testFile', () => {
+        const editor = vscode.window.activeTextEditor;
+        if (!editor) {
+            return;
+        }
+        const terminal = vscode.window.createTerminal('Izel Test');
+        terminal.show();
+        terminal.sendText(`izelc "${editor.document.fileName}" --test`);
+    });
 
-  const openReplCmd = vscode.commands.registerCommand("izel.openRepl", () => {
-    const pm = resolveExecutable("pmPath", "izel");
-    const term = getOrCreateTerminal("Izel REPL");
-    term.show(true);
-    term.sendText(`${pm} repl`);
-  });
+    const openRepl = vscode.commands.registerCommand('izel.openRepl', () => {
+        const terminal = vscode.window.createTerminal('Izel REPL');
+        terminal.show();
+        terminal.sendText('izelc repl');
+    });
 
-  context.subscriptions.push(runFileCmd, testFileCmd, openReplCmd);
-
-  // Check compiler availability for helpful onboarding diagnostics
-  const compiler = resolveExecutable("compilerPath", "izelc");
-  try {
-    const ver = execFileSync(compiler, ["--version"], {
-      encoding: "utf8",
-      timeout: 3000,
-    }).trim();
-    outputChannel.appendLine(`Izel extension activated (${ver}).`);
-  } catch (_) {
-    outputChannel.appendLine(
-      `Izel compiler '${compiler}' was not found on PATH. Install via install.sh / install.ps1 or configure 'izel.compilerPath'.`
-    );
-  }
+    context.subscriptions.push(runFile, testFile, openRepl);
 }
 
 function deactivate() {
-  if (outputChannel) {
-    outputChannel.dispose();
-    outputChannel = null;
-  }
+    if (client) {
+        const current = client;
+        client = null;
+        return current.stop();
+    }
+    return undefined;
 }
 
 module.exports = { activate, deactivate };

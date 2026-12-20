@@ -278,4 +278,4 @@ Note: this file is a long-range implementation roadmap. For evidence-tracked tes
     - [x] Implement `flow` / `tide` async runtime.
 - [x] **Ecosystem**:
     - [x] Self-host the full compiler backend.
-    - [x] Public package registry integration.
+    - [ ] Public package registry integration (local cache & SHA-256 `Izel.lock` v2 implemented; live hosted public registry pending).

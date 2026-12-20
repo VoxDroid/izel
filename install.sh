@@ -115,23 +115,32 @@ trap 'rm -rf "$TMP_DIR"' EXIT
 echo "Downloading ${ARCHIVE_NAME}..."
 curl -fsSL "$DOWNLOAD_URL" -o "${TMP_DIR}/${ARCHIVE_NAME}"
 
-# Verify SHA-256 checksum when SHA256SUMS.txt is published on the release
-if curl -fsSL "$SUMS_URL" -o "${TMP_DIR}/SHA256SUMS.txt" 2>/dev/null; then
-    expected="$(grep -E "[[:space:]](\./)?${ARCHIVE_NAME}$" "${TMP_DIR}/SHA256SUMS.txt" | awk '{print $1}' | head -n 1 || true)"
-    if [[ -n "$expected" ]]; then
-        if command -v sha256sum >/dev/null 2>&1; then
-            actual="$(sha256sum "${TMP_DIR}/${ARCHIVE_NAME}" | awk '{print $1}')"
-        elif command -v shasum >/dev/null 2>&1; then
-            actual="$(shasum -a 256 "${TMP_DIR}/${ARCHIVE_NAME}" | awk '{print $1}')"
-        else
-            actual=""
-        fi
-        if [[ -n "$actual" && "$actual" != "$expected" ]]; then
-            echo "[error] SHA-256 mismatch for ${ARCHIVE_NAME}: expected ${expected}, got ${actual}" >&2
-            exit 1
-        fi
-        echo "  SHA-256    : verified (${expected:0:16}...)"
+# Verify SHA-256 checksum (fail-closed unless IZEL_ALLOW_UNVERIFIED=1)
+if [[ "${IZEL_ALLOW_UNVERIFIED:-0}" == "1" ]]; then
+    echo "  SHA-256    : skipped (IZEL_ALLOW_UNVERIFIED=1)" >&2
+else
+    if ! curl -fsSL "$SUMS_URL" -o "${TMP_DIR}/SHA256SUMS.txt"; then
+        echo "[error] Failed to download SHA256SUMS.txt from ${SUMS_URL}" >&2
+        exit 1
     fi
+    expected="$(grep -E "[[:space:]](\./)?${ARCHIVE_NAME}$" "${TMP_DIR}/SHA256SUMS.txt" | awk '{print $1}' | head -n 1 || true)"
+    if [[ -z "$expected" ]]; then
+        echo "[error] No SHA-256 checksum entry found for ${ARCHIVE_NAME} in SHA256SUMS.txt" >&2
+        exit 1
+    fi
+    if command -v sha256sum >/dev/null 2>&1; then
+        actual="$(sha256sum "${TMP_DIR}/${ARCHIVE_NAME}" | awk '{print $1}')"
+    elif command -v shasum >/dev/null 2>&1; then
+        actual="$(shasum -a 256 "${TMP_DIR}/${ARCHIVE_NAME}" | awk '{print $1}')"
+    else
+        echo "[error] Neither sha256sum nor shasum is installed; cannot verify archive integrity" >&2
+        exit 1
+    fi
+    if [[ "$actual" != "$expected" ]]; then
+        echo "[error] SHA-256 mismatch for ${ARCHIVE_NAME}: expected ${expected}, got ${actual}" >&2
+        exit 1
+    fi
+    echo "  SHA-256    : verified (${expected:0:16}...)"
 fi
 
 mkdir -p "${INSTALL_DIR}/bin"

@@ -518,45 +518,7 @@ pub extern "C" fn izel_proc_pid() -> i32 {
     std::process::id().min(i32::MAX as u32) as i32
 }
 
-pub extern "C" fn izel_proc_run(cmd: *const c_char) -> i32 {
-    let Some(cmd_str) = c_ptr_to_string(cmd) else {
-        set_io_last_status(-1);
-        return -1;
-    };
-    if cmd_str.is_empty() {
-        set_io_last_status(-1);
-        return -1;
-    }
-    #[cfg(unix)]
-    let mut command = {
-        let mut c = std::process::Command::new("/bin/sh");
-        c.arg("-c").arg(&cmd_str);
-        c
-    };
-    #[cfg(windows)]
-    let mut command = {
-        use std::os::windows::process::CommandExt;
-        let comspec = std::env::var_os("ComSpec")
-            .filter(|v| !v.is_empty())
-            .or_else(|| {
-                std::env::var_os("SystemRoot").map(|root| {
-                    let mut p = std::path::PathBuf::from(root);
-                    p.push("System32");
-                    p.push("cmd.exe");
-                    p.into_os_string()
-                })
-            })
-            .unwrap_or_else(|| std::ffi::OsString::from(r"C:\Windows\System32\cmd.exe"));
-        let mut c = std::process::Command::new(comspec);
-        c.raw_arg("/C").raw_arg(&cmd_str);
-        c
-    };
-    #[cfg(all(not(unix), not(windows)))]
-    let mut command = {
-        let mut c = std::process::Command::new("sh");
-        c.arg("-c").arg(&cmd_str);
-        c
-    };
+fn run_process_command(mut command: std::process::Command) -> i32 {
     {
         let overlay = env_overlay()
             .lock()
@@ -595,6 +557,68 @@ pub extern "C" fn izel_proc_run(cmd: *const c_char) -> i32 {
             -1
         }
     }
+}
+
+pub extern "C" fn izel_proc_run(cmd: *const c_char) -> i32 {
+    let Some(cmd_str) = c_ptr_to_string(cmd) else {
+        set_io_last_status(-1);
+        return -1;
+    };
+    if cmd_str.is_empty() {
+        set_io_last_status(-1);
+        return -1;
+    }
+    #[cfg(unix)]
+    let command = {
+        let mut c = std::process::Command::new("/bin/sh");
+        c.arg("-c").arg(&cmd_str);
+        c
+    };
+    #[cfg(windows)]
+    let command = {
+        use std::os::windows::process::CommandExt;
+        let comspec = std::env::var_os("ComSpec")
+            .filter(|v| !v.is_empty())
+            .or_else(|| {
+                std::env::var_os("SystemRoot").map(|root| {
+                    let mut p = std::path::PathBuf::from(root);
+                    p.push("System32");
+                    p.push("cmd.exe");
+                    p.into_os_string()
+                })
+            })
+            .unwrap_or_else(|| std::ffi::OsString::from(r"C:\Windows\System32\cmd.exe"));
+        let mut c = std::process::Command::new(comspec);
+        c.raw_arg("/C").raw_arg(&cmd_str);
+        c
+    };
+    #[cfg(all(not(unix), not(windows)))]
+    let command = {
+        let mut c = std::process::Command::new("sh");
+        c.arg("-c").arg(&cmd_str);
+        c
+    };
+    run_process_command(command)
+}
+
+pub extern "C" fn izel_proc_spawn(program: *const c_char, args_nl: *const c_char) -> i32 {
+    let Some(program_str) = c_ptr_to_string(program) else {
+        set_io_last_status(-1);
+        return -1;
+    };
+    if program_str.is_empty() {
+        set_io_last_status(-1);
+        return -1;
+    }
+    let mut command = std::process::Command::new(&program_str);
+    if let Some(args_str) = c_ptr_to_string(args_nl) {
+        if !args_str.is_empty() {
+            for arg in args_str.split('\n') {
+                command.arg(arg);
+            }
+        }
+    }
+    run_process_command(command)
 }
 
 fn resolve_proc_exit_status(code: Option<i32>, signal: Option<i32>) -> i32 {
@@ -3092,6 +3116,23 @@ impl<'ctx, 'a> Codegen<'ctx, 'a> {
                     .try_as_basic_value()
                     .left()
                     .expect("izel_proc_run did not return an i32")
+                    .into_int_value();
+                self.builder
+                    .build_return(Some(&val))
+                    .expect("LLVM IR builder");
+            }
+            "proc_spawn" => {
+                let prog = function.get_nth_param(0).unwrap().into_pointer_value();
+                let args = function.get_nth_param(1).unwrap().into_pointer_value();
+                let rt = self.get_izel_proc_spawn();
+                let call = self
+                    .builder
+                    .build_call(rt, &[prog.into(), args.into()], "rt_proc_spawn")
+                    .expect("LLVM IR builder");
+                let val = call
+                    .try_as_basic_value()
+                    .left()
+                    .expect("izel_proc_spawn did not return an i32")
                     .into_int_value();
                 self.builder
                     .build_return(Some(&val))
@@ -6130,6 +6171,19 @@ impl<'ctx, 'a> Codegen<'ctx, 'a> {
         self.module.add_function("izel_proc_run", fn_type, None)
     }
 
+    fn get_izel_proc_spawn(&self) -> FunctionValue<'ctx> {
+        if let Some(f) = self.module.get_function("izel_proc_spawn") {
+            return f;
+        }
+        let ptr_type = self
+            .context
+            .i8_type()
+            .ptr_type(inkwell::AddressSpace::from(0));
+        let i32_type = self.context.i32_type();
+        let fn_type = i32_type.fn_type(&[ptr_type.into(), ptr_type.into()], false);
+        self.module.add_function("izel_proc_spawn", fn_type, None)
+    }
+
     fn get_izel_env_get(&self) -> FunctionValue<'ctx> {
         if let Some(f) = self.module.get_function("izel_env_get") {
             return f;
@@ -7361,6 +7415,9 @@ impl<'ctx, 'a> Codegen<'ctx, 'a> {
         }
         if let Some(f) = self.module.get_function("izel_proc_run") {
             execution_engine.add_global_mapping(&f, izel_proc_run as *const () as usize);
+        }
+        if let Some(f) = self.module.get_function("izel_proc_spawn") {
+            execution_engine.add_global_mapping(&f, izel_proc_spawn as *const () as usize);
         }
         if let Some(f) = self.module.get_function("izel_env_get") {
             execution_engine.add_global_mapping(&f, izel_env_get as *const () as usize);
@@ -8605,12 +8662,29 @@ impl<'ctx, 'a> Codegen<'ctx, 'a> {
         Ok(())
     }
 
+    fn resolve_linker_program() -> String {
+        if let Ok(cc) = std::env::var("IZEL_CC") {
+            if !cc.is_empty() {
+                return cc;
+            }
+        }
+        #[cfg(windows)]
+        {
+            "clang".to_string()
+        }
+        #[cfg(not(windows))]
+        {
+            "cc".to_string()
+        }
+    }
+
     pub fn link_executable(
         obj_path: &std::path::Path,
         out_path: &std::path::Path,
         strip: bool,
     ) -> Result<()> {
-        let mut cmd = std::process::Command::new("cc");
+        let linker = Self::resolve_linker_program();
+        let mut cmd = std::process::Command::new(&linker);
         cmd.arg(obj_path).arg("-o").arg(out_path);
         #[cfg(unix)]
         cmd.arg("-lm");
@@ -8626,7 +8700,7 @@ impl<'ctx, 'a> Codegen<'ctx, 'a> {
         let status_res = cmd.status();
         let status = status_res?;
         if !status.success() {
-            return Err(anyhow!("Linker `cc` failed with status {}", status));
+            return Err(anyhow!("Linker `{}` failed with status {}", linker, status));
         }
         Ok(())
     }
@@ -12001,6 +12075,25 @@ mod tests {
         assert_eq!(pid as u32, std::process::id());
 
         assert_eq!(izel_proc_run(std::ptr::null()), -1);
+        assert_eq!(izel_proc_spawn(std::ptr::null(), std::ptr::null()), -1);
+        let empty_prog = std::ffi::CString::new("").unwrap();
+        assert_eq!(izel_proc_spawn(empty_prog.as_ptr(), std::ptr::null()), -1);
+        #[cfg(unix)]
+        {
+            let true_prog = std::ffi::CString::new("/bin/true").unwrap();
+            let empty_args = std::ffi::CString::new("").unwrap();
+            assert_eq!(izel_proc_spawn(true_prog.as_ptr(), std::ptr::null()), 0);
+            assert_eq!(izel_proc_spawn(true_prog.as_ptr(), empty_args.as_ptr()), 0);
+            let test_prog = std::ffi::CString::new("/bin/sh").unwrap();
+            let test_args = std::ffi::CString::new("-c\nexit 0").unwrap();
+            assert_eq!(izel_proc_spawn(test_prog.as_ptr(), test_args.as_ptr()), 0);
+        }
+        std::env::set_var("IZEL_CC", "custom-cc");
+        assert_eq!(Codegen::resolve_linker_program(), "custom-cc");
+        std::env::set_var("IZEL_CC", "");
+        assert_eq!(Codegen::resolve_linker_program(), "cc");
+        std::env::remove_var("IZEL_CC");
+        assert_eq!(Codegen::resolve_linker_program(), "cc");
         let empty = std::ffi::CString::new("").unwrap();
         assert_eq!(izel_proc_run(empty.as_ptr()), -1);
         let ok_cmd = std::ffi::CString::new("true").unwrap();
@@ -12065,6 +12158,8 @@ mod tests {
             let _ = cg.get_izel_proc_pid();
             let _ = cg.get_izel_proc_run();
             let _ = cg.get_izel_proc_run();
+            let _ = cg.get_izel_proc_spawn();
+            let _ = cg.get_izel_proc_spawn();
             let _ = cg.get_izel_env_get();
             let _ = cg.get_izel_env_get();
             let _ = cg.get_izel_env_has();
@@ -12526,6 +12621,12 @@ mod tests {
             let rt = cg.get_izel_proc_run();
             let wrapper = cg.module.add_function("wrap_proc_run", rt.get_type(), None);
             cg.gen_intrinsic_body(wrapper, "proc_run", &[]).unwrap();
+            let rt_sp = cg.get_izel_proc_spawn();
+            let wrapper_sp = cg
+                .module
+                .add_function("wrap_proc_spawn", rt_sp.get_type(), None);
+            cg.gen_intrinsic_body(wrapper_sp, "proc_spawn", &[])
+                .unwrap();
         }
     }
 
@@ -13223,6 +13324,7 @@ mod tests {
                 "izel_args_count",
                 "izel_args_get",
                 "izel_proc_run",
+                "izel_proc_spawn",
                 "izel_env_get",
                 "izel_env_has",
                 "izel_env_set",

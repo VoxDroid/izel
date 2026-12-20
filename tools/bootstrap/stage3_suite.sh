@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# Stage-3 Pure-Izel Self-Hosted Compiler Verification Suite (48/48 End-to-End Tests)
-# Compiles and executes 47 standalone programs + 1 self-host fixed-point check (48/48) using ONLY izelc_stage3.
+# Stage-3 Pure-Izel Self-Hosted Compiler Verification Suite (60/60 End-to-End Tests)
+# Compiles and executes 59 standalone programs + 1 self-host fixed-point check (60/60) using ONLY izelc_stage3.
 set -euo pipefail
 
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
