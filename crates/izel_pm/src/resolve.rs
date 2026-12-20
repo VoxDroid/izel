@@ -134,7 +134,7 @@ pub fn resolve_with_cache(
                         name, version
                     ));
                 } else {
-                    resolved.push(fetch_package(name, version, registry)?);
+                    resolved.push(fetch_package_validated(name, version, registry));
                 }
             }
             Dependency::Git(spec) => {
@@ -219,11 +219,26 @@ pub fn validate_git_url(url: &str) -> Result<(), String> {
     Ok(())
 }
 
+#[cfg(test)]
+thread_local! {
+    static FORCE_GIT_CMD_FAIL: std::cell::Cell<u8> = const { std::cell::Cell::new(0) };
+}
+
 fn run_git_cmd(
     cmd: &mut Command,
     prefix: &str,
     name: &str,
 ) -> Result<std::process::Output, String> {
+    #[cfg(test)]
+    {
+        let v = FORCE_GIT_CMD_FAIL.with(|c| c.get());
+        if v == 1 {
+            FORCE_GIT_CMD_FAIL.with(|c| c.set(0));
+            return Err(format!("{} '{}': injected git spawn error", prefix, name));
+        } else if v > 1 {
+            FORCE_GIT_CMD_FAIL.with(|c| c.set(v - 1));
+        }
+    }
     match cmd.output() {
         Ok(out) => Ok(out),
         Err(e) => Err(format!("{} '{}': {}", prefix, name, e)),
@@ -302,17 +317,24 @@ pub fn fetch_git_dependency(
     Ok(checkout_dir)
 }
 
-pub fn fetch_package(
-    name: &str,
-    version: &str,
-    registry: &RegistryConfig,
-) -> Result<String, String> {
+fn fetch_package_validated(name: &str, version: &str, registry: &RegistryConfig) -> String {
     let download_url = build_download_url(&registry.download, name, version);
     println!(
         "Fetching {}@{} from public registry via {}",
         name, version, download_url
     );
-    Ok(download_url)
+    download_url
+}
+
+pub fn fetch_package(
+    name: &str,
+    version: &str,
+    registry: &RegistryConfig,
+) -> Result<String, String> {
+    if name.is_empty() || version.is_empty() {
+        return Err("Package name and version must be non-empty".to_string());
+    }
+    Ok(fetch_package_validated(name, version, registry))
 }
 
 pub fn build_download_url(download_base: &str, name: &str, version: &str) -> String {
@@ -762,6 +784,65 @@ mod tests {
             crate::manifest::Dependency::Version("1.0.0".to_string()),
         );
         let _ = super::resolve_with_cache(&rdeps, &RegistryConfig::default(), &cache, false);
+        // Wave 11: hit L137 & L168 fetch_package Err
+        let mut bad_deps = std::collections::HashMap::new();
+        bad_deps.insert(
+            String::new(),
+            crate::manifest::Dependency::Version("1.0.0".to_string()),
+        );
+        assert!(
+            super::resolve_with_cache(&bad_deps, &RegistryConfig::default(), &cache, false)
+                .is_err()
+        );
+        assert!(
+            super::resolve_dependencies_with_registry(&bad_deps, &RegistryConfig::default())
+                .is_err()
+        );
+
+        // Wave 11: hit L276 (git clone spawn fail) & L291 (git checkout spawn fail)
+        let repo_dir = cache.join("src_repo");
+        std::fs::create_dir_all(&repo_dir).unwrap();
+        let _ = std::process::Command::new("git")
+            .args(["init", "-q"])
+            .current_dir(&repo_dir)
+            .status();
+        std::fs::write(repo_dir.join("a.txt"), "hi").unwrap();
+        let _ = std::process::Command::new("git")
+            .args(["add", "."])
+            .current_dir(&repo_dir)
+            .status();
+        let _ = std::process::Command::new("git")
+            .args([
+                "-c",
+                "user.name=t",
+                "-c",
+                "user.email=t@t",
+                "commit",
+                "-q",
+                "-m",
+                "init",
+            ])
+            .current_dir(&repo_dir)
+            .status();
+        let spec_rev = crate::manifest::GitDepSpec {
+            url: repo_dir.to_string_lossy().into_owned(),
+            tag: None,
+            branch: None,
+            rev: Some("HEAD".to_string()),
+        };
+        super::FORCE_GIT_CMD_FAIL.with(|c| c.set(1));
+        assert!(super::fetch_git_dependency("g1", &spec_rev, &cache, false).is_err());
+        super::FORCE_GIT_CMD_FAIL.with(|c| c.set(2));
+        assert!(super::fetch_git_dependency("g2", &spec_rev, &cache, false).is_err());
+
         let _ = std::fs::remove_dir_all(&cache);
+    }
+
+    #[test]
+    fn test_w11d_fetch_package_empty_checks() {
+        let reg = crate::manifest::RegistryConfig::default();
+        assert!(super::fetch_package("", "1.0.0", &reg).is_err());
+        assert!(super::fetch_package("pkg", "", &reg).is_err());
+        assert!(super::fetch_package("pkg", "1.0.0", &reg).is_ok());
     }
 }

@@ -4,6 +4,17 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
+## [0.30.6] - 2026-12-20
+
+### Changed
+- **Wave 11 Complete 100.00% Workspace Coverage Closure (Batches 11A–11G)**:
+  - Nightly workspace coverage (`cargo +nightly llvm-cov --workspace --all-features --branch`) reached **literal 100.00% across all four metrics with zero misses workspace-wide**:
+    - **Functions**: **100.00%** (`1,798 / 1,798`, 0 missed)
+    - **Branches**: **100.00%** (`6,534 / 6,534`, 0 missed; −12 missed vs. v0.30.5)
+    - **Lines**: **100.00%** (`28,215 / 28,215`, 0 missed; −54 missed vs. v0.30.5)
+    - **Regions**: **100.00%** (`28,737 / 28,737`, 0 missed; −197 missed vs. v0.30.5)
+  - Closed every remaining uncovered line, branch, and region across all workspace crates (`izel_ast_lower`, `izel_borrow`, `izel_codegen`, `izel_driver`, `izel_fmt`, `izel_lexer`, `izel_lint`, `izel_lsp`, `izel_mir`, `izel_opt`, `izel_parser`, `izel_pm`, `izel_resolve`, and `izel_typeck`), eliminating dead guards, unifying `#[cfg(test)]` instantiation gates, and adding targeted unit/integration test suites.
+
 ## [0.30.5] - 2026-12-19
 
 ### Changed

@@ -431,12 +431,13 @@ impl BorrowChecker {
                                                     }
                                                     _ => false,
                                                 }
-                                            }) || matches!(
-                                                &block.terminator,
+                                            }) || match &block.terminator {
                                                 Some(Terminator::Return(Some(Operand::Copy(l) | Operand::Move(l))))
-                                                    | Some(Terminator::SwitchInt(Operand::Copy(l) | Operand::Move(l), _, _))
-                                                    if ref_locals.contains(l)
-                                            ));
+                                                | Some(Terminator::SwitchInt(Operand::Copy(l) | Operand::Move(l), _, _)) => {
+                                                    ref_locals.contains(l)
+                                                }
+                                                _ => false,
+                                            });
                                         let escapes = b.region.iter().any(|rb| {
                                             if *rb == node {
                                                 b.origin_block != node || used_after_exit_in_block

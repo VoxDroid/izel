@@ -527,4 +527,14 @@ misc = { foo = "bar" }
         assert!(super::split_inline_table_fields("{ path = \"a\"").is_none());
         assert!(super::split_inline_table_fields("path = \"a\" }").is_none());
     }
+
+    #[test]
+    fn test_w11d_manifest_invalid_kv_line() {
+        assert!(parse_manifest(
+            "[package]
+invalid_line_without_equals
+"
+        )
+        .is_err());
+    }
 }

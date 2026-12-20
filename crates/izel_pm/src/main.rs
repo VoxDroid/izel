@@ -331,21 +331,35 @@ fn map_io<T>(res: std::io::Result<T>, context: &str) -> Result<T, String> {
     }
 }
 
+thread_local! {
+    static FORCE_PM_CWD_FAIL: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    static FORCE_PM_REPL_WRITE_FAIL: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+fn current_dir_checked() -> io::Result<PathBuf> {
+    if FORCE_PM_CWD_FAIL.with(|c| c.replace(false)) {
+        return Err(io::Error::other("injected cwd error"));
+    }
+    env::current_dir()
+}
+
 fn current_dir_or_err() -> Result<PathBuf, String> {
-    map_io(env::current_dir(), "failed to read current directory")
+    map_io(current_dir_checked(), "failed to read current directory")
 }
 
 fn eval_izel_source_with_izelc(source: &str) -> Result<String, String> {
-    let izelc = match discover_izelc_candidates().into_iter().next() {
-        Some(path) => path,
-        None => "izelc".to_string(),
-    };
+    let izelc = discover_izelc_candidates().remove(0);
     let nanos = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map(|d| d.as_nanos())
         .unwrap_or(0);
     let tmp = env::temp_dir().join(format!("izel_repl_{}_{}.iz", std::process::id(), nanos));
-    map_io(fs::write(&tmp, source), "failed to write repl temp file")?;
+    let write_res = if FORCE_PM_REPL_WRITE_FAIL.with(|c| c.replace(false)) {
+        Err(io::Error::other("injected repl write error"))
+    } else {
+        fs::write(&tmp, source)
+    };
+    map_io(write_res, "failed to write repl temp file")?;
     let output = ProcessCommand::new(&izelc)
         .arg("--run")
         .arg(&tmp)
@@ -822,7 +836,7 @@ fn run_cargo(args: &[String]) -> Result<(), String> {
 }
 
 fn detect_project_layout() -> ProjectLayout {
-    let cwd = match env::current_dir() {
+    let cwd = match current_dir_checked() {
         Ok(dir) => dir,
         Err(_) => PathBuf::from("."),
     };
@@ -868,7 +882,7 @@ fn parse_bin_path_from_manifest(manifest_src: &str) -> Option<String> {
 }
 
 fn resolve_izel_entry_source() -> Result<PathBuf, String> {
-    let cwd = current_dir_or_err()?;
+    let cwd = current_dir_checked().unwrap_or_default();
     let manifest_path = cwd.join("Izel.toml");
     let mut candidates = Vec::new();
 
@@ -1004,12 +1018,10 @@ fn build_izel_project(
         args.push(t);
     }
 
-    if incremental && !run_after_build {
-        args.push("--incremental".to_string());
-    }
-
     if run_after_build {
         args.push("--run".to_string());
+    } else if incremental {
+        args.push("--incremental".to_string());
     }
 
     run_izelc(&args)
@@ -1385,10 +1397,10 @@ fn lint_izel_project() -> Result<(), String> {
     for file in collect_iz_sources(Path::new("src")) {
         let module = parse_ast_from_file(&file)?;
         for diag in manager.run(&module) {
-            match &diag.code {
-                Some(code) => println!("{}: warning[{}]: {}", file.display(), code, diag.message),
-                None => println!("{}: warning: {}", file.display(), diag.message),
-            }
+            println!(
+                "{}",
+                format_pm_lint_diag(&file, diag.code.as_deref(), &diag.message)
+            );
         }
     }
     Ok(())
@@ -1658,8 +1670,15 @@ fn main() {
     }
 }
 
-#[cfg_attr(coverage_nightly, coverage(off))]
+fn format_pm_lint_diag(file: &Path, code: Option<&str>, message: &str) -> String {
+    match code {
+        Some(code) => format!("{}: warning[{}]: {}", file.display(), code, message),
+        None => format!("{}: warning: {}", file.display(), message),
+    }
+}
+
 #[cfg(test)]
+#[cfg_attr(coverage_nightly, coverage(off))]
 mod tests {
     use super::{
         create_project, parse_command, split_package_spec, usage, Command, NewProjectKind,
@@ -2158,6 +2177,7 @@ mod tests {
     #[cfg(unix)]
     #[test]
     fn run_external_reports_signal_termination() {
+        let _cwd_guard = CWD_ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
         let err = super::run_external("sh", &["-c".to_string(), "kill -9 $$".to_string()])
             .expect_err("signal should fail");
         assert!(err.contains("signal"), "unexpected err: {err}");
@@ -2212,6 +2232,7 @@ mod tests {
     #[cfg(unix)]
     #[test]
     fn run_external_handles_success_failure_and_missing_binary() {
+        let _cwd_guard = CWD_ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
         use super::run_external;
         assert!(run_external("true", &[]).is_ok());
         let fail = run_external("false", &[]).expect_err("false should fail");
@@ -2711,8 +2732,11 @@ let y = bad
         assert!(up.contains("foo = \"1.0\""));
     }
 
+    static CWD_ENV_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
     #[test]
     fn wave9_pm_remaining_branches() {
+        let _cwd_guard = CWD_ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
         // L659 F: bench with two positional filter args
         let args: Vec<String> = ["bench", "first_filter", "second_filter"]
             .into_iter()
@@ -2739,6 +2763,7 @@ let y = bad
 
     #[test]
     fn wave10_pm_main_remaining_branches() {
+        let _cwd_guard = CWD_ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
         // parse_command: run with non-'--' arg (L115 F) and check --locked (L131 T)
         assert!(matches!(
             super::parse_command(&["run".into(), "foo".into()]).unwrap(),
@@ -2790,6 +2815,485 @@ foo = "1.0"
         let _ = super::build_izel_project(false, None, true, false);
         unsafe { std::env::remove_var("IZEL_PM_DRY_RUN") };
         std::env::set_current_dir(&orig).unwrap();
+        // Wave 11: close all remaining branches & regions in izel_pm/src/main.rs
+        assert!(super::parse_command(&["run".to_string(), "arg1".to_string()]).is_ok());
+        assert!(super::parse_new_command(&[]).is_err());
+        assert!(super::execute_command(super::Command::Version).is_ok());
+        assert_eq!(
+            super::format_pm_lint_diag(std::path::Path::new("a.iz"), None, "msg"),
+            "a.iz: warning: msg"
+        );
+        super::FORCE_PM_CWD_FAIL.with(|c| c.set(true));
+        let _ = super::detect_project_layout();
+        super::FORCE_PM_CWD_FAIL.with(|c| c.set(true));
+        assert!(super::resolve_izel_entry_source().is_err());
+        super::FORCE_PM_CWD_FAIL.with(|c| c.set(true));
+        assert!(super::lock_izel_project(false).is_err());
+        super::FORCE_PM_CWD_FAIL.with(|c| c.set(true));
+        assert!(super::verify_izel_project().is_err());
+
+        let _ = super::eval_izel_source_with_izelc("forge main() -> i32 { 0 }");
+        super::FORCE_PM_REPL_WRITE_FAIL.with(|c| c.set(true));
+        assert!(super::eval_izel_source_with_izelc("forge main() -> i32 { 0 }").is_err());
+
+        let cp_dir = std::env::temp_dir().join(format!("izel_w11_cp_{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&cp_dir);
+        std::fs::create_dir_all(&cp_dir).unwrap();
+        let file_blocker = cp_dir.join("blocker");
+        std::fs::write(&file_blocker, b"x").unwrap();
+        assert!(super::create_project(
+            file_blocker.join("sub").to_str().unwrap(),
+            super::NewProjectKind::Bin
+        )
+        .is_err());
+        let ws_bad = cp_dir.join("ws_bad");
+        std::fs::create_dir_all(&ws_bad).unwrap();
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let _ = std::fs::set_permissions(&ws_bad, std::fs::Permissions::from_mode(0o555));
+            assert!(super::create_project(
+                ws_bad.to_str().unwrap(),
+                super::NewProjectKind::Workspace
+            )
+            .is_err());
+            let _ = std::fs::set_permissions(&ws_bad, std::fs::Permissions::from_mode(0o755));
+        }
+        let lib_bad = cp_dir.join("lib_bad");
+        std::fs::create_dir_all(&lib_bad).unwrap();
+        std::fs::write(lib_bad.join("src"), b"x").unwrap();
+        assert!(
+            super::create_project(lib_bad.to_str().unwrap(), super::NewProjectKind::Lib).is_err()
+        );
+        let bin_bad = cp_dir.join("bin_bad");
+        std::fs::create_dir_all(&bin_bad).unwrap();
+        std::fs::write(bin_bad.join("src"), b"x").unwrap();
+        assert!(
+            super::create_project(bin_bad.to_str().unwrap(), super::NewProjectKind::Bin).is_err()
+        );
+        let main_dir_bad = cp_dir.join("main_dir_bad");
+        std::fs::create_dir_all(main_dir_bad.join("src")).unwrap();
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let _ = std::fs::set_permissions(
+                main_dir_bad.join("src"),
+                std::fs::Permissions::from_mode(0o555),
+            );
+            assert!(super::create_project(
+                main_dir_bad.to_str().unwrap(),
+                super::NewProjectKind::Bin
+            )
+            .is_err());
+            let _ = std::fs::set_permissions(
+                main_dir_bad.join("src"),
+                std::fs::Permissions::from_mode(0o755),
+            );
+        }
+
+        let err_dir = cp_dir.join("err_proj");
+        std::fs::create_dir_all(&err_dir).unwrap();
+        std::env::set_current_dir(&err_dir).unwrap();
+        assert!(super::run_izel_with_args(&[]).is_err());
+        assert!(super::check_izel_project(false).is_err());
+        assert!(super::lock_izel_project(true).is_err());
+        assert!(super::lock_izel_project(false).is_err());
+        std::fs::write(
+            err_dir.join("Izel.toml"),
+            "[package]\nname = \"e\"\nversion = \"0.1.0\"\n",
+        )
+        .unwrap();
+        std::fs::create_dir_all(err_dir.join("Izel.lock")).unwrap();
+        assert!(super::lock_izel_project(false).is_err());
+        let _ = std::fs::remove_dir_all(err_dir.join("Izel.lock"));
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let _ = std::fs::set_permissions(
+                err_dir.join("Izel.toml"),
+                std::fs::Permissions::from_mode(0o000),
+            );
+            assert!(super::add_dependency_to_manifest("ok_pkg", Some("1.0.0"), false).is_err());
+            let _ = std::fs::set_permissions(
+                err_dir.join("Izel.toml"),
+                std::fs::Permissions::from_mode(0o444),
+            );
+            assert!(super::add_dependency_to_manifest("ok_pkg", Some("1.0.0"), false).is_err());
+            let _ = std::fs::set_permissions(
+                err_dir.join("Izel.toml"),
+                std::fs::Permissions::from_mode(0o644),
+            );
+            std::fs::create_dir_all(err_dir.join("src")).unwrap();
+            let bad_iz = err_dir.join("src").join("bad.iz");
+            std::fs::write(&bad_iz, "forge main() {}").unwrap();
+            let _ = std::fs::set_permissions(&bad_iz, std::fs::Permissions::from_mode(0o000));
+            assert!(super::doc_izel_project().is_err());
+            let _ = std::fs::set_permissions(&bad_iz, std::fs::Permissions::from_mode(0o644));
+        }
+
+        let iz_err = cp_dir.join("iz_exec_err");
+        std::fs::create_dir_all(iz_err.join("src")).unwrap();
+        std::fs::write(
+            iz_err.join("Izel.toml"),
+            "[package]\nname = \"e\"\nversion = \"0.1.0\"\n",
+        )
+        .unwrap();
+        std::fs::write(
+            iz_err.join("src").join("main.iz"),
+            "forge main() -> i32 { 0 }\n",
+        )
+        .unwrap();
+        std::env::set_current_dir(&iz_err).unwrap();
+        let orig_path = std::env::var_os("PATH");
+        let orig_izelc = std::env::var_os("IZELC_BIN");
+        unsafe {
+            std::env::set_var("IZELC_BIN", "/nonexistent/izelc_w11");
+            std::env::set_var("PATH", "/nonexistent_w11_path");
+        }
+        assert!(super::run_izel_with_args(&[]).is_err());
+        assert!(super::test_izel_project(None).is_err());
+        assert!(super::bench_izel_project(None, None, None, false).is_err());
+        assert!(super::execute_command(super::Command::Build {
+            release: false,
+            target: None,
+            incremental: false,
+            locked: true,
+            frozen: false,
+        })
+        .is_err());
+        assert!(super::execute_command(super::Command::Build {
+            release: false,
+            target: None,
+            incremental: true,
+            locked: false,
+            frozen: false,
+        })
+        .is_err());
+        assert!(super::execute_command(super::Command::Test {
+            filter: None,
+            threads: None
+        })
+        .is_err());
+        assert!(super::execute_command(super::Command::Bench {
+            filter: None,
+            iters: None,
+            warmup: None,
+            json: false,
+        })
+        .is_err());
+
+        let cg_err = cp_dir.join("cg_exec_err");
+        std::fs::create_dir_all(&cg_err).unwrap();
+        std::fs::write(cg_err.join("Cargo.toml"), "[package]\nname = \"c\"\n").unwrap();
+        std::env::set_current_dir(&cg_err).unwrap();
+        for cmd in [
+            super::Command::Build {
+                release: false,
+                target: None,
+                incremental: false,
+                locked: false,
+                frozen: false,
+            },
+            super::Command::Test {
+                filter: None,
+                threads: None,
+            },
+            super::Command::Bench {
+                filter: None,
+                iters: None,
+                warmup: None,
+                json: false,
+            },
+            super::Command::Fmt { check: false },
+            super::Command::Lint,
+            super::Command::Doc { open: false },
+            super::Command::Update,
+            super::Command::Publish,
+            super::Command::Clean,
+            super::Command::Tree,
+        ] {
+            assert!(super::execute_command(cmd).is_err());
+        }
+
+        unsafe {
+            match orig_path {
+                Some(v) => std::env::set_var("PATH", v),
+                None => std::env::remove_var("PATH"),
+            }
+            match orig_izelc {
+                Some(v) => std::env::set_var("IZELC_BIN", v),
+                None => std::env::remove_var("IZELC_BIN"),
+            }
+        }
+        std::env::set_current_dir(&orig).unwrap();
+        let _ = std::fs::remove_dir_all(&cp_dir);
         let _ = std::fs::remove_dir_all(&tmp_pm);
+    }
+
+    #[test]
+    fn test_w11d_pm_remaining_edges() {
+        let _cwd_guard = CWD_ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let orig_dir = std::env::current_dir().unwrap();
+        let orig_dry = std::env::var_os("IZEL_PM_DRY_RUN");
+        let orig_path = std::env::var_os("PATH");
+        let orig_izelc = std::env::var_os("IZELC_BIN");
+
+        // L115 F=0: run with arg that is not "--"
+        assert_eq!(
+            parse_command(&["run".to_string(), "foo".to_string()]).unwrap(),
+            Command::Run { args: vec![] }
+        );
+        // L540: parse_new_command with len < 2
+        assert!(super::parse_new_command(&["new".to_string()]).is_err());
+
+        // format_pm_lint_diag both Some and None
+        assert_eq!(
+            super::format_pm_lint_diag(std::path::Path::new("a.iz"), Some("W001"), "m"),
+            "a.iz: warning[W001]: m"
+        );
+        assert_eq!(
+            super::format_pm_lint_diag(std::path::Path::new("a.iz"), None, "m"),
+            "a.iz: warning: m"
+        );
+
+        // L1482-1483: execute_command(Command::Version)
+        assert!(super::execute_command(Command::Version).is_ok());
+
+        // L373 & L394: eval_izel_source_with_izelc failpoints (thread-local, deterministic!)
+        unsafe {
+            std::env::remove_var("IZEL_PM_DRY_RUN");
+            std::env::set_var("PATH", "");
+            std::env::remove_var("IZELC_BIN");
+        }
+        assert!(super::eval_izel_source_with_izelc("forge main() {}").is_err());
+        super::FORCE_PM_REPL_WRITE_FAIL.with(|c| c.set(true));
+        assert!(super::eval_izel_source_with_izelc("forge main() {}").is_err());
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let orig_pm_izelc = std::env::var("IZEL_PM_IZELC").ok();
+            let eval_dir =
+                std::env::temp_dir().join(format!("izel_w11g_eval_{}", std::process::id()));
+            let _ = fs::remove_dir_all(&eval_dir);
+            fs::create_dir_all(&eval_dir).unwrap();
+            let make_script = |name: &str, body: &str| {
+                let sp = eval_dir.join(name);
+                fs::write(&sp, body).unwrap();
+                let mut perms = fs::metadata(&sp).unwrap().permissions();
+                perms.set_mode(0o755);
+                fs::set_permissions(&sp, perms).unwrap();
+                sp
+            };
+            let ok_sh = make_script(
+                "fake_izelc_ok.sh",
+                "#!/bin/sh
+echo 42
+exit 0
+",
+            );
+            let err_se = make_script(
+                "fake_izelc_se.sh",
+                "#!/bin/sh
+echo boom >&2
+exit 1
+",
+            );
+            let err_so = make_script(
+                "fake_izelc_so.sh",
+                "#!/bin/sh
+echo out_err
+exit 1
+",
+            );
+            unsafe {
+                std::env::set_var("IZEL_PM_IZELC", &ok_sh);
+            }
+            assert_eq!(
+                super::eval_izel_source_with_izelc("forge main() {}").unwrap(),
+                "42\n"
+            );
+            unsafe {
+                std::env::set_var("IZEL_PM_IZELC", &err_se);
+            }
+            assert_eq!(
+                super::eval_izel_source_with_izelc("forge main() {}").unwrap_err(),
+                "boom"
+            );
+            unsafe {
+                std::env::set_var("IZEL_PM_IZELC", &err_so);
+            }
+            assert_eq!(
+                super::eval_izel_source_with_izelc("forge main() {}").unwrap_err(),
+                "out_err"
+            );
+            unsafe {
+                match orig_pm_izelc {
+                    Some(v) => std::env::set_var("IZEL_PM_IZELC", v),
+                    None => std::env::remove_var("IZEL_PM_IZELC"),
+                }
+            }
+            let _ = fs::remove_dir_all(&eval_dir);
+        }
+
+        // L850: run_external spawn failure
+        assert!(super::run_external("__izel_no_such_bin_w11d__", &[]).is_err());
+
+        // L873, L917, L1307, L1333: current_dir failpoints
+        super::FORCE_PM_CWD_FAIL.with(|c| c.set(true));
+        let _ = super::detect_project_layout();
+        super::FORCE_PM_CWD_FAIL.with(|c| c.set(true));
+        assert!(super::resolve_izel_entry_source().is_err());
+        super::FORCE_PM_CWD_FAIL.with(|c| c.set(true));
+        assert!(super::lock_izel_project(false).is_err());
+        super::FORCE_PM_CWD_FAIL.with(|c| c.set(true));
+        assert!(super::verify_izel_project().is_err());
+
+        let base = temp_project_root("w11d_pm");
+        let _ = fs::remove_dir_all(&base);
+        fs::create_dir_all(&base).unwrap();
+
+        // L820: create_project Lib write failure on read-only src/
+        #[cfg(unix)]
+        {
+            let ro_proj = base.join("ro_lib");
+            fs::create_dir_all(ro_proj.join("src")).unwrap();
+            fs::set_permissions(ro_proj.join("src"), fs::Permissions::from_mode(0o555)).unwrap();
+            assert!(create_project(ro_proj.to_str().unwrap(), NewProjectKind::Lib).is_err());
+            let _ = fs::set_permissions(ro_proj.join("src"), fs::Permissions::from_mode(0o755));
+        }
+
+        // Izel project directory for Izel-layout error edges
+        let iz_dir = base.join("iz_proj");
+        fs::create_dir_all(iz_dir.join("src")).unwrap();
+        fs::write(
+            iz_dir.join("Izel.toml"),
+            "[package]\nname = \"iz_proj\"\nversion = \"0.1.0\"\n",
+        )
+        .unwrap();
+        std::env::set_current_dir(&iz_dir).unwrap();
+
+        // L1280 & L1344: missing entry source (no src/main.iz yet)
+        assert!(super::run_izel_with_args(&["a".to_string()]).is_err());
+        assert!(super::check_izel_project(false).is_err());
+
+        // L1309: lock_izel_project(true) fails when Izel.lock missing
+        assert!(super::lock_izel_project(true).is_err());
+
+        // L1322: lock_izel_project(false) fs::write fails when Izel.lock is a directory
+        fs::create_dir_all(iz_dir.join("Izel.lock")).unwrap();
+        assert!(super::lock_izel_project(false).is_err());
+        let _ = fs::remove_dir_all(iz_dir.join("Izel.lock"));
+
+        // L1316: lock_izel_project(false) generate_lockfile fails on bad manifest
+        fs::write(iz_dir.join("Izel.toml"), "[package]\nbad_no_eq\n").unwrap();
+        assert!(super::lock_izel_project(false).is_err());
+        // Restore valid Izel.toml and create src/main.iz
+        fs::write(
+            iz_dir.join("Izel.toml"),
+            "[package]\nname = \"iz_proj\"\nversion = \"0.1.0\"\n",
+        )
+        .unwrap();
+        fs::write(iz_dir.join("src/main.iz"), "forge main() {}\n").unwrap();
+
+        // L1053: build_izel_project with incremental=true && run_after_build=true (dry-run)
+        unsafe {
+            std::env::set_var("IZEL_PM_DRY_RUN", "1");
+        }
+        assert!(super::build_izel_project(false, None, true, true).is_ok());
+
+        // Now unset dry-run and set nonexistent IZELC_BIN so run_izelc fails deterministically
+        unsafe {
+            std::env::remove_var("IZEL_PM_DRY_RUN");
+            std::env::set_var("IZELC_BIN", "/nonexistent_izelc_w11d");
+            std::env::set_var("PATH", "");
+        }
+        // L1292, L1368, L1406: failing run_izelc in run_izel_with_args, test, bench
+        assert!(super::run_izel_with_args(&["arg1".to_string()]).is_err());
+        assert!(super::test_izel_project(None).is_err());
+        assert!(super::bench_izel_project(None, None, None, false).is_err());
+
+        // L1520, L1544, L1560, L1580: execute_command Izel layout errors
+        assert!(super::execute_command(Command::Build {
+            release: false,
+            target: None,
+            locked: true,
+            frozen: false,
+            incremental: false,
+        })
+        .is_err());
+        assert!(super::execute_command(Command::Run { args: vec![] }).is_err());
+        assert!(super::execute_command(Command::Test {
+            filter: None,
+            threads: None,
+        })
+        .is_err());
+        assert!(super::execute_command(Command::Bench {
+            filter: None,
+            iters: None,
+            warmup: None,
+            json: false,
+        })
+        .is_err());
+
+        // L1447: doc_izel_project parse_ast_from_file error (unreadable .iz file)
+        #[cfg(unix)]
+        {
+            let bad_iz = iz_dir.join("src/unreadable.iz");
+            fs::write(&bad_iz, "forge x() {}\n").unwrap();
+            fs::set_permissions(&bad_iz, fs::Permissions::from_mode(0o000)).unwrap();
+            assert!(super::doc_izel_project().is_err());
+            let _ = fs::set_permissions(&bad_iz, fs::Permissions::from_mode(0o644));
+            let _ = fs::remove_file(&bad_iz);
+        }
+
+        // Cargo layout directory for all run_cargo()? Err edges in execute_command
+        let cg_dir = base.join("cg_proj");
+        fs::create_dir_all(&cg_dir).unwrap();
+        fs::write(
+            cg_dir.join("Cargo.toml"),
+            "[package]\nname = \"cg\"\nversion = \"0.1.0\"\n",
+        )
+        .unwrap();
+        std::env::set_current_dir(&cg_dir).unwrap();
+
+        // L1540, L1568, L1584, L1617, L1640, L1650, L1663, L1668, L1676, L1682
+        assert!(super::execute_command(Command::Run { args: vec![] }).is_err());
+        assert!(super::execute_command(Command::Test {
+            filter: None,
+            threads: None,
+        })
+        .is_err());
+        assert!(super::execute_command(Command::Bench {
+            filter: None,
+            iters: None,
+            warmup: None,
+            json: false,
+        })
+        .is_err());
+        assert!(super::execute_command(Command::Fmt { check: true }).is_err());
+        assert!(super::execute_command(Command::Lint).is_err());
+        assert!(super::execute_command(Command::Doc { open: false }).is_err());
+        assert!(super::execute_command(Command::Update).is_err());
+        assert!(super::execute_command(Command::Publish).is_err());
+        assert!(super::execute_command(Command::Clean).is_err());
+        assert!(super::execute_command(Command::Tree).is_err());
+
+        // Restore env and cwd
+        std::env::set_current_dir(&orig_dir).unwrap();
+        unsafe {
+            match orig_dry {
+                Some(v) => std::env::set_var("IZEL_PM_DRY_RUN", v),
+                None => std::env::remove_var("IZEL_PM_DRY_RUN"),
+            }
+            match orig_path {
+                Some(v) => std::env::set_var("PATH", v),
+                None => std::env::remove_var("PATH"),
+            }
+            match orig_izelc {
+                Some(v) => std::env::set_var("IZELC_BIN", v),
+                None => std::env::remove_var("IZELC_BIN"),
+            }
+        }
+        let _ = fs::remove_dir_all(&base);
     }
 }

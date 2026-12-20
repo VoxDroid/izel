@@ -3236,13 +3236,17 @@ impl Backend {
         actions
     }
 
+    fn parse_std_module_from_sig(sig: &str) -> Option<&str> {
+        let open = sig.rfind("(std/")?;
+        let close = sig[open..].find(')')?;
+        Some(&sig[open + 1..open + close])
+    }
+
     fn std_module_for_builtin(symbol: &str) -> Option<&'static str> {
         let (_, sig) = BUILTIN_STD_SIGNATURES
             .iter()
             .find(|(name, _)| *name == symbol)?;
-        let open = sig.rfind("(std/")?;
-        let close = sig[open..].find(')')?;
-        Some(&sig[open + 1..open + close])
+        Self::parse_std_module_from_sig(sig)
     }
 
     fn extract_unresolved_ident(source: &str, diagnostic: &Diagnostic) -> Option<String> {
@@ -9720,5 +9724,54 @@ alias Tup = (i32, i32);
             .await
             .insert(uri.clone(), "draw std/io;\nforge main() {}\n".to_string());
         let _ = backend.collect_all_documents(Some(&uri)).await;
+
+        // Wave 11: L1270 F with relative root containing actual std/io.iz (../../std/io.iz)
+        let backend_rel = Backend::new(None);
+        backend_rel
+            .workspace_roots
+            .write()
+            .await
+            .push(std::path::PathBuf::from("../.."));
+        backend_rel
+            .documents
+            .write()
+            .await
+            .insert(uri.clone(), "draw std/io;\nforge main() {}\n".to_string());
+        let _ = backend_rel.collect_all_documents(None).await;
+
+        // Wave 11: L3243 & L3244 None paths in parse_std_module_from_sig
+        assert_eq!(Backend::parse_std_module_from_sig("fn foo()"), None);
+        assert_eq!(Backend::parse_std_module_from_sig("fn foo(std/io"), None);
+
+        // Wave 11: L3177 None (auto-import quick-fix when file has NO existing draw/import)
+        let backend_qa = Backend::new(None);
+        let qa_uri = Url::parse("file:///tmp/wave11_no_draw.iz").unwrap();
+        let qa_src = "forge main() {\n    vec_new(4);\n}\n".to_string();
+        backend_qa
+            .documents
+            .write()
+            .await
+            .insert(qa_uri.clone(), qa_src);
+        let qa_diag = Diagnostic {
+            range: Range::new(Position::new(1, 4), Position::new(1, 11)),
+            severity: Some(DiagnosticSeverity::ERROR),
+            message: "undefined identifier `vec_new`".to_string(),
+            ..Default::default()
+        };
+        let actions = backend_qa
+            .code_action(CodeActionParams {
+                text_document: TextDocumentIdentifier { uri: qa_uri },
+                range: qa_diag.range,
+                context: CodeActionContext {
+                    diagnostics: vec![qa_diag],
+                    only: None,
+                    trigger_kind: None,
+                },
+                work_done_progress_params: Default::default(),
+                partial_result_params: Default::default(),
+            })
+            .await
+            .unwrap();
+        assert!(actions.is_some());
     }
 }

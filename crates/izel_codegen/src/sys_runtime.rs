@@ -21,6 +21,21 @@ const MAX_IO_BYTES: usize = 65_536;
 const MAX_TIMEOUT_MS: u64 = 60_000;
 const MAX_THREAD_ITERS: i32 = 1_000_000;
 
+#[cfg(test)]
+thread_local! {
+    static FORCE_SYS_RT_FAIL: std::cell::Cell<u8> = const { std::cell::Cell::new(0) };
+}
+
+#[cfg(test)]
+fn take_forced_sys_err(code: u8) -> Option<std::io::Error> {
+    if FORCE_SYS_RT_FAIL.with(|c| c.get() == code) {
+        FORCE_SYS_RT_FAIL.with(|c| c.set(0));
+        Some(std::io::Error::other("forced sys_runtime test error"))
+    } else {
+        None
+    }
+}
+
 fn clamp_timeout_ms(ms: i32) -> u64 {
     if ms <= 0 {
         0
@@ -362,7 +377,14 @@ pub extern "C" fn izel_net_tcp_local_port(handle: i32) -> i32 {
         set_io_last_status(-1);
         return -1;
     };
-    match listener.local_addr() {
+    #[cfg(test)]
+    let addr_res = match take_forced_sys_err(1) {
+        Some(err) => Err(err),
+        None => listener.local_addr(),
+    };
+    #[cfg(not(test))]
+    let addr_res = listener.local_addr();
+    match addr_res {
         Ok(addr) => {
             set_io_last_status(0);
             addr.port() as i32
@@ -399,7 +421,14 @@ pub extern "C" fn izel_net_tcp_accept(handle: i32, timeout_ms: i32) -> i32 {
         let _ = listener.set_nonblocking(true);
         let deadline = Instant::now() + Duration::from_millis(ms);
         let res = loop {
-            match listener.accept() {
+            #[cfg(test)]
+            let accept_res = match take_forced_sys_err(2) {
+                Some(err) => Err(err),
+                None => listener.accept(),
+            };
+            #[cfg(not(test))]
+            let accept_res = listener.accept();
+            match accept_res {
                 Ok((stream, _)) => break Ok(stream),
                 Err(err) if err.kind() == std::io::ErrorKind::WouldBlock => {
                     if Instant::now() >= deadline {
@@ -619,7 +648,14 @@ pub extern "C" fn izel_net_udp_local_port(handle: i32) -> i32 {
         set_io_last_status(-1);
         return -1;
     };
-    match sock.local_addr() {
+    #[cfg(test)]
+    let addr_res = match take_forced_sys_err(3) {
+        Some(err) => Err(err),
+        None => sock.local_addr(),
+    };
+    #[cfg(not(test))]
+    let addr_res = sock.local_addr();
+    match addr_res {
         Ok(addr) => {
             set_io_last_status(0);
             addr.port() as i32
@@ -1112,12 +1148,21 @@ pub extern "C" fn izel_thread_spawn_add(atomic_handle: i32, delta: i64, iteratio
         (atom_arc, id)
     };
     let (atom_arc, id) = reserved;
-    let join_handle = match std::thread::Builder::new().spawn(move || {
+    let work = move || {
         for _ in 0..iterations {
             atom_arc.fetch_add(delta, Ordering::SeqCst);
         }
         atom_arc.load(Ordering::SeqCst)
-    }) {
+    };
+    #[cfg(test)]
+    let forced_err = take_forced_sys_err(4);
+    #[cfg(not(test))]
+    let forced_err: Option<std::io::Error> = None;
+    let spawn_res = match forced_err {
+        Some(err) => Err(err),
+        None => std::thread::Builder::new().spawn(work),
+    };
+    let join_handle = match spawn_res {
         Ok(jh) => jh,
         Err(err) => {
             set_io_last_status(io_status_from_error(&err));
@@ -1845,5 +1890,29 @@ mod v0292_sys_runtime_tests {
         assert_eq!(izel_sync_atomic_free(atom_h), 0);
 
         let _ = std::fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn wave11_sys_runtime_forced_os_errors() {
+        let bind_addr = std::ffi::CString::new("127.0.0.1:0").unwrap();
+        let tcp_h = izel_net_tcp_listen(bind_addr.as_ptr());
+        assert!(tcp_h > 0);
+        FORCE_SYS_RT_FAIL.with(|c| c.set(1));
+        assert_eq!(izel_net_tcp_local_port(tcp_h), -1);
+        FORCE_SYS_RT_FAIL.with(|c| c.set(2));
+        assert_eq!(izel_net_tcp_accept(tcp_h, 50), -1);
+        assert_eq!(izel_net_tcp_close(tcp_h), 0);
+
+        let udp_h = izel_net_udp_bind(bind_addr.as_ptr());
+        assert!(udp_h > 0);
+        FORCE_SYS_RT_FAIL.with(|c| c.set(3));
+        assert_eq!(izel_net_udp_local_port(udp_h), -1);
+        assert_eq!(izel_net_udp_close(udp_h), 0);
+
+        let atom_h = izel_sync_atomic_new(0);
+        assert!(atom_h > 0);
+        FORCE_SYS_RT_FAIL.with(|c| c.set(4));
+        assert_eq!(izel_thread_spawn_add(atom_h, 1, 1), -1);
+        assert_eq!(izel_sync_atomic_free(atom_h), 0);
     }
 }

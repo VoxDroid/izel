@@ -27,6 +27,8 @@ fn wave10_parser_rlib_edge_branches() {
         "forge f(x:  raw { 1 }) !pure {}",
         "dual 123 {}",
         "dual shape 456 {}",
+        "bridge \"C\" { forge ext(); }",
+        "tide Shape { Circle { r: f64 }, Point(f64, f64), 123 }",
     ];
     for s in srcs {
         let t = lex(s);
