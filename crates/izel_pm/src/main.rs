@@ -2764,8 +2764,11 @@ let y = bad
         assert!(up.contains("foo = \"1.0\""));
     }
 
+    static CWD_ENV_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
     #[test]
     fn wave9_pm_remaining_branches() {
+        let _cwd_guard = CWD_ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
         // L659 F: bench with two positional filter args
         let args: Vec<String> = ["bench", "first_filter", "second_filter"]
             .into_iter()
@@ -2792,6 +2795,7 @@ let y = bad
 
     #[test]
     fn wave10_pm_main_remaining_branches() {
+        let _cwd_guard = CWD_ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
         // parse_command: run with non-'--' arg (L115 F) and check --locked (L131 T)
         assert!(matches!(
             super::parse_command(&["run".into(), "foo".into()]).unwrap(),

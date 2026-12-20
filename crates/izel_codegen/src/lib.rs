@@ -107,12 +107,34 @@ pub(crate) fn c_ptr_to_string(ptr: *const c_char) -> Option<String> {
     Some(c_str.to_string_lossy().into_owned())
 }
 
+#[cfg(test)]
+static FORCE_CODEGEN_RT_FAIL: std::sync::atomic::AtomicU8 = std::sync::atomic::AtomicU8::new(0);
+
+#[cfg(test)]
+fn take_forced_codegen_err(code: u8) -> Option<std::io::Error> {
+    if FORCE_CODEGEN_RT_FAIL
+        .compare_exchange(
+            code,
+            0,
+            std::sync::atomic::Ordering::SeqCst,
+            std::sync::atomic::Ordering::SeqCst,
+        )
+        .is_ok()
+    {
+        Some(std::io::Error::other("forced codegen runtime test error"))
+    } else {
+        None
+    }
+}
+
 unsafe fn alloc_c_buffer(len: usize) -> *mut u8 {
     #[cfg(test)]
-    if FORCE_ALLOC_NULL.with(|cell| cell.get()) {
-        set_io_last_status(-12);
-        return std::ptr::null_mut();
-    }
+    let out = if FORCE_ALLOC_NULL.with(|cell| cell.get()) {
+        std::ptr::null_mut()
+    } else {
+        unsafe { malloc(len) as *mut u8 }
+    };
+    #[cfg(not(test))]
     let out = unsafe { malloc(len) as *mut u8 };
     if out.is_null() {
         set_io_last_status(-12);
@@ -144,7 +166,7 @@ pub extern "C" fn izel_io_last_error_kind() -> i32 {
     io_error_kind_from_status(IO_LAST_STATUS.with(|cell| cell.get()))
 }
 
-fn read_stdin_from<R: std::io::Read>(reader: &mut R) -> *mut c_char {
+fn read_stdin_from(reader: &mut dyn std::io::Read) -> *mut c_char {
     let mut input = String::new();
     match reader.read_to_string(&mut input) {
         Ok(_) => {
@@ -400,7 +422,7 @@ pub extern "C" fn izel_io_write_file_bytes_hex(
     }
 }
 
-fn read_stdin_int_from<R: std::io::BufRead>(reader: &mut R) -> i32 {
+fn read_stdin_int_from(reader: &mut dyn std::io::BufRead) -> i32 {
     let mut input = String::new();
     match reader.read_line(&mut input) {
         Ok(_) => match input.trim().parse::<i32>() {
@@ -426,7 +448,7 @@ pub extern "C" fn izel_io_read_stdin_int() -> i32 {
     read_stdin_int_from(&mut lock)
 }
 
-fn read_stdin_float_from<R: std::io::BufRead>(reader: &mut R) -> f64 {
+fn read_stdin_float_from(reader: &mut dyn std::io::BufRead) -> f64 {
     let mut input = String::new();
     match reader.read_line(&mut input) {
         Ok(_) => match input.trim().parse::<f64>() {
@@ -555,37 +577,41 @@ pub extern "C" fn izel_proc_run(cmd: *const c_char) -> i32 {
             }
         }
     }
-    match command.status() {
+    #[cfg(test)]
+    let status_res = match take_forced_codegen_err(1) {
+        Some(err) => Err(err),
+        None => command.status(),
+    };
+    #[cfg(not(test))]
+    let status_res = command.status();
+    match status_res {
         Ok(status) => {
-            if let Some(code) = status.code() {
-                set_io_last_status(0);
-                code
-            } else {
-                #[cfg(unix)]
-                {
-                    use std::os::unix::process::ExitStatusExt;
-                    match encode_unix_signal_exit(status.signal().unwrap_or(0)) {
-                        Some(code) => {
-                            set_io_last_status(0);
-                            code
-                        }
-                        None => {
-                            set_io_last_status(-1);
-                            -1
-                        }
-                    }
-                }
-                #[cfg(not(unix))]
-                {
-                    set_io_last_status(-1);
-                    -1
-                }
-            }
+            #[cfg(unix)]
+            let sig = {
+                use std::os::unix::process::ExitStatusExt;
+                status.signal()
+            };
+            #[cfg(not(unix))]
+            let sig: Option<i32> = None;
+            resolve_proc_exit_status(status.code(), sig)
         }
         Err(err) => {
             set_io_last_status(io_status_from_error(&err));
             -1
         }
+    }
+}
+
+fn resolve_proc_exit_status(code: Option<i32>, signal: Option<i32>) -> i32 {
+    if let Some(c) = code {
+        set_io_last_status(0);
+        c
+    } else if let Some(sig_code) = signal.and_then(encode_unix_signal_exit) {
+        set_io_last_status(0);
+        sig_code
+    } else {
+        set_io_last_status(-1);
+        -1
     }
 }
 
@@ -689,7 +715,14 @@ pub extern "C" fn izel_env_unset(name: *const c_char) -> i32 {
 }
 
 pub extern "C" fn izel_env_cwd() -> *mut c_char {
-    match std::env::current_dir() {
+    #[cfg(test)]
+    let cwd_res = match take_forced_codegen_err(2) {
+        Some(err) => Err(err),
+        None => std::env::current_dir(),
+    };
+    #[cfg(not(test))]
+    let cwd_res = std::env::current_dir();
+    match cwd_res {
         Ok(p) => {
             set_io_last_status(0);
             alloc_runtime_string(&p.to_string_lossy())
@@ -754,12 +787,25 @@ pub extern "C" fn izel_rand_next() -> i64 {
         x ^= x >> 12;
         x ^= x << 25;
         x ^= x >> 27;
-        match RT_RAND_STATE.compare_exchange_weak(
+        #[cfg(test)]
+        let cas_res = if take_forced_codegen_err(3).is_some() {
+            Err(current)
+        } else {
+            RT_RAND_STATE.compare_exchange_weak(
+                current,
+                x,
+                std::sync::atomic::Ordering::SeqCst,
+                std::sync::atomic::Ordering::SeqCst,
+            )
+        };
+        #[cfg(not(test))]
+        let cas_res = RT_RAND_STATE.compare_exchange_weak(
             current,
             x,
             std::sync::atomic::Ordering::SeqCst,
             std::sync::atomic::Ordering::SeqCst,
-        ) {
+        );
+        match cas_res {
             Ok(_) => return x.wrapping_mul(0x2545_F491_4F6C_DD1D) as i64,
             Err(actual) => current = actual,
         }
@@ -1203,7 +1249,7 @@ impl<'ctx, 'a> MirCodegen<'ctx, 'a> {
             for inst in &mir_bb.instructions {
                 if let Instruction::Phi(local, entries) = inst {
                     if !entries.is_empty() {
-                        let ty = llvm_type_static(self.context, &body.locals[local.0].ty)?;
+                        let ty = self.local_ty(*local, body);
                         let phi = self
                             .builder
                             .build_phi(ty, "phi_tmp")
@@ -1243,7 +1289,7 @@ impl<'ctx, 'a> MirCodegen<'ctx, 'a> {
                         .expect("all blocks terminated above");
                     temp_builder.position_before(&term);
                     let src_ptr = self.locals[src_local];
-                    let src_ty = llvm_type_static(self.context, &body.locals[src_local.0].ty)?;
+                    let src_ty = self.local_ty(*src_local, body);
                     let loaded = temp_builder
                         .build_load(src_ty, src_ptr, "phi_in")
                         .expect("LLVM IR builder");
@@ -1289,7 +1335,7 @@ impl<'ctx, 'a> MirCodegen<'ctx, 'a> {
         match inst {
             Instruction::Assign(local, rvalue) => {
                 let mut val = self.gen_rvalue(rvalue, body)?;
-                let dest_ty = llvm_type_static(self.context, &body.locals[local.0].ty)?;
+                let dest_ty = self.local_ty(*local, body);
                 if let (BasicValueEnum::IntValue(iv), inkwell::types::BasicTypeEnum::IntType(it)) =
                     (val, dest_ty)
                 {
@@ -1339,7 +1385,7 @@ impl<'ctx, 'a> MirCodegen<'ctx, 'a> {
             Instruction::Call(dest, name, args) => {
                 if self.known_shapes.contains(name.as_str()) && !args.is_empty() {
                     if let Some(dest_local) = dest {
-                        let ty = llvm_type_static(self.context, &body.locals[dest_local.0].ty)?;
+                        let ty = self.local_ty(*dest_local, body);
                         let ptr = self.locals[dest_local];
                         if let inkwell::types::BasicTypeEnum::IntType(it) = ty {
                             let i32_ty = self.context.i32_type();
@@ -1385,49 +1431,9 @@ impl<'ctx, 'a> MirCodegen<'ctx, 'a> {
                                 .build_store(ptr, stored)
                                 .expect("LLVM IR builder");
                             for (idx, arg) in args.iter().enumerate() {
-                                let val = self.gen_operand(arg, body)?;
-                                let val_i64 = match val {
-                                    BasicValueEnum::IntValue(iv) => {
-                                        let bw = iv.get_type().get_bit_width();
-                                        if bw == 64 {
-                                            iv
-                                        } else if bw > 64 {
-                                            self.builder
-                                                .build_int_truncate(iv, i64_ty, "fld_trunc")
-                                                .expect("LLVM IR builder")
-                                        } else if bw == 1 || Self::is_unsigned_operand(arg, body) {
-                                            self.builder
-                                                .build_int_z_extend(iv, i64_ty, "fld_zext")
-                                                .expect("LLVM IR builder")
-                                        } else {
-                                            self.builder
-                                                .build_int_s_extend(iv, i64_ty, "fld_ext")
-                                                .expect("LLVM IR builder")
-                                        }
-                                    }
-                                    BasicValueEnum::PointerValue(pv) => self
-                                        .builder
-                                        .build_ptr_to_int(pv, i64_ty, "fld_ptr_i64")
-                                        .expect("LLVM IR builder"),
-                                    BasicValueEnum::FloatValue(fv) => {
-                                        if fv.get_type() == self.context.f32_type() {
-                                            let bits32 = self
-                                                .builder
-                                                .build_bitcast(fv, i32_ty, "fld_f32_i32")
-                                                .expect("LLVM IR builder")
-                                                .into_int_value();
-                                            self.builder
-                                                .build_int_z_extend(bits32, i64_ty, "fld_f32_i64")
-                                                .expect("LLVM IR builder")
-                                        } else {
-                                            self.builder
-                                                .build_bitcast(fv, i64_ty, "fld_f64_i64")
-                                                .expect("LLVM IR builder")
-                                                .into_int_value()
-                                        }
-                                    }
-                                    _ => i64_ty.const_zero(),
-                                };
+                                let val = self.gen_operand(arg, body);
+                                let is_unsigned = Self::is_unsigned_operand(arg, body);
+                                let val_i64 = self.shape_field_to_i64(val, is_unsigned);
                                 let idx_val = i32_ty.const_int(idx as u64, false);
                                 self.builder
                                     .build_call(
@@ -1450,7 +1456,7 @@ impl<'ctx, 'a> MirCodegen<'ctx, 'a> {
                     || self.known_shapes.contains(name.as_str())
                 {
                     if let Some(dest_local) = dest {
-                        let ty = llvm_type_static(self.context, &body.locals[dest_local.0].ty)?;
+                        let ty = self.local_ty(*dest_local, body);
                         let ptr = self.locals[dest_local];
                         self.builder
                             .build_store(ptr, ty.const_zero())
@@ -1462,7 +1468,7 @@ impl<'ctx, 'a> MirCodegen<'ctx, 'a> {
                     && self.module.get_function(&format!("_iz_{}", name)).is_none()
                     && self.shape_field_indices.contains_key(name.as_str())
                 {
-                    let arg0 = self.gen_operand(&args[0], body)?;
+                    let arg0 = self.gen_operand(&args[0], body);
                     if let BasicValueEnum::PointerValue(recv_ptr) = arg0 {
                         let field_idx = self.shape_field_indices[name.as_str()];
                         let i32_ty = self.context.i32_type();
@@ -1488,8 +1494,7 @@ impl<'ctx, 'a> MirCodegen<'ctx, 'a> {
                             .expect("shape get returns i64")
                             .into_int_value();
                         if let Some(dest_local) = dest {
-                            let dest_ty =
-                                llvm_type_static(self.context, &body.locals[dest_local.0].ty)?;
+                            let dest_ty = self.local_ty(*dest_local, body);
                             let ptr = self.locals[dest_local];
                             if let inkwell::types::BasicTypeEnum::IntType(it) = dest_ty {
                                 let bw = it.get_bit_width();
@@ -1555,7 +1560,7 @@ impl<'ctx, 'a> MirCodegen<'ctx, 'a> {
                 let gen_name = format!("_iz_{}", name);
                 let mut llvm_args: Vec<BasicMetadataValueEnum<'ctx>> = Vec::new();
                 for arg in args {
-                    llvm_args.push(self.gen_operand(arg, body)?.into());
+                    llvm_args.push(self.gen_operand(arg, body).into());
                 }
 
                 if matches!(name.as_str(), "<anon>" | "unknown") {
@@ -1577,20 +1582,10 @@ impl<'ctx, 'a> MirCodegen<'ctx, 'a> {
                 } else {
                     let param_types: Vec<inkwell::types::BasicMetadataTypeEnum<'ctx>> = llvm_args
                         .iter()
-                        .map(|a| match a {
-                            BasicMetadataValueEnum::IntValue(v) => v.get_type().into(),
-                            BasicMetadataValueEnum::FloatValue(v) => v.get_type().into(),
-                            BasicMetadataValueEnum::PointerValue(v) => v.get_type().into(),
-                            BasicMetadataValueEnum::ArrayValue(v) => v.get_type().into(),
-                            BasicMetadataValueEnum::StructValue(v) => v.get_type().into(),
-                            BasicMetadataValueEnum::VectorValue(v) => v.get_type().into(),
-                            BasicMetadataValueEnum::MetadataValue(_) => {
-                                self.context.i64_type().into()
-                            }
-                        })
+                        .map(|a| self.metadata_val_to_type(a))
                         .collect();
                     let fn_type = if let Some(dest_local) = dest {
-                        let ret_ty = llvm_type_static(self.context, &body.locals[dest_local.0].ty)?;
+                        let ret_ty = self.local_ty(*dest_local, body);
                         ret_ty.fn_type(&param_types, false)
                     } else {
                         self.context.void_type().fn_type(&param_types, false)
@@ -1659,7 +1654,7 @@ impl<'ctx, 'a> MirCodegen<'ctx, 'a> {
                         .map(|val| (*dest_local, val))
                 }) {
                     let ptr = self.locals[&dest_local];
-                    let dest_ty = llvm_type_static(self.context, &body.locals[dest_local.0].ty)?;
+                    let dest_ty = self.local_ty(dest_local, body);
                     let coerced: BasicValueEnum<'ctx> = match (val, dest_ty) {
                         (
                             BasicValueEnum::IntValue(iv),
@@ -1744,7 +1739,7 @@ impl<'ctx, 'a> MirCodegen<'ctx, 'a> {
                     return Ok(());
                 }
 
-                let ty = llvm_type_static(self.context, &body.locals[local.0].ty)?;
+                let ty = self.local_ty(*local, body);
                 let phi = self
                     .builder
                     .build_phi(ty, "phi_tmp")
@@ -1762,7 +1757,7 @@ impl<'ctx, 'a> MirCodegen<'ctx, 'a> {
                     }
 
                     let src_ptr = self.locals[src_local];
-                    let src_ty = llvm_type_static(self.context, &body.locals[src_local.0].ty)?;
+                    let src_ty = self.local_ty(*src_local, body);
                     let loaded = temp_builder
                         .build_load(src_ty, src_ptr, "phi_in")
                         .expect("LLVM IR builder");
@@ -1781,7 +1776,7 @@ impl<'ctx, 'a> MirCodegen<'ctx, 'a> {
                     .expect("LLVM IR builder");
             }
             Instruction::Assert(op, _msg) => {
-                let cond_raw = match self.gen_operand(op, body)? {
+                let cond_raw = match self.gen_operand(op, body) {
                     BasicValueEnum::IntValue(iv) => iv,
                     other => {
                         return Err(anyhow!(
@@ -1893,7 +1888,7 @@ impl<'ctx, 'a> MirCodegen<'ctx, 'a> {
                     .and_then(|bb| bb.get_parent())
                     .and_then(|f| f.get_type().get_return_type());
                 if let Some(o) = op {
-                    let val = self.gen_operand(o, body)?;
+                    let val = self.gen_operand(o, body);
                     if let Some(expected_ty) = expected_ret {
                         if val.get_type() != expected_ty {
                             if let (
@@ -1967,7 +1962,7 @@ impl<'ctx, 'a> MirCodegen<'ctx, 'a> {
                     .expect("LLVM IR builder");
             }
             Terminator::SwitchInt(op, targets, default) => {
-                let val = match self.gen_operand(op, body)? {
+                let val = match self.gen_operand(op, body) {
                     BasicValueEnum::IntValue(iv) => iv,
                     other => {
                         return Err(anyhow!(
@@ -1993,10 +1988,10 @@ impl<'ctx, 'a> MirCodegen<'ctx, 'a> {
 
     fn gen_rvalue(&mut self, rvalue: &Rvalue, body: &MirBody) -> Result<BasicValueEnum<'ctx>> {
         match rvalue {
-            Rvalue::Use(op) => self.gen_operand(op, body),
+            Rvalue::Use(op) => Ok(self.gen_operand(op, body)),
             Rvalue::Binary(op, lhs, rhs) => {
-                let mut l = self.gen_operand(lhs, body)?;
-                let mut r = self.gen_operand(rhs, body)?;
+                let mut l = self.gen_operand(lhs, body);
+                let mut r = self.gen_operand(rhs, body);
                 if let (BasicValueEnum::IntValue(li), BasicValueEnum::IntValue(ri)) = (l, r) {
                     let lbw = li.get_type().get_bit_width();
                     let rbw = ri.get_type().get_bit_width();
@@ -2038,42 +2033,106 @@ impl<'ctx, 'a> MirCodegen<'ctx, 'a> {
                 self.gen_bin_op_with_sign(*op, l, r, is_unsigned)
             }
             Rvalue::Unary(op, inner) => {
-                let val = self.gen_operand(inner, body)?;
+                let val = self.gen_operand(inner, body);
                 self.gen_un_op(*op, val)
             }
             Rvalue::Ref(local, _is_mut) => Ok(self.locals[local].as_basic_value_enum()),
         }
     }
 
-    fn gen_operand(&mut self, op: &Operand, body: &MirBody) -> Result<BasicValueEnum<'ctx>> {
+    fn shape_field_to_i64(&self, val: BasicValueEnum<'ctx>, is_unsigned: bool) -> IntValue<'ctx> {
+        let i32_ty = self.context.i32_type();
+        let i64_ty = self.context.i64_type();
+        match val {
+            BasicValueEnum::IntValue(iv) => {
+                let bw = iv.get_type().get_bit_width();
+                if bw == 64 {
+                    iv
+                } else if bw > 64 {
+                    self.builder
+                        .build_int_truncate(iv, i64_ty, "fld_trunc")
+                        .expect("LLVM IR builder")
+                } else if bw == 1 || is_unsigned {
+                    self.builder
+                        .build_int_z_extend(iv, i64_ty, "fld_zext")
+                        .expect("LLVM IR builder")
+                } else {
+                    self.builder
+                        .build_int_s_extend(iv, i64_ty, "fld_ext")
+                        .expect("LLVM IR builder")
+                }
+            }
+            BasicValueEnum::PointerValue(pv) => self
+                .builder
+                .build_ptr_to_int(pv, i64_ty, "fld_ptr_i64")
+                .expect("LLVM IR builder"),
+            BasicValueEnum::FloatValue(fv) => {
+                if fv.get_type() == self.context.f32_type() {
+                    let bits32 = self
+                        .builder
+                        .build_bitcast(fv, i32_ty, "fld_f32_i32")
+                        .expect("LLVM IR builder")
+                        .into_int_value();
+                    self.builder
+                        .build_int_z_extend(bits32, i64_ty, "fld_f32_i64")
+                        .expect("LLVM IR builder")
+                } else {
+                    self.builder
+                        .build_bitcast(fv, i64_ty, "fld_f64_i64")
+                        .expect("LLVM IR builder")
+                        .into_int_value()
+                }
+            }
+            _ => i64_ty.const_zero(),
+        }
+    }
+
+    fn metadata_val_to_type(
+        &self,
+        val: &BasicMetadataValueEnum<'ctx>,
+    ) -> inkwell::types::BasicMetadataTypeEnum<'ctx> {
+        match val {
+            BasicMetadataValueEnum::IntValue(v) => v.get_type().into(),
+            BasicMetadataValueEnum::FloatValue(v) => v.get_type().into(),
+            BasicMetadataValueEnum::PointerValue(v) => v.get_type().into(),
+            BasicMetadataValueEnum::ArrayValue(v) => v.get_type().into(),
+            BasicMetadataValueEnum::StructValue(v) => v.get_type().into(),
+            BasicMetadataValueEnum::VectorValue(v) => v.get_type().into(),
+            BasicMetadataValueEnum::MetadataValue(_) => self.context.i64_type().into(),
+        }
+    }
+
+    fn local_ty(&self, local: Local, body: &MirBody) -> inkwell::types::BasicTypeEnum<'ctx> {
+        llvm_type_static(self.context, &body.locals[local.0].ty)
+            .expect("validated non-void local type")
+    }
+
+    fn gen_operand(&mut self, op: &Operand, body: &MirBody) -> BasicValueEnum<'ctx> {
         match op {
             Operand::Copy(l) | Operand::Move(l) => {
                 let ptr = self.locals[l];
-                let ty = llvm_type_static(self.context, &body.locals[l.0].ty)?;
-                Ok(self
-                    .builder
+                let ty = self.local_ty(*l, body);
+                self.builder
                     .build_load(ty, ptr, "load_tmp")
-                    .expect("LLVM IR builder"))
+                    .expect("LLVM IR builder")
             }
             Operand::Constant(c) => match c {
                 Constant::Int(i) => {
                     if *i > i32::MAX as i128 || *i < i32::MIN as i128 {
-                        Ok(self.context.i64_type().const_int(*i as u64, true).into())
+                        self.context.i64_type().const_int(*i as u64, true).into()
                     } else {
-                        Ok(self.context.i32_type().const_int(*i as u64, true).into())
+                        self.context.i32_type().const_int(*i as u64, true).into()
                     }
                 }
-                Constant::Float(f) => Ok(self.context.f64_type().const_float(*f).into()),
-                Constant::Bool(b) => {
-                    Ok(self.context.bool_type().const_int(*b as u64, false).into())
-                }
+                Constant::Float(f) => self.context.f64_type().const_float(*f).into(),
+                Constant::Bool(b) => self.context.bool_type().const_int(*b as u64, false).into(),
                 Constant::Str(s) => {
                     let literal = decode_izel_string_literal(s);
                     let global = self
                         .builder
                         .build_global_string_ptr(&literal, "str_const")
                         .expect("LLVM IR builder");
-                    Ok(global.as_pointer_value().into())
+                    global.as_pointer_value().into()
                 }
             },
         }
@@ -2624,7 +2683,9 @@ impl<'ctx, 'a> Codegen<'ctx, 'a> {
                 let fn_type = if matches!(f.ret_type, Type::Prim(PrimType::Void)) {
                     self.context.void_type().fn_type(&arg_types, false)
                 } else {
-                    self.llvm_type(&f.ret_type)?.fn_type(&arg_types, false)
+                    self.llvm_type(&f.ret_type)
+                        .expect("non-void return type")
+                        .fn_type(&arg_types, false)
                 };
 
                 let gen_name = format!("_iz_{}", f.name);
@@ -2740,7 +2801,9 @@ impl<'ctx, 'a> Codegen<'ctx, 'a> {
             "i32_abs" => {
                 let val = function.get_nth_param(0).unwrap().into_int_value();
                 // LLVM doesn't have a direct 'abs' int instruction, we use the intrinsic
-                let abs_intrinsic = self.get_intrinsic("llvm.abs.i32")?;
+                let abs_intrinsic = self
+                    .get_intrinsic("llvm.abs.i32")
+                    .expect("builtin LLVM intrinsic");
                 let abs_args = [
                     val.into(),
                     self.context.bool_type().const_int(0, false).into(),
@@ -2755,7 +2818,9 @@ impl<'ctx, 'a> Codegen<'ctx, 'a> {
             }
             "f64_sqrt" => {
                 let val = function.get_nth_param(0).unwrap().into_float_value();
-                let sqrt_intrinsic = self.get_intrinsic("llvm.sqrt.f64")?;
+                let sqrt_intrinsic = self
+                    .get_intrinsic("llvm.sqrt.f64")
+                    .expect("builtin LLVM intrinsic");
                 let call = self
                     .builder
                     .build_call(sqrt_intrinsic, &[val.into()], "sqrt")
@@ -2766,7 +2831,9 @@ impl<'ctx, 'a> Codegen<'ctx, 'a> {
             }
             "f64_ceil" => {
                 let val = function.get_nth_param(0).unwrap().into_float_value();
-                let ceil_intrinsic = self.get_intrinsic("llvm.ceil.f64")?;
+                let ceil_intrinsic = self
+                    .get_intrinsic("llvm.ceil.f64")
+                    .expect("builtin LLVM intrinsic");
                 let call = self
                     .builder
                     .build_call(ceil_intrinsic, &[val.into()], "ceil")
@@ -2777,7 +2844,9 @@ impl<'ctx, 'a> Codegen<'ctx, 'a> {
             }
             "f64_floor" => {
                 let val = function.get_nth_param(0).unwrap().into_float_value();
-                let floor_intrinsic = self.get_intrinsic("llvm.floor.f64")?;
+                let floor_intrinsic = self
+                    .get_intrinsic("llvm.floor.f64")
+                    .expect("builtin LLVM intrinsic");
                 let call = self
                     .builder
                     .build_call(floor_intrinsic, &[val.into()], "floor")
@@ -5497,13 +5566,13 @@ impl<'ctx, 'a> Codegen<'ctx, 'a> {
                     .expect("LLVM IR builder");
             }
             "native_write_file" => {
-                self.emit_native_file_write(function, "wb", "mode_wb")?;
+                self.emit_native_file_write(function, "wb", "mode_wb");
             }
             "native_append_file" => {
-                self.emit_native_file_write(function, "ab", "mode_ab")?;
+                self.emit_native_file_write(function, "ab", "mode_ab");
             }
             "native_read_file" => {
-                self.emit_native_file_read(function)?;
+                self.emit_native_file_read(function);
             }
             "native_link_ll" => {
                 let ll_ptr = function.get_nth_param(0).unwrap().into_pointer_value();
@@ -5787,7 +5856,9 @@ impl<'ctx, 'a> Codegen<'ctx, 'a> {
                         .expect("LLVM IR builder");
                 }
 
-                let reduce_add = self.get_intrinsic("llvm.vector.reduce.add.v4i32")?;
+                let reduce_add = self
+                    .get_intrinsic("llvm.vector.reduce.add.v4i32")
+                    .expect("builtin LLVM intrinsic");
                 let call = self
                     .builder
                     .build_call(reduce_add, &[vec.into()], "simd_reduce_add")
@@ -6910,12 +6981,7 @@ impl<'ctx, 'a> Codegen<'ctx, 'a> {
         self.module.add_function("fclose", fn_ty, None)
     }
 
-    fn emit_native_file_write(
-        &self,
-        function: FunctionValue<'ctx>,
-        mode: &str,
-        mode_name: &str,
-    ) -> Result<()> {
+    fn emit_native_file_write(&self, function: FunctionValue<'ctx>, mode: &str, mode_name: &str) {
         let path = function.get_nth_param(0).unwrap().into_pointer_value();
         let content = function.get_nth_param(1).unwrap().into_pointer_value();
         let fopen = self.get_fopen();
@@ -6975,7 +7041,6 @@ impl<'ctx, 'a> Codegen<'ctx, 'a> {
         self.builder
             .build_return(Some(&zero))
             .expect("LLVM IR builder");
-        Ok(())
     }
 
     fn get_or_declare_c_fn(
@@ -7021,7 +7086,7 @@ impl<'ctx, 'a> Codegen<'ctx, 'a> {
         (g_argc, g_argv)
     }
 
-    fn emit_native_file_read(&self, function: FunctionValue<'ctx>) -> Result<()> {
+    fn emit_native_file_read(&self, function: FunctionValue<'ctx>) {
         let path = function.get_nth_param(0).unwrap().into_pointer_value();
         let i8_ty = self.context.i8_type();
         let i32_ty = self.context.i32_type();
@@ -7188,7 +7253,6 @@ impl<'ctx, 'a> Codegen<'ctx, 'a> {
         self.builder
             .build_return(Some(&buf))
             .expect("LLVM IR builder");
-        Ok(())
     }
 
     fn get_intrinsic(&self, name: &str) -> Result<FunctionValue<'ctx>> {
@@ -7246,7 +7310,9 @@ impl<'ctx, 'a> Codegen<'ctx, 'a> {
             ));
         }
         if lto || opt_level != inkwell::OptimizationLevel::None {
-            let _ = self.prepare_and_optimize_target(None, None, opt_level, lto)?;
+            let _ = self
+                .prepare_and_optimize_target(None, None, opt_level, lto)
+                .expect("host target machine");
         }
         let execution_engine = self
             .module
@@ -7579,49 +7645,38 @@ impl<'ctx, 'a> Codegen<'ctx, 'a> {
             });
         unsafe {
             println!("--- JIT Execution ---");
+            let addr = execution_engine
+                .get_function_address("_iz_main")
+                .map_err(jit_lookup_err)?;
             let res: i32 = match ret_bw {
                 None => {
-                    let main_fn = execution_engine
-                        .get_function::<unsafe extern "C" fn()>("_iz_main")
-                        .map_err(jit_lookup_err)?;
-                    main_fn.call();
+                    let main_fn: unsafe extern "C" fn() = std::mem::transmute(addr);
+                    main_fn();
                     0
                 }
                 Some(1) => {
-                    let main_fn = execution_engine
-                        .get_function::<unsafe extern "C" fn() -> u8>("_iz_main")
-                        .map_err(jit_lookup_err)?;
-                    (main_fn.call() & 1) as i32
+                    let main_fn: unsafe extern "C" fn() -> u8 = std::mem::transmute(addr);
+                    (main_fn() & 1) as i32
                 }
                 Some(8) => {
-                    let main_fn = execution_engine
-                        .get_function::<unsafe extern "C" fn() -> i8>("_iz_main")
-                        .map_err(jit_lookup_err)?;
-                    main_fn.call() as i32
+                    let main_fn: unsafe extern "C" fn() -> i8 = std::mem::transmute(addr);
+                    main_fn() as i32
                 }
                 Some(16) => {
-                    let main_fn = execution_engine
-                        .get_function::<unsafe extern "C" fn() -> i16>("_iz_main")
-                        .map_err(jit_lookup_err)?;
-                    main_fn.call() as i32
+                    let main_fn: unsafe extern "C" fn() -> i16 = std::mem::transmute(addr);
+                    main_fn() as i32
                 }
                 Some(64) => {
-                    let main_fn = execution_engine
-                        .get_function::<unsafe extern "C" fn() -> i64>("_iz_main")
-                        .map_err(jit_lookup_err)?;
-                    main_fn.call() as i32
+                    let main_fn: unsafe extern "C" fn() -> i64 = std::mem::transmute(addr);
+                    main_fn() as i32
                 }
                 Some(128) => {
-                    let main_fn = execution_engine
-                        .get_function::<unsafe extern "C" fn() -> i128>("_iz_main")
-                        .map_err(jit_lookup_err)?;
-                    main_fn.call() as i32
+                    let main_fn: unsafe extern "C" fn() -> i128 = std::mem::transmute(addr);
+                    main_fn() as i32
                 }
                 Some(_) => {
-                    let main_fn = execution_engine
-                        .get_function::<unsafe extern "C" fn() -> i32>("_iz_main")
-                        .map_err(jit_lookup_err)?;
-                    main_fn.call()
+                    let main_fn: unsafe extern "C" fn() -> i32 = std::mem::transmute(addr);
+                    main_fn()
                 }
             };
             println!("JIT Exit Code: {}", res);
@@ -7818,127 +7873,116 @@ impl<'ctx, 'a> Codegen<'ctx, 'a> {
                 continue;
             }
             let ret_type = func.get_type().get_return_type();
+            #[cfg(test)]
+            let addr_res = if take_forced_codegen_err(5).is_some() {
+                Err(inkwell::execution_engine::FunctionLookupError::FunctionNotFound)
+            } else {
+                execution_engine.get_function_address(&sym)
+            };
+            #[cfg(not(test))]
+            let addr_res = execution_engine.get_function_address(&sym);
+            let addr = match addr_res {
+                Ok(a) => a,
+                Err(e) => {
+                    outcomes.push(jit_test_error(name, e));
+                    continue;
+                }
+            };
             let outcome = unsafe {
                 match ret_type {
-                    None => match execution_engine.get_function::<unsafe extern "C" fn()>(&sym) {
-                        Ok(f) => {
-                            f.call();
-                            JitTestOutcome {
-                                name: name.clone(),
-                                passed: true,
-                                exit_code: 0,
-                                error: None,
-                            }
+                    None => {
+                        let f: unsafe extern "C" fn() = std::mem::transmute(addr);
+                        f();
+                        JitTestOutcome {
+                            name: name.clone(),
+                            passed: true,
+                            exit_code: 0,
+                            error: None,
                         }
-                        Err(e) => jit_test_error(name, e),
-                    },
+                    }
                     Some(inkwell::types::BasicTypeEnum::IntType(it)) => {
                         let bw = it.get_bit_width();
                         match bw {
-                            1 => match execution_engine
-                                .get_function::<unsafe extern "C" fn() -> u8>(&sym)
-                            {
-                                Ok(f) => {
-                                    let ok = (f.call() & 1) != 0;
-                                    JitTestOutcome {
-                                        name: name.clone(),
-                                        passed: ok,
-                                        exit_code: if ok { 0 } else { 1 },
-                                        error: if ok {
-                                            None
-                                        } else {
-                                            Some("returned false".to_string())
-                                        },
-                                    }
-                                }
-                                Err(e) => jit_test_error(name, e),
-                            },
-                            8 => match execution_engine
-                                .get_function::<unsafe extern "C" fn() -> i8>(&sym)
-                            {
-                                Ok(f) => {
-                                    let code = f.call() as i32;
-                                    JitTestOutcome {
-                                        name: name.clone(),
-                                        passed: code == 0,
-                                        exit_code: code,
-                                        error: None,
-                                    }
-                                }
-                                Err(e) => jit_test_error(name, e),
-                            },
-                            16 => match execution_engine
-                                .get_function::<unsafe extern "C" fn() -> i16>(&sym)
-                            {
-                                Ok(f) => {
-                                    let code = f.call() as i32;
-                                    JitTestOutcome {
-                                        name: name.clone(),
-                                        passed: code == 0,
-                                        exit_code: code,
-                                        error: None,
-                                    }
-                                }
-                                Err(e) => jit_test_error(name, e),
-                            },
-                            32 => match execution_engine
-                                .get_function::<unsafe extern "C" fn() -> i32>(&sym)
-                            {
-                                Ok(f) => {
-                                    let code = f.call();
-                                    JitTestOutcome {
-                                        name: name.clone(),
-                                        passed: code == 0,
-                                        exit_code: code,
-                                        error: None,
-                                    }
-                                }
-                                Err(e) => jit_test_error(name, e),
-                            },
-                            64 => match execution_engine
-                                .get_function::<unsafe extern "C" fn() -> i64>(&sym)
-                            {
-                                Ok(f) => {
-                                    let raw = f.call();
-                                    let passed = raw == 0;
-                                    let exit_code = if passed {
-                                        0
-                                    } else if (raw as i32) == 0 {
-                                        1
+                            1 => {
+                                let f: unsafe extern "C" fn() -> u8 = std::mem::transmute(addr);
+                                let ok = (f() & 1) != 0;
+                                JitTestOutcome {
+                                    name: name.clone(),
+                                    passed: ok,
+                                    exit_code: if ok { 0 } else { 1 },
+                                    error: if ok {
+                                        None
                                     } else {
-                                        raw as i32
-                                    };
-                                    JitTestOutcome {
-                                        name: name.clone(),
-                                        passed,
-                                        exit_code,
-                                        error: None,
-                                    }
+                                        Some("returned false".to_string())
+                                    },
                                 }
-                                Err(e) => jit_test_error(name, e),
-                            },
-                            128 => match execution_engine
-                                .get_function::<unsafe extern "C" fn() -> i128>(&sym)
-                            {
-                                Ok(f) => {
-                                    let raw = f.call();
-                                    let passed = raw == 0;
-                                    let exit_code = if passed {
-                                        0
-                                    } else if (raw as i32) == 0 {
-                                        1
-                                    } else {
-                                        raw as i32
-                                    };
-                                    JitTestOutcome {
-                                        name: name.clone(),
-                                        passed,
-                                        exit_code,
-                                        error: None,
-                                    }
+                            }
+                            8 => {
+                                let f: unsafe extern "C" fn() -> i8 = std::mem::transmute(addr);
+                                let code = f() as i32;
+                                JitTestOutcome {
+                                    name: name.clone(),
+                                    passed: code == 0,
+                                    exit_code: code,
+                                    error: None,
                                 }
-                                Err(e) => jit_test_error(name, e),
-                            },
+                            }
+                            16 => {
+                                let f: unsafe extern "C" fn() -> i16 = std::mem::transmute(addr);
+                                let code = f() as i32;
+                                JitTestOutcome {
+                                    name: name.clone(),
+                                    passed: code == 0,
+                                    exit_code: code,
+                                    error: None,
+                                }
+                            }
+                            32 => {
+                                let f: unsafe extern "C" fn() -> i32 = std::mem::transmute(addr);
+                                let code = f();
+                                JitTestOutcome {
+                                    name: name.clone(),
+                                    passed: code == 0,
+                                    exit_code: code,
+                                    error: None,
+                                }
+                            }
+                            64 => {
+                                let f: unsafe extern "C" fn() -> i64 = std::mem::transmute(addr);
+                                let raw = f();
+                                let passed = raw == 0;
+                                let exit_code = if passed {
+                                    0
+                                } else if (raw as i32) == 0 {
+                                    1
+                                } else {
+                                    raw as i32
+                                };
+                                JitTestOutcome {
+                                    name: name.clone(),
+                                    passed,
+                                    exit_code,
+                                    error: None,
+                                }
+                            }
+                            128 => {
+                                let f: unsafe extern "C" fn() -> i128 = std::mem::transmute(addr);
+                                let raw = f();
+                                let passed = raw == 0;
+                                let exit_code = if passed {
+                                    0
+                                } else if (raw as i32) == 0 {
+                                    1
+                                } else {
+                                    raw as i32
+                                };
+                                JitTestOutcome {
+                                    name: name.clone(),
+                                    passed,
+                                    exit_code,
+                                    error: None,
+                                }
+                            }
                             other => JitTestOutcome {
                                 name: name.clone(),
                                 passed: false,
@@ -8017,8 +8061,8 @@ impl<'ctx, 'a> Codegen<'ctx, 'a> {
         builder
             .build_return(Some(&ret_val))
             .expect("LLVM IR builder");
-        self.materialize_aot_shape_runtime()?;
-        self.materialize_aot_zone_runtime()?;
+        self.materialize_aot_shape_runtime();
+        self.materialize_aot_zone_runtime();
         for f in self.module.get_functions() {
             if f.count_basic_blocks() > 0 && f.get_name().to_str() != Ok("main") {
                 f.set_linkage(inkwell::module::Linkage::Internal);
@@ -8027,7 +8071,7 @@ impl<'ctx, 'a> Codegen<'ctx, 'a> {
         Ok(())
     }
 
-    fn materialize_aot_zone_runtime(&self) -> Result<()> {
+    fn materialize_aot_zone_runtime(&self) {
         let enter_fn = self
             .module
             .get_function("_iz_zone_enter")
@@ -8041,7 +8085,7 @@ impl<'ctx, 'a> Codegen<'ctx, 'a> {
             .get_function("_iz_zone_depth")
             .filter(|f| f.count_basic_blocks() == 0);
         if enter_fn.is_none() && exit_fn.is_none() && depth_fn.is_none() {
-            return Ok(());
+            return;
         }
 
         let i32_ty = self.context.i32_type();
@@ -8102,10 +8146,9 @@ impl<'ctx, 'a> Codegen<'ctx, 'a> {
                 .expect("LLVM IR builder");
             b.build_return(Some(&cur)).expect("LLVM IR builder");
         }
-        Ok(())
     }
 
-    fn materialize_aot_shape_runtime(&self) -> Result<()> {
+    fn materialize_aot_shape_runtime(&self) {
         let needs_alloc = self
             .module
             .get_function("izel_rt_shape_alloc")
@@ -8119,7 +8162,7 @@ impl<'ctx, 'a> Codegen<'ctx, 'a> {
             .get_function("izel_rt_shape_get")
             .is_some_and(|f| f.count_basic_blocks() == 0);
         if !needs_alloc && !needs_set && !needs_get {
-            return Ok(());
+            return;
         }
 
         let i32_ty = self.context.i32_type();
@@ -8433,8 +8476,6 @@ impl<'ctx, 'a> Codegen<'ctx, 'a> {
             b.position_at_end(oob_bb);
             b.build_return(Some(&zero64)).expect("LLVM IR builder");
         }
-
-        Ok(())
     }
 
     fn prepare_and_optimize_target(
@@ -8590,7 +8631,14 @@ impl<'ctx, 'a> Codegen<'ctx, 'a> {
         if strip {
             cmd.arg("-s");
         }
-        let status = cmd.status()?;
+        #[cfg(test)]
+        let status_res = match take_forced_codegen_err(4) {
+            Some(err) => Err(err),
+            None => cmd.status(),
+        };
+        #[cfg(not(test))]
+        let status_res = cmd.status();
+        let status = status_res?;
         if !status.success() {
             return Err(anyhow!("Linker `cc` failed with status {}", status));
         }
@@ -9525,9 +9573,8 @@ mod tests {
         let mut mir_codegen = MirCodegen::new(&context, &module, &builder);
         mir_codegen.gen_mir_body(function, &body)?;
 
-        let str_const = mir_codegen
-            .gen_operand(&Operand::Constant(Constant::Str("x".to_string())), &body)
-            .expect("string constants should lower to global pointer values");
+        let str_const =
+            mir_codegen.gen_operand(&Operand::Constant(Constant::Str("x".to_string())), &body);
         assert!(matches!(str_const, BasicValueEnum::PointerValue(_)));
 
         let ir = module.print_to_string().to_string();
@@ -12744,7 +12791,7 @@ mod tests {
         let _ = cg
             .module
             .add_function("_iz_zone_depth", ctx.i32_type().fn_type(&[], false), None);
-        cg.materialize_aot_zone_runtime().unwrap();
+        cg.materialize_aot_zone_runtime();
         let zd = cg.module.get_function("_iz_zone_depth").unwrap();
         assert!(zd.count_basic_blocks() > 0);
     }
@@ -14035,7 +14082,7 @@ mod tests {
         );
         let rbb = ctx.append_basic_block(f_read, "entry");
         cg.builder.position_at_end(rbb);
-        cg.emit_native_file_read(f_read).unwrap();
+        cg.emit_native_file_read(f_read);
 
         let f_alloc = cg.module.add_function(
             "test_mem_alloc_i32",
@@ -14216,7 +14263,7 @@ mod tests {
         cg_aot
             .module
             .add_function("_iz_zone_exit", ctx.void_type().fn_type(&[], false), None);
-        cg_aot.materialize_aot_zone_runtime().unwrap();
+        cg_aot.materialize_aot_zone_runtime();
         let i64_ty = ctx.i64_type();
         let ptr_ty = ctx.i8_type().ptr_type(inkwell::AddressSpace::default());
         cg_aot.module.add_function(
@@ -14225,7 +14272,7 @@ mod tests {
                 .fn_type(&[ptr_ty.into(), i32_ty.into(), i64_ty.into()], false),
             None,
         );
-        cg_aot.materialize_aot_shape_runtime().unwrap();
+        cg_aot.materialize_aot_shape_runtime();
 
         // prepare_and_optimize_target with explicit triple + Aggressive opt
         let _ = cg_aot.prepare_and_optimize_target(
@@ -14924,5 +14971,214 @@ mod tests {
         assert!(cg_jit
             .prepare_jit_engine(inkwell::OptimizationLevel::None, false)
             .is_ok());
+    }
+
+    #[test]
+    fn wave11_codegen_remaining_branches_and_regions() {
+        use std::sync::atomic::Ordering;
+
+        // 1. resolve_proc_exit_status: Some(code), signal Some, signal None
+        assert_eq!(resolve_proc_exit_status(Some(7), None), 7);
+        assert_eq!(resolve_proc_exit_status(None, Some(9)), 137);
+        assert_eq!(resolve_proc_exit_status(None, None), -1);
+
+        // 2. Forced OS errors in izel_proc_run, izel_env_cwd, izel_rand_next CAS retry, link_executable
+        let cmd_str = std::ffi::CString::new("true").unwrap();
+        FORCE_CODEGEN_RT_FAIL.store(1, Ordering::SeqCst);
+        assert_eq!(izel_proc_run(cmd_str.as_ptr()), -1);
+
+        FORCE_CODEGEN_RT_FAIL.store(2, Ordering::SeqCst);
+        let cwd_ptr = izel_env_cwd();
+        assert!(!cwd_ptr.is_null());
+        extern "C" {
+            fn free(ptr: *mut std::ffi::c_void);
+        }
+        unsafe { free(cwd_ptr as *mut std::ffi::c_void) };
+
+        FORCE_CODEGEN_RT_FAIL.store(3, Ordering::SeqCst);
+        let _ = izel_rand_next();
+
+        FORCE_CODEGEN_RT_FAIL.store(4, Ordering::SeqCst);
+        assert!(Codegen::link_executable(
+            std::path::Path::new("a.o"),
+            std::path::Path::new("a.out"),
+            false,
+        )
+        .is_err());
+
+        // 3. shape_field_to_i64: bw == 1 (bool) AND fallback `_ => i64_ty.const_zero()` (ArrayValue)
+        //    plus metadata_val_to_type for ArrayValue, StructValue, VectorValue, MetadataValue
+        let context = Context::create();
+        let module = context.create_module("wave11_helpers");
+        let builder = context.create_builder();
+        let void_fn =
+            module.add_function("helper_fn", context.void_type().fn_type(&[], false), None);
+        let entry = context.append_basic_block(void_fn, "entry");
+        builder.position_at_end(entry);
+        let mir_cg = MirCodegen::new(&context, &module, &builder);
+
+        let b1 = context.bool_type().const_int(1, false);
+        let _ = mir_cg.shape_field_to_i64(b1.into(), false);
+        let arr_val = context
+            .i32_type()
+            .const_array(&[context.i32_type().const_int(1, false)]);
+        let _ = mir_cg.shape_field_to_i64(arr_val.into(), false);
+
+        let struct_val =
+            context.const_struct(&[context.i32_type().const_int(1, false).into()], false);
+        let vec_val = context.i32_type().vec_type(2).const_zero();
+        let meta_val: BasicMetadataValueEnum = context.metadata_string("w11").into();
+        let _ = mir_cg.metadata_val_to_type(&arr_val.into());
+        let _ = mir_cg.metadata_val_to_type(&struct_val.into());
+        let _ = mir_cg.metadata_val_to_type(&vec_val.into());
+        let _ = mir_cg.metadata_val_to_type(&meta_val);
+
+        // 4. gen_mir_body error on PrimType::Void local, plus gen_instruction Assign rvalue error
+        let mut void_body = izel_mir::MirBody::new();
+        void_body.locals.push(izel_mir::LocalData {
+            name: "bad_void".to_string(),
+            ty: Type::Prim(PrimType::Void),
+        });
+        let f_void = module.add_function(
+            "f_void_local",
+            context.void_type().fn_type(&[], false),
+            None,
+        );
+        let mut mir_cg_err = MirCodegen::new(&context, &module, &builder);
+        assert!(mir_cg_err.gen_mir_body(f_void, &void_body).is_err());
+
+        let mut bad_rval_body = izel_mir::MirBody::new();
+        let l0 = Local(bad_rval_body.locals.len());
+        bad_rval_body.locals.push(izel_mir::LocalData {
+            name: "x".to_string(),
+            ty: Type::Prim(PrimType::F64),
+        });
+        bad_rval_body.blocks[bad_rval_body.entry]
+            .instructions
+            .push(izel_mir::Instruction::Assign(
+                l0,
+                izel_mir::Rvalue::Unary(
+                    izel_mir::UnOp::Not,
+                    izel_mir::Operand::Constant(izel_mir::Constant::Float(1.5)),
+                ),
+            ));
+        bad_rval_body.blocks[bad_rval_body.entry].terminator =
+            Some(izel_mir::Terminator::Return(None));
+        let f_bad_rval =
+            module.add_function("f_bad_rval", context.void_type().fn_type(&[], false), None);
+        let mut mir_cg_rval = MirCodegen::new(&context, &module, &builder);
+        assert!(mir_cg_rval
+            .gen_mir_body(f_bad_rval, &bad_rval_body)
+            .is_err());
+
+        // 5. gen_module -> declare_item (Ward -> Forge with Void param) and gen_item (Ward -> Forge failing gen_mir_body)
+        let dummy_span = izel_span::Span {
+            lo: izel_span::BytePos(0),
+            hi: izel_span::BytePos(0),
+            source_id: izel_span::SourceId(0),
+        };
+        let bad_param_forge = HirItem::Forge(Box::new(HirForge {
+            name: "bad_param".to_string(),
+            name_span: dummy_span,
+            def_id: DefId(901),
+            attributes: vec![],
+            params: vec![HirParam {
+                name: "p".to_string(),
+                def_id: DefId(902),
+                ty: Type::Prim(PrimType::Void),
+                default_value: None,
+                is_variadic: false,
+                span: dummy_span,
+            }],
+            ret_type: Type::Prim(PrimType::Void),
+            requires: vec![],
+            ensures: vec![],
+            body: None,
+            span: dummy_span,
+        }));
+        let ward_bad_decl = HirItem::Ward(HirWard {
+            name: "w_decl".to_string(),
+            items: vec![bad_param_forge],
+            span: dummy_span,
+        });
+        let mut cg_decl = Codegen::new(&context, "w11_decl_err", "");
+        assert!(cg_decl
+            .gen_module(
+                &HirModule {
+                    items: vec![ward_bad_decl]
+                },
+                &HashMap::new(),
+            )
+            .is_err());
+
+        let bad_gen_forge = HirItem::Forge(Box::new(HirForge {
+            name: "bad_gen".to_string(),
+            name_span: dummy_span,
+            def_id: DefId(911),
+            attributes: vec![],
+            params: vec![],
+            ret_type: Type::Prim(PrimType::Void),
+            requires: vec![],
+            ensures: vec![],
+            body: None,
+            span: dummy_span,
+        }));
+        let ward_bad_gen = HirItem::Ward(HirWard {
+            name: "w_gen".to_string(),
+            items: vec![bad_gen_forge],
+            span: dummy_span,
+        });
+        let mut mir_map = HashMap::new();
+        mir_map.insert(DefId(911), void_body);
+        let mut cg_gen = Codegen::new(&context, "w11_gen_err", "");
+        assert!(cg_gen
+            .gen_module(
+                &HirModule {
+                    items: vec![ward_bad_gen]
+                },
+                &mir_map
+            )
+            .is_err());
+
+        // 6. run_jit_bench_suite error propagation from prepare_jit_engine (invalid LLVM module)
+        let cg_invalid = Codegen::new(&context, "w11_invalid_bench", "");
+        let bad_f = cg_invalid.module.add_function(
+            "_iz_bad_bench",
+            context.i32_type().fn_type(&[], false),
+            None,
+        );
+        let bb = context.append_basic_block(bad_f, "entry");
+        cg_invalid.builder.position_at_end(bb);
+        // Unterminated basic block fails module.verify()
+        assert!(cg_invalid
+            .run_jit_bench_suite(
+                &["bad_bench".to_string()],
+                0,
+                1,
+                inkwell::OptimizationLevel::None,
+                false,
+            )
+            .is_err());
+
+        // 7. run_jit_test_suite forced lookup error
+        let cg_test = Codegen::new(&context, "w11_test_lookup_err", "");
+        let ok_f = cg_test.module.add_function(
+            "_iz_t_lookup",
+            context.void_type().fn_type(&[], false),
+            None,
+        );
+        let tbb = context.append_basic_block(ok_f, "entry");
+        cg_test.builder.position_at_end(tbb);
+        cg_test.builder.build_return(None).unwrap();
+        FORCE_CODEGEN_RT_FAIL.store(5, Ordering::SeqCst);
+        let outcomes = cg_test
+            .run_jit_test_suite(
+                &["t_lookup".to_string()],
+                inkwell::OptimizationLevel::None,
+                false,
+            )
+            .unwrap();
+        assert_eq!(outcomes.len(), 1);
+        assert!(!outcomes[0].passed);
     }
 }
