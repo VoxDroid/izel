@@ -3068,6 +3068,72 @@ foo = "1.0"
         assert!(super::eval_izel_source_with_izelc("forge main() {}").is_err());
         super::FORCE_PM_REPL_WRITE_FAIL.with(|c| c.set(true));
         assert!(super::eval_izel_source_with_izelc("forge main() {}").is_err());
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let orig_pm_izelc = std::env::var("IZEL_PM_IZELC").ok();
+            let eval_dir =
+                std::env::temp_dir().join(format!("izel_w11g_eval_{}", std::process::id()));
+            let _ = fs::remove_dir_all(&eval_dir);
+            fs::create_dir_all(&eval_dir).unwrap();
+            let make_script = |name: &str, body: &str| {
+                let sp = eval_dir.join(name);
+                fs::write(&sp, body).unwrap();
+                let mut perms = fs::metadata(&sp).unwrap().permissions();
+                perms.set_mode(0o755);
+                fs::set_permissions(&sp, perms).unwrap();
+                sp
+            };
+            let ok_sh = make_script(
+                "fake_izelc_ok.sh",
+                "#!/bin/sh
+echo 42
+exit 0
+",
+            );
+            let err_se = make_script(
+                "fake_izelc_se.sh",
+                "#!/bin/sh
+echo boom >&2
+exit 1
+",
+            );
+            let err_so = make_script(
+                "fake_izelc_so.sh",
+                "#!/bin/sh
+echo out_err
+exit 1
+",
+            );
+            unsafe {
+                std::env::set_var("IZEL_PM_IZELC", &ok_sh);
+            }
+            assert_eq!(
+                super::eval_izel_source_with_izelc("forge main() {}").unwrap(),
+                "42\n"
+            );
+            unsafe {
+                std::env::set_var("IZEL_PM_IZELC", &err_se);
+            }
+            assert_eq!(
+                super::eval_izel_source_with_izelc("forge main() {}").unwrap_err(),
+                "boom"
+            );
+            unsafe {
+                std::env::set_var("IZEL_PM_IZELC", &err_so);
+            }
+            assert_eq!(
+                super::eval_izel_source_with_izelc("forge main() {}").unwrap_err(),
+                "out_err"
+            );
+            unsafe {
+                match orig_pm_izelc {
+                    Some(v) => std::env::set_var("IZEL_PM_IZELC", v),
+                    None => std::env::remove_var("IZEL_PM_IZELC"),
+                }
+            }
+            let _ = fs::remove_dir_all(&eval_dir);
+        }
 
         // L850: run_external spawn failure
         assert!(super::run_external("__izel_no_such_bin_w11d__", &[]).is_err());
