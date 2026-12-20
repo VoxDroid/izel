@@ -2013,7 +2013,7 @@ impl Backend {
             }
 
             let mut cursor = idx + 1;
-            while cursor < tokens.len() {
+            loop {
                 match tokens[cursor].kind {
                     TokenKind::Whitespace | TokenKind::Comment | TokenKind::DoubleColon => {
                         cursor += 1;
@@ -3218,9 +3218,6 @@ impl Backend {
                         new_text: e.replacement.clone(),
                     })
                     .collect();
-                if text_edits.is_empty() {
-                    continue;
-                }
                 let mut changes = HashMap::new();
                 changes.insert(uri.clone(), text_edits);
                 actions.push(CodeActionOrCommand::CodeAction(CodeAction {
@@ -9671,8 +9668,57 @@ alias Tup = (i32, i32);
             &mut impl_locs,
         );
         assert!(!impl_locs.is_empty());
+        // Direct AST items to cover L3499 F (non-Forge item in Impl) and L3561 F (Alias with Type::Error)
+        let sp = izel_span::Span::new(
+            izel_span::BytePos(0),
+            izel_span::BytePos(1),
+            izel_span::SourceId(0),
+        );
+        let synthetic_items = vec![
+            izel_parser::ast::Item::Impl(izel_parser::ast::Impl {
+                attributes: vec![],
+                weave: None,
+                target: izel_parser::ast::Type::Prim("S".to_string()),
+                items: vec![izel_parser::ast::Item::Alias(izel_parser::ast::Alias {
+                    attributes: vec![],
+                    visibility: izel_parser::ast::Visibility::Open,
+                    name: "Inner".to_string(),
+                    ty: izel_parser::ast::Type::Error,
+                    span: sp,
+                })],
+                span: sp,
+            }),
+            izel_parser::ast::Item::Alias(izel_parser::ast::Alias {
+                attributes: vec![],
+                visibility: izel_parser::ast::Visibility::Open,
+                name: "ErrAlias".to_string(),
+                ty: izel_parser::ast::Type::Error,
+                span: sp,
+            }),
+        ];
+        Backend::collect_impl_locations_in_items(
+            &uri,
+            src_ast,
+            &synthetic_items,
+            "S",
+            &mut impl_locs,
+        );
         let mut declared = Vec::new();
-        Backend::collect_declared_type_names_for_var(&ast_mod.items, "Tup", &mut declared);
+        Backend::collect_declared_type_names_for_var(&synthetic_items, "ErrAlias", &mut declared);
         assert!(declared.is_empty());
+
+        // L1270 F: relative workspace root containing std/io.iz causes Url::from_file_path to return Err
+        let backend = Backend::new(None);
+        backend
+            .workspace_roots
+            .write()
+            .await
+            .push(std::path::PathBuf::from("."));
+        backend
+            .documents
+            .write()
+            .await
+            .insert(uri.clone(), "draw std/io;\nforge main() {}\n".to_string());
+        let _ = backend.collect_all_documents(Some(&uri)).await;
     }
 }

@@ -755,6 +755,13 @@ mod tests {
         assert!(
             super::resolve_with_cache(&deps, &RegistryConfig::default(), &cache, true).is_err()
         );
+        // L131 F: offline=false on a missing registry cache entry
+        let mut rdeps = std::collections::HashMap::new();
+        rdeps.insert(
+            "missing_pkg".to_string(),
+            crate::manifest::Dependency::Version("1.0.0".to_string()),
+        );
+        let _ = super::resolve_with_cache(&rdeps, &RegistryConfig::default(), &cache, false);
         let _ = std::fs::remove_dir_all(&cache);
     }
 }

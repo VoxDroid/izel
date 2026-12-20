@@ -932,5 +932,32 @@ mod tests {
                 .add_edge(b_mid, b_dst, ControlFlow::Unconditional);
             assert!(CfgSimplifyPass.run(&mut body));
         }
+
+        // L36 F, L251 F, L255 F: merge b0 -> b1 where b1 has SwitchInt with duplicate targets and otherwise == target
+        {
+            let mut body = MirBody::new();
+            body.locals.push(LocalData {
+                ty: izel_typeck::type_system::Type::Prim(izel_typeck::type_system::PrimType::I64),
+                name: "c".to_string(),
+            });
+            let b0 = body.entry;
+            let b1 = body.blocks.add_node(BasicBlock {
+                instructions: vec![],
+                terminator: None,
+            });
+            let b2 = body.blocks.add_node(BasicBlock {
+                instructions: vec![],
+                terminator: Some(Terminator::Return(Some(Operand::Copy(Local(0))))),
+            });
+            body.blocks[b0].terminator = Some(Terminator::Goto(b1));
+            body.blocks[b1].terminator = Some(Terminator::SwitchInt(
+                Operand::Copy(Local(0)),
+                vec![(0, b2), (1, b2)],
+                b2,
+            ));
+            body.blocks.add_edge(b0, b1, ControlFlow::Unconditional);
+            body.blocks.add_edge(b1, b2, ControlFlow::Conditional(true));
+            assert!(CfgSimplifyPass.run(&mut body));
+        }
     }
 }

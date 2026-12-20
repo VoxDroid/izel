@@ -32,4 +32,7 @@ fn wave10_parser_rlib_edge_branches() {
         let t = lex(s);
         let _ = Parser::new(t, s.to_string()).parse_source_file();
     }
+    // L681 T: parse_type with leading whitespace trivia before `raw`
+    let raw_src = "  raw { 1 }";
+    let _ = Parser::new(lex(raw_src), raw_src.to_string()).parse_type();
 }

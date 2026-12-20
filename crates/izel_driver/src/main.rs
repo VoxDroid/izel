@@ -1213,8 +1213,15 @@ mod tests {
         let opts = SessionOptions::parse_from(["izelc"]);
         let session = Session::new(opts);
         emit_output(&session, "hello", None).unwrap();
+        emit_output(&session, "hello", Some("BANNER")).unwrap();
 
         let dir = std::env::temp_dir().join(format!("izel_w10_drv_{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let out_file = dir.join("emit.txt");
+        let opts_out = SessionOptions::parse_from(["izelc", "-o", out_file.to_str().unwrap()]);
+        let session_out = Session::new(opts_out);
+        emit_output(&session_out, "hello", None).unwrap();
+
         let bin_path = dir.join("sub").join("out.bin");
         restore_cached_artifact(&bin_path, b"#!/bin/sh\n", true).unwrap();
         assert!(bin_path.exists());

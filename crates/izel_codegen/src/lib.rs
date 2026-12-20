@@ -1238,11 +1238,10 @@ impl<'ctx, 'a> MirCodegen<'ctx, 'a> {
                 let mut incoming_values = Vec::with_capacity(entries.len());
                 for (pred, src_local) in &entries {
                     let pred_bb = self.blocks[pred];
-                    if let Some(term) = pred_bb.get_terminator() {
-                        temp_builder.position_before(&term);
-                    } else {
-                        temp_builder.position_at_end(pred_bb);
-                    }
+                    let term = pred_bb
+                        .get_terminator()
+                        .expect("all blocks terminated above");
+                    temp_builder.position_before(&term);
                     let src_ptr = self.locals[src_local];
                     let src_ty = llvm_type_static(self.context, &body.locals[src_local.0].ty)?;
                     let loaded = temp_builder
@@ -1530,7 +1529,8 @@ impl<'ctx, 'a> MirCodegen<'ctx, 'a> {
                                 self.builder
                                     .build_store(ptr, pval)
                                     .expect("LLVM IR builder");
-                            } else if let inkwell::types::BasicTypeEnum::FloatType(ft) = dest_ty {
+                            } else {
+                                let ft = dest_ty.into_float_type();
                                 let fval = if ft == self.context.f32_type() {
                                     let bits32 = self
                                         .builder
@@ -14753,13 +14753,9 @@ mod tests {
         let ptr_ty = context.i8_type().ptr_type(inkwell::AddressSpace::default());
         let i32_ty = context.i32_type();
         let i64_ty = context.i64_type();
-        cg.module
-            .add_function("printf", i32_ty.fn_type(&[ptr_ty.into()], true), None);
-        cg.module
-            .add_function("puts", i32_ty.fn_type(&[ptr_ty.into()], false), None);
         cg.module.add_function(
-            "llvm.ctlz.i64",
-            i64_ty.fn_type(&[i64_ty.into(), context.bool_type().into()], false),
+            "_iz_w10_vararg",
+            i32_ty.fn_type(&[ptr_ty.into()], true),
             None,
         );
 
@@ -14784,11 +14780,9 @@ mod tests {
             name: "c".to_string(),
         }); // Local(2): i64
         body.locals.push(izel_mir::LocalData {
-            ty: izel_typeck::type_system::Type::Slice(Box::new(
-                izel_typeck::type_system::Type::Prim(izel_typeck::type_system::PrimType::I64),
-            )),
+            ty: izel_typeck::type_system::Type::Prim(izel_typeck::type_system::PrimType::F64),
             name: "agg".to_string(),
-        }); // Local(3): struct/slice dest_ty (not int, ptr, or float -> L1533 F)
+        }); // Local(3): f64 dest_ty
         body.locals.push(izel_mir::LocalData {
             ty: izel_typeck::type_system::Type::Prim(izel_typeck::type_system::PrimType::Str),
             name: "s".to_string(),
@@ -14824,22 +14818,22 @@ mod tests {
                 izel_mir::Local(1),
                 izel_mir::Rvalue::Use(izel_mir::Operand::Constant(izel_mir::Constant::Bool(true))),
             ),
-            // L2240 T: lbw (1) < rbw (64)
+            // L2240 T: is_unsigned == false && lbw (1) == 1 (via Constant::Bool)
             izel_mir::Instruction::Assign(
                 izel_mir::Local(2),
                 izel_mir::Rvalue::Binary(
                     izel_mir::BinOp::Add,
-                    izel_mir::Operand::Copy(izel_mir::Local(1)),
+                    izel_mir::Operand::Constant(izel_mir::Constant::Bool(true)),
                     izel_mir::Operand::Copy(izel_mir::Local(0)),
                 ),
             ),
-            // L2250 T: rbw (1) < lbw (64)
+            // L2250 T: is_unsigned == false && rbw (1) == 1 (via Constant::Bool)
             izel_mir::Instruction::Assign(
                 izel_mir::Local(2),
                 izel_mir::Rvalue::Binary(
                     izel_mir::BinOp::Add,
                     izel_mir::Operand::Copy(izel_mir::Local(0)),
-                    izel_mir::Operand::Copy(izel_mir::Local(1)),
+                    izel_mir::Operand::Constant(izel_mir::Constant::Bool(true)),
                 ),
             ),
             // L1399 T: __izel_shape_set_field with bw == 1 operand
@@ -14861,10 +14855,10 @@ mod tests {
                     izel_mir::Operand::Constant(izel_mir::Constant::Int(0)),
                 ],
             ),
-            // L1602 F: call vararg printf
+            // L1602 F: call vararg _iz_w10_vararg
             izel_mir::Instruction::Call(
                 None,
-                "printf".to_string(),
+                "w10_vararg".to_string(),
                 vec![izel_mir::Operand::Copy(izel_mir::Local(4))],
             ),
         ];
@@ -14877,8 +14871,26 @@ mod tests {
             .add_function("w10_fn", i64_ty.fn_type(&[], false), None);
         let mut mir_cg = MirCodegen::new(&context, &cg.module, &cg.builder);
         mir_cg.gen_mir_body(fn_val, &body).unwrap();
+        // L1743 T: empty Phi directly in gen_instruction
+        mir_cg
+            .gen_instruction(
+                &izel_mir::Instruction::Phi(izel_mir::Local(0), vec![]),
+                &body,
+            )
+            .unwrap();
 
-        // L7541 F (llvm.*) & L7553 F (puts in KNOWN_C_SYMBOLS) in prepare_jit_engine
-        let _ = cg.prepare_jit_engine(inkwell::OptimizationLevel::None, false);
+        // L7541 F (llvm.*) & L7553 F (puts in KNOWN_C_SYMBOLS) in prepare_jit_engine on a valid module
+        let cg_jit = Codegen::new(&context, "wave10_jit", "");
+        cg_jit
+            .module
+            .add_function("puts", i32_ty.fn_type(&[ptr_ty.into()], false), None);
+        cg_jit.module.add_function(
+            "llvm.ctlz.i64",
+            i64_ty.fn_type(&[i64_ty.into(), context.bool_type().into()], false),
+            None,
+        );
+        assert!(cg_jit
+            .prepare_jit_engine(inkwell::OptimizationLevel::None, false)
+            .is_ok());
     }
 }

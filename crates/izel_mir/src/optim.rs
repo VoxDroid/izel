@@ -5074,8 +5074,8 @@ mod v0292_coverage_tests {
             });
             let b0 = body.entry;
             body.blocks[b0].instructions = vec![
-                Instruction::Assign(Local(1), Rvalue::Use(Operand::Copy(Local(0)))),
                 Instruction::Assign(Local(0), Rvalue::Use(Operand::Constant(Constant::Int(5)))),
+                Instruction::Assign(Local(1), Rvalue::Use(Operand::Copy(Local(0)))),
             ];
             body.blocks[b0].terminator = None;
             let _ = Sroa::run_changed(&mut body);

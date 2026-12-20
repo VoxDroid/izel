@@ -133,4 +133,43 @@ fn wave10_mir_rlib_optim_branches() {
         sr.blocks[sr.entry].terminator = Some(Terminator::Return(Some(Operand::Copy(Local(1)))));
         assert!(!SelfRecInline::run_for_name(&mut sr, "f"));
     }
+
+    // Licm::run_changed rlib split closure (L742, L769, L774): loop with mut ref + assign to mut_ref_taken local
+    {
+        let mut body = MirBody::new();
+        for _ in 0..4 {
+            body.locals.push(LocalData {
+                ty: Type::Prim(PrimType::I64),
+                name: String::new(),
+            });
+        }
+        let b_entry = body.entry;
+        let b_hdr = body.blocks.add_node(BasicBlock {
+            instructions: vec![
+                Instruction::Assign(Local(2), Rvalue::Ref(Local(1), true)),
+                Instruction::Assign(
+                    Local(1),
+                    Rvalue::Use(Operand::Constant(izel_mir::Constant::Int(7))),
+                ),
+            ],
+            terminator: None,
+        });
+        let b_exit = body.blocks.add_node(BasicBlock {
+            instructions: vec![],
+            terminator: Some(Terminator::Return(Some(Operand::Copy(Local(1))))),
+        });
+        body.blocks[b_entry].terminator = Some(Terminator::Goto(b_hdr));
+        body.blocks[b_hdr].terminator = Some(Terminator::SwitchInt(
+            Operand::Copy(Local(0)),
+            vec![(1, b_hdr)],
+            b_exit,
+        ));
+        body.blocks
+            .add_edge(b_entry, b_hdr, ControlFlow::Unconditional);
+        body.blocks
+            .add_edge(b_hdr, b_hdr, ControlFlow::Conditional(true));
+        body.blocks
+            .add_edge(b_hdr, b_exit, ControlFlow::Conditional(false));
+        let _ = Licm::run_changed(&mut body);
+    }
 }

@@ -55,22 +55,26 @@ forge main() -> i32 { 0 }
     .unwrap();
 
     let bin = env!("CARGO_BIN_EXE_izelc");
-    // L541 F: loaded module with quiet_logs = true (--emit-mir)
-    let _ = std::process::Command::new(bin)
+    // L541 F: loaded module with quiet_logs = true (--error-format json --emit mir)
+    let out1 = std::process::Command::new(bin)
         .arg(&src_draw)
-        .arg("--emit-mir")
-        .output();
-    // L584 F: --no-std with quiet_logs = true
-    let _ = std::process::Command::new(bin)
+        .args(["--error-format", "json", "--emit", "mir"])
+        .output()
+        .unwrap();
+    assert!(out1.status.success());
+    // L584 F & L587 F: --no-std and --check-effects with quiet_logs = true
+    let out2 = std::process::Command::new(bin)
         .arg(&src_simple)
-        .arg("--no-std")
-        .arg("--emit-mir")
-        .output();
-    // L587 F: --check-effects with quiet_logs = true
-    let _ = std::process::Command::new(bin)
-        .arg(&src_simple)
-        .arg("--check-effects")
-        .arg("--emit-mir")
-        .output();
+        .args([
+            "--no-std",
+            "--check-effects",
+            "--error-format",
+            "json",
+            "--emit",
+            "mir",
+        ])
+        .output()
+        .unwrap();
+    assert!(out2.status.success());
     let _ = std::fs::remove_dir_all(&dir);
 }

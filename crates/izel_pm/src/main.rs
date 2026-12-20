@@ -2752,8 +2752,9 @@ let y = bad
             }
         ));
 
-        // parse_bench_command: two positional filters -> L659 F (filter.is_none() == false)
+        // parse_bench_command: two positional filters & unknown short flag '-x' (L661 F)
         assert!(super::parse_bench_command(&["bench".into(), "foo".into(), "bar".into()]).is_err());
+        assert!(super::parse_bench_command(&["bench".into(), "-x".into()]).is_err());
 
         // remove_dependency_from_section: line starting with '[' not ending with ']' (L1074 F)
         let out = super::remove_dependency_from_section(
@@ -2767,11 +2768,25 @@ foo = "1.0"
         assert!(out.contains("[broken"));
         assert!(!out.contains("foo = "));
 
-        // add_dependency_to_manifest: bad package name (L1110 T) and bad version (L1114 T)
+        // add_dependency_to_manifest: bad package name (L1112 T), bad version (L1116 T), and valid (L1112 F, L1116 F)
         assert!(super::add_dependency_to_manifest("bad/pkg", None, false).is_err());
         assert!(super::add_dependency_to_manifest("ok_pkg", Some("bad=ver"), false).is_err());
+        let orig = std::env::current_dir().unwrap();
+        let tmp_pm = std::env::temp_dir().join(format!("izel_w10d_pm_{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&tmp_pm);
+        std::fs::create_dir_all(&tmp_pm).unwrap();
+        std::fs::write(
+            tmp_pm.join("Izel.toml"),
+            "[package]\nname = \"w10\"\nversion = \"0.1.0\"\n[dependencies]\n",
+        )
+        .unwrap();
+        std::env::set_current_dir(&tmp_pm).unwrap();
+        assert!(super::add_dependency_to_manifest("ok_pkg", Some("1.0.0"), false).is_ok());
+        std::env::set_current_dir(&orig).unwrap();
+        let _ = std::fs::remove_dir_all(&tmp_pm);
 
-        // build_izel_project: incremental=true && run_after_build=true (L1005 F)
+        // build_izel_project: incremental=true && run_after_build=true (L1007 F) and false (L1007 T)
         let _ = super::build_izel_project(false, None, true, true);
+        let _ = super::build_izel_project(false, None, true, false);
     }
 }

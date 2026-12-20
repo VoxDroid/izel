@@ -2018,7 +2018,8 @@ mod tests {
                 terminator: Some(Terminator::Return(None)),
             });
             body.blocks[b0].instructions = vec![
-                Instruction::Assign(Local(0), Rvalue::Use(Operand::Constant(Constant::Int(1)))),
+                Instruction::Assign(Local(1), Rvalue::Use(Operand::Constant(Constant::Int(1)))),
+                Instruction::Assign(Local(0), Rvalue::Use(Operand::Copy(Local(1)))),
                 Instruction::Call(Some(Local(2)), "noop".into(), vec![]),
             ];
             body.blocks[b0].terminator = Some(Terminator::Goto(b_mid));
