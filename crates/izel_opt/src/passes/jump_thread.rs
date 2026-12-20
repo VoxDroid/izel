@@ -2023,14 +2023,20 @@ mod tests {
                 Instruction::Call(Some(Local(2)), "noop".into(), vec![]),
             ];
             body.blocks[b0].terminator = Some(Terminator::Goto(b_mid));
+            let b_other = body.blocks.add_node(BasicBlock {
+                instructions: vec![],
+                terminator: Some(Terminator::Return(None)),
+            });
             body.blocks[b_mid].terminator = Some(Terminator::SwitchInt(
                 Operand::Copy(Local(0)),
                 vec![(1, b_end)],
-                b_end,
+                b_other,
             ));
             body.blocks.add_edge(b0, b_mid, ControlFlow::Unconditional);
             body.blocks
                 .add_edge(b_mid, b_end, ControlFlow::Conditional(true));
+            body.blocks
+                .add_edge(b_mid, b_other, ControlFlow::Conditional(false));
             let _ = JumpThreadPass.run(&mut body);
         }
     }

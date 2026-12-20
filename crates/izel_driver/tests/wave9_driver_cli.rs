@@ -55,26 +55,12 @@ forge main() -> i32 { 0 }
     .unwrap();
 
     let bin = env!("CARGO_BIN_EXE_izelc");
-    // L541 F: loaded module with quiet_logs = true (--error-format json --emit mir)
+    // L541 F, L584 F, L587 F: quiet_logs = true (--bench --bench-json) with drawn module, --no-std, --check-effects
     let out1 = std::process::Command::new(bin)
         .arg(&src_draw)
-        .args(["--error-format", "json", "--emit", "mir"])
+        .args(["--bench", "--bench-json", "--no-std", "--check-effects"])
         .output()
         .unwrap();
     assert!(out1.status.success());
-    // L584 F & L587 F: --no-std and --check-effects with quiet_logs = true
-    let out2 = std::process::Command::new(bin)
-        .arg(&src_simple)
-        .args([
-            "--no-std",
-            "--check-effects",
-            "--error-format",
-            "json",
-            "--emit",
-            "mir",
-        ])
-        .output()
-        .unwrap();
-    assert!(out2.status.success());
     let _ = std::fs::remove_dir_all(&dir);
 }

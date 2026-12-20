@@ -2706,18 +2706,17 @@ impl<'ctx, 'a> Codegen<'ctx, 'a> {
 
             if let (Some(ref dbg), Some((subprogram, line, col))) = (&self.debug_emitter, debug_ctx)
             {
-                if let Some(&entry_bb) = mir_codegen.blocks.get(&body.entry) {
-                    dbg.declare_locals(
-                        self.context,
-                        subprogram,
-                        line,
-                        col,
-                        f.params.len(),
-                        body,
-                        &mir_codegen.locals,
-                        entry_bb,
-                    );
-                }
+                let entry_bb = mir_codegen.blocks[&body.entry];
+                dbg.declare_locals(
+                    self.context,
+                    subprogram,
+                    line,
+                    col,
+                    f.params.len(),
+                    body,
+                    &mir_codegen.locals,
+                    entry_bb,
+                );
                 self.builder.unset_current_debug_location();
             }
         } else if f.body.is_some() {
@@ -14787,6 +14786,10 @@ mod tests {
             ty: izel_typeck::type_system::Type::Prim(izel_typeck::type_system::PrimType::Str),
             name: "s".to_string(),
         }); // Local(4): str/ptr
+        body.locals.push(izel_mir::LocalData {
+            ty: izel_typeck::type_system::Type::Prim(izel_typeck::type_system::PrimType::U32),
+            name: "u".to_string(),
+        }); // Local(5): u32 (bw != 1, is_unsigned_operand == true -> L1398 T)
 
         let b0 = body.entry;
         let b_noterm = body.blocks.add_node(izel_mir::BasicBlock {
@@ -14836,7 +14839,7 @@ mod tests {
                     izel_mir::Operand::Constant(izel_mir::Constant::Bool(true)),
                 ),
             ),
-            // L1399 T: __izel_shape_set_field with bw == 1 operand
+            // L1398 T: __izel_shape_set_field with bw == 1 operand and u32 unsigned operand
             izel_mir::Instruction::Call(
                 None,
                 "__izel_shape_set_field".to_string(),
@@ -14844,6 +14847,19 @@ mod tests {
                     izel_mir::Operand::Copy(izel_mir::Local(0)),
                     izel_mir::Operand::Constant(izel_mir::Constant::Int(0)),
                     izel_mir::Operand::Copy(izel_mir::Local(1)),
+                ],
+            ),
+            izel_mir::Instruction::Assign(
+                izel_mir::Local(5),
+                izel_mir::Rvalue::Use(izel_mir::Operand::Constant(izel_mir::Constant::Int(7))),
+            ),
+            izel_mir::Instruction::Call(
+                None,
+                "__izel_shape_set_field".to_string(),
+                vec![
+                    izel_mir::Operand::Copy(izel_mir::Local(0)),
+                    izel_mir::Operand::Constant(izel_mir::Constant::Int(0)),
+                    izel_mir::Operand::Copy(izel_mir::Local(5)),
                 ],
             ),
             // L1533 F: __izel_shape_get_field into non-int/non-ptr/non-float dest_ty
@@ -14877,6 +14893,22 @@ mod tests {
                 &izel_mir::Instruction::Phi(izel_mir::Local(0), vec![]),
                 &body,
             )
+            .unwrap();
+        // L2240 T/F & L2250 T/F: direct gen_bin_op_with_sign with i1/i32/i64 and is_unsigned=false
+        let b1 = context.bool_type().const_int(1, false).into();
+        let v32 = i32_ty.const_int(3, false).into();
+        let v64 = i64_ty.const_int(4, false).into();
+        mir_cg
+            .gen_bin_op_with_sign(izel_mir::BinOp::Add, b1, v64, false)
+            .unwrap();
+        mir_cg
+            .gen_bin_op_with_sign(izel_mir::BinOp::Add, v32, v64, false)
+            .unwrap();
+        mir_cg
+            .gen_bin_op_with_sign(izel_mir::BinOp::Add, v64, b1, false)
+            .unwrap();
+        mir_cg
+            .gen_bin_op_with_sign(izel_mir::BinOp::Add, v64, v32, false)
             .unwrap();
 
         // L7541 F (llvm.*) & L7553 F (puts in KNOWN_C_SYMBOLS) in prepare_jit_engine on a valid module

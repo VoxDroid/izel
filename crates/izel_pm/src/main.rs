@@ -2780,13 +2780,16 @@ foo = "1.0"
             "[package]\nname = \"w10\"\nversion = \"0.1.0\"\n[dependencies]\n",
         )
         .unwrap();
+        std::fs::create_dir_all(tmp_pm.join("src")).unwrap();
+        std::fs::write(tmp_pm.join("src/main.iz"), "forge main() -> i32 { 0 }\n").unwrap();
         std::env::set_current_dir(&tmp_pm).unwrap();
         assert!(super::add_dependency_to_manifest("ok_pkg", Some("1.0.0"), false).is_ok());
-        std::env::set_current_dir(&orig).unwrap();
-        let _ = std::fs::remove_dir_all(&tmp_pm);
-
-        // build_izel_project: incremental=true && run_after_build=true (L1007 F) and false (L1007 T)
+        assert!(super::add_dependency_to_manifest("ok_dev", None, true).is_ok());
+        unsafe { std::env::set_var("IZEL_PM_DRY_RUN", "1") };
         let _ = super::build_izel_project(false, None, true, true);
         let _ = super::build_izel_project(false, None, true, false);
+        unsafe { std::env::remove_var("IZEL_PM_DRY_RUN") };
+        std::env::set_current_dir(&orig).unwrap();
+        let _ = std::fs::remove_dir_all(&tmp_pm);
     }
 }

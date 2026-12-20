@@ -145,6 +145,10 @@ fn wave10_mir_rlib_optim_branches() {
         }
         let b_entry = body.entry;
         let b_hdr = body.blocks.add_node(BasicBlock {
+            instructions: vec![],
+            terminator: None,
+        });
+        let b_body = body.blocks.add_node(BasicBlock {
             instructions: vec![
                 Instruction::Assign(Local(2), Rvalue::Ref(Local(1), true)),
                 Instruction::Assign(
@@ -152,7 +156,7 @@ fn wave10_mir_rlib_optim_branches() {
                     Rvalue::Use(Operand::Constant(izel_mir::Constant::Int(7))),
                 ),
             ],
-            terminator: None,
+            terminator: Some(Terminator::Goto(b_hdr)),
         });
         let b_exit = body.blocks.add_node(BasicBlock {
             instructions: vec![],
@@ -161,13 +165,15 @@ fn wave10_mir_rlib_optim_branches() {
         body.blocks[b_entry].terminator = Some(Terminator::Goto(b_hdr));
         body.blocks[b_hdr].terminator = Some(Terminator::SwitchInt(
             Operand::Copy(Local(0)),
-            vec![(1, b_hdr)],
+            vec![(1, b_body)],
             b_exit,
         ));
         body.blocks
             .add_edge(b_entry, b_hdr, ControlFlow::Unconditional);
         body.blocks
-            .add_edge(b_hdr, b_hdr, ControlFlow::Conditional(true));
+            .add_edge(b_hdr, b_body, ControlFlow::Conditional(true));
+        body.blocks
+            .add_edge(b_body, b_hdr, ControlFlow::Unconditional);
         body.blocks
             .add_edge(b_hdr, b_exit, ControlFlow::Conditional(false));
         let _ = Licm::run_changed(&mut body);

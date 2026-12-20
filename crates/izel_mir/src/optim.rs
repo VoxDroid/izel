@@ -5079,6 +5079,22 @@ mod v0292_coverage_tests {
             ];
             body.blocks[b0].terminator = None;
             let _ = Sroa::run_changed(&mut body);
+
+            // L1009 F: same block, src defined AFTER dst (sb == db && !(si < di))
+            let mut body2 = MirBody::new();
+            for _ in 0..2 {
+                body2.locals.push(LocalData {
+                    ty: Type::Prim(PrimType::I64),
+                    name: String::new(),
+                });
+            }
+            let e = body2.entry;
+            body2.blocks[e].instructions = vec![
+                Instruction::Assign(Local(1), Rvalue::Use(Operand::Copy(Local(0)))),
+                Instruction::Assign(Local(0), Rvalue::Use(Operand::Constant(Constant::Int(5)))),
+            ];
+            body2.blocks[e].terminator = Some(Terminator::Return(Some(Operand::Copy(Local(1)))));
+            let _ = Sroa::run_changed(&mut body2);
         }
     }
 }

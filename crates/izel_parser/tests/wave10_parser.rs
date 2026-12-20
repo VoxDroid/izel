@@ -23,7 +23,7 @@ fn wave10_parser_rlib_edge_branches() {
     let _ = Parser::new(toks, "1 + 2".to_string()).parse_source_file();
 
     let srcs = [
-        "enum E { 123 }",
+        "tide E { 123 }",
         "forge f(x:  raw { 1 }) !pure {}",
         "dual 123 {}",
         "dual shape 456 {}",
