@@ -6136,5 +6136,44 @@ weave W Extra {}";
             Lowerer::new("i32").lower_type(&ty_gen_only),
             ast::Type::Prim("Error".to_string())
         );
+
+        let dummy_span = izel_span::Span::new(
+            izel_span::BytePos(0),
+            izel_span::BytePos(2),
+            izel_span::SourceId(0),
+        );
+        // L791: PointerType with AmpersandTilde token
+        let ptr_amp_tilde = SyntaxNode::new(
+            NodeKind::PointerType,
+            vec![
+                SyntaxElement::Token(Token::new(TokenKind::AmpersandTilde, dummy_span)),
+                SyntaxElement::Node(SyntaxNode::new(NodeKind::Type, vec![])),
+            ],
+        );
+        assert!(matches!(
+            Lowerer::new("&~").lower_type(&ptr_amp_tilde),
+            ast::Type::Pointer(_, true)
+        ));
+
+        // L863/L865/L868/L871: UnaryExpr with Bang (cascade) and non-Bang (error)
+        let unary_bang = SyntaxNode::new(
+            NodeKind::UnaryExpr,
+            vec![
+                SyntaxElement::Token(Token::new(TokenKind::Bang, dummy_span)),
+                SyntaxElement::Node(SyntaxNode::new(NodeKind::Type, vec![])),
+            ],
+        );
+        assert!(matches!(
+            Lowerer::new("!").lower_type(&unary_bang),
+            ast::Type::Cascade(_)
+        ));
+        let unary_minus = SyntaxNode::new(
+            NodeKind::UnaryExpr,
+            vec![
+                SyntaxElement::Token(Token::new(TokenKind::Minus, dummy_span)),
+                SyntaxElement::Node(SyntaxNode::new(NodeKind::Type, vec![])),
+            ],
+        );
+        assert_eq!(Lowerer::new("-").lower_type(&unary_minus), ast::Type::Error);
     }
 }

@@ -210,11 +210,22 @@ mod v0291_tests {
 
     #[test]
     fn test_w11d_algebraic_oob_local_operand_int_info() {
-        let body = MirBody::new();
+        let mut body = MirBody::new();
         assert!(AlgebraicSimplifyPass::operand_int_info(
             &Operand::Copy(izel_mir::Local(999)),
             &body.locals
         )
         .is_none());
+        body.locals.push(izel_mir::LocalData {
+            name: "x".to_string(),
+            ty: izel_typeck::type_system::Type::Prim(izel_typeck::type_system::PrimType::I32),
+        });
+        assert_eq!(
+            AlgebraicSimplifyPass::operand_int_info(
+                &Operand::Copy(izel_mir::Local(0)),
+                &body.locals
+            ),
+            Some((32, false))
+        );
     }
 }

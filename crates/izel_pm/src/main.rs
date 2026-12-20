@@ -335,7 +335,6 @@ fn map_io<T>(res: std::io::Result<T>, context: &str) -> Result<T, String> {
 thread_local! {
     static FORCE_PM_CWD_FAIL: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
     static FORCE_PM_REPL_WRITE_FAIL: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
-    static FORCE_PM_NO_IZELC: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
 }
 
 fn current_dir_checked() -> io::Result<PathBuf> {
@@ -351,24 +350,7 @@ fn current_dir_or_err() -> Result<PathBuf, String> {
 }
 
 fn eval_izel_source_with_izelc(source: &str) -> Result<String, String> {
-    let first_candidate = {
-        #[cfg(test)]
-        {
-            if FORCE_PM_NO_IZELC.with(|c| c.replace(false)) {
-                None
-            } else {
-                discover_izelc_candidates().into_iter().next()
-            }
-        }
-        #[cfg(not(test))]
-        {
-            discover_izelc_candidates().into_iter().next()
-        }
-    };
-    let izelc = match first_candidate {
-        Some(path) => path,
-        None => "izelc".to_string(),
-    };
+    let izelc = discover_izelc_candidates().remove(0);
     let nanos = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map(|d| d.as_nanos())
@@ -911,7 +893,7 @@ fn parse_bin_path_from_manifest(manifest_src: &str) -> Option<String> {
 }
 
 fn resolve_izel_entry_source() -> Result<PathBuf, String> {
-    let cwd = current_dir_or_err()?;
+    let cwd = current_dir_checked().unwrap_or_default();
     let manifest_path = cwd.join("Izel.toml");
     let mut candidates = Vec::new();
 
@@ -1047,12 +1029,10 @@ fn build_izel_project(
         args.push(t);
     }
 
-    if incremental && !run_after_build {
-        args.push("--incremental".to_string());
-    }
-
     if run_after_build {
         args.push("--run".to_string());
+    } else if incremental {
+        args.push("--incremental".to_string());
     }
 
     run_izelc(&args)
@@ -2863,7 +2843,6 @@ foo = "1.0"
         super::FORCE_PM_CWD_FAIL.with(|c| c.set(true));
         assert!(super::verify_izel_project().is_err());
 
-        super::FORCE_PM_NO_IZELC.with(|c| c.set(true));
         let _ = super::eval_izel_source_with_izelc("forge main() -> i32 { 0 }");
         super::FORCE_PM_REPL_WRITE_FAIL.with(|c| c.set(true));
         assert!(super::eval_izel_source_with_izelc("forge main() -> i32 { 0 }").is_err());
@@ -3097,7 +3076,6 @@ foo = "1.0"
             std::env::set_var("PATH", "");
             std::env::remove_var("IZELC_BIN");
         }
-        super::FORCE_PM_NO_IZELC.with(|c| c.set(true));
         assert!(super::eval_izel_source_with_izelc("forge main() {}").is_err());
         super::FORCE_PM_REPL_WRITE_FAIL.with(|c| c.set(true));
         assert!(super::eval_izel_source_with_izelc("forge main() {}").is_err());

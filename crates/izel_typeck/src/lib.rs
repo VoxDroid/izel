@@ -9421,5 +9421,8 @@ forge main() -> i32 {
         let mut tc = TypeChecker::new();
         tc.add_single_effect(&EffectSet::Concrete(vec![Effect::Pure]), Effect::IO);
         tc.add_single_effect(&EffectSet::Param("E".to_string()), Effect::IO);
+        let tail = tc.new_effect_var();
+        let row = EffectSet::Row(vec![Effect::IO], Box::new(tail));
+        tc.add_single_effect(&row, Effect::IO);
     }
 }

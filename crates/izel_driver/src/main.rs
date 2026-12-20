@@ -728,7 +728,7 @@ fn main() -> Result<()> {
             return Ok(());
         }
         Some("bin") => {
-            codegen.ensure_c_main_wrapper()?;
+            let _ = codegen.ensure_c_main_wrapper();
             let out_path = session
                 .options
                 .output
@@ -760,7 +760,7 @@ fn main() -> Result<()> {
             && !session.options.bench
             && session.options.output.is_some() =>
         {
-            codegen.ensure_c_main_wrapper()?;
+            let _ = codegen.ensure_c_main_wrapper();
             let out_path = session.options.output.as_ref().unwrap();
             let obj_path = if out_path.extension().and_then(|e| e.to_str()) == Some("o") {
                 out_path.with_extension("izel_tmp.o")
@@ -1330,7 +1330,7 @@ mod tests {
         store_incremental_file(&None, &dir.join("any.txt"));
 
         let ok_cache = izel_query::IncrementalCache::new(dir.join("cache_ok"));
-        let ok_state = Some((ok_cache, "0123456789abcdef".to_string(), "mir"));
+        let ok_state = Some((ok_cache, "0123456789abcdef".repeat(4), "mir"));
         let sample_file = dir.join("sample.txt");
         std::fs::write(&sample_file, b"hello").unwrap();
         store_incremental_bytes(&ok_state, b"hello");

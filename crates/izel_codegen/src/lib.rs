@@ -15188,13 +15188,38 @@ mod tests {
             name: "u".to_string(),
             ty: izel_typeck::type_system::Type::Prim(izel_typeck::type_system::PrimType::U64),
         });
+        body.locals.push(izel_mir::LocalData {
+            name: "s".to_string(),
+            ty: izel_typeck::type_system::Type::Prim(izel_typeck::type_system::PrimType::I64),
+        });
         let l0 = izel_mir::Local(0);
         let l1 = izel_mir::Local(1);
+        let l2 = izel_mir::Local(2);
         let bb = body.blocks.add_node(izel_mir::BasicBlock {
             instructions: vec![
                 izel_mir::Instruction::Assign(
                     l1,
                     izel_mir::Rvalue::Use(izel_mir::Operand::Constant(izel_mir::Constant::Int(2))),
+                ),
+                izel_mir::Instruction::Assign(
+                    l2,
+                    izel_mir::Rvalue::Use(izel_mir::Operand::Constant(izel_mir::Constant::Int(3))),
+                ),
+                izel_mir::Instruction::Assign(
+                    l2,
+                    izel_mir::Rvalue::Binary(
+                        izel_mir::BinOp::Add,
+                        izel_mir::Operand::Constant(izel_mir::Constant::Int(1)),
+                        izel_mir::Operand::Copy(l2),
+                    ),
+                ),
+                izel_mir::Instruction::Assign(
+                    l2,
+                    izel_mir::Rvalue::Binary(
+                        izel_mir::BinOp::Add,
+                        izel_mir::Operand::Constant(izel_mir::Constant::Int(1)),
+                        izel_mir::Operand::Constant(izel_mir::Constant::Int(2)),
+                    ),
                 ),
                 izel_mir::Instruction::Assign(
                     l0,

@@ -344,8 +344,24 @@ pub fn verify_project_lockfile(
     let manifest_raw = fs::read_to_string(&manifest_path)
         .map_err(|e| format!("failed to read Izel.toml: {}", e))?;
     let manifest = parse_manifest(&manifest_raw)?;
+    verify_project_lockfile_with_manifest(
+        project_root,
+        &manifest,
+        &lock_path,
+        cache_dir,
+        require_lockfile,
+    )
+}
+
+pub fn verify_project_lockfile_with_manifest(
+    project_root: &Path,
+    manifest: &Manifest,
+    lock_path: &Path,
+    cache_dir: Option<&Path>,
+    require_lockfile: bool,
+) -> Result<LockfileVerificationReport, String> {
     let lock_content =
-        fs::read_to_string(&lock_path).map_err(|e| format!("failed to read Izel.lock: {}", e))?;
+        fs::read_to_string(lock_path).map_err(|e| format!("failed to read Izel.lock: {}", e))?;
     let lock = parse_lockfile(&lock_content)?;
     if require_lockfile && lock.version < 2 {
         return Err(format!(
@@ -1421,18 +1437,32 @@ izel_http = { git = "https://github.com/VoxDroid/izel-http.git", tag = "v0.2.0" 
         std::fs::write(base.join("Izel.lock"), &lock_miss).unwrap();
         assert!(verify_project_lockfile(&base, None, true).is_err());
 
-        // L419: verify_project_lockfile extract_path_dep_or_err? Err on Dependency::Path with bad spec
-        std::fs::write(
-            base.join("Izel.toml"),
-            "[package]\nname = \"app\"\nversion = \"0.1.0\"\n[dependencies]\nbadp = \"{ path = }\"\n",
-        )
-        .unwrap();
+        // L419: verify_project_lockfile_with_manifest extract_path_dep_or_err? Err on Dependency::Path with bad spec
+        let mut bad_manifest =
+            crate::parse_manifest("[package]\nname = \"app\"\nversion = \"0.1.0\"\n").unwrap();
+        bad_manifest.dependencies.insert(
+            "badp".to_string(),
+            crate::Dependency::Path("{ path = }".to_string()),
+        );
+        let root_hash_badp = crate::sha256::sha256_directory(&base).unwrap();
         let lock_badp = format!(
-            "{}\n[[package]]\nname = \"badp\"\nversion = \"0.1.0\"\nsource = \"path+sub\"\nchecksum = \"sha256:0000000000000000000000000000000000000000000000000000000000000000\"\n",
-            valid_text
+            "version = 2\n\n[[package]]\nname = \"app\"\nversion = \"0.1.0\"\nsource = \"path+.\"\nchecksum = \"{}\"\n\n[[package]]\nname = \"badp\"\nversion = \"0.1.0\"\nsource = \"path+sub\"\nchecksum = \"sha256:0000000000000000000000000000000000000000000000000000000000000000\"\n",
+            root_hash_badp
         );
         std::fs::write(base.join("Izel.lock"), &lock_badp).unwrap();
-        assert!(verify_project_lockfile(&base, None, true).is_err());
+        let err_badp = super::verify_project_lockfile_with_manifest(
+            &base,
+            &bad_manifest,
+            &base.join("Izel.lock"),
+            None,
+            true,
+        )
+        .unwrap_err();
+        assert!(
+            err_badp.contains("invalid path dependency"),
+            "got: {}",
+            err_badp
+        );
 
         let _ = std::fs::remove_dir_all(&base);
         let _ = std::fs::remove_dir_all(&cache);

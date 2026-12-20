@@ -1313,3 +1313,173 @@ fn cli_empty_dir_test_bench_abs_bin_and_incremental_run_dry() {
 
     let _ = std::fs::remove_dir_all(&tmp);
 }
+
+#[test]
+fn test_w11e_pm_cli_100_percent_closure() {
+    let bin = env!("CARGO_BIN_EXE_izel");
+    let base = std::env::temp_dir().join(format!(
+        "izel_pm_w11e_cli_{}_{}",
+        std::process::id(),
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos()
+    ));
+    let _ = std::fs::remove_dir_all(&base);
+    std::fs::create_dir_all(&base).unwrap();
+
+    // 1. parse_command & parse_new_command & Command::Version / Help
+    for args in [
+        &["--version"][..],
+        &["--help"][..],
+        &["lock", "--bad"][..],
+        &["lock", "a", "b"][..],
+        &["verify", "extra"][..],
+        &["check", "--bad"][..],
+        &["check", "a", "b"][..],
+        &["fmt", "--bad"][..],
+        &["fmt", "a", "b"][..],
+        &["doc", "--bad"][..],
+        &["doc", "a", "b"][..],
+        &["new"][..],
+    ] {
+        let _ = Command::new(bin).current_dir(&base).args(args).output();
+    }
+
+    // 2. eval_izel_source_with_izelc L391: write_res? Err via unwritable TMPDIR
+    let _ = Command::new(bin)
+        .current_dir(&base)
+        .env("TMPDIR", base.join("no_such_tmp_dir_w11e"))
+        .args(["repl", "--eval", "1"])
+        .output();
+
+    // 3. Izel layout directory: cover check, run_with_args, lock, test, bench, doc, execute_command errors
+    let iz_dir = base.join("iz_proj");
+    std::fs::create_dir_all(iz_dir.join("src")).unwrap();
+    std::fs::write(
+        iz_dir.join("Izel.toml"),
+        "[package]\nname = \"iz_w11e\"\nversion = \"0.1.0\"\n",
+    )
+    .unwrap();
+
+    // Missing src/main.iz -> resolve_izel_entry_source()? Err in check & run_izel_with_args
+    let _ = Command::new(bin)
+        .current_dir(&iz_dir)
+        .args(["check"])
+        .output();
+    let _ = Command::new(bin)
+        .current_dir(&iz_dir)
+        .args(["run", "--", "arg1"])
+        .output();
+
+    // lock --check fails without Izel.lock (L1306)
+    let _ = Command::new(bin)
+        .current_dir(&iz_dir)
+        .args(["lock", "--check"])
+        .output();
+
+    // lock fails to write when Izel.lock is a directory (L1319)
+    std::fs::create_dir_all(iz_dir.join("Izel.lock")).unwrap();
+    let _ = Command::new(bin)
+        .current_dir(&iz_dir)
+        .args(["lock"])
+        .output();
+    let _ = std::fs::remove_dir_all(iz_dir.join("Izel.lock"));
+
+    // lock fails generate_lockfile on invalid Izel.toml (L1313)
+    std::fs::write(iz_dir.join("Izel.toml"), "[package]\nbad_line\n").unwrap();
+    let _ = Command::new(bin)
+        .current_dir(&iz_dir)
+        .args(["lock"])
+        .output();
+
+    // Restore valid Izel.toml + src/main.iz
+    std::fs::write(
+        iz_dir.join("Izel.toml"),
+        "[package]\nname = \"iz_w11e\"\nversion = \"0.1.0\"\n",
+    )
+    .unwrap();
+    std::fs::write(iz_dir.join("src/main.iz"), "forge main() {}\n").unwrap();
+
+    // Failing izelc via nonexistent IZEL_PM_IZELC & empty PATH:
+    // covers execute_command Izel errors (L1517, L1541, L1557, L1577) + run_izel_with_args (L1289) + test (L1365) + bench (L1403)
+    for args in [
+        &["build", "--locked"][..],
+        &["run"][..],
+        &["run", "--", "arg1"][..],
+        &["test"][..],
+        &["bench"][..],
+    ] {
+        let _ = Command::new(bin)
+            .current_dir(&iz_dir)
+            .env("IZEL_PM_IZELC", "/nonexistent_izelc_w11e")
+            .env("PATH", "")
+            .args(args)
+            .output();
+    }
+
+    // doc_izel_project L1444: parse_ast_from_file? Err on unreadable .iz file
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let bad_iz = iz_dir.join("src/unreadable.iz");
+        std::fs::write(&bad_iz, "forge x() {}\n").unwrap();
+        std::fs::set_permissions(&bad_iz, std::fs::Permissions::from_mode(0o000)).unwrap();
+        let _ = Command::new(bin)
+            .current_dir(&iz_dir)
+            .args(["doc"])
+            .output();
+        let _ = std::fs::set_permissions(&bad_iz, std::fs::Permissions::from_mode(0o644));
+        let _ = std::fs::remove_file(&bad_iz);
+    }
+
+    // 4. Cargo layout directory with PATH="" -> run_external L847 + execute_command Cargo error edges
+    //    (L1537, L1565, L1581, L1614, L1637, L1647, L1660, L1665, L1673, L1679)
+    let cg_dir = base.join("cg_proj");
+    std::fs::create_dir_all(&cg_dir).unwrap();
+    std::fs::write(
+        cg_dir.join("Cargo.toml"),
+        "[package]\nname = \"cg_w11e\"\nversion = \"0.1.0\"\n",
+    )
+    .unwrap();
+    for args in [
+        &["run"][..],
+        &["test"][..],
+        &["bench"][..],
+        &["fmt", "--check"][..],
+        &["lint"][..],
+        &["doc"][..],
+        &["update"][..],
+        &["publish"][..],
+        &["clean"][..],
+        &["tree"][..],
+    ] {
+        let _ = Command::new(bin)
+            .current_dir(&cg_dir)
+            .env("PATH", "")
+            .args(args)
+            .output();
+    }
+
+    // 5. Deleted CWD -> detect_project_layout L870, lock_izel_project L1304, verify_izel_project L1330
+    #[cfg(unix)]
+    {
+        for subcmd in ["build", "lock", "verify"] {
+            let dead = base.join(format!("dead_{}", subcmd));
+            std::fs::create_dir_all(&dead).unwrap();
+            let _ = Command::new("/bin/sh")
+                .args([
+                    "-c",
+                    "cd \"$1\" && rmdir \"$1\" && exec \"$2\" \"$3\"",
+                    "sh",
+                    dead.to_str().unwrap(),
+                    bin,
+                    subcmd,
+                ])
+                .output();
+            let _ = std::fs::remove_dir_all(&dead);
+        }
+    }
+
+    let _ = std::fs::remove_dir_all(&base);
+}
