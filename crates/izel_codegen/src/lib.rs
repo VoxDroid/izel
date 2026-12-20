@@ -15174,4 +15174,57 @@ mod tests {
         assert_eq!(outcomes.len(), 1);
         assert!(!outcomes[0].passed);
     }
+
+    #[test]
+    fn test_w11d_binop_rhs_unsigned_operand() {
+        let context = Context::create();
+        let mut cg = Codegen::new(&context, "w11d_rhs_u64", "");
+        let mut body = izel_mir::MirBody::new();
+        body.locals.push(izel_mir::LocalData {
+            name: "ret".to_string(),
+            ty: izel_typeck::type_system::Type::Prim(izel_typeck::type_system::PrimType::U64),
+        });
+        body.locals.push(izel_mir::LocalData {
+            name: "u".to_string(),
+            ty: izel_typeck::type_system::Type::Prim(izel_typeck::type_system::PrimType::U64),
+        });
+        let l0 = izel_mir::Local(0);
+        let l1 = izel_mir::Local(1);
+        let bb = body.blocks.add_node(izel_mir::BasicBlock {
+            instructions: vec![
+                izel_mir::Instruction::Assign(
+                    l1,
+                    izel_mir::Rvalue::Use(izel_mir::Operand::Constant(izel_mir::Constant::Int(2))),
+                ),
+                izel_mir::Instruction::Assign(
+                    l0,
+                    izel_mir::Rvalue::Binary(
+                        izel_mir::BinOp::Div,
+                        izel_mir::Operand::Constant(izel_mir::Constant::Int(10)),
+                        izel_mir::Operand::Copy(l1),
+                    ),
+                ),
+            ],
+            terminator: Some(izel_mir::Terminator::Return(Some(izel_mir::Operand::Copy(
+                l0,
+            )))),
+        });
+        body.entry = bb;
+        let f = HirItem::Forge(Box::new(HirForge {
+            name: "rhs_u64".to_string(),
+            name_span: izel_span::Span::dummy(),
+            def_id: DefId(9911),
+            attributes: vec![],
+            params: vec![],
+            ret_type: izel_typeck::type_system::Type::Prim(izel_typeck::type_system::PrimType::U64),
+            requires: vec![],
+            ensures: vec![],
+            body: None,
+            span: izel_span::Span::dummy(),
+        }));
+        let mut mir_map = HashMap::new();
+        mir_map.insert(DefId(9911), body);
+        cg.gen_module(&HirModule { items: vec![f] }, &mir_map)
+            .unwrap();
+    }
 }

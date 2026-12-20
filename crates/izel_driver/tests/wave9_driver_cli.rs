@@ -235,3 +235,89 @@ forge main() -> i32 { izel_definitely_undef_sym_w11(); 0 }
 
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn test_w11d_main_error_edges_bin_out_bench_test() {
+    let dir = std::env::temp_dir().join(format!(
+        "izel_drv_cli_w11d_{}",
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos()
+    ));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+
+    // L731 (--emit bin) & L763 (-o out) without main -> ensure_c_main_wrapper()? Err
+    let no_main = dir.join("no_main.iz");
+    std::fs::write(&no_main, "forge helper() -> i64 { 1 }\n").unwrap();
+    let out1 = std::process::Command::new(env!("CARGO_BIN_EXE_izelc"))
+        .args([
+            no_main.to_str().unwrap(),
+            "--emit",
+            "bin",
+            "-o",
+            dir.join("b1").to_str().unwrap(),
+        ])
+        .output()
+        .unwrap();
+    assert!(!out1.status.success());
+
+    let out2 = std::process::Command::new(env!("CARGO_BIN_EXE_izelc"))
+        .args([
+            no_main.to_str().unwrap(),
+            "-o",
+            dir.join("b2").to_str().unwrap(),
+        ])
+        .output()
+        .unwrap();
+    assert!(!out2.status.success());
+
+    // L827 (--bench) & L929 (--test) with invalid --target and undefined extern
+    let bench_test = dir.join("bt.iz");
+    std::fs::write(
+        &bench_test,
+        "@test\nforge t_ok() {}\n@bench\nforge b_ok() {}\nforge main() {}\n",
+    )
+    .unwrap();
+    let _ = std::process::Command::new(env!("CARGO_BIN_EXE_izelc"))
+        .args([
+            bench_test.to_str().unwrap(),
+            "--bench",
+            "--target",
+            "bogus-unknown-triple",
+        ])
+        .output()
+        .unwrap();
+    let _ = std::process::Command::new(env!("CARGO_BIN_EXE_izelc"))
+        .args([
+            bench_test.to_str().unwrap(),
+            "--test",
+            "--target",
+            "bogus-unknown-triple",
+        ])
+        .output()
+        .unwrap();
+
+    let ext_bt = dir.join("ext_bt.iz");
+    std::fs::write(
+        &ext_bt,
+        concat!(
+            "bridge \"C\" { forge __izel_nonexistent_w11d_sym() -> i64; }\n",
+            "@test\nforge t_ext() { let _ = __izel_nonexistent_w11d_sym(); }\n",
+            "@bench\nforge b_ext() { let _ = __izel_nonexistent_w11d_sym(); }\n",
+            "forge main() {}\n"
+        ),
+    )
+    .unwrap();
+    let _ = std::process::Command::new(env!("CARGO_BIN_EXE_izelc"))
+        .args([ext_bt.to_str().unwrap(), "--bench"])
+        .output()
+        .unwrap();
+    let _ = std::process::Command::new(env!("CARGO_BIN_EXE_izelc"))
+        .args([ext_bt.to_str().unwrap(), "--test"])
+        .output()
+        .unwrap();
+
+    let _ = std::fs::remove_dir_all(&dir);
+}

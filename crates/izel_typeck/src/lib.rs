@@ -9415,4 +9415,11 @@ forge main() -> i32 {
         tc.check_ast(&ast_mod);
         assert!(tc.diagnostics.is_empty(), "diags: {:?}", tc.diagnostics);
     }
+
+    #[test]
+    fn test_w11d_add_single_effect_concrete_and_param() {
+        let mut tc = TypeChecker::new();
+        tc.add_single_effect(&EffectSet::Concrete(vec![Effect::Pure]), Effect::IO);
+        tc.add_single_effect(&EffectSet::Param("E".to_string()), Effect::IO);
+    }
 }

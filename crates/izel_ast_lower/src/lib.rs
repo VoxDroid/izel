@@ -6107,4 +6107,34 @@ weave W Extra {}";
         let ty_path = SyntaxNode::new(NodeKind::Type, vec![SyntaxElement::Node(path_node)]);
         let _ = Lowerer::new("a::b").lower_type(&ty_path);
     }
+
+    #[test]
+    fn test_w11d_lower_type_unexpected_child_and_generic_only() {
+        let err_child = SyntaxNode::new(NodeKind::Error, vec![]);
+        let ty_with_err = SyntaxNode::new(NodeKind::Type, vec![SyntaxElement::Node(err_child)]);
+        assert_eq!(
+            Lowerer::new("").lower_type(&ty_with_err),
+            ast::Type::Prim("Error".to_string())
+        );
+
+        let gen_args = SyntaxNode::new(
+            NodeKind::GenericArgs,
+            vec![SyntaxElement::Node(SyntaxNode::new(
+                NodeKind::Type,
+                vec![SyntaxElement::Token(Token::new(
+                    TokenKind::Ident,
+                    izel_span::Span::new(
+                        izel_span::BytePos(0),
+                        izel_span::BytePos(3),
+                        izel_span::SourceId(0),
+                    ),
+                ))],
+            ))],
+        );
+        let ty_gen_only = SyntaxNode::new(NodeKind::Type, vec![SyntaxElement::Node(gen_args)]);
+        assert_eq!(
+            Lowerer::new("i32").lower_type(&ty_gen_only),
+            ast::Type::Prim("Error".to_string())
+        );
+    }
 }

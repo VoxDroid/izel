@@ -2775,4 +2775,26 @@ mod v0292_coverage_tests {
             let _ = p.parse_source_file();
         }
     }
+
+    #[test]
+    fn test_w11d_bridge_and_enum_variants() {
+        for src in [
+            r#"bridge "C" { forge ext_fn(x: i32) -> i32; }"#,
+            r#"bridge { forge ext_fn2(); }"#,
+            r#"form Shape { Circle { radius: f64 }, Point(f64, f64), 123, }"#,
+        ] {
+            let mut lexer = izel_lexer::Lexer::new(src, izel_span::SourceId(0));
+            let mut tokens = Vec::new();
+            loop {
+                let tok = lexer.next_token();
+                let eof = tok.kind == TokenKind::Eof;
+                tokens.push(tok);
+                if eof {
+                    break;
+                }
+            }
+            let mut p = Parser::new(tokens, src.to_string());
+            let _ = p.parse_source_file();
+        }
+    }
 }

@@ -1700,6 +1700,7 @@ fn remap_inlined_instruction(
 }
 
 #[cfg(test)]
+#[cfg_attr(coverage_nightly, coverage(off))]
 mod v0292_coverage_tests {
     use super::*;
     use crate::{

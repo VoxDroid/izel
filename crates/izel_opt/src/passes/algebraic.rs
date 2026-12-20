@@ -207,4 +207,14 @@ mod v0291_tests {
         )
         .is_none());
     }
+
+    #[test]
+    fn test_w11d_algebraic_oob_local_operand_int_info() {
+        let body = MirBody::new();
+        assert!(AlgebraicSimplifyPass::operand_int_info(
+            &Operand::Copy(izel_mir::Local(999)),
+            &body.locals
+        )
+        .is_none());
+    }
 }

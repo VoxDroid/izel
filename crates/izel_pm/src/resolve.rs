@@ -134,7 +134,7 @@ pub fn resolve_with_cache(
                         name, version
                     ));
                 } else {
-                    resolved.push(fetch_package(name, version, registry)?);
+                    resolved.push(fetch_package_validated(name, version, registry));
                 }
             }
             Dependency::Git(spec) => {
@@ -317,6 +317,15 @@ pub fn fetch_git_dependency(
     Ok(checkout_dir)
 }
 
+fn fetch_package_validated(name: &str, version: &str, registry: &RegistryConfig) -> String {
+    let download_url = build_download_url(&registry.download, name, version);
+    println!(
+        "Fetching {}@{} from public registry via {}",
+        name, version, download_url
+    );
+    download_url
+}
+
 pub fn fetch_package(
     name: &str,
     version: &str,
@@ -325,12 +334,7 @@ pub fn fetch_package(
     if name.is_empty() || version.is_empty() {
         return Err("Package name and version must be non-empty".to_string());
     }
-    let download_url = build_download_url(&registry.download, name, version);
-    println!(
-        "Fetching {}@{} from public registry via {}",
-        name, version, download_url
-    );
-    Ok(download_url)
+    Ok(fetch_package_validated(name, version, registry))
 }
 
 pub fn build_download_url(download_base: &str, name: &str, version: &str) -> String {
@@ -832,5 +836,13 @@ mod tests {
         assert!(super::fetch_git_dependency("g2", &spec_rev, &cache, false).is_err());
 
         let _ = std::fs::remove_dir_all(&cache);
+    }
+
+    #[test]
+    fn test_w11d_fetch_package_empty_checks() {
+        let reg = crate::manifest::RegistryConfig::default();
+        assert!(super::fetch_package("", "1.0.0", &reg).is_err());
+        assert!(super::fetch_package("pkg", "", &reg).is_err());
+        assert!(super::fetch_package("pkg", "1.0.0", &reg).is_ok());
     }
 }

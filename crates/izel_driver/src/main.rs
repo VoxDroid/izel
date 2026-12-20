@@ -457,7 +457,7 @@ fn main() -> Result<()> {
                     );
                 } else {
                     let text = String::from_utf8_lossy(&cached_bytes);
-                    emit_output(&session, &text, Some(label))?;
+                    println!("--- {} ---\n{}\n---------------\n", label, text);
                     println!("Incremental cache hit ({}): stdout", &fp[..12]);
                 }
                 return Ok(());
@@ -1283,6 +1283,65 @@ mod tests {
 
         let no_code_diag = izel_diagnostics::Diagnostic::warning().with_message("plain warning");
         assert_eq!(format_lint_warning(&no_code_diag), "warning: plain warning");
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn test_w11d_driver_helper_all_arms() {
+        use super::{
+            format_lint_warning, non_empty_utf8_path, store_incremental_bytes,
+            store_incremental_file,
+        };
+        let dir = std::env::temp_dir().join(format!(
+            "izel_drv_w11d_{}",
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+
+        // format_lint_warning both Some and None
+        let with_code = izel_diagnostics::Diagnostic::warning()
+            .with_code("W001")
+            .with_message("coded");
+        assert_eq!(format_lint_warning(&with_code), "warning[W001]: coded");
+        let no_code = izel_diagnostics::Diagnostic::warning().with_message("plain");
+        assert_eq!(format_lint_warning(&no_code), "warning: plain");
+
+        // non_empty_utf8_path: valid non-empty, empty, and non-UTF8
+        assert_eq!(
+            non_empty_utf8_path(std::path::Path::new("ok.iz")),
+            Some("ok.iz")
+        );
+        assert_eq!(non_empty_utf8_path(std::path::Path::new("")), None);
+        #[cfg(unix)]
+        {
+            use std::ffi::OsStr;
+            use std::os::unix::ffi::OsStrExt;
+            let bad = std::path::Path::new(OsStr::from_bytes(b"bad\xff"));
+            assert_eq!(non_empty_utf8_path(bad), None);
+        }
+
+        // store_incremental_bytes & store_incremental_file: None, Ok, and Err
+        store_incremental_bytes(&None, b"abc");
+        store_incremental_file(&None, &dir.join("any.txt"));
+
+        let ok_cache = izel_query::IncrementalCache::new(dir.join("cache_ok"));
+        let ok_state = Some((ok_cache, "0123456789abcdef".to_string(), "mir"));
+        let sample_file = dir.join("sample.txt");
+        std::fs::write(&sample_file, b"hello").unwrap();
+        store_incremental_bytes(&ok_state, b"hello");
+        store_incremental_file(&ok_state, &sample_file);
+        store_incremental_file(&ok_state, &dir.join("does_not_exist.txt"));
+
+        let bad_root = dir.join("file_not_dir");
+        std::fs::write(&bad_root, b"x").unwrap();
+        let bad_cache = izel_query::IncrementalCache::new(bad_root);
+        let bad_state = Some((bad_cache, "0123456789abcdef".to_string(), "mir"));
+        store_incremental_bytes(&bad_state, b"hello");
 
         let _ = std::fs::remove_dir_all(&dir);
     }

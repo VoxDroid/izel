@@ -1148,23 +1148,20 @@ pub extern "C" fn izel_thread_spawn_add(atomic_handle: i32, delta: i64, iteratio
         (atom_arc, id)
     };
     let (atom_arc, id) = reserved;
-    #[cfg(test)]
-    let spawn_res = match take_forced_sys_err(4) {
-        Some(err) => Err(err),
-        None => std::thread::Builder::new().spawn(move || {
-            for _ in 0..iterations {
-                atom_arc.fetch_add(delta, Ordering::SeqCst);
-            }
-            atom_arc.load(Ordering::SeqCst)
-        }),
-    };
-    #[cfg(not(test))]
-    let spawn_res = std::thread::Builder::new().spawn(move || {
+    let work = move || {
         for _ in 0..iterations {
             atom_arc.fetch_add(delta, Ordering::SeqCst);
         }
         atom_arc.load(Ordering::SeqCst)
-    });
+    };
+    #[cfg(test)]
+    let forced_err = take_forced_sys_err(4);
+    #[cfg(not(test))]
+    let forced_err: Option<std::io::Error> = None;
+    let spawn_res = match forced_err {
+        Some(err) => Err(err),
+        None => std::thread::Builder::new().spawn(work),
+    };
     let join_handle = match spawn_res {
         Ok(jh) => jh,
         Err(err) => {

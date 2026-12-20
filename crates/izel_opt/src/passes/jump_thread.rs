@@ -2041,4 +2041,56 @@ mod tests {
             let _ = JumpThreadPass.run(&mut body);
         }
     }
+
+    #[test]
+    fn test_w11d_jump_thread_call_and_phi_different_dst() {
+        let mut body = MirBody::new();
+        body.locals.push(izel_mir::LocalData {
+            name: "flag".to_string(),
+            ty: izel_typeck::type_system::Type::Prim(izel_typeck::type_system::PrimType::I64),
+        });
+        body.locals.push(izel_mir::LocalData {
+            name: "other".to_string(),
+            ty: izel_typeck::type_system::Type::Prim(izel_typeck::type_system::PrimType::I64),
+        });
+        let l0 = Local(0);
+        let l1 = Local(1);
+        let b_mid = body.blocks.add_node(BasicBlock {
+            instructions: vec![],
+            terminator: None,
+        });
+        let b_then = body.blocks.add_node(BasicBlock {
+            instructions: vec![],
+            terminator: Some(Terminator::Return(Some(Operand::Constant(Constant::Int(
+                1,
+            ))))),
+        });
+        let b_else = body.blocks.add_node(BasicBlock {
+            instructions: vec![],
+            terminator: Some(Terminator::Return(Some(Operand::Constant(Constant::Int(
+                0,
+            ))))),
+        });
+        let b_entry = body.blocks.add_node(BasicBlock {
+            instructions: vec![
+                Instruction::Assign(l0, Rvalue::Use(Operand::Constant(Constant::Int(1)))),
+                Instruction::Call(Some(l1), "noop".to_string(), vec![]),
+                Instruction::Phi(l1, vec![]),
+            ],
+            terminator: Some(Terminator::Goto(b_mid)),
+        });
+        body.entry = b_entry;
+        body.blocks[b_mid].terminator = Some(Terminator::SwitchInt(
+            Operand::Copy(l0),
+            vec![(1, b_then)],
+            b_else,
+        ));
+        body.blocks
+            .add_edge(b_entry, b_mid, ControlFlow::Unconditional);
+        body.blocks
+            .add_edge(b_mid, b_then, ControlFlow::Conditional(true));
+        body.blocks
+            .add_edge(b_mid, b_else, ControlFlow::Conditional(false));
+        assert!(JumpThreadPass.run(&mut body));
+    }
 }
