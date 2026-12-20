@@ -4,6 +4,16 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
+## [0.32.0] - 2026-12-20
+
+### Fixed
+- **Typed `scroll` Variant Payloads (`izel_parser`, `izel_ast_lower`)**: Upgraded `parse_variant` to parse real `NodeKind::Field` nodes for struct variants (`Circle { radius: f64 }`) and `NodeKind::Type` nodes for tuple variants (`Point(f64, f64)`), and fixed `lower_variant` so variant names are preserved instead of overwritten by payload identifiers.
+- **Type Checker Soundness (`izel_typeck`)**:
+  - Removed unsound implicit unwrapping of `?T -> T` and `T! -> T` in `TypeChecker::unify` while preserving sound one-way promotion (`T -> ?T`, `T -> T!`).
+  - Added parameter arity validation in `check_impl` comparing `impl` method signatures against their `weave` declarations.
+  - Replaced `println!` side-effect in `verify_dual` with structural body verification diagnostics.
+- **Dual Elaboration (`izel_ast_lower`)**: Generated non-empty `encode()` -> `decode(encoded)` roundtrip call statements in `generate_roundtrip_test`.
+
 ## [0.31.0] - 2026-12-20
 
 ### Added

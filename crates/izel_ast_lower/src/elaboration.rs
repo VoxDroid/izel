@@ -230,7 +230,25 @@ fn generate_roundtrip_test(
         requires: vec![],
         ensures: vec![],
         body: Some(ast::Block {
-            stmts: vec![],
+            stmts: vec![
+                ast::Stmt::Let {
+                    pat: ast::Pattern::Ident("encoded".to_string(), false, span),
+                    ty: None,
+                    init: Some(ast::Expr::Call(
+                        Box::new(ast::Expr::Ident("encode".to_string(), span)),
+                        vec![],
+                    )),
+                    span,
+                },
+                ast::Stmt::Expr(ast::Expr::Call(
+                    Box::new(ast::Expr::Ident("decode".to_string(), span)),
+                    vec![ast::Arg {
+                        label: None,
+                        value: ast::Expr::Ident("encoded".to_string(), span),
+                        span,
+                    }],
+                )),
+            ],
             expr: None,
             span,
         }),

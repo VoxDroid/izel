@@ -397,15 +397,12 @@ impl TypeChecker {
         let encode = encode_fn.expect("encode forge should be present");
         let decode = decode_fn.expect("decode forge should be present");
         let is_pure = encode.effects.is_empty() && decode.effects.is_empty();
-        if is_pure {
-            // Perform static symbolic/structural verification
-            // For this PoC, we assume if both are pure and have bodies,
-            // we should at least check they exist.
-            // A real implementation would compare AST structures for inversion.
-            println!(
-                "⬡ Static verification: Proving round-trip for pure dual shape '{}'...",
-                d.name
-            );
+        if is_pure && (encode.body.is_none() || decode.body.is_none()) {
+            self.diagnostics
+                .push(izel_diagnostics::Diagnostic::error().with_message(format!(
+                    "pure dual '{}' encode and decode forges must both provide bodies",
+                    d.name
+                )));
         }
     }
 
@@ -860,6 +857,18 @@ impl TypeChecker {
                     });
 
                     if let Some(ast::Item::Forge(impl_method)) = found {
+                        if impl_method.params.len() != expected_method.params.len() {
+                            self.diagnostics.push(
+                                izel_diagnostics::Diagnostic::error().with_message(format!(
+                                    "impl method '{}::{}' has {} parameter(s), but weave '{}' declares {}",
+                                    self.type_to_string(&i.target),
+                                    impl_method.name,
+                                    impl_method.params.len(),
+                                    weave_name,
+                                    expected_method.params.len(),
+                                )),
+                            );
+                        }
                         let expected_effects = self.effect_set_from_names(&expected_method.effects);
                         let actual_effects = self.effect_set_from_names(&impl_method.effects);
 
@@ -1999,9 +2008,8 @@ impl TypeChecker {
                 e1.alpha_eq(e2)
             }
 
-            // Implicit promotion (e.g. T -> ?T or T -> T!)
-            (t, Type::Optional(o)) => self.unify(t, o),
-            (t, Type::Cascade(c)) => self.unify(t, c),
+            // Sound one-way promotion (expected ?T or T!, actual T).
+            // Implicit unwrapping (?T -> T or T! -> T) is intentionally rejected.
             (Type::Optional(o), t) => self.unify(o, t),
             (Type::Cascade(c), t) => self.unify(c, t),
 
@@ -7414,8 +7422,8 @@ mod tests {
             &Type::Cascade(Box::new(i32_ty.clone())),
             &Type::Cascade(Box::new(i32_ty.clone()))
         ));
-        assert!(tc.unify(&i32_ty, &Type::Optional(Box::new(i32_ty.clone()))));
-        assert!(tc.unify(&i32_ty, &Type::Cascade(Box::new(i32_ty.clone()))));
+        assert!(!tc.unify(&i32_ty, &Type::Optional(Box::new(i32_ty.clone()))));
+        assert!(!tc.unify(&i32_ty, &Type::Cascade(Box::new(i32_ty.clone()))));
         assert!(tc.unify(&Type::Cascade(Box::new(i32_ty.clone())), &i32_ty));
 
         let static_one = Type::Static(vec![("x".to_string(), i32_ty.clone())]);
@@ -9424,5 +9432,100 @@ forge main() -> i32 {
         let tail = tc.new_effect_var();
         let row = EffectSet::Row(vec![Effect::IO], Box::new(tail));
         tc.add_single_effect(&row, Effect::IO);
+    }
+
+    #[test]
+    fn test_v032_soundness_impl_arity_and_dual_body_checks() {
+        // 1. impl method parameter arity mismatch vs weave
+        let mut tc = TypeChecker::new();
+        let mut expected = mk_forge_decl("add");
+        expected.params = vec![
+            ast::Param {
+                name: "a".to_string(),
+                ty: ast::Type::Prim("int".to_string()),
+                default_value: None,
+                is_variadic: false,
+                span: Span::dummy(),
+            },
+            ast::Param {
+                name: "b".to_string(),
+                ty: ast::Type::Prim("int".to_string()),
+                default_value: None,
+                is_variadic: false,
+                span: Span::dummy(),
+            },
+        ];
+        tc.weaves.insert(
+            "Adder".to_string(),
+            ast::Weave {
+                name: "Adder".to_string(),
+                visibility: ast::Visibility::Open,
+                parents: vec![],
+                associated_types: vec![],
+                methods: vec![expected],
+                attributes: vec![],
+                span: Span::dummy(),
+            },
+        );
+        let mut impl_method = mk_forge_decl("add");
+        impl_method.params = vec![ast::Param {
+            name: "a".to_string(),
+            ty: ast::Type::Prim("int".to_string()),
+            default_value: None,
+            is_variadic: false,
+            span: Span::dummy(),
+        }];
+        let impl_block = ast::Impl {
+            target: ast::Type::Prim("Num".to_string()),
+            weave: Some(ast::Type::Prim("Adder".to_string())),
+            items: vec![ast::Item::Forge(impl_method)],
+            attributes: vec![],
+            span: Span::dummy(),
+        };
+        tc.check_impl(&impl_block);
+        assert!(
+            tc.diagnostics
+                .iter()
+                .any(|d| d.message.contains("parameter(s), but weave")),
+            "expected impl arity diagnostic, got: {:?}",
+            tc.diagnostics
+        );
+
+        // 2. pure dual with bodyless encode/decode triggers diagnostic
+        let span = izel_span::Span::dummy();
+        let bodyless = |name: &str| {
+            ast::Item::Forge(ast::Forge {
+                name: name.to_string(),
+                name_span: span,
+                visibility: ast::Visibility::Open,
+                is_flow: false,
+                generic_params: vec![],
+                params: vec![],
+                ret_type: ast::Type::Prim("int".into()),
+                effects: vec![],
+                attributes: vec![],
+                requires: vec![],
+                ensures: vec![],
+                body: None,
+                span,
+            })
+        };
+        let dual = ast::Dual {
+            name: "EmptyCodec".to_string(),
+            visibility: ast::Visibility::Open,
+            generic_params: vec![],
+            items: vec![bodyless("encode"), bodyless("decode")],
+            attributes: vec![],
+            span,
+        };
+        let mut tc2 = TypeChecker::with_builtins();
+        tc2.verify_dual(&dual);
+        assert!(
+            tc2.diagnostics
+                .iter()
+                .any(|d| d.message.contains("must both provide bodies")),
+            "expected dual body diagnostic, got: {:?}",
+            tc2.diagnostics
+        );
     }
 }

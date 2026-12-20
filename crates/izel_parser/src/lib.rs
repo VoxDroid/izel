@@ -589,24 +589,39 @@ impl Parser {
             children.extend(self.eat_trivia());
             // Optional data Circle { radius: f64 } or Point(f64, f64)
             if self.current_kind() == TokenKind::OpenBrace {
-                // Capture struct-style variant payload tokens.
                 children.push(SyntaxElement::Token(self.bump()));
+                children.extend(self.eat_trivia());
                 while self.current_kind() != TokenKind::CloseBrace
                     && self.current_kind() != TokenKind::Eof
                 {
-                    let t = self.bump();
-                    children.push(SyntaxElement::Token(t));
+                    let start_pos = self.pos;
+                    children.push(SyntaxElement::Node(self.parse_field()));
+                    children.extend(self.eat_trivia());
+                    if self.pos == start_pos {
+                        children.push(SyntaxElement::Token(self.bump()));
+                        children.extend(self.eat_trivia());
+                    }
                 }
                 if self.current_kind() == TokenKind::CloseBrace {
                     children.push(SyntaxElement::Token(self.bump()));
                 }
             } else if self.current_kind() == TokenKind::OpenParen {
                 children.push(SyntaxElement::Token(self.bump()));
+                children.extend(self.eat_trivia());
                 while self.current_kind() != TokenKind::CloseParen
                     && self.current_kind() != TokenKind::Eof
                 {
-                    let t = self.bump();
-                    children.push(SyntaxElement::Token(t));
+                    let start_pos = self.pos;
+                    children.push(SyntaxElement::Node(self.parse_type()));
+                    children.extend(self.eat_trivia());
+                    if self.current_kind() == TokenKind::Comma {
+                        children.push(SyntaxElement::Token(self.bump()));
+                        children.extend(self.eat_trivia());
+                    }
+                    if self.pos == start_pos {
+                        children.push(SyntaxElement::Token(self.bump()));
+                        children.extend(self.eat_trivia());
+                    }
                 }
                 if self.current_kind() == TokenKind::CloseParen {
                     children.push(SyntaxElement::Token(self.bump()));
@@ -2798,5 +2813,23 @@ mod v0292_coverage_tests {
             let mut p = Parser::new(tokens, src.to_string());
             let _ = p.parse_source_file();
         }
+    }
+
+    #[test]
+    fn test_v032_parse_variant_struct_tuple_and_recovery() {
+        let src = "scroll Mix { Circle { r: f64 }, Point(f64, f64), BadStruct { ; }, BadTuple(;) }";
+        let mut lexer = izel_lexer::Lexer::new(src, izel_span::SourceId(0));
+        let mut tokens = Vec::new();
+        loop {
+            let tok = lexer.next_token();
+            let eof = tok.kind == TokenKind::Eof;
+            tokens.push(tok);
+            if eof {
+                break;
+            }
+        }
+        let mut p = Parser::new(tokens, src.to_string());
+        let root = p.parse_source_file();
+        assert_eq!(root.kind, NodeKind::SourceFile);
     }
 }

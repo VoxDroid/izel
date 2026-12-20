@@ -394,7 +394,7 @@ forge main() -> int {
         "09_duality_decl",
         dual_src,
         &[],
-        &["Proving round-trip for pure dual shape 'Codec'"],
+        &["define i32 @_iz_encode"],
     );
 
     let ward_src = r#"draw std/io
