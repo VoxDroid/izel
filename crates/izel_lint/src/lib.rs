@@ -1588,6 +1588,7 @@ forge EmptyForge() {}
             ("io_read", "io", true),
             ("fs_read", "io", true),
             ("proc_run", "io", true),
+            ("proc_spawn", "io", true),
             ("fs_open", "fs", true),
             ("net_get", "net", true),
             ("tcp_connect", "net", true),

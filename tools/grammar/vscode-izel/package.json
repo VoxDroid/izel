@@ -2,7 +2,7 @@
   "name": "izel-language-support",
   "displayName": "Izel Language Support",
   "description": "Syntax highlighting, language configuration, and Run/Test/REPL commands for the Izel programming language.",
-  "version": "0.30.0",
+  "version": "0.31.0",
   "publisher": "voxdroid",
   "icon": "icon.png",
   "license": "MIT",
@@ -93,6 +93,16 @@
           "type": "string",
           "default": "izel",
           "description": "Path to the izel package manager executable."
+        },
+        "izel.lsp.enabled": {
+          "type": "boolean",
+          "default": true,
+          "description": "Enable the Izel Language Server (`izelc lsp`) for diagnostics, hover, completion, references, and rename."
+        },
+        "izel.lsp.path": {
+          "type": "string",
+          "default": "izelc",
+          "description": "Path to the `izelc` executable used to launch the Izel Language Server."
         }
       }
     }
@@ -103,5 +113,8 @@
   },
   "devDependencies": {
     "@vscode/vsce": "^3.2.1"
+  },
+  "dependencies": {
+    "vscode-languageclient": "^9.0.1"
   }
 }

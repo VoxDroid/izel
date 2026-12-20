@@ -219,6 +219,17 @@ pub fn validate_git_url(url: &str) -> Result<(), String> {
     Ok(())
 }
 
+pub fn validate_git_ref(kind: &str, value: &str) -> Result<(), String> {
+    if value.is_empty()
+        || value.starts_with('-')
+        || value.contains("..")
+        || value.chars().any(|c| c.is_whitespace() || c.is_control())
+    {
+        return Err(format!("Invalid git dependency {}: '{}'", kind, value));
+    }
+    Ok(())
+}
+
 #[cfg(test)]
 thread_local! {
     static FORCE_GIT_CMD_FAIL: std::cell::Cell<u8> = const { std::cell::Cell::new(0) };
@@ -262,6 +273,15 @@ pub fn fetch_git_dependency(
         return Err(format!("Invalid git dependency package name: '{}'", name));
     }
     validate_git_url(&spec.url)?;
+    if let Some(tag) = &spec.tag {
+        validate_git_ref("tag", tag)?;
+    }
+    if let Some(branch) = &spec.branch {
+        validate_git_ref("branch", branch)?;
+    }
+    if let Some(rev) = &spec.rev {
+        validate_git_ref("rev", rev)?;
+    }
     let checkout_dir = git_cache_checkout_dir(cache_dir, name, spec);
     if checkout_dir.join(".git").exists() {
         return Ok(checkout_dir);
@@ -844,5 +864,40 @@ mod tests {
         assert!(super::fetch_package("", "1.0.0", &reg).is_err());
         assert!(super::fetch_package("pkg", "", &reg).is_err());
         assert!(super::fetch_package("pkg", "1.0.0", &reg).is_ok());
+    }
+
+    #[test]
+    fn test_validate_git_ref_rejects_option_injection_and_bad_refs() {
+        assert!(super::validate_git_ref("tag", "v0.31.0").is_ok());
+        assert!(super::validate_git_ref("branch", "main").is_ok());
+        assert!(super::validate_git_ref("rev", "0123456789abcdef").is_ok());
+        assert!(super::validate_git_ref("tag", "").is_err());
+        assert!(super::validate_git_ref("branch", "--upload-pack=sh").is_err());
+        assert!(super::validate_git_ref("rev", "HEAD..main").is_err());
+        assert!(super::validate_git_ref("tag", "v1 0").is_err());
+        assert!(super::validate_git_ref("tag", "v1\n0").is_err());
+
+        let tmp = std::env::temp_dir().join("izel_git_ref_inject_test");
+        let bad_tag = crate::manifest::GitDepSpec {
+            url: "https://example.com/repo.git".to_string(),
+            tag: Some("--upload-pack=evil".to_string()),
+            branch: None,
+            rev: None,
+        };
+        assert!(super::fetch_git_dependency("evil", &bad_tag, &tmp, true).is_err());
+        let bad_branch = crate::manifest::GitDepSpec {
+            url: "https://example.com/repo.git".to_string(),
+            tag: None,
+            branch: Some("-b".to_string()),
+            rev: None,
+        };
+        assert!(super::fetch_git_dependency("evil", &bad_branch, &tmp, true).is_err());
+        let bad_rev = crate::manifest::GitDepSpec {
+            url: "https://example.com/repo.git".to_string(),
+            tag: None,
+            branch: None,
+            rev: Some("-x".to_string()),
+        };
+        assert!(super::fetch_git_dependency("evil", &bad_rev, &tmp, true).is_err());
     }
 }

@@ -87,6 +87,7 @@ jobs:
           ./target/release/izelc --version
           ./target/release/izelc --abi-version
           ./target/release/izel --version
+          ./target/release/izelc examples/hello.iz --run
 
       - name: Smoke-test release binaries (Windows)
         if: runner.os == 'Windows'
@@ -97,6 +98,7 @@ jobs:
           .\target\release\izelc.exe --version
           .\target\release\izelc.exe --abi-version
           .\target\release\izel.exe --version
+          .\target\release\izelc.exe examples\hello.iz --run
 
       - name: Package release archive (Unix)
         if: runner.os != 'Windows'
@@ -107,6 +109,7 @@ jobs:
           mkdir -p "dist/${STAGE}/bin"
           cp target/release/izelc "dist/${STAGE}/bin/"
           cp target/release/izel "dist/${STAGE}/bin/"
+          cp -R std "dist/${STAGE}/std"
           cp README.md CHANGELOG.md LICENSE "dist/${STAGE}/" 2>/dev/null || cp README.md CHANGELOG.md "dist/${STAGE}/"
           tar -C dist -czf "dist/${STAGE}.tar.gz" "${STAGE}"
           (cd dist && shasum -a 256 "${STAGE}.tar.gz" > "${STAGE}.tar.gz.sha256")
@@ -120,6 +123,7 @@ jobs:
           New-Item -ItemType Directory -Force -Path "dist\$stage\bin" | Out-Null
           Copy-Item "target\release\izelc.exe" "dist\$stage\bin\"
           Copy-Item "target\release\izel.exe" "dist\$stage\bin\"
+          Copy-Item -Recurse "std" "dist\$stage\std"
           Copy-Item "README.md", "CHANGELOG.md", "LICENSE" "dist\$stage\"
           Compress-Archive -Path "dist\$stage" -DestinationPath "dist\$stage.zip" -Force
           $hash = (Get-FileHash "dist\$stage.zip" -Algorithm SHA256).Hash.ToLower()

@@ -7,6 +7,9 @@ forge proc_raw_pid() -> int;
 @intrinsic("proc_run")
 forge proc_raw_run(cmd: str) -> int;
 
+@intrinsic("proc_spawn")
+forge proc_raw_spawn(program: str, args_nl: str) -> int;
+
 // Returns the current OS process identifier (PID).
 forge proc_pid() -> int {
     give proc_raw_pid();
@@ -52,4 +55,15 @@ forge proc_exit_code(code: int) -> int {
 // Executes `cmd` and returns true iff it exited with status 0.
 forge proc_run_ok(cmd: str) -> bool {
     give proc_raw_run(cmd) == 0;
+}
+
+// Executes `program` directly without a shell, splitting `args_nl` on '\n' into argv items.
+// Prefer `proc_spawn` over `proc_run` whenever arguments come from untrusted input.
+forge proc_spawn(program: str, args_nl: str) -> int {
+    give proc_raw_spawn(program, args_nl);
+}
+
+// Executes `program` directly without a shell and returns true iff it exited with status 0.
+forge proc_spawn_ok(program: str, args_nl: str) -> bool {
+    give proc_raw_spawn(program, args_nl) == 0;
 }
