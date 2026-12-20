@@ -2917,4 +2917,30 @@ mod tests {
         let mir = lowerer.lower_forge(&forge);
         assert!(mir.blocks.node_count() > 0);
     }
+
+    #[test]
+    fn wave10_lower_give_check_contracts_no_ensures() {
+        let forge = HirForge {
+            name: "f".to_string(),
+            name_span: Span::dummy(),
+            def_id: DefId(1),
+            params: vec![],
+            ret_type: Type::Prim(PrimType::I64),
+            attributes: vec![],
+            body: Some(HirBlock {
+                stmts: vec![HirStmt::Expr(HirExpr::Return(Some(Box::new(
+                    HirExpr::Literal(izel_parser::ast::Literal::Int(7)),
+                ))))],
+                expr: None,
+                span: Span::dummy(),
+            }),
+            requires: vec![],
+            ensures: vec![],
+            span: Span::dummy(),
+        };
+        let mut lowerer = MirLowerer::new();
+        lowerer.check_contracts = true;
+        let mir = lowerer.lower_forge(&forge);
+        assert!(mir.blocks.node_count() > 0);
+    }
 }

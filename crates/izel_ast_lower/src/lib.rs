@@ -502,9 +502,7 @@ impl<'a> Lowerer<'a> {
                 SyntaxElement::Token(token) if token.kind == TokenKind::DotDot => {
                     is_variadic = true;
                 }
-                SyntaxElement::Token(token)
-                    if self.is_naming_ident(token.kind) || token.kind == TokenKind::SelfKw =>
-                {
+                SyntaxElement::Token(token) if self.is_naming_ident(token.kind) => {
                     name =
                         self.source[token.span.lo.0 as usize..token.span.hi.0 as usize].to_string();
                     name_span = token.span;
@@ -6027,5 +6025,46 @@ forge main(p: Pt) -> i32 {
             ],
         );
         let _ = Lowerer::new(w9_src).lower_module(&w9_root);
+    }
+
+    #[test]
+    fn wave10_ast_lower_unit_branches() {
+        let src = "forge f(a: i64) -> i64 { a.other(); 1 // trailing comment
+}
+weave W Extra {}";
+        let mut lexer = izel_lexer::Lexer::new(src, izel_span::SourceId(0));
+        let mut tokens = Vec::new();
+        loop {
+            let tok = lexer.next_token();
+            let eof = tok.kind == izel_lexer::TokenKind::Eof;
+            tokens.push(tok);
+            if eof {
+                break;
+            }
+        }
+        let cst = izel_parser::Parser::new(tokens, src.to_string()).parse_source_file();
+        let _ = Lowerer::new(src).lower_module(&cst);
+
+        let sp = |lo: u32, hi: u32| izel_span::Span {
+            source_id: izel_span::SourceId(0),
+            lo: izel_span::BytePos(lo),
+            hi: izel_span::BytePos(hi),
+        };
+        let tok = |kind: TokenKind, lo: u32, hi: u32| {
+            SyntaxElement::Token(izel_lexer::Token {
+                kind,
+                span: sp(lo, hi),
+            })
+        };
+        let weave = SyntaxNode::new(
+            NodeKind::WeaveDecl,
+            vec![
+                tok(TokenKind::Ident, 0, 1),
+                tok(TokenKind::Ident, 2, 3),
+                tok(TokenKind::OpenBrace, 4, 5),
+            ],
+        );
+        let root = SyntaxNode::new(NodeKind::SourceFile, vec![SyntaxElement::Node(weave)]);
+        let _ = Lowerer::new("a b {}").lower_module(&root);
     }
 }

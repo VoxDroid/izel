@@ -2326,4 +2326,25 @@ forge empty_io() !io { let x = 1; }
         mgr.add(OverSpecifiedEffectLint);
         let _ = mgr.run(&module);
     }
+
+    #[test]
+    fn wave10_non_empty_zone_stmts_in_unit_test() {
+        let src = "forge f() { zone z { let x = 1; } }";
+        let mut lexer = izel_lexer::Lexer::new(src, izel_span::SourceId(0));
+        let mut tokens = Vec::new();
+        loop {
+            let tok = lexer.next_token();
+            let is_eof = tok.kind == izel_lexer::TokenKind::Eof;
+            tokens.push(tok);
+            if is_eof {
+                break;
+            }
+        }
+        let cst = izel_parser::Parser::new(tokens, src.to_string()).parse_source_file();
+        let module = izel_ast_lower::Lowerer::new(src).lower_module(&cst);
+        let mut mgr = LintManager::new();
+        mgr.add(EmptyZoneLint);
+        let diags = mgr.run(&module);
+        assert!(diags.is_empty());
+    }
 }
