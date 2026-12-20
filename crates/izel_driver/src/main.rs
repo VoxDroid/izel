@@ -1206,4 +1206,18 @@ mod tests {
 
         let _ = std::fs::remove_dir_all(&tmp);
     }
+
+    #[test]
+    fn wave10_driver_unit_restore_and_emit_branches() {
+        use super::*;
+        let opts = SessionOptions::parse_from(["izelc"]);
+        let session = Session::new(opts);
+        emit_output(&session, "hello", None).unwrap();
+
+        let dir = std::env::temp_dir().join(format!("izel_w10_drv_{}", std::process::id()));
+        let bin_path = dir.join("sub").join("out.bin");
+        restore_cached_artifact(&bin_path, b"#!/bin/sh\n", true).unwrap();
+        assert!(bin_path.exists());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 }

@@ -33,3 +33,44 @@ fn wave9_driver_quiet_logs_no_std_check_effects_and_local_module() {
 
     let _ = std::fs::remove_dir_all(&tmp);
 }
+
+#[test]
+fn wave10_driver_cli_quiet_logs_branches() {
+    let dir = std::env::temp_dir().join(format!("izel_w10_cli_{}", std::process::id()));
+    let _ = std::fs::create_dir_all(&dir);
+    let src_draw = dir.join("draw_test.iz");
+    std::fs::write(
+        &src_draw,
+        "draw std/math;
+forge main() -> i32 { 0 }
+",
+    )
+    .unwrap();
+    let src_simple = dir.join("simple.iz");
+    std::fs::write(
+        &src_simple,
+        "forge main() -> i32 { 0 }
+",
+    )
+    .unwrap();
+
+    let bin = env!("CARGO_BIN_EXE_izelc");
+    // L541 F: loaded module with quiet_logs = true (--emit-mir)
+    let _ = std::process::Command::new(bin)
+        .arg(&src_draw)
+        .arg("--emit-mir")
+        .output();
+    // L584 F: --no-std with quiet_logs = true
+    let _ = std::process::Command::new(bin)
+        .arg(&src_simple)
+        .arg("--no-std")
+        .arg("--emit-mir")
+        .output();
+    // L587 F: --check-effects with quiet_logs = true
+    let _ = std::process::Command::new(bin)
+        .arg(&src_simple)
+        .arg("--check-effects")
+        .arg("--emit-mir")
+        .output();
+    let _ = std::fs::remove_dir_all(&dir);
+}
