@@ -989,15 +989,16 @@ fn print_cst(element: &izel_parser::cst::SyntaxElement, indent: usize) {
     print!("{}", out);
 }
 
-#[cfg_attr(coverage_nightly, coverage(off))]
 #[cfg(test)]
-static FORCE_DRV_PERM_FAIL: std::sync::atomic::AtomicU8 = std::sync::atomic::AtomicU8::new(0);
+thread_local! {
+    static FORCE_DRV_PERM_FAIL: std::cell::Cell<u8> = const { std::cell::Cell::new(0) };
+}
 
 #[cfg(unix)]
 fn metadata_checked(path: &std::path::Path) -> std::io::Result<std::fs::Metadata> {
     #[cfg(test)]
-    if FORCE_DRV_PERM_FAIL.load(std::sync::atomic::Ordering::SeqCst) == 1 {
-        FORCE_DRV_PERM_FAIL.store(0, std::sync::atomic::Ordering::SeqCst);
+    if FORCE_DRV_PERM_FAIL.with(|c| c.get() == 1) {
+        FORCE_DRV_PERM_FAIL.with(|c| c.set(0));
         return Err(std::io::Error::other("injected metadata error"));
     }
     std::fs::metadata(path)
@@ -1009,8 +1010,8 @@ fn set_permissions_checked(
     perms: std::fs::Permissions,
 ) -> std::io::Result<()> {
     #[cfg(test)]
-    if FORCE_DRV_PERM_FAIL.load(std::sync::atomic::Ordering::SeqCst) == 2 {
-        FORCE_DRV_PERM_FAIL.store(0, std::sync::atomic::Ordering::SeqCst);
+    if FORCE_DRV_PERM_FAIL.with(|c| c.get() == 2) {
+        FORCE_DRV_PERM_FAIL.with(|c| c.set(0));
         return Err(std::io::Error::other("injected set_permissions error"));
     }
     std::fs::set_permissions(path, perms)
@@ -1271,9 +1272,9 @@ mod tests {
         {
             use std::ffi::OsStr;
             use std::os::unix::ffi::OsStrExt;
-            FORCE_DRV_PERM_FAIL.store(1, std::sync::atomic::Ordering::SeqCst);
+            FORCE_DRV_PERM_FAIL.with(|c| c.set(1));
             assert!(restore_cached_artifact(&dir.join("p1.bin"), b"x", true).is_err());
-            FORCE_DRV_PERM_FAIL.store(2, std::sync::atomic::Ordering::SeqCst);
+            FORCE_DRV_PERM_FAIL.with(|c| c.set(2));
             assert!(restore_cached_artifact(&dir.join("p2.bin"), b"x", true).is_err());
             let bad_path = std::path::Path::new(OsStr::from_bytes(b"bad\xffpath"));
             assert_eq!(non_empty_utf8_path(bad_path), None);

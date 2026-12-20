@@ -22,14 +22,14 @@ const MAX_TIMEOUT_MS: u64 = 60_000;
 const MAX_THREAD_ITERS: i32 = 1_000_000;
 
 #[cfg(test)]
-static FORCE_SYS_RT_FAIL: std::sync::atomic::AtomicU8 = std::sync::atomic::AtomicU8::new(0);
+thread_local! {
+    static FORCE_SYS_RT_FAIL: std::cell::Cell<u8> = const { std::cell::Cell::new(0) };
+}
 
 #[cfg(test)]
 fn take_forced_sys_err(code: u8) -> Option<std::io::Error> {
-    if FORCE_SYS_RT_FAIL
-        .compare_exchange(code, 0, Ordering::SeqCst, Ordering::SeqCst)
-        .is_ok()
-    {
+    if FORCE_SYS_RT_FAIL.with(|c| c.get() == code) {
+        FORCE_SYS_RT_FAIL.with(|c| c.set(0));
         Some(std::io::Error::other("forced sys_runtime test error"))
     } else {
         None
@@ -1900,21 +1900,21 @@ mod v0292_sys_runtime_tests {
         let bind_addr = std::ffi::CString::new("127.0.0.1:0").unwrap();
         let tcp_h = izel_net_tcp_listen(bind_addr.as_ptr());
         assert!(tcp_h > 0);
-        FORCE_SYS_RT_FAIL.store(1, Ordering::SeqCst);
+        FORCE_SYS_RT_FAIL.with(|c| c.set(1));
         assert_eq!(izel_net_tcp_local_port(tcp_h), -1);
-        FORCE_SYS_RT_FAIL.store(2, Ordering::SeqCst);
+        FORCE_SYS_RT_FAIL.with(|c| c.set(2));
         assert_eq!(izel_net_tcp_accept(tcp_h, 50), -1);
         assert_eq!(izel_net_tcp_close(tcp_h), 0);
 
         let udp_h = izel_net_udp_bind(bind_addr.as_ptr());
         assert!(udp_h > 0);
-        FORCE_SYS_RT_FAIL.store(3, Ordering::SeqCst);
+        FORCE_SYS_RT_FAIL.with(|c| c.set(3));
         assert_eq!(izel_net_udp_local_port(udp_h), -1);
         assert_eq!(izel_net_udp_close(udp_h), 0);
 
         let atom_h = izel_sync_atomic_new(0);
         assert!(atom_h > 0);
-        FORCE_SYS_RT_FAIL.store(4, Ordering::SeqCst);
+        FORCE_SYS_RT_FAIL.with(|c| c.set(4));
         assert_eq!(izel_thread_spawn_add(atom_h, 1, 1), -1);
         assert_eq!(izel_sync_atomic_free(atom_h), 0);
     }

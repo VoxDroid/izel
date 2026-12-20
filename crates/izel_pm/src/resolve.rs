@@ -220,7 +220,9 @@ pub fn validate_git_url(url: &str) -> Result<(), String> {
 }
 
 #[cfg(test)]
-static FORCE_GIT_CMD_FAIL: std::sync::atomic::AtomicU8 = std::sync::atomic::AtomicU8::new(0);
+thread_local! {
+    static FORCE_GIT_CMD_FAIL: std::cell::Cell<u8> = const { std::cell::Cell::new(0) };
+}
 
 fn run_git_cmd(
     cmd: &mut Command,
@@ -229,12 +231,12 @@ fn run_git_cmd(
 ) -> Result<std::process::Output, String> {
     #[cfg(test)]
     {
-        let v = FORCE_GIT_CMD_FAIL.load(std::sync::atomic::Ordering::SeqCst);
+        let v = FORCE_GIT_CMD_FAIL.with(|c| c.get());
         if v == 1 {
-            FORCE_GIT_CMD_FAIL.store(0, std::sync::atomic::Ordering::SeqCst);
+            FORCE_GIT_CMD_FAIL.with(|c| c.set(0));
             return Err(format!("{} '{}': injected git spawn error", prefix, name));
         } else if v > 1 {
-            FORCE_GIT_CMD_FAIL.store(v - 1, std::sync::atomic::Ordering::SeqCst);
+            FORCE_GIT_CMD_FAIL.with(|c| c.set(v - 1));
         }
     }
     match cmd.output() {
@@ -824,9 +826,9 @@ mod tests {
             branch: None,
             rev: Some("HEAD".to_string()),
         };
-        super::FORCE_GIT_CMD_FAIL.store(1, std::sync::atomic::Ordering::SeqCst);
+        super::FORCE_GIT_CMD_FAIL.with(|c| c.set(1));
         assert!(super::fetch_git_dependency("g1", &spec_rev, &cache, false).is_err());
-        super::FORCE_GIT_CMD_FAIL.store(2, std::sync::atomic::Ordering::SeqCst);
+        super::FORCE_GIT_CMD_FAIL.with(|c| c.set(2));
         assert!(super::fetch_git_dependency("g2", &spec_rev, &cache, false).is_err());
 
         let _ = std::fs::remove_dir_all(&cache);

@@ -108,19 +108,14 @@ pub(crate) fn c_ptr_to_string(ptr: *const c_char) -> Option<String> {
 }
 
 #[cfg(test)]
-static FORCE_CODEGEN_RT_FAIL: std::sync::atomic::AtomicU8 = std::sync::atomic::AtomicU8::new(0);
+thread_local! {
+    static FORCE_CODEGEN_RT_FAIL: std::cell::Cell<u8> = const { std::cell::Cell::new(0) };
+}
 
 #[cfg(test)]
 fn take_forced_codegen_err(code: u8) -> Option<std::io::Error> {
-    if FORCE_CODEGEN_RT_FAIL
-        .compare_exchange(
-            code,
-            0,
-            std::sync::atomic::Ordering::SeqCst,
-            std::sync::atomic::Ordering::SeqCst,
-        )
-        .is_ok()
-    {
+    if FORCE_CODEGEN_RT_FAIL.with(|c| c.get() == code) {
+        FORCE_CODEGEN_RT_FAIL.with(|c| c.set(0));
         Some(std::io::Error::other("forced codegen runtime test error"))
     } else {
         None
@@ -14975,8 +14970,6 @@ mod tests {
 
     #[test]
     fn wave11_codegen_remaining_branches_and_regions() {
-        use std::sync::atomic::Ordering;
-
         // 1. resolve_proc_exit_status: Some(code), signal Some, signal None
         assert_eq!(resolve_proc_exit_status(Some(7), None), 7);
         assert_eq!(resolve_proc_exit_status(None, Some(9)), 137);
@@ -14984,10 +14977,10 @@ mod tests {
 
         // 2. Forced OS errors in izel_proc_run, izel_env_cwd, izel_rand_next CAS retry, link_executable
         let cmd_str = std::ffi::CString::new("true").unwrap();
-        FORCE_CODEGEN_RT_FAIL.store(1, Ordering::SeqCst);
+        FORCE_CODEGEN_RT_FAIL.with(|c| c.set(1));
         assert_eq!(izel_proc_run(cmd_str.as_ptr()), -1);
 
-        FORCE_CODEGEN_RT_FAIL.store(2, Ordering::SeqCst);
+        FORCE_CODEGEN_RT_FAIL.with(|c| c.set(2));
         let cwd_ptr = izel_env_cwd();
         assert!(!cwd_ptr.is_null());
         extern "C" {
@@ -14995,10 +14988,10 @@ mod tests {
         }
         unsafe { free(cwd_ptr as *mut std::ffi::c_void) };
 
-        FORCE_CODEGEN_RT_FAIL.store(3, Ordering::SeqCst);
+        FORCE_CODEGEN_RT_FAIL.with(|c| c.set(3));
         let _ = izel_rand_next();
 
-        FORCE_CODEGEN_RT_FAIL.store(4, Ordering::SeqCst);
+        FORCE_CODEGEN_RT_FAIL.with(|c| c.set(4));
         assert!(Codegen::link_executable(
             std::path::Path::new("a.o"),
             std::path::Path::new("a.out"),
@@ -15170,7 +15163,7 @@ mod tests {
         let tbb = context.append_basic_block(ok_f, "entry");
         cg_test.builder.position_at_end(tbb);
         cg_test.builder.build_return(None).unwrap();
-        FORCE_CODEGEN_RT_FAIL.store(5, Ordering::SeqCst);
+        FORCE_CODEGEN_RT_FAIL.with(|c| c.set(5));
         let outcomes = cg_test
             .run_jit_test_suite(
                 &["t_lookup".to_string()],

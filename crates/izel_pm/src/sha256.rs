@@ -265,14 +265,15 @@ pub fn sha256_directory(dir: &Path) -> Result<String, String> {
     Ok(format!("sha256:{}", hasher.finalize_hex()))
 }
 
-#[cfg_attr(coverage_nightly, coverage(off))]
 #[cfg(test)]
-static FORCE_SHA256_IO_FAIL: std::sync::atomic::AtomicU8 = std::sync::atomic::AtomicU8::new(0);
+thread_local! {
+    static FORCE_SHA256_IO_FAIL: std::cell::Cell<u8> = const { std::cell::Cell::new(0) };
+}
 
 fn check_dir_entry(entry_res: std::io::Result<fs::DirEntry>) -> std::io::Result<fs::DirEntry> {
     #[cfg(test)]
-    if FORCE_SHA256_IO_FAIL.load(std::sync::atomic::Ordering::SeqCst) == 1 {
-        FORCE_SHA256_IO_FAIL.store(0, std::sync::atomic::Ordering::SeqCst);
+    if FORCE_SHA256_IO_FAIL.with(|c| c.get() == 1) {
+        FORCE_SHA256_IO_FAIL.with(|c| c.set(0));
         return Err(std::io::Error::other("injected dir entry error"));
     }
     entry_res
@@ -280,8 +281,8 @@ fn check_dir_entry(entry_res: std::io::Result<fs::DirEntry>) -> std::io::Result<
 
 fn symlink_metadata_checked(path: &Path) -> std::io::Result<fs::Metadata> {
     #[cfg(test)]
-    if FORCE_SHA256_IO_FAIL.load(std::sync::atomic::Ordering::SeqCst) == 2 {
-        FORCE_SHA256_IO_FAIL.store(0, std::sync::atomic::Ordering::SeqCst);
+    if FORCE_SHA256_IO_FAIL.with(|c| c.get() == 2) {
+        FORCE_SHA256_IO_FAIL.with(|c| c.set(0));
         return Err(std::io::Error::other("injected stat error"));
     }
     fs::symlink_metadata(path)
@@ -448,9 +449,9 @@ mod tests {
         let _ = fs::set_permissions(&sub, fs::Permissions::from_mode(0o755));
 
         // Wave 11: hit L194 and L200 error arms
-        super::FORCE_SHA256_IO_FAIL.store(1, std::sync::atomic::Ordering::SeqCst);
+        super::FORCE_SHA256_IO_FAIL.with(|c| c.set(1));
         assert!(sha256_directory(&base).is_err());
-        super::FORCE_SHA256_IO_FAIL.store(2, std::sync::atomic::Ordering::SeqCst);
+        super::FORCE_SHA256_IO_FAIL.with(|c| c.set(2));
         assert!(sha256_directory(&base).is_err());
 
         let _ = fs::remove_dir_all(&base);
