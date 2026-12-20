@@ -331,14 +331,12 @@ fn map_io<T>(res: std::io::Result<T>, context: &str) -> Result<T, String> {
     }
 }
 
-#[cfg(test)]
 thread_local! {
     static FORCE_PM_CWD_FAIL: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
     static FORCE_PM_REPL_WRITE_FAIL: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
 }
 
 fn current_dir_checked() -> io::Result<PathBuf> {
-    #[cfg(test)]
     if FORCE_PM_CWD_FAIL.with(|c| c.replace(false)) {
         return Err(io::Error::other("injected cwd error"));
     }
@@ -356,19 +354,10 @@ fn eval_izel_source_with_izelc(source: &str) -> Result<String, String> {
         .map(|d| d.as_nanos())
         .unwrap_or(0);
     let tmp = env::temp_dir().join(format!("izel_repl_{}_{}.iz", std::process::id(), nanos));
-    let write_res = {
-        #[cfg(test)]
-        {
-            if FORCE_PM_REPL_WRITE_FAIL.with(|c| c.replace(false)) {
-                Err(io::Error::other("injected repl write error"))
-            } else {
-                fs::write(&tmp, source)
-            }
-        }
-        #[cfg(not(test))]
-        {
-            fs::write(&tmp, source)
-        }
+    let write_res = if FORCE_PM_REPL_WRITE_FAIL.with(|c| c.replace(false)) {
+        Err(io::Error::other("injected repl write error"))
+    } else {
+        fs::write(&tmp, source)
     };
     map_io(write_res, "failed to write repl temp file")?;
     let output = ProcessCommand::new(&izelc)

@@ -2014,17 +2014,8 @@ impl<'ctx, 'a> MirCodegen<'ctx, 'a> {
                         r = ext.into();
                     }
                 }
-                let is_unsigned = matches!(lhs, Operand::Copy(loc) | Operand::Move(loc) if matches!(
-                    body.locals.get(loc.0).map(|ld| &ld.ty),
-                    Some(Type::Prim(
-                        PrimType::U8 | PrimType::U16 | PrimType::U32 | PrimType::U64 | PrimType::U128
-                    ))
-                )) || matches!(rhs, Operand::Copy(loc) | Operand::Move(loc) if matches!(
-                    body.locals.get(loc.0).map(|ld| &ld.ty),
-                    Some(Type::Prim(
-                        PrimType::U8 | PrimType::U16 | PrimType::U32 | PrimType::U64 | PrimType::U128
-                    ))
-                ));
+                let is_unsigned =
+                    Self::is_unsigned_operand(lhs, body) || Self::is_unsigned_operand(rhs, body);
                 self.gen_bin_op_with_sign(*op, l, r, is_unsigned)
             }
             Rvalue::Unary(op, inner) => {

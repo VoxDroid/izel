@@ -2783,6 +2783,7 @@ mod v0292_coverage_tests {
             r#"bridge { forge ext_fn2(); }"#,
             r#"form Shape { Circle { radius: f64 }, Point(f64, f64), 123, }"#,
             r#"enum ShapeW11e { open Circle { radius: f64 }, Point(f64, f64), 123, }"#,
+            r#"scroll ShapeW11f { open Circle { radius: f64 }, Point(f64, f64), 123, }"#,
         ] {
             let mut lexer = izel_lexer::Lexer::new(src, izel_span::SourceId(0));
             let mut tokens = Vec::new();
