@@ -594,13 +594,8 @@ impl Parser {
                 while self.current_kind() != TokenKind::CloseBrace
                     && self.current_kind() != TokenKind::Eof
                 {
-                    let start_pos = self.pos;
                     children.push(SyntaxElement::Node(self.parse_field()));
                     children.extend(self.eat_trivia());
-                    if self.pos == start_pos {
-                        children.push(SyntaxElement::Token(self.bump()));
-                        children.extend(self.eat_trivia());
-                    }
                 }
                 if self.current_kind() == TokenKind::CloseBrace {
                     children.push(SyntaxElement::Token(self.bump()));
@@ -611,14 +606,9 @@ impl Parser {
                 while self.current_kind() != TokenKind::CloseParen
                     && self.current_kind() != TokenKind::Eof
                 {
-                    let start_pos = self.pos;
                     children.push(SyntaxElement::Node(self.parse_type()));
                     children.extend(self.eat_trivia());
                     if self.current_kind() == TokenKind::Comma {
-                        children.push(SyntaxElement::Token(self.bump()));
-                        children.extend(self.eat_trivia());
-                    }
-                    if self.pos == start_pos {
                         children.push(SyntaxElement::Token(self.bump()));
                         children.extend(self.eat_trivia());
                     }
