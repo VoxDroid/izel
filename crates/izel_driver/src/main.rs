@@ -83,9 +83,9 @@ fn restore_cached_artifact(
     #[cfg(unix)]
     if is_bin {
         use std::os::unix::fs::PermissionsExt;
-        let mut perms = std::fs::metadata(out_path)?.permissions();
+        let mut perms = metadata_checked(out_path)?.permissions();
         perms.set_mode(0o755);
-        std::fs::set_permissions(out_path, perms)?;
+        set_permissions_checked(out_path, perms)?;
     }
     Ok(())
 }
@@ -389,10 +389,7 @@ fn main() -> Result<()> {
         let diags = manager.run(&ast);
         let rendered = diags
             .iter()
-            .map(|d| match &d.code {
-                Some(code) => format!("warning[{}]: {}", code, d.message),
-                None => format!("warning: {}", d.message),
-            })
+            .map(format_lint_warning)
             .collect::<Vec<_>>()
             .join("\n");
         emit_output(&session, &rendered, Some("Lint"))?;
@@ -668,14 +665,7 @@ fn main() -> Result<()> {
             .unwrap_or("main.iz");
         let directory = input_path
             .parent()
-            .and_then(|p| {
-                let s = p.to_str()?;
-                if s.is_empty() {
-                    None
-                } else {
-                    Some(s)
-                }
-            })
+            .and_then(non_empty_utf8_path)
             .unwrap_or(".");
         codegen.enable_debug_info(filename, directory, session.options.opt != "0");
     }
@@ -1001,6 +991,48 @@ fn print_cst(element: &izel_parser::cst::SyntaxElement, indent: usize) {
 
 #[cfg_attr(coverage_nightly, coverage(off))]
 #[cfg(test)]
+static FORCE_DRV_PERM_FAIL: std::sync::atomic::AtomicU8 = std::sync::atomic::AtomicU8::new(0);
+
+#[cfg(unix)]
+fn metadata_checked(path: &std::path::Path) -> std::io::Result<std::fs::Metadata> {
+    #[cfg(test)]
+    if FORCE_DRV_PERM_FAIL.load(std::sync::atomic::Ordering::SeqCst) == 1 {
+        FORCE_DRV_PERM_FAIL.store(0, std::sync::atomic::Ordering::SeqCst);
+        return Err(std::io::Error::other("injected metadata error"));
+    }
+    std::fs::metadata(path)
+}
+
+#[cfg(unix)]
+fn set_permissions_checked(
+    path: &std::path::Path,
+    perms: std::fs::Permissions,
+) -> std::io::Result<()> {
+    #[cfg(test)]
+    if FORCE_DRV_PERM_FAIL.load(std::sync::atomic::Ordering::SeqCst) == 2 {
+        FORCE_DRV_PERM_FAIL.store(0, std::sync::atomic::Ordering::SeqCst);
+        return Err(std::io::Error::other("injected set_permissions error"));
+    }
+    std::fs::set_permissions(path, perms)
+}
+
+fn format_lint_warning(d: &izel_diagnostics::Diagnostic) -> String {
+    match &d.code {
+        Some(code) => format!("warning[{}]: {}", code, d.message),
+        None => format!("warning: {}", d.message),
+    }
+}
+
+fn non_empty_utf8_path(p: &std::path::Path) -> Option<&str> {
+    let s = p.to_str()?;
+    if s.is_empty() {
+        None
+    } else {
+        Some(s)
+    }
+}
+
+#[cfg(test)]
 mod tests {
     use super::print_cst;
     use izel_lexer::{Token, TokenKind};
@@ -1225,6 +1257,32 @@ mod tests {
         let bin_path = dir.join("sub").join("out.bin");
         restore_cached_artifact(&bin_path, b"#!/bin/sh\n", true).unwrap();
         assert!(bin_path.exists());
+        // Wave 11: hit emit_output write error (L9), restore_cached_artifact errors (L79, L86, L88),
+        // format_lint_warning None (L394), and non_empty_utf8_path non-UTF8 (L672)
+        let opts_dir = SessionOptions::parse_from(["izelc", "-o", dir.to_str().unwrap()]);
+        let session_dir = Session::new(opts_dir);
+        assert!(emit_output(&session_dir, "hello", None).is_err());
+
+        let blocker = dir.join("blocker_file");
+        std::fs::write(&blocker, b"x").unwrap();
+        assert!(restore_cached_artifact(&blocker.join("child.bin"), b"x", false).is_err());
+
+        #[cfg(unix)]
+        {
+            use std::ffi::OsStr;
+            use std::os::unix::ffi::OsStrExt;
+            FORCE_DRV_PERM_FAIL.store(1, std::sync::atomic::Ordering::SeqCst);
+            assert!(restore_cached_artifact(&dir.join("p1.bin"), b"x", true).is_err());
+            FORCE_DRV_PERM_FAIL.store(2, std::sync::atomic::Ordering::SeqCst);
+            assert!(restore_cached_artifact(&dir.join("p2.bin"), b"x", true).is_err());
+            let bad_path = std::path::Path::new(OsStr::from_bytes(b"bad\xffpath"));
+            assert_eq!(non_empty_utf8_path(bad_path), None);
+            assert_eq!(non_empty_utf8_path(std::path::Path::new("")), None);
+        }
+
+        let no_code_diag = izel_diagnostics::Diagnostic::warning().with_message("plain warning");
+        assert_eq!(format_lint_warning(&no_code_diag), "warning: plain warning");
+
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

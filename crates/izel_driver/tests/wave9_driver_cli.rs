@@ -64,3 +64,174 @@ forge main() -> i32 { 0 }
     assert!(out1.status.success());
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn wave11_driver_cli_remaining_main_regions() {
+    let dir = std::env::temp_dir().join(format!("izel_w11_cli_{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let bin = env!("CARGO_BIN_EXE_izelc");
+
+    // 1. L541 F + L543: quiet_logs=true (--bench --bench-json) with a local drawn module
+    std::fs::write(
+        dir.join("w11helper.iz"),
+        "open forge h() -> i32 { 1 }
+",
+    )
+    .unwrap();
+    let src_mod = dir.join("with_mod.iz");
+    std::fs::write(
+        &src_mod,
+        "draw w11helper;
+forge main() -> i32 { 0 }
+",
+    )
+    .unwrap();
+    let out = std::process::Command::new(bin)
+        .arg(&src_mod)
+        .args(["--bench", "--bench-json"])
+        .output()
+        .unwrap();
+    assert!(out.status.success());
+
+    // 2. L257: Izel.toml with empty dependency version fails resolve_dependencies_with_registry
+    let bad_toml = dir.join("Izel.toml");
+    std::fs::write(
+        &bad_toml,
+        "[package]\nname = \"bad\"\nversion = \"0.1.0\"\n[dependencies]\nfoo = \"\"\n",
+    )
+    .unwrap();
+    let out = std::process::Command::new(bin)
+        .arg("deps")
+        .arg(&bad_toml)
+        .output()
+        .unwrap();
+    assert!(!out.status.success());
+
+    let src_ok = dir.join("ok.iz");
+    std::fs::write(&src_ok, "forge main() -> i32 { 0 }\n").unwrap();
+
+    // 3. L455 & L463: incremental cache hit followed by unwritable output path
+    let inc_dir = dir.join("inc_cache");
+    let ir_out = dir.join("ok.ll");
+    let _ = std::process::Command::new(bin)
+        .arg(&src_ok)
+        .args([
+            "--incremental",
+            "--cache-dir",
+            inc_dir.to_str().unwrap(),
+            "--emit",
+            "llvm-ir",
+            "-o",
+            ir_out.to_str().unwrap(),
+        ])
+        .output()
+        .unwrap();
+    let out = std::process::Command::new(bin)
+        .arg(&src_ok)
+        .args([
+            "--incremental",
+            "--cache-dir",
+            inc_dir.to_str().unwrap(),
+            "--emit",
+            "llvm-ir",
+            "-o",
+            dir.to_str().unwrap(),
+        ])
+        .output()
+        .unwrap();
+    assert!(!out.status.success());
+
+    let obj_out = dir.join("ok.o");
+    let _ = std::process::Command::new(bin)
+        .arg(&src_ok)
+        .args([
+            "--incremental",
+            "--cache-dir",
+            inc_dir.to_str().unwrap(),
+            "--emit",
+            "obj",
+            "-o",
+            obj_out.to_str().unwrap(),
+        ])
+        .output()
+        .unwrap();
+    let out = std::process::Command::new(bin)
+        .arg(&src_ok)
+        .args([
+            "--incremental",
+            "--cache-dir",
+            inc_dir.to_str().unwrap(),
+            "--emit",
+            "obj",
+            "-o",
+            dir.to_str().unwrap(),
+        ])
+        .output()
+        .unwrap();
+    assert!(!out.status.success());
+
+    // 4. L717, L735, L759, L787: emit_to_file errors (nonexistent parent dir)
+    let bad_out = dir.join("no_such_dir").join("out");
+    for extra in [
+        vec!["--emit", "obj", "-o", bad_out.to_str().unwrap()],
+        vec!["--emit", "asm", "-o", bad_out.to_str().unwrap()],
+        vec!["--emit", "bin", "-o", bad_out.to_str().unwrap()],
+        vec!["-o", bad_out.to_str().unwrap()],
+    ] {
+        let out = std::process::Command::new(bin)
+            .arg(&src_ok)
+            .args(&extra)
+            .output()
+            .unwrap();
+        assert!(!out.status.success(), "expected failure for {:?}", extra);
+    }
+
+    // 5. L741 & L773: ensure_c_main_wrapper()? fails when source has no `main`, L974: --run fails
+    let src_nomain = dir.join("nomain.iz");
+    std::fs::write(
+        &src_nomain,
+        "forge helper() -> i32 { 42 }
+",
+    )
+    .unwrap();
+    for extra in [
+        vec!["--emit", "bin", "-o", dir.join("nm1").to_str().unwrap()],
+        vec!["-o", dir.join("nm2").to_str().unwrap()],
+        vec!["--run"],
+    ] {
+        let out = std::process::Command::new(bin)
+            .arg(&src_nomain)
+            .args(&extra)
+            .output()
+            .unwrap();
+        assert!(!out.status.success(), "expected failure for {:?}", extra);
+    }
+
+    // 6. L763 & L791: link_res? fails when linking an undefined extern C symbol
+    let src_undef = dir.join("undef_link.iz");
+    std::fs::write(
+        &src_undef,
+        r#"bridge "C" { forge izel_definitely_undef_sym_w11(); }
+forge main() -> i32 { izel_definitely_undef_sym_w11(); 0 }
+"#,
+    )
+    .unwrap();
+    for extra in [
+        vec!["--emit", "bin", "-o", dir.join("ul1").to_str().unwrap()],
+        vec!["-o", dir.join("ul2").to_str().unwrap()],
+    ] {
+        let out = std::process::Command::new(bin)
+            .arg(&src_undef)
+            .args(&extra)
+            .output()
+            .unwrap();
+        assert!(
+            !out.status.success(),
+            "expected link failure for {:?}",
+            extra
+        );
+    }
+
+    let _ = std::fs::remove_dir_all(&dir);
+}
