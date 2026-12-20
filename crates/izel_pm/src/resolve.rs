@@ -219,11 +219,24 @@ pub fn validate_git_url(url: &str) -> Result<(), String> {
     Ok(())
 }
 
+#[cfg(test)]
+static FORCE_GIT_CMD_FAIL: std::sync::atomic::AtomicU8 = std::sync::atomic::AtomicU8::new(0);
+
 fn run_git_cmd(
     cmd: &mut Command,
     prefix: &str,
     name: &str,
 ) -> Result<std::process::Output, String> {
+    #[cfg(test)]
+    {
+        let v = FORCE_GIT_CMD_FAIL.load(std::sync::atomic::Ordering::SeqCst);
+        if v == 1 {
+            FORCE_GIT_CMD_FAIL.store(0, std::sync::atomic::Ordering::SeqCst);
+            return Err(format!("{} '{}': injected git spawn error", prefix, name));
+        } else if v > 1 {
+            FORCE_GIT_CMD_FAIL.store(v - 1, std::sync::atomic::Ordering::SeqCst);
+        }
+    }
     match cmd.output() {
         Ok(out) => Ok(out),
         Err(e) => Err(format!("{} '{}': {}", prefix, name, e)),
@@ -307,6 +320,9 @@ pub fn fetch_package(
     version: &str,
     registry: &RegistryConfig,
 ) -> Result<String, String> {
+    if name.is_empty() || version.is_empty() {
+        return Err("Package name and version must be non-empty".to_string());
+    }
     let download_url = build_download_url(&registry.download, name, version);
     println!(
         "Fetching {}@{} from public registry via {}",
@@ -762,6 +778,57 @@ mod tests {
             crate::manifest::Dependency::Version("1.0.0".to_string()),
         );
         let _ = super::resolve_with_cache(&rdeps, &RegistryConfig::default(), &cache, false);
+        // Wave 11: hit L137 & L168 fetch_package Err
+        let mut bad_deps = std::collections::HashMap::new();
+        bad_deps.insert(
+            String::new(),
+            crate::manifest::Dependency::Version("1.0.0".to_string()),
+        );
+        assert!(
+            super::resolve_with_cache(&bad_deps, &RegistryConfig::default(), &cache, false)
+                .is_err()
+        );
+        assert!(
+            super::resolve_dependencies_with_registry(&bad_deps, &RegistryConfig::default())
+                .is_err()
+        );
+
+        // Wave 11: hit L276 (git clone spawn fail) & L291 (git checkout spawn fail)
+        let repo_dir = cache.join("src_repo");
+        std::fs::create_dir_all(&repo_dir).unwrap();
+        let _ = std::process::Command::new("git")
+            .args(["init", "-q"])
+            .current_dir(&repo_dir)
+            .status();
+        std::fs::write(repo_dir.join("a.txt"), "hi").unwrap();
+        let _ = std::process::Command::new("git")
+            .args(["add", "."])
+            .current_dir(&repo_dir)
+            .status();
+        let _ = std::process::Command::new("git")
+            .args([
+                "-c",
+                "user.name=t",
+                "-c",
+                "user.email=t@t",
+                "commit",
+                "-q",
+                "-m",
+                "init",
+            ])
+            .current_dir(&repo_dir)
+            .status();
+        let spec_rev = crate::manifest::GitDepSpec {
+            url: repo_dir.to_string_lossy().into_owned(),
+            tag: None,
+            branch: None,
+            rev: Some("HEAD".to_string()),
+        };
+        super::FORCE_GIT_CMD_FAIL.store(1, std::sync::atomic::Ordering::SeqCst);
+        assert!(super::fetch_git_dependency("g1", &spec_rev, &cache, false).is_err());
+        super::FORCE_GIT_CMD_FAIL.store(2, std::sync::atomic::Ordering::SeqCst);
+        assert!(super::fetch_git_dependency("g2", &spec_rev, &cache, false).is_err());
+
         let _ = std::fs::remove_dir_all(&cache);
     }
 }

@@ -191,13 +191,17 @@ fn collect_files_sorted(current: &Path, out: &mut Vec<PathBuf>) -> Result<(), St
     let entries = map_path_io(fs::read_dir(current), "failed to read directory", current)?;
     let mut paths: Vec<PathBuf> = Vec::new();
     for entry_res in entries {
-        let entry = map_path_io(entry_res, "failed to read directory entry in", current)?;
+        let entry = map_path_io(
+            check_dir_entry(entry_res),
+            "failed to read directory entry in",
+            current,
+        )?;
         paths.push(entry.path());
     }
     paths.sort();
 
     for path in paths {
-        let meta = map_path_io(fs::symlink_metadata(&path), "failed to stat", &path)?;
+        let meta = map_path_io(symlink_metadata_checked(&path), "failed to stat", &path)?;
         if meta.file_type().is_symlink() {
             continue;
         }
@@ -262,6 +266,27 @@ pub fn sha256_directory(dir: &Path) -> Result<String, String> {
 }
 
 #[cfg_attr(coverage_nightly, coverage(off))]
+#[cfg(test)]
+static FORCE_SHA256_IO_FAIL: std::sync::atomic::AtomicU8 = std::sync::atomic::AtomicU8::new(0);
+
+fn check_dir_entry(entry_res: std::io::Result<fs::DirEntry>) -> std::io::Result<fs::DirEntry> {
+    #[cfg(test)]
+    if FORCE_SHA256_IO_FAIL.load(std::sync::atomic::Ordering::SeqCst) == 1 {
+        FORCE_SHA256_IO_FAIL.store(0, std::sync::atomic::Ordering::SeqCst);
+        return Err(std::io::Error::other("injected dir entry error"));
+    }
+    entry_res
+}
+
+fn symlink_metadata_checked(path: &Path) -> std::io::Result<fs::Metadata> {
+    #[cfg(test)]
+    if FORCE_SHA256_IO_FAIL.load(std::sync::atomic::Ordering::SeqCst) == 2 {
+        FORCE_SHA256_IO_FAIL.store(0, std::sync::atomic::Ordering::SeqCst);
+        return Err(std::io::Error::other("injected stat error"));
+    }
+    fs::symlink_metadata(path)
+}
+
 #[cfg(test)]
 mod tests {
     use super::{sha256_directory, sha256_hex, sha256_prefixed, Sha256};
@@ -421,6 +446,12 @@ mod tests {
         let _ = fs::set_permissions(&sub, fs::Permissions::from_mode(0o000));
         let _ = sha256_directory(&base);
         let _ = fs::set_permissions(&sub, fs::Permissions::from_mode(0o755));
+
+        // Wave 11: hit L194 and L200 error arms
+        super::FORCE_SHA256_IO_FAIL.store(1, std::sync::atomic::Ordering::SeqCst);
+        assert!(sha256_directory(&base).is_err());
+        super::FORCE_SHA256_IO_FAIL.store(2, std::sync::atomic::Ordering::SeqCst);
+        assert!(sha256_directory(&base).is_err());
 
         let _ = fs::remove_dir_all(&base);
     }

@@ -2753,6 +2753,17 @@ mod tests {
         ));
         assert_eq!(inferred, Type::Prim(PrimType::I32));
 
+        // Wave 11: hit BinaryOp::Or arm in infer_expr_type (L321)
+        assert_eq!(
+            l.infer_expr_type(&HirExpr::Binary(
+                BinaryOp::Or,
+                Box::new(HirExpr::Literal(Literal::Bool(false))),
+                Box::new(HirExpr::Literal(Literal::Bool(true))),
+                Type::Error,
+            )),
+            Type::Prim(PrimType::Bool)
+        );
+
         // 8) BinaryOp::Or (normal + terminating RHS), BinaryOp::And (terminating RHS),
         //    and Rem, BitAnd, BitOr, BitXor, Shr (L321, L434, L448-522)
         let _ = l.lower_expr(&HirExpr::Binary(

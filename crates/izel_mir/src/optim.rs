@@ -1271,58 +1271,12 @@ impl Inline {
 
                                     let entry_blk = &callee_body.blocks[callee_body.entry];
                                     for c_instr in &entry_blk.instructions {
-                                        match c_instr {
-                                            Instruction::Assign(d, rv) => {
-                                                let remapped_rv = match rv {
-                                                    Rvalue::Use(op) => Rvalue::Use(remap_op(op)),
-                                                    Rvalue::Binary(op, l, r) => Rvalue::Binary(
-                                                        *op,
-                                                        remap_op(l),
-                                                        remap_op(r),
-                                                    ),
-                                                    Rvalue::Unary(op, inner) => {
-                                                        Rvalue::Unary(*op, remap_op(inner))
-                                                    }
-                                                    Rvalue::Ref(l, m) => {
-                                                        Rvalue::Ref(remap_local(*l), *m)
-                                                    }
-                                                };
-                                                new_instrs.push(Instruction::Assign(
-                                                    remap_local(*d),
-                                                    remapped_rv,
-                                                ));
-                                            }
-                                            Instruction::Call(d, c, c_args) => {
-                                                new_instrs.push(Instruction::Call(
-                                                    d.map(remap_local),
-                                                    c.clone(),
-                                                    c_args.iter().map(remap_op).collect(),
-                                                ));
-                                            }
-                                            Instruction::Assert(op, msg) => {
-                                                new_instrs.push(Instruction::Assert(
-                                                    remap_op(op),
-                                                    msg.clone(),
-                                                ));
-                                            }
-                                            Instruction::ZoneEnter(z) => {
-                                                new_instrs.push(Instruction::ZoneEnter(z.clone()));
-                                            }
-                                            Instruction::ZoneExit(z) => {
-                                                new_instrs.push(Instruction::ZoneExit(z.clone()));
-                                            }
-                                            Instruction::StorageLive(l) => {
-                                                new_instrs.push(Instruction::StorageLive(
-                                                    remap_local(*l),
-                                                ));
-                                            }
-                                            Instruction::StorageDead(l) => {
-                                                new_instrs.push(Instruction::StorageDead(
-                                                    remap_local(*l),
-                                                ));
-                                            }
-                                            Instruction::Phi(_, _) => {}
-                                        }
+                                        remap_inlined_instruction(
+                                            c_instr,
+                                            &remap_local,
+                                            &remap_op,
+                                            &mut new_instrs,
+                                        );
                                     }
                                     if let (
                                         Some(dest_local),
@@ -1711,6 +1665,40 @@ fn collect_used_locals_operand(op: &Operand, used: &mut HashSet<Local>) {
 }
 
 #[cfg_attr(coverage_nightly, coverage(off))]
+fn remap_inlined_instruction(
+    ci: &Instruction,
+    remap_local: &dyn Fn(Local) -> Local,
+    remap_op: &dyn Fn(&Operand) -> Operand,
+    out: &mut Vec<Instruction>,
+) {
+    match ci {
+        Instruction::Assign(d, rv) => {
+            let remapped_rv = match rv {
+                Rvalue::Use(op) => Rvalue::Use(remap_op(op)),
+                Rvalue::Binary(op, l, r) => Rvalue::Binary(*op, remap_op(l), remap_op(r)),
+                Rvalue::Unary(op, inner) => Rvalue::Unary(*op, remap_op(inner)),
+                Rvalue::Ref(l, m) => Rvalue::Ref(remap_local(*l), *m),
+            };
+            out.push(Instruction::Assign(remap_local(*d), remapped_rv));
+        }
+        Instruction::Call(d, c, c_args) => {
+            out.push(Instruction::Call(
+                d.map(remap_local),
+                c.clone(),
+                c_args.iter().map(remap_op).collect(),
+            ));
+        }
+        Instruction::Assert(op, msg) => {
+            out.push(Instruction::Assert(remap_op(op), msg.clone()));
+        }
+        Instruction::ZoneEnter(z) => out.push(Instruction::ZoneEnter(z.clone())),
+        Instruction::ZoneExit(z) => out.push(Instruction::ZoneExit(z.clone())),
+        Instruction::StorageLive(l) => out.push(Instruction::StorageLive(remap_local(*l))),
+        Instruction::StorageDead(l) => out.push(Instruction::StorageDead(remap_local(*l))),
+        Instruction::Phi(_, _) => {}
+    }
+}
+
 #[cfg(test)]
 mod v0292_coverage_tests {
     use super::*;
@@ -5095,6 +5083,14 @@ mod v0292_coverage_tests {
             ];
             body2.blocks[e].terminator = Some(Terminator::Return(Some(Operand::Copy(Local(1)))));
             let _ = Sroa::run_changed(&mut body2);
+            let mut out = Vec::new();
+            remap_inlined_instruction(
+                &Instruction::Phi(Local(0), vec![]),
+                &|l| l,
+                &|o| o.clone(),
+                &mut out,
+            );
+            assert!(out.is_empty());
         }
     }
 }

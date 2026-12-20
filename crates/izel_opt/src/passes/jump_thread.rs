@@ -1866,6 +1866,7 @@ mod tests {
             Instruction::Assign(Local(0), Rvalue::Use(Operand::Constant(Constant::Int(1)))),
             Instruction::Assign(Local(1), Rvalue::Use(Operand::Copy(Local(0)))),
             Instruction::Call(Some(Local(2)), "noop".into(), vec![]),
+            Instruction::Phi(Local(2), vec![]),
         ];
         body.blocks[b0].terminator = Some(Terminator::SwitchInt(
             Operand::Copy(Local(1)),

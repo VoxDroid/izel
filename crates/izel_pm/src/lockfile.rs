@@ -1288,6 +1288,76 @@ izel_http = { git = "https://github.com/VoxDroid/izel-http.git", tag = "v0.2.0" 
         std::fs::write(base.join("Izel.lock"), no_cksum_v1).unwrap();
         assert!(verify_project_lockfile(&base, None, false).is_ok());
 
+        // Wave 11: close all 8 remaining `?` regions in lockfile.rs
+        // L260: generate_lockfile on nonexistent project_root
+        let m_root =
+            crate::manifest::parse_manifest("[package]\nname = \"app\"\nversion = \"0.1.0\"\n")
+                .unwrap();
+        assert!(super::generate_lockfile_from_manifest(
+            &base.join("does_not_exist"),
+            &m_root,
+            None
+        )
+        .is_err());
+
+        // L277 & L486: compute_registry_sha256 error when cached archive is unreadable
+        let bad_cache = base.join("bad_cache");
+        std::fs::create_dir_all(&bad_cache).unwrap();
+        let reg_archive = bad_cache.join("regpkg-1.0.0.izpkg");
+        std::fs::write(&reg_archive, b"archive").unwrap();
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let _ = std::fs::set_permissions(&reg_archive, std::fs::Permissions::from_mode(0o000));
+        }
+        let m_reg = crate::manifest::parse_manifest(
+            "[package]\nname = \"app\"\nversion = \"0.1.0\"\n[dependencies]\nregpkg = \"1.0.0\"\n",
+        )
+        .unwrap();
+        assert!(super::generate_lockfile_from_manifest(&base, &m_reg, Some(&bad_cache)).is_err());
+        let reg_lock = "version = 2\n\n[[package]]\nname = \"app\"\nversion = \"0.1.0\"\nsource = \"path+.\"\nchecksum = \"sha256:0000000000000000000000000000000000000000000000000000000000000000\"\n\n[[package]]\nname = \"regpkg\"\nversion = \"1.0.0\"\nsource = \"registry+https://registry.izel-lang.org/index\"\nchecksum = \"sha256:0000000000000000000000000000000000000000000000000000000000000000\"\n";
+        std::fs::write(
+            base.join("Izel.toml"),
+            "[package]\nname = \"app\"\nversion = \"0.1.0\"\n[dependencies]\nregpkg = \"1.0.0\"\n",
+        )
+        .unwrap();
+        std::fs::write(base.join("Izel.lock"), reg_lock).unwrap();
+        assert!(verify_project_lockfile(&base, Some(&bad_cache), true).is_err());
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let _ = std::fs::set_permissions(&reg_archive, std::fs::Permissions::from_mode(0o644));
+        }
+
+        // L349: parse_lockfile error in verify_project_lockfile
+        std::fs::write(base.join("Izel.lock"), "version = not_a_number\n").unwrap();
+        assert!(verify_project_lockfile(&base, None, true).is_err());
+
+        // L419: extract_path_dep_or_err error in verify_project_lockfile
+        std::fs::write(base.join("Izel.toml"), "[package]\nname = \"app\"\nversion = \"0.1.0\"\n[dependencies]\nlocal = { path = \"\" }\n").unwrap();
+        let lock_local = "version = 2\n\n[[package]]\nname = \"app\"\nversion = \"0.1.0\"\nsource = \"path+.\"\nchecksum = \"sha256:0000000000000000000000000000000000000000000000000000000000000000\"\n\n[[package]]\nname = \"local\"\nversion = \"0.0.0-path\"\nsource = \"path+sub\"\nchecksum = \"sha256:0000000000000000000000000000000000000000000000000000000000000000\"\n";
+        std::fs::write(base.join("Izel.lock"), lock_local).unwrap();
+        assert!(verify_project_lockfile(&base, None, true).is_err());
+
+        // L420: validate_lockfile_rel_path error on manifest path dep
+        std::fs::write(base.join("Izel.toml"), "[package]\nname = \"app\"\nversion = \"0.1.0\"\n[dependencies]\nlocal = { path = \"../escape\" }\n").unwrap();
+        assert!(verify_project_lockfile(&base, None, true).is_err());
+
+        // L475: validate_lockfile_rel_path error on lockfile source
+        std::fs::write(
+            base.join("Izel.toml"),
+            "[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+        )
+        .unwrap();
+        let lock_escape = "version = 2\n\n[[package]]\nname = \"app\"\nversion = \"0.1.0\"\nsource = \"path+../escape\"\nchecksum = \"sha256:0000000000000000000000000000000000000000000000000000000000000000\"\n";
+        std::fs::write(base.join("Izel.lock"), lock_escape).unwrap();
+        assert!(verify_project_lockfile(&base, None, true).is_err());
+
+        // L481: sha256_directory error on v2 lockfile with nonexistent path dir
+        let lock_miss = "version = 2\n\n[[package]]\nname = \"app\"\nversion = \"0.1.0\"\nsource = \"path+no_such_dir\"\nchecksum = \"sha256:0000000000000000000000000000000000000000000000000000000000000000\"\n";
+        std::fs::write(base.join("Izel.lock"), lock_miss).unwrap();
+        assert!(verify_project_lockfile(&base, None, true).is_err());
+
         let _ = std::fs::remove_dir_all(&base);
     }
 }

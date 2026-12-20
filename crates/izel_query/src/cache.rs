@@ -287,8 +287,8 @@ impl IncrementalCache {
                 .write(true)
                 .create_new(true)
                 .open(&tmp_path)?;
-            f.write_all(bytes)?;
-            f.sync_all()?;
+            write_all_checked(&mut f, bytes)?;
+            sync_all_checked(&f)?;
             Ok(())
         })();
 
@@ -414,6 +414,27 @@ impl IncrementalCache {
 }
 
 #[cfg_attr(coverage_nightly, coverage(off))]
+#[cfg(test)]
+static FORCE_CACHE_IO_FAIL: std::sync::atomic::AtomicU8 = std::sync::atomic::AtomicU8::new(0);
+
+fn write_all_checked(f: &mut fs::File, bytes: &[u8]) -> std::io::Result<()> {
+    #[cfg(test)]
+    if FORCE_CACHE_IO_FAIL.load(Ordering::SeqCst) == 1 {
+        FORCE_CACHE_IO_FAIL.store(0, Ordering::SeqCst);
+        return Err(std::io::Error::other("injected write_all error"));
+    }
+    f.write_all(bytes)
+}
+
+fn sync_all_checked(f: &fs::File) -> std::io::Result<()> {
+    #[cfg(test)]
+    if FORCE_CACHE_IO_FAIL.load(Ordering::SeqCst) == 2 {
+        FORCE_CACHE_IO_FAIL.store(0, Ordering::SeqCst);
+        return Err(std::io::Error::other("injected sync_all error"));
+    }
+    f.sync_all()
+}
+
 #[cfg(test)]
 mod tests {
     use super::Sha256;
@@ -724,6 +745,12 @@ sha256=abcd
         let fp_meta_dir = "c".repeat(64);
         fs::create_dir_all(cache.meta_path(&fp_meta_dir)).unwrap();
         assert!(cache.store(&fp_meta_dir, "obj", b"data").is_err());
+
+        // Wave 11: hit write_all_checked? and sync_all_checked?
+        super::FORCE_CACHE_IO_FAIL.store(1, std::sync::atomic::Ordering::SeqCst);
+        assert!(cache.store(&"d".repeat(64), "obj", b"data").is_err());
+        super::FORCE_CACHE_IO_FAIL.store(2, std::sync::atomic::Ordering::SeqCst);
+        assert!(cache.store(&"e".repeat(64), "obj", b"data").is_err());
 
         let _ = fs::remove_dir_all(&dir);
     }
