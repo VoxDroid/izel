@@ -2071,12 +2071,10 @@ impl TypeChecker {
             (Type::Optional(o), t) => self.unify(o, t),
             (Type::Cascade(c), t) => self.unify(c, t),
 
-            // BuiltinWitness<K, T> -> Witness<T> upcast is always sound;
-            // downcasting generic Witness<T> -> specific BuiltinWitness<K, T> requires proof mode.
-            (Type::Witness(w), Type::BuiltinWitness(_, inner)) => self.unify(w, inner),
-            (Type::BuiltinWitness(_, inner), Type::Witness(w)) => {
-                self.is_proof_mode() && self.unify(inner, w)
-            }
+            // Explicit `raw` witness satisfies BuiltinWitness<K, T> per spec 06-witnesses.md
+            // (distinct BuiltinWitness kinds still do not unify with each other).
+            (Type::BuiltinWitness(_, inner), Type::Witness(w))
+            | (Type::Witness(w), Type::BuiltinWitness(_, inner)) => self.unify(inner, w),
 
             // Witness promotion:
             // Value -> Witness: ONLY in proof mode
@@ -8598,15 +8596,15 @@ mod tests {
         );
         assert_eq!(tc.infer_expr(&lhs_lit_var), Type::Prim(PrimType::I32));
 
-        // BuiltinWitness<T> -> Witness<T> upcast is always allowed;
-        // downcasting Witness<T> -> BuiltinWitness<T> requires proof mode.
+        // Explicit `raw` witness unifies with BuiltinWitness<T> per spec 06-witnesses.md,
+        // while distinct BuiltinWitness kinds (e.g. NonZero vs Sorted) remain disjoint.
         let nz = Type::BuiltinWitness(BuiltinWitness::NonZero, Box::new(Type::Prim(PrimType::I32)));
+        let sorted =
+            Type::BuiltinWitness(BuiltinWitness::Sorted, Box::new(Type::Prim(PrimType::I32)));
         let raw_w = Type::Witness(Box::new(Type::Prim(PrimType::I32)));
-        assert!(!tc.unify(&nz, &raw_w));
-        assert!(tc.unify(&raw_w, &nz));
-        tc.in_raw_block = true;
         assert!(tc.unify(&nz, &raw_w));
-        tc.in_raw_block = false;
+        assert!(tc.unify(&raw_w, &nz));
+        assert!(!tc.unify(&nz, &sorted));
 
         tc.define("nz".to_string(), nz);
         let val_call = ast::Expr::Call(
