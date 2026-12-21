@@ -168,13 +168,31 @@ impl MirLowerer {
         }
     }
 
+    fn expr_span_lo(expr: &HirExpr) -> Option<u32> {
+        match expr {
+            HirExpr::Ident(_, _, _, span) => Some(span.lo.0),
+            HirExpr::Call(callee, ..) => Self::expr_span_lo(callee),
+            HirExpr::Binary(_, lhs, rhs, _) => {
+                Self::expr_span_lo(lhs).or_else(|| Self::expr_span_lo(rhs))
+            }
+            HirExpr::Unary(_, inner, _)
+            | HirExpr::Raw(inner, _)
+            | HirExpr::Tide(inner, _)
+            | HirExpr::Cascade { expr: inner, .. } => Self::expr_span_lo(inner),
+            HirExpr::Given { cond, .. } | HirExpr::While { cond, .. } => Self::expr_span_lo(cond),
+            HirExpr::Branch { target, .. } => Self::expr_span_lo(target),
+            HirExpr::Each { iter, .. } => Self::expr_span_lo(iter),
+            HirExpr::Return(Some(inner)) => Self::expr_span_lo(inner),
+            _ => None,
+        }
+    }
+
     fn stmt_span_lo(stmt: &HirStmt) -> Option<u32> {
         match stmt {
             HirStmt::Let { span, .. }
             | HirStmt::Assign { span, .. }
             | HirStmt::AssignTarget { span, .. } => Some(span.lo.0),
-            HirStmt::Expr(HirExpr::Ident(_, _, _, span)) => Some(span.lo.0),
-            HirStmt::Expr(_) => None,
+            HirStmt::Expr(expr) => Self::expr_span_lo(expr),
         }
     }
 
@@ -2987,5 +3005,119 @@ mod tests {
             sp,
         ));
         assert_eq!(MirLowerer::stmt_span_lo(&stmt), Some(42));
+        let id = HirExpr::Ident("x".into(), DefId(1), Type::Prim(PrimType::I64), sp);
+        let lit = HirExpr::Literal(izel_parser::ast::Literal::Int(1));
+        assert_eq!(
+            MirLowerer::expr_span_lo(&HirExpr::Call(
+                Box::new(id.clone()),
+                vec![],
+                vec![],
+                Type::Prim(PrimType::I64)
+            )),
+            Some(42)
+        );
+        assert_eq!(
+            MirLowerer::expr_span_lo(&HirExpr::Binary(
+                izel_parser::ast::BinaryOp::Add,
+                Box::new(lit.clone()),
+                Box::new(id.clone()),
+                Type::Prim(PrimType::I64)
+            )),
+            Some(42)
+        );
+        assert_eq!(
+            MirLowerer::expr_span_lo(&HirExpr::Unary(
+                izel_parser::ast::UnaryOp::Neg,
+                Box::new(id.clone()),
+                Type::Prim(PrimType::I64)
+            )),
+            Some(42)
+        );
+        assert_eq!(
+            MirLowerer::expr_span_lo(&HirExpr::Given {
+                cond: Box::new(id.clone()),
+                then_block: HirBlock {
+                    stmts: vec![],
+                    expr: None,
+                    span: sp
+                },
+                else_expr: None,
+                ty: Type::Prim(PrimType::Void),
+            }),
+            Some(42)
+        );
+        assert_eq!(
+            MirLowerer::expr_span_lo(&HirExpr::Branch {
+                target: Box::new(id.clone()),
+                arms: vec![],
+                ty: Type::Prim(PrimType::Void),
+            }),
+            Some(42)
+        );
+        assert_eq!(
+            MirLowerer::expr_span_lo(&HirExpr::Each {
+                var: "i".into(),
+                iter: Box::new(id.clone()),
+                body: HirBlock {
+                    stmts: vec![],
+                    expr: None,
+                    span: sp
+                },
+            }),
+            Some(42)
+        );
+        assert_eq!(
+            MirLowerer::expr_span_lo(&HirExpr::Return(Some(Box::new(id)))),
+            Some(42)
+        );
+        assert_eq!(
+            MirLowerer::expr_span_lo(&HirExpr::Binary(
+                izel_parser::ast::BinaryOp::Add,
+                Box::new(HirExpr::Ident(
+                    "x".into(),
+                    DefId(1),
+                    Type::Prim(PrimType::I64),
+                    sp
+                )),
+                Box::new(lit.clone()),
+                Type::Prim(PrimType::I64),
+            )),
+            Some(42)
+        );
+        let id2 = HirExpr::Ident("x".into(), DefId(1), Type::Prim(PrimType::I64), sp);
+        assert_eq!(
+            MirLowerer::expr_span_lo(&HirExpr::Raw(
+                Box::new(id2.clone()),
+                Type::Prim(PrimType::I64)
+            )),
+            Some(42)
+        );
+        assert_eq!(
+            MirLowerer::expr_span_lo(&HirExpr::Tide(
+                Box::new(id2.clone()),
+                Type::Prim(PrimType::I64)
+            )),
+            Some(42)
+        );
+        assert_eq!(
+            MirLowerer::expr_span_lo(&HirExpr::Cascade {
+                expr: Box::new(id2.clone()),
+                context: None,
+                ty: Type::Prim(PrimType::I64)
+            }),
+            Some(42)
+        );
+        assert_eq!(
+            MirLowerer::expr_span_lo(&HirExpr::While {
+                cond: Box::new(id2),
+                body: HirBlock {
+                    stmts: vec![],
+                    expr: None,
+                    span: sp
+                }
+            }),
+            Some(42)
+        );
+        assert_eq!(MirLowerer::expr_span_lo(&lit), None);
     }
 }

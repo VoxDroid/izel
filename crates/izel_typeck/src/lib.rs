@@ -430,7 +430,9 @@ impl TypeChecker {
             let dec_in = self.lower_ast_type(&dec_param.ty);
             let skip = matches!(enc_ret, Type::Error | Type::Param(_))
                 || matches!(dec_in, Type::Error | Type::Param(_));
-            if !skip && !self.unify(&enc_ret, &dec_in) {
+            let wrapper_mismatch = matches!(enc_ret, Type::Optional(_) | Type::Cascade(_))
+                && !matches!(dec_in, Type::Optional(_) | Type::Cascade(_));
+            if !skip && (wrapper_mismatch || !self.unify(&enc_ret, &dec_in)) {
                 self.diagnostics
                     .push(izel_diagnostics::Diagnostic::error().with_message(format!(
                         "dual '{}' encode return type does not match decode parameter type",
@@ -9996,10 +9998,30 @@ forge main() -> i32 {
             name: "OptMatch".to_string(),
             visibility: ast::Visibility::Open,
             generic_params: vec![],
-            items: vec![ast::Item::Forge(e_opt), ast::Item::Forge(d_opt)],
+            items: vec![
+                ast::Item::Forge(e_opt.clone()),
+                ast::Item::Forge(d_opt.clone()),
+            ],
             attributes: vec![],
             span,
         });
         assert!(tc_opt.diagnostics.is_empty());
+
+        // Forward direction: encode returning Optional/Cascade must NOT silently unify with unwrapped decode param
+        let mut tc_wrap = TypeChecker::new();
+        let mut e_wrap = e_opt;
+        e_wrap.ret_type = ast::Type::Optional(Box::new(ast::Type::Prim("str".to_string())));
+        let d_wrap = d_opt;
+        tc_wrap.verify_dual(&ast::Dual {
+            name: "WrapMismatch".to_string(),
+            visibility: ast::Visibility::Open,
+            generic_params: vec![],
+            items: vec![ast::Item::Forge(e_wrap), ast::Item::Forge(d_wrap)],
+            attributes: vec![],
+            span,
+        });
+        assert!(tc_wrap.diagnostics.iter().any(|d| d
+            .message
+            .contains("encode return type does not match decode parameter type")));
     }
 }
