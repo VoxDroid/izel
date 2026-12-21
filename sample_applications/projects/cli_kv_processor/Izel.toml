@@ -1,0 +1,5 @@
+[package]
+name = "cli_kv_processor"
+version = "0.1.0"
+edition = "2026"
+bin = "src/main.iz"

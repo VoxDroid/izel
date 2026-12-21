@@ -1,0 +1,10 @@
+draw router
+
+forge main() -> int {
+    let sample_resp = "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\n\r\n{\"status\":200,\"items\":5}"
+    let items = evaluate_response(sample_resp)
+    given items == 5 {
+        give 0
+    }
+    give 1
+}

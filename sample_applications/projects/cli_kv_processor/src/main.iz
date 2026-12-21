@@ -1,0 +1,32 @@
+draw std/collections
+draw std/json
+draw metrics
+
+forge main() -> int {
+    let payload = "{\"alpha\":10,\"beta\":25,\"gamma\":7}"
+    given !json_is_valid(payload) {
+        give 1
+    }
+
+    let a = json_get_int_or(payload, "alpha", 0)
+    let b = json_get_int_or(payload, "beta", 0)
+    let c = json_get_int_or(payload, "gamma", 0)
+
+    let m = strmap_new(8)
+    let _p1 = strmap_put(m, "alpha", a)
+    let _p2 = strmap_put(m, "beta", b)
+    let _p3 = strmap_put(m, "gamma", c)
+
+    let ~v = vec_new(2)
+    v = vec_push_grow(v, strmap_get_or(m, "alpha", 0))
+    v = vec_push_grow(v, strmap_get_or(m, "beta", 0))
+    v = vec_push_grow(v, strmap_get_or(m, "gamma", 0))
+
+    let total = sum_vec(v)
+    vec_free(v)
+    strmap_free(m)
+    given total == 42 {
+        give 0
+    }
+    give 2
+}
