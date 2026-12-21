@@ -1968,18 +1968,27 @@ impl<'a> Lowerer<'a> {
 
     fn lower_variant(&self, node: &SyntaxNode) -> ast::Variant {
         let mut name = String::new();
-        let mut fields = None;
+        let mut fields: Option<Vec<ast::Field>> = None;
+        let mut tuple_idx = 0usize;
         for child in &node.children {
             match child {
-                SyntaxElement::Token(t) if t.kind == TokenKind::Ident => {
+                SyntaxElement::Token(t) if t.kind == TokenKind::Ident && name.is_empty() => {
                     name = self.source[t.span.lo.0 as usize..t.span.hi.0 as usize].to_string();
                 }
                 SyntaxElement::Node(n) if n.kind == NodeKind::Field => {
                     let f = self.lower_field(n);
-                    if fields.is_none() {
-                        fields = Some(vec![]);
-                    }
-                    fields.as_mut().unwrap().push(f);
+                    fields.get_or_insert_with(Vec::new).push(f);
+                }
+                SyntaxElement::Node(n) => {
+                    let ty = self.lower_type(n);
+                    let f = ast::Field {
+                        name: tuple_idx.to_string(),
+                        ty,
+                        visibility: ast::Visibility::Open,
+                        span: n.span(),
+                    };
+                    tuple_idx += 1;
+                    fields.get_or_insert_with(Vec::new).push(f);
                 }
                 _ => {}
             }
@@ -6175,5 +6184,66 @@ weave W Extra {}";
             ],
         );
         assert_eq!(Lowerer::new("-").lower_type(&unary_minus), ast::Type::Error);
+    }
+
+    #[test]
+    fn test_v032_lower_scroll_struct_and_tuple_variants_preserve_names_and_fields() {
+        let src = "scroll Geom { Unit, Point(f64, f64), Circle { radius: f64 } }";
+        let tokens = tokenize(src);
+        let mut parser = izel_parser::Parser::new(tokens, src.to_string());
+        let root = parser.parse_source_file();
+        let lowerer = Lowerer::new(src);
+        let module = lowerer.lower_module(&root);
+        assert_eq!(module.items.len(), 1);
+        match &module.items[0] {
+            ast::Item::Scroll(sc) => {
+                assert_eq!(sc.name, "Geom");
+                assert_eq!(sc.variants.len(), 3);
+                assert_eq!(sc.variants[0].name, "Unit");
+                assert!(sc.variants[0].fields.is_none());
+                assert_eq!(sc.variants[1].name, "Point");
+                let pf = sc.variants[1]
+                    .fields
+                    .as_ref()
+                    .expect("tuple payload fields");
+                assert_eq!(pf.len(), 2);
+                assert_eq!(pf[0].name, "0");
+                assert_eq!(pf[1].name, "1");
+                assert_eq!(sc.variants[2].name, "Circle");
+                let cf = sc.variants[2]
+                    .fields
+                    .as_ref()
+                    .expect("struct payload fields");
+                assert_eq!(cf.len(), 1);
+                assert_eq!(cf[0].name, "radius");
+            }
+            other => panic!("expected scroll, got {:?}", other),
+        }
+
+        // Synthetic CST with a second Ident token must keep the first variant name.
+        let syn_src = "First Second";
+        let syn_node = SyntaxNode {
+            kind: NodeKind::Variant,
+            children: vec![
+                SyntaxElement::Token(izel_lexer::Token {
+                    kind: TokenKind::Ident,
+                    span: izel_span::Span::new(
+                        izel_span::BytePos(0),
+                        izel_span::BytePos(5),
+                        izel_span::SourceId(0),
+                    ),
+                }),
+                SyntaxElement::Token(izel_lexer::Token {
+                    kind: TokenKind::Ident,
+                    span: izel_span::Span::new(
+                        izel_span::BytePos(6),
+                        izel_span::BytePos(12),
+                        izel_span::SourceId(0),
+                    ),
+                }),
+            ],
+        };
+        let syn_lowerer = Lowerer::new(syn_src);
+        assert_eq!(syn_lowerer.lower_variant(&syn_node).name, "First");
     }
 }
