@@ -495,9 +495,19 @@ impl Parser {
                                 && self.current_kind() != TokenKind::Eof
                             {
                                 let start = self.pos;
-                                // field logic
-                                children.push(SyntaxElement::Node(self.parse_pattern()));
-                                children.extend(self.eat_trivia());
+                                if self.is_naming_ident() {
+                                    children.push(SyntaxElement::Token(self.bump()));
+                                    children.extend(self.eat_trivia());
+                                    if self.current_kind() == TokenKind::Colon {
+                                        children.push(SyntaxElement::Token(self.bump()));
+                                        children.extend(self.eat_trivia());
+                                        children.push(SyntaxElement::Node(self.parse_pattern()));
+                                        children.extend(self.eat_trivia());
+                                    }
+                                } else {
+                                    children.push(SyntaxElement::Node(self.parse_pattern()));
+                                    children.extend(self.eat_trivia());
+                                }
                                 if self.current_kind() == TokenKind::Comma {
                                     children.push(SyntaxElement::Token(self.bump()));
                                     children.extend(self.eat_trivia());
@@ -2821,5 +2831,27 @@ mod v0292_coverage_tests {
         let mut p = Parser::new(tokens, src.to_string());
         let root = p.parse_source_file();
         assert_eq!(root.kind, NodeKind::SourceFile);
+    }
+
+    #[test]
+    fn parse_struct_pattern_with_field_colon_and_shorthand() {
+        let src = "forge f(p: Point) -> int { branch p { Point { x, y: 10, _ } => x } }";
+        let mut lexer = izel_lexer::Lexer::new(src, izel_span::SourceId(0));
+        let mut tokens = Vec::new();
+        loop {
+            let tok = lexer.next_token();
+            let is_eof = tok.kind == izel_lexer::TokenKind::Eof;
+            tokens.push(tok);
+            if is_eof {
+                break;
+            }
+        }
+        let mut parser = super::Parser::new(tokens, src.to_string());
+        let tree = parser.parse_source_file();
+        let text = format!("{:?}", tree);
+        assert!(
+            text.contains("Colon"),
+            "expected Colon token in struct pattern CST: {text}"
+        );
     }
 }

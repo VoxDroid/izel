@@ -6246,4 +6246,40 @@ weave W Extra {}";
         let syn_lowerer = Lowerer::new(syn_src);
         assert_eq!(syn_lowerer.lower_variant(&syn_node).name, "First");
     }
+
+    #[test]
+    fn test_struct_pattern_orphan_nested_pattern_ignored() {
+        let src = "Pt {}";
+        let sp = |lo, hi| {
+            izel_span::Span::new(
+                izel_span::BytePos(lo),
+                izel_span::BytePos(hi),
+                izel_span::SourceId(0),
+            )
+        };
+        let node = SyntaxNode {
+            kind: NodeKind::Pattern,
+            children: vec![
+                SyntaxElement::Token(izel_lexer::Token {
+                    kind: TokenKind::Ident,
+                    span: sp(0, 2),
+                }),
+                SyntaxElement::Token(izel_lexer::Token {
+                    kind: TokenKind::OpenBrace,
+                    span: sp(3, 4),
+                }),
+                SyntaxElement::Node(SyntaxNode {
+                    kind: NodeKind::Pattern,
+                    children: vec![],
+                }),
+                SyntaxElement::Token(izel_lexer::Token {
+                    kind: TokenKind::CloseBrace,
+                    span: sp(4, 5),
+                }),
+            ],
+        };
+        let lowerer = Lowerer::new(src);
+        let pat = lowerer.lower_pattern(&node);
+        assert!(matches!(pat, ast::Pattern::Struct { fields, .. } if fields.is_empty()));
+    }
 }

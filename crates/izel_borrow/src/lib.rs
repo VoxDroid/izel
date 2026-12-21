@@ -369,6 +369,8 @@ impl BorrowChecker {
                                 init_out.get(pred).is_some_and(|s| s.contains(src))
                             }) {
                                 state.insert(*dest);
+                            } else {
+                                state.remove(dest);
                             }
                         }
                         Instruction::Assert(op, _) => {
@@ -395,9 +397,63 @@ impl BorrowChecker {
         (init_in, init_out)
     }
 
-    fn check_all(&mut self, mir: &MirBody, active_borrows: &FxHashMap<Local, Vec<ActiveBorrow>>) {
-        let order = Self::reachable_blocks(mir);
-        let (init_in, init_out) = self.compute_definite_init(mir, &order);
+    #[allow(clippy::type_complexity)]
+    fn merge_zone_and_ref_inputs(
+        mir: &MirBody,
+        node: izel_mir::BlockId,
+        block_zones_out: &FxHashMap<izel_mir::BlockId, Vec<String>>,
+        block_zone_allocs_out: &FxHashMap<izel_mir::BlockId, FxHashMap<String, FxHashSet<Local>>>,
+        block_ref_sources_out: &FxHashMap<izel_mir::BlockId, FxHashMap<Local, FxHashSet<Local>>>,
+    ) -> (
+        Vec<String>,
+        FxHashMap<String, FxHashSet<Local>>,
+        FxHashMap<Local, FxHashSet<Local>>,
+    ) {
+        let mut preds: Vec<_> = mir
+            .blocks
+            .neighbors_directed(node, petgraph::Direction::Incoming)
+            .collect();
+        preds.sort_by_key(|p| p.index());
+        let mut active_zones: Vec<String> = Vec::new();
+        let mut zone_allocations: FxHashMap<String, FxHashSet<Local>> = FxHashMap::default();
+        let mut ref_sources: FxHashMap<Local, FxHashSet<Local>> = FxHashMap::default();
+        for p in &preds {
+            if let Some(pz) = block_zones_out.get(p) {
+                for z in pz {
+                    if !active_zones.contains(z) {
+                        active_zones.push(z.clone());
+                    }
+                }
+            }
+            if let Some(p_allocs) = block_zone_allocs_out.get(p) {
+                for (z, locals) in p_allocs {
+                    zone_allocations
+                        .entry(z.clone())
+                        .or_default()
+                        .extend(locals.iter().copied());
+                }
+            }
+            if let Some(p_refs) = block_ref_sources_out.get(p) {
+                for (r, srcs) in p_refs {
+                    ref_sources
+                        .entry(*r)
+                        .or_default()
+                        .extend(srcs.iter().copied());
+                }
+            }
+        }
+        (active_zones, zone_allocations, ref_sources)
+    }
+
+    #[allow(clippy::type_complexity)]
+    fn compute_zone_and_ref_flow(
+        mir: &MirBody,
+        order: &[izel_mir::BlockId],
+    ) -> (
+        FxHashMap<izel_mir::BlockId, Vec<String>>,
+        FxHashMap<izel_mir::BlockId, FxHashMap<String, FxHashSet<Local>>>,
+        FxHashMap<izel_mir::BlockId, FxHashMap<Local, FxHashSet<Local>>>,
+    ) {
         let mut block_zones_out: FxHashMap<izel_mir::BlockId, Vec<String>> = FxHashMap::default();
         let mut block_zone_allocs_out: FxHashMap<
             izel_mir::BlockId,
@@ -408,36 +464,112 @@ impl BorrowChecker {
             FxHashMap<Local, FxHashSet<Local>>,
         > = FxHashMap::default();
 
-        for node in order {
-            let mut initialized = init_in.get(&node).cloned().unwrap_or_default();
-            let preds: Vec<_> = mir
-                .blocks
-                .neighbors_directed(node, petgraph::Direction::Incoming)
-                .collect();
-            let mut active_zones: Vec<String> = preds
-                .iter()
-                .find_map(|p| block_zones_out.get(p).cloned())
-                .unwrap_or_default();
-            let mut zone_allocations: FxHashMap<String, FxHashSet<Local>> = FxHashMap::default();
-            let mut ref_sources: FxHashMap<Local, FxHashSet<Local>> = FxHashMap::default();
-            for p in &preds {
-                if let Some(p_allocs) = block_zone_allocs_out.get(p) {
-                    for (z, locals) in p_allocs {
-                        zone_allocations
-                            .entry(z.clone())
-                            .or_default()
-                            .extend(locals.iter().copied());
+        let mut changed = true;
+        while changed {
+            changed = false;
+            for &node in order {
+                let (mut active_zones, mut zone_allocations, mut ref_sources) =
+                    Self::merge_zone_and_ref_inputs(
+                        mir,
+                        node,
+                        &block_zones_out,
+                        &block_zone_allocs_out,
+                        &block_ref_sources_out,
+                    );
+                for inst in &mir.blocks[node].instructions {
+                    match inst {
+                        Instruction::ZoneEnter(name) => active_zones.push(name.clone()),
+                        Instruction::ZoneExit(name) => {
+                            if active_zones.last() == Some(name) {
+                                active_zones.pop();
+                                zone_allocations.remove(name);
+                            }
+                        }
+                        Instruction::Assign(place, rvalue) => {
+                            match rvalue {
+                                Rvalue::Ref(borrowed_local, _) => {
+                                    let mut srcs = FxHashSet::default();
+                                    srcs.insert(*borrowed_local);
+                                    ref_sources.insert(*place, srcs);
+                                }
+                                Rvalue::Use(Operand::Move(src) | Operand::Copy(src)) => {
+                                    if let Some(targets) = ref_sources.get(src).cloned() {
+                                        ref_sources.insert(*place, targets);
+                                    } else {
+                                        ref_sources.remove(place);
+                                    }
+                                }
+                                _ => {
+                                    ref_sources.remove(place);
+                                }
+                            }
+                            if let Some(current_zone) = active_zones.last() {
+                                if let Some(local_decl) = mir.locals.get(place.0) {
+                                    if let Type::Pointer(..) | Type::Adt(..) = &local_decl.ty {
+                                        zone_allocations
+                                            .entry(current_zone.clone())
+                                            .or_default()
+                                            .insert(*place);
+                                    }
+                                }
+                            }
+                        }
+                        Instruction::Phi(dest, incoming) => {
+                            let mut merged: FxHashSet<Local> = FxHashSet::default();
+                            for (pred, src_local) in incoming {
+                                if let Some(targets) = block_ref_sources_out
+                                    .get(pred)
+                                    .and_then(|m| m.get(src_local))
+                                {
+                                    merged.extend(targets.iter().copied());
+                                }
+                            }
+                            if merged.is_empty() {
+                                ref_sources.remove(dest);
+                            } else {
+                                ref_sources.insert(*dest, merged);
+                            }
+                        }
+                        _ => {}
                     }
                 }
-                if let Some(p_refs) = block_ref_sources_out.get(p) {
-                    for (r, srcs) in p_refs {
-                        ref_sources
-                            .entry(*r)
-                            .or_default()
-                            .extend(srcs.iter().copied());
-                    }
+                if block_zones_out.get(&node) != Some(&active_zones) {
+                    block_zones_out.insert(node, active_zones);
+                    changed = true;
+                }
+                if block_zone_allocs_out.get(&node) != Some(&zone_allocations) {
+                    block_zone_allocs_out.insert(node, zone_allocations);
+                    changed = true;
+                }
+                if block_ref_sources_out.get(&node) != Some(&ref_sources) {
+                    block_ref_sources_out.insert(node, ref_sources);
+                    changed = true;
                 }
             }
+        }
+        (
+            block_zones_out,
+            block_zone_allocs_out,
+            block_ref_sources_out,
+        )
+    }
+
+    fn check_all(&mut self, mir: &MirBody, active_borrows: &FxHashMap<Local, Vec<ActiveBorrow>>) {
+        let order = Self::reachable_blocks(mir);
+        let (init_in, init_out) = self.compute_definite_init(mir, &order);
+        let (block_zones_out, block_zone_allocs_out, block_ref_sources_out) =
+            Self::compute_zone_and_ref_flow(mir, &order);
+
+        for node in order {
+            let mut initialized = init_in.get(&node).cloned().unwrap_or_default();
+            let (mut active_zones, mut zone_allocations, mut ref_sources) =
+                Self::merge_zone_and_ref_inputs(
+                    mir,
+                    node,
+                    &block_zones_out,
+                    &block_zone_allocs_out,
+                    &block_ref_sources_out,
+                );
             let block = &mir.blocks[node];
 
             // Check for overlapping borrow clashes at each program point in this block
@@ -725,8 +857,11 @@ impl BorrowChecker {
                             }
                         }
                         let mut merged: FxHashSet<Local> = FxHashSet::default();
-                        for (_, src_local) in incoming {
-                            if let Some(targets) = ref_sources.get(src_local) {
+                        for (pred, src_local) in incoming {
+                            if let Some(targets) = block_ref_sources_out
+                                .get(pred)
+                                .and_then(|m| m.get(src_local))
+                            {
                                 merged.extend(targets.iter().copied());
                             }
                         }
@@ -740,6 +875,8 @@ impl BorrowChecker {
                             .all(|(pred, src)| init_out.get(pred).is_some_and(|s| s.contains(src)))
                         {
                             initialized.insert(*dest);
+                        } else {
+                            initialized.remove(dest);
                         }
                     }
                     _ => {}
@@ -771,9 +908,6 @@ impl BorrowChecker {
                 }
                 _ => {}
             }
-            block_zones_out.insert(node, active_zones);
-            block_zone_allocs_out.insert(node, zone_allocations);
-            block_ref_sources_out.insert(node, ref_sources);
         }
     }
 
@@ -2786,6 +2920,111 @@ mod tests {
         assert!(
             errs.iter().any(|e| e.contains("uninitialized")),
             "expected same-block uninitialized error after Phi, got: {errs:?}"
+        );
+    }
+
+    #[test]
+    fn backedge_ref_escape_and_partial_uninit_phi_clear_stale_init() {
+        let mut mir = MirBody::new();
+        mir.arg_count = 0;
+        let i64_ty = Type::Prim(izel_typeck::type_system::PrimType::I64);
+        let ptr_ty = Type::Pointer(
+            Box::new(i64_ty.clone()),
+            false,
+            izel_typeck::type_system::Lifetime::Static,
+        );
+        let mut add_local = |name: &str, ty: Type| {
+            let l = Local(mir.locals.len());
+            mir.locals.push(izel_mir::LocalData {
+                name: name.to_string(),
+                ty,
+            });
+            l
+        };
+        let local_x = add_local("x", i64_ty.clone());
+        let ref_init = add_local("r0", ptr_ty.clone());
+        let ref_loop = add_local("rl", ptr_ty.clone());
+        let ref_back = add_local("rb", ptr_ty);
+        let uninit_src = add_local("u", i64_ty.clone());
+        let cond = add_local("cond", Type::Prim(izel_typeck::type_system::PrimType::Bool));
+        let stale = add_local("stale", i64_ty);
+
+        let entry = mir.entry;
+        let header = mir.blocks.add_node(BasicBlock {
+            instructions: vec![],
+            terminator: None,
+        });
+        let latch = mir.blocks.add_node(BasicBlock {
+            instructions: vec![],
+            terminator: None,
+        });
+        let exit = mir.blocks.add_node(BasicBlock {
+            instructions: vec![],
+            terminator: None,
+        });
+
+        mir.blocks[entry].instructions.push(Instruction::Assign(
+            local_x,
+            Rvalue::Use(Operand::Constant(Constant::Int(1))),
+        ));
+        mir.blocks[entry].instructions.push(Instruction::Assign(
+            ref_init,
+            Rvalue::Use(Operand::Constant(Constant::Int(0))),
+        ));
+        mir.blocks[entry].instructions.push(Instruction::Assign(
+            cond,
+            Rvalue::Use(Operand::Constant(Constant::Bool(true))),
+        ));
+        mir.blocks[entry].instructions.push(Instruction::Assign(
+            stale,
+            Rvalue::Use(Operand::Constant(Constant::Int(7))),
+        ));
+        mir.blocks[entry].terminator = Some(Terminator::Goto(header));
+        mir.blocks
+            .add_edge(entry, header, izel_mir::ControlFlow::Unconditional);
+
+        mir.blocks[header].instructions.push(Instruction::Phi(
+            ref_loop,
+            vec![(entry, ref_init), (latch, ref_back)],
+        ));
+        mir.blocks[header].instructions.push(Instruction::Phi(
+            stale,
+            vec![(entry, local_x), (latch, uninit_src)],
+        ));
+        mir.blocks[header].terminator = Some(Terminator::SwitchInt(
+            Operand::Copy(cond),
+            vec![(1, latch)],
+            exit,
+        ));
+        mir.blocks
+            .add_edge(header, latch, izel_mir::ControlFlow::Unconditional);
+        mir.blocks
+            .add_edge(header, exit, izel_mir::ControlFlow::Unconditional);
+
+        mir.blocks[latch]
+            .instructions
+            .push(Instruction::Assign(ref_back, Rvalue::Ref(local_x, false)));
+        mir.blocks[latch].terminator = Some(Terminator::Goto(header));
+        mir.blocks
+            .add_edge(latch, header, izel_mir::ControlFlow::Unconditional);
+
+        mir.blocks[exit].instructions.push(Instruction::Assign(
+            local_x,
+            Rvalue::Use(Operand::Copy(stale)),
+        ));
+        mir.blocks[exit].terminator = Some(Terminator::Return(Some(Operand::Copy(ref_loop))));
+
+        let mut bc = BorrowChecker::new();
+        let errs = bc.check(&mir).unwrap_err();
+        assert!(
+            errs.iter()
+                .any(|e| e.contains("Cannot return reference to local variable: x")),
+            "expected backedge local ref escape, got: {errs:?}"
+        );
+        assert!(
+            errs.iter()
+                .any(|e| e.contains("Use of uninitialized or moved variable: stale")),
+            "expected stale phi init cleared, got: {errs:?}"
         );
     }
 }

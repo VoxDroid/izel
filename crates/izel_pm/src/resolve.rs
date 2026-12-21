@@ -13,20 +13,31 @@ pub struct SemVer {
 }
 
 impl SemVer {
+    fn parse_core_num(part: &str) -> Option<u64> {
+        if part.is_empty()
+            || !part.bytes().all(|b| b.is_ascii_digit())
+            || (part.len() > 1 && part.starts_with('0'))
+        {
+            return None;
+        }
+        part.parse::<u64>().ok()
+    }
+
     pub fn parse(raw: &str) -> Result<Self, String> {
-        let trimmed = raw.trim().trim_start_matches('^');
+        let trimmed = raw.trim();
+        let trimmed = trimmed.strip_prefix('^').unwrap_or(trimmed);
         let mut parts = trimmed.split('.');
         let major = parts
             .next()
-            .and_then(|p| p.parse::<u64>().ok())
+            .and_then(Self::parse_core_num)
             .ok_or_else(|| format!("Invalid semver major in '{}'", raw))?;
         let minor = parts
             .next()
-            .and_then(|p| p.parse::<u64>().ok())
+            .and_then(Self::parse_core_num)
             .ok_or_else(|| format!("Invalid semver minor in '{}'", raw))?;
         let patch = parts
             .next()
-            .and_then(|p| p.parse::<u64>().ok())
+            .and_then(Self::parse_core_num)
             .ok_or_else(|| format!("Invalid semver patch in '{}'", raw))?;
         if parts.next().is_some() {
             return Err(format!("Invalid semver '{}'", raw));
@@ -919,5 +930,15 @@ mod tests {
             rev: Some("-x".to_string()),
         };
         assert!(super::fetch_git_dependency("evil", &bad_rev, &tmp, true).is_err());
+    }
+
+    #[test]
+    fn semver_parse_rejects_leading_zeros_plus_and_double_caret() {
+        assert!(super::SemVer::parse("01.2.3").is_err());
+        assert!(super::SemVer::parse("+1.2.3").is_err());
+        assert!(super::SemVer::parse("^^1.2.3").is_err());
+        assert!(super::SemVer::parse("1..2").is_err());
+        assert!(super::SemVer::parse("0.0.1").is_ok());
+        assert!(super::SemVer::parse("^10.2.3").is_ok());
     }
 }

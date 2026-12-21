@@ -200,6 +200,9 @@ impl TypeChecker {
             ("tide_yield", vec![], Type::Prim(PrimType::I32)),
             ("tide_join_all", vec![], Type::Prim(PrimType::I32)),
             ("zone_depth", vec![], Type::Prim(PrimType::I32)),
+            ("Vec::new", vec![], Type::Error),
+            ("HashMap::new", vec![], Type::Error),
+            ("BTreeMap::new", vec![], Type::Error),
         ];
         for (name, params, ret) in iep007_builtins {
             tc.env[0].insert(
@@ -2564,8 +2567,15 @@ impl TypeChecker {
                     }
                 }
 
-                if let ast::Expr::Path(segments, _) = callee.as_ref() {
+                if let ast::Expr::Path(segments, generics) = callee.as_ref() {
                     if args.is_empty() {
+                        if *segments == ["Witness", "new"] {
+                            let arg = generics
+                                .first()
+                                .cloned()
+                                .unwrap_or(ast::GenericArg::Type(ast::Type::Error));
+                            return self.infer_expr(&ast::Expr::WitnessNew(Box::new(arg)));
+                        }
                         if let Some(ty) = self.resolve_zone_allocator_accessor(segments) {
                             return ty;
                         }
@@ -2818,6 +2828,27 @@ impl TypeChecker {
                     if let Some(ty) = self.resolve_name(&segments[0]) {
                         return ty;
                     }
+                } else if segments.len() > 1 {
+                    let qualified = segments.join("::");
+                    let owner = &segments[segments.len() - 2];
+                    let member = &segments[segments.len() - 1];
+                    let assoc_scheme = self
+                        .method_env
+                        .get(owner)
+                        .and_then(|methods| methods.get(member))
+                        .and_then(|schemes| schemes.first())
+                        .cloned();
+                    if let Some(ty) = self
+                        .resolve_name(&qualified)
+                        .or_else(|| assoc_scheme.map(|scheme| self.instantiate(&scheme)))
+                        .or_else(|| self.resolve_name(member))
+                    {
+                        return ty;
+                    }
+                    self.diagnostics.push(
+                        izel_diagnostics::Diagnostic::error()
+                            .with_message(format!("Unresolved path: {}", qualified)),
+                    );
                 }
                 Type::Error
             }
@@ -10028,5 +10059,46 @@ forge main() -> i32 {
         })
         .join();
         assert_eq!(tc.lookup_span_def(&sp), Some(DefId(77)));
+    }
+
+    #[test]
+    fn infer_multi_segment_path_resolves_or_diagnoses() {
+        let mut tc = TypeChecker::new();
+        assert_eq!(tc.infer_expr(&ast::Expr::Path(vec![], vec![])), Type::Error);
+        tc.define("Foo::bar".to_string(), Type::Prim(PrimType::I64));
+        tc.define("baz".to_string(), Type::Prim(PrimType::Bool));
+        tc.method_env
+            .entry("MyShape".to_string())
+            .or_default()
+            .insert(
+                "make".to_string(),
+                vec![Scheme {
+                    vars: vec![],
+                    effect_vars: vec![],
+                    names: vec![],
+                    bounds: vec![],
+                    ty: Type::Prim(PrimType::I64),
+                    param_names: vec![],
+                    requires: vec![],
+                    ensures: vec![],
+                    intrinsic: None,
+                    visibility: ast::Visibility::Open,
+                }],
+            );
+        let t1 = tc.infer_expr(&ast::Expr::Path(vec!["Foo".into(), "bar".into()], vec![]));
+        assert_eq!(t1, Type::Prim(PrimType::I64));
+        let t2 = tc.infer_expr(&ast::Expr::Path(vec!["Mod".into(), "baz".into()], vec![]));
+        assert_eq!(t2, Type::Prim(PrimType::Bool));
+        let t_assoc = tc.infer_expr(&ast::Expr::Path(
+            vec!["MyShape".into(), "make".into()],
+            vec![],
+        ));
+        assert_eq!(t_assoc, Type::Prim(PrimType::I64));
+        let t3 = tc.infer_expr(&ast::Expr::Path(vec!["No".into(), "such".into()], vec![]));
+        assert_eq!(t3, Type::Error);
+        assert!(tc
+            .diagnostics
+            .iter()
+            .any(|d| d.message.contains("Unresolved path: No::such")));
     }
 }

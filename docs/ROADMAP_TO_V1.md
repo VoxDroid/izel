@@ -1,4 +1,4 @@
-# Izel Roadmap to `v0.45.0` & `v1.0.0`
+# Izel Roadmap to `v0.46.0` & `v1.0.0`
 
 **Current Milestone:** `v0.45.0` (Per-Block Borrow Dataflow, Safe MIR Edge Rewiring, Strict Net/HTTP/SemVer & Tooling Hardening)
 **Last Updated:** 2026-12-21

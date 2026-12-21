@@ -13,7 +13,7 @@ env:
   CARGO_TERM_COLOR: always
   FORCE_JAVASCRIPT_ACTIONS_TO_NODE24: true
   LLVM_SYS_170_PREFIX: /usr/lib/llvm-17
-  IZEL_MIN_COVERAGE: 99
+  IZEL_MIN_COVERAGE: 99.9
 
 jobs:
   lint-and-test:
