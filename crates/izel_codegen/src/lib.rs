@@ -3622,6 +3622,28 @@ impl<'ctx, 'a> Codegen<'ctx, 'a> {
                     .build_return(Some(&val))
                     .expect("LLVM IR builder");
             }
+            "net_tcp_read_hex" => {
+                let handle = function.get_nth_param(0).unwrap().into_int_value();
+                let max_bytes = function.get_nth_param(1).unwrap().into_int_value();
+                let timeout_ms = function.get_nth_param(2).unwrap().into_int_value();
+                let rt = self.get_izel_net_tcp_read_hex();
+                let call = self
+                    .builder
+                    .build_call(
+                        rt,
+                        &[handle.into(), max_bytes.into(), timeout_ms.into()],
+                        "rt_net_tcp_read_hex",
+                    )
+                    .expect("LLVM IR builder");
+                let val = call
+                    .try_as_basic_value()
+                    .left()
+                    .expect("izel_net_tcp_read_hex did not return a value")
+                    .into_pointer_value();
+                self.builder
+                    .build_return(Some(&val))
+                    .expect("LLVM IR builder");
+            }
             "net_tcp_close" => {
                 let handle = function.get_nth_param(0).unwrap().into_int_value();
                 let rt = self.get_izel_net_tcp_close();
@@ -6576,6 +6598,26 @@ impl<'ctx, 'a> Codegen<'ctx, 'a> {
         self.module.add_function("izel_net_tcp_read", fn_type, None)
     }
 
+    fn get_izel_net_tcp_read_hex(&self) -> FunctionValue<'ctx> {
+        if let Some(f) = self.module.get_function("izel_net_tcp_read_hex") {
+            return f;
+        }
+        let fn_type = self
+            .context
+            .i8_type()
+            .ptr_type(inkwell::AddressSpace::from(0))
+            .fn_type(
+                &[
+                    self.context.i32_type().into(),
+                    self.context.i32_type().into(),
+                    self.context.i32_type().into(),
+                ],
+                false,
+            );
+        self.module
+            .add_function("izel_net_tcp_read_hex", fn_type, None)
+    }
+
     fn get_izel_net_tcp_close(&self) -> FunctionValue<'ctx> {
         if let Some(f) = self.module.get_function("izel_net_tcp_close") {
             return f;
@@ -7507,6 +7549,9 @@ impl<'ctx, 'a> Codegen<'ctx, 'a> {
         }
         if let Some(f) = self.module.get_function("izel_net_tcp_read") {
             execution_engine.add_global_mapping(&f, izel_net_tcp_read as *const () as usize);
+        }
+        if let Some(f) = self.module.get_function("izel_net_tcp_read_hex") {
+            execution_engine.add_global_mapping(&f, izel_net_tcp_read_hex as *const () as usize);
         }
         if let Some(f) = self.module.get_function("izel_net_tcp_close") {
             execution_engine.add_global_mapping(&f, izel_net_tcp_close as *const () as usize);
@@ -12214,6 +12259,8 @@ mod tests {
             let _ = cg.get_izel_net_tcp_write();
             let _ = cg.get_izel_net_tcp_read();
             let _ = cg.get_izel_net_tcp_read();
+            let _ = cg.get_izel_net_tcp_read_hex();
+            let _ = cg.get_izel_net_tcp_read_hex();
             let _ = cg.get_izel_net_tcp_close();
             let _ = cg.get_izel_net_tcp_close();
             let _ = cg.get_izel_net_udp_bind();
@@ -12388,6 +12435,13 @@ mod tests {
             let fn_ty = rt.get_type();
             let wrapper = cg.module.add_function("wrap_net_tcp_read", fn_ty, None);
             cg.gen_intrinsic_body(wrapper, "net_tcp_read", &[]).unwrap();
+            let rt_hex = cg.get_izel_net_tcp_read_hex();
+            let fn_ty_hex = rt_hex.get_type();
+            let wrapper_hex = cg
+                .module
+                .add_function("wrap_net_tcp_read_hex", fn_ty_hex, None);
+            cg.gen_intrinsic_body(wrapper_hex, "net_tcp_read_hex", &[])
+                .unwrap();
         }
         {
             let rt = cg.get_izel_net_tcp_close();
@@ -13354,6 +13408,7 @@ mod tests {
                 "izel_net_tcp_connect",
                 "izel_net_tcp_write",
                 "izel_net_tcp_read",
+                "izel_net_tcp_read_hex",
                 "izel_net_tcp_close",
                 "izel_net_udp_bind",
                 "izel_net_udp_local_port",

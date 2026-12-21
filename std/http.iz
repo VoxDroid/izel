@@ -40,7 +40,7 @@ forge http_raw_request(host: str, port: int, raw_req: str, timeout_ms: int) -> s
         let rc = http_raw_tcp_close(stream);
         give "";
     }
-    let resp = http_raw_tcp_read(stream, 65536, timeout_ms);
+    let resp = http_raw_tcp_read(stream, 4194304, timeout_ms);
     let rc = http_raw_tcp_close(stream);
     give resp;
 }
@@ -55,8 +55,8 @@ forge http_get(host: str, port: int, path: str, timeout_ms: int) -> str {
     let w2 = http_raw_tcp_write(stream, path);
     let w3 = http_raw_tcp_write(stream, " HTTP/1.1\r\nHost: ");
     let w4 = http_raw_tcp_write(stream, host);
-    let w5 = http_raw_tcp_write(stream, "\r\nUser-Agent: izel-http/0.30.0\r\nConnection: close\r\n\r\n");
-    let resp = http_raw_tcp_read(stream, 65536, timeout_ms);
+    let w5 = http_raw_tcp_write(stream, "\r\nUser-Agent: izel-http/0.36.0\r\nConnection: close\r\n\r\n");
+    let resp = http_raw_tcp_read(stream, 4194304, timeout_ms);
     let rc = http_raw_tcp_close(stream);
     give resp;
 }
@@ -73,14 +73,14 @@ forge http_post(host: str, port: int, path: str, content_type: str, body: str, t
     let w2 = http_raw_tcp_write(stream, path);
     let w3 = http_raw_tcp_write(stream, " HTTP/1.1\r\nHost: ");
     let w4 = http_raw_tcp_write(stream, host);
-    let w5 = http_raw_tcp_write(stream, "\r\nUser-Agent: izel-http/0.30.0\r\nContent-Type: ");
+    let w5 = http_raw_tcp_write(stream, "\r\nUser-Agent: izel-http/0.36.0\r\nContent-Type: ");
     let w6 = http_raw_tcp_write(stream, content_type);
     let w7 = http_raw_tcp_write(stream, "\r\nContent-Length: ");
     let w8 = http_raw_tcp_write(stream, len_str);
     let w9 = http_raw_tcp_write(stream, "\r\nConnection: close\r\n\r\n");
     let w10 = http_raw_tcp_write(stream, body);
     http_raw_str_free(len_str);
-    let resp = http_raw_tcp_read(stream, 65536, timeout_ms);
+    let resp = http_raw_tcp_read(stream, 4194304, timeout_ms);
     let rc = http_raw_tcp_close(stream);
     give resp;
 }
@@ -173,4 +173,64 @@ forge http_is_server_error(status: int) -> bool {
 // Frees a heap string returned by `http_get`, `http_post`, or `http_raw_request`.
 forge http_free_str(s: str) -> void {
     http_raw_free(s);
+}
+
+// Case-insensitive ASCII lowercase helper for HTTP header names.
+forge http_ascii_lower(b: int) -> int {
+    given b >= 65 && b <= 90 {
+        give b + 32
+    }
+    give b
+}
+
+// Parses the integer Content-Length header value from an HTTP/1.x message, or -1 if absent/invalid.
+forge http_content_length(resp: str) -> int {
+    let n = http_raw_str_len(resp)
+    let ~hdr_end = http_body_offset(resp)
+    given hdr_end < 0 {
+        hdr_end = n
+    }
+    let ~i = 0
+    while i + 15 < hdr_end {
+        given i == 0 || (http_raw_byte_at(resp, i - 1) == 10) {
+            given http_ascii_lower(http_raw_byte_at(resp, i)) == 99
+                && http_ascii_lower(http_raw_byte_at(resp, i + 1)) == 111
+                && http_ascii_lower(http_raw_byte_at(resp, i + 2)) == 110
+                && http_ascii_lower(http_raw_byte_at(resp, i + 3)) == 116
+                && http_ascii_lower(http_raw_byte_at(resp, i + 4)) == 101
+                && http_ascii_lower(http_raw_byte_at(resp, i + 5)) == 110
+                && http_ascii_lower(http_raw_byte_at(resp, i + 6)) == 116
+                && http_raw_byte_at(resp, i + 7) == 45
+                && http_ascii_lower(http_raw_byte_at(resp, i + 8)) == 108
+                && http_ascii_lower(http_raw_byte_at(resp, i + 9)) == 101
+                && http_ascii_lower(http_raw_byte_at(resp, i + 10)) == 110
+                && http_ascii_lower(http_raw_byte_at(resp, i + 11)) == 103
+                && http_ascii_lower(http_raw_byte_at(resp, i + 12)) == 116
+                && http_ascii_lower(http_raw_byte_at(resp, i + 13)) == 104
+                && http_raw_byte_at(resp, i + 14) == 58 {
+                let ~j = i + 15
+                while j < hdr_end && (http_raw_byte_at(resp, j) == 32 || http_raw_byte_at(resp, j) == 9) {
+                    j += 1
+                }
+                let ~val = 0
+                let ~digits = 0
+                while j < hdr_end {
+                    let b = http_raw_byte_at(resp, j)
+                    given b >= 48 && b <= 57 {
+                        val = val * 10 + (b - 48)
+                        digits += 1
+                        j += 1
+                    } else {
+                        j = hdr_end
+                    }
+                }
+                given digits > 0 {
+                    give val
+                }
+                give -1
+            }
+        }
+        i += 1
+    }
+    give -1
 }

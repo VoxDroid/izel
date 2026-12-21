@@ -955,22 +955,89 @@ fn discover_izelc_candidates() -> Vec<String> {
     discover_izelc_candidates_with(explicit.as_deref(), current_exe.as_deref())
 }
 
-fn collect_izel_dep_paths(cwd: &Path) -> Option<String> {
-    let manifest_path = cwd.join("Izel.toml");
-    let raw = fs::read_to_string(&manifest_path).ok()?;
-    let manifest = izel_pm::manifest::parse_manifest(&raw).ok()?;
-    let mut entries = Vec::new();
+fn collect_dep_paths_recursive(
+    root: &Path,
+    dir: &Path,
+    visited: &mut std::collections::HashSet<PathBuf>,
+    entries: &mut std::collections::BTreeMap<String, PathBuf>,
+) {
+    let canon = fs::canonicalize(dir).unwrap_or_else(|_| dir.to_path_buf());
+    if !visited.insert(canon) {
+        return;
+    }
+    let Ok(raw) = fs::read_to_string(dir.join("Izel.toml")) else {
+        return;
+    };
+    let Ok(manifest) = izel_pm::manifest::parse_manifest(&raw) else {
+        return;
+    };
     for (name, dep) in manifest.dependencies {
-        if let izel_pm::Dependency::Path(rel) = dep {
-            let resolved = cwd.join(rel);
-            entries.push(format!("{}={}", name, resolved.display()));
+        match dep {
+            izel_pm::Dependency::Path(raw_rel) => {
+                let rel = izel_pm::manifest::extract_path_from_dep(&raw_rel).unwrap_or(raw_rel);
+                let resolved = dir.join(&rel);
+                entries.entry(name).or_insert_with(|| resolved.clone());
+                collect_dep_paths_recursive(root, &resolved, visited, entries);
+            }
+            izel_pm::Dependency::Git(_) => {
+                let cached = root.join(".izel").join("git").join(&name);
+                if cached.is_dir() {
+                    entries.entry(name).or_insert_with(|| cached.clone());
+                    collect_dep_paths_recursive(root, &cached, visited, entries);
+                }
+            }
+            izel_pm::Dependency::Version(_) => {}
         }
     }
+}
+
+fn collect_izel_dep_paths(cwd: &Path) -> Option<String> {
+    let mut visited = std::collections::HashSet::new();
+    let mut entries = std::collections::BTreeMap::new();
+    collect_dep_paths_recursive(cwd, cwd, &mut visited, &mut entries);
     if entries.is_empty() {
         None
     } else {
-        entries.sort();
-        Some(entries.join(";"))
+        let pairs: Vec<String> = entries
+            .into_iter()
+            .map(|(k, v)| format!("{}={}", k, v.display()))
+            .collect();
+        Some(pairs.join(";"))
+    }
+}
+
+fn render_dep_tree_recursive(
+    dir: &Path,
+    prefix: &str,
+    visited: &mut std::collections::HashSet<PathBuf>,
+) {
+    let Ok(raw) = fs::read_to_string(dir.join("Izel.toml")) else {
+        return;
+    };
+    let Ok(manifest) = izel_pm::manifest::parse_manifest(&raw) else {
+        return;
+    };
+    let mut deps: Vec<_> = manifest.dependencies.into_iter().collect();
+    deps.sort_by(|a, b| a.0.cmp(&b.0));
+    for (name, dep) in deps {
+        match dep {
+            izel_pm::Dependency::Path(raw_p) => {
+                let p = izel_pm::manifest::extract_path_from_dep(&raw_p).unwrap_or(raw_p);
+                let resolved = dir.join(&p);
+                let canon = fs::canonicalize(&resolved).unwrap_or_else(|_| resolved.clone());
+                if visited.insert(canon.clone()) {
+                    println!("{}├── {} (path: {})", prefix, name, p);
+                    render_dep_tree_recursive(&resolved, &format!("{}│   ", prefix), visited);
+                    visited.remove(&canon);
+                } else {
+                    println!("{}├── {} (path: {}) (cycle)", prefix, name, p);
+                }
+            }
+            izel_pm::Dependency::Git(g) => {
+                println!("{}├── {} ({})", prefix, name, g.canonical_source());
+            }
+            izel_pm::Dependency::Version(v) => println!("{}├── {} {}", prefix, name, v),
+        }
     }
 }
 
@@ -979,18 +1046,30 @@ fn tree_izel_project(cwd: &Path) -> Result<(), String> {
         .map_err(|e| format!("failed to read Izel.toml: {}", e))?;
     let manifest = izel_pm::manifest::parse_manifest(&raw)?;
     println!("{} v{}", manifest.package.name, manifest.package.version);
-    let mut deps: Vec<_> = manifest.dependencies.into_iter().collect();
-    deps.sort_by(|a, b| a.0.cmp(&b.0));
-    for (name, dep) in deps {
-        match dep {
-            izel_pm::Dependency::Path(p) => println!("├── {} (path: {})", name, p),
-            izel_pm::Dependency::Git(g) => {
-                println!("├── {} ({})", name, g.canonical_source())
-            }
-            izel_pm::Dependency::Version(v) => println!("├── {} {}", name, v),
+    let mut visited = std::collections::HashSet::new();
+    let root_canon = fs::canonicalize(cwd).unwrap_or_else(|_| cwd.to_path_buf());
+    visited.insert(root_canon);
+    render_dep_tree_recursive(cwd, "", &mut visited);
+    Ok(())
+}
+
+fn check_advisory_db(cwd: &Path, dep_name: &str, dep_ver: &str, findings: &mut Vec<String>) {
+    let Ok(raw) = fs::read_to_string(cwd.join("izel-advisories.toml")) else {
+        return;
+    };
+    for line in raw.lines() {
+        let trimmed = line.trim();
+        if trimmed.is_empty() || trimmed.starts_with('#') {
+            continue;
+        }
+        let parts: Vec<&str> = trimmed.split('|').map(|s| s.trim()).collect();
+        if parts.len() >= 4 && parts[0] == dep_name && (parts[1] == "*" || parts[1] == dep_ver) {
+            findings.push(format!(
+                "advisory {} affects '{}@{}': {}",
+                parts[2], dep_name, dep_ver, parts[3]
+            ));
         }
     }
-    Ok(())
 }
 
 fn audit_izel_project(cwd: &Path) -> Result<(), String> {
@@ -1005,13 +1084,19 @@ fn audit_izel_project(cwd: &Path) -> Result<(), String> {
     deps.sort_by(|a, b| a.0.cmp(&b.0));
     for (name, dep) in deps {
         match dep {
-            izel_pm::Dependency::Version(v) if v.trim() == "*" => {
-                findings.push(format!("unpinned wildcard version for '{}'", name));
+            izel_pm::Dependency::Version(v) => {
+                if v.trim() == "*" {
+                    findings.push(format!("unpinned wildcard version for '{}'", name));
+                }
+                check_advisory_db(cwd, &name, v.trim(), &mut findings);
             }
-            izel_pm::Dependency::Git(g) if g.rev.is_none() => {
-                findings.push(format!("unpinned git dependency '{}' without rev", name));
+            izel_pm::Dependency::Git(g) => {
+                if g.rev.is_none() {
+                    findings.push(format!("unpinned git dependency '{}' without rev", name));
+                }
+                check_advisory_db(cwd, &name, &g.ref_label(), &mut findings);
             }
-            _ => {}
+            izel_pm::Dependency::Path(_) => {}
         }
     }
     if !findings.is_empty() {
@@ -3457,6 +3542,62 @@ exit 1
             assert!(tree_err.is_err());
             assert!(audit_err.is_err());
         }
+
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn test_v036_transitive_deps_cycle_tree_and_advisory_audit() {
+        let uniq = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let root = std::env::temp_dir().join(format!("izel_v036_pm_{}", uniq));
+        let dep_a = root.join("dep_a");
+        let dep_b = root.join("dep_b");
+        let cached_git = root.join(".izel").join("git").join("gitpkg");
+        std::fs::create_dir_all(&dep_a).unwrap();
+        std::fs::create_dir_all(&dep_b).unwrap();
+        std::fs::create_dir_all(&cached_git).unwrap();
+
+        // root -> dep_a -> dep_b -> dep_a (cycle!) + cached gitpkg + badpkg 0.1.0
+        std::fs::write(
+            root.join("Izel.toml"),
+            "[package]\nname = \"root\"\nversion = \"0.1.0\"\n[dependencies]\ndep_a = { path = \"dep_a\" }\ngitpkg = { git = \"https://example.com/gitpkg.git\", rev = \"abc1234\" }\nbadpkg = \"0.1.0\"\n",
+        )
+        .unwrap();
+        std::fs::write(
+            dep_a.join("Izel.toml"),
+            "[package]\nname = \"dep_a\"\nversion = \"0.1.0\"\n[dependencies]\ndep_b = { path = \"../dep_b\" }\n",
+        )
+        .unwrap();
+        std::fs::write(
+            dep_b.join("Izel.toml"),
+            "[package]\nname = \"dep_b\"\nversion = \"0.1.0\"\n[dependencies]\ndep_a = { path = \"../dep_a\" }\n",
+        )
+        .unwrap();
+        // Invalid Izel.toml inside cached_git exercises parse error skip in recursive collector
+        std::fs::write(cached_git.join("Izel.toml"), "[broken").unwrap();
+
+        let paths = super::collect_izel_dep_paths(&root).unwrap();
+        assert!(paths.contains("dep_a="));
+        assert!(paths.contains("dep_b="));
+        assert!(paths.contains("gitpkg="));
+        assert!(super::tree_izel_project(&root).is_ok());
+
+        // Exercise invalid manifest in nested dir for render_dep_tree_recursive
+        std::fs::write(dep_b.join("Izel.toml"), "[broken").unwrap();
+        assert!(super::tree_izel_project(&root).is_ok());
+
+        // Structured advisory database check
+        std::fs::write(
+            root.join("izel-advisories.toml"),
+            "# comment\n\nmalformed_line\notherpkg | 1.0.0 | IZEL-SA-0000 | unrelated\nbadpkg | 0.1.0 | IZEL-SA-2026-0001 | test advisory\ngitpkg | * | IZEL-SA-2026-0002 | wildcard advisory\n",
+        )
+        .unwrap();
+        let err = super::audit_izel_project(&root).unwrap_err();
+        assert!(err.contains("IZEL-SA-2026-0001"));
+        assert!(err.contains("IZEL-SA-2026-0002"));
 
         let _ = std::fs::remove_dir_all(&root);
     }

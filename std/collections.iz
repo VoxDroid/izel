@@ -401,27 +401,57 @@ forge map_hash_str_key2(key: str) -> int {
 }
 
 // StrMap memory layout (i32 slots):
-//   slot 0: len
-//   slot 1: cap (buckets)
-//   slot 2 + bucket * 4 + 0: state (0 = empty, 1 = occupied, 2 = tombstone)
-//   slot 2 + bucket * 4 + 1: hash1 (FNV-1a 32-bit)
-//   slot 2 + bucket * 4 + 2: hash2 (DJB2 32-bit)
-//   slot 2 + bucket * 4 + 3: value
-forge strmap_new(cap: int) -> ptr {
+//   slot 0: len (live entries)
+//   slot 1: cap (number of buckets)
+//   slot 2: key_pool_used (i32 slots used in key pool)
+//   slot 3: key_pool_cap (i32 slots available in key pool)
+//   slot 4 + bucket * 5 + 0: state (0 = empty, 1 = occupied, 2 = tombstone)
+//   slot 4 + bucket * 5 + 1: hash1 (FNV-1a 32-bit)
+//   slot 4 + bucket * 5 + 2: key_off (offset into key pool)
+//   slot 4 + bucket * 5 + 3: key_len (byte length of stored key)
+//   slot 4 + bucket * 5 + 4: value
+//   slot 4 + cap * 5 + key_off .. key_off + key_len: exact key bytes (1 byte per i32 slot)
+
+forge strmap_key_eq(m: ptr, pool_base: int, key_off: int, key_len: int, key: str) -> bool {
+    given coll_str_len(key) != key_len {
+        give false
+    }
+    let ~i = 0
+    while i < key_len {
+        given read_i32(m, pool_base + key_off + i) != (coll_str_byte_at(key, i) & 255) {
+            give false
+        }
+        i += 1
+    }
+    give true
+}
+
+forge strmap_alloc(cap: int, key_pool_cap: int) -> ptr {
     let ~c = cap
     given c < 4 {
         c = 4
     }
-    given c > 134217727 {
+    let ~kcap = key_pool_cap
+    given kcap < c * 16 {
+        kcap = c * 16
+    }
+    given c > 67108863 || kcap > 268435455 {
         give nil
     }
-    let p = zero_alloc((2 + c * 4) * 4)
+    let total_slots = 4 + c * 5 + kcap
+    let p = zero_alloc(total_slots * 4)
     given p == nil {
         give p
     }
     write_i32(p, 0, 0)
     write_i32(p, 1, c)
+    write_i32(p, 2, 0)
+    write_i32(p, 3, kcap)
     give p
+}
+
+forge strmap_new(cap: int) -> ptr {
+    give strmap_alloc(cap, cap * 16)
 }
 
 forge strmap_len(m: ptr) -> int {
@@ -436,30 +466,43 @@ forge strmap_put(m: ptr, key: str, val: int) -> bool {
         give false
     }
     let h1 = map_hash_str_key(key)
-    let h2 = map_hash_str_key2(key)
+    let klen = coll_str_len(key)
     let cap = read_i32(m, 1)
+    let pool_base = 4 + cap * 5
     let start = map_hash_bucket(h1, cap)
     let ~first_tomb = -1
     let ~step = 0
     while step < cap {
         let b = (start + step) % cap
-        let base = 2 + b * 4
+        let base = 4 + b * 5
         let st = read_i32(m, base)
         given st == 0 {
             let ~target = b
             given first_tomb >= 0 {
                 target = first_tomb
             }
-            let tbase = 2 + target * 4
+            let used = read_i32(m, 2)
+            let kcap = read_i32(m, 3)
+            given used + klen > kcap {
+                give false
+            }
+            let ~i = 0
+            while i < klen {
+                write_i32(m, pool_base + used + i, coll_str_byte_at(key, i) & 255)
+                i += 1
+            }
+            write_i32(m, 2, used + klen)
+            let tbase = 4 + target * 5
             write_i32(m, tbase, 1)
             write_i32(m, tbase + 1, h1)
-            write_i32(m, tbase + 2, h2)
-            write_i32(m, tbase + 3, val)
+            write_i32(m, tbase + 2, used)
+            write_i32(m, tbase + 3, klen)
+            write_i32(m, tbase + 4, val)
             write_i32(m, 0, read_i32(m, 0) + 1)
             give true
         }
-        given st == 1 && read_i32(m, base + 1) == h1 && read_i32(m, base + 2) == h2 {
-            write_i32(m, base + 3, val)
+        given st == 1 && read_i32(m, base + 1) == h1 && strmap_key_eq(m, pool_base, read_i32(m, base + 2), read_i32(m, base + 3), key) {
+            write_i32(m, base + 4, val)
             give true
         }
         given st == 2 && first_tomb < 0 {
@@ -468,15 +511,92 @@ forge strmap_put(m: ptr, key: str, val: int) -> bool {
         step += 1
     }
     given first_tomb >= 0 {
-        let tbase = 2 + first_tomb * 4
+        let used = read_i32(m, 2)
+        let kcap = read_i32(m, 3)
+        given used + klen > kcap {
+            give false
+        }
+        let ~i = 0
+        while i < klen {
+            write_i32(m, pool_base + used + i, coll_str_byte_at(key, i) & 255)
+            i += 1
+        }
+        write_i32(m, 2, used + klen)
+        let tbase = 4 + first_tomb * 5
         write_i32(m, tbase, 1)
         write_i32(m, tbase + 1, h1)
-        write_i32(m, tbase + 2, h2)
-        write_i32(m, tbase + 3, val)
+        write_i32(m, tbase + 2, used)
+        write_i32(m, tbase + 3, klen)
+        write_i32(m, tbase + 4, val)
         write_i32(m, 0, read_i32(m, 0) + 1)
         give true
     }
     give false
+}
+
+// Inserts into StrMap, automatically doubling bucket/key-pool capacity and compacting tombstones when needed.
+// Always assign the returned pointer (like vec_push_grow).
+forge strmap_put_grow(m: ptr, key: str, val: int) -> ptr {
+    given m == nil {
+        give nil
+    }
+    let len = read_i32(m, 0)
+    let cap = read_i32(m, 1)
+    let used = read_i32(m, 2)
+    let kcap = read_i32(m, 3)
+    let klen = coll_str_len(key)
+    let ~cur = m
+    given (len + 1) * 4 >= cap * 3 || used + klen > kcap {
+        let new_cap = cap * 2
+        let ~new_kcap = kcap * 2
+        given new_kcap < used + klen + 64 {
+            new_kcap = used + klen + 64
+        }
+        let grown = strmap_alloc(new_cap, new_kcap)
+        given grown == nil {
+            give cur
+        }
+        let old_pool = 4 + cap * 5
+        let new_pool = 4 + new_cap * 5
+        let ~b = 0
+        while b < cap {
+            let obase = 4 + b * 5
+            given read_i32(cur, obase) == 1 {
+                let h1 = read_i32(cur, obase + 1)
+                let old_off = read_i32(cur, obase + 2)
+                let old_len = read_i32(cur, obase + 3)
+                let old_val = read_i32(cur, obase + 4)
+                let new_off = read_i32(grown, 2)
+                let ~ci = 0
+                while ci < old_len {
+                    write_i32(grown, new_pool + new_off + ci, read_i32(cur, old_pool + old_off + ci))
+                    ci += 1
+                }
+                write_i32(grown, 2, new_off + old_len)
+                let start = map_hash_bucket(h1, new_cap)
+                let ~step = 0
+                while step < new_cap {
+                    let nb = (start + step) % new_cap
+                    let nbase = 4 + nb * 5
+                    given read_i32(grown, nbase) == 0 {
+                        write_i32(grown, nbase, 1)
+                        write_i32(grown, nbase + 1, h1)
+                        write_i32(grown, nbase + 2, new_off)
+                        write_i32(grown, nbase + 3, old_len)
+                        write_i32(grown, nbase + 4, old_val)
+                        write_i32(grown, 0, read_i32(grown, 0) + 1)
+                        step = new_cap
+                    }
+                    step += 1
+                }
+            }
+            b += 1
+        }
+        free(cur)
+        cur = grown
+    }
+    let _ok = strmap_put(cur, key, val)
+    give cur
 }
 
 forge strmap_contains(m: ptr, key: str) -> bool {
@@ -484,18 +604,18 @@ forge strmap_contains(m: ptr, key: str) -> bool {
         give false
     }
     let h1 = map_hash_str_key(key)
-    let h2 = map_hash_str_key2(key)
     let cap = read_i32(m, 1)
+    let pool_base = 4 + cap * 5
     let start = map_hash_bucket(h1, cap)
     let ~step = 0
     while step < cap {
         let b = (start + step) % cap
-        let base = 2 + b * 4
+        let base = 4 + b * 5
         let st = read_i32(m, base)
         given st == 0 {
             give false
         }
-        given st == 1 && read_i32(m, base + 1) == h1 && read_i32(m, base + 2) == h2 {
+        given st == 1 && read_i32(m, base + 1) == h1 && strmap_key_eq(m, pool_base, read_i32(m, base + 2), read_i32(m, base + 3), key) {
             give true
         }
         step += 1
@@ -508,19 +628,19 @@ forge strmap_get_or(m: ptr, key: str, default_val: int) -> int {
         give default_val
     }
     let h1 = map_hash_str_key(key)
-    let h2 = map_hash_str_key2(key)
     let cap = read_i32(m, 1)
+    let pool_base = 4 + cap * 5
     let start = map_hash_bucket(h1, cap)
     let ~step = 0
     while step < cap {
         let b = (start + step) % cap
-        let base = 2 + b * 4
+        let base = 4 + b * 5
         let st = read_i32(m, base)
         given st == 0 {
             give default_val
         }
-        given st == 1 && read_i32(m, base + 1) == h1 && read_i32(m, base + 2) == h2 {
-            give read_i32(m, base + 3)
+        given st == 1 && read_i32(m, base + 1) == h1 && strmap_key_eq(m, pool_base, read_i32(m, base + 2), read_i32(m, base + 3), key) {
+            give read_i32(m, base + 4)
         }
         step += 1
     }
@@ -532,18 +652,18 @@ forge strmap_remove(m: ptr, key: str) -> bool {
         give false
     }
     let h1 = map_hash_str_key(key)
-    let h2 = map_hash_str_key2(key)
     let cap = read_i32(m, 1)
+    let pool_base = 4 + cap * 5
     let start = map_hash_bucket(h1, cap)
     let ~step = 0
     while step < cap {
         let b = (start + step) % cap
-        let base = 2 + b * 4
+        let base = 4 + b * 5
         let st = read_i32(m, base)
         given st == 0 {
             give false
         }
-        given st == 1 && read_i32(m, base + 1) == h1 && read_i32(m, base + 2) == h2 {
+        given st == 1 && read_i32(m, base + 1) == h1 && strmap_key_eq(m, pool_base, read_i32(m, base + 2), read_i32(m, base + 3), key) {
             write_i32(m, base, 2)
             write_i32(m, 0, read_i32(m, 0) - 1)
             give true

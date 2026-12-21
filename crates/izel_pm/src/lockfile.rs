@@ -67,6 +67,17 @@ pub fn compute_registry_sha256(
 
 /// Compute a deterministic SHA-256 checksum for a Git dependency descriptor.
 pub fn compute_git_sha256(name: &str, version: &str, source: &str) -> String {
+    compute_git_sha256_with_dir(name, version, source, None).unwrap_or_default()
+}
+
+/// Compute a deterministic SHA-256 checksum for a Git dependency, hashing the
+/// checked-out directory tree contents when `checkout_dir` is present on disk.
+pub fn compute_git_sha256_with_dir(
+    name: &str,
+    version: &str,
+    source: &str,
+    checkout_dir: Option<&Path>,
+) -> Result<String, String> {
     let mut hasher = Sha256::new();
     hasher.update(b"izel-git-v2\0");
     hasher.update(name.as_bytes());
@@ -74,7 +85,35 @@ pub fn compute_git_sha256(name: &str, version: &str, source: &str) -> String {
     hasher.update(version.as_bytes());
     hasher.update(b"\0");
     hasher.update(source.as_bytes());
-    format!("sha256:{}", hasher.finalize_hex())
+    if let Some(dir) = checkout_dir {
+        if dir.is_dir() {
+            let tree_hash = sha256_directory(dir)?;
+            hasher.update(b"\0tree\0");
+            hasher.update(tree_hash.as_bytes());
+        }
+    }
+    Ok(format!("sha256:{}", hasher.finalize_hex()))
+}
+
+fn resolve_cached_git_dir(cache_dir: Option<&Path>, name: &str, version: &str) -> Option<PathBuf> {
+    let dir = cache_dir?;
+    let bad = |s: &str| {
+        s.is_empty()
+            || s.contains("..")
+            || s.contains('/')
+            || s.contains('\\')
+            || s.chars().any(|c| c.is_control())
+    };
+    if bad(name) || bad(version) {
+        return None;
+    }
+    let safe_ver = version.replace([':', '='], "-");
+    let path = dir.join("git").join(format!("{}-{}", name, safe_ver));
+    if path.is_dir() {
+        Some(path)
+    } else {
+        None
+    }
 }
 
 fn git_dep_version(spec: &GitDepSpec) -> String {
@@ -298,7 +337,9 @@ pub fn generate_lockfile_from_manifest(
             Dependency::Git(spec) => {
                 let source = spec.canonical_source();
                 let version = git_dep_version(spec);
-                let checksum = compute_git_sha256(dep_name, &version, &source);
+                let git_dir = resolve_cached_git_dir(cache_dir, dep_name, &version);
+                let checksum =
+                    compute_git_sha256_with_dir(dep_name, &version, &source, git_dir.as_deref())?;
                 packages.push(LockedPackage {
                     name: dep_name.clone(),
                     version,
@@ -496,7 +537,8 @@ pub fn verify_project_lockfile_with_manifest(
                 };
                 sha256_directory(&target_dir)?
             } else if source.starts_with("git+") {
-                compute_git_sha256(&pkg.name, &pkg.version, source)
+                let git_dir = resolve_cached_git_dir(cache_dir, &pkg.name, &pkg.version);
+                compute_git_sha256_with_dir(&pkg.name, &pkg.version, source, git_dir.as_deref())?
             } else {
                 let archive = resolve_cached_archive(cache_dir, &pkg.name, &pkg.version);
                 compute_registry_sha256(&pkg.name, &pkg.version, source, archive.as_deref())?
@@ -1466,5 +1508,66 @@ izel_http = { git = "https://github.com/VoxDroid/izel-http.git", tag = "v0.2.0" 
 
         let _ = std::fs::remove_dir_all(&base);
         let _ = std::fs::remove_dir_all(&cache);
+    }
+
+    #[test]
+    fn test_v036_git_lockfile_hashes_cached_tree_contents() {
+        let base = std::env::temp_dir().join(format!(
+            "izel_v036_git_tree_{}",
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        let proj = base.join("proj");
+        let cache = base.join("cache");
+        let git_checkout = cache.join("git").join("depg-rev-deadbeef");
+        fs::create_dir_all(&proj).unwrap();
+        fs::create_dir_all(&git_checkout).unwrap();
+        fs::write(
+            proj.join("Izel.toml"),
+            "[package]\nname = \"app\"\nversion = \"0.1.0\"\n[dependencies]\ndepg = { git = \"https://example.com/depg.git\", rev = \"deadbeef\" }\n",
+        )
+        .unwrap();
+        fs::write(
+            git_checkout.join("lib.iz"),
+            "open forge f() -> int { give 1 }\n",
+        )
+        .unwrap();
+
+        let lock = generate_lockfile(&proj, Some(&cache)).unwrap();
+        let meta_only = super::compute_git_sha256(
+            "depg",
+            "rev=deadbeef",
+            "git+https://example.com/depg.git#rev=deadbeef",
+        );
+        let dep_pkg = lock.packages.iter().find(|p| p.name == "depg").unwrap();
+        assert_ne!(dep_pkg.checksum.as_deref(), Some(meta_only.as_str()));
+        fs::write(proj.join("Izel.lock"), render_lockfile(&lock)).unwrap();
+        assert!(verify_project_lockfile(&proj, Some(&cache), true).is_ok());
+
+        // Tampering with cached git checkout file must fail lockfile verification!
+        fs::write(
+            git_checkout.join("lib.iz"),
+            "open forge f() -> int { give 999 }\n",
+        )
+        .unwrap();
+        assert!(verify_project_lockfile(&proj, Some(&cache), true).is_err());
+
+        // Exercise invalid name/version rejection and non-dir fallback in resolve_cached_git_dir
+        assert!(super::resolve_cached_git_dir(Some(&cache), "../bad", "1.0").is_none());
+        assert!(super::resolve_cached_git_dir(Some(&cache), "depg", "nonexistent").is_none());
+        assert_eq!(
+            super::compute_git_sha256_with_dir(
+                "depg",
+                "rev=deadbeef",
+                "git+https://example.com/depg.git#rev=deadbeef",
+                Some(&cache.join("missing"))
+            )
+            .unwrap(),
+            meta_only
+        );
+
+        let _ = fs::remove_dir_all(&base);
     }
 }
