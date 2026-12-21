@@ -4,6 +4,12 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
+## [0.33.0] - 2026-12-20
+### Added
+- **Growable Vec & 64-Bit Collision-Resistant StrMap (`std/collections.iz`)**: Added `vec_reserve` and `vec_push_grow` for dynamic heap-allocated vector growth, plus `strmap_new`/`strmap_put`/`strmap_get_or`/`strmap_contains`/`strmap_remove`/`strmap_len`/`strmap_free` backed by dual 32-bit FNV-1a + DJB2 hashes.
+- **Native Package Manager Dependency Wiring (`izel_pm` + `izel_resolve`)**: `izel` now propagates `Izel.toml` path dependencies to `izelc` via `IZEL_DEP_PATHS`, enforces `--frozen` on native Izel `build` and `check`, and executes native `izel tree` and `izel audit` (SHA-256 lockfile + unpinned dependency checks) without falling back to `cargo`.
+- **Higher Network I/O Cap (`izel_codegen`)**: Raised `MAX_IO_BYTES` in `sys_runtime` from 64 KiB to 4 MiB for TCP/UDP/HTTP reads.
+
 ## [0.32.0] - 2026-12-20
 
 ### Fixed

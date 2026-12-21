@@ -510,3 +510,51 @@ fn resolve_std_module_path_checks_env_cwd_and_ancestors() {
 
     fs::remove_dir_all(root).expect("temp dir should be removable");
 }
+
+#[test]
+fn test_v033_resolve_dep_module_path_and_env_fallback() {
+    use std::time::{SystemTime, UNIX_EPOCH};
+    let uniq = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap()
+        .as_nanos();
+    let root = std::env::temp_dir().join(format!("izel_v033_dep_res_{}", uniq));
+    let dep_dir = root.join("mylib");
+    std::fs::create_dir_all(dep_dir.join("src")).unwrap();
+    std::fs::write(
+        dep_dir.join("src/lib.iz"),
+        "open forge lib_fn() -> int { give 1 }
+",
+    )
+    .unwrap();
+    std::fs::write(
+        dep_dir.join("src/math.iz"),
+        "open forge add(a: int, b: int) -> int { give a + b }
+",
+    )
+    .unwrap();
+
+    assert!(izel_resolve::resolve_dep_module_path("mylib", None).is_none());
+    let spec = format!("other=/nonexistent;mylib={};badentry", dep_dir.display());
+    assert_eq!(
+        izel_resolve::resolve_dep_module_path("mylib", Some(&spec)),
+        Some(dep_dir.join("src/lib.iz"))
+    );
+    assert_eq!(
+        izel_resolve::resolve_dep_module_path("mylib/math", Some(&spec)),
+        Some(dep_dir.join("src/math.iz"))
+    );
+    assert!(izel_resolve::resolve_dep_module_path("mylib/missing", Some(&spec)).is_none());
+    assert!(izel_resolve::resolve_dep_module_path("unknown", Some(&spec)).is_none());
+
+    // Exercise load_module fallback via IZEL_DEP_PATHS
+    let prev = std::env::var("IZEL_DEP_PATHS").ok();
+    std::env::set_var("IZEL_DEP_PATHS", &spec);
+    let mut resolver = izel_resolve::Resolver::new(Some(root.clone()));
+    assert!(resolver.load_module("mylib/math").is_some());
+    match prev {
+        Some(v) => std::env::set_var("IZEL_DEP_PATHS", v),
+        None => std::env::remove_var("IZEL_DEP_PATHS"),
+    }
+    let _ = std::fs::remove_dir_all(&root);
+}

@@ -17,7 +17,7 @@ use std::time::{Duration, Instant, UNIX_EPOCH};
 
 use crate::{alloc_runtime_string, c_ptr_to_string, io_status_from_error, set_io_last_status};
 
-const MAX_IO_BYTES: usize = 65_536;
+const MAX_IO_BYTES: usize = 4 * 1024 * 1024;
 const MAX_TIMEOUT_MS: u64 = 60_000;
 const MAX_THREAD_ITERS: i32 = 1_000_000;
 

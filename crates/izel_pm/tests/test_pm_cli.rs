@@ -545,12 +545,19 @@ exit 0
         .expect("lint fallback");
     assert!(lint_ok.status.success());
 
-    // audit fail and success
+    // audit fail and success on a Cargo project (delegating to mock cargo)
+    let cargo_audit_dir = root.join("cargo_audit_sub");
+    fs::create_dir_all(&cargo_audit_dir).expect("create cargo_audit_sub");
+    fs::write(
+        cargo_audit_dir.join("Cargo.toml"),
+        "[package]\nname = \"c\"\nversion = \"0.1.0\"\n",
+    )
+    .expect("write Cargo.toml");
     let audit_fail = Command::new(izel_bin)
         .arg("audit")
         .env("PATH", &path_env)
         .env("IZEL_MOCK_AUDIT_FAIL", "1")
-        .current_dir(&root)
+        .current_dir(&cargo_audit_dir)
         .output()
         .expect("audit fail");
     assert!(!audit_fail.status.success());
@@ -558,7 +565,7 @@ exit 0
     let audit_ok = Command::new(izel_bin)
         .arg("audit")
         .env("PATH", &path_env)
-        .current_dir(&root)
+        .current_dir(&cargo_audit_dir)
         .output()
         .expect("audit ok");
     assert!(audit_ok.status.success());
@@ -1035,6 +1042,21 @@ fn cli_lock_verify_and_locked_flags_enforce_sha256_integrity() {
         stderr
     );
 
+    // Exercise CLI error propagation for `izel tree` and `izel audit` on invalid Izel.toml
+    fs::write(root.join("Izel.toml"), "[package\nname = \"broken\"\n").unwrap();
+    let tree_fail = Command::new(izel_bin)
+        .arg("tree")
+        .current_dir(&root)
+        .output()
+        .expect("izel tree fail");
+    assert!(!tree_fail.status.success());
+    let audit_fail = Command::new(izel_bin)
+        .arg("audit")
+        .current_dir(&root)
+        .output()
+        .expect("izel audit fail");
+    assert!(!audit_fail.status.success());
+
     let _ = fs::remove_dir_all(&root);
 }
 
@@ -1482,4 +1504,74 @@ fn test_w11e_pm_cli_100_percent_closure() {
     }
 
     let _ = std::fs::remove_dir_all(&base);
+}
+
+#[test]
+fn test_v033_pm_cli_native_tree_audit_and_dep_paths() {
+    let root = std::env::temp_dir().join(format!(
+        "izel_v033_pm_cli_{}",
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos()
+    ));
+    std::fs::create_dir_all(root.join("src")).unwrap();
+    std::fs::create_dir_all(root.join("helper/src")).unwrap();
+    std::fs::write(
+        root.join("helper/Izel.toml"),
+        "[package]\nname = \"helper\"\nversion = \"0.1.0\"\n",
+    )
+    .unwrap();
+    std::fs::write(
+        root.join("helper/src/lib.iz"),
+        "open forge val() -> int { give 42 }\n",
+    )
+    .unwrap();
+    std::fs::write(
+        root.join("Izel.toml"),
+        "[package]\nname = \"demo\"\nversion = \"0.1.0\"\n[dependencies]\nhelper = { path = \"helper\" }\n",
+    )
+    .unwrap();
+    std::fs::write(root.join("src/main.iz"), "forge main() -> int { give 0 }\n").unwrap();
+
+    let bin = env!("CARGO_BIN_EXE_izel");
+    let tree_out = std::process::Command::new(bin)
+        .arg("tree")
+        .current_dir(&root)
+        .output()
+        .unwrap();
+    assert!(tree_out.status.success(), "tree failed: {:?}", tree_out);
+    let tree_stdout = String::from_utf8_lossy(&tree_out.stdout);
+    assert!(tree_stdout.contains("demo v0.1.0"));
+    assert!(tree_stdout.contains("helper"));
+
+    let audit_out = std::process::Command::new(bin)
+        .arg("audit")
+        .current_dir(&root)
+        .output()
+        .unwrap();
+    assert!(audit_out.status.success(), "audit failed: {:?}", audit_out);
+
+    let check_out = std::process::Command::new(bin)
+        .args(["check"])
+        .env("IZEL_PM_DRY_RUN", "1")
+        .current_dir(&root)
+        .output()
+        .unwrap();
+    assert!(check_out.status.success());
+
+    let true_bin = if std::path::Path::new("/usr/bin/true").exists() {
+        "/usr/bin/true"
+    } else {
+        "/bin/true"
+    };
+    let build_out = std::process::Command::new(bin)
+        .args(["build"])
+        .env("IZEL_PM_IZELC", true_bin)
+        .current_dir(&root)
+        .output()
+        .unwrap();
+    assert!(build_out.status.success(), "build failed: {:?}", build_out);
+
+    let _ = std::fs::remove_dir_all(&root);
 }

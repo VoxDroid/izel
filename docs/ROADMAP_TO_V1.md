@@ -1,6 +1,6 @@
-# Izel Roadmap to `v0.32.0` & `v1.0.0`
+# Izel Roadmap to `v0.33.0` & `v1.0.0`
 
-**Current Milestone:** `v0.32.0` (Phase 2 Audit Remediation: Core Language Semantics & Type Soundness)
+**Current Milestone:** `v0.33.0` (Phase 2 Audit Remediation: Core Language Semantics & Type Soundness)
 **Last Updated:** 2026-12-20
 **Repository:** [VoxDroid/izel](https://github.com/VoxDroid/izel)
 
@@ -23,7 +23,7 @@ This document monitors and tracks Izel's progression from the `v0.23.0` baseline
 | **`v0.29.0`** | Ultra Polish, AVX-512/FMA SIMD, Coverage Expansion & 10-Agent Root-to-Leaf Adversarial Audit | **Shipped** | 12/14 #1 fastest overall · `conv1d_2m_simd` 7.56 ms · 93.87%–99.55% expanded crate line coverage · 30/30 WASM presets |
 | **`v0.30.6`** | Literal 100.00% Nightly Coverage Closure (Functions, Branches, Lines, Regions) | **Shipped** | 100.00% F/B/L/R (0 missed workspace-wide) · PR #118 |
 | **`v0.31.0`** | Phase 1 Audit Remediation: Installers, Security P0s, VS Code LSP & Docs Truth | **Shipped** | Fail-closed installers · `std/` release bundling · `proc_spawn` · git ref validation · scoped LSP rename |
-| **`v0.32.0`** | Phase 2: Core Language Semantics & Type/Borrow Soundness | **Shipped** | Typed `scroll` payloads · one-way `?T`/`T!` soundness · `impl`/`weave` arity check · dual roundtrip elaboration |
+| **`v0.33.0`** | Phase 2: Core Language Semantics & Type/Borrow Soundness | **Shipped** | Typed `scroll` payloads · one-way `?T`/`T!` soundness · `impl`/`weave` arity check · dual roundtrip elaboration |
 | **`v0.33.0`** | Phase 3: Runtime, Stdlib & Package Manager Productionization | **Planned** | Dynamic collections, binary-safe HTTP/TLS, real `izel` dep wiring & workspaces |
 | **`v0.34.0`** | Phase 4: Reference Apps, Incremental LSP & Ecosystem Maturity | **Planned** | Multi-file real-world apps, cached LSP workspace index, final 10-track re-audit |
 
