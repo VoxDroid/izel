@@ -560,5 +560,20 @@ mod tests {
         assert!(elaborate_dual(&mut dual_opt).is_none());
         let enc_opt = find_forge(&dual_opt.items, "encode").expect("derived encode opt");
         assert!(matches!(enc_opt.params[0].ty, ast::Type::Prim(ref s) if s == "Item"));
+
+        // Also cover encode.params.first() == Some(...) in derive_decode_from_encode
+        let mut enc_p = mk_forge("encode", &[]);
+        enc_p.params.push(ast::Param {
+            name: "val".to_string(),
+            ty: ast::Type::Prim("Item".to_string()),
+            default_value: None,
+            is_variadic: false,
+            span: span(),
+        });
+        enc_p.ret_type = ast::Type::Prim("str".to_string());
+        let mut dual_enc = mk_dual("Item", vec![ast::Item::Forge(enc_p)]);
+        assert!(elaborate_dual(&mut dual_enc).is_none());
+        let dec_p = find_forge(&dual_enc.items, "decode").expect("derived decode");
+        assert!(matches!(dec_p.params[0].ty, ast::Type::Prim(ref s) if s == "str"));
     }
 }
