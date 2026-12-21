@@ -6219,5 +6219,31 @@ weave W Extra {}";
             }
             other => panic!("expected scroll, got {:?}", other),
         }
+
+        // Synthetic CST with a second Ident token must keep the first variant name.
+        let syn_src = "First Second";
+        let syn_node = SyntaxNode {
+            kind: NodeKind::Variant,
+            children: vec![
+                SyntaxElement::Token(izel_lexer::Token {
+                    kind: TokenKind::Ident,
+                    span: izel_span::Span::new(
+                        izel_span::SourceId(0),
+                        izel_span::BytePos(0),
+                        izel_span::BytePos(5),
+                    ),
+                }),
+                SyntaxElement::Token(izel_lexer::Token {
+                    kind: TokenKind::Ident,
+                    span: izel_span::Span::new(
+                        izel_span::SourceId(0),
+                        izel_span::BytePos(6),
+                        izel_span::BytePos(12),
+                    ),
+                }),
+            ],
+        };
+        let syn_lowerer = Lowerer::new(syn_src);
+        assert_eq!(syn_lowerer.lower_variant(&syn_node).name, "First");
     }
 }

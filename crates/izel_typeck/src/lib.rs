@@ -9527,5 +9527,29 @@ forge main() -> i32 {
             "expected dual body diagnostic, got: {:?}",
             tc2.diagnostics
         );
+
+        // 3. pure dual with encode body present and decode body missing
+        let mut encode_with_body = mk_forge_decl("encode");
+        encode_with_body.body = Some(ast::Block {
+            stmts: vec![],
+            span,
+        });
+        let dual_missing_decode_body = ast::Dual {
+            name: "HalfCodec".to_string(),
+            visibility: ast::Visibility::Open,
+            generic_params: vec![],
+            items: vec![ast::Item::Forge(encode_with_body), bodyless("decode")],
+            attributes: vec![],
+            span,
+        };
+        let mut tc3 = TypeChecker::with_builtins();
+        tc3.verify_dual(&dual_missing_decode_body);
+        assert!(
+            tc3.diagnostics
+                .iter()
+                .any(|d| d.message.contains("must both provide bodies")),
+            "expected dual decode body diagnostic, got: {:?}",
+            tc3.diagnostics
+        );
     }
 }
