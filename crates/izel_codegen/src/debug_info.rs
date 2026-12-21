@@ -154,7 +154,13 @@ impl<'ctx> DebugEmitter<'ctx> {
                     .as_type();
                 return Some(
                     self.dibuilder
-                        .create_pointer_type("str", byte_ty, 64, 64, inkwell::AddressSpace::default())
+                        .create_pointer_type(
+                            "str",
+                            byte_ty,
+                            64,
+                            64,
+                            inkwell::AddressSpace::default(),
+                        )
                         .as_type(),
                 );
             }
@@ -167,7 +173,13 @@ impl<'ctx> DebugEmitter<'ctx> {
                 });
                 return Some(
                     self.dibuilder
-                        .create_pointer_type("ptr", pointee, 64, 64, inkwell::AddressSpace::default())
+                        .create_pointer_type(
+                            "ptr",
+                            pointee,
+                            64,
+                            64,
+                            inkwell::AddressSpace::default(),
+                        )
                         .as_type(),
                 );
             }

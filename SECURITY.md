@@ -2,12 +2,18 @@
 
 ## Supported Versions
 
-Security fixes are primarily applied to the latest state of the `main` branch.
+Security fixes are applied to the current release line on `main`.
 
 | Version | Supported |
 | --- | --- |
-| `main` branch (latest) | Yes |
-| Older tags/releases | Best effort |
+| `0.38.x` (`main`) | Yes |
+| `< 0.38.0` | Best effort / upgrade recommended |
+
+## Release Verification & Supply-Chain Integrity
+
+- Every release tag (`vX.Y.Z`) and commit on `main` is GPG-signed (`8B45D9B35BE8C49B`).
+- Official release installers (`install.sh`, `install.ps1`) enforce fail-closed SHA-256 checksum verification against `SHA256SUMS.txt`.
+- Package manager git dependencies validate refs with strict allowlists and `--detach` checkout semantics, and `izel audit` checks lockfile SHA-256 integrity alongside local TOML advisories (`izel-advisories.toml`).
 
 ## Reporting a Vulnerability
 
@@ -16,12 +22,10 @@ Please do not report security vulnerabilities in public issues or pull requests.
 Use one of these private channels:
 
 1. Preferred: GitHub Security Advisories (Report a vulnerability).
-2. Alternative: Email izeno.contact@gmail.com.
+2. Alternative: Email `izeno.contact@gmail.com`.
 3. Fallback: Contact project maintainers privately through GitHub.
 
 ## What to Include
-
-Please include as much detail as possible:
 
 - Affected component, crate, or command path.
 - Reproduction steps or proof of concept.
@@ -32,12 +36,5 @@ Please include as much detail as possible:
 ## Response Targets
 
 - Initial acknowledgment within 3 business days.
-- Triage and severity assessment as quickly as possible.
-- Periodic updates until a fix or mitigation is available.
-
-## Disclosure Process
-
-- Vulnerabilities are investigated privately.
-- A fix is prepared and validated.
-- Coordinated disclosure is preferred after mitigation is available.
-- Reporters will be credited where appropriate and requested.
+- Triage and severity assessment within 7 business days.
+- Coordinated disclosure after a fix or mitigation is validated.

@@ -1189,8 +1189,13 @@ impl Backend {
     }
 
     async fn upsert_document(&self, uri: Url, source: String) {
+        let mut docs = self.documents.write().await;
+        if docs.get(&uri).map(String::as_str) == Some(source.as_str()) {
+            return;
+        }
+        docs.insert(uri.clone(), source);
+        drop(docs);
         self.cst_cache.write().await.remove(&uri);
-        self.documents.write().await.insert(uri, source);
         *self.analysis_cache.write().await = None;
     }
 

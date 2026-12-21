@@ -4,6 +4,25 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
+## [0.38.0] - 2026-12-21
+
+### Fixed
+- **Compiler Soundness (`izel_ast_lower`, `izel_typeck`, `izel_borrow`)**:
+  - Fixed `generate_roundtrip_test` to take an `input` parameter and assert `decoded == input` instead of 0-arg `encode()` with `decoded == encoded`.
+  - Added reverse-direction symmetry verification in `verify_dual` (`decode` return type unwrapped from `Cascade`/`Optional` must unify with `encode` input parameter).
+  - Proof-gated `Witness<T> -> BuiltinWitness<K, T>` downcasting in `TypeChecker::unify`.
+  - Made `BorrowChecker::instruction_uses_any` exhaustive across all MIR `Instruction` and `Rvalue` variants (`Ref`, `Phi`, etc.) so borrows cannot expire prematurely.
+- **DWARF Debug Info & HIR Metadata (`izel_mir`, `izel_codegen`)**:
+  - Added `MirBody::instr_spans` populated from real HIR statement spans during MIR lowering and replaced synthetic DWARF coordinates with real source line/column lookups.
+  - Encoded `str` and `Type::Pointer` as DWARF pointer types in `debug_info.rs`, and wired `HirShape::field_types` and `HirScroll::variants` into `Codegen::collect_shapes_from_items`.
+- **Runtime, Stdlib & Package Manager (`sys_runtime`, `std/net`, `std/http`, `izel_pm`)**:
+  - Unified the 3-way git cache directory mismatch across `resolve.rs`, `lockfile.rs`, and `main.rs` via `git_cache_dir_for_source`.
+  - Wired `audit_izel_project` to pass `.izel-cache` to lockfile verification, walk transitive path dependencies recursively, and parse real TOML `[[advisory]]` tables alongside legacy pipe format.
+  - Looped `read_tcp_raw_bytes` in `sys_runtime.rs` until EOF, cap, or timeout; exposed `net_tcp_read_hex` in `std/net.iz`; added `http_get_hex`, `User-Agent: izel-http/0.38.0`, and overflow/duplicate `Content-Length` hardening in `std/http.iz`.
+- **Tooling, CI, Packaging & Docs**:
+  - Avoided clearing `analysis_cache` on no-op LSP `upsert_document` calls; shell-quoted VS Code terminal commands and removed duplicate config keys.
+  - Aligned `IZEL_MIN_COVERAGE: 100` in CI, added `.github/dependabot.yml`, expanded `SECURITY.md`, added Homebrew/Scoop/winget/Nix manifests, updated installer examples, and fixed `ROADMAP_TO_V1.md` / `README.md` version drift.
+
 ## [0.37.0] - 2026-12-21
 - **Compiler Soundness (`izel_typeck`)**: Enforced parameter and return type checking on `impl` methods against `weave` signatures, type-checked `shape` invariants as `bool` with field bindings in scope, enforced `dual` encode/decode signature symmetry, and removed unsound `?T <-> T!` cross-unification.
 - **Dual Elaboration (`izel_ast_lower`)**: Added real equality assertion in generated `dual` round-trip tests and preserved real parameter/return types in `derive_decode_from_encode` / `derive_encode_from_decode`.

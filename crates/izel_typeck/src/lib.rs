@@ -9893,7 +9893,11 @@ forge main() -> i32 {
             span,
         }];
         e_rev.ret_type = ast::Type::Prim("str".to_string());
-        e_rev.body = Some(ast::Block { stmts: vec![], expr: None, span });
+        e_rev.body = Some(ast::Block {
+            stmts: vec![],
+            expr: None,
+            span,
+        });
         let mut d_rev = mk_forge_decl("decode");
         d_rev.params = vec![ast::Param {
             name: "raw".to_string(),
@@ -9903,7 +9907,11 @@ forge main() -> i32 {
             span,
         }];
         d_rev.ret_type = ast::Type::Cascade(Box::new(ast::Type::Prim("bool".to_string())));
-        d_rev.body = Some(ast::Block { stmts: vec![], expr: None, span });
+        d_rev.body = Some(ast::Block {
+            stmts: vec![],
+            expr: None,
+            span,
+        });
         tc_rev.verify_dual(&ast::Dual {
             name: "RevMismatch".to_string(),
             visibility: ast::Visibility::Open,
@@ -9912,9 +9920,8 @@ forge main() -> i32 {
             attributes: vec![],
             span,
         });
-        assert!(tc_rev
-            .diagnostics
-            .iter()
-            .any(|d| d.message.contains("decode return type does not match encode parameter type")));
+        assert!(tc_rev.diagnostics.iter().any(|d| d
+            .message
+            .contains("decode return type does not match encode parameter type")));
     }
 }

@@ -1558,9 +1558,27 @@ izel_http = { git = "https://github.com/VoxDroid/izel-http.git", tag = "v0.2.0" 
         assert!(verify_project_lockfile(&proj, Some(&cache), true).is_err());
 
         // Exercise invalid name/version rejection and non-dir fallback in resolve_cached_git_dir
-        assert!(super::resolve_cached_git_dir(Some(&cache), "../bad", "git+https://example.com/a.git", "1.0").is_none());
-        assert!(super::resolve_cached_git_dir(Some(&cache), "depg", "git+https://example.com/a.git", "../bad").is_none());
-        assert!(super::resolve_cached_git_dir(Some(&cache), "depg", "git+https://example.com/a.git", "nonexistent").is_none());
+        assert!(super::resolve_cached_git_dir(
+            Some(&cache),
+            "../bad",
+            "git+https://example.com/a.git",
+            "1.0"
+        )
+        .is_none());
+        assert!(super::resolve_cached_git_dir(
+            Some(&cache),
+            "depg",
+            "git+https://example.com/a.git",
+            "../bad"
+        )
+        .is_none());
+        assert!(super::resolve_cached_git_dir(
+            Some(&cache),
+            "depg",
+            "git+https://example.com/a.git",
+            "nonexistent"
+        )
+        .is_none());
         assert_eq!(
             super::compute_git_sha256_with_dir(
                 "depg",

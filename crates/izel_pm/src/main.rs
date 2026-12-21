@@ -1072,7 +1072,10 @@ fn check_advisory_db(cwd: &Path, dep_name: &str, dep_ver: &str, findings: &mut V
     let mut cur_summary = String::new();
     let flush_toml = |pkg: &str, ver: &str, id: &str, sum: &str, out: &mut Vec<String>| {
         if !pkg.is_empty() && !id.is_empty() && pkg == dep_name && (ver == "*" || ver == dep_ver) {
-            out.push(format!("advisory {} affects '{}@{}': {}", id, dep_name, dep_ver, sum));
+            out.push(format!(
+                "advisory {} affects '{}@{}': {}",
+                id, dep_name, dep_ver, sum
+            ));
         }
     };
     for line in raw.lines() {
@@ -3681,7 +3684,8 @@ exit 1
             tag: None,
             rev: Some("abc1234".into()),
         };
-        let canon_git = izel_pm::resolve::git_cache_checkout_dir(&root.join(".izel-cache"), "gitpkg", &spec);
+        let canon_git =
+            izel_pm::resolve::git_cache_checkout_dir(&root.join(".izel-cache"), "gitpkg", &spec);
         std::fs::create_dir_all(&canon_git).unwrap();
         let paths_canon = super::collect_izel_dep_paths(&root).unwrap();
         assert!(paths_canon.contains(&canon_git.display().to_string()));
