@@ -9961,5 +9961,45 @@ forge main() -> i32 {
             span,
         });
         assert!(tc_plain.diagnostics.is_empty());
+
+        // Reverse dual symmetry check with Optional decode return type
+        let mut tc_opt = TypeChecker::new();
+        let mut d_opt = mk_forge_decl("decode");
+        d_opt.params = vec![ast::Param {
+            name: "raw".to_string(),
+            ty: ast::Type::Prim("str".to_string()),
+            default_value: None,
+            is_variadic: false,
+            span,
+        }];
+        d_opt.ret_type = ast::Type::Optional(Box::new(ast::Type::Prim("i32".to_string())));
+        d_opt.body = Some(ast::Block {
+            stmts: vec![],
+            expr: None,
+            span,
+        });
+        let mut e_opt = mk_forge_decl("encode");
+        e_opt.params = vec![ast::Param {
+            name: "v".to_string(),
+            ty: ast::Type::Prim("i32".to_string()),
+            default_value: None,
+            is_variadic: false,
+            span,
+        }];
+        e_opt.ret_type = ast::Type::Prim("str".to_string());
+        e_opt.body = Some(ast::Block {
+            stmts: vec![],
+            expr: None,
+            span,
+        });
+        tc_opt.verify_dual(&ast::Dual {
+            name: "OptMatch".to_string(),
+            visibility: ast::Visibility::Open,
+            generic_params: vec![],
+            items: vec![ast::Item::Forge(e_opt), ast::Item::Forge(d_opt)],
+            attributes: vec![],
+            span,
+        });
+        assert!(tc_opt.diagnostics.is_empty());
     }
 }
