@@ -1563,6 +1563,17 @@ izel_http = { git = "https://github.com/VoxDroid/izel-http.git", tag = "v0.2.0" 
             meta_only
         );
 
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let locked_sub = git_checkout.join("unreadable");
+            fs::create_dir_all(&locked_sub).unwrap();
+            fs::set_permissions(&locked_sub, fs::Permissions::from_mode(0o000)).unwrap();
+            assert!(generate_lockfile(&proj, Some(&cache)).is_err());
+            assert!(verify_project_lockfile(&proj, Some(&cache), true).is_err());
+            fs::set_permissions(&locked_sub, fs::Permissions::from_mode(0o755)).unwrap();
+        }
+
         let _ = fs::remove_dir_all(&base);
     }
 }
