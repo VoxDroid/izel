@@ -2972,4 +2972,11 @@ mod tests {
         let mir = lowerer.lower_forge(&forge);
         assert!(mir.blocks.node_count() > 0);
     }
+
+    #[test]
+    fn stmt_span_lo_covers_ident_expr_stmt() {
+        let sp = Span::new(izel_span::BytePos(42), izel_span::BytePos(43), izel_span::SourceId(0));
+        let stmt = HirStmt::Expr(HirExpr::Ident("x".into(), DefId(1), Type::Prim(PrimType::I64), sp));
+        assert_eq!(MirLowerer::stmt_span_lo(&stmt), Some(42));
+    }
 }
