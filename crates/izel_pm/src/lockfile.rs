@@ -95,16 +95,17 @@ pub fn compute_git_sha256_with_dir(
     Ok(format!("sha256:{}", hasher.finalize_hex()))
 }
 
+fn is_unsafe_cache_segment(s: &str) -> bool {
+    s.is_empty()
+        || s.contains("..")
+        || s.contains('/')
+        || s.contains('\\')
+        || s.chars().any(|c| c.is_control())
+}
+
 fn resolve_cached_git_dir(cache_dir: Option<&Path>, name: &str, version: &str) -> Option<PathBuf> {
     let dir = cache_dir?;
-    let bad = |s: &str| {
-        s.is_empty()
-            || s.contains("..")
-            || s.contains('/')
-            || s.contains('\\')
-            || s.chars().any(|c| c.is_control())
-    };
-    if bad(name) || bad(version) {
+    if is_unsafe_cache_segment(name) || is_unsafe_cache_segment(version) {
         return None;
     }
     let safe_ver = version.replace([':', '='], "-");
@@ -122,14 +123,7 @@ fn git_dep_version(spec: &GitDepSpec) -> String {
 
 fn resolve_cached_archive(cache_dir: Option<&Path>, name: &str, version: &str) -> Option<PathBuf> {
     let dir = cache_dir?;
-    let bad = |s: &str| {
-        s.is_empty()
-            || s.contains("..")
-            || s.contains('/')
-            || s.contains('\\')
-            || s.chars().any(|c| c.is_control())
-    };
-    if bad(name) || bad(version) {
+    if is_unsafe_cache_segment(name) || is_unsafe_cache_segment(version) {
         return None;
     }
     let path = dir.join(format!("{}-{}.izpkg", name, version));
@@ -1556,6 +1550,7 @@ izel_http = { git = "https://github.com/VoxDroid/izel-http.git", tag = "v0.2.0" 
 
         // Exercise invalid name/version rejection and non-dir fallback in resolve_cached_git_dir
         assert!(super::resolve_cached_git_dir(Some(&cache), "../bad", "1.0").is_none());
+        assert!(super::resolve_cached_git_dir(Some(&cache), "depg", "../bad").is_none());
         assert!(super::resolve_cached_git_dir(Some(&cache), "depg", "nonexistent").is_none());
         assert_eq!(
             super::compute_git_sha256_with_dir(

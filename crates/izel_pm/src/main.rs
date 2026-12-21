@@ -961,7 +961,7 @@ fn collect_dep_paths_recursive(
     visited: &mut std::collections::HashSet<PathBuf>,
     entries: &mut std::collections::BTreeMap<String, PathBuf>,
 ) {
-    let canon = fs::canonicalize(dir).unwrap_or_else(|_| dir.to_path_buf());
+    let canon = fs::canonicalize(dir).unwrap_or(dir.to_path_buf());
     if !visited.insert(canon) {
         return;
     }
@@ -976,13 +976,13 @@ fn collect_dep_paths_recursive(
             izel_pm::Dependency::Path(raw_rel) => {
                 let rel = izel_pm::manifest::extract_path_from_dep(&raw_rel).unwrap_or(raw_rel);
                 let resolved = dir.join(&rel);
-                entries.entry(name).or_insert_with(|| resolved.clone());
+                entries.entry(name).or_insert(resolved.clone());
                 collect_dep_paths_recursive(root, &resolved, visited, entries);
             }
             izel_pm::Dependency::Git(_) => {
                 let cached = root.join(".izel").join("git").join(&name);
                 if cached.is_dir() {
-                    entries.entry(name).or_insert_with(|| cached.clone());
+                    entries.entry(name).or_insert(cached.clone());
                     collect_dep_paths_recursive(root, &cached, visited, entries);
                 }
             }
@@ -1024,7 +1024,7 @@ fn render_dep_tree_recursive(
             izel_pm::Dependency::Path(raw_p) => {
                 let p = izel_pm::manifest::extract_path_from_dep(&raw_p).unwrap_or(raw_p);
                 let resolved = dir.join(&p);
-                let canon = fs::canonicalize(&resolved).unwrap_or_else(|_| resolved.clone());
+                let canon = fs::canonicalize(&resolved).unwrap_or(resolved.clone());
                 if visited.insert(canon.clone()) {
                     println!("{}├── {} (path: {})", prefix, name, p);
                     render_dep_tree_recursive(&resolved, &format!("{}│   ", prefix), visited);
@@ -1047,7 +1047,7 @@ fn tree_izel_project(cwd: &Path) -> Result<(), String> {
     let manifest = izel_pm::manifest::parse_manifest(&raw)?;
     println!("{} v{}", manifest.package.name, manifest.package.version);
     let mut visited = std::collections::HashSet::new();
-    let root_canon = fs::canonicalize(cwd).unwrap_or_else(|_| cwd.to_path_buf());
+    let root_canon = fs::canonicalize(cwd).unwrap_or(cwd.to_path_buf());
     visited.insert(root_canon);
     render_dep_tree_recursive(cwd, "", &mut visited);
     Ok(())
