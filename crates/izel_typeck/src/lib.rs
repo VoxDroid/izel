@@ -200,10 +200,13 @@ impl TypeChecker {
             ("tide_yield", vec![], Type::Prim(PrimType::I32)),
             ("tide_join_all", vec![], Type::Prim(PrimType::I32)),
             ("zone_depth", vec![], Type::Prim(PrimType::I32)),
-            ("Vec::new", vec![], Type::Error),
-            ("HashMap::new", vec![], Type::Error),
-            ("BTreeMap::new", vec![], Type::Error),
+            ("Vec::new", vec![], Type::Adt(DefId(900_001))),
+            ("HashMap::new", vec![], Type::Adt(DefId(900_002))),
+            ("BTreeMap::new", vec![], Type::Adt(DefId(900_003))),
         ];
+        tc.adt_names.insert(DefId(900_001), "Vec".to_string());
+        tc.adt_names.insert(DefId(900_002), "HashMap".to_string());
+        tc.adt_names.insert(DefId(900_003), "BTreeMap".to_string());
         for (name, params, ret) in iep007_builtins {
             tc.env[0].insert(
                 (*name).to_string(),
@@ -1146,9 +1149,21 @@ impl TypeChecker {
                 }
                 if let Some(module) = self.ast_modules.get(&name).cloned() {
                     self.handled_modules.insert(name.clone());
-                    // Izel's 'draw std/io' seems to pull items into the current scope
+                    // Izel's 'draw std/io' pulls items into the current scope and under their module path
+                    let full_prefix = d.path.join("::");
                     for item in &module.items {
                         self.collect_item_signature(item);
+                        if let ast::Item::Forge(f) = item {
+                            let scheme = self.env[0][&f.name].clone();
+                            self.env[0]
+                                .insert(format!("{}::{}", full_prefix, f.name), scheme.clone());
+                            if d.path.len() > 1 {
+                                self.env[0].insert(
+                                    format!("{}::{}", d.path[d.path.len() - 1], f.name),
+                                    scheme,
+                                );
+                            }
+                        }
                     }
                 }
             }
@@ -2841,7 +2856,6 @@ impl TypeChecker {
                     if let Some(ty) = self
                         .resolve_name(&qualified)
                         .or_else(|| assoc_scheme.map(|scheme| self.instantiate(&scheme)))
-                        .or_else(|| self.resolve_name(member))
                     {
                         return ty;
                     }
@@ -10088,7 +10102,11 @@ forge main() -> i32 {
         let t1 = tc.infer_expr(&ast::Expr::Path(vec!["Foo".into(), "bar".into()], vec![]));
         assert_eq!(t1, Type::Prim(PrimType::I64));
         let t2 = tc.infer_expr(&ast::Expr::Path(vec!["Mod".into(), "baz".into()], vec![]));
-        assert_eq!(t2, Type::Prim(PrimType::Bool));
+        assert_eq!(t2, Type::Error);
+        assert!(tc
+            .diagnostics
+            .iter()
+            .any(|d| d.message.contains("Unresolved path: Mod::baz")));
         let t_assoc = tc.infer_expr(&ast::Expr::Path(
             vec!["MyShape".into(), "make".into()],
             vec![],
@@ -10100,5 +10118,19 @@ forge main() -> i32 {
             .diagnostics
             .iter()
             .any(|d| d.message.contains("Unresolved path: No::such")));
+
+        // Cover multi-segment `draw pkg/helper_mod` registering both `pkg::helper_mod::answer` and `helper_mod::answer`
+        let mod_src = "forge answer() -> i64 { 42 }";
+        let mod_cst =
+            izel_parser::Parser::new(tokenize(mod_src), mod_src.to_string()).parse_source_file();
+        let helper_mod = izel_ast_lower::Lowerer::new(mod_src).lower_module(&mod_cst);
+        tc.ast_modules.insert("pkg/helper_mod".into(), helper_mod);
+        tc.collect_item_signature(&ast::Item::Draw(ast::Draw {
+            path: vec!["pkg".into(), "helper_mod".into()],
+            is_wildcard: false,
+            span: izel_span::Span::dummy(),
+        }));
+        assert!(tc.env[0].contains_key("pkg::helper_mod::answer"));
+        assert!(tc.env[0].contains_key("helper_mod::answer"));
     }
 }

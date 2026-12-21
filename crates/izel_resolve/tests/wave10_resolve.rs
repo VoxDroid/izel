@@ -43,3 +43,44 @@ fn wave10_resolve_rlib_edge_branches() {
     let mut resolver = Resolver::new(None);
     resolver.resolve_source_file(&root, src);
 }
+
+#[test]
+fn struct_pattern_field_label_colon_in_rlib() {
+    use izel_lexer::{Token, TokenKind};
+    use izel_parser::cst::{NodeKind, SyntaxElement, SyntaxNode};
+    use izel_resolve::Resolver;
+    use izel_span::{BytePos, SourceId, Span};
+
+    let tok = |kind, start, end| {
+        SyntaxElement::Token(Token {
+            kind,
+            span: Span::new(BytePos(start), BytePos(end), SourceId(0)),
+        })
+    };
+    let src = "let Point { x : a, y } = p;";
+    let root = SyntaxNode {
+        kind: NodeKind::SourceFile,
+        children: vec![SyntaxElement::Node(SyntaxNode {
+            kind: NodeKind::LetStmt,
+            children: vec![
+                tok(TokenKind::Let, 0, 3),
+                SyntaxElement::Node(SyntaxNode {
+                    kind: NodeKind::Pattern,
+                    children: vec![
+                        tok(TokenKind::Ident, 4, 9),
+                        tok(TokenKind::OpenBrace, 10, 11),
+                        tok(TokenKind::Ident, 12, 13),
+                        tok(TokenKind::Whitespace, 13, 14),
+                        tok(TokenKind::Colon, 14, 15),
+                        tok(TokenKind::Ident, 16, 17),
+                        tok(TokenKind::Comma, 17, 18),
+                        tok(TokenKind::Ident, 19, 20),
+                        tok(TokenKind::CloseBrace, 21, 22),
+                    ],
+                }),
+            ],
+        })],
+    };
+    let mut r = Resolver::new(None);
+    r.resolve_source_file(&root, src);
+}

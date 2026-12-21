@@ -125,11 +125,43 @@ forge http_has_invalid_host(host: str) -> bool {
         let ~double_colons = 0
         let ~consec_colons = 0
         let ~hex_run = 0
+        let ~groups = 0
+        let ~dots = 0
+        let ~in_ipv4_tail = false
+        let ~octet_val = 0
+        let ~octet_digits = 0
         let ~j = start
         while j < end {
             let c = http_raw_byte_at(host, j)
-            let is_hex = (c >= 48 && c <= 57) || (c >= 65 && c <= 70) || (c >= 97 && c <= 102)
-            given is_hex {
+            let is_digit = c >= 48 && c <= 57
+            let is_hex = is_digit || (c >= 65 && c <= 70) || (c >= 97 && c <= 102)
+            given in_ipv4_tail {
+                given is_digit {
+                    given octet_digits == 1 && octet_val == 0 {
+                        give true
+                    }
+                    octet_val = octet_val * 10 + (c - 48)
+                    octet_digits += 1
+                    given octet_digits > 3 || octet_val > 255 {
+                        give true
+                    }
+                } else given c == 46 {
+                    given octet_digits == 0 {
+                        give true
+                    }
+                    dots += 1
+                    given dots > 3 {
+                        give true
+                    }
+                    octet_val = 0
+                    octet_digits = 0
+                } else {
+                    give true
+                }
+            } else given is_hex {
+                given hex_run == 0 {
+                    groups += 1
+                }
                 has_hex = true
                 consec_colons = 0
                 hex_run += 1
@@ -148,14 +180,49 @@ forge http_has_invalid_host(host: str) -> bool {
                     give true
                 }
             } else given c == 46 {
-                hex_run = 0
-                consec_colons = 0
+                // Transition into IPv4 tail: previous group must be a valid decimal octet
+                given hex_run == 0 || hex_run > 3 {
+                    give true
+                }
+                let ~k = j - hex_run
+                let ~first_val = 0
+                let ~first_digits = 0
+                while k < j {
+                    let dc = http_raw_byte_at(host, k)
+                    given dc < 48 || dc > 57 {
+                        give true
+                    }
+                    given first_digits == 1 && first_val == 0 {
+                        give true
+                    }
+                    first_val = first_val * 10 + (dc - 48)
+                    first_digits += 1
+                    k += 1
+                }
+                given first_val > 255 {
+                    give true
+                }
+                in_ipv4_tail = true
+                dots = 1
+                octet_val = 0
+                octet_digits = 0
+                // IPv4 tail counts as 2 hextet groups total (1 already counted)
+                groups += 1
             } else {
                 give true
             }
             j += 1
         }
-        given !has_hex {
+        given in_ipv4_tail && (dots != 3 || octet_digits == 0) {
+            give true
+        }
+        given !has_hex && double_colons == 0 {
+            give true
+        }
+        given double_colons == 0 && groups != 8 {
+            give true
+        }
+        given double_colons == 1 && groups >= 8 {
             give true
         }
         given end - start >= 2 && http_raw_byte_at(host, start) == 58 && http_raw_byte_at(host, start + 1) != 58 {
@@ -223,7 +290,7 @@ forge http_get(host: str, port: int, path: str, timeout_ms: int) -> str {
     written = http_write_step(stream, written, path);
     written = http_write_step(stream, written, " HTTP/1.1\r\nHost: ");
     written = http_write_host_header(stream, written, host, port);
-    written = http_write_step(stream, written, "\r\nUser-Agent: izel-http/0.46.0\r\nConnection: close\r\n\r\n");
+    written = http_write_step(stream, written, "\r\nUser-Agent: izel-http/0.47.0\r\nConnection: close\r\n\r\n");
     given written < 0 {
         let rc = http_raw_tcp_close(stream);
         give "";
@@ -247,7 +314,7 @@ forge http_get_hex(host: str, port: int, path: str, timeout_ms: int) -> str {
     written = http_write_step(stream, written, path);
     written = http_write_step(stream, written, " HTTP/1.1\r\nHost: ");
     written = http_write_host_header(stream, written, host, port);
-    written = http_write_step(stream, written, "\r\nUser-Agent: izel-http/0.46.0\r\nConnection: close\r\n\r\n");
+    written = http_write_step(stream, written, "\r\nUser-Agent: izel-http/0.47.0\r\nConnection: close\r\n\r\n");
     given written < 0 {
         let rc = http_raw_tcp_close(stream);
         give "";
@@ -273,7 +340,7 @@ forge http_post(host: str, port: int, path: str, content_type: str, body: str, t
     written = http_write_step(stream, written, path);
     written = http_write_step(stream, written, " HTTP/1.1\r\nHost: ");
     written = http_write_host_header(stream, written, host, port);
-    written = http_write_step(stream, written, "\r\nUser-Agent: izel-http/0.46.0\r\nContent-Type: ");
+    written = http_write_step(stream, written, "\r\nUser-Agent: izel-http/0.47.0\r\nContent-Type: ");
     written = http_write_step(stream, written, content_type);
     written = http_write_step(stream, written, "\r\nContent-Length: ");
     written = http_write_step(stream, written, len_str);

@@ -358,9 +358,41 @@ impl Resolver {
     }
 
     fn define_pattern_bindings(&mut self, node: &SyntaxNode, source: &str, saw_tilde: bool) {
-        for child in &node.children {
+        let has_struct_or_variant = node.children.iter().any(|c| {
+            matches!(
+                c,
+                SyntaxElement::Token(t)
+                    if matches!(t.kind, TokenKind::OpenBrace | TokenKind::OpenParen)
+            )
+        });
+        let mut in_braces = false;
+        for (idx, child) in node.children.iter().enumerate() {
             match child {
+                SyntaxElement::Token(t) if t.kind == TokenKind::OpenBrace => {
+                    in_braces = true;
+                }
+                SyntaxElement::Token(t) if t.kind == TokenKind::CloseBrace => {
+                    in_braces = false;
+                }
                 SyntaxElement::Token(t) if t.kind == TokenKind::Ident => {
+                    if has_struct_or_variant && !in_braces {
+                        continue;
+                    }
+                    if in_braces {
+                        let next_non_trivia = node.children[idx + 1..].iter().find(|c| {
+                            !matches!(
+                                c,
+                                SyntaxElement::Token(tok)
+                                    if matches!(tok.kind, TokenKind::Whitespace | TokenKind::Comment)
+                            )
+                        });
+                        if matches!(
+                            next_non_trivia,
+                            Some(SyntaxElement::Token(tok)) if tok.kind == TokenKind::Colon
+                        ) {
+                            continue;
+                        }
+                    }
                     if let Some(name) = self.span_text(source, t.span) {
                         if name == "_" {
                             continue;
@@ -1137,5 +1169,57 @@ mod v0292_resolve_tests {
         assert!(set.is_poisoned());
         remove_loading_module(&set, &p);
         assert!(!lock_read(&set).contains(&p));
+    }
+
+    #[test]
+    fn struct_pattern_binds_only_field_patterns_and_shorthands() {
+        let src = "shape Point { x: i32, y: i32 }\nforge f(p: Point) -> i32 { branch p { Point { x: a, y, _ } => a + y, _ => 0 } }";
+        let mut lexer = izel_lexer::Lexer::new(src, izel_span::SourceId(0));
+        let mut tokens = Vec::new();
+        loop {
+            let tok = lexer.next_token();
+            let done = tok.kind == TokenKind::Eof;
+            tokens.push(tok);
+            if done {
+                break;
+            }
+        }
+        let cst = izel_parser::Parser::new(tokens, src.to_string()).parse_source_file();
+        let mut r = Resolver::new(None);
+        r.resolve_source_file(&cst, src);
+
+        // Also cover whitespace/comment trivia before `:` inside struct patterns
+        let tok = |kind, start, end| {
+            SyntaxElement::Token(izel_lexer::Token {
+                kind,
+                span: izel_span::Span::new(
+                    izel_span::BytePos(start),
+                    izel_span::BytePos(end),
+                    izel_span::SourceId(0),
+                ),
+            })
+        };
+        let syn_src = "Point { x : a, y, _ }";
+        let pat_node = SyntaxNode {
+            kind: NodeKind::Pattern,
+            children: vec![
+                tok(TokenKind::Ident, 0, 5),
+                tok(TokenKind::OpenBrace, 6, 7),
+                tok(TokenKind::Ident, 8, 9),
+                tok(TokenKind::Whitespace, 9, 10),
+                tok(TokenKind::Colon, 10, 11),
+                tok(TokenKind::Ident, 12, 13),
+                tok(TokenKind::Comma, 13, 14),
+                tok(TokenKind::Ident, 15, 16),
+                tok(TokenKind::Comma, 16, 17),
+                tok(TokenKind::Ident, 18, 19),
+                tok(TokenKind::CloseBrace, 20, 21),
+            ],
+        };
+        r.define_pattern_bindings(&pat_node, syn_src, false);
+        assert!(r.current_scope.resolve("a").is_some());
+        assert!(r.current_scope.resolve("y").is_some());
+        assert!(r.current_scope.resolve("x").is_none());
+        assert!(r.current_scope.resolve("Point").is_some()); // from shape Point above, not re-bound as local
     }
 }

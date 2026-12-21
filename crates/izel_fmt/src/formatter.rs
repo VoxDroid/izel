@@ -182,7 +182,10 @@ impl<'a> Formatter<'a> {
                     return;
                 }
                 if t.kind == TokenKind::Comment {
-                    let text = &self.source[t.span.lo.0 as usize..t.span.hi.0 as usize];
+                    let text = self
+                        .source
+                        .get(t.span.lo.0 as usize..t.span.hi.0 as usize)
+                        .unwrap_or("");
                     self.push_str(text);
                     self.push_newline();
                     return;
@@ -193,7 +196,10 @@ impl<'a> Formatter<'a> {
     }
 
     fn format_token(&mut self, token: &izel_lexer::Token) {
-        let text = &self.source[token.span.lo.0 as usize..token.span.hi.0 as usize];
+        let text = self
+            .source
+            .get(token.span.lo.0 as usize..token.span.hi.0 as usize)
+            .unwrap_or("");
 
         // Exclude Eof
         if token.kind == TokenKind::Eof {

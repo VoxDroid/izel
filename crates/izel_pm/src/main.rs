@@ -1178,7 +1178,7 @@ fn parse_semver_version(raw: &str) -> Option<SemVerPoint> {
 }
 
 fn is_numeric_ident(s: &str) -> bool {
-    s.bytes().all(|b| b.is_ascii_digit())
+    !s.is_empty() && s.bytes().all(|b| b.is_ascii_digit())
 }
 
 fn cmp_prerelease(a: &str, b: &str) -> std::cmp::Ordering {
@@ -1577,13 +1577,17 @@ fn audit_izel_project(cwd: &Path) -> Result<(), String> {
         }
     }
     let advisory_path = cwd.join("izel-advisories.toml");
-    let advisory_raw = if advisory_path.exists() {
-        Some(
-            fs::read_to_string(&advisory_path)
-                .map_err(|e| format!("failed to read {}: {}", advisory_path.display(), e))?,
-        )
-    } else {
-        None
+    let advisory_raw = match fs::read_to_string(&advisory_path) {
+        Ok(s) => Some(s),
+        Err(e)
+            if e.kind() == std::io::ErrorKind::NotFound
+                && advisory_path.symlink_metadata().is_err() =>
+        {
+            None
+        }
+        Err(e) => {
+            return Err(format!("failed to read {}: {}", advisory_path.display(), e));
+        }
     };
     let mut visited = std::collections::HashSet::new();
     let mut findings = Vec::new();
@@ -4447,5 +4451,30 @@ exit 1
         let err = super::audit_izel_project(&dir).unwrap_err();
         assert!(err.contains("failed to read"));
         let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn empty_numeric_ident_and_broken_advisory_symlink() {
+        assert!(!crate::is_numeric_ident(""));
+        assert!(crate::is_numeric_ident("42"));
+        #[cfg(unix)]
+        {
+            let dir = std::env::temp_dir().join(format!("izel_pm_symlink_{}", std::process::id()));
+            let _ = fs::remove_dir_all(&dir);
+            fs::create_dir_all(&dir).unwrap();
+            fs::write(
+                dir.join("Izel.toml"),
+                "[package]\nname = \"demo\"\nversion = \"0.1.0\"\n",
+            )
+            .unwrap();
+            std::os::unix::fs::symlink(
+                dir.join("missing-target.toml"),
+                dir.join("izel-advisories.toml"),
+            )
+            .unwrap();
+            let err = super::audit_izel_project(&dir).unwrap_err();
+            assert!(err.contains("failed to read"));
+            let _ = fs::remove_dir_all(&dir);
+        }
     }
 }

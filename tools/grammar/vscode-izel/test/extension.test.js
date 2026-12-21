@@ -114,8 +114,8 @@ assert.strictEqual(
     "'/mnt/c/tools/izel.exe' '/mnt/c/proj/main.iz' '--run'"
 );
 assert.strictEqual(
-    ext.shellQuote('C:\\a%PATH%!x', 'win32', 'C:\\Windows\\System32\\cmd.exe'),
-    '"C:\\a"^%"PATH"^%"!x"'
+    ext.shellQuote('C:\\a"b%PATH%!x', 'win32', 'C:\\Windows\\System32\\cmd.exe'),
+    '"C:\\a""b"^%"PATH"^%""^!"x"'
 );
 assert.ok(ctx.subscriptions[0].dispose());
 return ext.restartLanguageClient().then(() => {
