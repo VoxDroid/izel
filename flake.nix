@@ -13,13 +13,28 @@
       packages = forAllSystems (pkgs: {
         default = pkgs.rustPlatform.buildRustPackage {
           pname = "izel";
-          version = "0.38.0";
+          version = "0.39.0";
           src = ./.;
           cargoLock.lockFile = ./Cargo.lock;
           nativeBuildInputs = [ pkgs.pkg-config pkgs.llvmPackages_17.llvm ];
           buildInputs = [ pkgs.llvmPackages_17.llvm pkgs.zlib pkgs.libxml2 ];
           LLVM_SYS_170_PREFIX = "${pkgs.llvmPackages_17.llvm.dev}";
           doCheck = false;
+          postInstall = ''
+            mkdir -p $out/std
+            cp -r std/* $out/std/
+          '';
+          meta = with pkgs.lib; {
+            description = "Izel multi-paradigm systems programming language";
+            homepage = "https://github.com/VoxDroid/izel";
+            license = licenses.mit;
+          };
+        };
+      });
+      devShells = forAllSystems (pkgs: {
+        default = pkgs.mkShell {
+          buildInputs = [ pkgs.rustc pkgs.cargo pkgs.pkg-config pkgs.llvmPackages_17.llvm pkgs.zlib pkgs.libxml2 ];
+          LLVM_SYS_170_PREFIX = "${pkgs.llvmPackages_17.llvm.dev}";
         };
       });
     };

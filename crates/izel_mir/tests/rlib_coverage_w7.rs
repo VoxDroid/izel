@@ -375,3 +375,104 @@ fn wave8_rlib_mir_optim_closure() {
         assert!(!SelfRecInline::run_for_name(&mut s4, "f"));
     }
 }
+
+#[test]
+fn v039_rlib_expr_span_lo_all_variants() {
+    use izel_hir::{HirBlock, HirExpr, HirForge, HirStmt};
+    use izel_mir::lower::MirLowerer;
+    use izel_parser::ast::{BinaryOp, Literal, UnaryOp};
+    use izel_resolve::DefId;
+    use izel_span::{BytePos, SourceId, Span};
+    use izel_typeck::type_system::{PrimType, Type};
+
+    let sp = Span::new(BytePos(42), BytePos(43), SourceId(0));
+    let id = || HirExpr::Ident("x".into(), DefId(1), Type::Prim(PrimType::I64), sp);
+    let lit = || HirExpr::Literal(Literal::Int(1));
+    let empty_blk = || HirBlock {
+        stmts: vec![],
+        expr: None,
+        span: sp,
+    };
+
+    let stmts = vec![
+        HirStmt::Expr(id()),
+        HirStmt::Expr(HirExpr::Call(
+            Box::new(id()),
+            vec![],
+            vec![],
+            Type::Prim(PrimType::I64),
+        )),
+        HirStmt::Expr(HirExpr::Binary(
+            BinaryOp::Add,
+            Box::new(id()),
+            Box::new(lit()),
+            Type::Prim(PrimType::I64),
+        )),
+        HirStmt::Expr(HirExpr::Binary(
+            BinaryOp::Add,
+            Box::new(lit()),
+            Box::new(id()),
+            Type::Prim(PrimType::I64),
+        )),
+        HirStmt::Expr(HirExpr::Unary(
+            UnaryOp::Neg,
+            Box::new(id()),
+            Type::Prim(PrimType::I64),
+        )),
+        HirStmt::Expr(HirExpr::Raw(Box::new(id()), Type::Prim(PrimType::I64))),
+        HirStmt::Expr(HirExpr::Tide(Box::new(id()), Type::Prim(PrimType::I64))),
+        HirStmt::Expr(HirExpr::Cascade {
+            expr: Box::new(id()),
+            context: None,
+            ty: Type::Prim(PrimType::I64),
+        }),
+        HirStmt::Expr(HirExpr::Given {
+            cond: Box::new(id()),
+            then_block: empty_blk(),
+            else_expr: None,
+            ty: Type::Prim(PrimType::Void),
+        }),
+        HirStmt::Expr(HirExpr::While {
+            cond: Box::new(id()),
+            body: empty_blk(),
+        }),
+        HirStmt::Expr(HirExpr::Branch {
+            target: Box::new(id()),
+            arms: vec![],
+            ty: Type::Prim(PrimType::Void),
+        }),
+        HirStmt::Expr(HirExpr::Each {
+            var: "i".into(),
+            iter: Box::new(id()),
+            body: empty_blk(),
+        }),
+        HirStmt::Expr(lit()),
+        HirStmt::Expr(HirExpr::Return(Some(Box::new(id())))),
+    ];
+    let forge = HirForge {
+        name: "span_test".into(),
+        name_span: sp,
+        def_id: DefId(99),
+        params: vec![izel_hir::HirParam {
+            name: "x".into(),
+            def_id: DefId(1),
+            ty: Type::Prim(PrimType::I64),
+            default_value: None,
+            is_variadic: false,
+            span: sp,
+        }],
+        ret_type: Type::Prim(PrimType::I64),
+        body: Some(HirBlock {
+            stmts,
+            expr: None,
+            span: sp,
+        }),
+        attributes: vec![],
+        requires: vec![],
+        ensures: vec![],
+        span: sp,
+    };
+    let mut lowerer = MirLowerer::new();
+    let mir = lowerer.lower_forge(&forge);
+    assert!(!mir.instr_spans.is_empty());
+}

@@ -504,6 +504,14 @@ pub extern "C" fn izel_net_tcp_connect(addr: *const c_char, timeout_ms: i32) -> 
     tcp_connect_str(&addr_str, timeout_ms)
 }
 
+fn format_host_port(host: &str, port: i32) -> String {
+    if host.contains(':') && !host.starts_with('[') {
+        format!("[{host}]:{port}")
+    } else {
+        format!("{host}:{port}")
+    }
+}
+
 pub extern "C" fn izel_net_tcp_connect_port(
     host: *const c_char,
     port: i32,
@@ -517,7 +525,7 @@ pub extern "C" fn izel_net_tcp_connect_port(
         set_io_last_status(-1);
         return -1;
     };
-    let addr_str = format!("{host_str}:{port}");
+    let addr_str = format_host_port(&host_str, port);
     tcp_connect_str(&addr_str, timeout_ms)
 }
 
@@ -557,6 +565,63 @@ pub extern "C" fn izel_net_tcp_write(handle: i32, data: *const c_char) -> i32 {
     }
 }
 
+trait DeadlineRead: Read {
+    fn set_read_deadline_timeout(&mut self, timeout: Option<Duration>);
+}
+
+impl DeadlineRead for TcpStream {
+    fn set_read_deadline_timeout(&mut self, timeout: Option<Duration>) {
+        let _ = self.set_read_timeout(timeout);
+    }
+}
+
+fn read_tcp_stream_with_deadline(
+    reader: &mut dyn DeadlineRead,
+    cap: usize,
+    deadline: Option<std::time::Instant>,
+) -> Result<Vec<u8>, std::io::Error> {
+    if deadline.is_none() {
+        reader.set_read_deadline_timeout(None);
+    }
+    let mut out = Vec::new();
+    let mut chunk = vec![0u8; cap.min(8192)];
+    loop {
+        let remaining = cap - out.len();
+        if remaining == 0 {
+            break;
+        }
+        if let Some(dl) = deadline {
+            let left = dl.saturating_duration_since(std::time::Instant::now());
+            if left.is_zero() {
+                if !out.is_empty() {
+                    break;
+                }
+                return Err(std::io::Error::new(
+                    std::io::ErrorKind::TimedOut,
+                    "read deadline exceeded",
+                ));
+            }
+            reader.set_read_deadline_timeout(Some(left));
+        }
+        let to_read = remaining.min(chunk.len());
+        match reader.read(&mut chunk[..to_read]) {
+            Ok(0) => break,
+            Ok(n) => out.extend_from_slice(&chunk[..n]),
+            Err(err) => {
+                let is_timeout = matches!(
+                    err.kind(),
+                    std::io::ErrorKind::WouldBlock | std::io::ErrorKind::TimedOut
+                );
+                if is_timeout && !out.is_empty() {
+                    break;
+                }
+                return Err(err);
+            }
+        }
+    }
+    Ok(out)
+}
+
 fn read_tcp_raw_bytes(handle: i32, max_bytes: i32, timeout_ms: i32) -> Option<Vec<u8>> {
     if handle <= 0 || max_bytes <= 0 {
         set_io_last_status(-1);
@@ -577,34 +642,22 @@ fn read_tcp_raw_bytes(handle: i32, max_bytes: i32, timeout_ms: i32) -> Option<Ve
         }
     };
     let ms = clamp_timeout_ms(timeout_ms);
-    let _ = stream.set_read_timeout(if ms > 0 {
-        Some(Duration::from_millis(ms))
+    let deadline = if ms > 0 {
+        Some(std::time::Instant::now() + Duration::from_millis(ms))
     } else {
         None
-    });
+    };
     let cap = (max_bytes as usize).min(MAX_IO_BYTES);
-    let mut out = Vec::new();
-    let mut chunk = vec![0u8; cap.min(8192)];
-    loop {
-        let remaining = cap - out.len();
-        if remaining == 0 {
-            break;
+    match read_tcp_stream_with_deadline(&mut stream, cap, deadline) {
+        Ok(out) => {
+            set_io_last_status(0);
+            Some(out)
         }
-        let to_read = remaining.min(chunk.len());
-        match stream.read(&mut chunk[..to_read]) {
-            Ok(0) => break,
-            Ok(n) => out.extend_from_slice(&chunk[..n]),
-            Err(err) => {
-                if !out.is_empty() {
-                    break;
-                }
-                set_io_last_status(io_status_from_error(&err));
-                return None;
-            }
+        Err(err) => {
+            set_io_last_status(io_status_from_error(&err));
+            None
         }
     }
-    set_io_last_status(0);
-    Some(out)
 }
 
 pub extern "C" fn izel_net_tcp_read(handle: i32, max_bytes: i32, timeout_ms: i32) -> *mut c_char {
@@ -764,7 +817,7 @@ pub extern "C" fn izel_net_udp_send_to_port(
         set_io_last_status(-1);
         return -1;
     };
-    let addr_str = format!("{host_str}:{port}");
+    let addr_str = format_host_port(&host_str, port);
     udp_send_to_str(handle, &addr_str, &payload)
 }
 
@@ -2060,5 +2113,92 @@ mod v0292_sys_runtime_tests {
         let _ = tx3.send(());
         let _ = izel_net_tcp_close(h3);
         let _ = srv3.join();
+    }
+
+    #[test]
+    fn format_host_port_handles_ipv4_bare_ipv6_and_bracketed_ipv6() {
+        assert_eq!(format_host_port("127.0.0.1", 8080), "127.0.0.1:8080");
+        assert_eq!(format_host_port("::1", 8080), "[::1]:8080");
+        assert_eq!(format_host_port("[::1]", 8080), "[::1]:8080");
+    }
+
+    #[test]
+    fn read_tcp_stream_with_deadline_enforces_deadline_and_propagates_hard_errors() {
+        struct ScriptedReader {
+            steps: std::collections::VecDeque<Result<Vec<u8>, std::io::Error>>,
+            timeouts: Vec<Option<Duration>>,
+            sleep_after_first: Option<Duration>,
+        }
+        impl Read for ScriptedReader {
+            fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+                match self.steps.pop_front() {
+                    Some(Ok(data)) => {
+                        let n = data.len().min(buf.len());
+                        buf[..n].copy_from_slice(&data[..n]);
+                        if let Some(d) = self.sleep_after_first.take() {
+                            std::thread::sleep(d);
+                        }
+                        Ok(n)
+                    }
+                    Some(Err(e)) => Err(e),
+                    None => Ok(0),
+                }
+            }
+        }
+        impl DeadlineRead for ScriptedReader {
+            fn set_read_deadline_timeout(&mut self, timeout: Option<Duration>) {
+                self.timeouts.push(timeout);
+            }
+        }
+
+        // 1. Already-expired deadline with empty buffer -> TimedOut error
+        let mut r1 = ScriptedReader {
+            steps: std::collections::VecDeque::new(),
+            timeouts: Vec::new(),
+            sleep_after_first: None,
+        };
+        let expired = std::time::Instant::now() - Duration::from_secs(1);
+        let e1 = read_tcp_stream_with_deadline(&mut r1, 16, Some(expired)).unwrap_err();
+        assert_eq!(e1.kind(), std::io::ErrorKind::TimedOut);
+
+        // 2. Deadline expires after partial chunk -> returns partial data
+        let mut r2 = ScriptedReader {
+            steps: std::collections::VecDeque::from([Ok(b"ab".to_vec()), Ok(b"cd".to_vec())]),
+            timeouts: Vec::new(),
+            sleep_after_first: Some(Duration::from_millis(25)),
+        };
+        let soon = std::time::Instant::now() + Duration::from_millis(10);
+        let got2 = read_tcp_stream_with_deadline(&mut r2, 16, Some(soon)).unwrap();
+        assert_eq!(got2, b"ab");
+
+        // 3. Hard error (ConnectionReset) after partial data -> propagates Err (not partial Ok)
+        let mut r3 = ScriptedReader {
+            steps: std::collections::VecDeque::from([
+                Ok(b"hi".to_vec()),
+                Err(std::io::Error::new(
+                    std::io::ErrorKind::ConnectionReset,
+                    "peer reset",
+                )),
+            ]),
+            timeouts: Vec::new(),
+            sleep_after_first: None,
+        };
+        let e3 = read_tcp_stream_with_deadline(&mut r3, 16, None).unwrap_err();
+        assert_eq!(e3.kind(), std::io::ErrorKind::ConnectionReset);
+
+        // 4. TimedOut after partial data -> returns partial Ok
+        let mut r4 = ScriptedReader {
+            steps: std::collections::VecDeque::from([
+                Ok(b"ok".to_vec()),
+                Err(std::io::Error::new(
+                    std::io::ErrorKind::TimedOut,
+                    "timed out",
+                )),
+            ]),
+            timeouts: Vec::new(),
+            sleep_after_first: None,
+        };
+        let got4 = read_tcp_stream_with_deadline(&mut r4, 16, None).unwrap();
+        assert_eq!(got4, b"ok");
     }
 }

@@ -476,7 +476,6 @@ fn env_overlay() -> &'static std::sync::Mutex<std::collections::HashMap<String, 
     ENV_OVERLAY.get_or_init(|| std::sync::Mutex::new(std::collections::HashMap::new()))
 }
 
-#[cfg(unix)]
 fn encode_unix_signal_exit(sig: i32) -> Option<i32> {
     if sig > 0 && sig <= 127 {
         Some(128 + sig)

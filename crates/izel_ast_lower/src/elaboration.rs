@@ -225,7 +225,7 @@ fn generate_roundtrip_test(
                 .params
                 .first()
                 .map(|p| p.ty.clone())
-                .unwrap_or_else(|| ast::Type::Prim(shape_name.to_string())),
+                .unwrap_or_else(|| ast::Type::Path(vec![shape_name.to_string()], vec![])),
             default_value: None,
             is_variadic: false,
             span,
@@ -620,6 +620,8 @@ mod tests {
             span,
         };
         let item = generate_roundtrip_test("EmptyDual", &empty_encode, &empty_encode);
-        assert!(matches!(item, ast::Item::Forge(ref f) if f.params.len() == 1));
+        assert!(
+            matches!(item, ast::Item::Forge(ref f) if f.params.len() == 1 && matches!(&f.params[0].ty, ast::Type::Path(seg, args) if seg == &vec!["EmptyDual".to_string()] && args.is_empty()))
+        );
     }
 }

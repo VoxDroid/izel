@@ -103,7 +103,7 @@ fn is_unsafe_cache_segment(s: &str) -> bool {
         || s.chars().any(|c| c.is_control())
 }
 
-fn resolve_cached_git_dir(
+pub fn resolve_cached_git_dir(
     cache_dir: Option<&Path>,
     name: &str,
     source: &str,

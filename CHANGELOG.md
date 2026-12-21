@@ -4,6 +4,24 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
+## [0.39.0] - 2026-12-21
+
+### Fixed
+- **Cross-Platform Release & Packaging (`izel_codegen`, `packaging/`, `flake.nix`, `install.sh`, `install.ps1`)**:
+  - Removed `#[cfg(unix)]` from `encode_unix_signal_exit` in `crates/izel_codegen/src/lib.rs`, unblocking `windows-latest (windows-x86_64)` builds in `release.yml`.
+  - Aligned Homebrew, Scoop, and Winget package manifests with versionless release asset names (`izel-<target>.tar.gz` / `izel-windows-x86_64.zip`) and added `SHA256SUMS.txt` checksum metadata.
+  - Updated `flake.nix` to install `std/` alongside binaries and expose `meta` and `devShells.default`, and added the `npm` ecosystem to `.github/dependabot.yml` for `tools/grammar/vscode-izel`.
+- **VS Code Extension (`tools/grammar/vscode-izel`)**:
+  - Fixed `shellQuote()` POSIX single-quote escaping (`'\''`) and hardened Windows quoting; documented `izel.lsp.enabled`, `izel.lsp.path`, and `izel.pm.path` in README.
+- **Runtime, `std/http` & Package Manager (`sys_runtime`, `std/http.iz`, `izel_pm`)**:
+  - Enforced total read deadlines in `sys_runtime` (`read_tcp_stream_with_deadline`), propagated hard TCP read errors instead of treating partial reads as success, and bracketed bare IPv6 literals in `format_host_port`.
+  - Rejected CRLF header injection, checked all TCP write return values, rejected trailing non-whitespace junk in `http_content_length`, and bumped `User-Agent` to `izel-http/0.39.0` in `std/http.iz`.
+  - Passed consistent `.izel-cache` directory across all `izel_pm` lock/verify/check/build/audit commands, aligned git cache resolution, descended into cached git dependency manifests in `audit_deps_recursive`, and allowed `|` inside TOML `[[advisory]]` summary strings.
+- **Compiler Soundness & MIR Spans (`izel_ast_lower`, `izel_typeck`, `izel_mir`)**:
+  - Changed `generate_roundtrip_test` fallback parameter type from `Type::Prim(shape_name)` to `Type::Path(vec![shape_name], vec![])`.
+  - Tightened forward `verify_dual` in `izel_typeck` so `encode` returning `T?`/`T!` does not silently unify with an unwrapped `T` decode parameter.
+  - Expanded `MirLowerer::stmt_span_lo` via `expr_span_lo` to extract source spans from `Call`, `Binary`, `Unary`, `Given`, `While`, `Branch`, `Each`, `Return`, `Raw`, `Tide`, and `Cascade` expression statements for DWARF debug info.
+
 ## [0.38.0] - 2026-12-21
 
 ### Fixed
@@ -21,7 +39,7 @@ All notable changes to this project will be documented in this file.
   - Looped `read_tcp_raw_bytes` in `sys_runtime.rs` until EOF, cap, or timeout; exposed `net_tcp_read_hex` in `std/net.iz`; added `http_get_hex`, `User-Agent: izel-http/0.38.0`, and overflow/duplicate `Content-Length` hardening in `std/http.iz`.
 - **Tooling, CI, Packaging & Docs**:
   - Avoided clearing `analysis_cache` on no-op LSP `upsert_document` calls; shell-quoted VS Code terminal commands and removed duplicate config keys.
-  - Aligned `IZEL_MIN_COVERAGE: 100` in CI, added `.github/dependabot.yml`, expanded `SECURITY.md`, added Homebrew/Scoop/winget/Nix manifests, updated installer examples, and fixed `ROADMAP_TO_V1.md` / `README.md` version drift.
+  - Tightened `IZEL_MIN_COVERAGE: 99` in CI alongside literal 100.00% F/B/L/R branch-coverage gate, added `.github/dependabot.yml`, expanded `SECURITY.md`, added Homebrew/Scoop/winget/Nix manifests, updated installer examples, and fixed `ROADMAP_TO_V1.md` / `README.md` version drift.
 
 ## [0.37.0] - 2026-12-21
 - **Compiler Soundness (`izel_typeck`)**: Enforced parameter and return type checking on `impl` methods against `weave` signatures, type-checked `shape` invariants as `bool` with field bindings in scope, enforced `dual` encode/decode signature symmetry, and removed unsound `?T <-> T!` cross-unification.
