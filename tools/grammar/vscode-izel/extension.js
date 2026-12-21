@@ -85,8 +85,9 @@ function shellQuote(arg, platform = process.platform, shellPath = vscode.env.she
 
 function buildTerminalCommand(executable, args, platform = process.platform, shellPath = vscode.env.shell) {
     const wsl = isWslShell(platform, shellPath);
+    const resolvedExec = wsl ? toWslPath(executable) : executable;
     const resolvedArgs = wsl ? args.map((a) => toWslPath(a)) : args;
-    const quotedExec = shellQuote(executable, platform, shellPath);
+    const quotedExec = shellQuote(resolvedExec, platform, shellPath);
     const quotedArgs = resolvedArgs.map((a) => shellQuote(a, platform, shellPath)).join(' ');
     const body = quotedArgs ? `${quotedExec} ${quotedArgs}` : quotedExec;
     if (detectShellKind(platform, shellPath) === 'powershell') {
@@ -162,7 +163,7 @@ function validateRunnableDocument(editor, actionLabel) {
     if (!editor) {
         return false;
     }
-    if (editor.document.languageId && editor.document.languageId !== 'izel') {
+    if (editor.document.languageId !== 'izel') {
         vscode.window.showWarningMessage(`Open an Izel (.iz) file before ${actionLabel}.`);
         return false;
     }
@@ -181,7 +182,10 @@ function activate(context) {
     restartChain = restartChain.catch(() => undefined).then(() => startLanguageClient());
 
     context.subscriptions.push({
-        dispose: () => stopLanguageClient(),
+        dispose: () => {
+            restartChain = restartChain.catch(() => undefined).then(() => stopLanguageClient());
+            return restartChain;
+        },
     });
 
     const configWatcher = vscode.workspace.onDidChangeConfiguration((e) => {
@@ -222,7 +226,8 @@ function activate(context) {
 }
 
 function deactivate() {
-    return stopLanguageClient();
+    restartChain = restartChain.catch(() => undefined).then(() => stopLanguageClient());
+    return restartChain;
 }
 
 module.exports = {

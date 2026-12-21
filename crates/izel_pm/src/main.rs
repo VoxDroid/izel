@@ -1122,10 +1122,25 @@ struct SemVerInterval {
 fn parse_semver_version(raw: &str) -> Option<SemVerPoint> {
     let trimmed = raw.trim();
     let stripped = trimmed.strip_prefix('v').unwrap_or(trimmed);
-    let no_build = stripped.split('+').next().unwrap_or("");
+    let no_build = match stripped.split_once('+') {
+        Some((before, build)) => {
+            if build.is_empty() {
+                return None;
+            }
+            before
+        }
+        None => stripped,
+    };
     let (core, pre) = match no_build.split_once('-') {
         Some((c, p)) => {
-            if p.is_empty() {
+            if p.is_empty()
+                || p.split('.').any(|id| {
+                    id.is_empty()
+                        || (id.len() > 1
+                            && id.starts_with('0')
+                            && id.bytes().all(|b| b.is_ascii_digit()))
+                })
+            {
                 return None;
             }
             (c, PreOrder::Pre(p.to_string()))
@@ -1431,7 +1446,7 @@ fn audit_deps_recursive(
     root: &Path,
     dir: &Path,
     advisory_raw: Option<&str>,
-    locked_versions: &std::collections::HashMap<String, String>,
+    locked_versions: &std::collections::HashMap<String, Vec<String>>,
     visited: &mut std::collections::HashSet<PathBuf>,
     findings: &mut Vec<String>,
 ) -> Result<(), String> {
@@ -1450,11 +1465,13 @@ fn audit_deps_recursive(
                 if v.trim() == "*" {
                     findings.push(format!("unpinned wildcard version for '{}'", name));
                 }
-                let effective = locked_versions
-                    .get(&name)
-                    .map(|lv| lv.as_str())
-                    .unwrap_or_else(|| v.trim());
-                check_advisory_db_raw(advisory_raw, &name, effective, findings);
+                if let Some(lvs) = locked_versions.get(&name) {
+                    for lv in lvs {
+                        check_advisory_db_raw(advisory_raw, &name, lv, findings);
+                    }
+                } else {
+                    check_advisory_db_raw(advisory_raw, &name, v.trim(), findings);
+                }
             }
             izel_pm::Dependency::Git(g) => {
                 if g.rev.is_none() {
@@ -1511,7 +1528,8 @@ fn project_cache_dir(root: &Path) -> Option<PathBuf> {
 }
 
 fn audit_izel_project(cwd: &Path) -> Result<(), String> {
-    let mut locked_versions = std::collections::HashMap::new();
+    let mut locked_versions: std::collections::HashMap<String, Vec<String>> =
+        std::collections::HashMap::new();
     let lock_path = cwd.join("Izel.lock");
     if lock_path.exists() {
         let cache = project_cache_dir(cwd);
@@ -1521,7 +1539,10 @@ fn audit_izel_project(cwd: &Path) -> Result<(), String> {
             .map(|l| l.packages)
             .unwrap_or_default()
         {
-            locked_versions.insert(pkg.name, pkg.version);
+            locked_versions
+                .entry(pkg.name)
+                .or_default()
+                .push(pkg.version);
         }
     }
     let advisory_raw = fs::read_to_string(cwd.join("izel-advisories.toml")).ok();
@@ -1535,6 +1556,11 @@ fn audit_izel_project(cwd: &Path) -> Result<(), String> {
         &mut visited,
         &mut findings,
     )?;
+    for (name, versions) in &locked_versions {
+        for ver in versions {
+            check_advisory_db_raw(advisory_raw.as_deref(), name, ver, &mut findings);
+        }
+    }
     let mut seen_findings = std::collections::HashSet::new();
     findings.retain(|f| seen_findings.insert(f.clone()));
     if !findings.is_empty() {
@@ -4262,6 +4288,57 @@ exit 1
         .unwrap();
         let lock_err = crate::audit_izel_project(&root).unwrap_err();
         assert!(lock_err.contains("IZEL-ADV-LOCK"), "got: {}", lock_err);
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn semver_rejects_empty_build_empty_pre_and_leading_zero_pre() {
+        assert!(crate::parse_semver_version("1.0.0+").is_none());
+        assert!(crate::parse_semver_version("1.0.0-alpha..beta").is_none());
+        assert!(crate::parse_semver_version("1.0.0-alpha.").is_none());
+        assert!(crate::parse_semver_version("1.0.0-01").is_none());
+        assert!(crate::parse_semver_version("1.0.0-0").is_some());
+        assert!(crate::parse_semver_version("1.0.0-alpha.1+build.1").is_some());
+    }
+
+    #[test]
+    fn audit_checks_duplicate_and_unwalked_lockfile_entries() {
+        let root = std::env::temp_dir().join(format!(
+            "izel_pm_audit_dup_lock_{}",
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        fs::create_dir_all(&root).unwrap();
+        fs::write(
+            root.join("Izel.toml"),
+            "[package]\nname = \"dup_lock\"\nversion = \"0.1.0\"\n[dependencies]\n",
+        )
+        .unwrap();
+        fs::write(
+            root.join("izel-advisories.toml"),
+            "phantom | <2.0.0 | IZEL-ADV-PHANTOM | unwalked lockfile vuln
+",
+        )
+        .unwrap();
+        let mut lock = izel_pm::lockfile::generate_lockfile(&root, None).unwrap();
+        lock.packages.push(izel_pm::lockfile::LockedPackage {
+            name: "phantom".to_string(),
+            version: "1.0.0".to_string(),
+            source: Some("registry+default".to_string()),
+            checksum: Some(
+                "sha256:836e518aae9354797cb5015960b9857b48db05370d5e3907f568f01c9472a6a4"
+                    .to_string(),
+            ),
+        });
+        fs::write(
+            root.join("Izel.lock"),
+            izel_pm::lockfile::render_lockfile(&lock),
+        )
+        .unwrap();
+        let err = crate::audit_izel_project(&root).unwrap_err();
+        assert!(err.contains("IZEL-ADV-PHANTOM"), "got: {err}");
         let _ = fs::remove_dir_all(&root);
     }
 }

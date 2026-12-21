@@ -83,12 +83,13 @@ forge http_has_invalid_path(path: str) -> bool {
     give false
 }
 
-// Returns true if an HTTP host is empty or contains whitespace, control bytes, authority delimiters, backslash, or a pre-ported single colon.
+// Returns true if an HTTP host is empty or contains whitespace, control bytes, authority delimiters, backslash, invalid brackets, or a pre-ported colon.
 forge http_has_invalid_host(host: str) -> bool {
     let n = http_raw_str_len(host)
     given n == 0 {
         give true
     }
+    let starts_bracket = http_raw_byte_at(host, 0) == 91
     let ~colons = 0
     let ~i = 0
     while i < n {
@@ -96,10 +97,19 @@ forge http_has_invalid_host(host: str) -> bool {
         given b <= 32 || b == 127 || b == 47 || b == 63 || b == 35 || b == 64 || b == 92 {
             give true
         }
+        given b == 91 && i != 0 {
+            give true
+        }
+        given b == 93 && (!starts_bracket || i != n - 1) {
+            give true
+        }
         given b == 58 {
             colons += 1
         }
         i += 1
+    }
+    given starts_bracket && (http_raw_byte_at(host, n - 1) != 93 || colons < 2) {
+        give true
     }
     given colons == 1 {
         give true
@@ -162,7 +172,7 @@ forge http_get(host: str, port: int, path: str, timeout_ms: int) -> str {
     written = http_write_step(stream, written, path);
     written = http_write_step(stream, written, " HTTP/1.1\r\nHost: ");
     written = http_write_host_header(stream, written, host, port);
-    written = http_write_step(stream, written, "\r\nUser-Agent: izel-http/0.43.0\r\nConnection: close\r\n\r\n");
+    written = http_write_step(stream, written, "\r\nUser-Agent: izel-http/0.44.0\r\nConnection: close\r\n\r\n");
     given written < 0 {
         let rc = http_raw_tcp_close(stream);
         give "";
@@ -186,7 +196,7 @@ forge http_get_hex(host: str, port: int, path: str, timeout_ms: int) -> str {
     written = http_write_step(stream, written, path);
     written = http_write_step(stream, written, " HTTP/1.1\r\nHost: ");
     written = http_write_host_header(stream, written, host, port);
-    written = http_write_step(stream, written, "\r\nUser-Agent: izel-http/0.43.0\r\nConnection: close\r\n\r\n");
+    written = http_write_step(stream, written, "\r\nUser-Agent: izel-http/0.44.0\r\nConnection: close\r\n\r\n");
     given written < 0 {
         let rc = http_raw_tcp_close(stream);
         give "";
@@ -212,7 +222,7 @@ forge http_post(host: str, port: int, path: str, content_type: str, body: str, t
     written = http_write_step(stream, written, path);
     written = http_write_step(stream, written, " HTTP/1.1\r\nHost: ");
     written = http_write_host_header(stream, written, host, port);
-    written = http_write_step(stream, written, "\r\nUser-Agent: izel-http/0.43.0\r\nContent-Type: ");
+    written = http_write_step(stream, written, "\r\nUser-Agent: izel-http/0.44.0\r\nContent-Type: ");
     written = http_write_step(stream, written, content_type);
     written = http_write_step(stream, written, "\r\nContent-Length: ");
     written = http_write_step(stream, written, len_str);
@@ -240,7 +250,7 @@ forge http_has_valid_status_line(status_line: str) -> bool {
     given d0 < 49 || d0 > 53 || d1 < 48 || d1 > 57 || d2 < 48 || d2 > 57 {
         give false;
     }
-    given n > 3 && http_raw_byte_at(status_line, 3) != 32 {
+    given n > 3 && (n == 4 || http_raw_byte_at(status_line, 3) != 32 || http_raw_byte_at(status_line, 4) == 32) {
         give false;
     }
     give true;

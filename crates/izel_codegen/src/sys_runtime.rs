@@ -348,7 +348,7 @@ pub extern "C" fn izel_net_tcp_listen(addr: *const c_char) -> i32 {
         set_io_last_status(-1);
         return -1;
     };
-    if addr_str.is_empty() {
+    if is_invalid_net_target(&addr_str) {
         set_io_last_status(-1);
         return -1;
     }
@@ -756,7 +756,7 @@ pub extern "C" fn izel_net_udp_bind(addr: *const c_char) -> i32 {
         set_io_last_status(-1);
         return -1;
     };
-    if addr_str.is_empty() {
+    if is_invalid_net_target(&addr_str) {
         set_io_last_status(-1);
         return -1;
     }
@@ -805,7 +805,7 @@ pub extern "C" fn izel_net_udp_local_port(handle: i32) -> i32 {
 }
 
 fn udp_send_to_str(handle: i32, addr_str: &str, payload: &str) -> i32 {
-    if addr_str.is_empty() {
+    if is_invalid_net_target(addr_str) {
         set_io_last_status(-1);
         return -1;
     }
@@ -865,6 +865,10 @@ pub extern "C" fn izel_net_udp_send_to_port(
         set_io_last_status(-1);
         return -1;
     };
+    if is_invalid_net_target(&host_str) {
+        set_io_last_status(-1);
+        return -1;
+    }
     let addr_str = format_host_port(&host_str, port);
     udp_send_to_str(handle, &addr_str, &payload)
 }
@@ -2332,5 +2336,22 @@ mod v0292_sys_runtime_tests {
         assert_eq!(izel_net_tcp_close(ah), 0);
         assert_eq!(izel_net_tcp_close(lh), 0);
         let _ = cli_thread.join();
+    }
+
+    #[test]
+    fn net_listen_bind_send_reject_invalid_targets() {
+        let bad = std::ffi::CString::new(" 127.0.0.1:0").unwrap();
+        let payload = std::ffi::CString::new("hi").unwrap();
+        assert_eq!(izel_net_tcp_listen(bad.as_ptr()), -1);
+        assert_eq!(izel_net_udp_bind(bad.as_ptr()), -1);
+        let good_udp = std::ffi::CString::new("127.0.0.1:0").unwrap();
+        let uh = izel_net_udp_bind(good_udp.as_ptr());
+        assert!(uh > 0);
+        assert_eq!(izel_net_udp_send_to(uh, bad.as_ptr(), payload.as_ptr()), -1);
+        assert_eq!(
+            izel_net_udp_send_to_port(uh, bad.as_ptr(), 8080, payload.as_ptr()),
+            -1
+        );
+        assert_eq!(izel_net_udp_close(uh), 0);
     }
 }

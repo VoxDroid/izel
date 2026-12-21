@@ -22,7 +22,7 @@ impl<'a> HirLowerer<'a> {
         self.resolver
             .def_ids
             .read()
-            .unwrap()
+            .unwrap_or_else(|e| e.into_inner())
             .get(&span)
             .cloned()
             .unwrap_or(DefId(0))
@@ -2017,5 +2017,23 @@ forge use_ptr(p: *Boxed) -> i64 {
             }
             other => panic!("expected HirItem::Scroll, got {other:?}"),
         }
+    }
+
+    #[test]
+    fn get_def_id_recovers_from_poisoned_rwlock() {
+        let resolver = izel_resolve::Resolver::new(None);
+        let span = Span::new(
+            izel_span::BytePos(1),
+            izel_span::BytePos(5),
+            izel_span::SourceId(0),
+        );
+        resolver.def_ids.write().unwrap().insert(span, DefId(42));
+        let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            let _guard = resolver.def_ids.write().unwrap();
+            panic!("poison");
+        }));
+        let def_types = rustc_hash::FxHashMap::default();
+        let lowerer = HirLowerer::new(&resolver, &def_types);
+        assert_eq!(lowerer.get_def_id(span), DefId(42));
     }
 }
