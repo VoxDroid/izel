@@ -1196,6 +1196,7 @@ impl<'ctx> WindowsJitEngine<'ctx> {
                 &mut err_msg,
             );
             if failed != 0 {
+                llvm_sys::core::LLVMDisposeModule(cloned_mod);
                 let msg = if !err_msg.is_null() {
                     let s = std::ffi::CStr::from_ptr(err_msg)
                         .to_string_lossy()
@@ -1256,17 +1257,64 @@ impl<'ctx> Drop for WindowsJitEngine<'ctx> {
 
 #[cfg(windows)]
 extern "C" fn win_posix_write(fd: libc::c_int, buf: *const libc::c_void, count: usize) -> isize {
-    unsafe { libc::write(fd, buf, count as libc::c_uint) as isize }
+    let clamped = count.min(libc::c_uint::MAX as usize) as libc::c_uint;
+    unsafe { libc::write(fd, buf, clamped) as isize }
 }
 
 #[cfg(windows)]
 extern "C" fn win_posix_read(fd: libc::c_int, buf: *mut libc::c_void, count: usize) -> isize {
-    unsafe { libc::read(fd, buf, count as libc::c_uint) as isize }
+    let clamped = count.min(libc::c_uint::MAX as usize) as libc::c_uint;
+    unsafe { libc::read(fd, buf, clamped) as isize }
 }
 
 #[cfg(windows)]
 extern "C" fn win_posix_unsupported_i32() -> libc::c_int {
     -1
+}
+
+#[cfg(windows)]
+extern "C" {
+    fn atoi(s: *const libc::c_char) -> libc::c_int;
+    fn atol(s: *const libc::c_char) -> libc::c_long;
+    fn strtol(
+        s: *const libc::c_char,
+        endptr: *mut *mut libc::c_char,
+        base: libc::c_int,
+    ) -> libc::c_long;
+    fn strtod(s: *const libc::c_char, endptr: *mut *mut libc::c_char) -> libc::c_double;
+}
+
+#[cfg(windows)]
+extern "C" fn win_c_sqrt(x: f64) -> f64 {
+    x.sqrt()
+}
+#[cfg(windows)]
+extern "C" fn win_c_sin(x: f64) -> f64 {
+    x.sin()
+}
+#[cfg(windows)]
+extern "C" fn win_c_cos(x: f64) -> f64 {
+    x.cos()
+}
+#[cfg(windows)]
+extern "C" fn win_c_tan(x: f64) -> f64 {
+    x.tan()
+}
+#[cfg(windows)]
+extern "C" fn win_c_pow(x: f64, y: f64) -> f64 {
+    x.powf(y)
+}
+#[cfg(windows)]
+extern "C" fn win_c_floor(x: f64) -> f64 {
+    x.floor()
+}
+#[cfg(windows)]
+extern "C" fn win_c_ceil(x: f64) -> f64 {
+    x.ceil()
+}
+#[cfg(windows)]
+extern "C" fn win_c_fabs(x: f64) -> f64 {
+    x.abs()
 }
 
 fn jit_lookup_err(err: impl std::fmt::Display) -> anyhow::Error {
@@ -7905,6 +7953,18 @@ impl<'ctx, 'a> Codegen<'ctx, 'a> {
                 ("fork", win_posix_unsupported_i32 as *const () as usize),
                 ("execvp", win_posix_unsupported_i32 as *const () as usize),
                 ("waitpid", win_posix_unsupported_i32 as *const () as usize),
+                ("atoi", atoi as *const () as usize),
+                ("atol", atol as *const () as usize),
+                ("strtol", strtol as *const () as usize),
+                ("strtod", strtod as *const () as usize),
+                ("sqrt", win_c_sqrt as *const () as usize),
+                ("sin", win_c_sin as *const () as usize),
+                ("cos", win_c_cos as *const () as usize),
+                ("tan", win_c_tan as *const () as usize),
+                ("pow", win_c_pow as *const () as usize),
+                ("floor", win_c_floor as *const () as usize),
+                ("ceil", win_c_ceil as *const () as usize),
+                ("fabs", win_c_fabs as *const () as usize),
             ];
             for &(sym, addr) in win_c_mappings {
                 if let Some(f) = self.module.get_function(sym) {

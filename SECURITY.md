@@ -6,7 +6,7 @@ Security fixes are applied to the current release line on `main`.
 
 | Version | Supported |
 | --- | --- |
-| `0.39.x` (`main`) | Yes |
+| `0.40.x` (`main`) | Yes |
 | `< 0.39.0` | Best effort / upgrade recommended |
 
 ## Release Verification & Supply-Chain Integrity
@@ -38,3 +38,15 @@ Use one of these private channels:
 - Initial acknowledgment within 3 business days.
 - Triage and severity assessment within 7 business days.
 - Coordinated disclosure after a fix or mitigation is validated.
+
+## Verifying Signed Releases & Checksums
+
+Every release tag and commit is GPG-signed with key `8B45D9B35BE8C49B`, and every GitHub Release includes a combined `SHA256SUMS.txt`:
+
+```bash
+# Verify a signed release tag
+git tag -v v0.40.0
+
+# Verify a downloaded release archive against SHA256SUMS.txt
+sha256sum -c SHA256SUMS.txt --ignore-missing
+```
