@@ -1091,8 +1091,8 @@ fn check_advisory_db(cwd: &Path, dep_name: &str, dep_ver: &str, findings: &mut V
             cur_summary.clear();
             continue;
         }
-        if !trimmed.contains('|') {
-            if let Some((k, v)) = trimmed.split_once('=') {
+        if let Some((k, v)) = trimmed.split_once('=') {
+            if !trimmed.contains('|') {
                 let key = k.trim();
                 let val = v.trim().trim_matches('"').to_string();
                 match key {
@@ -1122,7 +1122,7 @@ fn audit_deps_recursive(
     visited: &mut std::collections::HashSet<PathBuf>,
     findings: &mut Vec<String>,
 ) -> Result<(), String> {
-    let canon = fs::canonicalize(dir).unwrap_or_else(|_| dir.to_path_buf());
+    let canon = fs::canonicalize(dir).unwrap_or(dir.to_path_buf());
     if !visited.insert(canon) {
         return Ok(());
     }

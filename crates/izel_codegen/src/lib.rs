@@ -15486,6 +15486,13 @@ mod tests {
                 field_types: vec![("x".into(), Type::Prim(PrimType::I32))],
                 span,
             }),
+            izel_hir::HirItem::Shape(izel_hir::HirShape {
+                name: "LegacyPt".into(),
+                def_id: izel_resolve::DefId(3),
+                fields: vec!["y".into()],
+                field_types: vec![],
+                span,
+            }),
             izel_hir::HirItem::Scroll(izel_hir::HirScroll {
                 name: "Color".into(),
                 def_id: izel_resolve::DefId(2),

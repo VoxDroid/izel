@@ -594,16 +594,10 @@ fn read_tcp_raw_bytes(handle: i32, max_bytes: i32, timeout_ms: i32) -> Option<Ve
         match stream.read(&mut chunk[..to_read]) {
             Ok(0) => break,
             Ok(n) => out.extend_from_slice(&chunk[..n]),
-            Err(err)
-                if !out.is_empty()
-                    && matches!(
-                        err.kind(),
-                        std::io::ErrorKind::WouldBlock | std::io::ErrorKind::TimedOut
-                    ) =>
-            {
-                break;
-            }
             Err(err) => {
+                if !out.is_empty() {
+                    break;
+                }
                 set_io_last_status(io_status_from_error(&err));
                 return None;
             }
