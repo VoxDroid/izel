@@ -3671,7 +3671,7 @@ exit 1
         // Verify real TOML [[advisory]] format and canonical .izel-cache git checkout path
         std::fs::write(
             root.join("izel-advisories.toml"),
-            "[[advisory]]\npackage = \"badpkg\"\nversion = \"0.1.0\"\nid = \"IZEL-SA-2026-0099\"\nsummary = \"toml advisory\"\nother = \"ignored\"\n[[advisory]]\npackage = \"gitpkg\"\nversion = \"*\"\nid = \"IZEL-SA-2026-0100\"\nsummary = \"wildcard toml\"\n",
+            "[[advisory]]\npackage = \"badpkg\"\nversion = \"0.1.0\"\n[[advisory]]\npackage = \"badpkg\"\nversion = \"9.9.9\"\nid = \"IZEL-SA-2026-0098\"\nsummary = \"wrong ver\"\n[[advisory]]\npackage = \"badpkg\"\nversion = \"0.1.0\"\nid = \"IZEL-SA-2026-0099\"\nsummary = \"toml advisory\"\nother = \"ignored\"\n[[advisory]]\npackage = \"gitpkg\"\nversion = \"*\"\nid = \"IZEL-SA-2026-0100\"\nsummary = \"wildcard toml\"\ngitpkg | rev=abc1234 | IZEL-SA-2026-0101 | pipe with equals\n",
         )
         .unwrap();
         let toml_err = super::audit_izel_project(&root).unwrap_err();

@@ -2039,5 +2039,26 @@ mod v0292_sys_runtime_tests {
         let _ = tx.send(());
         let _ = izel_net_tcp_close(h2);
         let _ = srv2.join();
+
+        // 3. Empty timeout (out.is_empty() -> error status & None -> "")
+        let listener3 = TcpListener::bind("127.0.0.1:0").unwrap();
+        let addr3 = listener3.local_addr().unwrap();
+        let (tx3, rx3) = std::sync::mpsc::channel::<()>();
+        let srv3 = std::thread::spawn(move || {
+            let (_s, _) = listener3.accept().unwrap();
+            let _ = rx3.recv_timeout(std::time::Duration::from_secs(2));
+        });
+        let c_addr3 = std::ffi::CString::new(addr3.to_string()).unwrap();
+        let h3 = izel_net_tcp_connect(c_addr3.as_ptr(), 1000);
+        assert!(h3 > 0);
+        let ptr3 = izel_net_tcp_read(h3, 16, 25);
+        let got3 = unsafe { std::ffi::CStr::from_ptr(ptr3) }
+            .to_string_lossy()
+            .into_owned();
+        unsafe { free(ptr3.cast()) };
+        assert_eq!(got3, "");
+        let _ = tx3.send(());
+        let _ = izel_net_tcp_close(h3);
+        let _ = srv3.join();
     }
 }
