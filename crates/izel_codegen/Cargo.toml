@@ -21,6 +21,7 @@ inkwell = { workspace = true, features = ["target-all"] }
 
 [target.'cfg(windows)'.dependencies]
 inkwell = { workspace = true, features = ["target-x86"] }
+libc = "0.2"
 
 [lints]
 workspace = true

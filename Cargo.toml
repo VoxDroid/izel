@@ -20,7 +20,7 @@ members = [
 ]
 
 [workspace.package]
-version = "0.39.1"
+version = "0.39.2"
 authors = ["VoxDroid <izeno.contact@gmail.com>"]
 edition = "2021"
 license = "MIT"

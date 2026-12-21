@@ -4,6 +4,11 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
+## [0.39.2] - 2026-12-21
+
+### Fixed
+- **Windows Release Build (`crates/izel_codegen/Cargo.toml`)**: Added `libc = "0.2"` under `[target.'cfg(windows)'.dependencies]` so the Windows MCJIT C runtime symbol mappings (`win_c_mappings`) compile cleanly on `windows-msvc`.
+
 ## [0.39.1] - 2026-12-21
 
 ### Fixed
