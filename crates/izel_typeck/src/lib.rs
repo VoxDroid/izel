@@ -362,6 +362,27 @@ impl TypeChecker {
                 self.check_echo(e);
             }
             ast::Item::Macro(_) => {}
+            ast::Item::Shape(s) => {
+                if !s.invariants.is_empty() {
+                    self.push_scope();
+                    for field in &s.fields {
+                        let fty = self.lower_ast_type(&field.ty);
+                        self.define(field.name.clone(), fty);
+                    }
+                    for inv in &s.invariants {
+                        let inv_ty = self.infer_expr(inv);
+                        if !self.unify(&inv_ty, &Type::Prim(PrimType::Bool)) {
+                            self.diagnostics.push(
+                                izel_diagnostics::Diagnostic::error().with_message(format!(
+                                    "shape '{}' invariant must evaluate to bool",
+                                    s.name
+                                )),
+                            );
+                        }
+                    }
+                    self.pop_scope();
+                }
+            }
             ast::Item::Bridge(b) => {
                 for it in &b.items {
                     self.check_item(it);
@@ -403,6 +424,19 @@ impl TypeChecker {
                     "pure dual '{}' encode and decode forges must both provide bodies",
                     d.name
                 )));
+        }
+        if let Some(dec_param) = decode.params.first() {
+            let enc_ret = self.lower_ast_type(&encode.ret_type);
+            let dec_in = self.lower_ast_type(&dec_param.ty);
+            let skip = matches!(enc_ret, Type::Error | Type::Param(_))
+                || matches!(dec_in, Type::Error | Type::Param(_));
+            if !skip && !self.unify(&enc_ret, &dec_in) {
+                self.diagnostics
+                    .push(izel_diagnostics::Diagnostic::error().with_message(format!(
+                        "dual '{}' encode return type does not match decode parameter type",
+                        d.name
+                    )));
+            }
         }
     }
 
@@ -868,6 +902,43 @@ impl TypeChecker {
                                     expected_method.params.len(),
                                 )),
                             );
+                        } else {
+                            for (actual_p, exp_p) in
+                                impl_method.params.iter().zip(expected_method.params.iter())
+                            {
+                                if actual_p.name == "self" || exp_p.name == "self" {
+                                    continue;
+                                }
+                                let actual_ty = self.lower_ast_type(&actual_p.ty);
+                                let exp_ty = self.lower_ast_type(&exp_p.ty);
+                                let skip = matches!(actual_ty, Type::Error | Type::Param(_))
+                                    || matches!(exp_ty, Type::Error | Type::Param(_));
+                                if !skip && !self.unify(&actual_ty, &exp_ty) {
+                                    self.diagnostics.push(
+                                        izel_diagnostics::Diagnostic::error().with_message(format!(
+                                            "impl method '{}::{}' parameter '{}' has incompatible type for weave '{}'",
+                                            self.type_to_string(&i.target),
+                                            impl_method.name,
+                                            actual_p.name,
+                                            weave_name,
+                                        )),
+                                    );
+                                }
+                            }
+                        }
+                        let actual_ret = self.lower_ast_type(&impl_method.ret_type);
+                        let exp_ret = self.lower_ast_type(&expected_method.ret_type);
+                        let skip_ret = matches!(actual_ret, Type::Error | Type::Param(_))
+                            || matches!(exp_ret, Type::Error | Type::Param(_));
+                        if !skip_ret && !self.unify(&actual_ret, &exp_ret) {
+                            self.diagnostics.push(
+                                izel_diagnostics::Diagnostic::error().with_message(format!(
+                                "impl method '{}::{}' return type is incompatible with weave '{}'",
+                                self.type_to_string(&i.target),
+                                impl_method.name,
+                                weave_name,
+                            )),
+                            );
                         }
                         let expected_effects = self.effect_set_from_names(&expected_method.effects);
                         let actual_effects = self.effect_set_from_names(&impl_method.effects);
@@ -888,33 +959,6 @@ impl TypeChecker {
                                 "impl for '{}' is missing required weave method '{}'",
                                 weave_name, expected_method.name,
                             )));
-                    }
-                }
-            }
-        }
-
-        // Check invariant preservation: if the target shape has invariants,
-        // each method that takes `~self` (mutable self) must preserve them.
-        let target_name = match &i.target {
-            ast::Type::Prim(name) => Some(name.clone()),
-            _ => None,
-        };
-        if let Some(name) = target_name {
-            if let Some(invariants) = self.shape_invariants.get(&name).cloned() {
-                for item in &i.items {
-                    if let ast::Item::Forge(f) = item {
-                        // Check if this method mutates self (has ~self param)
-                        let has_mut_self = f.params.iter().any(|p| p.name == "self");
-                        if !has_mut_self {
-                            continue;
-                        }
-                        // Record that invariants must hold as postconditions
-                        // (The runtime check is handled by MIR assertion injection)
-                        for inv in &invariants {
-                            // Verify invariant is not explicitly broken by the method.
-                            // Invariant tracking is registered for MIR assertion lowering.
-                            let _ = inv; // Invariant tracking registered
-                        }
                     }
                 }
             }
@@ -1934,9 +1978,6 @@ impl TypeChecker {
             (Type::Optional(_), Type::Prim(PrimType::None)) => true,
             (Type::Prim(PrimType::None), Type::Cascade(_)) => true,
             (Type::Cascade(_), Type::Prim(PrimType::None)) => true,
-            // Cascade and Optional can unify (Cascade is a superset usually)
-            (Type::Optional(o), Type::Cascade(c)) => self.unify(o, c),
-            (Type::Cascade(c), Type::Optional(o)) => self.unify(c, o),
 
             (Type::Static(f1), Type::Static(f2)) => {
                 if f1.len() != f2.len() {
@@ -5751,7 +5792,7 @@ mod tests {
             &Type::Prim(PrimType::None),
             &Type::Optional(Box::new(Type::Prim(PrimType::I32)))
         ));
-        assert!(tc.unify(
+        assert!(!tc.unify(
             &Type::Cascade(Box::new(Type::Prim(PrimType::I32))),
             &Type::Optional(Box::new(Type::Prim(PrimType::I32)))
         ));
@@ -7410,7 +7451,7 @@ mod tests {
         let none_ty = Type::Prim(PrimType::None);
 
         assert!(tc.unify(&Type::Cascade(Box::new(i32_ty.clone())), &none_ty));
-        assert!(tc.unify(
+        assert!(!tc.unify(
             &Type::Optional(Box::new(i32_ty.clone())),
             &Type::Cascade(Box::new(i32_ty.clone()))
         ));
@@ -9552,5 +9593,269 @@ forge main() -> i32 {
             "expected dual decode body diagnostic, got: {:?}",
             tc3.diagnostics
         );
+    }
+
+    #[test]
+    fn test_v037_soundness_impl_types_invariants_dual_and_opt_cascade() {
+        let span = Span::dummy();
+
+        // 1. Impl parameter & return type mismatches against weave (and matching self + matching types)
+        let mut tc = TypeChecker::new();
+        let mut expected = mk_forge_decl("add");
+        expected.params = vec![
+            ast::Param {
+                name: "self".to_string(),
+                ty: ast::Type::SelfType,
+                default_value: None,
+                is_variadic: false,
+                span,
+            },
+            ast::Param {
+                name: "x".to_string(),
+                ty: ast::Type::Prim("i32".to_string()),
+                default_value: None,
+                is_variadic: false,
+                span,
+            },
+        ];
+        expected.ret_type = ast::Type::Prim("i32".to_string());
+        tc.weaves.insert(
+            "Calc".to_string(),
+            ast::Weave {
+                name: "Calc".to_string(),
+                visibility: ast::Visibility::Open,
+                parents: vec![],
+                methods: vec![expected.clone()],
+                associated_types: vec![],
+                attributes: vec![],
+                span,
+            },
+        );
+        let mut bad_impl = mk_forge_decl("add");
+        bad_impl.params = vec![
+            ast::Param {
+                name: "self".to_string(),
+                ty: ast::Type::SelfType,
+                default_value: None,
+                is_variadic: false,
+                span,
+            },
+            ast::Param {
+                name: "x".to_string(),
+                ty: ast::Type::Prim("str".to_string()),
+                default_value: None,
+                is_variadic: false,
+                span,
+            },
+        ];
+        bad_impl.ret_type = ast::Type::Prim("bool".to_string());
+        tc.check_impl(&ast::Impl {
+            weave: Some(ast::Type::Prim("Calc".to_string())),
+            target: ast::Type::Prim("Boxed".to_string()),
+            items: vec![ast::Item::Forge(bad_impl)],
+            attributes: vec![],
+            span,
+        });
+        assert!(tc
+            .diagnostics
+            .iter()
+            .any(|d| d.message.contains("parameter 'x' has incompatible type")));
+        assert!(tc
+            .diagnostics
+            .iter()
+            .any(|d| d.message.contains("return type is incompatible")));
+
+        // Matching impl method passes cleanly
+        let mut tc_ok = TypeChecker::new();
+        tc_ok.weaves.insert(
+            "Calc".to_string(),
+            ast::Weave {
+                name: "Calc".to_string(),
+                visibility: ast::Visibility::Open,
+                parents: vec![],
+                methods: vec![expected.clone()],
+                associated_types: vec![],
+                attributes: vec![],
+                span,
+            },
+        );
+        tc_ok.check_impl(&ast::Impl {
+            weave: Some(ast::Type::Prim("Calc".to_string())),
+            target: ast::Type::Prim("Boxed".to_string()),
+            items: vec![ast::Item::Forge(expected)],
+            attributes: vec![],
+            span,
+        });
+        assert!(tc_ok.diagnostics.is_empty());
+
+        // 2. Shape invariant type-checking: valid bool passes, non-bool fails
+        let mut tc_inv = TypeChecker::new();
+        let inv_shape = ast::Shape {
+            name: "Positive".to_string(),
+            generic_params: vec![],
+            visibility: ast::Visibility::Open,
+            fields: vec![ast::Field {
+                name: "x".to_string(),
+                visibility: ast::Visibility::Open,
+                ty: ast::Type::Prim("i32".to_string()),
+                span,
+            }],
+            attributes: vec![],
+            invariants: vec![
+                ast::Expr::Literal(ast::Literal::Bool(true)),
+                ast::Expr::Literal(ast::Literal::Int(42)),
+            ],
+            span,
+        };
+        tc_inv.check_ast(&ast::Module {
+            items: vec![ast::Item::Shape(inv_shape)],
+        });
+        assert!(tc_inv
+            .diagnostics
+            .iter()
+            .any(|d| d.message.contains("invariant must evaluate to bool")));
+
+        // 3. Dual encode/decode signature symmetry check
+        let mut tc_dual = TypeChecker::new();
+        let mut enc = mk_forge_decl("encode");
+        enc.ret_type = ast::Type::Prim("i32".to_string());
+        enc.body = Some(ast::Block {
+            stmts: vec![],
+            expr: Some(Box::new(ast::Expr::Literal(ast::Literal::Int(1)))),
+            span,
+        });
+        let mut dec = mk_forge_decl("decode");
+        dec.params = vec![ast::Param {
+            name: "raw".to_string(),
+            ty: ast::Type::Prim("str".to_string()),
+            default_value: None,
+            is_variadic: false,
+            span,
+        }];
+        dec.ret_type = ast::Type::Prim("i32".to_string());
+        dec.body = Some(ast::Block {
+            stmts: vec![],
+            expr: Some(Box::new(ast::Expr::Literal(ast::Literal::Int(1)))),
+            span,
+        });
+        tc_dual.check_ast(&ast::Module {
+            items: vec![ast::Item::Dual(ast::Dual {
+                name: "BadCodec".to_string(),
+                generic_params: vec![],
+                visibility: ast::Visibility::Open,
+                items: vec![ast::Item::Forge(enc), ast::Item::Forge(dec)],
+                attributes: vec![],
+                span,
+            })],
+        });
+        assert!(tc_dual.diagnostics.iter().any(|d| d
+            .message
+            .contains("encode return type does not match decode parameter type")));
+
+        // Cover skip_ret / skip param / exp_p.name == "self" / dual matching & Error branches
+        let mut tc_edge = TypeChecker::new();
+        let mut exp_edge = mk_forge_decl("op");
+        exp_edge.params = vec![
+            ast::Param {
+                name: "self".to_string(),
+                ty: ast::Type::SelfType,
+                default_value: None,
+                is_variadic: false,
+                span,
+            },
+            ast::Param {
+                name: "a".to_string(),
+                ty: ast::Type::Prim("UnknownA".to_string()),
+                default_value: None,
+                is_variadic: false,
+                span,
+            },
+            ast::Param {
+                name: "b".to_string(),
+                ty: ast::Type::Prim("i32".to_string()),
+                default_value: None,
+                is_variadic: false,
+                span,
+            },
+        ];
+        exp_edge.ret_type = ast::Type::Prim("UnknownRet".to_string());
+        tc_edge.weaves.insert(
+            "Edge".to_string(),
+            ast::Weave {
+                name: "Edge".to_string(),
+                visibility: ast::Visibility::Open,
+                parents: vec![],
+                methods: vec![exp_edge],
+                associated_types: vec![],
+                attributes: vec![],
+                span,
+            },
+        );
+        let mut act_edge = mk_forge_decl("op");
+        act_edge.params = vec![
+            ast::Param {
+                name: "this".to_string(),
+                ty: ast::Type::SelfType,
+                default_value: None,
+                is_variadic: false,
+                span,
+            },
+            ast::Param {
+                name: "a".to_string(),
+                ty: ast::Type::Prim("i32".to_string()),
+                default_value: None,
+                is_variadic: false,
+                span,
+            },
+            ast::Param {
+                name: "b".to_string(),
+                ty: ast::Type::Prim("UnknownB".to_string()),
+                default_value: None,
+                is_variadic: false,
+                span,
+            },
+        ];
+        act_edge.ret_type = ast::Type::Prim("i32".to_string());
+        tc_edge.check_impl(&ast::Impl {
+            weave: Some(ast::Type::Prim("Edge".to_string())),
+            target: ast::Type::Prim("Boxed".to_string()),
+            items: vec![ast::Item::Forge(act_edge)],
+            attributes: vec![],
+            span,
+        });
+        assert!(tc_edge.diagnostics.is_empty());
+
+        let mut tc_dual_ok = TypeChecker::new();
+        for (enc_r, dec_p) in [("i32", "i32"), ("UnknownE", "i32"), ("i32", "UnknownD")] {
+            let mut e = mk_forge_decl("encode");
+            e.ret_type = ast::Type::Prim(enc_r.to_string());
+            e.body = Some(ast::Block {
+                stmts: vec![],
+                expr: None,
+                span,
+            });
+            let mut d = mk_forge_decl("decode");
+            d.params = vec![ast::Param {
+                name: "raw".to_string(),
+                ty: ast::Type::Prim(dec_p.to_string()),
+                default_value: None,
+                is_variadic: false,
+                span,
+            }];
+            d.body = Some(ast::Block {
+                stmts: vec![],
+                expr: None,
+                span,
+            });
+            tc_dual_ok.verify_dual(&ast::Dual {
+                name: "SymCodec".to_string(),
+                visibility: ast::Visibility::Open,
+                generic_params: vec![],
+                items: vec![ast::Item::Forge(e), ast::Item::Forge(d)],
+                attributes: vec![],
+                span,
+            });
+        }
+        assert!(tc_dual_ok.diagnostics.is_empty());
     }
 }

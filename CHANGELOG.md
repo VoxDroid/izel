@@ -4,6 +4,12 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
+## [0.37.0] - 2026-12-21
+- **Compiler Soundness (`izel_typeck`)**: Enforced parameter and return type checking on `impl` methods against `weave` signatures, type-checked `shape` invariants as `bool` with field bindings in scope, enforced `dual` encode/decode signature symmetry, and removed unsound `?T <-> T!` cross-unification.
+- **Dual Elaboration (`izel_ast_lower`)**: Added real equality assertion in generated `dual` round-trip tests and preserved real parameter/return types in `derive_decode_from_encode` / `derive_encode_from_decode`.
+- **HIR & Statement-Level NLL Borrow Checker (`izel_hir`, `izel_borrow`)**: Preserved typed fields in `HirShape` and variant definitions in `HirScroll`; upgraded `ActiveBorrow` with statement-level `last_use_in_block` NLL tracking.
+- **Per-Instruction DWARF Debug Locations (`izel_codegen`)**: Wired `MirCodegen` to emit per-instruction and per-terminator DWARF `DILocation` metadata throughout function bodies.
+
 ## [0.36.0] - 2026-12-21
 - **Stdlib Collections (`std/collections.iz`)**: Upgraded `StrMap` to store exact key bytes in an inline key pool for true collision-free string equality and added `strmap_put_grow` for automatic bucket/key-pool rehashing and tombstone compaction.
 - **Networking & HTTP (`std/net.iz`, `std/http.iz`, `sys_runtime.rs`)**: Added binary-safe `net_tcp_read_hex` intrinsic without lossy UTF-8 replacement, raised HTTP/1.1 read cap to 4 MiB, updated `User-Agent: izel-http/0.36.0`, and added case-insensitive `http_content_length` parsing.

@@ -32,6 +32,14 @@ pub struct HirShape {
     pub name: String,
     pub def_id: DefId,
     pub fields: Vec<String>,
+    pub field_types: Vec<(String, Type)>,
+    pub span: Span,
+}
+
+#[derive(Debug, Clone)]
+pub struct HirVariant {
+    pub name: String,
+    pub fields: Vec<(String, Type)>,
     pub span: Span,
 }
 
@@ -39,6 +47,7 @@ pub struct HirShape {
 pub struct HirScroll {
     pub name: String,
     pub def_id: DefId,
+    pub variants: Vec<HirVariant>,
     pub span: Span,
 }
 

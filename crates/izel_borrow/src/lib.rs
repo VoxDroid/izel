@@ -15,7 +15,8 @@ pub struct ActiveBorrow {
     pub is_mut: bool,
     pub origin_block: izel_mir::BlockId,
     pub origin_inst: usize,
-    pub region: FxHashSet<izel_mir::BlockId>, // Simple NLL region as a set of blocks
+    pub region: FxHashSet<izel_mir::BlockId>,
+    pub last_use_in_block: FxHashMap<izel_mir::BlockId, usize>,
 }
 
 impl Default for BorrowChecker {
@@ -31,11 +32,52 @@ impl BorrowChecker {
         block: petgraph::graph::NodeIndex,
         inst_idx: Option<usize>,
     ) -> bool {
-        b.region.contains(&block)
-            && match inst_idx {
-                Some(idx) if block == b.origin_block => idx > b.origin_inst,
-                _ => true,
+        if !b.region.contains(&block) {
+            return false;
+        }
+        if let Some(idx) = inst_idx {
+            if block == b.origin_block && idx <= b.origin_inst {
+                return false;
             }
+            if let Some(&last_use) = b.last_use_in_block.get(&block) {
+                if idx > last_use {
+                    return false;
+                }
+            }
+        }
+        true
+    }
+
+    fn operand_uses_any(op: &Operand, aliases: &FxHashSet<Local>) -> bool {
+        match op {
+            Operand::Copy(l) | Operand::Move(l) => aliases.contains(l),
+            Operand::Constant(_) => false,
+        }
+    }
+
+    fn instruction_uses_any(instr: &Instruction, aliases: &FxHashSet<Local>) -> bool {
+        match instr {
+            Instruction::Assign(_, Rvalue::Use(op) | Rvalue::Unary(_, op)) => {
+                Self::operand_uses_any(op, aliases)
+            }
+            Instruction::Assign(_, Rvalue::Binary(_, l, r)) => {
+                Self::operand_uses_any(l, aliases) || Self::operand_uses_any(r, aliases)
+            }
+            Instruction::Call(_, _, args) => {
+                args.iter().any(|a| Self::operand_uses_any(a, aliases))
+            }
+            Instruction::Assert(op, _) => Self::operand_uses_any(op, aliases),
+            _ => false,
+        }
+    }
+
+    fn terminator_uses_any(term: Option<&Terminator>, aliases: &FxHashSet<Local>) -> bool {
+        match term {
+            Some(Terminator::Return(Some(op))) | Some(Terminator::SwitchInt(op, _, _)) => {
+                Self::operand_uses_any(op, aliases)
+            }
+            _ => false,
+        }
     }
 
     pub fn new() -> Self {
@@ -109,6 +151,30 @@ impl BorrowChecker {
                             region.insert(*bn);
                         }
                     }
+                    let mut last_use_in_block = FxHashMap::default();
+                    for &bn in &region {
+                        let live_out_has_alias = liveness
+                            .live_out
+                            .get(&bn)
+                            .is_some_and(|s| aliases.iter().any(|a| s.contains(a)));
+                        if live_out_has_alias {
+                            continue;
+                        }
+                        let blk = &mir.blocks[bn];
+                        if Self::terminator_uses_any(blk.terminator.as_ref(), &aliases) {
+                            continue;
+                        }
+                        if let Some(last_idx) = blk
+                            .instructions
+                            .iter()
+                            .enumerate()
+                            .rev()
+                            .find(|(_, ins)| Self::instruction_uses_any(ins, &aliases))
+                            .map(|(i, _)| i)
+                        {
+                            last_use_in_block.insert(bn, last_idx);
+                        }
+                    }
                     active_borrows
                         .entry(*borrowed_local)
                         .or_default()
@@ -118,6 +184,7 @@ impl BorrowChecker {
                             origin_block: node,
                             origin_inst: inst_idx,
                             region,
+                            last_use_in_block,
                         });
                 }
             }
@@ -2102,5 +2169,106 @@ mod tests {
         body.blocks[b0].terminator = Some(Terminator::Return(Some(Operand::Copy(Local(0)))));
         let mut bc = BorrowChecker::new();
         let _ = bc.check(&body);
+    }
+
+    #[test]
+    fn test_v037_statement_level_nll_ends_borrow_after_last_use() {
+        let mut mir = MirBody::new();
+        let entry = mir.entry;
+        let x = Local(mir.locals.len());
+        mir.locals.push(LocalData {
+            name: "x".into(),
+            ty: Type::Prim(izel_typeck::type_system::PrimType::I32),
+        });
+        let r = Local(mir.locals.len());
+        mir.locals.push(LocalData {
+            name: "r".into(),
+            ty: Type::Pointer(
+                Box::new(Type::Prim(izel_typeck::type_system::PrimType::I32)),
+                false,
+                izel_typeck::type_system::Lifetime::Static,
+            ),
+        });
+        let u = Local(mir.locals.len());
+        mir.locals.push(LocalData {
+            name: "u".into(),
+            ty: Type::Prim(izel_typeck::type_system::PrimType::I32),
+        });
+
+        let blk = &mut mir.blocks[entry];
+        // 0: x = 10
+        blk.instructions.push(Instruction::Assign(
+            x,
+            Rvalue::Use(Operand::Constant(Constant::Int(10))),
+        ));
+        // 1: r = &x
+        blk.instructions
+            .push(Instruction::Assign(r, Rvalue::Ref(x, false)));
+        // 2: u = copy r  (last use of r!)
+        blk.instructions
+            .push(Instruction::Assign(u, Rvalue::Use(Operand::Copy(r))));
+        // 3: x = 20  (write to x AFTER r's last use in the same block — valid under statement-level NLL!)
+        blk.instructions.push(Instruction::Assign(
+            x,
+            Rvalue::Use(Operand::Constant(Constant::Int(20))),
+        ));
+        blk.terminator = Some(Terminator::Return(Some(Operand::Copy(x))));
+
+        let mut bc = BorrowChecker::new();
+        assert!(
+            bc.check(&mir).is_ok(),
+            "borrow should end after last use: {:?}",
+            bc.errors
+        );
+
+        // Also cover instruction_uses_any / terminator_uses_any helper branches
+        let mut aliases = FxHashSet::default();
+        aliases.insert(r);
+        assert!(BorrowChecker::instruction_uses_any(
+            &Instruction::Assign(
+                u,
+                Rvalue::Binary(
+                    BinOp::Add,
+                    Operand::Copy(r),
+                    Operand::Constant(Constant::Int(1))
+                )
+            ),
+            &aliases
+        ));
+        assert!(BorrowChecker::instruction_uses_any(
+            &Instruction::Assign(
+                u,
+                Rvalue::Binary(
+                    BinOp::Add,
+                    Operand::Constant(Constant::Int(1)),
+                    Operand::Copy(r)
+                )
+            ),
+            &aliases
+        ));
+        assert!(BorrowChecker::instruction_uses_any(
+            &Instruction::Call(None, "f".into(), vec![Operand::Copy(r)]),
+            &aliases
+        ));
+        assert!(BorrowChecker::instruction_uses_any(
+            &Instruction::Assert(Operand::Copy(r), "ok".into()),
+            &aliases
+        ));
+        assert!(!BorrowChecker::instruction_uses_any(
+            &Instruction::StorageLive(r),
+            &aliases
+        ));
+        assert!(BorrowChecker::terminator_uses_any(
+            Some(&Terminator::Return(Some(Operand::Copy(r)))),
+            &aliases
+        ));
+        assert!(BorrowChecker::terminator_uses_any(
+            Some(&Terminator::SwitchInt(Operand::Copy(r), vec![], entry)),
+            &aliases
+        ));
+        assert!(!BorrowChecker::terminator_uses_any(
+            Some(&Terminator::Goto(entry)),
+            &aliases
+        ));
     }
 }

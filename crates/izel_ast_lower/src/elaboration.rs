@@ -31,7 +31,7 @@ pub fn elaborate_dual(dual: &mut ast::Dual) -> Option<ast::Item> {
         let decode = if let Some(s) = &shape {
             derive_decode_from_shape(s)
         } else {
-            derive_decode_from_encode(encode)
+            derive_decode_from_encode(&dual.name, encode)
         };
         dual.items.push(ast::Item::Forge(decode.clone()));
         decode_fn = Some(decode);
@@ -39,7 +39,7 @@ pub fn elaborate_dual(dual: &mut ast::Dual) -> Option<ast::Item> {
         let encode = if let Some(s) = &shape {
             derive_encode_from_shape(s)
         } else {
-            derive_encode_from_decode(decode)
+            derive_encode_from_decode(&dual.name, decode)
         };
         dual.items.push(ast::Item::Forge(encode.clone()));
         encode_fn = Some(encode);
@@ -240,11 +240,28 @@ fn generate_roundtrip_test(
                     )),
                     span,
                 },
+                ast::Stmt::Let {
+                    pat: ast::Pattern::Ident("decoded".to_string(), false, span),
+                    ty: None,
+                    init: Some(ast::Expr::Call(
+                        Box::new(ast::Expr::Ident("decode".to_string(), span)),
+                        vec![ast::Arg {
+                            label: None,
+                            value: ast::Expr::Ident("encoded".to_string(), span),
+                            span,
+                        }],
+                    )),
+                    span,
+                },
                 ast::Stmt::Expr(ast::Expr::Call(
-                    Box::new(ast::Expr::Ident("decode".to_string(), span)),
+                    Box::new(ast::Expr::Ident("assert".to_string(), span)),
                     vec![ast::Arg {
                         label: None,
-                        value: ast::Expr::Ident("encoded".to_string(), span),
+                        value: ast::Expr::Binary(
+                            ast::BinaryOp::Eq,
+                            Box::new(ast::Expr::Ident("decoded".to_string(), span)),
+                            Box::new(ast::Expr::Ident("encoded".to_string(), span)),
+                        ),
                         span,
                     }],
                 )),
@@ -256,28 +273,90 @@ fn generate_roundtrip_test(
     })
 }
 
-fn derive_decode_from_encode(encode: &ast::Forge) -> ast::Forge {
-    derive_decode_from_shape(&ast::Shape {
-        name: "Duality".to_string(),
-        visibility: ast::Visibility::Hidden,
+fn derive_decode_from_encode(dual_name: &str, encode: &ast::Forge) -> ast::Forge {
+    let span = encode.span;
+    let target_ty = encode
+        .params
+        .first()
+        .map(|p| p.ty.clone())
+        .unwrap_or_else(|| ast::Type::Prim(dual_name.to_string()));
+    ast::Forge {
+        name: "decode".to_string(),
+        name_span: span,
+        visibility: encode.visibility.clone(),
+        is_flow: false,
         generic_params: encode.generic_params.clone(),
-        fields: vec![],
+        params: vec![ast::Param {
+            name: "raw".into(),
+            ty: encode.ret_type.clone(),
+            default_value: None,
+            is_variadic: false,
+            span,
+        }],
+        ret_type: ast::Type::Cascade(Box::new(target_ty)),
+        effects: encode.effects.clone(),
         attributes: vec![],
-        invariants: vec![],
-        span: encode.span,
-    })
+        requires: vec![],
+        ensures: vec![],
+        body: Some(ast::Block {
+            stmts: vec![],
+            expr: Some(Box::new(ast::Expr::Call(
+                Box::new(ast::Expr::Member(
+                    Box::new(ast::Expr::Ident("raw".to_string(), span)),
+                    "decode".to_string(),
+                    span,
+                )),
+                vec![],
+            ))),
+            span,
+        }),
+        span,
+    }
 }
 
-fn derive_encode_from_decode(decode: &ast::Forge) -> ast::Forge {
-    derive_encode_from_shape(&ast::Shape {
-        name: "Duality".to_string(),
-        visibility: ast::Visibility::Hidden,
+fn derive_encode_from_decode(dual_name: &str, decode: &ast::Forge) -> ast::Forge {
+    let span = decode.span;
+    let input_ty = match &decode.ret_type {
+        ast::Type::Cascade(inner) | ast::Type::Optional(inner) => (**inner).clone(),
+        other => other.clone(),
+    };
+    let wire_ty = decode
+        .params
+        .first()
+        .map(|p| p.ty.clone())
+        .unwrap_or_else(|| ast::Type::Prim(format!("{}Wire", dual_name)));
+    ast::Forge {
+        name: "encode".to_string(),
+        name_span: span,
+        visibility: decode.visibility.clone(),
+        is_flow: false,
         generic_params: decode.generic_params.clone(),
-        fields: vec![],
+        params: vec![ast::Param {
+            name: "value".into(),
+            ty: input_ty,
+            default_value: None,
+            is_variadic: false,
+            span,
+        }],
+        ret_type: wire_ty,
+        effects: decode.effects.clone(),
         attributes: vec![],
-        invariants: vec![],
-        span: decode.span,
-    })
+        requires: vec![],
+        ensures: vec![],
+        body: Some(ast::Block {
+            stmts: vec![],
+            expr: Some(Box::new(ast::Expr::Call(
+                Box::new(ast::Expr::Member(
+                    Box::new(ast::Expr::Ident("value".to_string(), span)),
+                    "encode".to_string(),
+                    span,
+                )),
+                vec![],
+            ))),
+            span,
+        }),
+        span,
+    }
 }
 
 #[cfg_attr(coverage_nightly, coverage(off))]
@@ -454,5 +533,57 @@ mod tests {
             roundtrip_item,
             ast::Item::Forge(ref f) if f.name == "AstNode_test"
         ));
+    }
+
+    #[test]
+    fn elaborate_dual_preserves_decode_param_and_cascade_return_types() {
+        let mut dec = mk_forge("decode", &[]);
+        dec.params.push(ast::Param {
+            name: "raw".to_string(),
+            ty: ast::Type::Prim("str".to_string()),
+            default_value: None,
+            is_variadic: false,
+            span: span(),
+        });
+        dec.ret_type = ast::Type::Cascade(Box::new(ast::Type::Prim("Point".to_string())));
+        let mut dual = mk_dual("Point", vec![ast::Item::Forge(dec)]);
+        assert!(elaborate_dual(&mut dual).is_none());
+        let enc = find_forge(&dual.items, "encode").expect("derived encode");
+        assert!(matches!(enc.ret_type, ast::Type::Prim(ref s) if s == "str"));
+        assert_eq!(enc.params.len(), 1);
+        assert!(matches!(enc.params[0].ty, ast::Type::Prim(ref s) if s == "Point"));
+
+        // Also cover Optional(T) unwrap in derive_encode_from_decode
+        let mut dec_opt = mk_forge("decode", &[]);
+        dec_opt.ret_type = ast::Type::Optional(Box::new(ast::Type::Prim("Item".to_string())));
+        let mut dual_opt = mk_dual("Item", vec![ast::Item::Forge(dec_opt)]);
+        assert!(elaborate_dual(&mut dual_opt).is_none());
+        let enc_opt = find_forge(&dual_opt.items, "encode").expect("derived encode opt");
+        assert!(matches!(enc_opt.params[0].ty, ast::Type::Prim(ref s) if s == "Item"));
+
+        // Also cover encode.params.first() == Some(...) in derive_decode_from_encode
+        let mut enc_p = mk_forge("encode", &[]);
+        enc_p.params.push(ast::Param {
+            name: "val".to_string(),
+            ty: ast::Type::Prim("Item".to_string()),
+            default_value: None,
+            is_variadic: false,
+            span: span(),
+        });
+        enc_p.ret_type = ast::Type::Prim("str".to_string());
+        let mut dual_enc = mk_dual("Item", vec![ast::Item::Forge(enc_p)]);
+        assert!(elaborate_dual(&mut dual_enc).is_none());
+        let dec_p = find_forge(&dual_enc.items, "decode").expect("derived decode");
+        assert!(matches!(dec_p.params[0].ty, ast::Type::Prim(ref s) if s == "str"));
+
+        // Pure encode + effectful decode covers RHS of (!encode.effects.is_empty() || !decode.effects.is_empty())
+        let mut mixed_dual = mk_dual(
+            "Mixed",
+            vec![
+                ast::Item::Forge(mk_forge("encode", &[])),
+                ast::Item::Forge(mk_forge("decode", &["io"])),
+            ],
+        );
+        assert!(elaborate_dual(&mut mixed_dual).is_some());
     }
 }

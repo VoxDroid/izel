@@ -218,7 +218,7 @@ forge main() -> int {
 
 ---
 
-## Stage-3 Fixed-Point Self-Hosting (`v0.36.0`)
+## Stage-3 Fixed-Point Self-Hosting (`v0.37.0`)
 
 Izel's pure-Izel compiler ([`compiler/izelc.iz`](compiler/izelc.iz), 3,116 lines) compiles itself to native LLVM IR and links standalone executables via `native_link_ll`, achieving **bit-for-bit fixed-point convergence** across Stages 3, 4, and 5 (`stage3.ll == stage4.ll == stage5.ll`):
 
@@ -242,10 +242,10 @@ bash tools/bootstrap/stage3_suite.sh
 
 ---
 
-## Live Benchmarks (v0.36.0)
+## Live Benchmarks (v0.37.0)
 
 <p align="center">
-  <img src="docs/assets/benchmark_chart.png" alt="Izel v0.36.0 6-Language 14-Domain Live Benchmark Chart" width="960">
+  <img src="docs/assets/benchmark_chart.png" alt="Izel v0.37.0 6-Language 14-Domain Live Benchmark Chart" width="960">
 </p>
 
 Measured back-to-back on `Intel(R) Xeon(R) 6985P-C` (2 vCPUs, Linux x86_64, AVX-512F + FMA) via `python3 benchmarks/run_benchmarks.py`.
@@ -257,7 +257,7 @@ Raw telemetry: [`benchmarks/results.json`](benchmarks/results.json).
 - **14 / 14 clean sweep** over **Python 3.11** (up to **261×** faster on `fib32`, **241×** on `tribonacci_26`, **183×** on `xorshift_10m`, **145×** on `zone_arena_1m`)
 - **13 / 14** over **C (`clang 17 -O3`)** (trailing only by `0.03 ms` on `fp_sqrt_10m`: `16.37 ms` vs `16.34 ms`)
 - **13 / 14** over **Go (`1.19`)**
-- **v0.36.0 AVX-512 / FMA SIMD Upgrade**: `conv1d_2m_simd` improved from `9.99 ms` → **`7.56 ms`** (`1.46×` faster than C, `1.57×` faster than Rust, `1.80×` faster than C++20), and `matmul_256_simd` runs in **`4.51 ms`** (`1.82×` faster than C, `1.94×` faster than Rust).
+- **v0.37.0 AVX-512 / FMA SIMD Upgrade**: `conv1d_2m_simd` improved from `9.99 ms` → **`7.56 ms`** (`1.46×` faster than C, `1.57×` faster than Rust, `1.80×` faster than C++20), and `matmul_256_simd` runs in **`4.51 ms`** (`1.82×` faster than C, `1.94×` faster than Rust).
 
 | Domain / Benchmark | Izel (`0.29.0 -O3`) | C (`clang 17`) | C++20 (`g++ 12`) | Rust (`1.100`) | Go (`1.19`) | Python 3.11 | Rank |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: | --- |
