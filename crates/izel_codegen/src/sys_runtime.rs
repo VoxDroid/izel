@@ -575,8 +575,8 @@ impl DeadlineRead for TcpStream {
     }
 }
 
-fn read_tcp_stream_with_deadline<R: DeadlineRead>(
-    reader: &mut R,
+fn read_tcp_stream_with_deadline(
+    reader: &mut dyn DeadlineRead,
     cap: usize,
     deadline: Option<std::time::Instant>,
 ) -> Result<Vec<u8>, std::io::Error> {
