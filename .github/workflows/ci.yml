@@ -151,7 +151,8 @@ jobs:
               sl = item["summary"]["lines"]
               mb = sb["count"] - sb["covered"]
               ml = sl["count"] - sl["covered"]
-              if mb == 0 and ml == 0:
+              mr = item["summary"]["regions"]["count"] - item["summary"]["regions"]["covered"]
+              if mb == 0 and ml == 0 and mr == 0:
                   continue
               name = item["filename"].split("/izel/izel/")[-1]
               print(f"  {mb:4d} missed branches ({sb['percent']:6.2f}%) | {ml:3d} missed lines ({sl['percent']:6.2f}%)  {name}")

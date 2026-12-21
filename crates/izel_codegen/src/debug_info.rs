@@ -150,7 +150,7 @@ impl<'ctx> DebugEmitter<'ctx> {
                 let byte_ty = self
                     .dibuilder
                     .create_basic_type("u8", 8, DW_ATE_UNSIGNED, DIFlags::ZERO)
-                    .ok()?
+                    .expect("u8 basic type")
                     .as_type();
                 return Some(
                     self.dibuilder
