@@ -6,8 +6,8 @@ Security fixes are applied to the current release line on `main`.
 
 | Version | Supported |
 | --- | --- |
-| `0.43.x` (`main`) | Yes |
-| `< 0.44.0` | Best effort / upgrade recommended |
+| `0.45.x` (`main`) | Yes |
+| `< 0.45.0` | Best effort / upgrade recommended |
 
 ## Release Verification & Supply-Chain Integrity
 
@@ -45,7 +45,7 @@ Every release tag and commit is GPG-signed with key `8B45D9B35BE8C49B` (`D378 00
 
 ```bash
 # Verify a signed release tag
-git tag -v v0.44.0
+git tag -v v0.45.0
 
 # Verify a downloaded release archive against SHA256SUMS.txt
 sha256sum -c SHA256SUMS.txt --ignore-missing

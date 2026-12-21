@@ -2,7 +2,7 @@
 # Izel Programming Language one-line installer (Linux x86_64/aarch64, macOS aarch64)
 # Usage:
 #   curl -fsSL https://raw.githubusercontent.com/VoxDroid/izel/main/install.sh | bash
-#   curl -fsSL https://raw.githubusercontent.com/VoxDroid/izel/main/install.sh | bash -s -- --version v0.44.0
+#   curl -fsSL https://raw.githubusercontent.com/VoxDroid/izel/main/install.sh | bash -s -- --version v0.45.0
 
 set -euo pipefail
 
@@ -89,12 +89,12 @@ resolve_latest_version() {
     echo "$tag"
 }
 
-if [[ -z "${INSTALL_DIR}" ]]; then
+if [[ -z "${INSTALL_DIR//[[:space:]]/}" ]]; then
     echo "[error] Install directory cannot be empty" >&2
     exit 2
 fi
-if [[ -n "$VERSION" && "$VERSION" != "latest" && ! "$VERSION" =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$ ]]; then
-    echo "[error] Invalid --version value: '${VERSION}'. Expected e.g. v0.44.0 or latest." >&2
+if [[ -n "$VERSION" && "$VERSION" != "latest" && ! "$VERSION" =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z-]+(\.[0-9A-Za-z-]+)*)?$ ]]; then
+    echo "[error] Invalid --version value: '${VERSION}'. Expected e.g. v0.45.0 or latest." >&2
     exit 2
 fi
 
@@ -142,7 +142,7 @@ else
         echo "[error] Failed to download SHA256SUMS.txt from ${SUMS_URL}" >&2
         exit 1
     fi
-    expected="$(awk -v target="${ARCHIVE_NAME}" '$2 == target || $2 == "./" target { print $1; exit }' "${TMP_DIR}/SHA256SUMS.txt" || true)"
+    expected="$(awk -v target="${ARCHIVE_NAME}" '{ f=$2; sub(/^\*/, "", f); if (f == target || f == "./" target) { print $1; exit } }' "${TMP_DIR}/SHA256SUMS.txt" || true)"
     if [[ -z "$expected" ]]; then
         echo "[error] No SHA-256 checksum entry found for ${ARCHIVE_NAME} in SHA256SUMS.txt" >&2
         exit 1

@@ -414,17 +414,14 @@ impl TypeChecker {
             }
         }
 
-        if encode_fn.is_none() || decode_fn.is_none() {
+        let (Some(encode), Some(decode)) = (encode_fn, decode_fn) else {
             self.diagnostics
                 .push(izel_diagnostics::Diagnostic::error().with_message(format!(
                     "dual '{}' must define or elaborate both encode and decode forges",
                     d.name
                 )));
             return;
-        }
-
-        let encode = encode_fn.expect("encode forge should be present");
-        let decode = decode_fn.expect("decode forge should be present");
+        };
         let is_pure = encode.effects.is_empty() && decode.effects.is_empty();
         if is_pure && (encode.body.is_none() || decode.body.is_none()) {
             self.diagnostics
@@ -732,7 +729,7 @@ impl TypeChecker {
         let body_effects = self.new_effect_var();
         self.current_effects.push(body_effects.clone());
         self.check_block(&e.body);
-        let collected = self.current_effects.pop().unwrap();
+        let collected = self.current_effects.pop().unwrap_or(body_effects);
 
         if !self.effect_set_is_pure(&collected) {
             self.diagnostics
@@ -865,7 +862,7 @@ impl TypeChecker {
             self.current_effects.push(body_effects.clone());
             self.check_block_with_expected(body, Some(&ret_ty));
 
-            let collected = self.current_effects.pop().unwrap();
+            let collected = self.current_effects.pop().unwrap_or(body_effects);
 
             // Unify body effects with this forge's declared effects.
             let declared = self.effect_set_from_names(&f.effects);
@@ -2790,7 +2787,7 @@ impl TypeChecker {
                 let body_effects = self.new_effect_var();
                 self.current_effects.push(body_effects.clone());
                 let ret = self.infer_expr(body);
-                let eff = self.current_effects.pop().unwrap();
+                let eff = self.current_effects.pop().unwrap_or(body_effects);
                 self.pop_scope();
                 Type::Function {
                     params: param_tys,

@@ -1,10 +1,10 @@
-# Izel Roadmap to `v0.42.0` & `v1.0.0`
+# Izel Roadmap to `v0.45.0` & `v1.0.0`
 
-**Current Milestone:** `v0.42.0` (SemVer 2.0 Prerelease Ordering, Strict HTTP Host/Version Guards, Poison-Safe Module Guard & VS Code Shell Parity)
+**Current Milestone:** `v0.45.0` (Per-Block Borrow Dataflow, Safe MIR Edge Rewiring, Strict Net/HTTP/SemVer & Tooling Hardening)
 **Last Updated:** 2026-12-21
 **Repository:** [VoxDroid/izel](https://github.com/VoxDroid/izel)
 
-This document monitors and tracks Izel's progression from the `v0.23.0` baseline through `v0.42.0` and into `v1.0.0-rc1`, recording live verification metrics, shipped capabilities, and remaining acceptance criteria for each milestone.
+This document monitors and tracks Izel's progression from the `v0.23.0` baseline through `v0.45.0` and into `v1.0.0-rc1`, recording live verification metrics, shipped capabilities, and remaining acceptance criteria for each milestone.
 
 ---
 
@@ -34,8 +34,9 @@ This document monitors and tracks Izel's progression from the `v0.23.0` baseline
 | **`v0.40.0`** | Cross-Platform Runtime Parity, HTTP/PM Security & Installer Hardening | **Shipped** | Complete Windows `KNOWN_C_SYMBOLS` mappings · `EINTR`-safe TCP read & multi-addr connect · strict HTTP status/header/path guards · semver TOML advisory parser & finding deduplication · `install.ps1`/`install.sh`/Scoop/Winget fixes · PR #141 |
 | **`v0.41.0`** | Runtime Deadlines, Prerelease SemVer & VS Code Hardening | **Shipped** | Shared TCP connect deadline & partial-read timeout status · Windows MSVC `i32::MAX` read/write clamp · HTTP version & header-terminator validation · TOML escape decoding & single advisory load · RAII `LoadingModuleGuard` · PowerShell VS Code quoting · PR #142 |
 | **`v0.42.0`** | SemVer 2.0 Prerelease Ordering, Strict HTTP Host/Version Guards & VS Code Shell Parity | **Shipped** | `izel_net_tcp_accept` status reset, write timeout & strict host check · RFC 9112 `DIGIT.DIGIT` HTTP version, authority-safe `http_has_invalid_host` & `:port` Host header · SemVer 2.0 numeric prerelease ordering & compound declared constraints · poison-safe `LoadingModuleGuard` · Git Bash/WSL VS Code shell detection + automated Node tests · `install.sh` arg guard & portable CI coverage paths |
-| **`v0.44.0`** | Multi-Origin Phi Borrow Sets, Net/HTTP Hardening & SemVer/Audit Strictness | **Shipped** | Multi-origin `FxHashSet` `Phi` borrow tracking & per-point NLL clash checks · poisoned-lock recovery completion in `izel_typeck`/`izel_hir` · `is_invalid_net_target` across TCP/UDP listen/bind/send · strict HTTP host/status-line validation · duplicate/unwalked lockfile auditing & strict SemVer parsing · WSL executable translation, serialized LSP shutdown & deterministic installer/checksum scripts |
 | **`v0.43.0`** | Phi-Alias Borrow Soundness, SemVer Interval Intersection & Dependency Upgrades | **Shipped** | Phi-node borrow-alias propagation · complete `izel_resolve`/`izel_typeck` poisoned-lock recovery · true SemVer interval intersection + lockfile-aware `izel audit` · IPv6 `Host` bracketing + TE/CL conflict rejection + status-line validation in `std/http.iz` · serialized VS Code LSP restart + WSL path translation + CI wiring · upgraded GitHub Actions & Cargo dependencies (Dependabot PRs) · LF Windows checksums & aligned `appendix-c-stdlib.md` |
+| **`v0.44.0`** | Multi-Origin Phi Borrow Sets, Net/HTTP Hardening & SemVer/Audit Strictness | **Shipped** | Multi-origin `FxHashSet` `Phi` borrow tracking & per-point NLL clash checks · poisoned-lock recovery completion in `izel_typeck`/`izel_hir` · `is_invalid_net_target` across TCP/UDP listen/bind/send · strict HTTP host/status-line validation · duplicate/unwalked lockfile auditing & strict SemVer parsing · WSL executable translation, serialized LSP shutdown & deterministic installer/checksum scripts |
+| **`v0.45.0`** | Per-Block Borrow Dataflow, Safe MIR Edge Rewiring, Strict Net/HTTP/SemVer & Tooling Hardening | **Shipped** | Per-block CFG borrow dataflow & all-incoming Phi init in `check_all` · swap-safe `petgraph` edge rewiring in `izel_mir` · safe effect-stack pops in `izel_typeck` · pre-ported host rejection in runtime net helpers · strict origin-form/hex/status-line HTTP validation · strict SemVer charsets & propagated lockfile audit errors · `disposed` LSP guard, `cmd.exe` escaping, `install.sh` & doc alignment |
 
 ---
 

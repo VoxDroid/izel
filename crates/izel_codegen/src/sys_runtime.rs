@@ -511,6 +511,12 @@ fn is_invalid_net_target(s: &str) -> bool {
     s.trim().is_empty() || s.bytes().any(|b| b <= 32 || b == 127)
 }
 
+fn is_invalid_net_host(s: &str) -> bool {
+    is_invalid_net_target(s)
+        || (s.starts_with('[') && !s.ends_with(']'))
+        || s.matches(':').count() == 1
+}
+
 fn tcp_connect_str(addr_str: &str, timeout_ms: i32) -> i32 {
     if is_invalid_net_target(addr_str) {
         set_io_last_status(-1);
@@ -555,7 +561,7 @@ pub extern "C" fn izel_net_tcp_connect_port(
         set_io_last_status(-1);
         return -1;
     };
-    if is_invalid_net_target(&host_str) {
+    if is_invalid_net_host(&host_str) {
         set_io_last_status(-1);
         return -1;
     }
@@ -865,7 +871,7 @@ pub extern "C" fn izel_net_udp_send_to_port(
         set_io_last_status(-1);
         return -1;
     };
-    if is_invalid_net_target(&host_str) {
+    if is_invalid_net_host(&host_str) {
         set_io_last_status(-1);
         return -1;
     }
@@ -2350,6 +2356,31 @@ mod v0292_sys_runtime_tests {
         assert_eq!(izel_net_udp_send_to(uh, bad.as_ptr(), payload.as_ptr()), -1);
         assert_eq!(
             izel_net_udp_send_to_port(uh, bad.as_ptr(), 8080, payload.as_ptr()),
+            -1
+        );
+        assert_eq!(izel_net_udp_close(uh), 0);
+    }
+
+    #[test]
+    fn port_helpers_reject_pre_ported_and_unclosed_bracket_hosts() {
+        assert!(!is_invalid_net_host("[::1]"));
+        let pre_ported = std::ffi::CString::new("example.com:9999").unwrap();
+        let bracket_port = std::ffi::CString::new("[::1]:9999").unwrap();
+        let payload = std::ffi::CString::new("hi").unwrap();
+        assert_eq!(izel_net_tcp_connect_port(pre_ported.as_ptr(), 80, 100), -1);
+        assert_eq!(
+            izel_net_tcp_connect_port(bracket_port.as_ptr(), 80, 100),
+            -1
+        );
+        let good_udp = std::ffi::CString::new("127.0.0.1:0").unwrap();
+        let uh = izel_net_udp_bind(good_udp.as_ptr());
+        assert!(uh > 0);
+        assert_eq!(
+            izel_net_udp_send_to_port(uh, pre_ported.as_ptr(), 8080, payload.as_ptr()),
+            -1
+        );
+        assert_eq!(
+            izel_net_udp_send_to_port(uh, bracket_port.as_ptr(), 8080, payload.as_ptr()),
             -1
         );
         assert_eq!(izel_net_udp_close(uh), 0);

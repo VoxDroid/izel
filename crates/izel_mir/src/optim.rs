@@ -1190,13 +1190,17 @@ impl Inline {
             body.blocks[src].instructions.extend(dst_instrs);
             body.blocks[src].terminator = dst_term;
             use petgraph::visit::EdgeRef;
-            let outgoing: Vec<_> = body
+            let mut moved = Vec::new();
+            while let Some((edge, succ)) = body
                 .blocks
                 .edges_directed(dst, petgraph::Direction::Outgoing)
+                .next()
                 .map(|e| (e.id(), e.target()))
-                .collect();
-            for (edge, succ) in outgoing {
+            {
                 let weight = body.blocks.remove_edge(edge).unwrap();
+                moved.push((succ, weight));
+            }
+            for (succ, weight) in moved {
                 body.blocks.add_edge(src, succ, weight);
             }
             while let Some(edge) = body.blocks.find_edge(src, dst) {
@@ -1496,13 +1500,17 @@ impl SelfRecInline {
                     terminator: orig_term,
                 });
                 use petgraph::visit::EdgeRef;
-                let outgoing: Vec<_> = body
+                let mut moved = Vec::new();
+                while let Some((eid, succ)) = body
                     .blocks
                     .edges_directed(cur_bid, petgraph::Direction::Outgoing)
+                    .next()
                     .map(|e| (e.id(), e.target()))
-                    .collect();
-                for (eid, succ) in outgoing {
+                {
                     let w = body.blocks.remove_edge(eid).unwrap();
+                    moved.push((succ, w));
+                }
+                for (succ, w) in moved {
                     body.blocks.add_edge(cont_bb, succ, w);
                 }
 

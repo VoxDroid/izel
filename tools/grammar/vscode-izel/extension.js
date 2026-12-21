@@ -11,6 +11,7 @@ try {
 
 let client = null;
 let restartChain = Promise.resolve();
+let disposed = false;
 let warnedMissingLsp = false;
 
 function getCompilerCommand() {
@@ -75,7 +76,7 @@ function shellQuote(arg, platform = process.platform, shellPath = vscode.env.she
     const str = String(arg);
     const kind = detectShellKind(platform, shellPath);
     if (kind === 'cmd') {
-        return `"${str.replace(/"/g, '""')}"`;
+        return `"${str.replace(/"/g, '""').replace(/%/g, '%%').replace(/!/g, '^!')}"`;
     }
     if (kind === 'powershell') {
         return `'${str.replace(/'/g, "''")}'`;
@@ -111,6 +112,9 @@ function stopLanguageClient() {
 }
 
 function startLanguageClient() {
+    if (disposed) {
+        return Promise.resolve();
+    }
     const config = vscode.workspace.getConfiguration('izel');
     if (!config.get('lsp.enabled', true)) {
         return Promise.resolve();
@@ -179,10 +183,12 @@ function validateRunnableDocument(editor, actionLabel) {
 }
 
 function activate(context) {
+    disposed = false;
     restartChain = restartChain.catch(() => undefined).then(() => startLanguageClient());
 
     context.subscriptions.push({
         dispose: () => {
+            disposed = true;
             restartChain = restartChain.catch(() => undefined).then(() => stopLanguageClient());
             return restartChain;
         },
@@ -226,6 +232,7 @@ function activate(context) {
 }
 
 function deactivate() {
+    disposed = true;
     restartChain = restartChain.catch(() => undefined).then(() => stopLanguageClient());
     return restartChain;
 }
