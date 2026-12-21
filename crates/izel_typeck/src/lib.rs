@@ -113,6 +113,14 @@ impl TypeChecker {
         }
     }
 
+    fn lookup_span_def(&self, span: &Span) -> Option<DefId> {
+        self.span_to_def
+            .read()
+            .unwrap_or_else(|e| e.into_inner())
+            .get(span)
+            .copied()
+    }
+
     pub fn check_project(
         &mut self,
         main: &ast::Module,
@@ -1102,8 +1110,8 @@ impl TypeChecker {
                 let mut scheme = self.generalize(&ty);
                 scheme.visibility = st.visibility.clone();
                 self.define_scheme(st.name.clone(), scheme.clone());
-                if let Some(def_id) = self.span_to_def.read().unwrap().get(&st.span) {
-                    self.def_types.insert(*def_id, scheme.ty.clone());
+                if let Some(def_id) = self.lookup_span_def(&st.span) {
+                    self.def_types.insert(def_id, scheme.ty.clone());
                 }
             }
             ast::Item::Forge(f) => {
@@ -1126,8 +1134,8 @@ impl TypeChecker {
                 let scheme = self.collect_forge_signature(f);
                 self.register_overload(f.name.clone(), scheme.clone());
                 self.define_scheme(f.name.clone(), scheme.clone());
-                if let Some(def_id) = self.span_to_def.read().unwrap().get(&f.name_span) {
-                    self.def_types.insert(*def_id, scheme.ty.clone());
+                if let Some(def_id) = self.lookup_span_def(&f.name_span) {
+                    self.def_types.insert(def_id, scheme.ty.clone());
                 }
             }
 
@@ -1191,8 +1199,8 @@ impl TypeChecker {
                 scheme.bounds = bounds;
                 scheme.visibility = s.visibility.clone();
                 self.define_scheme(s.name.clone(), scheme.clone());
-                if let Some(def_id) = self.span_to_def.read().unwrap().get(&s.span) {
-                    self.def_types.insert(*def_id, scheme.ty.clone());
+                if let Some(def_id) = self.lookup_span_def(&s.span) {
+                    self.def_types.insert(def_id, scheme.ty.clone());
                 }
 
                 if !s.invariants.is_empty() {
@@ -1235,8 +1243,8 @@ impl TypeChecker {
                 scheme.bounds = bounds;
                 scheme.visibility = d.visibility.clone();
                 self.define_scheme(d.name.clone(), scheme.clone());
-                if let Some(def_id) = self.span_to_def.read().unwrap().get(&d.span) {
-                    self.def_types.insert(*def_id, scheme.ty.clone());
+                if let Some(def_id) = self.lookup_span_def(&d.span) {
+                    self.def_types.insert(def_id, scheme.ty.clone());
                 }
 
                 let old_self = self.current_self.clone();
@@ -1259,8 +1267,8 @@ impl TypeChecker {
                 let mut scheme = self.generalize(&ty);
                 scheme.visibility = a.visibility.clone();
                 self.define_scheme(a.name.clone(), scheme.clone());
-                if let Some(def_id) = self.span_to_def.read().unwrap().get(&a.span) {
-                    self.def_types.insert(*def_id, scheme.ty.clone());
+                if let Some(def_id) = self.lookup_span_def(&a.span) {
+                    self.def_types.insert(def_id, scheme.ty.clone());
                 }
             }
             ast::Item::Scroll(s) => {
@@ -1284,8 +1292,8 @@ impl TypeChecker {
                 let mut scheme = self.generalize(&Type::Adt(adt_id));
                 scheme.visibility = s.visibility.clone();
                 self.define_scheme(s.name.clone(), scheme.clone());
-                if let Some(def_id) = self.span_to_def.read().unwrap().get(&s.span) {
-                    self.def_types.insert(*def_id, scheme.ty.clone());
+                if let Some(def_id) = self.lookup_span_def(&s.span) {
+                    self.def_types.insert(def_id, scheme.ty.clone());
                 }
             }
             ast::Item::Echo(e) => {
@@ -1524,8 +1532,8 @@ impl TypeChecker {
             }
             params.push(ty.clone());
             param_names.push(p.name.clone());
-            if let Some(def_id) = self.span_to_def.read().unwrap().get(&p.span) {
-                self.def_types.insert(*def_id, ty);
+            if let Some(def_id) = self.lookup_span_def(&p.span) {
+                self.def_types.insert(def_id, ty);
             }
         }
 
@@ -1798,9 +1806,9 @@ impl TypeChecker {
                 self.define_scheme(name.clone(), scheme.clone());
 
                 if let ast::Pattern::Ident(_, _, span) = pat {
-                    if let Some(def_id) = self.span_to_def.read().unwrap().get(span) {
+                    if let Some(def_id) = self.lookup_span_def(span) {
                         let fully_resolved_ty = self.prune(&scheme.ty);
-                        self.def_types.insert(*def_id, fully_resolved_ty);
+                        self.def_types.insert(def_id, fully_resolved_ty);
                     }
                 }
                 Type::Prim(PrimType::Void)
@@ -2890,8 +2898,8 @@ impl TypeChecker {
         match pattern {
             ast::Pattern::Ident(name, _is_mut, span) => {
                 self.define(name.clone(), ty.clone());
-                if let Some(def_id) = self.span_to_def.read().unwrap().get(span) {
-                    self.def_types.insert(*def_id, ty.clone());
+                if let Some(def_id) = self.lookup_span_def(span) {
+                    self.def_types.insert(def_id, ty.clone());
                 }
             }
             ast::Pattern::Variant(_variant, subpatterns) => {
@@ -10023,5 +10031,23 @@ forge main() -> i32 {
         assert!(tc_wrap.diagnostics.iter().any(|d| d
             .message
             .contains("encode return type does not match decode parameter type")));
+    }
+
+    #[test]
+    fn lookup_span_def_recovers_from_poisoned_lock() {
+        let tc = TypeChecker::new();
+        let sp = Span::new(
+            izel_span::BytePos(1),
+            izel_span::BytePos(4),
+            izel_span::SourceId(0),
+        );
+        tc.span_to_def.write().unwrap().insert(sp, DefId(77));
+        let map = tc.span_to_def.clone();
+        let _ = std::thread::spawn(move || {
+            let _guard = map.write().unwrap();
+            panic!("intentional poison");
+        })
+        .join();
+        assert_eq!(tc.lookup_span_def(&sp), Some(DefId(77)));
     }
 }

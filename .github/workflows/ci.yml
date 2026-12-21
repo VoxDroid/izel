@@ -21,7 +21,7 @@ jobs:
     timeout-minutes: 20
     steps:
       - name: Checkout
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
 
       - name: Install LLVM 17
         run: |
@@ -45,6 +45,9 @@ jobs:
       - name: Workspace tests
         run: cargo test --workspace
 
+      - name: VS Code extension tests
+        run: node tools/grammar/vscode-izel/test/extension.test.js
+
   coverage:
     runs-on: ubuntu-latest
     timeout-minutes: 20
@@ -52,7 +55,7 @@ jobs:
       contents: write
     steps:
       - name: Checkout
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
 
       - name: Install LLVM 17
         run: |
@@ -75,7 +78,7 @@ jobs:
           bash tools/ci/check_coverage.sh --min-lines "${IZEL_MIN_COVERAGE}"
 
       - name: Upload coverage to Codecov
-        uses: codecov/codecov-action@v4
+        uses: codecov/codecov-action@v7
         with:
           files: target/coverage/check_coverage.lcov
           fail_ci_if_error: false
@@ -105,7 +108,7 @@ jobs:
     timeout-minutes: 25
     steps:
       - name: Checkout
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
 
       - name: Install LLVM 17
         run: |
@@ -170,7 +173,7 @@ jobs:
           PY
 
       - name: Upload branch coverage JSON artifact
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: branch-coverage-json
           path: target/coverage/branch.json
@@ -181,7 +184,7 @@ jobs:
     timeout-minutes: 20
     steps:
       - name: Checkout
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
 
       - name: Install LLVM 17
         run: |

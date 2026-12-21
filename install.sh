@@ -2,7 +2,7 @@
 # Izel Programming Language one-line installer (Linux x86_64/aarch64, macOS aarch64)
 # Usage:
 #   curl -fsSL https://raw.githubusercontent.com/VoxDroid/izel/main/install.sh | bash
-#   curl -fsSL https://raw.githubusercontent.com/VoxDroid/izel/main/install.sh | bash -s -- --version v0.42.0
+#   curl -fsSL https://raw.githubusercontent.com/VoxDroid/izel/main/install.sh | bash -s -- --version v0.43.0
 
 set -euo pipefail
 
@@ -27,7 +27,7 @@ EOF
 while [[ $# -gt 0 ]]; do
     case "$1" in
         --version)
-            if [[ $# -lt 2 || -z "${2:-}" ]]; then
+            if [[ $# -lt 2 || -z "${2:-}" || "${2:-}" == -* ]]; then
                 echo "[error] --version requires a value" >&2
                 usage >&2
                 exit 2
@@ -36,7 +36,7 @@ while [[ $# -gt 0 ]]; do
             shift 2
             ;;
         --dir)
-            if [[ $# -lt 2 || -z "${2:-}" ]]; then
+            if [[ $# -lt 2 || -z "${2:-}" || "${2:-}" == -* ]]; then
                 echo "[error] --dir requires a value" >&2
                 usage >&2
                 exit 2

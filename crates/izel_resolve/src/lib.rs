@@ -46,7 +46,7 @@ impl Scope {
             is_module: false,
             module_scope: None,
         };
-        self.symbols.write().unwrap().insert(name, symbol);
+        lock_write(&self.symbols).insert(name, symbol);
     }
 
     pub fn define_module(&self, name: String, span: Span, def_id: DefId, scope: Arc<Scope>) {
@@ -57,11 +57,11 @@ impl Scope {
             is_module: true,
             module_scope: Some(scope),
         };
-        self.symbols.write().unwrap().insert(name, symbol);
+        lock_write(&self.symbols).insert(name, symbol);
     }
 
     pub fn resolve(&self, name: &str) -> Option<Symbol> {
-        if let Some(symbol) = self.symbols.read().unwrap().get(name) {
+        if let Some(symbol) = lock_read(&self.symbols).get(name) {
             return Some(symbol.clone());
         }
         if let Some(parent) = &self.parent {
@@ -71,15 +71,15 @@ impl Scope {
     }
 
     pub fn resolve_local(&self, name: &str) -> Option<Symbol> {
-        self.symbols.read().unwrap().get(name).cloned()
+        lock_read(&self.symbols).get(name).cloned()
     }
 
     pub fn merge_scope(&self, other: &Scope) {
         if std::ptr::eq(self, other) {
             return;
         }
-        let mut symbols = self.symbols.write().unwrap();
-        for (name, sym) in other.symbols.read().unwrap().iter() {
+        let mut symbols = lock_write(&self.symbols);
+        for (name, sym) in lock_read(&other.symbols).iter() {
             if !symbols.contains_key(name) {
                 symbols.insert(name.clone(), sym.clone());
             }
@@ -107,8 +107,16 @@ impl Default for Resolver {
     }
 }
 
+fn lock_read<T>(lock: &RwLock<T>) -> std::sync::RwLockReadGuard<'_, T> {
+    lock.read().unwrap_or_else(|e| e.into_inner())
+}
+
+fn lock_write<T>(lock: &RwLock<T>) -> std::sync::RwLockWriteGuard<'_, T> {
+    lock.write().unwrap_or_else(|e| e.into_inner())
+}
+
 fn remove_loading_module(set: &RwLock<HashSet<PathBuf>>, path: &Path) {
-    set.write().unwrap_or_else(|e| e.into_inner()).remove(path);
+    lock_write(set).remove(path);
 }
 
 impl Resolver {
@@ -183,7 +191,7 @@ impl Resolver {
 
         let canonical = std::fs::canonicalize(&file_path).unwrap_or(file_path.clone());
         {
-            let mut loading = self.loading_modules.write().unwrap();
+            let mut loading = lock_write(&self.loading_modules);
             if !loading.insert(canonical.clone()) {
                 return None;
             }
@@ -220,10 +228,7 @@ impl Resolver {
         self.current_scope = prev_scope;
         self.base_path = prev_base;
 
-        self.loaded_csts
-            .write()
-            .unwrap()
-            .insert(name.to_string(), (cst, source));
+        lock_write(&self.loaded_csts).insert(name.to_string(), (cst, source));
 
         Some(new_mod_scope)
     }
@@ -270,7 +275,7 @@ impl Resolver {
                         let span = t.span;
                         if let Some(name) = self.span_text(source, span) {
                             if let Some(sym) = self.current_scope.resolve(name) {
-                                self.def_ids.write().unwrap().insert(span, sym.def_id);
+                                lock_write(&self.def_ids).insert(span, sym.def_id);
                             }
                         }
                     }
@@ -285,7 +290,7 @@ impl Resolver {
                 SyntaxElement::Token(t) if t.kind == TokenKind::Ident => {
                     if let Some(name) = self.span_text(source, t.span) {
                         if let Some(sym) = self.current_scope.resolve(name) {
-                            self.def_ids.write().unwrap().insert(t.span, sym.def_id);
+                            lock_write(&self.def_ids).insert(t.span, sym.def_id);
                         }
                     }
                 }
@@ -315,7 +320,7 @@ impl Resolver {
                     if let Some(name) = self.span_text(source, t.span) {
                         let id = self.next_id();
                         self.current_scope.define(name.to_string(), t.span, id);
-                        self.def_ids.write().unwrap().insert(t.span, id);
+                        lock_write(&self.def_ids).insert(t.span, id);
                         defined_zone = true;
                     }
                 }
@@ -341,7 +346,7 @@ impl Resolver {
                     if let Some(name) = self.span_text(source, t.span) {
                         let id = self.next_id();
                         self.current_scope.define(name.to_string(), t.span, id);
-                        self.def_ids.write().unwrap().insert(t.span, id);
+                        lock_write(&self.def_ids).insert(t.span, id);
                     }
                 }
                 SyntaxElement::Node(n) => self.resolve_node(n, source),
@@ -362,16 +367,13 @@ impl Resolver {
                         }
                         if saw_tilde {
                             if let Some(existing) = self.current_scope.resolve(name) {
-                                self.def_ids
-                                    .write()
-                                    .unwrap()
-                                    .insert(t.span, existing.def_id);
+                                lock_write(&self.def_ids).insert(t.span, existing.def_id);
                                 continue;
                             }
                         }
                         let id = self.next_id();
                         self.current_scope.define(name.to_string(), t.span, id);
-                        self.def_ids.write().unwrap().insert(t.span, id);
+                        lock_write(&self.def_ids).insert(t.span, id);
                     }
                 }
                 SyntaxElement::Node(sub) => {
@@ -495,11 +497,11 @@ impl Resolver {
                     None
                 };
                 if let Some(existing) = existing {
-                    self.def_ids.write().unwrap().insert(span, existing.def_id);
+                    lock_write(&self.def_ids).insert(span, existing.def_id);
                 } else {
                     let id = self.next_id();
                     self.current_scope.define(name.to_string(), span, id);
-                    self.def_ids.write().unwrap().insert(span, id);
+                    lock_write(&self.def_ids).insert(span, id);
                 }
             }
         } else if let Some(pat_node) = binding_node {
@@ -519,7 +521,7 @@ impl Resolver {
                         if let Some(name) = self.span_text(source, span) {
                             let id = self.next_id();
                             self.current_scope.define(name.to_string(), span, id);
-                            let mut map = self.def_ids.write().unwrap();
+                            let mut map = lock_write(&self.def_ids);
                             map.insert(span, id);
                             map.insert(node.span(), id);
                             found_kw = false; // reset to avoid matching subsequent idents
@@ -545,7 +547,7 @@ impl Resolver {
                         let id = self.next_id();
 
                         self.current_scope.define(name.to_string(), span, id);
-                        let mut map = self.def_ids.write().unwrap();
+                        let mut map = lock_write(&self.def_ids);
                         map.insert(span, id);
                         map.insert(node.span(), id);
                         return;
@@ -574,7 +576,7 @@ impl Resolver {
                     if let Some(name) = self.span_text(source, t.span) {
                         let id = self.next_id();
                         self.current_scope.define(name.to_string(), t.span, id);
-                        self.def_ids.write().unwrap().insert(t.span, id);
+                        lock_write(&self.def_ids).insert(t.span, id);
                         defined_name = true;
                     }
                 }
@@ -606,7 +608,7 @@ impl Resolver {
             let new_scope = Arc::new(Scope::new(Some(self.current_scope.clone())));
             self.current_scope
                 .define_module(name, span, id, new_scope.clone());
-            self.def_ids.write().unwrap().insert(span, id);
+            lock_write(&self.def_ids).insert(span, id);
 
             // Push scope
             let parent = self.current_scope.clone();
@@ -1134,6 +1136,6 @@ mod v0292_resolve_tests {
         .join();
         assert!(set.is_poisoned());
         remove_loading_module(&set, &p);
-        assert!(!set.read().unwrap_or_else(|e| e.into_inner()).contains(&p));
+        assert!(!lock_read(&set).contains(&p));
     }
 }

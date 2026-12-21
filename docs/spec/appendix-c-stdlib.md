@@ -1,27 +1,23 @@
 # Appendix C: Standard Library API (Normative)
 
-This appendix maps language-level standard library wards to v0.1 baseline guarantees.
+This appendix maps Izel's standard library modules to the current `std/` implementation and regression guarantees.
 
-Reference modules live under `library/std/` and are regression-checked by `crates/izel_std` tests.
-
-Coverage includes:
-- Core, collections, I/O+OS, concurrency, math/hash/codec, testing.
+Reference modules live under `std/` (32 `.iz` modules) and are regression-checked across `crates/izel_driver/tests/` and `crates/izel_codegen/`.
 
 ## Conformance Expectations
 
-- Declared standard modules MUST remain parseable and resolvable by toolchain front-end phases.
-- Regressions in required symbol surfaces SHOULD be guarded by automated tests.
+- Declared standard modules under `std/` MUST remain parseable, resolvable, and compilable by `izelc`.
+- Regressions in runtime-backed standard library surfaces (`io`, `fs`, `net`, `http`, `collections`, `sync`, `thread`, `process`) MUST be guarded by automated integration tests.
 
-## Baseline Module Groups
+## Standard Library Module Groups (`std/*.iz`)
 
-- Core: `prim`, `ops`, `cmp`, `iter`, `option`, `result`, `fmt`, `mem`, `ptr`, `slice`, `str`,
-  `range`, `marker`.
-- System: `io`, `fs`, `path`, `env`, `os`, `ffi`.
-- Concurrency: `thread`, `sync`, `atomic`, `chan`, `async`.
-- Data and codec: `collections`, `hash`, `crypt`, `codec`, `json`.
-- Testing: `test`, `bench`, `mock`.
+- **Core & Text:** `str`, `bytes`, `bits`, `math`, `mem`, `collections`, `rand`, `uuid`.
+- **System & Runtime:** `io`, `fs`, `path`, `env`, `args`, `process`, `time`, `datetime`, `tui`.
+- **Concurrency:** `thread`, `sync`.
+- **Networking & Web:** `net`, `http`, `ip`, `url`.
+- **Data, Encoding & Parsing:** `json`, `toml`, `csv`, `base64`, `glob`, `regex`, `semver`.
+- **Hashing & Crypto:** `hash`, `crypto`.
 
 ## Evolution Policy
 
-New modules MAY be added in minor revisions. Removal or incompatible renaming of baseline modules
-requires edition-level migration strategy.
+New modules MAY be added in minor revisions. Removal or incompatible renaming of existing `std/*.iz` modules requires a documented migration path in `CHANGELOG.md`.

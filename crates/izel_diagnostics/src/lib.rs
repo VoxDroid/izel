@@ -394,35 +394,40 @@ pub fn apply_fixit(source: &str, fixit: &Fixit) -> String {
 }
 
 pub fn error(msg: impl Into<String>) -> Diagnostic {
-    Diagnostic::error().with_message(msg)
+    Diagnostic::error().with_message(msg.into())
 }
 
 pub fn error_with_code(code: impl Into<String>, msg: impl Into<String>) -> Diagnostic {
-    Diagnostic::error().with_code(code).with_message(msg)
+    Diagnostic::error()
+        .with_code(code.into())
+        .with_message(msg.into())
 }
 
 pub fn warning(msg: impl Into<String>) -> Diagnostic {
-    Diagnostic::warning().with_message(msg)
+    Diagnostic::warning().with_message(msg.into())
 }
 
 pub fn warning_with_code(code: impl Into<String>, msg: impl Into<String>) -> Diagnostic {
-    Diagnostic::warning().with_code(code).with_message(msg)
+    Diagnostic::warning()
+        .with_code(code.into())
+        .with_message(msg.into())
 }
 
 pub fn note(msg: impl Into<String>) -> Diagnostic {
-    Diagnostic::note().with_message(msg)
+    Diagnostic::note().with_message(msg.into())
 }
 
 pub fn help(msg: impl Into<String>) -> Diagnostic {
-    Diagnostic::help().with_message(msg)
+    Diagnostic::help().with_message(msg.into())
 }
 
 pub fn primary_label(span: Span, msg: impl Into<String>) -> Label {
-    Label::primary(span.source_id, span.lo.0 as usize..span.hi.0 as usize).with_message(msg)
+    Label::primary(span.source_id, span.lo.0 as usize..span.hi.0 as usize).with_message(msg.into())
 }
 
 pub fn secondary_label(span: Span, msg: impl Into<String>) -> Label {
-    Label::secondary(span.source_id, span.lo.0 as usize..span.hi.0 as usize).with_message(msg)
+    Label::secondary(span.source_id, span.lo.0 as usize..span.hi.0 as usize)
+        .with_message(msg.into())
 }
 
 /// Render a diagnostic to a plain UTF-8 string (suitable for LSP, WASM playground, and tests).
@@ -432,7 +437,7 @@ pub fn render_to_string(source_map: &izel_span::SourceMap, diagnostic: &Diagnost
 
     let mut buffer = Buffer::no_color();
     let config = term::Config::default();
-    if let Err(err) = term::emit(&mut buffer, &config, source_map, diagnostic) {
+    if let Err(err) = term::emit_to_write_style(&mut buffer, &config, source_map, diagnostic) {
         return format!("failed to render diagnostic: {err}");
     }
     String::from_utf8_lossy(buffer.as_slice()).into_owned()
@@ -446,7 +451,7 @@ pub fn emit(source_map: &izel_span::SourceMap, diagnostic: &Diagnostic) {
     let config = term::Config::default();
     let mut lock = writer.lock();
 
-    if let Err(err) = term::emit(&mut lock, &config, source_map, diagnostic) {
+    if let Err(err) = term::emit_to_write_style(&mut lock, &config, source_map, diagnostic) {
         eprintln!("failed to emit diagnostic: {err}");
     }
 }

@@ -3,6 +3,8 @@ const Module = require('module');
 
 const fakeTerminals = [];
 const createdTerminals = [];
+const warnings = [];
+const registeredCommands = {};
 
 const fakeVscode = {
     env: { shell: '/bin/bash' },
@@ -20,11 +22,16 @@ const fakeVscode = {
             fakeTerminals.push(t);
             return t;
         },
-        showWarningMessage: () => {},
+        showWarningMessage: (msg) => {
+            warnings.push(msg);
+        },
         activeTextEditor: null,
     },
     commands: {
-        registerCommand: () => ({ dispose: () => {} }),
+        registerCommand: (id, cb) => {
+            registeredCommands[id] = cb;
+            return { dispose: () => {} };
+        },
     },
 };
 
@@ -37,12 +44,16 @@ Module._load = function (request, parent, isMain) {
 };
 
 const ext = require('../extension');
+assert.strictEqual(warnings.length, 0);
 
 assert.strictEqual(ext.detectShellKind('linux', '/bin/bash'), 'posix');
 assert.strictEqual(ext.detectShellKind('win32', 'C:\\Windows\\System32\\cmd.exe'), 'cmd');
 assert.strictEqual(ext.detectShellKind('win32', 'C:\\Program Files\\Git\\bin\\bash.exe'), 'posix');
 assert.strictEqual(ext.detectShellKind('win32', 'C:\\Windows\\System32\\wsl.exe'), 'posix');
 assert.strictEqual(ext.detectShellKind('win32', 'C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe'), 'powershell');
+
+assert.strictEqual(ext.toWslPath('C:\\Users\\Vox\\main.iz'), '/mnt/c/Users/Vox/main.iz');
+assert.strictEqual(ext.toWslPath('/already/posix.iz'), '/already/posix.iz');
 
 assert.strictEqual(
     ext.buildTerminalCommand("izelc", ["a b.iz", "--run"], "linux", "/bin/bash"),
@@ -57,15 +68,42 @@ assert.strictEqual(
     "& 'izelc' 'a''b.iz' '--run'"
 );
 assert.strictEqual(
-    ext.buildTerminalCommand("izelc", ["a b.iz", "--run"], "win32", "C:\\Program Files\\Git\\bin\\bash.exe"),
-    "'izelc' 'a b.iz' '--run'"
+    ext.buildTerminalCommand("izelc", ["C:\\Users\\Vox\\main.iz", "--run"], "win32", "C:\\Windows\\System32\\wsl.exe"),
+    "'izelc' '/mnt/c/Users/Vox/main.iz' '--run'"
 );
 
-// Exited terminal must not be reused
 fakeTerminals.push({ name: 'Izel Run', exitStatus: { code: 0 } });
 const fresh = ext.getOrCreateTerminal('Izel Run');
 assert.strictEqual(createdTerminals.length, 1);
 assert.strictEqual(ext.getOrCreateTerminal('Izel Run'), fresh);
 assert.strictEqual(createdTerminals.length, 1);
 
-console.log('vscode-izel extension tests passed');
+assert.strictEqual(ext.validateRunnableDocument(null, 'running'), false);
+assert.strictEqual(
+    ext.validateRunnableDocument({ document: { languageId: 'rust', isUntitled: false, isDirty: false } }, 'running'),
+    false
+);
+assert.strictEqual(
+    ext.validateRunnableDocument({ document: { languageId: 'izel', isUntitled: true, isDirty: false } }, 'running'),
+    false
+);
+assert.strictEqual(
+    ext.validateRunnableDocument({ document: { languageId: 'izel', isUntitled: false, isDirty: true } }, 'running'),
+    false
+);
+assert.strictEqual(
+    ext.validateRunnableDocument({ document: { languageId: 'izel', isUntitled: false, isDirty: false } }, 'running'),
+    true
+);
+
+const ctx = { subscriptions: [] };
+ext.activate(ctx);
+assert.ok(registeredCommands['izel.restartLsp']);
+assert.ok(registeredCommands['izel.runFile']);
+assert.ok(registeredCommands['izel.testFile']);
+assert.ok(registeredCommands['izel.openRepl']);
+Promise.all([ext.restartLanguageClient(), ext.restartLanguageClient()]).then(() => {
+    return ext.deactivate();
+}).then(() => {
+    console.log('vscode-izel extension tests passed');
+});

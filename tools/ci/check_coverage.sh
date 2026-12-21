@@ -12,7 +12,11 @@ while [[ $# -gt 0 ]]; do
             shift
             ;;
         --min-lines)
-            MIN_LINES="${2:-}"
+            if [[ $# -lt 2 || -z "${2:-}" || "${2:-}" == -* ]]; then
+                echo "[error] --min-lines requires a numeric percentage value." >&2
+                exit 2
+            fi
+            MIN_LINES="$2"
             shift 2
             ;;
         *)

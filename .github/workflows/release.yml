@@ -35,7 +35,7 @@ jobs:
     timeout-minutes: 30
     steps:
       - name: Checkout
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
 
       - name: Install LLVM 17 (Linux)
         if: runner.os == 'Linux'
@@ -132,7 +132,7 @@ jobs:
           Copy-Item "README.md", "CHANGELOG.md", "LICENSE" "dist\$stage\"
           Compress-Archive -Path "dist\$stage" -DestinationPath "dist\$stage.zip" -Force
           $hash = (Get-FileHash "dist\$stage.zip" -Algorithm SHA256).Hash.ToLower()
-          "$hash  $stage.zip" | Out-File -FilePath "dist\$stage.zip.sha256" -Encoding ascii
+          [System.IO.File]::WriteAllText((Join-Path (Get-Location) "dist\$stage.zip.sha256"), "$hash  $stage.zip`n", [System.Text.Encoding]::ASCII)
           $smoke = Join-Path $env:TEMP "izel-release-smoke"
           if (Test-Path $smoke) { Remove-Item -Recurse -Force $smoke }
           Expand-Archive -Path "dist\$stage.zip" -DestinationPath $smoke -Force
@@ -143,7 +143,7 @@ jobs:
           Remove-Item -Recurse -Force $smoke
 
       - name: Upload packaged release artifact
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: izel-${{ matrix.target }}
           path: |
@@ -162,7 +162,7 @@ jobs:
     timeout-minutes: 10
     steps:
       - name: Download all release artifacts
-        uses: actions/download-artifact@v4
+        uses: actions/download-artifact@v8
         with:
           path: release-assets
           merge-multiple: true
