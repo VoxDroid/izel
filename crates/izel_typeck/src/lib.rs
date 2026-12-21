@@ -9921,5 +9921,45 @@ forge main() -> i32 {
         assert!(tc_rev.diagnostics.iter().any(|d| d
             .message
             .contains("decode return type does not match encode parameter type")));
+
+        // Reverse dual symmetry check with non-Cascade/non-Optional decode return type
+        let mut tc_plain = TypeChecker::new();
+        let mut d_plain = mk_forge_decl("decode");
+        d_plain.params = vec![ast::Param {
+            name: "raw".to_string(),
+            ty: ast::Type::Prim("str".to_string()),
+            default_value: None,
+            is_variadic: false,
+            span,
+        }];
+        d_plain.ret_type = ast::Type::Prim("i32".to_string());
+        d_plain.body = Some(ast::Block {
+            stmts: vec![],
+            expr: None,
+            span,
+        });
+        let mut e_plain = mk_forge_decl("encode");
+        e_plain.params = vec![ast::Param {
+            name: "v".to_string(),
+            ty: ast::Type::Prim("i32".to_string()),
+            default_value: None,
+            is_variadic: false,
+            span,
+        }];
+        e_plain.ret_type = ast::Type::Prim("str".to_string());
+        e_plain.body = Some(ast::Block {
+            stmts: vec![],
+            expr: None,
+            span,
+        });
+        tc_plain.verify_dual(&ast::Dual {
+            name: "PlainMatch".to_string(),
+            visibility: ast::Visibility::Open,
+            generic_params: vec![],
+            items: vec![ast::Item::Forge(e_plain), ast::Item::Forge(d_plain)],
+            attributes: vec![],
+            span,
+        });
+        assert!(tc_plain.diagnostics.is_empty());
     }
 }
