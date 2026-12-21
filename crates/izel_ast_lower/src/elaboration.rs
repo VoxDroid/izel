@@ -603,7 +603,7 @@ mod tests {
 
     #[test]
     fn generate_roundtrip_test_falls_back_to_shape_name_when_encode_has_no_params() {
-        let span = Span::new(BytePos(0), BytePos(0));
+        let span = izel_span::Span::dummy();
         let empty_encode = ast::Forge {
             name: "encode".to_string(),
             name_span: span,

@@ -15477,20 +15477,24 @@ mod tests {
     fn collect_shapes_from_items_indexes_scroll_variants_and_field_types() {
         let mut shapes = HashSet::new();
         let mut fields = HashMap::new();
+        let span = izel_span::Span::dummy();
         let items = vec![
             izel_hir::HirItem::Shape(izel_hir::HirShape {
                 name: "Pt".into(),
                 def_id: izel_hir::DefId(1),
                 fields: vec!["x".into()],
                 field_types: vec![("x".into(), Type::Prim(PrimType::I32))],
+                span,
             }),
             izel_hir::HirItem::Scroll(izel_hir::HirScroll {
                 name: "Color".into(),
                 def_id: izel_hir::DefId(2),
                 variants: vec![izel_hir::HirVariant {
                     name: "Red".into(),
-                    payload_types: vec![],
+                    fields: vec![],
+                    span,
                 }],
+                span,
             }),
         ];
         Codegen::collect_shapes_from_items(&items, &mut shapes, &mut fields);
