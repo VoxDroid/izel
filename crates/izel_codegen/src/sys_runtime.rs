@@ -28,9 +28,16 @@ thread_local! {
 
 #[cfg(test)]
 fn take_forced_sys_err(code: u8) -> Option<std::io::Error> {
-    if FORCE_SYS_RT_FAIL.with(|c| c.get() == code) {
+    let cur = FORCE_SYS_RT_FAIL.with(|c| c.get());
+    if cur == code {
         FORCE_SYS_RT_FAIL.with(|c| c.set(0));
         Some(std::io::Error::other("forced sys_runtime test error"))
+    } else if code == 2 && cur == 4 {
+        FORCE_SYS_RT_FAIL.with(|c| c.set(0));
+        Some(std::io::Error::new(
+            std::io::ErrorKind::Interrupted,
+            "forced eintr",
+        ))
     } else {
         None
     }
@@ -172,14 +179,20 @@ fn is_safe_remove_dir_target(p: &str) -> bool {
     {
         return false;
     }
-    // Walk every prefix component to reject symlinked parents as well as symlinked leaves
+    // Walk prefix components beyond OS temp/cwd roots to reject symlinked parents and leaves
     let no_trail = p.trim_end_matches(['/', '\\']);
+    let temp_dir = std::env::temp_dir();
+    let cwd = std::env::current_dir().ok();
     let mut prefix = std::path::PathBuf::new();
     for comp in Path::new(no_trail).components() {
         prefix.push(comp);
-        if let Ok(meta) = std::fs::symlink_metadata(&prefix) {
-            if meta.file_type().is_symlink() {
-                return false;
+        let is_os_prefix =
+            temp_dir.starts_with(&prefix) || cwd.as_ref().is_some_and(|c| c.starts_with(&prefix));
+        if !is_os_prefix {
+            if let Ok(meta) = std::fs::symlink_metadata(&prefix) {
+                if meta.file_type().is_symlink() {
+                    return false;
+                }
             }
         }
     }
@@ -448,25 +461,31 @@ pub extern "C" fn izel_net_tcp_accept(handle: i32, timeout_ms: i32) -> i32 {
             let accept_res = listener.accept();
             match accept_res {
                 Ok((stream, _)) => break Ok(stream),
-                Err(err) if err.kind() == std::io::ErrorKind::WouldBlock => {
+                Err(err)
+                    if err.kind() == std::io::ErrorKind::WouldBlock
+                        || err.kind() == std::io::ErrorKind::Interrupted =>
+                {
                     if Instant::now() >= deadline {
                         break Err(std::io::Error::new(
                             std::io::ErrorKind::TimedOut,
                             "tcp accept timed out",
                         ));
                     }
-                    std::thread::sleep(Duration::from_millis(2));
+                    if err.kind() == std::io::ErrorKind::WouldBlock {
+                        std::thread::sleep(Duration::from_millis(2));
+                    }
                 }
                 Err(err) => break Err(err),
             }
         };
         let _ = listener.set_nonblocking(false);
+        drop(listener);
         res
     } else {
-        listener.accept().map(|(s, _)| s)
+        let cloned = listener.try_clone();
+        drop(listener);
+        cloned.and_then(|l| l.accept().map(|(s, _)| s))
     };
-
-    drop(listener);
     match accepted {
         Ok(stream) => {
             let _ = stream.set_nonblocking(false);
@@ -2459,5 +2478,28 @@ mod v0292_sys_runtime_tests {
             &through_symlink.to_string_lossy()
         ));
         let _ = std::fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn tcp_blocking_accept_does_not_deadlock_local_port_and_retries_eintr() {
+        let addr = std::ffi::CString::new("127.0.0.1:0").unwrap();
+        let listener = izel_net_tcp_listen(addr.as_ptr());
+        assert!(listener > 0);
+
+        // 1. Timed accept retries ErrorKind::Interrupted (EINTR) before timing out
+        FORCE_SYS_RT_FAIL.with(|c| c.set(4));
+        assert_eq!(izel_net_tcp_accept(listener, 15), -1);
+
+        // 2. Blocking accept (timeout_ms == 0) releases mutex so local_port does not deadlock
+        let accept_thread = std::thread::spawn(move || izel_net_tcp_accept(listener, 0));
+        std::thread::sleep(std::time::Duration::from_millis(15));
+        let port = izel_net_tcp_local_port(listener);
+        assert!(port > 0);
+        let client = std::net::TcpStream::connect(("127.0.0.1", port as u16)).unwrap();
+        let accepted = accept_thread.join().unwrap();
+        assert!(accepted > 0);
+        drop(client);
+        assert_eq!(izel_net_tcp_close(accepted), 0);
+        assert_eq!(izel_net_tcp_close(listener), 0);
     }
 }

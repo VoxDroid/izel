@@ -2,7 +2,7 @@
 # Izel Programming Language one-line installer (Linux x86_64/aarch64, macOS aarch64)
 # Usage:
 #   curl -fsSL https://raw.githubusercontent.com/VoxDroid/izel/main/install.sh | bash
-#   curl -fsSL https://raw.githubusercontent.com/VoxDroid/izel/main/install.sh | bash -s -- --version v0.48.0
+#   curl -fsSL https://raw.githubusercontent.com/VoxDroid/izel/main/install.sh | bash -s -- --version v0.49.0
 
 set -euo pipefail
 
@@ -82,8 +82,8 @@ resolve_latest_version() {
     tag="$(curl -fsSL -H 'Accept: application/vnd.github+json' "$api_url" \
         | sed -n 's/.*"tag_name"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p' \
         | head -n 1)"
-    if [[ -z "$tag" ]]; then
-        echo "[error] Could not resolve latest release tag from ${api_url}" >&2
+    if [[ -z "$tag" || ! "$tag" =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z-]+(\.[0-9A-Za-z-]+)*)?$ ]]; then
+        echo "[error] Could not resolve valid release tag from ${api_url}" >&2
         exit 1
     fi
     echo "$tag"
@@ -93,9 +93,12 @@ if [[ -z "${INSTALL_DIR//[[:space:]]/}" ]]; then
     echo "[error] Install directory cannot be empty" >&2
     exit 2
 fi
-if [[ -n "$VERSION" && "$VERSION" != "latest" && ! "$VERSION" =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z-]+(\.[0-9A-Za-z-]+)*)?$ ]]; then
-    echo "[error] Invalid --version value: '${VERSION}'. Expected e.g. v0.48.0 or latest." >&2
-    exit 2
+if [[ -n "$VERSION" && "$VERSION" != "latest" ]]; then
+    if [[ ! "$VERSION" =~ ^[vV]?[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z-]+(\.[0-9A-Za-z-]+)*)?$ ]]; then
+        echo "[error] Invalid --version value: '${VERSION}'. Expected e.g. v0.49.0 or latest." >&2
+        exit 2
+    fi
+    VERSION="v${VERSION#[vV]}"
 fi
 
 TARGET="$(detect_target)"

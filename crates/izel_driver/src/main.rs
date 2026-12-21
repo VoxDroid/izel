@@ -504,16 +504,10 @@ fn main() -> Result<()> {
         for diag in &typeck.diagnostics {
             let code = izel_diagnostics::resolved_code(diag);
             if json_mode {
-                let escaped = diag
-                    .message
-                    .replace('\\', "\\\\")
-                    .replace('"', "\\\"")
-                    .replace('\n', "\\n")
-                    .replace('\r', "\\r")
-                    .replace('\t', "\\t");
                 eprintln!(
                     "{{\"severity\":\"error\",\"code\":\"{}\",\"message\":\"{}\"}}",
-                    code, escaped
+                    escape_json_str(code),
+                    escape_json_str(&diag.message)
                 );
             } else {
                 let tagged = diag.clone().with_code(code);
@@ -998,6 +992,25 @@ fn print_cst(element: &izel_parser::cst::SyntaxElement, indent: usize) {
     print!("{}", out);
 }
 
+fn escape_json_str(s: &str) -> String {
+    let mut out = String::with_capacity(s.len());
+    for c in s.chars() {
+        match c {
+            '\\' => out.push_str("\\\\"),
+            '"' => out.push_str("\\\""),
+            '\n' => out.push_str("\\n"),
+            '\r' => out.push_str("\\r"),
+            '\t' => out.push_str("\\t"),
+            c if (c as u32) < 0x20 => {
+                use std::fmt::Write as _;
+                let _ = write!(out, "\\u{:04x}", c as u32);
+            }
+            c => out.push(c),
+        }
+    }
+    out
+}
+
 #[cfg(test)]
 thread_local! {
     static FORCE_DRV_PERM_FAIL: std::cell::Cell<u8> = const { std::cell::Cell::new(0) };
@@ -1351,6 +1364,11 @@ mod tests {
         let bad_cache = izel_query::IncrementalCache::new(bad_root);
         let bad_state = Some((bad_cache, "0123456789abcdef".to_string(), "mir"));
         store_incremental_bytes(&bad_state, b"hello");
+
+        assert_eq!(
+            super::escape_json_str("a\\b\"c\nd\re\tf\x00\x1fg"),
+            r#"a\\b\"c\nd\re\tf\u0000\u001fg"#
+        );
 
         let _ = std::fs::remove_dir_all(&dir);
     }

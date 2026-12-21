@@ -459,6 +459,49 @@ impl BorrowChecker {
         Some((current.clone(), depth))
     }
 
+    fn update_ref_sources(
+        ref_sources: &mut FxHashMap<Local, FxHashSet<Local>>,
+        place: Local,
+        rvalue: &Rvalue,
+    ) {
+        match rvalue {
+            Rvalue::Ref(borrowed_local, _) => {
+                let mut srcs = FxHashSet::default();
+                srcs.insert(*borrowed_local);
+                if let Some(transitive) = ref_sources.get(borrowed_local) {
+                    srcs.extend(transitive.iter().copied());
+                }
+                ref_sources.insert(place, srcs);
+            }
+            Rvalue::Use(Operand::Move(src) | Operand::Copy(src))
+            | Rvalue::Unary(_, Operand::Move(src) | Operand::Copy(src)) => {
+                if let Some(targets) = ref_sources.get(src).cloned() {
+                    ref_sources.insert(place, targets);
+                } else {
+                    ref_sources.remove(&place);
+                }
+            }
+            Rvalue::Binary(_, lhs, rhs) => {
+                let mut merged = FxHashSet::default();
+                for op in [lhs, rhs] {
+                    if let Operand::Move(src) | Operand::Copy(src) = op {
+                        if let Some(targets) = ref_sources.get(src) {
+                            merged.extend(targets.iter().copied());
+                        }
+                    }
+                }
+                if merged.is_empty() {
+                    ref_sources.remove(&place);
+                } else {
+                    ref_sources.insert(place, merged);
+                }
+            }
+            _ => {
+                ref_sources.remove(&place);
+            }
+        }
+    }
+
     #[allow(clippy::type_complexity)]
     fn compute_zone_and_ref_flow(
         mir: &MirBody,
@@ -478,9 +521,12 @@ impl BorrowChecker {
             FxHashMap<Local, FxHashSet<Local>>,
         > = FxHashMap::default();
 
+        let max_iters = order.len().saturating_mul(4).max(16);
+        let mut iters = 0usize;
         let mut changed = true;
-        while changed {
+        while changed && iters < max_iters {
             changed = false;
+            iters += 1;
             for &node in order {
                 let (mut active_zones, mut zone_allocations, mut ref_sources) =
                     Self::merge_zone_and_ref_inputs(
@@ -502,23 +548,7 @@ impl BorrowChecker {
                             }
                         }
                         Instruction::Assign(place, rvalue) => {
-                            match rvalue {
-                                Rvalue::Ref(borrowed_local, _) => {
-                                    let mut srcs = FxHashSet::default();
-                                    srcs.insert(*borrowed_local);
-                                    ref_sources.insert(*place, srcs);
-                                }
-                                Rvalue::Use(Operand::Move(src) | Operand::Copy(src)) => {
-                                    if let Some(targets) = ref_sources.get(src).cloned() {
-                                        ref_sources.insert(*place, targets);
-                                    } else {
-                                        ref_sources.remove(place);
-                                    }
-                                }
-                                _ => {
-                                    ref_sources.remove(place);
-                                }
-                            }
+                            Self::update_ref_sources(&mut ref_sources, *place, rvalue);
                             if let Some(zone_key) = Self::current_zone_key(&active_zones) {
                                 if let Some(local_decl) = mir.locals.get(place.0) {
                                     if let Type::Pointer(..) | Type::Adt(..) = &local_decl.ty {
@@ -747,23 +777,7 @@ impl BorrowChecker {
                             }
                         }
                         initialized.insert(*place);
-                        match rvalue {
-                            Rvalue::Ref(borrowed_local, _) => {
-                                let mut srcs = FxHashSet::default();
-                                srcs.insert(*borrowed_local);
-                                ref_sources.insert(*place, srcs);
-                            }
-                            Rvalue::Use(Operand::Move(src) | Operand::Copy(src)) => {
-                                if let Some(targets) = ref_sources.get(src).cloned() {
-                                    ref_sources.insert(*place, targets);
-                                } else {
-                                    ref_sources.remove(place);
-                                }
-                            }
-                            _ => {
-                                ref_sources.remove(place);
-                            }
-                        }
+                        Self::update_ref_sources(&mut ref_sources, *place, rvalue);
 
                         // If allocating a new object dynamically (e.g., calling an allocator) and we are inside a zone,
                         // we tag this local as zone-allocated.
@@ -874,9 +888,6 @@ impl BorrowChecker {
                             Some(inst_idx),
                         );
                     }
-                    Instruction::Phi(dest, incoming) if incoming.is_empty() => {
-                        ref_sources.remove(dest);
-                    }
                     Instruction::Phi(dest, incoming) => {
                         if let Some(borrows) = active_borrows.get(dest) {
                             if borrows
@@ -908,13 +919,14 @@ impl BorrowChecker {
                         } else {
                             ref_sources.insert(*dest, merged);
                         }
-                        if incoming
-                            .iter()
-                            .all(|(pred, src)| init_out.get(pred).is_some_and(|s| s.contains(src)))
-                        {
-                            initialized.insert(*dest);
-                        } else {
-                            initialized.remove(dest);
+                        if !incoming.is_empty() {
+                            if incoming.iter().all(|(pred, src)| {
+                                init_out.get(pred).is_some_and(|s| s.contains(src))
+                            }) {
+                                initialized.insert(*dest);
+                            } else {
+                                initialized.remove(dest);
+                            }
                         }
                     }
                     _ => {}
@@ -3182,6 +3194,98 @@ mod tests {
         assert!(
             !errs.iter().any(|e| e.contains("tide_spawn")),
             "empty Phi should clear ref_sources so r_phi does not trigger tide_spawn escape: {errs:?}"
+        );
+    }
+
+    #[test]
+    fn borrow_unbalanced_zone_loop_transitive_refs_and_empty_phi_borrow() {
+        use izel_mir::{BinOp, Constant, UnOp};
+
+        // 1. Unbalanced ZoneEnter in a CFG self-loop terminates cleanly via max_iters bound
+        let mut loop_mir = MirBody::new();
+        let bb_loop = loop_mir.entry;
+        loop_mir.blocks[bb_loop]
+            .instructions
+            .push(Instruction::ZoneEnter("z".into()));
+        loop_mir.blocks[bb_loop].terminator = Some(Terminator::Goto(bb_loop));
+        loop_mir
+            .blocks
+            .add_edge(bb_loop, bb_loop, izel_mir::ControlFlow::Unconditional);
+        let mut bc_loop = BorrowChecker::new();
+        assert!(bc_loop.check(&loop_mir).is_ok());
+
+        // 2. Transitive Ref, Unary, and Binary preserve ref_sources; empty Phi checks live borrow
+        let mut mir = MirBody::new();
+        let i32_ty = Type::Prim(izel_typeck::type_system::PrimType::I32);
+        let ptr_ty = Type::Pointer(
+            Box::new(i32_ty.clone()),
+            false,
+            izel_typeck::type_system::Lifetime::Static,
+        );
+        let mut add_local = |name: &str, ty: Type| {
+            let l = Local(mir.locals.len());
+            mir.locals.push(izel_mir::LocalData {
+                name: name.to_string(),
+                ty,
+            });
+            l
+        };
+        let p_zone = add_local("p_zone", ptr_ty);
+        let r1 = add_local("r1", i32_ty.clone());
+        let r2 = add_local("r2", i32_ty.clone());
+        let r_un = add_local("r_un", i32_ty.clone());
+        let r_bin = add_local("r_bin", i32_ty.clone());
+        let r_bin_const = add_local("r_bin_const", i32_ty.clone());
+        let r_un_plain = add_local("r_un_plain", i32_ty.clone());
+        let plain = add_local("plain", i32_ty.clone());
+        let borrowed = add_local("borrowed", i32_ty.clone());
+        let b_ref = add_local("b_ref", i32_ty.clone());
+        let sink = add_local("sink", i32_ty);
+
+        let bb0 = mir.entry;
+        mir.blocks[bb0].instructions.extend([
+            Instruction::Assign(plain, Rvalue::Use(Operand::Constant(Constant::Int(1)))),
+            Instruction::Assign(borrowed, Rvalue::Use(Operand::Constant(Constant::Int(2)))),
+            Instruction::Assign(b_ref, Rvalue::Ref(borrowed, false)),
+            Instruction::Phi(borrowed, vec![]),
+            Instruction::Assign(sink, Rvalue::Use(Operand::Copy(b_ref))),
+            Instruction::ZoneEnter("z".into()),
+            Instruction::Assign(p_zone, Rvalue::Use(Operand::Constant(Constant::Int(0)))),
+            Instruction::Assign(r1, Rvalue::Ref(p_zone, false)),
+            Instruction::Assign(r2, Rvalue::Ref(r1, false)),
+            Instruction::Assign(r_un, Rvalue::Unary(UnOp::Neg, Operand::Copy(r2))),
+            Instruction::Assign(r_un_plain, Rvalue::Unary(UnOp::Neg, Operand::Copy(plain))),
+            Instruction::Assign(
+                r_bin,
+                Rvalue::Binary(
+                    BinOp::Add,
+                    Operand::Copy(r_un),
+                    Operand::Constant(Constant::Int(1)),
+                ),
+            ),
+            Instruction::Assign(
+                r_bin_const,
+                Rvalue::Binary(
+                    BinOp::Add,
+                    Operand::Constant(Constant::Int(1)),
+                    Operand::Copy(plain),
+                ),
+            ),
+            Instruction::Call(None, "tide_spawn".into(), vec![Operand::Copy(r_bin)]),
+            Instruction::ZoneExit("z".into()),
+        ]);
+        mir.blocks[bb0].terminator = Some(Terminator::Return(None));
+
+        let mut bc = BorrowChecker::new();
+        let errs = bc.check(&mir).unwrap_err();
+        assert!(
+            errs.iter().any(|e| e.contains("Cannot assign to borrowed")),
+            "expected empty Phi live-borrow error, got: {errs:?}"
+        );
+        assert!(
+            errs.iter()
+                .any(|e| e.contains("tide_spawn") && e.contains("zone 'z'")),
+            "expected transitive Ref/Unary/Binary zone escape error, got: {errs:?}"
         );
     }
 }

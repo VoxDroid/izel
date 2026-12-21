@@ -60,8 +60,12 @@ detect_llvm_prefix() {
     local candidate
     for candidate in "${candidates[@]}"; do
         if [[ -n "${candidate}" && -x "${candidate}/bin/llvm-config" ]]; then
-            echo "${candidate}"
-            return 0
+            local ver
+            ver="$("${candidate}/bin/llvm-config" --version 2>/dev/null || true)"
+            if [[ "${ver}" == 17.* ]]; then
+                echo "${candidate}"
+                return 0
+            fi
         fi
     done
 
@@ -108,11 +112,16 @@ check_tool_version() {
     got="$(extract_first_version "$raw")"
 
     if [[ -z "$got" ]]; then
-        echo "[warn] ${label}: could not parse version from '$raw'"
+        echo "[fail] ${label}: could not parse version from '$raw'"
+        failures=$((failures + 1))
         return
     fi
 
-    if version_ge "$got" "$min"; then
+    local major_pin="${4:-}"
+    if [[ -n "$major_pin" && "${got%%.*}" != "$major_pin" ]]; then
+        echo "[mismatch] ${label} ${got} (expected major ${major_pin}.x)"
+        failures=$((failures + 1))
+    elif version_ge "$got" "$min"; then
         echo "[ok] ${label} ${got} (>= ${min})"
     else
         echo "[low] ${label} ${got} (< ${min})"
@@ -161,7 +170,7 @@ if [[ -n "${llvm_prefix}" ]]; then
 fi
 
 echo "== Izel System Dependency Check =="
-check_tool_version "LLVM" "${llvm_config_cmd}" "17.0"
+check_tool_version "LLVM" "${llvm_config_cmd}" "17.0" "17"
 check_tool_version "lld" "${lld_cmd}" "17.0"
 check_tool_version "clang" "clang" "17.0"
 check_tool_version "cmake" "cmake" "3.20"

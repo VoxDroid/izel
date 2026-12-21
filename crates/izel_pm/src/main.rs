@@ -1567,7 +1567,12 @@ fn audit_izel_project(cwd: &Path) -> Result<(), String> {
         Ok(lock_raw) => {
             let parsed_lock = izel_pm::lockfile::parse_lockfile(&lock_raw)?;
             let cache = project_cache_dir(cwd);
-            izel_pm::lockfile::verify_project_lockfile(cwd, cache.as_deref(), true)?;
+            izel_pm::lockfile::verify_project_lockfile_with_content(
+                cwd,
+                &lock_raw,
+                cache.as_deref(),
+                true,
+            )?;
             for pkg in parsed_lock.packages {
                 locked_versions
                     .entry(pkg.name)

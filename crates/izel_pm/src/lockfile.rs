@@ -370,7 +370,6 @@ pub fn verify_project_lockfile(
     cache_dir: Option<&Path>,
     require_lockfile: bool,
 ) -> Result<LockfileVerificationReport, String> {
-    let manifest_path = project_root.join("Izel.toml");
     let lock_path = project_root.join("Izel.lock");
     let lock_content = match fs::read_to_string(&lock_path) {
         Ok(content) => content,
@@ -392,16 +391,7 @@ pub fn verify_project_lockfile(
         Err(err) => return Err(format!("failed to read Izel.lock: {}", err)),
     };
 
-    let manifest_raw = fs::read_to_string(&manifest_path)
-        .map_err(|e| format!("failed to read Izel.toml: {}", e))?;
-    let manifest = crate::parse_manifest(&manifest_raw)?;
-    verify_project_lockfile_content(
-        project_root,
-        &manifest,
-        &lock_content,
-        cache_dir,
-        require_lockfile,
-    )
+    verify_project_lockfile_with_content(project_root, &lock_content, cache_dir, require_lockfile)
 }
 
 pub fn verify_project_lockfile_with_manifest(
@@ -417,6 +407,25 @@ pub fn verify_project_lockfile_with_manifest(
         project_root,
         manifest,
         &lock_content,
+        cache_dir,
+        require_lockfile,
+    )
+}
+
+pub fn verify_project_lockfile_with_content(
+    project_root: &Path,
+    lock_content: &str,
+    cache_dir: Option<&Path>,
+    require_lockfile: bool,
+) -> Result<LockfileVerificationReport, String> {
+    let manifest_path = project_root.join("Izel.toml");
+    let manifest_raw = fs::read_to_string(&manifest_path)
+        .map_err(|e| format!("failed to read Izel.toml: {}", e))?;
+    let manifest = crate::parse_manifest(&manifest_raw)?;
+    verify_project_lockfile_content(
+        project_root,
+        &manifest,
+        lock_content,
         cache_dir,
         require_lockfile,
     )

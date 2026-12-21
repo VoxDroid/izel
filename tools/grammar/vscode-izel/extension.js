@@ -78,9 +78,9 @@ function shellQuote(arg, platform = process.platform, shellPath = vscode.env.she
     if (kind === 'cmd') {
         const escaped = str
             .replace(/(\\*)"/g, '$1$1""')
-            .replace(/(\\+)$/, '$1$1')
-            .replace(/%/g, '"^%"')
-            .replace(/!/g, '"^!"');
+            .replace(/(\\*)%/g, '$1$1"^%"')
+            .replace(/(\\*)!/g, '$1$1"^!"')
+            .replace(/(\\+)$/, '$1$1');
         return `"${escaped}"`;
     }
     if (kind === 'powershell') {

@@ -1,10 +1,10 @@
-# Izel Roadmap to `v0.48.0` & `v1.0.0`
+# Izel Roadmap to `v0.49.0` & `v1.0.0`
 
-**Current Milestone:** `v0.48.0` (Shadowed Zone Borrow Alignment, Qualified Pattern Lowering, Symlink/Lock/LSP Hardening & IPv6 URL Validation)
+**Current Milestone:** `v0.49.0` (Shadowed Zone Borrow Alignment, Qualified Pattern Lowering, Symlink/Lock/LSP Hardening & IPv6 URL Validation)
 **Last Updated:** 2026-12-21
 **Repository:** [VoxDroid/izel](https://github.com/VoxDroid/izel)
 
-This document monitors and tracks Izel's progression from the `v0.23.0` baseline through `v0.48.0` and into `v1.0.0-rc1`, recording live verification metrics, shipped capabilities, and remaining acceptance criteria for each milestone.
+This document monitors and tracks Izel's progression from the `v0.23.0` baseline through `v0.49.0` and into `v1.0.0-rc1`, recording live verification metrics, shipped capabilities, and remaining acceptance criteria for each milestone.
 
 ---
 
@@ -39,7 +39,7 @@ This document monitors and tracks Izel's progression from the `v0.23.0` baseline
 | **`v0.45.0`** | Per-Block Borrow Dataflow, Safe MIR Edge Rewiring, Strict Net/HTTP/SemVer & Tooling Hardening | **Shipped** | Per-block CFG borrow dataflow & all-incoming Phi init in `check_all` · swap-safe `petgraph` edge rewiring in `izel_mir` · safe effect-stack pops in `izel_typeck` · pre-ported host rejection in runtime net helpers · strict origin-form/hex/status-line HTTP validation · strict SemVer charsets & propagated lockfile audit errors · `disposed` LSP guard, `cmd.exe` escaping, `install.sh` & doc alignment |
 | **`v0.46.0`** | Fixpoint Borrow Analysis, Struct Patterns, Synchronized Listener & SemVer 2.0 Hardening | **Shipped** | Fixpoint zone/ref-source propagation & deterministic predecessor merges in `izel_borrow` · struct pattern parsing & multi-segment path resolution · `Arc<Mutex<TcpListener>>` synchronization & strict HTTP IPv6 guards · overflow-free SemVer prerelease comparison & compound ranges · `cmd.exe` quoting, installer/CI hardening · PR #147 |
 | **`v0.47.0`** | Net Deadlock Elimination, Borrow Call/Zone Tracking, Typeck/Resolve Hardening & Tooling Polish | **Shipped** | Fixed AB-BA listener/registry deadlock & `Ipv6Addr::parse` host check · `Call`/`StorageDead`/`ZoneExit` rposition tracking in `izel_borrow` · `Vec`/`HashMap`/`BTreeMap` ADTs & strict multi-segment path checking in `izel_typeck` · struct-pattern binding & qualified path fixes in `izel_resolve`/`izel_ast_lower` · strict IPv6 hextet/IPv4-tail validation in `std/http.iz` · `izel_pm` TOCTOU/empty-ident fixes · `cmd.exe` quoting, bounds-safe lint/fmt, full `@doc` coverage, CI/installer validation |
-| **`v0.48.0`** | Shadowed Zone Borrow Alignment, Qualified Pattern Lowering, Symlink/Lock/LSP Hardening & IPv6 URL Validation | **Shipped** | Shadowed zone depth keying, non-LIFO `ZoneExit` & empty `Phi` alignment in `izel_borrow` · qualified tuple/unit variant patterns (`Mod::Some(x)`, `Mod::None`) · symlink-parent & cwd-ancestor `remove_dir_all` guard + lock-free `udp_local_port` · `cmd.exe` newline/backslash `shellQuote` · `Izel.lock` broken-symlink detection · UTF-8/bounds-safe `izel_lsp` slicing & poison-safe `izel_driver` reads · `Expr::Path`/`Expr::Cascade` diagnostics & `brace_depth` · strict IPv6 & port validation in `std/url.iz` · `install.ps1` tag normalization & `check_system_deps.sh` pipefail guard |
+| **`v0.49.0`** | Shadowed Zone Borrow Alignment, Qualified Pattern Lowering, Symlink/Lock/LSP Hardening & IPv6 URL Validation | **Shipped** | Shadowed zone depth keying, non-LIFO `ZoneExit` & empty `Phi` alignment in `izel_borrow` · qualified tuple/unit variant patterns (`Mod::Some(x)`, `Mod::None`) · symlink-parent & cwd-ancestor `remove_dir_all` guard + lock-free `udp_local_port` · `cmd.exe` newline/backslash `shellQuote` · `Izel.lock` broken-symlink detection · UTF-8/bounds-safe `izel_lsp` slicing & poison-safe `izel_driver` reads · `Expr::Path`/`Expr::Cascade` diagnostics & `brace_depth` · strict IPv6 & port validation in `std/url.iz` · `install.ps1` tag normalization & `check_system_deps.sh` pipefail guard |
 
 ---
 

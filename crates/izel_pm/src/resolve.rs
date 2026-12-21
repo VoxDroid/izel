@@ -125,6 +125,7 @@ pub fn resolve_with_cache(
             Dependency::Version(version) => {
                 let bad_seg = |s: &str| {
                     s.is_empty()
+                        || s == "."
                         || s.contains("..")
                         || s.contains('/')
                         || s.contains('\\')
@@ -137,7 +138,7 @@ pub fn resolve_with_cache(
                     ));
                 }
                 let cached = cache_dir.join(format!("{}-{}.izpkg", name, version));
-                if cached.exists() {
+                if std::fs::symlink_metadata(&cached).is_ok_and(|m| m.is_file()) {
                     resolved.push(cached.to_string_lossy().into_owned());
                 } else if offline {
                     return Err(format!(
@@ -307,7 +308,10 @@ pub fn fetch_git_dependency(
         validate_git_ref("rev", rev)?;
     }
     let checkout_dir = git_cache_checkout_dir(cache_dir, name, spec);
-    if checkout_dir.join(".git").exists() {
+    let git_dir = checkout_dir.join(".git");
+    if std::fs::symlink_metadata(&checkout_dir).is_ok_and(|m| m.is_dir())
+        && std::fs::symlink_metadata(&git_dir).is_ok_and(|m| m.is_dir())
+    {
         return Ok(checkout_dir);
     }
     if offline {
@@ -940,5 +944,32 @@ mod tests {
         assert!(super::SemVer::parse("1..2").is_err());
         assert!(super::SemVer::parse("0.0.1").is_ok());
         assert!(super::SemVer::parse("^10.2.3").is_ok());
+    }
+
+    #[test]
+    fn resolve_rejects_dot_segment_and_symlinked_cache_entry() {
+        let mut deps = std::collections::HashMap::new();
+        deps.insert(
+            ".".to_string(),
+            crate::manifest::Dependency::Version("1.0.0".to_string()),
+        );
+        let tmp = std::env::temp_dir().join(format!("izel_pm_dot_{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&tmp);
+        std::fs::create_dir_all(&tmp).unwrap();
+        let reg = super::RegistryConfig::default();
+        assert!(super::resolve_with_cache(&deps, &reg, &tmp, true).is_err());
+
+        // Partial checkout_dir without .git must not be treated as a valid offline git cache
+        let git_spec = crate::manifest::GitDepSpec {
+            url: "https://example.com/partial.git".to_string(),
+            tag: None,
+            branch: None,
+            rev: None,
+        };
+        let partial_dir = super::git_cache_checkout_dir(&tmp, "partial", &git_spec);
+        std::fs::create_dir_all(&partial_dir).unwrap();
+        assert!(super::fetch_git_dependency("partial", &git_spec, &tmp, true).is_err());
+
+        let _ = std::fs::remove_dir_all(&tmp);
     }
 }
