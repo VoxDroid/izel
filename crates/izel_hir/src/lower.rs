@@ -100,6 +100,11 @@ impl<'a> HirLowerer<'a> {
             name: shape.name.clone(),
             def_id: self.get_def_id(shape.span),
             fields: shape.fields.iter().map(|f| f.name.clone()).collect(),
+            field_types: shape
+                .fields
+                .iter()
+                .map(|f| (f.name.clone(), Self::lower_ast_type(&f.ty)))
+                .collect(),
             span: shape.span,
         }
     }
@@ -108,6 +113,21 @@ impl<'a> HirLowerer<'a> {
         HirScroll {
             name: scroll.name.clone(),
             def_id: self.get_def_id(scroll.span),
+            variants: scroll
+                .variants
+                .iter()
+                .map(|v| HirVariant {
+                    name: v.name.clone(),
+                    fields: v
+                        .fields
+                        .as_deref()
+                        .unwrap_or(&[])
+                        .iter()
+                        .map(|f| (f.name.clone(), Self::lower_ast_type(&f.ty)))
+                        .collect(),
+                    span: v.span,
+                })
+                .collect(),
             span: scroll.span,
         }
     }
@@ -1923,5 +1943,79 @@ forge use_ptr(p: *Boxed) -> i64 {
                 span: sp_ptr,
             }],
         }));
+    }
+
+    #[test]
+    fn test_v037_hir_preserves_shape_field_types_and_scroll_variants() {
+        let sp = Span::dummy();
+        let module = ast::Module {
+            items: vec![
+                ast::Item::Shape(ast::Shape {
+                    name: "Vec2".to_string(),
+                    visibility: ast::Visibility::Open,
+                    generic_params: vec![],
+                    fields: vec![
+                        ast::Field {
+                            name: "x".to_string(),
+                            visibility: ast::Visibility::Open,
+                            ty: ast::Type::Prim("f64".to_string()),
+                            span: sp,
+                        },
+                        ast::Field {
+                            name: "y".to_string(),
+                            visibility: ast::Visibility::Open,
+                            ty: ast::Type::Prim("f64".to_string()),
+                            span: sp,
+                        },
+                    ],
+                    attributes: vec![],
+                    invariants: vec![],
+                    span: sp,
+                }),
+                ast::Item::Scroll(ast::Scroll {
+                    name: "Msg".to_string(),
+                    visibility: ast::Visibility::Open,
+                    variants: vec![
+                        ast::Variant {
+                            name: "Ping".to_string(),
+                            fields: None,
+                            span: sp,
+                        },
+                        ast::Variant {
+                            name: "Data".to_string(),
+                            fields: Some(vec![ast::Field {
+                                name: "len".to_string(),
+                                visibility: ast::Visibility::Open,
+                                ty: ast::Type::Prim("i32".to_string()),
+                                span: sp,
+                            }]),
+                            span: sp,
+                        },
+                    ],
+                    attributes: vec![],
+                    span: sp,
+                }),
+            ],
+        };
+        let resolver = izel_resolve::Resolver::new(None);
+        let def_types = rustc_hash::FxHashMap::default();
+        let hir = HirLowerer::new(&resolver, &def_types).lower_module(&module);
+        match &hir.items[0] {
+            HirItem::Shape(s) => {
+                assert_eq!(s.field_types.len(), 2);
+                assert_eq!(s.field_types[0].0, "x");
+            }
+            other => panic!("expected HirItem::Shape, got {other:?}"),
+        }
+        match &hir.items[1] {
+            HirItem::Scroll(sc) => {
+                assert_eq!(sc.variants.len(), 2);
+                assert_eq!(sc.variants[0].name, "Ping");
+                assert!(sc.variants[0].fields.is_empty());
+                assert_eq!(sc.variants[1].name, "Data");
+                assert_eq!(sc.variants[1].fields.len(), 1);
+            }
+            other => panic!("expected HirItem::Scroll, got {other:?}"),
+        }
     }
 }

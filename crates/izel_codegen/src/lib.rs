@@ -1194,6 +1194,12 @@ pub struct MirCodegen<'ctx, 'a> {
     pub blocks: HashMap<BlockId, LlvmBasicBlock<'ctx>>,
     pub known_shapes: HashSet<String>,
     pub shape_field_indices: HashMap<String, usize>,
+    pub debug_ctx: Option<(
+        &'a debug_info::DebugEmitter<'ctx>,
+        inkwell::debug_info::DISubprogram<'ctx>,
+        u32,
+        u32,
+    )>,
 }
 
 impl<'ctx, 'a> MirCodegen<'ctx, 'a> {
@@ -1210,7 +1216,19 @@ impl<'ctx, 'a> MirCodegen<'ctx, 'a> {
             blocks: HashMap::new(),
             known_shapes: HashSet::new(),
             shape_field_indices: HashMap::new(),
+            debug_ctx: None,
         }
+    }
+
+    pub fn with_debug_context(
+        mut self,
+        dbg: &'a debug_info::DebugEmitter<'ctx>,
+        subprogram: inkwell::debug_info::DISubprogram<'ctx>,
+        base_line: u32,
+        base_col: u32,
+    ) -> Self {
+        self.debug_ctx = Some((dbg, subprogram, base_line, base_col));
+        self
     }
 
     pub fn with_known_shapes(mut self, known_shapes: HashSet<String>) -> Self {
@@ -1283,13 +1301,35 @@ impl<'ctx, 'a> MirCodegen<'ctx, 'a> {
                 self.builder.build_store(ptr, val).expect("LLVM IR builder");
             }
 
-            for inst in &mir_bb.instructions {
+            for (inst_idx, inst) in mir_bb.instructions.iter().enumerate() {
                 if matches!(inst, Instruction::Phi(_, _)) {
                     continue;
+                }
+                if let Some((dbg, subprogram, base_line, base_col)) = self.debug_ctx {
+                    use inkwell::debug_info::AsDIScope;
+                    let loc = dbg.dibuilder.create_debug_location(
+                        self.context,
+                        base_line + node.index() as u32,
+                        base_col + inst_idx as u32,
+                        subprogram.as_debug_info_scope(),
+                        None,
+                    );
+                    self.builder.set_current_debug_location(loc);
                 }
                 self.gen_instruction(inst, body)?;
             }
 
+            if let Some((dbg, subprogram, base_line, base_col)) = self.debug_ctx {
+                use inkwell::debug_info::AsDIScope;
+                let loc = dbg.dibuilder.create_debug_location(
+                    self.context,
+                    base_line + node.index() as u32,
+                    base_col + mir_bb.instructions.len() as u32,
+                    subprogram.as_debug_info_scope(),
+                    None,
+                );
+                self.builder.set_current_debug_location(loc);
+            }
             if let Some(term) = &mir_bb.terminator {
                 self.gen_terminator(term, body)?;
             } else {
@@ -2773,6 +2813,10 @@ impl<'ctx, 'a> Codegen<'ctx, 'a> {
             let mut mir_codegen = MirCodegen::new(self.context, &self.module, &self.builder)
                 .with_known_shapes(self.known_shapes.clone())
                 .with_shape_field_indices(self.shape_field_indices.clone());
+            if let (Some(ref dbg), Some((subprogram, line, col))) = (&self.debug_emitter, debug_ctx)
+            {
+                mir_codegen = mir_codegen.with_debug_context(dbg, subprogram, line, col);
+            }
             mir_codegen.gen_mir_body(function, body)?;
 
             if let (Some(ref dbg), Some((subprogram, line, col))) = (&self.debug_emitter, debug_ctx)
@@ -14030,6 +14074,10 @@ mod tests {
                         izel_hir::HirItem::Shape(izel_hir::HirShape {
                             name: "Pt".to_string(),
                             fields: vec!["x".to_string(), "y".to_string()],
+                            field_types: vec![
+                                ("x".to_string(), Type::Prim(PrimType::I32)),
+                                ("y".to_string(), Type::Prim(PrimType::I32)),
+                            ],
                             def_id: izel_resolve::DefId(1),
                             span: sp,
                         }),
