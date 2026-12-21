@@ -107,6 +107,10 @@ impl Default for Resolver {
     }
 }
 
+fn remove_loading_module(set: &RwLock<HashSet<PathBuf>>, path: &Path) {
+    set.write().unwrap_or_else(|e| e.into_inner()).remove(path);
+}
+
 impl Resolver {
     pub fn new(base_path: Option<PathBuf>) -> Self {
         let root = Arc::new(Scope::new(None));
@@ -173,7 +177,7 @@ impl Resolver {
         }
         impl Drop for LoadingModuleGuard {
             fn drop(&mut self) {
-                self.set.write().unwrap().remove(&self.path);
+                remove_loading_module(&self.set, &self.path);
             }
         }
 
@@ -1115,5 +1119,21 @@ mod v0292_resolve_tests {
         );
         r.resolve_source_file(&syn_root, syn_src);
         let _ = std::fs::remove_dir_all(&tmp);
+    }
+
+    #[test]
+    fn remove_loading_module_recovers_from_poisoned_lock() {
+        let set = Arc::new(RwLock::new(HashSet::new()));
+        let p = PathBuf::from("poisoned.iz");
+        set.write().unwrap().insert(p.clone());
+        let set_clone = set.clone();
+        let _ = std::thread::spawn(move || {
+            let _guard = set_clone.write().unwrap();
+            panic!("intentional poison");
+        })
+        .join();
+        assert!(set.is_poisoned());
+        remove_loading_module(&set, &p);
+        assert!(!set.read().unwrap_or_else(|e| e.into_inner()).contains(&p));
     }
 }

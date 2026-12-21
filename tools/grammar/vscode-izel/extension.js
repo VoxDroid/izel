@@ -22,41 +22,71 @@ function getPmCommand() {
     return config.get('pm.path', 'izel');
 }
 
-function isCmdShell() {
-    if (process.platform !== 'win32') {
-        return false;
+function detectShellKind(platform = process.platform, shellPath = vscode.env.shell) {
+    if (platform !== 'win32') {
+        return 'posix';
     }
-    const shell = String(vscode.env.shell || '').toLowerCase();
-    return shell.endsWith('cmd.exe') || shell.endsWith('\\cmd');
+    const normalized = String(shellPath || '').toLowerCase().replace(/\\/g, '/');
+    const base = normalized.split('/').pop() || '';
+    if (base === 'cmd.exe' || base === 'cmd') {
+        return 'cmd';
+    }
+    if (
+        base === 'bash.exe' ||
+        base === 'bash' ||
+        base === 'sh.exe' ||
+        base === 'sh' ||
+        base === 'zsh.exe' ||
+        base === 'zsh' ||
+        base === 'wsl.exe' ||
+        base === 'wsl' ||
+        base === 'fish.exe' ||
+        base === 'fish' ||
+        base === 'dash.exe' ||
+        base === 'dash'
+    ) {
+        return 'posix';
+    }
+    return 'powershell';
 }
 
-function shellQuote(arg) {
+function shellQuote(arg, platform = process.platform, shellPath = vscode.env.shell) {
     const str = String(arg);
-    if (process.platform === 'win32') {
-        if (isCmdShell()) {
-            return `"${str.replace(/"/g, '""')}"`;
-        }
+    const kind = detectShellKind(platform, shellPath);
+    if (kind === 'cmd') {
+        return `"${str.replace(/"/g, '""')}"`;
+    }
+    if (kind === 'powershell') {
         return `'${str.replace(/'/g, "''")}'`;
     }
     return `'${str.replace(/'/g, "'\\''")}'`;
 }
 
-function buildTerminalCommand(executable, args) {
-    const quotedExec = shellQuote(executable);
-    const quotedArgs = args.map((a) => shellQuote(a)).join(' ');
+function buildTerminalCommand(executable, args, platform = process.platform, shellPath = vscode.env.shell) {
+    const quotedExec = shellQuote(executable, platform, shellPath);
+    const quotedArgs = args.map((a) => shellQuote(a, platform, shellPath)).join(' ');
     const body = quotedArgs ? `${quotedExec} ${quotedArgs}` : quotedExec;
-    if (process.platform === 'win32' && !isCmdShell()) {
+    if (detectShellKind(platform, shellPath) === 'powershell') {
         return `& ${body}`;
     }
     return body;
 }
 
 function getOrCreateTerminal(name) {
-    const existing = vscode.window.terminals.find((t) => t.name === name);
+    const existing = vscode.window.terminals.find((t) => t.name === name && !t.exitStatus);
     return existing || vscode.window.createTerminal(name);
 }
 
-function startLanguageClient(context) {
+function stopLanguageClient() {
+    if (!client) {
+        return Promise.resolve();
+    }
+    const current = client;
+    client = null;
+    return Promise.resolve(current.stop()).catch(() => undefined);
+}
+
+function startLanguageClient() {
     const config = vscode.workspace.getConfiguration('izel');
     if (!config.get('lsp.enabled', true) || !LanguageClient) {
         return;
@@ -71,33 +101,51 @@ function startLanguageClient(context) {
         documentSelector: [{ scheme: 'file', language: 'izel' }],
     };
 
-    client = new LanguageClient(
+    const instance = new LanguageClient(
         'izelLanguageServer',
         'Izel Language Server',
         serverOptions,
         clientOptions
     );
-    Promise.resolve(client.start()).catch((err) => {
+    client = instance;
+    Promise.resolve(instance.start()).catch((err) => {
+        if (client === instance) {
+            client = null;
+        }
         vscode.window.showWarningMessage(
             `Izel Language Server failed to start (${command}): ${err && err.message ? err.message : err}`
         );
     });
-    context.subscriptions.push({
-        dispose: () => {
-            if (client) {
-                return client.stop();
-            }
-            return undefined;
-        },
+}
+
+function restartLanguageClient() {
+    return stopLanguageClient().then(() => {
+        startLanguageClient();
     });
 }
 
 function activate(context) {
-    startLanguageClient(context);
+    startLanguageClient();
+
+    context.subscriptions.push({
+        dispose: () => stopLanguageClient(),
+    });
+
+    const configWatcher = vscode.workspace.onDidChangeConfiguration((e) => {
+        if (e.affectsConfiguration('izel.lsp.enabled') || e.affectsConfiguration('izel.lsp.path')) {
+            restartLanguageClient();
+        }
+    });
+
+    const restartLsp = vscode.commands.registerCommand('izel.restartLsp', () => restartLanguageClient());
 
     const runFile = vscode.commands.registerCommand('izel.runFile', () => {
         const editor = vscode.window.activeTextEditor;
         if (!editor) {
+            return;
+        }
+        if (editor.document.isUntitled) {
+            vscode.window.showWarningMessage('Save the Izel file before running.');
             return;
         }
         const terminal = getOrCreateTerminal('Izel Run');
@@ -108,6 +156,10 @@ function activate(context) {
     const testFile = vscode.commands.registerCommand('izel.testFile', () => {
         const editor = vscode.window.activeTextEditor;
         if (!editor) {
+            return;
+        }
+        if (editor.document.isUntitled) {
+            vscode.window.showWarningMessage('Save the Izel file before running tests.');
             return;
         }
         const terminal = getOrCreateTerminal('Izel Test');
@@ -121,16 +173,18 @@ function activate(context) {
         terminal.sendText(buildTerminalCommand(getPmCommand(), ['repl']));
     });
 
-    context.subscriptions.push(runFile, testFile, openRepl);
+    context.subscriptions.push(configWatcher, restartLsp, runFile, testFile, openRepl);
 }
 
 function deactivate() {
-    if (client) {
-        const current = client;
-        client = null;
-        return current.stop();
-    }
-    return undefined;
+    return stopLanguageClient();
 }
 
-module.exports = { activate, deactivate, shellQuote, buildTerminalCommand };
+module.exports = {
+    activate,
+    deactivate,
+    detectShellKind,
+    shellQuote,
+    buildTerminalCommand,
+    getOrCreateTerminal,
+};

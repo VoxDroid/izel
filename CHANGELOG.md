@@ -4,6 +4,15 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
+## [0.42.0] - 2026-12-21
+
+### Fixed & Hardened
+- **Runtime & Networking (`crates/izel_codegen/src/sys_runtime.rs`)**: Reset `io_last_status` to `0` on `izel_net_tcp_accept` success, rejected whitespace-only and ASCII control/DEL bytes in `izel_net_tcp_connect_port`, and applied a 30-second write timeout on `izel_net_tcp_write`.
+- **Standard Library HTTP (`std/http.iz`)**: Added dedicated `http_has_invalid_host` rejecting authority delimiters (`/`, `?`, `#`, `@`), whitespace, and control bytes across `http_raw_request`/`http_get`/`http_get_hex`/`http_post`; appended `:port` to `Host:` headers for non-default ports; enforced strict RFC 9112 `DIGIT "." DIGIT` HTTP version syntax in `http_status_code`; and bumped `User-Agent` to `izel-http/0.42.0`.
+- **Package Manager (`crates/izel_pm/src/main.rs`)**: Implemented SemVer 2.0 dot-separated numeric vs. alphanumeric prerelease comparison (`1.0.0-alpha.2 < 1.0.0-alpha.10`), prevented caret/tilde upper bounds from leaking prereleases of the next bumped version, evaluated all inclusive bounds on compound declared constraints (`>=1.0.0, <=1.5.0`), and added ``/`` TOML string escape decoding.
+- **Compiler Core (`crates/izel_resolve/src/lib.rs`)**: Made `LoadingModuleGuard::drop` recover from poisoned `RwLock`s via `unwrap_or_else(|e| e.into_inner())` to avoid double-panic aborts during unwind.
+- **Tooling, Installers & CI**: Added Git Bash/WSL/POSIX shell detection on Windows, active-terminal (`!exitStatus`) reuse, `izel.restartLsp` + configuration change restart, and automated Node tests (`npm test`) in `tools/grammar/vscode-izel`; guarded missing `--version`/`--dir` values in `install.sh`; replaced hardcoded `/izel/izel/` path splitting with `os.path.relpath` in `.github/workflows/ci.yml`; and restored the `v0.40.0` milestone row in `docs/ROADMAP_TO_V1.md`.
+
 ## [0.41.0] - 2026-12-21
 
 ### Fixed & Hardened
