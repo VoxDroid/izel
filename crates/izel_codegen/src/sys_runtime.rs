@@ -2190,7 +2190,10 @@ mod v0292_sys_runtime_tests {
         let mut r4 = ScriptedReader {
             steps: std::collections::VecDeque::from([
                 Ok(b"ok".to_vec()),
-                Err(std::io::Error::new(std::io::ErrorKind::TimedOut, "timed out")),
+                Err(std::io::Error::new(
+                    std::io::ErrorKind::TimedOut,
+                    "timed out",
+                )),
             ]),
             timeouts: Vec::new(),
             sleep_after_first: None,

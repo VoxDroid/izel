@@ -1160,10 +1160,8 @@ fn audit_deps_recursive(
                 ) {
                     if git_dir.join("Izel.toml").is_file() {
                         if let Err(err) = audit_deps_recursive(root, &git_dir, visited, findings) {
-                            findings.push(format!(
-                                "invalid transitive manifest '{}': {}",
-                                name, err
-                            ));
+                            findings
+                                .push(format!("invalid transitive manifest '{}': {}", name, err));
                         }
                     }
                 }
