@@ -1606,8 +1606,9 @@ izel_http = { git = "https://github.com/VoxDroid/izel-http.git", tag = "v0.2.0" 
 
     #[test]
     fn resolve_cached_git_dir_prefers_canonical_hash_checkout() {
-        let tmp = tempfile::tempdir().unwrap();
-        let cache = tmp.path().join("cache");
+        let cache =
+            std::env::temp_dir().join(format!("izel_lock_canon_git_{}", std::process::id()));
+        let _ = fs::remove_dir_all(&cache);
         let canon = crate::resolve::git_cache_dir_for_source(
             &cache,
             "depg",
@@ -1623,5 +1624,6 @@ izel_http = { git = "https://github.com/VoxDroid/izel-http.git", tag = "v0.2.0" 
             ),
             Some(canon)
         );
+        let _ = fs::remove_dir_all(&cache);
     }
 }
