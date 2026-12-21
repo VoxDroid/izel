@@ -3424,10 +3424,10 @@ exit 1
         let err = super::audit_izel_project(&root).unwrap_err();
         assert!(err.contains("wildcard") && err.contains("without rev"));
 
-        // Clean manifest with Izel.lock
+        // Clean manifest with pinned git rev + Izel.lock (covers g.rev.is_some() branch)
         std::fs::write(
             root.join("Izel.toml"),
-            "[package]\nname = \"app\"\nversion = \"0.1.0\"\n[dependencies]\ndep_a = { path = \"dep_a\" }\n",
+            "[package]\nname = \"app\"\nversion = \"0.1.0\"\n[dependencies]\ndep_a = { path = \"dep_a\" }\npinned = { git = \"https://example.com/r.git\", rev = \"deadbeef\" }\n",
         )
         .unwrap();
         let lock = izel_pm::lockfile::generate_lockfile(&root, None).unwrap();
@@ -3437,6 +3437,26 @@ exit 1
         )
         .unwrap();
         assert!(super::audit_izel_project(&root).is_ok());
+
+        // Tampered Izel.lock triggers verify_project_lockfile error path
+        std::fs::write(root.join("Izel.lock"), "corrupted = true\n").unwrap();
+        assert!(super::audit_izel_project(&root).is_err());
+
+        // Invalid Izel.toml covers parse_manifest error paths in collect/tree/audit + execute_command
+        std::fs::write(root.join("Izel.toml"), "[package\nname = \"broken\"\n").unwrap();
+        assert!(super::collect_izel_dep_paths(&root).is_none());
+        assert!(super::tree_izel_project(&root).is_err());
+        assert!(super::audit_izel_project(&root).is_err());
+        {
+            let _guard = CWD_ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+            let prev = std::env::current_dir().unwrap();
+            std::env::set_current_dir(&root).unwrap();
+            let tree_err = super::execute_command(super::Command::Tree);
+            let audit_err = super::execute_command(super::Command::Audit);
+            std::env::set_current_dir(&prev).unwrap();
+            assert!(tree_err.is_err());
+            assert!(audit_err.is_err());
+        }
 
         let _ = std::fs::remove_dir_all(&root);
     }
