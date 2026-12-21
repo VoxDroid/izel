@@ -2334,3 +2334,51 @@ fn runtime_v034_reference_projects_compile_and_run() {
         );
     }
 }
+
+#[test]
+fn runtime_v036_strmap_grow_and_http_content_length() {
+    let repo_root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let std_dir = repo_root.join("std");
+    let src = r#"
+draw std/collections
+draw std/http
+
+forge main() -> int {
+    let ~m = strmap_new(4)
+    m = strmap_put_grow(m, "k1", 10)
+    m = strmap_put_grow(m, "k2", 20)
+    m = strmap_put_grow(m, "k3", 30)
+    m = strmap_put_grow(m, "k4", 40)
+    m = strmap_put_grow(m, "k5", 50)
+    m = strmap_put_grow(m, "k2", 25)
+    let sum = strmap_get_or(m, "k1", 0)
+        + strmap_get_or(m, "k2", 0)
+        + strmap_get_or(m, "k5", 0)
+    let ok_len = strmap_len(m)
+    strmap_free(m)
+
+    let cl1 = http_content_length("HTTP/1.1 200 OK\r\nContent-Length: 42\r\n\r\nhi")
+    let cl2 = http_content_length("HTTP/1.1 200 OK\r\ncontent-length:  7\r\n\r\nabcdefg")
+    let cl3 = http_content_length("HTTP/1.1 200 OK\r\nX-Other: 1\r\n\r\n")
+    given sum == 85 && ok_len == 5 && cl1 == 42 && cl2 == 7 && cl3 == -1 {
+        give 0
+    }
+    give 1
+}
+"#;
+    let tmp = std::env::temp_dir().join(format!("izel_v036_rt_{}.iz", std::process::id()));
+    std::fs::write(&tmp, src).unwrap();
+    let out = std::process::Command::new(env!("CARGO_BIN_EXE_izelc"))
+        .arg(&tmp)
+        .arg("--run")
+        .env("IZEL_STD_PATH", &std_dir)
+        .output()
+        .unwrap();
+    let _ = std::fs::remove_file(&tmp);
+    assert!(
+        out.status.success(),
+        "v036 runtime test failed: stdout={} stderr={}",
+        String::from_utf8_lossy(&out.stdout),
+        String::from_utf8_lossy(&out.stderr)
+    );
+}

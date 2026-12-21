@@ -557,10 +557,10 @@ pub extern "C" fn izel_net_tcp_write(handle: i32, data: *const c_char) -> i32 {
     }
 }
 
-pub extern "C" fn izel_net_tcp_read(handle: i32, max_bytes: i32, timeout_ms: i32) -> *mut c_char {
+fn read_tcp_raw_bytes(handle: i32, max_bytes: i32, timeout_ms: i32) -> Option<Vec<u8>> {
     if handle <= 0 || max_bytes <= 0 {
         set_io_last_status(-1);
-        return alloc_runtime_string("");
+        return None;
     }
     let mut stream = {
         let reg = lock_net();
@@ -572,7 +572,7 @@ pub extern "C" fn izel_net_tcp_read(handle: i32, max_bytes: i32, timeout_ms: i32
             Some(s) => s,
             None => {
                 set_io_last_status(-1);
-                return alloc_runtime_string("");
+                return None;
             }
         }
     };
@@ -587,13 +587,39 @@ pub extern "C" fn izel_net_tcp_read(handle: i32, max_bytes: i32, timeout_ms: i32
     match stream.read(&mut buf) {
         Ok(n) => {
             set_io_last_status(0);
-            let s = String::from_utf8_lossy(&buf[..n]);
-            alloc_runtime_string(&s)
+            buf.truncate(n);
+            Some(buf)
         }
         Err(err) => {
             set_io_last_status(io_status_from_error(&err));
-            alloc_runtime_string("")
+            None
         }
+    }
+}
+
+pub extern "C" fn izel_net_tcp_read(handle: i32, max_bytes: i32, timeout_ms: i32) -> *mut c_char {
+    match read_tcp_raw_bytes(handle, max_bytes, timeout_ms) {
+        Some(bytes) => alloc_runtime_string(&String::from_utf8_lossy(&bytes)),
+        None => alloc_runtime_string(""),
+    }
+}
+
+/// Binary-safe TCP read returning exact lowercase hex bytes without UTF-8 lossy replacement.
+pub extern "C" fn izel_net_tcp_read_hex(
+    handle: i32,
+    max_bytes: i32,
+    timeout_ms: i32,
+) -> *mut c_char {
+    match read_tcp_raw_bytes(handle, max_bytes, timeout_ms) {
+        Some(bytes) => {
+            let mut hex = String::with_capacity(bytes.len() * 2);
+            for b in bytes {
+                use std::fmt::Write as _;
+                let _ = write!(&mut hex, "{:02x}", b);
+            }
+            alloc_runtime_string(&hex)
+        }
+        None => alloc_runtime_string(""),
     }
 }
 
@@ -1914,5 +1940,44 @@ mod v0292_sys_runtime_tests {
         FORCE_SYS_RT_FAIL.with(|c| c.set(4));
         assert_eq!(izel_thread_spawn_add(atom_h, 1, 1), -1);
         assert_eq!(izel_sync_atomic_free(atom_h), 0);
+    }
+
+    #[test]
+    fn test_v036_net_tcp_read_hex_binary_safe() {
+        extern "C" {
+            fn free(ptr: *mut std::ffi::c_void);
+        }
+        // Error branch (invalid handle)
+        let err_ptr = izel_net_tcp_read_hex(-1, 16, 50);
+        let err_s = unsafe { std::ffi::CStr::from_ptr(err_ptr) }
+            .to_str()
+            .unwrap()
+            .to_string();
+        unsafe { free(err_ptr as *mut std::ffi::c_void) };
+        assert_eq!(err_s, "");
+
+        // Real loopback binary transfer including non-UTF-8 bytes [0xFF, 0x00, 0xFE]
+        let bind_addr = std::ffi::CString::new("127.0.0.1:0").unwrap();
+        let listener = izel_net_tcp_listen(bind_addr.as_ptr());
+        assert!(listener > 0);
+        let port = izel_net_tcp_local_port(listener);
+        assert!(port > 0);
+
+        let client = std::thread::spawn(move || {
+            let mut s = std::net::TcpStream::connect(("127.0.0.1", port as u16)).unwrap();
+            std::io::Write::write_all(&mut s, &[0xFF, 0x00, 0xFE, 0x41]).unwrap();
+        });
+        let accepted = izel_net_tcp_accept(listener, 1000);
+        assert!(accepted > 0);
+        let hex_ptr = izel_net_tcp_read_hex(accepted, 16, 1000);
+        let hex_s = unsafe { std::ffi::CStr::from_ptr(hex_ptr) }
+            .to_str()
+            .unwrap()
+            .to_string();
+        unsafe { free(hex_ptr as *mut std::ffi::c_void) };
+        assert_eq!(hex_s, "ff00fe41");
+        let _ = izel_net_tcp_close(accepted);
+        let _ = izel_net_tcp_close(listener);
+        client.join().unwrap();
     }
 }

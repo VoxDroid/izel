@@ -4,6 +4,11 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
+## [0.36.0] - 2026-12-21
+- **Stdlib Collections (`std/collections.iz`)**: Upgraded `StrMap` to store exact key bytes in an inline key pool for true collision-free string equality and added `strmap_put_grow` for automatic bucket/key-pool rehashing and tombstone compaction.
+- **Networking & HTTP (`std/net.iz`, `std/http.iz`, `sys_runtime.rs`)**: Added binary-safe `net_tcp_read_hex` intrinsic without lossy UTF-8 replacement, raised HTTP/1.1 read cap to 4 MiB, updated `User-Agent: izel-http/0.36.0`, and added case-insensitive `http_content_length` parsing.
+- **Package Manager (`izel_pm`)**: Upgraded `collect_izel_dep_paths` for transitive path + cached git dependencies with cycle detection, upgraded `compute_git_sha256_with_dir` to hash checked-out git directory trees, made `izel tree` recursive with cycle detection, and added structured `izel-advisories.toml` checks to `izel audit`.
+
 ## [0.35.0] - 2026-12-20
 ### Fixed
 - **Unix Installer & Bundled `std/` Auto-Discovery (`install.sh`, `izel_resolve`, `release.yml`)**: Fixed `install.sh` target names to hyphenated format (`linux-x86_64`, `linux-aarch64`, `macos-aarch64`) matching release archives, added `<exe_dir>/../std` and `<exe_dir>/std` auto-discovery in `resolve_std_module_path`, and added extracted-archive out-of-repo smoke tests in `release.yml`.

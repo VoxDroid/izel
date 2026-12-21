@@ -1,10 +1,10 @@
-# Izel Roadmap to `v0.35.0` & `v1.0.0`
+# Izel Roadmap to `v0.36.0` & `v1.0.0`
 
-**Current Milestone:** `v0.35.0` (Phase A Audit Closure: Installer/Stdlib Auto-Discovery, 100% CI Gate, Per-Doc LSP CST Cache & Live Reference Apps)
+**Current Milestone:** `v0.36.0` (Phase A Audit Closure: Installer/Stdlib Auto-Discovery, 100% CI Gate, Per-Doc LSP CST Cache & Live Reference Apps)
 **Last Updated:** 2026-12-20
 **Repository:** [VoxDroid/izel](https://github.com/VoxDroid/izel)
 
-This document monitors and tracks Izel's progression from the `v0.23.0` baseline through `v0.35.0` and into `v1.0.0-rc1`, recording live verification metrics, shipped capabilities, and remaining acceptance criteria for each milestone.
+This document monitors and tracks Izel's progression from the `v0.23.0` baseline through `v0.36.0` and into `v1.0.0-rc1`, recording live verification metrics, shipped capabilities, and remaining acceptance criteria for each milestone.
 
 ---
 
@@ -26,7 +26,7 @@ This document monitors and tracks Izel's progression from the `v0.23.0` baseline
 | **`v0.32.0`** | Phase 2: Core Language Semantics & Type/Borrow Soundness | **Shipped** | Typed `scroll` payloads · one-way `?T`/`T!` soundness · `impl`/`weave` arity check · dual roundtrip elaboration · PR #120 |
 | **`v0.33.0`** | Phase 3: Runtime, Stdlib & Package Manager Productionization | **Shipped** | Growable `Vec` & 64-bit `StrMap` · 4 MiB I/O cap · native `IZEL_DEP_PATHS`, `--frozen`, `izel tree` & `izel audit` · PR #121 |
 | **`v0.34.0`** | Phase 4: Reference Apps, Incremental LSP & Ecosystem Maturity | **Shipped** | Cached LSP workspace analysis (`AnalysisCache`) · `cli_kv_processor` & `http_json_service` multi-file apps · 100.00% F/B/L/R · PR #122 |
-| **`v0.35.0`** | Phase A: Distribution, Security, 100% CI Gate, Per-Doc LSP & Live Apps | **Shipped** | Hyphenated `install.sh` · `<exe_dir>/../std` discovery · 100% F/B/L/R CI gate · per-doc `CstCache` · loopback `http_json_service` |
+| **`v0.36.0`** | Phase A: Distribution, Security, 100% CI Gate, Per-Doc LSP & Live Apps | **Shipped** | Hyphenated `install.sh` · `<exe_dir>/../std` discovery · 100% F/B/L/R CI gate · per-doc `CstCache` · loopback `http_json_service` |
 
 ---
 
