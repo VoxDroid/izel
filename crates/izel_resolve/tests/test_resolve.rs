@@ -558,3 +558,54 @@ fn test_v033_resolve_dep_module_path_and_env_fallback() {
     }
     let _ = std::fs::remove_dir_all(&root);
 }
+
+#[test]
+fn test_v035_std_exe_discovery_and_dep_traversal_guard() {
+    assert!(izel_resolve::resolve_dep_module_path("../escape", Some("a=/tmp")).is_none());
+    assert!(izel_resolve::resolve_dep_module_path("pkg/..\\escape", Some("pkg=/tmp")).is_none());
+    assert!(izel_resolve::resolve_dep_module_path("/abs/pkg", Some("pkg=/tmp")).is_none());
+
+    let root = std::env::temp_dir().join(format!(
+        "izel_v035_std_exe_{}",
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos()
+    ));
+    let bin_dir = root.join("bin");
+    let std_dir = root.join("std");
+    let work_dir = std::env::temp_dir().join(format!("izel_v035_work_{}", std::process::id()));
+    std::fs::create_dir_all(&bin_dir).unwrap();
+    std::fs::create_dir_all(&std_dir).unwrap();
+    std::fs::create_dir_all(&work_dir).unwrap();
+    let fake_exe = bin_dir.join("izelc");
+    std::fs::write(&fake_exe, "").unwrap();
+    let std_mod = std_dir.join("collections.iz");
+    std::fs::write(&std_mod, "// std collections").unwrap();
+
+    let found = izel_resolve::resolve_std_module_path_with_exe(
+        &work_dir,
+        "collections",
+        None,
+        Some(&fake_exe),
+    );
+    assert_eq!(found, bin_dir.join("../std/collections.iz"));
+
+    let flat_std = bin_dir.join("std");
+    std::fs::create_dir_all(&flat_std).unwrap();
+    std::fs::write(flat_std.join("math.iz"), "// math").unwrap();
+    let found_flat =
+        izel_resolve::resolve_std_module_path_with_exe(&work_dir, "math", None, Some(&fake_exe));
+    assert_eq!(found_flat, bin_dir.join("std/math.iz"));
+
+    let missing = izel_resolve::resolve_std_module_path_with_exe(
+        &work_dir,
+        "nonexistent_v035",
+        None,
+        Some(&fake_exe),
+    );
+    assert_eq!(missing, std::path::PathBuf::from("std/nonexistent_v035.iz"));
+
+    let _ = std::fs::remove_dir_all(&root);
+    let _ = std::fs::remove_dir_all(&work_dir);
+}

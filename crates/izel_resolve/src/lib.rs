@@ -680,6 +680,9 @@ pub fn resolve_dep_module_path(
     name: &str,
     dep_paths_env: Option<&str>,
 ) -> Option<std::path::PathBuf> {
+    if name.contains("..") || name.contains('\\') || name.starts_with('/') {
+        return None;
+    }
     let raw = dep_paths_env?;
     let (pkg, sub) = match name.split_once('/') {
         Some((p, s)) => (p, Some(s)),
@@ -705,13 +708,13 @@ pub fn resolve_dep_module_path(
     None
 }
 
-/// Resolves a `std/<module>` source path by checking `IZEL_STD_PATH` (if provided),
-/// then `./std/<module>.iz` relative to the current working directory, and finally
-/// walking ancestor directories of `base` so `izelc` works from any subdirectory.
-pub fn resolve_std_module_path(
+/// Resolves a `std/<module>` source path with an explicit executable path for
+/// `<exe_dir>/../std` and `<exe_dir>/std` discovery (installed toolchain layout).
+pub fn resolve_std_module_path_with_exe(
     base: &std::path::Path,
     stripped: &str,
     env_std_dir: Option<&str>,
+    exe_path: Option<&std::path::Path>,
 ) -> std::path::PathBuf {
     let rel = format!("{}.iz", stripped);
     if let Some(std_dir) = env_std_dir {
@@ -726,7 +729,28 @@ pub fn resolve_std_module_path(
             return candidate;
         }
     }
+    if let Some(exe_dir) = exe_path.and_then(|p| p.parent()) {
+        for candidate in [
+            exe_dir.join("../std").join(&rel),
+            exe_dir.join("std").join(&rel),
+        ] {
+            if candidate.exists() {
+                return candidate;
+            }
+        }
+    }
     std::path::PathBuf::from("std").join(rel)
+}
+
+/// Resolves a `std/<module>` source path by checking `IZEL_STD_PATH` (if provided),
+/// ancestor directories of `base`, and `<exe_dir>/../std` / `<exe_dir>/std`.
+pub fn resolve_std_module_path(
+    base: &std::path::Path,
+    stripped: &str,
+    env_std_dir: Option<&str>,
+) -> std::path::PathBuf {
+    let exe = std::env::current_exe().ok();
+    resolve_std_module_path_with_exe(base, stripped, env_std_dir, exe.as_deref())
 }
 
 #[cfg_attr(coverage_nightly, coverage(off))]

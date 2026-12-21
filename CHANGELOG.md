@@ -4,6 +4,13 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
+## [0.35.0] - 2026-12-20
+### Fixed
+- **Unix Installer & Bundled `std/` Auto-Discovery (`install.sh`, `izel_resolve`, `release.yml`)**: Fixed `install.sh` target names to hyphenated format (`linux-x86_64`, `linux-aarch64`, `macos-aarch64`) matching release archives, added `<exe_dir>/../std` and `<exe_dir>/std` auto-discovery in `resolve_std_module_path`, and added extracted-archive out-of-repo smoke tests in `release.yml`.
+- **Security & CI Coverage Gate (`izel_pm`, `izel_resolve`, `ci.yml`)**: Enforced literal 100.00% Functions/Branches/Lines/Regions (0 missed) in CI `branch-coverage`, hardened `validate_git_ref` to a strict allowlist with `git checkout --detach`, and blocked `..`/absolute path traversal in `resolve_dep_module_path`.
+- **LSP & VS Code Extension (`izel_lsp`, `vscode-izel`)**: Added per-document CST caching (`CstCache`) so unchanged sibling files skip re-parsing, fixed scoped rename so resolved symbols never leak onto unresolved same-name identifiers, and updated VS Code commands to honor `izel.lsp.path` and launch `izel repl`.
+- **Live Reference Apps & Docs Truth (`sample_applications/projects/`, `README.md`, `ROADMAP_TO_V1.md`)**: Upgraded `cli_kv_processor` (`std/args`) and `http_json_service` (real loopback TCP `std/http` server+client + `http_body_offset`) and synced documentation metrics to `v0.35.0`.
+
 ## [0.34.0] - 2026-12-20
 ### Added
 - **LSP Incremental Analysis Caching (`izel_lsp`)**: Added FNV-1a workspace snapshot hashing and `AnalysisCache` in `collect_analyzed_documents` with automatic cache invalidation on `upsert_document` and `remove_document`, plus `std/collections` (`vec_reserve`, `vec_push_grow`, `strmap_*`) hover signatures.

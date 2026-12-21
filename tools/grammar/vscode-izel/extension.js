@@ -3,11 +3,24 @@ let LanguageClient;
 let TransportKind;
 try {
     ({ LanguageClient, TransportKind } = require('vscode-languageclient/node'));
-} catch (_) {
+} catch (err) {
     LanguageClient = null;
+    vscode.window.showWarningMessage(
+        `Izel LSP client unavailable (vscode-languageclient failed to load): ${err.message}`
+    );
 }
 
 let client = null;
+
+function getCompilerCommand() {
+    const config = vscode.workspace.getConfiguration('izel');
+    return config.get('lsp.path', 'izelc');
+}
+
+function getPmCommand() {
+    const config = vscode.workspace.getConfiguration('izel');
+    return config.get('pm.path', 'izel');
+}
 
 function startLanguageClient(context) {
     const config = vscode.workspace.getConfiguration('izel');
@@ -15,7 +28,7 @@ function startLanguageClient(context) {
         return;
     }
 
-    const command = config.get('lsp.path', 'izelc');
+    const command = getCompilerCommand();
     const serverOptions = {
         run: { command, args: ['lsp'], transport: TransportKind.stdio },
         debug: { command, args: ['lsp'], transport: TransportKind.stdio },
@@ -51,7 +64,7 @@ function activate(context) {
         }
         const terminal = vscode.window.createTerminal('Izel Run');
         terminal.show();
-        terminal.sendText(`izelc "${editor.document.fileName}" --run`);
+        terminal.sendText(`${getCompilerCommand()} "${editor.document.fileName}" --run`);
     });
 
     const testFile = vscode.commands.registerCommand('izel.testFile', () => {
@@ -61,13 +74,13 @@ function activate(context) {
         }
         const terminal = vscode.window.createTerminal('Izel Test');
         terminal.show();
-        terminal.sendText(`izelc "${editor.document.fileName}" --test`);
+        terminal.sendText(`${getCompilerCommand()} "${editor.document.fileName}" --test`);
     });
 
     const openRepl = vscode.commands.registerCommand('izel.openRepl', () => {
         const terminal = vscode.window.createTerminal('Izel REPL');
         terminal.show();
-        terminal.sendText('izelc repl');
+        terminal.sendText(`${getPmCommand()} repl`);
     });
 
     context.subscriptions.push(runFile, testFile, openRepl);

@@ -55,12 +55,12 @@ detect_target() {
     os="$(uname -s)"
     arch="$(uname -m)"
     case "${os}:${arch}" in
-        Linux:x86_64|Linux:amd64)   echo "linux_x86_64" ;;
-        Linux:aarch64|Linux:arm64)  echo "linux_aarch64" ;;
-        Darwin:arm64|Darwin:aarch64) echo "macos_aarch64" ;;
+        Linux:x86_64|Linux:amd64)   echo "linux-x86_64" ;;
+        Linux:aarch64|Linux:arm64)  echo "linux-aarch64" ;;
+        Darwin:arm64|Darwin:aarch64) echo "macos-aarch64" ;;
         *)
             echo "[error] Unsupported platform: ${os} ${arch}" >&2
-            echo "Supported prebuilt targets: linux_x86_64, linux_aarch64, macos_aarch64, windows_x86_64 (use install.ps1)." >&2
+            echo "Supported prebuilt targets: linux-x86_64, linux-aarch64, macos-aarch64, windows-x86_64 (use install.ps1)." >&2
             exit 1
             ;;
     esac

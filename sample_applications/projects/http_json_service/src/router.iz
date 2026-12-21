@@ -1,14 +1,13 @@
 draw std/http
-draw std/json
 
 forge evaluate_response(resp: str) -> int {
     let status = http_status_code(resp)
     given !http_is_success(status) {
         give -1
     }
-    let body = "{\"status\":200,\"items\":5}"
-    given !json_is_valid(body) {
+    let off = http_body_offset(resp)
+    given off <= 0 {
         give -2
     }
-    give json_get_int_or(body, "items", 0)
+    give status
 }

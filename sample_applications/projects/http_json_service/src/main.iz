@@ -1,10 +1,35 @@
+draw std/net
+draw std/http
 draw router
 
 forge main() -> int {
-    let sample_resp = "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\n\r\n{\"status\":200,\"items\":5}"
-    let items = evaluate_response(sample_resp)
-    given items == 5 {
+    let srv = net_tcp_listen("127.0.0.1:0")
+    given srv < 1 { give 1 }
+    let port = net_tcp_local_port(srv)
+    given port < 1 { give 2 }
+
+    let cli = net_tcp_connect_port("127.0.0.1", port, 2000)
+    given cli < 1 { give 3 }
+    let accepted = net_tcp_accept(srv, 2000)
+    given accepted < 1 { give 4 }
+
+    let w = net_tcp_write(cli, "GET /health HTTP/1.1\r\nHost: 127.0.0.1\r\n\r\n")
+    given w <= 0 { give 5 }
+    let req = net_tcp_read(accepted, 1024, 2000)
+    net_free_str(req)
+
+    let sent = http_send_response(accepted, "200 OK", "application/json", "{\"status\":\"ok\",\"items\":5}")
+    let _ca = net_tcp_close(accepted)
+    given sent <= 0 { give 6 }
+
+    let resp = net_tcp_read(cli, 4096, 2000)
+    let code = evaluate_response(resp)
+    http_free_str(resp)
+    let _cc = net_tcp_close(cli)
+    let _cs = net_tcp_close(srv)
+
+    given code == 200 {
         give 0
     }
-    give 1
+    give 7
 }

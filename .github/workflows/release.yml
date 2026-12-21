@@ -113,6 +113,11 @@ jobs:
           cp README.md CHANGELOG.md LICENSE "dist/${STAGE}/" 2>/dev/null || cp README.md CHANGELOG.md "dist/${STAGE}/"
           tar -C dist -czf "dist/${STAGE}.tar.gz" "${STAGE}"
           (cd dist && shasum -a 256 "${STAGE}.tar.gz" > "${STAGE}.tar.gz.sha256")
+          SMOKE_DIR="$(mktemp -d)"
+          tar -C "$SMOKE_DIR" -xzf "dist/${STAGE}.tar.gz"
+          printf 'draw std/collections\nforge main() -> int { let v = vec_new(2); vec_free(v); give 0 }\n' > "$SMOKE_DIR/smoke.iz"
+          (cd "$SMOKE_DIR" && "./${STAGE}/bin/izelc" smoke.iz --run)
+          rm -rf "$SMOKE_DIR"
 
       - name: Package release archive (Windows)
         if: runner.os == 'Windows'
@@ -128,6 +133,14 @@ jobs:
           Compress-Archive -Path "dist\$stage" -DestinationPath "dist\$stage.zip" -Force
           $hash = (Get-FileHash "dist\$stage.zip" -Algorithm SHA256).Hash.ToLower()
           "$hash  $stage.zip" | Out-File -FilePath "dist\$stage.zip.sha256" -Encoding ascii
+          $smoke = Join-Path $env:TEMP "izel-release-smoke"
+          if (Test-Path $smoke) { Remove-Item -Recurse -Force $smoke }
+          Expand-Archive -Path "dist\$stage.zip" -DestinationPath $smoke -Force
+          Set-Content -Path (Join-Path $smoke "smoke.iz") -Value "draw std/collections`nforge main() -> int { let v = vec_new(2); vec_free(v); give 0 }`n"
+          Push-Location $smoke
+          & ".\$stage\bin\izelc.exe" smoke.iz --run
+          Pop-Location
+          Remove-Item -Recurse -Force $smoke
 
       - name: Upload packaged release artifact
         uses: actions/upload-artifact@v4
