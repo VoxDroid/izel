@@ -6228,17 +6228,17 @@ weave W Extra {}";
                 SyntaxElement::Token(izel_lexer::Token {
                     kind: TokenKind::Ident,
                     span: izel_span::Span::new(
-                        izel_span::SourceId(0),
                         izel_span::BytePos(0),
                         izel_span::BytePos(5),
+                        izel_span::SourceId(0),
                     ),
                 }),
                 SyntaxElement::Token(izel_lexer::Token {
                     kind: TokenKind::Ident,
                     span: izel_span::Span::new(
-                        izel_span::SourceId(0),
                         izel_span::BytePos(6),
                         izel_span::BytePos(12),
+                        izel_span::SourceId(0),
                     ),
                 }),
             ],

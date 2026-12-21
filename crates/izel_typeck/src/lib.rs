@@ -9532,6 +9532,7 @@ forge main() -> i32 {
         let mut encode_with_body = mk_forge_decl("encode");
         encode_with_body.body = Some(ast::Block {
             stmts: vec![],
+            expr: None,
             span,
         });
         let dual_missing_decode_body = ast::Dual {
