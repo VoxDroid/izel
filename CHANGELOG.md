@@ -4,6 +4,16 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
+## [0.43.0] - 2026-12-21
+
+### Fixed
+- **Borrow Checker (`izel_borrow`)**: Propagated borrow aliases across `Instruction::Phi` merge nodes in `infer_borrow_regions` so references flowing through CFG joins cannot terminate early.
+- **Name Resolution & Type Checker (`izel_resolve`, `izel_typeck`)**: Replaced remaining bare `.read().unwrap()` / `.write().unwrap()` lock sites with poisoned-lock recovery helpers (`lock_read`, `lock_write`, `lookup_span_def`).
+- **Package Manager (`izel_pm`)**: Replaced endpoint sampling in advisory matching with true SemVer interval intersection (eliminating range-overlap false negatives and exclusive-bound false positives), preferred locked versions from `Izel.lock` during `izel audit`, and rejected malformed `vv` prefixes / empty prereleases.
+- **HTTP & Runtime (`std/http.iz`, `izel_codegen`)**: Bracketed bare IPv6 literals in `Host` headers, rejected backslashes and pre-ported single-colon hosts, validated 3-digit status lines in `http_send_response`, rejected `Transfer-Encoding` + `Content-Length` conflicts and byte-0 `Content-Length` matches, and shared target whitespace/control-char validation across `tcp_connect_str`.
+- **VS Code Extension (`tools/grammar/vscode-izel`)**: Serialized `restartLanguageClient` against async overlap, added `languageId`/`isDirty` guards, translated Windows paths for WSL shells, deferred module-load warnings to `activate()`, excluded `test/**` from `.vscodeignore`, and wired extension tests into CI.
+- **CI, Dependencies, Installers & Docs**: Upgraded GitHub Actions (`checkout@v7`, `upload-artifact@v7`, `download-artifact@v8`, `codecov-action@v7`) and Cargo dependencies (`inkwell`, `codespan-reporting`, `winnow`, `rustc-hash`, `petgraph`) resolving open Dependabot PRs, wrote LF line endings for Windows `.sha256` files in `release.yml`, guarded `--min-lines` in `tools/ci/check_coverage.sh`, rejected flag-like values in `install.sh` and validated inputs in `install.ps1`, updated `SECURITY.md` tag verification to `v0.43.0`, and aligned `docs/spec/appendix-c-stdlib.md` with the 32 `std/*.iz` modules.
+
 ## [0.42.0] - 2026-12-21
 
 ### Fixed & Hardened

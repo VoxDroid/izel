@@ -1,7 +1,7 @@
 # Izel Programming Language one-line installer for Windows (x86_64)
 # Usage:
 #   irm https://raw.githubusercontent.com/VoxDroid/izel/main/install.ps1 | iex
-#   .\install.ps1 -Version v0.42.0
+#   .\install.ps1 -Version v0.43.0
 
 param(
     [string]$Version = "",
@@ -10,6 +10,12 @@ param(
 )
 
 $ErrorActionPreference = "Stop"
+if ([string]::IsNullOrWhiteSpace($InstallDir)) {
+    throw "InstallDir cannot be empty or whitespace."
+}
+if ($Version -and $Version -notmatch '^(latest|[vV]?[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?)$') {
+    throw "Invalid -Version value: '$Version'. Expected e.g. v0.43.0 or latest."
+}
 $Repo = if ($env:IZEL_REPO) { $env:IZEL_REPO } else { "VoxDroid/izel" }
 $Target = "windows-x86_64"
 $ArchiveName = "izel-$Target.zip"

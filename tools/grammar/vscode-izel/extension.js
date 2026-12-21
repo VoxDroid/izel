@@ -1,16 +1,17 @@
 const vscode = require('vscode');
-let LanguageClient;
-let TransportKind;
+let LanguageClient = null;
+let TransportKind = null;
+let lspLoadError = null;
 try {
     ({ LanguageClient, TransportKind } = require('vscode-languageclient/node'));
 } catch (err) {
     LanguageClient = null;
-    vscode.window.showWarningMessage(
-        `Izel LSP client unavailable (vscode-languageclient failed to load): ${err.message}`
-    );
+    lspLoadError = err;
 }
 
 let client = null;
+let restartChain = Promise.resolve();
+let warnedMissingLsp = false;
 
 function getCompilerCommand() {
     const config = vscode.workspace.getConfiguration('izel');
@@ -20,6 +21,26 @@ function getCompilerCommand() {
 function getPmCommand() {
     const config = vscode.workspace.getConfiguration('izel');
     return config.get('pm.path', 'izel');
+}
+
+function isWslShell(platform = process.platform, shellPath = vscode.env.shell) {
+    if (platform !== 'win32') {
+        return false;
+    }
+    const normalized = String(shellPath || '').toLowerCase().replace(/\\/g, '/');
+    const base = normalized.split('/').pop() || '';
+    return base === 'wsl.exe' || base === 'wsl';
+}
+
+function toWslPath(filePath) {
+    const str = String(filePath);
+    const match = /^([A-Za-z]):[\\/](.*)$/.exec(str);
+    if (!match) {
+        return str;
+    }
+    const drive = match[1].toLowerCase();
+    const rest = match[2].replace(/\\/g, '/');
+    return `/mnt/${drive}/${rest}`;
 }
 
 function detectShellKind(platform = process.platform, shellPath = vscode.env.shell) {
@@ -63,8 +84,10 @@ function shellQuote(arg, platform = process.platform, shellPath = vscode.env.she
 }
 
 function buildTerminalCommand(executable, args, platform = process.platform, shellPath = vscode.env.shell) {
+    const wsl = isWslShell(platform, shellPath);
+    const resolvedArgs = wsl ? args.map((a) => toWslPath(a)) : args;
     const quotedExec = shellQuote(executable, platform, shellPath);
-    const quotedArgs = args.map((a) => shellQuote(a, platform, shellPath)).join(' ');
+    const quotedArgs = resolvedArgs.map((a) => shellQuote(a, platform, shellPath)).join(' ');
     const body = quotedArgs ? `${quotedExec} ${quotedArgs}` : quotedExec;
     if (detectShellKind(platform, shellPath) === 'powershell') {
         return `& ${body}`;
@@ -88,8 +111,17 @@ function stopLanguageClient() {
 
 function startLanguageClient() {
     const config = vscode.workspace.getConfiguration('izel');
-    if (!config.get('lsp.enabled', true) || !LanguageClient) {
-        return;
+    if (!config.get('lsp.enabled', true)) {
+        return Promise.resolve();
+    }
+    if (!LanguageClient) {
+        if (!warnedMissingLsp && lspLoadError) {
+            warnedMissingLsp = true;
+            vscode.window.showWarningMessage(
+                `Izel LSP client unavailable (vscode-languageclient failed to load): ${lspLoadError.message}`
+            );
+        }
+        return Promise.resolve();
     }
 
     const command = getCompilerCommand();
@@ -108,7 +140,7 @@ function startLanguageClient() {
         clientOptions
     );
     client = instance;
-    Promise.resolve(instance.start()).catch((err) => {
+    return Promise.resolve(instance.start()).catch((err) => {
         if (client === instance) {
             client = null;
         }
@@ -119,13 +151,34 @@ function startLanguageClient() {
 }
 
 function restartLanguageClient() {
-    return stopLanguageClient().then(() => {
-        startLanguageClient();
-    });
+    restartChain = restartChain
+        .catch(() => undefined)
+        .then(() => stopLanguageClient())
+        .then(() => startLanguageClient());
+    return restartChain;
+}
+
+function validateRunnableDocument(editor, actionLabel) {
+    if (!editor) {
+        return false;
+    }
+    if (editor.document.languageId && editor.document.languageId !== 'izel') {
+        vscode.window.showWarningMessage(`Open an Izel (.iz) file before ${actionLabel}.`);
+        return false;
+    }
+    if (editor.document.isUntitled) {
+        vscode.window.showWarningMessage(`Save the Izel file before ${actionLabel}.`);
+        return false;
+    }
+    if (editor.document.isDirty) {
+        vscode.window.showWarningMessage(`Save pending edits before ${actionLabel}.`);
+        return false;
+    }
+    return true;
 }
 
 function activate(context) {
-    startLanguageClient();
+    restartChain = restartChain.catch(() => undefined).then(() => startLanguageClient());
 
     context.subscriptions.push({
         dispose: () => stopLanguageClient(),
@@ -141,11 +194,7 @@ function activate(context) {
 
     const runFile = vscode.commands.registerCommand('izel.runFile', () => {
         const editor = vscode.window.activeTextEditor;
-        if (!editor) {
-            return;
-        }
-        if (editor.document.isUntitled) {
-            vscode.window.showWarningMessage('Save the Izel file before running.');
+        if (!validateRunnableDocument(editor, 'running')) {
             return;
         }
         const terminal = getOrCreateTerminal('Izel Run');
@@ -155,11 +204,7 @@ function activate(context) {
 
     const testFile = vscode.commands.registerCommand('izel.testFile', () => {
         const editor = vscode.window.activeTextEditor;
-        if (!editor) {
-            return;
-        }
-        if (editor.document.isUntitled) {
-            vscode.window.showWarningMessage('Save the Izel file before running tests.');
+        if (!validateRunnableDocument(editor, 'running tests')) {
             return;
         }
         const terminal = getOrCreateTerminal('Izel Test');
@@ -184,7 +229,11 @@ module.exports = {
     activate,
     deactivate,
     detectShellKind,
+    isWslShell,
+    toWslPath,
     shellQuote,
     buildTerminalCommand,
     getOrCreateTerminal,
+    validateRunnableDocument,
+    restartLanguageClient,
 };

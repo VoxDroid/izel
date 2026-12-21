@@ -83,26 +83,50 @@ forge http_has_invalid_path(path: str) -> bool {
     give false
 }
 
-// Returns true if an HTTP host is empty or contains whitespace, control bytes, or authority delimiters.
+// Returns true if an HTTP host is empty or contains whitespace, control bytes, authority delimiters, backslash, or a pre-ported single colon.
 forge http_has_invalid_host(host: str) -> bool {
     let n = http_raw_str_len(host)
     given n == 0 {
         give true
     }
+    let ~colons = 0
     let ~i = 0
     while i < n {
         let b = http_raw_byte_at(host, i)
-        given b <= 32 || b == 127 || b == 47 || b == 63 || b == 35 || b == 64 {
+        given b <= 32 || b == 127 || b == 47 || b == 63 || b == 35 || b == 64 || b == 92 {
             give true
         }
+        given b == 58 {
+            colons += 1
+        }
         i += 1
+    }
+    given colons == 1 {
+        give true
     }
     give false
 }
 
-// Writes the Host header value, appending `:port` for non-default HTTP ports.
+// Writes the Host header value, bracketing bare IPv6 literals and appending `:port` for non-default HTTP ports.
 forge http_write_host_header(stream: int, acc: int, host: str, port: int) -> int {
-    let ~written = http_write_step(stream, acc, host);
+    let n = http_raw_str_len(host);
+    let ~has_colon = false;
+    let ~i = 0;
+    while i < n {
+        given http_raw_byte_at(host, i) == 58 {
+            has_colon = true;
+        }
+        i += 1;
+    }
+    let needs_brackets = has_colon && n > 0 && http_raw_byte_at(host, 0) != 91;
+    let ~written = acc;
+    given needs_brackets {
+        written = http_write_step(stream, written, "[");
+        written = http_write_step(stream, written, host);
+        written = http_write_step(stream, written, "]");
+    } else {
+        written = http_write_step(stream, written, host);
+    }
     given port != 80 {
         let port_str = http_raw_to_str(port);
         written = http_write_step(stream, written, ":");
@@ -138,7 +162,7 @@ forge http_get(host: str, port: int, path: str, timeout_ms: int) -> str {
     written = http_write_step(stream, written, path);
     written = http_write_step(stream, written, " HTTP/1.1\r\nHost: ");
     written = http_write_host_header(stream, written, host, port);
-    written = http_write_step(stream, written, "\r\nUser-Agent: izel-http/0.42.0\r\nConnection: close\r\n\r\n");
+    written = http_write_step(stream, written, "\r\nUser-Agent: izel-http/0.43.0\r\nConnection: close\r\n\r\n");
     given written < 0 {
         let rc = http_raw_tcp_close(stream);
         give "";
@@ -162,7 +186,7 @@ forge http_get_hex(host: str, port: int, path: str, timeout_ms: int) -> str {
     written = http_write_step(stream, written, path);
     written = http_write_step(stream, written, " HTTP/1.1\r\nHost: ");
     written = http_write_host_header(stream, written, host, port);
-    written = http_write_step(stream, written, "\r\nUser-Agent: izel-http/0.42.0\r\nConnection: close\r\n\r\n");
+    written = http_write_step(stream, written, "\r\nUser-Agent: izel-http/0.43.0\r\nConnection: close\r\n\r\n");
     given written < 0 {
         let rc = http_raw_tcp_close(stream);
         give "";
@@ -188,7 +212,7 @@ forge http_post(host: str, port: int, path: str, content_type: str, body: str, t
     written = http_write_step(stream, written, path);
     written = http_write_step(stream, written, " HTTP/1.1\r\nHost: ");
     written = http_write_host_header(stream, written, host, port);
-    written = http_write_step(stream, written, "\r\nUser-Agent: izel-http/0.42.0\r\nContent-Type: ");
+    written = http_write_step(stream, written, "\r\nUser-Agent: izel-http/0.43.0\r\nContent-Type: ");
     written = http_write_step(stream, written, content_type);
     written = http_write_step(stream, written, "\r\nContent-Length: ");
     written = http_write_step(stream, written, len_str);
@@ -204,10 +228,28 @@ forge http_post(host: str, port: int, path: str, content_type: str, body: str, t
     give resp;
 }
 
+// Returns true if `status_line` starts with a valid 3-digit HTTP status code (100..=599) optionally followed by SP + reason phrase.
+forge http_has_valid_status_line(status_line: str) -> bool {
+    let n = http_raw_str_len(status_line);
+    given n < 3 {
+        give false;
+    }
+    let d0 = http_raw_byte_at(status_line, 0);
+    let d1 = http_raw_byte_at(status_line, 1);
+    let d2 = http_raw_byte_at(status_line, 2);
+    given d0 < 49 || d0 > 53 || d1 < 48 || d1 > 57 || d2 < 48 || d2 > 57 {
+        give false;
+    }
+    given n > 3 && http_raw_byte_at(status_line, 3) != 32 {
+        give false;
+    }
+    give true;
+}
+
 // Writes an HTTP/1.1 response (e.g. status_line = "200 OK") to an accepted TCP stream handle.
 // Returns total bytes written, or -1 on error.
 forge http_send_response(stream: int, status_line: str, content_type: str, body: str) -> int {
-    given stream < 1 || http_has_crlf(status_line) || http_has_crlf(content_type) {
+    given stream < 1 || http_has_crlf(status_line) || http_has_crlf(content_type) || !http_has_valid_status_line(status_line) {
         give -1;
     }
     let body_len = http_raw_str_len(body);
@@ -310,17 +352,47 @@ forge http_ascii_lower(b: int) -> int {
     give b
 }
 
-// Parses the integer Content-Length header value from an HTTP/1.x message, or -1 if absent/invalid.
+// Returns true if an HTTP/1.x message header block contains a Transfer-Encoding header.
+forge http_has_transfer_encoding(resp: str, hdr_end: int) -> bool {
+    let ~i = 1
+    while i + 18 < hdr_end {
+        given http_raw_byte_at(resp, i - 1) == 10 {
+            given http_ascii_lower(http_raw_byte_at(resp, i)) == 116
+                && http_ascii_lower(http_raw_byte_at(resp, i + 1)) == 114
+                && http_ascii_lower(http_raw_byte_at(resp, i + 2)) == 97
+                && http_ascii_lower(http_raw_byte_at(resp, i + 3)) == 110
+                && http_ascii_lower(http_raw_byte_at(resp, i + 4)) == 115
+                && http_ascii_lower(http_raw_byte_at(resp, i + 5)) == 102
+                && http_ascii_lower(http_raw_byte_at(resp, i + 6)) == 101
+                && http_ascii_lower(http_raw_byte_at(resp, i + 7)) == 114
+                && http_raw_byte_at(resp, i + 8) == 45
+                && http_ascii_lower(http_raw_byte_at(resp, i + 9)) == 101
+                && http_ascii_lower(http_raw_byte_at(resp, i + 10)) == 110
+                && http_ascii_lower(http_raw_byte_at(resp, i + 11)) == 99
+                && http_ascii_lower(http_raw_byte_at(resp, i + 12)) == 111
+                && http_ascii_lower(http_raw_byte_at(resp, i + 13)) == 100
+                && http_ascii_lower(http_raw_byte_at(resp, i + 14)) == 105
+                && http_ascii_lower(http_raw_byte_at(resp, i + 15)) == 110
+                && http_ascii_lower(http_raw_byte_at(resp, i + 16)) == 103
+                && http_raw_byte_at(resp, i + 17) == 58 {
+                give true
+            }
+        }
+        i += 1
+    }
+    give false
+}
+
+// Parses the integer Content-Length header value from an HTTP/1.x message, or -1 if absent/invalid or conflicting with Transfer-Encoding.
 forge http_content_length(resp: str) -> int {
-    let n = http_raw_str_len(resp)
     let hdr_end = http_body_offset(resp)
-    given hdr_end < 0 {
+    given hdr_end < 0 || http_has_transfer_encoding(resp, hdr_end) {
         give -1
     }
     let ~found = -1
-    let ~i = 0
+    let ~i = 1
     while i + 15 < hdr_end {
-        given i == 0 || (http_raw_byte_at(resp, i - 1) == 10) {
+        given http_raw_byte_at(resp, i - 1) == 10 {
             given http_ascii_lower(http_raw_byte_at(resp, i)) == 99
                 && http_ascii_lower(http_raw_byte_at(resp, i + 1)) == 111
                 && http_ascii_lower(http_raw_byte_at(resp, i + 2)) == 110

@@ -162,10 +162,11 @@ checksum = "e0921b3876b3a1df8a1c9f912e7f94342458022c2e84288015893d83c4d62a79"
 
 [[package]]
 name = "codespan-reporting"
-version = "0.11.1"
+version = "0.13.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "3538270d33cc669650c4b093848450d380def10c331d38c768e34cac80576e6e"
+checksum = "af491d569909a7e4dee0ad7db7f5341fef5c614d5b8ec8cf765732aba3cff681"
 dependencies = [
+ "serde",
  "termcolor",
  "unicode-width",
 ]
@@ -201,12 +202,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "either"
-version = "1.19.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "0e9c71c2167ca323c882b99918929403426e2373ea17242ff5653e0d5e1058be"
-
-[[package]]
 name = "equivalent"
 version = "1.0.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -230,9 +225,15 @@ checksum = "4bdf85a5bc8b49a7a104626cda0d7687a65acf630529b5486b88f92a0d1160c1"
 
 [[package]]
 name = "fixedbitset"
-version = "0.4.2"
+version = "0.5.9"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "0ce7134b9999ecaf8bcd65542e436736ef32ddca1b3e06094cb6ec5755203b80"
+checksum = "5905ec755cc8386d7928353e4d356d2be3e89e81e5ca01fe630a1ca4d08dc175"
+
+[[package]]
+name = "foldhash"
+version = "0.1.5"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "d9c4f5dac5e15c24eb999c26181a6ca40b39fe946cbe4c263c7209467bc83af2"
 
 [[package]]
 name = "form_urlencoded"
@@ -324,6 +325,15 @@ name = "hashbrown"
 version = "0.14.5"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "e5274423e17b7c9fc20b6e7e208532f9b19825d82dfd615708b70edd83df41f1"
+
+[[package]]
+name = "hashbrown"
+version = "0.15.5"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "9229cfe53dfd69f0609a49f65461bd93001ea1ef889cd5529dd176593f5338a1"
+dependencies = [
+ "foldhash",
+]
 
 [[package]]
 name = "hashbrown"
@@ -459,27 +469,26 @@ dependencies = [
 
 [[package]]
 name = "inkwell"
-version = "0.4.0"
+version = "0.10.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "b597a7b2cdf279aeef6d7149071e35e4bc87c2cf05a5b7f2d731300bffe587ea"
+checksum = "30932a1258d02e3c7344618abcdbb5dca03e0f8d2ad34496067d1f371cfceda6"
 dependencies = [
- "either",
+ "bitflags 2.13.2",
  "inkwell_internals",
  "libc",
  "llvm-sys",
- "once_cell",
  "thiserror",
 ]
 
 [[package]]
 name = "inkwell_internals"
-version = "0.9.0"
+version = "0.15.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "4fa4d8d74483041a882adaa9a29f633253a66dde85055f0495c121620ac484b2"
+checksum = "04a85f1cf8de4f1df2ebd93b6afe957fa2acd0081c97dabfa41651eeeb44756e"
 dependencies = [
  "proc-macro2",
  "quote",
- "syn 2.0.119",
+ "syn 3.0.10",
 ]
 
 [[package]]
@@ -496,7 +505,7 @@ checksum = "3bd1574e617a9a6c1f8f8181bd7e841e1f20e4277607ef28945765188d6284d4"
 
 [[package]]
 name = "izel_ast_lower"
-version = "0.42.0"
+version = "0.43.0"
 dependencies = [
  "izel_lexer",
  "izel_parser",
@@ -505,7 +514,7 @@ dependencies = [
 
 [[package]]
 name = "izel_borrow"
-version = "0.42.0"
+version = "0.43.0"
 dependencies = [
  "izel_mir",
  "izel_resolve",
@@ -517,7 +526,7 @@ dependencies = [
 
 [[package]]
 name = "izel_codegen"
-version = "0.42.0"
+version = "0.43.0"
 dependencies = [
  "anyhow",
  "inkwell",
@@ -534,7 +543,7 @@ dependencies = [
 
 [[package]]
 name = "izel_diagnostics"
-version = "0.42.0"
+version = "0.43.0"
 dependencies = [
  "codespan-reporting",
  "izel_span",
@@ -543,7 +552,7 @@ dependencies = [
 
 [[package]]
 name = "izel_doc"
-version = "0.42.0"
+version = "0.43.0"
 dependencies = [
  "izel_parser",
  "izel_span",
@@ -551,7 +560,7 @@ dependencies = [
 
 [[package]]
 name = "izel_driver"
-version = "0.42.0"
+version = "0.43.0"
 dependencies = [
  "anyhow",
  "clap",
@@ -580,7 +589,7 @@ dependencies = [
 
 [[package]]
 name = "izel_fmt"
-version = "0.42.0"
+version = "0.43.0"
 dependencies = [
  "izel_ast_lower",
  "izel_lexer",
@@ -590,7 +599,7 @@ dependencies = [
 
 [[package]]
 name = "izel_hir"
-version = "0.42.0"
+version = "0.43.0"
 dependencies = [
  "izel_ast_lower",
  "izel_lexer",
@@ -603,7 +612,7 @@ dependencies = [
 
 [[package]]
 name = "izel_integration_tests"
-version = "0.42.0"
+version = "0.43.0"
 dependencies = [
  "anyhow",
  "bumpalo",
@@ -617,7 +626,7 @@ dependencies = [
 
 [[package]]
 name = "izel_lexer"
-version = "0.42.0"
+version = "0.43.0"
 dependencies = [
  "izel_span",
  "serde",
@@ -625,7 +634,7 @@ dependencies = [
 
 [[package]]
 name = "izel_lint"
-version = "0.42.0"
+version = "0.43.0"
 dependencies = [
  "izel_ast_lower",
  "izel_diagnostics",
@@ -636,7 +645,7 @@ dependencies = [
 
 [[package]]
 name = "izel_lsp"
-version = "0.42.0"
+version = "0.43.0"
 dependencies = [
  "izel_ast_lower",
  "izel_diagnostics",
@@ -655,7 +664,7 @@ dependencies = [
 
 [[package]]
 name = "izel_mir"
-version = "0.42.0"
+version = "0.43.0"
 dependencies = [
  "indexmap",
  "izel_hir",
@@ -669,7 +678,7 @@ dependencies = [
 
 [[package]]
 name = "izel_opt"
-version = "0.42.0"
+version = "0.43.0"
 dependencies = [
  "izel_mir",
  "izel_typeck",
@@ -677,7 +686,7 @@ dependencies = [
 
 [[package]]
 name = "izel_parser"
-version = "0.42.0"
+version = "0.43.0"
 dependencies = [
  "izel_diagnostics",
  "izel_lexer",
@@ -686,7 +695,7 @@ dependencies = [
 
 [[package]]
 name = "izel_pm"
-version = "0.42.0"
+version = "0.43.0"
 dependencies = [
  "izel_ast_lower",
  "izel_doc",
@@ -700,18 +709,18 @@ dependencies = [
 
 [[package]]
 name = "izel_proc_macro"
-version = "0.42.0"
+version = "0.43.0"
 dependencies = [
  "izel_lexer",
 ]
 
 [[package]]
 name = "izel_query"
-version = "0.42.0"
+version = "0.43.0"
 
 [[package]]
 name = "izel_resolve"
-version = "0.42.0"
+version = "0.43.0"
 dependencies = [
  "izel_lexer",
  "izel_parser",
@@ -721,14 +730,14 @@ dependencies = [
 
 [[package]]
 name = "izel_session"
-version = "0.42.0"
+version = "0.43.0"
 dependencies = [
  "clap",
 ]
 
 [[package]]
 name = "izel_span"
-version = "0.42.0"
+version = "0.43.0"
 dependencies = [
  "codespan-reporting",
  "serde",
@@ -736,11 +745,11 @@ dependencies = [
 
 [[package]]
 name = "izel_std"
-version = "0.42.0"
+version = "0.43.0"
 
 [[package]]
 name = "izel_typeck"
-version = "0.42.0"
+version = "0.43.0"
 dependencies = [
  "izel_ast_lower",
  "izel_diagnostics",
@@ -865,12 +874,14 @@ checksum = "9b4f627cb1b25917193a259e49bdad08f671f8d9708acfd5fe0a8c1455d87220"
 
 [[package]]
 name = "petgraph"
-version = "0.6.5"
+version = "0.8.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "b4c5cc86750666a3ed20bdaf5ca2a0344f9c67674cae0515bec2da16fbaa47db"
+checksum = "8701b58ea97060d5e5b155d383a69952a60943f0e6dfe30b04c287beb0b27455"
 dependencies = [
  "fixedbitset",
+ "hashbrown 0.15.5",
  "indexmap",
+ "serde",
 ]
 
 [[package]]
@@ -943,9 +954,9 @@ checksum = "cab834c73d247e67f4fae452806d17d3c7501756d98c8808d7c9c7aa7d18f973"
 
 [[package]]
 name = "rustc-hash"
-version = "1.1.0"
+version = "2.1.5"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "08d43f7aa6b08d49f382cde6a7982047c3426db949b1424bc4b7ec9ae12c6ce2"
+checksum = "2af34bff64b5830c0d8e220b4e63492bc310b6abc7a97cd7dd4e28899b98ffbf"
 
 [[package]]
 name = "scopeguard"
@@ -1107,22 +1118,22 @@ dependencies = [
 
 [[package]]
 name = "thiserror"
-version = "1.0.69"
+version = "2.0.21"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "b6aaf5339b578ea85b50e080feb250a3e8ae8cfcdff9a461c9ec2904bc923f52"
+checksum = "09e52cb86a36cede5cb101bf8908837b3e4c6e5e59fe7fd85c23fb56200d189e"
 dependencies = [
  "thiserror-impl",
 ]
 
 [[package]]
 name = "thiserror-impl"
-version = "1.0.69"
+version = "2.0.21"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "4fee6c4efc90059e10f81e6d42c60a18f76588c3d74cb83a0b242a2b6c7504c1"
+checksum = "fe5197923287db20a58125f0bc85c062f7f2c892de97b18c356f9efb14b28524"
 dependencies = [
  "proc-macro2",
  "quote",
- "syn 2.0.119",
+ "syn 3.0.10",
 ]
 
 [[package]]
@@ -1358,9 +1369,9 @@ dependencies = [
 
 [[package]]
 name = "winnow"
-version = "0.6.26"
+version = "1.0.5"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "1e90edd2ac1aa278a5c4599b1d89cf03074b610800f866d4026dc199d7929a28"
+checksum = "8c3b93199df0ab874cdf0c6a94f0a0dc3423fe41f1cafb62b8bd7b1deb277aef"
 dependencies = [
  "memchr",
 ]

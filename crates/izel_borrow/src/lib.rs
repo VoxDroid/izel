@@ -115,12 +115,19 @@ impl BorrowChecker {
         for node in mir.blocks.node_indices() {
             let block = &mir.blocks[node];
             for instr in &block.instructions {
-                if let Instruction::Assign(
-                    dst,
-                    Rvalue::Use(Operand::Copy(src) | Operand::Move(src)),
-                ) = instr
-                {
-                    copy_edges.entry(*src).or_default().push(*dst);
+                match instr {
+                    Instruction::Assign(
+                        dst,
+                        Rvalue::Use(Operand::Copy(src) | Operand::Move(src)),
+                    ) => {
+                        copy_edges.entry(*src).or_default().push(*dst);
+                    }
+                    Instruction::Phi(dst, incoming) => {
+                        for (_, src) in incoming {
+                            copy_edges.entry(*src).or_default().push(*dst);
+                        }
+                    }
+                    _ => {}
                 }
             }
         }
@@ -2295,5 +2302,90 @@ mod tests {
             Some(&Terminator::Goto(entry)),
             &aliases
         ));
+    }
+
+    #[test]
+    fn borrow_alias_propagates_across_phi_merge() {
+        let mut mir = MirBody::new();
+        let int_ty = Type::Prim(izel_typeck::type_system::PrimType::I32);
+        let ref_ty = Type::Pointer(
+            Box::new(int_ty.clone()),
+            false,
+            izel_typeck::type_system::Lifetime::Static,
+        );
+        let mut add_local = |name: &str, ty: Type| {
+            let l = Local(mir.locals.len());
+            mir.locals.push(LocalData {
+                name: name.into(),
+                ty,
+            });
+            l
+        };
+        let x = add_local("x", int_ty.clone());
+        let r1 = add_local("r1", ref_ty.clone());
+        let r2 = add_local("r2", ref_ty.clone());
+        let merged = add_local("merged", ref_ty);
+        let cond = add_local("cond", Type::Prim(izel_typeck::type_system::PrimType::Bool));
+
+        let entry = mir.entry;
+        let left = mir.blocks.add_node(BasicBlock {
+            instructions: vec![],
+            terminator: None,
+        });
+        let right = mir.blocks.add_node(BasicBlock {
+            instructions: vec![],
+            terminator: None,
+        });
+        let join = mir.blocks.add_node(BasicBlock {
+            instructions: vec![],
+            terminator: None,
+        });
+
+        mir.blocks[entry].instructions.push(Instruction::Assign(
+            x,
+            Rvalue::Use(Operand::Constant(Constant::Int(1))),
+        ));
+        mir.blocks[entry].instructions.push(Instruction::Assign(
+            cond,
+            Rvalue::Use(Operand::Constant(Constant::Bool(true))),
+        ));
+        mir.blocks[entry].terminator = Some(Terminator::SwitchInt(
+            Operand::Copy(cond),
+            vec![(1, left)],
+            right,
+        ));
+
+        mir.blocks[left]
+            .instructions
+            .push(Instruction::Assign(r1, Rvalue::Ref(x, false)));
+        mir.blocks[left].terminator = Some(Terminator::Goto(join));
+
+        mir.blocks[right]
+            .instructions
+            .push(Instruction::Assign(r2, Rvalue::Ref(x, false)));
+        mir.blocks[right].terminator = Some(Terminator::Goto(join));
+
+        mir.blocks[join]
+            .instructions
+            .push(Instruction::Phi(merged, vec![(left, r1), (right, r2)]));
+        // Mutating x while the Phi-merged reference is still live must fail borrow check
+        mir.blocks[join].instructions.push(Instruction::Assign(
+            x,
+            Rvalue::Use(Operand::Constant(Constant::Int(2))),
+        ));
+        mir.blocks[join].terminator = Some(Terminator::Return(Some(Operand::Copy(merged))));
+
+        mir.blocks
+            .add_edge(entry, left, izel_mir::ControlFlow::Unconditional);
+        mir.blocks
+            .add_edge(entry, right, izel_mir::ControlFlow::Unconditional);
+        mir.blocks
+            .add_edge(left, join, izel_mir::ControlFlow::Unconditional);
+        mir.blocks
+            .add_edge(right, join, izel_mir::ControlFlow::Unconditional);
+
+        let mut bc = BorrowChecker::new();
+        let res = bc.check(&mir);
+        assert!(res.is_err(), "expected borrow error across Phi merge");
     }
 }

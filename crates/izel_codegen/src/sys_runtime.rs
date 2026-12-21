@@ -451,7 +451,6 @@ pub extern "C" fn izel_net_tcp_accept(handle: i32, timeout_ms: i32) -> i32 {
     match accepted {
         Ok(stream) => {
             let _ = stream.set_nonblocking(false);
-            set_io_last_status(0);
             let mut reg = lock_net();
             {
                 let r = &mut *reg;
@@ -508,8 +507,12 @@ fn tcp_connect_addrs(addrs: &[std::net::SocketAddr], timeout_ms: i32) -> i32 {
     tcp_connect_addrs_with_deadline(addrs, std::time::Instant::now() + Duration::from_millis(ms))
 }
 
+fn is_invalid_net_target(s: &str) -> bool {
+    s.trim().is_empty() || s.bytes().any(|b| b <= 32 || b == 127)
+}
+
 fn tcp_connect_str(addr_str: &str, timeout_ms: i32) -> i32 {
-    if addr_str.is_empty() {
+    if is_invalid_net_target(addr_str) {
         set_io_last_status(-1);
         return -1;
     }
@@ -552,7 +555,7 @@ pub extern "C" fn izel_net_tcp_connect_port(
         set_io_last_status(-1);
         return -1;
     };
-    if host_str.trim().is_empty() || host_str.bytes().any(|b| b <= 32 || b == 127) {
+    if is_invalid_net_target(&host_str) {
         set_io_last_status(-1);
         return -1;
     }
@@ -2277,6 +2280,7 @@ mod v0292_sys_runtime_tests {
         for bad in ["", "   ", "127.0.0.1\n", "127.0.0.1\x7f"] {
             let bad_host = std::ffi::CString::new(bad).unwrap();
             assert_eq!(izel_net_tcp_connect_port(bad_host.as_ptr(), 80, 100), -1);
+            assert_eq!(izel_net_tcp_connect(bad_host.as_ptr(), 100), -1);
         }
 
         let dead_listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
