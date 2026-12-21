@@ -1042,6 +1042,21 @@ fn cli_lock_verify_and_locked_flags_enforce_sha256_integrity() {
         stderr
     );
 
+    // Exercise CLI error propagation for `izel tree` and `izel audit` on invalid Izel.toml
+    fs::write(root.join("Izel.toml"), "[package\nname = \"broken\"\n").unwrap();
+    let tree_fail = Command::new(izel_bin)
+        .arg("tree")
+        .current_dir(&root)
+        .output()
+        .expect("izel tree fail");
+    assert!(!tree_fail.status.success());
+    let audit_fail = Command::new(izel_bin)
+        .arg("audit")
+        .current_dir(&root)
+        .output()
+        .expect("izel audit fail");
+    assert!(!audit_fail.status.success());
+
     let _ = fs::remove_dir_all(&root);
 }
 
