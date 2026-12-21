@@ -1175,16 +1175,10 @@ impl TypeChecker {
                     }
                 }
 
-                let adt_id = self
-                    .span_to_def
-                    .read()
-                    .unwrap()
-                    .get(&s.span)
-                    .copied()
-                    .unwrap_or_else(|| {
-                        self.next_adt_id += 1;
-                        DefId(self.next_adt_id)
-                    });
+                let adt_id = self.lookup_span_def(&s.span).unwrap_or_else(|| {
+                    self.next_adt_id += 1;
+                    DefId(self.next_adt_id)
+                });
                 let lowered_fields: Vec<(String, Type)> = s
                     .fields
                     .iter()
@@ -1225,16 +1219,10 @@ impl TypeChecker {
                         bounds.push((gp.name.clone(), b.clone()));
                     }
                 }
-                let adt_id = self
-                    .span_to_def
-                    .read()
-                    .unwrap()
-                    .get(&d.span)
-                    .copied()
-                    .unwrap_or_else(|| {
-                        self.next_adt_id += 1;
-                        DefId(self.next_adt_id)
-                    });
+                let adt_id = self.lookup_span_def(&d.span).unwrap_or_else(|| {
+                    self.next_adt_id += 1;
+                    DefId(self.next_adt_id)
+                });
                 self.adt_names.insert(adt_id, d.name.clone());
                 let ty = Type::Adt(adt_id);
                 self.pop_scope();
@@ -1278,16 +1266,10 @@ impl TypeChecker {
                     self.custom_error_types.insert(s.name.clone());
                 }
 
-                let adt_id = self
-                    .span_to_def
-                    .read()
-                    .unwrap()
-                    .get(&s.span)
-                    .copied()
-                    .unwrap_or_else(|| {
-                        self.next_adt_id += 1;
-                        DefId(self.next_adt_id)
-                    });
+                let adt_id = self.lookup_span_def(&s.span).unwrap_or_else(|| {
+                    self.next_adt_id += 1;
+                    DefId(self.next_adt_id)
+                });
                 self.adt_names.insert(adt_id, s.name.clone());
                 let mut scheme = self.generalize(&Type::Adt(adt_id));
                 scheme.visibility = s.visibility.clone();

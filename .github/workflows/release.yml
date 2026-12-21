@@ -171,7 +171,7 @@ jobs:
         run: |
           set -euo pipefail
           cd release-assets
-          cat *.sha256 > SHA256SUMS.txt
+          cat *.sha256 | LC_ALL=C sort -k2 > SHA256SUMS.txt
           ls -lh
 
       - name: Attach artifacts to GitHub Release

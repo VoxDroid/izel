@@ -21,7 +21,11 @@ message=""
 
 case "${1:-}" in
     --message)
-        message="${2:-}"
+        if [[ $# -lt 2 || -z "${2:-}" || "${2:-}" == -* ]]; then
+            echo "error: --message requires a value" >&2
+            exit 2
+        fi
+        message="$2"
         ;;
     --from-file)
         file="${2:-}"

@@ -105,5 +105,14 @@ assert.ok(registeredCommands['izel.openRepl']);
 Promise.all([ext.restartLanguageClient(), ext.restartLanguageClient()]).then(() => {
     return ext.deactivate();
 }).then(() => {
-    console.log('vscode-izel extension tests passed');
+    assert.strictEqual(
+    ext.validateRunnableDocument({ document: { languageId: '', isUntitled: false, isDirty: false } }, 'running'),
+    false
+);
+assert.strictEqual(
+    ext.buildTerminalCommand('C:\\tools\\izel.exe', ['C:\\proj\\main.iz', '--run'], 'win32', 'C:\\Windows\\System32\\wsl.exe'),
+    "'/mnt/c/tools/izel.exe' '/mnt/c/proj/main.iz' '--run'"
+);
+assert.ok(ctx.subscriptions[0].dispose());
+console.log('vscode-izel extension tests passed');
 });

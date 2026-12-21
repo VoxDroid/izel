@@ -13,7 +13,7 @@ This matrix maps every normative chapter and appendix of the Izel Language Speci
 | **Ch. 07** | `docs/spec/07-contracts.md` | `@requires` / `@ensures` contract verification and violation rejection (`E-REQ-0`) under `--check-contracts` | `crates/izel_driver/tests/test_spec_conformance.rs::spec_07_contracts_requires_and_ensures`, `spec_07_contracts_rejects_requires_violation`, `tests/contracts/` | **Verified** |
 | **Ch. 08** | `docs/spec/08-zones.md` | Scoped `zone` arena blocks & region discipline | `crates/izel_driver/tests/test_spec_conformance.rs::spec_08_zones_scoped_arena_block`, `tests/zones/` | **Verified** |
 | **Ch. 09** | `docs/spec/09-duality.md` | `dual shape` static round-trip verification, `ward` module grouping, `draw` imports | `crates/izel_driver/tests/test_spec_conformance.rs::spec_09_duality_wards_and_std_modules` | **Verified** |
-| **Appendix A–C** | `docs/spec/appendix-{a-grammar,b-keywords,c-stdlib}.md` | Frozen grammar, keyword table, and 31 standard library modules | `crates/izel_driver/tests/test_spec_conformance.rs::spec_appendix_c_stdlib_core_modules_compile_and_run`, `crates/izel_driver/tests/test_differential_opt.rs` | **Verified** |
+| **Appendix A–C** | `docs/spec/appendix-{a-grammar,b-keywords,c-stdlib}.md` | Frozen grammar, keyword table, and 32 standard library modules | `crates/izel_driver/tests/test_spec_conformance.rs::spec_appendix_c_stdlib_core_modules_compile_and_run`, `crates/izel_driver/tests/test_differential_opt.rs` | **Verified** |
 
 ## Verification Command
 

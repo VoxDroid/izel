@@ -4,6 +4,15 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
+## [0.44.0] - 2026-12-21
+
+### Fixed
+- **Borrow Checker (`izel_borrow`)**: Changed `ref_sources` from `FxHashMap<Local, Local>` to `FxHashMap<Local, FxHashSet<Local>>` to union all incoming `Phi` origins across `zone` exits, background flow spawns (`tide`/`thread_spawn`), and `Return` escapes; checked `active_borrows` on `Phi` destinations; required all incoming `Phi` branches to be definitely initialized; reused `instruction_uses_any` / `terminator_uses_any` in `used_after_exit_in_block`; and checked borrow conflicts per program point using `is_borrow_live_at` to eliminate false positives on sequential non-overlapping mutable borrows in the same basic block.
+- **Type Checker & HIR (`izel_typeck`, `izel_hir`)**: Replaced the remaining 3 raw `span_to_def.read().unwrap()` sites in `crates/izel_typeck/src/lib.rs` with `lookup_span_def`, and added poisoned-lock recovery to `HirLowerer::get_def_id`.
+- **Networking & HTTP (`izel_codegen`, `std/http.iz`)**: Applied `is_invalid_net_target` to `izel_net_tcp_listen`, `izel_net_udp_bind`, `udp_send_to_str`, and `izel_net_udp_send_to_port`; rejected pre-ported bracketed IPv6 and malformed bracketed hosts in `http_has_invalid_host`; and tightened `http_has_valid_status_line` to reject empty/whitespace-only reason phrases.
+- **Package Manager (`izel_pm`)**: Stored `Vec<String>` per package name in `audit_izel_project` and audited all lockfile entries directly so duplicate or unwalked lockfile entries cannot hide vulnerable versions; tightened `parse_semver_version` to reject empty build metadata, empty prerelease identifiers, and leading zeros in numeric prerelease identifiers.
+- **VS Code Extension, CI, Installer & Docs**: Serialized LSP `dispose`/`deactivate` on `restartChain`, translated executable paths with `toWslPath()` in `buildTerminalCommand`, tightened `validateRunnableDocument` to reject empty `languageId`, validated `--message` in `tools/ci/check_commit_message.sh`, added version/dir checks and exact `awk` checksum matching in `install.sh`, sorted `SHA256SUMS.txt` deterministically with `LC_ALL=C sort -k2` in `release.yml`, and updated `docs/SPEC_CONFORMANCE_MATRIX.md` to 32 standard library modules.
+
 ## [0.43.0] - 2026-12-21
 
 ### Fixed
