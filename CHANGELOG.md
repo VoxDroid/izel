@@ -4,6 +4,15 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
+## [0.45.0] - 2026-12-21
+
+### Fixed
+- **Borrow Checker & MIR Optimizer (`izel_borrow`, `izel_mir`)**: Removed unconditional `initialized.insert(*dest)` on `Instruction::Phi` in `BorrowChecker::check_all` so same-block uses enforce `compute_definite_init`'s all-incoming invariant; scoped `active_zones`, `zone_allocations`, and `ref_sources` per CFG block from predecessors instead of leaking across sibling branches; and eliminated `petgraph::Graph::remove_edge` edge-index invalidation during multi-edge rewiring in `izel_mir/src/optim.rs`.
+- **Type Checker (`izel_typeck`)**: Replaced remaining `current_effects.pop().unwrap()` and `encode_fn`/`decode_fn` `.expect(...)` calls with safe pattern matching and `unwrap_or(body_effects)`.
+- **Runtime Networking & HTTP (`izel_codegen`, `std/http.iz`)**: Added `is_invalid_net_host` to reject pre-ported and unclosed-bracket hosts in `izel_net_tcp_connect_port` and `izel_net_udp_send_to_port`; restricted `http_has_invalid_path` to origin-form (`/`) or `*`; rejected non-hex multi-colon/bracketed hosts in `http_has_invalid_host`; and rejected control/HTAB bytes in `http_has_valid_status_line`.
+- **Package Manager (`izel_pm`)**: Enforced strict SemVer character sets for build/prerelease identifiers and rejected leading zeros or `+` signs in core version numbers; propagated `Izel.lock` read/parse errors in `audit_izel_project` instead of swallowing them.
+- **VS Code Extension, CI, Installer & Docs**: Added `disposed` guard against post-shutdown LSP restarts and escaped `%`/`!` in `cmd.exe` `shellQuote` in `extension.js`; added `.catch()` failure handling in `extension.test.js`; hardened `tools/ci/check_commit_message.sh` (rejecting whitespace-only descriptions and extra args, executable mode); tightened `install.sh` (`--dir` whitespace, strict prerelease regex, leading `*` stripping in `awk`); and updated `SECURITY.md`, `docs/ROADMAP_TO_V1.md`, and `docs/SPEC_CONFORMANCE_MATRIX.md` to `v0.45.0`.
+
 ## [0.44.0] - 2026-12-21
 
 ### Fixed

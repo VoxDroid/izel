@@ -113,6 +113,15 @@ assert.strictEqual(
     ext.buildTerminalCommand('C:\\tools\\izel.exe', ['C:\\proj\\main.iz', '--run'], 'win32', 'C:\\Windows\\System32\\wsl.exe'),
     "'/mnt/c/tools/izel.exe' '/mnt/c/proj/main.iz' '--run'"
 );
+assert.strictEqual(
+    ext.shellQuote('C:\\a%PATH%!x', 'win32', 'C:\\Windows\\System32\\cmd.exe'),
+    '"C:\\a%%PATH%%^!x"'
+);
 assert.ok(ctx.subscriptions[0].dispose());
-console.log('vscode-izel extension tests passed');
+return ext.restartLanguageClient().then(() => {
+    console.log('vscode-izel extension tests passed');
+});
+}).catch((err) => {
+    console.error(err);
+    process.exitCode = 1;
 });

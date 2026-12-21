@@ -21,15 +21,15 @@ message=""
 
 case "${1:-}" in
     --message)
-        if [[ $# -lt 2 || -z "${2:-}" || "${2:-}" == -* ]]; then
-            echo "error: --message requires a value" >&2
+        if [[ $# -ne 2 || -z "${2:-}" || "${2:-}" == -* ]]; then
+            echo "error: --message requires a single value" >&2
             exit 2
         fi
         message="$2"
         ;;
     --from-file)
         file="${2:-}"
-        if [[ -z "$file" || ! -f "$file" ]]; then
+        if [[ $# -ne 2 || -z "$file" || ! -f "$file" ]]; then
             echo "error: commit message file not found: ${file:-<empty>}" >&2
             exit 2
         fi
@@ -51,7 +51,7 @@ if [[ -z "$message" ]]; then
 fi
 
 # Conventional Commits with optional scope and optional breaking marker.
-pattern='^(feat|fix|docs|style|refactor|perf|test|build|ci|chore|revert)(\([a-z0-9._/-]+\))?(!)?: .{1,}$'
+pattern='^(feat|fix|docs|style|refactor|perf|test|build|ci|chore|revert)(\([a-z0-9._/-]+\))?(!)?: .*[^[:space:]].*$'
 
 if [[ "$message" =~ $pattern ]]; then
     echo "[ok] Conventional Commit message accepted: $message"

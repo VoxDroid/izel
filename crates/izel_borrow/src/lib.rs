@@ -291,7 +291,10 @@ impl BorrowChecker {
         &self,
         mir: &MirBody,
         order: &[izel_mir::BlockId],
-    ) -> FxHashMap<izel_mir::BlockId, FxHashSet<Local>> {
+    ) -> (
+        FxHashMap<izel_mir::BlockId, FxHashSet<Local>>,
+        FxHashMap<izel_mir::BlockId, FxHashSet<Local>>,
+    ) {
         let mut params = FxHashSet::default();
         for i in 0..mir.arg_count {
             params.insert(Local(i));
@@ -389,18 +392,52 @@ impl BorrowChecker {
             }
         }
 
-        init_in
+        (init_in, init_out)
     }
 
     fn check_all(&mut self, mir: &MirBody, active_borrows: &FxHashMap<Local, Vec<ActiveBorrow>>) {
         let order = Self::reachable_blocks(mir);
-        let init_in = self.compute_definite_init(mir, &order);
-        let mut active_zones: Vec<String> = Vec::new();
-        let mut zone_allocations: FxHashMap<String, FxHashSet<Local>> = FxHashMap::default();
-        let mut ref_sources: FxHashMap<Local, FxHashSet<Local>> = FxHashMap::default();
+        let (init_in, init_out) = self.compute_definite_init(mir, &order);
+        let mut block_zones_out: FxHashMap<izel_mir::BlockId, Vec<String>> = FxHashMap::default();
+        let mut block_zone_allocs_out: FxHashMap<
+            izel_mir::BlockId,
+            FxHashMap<String, FxHashSet<Local>>,
+        > = FxHashMap::default();
+        let mut block_ref_sources_out: FxHashMap<
+            izel_mir::BlockId,
+            FxHashMap<Local, FxHashSet<Local>>,
+        > = FxHashMap::default();
 
         for node in order {
             let mut initialized = init_in.get(&node).cloned().unwrap_or_default();
+            let preds: Vec<_> = mir
+                .blocks
+                .neighbors_directed(node, petgraph::Direction::Incoming)
+                .collect();
+            let mut active_zones: Vec<String> = preds
+                .iter()
+                .find_map(|p| block_zones_out.get(p).cloned())
+                .unwrap_or_default();
+            let mut zone_allocations: FxHashMap<String, FxHashSet<Local>> = FxHashMap::default();
+            let mut ref_sources: FxHashMap<Local, FxHashSet<Local>> = FxHashMap::default();
+            for p in &preds {
+                if let Some(p_allocs) = block_zone_allocs_out.get(p) {
+                    for (z, locals) in p_allocs {
+                        zone_allocations
+                            .entry(z.clone())
+                            .or_default()
+                            .extend(locals.iter().copied());
+                    }
+                }
+                if let Some(p_refs) = block_ref_sources_out.get(p) {
+                    for (r, srcs) in p_refs {
+                        ref_sources
+                            .entry(*r)
+                            .or_default()
+                            .extend(srcs.iter().copied());
+                    }
+                }
+            }
             let block = &mir.blocks[node];
 
             // Check for overlapping borrow clashes at each program point in this block
@@ -698,7 +735,12 @@ impl BorrowChecker {
                         } else {
                             ref_sources.insert(*dest, merged);
                         }
-                        initialized.insert(*dest);
+                        if incoming
+                            .iter()
+                            .all(|(pred, src)| init_out.get(pred).is_some_and(|s| s.contains(src)))
+                        {
+                            initialized.insert(*dest);
+                        }
                     }
                     _ => {}
                 }
@@ -729,6 +771,9 @@ impl BorrowChecker {
                 }
                 _ => {}
             }
+            block_zones_out.insert(node, active_zones);
+            block_zone_allocs_out.insert(node, zone_allocations);
+            block_ref_sources_out.insert(node, ref_sources);
         }
     }
 
@@ -2669,6 +2714,78 @@ mod tests {
             errs.iter()
                 .any(|e| e.contains("Cannot assign to dest because it is currently borrowed")),
             "expected borrow conflict on Phi dest, got: {errs:?}"
+        );
+    }
+
+    #[test]
+    fn phi_uninit_use_in_same_block_rejected_and_sibling_zones_isolated() {
+        let mut mir = MirBody::new();
+        mir.arg_count = 1;
+        let i64_ty = Type::Prim(izel_typeck::type_system::PrimType::I64);
+        let mut add_local = |name: &str, ty: Type| {
+            let l = Local(mir.locals.len());
+            mir.locals.push(LocalData {
+                name: name.into(),
+                ty,
+            });
+            l
+        };
+        let cond = add_local("c", i64_ty.clone());
+        let a = add_local("a", i64_ty.clone());
+        let b = add_local("b", i64_ty.clone());
+        let m = add_local("m", i64_ty);
+
+        let entry = mir.entry;
+        let left = mir.blocks.add_node(BasicBlock {
+            instructions: vec![],
+            terminator: None,
+        });
+        let right = mir.blocks.add_node(BasicBlock {
+            instructions: vec![],
+            terminator: None,
+        });
+        let join = mir.blocks.add_node(BasicBlock {
+            instructions: vec![],
+            terminator: None,
+        });
+
+        mir.blocks[entry].terminator = Some(Terminator::SwitchInt(
+            Operand::Copy(cond),
+            vec![(0, left)],
+            right,
+        ));
+        mir.blocks[left]
+            .instructions
+            .push(Instruction::ZoneEnter("z".to_string()));
+        mir.blocks[left].instructions.push(Instruction::Assign(
+            a,
+            Rvalue::Use(Operand::Constant(Constant::Int(1))),
+        ));
+        mir.blocks[left]
+            .instructions
+            .push(Instruction::ZoneExit("z".to_string()));
+        mir.blocks[left].terminator = Some(Terminator::Goto(join));
+        mir.blocks[right].terminator = Some(Terminator::Goto(join));
+        mir.blocks[join]
+            .instructions
+            .push(Instruction::Phi(m, vec![(left, a), (right, b)]));
+        // Same-block use of `m` right after Phi must see `m` as uninitialized
+        mir.blocks[join].terminator = Some(Terminator::Return(Some(Operand::Copy(m))));
+
+        mir.blocks
+            .add_edge(entry, left, izel_mir::ControlFlow::Unconditional);
+        mir.blocks
+            .add_edge(entry, right, izel_mir::ControlFlow::Unconditional);
+        mir.blocks
+            .add_edge(left, join, izel_mir::ControlFlow::Unconditional);
+        mir.blocks
+            .add_edge(right, join, izel_mir::ControlFlow::Unconditional);
+
+        let mut bc = BorrowChecker::new();
+        let errs = bc.check(&mir).unwrap_err();
+        assert!(
+            errs.iter().any(|e| e.contains("uninitialized")),
+            "expected same-block uninitialized error after Phi, got: {errs:?}"
         );
     }
 }

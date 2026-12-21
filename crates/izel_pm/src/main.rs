@@ -1122,9 +1122,14 @@ struct SemVerInterval {
 fn parse_semver_version(raw: &str) -> Option<SemVerPoint> {
     let trimmed = raw.trim();
     let stripped = trimmed.strip_prefix('v').unwrap_or(trimmed);
+    let is_semver_ident_char = |b: u8| b.is_ascii_alphanumeric() || b == b'-';
     let no_build = match stripped.split_once('+') {
         Some((before, build)) => {
-            if build.is_empty() {
+            if build.is_empty()
+                || build
+                    .split('.')
+                    .any(|id| id.is_empty() || !id.bytes().all(is_semver_ident_char))
+            {
                 return None;
             }
             before
@@ -1136,6 +1141,7 @@ fn parse_semver_version(raw: &str) -> Option<SemVerPoint> {
             if p.is_empty()
                 || p.split('.').any(|id| {
                     id.is_empty()
+                        || !id.bytes().all(is_semver_ident_char)
                         || (id.len() > 1
                             && id.starts_with('0')
                             && id.bytes().all(|b| b.is_ascii_digit()))
@@ -1147,10 +1153,19 @@ fn parse_semver_version(raw: &str) -> Option<SemVerPoint> {
         }
         None => (no_build, PreOrder::Release),
     };
+    let parse_core_num = |s: &str| -> Option<u64> {
+        if s.is_empty()
+            || !s.bytes().all(|b| b.is_ascii_digit())
+            || (s.len() > 1 && s.starts_with('0'))
+        {
+            return None;
+        }
+        s.parse().ok()
+    };
     let mut parts = core.split('.');
-    let major: u64 = parts.next().unwrap_or("").parse().ok()?;
-    let minor: u64 = parts.next().unwrap_or("0").parse().ok()?;
-    let patch: u64 = parts.next().unwrap_or("0").parse().ok()?;
+    let major = parse_core_num(parts.next().unwrap_or(""))?;
+    let minor = parse_core_num(parts.next().unwrap_or("0"))?;
+    let patch = parse_core_num(parts.next().unwrap_or("0"))?;
     if parts.next().is_some() {
         return None;
     }
@@ -1532,13 +1547,12 @@ fn audit_izel_project(cwd: &Path) -> Result<(), String> {
         std::collections::HashMap::new();
     let lock_path = cwd.join("Izel.lock");
     if lock_path.exists() {
+        let lock_raw = fs::read_to_string(&lock_path)
+            .map_err(|e| format!("failed to read {}: {}", lock_path.display(), e))?;
+        let parsed_lock = izel_pm::lockfile::parse_lockfile(&lock_raw)?;
         let cache = project_cache_dir(cwd);
         izel_pm::lockfile::verify_project_lockfile(cwd, cache.as_deref(), true)?;
-        let lock_raw = fs::read_to_string(&lock_path).unwrap_or_default();
-        for pkg in izel_pm::lockfile::parse_lockfile(&lock_raw)
-            .map(|l| l.packages)
-            .unwrap_or_default()
-        {
+        for pkg in parsed_lock.packages {
             locked_versions
                 .entry(pkg.name)
                 .or_default()
@@ -4293,11 +4307,17 @@ exit 1
 
     #[test]
     fn semver_rejects_empty_build_empty_pre_and_leading_zero_pre() {
+        assert!(crate::parse_semver_version("10.20.30").is_some());
         assert!(crate::parse_semver_version("1.0.0+").is_none());
         assert!(crate::parse_semver_version("1.0.0-alpha..beta").is_none());
         assert!(crate::parse_semver_version("1.0.0-alpha.").is_none());
         assert!(crate::parse_semver_version("1.0.0-01").is_none());
         assert!(crate::parse_semver_version("1.0.0-0").is_some());
+        assert!(crate::parse_semver_version("1.0.0+build.").is_none());
+        assert!(crate::parse_semver_version("1.0.0+bad/chars").is_none());
+        assert!(crate::parse_semver_version("1.0.0-alpha_1").is_none());
+        assert!(crate::parse_semver_version("01.0.0").is_none());
+        assert!(crate::parse_semver_version("+1.0.0").is_none());
         assert!(crate::parse_semver_version("1.0.0-alpha.1+build.1").is_some());
     }
 
@@ -4340,5 +4360,36 @@ exit 1
         let err = crate::audit_izel_project(&root).unwrap_err();
         assert!(err.contains("IZEL-ADV-PHANTOM"), "got: {err}");
         let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn audit_propagates_unreadable_and_malformed_lockfile_errors() {
+        let dir =
+            std::env::temp_dir().join(format!("izel_pm_audit_lock_err_{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        fs::write(
+            dir.join("Izel.toml"),
+            "[package]\nname = \"demo\"\nversion = \"0.1.0\"\n",
+        )
+        .unwrap();
+
+        // Malformed Izel.lock must propagate parse error.
+        fs::write(dir.join("Izel.lock"), "version = not_a_number\n").unwrap();
+        let bad_ver = super::audit_izel_project(&dir).unwrap_err();
+        assert!(!bad_ver.is_empty());
+
+        // Lockfile failing verification must also propagate error.
+        fs::write(dir.join("Izel.lock"), "[[package]]\nname = \"broken\"\n").unwrap();
+        let bad_parse = super::audit_izel_project(&dir).unwrap_err();
+        assert!(!bad_parse.is_empty());
+
+        // Unreadable Izel.lock (directory) must propagate read error.
+        fs::remove_file(dir.join("Izel.lock")).unwrap();
+        fs::create_dir(dir.join("Izel.lock")).unwrap();
+        let bad_read = super::audit_izel_project(&dir).unwrap_err();
+        assert!(bad_read.contains("failed to read"));
+
+        let _ = fs::remove_dir_all(&dir);
     }
 }
