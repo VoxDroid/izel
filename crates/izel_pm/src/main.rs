@@ -980,16 +980,14 @@ fn collect_dep_paths_recursive(
                 collect_dep_paths_recursive(root, &resolved, visited, entries);
             }
             izel_pm::Dependency::Git(spec) => {
-                let canonical = izel_pm::resolve::git_cache_checkout_dir(
-                    &root.join(".izel-cache"),
+                let cache = project_cache_dir(root);
+                let cached = izel_pm::lockfile::resolve_cached_git_dir(
+                    cache.as_deref(),
                     &name,
-                    &spec,
-                );
-                let cached = if canonical.is_dir() {
-                    canonical
-                } else {
-                    root.join(".izel").join("git").join(&name)
-                };
+                    &spec.canonical_source(),
+                    &spec.ref_label(),
+                )
+                .unwrap_or_else(|| root.join(".izel").join("git").join(&name));
                 if cached.is_dir() {
                     entries.entry(name).or_insert(cached.clone());
                     collect_dep_paths_recursive(root, &cached, visited, entries);
@@ -1092,17 +1090,25 @@ fn check_advisory_db(cwd: &Path, dep_name: &str, dep_ver: &str, findings: &mut V
             continue;
         }
         if let Some((k, v)) = trimmed.split_once('=') {
-            if !trimmed.contains('|') {
-                let key = k.trim();
-                let val = v.trim().trim_matches('"').to_string();
-                match key {
-                    "package" => cur_pkg = val,
-                    "version" => cur_ver = val,
-                    "id" => cur_id = val,
-                    "summary" => cur_summary = val,
-                    _ => {}
+            let val = || v.trim().trim_matches('"').to_string();
+            match k.trim() {
+                "package" => {
+                    cur_pkg = val();
+                    continue;
                 }
-                continue;
+                "version" => {
+                    cur_ver = val();
+                    continue;
+                }
+                "id" => {
+                    cur_id = val();
+                    continue;
+                }
+                "summary" => {
+                    cur_summary = val();
+                    continue;
+                }
+                _ => {}
             }
         }
         let parts: Vec<&str> = trimmed.split('|').map(|s| s.trim()).collect();
@@ -1143,7 +1149,24 @@ fn audit_deps_recursive(
                 if g.rev.is_none() {
                     findings.push(format!("unpinned git dependency '{}' without rev", name));
                 }
-                check_advisory_db(root, &name, &g.ref_label(), findings);
+                let ver = g.ref_label();
+                check_advisory_db(root, &name, &ver, findings);
+                let cache = project_cache_dir(root);
+                if let Some(git_dir) = izel_pm::lockfile::resolve_cached_git_dir(
+                    cache.as_deref(),
+                    &name,
+                    &g.canonical_source(),
+                    &ver,
+                ) {
+                    if git_dir.join("Izel.toml").is_file() {
+                        if let Err(err) = audit_deps_recursive(root, &git_dir, visited, findings) {
+                            findings.push(format!(
+                                "invalid transitive manifest '{}': {}",
+                                name, err
+                            ));
+                        }
+                    }
+                }
             }
             izel_pm::Dependency::Path(raw_rel) => {
                 let rel = izel_pm::manifest::extract_path_from_dep(&raw_rel).unwrap_or(raw_rel);
@@ -1159,11 +1182,15 @@ fn audit_deps_recursive(
     Ok(())
 }
 
+fn project_cache_dir(root: &Path) -> Option<PathBuf> {
+    let cache = root.join(".izel-cache");
+    cache.is_dir().then_some(cache)
+}
+
 fn audit_izel_project(cwd: &Path) -> Result<(), String> {
     if cwd.join("Izel.lock").exists() {
-        let cache = cwd.join(".izel-cache");
-        let cache_opt = cache.is_dir().then_some(cache.as_path());
-        izel_pm::lockfile::verify_project_lockfile(cwd, cache_opt, true)?;
+        let cache = project_cache_dir(cwd);
+        izel_pm::lockfile::verify_project_lockfile(cwd, cache.as_deref(), true)?;
     }
     let mut visited = std::collections::HashSet::new();
     let mut findings = Vec::new();
@@ -1489,20 +1516,22 @@ fn run_izel_with_args(args: &[String]) -> Result<(), String> {
 #[cfg_attr(coverage_nightly, coverage(off))]
 #[cfg(test)]
 fn verify_lockfile_integrity(project_root: &Path) -> Result<(), String> {
-    izel_pm::lockfile::verify_project_lockfile(project_root, None, false).map(|_| ())
+    let cache = project_cache_dir(project_root);
+    izel_pm::lockfile::verify_project_lockfile(project_root, cache.as_deref(), false).map(|_| ())
 }
 
 fn lock_izel_project(check: bool) -> Result<(), String> {
     let root = current_dir_or_err()?;
+    let cache = project_cache_dir(&root);
     if check {
-        let report = izel_pm::lockfile::verify_project_lockfile(&root, None, true)?;
+        let report = izel_pm::lockfile::verify_project_lockfile(&root, cache.as_deref(), true)?;
         println!(
             "Izel.lock verified ({} package(s), format v{}).",
             report.verified_packages, report.lockfile_version
         );
         return Ok(());
     }
-    let lock = izel_pm::lockfile::generate_lockfile(&root, None)?;
+    let lock = izel_pm::lockfile::generate_lockfile(&root, cache.as_deref())?;
     let rendered = izel_pm::lockfile::render_lockfile(&lock);
     let lock_path = root.join("Izel.lock");
     map_io(
@@ -1520,7 +1549,8 @@ fn lock_izel_project(check: bool) -> Result<(), String> {
 
 fn verify_izel_project() -> Result<(), String> {
     let root = current_dir_or_err()?;
-    let report = izel_pm::lockfile::verify_project_lockfile(&root, None, true)?;
+    let cache = project_cache_dir(&root);
+    let report = izel_pm::lockfile::verify_project_lockfile(&root, cache.as_deref(), true)?;
     println!(
         "Verified Izel.lock ({} package(s), format v{}): all checksums match.",
         report.verified_packages, report.lockfile_version
@@ -1529,7 +1559,9 @@ fn verify_izel_project() -> Result<(), String> {
 }
 
 fn check_izel_project(locked: bool) -> Result<(), String> {
-    izel_pm::lockfile::verify_project_lockfile(Path::new("."), None, locked)?;
+    let cwd = Path::new(".");
+    let cache = project_cache_dir(cwd);
+    izel_pm::lockfile::verify_project_lockfile(cwd, cache.as_deref(), locked)?;
     let entry = resolve_izel_entry_source()?;
     run_izelc(&[
         entry.to_string_lossy().to_string(),
@@ -1706,9 +1738,11 @@ fn execute_command(command: Command) -> Result<(), String> {
                     run_cargo(&args)?;
                 }
                 ProjectLayout::Izel => {
+                    let cwd = Path::new(".");
+                    let cache = project_cache_dir(cwd);
                     izel_pm::lockfile::verify_project_lockfile(
-                        Path::new("."),
-                        None,
+                        cwd,
+                        cache.as_deref(),
                         locked || frozen,
                     )?;
                     build_izel_project(release, target, false, incremental)?;
@@ -3684,11 +3718,36 @@ exit 1
             tag: None,
             rev: Some("abc1234".into()),
         };
+        // Also test TOML summary containing a '|' character
+        std::fs::write(
+            root.join("izel-advisories.toml"),
+            "[[advisory]]\npackage = \"badpkg\"\nversion = \"0.1.0\"\nid = \"IZEL-SA-2026-0099\"\nsummary = \"XSS | CSRF\"\n",
+        )
+        .unwrap();
+        let pipe_summary_err = super::audit_izel_project(&root).unwrap_err();
+        assert!(pipe_summary_err.contains("XSS | CSRF"));
+
         let canon_git =
             izel_pm::resolve::git_cache_checkout_dir(&root.join(".izel-cache"), "gitpkg", &spec);
         std::fs::create_dir_all(&canon_git).unwrap();
         let paths_canon = super::collect_izel_dep_paths(&root).unwrap();
         assert!(paths_canon.contains(&canon_git.display().to_string()));
+        // Cached git dir without Izel.toml exercises the false branch of is_file()
+        let _ = super::audit_izel_project(&root);
+
+        // Cached git dependency with invalid transitive Izel.toml -> reported by audit_deps_recursive
+        std::fs::write(canon_git.join("Izel.toml"), "not valid toml = = =").unwrap();
+        let bad_git_err = super::audit_izel_project(&root).unwrap_err();
+        assert!(bad_git_err.contains("invalid transitive manifest 'gitpkg'"));
+
+        // Cached git dependency with valid transitive Izel.toml containing a wildcard dep
+        std::fs::write(
+            canon_git.join("Izel.toml"),
+            "[package]\nname = \"gitpkg\"\nversion = \"0.1.0\"\n[dependencies]\nwild_trans = \"*\"\n",
+        )
+        .unwrap();
+        let valid_git_err = super::audit_izel_project(&root).unwrap_err();
+        assert!(valid_git_err.contains("unpinned wildcard version for 'wild_trans'"));
 
         // Restore valid dep_b with cycle back to dep_a to cover audit_deps_recursive cycle skip
         std::fs::write(

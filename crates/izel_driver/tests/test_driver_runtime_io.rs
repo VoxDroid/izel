@@ -2358,9 +2358,13 @@ forge main() -> int {
     strmap_free(m)
 
     let cl1 = http_content_length("HTTP/1.1 200 OK\r\nContent-Length: 42\r\n\r\nhi")
-    let cl2 = http_content_length("HTTP/1.1 200 OK\r\ncontent-length:  7\r\n\r\nabcdefg")
+    let cl2 = http_content_length("HTTP/1.1 200 OK\r\ncontent-length:  7  \r\n\r\nabcdefg")
     let cl3 = http_content_length("HTTP/1.1 200 OK\r\nX-Other: 1\r\n\r\n")
-    given sum == 85 && ok_len == 5 && cl1 == 42 && cl2 == 7 && cl3 == -1 {
+    let cl4 = http_content_length("HTTP/1.1 200 OK\r\nContent-Length: 123abc\r\n\r\n")
+    let cl5 = http_content_length("HTTP/1.1 200 OK\r\nContent-Length: 123, 456\r\n\r\n")
+    let crlf_get = http_get("127.0.0.1", 80, "/ok\r\nX-Injected: 1", 50)
+    let crlf_resp = http_send_response(1, "200 OK\r\nX-Bad: 1", "text/plain", "hi")
+    given sum == 85 && ok_len == 5 && cl1 == 42 && cl2 == 7 && cl3 == -1 && cl4 == -1 && cl5 == -1 && http_raw_str_len(crlf_get) == 0 && crlf_resp == -1 {
         give 0
     }
     give 1
