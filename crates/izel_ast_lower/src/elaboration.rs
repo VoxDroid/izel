@@ -219,7 +219,17 @@ fn generate_roundtrip_test(
         visibility: ast::Visibility::Hidden,
         is_flow: false,
         generic_params: encode.generic_params.clone(),
-        params: vec![],
+        params: vec![ast::Param {
+            name: "input".to_string(),
+            ty: encode
+                .params
+                .first()
+                .map(|p| p.ty.clone())
+                .unwrap_or_else(|| ast::Type::Prim(shape_name.to_string())),
+            default_value: None,
+            is_variadic: false,
+            span,
+        }],
         ret_type: ast::Type::Prim("void".into()),
         effects,
         attributes: vec![ast::Attribute {
@@ -236,7 +246,11 @@ fn generate_roundtrip_test(
                     ty: None,
                     init: Some(ast::Expr::Call(
                         Box::new(ast::Expr::Ident("encode".to_string(), span)),
-                        vec![],
+                        vec![ast::Arg {
+                            label: None,
+                            value: ast::Expr::Ident("input".to_string(), span),
+                            span,
+                        }],
                     )),
                     span,
                 },
@@ -260,7 +274,7 @@ fn generate_roundtrip_test(
                         value: ast::Expr::Binary(
                             ast::BinaryOp::Eq,
                             Box::new(ast::Expr::Ident("decoded".to_string(), span)),
-                            Box::new(ast::Expr::Ident("encoded".to_string(), span)),
+                            Box::new(ast::Expr::Ident("input".to_string(), span)),
                         ),
                         span,
                     }],

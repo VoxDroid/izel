@@ -147,8 +147,29 @@ impl<'ctx> DebugEmitter<'ctx> {
                     .create_basic_type("u128", 128, DW_ATE_UNSIGNED, DIFlags::ZERO)
             }
             Type::Prim(PrimType::Str) => {
-                self.dibuilder
-                    .create_basic_type("str", 64, DW_ATE_UNSIGNED, DIFlags::ZERO)
+                let byte_ty = self
+                    .dibuilder
+                    .create_basic_type("u8", 8, DW_ATE_UNSIGNED, DIFlags::ZERO)
+                    .ok()?
+                    .as_type();
+                return Some(
+                    self.dibuilder
+                        .create_pointer_type("str", byte_ty, 64, 64, inkwell::AddressSpace::default())
+                        .as_type(),
+                );
+            }
+            Type::Pointer(inner, _, _) => {
+                let pointee = self.di_type_for(inner).unwrap_or_else(|| {
+                    self.dibuilder
+                        .create_basic_type("u8", 8, DW_ATE_UNSIGNED, DIFlags::ZERO)
+                        .expect("u8 basic type")
+                        .as_type()
+                });
+                return Some(
+                    self.dibuilder
+                        .create_pointer_type("ptr", pointee, 64, 64, inkwell::AddressSpace::default())
+                        .as_type(),
+                );
             }
             _ => self
                 .dibuilder
@@ -310,6 +331,20 @@ mod v0292_tests {
 
         // Cover every di_type_for arm
         assert!(emitter.di_type_for(&Type::Prim(PrimType::Void)).is_none());
+        assert!(emitter
+            .di_type_for(&Type::Pointer(
+                Box::new(Type::Prim(PrimType::I32)),
+                false,
+                izel_typeck::type_system::Lifetime::Static,
+            ))
+            .is_some());
+        assert!(emitter
+            .di_type_for(&Type::Pointer(
+                Box::new(Type::Prim(PrimType::Void)),
+                true,
+                izel_typeck::type_system::Lifetime::Static,
+            ))
+            .is_some());
         for ty in [
             Type::Prim(PrimType::Bool),
             Type::Prim(PrimType::I8),

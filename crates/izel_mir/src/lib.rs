@@ -16,6 +16,7 @@ pub struct MirBody {
     pub entry: BlockId,
     pub locals: Vec<LocalData>,
     pub arg_count: usize,
+    pub instr_spans: std::collections::HashMap<(BlockId, usize), u32>,
 }
 
 #[derive(Debug, Clone)]
@@ -169,6 +170,7 @@ impl MirBody {
             entry,
             locals: Vec::new(),
             arg_count: 0,
+            instr_spans: std::collections::HashMap::new(),
         }
     }
 }
