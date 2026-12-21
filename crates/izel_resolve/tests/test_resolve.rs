@@ -562,7 +562,7 @@ fn test_v033_resolve_dep_module_path_and_env_fallback() {
 #[test]
 fn test_v035_std_exe_discovery_and_dep_traversal_guard() {
     assert!(izel_resolve::resolve_dep_module_path("../escape", Some("a=/tmp")).is_none());
-    assert!(izel_resolve::resolve_dep_module_path("pkg/..\\escape", Some("pkg=/tmp")).is_none());
+    assert!(izel_resolve::resolve_dep_module_path("pkg\\sub", Some("pkg=/tmp")).is_none());
     assert!(izel_resolve::resolve_dep_module_path("/abs/pkg", Some("pkg=/tmp")).is_none());
 
     let root = std::env::temp_dir().join(format!(
@@ -605,6 +605,13 @@ fn test_v035_std_exe_discovery_and_dep_traversal_guard() {
         Some(&fake_exe),
     );
     assert_eq!(missing, std::path::PathBuf::from("std/nonexistent_v035.iz"));
+
+    let missing_no_exe =
+        izel_resolve::resolve_std_module_path_with_exe(&work_dir, "nonexistent_v035", None, None);
+    assert_eq!(
+        missing_no_exe,
+        std::path::PathBuf::from("std/nonexistent_v035.iz")
+    );
 
     let _ = std::fs::remove_dir_all(&root);
     let _ = std::fs::remove_dir_all(&work_dir);
