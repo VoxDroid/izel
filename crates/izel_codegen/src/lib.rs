@@ -7745,6 +7745,43 @@ impl<'ctx, 'a> Codegen<'ctx, 'a> {
                 execution_engine.add_global_mapping(&f, addr);
             }
         }
+        #[cfg(windows)]
+        {
+            let win_c_mappings: &[(&str, usize)] = &[
+                ("printf", libc::printf as *const () as usize),
+                ("snprintf", libc::snprintf as *const () as usize),
+                ("sprintf", libc::sprintf as *const () as usize),
+                ("puts", libc::puts as *const () as usize),
+                ("putchar", libc::putchar as *const () as usize),
+                ("malloc", libc::malloc as *const () as usize),
+                ("calloc", libc::calloc as *const () as usize),
+                ("realloc", libc::realloc as *const () as usize),
+                ("free", libc::free as *const () as usize),
+                ("memcpy", libc::memcpy as *const () as usize),
+                ("memmove", libc::memmove as *const () as usize),
+                ("memset", libc::memset as *const () as usize),
+                ("memcmp", libc::memcmp as *const () as usize),
+                ("strlen", libc::strlen as *const () as usize),
+                ("strcmp", libc::strcmp as *const () as usize),
+                ("strncmp", libc::strncmp as *const () as usize),
+                ("strcpy", libc::strcpy as *const () as usize),
+                ("strncpy", libc::strncpy as *const () as usize),
+                ("fopen", libc::fopen as *const () as usize),
+                ("fclose", libc::fclose as *const () as usize),
+                ("fseek", libc::fseek as *const () as usize),
+                ("ftell", libc::ftell as *const () as usize),
+                ("fread", libc::fread as *const () as usize),
+                ("fwrite", libc::fwrite as *const () as usize),
+                ("fflush", libc::fflush as *const () as usize),
+                ("exit", libc::exit as *const () as usize),
+                ("abort", libc::abort as *const () as usize),
+            ];
+            for &(sym, addr) in win_c_mappings {
+                if let Some(f) = self.module.get_function(sym) {
+                    execution_engine.add_global_mapping(&f, addr);
+                }
+            }
+        }
 
         const KNOWN_C_SYMBOLS: &[&str] = &[
             "printf", "puts", "putchar", "getchar", "write", "read", "open", "close", "lseek",

@@ -4,6 +4,12 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
+## [0.39.1] - 2026-12-21
+
+### Fixed
+- **Windows MCJIT C Symbol Resolution (`izel_codegen`)**: Explicitly mapped standard C runtime symbols (`printf`, `snprintf`, `sprintf`, `puts`, `malloc`, `calloc`, `realloc`, `free`, `memcpy`, `fopen`, etc.) via `ExecutionEngine::add_global_mapping` on Windows MSVC so JIT execution (`izelc --run`) resolves UCRT/legacy stdio symbols cleanly without null-pointer access violations.
+- **VS Code Extension Manifest (`tools/grammar/vscode-izel/package.json`)**: Restored `package.json` and bumped extension version to `0.39.1`.
+
 ## [0.39.0] - 2026-12-21
 
 ### Fixed
