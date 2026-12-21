@@ -2011,13 +2011,14 @@ mod v0292_sys_runtime_tests {
         let c_addr = std::ffi::CString::new(addr.to_string()).unwrap();
         let h = izel_net_tcp_connect(c_addr.as_ptr(), 1000);
         assert!(h > 0);
+        extern "C" {
+            fn free(ptr: *mut std::ffi::c_void);
+        }
         let ptr = izel_net_tcp_read(h, 2, 1000);
         let got = unsafe { std::ffi::CStr::from_ptr(ptr) }
             .to_string_lossy()
             .into_owned();
-        unsafe {
-            libc::free(ptr as *mut libc::c_void);
-        }
+        unsafe { free(ptr.cast()) };
         assert_eq!(got, "AB");
         let _ = izel_net_tcp_close(h);
         let _ = srv.join();
@@ -2039,9 +2040,7 @@ mod v0292_sys_runtime_tests {
         let got2 = unsafe { std::ffi::CStr::from_ptr(ptr2) }
             .to_string_lossy()
             .into_owned();
-        unsafe {
-            libc::free(ptr2 as *mut libc::c_void);
-        }
+        unsafe { free(ptr2.cast()) };
         assert_eq!(got2, "HI");
         let _ = tx.send(());
         let _ = izel_net_tcp_close(h2);
