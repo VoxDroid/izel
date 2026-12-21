@@ -979,8 +979,17 @@ fn collect_dep_paths_recursive(
                 entries.entry(name).or_insert(resolved.clone());
                 collect_dep_paths_recursive(root, &resolved, visited, entries);
             }
-            izel_pm::Dependency::Git(_) => {
-                let cached = root.join(".izel").join("git").join(&name);
+            izel_pm::Dependency::Git(spec) => {
+                let canonical = izel_pm::resolve::git_cache_checkout_dir(
+                    &root.join(".izel-cache"),
+                    &name,
+                    &spec,
+                );
+                let cached = if canonical.is_dir() {
+                    canonical
+                } else {
+                    root.join(".izel").join("git").join(&name)
+                };
                 if cached.is_dir() {
                     entries.entry(name).or_insert(cached.clone());
                     collect_dep_paths_recursive(root, &cached, visited, entries);
@@ -1057,10 +1066,41 @@ fn check_advisory_db(cwd: &Path, dep_name: &str, dep_ver: &str, findings: &mut V
     let Ok(raw) = fs::read_to_string(cwd.join("izel-advisories.toml")) else {
         return;
     };
+    let mut cur_pkg = String::new();
+    let mut cur_ver = String::new();
+    let mut cur_id = String::new();
+    let mut cur_summary = String::new();
+    let flush_toml = |pkg: &str, ver: &str, id: &str, sum: &str, out: &mut Vec<String>| {
+        if !pkg.is_empty() && !id.is_empty() && pkg == dep_name && (ver == "*" || ver == dep_ver) {
+            out.push(format!("advisory {} affects '{}@{}': {}", id, dep_name, dep_ver, sum));
+        }
+    };
     for line in raw.lines() {
         let trimmed = line.trim();
         if trimmed.is_empty() || trimmed.starts_with('#') {
             continue;
+        }
+        if trimmed == "[[advisory]]" {
+            flush_toml(&cur_pkg, &cur_ver, &cur_id, &cur_summary, findings);
+            cur_pkg.clear();
+            cur_ver.clear();
+            cur_id.clear();
+            cur_summary.clear();
+            continue;
+        }
+        if !trimmed.contains('|') {
+            if let Some((k, v)) = trimmed.split_once('=') {
+                let key = k.trim();
+                let val = v.trim().trim_matches('"').to_string();
+                match key {
+                    "package" => cur_pkg = val,
+                    "version" => cur_ver = val,
+                    "id" => cur_id = val,
+                    "summary" => cur_summary = val,
+                    _ => {}
+                }
+                continue;
+            }
         }
         let parts: Vec<&str> = trimmed.split('|').map(|s| s.trim()).collect();
         if parts.len() >= 4 && parts[0] == dep_name && (parts[1] == "*" || parts[1] == dep_ver) {
@@ -1070,16 +1110,22 @@ fn check_advisory_db(cwd: &Path, dep_name: &str, dep_ver: &str, findings: &mut V
             ));
         }
     }
+    flush_toml(&cur_pkg, &cur_ver, &cur_id, &cur_summary, findings);
 }
 
-fn audit_izel_project(cwd: &Path) -> Result<(), String> {
-    let raw = fs::read_to_string(cwd.join("Izel.toml"))
+fn audit_deps_recursive(
+    root: &Path,
+    dir: &Path,
+    visited: &mut std::collections::HashSet<PathBuf>,
+    findings: &mut Vec<String>,
+) -> Result<(), String> {
+    let canon = fs::canonicalize(dir).unwrap_or_else(|_| dir.to_path_buf());
+    if !visited.insert(canon) {
+        return Ok(());
+    }
+    let raw = fs::read_to_string(dir.join("Izel.toml"))
         .map_err(|e| format!("failed to read Izel.toml: {}", e))?;
     let manifest = izel_pm::manifest::parse_manifest(&raw)?;
-    if cwd.join("Izel.lock").exists() {
-        izel_pm::lockfile::verify_project_lockfile(cwd, None, true)?;
-    }
-    let mut findings = Vec::new();
     let mut deps: Vec<_> = manifest.dependencies.into_iter().collect();
     deps.sort_by(|a, b| a.0.cmp(&b.0));
     for (name, dep) in deps {
@@ -1088,17 +1134,37 @@ fn audit_izel_project(cwd: &Path) -> Result<(), String> {
                 if v.trim() == "*" {
                     findings.push(format!("unpinned wildcard version for '{}'", name));
                 }
-                check_advisory_db(cwd, &name, v.trim(), &mut findings);
+                check_advisory_db(root, &name, v.trim(), findings);
             }
             izel_pm::Dependency::Git(g) => {
                 if g.rev.is_none() {
                     findings.push(format!("unpinned git dependency '{}' without rev", name));
                 }
-                check_advisory_db(cwd, &name, &g.ref_label(), &mut findings);
+                check_advisory_db(root, &name, &g.ref_label(), findings);
             }
-            izel_pm::Dependency::Path(_) => {}
+            izel_pm::Dependency::Path(raw_rel) => {
+                let rel = izel_pm::manifest::extract_path_from_dep(&raw_rel).unwrap_or(raw_rel);
+                let target = dir.join(&rel);
+                if target.join("Izel.toml").is_file() {
+                    if let Err(err) = audit_deps_recursive(root, &target, visited, findings) {
+                        findings.push(format!("invalid transitive manifest '{}': {}", name, err));
+                    }
+                }
+            }
         }
     }
+    Ok(())
+}
+
+fn audit_izel_project(cwd: &Path) -> Result<(), String> {
+    if cwd.join("Izel.lock").exists() {
+        let cache = cwd.join(".izel-cache");
+        let cache_opt = cache.is_dir().then_some(cache.as_path());
+        izel_pm::lockfile::verify_project_lockfile(cwd, cache_opt, true)?;
+    }
+    let mut visited = std::collections::HashSet::new();
+    let mut findings = Vec::new();
+    audit_deps_recursive(cwd, cwd, &mut visited, &mut findings)?;
     if !findings.is_empty() {
         return Err(format!("audit findings: {}", findings.join("; ")));
     }
@@ -3598,6 +3664,27 @@ exit 1
         let err = super::audit_izel_project(&root).unwrap_err();
         assert!(err.contains("IZEL-SA-2026-0001"));
         assert!(err.contains("IZEL-SA-2026-0002"));
+
+        // Verify real TOML [[advisory]] format and canonical .izel-cache git checkout path
+        std::fs::write(
+            root.join("izel-advisories.toml"),
+            "[[advisory]]\npackage = \"badpkg\"\nversion = \"0.1.0\"\nid = \"IZEL-SA-2026-0099\"\nsummary = \"toml advisory\"\nother = \"ignored\"\n[[advisory]]\npackage = \"gitpkg\"\nversion = \"*\"\nid = \"IZEL-SA-2026-0100\"\nsummary = \"wildcard toml\"\n",
+        )
+        .unwrap();
+        let toml_err = super::audit_izel_project(&root).unwrap_err();
+        assert!(toml_err.contains("IZEL-SA-2026-0099"));
+        assert!(toml_err.contains("IZEL-SA-2026-0100"));
+
+        let spec = izel_pm::manifest::GitDepSpec {
+            url: "https://example.com/gitpkg.git".into(),
+            branch: None,
+            tag: None,
+            rev: Some("abc1234".into()),
+        };
+        let canon_git = izel_pm::resolve::git_cache_checkout_dir(&root.join(".izel-cache"), "gitpkg", &spec);
+        std::fs::create_dir_all(&canon_git).unwrap();
+        let paths_canon = super::collect_izel_dep_paths(&root).unwrap();
+        assert!(paths_canon.contains(&canon_git.display().to_string()));
 
         let _ = std::fs::remove_dir_all(&root);
     }

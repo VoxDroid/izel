@@ -583,18 +583,34 @@ fn read_tcp_raw_bytes(handle: i32, max_bytes: i32, timeout_ms: i32) -> Option<Ve
         None
     });
     let cap = (max_bytes as usize).min(MAX_IO_BYTES);
-    let mut buf = vec![0u8; cap];
-    match stream.read(&mut buf) {
-        Ok(n) => {
-            set_io_last_status(0);
-            buf.truncate(n);
-            Some(buf)
+    let mut out = Vec::new();
+    let mut chunk = vec![0u8; cap.min(8192)];
+    loop {
+        let remaining = cap - out.len();
+        if remaining == 0 {
+            break;
         }
-        Err(err) => {
-            set_io_last_status(io_status_from_error(&err));
-            None
+        let to_read = remaining.min(chunk.len());
+        match stream.read(&mut chunk[..to_read]) {
+            Ok(0) => break,
+            Ok(n) => out.extend_from_slice(&chunk[..n]),
+            Err(err)
+                if !out.is_empty()
+                    && matches!(
+                        err.kind(),
+                        std::io::ErrorKind::WouldBlock | std::io::ErrorKind::TimedOut
+                    ) =>
+            {
+                break;
+            }
+            Err(err) => {
+                set_io_last_status(io_status_from_error(&err));
+                return None;
+            }
         }
     }
+    set_io_last_status(0);
+    Some(out)
 }
 
 pub extern "C" fn izel_net_tcp_read(handle: i32, max_bytes: i32, timeout_ms: i32) -> *mut c_char {

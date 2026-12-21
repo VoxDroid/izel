@@ -22,6 +22,9 @@ forge net_raw_tcp_write(handle: int, data: str) -> int;
 @intrinsic("net_tcp_read")
 forge net_raw_tcp_read(handle: int, max_bytes: int, timeout_ms: int) -> str;
 
+@intrinsic("net_tcp_read_hex")
+forge net_raw_tcp_read_hex(handle: int, max_bytes: int, timeout_ms: int) -> str;
+
 @intrinsic("net_tcp_close")
 forge net_raw_tcp_close(handle: int) -> int;
 
@@ -79,6 +82,11 @@ forge net_tcp_write(stream: int, data: str) -> int {
 // Reads up to `max_bytes` from TCP `stream` with `timeout_ms`. Release result with `net_free_str`.
 forge net_tcp_read(stream: int, max_bytes: int, timeout_ms: int) -> str {
     give net_raw_tcp_read(stream, max_bytes, timeout_ms);
+}
+
+// Binary-safe TCP read returning lowercase hex bytes up to `max_bytes`. Release result with `net_free_str`.
+forge net_tcp_read_hex(stream: int, max_bytes: int, timeout_ms: int) -> str {
+    give net_raw_tcp_read_hex(stream, max_bytes, timeout_ms);
 }
 
 // Closes a TCP listener or stream handle. Returns 0 on success, -1 if invalid.

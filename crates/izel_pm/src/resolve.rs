@@ -185,13 +185,17 @@ pub fn resolve_dependencies_with_registry(
     Ok(resolved_downloads)
 }
 
-pub fn git_cache_checkout_dir(cache_dir: &Path, name: &str, spec: &GitDepSpec) -> PathBuf {
+pub fn git_cache_dir_for_source(cache_dir: &Path, name: &str, canonical_source: &str) -> PathBuf {
     let mut hasher = Sha256::new();
-    hasher.update(spec.canonical_source().as_bytes());
+    hasher.update(canonical_source.as_bytes());
     let hex = hasher.finalize_hex();
     cache_dir
         .join("git")
         .join(format!("{}-{}", name, &hex[..16]))
+}
+
+pub fn git_cache_checkout_dir(cache_dir: &Path, name: &str, spec: &GitDepSpec) -> PathBuf {
+    git_cache_dir_for_source(cache_dir, name, &spec.canonical_source())
 }
 
 pub fn validate_git_url(url: &str) -> Result<(), String> {
