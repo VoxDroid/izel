@@ -34,7 +34,7 @@ clap = { version = "4.4", features = ["derive"] }
 serde = { version = "1.0", features = ["derive"] }
 anyhow = "1.0"
 tracing = "0.1"
-winnow = "0.6"
+winnow = "1.0"
 rustc-hash = "1.1"
 indexmap = "2.1"
 petgraph = "0.6"
