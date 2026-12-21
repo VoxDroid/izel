@@ -1,10 +1,10 @@
-# Izel Roadmap to `v0.38.0` & `v1.0.0`
+# Izel Roadmap to `v0.39.0` & `v1.0.0`
 
-**Current Milestone:** `v0.38.0` (In-Repo Hardening: Compiler Soundness, Span-Mapped DWARF, Unified Git Cache, TOML Advisories, Packaging & CI)
+**Current Milestone:** `v0.39.0` (In-Repo Hardening: Compiler Soundness, Span-Mapped DWARF, Unified Git Cache, TOML Advisories, Packaging & CI)
 **Last Updated:** 2026-12-21
 **Repository:** [VoxDroid/izel](https://github.com/VoxDroid/izel)
 
-This document monitors and tracks Izel's progression from the `v0.23.0` baseline through `v0.38.0` and into `v1.0.0-rc1`, recording live verification metrics, shipped capabilities, and remaining acceptance criteria for each milestone.
+This document monitors and tracks Izel's progression from the `v0.23.0` baseline through `v0.39.0` and into `v1.0.0-rc1`, recording live verification metrics, shipped capabilities, and remaining acceptance criteria for each milestone.
 
 ---
 
@@ -29,7 +29,7 @@ This document monitors and tracks Izel's progression from the `v0.23.0` baseline
 | **`v0.35.0`** | Phase A: Distribution, Security, 100% CI Gate, Per-Doc LSP & Live Apps | **Shipped** | Hyphenated `install.sh` · `<exe_dir>/../std` discovery · 100% F/B/L/R CI gate · per-doc `CstCache` · loopback `http_json_service` · PR #123 |
 | **`v0.36.0`** | Phase B: Runtime, Stdlib & Package Manager Productionization | **Shipped** | Byte-pooled growing `StrMap` · `vec_reserve`/`vec_push_grow` · `izel_net_tcp_read_hex` · `http_content_length` · recursive deps/tree & advisories · PR #124 |
 | **`v0.37.0`** | Phase C: Compiler Soundness, Types/Borrow/HIR & Per-Instruction DWARF | **Shipped** | `dual` type propagation · shape invariant `bool` checks · `impl`/`weave` param+return checks · `HirShape::field_types`/`HirScroll::variants` · same-block NLL · PR #125 |
-| **`v0.38.0`** | In-Repo Hardening: Soundness, Span-Mapped DWARF, Unified Git Cache & Packaging | **Shipped** | Fixed `dual` roundtrip & bidirectional symmetry · proof-gated witness downcast · exhaustive NLL `instruction_uses_any` · real span DWARF · unified git cache · TOML advisories · looped TCP read · Homebrew/Scoop/winget/Nix manifests · 100% CI gate |
+| **`v0.39.0`** | In-Repo Hardening: Soundness, Span-Mapped DWARF, Unified Git Cache & Packaging | **Shipped** | Fixed `dual` roundtrip & bidirectional symmetry · proof-gated witness downcast · exhaustive NLL `instruction_uses_any` · real span DWARF · unified git cache · TOML advisories · looped TCP read · Homebrew/Scoop/winget/Nix manifests · 100% CI gate |
 
 ---
 

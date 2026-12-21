@@ -1,21 +1,22 @@
 class Izel < Formula
   desc "Izel — A unique, multi-paradigm systems programming language"
   homepage "https://github.com/VoxDroid/izel"
-  version "0.38.0"
+  version "0.39.0"
   license "MIT"
 
+  # Checksums are published in SHA256SUMS.txt on each GitHub Release.
   on_macos do
     on_arm do
-      url "https://github.com/VoxDroid/izel/releases/download/v0.38.0/izel-v0.38.0-macos-aarch64.tar.gz"
+      url "https://github.com/VoxDroid/izel/releases/download/v0.39.0/izel-macos-aarch64.tar.gz"
     end
   end
 
   on_linux do
     on_intel do
-      url "https://github.com/VoxDroid/izel/releases/download/v0.38.0/izel-v0.38.0-linux-x86_64.tar.gz"
+      url "https://github.com/VoxDroid/izel/releases/download/v0.39.0/izel-linux-x86_64.tar.gz"
     end
     on_arm do
-      url "https://github.com/VoxDroid/izel/releases/download/v0.38.0/izel-v0.38.0-linux-aarch64.tar.gz"
+      url "https://github.com/VoxDroid/izel/releases/download/v0.39.0/izel-linux-aarch64.tar.gz"
     end
   end
 

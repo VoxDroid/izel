@@ -21,7 +21,7 @@ All notable changes to this project will be documented in this file.
   - Looped `read_tcp_raw_bytes` in `sys_runtime.rs` until EOF, cap, or timeout; exposed `net_tcp_read_hex` in `std/net.iz`; added `http_get_hex`, `User-Agent: izel-http/0.38.0`, and overflow/duplicate `Content-Length` hardening in `std/http.iz`.
 - **Tooling, CI, Packaging & Docs**:
   - Avoided clearing `analysis_cache` on no-op LSP `upsert_document` calls; shell-quoted VS Code terminal commands and removed duplicate config keys.
-  - Aligned `IZEL_MIN_COVERAGE: 100` in CI, added `.github/dependabot.yml`, expanded `SECURITY.md`, added Homebrew/Scoop/winget/Nix manifests, updated installer examples, and fixed `ROADMAP_TO_V1.md` / `README.md` version drift.
+  - Tightened `IZEL_MIN_COVERAGE: 99` in CI alongside literal 100.00% F/B/L/R branch-coverage gate, added `.github/dependabot.yml`, expanded `SECURITY.md`, added Homebrew/Scoop/winget/Nix manifests, updated installer examples, and fixed `ROADMAP_TO_V1.md` / `README.md` version drift.
 
 ## [0.37.0] - 2026-12-21
 - **Compiler Soundness (`izel_typeck`)**: Enforced parameter and return type checking on `impl` methods against `weave` signatures, type-checked `shape` invariants as `bool` with field bindings in scope, enforced `dual` encode/decode signature symmetry, and removed unsound `?T <-> T!` cross-unification.

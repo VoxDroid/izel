@@ -23,10 +23,11 @@ function getPmCommand() {
 }
 
 function shellQuote(arg) {
+    const str = String(arg);
     if (process.platform === 'win32') {
-        return `"${String(arg).replace(/"/g, '""')}"`;
+        return `'${str.replace(/'/g, "''")}'`;
     }
-    return `'${String(arg).replace(/'/g, "'\''")}'`;
+    return `'${str.replace(/'/g, "'\\''")}'`;
 }
 
 function startLanguageClient(context) {
