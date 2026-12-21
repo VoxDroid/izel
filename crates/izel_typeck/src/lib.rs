@@ -9751,5 +9751,111 @@ forge main() -> i32 {
         assert!(tc_dual.diagnostics.iter().any(|d| d
             .message
             .contains("encode return type does not match decode parameter type")));
+
+        // Cover skip_ret / skip param / exp_p.name == "self" / dual matching & Error branches
+        let mut tc_edge = TypeChecker::new();
+        let mut exp_edge = mk_forge_decl("op");
+        exp_edge.params = vec![
+            ast::Param {
+                name: "self".to_string(),
+                ty: ast::Type::SelfType,
+                default_value: None,
+                is_variadic: false,
+                span,
+            },
+            ast::Param {
+                name: "a".to_string(),
+                ty: ast::Type::Prim("UnknownA".to_string()),
+                default_value: None,
+                is_variadic: false,
+                span,
+            },
+            ast::Param {
+                name: "b".to_string(),
+                ty: ast::Type::Prim("i32".to_string()),
+                default_value: None,
+                is_variadic: false,
+                span,
+            },
+        ];
+        exp_edge.ret_type = ast::Type::Prim("UnknownRet".to_string());
+        tc_edge.weaves.insert(
+            "Edge".to_string(),
+            ast::Weave {
+                name: "Edge".to_string(),
+                visibility: ast::Visibility::Open,
+                parents: vec![],
+                methods: vec![exp_edge],
+                associated_types: vec![],
+                attributes: vec![],
+                span,
+            },
+        );
+        let mut act_edge = mk_forge_decl("op");
+        act_edge.params = vec![
+            ast::Param {
+                name: "this".to_string(),
+                ty: ast::Type::SelfType,
+                default_value: None,
+                is_variadic: false,
+                span,
+            },
+            ast::Param {
+                name: "a".to_string(),
+                ty: ast::Type::Prim("i32".to_string()),
+                default_value: None,
+                is_variadic: false,
+                span,
+            },
+            ast::Param {
+                name: "b".to_string(),
+                ty: ast::Type::Prim("UnknownB".to_string()),
+                default_value: None,
+                is_variadic: false,
+                span,
+            },
+        ];
+        act_edge.ret_type = ast::Type::Prim("i32".to_string());
+        tc_edge.check_impl(&ast::Impl {
+            weave: Some(ast::Type::Prim("Edge".to_string())),
+            target: ast::Type::Prim("Boxed".to_string()),
+            items: vec![ast::Item::Forge(act_edge)],
+            attributes: vec![],
+            span,
+        });
+        assert!(tc_edge.diagnostics.is_empty());
+
+        let mut tc_dual_ok = TypeChecker::new();
+        for (enc_r, dec_p) in [("i32", "i32"), ("UnknownE", "i32"), ("i32", "UnknownD")] {
+            let mut e = mk_forge_decl("encode");
+            e.ret_type = ast::Type::Prim(enc_r.to_string());
+            e.body = Some(ast::Block {
+                stmts: vec![],
+                expr: None,
+                span,
+            });
+            let mut d = mk_forge_decl("decode");
+            d.params = vec![ast::Param {
+                name: "raw".to_string(),
+                ty: ast::Type::Prim(dec_p.to_string()),
+                default_value: None,
+                is_variadic: false,
+                span,
+            }];
+            d.body = Some(ast::Block {
+                stmts: vec![],
+                expr: None,
+                span,
+            });
+            tc_dual_ok.verify_dual(&ast::Dual {
+                name: "SymCodec".to_string(),
+                visibility: ast::Visibility::Open,
+                generic_params: vec![],
+                items: vec![ast::Item::Forge(e), ast::Item::Forge(d)],
+                attributes: vec![],
+                span,
+            });
+        }
+        assert!(tc_dual_ok.diagnostics.is_empty());
     }
 }

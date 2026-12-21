@@ -552,5 +552,13 @@ mod tests {
         assert!(matches!(enc.ret_type, ast::Type::Prim(ref s) if s == "str"));
         assert_eq!(enc.params.len(), 1);
         assert!(matches!(enc.params[0].ty, ast::Type::Prim(ref s) if s == "Point"));
+
+        // Also cover Optional(T) unwrap in derive_encode_from_decode
+        let mut dec_opt = mk_forge("decode", &[]);
+        dec_opt.ret_type = ast::Type::Optional(Box::new(ast::Type::Prim("Item".to_string())));
+        let mut dual_opt = mk_dual("Item", vec![ast::Item::Forge(dec_opt)]);
+        assert!(elaborate_dual(&mut dual_opt).is_none());
+        let enc_opt = find_forge(&dual_opt.items, "encode").expect("derived encode opt");
+        assert!(matches!(enc_opt.params[0].ty, ast::Type::Prim(ref s) if s == "Item"));
     }
 }
