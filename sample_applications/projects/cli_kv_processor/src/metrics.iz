@@ -1,0 +1,12 @@
+draw std/collections
+
+forge sum_vec(v: ptr) -> int {
+    let n = vec_len(v)
+    let ~total = 0
+    let ~i = 0
+    while i < n {
+        total = total + vec_get(v, i)
+        i = i + 1
+    }
+    give total
+}

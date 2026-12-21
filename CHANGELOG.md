@@ -4,6 +4,11 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
+## [0.34.0] - 2026-12-20
+### Added
+- **LSP Incremental Analysis Caching (`izel_lsp`)**: Added FNV-1a workspace snapshot hashing and `AnalysisCache` in `collect_analyzed_documents` with automatic cache invalidation on `upsert_document` and `remove_document`, plus `std/collections` (`vec_reserve`, `vec_push_grow`, `strmap_*`) hover signatures.
+- **Multi-File Real-World Reference Projects (`sample_applications/projects/`)**: Added and CI-verified two multi-module Izel projects — `cli_kv_processor` (`Izel.toml`, `src/metrics.iz`, `src/main.iz`) and `http_json_service` (`Izel.toml`, `src/router.iz`, `src/main.iz`) — exercising `std/collections`, `std/json`, `std/http`, and local module imports.
+
 ## [0.33.0] - 2026-12-20
 ### Added
 - **Growable Vec & 64-Bit Collision-Resistant StrMap (`std/collections.iz`)**: Added `vec_reserve` and `vec_push_grow` for dynamic heap-allocated vector growth, plus `strmap_new`/`strmap_put`/`strmap_get_or`/`strmap_contains`/`strmap_remove`/`strmap_len`/`strmap_free` backed by dual 32-bit FNV-1a + DJB2 hashes.

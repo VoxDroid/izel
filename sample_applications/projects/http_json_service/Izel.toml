@@ -1,0 +1,5 @@
+[package]
+name = "http_json_service"
+version = "0.1.0"
+edition = "2026"
+bin = "src/main.iz"

@@ -58,6 +58,42 @@ const BUILTIN_STD_SIGNATURES: &[(&str, &str)] = &[
         "forge vec_new_in_zone(arena: ptr, cap: int) -> ptr (std/collections)",
     ),
     ("vec_len", "forge vec_len(v: ptr) -> int (std/collections)"),
+    (
+        "vec_reserve",
+        "forge vec_reserve(v: ptr, new_cap: int) -> ptr (std/collections)",
+    ),
+    (
+        "vec_push_grow",
+        "forge vec_push_grow(v: ptr, val: int) -> ptr (std/collections)",
+    ),
+    (
+        "strmap_new",
+        "forge strmap_new(cap: int) -> ptr (std/collections)",
+    ),
+    (
+        "strmap_put",
+        "forge strmap_put(m: ptr, key: str, val: int) -> bool (std/collections)",
+    ),
+    (
+        "strmap_get_or",
+        "forge strmap_get_or(m: ptr, key: str, default_val: int) -> int (std/collections)",
+    ),
+    (
+        "strmap_contains",
+        "forge strmap_contains(m: ptr, key: str) -> bool (std/collections)",
+    ),
+    (
+        "strmap_remove",
+        "forge strmap_remove(m: ptr, key: str) -> bool (std/collections)",
+    ),
+    (
+        "strmap_len",
+        "forge strmap_len(m: ptr) -> int (std/collections)",
+    ),
+    (
+        "strmap_free",
+        "forge strmap_free(m: ptr) -> void (std/collections)",
+    ),
     ("vec_cap", "forge vec_cap(v: ptr) -> int (std/collections)"),
     (
         "vec_is_empty",
@@ -1113,11 +1149,14 @@ const BUILTIN_STD_SIGNATURES: &[(&str, &str)] = &[
     ),
 ];
 
+type AnalysisCache = Arc<tokio::sync::RwLock<Option<(u64, Vec<DocumentAnalysis>)>>>;
+
 #[derive(Debug)]
 pub struct Backend {
     client: Option<Client>,
     documents: Arc<tokio::sync::RwLock<HashMap<Url, String>>>,
     workspace_roots: Arc<tokio::sync::RwLock<Vec<PathBuf>>>,
+    analysis_cache: AnalysisCache,
 }
 
 impl Backend {
@@ -1126,6 +1165,7 @@ impl Backend {
             client,
             documents: Arc::new(tokio::sync::RwLock::new(HashMap::new())),
             workspace_roots: Arc::new(tokio::sync::RwLock::new(Vec::new())),
+            analysis_cache: Arc::new(tokio::sync::RwLock::new(None)),
         }
     }
 
@@ -1147,10 +1187,12 @@ impl Backend {
 
     async fn upsert_document(&self, uri: Url, source: String) {
         self.documents.write().await.insert(uri, source);
+        *self.analysis_cache.write().await = None;
     }
 
     async fn remove_document(&self, uri: &Url) {
         self.documents.write().await.remove(uri);
+        *self.analysis_cache.write().await = None;
     }
 
     async fn get_document(&self, uri: &Url) -> Option<String> {
@@ -2208,9 +2250,36 @@ impl Backend {
             .collect()
     }
 
+    fn hash_document_snapshot(documents: &[(Url, String)]) -> u64 {
+        let mut h: u64 = 0xcbf2_9ce4_8422_2325;
+        for (uri, source) in documents {
+            for b in uri.as_str().as_bytes() {
+                h ^= u64::from(*b);
+                h = h.wrapping_mul(0x0100_0000_01b3);
+            }
+            h ^= 0xff;
+            h = h.wrapping_mul(0x0100_0000_01b3);
+            for b in source.as_bytes() {
+                h ^= u64::from(*b);
+                h = h.wrapping_mul(0x0100_0000_01b3);
+            }
+            h ^= 0xfe;
+            h = h.wrapping_mul(0x0100_0000_01b3);
+        }
+        h
+    }
+
     async fn collect_analyzed_documents(&self, active_uri: Option<&Url>) -> Vec<DocumentAnalysis> {
         let documents = self.collect_all_documents(active_uri).await;
-        Self::analyze_documents(documents)
+        let snapshot_hash = Self::hash_document_snapshot(&documents);
+        if let Some((cached_hash, cached_docs)) = self.analysis_cache.read().await.as_ref() {
+            if *cached_hash == snapshot_hash {
+                return cached_docs.clone();
+            }
+        }
+        let analyzed = Self::analyze_documents(documents);
+        *self.analysis_cache.write().await = Some((snapshot_hash, analyzed.clone()));
+        analyzed
     }
 
     fn symbol_at_position(
@@ -9849,5 +9918,55 @@ alias Tup = (i32, i32);
         assert!(refs_unres
             .iter()
             .all(|(_, o)| o.resolved_def.is_none() || o.is_definition));
+    }
+
+    #[tokio::test]
+    async fn test_v034_analysis_cache_hit_invalidation_and_stdlib_hover() {
+        let backend = Backend::new(None);
+        let uri = Url::parse("file:///v034_cache_demo.iz").unwrap();
+        backend
+            .upsert_document(
+                uri.clone(),
+                "forge alpha() -> int { give 1 }\nforge main() -> int { give alpha() }\n"
+                    .to_string(),
+            )
+            .await;
+
+        // First call populates cache (cache miss)
+        let first = backend.collect_analyzed_documents(Some(&uri)).await;
+        assert_eq!(first.len(), 1);
+        assert!(backend.analysis_cache.read().await.is_some());
+
+        // Second call with identical content hits cache
+        let second = backend.collect_analyzed_documents(Some(&uri)).await;
+        assert_eq!(second.len(), 1);
+        assert_eq!(first[0].symbols.len(), second[0].symbols.len());
+
+        // Different snapshot hash (when cache has stale hash) misses and refreshes
+        if let Some((ref mut h, _)) = *backend.analysis_cache.write().await {
+            *h = h.wrapping_add(1);
+        }
+        let refreshed = backend.collect_analyzed_documents(Some(&uri)).await;
+        assert_eq!(refreshed.len(), 1);
+
+        // Upsert invalidates cache
+        backend
+            .upsert_document(uri.clone(), "forge beta() -> int { give 2 }\n".to_string())
+            .await;
+        assert!(backend.analysis_cache.read().await.is_none());
+        let updated = backend.collect_analyzed_documents(Some(&uri)).await;
+        assert!(updated[0].symbols.iter().any(|s| s.name == "beta"));
+
+        // Remove invalidates cache
+        backend.remove_document(&uri).await;
+        assert!(backend.analysis_cache.read().await.is_none());
+
+        // New v0.33.0 std/collections signatures present
+        assert!(BUILTIN_STD_SIGNATURES
+            .iter()
+            .any(|(n, _)| *n == "vec_push_grow"));
+        assert!(BUILTIN_STD_SIGNATURES
+            .iter()
+            .any(|(n, _)| *n == "strmap_put"));
     }
 }

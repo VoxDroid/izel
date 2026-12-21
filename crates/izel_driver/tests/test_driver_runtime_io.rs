@@ -2308,3 +2308,29 @@ forge main() -> int {
         String::from_utf8_lossy(&out.stderr)
     );
 }
+
+#[test]
+fn runtime_v034_reference_projects_compile_and_run() {
+    let repo_root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let std_dir = repo_root.join("std");
+    let projects = [
+        "sample_applications/projects/cli_kv_processor/src/main.iz",
+        "sample_applications/projects/http_json_service/src/main.iz",
+    ];
+    for rel in projects {
+        let entry = repo_root.join(rel);
+        let out = std::process::Command::new(env!("CARGO_BIN_EXE_izelc"))
+            .arg(&entry)
+            .arg("--run")
+            .env("IZEL_STD_PATH", &std_dir)
+            .output()
+            .unwrap();
+        assert!(
+            out.status.success(),
+            "reference project {} failed: stdout={} stderr={}",
+            rel,
+            String::from_utf8_lossy(&out.stdout),
+            String::from_utf8_lossy(&out.stderr)
+        );
+    }
+}
