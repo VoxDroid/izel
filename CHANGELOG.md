@@ -4,6 +4,15 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
+## [0.41.0] - 2026-12-21
+
+### Fixed & Hardened
+- **Runtime & Codegen (`crates/izel_codegen`)**: Bounded `tcp_connect_addrs` with a single shared deadline across all resolved addresses, reset `io_last_status` to `0` on connect success, rejected empty hosts in `izel_net_tcp_connect_port`, surfaced timeout status on partial TCP reads via `io_last_status`, and clamped Windows MSVC `_read`/`_write` counts to `i32::MAX`.
+- **Standard Library HTTP (`std/http.iz`)**: Rejected empty/whitespace hosts in `http_get`/`http_get_hex`/`http_post`, validated the HTTP version token and stopped status-line scanning before CR/LF in `http_status_code`, and required a complete `\r\n\r\n` header terminator in `http_content_length`.
+- **Package Manager (`crates/izel_pm`)**: Decoded standard TOML escapes (`\n`, `\r`, `\t`, `\\`, `\"`), added SemVer 2.0 prerelease ordering (`1.0.0-alpha < 1.0.0`), normalized declared dependency constraint operators before advisory matching, stripped inline comments on TOML section headers, and loaded `izel-advisories.toml` once per audit.
+- **Compiler Core (`crates/izel_resolve`, `crates/izel_borrow`)**: Added an RAII `LoadingModuleGuard` for `loading_modules` cleanup and made `block_successors` exhaustive over `Terminator`.
+- **Tooling, Installers & Docs**: Fixed VS Code Windows PowerShell invocation (`& '...'`) vs `cmd.exe` quoting, handled `client.start()` errors and terminal reuse in `tools/grammar/vscode-izel/extension.js`, made `install.ps1` fail closed on missing binaries, added `extract_dir` to Scoop `autoupdate`, removed silent `LICENSE` copy fallback in `release.yml`, closed the `SECURITY.md` version gap with full GPG fingerprint, and removed duplicate unnumbered `docs/book/` redirect stubs.
+
 ## [0.40.0] - 2026-12-21
 
 ### Fixed

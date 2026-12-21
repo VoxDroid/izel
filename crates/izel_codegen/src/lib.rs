@@ -1257,13 +1257,13 @@ impl<'ctx> Drop for WindowsJitEngine<'ctx> {
 
 #[cfg(windows)]
 extern "C" fn win_posix_write(fd: libc::c_int, buf: *const libc::c_void, count: usize) -> isize {
-    let clamped = count.min(libc::c_uint::MAX as usize) as libc::c_uint;
+    let clamped = count.min(i32::MAX as usize) as libc::c_uint;
     unsafe { libc::write(fd, buf, clamped) as isize }
 }
 
 #[cfg(windows)]
 extern "C" fn win_posix_read(fd: libc::c_int, buf: *mut libc::c_void, count: usize) -> isize {
-    let clamped = count.min(libc::c_uint::MAX as usize) as libc::c_uint;
+    let clamped = count.min(i32::MAX as usize) as libc::c_uint;
     unsafe { libc::read(fd, buf, clamped) as isize }
 }
 

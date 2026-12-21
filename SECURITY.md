@@ -6,12 +6,12 @@ Security fixes are applied to the current release line on `main`.
 
 | Version | Supported |
 | --- | --- |
-| `0.40.x` (`main`) | Yes |
-| `< 0.39.0` | Best effort / upgrade recommended |
+| `0.41.x` (`main`) | Yes |
+| `< 0.41.0` | Best effort / upgrade recommended |
 
 ## Release Verification & Supply-Chain Integrity
 
-- Every release tag (`vX.Y.Z`) and commit on `main` is GPG-signed (`8B45D9B35BE8C49B`).
+- Every release tag (`vX.Y.Z`) and commit on `main` is GPG-signed (`8B45D9B35BE8C49B`, full fingerprint `D378 0016 4E54 43B7 0081 AEB9 8B45 D9B3 5BE8 C49B`).
 - Official release installers (`install.sh`, `install.ps1`) enforce fail-closed SHA-256 checksum verification against `SHA256SUMS.txt`.
 - Package manager git dependencies validate refs with strict allowlists and `--detach` checkout semantics, and `izel audit` checks lockfile SHA-256 integrity alongside local TOML advisories (`izel-advisories.toml`).
 
@@ -41,11 +41,11 @@ Use one of these private channels:
 
 ## Verifying Signed Releases & Checksums
 
-Every release tag and commit is GPG-signed with key `8B45D9B35BE8C49B`, and every GitHub Release includes a combined `SHA256SUMS.txt`:
+Every release tag and commit is GPG-signed with key `8B45D9B35BE8C49B` (`D378 0016 4E54 43B7 0081 AEB9 8B45 D9B3 5BE8 C49B`), and every GitHub Release includes a combined `SHA256SUMS.txt`:
 
 ```bash
 # Verify a signed release tag
-git tag -v v0.40.0
+git tag -v v0.41.0
 
 # Verify a downloaded release archive against SHA256SUMS.txt
 sha256sum -c SHA256SUMS.txt --ignore-missing

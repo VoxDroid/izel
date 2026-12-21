@@ -464,22 +464,29 @@ pub extern "C" fn izel_net_tcp_accept(handle: i32, timeout_ms: i32) -> i32 {
     }
 }
 
-fn tcp_connect_addrs(addrs: &[std::net::SocketAddr], timeout_ms: i32) -> i32 {
+fn tcp_connect_addrs_with_deadline(
+    addrs: &[std::net::SocketAddr],
+    deadline: std::time::Instant,
+) -> i32 {
     if addrs.is_empty() {
         set_io_last_status(-1);
         return -1;
     }
-    let ms = if timeout_ms <= 0 {
-        5_000
-    } else {
-        clamp_timeout_ms(timeout_ms)
-    };
     let mut last_status = -1;
     for sock_addr in addrs {
-        match TcpStream::connect_timeout(sock_addr, Duration::from_millis(ms)) {
+        let left = deadline.saturating_duration_since(std::time::Instant::now());
+        if left.is_zero() {
+            last_status = io_status_from_error(&std::io::Error::new(
+                std::io::ErrorKind::TimedOut,
+                "connect deadline exceeded",
+            ));
+            break;
+        }
+        match TcpStream::connect_timeout(sock_addr, left) {
             Ok(stream) => {
                 let mut reg = lock_net();
                 let r = &mut *reg;
+                set_io_last_status(0);
                 return alloc_handle_in(&mut r.next_id, &mut r.tcp_streams, stream);
             }
             Err(err) => {
@@ -489,6 +496,15 @@ fn tcp_connect_addrs(addrs: &[std::net::SocketAddr], timeout_ms: i32) -> i32 {
     }
     set_io_last_status(last_status);
     -1
+}
+
+fn tcp_connect_addrs(addrs: &[std::net::SocketAddr], timeout_ms: i32) -> i32 {
+    let ms = if timeout_ms <= 0 {
+        5_000
+    } else {
+        clamp_timeout_ms(timeout_ms)
+    };
+    tcp_connect_addrs_with_deadline(addrs, std::time::Instant::now() + Duration::from_millis(ms))
 }
 
 fn tcp_connect_str(addr_str: &str, timeout_ms: i32) -> i32 {
@@ -535,6 +551,10 @@ pub extern "C" fn izel_net_tcp_connect_port(
         set_io_last_status(-1);
         return -1;
     };
+    if host_str.is_empty() {
+        set_io_last_status(-1);
+        return -1;
+    }
     let addr_str = format_host_port(&host_str, port);
     tcp_connect_str(&addr_str, timeout_ms)
 }
@@ -589,11 +609,12 @@ fn read_tcp_stream_with_deadline(
     reader: &mut dyn DeadlineRead,
     cap: usize,
     deadline: Option<std::time::Instant>,
-) -> Result<Vec<u8>, std::io::Error> {
+) -> Result<(Vec<u8>, bool), std::io::Error> {
     if deadline.is_none() {
         reader.set_read_deadline_timeout(None);
     }
     let mut out = Vec::new();
+    let mut timed_out = false;
     let mut chunk = vec![0u8; cap.min(8192)];
     loop {
         let remaining = cap - out.len();
@@ -604,6 +625,7 @@ fn read_tcp_stream_with_deadline(
             let left = dl.saturating_duration_since(std::time::Instant::now());
             if left.is_zero() {
                 if !out.is_empty() {
+                    timed_out = true;
                     break;
                 }
                 return Err(std::io::Error::new(
@@ -626,13 +648,14 @@ fn read_tcp_stream_with_deadline(
                     std::io::ErrorKind::WouldBlock | std::io::ErrorKind::TimedOut
                 );
                 if is_timeout && !out.is_empty() {
+                    timed_out = true;
                     break;
                 }
                 return Err(err);
             }
         }
     }
-    Ok(out)
+    Ok((out, timed_out))
 }
 
 fn read_tcp_raw_bytes(handle: i32, max_bytes: i32, timeout_ms: i32) -> Option<Vec<u8>> {
@@ -662,8 +685,15 @@ fn read_tcp_raw_bytes(handle: i32, max_bytes: i32, timeout_ms: i32) -> Option<Ve
     };
     let cap = (max_bytes as usize).min(MAX_IO_BYTES);
     match read_tcp_stream_with_deadline(&mut stream, cap, deadline) {
-        Ok(out) => {
-            set_io_last_status(0);
+        Ok((out, timed_out)) => {
+            if timed_out {
+                set_io_last_status(io_status_from_error(&std::io::Error::new(
+                    std::io::ErrorKind::TimedOut,
+                    "partial read timed out",
+                )));
+            } else {
+                set_io_last_status(0);
+            }
             Some(out)
         }
         Err(err) => {
@@ -2181,8 +2211,9 @@ mod v0292_sys_runtime_tests {
             sleep_after_first: Some(Duration::from_millis(25)),
         };
         let soon = std::time::Instant::now() + Duration::from_millis(10);
-        let got2 = read_tcp_stream_with_deadline(&mut r2, 16, Some(soon)).unwrap();
+        let (got2, to2) = read_tcp_stream_with_deadline(&mut r2, 16, Some(soon)).unwrap();
         assert_eq!(got2, b"ab");
+        assert!(to2);
 
         // 3. Hard error (ConnectionReset) after partial data -> propagates Err (not partial Ok)
         let mut r3 = ScriptedReader {
@@ -2211,8 +2242,9 @@ mod v0292_sys_runtime_tests {
             timeouts: Vec::new(),
             sleep_after_first: None,
         };
-        let got4 = read_tcp_stream_with_deadline(&mut r4, 16, None).unwrap();
+        let (got4, to4) = read_tcp_stream_with_deadline(&mut r4, 16, None).unwrap();
         assert_eq!(got4, b"ok");
+        assert!(to4);
 
         // 5. EINTR retries while deadline remains and returns subsequent bytes
         let mut r5 = ScriptedReader {
@@ -2227,18 +2259,21 @@ mod v0292_sys_runtime_tests {
             timeouts: Vec::new(),
             sleep_after_first: None,
         };
-        let got5 = read_tcp_stream_with_deadline(
+        let (got5, to5) = read_tcp_stream_with_deadline(
             &mut r5,
             16,
             Some(std::time::Instant::now() + Duration::from_millis(500)),
         )
         .unwrap();
         assert_eq!(got5, b"ok");
+        assert!(!to5);
     }
 
     #[test]
     fn tcp_connect_addrs_empty_and_fallback_to_second_address() {
         assert_eq!(tcp_connect_addrs(&[], 100), -1);
+        let empty_host = std::ffi::CString::new("").unwrap();
+        assert_eq!(izel_net_tcp_connect_port(empty_host.as_ptr(), 80, 100), -1);
 
         let dead_listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
         let dead_addr = dead_listener.local_addr().unwrap();
@@ -2247,8 +2282,30 @@ mod v0292_sys_runtime_tests {
         let live_listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
         let live_addr = live_listener.local_addr().unwrap();
 
+        let expired = std::time::Instant::now() - Duration::from_secs(1);
+        assert_eq!(tcp_connect_addrs_with_deadline(&[live_addr], expired), -1);
+
+        set_io_last_status(-1);
         let h = tcp_connect_addrs(&[dead_addr, live_addr], 500);
         assert!(h > 0);
+        assert_eq!(crate::izel_io_last_status(), 0);
         assert_eq!(izel_net_tcp_close(h), 0);
+
+        // Also cover partial-read timeout setting non-zero io_last_status on a real TCP socket
+        let server = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let srv_addr = server.local_addr().unwrap();
+        let srv_thread = std::thread::spawn(move || {
+            let (mut conn, _) = server.accept().unwrap();
+            let _ = conn.write_all(b"partial");
+            let _ = conn.flush();
+            std::thread::sleep(Duration::from_millis(120));
+        });
+        let ch = tcp_connect_addrs(&[srv_addr], 500);
+        assert!(ch > 0);
+        let partial = read_tcp_raw_bytes(ch, 64, 30).unwrap();
+        assert_eq!(partial, b"partial");
+        assert_ne!(crate::izel_io_last_status(), 0);
+        assert_eq!(izel_net_tcp_close(ch), 0);
+        let _ = srv_thread.join();
     }
 }

@@ -22,12 +22,38 @@ function getPmCommand() {
     return config.get('pm.path', 'izel');
 }
 
+function isCmdShell() {
+    if (process.platform !== 'win32') {
+        return false;
+    }
+    const shell = String(vscode.env.shell || '').toLowerCase();
+    return shell.endsWith('cmd.exe') || shell.endsWith('\\cmd');
+}
+
 function shellQuote(arg) {
     const str = String(arg);
     if (process.platform === 'win32') {
-        return `"${str.replace(/"/g, '""')}"`;
+        if (isCmdShell()) {
+            return `"${str.replace(/"/g, '""')}"`;
+        }
+        return `'${str.replace(/'/g, "''")}'`;
     }
     return `'${str.replace(/'/g, "'\\''")}'`;
+}
+
+function buildTerminalCommand(executable, args) {
+    const quotedExec = shellQuote(executable);
+    const quotedArgs = args.map((a) => shellQuote(a)).join(' ');
+    const body = quotedArgs ? `${quotedExec} ${quotedArgs}` : quotedExec;
+    if (process.platform === 'win32' && !isCmdShell()) {
+        return `& ${body}`;
+    }
+    return body;
+}
+
+function getOrCreateTerminal(name) {
+    const existing = vscode.window.terminals.find((t) => t.name === name);
+    return existing || vscode.window.createTerminal(name);
 }
 
 function startLanguageClient(context) {
@@ -51,7 +77,11 @@ function startLanguageClient(context) {
         serverOptions,
         clientOptions
     );
-    client.start();
+    Promise.resolve(client.start()).catch((err) => {
+        vscode.window.showWarningMessage(
+            `Izel Language Server failed to start (${command}): ${err && err.message ? err.message : err}`
+        );
+    });
     context.subscriptions.push({
         dispose: () => {
             if (client) {
@@ -70,9 +100,9 @@ function activate(context) {
         if (!editor) {
             return;
         }
-        const terminal = vscode.window.createTerminal('Izel Run');
+        const terminal = getOrCreateTerminal('Izel Run');
         terminal.show();
-        terminal.sendText(`${shellQuote(getCompilerCommand())} ${shellQuote(editor.document.fileName)} --run`);
+        terminal.sendText(buildTerminalCommand(getCompilerCommand(), [editor.document.fileName, '--run']));
     });
 
     const testFile = vscode.commands.registerCommand('izel.testFile', () => {
@@ -80,15 +110,15 @@ function activate(context) {
         if (!editor) {
             return;
         }
-        const terminal = vscode.window.createTerminal('Izel Test');
+        const terminal = getOrCreateTerminal('Izel Test');
         terminal.show();
-        terminal.sendText(`${shellQuote(getCompilerCommand())} ${shellQuote(editor.document.fileName)} --test`);
+        terminal.sendText(buildTerminalCommand(getCompilerCommand(), [editor.document.fileName, '--test']));
     });
 
     const openRepl = vscode.commands.registerCommand('izel.openRepl', () => {
-        const terminal = vscode.window.createTerminal('Izel REPL');
+        const terminal = getOrCreateTerminal('Izel REPL');
         terminal.show();
-        terminal.sendText(`${shellQuote(getPmCommand())} repl`);
+        terminal.sendText(buildTerminalCommand(getPmCommand(), ['repl']));
     });
 
     context.subscriptions.push(runFile, testFile, openRepl);
@@ -103,4 +133,4 @@ function deactivate() {
     return undefined;
 }
 
-module.exports = { activate, deactivate };
+module.exports = { activate, deactivate, shellQuote, buildTerminalCommand };

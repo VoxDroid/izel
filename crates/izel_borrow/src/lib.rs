@@ -234,7 +234,7 @@ impl BorrowChecker {
                     succs.push(*default);
                 }
             }
-            _ => {}
+            Some(Terminator::Return(_) | Terminator::Abort) | None => {}
         }
         succs
     }

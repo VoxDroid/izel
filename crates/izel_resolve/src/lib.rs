@@ -167,6 +167,16 @@ impl Resolver {
             return None;
         }
 
+        struct LoadingModuleGuard {
+            set: Arc<RwLock<HashSet<PathBuf>>>,
+            path: PathBuf,
+        }
+        impl Drop for LoadingModuleGuard {
+            fn drop(&mut self) {
+                self.set.write().unwrap().remove(&self.path);
+            }
+        }
+
         let canonical = std::fs::canonicalize(&file_path).unwrap_or(file_path.clone());
         {
             let mut loading = self.loading_modules.write().unwrap();
@@ -174,14 +184,12 @@ impl Resolver {
                 return None;
             }
         }
-
-        let source = match std::fs::read_to_string(&file_path) {
-            Ok(s) => s,
-            Err(_) => {
-                self.loading_modules.write().unwrap().remove(&canonical);
-                return None;
-            }
+        let _loading_guard = LoadingModuleGuard {
+            set: self.loading_modules.clone(),
+            path: canonical,
         };
+
+        let source = std::fs::read_to_string(&file_path).ok()?;
         let source_id = self.next_source_id.fetch_add(1, Ordering::SeqCst) + 1;
         let mut lexer = izel_lexer::Lexer::new(&source, izel_span::SourceId(source_id));
         let mut tokens = Vec::new();
@@ -212,7 +220,6 @@ impl Resolver {
             .write()
             .unwrap()
             .insert(name.to_string(), (cst, source));
-        self.loading_modules.write().unwrap().remove(&canonical);
 
         Some(new_mod_scope)
     }

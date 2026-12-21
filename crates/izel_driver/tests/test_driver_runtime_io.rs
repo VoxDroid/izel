@@ -2362,9 +2362,13 @@ forge main() -> int {
     let cl3 = http_content_length("HTTP/1.1 200 OK\r\nX-Other: 1\r\n\r\n")
     let cl4 = http_content_length("HTTP/1.1 200 OK\r\nContent-Length: 123abc\r\n\r\n")
     let cl5 = http_content_length("HTTP/1.1 200 OK\r\nContent-Length: 123, 456\r\n\r\n")
+    let cl6 = http_content_length("HTTP/1.1 200 OK\r\nContent-Length: 5")
+    let bad_ver = http_status_code("HTTP/bad 200 OK\r\n")
+    let empty_ver = http_status_code("HTTP/ 200 OK\r\n")
+    let empty_host = http_get("", 80, "/", 50)
     let crlf_get = http_get("127.0.0.1", 80, "/ok\r\nX-Injected: 1", 50)
     let crlf_resp = http_send_response(1, "200 OK\r\nX-Bad: 1", "text/plain", "hi")
-    given sum == 85 && ok_len == 5 && cl1 == 42 && cl2 == 7 && cl3 == -1 && cl4 == -1 && cl5 == -1 && http_raw_str_len(crlf_get) == 0 && crlf_resp == -1 {
+    given sum == 85 && ok_len == 5 && cl1 == 42 && cl2 == 7 && cl3 == -1 && cl4 == -1 && cl5 == -1 && cl6 == -1 && bad_ver == -1 && empty_ver == -1 && http_raw_str_len(empty_host) == 0 && http_raw_str_len(crlf_get) == 0 && crlf_resp == -1 {
         give 0
     }
     give 1
