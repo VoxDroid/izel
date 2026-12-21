@@ -73,10 +73,15 @@ function detectShellKind(platform = process.platform, shellPath = vscode.env.she
 }
 
 function shellQuote(arg, platform = process.platform, shellPath = vscode.env.shell) {
-    const str = String(arg);
+    const str = String(arg).replace(/[\r\n]+/g, ' ');
     const kind = detectShellKind(platform, shellPath);
     if (kind === 'cmd') {
-        return `"${str.replace(/"/g, '""').replace(/%/g, '"^%"').replace(/!/g, '"^!"')}"`;
+        const escaped = str
+            .replace(/(\\*)"/g, '$1$1""')
+            .replace(/(\\+)$/, '$1$1')
+            .replace(/%/g, '"^%"')
+            .replace(/!/g, '"^!"');
+        return `"${escaped}"`;
     }
     if (kind === 'powershell') {
         return `'${str.replace(/'/g, "''")}'`;

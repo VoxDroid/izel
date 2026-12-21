@@ -1379,7 +1379,7 @@ impl Backend {
                     if name_tok.kind == TokenKind::Ident {
                         let name_lo = name_tok.span.lo.0 as usize;
                         let name_hi = name_tok.span.hi.0 as usize;
-                        let name = source[name_lo..name_hi].to_string();
+                        let name = source.get(name_lo..name_hi).unwrap_or("").to_string();
                         let mut j = i + 2;
                         let mut found_body = None;
                         while j < non_trivia.len() {
@@ -1455,10 +1455,12 @@ impl Backend {
         body_lo: usize,
         body_hi: usize,
     ) -> Vec<(String, usize, usize)> {
-        if body_lo >= body_hi || body_hi > source.len() {
+        if body_lo >= body_hi {
             return Vec::new();
         }
-        let slice = &source[body_lo..body_hi];
+        let Some(slice) = source.get(body_lo..body_hi) else {
+            return Vec::new();
+        };
         let mut lexer = Lexer::new(slice, izel_span::SourceId(0));
         let mut tokens = Vec::new();
         loop {
@@ -1479,7 +1481,7 @@ impl Backend {
                 }
                 let lo = body_lo + tokens[idx].span.lo.0 as usize;
                 let hi = body_lo + tokens[idx].span.hi.0 as usize;
-                calls.push((source[lo..hi].to_string(), lo, hi));
+                calls.push((source.get(lo..hi).unwrap_or("").to_string(), lo, hi));
             }
         }
         calls
@@ -1686,7 +1688,7 @@ impl Backend {
         if lo >= hi {
             return "";
         }
-        &source[lo..hi]
+        source.get(lo..hi).unwrap_or("")
     }
 
     fn lex_tokens_with_source_id(source: &str, source_id: izel_span::SourceId) -> Vec<Token> {
@@ -2720,7 +2722,11 @@ impl Backend {
     }
 
     fn find_active_call(source: &str, cursor_byte: usize) -> Option<(String, u32)> {
-        let prefix = &source[..cursor_byte.min(source.len())];
+        let mut end = cursor_byte.min(source.len());
+        while !source.is_char_boundary(end) {
+            end -= 1;
+        }
+        let prefix = source.get(..end).unwrap_or("");
         let bytes = prefix.as_bytes();
         let mut stack: Vec<(Option<String>, u32, i32)> = Vec::new();
         let mut i = 0usize;
@@ -4748,7 +4754,7 @@ impl LanguageServer for Backend {
                     if let Some(decl_kind) = expect_decl.take() {
                         let lo = token.span.lo.0 as usize;
                         let hi = token.span.hi.0 as usize;
-                        let name = source[lo..hi].to_string();
+                        let name = source.get(lo..hi).unwrap_or("").to_string();
                         decls.push((decl_kind, name, lo, hi));
                     }
                 }
@@ -4795,7 +4801,7 @@ impl LanguageServer for Backend {
                     TokenKind::Ident => {
                         let lo = tok.span.lo.0 as usize;
                         let hi = tok.span.hi.0 as usize;
-                        let ident = doc_src[lo..hi].to_string();
+                        let ident = doc_src.get(lo..hi).unwrap_or("").to_string();
                         *ident_counts.entry(ident.clone()).or_insert(0) += 1;
                         if doc_expect_decl {
                             *decl_counts.entry(ident).or_insert(0) += 1;
@@ -4882,7 +4888,7 @@ impl LanguageServer for Backend {
                 let lo = tok.span.lo.0 as usize;
                 let hi = tok.span.hi.0 as usize;
                 if byte_off >= lo && byte_off <= hi {
-                    target_name = Some(source[lo..hi].to_string());
+                    target_name = Some(source.get(lo..hi).unwrap_or("").to_string());
                     break;
                 }
             }
@@ -10049,5 +10055,17 @@ alias Tup = (i32, i32);
             .upsert_document(uri.clone(), "forge f() -> int { give 1 }".into())
             .await;
         assert!(backend.analysis_cache.read().await.is_some());
+    }
+
+    #[test]
+    fn utf8_and_bounds_safe_slicing_helpers() {
+        let src = r#"foo("é", 1)"#;
+        // Byte 6 is inside the 2-byte UTF-8 sequence for 'é'
+        assert_eq!(
+            Backend::find_active_call(src, 6),
+            Some(("foo".to_string(), 0))
+        );
+        assert!(Backend::collect_calls_in_span(src, 6, src.len()).is_empty());
+        assert!(Backend::collect_calls_in_span(src, 0, src.len() + 10).is_empty());
     }
 }

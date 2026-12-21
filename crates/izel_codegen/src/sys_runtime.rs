@@ -172,15 +172,22 @@ fn is_safe_remove_dir_target(p: &str) -> bool {
     {
         return false;
     }
-    // Strip trailing separators to inspect the top-level entry itself (prevents "link/" traversal)
+    // Walk every prefix component to reject symlinked parents as well as symlinked leaves
     let no_trail = p.trim_end_matches(['/', '\\']);
-    if let Ok(meta) = std::fs::symlink_metadata(no_trail) {
-        if meta.file_type().is_symlink() {
-            return false;
+    let mut prefix = std::path::PathBuf::new();
+    for comp in Path::new(no_trail).components() {
+        prefix.push(comp);
+        if let Ok(meta) = std::fs::symlink_metadata(&prefix) {
+            if meta.file_type().is_symlink() {
+                return false;
+            }
         }
     }
     if let Ok(canon) = std::fs::canonicalize(no_trail) {
-        if std::env::current_dir().ok().as_ref() == Some(&canon) {
+        if std::env::current_dir()
+            .ok()
+            .is_some_and(|cwd| cwd.starts_with(&canon))
+        {
             return false;
         }
     }
@@ -811,10 +818,19 @@ pub extern "C" fn izel_net_udp_local_port(handle: i32) -> i32 {
         set_io_last_status(-1);
         return -1;
     }
-    let reg = lock_net();
-    let Some(sock) = reg.udp_sockets.get(&handle) else {
-        set_io_last_status(-1);
-        return -1;
+    let sock = {
+        let reg = lock_net();
+        match reg
+            .udp_sockets
+            .get(&handle)
+            .and_then(|s| s.try_clone().ok())
+        {
+            Some(s) => s,
+            None => {
+                set_io_last_status(-1);
+                return -1;
+            }
+        }
     };
     #[cfg(test)]
     let addr_res = match take_forced_sys_err(3) {
@@ -2422,5 +2438,26 @@ mod v0292_sys_runtime_tests {
         assert!(is_invalid_net_host("foo[bar"));
         assert!(is_invalid_net_host("foo]bar"));
         assert!(is_invalid_net_host("1:2:3"));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn remove_dir_target_rejects_symlink_parent_and_cwd_ancestor() {
+        let cwd = std::env::current_dir().unwrap();
+        if let Some(parent) = cwd.parent() {
+            assert!(!is_safe_remove_dir_target(&parent.to_string_lossy()));
+        }
+        let base = std::env::temp_dir().join(format!("izel_sym_parent_{}", std::process::id()));
+        let real_dir = base.join("real");
+        let sub_dir = real_dir.join("sub");
+        let link_dir = base.join("link");
+        let _ = std::fs::remove_dir_all(&base);
+        std::fs::create_dir_all(&sub_dir).unwrap();
+        std::os::unix::fs::symlink(&real_dir, &link_dir).unwrap();
+        let through_symlink = link_dir.join("sub");
+        assert!(!is_safe_remove_dir_target(
+            &through_symlink.to_string_lossy()
+        ));
+        let _ = std::fs::remove_dir_all(&base);
     }
 }

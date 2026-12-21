@@ -1505,6 +1505,14 @@ forge main() -> int {
         println("FAIL_URL_EMPTYHOST")
         give 1
     }
+    given url_host_len("http://[not:ipv6]/") != -1 || url_host_len("http://[1::2::3]/") != -1 || url_host_len("http://[12345::1]/") != -1 || url_host_len("http://[1:2:3]/") != -1 {
+        println("FAIL_URL_V6_SYNTAX")
+        give 1
+    }
+    given url_host_len("http://[2001:db8:0:0:0:0:0:1]:443/") != 22 || url_port("http://example.com:0/") != -1 || url_port("http://example.com:0080/") != -1 {
+        println("FAIL_URL_V6_FULL_OR_PORT")
+        give 1
+    }
 
     println("STD_BASE64_URL_OK")
     give 0

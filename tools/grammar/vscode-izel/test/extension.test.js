@@ -117,6 +117,14 @@ assert.strictEqual(
     ext.shellQuote('C:\\a"b%PATH%!x', 'win32', 'C:\\Windows\\System32\\cmd.exe'),
     '"C:\\a""b"^%"PATH"^%""^!"x"'
 );
+assert.strictEqual(
+    ext.shellQuote('C:\\dir\\', 'win32', 'C:\\Windows\\System32\\cmd.exe'),
+    '"C:\\dir\\\\"'
+);
+assert.strictEqual(
+    ext.shellQuote('a\\"b\r\ncalc', 'win32', 'C:\\Windows\\System32\\cmd.exe'),
+    '"a\\\\""b calc"'
+);
 assert.ok(ctx.subscriptions[0].dispose());
 return ext.restartLanguageClient().then(() => {
     console.log('vscode-izel extension tests passed');

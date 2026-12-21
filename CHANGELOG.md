@@ -4,6 +4,17 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
+## [0.48.0] - 2026-12-21
+
+### Fixed
+- **Borrow Checker (`izel_borrow`)**: Aligned `check_all` with `compute_zone_and_ref_flow` on non-LIFO `ZoneExit`, removed exited zone allocations on `ZoneExit`, cleared `ref_sources` on empty `Phi` nodes, and keyed zone allocations by `(zone_name, stack_depth)` so shadowed same-name zones preserve outer allocations.
+- **Parser & AST Lowering (`izel_parser`, `izel_ast_lower`)**: Parsed tuple arguments after `::` chains in `parse_pattern_inner` (`Mod::Some(x)`) and lowered unit qualified paths (`Mod::None`) to `Pattern::Variant` instead of `Pattern::Ident`.
+- **Codegen & Runtime (`izel_codegen/src/sys_runtime.rs`)**: Hardened `is_safe_remove_dir_target` to walk all prefix components for symlinked parents and reject ancestors of `current_dir()`, and cloned the UDP socket before calling `local_addr()` in `izel_net_udp_local_port` so `NET_REGISTRY` is never held across the syscall.
+- **Type Checker & Resolver (`izel_typeck`, `izel_resolve`)**: Emitted diagnostics on unresolved single-segment `Expr::Path` and invalid `Expr::Cascade` targets, and tracked nested struct pattern braces with `brace_depth: usize`.
+- **Package Manager, LSP & Driver (`izel_pm`, `izel_lsp`, `izel_driver`)**: Replaced remaining `Izel.lock` `exists()` TOCTOU checks with direct `read_to_string` + `symlink_metadata` broken-symlink detection, replaced unguarded `&source[lo..hi]` slices in `izel_lsp` with UTF-8/bounds-safe `.get(..)` slicing, and switched `izel_driver` `loaded_csts` reads to poison-safe `PoisonError::into_inner`.
+- **Stdlib, Tooling, Installers & Docs (`std/url.iz`, `vscode-izel`, `install.ps1`, `check_system_deps.sh`, `README.md`)**: Validated IPv6 syntax inside `[...]` and rejected port `0`/leading zeros in `std/url.iz`, hardened `cmd.exe` `shellQuote` against ``/`
+` and backslash-quote breakout in `vscode-izel`, normalized bare/uppercase version tags in `install.ps1`, guarded `extract_first_version` against `pipefail` aborts in `check_system_deps.sh`, and synced `README.md` (`99.9% LCOV floor`), `SECURITY.md`, `docs/ROADMAP_TO_V1.md`, and packaging manifests to `v0.48.0`.
+
 ## [0.47.0] - 2026-12-21
 ### Fixed
 - **Runtime Networking (`izel_codegen`)**: Eliminated AB-BA lock-order deadlock between `NET_REGISTRY` and per-listener `TcpListener` mutexes in `izel_net_tcp_local_port` and `izel_net_tcp_accept`, and replaced ad-hoc IPv6 host validation in `is_invalid_net_host` with `std::net::Ipv6Addr::parse` plus stray bracket rejection.

@@ -287,7 +287,7 @@ pub fn generate_lockfile(
     let manifest_path = project_root.join("Izel.toml");
     let manifest_raw = fs::read_to_string(&manifest_path)
         .map_err(|e| format!("failed to read {}: {}", manifest_path.display(), e))?;
-    let manifest = parse_manifest(&manifest_raw)?;
+    let manifest = crate::parse_manifest(&manifest_raw)?;
     generate_lockfile_from_manifest(project_root, &manifest, cache_dir)
 }
 
@@ -372,26 +372,33 @@ pub fn verify_project_lockfile(
 ) -> Result<LockfileVerificationReport, String> {
     let manifest_path = project_root.join("Izel.toml");
     let lock_path = project_root.join("Izel.lock");
-    if !lock_path.exists() {
-        if require_lockfile {
-            return Err(format!(
-                "Izel.lock not found at {} (run `izel lock` to generate one)",
-                lock_path.display()
-            ));
+    let lock_content = match fs::read_to_string(&lock_path) {
+        Ok(content) => content,
+        Err(err)
+            if err.kind() == std::io::ErrorKind::NotFound
+                && fs::symlink_metadata(&lock_path).is_err() =>
+        {
+            if require_lockfile {
+                return Err(format!(
+                    "Izel.lock not found at {} (run `izel lock` to generate one)",
+                    lock_path.display()
+                ));
+            }
+            return Ok(LockfileVerificationReport {
+                verified_packages: 0,
+                lockfile_version: 0,
+            });
         }
-        return Ok(LockfileVerificationReport {
-            verified_packages: 0,
-            lockfile_version: 0,
-        });
-    }
+        Err(err) => return Err(format!("failed to read Izel.lock: {}", err)),
+    };
 
     let manifest_raw = fs::read_to_string(&manifest_path)
         .map_err(|e| format!("failed to read Izel.toml: {}", e))?;
-    let manifest = parse_manifest(&manifest_raw)?;
-    verify_project_lockfile_with_manifest(
+    let manifest = crate::parse_manifest(&manifest_raw)?;
+    verify_project_lockfile_content(
         project_root,
         &manifest,
-        &lock_path,
+        &lock_content,
         cache_dir,
         require_lockfile,
     )
@@ -406,7 +413,23 @@ pub fn verify_project_lockfile_with_manifest(
 ) -> Result<LockfileVerificationReport, String> {
     let lock_content =
         fs::read_to_string(lock_path).map_err(|e| format!("failed to read Izel.lock: {}", e))?;
-    let lock = parse_lockfile(&lock_content)?;
+    verify_project_lockfile_content(
+        project_root,
+        manifest,
+        &lock_content,
+        cache_dir,
+        require_lockfile,
+    )
+}
+
+fn verify_project_lockfile_content(
+    project_root: &Path,
+    manifest: &Manifest,
+    lock_content: &str,
+    cache_dir: Option<&Path>,
+    require_lockfile: bool,
+) -> Result<LockfileVerificationReport, String> {
+    let lock = parse_lockfile(lock_content)?;
     if require_lockfile && lock.version < 2 {
         return Err(format!(
             "Izel.lock version {} is below required v2 (run `izel lock` to upgrade with SHA-256 checksums)",
@@ -1625,5 +1648,34 @@ izel_http = { git = "https://github.com/VoxDroid/izel-http.git", tag = "v0.2.0" 
             Some(canon)
         );
         let _ = fs::remove_dir_all(&cache);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn verify_project_lockfile_rejects_broken_symlink_lockfile() {
+        let dir =
+            std::env::temp_dir().join(format!("izel_broken_lock_verify_{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        fs::write(
+            dir.join("Izel.toml"),
+            "[package]\nname = \"demo\"\nversion = \"0.1.0\"\n",
+        )
+        .unwrap();
+        std::os::unix::fs::symlink(dir.join("missing.lock"), dir.join("Izel.lock")).unwrap();
+        let err = verify_project_lockfile(&dir, None, false).unwrap_err();
+        assert!(err.contains("failed to read Izel.lock"));
+        let manifest =
+            crate::parse_manifest("[package]\nname = \"demo\"\nversion = \"0.1.0\"\n").unwrap();
+        let err2 = super::verify_project_lockfile_with_manifest(
+            &dir,
+            &manifest,
+            &dir.join("Izel.lock"),
+            None,
+            false,
+        )
+        .unwrap_err();
+        assert!(err2.contains("failed to read Izel.lock"));
+        let _ = fs::remove_dir_all(&dir);
     }
 }
