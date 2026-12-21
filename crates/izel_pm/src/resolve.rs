@@ -220,10 +220,19 @@ pub fn validate_git_url(url: &str) -> Result<(), String> {
 }
 
 pub fn validate_git_ref(kind: &str, value: &str) -> Result<(), String> {
+    let valid_chars = value
+        .chars()
+        .all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | '/' | '-'));
     if value.is_empty()
+        || !valid_chars
         || value.starts_with('-')
+        || value.starts_with('/')
+        || value.ends_with('/')
+        || value.starts_with('.')
+        || value.ends_with('.')
+        || value.ends_with(".lock")
         || value.contains("..")
-        || value.chars().any(|c| c.is_whitespace() || c.is_control())
+        || value.contains("//")
     {
         return Err(format!("Invalid git dependency {}: '{}'", kind, value));
     }
@@ -322,7 +331,7 @@ pub fn fetch_git_dependency(
         let mut co_cmd = Command::new("git");
         co_cmd
             .current_dir(&checkout_dir)
-            .args(["checkout", "--quiet", rev]);
+            .args(["checkout", "--quiet", "--detach", rev]);
         let co = run_git_cmd(&mut co_cmd, "Failed to invoke git checkout for", name)?;
         if !co.status.success() {
             let _ = std::fs::remove_dir_all(&checkout_dir);
@@ -876,6 +885,13 @@ mod tests {
         assert!(super::validate_git_ref("rev", "HEAD..main").is_err());
         assert!(super::validate_git_ref("tag", "v1 0").is_err());
         assert!(super::validate_git_ref("tag", "v1\n0").is_err());
+        assert!(super::validate_git_ref("tag", "/leading").is_err());
+        assert!(super::validate_git_ref("tag", "trailing/").is_err());
+        assert!(super::validate_git_ref("tag", ".leading").is_err());
+        assert!(super::validate_git_ref("tag", "trailing.").is_err());
+        assert!(super::validate_git_ref("tag", "refs/heads/main.lock").is_err());
+        assert!(super::validate_git_ref("branch", "a//b").is_err());
+        assert!(super::validate_git_ref("branch", "main@{1}").is_err());
 
         let tmp = std::env::temp_dir().join("izel_git_ref_inject_test");
         let bad_tag = crate::manifest::GitDepSpec {

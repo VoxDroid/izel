@@ -160,6 +160,12 @@ jobs:
           for fn in missed_fns[:40]:
               fns = [f.split("/izel/izel/")[-1] for f in fn.get("filenames", [])]
               print(f"  {fn.get('name', '?')}  ({', '.join(fns)})")
+          missed_total = sum(
+              t[k]["count"] - t[k]["covered"]
+              for k in ("lines", "branches", "regions", "functions")
+          )
+          if missed_total > 0:
+              raise SystemExit(f"Coverage gate failed: {missed_total} missed items across F/B/L/R")
           PY
 
       - name: Upload branch coverage JSON artifact

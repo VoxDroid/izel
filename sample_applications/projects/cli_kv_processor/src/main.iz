@@ -1,11 +1,17 @@
+draw std/args
 draw std/collections
 draw std/json
 draw metrics
 
 forge main() -> int {
+    let argc = args_count()
+    given argc < 1 {
+        give 1
+    }
+
     let payload = "{\"alpha\":10,\"beta\":25,\"gamma\":7}"
     given !json_is_valid(payload) {
-        give 1
+        give 2
     }
 
     let a = json_get_int_or(payload, "alpha", 0)
@@ -28,5 +34,5 @@ forge main() -> int {
     given total == 42 {
         give 0
     }
-    give 2
+    give 3
 }

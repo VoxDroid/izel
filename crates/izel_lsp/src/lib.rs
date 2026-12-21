@@ -1150,6 +1150,7 @@ const BUILTIN_STD_SIGNATURES: &[(&str, &str)] = &[
 ];
 
 type AnalysisCache = Arc<tokio::sync::RwLock<Option<(u64, Vec<DocumentAnalysis>)>>>;
+type CstCache = Arc<tokio::sync::RwLock<HashMap<Url, (u64, izel_parser::cst::SyntaxNode)>>>;
 
 #[derive(Debug)]
 pub struct Backend {
@@ -1157,6 +1158,7 @@ pub struct Backend {
     documents: Arc<tokio::sync::RwLock<HashMap<Url, String>>>,
     workspace_roots: Arc<tokio::sync::RwLock<Vec<PathBuf>>>,
     analysis_cache: AnalysisCache,
+    cst_cache: CstCache,
 }
 
 impl Backend {
@@ -1166,6 +1168,7 @@ impl Backend {
             documents: Arc::new(tokio::sync::RwLock::new(HashMap::new())),
             workspace_roots: Arc::new(tokio::sync::RwLock::new(Vec::new())),
             analysis_cache: Arc::new(tokio::sync::RwLock::new(None)),
+            cst_cache: Arc::new(tokio::sync::RwLock::new(HashMap::new())),
         }
     }
 
@@ -1186,11 +1189,13 @@ impl Backend {
     }
 
     async fn upsert_document(&self, uri: Url, source: String) {
+        self.cst_cache.write().await.remove(&uri);
         self.documents.write().await.insert(uri, source);
         *self.analysis_cache.write().await = None;
     }
 
     async fn remove_document(&self, uri: &Url) {
+        self.cst_cache.write().await.remove(uri);
         self.documents.write().await.remove(uri);
         *self.analysis_cache.write().await = None;
     }
@@ -2080,6 +2085,14 @@ impl Backend {
     }
 
     fn analyze_documents(documents: Vec<(Url, String)>) -> Vec<DocumentAnalysis> {
+        let mut local_csts = HashMap::new();
+        Self::analyze_documents_with_cst_cache(documents, &mut local_csts)
+    }
+
+    fn analyze_documents_with_cst_cache(
+        documents: Vec<(Url, String)>,
+        cst_cache: &mut HashMap<Url, (u64, izel_parser::cst::SyntaxNode)>,
+    ) -> Vec<DocumentAnalysis> {
         if documents.is_empty() {
             return Vec::new();
         }
@@ -2113,9 +2126,24 @@ impl Backend {
             };
             *count += 1;
 
-            let tokens = Self::lex_tokens_with_source_id(&source, source_id);
-            let mut parser = izel_parser::Parser::new(tokens, source.clone());
-            let cst = parser.parse_source_file();
+            let doc_hash = Self::hash_single_document(&source) ^ u64::from(source_id.0);
+            let cst = if let Some((h, cached_cst)) = cst_cache.get(&uri) {
+                if *h == doc_hash {
+                    cached_cst.clone()
+                } else {
+                    let tokens = Self::lex_tokens_with_source_id(&source, source_id);
+                    let mut parser = izel_parser::Parser::new(tokens, source.clone());
+                    let parsed = parser.parse_source_file();
+                    cst_cache.insert(uri.clone(), (doc_hash, parsed.clone()));
+                    parsed
+                }
+            } else {
+                let tokens = Self::lex_tokens_with_source_id(&source, source_id);
+                let mut parser = izel_parser::Parser::new(tokens, source.clone());
+                let parsed = parser.parse_source_file();
+                cst_cache.insert(uri.clone(), (doc_hash, parsed.clone()));
+                parsed
+            };
 
             parsed_docs.push(ParsedDocument {
                 uri,
@@ -2269,6 +2297,15 @@ impl Backend {
         h
     }
 
+    fn hash_single_document(source: &str) -> u64 {
+        let mut h: u64 = 0xcbf2_9ce4_8422_2325;
+        for b in source.as_bytes() {
+            h ^= u64::from(*b);
+            h = h.wrapping_mul(0x0100_0000_01b3);
+        }
+        h
+    }
+
     async fn collect_analyzed_documents(&self, active_uri: Option<&Url>) -> Vec<DocumentAnalysis> {
         let documents = self.collect_all_documents(active_uri).await;
         let snapshot_hash = Self::hash_document_snapshot(&documents);
@@ -2277,7 +2314,9 @@ impl Backend {
                 return cached_docs.clone();
             }
         }
-        let analyzed = Self::analyze_documents(documents);
+        let mut csts = self.cst_cache.write().await;
+        let analyzed = Self::analyze_documents_with_cst_cache(documents, &mut csts);
+        drop(csts);
         *self.analysis_cache.write().await = Some((snapshot_hash, analyzed.clone()));
         analyzed
     }
@@ -2393,10 +2432,11 @@ impl Backend {
         let mut refs = Vec::new();
         if let Some(query_def_id) = query.resolved_def {
             for document in documents {
-                for symbol in document.symbols.iter().filter(|occ| {
-                    occ.resolved_def == Some(query_def_id)
-                        || (occ.resolved_def.is_none() && occ.name == query.name)
-                }) {
+                for symbol in document
+                    .symbols
+                    .iter()
+                    .filter(|occ| occ.resolved_def == Some(query_def_id))
+                {
                     refs.push((document.uri.clone(), symbol.clone()));
                 }
             }
@@ -9905,12 +9945,12 @@ alias Tup = (i32, i32);
                 symbols: vec![occ_unres.clone()],
             },
         ];
-        // Renaming resolved DefId(1) includes DefId(1) + unresolved cross-file ref, never DefId(2)
+        // Renaming resolved DefId(1) includes strictly DefId(1) (never DefId(2) or unresolved idents)
         let refs_resolved = Backend::find_references_for_rename(&docs, &occ_def1);
-        assert_eq!(refs_resolved.len(), 3);
+        assert_eq!(refs_resolved.len(), 2);
         assert!(refs_resolved
             .iter()
-            .all(|(_, o)| o.resolved_def != Some(izel_resolve::DefId(2))));
+            .all(|(_, o)| o.resolved_def == Some(izel_resolve::DefId(1))));
 
         // Renaming unresolved ref includes unresolved + definitions, never resolved non-def use
         let refs_unres = Backend::find_references_for_rename(&docs, &occ_unres);
@@ -9956,6 +9996,28 @@ alias Tup = (i32, i32);
         assert!(backend.analysis_cache.read().await.is_none());
         let updated = backend.collect_analyzed_documents(Some(&uri)).await;
         assert!(updated[0].symbols.iter().any(|s| s.name == "beta"));
+
+        // Sibling document stays cached in per-document CST cache when only one file changes
+        let uri2 = Url::parse("file:///v034_sibling.iz").unwrap();
+        backend
+            .upsert_document(
+                uri2.clone(),
+                "forge gamma() -> int { give 3 }\n".to_string(),
+            )
+            .await;
+        let _both = backend.collect_analyzed_documents(Some(&uri)).await;
+        assert!(backend.cst_cache.read().await.contains_key(&uri2));
+        backend
+            .upsert_document(uri.clone(), "forge beta2() -> int { give 4 }\n".to_string())
+            .await;
+        assert!(backend.cst_cache.read().await.contains_key(&uri2));
+        let _both2 = backend.collect_analyzed_documents(Some(&uri)).await;
+        if let Some((h, _)) = backend.cst_cache.write().await.get_mut(&uri2) {
+            *h = h.wrapping_add(1);
+        }
+        *backend.analysis_cache.write().await = None;
+        let _both3 = backend.collect_analyzed_documents(Some(&uri)).await;
+        backend.remove_document(&uri2).await;
 
         // Remove invalidates cache
         backend.remove_document(&uri).await;
