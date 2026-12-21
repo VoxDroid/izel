@@ -144,7 +144,7 @@ jobs:
           print(f"Regions:   {r['covered']}/{r['count']} ({r['percent']:.2f}%) | missed: {r['count'] - r['covered']}")
           print(f"Functions: {f['covered']}/{f['count']} ({f['percent']:.2f}%) | missed: {f['count'] - f['covered']}")
           files = data["files"]
-          by_b = sorted(files, key=lambda x: -(x["summary"]["branches"]["count"] - x["summary"]["branches"]["covered"]))
+          by_b = sorted(files, key=lambda x: -((x["summary"]["branches"]["count"] - x["summary"]["branches"]["covered"]) + (x["summary"]["lines"]["count"] - x["summary"]["lines"]["covered"])))
           print("\nTop 25 files by missed branches:")
           for item in by_b[:25]:
               sb = item["summary"]["branches"]
