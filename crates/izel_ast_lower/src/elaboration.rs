@@ -575,5 +575,15 @@ mod tests {
         assert!(elaborate_dual(&mut dual_enc).is_none());
         let dec_p = find_forge(&dual_enc.items, "decode").expect("derived decode");
         assert!(matches!(dec_p.params[0].ty, ast::Type::Prim(ref s) if s == "str"));
+
+        // Pure encode + effectful decode covers RHS of (!encode.effects.is_empty() || !decode.effects.is_empty())
+        let mut mixed_dual = mk_dual(
+            "Mixed",
+            vec![
+                ast::Item::Forge(mk_forge("encode", &[])),
+                ast::Item::Forge(mk_forge("decode", &["io"])),
+            ],
+        );
+        assert!(elaborate_dual(&mut mixed_dual).is_some());
     }
 }
