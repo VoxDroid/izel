@@ -4,6 +4,11 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
+## [0.39.3] - 2026-12-21
+
+### Fixed
+- **Windows x86_64 MCJIT Relocation & POSIX Symbol Mapping (`crates/izel_codegen`)**: Switched Windows MCJIT initialization to `LLVMCreateMCJITCompilerForModule` with `LLVMCodeModelLarge` (preventing 32-bit `IMAGE_REL_AMD64_REL32` truncation access violations across 64-bit ASLR spans) and mapped remaining POSIX symbols (`write`, `read`, `open`, `close`, `lseek`, `_exit`, `getchar`, `system`, `fork`, `execvp`, `waitpid`).
+
 ## [0.39.2] - 2026-12-21
 
 ### Fixed

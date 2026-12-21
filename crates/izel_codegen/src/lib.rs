@@ -1153,6 +1153,122 @@ fn compute_ops_per_sec(mean_ns: f64) -> f64 {
     }
 }
 
+#[cfg(not(windows))]
+type JitEngine<'ctx> = inkwell::execution_engine::ExecutionEngine<'ctx>;
+
+#[cfg(windows)]
+type JitEngine<'ctx> = WindowsJitEngine<'ctx>;
+
+#[cfg(windows)]
+struct WindowsJitEngine<'ctx> {
+    ee: llvm_sys::execution_engine::LLVMExecutionEngineRef,
+    module: llvm_sys::prelude::LLVMModuleRef,
+    _marker: std::marker::PhantomData<&'ctx ()>,
+}
+
+#[cfg(windows)]
+impl<'ctx> WindowsJitEngine<'ctx> {
+    fn create(module: &Module<'ctx>, opt_level: inkwell::OptimizationLevel) -> Result<Self> {
+        inkwell::targets::Target::initialize_native(
+            &inkwell::targets::InitializationConfig::default(),
+        )
+        .map_err(|e| anyhow!("Failed to initialize native LLVM target: {}", e))?;
+        unsafe {
+            llvm_sys::execution_engine::LLVMLinkInMCJIT();
+            let cloned_mod = llvm_sys::core::LLVMCloneModule(module.as_mut_ptr());
+            let mut options = std::mem::MaybeUninit::<
+                llvm_sys::execution_engine::LLVMMCJITCompilerOptions,
+            >::uninit();
+            llvm_sys::execution_engine::LLVMInitializeMCJITCompilerOptions(
+                options.as_mut_ptr(),
+                std::mem::size_of::<llvm_sys::execution_engine::LLVMMCJITCompilerOptions>(),
+            );
+            let mut options = options.assume_init();
+            options.OptLevel = opt_level as u32;
+            options.CodeModel = llvm_sys::target_machine::LLVMCodeModel::LLVMCodeModelLarge;
+            let mut ee = std::ptr::null_mut();
+            let mut err_msg: *mut libc::c_char = std::ptr::null_mut();
+            let failed = llvm_sys::execution_engine::LLVMCreateMCJITCompilerForModule(
+                &mut ee,
+                cloned_mod,
+                &mut options,
+                std::mem::size_of::<llvm_sys::execution_engine::LLVMMCJITCompilerOptions>(),
+                &mut err_msg,
+            );
+            if failed != 0 {
+                let msg = if !err_msg.is_null() {
+                    let s = std::ffi::CStr::from_ptr(err_msg)
+                        .to_string_lossy()
+                        .into_owned();
+                    llvm_sys::core::LLVMDisposeMessage(err_msg);
+                    s
+                } else {
+                    "unknown LLVM MCJIT initialization error".to_string()
+                };
+                return Err(anyhow!("Failed to create JIT execution engine: {}", msg));
+            }
+            Ok(Self {
+                ee,
+                module: cloned_mod,
+                _marker: std::marker::PhantomData,
+            })
+        }
+    }
+
+    fn add_global_mapping(&self, value: &FunctionValue<'ctx>, addr: usize) {
+        unsafe {
+            let name = value.get_name();
+            let f = llvm_sys::core::LLVMGetNamedFunction(self.module, name.as_ptr());
+            if !f.is_null() {
+                llvm_sys::execution_engine::LLVMAddGlobalMapping(
+                    self.ee,
+                    f,
+                    addr as *mut libc::c_void,
+                );
+            }
+        }
+    }
+
+    fn get_function_address(
+        &self,
+        fn_name: &str,
+    ) -> std::result::Result<usize, inkwell::execution_engine::FunctionLookupError> {
+        let c_name = std::ffi::CString::new(fn_name)
+            .map_err(|_| inkwell::execution_engine::FunctionLookupError::FunctionNotFound)?;
+        let addr =
+            unsafe { llvm_sys::execution_engine::LLVMGetFunctionAddress(self.ee, c_name.as_ptr()) };
+        if addr == 0 {
+            Err(inkwell::execution_engine::FunctionLookupError::FunctionNotFound)
+        } else {
+            Ok(addr as usize)
+        }
+    }
+}
+
+#[cfg(windows)]
+impl<'ctx> Drop for WindowsJitEngine<'ctx> {
+    fn drop(&mut self) {
+        unsafe {
+            llvm_sys::execution_engine::LLVMDisposeExecutionEngine(self.ee);
+        }
+    }
+}
+
+#[cfg(windows)]
+extern "C" fn win_posix_write(fd: libc::c_int, buf: *const libc::c_void, count: usize) -> isize {
+    unsafe { libc::write(fd, buf, count as libc::c_uint) as isize }
+}
+
+#[cfg(windows)]
+extern "C" fn win_posix_read(fd: libc::c_int, buf: *mut libc::c_void, count: usize) -> isize {
+    unsafe { libc::read(fd, buf, count as libc::c_uint) as isize }
+}
+
+#[cfg(windows)]
+extern "C" fn win_posix_unsupported_i32() -> libc::c_int {
+    -1
+}
+
 fn jit_lookup_err(err: impl std::fmt::Display) -> anyhow::Error {
     anyhow!("LLVM JIT Error: {}", err)
 }
@@ -7451,7 +7567,7 @@ impl<'ctx, 'a> Codegen<'ctx, 'a> {
         &self,
         opt_level: inkwell::OptimizationLevel,
         lto: bool,
-    ) -> Result<inkwell::execution_engine::ExecutionEngine<'ctx>> {
+    ) -> Result<JitEngine<'ctx>> {
         if let Err(err) = self.module.verify() {
             return Err(anyhow!(
                 "LLVM module verification failed: {}",
@@ -7463,10 +7579,13 @@ impl<'ctx, 'a> Codegen<'ctx, 'a> {
                 .prepare_and_optimize_target(None, None, opt_level, lto)
                 .expect("host target machine");
         }
+        #[cfg(not(windows))]
         let execution_engine = self
             .module
             .create_jit_execution_engine(opt_level)
             .map_err(|e| anyhow!("Failed to create JIT execution engine: {}", e))?;
+        #[cfg(windows)]
+        let execution_engine = WindowsJitEngine::create(&self.module, opt_level)?;
 
         if let Some(f) = self.module.get_function("izel_io_read_stdin") {
             execution_engine.add_global_mapping(&f, izel_io_read_stdin as *const () as usize);
@@ -7774,7 +7893,18 @@ impl<'ctx, 'a> Codegen<'ctx, 'a> {
                 ("fwrite", libc::fwrite as *const () as usize),
                 ("fflush", libc::fflush as *const () as usize),
                 ("exit", libc::exit as *const () as usize),
+                ("_exit", libc::_exit as *const () as usize),
                 ("abort", libc::abort as *const () as usize),
+                ("getchar", libc::getchar as *const () as usize),
+                ("system", libc::system as *const () as usize),
+                ("write", win_posix_write as *const () as usize),
+                ("read", win_posix_read as *const () as usize),
+                ("open", libc::open as *const () as usize),
+                ("close", libc::close as *const () as usize),
+                ("lseek", libc::lseek as *const () as usize),
+                ("fork", win_posix_unsupported_i32 as *const () as usize),
+                ("execvp", win_posix_unsupported_i32 as *const () as usize),
+                ("waitpid", win_posix_unsupported_i32 as *const () as usize),
             ];
             for &(sym, addr) in win_c_mappings {
                 if let Some(f) = self.module.get_function(sym) {
