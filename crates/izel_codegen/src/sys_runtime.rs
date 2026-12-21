@@ -376,10 +376,15 @@ pub extern "C" fn izel_net_tcp_local_port(handle: i32) -> i32 {
         set_io_last_status(-1);
         return -1;
     }
-    let reg = lock_net();
-    let Some(listener_arc) = reg.tcp_listeners.get(&handle) else {
-        set_io_last_status(-1);
-        return -1;
+    let listener_arc = {
+        let reg = lock_net();
+        match reg.tcp_listeners.get(&handle).cloned() {
+            Some(l) => l,
+            None => {
+                set_io_last_status(-1);
+                return -1;
+            }
+        }
     };
     let listener = listener_arc
         .lock()
@@ -454,6 +459,7 @@ pub extern "C" fn izel_net_tcp_accept(handle: i32, timeout_ms: i32) -> i32 {
         listener.accept().map(|(s, _)| s)
     };
 
+    drop(listener);
     match accepted {
         Ok(stream) => {
             let _ = stream.set_nonblocking(false);
@@ -518,9 +524,22 @@ fn is_invalid_net_target(s: &str) -> bool {
 }
 
 fn is_invalid_net_host(s: &str) -> bool {
-    is_invalid_net_target(s)
-        || (s.starts_with('[') && !s.ends_with(']'))
-        || s.matches(':').count() == 1
+    if is_invalid_net_target(s) {
+        return true;
+    }
+    if s.starts_with('[') || s.ends_with(']') {
+        let Some(inner) = s.strip_prefix('[').and_then(|v| v.strip_suffix(']')) else {
+            return true;
+        };
+        return inner.parse::<std::net::Ipv6Addr>().is_err();
+    }
+    if s.contains('[') || s.contains(']') {
+        return true;
+    }
+    if s.contains(':') {
+        return s.parse::<std::net::Ipv6Addr>().is_err();
+    }
+    false
 }
 
 fn tcp_connect_str(addr_str: &str, timeout_ms: i32) -> i32 {
@@ -2390,5 +2409,18 @@ mod v0292_sys_runtime_tests {
             -1
         );
         assert_eq!(izel_net_udp_close(uh), 0);
+    }
+
+    #[test]
+    fn is_invalid_net_host_validates_ipv6_and_brackets() {
+        assert!(!is_invalid_net_host("example.com"));
+        assert!(!is_invalid_net_host("::1"));
+        assert!(!is_invalid_net_host("[::1]"));
+        assert!(is_invalid_net_host("[::1"));
+        assert!(is_invalid_net_host("::1]"));
+        assert!(is_invalid_net_host("[not-an-ipv6]"));
+        assert!(is_invalid_net_host("foo[bar"));
+        assert!(is_invalid_net_host("foo]bar"));
+        assert!(is_invalid_net_host("1:2:3"));
     }
 }

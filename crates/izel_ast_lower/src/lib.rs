@@ -1047,6 +1047,7 @@ impl<'a> Lowerer<'a> {
         }
 
         if is_variant_or_struct {
+            let mut path_segments = Vec::new();
             let mut fields = Vec::new();
             let mut pending_field: Option<(String, Span)> = None;
             let mut in_braces = false;
@@ -1057,13 +1058,26 @@ impl<'a> Lowerer<'a> {
                     }
                     SyntaxElement::Token(t) if t.kind == TokenKind::CloseBrace => {
                         if let Some((fname, fspan)) = pending_field.take() {
-                            fields.push((fname.clone(), ast::Pattern::Ident(fname, false, fspan)));
+                            if fname != "_" {
+                                fields.push((
+                                    fname.clone(),
+                                    ast::Pattern::Ident(fname, false, fspan),
+                                ));
+                            }
                         }
                         in_braces = false;
                     }
+                    SyntaxElement::Token(t) if !in_braces && t.kind == TokenKind::Ident => {
+                        path_segments.push(
+                            self.source[t.span.lo.0 as usize..t.span.hi.0 as usize].to_string(),
+                        );
+                    }
                     SyntaxElement::Token(t) if in_braces && t.kind == TokenKind::Ident => {
                         if let Some((prev, pspan)) = pending_field.take() {
-                            fields.push((prev.clone(), ast::Pattern::Ident(prev, false, pspan)));
+                            if prev != "_" {
+                                fields
+                                    .push((prev.clone(), ast::Pattern::Ident(prev, false, pspan)));
+                            }
                         }
                         pending_field = Some((
                             self.source[t.span.lo.0 as usize..t.span.hi.0 as usize].to_string(),
@@ -1079,8 +1093,9 @@ impl<'a> Lowerer<'a> {
                     _ => {}
                 }
             }
+            let full_name = path_segments.join("::");
             return ast::Pattern::Struct {
-                path: ast::Type::Prim(name),
+                path: ast::Type::Prim(full_name),
                 fields,
             };
         }
@@ -6281,5 +6296,18 @@ weave W Extra {}";
         let lowerer = Lowerer::new(src);
         let pat = lowerer.lower_pattern(&node);
         assert!(matches!(pat, ast::Pattern::Struct { fields, .. } if fields.is_empty()));
+    }
+
+    #[test]
+    fn lower_qualified_struct_pattern_skips_wildcard_shorthand() {
+        let src = "Mod::Point { _, x, _ }";
+        let pat_node = parse_pattern_node(src);
+        let pat = Lowerer::new(src).lower_pattern(&pat_node);
+        let ast::Pattern::Struct { path, fields } = pat else {
+            panic!("expected struct pattern, got: {pat:?}");
+        };
+        assert!(matches!(path, ast::Type::Prim(n) if n == "Mod::Point"));
+        assert_eq!(fields.len(), 1);
+        assert_eq!(fields[0].0, "x");
     }
 }

@@ -171,20 +171,12 @@ impl DocGenerator {
                 self.output.push_str(&format!("## Forge: {}\n", f.name));
                 self.output
                     .push_str(&format!("```iz\n{}\n```\n", self.format_forge_signature(f)));
-                for attr in &f.attributes {
-                    if let Some(doc) = self.extract_doc(attr) {
-                        self.output.push_str(&format!("{}\n", doc));
-                    }
-                }
+                self.push_docs(&f.attributes);
                 self.output.push('\n');
             }
             ast::Item::Shape(s) => {
                 self.output.push_str(&format!("## Shape: {}\n", s.name));
-                for attr in &s.attributes {
-                    if let Some(doc) = self.extract_doc(attr) {
-                        self.output.push_str(&format!("{}\n", doc));
-                    }
-                }
+                self.push_docs(&s.attributes);
                 for field in &s.fields {
                     self.output.push_str(&format!(
                         "- `{}`: `{}`\n",
@@ -196,6 +188,7 @@ impl DocGenerator {
             }
             ast::Item::Scroll(sc) => {
                 self.output.push_str(&format!("## Scroll: {}\n", sc.name));
+                self.push_docs(&sc.attributes);
                 for v in &sc.variants {
                     self.output.push_str(&format!("- `{}`\n", v.name));
                 }
@@ -203,6 +196,7 @@ impl DocGenerator {
             }
             ast::Item::Weave(w) => {
                 self.output.push_str(&format!("## Weave: {}\n", w.name));
+                self.push_docs(&w.attributes);
                 for m in &w.methods {
                     self.output
                         .push_str(&format!("- `{}`\n", self.format_forge_signature(m)));
@@ -211,25 +205,37 @@ impl DocGenerator {
             }
             ast::Item::Alias(a) => {
                 self.output.push_str(&format!(
-                    "## Alias: {}\n```iz\nalias {} = {}\n```\n\n",
+                    "## Alias: {}\n```iz\nalias {} = {}\n```\n",
                     a.name,
                     a.name,
                     format_type(&a.ty)
                 ));
+                self.push_docs(&a.attributes);
+                self.output.push('\n');
             }
             ast::Item::Dual(d) => {
                 self.output.push_str(&format!("## Dual: {}\n", d.name));
+                self.push_docs(&d.attributes);
                 for sub in &d.items {
                     self.generate_item(sub);
                 }
             }
             ast::Item::Ward(w) => {
                 self.output.push_str(&format!("## Ward: {}\n", w.name));
+                self.push_docs(&w.attributes);
                 for sub in &w.items {
                     self.generate_item(sub);
                 }
             }
             _ => {}
+        }
+    }
+
+    fn push_docs(&mut self, attrs: &[ast::Attribute]) {
+        for attr in attrs {
+            if let Some(doc) = self.extract_doc(attr) {
+                self.output.push_str(&format!("{}\n", doc));
+            }
         }
     }
 
@@ -351,5 +357,70 @@ plain para
 forge main() {}";
         let html2 = DocGenerator::render_markdown_html("C", unclosed_code);
         assert!(html2.contains("</code></pre>"));
+    }
+
+    #[test]
+    fn doc_extracts_attrs_across_scroll_weave_alias_dual_ward() {
+        let doc_attr = |msg: &str| ast::Attribute {
+            name: "doc".into(),
+            args: vec![ast::Expr::Literal(ast::Literal::Str(msg.into()))],
+            span: Span::dummy(),
+        };
+        let module = ast::Module {
+            items: vec![
+                ast::Item::Scroll(ast::Scroll {
+                    name: "Color".into(),
+                    visibility: ast::Visibility::Open,
+                    variants: vec![ast::Variant {
+                        name: "Red".into(),
+                        fields: None,
+                        span: Span::dummy(),
+                    }],
+                    attributes: vec![doc_attr("Scroll doc")],
+                    span: Span::dummy(),
+                }),
+                ast::Item::Weave(ast::Weave {
+                    name: "Printable".into(),
+                    visibility: ast::Visibility::Open,
+                    parents: vec![],
+                    associated_types: vec![],
+                    methods: vec![],
+                    attributes: vec![doc_attr("Weave doc")],
+                    span: Span::dummy(),
+                }),
+                ast::Item::Alias(ast::Alias {
+                    name: "Num".into(),
+                    visibility: ast::Visibility::Open,
+                    ty: ast::Type::Prim("i32".into()),
+                    attributes: vec![doc_attr("Alias doc")],
+                    span: Span::dummy(),
+                }),
+                ast::Item::Dual(ast::Dual {
+                    name: "Mirror".into(),
+                    visibility: ast::Visibility::Open,
+                    generic_params: vec![],
+                    items: vec![],
+                    attributes: vec![doc_attr("Dual doc")],
+                    span: Span::dummy(),
+                }),
+                ast::Item::Ward(ast::Ward {
+                    name: "Guarded".into(),
+                    visibility: ast::Visibility::Open,
+                    items: vec![],
+                    attributes: vec![doc_attr("Ward doc")],
+                    span: Span::dummy(),
+                }),
+            ],
+        };
+        let md = DocGenerator::new().generate(&module);
+        for expected in [
+            "Scroll doc",
+            "Weave doc",
+            "Alias doc",
+            "Dual doc",
+            "Ward doc",
+        ] {
+            assert!(md.contains(expected), "missing {expected} in:\n{md}");
+        }
     }
 }

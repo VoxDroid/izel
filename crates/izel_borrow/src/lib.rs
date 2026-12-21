@@ -480,8 +480,8 @@ impl BorrowChecker {
                     match inst {
                         Instruction::ZoneEnter(name) => active_zones.push(name.clone()),
                         Instruction::ZoneExit(name) => {
-                            if active_zones.last() == Some(name) {
-                                active_zones.pop();
+                            if let Some(pos) = active_zones.iter().rposition(|z| z == name) {
+                                active_zones.remove(pos);
                                 zone_allocations.remove(name);
                             }
                         }
@@ -529,6 +529,22 @@ impl BorrowChecker {
                             } else {
                                 ref_sources.insert(*dest, merged);
                             }
+                        }
+                        Instruction::Call(Some(place), _, _) => {
+                            ref_sources.remove(place);
+                            if let Some(current_zone) = active_zones.last() {
+                                if let Some(local_decl) = mir.locals.get(place.0) {
+                                    if let Type::Pointer(..) | Type::Adt(..) = &local_decl.ty {
+                                        zone_allocations
+                                            .entry(current_zone.clone())
+                                            .or_default()
+                                            .insert(*place);
+                                    }
+                                }
+                            }
+                        }
+                        Instruction::StorageDead(local) => {
+                            ref_sources.remove(local);
                         }
                         _ => {}
                     }
@@ -3025,6 +3041,59 @@ mod tests {
             errs.iter()
                 .any(|e| e.contains("Use of uninitialized or moved variable: stale")),
             "expected stale phi init cleared, got: {errs:?}"
+        );
+    }
+
+    #[test]
+    fn call_zone_allocation_storage_dead_and_nested_zone_exit() {
+        let mut mir = MirBody::new();
+        mir.arg_count = 0;
+        let i32_ty = Type::Prim(izel_typeck::type_system::PrimType::I32);
+        let ptr_ty = Type::Pointer(
+            Box::new(i32_ty.clone()),
+            false,
+            izel_typeck::type_system::Lifetime::Static,
+        );
+        let mut add_local = |name: &str, ty: Type| {
+            let l = Local(mir.locals.len());
+            mir.locals.push(izel_mir::LocalData {
+                name: name.to_string(),
+                ty,
+            });
+            l
+        };
+        let ptr_local = add_local("zptr", ptr_ty.clone());
+        let prim_local = add_local("num", i32_ty);
+        let ref_local = add_local("r", ptr_ty);
+        let bb0 = mir.entry;
+        let bb1 = mir.blocks.add_node(BasicBlock {
+            instructions: vec![],
+            terminator: None,
+        });
+        mir.blocks[bb0].instructions.extend([
+            Instruction::ZoneEnter("outer".into()),
+            Instruction::ZoneEnter("inner".into()),
+            Instruction::Call(Some(ptr_local), "alloc".into(), vec![]),
+            Instruction::Call(Some(prim_local), "calc".into(), vec![]),
+            Instruction::Assign(ref_local, Rvalue::Ref(prim_local, false)),
+            Instruction::StorageDead(ref_local),
+            Instruction::ZoneExit("outer".into()),
+        ]);
+        mir.blocks[bb0].terminator = Some(Terminator::Goto(bb1));
+        mir.blocks
+            .add_edge(bb0, bb1, izel_mir::ControlFlow::Unconditional);
+
+        mir.blocks[bb1].instructions.extend([
+            Instruction::Call(None, "thread_spawn".into(), vec![Operand::Copy(ptr_local)]),
+            Instruction::ZoneExit("inner".into()),
+        ]);
+        mir.blocks[bb1].terminator = Some(Terminator::Return(None));
+
+        let mut bc = BorrowChecker::new();
+        let errs = bc.check(&mir).unwrap_err();
+        assert!(
+            errs.iter().any(|e| e.contains("zone 'inner'")),
+            "expected cross-block zone escape for Call-allocated pointer, got: {errs:?}"
         );
     }
 }

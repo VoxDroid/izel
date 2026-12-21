@@ -2,7 +2,7 @@
 # Izel Programming Language one-line installer (Linux x86_64/aarch64, macOS aarch64)
 # Usage:
 #   curl -fsSL https://raw.githubusercontent.com/VoxDroid/izel/main/install.sh | bash
-#   curl -fsSL https://raw.githubusercontent.com/VoxDroid/izel/main/install.sh | bash -s -- --version v0.46.0
+#   curl -fsSL https://raw.githubusercontent.com/VoxDroid/izel/main/install.sh | bash -s -- --version v0.47.0
 
 set -euo pipefail
 
@@ -94,7 +94,7 @@ if [[ -z "${INSTALL_DIR//[[:space:]]/}" ]]; then
     exit 2
 fi
 if [[ -n "$VERSION" && "$VERSION" != "latest" && ! "$VERSION" =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z-]+(\.[0-9A-Za-z-]+)*)?$ ]]; then
-    echo "[error] Invalid --version value: '${VERSION}'. Expected e.g. v0.46.0 or latest." >&2
+    echo "[error] Invalid --version value: '${VERSION}'. Expected e.g. v0.47.0 or latest." >&2
     exit 2
 fi
 
@@ -145,6 +145,10 @@ else
     expected="$(awk -v target="${ARCHIVE_NAME}" '{ gsub(/\r$/, ""); f=$2; sub(/^\*/, "", f); if (f == target || f == "./" target) { print tolower($1); exit } }' "${TMP_DIR}/SHA256SUMS.txt" || true)"
     if [[ -z "$expected" ]]; then
         echo "[error] No SHA-256 checksum entry found for ${ARCHIVE_NAME} in SHA256SUMS.txt" >&2
+        exit 1
+    fi
+    if [[ ! "$expected" =~ ^[0-9a-f]{64}$ ]]; then
+        echo "[error] Invalid SHA-256 digest format for ${ARCHIVE_NAME} in SHA256SUMS.txt" >&2
         exit 1
     fi
     if command -v sha256sum >/dev/null 2>&1; then

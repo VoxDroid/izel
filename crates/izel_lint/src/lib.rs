@@ -1180,7 +1180,7 @@ pub fn collect_fixits(module: &ast::Module, source: &str) -> Vec<Fixit> {
         if tok.kind == TokenKind::Ident {
             let lo = tok.span.lo.0 as usize;
             let hi = tok.span.hi.0 as usize;
-            ident_tokens.push((source[lo..hi].to_string(), tok.span));
+            ident_tokens.push((source.get(lo..hi).unwrap_or("").to_string(), tok.span));
         }
     }
 

@@ -3,9 +3,23 @@
 set -euo pipefail
 
 REPORT_ONLY=false
-if [[ "${1:-}" == "--report-only" ]]; then
-    REPORT_ONLY=true
-fi
+while [[ $# -gt 0 ]]; do
+    case "$1" in
+        --report-only)
+            REPORT_ONLY=true
+            shift
+            ;;
+        -h|--help)
+            echo "Usage: $0 [--report-only]"
+            exit 0
+            ;;
+        *)
+            echo "Unknown argument: $1" >&2
+            echo "Usage: $0 [--report-only]" >&2
+            exit 2
+            ;;
+    esac
+done
 
 failures=0
 

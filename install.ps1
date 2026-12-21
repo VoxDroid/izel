@@ -1,7 +1,7 @@
 # Izel Programming Language one-line installer for Windows (x86_64)
 # Usage:
 #   irm https://raw.githubusercontent.com/VoxDroid/izel/main/install.ps1 | iex
-#   .\install.ps1 -Version v0.46.0
+#   .\install.ps1 -Version v0.47.0
 
 param(
     [string]$Version = "",
@@ -14,7 +14,7 @@ if ([string]::IsNullOrWhiteSpace($InstallDir)) {
     throw "InstallDir cannot be empty or whitespace."
 }
 if ($Version -and $Version -notmatch '^(latest|[vV]?[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z-]+(\.[0-9A-Za-z-]+)*)?)$') {
-    throw "Invalid -Version value: '$Version'. Expected e.g. v0.46.0 or latest."
+    throw "Invalid -Version value: '$Version'. Expected e.g. v0.47.0 or latest."
 }
 $Repo = if ($env:IZEL_REPO) { $env:IZEL_REPO } else { "VoxDroid/izel" }
 $Target = "windows-x86_64"
@@ -73,6 +73,9 @@ try {
             throw "No SHA-256 checksum entry found for $ArchiveName in SHA256SUMS.txt"
         }
         $Expected = ($ExpectedLine -split "\s+")[0].ToLowerInvariant()
+        if ($Expected -notmatch '^[0-9a-f]{64}$') {
+            throw "Invalid SHA-256 digest format for $ArchiveName in SHA256SUMS.txt"
+        }
         $Actual = (Get-FileHash -Path $ZipPath -Algorithm SHA256).Hash.ToLowerInvariant()
         if ($Actual -ne $Expected) {
             throw "SHA-256 mismatch for ${ArchiveName}: expected $Expected, got $Actual"
@@ -112,8 +115,9 @@ try {
 
     $UserPath = [Environment]::GetEnvironmentVariable("Path", "User")
     if (-not $UserPath) { $UserPath = "" }
-    $PathEntries = $UserPath.Split(";") | Where-Object { $_ -ne "" }
-    if ($PathEntries -notcontains $BinDir) {
+    $NormBin = $BinDir.TrimEnd("\", "/").ToLowerInvariant()
+    $PathEntries = $UserPath.Split(";") | Where-Object { $_ -ne "" } | ForEach-Object { $_.TrimEnd("\", "/").ToLowerInvariant() }
+    if ($PathEntries -notcontains $NormBin) {
         $NewPath = if ($UserPath) { "$UserPath;$BinDir" } else { $BinDir }
         [Environment]::SetEnvironmentVariable("Path", $NewPath, "User")
         Write-Host "Added $BinDir to your User PATH. Restart your terminal to use izelc / izel."

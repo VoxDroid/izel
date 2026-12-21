@@ -1,10 +1,10 @@
-# Izel Roadmap to `v0.46.0` & `v1.0.0`
+# Izel Roadmap to `v0.47.0` & `v1.0.0`
 
-**Current Milestone:** `v0.45.0` (Per-Block Borrow Dataflow, Safe MIR Edge Rewiring, Strict Net/HTTP/SemVer & Tooling Hardening)
+**Current Milestone:** `v0.47.0` (Net Deadlock Elimination, Borrow Call/Zone Tracking, Typeck/Resolve Hardening & Tooling Polish)
 **Last Updated:** 2026-12-21
 **Repository:** [VoxDroid/izel](https://github.com/VoxDroid/izel)
 
-This document monitors and tracks Izel's progression from the `v0.23.0` baseline through `v0.45.0` and into `v1.0.0-rc1`, recording live verification metrics, shipped capabilities, and remaining acceptance criteria for each milestone.
+This document monitors and tracks Izel's progression from the `v0.23.0` baseline through `v0.47.0` and into `v1.0.0-rc1`, recording live verification metrics, shipped capabilities, and remaining acceptance criteria for each milestone.
 
 ---
 
@@ -37,6 +37,8 @@ This document monitors and tracks Izel's progression from the `v0.23.0` baseline
 | **`v0.43.0`** | Phi-Alias Borrow Soundness, SemVer Interval Intersection & Dependency Upgrades | **Shipped** | Phi-node borrow-alias propagation · complete `izel_resolve`/`izel_typeck` poisoned-lock recovery · true SemVer interval intersection + lockfile-aware `izel audit` · IPv6 `Host` bracketing + TE/CL conflict rejection + status-line validation in `std/http.iz` · serialized VS Code LSP restart + WSL path translation + CI wiring · upgraded GitHub Actions & Cargo dependencies (Dependabot PRs) · LF Windows checksums & aligned `appendix-c-stdlib.md` |
 | **`v0.44.0`** | Multi-Origin Phi Borrow Sets, Net/HTTP Hardening & SemVer/Audit Strictness | **Shipped** | Multi-origin `FxHashSet` `Phi` borrow tracking & per-point NLL clash checks · poisoned-lock recovery completion in `izel_typeck`/`izel_hir` · `is_invalid_net_target` across TCP/UDP listen/bind/send · strict HTTP host/status-line validation · duplicate/unwalked lockfile auditing & strict SemVer parsing · WSL executable translation, serialized LSP shutdown & deterministic installer/checksum scripts |
 | **`v0.45.0`** | Per-Block Borrow Dataflow, Safe MIR Edge Rewiring, Strict Net/HTTP/SemVer & Tooling Hardening | **Shipped** | Per-block CFG borrow dataflow & all-incoming Phi init in `check_all` · swap-safe `petgraph` edge rewiring in `izel_mir` · safe effect-stack pops in `izel_typeck` · pre-ported host rejection in runtime net helpers · strict origin-form/hex/status-line HTTP validation · strict SemVer charsets & propagated lockfile audit errors · `disposed` LSP guard, `cmd.exe` escaping, `install.sh` & doc alignment |
+| **`v0.46.0`** | Fixpoint Borrow Analysis, Struct Patterns, Synchronized Listener & SemVer 2.0 Hardening | **Shipped** | Fixpoint zone/ref-source propagation & deterministic predecessor merges in `izel_borrow` · struct pattern parsing & multi-segment path resolution · `Arc<Mutex<TcpListener>>` synchronization & strict HTTP IPv6 guards · overflow-free SemVer prerelease comparison & compound ranges · `cmd.exe` quoting, installer/CI hardening · PR #147 |
+| **`v0.47.0`** | Net Deadlock Elimination, Borrow Call/Zone Tracking, Typeck/Resolve Hardening & Tooling Polish | **Shipped** | Fixed AB-BA listener/registry deadlock & `Ipv6Addr::parse` host check · `Call`/`StorageDead`/`ZoneExit` rposition tracking in `izel_borrow` · `Vec`/`HashMap`/`BTreeMap` ADTs & strict multi-segment path checking in `izel_typeck` · struct-pattern binding & qualified path fixes in `izel_resolve`/`izel_ast_lower` · strict IPv6 hextet/IPv4-tail validation in `std/http.iz` · `izel_pm` TOCTOU/empty-ident fixes · `cmd.exe` quoting, bounds-safe lint/fmt, full `@doc` coverage, CI/installer validation |
 
 ---
 

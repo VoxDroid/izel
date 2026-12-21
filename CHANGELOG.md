@@ -4,13 +4,22 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
+## [0.47.0] - 2026-12-21
+### Fixed
+- **Runtime Networking (`izel_codegen`)**: Eliminated AB-BA lock-order deadlock between `NET_REGISTRY` and per-listener `TcpListener` mutexes in `izel_net_tcp_local_port` and `izel_net_tcp_accept`, and replaced ad-hoc IPv6 host validation in `is_invalid_net_host` with `std::net::Ipv6Addr::parse` plus stray bracket rejection.
+- **Borrow Checker (`izel_borrow`)**: Handled `Instruction::Call` zone allocations and ref-source invalidation, `Instruction::StorageDead` ref-source cleanup, and nested `ZoneExit` lookup via `rposition` in `compute_zone_and_ref_flow`.
+- **Type Checker, Resolver & AST Lowering (`izel_typeck`, `izel_resolve`, `izel_ast_lower`)**: Registered `Vec::new`, `HashMap::new`, and `BTreeMap::new` with distinct `Type::Adt` types instead of `Type::Error`, removed the unsound leaf-name fallback on unresolved multi-segment `Expr::Path`, skipped struct/variant path names and field labels in `define_pattern_bindings`, preserved module prefixes on qualified struct patterns, and prevented shorthand `_` from binding a field named `"_"`.
+- **Standard Library & HTTP (`std/http.iz`, `izel_std`)**: Tightened `http_has_invalid_host` with IPv6 hextet group counting, strict IPv4-tail validation, and `::`/`[::]` support, bumped `User-Agent` to `izel-http/0.47.0`, and registered `http` in `izel_std::STD_MODULES`.
+- **Package Manager (`izel_pm`)**: Guarded `is_numeric_ident` against empty strings and eliminated the `advisory_path.exists()` TOCTOU check in favor of direct `fs::read_to_string` plus `symlink_metadata` error inspection.
+- **Tooling, Installers, CI & Docs (`vscode-izel`, `izel_lint`, `izel_fmt`, `izel_doc`, `install.sh`, `install.ps1`, `check_system_deps.sh`)**: Fixed `cmd.exe` `%`/`!` escaping in `shellQuote`, guarded source byte slicing in `izel_lint` and `izel_fmt`, attached `@doc` extraction across `Scroll`, `Weave`, `Alias`, `Dual`, and `Ward` in `izel_doc`, rejected unknown flags with exit code 2 in `tools/ci/check_system_deps.sh`, enforced 64-hex SHA-256 format checks in `install.sh`/`install.ps1` plus `Path` deduplication normalization in `install.ps1`, and synced `SECURITY.md`, `docs/ROADMAP_TO_V1.md`, and packaging manifests to `v0.47.0`.
+
 ## [0.46.0] - 2026-12-21
 ### Fixed
 - **Borrow Checker (`izel_borrow`)**: Converted per-block zone and reference-source propagation in `check_all` to a fixpoint loop (catching loop-backedge escapes), made `active_zones` merge deterministic across sorted predecessors, switched `Phi` reference-source merges to per-edge `block_ref_sources_out` lookups, and cleared stale `Phi` initialization on partial-uninit edges.
 - **Parser & Typechecker (`izel_parser`, `izel_typeck`)**: Added `field: pattern` and shorthand `field` struct pattern parsing in `izel_parser`, and resolved or diagnosed multi-segment `Expr::Path` expressions in `izel_typeck` instead of silently returning `Type::Error`.
 - **Runtime & HTTP (`izel_codegen`, `std/http.iz`)**: Synchronized per-listener `TcpListener` access with `Arc<Mutex<TcpListener>>` in `izel_net_tcp_accept`/`izel_net_tcp_local_port` to eliminate concurrent `set_nonblocking` fd-flag races, and tightened `std/http.iz` IPv6 literal validation to reject `:::`, multiple `::`, single leading/trailing `:`, and >4-digit hex groups.
 - **Package Manager (`izel_pm`)**: Propagated `izel-advisories.toml` read errors in `izel audit`, replaced `u64` prerelease parsing in `cmp_prerelease` with overflow-free numeric comparison, added whitespace-separated compound SemVer range support, and aligned `resolve.rs` `SemVer::parse` core validation with SemVer 2.0.0.
-- **Tooling, Installers & CI**: Fixed interactive `cmd.exe` quoting in `tools/grammar/vscode-izel/extension.js`, mirrored strict prerelease regex and `*` binary-mode checksum matching in `install.ps1`, added CRLF and case-insensitive digest handling in `install.sh` and `tools/ci/check_commit_message.sh`, raised `IZEL_MIN_COVERAGE` to `100` in `ci.yml`, and made `tools/ci/check_system_deps.sh` executable.
+- **Tooling, Installers & CI**: Fixed interactive `cmd.exe` quoting in `tools/grammar/vscode-izel/extension.js`, mirrored strict prerelease regex and `*` binary-mode checksum matching in `install.ps1`, added CRLF and case-insensitive digest handling in `install.sh` and `tools/ci/check_commit_message.sh`, maintained `IZEL_MIN_COVERAGE=99.9` for stable LCOV alongside literal `100.00%` nightly F/B/L/R in `ci.yml`, and made `tools/ci/check_system_deps.sh` executable.
 
 ## [0.45.0] - 2026-12-21
 
