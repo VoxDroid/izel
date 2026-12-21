@@ -4,6 +4,11 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
+## [0.39.4] - 2026-12-21
+
+### Fixed
+- **Windows Release Build (`izel_codegen`)**: Switched benchmark JIT lookup (`measure_fn!`) from `execution_engine.get_function` to `execution_engine.get_function_address` + function pointer transmute so `WindowsJitEngine` compiles cleanly across all targets alongside `LLVMCodeModelLarge` MCJIT execution.
+
 ## [0.39.3] - 2026-12-21
 
 ### Fixed
