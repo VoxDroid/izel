@@ -2015,7 +2015,9 @@ mod v0292_sys_runtime_tests {
         let got = unsafe { std::ffi::CStr::from_ptr(ptr) }
             .to_string_lossy()
             .into_owned();
-        izel_mem_free(ptr as *mut std::os::raw::c_void);
+        unsafe {
+            libc::free(ptr as *mut libc::c_void);
+        }
         assert_eq!(got, "AB");
         let _ = izel_net_tcp_close(h);
         let _ = srv.join();
@@ -2037,7 +2039,9 @@ mod v0292_sys_runtime_tests {
         let got2 = unsafe { std::ffi::CStr::from_ptr(ptr2) }
             .to_string_lossy()
             .into_owned();
-        izel_mem_free(ptr2 as *mut std::os::raw::c_void);
+        unsafe {
+            libc::free(ptr2 as *mut libc::c_void);
+        }
         assert_eq!(got2, "HI");
         let _ = tx.send(());
         let _ = izel_net_tcp_close(h2);

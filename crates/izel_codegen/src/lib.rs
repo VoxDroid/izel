@@ -15481,14 +15481,14 @@ mod tests {
         let items = vec![
             izel_hir::HirItem::Shape(izel_hir::HirShape {
                 name: "Pt".into(),
-                def_id: izel_hir::DefId(1),
+                def_id: izel_resolve::DefId(1),
                 fields: vec!["x".into()],
                 field_types: vec![("x".into(), Type::Prim(PrimType::I32))],
                 span,
             }),
             izel_hir::HirItem::Scroll(izel_hir::HirScroll {
                 name: "Color".into(),
-                def_id: izel_hir::DefId(2),
+                def_id: izel_resolve::DefId(2),
                 variants: vec![izel_hir::HirVariant {
                     name: "Red".into(),
                     fields: vec![],
