@@ -3568,7 +3568,7 @@ exit 1
         .unwrap();
         std::fs::write(
             dep_a.join("Izel.toml"),
-            "[package]\nname = \"dep_a\"\nversion = \"0.1.0\"\n[dependencies]\ndep_b = { path = \"../dep_b\" }\n",
+            "[package]\nname = \"dep_a\"\nversion = \"0.1.0\"\n[dependencies]\ndep_b = { path = \"../dep_b\" }\nmissing_sub = { path = \"../missing_sub\" }\n",
         )
         .unwrap();
         std::fs::write(
@@ -3592,7 +3592,7 @@ exit 1
         // Structured advisory database check
         std::fs::write(
             root.join("izel-advisories.toml"),
-            "# comment\n\nmalformed_line\notherpkg | 1.0.0 | IZEL-SA-0000 | unrelated\nbadpkg | 0.1.0 | IZEL-SA-2026-0001 | test advisory\ngitpkg | * | IZEL-SA-2026-0002 | wildcard advisory\n",
+            "# comment\n\nmalformed_line\notherpkg | 1.0.0 | IZEL-SA-0000 | unrelated\nbadpkg | 9.9.9 | IZEL-SA-9999 | non-matching version\nbadpkg | 0.1.0 | IZEL-SA-2026-0001 | test advisory\ngitpkg | * | IZEL-SA-2026-0002 | wildcard advisory\n",
         )
         .unwrap();
         let err = super::audit_izel_project(&root).unwrap_err();
