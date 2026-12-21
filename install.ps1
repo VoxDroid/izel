@@ -1,7 +1,7 @@
 # Izel Programming Language one-line installer for Windows (x86_64)
 # Usage:
 #   irm https://raw.githubusercontent.com/VoxDroid/izel/main/install.ps1 | iex
-#   .\install.ps1 -Version v0.48.0
+#   .\install.ps1 -Version v0.49.0
 
 param(
     [string]$Version = "",
@@ -14,7 +14,7 @@ if ([string]::IsNullOrWhiteSpace($InstallDir)) {
     throw "InstallDir cannot be empty or whitespace."
 }
 if ($Version -and $Version -notmatch '^(latest|[vV]?[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z-]+(\.[0-9A-Za-z-]+)*)?)$') {
-    throw "Invalid -Version value: '$Version'. Expected e.g. v0.48.0 or latest."
+    throw "Invalid -Version value: '$Version'. Expected e.g. v0.49.0 or latest."
 }
 if ($Version -and $Version -ne "latest") {
     $Version = "v" + ($Version -replace '^[vV]', '')
@@ -30,8 +30,8 @@ if (-not $Version) {
         $ApiUrl = "https://api.github.com/repos/$Repo/releases/latest"
         $Release = Invoke-RestMethod -Uri $ApiUrl -Headers @{ Accept = "application/vnd.github+json" }
         $Version = $Release.tag_name
-        if (-not $Version) {
-            throw "Could not resolve latest release tag from $ApiUrl"
+        if (-not $Version -or $Version -notmatch '^v[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z-]+(\.[0-9A-Za-z-]+)*)?$') {
+            throw "Could not resolve valid release tag from $ApiUrl"
         }
     }
 }

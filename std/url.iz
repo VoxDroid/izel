@@ -264,7 +264,7 @@ forge url_host_len(s: str) -> int {
     let ~i = hs
     while i < auth_end && url_byte_at(s, i) != 58 {
         let c = url_byte_at(s, i)
-        given c == 91 || c == 93 {
+        given c <= 32 || c == 127 || c == 91 || c == 93 {
             give -1
         }
         i += 1

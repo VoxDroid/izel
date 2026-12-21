@@ -4,6 +4,15 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
+## [0.49.0] - 2026-12-22
+
+### Fixed
+- **Resolver & AST Lowering (`izel_resolve`, `izel_ast_lower`)**: Added `TokenKind::DoubleColon` to `has_struct_or_variant` in `define_pattern_bindings` so unit qualified patterns (`Mod::None`) do not bind path segments as locals, propagated `TokenKind::Tilde` inside nested patterns (`Some(~existing)`), and switched struct-pattern lowering to `is_naming_ident` so contextual keywords (`Self`, `type`, `flow`, `zone`) are preserved.
+- **Borrow Checker (`izel_borrow`)**: Bounded the `compute_zone_and_ref_flow` fixpoint loop against unbalanced `ZoneEnter` cycles, unified `ref_sources` propagation across `Rvalue::Ref` (transitive), `Rvalue::Unary`, and `Rvalue::Binary` so zone-escape and spawn-escape checks cannot be bypassed, and enforced the live-borrow assignment check on empty `Phi` nodes.
+- **Codegen Runtime & Driver (`izel_codegen`, `izel_driver`)**: Released the per-listener mutex before blocking `TcpListener::accept()` in `izel_net_tcp_accept` (preventing deadlock with concurrent `izel_net_tcp_local_port`), retried `ErrorKind::Interrupted` (`EINTR`) in timed TCP accept, skipped OS temp/cwd prefix symlinks in `is_safe_remove_dir_target`, and escaped all ASCII control characters (`< 0x20`) for both `code` and `message` in `--error-format json`.
+- **Package Manager (`izel_pm`)**: Eliminated the `Izel.lock` double-read TOCTOU in `audit_izel_project` via `verify_project_lockfile_with_content`, rejected `"."` segments in cache resolution, and validated cached `.izpkg` files and `.git` checkouts with `symlink_metadata`.
+- **Stdlib, VS Code, Installers & CI (`std/url.iz`, `vscode-izel`, `install.sh`, `install.ps1`, `check_system_deps.sh`, `SECURITY.md`)**: Rejected whitespace and ASCII control bytes in unbracketed hostnames in `std/url.iz`, fixed `cmd.exe` `shellQuote` backslash doubling before `%`/`!` expansion, pinned LLVM major version `17` and failed on unparseable versions in `check_system_deps.sh`, normalized bare/`V`-prefixed tags in `install.sh` plus API tag validation in `install.sh`/`install.ps1`, and updated `SECURITY.md` to `0.49.x`.
+
 ## [0.48.0] - 2026-12-21
 
 ### Fixed
@@ -12,7 +21,8 @@ All notable changes to this project will be documented in this file.
 - **Codegen & Runtime (`izel_codegen/src/sys_runtime.rs`)**: Hardened `is_safe_remove_dir_target` to walk all prefix components for symlinked parents and reject ancestors of `current_dir()`, and cloned the UDP socket before calling `local_addr()` in `izel_net_udp_local_port` so `NET_REGISTRY` is never held across the syscall.
 - **Type Checker & Resolver (`izel_typeck`, `izel_resolve`)**: Emitted diagnostics on unresolved single-segment `Expr::Path` and invalid `Expr::Cascade` targets, and tracked nested struct pattern braces with `brace_depth: usize`.
 - **Package Manager, LSP & Driver (`izel_pm`, `izel_lsp`, `izel_driver`)**: Replaced remaining `Izel.lock` `exists()` TOCTOU checks with direct `read_to_string` + `symlink_metadata` broken-symlink detection, replaced unguarded `&source[lo..hi]` slices in `izel_lsp` with UTF-8/bounds-safe `.get(..)` slicing, and switched `izel_driver` `loaded_csts` reads to poison-safe `PoisonError::into_inner`.
-- **Stdlib, Tooling, Installers & Docs (`std/url.iz`, `vscode-izel`, `install.ps1`, `check_system_deps.sh`, `README.md`)**: Validated IPv6 syntax inside `[...]` and rejected port `0`/leading zeros in `std/url.iz`, hardened `cmd.exe` `shellQuote` against ``/`
+- **Stdlib, Tooling, Installers & Docs (`std/url.iz`, `vscode-izel`, `install.ps1`, `check_system_deps.sh`, `README.md`)**: Validated IPv6 syntax inside `[...]` and rejected port `0`/leading zeros in `std/url.iz`, hardened `cmd.exe` `shellQuote` against `
+`/`
 ` and backslash-quote breakout in `vscode-izel`, normalized bare/uppercase version tags in `install.ps1`, guarded `extract_first_version` against `pipefail` aborts in `check_system_deps.sh`, and synced `README.md` (`99.9% LCOV floor`), `SECURITY.md`, `docs/ROADMAP_TO_V1.md`, and packaging manifests to `v0.48.0`.
 
 ## [0.47.0] - 2026-12-21

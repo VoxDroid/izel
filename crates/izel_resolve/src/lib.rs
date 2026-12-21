@@ -362,12 +362,19 @@ impl Resolver {
             matches!(
                 c,
                 SyntaxElement::Token(t)
-                    if matches!(t.kind, TokenKind::OpenBrace | TokenKind::OpenParen)
+                    if matches!(
+                        t.kind,
+                        TokenKind::OpenBrace | TokenKind::OpenParen | TokenKind::DoubleColon
+                    )
             )
         });
         let mut brace_depth: usize = 0;
+        let mut local_saw_tilde = saw_tilde;
         for (idx, child) in node.children.iter().enumerate() {
             match child {
+                SyntaxElement::Token(t) if t.kind == TokenKind::Tilde => {
+                    local_saw_tilde = true;
+                }
                 SyntaxElement::Token(t) if t.kind == TokenKind::OpenBrace => {
                     brace_depth += 1;
                 }
@@ -397,7 +404,7 @@ impl Resolver {
                         if name == "_" {
                             continue;
                         }
-                        if saw_tilde {
+                        if local_saw_tilde {
                             if let Some(existing) = self.current_scope.resolve(name) {
                                 lock_write(&self.def_ids).insert(t.span, existing.def_id);
                                 continue;
@@ -409,7 +416,7 @@ impl Resolver {
                     }
                 }
                 SyntaxElement::Node(sub) => {
-                    self.define_pattern_bindings(sub, source, saw_tilde);
+                    self.define_pattern_bindings(sub, source, local_saw_tilde);
                 }
                 _ => {}
             }
@@ -1243,5 +1250,37 @@ mod v0292_resolve_tests {
         r.define_pattern_bindings(&nested_pat, nested_src, false);
         assert!(r.current_scope.resolve("p").is_some());
         assert!(r.current_scope.resolve("q").is_some());
+
+        // Unit qualified path pattern (Mod::None) must NOT bind Mod or None as locals
+        let unit_src = "Mod::None";
+        let unit_pat = SyntaxNode {
+            kind: NodeKind::Pattern,
+            children: vec![
+                tok(TokenKind::Ident, 0, 3),
+                tok(TokenKind::DoubleColon, 3, 5),
+                tok(TokenKind::Ident, 5, 9),
+            ],
+        };
+        r.define_pattern_bindings(&unit_pat, unit_src, false);
+        assert!(r.current_scope.resolve("Mod").is_none());
+        assert!(r.current_scope.resolve("None").is_none());
+
+        // Nested tilde pattern: Some(~p) reuses existing p binding
+        let existing_p_id = r.current_scope.resolve("p").unwrap().def_id;
+        let tilde_src = "Some(~p)";
+        let tilde_pat = SyntaxNode {
+            kind: NodeKind::Pattern,
+            children: vec![
+                tok(TokenKind::Ident, 0, 4),
+                tok(TokenKind::OpenParen, 4, 5),
+                SyntaxElement::Node(SyntaxNode {
+                    kind: NodeKind::Pattern,
+                    children: vec![tok(TokenKind::Tilde, 5, 6), tok(TokenKind::Ident, 6, 7)],
+                }),
+                tok(TokenKind::CloseParen, 7, 8),
+            ],
+        };
+        r.define_pattern_bindings(&tilde_pat, tilde_src, false);
+        assert_eq!(r.current_scope.resolve("p").unwrap().def_id, existing_p_id);
     }
 }

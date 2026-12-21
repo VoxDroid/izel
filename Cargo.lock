@@ -505,7 +505,7 @@ checksum = "3bd1574e617a9a6c1f8f8181bd7e841e1f20e4277607ef28945765188d6284d4"
 
 [[package]]
 name = "izel_ast_lower"
-version = "0.48.0"
+version = "0.49.0"
 dependencies = [
  "izel_lexer",
  "izel_parser",
@@ -514,7 +514,7 @@ dependencies = [
 
 [[package]]
 name = "izel_borrow"
-version = "0.48.0"
+version = "0.49.0"
 dependencies = [
  "izel_mir",
  "izel_resolve",
@@ -526,7 +526,7 @@ dependencies = [
 
 [[package]]
 name = "izel_codegen"
-version = "0.48.0"
+version = "0.49.0"
 dependencies = [
  "anyhow",
  "inkwell",
@@ -543,7 +543,7 @@ dependencies = [
 
 [[package]]
 name = "izel_diagnostics"
-version = "0.48.0"
+version = "0.49.0"
 dependencies = [
  "codespan-reporting",
  "izel_span",
@@ -552,7 +552,7 @@ dependencies = [
 
 [[package]]
 name = "izel_doc"
-version = "0.48.0"
+version = "0.49.0"
 dependencies = [
  "izel_parser",
  "izel_span",
@@ -560,7 +560,7 @@ dependencies = [
 
 [[package]]
 name = "izel_driver"
-version = "0.48.0"
+version = "0.49.0"
 dependencies = [
  "anyhow",
  "clap",
@@ -589,7 +589,7 @@ dependencies = [
 
 [[package]]
 name = "izel_fmt"
-version = "0.48.0"
+version = "0.49.0"
 dependencies = [
  "izel_ast_lower",
  "izel_lexer",
@@ -599,7 +599,7 @@ dependencies = [
 
 [[package]]
 name = "izel_hir"
-version = "0.48.0"
+version = "0.49.0"
 dependencies = [
  "izel_ast_lower",
  "izel_lexer",
@@ -612,7 +612,7 @@ dependencies = [
 
 [[package]]
 name = "izel_integration_tests"
-version = "0.48.0"
+version = "0.49.0"
 dependencies = [
  "anyhow",
  "bumpalo",
@@ -626,7 +626,7 @@ dependencies = [
 
 [[package]]
 name = "izel_lexer"
-version = "0.48.0"
+version = "0.49.0"
 dependencies = [
  "izel_span",
  "serde",
@@ -634,7 +634,7 @@ dependencies = [
 
 [[package]]
 name = "izel_lint"
-version = "0.48.0"
+version = "0.49.0"
 dependencies = [
  "izel_ast_lower",
  "izel_diagnostics",
@@ -645,7 +645,7 @@ dependencies = [
 
 [[package]]
 name = "izel_lsp"
-version = "0.48.0"
+version = "0.49.0"
 dependencies = [
  "izel_ast_lower",
  "izel_diagnostics",
@@ -664,7 +664,7 @@ dependencies = [
 
 [[package]]
 name = "izel_mir"
-version = "0.48.0"
+version = "0.49.0"
 dependencies = [
  "indexmap",
  "izel_hir",
@@ -678,7 +678,7 @@ dependencies = [
 
 [[package]]
 name = "izel_opt"
-version = "0.48.0"
+version = "0.49.0"
 dependencies = [
  "izel_mir",
  "izel_typeck",
@@ -686,7 +686,7 @@ dependencies = [
 
 [[package]]
 name = "izel_parser"
-version = "0.48.0"
+version = "0.49.0"
 dependencies = [
  "izel_diagnostics",
  "izel_lexer",
@@ -695,7 +695,7 @@ dependencies = [
 
 [[package]]
 name = "izel_pm"
-version = "0.48.0"
+version = "0.49.0"
 dependencies = [
  "izel_ast_lower",
  "izel_doc",
@@ -709,18 +709,18 @@ dependencies = [
 
 [[package]]
 name = "izel_proc_macro"
-version = "0.48.0"
+version = "0.49.0"
 dependencies = [
  "izel_lexer",
 ]
 
 [[package]]
 name = "izel_query"
-version = "0.48.0"
+version = "0.49.0"
 
 [[package]]
 name = "izel_resolve"
-version = "0.48.0"
+version = "0.49.0"
 dependencies = [
  "izel_lexer",
  "izel_parser",
@@ -730,14 +730,14 @@ dependencies = [
 
 [[package]]
 name = "izel_session"
-version = "0.48.0"
+version = "0.49.0"
 dependencies = [
  "clap",
 ]
 
 [[package]]
 name = "izel_span"
-version = "0.48.0"
+version = "0.49.0"
 dependencies = [
  "codespan-reporting",
  "serde",
@@ -745,11 +745,11 @@ dependencies = [
 
 [[package]]
 name = "izel_std"
-version = "0.48.0"
+version = "0.49.0"
 
 [[package]]
 name = "izel_typeck"
-version = "0.48.0"
+version = "0.49.0"
 dependencies = [
  "izel_ast_lower",
  "izel_diagnostics",

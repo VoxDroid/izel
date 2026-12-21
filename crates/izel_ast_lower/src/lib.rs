@@ -1082,12 +1082,12 @@ impl<'a> Lowerer<'a> {
                         }
                         in_braces = false;
                     }
-                    SyntaxElement::Token(t) if !in_braces && t.kind == TokenKind::Ident => {
+                    SyntaxElement::Token(t) if !in_braces && self.is_naming_ident(t.kind) => {
                         path_segments.push(
                             self.source[t.span.lo.0 as usize..t.span.hi.0 as usize].to_string(),
                         );
                     }
-                    SyntaxElement::Token(t) if in_braces && t.kind == TokenKind::Ident => {
+                    SyntaxElement::Token(t) if in_braces && self.is_naming_ident(t.kind) => {
                         if let Some((prev, pspan)) = pending_field.take() {
                             if prev != "_" {
                                 fields
@@ -6343,5 +6343,15 @@ weave W Extra {}";
             matches!(pat_unit, ast::Pattern::Variant(ref n, ref a) if n == "Mod::None" && a.is_empty()),
             "expected unit qualified variant Mod::None, got: {pat_unit:?}"
         );
+
+        let src_kw = "flow { type: x, zone }";
+        let pat_kw = Lowerer::new(src_kw).lower_pattern(&parse_pattern_node(src_kw));
+        let ast::Pattern::Struct { path, fields } = pat_kw else {
+            panic!("expected struct pattern with contextual keywords, got: {pat_kw:?}");
+        };
+        assert!(matches!(path, ast::Type::Prim(n) if n == "flow"));
+        assert_eq!(fields.len(), 2);
+        assert_eq!(fields[0].0, "type");
+        assert_eq!(fields[1].0, "zone");
     }
 }
