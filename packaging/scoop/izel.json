@@ -1,11 +1,11 @@
 {
-  "version": "0.39.1",
+  "version": "0.39.2",
   "description": "Izel — A unique, multi-paradigm systems programming language",
   "homepage": "https://github.com/VoxDroid/izel",
   "license": "MIT",
   "architecture": {
     "64bit": {
-      "url": "https://github.com/VoxDroid/izel/releases/download/v0.39.1/izel-windows-x86_64.zip"
+      "url": "https://github.com/VoxDroid/izel/releases/download/v0.39.2/izel-windows-x86_64.zip"
     }
   },
   "bin": [

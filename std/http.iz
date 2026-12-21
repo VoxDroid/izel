@@ -75,7 +75,7 @@ forge http_get(host: str, port: int, path: str, timeout_ms: int) -> str {
     let w2 = http_raw_tcp_write(stream, path);
     let w3 = http_raw_tcp_write(stream, " HTTP/1.1\r\nHost: ");
     let w4 = http_raw_tcp_write(stream, host);
-    let w5 = http_raw_tcp_write(stream, "\r\nUser-Agent: izel-http/0.39.1\r\nConnection: close\r\n\r\n");
+    let w5 = http_raw_tcp_write(stream, "\r\nUser-Agent: izel-http/0.39.2\r\nConnection: close\r\n\r\n");
     given w1 < 0 || w2 < 0 || w3 < 0 || w4 < 0 || w5 < 0 {
         let rc = http_raw_tcp_close(stream);
         give "";
@@ -98,7 +98,7 @@ forge http_get_hex(host: str, port: int, path: str, timeout_ms: int) -> str {
     let w2 = http_raw_tcp_write(stream, path);
     let w3 = http_raw_tcp_write(stream, " HTTP/1.1\r\nHost: ");
     let w4 = http_raw_tcp_write(stream, host);
-    let w5 = http_raw_tcp_write(stream, "\r\nUser-Agent: izel-http/0.39.1\r\nConnection: close\r\n\r\n");
+    let w5 = http_raw_tcp_write(stream, "\r\nUser-Agent: izel-http/0.39.2\r\nConnection: close\r\n\r\n");
     given w1 < 0 || w2 < 0 || w3 < 0 || w4 < 0 || w5 < 0 {
         let rc = http_raw_tcp_close(stream);
         give "";
@@ -123,7 +123,7 @@ forge http_post(host: str, port: int, path: str, content_type: str, body: str, t
     let w2 = http_raw_tcp_write(stream, path);
     let w3 = http_raw_tcp_write(stream, " HTTP/1.1\r\nHost: ");
     let w4 = http_raw_tcp_write(stream, host);
-    let w5 = http_raw_tcp_write(stream, "\r\nUser-Agent: izel-http/0.39.1\r\nContent-Type: ");
+    let w5 = http_raw_tcp_write(stream, "\r\nUser-Agent: izel-http/0.39.2\r\nContent-Type: ");
     let w6 = http_raw_tcp_write(stream, content_type);
     let w7 = http_raw_tcp_write(stream, "\r\nContent-Length: ");
     let w8 = http_raw_tcp_write(stream, len_str);
