@@ -58,7 +58,7 @@ fn alloc_handle_in<V>(next_id: &mut i32, map: &mut HashMap<i32, V>, val: V) -> i
 
 struct NetRegistry {
     next_id: i32,
-    tcp_listeners: HashMap<i32, TcpListener>,
+    tcp_listeners: HashMap<i32, Arc<Mutex<TcpListener>>>,
     tcp_streams: HashMap<i32, TcpStream>,
     udp_sockets: HashMap<i32, UdpSocket>,
 }
@@ -357,7 +357,11 @@ pub extern "C" fn izel_net_tcp_listen(addr: *const c_char) -> i32 {
             let mut reg = lock_net();
             {
                 let r = &mut *reg;
-                alloc_handle_in(&mut r.next_id, &mut r.tcp_listeners, listener)
+                alloc_handle_in(
+                    &mut r.next_id,
+                    &mut r.tcp_listeners,
+                    Arc::new(Mutex::new(listener)),
+                )
             }
         }
         Err(err) => {
@@ -373,10 +377,13 @@ pub extern "C" fn izel_net_tcp_local_port(handle: i32) -> i32 {
         return -1;
     }
     let reg = lock_net();
-    let Some(listener) = reg.tcp_listeners.get(&handle) else {
+    let Some(listener_arc) = reg.tcp_listeners.get(&handle) else {
         set_io_last_status(-1);
         return -1;
     };
+    let listener = listener_arc
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
     #[cfg(test)]
     let addr_res = match take_forced_sys_err(1) {
         Some(err) => Err(err),
@@ -401,13 +408,9 @@ pub extern "C" fn izel_net_tcp_accept(handle: i32, timeout_ms: i32) -> i32 {
         set_io_last_status(-1);
         return -1;
     }
-    let listener = {
+    let listener_arc = {
         let reg = lock_net();
-        match reg
-            .tcp_listeners
-            .get(&handle)
-            .and_then(|l| l.try_clone().ok())
-        {
+        match reg.tcp_listeners.get(&handle).cloned() {
             Some(l) => l,
             None => {
                 set_io_last_status(-1);
@@ -415,6 +418,9 @@ pub extern "C" fn izel_net_tcp_accept(handle: i32, timeout_ms: i32) -> i32 {
             }
         }
     };
+    let listener = listener_arc
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
 
     let ms = clamp_timeout_ms(timeout_ms);
     let accepted = if ms > 0 {

@@ -33,7 +33,7 @@ case "${1:-}" in
             echo "error: commit message file not found: ${file:-<empty>}" >&2
             exit 2
         fi
-        message="$(head -n1 "$file")"
+        message="$(head -n1 "$file" | tr -d '\r')"
         ;;
     -h|--help|help)
         usage

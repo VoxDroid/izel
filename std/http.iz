@@ -122,18 +122,46 @@ forge http_has_invalid_host(host: str) -> bool {
         let start = given starts_bracket { 1 } else { 0 }
         let end = given starts_bracket { n - 1 } else { n }
         let ~has_hex = false
+        let ~double_colons = 0
+        let ~consec_colons = 0
+        let ~hex_run = 0
         let ~j = start
         while j < end {
             let c = http_raw_byte_at(host, j)
             let is_hex = (c >= 48 && c <= 57) || (c >= 65 && c <= 70) || (c >= 97 && c <= 102)
             given is_hex {
                 has_hex = true
-            } else given c != 58 && c != 46 {
+                consec_colons = 0
+                hex_run += 1
+                given hex_run > 4 {
+                    give true
+                }
+            } else given c == 58 {
+                hex_run = 0
+                consec_colons += 1
+                given consec_colons == 2 {
+                    double_colons += 1
+                    given double_colons > 1 {
+                        give true
+                    }
+                } else given consec_colons > 2 {
+                    give true
+                }
+            } else given c == 46 {
+                hex_run = 0
+                consec_colons = 0
+            } else {
                 give true
             }
             j += 1
         }
         given !has_hex {
+            give true
+        }
+        given end - start >= 2 && http_raw_byte_at(host, start) == 58 && http_raw_byte_at(host, start + 1) != 58 {
+            give true
+        }
+        given end - start >= 2 && http_raw_byte_at(host, end - 1) == 58 && http_raw_byte_at(host, end - 2) != 58 {
             give true
         }
     }
@@ -195,7 +223,7 @@ forge http_get(host: str, port: int, path: str, timeout_ms: int) -> str {
     written = http_write_step(stream, written, path);
     written = http_write_step(stream, written, " HTTP/1.1\r\nHost: ");
     written = http_write_host_header(stream, written, host, port);
-    written = http_write_step(stream, written, "\r\nUser-Agent: izel-http/0.45.0\r\nConnection: close\r\n\r\n");
+    written = http_write_step(stream, written, "\r\nUser-Agent: izel-http/0.46.0\r\nConnection: close\r\n\r\n");
     given written < 0 {
         let rc = http_raw_tcp_close(stream);
         give "";
@@ -219,7 +247,7 @@ forge http_get_hex(host: str, port: int, path: str, timeout_ms: int) -> str {
     written = http_write_step(stream, written, path);
     written = http_write_step(stream, written, " HTTP/1.1\r\nHost: ");
     written = http_write_host_header(stream, written, host, port);
-    written = http_write_step(stream, written, "\r\nUser-Agent: izel-http/0.45.0\r\nConnection: close\r\n\r\n");
+    written = http_write_step(stream, written, "\r\nUser-Agent: izel-http/0.46.0\r\nConnection: close\r\n\r\n");
     given written < 0 {
         let rc = http_raw_tcp_close(stream);
         give "";
@@ -245,7 +273,7 @@ forge http_post(host: str, port: int, path: str, content_type: str, body: str, t
     written = http_write_step(stream, written, path);
     written = http_write_step(stream, written, " HTTP/1.1\r\nHost: ");
     written = http_write_host_header(stream, written, host, port);
-    written = http_write_step(stream, written, "\r\nUser-Agent: izel-http/0.45.0\r\nContent-Type: ");
+    written = http_write_step(stream, written, "\r\nUser-Agent: izel-http/0.46.0\r\nContent-Type: ");
     written = http_write_step(stream, written, content_type);
     written = http_write_step(stream, written, "\r\nContent-Length: ");
     written = http_write_step(stream, written, len_str);

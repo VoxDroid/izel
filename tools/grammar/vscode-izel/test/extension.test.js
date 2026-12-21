@@ -115,7 +115,7 @@ assert.strictEqual(
 );
 assert.strictEqual(
     ext.shellQuote('C:\\a%PATH%!x', 'win32', 'C:\\Windows\\System32\\cmd.exe'),
-    '"C:\\a%%PATH%%^!x"'
+    '"C:\\a"^%"PATH"^%"!x"'
 );
 assert.ok(ctx.subscriptions[0].dispose());
 return ext.restartLanguageClient().then(() => {

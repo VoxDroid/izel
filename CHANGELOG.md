@@ -4,6 +4,14 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
+## [0.46.0] - 2026-12-21
+### Fixed
+- **Borrow Checker (`izel_borrow`)**: Converted per-block zone and reference-source propagation in `check_all` to a fixpoint loop (catching loop-backedge escapes), made `active_zones` merge deterministic across sorted predecessors, switched `Phi` reference-source merges to per-edge `block_ref_sources_out` lookups, and cleared stale `Phi` initialization on partial-uninit edges.
+- **Parser & Typechecker (`izel_parser`, `izel_typeck`)**: Added `field: pattern` and shorthand `field` struct pattern parsing in `izel_parser`, and resolved or diagnosed multi-segment `Expr::Path` expressions in `izel_typeck` instead of silently returning `Type::Error`.
+- **Runtime & HTTP (`izel_codegen`, `std/http.iz`)**: Synchronized per-listener `TcpListener` access with `Arc<Mutex<TcpListener>>` in `izel_net_tcp_accept`/`izel_net_tcp_local_port` to eliminate concurrent `set_nonblocking` fd-flag races, and tightened `std/http.iz` IPv6 literal validation to reject `:::`, multiple `::`, single leading/trailing `:`, and >4-digit hex groups.
+- **Package Manager (`izel_pm`)**: Propagated `izel-advisories.toml` read errors in `izel audit`, replaced `u64` prerelease parsing in `cmp_prerelease` with overflow-free numeric comparison, added whitespace-separated compound SemVer range support, and aligned `resolve.rs` `SemVer::parse` core validation with SemVer 2.0.0.
+- **Tooling, Installers & CI**: Fixed interactive `cmd.exe` quoting in `tools/grammar/vscode-izel/extension.js`, mirrored strict prerelease regex and `*` binary-mode checksum matching in `install.ps1`, added CRLF and case-insensitive digest handling in `install.sh` and `tools/ci/check_commit_message.sh`, raised `IZEL_MIN_COVERAGE` to `100` in `ci.yml`, and made `tools/ci/check_system_deps.sh` executable.
+
 ## [0.45.0] - 2026-12-21
 
 ### Fixed

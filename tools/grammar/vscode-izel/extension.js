@@ -76,7 +76,7 @@ function shellQuote(arg, platform = process.platform, shellPath = vscode.env.she
     const str = String(arg);
     const kind = detectShellKind(platform, shellPath);
     if (kind === 'cmd') {
-        return `"${str.replace(/"/g, '""').replace(/%/g, '%%').replace(/!/g, '^!')}"`;
+        return `"${str.replace(/"/g, '\\"').replace(/%/g, '"^%"')}"`;
     }
     if (kind === 'powershell') {
         return `'${str.replace(/'/g, "''")}'`;

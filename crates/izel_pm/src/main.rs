@@ -1177,17 +1177,21 @@ fn parse_semver_version(raw: &str) -> Option<SemVerPoint> {
     })
 }
 
+fn is_numeric_ident(s: &str) -> bool {
+    s.bytes().all(|b| b.is_ascii_digit())
+}
+
 fn cmp_prerelease(a: &str, b: &str) -> std::cmp::Ordering {
     let mut ia = a.split('.');
     let mut ib = b.split('.');
     loop {
         match (ia.next(), ib.next()) {
             (Some(pa), Some(pb)) => {
-                let ord = match (pa.parse::<u64>(), pb.parse::<u64>()) {
-                    (Ok(na), Ok(nb)) => na.cmp(&nb),
-                    (Ok(_), Err(_)) => std::cmp::Ordering::Less,
-                    (Err(_), Ok(_)) => std::cmp::Ordering::Greater,
-                    (Err(_), Err(_)) => pa.cmp(pb),
+                let ord = match (is_numeric_ident(pa), is_numeric_ident(pb)) {
+                    (true, true) => pa.len().cmp(&pb.len()).then_with(|| pa.cmp(pb)),
+                    (true, false) => std::cmp::Ordering::Less,
+                    (false, true) => std::cmp::Ordering::Greater,
+                    (false, false) => pa.cmp(pb),
                 };
                 if ord != std::cmp::Ordering::Equal {
                     return ord;
@@ -1353,8 +1357,21 @@ fn parse_semver_interval(raw: &str) -> Option<SemVerInterval> {
         min: Bound::Unbounded,
         max: Bound::Unbounded,
     };
+    let mut clauses: Vec<String> = Vec::new();
     for part in raw.split(',') {
-        let next = parse_clause_interval(part)?;
+        let mut tokens = part.split_whitespace().peekable();
+        tokens.peek()?;
+        while let Some(tok) = tokens.next() {
+            if matches!(tok, ">=" | "<=" | ">" | "<" | "=" | "^" | "~") {
+                let ver = tokens.next()?;
+                clauses.push(format!("{}{}", tok, ver));
+            } else {
+                clauses.push(tok.to_string());
+            }
+        }
+    }
+    for clause in &clauses {
+        let next = parse_clause_interval(clause)?;
         acc.min = tighter_min(acc.min, next.min);
         acc.max = tighter_max(acc.max, next.max);
     }
@@ -1559,7 +1576,15 @@ fn audit_izel_project(cwd: &Path) -> Result<(), String> {
                 .push(pkg.version);
         }
     }
-    let advisory_raw = fs::read_to_string(cwd.join("izel-advisories.toml")).ok();
+    let advisory_path = cwd.join("izel-advisories.toml");
+    let advisory_raw = if advisory_path.exists() {
+        Some(
+            fs::read_to_string(&advisory_path)
+                .map_err(|e| format!("failed to read {}: {}", advisory_path.display(), e))?,
+        )
+    } else {
+        None
+    };
     let mut visited = std::collections::HashSet::new();
     let mut findings = Vec::new();
     audit_deps_recursive(
@@ -4390,6 +4415,37 @@ exit 1
         let bad_read = super::audit_izel_project(&dir).unwrap_err();
         assert!(bad_read.contains("failed to read"));
 
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn semver_big_numeric_prerelease_space_ranges_and_unreadable_advisories() {
+        // Numeric prerelease identifiers > u64::MAX must sort numerically, not lexicographically.
+        let big_a = crate::parse_semver_version("1.0.0-99999999999999999999").unwrap();
+        let big_b = crate::parse_semver_version("1.0.0-100000000000000000000").unwrap();
+        let alpha = crate::parse_semver_version("1.0.0-alpha").unwrap();
+        assert_eq!(crate::cmp_semver(&big_a, &big_b), std::cmp::Ordering::Less);
+        assert_eq!(crate::cmp_semver(&big_b, &alpha), std::cmp::Ordering::Less);
+
+        // Space-separated compound ranges (with or without operator whitespace).
+        assert!(crate::advisory_version_matches(">=1.0.0 <2.0.0", "1.5.0"));
+        assert!(crate::advisory_version_matches(">= 1.0.0 < 2.0.0", "1.5.0"));
+        assert!(!crate::advisory_version_matches(">=1.0.0 <2.0.0", "2.0.0"));
+        assert!(crate::parse_semver_interval(" , ").is_none());
+        assert!(crate::parse_semver_interval(">=").is_none());
+
+        // Unreadable izel-advisories.toml (directory) must propagate read error.
+        let dir = std::env::temp_dir().join(format!("izel_pm_adv_err_{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        fs::write(
+            dir.join("Izel.toml"),
+            "[package]\nname = \"demo\"\nversion = \"0.1.0\"\n",
+        )
+        .unwrap();
+        fs::create_dir(dir.join("izel-advisories.toml")).unwrap();
+        let err = super::audit_izel_project(&dir).unwrap_err();
+        assert!(err.contains("failed to read"));
         let _ = fs::remove_dir_all(&dir);
     }
 }
