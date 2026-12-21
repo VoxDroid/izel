@@ -132,7 +132,7 @@ jobs:
           mkdir -p target/coverage
           cargo +nightly llvm-cov --workspace --all-features --branch --json --output-path target/coverage/branch.json
           python3 - << 'PY'
-          import json
+          import json, os
           data = json.load(open("target/coverage/branch.json"))["data"][0]
           t = data["totals"]
           l = t["lines"]
@@ -154,12 +154,12 @@ jobs:
               mr = item["summary"]["regions"]["count"] - item["summary"]["regions"]["covered"]
               if mb == 0 and ml == 0 and mr == 0:
                   continue
-              name = item["filename"].split("/izel/izel/")[-1]
+              name = os.path.relpath(item["filename"], os.getcwd())
               print(f"  {mb:4d} missed branches ({sb['percent']:6.2f}%) | {ml:3d} missed lines ({sl['percent']:6.2f}%)  {name}")
           missed_fns = [fn for fn in data.get("functions", []) if fn.get("count", 0) == 0]
           print(f"\nMissed functions ({len(missed_fns)}):")
           for fn in missed_fns[:40]:
-              fns = [f.split("/izel/izel/")[-1] for f in fn.get("filenames", [])]
+              fns = [os.path.relpath(f, os.getcwd()) for f in fn.get("filenames", [])]
               print(f"  {fn.get('name', '?')}  ({', '.join(fns)})")
           missed_total = sum(
               t[k]["count"] - t[k]["covered"]

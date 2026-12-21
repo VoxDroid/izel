@@ -34,6 +34,9 @@ forge http_raw_tcp_close(handle: int) -> int;
 // Sends a raw HTTP/1.1 request payload to `host:port` and returns the raw response string.
 // Caller should release the returned string via `http_free_str`.
 forge http_raw_request(host: str, port: int, raw_req: str, timeout_ms: int) -> str {
+    given http_has_invalid_host(host) {
+        give "";
+    }
     let stream = http_raw_tcp_connect_port(host, port, timeout_ms);
     given stream < 1 {
         give "";
@@ -80,6 +83,35 @@ forge http_has_invalid_path(path: str) -> bool {
     give false
 }
 
+// Returns true if an HTTP host is empty or contains whitespace, control bytes, or authority delimiters.
+forge http_has_invalid_host(host: str) -> bool {
+    let n = http_raw_str_len(host)
+    given n == 0 {
+        give true
+    }
+    let ~i = 0
+    while i < n {
+        let b = http_raw_byte_at(host, i)
+        given b <= 32 || b == 127 || b == 47 || b == 63 || b == 35 || b == 64 {
+            give true
+        }
+        i += 1
+    }
+    give false
+}
+
+// Writes the Host header value, appending `:port` for non-default HTTP ports.
+forge http_write_host_header(stream: int, acc: int, host: str, port: int) -> int {
+    let ~written = http_write_step(stream, acc, host);
+    given port != 80 {
+        let port_str = http_raw_to_str(port);
+        written = http_write_step(stream, written, ":");
+        written = http_write_step(stream, written, port_str);
+        http_raw_str_free(port_str);
+    }
+    give written;
+}
+
 // Writes `chunk` only if `acc >= 0`, short-circuiting on prior TCP write errors.
 forge http_write_step(stream: int, acc: int, chunk: str) -> int {
     given acc < 0 {
@@ -94,7 +126,7 @@ forge http_write_step(stream: int, acc: int, chunk: str) -> int {
 
 // Performs an HTTP/1.1 GET request to `http://<host>:<port><path>` and returns the raw response.
 forge http_get(host: str, port: int, path: str, timeout_ms: int) -> str {
-    given http_has_invalid_path(host) || http_has_invalid_path(path) {
+    given http_has_invalid_host(host) || http_has_invalid_path(path) {
         give "";
     }
     let stream = http_raw_tcp_connect_port(host, port, timeout_ms);
@@ -105,8 +137,8 @@ forge http_get(host: str, port: int, path: str, timeout_ms: int) -> str {
     written = http_write_step(stream, written, "GET ");
     written = http_write_step(stream, written, path);
     written = http_write_step(stream, written, " HTTP/1.1\r\nHost: ");
-    written = http_write_step(stream, written, host);
-    written = http_write_step(stream, written, "\r\nUser-Agent: izel-http/0.41.0\r\nConnection: close\r\n\r\n");
+    written = http_write_host_header(stream, written, host, port);
+    written = http_write_step(stream, written, "\r\nUser-Agent: izel-http/0.42.0\r\nConnection: close\r\n\r\n");
     given written < 0 {
         let rc = http_raw_tcp_close(stream);
         give "";
@@ -118,7 +150,7 @@ forge http_get(host: str, port: int, path: str, timeout_ms: int) -> str {
 
 // Binary-safe HTTP/1.1 GET returning lowercase hex bytes up to 4 MiB.
 forge http_get_hex(host: str, port: int, path: str, timeout_ms: int) -> str {
-    given http_has_invalid_path(host) || http_has_invalid_path(path) {
+    given http_has_invalid_host(host) || http_has_invalid_path(path) {
         give "";
     }
     let stream = http_raw_tcp_connect_port(host, port, timeout_ms);
@@ -129,8 +161,8 @@ forge http_get_hex(host: str, port: int, path: str, timeout_ms: int) -> str {
     written = http_write_step(stream, written, "GET ");
     written = http_write_step(stream, written, path);
     written = http_write_step(stream, written, " HTTP/1.1\r\nHost: ");
-    written = http_write_step(stream, written, host);
-    written = http_write_step(stream, written, "\r\nUser-Agent: izel-http/0.41.0\r\nConnection: close\r\n\r\n");
+    written = http_write_host_header(stream, written, host, port);
+    written = http_write_step(stream, written, "\r\nUser-Agent: izel-http/0.42.0\r\nConnection: close\r\n\r\n");
     given written < 0 {
         let rc = http_raw_tcp_close(stream);
         give "";
@@ -142,7 +174,7 @@ forge http_get_hex(host: str, port: int, path: str, timeout_ms: int) -> str {
 
 // Performs an HTTP/1.1 POST request with `content_type` and `body` and returns the raw response.
 forge http_post(host: str, port: int, path: str, content_type: str, body: str, timeout_ms: int) -> str {
-    given http_has_invalid_path(host) || http_has_invalid_path(path) || http_has_crlf(content_type) {
+    given http_has_invalid_host(host) || http_has_invalid_path(path) || http_has_crlf(content_type) {
         give "";
     }
     let stream = http_raw_tcp_connect_port(host, port, timeout_ms);
@@ -155,8 +187,8 @@ forge http_post(host: str, port: int, path: str, content_type: str, body: str, t
     written = http_write_step(stream, written, "POST ");
     written = http_write_step(stream, written, path);
     written = http_write_step(stream, written, " HTTP/1.1\r\nHost: ");
-    written = http_write_step(stream, written, host);
-    written = http_write_step(stream, written, "\r\nUser-Agent: izel-http/0.41.0\r\nContent-Type: ");
+    written = http_write_host_header(stream, written, host, port);
+    written = http_write_step(stream, written, "\r\nUser-Agent: izel-http/0.42.0\r\nContent-Type: ");
     written = http_write_step(stream, written, content_type);
     written = http_write_step(stream, written, "\r\nContent-Length: ");
     written = http_write_step(stream, written, len_str);
@@ -203,25 +235,21 @@ forge http_status_code(resp: str) -> int {
     given http_raw_byte_at(resp, 0) != 72 || http_raw_byte_at(resp, 1) != 84 || http_raw_byte_at(resp, 2) != 84 || http_raw_byte_at(resp, 3) != 80 || http_raw_byte_at(resp, 4) != 47 {
         give -1
     }
-    let ~i = 5
-    while i < n && http_raw_byte_at(resp, i) != 32 {
-        let vb = http_raw_byte_at(resp, i)
-        given (vb < 48 || vb > 57) && vb != 46 {
-            give -1
-        }
-        i += 1
-    }
-    given i == 5 || i + 3 >= n {
+    let maj = http_raw_byte_at(resp, 5)
+    let dot = http_raw_byte_at(resp, 6)
+    let min = http_raw_byte_at(resp, 7)
+    let sp = http_raw_byte_at(resp, 8)
+    given maj < 48 || maj > 57 || dot != 46 || min < 48 || min > 57 || sp != 32 {
         give -1
     }
-    let d1 = http_raw_byte_at(resp, i + 1)
-    let d2 = http_raw_byte_at(resp, i + 2)
-    let d3 = http_raw_byte_at(resp, i + 3)
+    let d1 = http_raw_byte_at(resp, 9)
+    let d2 = http_raw_byte_at(resp, 10)
+    let d3 = http_raw_byte_at(resp, 11)
     given d1 < 48 || d1 > 57 || d2 < 48 || d2 > 57 || d3 < 48 || d3 > 57 {
         give -1
     }
-    given i + 4 < n {
-        let sep = http_raw_byte_at(resp, i + 4)
+    given 12 < n {
+        let sep = http_raw_byte_at(resp, 12)
         given sep != 32 && sep != 13 && sep != 10 {
             give -1
         }

@@ -1069,6 +1069,8 @@ fn parse_toml_string_value(raw: &str) -> String {
             if c == '\\' {
                 if let Some(esc) = chars.next() {
                     match esc {
+                        'b' => out.push('\x08'),
+                        'f' => out.push('\x0c'),
                         'n' => out.push('\n'),
                         'r' => out.push('\r'),
                         't' => out.push('\t'),
@@ -1110,6 +1112,29 @@ fn parse_semver_version(raw: &str) -> Option<(u64, u64, u64, Option<String>)> {
     Some((major, minor, patch, pre))
 }
 
+fn cmp_prerelease(a: &str, b: &str) -> std::cmp::Ordering {
+    let mut ia = a.split('.');
+    let mut ib = b.split('.');
+    loop {
+        match (ia.next(), ib.next()) {
+            (Some(pa), Some(pb)) => {
+                let ord = match (pa.parse::<u64>(), pb.parse::<u64>()) {
+                    (Ok(na), Ok(nb)) => na.cmp(&nb),
+                    (Ok(_), Err(_)) => std::cmp::Ordering::Less,
+                    (Err(_), Ok(_)) => std::cmp::Ordering::Greater,
+                    (Err(_), Err(_)) => pa.cmp(pb),
+                };
+                if ord != std::cmp::Ordering::Equal {
+                    return ord;
+                }
+            }
+            (None, Some(_)) => return std::cmp::Ordering::Less,
+            (Some(_), None) => return std::cmp::Ordering::Greater,
+            (None, None) => return std::cmp::Ordering::Equal,
+        }
+    }
+}
+
 fn cmp_semver(
     a: &(u64, u64, u64, Option<String>),
     b: &(u64, u64, u64, Option<String>),
@@ -1120,17 +1145,32 @@ fn cmp_semver(
             (None, None) => std::cmp::Ordering::Equal,
             (None, Some(_)) => std::cmp::Ordering::Greater,
             (Some(_), None) => std::cmp::Ordering::Less,
-            (Some(pa), Some(pb)) => pa.cmp(pb),
+            (Some(pa), Some(pb)) => cmp_prerelease(pa, pb),
         })
 }
 
-fn normalize_declared_version(raw: &str) -> &str {
-    let first = raw.split(',').next().unwrap_or(raw).trim();
-    first
+fn strip_version_op(raw: &str) -> &str {
+    raw.trim()
         .trim_start_matches("<=")
         .trim_start_matches(">=")
         .trim_start_matches(['<', '>', '^', '~', '='])
         .trim()
+}
+
+fn declared_version_candidates(raw: &str) -> Vec<&str> {
+    let mut out = Vec::new();
+    for part in raw.split(',') {
+        let trimmed = part.trim();
+        let is_exclusive = (trimmed.starts_with('<') && !trimmed.starts_with("<="))
+            || (trimmed.starts_with('>') && !trimmed.starts_with(">="));
+        if !is_exclusive {
+            out.push(strip_version_op(trimmed));
+        }
+    }
+    if out.is_empty() {
+        out.push(strip_version_op(raw.split(',').next().unwrap_or(raw)));
+    }
+    out
 }
 
 fn advisory_clause_matches(clause: &str, dep_ver: &str) -> bool {
@@ -1138,7 +1178,7 @@ fn advisory_clause_matches(clause: &str, dep_ver: &str) -> bool {
     if c == "*" || c == dep_ver {
         return true;
     }
-    let Some(dv) = parse_semver_version(normalize_declared_version(dep_ver)) else {
+    let Some(dv) = parse_semver_version(strip_version_op(dep_ver)) else {
         return false;
     };
     if let Some(rest) = c.strip_prefix("<=") {
@@ -1156,22 +1196,23 @@ fn advisory_clause_matches(clause: &str, dep_ver: &str) -> bool {
     if let Some(rest) = c.strip_prefix('^') {
         return parse_semver_version(rest).is_some_and(|rv| {
             let upper = if rv.0 > 0 {
-                (rv.0 + 1, 0, 0, None)
+                (rv.0 + 1, 0, 0)
             } else if rv.1 > 0 {
-                (0, rv.1 + 1, 0, None)
+                (0, rv.1 + 1, 0)
             } else {
-                (0, 0, rv.2 + 1, None)
+                (0, 0, rv.2 + 1)
             };
-            cmp_semver(&dv, &rv).is_ge() && cmp_semver(&dv, &upper).is_lt()
+            cmp_semver(&dv, &rv).is_ge() && (dv.0, dv.1, dv.2) < upper
         });
     }
     if let Some(rest) = c.strip_prefix('~') {
         return parse_semver_version(rest).is_some_and(|rv| {
-            let upper = (rv.0, rv.1 + 1, 0, None);
-            cmp_semver(&dv, &rv).is_ge() && cmp_semver(&dv, &upper).is_lt()
+            let upper = (rv.0, rv.1 + 1, 0);
+            cmp_semver(&dv, &rv).is_ge() && (dv.0, dv.1, dv.2) < upper
         });
     }
-    parse_semver_version(c).is_some_and(|rv| cmp_semver(&dv, &rv).is_eq())
+    parse_semver_version(c.strip_prefix('=').unwrap_or(c))
+        .is_some_and(|rv| cmp_semver(&dv, &rv).is_eq())
 }
 
 fn advisory_version_matches(pattern: &str, dep_ver: &str) -> bool {
@@ -1179,8 +1220,12 @@ fn advisory_version_matches(pattern: &str, dep_ver: &str) -> bool {
     if p.is_empty() {
         return false;
     }
-    p.split(',')
-        .all(|clause| advisory_clause_matches(clause, dep_ver))
+    declared_version_candidates(dep_ver)
+        .into_iter()
+        .any(|cand| {
+            p.split(',')
+                .all(|clause| advisory_clause_matches(clause, cand))
+        })
 }
 
 fn check_advisory_db_raw(
@@ -3871,8 +3916,8 @@ exit 1
 
         // Verify TOML string unquoting, escape decoding, section isolation, prerelease ordering, and semver ranges
         assert_eq!(
-            super::parse_toml_string_value(r#""a\"b\nc\rd\te""#),
-            "a\"b\nc\rd\te"
+            super::parse_toml_string_value(r#""a\"b\nc\rd\te\bf\fg""#),
+            "a\"b\nc\rd\te\x08f\x0cg"
         );
         assert_eq!(
             super::parse_toml_string_value(r#""unterminated\"#),
@@ -3903,6 +3948,39 @@ exit 1
         assert!(!super::advisory_version_matches("~1.2.0", "1.3.0"));
         assert!(super::advisory_version_matches("1.2.3", "1.2.3"));
         assert!(!super::advisory_version_matches("^1.2.0", "2.0.0"));
+        assert!(!super::advisory_version_matches("^1.2.0", "2.0.0-alpha"));
+        assert!(!super::advisory_version_matches("~1.2.0", "1.3.0-alpha"));
+        assert!(super::advisory_version_matches(
+            "<1.0.0-alpha.10",
+            "1.0.0-alpha.2"
+        ));
+        assert!(!super::advisory_version_matches(
+            "<1.0.0-alpha.2",
+            "1.0.0-alpha.10"
+        ));
+        assert!(super::advisory_version_matches("<1.0.0-alpha", "1.0.0-1"));
+        assert!(!super::advisory_version_matches("<1.0.0-1", "1.0.0-alpha"));
+        assert!(super::advisory_version_matches(
+            "<1.0.0-alpha.1",
+            "1.0.0-alpha"
+        ));
+        assert!(!super::advisory_version_matches(
+            "<1.0.0-alpha",
+            "1.0.0-alpha.1"
+        ));
+        assert!(super::advisory_version_matches(
+            "=1.0.0-alpha.1",
+            "1.0.0-alpha.1"
+        ));
+        assert!(super::advisory_version_matches(
+            ">=1.4.0, <2.0.0",
+            ">=1.0.0, <=1.5.0"
+        ));
+        assert!(!super::advisory_version_matches(
+            ">=2.0.0",
+            ">=1.0.0, <2.0.0"
+        ));
+        assert!(super::advisory_version_matches("<2.0.0", ">1.0.0, <1.9.0"));
 
         std::fs::write(
             root.join("izel-advisories.toml"),

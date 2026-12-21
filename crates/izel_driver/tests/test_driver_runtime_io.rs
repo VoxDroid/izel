@@ -2365,10 +2365,15 @@ forge main() -> int {
     let cl6 = http_content_length("HTTP/1.1 200 OK\r\nContent-Length: 5")
     let bad_ver = http_status_code("HTTP/bad 200 OK\r\n")
     let empty_ver = http_status_code("HTTP/ 200 OK\r\n")
+    let dots_ver = http_status_code("HTTP/.. 200 OK\r\n")
+    let multi_ver = http_status_code("HTTP/1.1.1 200 OK\r\n")
     let empty_host = http_get("", 80, "/", 50)
+    let slash_host = http_get("evil.com/path", 80, "/", 50)
+    let at_host = http_get("user@evil.com", 80, "/", 50)
+    let raw_bad_host = http_raw_request("bad host", 80, "GET / HTTP/1.1\r\n\r\n", 50)
     let crlf_get = http_get("127.0.0.1", 80, "/ok\r\nX-Injected: 1", 50)
     let crlf_resp = http_send_response(1, "200 OK\r\nX-Bad: 1", "text/plain", "hi")
-    given sum == 85 && ok_len == 5 && cl1 == 42 && cl2 == 7 && cl3 == -1 && cl4 == -1 && cl5 == -1 && cl6 == -1 && bad_ver == -1 && empty_ver == -1 && http_raw_str_len(empty_host) == 0 && http_raw_str_len(crlf_get) == 0 && crlf_resp == -1 {
+    given sum == 85 && ok_len == 5 && cl1 == 42 && cl2 == 7 && cl3 == -1 && cl4 == -1 && cl5 == -1 && cl6 == -1 && bad_ver == -1 && empty_ver == -1 && dots_ver == -1 && multi_ver == -1 && http_raw_str_len(empty_host) == 0 && http_raw_str_len(slash_host) == 0 && http_raw_str_len(at_host) == 0 && http_raw_str_len(raw_bad_host) == 0 && http_raw_str_len(crlf_get) == 0 && crlf_resp == -1 {
         give 0
     }
     give 1

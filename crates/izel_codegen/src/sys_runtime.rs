@@ -451,6 +451,7 @@ pub extern "C" fn izel_net_tcp_accept(handle: i32, timeout_ms: i32) -> i32 {
     match accepted {
         Ok(stream) => {
             let _ = stream.set_nonblocking(false);
+            set_io_last_status(0);
             let mut reg = lock_net();
             {
                 let r = &mut *reg;
@@ -551,7 +552,7 @@ pub extern "C" fn izel_net_tcp_connect_port(
         set_io_last_status(-1);
         return -1;
     };
-    if host_str.is_empty() {
+    if host_str.trim().is_empty() || host_str.bytes().any(|b| b <= 32 || b == 127) {
         set_io_last_status(-1);
         return -1;
     }
@@ -582,6 +583,7 @@ pub extern "C" fn izel_net_tcp_write(handle: i32, data: *const c_char) -> i32 {
             }
         }
     };
+    let _ = stream.set_write_timeout(Some(Duration::from_secs(30)));
     let bytes = payload.as_bytes();
     match stream.write_all(bytes).and_then(|()| stream.flush()) {
         Ok(()) => {
@@ -2272,8 +2274,10 @@ mod v0292_sys_runtime_tests {
     #[test]
     fn tcp_connect_addrs_empty_and_fallback_to_second_address() {
         assert_eq!(tcp_connect_addrs(&[], 100), -1);
-        let empty_host = std::ffi::CString::new("").unwrap();
-        assert_eq!(izel_net_tcp_connect_port(empty_host.as_ptr(), 80, 100), -1);
+        for bad in ["", "   ", "127.0.0.1\n", "127.0.0.1\x7f"] {
+            let bad_host = std::ffi::CString::new(bad).unwrap();
+            assert_eq!(izel_net_tcp_connect_port(bad_host.as_ptr(), 80, 100), -1);
+        }
 
         let dead_listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
         let dead_addr = dead_listener.local_addr().unwrap();
@@ -2307,5 +2311,22 @@ mod v0292_sys_runtime_tests {
         assert_ne!(crate::izel_io_last_status(), 0);
         assert_eq!(izel_net_tcp_close(ch), 0);
         let _ = srv_thread.join();
+
+        // Verify izel_net_tcp_accept resets stale io_last_status to 0 on success
+        let bind_addr = std::ffi::CString::new("127.0.0.1:0").unwrap();
+        let lh = izel_net_tcp_listen(bind_addr.as_ptr());
+        assert!(lh > 0);
+        let lport = izel_net_tcp_local_port(lh);
+        assert!(lport > 0);
+        let cli_thread = std::thread::spawn(move || {
+            let _ = std::net::TcpStream::connect(("127.0.0.1", lport as u16));
+        });
+        set_io_last_status(-1);
+        let ah = izel_net_tcp_accept(lh, 500);
+        assert!(ah > 0);
+        assert_eq!(crate::izel_io_last_status(), 0);
+        assert_eq!(izel_net_tcp_close(ah), 0);
+        assert_eq!(izel_net_tcp_close(lh), 0);
+        let _ = cli_thread.join();
     }
 }

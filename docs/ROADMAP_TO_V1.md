@@ -1,10 +1,10 @@
-# Izel Roadmap to `v0.41.0` & `v1.0.0`
+# Izel Roadmap to `v0.42.0` & `v1.0.0`
 
-**Current Milestone:** `v0.41.0` (Cross-Platform Release Hardening, Windows MCJIT Parity, Semver TOML Advisories & HTTP/Net Resilience)
+**Current Milestone:** `v0.42.0` (SemVer 2.0 Prerelease Ordering, Strict HTTP Host/Version Guards, Poison-Safe Module Guard & VS Code Shell Parity)
 **Last Updated:** 2026-12-21
 **Repository:** [VoxDroid/izel](https://github.com/VoxDroid/izel)
 
-This document monitors and tracks Izel's progression from the `v0.23.0` baseline through `v0.41.0` and into `v1.0.0-rc1`, recording live verification metrics, shipped capabilities, and remaining acceptance criteria for each milestone.
+This document monitors and tracks Izel's progression from the `v0.23.0` baseline through `v0.42.0` and into `v1.0.0-rc1`, recording live verification metrics, shipped capabilities, and remaining acceptance criteria for each milestone.
 
 ---
 
@@ -31,7 +31,9 @@ This document monitors and tracks Izel's progression from the `v0.23.0` baseline
 | **`v0.37.0`** | Phase C: Compiler Soundness, Types/Borrow/HIR & Per-Instruction DWARF | **Shipped** | `dual` type propagation · shape invariant `bool` checks · `impl`/`weave` param+return checks · `HirShape::field_types`/`HirScroll::variants` · same-block NLL · PR #125 |
 | **`v0.39.0`** | In-Repo Hardening: Soundness, Span-Mapped DWARF, Unified Git Cache & Packaging | **Shipped** | Fixed `dual` roundtrip & bidirectional symmetry · proof-gated witness downcast · exhaustive NLL `instruction_uses_any` · real span DWARF · unified git cache · TOML advisories · looped TCP read · Homebrew/Scoop/winget/Nix manifests · 100% CI gate |
 | **`v0.39.1–v0.39.4`** | Windows MCJIT `LLVMCodeModelLarge` & 4-Platform Release Closure | **Shipped** | `WindowsJitEngine` with `LLVMCodeModelLarge`, POSIX/CRT mappings, `measure_fn!` address lookup · all 4 release targets (`linux-x86_64`, `linux-aarch64`, `macos-aarch64`, `windows-x86_64` + Windows JIT smoke test) green · PRs #137–#140 |
-| **`v0.41.0`** | Cross-Platform Runtime Parity, HTTP/PM Security & Installer Hardening | **Shipped** | Complete Windows `KNOWN_C_SYMBOLS` mappings · `EINTR`-safe TCP read & multi-addr connect · strict HTTP status/header/path guards · semver TOML advisory parser & finding deduplication · `install.ps1`/`install.sh`/Scoop/Winget fixes · 100.00% F/B/L/R CI |
+| **`v0.40.0`** | Cross-Platform Runtime Parity, HTTP/PM Security & Installer Hardening | **Shipped** | Complete Windows `KNOWN_C_SYMBOLS` mappings · `EINTR`-safe TCP read & multi-addr connect · strict HTTP status/header/path guards · semver TOML advisory parser & finding deduplication · `install.ps1`/`install.sh`/Scoop/Winget fixes · PR #141 |
+| **`v0.41.0`** | Runtime Deadlines, Prerelease SemVer & VS Code Hardening | **Shipped** | Shared TCP connect deadline & partial-read timeout status · Windows MSVC `i32::MAX` read/write clamp · HTTP version & header-terminator validation · TOML escape decoding & single advisory load · RAII `LoadingModuleGuard` · PowerShell VS Code quoting · PR #142 |
+| **`v0.42.0`** | SemVer 2.0 Prerelease Ordering, Strict HTTP Host/Version Guards & VS Code Shell Parity | **Shipped** | `izel_net_tcp_accept` status reset, write timeout & strict host check · RFC 9112 `DIGIT.DIGIT` HTTP version, authority-safe `http_has_invalid_host` & `:port` Host header · SemVer 2.0 numeric prerelease ordering & compound declared constraints · poison-safe `LoadingModuleGuard` · Git Bash/WSL VS Code shell detection + automated Node tests · `install.sh` arg guard & portable CI coverage paths |
 
 ---
 
