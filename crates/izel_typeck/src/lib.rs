@@ -2843,6 +2843,10 @@ impl TypeChecker {
                     if let Some(ty) = self.resolve_name(&segments[0]) {
                         return ty;
                     }
+                    self.diagnostics.push(
+                        izel_diagnostics::Diagnostic::error()
+                            .with_message(format!("Unresolved path: {}", segments[0])),
+                    );
                 } else if segments.len() > 1 {
                     let qualified = segments.join("::");
                     let owner = &segments[segments.len() - 2];
@@ -2874,7 +2878,15 @@ impl TypeChecker {
                 }
                 match inner_ty {
                     Type::Cascade(ok_ty) | Type::Optional(ok_ty) => *ok_ty,
-                    other => other,
+                    Type::Error => Type::Error,
+                    other => {
+                        self.diagnostics
+                            .push(izel_diagnostics::Diagnostic::error().with_message(format!(
+                            "Cannot apply cascade operator to non-cascade, non-optional type {:?}",
+                            other
+                        )));
+                        Type::Error
+                    }
                 }
             }
             ast::Expr::Seek {
@@ -10132,5 +10144,35 @@ forge main() -> i32 {
         }));
         assert!(tc.env[0].contains_key("pkg::helper_mod::answer"));
         assert!(tc.env[0].contains_key("helper_mod::answer"));
+    }
+
+    #[test]
+    fn unresolved_single_path_and_invalid_cascade_emit_diagnostics() {
+        let mut tc = TypeChecker::new();
+        let miss = ast::Expr::Path(vec!["missing_sym".into()], vec![]);
+        assert_eq!(tc.infer_expr(&miss), Type::Error);
+        assert!(tc
+            .diagnostics
+            .iter()
+            .any(|d| d.message.contains("Unresolved path: missing_sym")));
+
+        let bad_cascade = ast::Expr::Cascade {
+            expr: Box::new(ast::Expr::Literal(ast::Literal::Int(42))),
+            context: None,
+        };
+        assert_eq!(tc.infer_expr(&bad_cascade), Type::Error);
+        assert!(tc
+            .diagnostics
+            .iter()
+            .any(|d| d.message.contains("non-cascade, non-optional")));
+
+        let err_count_before = tc.diagnostics.len();
+        let err_cascade = ast::Expr::Cascade {
+            expr: Box::new(ast::Expr::Path(vec!["still_missing".into()], vec![])),
+            context: None,
+        };
+        assert_eq!(tc.infer_expr(&err_cascade), Type::Error);
+        // Only the unresolved path diagnostic should be added, not a duplicate cascade error
+        assert_eq!(tc.diagnostics.len(), err_count_before + 1);
     }
 }

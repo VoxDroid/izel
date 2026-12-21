@@ -180,6 +180,63 @@ forge url_host_offset(s: str) -> int {
     give host_start
 }
 
+forge url_is_hex(c: int) -> bool {
+    give (c >= 48 && c <= 57) || (c >= 65 && c <= 70) || (c >= 97 && c <= 102)
+}
+
+forge url_is_valid_ipv6_span(s: str, start: int, end: int) -> bool {
+    given start >= end {
+        give false
+    }
+    let ~i = start
+    let ~groups = 0
+    let ~has_double_colon = false
+    let ~need_group = false
+    while i < end {
+        let c = url_byte_at(s, i)
+        given c == 58 {
+            given i + 1 < end && url_byte_at(s, i + 1) == 58 {
+                given has_double_colon {
+                    give false
+                }
+                has_double_colon = true
+                i += 2
+                need_group = false
+                given i < end && url_byte_at(s, i) == 58 {
+                    give false
+                }
+            } else {
+                given i == start || need_group || i + 1 >= end {
+                    give false
+                }
+                i += 1
+                need_group = true
+            }
+        } else {
+            let ~hex_len = 0
+            while i < end && url_is_hex(url_byte_at(s, i)) {
+                hex_len += 1
+                i += 1
+            }
+            given hex_len == 0 || hex_len > 4 {
+                give false
+            }
+            groups += 1
+            need_group = false
+            given i < end && url_byte_at(s, i) != 58 {
+                give false
+            }
+        }
+    }
+    given need_group {
+        give false
+    }
+    given has_double_colon {
+        give groups <= 7
+    }
+    give groups == 8
+}
+
 // Returns the byte length of the host (including `[...]` for IPv6 literals), or -1 if absent/malformed.
 forge url_host_len(s: str) -> int {
     let hs = url_host_offset(s)
@@ -195,7 +252,7 @@ forge url_host_len(s: str) -> int {
             }
             i += 1
         }
-        given i >= auth_end || i == hs + 1 {
+        given i >= auth_end || !url_is_valid_ipv6_span(s, hs + 1, i) {
             give -1
         }
         let after = i + 1
@@ -218,7 +275,7 @@ forge url_host_len(s: str) -> int {
     give i - hs
 }
 
-// Parses the numeric TCP/UDP port (0..=65535) from the authority, or -1 if absent/invalid.
+// Parses the numeric TCP/UDP port (1..=65535, no leading zeros) from the authority, or -1 if absent/invalid.
 forge url_port(s: str) -> int {
     let hs = url_host_offset(s)
     given hs < 0 {
@@ -234,7 +291,7 @@ forge url_port(s: str) -> int {
         give -1
     }
     let ~i = p + 1
-    given i >= auth_end {
+    given i >= auth_end || url_byte_at(s, i) == 48 {
         give -1
     }
     let ~port = 0

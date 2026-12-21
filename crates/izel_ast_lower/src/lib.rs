@@ -890,6 +890,7 @@ impl<'a> Lowerer<'a> {
         let mut is_or = false;
         let mut is_variant_or_struct = false;
         let mut is_variant = false;
+        let mut has_double_colon = false;
 
         for child in &node.children {
             match child {
@@ -903,6 +904,9 @@ impl<'a> Lowerer<'a> {
                 }
                 SyntaxElement::Token(tok) if tok.kind == TokenKind::OpenParen => {
                     is_variant = true;
+                }
+                SyntaxElement::Token(tok) if tok.kind == TokenKind::DoubleColon => {
+                    has_double_colon = true;
                 }
                 _ => {}
             }
@@ -923,7 +927,6 @@ impl<'a> Lowerer<'a> {
             return ast::Pattern::Or(alternatives);
         }
 
-        let mut name = String::new();
         let mut children_iter = node.children.iter().filter(|el| {
             !matches!(
                 el,
@@ -936,7 +939,7 @@ impl<'a> Lowerer<'a> {
             match t.kind {
                 TokenKind::Tilde => {
                     if let Some(SyntaxElement::Token(t2)) = children_iter.next() {
-                        name =
+                        let name =
                             self.source[t2.span.lo.0 as usize..t2.span.hi.0 as usize].to_string();
                         return ast::Pattern::Ident(name, true, t2.span);
                     }
@@ -1021,9 +1024,9 @@ impl<'a> Lowerer<'a> {
                 }
                 TokenKind::Ident => {
                     let ident_span = t.span;
-                    name =
-                        self.source[ident_span.lo.0 as usize..ident_span.hi.0 as usize].to_string();
-                    if !is_variant && !is_variant_or_struct {
+                    if !is_variant && !is_variant_or_struct && !has_double_colon {
+                        let name = self.source[ident_span.lo.0 as usize..ident_span.hi.0 as usize]
+                            .to_string();
                         if name == "_" {
                             return ast::Pattern::Wildcard;
                         }
@@ -1034,16 +1037,28 @@ impl<'a> Lowerer<'a> {
             }
         }
 
-        if is_variant {
+        if is_variant || (has_double_colon && !is_variant_or_struct) {
+            let mut path_segments = Vec::new();
+            let mut in_parens = false;
             let mut args = Vec::new();
             for child in &node.children {
-                if let SyntaxElement::Node(n) = child {
-                    if n.kind == NodeKind::Pattern {
+                match child {
+                    SyntaxElement::Token(t) if t.kind == TokenKind::OpenParen => {
+                        in_parens = true;
+                    }
+                    SyntaxElement::Token(t) if !in_parens && self.is_naming_ident(t.kind) => {
+                        path_segments.push(
+                            self.source[t.span.lo.0 as usize..t.span.hi.0 as usize].to_string(),
+                        );
+                    }
+                    SyntaxElement::Node(n) if n.kind == NodeKind::Pattern => {
                         args.push(self.lower_pattern(n));
                     }
+                    _ => {}
                 }
             }
-            return ast::Pattern::Variant(name, args);
+            let variant_name = path_segments.join("::");
+            return ast::Pattern::Variant(variant_name, args);
         }
 
         if is_variant_or_struct {
@@ -6309,5 +6324,24 @@ weave W Extra {}";
         assert!(matches!(path, ast::Type::Prim(n) if n == "Mod::Point"));
         assert_eq!(fields.len(), 1);
         assert_eq!(fields[0].0, "x");
+    }
+
+    #[test]
+    fn lower_qualified_tuple_and_unit_variant_patterns() {
+        let src_tuple = "Mod::Some(x)";
+        let pat_tuple = Lowerer::new(src_tuple).lower_pattern(&parse_pattern_node(src_tuple));
+        let ast::Pattern::Variant(vname, args) = pat_tuple else {
+            panic!("expected qualified tuple variant, got: {pat_tuple:?}");
+        };
+        assert_eq!(vname, "Mod::Some");
+        assert_eq!(args.len(), 1);
+        assert!(matches!(&args[0], ast::Pattern::Ident(n, false, _) if n == "x"));
+
+        let src_unit = "Mod::None";
+        let pat_unit = Lowerer::new(src_unit).lower_pattern(&parse_pattern_node(src_unit));
+        assert!(
+            matches!(pat_unit, ast::Pattern::Variant(ref n, ref a) if n == "Mod::None" && a.is_empty()),
+            "expected unit qualified variant Mod::None, got: {pat_unit:?}"
+        );
     }
 }

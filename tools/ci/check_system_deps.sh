@@ -88,7 +88,7 @@ version_ge() {
 
 extract_first_version() {
     local text="$1"
-    grep -Eo '[0-9]+(\.[0-9]+){1,2}' <<<"$text" | head -n1
+    (grep -Eo '[0-9]+(\.[0-9]+){1,2}' <<<"$text" || true) | head -n1
 }
 
 check_tool_version() {

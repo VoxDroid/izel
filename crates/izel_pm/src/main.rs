@@ -1563,17 +1563,23 @@ fn audit_izel_project(cwd: &Path) -> Result<(), String> {
     let mut locked_versions: std::collections::HashMap<String, Vec<String>> =
         std::collections::HashMap::new();
     let lock_path = cwd.join("Izel.lock");
-    if lock_path.exists() {
-        let lock_raw = fs::read_to_string(&lock_path)
-            .map_err(|e| format!("failed to read {}: {}", lock_path.display(), e))?;
-        let parsed_lock = izel_pm::lockfile::parse_lockfile(&lock_raw)?;
-        let cache = project_cache_dir(cwd);
-        izel_pm::lockfile::verify_project_lockfile(cwd, cache.as_deref(), true)?;
-        for pkg in parsed_lock.packages {
-            locked_versions
-                .entry(pkg.name)
-                .or_default()
-                .push(pkg.version);
+    match fs::read_to_string(&lock_path) {
+        Ok(lock_raw) => {
+            let parsed_lock = izel_pm::lockfile::parse_lockfile(&lock_raw)?;
+            let cache = project_cache_dir(cwd);
+            izel_pm::lockfile::verify_project_lockfile(cwd, cache.as_deref(), true)?;
+            for pkg in parsed_lock.packages {
+                locked_versions
+                    .entry(pkg.name)
+                    .or_default()
+                    .push(pkg.version);
+            }
+        }
+        Err(err)
+            if err.kind() == std::io::ErrorKind::NotFound
+                && fs::symlink_metadata(&lock_path).is_err() => {}
+        Err(err) => {
+            return Err(format!("failed to read {}: {}", lock_path.display(), err));
         }
     }
     let advisory_path = cwd.join("izel-advisories.toml");
@@ -4476,5 +4482,23 @@ exit 1
             assert!(err.contains("failed to read"));
             let _ = fs::remove_dir_all(&dir);
         }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn audit_rejects_broken_symlink_lockfile() {
+        let dir =
+            std::env::temp_dir().join(format!("izel_audit_broken_lock_{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        fs::write(
+            dir.join("Izel.toml"),
+            "[package]\nname = \"demo\"\nversion = \"0.1.0\"\n",
+        )
+        .unwrap();
+        std::os::unix::fs::symlink(dir.join("missing.lock"), dir.join("Izel.lock")).unwrap();
+        let err = super::audit_izel_project(&dir).unwrap_err();
+        assert!(err.contains("failed to read"));
+        let _ = fs::remove_dir_all(&dir);
     }
 }

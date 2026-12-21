@@ -425,7 +425,10 @@ fn main() -> Result<()> {
             let mut sources = std::collections::BTreeMap::new();
             sources.insert(input_key.clone(), source.clone());
             {
-                let loaded = resolver.loaded_csts.read().unwrap();
+                let loaded = resolver
+                    .loaded_csts
+                    .read()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner);
                 for (mod_name, (_, mod_src)) in loaded.iter() {
                     sources.insert(format!("mod:{}", mod_name), mod_src.clone());
                 }
@@ -475,7 +478,10 @@ fn main() -> Result<()> {
 
     // Collect all loaded modules as ASTs for type checking (memoized in query_db)
     let mut ast_modules = std::collections::HashMap::new();
-    let loaded_csts = resolver.loaded_csts.read().unwrap();
+    let loaded_csts = resolver
+        .loaded_csts
+        .read()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
     for (name, (mod_cst, mod_source)) in loaded_csts.iter() {
         let mod_ast = query_db
             .execute(&format!("ast_mod:{name}"), |_| {
@@ -533,7 +539,10 @@ fn main() -> Result<()> {
     all_hir_items.extend(primary_hir.items.clone());
 
     // Lower all loaded modules (reusing memoized ASTs from query_db)
-    let loaded_csts_hir = resolver.loaded_csts.read().unwrap();
+    let loaded_csts_hir = resolver
+        .loaded_csts
+        .read()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
     for name in loaded_csts_hir.keys() {
         if !quiet_logs {
             println!("Lowering module to HIR: {}", name);

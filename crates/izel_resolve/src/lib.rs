@@ -365,20 +365,20 @@ impl Resolver {
                     if matches!(t.kind, TokenKind::OpenBrace | TokenKind::OpenParen)
             )
         });
-        let mut in_braces = false;
+        let mut brace_depth: usize = 0;
         for (idx, child) in node.children.iter().enumerate() {
             match child {
                 SyntaxElement::Token(t) if t.kind == TokenKind::OpenBrace => {
-                    in_braces = true;
+                    brace_depth += 1;
                 }
                 SyntaxElement::Token(t) if t.kind == TokenKind::CloseBrace => {
-                    in_braces = false;
+                    brace_depth = brace_depth.saturating_sub(1);
                 }
                 SyntaxElement::Token(t) if t.kind == TokenKind::Ident => {
-                    if has_struct_or_variant && !in_braces {
+                    if has_struct_or_variant && brace_depth == 0 {
                         continue;
                     }
-                    if in_braces {
+                    if brace_depth > 0 {
                         let next_non_trivia = node.children[idx + 1..].iter().find(|c| {
                             !matches!(
                                 c,
@@ -1221,5 +1221,27 @@ mod v0292_resolve_tests {
         assert!(r.current_scope.resolve("y").is_some());
         assert!(r.current_scope.resolve("x").is_none());
         assert!(r.current_scope.resolve("Point").is_some()); // from shape Point above, not re-bound as local
+
+        // Nested brace depth: Outer { inner: Inner { p }, q } must still bind q after inner CloseBrace
+        let nested_src = "Outer { inner: Inner { p }, q }";
+        let nested_pat = SyntaxNode {
+            kind: NodeKind::Pattern,
+            children: vec![
+                tok(TokenKind::Ident, 0, 5), // Outer
+                tok(TokenKind::OpenBrace, 6, 7),
+                tok(TokenKind::Ident, 8, 13), // inner
+                tok(TokenKind::Colon, 13, 14),
+                tok(TokenKind::Ident, 15, 20), // Inner
+                tok(TokenKind::OpenBrace, 21, 22),
+                tok(TokenKind::Ident, 23, 24), // p
+                tok(TokenKind::CloseBrace, 25, 26),
+                tok(TokenKind::Comma, 26, 27),
+                tok(TokenKind::Ident, 28, 29), // q
+                tok(TokenKind::CloseBrace, 30, 31),
+            ],
+        };
+        r.define_pattern_bindings(&nested_pat, nested_src, false);
+        assert!(r.current_scope.resolve("p").is_some());
+        assert!(r.current_scope.resolve("q").is_some());
     }
 }

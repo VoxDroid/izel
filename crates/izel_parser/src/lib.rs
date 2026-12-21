@@ -475,48 +475,43 @@ impl Parser {
                 if self.is_naming_ident() {
                     children.push(SyntaxElement::Token(self.bump()));
                     children.extend(self.eat_trivia());
-                    // Path or Struct
-                    if self.current_kind() == TokenKind::DoubleColon
-                        || self.current_kind() == TokenKind::OpenBrace
-                    {
-                        // Very simplified struct pattern parser
-                        while self.current_kind() == TokenKind::DoubleColon {
+                    // Qualified path prefix (`Mod::Item`)
+                    while self.current_kind() == TokenKind::DoubleColon {
+                        children.push(SyntaxElement::Token(self.bump()));
+                        children.extend(self.eat_trivia());
+                        if self.is_naming_ident() {
                             children.push(SyntaxElement::Token(self.bump()));
-                            children.extend(self.eat_trivia());
+                        }
+                        children.extend(self.eat_trivia());
+                    }
+                    if self.current_kind() == TokenKind::OpenBrace {
+                        children.push(SyntaxElement::Token(self.bump()));
+                        children.extend(self.eat_trivia());
+                        while self.current_kind() != TokenKind::CloseBrace
+                            && self.current_kind() != TokenKind::Eof
+                        {
+                            let start = self.pos;
                             if self.is_naming_ident() {
                                 children.push(SyntaxElement::Token(self.bump()));
-                            }
-                            children.extend(self.eat_trivia());
-                        }
-                        if self.current_kind() == TokenKind::OpenBrace {
-                            children.push(SyntaxElement::Token(self.bump()));
-                            children.extend(self.eat_trivia());
-                            while self.current_kind() != TokenKind::CloseBrace
-                                && self.current_kind() != TokenKind::Eof
-                            {
-                                let start = self.pos;
-                                if self.is_naming_ident() {
+                                children.extend(self.eat_trivia());
+                                if self.current_kind() == TokenKind::Colon {
                                     children.push(SyntaxElement::Token(self.bump()));
                                     children.extend(self.eat_trivia());
-                                    if self.current_kind() == TokenKind::Colon {
-                                        children.push(SyntaxElement::Token(self.bump()));
-                                        children.extend(self.eat_trivia());
-                                        children.push(SyntaxElement::Node(self.parse_pattern()));
-                                        children.extend(self.eat_trivia());
-                                    }
-                                } else {
                                     children.push(SyntaxElement::Node(self.parse_pattern()));
                                     children.extend(self.eat_trivia());
                                 }
-                                if self.current_kind() == TokenKind::Comma {
-                                    children.push(SyntaxElement::Token(self.bump()));
-                                    children.extend(self.eat_trivia());
-                                }
-                                self.ensure_progress(start);
+                            } else {
+                                children.push(SyntaxElement::Node(self.parse_pattern()));
+                                children.extend(self.eat_trivia());
                             }
-                            if self.current_kind() == TokenKind::CloseBrace {
+                            if self.current_kind() == TokenKind::Comma {
                                 children.push(SyntaxElement::Token(self.bump()));
+                                children.extend(self.eat_trivia());
                             }
+                            self.ensure_progress(start);
+                        }
+                        if self.current_kind() == TokenKind::CloseBrace {
+                            children.push(SyntaxElement::Token(self.bump()));
                         }
                     } else if self.current_kind() == TokenKind::OpenParen {
                         // Variant with data `Some(x)`

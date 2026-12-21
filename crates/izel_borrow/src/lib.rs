@@ -402,11 +402,14 @@ impl BorrowChecker {
         mir: &MirBody,
         node: izel_mir::BlockId,
         block_zones_out: &FxHashMap<izel_mir::BlockId, Vec<String>>,
-        block_zone_allocs_out: &FxHashMap<izel_mir::BlockId, FxHashMap<String, FxHashSet<Local>>>,
+        block_zone_allocs_out: &FxHashMap<
+            izel_mir::BlockId,
+            FxHashMap<(String, usize), FxHashSet<Local>>,
+        >,
         block_ref_sources_out: &FxHashMap<izel_mir::BlockId, FxHashMap<Local, FxHashSet<Local>>>,
     ) -> (
         Vec<String>,
-        FxHashMap<String, FxHashSet<Local>>,
+        FxHashMap<(String, usize), FxHashSet<Local>>,
         FxHashMap<Local, FxHashSet<Local>>,
     ) {
         let mut preds: Vec<_> = mir
@@ -415,12 +418,17 @@ impl BorrowChecker {
             .collect();
         preds.sort_by_key(|p| p.index());
         let mut active_zones: Vec<String> = Vec::new();
-        let mut zone_allocations: FxHashMap<String, FxHashSet<Local>> = FxHashMap::default();
+        let mut zone_allocations: FxHashMap<(String, usize), FxHashSet<Local>> =
+            FxHashMap::default();
         let mut ref_sources: FxHashMap<Local, FxHashSet<Local>> = FxHashMap::default();
         for p in &preds {
             if let Some(pz) = block_zones_out.get(p) {
+                let mut seen: FxHashMap<&str, usize> = FxHashMap::default();
                 for z in pz {
-                    if !active_zones.contains(z) {
+                    let needed = seen.entry(z.as_str()).or_insert(0);
+                    *needed += 1;
+                    let have = active_zones.iter().filter(|a| *a == z).count();
+                    if have < *needed {
                         active_zones.push(z.clone());
                     }
                 }
@@ -445,19 +453,25 @@ impl BorrowChecker {
         (active_zones, zone_allocations, ref_sources)
     }
 
+    fn current_zone_key(active_zones: &[String]) -> Option<(String, usize)> {
+        let current = active_zones.last()?;
+        let depth = active_zones.iter().filter(|z| *z == current).count();
+        Some((current.clone(), depth))
+    }
+
     #[allow(clippy::type_complexity)]
     fn compute_zone_and_ref_flow(
         mir: &MirBody,
         order: &[izel_mir::BlockId],
     ) -> (
         FxHashMap<izel_mir::BlockId, Vec<String>>,
-        FxHashMap<izel_mir::BlockId, FxHashMap<String, FxHashSet<Local>>>,
+        FxHashMap<izel_mir::BlockId, FxHashMap<(String, usize), FxHashSet<Local>>>,
         FxHashMap<izel_mir::BlockId, FxHashMap<Local, FxHashSet<Local>>>,
     ) {
         let mut block_zones_out: FxHashMap<izel_mir::BlockId, Vec<String>> = FxHashMap::default();
         let mut block_zone_allocs_out: FxHashMap<
             izel_mir::BlockId,
-            FxHashMap<String, FxHashSet<Local>>,
+            FxHashMap<(String, usize), FxHashSet<Local>>,
         > = FxHashMap::default();
         let mut block_ref_sources_out: FxHashMap<
             izel_mir::BlockId,
@@ -481,8 +495,10 @@ impl BorrowChecker {
                         Instruction::ZoneEnter(name) => active_zones.push(name.clone()),
                         Instruction::ZoneExit(name) => {
                             if let Some(pos) = active_zones.iter().rposition(|z| z == name) {
+                                let depth =
+                                    active_zones[..=pos].iter().filter(|z| *z == name).count();
                                 active_zones.remove(pos);
-                                zone_allocations.remove(name);
+                                zone_allocations.remove(&(name.clone(), depth));
                             }
                         }
                         Instruction::Assign(place, rvalue) => {
@@ -503,11 +519,11 @@ impl BorrowChecker {
                                     ref_sources.remove(place);
                                 }
                             }
-                            if let Some(current_zone) = active_zones.last() {
+                            if let Some(zone_key) = Self::current_zone_key(&active_zones) {
                                 if let Some(local_decl) = mir.locals.get(place.0) {
                                     if let Type::Pointer(..) | Type::Adt(..) = &local_decl.ty {
                                         zone_allocations
-                                            .entry(current_zone.clone())
+                                            .entry(zone_key)
                                             .or_default()
                                             .insert(*place);
                                     }
@@ -532,11 +548,11 @@ impl BorrowChecker {
                         }
                         Instruction::Call(Some(place), _, _) => {
                             ref_sources.remove(place);
-                            if let Some(current_zone) = active_zones.last() {
+                            if let Some(zone_key) = Self::current_zone_key(&active_zones) {
                                 if let Some(local_decl) = mir.locals.get(place.0) {
                                     if let Type::Pointer(..) | Type::Adt(..) = &local_decl.ty {
                                         zone_allocations
-                                            .entry(current_zone.clone())
+                                            .entry(zone_key)
                                             .or_default()
                                             .insert(*place);
                                     }
@@ -638,11 +654,13 @@ impl BorrowChecker {
                         }
                     }
                     Instruction::ZoneExit(name) => {
-                        if active_zones.last() != Some(name) {
+                        let Some(pos) = active_zones.iter().rposition(|z| z == name) else {
                             continue;
-                        }
-                        if let Some(alloc_locals) = zone_allocations.get(name) {
-                            for local in alloc_locals {
+                        };
+                        let depth = active_zones[..=pos].iter().filter(|z| *z == name).count();
+                        if let Some(alloc_locals) = zone_allocations.remove(&(name.clone(), depth))
+                        {
+                            for local in &alloc_locals {
                                 if let Some(borrows) = active_borrows.get(local) {
                                     for b in borrows {
                                         // A simple check: if the borrow is live in any block that
@@ -701,7 +719,7 @@ impl BorrowChecker {
                                 }
                             }
                         }
-                        active_zones.pop();
+                        active_zones.remove(pos);
                     }
                     Instruction::Assign(place, rvalue) => {
                         self.check_rvalue(
@@ -750,13 +768,10 @@ impl BorrowChecker {
                         // If allocating a new object dynamically (e.g., calling an allocator) and we are inside a zone,
                         // we tag this local as zone-allocated.
                         // For pure analysis, any local created inside a zone that is a Pointer or Adt could be zone-allocated.
-                        if let Some(current_zone) = active_zones.last() {
+                        if let Some(zone_key) = Self::current_zone_key(&active_zones) {
                             if let Some(local_decl) = mir.locals.get(place.0) {
                                 if let Type::Pointer(..) | Type::Adt(..) = &local_decl.ty {
-                                    zone_allocations
-                                        .entry(current_zone.clone())
-                                        .or_default()
-                                        .insert(*place);
+                                    zone_allocations.entry(zone_key).or_default().insert(*place);
                                 }
                             }
                         }
@@ -777,8 +792,15 @@ impl BorrowChecker {
                             {
                                 if let Operand::Copy(l) | Operand::Move(l) = arg {
                                     let origins = ref_sources.get(l);
+                                    let mut seen_depths: FxHashMap<&str, usize> =
+                                        FxHashMap::default();
                                     for zone_name in &active_zones {
-                                        if let Some(allocs) = zone_allocations.get(zone_name) {
+                                        let depth =
+                                            seen_depths.entry(zone_name.as_str()).or_insert(0);
+                                        *depth += 1;
+                                        if let Some(allocs) =
+                                            zone_allocations.get(&(zone_name.clone(), *depth))
+                                        {
                                             let escapes_origin = origins.is_some_and(|srcs| {
                                                 srcs.iter().any(|o| allocs.contains(o))
                                             });
@@ -813,13 +835,10 @@ impl BorrowChecker {
                             initialized.insert(*p);
                             ref_sources.remove(p);
 
-                            if let Some(current_zone) = active_zones.last() {
+                            if let Some(zone_key) = Self::current_zone_key(&active_zones) {
                                 if let Some(local_decl) = mir.locals.get(p.0) {
                                     if matches!(&local_decl.ty, Type::Pointer(..) | Type::Adt(..)) {
-                                        zone_allocations
-                                            .entry(current_zone.clone())
-                                            .or_default()
-                                            .insert(*p);
+                                        zone_allocations.entry(zone_key).or_default().insert(*p);
                                     }
                                 }
                             }
@@ -855,7 +874,10 @@ impl BorrowChecker {
                             Some(inst_idx),
                         );
                     }
-                    Instruction::Phi(dest, incoming) if !incoming.is_empty() => {
+                    Instruction::Phi(dest, incoming) if incoming.is_empty() => {
+                        ref_sources.remove(dest);
+                    }
+                    Instruction::Phi(dest, incoming) => {
                         if let Some(borrows) = active_borrows.get(dest) {
                             if borrows
                                 .iter()
@@ -3094,6 +3116,72 @@ mod tests {
         assert!(
             errs.iter().any(|e| e.contains("zone 'inner'")),
             "expected cross-block zone escape for Call-allocated pointer, got: {errs:?}"
+        );
+    }
+
+    #[test]
+    fn shadowed_zone_preserves_outer_allocations_and_empty_phi_clears_ref_sources() {
+        let mut mir = MirBody::new();
+        let i32_ty = Type::Prim(izel_typeck::type_system::PrimType::I32);
+        let ptr_ty = Type::Pointer(
+            Box::new(i32_ty.clone()),
+            false,
+            izel_typeck::type_system::Lifetime::Static,
+        );
+        let mut add_local = |name: &str, ty: Type| {
+            let l = Local(mir.locals.len());
+            mir.locals.push(izel_mir::LocalData {
+                name: name.to_string(),
+                ty,
+            });
+            l
+        };
+        let p_outer = add_local("p_outer", ptr_ty.clone());
+        let p_inner = add_local("p_inner", ptr_ty.clone());
+        let r_outer = add_local("r_outer", ptr_ty.clone());
+        let r_phi = add_local("r_phi", ptr_ty);
+        let dummy = add_local("dummy", i32_ty);
+
+        let bb0 = mir.entry;
+        let bb1 = mir.blocks.add_node(BasicBlock {
+            instructions: vec![],
+            terminator: None,
+        });
+        mir.blocks[bb0].instructions.extend([
+            Instruction::ZoneEnter("z".into()),
+            Instruction::Call(Some(p_outer), "alloc".into(), vec![]),
+            Instruction::Assign(r_outer, Rvalue::Ref(p_outer, false)),
+            Instruction::ZoneEnter("z".into()),
+            Instruction::Call(Some(p_inner), "alloc".into(), vec![]),
+            Instruction::Assign(r_phi, Rvalue::Ref(p_inner, false)),
+            Instruction::Phi(r_phi, vec![]),
+            Instruction::ZoneEnter("other".into()),
+            // Non-LIFO exit of inner shadowed "z" while "other" is on top
+            Instruction::ZoneExit("z".into()),
+        ]);
+        mir.blocks[bb0].terminator = Some(Terminator::Goto(bb1));
+        mir.blocks
+            .add_edge(bb0, bb1, izel_mir::ControlFlow::Unconditional);
+
+        // Outer "z" still tracks p_outer; exiting it while r_outer is used after exit must error,
+        // while r_phi (cleared by empty Phi) passed to tide does not falsely trigger escape.
+        mir.blocks[bb1].instructions.extend([
+            Instruction::Call(None, "tide_spawn".into(), vec![Operand::Copy(r_phi)]),
+            Instruction::ZoneExit("other".into()),
+            Instruction::ZoneExit("z".into()),
+            Instruction::Assign(dummy, Rvalue::Use(Operand::Copy(r_outer))),
+        ]);
+        mir.blocks[bb1].terminator = Some(Terminator::Return(None));
+
+        let mut bc = BorrowChecker::new();
+        let errs = bc.check(&mir).unwrap_err();
+        assert!(
+            errs.iter().any(|e| e.contains("zone 'z'")),
+            "expected outer shadowed zone 'z' escape, got: {errs:?}"
+        );
+        assert!(
+            !errs.iter().any(|e| e.contains("tide_spawn")),
+            "empty Phi should clear ref_sources so r_phi does not trigger tide_spawn escape: {errs:?}"
         );
     }
 }
