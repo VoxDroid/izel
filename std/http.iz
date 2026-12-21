@@ -25,6 +25,9 @@ forge http_raw_tcp_write(handle: int, data: str) -> int;
 @intrinsic("net_tcp_read")
 forge http_raw_tcp_read(handle: int, max_bytes: int, timeout_ms: int) -> str;
 
+@intrinsic("net_tcp_read_hex")
+forge http_raw_tcp_read_hex(handle: int, max_bytes: int, timeout_ms: int) -> str;
+
 @intrinsic("net_tcp_close")
 forge http_raw_tcp_close(handle: int) -> int;
 
@@ -55,8 +58,24 @@ forge http_get(host: str, port: int, path: str, timeout_ms: int) -> str {
     let w2 = http_raw_tcp_write(stream, path);
     let w3 = http_raw_tcp_write(stream, " HTTP/1.1\r\nHost: ");
     let w4 = http_raw_tcp_write(stream, host);
-    let w5 = http_raw_tcp_write(stream, "\r\nUser-Agent: izel-http/0.36.0\r\nConnection: close\r\n\r\n");
+    let w5 = http_raw_tcp_write(stream, "\r\nUser-Agent: izel-http/0.38.0\r\nConnection: close\r\n\r\n");
     let resp = http_raw_tcp_read(stream, 4194304, timeout_ms);
+    let rc = http_raw_tcp_close(stream);
+    give resp;
+}
+
+// Binary-safe HTTP/1.1 GET returning lowercase hex bytes up to 4 MiB.
+forge http_get_hex(host: str, port: int, path: str, timeout_ms: int) -> str {
+    let stream = http_raw_tcp_connect_port(host, port, timeout_ms);
+    given stream < 1 {
+        give "";
+    }
+    let w1 = http_raw_tcp_write(stream, "GET ");
+    let w2 = http_raw_tcp_write(stream, path);
+    let w3 = http_raw_tcp_write(stream, " HTTP/1.1\r\nHost: ");
+    let w4 = http_raw_tcp_write(stream, host);
+    let w5 = http_raw_tcp_write(stream, "\r\nUser-Agent: izel-http/0.38.0\r\nConnection: close\r\n\r\n");
+    let resp = http_raw_tcp_read_hex(stream, 4194304, timeout_ms);
     let rc = http_raw_tcp_close(stream);
     give resp;
 }
@@ -73,7 +92,7 @@ forge http_post(host: str, port: int, path: str, content_type: str, body: str, t
     let w2 = http_raw_tcp_write(stream, path);
     let w3 = http_raw_tcp_write(stream, " HTTP/1.1\r\nHost: ");
     let w4 = http_raw_tcp_write(stream, host);
-    let w5 = http_raw_tcp_write(stream, "\r\nUser-Agent: izel-http/0.36.0\r\nContent-Type: ");
+    let w5 = http_raw_tcp_write(stream, "\r\nUser-Agent: izel-http/0.38.0\r\nContent-Type: ");
     let w6 = http_raw_tcp_write(stream, content_type);
     let w7 = http_raw_tcp_write(stream, "\r\nContent-Length: ");
     let w8 = http_raw_tcp_write(stream, len_str);
@@ -190,6 +209,7 @@ forge http_content_length(resp: str) -> int {
     given hdr_end < 0 {
         hdr_end = n
     }
+    let ~found = -1
     let ~i = 0
     while i + 15 < hdr_end {
         given i == 0 || (http_raw_byte_at(resp, i - 1) == 10) {
@@ -208,6 +228,9 @@ forge http_content_length(resp: str) -> int {
                 && http_ascii_lower(http_raw_byte_at(resp, i + 12)) == 116
                 && http_ascii_lower(http_raw_byte_at(resp, i + 13)) == 104
                 && http_raw_byte_at(resp, i + 14) == 58 {
+                given found >= 0 {
+                    give -1
+                }
                 let ~j = i + 15
                 while j < hdr_end && (http_raw_byte_at(resp, j) == 32 || http_raw_byte_at(resp, j) == 9) {
                     j += 1
@@ -217,20 +240,24 @@ forge http_content_length(resp: str) -> int {
                 while j < hdr_end {
                     let b = http_raw_byte_at(resp, j)
                     given b >= 48 && b <= 57 {
-                        val = val * 10 + (b - 48)
+                        let d = b - 48
+                        given val > 214748364 || (val == 214748364 && d > 7) {
+                            give -1
+                        }
+                        val = val * 10 + d
                         digits += 1
                         j += 1
                     } else {
                         j = hdr_end
                     }
                 }
-                given digits > 0 {
-                    give val
+                given digits == 0 {
+                    give -1
                 }
-                give -1
+                found = val
             }
         }
         i += 1
     }
-    give -1
+    give found
 }

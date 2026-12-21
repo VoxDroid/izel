@@ -1189,8 +1189,13 @@ impl Backend {
     }
 
     async fn upsert_document(&self, uri: Url, source: String) {
+        let mut docs = self.documents.write().await;
+        if docs.get(&uri).map(String::as_str) == Some(source.as_str()) {
+            return;
+        }
+        docs.insert(uri.clone(), source);
+        drop(docs);
         self.cst_cache.write().await.remove(&uri);
-        self.documents.write().await.insert(uri, source);
         *self.analysis_cache.write().await = None;
     }
 
@@ -10030,5 +10035,19 @@ alias Tup = (i32, i32);
         assert!(BUILTIN_STD_SIGNATURES
             .iter()
             .any(|(n, _)| *n == "strmap_put"));
+    }
+
+    #[tokio::test]
+    async fn upsert_document_skips_invalidation_when_unchanged() {
+        let backend = Backend::new(None);
+        let uri = Url::parse("file:///tmp/noop_upsert.iz").unwrap();
+        backend
+            .upsert_document(uri.clone(), "forge f() -> int { give 1 }".into())
+            .await;
+        let _ = backend.collect_analyzed_documents(Some(&uri)).await;
+        backend
+            .upsert_document(uri.clone(), "forge f() -> int { give 1 }".into())
+            .await;
+        assert!(backend.analysis_cache.read().await.is_some());
     }
 }

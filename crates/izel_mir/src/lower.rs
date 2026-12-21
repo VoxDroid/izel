@@ -168,12 +168,30 @@ impl MirLowerer {
         }
     }
 
+    fn stmt_span_lo(stmt: &HirStmt) -> Option<u32> {
+        match stmt {
+            HirStmt::Let { span, .. }
+            | HirStmt::Assign { span, .. }
+            | HirStmt::AssignTarget { span, .. } => Some(span.lo.0),
+            HirStmt::Expr(HirExpr::Ident(_, _, _, span)) => Some(span.lo.0),
+            HirStmt::Expr(_) => None,
+        }
+    }
+
     fn lower_block(&mut self, block: &HirBlock) -> Rvalue {
         for stmt in &block.stmts {
             if self.body.blocks[self.current_block].terminator.is_some() {
                 return Rvalue::Use(Operand::Constant(Constant::Bool(false)));
             }
+            let start_block = self.current_block;
+            let start_idx = self.body.blocks[start_block].instructions.len();
             self.lower_stmt(stmt);
+            if let Some(lo) = Self::stmt_span_lo(stmt) {
+                let end_idx = self.body.blocks[start_block].instructions.len();
+                for idx in start_idx..end_idx {
+                    self.body.instr_spans.insert((start_block, idx), lo);
+                }
+            }
         }
         if self.body.blocks[self.current_block].terminator.is_some() {
             return Rvalue::Use(Operand::Constant(Constant::Bool(false)));
@@ -2953,5 +2971,21 @@ mod tests {
         lowerer.check_contracts = true;
         let mir = lowerer.lower_forge(&forge);
         assert!(mir.blocks.node_count() > 0);
+    }
+
+    #[test]
+    fn stmt_span_lo_covers_ident_expr_stmt() {
+        let sp = Span::new(
+            izel_span::BytePos(42),
+            izel_span::BytePos(43),
+            izel_span::SourceId(0),
+        );
+        let stmt = HirStmt::Expr(HirExpr::Ident(
+            "x".into(),
+            DefId(1),
+            Type::Prim(PrimType::I64),
+            sp,
+        ));
+        assert_eq!(MirLowerer::stmt_span_lo(&stmt), Some(42));
     }
 }

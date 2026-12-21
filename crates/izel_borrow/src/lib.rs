@@ -57,17 +57,22 @@ impl BorrowChecker {
 
     fn instruction_uses_any(instr: &Instruction, aliases: &FxHashSet<Local>) -> bool {
         match instr {
-            Instruction::Assign(_, Rvalue::Use(op) | Rvalue::Unary(_, op)) => {
-                Self::operand_uses_any(op, aliases)
-            }
-            Instruction::Assign(_, Rvalue::Binary(_, l, r)) => {
-                Self::operand_uses_any(l, aliases) || Self::operand_uses_any(r, aliases)
-            }
+            Instruction::Assign(_, rvalue) => match rvalue {
+                Rvalue::Use(op) | Rvalue::Unary(_, op) => Self::operand_uses_any(op, aliases),
+                Rvalue::Binary(_, l, r) => {
+                    Self::operand_uses_any(l, aliases) || Self::operand_uses_any(r, aliases)
+                }
+                Rvalue::Ref(local, _) => aliases.contains(local),
+            },
+            Instruction::Phi(_, incoming) => incoming.iter().any(|(_, l)| aliases.contains(l)),
             Instruction::Call(_, _, args) => {
                 args.iter().any(|a| Self::operand_uses_any(a, aliases))
             }
             Instruction::Assert(op, _) => Self::operand_uses_any(op, aliases),
-            _ => false,
+            Instruction::StorageLive(_)
+            | Instruction::StorageDead(_)
+            | Instruction::ZoneEnter(_)
+            | Instruction::ZoneExit(_) => false,
         }
     }
 
@@ -2254,8 +2259,28 @@ mod tests {
             &Instruction::Assert(Operand::Copy(r), "ok".into()),
             &aliases
         ));
+        assert!(BorrowChecker::instruction_uses_any(
+            &Instruction::Assign(x, Rvalue::Ref(r, false)),
+            &aliases
+        ));
+        assert!(BorrowChecker::instruction_uses_any(
+            &Instruction::Phi(x, vec![(entry, r)]),
+            &aliases
+        ));
         assert!(!BorrowChecker::instruction_uses_any(
             &Instruction::StorageLive(r),
+            &aliases
+        ));
+        assert!(!BorrowChecker::instruction_uses_any(
+            &Instruction::StorageDead(r),
+            &aliases
+        ));
+        assert!(!BorrowChecker::instruction_uses_any(
+            &Instruction::ZoneEnter("z".into()),
+            &aliases
+        ));
+        assert!(!BorrowChecker::instruction_uses_any(
+            &Instruction::ZoneExit("z".into()),
             &aliases
         ));
         assert!(BorrowChecker::terminator_uses_any(

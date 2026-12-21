@@ -2,7 +2,7 @@
   "name": "izel-language-support",
   "displayName": "Izel Language Support",
   "description": "Syntax highlighting, language configuration, and Run/Test/REPL commands for the Izel programming language.",
-  "version": "0.37.0",
+  "version": "0.38.0",
   "publisher": "voxdroid",
   "icon": "icon.png",
   "license": "MIT",
@@ -84,16 +84,6 @@
     "configuration": {
       "title": "Izel",
       "properties": {
-        "izel.compilerPath": {
-          "type": "string",
-          "default": "izelc",
-          "description": "Path to the izelc compiler executable."
-        },
-        "izel.pmPath": {
-          "type": "string",
-          "default": "izel",
-          "description": "Path to the izel package manager executable."
-        },
         "izel.lsp.enabled": {
           "type": "boolean",
           "default": true,

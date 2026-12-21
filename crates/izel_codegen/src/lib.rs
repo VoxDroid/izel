@@ -1199,6 +1199,7 @@ pub struct MirCodegen<'ctx, 'a> {
         inkwell::debug_info::DISubprogram<'ctx>,
         u32,
         u32,
+        &'a str,
     )>,
 }
 
@@ -1226,8 +1227,9 @@ impl<'ctx, 'a> MirCodegen<'ctx, 'a> {
         subprogram: inkwell::debug_info::DISubprogram<'ctx>,
         base_line: u32,
         base_col: u32,
+        source: &'a str,
     ) -> Self {
-        self.debug_ctx = Some((dbg, subprogram, base_line, base_col));
+        self.debug_ctx = Some((dbg, subprogram, base_line, base_col, source));
         self
     }
 
@@ -1301,16 +1303,23 @@ impl<'ctx, 'a> MirCodegen<'ctx, 'a> {
                 self.builder.build_store(ptr, val).expect("LLVM IR builder");
             }
 
+            let mut last_loc = None;
             for (inst_idx, inst) in mir_bb.instructions.iter().enumerate() {
                 if matches!(inst, Instruction::Phi(_, _)) {
                     continue;
                 }
-                if let Some((dbg, subprogram, base_line, base_col)) = self.debug_ctx {
+                if let Some((dbg, subprogram, base_line, base_col, source)) = self.debug_ctx {
                     use inkwell::debug_info::AsDIScope;
+                    let (line, col) = body
+                        .instr_spans
+                        .get(&(node, inst_idx))
+                        .map(|&off| debug_info::DebugEmitter::line_col(source, off))
+                        .unwrap_or((base_line, base_col));
+                    last_loc = Some((line, col));
                     let loc = dbg.dibuilder.create_debug_location(
                         self.context,
-                        base_line + node.index() as u32,
-                        base_col + inst_idx as u32,
+                        line,
+                        col,
                         subprogram.as_debug_info_scope(),
                         None,
                     );
@@ -1319,12 +1328,13 @@ impl<'ctx, 'a> MirCodegen<'ctx, 'a> {
                 self.gen_instruction(inst, body)?;
             }
 
-            if let Some((dbg, subprogram, base_line, base_col)) = self.debug_ctx {
+            if let Some((dbg, subprogram, base_line, base_col, _source)) = self.debug_ctx {
                 use inkwell::debug_info::AsDIScope;
+                let (line, col) = last_loc.unwrap_or((base_line, base_col));
                 let loc = dbg.dibuilder.create_debug_location(
                     self.context,
-                    base_line + node.index() as u32,
-                    base_col + mir_bb.instructions.len() as u32,
+                    line,
+                    col,
                     subprogram.as_debug_info_scope(),
                     None,
                 );
@@ -2683,8 +2693,21 @@ impl<'ctx, 'a> Codegen<'ctx, 'a> {
             match item {
                 HirItem::Shape(s) => {
                     out.insert(s.name.clone());
-                    for (idx, field) in s.fields.iter().enumerate() {
-                        out_fields.entry(field.clone()).or_insert(idx);
+                    if !s.field_types.is_empty() {
+                        for (idx, (field, _ty)) in s.field_types.iter().enumerate() {
+                            out_fields.entry(field.clone()).or_insert(idx);
+                        }
+                    } else {
+                        for (idx, field) in s.fields.iter().enumerate() {
+                            out_fields.entry(field.clone()).or_insert(idx);
+                        }
+                    }
+                }
+                HirItem::Scroll(sc) => {
+                    for (tag, variant) in sc.variants.iter().enumerate() {
+                        out_fields
+                            .entry(format!("{}::{}", sc.name, variant.name))
+                            .or_insert(tag);
                     }
                 }
                 HirItem::Ward(w) => {
@@ -2815,7 +2838,8 @@ impl<'ctx, 'a> Codegen<'ctx, 'a> {
                 .with_shape_field_indices(self.shape_field_indices.clone());
             if let (Some(ref dbg), Some((subprogram, line, col))) = (&self.debug_emitter, debug_ctx)
             {
-                mir_codegen = mir_codegen.with_debug_context(dbg, subprogram, line, col);
+                mir_codegen =
+                    mir_codegen.with_debug_context(dbg, subprogram, line, col, self.source);
             }
             mir_codegen.gen_mir_body(function, body)?;
 
@@ -15447,5 +15471,42 @@ mod tests {
         mir_map.insert(DefId(9911), body);
         cg.gen_module(&HirModule { items: vec![f] }, &mir_map)
             .unwrap();
+    }
+
+    #[test]
+    fn collect_shapes_from_items_indexes_scroll_variants_and_field_types() {
+        let mut shapes = HashSet::new();
+        let mut fields = HashMap::new();
+        let span = izel_span::Span::dummy();
+        let items = vec![
+            izel_hir::HirItem::Shape(izel_hir::HirShape {
+                name: "Pt".into(),
+                def_id: izel_resolve::DefId(1),
+                fields: vec!["x".into()],
+                field_types: vec![("x".into(), Type::Prim(PrimType::I32))],
+                span,
+            }),
+            izel_hir::HirItem::Shape(izel_hir::HirShape {
+                name: "LegacyPt".into(),
+                def_id: izel_resolve::DefId(3),
+                fields: vec!["y".into()],
+                field_types: vec![],
+                span,
+            }),
+            izel_hir::HirItem::Scroll(izel_hir::HirScroll {
+                name: "Color".into(),
+                def_id: izel_resolve::DefId(2),
+                variants: vec![izel_hir::HirVariant {
+                    name: "Red".into(),
+                    fields: vec![],
+                    span,
+                }],
+                span,
+            }),
+        ];
+        Codegen::collect_shapes_from_items(&items, &mut shapes, &mut fields);
+        assert!(shapes.contains("Pt"));
+        assert_eq!(fields.get("x"), Some(&0));
+        assert_eq!(fields.get("Color::Red"), Some(&0));
     }
 }

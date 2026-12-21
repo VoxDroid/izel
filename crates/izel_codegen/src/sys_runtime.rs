@@ -583,18 +583,28 @@ fn read_tcp_raw_bytes(handle: i32, max_bytes: i32, timeout_ms: i32) -> Option<Ve
         None
     });
     let cap = (max_bytes as usize).min(MAX_IO_BYTES);
-    let mut buf = vec![0u8; cap];
-    match stream.read(&mut buf) {
-        Ok(n) => {
-            set_io_last_status(0);
-            buf.truncate(n);
-            Some(buf)
+    let mut out = Vec::new();
+    let mut chunk = vec![0u8; cap.min(8192)];
+    loop {
+        let remaining = cap - out.len();
+        if remaining == 0 {
+            break;
         }
-        Err(err) => {
-            set_io_last_status(io_status_from_error(&err));
-            None
+        let to_read = remaining.min(chunk.len());
+        match stream.read(&mut chunk[..to_read]) {
+            Ok(0) => break,
+            Ok(n) => out.extend_from_slice(&chunk[..n]),
+            Err(err) => {
+                if !out.is_empty() {
+                    break;
+                }
+                set_io_last_status(io_status_from_error(&err));
+                return None;
+            }
         }
     }
+    set_io_last_status(0);
+    Some(out)
 }
 
 pub extern "C" fn izel_net_tcp_read(handle: i32, max_bytes: i32, timeout_ms: i32) -> *mut c_char {
@@ -1979,5 +1989,76 @@ mod v0292_sys_runtime_tests {
         let _ = izel_net_tcp_close(accepted);
         let _ = izel_net_tcp_close(listener);
         client.join().unwrap();
+    }
+
+    #[test]
+    fn test_tcp_read_cap_and_partial_timeout() {
+        use std::io::Write;
+        use std::net::TcpListener;
+        // 1. Cap reached (remaining == 0): server sends 4 bytes, client caps at 2
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let addr = listener.local_addr().unwrap();
+        let srv = std::thread::spawn(move || {
+            let (mut s, _) = listener.accept().unwrap();
+            let _ = s.write_all(b"ABCD");
+        });
+        let c_addr = std::ffi::CString::new(addr.to_string()).unwrap();
+        let h = izel_net_tcp_connect(c_addr.as_ptr(), 1000);
+        assert!(h > 0);
+        extern "C" {
+            fn free(ptr: *mut std::ffi::c_void);
+        }
+        let ptr = izel_net_tcp_read(h, 2, 1000);
+        let got = unsafe { std::ffi::CStr::from_ptr(ptr) }
+            .to_string_lossy()
+            .into_owned();
+        unsafe { free(ptr.cast()) };
+        assert_eq!(got, "AB");
+        let _ = izel_net_tcp_close(h);
+        let _ = srv.join();
+
+        // 2. Partial read then timeout (WouldBlock/TimedOut with !out.is_empty())
+        let listener2 = TcpListener::bind("127.0.0.1:0").unwrap();
+        let addr2 = listener2.local_addr().unwrap();
+        let (tx, rx) = std::sync::mpsc::channel::<()>();
+        let srv2 = std::thread::spawn(move || {
+            let (mut s, _) = listener2.accept().unwrap();
+            let _ = s.write_all(b"HI");
+            let _ = s.flush();
+            let _ = rx.recv_timeout(std::time::Duration::from_secs(2));
+        });
+        let c_addr2 = std::ffi::CString::new(addr2.to_string()).unwrap();
+        let h2 = izel_net_tcp_connect(c_addr2.as_ptr(), 1000);
+        assert!(h2 > 0);
+        let ptr2 = izel_net_tcp_read(h2, 16, 100);
+        let got2 = unsafe { std::ffi::CStr::from_ptr(ptr2) }
+            .to_string_lossy()
+            .into_owned();
+        unsafe { free(ptr2.cast()) };
+        assert_eq!(got2, "HI");
+        let _ = tx.send(());
+        let _ = izel_net_tcp_close(h2);
+        let _ = srv2.join();
+
+        // 3. Empty timeout (out.is_empty() -> error status & None -> "")
+        let listener3 = TcpListener::bind("127.0.0.1:0").unwrap();
+        let addr3 = listener3.local_addr().unwrap();
+        let (tx3, rx3) = std::sync::mpsc::channel::<()>();
+        let srv3 = std::thread::spawn(move || {
+            let (_s, _) = listener3.accept().unwrap();
+            let _ = rx3.recv_timeout(std::time::Duration::from_secs(2));
+        });
+        let c_addr3 = std::ffi::CString::new(addr3.to_string()).unwrap();
+        let h3 = izel_net_tcp_connect(c_addr3.as_ptr(), 1000);
+        assert!(h3 > 0);
+        let ptr3 = izel_net_tcp_read(h3, 16, 25);
+        let got3 = unsafe { std::ffi::CStr::from_ptr(ptr3) }
+            .to_string_lossy()
+            .into_owned();
+        unsafe { free(ptr3.cast()) };
+        assert_eq!(got3, "");
+        let _ = tx3.send(());
+        let _ = izel_net_tcp_close(h3);
+        let _ = srv3.join();
     }
 }

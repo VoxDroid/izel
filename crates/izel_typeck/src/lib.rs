@@ -438,6 +438,23 @@ impl TypeChecker {
                     )));
             }
         }
+        if let Some(enc_param) = encode.params.first() {
+            let enc_in = self.lower_ast_type(&enc_param.ty);
+            let dec_ret_raw = self.lower_ast_type(&decode.ret_type);
+            let dec_ret = match dec_ret_raw {
+                Type::Cascade(inner) | Type::Optional(inner) => *inner,
+                other => other,
+            };
+            let skip = matches!(enc_in, Type::Error | Type::Param(_))
+                || matches!(dec_ret, Type::Error | Type::Param(_));
+            if !skip && !self.unify(&dec_ret, &enc_in) {
+                self.diagnostics
+                    .push(izel_diagnostics::Diagnostic::error().with_message(format!(
+                        "dual '{}' decode return type does not match encode parameter type",
+                        d.name
+                    )));
+            }
+        }
     }
 
     fn validate_shape_derives(&mut self, shape: &ast::Shape) {
@@ -2054,7 +2071,8 @@ impl TypeChecker {
             (Type::Optional(o), t) => self.unify(o, t),
             (Type::Cascade(c), t) => self.unify(c, t),
 
-            // Explicit `raw` witness (which itself requires proof/raw mode to construct) satisfies BuiltinWitness<T>
+            // Explicit `raw` witness satisfies BuiltinWitness<K, T> per spec 06-witnesses.md
+            // (distinct BuiltinWitness kinds still do not unify with each other).
             (Type::BuiltinWitness(_, inner), Type::Witness(w))
             | (Type::Witness(w), Type::BuiltinWitness(_, inner)) => self.unify(inner, w),
 
@@ -8578,11 +8596,15 @@ mod tests {
         );
         assert_eq!(tc.infer_expr(&lhs_lit_var), Type::Prim(PrimType::I32));
 
-        // Explicit `raw` witness unifies with BuiltinWitness<T>, and `.value()` returns T
+        // Explicit `raw` witness unifies with BuiltinWitness<T> per spec 06-witnesses.md,
+        // while distinct BuiltinWitness kinds (e.g. NonZero vs Sorted) remain disjoint.
         let nz = Type::BuiltinWitness(BuiltinWitness::NonZero, Box::new(Type::Prim(PrimType::I32)));
+        let sorted =
+            Type::BuiltinWitness(BuiltinWitness::Sorted, Box::new(Type::Prim(PrimType::I32)));
         let raw_w = Type::Witness(Box::new(Type::Prim(PrimType::I32)));
         assert!(tc.unify(&nz, &raw_w));
         assert!(tc.unify(&raw_w, &nz));
+        assert!(!tc.unify(&nz, &sorted));
 
         tc.define("nz".to_string(), nz);
         let val_call = ast::Expr::Call(
@@ -9857,5 +9879,127 @@ forge main() -> i32 {
             });
         }
         assert!(tc_dual_ok.diagnostics.is_empty());
+
+        // Reverse dual symmetry check: encode(i32) -> str, decode(str) -> bool! (mismatch)
+        let mut tc_rev = TypeChecker::new();
+        let mut e_rev = mk_forge_decl("encode");
+        e_rev.params = vec![ast::Param {
+            name: "v".to_string(),
+            ty: ast::Type::Prim("i32".to_string()),
+            default_value: None,
+            is_variadic: false,
+            span,
+        }];
+        e_rev.ret_type = ast::Type::Prim("str".to_string());
+        e_rev.body = Some(ast::Block {
+            stmts: vec![],
+            expr: None,
+            span,
+        });
+        let mut d_rev = mk_forge_decl("decode");
+        d_rev.params = vec![ast::Param {
+            name: "raw".to_string(),
+            ty: ast::Type::Prim("str".to_string()),
+            default_value: None,
+            is_variadic: false,
+            span,
+        }];
+        d_rev.ret_type = ast::Type::Cascade(Box::new(ast::Type::Prim("bool".to_string())));
+        d_rev.body = Some(ast::Block {
+            stmts: vec![],
+            expr: None,
+            span,
+        });
+        tc_rev.verify_dual(&ast::Dual {
+            name: "RevMismatch".to_string(),
+            visibility: ast::Visibility::Open,
+            generic_params: vec![],
+            items: vec![ast::Item::Forge(e_rev), ast::Item::Forge(d_rev)],
+            attributes: vec![],
+            span,
+        });
+        assert!(tc_rev.diagnostics.iter().any(|d| d
+            .message
+            .contains("decode return type does not match encode parameter type")));
+
+        // Reverse dual symmetry check with non-Cascade/non-Optional decode return type
+        let mut tc_plain = TypeChecker::new();
+        let mut d_plain = mk_forge_decl("decode");
+        d_plain.params = vec![ast::Param {
+            name: "raw".to_string(),
+            ty: ast::Type::Prim("str".to_string()),
+            default_value: None,
+            is_variadic: false,
+            span,
+        }];
+        d_plain.ret_type = ast::Type::Prim("i32".to_string());
+        d_plain.body = Some(ast::Block {
+            stmts: vec![],
+            expr: None,
+            span,
+        });
+        let mut e_plain = mk_forge_decl("encode");
+        e_plain.params = vec![ast::Param {
+            name: "v".to_string(),
+            ty: ast::Type::Prim("i32".to_string()),
+            default_value: None,
+            is_variadic: false,
+            span,
+        }];
+        e_plain.ret_type = ast::Type::Prim("str".to_string());
+        e_plain.body = Some(ast::Block {
+            stmts: vec![],
+            expr: None,
+            span,
+        });
+        tc_plain.verify_dual(&ast::Dual {
+            name: "PlainMatch".to_string(),
+            visibility: ast::Visibility::Open,
+            generic_params: vec![],
+            items: vec![ast::Item::Forge(e_plain), ast::Item::Forge(d_plain)],
+            attributes: vec![],
+            span,
+        });
+        assert!(tc_plain.diagnostics.is_empty());
+
+        // Reverse dual symmetry check with Optional decode return type
+        let mut tc_opt = TypeChecker::new();
+        let mut d_opt = mk_forge_decl("decode");
+        d_opt.params = vec![ast::Param {
+            name: "raw".to_string(),
+            ty: ast::Type::Prim("str".to_string()),
+            default_value: None,
+            is_variadic: false,
+            span,
+        }];
+        d_opt.ret_type = ast::Type::Optional(Box::new(ast::Type::Prim("i32".to_string())));
+        d_opt.body = Some(ast::Block {
+            stmts: vec![],
+            expr: None,
+            span,
+        });
+        let mut e_opt = mk_forge_decl("encode");
+        e_opt.params = vec![ast::Param {
+            name: "v".to_string(),
+            ty: ast::Type::Prim("i32".to_string()),
+            default_value: None,
+            is_variadic: false,
+            span,
+        }];
+        e_opt.ret_type = ast::Type::Prim("str".to_string());
+        e_opt.body = Some(ast::Block {
+            stmts: vec![],
+            expr: None,
+            span,
+        });
+        tc_opt.verify_dual(&ast::Dual {
+            name: "OptMatch".to_string(),
+            visibility: ast::Visibility::Open,
+            generic_params: vec![],
+            items: vec![ast::Item::Forge(e_opt), ast::Item::Forge(d_opt)],
+            attributes: vec![],
+            span,
+        });
+        assert!(tc_opt.diagnostics.is_empty());
     }
 }

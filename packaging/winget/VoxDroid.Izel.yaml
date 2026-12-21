@@ -1,0 +1,20 @@
+PackageIdentifier: VoxDroid.Izel
+PackageVersion: 0.38.0
+PackageLocale: en-US
+Publisher: VoxDroid
+PackageName: Izel
+License: MIT
+ShortDescription: Izel — A unique, multi-paradigm systems programming language
+PackageUrl: https://github.com/VoxDroid/izel
+InstallerType: zip
+NestedInstallerType: portable
+NestedInstallerFiles:
+  - RelativeFilePath: bin\izelc.exe
+    PortableCommandAlias: izelc
+  - RelativeFilePath: bin\izel.exe
+    PortableCommandAlias: izel
+Installers:
+  - Architecture: x64
+    InstallerUrl: https://github.com/VoxDroid/izel/releases/download/v0.38.0/izel-v0.38.0-windows-x86_64.zip
+ManifestType: singleton
+ManifestVersion: 1.6.0

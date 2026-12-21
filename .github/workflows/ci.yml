@@ -13,7 +13,7 @@ env:
   CARGO_TERM_COLOR: always
   FORCE_JAVASCRIPT_ACTIONS_TO_NODE24: true
   LLVM_SYS_170_PREFIX: /usr/lib/llvm-17
-  IZEL_MIN_COVERAGE: 95
+  IZEL_MIN_COVERAGE: 99
 
 jobs:
   lint-and-test:
@@ -144,14 +144,15 @@ jobs:
           print(f"Regions:   {r['covered']}/{r['count']} ({r['percent']:.2f}%) | missed: {r['count'] - r['covered']}")
           print(f"Functions: {f['covered']}/{f['count']} ({f['percent']:.2f}%) | missed: {f['count'] - f['covered']}")
           files = data["files"]
-          by_b = sorted(files, key=lambda x: -(x["summary"]["branches"]["count"] - x["summary"]["branches"]["covered"]))
+          by_b = sorted(files, key=lambda x: -((x["summary"]["branches"]["count"] - x["summary"]["branches"]["covered"]) + (x["summary"]["lines"]["count"] - x["summary"]["lines"]["covered"])))
           print("\nTop 25 files by missed branches:")
           for item in by_b[:25]:
               sb = item["summary"]["branches"]
               sl = item["summary"]["lines"]
               mb = sb["count"] - sb["covered"]
               ml = sl["count"] - sl["covered"]
-              if mb == 0 and ml == 0:
+              mr = item["summary"]["regions"]["count"] - item["summary"]["regions"]["covered"]
+              if mb == 0 and ml == 0 and mr == 0:
                   continue
               name = item["filename"].split("/izel/izel/")[-1]
               print(f"  {mb:4d} missed branches ({sb['percent']:6.2f}%) | {ml:3d} missed lines ({sl['percent']:6.2f}%)  {name}")

@@ -103,15 +103,24 @@ fn is_unsafe_cache_segment(s: &str) -> bool {
         || s.chars().any(|c| c.is_control())
 }
 
-fn resolve_cached_git_dir(cache_dir: Option<&Path>, name: &str, version: &str) -> Option<PathBuf> {
+fn resolve_cached_git_dir(
+    cache_dir: Option<&Path>,
+    name: &str,
+    source: &str,
+    version: &str,
+) -> Option<PathBuf> {
     let dir = cache_dir?;
     if is_unsafe_cache_segment(name) || is_unsafe_cache_segment(version) {
         return None;
     }
+    let canonical = crate::resolve::git_cache_dir_for_source(dir, name, source);
+    if canonical.is_dir() {
+        return Some(canonical);
+    }
     let safe_ver = version.replace([':', '='], "-");
-    let path = dir.join("git").join(format!("{}-{}", name, safe_ver));
-    if path.is_dir() {
-        Some(path)
+    let legacy = dir.join("git").join(format!("{}-{}", name, safe_ver));
+    if legacy.is_dir() {
+        Some(legacy)
     } else {
         None
     }
@@ -331,7 +340,7 @@ pub fn generate_lockfile_from_manifest(
             Dependency::Git(spec) => {
                 let source = spec.canonical_source();
                 let version = git_dep_version(spec);
-                let git_dir = resolve_cached_git_dir(cache_dir, dep_name, &version);
+                let git_dir = resolve_cached_git_dir(cache_dir, dep_name, &source, &version);
                 let checksum =
                     compute_git_sha256_with_dir(dep_name, &version, &source, git_dir.as_deref())?;
                 packages.push(LockedPackage {
@@ -531,7 +540,7 @@ pub fn verify_project_lockfile_with_manifest(
                 };
                 sha256_directory(&target_dir)?
             } else if source.starts_with("git+") {
-                let git_dir = resolve_cached_git_dir(cache_dir, &pkg.name, &pkg.version);
+                let git_dir = resolve_cached_git_dir(cache_dir, &pkg.name, source, &pkg.version);
                 compute_git_sha256_with_dir(&pkg.name, &pkg.version, source, git_dir.as_deref())?
             } else {
                 let archive = resolve_cached_archive(cache_dir, &pkg.name, &pkg.version);
@@ -1549,9 +1558,27 @@ izel_http = { git = "https://github.com/VoxDroid/izel-http.git", tag = "v0.2.0" 
         assert!(verify_project_lockfile(&proj, Some(&cache), true).is_err());
 
         // Exercise invalid name/version rejection and non-dir fallback in resolve_cached_git_dir
-        assert!(super::resolve_cached_git_dir(Some(&cache), "../bad", "1.0").is_none());
-        assert!(super::resolve_cached_git_dir(Some(&cache), "depg", "../bad").is_none());
-        assert!(super::resolve_cached_git_dir(Some(&cache), "depg", "nonexistent").is_none());
+        assert!(super::resolve_cached_git_dir(
+            Some(&cache),
+            "../bad",
+            "git+https://example.com/a.git",
+            "1.0"
+        )
+        .is_none());
+        assert!(super::resolve_cached_git_dir(
+            Some(&cache),
+            "depg",
+            "git+https://example.com/a.git",
+            "../bad"
+        )
+        .is_none());
+        assert!(super::resolve_cached_git_dir(
+            Some(&cache),
+            "depg",
+            "git+https://example.com/a.git",
+            "nonexistent"
+        )
+        .is_none());
         assert_eq!(
             super::compute_git_sha256_with_dir(
                 "depg",
@@ -1575,5 +1602,28 @@ izel_http = { git = "https://github.com/VoxDroid/izel-http.git", tag = "v0.2.0" 
         }
 
         let _ = fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn resolve_cached_git_dir_prefers_canonical_hash_checkout() {
+        let cache =
+            std::env::temp_dir().join(format!("izel_lock_canon_git_{}", std::process::id()));
+        let _ = fs::remove_dir_all(&cache);
+        let canon = crate::resolve::git_cache_dir_for_source(
+            &cache,
+            "depg",
+            "git+https://example.com/a.git",
+        );
+        fs::create_dir_all(&canon).unwrap();
+        assert_eq!(
+            super::resolve_cached_git_dir(
+                Some(&cache),
+                "depg",
+                "git+https://example.com/a.git",
+                "rev=123",
+            ),
+            Some(canon)
+        );
+        let _ = fs::remove_dir_all(&cache);
     }
 }
