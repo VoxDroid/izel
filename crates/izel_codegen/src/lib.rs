@@ -8067,15 +8067,16 @@ impl<'ctx, 'a> Codegen<'ctx, 'a> {
             let sample_res: std::result::Result<Vec<u64>, String> = unsafe {
                 macro_rules! measure_fn {
                     ($fty:ty) => {
-                        match execution_engine.get_function::<$fty>(&sym) {
-                            Ok(f) => {
+                        match execution_engine.get_function_address(&sym) {
+                            Ok(addr) => {
+                                let f: $fty = std::mem::transmute(addr);
                                 for _ in 0..warmup {
-                                    std::hint::black_box(f.call());
+                                    std::hint::black_box(f());
                                 }
                                 let mut samples = Vec::with_capacity(iters);
                                 for _ in 0..iters {
                                     let t0 = std::time::Instant::now();
-                                    std::hint::black_box(f.call());
+                                    std::hint::black_box(f());
                                     let dt = t0.elapsed().as_nanos().min(u64::MAX as u128) as u64;
                                     samples.push(dt);
                                 }
