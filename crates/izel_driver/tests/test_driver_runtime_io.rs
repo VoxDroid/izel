@@ -2245,3 +2245,66 @@ forge main() -> int {
         "missing STD_HTTP_LOOPBACK_OK in stdout: {stdout}"
     );
 }
+
+#[test]
+fn runtime_std_collections_v033_growable_vec_and_strmap() {
+    let src = r#"
+draw std/collections
+
+forge main() -> int {
+    let ~v = vec_new(2)
+    v = vec_push_grow(v, 10)
+    v = vec_push_grow(v, 20)
+    v = vec_push_grow(v, 30)
+    v = vec_push_grow(v, 40)
+    v = vec_push_grow(v, 50)
+    let vlen = vec_len(v)
+    let vcap = vec_cap(v)
+    let vsum = vec_get(v, 0) + vec_get(v, 4)
+    vec_free(v)
+
+    let m = strmap_new(8)
+    let _p1 = strmap_put(m, "alpha", 11)
+    let _p2 = strmap_put(m, "beta", 22)
+    let _p3 = strmap_put(m, "alpha", 33)
+    let has_b = strmap_contains(m, "beta")
+    let a = strmap_get_or(m, "alpha", -1)
+    let b = strmap_get_or(m, "beta", -1)
+    let _rm = strmap_remove(m, "beta")
+    let mlen = strmap_len(m)
+    strmap_free(m)
+
+    given vlen == 5 && vcap >= 8 && vsum == 60 && has_b && a == 33 && b == 22 && mlen == 1 {
+        give 0
+    }
+    give 1
+}
+"#;
+    let dir = std::env::temp_dir().join(format!(
+        "izel_v033_coll_{}",
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos()
+    ));
+    std::fs::create_dir_all(&dir).unwrap();
+    let file = dir.join("coll_v033.iz");
+    std::fs::write(&file, src).unwrap();
+
+    let out = std::process::Command::new(env!("CARGO_BIN_EXE_izelc"))
+        .arg(&file)
+        .arg("--run")
+        .env(
+            "IZEL_STD_PATH",
+            std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../std"),
+        )
+        .output()
+        .unwrap();
+    let _ = std::fs::remove_dir_all(&dir);
+    assert!(
+        out.status.success(),
+        "coll_v033 failed: stdout={} stderr={}",
+        String::from_utf8_lossy(&out.stdout),
+        String::from_utf8_lossy(&out.stderr)
+    );
+}

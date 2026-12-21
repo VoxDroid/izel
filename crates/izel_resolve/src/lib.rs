@@ -154,7 +154,13 @@ impl Resolver {
             let env_std = std::env::var("IZEL_STD_PATH").ok();
             resolve_std_module_path(base, stripped, env_std.as_deref())
         } else {
-            base.join(format!("{}.iz", name))
+            let local = base.join(format!("{}.iz", name));
+            if local.exists() {
+                local
+            } else {
+                let env_deps = std::env::var("IZEL_DEP_PATHS").ok();
+                resolve_dep_module_path(name, env_deps.as_deref()).unwrap_or(local)
+            }
         };
 
         if !file_path.exists() {
@@ -665,6 +671,38 @@ impl Resolver {
             }
         }
     }
+}
+
+/// Resolves a dependency module from `IZEL_DEP_PATHS` (`name=dir;name2=dir2`).
+/// Supports `draw dep` (resolving `<dir>/src/lib.iz`) and `draw dep/sub`
+/// (resolving `<dir>/src/sub.iz` or `<dir>/sub.iz`).
+pub fn resolve_dep_module_path(
+    name: &str,
+    dep_paths_env: Option<&str>,
+) -> Option<std::path::PathBuf> {
+    let raw = dep_paths_env?;
+    let (pkg, sub) = match name.split_once('/') {
+        Some((p, s)) => (p, Some(s)),
+        None => (name, None),
+    };
+    for entry in raw.split(';') {
+        if let Some((dep_name, dep_dir)) = entry.split_once('=') {
+            if dep_name.trim() == pkg {
+                let root = std::path::PathBuf::from(dep_dir.trim());
+                let candidates = match sub {
+                    Some(rest) => vec![
+                        root.join("src").join(format!("{}.iz", rest)),
+                        root.join(format!("{}.iz", rest)),
+                    ],
+                    None => vec![root.join("src/lib.iz"), root.join("lib.iz")],
+                };
+                if let Some(found) = candidates.into_iter().find(|p| p.exists()) {
+                    return Some(found);
+                }
+            }
+        }
+    }
+    None
 }
 
 /// Resolves a `std/<module>` source path by checking `IZEL_STD_PATH` (if provided),

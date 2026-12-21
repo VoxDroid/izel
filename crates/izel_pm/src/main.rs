@@ -955,19 +955,88 @@ fn discover_izelc_candidates() -> Vec<String> {
     discover_izelc_candidates_with(explicit.as_deref(), current_exe.as_deref())
 }
 
+fn collect_izel_dep_paths(cwd: &Path) -> Option<String> {
+    let manifest_path = cwd.join("Izel.toml");
+    let raw = fs::read_to_string(&manifest_path).ok()?;
+    let manifest = izel_pm::manifest::parse_manifest(&raw).ok()?;
+    let mut entries = Vec::new();
+    for (name, dep) in manifest.dependencies {
+        if let izel_pm::Dependency::Path(rel) = dep {
+            let resolved = cwd.join(rel);
+            entries.push(format!("{}={}", name, resolved.display()));
+        }
+    }
+    if entries.is_empty() {
+        None
+    } else {
+        entries.sort();
+        Some(entries.join(";"))
+    }
+}
+
+fn tree_izel_project(cwd: &Path) -> Result<(), String> {
+    let raw = fs::read_to_string(cwd.join("Izel.toml"))
+        .map_err(|e| format!("failed to read Izel.toml: {}", e))?;
+    let manifest = izel_pm::manifest::parse_manifest(&raw)?;
+    println!("{} v{}", manifest.package.name, manifest.package.version);
+    let mut deps: Vec<_> = manifest.dependencies.into_iter().collect();
+    deps.sort_by(|a, b| a.0.cmp(&b.0));
+    for (name, dep) in deps {
+        match dep {
+            izel_pm::Dependency::Path(p) => println!("├── {} (path: {})", name, p),
+            izel_pm::Dependency::Git(g) => {
+                println!("├── {} ({})", name, g.canonical_source())
+            }
+            izel_pm::Dependency::Version(v) => println!("├── {} {}", name, v),
+        }
+    }
+    Ok(())
+}
+
+fn audit_izel_project(cwd: &Path) -> Result<(), String> {
+    let raw = fs::read_to_string(cwd.join("Izel.toml"))
+        .map_err(|e| format!("failed to read Izel.toml: {}", e))?;
+    let manifest = izel_pm::manifest::parse_manifest(&raw)?;
+    if cwd.join("Izel.lock").exists() {
+        izel_pm::lockfile::verify_project_lockfile(cwd, None, true)?;
+    }
+    let mut findings = Vec::new();
+    let mut deps: Vec<_> = manifest.dependencies.into_iter().collect();
+    deps.sort_by(|a, b| a.0.cmp(&b.0));
+    for (name, dep) in deps {
+        match dep {
+            izel_pm::Dependency::Version(v) if v.trim() == "*" => {
+                findings.push(format!("unpinned wildcard version for '{}'", name));
+            }
+            izel_pm::Dependency::Git(g) if g.rev.is_none() => {
+                findings.push(format!("unpinned git dependency '{}' without rev", name));
+            }
+            _ => {}
+        }
+    }
+    if !findings.is_empty() {
+        return Err(format!("audit findings: {}", findings.join("; ")));
+    }
+    Ok(())
+}
+
 fn run_izelc(args: &[String]) -> Result<(), String> {
     if is_dry_run() {
         println!("DRY-RUN: izelc {}", args.join(" "));
         return Ok(());
     }
 
+    let dep_paths = collect_izel_dep_paths(&env::current_dir().unwrap_or_default());
     for candidate in discover_izelc_candidates() {
-        let status = ProcessCommand::new(&candidate)
-            .args(args)
+        let mut cmd = ProcessCommand::new(&candidate);
+        cmd.args(args)
             .stdin(Stdio::inherit())
             .stdout(Stdio::inherit())
-            .stderr(Stdio::inherit())
-            .status();
+            .stderr(Stdio::inherit());
+        if let Some(ref paths) = dep_paths {
+            cmd.env("IZEL_DEP_PATHS", paths);
+        }
+        let status = cmd.status();
 
         match status {
             Ok(status) => {
@@ -1483,7 +1552,11 @@ fn execute_command(command: Command) -> Result<(), String> {
                     run_cargo(&args)?;
                 }
                 ProjectLayout::Izel => {
-                    izel_pm::lockfile::verify_project_lockfile(Path::new("."), None, locked)?;
+                    izel_pm::lockfile::verify_project_lockfile(
+                        Path::new("."),
+                        None,
+                        locked || frozen,
+                    )?;
                     build_izel_project(release, target, false, incremental)?;
                 }
                 ProjectLayout::Unknown => {
@@ -1556,7 +1629,7 @@ fn execute_command(command: Command) -> Result<(), String> {
         }
         Command::Check { locked, frozen } => {
             if detect_project_layout() == ProjectLayout::Izel {
-                check_izel_project(locked)?;
+                check_izel_project(locked || frozen)?;
             } else {
                 let mut args = vec!["check".to_string()];
                 if frozen {
@@ -1645,12 +1718,18 @@ fn execute_command(command: Command) -> Result<(), String> {
             Ok(())
         }
         Command::Tree => {
-            run_cargo(&["tree".to_string()])?;
+            if detect_project_layout() == ProjectLayout::Izel {
+                tree_izel_project(&env::current_dir().unwrap_or_default())?;
+            } else {
+                run_cargo(&["tree".to_string()])?;
+            }
             println!("Dependency tree finished.");
             Ok(())
         }
         Command::Audit => {
-            if run_external("cargo", &["audit".to_string()]).is_err() {
+            if detect_project_layout() == ProjectLayout::Izel {
+                audit_izel_project(&env::current_dir().unwrap_or_default())?;
+            } else if run_external("cargo", &["audit".to_string()]).is_err() {
                 return Err("cargo-audit is not installed. Install with `cargo install cargo-audit --locked`".to_string());
             }
             println!("Audit finished.");
@@ -3295,5 +3374,70 @@ exit 1
             }
         }
         let _ = fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn test_v033_dep_paths_tree_and_audit() {
+        let root = std::env::temp_dir().join(format!(
+            "izel_v033_pm_unit_{}",
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        std::fs::create_dir_all(root.join("dep_a/src")).unwrap();
+        std::fs::write(
+            root.join("dep_a/Izel.toml"),
+            "[package]\nname = \"dep_a\"\nversion = \"0.1.0\"\n",
+        )
+        .unwrap();
+        std::fs::write(
+            root.join("dep_a/src/lib.iz"),
+            "open forge f() -> int { give 1 }\n",
+        )
+        .unwrap();
+
+        // Missing manifest paths
+        assert!(super::collect_izel_dep_paths(&root).is_none());
+        assert!(super::tree_izel_project(&root).is_err());
+        assert!(super::audit_izel_project(&root).is_err());
+
+        // Manifest without path deps
+        std::fs::write(
+            root.join("Izel.toml"),
+            "[package]\nname = \"app\"\nversion = \"0.1.0\"\n[dependencies]\nreg = \"1.0.0\"\n",
+        )
+        .unwrap();
+        assert!(super::collect_izel_dep_paths(&root).is_none());
+        assert!(super::tree_izel_project(&root).is_ok());
+        assert!(super::audit_izel_project(&root).is_ok());
+
+        // Manifest with path + git + registry deps and unpinned audit findings
+        std::fs::write(
+            root.join("Izel.toml"),
+            "[package]\nname = \"app\"\nversion = \"0.1.0\"\n[dependencies]\ndep_a = { path = \"dep_a\" }\nwild = \"*\"\nrepo = { git = \"https://example.com/r.git\" }\nreg = \"1.2.3\"\n",
+        )
+        .unwrap();
+        let dep_paths = super::collect_izel_dep_paths(&root).expect("path dep expected");
+        assert!(dep_paths.contains("dep_a="));
+        assert!(super::tree_izel_project(&root).is_ok());
+        let err = super::audit_izel_project(&root).unwrap_err();
+        assert!(err.contains("wildcard") && err.contains("without rev"));
+
+        // Clean manifest with Izel.lock
+        std::fs::write(
+            root.join("Izel.toml"),
+            "[package]\nname = \"app\"\nversion = \"0.1.0\"\n[dependencies]\ndep_a = { path = \"dep_a\" }\n",
+        )
+        .unwrap();
+        let lock = izel_pm::lockfile::generate_lockfile(&root, None).unwrap();
+        std::fs::write(
+            root.join("Izel.lock"),
+            izel_pm::lockfile::render_lockfile(&lock),
+        )
+        .unwrap();
+        assert!(super::audit_izel_project(&root).is_ok());
+
+        let _ = std::fs::remove_dir_all(&root);
     }
 }
