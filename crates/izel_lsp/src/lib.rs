@@ -10036,4 +10036,18 @@ alias Tup = (i32, i32);
             .iter()
             .any(|(n, _)| *n == "strmap_put"));
     }
+
+    #[tokio::test]
+    async fn upsert_document_skips_invalidation_when_unchanged() {
+        let backend = Backend::new(None);
+        let uri = Url::parse("file:///tmp/noop_upsert.iz").unwrap();
+        backend
+            .upsert_document(uri.clone(), "forge f() -> int { give 1 }".into())
+            .await;
+        let _ = backend.collect_analyzed_documents(Some(&uri)).await;
+        backend
+            .upsert_document(uri.clone(), "forge f() -> int { give 1 }".into())
+            .await;
+        assert!(backend.analysis_cache.read().await.is_some());
+    }
 }

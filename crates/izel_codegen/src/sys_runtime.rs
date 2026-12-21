@@ -1996,4 +1996,51 @@ mod v0292_sys_runtime_tests {
         let _ = izel_net_tcp_close(listener);
         client.join().unwrap();
     }
+
+    #[test]
+    fn test_tcp_read_cap_and_partial_timeout() {
+        use std::io::Write;
+        use std::net::TcpListener;
+        // 1. Cap reached (remaining == 0): server sends 4 bytes, client caps at 2
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let addr = listener.local_addr().unwrap();
+        let srv = std::thread::spawn(move || {
+            let (mut s, _) = listener.accept().unwrap();
+            let _ = s.write_all(b"ABCD");
+        });
+        let c_addr = std::ffi::CString::new(addr.to_string()).unwrap();
+        let h = izel_net_tcp_connect(c_addr.as_ptr(), 1000);
+        assert!(h > 0);
+        let ptr = izel_net_tcp_read(h, 2, 1000);
+        let got = unsafe { std::ffi::CStr::from_ptr(ptr) }
+            .to_string_lossy()
+            .into_owned();
+        izel_mem_free(ptr as *mut std::os::raw::c_void);
+        assert_eq!(got, "AB");
+        let _ = izel_net_tcp_close(h);
+        let _ = srv.join();
+
+        // 2. Partial read then timeout (WouldBlock/TimedOut with !out.is_empty())
+        let listener2 = TcpListener::bind("127.0.0.1:0").unwrap();
+        let addr2 = listener2.local_addr().unwrap();
+        let (tx, rx) = std::sync::mpsc::channel::<()>();
+        let srv2 = std::thread::spawn(move || {
+            let (mut s, _) = listener2.accept().unwrap();
+            let _ = s.write_all(b"HI");
+            let _ = s.flush();
+            let _ = rx.recv_timeout(std::time::Duration::from_secs(2));
+        });
+        let c_addr2 = std::ffi::CString::new(addr2.to_string()).unwrap();
+        let h2 = izel_net_tcp_connect(c_addr2.as_ptr(), 1000);
+        assert!(h2 > 0);
+        let ptr2 = izel_net_tcp_read(h2, 16, 100);
+        let got2 = unsafe { std::ffi::CStr::from_ptr(ptr2) }
+            .to_string_lossy()
+            .into_owned();
+        izel_mem_free(ptr2 as *mut std::os::raw::c_void);
+        assert_eq!(got2, "HI");
+        let _ = tx.send(());
+        let _ = izel_net_tcp_close(h2);
+        let _ = srv2.join();
+    }
 }

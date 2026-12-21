@@ -3690,6 +3690,15 @@ exit 1
         let paths_canon = super::collect_izel_dep_paths(&root).unwrap();
         assert!(paths_canon.contains(&canon_git.display().to_string()));
 
+        // Restore valid dep_b with cycle back to dep_a to cover audit_deps_recursive cycle skip
+        std::fs::write(
+            dep_b.join("Izel.toml"),
+            "[package]\nname = \"dep_b\"\nversion = \"0.1.0\"\n[dependencies]\ndep_a = { path = \"../dep_a\" }\n",
+        )
+        .unwrap();
+        let cycle_err = super::audit_izel_project(&root).unwrap_err();
+        assert!(cycle_err.contains("IZEL-SA-2026-0099"));
+
         let _ = std::fs::remove_dir_all(&root);
     }
 }

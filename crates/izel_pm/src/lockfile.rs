@@ -1603,4 +1603,25 @@ izel_http = { git = "https://github.com/VoxDroid/izel-http.git", tag = "v0.2.0" 
 
         let _ = fs::remove_dir_all(&base);
     }
+
+    #[test]
+    fn resolve_cached_git_dir_prefers_canonical_hash_checkout() {
+        let tmp = tempfile::tempdir().unwrap();
+        let cache = tmp.path().join("cache");
+        let canon = crate::resolve::git_cache_dir_for_source(
+            &cache,
+            "depg",
+            "git+https://example.com/a.git",
+        );
+        fs::create_dir_all(&canon).unwrap();
+        assert_eq!(
+            super::resolve_cached_git_dir(
+                Some(&cache),
+                "depg",
+                "git+https://example.com/a.git",
+                "rev=123",
+            ),
+            Some(canon)
+        );
+    }
 }

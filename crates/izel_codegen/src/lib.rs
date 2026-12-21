@@ -15472,4 +15472,30 @@ mod tests {
         cg.gen_module(&HirModule { items: vec![f] }, &mir_map)
             .unwrap();
     }
+
+    #[test]
+    fn collect_shapes_from_items_indexes_scroll_variants_and_field_types() {
+        let mut shapes = HashSet::new();
+        let mut fields = HashMap::new();
+        let items = vec![
+            izel_hir::HirItem::Shape(izel_hir::HirShape {
+                name: "Pt".into(),
+                def_id: izel_hir::DefId(1),
+                fields: vec!["x".into()],
+                field_types: vec![("x".into(), Type::Prim(PrimType::I32))],
+            }),
+            izel_hir::HirItem::Scroll(izel_hir::HirScroll {
+                name: "Color".into(),
+                def_id: izel_hir::DefId(2),
+                variants: vec![izel_hir::HirVariant {
+                    name: "Red".into(),
+                    payload_types: vec![],
+                }],
+            }),
+        ];
+        Codegen::collect_shapes_from_items(&items, &mut shapes, &mut fields);
+        assert!(shapes.contains("Pt"));
+        assert_eq!(fields.get("x"), Some(&0));
+        assert_eq!(fields.get("Color::Red"), Some(&0));
+    }
 }

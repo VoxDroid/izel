@@ -600,4 +600,26 @@ mod tests {
         );
         assert!(elaborate_dual(&mut mixed_dual).is_some());
     }
+
+    #[test]
+    fn generate_roundtrip_test_falls_back_to_shape_name_when_encode_has_no_params() {
+        let span = Span::new(BytePos(0), BytePos(0));
+        let empty_encode = ast::Forge {
+            name: "encode".to_string(),
+            name_span: span,
+            visibility: ast::Visibility::Open,
+            is_flow: false,
+            generic_params: vec![],
+            params: vec![],
+            ret_type: ast::Type::Prim("str".to_string()),
+            effects: vec![],
+            attributes: vec![],
+            requires: vec![],
+            ensures: vec![],
+            body: None,
+            span,
+        };
+        let item = generate_roundtrip_test("EmptyDual", &empty_encode, &empty_encode);
+        assert!(matches!(item, ast::Item::Forge(ref f) if f.params.len() == 1));
+    }
 }
