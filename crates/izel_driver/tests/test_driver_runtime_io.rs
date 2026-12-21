@@ -2196,7 +2196,7 @@ forge main() -> int {
     given http_is_redirect(302) == false || http_is_client_error(404) == false || http_is_server_error(503) == false {
         give 2;
     }
-    given off <= 0 || http_status_code("invalid") != -1 || http_body_offset("no-crlf") != -1 {
+    given off <= 0 || http_status_code("invalid") != -1 || http_status_code("HTTP/1.1 2000 OK\r\n\r\n") != -1 || http_status_code("HTTP/1.1 099 Bad\r\n\r\n") != -1 || http_status_code("HTTP/1.1 600 Bad\r\n\r\n") != -1 || http_body_offset("no-crlf") != -1 || !http_has_invalid_path("") || !http_has_invalid_path("/a b") {
         give 3;
     }
 

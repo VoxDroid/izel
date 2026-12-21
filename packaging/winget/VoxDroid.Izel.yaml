@@ -1,6 +1,6 @@
 # Checksum (InstallerSha256) is published in SHA256SUMS.txt on each GitHub Release.
 PackageIdentifier: VoxDroid.Izel
-PackageVersion: 0.39.4
+PackageVersion: 0.40.0
 PackageLocale: en-US
 Publisher: VoxDroid
 PackageName: Izel
@@ -10,12 +10,12 @@ PackageUrl: https://github.com/VoxDroid/izel
 InstallerType: zip
 NestedInstallerType: portable
 NestedInstallerFiles:
-  - RelativeFilePath: bin\izelc.exe
+  - RelativeFilePath: izel-windows-x86_64\bin\izelc.exe
     PortableCommandAlias: izelc
-  - RelativeFilePath: bin\izel.exe
+  - RelativeFilePath: izel-windows-x86_64\bin\izel.exe
     PortableCommandAlias: izel
 Installers:
   - Architecture: x64
-    InstallerUrl: https://github.com/VoxDroid/izel/releases/download/v0.39.4/izel-windows-x86_64.zip
+    InstallerUrl: https://github.com/VoxDroid/izel/releases/download/v0.40.0/izel-windows-x86_64.zip
 ManifestType: singleton
 ManifestVersion: 1.6.0

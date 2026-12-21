@@ -4,6 +4,15 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
+## [0.40.0] - 2026-12-21
+
+### Fixed
+- **Windows MCJIT Parity (`izel_codegen`)**: Mapped all 12 remaining `KNOWN_C_SYMBOLS` (`atoi`, `atol`, `strtol`, `strtod`, `sqrt`, `sin`, `cos`, `tan`, `pow`, `floor`, `ceil`, `fabs`) in `win_c_mappings`, disposed `cloned_mod` on `WindowsJitEngine::create` error, and clamped 64-bit `win_posix_write`/`win_posix_read` lengths to `c_uint::MAX`.
+- **Networking Resilience (`sys_runtime`)**: Retried `ErrorKind::Interrupted` (`EINTR`) in `read_tcp_stream_with_deadline` while deadline remains, and iterated all resolved `SocketAddr`s in `tcp_connect_str` instead of only the first address.
+- **HTTP Hardening (`std/http.iz`)**: Rejected NUL/control bytes in headers and whitespace/empty targets in `http_has_invalid_path`, enforced `100..=599` + trailing delimiter check in `http_status_code`, and short-circuited sequential TCP writes on error.
+- **Package Manager Security (`izel_pm`)**: Hardened TOML advisory parser (escaped double quotes, single-quoted strings, inline `#` comments, `[section]` boundary isolation), added semver range matching (`<`, `<=`, `>`, `>=`, `^`, `~`, comma-separated ranges), and deduplicated audit findings.
+- **Packaging, Installers & Tooling**: Fixed PowerShell `${ArchiveName}:` interpolation bug in `install.ps1`, added fail-closed binary check in `install.sh`, fixed nested `izel-windows-x86_64` zip paths in Scoop and Winget manifests, updated VS Code `shellQuote()` for Windows `cmd.exe` + PowerShell compatibility, and synced documentation and `SECURITY.md` release verification commands.
+
 ## [0.39.4] - 2026-12-21
 
 ### Fixed

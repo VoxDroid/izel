@@ -2,7 +2,7 @@
 # Izel Programming Language one-line installer (Linux x86_64/aarch64, macOS aarch64)
 # Usage:
 #   curl -fsSL https://raw.githubusercontent.com/VoxDroid/izel/main/install.sh | bash
-#   curl -fsSL https://raw.githubusercontent.com/VoxDroid/izel/main/install.sh | bash -s -- --version v0.39.4
+#   curl -fsSL https://raw.githubusercontent.com/VoxDroid/izel/main/install.sh | bash -s -- --version v0.40.0
 
 set -euo pipefail
 
@@ -156,6 +156,9 @@ for bin_name in izelc izel; do
         install -m 755 "${STAGE_DIR}/bin/${bin_name}" "${INSTALL_DIR}/bin/${bin_name}"
     elif [[ -f "${STAGE_DIR}/${bin_name}" ]]; then
         install -m 755 "${STAGE_DIR}/${bin_name}" "${INSTALL_DIR}/bin/${bin_name}"
+    else
+        echo "Error: expected binary '${bin_name}' not found in extracted archive." >&2
+        exit 1
     fi
 done
 

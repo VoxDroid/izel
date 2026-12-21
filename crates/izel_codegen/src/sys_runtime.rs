@@ -464,36 +464,46 @@ pub extern "C" fn izel_net_tcp_accept(handle: i32, timeout_ms: i32) -> i32 {
     }
 }
 
-fn tcp_connect_str(addr_str: &str, timeout_ms: i32) -> i32 {
-    if addr_str.is_empty() {
+fn tcp_connect_addrs(addrs: &[std::net::SocketAddr], timeout_ms: i32) -> i32 {
+    if addrs.is_empty() {
         set_io_last_status(-1);
         return -1;
     }
-    let sock_addr = match addr_str.to_socket_addrs().ok().and_then(|mut it| it.next()) {
-        Some(a) => a,
-        None => {
-            set_io_last_status(-1);
-            return -1;
-        }
-    };
     let ms = if timeout_ms <= 0 {
         5_000
     } else {
         clamp_timeout_ms(timeout_ms)
     };
-    match TcpStream::connect_timeout(&sock_addr, Duration::from_millis(ms)) {
-        Ok(stream) => {
-            let mut reg = lock_net();
-            {
+    let mut last_status = -1;
+    for sock_addr in addrs {
+        match TcpStream::connect_timeout(sock_addr, Duration::from_millis(ms)) {
+            Ok(stream) => {
+                let mut reg = lock_net();
                 let r = &mut *reg;
-                alloc_handle_in(&mut r.next_id, &mut r.tcp_streams, stream)
+                return alloc_handle_in(&mut r.next_id, &mut r.tcp_streams, stream);
+            }
+            Err(err) => {
+                last_status = io_status_from_error(&err);
             }
         }
-        Err(err) => {
-            set_io_last_status(io_status_from_error(&err));
-            -1
-        }
     }
+    set_io_last_status(last_status);
+    -1
+}
+
+fn tcp_connect_str(addr_str: &str, timeout_ms: i32) -> i32 {
+    if addr_str.is_empty() {
+        set_io_last_status(-1);
+        return -1;
+    }
+    let addrs: Vec<std::net::SocketAddr> = match addr_str.to_socket_addrs() {
+        Ok(it) => it.collect(),
+        Err(_) => {
+            set_io_last_status(-1);
+            return -1;
+        }
+    };
+    tcp_connect_addrs(&addrs, timeout_ms)
 }
 
 pub extern "C" fn izel_net_tcp_connect(addr: *const c_char, timeout_ms: i32) -> i32 {
@@ -608,6 +618,9 @@ fn read_tcp_stream_with_deadline(
             Ok(0) => break,
             Ok(n) => out.extend_from_slice(&chunk[..n]),
             Err(err) => {
+                if err.kind() == std::io::ErrorKind::Interrupted {
+                    continue;
+                }
                 let is_timeout = matches!(
                     err.kind(),
                     std::io::ErrorKind::WouldBlock | std::io::ErrorKind::TimedOut
@@ -2200,5 +2213,42 @@ mod v0292_sys_runtime_tests {
         };
         let got4 = read_tcp_stream_with_deadline(&mut r4, 16, None).unwrap();
         assert_eq!(got4, b"ok");
+
+        // 5. EINTR retries while deadline remains and returns subsequent bytes
+        let mut r5 = ScriptedReader {
+            steps: std::collections::VecDeque::from([
+                Err(std::io::Error::new(
+                    std::io::ErrorKind::Interrupted,
+                    "signal",
+                )),
+                Ok(b"ok".to_vec()),
+                Ok(Vec::new()),
+            ]),
+            timeouts: Vec::new(),
+            sleep_after_first: None,
+        };
+        let got5 = read_tcp_stream_with_deadline(
+            &mut r5,
+            16,
+            Some(std::time::Instant::now() + Duration::from_millis(500)),
+        )
+        .unwrap();
+        assert_eq!(got5, b"ok");
+    }
+
+    #[test]
+    fn tcp_connect_addrs_empty_and_fallback_to_second_address() {
+        assert_eq!(tcp_connect_addrs(&[], 100), -1);
+
+        let dead_listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let dead_addr = dead_listener.local_addr().unwrap();
+        drop(dead_listener);
+
+        let live_listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let live_addr = live_listener.local_addr().unwrap();
+
+        let h = tcp_connect_addrs(&[dead_addr, live_addr], 500);
+        assert!(h > 0);
+        assert_eq!(izel_net_tcp_close(h), 0);
     }
 }
