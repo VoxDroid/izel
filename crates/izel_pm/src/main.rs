@@ -1068,7 +1068,12 @@ fn parse_toml_string_value(raw: &str) -> String {
         while let Some(c) = chars.next() {
             if c == '\\' {
                 if let Some(esc) = chars.next() {
-                    out.push(esc);
+                    match esc {
+                        'n' => out.push('\n'),
+                        'r' => out.push('\r'),
+                        't' => out.push('\t'),
+                        other => out.push(other),
+                    }
                 }
             } else if c == '"' {
                 break;
@@ -1084,13 +1089,17 @@ fn parse_toml_string_value(raw: &str) -> String {
     s.split('#').next().unwrap_or("").trim().to_string()
 }
 
-fn parse_semver_triple(raw: &str) -> Option<(u64, u64, u64)> {
-    let core = raw
+fn parse_semver_version(raw: &str) -> Option<(u64, u64, u64, Option<String>)> {
+    let no_build = raw
         .trim()
         .trim_start_matches('v')
-        .split(['-', '+'])
+        .split('+')
         .next()
         .unwrap_or("");
+    let (core, pre) = match no_build.split_once('-') {
+        Some((c, p)) => (c, Some(p.to_string())),
+        None => (no_build, None),
+    };
     let mut parts = core.split('.');
     let major: u64 = parts.next().unwrap_or("").parse().ok()?;
     let minor: u64 = parts.next().unwrap_or("0").parse().ok()?;
@@ -1098,7 +1107,30 @@ fn parse_semver_triple(raw: &str) -> Option<(u64, u64, u64)> {
     if parts.next().is_some() {
         return None;
     }
-    Some((major, minor, patch))
+    Some((major, minor, patch, pre))
+}
+
+fn cmp_semver(
+    a: &(u64, u64, u64, Option<String>),
+    b: &(u64, u64, u64, Option<String>),
+) -> std::cmp::Ordering {
+    (a.0, a.1, a.2)
+        .cmp(&(b.0, b.1, b.2))
+        .then_with(|| match (&a.3, &b.3) {
+            (None, None) => std::cmp::Ordering::Equal,
+            (None, Some(_)) => std::cmp::Ordering::Greater,
+            (Some(_), None) => std::cmp::Ordering::Less,
+            (Some(pa), Some(pb)) => pa.cmp(pb),
+        })
+}
+
+fn normalize_declared_version(raw: &str) -> &str {
+    let first = raw.split(',').next().unwrap_or(raw).trim();
+    first
+        .trim_start_matches("<=")
+        .trim_start_matches(">=")
+        .trim_start_matches(['<', '>', '^', '~', '='])
+        .trim()
 }
 
 fn advisory_clause_matches(clause: &str, dep_ver: &str) -> bool {
@@ -1106,37 +1138,40 @@ fn advisory_clause_matches(clause: &str, dep_ver: &str) -> bool {
     if c == "*" || c == dep_ver {
         return true;
     }
-    let Some(dv) = parse_semver_triple(dep_ver) else {
+    let Some(dv) = parse_semver_version(normalize_declared_version(dep_ver)) else {
         return false;
     };
     if let Some(rest) = c.strip_prefix("<=") {
-        return parse_semver_triple(rest).is_some_and(|rv| dv <= rv);
+        return parse_semver_version(rest).is_some_and(|rv| cmp_semver(&dv, &rv).is_le());
     }
     if let Some(rest) = c.strip_prefix(">=") {
-        return parse_semver_triple(rest).is_some_and(|rv| dv >= rv);
+        return parse_semver_version(rest).is_some_and(|rv| cmp_semver(&dv, &rv).is_ge());
     }
     if let Some(rest) = c.strip_prefix('<') {
-        return parse_semver_triple(rest).is_some_and(|rv| dv < rv);
+        return parse_semver_version(rest).is_some_and(|rv| cmp_semver(&dv, &rv).is_lt());
     }
     if let Some(rest) = c.strip_prefix('>') {
-        return parse_semver_triple(rest).is_some_and(|rv| dv > rv);
+        return parse_semver_version(rest).is_some_and(|rv| cmp_semver(&dv, &rv).is_gt());
     }
     if let Some(rest) = c.strip_prefix('^') {
-        return parse_semver_triple(rest).is_some_and(|rv| {
+        return parse_semver_version(rest).is_some_and(|rv| {
             let upper = if rv.0 > 0 {
-                (rv.0 + 1, 0, 0)
+                (rv.0 + 1, 0, 0, None)
             } else if rv.1 > 0 {
-                (0, rv.1 + 1, 0)
+                (0, rv.1 + 1, 0, None)
             } else {
-                (0, 0, rv.2 + 1)
+                (0, 0, rv.2 + 1, None)
             };
-            dv >= rv && dv < upper
+            cmp_semver(&dv, &rv).is_ge() && cmp_semver(&dv, &upper).is_lt()
         });
     }
     if let Some(rest) = c.strip_prefix('~') {
-        return parse_semver_triple(rest).is_some_and(|rv| dv >= rv && dv < (rv.0, rv.1 + 1, 0));
+        return parse_semver_version(rest).is_some_and(|rv| {
+            let upper = (rv.0, rv.1 + 1, 0, None);
+            cmp_semver(&dv, &rv).is_ge() && cmp_semver(&dv, &upper).is_lt()
+        });
     }
-    parse_semver_triple(c).is_some_and(|rv| dv == rv)
+    parse_semver_version(c).is_some_and(|rv| cmp_semver(&dv, &rv).is_eq())
 }
 
 fn advisory_version_matches(pattern: &str, dep_ver: &str) -> bool {
@@ -1148,8 +1183,13 @@ fn advisory_version_matches(pattern: &str, dep_ver: &str) -> bool {
         .all(|clause| advisory_clause_matches(clause, dep_ver))
 }
 
-fn check_advisory_db(cwd: &Path, dep_name: &str, dep_ver: &str, findings: &mut Vec<String>) {
-    let Ok(raw) = fs::read_to_string(cwd.join("izel-advisories.toml")) else {
+fn check_advisory_db_raw(
+    raw: Option<&str>,
+    dep_name: &str,
+    dep_ver: &str,
+    findings: &mut Vec<String>,
+) {
+    let Some(raw) = raw else {
         return;
     };
     let mut in_advisory = false;
@@ -1174,13 +1214,14 @@ fn check_advisory_db(cwd: &Path, dep_name: &str, dep_ver: &str, findings: &mut V
         if trimmed.is_empty() || trimmed.starts_with('#') {
             continue;
         }
-        if trimmed.starts_with('[') && trimmed.ends_with(']') {
+        let header = trimmed.split('#').next().unwrap_or("").trim();
+        if header.starts_with('[') && header.ends_with(']') {
             flush_toml(&cur_pkg, &cur_ver, &cur_id, &cur_summary, findings);
             cur_pkg.clear();
             cur_ver.clear();
             cur_id.clear();
             cur_summary.clear();
-            in_advisory = trimmed == "[[advisory]]";
+            in_advisory = header == "[[advisory]]";
             continue;
         }
         if let Some((k, v)) = trimmed.split_once('=') {
@@ -1214,6 +1255,7 @@ fn check_advisory_db(cwd: &Path, dep_name: &str, dep_ver: &str, findings: &mut V
 fn audit_deps_recursive(
     root: &Path,
     dir: &Path,
+    advisory_raw: Option<&str>,
     visited: &mut std::collections::HashSet<PathBuf>,
     findings: &mut Vec<String>,
 ) -> Result<(), String> {
@@ -1232,14 +1274,14 @@ fn audit_deps_recursive(
                 if v.trim() == "*" {
                     findings.push(format!("unpinned wildcard version for '{}'", name));
                 }
-                check_advisory_db(root, &name, v.trim(), findings);
+                check_advisory_db_raw(advisory_raw, &name, v.trim(), findings);
             }
             izel_pm::Dependency::Git(g) => {
                 if g.rev.is_none() {
                     findings.push(format!("unpinned git dependency '{}' without rev", name));
                 }
                 let ver = g.ref_label();
-                check_advisory_db(root, &name, &ver, findings);
+                check_advisory_db_raw(advisory_raw, &name, &ver, findings);
                 let cache = project_cache_dir(root);
                 if let Some(git_dir) = izel_pm::lockfile::resolve_cached_git_dir(
                     cache.as_deref(),
@@ -1248,7 +1290,9 @@ fn audit_deps_recursive(
                     &ver,
                 ) {
                     if git_dir.join("Izel.toml").is_file() {
-                        if let Err(err) = audit_deps_recursive(root, &git_dir, visited, findings) {
+                        if let Err(err) =
+                            audit_deps_recursive(root, &git_dir, advisory_raw, visited, findings)
+                        {
                             findings
                                 .push(format!("invalid transitive manifest '{}': {}", name, err));
                         }
@@ -1259,7 +1303,9 @@ fn audit_deps_recursive(
                 let rel = izel_pm::manifest::extract_path_from_dep(&raw_rel).unwrap_or(raw_rel);
                 let target = dir.join(&rel);
                 if target.join("Izel.toml").is_file() {
-                    if let Err(err) = audit_deps_recursive(root, &target, visited, findings) {
+                    if let Err(err) =
+                        audit_deps_recursive(root, &target, advisory_raw, visited, findings)
+                    {
                         findings.push(format!("invalid transitive manifest '{}': {}", name, err));
                     }
                 }
@@ -1279,9 +1325,16 @@ fn audit_izel_project(cwd: &Path) -> Result<(), String> {
         let cache = project_cache_dir(cwd);
         izel_pm::lockfile::verify_project_lockfile(cwd, cache.as_deref(), true)?;
     }
+    let advisory_raw = fs::read_to_string(cwd.join("izel-advisories.toml")).ok();
     let mut visited = std::collections::HashSet::new();
     let mut findings = Vec::new();
-    audit_deps_recursive(cwd, cwd, &mut visited, &mut findings)?;
+    audit_deps_recursive(
+        cwd,
+        cwd,
+        advisory_raw.as_deref(),
+        &mut visited,
+        &mut findings,
+    )?;
     let mut seen_findings = std::collections::HashSet::new();
     findings.retain(|f| seen_findings.insert(f.clone()));
     if !findings.is_empty() {
@@ -3816,21 +3869,31 @@ exit 1
         let pipe_summary_err = super::audit_izel_project(&root).unwrap_err();
         assert!(pipe_summary_err.contains("XSS | CSRF"));
 
-        // Verify TOML string unquoting, section isolation, and semver ranges
-        assert_eq!(super::parse_toml_string_value(r#""a\"b""#), r#"a"b"#);
+        // Verify TOML string unquoting, escape decoding, section isolation, prerelease ordering, and semver ranges
+        assert_eq!(
+            super::parse_toml_string_value(r#""a\"b\nc\rd\te""#),
+            "a\"b\nc\rd\te"
+        );
         assert_eq!(
             super::parse_toml_string_value(r#""unterminated\"#),
             "unterminated"
         );
         assert_eq!(super::parse_toml_string_value("'lit' # cmt"), "lit");
         assert_eq!(super::parse_toml_string_value("bare # cmt"), "bare");
-        assert_eq!(super::parse_semver_triple("1.2.3.4"), None);
-        assert_eq!(super::parse_semver_triple("1.bad"), None);
-        assert_eq!(super::parse_semver_triple("1.2.bad"), None);
+        assert_eq!(super::parse_semver_version("1.2.3.4"), None);
+        assert_eq!(super::parse_semver_version("1.bad"), None);
+        assert_eq!(super::parse_semver_version("1.2.bad"), None);
         assert!(!super::advisory_version_matches("", "1.0.0"));
         assert!(!super::advisory_version_matches("<2.0.0", "not-a-ver"));
         assert!(super::advisory_version_matches(">=1.0.0, <2.0.0", "1.2.3"));
         assert!(super::advisory_version_matches("<=1.2.3, >1.0.0", "1.2.3"));
+        assert!(super::advisory_version_matches("<1.0.0", "1.0.0-alpha"));
+        assert!(!super::advisory_version_matches("<1.0.0-alpha", "1.0.0"));
+        assert!(super::advisory_version_matches(
+            "<1.0.0-beta",
+            "1.0.0-alpha"
+        ));
+        assert!(super::advisory_version_matches("<2.0.0", "^1.2.0"));
         assert!(super::advisory_version_matches("^1.2.0", "1.9.0"));
         assert!(!super::advisory_version_matches("^1.2.0", "1.1.0"));
         assert!(super::advisory_version_matches("^0.2.0", "0.2.5"));
@@ -3843,7 +3906,7 @@ exit 1
 
         std::fs::write(
             root.join("izel-advisories.toml"),
-            "[[advisory]]\npackage = 'badpkg' # inline\nversion = \">=0.1.0, <1.0.0\"\nid = \"IZEL-2026-0010\"\nsummary = \"range \\\"hit\\\"\"\nunknown = \"ignored\"\n[unclosed_line\n[other]\npackage = \"badpkg\"\nversion = \"*\"\nid = \"SHOULD-NOT-BLEED\"\n",
+            "[[advisory]] # inline header comment\npackage = 'badpkg' # inline\nversion = \">=0.1.0, <1.0.0\"\nid = \"IZEL-2026-0010\"\nsummary = \"range \\\"hit\\\"\"\nunknown = \"ignored\"\n[unclosed_line\n[other]\npackage = \"badpkg\"\nversion = \"*\"\nid = \"SHOULD-NOT-BLEED\"\n",
         )
         .unwrap();
         let semver_err = super::audit_izel_project(&root).unwrap_err();

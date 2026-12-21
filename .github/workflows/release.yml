@@ -110,7 +110,7 @@ jobs:
           cp target/release/izelc "dist/${STAGE}/bin/"
           cp target/release/izel "dist/${STAGE}/bin/"
           cp -R std "dist/${STAGE}/std"
-          cp README.md CHANGELOG.md LICENSE "dist/${STAGE}/" 2>/dev/null || cp README.md CHANGELOG.md "dist/${STAGE}/"
+          cp README.md CHANGELOG.md LICENSE "dist/${STAGE}/"
           tar -C dist -czf "dist/${STAGE}.tar.gz" "${STAGE}"
           (cd dist && shasum -a 256 "${STAGE}.tar.gz" > "${STAGE}.tar.gz.sha256")
           SMOKE_DIR="$(mktemp -d)"

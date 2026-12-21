@@ -1,7 +1,7 @@
 # Izel Programming Language one-line installer for Windows (x86_64)
 # Usage:
 #   irm https://raw.githubusercontent.com/VoxDroid/izel/main/install.ps1 | iex
-#   .\install.ps1 -Version v0.40.0
+#   .\install.ps1 -Version v0.41.0
 
 param(
     [string]$Version = "",
@@ -92,6 +92,8 @@ try {
             Copy-Item $Src1 (Join-Path $BinDir $Exe) -Force
         } elseif (Test-Path $Src2) {
             Copy-Item $Src2 (Join-Path $BinDir $Exe) -Force
+        } else {
+            throw "Expected binary '$Exe' not found in extracted archive ($StageDir)"
         }
     }
 
