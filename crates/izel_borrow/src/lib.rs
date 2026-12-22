@@ -105,29 +105,46 @@ impl BorrowChecker {
         }
     }
 
+    fn update_origin_aliases(ins: &Instruction, live_aliases: &mut FxHashSet<Local>) {
+        match ins {
+            Instruction::Assign(
+                dst,
+                Rvalue::Use(Operand::Copy(src) | Operand::Move(src))
+                | Rvalue::Unary(_, Operand::Copy(src) | Operand::Move(src))
+                | Rvalue::Ref(src, _),
+            ) => {
+                if live_aliases.contains(src) {
+                    live_aliases.insert(*dst);
+                } else {
+                    live_aliases.remove(dst);
+                }
+            }
+            Instruction::Assign(dst, Rvalue::Binary(_, lhs, rhs)) => {
+                if Self::operand_uses_any(lhs, live_aliases)
+                    || Self::operand_uses_any(rhs, live_aliases)
+                {
+                    live_aliases.insert(*dst);
+                } else {
+                    live_aliases.remove(dst);
+                }
+            }
+            Instruction::Assign(dst, _) | Instruction::Call(Some(dst), _, _) => {
+                live_aliases.remove(dst);
+            }
+            Instruction::StorageDead(local) => {
+                live_aliases.remove(local);
+            }
+            _ => {}
+        }
+    }
+
     fn infer_borrow_regions(
         &self,
         mir: &MirBody,
         liveness: &LivenessAnalysis,
     ) -> FxHashMap<Local, Vec<ActiveBorrow>> {
-        // Count definitions per local so multi-def reassigned locals do not permanently
-        // over-extend borrow regions across unrelated subsequent assignments.
-        let mut def_counts: FxHashMap<Local, usize> = FxHashMap::default();
-        for node in mir.blocks.node_indices() {
-            for instr in &mir.blocks[node].instructions {
-                match instr {
-                    Instruction::Assign(dst, _)
-                    | Instruction::Phi(dst, _)
-                    | Instruction::Call(Some(dst), _, _) => {
-                        *def_counts.entry(*dst).or_insert(0) += 1;
-                    }
-                    _ => {}
-                }
-            }
-        }
-
-        // Build copy/move alias graph for single-def (SSA) locals so copied references
-        // extend the borrow region without over-extending across reassignments.
+        // Build full copy/move/reborrow/phi alias graph (including multi-def locals so
+        // soundness is never lost before a local is reassigned).
         let mut copy_edges: FxHashMap<Local, Vec<Local>> = FxHashMap::default();
         for node in mir.blocks.node_indices() {
             let block = &mir.blocks[node];
@@ -138,21 +155,17 @@ impl BorrowChecker {
                         Rvalue::Use(Operand::Copy(src) | Operand::Move(src))
                         | Rvalue::Unary(_, Operand::Copy(src) | Operand::Move(src))
                         | Rvalue::Ref(src, _),
-                    ) if def_counts.get(dst).copied().unwrap_or(0) <= 1 => {
+                    ) => {
                         copy_edges.entry(*src).or_default().push(*dst);
                     }
-                    Instruction::Assign(dst, Rvalue::Binary(_, lhs, rhs))
-                        if def_counts.get(dst).copied().unwrap_or(0) <= 1 =>
-                    {
+                    Instruction::Assign(dst, Rvalue::Binary(_, lhs, rhs)) => {
                         for op in [lhs, rhs] {
                             if let Operand::Copy(src) | Operand::Move(src) = op {
                                 copy_edges.entry(*src).or_default().push(*dst);
                             }
                         }
                     }
-                    Instruction::Phi(dst, incoming)
-                        if def_counts.get(dst).copied().unwrap_or(0) <= 1 =>
-                    {
+                    Instruction::Phi(dst, incoming) => {
                         for (_, src) in incoming {
                             copy_edges.entry(*src).or_default().push(*dst);
                         }
@@ -167,55 +180,79 @@ impl BorrowChecker {
             let block = &mir.blocks[node];
             for (inst_idx, instr) in block.instructions.iter().enumerate() {
                 if let Instruction::Assign(place, Rvalue::Ref(borrowed_local, is_mut)) = instr {
-                    let mut aliases = FxHashSet::default();
-                    let mut queue = std::collections::VecDeque::new();
-                    aliases.insert(*place);
-                    queue.push_back(*place);
-                    while let Some(cur) = queue.pop_front() {
-                        if let Some(nexts) = copy_edges.get(&cur) {
-                            for &nxt in nexts {
-                                // Single-def guard ensures `place` has in-degree 0 and every
-                                // target in `copy_edges` has in-degree <= 1 (acyclic tree).
-                                aliases.insert(nxt);
-                                queue.push_back(nxt);
-                            }
+                    // Track live aliases flow-sensitively within the origin block so a
+                    // reassigned local kills this borrow at the reassignment point rather
+                    // than over-extending it, while preserving soundness before the kill.
+                    let mut origin_live_aliases = FxHashSet::default();
+                    origin_live_aliases.insert(*place);
+                    let mut origin_last_use: Option<usize> = None;
+                    for (idx, ins) in block.instructions.iter().enumerate().skip(inst_idx + 1) {
+                        if Self::instruction_uses_any(ins, &origin_live_aliases) {
+                            origin_last_use = Some(idx);
                         }
+                        Self::update_origin_aliases(ins, &mut origin_live_aliases);
                     }
+                    let origin_live_out = liveness
+                        .live_out
+                        .get(&node)
+                        .is_some_and(|s| origin_live_aliases.iter().any(|a| s.contains(a)));
+                    let origin_term_uses =
+                        Self::terminator_uses_any(block.terminator.as_ref(), &origin_live_aliases);
 
                     let mut region = FxHashSet::default();
                     region.insert(node);
-                    for (bn, live_set) in &liveness.live_out {
-                        if aliases.iter().any(|a| live_set.contains(a)) {
-                            region.insert(*bn);
-                        }
-                    }
-                    for (bn, live_set) in &liveness.live_in {
-                        if aliases.iter().any(|a| live_set.contains(a)) {
-                            region.insert(*bn);
-                        }
-                    }
                     let mut last_use_in_block = FxHashMap::default();
-                    for &bn in &region {
-                        let live_out_has_alias = liveness
-                            .live_out
-                            .get(&bn)
-                            .is_some_and(|s| aliases.iter().any(|a| s.contains(a)));
-                        if live_out_has_alias {
-                            continue;
+                    if !origin_live_out && !origin_term_uses {
+                        if let Some(last_idx) = origin_last_use {
+                            last_use_in_block.insert(node, last_idx);
                         }
-                        let blk = &mir.blocks[bn];
-                        if Self::terminator_uses_any(blk.terminator.as_ref(), &aliases) {
-                            continue;
+                    } else {
+                        let mut aliases = FxHashSet::default();
+                        let mut queue = std::collections::VecDeque::new();
+                        for &a in &origin_live_aliases {
+                            aliases.insert(a);
+                            queue.push_back(a);
                         }
-                        if let Some(last_idx) = blk
-                            .instructions
-                            .iter()
-                            .enumerate()
-                            .rev()
-                            .find(|(_, ins)| Self::instruction_uses_any(ins, &aliases))
-                            .map(|(i, _)| i)
-                        {
-                            last_use_in_block.insert(bn, last_idx);
+                        while let Some(cur) = queue.pop_front() {
+                            if let Some(nexts) = copy_edges.get(&cur) {
+                                for &nxt in nexts {
+                                    if aliases.insert(nxt) {
+                                        queue.push_back(nxt);
+                                    }
+                                }
+                            }
+                        }
+
+                        for (bn, live_set) in &liveness.live_out {
+                            if aliases.iter().any(|a| live_set.contains(a)) {
+                                region.insert(*bn);
+                            }
+                        }
+                        for (bn, live_set) in &liveness.live_in {
+                            if aliases.iter().any(|a| live_set.contains(a)) {
+                                region.insert(*bn);
+                            }
+                        }
+                        for &bn in &region {
+                            let live_out_has_alias = liveness
+                                .live_out
+                                .get(&bn)
+                                .is_some_and(|s| aliases.iter().any(|a| s.contains(a)));
+                            if live_out_has_alias {
+                                continue;
+                            }
+                            let blk = &mir.blocks[bn];
+                            if Self::terminator_uses_any(blk.terminator.as_ref(), &aliases) {
+                                continue;
+                            }
+                            last_use_in_block.extend(
+                                blk.instructions
+                                    .iter()
+                                    .enumerate()
+                                    .rev()
+                                    .find(|(_, ins)| Self::instruction_uses_any(ins, &aliases))
+                                    .map(|(i, _)| (bn, i)),
+                            );
                         }
                     }
                     active_borrows
@@ -3380,7 +3417,8 @@ mod tests {
                 ty: Type::Prim(izel_typeck::type_system::PrimType::I64),
             });
         }
-        let bb0 = mir.blocks.add_node(BasicBlock {
+        let bb0 = mir.entry;
+        mir.blocks[bb0] = BasicBlock {
             instructions: vec![
                 Instruction::Assign(Local(0), Rvalue::Use(Operand::Constant(Constant::Int(1)))),
                 Instruction::Assign(Local(1), Rvalue::Use(Operand::Constant(Constant::Int(2)))),
@@ -3393,12 +3431,116 @@ mod tests {
                 Instruction::Assign(Local(0), Rvalue::Use(Operand::Constant(Constant::Int(10)))),
             ],
             terminator: Some(Terminator::Return(Some(Operand::Copy(Local(3))))),
-        });
+        };
         let _ = bb0;
         let mut bc = BorrowChecker::new();
         assert!(
             bc.check(&mir).is_ok(),
             "expected no false-positive borrow conflict after ref local reassignment"
         );
+    }
+
+    #[test]
+    fn test_v0520_phi_cycle_terminates_and_multidef_soundness_preserved() {
+        // 1. Phi cycle across blocks must terminate cleanly (no infinite loop)
+        {
+            let mut mir = MirBody::new();
+            for i in 0..4 {
+                mir.locals.push(LocalData {
+                    name: format!("v{i}"),
+                    ty: Type::Prim(izel_typeck::type_system::PrimType::I64),
+                });
+            }
+            let bb0 = mir.entry;
+            mir.blocks[bb0] = BasicBlock {
+                instructions: vec![
+                    Instruction::Assign(Local(0), Rvalue::Use(Operand::Constant(Constant::Int(1)))),
+                    Instruction::Assign(Local(1), Rvalue::Ref(Local(0), false)),
+                ],
+                terminator: None,
+            };
+            let bb1 = mir.blocks.add_node(BasicBlock {
+                instructions: vec![
+                    Instruction::Phi(Local(2), vec![(bb0, Local(1)), (bb0, Local(3))]),
+                    Instruction::Assign(Local(3), Rvalue::Use(Operand::Copy(Local(2)))),
+                    Instruction::Assign(Local(0), Rvalue::Use(Operand::Constant(Constant::Int(9)))),
+                ],
+                terminator: None,
+            });
+            // Patch phi incoming to form cycle bb1 -> bb1
+            if let Instruction::Phi(_, ref mut inc) = mir.blocks[bb1].instructions[0] {
+                inc[1].0 = bb1;
+            }
+            mir.blocks[bb0].terminator = Some(Terminator::Goto(bb1));
+            mir.blocks[bb1].terminator = Some(Terminator::SwitchInt(
+                Operand::Copy(Local(3)),
+                vec![(0, bb1)],
+                bb1,
+            ));
+            mir.blocks
+                .add_edge(bb0, bb1, izel_mir::ControlFlow::Unconditional);
+            mir.blocks
+                .add_edge(bb1, bb1, izel_mir::ControlFlow::Unconditional);
+            let mut bc = BorrowChecker::new();
+            let errs = bc.check(&mir).unwrap_err();
+            assert!(
+                !errs.is_empty(),
+                "expected borrow conflict inside phi cycle"
+            );
+        }
+
+        // 2. Multi-def ref local used BEFORE reassignment must still catch mutation of borrowed local
+        {
+            let mut mir = MirBody::new();
+            for i in 0..5 {
+                mir.locals.push(LocalData {
+                    name: format!("m{i}"),
+                    ty: Type::Prim(izel_typeck::type_system::PrimType::I64),
+                });
+            }
+            let bb0 = mir.entry;
+            mir.blocks[bb0] = BasicBlock {
+                instructions: vec![
+                    Instruction::Assign(Local(0), Rvalue::Use(Operand::Constant(Constant::Int(1)))),
+                    Instruction::Assign(Local(1), Rvalue::Use(Operand::Constant(Constant::Int(2)))),
+                    Instruction::Assign(Local(2), Rvalue::Ref(Local(0), false)),
+                    Instruction::Assign(Local(3), Rvalue::Use(Operand::Copy(Local(2)))),
+                    // Mutate Local(0) while Local(3) still aliases it and is used next
+                    Instruction::Assign(
+                        Local(0),
+                        Rvalue::Use(Operand::Constant(Constant::Int(10))),
+                    ),
+                    Instruction::Call(None, "use_ref".into(), vec![Operand::Copy(Local(3))]),
+                    // Reassign Local(3) afterwards (makes Local(3) multi-def)
+                    Instruction::Assign(Local(3), Rvalue::Ref(Local(1), false)),
+                    // Exercise non-alias binary kill + alias binary propagation + StorageDead
+                    Instruction::Assign(
+                        Local(4),
+                        Rvalue::Binary(
+                            BinOp::Add,
+                            Operand::Copy(Local(2)),
+                            Operand::Constant(Constant::Int(1)),
+                        ),
+                    ),
+                    Instruction::Assign(
+                        Local(4),
+                        Rvalue::Binary(
+                            BinOp::Add,
+                            Operand::Copy(Local(1)),
+                            Operand::Constant(Constant::Int(1)),
+                        ),
+                    ),
+                    Instruction::StorageDead(Local(2)),
+                    Instruction::StorageLive(Local(4)),
+                ],
+                terminator: Some(Terminator::Return(Some(Operand::Copy(Local(3))))),
+            };
+            let mut bc = BorrowChecker::new();
+            let errs = bc.check(&mir).unwrap_err();
+            assert!(
+                !errs.is_empty(),
+                "expected borrow conflict before multi-def kill"
+            );
+        }
     }
 }

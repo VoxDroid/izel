@@ -1,11 +1,25 @@
 #![cfg_attr(coverage_nightly, feature(coverage_attribute))]
 use izel_parser::ast;
 
+fn format_generic_arg(arg: &ast::GenericArg) -> String {
+    match arg {
+        ast::GenericArg::Type(t) => format_type(t),
+        ast::GenericArg::Expr(_) => "_".to_string(),
+    }
+}
+
 /// Formats an AST type into readable Izel source syntax.
 pub fn format_type(ty: &ast::Type) -> String {
     match ty {
         ast::Type::Prim(name) => name.clone(),
-        ast::Type::Path(segments, _) => segments.join("::"),
+        ast::Type::Path(segments, args) => {
+            if args.is_empty() {
+                segments.join("::")
+            } else {
+                let rendered_args: Vec<String> = args.iter().map(format_generic_arg).collect();
+                format!("{}<{}>", segments.join("::"), rendered_args.join(", "))
+            }
+        }
         ast::Type::Optional(inner) => format!("?{}", format_type(inner)),
         ast::Type::Cascade(inner) => format!("!{}", format_type(inner)),
         ast::Type::Pointer(inner, is_mut) => {
@@ -16,7 +30,7 @@ pub fn format_type(ty: &ast::Type) -> String {
             }
         }
         ast::Type::Slice(inner) => format!("[{}]", format_type(inner)),
-        ast::Type::Witness(_) => "Witness<..>".to_string(),
+        ast::Type::Witness(arg) => format!("Witness<{}>", format_generic_arg(arg)),
         ast::Type::SelfType => "Self".to_string(),
         ast::Type::Error => "<error>".to_string(),
         ast::Type::Function {
@@ -422,5 +436,21 @@ forge main() {}";
         ] {
             assert!(md.contains(expected), "missing {expected} in:\n{md}");
         }
+    }
+
+    #[test]
+    fn test_v0520_format_type_preserves_generics_and_witness() {
+        let path_ty = ast::Type::Path(
+            vec!["std".into(), "Map".into()],
+            vec![
+                ast::GenericArg::Type(ast::Type::Prim("str".into())),
+                ast::GenericArg::Expr(ast::Expr::Literal(ast::Literal::Int(4))),
+            ],
+        );
+        assert_eq!(format_type(&path_ty), "std::Map<str, _>");
+        let wit_ty = ast::Type::Witness(Box::new(ast::GenericArg::Type(ast::Type::Prim(
+            "int".into(),
+        ))));
+        assert_eq!(format_type(&wit_ty), "Witness<int>");
     }
 }

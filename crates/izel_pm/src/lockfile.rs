@@ -105,6 +105,9 @@ pub fn resolve_cached_git_dir(
     if crate::resolve::is_bad_pkg_segment(name) || crate::resolve::is_bad_pkg_segment(version) {
         return None;
     }
+    if !fs::symlink_metadata(dir.join("git")).is_ok_and(|m| m.is_dir()) {
+        return None;
+    }
     let canonical = crate::resolve::git_cache_dir_for_source(dir, name, source);
     if fs::symlink_metadata(&canonical).is_ok_and(|m| m.is_dir()) {
         return Some(canonical);
@@ -1678,5 +1681,26 @@ izel_http = { git = "https://github.com/VoxDroid/izel-http.git", tag = "v0.2.0" 
         .unwrap_err();
         assert!(err2.contains("failed to read Izel.lock"));
         let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn test_v0520_resolve_cached_git_dir_rejects_symlink_git_parent() {
+        let dir = std::env::temp_dir().join(format!("izel_pm_git_sym_{}", std::process::id()));
+        let outside = std::env::temp_dir().join(format!("izel_pm_git_out_{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        let _ = fs::remove_dir_all(&outside);
+        fs::create_dir_all(&dir).unwrap();
+        fs::create_dir_all(outside.join("foo-1.0.0")).unwrap();
+        std::os::unix::fs::symlink(&outside, dir.join("git")).unwrap();
+        assert!(super::resolve_cached_git_dir(
+            Some(&dir),
+            "foo",
+            "git+https://example.com/foo",
+            "1.0.0"
+        )
+        .is_none());
+        let _ = fs::remove_dir_all(&dir);
+        let _ = fs::remove_dir_all(&outside);
     }
 }

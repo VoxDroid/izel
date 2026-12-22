@@ -4,6 +4,13 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
+## [0.52.0] - 2026-12-22
+- **Frontend & Name Resolution (`izel_lexer`, `izel_parser`, `izel_ast_lower`, `izel_resolve`)**: Consolidated `is_naming_ident` into `TokenKind::is_naming_ident` (resolving the `SelfKw` divergence), added `TokenKind::Comma` field-flushing in `Lowerer::lower_pattern` so `Point { x, ~y }` preserves `x`, and reset `local_saw_tilde` on `TokenKind::Comma` in `Resolver::define_pattern_bindings`.
+- **Borrow Checker & MIR (`izel_borrow`, `izel_mir`)**: Restored `aliases.insert(nxt)` cycle guard to prevent infinite loops on `Phi` cycles, removed the `def_counts <= 1` edge-dropping soundness hole in favor of flow-sensitive origin-block must-kill alias tracking, and updated `rvalue_may_trap` to inspect operand local types and allow unsigned `Div`/`Rem` by `-1`.
+- **Runtime & Standard Library (`izel_codegen`, `std/http.iz`)**: Restored nonblocking `accept()` around the Unix `poll(2)` timed-accept path, rounded sub-millisecond poll timeouts up to `1` ms, rejected `POLLERR`/`POLLHUP`/`POLLNVAL` revents without `POLLIN`, aligned `http_has_invalid_host` with RFC 3986 host/% validation, rejected unterminated `"HTTP/1.1 200"` in `http_status_code`, and bumped `User-Agent` to `izel-http/0.52.0`.
+- **Package Manager, CLI & Doc Gen (`izel_pm`, `izel_driver`, `izel_doc`)**: Rejected symlinked `<cache_dir>/git` directories in `resolve_cached_git_dir`, recorded explicit audit findings for symlinked path dependencies in `audit_deps_recursive`, honored `--error-format json` in `--emit lint`, and preserved generic arguments and `Witness` inner types in `izel_doc::format_type`.
+- **CI, Packaging & Documentation (`.github/workflows/release.yml`, `tools/ci/check_system_deps.sh`, `docs/ROADMAP_TO_V1.md`)**: Enforced native command exit codes (`$PSNativeCommandUseErrorActionPreference = $true` + `$LASTEXITCODE`) in the Windows release archive smoke test, pinned `lld` and `clang` major version to `17` in `check_system_deps.sh`, and synced `docs/ROADMAP_TO_V1.md` and workspace versions to `0.52.0`.
+
 ## [0.51.0] - 2026-12-22
 
 ### Fixed

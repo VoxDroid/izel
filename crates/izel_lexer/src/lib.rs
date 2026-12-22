@@ -138,6 +138,47 @@ pub enum Base {
     Hexadecimal,
 }
 
+impl TokenKind {
+    /// Returns true if this token may appear as a binding, field, or path identifier.
+    pub fn is_naming_ident(self) -> bool {
+        matches!(
+            self,
+            TokenKind::Ident
+                | TokenKind::SelfKw
+                | TokenKind::Next
+                | TokenKind::Loop
+                | TokenKind::Each
+                | TokenKind::While
+                | TokenKind::Break
+                | TokenKind::Give
+                | TokenKind::Type
+                | TokenKind::Forge
+                | TokenKind::Sole
+                | TokenKind::Pure
+                | TokenKind::Open
+                | TokenKind::Hidden
+                | TokenKind::Draw
+                | TokenKind::Seek
+                | TokenKind::Catch
+                | TokenKind::Flow
+                | TokenKind::Tide
+                | TokenKind::Zone
+                | TokenKind::Bridge
+                | TokenKind::Raw
+                | TokenKind::Echo
+                | TokenKind::Ward
+                | TokenKind::Scroll
+                | TokenKind::Dual
+                | TokenKind::Alias
+                | TokenKind::Pkg
+                | TokenKind::Comptime
+                | TokenKind::Static
+                | TokenKind::Extern
+                | TokenKind::Bind
+        )
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub struct Token {

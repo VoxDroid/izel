@@ -1042,7 +1042,7 @@ impl Parser {
             children.extend(self.eat_trivia().into_iter());
         }
 
-        if self.is_naming_ident() || self.current_kind() == TokenKind::SelfKw {
+        if self.is_naming_ident() {
             children.push(SyntaxElement::Token(self.bump())); // name or self
             children.extend(self.eat_trivia());
             if self.current_kind() == TokenKind::Colon {
@@ -1401,40 +1401,7 @@ impl Parser {
     }
 
     fn is_naming_ident(&self) -> bool {
-        match self.current_kind() {
-            TokenKind::Ident
-            | TokenKind::Next
-            | TokenKind::Loop
-            | TokenKind::Each
-            | TokenKind::While
-            | TokenKind::Break
-            | TokenKind::Give
-            | TokenKind::Type
-            | TokenKind::Forge
-            | TokenKind::Sole
-            | TokenKind::Pure
-            | TokenKind::Open
-            | TokenKind::Hidden
-            | TokenKind::Draw
-            | TokenKind::Seek
-            | TokenKind::Catch
-            | TokenKind::Flow
-            | TokenKind::Tide
-            | TokenKind::Zone
-            | TokenKind::Bridge
-            | TokenKind::Raw
-            | TokenKind::Echo
-            | TokenKind::Ward
-            | TokenKind::Scroll
-            | TokenKind::Dual
-            | TokenKind::Alias
-            | TokenKind::Pkg
-            | TokenKind::Comptime
-            | TokenKind::Static
-            | TokenKind::Extern
-            | TokenKind::Bind => true,
-            _ => false,
-        }
+        self.current_kind().is_naming_ident()
     }
 
     fn parse_effects(&mut self) -> Vec<SyntaxElement> {

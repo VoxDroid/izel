@@ -1558,9 +1558,15 @@ fn audit_deps_recursive(
                         break;
                     }
                 }
+                if has_symlink_component {
+                    findings.push(format!(
+                        "unsafe symlink in path dependency '{}': {}",
+                        name, rel
+                    ));
+                    continue;
+                }
                 let target = dir.join(&rel);
-                if !has_symlink_component
-                    && fs::symlink_metadata(&target).is_ok_and(|m| m.is_dir())
+                if fs::symlink_metadata(&target).is_ok_and(|m| m.is_dir())
                     && fs::symlink_metadata(target.join("Izel.toml")).is_ok_and(|m| m.is_file())
                 {
                     if let Err(err) = audit_deps_recursive(
@@ -4589,9 +4595,10 @@ exit 1
         .unwrap();
         // Because `linkdir` is a symlink component, audit must NOT traverse into `outside/nested/Izel.toml`
         let res = super::audit_izel_project(&dir);
+        let err = res.unwrap_err().to_string();
         assert!(
-            res.is_ok(),
-            "symlink intermediate dir should be skipped, got: {res:?}"
+            err.contains("unsafe symlink in path dependency"),
+            "symlink intermediate dir should fail audit with finding, got: {err}"
         );
         let _ = fs::remove_dir_all(&dir);
         let _ = fs::remove_dir_all(&outside);

@@ -458,12 +458,26 @@ pub extern "C" fn izel_net_tcp_local_port(handle: i32) -> i32 {
 }
 
 #[cfg(unix)]
-fn poll_rc_to_result(rc: libc::c_int) -> std::io::Result<bool> {
+fn poll_rc_to_result(rc: libc::c_int, revents: libc::c_short) -> std::io::Result<bool> {
     if rc < 0 {
         Err(std::io::Error::last_os_error())
+    } else if rc == 0 {
+        Ok(false)
+    } else if (revents & (libc::POLLERR | libc::POLLHUP | libc::POLLNVAL)) != 0
+        && (revents & libc::POLLIN) == 0
+    {
+        Err(std::io::Error::new(
+            std::io::ErrorKind::BrokenPipe,
+            "poll error on socket fd",
+        ))
     } else {
-        Ok(rc > 0)
+        Ok(true)
     }
+}
+
+#[cfg(unix)]
+fn remaining_poll_ms(remaining: Duration) -> libc::c_int {
+    remaining.as_millis().max(1).min(i32::MAX as u128) as libc::c_int
 }
 
 #[cfg(unix)]
@@ -478,7 +492,7 @@ fn poll_fd_ready(fd: libc::c_int, poll_ms: libc::c_int) -> std::io::Result<bool>
     };
     // SAFETY: `pfd` is a valid stack-allocated pollfd for a single file descriptor.
     let rc = unsafe { libc::poll(&mut pfd, 1, poll_ms) };
-    poll_rc_to_result(rc)
+    poll_rc_to_result(rc, pfd.revents)
 }
 
 pub extern "C" fn izel_net_tcp_accept(handle: i32, timeout_ms: i32) -> i32 {
@@ -508,27 +522,28 @@ pub extern "C" fn izel_net_tcp_accept(handle: i32, timeout_ms: i32) -> i32 {
         {
             use std::os::unix::io::AsRawFd;
             cloned.and_then(|l| {
+                let _ = l.set_nonblocking(true);
                 let deadline = Instant::now() + Duration::from_millis(ms);
-                loop {
+                let res = loop {
                     let remaining = deadline.saturating_duration_since(Instant::now());
-                    let poll_ms = remaining.as_millis().min(i32::MAX as u128) as libc::c_int;
+                    let poll_ms = remaining_poll_ms(remaining);
                     match poll_fd_ready(l.as_raw_fd(), poll_ms) {
                         Ok(false) => {
-                            return Err(std::io::Error::new(
+                            break Err(std::io::Error::new(
                                 std::io::ErrorKind::TimedOut,
                                 "tcp accept timed out",
                             ));
                         }
                         Err(err) if err.kind() == std::io::ErrorKind::Interrupted => {
                             if Instant::now() >= deadline {
-                                return Err(std::io::Error::new(
+                                break Err(std::io::Error::new(
                                     std::io::ErrorKind::TimedOut,
                                     "tcp accept timed out",
                                 ));
                             }
                             continue;
                         }
-                        Err(err) => return Err(err),
+                        Err(err) => break Err(err),
                         Ok(true) => {}
                     }
                     let accept_res = match maybe_forced_sys_err(2) {
@@ -536,21 +551,23 @@ pub extern "C" fn izel_net_tcp_accept(handle: i32, timeout_ms: i32) -> i32 {
                         None => l.accept(),
                     };
                     match accept_res {
-                        Ok((stream, _)) => return Ok(stream),
+                        Ok((stream, _)) => break Ok(stream),
                         Err(err)
                             if err.kind() == std::io::ErrorKind::WouldBlock
                                 || err.kind() == std::io::ErrorKind::Interrupted =>
                         {
                             if Instant::now() >= deadline {
-                                return Err(std::io::Error::new(
+                                break Err(std::io::Error::new(
                                     std::io::ErrorKind::TimedOut,
                                     "tcp accept timed out",
                                 ));
                             }
                         }
-                        Err(err) => return Err(err),
+                        Err(err) => break Err(err),
                     }
-                }
+                };
+                let _ = l.set_nonblocking(false);
+                res
             })
         }
         #[cfg(not(unix))]
@@ -2660,9 +2677,9 @@ mod v0292_sys_runtime_tests {
     fn test_v0510_poll_accept_and_udp_deadline_eintr() {
         #[cfg(unix)]
         {
-            assert!(poll_rc_to_result(-1).is_err());
-            assert!(!poll_rc_to_result(0).unwrap());
-            assert!(poll_rc_to_result(1).unwrap());
+            assert!(poll_rc_to_result(-1, 0).is_err());
+            assert!(!poll_rc_to_result(0, 0).unwrap());
+            assert!(poll_rc_to_result(1, libc::POLLIN).unwrap());
         }
 
         let host = std::ffi::CString::new("127.0.0.1:0").unwrap();
@@ -2763,5 +2780,23 @@ mod v0292_sys_runtime_tests {
         unsafe { drop(std::ffi::CString::from_raw(p_ok)) };
         assert_eq!(s_ok, "ok");
         assert_eq!(izel_net_udp_close(udp_h), 0);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn test_v0520_poll_revents_and_remaining_poll_ms() {
+        assert!(!poll_rc_to_result(0, 0).unwrap());
+        assert!(poll_rc_to_result(1, libc::POLLIN).unwrap());
+        assert!(poll_rc_to_result(1, libc::POLLIN | libc::POLLHUP).unwrap());
+        assert_eq!(
+            poll_rc_to_result(1, libc::POLLERR).unwrap_err().kind(),
+            std::io::ErrorKind::BrokenPipe
+        );
+        assert_eq!(
+            poll_rc_to_result(1, libc::POLLNVAL).unwrap_err().kind(),
+            std::io::ErrorKind::BrokenPipe
+        );
+        assert_eq!(remaining_poll_ms(Duration::from_micros(100)), 1);
+        assert_eq!(remaining_poll_ms(Duration::from_millis(25)), 25);
     }
 }

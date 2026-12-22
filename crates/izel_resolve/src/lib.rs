@@ -358,41 +358,7 @@ impl Resolver {
     }
 
     fn is_naming_ident(kind: TokenKind) -> bool {
-        matches!(
-            kind,
-            TokenKind::Ident
-                | TokenKind::SelfKw
-                | TokenKind::Next
-                | TokenKind::Loop
-                | TokenKind::Each
-                | TokenKind::While
-                | TokenKind::Break
-                | TokenKind::Give
-                | TokenKind::Type
-                | TokenKind::Forge
-                | TokenKind::Sole
-                | TokenKind::Pure
-                | TokenKind::Open
-                | TokenKind::Hidden
-                | TokenKind::Draw
-                | TokenKind::Seek
-                | TokenKind::Catch
-                | TokenKind::Flow
-                | TokenKind::Tide
-                | TokenKind::Zone
-                | TokenKind::Bridge
-                | TokenKind::Raw
-                | TokenKind::Echo
-                | TokenKind::Ward
-                | TokenKind::Scroll
-                | TokenKind::Dual
-                | TokenKind::Alias
-                | TokenKind::Pkg
-                | TokenKind::Comptime
-                | TokenKind::Static
-                | TokenKind::Extern
-                | TokenKind::Bind
-        )
+        kind.is_naming_ident()
     }
 
     fn define_pattern_bindings(&mut self, node: &SyntaxNode, source: &str, saw_tilde: bool) {
@@ -412,6 +378,9 @@ impl Resolver {
             match child {
                 SyntaxElement::Token(t) if t.kind == TokenKind::Tilde => {
                     local_saw_tilde = true;
+                }
+                SyntaxElement::Token(t) if t.kind == TokenKind::Comma => {
+                    local_saw_tilde = false;
                 }
                 SyntaxElement::Token(t) if t.kind == TokenKind::OpenBrace => {
                     brace_depth += 1;
@@ -1399,5 +1368,50 @@ mod v0292_resolve_tests {
         // `v` after `type:` and shorthand `draw` must be bound
         assert!(defs.get(&sp(17, 18)).is_some());
         assert!(defs.get(&sp(20, 24)).is_some());
+    }
+
+    #[test]
+    fn test_v0520_comma_resets_tilde_in_struct_pattern() {
+        use izel_lexer::Token;
+        use izel_span::BytePos;
+        let sid = SourceId(0);
+        let sp = |a: u32, b: u32| Span::new(BytePos(a), BytePos(b), sid);
+        let src = "P { ~, y }";
+        let pat = SyntaxNode {
+            kind: NodeKind::Pattern,
+            children: vec![
+                SyntaxElement::Token(Token {
+                    kind: TokenKind::Ident,
+                    span: sp(0, 1),
+                }),
+                SyntaxElement::Token(Token {
+                    kind: TokenKind::OpenBrace,
+                    span: sp(2, 3),
+                }),
+                SyntaxElement::Token(Token {
+                    kind: TokenKind::Tilde,
+                    span: sp(4, 5),
+                }),
+                SyntaxElement::Token(Token {
+                    kind: TokenKind::Comma,
+                    span: sp(5, 6),
+                }),
+                SyntaxElement::Token(Token {
+                    kind: TokenKind::Ident,
+                    span: sp(7, 8),
+                }),
+                SyntaxElement::Token(Token {
+                    kind: TokenKind::CloseBrace,
+                    span: sp(9, 10),
+                }),
+            ],
+        };
+        let mut r = Resolver::new(None);
+        let outer_y = r.next_id();
+        r.current_scope.define("y".to_string(), sp(0, 0), outer_y);
+        r.define_pattern_bindings(&pat, src, false);
+        let defs = r.def_ids.read().unwrap();
+        assert!(defs.get(&sp(7, 8)).is_some());
+        assert_ne!(defs.get(&sp(7, 8)), Some(&outer_y));
     }
 }

@@ -1074,6 +1074,16 @@ impl<'a> Lowerer<'a> {
                     SyntaxElement::Token(t) if t.kind == TokenKind::OpenBrace => {
                         in_braces = true;
                     }
+                    SyntaxElement::Token(t) if in_braces && t.kind == TokenKind::Comma => {
+                        if let Some((fname, fspan)) = pending_field.take() {
+                            if fname != "_" {
+                                fields.push((
+                                    fname.clone(),
+                                    ast::Pattern::Ident(fname, false, fspan),
+                                ));
+                            }
+                        }
+                    }
                     SyntaxElement::Token(t) if t.kind == TokenKind::CloseBrace => {
                         if let Some((fname, fspan)) = pending_field.take() {
                             if fname != "_" {
@@ -2261,41 +2271,7 @@ impl<'a> Lowerer<'a> {
     }
 
     fn is_naming_ident(&self, kind: TokenKind) -> bool {
-        match kind {
-            TokenKind::Ident
-            | TokenKind::SelfKw
-            | TokenKind::Next
-            | TokenKind::Loop
-            | TokenKind::Each
-            | TokenKind::While
-            | TokenKind::Break
-            | TokenKind::Give
-            | TokenKind::Type
-            | TokenKind::Forge
-            | TokenKind::Sole
-            | TokenKind::Pure
-            | TokenKind::Open
-            | TokenKind::Hidden
-            | TokenKind::Draw
-            | TokenKind::Seek
-            | TokenKind::Catch
-            | TokenKind::Flow
-            | TokenKind::Tide
-            | TokenKind::Zone
-            | TokenKind::Bridge
-            | TokenKind::Raw
-            | TokenKind::Echo
-            | TokenKind::Ward
-            | TokenKind::Scroll
-            | TokenKind::Dual
-            | TokenKind::Alias
-            | TokenKind::Pkg
-            | TokenKind::Comptime
-            | TokenKind::Static
-            | TokenKind::Extern
-            | TokenKind::Bind => true,
-            _ => false,
-        }
+        kind.is_naming_ident()
     }
 
     fn lower_attributes(&self, node: &SyntaxNode) -> Vec<ast::Attribute> {
@@ -6457,5 +6433,32 @@ weave W Extra {}";
         };
         let lowered = Lowerer::new("Point { ) }").lower_pattern(&struct_pat);
         assert!(matches!(lowered, ast::Pattern::Struct { fields, .. } if fields.is_empty()));
+    }
+
+    #[test]
+    fn test_v0520_struct_pattern_comma_flushes_shorthand_before_tilde() {
+        let src = "Point { x, _, ~y }";
+        let pat_node = parse_pattern_node(src);
+        let lowered = Lowerer::new(src).lower_pattern(&pat_node);
+        match lowered {
+            ast::Pattern::Struct { fields, .. } => {
+                assert_eq!(fields.len(), 2);
+                assert_eq!(fields[0].0, "x");
+                assert!(matches!(fields[0].1, ast::Pattern::Ident(ref n, false, _) if n == "x"));
+                assert_eq!(fields[1].0, "y");
+                assert!(matches!(fields[1].1, ast::Pattern::Ident(ref n, true, _) if n == "y"));
+            }
+            other => panic!("expected struct pattern, got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn test_v0520_struct_pattern_wildcard_before_ident_no_comma() {
+        let src = "Point { _ b }";
+        let pat_node = parse_pattern_node(src);
+        let lowered = Lowerer::new(src).lower_pattern(&pat_node);
+        assert!(
+            matches!(lowered, ast::Pattern::Struct { fields, .. } if fields.len() == 1 && fields[0].0 == "b")
+        );
     }
 }

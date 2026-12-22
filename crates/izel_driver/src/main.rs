@@ -387,9 +387,10 @@ fn main() -> Result<()> {
     if emit_kind == Some("lint") {
         let manager = izel_lint::default_lint_manager();
         let diags = manager.run(&ast);
+        let json_mode = session.options.error_format.as_deref() == Some("json");
         let rendered = diags
             .iter()
-            .map(format_lint_warning)
+            .map(|d| format_lint_diagnostic(d, json_mode))
             .collect::<Vec<_>>()
             .join("\n");
         emit_output(&session, &rendered, Some("Lint"))?;
@@ -1035,10 +1036,19 @@ fn set_permissions_checked(
     std::fs::set_permissions(path, perms)
 }
 
-fn format_lint_warning(d: &izel_diagnostics::Diagnostic) -> String {
-    match &d.code {
-        Some(code) => format!("warning[{}]: {}", code, d.message),
-        None => format!("warning: {}", d.message),
+fn format_lint_diagnostic(d: &izel_diagnostics::Diagnostic, json_mode: bool) -> String {
+    if json_mode {
+        let code = izel_diagnostics::resolved_code(d);
+        format!(
+            "{{\"severity\":\"warning\",\"code\":\"{}\",\"message\":\"{}\"}}",
+            json_escape(code),
+            json_escape(&d.message)
+        )
+    } else {
+        match &d.code {
+            Some(code) => format!("warning[{}]: {}", code, d.message),
+            None => format!("warning: {}", d.message),
+        }
     }
 }
 
@@ -1300,7 +1310,10 @@ mod tests {
         }
 
         let no_code_diag = izel_diagnostics::Diagnostic::warning().with_message("plain warning");
-        assert_eq!(format_lint_warning(&no_code_diag), "warning: plain warning");
+        assert_eq!(
+            format_lint_diagnostic(&no_code_diag, false),
+            "warning: plain warning"
+        );
 
         let _ = std::fs::remove_dir_all(&dir);
     }
@@ -1308,7 +1321,7 @@ mod tests {
     #[test]
     fn test_w11d_driver_helper_all_arms() {
         use super::{
-            format_lint_warning, non_empty_utf8_path, store_incremental_bytes,
+            format_lint_diagnostic, non_empty_utf8_path, store_incremental_bytes,
             store_incremental_file,
         };
         let dir = std::env::temp_dir().join(format!(
@@ -1325,9 +1338,12 @@ mod tests {
         let with_code = izel_diagnostics::Diagnostic::warning()
             .with_code("W001")
             .with_message("coded");
-        assert_eq!(format_lint_warning(&with_code), "warning[W001]: coded");
+        assert_eq!(
+            format_lint_diagnostic(&with_code, false),
+            "warning[W001]: coded"
+        );
         let no_code = izel_diagnostics::Diagnostic::warning().with_message("plain");
-        assert_eq!(format_lint_warning(&no_code), "warning: plain");
+        assert_eq!(format_lint_diagnostic(&no_code, false), "warning: plain");
 
         // non_empty_utf8_path: valid non-empty, empty, and non-UTF8
         assert_eq!(
@@ -1367,5 +1383,19 @@ mod tests {
         );
 
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn test_v0520_format_lint_diagnostic_json() {
+        let d = izel_diagnostics::Diagnostic::warning()
+            .with_message(r#"unused binding "x""#)
+            .with_code("L001");
+        let j = super::format_lint_diagnostic(&d, true);
+        assert_eq!(
+            j,
+            r#"{"severity":"warning","code":"L001","message":"unused binding \"x\""}"#
+        );
+        let h = super::format_lint_diagnostic(&d, false);
+        assert_eq!(h, r#"warning[L001]: unused binding "x""#);
     }
 }
