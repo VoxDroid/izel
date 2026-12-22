@@ -502,7 +502,9 @@ impl<'a> Lowerer<'a> {
                 SyntaxElement::Token(token) if token.kind == TokenKind::DotDot => {
                     is_variadic = true;
                 }
-                SyntaxElement::Token(token) if self.is_naming_ident(token.kind) => {
+                SyntaxElement::Token(token)
+                    if self.is_naming_ident(token.kind) || token.kind == TokenKind::SelfKw =>
+                {
                     name =
                         self.source[token.span.lo.0 as usize..token.span.hi.0 as usize].to_string();
                     name_span = token.span;
@@ -1123,6 +1125,11 @@ impl<'a> Lowerer<'a> {
                     _ => {}
                 }
             }
+            if let Some((fname, fspan)) = pending_field.take() {
+                if fname != "_" {
+                    fields.push((fname.clone(), ast::Pattern::Ident(fname, false, fspan)));
+                }
+            }
             let full_name = path_segments.join("::");
             return ast::Pattern::Struct {
                 path: ast::Type::Prim(full_name),
@@ -1138,7 +1145,7 @@ impl<'a> Lowerer<'a> {
         let mut generic_args = Vec::new();
         for child in &node.children {
             match child {
-                SyntaxElement::Token(t) if t.kind == TokenKind::Ident => {
+                SyntaxElement::Token(t) if self.is_naming_ident(t.kind) => {
                     path.push(self.source[t.span.lo.0 as usize..t.span.hi.0 as usize].to_string());
                 }
                 SyntaxElement::Node(n) if n.kind == NodeKind::GenericArgs => {
@@ -1246,7 +1253,7 @@ impl<'a> Lowerer<'a> {
             NodeKind::Ident => {
                 for child in &node.children {
                     if let SyntaxElement::Token(token) = child {
-                        if self.is_naming_ident(token.kind) {
+                        if self.is_naming_ident(token.kind) || token.kind == TokenKind::SelfKw {
                             let text = &self.source
                                 [token.span.lo.0 as usize..token.span.hi.0 as usize]
                                 .to_string();
@@ -6460,5 +6467,51 @@ weave W Extra {}";
         assert!(
             matches!(lowered, ast::Pattern::Struct { fields, .. } if fields.len() == 1 && fields[0].0 == "b")
         );
+    }
+
+    #[test]
+    fn test_v0530_struct_pattern_eof_flush_and_type_path_naming_ident() {
+        let src_eof = "Point { x";
+        let pat_node = parse_pattern_node(src_eof);
+        let lowered = Lowerer::new(src_eof).lower_pattern(&pat_node);
+        assert!(
+            matches!(lowered, ast::Pattern::Struct { fields, .. } if fields.len() == 1 && fields[0].0 == "x")
+        );
+
+        let src_wc = "Point { _";
+        let pat_wc = parse_pattern_node(src_wc);
+        let lowered_wc = Lowerer::new(src_wc).lower_pattern(&pat_wc);
+        assert!(matches!(lowered_wc, ast::Pattern::Struct { fields, .. } if fields.is_empty()));
+
+        let src_ty = "forge f(a: flow::next) -> int { give 0 }";
+        let mut lexer = izel_lexer::Lexer::new(src_ty, izel_span::SourceId(0));
+        let mut tokens = Vec::new();
+        loop {
+            let t = lexer.next_token();
+            let done = t.kind == izel_lexer::TokenKind::Eof;
+            tokens.push(t);
+            if done {
+                break;
+            }
+        }
+        let cst = izel_parser::Parser::new(tokens, src_ty.to_string()).parse_source_file();
+        let module = Lowerer::new(src_ty).lower_module(&cst);
+        assert_eq!(module.items.len(), 1);
+
+        // Cover SelfKw expression lowering in unit-test instantiation
+        let self_src = "impl Foo { forge me(self) -> Foo { self } }";
+        let mut slex = izel_lexer::Lexer::new(self_src, izel_span::SourceId(0));
+        let mut stoks = Vec::new();
+        loop {
+            let t = slex.next_token();
+            let done = t.kind == izel_lexer::TokenKind::Eof;
+            stoks.push(t);
+            if done {
+                break;
+            }
+        }
+        let scst = izel_parser::Parser::new(stoks, self_src.to_string()).parse_source_file();
+        let smod = Lowerer::new(self_src).lower_module(&scst);
+        assert_eq!(smod.items.len(), 1);
     }
 }

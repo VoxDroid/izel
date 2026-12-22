@@ -406,6 +406,8 @@ pub extern "C" fn izel_net_tcp_listen(addr: *const c_char) -> i32 {
     }
     match TcpListener::bind(&addr_str) {
         Ok(listener) => {
+            #[cfg(unix)]
+            let _ = listener.set_nonblocking(true);
             let mut reg = lock_net();
             {
                 let r = &mut *reg;
@@ -476,8 +478,12 @@ fn poll_rc_to_result(rc: libc::c_int, revents: libc::c_short) -> std::io::Result
 }
 
 #[cfg(unix)]
-fn remaining_poll_ms(remaining: Duration) -> libc::c_int {
-    remaining.as_millis().max(1).min(i32::MAX as u128) as libc::c_int
+fn remaining_poll_ms(remaining: Duration) -> Option<libc::c_int> {
+    if remaining.is_zero() {
+        None
+    } else {
+        Some(remaining.as_millis().max(1).min(i32::MAX as u128) as libc::c_int)
+    }
 }
 
 #[cfg(unix)]
@@ -517,102 +523,94 @@ pub extern "C" fn izel_net_tcp_accept(handle: i32, timeout_ms: i32) -> i32 {
     let ms = clamp_timeout_ms(timeout_ms);
     let cloned = listener.try_clone();
     drop(listener);
-    let accepted = if ms > 0 {
-        #[cfg(unix)]
-        {
-            use std::os::unix::io::AsRawFd;
-            cloned.and_then(|l| {
-                let _ = l.set_nonblocking(true);
-                let deadline = Instant::now() + Duration::from_millis(ms);
-                let res = loop {
-                    let remaining = deadline.saturating_duration_since(Instant::now());
-                    let poll_ms = remaining_poll_ms(remaining);
-                    match poll_fd_ready(l.as_raw_fd(), poll_ms) {
-                        Ok(false) => {
-                            break Err(std::io::Error::new(
-                                std::io::ErrorKind::TimedOut,
-                                "tcp accept timed out",
-                            ));
-                        }
-                        Err(err) if err.kind() == std::io::ErrorKind::Interrupted => {
-                            if Instant::now() >= deadline {
-                                break Err(std::io::Error::new(
-                                    std::io::ErrorKind::TimedOut,
-                                    "tcp accept timed out",
-                                ));
-                            }
-                            continue;
-                        }
-                        Err(err) => break Err(err),
-                        Ok(true) => {}
-                    }
-                    let accept_res = match maybe_forced_sys_err(2) {
-                        Some(err) => Err(err),
-                        None => l.accept(),
-                    };
-                    match accept_res {
-                        Ok((stream, _)) => break Ok(stream),
-                        Err(err)
-                            if err.kind() == std::io::ErrorKind::WouldBlock
-                                || err.kind() == std::io::ErrorKind::Interrupted =>
-                        {
-                            if Instant::now() >= deadline {
-                                break Err(std::io::Error::new(
-                                    std::io::ErrorKind::TimedOut,
-                                    "tcp accept timed out",
-                                ));
-                            }
-                        }
-                        Err(err) => break Err(err),
-                    }
-                };
-                let _ = l.set_nonblocking(false);
-                res
-            })
-        }
-        #[cfg(not(unix))]
-        {
-            cloned.and_then(|l| {
-                let _ = l.set_nonblocking(true);
-                let deadline = Instant::now() + Duration::from_millis(ms);
-                let res = loop {
-                    let accept_res = match maybe_forced_sys_err(2) {
-                        Some(err) => Err(err),
-                        None => l.accept(),
-                    };
-                    match accept_res {
-                        Ok((stream, _)) => break Ok(stream),
-                        Err(err)
-                            if err.kind() == std::io::ErrorKind::WouldBlock
-                                || err.kind() == std::io::ErrorKind::Interrupted =>
-                        {
-                            if Instant::now() >= deadline {
-                                break Err(std::io::Error::new(
-                                    std::io::ErrorKind::TimedOut,
-                                    "tcp accept timed out",
-                                ));
-                            }
-                            std::thread::sleep(Duration::from_millis(2));
-                        }
-                        Err(err) => break Err(err),
-                    }
-                };
-                let _ = l.set_nonblocking(false);
-                res
-            })
-        }
-    } else {
+    #[cfg(unix)]
+    let accepted = {
+        use std::os::unix::io::AsRawFd;
+        let deadline = (ms > 0).then(|| Instant::now() + Duration::from_millis(ms));
         cloned.and_then(|l| loop {
-            let accept_res = match maybe_forced_sys_err(6) {
+            let poll_ms = match deadline {
+                Some(dl) => match remaining_poll_ms(dl.saturating_duration_since(Instant::now())) {
+                    Some(t) => t,
+                    None => {
+                        break Err(std::io::Error::new(
+                            std::io::ErrorKind::TimedOut,
+                            "tcp accept timed out",
+                        ));
+                    }
+                },
+                None => -1,
+            };
+            match poll_fd_ready(l.as_raw_fd(), poll_ms) {
+                Ok(false) => {
+                    break Err(std::io::Error::new(
+                        std::io::ErrorKind::TimedOut,
+                        "tcp accept timed out",
+                    ));
+                }
+                Err(err) if err.kind() == std::io::ErrorKind::Interrupted => continue,
+                Err(err) => break Err(err),
+                Ok(true) => {}
+            }
+            let accept_res = match maybe_forced_sys_err(if deadline.is_some() { 2 } else { 6 }) {
                 Some(err) => Err(err),
                 None => l.accept(),
             };
             match accept_res {
                 Ok((stream, _)) => break Ok(stream),
-                Err(err) if err.kind() == std::io::ErrorKind::Interrupted => continue,
+                Err(err)
+                    if err.kind() == std::io::ErrorKind::WouldBlock
+                        || err.kind() == std::io::ErrorKind::Interrupted =>
+                {
+                    continue;
+                }
                 Err(err) => break Err(err),
             }
         })
+    };
+    #[cfg(not(unix))]
+    let accepted = if ms > 0 {
+        cloned.and_then(|l| {
+            let _ = l.set_nonblocking(true);
+            let deadline = Instant::now() + Duration::from_millis(ms);
+            let res = loop {
+                let accept_res = match maybe_forced_sys_err(2) {
+                    Some(err) => Err(err),
+                    None => l.accept(),
+                };
+                match accept_res {
+                    Ok((stream, _)) => break Ok(stream),
+                    Err(err)
+                        if err.kind() == std::io::ErrorKind::WouldBlock
+                            || err.kind() == std::io::ErrorKind::Interrupted =>
+                    {
+                        if Instant::now() >= deadline {
+                            break Err(std::io::Error::new(
+                                std::io::ErrorKind::TimedOut,
+                                "tcp accept timed out",
+                            ));
+                        }
+                        std::thread::sleep(Duration::from_millis(2));
+                    }
+                    Err(err) => break Err(err),
+                }
+            };
+            let _ = l.set_nonblocking(false);
+            res
+        })
+    } else {
+        {
+            cloned.and_then(|l| loop {
+                let accept_res = match maybe_forced_sys_err(6) {
+                    Some(err) => Err(err),
+                    None => l.accept(),
+                };
+                match accept_res {
+                    Ok((stream, _)) => break Ok(stream),
+                    Err(err) if err.kind() == std::io::ErrorKind::Interrupted => continue,
+                    Err(err) => break Err(err),
+                }
+            })
+        }
     };
     match accepted {
         Ok(stream) => {
@@ -2735,9 +2733,14 @@ mod v0292_sys_runtime_tests {
         assert_eq!(izel_net_tcp_close(s2), 0);
         drop(c2);
 
-        // Blocking accept: forced fatal error (code 6)
+        // Blocking accept: ready client + forced fatal error (code 6)
+        let c2b = std::net::TcpStream::connect(("127.0.0.1", port as u16)).unwrap();
         FORCE_SYS_RT_FAIL.with(|c| c.set(6));
         assert_eq!(izel_net_tcp_accept(listener, 0), -1);
+        let s2b = izel_net_tcp_accept(listener, 200);
+        assert!(s2b > 0);
+        assert_eq!(izel_net_tcp_close(s2b), 0);
+        drop(c2b);
 
         // Timed accept: ready client + expired accept EINTR (code 2 via cur==8)
         let c3 = std::net::TcpStream::connect(("127.0.0.1", port as u16)).unwrap();
@@ -2796,7 +2799,8 @@ mod v0292_sys_runtime_tests {
             poll_rc_to_result(1, libc::POLLNVAL).unwrap_err().kind(),
             std::io::ErrorKind::BrokenPipe
         );
-        assert_eq!(remaining_poll_ms(Duration::from_micros(100)), 1);
-        assert_eq!(remaining_poll_ms(Duration::from_millis(25)), 25);
+        assert_eq!(remaining_poll_ms(Duration::ZERO), None);
+        assert_eq!(remaining_poll_ms(Duration::from_micros(100)), Some(1));
+        assert_eq!(remaining_poll_ms(Duration::from_millis(25)), Some(25));
     }
 }

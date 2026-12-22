@@ -4,7 +4,18 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
+## [0.53.0] - 2026-12-22
+
+### Fixed
+- **Frontend & Name Resolution (`izel_lexer`, `izel_parser`, `izel_ast_lower`, `izel_resolve`)**: Removed `TokenKind::SelfKw` from `TokenKind::is_naming_ident` (preserving `self` only in `parse_param`), flushed trailing struct-pattern fields at EOF, aligned `lower_type_path` with `is_naming_ident`, and reset `local_saw_tilde` on `{` / `}` in `izel_resolve`.
+- **Borrow Checker & MIR (`izel_borrow`, `izel_mir`)**: Added `Instruction::Phi` propagation to `update_origin_aliases`, clamped origin-only borrows to end at the origin instruction when unused, and checked RHS local types in `rvalue_may_trap` when LHS is constant.
+- **Runtime & Standard Library (`izel_codegen`, `std/http.iz`)**: Set Unix `TcpListener` nonblocking once in `izel_net_tcp_listen` and unified timed/blocking Unix accepts over `poll_fd_ready` with `Option<libc::c_int>` timeouts (eliminating per-call `set_nonblocking` races); rejected non-ASCII bytes, decoded forbidden `%`-escapes, bare CR/LF status terminators, and invalid ports/timeouts in `std/http.iz`, and bumped `User-Agent` to `izel-http/0.53.0`.
+- **Package Manager, CLI & Doc Gen (`izel_pm`, `izel_driver`, `izel_doc`)**: Rejected symlinked cache roots in `resolve_cached_git_dir`, supported backslash escapes in `parse_quoted`, rejected whitespace and glob metacharacters (`*`, `?`, `[`, `]`) in `is_bad_pkg_segment`, reported invalid inline-table and missing path dependencies in `audit_deps_recursive`, silenced stdout logs/banners on `--emit lint --error-format json`, serialized actual diagnostic severities in `format_lint_diagnostic`, and formatted literal/identifier const-generic arguments in `izel_doc`.
+- **CI, Packaging & Documentation (`tools/ci/check_system_deps.sh`, `.github/workflows/release.yml`, `README.md`, `CHANGELOG.md`, `docs/ROADMAP_TO_V1.md`)**: Resolved `${llvm_prefix}/bin/clang` and `clang-17` in `check_system_deps.sh`, wrapped Windows release smoke cleanup in `try { ... } finally { ... }`, clarified the `v0.29.0` benchmark baseline heading in `README.md`, added the missing `### Fixed` heading to `0.52.0` in `CHANGELOG.md`, and synced workspace manifests and docs to `0.53.0`.
+
 ## [0.52.0] - 2026-12-22
+
+### Fixed
 - **Frontend & Name Resolution (`izel_lexer`, `izel_parser`, `izel_ast_lower`, `izel_resolve`)**: Consolidated `is_naming_ident` into `TokenKind::is_naming_ident` (resolving the `SelfKw` divergence), added `TokenKind::Comma` field-flushing in `Lowerer::lower_pattern` so `Point { x, ~y }` preserves `x`, and reset `local_saw_tilde` on `TokenKind::Comma` in `Resolver::define_pattern_bindings`.
 - **Borrow Checker & MIR (`izel_borrow`, `izel_mir`)**: Restored `aliases.insert(nxt)` cycle guard to prevent infinite loops on `Phi` cycles, removed the `def_counts <= 1` edge-dropping soundness hole in favor of flow-sensitive origin-block must-kill alias tracking, and updated `rvalue_may_trap` to inspect operand local types and allow unsigned `Div`/`Rem` by `-1`.
 - **Runtime & Standard Library (`izel_codegen`, `std/http.iz`)**: Restored nonblocking `accept()` around the Unix `poll(2)` timed-accept path, rounded sub-millisecond poll timeouts up to `1` ms, rejected `POLLERR`/`POLLHUP`/`POLLNVAL` revents without `POLLIN`, aligned `http_has_invalid_host` with RFC 3986 host/% validation, rejected unterminated `"HTTP/1.1 200"` in `http_status_code`, and bumped `User-Agent` to `izel-http/0.52.0`.

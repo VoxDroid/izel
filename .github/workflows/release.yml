@@ -144,10 +144,13 @@ jobs:
           Expand-Archive -Path "dist\$stage.zip" -DestinationPath $smoke -Force
           Set-Content -Path (Join-Path $smoke "smoke.iz") -Value "draw std/collections`nforge main() -> int { let v = vec_new(2); vec_free(v); give 0 }`n"
           Push-Location $smoke
-          & ".\$stage\bin\izelc.exe" smoke.iz --run
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          Pop-Location
-          Remove-Item -Recurse -Force $smoke
+          try {
+            & ".\$stage\bin\izelc.exe" smoke.iz --run
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          } finally {
+            Pop-Location
+            if (Test-Path $smoke) { Remove-Item -Recurse -Force $smoke }
+          }
 
       - name: Upload packaged release artifact
         uses: actions/upload-artifact@v7

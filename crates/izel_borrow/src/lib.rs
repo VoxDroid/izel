@@ -128,6 +128,13 @@ impl BorrowChecker {
                     live_aliases.remove(dst);
                 }
             }
+            Instruction::Phi(dst, incoming) => {
+                if incoming.iter().any(|(_, src)| live_aliases.contains(src)) {
+                    live_aliases.insert(*dst);
+                } else {
+                    live_aliases.remove(dst);
+                }
+            }
             Instruction::Assign(dst, _) | Instruction::Call(Some(dst), _, _) => {
                 live_aliases.remove(dst);
             }
@@ -3542,5 +3549,23 @@ mod tests {
                 "expected borrow conflict before multi-def kill"
             );
         }
+    }
+
+    #[test]
+    fn test_v0530_origin_phi_alias_propagation_and_kill() {
+        let mir = MirBody::new();
+        let bb0 = mir.entry;
+        let mut aliases = FxHashSet::default();
+        aliases.insert(Local(1));
+        BorrowChecker::update_origin_aliases(
+            &Instruction::Phi(Local(2), vec![(bb0, Local(1))]),
+            &mut aliases,
+        );
+        assert!(aliases.contains(&Local(2)));
+        BorrowChecker::update_origin_aliases(
+            &Instruction::Phi(Local(2), vec![(bb0, Local(9))]),
+            &mut aliases,
+        );
+        assert!(!aliases.contains(&Local(2)));
     }
 }

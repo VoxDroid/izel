@@ -157,6 +157,7 @@ check_zlib() {
 llvm_prefix="$(detect_llvm_prefix || true)"
 llvm_config_cmd="llvm-config"
 lld_cmd="ld.lld"
+clang_cmd="clang"
 
 if [[ -n "${llvm_prefix}" ]]; then
     export LLVM_SYS_170_PREFIX="${llvm_prefix}"
@@ -167,12 +168,19 @@ if [[ -n "${llvm_prefix}" ]]; then
     elif [[ -x "${llvm_prefix}/bin/lld" ]]; then
         lld_cmd="${llvm_prefix}/bin/lld"
     fi
+    if [[ -x "${llvm_prefix}/bin/clang" ]]; then
+        clang_cmd="${llvm_prefix}/bin/clang"
+    elif command -v clang-17 >/dev/null 2>&1; then
+        clang_cmd="clang-17"
+    fi
+elif command -v clang-17 >/dev/null 2>&1; then
+    clang_cmd="clang-17"
 fi
 
 echo "== Izel System Dependency Check =="
 check_tool_version "LLVM" "${llvm_config_cmd}" "17.0" "17"
 check_tool_version "lld" "${lld_cmd}" "17.0" "17"
-check_tool_version "clang" "clang" "17.0" "17"
+check_tool_version "clang" "${clang_cmd}" "17.0" "17"
 check_tool_version "cmake" "cmake" "3.20"
 check_zlib
 

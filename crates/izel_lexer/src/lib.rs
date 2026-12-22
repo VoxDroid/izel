@@ -144,7 +144,6 @@ impl TokenKind {
         matches!(
             self,
             TokenKind::Ident
-                | TokenKind::SelfKw
                 | TokenKind::Next
                 | TokenKind::Loop
                 | TokenKind::Each

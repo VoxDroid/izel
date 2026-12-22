@@ -105,7 +105,9 @@ pub fn resolve_cached_git_dir(
     if crate::resolve::is_bad_pkg_segment(name) || crate::resolve::is_bad_pkg_segment(version) {
         return None;
     }
-    if !fs::symlink_metadata(dir.join("git")).is_ok_and(|m| m.is_dir()) {
+    if !fs::symlink_metadata(dir).is_ok_and(|m| m.is_dir())
+        || !fs::symlink_metadata(dir.join("git")).is_ok_and(|m| m.is_dir())
+    {
         return None;
     }
     let canonical = crate::resolve::git_cache_dir_for_source(dir, name, source);
@@ -141,8 +143,25 @@ fn resolve_cached_archive(cache_dir: Option<&Path>, name: &str, version: &str) -
 fn parse_quoted(raw: &str) -> Option<String> {
     let trimmed = raw.trim();
     let rest = trimmed.strip_prefix('"')?;
-    let end = rest.find('"')?;
-    Some(rest[..end].to_string())
+    let mut out = String::new();
+    let mut chars = rest.chars();
+    while let Some(c) = chars.next() {
+        if c == '"' {
+            return Some(out);
+        }
+        if c == '\\' {
+            let esc = chars.next()?;
+            out.push(match esc {
+                'n' => '\n',
+                'r' => '\r',
+                't' => '\t',
+                other => other,
+            });
+        } else {
+            out.push(c);
+        }
+    }
+    None
 }
 
 /// Parse an `Izel.lock` file into a structured [`Lockfile`].
@@ -1702,5 +1721,36 @@ izel_http = { git = "https://github.com/VoxDroid/izel-http.git", tag = "v0.2.0" 
         .is_none());
         let _ = fs::remove_dir_all(&dir);
         let _ = fs::remove_dir_all(&outside);
+    }
+
+    #[test]
+    fn test_v0530_parse_quoted_escapes_and_symlink_cache_root() {
+        assert_eq!(
+            super::parse_quoted(r#""a\"b\\c\n\r\t""#),
+            Some("a\"b\\c\n\r\t".to_string())
+        );
+        assert_eq!(super::parse_quoted(r#""dangling\"#), None);
+        #[cfg(unix)]
+        {
+            let base = std::env::temp_dir().join(format!(
+                "izel_lock_v0530_{}",
+                std::time::SystemTime::now()
+                    .duration_since(std::time::UNIX_EPOCH)
+                    .unwrap()
+                    .as_nanos()
+            ));
+            let real_cache = base.join("real_cache");
+            let link_cache = base.join("link_cache");
+            std::fs::create_dir_all(real_cache.join("git")).unwrap();
+            std::os::unix::fs::symlink(&real_cache, &link_cache).unwrap();
+            assert!(super::resolve_cached_git_dir(
+                Some(&link_cache),
+                "pkg",
+                "https://example.com/pkg.git",
+                "rev:abc"
+            )
+            .is_none());
+            let _ = std::fs::remove_dir_all(&base);
+        }
     }
 }

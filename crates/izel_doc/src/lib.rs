@@ -1,10 +1,20 @@
 #![cfg_attr(coverage_nightly, feature(coverage_attribute))]
 use izel_parser::ast;
 
+fn format_const_expr(expr: &ast::Expr) -> String {
+    match expr {
+        ast::Expr::Literal(ast::Literal::Int(n)) => n.to_string(),
+        ast::Expr::Literal(ast::Literal::Bool(b)) => b.to_string(),
+        ast::Expr::Literal(ast::Literal::Str(s)) => format!("{:?}", s),
+        ast::Expr::Ident(name, _) => name.clone(),
+        _ => "_".to_string(),
+    }
+}
+
 fn format_generic_arg(arg: &ast::GenericArg) -> String {
     match arg {
         ast::GenericArg::Type(t) => format_type(t),
-        ast::GenericArg::Expr(_) => "_".to_string(),
+        ast::GenericArg::Expr(e) => format_const_expr(e),
     }
 }
 
@@ -447,7 +457,7 @@ forge main() {}";
                 ast::GenericArg::Expr(ast::Expr::Literal(ast::Literal::Int(4))),
             ],
         );
-        assert_eq!(format_type(&path_ty), "std::Map<str, _>");
+        assert_eq!(format_type(&path_ty), "std::Map<str, 4>");
         let wit_ty = ast::Type::Witness(Box::new(ast::GenericArg::Type(ast::Type::Prim(
             "int".into(),
         ))));

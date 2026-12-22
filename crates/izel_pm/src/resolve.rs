@@ -279,7 +279,8 @@ pub(crate) fn is_bad_pkg_segment(s: &str) -> bool {
         || s.contains("..")
         || s.contains('/')
         || s.contains('\\')
-        || s.chars().any(|c| c.is_control())
+        || s.chars()
+            .any(|c| c.is_control() || c.is_whitespace() || matches!(c, '*' | '?' | '[' | ']'))
 }
 
 pub fn fetch_git_dependency(
