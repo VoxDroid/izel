@@ -2827,4 +2827,33 @@ mod v0292_coverage_tests {
             "expected Colon token in struct pattern CST: {text}"
         );
     }
+
+    #[test]
+    fn test_v0550_struct_literal_only_after_ident_or_path_expr() {
+        let src = "forge main() { let x = f() { a: 1 }; give x }";
+        let mut lex = izel_lexer::Lexer::new(src, izel_span::SourceId(0));
+        let mut toks = Vec::new();
+        loop {
+            let t = lex.next_token();
+            let done = t.kind == izel_lexer::TokenKind::Eof;
+            toks.push(t);
+            if done {
+                break;
+            }
+        }
+        let cst = Parser::new(toks, src.to_string()).parse_source_file();
+        fn has_struct_lit(n: &cst::SyntaxNode) -> bool {
+            if n.kind == cst::NodeKind::StructLiteral {
+                return true;
+            }
+            n.children.iter().any(|c| match c {
+                cst::SyntaxElement::Node(ch) => has_struct_lit(ch),
+                _ => false,
+            })
+        }
+        assert!(
+            !has_struct_lit(&cst),
+            "call expression followed by block should not parse as StructLit"
+        );
+    }
 }

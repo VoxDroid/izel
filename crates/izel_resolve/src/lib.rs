@@ -1458,7 +1458,7 @@ mod v0292_resolve_tests {
 
     #[test]
     fn test_v0540_paren_resets_tilde_in_pattern() {
-        let src = "forge main(x: int) { let ~a = 1; let ~Some(a) = x; give a }";
+        let src = "forge main(x: int) { let a = 1; branch x { ~Some(a) => a } }";
         let mut lex = izel_lexer::Lexer::new(src, izel_span::SourceId(0));
         let mut toks = Vec::new();
         loop {
@@ -1472,6 +1472,20 @@ mod v0292_resolve_tests {
         let cst = izel_parser::Parser::new(toks, src.to_string()).parse_source_file();
         let mut resolver = Resolver::new(None);
         resolver.resolve_source_file(&cst, src);
-        assert!(!resolver.def_ids.read().unwrap().is_empty());
+        let defs = resolver.def_ids.read().unwrap();
+        let outer_a = src.find("let a").unwrap() + 4;
+        let inner_a = src.find("Some(a)").unwrap() + 5;
+        let d_outer = defs.get(&Span::new(
+            izel_span::BytePos(outer_a as u32),
+            izel_span::BytePos((outer_a + 1) as u32),
+            SourceId(0),
+        ));
+        let d_inner = defs.get(&Span::new(
+            izel_span::BytePos(inner_a as u32),
+            izel_span::BytePos((inner_a + 1) as u32),
+            SourceId(0),
+        ));
+        assert!(d_outer.is_some() && d_inner.is_some());
+        assert_ne!(d_outer, d_inner);
     }
 }

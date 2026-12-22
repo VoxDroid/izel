@@ -1,6 +1,6 @@
 use std::collections::HashSet;
 
-use izel_mir::{BinOp, Instruction, Local, MirBody, Operand, Rvalue};
+use izel_mir::{BinOp, Instruction, Local, MirBody, Operand, Rvalue, UnOp};
 
 use crate::pass::Pass;
 
@@ -34,9 +34,12 @@ impl DsePass {
 
     fn rvalue_is_pure(rv: &Rvalue) -> bool {
         match rv {
-            Rvalue::Use(op) | Rvalue::Unary(_, op) => Self::operand_is_pure(op),
+            Rvalue::Use(op) => Self::operand_is_pure(op),
+            Rvalue::Unary(op, operand) => {
+                !matches!(op, UnOp::Neg) && Self::operand_is_pure(operand)
+            }
             Rvalue::Binary(op, lhs, rhs) => {
-                !matches!(op, BinOp::Div | BinOp::Rem)
+                !matches!(op, BinOp::Div | BinOp::Rem | BinOp::Shl | BinOp::Shr)
                     && Self::operand_is_pure(lhs)
                     && Self::operand_is_pure(rhs)
             }
@@ -382,5 +385,28 @@ mod tests {
         ];
         body.blocks[bb].terminator = Some(Terminator::Return(None));
         assert!(DsePass.run(&mut body));
+    }
+
+    #[test]
+    fn test_v0550_preserves_potentially_trapping_neg_shl_shr_and_eliminates_pure_not() {
+        let mut body = make_body(
+            3,
+            vec![
+                Instruction::Assign(Local(1), Rvalue::Unary(UnOp::Neg, Operand::Copy(Local(0)))),
+                Instruction::Assign(
+                    Local(1),
+                    Rvalue::Binary(BinOp::Shl, Operand::Copy(Local(0)), Operand::Copy(Local(2))),
+                ),
+                Instruction::Assign(
+                    Local(1),
+                    Rvalue::Binary(BinOp::Shr, Operand::Copy(Local(0)), Operand::Copy(Local(2))),
+                ),
+                Instruction::Assign(Local(1), Rvalue::Unary(UnOp::Not, Operand::Copy(Local(0)))),
+                Instruction::Assign(Local(1), Rvalue::Use(Operand::Constant(Constant::Int(7)))),
+            ],
+            Terminator::Return(Some(Operand::Copy(Local(1)))),
+        );
+        assert!(DsePass.run(&mut body));
+        assert_eq!(body.blocks[body.entry].instructions.len(), 4);
     }
 }

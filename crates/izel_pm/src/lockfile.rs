@@ -209,12 +209,12 @@ pub fn parse_lockfile(content: &str) -> Result<Lockfile, String> {
                     .map_err(|_| format!("invalid Izel.lock version: '{}'", val.trim()))?;
                 continue;
             }
-            let entry = current.get_or_insert_with(|| LockedPackage {
-                name: String::new(),
-                version: String::new(),
-                source: None,
-                checksum: None,
-            });
+            let Some(entry) = current.as_mut() else {
+                return Err(format!(
+                    "unexpected key '{}' outside [[package]] section in Izel.lock",
+                    key
+                ));
+            };
             match key {
                 "name" | "version" | "source" | "checksum" => {
                     let parsed = parse_quoted(val).ok_or_else(|| {
@@ -247,6 +247,7 @@ fn escape_quoted(s: &str) -> String {
             '\n' => out.push_str("\\n"),
             '\r' => out.push_str("\\r"),
             '\t' => out.push_str("\\t"),
+            other if other.is_control() => out.push_str(&format!("\\u{:04x}", other as u32)),
             other => out.push(other),
         }
     }
@@ -925,10 +926,11 @@ mod tests {
 
         // 2. parse_lockfile with unknown section and unknown key
         let parsed = super::parse_lockfile(
-            "version = 2\n\n[[package]]\nname = \"a\"\nversion = \"1.0.0\"\nunknown_key = \"x\"\n\n[other_section]\nfoo = \"bar\"\n",
+            "version = 2\n\n[[package]]\nname = \"a\"\nversion = \"1.0.0\"\nunknown_key = \"x\"\n\n[other_section]\n",
         )
         .unwrap();
-        assert!(!parsed.packages.is_empty());
+        assert_eq!(parsed.packages.len(), 1);
+        assert!(super::parse_lockfile("version = 2\n\n[other_section]\nfoo = \"bar\"\n").is_err());
         assert_eq!(super::extract_path_from_dep("not_a_path"), None);
 
         // 3. Invalid path dependency spec in generate_lockfile
@@ -1818,5 +1820,35 @@ izel_http = { git = "https://github.com/VoxDroid/izel-http.git", tag = "v0.2.0" 
             assert!(resolve_cached_archive(Some(&sym), "foo", "1.0.0").is_none());
             let _ = fs::remove_dir_all(&base);
         }
+    }
+
+    #[test]
+    fn test_v0550_lockfile_rejects_orphan_keys_and_escapes_control_chars() {
+        // Non-existent cache root triggers the top-level symlink_metadata(dir) guard.
+        let missing_root = std::env::temp_dir().join("izel_pm_v0550_nonexistent_cache_root");
+        let _ = fs::remove_dir_all(&missing_root);
+        assert!(super::resolve_cached_git_dir(
+            Some(&missing_root),
+            "demo",
+            "https://example.com/a.git",
+            "1.0.0"
+        )
+        .is_none());
+        let file_root =
+            std::env::temp_dir().join(format!("izel_pm_v0550_file_root_{}", std::process::id()));
+        fs::write(&file_root, b"not a dir").unwrap();
+        assert!(super::resolve_cached_git_dir(
+            Some(&file_root),
+            "demo",
+            "https://example.com/a.git",
+            "1.0.0"
+        )
+        .is_none());
+        let _ = fs::remove_file(&file_root);
+
+        let err = parse_lockfile("name = \"orphan\"\n").unwrap_err();
+        assert!(err.contains("outside [[package]]"));
+        let esc = super::escape_quoted("a\x00b\x1bc");
+        assert_eq!(esc, r#"a\u0000b\u001bc"#);
     }
 }

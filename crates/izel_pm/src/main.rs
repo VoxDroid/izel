@@ -3006,7 +3006,7 @@ mod tests {
         // Matching lockfile passes.
         fs::write(
             dir.join("Izel.lock"),
-            "name = \"demo\"\nversion = \"0.15.0\"\n",
+            "[[package]]\nname = \"demo\"\nversion = \"0.15.0\"\n",
         )
         .unwrap();
         assert!(super::verify_lockfile_integrity(&dir).is_ok());
@@ -3014,7 +3014,7 @@ mod tests {
         // Mismatched version fails cleanly.
         fs::write(
             dir.join("Izel.lock"),
-            "name = \"demo\"\nversion = \"0.14.0\"\n",
+            "[[package]]\nname = \"demo\"\nversion = \"0.14.0\"\n",
         )
         .unwrap();
         let err = super::verify_lockfile_integrity(&dir).unwrap_err();

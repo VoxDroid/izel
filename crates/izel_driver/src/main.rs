@@ -511,14 +511,10 @@ fn main() -> Result<()> {
         let mut source_map = izel_span::SourceMap::default();
         source_map.add(input_path.to_string_lossy().to_string(), source.clone());
         for diag in &typeck.diagnostics {
-            let code = izel_diagnostics::resolved_code(diag);
             if json_mode {
-                eprintln!(
-                    "{{\"severity\":\"error\",\"code\":\"{}\",\"message\":\"{}\"}}",
-                    json_escape(code),
-                    json_escape(&diag.message)
-                );
+                eprintln!("{}", format_lint_diagnostic(diag, true));
             } else {
+                let code = izel_diagnostics::resolved_code(diag);
                 let tagged = diag.clone().with_code(code);
                 izel_diagnostics::emit(&source_map, &tagged);
             }
@@ -626,7 +622,7 @@ fn main() -> Result<()> {
                             if json_mode {
                                 let msg = format!("Borrow Check Error in '{}': {}", f.name, err);
                                 eprintln!(
-                                    "{{\"severity\":\"error\",\"code\":\"E0300\",\"message\":\"{}\"}}",
+                                    "{{\"severity\":\"error\",\"code\":\"E0300\",\"message\":\"{}\",\"span\":null}}",
                                     json_escape(&msg)
                                 );
                             } else {
@@ -782,33 +778,30 @@ fn main() -> Result<()> {
             println!("Wrote executable to {}", out_path.display());
             return Ok(());
         }
-        None if !session.options.run
-            && !session.options.test
-            && !session.options.bench
-            && session.options.output.is_some() =>
-        {
-            let _ = codegen.ensure_c_main_wrapper();
-            let out_path = session.options.output.as_ref().unwrap();
-            let obj_path = if out_path.extension().and_then(|e| e.to_str()) == Some("o") {
-                out_path.with_extension("izel_tmp.o")
-            } else {
-                out_path.with_extension("o")
-            };
-            codegen.emit_to_file(
-                &obj_path,
-                inkwell::targets::FileType::Object,
-                session.options.target.as_deref(),
-                session.options.target_cpu.as_deref(),
-                llvm_opt,
-                session.options.lto,
-            )?;
-            let link_res =
-                izel_codegen::Codegen::link_executable(&obj_path, out_path, strip_symbols);
-            let _ = std::fs::remove_file(&obj_path);
-            link_res?;
-            store_incremental_file(&inc_state, out_path);
-            println!("Wrote executable to {}", out_path.display());
-            return Ok(());
+        None if !session.options.run && !session.options.test && !session.options.bench => {
+            if let Some(out_path) = session.options.output.as_ref() {
+                let _ = codegen.ensure_c_main_wrapper();
+                let obj_path = if out_path.extension().and_then(|e| e.to_str()) == Some("o") {
+                    out_path.with_extension("izel_tmp.o")
+                } else {
+                    out_path.with_extension("o")
+                };
+                codegen.emit_to_file(
+                    &obj_path,
+                    inkwell::targets::FileType::Object,
+                    session.options.target.as_deref(),
+                    session.options.target_cpu.as_deref(),
+                    llvm_opt,
+                    session.options.lto,
+                )?;
+                let link_res =
+                    izel_codegen::Codegen::link_executable(&obj_path, out_path, strip_symbols);
+                let _ = std::fs::remove_file(&obj_path);
+                link_res?;
+                store_incremental_file(&inc_state, out_path);
+                println!("Wrote executable to {}", out_path.display());
+                return Ok(());
+            }
         }
         _ => {}
     }

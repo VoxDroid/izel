@@ -200,6 +200,40 @@ pub fn extract_path_from_dep(raw: &str) -> Option<String> {
     None
 }
 
+fn unquote_manifest_value(raw: &str) -> String {
+    let trimmed = raw.trim();
+    if let Some(inner) = trimmed
+        .strip_prefix('\'')
+        .and_then(|s| s.strip_suffix('\''))
+    {
+        return inner.to_string();
+    }
+    if let Some(inner) = trimmed.strip_prefix('"').and_then(|s| s.strip_suffix('"')) {
+        let mut out = String::with_capacity(inner.len());
+        let mut chars = inner.chars();
+        while let Some(ch) = chars.next() {
+            if ch == '\\' {
+                if let Some(esc) = chars.next() {
+                    match esc {
+                        '"' => out.push('"'),
+                        '\\' => out.push('\\'),
+                        other => {
+                            out.push('\\');
+                            out.push(other);
+                        }
+                    }
+                } else {
+                    out.push('\\');
+                }
+            } else {
+                out.push(ch);
+            }
+        }
+        return out;
+    }
+    trimmed.to_string()
+}
+
 pub fn parse_manifest(input: &str) -> Result<Manifest, String> {
     match manifest.parse(input) {
         Ok(m) => Ok(m),
@@ -282,7 +316,8 @@ fn manifest(input: &mut &str) -> ModalResult<Manifest> {
             }
             &key_value.1[..cut]
         };
-        let value = raw_val.trim().trim_matches('"');
+        let value_owned = unquote_manifest_value(raw_val);
+        let value = value_owned.as_str();
 
         match current_section {
             "package" => {
@@ -550,9 +585,14 @@ invalid_line_without_equals
 
     #[test]
     fn test_v0540_manifest_comment_stripping_escapes_and_single_quotes() {
-        let raw = "[package]\nname = \"a\\\"'#b\"\nversion = '1.0\\\"#0' # trailing comment\n";
+        let raw =
+            "[package]\nname = \"a\\\"\\\\\\x'#b\"\nversion = '1.0\\\"#0' # trailing comment\n";
         let m = parse_manifest(raw).unwrap();
-        assert_eq!(m.package.name, "a\\\"'#b");
-        assert_eq!(m.package.version, "'1.0\\\"#0'");
+        assert_eq!(m.package.name, r#"a"\\x'#b"#);
+        assert_eq!(m.package.version, r##"1.0\"#0"##);
+        assert_eq!(
+            super::unquote_manifest_value(r##""trail\""##),
+            r##"trail\"##
+        );
     }
 }

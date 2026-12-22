@@ -1345,6 +1345,10 @@ fn test_v0530_emit_lint_json_is_pure_json_without_banners() {
         stdout.trim_start().starts_with('{'),
         "expected JSON object: {stdout}"
     );
+    assert!(
+        stdout.contains("\"span\":"),
+        "expected span field in JSON lint output: {stdout}"
+    );
     let _ = std::fs::remove_dir_all(&dir);
 }
 

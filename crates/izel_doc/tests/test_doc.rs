@@ -394,11 +394,12 @@ fn test_v0530_const_generic_arg_formatting() {
                 ast::UnaryOp::BitNot,
                 Box::new(ast::Expr::Literal(ast::Literal::Int(1))),
             )),
+            ast::GenericArg::Expr(ast::Expr::Break),
         ],
     );
     assert_eq!(
         izel_doc::format_type(&ty),
-        r#"Matrix<f64, 4, true, "row", N, nil, _>"#
+        r#"Matrix<f64, 4, true, "row", N, nil, ~1, _>"#
     );
 
     let ty2 = ast::Type::Path(
