@@ -1512,7 +1512,7 @@ forge main() -> int {
     given url_host_len("http://[2001:db8:0:0:0:0:0:1]:443/") != 22 || url_port("http://example.com:0/") != -1 || url_port("http://example.com:0080/") != -1 {
         give 26
     }
-    given url_host_len("http://evil.com\\@good.com/") != -1 || url_host_len("http://[::ffff:127.0.0.1]:8080/ok") != 18 || url_host_len("http://[::ffff:999.0.0.1]/") != -1 || url_host_len("http://[::ffff:01.0.0.1]/") != -1 {
+    given url_host_len("http://evil.com\\@good.com/") != -1 || url_host_len("http://[::ffff:127.0.0.1]:8080/ok") != 18 || url_host_len("http://[::ffff:999.0.0.1]/") != -1 || url_host_len("http://[::ffff:01.0.0.1]/") != -1 || url_host_len("http://bad<host>/") != -1 || url_host_len("http://bad%ZZ.com/") != -1 || url_host_len("http://ok%20host.com/") != 13 {
         println("FAIL_URL_V6_FULL_OR_PORT")
         give 1
     }
@@ -2378,6 +2378,9 @@ forge main() -> int {
     let empty_ver = http_status_code("HTTP/ 200 OK\r\n")
     let dots_ver = http_status_code("HTTP/.. 200 OK\r\n")
     let multi_ver = http_status_code("HTTP/1.1.1 200 OK\r\n")
+    let v2_ver = http_status_code("HTTP/2.0 200 OK\r\n")
+    let v10_ver = http_status_code("HTTP/1.0 200 OK\r\n")
+    given v2_ver != -1 || v10_ver != 200 { give 99 }
     let empty_host = http_get("", 80, "/", 50)
     let slash_host = http_get("evil.com/path", 80, "/", 50)
     let at_host = http_get("user@evil.com", 80, "/", 50)
@@ -2433,4 +2436,14 @@ fn test_v0500_driver_borrow_error_json_format() {
         stderr.contains(r#""severity":"error","code":"E0300""#),
         "expected JSON borrow diagnostic, got: {stderr}"
     );
+    assert!(
+        !stderr.contains("compilation aborted due to borrow check error(s)"),
+        "expected pure JSON stderr without trailing plain-text bail, got: {stderr}"
+    );
+    for line in stderr.lines().filter(|l| !l.trim().is_empty()) {
+        assert!(
+            line.starts_with('{') && line.ends_with('}'),
+            "expected every stderr line to be JSON, got: {line}"
+        );
+    }
 }

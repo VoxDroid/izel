@@ -68,6 +68,12 @@ if [[ ! -x "${LLVM_SYS_170_PREFIX}/bin/llvm-config" ]]; then
     exit 1
 fi
 
+llvm_ver="$("${LLVM_SYS_170_PREFIX}/bin/llvm-config" --version 2>/dev/null || true)"
+if [[ "$llvm_ver" != 17.* ]]; then
+    echo "LLVM_SYS_170_PREFIX='${LLVM_SYS_170_PREFIX}' has LLVM version '${llvm_ver:-unknown}' (expected 17.x)" >&2
+    exit 1
+fi
+
 case ":${PATH}:" in
     *":${LLVM_SYS_170_PREFIX}/bin:"*)
         ;;

@@ -95,14 +95,6 @@ pub fn compute_git_sha256_with_dir(
     Ok(format!("sha256:{}", hasher.finalize_hex()))
 }
 
-fn is_unsafe_cache_segment(s: &str) -> bool {
-    s.is_empty()
-        || s.contains("..")
-        || s.contains('/')
-        || s.contains('\\')
-        || s.chars().any(|c| c.is_control())
-}
-
 pub fn resolve_cached_git_dir(
     cache_dir: Option<&Path>,
     name: &str,
@@ -110,16 +102,16 @@ pub fn resolve_cached_git_dir(
     version: &str,
 ) -> Option<PathBuf> {
     let dir = cache_dir?;
-    if is_unsafe_cache_segment(name) || is_unsafe_cache_segment(version) {
+    if crate::resolve::is_bad_pkg_segment(name) || crate::resolve::is_bad_pkg_segment(version) {
         return None;
     }
     let canonical = crate::resolve::git_cache_dir_for_source(dir, name, source);
-    if canonical.is_dir() {
+    if fs::symlink_metadata(&canonical).is_ok_and(|m| m.is_dir()) {
         return Some(canonical);
     }
     let safe_ver = version.replace([':', '='], "-");
     let legacy = dir.join("git").join(format!("{}-{}", name, safe_ver));
-    if legacy.is_dir() {
+    if fs::symlink_metadata(&legacy).is_ok_and(|m| m.is_dir()) {
         Some(legacy)
     } else {
         None
@@ -132,11 +124,11 @@ fn git_dep_version(spec: &GitDepSpec) -> String {
 
 fn resolve_cached_archive(cache_dir: Option<&Path>, name: &str, version: &str) -> Option<PathBuf> {
     let dir = cache_dir?;
-    if is_unsafe_cache_segment(name) || is_unsafe_cache_segment(version) {
+    if crate::resolve::is_bad_pkg_segment(name) || crate::resolve::is_bad_pkg_segment(version) {
         return None;
     }
     let path = dir.join(format!("{}-{}.izpkg", name, version));
-    if path.is_file() {
+    if fs::symlink_metadata(&path).is_ok_and(|m| m.is_file()) {
         Some(path)
     } else {
         None

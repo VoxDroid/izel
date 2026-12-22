@@ -4,6 +4,14 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
+## [0.51.0] - 2026-12-22
+
+### Fixed
+- **Parser, AST Lowering & Resolver (`izel_parser`, `izel_ast_lower`, `izel_resolve`)**: Stopped treating pipeline `|>` (`TokenKind::Pipe`) as an Or-pattern separator, preserved mutable shorthand bindings (`Point { ~x }`) during struct-pattern lowering, aligned `izel_resolve` pattern binding recognition with `is_naming_ident`, and reset `local_saw_tilde` after skipping `field:` labels.
+- **MIR Optimizer & Borrow Checker (`izel_mir`, `izel_borrow`)**: Made `rvalue_may_trap` respect the exact integer bit width and signedness of `dest` across `I8`–`I128`/`U8`–`U128`, and restricted `copy_edges` in `infer_borrow_regions` to single-definition (SSA) locals so reassigned locals do not permanently over-extend borrows.
+- **Runtime & Standard Library (`izel_codegen`, `std/url.iz`, `std/http.iz`)**: Replaced `O_NONBLOCK` toggling in timed Unix `izel_net_tcp_accept` with `libc::poll(2)`, retried `EINTR` in blocking `izel_net_tcp_accept`, preserved monotonic deadlines across `EINTR` retries in `izel_net_udp_recv`, rejected forbidden RFC 3986 host characters and malformed `%` escapes in `url_host_len`, restricted `http_status_code` to HTTP/1.0–1.1, and bumped `User-Agent` to `izel-http/0.51.0`.
+- **Package Manager, Driver, CI, Installers & Docs (`izel_pm`, `izel_driver`, `with_llvm_env.sh`, `release.yml`, `install.sh`, `install.ps1`, `SECURITY.md`, `ROADMAP_TO_V1.md`)**: Shared `is_bad_pkg_segment` and `symlink_metadata` checks across `izel_pm` cache and recursive audit paths (including intermediate path components), kept `--error-format json` stderr pure JSON on borrow errors, enforced LLVM `17.*` even when `LLVM_SYS_170_PREFIX` is pre-set, pinned Windows LLVM 17.0.6 archive SHA-256 in `release.yml`, rejected `.`/`..` `IZEL_REPO` segments in both installers, and updated `SECURITY.md` and `docs/ROADMAP_TO_V1.md`.
+
 ## [0.50.0] - 2026-12-22
 
 ### Fixed

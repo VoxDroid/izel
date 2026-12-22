@@ -110,7 +110,24 @@ impl BorrowChecker {
         mir: &MirBody,
         liveness: &LivenessAnalysis,
     ) -> FxHashMap<Local, Vec<ActiveBorrow>> {
-        // Build copy/move alias graph so copied references extend the borrow region
+        // Count definitions per local so multi-def reassigned locals do not permanently
+        // over-extend borrow regions across unrelated subsequent assignments.
+        let mut def_counts: FxHashMap<Local, usize> = FxHashMap::default();
+        for node in mir.blocks.node_indices() {
+            for instr in &mir.blocks[node].instructions {
+                match instr {
+                    Instruction::Assign(dst, _)
+                    | Instruction::Phi(dst, _)
+                    | Instruction::Call(Some(dst), _, _) => {
+                        *def_counts.entry(*dst).or_insert(0) += 1;
+                    }
+                    _ => {}
+                }
+            }
+        }
+
+        // Build copy/move alias graph for single-def (SSA) locals so copied references
+        // extend the borrow region without over-extending across reassignments.
         let mut copy_edges: FxHashMap<Local, Vec<Local>> = FxHashMap::default();
         for node in mir.blocks.node_indices() {
             let block = &mir.blocks[node];
@@ -121,17 +138,21 @@ impl BorrowChecker {
                         Rvalue::Use(Operand::Copy(src) | Operand::Move(src))
                         | Rvalue::Unary(_, Operand::Copy(src) | Operand::Move(src))
                         | Rvalue::Ref(src, _),
-                    ) => {
+                    ) if def_counts.get(dst).copied().unwrap_or(0) <= 1 => {
                         copy_edges.entry(*src).or_default().push(*dst);
                     }
-                    Instruction::Assign(dst, Rvalue::Binary(_, lhs, rhs)) => {
+                    Instruction::Assign(dst, Rvalue::Binary(_, lhs, rhs))
+                        if def_counts.get(dst).copied().unwrap_or(0) <= 1 =>
+                    {
                         for op in [lhs, rhs] {
                             if let Operand::Copy(src) | Operand::Move(src) = op {
                                 copy_edges.entry(*src).or_default().push(*dst);
                             }
                         }
                     }
-                    Instruction::Phi(dst, incoming) => {
+                    Instruction::Phi(dst, incoming)
+                        if def_counts.get(dst).copied().unwrap_or(0) <= 1 =>
+                    {
                         for (_, src) in incoming {
                             copy_edges.entry(*src).or_default().push(*dst);
                         }
@@ -153,9 +174,10 @@ impl BorrowChecker {
                     while let Some(cur) = queue.pop_front() {
                         if let Some(nexts) = copy_edges.get(&cur) {
                             for &nxt in nexts {
-                                if aliases.insert(nxt) {
-                                    queue.push_back(nxt);
-                                }
+                                // Single-def guard ensures `place` has in-degree 0 and every
+                                // target in `copy_edges` has in-degree <= 1 (acyclic tree).
+                                aliases.insert(nxt);
+                                queue.push_back(nxt);
                             }
                         }
                     }
@@ -3346,6 +3368,37 @@ mod tests {
         assert!(
             errs.iter().any(|e| e.contains("currently borrowed")),
             "expected live-borrow error through reborrow/Unary/Binary chain, got: {errs:?}"
+        );
+    }
+
+    #[test]
+    fn test_v0510_reassigned_ref_local_does_not_overextend_borrow() {
+        let mut mir = MirBody::new();
+        for i in 0..4 {
+            mir.locals.push(LocalData {
+                name: format!("v{i}"),
+                ty: Type::Prim(izel_typeck::type_system::PrimType::I64),
+            });
+        }
+        let bb0 = mir.blocks.add_node(BasicBlock {
+            instructions: vec![
+                Instruction::Assign(Local(0), Rvalue::Use(Operand::Constant(Constant::Int(1)))),
+                Instruction::Assign(Local(1), Rvalue::Use(Operand::Constant(Constant::Int(2)))),
+                // Borrow Local(0) into Local(2), then copy into multi-def Local(3)
+                Instruction::Assign(Local(2), Rvalue::Ref(Local(0), false)),
+                Instruction::Assign(Local(3), Rvalue::Use(Operand::Copy(Local(2)))),
+                // Reassign Local(3) via Call result so Local(3) is multi-def and no longer borrows Local(0)
+                Instruction::Call(Some(Local(3)), "get_other".into(), vec![]),
+                // Mutating Local(0) after Local(3) was reassigned must succeed
+                Instruction::Assign(Local(0), Rvalue::Use(Operand::Constant(Constant::Int(10)))),
+            ],
+            terminator: Some(Terminator::Return(Some(Operand::Copy(Local(3))))),
+        });
+        let _ = bb0;
+        let mut bc = BorrowChecker::new();
+        assert!(
+            bc.check(&mir).is_ok(),
+            "expected no false-positive borrow conflict after ref local reassignment"
         );
     }
 }

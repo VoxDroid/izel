@@ -57,8 +57,13 @@ jobs:
         run: |
           $ErrorActionPreference = "Stop"
           $url = "https://github.com/vovkos/llvm-package-windows/releases/download/llvm-17.0.6/llvm-17.0.6-windows-amd64-msvc17-msvcrt.7z"
+          $expectedSha256 = "c188c8447bfea492dde723d34e011ebbd46e475dd21a26d7663a8977683d745e"
           $archive = "$env:RUNNER_TEMP\llvm-17.0.6.7z"
           Invoke-WebRequest -Uri $url -OutFile $archive
+          $actualSha256 = (Get-FileHash -Path $archive -Algorithm SHA256).Hash.ToLowerInvariant()
+          if ($actualSha256 -ne $expectedSha256) {
+            throw "LLVM 17.0.6 archive SHA-256 mismatch: expected $expectedSha256, got $actualSha256"
+          }
           7z x $archive -oC:\llvm-17 -y | Out-Null
           $llvmConfig = Get-ChildItem -Path C:\llvm-17 -Filter llvm-config.exe -Recurse | Select-Object -First 1
           if (-not $llvmConfig) {

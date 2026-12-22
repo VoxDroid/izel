@@ -453,17 +453,38 @@ impl ConstFold {
     }
 }
 
-fn rvalue_may_trap(rv: &Rvalue) -> bool {
+fn int_width_and_min(dest: Local, locals: &[crate::LocalData]) -> (i128, Option<i128>) {
+    use izel_typeck::type_system::{PrimType, Type};
+    match locals.get(dest.0).map(|l| &l.ty) {
+        Some(Type::Prim(PrimType::I8)) => (8, Some(i8::MIN as i128)),
+        Some(Type::Prim(PrimType::I16)) => (16, Some(i16::MIN as i128)),
+        Some(Type::Prim(PrimType::I32)) => (32, Some(i32::MIN as i128)),
+        Some(Type::Prim(PrimType::I64)) => (64, Some(i64::MIN as i128)),
+        Some(Type::Prim(PrimType::I128)) => (128, Some(i128::MIN)),
+        Some(Type::Prim(PrimType::U8)) => (8, None),
+        Some(Type::Prim(PrimType::U16)) => (16, None),
+        Some(Type::Prim(PrimType::U32)) => (32, None),
+        Some(Type::Prim(PrimType::U64)) => (64, None),
+        Some(Type::Prim(PrimType::U128)) => (128, None),
+        _ => (64, Some(i64::MIN as i128)),
+    }
+}
+
+fn rvalue_may_trap(rv: &Rvalue, dest: Local, locals: &[crate::LocalData]) -> bool {
+    let (width, min_val) = int_width_and_min(dest, locals);
     match rv {
         Rvalue::Binary(BinOp::Div | BinOp::Rem, _, Operand::Constant(Constant::Int(c))) => {
             *c == 0 || *c == -1
         }
         Rvalue::Binary(BinOp::Div | BinOp::Rem, _, _) => true,
         Rvalue::Binary(BinOp::Shl | BinOp::Shr, _, Operand::Constant(Constant::Int(c))) => {
-            *c < 0 || *c >= 64
+            *c < 0 || *c >= width
         }
         Rvalue::Binary(BinOp::Shl | BinOp::Shr, _, _) => true,
-        Rvalue::Unary(UnOp::Neg, Operand::Constant(Constant::Int(c))) => *c == i64::MIN as i128,
+        Rvalue::Unary(UnOp::Neg, Operand::Constant(Constant::Int(c))) => match min_val {
+            Some(m) => *c == m,
+            None => *c != 0,
+        },
         Rvalue::Unary(UnOp::Neg, _) => true,
         _ => false,
     }
@@ -499,7 +520,7 @@ impl Dce {
                 while i < block.instructions.len() {
                     let mut remove = false;
                     if let Instruction::Assign(local, rv) = &block.instructions[i] {
-                        let may_trap = rvalue_may_trap(rv);
+                        let may_trap = rvalue_may_trap(rv, *local, &body.locals);
                         if !may_trap && !used_locals.contains(local) {
                             remove = true;
                         }
@@ -838,7 +859,8 @@ impl Licm {
                 for instr in body.blocks[node].instructions.drain(..) {
                     let is_invariant = match &instr {
                         Instruction::Assign(dest, rv)
-                            if !matches!(rv, Rvalue::Ref(_, _)) && !rvalue_may_trap(rv) =>
+                            if !matches!(rv, Rvalue::Ref(_, _))
+                                && !rvalue_may_trap(rv, *dest, &body.locals) =>
                         {
                             let mut used = HashSet::new();
                             collect_used_locals_rvalue(rv, &mut used);
@@ -3779,29 +3801,43 @@ mod v0292_coverage_tests {
     }
     #[test]
     fn optim_edge_branches_trap_fusion_licm_and_cse() {
-        assert!(rvalue_may_trap(&Rvalue::Binary(
-            BinOp::Div,
-            Operand::Copy(Local(0)),
-            Operand::Constant(Constant::Int(0)),
-        )));
-        assert!(rvalue_may_trap(&Rvalue::Binary(
-            BinOp::Rem,
-            Operand::Copy(Local(0)),
-            Operand::Constant(Constant::Int(-1)),
-        )));
-        assert!(!rvalue_may_trap(&Rvalue::Binary(
-            BinOp::Div,
-            Operand::Copy(Local(0)),
-            Operand::Constant(Constant::Int(2)),
-        )));
-        assert!(rvalue_may_trap(&Rvalue::Binary(
-            BinOp::Div,
-            Operand::Copy(Local(0)),
-            Operand::Copy(Local(1)),
-        )));
-        assert!(!rvalue_may_trap(&Rvalue::Use(Operand::Constant(
-            Constant::Int(1)
-        ))));
+        assert!(rvalue_may_trap(
+            &Rvalue::Binary(
+                BinOp::Div,
+                Operand::Copy(Local(0)),
+                Operand::Constant(Constant::Int(0)),
+            ),
+            Local(0),
+            &[]
+        ));
+        assert!(rvalue_may_trap(
+            &Rvalue::Binary(
+                BinOp::Rem,
+                Operand::Copy(Local(0)),
+                Operand::Constant(Constant::Int(-1)),
+            ),
+            Local(0),
+            &[]
+        ));
+        assert!(!rvalue_may_trap(
+            &Rvalue::Binary(
+                BinOp::Div,
+                Operand::Copy(Local(0)),
+                Operand::Constant(Constant::Int(2)),
+            ),
+            Local(0),
+            &[]
+        ));
+        assert!(rvalue_may_trap(
+            &Rvalue::Binary(BinOp::Div, Operand::Copy(Local(0)), Operand::Copy(Local(1)),),
+            Local(0),
+            &[]
+        ));
+        assert!(!rvalue_may_trap(
+            &Rvalue::Use(Operand::Constant(Constant::Int(1))),
+            Local(0),
+            &[]
+        ));
 
         let i64_ty = Type::Prim(PrimType::I64);
         let mut body = MirBody::new();
@@ -5180,38 +5216,56 @@ mod v0292_coverage_tests {
 #[test]
 fn test_v0500_licm_trap_dominance_and_zone_guards() {
     // 1. rvalue_may_trap coverage for Shl, Shr, Neg
-    assert!(rvalue_may_trap(&Rvalue::Binary(
-        BinOp::Shl,
-        Operand::Copy(Local(0)),
-        Operand::Constant(Constant::Int(64)),
-    )));
-    assert!(rvalue_may_trap(&Rvalue::Binary(
-        BinOp::Shr,
-        Operand::Copy(Local(0)),
-        Operand::Constant(Constant::Int(-1)),
-    )));
-    assert!(!rvalue_may_trap(&Rvalue::Binary(
-        BinOp::Shl,
-        Operand::Copy(Local(0)),
-        Operand::Constant(Constant::Int(2)),
-    )));
-    assert!(rvalue_may_trap(&Rvalue::Binary(
-        BinOp::Shl,
-        Operand::Copy(Local(0)),
-        Operand::Copy(Local(1)),
-    )));
-    assert!(rvalue_may_trap(&Rvalue::Unary(
-        UnOp::Neg,
-        Operand::Constant(Constant::Int(i64::MIN as i128)),
-    )));
-    assert!(!rvalue_may_trap(&Rvalue::Unary(
-        UnOp::Neg,
-        Operand::Constant(Constant::Int(5)),
-    )));
-    assert!(rvalue_may_trap(&Rvalue::Unary(
-        UnOp::Neg,
-        Operand::Copy(Local(0)),
-    )));
+    assert!(rvalue_may_trap(
+        &Rvalue::Binary(
+            BinOp::Shl,
+            Operand::Copy(Local(0)),
+            Operand::Constant(Constant::Int(64)),
+        ),
+        Local(0),
+        &[]
+    ));
+    assert!(rvalue_may_trap(
+        &Rvalue::Binary(
+            BinOp::Shr,
+            Operand::Copy(Local(0)),
+            Operand::Constant(Constant::Int(-1)),
+        ),
+        Local(0),
+        &[]
+    ));
+    assert!(!rvalue_may_trap(
+        &Rvalue::Binary(
+            BinOp::Shl,
+            Operand::Copy(Local(0)),
+            Operand::Constant(Constant::Int(2)),
+        ),
+        Local(0),
+        &[]
+    ));
+    assert!(rvalue_may_trap(
+        &Rvalue::Binary(BinOp::Shl, Operand::Copy(Local(0)), Operand::Copy(Local(1)),),
+        Local(0),
+        &[]
+    ));
+    assert!(rvalue_may_trap(
+        &Rvalue::Unary(
+            UnOp::Neg,
+            Operand::Constant(Constant::Int(i64::MIN as i128)),
+        ),
+        Local(0),
+        &[]
+    ));
+    assert!(!rvalue_may_trap(
+        &Rvalue::Unary(UnOp::Neg, Operand::Constant(Constant::Int(5)),),
+        Local(0),
+        &[]
+    ));
+    assert!(rvalue_may_trap(
+        &Rvalue::Unary(UnOp::Neg, Operand::Copy(Local(0)),),
+        Local(0),
+        &[]
+    ));
 
     // 2. LICM must not hoist from a conditional block that does not dominate loop exit
     let mut body = MirBody::new();
@@ -5318,4 +5372,73 @@ fn test_v0500_licm_trap_dominance_and_zone_guards() {
 
     assert!(!Licm::run_changed(&mut zbody));
     assert_eq!(zbody.blocks[zhdr].instructions.len(), 3);
+}
+
+#[test]
+fn test_v0510_rvalue_may_trap_all_int_widths() {
+    use izel_typeck::type_system::{PrimType, Type};
+    let types = [
+        (Type::Prim(PrimType::I8), 8i128, Some(i8::MIN as i128)),
+        (Type::Prim(PrimType::I16), 16, Some(i16::MIN as i128)),
+        (Type::Prim(PrimType::I32), 32, Some(i32::MIN as i128)),
+        (Type::Prim(PrimType::I64), 64, Some(i64::MIN as i128)),
+        (Type::Prim(PrimType::I128), 128, Some(i128::MIN)),
+        (Type::Prim(PrimType::U8), 8, None),
+        (Type::Prim(PrimType::U16), 16, None),
+        (Type::Prim(PrimType::U32), 32, None),
+        (Type::Prim(PrimType::U64), 64, None),
+        (Type::Prim(PrimType::U128), 128, None),
+        (Type::Prim(PrimType::Bool), 64, Some(i64::MIN as i128)),
+    ];
+    for (ty, width, min_val) in types {
+        let locals = vec![LocalData {
+            name: "x".into(),
+            ty,
+        }];
+        let shl_ok = Rvalue::Binary(
+            BinOp::Shl,
+            Operand::Constant(Constant::Int(1)),
+            Operand::Constant(Constant::Int(width - 1)),
+        );
+        let shl_bad = Rvalue::Binary(
+            BinOp::Shl,
+            Operand::Constant(Constant::Int(1)),
+            Operand::Constant(Constant::Int(width)),
+        );
+        assert!(!rvalue_may_trap(&shl_ok, Local(0), &locals));
+        assert!(rvalue_may_trap(&shl_bad, Local(0), &locals));
+        if let Some(m) = min_val {
+            assert!(rvalue_may_trap(
+                &Rvalue::Unary(UnOp::Neg, Operand::Constant(Constant::Int(m))),
+                Local(0),
+                &locals
+            ));
+            assert!(!rvalue_may_trap(
+                &Rvalue::Unary(UnOp::Neg, Operand::Constant(Constant::Int(1))),
+                Local(0),
+                &locals
+            ));
+        } else {
+            assert!(rvalue_may_trap(
+                &Rvalue::Unary(UnOp::Neg, Operand::Constant(Constant::Int(1))),
+                Local(0),
+                &locals
+            ));
+            assert!(!rvalue_may_trap(
+                &Rvalue::Unary(UnOp::Neg, Operand::Constant(Constant::Int(0))),
+                Local(0),
+                &locals
+            ));
+        }
+    }
+    // Missing local falls back to 64-bit signed
+    assert!(rvalue_may_trap(
+        &Rvalue::Binary(
+            BinOp::Shr,
+            Operand::Constant(Constant::Int(1)),
+            Operand::Constant(Constant::Int(64)),
+        ),
+        Local(99),
+        &[]
+    ));
 }
