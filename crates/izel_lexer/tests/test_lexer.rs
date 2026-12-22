@@ -237,3 +237,16 @@ fn lexes_logical_and_bitwise_bar_ampersand_operators() {
         ]
     );
 }
+
+#[test]
+fn test_v0570_empty_char_and_byte_literals_rlib() {
+    let mut lex = Lexer::new("'' b'' x", SourceId(0));
+    let t0 = lex.next_token();
+    assert_eq!(t0.kind, TokenKind::Char { terminated: false });
+    let _ws1 = lex.next_token();
+    let t1 = lex.next_token();
+    assert_eq!(t1.kind, TokenKind::Byte { terminated: false });
+    let _ws2 = lex.next_token();
+    let t2 = lex.next_token();
+    assert_eq!(t2.kind, TokenKind::Ident);
+}

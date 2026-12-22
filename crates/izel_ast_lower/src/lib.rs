@@ -818,20 +818,29 @@ impl<'a> Lowerer<'a> {
                 let mut name = String::new();
                 let mut path_segments = Vec::new();
                 let mut args = Vec::new();
+                let mut trailing_args = Vec::new();
 
                 for child in &node.children {
                     match child {
                         SyntaxElement::Token(t) if self.is_naming_ident(t.kind) => {
                             name =
                                 self.source[t.span.lo.0 as usize..t.span.hi.0 as usize].to_string();
+                            trailing_args.clear();
                         }
                         SyntaxElement::Node(n) if n.kind == NodeKind::GenericArgs => {
-                            args = self.lower_generic_args(n);
+                            let ga = self.lower_generic_args(n);
+                            trailing_args.extend(ga.iter().cloned());
+                            args.extend(ga);
                         }
                         SyntaxElement::Node(n)
                             if n.kind == NodeKind::Ident || n.kind == NodeKind::PathExpr =>
                         {
-                            self.collect_type_path_segments(n, &mut path_segments, &mut args);
+                            self.collect_type_path_segments(
+                                n,
+                                &mut path_segments,
+                                &mut args,
+                                &mut trailing_args,
+                            );
                         }
                         _ => {}
                     }
@@ -840,8 +849,8 @@ impl<'a> Lowerer<'a> {
                 if path_segments.len() == 1 {
                     name = path_segments.pop().unwrap();
                 } else if path_segments.len() > 1 {
-                    if path_segments.last().is_some_and(|s| s == "Witness") && !args.is_empty() {
-                        return ast::Type::Witness(Box::new(args[0].clone()));
+                    if path_segments == ["std", "Witness"] && !trailing_args.is_empty() {
+                        return ast::Type::Witness(Box::new(trailing_args[0].clone()));
                     }
                     return ast::Type::Path(path_segments, args);
                 }
@@ -1150,17 +1159,21 @@ impl<'a> Lowerer<'a> {
         node: &SyntaxNode,
         path: &mut Vec<String>,
         generic_args: &mut Vec<ast::GenericArg>,
+        trailing_args: &mut Vec<ast::GenericArg>,
     ) {
         for child in &node.children {
             match child {
                 SyntaxElement::Token(t) if self.is_naming_ident(t.kind) => {
                     path.push(self.source[t.span.lo.0 as usize..t.span.hi.0 as usize].to_string());
+                    trailing_args.clear();
                 }
                 SyntaxElement::Node(n) if n.kind == NodeKind::GenericArgs => {
-                    generic_args.extend(self.lower_generic_args(n));
+                    let ga = self.lower_generic_args(n);
+                    trailing_args.extend(ga.iter().cloned());
+                    generic_args.extend(ga);
                 }
                 SyntaxElement::Node(n) => {
-                    self.collect_type_path_segments(n, path, generic_args);
+                    self.collect_type_path_segments(n, path, generic_args, trailing_args);
                 }
                 _ => {}
             }
@@ -1170,9 +1183,10 @@ impl<'a> Lowerer<'a> {
     fn lower_type_path(&self, node: &SyntaxNode) -> ast::Type {
         let mut path = Vec::new();
         let mut generic_args = Vec::new();
-        self.collect_type_path_segments(node, &mut path, &mut generic_args);
-        if path.last().is_some_and(|s| s == "Witness") && !generic_args.is_empty() {
-            return ast::Type::Witness(Box::new(generic_args[0].clone()));
+        let mut trailing_args = Vec::new();
+        self.collect_type_path_segments(node, &mut path, &mut generic_args, &mut trailing_args);
+        if path == ["std", "Witness"] && !trailing_args.is_empty() {
+            return ast::Type::Witness(Box::new(trailing_args[0].clone()));
         }
         ast::Type::Path(path, generic_args)
     }
@@ -6690,6 +6704,85 @@ weave W Extra {}";
         assert_eq!(
             lowerer2.lower_type(&bare_witness_type),
             ast::Type::Path(vec!["std".to_string(), "Witness".to_string()], vec![])
+        );
+        // v0.57.0: Outer<i32>::Witness must NOT be mislowered as ast::Type::Witness(i32)
+        let outer_witness_path = SyntaxNode {
+            kind: NodeKind::PathExpr,
+            children: vec![
+                mk_tok("Outer", izel_lexer::TokenKind::Ident),
+                SyntaxElement::Node(SyntaxNode {
+                    kind: NodeKind::GenericArgs,
+                    children: vec![SyntaxElement::Node(SyntaxNode {
+                        kind: NodeKind::GenericArg,
+                        children: vec![SyntaxElement::Node(SyntaxNode {
+                            kind: NodeKind::Type,
+                            children: vec![mk_tok("i32", izel_lexer::TokenKind::Ident)],
+                        })],
+                    })],
+                }),
+                mk_tok("Witness", izel_lexer::TokenKind::Ident),
+            ],
+        };
+        assert_eq!(
+            lowerer2.lower_type(&outer_witness_path),
+            ast::Type::Path(
+                vec!["Outer".to_string(), "Witness".to_string()],
+                vec![ast::GenericArg::Type(ast::Type::Prim("i32".to_string()))]
+            )
+        );
+        let outer_witness_type = SyntaxNode {
+            kind: NodeKind::Type,
+            children: vec![SyntaxElement::Node(outer_witness_path)],
+        };
+        assert_eq!(
+            lowerer2.lower_type(&outer_witness_type),
+            ast::Type::Path(
+                vec!["Outer".to_string(), "Witness".to_string()],
+                vec![ast::GenericArg::Type(ast::Type::Prim("i32".to_string()))]
+            )
+        );
+        // lower_type must extend args when GenericArgs follows a PathExpr child
+        let extended_type = SyntaxNode {
+            kind: NodeKind::Type,
+            children: vec![
+                SyntaxElement::Node(SyntaxNode {
+                    kind: NodeKind::PathExpr,
+                    children: vec![
+                        mk_tok("Outer", izel_lexer::TokenKind::Ident),
+                        SyntaxElement::Node(SyntaxNode {
+                            kind: NodeKind::GenericArgs,
+                            children: vec![SyntaxElement::Node(SyntaxNode {
+                                kind: NodeKind::GenericArg,
+                                children: vec![SyntaxElement::Node(SyntaxNode {
+                                    kind: NodeKind::Type,
+                                    children: vec![mk_tok("i32", izel_lexer::TokenKind::Ident)],
+                                })],
+                            })],
+                        }),
+                        mk_tok("Inner", izel_lexer::TokenKind::Ident),
+                    ],
+                }),
+                SyntaxElement::Node(SyntaxNode {
+                    kind: NodeKind::GenericArgs,
+                    children: vec![SyntaxElement::Node(SyntaxNode {
+                        kind: NodeKind::GenericArg,
+                        children: vec![SyntaxElement::Node(SyntaxNode {
+                            kind: NodeKind::Type,
+                            children: vec![mk_tok("bool", izel_lexer::TokenKind::Ident)],
+                        })],
+                    })],
+                }),
+            ],
+        };
+        assert_eq!(
+            lowerer2.lower_type(&extended_type),
+            ast::Type::Path(
+                vec!["Outer".to_string(), "Inner".to_string()],
+                vec![
+                    ast::GenericArg::Type(ast::Type::Prim("i32".to_string())),
+                    ast::GenericArg::Type(ast::Type::Prim("bool".to_string())),
+                ]
+            )
         );
         assert_eq!(
             lowerer2.lower_type(&multi_gen_path),

@@ -200,7 +200,7 @@ pub fn extract_path_from_dep(raw: &str) -> Option<String> {
     None
 }
 
-fn unquote_manifest_value(raw: &str) -> Result<String, String> {
+pub fn unquote_manifest_value(raw: &str) -> Result<String, String> {
     let trimmed = raw.trim();
     if trimmed.starts_with('\'') {
         let Some(inner) = trimmed
@@ -219,20 +219,20 @@ fn unquote_manifest_value(raw: &str) -> Result<String, String> {
         let mut chars = inner.chars();
         while let Some(ch) = chars.next() {
             if ch == '\\' {
-                if let Some(esc) = chars.next() {
-                    match esc {
-                        '"' => out.push('"'),
-                        '\\' => out.push('\\'),
-                        'n' => out.push('\n'),
-                        'r' => out.push('\r'),
-                        't' => out.push('\t'),
-                        other => {
-                            out.push('\\');
-                            out.push(other);
-                        }
+                let Some(esc) = chars.next() else {
+                    return Err("Unterminated escape sequence in Izel.toml".to_string());
+                };
+                match esc {
+                    '"' => out.push('"'),
+                    '\\' => out.push('\\'),
+                    'b' => out.push('\x08'),
+                    'f' => out.push('\x0c'),
+                    'n' => out.push('\n'),
+                    'r' => out.push('\r'),
+                    't' => out.push('\t'),
+                    other => {
+                        return Err(format!("Unknown escape '\\{}' in Izel.toml", other));
                     }
-                } else {
-                    out.push('\\');
                 }
             } else {
                 out.push(ch);
@@ -595,18 +595,15 @@ invalid_line_without_equals
 
     #[test]
     fn test_v0540_manifest_comment_stripping_escapes_and_single_quotes() {
-        let raw =
-            "[package]\nname = \"a\\\"\\\\\\x'#b\"\nversion = '1.0\\\"#0' # trailing comment\n";
+        let raw = "[package]\nname = \"a\\\"\\\\'#b\"\nversion = '1.0\\\"#0' # trailing comment\n";
         let m = parse_manifest(raw).unwrap();
-        assert_eq!(m.package.name, r#"a"\\x'#b"#);
+        assert_eq!(m.package.name, r#"a"\'#b"#);
         assert_eq!(m.package.version, r##"1.0\"#0"##);
+        assert!(super::unquote_manifest_value(r##""trail\""##).is_err());
+        assert!(super::unquote_manifest_value(r##""bad\x""##).is_err());
         assert_eq!(
-            super::unquote_manifest_value(r##""trail\""##).unwrap(),
-            r##"trail\"##
-        );
-        assert_eq!(
-            super::unquote_manifest_value(r##""a\nb\rc\td""##).unwrap(),
-            "a\nb\rc\td"
+            super::unquote_manifest_value(r##""a\bb\fc\nd\re\tf""##).unwrap(),
+            "a\x08b\x0cc\nd\re\tf"
         );
         assert!(super::unquote_manifest_value(r##""unclosed"##).is_err());
         assert!(super::unquote_manifest_value("'unclosed").is_err());

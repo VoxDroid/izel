@@ -1061,34 +1061,28 @@ fn tree_izel_project(cwd: &Path) -> Result<(), String> {
 }
 
 fn parse_toml_string_value(raw: &str) -> String {
-    let s = raw.trim();
-    if let Some(rest) = s.strip_prefix('"') {
-        let mut out = String::new();
-        let mut chars = rest.chars();
-        while let Some(c) = chars.next() {
-            if c == '\\' {
-                if let Some(esc) = chars.next() {
-                    match esc {
-                        'b' => out.push('\x08'),
-                        'f' => out.push('\x0c'),
-                        'n' => out.push('\n'),
-                        'r' => out.push('\r'),
-                        't' => out.push('\t'),
-                        other => out.push(other),
-                    }
-                }
-            } else if c == '"' {
-                break;
-            } else {
-                out.push(c);
-            }
+    let mut in_double = false;
+    let mut in_single = false;
+    let mut escaped = false;
+    let mut cut = raw.len();
+    for (idx, ch) in raw.char_indices() {
+        if escaped {
+            escaped = false;
+            continue;
         }
-        return out;
+        if ch == '\\' && in_double {
+            escaped = true;
+        } else if ch == '"' && !in_single {
+            in_double = !in_double;
+        } else if ch == '\'' && !in_double {
+            in_single = !in_single;
+        } else if ch == '#' && !in_double && !in_single {
+            cut = idx;
+            break;
+        }
     }
-    if let Some(rest) = s.strip_prefix('\'') {
-        return rest.split('\'').next().unwrap_or("").to_string();
-    }
-    s.split('#').next().unwrap_or("").trim().to_string()
+    let stripped = raw[..cut].trim();
+    izel_pm::manifest::unquote_manifest_value(stripped).unwrap_or_default()
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -4195,13 +4189,10 @@ exit 1
 
         // Verify TOML string unquoting, escape decoding, section isolation, prerelease ordering, and semver ranges
         assert_eq!(
-            super::parse_toml_string_value(r#""a\"b\nc\rd\te\bf\fg""#),
-            "a\"b\nc\rd\te\x08f\x0cg"
+            super::parse_toml_string_value(r#""a\"b\nc\rd\te\bf\f""#),
+            "a\"b\nc\rd\te\x08f\x0c"
         );
-        assert_eq!(
-            super::parse_toml_string_value(r#""unterminated\"#),
-            "unterminated"
-        );
+        assert_eq!(super::parse_toml_string_value(r#""unterminated\"#), "");
         assert_eq!(super::parse_toml_string_value("'lit' # cmt"), "lit");
         assert_eq!(super::parse_toml_string_value("bare # cmt"), "bare");
         assert_eq!(super::parse_semver_version("1.2.3.4"), None);
@@ -4639,5 +4630,21 @@ exit 1
             "got: {err}"
         );
         let _ = std::fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn test_v0570_parse_toml_string_value_quotes_comments_and_escapes() {
+        assert_eq!(
+            super::parse_toml_string_value(r#""a'b#c\\d" # trailing"#),
+            r#"a'b#c\d"#
+        );
+        assert_eq!(
+            super::parse_toml_string_value(r#"'single "quote" # kept' # comment"#),
+            r#"single "quote" # kept"#
+        );
+        assert_eq!(
+            super::parse_toml_string_value(r#"bare\xval # comment"#),
+            r#"bare\xval"#
+        );
     }
 }

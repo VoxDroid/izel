@@ -57,24 +57,19 @@ detect_llvm_prefix() {
         "/usr/lib64/llvm17"
     )
 
-    local candidate
+    local candidate bin cfg ver
     for candidate in "${candidates[@]}"; do
-        if [[ -n "${candidate}" ]]; then
-            local cfg=""
-            if [[ -x "${candidate}/bin/llvm-config" ]]; then
-                cfg="${candidate}/bin/llvm-config"
-            elif [[ -x "${candidate}/bin/llvm-config-17" ]]; then
-                cfg="${candidate}/bin/llvm-config-17"
-            fi
-            if [[ -n "${cfg}" ]]; then
-                local ver
+        [[ -n "${candidate}" ]] || continue
+        for bin in llvm-config llvm-config-17; do
+            cfg="${candidate}/bin/${bin}"
+            if [[ -x "${cfg}" ]]; then
                 ver="$("${cfg}" --version 2>/dev/null || true)"
                 if [[ "${ver}" == 17.* ]]; then
                     echo "${candidate}"
                     return 0
                 fi
             fi
-        fi
+        done
     done
 
     return 1

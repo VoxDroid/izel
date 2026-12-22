@@ -13,8 +13,8 @@ Syntax highlighting, language configuration, and quick **Run / Test / REPL** com
 ## Packaging & Publishing to the VS Code Marketplace
 ```bash
 cd tools/grammar/vscode-izel
-npm run package          # builds izel-language-support-0.56.0.vsix
-code --install-extension izel-language-support-0.56.0.vsix
+npm run package          # builds izel-language-support-0.57.0.vsix
+code --install-extension izel-language-support-0.57.0.vsix
 # Publish (requires Azure DevOps PAT for publisher 'voxdroid'):
 npx @vscode/vsce publish
 ```

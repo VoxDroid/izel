@@ -405,4 +405,17 @@ true false nil as in of is not and or comptime static extern type alias impl for
             .iter()
             .any(|t| t.kind == TokenKind::Str { terminated: true }));
     }
+
+    #[test]
+    fn test_v0570_empty_char_and_byte_literals_do_not_consume_following_tokens() {
+        let mut lex = Lexer::new("'' b'' x", izel_span::SourceId(0));
+        let t0 = lex.next_token();
+        assert_eq!(t0.kind, TokenKind::Char { terminated: false });
+        let _ws1 = lex.next_token();
+        let t1 = lex.next_token();
+        assert_eq!(t1.kind, TokenKind::Byte { terminated: false });
+        let _ws2 = lex.next_token();
+        let t2 = lex.next_token();
+        assert_eq!(t2.kind, TokenKind::Ident);
+    }
 }
