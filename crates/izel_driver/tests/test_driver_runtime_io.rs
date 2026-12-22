@@ -2436,7 +2436,7 @@ fn test_v0500_driver_borrow_error_json_format() {
     assert!(!out.status.success(), "expected borrow error exit");
     let stderr = String::from_utf8_lossy(&out.stderr);
     assert!(
-        stderr.contains(r#""severity":"error","code":"E0300""#),
+        stderr.contains(r#""severity":"error","code":"E0402""#),
         "expected JSON borrow diagnostic, got: {stderr}"
     );
     assert!(

@@ -41,21 +41,19 @@ detect_llvm_prefix() {
         "/usr/lib64/llvm17"
     )
 
-    local candidate cfg ver
+    local candidate bin cfg ver
     for candidate in "${candidates[@]}"; do
-        cfg=""
-        if [[ -n "${candidate}" && -x "${candidate}/bin/llvm-config" ]]; then
-            cfg="${candidate}/bin/llvm-config"
-        elif [[ -n "${candidate}" && -x "${candidate}/bin/llvm-config-17" ]]; then
-            cfg="${candidate}/bin/llvm-config-17"
-        fi
-        if [[ -n "${cfg}" ]]; then
-            ver="$("${cfg}" --version 2>/dev/null || true)"
-            if [[ "${ver}" == 17.* ]]; then
-                echo "${candidate}"
-                return 0
+        [[ -n "${candidate}" ]] || continue
+        for bin in llvm-config llvm-config-17; do
+            cfg="${candidate}/bin/${bin}"
+            if [[ -x "${cfg}" ]]; then
+                ver="$("${cfg}" --version 2>/dev/null || true)"
+                if [[ "${ver}" == 17.* ]]; then
+                    echo "${candidate}"
+                    return 0
+                fi
             fi
-        fi
+        done
     done
 
     return 1
@@ -70,16 +68,26 @@ if [[ -z "${LLVM_SYS_170_PREFIX:-}" ]]; then
 fi
 
 llvm_config_bin=""
-if [[ -x "${LLVM_SYS_170_PREFIX}/bin/llvm-config" ]]; then
-    llvm_config_bin="${LLVM_SYS_170_PREFIX}/bin/llvm-config"
-elif [[ -x "${LLVM_SYS_170_PREFIX}/bin/llvm-config-17" ]]; then
-    llvm_config_bin="${LLVM_SYS_170_PREFIX}/bin/llvm-config-17"
-else
+llvm_ver=""
+for bin in llvm-config llvm-config-17; do
+    cfg="${LLVM_SYS_170_PREFIX}/bin/${bin}"
+    if [[ -x "${cfg}" ]]; then
+        ver="$("${cfg}" --version 2>/dev/null || true)"
+        if [[ "${ver}" == 17.* ]]; then
+            llvm_config_bin="${cfg}"
+            llvm_ver="${ver}"
+            break
+        fi
+        if [[ -z "${llvm_config_bin}" ]]; then
+            llvm_config_bin="${cfg}"
+            llvm_ver="${ver}"
+        fi
+    fi
+done
+if [[ -z "${llvm_config_bin}" ]]; then
     echo "LLVM_SYS_170_PREFIX='${LLVM_SYS_170_PREFIX}' does not contain bin/llvm-config or bin/llvm-config-17" >&2
     exit 1
 fi
-
-llvm_ver="$("${llvm_config_bin}" --version 2>/dev/null || true)"
 if [[ "$llvm_ver" != 17.* ]]; then
     echo "LLVM_SYS_170_PREFIX='${LLVM_SYS_170_PREFIX}' has LLVM version '${llvm_ver:-unknown}' (expected 17.x)" >&2
     exit 1

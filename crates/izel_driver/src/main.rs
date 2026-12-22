@@ -620,9 +620,11 @@ fn main() -> Result<()> {
                         has_errors = true;
                         for err in errors {
                             if json_mode {
+                                let code = izel_diagnostics::infer_error_code(&err);
                                 let msg = format!("Borrow Check Error in '{}': {}", f.name, err);
                                 eprintln!(
-                                    "{{\"severity\":\"error\",\"code\":\"E0300\",\"message\":\"{}\",\"span\":{{\"start\":{},\"end\":{}}}}}",
+                                    "{{\"severity\":\"error\",\"code\":\"{}\",\"message\":\"{}\",\"span\":{{\"start\":{},\"end\":{}}}}}",
+                                    code,
                                     json_escape(&msg),
                                     f.name_span.lo.0,
                                     f.name_span.hi.0

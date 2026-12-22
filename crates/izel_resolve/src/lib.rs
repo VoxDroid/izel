@@ -400,6 +400,21 @@ impl Resolver {
                         continue;
                     }
                     if brace_depth > 0 {
+                        let prev_non_trivia = node.children[..idx].iter().rev().find(|c| {
+                            !matches!(
+                                c,
+                                SyntaxElement::Token(tok)
+                                    if matches!(tok.kind, TokenKind::Whitespace | TokenKind::Comment)
+                            )
+                        });
+                        if matches!(
+                            prev_non_trivia,
+                            Some(SyntaxElement::Token(tok))
+                                if tok.kind == TokenKind::DoubleColon
+                        ) {
+                            local_saw_tilde = false;
+                            continue;
+                        }
                         let next_non_trivia = node.children[idx + 1..].iter().find(|c| {
                             !matches!(
                                 c,
@@ -1513,7 +1528,7 @@ mod v0292_resolve_tests {
         let mut resolver = Resolver::new(None);
         resolver.resolve_source_file(&cst, src);
         let defs = resolver.def_ids.read().unwrap();
-        for ctor in ["Inner", "Pair", "Mod"] {
+        for ctor in ["Inner", "Pair", "Mod", "Val"] {
             let pos = src.find(ctor).unwrap();
             let sp = Span::new(
                 izel_span::BytePos(pos as u32),
@@ -1525,5 +1540,37 @@ mod v0292_resolve_tests {
                 "constructor '{ctor}' should not be bound as a local variable"
             );
         }
+        // v0.57.0: flattened CST node at brace_depth > 0 with inline Mod::Val
+        let flat_src = "{ a: Mod::Val, b }";
+        let mk = |needle: &str, kind: TokenKind| {
+            let lo = flat_src.find(needle).unwrap() as u32;
+            SyntaxElement::Token(izel_lexer::Token {
+                kind,
+                span: Span::new(
+                    izel_span::BytePos(lo),
+                    izel_span::BytePos(lo + needle.len() as u32),
+                    SourceId(0),
+                ),
+            })
+        };
+        let flat_pat = SyntaxNode {
+            kind: NodeKind::Pattern,
+            children: vec![
+                mk("{", TokenKind::OpenBrace),
+                mk("a", TokenKind::Ident),
+                mk(":", TokenKind::Colon),
+                mk("Mod", TokenKind::Ident),
+                mk("::", TokenKind::DoubleColon),
+                mk("Val", TokenKind::Ident),
+                mk(",", TokenKind::Comma),
+                mk("b", TokenKind::Ident),
+                mk("}", TokenKind::CloseBrace),
+            ],
+        };
+        let mut r2 = Resolver::new(None);
+        r2.define_pattern_bindings(&flat_pat, flat_src, false);
+        assert!(r2.current_scope.resolve("b").is_some());
+        assert!(r2.current_scope.resolve("Mod").is_none());
+        assert!(r2.current_scope.resolve("Val").is_none());
     }
 }

@@ -627,7 +627,14 @@ pub extern "C" fn izel_net_tcp_accept(handle: i32, timeout_ms: i32) -> i32 {
     };
     match accepted {
         Ok(stream) => {
-            let _ = stream.set_nonblocking(false);
+            let nb_res = match maybe_forced_sys_err(13) {
+                Some(err) => Err(err),
+                None => stream.set_nonblocking(false),
+            };
+            if let Err(err) = nb_res {
+                set_io_last_status(io_status_from_error(&err));
+                return -1;
+            }
             let mut reg = lock_net();
             {
                 let r = &mut *reg;
@@ -782,7 +789,14 @@ pub extern "C" fn izel_net_tcp_write(handle: i32, data: *const c_char) -> i32 {
             }
         }
     };
-    let _ = stream.set_write_timeout(Some(Duration::from_secs(30)));
+    let wt_res = match maybe_forced_sys_err(14) {
+        Some(err) => Err(err),
+        None => stream.set_write_timeout(Some(Duration::from_secs(30))),
+    };
+    if let Err(err) = wt_res {
+        set_io_last_status(io_status_from_error(&err));
+        return -1;
+    }
     let bytes = payload.as_bytes();
     match stream.write_all(bytes).and_then(|()| stream.flush()) {
         Ok(()) => {
@@ -1100,11 +1114,18 @@ pub extern "C" fn izel_net_udp_recv(handle: i32, max_bytes: i32, timeout_ms: i32
     } else {
         None
     };
-    let _ = sock.set_read_timeout(if ms > 0 {
-        Some(Duration::from_millis(ms))
-    } else {
-        None
-    });
+    let rt_res = match maybe_forced_sys_err(15) {
+        Some(err) => Err(err),
+        None => sock.set_read_timeout(if ms > 0 {
+            Some(Duration::from_millis(ms))
+        } else {
+            None
+        }),
+    };
+    if let Err(err) = rt_res {
+        set_io_last_status(io_status_from_error(&err));
+        return alloc_runtime_string("");
+    }
     let cap = (max_bytes as usize).min(MAX_IO_BYTES);
     let mut buf = vec![0u8; cap];
     let recv_res = loop {
@@ -2815,6 +2836,44 @@ mod v0292_sys_runtime_tests {
         assert_eq!(remaining_poll_ms(Duration::ZERO), None);
         assert_eq!(remaining_poll_ms(Duration::from_micros(100)), Some(1));
         assert_eq!(remaining_poll_ms(Duration::from_millis(25)), Some(25));
+    }
+
+    #[test]
+    fn test_v0570_socket_config_error_propagation() {
+        let bind_addr = CString::new("127.0.0.1:0").unwrap();
+        let host = CString::new("127.0.0.1").unwrap();
+        let payload = CString::new("hi").unwrap();
+
+        let listener = izel_net_tcp_listen(bind_addr.as_ptr());
+        assert!(listener > 0);
+        let port = izel_net_tcp_local_port(listener);
+        let client = izel_net_tcp_connect_port(host.as_ptr(), port, 2000);
+        assert!(client > 0);
+
+        FORCE_SYS_RT_FAIL.with(|c| c.set(13));
+        let acc = izel_net_tcp_accept(listener, 2000);
+        assert_eq!(acc, -1);
+        assert_eq!(crate::izel_io_last_status(), -1);
+
+        FORCE_SYS_RT_FAIL.with(|c| c.set(14));
+        let wr = izel_net_tcp_write(client, payload.as_ptr());
+        assert_eq!(wr, -1);
+        assert_eq!(crate::izel_io_last_status(), -1);
+
+        let _ = izel_net_tcp_close(client);
+        let _ = izel_net_tcp_close(listener);
+
+        let udp = izel_net_udp_bind(bind_addr.as_ptr());
+        assert!(udp > 0);
+        FORCE_SYS_RT_FAIL.with(|c| c.set(15));
+        let ptr = izel_net_udp_recv(udp, 64, 50);
+        let s = unsafe { std::ffi::CStr::from_ptr(ptr) }
+            .to_string_lossy()
+            .into_owned();
+        unsafe { drop(std::ffi::CString::from_raw(ptr)) };
+        assert_eq!(s, "");
+        assert_eq!(crate::izel_io_last_status(), -1);
+        let _ = izel_net_udp_close(udp);
     }
 
     #[test]

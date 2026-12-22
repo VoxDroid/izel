@@ -84,3 +84,42 @@ fn struct_pattern_field_label_colon_in_rlib() {
     let mut r = Resolver::new(None);
     r.resolve_source_file(&root, src);
 }
+
+#[test]
+fn test_v0570_struct_pattern_qualified_unit_variant_rlib() {
+    let tok = |kind: TokenKind, start: u32, end: u32| {
+        SyntaxElement::Token(Token {
+            kind,
+            span: Span::new(BytePos(start), BytePos(end), SourceId(0)),
+        })
+    };
+    let src = "let Outer { f: Mod::Val, x } = o;";
+    let root = SyntaxNode {
+        kind: NodeKind::SourceFile,
+        children: vec![SyntaxElement::Node(SyntaxNode {
+            kind: NodeKind::LetStmt,
+            children: vec![
+                tok(TokenKind::Let, 0, 3),
+                SyntaxElement::Node(SyntaxNode {
+                    kind: NodeKind::Pattern,
+                    children: vec![
+                        tok(TokenKind::Ident, 4, 9),
+                        tok(TokenKind::OpenBrace, 10, 11),
+                        tok(TokenKind::Ident, 12, 13),
+                        tok(TokenKind::Colon, 13, 14),
+                        tok(TokenKind::Ident, 15, 18),
+                        tok(TokenKind::DoubleColon, 18, 20),
+                        tok(TokenKind::Ident, 20, 23),
+                        tok(TokenKind::Comma, 23, 24),
+                        tok(TokenKind::Ident, 25, 26),
+                        tok(TokenKind::CloseBrace, 27, 28),
+                    ],
+                }),
+            ],
+        })],
+    };
+    let mut r = Resolver::new(None);
+    r.resolve_source_file(&root, src);
+    assert!(r.current_scope.resolve("x").is_some());
+    assert!(r.current_scope.resolve("Val").is_none());
+}

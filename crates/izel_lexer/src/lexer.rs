@@ -386,6 +386,10 @@ impl<'a> Lexer<'a> {
 
     fn lex_char(&mut self) -> TokenKind {
         let mut terminated = false;
+        if self.cursor.first() == '\'' {
+            self.cursor.bump();
+            return TokenKind::Char { terminated: false };
+        }
         if let Some(c) = self.cursor.bump() {
             if c == '\\' {
                 crate::string_reader::eat_escape(&mut self.cursor);
@@ -400,6 +404,10 @@ impl<'a> Lexer<'a> {
 
     fn lex_byte_literal(&mut self) -> TokenKind {
         let mut terminated = false;
+        if self.cursor.first() == '\'' {
+            self.cursor.bump();
+            return TokenKind::Byte { terminated: false };
+        }
         if let Some(c) = self.cursor.bump() {
             if c == '\\' {
                 crate::string_reader::eat_escape(&mut self.cursor);

@@ -167,10 +167,14 @@ fn parse_quoted(raw: &str) -> Option<String> {
                 out.push(char::from_u32(code)?);
             } else {
                 out.push(match esc {
+                    '"' => '"',
+                    '\\' => '\\',
+                    'b' => '\x08',
+                    'f' => '\x0c',
                     'n' => '\n',
                     'r' => '\r',
                     't' => '\t',
-                    other => other,
+                    _ => return None,
                 });
             }
         } else {
@@ -186,6 +190,7 @@ pub fn parse_lockfile(content: &str) -> Result<Lockfile, String> {
     let mut packages: Vec<LockedPackage> = Vec::new();
     let mut current: Option<LockedPackage> = None;
     let mut seen_section = false;
+    let mut seen_version = false;
 
     for raw_line in content.lines() {
         let line = raw_line.trim();
@@ -215,6 +220,10 @@ pub fn parse_lockfile(content: &str) -> Result<Lockfile, String> {
         if let Some((key, val)) = line.split_once('=') {
             let key = key.trim();
             if !seen_section && key == "version" {
+                if seen_version {
+                    return Err("duplicate top-level 'version' in Izel.lock".to_string());
+                }
+                seen_version = true;
                 version = val
                     .trim()
                     .parse::<u32>()
@@ -241,6 +250,8 @@ pub fn parse_lockfile(content: &str) -> Result<Lockfile, String> {
                 }
                 _ => {}
             }
+        } else {
+            return Err(format!("malformed line in Izel.lock: '{}'", line));
         }
     }
     if let Some(entry) = current.take() {
@@ -1277,7 +1288,8 @@ izel_http = { git = "https://github.com/VoxDroid/izel-http.git", tag = "v0.2.0" 
         // Unquoted value is rejected in strict lockfile parsing
         assert!(super::parse_lockfile("version = 1\n[package]\nname = unquoted\n").is_err());
         // [package] singular header, non-'=' line, no source/checksum, version = 1
-        let raw = "version = 1\nnot_a_kv_line\n[package]\nname = \"alpha\"\nversion = \"0.1.0\"\n[[package]]\nname = \"beta\"\nversion = \"0.2.0\"\n";
+        assert!(super::parse_lockfile("version = 1\nnot_a_kv_line\n").is_err());
+        let raw = "version = 1\n[package]\nname = \"alpha\"\nversion = \"0.1.0\"\n[[package]]\nname = \"beta\"\nversion = \"0.2.0\"\n";
         let parsed = super::parse_lockfile(raw).unwrap();
         assert_eq!(parsed.version, 1);
         assert_eq!(parsed.packages.len(), 2);
@@ -1875,5 +1887,16 @@ izel_http = { git = "https://github.com/VoxDroid/izel-http.git", tag = "v0.2.0" 
         assert!(parse_lockfile("[[package]]\nname = \"\\uD800\"\nversion = \"1\"\n").is_err());
         let err = parse_lockfile("[unknown]\nversion = 99\n").unwrap_err();
         assert!(err.contains("outside [[package]]"));
+    }
+
+    #[test]
+    fn test_v0570_lockfile_strict_escapes_dup_version_and_malformed_line() {
+        assert_eq!(
+            super::parse_quoted(r#""a\"b\\c\bd\fe\nf\rg\th""#),
+            Some("a\"b\\c\x08d\x0ce\nf\rg\th".to_string())
+        );
+        assert_eq!(super::parse_quoted(r#""bad\x""#), None);
+        assert!(parse_lockfile("version = 2\nversion = 2\n").is_err());
+        assert!(parse_lockfile("version = 2\ngarbage_without_equals\n").is_err());
     }
 }

@@ -454,4 +454,40 @@ fn test_v0560_format_const_binary_exprs_integration() {
         );
         assert_eq!(izel_doc::format_type(&ty), format!("Buf<N {sym} 1>"));
     }
+    let nested = ast::Type::Path(
+        vec!["Buf".into()],
+        vec![
+            ast::GenericArg::Expr(ast::Expr::Binary(
+                ast::BinaryOp::Mul,
+                Box::new(ast::Expr::Binary(
+                    ast::BinaryOp::Add,
+                    Box::new(ast::Expr::Ident("N".into(), dummy_span())),
+                    Box::new(ast::Expr::Literal(ast::Literal::Int(1))),
+                )),
+                Box::new(ast::Expr::Literal(ast::Literal::Int(2))),
+            )),
+            ast::GenericArg::Expr(ast::Expr::Binary(
+                ast::BinaryOp::Sub,
+                Box::new(ast::Expr::Literal(ast::Literal::Int(1))),
+                Box::new(ast::Expr::Binary(
+                    ast::BinaryOp::Sub,
+                    Box::new(ast::Expr::Literal(ast::Literal::Int(2))),
+                    Box::new(ast::Expr::Literal(ast::Literal::Int(3))),
+                )),
+            )),
+            ast::GenericArg::Expr(ast::Expr::Binary(
+                ast::BinaryOp::Add,
+                Box::new(ast::Expr::Literal(ast::Literal::Int(1))),
+                Box::new(ast::Expr::Binary(
+                    ast::BinaryOp::Mul,
+                    Box::new(ast::Expr::Literal(ast::Literal::Int(2))),
+                    Box::new(ast::Expr::Literal(ast::Literal::Int(3))),
+                )),
+            )),
+        ],
+    );
+    assert_eq!(
+        izel_doc::format_type(&nested),
+        "Buf<(N + 1) * 2, 1 - (2 - 3), 1 + 2 * 3>"
+    );
 }

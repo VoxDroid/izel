@@ -4,6 +4,18 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
+## [0.57.0] - 2026-12-22
+
+### Fixed
+- **AST Lowering & Lexer (T1)**: Track trailing-segment generic args so `Outer<T>::Witness` is not mislowered as `ast::Type::Witness(T)`, extend (instead of overwrite) `args` in `lower_type`, and prevent empty char/byte literals (`''`, `b''`) from consuming the following token.
+- **Name Resolution (T2)**: Guard `DoubleColon`-preceded identifiers at `brace_depth > 0` in `define_pattern_bindings` so inline `Mod::Val` paths are not bound as locals.
+- **Sys Runtime (T4)**: Propagate `stream.set_nonblocking(false)`, `stream.set_write_timeout`, and `sock.set_read_timeout` errors via `izel_io_last_status` instead of discarding them.
+- **Standard Library HTTP (T5)**: Allow HTAB in `http_has_valid_status_line`, tighten header-name validation to RFC 9110 §5.6.2 `tchar`, reject empty `content_type`, and reject non-ASCII bytes (`>= 127`) in `http_has_crlf`.
+- **Package Manager (T6)**: Reject malformed lockfile lines without `=`, duplicate top-level `version`, unknown escapes, and trailing backslashes across `lockfile.rs` and `manifest.rs`; deduplicate `parse_toml_string_value` via `manifest::unquote_manifest_value`; reject git dependencies specifying both `tag` and `branch`.
+- **Driver & Docgen (T7)**: Emit registered `E0401`–`E0404` diagnostic codes on JSON borrow errors via `izel_diagnostics::infer_error_code` and parenthesize nested `Expr::Binary` const generics by precedence in `izel_doc`.
+- **CI Scripts (T8)**: Check both `llvm-config` and `llvm-config-17` for `17.*` in `with_llvm_env.sh` and `check_system_deps.sh` so a co-located non-17 `llvm-config` never shadows `llvm-config-17`.
+- **Docs & Release Hygiene (T9–T10)**: Restore `v0.55.0` row and add `v0.56.0`/`v0.57.0` rows in `docs/ROADMAP_TO_V1.md`, fix `SECURITY.md` (`0.57.x`), and sync `Izel.toml` and `tools/playground/package-lock.json` to `0.57.0`.
+
 ## [0.56.0] - 2026-12-22
 
 ### Fixed

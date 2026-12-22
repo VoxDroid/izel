@@ -1,7 +1,31 @@
 #![cfg_attr(coverage_nightly, feature(coverage_attribute))]
 use izel_parser::ast;
 
+fn binary_op_prec(op: &ast::BinaryOp) -> u8 {
+    match op {
+        ast::BinaryOp::Pipeline => 1,
+        ast::BinaryOp::Or => 2,
+        ast::BinaryOp::And => 3,
+        ast::BinaryOp::Eq
+        | ast::BinaryOp::Ne
+        | ast::BinaryOp::Lt
+        | ast::BinaryOp::Gt
+        | ast::BinaryOp::Le
+        | ast::BinaryOp::Ge => 4,
+        ast::BinaryOp::BitOr => 5,
+        ast::BinaryOp::BitXor => 6,
+        ast::BinaryOp::BitAnd => 7,
+        ast::BinaryOp::Shl | ast::BinaryOp::Shr => 8,
+        ast::BinaryOp::Add | ast::BinaryOp::Sub => 9,
+        ast::BinaryOp::Mul | ast::BinaryOp::Div | ast::BinaryOp::Rem => 10,
+    }
+}
+
 fn format_const_expr(expr: &ast::Expr) -> String {
+    format_const_expr_prec(expr, 0, false)
+}
+
+fn format_const_expr_prec(expr: &ast::Expr, parent_prec: u8, is_rhs: bool) -> String {
     match expr {
         ast::Expr::Literal(ast::Literal::Int(n)) => n.to_string(),
         ast::Expr::Literal(ast::Literal::Float(f)) => f.to_string(),
@@ -9,15 +33,29 @@ fn format_const_expr(expr: &ast::Expr) -> String {
         ast::Expr::Literal(ast::Literal::Str(s)) => format!("{:?}", s),
         ast::Expr::Literal(ast::Literal::Nil) => "nil".to_string(),
         ast::Expr::Ident(name, _) => name.clone(),
-        ast::Expr::Unary(ast::UnaryOp::Neg, inner) => format!("-{}", format_const_expr(inner)),
-        ast::Expr::Unary(ast::UnaryOp::Not, inner) => format!("!{}", format_const_expr(inner)),
-        ast::Expr::Unary(ast::UnaryOp::BitNot, inner) => format!("~{}", format_const_expr(inner)),
-        ast::Expr::Binary(op, lhs, rhs) => format!(
-            "{} {} {}",
-            format_const_expr(lhs),
-            format_binary_op(op),
-            format_const_expr(rhs)
-        ),
+        ast::Expr::Unary(ast::UnaryOp::Neg, inner) => {
+            format!("-{}", format_const_expr_prec(inner, 11, false))
+        }
+        ast::Expr::Unary(ast::UnaryOp::Not, inner) => {
+            format!("!{}", format_const_expr_prec(inner, 11, false))
+        }
+        ast::Expr::Unary(ast::UnaryOp::BitNot, inner) => {
+            format!("~{}", format_const_expr_prec(inner, 11, false))
+        }
+        ast::Expr::Binary(op, lhs, rhs) => {
+            let prec = binary_op_prec(op);
+            let inner = format!(
+                "{} {} {}",
+                format_const_expr_prec(lhs, prec, false),
+                format_binary_op(op),
+                format_const_expr_prec(rhs, prec, true)
+            );
+            if prec < parent_prec || (is_rhs && prec == parent_prec) {
+                format!("({})", inner)
+            } else {
+                inner
+            }
+        }
         _ => "_".to_string(),
     }
 }
@@ -533,5 +571,41 @@ forge main() {}";
             );
             assert_eq!(format_type(&ty), format!("Buf<N {sym} 1>"));
         }
+        let nested = ast::Type::Path(
+            vec!["Buf".into()],
+            vec![
+                ast::GenericArg::Expr(ast::Expr::Binary(
+                    ast::BinaryOp::Mul,
+                    Box::new(ast::Expr::Binary(
+                        ast::BinaryOp::Add,
+                        Box::new(ast::Expr::Ident("N".into(), izel_span::Span::dummy())),
+                        Box::new(ast::Expr::Literal(ast::Literal::Int(1))),
+                    )),
+                    Box::new(ast::Expr::Literal(ast::Literal::Int(2))),
+                )),
+                ast::GenericArg::Expr(ast::Expr::Binary(
+                    ast::BinaryOp::Sub,
+                    Box::new(ast::Expr::Literal(ast::Literal::Int(1))),
+                    Box::new(ast::Expr::Binary(
+                        ast::BinaryOp::Sub,
+                        Box::new(ast::Expr::Literal(ast::Literal::Int(2))),
+                        Box::new(ast::Expr::Literal(ast::Literal::Int(3))),
+                    )),
+                )),
+                ast::GenericArg::Expr(ast::Expr::Binary(
+                    ast::BinaryOp::Add,
+                    Box::new(ast::Expr::Literal(ast::Literal::Int(1))),
+                    Box::new(ast::Expr::Binary(
+                        ast::BinaryOp::Mul,
+                        Box::new(ast::Expr::Literal(ast::Literal::Int(2))),
+                        Box::new(ast::Expr::Literal(ast::Literal::Int(3))),
+                    )),
+                )),
+            ],
+        );
+        assert_eq!(
+            format_type(&nested),
+            "Buf<(N + 1) * 2, 1 - (2 - 3), 1 + 2 * 3>"
+        );
     }
 }

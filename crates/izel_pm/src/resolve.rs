@@ -306,6 +306,12 @@ pub fn fetch_git_dependency(
     if let Some(rev) = &spec.rev {
         validate_git_ref("rev", rev)?;
     }
+    if spec.tag.is_some() && spec.branch.is_some() {
+        return Err(format!(
+            "git dependency '{}' cannot specify both 'tag' and 'branch'",
+            name
+        ));
+    }
     if std::fs::symlink_metadata(cache_dir).is_ok_and(|m| m.file_type().is_symlink()) {
         return Err(format!(
             "Refusing to use symlinked cache directory {}",
@@ -1044,5 +1050,20 @@ mod tests {
         let err = super::fetch_git_dependency("foo", &spec, &cache, true).unwrap_err();
         assert!(err.contains("symlinked git cache directory"));
         let _ = std::fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn test_v0570_git_dep_rejects_conflicting_tag_and_branch() {
+        let dir = std::env::temp_dir().join(format!("izel_v0570_git_tb_{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let spec = crate::manifest::GitDepSpec {
+            url: "https://example.com/repo.git".to_string(),
+            tag: Some("v1.0.0".to_string()),
+            branch: Some("main".to_string()),
+            rev: None,
+        };
+        let err = super::fetch_git_dependency("conflict", &spec, &dir, true).unwrap_err();
+        assert!(err.contains("cannot specify both 'tag' and 'branch'"));
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }
