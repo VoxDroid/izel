@@ -200,15 +200,21 @@ pub fn extract_path_from_dep(raw: &str) -> Option<String> {
     None
 }
 
-fn unquote_manifest_value(raw: &str) -> String {
+fn unquote_manifest_value(raw: &str) -> Result<String, String> {
     let trimmed = raw.trim();
-    if let Some(inner) = trimmed
-        .strip_prefix('\'')
-        .and_then(|s| s.strip_suffix('\''))
-    {
-        return inner.to_string();
+    if trimmed.starts_with('\'') {
+        let Some(inner) = trimmed
+            .strip_prefix('\'')
+            .and_then(|s| s.strip_suffix('\''))
+        else {
+            return Err("Unclosed single-quoted string in Izel.toml".to_string());
+        };
+        return Ok(inner.to_string());
     }
-    if let Some(inner) = trimmed.strip_prefix('"').and_then(|s| s.strip_suffix('"')) {
+    if trimmed.starts_with('"') {
+        let Some(inner) = trimmed.strip_prefix('"').and_then(|s| s.strip_suffix('"')) else {
+            return Err("Unclosed double-quoted string in Izel.toml".to_string());
+        };
         let mut out = String::with_capacity(inner.len());
         let mut chars = inner.chars();
         while let Some(ch) = chars.next() {
@@ -217,6 +223,9 @@ fn unquote_manifest_value(raw: &str) -> String {
                     match esc {
                         '"' => out.push('"'),
                         '\\' => out.push('\\'),
+                        'n' => out.push('\n'),
+                        'r' => out.push('\r'),
+                        't' => out.push('\t'),
                         other => {
                             out.push('\\');
                             out.push(other);
@@ -229,9 +238,9 @@ fn unquote_manifest_value(raw: &str) -> String {
                 out.push(ch);
             }
         }
-        return out;
+        return Ok(out);
     }
-    trimmed.to_string()
+    Ok(trimmed.to_string())
 }
 
 pub fn parse_manifest(input: &str) -> Result<Manifest, String> {
@@ -316,7 +325,8 @@ fn manifest(input: &mut &str) -> ModalResult<Manifest> {
             }
             &key_value.1[..cut]
         };
-        let value_owned = unquote_manifest_value(raw_val);
+        let value_owned = unquote_manifest_value(raw_val)
+            .map_err(|_| winnow::error::ErrMode::Backtrack(winnow::error::ContextError::new()))?;
         let value = value_owned.as_str();
 
         match current_section {
@@ -591,8 +601,15 @@ invalid_line_without_equals
         assert_eq!(m.package.name, r#"a"\\x'#b"#);
         assert_eq!(m.package.version, r##"1.0\"#0"##);
         assert_eq!(
-            super::unquote_manifest_value(r##""trail\""##),
+            super::unquote_manifest_value(r##""trail\""##).unwrap(),
             r##"trail\"##
         );
+        assert_eq!(
+            super::unquote_manifest_value(r##""a\nb\rc\td""##).unwrap(),
+            "a\nb\rc\td"
+        );
+        assert!(super::unquote_manifest_value(r##""unclosed"##).is_err());
+        assert!(super::unquote_manifest_value("'unclosed").is_err());
+        assert!(parse_manifest("[package]\nname = \"unclosed\n").is_err());
     }
 }

@@ -10,8 +10,9 @@ use crate::pass::Pass;
 /// statements whose destination local is unconditionally overwritten (or killed by
 /// `StorageDead`) later in the same block before any intervening read:
 /// - Locals whose address is taken anywhere via `Rvalue::Ref` are excluded.
-/// - Potentially trapping rvalues (`BinOp::Div`, `BinOp::Rem`) and ownership-moving
-///   operands (`Operand::Move`) are never eliminated.
+/// - Potentially trapping rvalues (`UnOp::Neg`, `BinOp::Div`, `BinOp::Rem`,
+///   `BinOp::Shl`, `BinOp::Shr`) and ownership-moving operands (`Operand::Move`)
+///   are never eliminated.
 /// - `ZoneEnter` / `ZoneExit` act as conservative barriers.
 pub struct DsePass;
 

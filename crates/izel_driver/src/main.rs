@@ -622,8 +622,10 @@ fn main() -> Result<()> {
                             if json_mode {
                                 let msg = format!("Borrow Check Error in '{}': {}", f.name, err);
                                 eprintln!(
-                                    "{{\"severity\":\"error\",\"code\":\"E0300\",\"message\":\"{}\",\"span\":null}}",
-                                    json_escape(&msg)
+                                    "{{\"severity\":\"error\",\"code\":\"E0300\",\"message\":\"{}\",\"span\":{{\"start\":{},\"end\":{}}}}}",
+                                    json_escape(&msg),
+                                    f.name_span.lo.0,
+                                    f.name_span.hi.0
                                 );
                             } else {
                                 eprintln!("Borrow Check Error in '{}': {}", f.name, err);

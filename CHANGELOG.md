@@ -4,6 +4,18 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
+## [0.56.0] - 2026-12-22
+
+### Fixed
+- **AST Lowering (`izel_ast_lower`)**: Recognize qualified `Witness<P>` paths (e.g., `std::Witness<T>`) in `lower_type_path` and accumulate multi-segment generic arguments via `extend` instead of overwriting earlier segments.
+- **Name Resolution (`izel_resolve`)**: Skip inline struct, tuple, and qualified path constructors (`{`, `(`, `::`) inside struct patterns so nested constructor identifiers are not misbound as local variables.
+- **Borrow Checker & Optimizer (`izel_borrow`, `izel_opt`)**: Stop propagating alias/reference taint across value-producing unary operations (`UnOp::Not`, `UnOp::Neg`), and align `DsePass` doc comments with all trapping rvalues (`UnOp::Neg`, `BinOp::Div`, `BinOp::Rem`, `BinOp::Shl`, `BinOp::Shr`).
+- **Native Runtime (`izel_codegen`)**: Canonicalize `temp_dir` and `cwd` once in `is_safe_remove_dir_target`, avoid holding `listener_arc` across blocking Windows `accept()` calls so `izel_net_tcp_local_port` is never starved, and propagate `set_nonblocking(false)` restoration errors on Windows timed accepts.
+- **HTTP Stdlib (`std/http.iz`)**: Allow `HTAB` in HTTP/1.x status reason phrases per RFC 9112 §4 and reject header field-names containing whitespace before `:` per RFC 9112 §5.1 in `http_content_length`.
+- **Package Manager (`izel_pm`)**: Decode `\uXXXX` escapes in `Izel.lock` quoted values, scope top-level `version` parsing to before any section header, enforce symlink checks on `cache_dir/git` before the cache-hit fast path, and reject unclosed quotes while decoding `\n`/`\r`/`\t` in `Izel.toml` values.
+- **Driver Diagnostics & Docs (`izel_driver`, `izel_doc`)**: Emit non-null function `name_span` locations in `E0300` JSON borrow diagnostics and format `ast::Expr::Binary` expressions inside const-generic doc signatures.
+- **CI & Tooling**: Support `llvm-config-17` fallback in `tools/ci/with_llvm_env.sh` and sync `tools/playground/wasm/Cargo.lock` workspace crate versions to `0.56.0`.
+
 ## [0.55.0] - 2026-12-22
 
 ### Fixed & Hardened

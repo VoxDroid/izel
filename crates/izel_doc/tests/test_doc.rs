@@ -419,3 +419,39 @@ fn test_v0530_const_generic_arg_formatting() {
     );
     assert_eq!(izel_doc::format_type(&ty2), "M<1.5, nil, -3, !true>");
 }
+
+#[test]
+fn test_v0560_format_const_binary_exprs_integration() {
+    let ops = [
+        (ast::BinaryOp::Add, "+"),
+        (ast::BinaryOp::Sub, "-"),
+        (ast::BinaryOp::Mul, "*"),
+        (ast::BinaryOp::Div, "/"),
+        (ast::BinaryOp::Rem, "%"),
+        (ast::BinaryOp::Eq, "=="),
+        (ast::BinaryOp::Ne, "!="),
+        (ast::BinaryOp::Lt, "<"),
+        (ast::BinaryOp::Gt, ">"),
+        (ast::BinaryOp::Le, "<="),
+        (ast::BinaryOp::Ge, ">="),
+        (ast::BinaryOp::And, "&&"),
+        (ast::BinaryOp::Or, "||"),
+        (ast::BinaryOp::BitAnd, "&"),
+        (ast::BinaryOp::BitOr, "|"),
+        (ast::BinaryOp::BitXor, "^"),
+        (ast::BinaryOp::Shl, "<<"),
+        (ast::BinaryOp::Shr, ">>"),
+        (ast::BinaryOp::Pipeline, "|>"),
+    ];
+    for (op, sym) in ops {
+        let ty = ast::Type::Path(
+            vec!["Buf".into()],
+            vec![ast::GenericArg::Expr(ast::Expr::Binary(
+                op,
+                Box::new(ast::Expr::Ident("N".into(), dummy_span())),
+                Box::new(ast::Expr::Literal(ast::Literal::Int(1))),
+            ))],
+        );
+        assert_eq!(izel_doc::format_type(&ty), format!("Buf<N {sym} 1>"));
+    }
+}

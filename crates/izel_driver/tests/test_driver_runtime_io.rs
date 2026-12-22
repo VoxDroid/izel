@@ -2393,7 +2393,10 @@ forge main() -> int {
     let bslash_host = http_get("evil.com\\path", 80, "/", 50)
     let cl_te = http_content_length("HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\nContent-Length: 5\r\n\r\nhello")
     let cl_byte0 = http_content_length("Content-Length: 5\r\n\r\nhello")
-    given sum == 85 && ok_len == 5 && cl1 == 42 && cl2 == 7 && cl3 == -1 && cl4 == -1 && cl5 == -1 && cl6 == -1 && cl_te == -1 && cl_byte0 == -1 && bad_ver == -1 && empty_ver == -1 && dots_ver == -1 && multi_ver == -1 && http_raw_str_len(empty_host) == 0 && http_raw_str_len(slash_host) == 0 && http_raw_str_len(at_host) == 0 && http_raw_str_len(preported_host) == 0 && http_raw_str_len(bslash_host) == 0 && http_raw_str_len(raw_bad_host) == 0 && http_raw_str_len(crlf_get) == 0 && crlf_resp == -1 && bad_status_resp == -1 && bad_status_sep == -1 {
+    let cl_ws_colon = http_content_length("HTTP/1.1 200 OK\r\nContent-Length : 5\r\n\r\nhello")
+    let cl_te_ws = http_content_length("HTTP/1.1 200 OK\r\nTransfer-Encoding : chunked\r\nContent-Length: 5\r\n\r\nhello")
+    let htab_reason = http_status_code("HTTP/1.1 200 O\tK\r\n\r\n")
+    given sum == 85 && ok_len == 5 && cl1 == 42 && cl2 == 7 && cl3 == -1 && cl4 == -1 && cl5 == -1 && cl6 == -1 && cl_te == -1 && cl_byte0 == -1 && cl_ws_colon == -1 && cl_te_ws == -1 && htab_reason == 200 && bad_ver == -1 && empty_ver == -1 && dots_ver == -1 && multi_ver == -1 && http_raw_str_len(empty_host) == 0 && http_raw_str_len(slash_host) == 0 && http_raw_str_len(at_host) == 0 && http_raw_str_len(preported_host) == 0 && http_raw_str_len(bslash_host) == 0 && http_raw_str_len(raw_bad_host) == 0 && http_raw_str_len(crlf_get) == 0 && crlf_resp == -1 && bad_status_resp == -1 && bad_status_sep == -1 {
         give 0
     }
     give 1
@@ -2435,6 +2438,10 @@ fn test_v0500_driver_borrow_error_json_format() {
     assert!(
         stderr.contains(r#""severity":"error","code":"E0300""#),
         "expected JSON borrow diagnostic, got: {stderr}"
+    );
+    assert!(
+        stderr.contains(r#""span":{"start":"#),
+        "expected non-null span in JSON borrow diagnostic, got: {stderr}"
     );
     assert!(
         !stderr.contains("compilation aborted due to borrow check error(s)"),

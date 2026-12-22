@@ -214,7 +214,9 @@ fn is_safe_remove_dir_target(p: &str) -> bool {
     // Walk prefix components beyond OS temp/cwd roots to reject symlinked parents and leaves
     let no_trail = p.trim_end_matches(['/', '\\']);
     let temp_dir = std::env::temp_dir();
+    let temp_dir_canon = temp_dir.canonicalize().ok();
     let cwd = std::env::current_dir().ok();
+    let cwd_canon = cwd.as_ref().and_then(|c| c.canonicalize().ok());
     let mut prefix = std::path::PathBuf::new();
     for comp in Path::new(no_trail).components() {
         prefix.push(comp);
@@ -229,13 +231,9 @@ fn is_safe_remove_dir_target(p: &str) -> bool {
         }
     }
     if let Ok(canon) = std::fs::canonicalize(no_trail) {
-        if std::env::current_dir()
-            .ok()
-            .and_then(|cwd| cwd.canonicalize().ok())
-            .is_some_and(|cwd| cwd.starts_with(&canon))
-            || temp_dir
-                .canonicalize()
-                .ok()
+        if cwd_canon.as_ref().is_some_and(|c| c.starts_with(&canon))
+            || temp_dir_canon
+                .as_ref()
                 .is_some_and(|td| td.starts_with(&canon))
         {
             return false;
@@ -611,26 +609,21 @@ pub extern "C" fn izel_net_tcp_accept(handle: i32, timeout_ms: i32) -> i32 {
                     Err(err) => break Err(err),
                 }
             };
-            let _ = l.set_nonblocking(false);
-            res
+            let restore_res = l.set_nonblocking(false);
+            res.and_then(|stream| restore_res.map(|()| stream))
         })
     } else {
-        let _guard = listener_arc
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
-        {
-            cloned.and_then(|l| loop {
-                let accept_res = match maybe_forced_sys_err(6) {
-                    Some(err) => Err(err),
-                    None => l.accept(),
-                };
-                match accept_res {
-                    Ok((stream, _)) => break Ok(stream),
-                    Err(err) if err.kind() == std::io::ErrorKind::Interrupted => continue,
-                    Err(err) => break Err(err),
-                }
-            })
-        }
+        cloned.and_then(|l| loop {
+            let accept_res = match maybe_forced_sys_err(6) {
+                Some(err) => Err(err),
+                None => l.accept(),
+            };
+            match accept_res {
+                Ok((stream, _)) => break Ok(stream),
+                Err(err) if err.kind() == std::io::ErrorKind::Interrupted => continue,
+                Err(err) => break Err(err),
+            }
+        })
     };
     match accepted {
         Ok(stream) => {

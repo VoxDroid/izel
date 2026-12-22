@@ -12,7 +12,37 @@ fn format_const_expr(expr: &ast::Expr) -> String {
         ast::Expr::Unary(ast::UnaryOp::Neg, inner) => format!("-{}", format_const_expr(inner)),
         ast::Expr::Unary(ast::UnaryOp::Not, inner) => format!("!{}", format_const_expr(inner)),
         ast::Expr::Unary(ast::UnaryOp::BitNot, inner) => format!("~{}", format_const_expr(inner)),
+        ast::Expr::Binary(op, lhs, rhs) => format!(
+            "{} {} {}",
+            format_const_expr(lhs),
+            format_binary_op(op),
+            format_const_expr(rhs)
+        ),
         _ => "_".to_string(),
+    }
+}
+
+fn format_binary_op(op: &ast::BinaryOp) -> &'static str {
+    match op {
+        ast::BinaryOp::Add => "+",
+        ast::BinaryOp::Sub => "-",
+        ast::BinaryOp::Mul => "*",
+        ast::BinaryOp::Div => "/",
+        ast::BinaryOp::Rem => "%",
+        ast::BinaryOp::Eq => "==",
+        ast::BinaryOp::Ne => "!=",
+        ast::BinaryOp::Lt => "<",
+        ast::BinaryOp::Gt => ">",
+        ast::BinaryOp::Le => "<=",
+        ast::BinaryOp::Ge => ">=",
+        ast::BinaryOp::And => "&&",
+        ast::BinaryOp::Or => "||",
+        ast::BinaryOp::BitAnd => "&",
+        ast::BinaryOp::BitOr => "|",
+        ast::BinaryOp::BitXor => "^",
+        ast::BinaryOp::Shl => "<<",
+        ast::BinaryOp::Shr => ">>",
+        ast::BinaryOp::Pipeline => "|>",
     }
 }
 
@@ -467,5 +497,41 @@ forge main() {}";
             "int".into(),
         ))));
         assert_eq!(format_type(&wit_ty), "Witness<int>");
+    }
+
+    #[test]
+    fn test_v0560_format_const_binary_exprs() {
+        let ops = [
+            (ast::BinaryOp::Add, "+"),
+            (ast::BinaryOp::Sub, "-"),
+            (ast::BinaryOp::Mul, "*"),
+            (ast::BinaryOp::Div, "/"),
+            (ast::BinaryOp::Rem, "%"),
+            (ast::BinaryOp::Eq, "=="),
+            (ast::BinaryOp::Ne, "!="),
+            (ast::BinaryOp::Lt, "<"),
+            (ast::BinaryOp::Gt, ">"),
+            (ast::BinaryOp::Le, "<="),
+            (ast::BinaryOp::Ge, ">="),
+            (ast::BinaryOp::And, "&&"),
+            (ast::BinaryOp::Or, "||"),
+            (ast::BinaryOp::BitAnd, "&"),
+            (ast::BinaryOp::BitOr, "|"),
+            (ast::BinaryOp::BitXor, "^"),
+            (ast::BinaryOp::Shl, "<<"),
+            (ast::BinaryOp::Shr, ">>"),
+            (ast::BinaryOp::Pipeline, "|>"),
+        ];
+        for (op, sym) in ops {
+            let ty = ast::Type::Path(
+                vec!["Buf".into()],
+                vec![ast::GenericArg::Expr(ast::Expr::Binary(
+                    op,
+                    Box::new(ast::Expr::Ident("N".into(), izel_span::Span::dummy())),
+                    Box::new(ast::Expr::Literal(ast::Literal::Int(1))),
+                ))],
+            );
+            assert_eq!(format_type(&ty), format!("Buf<N {sym} 1>"));
+        }
     }
 }
