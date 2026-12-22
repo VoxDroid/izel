@@ -471,10 +471,15 @@ fn int_width_and_min(dest: Local, locals: &[crate::LocalData]) -> (i128, Option<
 }
 
 fn rvalue_may_trap(rv: &Rvalue, dest: Local, locals: &[crate::LocalData]) -> bool {
-    let (width, min_val) = int_width_and_min(dest, locals);
+    let type_local = match rv {
+        Rvalue::Binary(_, Operand::Copy(l) | Operand::Move(l), _)
+        | Rvalue::Unary(_, Operand::Copy(l) | Operand::Move(l)) => *l,
+        _ => dest,
+    };
+    let (width, min_val) = int_width_and_min(type_local, locals);
     match rv {
         Rvalue::Binary(BinOp::Div | BinOp::Rem, _, Operand::Constant(Constant::Int(c))) => {
-            *c == 0 || *c == -1
+            *c == 0 || (*c == -1 && min_val.is_some())
         }
         Rvalue::Binary(BinOp::Div | BinOp::Rem, _, _) => true,
         Rvalue::Binary(BinOp::Shl | BinOp::Shr, _, Operand::Constant(Constant::Int(c))) => {
@@ -5440,5 +5445,50 @@ fn test_v0510_rvalue_may_trap_all_int_widths() {
         ),
         Local(99),
         &[]
+    ));
+}
+
+#[test]
+fn test_v0520_rvalue_may_trap_unsigned_div_rem_and_operand_type() {
+    use izel_typeck::type_system::{PrimType, Type};
+    let locals = vec![
+        crate::LocalData {
+            name: "u".into(),
+            ty: Type::Prim(PrimType::U64),
+        },
+        crate::LocalData {
+            name: "s".into(),
+            ty: Type::Prim(PrimType::I8),
+        },
+    ];
+    // Unsigned div/rem by -1 cannot overflow-trap
+    assert!(!rvalue_may_trap(
+        &Rvalue::Binary(
+            BinOp::Div,
+            Operand::Copy(Local(0)),
+            Operand::Constant(Constant::Int(-1))
+        ),
+        Local(1),
+        &locals
+    ));
+    // Signed operand Local(1) (I8) overrides dest Local(0) (U64): shift by 8 traps
+    assert!(rvalue_may_trap(
+        &Rvalue::Binary(
+            BinOp::Shl,
+            Operand::Copy(Local(1)),
+            Operand::Constant(Constant::Int(8))
+        ),
+        Local(0),
+        &locals
+    ));
+    // Signed div by -1 traps
+    assert!(rvalue_may_trap(
+        &Rvalue::Binary(
+            BinOp::Rem,
+            Operand::Copy(Local(1)),
+            Operand::Constant(Constant::Int(-1))
+        ),
+        Local(0),
+        &locals
     ));
 }

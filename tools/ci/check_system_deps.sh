@@ -171,8 +171,8 @@ fi
 
 echo "== Izel System Dependency Check =="
 check_tool_version "LLVM" "${llvm_config_cmd}" "17.0" "17"
-check_tool_version "lld" "${lld_cmd}" "17.0"
-check_tool_version "clang" "clang" "17.0"
+check_tool_version "lld" "${lld_cmd}" "17.0" "17"
+check_tool_version "clang" "clang" "17.0" "17"
 check_tool_version "cmake" "cmake" "3.20"
 check_zlib
 

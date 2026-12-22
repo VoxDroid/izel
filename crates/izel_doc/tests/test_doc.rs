@@ -297,7 +297,24 @@ fn format_type_covers_all_variants_and_html_output() {
         format_type(&ast::Type::Witness(Box::new(ast::GenericArg::Type(
             ast::Type::Prim("NonZero".into())
         )))),
-        "Witness<..>"
+        "Witness<NonZero>"
+    );
+    assert_eq!(
+        format_type(&ast::Type::Path(
+            vec!["Vec".into()],
+            vec![ast::GenericArg::Type(ast::Type::Prim("i64".into()))],
+        )),
+        "Vec<i64>"
+    );
+    assert_eq!(
+        format_type(&ast::Type::Path(
+            vec!["Array".into()],
+            vec![
+                ast::GenericArg::Type(ast::Type::Prim("u8".into())),
+                ast::GenericArg::Expr(ast::Expr::Literal(ast::Literal::Int(16))),
+            ],
+        )),
+        "Array<u8, _>"
     );
     assert_eq!(format_type(&ast::Type::SelfType), "Self");
     assert_eq!(format_type(&ast::Type::Error), "<error>");

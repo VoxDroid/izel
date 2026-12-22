@@ -129,6 +129,7 @@ jobs:
         shell: pwsh
         run: |
           $ErrorActionPreference = "Stop"
+          $PSNativeCommandUseErrorActionPreference = $true
           $stage = "izel-${{ matrix.target }}"
           New-Item -ItemType Directory -Force -Path "dist\$stage\bin" | Out-Null
           Copy-Item "target\release\izelc.exe" "dist\$stage\bin\"
@@ -144,6 +145,7 @@ jobs:
           Set-Content -Path (Join-Path $smoke "smoke.iz") -Value "draw std/collections`nforge main() -> int { let v = vec_new(2); vec_free(v); give 0 }`n"
           Push-Location $smoke
           & ".\$stage\bin\izelc.exe" smoke.iz --run
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           Pop-Location
           Remove-Item -Recurse -Force $smoke
 
