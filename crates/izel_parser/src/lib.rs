@@ -1042,7 +1042,7 @@ impl Parser {
             children.extend(self.eat_trivia().into_iter());
         }
 
-        if self.is_naming_ident() {
+        if self.is_naming_ident() || self.current_kind() == TokenKind::SelfKw {
             children.push(SyntaxElement::Token(self.bump())); // name or self
             children.extend(self.eat_trivia());
             if self.current_kind() == TokenKind::Colon {

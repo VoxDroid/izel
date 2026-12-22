@@ -34,7 +34,7 @@ forge http_raw_tcp_close(handle: int) -> int;
 // Sends a raw HTTP/1.1 request payload to `host:port` and returns the raw response string.
 // Caller should release the returned string via `http_free_str`.
 forge http_raw_request(host: str, port: int, raw_req: str, timeout_ms: int) -> str {
-    given http_has_invalid_host(host) {
+    given http_has_invalid_host(host) || port < 1 || port > 65535 || timeout_ms < 0 {
         give "";
     }
     let stream = http_raw_tcp_connect_port(host, port, timeout_ms);
@@ -87,11 +87,24 @@ forge http_has_invalid_path(path: str) -> bool {
     give false
 }
 
-forge http_is_hex(b: int) -> bool {
-    give (b >= 48 && b <= 57) || (b >= 65 && b <= 70) || (b >= 97 && b <= 102)
+forge http_hex_val(b: int) -> int {
+    given b >= 48 && b <= 57 {
+        give b - 48
+    }
+    given b >= 65 && b <= 70 {
+        give b - 55
+    }
+    given b >= 97 && b <= 102 {
+        give b - 87
+    }
+    give -1
 }
 
-// Returns true if an HTTP host is empty or contains whitespace, control bytes, RFC 3986 forbidden chars, invalid %-escapes, invalid brackets, or a pre-ported colon.
+forge http_is_forbidden_host_byte(b: int) -> bool {
+    give b <= 32 || b >= 127 || b == 34 || b == 35 || b == 47 || b == 60 || b == 62 || b == 63 || b == 64 || b == 92 || b == 94 || b == 96 || b == 123 || b == 124 || b == 125
+}
+
+// Returns true if an HTTP host is empty or contains whitespace, control/non-ASCII bytes, RFC 3986 forbidden chars, invalid/encoded-forbidden %-escapes, invalid brackets, or a pre-ported colon.
 forge http_has_invalid_host(host: str) -> bool {
     let n = http_raw_str_len(host)
     given n == 0 {
@@ -102,11 +115,16 @@ forge http_has_invalid_host(host: str) -> bool {
     let ~i = 0
     while i < n {
         let b = http_raw_byte_at(host, i)
-        given b <= 32 || b == 127 || b == 34 || b == 35 || b == 47 || b == 60 || b == 62 || b == 63 || b == 64 || b == 92 || b == 94 || b == 96 || b == 123 || b == 124 || b == 125 {
+        given http_is_forbidden_host_byte(b) {
             give true
         }
         given b == 37 {
-            given i + 2 >= n || !http_is_hex(http_raw_byte_at(host, i + 1)) || !http_is_hex(http_raw_byte_at(host, i + 2)) {
+            given i + 2 >= n {
+                give true
+            }
+            let hi = http_hex_val(http_raw_byte_at(host, i + 1))
+            let lo = http_hex_val(http_raw_byte_at(host, i + 2))
+            given hi < 0 || lo < 0 || http_is_forbidden_host_byte(hi * 16 + lo) {
                 give true
             }
             i += 2
@@ -288,7 +306,7 @@ forge http_write_step(stream: int, acc: int, chunk: str) -> int {
 
 // Performs an HTTP/1.1 GET request to `http://<host>:<port><path>` and returns the raw response.
 forge http_get(host: str, port: int, path: str, timeout_ms: int) -> str {
-    given http_has_invalid_host(host) || http_has_invalid_path(path) {
+    given http_has_invalid_host(host) || http_has_invalid_path(path) || port < 1 || port > 65535 || timeout_ms < 0 {
         give "";
     }
     let stream = http_raw_tcp_connect_port(host, port, timeout_ms);
@@ -300,7 +318,7 @@ forge http_get(host: str, port: int, path: str, timeout_ms: int) -> str {
     written = http_write_step(stream, written, path);
     written = http_write_step(stream, written, " HTTP/1.1\r\nHost: ");
     written = http_write_host_header(stream, written, host, port);
-    written = http_write_step(stream, written, "\r\nUser-Agent: izel-http/0.52.0\r\nConnection: close\r\n\r\n");
+    written = http_write_step(stream, written, "\r\nUser-Agent: izel-http/0.53.0\r\nConnection: close\r\n\r\n");
     given written < 0 {
         let rc = http_raw_tcp_close(stream);
         give "";
@@ -312,7 +330,7 @@ forge http_get(host: str, port: int, path: str, timeout_ms: int) -> str {
 
 // Binary-safe HTTP/1.1 GET returning lowercase hex bytes up to 4 MiB.
 forge http_get_hex(host: str, port: int, path: str, timeout_ms: int) -> str {
-    given http_has_invalid_host(host) || http_has_invalid_path(path) {
+    given http_has_invalid_host(host) || http_has_invalid_path(path) || port < 1 || port > 65535 || timeout_ms < 0 {
         give "";
     }
     let stream = http_raw_tcp_connect_port(host, port, timeout_ms);
@@ -324,7 +342,7 @@ forge http_get_hex(host: str, port: int, path: str, timeout_ms: int) -> str {
     written = http_write_step(stream, written, path);
     written = http_write_step(stream, written, " HTTP/1.1\r\nHost: ");
     written = http_write_host_header(stream, written, host, port);
-    written = http_write_step(stream, written, "\r\nUser-Agent: izel-http/0.52.0\r\nConnection: close\r\n\r\n");
+    written = http_write_step(stream, written, "\r\nUser-Agent: izel-http/0.53.0\r\nConnection: close\r\n\r\n");
     given written < 0 {
         let rc = http_raw_tcp_close(stream);
         give "";
@@ -336,7 +354,7 @@ forge http_get_hex(host: str, port: int, path: str, timeout_ms: int) -> str {
 
 // Performs an HTTP/1.1 POST request with `content_type` and `body` and returns the raw response.
 forge http_post(host: str, port: int, path: str, content_type: str, body: str, timeout_ms: int) -> str {
-    given http_has_invalid_host(host) || http_has_invalid_path(path) || http_has_crlf(content_type) {
+    given http_has_invalid_host(host) || http_has_invalid_path(path) || http_has_crlf(content_type) || port < 1 || port > 65535 || timeout_ms < 0 {
         give "";
     }
     let stream = http_raw_tcp_connect_port(host, port, timeout_ms);
@@ -350,7 +368,7 @@ forge http_post(host: str, port: int, path: str, content_type: str, body: str, t
     written = http_write_step(stream, written, path);
     written = http_write_step(stream, written, " HTTP/1.1\r\nHost: ");
     written = http_write_host_header(stream, written, host, port);
-    written = http_write_step(stream, written, "\r\nUser-Agent: izel-http/0.52.0\r\nContent-Type: ");
+    written = http_write_step(stream, written, "\r\nUser-Agent: izel-http/0.53.0\r\nContent-Type: ");
     written = http_write_step(stream, written, content_type);
     written = http_write_step(stream, written, "\r\nContent-Length: ");
     written = http_write_step(stream, written, len_str);
@@ -437,7 +455,7 @@ forge http_status_code(resp: str) -> int {
         give -1
     }
     let sep = http_raw_byte_at(resp, 12)
-    given sep != 32 && sep != 13 && sep != 10 {
+    given sep != 32 && !(sep == 13 && n > 13 && http_raw_byte_at(resp, 13) == 10) {
         give -1
     }
     let code = (d1 - 48) * 100 + (d2 - 48) * 10 + (d3 - 48)

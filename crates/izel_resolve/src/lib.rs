@@ -384,9 +384,11 @@ impl Resolver {
                 }
                 SyntaxElement::Token(t) if t.kind == TokenKind::OpenBrace => {
                     brace_depth += 1;
+                    local_saw_tilde = false;
                 }
                 SyntaxElement::Token(t) if t.kind == TokenKind::CloseBrace => {
                     brace_depth = brace_depth.saturating_sub(1);
+                    local_saw_tilde = false;
                 }
                 SyntaxElement::Token(t) if Self::is_naming_ident(t.kind) => {
                     if has_struct_or_variant && brace_depth == 0 {
@@ -1413,5 +1415,39 @@ mod v0292_resolve_tests {
         let defs = r.def_ids.read().unwrap();
         assert!(defs.get(&sp(7, 8)).is_some());
         assert_ne!(defs.get(&sp(7, 8)), Some(&outer_y));
+    }
+
+    #[test]
+    fn test_v0530_brace_resets_tilde_in_struct_pattern() {
+        let src = "forge main() { let x = 1; branch p { ~Point { x } => x } }";
+        let mut lexer = izel_lexer::Lexer::new(src, SourceId(0));
+        let mut tokens = Vec::new();
+        loop {
+            let t = lexer.next_token();
+            let done = t.kind == izel_lexer::TokenKind::Eof;
+            tokens.push(t);
+            if done {
+                break;
+            }
+        }
+        let cst = izel_parser::Parser::new(tokens, src.to_string()).parse_source_file();
+        let mut resolver = Resolver::new(None);
+        resolver.resolve_source_file(&cst, src);
+        // Inner `x` must get a fresh DefId distinct from outer `x` (tilde did not leak across `{`).
+        let defs = resolver.def_ids.read().unwrap();
+        let outer_x = src.find("let x").unwrap() + 4;
+        let inner_x = src.find("{ x }").unwrap() + 2;
+        let d_outer = defs.get(&Span::new(
+            izel_span::BytePos(outer_x as u32),
+            izel_span::BytePos((outer_x + 1) as u32),
+            SourceId(0),
+        ));
+        let d_inner = defs.get(&Span::new(
+            izel_span::BytePos(inner_x as u32),
+            izel_span::BytePos((inner_x + 1) as u32),
+            SourceId(0),
+        ));
+        assert!(d_outer.is_some() && d_inner.is_some());
+        assert_ne!(d_outer, d_inner);
     }
 }

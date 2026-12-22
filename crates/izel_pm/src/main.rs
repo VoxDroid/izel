@@ -1494,6 +1494,14 @@ fn audit_deps_recursive(
     for (name, dep) in deps {
         match dep {
             izel_pm::Dependency::Version(v) => {
+                if v.trim().starts_with('{') {
+                    findings.push(format!(
+                        "invalid inline dependency '{}': {}",
+                        name,
+                        v.trim()
+                    ));
+                    continue;
+                }
                 if v.trim() == "*" {
                     findings.push(format!("unpinned wildcard version for '{}'", name));
                 }
@@ -1579,6 +1587,8 @@ fn audit_deps_recursive(
                     ) {
                         findings.push(format!("invalid transitive manifest '{}': {}", name, err));
                     }
+                } else {
+                    findings.push(format!("missing path dependency '{}': {}", name, rel));
                 }
             }
         }
@@ -4602,5 +4612,32 @@ exit 1
         );
         let _ = fs::remove_dir_all(&dir);
         let _ = fs::remove_dir_all(&outside);
+    }
+
+    #[test]
+    fn test_v0530_audit_invalid_and_missing_path_dep_and_bad_segments() {
+        let base = std::env::temp_dir().join(format!(
+            "izel_pm_v0530_{}",
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        std::fs::create_dir_all(&base).unwrap();
+        std::fs::write(
+            base.join("Izel.toml"),
+            "[package]\nname = \"app\"\nversion = \"0.1.0\"\n[dependencies]\nbad_tbl = { path = }\nmissing = { path = \"nope\" }\n",
+        )
+        .unwrap();
+        let err = super::audit_izel_project(&base).unwrap_err();
+        assert!(
+            err.contains("invalid inline dependency 'bad_tbl'"),
+            "got: {err}"
+        );
+        assert!(
+            err.contains("missing path dependency 'missing'"),
+            "got: {err}"
+        );
+        let _ = std::fs::remove_dir_all(&base);
     }
 }

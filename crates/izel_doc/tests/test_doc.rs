@@ -314,7 +314,7 @@ fn format_type_covers_all_variants_and_html_output() {
                 ast::GenericArg::Expr(ast::Expr::Literal(ast::Literal::Int(16))),
             ],
         )),
-        "Array<u8, _>"
+        "Array<u8, 16>"
     );
     assert_eq!(format_type(&ast::Type::SelfType), "Self");
     assert_eq!(format_type(&ast::Type::Error), "<error>");
@@ -377,4 +377,23 @@ fn format_type_covers_all_variants_and_html_output() {
     assert!(html.contains("<!DOCTYPE html>"));
     assert!(html.contains("<title>Izel API</title>"));
     assert!(html.contains("forge write_log(msg: str) -&gt; void ! IO"));
+}
+
+#[test]
+fn test_v0530_const_generic_arg_formatting() {
+    let ty = ast::Type::Path(
+        vec!["Matrix".into()],
+        vec![
+            ast::GenericArg::Type(ast::Type::Prim("f64".into())),
+            ast::GenericArg::Expr(ast::Expr::Literal(ast::Literal::Int(4))),
+            ast::GenericArg::Expr(ast::Expr::Literal(ast::Literal::Bool(true))),
+            ast::GenericArg::Expr(ast::Expr::Literal(ast::Literal::Str("row".into()))),
+            ast::GenericArg::Expr(ast::Expr::Ident("N".into(), dummy_span())),
+            ast::GenericArg::Expr(ast::Expr::Literal(ast::Literal::Nil)),
+        ],
+    );
+    assert_eq!(
+        izel_doc::format_type(&ty),
+        r#"Matrix<f64, 4, true, "row", N, _>"#
+    );
 }

@@ -182,7 +182,9 @@ fn main() -> Result<()> {
         );
     }
 
-    let quiet_logs = session.options.bench_json;
+    let json_lint_mode = session.options.emit.as_deref() == Some("lint")
+        && session.options.error_format.as_deref() == Some("json");
+    let quiet_logs = session.options.bench_json || json_lint_mode;
     if !quiet_logs
         && !matches!(
             session.options.command,
@@ -393,7 +395,11 @@ fn main() -> Result<()> {
             .map(|d| format_lint_diagnostic(d, json_mode))
             .collect::<Vec<_>>()
             .join("\n");
-        emit_output(&session, &rendered, Some("Lint"))?;
+        emit_output(
+            &session,
+            &rendered,
+            if json_mode { None } else { Some("Lint") },
+        )?;
         return Ok(());
     }
 
@@ -1036,18 +1042,30 @@ fn set_permissions_checked(
     std::fs::set_permissions(path, perms)
 }
 
+fn severity_label(severity: izel_diagnostics::Severity) -> &'static str {
+    match severity {
+        izel_diagnostics::Severity::Bug => "bug",
+        izel_diagnostics::Severity::Error => "error",
+        izel_diagnostics::Severity::Warning => "warning",
+        izel_diagnostics::Severity::Note => "note",
+        izel_diagnostics::Severity::Help => "help",
+    }
+}
+
 fn format_lint_diagnostic(d: &izel_diagnostics::Diagnostic, json_mode: bool) -> String {
+    let sev = severity_label(d.severity);
     if json_mode {
         let code = izel_diagnostics::resolved_code(d);
         format!(
-            "{{\"severity\":\"warning\",\"code\":\"{}\",\"message\":\"{}\"}}",
+            "{{\"severity\":\"{}\",\"code\":\"{}\",\"message\":\"{}\"}}",
+            sev,
             json_escape(code),
             json_escape(&d.message)
         )
     } else {
         match &d.code {
-            Some(code) => format!("warning[{}]: {}", code, d.message),
-            None => format!("warning: {}", d.message),
+            Some(code) => format!("{}[{}]: {}", sev, code, d.message),
+            None => format!("{}: {}", sev, d.message),
         }
     }
 }
@@ -1397,5 +1415,28 @@ mod tests {
         );
         let h = super::format_lint_diagnostic(&d, false);
         assert_eq!(h, r#"warning[L001]: unused binding "x""#);
+        assert_eq!(
+            super::severity_label(izel_diagnostics::Severity::Bug),
+            "bug"
+        );
+        assert_eq!(
+            super::severity_label(izel_diagnostics::Severity::Error),
+            "error"
+        );
+        assert_eq!(
+            super::severity_label(izel_diagnostics::Severity::Note),
+            "note"
+        );
+        assert_eq!(
+            super::severity_label(izel_diagnostics::Severity::Help),
+            "help"
+        );
+        let err_d = izel_diagnostics::Diagnostic::error()
+            .with_code("L002")
+            .with_message("lint err");
+        assert_eq!(
+            super::format_lint_diagnostic(&err_d, true),
+            r#"{"severity":"error","code":"L002","message":"lint err"}"#
+        );
     }
 }

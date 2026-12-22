@@ -1306,3 +1306,44 @@ forge main() -> i32 { return helper_mod::answer(); }
 
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn test_v0530_emit_lint_json_is_pure_json_without_banners() {
+    let dir = std::env::temp_dir().join(format!(
+        "izel_v0530_lint_json_{}",
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos()
+    ));
+    std::fs::create_dir_all(&dir).unwrap();
+    let src_path = dir.join("lint_sample.iz");
+    std::fs::write(&src_path, "forge main() -> int { let x = 1; give 0 }\n").unwrap();
+    let out = std::process::Command::new(env!("CARGO_BIN_EXE_izelc"))
+        .arg(&src_path)
+        .arg("--emit")
+        .arg("lint")
+        .arg("--error-format")
+        .arg("json")
+        .output()
+        .expect("izelc should run");
+    assert!(
+        out.status.success(),
+        "stderr: {}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    assert!(
+        !stdout.contains("=== "),
+        "unexpected banner in JSON lint output: {stdout}"
+    );
+    assert!(
+        !stdout.contains("Compiling"),
+        "unexpected log in JSON lint output: {stdout}"
+    );
+    assert!(
+        stdout.trim_start().starts_with('{'),
+        "expected JSON object: {stdout}"
+    );
+    let _ = std::fs::remove_dir_all(&dir);
+}

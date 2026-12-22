@@ -473,6 +473,7 @@ fn int_width_and_min(dest: Local, locals: &[crate::LocalData]) -> (i128, Option<
 fn rvalue_may_trap(rv: &Rvalue, dest: Local, locals: &[crate::LocalData]) -> bool {
     let type_local = match rv {
         Rvalue::Binary(_, Operand::Copy(l) | Operand::Move(l), _)
+        | Rvalue::Binary(_, _, Operand::Copy(l) | Operand::Move(l))
         | Rvalue::Unary(_, Operand::Copy(l) | Operand::Move(l)) => *l,
         _ => dest,
     };
@@ -5491,4 +5492,25 @@ fn test_v0520_rvalue_may_trap_unsigned_div_rem_and_operand_type() {
         Local(0),
         &locals
     ));
+}
+
+#[test]
+fn test_v0530_rvalue_may_trap_uses_rhs_local_type_when_lhs_const() {
+    let locals = vec![
+        crate::LocalData {
+            name: "dst".into(),
+            ty: izel_typeck::type_system::Type::Prim(izel_typeck::type_system::PrimType::I64),
+        },
+        crate::LocalData {
+            name: "rhs_u8".into(),
+            ty: izel_typeck::type_system::Type::Prim(izel_typeck::type_system::PrimType::U8),
+        },
+    ];
+    // Constant LHS with local RHS should resolve type_local from RHS (U8), not dest (I64).
+    let rv = Rvalue::Binary(
+        BinOp::Shl,
+        Operand::Constant(Constant::Int(1)),
+        Operand::Copy(Local(1)),
+    );
+    assert!(rvalue_may_trap(&rv, Local(0), &locals));
 }
