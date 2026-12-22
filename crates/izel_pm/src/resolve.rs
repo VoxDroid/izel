@@ -280,8 +280,11 @@ pub(crate) fn is_bad_pkg_segment(s: &str) -> bool {
         || s.contains("..")
         || s.contains('/')
         || s.contains('\\')
-        || s.chars()
-            .any(|c| c.is_control() || c.is_whitespace() || matches!(c, '*' | '?' | '[' | ']'))
+        || s.chars().any(|c| {
+            c.is_control()
+                || c.is_whitespace()
+                || matches!(c, '*' | '?' | '[' | ']' | '#' | '%' | '&' | ':')
+        })
 }
 
 pub fn fetch_git_dependency(
@@ -325,6 +328,14 @@ pub fn fetch_git_dependency(
         ));
     }
     let git_cache_parent = cache_dir.join("git");
+    if let Ok(meta) = std::fs::symlink_metadata(&git_cache_parent) {
+        if meta.file_type().is_symlink() {
+            return Err(format!(
+                "Refusing to use symlinked git cache directory '{}'",
+                git_cache_parent.display()
+            ));
+        }
+    }
     std::fs::create_dir_all(&git_cache_parent)
         .map_err(|e| format!("Failed to create git cache directory: {}", e))?;
     let mut cmd = std::process::Command::new("git");
@@ -983,5 +994,32 @@ mod tests {
         }
 
         let _ = std::fs::remove_dir_all(&tmp);
+    }
+
+    #[test]
+    fn test_v0550_bad_pkg_segments_and_symlinked_git_subdir() {
+        for bad in ["a#b", "a%2f", "a&b", "a:b"] {
+            assert!(super::is_bad_pkg_segment(bad));
+        }
+        #[cfg(unix)]
+        {
+            let base =
+                std::env::temp_dir().join(format!("izel_v0550_git_sub_{}", std::process::id()));
+            let _ = std::fs::remove_dir_all(&base);
+            let real = base.join("real");
+            let cache = base.join("cache");
+            std::fs::create_dir_all(&real).unwrap();
+            std::fs::create_dir_all(&cache).unwrap();
+            std::os::unix::fs::symlink(&real, cache.join("git")).unwrap();
+            let spec = super::GitDepSpec {
+                url: "https://example.com/repo.git".to_string(),
+                branch: None,
+                tag: None,
+                rev: None,
+            };
+            let err = super::fetch_git_dependency("foo", &spec, &cache, false).unwrap_err();
+            assert!(err.contains("symlinked git cache directory"));
+            let _ = std::fs::remove_dir_all(&base);
+        }
     }
 }

@@ -59,12 +59,20 @@ detect_llvm_prefix() {
 
     local candidate
     for candidate in "${candidates[@]}"; do
-        if [[ -n "${candidate}" && -x "${candidate}/bin/llvm-config" ]]; then
-            local ver
-            ver="$("${candidate}/bin/llvm-config" --version 2>/dev/null || true)"
-            if [[ "${ver}" == 17.* ]]; then
-                echo "${candidate}"
-                return 0
+        if [[ -n "${candidate}" ]]; then
+            local cfg=""
+            if [[ -x "${candidate}/bin/llvm-config" ]]; then
+                cfg="${candidate}/bin/llvm-config"
+            elif [[ -x "${candidate}/bin/llvm-config-17" ]]; then
+                cfg="${candidate}/bin/llvm-config-17"
+            fi
+            if [[ -n "${cfg}" ]]; then
+                local ver
+                ver="$("${cfg}" --version 2>/dev/null || true)"
+                if [[ "${ver}" == 17.* ]]; then
+                    echo "${candidate}"
+                    return 0
+                fi
             fi
         fi
     done
@@ -162,9 +170,15 @@ clang_cmd="clang"
 if [[ -n "${llvm_prefix}" ]]; then
     export LLVM_SYS_170_PREFIX="${llvm_prefix}"
     export PATH="${llvm_prefix}/bin:${PATH}"
-    llvm_config_cmd="${llvm_prefix}/bin/llvm-config"
+    if [[ -x "${llvm_prefix}/bin/llvm-config" ]]; then
+        llvm_config_cmd="${llvm_prefix}/bin/llvm-config"
+    elif [[ -x "${llvm_prefix}/bin/llvm-config-17" ]]; then
+        llvm_config_cmd="${llvm_prefix}/bin/llvm-config-17"
+    fi
     if [[ -x "${llvm_prefix}/bin/ld.lld" ]]; then
         lld_cmd="${llvm_prefix}/bin/ld.lld"
+    elif [[ -x "${llvm_prefix}/bin/ld.lld-17" ]]; then
+        lld_cmd="${llvm_prefix}/bin/ld.lld-17"
     elif [[ -x "${llvm_prefix}/bin/lld" ]]; then
         lld_cmd="${llvm_prefix}/bin/lld"
     fi

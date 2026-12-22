@@ -4,6 +4,16 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
+## [0.55.0] - 2026-12-22
+
+### Fixed & Hardened
+- **Frontend (`izel_ast_lower`, `izel_parser`, `izel_resolve`)**: Route direct `NodeKind::PathExpr` nodes to `lower_type_path` before partial segment collection so 3+-segment paths never drop their final segment; restrict postfix `{` struct-literal parsing to `Ident` and `PathExpr` LHS nodes; strengthen `izel_resolve` paren-tilde pattern test to assert distinct outer/inner `DefId`s.
+- **Middle-end (`izel_opt`, `izel_borrow`)**: Exclude potentially trapping `UnOp::Neg`, `BinOp::Shl`, and `BinOp::Shr` from pure dead-store elimination in `DsePass`; clear comparison `BinOp` (`Eq`/`Ne`/`Lt`/`Le`/`Gt`/`Ge`) entries in `BorrowChecker::update_ref_sources` and assert clean borrow-check result in regression tests.
+- **Runtime (`izel_codegen/src/sys_runtime.rs`)**: Canonicalize `cwd` in `is_safe_remove_dir_target`, propagate `io_status_from_error(&err)` on Unix `set_nonblocking` failure in `izel_net_tcp_listen`, and lock `listener_arc` / propagate `set_nonblocking(true)?` in non-Unix TCP accept paths.
+- **Standard Library (`std/http.iz`, `std/url.iz`)**: Reject control bytes (`< 32` or `127`) in `http_status_code` reason phrases, require strict `\r\n` header delimiters in `http_has_transfer_encoding` and `http_content_length`, reject control/space/non-ASCII bytes in `url_host_offset`, and bump `User-Agent` to `izel-http/0.55.0`.
+- **Package Manager (`izel_pm`)**: Expand `is_bad_pkg_segment` to reject `#`, `%`, `&`, and `:`; reject symlinked `cache_dir/git` directories before `create_dir_all`; properly unquote single-quoted literals and unescape `\"`/`\\` in double-quoted manifest values; reject stray non-`version` keys outside `[[package]]` in `parse_lockfile` and escape remaining control characters as `\uXXXX` in `render_lockfile`.
+- **Driver, Docs, CI & Tooling (`izel_driver`, `izel_doc`, `.github/workflows/ci.yml`, `tools/`)**: Route typeck JSON diagnostics through `format_lint_diagnostic` (preserving severity and `span`), include `"span":null` on borrow JSON errors, eliminate `.unwrap()` in default executable link path, format `UnaryOp::BitNot` as `~` in `izel_doc`, add `trap` cleanup to `self-host-stage3`, support `llvm-config-17`/`ld.lld-17` in `check_system_deps.sh`, use `exec with_llvm_env.sh` in `self_host_bootstrap.sh`, and sync playground and tree-sitter versions to `0.55.0`.
+
 ## [0.54.0] - 2026-12-22
 
 ### Fixed

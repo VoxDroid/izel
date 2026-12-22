@@ -213,6 +213,7 @@ jobs:
         run: |
           set -euo pipefail
           WORK="$(mktemp -d)"
+          trap 'rm -rf "${WORK}"' EXIT
           ./target/release/izelc compiler/izelc.iz --emit bin -o "${WORK}/izelc_stage2"
           "${WORK}/izelc_stage2" compiler/izelc.iz "${WORK}/stage3.ll" "${WORK}/izelc_stage3"
           "${WORK}/izelc_stage3" compiler/izelc.iz "${WORK}/stage4.ll" "${WORK}/izelc_stage4"

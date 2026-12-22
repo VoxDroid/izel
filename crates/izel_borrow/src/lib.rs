@@ -590,19 +590,31 @@ impl BorrowChecker {
                     ref_sources.remove(&place);
                 }
             }
-            Rvalue::Binary(_, lhs, rhs) => {
-                let mut merged = FxHashSet::default();
-                for op in [lhs, rhs] {
-                    if let Operand::Move(src) | Operand::Copy(src) = op {
-                        if let Some(targets) = ref_sources.get(src) {
-                            merged.extend(targets.iter().copied());
-                        }
-                    }
-                }
-                if merged.is_empty() {
+            Rvalue::Binary(op, lhs, rhs) => {
+                if matches!(
+                    op,
+                    izel_mir::BinOp::Eq
+                        | izel_mir::BinOp::Ne
+                        | izel_mir::BinOp::Lt
+                        | izel_mir::BinOp::Le
+                        | izel_mir::BinOp::Gt
+                        | izel_mir::BinOp::Ge
+                ) {
                     ref_sources.remove(&place);
                 } else {
-                    ref_sources.insert(place, merged);
+                    let mut merged = FxHashSet::default();
+                    for op in [lhs, rhs] {
+                        if let Operand::Move(src) | Operand::Copy(src) = op {
+                            if let Some(targets) = ref_sources.get(src) {
+                                merged.extend(targets.iter().copied());
+                            }
+                        }
+                    }
+                    if merged.is_empty() {
+                        ref_sources.remove(&place);
+                    } else {
+                        ref_sources.insert(place, merged);
+                    }
                 }
             }
             _ => {
@@ -3645,6 +3657,10 @@ mod tests {
             });
         }
         let bb0 = body.entry;
+        body.blocks[bb0].instructions.push(Instruction::Assign(
+            Local(0),
+            Rvalue::Use(Operand::Constant(izel_mir::Constant::Int(1))),
+        ));
         body.blocks[bb0]
             .instructions
             .push(Instruction::Assign(Local(1), Rvalue::Ref(Local(0), false)));
@@ -3666,6 +3682,6 @@ mod tests {
         ));
         body.blocks[bb0].terminator = Some(izel_mir::Terminator::Return(None));
         let mut bc = BorrowChecker::new();
-        let _ = bc.check(&body);
+        assert!(bc.check(&body).is_ok());
     }
 }

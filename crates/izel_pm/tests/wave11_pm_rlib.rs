@@ -81,6 +81,13 @@ fn wave11_pm_rlib_manifest_and_resolve_splits() {
             rev: None,
         };
         assert!(izel_pm::resolve::fetch_git_dependency("foo", &spec, &sym, true).is_err());
+
+        let cache = base.join("cache_with_sym_git");
+        std::fs::create_dir_all(&cache).unwrap();
+        std::os::unix::fs::symlink(&real, cache.join("git")).unwrap();
+        assert!(izel_pm::resolve::fetch_git_dependency("foo", &spec, &cache, false).is_err());
+        assert!(izel_pm::resolve::fetch_package("a#b", "1.0.0", &reg).is_err());
+        assert!(izel_pm::resolve::fetch_package("ok", "1:0", &reg).is_err());
         let _ = std::fs::remove_dir_all(&base);
     }
 }

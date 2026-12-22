@@ -811,6 +811,9 @@ impl<'a> Lowerer<'a> {
                 ast::Type::Slice(Box::new(inner))
             }
             NodeKind::CallExpr | NodeKind::Ident | NodeKind::PathExpr | NodeKind::Type => {
+                if node.kind == NodeKind::PathExpr {
+                    return self.lower_type_path(node);
+                }
                 // Check if it's Witness<P> desugared or similar
                 let mut name = String::new();
                 let mut path_segments = Vec::new();
@@ -842,10 +845,6 @@ impl<'a> Lowerer<'a> {
 
                 if name == "Witness" && !args.is_empty() {
                     return ast::Type::Witness(Box::new(args[0].clone()));
-                }
-
-                if node.kind == NodeKind::PathExpr {
-                    return self.lower_type_path(node);
                 }
 
                 // If we have generic args, preserve them as a Path type
@@ -6553,5 +6552,32 @@ weave W Extra {}";
         let scst = izel_parser::Parser::new(stoks, self_src.to_string()).parse_source_file();
         let smod = Lowerer::new(self_src).lower_module(&scst);
         assert_eq!(smod.items.len(), 1);
+    }
+
+    #[test]
+    fn test_v0550_direct_three_segment_path_expr_type_lowering() {
+        let src = "a::b::C";
+        let mut lex = izel_lexer::Lexer::new(src, izel_span::SourceId(0));
+        let mut toks = Vec::new();
+        loop {
+            let t = lex.next_token();
+            let done = t.kind == izel_lexer::TokenKind::Eof;
+            toks.push(t);
+            if done {
+                break;
+            }
+        }
+        let mut parser = izel_parser::Parser::new(toks, src.to_string());
+        let expr_cst = parser.parse_expr(izel_parser::expr::Precedence::None);
+        assert_eq!(expr_cst.kind, NodeKind::PathExpr);
+        let lowerer = Lowerer::new(src);
+        let lowered = lowerer.lower_type(&expr_cst);
+        assert_eq!(
+            lowered,
+            ast::Type::Path(
+                vec!["a".to_string(), "b".to_string(), "C".to_string()],
+                vec![]
+            )
+        );
     }
 }

@@ -963,7 +963,7 @@ fn runtime_control_flow_each_placeholder_callee_reports_error_without_segfault()
 
 forge main() -> int {
     each x in [1, 2, 3] {
-        println_int(x)
+        println("tick")
     }
     println("each-done")
     give 0

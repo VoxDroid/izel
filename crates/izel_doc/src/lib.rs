@@ -11,6 +11,7 @@ fn format_const_expr(expr: &ast::Expr) -> String {
         ast::Expr::Ident(name, _) => name.clone(),
         ast::Expr::Unary(ast::UnaryOp::Neg, inner) => format!("-{}", format_const_expr(inner)),
         ast::Expr::Unary(ast::UnaryOp::Not, inner) => format!("!{}", format_const_expr(inner)),
+        ast::Expr::Unary(ast::UnaryOp::BitNot, inner) => format!("~{}", format_const_expr(inner)),
         _ => "_".to_string(),
     }
 }

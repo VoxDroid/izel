@@ -11,9 +11,8 @@ if [[ "${1:-}" == "--execute" ]]; then
     DRY_RUN=false
 fi
 
-if [[ -z "${LLVM_SYS_170_PREFIX:-}" ]] && [[ -f "${ROOT_DIR}/tools/ci/with_llvm_env.sh" ]]; then
-    # shellcheck source=/dev/null
-    source "${ROOT_DIR}/tools/ci/with_llvm_env.sh" >/dev/null 2>&1 || true
+if [[ -z "${LLVM_SYS_170_PREFIX:-}" ]] && [[ -x "${ROOT_DIR}/tools/ci/with_llvm_env.sh" ]]; then
+    exec "${ROOT_DIR}/tools/ci/with_llvm_env.sh" "$0" "$@"
 fi
 
 mkdir -p "${STAGE_DIR}"

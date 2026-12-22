@@ -170,7 +170,7 @@ forge url_host_offset(s: str) -> int {
     let ~i = auth_start
     while i < auth_end {
         let c = url_byte_at(s, i)
-        given c == 92 {
+        given c == 92 || c <= 32 || c >= 127 {
             give -1
         }
         given c == 64 {

@@ -231,6 +231,7 @@ fn is_safe_remove_dir_target(p: &str) -> bool {
     if let Ok(canon) = std::fs::canonicalize(no_trail) {
         if std::env::current_dir()
             .ok()
+            .and_then(|cwd| cwd.canonicalize().ok())
             .is_some_and(|cwd| cwd.starts_with(&canon))
             || temp_dir
                 .canonicalize()
@@ -416,8 +417,8 @@ pub extern "C" fn izel_net_tcp_listen(addr: *const c_char) -> i32 {
                     Some(err) => Err(err),
                     None => listener.set_nonblocking(true),
                 };
-                if nb_res.is_err() {
-                    set_io_last_status(-1);
+                if let Err(err) = nb_res {
+                    set_io_last_status(io_status_from_error(&err));
                     return -1;
                 }
             }
@@ -586,7 +587,7 @@ pub extern "C" fn izel_net_tcp_accept(handle: i32, timeout_ms: i32) -> i32 {
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
         cloned.and_then(|l| {
-            let _ = l.set_nonblocking(true);
+            l.set_nonblocking(true)?;
             let deadline = Instant::now() + Duration::from_millis(ms);
             let res = loop {
                 let accept_res = match maybe_forced_sys_err(2) {
@@ -614,6 +615,9 @@ pub extern "C" fn izel_net_tcp_accept(handle: i32, timeout_ms: i32) -> i32 {
             res
         })
     } else {
+        let _guard = listener_arc
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         {
             cloned.and_then(|l| loop {
                 let accept_res = match maybe_forced_sys_err(6) {

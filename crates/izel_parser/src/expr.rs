@@ -96,7 +96,10 @@ impl Parser {
             } else {
                 Precedence::from_kind(kind)
             };
-            if self.condition_expr_depth > 0 && kind == TokenKind::OpenBrace {
+            if kind == TokenKind::OpenBrace
+                && (self.condition_expr_depth > 0
+                    || !matches!(lhs.kind, NodeKind::Ident | NodeKind::PathExpr))
+            {
                 break;
             }
             if prec <= min_precedence {
