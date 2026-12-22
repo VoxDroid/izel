@@ -158,12 +158,21 @@ fn parse_quoted(raw: &str) -> Option<String> {
         }
         if c == '\\' {
             let esc = chars.next()?;
-            out.push(match esc {
-                'n' => '\n',
-                'r' => '\r',
-                't' => '\t',
-                other => other,
-            });
+            if esc == 'u' {
+                let mut hex = String::with_capacity(4);
+                for _ in 0..4 {
+                    hex.push(chars.next()?);
+                }
+                let code = u32::from_str_radix(&hex, 16).ok()?;
+                out.push(char::from_u32(code)?);
+            } else {
+                out.push(match esc {
+                    'n' => '\n',
+                    'r' => '\r',
+                    't' => '\t',
+                    other => other,
+                });
+            }
         } else {
             out.push(c);
         }
@@ -176,6 +185,7 @@ pub fn parse_lockfile(content: &str) -> Result<Lockfile, String> {
     let mut version = 1u32;
     let mut packages: Vec<LockedPackage> = Vec::new();
     let mut current: Option<LockedPackage> = None;
+    let mut seen_section = false;
 
     for raw_line in content.lines() {
         let line = raw_line.trim();
@@ -183,6 +193,7 @@ pub fn parse_lockfile(content: &str) -> Result<Lockfile, String> {
             continue;
         }
         if line == "[[package]]" || line == "[package]" {
+            seen_section = true;
             if let Some(entry) = current.take() {
                 packages.push(entry);
             }
@@ -195,6 +206,7 @@ pub fn parse_lockfile(content: &str) -> Result<Lockfile, String> {
             continue;
         }
         if line.starts_with('[') {
+            seen_section = true;
             if let Some(entry) = current.take() {
                 packages.push(entry);
             }
@@ -202,7 +214,7 @@ pub fn parse_lockfile(content: &str) -> Result<Lockfile, String> {
         }
         if let Some((key, val)) = line.split_once('=') {
             let key = key.trim();
-            if current.is_none() && key == "version" {
+            if !seen_section && key == "version" {
                 version = val
                     .trim()
                     .parse::<u32>()
@@ -1302,7 +1314,8 @@ izel_http = { git = "https://github.com/VoxDroid/izel-http.git", tag = "v0.2.0" 
     #[test]
     fn lockfile_v1_valid_fnv1a64_and_header_and_bad_dep_manifest() {
         // Section header before any [[package]] (current.take() is None)
-        let parsed = super::parse_lockfile("[meta]\nversion = 2\n").unwrap();
+        let parsed = super::parse_lockfile("version = 2\n[meta]\n").unwrap();
+        assert_eq!(parsed.version, 2);
         assert!(parsed.packages.is_empty());
 
         let dir = std::env::temp_dir().join(format!("izel_lock_v1_valid_{}", std::process::id()));
@@ -1850,5 +1863,17 @@ izel_http = { git = "https://github.com/VoxDroid/izel-http.git", tag = "v0.2.0" 
         assert!(err.contains("outside [[package]]"));
         let esc = super::escape_quoted("a\x00b\x1bc");
         assert_eq!(esc, r#"a\u0000b\u001bc"#);
+    }
+
+    #[test]
+    fn test_v0560_lockfile_unicode_escape_and_section_scoped_version() {
+        let content = "version = 1\n\n[[package]]\nname = \"a\\u001bb\"\nversion = \"1.0.0\"\n";
+        let lf = parse_lockfile(content).unwrap();
+        assert_eq!(lf.packages[0].name, "a\x1bb");
+        assert!(parse_lockfile("[[package]]\nname = \"\\u12\"\nversion = \"1\"\n").is_err());
+        assert!(parse_lockfile("[[package]]\nname = \"\\uZZZZ\"\nversion = \"1\"\n").is_err());
+        assert!(parse_lockfile("[[package]]\nname = \"\\uD800\"\nversion = \"1\"\n").is_err());
+        let err = parse_lockfile("[unknown]\nversion = 99\n").unwrap_err();
+        assert!(err.contains("outside [[package]]"));
     }
 }

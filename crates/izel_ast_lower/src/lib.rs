@@ -840,6 +840,9 @@ impl<'a> Lowerer<'a> {
                 if path_segments.len() == 1 {
                     name = path_segments.pop().unwrap();
                 } else if path_segments.len() > 1 {
+                    if path_segments.last().is_some_and(|s| s == "Witness") && !args.is_empty() {
+                        return ast::Type::Witness(Box::new(args[0].clone()));
+                    }
                     return ast::Type::Path(path_segments, args);
                 }
 
@@ -1154,7 +1157,7 @@ impl<'a> Lowerer<'a> {
                     path.push(self.source[t.span.lo.0 as usize..t.span.hi.0 as usize].to_string());
                 }
                 SyntaxElement::Node(n) if n.kind == NodeKind::GenericArgs => {
-                    *generic_args = self.lower_generic_args(n);
+                    generic_args.extend(self.lower_generic_args(n));
                 }
                 SyntaxElement::Node(n) => {
                     self.collect_type_path_segments(n, path, generic_args);
@@ -1168,6 +1171,9 @@ impl<'a> Lowerer<'a> {
         let mut path = Vec::new();
         let mut generic_args = Vec::new();
         self.collect_type_path_segments(node, &mut path, &mut generic_args);
+        if path.last().is_some_and(|s| s == "Witness") && !generic_args.is_empty() {
+            return ast::Type::Witness(Box::new(generic_args[0].clone()));
+        }
         ast::Type::Path(path, generic_args)
     }
 
@@ -6577,6 +6583,122 @@ weave W Extra {}";
             ast::Type::Path(
                 vec!["a".to_string(), "b".to_string(), "C".to_string()],
                 vec![]
+            )
+        );
+    }
+
+    #[test]
+    fn test_v0560_qualified_witness_and_nested_generic_args() {
+        let src = "forge f(x: std::Witness<i32>, y: Outer<i32>::Inner<bool>, z: std::Witness) {}";
+        let mut lex = izel_lexer::Lexer::new(src, izel_span::SourceId(0));
+        let mut toks = Vec::new();
+        loop {
+            let t = lex.next_token();
+            let done = t.kind == izel_lexer::TokenKind::Eof;
+            toks.push(t);
+            if done {
+                break;
+            }
+        }
+        let cst = izel_parser::Parser::new(toks, src.to_string()).parse_source_file();
+        let lowerer = Lowerer::new(src);
+        let ast_file = lowerer.lower_module(&cst);
+        let ast::Item::Forge(f) = &ast_file.items[0] else {
+            panic!("expected forge");
+        };
+        assert_eq!(
+            f.params[0].ty,
+            ast::Type::Witness(Box::new(ast::GenericArg::Type(ast::Type::Prim(
+                "i32".to_string()
+            ))))
+        );
+        // Direct PathExpr CST node with qualified Witness<i32> and multi-segment GenericArgs
+        let src2 = "std::Witness<i32> Outer<i32>::Inner<bool>";
+        let mk_tok = |s: &str, kind: izel_lexer::TokenKind| {
+            let lo = src2.find(s).unwrap() as u32;
+            SyntaxElement::Token(izel_lexer::Token {
+                kind,
+                span: izel_span::Span::new(
+                    izel_span::BytePos(lo),
+                    izel_span::BytePos(lo + s.len() as u32),
+                    izel_span::SourceId(0),
+                ),
+            })
+        };
+        let i32_node = SyntaxElement::Node(SyntaxNode {
+            kind: NodeKind::GenericArg,
+            children: vec![SyntaxElement::Node(SyntaxNode {
+                kind: NodeKind::Type,
+                children: vec![mk_tok("i32", izel_lexer::TokenKind::Ident)],
+            })],
+        });
+        let bool_node = SyntaxElement::Node(SyntaxNode {
+            kind: NodeKind::GenericArg,
+            children: vec![SyntaxElement::Node(SyntaxNode {
+                kind: NodeKind::Type,
+                children: vec![mk_tok("bool", izel_lexer::TokenKind::Ident)],
+            })],
+        });
+        let witness_path_expr = SyntaxNode {
+            kind: NodeKind::PathExpr,
+            children: vec![
+                mk_tok("std", izel_lexer::TokenKind::Ident),
+                mk_tok("Witness", izel_lexer::TokenKind::Ident),
+                SyntaxElement::Node(SyntaxNode {
+                    kind: NodeKind::GenericArgs,
+                    children: vec![i32_node.clone()],
+                }),
+            ],
+        };
+        let lowerer2 = Lowerer::new(src2);
+        assert_eq!(
+            lowerer2.lower_type(&witness_path_expr),
+            ast::Type::Witness(Box::new(ast::GenericArg::Type(ast::Type::Prim(
+                "i32".to_string()
+            ))))
+        );
+        let multi_gen_path = SyntaxNode {
+            kind: NodeKind::PathExpr,
+            children: vec![
+                mk_tok("Outer", izel_lexer::TokenKind::Ident),
+                SyntaxElement::Node(SyntaxNode {
+                    kind: NodeKind::GenericArgs,
+                    children: vec![i32_node],
+                }),
+                mk_tok("Inner", izel_lexer::TokenKind::Ident),
+                SyntaxElement::Node(SyntaxNode {
+                    kind: NodeKind::GenericArgs,
+                    children: vec![bool_node],
+                }),
+            ],
+        };
+        let bare_witness = SyntaxNode {
+            kind: NodeKind::PathExpr,
+            children: vec![
+                mk_tok("std", izel_lexer::TokenKind::Ident),
+                mk_tok("Witness", izel_lexer::TokenKind::Ident),
+            ],
+        };
+        assert_eq!(
+            lowerer2.lower_type(&bare_witness),
+            ast::Type::Path(vec!["std".to_string(), "Witness".to_string()], vec![])
+        );
+        let bare_witness_type = SyntaxNode {
+            kind: NodeKind::Type,
+            children: vec![SyntaxElement::Node(bare_witness)],
+        };
+        assert_eq!(
+            lowerer2.lower_type(&bare_witness_type),
+            ast::Type::Path(vec!["std".to_string(), "Witness".to_string()], vec![])
+        );
+        assert_eq!(
+            lowerer2.lower_type(&multi_gen_path),
+            ast::Type::Path(
+                vec!["Outer".to_string(), "Inner".to_string()],
+                vec![
+                    ast::GenericArg::Type(ast::Type::Prim("i32".to_string())),
+                    ast::GenericArg::Type(ast::Type::Prim("bool".to_string())),
+                ]
             )
         );
     }

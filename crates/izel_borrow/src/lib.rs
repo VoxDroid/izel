@@ -109,9 +109,7 @@ impl BorrowChecker {
         match ins {
             Instruction::Assign(
                 dst,
-                Rvalue::Use(Operand::Copy(src) | Operand::Move(src))
-                | Rvalue::Unary(_, Operand::Copy(src) | Operand::Move(src))
-                | Rvalue::Ref(src, _),
+                Rvalue::Use(Operand::Copy(src) | Operand::Move(src)) | Rvalue::Ref(src, _),
             ) => {
                 if live_aliases.contains(src) {
                     live_aliases.insert(*dst);
@@ -582,8 +580,7 @@ impl BorrowChecker {
                 }
                 ref_sources.insert(place, srcs);
             }
-            Rvalue::Use(Operand::Move(src) | Operand::Copy(src))
-            | Rvalue::Unary(_, Operand::Move(src) | Operand::Copy(src)) => {
+            Rvalue::Use(Operand::Move(src) | Operand::Copy(src)) => {
                 if let Some(targets) = ref_sources.get(src).cloned() {
                     ref_sources.insert(place, targets);
                 } else {
@@ -3386,7 +3383,7 @@ mod tests {
             Instruction::Assign(p_zone, Rvalue::Use(Operand::Constant(Constant::Int(0)))),
             Instruction::Assign(r1, Rvalue::Ref(p_zone, false)),
             Instruction::Assign(r2, Rvalue::Ref(r1, false)),
-            Instruction::Assign(r_un, Rvalue::Unary(UnOp::Neg, Operand::Copy(r2))),
+            Instruction::Assign(r_un, Rvalue::Use(Operand::Copy(r2))),
             Instruction::Assign(r_un_plain, Rvalue::Unary(UnOp::Neg, Operand::Copy(plain))),
             Instruction::Assign(
                 r_bin,
@@ -3436,10 +3433,7 @@ mod tests {
             Instruction::Assign(Local(0), Rvalue::Use(Operand::Constant(Constant::Int(10)))),
             Instruction::Assign(Local(1), Rvalue::Ref(Local(0), false)),
             Instruction::Assign(Local(2), Rvalue::Ref(Local(1), false)),
-            Instruction::Assign(
-                Local(3),
-                Rvalue::Unary(izel_mir::UnOp::Neg, Operand::Copy(Local(2))),
-            ),
+            Instruction::Assign(Local(3), Rvalue::Use(Operand::Copy(Local(2)))),
             Instruction::Assign(
                 Local(4),
                 Rvalue::Binary(
@@ -3681,6 +3675,51 @@ mod tests {
             ),
         ));
         body.blocks[bb0].terminator = Some(izel_mir::Terminator::Return(None));
+        let mut bc = BorrowChecker::new();
+        assert!(bc.check(&body).is_ok());
+    }
+
+    #[test]
+    fn test_v0560_unary_ops_do_not_propagate_alias_or_ref_taint() {
+        let mut body = MirBody::new();
+        for i in 0..6 {
+            body.locals.push(izel_mir::LocalData {
+                ty: izel_typeck::type_system::Type::Prim(izel_typeck::type_system::PrimType::I32),
+                name: format!("l{}", i),
+            });
+        }
+        let bb0 = body.entry;
+        body.blocks[bb0]
+            .instructions
+            .push(Instruction::ZoneEnter("z".to_string()));
+        body.blocks[bb0].instructions.push(Instruction::Assign(
+            Local(0),
+            Rvalue::Use(Operand::Constant(izel_mir::Constant::Int(1))),
+        ));
+        body.blocks[bb0].instructions.push(Instruction::Assign(
+            Local(1),
+            Rvalue::Unary(izel_mir::UnOp::Neg, Operand::Copy(Local(0))),
+        ));
+        body.blocks[bb0]
+            .instructions
+            .push(Instruction::Assign(Local(2), Rvalue::Ref(Local(0), false)));
+        body.blocks[bb0].instructions.push(Instruction::Assign(
+            Local(3),
+            Rvalue::Unary(izel_mir::UnOp::Not, Operand::Copy(Local(2))),
+        ));
+        body.blocks[bb0]
+            .instructions
+            .push(Instruction::ZoneExit("z".to_string()));
+        body.blocks[bb0].instructions.push(Instruction::Assign(
+            Local(4),
+            Rvalue::Use(Operand::Copy(Local(1))),
+        ));
+        body.blocks[bb0].instructions.push(Instruction::Assign(
+            Local(5),
+            Rvalue::Use(Operand::Copy(Local(3))),
+        ));
+        body.blocks[bb0].terminator =
+            Some(izel_mir::Terminator::Return(Some(Operand::Copy(Local(4)))));
         let mut bc = BorrowChecker::new();
         assert!(bc.check(&body).is_ok());
     }

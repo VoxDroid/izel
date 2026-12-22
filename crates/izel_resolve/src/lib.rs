@@ -409,7 +409,14 @@ impl Resolver {
                         });
                         if matches!(
                             next_non_trivia,
-                            Some(SyntaxElement::Token(tok)) if tok.kind == TokenKind::Colon
+                            Some(SyntaxElement::Token(tok))
+                                if matches!(
+                                    tok.kind,
+                                    TokenKind::Colon
+                                        | TokenKind::OpenBrace
+                                        | TokenKind::OpenParen
+                                        | TokenKind::DoubleColon
+                                )
                         ) {
                             local_saw_tilde = false;
                             continue;
@@ -1487,5 +1494,36 @@ mod v0292_resolve_tests {
         ));
         assert!(d_outer.is_some() && d_inner.is_some());
         assert_ne!(d_outer, d_inner);
+    }
+
+    #[test]
+    fn test_v0560_struct_pattern_nested_constructors_not_bound_as_locals() {
+        let src = "forge f(v: int) -> int { branch v { Outer { inner: Inner { x }, tup: Pair(y), q: Mod::Val } => x + y, _ => 0 } }";
+        let mut lex = izel_lexer::Lexer::new(src, SourceId(0));
+        let mut toks = Vec::new();
+        loop {
+            let t = lex.next_token();
+            let done = t.kind == izel_lexer::TokenKind::Eof;
+            toks.push(t);
+            if done {
+                break;
+            }
+        }
+        let cst = izel_parser::Parser::new(toks, src.to_string()).parse_source_file();
+        let mut resolver = Resolver::new(None);
+        resolver.resolve_source_file(&cst, src);
+        let defs = resolver.def_ids.read().unwrap();
+        for ctor in ["Inner", "Pair", "Mod"] {
+            let pos = src.find(ctor).unwrap();
+            let sp = Span::new(
+                izel_span::BytePos(pos as u32),
+                izel_span::BytePos((pos + ctor.len()) as u32),
+                SourceId(0),
+            );
+            assert!(
+                !defs.contains_key(&sp),
+                "constructor '{ctor}' should not be bound as a local variable"
+            );
+        }
     }
 }
