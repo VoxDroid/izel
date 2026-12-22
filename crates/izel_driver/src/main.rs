@@ -7,11 +7,13 @@ use std::fmt::Write as _;
 fn emit_output(session: &Session, content: &str, banner: Option<&str>) -> Result<()> {
     if let Some(output_path) = &session.options.output {
         std::fs::write(output_path, content)?;
-        println!("Wrote output to {}", output_path.display());
+        if banner.is_some() {
+            println!("Wrote output to {}", output_path.display());
+        }
     } else if let Some(label) = banner {
         println!("--- {} ---\n{}", label, content);
         println!("---------------\n");
-    } else {
+    } else if !content.is_empty() {
         println!("{}", content);
     }
     Ok(())
@@ -1056,11 +1058,16 @@ fn format_lint_diagnostic(d: &izel_diagnostics::Diagnostic, json_mode: bool) -> 
     let sev = severity_label(d.severity);
     if json_mode {
         let code = izel_diagnostics::resolved_code(d);
+        let span_json = match d.labels.first() {
+            Some(l) => format!("{{\"start\":{},\"end\":{}}}", l.range.start, l.range.end),
+            None => "null".to_string(),
+        };
         format!(
-            "{{\"severity\":\"{}\",\"code\":\"{}\",\"message\":\"{}\"}}",
+            "{{\"severity\":\"{}\",\"code\":\"{}\",\"message\":\"{}\",\"span\":{}}}",
             sev,
             json_escape(code),
-            json_escape(&d.message)
+            json_escape(&d.message),
+            span_json
         )
     } else {
         match &d.code {
@@ -1411,7 +1418,7 @@ mod tests {
         let j = super::format_lint_diagnostic(&d, true);
         assert_eq!(
             j,
-            r#"{"severity":"warning","code":"L001","message":"unused binding \"x\""}"#
+            r#"{"severity":"warning","code":"L001","message":"unused binding \"x\"","span":null}"#
         );
         let h = super::format_lint_diagnostic(&d, false);
         assert_eq!(h, r#"warning[L001]: unused binding "x""#);
@@ -1436,7 +1443,37 @@ mod tests {
             .with_message("lint err");
         assert_eq!(
             super::format_lint_diagnostic(&err_d, true),
-            r#"{"severity":"error","code":"L002","message":"lint err"}"#
+            r#"{"severity":"error","code":"L002","message":"lint err","span":null}"#
         );
+    }
+
+    #[test]
+    fn test_v0540_emit_output_quiet_and_lint_json_span() {
+        use clap::Parser;
+        let out = std::env::temp_dir().join("izel_v0540_emit_quiet.txt");
+        let _ = std::fs::remove_file(&out);
+        let opts_file = super::SessionOptions::parse_from(["izelc", "-o", out.to_str().unwrap()]);
+        let sess_file = super::Session::new(opts_file);
+        super::emit_output(&sess_file, "", None).unwrap();
+        assert_eq!(std::fs::read_to_string(&out).unwrap(), "");
+        let _ = std::fs::remove_file(&out);
+
+        let sess_stdout = super::Session::new(super::SessionOptions::parse_from(["izelc"]));
+        super::emit_output(&sess_stdout, "", None).unwrap();
+
+        let d_span = izel_diagnostics::Diagnostic::warning()
+            .with_code("W001")
+            .with_message("msg")
+            .with_labels(vec![izel_diagnostics::Label::primary(
+                izel_span::SourceId(0),
+                2..5,
+            )]);
+        let with_span = super::format_lint_diagnostic(&d_span, true);
+        assert!(with_span.contains(r#""span":{"start":2,"end":5}"#));
+        let d_none = izel_diagnostics::Diagnostic::warning()
+            .with_code("W002")
+            .with_message("msg");
+        let no_span = super::format_lint_diagnostic(&d_none, true);
+        assert!(no_span.contains(r#""span":null"#));
     }
 }

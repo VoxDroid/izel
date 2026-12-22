@@ -4,9 +4,13 @@ use izel_parser::ast;
 fn format_const_expr(expr: &ast::Expr) -> String {
     match expr {
         ast::Expr::Literal(ast::Literal::Int(n)) => n.to_string(),
+        ast::Expr::Literal(ast::Literal::Float(f)) => f.to_string(),
         ast::Expr::Literal(ast::Literal::Bool(b)) => b.to_string(),
         ast::Expr::Literal(ast::Literal::Str(s)) => format!("{:?}", s),
+        ast::Expr::Literal(ast::Literal::Nil) => "nil".to_string(),
         ast::Expr::Ident(name, _) => name.clone(),
+        ast::Expr::Unary(ast::UnaryOp::Neg, inner) => format!("-{}", format_const_expr(inner)),
+        ast::Expr::Unary(ast::UnaryOp::Not, inner) => format!("!{}", format_const_expr(inner)),
         _ => "_".to_string(),
     }
 }

@@ -379,7 +379,12 @@ impl Resolver {
                 SyntaxElement::Token(t) if t.kind == TokenKind::Tilde => {
                     local_saw_tilde = true;
                 }
-                SyntaxElement::Token(t) if t.kind == TokenKind::Comma => {
+                SyntaxElement::Token(t)
+                    if matches!(
+                        t.kind,
+                        TokenKind::Comma | TokenKind::OpenParen | TokenKind::CloseParen
+                    ) =>
+                {
                     local_saw_tilde = false;
                 }
                 SyntaxElement::Token(t) if t.kind == TokenKind::OpenBrace => {
@@ -1449,5 +1454,24 @@ mod v0292_resolve_tests {
         ));
         assert!(d_outer.is_some() && d_inner.is_some());
         assert_ne!(d_outer, d_inner);
+    }
+
+    #[test]
+    fn test_v0540_paren_resets_tilde_in_pattern() {
+        let src = "forge main(x: int) { let ~a = 1; let ~Some(a) = x; give a }";
+        let mut lex = izel_lexer::Lexer::new(src, izel_span::SourceId(0));
+        let mut toks = Vec::new();
+        loop {
+            let t = lex.next_token();
+            let done = t.kind == izel_lexer::TokenKind::Eof;
+            toks.push(t);
+            if done {
+                break;
+            }
+        }
+        let cst = izel_parser::Parser::new(toks, src.to_string()).parse_source_file();
+        let mut resolver = Resolver::new(None);
+        resolver.resolve_source_file(&cst, src);
+        assert!(!resolver.def_ids.read().unwrap().is_empty());
     }
 }

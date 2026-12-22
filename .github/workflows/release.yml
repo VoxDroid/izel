@@ -119,10 +119,10 @@ jobs:
           tar -C dist -czf "dist/${STAGE}.tar.gz" "${STAGE}"
           (cd dist && shasum -a 256 "${STAGE}.tar.gz" > "${STAGE}.tar.gz.sha256")
           SMOKE_DIR="$(mktemp -d)"
+          trap 'rm -rf "$SMOKE_DIR"' EXIT
           tar -C "$SMOKE_DIR" -xzf "dist/${STAGE}.tar.gz"
           printf 'draw std/collections\nforge main() -> int { let v = vec_new(2); vec_free(v); give 0 }\n' > "$SMOKE_DIR/smoke.iz"
           (cd "$SMOKE_DIR" && "./${STAGE}/bin/izelc" smoke.iz --run)
-          rm -rf "$SMOKE_DIR"
 
       - name: Package release archive (Windows)
         if: runner.os == 'Windows'

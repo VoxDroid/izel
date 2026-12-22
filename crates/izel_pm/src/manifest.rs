@@ -260,12 +260,22 @@ fn manifest(input: &mut &str) -> ModalResult<Manifest> {
 
         let key = key_value.0.trim();
         let raw_val = {
-            let mut in_quotes = false;
+            let mut in_double = false;
+            let mut in_single = false;
+            let mut escaped = false;
             let mut cut = key_value.1.len();
             for (idx, ch) in key_value.1.char_indices() {
-                if ch == '"' {
-                    in_quotes = !in_quotes;
-                } else if ch == '#' && !in_quotes {
+                if escaped {
+                    escaped = false;
+                    continue;
+                }
+                if ch == '\\' && in_double {
+                    escaped = true;
+                } else if ch == '"' && !in_single {
+                    in_double = !in_double;
+                } else if ch == '\'' && !in_double {
+                    in_single = !in_single;
+                } else if ch == '#' && !in_double && !in_single {
                     cut = idx;
                     break;
                 }
@@ -536,5 +546,13 @@ invalid_line_without_equals
 "
         )
         .is_err());
+    }
+
+    #[test]
+    fn test_v0540_manifest_comment_stripping_escapes_and_single_quotes() {
+        let raw = "[package]\nname = \"a\\\"'#b\"\nversion = '1.0\\\"#0' # trailing comment\n";
+        let m = parse_manifest(raw).unwrap();
+        assert_eq!(m.package.name, "a\\\"'#b");
+        assert_eq!(m.package.version, "'1.0\\\"#0'");
     }
 }

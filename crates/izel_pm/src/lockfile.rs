@@ -129,6 +129,9 @@ fn git_dep_version(spec: &GitDepSpec) -> String {
 
 fn resolve_cached_archive(cache_dir: Option<&Path>, name: &str, version: &str) -> Option<PathBuf> {
     let dir = cache_dir?;
+    if !fs::symlink_metadata(dir).is_ok_and(|m| m.is_dir()) {
+        return None;
+    }
     if crate::resolve::is_bad_pkg_segment(name) || crate::resolve::is_bad_pkg_segment(version) {
         return None;
     }
@@ -147,7 +150,11 @@ fn parse_quoted(raw: &str) -> Option<String> {
     let mut chars = rest.chars();
     while let Some(c) = chars.next() {
         if c == '"' {
-            return Some(out);
+            return if chars.as_str().is_empty() {
+                Some(out)
+            } else {
+                None
+            };
         }
         if c == '\\' {
             let esc = chars.next()?;
@@ -208,14 +215,19 @@ pub fn parse_lockfile(content: &str) -> Result<Lockfile, String> {
                 source: None,
                 checksum: None,
             });
-            if let Some(parsed) = parse_quoted(val) {
-                match key {
-                    "name" => entry.name = parsed,
-                    "version" => entry.version = parsed,
-                    "source" => entry.source = Some(parsed),
-                    "checksum" => entry.checksum = Some(parsed),
-                    _ => {}
+            match key {
+                "name" | "version" | "source" | "checksum" => {
+                    let parsed = parse_quoted(val).ok_or_else(|| {
+                        format!("invalid quoted value for '{}' in Izel.lock", key)
+                    })?;
+                    match key {
+                        "name" => entry.name = parsed,
+                        "version" => entry.version = parsed,
+                        "source" => entry.source = Some(parsed),
+                        _ => entry.checksum = Some(parsed),
+                    }
                 }
+                _ => {}
             }
         }
     }
@@ -224,6 +236,21 @@ pub fn parse_lockfile(content: &str) -> Result<Lockfile, String> {
     }
 
     Ok(Lockfile { version, packages })
+}
+
+fn escape_quoted(s: &str) -> String {
+    let mut out = String::with_capacity(s.len());
+    for c in s.chars() {
+        match c {
+            '\\' => out.push_str("\\\\"),
+            '"' => out.push_str("\\\""),
+            '\n' => out.push_str("\\n"),
+            '\r' => out.push_str("\\r"),
+            '\t' => out.push_str("\\t"),
+            other => out.push(other),
+        }
+    }
+    out
 }
 
 /// Render a [`Lockfile`] deterministically with packages sorted by `(name, version)`.
@@ -238,13 +265,13 @@ pub fn render_lockfile(lock: &Lockfile) -> String {
 
     for pkg in pkgs {
         out.push_str("\n[[package]]\n");
-        out.push_str(&format!("name = \"{}\"\n", pkg.name));
-        out.push_str(&format!("version = \"{}\"\n", pkg.version));
+        out.push_str(&format!("name = \"{}\"\n", escape_quoted(&pkg.name)));
+        out.push_str(&format!("version = \"{}\"\n", escape_quoted(&pkg.version)));
         if let Some(source) = &pkg.source {
-            out.push_str(&format!("source = \"{}\"\n", source));
+            out.push_str(&format!("source = \"{}\"\n", escape_quoted(source)));
         }
         if let Some(checksum) = &pkg.checksum {
-            out.push_str(&format!("checksum = \"{}\"\n", checksum));
+            out.push_str(&format!("checksum = \"{}\"\n", escape_quoted(checksum)));
         }
     }
     out
@@ -1233,8 +1260,10 @@ izel_http = { git = "https://github.com/VoxDroid/izel-http.git", tag = "v0.2.0" 
             assert!(super::resolve_cached_archive(Some(&dir), "ok", bad).is_none());
         }
 
-        // [package] singular header, non-'=' line, unquoted value, no source/checksum, version = 1
-        let raw = "version = 1\nnot_a_kv_line\n[package]\nname = unquoted\nname = \"alpha\"\nversion = \"0.1.0\"\n[[package]]\nname = \"beta\"\nversion = \"0.2.0\"\n";
+        // Unquoted value is rejected in strict lockfile parsing
+        assert!(super::parse_lockfile("version = 1\n[package]\nname = unquoted\n").is_err());
+        // [package] singular header, non-'=' line, no source/checksum, version = 1
+        let raw = "version = 1\nnot_a_kv_line\n[package]\nname = \"alpha\"\nversion = \"0.1.0\"\n[[package]]\nname = \"beta\"\nversion = \"0.2.0\"\n";
         let parsed = super::parse_lockfile(raw).unwrap();
         assert_eq!(parsed.version, 1);
         assert_eq!(parsed.packages.len(), 2);
@@ -1751,6 +1780,43 @@ izel_http = { git = "https://github.com/VoxDroid/izel-http.git", tag = "v0.2.0" 
             )
             .is_none());
             let _ = std::fs::remove_dir_all(&base);
+        }
+    }
+
+    #[test]
+    fn test_v0540_lockfile_escape_trailing_garbage_and_symlink_archive_root() {
+        use super::{parse_quoted, resolve_cached_archive, LockedPackage, Lockfile};
+        let lock = Lockfile {
+            version: 2,
+            packages: vec![LockedPackage {
+                name: "pkg".to_string(),
+                version: "1.0.0".to_string(),
+                source: Some("path+a\\b\"c\nd\re\tf".to_string()),
+                checksum: Some("sha256:00".to_string()),
+            }],
+        };
+        let rendered = render_lockfile(&lock);
+        let reparsed = parse_lockfile(&rendered).unwrap();
+        assert_eq!(
+            reparsed.packages[0].source.as_deref(),
+            Some("path+a\\b\"c\nd\re\tf")
+        );
+
+        assert_eq!(parse_quoted("\"foo\"bar"), None);
+        assert!(parse_lockfile("version = 2\n[[package]]\nname = \"foo\"bar\n").is_err());
+
+        #[cfg(unix)]
+        {
+            let base =
+                std::env::temp_dir().join(format!("izel_v0540_arch_sym_{}", std::process::id()));
+            let _ = fs::remove_dir_all(&base);
+            let real = base.join("real");
+            let sym = base.join("sym");
+            fs::create_dir_all(&real).unwrap();
+            fs::write(real.join("foo-1.0.0.izpkg"), b"x").unwrap();
+            std::os::unix::fs::symlink(&real, &sym).unwrap();
+            assert!(resolve_cached_archive(Some(&sym), "foo", "1.0.0").is_none());
+            let _ = fs::remove_dir_all(&base);
         }
     }
 }

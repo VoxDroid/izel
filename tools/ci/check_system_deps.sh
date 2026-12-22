@@ -173,8 +173,16 @@ if [[ -n "${llvm_prefix}" ]]; then
     elif command -v clang-17 >/dev/null 2>&1; then
         clang_cmd="clang-17"
     fi
-elif command -v clang-17 >/dev/null 2>&1; then
-    clang_cmd="clang-17"
+else
+    if command -v llvm-config-17 >/dev/null 2>&1; then
+        llvm_config_cmd="llvm-config-17"
+    fi
+    if command -v ld.lld-17 >/dev/null 2>&1; then
+        lld_cmd="ld.lld-17"
+    fi
+    if command -v clang-17 >/dev/null 2>&1; then
+        clang_cmd="clang-17"
+    fi
 fi
 
 echo "== Izel System Dependency Check =="

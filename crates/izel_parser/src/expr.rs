@@ -380,7 +380,7 @@ impl Parser {
         children.extend(self.eat_trivia());
         if self.current_kind() == TokenKind::Lt {
             children.push(SyntaxElement::Node(self.parse_generic_args()));
-        } else if self.current_kind() == TokenKind::Ident {
+        } else if self.is_naming_ident() {
             children.push(SyntaxElement::Token(self.bump())); // component
         }
         SyntaxNode::new(NodeKind::PathExpr, children)
@@ -393,6 +393,7 @@ impl Parser {
         children.extend(self.eat_trivia().into_iter());
         while self.current_kind() != TokenKind::CloseBrace && self.current_kind() != TokenKind::Eof
         {
+            let start = self.pos;
             // simple field: expr
             children.push(SyntaxElement::Node(self.parse_expr(Precedence::None)));
             children.extend(self.eat_trivia().into_iter());
@@ -406,6 +407,7 @@ impl Parser {
                 children.push(SyntaxElement::Token(self.bump()));
             }
             children.extend(self.eat_trivia().into_iter());
+            self.ensure_progress(start);
         }
         if self.current_kind() == TokenKind::CloseBrace {
             children.push(SyntaxElement::Token(self.bump()));
@@ -636,5 +638,22 @@ mod tests {
             let node = parse_test_expr(src, Precedence::None);
             assert!(!node.children.is_empty());
         }
+    }
+
+    #[test]
+    fn test_v0540_path_naming_ident_and_struct_lit_recovery() {
+        let src = "forge f() { let a = flow::next; let b = Foo { ) }; }";
+        let mut lex = izel_lexer::Lexer::new(src, izel_span::SourceId(0));
+        let mut toks = Vec::new();
+        loop {
+            let t = lex.next_token();
+            let done = t.kind == TokenKind::Eof;
+            toks.push(t);
+            if done {
+                break;
+            }
+        }
+        let cst = crate::Parser::new(toks, src.to_string()).parse_source_file();
+        assert!(!cst.children.is_empty());
     }
 }

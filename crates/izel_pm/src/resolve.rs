@@ -129,8 +129,9 @@ pub fn resolve_with_cache(
                         name, version
                     ));
                 }
+                let cache_root_ok = std::fs::symlink_metadata(cache_dir).is_ok_and(|m| m.is_dir());
                 let cached = cache_dir.join(format!("{}-{}.izpkg", name, version));
-                if std::fs::symlink_metadata(&cached).is_ok_and(|m| m.is_file()) {
+                if cache_root_ok && std::fs::symlink_metadata(&cached).is_ok_and(|m| m.is_file()) {
                     resolved.push(cached.to_string_lossy().into_owned());
                 } else if offline {
                     return Err(format!(
@@ -302,6 +303,12 @@ pub fn fetch_git_dependency(
     if let Some(rev) = &spec.rev {
         validate_git_ref("rev", rev)?;
     }
+    if std::fs::symlink_metadata(cache_dir).is_ok_and(|m| m.file_type().is_symlink()) {
+        return Err(format!(
+            "Refusing to use symlinked cache directory {}",
+            cache_dir.display()
+        ));
+    }
     let checkout_dir = git_cache_checkout_dir(cache_dir, name, spec);
     let git_dir = checkout_dir.join(".git");
     if std::fs::symlink_metadata(&checkout_dir).is_ok_and(|m| m.is_dir())
@@ -374,8 +381,8 @@ pub fn fetch_package(
     version: &str,
     registry: &RegistryConfig,
 ) -> Result<String, String> {
-    if name.is_empty() || version.is_empty() {
-        return Err("Package name and version must be non-empty".to_string());
+    if is_bad_pkg_segment(name) || is_bad_pkg_segment(version) {
+        return Err("Package name and version must be valid non-empty segments".to_string());
     }
     Ok(fetch_package_validated(name, version, registry))
 }
@@ -965,6 +972,15 @@ mod tests {
         std::fs::create_dir_all(&partial_dir).unwrap();
         assert!(super::fetch_git_dependency("partial", &git_spec, &tmp, true).is_err());
         assert!(super::fetch_git_dependency(".", &git_spec, &tmp, true).is_err());
+
+        #[cfg(unix)]
+        {
+            let real_cache = tmp.join("real_cache");
+            let sym_cache = tmp.join("sym_cache");
+            std::fs::create_dir_all(&real_cache).unwrap();
+            std::os::unix::fs::symlink(&real_cache, &sym_cache).unwrap();
+            assert!(super::fetch_git_dependency("partial", &git_spec, &sym_cache, true).is_err());
+        }
 
         let _ = std::fs::remove_dir_all(&tmp);
     }
