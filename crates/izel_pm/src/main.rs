@@ -1535,8 +1535,24 @@ fn audit_deps_recursive(
             }
             izel_pm::Dependency::Path(raw_rel) => {
                 let rel = izel_pm::manifest::extract_path_from_dep(&raw_rel).unwrap_or(raw_rel);
+                if Path::new(&rel).components().any(|c| {
+                    matches!(
+                        c,
+                        std::path::Component::ParentDir
+                            | std::path::Component::RootDir
+                            | std::path::Component::Prefix(_)
+                    )
+                }) {
+                    findings.push(format!(
+                        "unsafe path dependency '{}' escapes project directory: {}",
+                        name, rel
+                    ));
+                    continue;
+                }
                 let target = dir.join(&rel);
-                if target.join("Izel.toml").is_file() {
+                if fs::symlink_metadata(&target).is_ok_and(|m| m.is_dir())
+                    && fs::symlink_metadata(target.join("Izel.toml")).is_ok_and(|m| m.is_file())
+                {
                     if let Err(err) = audit_deps_recursive(
                         root,
                         &target,
@@ -1556,7 +1572,9 @@ fn audit_deps_recursive(
 
 fn project_cache_dir(root: &Path) -> Option<PathBuf> {
     let cache = root.join(".izel-cache");
-    cache.is_dir().then_some(cache)
+    fs::symlink_metadata(&cache)
+        .is_ok_and(|m| m.is_dir())
+        .then_some(cache)
 }
 
 fn audit_izel_project(cwd: &Path) -> Result<(), String> {
@@ -4504,6 +4522,40 @@ exit 1
         std::os::unix::fs::symlink(dir.join("missing.lock"), dir.join("Izel.lock")).unwrap();
         let err = super::audit_izel_project(&dir).unwrap_err();
         assert!(err.contains("failed to read"));
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    #[cfg(unix)]
+    fn test_v0500_audit_path_escape_and_symlink_cache() {
+        let dir = std::env::temp_dir().join(format!("izel_audit_v0500_{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        let real_cache = dir.join("real_cache");
+        fs::create_dir_all(&real_cache).unwrap();
+        std::os::unix::fs::symlink(&real_cache, dir.join(".izel-cache")).unwrap();
+        assert!(super::project_cache_dir(&dir).is_none());
+
+        let valid_sub = dir.join("sub_ok");
+        let bad_sub = dir.join("sub_bad");
+        let empty_sub = dir.join("sub_empty");
+        fs::create_dir_all(&valid_sub).unwrap();
+        fs::create_dir_all(&bad_sub).unwrap();
+        fs::create_dir_all(&empty_sub).unwrap();
+        fs::write(
+            valid_sub.join("Izel.toml"),
+            "[package]\nname = \"sub_ok\"\nversion = \"0.1.0\"\n",
+        )
+        .unwrap();
+        fs::write(bad_sub.join("Izel.toml"), "not valid toml [[\n").unwrap();
+        fs::write(
+            dir.join("Izel.toml"),
+            "[package]\nname = \"demo\"\nversion = \"0.1.0\"\n[dependencies]\nesc = { path = \"../outside\" }\nabs = { path = \"/etc\" }\na = { path = \"sub_ok\" }\nb = { path = \"sub_ok\" }\nbad = { path = \"sub_bad\" }\nempty = { path = \"sub_empty\" }\nmissing = { path = \"does_not_exist\" }\n",
+        )
+        .unwrap();
+        let err = super::audit_izel_project(&dir).unwrap_err();
+        assert!(err.contains("escapes project directory"), "got: {err}");
+        assert!(err.contains("invalid transitive manifest"), "got: {err}");
         let _ = fs::remove_dir_all(&dir);
     }
 }

@@ -459,6 +459,12 @@ fn rvalue_may_trap(rv: &Rvalue) -> bool {
             *c == 0 || *c == -1
         }
         Rvalue::Binary(BinOp::Div | BinOp::Rem, _, _) => true,
+        Rvalue::Binary(BinOp::Shl | BinOp::Shr, _, Operand::Constant(Constant::Int(c))) => {
+            *c < 0 || *c >= 64
+        }
+        Rvalue::Binary(BinOp::Shl | BinOp::Shr, _, _) => true,
+        Rvalue::Unary(UnOp::Neg, Operand::Constant(Constant::Int(c))) => *c == i64::MIN as i128,
+        Rvalue::Unary(UnOp::Neg, _) => true,
         _ => false,
     }
 }
@@ -757,10 +763,76 @@ impl Licm {
                 }
             }
 
+            if loop_nodes.iter().any(|&n| {
+                body.blocks[n]
+                    .instructions
+                    .iter()
+                    .any(|i| matches!(i, Instruction::ZoneEnter(_) | Instruction::ZoneExit(_)))
+            }) {
+                continue;
+            }
+            let exit_blocks: Vec<BlockId> = loop_nodes
+                .iter()
+                .copied()
+                .filter(|&n| {
+                    body.blocks
+                        .neighbors_directed(n, petgraph::Direction::Outgoing)
+                        .any(|s| !loop_nodes.contains(&s))
+                })
+                .collect();
+
+            let mut outer_uses: HashSet<Local> = HashSet::new();
+            for node in body.blocks.node_indices() {
+                if !loop_nodes.contains(&node) {
+                    for instr in &body.blocks[node].instructions {
+                        match instr {
+                            Instruction::Assign(_, rv) => {
+                                collect_used_locals_rvalue(rv, &mut outer_uses);
+                            }
+                            Instruction::Call(_, _, args) => {
+                                for a in args {
+                                    collect_used_locals_operand(a, &mut outer_uses);
+                                }
+                            }
+                            Instruction::Phi(_, incoming) => {
+                                for (_, l) in incoming {
+                                    outer_uses.insert(*l);
+                                }
+                            }
+                            Instruction::Assert(op, _) => {
+                                collect_used_locals_operand(op, &mut outer_uses);
+                            }
+                            _ => {}
+                        }
+                    }
+                    if let Some(term) = &body.blocks[node].terminator {
+                        collect_used_locals_term(term, &mut outer_uses);
+                    }
+                }
+            }
+
             let mut sorted_nodes: Vec<BlockId> = loop_nodes.iter().copied().collect();
             sorted_nodes.sort_by_key(|n| n.index());
 
             for node in sorted_nodes {
+                let dominates_all_exits = if node != header && !exit_blocks.is_empty() {
+                    let mut seen = HashSet::new();
+                    let mut stack = vec![header];
+                    seen.insert(header);
+                    while let Some(cur) = stack.pop() {
+                        for succ in body
+                            .blocks
+                            .neighbors_directed(cur, petgraph::Direction::Outgoing)
+                        {
+                            if succ != node && loop_nodes.contains(&succ) && seen.insert(succ) {
+                                stack.push(succ);
+                            }
+                        }
+                    }
+                    !exit_blocks.iter().any(|e| seen.contains(e))
+                } else {
+                    true
+                };
                 let mut hoisted = Vec::new();
                 let mut kept = Vec::new();
                 for instr in body.blocks[node].instructions.drain(..) {
@@ -770,7 +842,8 @@ impl Licm {
                         {
                             let mut used = HashSet::new();
                             collect_used_locals_rvalue(rv, &mut used);
-                            !outer_defs.contains(dest)
+                            (dominates_all_exits || !outer_uses.contains(dest))
+                                && !outer_defs.contains(dest)
                                 && !mut_ref_taken.contains(dest)
                                 && loop_def_counts.get(dest).copied().unwrap_or(0) == 1
                                 && used.iter().all(|l| {
@@ -5102,4 +5175,147 @@ mod v0292_coverage_tests {
             assert!(out.is_empty());
         }
     }
+}
+
+#[test]
+fn test_v0500_licm_trap_dominance_and_zone_guards() {
+    // 1. rvalue_may_trap coverage for Shl, Shr, Neg
+    assert!(rvalue_may_trap(&Rvalue::Binary(
+        BinOp::Shl,
+        Operand::Copy(Local(0)),
+        Operand::Constant(Constant::Int(64)),
+    )));
+    assert!(rvalue_may_trap(&Rvalue::Binary(
+        BinOp::Shr,
+        Operand::Copy(Local(0)),
+        Operand::Constant(Constant::Int(-1)),
+    )));
+    assert!(!rvalue_may_trap(&Rvalue::Binary(
+        BinOp::Shl,
+        Operand::Copy(Local(0)),
+        Operand::Constant(Constant::Int(2)),
+    )));
+    assert!(rvalue_may_trap(&Rvalue::Binary(
+        BinOp::Shl,
+        Operand::Copy(Local(0)),
+        Operand::Copy(Local(1)),
+    )));
+    assert!(rvalue_may_trap(&Rvalue::Unary(
+        UnOp::Neg,
+        Operand::Constant(Constant::Int(i64::MIN as i128)),
+    )));
+    assert!(!rvalue_may_trap(&Rvalue::Unary(
+        UnOp::Neg,
+        Operand::Constant(Constant::Int(5)),
+    )));
+    assert!(rvalue_may_trap(&Rvalue::Unary(
+        UnOp::Neg,
+        Operand::Copy(Local(0)),
+    )));
+
+    // 2. LICM must not hoist from a conditional block that does not dominate loop exit
+    let mut body = MirBody::new();
+    body.arg_count = 1;
+    let pre = body.entry;
+    let header = body.blocks.add_node(BasicBlock {
+        instructions: vec![
+            Instruction::Assign(Local(2), Rvalue::Ref(Local(3), true)),
+            Instruction::Assign(
+                Local(3),
+                Rvalue::Binary(
+                    BinOp::Add,
+                    Operand::Copy(Local(0)),
+                    Operand::Constant(Constant::Int(1)),
+                ),
+            ),
+            Instruction::Assign(
+                Local(4),
+                Rvalue::Binary(
+                    BinOp::Shl,
+                    Operand::Copy(Local(0)),
+                    Operand::Constant(Constant::Int(-1)),
+                ),
+            ),
+        ],
+        terminator: None,
+    });
+    let cond_blk = body.blocks.add_node(BasicBlock {
+        instructions: vec![Instruction::Assign(
+            Local(1),
+            Rvalue::Binary(
+                BinOp::Add,
+                Operand::Copy(Local(0)),
+                Operand::Constant(Constant::Int(7)),
+            ),
+        )],
+        terminator: None,
+    });
+    let exit = body.blocks.add_node(BasicBlock {
+        instructions: vec![
+            Instruction::Phi(Local(9), vec![(header, Local(1))]),
+            Instruction::Assert(Operand::Copy(Local(9)), "check".to_string()),
+            Instruction::StorageLive(Local(9)),
+        ],
+        terminator: Some(Terminator::Return(Some(Operand::Copy(Local(1))))),
+    });
+    body.blocks[pre].terminator = Some(Terminator::Goto(header));
+    body.blocks[header].terminator = Some(Terminator::SwitchInt(
+        Operand::Copy(Local(0)),
+        vec![(1, cond_blk)],
+        exit,
+    ));
+    body.blocks[cond_blk].terminator = Some(Terminator::Goto(header));
+    body.blocks
+        .add_edge(pre, header, ControlFlow::Unconditional);
+    body.blocks
+        .add_edge(header, cond_blk, ControlFlow::Conditional(true));
+    body.blocks
+        .add_edge(header, exit, ControlFlow::Conditional(false));
+    body.blocks
+        .add_edge(cond_blk, header, ControlFlow::Unconditional);
+
+    assert!(!Licm::run_changed(&mut body));
+    assert_eq!(body.blocks[cond_blk].instructions.len(), 1);
+
+    // 3. LICM must not hoist out of a loop containing ZoneEnter/ZoneExit
+    let mut zbody = MirBody::new();
+    zbody.arg_count = 1;
+    let zpre = zbody.entry;
+    let zhdr = zbody.blocks.add_node(BasicBlock {
+        instructions: vec![
+            Instruction::ZoneEnter("z".to_string()),
+            Instruction::Assign(
+                Local(1),
+                Rvalue::Binary(
+                    BinOp::Add,
+                    Operand::Copy(Local(0)),
+                    Operand::Constant(Constant::Int(1)),
+                ),
+            ),
+            Instruction::ZoneExit("z".to_string()),
+        ],
+        terminator: None,
+    });
+    let zexit = zbody.blocks.add_node(BasicBlock {
+        instructions: vec![],
+        terminator: Some(Terminator::Return(Some(Operand::Copy(Local(1))))),
+    });
+    zbody.blocks[zpre].terminator = Some(Terminator::Goto(zhdr));
+    zbody.blocks[zhdr].terminator = Some(Terminator::SwitchInt(
+        Operand::Copy(Local(0)),
+        vec![(1, zhdr)],
+        zexit,
+    ));
+    zbody
+        .blocks
+        .add_edge(zpre, zhdr, ControlFlow::Unconditional);
+    zbody
+        .blocks
+        .add_edge(zhdr, zhdr, ControlFlow::Conditional(true));
+    zbody
+        .blocks
+        .add_edge(zhdr, zexit, ControlFlow::Conditional(false));
+
+    assert!(!Licm::run_changed(&mut zbody));
+    assert_eq!(zbody.blocks[zhdr].instructions.len(), 3);
 }

@@ -506,8 +506,8 @@ fn main() -> Result<()> {
             if json_mode {
                 eprintln!(
                     "{{\"severity\":\"error\",\"code\":\"{}\",\"message\":\"{}\"}}",
-                    escape_json_str(code),
-                    escape_json_str(&diag.message)
+                    json_escape(code),
+                    json_escape(&diag.message)
                 );
             } else {
                 let tagged = diag.clone().with_code(code);
@@ -596,6 +596,7 @@ fn main() -> Result<()> {
     let mut mir_bodies = std::collections::HashMap::new();
 
     let run_mir_opt = session.options.opt != "0";
+    let borrow_json_mode = session.options.error_format.as_deref() == Some("json");
 
     fn collect_mir(
         items: &[izel_hir::HirItem],
@@ -603,6 +604,7 @@ fn main() -> Result<()> {
         borrow_checker: &mut izel_borrow::BorrowChecker,
         mir_bodies: &mut std::collections::HashMap<izel_resolve::DefId, izel_mir::MirBody>,
         run_mir_opt: bool,
+        json_mode: bool,
     ) -> bool {
         let mut has_errors = false;
         for item in items {
@@ -612,7 +614,15 @@ fn main() -> Result<()> {
                     if let Err(errors) = borrow_checker.check(&mir) {
                         has_errors = true;
                         for err in errors {
-                            eprintln!("Borrow Check Error in '{}': {}", f.name, err);
+                            if json_mode {
+                                let msg = format!("Borrow Check Error in '{}': {}", f.name, err);
+                                eprintln!(
+                                    "{{\"severity\":\"error\",\"code\":\"E0300\",\"message\":\"{}\"}}",
+                                    json_escape(&msg)
+                                );
+                            } else {
+                                eprintln!("Borrow Check Error in '{}': {}", f.name, err);
+                            }
                         }
                     }
                     if f.body.is_some() && run_mir_opt {
@@ -629,6 +639,7 @@ fn main() -> Result<()> {
                         borrow_checker,
                         mir_bodies,
                         run_mir_opt,
+                        json_mode,
                     );
                 }
                 _ => {}
@@ -643,6 +654,7 @@ fn main() -> Result<()> {
         &mut borrow_checker,
         &mut mir_bodies,
         run_mir_opt,
+        borrow_json_mode,
     );
 
     if has_borrow_errors {
@@ -990,25 +1002,6 @@ fn print_cst(element: &izel_parser::cst::SyntaxElement, indent: usize) {
     let mut out = String::new();
     format_cst(element, indent, &mut out);
     print!("{}", out);
-}
-
-fn escape_json_str(s: &str) -> String {
-    let mut out = String::with_capacity(s.len());
-    for c in s.chars() {
-        match c {
-            '\\' => out.push_str("\\\\"),
-            '"' => out.push_str("\\\""),
-            '\n' => out.push_str("\\n"),
-            '\r' => out.push_str("\\r"),
-            '\t' => out.push_str("\\t"),
-            c if (c as u32) < 0x20 => {
-                use std::fmt::Write as _;
-                let _ = write!(out, "\\u{:04x}", c as u32);
-            }
-            c => out.push(c),
-        }
-    }
-    out
 }
 
 #[cfg(test)]
@@ -1366,7 +1359,7 @@ mod tests {
         store_incremental_bytes(&bad_state, b"hello");
 
         assert_eq!(
-            super::escape_json_str("a\\b\"c\nd\re\tf\x00\x1fg"),
+            super::json_escape("a\\b\"c\nd\re\tf\x00\x1fg"),
             r#"a\\b\"c\nd\re\tf\u0000\u001fg"#
         );
 

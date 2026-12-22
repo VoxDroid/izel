@@ -169,7 +169,11 @@ forge url_host_offset(s: str) -> int {
     let ~host_start = auth_start
     let ~i = auth_start
     while i < auth_end {
-        given url_byte_at(s, i) == 64 {
+        let c = url_byte_at(s, i)
+        given c == 92 {
+            give -1
+        }
+        given c == 64 {
             host_start = i + 1
         }
         i += 1
@@ -182,6 +186,38 @@ forge url_host_offset(s: str) -> int {
 
 forge url_is_hex(c: int) -> bool {
     give (c >= 48 && c <= 57) || (c >= 65 && c <= 70) || (c >= 97 && c <= 102)
+}
+
+forge url_is_valid_ipv4_span(s: str, start: int, end: int) -> bool {
+    given start >= end {
+        give false
+    }
+    let ~i = start
+    let ~octets = 0
+    while i < end {
+        given octets >= 4 {
+            give false
+        }
+        let ~digits = 0
+        let ~val = 0
+        let first = url_byte_at(s, i)
+        while i < end && url_byte_at(s, i) >= 48 && url_byte_at(s, i) <= 57 {
+            val = val * 10 + (url_byte_at(s, i) - 48)
+            digits += 1
+            i += 1
+        }
+        given digits == 0 || digits > 3 || (digits > 1 && first == 48) || val > 255 {
+            give false
+        }
+        octets += 1
+        given i < end {
+            given url_byte_at(s, i) != 46 || i + 1 >= end {
+                give false
+            }
+            i += 1
+        }
+    }
+    give octets == 4
 }
 
 forge url_is_valid_ipv6_span(s: str, start: int, end: int) -> bool {
@@ -213,18 +249,28 @@ forge url_is_valid_ipv6_span(s: str, start: int, end: int) -> bool {
                 need_group = true
             }
         } else {
+            let group_start = i
             let ~hex_len = 0
             while i < end && url_is_hex(url_byte_at(s, i)) {
                 hex_len += 1
                 i += 1
             }
-            given hex_len == 0 || hex_len > 4 {
-                give false
-            }
-            groups += 1
-            need_group = false
-            given i < end && url_byte_at(s, i) != 58 {
-                give false
+            given i < end && url_byte_at(s, i) == 46 {
+                given !url_is_valid_ipv4_span(s, group_start, end) {
+                    give false
+                }
+                groups += 2
+                need_group = false
+                i = end
+            } else {
+                given hex_len == 0 || hex_len > 4 {
+                    give false
+                }
+                groups += 1
+                need_group = false
+                given i < end && url_byte_at(s, i) != 58 {
+                    give false
+                }
             }
         }
     }
@@ -264,7 +310,7 @@ forge url_host_len(s: str) -> int {
     let ~i = hs
     while i < auth_end && url_byte_at(s, i) != 58 {
         let c = url_byte_at(s, i)
-        given c <= 32 || c == 127 || c == 91 || c == 93 {
+        given c <= 32 || c == 127 || c == 91 || c == 92 || c == 93 {
             give -1
         }
         i += 1

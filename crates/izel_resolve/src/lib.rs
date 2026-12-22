@@ -400,11 +400,13 @@ impl Resolver {
                             continue;
                         }
                     }
+                    let was_tilde = local_saw_tilde;
+                    local_saw_tilde = false;
                     if let Some(name) = self.span_text(source, t.span) {
                         if name == "_" {
                             continue;
                         }
-                        if local_saw_tilde {
+                        if was_tilde {
                             if let Some(existing) = self.current_scope.resolve(name) {
                                 lock_write(&self.def_ids).insert(t.span, existing.def_id);
                                 continue;
@@ -417,6 +419,7 @@ impl Resolver {
                 }
                 SyntaxElement::Node(sub) => {
                     self.define_pattern_bindings(sub, source, local_saw_tilde);
+                    local_saw_tilde = false;
                 }
                 _ => {}
             }
@@ -1282,5 +1285,38 @@ mod v0292_resolve_tests {
         };
         r.define_pattern_bindings(&tilde_pat, tilde_src, false);
         assert_eq!(r.current_scope.resolve("p").unwrap().def_id, existing_p_id);
+
+        // Sibling after ~existing must get a fresh def_id, not reuse outer def_id
+        let sp = |lo: u32, hi: u32| {
+            Span::new(
+                izel_span::BytePos(lo),
+                izel_span::BytePos(hi),
+                izel_span::SourceId(0),
+            )
+        };
+        let outer_q_id = r.next_id();
+        r.current_scope
+            .define("q".to_string(), sp(0, 1), outer_q_id);
+        let sib_src = "{~p, q}";
+        let sib_pat = SyntaxNode {
+            kind: NodeKind::Pattern,
+            children: vec![
+                tok(TokenKind::OpenBrace, 0, 1),
+                tok(TokenKind::Tilde, 1, 2),
+                tok(TokenKind::Ident, 2, 3),
+                tok(TokenKind::Comma, 3, 4),
+                tok(TokenKind::Ident, 5, 6),
+                tok(TokenKind::CloseBrace, 6, 7),
+            ],
+        };
+        let child_scope = Arc::new(Scope::new(Some(r.current_scope.clone())));
+        r.current_scope = child_scope;
+        r.define_pattern_bindings(&sib_pat, sib_src, false);
+        assert_eq!(
+            r.def_ids.read().unwrap().get(&sp(2, 3)),
+            Some(&existing_p_id)
+        );
+        assert!(r.def_ids.read().unwrap().get(&sp(5, 6)).is_some());
+        assert_ne!(r.def_ids.read().unwrap().get(&sp(5, 6)), Some(&outer_q_id));
     }
 }

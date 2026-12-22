@@ -4,6 +4,14 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
+## [0.50.0] - 2026-12-22
+
+### Fixed
+- **Resolver & AST Lowering (`izel_resolve`, `izel_ast_lower`)**: Reset `local_saw_tilde` after consuming a single pinned ident or sub-pattern so sibling bindings like `(~existing, new_var)` do not inherit pin semantics; use `is_naming_ident` for simple identifier patterns and guard `~` pattern lowering against non-identifiers and compound tails.
+- **Borrow Checker & MIR Optimizer (`izel_borrow`, `izel_mir`)**: Propagate `Unary`, `Binary`, and reborrow (`Rvalue::Ref`) alias edges in `infer_borrow_regions`, report non-convergence when `compute_zone_and_ref_flow` hits `max_iters`, and guard `Licm::run_changed` with loop-exit dominance, zone-boundary exclusion, and `Neg`/`Shl`/`Shr` trap checks in `rvalue_may_trap`.
+- **Runtime & Standard Library (`izel_codegen`, `std/url.iz`)**: Release the per-listener mutex and avoid `EINTR` busy-spinning in timed `izel_net_tcp_accept`, retry `ErrorKind::Interrupted` in `izel_net_udp_recv`, reject backslashes in unbracketed hostnames in `url_host_len`, and support IPv4-mapped IPv6 literals (`[::ffff:127.0.0.1]`) in `url_is_valid_ipv6_span`.
+- **Package Manager, Driver, CI, Installers & Docs (`izel_pm`, `izel_driver`, `with_llvm_env.sh`, `install.sh`, `install.ps1`, `SECURITY.md`, `ROADMAP_TO_V1.md`)**: Share `is_bad_pkg_segment` (including `"."`) across version and Git dependencies, harden `project_cache_dir` and `audit_deps_recursive` with `symlink_metadata` and path-traversal checks, emit JSON lines for borrow-check errors under `--error-format json` while removing duplicate `escape_json_str`, pin LLVM `17.*` in `tools/ci/with_llvm_env.sh`, validate `IZEL_REPO` in both installers, and align `SECURITY.md` and `docs/ROADMAP_TO_V1.md`.
+
 ## [0.49.0] - 2026-12-22
 
 ### Fixed

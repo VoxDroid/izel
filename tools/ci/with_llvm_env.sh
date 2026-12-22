@@ -41,11 +41,14 @@ detect_llvm_prefix() {
         "/usr/lib64/llvm17"
     )
 
-    local candidate
+    local candidate ver
     for candidate in "${candidates[@]}"; do
         if [[ -n "${candidate}" && -x "${candidate}/bin/llvm-config" ]]; then
-            echo "${candidate}"
-            return 0
+            ver="$("${candidate}/bin/llvm-config" --version 2>/dev/null || true)"
+            if [[ "${ver}" == 17.* ]]; then
+                echo "${candidate}"
+                return 0
+            fi
         fi
     done
 
