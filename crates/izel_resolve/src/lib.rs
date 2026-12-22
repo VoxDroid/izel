@@ -357,6 +357,44 @@ impl Resolver {
         self.current_scope = parent;
     }
 
+    fn is_naming_ident(kind: TokenKind) -> bool {
+        matches!(
+            kind,
+            TokenKind::Ident
+                | TokenKind::SelfKw
+                | TokenKind::Next
+                | TokenKind::Loop
+                | TokenKind::Each
+                | TokenKind::While
+                | TokenKind::Break
+                | TokenKind::Give
+                | TokenKind::Type
+                | TokenKind::Forge
+                | TokenKind::Sole
+                | TokenKind::Pure
+                | TokenKind::Open
+                | TokenKind::Hidden
+                | TokenKind::Draw
+                | TokenKind::Seek
+                | TokenKind::Catch
+                | TokenKind::Flow
+                | TokenKind::Tide
+                | TokenKind::Zone
+                | TokenKind::Bridge
+                | TokenKind::Raw
+                | TokenKind::Echo
+                | TokenKind::Ward
+                | TokenKind::Scroll
+                | TokenKind::Dual
+                | TokenKind::Alias
+                | TokenKind::Pkg
+                | TokenKind::Comptime
+                | TokenKind::Static
+                | TokenKind::Extern
+                | TokenKind::Bind
+        )
+    }
+
     fn define_pattern_bindings(&mut self, node: &SyntaxNode, source: &str, saw_tilde: bool) {
         let has_struct_or_variant = node.children.iter().any(|c| {
             matches!(
@@ -381,7 +419,7 @@ impl Resolver {
                 SyntaxElement::Token(t) if t.kind == TokenKind::CloseBrace => {
                     brace_depth = brace_depth.saturating_sub(1);
                 }
-                SyntaxElement::Token(t) if t.kind == TokenKind::Ident => {
+                SyntaxElement::Token(t) if Self::is_naming_ident(t.kind) => {
                     if has_struct_or_variant && brace_depth == 0 {
                         continue;
                     }
@@ -397,6 +435,7 @@ impl Resolver {
                             next_non_trivia,
                             Some(SyntaxElement::Token(tok)) if tok.kind == TokenKind::Colon
                         ) {
+                            local_saw_tilde = false;
                             continue;
                         }
                     }
@@ -1318,5 +1357,47 @@ mod v0292_resolve_tests {
         );
         assert!(r.def_ids.read().unwrap().get(&sp(5, 6)).is_some());
         assert_ne!(r.def_ids.read().unwrap().get(&sp(5, 6)), Some(&outer_q_id));
+    }
+
+    #[test]
+    fn test_v0510_resolve_naming_ident_and_colon_tilde_reset() {
+        let mut r = Resolver::new(None);
+        let sp = |lo, hi| Span::new(izel_span::BytePos(lo), izel_span::BytePos(hi), SourceId(0));
+        let outer_y = r.next_id();
+        r.current_scope.define("y".to_string(), sp(0, 1), outer_y);
+        let src = "P { ~x: y, type: v, draw }";
+        let tok = |kind, lo, hi| {
+            SyntaxElement::Token(izel_lexer::Token {
+                kind,
+                span: sp(lo, hi),
+            })
+        };
+        let pat = SyntaxNode {
+            kind: NodeKind::Pattern,
+            children: vec![
+                tok(TokenKind::Ident, 0, 1),
+                tok(TokenKind::OpenBrace, 2, 3),
+                tok(TokenKind::Tilde, 4, 5),
+                tok(TokenKind::Ident, 5, 6),
+                tok(TokenKind::Colon, 6, 7),
+                tok(TokenKind::Ident, 8, 9),
+                tok(TokenKind::Comma, 9, 10),
+                tok(TokenKind::Type, 11, 15),
+                tok(TokenKind::Colon, 15, 16),
+                tok(TokenKind::Ident, 17, 18),
+                tok(TokenKind::Comma, 18, 19),
+                tok(TokenKind::Draw, 20, 24),
+                tok(TokenKind::CloseBrace, 25, 26),
+            ],
+        };
+        r.current_scope = Arc::new(Scope::new(Some(r.current_scope.clone())));
+        r.define_pattern_bindings(&pat, src, false);
+        let defs = r.def_ids.read().unwrap();
+        // `y` after `~x:` must be a fresh binding, NOT pinned to outer_y
+        assert!(defs.get(&sp(8, 9)).is_some());
+        assert_ne!(defs.get(&sp(8, 9)), Some(&outer_y));
+        // `v` after `type:` and shorthand `draw` must be bound
+        assert!(defs.get(&sp(17, 18)).is_some());
+        assert!(defs.get(&sp(20, 24)).is_some());
     }
 }

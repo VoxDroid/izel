@@ -1518,7 +1518,7 @@ fn audit_deps_recursive(
                     &g.canonical_source(),
                     &ver,
                 ) {
-                    if git_dir.join("Izel.toml").is_file() {
+                    if fs::symlink_metadata(git_dir.join("Izel.toml")).is_ok_and(|m| m.is_file()) {
                         if let Err(err) = audit_deps_recursive(
                             root,
                             &git_dir,
@@ -1549,8 +1549,18 @@ fn audit_deps_recursive(
                     ));
                     continue;
                 }
+                let mut cur = dir.to_path_buf();
+                let mut has_symlink_component = false;
+                for comp in Path::new(&rel).components() {
+                    cur.push(comp);
+                    if fs::symlink_metadata(&cur).is_ok_and(|m| m.file_type().is_symlink()) {
+                        has_symlink_component = true;
+                        break;
+                    }
+                }
                 let target = dir.join(&rel);
-                if fs::symlink_metadata(&target).is_ok_and(|m| m.is_dir())
+                if !has_symlink_component
+                    && fs::symlink_metadata(&target).is_ok_and(|m| m.is_dir())
                     && fs::symlink_metadata(target.join("Izel.toml")).is_ok_and(|m| m.is_file())
                 {
                     if let Err(err) = audit_deps_recursive(
@@ -4557,5 +4567,33 @@ exit 1
         assert!(err.contains("escapes project directory"), "got: {err}");
         assert!(err.contains("invalid transitive manifest"), "got: {err}");
         let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn test_v0510_audit_skips_symlink_intermediate_path_component() {
+        let dir =
+            std::env::temp_dir().join(format!("izel_pm_v0510_sym_mid_{}", std::process::id()));
+        let outside =
+            std::env::temp_dir().join(format!("izel_pm_v0510_outside_{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        let _ = fs::remove_dir_all(&outside);
+        fs::create_dir_all(outside.join("nested")).unwrap();
+        fs::write(outside.join("nested").join("Izel.toml"), "invalid [[\n").unwrap();
+        fs::create_dir_all(&dir).unwrap();
+        std::os::unix::fs::symlink(&outside, dir.join("linkdir")).unwrap();
+        fs::write(
+            dir.join("Izel.toml"),
+            "[package]\nname = \"demo\"\nversion = \"0.1.0\"\n[dependencies]\nesc = { path = \"linkdir/nested\" }\n",
+        )
+        .unwrap();
+        // Because `linkdir` is a symlink component, audit must NOT traverse into `outside/nested/Izel.toml`
+        let res = super::audit_izel_project(&dir);
+        assert!(
+            res.is_ok(),
+            "symlink intermediate dir should be skipped, got: {res:?}"
+        );
+        let _ = fs::remove_dir_all(&dir);
+        let _ = fs::remove_dir_all(&outside);
     }
 }

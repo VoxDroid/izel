@@ -539,7 +539,7 @@ impl Parser {
 
         children.extend(self.eat_trivia());
         // Handle Or patterns e.g. Pat | Pat
-        if matches!(self.current_kind(), TokenKind::Bar | TokenKind::Pipe) {
+        if self.current_kind() == TokenKind::Bar {
             let lhs = SyntaxNode::new(NodeKind::Pattern, children);
             let mut or_children = vec![SyntaxElement::Node(lhs)];
             or_children.push(SyntaxElement::Token(self.bump()));
@@ -1801,9 +1801,20 @@ draw std/io::*;
         let tuple_variant = parse_pattern_test("Some(x, y)");
         assert_eq!(tuple_variant.kind, NodeKind::Pattern);
 
-        // `|>` is lexed as `Pipe`, which is what `parse_pattern` currently checks.
+        let or_pattern = parse_pattern_test("left | right");
+        assert_eq!(or_pattern.kind, NodeKind::Pattern);
+        assert!(or_pattern
+            .children
+            .iter()
+            .any(|c| matches!(c, SyntaxElement::Token(t) if t.kind == TokenKind::Bar)));
+
+        // `|>` is the pipeline operator, not an Or-pattern separator.
         let pipe_pattern = parse_pattern_test("left |> right");
         assert_eq!(pipe_pattern.kind, NodeKind::Pattern);
+        assert!(!pipe_pattern
+            .children
+            .iter()
+            .any(|c| matches!(c, SyntaxElement::Token(t) if t.kind == TokenKind::Pipe)));
 
         let recovered_scroll = parse_test("scroll Events { ) }");
         assert_eq!(recovered_scroll.kind, NodeKind::ScrollDecl);

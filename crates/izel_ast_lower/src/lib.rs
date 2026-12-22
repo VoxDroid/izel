@@ -1106,6 +1106,8 @@ impl<'a> Lowerer<'a> {
                         let pat = self.lower_pattern(n);
                         if let Some((fname, _)) = pending_field.take() {
                             fields.push((fname, pat));
+                        } else if let ast::Pattern::Ident(ref name, true, _) = pat {
+                            fields.push((name.clone(), pat));
                         }
                     }
                     _ => {}
@@ -6408,5 +6410,52 @@ weave W Extra {}";
             Lowerer::new("~a(").lower_pattern(&bad_tilde_tail),
             ast::Pattern::Wildcard
         ));
+    }
+
+    #[test]
+    fn test_v0510_struct_pattern_shorthand_mut_and_non_ident() {
+        let src = "Point { ~x, y }";
+        let pat_node = parse_pattern_node(src);
+        let lowered_pat = Lowerer::new(src).lower_pattern(&pat_node);
+        match lowered_pat {
+            ast::Pattern::Struct { fields, .. } => {
+                assert_eq!(fields.len(), 2);
+                assert_eq!(fields[0].0, "x");
+                assert!(matches!(fields[0].1, ast::Pattern::Ident(ref n, true, _) if n == "x"));
+                assert_eq!(fields[1].0, "y");
+                assert!(matches!(fields[1].1, ast::Pattern::Ident(ref n, false, _) if n == "y"));
+            }
+            other => panic!("expected struct pattern, got {other:?}"),
+        }
+
+        // Exercise NodeKind::Pattern inside struct braces when pending_field is None and pat is not mut Ident
+        let sid = izel_span::SourceId(0);
+        let inner_wc = SyntaxNode {
+            kind: NodeKind::Pattern,
+            children: vec![SyntaxElement::Token(izel_lexer::Token {
+                kind: TokenKind::CloseParen,
+                span: Span::new(BytePos(8), BytePos(9), sid),
+            })],
+        };
+        let struct_pat = SyntaxNode {
+            kind: NodeKind::Pattern,
+            children: vec![
+                SyntaxElement::Token(izel_lexer::Token {
+                    kind: TokenKind::Ident,
+                    span: Span::new(BytePos(0), BytePos(5), sid),
+                }),
+                SyntaxElement::Token(izel_lexer::Token {
+                    kind: TokenKind::OpenBrace,
+                    span: Span::new(BytePos(6), BytePos(7), sid),
+                }),
+                SyntaxElement::Node(inner_wc),
+                SyntaxElement::Token(izel_lexer::Token {
+                    kind: TokenKind::CloseBrace,
+                    span: Span::new(BytePos(10), BytePos(11), sid),
+                }),
+            ],
+        };
+        let lowered = Lowerer::new("Point { ) }").lower_pattern(&struct_pat);
+        assert!(matches!(lowered, ast::Pattern::Struct { fields, .. } if fields.is_empty()));
     }
 }

@@ -19,6 +19,9 @@ anyhow = { workspace = true }
 [target.'cfg(not(windows))'.dependencies]
 inkwell = { workspace = true, features = ["target-all"] }
 
+[target.'cfg(unix)'.dependencies]
+libc = "0.2"
+
 [target.'cfg(windows)'.dependencies]
 inkwell = { workspace = true, features = ["target-x86"] }
 libc = "0.2"

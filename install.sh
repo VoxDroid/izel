@@ -2,12 +2,12 @@
 # Izel Programming Language one-line installer (Linux x86_64/aarch64, macOS aarch64)
 # Usage:
 #   curl -fsSL https://raw.githubusercontent.com/VoxDroid/izel/main/install.sh | bash
-#   curl -fsSL https://raw.githubusercontent.com/VoxDroid/izel/main/install.sh | bash -s -- --version v0.50.0
+#   curl -fsSL https://raw.githubusercontent.com/VoxDroid/izel/main/install.sh | bash -s -- --version v0.51.0
 
 set -euo pipefail
 
 REPO="${IZEL_REPO:-VoxDroid/izel}"
-if [[ ! "$REPO" =~ ^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$ ]]; then
+if [[ ! "$REPO" =~ ^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$ ]] || [[ "${REPO%%/*}" == "." || "${REPO%%/*}" == ".." || "${REPO#*/}" == "." || "${REPO#*/}" == ".." ]]; then
     echo "[error] invalid IZEL_REPO value '$REPO' (expected owner/repo)" >&2
     exit 2
 fi
@@ -99,7 +99,7 @@ if [[ -z "${INSTALL_DIR//[[:space:]]/}" ]]; then
 fi
 if [[ -n "$VERSION" && "$VERSION" != "latest" ]]; then
     if [[ ! "$VERSION" =~ ^[vV]?[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z-]+(\.[0-9A-Za-z-]+)*)?$ ]]; then
-        echo "[error] Invalid --version value: '${VERSION}'. Expected e.g. v0.50.0 or latest." >&2
+        echo "[error] Invalid --version value: '${VERSION}'. Expected e.g. v0.51.0 or latest." >&2
         exit 2
     fi
     VERSION="v${VERSION#[vV]}"

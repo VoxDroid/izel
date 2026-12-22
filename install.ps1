@@ -1,7 +1,7 @@
 # Izel Programming Language one-line installer for Windows (x86_64)
 # Usage:
 #   irm https://raw.githubusercontent.com/VoxDroid/izel/main/install.ps1 | iex
-#   .\install.ps1 -Version v0.50.0
+#   .\install.ps1 -Version v0.51.0
 
 param(
     [string]$Version = "",
@@ -14,13 +14,14 @@ if ([string]::IsNullOrWhiteSpace($InstallDir)) {
     throw "InstallDir cannot be empty or whitespace."
 }
 if ($Version -and $Version -notmatch '^(latest|[vV]?[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z-]+(\.[0-9A-Za-z-]+)*)?)$') {
-    throw "Invalid -Version value: '$Version'. Expected e.g. v0.50.0 or latest."
+    throw "Invalid -Version value: '$Version'. Expected e.g. v0.51.0 or latest."
 }
 if ($Version -and $Version -ne "latest") {
     $Version = "v" + ($Version -replace '^[vV]', '')
 }
 $Repo = if ($env:IZEL_REPO) { $env:IZEL_REPO } else { "VoxDroid/izel" }
-if ($Repo -notmatch '^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$') {
+$RepoParts = $Repo -split '/'
+if ($Repo -notmatch '^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$' -or $RepoParts[0] -in @('.', '..') -or $RepoParts[1] -in @('.', '..')) {
     throw "Invalid IZEL_REPO value: '$Repo'. Expected owner/repo."
 }
 $Target = "windows-x86_64"

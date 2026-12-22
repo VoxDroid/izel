@@ -658,6 +658,9 @@ fn main() -> Result<()> {
     );
 
     if has_borrow_errors {
+        if borrow_json_mode {
+            std::process::exit(1);
+        }
         anyhow::bail!("compilation aborted due to borrow check error(s)");
     }
 

@@ -273,7 +273,7 @@ fn run_git_cmd(
     }
 }
 
-fn is_bad_pkg_segment(s: &str) -> bool {
+pub(crate) fn is_bad_pkg_segment(s: &str) -> bool {
     s.is_empty()
         || s == "."
         || s.contains("..")
