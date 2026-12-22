@@ -89,6 +89,7 @@ jobs:
         run: |
           set -euo pipefail
           WORK="$(mktemp -d)"
+          trap 'rm -rf "${WORK}"' EXIT
           git clone --depth 1 --branch gh-pages "https://x-access-token:${GITHUB_TOKEN}@github.com/${GITHUB_REPOSITORY}.git" "${WORK}"
           mkdir -p "${WORK}/badges"
           cp target/coverage/coverage-badge.json "${WORK}/badges/coverage.json"

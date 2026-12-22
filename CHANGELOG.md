@@ -4,6 +4,17 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
+## [0.54.0] - 2026-12-22
+
+### Fixed
+- **AST Lowering & Parser (`izel_ast_lower`, `izel_parser`)**: Recursively collect all segments of nested `PathExpr` type paths (`a::b::c`), preserve qualified `Type::Path` generic arguments in `lower_type`, allow contextual naming keywords after `::` in `parse_path_or_turbofish`, and add `ensure_progress` guard to `parse_struct_literal_expr`.
+- **Name Resolution (`izel_resolve`)**: Reset `local_saw_tilde` on `(` / `)` boundaries in `define_pattern_bindings` so `~Some(x)` creates a fresh binding for `x`.
+- **Borrow Checker & MIR Optimizer (`izel_borrow`, `izel_mir`)**: Propagate borrow origin aliases through `Instruction::Call` arguments while excluding boolean comparison `BinOp`s from spurious alias propagation; conservatively mark negative-constant `/ -1` and `% -1` as trapping in `rvalue_may_trap`.
+- **Runtime (`izel_codegen`)**: Handle `set_nonblocking(true)` errors in `izel_net_tcp_listen`, guard non-Unix timed accepts with the listener mutex, and block `std::env::temp_dir()` itself in `is_safe_remove_dir_target`.
+- **Standard Library (`std/http.iz`)**: Reject `%3a`/`%5b`/`%5d` in decoded host validation, require a `\r\n` terminator for `SP`-separated status lines in `http_status_code`, reject non-ASCII (`>= 127`) and `#` in `http_has_invalid_path`, and bump `User-Agent` to `izel-http/0.54.0`.
+- **Package Manager (`izel_pm`)**: Escape special characters in `render_lockfile`, reject trailing garbage in `parse_quoted` and malformed quoted values in `parse_lockfile`, reject symlinked `cache_dir` roots in archive/cache/git-fetch paths, validate `fetch_package` with `is_bad_pkg_segment`, and handle `\"` escapes and single-quoted strings in manifest comment stripping.
+- **Driver, Docgen, CI & Docs**: Emit `"span"` in lint JSON and suppress blank lines / stdout status messages in raw/JSON `emit_output`, render `Float`/`Nil`/unary const-generic args in `izel_doc`, add `trap` temp cleanup in CI/release scripts plus `llvm-config-17`/`ld.lld-17` fallbacks in `check_system_deps.sh`, and sync `SECURITY.md` to `0.54.x`.
+
 ## [0.53.0] - 2026-12-22
 
 ### Fixed

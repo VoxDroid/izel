@@ -479,8 +479,9 @@ fn rvalue_may_trap(rv: &Rvalue, dest: Local, locals: &[crate::LocalData]) -> boo
     };
     let (width, min_val) = int_width_and_min(type_local, locals);
     match rv {
-        Rvalue::Binary(BinOp::Div | BinOp::Rem, _, Operand::Constant(Constant::Int(c))) => {
-            *c == 0 || (*c == -1 && min_val.is_some())
+        Rvalue::Binary(BinOp::Div | BinOp::Rem, lhs, Operand::Constant(Constant::Int(c))) => {
+            let lhs_neg_const = matches!(lhs, Operand::Constant(Constant::Int(v)) if *v < 0);
+            *c == 0 || (*c == -1 && (min_val.is_some() || lhs_neg_const))
         }
         Rvalue::Binary(BinOp::Div | BinOp::Rem, _, _) => true,
         Rvalue::Binary(BinOp::Shl | BinOp::Shr, _, Operand::Constant(Constant::Int(c))) => {
@@ -5513,4 +5514,25 @@ fn test_v0530_rvalue_may_trap_uses_rhs_local_type_when_lhs_const() {
         Operand::Copy(Local(1)),
     );
     assert!(rvalue_may_trap(&rv, Local(0), &locals));
+}
+
+#[cfg(test)]
+#[test]
+fn test_v0540_rvalue_may_trap_neg_const_div_neg_one() {
+    let locals = vec![crate::LocalData {
+        ty: izel_typeck::type_system::Type::Prim(izel_typeck::type_system::PrimType::U64),
+        name: "u".to_string(),
+    }];
+    let rv_neg = Rvalue::Binary(
+        BinOp::Div,
+        Operand::Constant(Constant::Int(-128)),
+        Operand::Constant(Constant::Int(-1)),
+    );
+    assert!(rvalue_may_trap(&rv_neg, Local(0), &locals));
+    let rv_pos = Rvalue::Binary(
+        BinOp::Div,
+        Operand::Constant(Constant::Int(128)),
+        Operand::Constant(Constant::Int(-1)),
+    );
+    assert!(!rvalue_may_trap(&rv_pos, Local(0), &locals));
 }

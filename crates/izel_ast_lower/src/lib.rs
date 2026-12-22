@@ -813,11 +813,12 @@ impl<'a> Lowerer<'a> {
             NodeKind::CallExpr | NodeKind::Ident | NodeKind::PathExpr | NodeKind::Type => {
                 // Check if it's Witness<P> desugared or similar
                 let mut name = String::new();
+                let mut path_segments = Vec::new();
                 let mut args = Vec::new();
 
                 for child in &node.children {
                     match child {
-                        SyntaxElement::Token(t) if t.kind == TokenKind::Ident => {
+                        SyntaxElement::Token(t) if self.is_naming_ident(t.kind) => {
                             name =
                                 self.source[t.span.lo.0 as usize..t.span.hi.0 as usize].to_string();
                         }
@@ -827,14 +828,16 @@ impl<'a> Lowerer<'a> {
                         SyntaxElement::Node(n)
                             if n.kind == NodeKind::Ident || n.kind == NodeKind::PathExpr =>
                         {
-                            // Recurse for nested structures
-                            let ty = self.lower_type(n);
-                            if let ast::Type::Prim(s) = ty {
-                                name = s;
-                            }
+                            self.collect_type_path_segments(n, &mut path_segments, &mut args);
                         }
                         _ => {}
                     }
+                }
+
+                if path_segments.len() == 1 {
+                    name = path_segments.pop().unwrap();
+                } else if path_segments.len() > 1 {
+                    return ast::Type::Path(path_segments, args);
                 }
 
                 if name == "Witness" && !args.is_empty() {
@@ -1140,20 +1143,32 @@ impl<'a> Lowerer<'a> {
         ast::Pattern::Wildcard
     }
 
-    fn lower_type_path(&self, node: &SyntaxNode) -> ast::Type {
-        let mut path = Vec::new();
-        let mut generic_args = Vec::new();
+    fn collect_type_path_segments(
+        &self,
+        node: &SyntaxNode,
+        path: &mut Vec<String>,
+        generic_args: &mut Vec<ast::GenericArg>,
+    ) {
         for child in &node.children {
             match child {
                 SyntaxElement::Token(t) if self.is_naming_ident(t.kind) => {
                     path.push(self.source[t.span.lo.0 as usize..t.span.hi.0 as usize].to_string());
                 }
                 SyntaxElement::Node(n) if n.kind == NodeKind::GenericArgs => {
-                    generic_args = self.lower_generic_args(n);
+                    *generic_args = self.lower_generic_args(n);
+                }
+                SyntaxElement::Node(n) => {
+                    self.collect_type_path_segments(n, path, generic_args);
                 }
                 _ => {}
             }
         }
+    }
+
+    fn lower_type_path(&self, node: &SyntaxNode) -> ast::Type {
+        let mut path = Vec::new();
+        let mut generic_args = Vec::new();
+        self.collect_type_path_segments(node, &mut path, &mut generic_args);
         ast::Type::Path(path, generic_args)
     }
 
@@ -6497,6 +6512,31 @@ weave W Extra {}";
         let cst = izel_parser::Parser::new(tokens, src_ty.to_string()).parse_source_file();
         let module = Lowerer::new(src_ty).lower_module(&cst);
         assert_eq!(module.items.len(), 1);
+
+        // v0.54.0: verify multi-segment qualified type paths + generic args + naming-keyword Prim
+        let q_src = "forge q(a: m::flow::next<int>, b: flow, c: Witness) -> int { give 0 }";
+        let mut qlex = izel_lexer::Lexer::new(q_src, izel_span::SourceId(0));
+        let mut qtoks = Vec::new();
+        loop {
+            let t = qlex.next_token();
+            let done = t.kind == izel_lexer::TokenKind::Eof;
+            qtoks.push(t);
+            if done {
+                break;
+            }
+        }
+        let qcst = izel_parser::Parser::new(qtoks, q_src.to_string()).parse_source_file();
+        let qmod = Lowerer::new(q_src).lower_module(&qcst);
+        if let ast::Item::Forge(f) = &qmod.items[0] {
+            assert!(matches!(
+                &f.params[0].ty,
+                ast::Type::Path(segs, args)
+                    if segs == &["m", "flow", "next"] && args.len() == 1
+            ));
+            assert!(matches!(&f.params[1].ty, ast::Type::Prim(s) if s == "flow"));
+        } else {
+            panic!("expected Forge");
+        }
 
         // Cover SelfKw expression lowering in unit-test instantiation
         let self_src = "impl Foo { forge me(self) -> Foo { self } }";

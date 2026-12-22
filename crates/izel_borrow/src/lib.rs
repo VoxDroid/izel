@@ -119,9 +119,19 @@ impl BorrowChecker {
                     live_aliases.remove(dst);
                 }
             }
-            Instruction::Assign(dst, Rvalue::Binary(_, lhs, rhs)) => {
-                if Self::operand_uses_any(lhs, live_aliases)
-                    || Self::operand_uses_any(rhs, live_aliases)
+            Instruction::Assign(dst, Rvalue::Binary(op, lhs, rhs)) => {
+                let is_cmp = matches!(
+                    op,
+                    izel_mir::BinOp::Eq
+                        | izel_mir::BinOp::Ne
+                        | izel_mir::BinOp::Lt
+                        | izel_mir::BinOp::Le
+                        | izel_mir::BinOp::Gt
+                        | izel_mir::BinOp::Ge
+                );
+                if !is_cmp
+                    && (Self::operand_uses_any(lhs, live_aliases)
+                        || Self::operand_uses_any(rhs, live_aliases))
                 {
                     live_aliases.insert(*dst);
                 } else {
@@ -135,7 +145,14 @@ impl BorrowChecker {
                     live_aliases.remove(dst);
                 }
             }
-            Instruction::Assign(dst, _) | Instruction::Call(Some(dst), _, _) => {
+            Instruction::Call(Some(dst), _, args) => {
+                if args.iter().any(|a| Self::operand_uses_any(a, live_aliases)) {
+                    live_aliases.insert(*dst);
+                } else {
+                    live_aliases.remove(dst);
+                }
+            }
+            Instruction::Assign(dst, _) => {
                 live_aliases.remove(dst);
             }
             Instruction::StorageDead(local) => {
@@ -165,7 +182,17 @@ impl BorrowChecker {
                     ) => {
                         copy_edges.entry(*src).or_default().push(*dst);
                     }
-                    Instruction::Assign(dst, Rvalue::Binary(_, lhs, rhs)) => {
+                    Instruction::Assign(dst, Rvalue::Binary(op, lhs, rhs))
+                        if !matches!(
+                            op,
+                            izel_mir::BinOp::Eq
+                                | izel_mir::BinOp::Ne
+                                | izel_mir::BinOp::Lt
+                                | izel_mir::BinOp::Le
+                                | izel_mir::BinOp::Gt
+                                | izel_mir::BinOp::Ge
+                        ) =>
+                    {
                         for op in [lhs, rhs] {
                             if let Operand::Copy(src) | Operand::Move(src) = op {
                                 copy_edges.entry(*src).or_default().push(*dst);
@@ -175,6 +202,13 @@ impl BorrowChecker {
                     Instruction::Phi(dst, incoming) => {
                         for (_, src) in incoming {
                             copy_edges.entry(*src).or_default().push(*dst);
+                        }
+                    }
+                    Instruction::Call(Some(dst), _, args) => {
+                        for arg in args {
+                            if let Operand::Copy(src) | Operand::Move(src) = arg {
+                                copy_edges.entry(*src).or_default().push(*dst);
+                            }
                         }
                     }
                     _ => {}
@@ -3567,5 +3601,71 @@ mod tests {
             &mut aliases,
         );
         assert!(!aliases.contains(&Local(2)));
+    }
+
+    #[test]
+    fn test_v0540_call_alias_and_cmp_non_alias() {
+        let mut live = FxHashSet::default();
+        live.insert(Local(1));
+        BorrowChecker::update_origin_aliases(
+            &Instruction::Call(
+                Some(Local(2)),
+                "id".to_string(),
+                vec![Operand::Copy(Local(1))],
+            ),
+            &mut live,
+        );
+        assert!(live.contains(&Local(2)));
+        BorrowChecker::update_origin_aliases(
+            &Instruction::Call(
+                Some(Local(2)),
+                "other".to_string(),
+                vec![Operand::Copy(Local(9))],
+            ),
+            &mut live,
+        );
+        assert!(!live.contains(&Local(2)));
+        BorrowChecker::update_origin_aliases(
+            &Instruction::Assign(
+                Local(3),
+                Rvalue::Binary(
+                    izel_mir::BinOp::Eq,
+                    Operand::Copy(Local(1)),
+                    Operand::Copy(Local(9)),
+                ),
+            ),
+            &mut live,
+        );
+        assert!(!live.contains(&Local(3)));
+        let mut body = MirBody::new();
+        for i in 0..5 {
+            body.locals.push(izel_mir::LocalData {
+                ty: izel_typeck::type_system::Type::Prim(izel_typeck::type_system::PrimType::I32),
+                name: format!("l{}", i),
+            });
+        }
+        let bb0 = body.entry;
+        body.blocks[bb0]
+            .instructions
+            .push(Instruction::Assign(Local(1), Rvalue::Ref(Local(0), false)));
+        body.blocks[bb0].instructions.push(Instruction::Call(
+            Some(Local(2)),
+            "id".to_string(),
+            vec![
+                Operand::Copy(Local(1)),
+                Operand::Constant(izel_mir::Constant::Int(0)),
+            ],
+        ));
+        body.blocks[bb0].instructions.push(Instruction::Assign(
+            Local(3),
+            Rvalue::Binary(
+                izel_mir::BinOp::Eq,
+                Operand::Copy(Local(1)),
+                Operand::Copy(Local(0)),
+            ),
+        ));
+        body.blocks[bb0].terminator = Some(izel_mir::Terminator::Return(None));
+        let mut bc = BorrowChecker::new();
+        let _ = bc.check(&body);
     }
 }

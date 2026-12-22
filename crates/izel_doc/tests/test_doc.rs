@@ -390,10 +390,31 @@ fn test_v0530_const_generic_arg_formatting() {
             ast::GenericArg::Expr(ast::Expr::Literal(ast::Literal::Str("row".into()))),
             ast::GenericArg::Expr(ast::Expr::Ident("N".into(), dummy_span())),
             ast::GenericArg::Expr(ast::Expr::Literal(ast::Literal::Nil)),
+            ast::GenericArg::Expr(ast::Expr::Unary(
+                ast::UnaryOp::BitNot,
+                Box::new(ast::Expr::Literal(ast::Literal::Int(1))),
+            )),
         ],
     );
     assert_eq!(
         izel_doc::format_type(&ty),
-        r#"Matrix<f64, 4, true, "row", N, _>"#
+        r#"Matrix<f64, 4, true, "row", N, nil, _>"#
     );
+
+    let ty2 = ast::Type::Path(
+        vec!["M".to_string()],
+        vec![
+            ast::GenericArg::Expr(ast::Expr::Literal(ast::Literal::Float(1.5))),
+            ast::GenericArg::Expr(ast::Expr::Literal(ast::Literal::Nil)),
+            ast::GenericArg::Expr(ast::Expr::Unary(
+                ast::UnaryOp::Neg,
+                Box::new(ast::Expr::Literal(ast::Literal::Int(3))),
+            )),
+            ast::GenericArg::Expr(ast::Expr::Unary(
+                ast::UnaryOp::Not,
+                Box::new(ast::Expr::Literal(ast::Literal::Bool(true))),
+            )),
+        ],
+    );
+    assert_eq!(izel_doc::format_type(&ty2), "M<1.5, nil, -3, !true>");
 }

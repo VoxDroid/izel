@@ -1347,3 +1347,39 @@ fn test_v0530_emit_lint_json_is_pure_json_without_banners() {
     );
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn test_v0540_emit_lint_json_quiet_output_and_clean_file() {
+    let dir = std::env::temp_dir().join(format!("izel_v0540_lint_clean_{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let src = dir.join("clean.iz");
+    std::fs::write(&src, "forge main() -> int { give 0 }\n").unwrap();
+    let out_file = dir.join("lint.json");
+
+    let out_stdout = std::process::Command::new(env!("CARGO_BIN_EXE_izelc"))
+        .arg(&src)
+        .arg("--emit")
+        .arg("lint")
+        .arg("--error-format")
+        .arg("json")
+        .output()
+        .expect("izelc should run");
+    assert!(out_stdout.status.success());
+    assert!(String::from_utf8_lossy(&out_stdout.stdout).is_empty());
+
+    let out_to_file = std::process::Command::new(env!("CARGO_BIN_EXE_izelc"))
+        .arg(&src)
+        .arg("--emit")
+        .arg("lint")
+        .arg("--error-format")
+        .arg("json")
+        .arg("-o")
+        .arg(&out_file)
+        .output()
+        .expect("izelc should run");
+    assert!(out_to_file.status.success());
+    assert!(String::from_utf8_lossy(&out_to_file.stdout).is_empty());
+    assert!(std::fs::read_to_string(&out_file).unwrap().is_empty());
+    let _ = std::fs::remove_dir_all(&dir);
+}

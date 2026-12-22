@@ -232,6 +232,10 @@ fn is_safe_remove_dir_target(p: &str) -> bool {
         if std::env::current_dir()
             .ok()
             .is_some_and(|cwd| cwd.starts_with(&canon))
+            || temp_dir
+                .canonicalize()
+                .ok()
+                .is_some_and(|td| td.starts_with(&canon))
         {
             return false;
         }
@@ -407,7 +411,16 @@ pub extern "C" fn izel_net_tcp_listen(addr: *const c_char) -> i32 {
     match TcpListener::bind(&addr_str) {
         Ok(listener) => {
             #[cfg(unix)]
-            let _ = listener.set_nonblocking(true);
+            {
+                let nb_res = match maybe_forced_sys_err(9) {
+                    Some(err) => Err(err),
+                    None => listener.set_nonblocking(true),
+                };
+                if nb_res.is_err() {
+                    set_io_last_status(-1);
+                    return -1;
+                }
+            }
             let mut reg = lock_net();
             {
                 let r = &mut *reg;
@@ -569,6 +582,9 @@ pub extern "C" fn izel_net_tcp_accept(handle: i32, timeout_ms: i32) -> i32 {
     };
     #[cfg(not(unix))]
     let accepted = if ms > 0 {
+        let _guard = listener_arc
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         cloned.and_then(|l| {
             let _ = l.set_nonblocking(true);
             let deadline = Instant::now() + Duration::from_millis(ms);
@@ -2802,5 +2818,20 @@ mod v0292_sys_runtime_tests {
         assert_eq!(remaining_poll_ms(Duration::ZERO), None);
         assert_eq!(remaining_poll_ms(Duration::from_micros(100)), Some(1));
         assert_eq!(remaining_poll_ms(Duration::from_millis(25)), Some(25));
+    }
+
+    #[test]
+    fn test_v0540_temp_dir_blocked_and_listen_nonblocking_err() {
+        let td = std::env::temp_dir();
+        assert!(!is_safe_remove_dir_target(&td.to_string_lossy()));
+
+        #[cfg(unix)]
+        {
+            let host = CString::new("127.0.0.1:0").unwrap();
+            FORCE_SYS_RT_FAIL.with(|c| c.set(9));
+            let h = izel_net_tcp_listen(host.as_ptr());
+            assert_eq!(h, -1);
+            assert_eq!(crate::izel_io_last_status(), -1);
+        }
     }
 }

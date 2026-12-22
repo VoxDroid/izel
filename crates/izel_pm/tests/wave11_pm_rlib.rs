@@ -50,4 +50,37 @@ fn wave11_pm_rlib_manifest_and_resolve_splits() {
         true
     )
     .is_err());
+
+    let reg = izel_pm::RegistryConfig::default();
+    assert!(izel_pm::resolve::fetch_package("../evil", "1.0.0", &reg).is_err());
+    assert!(izel_pm::resolve::fetch_package("ok", "1..0/bad", &reg).is_err());
+
+    #[cfg(unix)]
+    {
+        let base = std::env::temp_dir().join(format!("izel_v0540_pm_sym_{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&base);
+        let real = base.join("real");
+        let sym = base.join("sym");
+        std::fs::create_dir_all(&real).unwrap();
+        std::fs::write(real.join("foo-1.0.0.izpkg"), b"x").unwrap();
+        std::os::unix::fs::symlink(&real, &sym).unwrap();
+        let mut m =
+            parse_manifest("[package]\nname = \"a\\\"'#b\"\nversion = '1.0\\\"#0' # c\n").unwrap();
+        m.dependencies.insert(
+            "foo".to_string(),
+            izel_pm::Dependency::Version("1.0.0".to_string()),
+        );
+        assert!(
+            izel_pm::resolve::resolve_with_cache(&m.dependencies, &m.registry, &sym, true).is_err()
+        );
+
+        let spec = izel_pm::manifest::GitDepSpec {
+            url: "https://example.com/repo.git".to_string(),
+            branch: None,
+            tag: None,
+            rev: None,
+        };
+        assert!(izel_pm::resolve::fetch_git_dependency("foo", &spec, &sym, true).is_err());
+        let _ = std::fs::remove_dir_all(&base);
+    }
 }
