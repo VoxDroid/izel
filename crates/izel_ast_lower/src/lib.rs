@@ -939,10 +939,13 @@ impl<'a> Lowerer<'a> {
             match t.kind {
                 TokenKind::Tilde => {
                     if let Some(SyntaxElement::Token(t2)) = children_iter.next() {
-                        let name =
-                            self.source[t2.span.lo.0 as usize..t2.span.hi.0 as usize].to_string();
-                        return ast::Pattern::Ident(name, true, t2.span);
+                        if self.is_naming_ident(t2.kind) && children_iter.next().is_none() {
+                            let name = self.source[t2.span.lo.0 as usize..t2.span.hi.0 as usize]
+                                .to_string();
+                            return ast::Pattern::Ident(name, true, t2.span);
+                        }
                     }
+                    return ast::Pattern::Wildcard;
                 }
                 TokenKind::Int { .. }
                 | TokenKind::Str { .. }
@@ -1022,7 +1025,7 @@ impl<'a> Lowerer<'a> {
                     }
                     return ast::Pattern::Slice(slice_pats);
                 }
-                TokenKind::Ident => {
+                kind if self.is_naming_ident(kind) => {
                     let ident_span = t.span;
                     if !is_variant && !is_variant_or_struct && !has_double_colon {
                         let name = self.source[ident_span.lo.0 as usize..ident_span.hi.0 as usize]
@@ -6353,5 +6356,57 @@ weave W Extra {}";
         assert_eq!(fields.len(), 2);
         assert_eq!(fields[0].0, "type");
         assert_eq!(fields[1].0, "zone");
+
+        // Contextual keyword simple pattern lowers to Ident, not Wildcard
+        let pat_simple_kw = Lowerer::new("type").lower_pattern(&parse_pattern_node("type"));
+        assert!(
+            matches!(pat_simple_kw, ast::Pattern::Ident(ref n, false, _) if n == "type"),
+            "expected Ident(type), got: {pat_simple_kw:?}"
+        );
+
+        let sid = izel_span::SourceId(0);
+        // Malformed ~ patterns (non-ident or compound tail) must not become pinned Ident
+        let bad_tilde_lit = SyntaxNode {
+            kind: NodeKind::Pattern,
+            children: vec![
+                SyntaxElement::Token(izel_lexer::Token {
+                    kind: TokenKind::Tilde,
+                    span: Span::new(BytePos(0), BytePos(1), sid),
+                }),
+                SyntaxElement::Token(izel_lexer::Token {
+                    kind: TokenKind::Int {
+                        base: izel_lexer::Base::Decimal,
+                        empty_int: false,
+                    },
+                    span: Span::new(BytePos(1), BytePos(2), sid),
+                }),
+            ],
+        };
+        assert!(matches!(
+            Lowerer::new("~1").lower_pattern(&bad_tilde_lit),
+            ast::Pattern::Wildcard
+        ));
+
+        let bad_tilde_tail = SyntaxNode {
+            kind: NodeKind::Pattern,
+            children: vec![
+                SyntaxElement::Token(izel_lexer::Token {
+                    kind: TokenKind::Tilde,
+                    span: Span::new(BytePos(0), BytePos(1), sid),
+                }),
+                SyntaxElement::Token(izel_lexer::Token {
+                    kind: TokenKind::Ident,
+                    span: Span::new(BytePos(1), BytePos(2), sid),
+                }),
+                SyntaxElement::Token(izel_lexer::Token {
+                    kind: TokenKind::OpenParen,
+                    span: Span::new(BytePos(2), BytePos(3), sid),
+                }),
+            ],
+        };
+        assert!(matches!(
+            Lowerer::new("~a(").lower_pattern(&bad_tilde_tail),
+            ast::Pattern::Wildcard
+        ));
     }
 }

@@ -1510,6 +1510,9 @@ forge main() -> int {
         give 1
     }
     given url_host_len("http://[2001:db8:0:0:0:0:0:1]:443/") != 22 || url_port("http://example.com:0/") != -1 || url_port("http://example.com:0080/") != -1 {
+        give 26
+    }
+    given url_host_len("http://evil.com\\@good.com/") != -1 || url_host_len("http://[::ffff:127.0.0.1]:8080/ok") != 18 || url_host_len("http://[::ffff:999.0.0.1]/") != -1 || url_host_len("http://[::ffff:01.0.0.1]/") != -1 {
         println("FAIL_URL_V6_FULL_OR_PORT")
         give 1
     }
@@ -2407,5 +2410,27 @@ forge main() -> int {
         "v036 runtime test failed: stdout={} stderr={}",
         String::from_utf8_lossy(&out.stdout),
         String::from_utf8_lossy(&out.stderr)
+    );
+}
+
+#[test]
+fn test_v0500_driver_borrow_error_json_format() {
+    let tmp =
+        std::env::temp_dir().join(format!("izel_v0500_borrow_json_{}.iz", std::process::id()));
+    std::fs::write(
+        &tmp,
+        "forge main() -> int {\n    let ~x = 1\n    let r = &x\n    x = 2\n    let _ = r\n    give x\n}\n",
+    )
+    .unwrap();
+    let out = std::process::Command::new(env!("CARGO_BIN_EXE_izelc"))
+        .args(["--error-format", "json", tmp.to_str().unwrap()])
+        .output()
+        .unwrap();
+    let _ = std::fs::remove_file(&tmp);
+    assert!(!out.status.success(), "expected borrow error exit");
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(
+        stderr.contains(r#""severity":"error","code":"E0300""#),
+        "expected JSON borrow diagnostic, got: {stderr}"
     );
 }

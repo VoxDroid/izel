@@ -123,15 +123,7 @@ pub fn resolve_with_cache(
     for name in names {
         match &deps[name] {
             Dependency::Version(version) => {
-                let bad_seg = |s: &str| {
-                    s.is_empty()
-                        || s == "."
-                        || s.contains("..")
-                        || s.contains('/')
-                        || s.contains('\\')
-                        || s.chars().any(|c| c.is_control())
-                };
-                if bad_seg(name) || bad_seg(version) {
+                if is_bad_pkg_segment(name) || is_bad_pkg_segment(version) {
                     return Err(format!(
                         "Invalid package identifier or version for cache lookup: {}@{}",
                         name, version
@@ -281,20 +273,22 @@ fn run_git_cmd(
     }
 }
 
+fn is_bad_pkg_segment(s: &str) -> bool {
+    s.is_empty()
+        || s == "."
+        || s.contains("..")
+        || s.contains('/')
+        || s.contains('\\')
+        || s.chars().any(|c| c.is_control())
+}
+
 pub fn fetch_git_dependency(
     name: &str,
     spec: &GitDepSpec,
     cache_dir: &Path,
     offline: bool,
 ) -> Result<PathBuf, String> {
-    let bad_seg = |s: &str| {
-        s.is_empty()
-            || s.contains("..")
-            || s.contains('/')
-            || s.contains('\\')
-            || s.chars().any(|c| c.is_control())
-    };
-    if bad_seg(name) {
+    if is_bad_pkg_segment(name) {
         return Err(format!("Invalid git dependency package name: '{}'", name));
     }
     validate_git_url(&spec.url)?;
@@ -969,6 +963,7 @@ mod tests {
         let partial_dir = super::git_cache_checkout_dir(&tmp, "partial", &git_spec);
         std::fs::create_dir_all(&partial_dir).unwrap();
         assert!(super::fetch_git_dependency("partial", &git_spec, &tmp, true).is_err());
+        assert!(super::fetch_git_dependency(".", &git_spec, &tmp, true).is_err());
 
         let _ = std::fs::remove_dir_all(&tmp);
     }

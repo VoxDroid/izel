@@ -476,3 +476,74 @@ fn v039_rlib_expr_span_lo_all_variants() {
     let mir = lowerer.lower_forge(&forge);
     assert!(!mir.instr_spans.is_empty());
 }
+
+#[test]
+fn v0500_rlib_licm_outer_uses_phi_assert_and_other() {
+    use izel_mir::optim::Licm;
+    use izel_mir::{
+        BasicBlock, BinOp, Constant, ControlFlow, Instruction, Local, MirBody, Operand, Rvalue,
+        Terminator,
+    };
+
+    let mut body = MirBody::new();
+    body.arg_count = 1;
+    let pre = body.entry;
+    let header = body.blocks.add_node(BasicBlock {
+        instructions: vec![
+            Instruction::Assign(Local(2), Rvalue::Ref(Local(3), true)),
+            Instruction::Assign(
+                Local(3),
+                Rvalue::Binary(
+                    BinOp::Add,
+                    Operand::Copy(Local(0)),
+                    Operand::Constant(Constant::Int(1)),
+                ),
+            ),
+            Instruction::Assign(
+                Local(4),
+                Rvalue::Binary(
+                    BinOp::Shl,
+                    Operand::Copy(Local(0)),
+                    Operand::Constant(Constant::Int(-1)),
+                ),
+            ),
+        ],
+        terminator: None,
+    });
+    let cond_blk = body.blocks.add_node(BasicBlock {
+        instructions: vec![Instruction::Assign(
+            Local(1),
+            Rvalue::Binary(
+                BinOp::Add,
+                Operand::Copy(Local(0)),
+                Operand::Constant(Constant::Int(7)),
+            ),
+        )],
+        terminator: None,
+    });
+    let exit = body.blocks.add_node(BasicBlock {
+        instructions: vec![
+            Instruction::Phi(Local(9), vec![(header, Local(1))]),
+            Instruction::Assert(Operand::Copy(Local(9)), "check".to_string()),
+            Instruction::StorageLive(Local(9)),
+        ],
+        terminator: Some(Terminator::Return(Some(Operand::Copy(Local(1))))),
+    });
+    body.blocks[pre].terminator = Some(Terminator::Goto(header));
+    body.blocks[header].terminator = Some(Terminator::SwitchInt(
+        Operand::Copy(Local(0)),
+        vec![(1, cond_blk)],
+        exit,
+    ));
+    body.blocks[cond_blk].terminator = Some(Terminator::Goto(header));
+    body.blocks
+        .add_edge(pre, header, ControlFlow::Unconditional);
+    body.blocks
+        .add_edge(header, cond_blk, ControlFlow::Conditional(true));
+    body.blocks
+        .add_edge(header, exit, ControlFlow::Conditional(false));
+    body.blocks
+        .add_edge(cond_blk, header, ControlFlow::Unconditional);
+    Licm::run(&mut body);
+    assert!(body.blocks[pre].instructions.is_empty());
+}

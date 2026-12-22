@@ -32,7 +32,7 @@ fn take_forced_sys_err(code: u8) -> Option<std::io::Error> {
     if cur == code {
         FORCE_SYS_RT_FAIL.with(|c| c.set(0));
         Some(std::io::Error::other("forced sys_runtime test error"))
-    } else if code == 2 && cur == 4 {
+    } else if (code == 2 || code == 5) && cur == 4 {
         FORCE_SYS_RT_FAIL.with(|c| c.set(0));
         Some(std::io::Error::new(
             std::io::ErrorKind::Interrupted,
@@ -448,42 +448,41 @@ pub extern "C" fn izel_net_tcp_accept(handle: i32, timeout_ms: i32) -> i32 {
         .unwrap_or_else(std::sync::PoisonError::into_inner);
 
     let ms = clamp_timeout_ms(timeout_ms);
+    let cloned = listener.try_clone();
+    drop(listener);
     let accepted = if ms > 0 {
-        let _ = listener.set_nonblocking(true);
-        let deadline = Instant::now() + Duration::from_millis(ms);
-        let res = loop {
-            #[cfg(test)]
-            let accept_res = match take_forced_sys_err(2) {
-                Some(err) => Err(err),
-                None => listener.accept(),
-            };
-            #[cfg(not(test))]
-            let accept_res = listener.accept();
-            match accept_res {
-                Ok((stream, _)) => break Ok(stream),
-                Err(err)
-                    if err.kind() == std::io::ErrorKind::WouldBlock
-                        || err.kind() == std::io::ErrorKind::Interrupted =>
-                {
-                    if Instant::now() >= deadline {
-                        break Err(std::io::Error::new(
-                            std::io::ErrorKind::TimedOut,
-                            "tcp accept timed out",
-                        ));
-                    }
-                    if err.kind() == std::io::ErrorKind::WouldBlock {
+        cloned.and_then(|l| {
+            let _ = l.set_nonblocking(true);
+            let deadline = Instant::now() + Duration::from_millis(ms);
+            let res = loop {
+                #[cfg(test)]
+                let accept_res = match take_forced_sys_err(2) {
+                    Some(err) => Err(err),
+                    None => l.accept(),
+                };
+                #[cfg(not(test))]
+                let accept_res = l.accept();
+                match accept_res {
+                    Ok((stream, _)) => break Ok(stream),
+                    Err(err)
+                        if err.kind() == std::io::ErrorKind::WouldBlock
+                            || err.kind() == std::io::ErrorKind::Interrupted =>
+                    {
+                        if Instant::now() >= deadline {
+                            break Err(std::io::Error::new(
+                                std::io::ErrorKind::TimedOut,
+                                "tcp accept timed out",
+                            ));
+                        }
                         std::thread::sleep(Duration::from_millis(2));
                     }
+                    Err(err) => break Err(err),
                 }
-                Err(err) => break Err(err),
-            }
-        };
-        let _ = listener.set_nonblocking(false);
-        drop(listener);
-        res
+            };
+            let _ = l.set_nonblocking(false);
+            res
+        })
     } else {
-        let cloned = listener.try_clone();
-        drop(listener);
         cloned.and_then(|l| l.accept().map(|(s, _)| s))
     };
     match accepted {
@@ -966,7 +965,20 @@ pub extern "C" fn izel_net_udp_recv(handle: i32, max_bytes: i32, timeout_ms: i32
     });
     let cap = (max_bytes as usize).min(MAX_IO_BYTES);
     let mut buf = vec![0u8; cap];
-    match sock.recv(&mut buf) {
+    let recv_res = loop {
+        #[cfg(test)]
+        let r = match take_forced_sys_err(5) {
+            Some(err) => Err(err),
+            None => sock.recv(&mut buf),
+        };
+        #[cfg(not(test))]
+        let r = sock.recv(&mut buf);
+        match r {
+            Err(err) if err.kind() == std::io::ErrorKind::Interrupted => continue,
+            other => break other,
+        }
+    };
+    match recv_res {
         Ok(n) => {
             set_io_last_status(0);
             let s = String::from_utf8_lossy(&buf[..n]);
@@ -2501,5 +2513,26 @@ mod v0292_sys_runtime_tests {
         drop(client);
         assert_eq!(izel_net_tcp_close(accepted), 0);
         assert_eq!(izel_net_tcp_close(listener), 0);
+
+        // 3. UDP recv retries ErrorKind::Interrupted cleanly
+        let udp_addr = std::ffi::CString::new("127.0.0.1:0").unwrap();
+        let udp_h = izel_net_udp_bind(udp_addr.as_ptr());
+        assert!(udp_h > 0);
+        let udp_port = izel_net_udp_local_port(udp_h);
+        assert!(udp_port > 0);
+        let sender = std::net::UdpSocket::bind("127.0.0.1:0").unwrap();
+        sender
+            .send_to(b"hi", ("127.0.0.1", udp_port as u16))
+            .unwrap();
+        FORCE_SYS_RT_FAIL.with(|c| c.set(4));
+        let got_ptr = izel_net_udp_recv(udp_h, 64, 500);
+        let got = unsafe {
+            std::ffi::CStr::from_ptr(got_ptr)
+                .to_string_lossy()
+                .into_owned()
+        };
+        unsafe { drop(std::ffi::CString::from_raw(got_ptr)) };
+        assert_eq!(got, "hi");
+        assert_eq!(izel_net_udp_close(udp_h), 0);
     }
 }

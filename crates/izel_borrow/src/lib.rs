@@ -118,9 +118,18 @@ impl BorrowChecker {
                 match instr {
                     Instruction::Assign(
                         dst,
-                        Rvalue::Use(Operand::Copy(src) | Operand::Move(src)),
+                        Rvalue::Use(Operand::Copy(src) | Operand::Move(src))
+                        | Rvalue::Unary(_, Operand::Copy(src) | Operand::Move(src))
+                        | Rvalue::Ref(src, _),
                     ) => {
                         copy_edges.entry(*src).or_default().push(*dst);
+                    }
+                    Instruction::Assign(dst, Rvalue::Binary(_, lhs, rhs)) => {
+                        for op in [lhs, rhs] {
+                            if let Operand::Copy(src) | Operand::Move(src) = op {
+                                copy_edges.entry(*src).or_default().push(*dst);
+                            }
+                        }
                     }
                     Instruction::Phi(dst, incoming) => {
                         for (_, src) in incoming {
@@ -510,6 +519,7 @@ impl BorrowChecker {
         FxHashMap<izel_mir::BlockId, Vec<String>>,
         FxHashMap<izel_mir::BlockId, FxHashMap<(String, usize), FxHashSet<Local>>>,
         FxHashMap<izel_mir::BlockId, FxHashMap<Local, FxHashSet<Local>>>,
+        bool,
     ) {
         let mut block_zones_out: FxHashMap<izel_mir::BlockId, Vec<String>> = FxHashMap::default();
         let mut block_zone_allocs_out: FxHashMap<
@@ -613,14 +623,21 @@ impl BorrowChecker {
             block_zones_out,
             block_zone_allocs_out,
             block_ref_sources_out,
+            !changed,
         )
     }
 
     fn check_all(&mut self, mir: &MirBody, active_borrows: &FxHashMap<Local, Vec<ActiveBorrow>>) {
         let order = Self::reachable_blocks(mir);
         let (init_in, init_out) = self.compute_definite_init(mir, &order);
-        let (block_zones_out, block_zone_allocs_out, block_ref_sources_out) =
+        let (block_zones_out, block_zone_allocs_out, block_ref_sources_out, converged) =
             Self::compute_zone_and_ref_flow(mir, &order);
+        if !converged {
+            self.errors.push(
+                "Zone/reference flow analysis did not converge (possible unbalanced zone loop)"
+                    .to_string(),
+            );
+        }
 
         for node in order {
             let mut initialized = init_in.get(&node).cloned().unwrap_or_default();
@@ -3212,7 +3229,11 @@ mod tests {
             .blocks
             .add_edge(bb_loop, bb_loop, izel_mir::ControlFlow::Unconditional);
         let mut bc_loop = BorrowChecker::new();
-        assert!(bc_loop.check(&loop_mir).is_ok());
+        let loop_errs = bc_loop.check(&loop_mir).unwrap_err();
+        assert!(
+            loop_errs.iter().any(|e| e.contains("did not converge")),
+            "expected non-convergence error on unbalanced zone loop, got: {loop_errs:?}"
+        );
 
         // 2. Transitive Ref, Unary, and Binary preserve ref_sources; empty Phi checks live borrow
         let mut mir = MirBody::new();
@@ -3279,13 +3300,52 @@ mod tests {
         let mut bc = BorrowChecker::new();
         let errs = bc.check(&mir).unwrap_err();
         assert!(
-            errs.iter().any(|e| e.contains("Cannot assign to borrowed")),
+            errs.iter().any(|e| e.contains("currently borrowed")),
             "expected empty Phi live-borrow error, got: {errs:?}"
         );
         assert!(
             errs.iter()
                 .any(|e| e.contains("tide_spawn") && e.contains("zone 'z'")),
             "expected transitive Ref/Unary/Binary zone escape error, got: {errs:?}"
+        );
+    }
+
+    #[test]
+    fn test_v0500_reborrow_and_unary_binary_region_tracking() {
+        let mut mir = MirBody::new();
+        for i in 0..5 {
+            mir.locals.push(izel_mir::LocalData {
+                name: format!("v{i}"),
+                ty: Type::Prim(izel_typeck::type_system::PrimType::I64),
+            });
+        }
+        let bb0 = mir.entry;
+        mir.blocks[bb0].instructions = vec![
+            Instruction::Assign(Local(0), Rvalue::Use(Operand::Constant(Constant::Int(10)))),
+            Instruction::Assign(Local(1), Rvalue::Ref(Local(0), false)),
+            Instruction::Assign(Local(2), Rvalue::Ref(Local(1), false)),
+            Instruction::Assign(
+                Local(3),
+                Rvalue::Unary(izel_mir::UnOp::Neg, Operand::Copy(Local(2))),
+            ),
+            Instruction::Assign(
+                Local(4),
+                Rvalue::Binary(
+                    izel_mir::BinOp::Add,
+                    Operand::Copy(Local(3)),
+                    Operand::Constant(Constant::Int(1)),
+                ),
+            ),
+            // Mutate root local Local(0) while derived alias Local(4) is still live
+            Instruction::Assign(Local(0), Rvalue::Use(Operand::Constant(Constant::Int(20)))),
+        ];
+        mir.blocks[bb0].terminator = Some(Terminator::Return(Some(Operand::Copy(Local(4)))));
+
+        let mut bc = BorrowChecker::new();
+        let errs = bc.check(&mir).unwrap_err();
+        assert!(
+            errs.iter().any(|e| e.contains("currently borrowed")),
+            "expected live-borrow error through reborrow/Unary/Binary chain, got: {errs:?}"
         );
     }
 }
