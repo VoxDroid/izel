@@ -150,7 +150,8 @@ fn parse_quoted(raw: &str) -> Option<String> {
     let mut chars = rest.chars();
     while let Some(c) = chars.next() {
         if c == '"' {
-            return if chars.as_str().is_empty() {
+            let rem = chars.as_str().trim_start();
+            return if rem.is_empty() || rem.starts_with('#') {
                 Some(out)
             } else {
                 None
@@ -2021,5 +2022,14 @@ version = "2.0.0"
                 .unwrap_err();
         assert!(err.contains("duplicate"));
         let _ = std::fs::remove_dir_all(&tmp);
+    }
+
+    #[test]
+    fn test_v0620_lockfile_quoted_inline_comment() {
+        assert_eq!(
+            super::parse_quoted(r#""demo" # trailing comment"#),
+            Some("demo".to_string())
+        );
+        assert_eq!(super::parse_quoted(r#""demo" trailing_garbage"#), None);
     }
 }

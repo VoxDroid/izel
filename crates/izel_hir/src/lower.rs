@@ -57,6 +57,14 @@ impl<'a> HirLowerer<'a> {
             ast::Type::Path(segments, _) if segments.len() == 1 => {
                 Self::lower_ast_type(&ast::Type::Prim(segments[0].clone()))
             }
+            ast::Type::Pointer(inner, is_mut) => Type::Pointer(
+                Box::new(Self::lower_ast_type(inner)),
+                *is_mut,
+                izel_typeck::type_system::Lifetime::Anonymous(0),
+            ),
+            ast::Type::Optional(inner) => Type::Optional(Box::new(Self::lower_ast_type(inner))),
+            ast::Type::Cascade(inner) => Type::Cascade(Box::new(Self::lower_ast_type(inner))),
+            ast::Type::Slice(inner) => Type::Slice(Box::new(Self::lower_ast_type(inner))),
             _ => Type::Error,
         }
     }
@@ -2059,6 +2067,39 @@ forge use_ptr(p: *Boxed) -> i64 {
         assert!(matches!(
             lowered,
             HirExpr::Cast(_, Type::Prim(PrimType::I64))
+        ));
+    }
+
+    #[test]
+    fn test_v0620_hir_cast_preserves_compound_target_types() {
+        let ptr_ty = HirLowerer::lower_ast_type(&ast::Type::Pointer(
+            Box::new(ast::Type::Prim("i64".to_string())),
+            true,
+        ));
+        assert!(matches!(
+            ptr_ty,
+            Type::Pointer(inner, true, _) if *inner == Type::Prim(PrimType::I64)
+        ));
+        let opt_ty = HirLowerer::lower_ast_type(&ast::Type::Optional(Box::new(ast::Type::Prim(
+            "u8".to_string(),
+        ))));
+        assert!(matches!(
+            opt_ty,
+            Type::Optional(inner) if *inner == Type::Prim(PrimType::U8)
+        ));
+        let casc_ty = HirLowerer::lower_ast_type(&ast::Type::Cascade(Box::new(ast::Type::Prim(
+            "bool".to_string(),
+        ))));
+        assert!(matches!(
+            casc_ty,
+            Type::Cascade(inner) if *inner == Type::Prim(PrimType::Bool)
+        ));
+        let slice_ty = HirLowerer::lower_ast_type(&ast::Type::Slice(Box::new(ast::Type::Prim(
+            "f64".to_string(),
+        ))));
+        assert!(matches!(
+            slice_ty,
+            Type::Slice(inner) if *inner == Type::Prim(PrimType::F64)
         ));
     }
 }

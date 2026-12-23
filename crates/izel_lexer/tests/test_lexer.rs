@@ -293,3 +293,22 @@ fn test_v0580_uppercase_radix_and_scientific_floats_rlib() {
         ]
     );
 }
+
+#[test]
+fn test_v0620_rlib_interpolated_string_nested_backtick() {
+    use izel_lexer::{Lexer, TokenKind};
+    use izel_span::SourceId;
+    let src = "let s = `outer {`inner`}`";
+    let mut lexer = Lexer::new(src, SourceId(0));
+    let mut found = false;
+    loop {
+        let tok = lexer.next_token();
+        if matches!(tok.kind, TokenKind::InterpolatedStr { terminated: true }) {
+            found = true;
+        }
+        if matches!(tok.kind, TokenKind::Eof) {
+            break;
+        }
+    }
+    assert!(found);
+}

@@ -45,6 +45,9 @@ jobs:
       - name: Workspace tests
         run: cargo test --workspace
 
+      - name: WASM playground check
+        run: cargo check --manifest-path tools/playground/wasm/Cargo.toml
+
       - name: VS Code extension tests
         run: node tools/grammar/vscode-izel/test/extension.test.js
 

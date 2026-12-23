@@ -338,16 +338,40 @@ impl Resolver {
 
         let mut in_params = false;
         let mut in_type = false;
+        let mut type_depth: usize = 0;
         for child in &node.children {
             match child {
                 SyntaxElement::Token(t) if t.kind == TokenKind::Bar => {
                     in_params = !in_params;
                     in_type = false;
+                    type_depth = 0;
                 }
                 SyntaxElement::Token(t) if in_params && t.kind == TokenKind::Colon => {
                     in_type = true;
                 }
-                SyntaxElement::Token(t) if in_params && t.kind == TokenKind::Comma => {
+                SyntaxElement::Token(t)
+                    if in_params
+                        && in_type
+                        && matches!(
+                            t.kind,
+                            TokenKind::Lt | TokenKind::OpenParen | TokenKind::OpenBracket
+                        ) =>
+                {
+                    type_depth += 1;
+                }
+                SyntaxElement::Token(t)
+                    if in_params
+                        && in_type
+                        && matches!(
+                            t.kind,
+                            TokenKind::Gt | TokenKind::CloseParen | TokenKind::CloseBracket
+                        ) =>
+                {
+                    type_depth = type_depth.saturating_sub(1);
+                }
+                SyntaxElement::Token(t)
+                    if in_params && t.kind == TokenKind::Comma && type_depth == 0 =>
+                {
                     in_type = false;
                 }
                 SyntaxElement::Token(t) if in_params && Self::is_naming_ident(t.kind) => {
@@ -1753,5 +1777,20 @@ impl next {
             ],
         );
         resolver.resolve_bind_expr(&oob_bind, src);
+    }
+
+    #[test]
+    fn test_v0620_bind_expr_generic_and_tuple_type_params() {
+        let src = "shape Map {}\nshape K {}\nshape V {}\nshape A {}\nshape B {}\nforge f() { let g = bind |m: Map<K, V>, p: (A, B), y: i64| y; }";
+        let tree = parse_cst(src);
+        let mut resolver = Resolver::new(None);
+        resolver.resolve_node(&tree, src);
+        let v_pos = src.find(", V>").unwrap() + 2;
+        let b_pos = src.find(", B)").unwrap() + 2;
+        let map = resolver.def_ids.read().unwrap();
+        let k_pos = src.find("<K,").unwrap() + 1;
+        assert!(map.keys().any(|s| s.lo.0 as usize == k_pos));
+        assert!(map.keys().any(|s| s.lo.0 as usize == v_pos));
+        assert!(map.keys().any(|s| s.lo.0 as usize == b_pos));
     }
 }

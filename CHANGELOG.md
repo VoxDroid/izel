@@ -4,6 +4,13 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
+## [0.62.0] - 2026-12-23
+### Fixed
+- **Codegen & HIR (`izel_codegen`, `izel_hir`)**: Emitted LLVM `sitofp`/`uitofp`/`fptosi`/`fptoui`/`ptrtoint`/`inttoptr` conversions in `Instruction::Assign`, guarded mixed float/pointer operands in `gen_binary`, and preserved `Pointer`/`Optional`/`Cascade`/`Slice` target types in `HirLowerer::lower_ast_type`.
+- **Borrow Checker (`izel_borrow`)**: Broadened call `ref_sources` propagation and zone allocation tracking via `may_hold_ref` (`Pointer`/`Adt`/`Slice`/`Optional`/`Cascade`/`Static`), checked `zone_allocations` on `Terminator::Return`, and scoped `ZoneEnter`/`ZoneExit` initialization/de-initialization to the innermost matching `ZoneAllocator` local.
+- **Frontend & Diagnostics (`izel_diagnostics`, `izel_lexer`, `izel_resolve`, `izel_typeck`)**: Classified `"return reference to local"` as `E0402`, tracked `{}` nesting in `lex_interpolated_string`, tracked generic/tuple delimiter depth in `resolve_bind_expr`, and tagged invalid cast diagnostics with `E0301`.
+- **MIR Opt, PM, Playground, CI & Docs**: Switched `Tco::run_for_name` writebacks to `Operand::Move`, allowed trailing `#` comments on quoted `Izel.lock` values, trimmed/validated `[[section]]` headers in `Izel.toml`, added integer-width coercion and invalid-cast errors in `tools/playground/wasm`, raised `IZEL_MIN_COVERAGE` to `100` with a WASM `cargo check` in CI, and synced `SECURITY.md` and `docs/ROADMAP_TO_V1.md`.
+
 ## [0.61.0] - 2026-12-23
 ### Fixed
 - **Type Checker & HIR (`izel_typeck`, `izel_hir`, `izel_mir`)**: Added cast-legality validation on `Expr::Cast` (rejecting invalid casts such as `str as i64` and `Adt as bool`), preserved cast target types via `HirExpr::Cast(Box<HirExpr>, Type)`, and lowered `HirExpr::Cast` into typed MIR temporaries.
