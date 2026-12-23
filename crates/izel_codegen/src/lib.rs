@@ -1671,7 +1671,17 @@ impl<'ctx, 'a> MirCodegen<'ctx, 'a> {
                     inkwell::types::BasicTypeEnum::IntType(it),
                 ) = (val, dest_ty)
                 {
-                    val = if Self::is_unsigned_local(*local, body) {
+                    val = if it.get_bit_width() == 1 {
+                        self.builder
+                            .build_float_compare(
+                                inkwell::FloatPredicate::ONE,
+                                fv,
+                                fv.get_type().const_zero(),
+                                "assign_ftobool",
+                            )
+                            .expect("LLVM IR builder")
+                            .into()
+                    } else if Self::is_unsigned_local(*local, body) {
                         self.builder
                             .build_float_to_unsigned_int(fv, it, "assign_fptoui")
                             .expect("LLVM IR builder")
@@ -15834,5 +15844,34 @@ mod tests {
             let err = mir_cg.gen_mir_body(f_bad, &bad).unwrap_err();
             assert!(err.to_string().contains("non-numeric"));
         }
+
+        // v0.63.0: FloatValue -> i1 (bool) uses fcmp one instead of fptoui
+        let f_fb = mir_cg
+            .module
+            .add_function("test_v0630_ftobool", void_ty, None);
+        let mut fb_body = MirBody::new();
+        fb_body.locals.push(LocalData {
+            name: "f".to_string(),
+            ty: Type::Prim(PrimType::F64),
+        });
+        fb_body.locals.push(LocalData {
+            name: "b".to_string(),
+            ty: Type::Prim(PrimType::Bool),
+        });
+        fb_body.blocks[fb_body.entry].instructions = vec![
+            Instruction::Assign(
+                Local(0),
+                Rvalue::Use(Operand::Constant(Constant::Float(0.5))),
+            ),
+            Instruction::Assign(Local(1), Rvalue::Use(Operand::Copy(Local(0)))),
+        ];
+        fb_body.blocks[fb_body.entry].terminator = Some(Terminator::Return(None));
+        mir_cg.gen_mir_body(f_fb, &fb_body).unwrap();
+        let ir = mir_cg.module.print_to_string().to_string();
+        assert!(
+            ir.contains("fcmp one"),
+            "expected fcmp one in IR:
+{ir}"
+        );
     }
 }

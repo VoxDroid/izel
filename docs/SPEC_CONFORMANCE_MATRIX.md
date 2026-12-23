@@ -1,4 +1,4 @@
-# Izel Normative Specification Conformance Matrix (`v0.62.0` / `v1.0.0-rc1` Freeze)
+# Izel Normative Specification Conformance Matrix (`v0.63.0` / `v1.0.0-rc1` Freeze)
 
 This matrix maps every normative chapter and appendix of the Izel Language Specification (`docs/spec/`) to its executable conformance tests in the workspace test suite.
 

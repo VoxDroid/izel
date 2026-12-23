@@ -4,12 +4,18 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
+## [0.63.0] - 2026-12-23
+### Fixed
+- **Lexer, HIR, Type Checker & Codegen (`izel_lexer`, `izel_hir`, `izel_typeck`, `izel_codegen`)**: Registered qualified `<ward>::<member>` schemes for `forge` and `static` items inside `ward` declarations in `izel_typeck`; Skipped quoted string (`"..."`) and char (`'...'`) literals inside `{...}` interpolation expressions in `lex_interpolated_string`; lowered `ast::Type::Function` to `Type::Function` in `HirLowerer::lower_ast_type`; emitted `fcmp one` (`FloatPredicate::ONE`) instead of `fptoui` when converting `FloatValue` to `i1` (`bool`) in `Instruction::Assign`.
+- **Borrow Checker (`izel_borrow`)**: Widened `may_hold_ref` to include `Type::Witness`, `Type::BuiltinWitness`, and `Type::Assoc`; indexed `find_zone_allocator_local` by zone nesting depth so shadowed `ZoneAllocator` locals are initialized and de-initialized independently without conflation.
+- **PM, WASM Playground, Bootstrap & CI (`izel_pm`, `tools/playground/wasm`, `tools/bootstrap`, `.github/workflows/ci.yml`, `docs`)**: Rejected empty `[   ]` single-bracket headers and singleton table names (`package`, `dependencies`, `dev-dependencies`, `registry`, `workspace`) in `[[...]]` array headers; aligned WASM playground `int as f32` rounding, rejected `bool as float` and unsupported non-primitive cast targets, and upgraded CI to `cargo test --manifest-path tools/playground/wasm/Cargo.toml`; upgraded `self_host_bootstrap.sh` to `--release` Stage-1 builds, `CLANG_BIN` discovery, fixed `tr '\n' ' '` quoting, and Stage-5 fixed-point verification; updated `docs/ci_workflow_notes.md`, `SECURITY.md`, and `docs/ROADMAP_TO_V1.md`.
+
 ## [0.62.0] - 2026-12-23
 ### Fixed
 - **Codegen & HIR (`izel_codegen`, `izel_hir`)**: Emitted LLVM `sitofp`/`uitofp`/`fptosi`/`fptoui`/`ptrtoint`/`inttoptr` conversions in `Instruction::Assign`, guarded mixed float/pointer operands in `gen_binary`, and preserved `Pointer`/`Optional`/`Cascade`/`Slice` target types in `HirLowerer::lower_ast_type`.
 - **Borrow Checker (`izel_borrow`)**: Broadened call `ref_sources` propagation and zone allocation tracking via `may_hold_ref` (`Pointer`/`Adt`/`Slice`/`Optional`/`Cascade`/`Static`), checked `zone_allocations` on `Terminator::Return`, and scoped `ZoneEnter`/`ZoneExit` initialization/de-initialization to the innermost matching `ZoneAllocator` local.
 - **Frontend & Diagnostics (`izel_diagnostics`, `izel_lexer`, `izel_resolve`, `izel_typeck`)**: Classified `"return reference to local"` as `E0402`, tracked `{}` nesting in `lex_interpolated_string`, tracked generic/tuple delimiter depth in `resolve_bind_expr`, and tagged invalid cast diagnostics with `E0301`.
-- **MIR Opt, PM, Playground, CI & Docs**: Switched `Tco::run_for_name` writebacks to `Operand::Move`, allowed trailing `#` comments on quoted `Izel.lock` values, trimmed/validated `[[section]]` headers in `Izel.toml`, added integer-width coercion and invalid-cast errors in `tools/playground/wasm`, raised `IZEL_MIN_COVERAGE` to `100` with a WASM `cargo check` in CI, and synced `SECURITY.md` and `docs/ROADMAP_TO_V1.md`.
+- **MIR Opt, PM, Playground, CI & Docs**: Switched `Tco::run_for_name` writebacks to `Operand::Move`, allowed trailing `#` comments on quoted `Izel.lock` values, trimmed/validated `[[section]]` headers in `Izel.toml`, added integer-width coercion and invalid-cast errors in `tools/playground/wasm`, kept `IZEL_MIN_COVERAGE=99.9` for stable LCOV alongside literal 100.00% nightly F/B/L/R with a WASM `cargo check` in CI, and synced `SECURITY.md` and `docs/ROADMAP_TO_V1.md`.
 
 ## [0.61.0] - 2026-12-23
 ### Fixed

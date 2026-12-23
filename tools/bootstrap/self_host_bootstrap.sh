@@ -23,13 +23,19 @@ echo "[bootstrap] verifying bootstrap source checksums"
     sha256sum -c "${CHECKSUM_FILE}"
 )
 
-echo "[bootstrap] building stage1 (Rust izelc)"
+CLANG_BIN="${IZEL_CC:-$(command -v clang-17 || command -v clang || true)}"
+if [[ -z "${CLANG_BIN}" ]]; then
+    echo "error: clang-17 or clang not found in PATH (set IZEL_CC to override)" >&2
+    exit 1
+fi
+
+echo "[bootstrap] building stage1 (Rust izelc --release)"
 (
     cd "${ROOT_DIR}"
-    cargo build -p izel_driver
+    cargo build --release -p izel_driver
 )
 
-STAGE1_BIN="${ROOT_DIR}/target/debug/izelc"
+STAGE1_BIN="${ROOT_DIR}/target/release/izelc"
 if [[ ! -x "${STAGE1_BIN}" ]]; then
     echo "error: stage1 binary not found at ${STAGE1_BIN}" >&2
     exit 1
@@ -43,7 +49,7 @@ if [[ "${DRY_RUN}" == true ]]; then
     echo "  ${STAGE1_BIN} sample_applications/001_sieve_of_eratosthenes.iz --run"
     echo "  ${STAGE1_BIN} compiler/izelc.iz -O 3 -o target/selfhost-bootstrap/izelc_stage2"
     echo "  target/selfhost-bootstrap/izelc_stage2"
-    echo "  clang -O3 target/selfhost-bootstrap/stage2_emitted.ll -o target/selfhost-bootstrap/stage2_program && target/selfhost-bootstrap/stage2_program"
+    echo "  ${CLANG_BIN} -O3 target/selfhost-bootstrap/stage2_emitted.ll -o target/selfhost-bootstrap/stage2_program && target/selfhost-bootstrap/stage2_program"
     echo "  sha256sum compiler/izelc.iz > target/selfhost-bootstrap/stage2-input.sha256"
     exit 0
 fi
@@ -59,7 +65,7 @@ echo "[bootstrap] compiling compiler/izelc.iz to standalone native AOT stage2 bi
     cd "${ROOT_DIR}"
     "${STAGE1_BIN}" compiler/izelc.iz -O 3 -o "${STAGE_DIR}/izelc_stage2" > "${STAGE_DIR}/stage1-compile.log" 2>&1
     "${STAGE_DIR}/izelc_stage2" > "${STAGE_DIR}/stage2-run.log"
-    clang -O3 "${STAGE_DIR}/stage2_emitted.ll" -o "${STAGE_DIR}/stage2_program"
+    "${CLANG_BIN}" -O3 "${STAGE_DIR}/stage2_emitted.ll" -o "${STAGE_DIR}/stage2_program"
     "${STAGE_DIR}/stage2_program" > "${STAGE_DIR}/stage2-program.log"
     echo "[bootstrap] stage2 emitted LLVM IR -> native executable output: $(cat "${STAGE_DIR}/stage2-program.log")"
 
@@ -81,7 +87,7 @@ forge main() -> int {
 }
 IZEL_LOOP_EOF
     "${STAGE_DIR}/izelc_stage2" "${STAGE_DIR}/stage2_loop_test.iz" "${STAGE_DIR}/stage2_loop_test.ll" > "${STAGE_DIR}/stage2-loop-compile.log"
-    clang -O3 "${STAGE_DIR}/stage2_loop_test.ll" -o "${STAGE_DIR}/stage2_loop_bin"
+    "${CLANG_BIN}" -O3 "${STAGE_DIR}/stage2_loop_test.ll" -o "${STAGE_DIR}/stage2_loop_bin"
     "${STAGE_DIR}/stage2_loop_bin" > "${STAGE_DIR}/stage2-loop-run.log"
     echo "[bootstrap] stage2 loop/branch native output: $(tr '\n' ' ' < "${STAGE_DIR}/stage2-loop-run.log")"
 
@@ -110,7 +116,7 @@ forge main() -> int {
 }
 IZEL_REC_EOF
     "${STAGE_DIR}/izelc_stage2" "${STAGE_DIR}/stage2_rec_test.iz" "${STAGE_DIR}/stage2_rec_test.ll" > "${STAGE_DIR}/stage2-rec-compile.log"
-    clang -O3 "${STAGE_DIR}/stage2_rec_test.ll" -o "${STAGE_DIR}/stage2_rec_bin"
+    "${CLANG_BIN}" -O3 "${STAGE_DIR}/stage2_rec_test.ll" -o "${STAGE_DIR}/stage2_rec_bin"
     "${STAGE_DIR}/stage2_rec_bin" > "${STAGE_DIR}/stage2-rec-run.log"
     echo "[bootstrap] stage2 multi-func recursion output: $(tr '\n' ' ' < "${STAGE_DIR}/stage2-rec-run.log")"
 )
@@ -121,8 +127,10 @@ echo "[bootstrap] stage2 -> stage3 -> stage4 fixed-point self-hosting verificati
     "${STAGE_DIR}/izelc_stage2" compiler/izelc.iz "${STAGE_DIR}/stage3.ll" "${STAGE_DIR}/izelc_stage3" > "${STAGE_DIR}/stage2-to-stage3.log"
     "${STAGE_DIR}/izelc_stage3" compiler/izelc.iz "${STAGE_DIR}/stage4.ll" "${STAGE_DIR}/izelc_stage4" > "${STAGE_DIR}/stage3-to-stage4.log"
     cmp "${STAGE_DIR}/stage3.ll" "${STAGE_DIR}/stage4.ll"
-    sha256sum "${STAGE_DIR}/stage3.ll" "${STAGE_DIR}/stage4.ll" | tee "${STAGE_DIR}/stage3-stage4-fixed-point.sha256"
-    echo "[bootstrap] Stage-3 == Stage-4 bit-for-bit fixed-point verified!"
+    "${STAGE_DIR}/izelc_stage4" compiler/izelc.iz "${STAGE_DIR}/stage5.ll" "${STAGE_DIR}/izelc_stage5" > "${STAGE_DIR}/stage4-to-stage5.log"
+    cmp "${STAGE_DIR}/stage4.ll" "${STAGE_DIR}/stage5.ll"
+    sha256sum "${STAGE_DIR}/stage3.ll" "${STAGE_DIR}/stage4.ll" "${STAGE_DIR}/stage5.ll" | tee "${STAGE_DIR}/stage3-stage5-fixed-point.sha256"
+    echo "[bootstrap] Stage-3 == Stage-4 == Stage-5 bit-for-bit fixed-point verified!"
 )
 
 echo "[bootstrap] stage3 multi-file (-m) + IEEE-754 f64 codegen verification"
@@ -148,10 +156,9 @@ forge main() -> int {
 }
 IZEL_F64_MAIN_EOF
     "${STAGE_DIR}/izelc_stage3" "${STAGE_DIR}/stage3_f64_main.iz" "${STAGE_DIR}/stage3_f64.ll" -m "${STAGE_DIR}/stage3_math_mod.iz" > "${STAGE_DIR}/stage3-f64-compile.log"
-    clang -O3 "${STAGE_DIR}/stage3_f64.ll" -o "${STAGE_DIR}/stage3_f64_bin"
+    "${CLANG_BIN}" -O3 "${STAGE_DIR}/stage3_f64.ll" -o "${STAGE_DIR}/stage3_f64_bin"
     "${STAGE_DIR}/stage3_f64_bin" > "${STAGE_DIR}/stage3-f64-run.log"
-    echo "[bootstrap] stage3 multi-file f64 output: $(tr '
-' ' ' < "${STAGE_DIR}/stage3-f64-run.log")"
+    echo "[bootstrap] stage3 multi-file f64 output: $(tr '\n' ' ' < "${STAGE_DIR}/stage3-f64-run.log")"
 )
 
 echo "[bootstrap] stage3 bitwise (&, |, ^, <<, >>) + break/continue + -m/-o direct native linking verification"

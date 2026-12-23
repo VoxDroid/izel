@@ -1098,6 +1098,20 @@ impl TypeChecker {
                 }
                 for it in &w.items {
                     self.collect_item_signature(it);
+                    if let Some(name) = match it {
+                        ast::Item::Forge(f) => Some(f.name.as_str()),
+                        ast::Item::Static(st) => Some(st.name.as_str()),
+                        _ => None,
+                    } {
+                        let scheme = self
+                            .env
+                            .last()
+                            .expect("global scope")
+                            .get(name)
+                            .expect("ward member registered")
+                            .clone();
+                        self.define_scheme(format!("{}::{}", w.name, name), scheme);
+                    }
                 }
             }
             ast::Item::Static(st) => {
@@ -10296,5 +10310,38 @@ forge main() -> i32 {
             &Type::Prim(PrimType::I64),
             &Type::Prim(PrimType::Bool)
         ));
+    }
+
+    #[test]
+    fn test_v0630_ward_qualified_member_resolution() {
+        let src = r#"
+ward geom {
+    shape Rect { w: i32, h: i32 }
+    static SCALE: i32 = 2
+    forge area(r: Rect) -> i32 {
+        give r.w * r.h
+    }
+}
+forge main() -> i32 {
+    let r = geom::Rect { w: 3, h: 4 }
+    give geom::area(r) + geom::SCALE
+}
+"#;
+        let tokens = tokenize(src);
+        let mut parser = izel_parser::Parser::new(tokens, src.to_string());
+        let lowerer = izel_ast_lower::Lowerer::new(src);
+        let mut items = Vec::new();
+        for _ in 0..2 {
+            let cst = parser.parse_decl();
+            items.extend(lowerer.lower_item(&cst));
+        }
+        let module = ast::Module { items };
+        let mut tc = TypeChecker::new();
+        tc.check_project(&module, std::collections::HashMap::new());
+        assert!(
+            tc.diagnostics.is_empty(),
+            "unexpected diagnostics: {:?}",
+            tc.diagnostics
+        );
     }
 }

@@ -124,8 +124,8 @@ fn test_phase7_bootstrap_harness_has_expected_steps() {
 
     let required = [
         "sha256sum -c",
-        "cargo build -p izel_driver",
-        "target/debug/izelc",
+        "cargo build --release -p izel_driver",
+        "target/release/izelc",
         "compiler/izelc.iz",
         "--execute",
     ];

@@ -387,6 +387,10 @@ impl<'a> Lexer<'a> {
                 brace_depth += 1;
             } else if c == '}' {
                 brace_depth = brace_depth.saturating_sub(1);
+            } else if brace_depth > 0 && c == '"' {
+                let _ = self.lex_string();
+            } else if brace_depth > 0 && c == '\'' {
+                let _ = self.lex_char();
             } else if c == '\\' {
                 crate::string_reader::eat_escape(&mut self.cursor);
             }
@@ -554,5 +558,21 @@ mod v0302_lexer_tests {
         let tok = lexer.next_token();
         assert_eq!(tok.kind, TokenKind::InterpolatedStr { terminated: true });
         assert_eq!(tok.span.hi.0 as usize, src.len());
+    }
+
+    #[test]
+    fn test_v0630_interpolated_string_quoted_delimiters() {
+        for src in [
+            "`{\"}\"}`",
+            "`{\"`\"}`",
+            "`{'`'}`",
+            "`{'}'}`",
+            "`\"outside\" 'c' {a}`",
+        ] {
+            let mut lexer = Lexer::new(src, SourceId(0));
+            let tok = lexer.next_token();
+            assert_eq!(tok.kind, TokenKind::InterpolatedStr { terminated: true });
+            assert_eq!(tok.span.hi.0 as usize, src.len());
+        }
     }
 }

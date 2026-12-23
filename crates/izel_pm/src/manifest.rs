@@ -261,7 +261,14 @@ fn manifest(input: &mut &str) -> ModalResult<Manifest> {
             let rest = &input[..end];
             *input = &input[end..];
             let rest_trimmed = rest.trim();
-            if section.is_empty() || (!rest_trimmed.is_empty() && !rest_trimmed.starts_with('#')) {
+            let is_singleton = matches!(
+                section,
+                "package" | "dependencies" | "dev-dependencies" | "registry" | "workspace"
+            );
+            if section.is_empty()
+                || is_singleton
+                || (!rest_trimmed.is_empty() && !rest_trimmed.starts_with('#'))
+            {
                 return Err(winnow::error::ErrMode::Backtrack(
                     winnow::error::ContextError::new(),
                 ));
@@ -280,7 +287,8 @@ fn manifest(input: &mut &str) -> ModalResult<Manifest> {
             let rest = &input[..end];
             *input = &input[end..];
             let rest_trimmed = rest.trim();
-            if (!rest_trimmed.is_empty() && !rest_trimmed.starts_with('#'))
+            if section.is_empty()
+                || (!rest_trimmed.is_empty() && !rest_trimmed.starts_with('#'))
                 || !seen_sections.insert(section)
             {
                 return Err(winnow::error::ErrMode::Backtrack(
@@ -716,5 +724,33 @@ version = "1.0.0"
 name = "bad"
 "#;
         assert!(super::parse_manifest(empty_hdr).is_err());
+    }
+
+    #[test]
+    fn test_v0630_manifest_empty_single_and_singleton_array_headers() {
+        let empty_single = r#"[package]
+name = "a"
+version = "1.0.0"
+
+[   ]
+k = "v"
+"#;
+        assert!(super::parse_manifest(empty_single).is_err());
+
+        for singleton in [
+            "package",
+            "dependencies",
+            "dev-dependencies",
+            "registry",
+            "workspace",
+        ] {
+            let bad = format!(
+                "[package]\nname = \"a\"\nversion = \"1.0.0\"\n\n[[{singleton}]]\nk = \"v\"\n"
+            );
+            assert!(
+                super::parse_manifest(&bad).is_err(),
+                "expected [[{singleton}]] to be rejected"
+            );
+        }
     }
 }
