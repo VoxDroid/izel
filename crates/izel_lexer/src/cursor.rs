@@ -28,6 +28,14 @@ impl<'a> Cursor<'a> {
         iter.next().unwrap_or(EOF_CHAR)
     }
 
+    /// Returns the third character without consuming it.
+    pub fn third(&self) -> char {
+        let mut iter = self.chars.clone();
+        iter.next();
+        iter.next();
+        iter.next().unwrap_or(EOF_CHAR)
+    }
+
     /// Checks if the cursor is at the end of the file.
     pub fn is_eof(&self) -> bool {
         self.chars.as_str().is_empty()

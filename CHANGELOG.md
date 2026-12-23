@@ -4,6 +4,19 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
+## [0.58.0] - 2026-12-23
+
+### Fixed
+- **T1 (`izel_ast_lower`, `izel_parser`, `izel_lexer`)**: Required `trailing_args.len() == 1` before lowering `Witness`/`std::Witness` so extra generic arguments are not silently truncated; ordered `Precedence::Cast` below `Precedence::Unary` so `-x as i64` parses as `(-x) as i64`; handled empty `()` without emitting an `Error` CST node; added uppercase radix prefixes (`0X`/`0B`/`0O`) and scientific-notation float literals (`[eE][+-]?[0-9_]+`).
+- **T2 (`izel_resolve`)**: Replaced the node-wide `has_struct_or_variant` depth-0 skip in `define_pattern_bindings` with uniform neighbor-token checks so flattened tuple/mixed patterns bind their variables and `local_saw_tilde` resets on `:`/`::` and skipped idents.
+- **T3 (`izel_mir`, `izel_opt`)**: Replaced unrestricted string concatenation in `PipelineFusion` with an explicit whitelist of supported fused callees; invalidated `Operand::Move` locals and checked copyability before `Gvn` CSE copy rewrites; guarded `AlgebraicSimplifyPass` annihilators and self-sub/xor against dropping `Operand::Move` operands.
+- **T4 (`izel_codegen/src/sys_runtime.rs`)**: Reset `set_io_last_status(0)` on successful `izel_net_tcp_accept`; propagated `set_read_timeout` errors from `DeadlineRead::set_read_deadline_timeout` and inside the `izel_net_udp_recv` `EINTR` retry loop.
+- **T5 (`std/http.iz`)**: Removed redundant `http_has_crlf(status_line)` in `http_send_response` (and aligned `>= 127` checks) so HTAB in HTTP reason-phrases is reachable; rejected colon-less header lines in `http_has_invalid_header_name_ws`.
+- **T6 (`izel_pm`)**: Rejected unescaped interior quotes in `manifest::unquote_manifest_value`; returned `Result<String, String>` from `parse_toml_string_value` and surfaced malformed advisory fields as findings in `izel audit`; rejected duplicate keys inside `[[package]]` sections of `Izel.lock`.
+- **T7 (`izel_diagnostics`, `izel_doc`)**: Mapped non-convergent zone/reference flow errors to `E0404` in `infer_error_code`; parenthesized nested same-kind unary expressions (`-(-x)`, `!(!x)`, `~(~x)`) in `izel_doc`.
+- **T8 (`tools/ci/check_system_deps.sh`)**: Probed `17.*` when selecting between unversioned and `-17` `llvm-config`, `ld.lld`, and `clang` under `${llvm_prefix}/bin`.
+- **T9–T10 (Docs & Release Sync)**: Updated stale `docs/ROADMAP_TO_V1.md` header metadata and added the `v0.58.0` milestone row; synced `SECURITY.md`, `CHANGELOG.md`, `Izel.toml`, lockfiles, and all versioned manifests to `0.58.0`.
+
 ## [0.57.0] - 2026-12-22
 
 ### Fixed

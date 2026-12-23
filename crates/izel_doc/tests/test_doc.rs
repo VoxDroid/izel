@@ -491,3 +491,24 @@ fn test_v0560_format_const_binary_exprs_integration() {
         "Buf<(N + 1) * 2, 1 - (2 - 3), 1 + 2 * 3>"
     );
 }
+
+#[test]
+fn test_v0580_nested_unary_const_expr_integration() {
+    let cases = [
+        (ast::UnaryOp::Neg, ast::UnaryOp::Neg, "Arr<-(-x)>"),
+        (ast::UnaryOp::Not, ast::UnaryOp::Not, "Arr<!(!x)>"),
+        (ast::UnaryOp::BitNot, ast::UnaryOp::BitNot, "Arr<~(~x)>"),
+        (ast::UnaryOp::Neg, ast::UnaryOp::Not, "Arr<-!x>"),
+    ];
+    for (outer, inner, expected) in cases {
+        let expr = ast::Expr::Unary(
+            outer,
+            Box::new(ast::Expr::Unary(
+                inner,
+                Box::new(ast::Expr::Ident("x".to_string(), dummy_span())),
+            )),
+        );
+        let ty = ast::Type::Path(vec!["Arr".to_string()], vec![ast::GenericArg::Expr(expr)]);
+        assert_eq!(izel_doc::format_type(&ty), expected);
+    }
+}

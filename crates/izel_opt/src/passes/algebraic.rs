@@ -7,9 +7,13 @@ pub struct AlgebraicSimplifyPass;
 impl AlgebraicSimplifyPass {
     fn same_local(lhs: &Operand, rhs: &Operand) -> bool {
         match (lhs, rhs) {
-            (Operand::Copy(a) | Operand::Move(a), Operand::Copy(b) | Operand::Move(b)) => a == b,
+            (Operand::Copy(a), Operand::Copy(b)) => a == b,
             _ => false,
         }
+    }
+
+    fn is_move(op: &Operand) -> bool {
+        matches!(op, Operand::Move(_))
     }
 
     fn power_of_two_shift(c: i128, bit_width: u32) -> Option<i128> {
@@ -65,11 +69,13 @@ impl AlgebraicSimplifyPass {
             | (BinOp::Sub, x, Operand::Constant(Constant::Int(0)))
             | (BinOp::Mul | BinOp::Div, x, Operand::Constant(Constant::Int(1)))
             | (BinOp::Mul, Operand::Constant(Constant::Int(1)), x) => Some(Rvalue::Use(x.clone())),
-            (BinOp::Mul | BinOp::BitAnd, _, Operand::Constant(Constant::Int(0)))
-            | (BinOp::Mul | BinOp::BitAnd, Operand::Constant(Constant::Int(0)), _) => {
+            (BinOp::Mul | BinOp::BitAnd, x, Operand::Constant(Constant::Int(0)))
+            | (BinOp::Mul | BinOp::BitAnd, Operand::Constant(Constant::Int(0)), x)
+                if !Self::is_move(x) =>
+            {
                 Some(Rvalue::Use(Operand::Constant(Constant::Int(0))))
             }
-            (BinOp::Rem, _, Operand::Constant(Constant::Int(1))) => {
+            (BinOp::Rem, x, Operand::Constant(Constant::Int(1))) if !Self::is_move(x) => {
                 Some(Rvalue::Use(Operand::Constant(Constant::Int(0))))
             }
             // Strength reduction: x * 2^k -> x << k (safe for signed and unsigned when x matches dst width and k < width)

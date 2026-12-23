@@ -45,6 +45,11 @@ fn maybe_forced_sys_err(code: u8) -> Option<std::io::Error> {
             std::io::ErrorKind::Interrupted,
             "forced expired eintr",
         ))
+    } else if code == 5 && cur == 17 {
+        Some(std::io::Error::new(
+            std::io::ErrorKind::Interrupted,
+            "forced eintr before timeout reset error",
+        ))
     } else if code == 2 && cur == 9 {
         FORCE_SYS_RT_FAIL.with(|c| c.set(0));
         Some(std::io::Error::new(
@@ -635,6 +640,7 @@ pub extern "C" fn izel_net_tcp_accept(handle: i32, timeout_ms: i32) -> i32 {
                 set_io_last_status(io_status_from_error(&err));
                 return -1;
             }
+            set_io_last_status(0);
             let mut reg = lock_net();
             {
                 let r = &mut *reg;
@@ -811,12 +817,15 @@ pub extern "C" fn izel_net_tcp_write(handle: i32, data: *const c_char) -> i32 {
 }
 
 trait DeadlineRead: Read {
-    fn set_read_deadline_timeout(&mut self, timeout: Option<Duration>);
+    fn set_read_deadline_timeout(&mut self, timeout: Option<Duration>) -> std::io::Result<()>;
 }
 
 impl DeadlineRead for TcpStream {
-    fn set_read_deadline_timeout(&mut self, timeout: Option<Duration>) {
-        let _ = self.set_read_timeout(timeout);
+    fn set_read_deadline_timeout(&mut self, timeout: Option<Duration>) -> std::io::Result<()> {
+        if let Some(err) = maybe_forced_sys_err(16) {
+            return Err(err);
+        }
+        self.set_read_timeout(timeout)
     }
 }
 
@@ -826,7 +835,7 @@ fn read_tcp_stream_with_deadline(
     deadline: Option<std::time::Instant>,
 ) -> Result<(Vec<u8>, bool), std::io::Error> {
     if deadline.is_none() {
-        reader.set_read_deadline_timeout(None);
+        reader.set_read_deadline_timeout(None)?;
     }
     let mut out = Vec::new();
     let mut timed_out = false;
@@ -848,7 +857,7 @@ fn read_tcp_stream_with_deadline(
                     "read deadline exceeded",
                 ));
             }
-            reader.set_read_deadline_timeout(Some(left));
+            reader.set_read_deadline_timeout(Some(left))?;
         }
         let to_read = remaining.min(chunk.len());
         match reader.read(&mut chunk[..to_read]) {
@@ -1143,7 +1152,13 @@ pub extern "C" fn izel_net_udp_recv(handle: i32, max_bytes: i32, timeout_ms: i32
                             "udp recv timed out",
                         ));
                     }
-                    let _ = sock.set_read_timeout(Some(left));
+                    let rt_res = match maybe_forced_sys_err(17) {
+                        Some(err) => Err(err),
+                        None => sock.set_read_timeout(Some(left)),
+                    };
+                    if let Err(err) = rt_res {
+                        break Err(err);
+                    }
                 }
                 continue;
             }
@@ -2445,8 +2460,12 @@ mod v0292_sys_runtime_tests {
             }
         }
         impl DeadlineRead for ScriptedReader {
-            fn set_read_deadline_timeout(&mut self, timeout: Option<Duration>) {
+            fn set_read_deadline_timeout(
+                &mut self,
+                timeout: Option<Duration>,
+            ) -> std::io::Result<()> {
                 self.timeouts.push(timeout);
+                Ok(())
             }
         }
 
@@ -2872,6 +2891,49 @@ mod v0292_sys_runtime_tests {
             .into_owned();
         unsafe { drop(std::ffi::CString::from_raw(ptr)) };
         assert_eq!(s, "");
+        assert_eq!(crate::izel_io_last_status(), -1);
+        let _ = izel_net_udp_close(udp);
+    }
+
+    #[test]
+    fn test_v0580_read_deadline_and_udp_eintr_timeout_error_propagation() {
+        let bind_addr = CString::new("127.0.0.1:0").unwrap();
+        let host = CString::new("127.0.0.1").unwrap();
+
+        let listener = izel_net_tcp_listen(bind_addr.as_ptr());
+        assert!(listener > 0);
+        let port = izel_net_tcp_local_port(listener);
+        let client = izel_net_tcp_connect_port(host.as_ptr(), port, 2000);
+        assert!(client > 0);
+
+        // Prior error status must be cleared to 0 by successful accept
+        set_io_last_status(-1);
+        let server = izel_net_tcp_accept(listener, 2000);
+        assert!(server > 0);
+        assert_eq!(crate::izel_io_last_status(), 0);
+
+        // Forced set_read_timeout error on deadline == None (timeout_ms == 0)
+        FORCE_SYS_RT_FAIL.with(|c| c.set(16));
+        let p0 = izel_net_tcp_read(server, 64, 0);
+        unsafe { drop(CString::from_raw(p0)) };
+        assert_eq!(crate::izel_io_last_status(), -1);
+
+        // Forced set_read_timeout error on deadline == Some (timeout_ms > 0)
+        FORCE_SYS_RT_FAIL.with(|c| c.set(16));
+        let p1 = izel_net_tcp_read(server, 64, 50);
+        unsafe { drop(CString::from_raw(p1)) };
+        assert_eq!(crate::izel_io_last_status(), -1);
+
+        let _ = izel_net_tcp_close(server);
+        let _ = izel_net_tcp_close(client);
+        let _ = izel_net_tcp_close(listener);
+
+        // Forced EINTR followed by set_read_timeout error (code 17) in izel_net_udp_recv
+        let udp = izel_net_udp_bind(bind_addr.as_ptr());
+        assert!(udp > 0);
+        FORCE_SYS_RT_FAIL.with(|c| c.set(17));
+        let pu = izel_net_udp_recv(udp, 64, 50);
+        unsafe { drop(CString::from_raw(pu)) };
         assert_eq!(crate::izel_io_last_status(), -1);
         let _ = izel_net_udp_close(udp);
     }

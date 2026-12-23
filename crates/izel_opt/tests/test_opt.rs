@@ -717,7 +717,7 @@ fn algebraic_simplify_handles_bitwise_self_shifts_and_div_rem_identities() {
     body.blocks[entry].instructions = vec![
         Instruction::Assign(
             Local(1),
-            Rvalue::Binary(BinOp::BitXor, x.clone(), xm.clone()),
+            Rvalue::Binary(BinOp::BitXor, x.clone(), x.clone()),
         ),
         Instruction::Assign(
             Local(2),
@@ -737,6 +737,23 @@ fn algebraic_simplify_handles_bitwise_self_shifts_and_div_rem_identities() {
         Instruction::Assign(Local(8), Rvalue::Binary(BinOp::Rem, x.clone(), one.clone())),
         // Float self-sub must NOT fold to integer 0 (NaN - NaN != 0)
         Instruction::Assign(Local(11), Rvalue::Binary(BinOp::Sub, f.clone(), f.clone())),
+        // Move operands must NOT be erased by self-op or annihilator rewrites
+        Instruction::Assign(
+            Local(1),
+            Rvalue::Binary(BinOp::BitXor, x.clone(), xm.clone()),
+        ),
+        Instruction::Assign(
+            Local(1),
+            Rvalue::Binary(BinOp::Mul, xm.clone(), zero.clone()),
+        ),
+        Instruction::Assign(
+            Local(1),
+            Rvalue::Binary(BinOp::Mul, zero.clone(), xm.clone()),
+        ),
+        Instruction::Assign(
+            Local(1),
+            Rvalue::Binary(BinOp::Rem, xm.clone(), one.clone()),
+        ),
     ];
 
     assert!(AlgebraicSimplifyPass.run(&mut body));
@@ -1607,4 +1624,69 @@ fn default_pipeline_includes_jump_thread_and_threads_diamond_branches() {
         }
         other => panic!("expected SwitchInt at entry, got {other:?}"),
     }
+}
+
+#[test]
+fn test_v0580_algebraic_zero_lhs_copy_and_move() {
+    use izel_mir::{
+        BinOp, Constant, Instruction, Local, LocalData, MirBody, Operand, Rvalue, Terminator,
+    };
+    use izel_opt::passes::AlgebraicSimplifyPass;
+    use izel_opt::Pass;
+    use izel_typeck::type_system::{PrimType, Type};
+
+    let mut body = MirBody::new();
+    body.arg_count = 1;
+    body.locals = vec![
+        LocalData {
+            ty: Type::Prim(PrimType::I32),
+            name: "x".into(),
+        },
+        LocalData {
+            ty: Type::Prim(PrimType::I32),
+            name: "a".into(),
+        },
+        LocalData {
+            ty: Type::Prim(PrimType::I32),
+            name: "b".into(),
+        },
+    ];
+    body.blocks[body.entry].instructions = vec![
+        Instruction::Assign(
+            Local(1),
+            Rvalue::Binary(
+                BinOp::Mul,
+                Operand::Constant(Constant::Int(0)),
+                Operand::Copy(Local(0)),
+            ),
+        ),
+        Instruction::Assign(
+            Local(2),
+            Rvalue::Binary(
+                BinOp::Mul,
+                Operand::Constant(Constant::Int(0)),
+                Operand::Move(Local(0)),
+            ),
+        ),
+    ];
+    body.blocks[body.entry].terminator = Some(Terminator::Return(Some(Operand::Copy(Local(1)))));
+
+    let pass = AlgebraicSimplifyPass;
+    let changed = pass.run(&mut body);
+    assert!(changed);
+    assert!(matches!(
+        &body.blocks[body.entry].instructions[0],
+        Instruction::Assign(Local(1), Rvalue::Use(Operand::Constant(Constant::Int(0))))
+    ));
+    assert!(matches!(
+        &body.blocks[body.entry].instructions[1],
+        Instruction::Assign(
+            Local(2),
+            Rvalue::Binary(
+                BinOp::Mul,
+                Operand::Constant(Constant::Int(0)),
+                Operand::Move(Local(0))
+            )
+        )
+    ));
 }

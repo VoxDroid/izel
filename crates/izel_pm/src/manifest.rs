@@ -209,6 +209,11 @@ pub fn unquote_manifest_value(raw: &str) -> Result<String, String> {
         else {
             return Err("Unclosed single-quoted string in Izel.toml".to_string());
         };
+        if inner.contains('\'') {
+            return Err(
+                "Unescaped single quote inside single-quoted string in Izel.toml".to_string(),
+            );
+        }
         return Ok(inner.to_string());
     }
     if trimmed.starts_with('"') {
@@ -234,6 +239,10 @@ pub fn unquote_manifest_value(raw: &str) -> Result<String, String> {
                         return Err(format!("Unknown escape '\\{}' in Izel.toml", other));
                     }
                 }
+            } else if ch == '"' {
+                return Err(
+                    "Unescaped double quote inside double-quoted string in Izel.toml".to_string(),
+                );
             } else {
                 out.push(ch);
             }
@@ -608,5 +617,11 @@ invalid_line_without_equals
         assert!(super::unquote_manifest_value(r##""unclosed"##).is_err());
         assert!(super::unquote_manifest_value("'unclosed").is_err());
         assert!(parse_manifest("[package]\nname = \"unclosed\n").is_err());
+    }
+
+    #[test]
+    fn test_v0580_unquote_rejects_interior_unescaped_quotes() {
+        assert!(super::unquote_manifest_value("'a'b'").is_err());
+        assert!(super::unquote_manifest_value(r#""a"b""#).is_err());
     }
 }

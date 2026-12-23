@@ -250,3 +250,45 @@ fn test_v0570_empty_char_and_byte_literals_rlib() {
     let t2 = lex.next_token();
     assert_eq!(t2.kind, TokenKind::Ident);
 }
+
+#[test]
+fn test_v0580_uppercase_radix_and_scientific_floats_rlib() {
+    let mut lexer = Lexer::new("0X1A 0B11 0O17 3e2 4.5E-1 6e+2 7e+z", SourceId(0));
+    let mut toks = Vec::new();
+    loop {
+        let t = lexer.next_token();
+        if t.kind == TokenKind::Eof {
+            break;
+        }
+        if t.kind != TokenKind::Whitespace {
+            toks.push(t.kind);
+        }
+    }
+    assert_eq!(
+        toks,
+        vec![
+            TokenKind::Int {
+                base: Base::Hexadecimal,
+                empty_int: false
+            },
+            TokenKind::Int {
+                base: Base::Binary,
+                empty_int: false
+            },
+            TokenKind::Int {
+                base: Base::Octal,
+                empty_int: false
+            },
+            TokenKind::Float,
+            TokenKind::Float,
+            TokenKind::Float,
+            TokenKind::Int {
+                base: Base::Decimal,
+                empty_int: false
+            },
+            TokenKind::Ident,
+            TokenKind::Plus,
+            TokenKind::Ident,
+        ]
+    );
+}

@@ -418,4 +418,47 @@ true false nil as in of is not and or comptime static extern type alias impl for
         let t2 = lex.next_token();
         assert_eq!(t2.kind, TokenKind::Ident);
     }
+
+    #[test]
+    fn test_v0580_uppercase_radix_and_scientific_floats() {
+        let mut lexer = Lexer::new(
+            "0XFF 0B101 0O77 1e10 1.5E-3 2e+4 1eX",
+            izel_span::SourceId(0),
+        );
+        let mut toks = Vec::new();
+        loop {
+            let t = lexer.next_token();
+            if t.kind == TokenKind::Eof {
+                break;
+            }
+            if t.kind != TokenKind::Whitespace {
+                toks.push(t.kind);
+            }
+        }
+        assert_eq!(
+            toks,
+            vec![
+                TokenKind::Int {
+                    base: Base::Hexadecimal,
+                    empty_int: false
+                },
+                TokenKind::Int {
+                    base: Base::Binary,
+                    empty_int: false
+                },
+                TokenKind::Int {
+                    base: Base::Octal,
+                    empty_int: false
+                },
+                TokenKind::Float,
+                TokenKind::Float,
+                TokenKind::Float,
+                TokenKind::Int {
+                    base: Base::Decimal,
+                    empty_int: false
+                },
+                TokenKind::Ident,
+            ]
+        );
+    }
 }

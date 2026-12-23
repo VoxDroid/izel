@@ -298,15 +298,15 @@ impl<'a> Lexer<'a> {
         let mut base = Base::Decimal;
         if first == '0' {
             match self.cursor.first() {
-                'x' => {
+                'x' | 'X' => {
                     self.cursor.bump();
                     base = Base::Hexadecimal;
                 }
-                'b' => {
+                'b' | 'B' => {
                     self.cursor.bump();
                     base = Base::Binary;
                 }
-                'o' => {
+                'o' | 'O' => {
                     self.cursor.bump();
                     base = Base::Octal;
                 }
@@ -328,12 +328,29 @@ impl<'a> Lexer<'a> {
             is_digit || c == '_'
         });
 
+        let mut is_float = false;
         if base == Base::Decimal
             && self.cursor.first() == '.'
             && self.cursor.second().is_ascii_digit()
         {
+            is_float = true;
             self.cursor.bump();
             self.cursor.eat_while(|c| c.is_ascii_digit() || c == '_');
+        }
+        if base == Base::Decimal && matches!(self.cursor.first(), 'e' | 'E') {
+            let has_exp = self.cursor.second().is_ascii_digit()
+                || (matches!(self.cursor.second(), '+' | '-')
+                    && self.cursor.third().is_ascii_digit());
+            if has_exp {
+                is_float = true;
+                self.cursor.bump();
+                if matches!(self.cursor.first(), '+' | '-') {
+                    self.cursor.bump();
+                }
+                self.cursor.eat_while(|c| c.is_ascii_digit() || c == '_');
+            }
+        }
+        if is_float {
             TokenKind::Float
         } else {
             TokenKind::Int {
