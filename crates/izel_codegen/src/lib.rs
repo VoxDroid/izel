@@ -898,11 +898,27 @@ pub unsafe extern "C" fn izel_rt_vec_get(vec_ptr: *const i32, idx: i32) -> i32 {
     })
 }
 
+fn next_rt_handle(current_len: usize) -> Option<i32> {
+    let cur = i32::try_from(current_len).ok()?;
+    cur.checked_add(1)
+}
+
+fn map_new_from_len(
+    maps: &mut Vec<std::collections::HashMap<usize, usize>>,
+    current_len: usize,
+) -> i32 {
+    let Some(handle) = next_rt_handle(current_len) else {
+        return -1;
+    };
+    maps.push(std::collections::HashMap::new());
+    handle
+}
+
 pub extern "C" fn izel_rt_map_new() -> i32 {
     RT_MAPS.with(|maps| {
         let mut maps = maps.borrow_mut();
-        maps.push(std::collections::HashMap::new());
-        i32::try_from(maps.len()).unwrap_or(i32::MAX)
+        let len = maps.len();
+        map_new_from_len(&mut maps, len)
     })
 }
 
@@ -15555,5 +15571,17 @@ mod tests {
         assert!(shapes.contains("Pt"));
         assert_eq!(fields.get("x"), Some(&0));
         assert_eq!(fields.get("Color::Red"), Some(&0));
+    }
+
+    #[test]
+    fn test_v0590_next_rt_handle_overflow_returns_none() {
+        assert_eq!(super::next_rt_handle(0), Some(1));
+        assert_eq!(super::next_rt_handle(i32::MAX as usize), None);
+        assert_eq!(super::next_rt_handle(usize::MAX), None);
+        let mut maps = Vec::new();
+        assert_eq!(super::map_new_from_len(&mut maps, 0), 1);
+        assert_eq!(maps.len(), 1);
+        assert_eq!(super::map_new_from_len(&mut maps, i32::MAX as usize), -1);
+        assert_eq!(maps.len(), 1);
     }
 }

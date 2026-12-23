@@ -139,10 +139,21 @@ impl<'a> Formatter<'a> {
 
                             // For statements in a block, add newline if not already there
                             if node.kind == NodeKind::Block
-                                && matches!(child, SyntaxElement::Node(n) if
-                                n.kind == NodeKind::LetStmt || n.kind == NodeKind::ExprStmt ||
-                                n.kind == NodeKind::GivenExpr || n.kind == NodeKind::WhileExpr ||
-                                n.kind == NodeKind::LoopExpr)
+                                && matches!(
+                                    child,
+                                    SyntaxElement::Node(n)
+                                        if matches!(
+                                            n.kind,
+                                            NodeKind::LetStmt
+                                                | NodeKind::ExprStmt
+                                                | NodeKind::GivenExpr
+                                                | NodeKind::WhileExpr
+                                                | NodeKind::EachExpr
+                                                | NodeKind::LoopExpr
+                                                | NodeKind::BranchExpr
+                                                | NodeKind::ZoneExpr
+                                        )
+                                )
                                 && !self.output.ends_with('\n')
                             {
                                 self.push_newline();
@@ -258,31 +269,63 @@ impl<'a> Formatter<'a> {
                 | TokenKind::Nil
         );
 
-        let space_before = matches!(
-            token.kind,
-            TokenKind::Plus
-                | TokenKind::Minus
-                | TokenKind::Star
-                | TokenKind::Slash
-                | TokenKind::Equal
-                | TokenKind::EqEq
-                | TokenKind::NotEq
-                | TokenKind::Lt
-                | TokenKind::Gt
-                | TokenKind::Le
-                | TokenKind::Ge
-                | TokenKind::Arrow
-                | TokenKind::FatArrow
-                | TokenKind::And
-                | TokenKind::Or
-                | TokenKind::Else
-                | TokenKind::For
-                | TokenKind::In
-                | TokenKind::As
-                | TokenKind::Of
-                | TokenKind::Is
-                | TokenKind::Catch
-        );
+        let is_prefix_minus_or_star = matches!(token.kind, TokenKind::Minus | TokenKind::Star)
+            && !matches!(
+                self.last_token,
+                Some(
+                    TokenKind::Ident
+                        | TokenKind::Int { .. }
+                        | TokenKind::Float
+                        | TokenKind::Str { .. }
+                        | TokenKind::InterpolatedStr { .. }
+                        | TokenKind::Char { .. }
+                        | TokenKind::Byte { .. }
+                        | TokenKind::ByteStr { .. }
+                        | TokenKind::True
+                        | TokenKind::False
+                        | TokenKind::Nil
+                        | TokenKind::SelfKw
+                        | TokenKind::SelfType
+                        | TokenKind::CloseParen
+                        | TokenKind::CloseBracket
+                        | TokenKind::CloseBrace
+                        | TokenKind::Bang
+                        | TokenKind::Question
+                )
+            );
+
+        let space_before = !is_prefix_minus_or_star
+            && matches!(
+                token.kind,
+                TokenKind::Plus
+                    | TokenKind::Minus
+                    | TokenKind::Star
+                    | TokenKind::Slash
+                    | TokenKind::Percent
+                    | TokenKind::Ampersand
+                    | TokenKind::Pipe
+                    | TokenKind::Caret
+                    | TokenKind::Shl
+                    | TokenKind::Shr
+                    | TokenKind::Equal
+                    | TokenKind::EqEq
+                    | TokenKind::NotEq
+                    | TokenKind::Lt
+                    | TokenKind::Gt
+                    | TokenKind::Le
+                    | TokenKind::Ge
+                    | TokenKind::Arrow
+                    | TokenKind::FatArrow
+                    | TokenKind::And
+                    | TokenKind::Or
+                    | TokenKind::Else
+                    | TokenKind::For
+                    | TokenKind::In
+                    | TokenKind::As
+                    | TokenKind::Of
+                    | TokenKind::Is
+                    | TokenKind::Catch
+            );
 
         let is_value_keyword = matches!(
             token.kind,
@@ -510,5 +553,15 @@ forge second() -> i64 { 2 }
         assert!(out.contains("given"));
         assert!(out.contains("while"));
         assert!(out.contains("loop"));
+    }
+
+    #[test]
+    fn test_v0590_prefix_minus_star_and_binary_ops_spacing() {
+        let out = crate::format_source("forge f(p: *i32) -> i32 { let a = -1\n let b = *p\n let c = a%b&1|2^3<<1>>1\n each x in items { a }\n branch a { _ => b }\n zone z { a }\n give a - b * 2\n }");
+        assert!(out.contains("*i32"), "got: {out}");
+        assert!(out.contains("-1"), "got: {out}");
+        assert!(out.contains("*p"), "got: {out}");
+        assert!(out.contains("a % b"), "got: {out}");
+        assert!(out.contains("a - b * 2"), "got: {out}");
     }
 }

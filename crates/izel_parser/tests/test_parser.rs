@@ -362,3 +362,26 @@ forge main(x: Arr<1 << 2>) {
     assert!(contains_kind(&root, NodeKind::UnaryExpr));
     assert!(contains_kind(&root, NodeKind::ParenExpr));
 }
+
+#[test]
+fn test_v0590_as_cast_parses_compound_types() {
+    for src in [
+        "forge main() { let a = x as ?i32 }",
+        "forge main() { let a = x as *i32 }",
+        "forge main() { let a = x as [i32] }",
+    ] {
+        let mut lexer = izel_lexer::Lexer::new(src, izel_span::SourceId(0));
+        let mut tokens = Vec::new();
+        loop {
+            let tok = lexer.next_token();
+            let eof = tok.kind == izel_lexer::TokenKind::Eof;
+            tokens.push(tok);
+            if eof {
+                break;
+            }
+        }
+        let mut parser = izel_parser::Parser::new(tokens, src.to_string());
+        let root = parser.parse_source_file();
+        assert_eq!(root.kind, izel_parser::cst::NodeKind::SourceFile);
+    }
+}

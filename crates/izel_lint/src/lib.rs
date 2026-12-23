@@ -568,29 +568,79 @@ impl Lint<ast::Module> for DuplicateParamLint {
 /// Reports empty `zone` blocks inside `forge` bodies (`W0005`).
 pub struct EmptyZoneLint;
 
-impl EmptyZoneLint {
-    fn check_block(block: &ast::Block, context: &mut LintContext) {
-        for stmt in &block.stmts {
-            if let ast::Stmt::Expr(expr) = stmt {
-                Self::check_expr(expr, context);
+fn walk_block_stmts_and_exprs(
+    block: &ast::Block,
+    on_stmt: &mut impl FnMut(&ast::Stmt),
+    on_expr: &mut impl FnMut(&ast::Expr),
+) {
+    for stmt in &block.stmts {
+        on_stmt(stmt);
+        match stmt {
+            ast::Stmt::Expr(expr) => walk_expr_children(expr, on_stmt, on_expr),
+            ast::Stmt::Let { init, .. } => {
+                if let Some(expr) = init {
+                    walk_expr_children(expr, on_stmt, on_expr);
+                }
             }
-        }
-        if let Some(expr) = &block.expr {
-            Self::check_expr(expr, context);
+            ast::Stmt::Assign { expr, .. } => walk_expr_children(expr, on_stmt, on_expr),
         }
     }
+    if let Some(expr) = &block.expr {
+        walk_expr_children(expr, on_stmt, on_expr);
+    }
+}
 
-    fn check_expr(expr: &ast::Expr, context: &mut LintContext) {
-        if let ast::Expr::Zone { name, body } = expr {
-            if body.stmts.is_empty() && body.expr.is_none() {
-                context.report(izel_diagnostics::warning_with_code(
-                    "W0005",
-                    format!("zone '{name}' has an empty body"),
-                ));
-            } else {
-                Self::check_block(body, context);
+fn walk_expr_children(
+    expr: &ast::Expr,
+    on_stmt: &mut impl FnMut(&ast::Stmt),
+    on_expr: &mut impl FnMut(&ast::Expr),
+) {
+    on_expr(expr);
+    match expr {
+        ast::Expr::Zone { body, .. } | ast::Expr::Loop(body) | ast::Expr::Block(body) => {
+            walk_block_stmts_and_exprs(body, on_stmt, on_expr)
+        }
+        ast::Expr::Given {
+            cond,
+            then_block,
+            else_expr,
+        } => {
+            walk_expr_children(cond, on_stmt, on_expr);
+            walk_block_stmts_and_exprs(then_block, on_stmt, on_expr);
+            if let Some(el) = else_expr {
+                walk_expr_children(el, on_stmt, on_expr);
             }
         }
+        ast::Expr::While { cond, body } => {
+            walk_expr_children(cond, on_stmt, on_expr);
+            walk_block_stmts_and_exprs(body, on_stmt, on_expr);
+        }
+        ast::Expr::Each { iter, body, .. } => {
+            walk_expr_children(iter, on_stmt, on_expr);
+            walk_block_stmts_and_exprs(body, on_stmt, on_expr);
+        }
+        ast::Expr::Branch { target, arms } => {
+            walk_expr_children(target, on_stmt, on_expr);
+            for arm in arms {
+                walk_expr_children(&arm.body, on_stmt, on_expr);
+            }
+        }
+        _ => {}
+    }
+}
+
+impl EmptyZoneLint {
+    fn check_block(block: &ast::Block, context: &mut LintContext) {
+        walk_block_stmts_and_exprs(block, &mut |_| {}, &mut |expr| {
+            if let ast::Expr::Zone { name, body } = expr {
+                if body.stmts.is_empty() && body.expr.is_none() {
+                    context.report(izel_diagnostics::warning_with_code(
+                        "W0005",
+                        format!("zone '{name}' has an empty body"),
+                    ));
+                }
+            }
+        });
     }
 }
 
@@ -615,26 +665,30 @@ pub struct SelfAssignLint;
 
 impl SelfAssignLint {
     fn check_block(block: &ast::Block, context: &mut LintContext) {
-        for stmt in &block.stmts {
-            if let ast::Stmt::Assign {
-                target: ast::Expr::Ident(lhs, _),
-                expr: ast::Expr::Ident(rhs, _),
-                span,
-            } = stmt
-            {
-                if lhs == rhs {
-                    context.report(
-                        izel_diagnostics::warning_with_code(
-                            "W0006",
-                            format!("redundant self-assignment to '{lhs}'"),
-                        )
-                        .with_labels(vec![
-                            izel_diagnostics::primary_label(*span, "redundant self-assignment"),
-                        ]),
-                    );
+        walk_block_stmts_and_exprs(
+            block,
+            &mut |stmt| {
+                if let ast::Stmt::Assign {
+                    target: ast::Expr::Ident(lhs, _),
+                    expr: ast::Expr::Ident(rhs, _),
+                    span,
+                } = stmt
+                {
+                    if lhs == rhs {
+                        context.report(
+                            izel_diagnostics::warning_with_code(
+                                "W0006",
+                                format!("redundant self-assignment to '{lhs}'"),
+                            )
+                            .with_labels(vec![
+                                izel_diagnostics::primary_label(*span, "redundant self-assignment"),
+                            ]),
+                        );
+                    }
                 }
-            }
-        }
+            },
+            &mut |_| {},
+        );
     }
 }
 
@@ -2347,5 +2401,65 @@ forge empty_io() !io { let x = 1; }
         mgr.add(EmptyZoneLint);
         let diags = mgr.run(&module);
         assert!(diags.is_empty());
+    }
+
+    #[test]
+    fn test_v0590_empty_zone_and_self_assign_nested_recursion() {
+        let src = r#"
+forge main() {
+    let ~x = 1
+    let a = zone z1 {}
+    x = zone z2 {}
+    given true {
+        x = x
+        zone z3 {}
+    } else {
+        while false {
+            x = x
+        }
+    }
+    each i in items {
+        zone z4 {}
+    }
+    loop {
+        x = x
+    }
+    {
+        zone z5 {}
+    }
+    branch x {
+        _ => zone z6 {}
+    }
+    forge inner() {}
+}
+"#;
+        let mut lexer = izel_lexer::Lexer::new(src, izel_span::SourceId(0));
+        let mut tokens = Vec::new();
+        loop {
+            let t = lexer.next_token();
+            let eof = t.kind == izel_lexer::TokenKind::Eof;
+            tokens.push(t);
+            if eof {
+                break;
+            }
+        }
+        let mut parser = izel_parser::Parser::new(tokens, src.to_string());
+        let cst = parser.parse_source_file();
+        let ast = izel_ast_lower::Lowerer::new(src).lower_module(&cst);
+        let mut ctx = LintContext::new();
+        EmptyZoneLint.check(&ast, &mut ctx);
+        SelfAssignLint.check(&ast, &mut ctx);
+        let w5 = ctx
+            .diagnostics
+            .iter()
+            .filter(|d| d.code.as_deref() == Some("W0005"))
+            .count();
+        let w6 = ctx
+            .diagnostics
+            .iter()
+            .filter(|d| d.code.as_deref() == Some("W0006"))
+            .count();
+        assert!(w5 >= 4, "expected nested empty zones, got {w5}");
+        assert!(w6 >= 3, "expected nested self assigns, got {w6}");
     }
 }

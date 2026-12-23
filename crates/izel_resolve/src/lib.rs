@@ -515,7 +515,8 @@ impl Resolver {
         for child in &node.children {
             match child {
                 SyntaxElement::Token(t)
-                    if t.kind == TokenKind::Let || t.kind == TokenKind::Tilde =>
+                    if !found_binding
+                        && (t.kind == TokenKind::Let || t.kind == TokenKind::Tilde) =>
                 {
                     found_let_or_tilde = true;
                     if t.kind == TokenKind::Tilde {
@@ -523,7 +524,7 @@ impl Resolver {
                     }
                 }
                 SyntaxElement::Token(t)
-                    if found_let_or_tilde && !found_binding && t.kind == TokenKind::Ident =>
+                    if found_let_or_tilde && !found_binding && Self::is_naming_ident(t.kind) =>
                 {
                     binding_token = Some(t.span);
                     found_binding = true;
@@ -574,9 +575,9 @@ impl Resolver {
         for child in &node.children {
             match child {
                 SyntaxElement::Token(token) => {
-                    if token.kind == keyword {
+                    if !found_kw && token.kind == keyword {
                         found_kw = true;
-                    } else if found_kw && token.kind == TokenKind::Ident {
+                    } else if found_kw && Self::is_naming_ident(token.kind) {
                         let span = token.span;
                         if let Some(name) = self.span_text(source, span) {
                             let id = self.next_id();
@@ -599,9 +600,9 @@ impl Resolver {
         let mut found_kw = false;
         for child in &node.children {
             if let SyntaxElement::Token(token) = child {
-                if token.kind == keyword {
+                if !found_kw && token.kind == keyword {
                     found_kw = true;
-                } else if found_kw && token.kind == TokenKind::Ident {
+                } else if found_kw && Self::is_naming_ident(token.kind) {
                     let span = token.span;
                     if let Some(name) = self.span_text(source, span) {
                         let id = self.next_id();
@@ -632,7 +633,7 @@ impl Resolver {
         let mut defined_name = false;
         for child in &node.children {
             match child {
-                SyntaxElement::Token(t) if t.kind == TokenKind::Ident && !defined_name => {
+                SyntaxElement::Token(t) if Self::is_naming_ident(t.kind) && !defined_name => {
                     if let Some(name) = self.span_text(source, t.span) {
                         let id = self.next_id();
                         self.current_scope.define(name.to_string(), t.span, id);
@@ -651,9 +652,9 @@ impl Resolver {
         let mut found_ward = false;
         for child in &node.children {
             if let SyntaxElement::Token(token) = child {
-                if token.kind == TokenKind::Ward {
+                if !found_ward && token.kind == TokenKind::Ward {
                     found_ward = true;
-                } else if found_ward && token.kind == TokenKind::Ident {
+                } else if found_ward && Self::is_naming_ident(token.kind) {
                     let span = token.span;
                     if let Some(name) = self.span_text(source, span) {
                         name_info = Some((name.to_string(), span));
@@ -685,11 +686,15 @@ impl Resolver {
     fn resolve_draw_decl(&mut self, node: &SyntaxNode, source: &str) {
         let mut path = vec![];
         let mut is_wildcard = false;
+        let mut saw_draw = false;
 
         for child in &node.children {
             if let SyntaxElement::Token(t) = child {
                 match t.kind {
-                    TokenKind::Ident => {
+                    TokenKind::Draw if !saw_draw => {
+                        saw_draw = true;
+                    }
+                    k if Self::is_naming_ident(k) => {
                         if let Some(name) = self.span_text(source, t.span) {
                             path.push((name.to_string(), t.span));
                         }
@@ -1553,5 +1558,39 @@ mod v0292_resolve_tests {
         assert!(r2.current_scope.resolve("b").is_some());
         assert!(r2.current_scope.resolve("Mod").is_none());
         assert!(r2.current_scope.resolve("Val").is_none());
+    }
+
+    #[test]
+    fn test_v0590_let_rhs_tilde_does_not_leak_and_contextual_idents() {
+        let src =
+            "forge f(next: i32) { let x = 1\n let x = ~next\n } ward type { draw type::next }";
+        let mut lexer = izel_lexer::Lexer::new(src, SourceId(0));
+        let mut tokens = Vec::new();
+        loop {
+            let t = lexer.next_token();
+            let eof = t.kind == TokenKind::Eof;
+            tokens.push(t);
+            if eof {
+                break;
+            }
+        }
+        let mut parser = izel_parser::Parser::new(tokens, src.to_string());
+        let cst = parser.parse_source_file();
+        let mut resolver = Resolver::new(None);
+        resolver.resolve_node(&cst, src);
+        let defs = lock_read(&resolver.def_ids);
+        let first_x = src.find("let x = 1").unwrap() + 4;
+        let second_x = src.find("let x = ~next").unwrap() + 4;
+        let id1 = defs.get(&Span::new(
+            izel_span::BytePos(first_x as u32),
+            izel_span::BytePos((first_x + 1) as u32),
+            SourceId(0),
+        ));
+        let id2 = defs.get(&Span::new(
+            izel_span::BytePos(second_x as u32),
+            izel_span::BytePos((second_x + 1) as u32),
+            SourceId(0),
+        ));
+        assert_ne!(id1, id2, "let x = ~next must create a new shadowed binding");
     }
 }

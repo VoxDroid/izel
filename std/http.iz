@@ -119,16 +119,8 @@ forge http_has_invalid_host(host: str) -> bool {
             give true
         }
         given b == 37 {
-            given i + 2 >= n {
-                give true
-            }
-            let hi = http_hex_val(http_raw_byte_at(host, i + 1))
-            let lo = http_hex_val(http_raw_byte_at(host, i + 2))
-            let dec = hi * 16 + lo
-            given hi < 0 || lo < 0 || http_is_forbidden_host_byte(dec) || dec == 58 || dec == 91 || dec == 93 {
-                give true
-            }
-            i += 2
+            // RFC 9110 §7.2: Host header values must not carry percent-encoded octets.
+            give true
         }
         given b == 91 && i != 0 {
             give true
@@ -319,7 +311,7 @@ forge http_get(host: str, port: int, path: str, timeout_ms: int) -> str {
     written = http_write_step(stream, written, path);
     written = http_write_step(stream, written, " HTTP/1.1\r\nHost: ");
     written = http_write_host_header(stream, written, host, port);
-    written = http_write_step(stream, written, "\r\nUser-Agent: izel-http/0.58.0\r\nConnection: close\r\n\r\n");
+    written = http_write_step(stream, written, "\r\nUser-Agent: izel-http/0.59.0\r\nConnection: close\r\n\r\n");
     given written < 0 {
         let rc = http_raw_tcp_close(stream);
         give "";
@@ -343,7 +335,7 @@ forge http_get_hex(host: str, port: int, path: str, timeout_ms: int) -> str {
     written = http_write_step(stream, written, path);
     written = http_write_step(stream, written, " HTTP/1.1\r\nHost: ");
     written = http_write_host_header(stream, written, host, port);
-    written = http_write_step(stream, written, "\r\nUser-Agent: izel-http/0.58.0\r\nConnection: close\r\n\r\n");
+    written = http_write_step(stream, written, "\r\nUser-Agent: izel-http/0.59.0\r\nConnection: close\r\n\r\n");
     given written < 0 {
         let rc = http_raw_tcp_close(stream);
         give "";
@@ -369,7 +361,7 @@ forge http_post(host: str, port: int, path: str, content_type: str, body: str, t
     written = http_write_step(stream, written, path);
     written = http_write_step(stream, written, " HTTP/1.1\r\nHost: ");
     written = http_write_host_header(stream, written, host, port);
-    written = http_write_step(stream, written, "\r\nUser-Agent: izel-http/0.58.0\r\nContent-Type: ");
+    written = http_write_step(stream, written, "\r\nUser-Agent: izel-http/0.59.0\r\nContent-Type: ");
     written = http_write_step(stream, written, content_type);
     written = http_write_step(stream, written, "\r\nContent-Length: ");
     written = http_write_step(stream, written, len_str);
@@ -604,10 +596,29 @@ forge http_has_invalid_header_name_ws(resp: str, hdr_end: int) -> bool {
     give false
 }
 
+// Returns true if the HTTP/1.x header block contains any bare CR or bare LF (RFC 9112 §2.2).
+forge http_has_bare_cr_or_lf(resp: str, hdr_end: int) -> bool {
+    let ~i = 0
+    while i < hdr_end {
+        let b = http_raw_byte_at(resp, i)
+        given b == 13 {
+            given i + 1 >= hdr_end || http_raw_byte_at(resp, i + 1) != 10 {
+                give true
+            }
+            i += 1
+        } else given b == 10 {
+            give true
+        }
+        i += 1
+    }
+    give false
+}
+
 // Parses the integer Content-Length header value from an HTTP/1.x message, or -1 if absent/invalid or conflicting with Transfer-Encoding.
 forge http_content_length(resp: str) -> int {
     let hdr_end = http_body_offset(resp)
     given hdr_end < 0
+        || http_has_bare_cr_or_lf(resp, hdr_end)
         || http_has_invalid_header_name_ws(resp, hdr_end)
         || http_has_transfer_encoding(resp, hdr_end) {
         give -1

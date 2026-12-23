@@ -277,14 +277,14 @@ pub fn resolved_code(diag: &Diagnostic) -> &str {
 
 pub fn infer_error_code(msg: &str) -> &'static str {
     let lower = msg.to_ascii_lowercase();
-    if lower.contains("moved") || lower.contains("use after move") {
+    if lower.contains("zone") && (lower.contains("escap") || lower.contains("converge")) {
+        "E0404"
+    } else if lower.contains("moved") || lower.contains("use after move") {
         "E0401"
     } else if lower.contains("borrow") || lower.contains("aliased") {
         "E0402"
     } else if lower.contains("immutable") {
         "E0403"
-    } else if lower.contains("zone") && (lower.contains("escape") || lower.contains("converge")) {
-        "E0404"
     } else if lower.contains("effect") || lower.contains("using(") || lower.contains("using (") {
         "E0307"
     } else if lower.contains("contract")
@@ -702,6 +702,18 @@ mod v029_coverage_tests {
             infer_error_code(
                 "Zone/reference flow analysis did not converge (possible unbalanced zone loop)"
             ),
+            "E0404"
+        );
+    }
+
+    #[test]
+    fn test_v0590_zone_escape_precedes_borrow_and_move() {
+        assert_eq!(
+            infer_error_code("cannot borrow value escaping zone"),
+            "E0404"
+        );
+        assert_eq!(
+            infer_error_code("moved value fails to converge in zone"),
             "E0404"
         );
     }
