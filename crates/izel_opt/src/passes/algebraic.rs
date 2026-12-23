@@ -50,12 +50,22 @@ impl AlgebraicSimplifyPass {
         let Rvalue::Binary(op, lhs, rhs) = rvalue else {
             return None;
         };
+        let matches_dst_width = |op: &Operand| -> bool {
+            match op {
+                Operand::Constant(_) => true,
+                _ => Self::operand_int_info(op, locals)
+                    .map(|(w, _)| w == width)
+                    .unwrap_or(false),
+            }
+        };
         if Self::same_local(lhs, rhs) {
             match op {
                 BinOp::BitXor | BinOp::Sub => {
                     return Some(Rvalue::Use(Operand::Constant(Constant::Int(0))));
                 }
-                BinOp::BitAnd | BinOp::BitOr => return Some(Rvalue::Use(lhs.clone())),
+                BinOp::BitAnd | BinOp::BitOr if matches_dst_width(lhs) => {
+                    return Some(Rvalue::Use(lhs.clone()));
+                }
                 _ => {}
             }
         }
@@ -68,7 +78,11 @@ impl AlgebraicSimplifyPass {
             | (BinOp::Add | BinOp::BitOr | BinOp::BitXor, Operand::Constant(Constant::Int(0)), x)
             | (BinOp::Sub, x, Operand::Constant(Constant::Int(0)))
             | (BinOp::Mul | BinOp::Div, x, Operand::Constant(Constant::Int(1)))
-            | (BinOp::Mul, Operand::Constant(Constant::Int(1)), x) => Some(Rvalue::Use(x.clone())),
+            | (BinOp::Mul, Operand::Constant(Constant::Int(1)), x)
+                if matches_dst_width(x) =>
+            {
+                Some(Rvalue::Use(x.clone()))
+            }
             (BinOp::Mul | BinOp::BitAnd, x, Operand::Constant(Constant::Int(0)))
             | (BinOp::Mul | BinOp::BitAnd, Operand::Constant(Constant::Int(0)), x)
                 if !Self::is_move(x) =>
@@ -232,6 +246,57 @@ mod v0291_tests {
                 &body.locals
             ),
             Some((32, false))
+        );
+    }
+
+    #[test]
+    fn test_v0590_algebraic_width_mismatch_not_folded() {
+        use izel_mir::Local;
+        let locals = vec![izel_mir::LocalData {
+            ty: izel_typeck::type_system::Type::Prim(izel_typeck::type_system::PrimType::I32),
+            name: "x".into(),
+        }];
+        // dst is 64-bit, operand is 32-bit -> must NOT fold x & x or x + 0
+        let same_and = Rvalue::Binary(
+            BinOp::BitAnd,
+            Operand::Copy(Local(0)),
+            Operand::Copy(Local(0)),
+        );
+        assert!(
+            AlgebraicSimplifyPass::simplify_rvalue(&same_and, Some(64), false, &locals).is_none()
+        );
+        let add_zero = Rvalue::Binary(
+            BinOp::Add,
+            Operand::Copy(Local(0)),
+            Operand::Constant(Constant::Int(0)),
+        );
+        assert!(
+            AlgebraicSimplifyPass::simplify_rvalue(&add_zero, Some(64), false, &locals).is_none()
+        );
+        // constant + 0 matches any dst width
+        let const_add = Rvalue::Binary(
+            BinOp::Add,
+            Operand::Constant(Constant::Int(5)),
+            Operand::Constant(Constant::Int(0)),
+        );
+        assert!(
+            AlgebraicSimplifyPass::simplify_rvalue(&const_add, Some(64), false, &locals).is_some()
+        );
+        // OOB local does not fold
+        let oob_add = Rvalue::Binary(
+            BinOp::Add,
+            Operand::Copy(Local(99)),
+            Operand::Constant(Constant::Int(0)),
+        );
+        assert!(
+            AlgebraicSimplifyPass::simplify_rvalue(&oob_add, Some(64), false, &locals).is_none()
+        );
+        // Matching dst width (32-bit) folds both same-local & and identity + 0
+        assert!(
+            AlgebraicSimplifyPass::simplify_rvalue(&same_and, Some(32), false, &locals).is_some()
+        );
+        assert!(
+            AlgebraicSimplifyPass::simplify_rvalue(&add_zero, Some(32), false, &locals).is_some()
         );
     }
 }

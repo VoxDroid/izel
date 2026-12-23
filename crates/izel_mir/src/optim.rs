@@ -902,9 +902,20 @@ impl Licm {
 
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 enum ValueKey {
-    Binary(String, BinOp, OperandKey, OperandKey),
-    Unary(String, UnOp, OperandKey),
-    Ref(String, Local),
+    Binary(Option<crate::Type>, BinOp, OperandKey, OperandKey),
+    Unary(Option<crate::Type>, UnOp, OperandKey),
+    Ref(Option<crate::Type>, Local),
+}
+
+fn is_copy_type(ty: &crate::Type) -> bool {
+    match ty {
+        crate::Type::Prim(p) => !matches!(p, izel_typeck::type_system::PrimType::ZoneAllocator),
+        crate::Type::Pointer(_, is_mut, _) => !is_mut,
+        crate::Type::Function { .. } => true,
+        crate::Type::Optional(inner) | crate::Type::Cascade(inner) => is_copy_type(inner),
+        crate::Type::Static(fields) => fields.iter().all(|(_, t)| is_copy_type(t)),
+        _ => false,
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
@@ -926,16 +937,16 @@ fn operand_to_key(op: &Operand) -> Option<OperandKey> {
     }
 }
 
-fn rvalue_to_key(rv: &Rvalue, dst_ty_key: String) -> Option<ValueKey> {
+fn rvalue_to_key(rv: &Rvalue, dst_ty: Option<crate::Type>) -> Option<ValueKey> {
     match rv {
         Rvalue::Binary(op, l, r) => Some(ValueKey::Binary(
-            dst_ty_key,
+            dst_ty,
             *op,
             operand_to_key(l)?,
             operand_to_key(r)?,
         )),
-        Rvalue::Unary(op, inner) => Some(ValueKey::Unary(dst_ty_key, *op, operand_to_key(inner)?)),
-        Rvalue::Ref(l, false) => Some(ValueKey::Ref(dst_ty_key, *l)),
+        Rvalue::Unary(op, inner) => Some(ValueKey::Unary(dst_ty, *op, operand_to_key(inner)?)),
+        Rvalue::Ref(l, false) => Some(ValueKey::Ref(dst_ty, *l)),
         Rvalue::Ref(_, true) | Rvalue::Use(_) => None,
     }
 }
@@ -993,19 +1004,15 @@ impl Gvn {
                             }
                             _ => {}
                         }
-                        let dst_ty_key = body
-                            .locals
-                            .get(dst_local.0)
-                            .map(|l| format!("{:?}", l.ty))
-                            .unwrap_or_default();
-                        let key_opt = rvalue_to_key(rv, dst_ty_key);
+                        let dst_ty = body.locals.get(dst_local.0).map(|l| l.ty.clone());
+                        let key_opt = rvalue_to_key(rv, dst_ty);
                         if let Some(key) = key_opt {
                             if let Some(&prev) = table.get(&key) {
                                 let prev_copyable = body
                                     .locals
                                     .get(prev.0)
-                                    .map(|l| !matches!(l.ty, crate::Type::Adt(_)))
-                                    .unwrap_or(true);
+                                    .map(|l| is_copy_type(&l.ty))
+                                    .unwrap_or(false);
                                 if prev != dst_local && prev_copyable {
                                     *rv = Rvalue::Use(Operand::Copy(prev));
                                     changed = true;
@@ -5732,4 +5739,43 @@ fn test_v0580_pipeline_fusion_whitelist_and_gvn_move_adt() {
     ];
     gvn_extra.blocks[g_entry].terminator = Some(Terminator::Return(None));
     let _ = Gvn::run_changed(&mut gvn_extra);
+}
+
+#[cfg(test)]
+#[test]
+fn test_v0590_gvn_is_copy_type_allowlist_and_oob_local() {
+    use izel_typeck::type_system::{Lifetime, PrimType};
+    assert!(is_copy_type(&crate::Type::Prim(PrimType::I32)));
+    assert!(!is_copy_type(&crate::Type::Prim(PrimType::ZoneAllocator)));
+    assert!(is_copy_type(&crate::Type::Pointer(
+        Box::new(crate::Type::Prim(PrimType::I32)),
+        false,
+        Lifetime::Static,
+    )));
+    assert!(!is_copy_type(&crate::Type::Pointer(
+        Box::new(crate::Type::Prim(PrimType::I32)),
+        true,
+        Lifetime::Static,
+    )));
+    assert!(is_copy_type(&crate::Type::Function {
+        params: vec![],
+        ret: Box::new(crate::Type::Prim(PrimType::Void)),
+        effects: izel_typeck::type_system::EffectSet::Concrete(vec![]),
+    }));
+    assert!(is_copy_type(&crate::Type::Optional(Box::new(
+        crate::Type::Prim(PrimType::I64),
+    ))));
+    assert!(!is_copy_type(&crate::Type::Cascade(Box::new(
+        crate::Type::Adt(izel_resolve::DefId(1)),
+    ))));
+    assert!(is_copy_type(&crate::Type::Static(vec![(
+        "a".into(),
+        crate::Type::Prim(PrimType::I32),
+    )])));
+    assert!(!is_copy_type(&crate::Type::Static(vec![(
+        "a".into(),
+        crate::Type::Adt(izel_resolve::DefId(1)),
+    )])));
+    assert!(!is_copy_type(&crate::Type::Adt(izel_resolve::DefId(1))));
+    assert!(!is_copy_type(&crate::Type::Param("T".into())));
 }

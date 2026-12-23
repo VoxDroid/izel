@@ -4,6 +4,17 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
+## [0.59.0] - 2026-12-23
+
+### Fixed
+- **Frontend (`izel_parser`, `izel_ast_lower`, `izel_lexer`)**: Parse `as` cast RHS via `parse_type()` so compound types (`?T`, `*T`, `[T]`) parse cleanly; require `args.len() == 1 && trailing_args.len() == 1` before lowering `std::Witness`/`Witness`; peek `#*"` before entering `lex_raw_string` so `r#foo` does not swallow `#` into `TokenKind::Unknown`.
+- **Resolver (`izel_resolve`)**: Guard `TokenKind::Tilde` with `!found_binding` in `resolve_let_stmt` so `let x = ~y` creates a new shadowed binding rather than reusing outer `x`; use `is_naming_ident` uniformly across `let`, named decls, params, `ward`, and `draw`.
+- **MIR & Optimizer (`izel_mir`, `izel_opt`)**: Replace `Gvn`'s `Type::Adt`-only check and `format!("{:?}")` string key with a recursive `is_copy_type` allowlist (defaulting to `false`) and direct `Option<Type>` key; verify operand integer width in `algebraic` `same_local` and identity folds.
+- **Runtime & HTTP (`izel_codegen`, `std/http.iz`)**: Return `-1` on `izel_rt_map_new` handle overflow via `next_rt_handle`; reject bare CR/LF inside HTTP headers before `hdr_end` and reject `%` in `Host` headers (RFC 9110 §7.2 / RFC 9112 §2.2).
+- **Package Manager (`izel_pm`)**: Route inline-table and path values through `unquote_manifest_value`, enforce EOL/comment on section headers and reject duplicate keys in `Izel.toml`, deduplicate malformed advisory field findings across dependencies, and reject empty `name`/`version`, unknown sections, and unknown keys in `Izel.lock`.
+- **Diagnostics, Formatter, Linter & CI (`izel_diagnostics`, `izel_fmt`, `izel_lint`, `check_system_deps.sh`)**: Prioritize `zone` + `escape`/`converge` -> `E0404` ahead of generic move/borrow/immutable checks; fix prefix unary `-`/`*` spacing, missing binary operator spacing, and block-item newlines in `izel_fmt`; recurse into nested blocks/control flow in `EmptyZoneLint` and `SelfAssignLint`; track `found_lld17`/`found_clang17` booleans in `tools/ci/check_system_deps.sh`.
+- **Docs & Release Hygiene**: Sync `E0301` in `docs/SPEC_CONFORMANCE_MATRIX.md`, align Stage-3 control-flow keyword wording in `README.md`, and bump all 20 versioned files to `0.59.0` (`SECURITY.md` `0.59.x`).
+
 ## [0.58.0] - 2026-12-23
 
 ### Fixed

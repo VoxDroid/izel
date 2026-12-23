@@ -150,7 +150,8 @@ fn raw_and_interpolated_string_edge_paths_are_tokenized() {
         kinds,
         vec![
             TokenKind::InterpolatedStr { terminated: true },
-            TokenKind::Unknown,
+            TokenKind::Ident,
+            TokenKind::Pound,
             TokenKind::Str { terminated: false },
         ]
     );

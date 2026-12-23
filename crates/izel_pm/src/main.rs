@@ -1452,7 +1452,10 @@ fn check_advisory_db_raw(
                             _ => cur_summary = val,
                         },
                         Err(err) => {
-                            findings.push(format!("invalid advisory field '{}': {}", field, err));
+                            let msg = format!("invalid advisory field '{}': {}", field, err);
+                            if !findings.contains(&msg) {
+                                findings.push(msg);
+                            }
                         }
                     }
                 }
@@ -4674,5 +4677,40 @@ exit 1
         assert!(findings
             .iter()
             .any(|f| f.contains("invalid advisory field 'package'")));
+    }
+
+    #[test]
+    fn test_v0590_advisory_invalid_field_deduplicated() {
+        let db = "[[advisory]]\npackage = \"a\"b\"\nversion = \"1.0.0\"\nid = \"IZ-1\"\nsummary = \"bad\"\n";
+        let mut findings = Vec::new();
+        super::check_advisory_db_raw(Some(db), "dep1", "1.0.0", &mut findings);
+        super::check_advisory_db_raw(Some(db), "dep2", "1.0.0", &mut findings);
+        assert_eq!(findings.len(), 1);
+    }
+
+    #[test]
+    fn test_v0590_audit_fails_on_valid_lockfile_checksum_mismatch() {
+        let dir = std::env::temp_dir().join(format!(
+            "izel_v0590_audit_lock_mismatch_{}",
+            std::process::id()
+        ));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(dir.join("src")).unwrap();
+        fs::write(
+            dir.join("Izel.toml"),
+            "[package]\nname = \"app\"\nversion = \"0.1.0\"\n[dependencies]\n",
+        )
+        .unwrap();
+        fs::write(dir.join("src/main.iz"), "fn main() -> Int { 0 }\n").unwrap();
+        // Valid lockfile syntax (parse_lockfile succeeds), but contains a stale/bogus package
+        // so verify_project_lockfile_with_content returns Err at line 1623.
+        fs::write(
+            dir.join("Izel.lock"),
+            "version = 1\n\n[[package]]\nname = \"ghost\"\nversion = \"1.0.0\"\nchecksum = \"sha256:0000\"\n",
+        )
+        .unwrap();
+        let err = super::audit_izel_project(&dir).unwrap_err();
+        assert!(!err.is_empty());
+        let _ = fs::remove_dir_all(&dir);
     }
 }

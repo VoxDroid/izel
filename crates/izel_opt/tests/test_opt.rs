@@ -1690,3 +1690,47 @@ fn test_v0580_algebraic_zero_lhs_copy_and_move() {
         )
     ));
 }
+
+#[test]
+fn test_v0590_algebraic_width_mismatch_rlib() {
+    use izel_mir::{
+        BinOp, Constant, Instruction, Local, LocalData, MirBody, Operand, Rvalue, Terminator,
+    };
+    use izel_opt::passes::AlgebraicSimplifyPass;
+    use izel_typeck::type_system::{PrimType, Type};
+
+    let mut body = MirBody::new();
+    body.locals.push(LocalData {
+        ty: Type::Prim(PrimType::I32),
+        name: "x32".to_string(),
+    });
+    body.locals.push(LocalData {
+        ty: Type::Prim(PrimType::I64),
+        name: "dst64_and".to_string(),
+    });
+    body.locals.push(LocalData {
+        ty: Type::Prim(PrimType::I64),
+        name: "dst64_add".to_string(),
+    });
+    let entry = body.entry;
+    body.blocks[entry].instructions.push(Instruction::Assign(
+        Local(1),
+        Rvalue::Binary(
+            BinOp::BitAnd,
+            Operand::Copy(Local(0)),
+            Operand::Copy(Local(0)),
+        ),
+    ));
+    body.blocks[entry].instructions.push(Instruction::Assign(
+        Local(2),
+        Rvalue::Binary(
+            BinOp::Add,
+            Operand::Copy(Local(0)),
+            Operand::Constant(Constant::Int(0)),
+        ),
+    ));
+    body.blocks[entry].terminator = Some(Terminator::Return(None));
+
+    let pass = AlgebraicSimplifyPass;
+    assert!(!pass.run(&mut body));
+}

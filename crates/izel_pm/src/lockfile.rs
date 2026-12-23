@@ -201,6 +201,12 @@ pub fn parse_lockfile(content: &str) -> Result<Lockfile, String> {
         if line == "[[package]]" || line == "[package]" {
             seen_section = true;
             if let Some(entry) = current.take() {
+                if entry.name.is_empty() || entry.version.is_empty() {
+                    return Err(
+                        "[[package]] entry in Izel.lock requires non-empty name and version"
+                            .to_string(),
+                    );
+                }
                 packages.push(entry);
             }
             seen_pkg_keys = [false; 4];
@@ -213,11 +219,7 @@ pub fn parse_lockfile(content: &str) -> Result<Lockfile, String> {
             continue;
         }
         if line.starts_with('[') {
-            seen_section = true;
-            if let Some(entry) = current.take() {
-                packages.push(entry);
-            }
-            continue;
+            return Err(format!("unknown section '{}' in Izel.lock", line));
         }
         if let Some((key, val)) = line.split_once('=') {
             let key = key.trim();
@@ -263,13 +265,23 @@ pub fn parse_lockfile(content: &str) -> Result<Lockfile, String> {
                         _ => entry.checksum = Some(parsed),
                     }
                 }
-                _ => {}
+                _ => {
+                    return Err(format!(
+                        "unknown key '{}' in [[package]] section of Izel.lock",
+                        key
+                    ));
+                }
             }
         } else {
             return Err(format!("malformed line in Izel.lock: '{}'", line));
         }
     }
     if let Some(entry) = current.take() {
+        if entry.name.is_empty() || entry.version.is_empty() {
+            return Err(
+                "[[package]] entry in Izel.lock requires non-empty name and version".to_string(),
+            );
+        }
         packages.push(entry);
     }
 
@@ -909,7 +921,7 @@ mod tests {
         // Parse lockfile error branches (unsupported version, missing name/version/checksum)
         assert!(super::parse_lockfile("version = abc\n").is_err());
         assert!(super::parse_lockfile("version = 99\n").is_ok());
-        assert!(super::parse_lockfile("version = 2\n[[package]]\nname = \"a\"\n").is_ok());
+        assert!(super::parse_lockfile("version = 2\n[[package]]\nname = \"a\"\n").is_err());
         assert!(super::parse_lockfile(
             "version = 2\n[[package]]\nname = \"a\"\nversion = \"1.0.0\"\n"
         )
@@ -962,14 +974,22 @@ mod tests {
         assert!(super::generate_lockfile(&dir, None).is_err());
         assert!(super::verify_project_lockfile(&dir, None, true).is_err());
 
-        // 2. parse_lockfile with unknown section and unknown key
-        let parsed = super::parse_lockfile(
-            "version = 2\n\n[[package]]\nname = \"a\"\nversion = \"1.0.0\"\nunknown_key = \"x\"\n\n[other_section]\n",
+        // 2. parse_lockfile rejects unknown section, unknown key, and empty name/version
+        assert!(super::parse_lockfile(
+            "version = 2\n\n[[package]]\nname = \"a\"\nversion = \"1.0.0\"\nunknown_key = \"x\"\n",
         )
-        .unwrap();
-        assert_eq!(parsed.packages.len(), 1);
-        assert!(super::parse_lockfile("version = 2\n\n[other_section]\nfoo = \"bar\"\n").is_err());
-        assert_eq!(super::extract_path_from_dep("not_a_path"), None);
+        .is_err());
+        assert!(super::parse_lockfile(
+            "version = 2\n\n[[package]]\nname = \"a\"\nversion = \"1.0.0\"\n\n[other_section]\n",
+        )
+        .is_err());
+        assert!(super::parse_lockfile(
+            "version = 2\n\n[[package]]\nname = \"a\"\n\n[[package]]\nname = \"b\"\nversion = \"1.0.0\"\n",
+        )
+        .is_err());
+        assert!(
+            super::parse_lockfile("version = 2\n\n[[package]]\nversion = \"1.0.0\"\n",).is_err()
+        );
 
         // 3. Invalid path dependency spec in generate_lockfile
         fs::write(
@@ -1340,10 +1360,8 @@ izel_http = { git = "https://github.com/VoxDroid/izel-http.git", tag = "v0.2.0" 
 
     #[test]
     fn lockfile_v1_valid_fnv1a64_and_header_and_bad_dep_manifest() {
-        // Section header before any [[package]] (current.take() is None)
-        let parsed = super::parse_lockfile("version = 2\n[meta]\n").unwrap();
-        assert_eq!(parsed.version, 2);
-        assert!(parsed.packages.is_empty());
+        // Unknown section header is rejected
+        assert!(super::parse_lockfile("version = 2\n[meta]\n").is_err());
 
         let dir = std::env::temp_dir().join(format!("izel_lock_v1_valid_{}", std::process::id()));
         let _ = fs::remove_dir_all(&dir);
@@ -1901,7 +1919,7 @@ izel_http = { git = "https://github.com/VoxDroid/izel-http.git", tag = "v0.2.0" 
         assert!(parse_lockfile("[[package]]\nname = \"\\uZZZZ\"\nversion = \"1\"\n").is_err());
         assert!(parse_lockfile("[[package]]\nname = \"\\uD800\"\nversion = \"1\"\n").is_err());
         let err = parse_lockfile("[unknown]\nversion = 99\n").unwrap_err();
-        assert!(err.contains("outside [[package]]"));
+        assert!(err.contains("unknown section"));
     }
 
     #[test]
@@ -1920,5 +1938,15 @@ izel_http = { git = "https://github.com/VoxDroid/izel-http.git", tag = "v0.2.0" 
         let dup = "version = 2\n[[package]]\nname = \"a\"\nname = \"b\"\n";
         let err = parse_lockfile(dup).unwrap_err();
         assert!(err.contains("duplicate 'name'"), "got: {err}");
+    }
+
+    #[test]
+    fn test_v0590_lockfile_rejects_missing_name_or_version_on_mid_file_flush() {
+        let missing_name =
+            "version = 2\n[[package]]\nversion = \"1.0.0\"\n[[package]]\nname = \"b\"\nversion = \"1.0.0\"\n";
+        assert!(parse_lockfile(missing_name).is_err());
+        let missing_ver =
+            "version = 2\n[[package]]\nname = \"a\"\n[[package]]\nname = \"b\"\nversion = \"1.0.0\"\n";
+        assert!(parse_lockfile(missing_ver).is_err());
     }
 }

@@ -107,12 +107,12 @@ fn split_inline_table_fields(raw: &str) -> Option<Vec<(String, String)>> {
             continue;
         };
         let val = v.trim();
-        let extracted = val
-            .strip_prefix('"')
-            .and_then(|s| s.strip_suffix('"'))
-            .or_else(|| val.strip_prefix('\'').and_then(|s| s.strip_suffix('\'')))?;
+        if !(val.starts_with('"') || val.starts_with('\'')) {
+            return None;
+        }
+        let extracted = unquote_manifest_value(val).ok()?;
         if !extracted.is_empty() {
-            out.push((k.trim().to_string(), extracted.to_string()));
+            out.push((k.trim().to_string(), extracted));
         }
     }
     Some(out)
@@ -188,14 +188,14 @@ pub fn extract_path_from_dep(raw: &str) -> Option<String> {
             continue;
         }
         let val = v.trim();
-        let extracted = val
-            .strip_prefix('"')
-            .and_then(|s| s.strip_suffix('"'))
-            .or_else(|| val.strip_prefix('\'').and_then(|s| s.strip_suffix('\'')))?;
+        if !(val.starts_with('"') || val.starts_with('\'')) {
+            return None;
+        }
+        let extracted = unquote_manifest_value(val).ok()?;
         if extracted.is_empty() {
             return None;
         }
-        return Some(extracted.to_string());
+        return Some(extracted);
     }
     None
 }
@@ -268,6 +268,8 @@ fn manifest(input: &mut &str) -> ModalResult<Manifest> {
     let mut dependencies = HashMap::new();
     let mut registry = RegistryConfig::default();
     let mut current_section = "";
+    let mut seen_pkg_keys: std::collections::HashSet<&str> = std::collections::HashSet::new();
+    let mut seen_reg_keys: std::collections::HashSet<&str> = std::collections::HashSet::new();
 
     // Parse line by line
     while !input.is_empty() {
@@ -289,6 +291,15 @@ fn manifest(input: &mut &str) -> ModalResult<Manifest> {
         // Is it an array-of-tables header like [[bin]]?
         if input.starts_with("[[") {
             let section: &str = delimited("[[", take_till(1.., ']'), "]]").parse_next(input)?;
+            let end = input.find(['\n', '\r']).unwrap_or(input.len());
+            let rest = &input[..end];
+            *input = &input[end..];
+            let rest_trimmed = rest.trim();
+            if !rest_trimmed.is_empty() && !rest_trimmed.starts_with('#') {
+                return Err(winnow::error::ErrMode::Backtrack(
+                    winnow::error::ContextError::new(),
+                ));
+            }
             current_section = section;
             let _ = winnow::ascii::multispace0::<_, winnow::error::ContextError>.parse_next(input);
             continue;
@@ -297,6 +308,15 @@ fn manifest(input: &mut &str) -> ModalResult<Manifest> {
         // Is it a section header?
         if input.starts_with('[') {
             let section: &str = delimited('[', take_till(1.., ']'), ']').parse_next(input)?;
+            let end = input.find(['\n', '\r']).unwrap_or(input.len());
+            let rest = &input[..end];
+            *input = &input[end..];
+            let rest_trimmed = rest.trim();
+            if !rest_trimmed.is_empty() && !rest_trimmed.starts_with('#') {
+                return Err(winnow::error::ErrMode::Backtrack(
+                    winnow::error::ContextError::new(),
+                ));
+            }
             current_section = section;
             let _ = winnow::ascii::multispace0::<_, winnow::error::ContextError>.parse_next(input);
             continue;
@@ -340,6 +360,11 @@ fn manifest(input: &mut &str) -> ModalResult<Manifest> {
 
         match current_section {
             "package" => {
+                if !seen_pkg_keys.insert(key) {
+                    return Err(winnow::error::ErrMode::Backtrack(
+                        winnow::error::ContextError::new(),
+                    ));
+                }
                 if key == "name" {
                     package.name = value.to_string();
                 }
@@ -348,6 +373,11 @@ fn manifest(input: &mut &str) -> ModalResult<Manifest> {
                 }
             }
             "dependencies" => {
+                if dependencies.contains_key(key) {
+                    return Err(winnow::error::ErrMode::Backtrack(
+                        winnow::error::ContextError::new(),
+                    ));
+                }
                 // Inline-table dependency values (`{ ... }`) support `path` and `git` dependencies.
                 if value.trim().starts_with('{') {
                     if extract_path_from_dep(value).is_some() {
@@ -363,6 +393,11 @@ fn manifest(input: &mut &str) -> ModalResult<Manifest> {
                 }
             }
             "registry" => {
+                if !seen_reg_keys.insert(key) {
+                    return Err(winnow::error::ErrMode::Backtrack(
+                        winnow::error::ContextError::new(),
+                    ));
+                }
                 if key == "index" {
                     registry.index = value.to_string();
                 }
@@ -442,7 +477,7 @@ std = "1.0.0"
     fn test_v0291_manifest_inline_table_and_toml_comments() {
         assert_eq!(
             super::extract_path_from_dep(r#"{ path = "foo\"bar" }"#),
-            Some(r#"foo\"bar"#.to_string())
+            Some(r#"foo"bar"#.to_string())
         );
         assert_eq!(
             super::extract_path_from_dep(r#"{ path = "unterminated }"#),
@@ -469,7 +504,7 @@ name = "cli"
 
     #[test]
     fn parse_manifest_supports_git_dependencies_and_edge_cases() {
-        use super::{extract_git_from_dep, GitDepSpec};
+        use super::GitDepSpec;
         let input = r#"
 [package]
 name = "app"
@@ -558,15 +593,22 @@ misc = { foo = "bar" }
         assert_eq!(s4.ref_label(), "HEAD");
 
         // Inline table edge cases: escaped quotes, unknown keys, missing '=', empty values, unclosed quotes, spaces in URL
-        assert!(extract_git_from_dep(
+        assert!(super::extract_git_from_dep(
             r#"{ git = "https://example.com/a\"b.git", extra = "ignored", bare_token, empty = "" }"#
         )
         .is_some());
-        assert!(extract_git_from_dep(r#"{ git = "unterminated }"#).is_none());
-        assert!(extract_git_from_dep(r#"{ git = "https://example.com/has space.git" }"#).is_none());
-        assert!(extract_git_from_dep(r#"{ git = 'https://example.com/single.git' }"#).is_some());
+        assert!(super::extract_git_from_dep(r#"{ git = "unterminated }"#).is_none());
+        assert!(
+            super::extract_git_from_dep(r#"{ git = "https://example.com/has space.git" }"#)
+                .is_none()
+        );
+        assert!(
+            super::extract_git_from_dep(r#"{ git = 'https://example.com/single.git' }"#).is_some()
+        );
         // Single-quoted strings with backslashes (q != '"')
-        assert!(extract_git_from_dep(r#"{ git = 'https://example.com/a\b.git' }"#).is_some());
+        assert!(
+            super::extract_git_from_dep(r#"{ git = 'https://example.com/a\b.git' }"#).is_some()
+        );
         assert_eq!(
             super::extract_path_from_dep(r#"{ path = 'sub\dir' }"#).as_deref(),
             Some(r#"sub\dir"#)
@@ -623,5 +665,32 @@ invalid_line_without_equals
     fn test_v0580_unquote_rejects_interior_unescaped_quotes() {
         assert!(super::unquote_manifest_value("'a'b'").is_err());
         assert!(super::unquote_manifest_value(r#""a"b""#).is_err());
+    }
+
+    #[test]
+    fn test_v0590_manifest_strict_headers_inline_and_duplicates() {
+        // Inline-table & path unquoting rejects unquoted or malformed values
+        assert!(super::extract_path_from_dep("{ path = unquoted }").is_none());
+        assert!(super::extract_path_from_dep("{ path = \"a\"b\" }").is_none());
+        assert!(super::extract_path_from_dep("{ path = \"a\"\"b\" }").is_none());
+        assert!(super::extract_git_from_dep("{ git = unquoted }").is_none());
+        assert!(super::extract_git_from_dep("{ git = \"a\"b\" }").is_none());
+        assert!(super::extract_git_from_dep("{ git = \"a\"\"b\" }").is_none());
+        // Section headers allow trailing comments, reject trailing garbage
+        assert!(parse_manifest(
+            "[package] # ok\nname = \"a\"\nversion = \"1.0.0\"\n[[bin]] # ok\n"
+        )
+        .is_ok());
+        assert!(parse_manifest("[package] bogus\nname = \"a\"\nversion = \"1.0.0\"\n").is_err());
+        assert!(
+            parse_manifest("[[bin]] bogus\n[package]\nname = \"a\"\nversion = \"1.0.0\"\n")
+                .is_err()
+        );
+        // Duplicate keys rejected in [package], [dependencies], and [registry]
+        assert!(
+            parse_manifest("[package]\nname = \"a\"\nname = \"b\"\nversion = \"1.0.0\"\n").is_err()
+        );
+        assert!(parse_manifest("[package]\nname = \"a\"\nversion = \"1.0.0\"\n[dependencies]\nfoo = \"1.0.0\"\nfoo = \"2.0.0\"\n").is_err());
+        assert!(parse_manifest("[package]\nname = \"a\"\nversion = \"1.0.0\"\n[registry]\nindex = \"a\"\nindex = \"b\"\n").is_err());
     }
 }

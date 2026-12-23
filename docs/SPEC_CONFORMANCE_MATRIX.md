@@ -1,4 +1,4 @@
-# Izel Normative Specification Conformance Matrix (`v0.58.0` / `v1.0.0-rc1` Freeze)
+# Izel Normative Specification Conformance Matrix (`v0.59.0` / `v1.0.0-rc1` Freeze)
 
 This matrix maps every normative chapter and appendix of the Izel Language Specification (`docs/spec/`) to its executable conformance tests in the workspace test suite.
 
@@ -6,7 +6,7 @@ This matrix maps every normative chapter and appendix of the Izel Language Speci
 | :--- | :--- | :--- | :--- | :--- |
 | **Ch. 01** | `docs/spec/01-lexical.md` | Comments (`//`, `/~ ... ~/`), literals, operators, unterminated string rejection | `crates/izel_driver/tests/test_spec_conformance.rs::spec_01_lexical_comments_literals_and_operators`, `spec_01_lexical_rejects_unterminated_string`, `tests/tests/fuzz_stress_gate.rs` | **Verified** |
 | **Ch. 02** | `docs/spec/02-syntax.md` | `forge`, `let`, `let ~`, `given`/`else`, `while`, recursion, `give` | `crates/izel_driver/tests/test_spec_conformance.rs::spec_02_syntax_given_else_while_and_recursion`, `tests/tests/compiler_pipeline.rs` | **Verified** |
-| **Ch. 03** | `docs/spec/03-types.md` | Primitives, `shape` structs, inference, strict type mismatch rejection (`E301`) | `crates/izel_driver/tests/test_spec_conformance.rs::spec_03_types_primitives_structs_and_inference`, `spec_03_types_rejects_type_mismatch` | **Verified** |
+| **Ch. 03** | `docs/spec/03-types.md` | Primitives, `shape` structs, inference, strict type mismatch rejection (`E0301`) | `crates/izel_driver/tests/test_spec_conformance.rs::spec_03_types_primitives_structs_and_inference`, `spec_03_types_rejects_type_mismatch` | **Verified** |
 | **Ch. 04** | `docs/spec/04-effects.md` | Pure (`!pure`) vs `!io` effect annotations and boundary rejection (`E0307`) under `--check-effects` | `crates/izel_driver/tests/test_spec_conformance.rs::spec_04_effects_pure_vs_io_annotated`, `spec_04_effects_rejects_io_in_pure_function`, `tests/effects/` | **Verified** |
 | **Ch. 05** | `docs/spec/05-memory.md` | Mutable bindings (`let ~`), lexical block scoping, ownership/borrow checking | `crates/izel_driver/tests/test_spec_conformance.rs::spec_05_memory_mutable_bindings_and_scoping`, `crates/izel_borrow` | **Verified** |
 | **Ch. 06** | `docs/spec/06-witnesses.md` | `NonZero<T>` refinement witnesses, zero-cost erasure vs `--keep-witnesses` | `crates/izel_driver/tests/test_spec_conformance.rs::spec_06_witnesses_zero_cost_and_retained_modes`, `tests/witnesses/` | **Verified** |

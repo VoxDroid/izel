@@ -125,6 +125,8 @@ impl Parser {
                 lhs = self.parse_member_access(lhs);
             } else if kind == TokenKind::Bang {
                 lhs = self.parse_postfix_bang(lhs);
+            } else if kind == TokenKind::As {
+                lhs = self.parse_cast_expr(lhs);
             } else {
                 lhs = self.parse_binary(lhs, prec);
             }
@@ -326,6 +328,14 @@ impl Parser {
             children.push(SyntaxElement::Token(self.bump())); // Operator
         }
         children.push(SyntaxElement::Node(self.parse_expr(prec)));
+        SyntaxNode::new(NodeKind::BinaryExpr, children)
+    }
+
+    fn parse_cast_expr(&mut self, lhs: SyntaxNode) -> SyntaxNode {
+        let mut children = vec![SyntaxElement::Node(lhs)];
+        children.extend(self.eat_trivia());
+        children.push(SyntaxElement::Token(self.bump())); // as
+        children.push(SyntaxElement::Node(self.parse_type()));
         SyntaxNode::new(NodeKind::BinaryExpr, children)
     }
 

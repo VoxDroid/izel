@@ -17,6 +17,10 @@ impl<'a> Cursor<'a> {
     }
 
     /// Returns the first character without consuming it.
+    pub fn as_str(&self) -> &'a str {
+        self.chars.as_str()
+    }
+
     pub fn first(&self) -> char {
         self.chars.clone().next().unwrap_or(EOF_CHAR)
     }

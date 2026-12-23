@@ -218,8 +218,8 @@ impl<'a> Lexer<'a> {
     fn lex_ident_or_keyword(&mut self, first: char) -> TokenKind {
         let (_, text) = self.eat_ident_text(first);
 
-        // Check for raw/byte prefixes
-        if text == "r" && (self.cursor.first() == '"' || self.cursor.first() == '#') {
+        // Check for raw/byte prefixes (only treat `r#...` as raw string when `#*` is followed by `"`)
+        if text == "r" && self.has_raw_string_prefix() {
             return self.lex_raw_string();
         }
         if text == "b" && (self.cursor.first() == '"' || self.cursor.first() == '\'') {
@@ -437,17 +437,19 @@ impl<'a> Lexer<'a> {
         TokenKind::Byte { terminated }
     }
 
+    fn has_raw_string_prefix(&self) -> bool {
+        let rest = self.cursor.as_str();
+        let trimmed = rest.trim_start_matches('#');
+        trimmed.starts_with('"')
+    }
+
     fn lex_raw_string(&mut self) -> TokenKind {
         let mut hashes = 0;
         while self.cursor.first() == '#' {
             self.cursor.bump();
             hashes += 1;
         }
-
-        if self.cursor.first() != '"' {
-            return TokenKind::Unknown;
-        }
-        self.cursor.bump();
+        self.cursor.bump(); // opening '"' guaranteed by has_raw_string_prefix()
 
         let mut terminated = false;
         loop {

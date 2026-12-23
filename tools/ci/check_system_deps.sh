@@ -176,29 +176,36 @@ if [[ -n "${llvm_prefix}" ]]; then
             fi
         fi
     done
-    for bin in ld.lld ld.lld-17 lld; do
+    found_lld17=false
+    for bin in ld.lld-17 ld.lld lld; do
         if [[ -x "${llvm_prefix}/bin/${bin}" ]]; then
             ver="$("${llvm_prefix}/bin/${bin}" --version 2>/dev/null | grep -oE '[0-9]+\.[0-9]+' | head -n1 || true)"
             if [[ "${ver}" == 17.* ]]; then
                 lld_cmd="${llvm_prefix}/bin/${bin}"
+                found_lld17=true
                 break
             elif [[ "${lld_cmd}" == "ld.lld" ]]; then
                 lld_cmd="${llvm_prefix}/bin/${bin}"
             fi
         fi
     done
-    for bin in clang clang-17; do
+    if [[ "${found_lld17}" == "false" ]] && command -v ld.lld-17 >/dev/null 2>&1; then
+        lld_cmd="ld.lld-17"
+    fi
+    found_clang17=false
+    for bin in clang-17 clang; do
         if [[ -x "${llvm_prefix}/bin/${bin}" ]]; then
             ver="$("${llvm_prefix}/bin/${bin}" --version 2>/dev/null | grep -oE '[0-9]+\.[0-9]+' | head -n1 || true)"
             if [[ "${ver}" == 17.* ]]; then
                 clang_cmd="${llvm_prefix}/bin/${bin}"
+                found_clang17=true
                 break
             elif [[ "${clang_cmd}" == "clang" ]]; then
                 clang_cmd="${llvm_prefix}/bin/${bin}"
             fi
         fi
     done
-    if [[ "${clang_cmd}" == "clang" ]] && command -v clang-17 >/dev/null 2>&1; then
+    if [[ "${found_clang17}" == "false" ]] && command -v clang-17 >/dev/null 2>&1; then
         clang_cmd="clang-17"
     fi
 else
