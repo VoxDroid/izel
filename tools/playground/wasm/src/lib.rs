@@ -806,7 +806,11 @@ impl Evaluator {
                             (Some(name), Value::Int(n))
                                 if matches!(name, "float" | "f32" | "f64") =>
                             {
-                                Value::Float(*n as f64)
+                                if name == "f32" {
+                                    Value::Float((*n as f32) as f64)
+                                } else {
+                                    Value::Float(*n as f64)
+                                }
                             }
                             (Some(name), Value::Float(f))
                                 if matches!(name, "float" | "f32" | "f64") =>
@@ -817,17 +821,16 @@ impl Evaluator {
                                     Value::Float(*f)
                                 }
                             }
-                            (Some(name), Value::Bool(b))
-                                if matches!(name, "float" | "f32" | "f64") =>
-                            {
-                                Value::Float(if *b { 1.0 } else { 0.0 })
-                            }
                             (Some("bool"), Value::Bool(b)) => Value::Bool(*b),
                             (Some("str"), Value::Str(_)) => v,
                             (Some(name), _) => {
                                 return Err(format!("Cannot cast value to '{}'", name));
                             }
-                            (None, _) => v,
+                            (None, _) => {
+                                return Err(
+                                    "Cannot cast value to unsupported target type".to_string()
+                                );
+                            }
                         };
                         Ok(ControlFlow::Value(coerced))
                     }
@@ -2786,5 +2789,48 @@ forge main() -> int {
 
         let exp = explain_code("E0301");
         assert!(exp.contains("E0301 [typeck]: Type mismatch"));
+    }
+}
+
+#[cfg(test)]
+mod v0630_tests {
+    use super::{Evaluator, run_playground};
+    use izel_parser::ast::{Expr, Literal, Type};
+
+    #[test]
+    fn test_v0630_wasm_cast_semantics() {
+        // Large integer cast to f32 rounds through IEEE-754 single precision.
+        let r1 = run_playground("forge main() { println(16777217 as f32) }");
+        assert!(r1.contains("16777216"), "expected f32 rounding, got: {r1}");
+
+        // bool -> float is rejected by both typeck and the evaluator.
+        let r2 = run_playground("forge main() { println(true as f64) }");
+        assert!(
+            r2.contains("\"ok\":false") && r2.contains("Cannot cast"),
+            "expected bool->f64 rejection, got: {r2}"
+        );
+
+        let empty_mod = izel_parser::ast::Module { items: vec![] };
+        let mut ev = Evaluator::new(&empty_mod);
+        let bool_to_f64 = Expr::Cast(
+            Box::new(Expr::Literal(Literal::Bool(true))),
+            Type::Prim("f64".to_string()),
+        );
+        let err_bf = ev.eval_expr(&bool_to_f64).err().expect("expected error");
+        assert!(
+            err_bf.contains("Cannot cast value to 'f64'"),
+            "expected evaluator bool->f64 error, got: {err_bf}"
+        );
+
+        // Non-primitive cast targets error instead of silently passing through.
+        let opt_cast = Expr::Cast(
+            Box::new(Expr::Literal(Literal::Int(1))),
+            Type::Optional(Box::new(Type::Prim("int".to_string()))),
+        );
+        let err_opt = ev.eval_expr(&opt_cast).err().expect("expected error");
+        assert!(
+            err_opt.contains("Cannot cast value to unsupported target type"),
+            "expected unsupported cast target error, got: {err_opt}"
+        );
     }
 }

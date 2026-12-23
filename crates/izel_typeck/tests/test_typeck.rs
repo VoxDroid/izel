@@ -756,3 +756,34 @@ forge total_ar(b: AgingBucket, r: &OtherRecord) -> i32 {
         "distinct shapes must receive distinct ADT DefIds"
     );
 }
+
+#[test]
+fn test_v0630_ward_qualified_member_resolution_integration() {
+    let source = r#"
+ward geometry {
+    static UNIT: i32 = 1
+
+    shape Point {
+        x: i32,
+        y: i32,
+    }
+
+    forge make_point(x: i32, y: i32) -> Point {
+        give Point { x: x, y: y }
+    }
+}
+
+forge main() -> i32 {
+    let p = geometry::make_point(geometry::UNIT, 2)
+    give p.x + p.y
+}
+"#;
+    let module = parse_module(source);
+    let mut tc = TypeChecker::with_builtins();
+    tc.check_project(&module, std::collections::HashMap::new());
+    assert!(
+        tc.diagnostics.is_empty(),
+        "expected ward::member qualified forge & static resolution to typecheck cleanly, got: {:?}",
+        tc.diagnostics
+    );
+}

@@ -312,3 +312,19 @@ fn test_v0620_rlib_interpolated_string_nested_backtick() {
     }
     assert!(found);
 }
+
+#[test]
+fn test_v0630_interpolated_string_quoted_delimiters() {
+    for src in [
+        "`{\"}\"}`",
+        "`{\"`\"}`",
+        "`{'`'}`",
+        "`{'}'}`",
+        "`\"outside\" 'c' {a}`",
+    ] {
+        let mut lexer = Lexer::new(src, SourceId(0));
+        let tok = lexer.next_token();
+        assert_eq!(tok.kind, TokenKind::InterpolatedStr { terminated: true });
+        assert_eq!(tok.span.hi.0 as usize, src.len());
+    }
+}

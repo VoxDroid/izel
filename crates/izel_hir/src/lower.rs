@@ -65,6 +65,11 @@ impl<'a> HirLowerer<'a> {
             ast::Type::Optional(inner) => Type::Optional(Box::new(Self::lower_ast_type(inner))),
             ast::Type::Cascade(inner) => Type::Cascade(Box::new(Self::lower_ast_type(inner))),
             ast::Type::Slice(inner) => Type::Slice(Box::new(Self::lower_ast_type(inner))),
+            ast::Type::Function { params, ret, .. } => Type::Function {
+                params: params.iter().map(Self::lower_ast_type).collect(),
+                ret: Box::new(Self::lower_ast_type(ret)),
+                effects: izel_typeck::type_system::EffectSet::Concrete(vec![]),
+            },
             _ => Type::Error,
         }
     }
@@ -2100,6 +2105,16 @@ forge use_ptr(p: *Boxed) -> i64 {
         assert!(matches!(
             slice_ty,
             Type::Slice(inner) if *inner == Type::Prim(PrimType::F64)
+        ));
+        let fn_ty = HirLowerer::lower_ast_type(&ast::Type::Function {
+            params: vec![ast::Type::Prim("i64".to_string())],
+            ret: Box::new(ast::Type::Prim("bool".to_string())),
+            effects: vec![],
+        });
+        assert!(matches!(
+            fn_ty,
+            Type::Function { ref params, ref ret, .. }
+                if params == &[Type::Prim(PrimType::I64)] && **ret == Type::Prim(PrimType::Bool)
         ));
     }
 }

@@ -51,21 +51,24 @@ impl BorrowChecker {
                 | Type::Optional(..)
                 | Type::Cascade(..)
                 | Type::Static(..)
+                | Type::Witness(..)
+                | Type::BuiltinWitness(..)
+                | Type::Assoc(..)
         )
     }
 
-    fn find_zone_allocator_local(mir: &MirBody, name: &str) -> Option<Local> {
+    fn find_zone_allocator_local(mir: &MirBody, name: &str, depth: usize) -> Option<Local> {
         mir.locals
             .iter()
             .enumerate()
-            .rev()
-            .find(|(_, l)| {
+            .filter(|(_, l)| {
                 l.name == name
                     && matches!(
                         l.ty,
                         Type::Prim(izel_typeck::type_system::PrimType::ZoneAllocator)
                     )
             })
+            .nth(depth.saturating_sub(1))
             .map(|(idx, _)| Local(idx))
     }
 
@@ -494,6 +497,7 @@ impl BorrowChecker {
                 };
 
                 let mut state = new_in.clone();
+                let mut zone_depths: FxHashMap<String, usize> = FxHashMap::default();
                 let block = &mir.blocks[node];
                 for instr in &block.instructions {
                     match instr {
@@ -502,12 +506,21 @@ impl BorrowChecker {
                             state.insert(*place);
                         }
                         Instruction::ZoneEnter(name) => {
-                            if let Some(loc) = Self::find_zone_allocator_local(mir, name) {
+                            let depth = zone_depths
+                                .entry(name.clone())
+                                .and_modify(|d| *d += 1)
+                                .or_insert(1);
+                            if let Some(loc) = Self::find_zone_allocator_local(mir, name, *depth) {
                                 state.insert(loc);
                             }
                         }
                         Instruction::ZoneExit(name) => {
-                            if let Some(loc) = Self::find_zone_allocator_local(mir, name) {
+                            let depth = zone_depths.get_mut(name).map_or(1, |d| {
+                                let cur = *d;
+                                *d = cur.saturating_sub(1);
+                                cur
+                            });
+                            if let Some(loc) = Self::find_zone_allocator_local(mir, name, depth) {
                                 state.remove(&loc);
                             }
                         }
@@ -854,18 +867,19 @@ impl BorrowChecker {
                 match instr {
                     Instruction::ZoneEnter(name) => {
                         active_zones.push(name.clone());
-                        if let Some(loc) = Self::find_zone_allocator_local(mir, name) {
+                        let depth = active_zones.iter().filter(|z| *z == name).count();
+                        if let Some(loc) = Self::find_zone_allocator_local(mir, name, depth) {
                             initialized.insert(loc);
                         }
                     }
                     Instruction::ZoneExit(name) => {
-                        if let Some(loc) = Self::find_zone_allocator_local(mir, name) {
-                            initialized.remove(&loc);
-                        }
                         let Some(pos) = active_zones.iter().rposition(|z| z == name) else {
                             continue;
                         };
                         let depth = active_zones[..=pos].iter().filter(|z| *z == name).count();
+                        if let Some(loc) = Self::find_zone_allocator_local(mir, name, depth) {
+                            initialized.remove(&loc);
+                        }
                         if let Some(alloc_locals) = zone_allocations.remove(&(name.clone(), depth))
                         {
                             for local in &alloc_locals {
@@ -3982,5 +3996,48 @@ mod tests {
             .errors
             .iter()
             .any(|e| e.contains("uninitialized") && e.contains("z")));
+    }
+
+    #[test]
+    fn test_v0630_shadowed_zone_allocator_and_witness_may_hold_ref() {
+        use izel_typeck::type_system::{BuiltinWitness, PrimType};
+
+        assert!(BorrowChecker::may_hold_ref(&Type::Witness(Box::new(
+            Type::Prim(PrimType::I64)
+        ))));
+        assert!(BorrowChecker::may_hold_ref(&Type::BuiltinWitness(
+            BuiltinWitness::NonZero,
+            Box::new(Type::Prim(PrimType::I64)),
+        )));
+        assert!(BorrowChecker::may_hold_ref(&Type::Assoc(
+            Box::new(Type::Param("T".to_string())),
+            "Item".to_string(),
+        )));
+
+        // Nested shadowed zones with the same name: exiting inner zone must NOT de-initialize outer zone.
+        let mut mir = MirBody::new();
+        mir.locals.push(LocalData {
+            name: "z".to_string(),
+            ty: Type::Prim(PrimType::ZoneAllocator),
+        });
+        mir.locals.push(LocalData {
+            name: "z".to_string(),
+            ty: Type::Prim(PrimType::ZoneAllocator),
+        });
+        mir.locals.push(LocalData {
+            name: "tmp".to_string(),
+            ty: Type::Prim(PrimType::ZoneAllocator),
+        });
+        mir.blocks[mir.entry].instructions = vec![
+            Instruction::ZoneEnter("z".to_string()),
+            Instruction::ZoneEnter("z".to_string()),
+            Instruction::ZoneExit("z".to_string()),
+            // Outer z (Local(0)) is still live; reading it must succeed.
+            Instruction::Assign(Local(2), Rvalue::Use(Operand::Move(Local(0)))),
+            Instruction::ZoneExit("z".to_string()),
+        ];
+        mir.blocks[mir.entry].terminator = Some(Terminator::Return(None));
+        let mut bc = BorrowChecker::new();
+        assert!(bc.check(&mir).is_ok(), "unexpected errors: {:?}", bc.errors);
     }
 }
