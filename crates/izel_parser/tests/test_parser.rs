@@ -348,3 +348,17 @@ forge main() {
     let root = parse_source(source);
     assert_eq!(count_token_kind(&root, TokenKind::Next), 2);
 }
+
+#[test]
+fn parses_v0580_unary_cast_empty_parens_and_generic_shift() {
+    let source = r#"
+forge main(x: Arr<1 << 2>) {
+    let a = -x as i64
+    let b = ()
+    let c = a.1
+}
+"#;
+    let root = parse_source(source);
+    assert!(contains_kind(&root, NodeKind::UnaryExpr));
+    assert!(contains_kind(&root, NodeKind::ParenExpr));
+}

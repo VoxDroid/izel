@@ -362,17 +362,6 @@ impl Resolver {
     }
 
     fn define_pattern_bindings(&mut self, node: &SyntaxNode, source: &str, saw_tilde: bool) {
-        let has_struct_or_variant = node.children.iter().any(|c| {
-            matches!(
-                c,
-                SyntaxElement::Token(t)
-                    if matches!(
-                        t.kind,
-                        TokenKind::OpenBrace | TokenKind::OpenParen | TokenKind::DoubleColon
-                    )
-            )
-        });
-        let mut brace_depth: usize = 0;
         let mut local_saw_tilde = saw_tilde;
         for (idx, child) in node.children.iter().enumerate() {
             match child {
@@ -382,60 +371,52 @@ impl Resolver {
                 SyntaxElement::Token(t)
                     if matches!(
                         t.kind,
-                        TokenKind::Comma | TokenKind::OpenParen | TokenKind::CloseParen
+                        TokenKind::Comma
+                            | TokenKind::OpenParen
+                            | TokenKind::CloseParen
+                            | TokenKind::OpenBrace
+                            | TokenKind::CloseBrace
+                            | TokenKind::Colon
+                            | TokenKind::DoubleColon
                     ) =>
                 {
                     local_saw_tilde = false;
                 }
-                SyntaxElement::Token(t) if t.kind == TokenKind::OpenBrace => {
-                    brace_depth += 1;
-                    local_saw_tilde = false;
-                }
-                SyntaxElement::Token(t) if t.kind == TokenKind::CloseBrace => {
-                    brace_depth = brace_depth.saturating_sub(1);
-                    local_saw_tilde = false;
-                }
                 SyntaxElement::Token(t) if Self::is_naming_ident(t.kind) => {
-                    if has_struct_or_variant && brace_depth == 0 {
+                    let prev_non_trivia = node.children[..idx].iter().rev().find(|c| {
+                        !matches!(
+                            c,
+                            SyntaxElement::Token(tok)
+                                if matches!(tok.kind, TokenKind::Whitespace | TokenKind::Comment)
+                        )
+                    });
+                    if matches!(
+                        prev_non_trivia,
+                        Some(SyntaxElement::Token(tok)) if tok.kind == TokenKind::DoubleColon
+                    ) {
+                        local_saw_tilde = false;
                         continue;
                     }
-                    if brace_depth > 0 {
-                        let prev_non_trivia = node.children[..idx].iter().rev().find(|c| {
-                            !matches!(
-                                c,
-                                SyntaxElement::Token(tok)
-                                    if matches!(tok.kind, TokenKind::Whitespace | TokenKind::Comment)
+                    let next_non_trivia = node.children[idx + 1..].iter().find(|c| {
+                        !matches!(
+                            c,
+                            SyntaxElement::Token(tok)
+                                if matches!(tok.kind, TokenKind::Whitespace | TokenKind::Comment)
+                        )
+                    });
+                    if matches!(
+                        next_non_trivia,
+                        Some(SyntaxElement::Token(tok))
+                            if matches!(
+                                tok.kind,
+                                TokenKind::Colon
+                                    | TokenKind::OpenBrace
+                                    | TokenKind::OpenParen
+                                    | TokenKind::DoubleColon
                             )
-                        });
-                        if matches!(
-                            prev_non_trivia,
-                            Some(SyntaxElement::Token(tok))
-                                if tok.kind == TokenKind::DoubleColon
-                        ) {
-                            local_saw_tilde = false;
-                            continue;
-                        }
-                        let next_non_trivia = node.children[idx + 1..].iter().find(|c| {
-                            !matches!(
-                                c,
-                                SyntaxElement::Token(tok)
-                                    if matches!(tok.kind, TokenKind::Whitespace | TokenKind::Comment)
-                            )
-                        });
-                        if matches!(
-                            next_non_trivia,
-                            Some(SyntaxElement::Token(tok))
-                                if matches!(
-                                    tok.kind,
-                                    TokenKind::Colon
-                                        | TokenKind::OpenBrace
-                                        | TokenKind::OpenParen
-                                        | TokenKind::DoubleColon
-                                )
-                        ) {
-                            local_saw_tilde = false;
-                            continue;
-                        }
+                    ) {
+                        local_saw_tilde = false;
+                        continue;
                     }
                     let was_tilde = local_saw_tilde;
                     local_saw_tilde = false;

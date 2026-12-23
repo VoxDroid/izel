@@ -283,7 +283,7 @@ pub fn infer_error_code(msg: &str) -> &'static str {
         "E0402"
     } else if lower.contains("immutable") {
         "E0403"
-    } else if lower.contains("zone") && lower.contains("escape") {
+    } else if lower.contains("zone") && (lower.contains("escape") || lower.contains("converge")) {
         "E0404"
     } else if lower.contains("effect") || lower.contains("using(") || lower.contains("using (") {
         "E0307"
@@ -694,5 +694,15 @@ mod v029_coverage_tests {
         );
         let out = apply_fixit(src, &fx);
         assert_eq!(out, "a\u{00e9}B");
+    }
+
+    #[test]
+    fn test_v0580_zone_non_convergence_maps_to_e0404() {
+        assert_eq!(
+            infer_error_code(
+                "Zone/reference flow analysis did not converge (possible unbalanced zone loop)"
+            ),
+            "E0404"
+        );
     }
 }

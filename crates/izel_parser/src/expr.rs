@@ -17,8 +17,8 @@ pub enum Precedence {
     Shift,      // << >>
     Sum,        // + -
     Product,    // * / %
-    Unary,      // - not ~ * & &~
     Cast,       // as
+    Unary,      // - not ~ * & &~
     Type,       // !
     Call,       // . () [] :: ? {
 }
@@ -234,6 +234,11 @@ impl Parser {
             }
             TokenKind::OpenParen => {
                 children.push(SyntaxElement::Token(self.bump()));
+                children.extend(self.eat_trivia());
+                if self.current_kind() == TokenKind::CloseParen {
+                    children.push(SyntaxElement::Token(self.bump()));
+                    return SyntaxNode::new(NodeKind::ParenExpr, children);
+                }
                 children.push(SyntaxElement::Node(self.parse_expr(Precedence::None)));
                 children.extend(self.eat_trivia());
                 if self.current_kind() == TokenKind::CloseParen {
@@ -658,5 +663,35 @@ mod tests {
         }
         let cst = crate::Parser::new(toks, src.to_string()).parse_source_file();
         assert!(!cst.children.is_empty());
+    }
+
+    #[test]
+    fn test_v0580_unary_cast_precedence_and_empty_parens() {
+        let lex_all = |s: &str| {
+            let mut lex = izel_lexer::Lexer::new(s, izel_span::SourceId(0));
+            let mut toks = Vec::new();
+            loop {
+                let t = lex.next_token();
+                let done = t.kind == izel_lexer::TokenKind::Eof;
+                toks.push(t);
+                if done {
+                    break;
+                }
+            }
+            toks
+        };
+        let mut p = Parser::new(lex_all("-x as i64"), "-x as i64".to_string());
+        let e = p.parse_expr(Precedence::None);
+        assert_eq!(e.kind, NodeKind::BinaryExpr);
+        assert!(format!("{:?}", e.children[0]).contains("UnaryExpr"));
+
+        let mut p2 = Parser::new(lex_all("()"), "()".to_string());
+        let e2 = p2.parse_expr(Precedence::None);
+        assert_eq!(e2.kind, NodeKind::ParenExpr);
+        assert_eq!(e2.children.len(), 2);
+
+        let src3 = "forge f(x: Arr<1 << 2>) {}";
+        let cst3 = Parser::new(lex_all(src3), src3.to_string()).parse_source_file();
+        assert!(!cst3.children.is_empty());
     }
 }

@@ -601,11 +601,17 @@ impl PipelineFusion {
     }
 
     pub fn run_changed(body: &mut MirBody) -> bool {
-        fn is_combinator(name: &str) -> bool {
-            matches!(name, "map" | "filter" | "map_filter")
-        }
-        fn is_sink_or_combinator(name: &str) -> bool {
-            matches!(name, "map" | "filter" | "collect")
+        fn fused_callee(first: &str, second: &str) -> Option<&'static str> {
+            match (first, second) {
+                ("map", "filter") => Some("map_filter"),
+                ("map", "map") => Some("map_map"),
+                ("filter", "filter") => Some("filter_filter"),
+                ("filter", "map") => Some("filter_map"),
+                ("map", "collect") => Some("map_collect"),
+                ("filter", "collect") => Some("filter_collect"),
+                ("map_filter", "collect") => Some("map_filter_collect"),
+                _ => None,
+            }
         }
 
         let mut any_changed = false;
@@ -659,9 +665,7 @@ impl PipelineFusion {
                         (
                             Instruction::Call(Some(tmp), first_fn, first_args),
                             Instruction::Call(dest, second_fn, second_args),
-                        ) if is_combinator(first_fn)
-                            && is_sink_or_combinator(second_fn)
-                            && use_counts.get(tmp).copied().unwrap_or(0) == 1
+                        ) if use_counts.get(tmp).copied().unwrap_or(0) == 1
                             && !second_args.iter().skip(1).any(
                                 |a| matches!(a, Operand::Copy(l) | Operand::Move(l) if l == tmp),
                             )
@@ -670,13 +674,11 @@ impl PipelineFusion {
                                 Some(Operand::Copy(l) | Operand::Move(l)) if l == tmp
                             ) =>
                         {
-                            let mut merged_args = first_args.clone();
-                            merged_args.extend(second_args.iter().skip(1).cloned());
-                            Some(Instruction::Call(
-                                *dest,
-                                format!("{}_{}", first_fn, second_fn),
-                                merged_args,
-                            ))
+                            fused_callee(first_fn, second_fn).map(|fused_name| {
+                                let mut merged_args = first_args.clone();
+                                merged_args.extend(second_args.iter().skip(1).cloned());
+                                Instruction::Call(*dest, fused_name.to_string(), merged_args)
+                            })
                         }
                         _ => None,
                     };
@@ -976,6 +978,21 @@ impl Gvn {
                 match instr {
                     Instruction::Assign(dst, rv) => {
                         let dst_local = *dst;
+                        let mut moved_in_rv = Vec::new();
+                        match rv {
+                            Rvalue::Use(Operand::Move(l)) | Rvalue::Unary(_, Operand::Move(l)) => {
+                                moved_in_rv.push(*l)
+                            }
+                            Rvalue::Binary(_, a, b) => {
+                                if let Operand::Move(l) = a {
+                                    moved_in_rv.push(*l);
+                                }
+                                if let Operand::Move(l) = b {
+                                    moved_in_rv.push(*l);
+                                }
+                            }
+                            _ => {}
+                        }
                         let dst_ty_key = body
                             .locals
                             .get(dst_local.0)
@@ -984,7 +1001,12 @@ impl Gvn {
                         let key_opt = rvalue_to_key(rv, dst_ty_key);
                         if let Some(key) = key_opt {
                             if let Some(&prev) = table.get(&key) {
-                                if prev != dst_local {
+                                let prev_copyable = body
+                                    .locals
+                                    .get(prev.0)
+                                    .map(|l| !matches!(l.ty, crate::Type::Adt(_)))
+                                    .unwrap_or(true);
+                                if prev != dst_local && prev_copyable {
                                     *rv = Rvalue::Use(Operand::Copy(prev));
                                     changed = true;
                                 }
@@ -1000,17 +1022,28 @@ impl Gvn {
                         } else {
                             invalidate_cse_local(&mut table, dst_local);
                         }
+                        for l in moved_in_rv {
+                            invalidate_cse_local(&mut table, l);
+                        }
                     }
                     Instruction::Phi(dst, _) => {
                         invalidate_cse_local(&mut table, *dst);
                     }
-                    Instruction::Call(dst_opt, _, _) => {
+                    Instruction::Call(dst_opt, _, args) => {
+                        for arg in args {
+                            if let Operand::Move(l) = arg {
+                                invalidate_cse_local(&mut table, *l);
+                            }
+                        }
                         if let Some(dst_local) = *dst_opt {
                             invalidate_cse_local(&mut table, dst_local);
                         }
                         for &l in &mut_ref_taken {
                             invalidate_cse_local(&mut table, l);
                         }
+                    }
+                    Instruction::Assert(Operand::Move(l), _) => {
+                        invalidate_cse_local(&mut table, *l);
                     }
                     Instruction::StorageLive(l) | Instruction::StorageDead(l) => {
                         invalidate_cse_local(&mut table, *l);
@@ -5535,4 +5568,168 @@ fn test_v0540_rvalue_may_trap_neg_const_div_neg_one() {
         Operand::Constant(Constant::Int(-1)),
     );
     assert!(!rvalue_may_trap(&rv_pos, Local(0), &locals));
+}
+
+#[cfg(test)]
+#[cfg_attr(coverage_nightly, coverage(off))]
+#[test]
+fn test_v0580_pipeline_fusion_whitelist_and_gvn_move_adt() {
+    use crate::{
+        BinOp, Constant, Instruction, Local, LocalData, MirBody, Operand, Rvalue, Terminator, Type,
+    };
+
+    // Exercise all whitelisted PipelineFusion pairs + non-whitelisted pair
+    for (first, second, expected) in [
+        ("map", "filter", Some("map_filter")),
+        ("map", "map", Some("map_map")),
+        ("filter", "filter", Some("filter_filter")),
+        ("filter", "map", Some("filter_map")),
+        ("map", "collect", Some("map_collect")),
+        ("filter", "collect", Some("filter_collect")),
+        ("map_filter", "collect", Some("map_filter_collect")),
+        ("map_filter", "map", None),
+    ] {
+        let mut body = MirBody::new();
+        body.arg_count = 1;
+        body.locals = vec![
+            LocalData {
+                ty: Type::Prim(izel_typeck::type_system::PrimType::I32),
+                name: "xs".into(),
+            },
+            LocalData {
+                ty: Type::Prim(izel_typeck::type_system::PrimType::I32),
+                name: "t1".into(),
+            },
+            LocalData {
+                ty: Type::Prim(izel_typeck::type_system::PrimType::I32),
+                name: "t2".into(),
+            },
+        ];
+        body.blocks[body.entry].instructions = vec![
+            Instruction::Call(Some(Local(1)), first.into(), vec![Operand::Copy(Local(0))]),
+            Instruction::Call(Some(Local(2)), second.into(), vec![Operand::Copy(Local(1))]),
+        ];
+        body.blocks[body.entry].terminator =
+            Some(Terminator::Return(Some(Operand::Copy(Local(2)))));
+        let changed = PipelineFusion::run_changed(&mut body);
+        assert_eq!(changed, expected.is_some());
+        if let Some(exp) = expected {
+            assert_eq!(
+                format!("{:?}", body.blocks[body.entry].instructions[0]),
+                format!(
+                    "{:?}",
+                    Instruction::Call(Some(Local(2)), exp.into(), vec![Operand::Copy(Local(0))])
+                )
+            );
+        }
+    }
+
+    // Exercise Gvn: RHS local invalidation via Assert(Move), Binary with Move(lhs), and non-copyable Adt CSE skip
+    let mut body = MirBody::new();
+    body.arg_count = 2;
+    body.locals = vec![
+        LocalData {
+            ty: Type::Prim(izel_typeck::type_system::PrimType::I32),
+            name: "a".into(),
+        },
+        LocalData {
+            ty: Type::Prim(izel_typeck::type_system::PrimType::I32),
+            name: "b".into(),
+        },
+        LocalData {
+            ty: Type::Prim(izel_typeck::type_system::PrimType::I32),
+            name: "t1".into(),
+        },
+        LocalData {
+            ty: Type::Prim(izel_typeck::type_system::PrimType::I32),
+            name: "t2".into(),
+        },
+        LocalData {
+            ty: Type::Adt(izel_resolve::DefId(1)),
+            name: "box1".into(),
+        },
+        LocalData {
+            ty: Type::Adt(izel_resolve::DefId(1)),
+            name: "box2".into(),
+        },
+    ];
+    body.blocks[body.entry].instructions = vec![
+        Instruction::Assign(
+            Local(2),
+            Rvalue::Binary(
+                BinOp::Add,
+                Operand::Constant(Constant::Int(1)),
+                Operand::Copy(Local(1)),
+            ),
+        ),
+        Instruction::Assert(Operand::Move(Local(1)), "moved".into()),
+        Instruction::Assign(
+            Local(3),
+            Rvalue::Binary(
+                BinOp::Add,
+                Operand::Move(Local(0)),
+                Operand::Constant(Constant::Int(2)),
+            ),
+        ),
+        Instruction::Assign(
+            Local(4),
+            Rvalue::Binary(
+                BinOp::Add,
+                Operand::Constant(Constant::Int(1)),
+                Operand::Constant(Constant::Int(2)),
+            ),
+        ),
+        Instruction::Assign(
+            Local(5),
+            Rvalue::Binary(
+                BinOp::Add,
+                Operand::Constant(Constant::Int(1)),
+                Operand::Constant(Constant::Int(2)),
+            ),
+        ),
+    ];
+    body.blocks[body.entry].terminator = Some(Terminator::Return(None));
+    assert!(!Gvn::run_changed(&mut body));
+
+    // Cover Gvn::run_changed Use(Move), Binary(_, _, Move), Call(Move), and key_uses_local(Unary, true)
+    let mut gvn_extra = MirBody::new();
+    gvn_extra.arg_count = 2;
+    gvn_extra.locals = vec![
+        LocalData {
+            ty: Type::Prim(izel_typeck::type_system::PrimType::I32),
+            name: "a".into(),
+        },
+        LocalData {
+            ty: Type::Prim(izel_typeck::type_system::PrimType::I32),
+            name: "b".into(),
+        },
+        LocalData {
+            ty: Type::Prim(izel_typeck::type_system::PrimType::I32),
+            name: "u".into(),
+        },
+        LocalData {
+            ty: Type::Prim(izel_typeck::type_system::PrimType::I32),
+            name: "m1".into(),
+        },
+        LocalData {
+            ty: Type::Prim(izel_typeck::type_system::PrimType::I32),
+            name: "m2".into(),
+        },
+    ];
+    let g_entry = gvn_extra.entry;
+    gvn_extra.blocks[g_entry].instructions = vec![
+        Instruction::Assign(
+            Local(2),
+            Rvalue::Unary(crate::UnOp::Neg, Operand::Copy(Local(0))),
+        ),
+        Instruction::Assign(Local(0), Rvalue::Use(Operand::Constant(Constant::Int(1)))),
+        Instruction::Assign(Local(3), Rvalue::Use(Operand::Move(Local(1)))),
+        Instruction::Assign(
+            Local(4),
+            Rvalue::Binary(BinOp::Add, Operand::Copy(Local(0)), Operand::Move(Local(3))),
+        ),
+        Instruction::Call(None, "sink".into(), vec![Operand::Move(Local(4))]),
+    ];
+    gvn_extra.blocks[g_entry].terminator = Some(Terminator::Return(None));
+    let _ = Gvn::run_changed(&mut gvn_extra);
 }

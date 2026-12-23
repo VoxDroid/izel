@@ -849,14 +849,14 @@ impl<'a> Lowerer<'a> {
                 if path_segments.len() == 1 {
                     name = path_segments.pop().unwrap();
                 } else if path_segments.len() > 1 {
-                    if path_segments == ["std", "Witness"] && !trailing_args.is_empty() {
+                    if path_segments == ["std", "Witness"] && trailing_args.len() == 1 {
                         return ast::Type::Witness(Box::new(trailing_args[0].clone()));
                     }
                     return ast::Type::Path(path_segments, args);
                 }
 
-                if name == "Witness" && !args.is_empty() {
-                    return ast::Type::Witness(Box::new(args[0].clone()));
+                if name == "Witness" && trailing_args.len() == 1 {
+                    return ast::Type::Witness(Box::new(trailing_args[0].clone()));
                 }
 
                 // If we have generic args, preserve them as a Path type
@@ -1185,7 +1185,7 @@ impl<'a> Lowerer<'a> {
         let mut generic_args = Vec::new();
         let mut trailing_args = Vec::new();
         self.collect_type_path_segments(node, &mut path, &mut generic_args, &mut trailing_args);
-        if path == ["std", "Witness"] && !trailing_args.is_empty() {
+        if path == ["std", "Witness"] && trailing_args.len() == 1 {
             return ast::Type::Witness(Box::new(trailing_args[0].clone()));
         }
         ast::Type::Path(path, generic_args)
@@ -6598,6 +6598,33 @@ weave W Extra {}";
                 vec!["a".to_string(), "b".to_string(), "C".to_string()],
                 vec![]
             )
+        );
+    }
+
+    #[test]
+    fn test_v0580_witness_extra_generic_args_stay_path() {
+        let src = "forge f(a: std::Witness<i32, i64>, b: Witness<i32, i64>) -> int { give 0 }";
+        let mut lex = izel_lexer::Lexer::new(src, izel_span::SourceId(0));
+        let mut toks = Vec::new();
+        loop {
+            let t = lex.next_token();
+            let done = t.kind == izel_lexer::TokenKind::Eof;
+            toks.push(t);
+            if done {
+                break;
+            }
+        }
+        let cst = izel_parser::Parser::new(toks, src.to_string()).parse_source_file();
+        let lowerer = Lowerer::new(src);
+        let module = lowerer.lower_module(&cst);
+        let ast::Item::Forge(f) = &module.items[0] else {
+            panic!("expected forge");
+        };
+        assert!(
+            matches!(&f.params[0].ty, ast::Type::Path(segs, args) if segs == &["std", "Witness"] && args.len() == 2)
+        );
+        assert!(
+            matches!(&f.params[1].ty, ast::Type::Path(segs, args) if segs == &["Witness"] && args.len() == 2)
         );
     }
 

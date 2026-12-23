@@ -191,6 +191,7 @@ pub fn parse_lockfile(content: &str) -> Result<Lockfile, String> {
     let mut current: Option<LockedPackage> = None;
     let mut seen_section = false;
     let mut seen_version = false;
+    let mut seen_pkg_keys: [bool; 4] = [false; 4];
 
     for raw_line in content.lines() {
         let line = raw_line.trim();
@@ -202,6 +203,7 @@ pub fn parse_lockfile(content: &str) -> Result<Lockfile, String> {
             if let Some(entry) = current.take() {
                 packages.push(entry);
             }
+            seen_pkg_keys = [false; 4];
             current = Some(LockedPackage {
                 name: String::new(),
                 version: String::new(),
@@ -238,6 +240,19 @@ pub fn parse_lockfile(content: &str) -> Result<Lockfile, String> {
             };
             match key {
                 "name" | "version" | "source" | "checksum" => {
+                    let slot = match key {
+                        "name" => 0,
+                        "version" => 1,
+                        "source" => 2,
+                        _ => 3,
+                    };
+                    if seen_pkg_keys[slot] {
+                        return Err(format!(
+                            "duplicate '{}' key in [[package]] section of Izel.lock",
+                            key
+                        ));
+                    }
+                    seen_pkg_keys[slot] = true;
                     let parsed = parse_quoted(val).ok_or_else(|| {
                         format!("invalid quoted value for '{}' in Izel.lock", key)
                     })?;
@@ -1898,5 +1913,12 @@ izel_http = { git = "https://github.com/VoxDroid/izel-http.git", tag = "v0.2.0" 
         assert_eq!(super::parse_quoted(r#""bad\x""#), None);
         assert!(parse_lockfile("version = 2\nversion = 2\n").is_err());
         assert!(parse_lockfile("version = 2\ngarbage_without_equals\n").is_err());
+    }
+
+    #[test]
+    fn test_v0580_lockfile_rejects_duplicate_package_keys() {
+        let dup = "version = 2\n[[package]]\nname = \"a\"\nname = \"b\"\n";
+        let err = parse_lockfile(dup).unwrap_err();
+        assert!(err.contains("duplicate 'name'"), "got: {err}");
     }
 }

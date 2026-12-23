@@ -1060,7 +1060,7 @@ fn tree_izel_project(cwd: &Path) -> Result<(), String> {
     Ok(())
 }
 
-fn parse_toml_string_value(raw: &str) -> String {
+fn parse_toml_string_value(raw: &str) -> Result<String, String> {
     let mut in_double = false;
     let mut in_single = false;
     let mut escaped = false;
@@ -1082,7 +1082,7 @@ fn parse_toml_string_value(raw: &str) -> String {
         }
     }
     let stripped = raw[..cut].trim();
-    izel_pm::manifest::unquote_manifest_value(stripped).unwrap_or_default()
+    izel_pm::manifest::unquote_manifest_value(stripped)
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -1442,12 +1442,19 @@ fn check_advisory_db_raw(
         }
         if let Some((k, v)) = trimmed.split_once('=') {
             if in_advisory {
-                match k.trim() {
-                    "package" => cur_pkg = parse_toml_string_value(v),
-                    "version" => cur_ver = parse_toml_string_value(v),
-                    "id" => cur_id = parse_toml_string_value(v),
-                    "summary" => cur_summary = parse_toml_string_value(v),
-                    _ => {}
+                let field = k.trim();
+                if matches!(field, "package" | "version" | "id" | "summary") {
+                    match parse_toml_string_value(v) {
+                        Ok(val) => match field {
+                            "package" => cur_pkg = val,
+                            "version" => cur_ver = val,
+                            "id" => cur_id = val,
+                            _ => cur_summary = val,
+                        },
+                        Err(err) => {
+                            findings.push(format!("invalid advisory field '{}': {}", field, err));
+                        }
+                    }
                 }
             }
             continue;
@@ -4189,12 +4196,18 @@ exit 1
 
         // Verify TOML string unquoting, escape decoding, section isolation, prerelease ordering, and semver ranges
         assert_eq!(
-            super::parse_toml_string_value(r#""a\"b\nc\rd\te\bf\f""#),
+            super::parse_toml_string_value(r#""a\"b\nc\rd\te\bf\f""#).unwrap(),
             "a\"b\nc\rd\te\x08f\x0c"
         );
-        assert_eq!(super::parse_toml_string_value(r#""unterminated\"#), "");
-        assert_eq!(super::parse_toml_string_value("'lit' # cmt"), "lit");
-        assert_eq!(super::parse_toml_string_value("bare # cmt"), "bare");
+        assert!(super::parse_toml_string_value(r#""unterminated\"#).is_err());
+        assert_eq!(
+            super::parse_toml_string_value("'lit' # cmt").unwrap(),
+            "lit"
+        );
+        assert_eq!(
+            super::parse_toml_string_value("bare # cmt").unwrap(),
+            "bare"
+        );
         assert_eq!(super::parse_semver_version("1.2.3.4"), None);
         assert_eq!(super::parse_semver_version("1.bad"), None);
         assert_eq!(super::parse_semver_version("1.2.bad"), None);
@@ -4635,16 +4648,31 @@ exit 1
     #[test]
     fn test_v0570_parse_toml_string_value_quotes_comments_and_escapes() {
         assert_eq!(
-            super::parse_toml_string_value(r#""a'b#c\\d" # trailing"#),
+            super::parse_toml_string_value(r#""a'b#c\\d" # trailing"#).unwrap(),
             r#"a'b#c\d"#
         );
         assert_eq!(
-            super::parse_toml_string_value(r#"'single "quote" # kept' # comment"#),
+            super::parse_toml_string_value(r#"'single "quote" # kept' # comment"#).unwrap(),
             r#"single "quote" # kept"#
         );
         assert_eq!(
-            super::parse_toml_string_value(r#"bare\xval # comment"#),
+            super::parse_toml_string_value(r#"bare\xval # comment"#).unwrap(),
             r#"bare\xval"#
         );
+        assert!(super::parse_toml_string_value(r#""bad\x""#).is_err());
+    }
+
+    #[test]
+    fn test_v0580_advisory_malformed_field_emits_finding() {
+        let mut findings = Vec::new();
+        super::check_advisory_db_raw(
+            Some("[[advisory]]\npackage = \"bad\\x\"\n"),
+            "foo",
+            "1.0.0",
+            &mut findings,
+        );
+        assert!(findings
+            .iter()
+            .any(|f| f.contains("invalid advisory field 'package'")));
     }
 }

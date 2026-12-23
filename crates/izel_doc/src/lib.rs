@@ -33,14 +33,21 @@ fn format_const_expr_prec(expr: &ast::Expr, parent_prec: u8, is_rhs: bool) -> St
         ast::Expr::Literal(ast::Literal::Str(s)) => format!("{:?}", s),
         ast::Expr::Literal(ast::Literal::Nil) => "nil".to_string(),
         ast::Expr::Ident(name, _) => name.clone(),
-        ast::Expr::Unary(ast::UnaryOp::Neg, inner) => {
-            format!("-{}", format_const_expr_prec(inner, 11, false))
-        }
-        ast::Expr::Unary(ast::UnaryOp::Not, inner) => {
-            format!("!{}", format_const_expr_prec(inner, 11, false))
-        }
-        ast::Expr::Unary(ast::UnaryOp::BitNot, inner) => {
-            format!("~{}", format_const_expr_prec(inner, 11, false))
+        ast::Expr::Unary(
+            op @ (ast::UnaryOp::Neg | ast::UnaryOp::Not | ast::UnaryOp::BitNot),
+            inner,
+        ) => {
+            let sym = match op {
+                ast::UnaryOp::Neg => "-",
+                ast::UnaryOp::Not => "!",
+                _ => "~",
+            };
+            let formatted = format_const_expr_prec(inner, 11, false);
+            if matches!(inner.as_ref(), ast::Expr::Unary(inner_op, _) if inner_op == op) {
+                format!("{}({})", sym, formatted)
+            } else {
+                format!("{}{}", sym, formatted)
+            }
         }
         ast::Expr::Binary(op, lhs, rhs) => {
             let prec = binary_op_prec(op);
@@ -607,5 +614,25 @@ forge main() {}";
             format_type(&nested),
             "Buf<(N + 1) * 2, 1 - (2 - 3), 1 + 2 * 3>"
         );
+    }
+
+    #[test]
+    fn test_v0580_format_nested_same_kind_unary() {
+        let neg_neg = ast::Expr::Unary(
+            ast::UnaryOp::Neg,
+            Box::new(ast::Expr::Unary(
+                ast::UnaryOp::Neg,
+                Box::new(ast::Expr::Ident("x".to_string(), izel_span::Span::dummy())),
+            )),
+        );
+        assert_eq!(format_const_expr(&neg_neg), "-(-x)");
+        let not_neg = ast::Expr::Unary(
+            ast::UnaryOp::Not,
+            Box::new(ast::Expr::Unary(
+                ast::UnaryOp::Neg,
+                Box::new(ast::Expr::Ident("x".to_string(), izel_span::Span::dummy())),
+            )),
+        );
+        assert_eq!(format_const_expr(&not_neg), "!-x");
     }
 }

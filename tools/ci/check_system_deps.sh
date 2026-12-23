@@ -165,21 +165,40 @@ clang_cmd="clang"
 if [[ -n "${llvm_prefix}" ]]; then
     export LLVM_SYS_170_PREFIX="${llvm_prefix}"
     export PATH="${llvm_prefix}/bin:${PATH}"
-    if [[ -x "${llvm_prefix}/bin/llvm-config" ]]; then
-        llvm_config_cmd="${llvm_prefix}/bin/llvm-config"
-    elif [[ -x "${llvm_prefix}/bin/llvm-config-17" ]]; then
-        llvm_config_cmd="${llvm_prefix}/bin/llvm-config-17"
-    fi
-    if [[ -x "${llvm_prefix}/bin/ld.lld" ]]; then
-        lld_cmd="${llvm_prefix}/bin/ld.lld"
-    elif [[ -x "${llvm_prefix}/bin/ld.lld-17" ]]; then
-        lld_cmd="${llvm_prefix}/bin/ld.lld-17"
-    elif [[ -x "${llvm_prefix}/bin/lld" ]]; then
-        lld_cmd="${llvm_prefix}/bin/lld"
-    fi
-    if [[ -x "${llvm_prefix}/bin/clang" ]]; then
-        clang_cmd="${llvm_prefix}/bin/clang"
-    elif command -v clang-17 >/dev/null 2>&1; then
+    for bin in llvm-config llvm-config-17; do
+        if [[ -x "${llvm_prefix}/bin/${bin}" ]]; then
+            ver="$("${llvm_prefix}/bin/${bin}" --version 2>/dev/null || true)"
+            if [[ "${ver}" == 17.* ]]; then
+                llvm_config_cmd="${llvm_prefix}/bin/${bin}"
+                break
+            elif [[ "${llvm_config_cmd}" == "llvm-config" ]]; then
+                llvm_config_cmd="${llvm_prefix}/bin/${bin}"
+            fi
+        fi
+    done
+    for bin in ld.lld ld.lld-17 lld; do
+        if [[ -x "${llvm_prefix}/bin/${bin}" ]]; then
+            ver="$("${llvm_prefix}/bin/${bin}" --version 2>/dev/null | grep -oE '[0-9]+\.[0-9]+' | head -n1 || true)"
+            if [[ "${ver}" == 17.* ]]; then
+                lld_cmd="${llvm_prefix}/bin/${bin}"
+                break
+            elif [[ "${lld_cmd}" == "ld.lld" ]]; then
+                lld_cmd="${llvm_prefix}/bin/${bin}"
+            fi
+        fi
+    done
+    for bin in clang clang-17; do
+        if [[ -x "${llvm_prefix}/bin/${bin}" ]]; then
+            ver="$("${llvm_prefix}/bin/${bin}" --version 2>/dev/null | grep -oE '[0-9]+\.[0-9]+' | head -n1 || true)"
+            if [[ "${ver}" == 17.* ]]; then
+                clang_cmd="${llvm_prefix}/bin/${bin}"
+                break
+            elif [[ "${clang_cmd}" == "clang" ]]; then
+                clang_cmd="${llvm_prefix}/bin/${bin}"
+            fi
+        fi
+    done
+    if [[ "${clang_cmd}" == "clang" ]] && command -v clang-17 >/dev/null 2>&1; then
         clang_cmd="clang-17"
     fi
 else
