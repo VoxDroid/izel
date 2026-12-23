@@ -58,12 +58,12 @@ impl AlgebraicSimplifyPass {
                     .unwrap_or(false),
             }
         };
-        if Self::same_local(lhs, rhs) {
+        if Self::same_local(lhs, rhs) && matches_dst_width(lhs) {
             match op {
                 BinOp::BitXor | BinOp::Sub => {
                     return Some(Rvalue::Use(Operand::Constant(Constant::Int(0))));
                 }
-                BinOp::BitAnd | BinOp::BitOr if matches_dst_width(lhs) => {
+                BinOp::BitAnd | BinOp::BitOr => {
                     return Some(Rvalue::Use(lhs.clone()));
                 }
                 _ => {}
@@ -85,11 +85,13 @@ impl AlgebraicSimplifyPass {
             }
             (BinOp::Mul | BinOp::BitAnd, x, Operand::Constant(Constant::Int(0)))
             | (BinOp::Mul | BinOp::BitAnd, Operand::Constant(Constant::Int(0)), x)
-                if !Self::is_move(x) =>
+                if !Self::is_move(x) && matches_dst_width(x) =>
             {
                 Some(Rvalue::Use(Operand::Constant(Constant::Int(0))))
             }
-            (BinOp::Rem, x, Operand::Constant(Constant::Int(1))) if !Self::is_move(x) => {
+            (BinOp::Rem, x, Operand::Constant(Constant::Int(1)))
+                if !Self::is_move(x) && matches_dst_width(x) =>
+            {
                 Some(Rvalue::Use(Operand::Constant(Constant::Int(0))))
             }
             // Strength reduction: x * 2^k -> x << k (safe for signed and unsigned when x matches dst width and k < width)

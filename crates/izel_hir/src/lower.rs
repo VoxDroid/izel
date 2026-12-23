@@ -500,7 +500,9 @@ impl<'a> HirLowerer<'a> {
                 ty: Type::Error,
             },
             ast::Expr::Tide(inner) => HirExpr::Tide(Box::new(self.lower_expr(inner)), Type::Error),
-            ast::Expr::Cast(inner, _) => self.lower_expr(inner),
+            ast::Expr::Cast(inner, ty) => {
+                HirExpr::Cast(Box::new(self.lower_expr(inner)), Self::lower_ast_type(ty))
+            }
             ast::Expr::WitnessNew(arg) => HirExpr::WitnessNew((**arg).clone(), Type::Error),
         }
     }
@@ -2054,6 +2056,9 @@ forge use_ptr(p: *Boxed) -> i64 {
         );
         assert!(expr_uses_member_access(&cast_expr));
         let lowered = lowerer.lower_expr(&cast_expr);
-        let _ = lowered;
+        assert!(matches!(
+            lowered,
+            HirExpr::Cast(_, Type::Prim(PrimType::I64))
+        ));
     }
 }

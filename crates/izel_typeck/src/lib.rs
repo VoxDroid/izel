@@ -2316,6 +2316,46 @@ impl TypeChecker {
         self.substitutions.insert(id, ty);
     }
 
+    fn is_int_prim(p: &PrimType) -> bool {
+        matches!(
+            p,
+            PrimType::I8
+                | PrimType::I16
+                | PrimType::I32
+                | PrimType::I64
+                | PrimType::I128
+                | PrimType::U8
+                | PrimType::U16
+                | PrimType::U32
+                | PrimType::U64
+                | PrimType::U128
+        )
+    }
+
+    fn is_numeric_prim(p: &PrimType) -> bool {
+        Self::is_int_prim(p) || matches!(p, PrimType::F32 | PrimType::F64)
+    }
+
+    fn is_valid_cast(src: &Type, dst: &Type) -> bool {
+        if matches!(src, Type::Error | Type::Var(_))
+            || matches!(dst, Type::Error | Type::Var(_))
+            || src == dst
+        {
+            return true;
+        }
+        match (src, dst) {
+            (Type::Prim(s), Type::Prim(d)) => {
+                (Self::is_numeric_prim(s) && Self::is_numeric_prim(d))
+                    || (matches!(s, PrimType::Bool) && Self::is_int_prim(d))
+            }
+            (Type::Pointer(..), Type::Pointer(..)) => true,
+            (Type::Pointer(..), Type::Prim(d)) | (Type::Prim(d), Type::Pointer(..)) => {
+                Self::is_int_prim(d)
+            }
+            _ => false,
+        }
+    }
+
     pub fn infer_expr(&mut self, expr: &ast::Expr) -> Type {
         let res = match expr {
             ast::Expr::Literal(l) => match l {
@@ -2388,8 +2428,18 @@ impl TypeChecker {
                 self.infer_expr(inner)
             }
             ast::Expr::Cast(inner, ty) => {
-                let _ = self.infer_expr(inner);
-                self.lower_ast_type(ty)
+                let src_ty = self.infer_expr(inner);
+                let dst_ty = self.lower_ast_type(ty);
+                let src_pruned = self.prune(&src_ty);
+                let dst_pruned = self.prune(&dst_ty);
+                if !Self::is_valid_cast(&src_pruned, &dst_pruned) {
+                    self.diagnostics
+                        .push(izel_diagnostics::Diagnostic::error().with_message(format!(
+                            "Cannot cast value of type '{:?}' to '{:?}'",
+                            src_pruned, dst_pruned
+                        )));
+                }
+                dst_ty
             }
             ast::Expr::Unary(op, inner) => {
                 let it = self.infer_expr(inner);
@@ -10188,5 +10238,60 @@ forge main() -> i32 {
             ast::Type::Prim("i64".to_string()),
         ));
         assert_eq!(cast_ty, Type::Prim(PrimType::I64));
+        assert!(tc.diagnostics.is_empty());
+        // Valid casts: bool -> i64, ptr -> i64, i64 -> ptr, ptr -> ptr, identity, Error
+        assert!(TypeChecker::is_valid_cast(
+            &Type::Prim(PrimType::Bool),
+            &Type::Prim(PrimType::I64)
+        ));
+        let ptr_i32 = Type::Pointer(
+            Box::new(Type::Prim(PrimType::I32)),
+            false,
+            crate::type_system::Lifetime::Static,
+        );
+        let ptr_u8 = Type::Pointer(
+            Box::new(Type::Prim(PrimType::U8)),
+            false,
+            crate::type_system::Lifetime::Static,
+        );
+        assert!(TypeChecker::is_valid_cast(&ptr_i32, &ptr_u8));
+        assert!(TypeChecker::is_valid_cast(
+            &ptr_i32,
+            &Type::Prim(PrimType::U64)
+        ));
+        assert!(TypeChecker::is_valid_cast(
+            &Type::Prim(PrimType::U64),
+            &ptr_i32
+        ));
+        assert!(TypeChecker::is_valid_cast(
+            &Type::Prim(PrimType::Str),
+            &Type::Prim(PrimType::Str)
+        ));
+        assert!(TypeChecker::is_valid_cast(
+            &Type::Error,
+            &Type::Prim(PrimType::I64)
+        ));
+        assert!(TypeChecker::is_valid_cast(
+            &Type::Prim(PrimType::I64),
+            &Type::Error
+        ));
+        // Invalid casts: str as i64, Adt as bool
+        let bad_cast = ast::Expr::Cast(
+            Box::new(ast::Expr::Literal(ast::Literal::Str("hi".into()))),
+            ast::Type::Prim("i64".into()),
+        );
+        assert_eq!(tc.infer_expr(&bad_cast), Type::Prim(PrimType::I64));
+        assert!(tc
+            .diagnostics
+            .iter()
+            .any(|d| d.message.contains("Cannot cast")));
+        assert!(!TypeChecker::is_valid_cast(
+            &Type::Adt(izel_resolve::DefId(1)),
+            &Type::Prim(PrimType::Bool)
+        ));
+        assert!(!TypeChecker::is_valid_cast(
+            &Type::Prim(PrimType::I64),
+            &Type::Prim(PrimType::Bool)
+        ));
     }
 }

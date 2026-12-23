@@ -1009,22 +1009,19 @@ impl Gvn {
                             _ => {}
                         }
                         let dst_ty = body.locals.get(dst_local.0).map(|l| l.ty.clone());
+                        let dst_copyable = dst_ty.as_ref().is_some_and(is_copy_type);
                         let key_opt = dst_ty.and_then(|ty| rvalue_to_key(rv, Some(ty)));
                         if let Some(key) = key_opt {
                             if let Some(&prev) = table.get(&key) {
-                                let prev_copyable = body
-                                    .locals
-                                    .get(prev.0)
-                                    .map(|l| is_copy_type(&l.ty))
-                                    .unwrap_or(false);
-                                if prev != dst_local && prev_copyable {
+                                if prev != dst_local {
                                     *rv = Rvalue::Use(Operand::Copy(prev));
                                     changed = true;
                                 }
                                 invalidate_cse_local(&mut table, dst_local);
                             } else {
                                 invalidate_cse_local(&mut table, dst_local);
-                                if !key_uses_local(&key, dst_local)
+                                if dst_copyable
+                                    && !key_uses_local(&key, dst_local)
                                     && !mut_ref_taken.contains(&dst_local)
                                 {
                                     table.insert(key, dst_local);

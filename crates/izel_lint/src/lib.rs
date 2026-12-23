@@ -626,6 +626,9 @@ fn walk_expr_children(
         ast::Expr::Branch { target, arms } => {
             walk_expr_children(target, on_stmt, on_expr);
             for arm in arms {
+                if let Some(guard) = &arm.guard {
+                    walk_expr_children(guard, on_stmt, on_expr);
+                }
                 walk_expr_children(&arm.body, on_stmt, on_expr);
             }
         }
@@ -2618,5 +2621,34 @@ forge main() {
         let cst = parser.parse_source_file();
         let module = izel_ast_lower::Lowerer::new(src).lower_module(&cst);
         let _ = default_lint_manager().run(&module);
+    }
+
+    #[test]
+    fn test_v0610_walk_expr_children_visits_branch_arm_guard() {
+        let empty_zone = ast::Expr::Zone {
+            name: "z_guard".to_string(),
+            body: ast::Block {
+                stmts: vec![],
+                expr: None,
+                span: Span::dummy(),
+            },
+        };
+        let branch = ast::Expr::Branch {
+            target: Box::new(ast::Expr::Literal(ast::Literal::Int(1))),
+            arms: vec![ast::Arm {
+                pattern: ast::Pattern::Wildcard,
+                guard: Some(empty_zone),
+                body: ast::Expr::Literal(ast::Literal::Int(0)),
+                span: Span::dummy(),
+            }],
+        };
+        let block = ast::Block {
+            stmts: vec![],
+            expr: Some(Box::new(branch)),
+            span: Span::dummy(),
+        };
+        let mut ctx = LintContext::new();
+        EmptyZoneLint::check_block(&block, &mut ctx);
+        assert_eq!(ctx.diagnostics.len(), 1);
     }
 }
