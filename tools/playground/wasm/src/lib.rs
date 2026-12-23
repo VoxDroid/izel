@@ -752,8 +752,51 @@ impl Evaluator {
             }
             Expr::Cascade { expr, .. }
             | Expr::Tide(expr)
-            | Expr::Raw(expr)
-            | Expr::Cast(expr, _) => self.eval_expr(expr),
+            | Expr::Raw(expr) => self.eval_expr(expr),
+            Expr::Cast(expr, ty) => {
+                let cf = self.eval_expr(expr)?;
+                match cf {
+                    ControlFlow::Value(v) => {
+                        let coerced = match (ty, &v) {
+                            (
+                                Type::Named(name, _),
+                                Value::Float(f),
+                            ) if matches!(
+                                name.as_str(),
+                                "int" | "i8" | "i16" | "i32" | "i64" | "i128" | "u8" | "u16" | "u32" | "u64" | "u128"
+                            ) => Value::Int(*f as i128),
+                            (
+                                Type::Named(name, _),
+                                Value::Bool(b),
+                            ) if matches!(
+                                name.as_str(),
+                                "int" | "i8" | "i16" | "i32" | "i64" | "i128" | "u8" | "u16" | "u32" | "u64" | "u128"
+                            ) => Value::Int(if *b { 1 } else { 0 }),
+                            (
+                                Type::Named(name, _),
+                                Value::Int(n),
+                            ) if matches!(name.as_str(), "float" | "f32" | "f64") => {
+                                Value::Float(*n as f64)
+                            }
+                            (
+                                Type::Named(name, _),
+                                Value::Bool(b),
+                            ) if matches!(name.as_str(), "float" | "f32" | "f64") => {
+                                Value::Float(if *b { 1.0 } else { 0.0 })
+                            }
+                            (Type::Named(name, _), Value::Int(n)) if name == "bool" => {
+                                Value::Bool(*n != 0)
+                            }
+                            (Type::Named(name, _), Value::Float(f)) if name == "bool" => {
+                                Value::Bool(*f != 0.0)
+                            }
+                            _ => v,
+                        };
+                        Ok(ControlFlow::Value(coerced))
+                    }
+                    other => Ok(other),
+                }
+            }
             Expr::Seek {
                 body,
                 catch_var,

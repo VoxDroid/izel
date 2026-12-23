@@ -237,10 +237,10 @@ pub fn parse_lockfile(content: &str) -> Result<Lockfile, String> {
                     return Err("duplicate top-level 'version' in Izel.lock".to_string());
                 }
                 seen_version = true;
-                version = val
-                    .trim()
+                let raw_ver = val.split('#').next().unwrap_or(val).trim();
+                version = raw_ver
                     .parse::<u32>()
-                    .map_err(|_| format!("invalid Izel.lock version: '{}'", val.trim()))?;
+                    .map_err(|_| format!("invalid Izel.lock version: '{}'", raw_ver))?;
                 continue;
             }
             let Some(entry) = current.as_mut() else {

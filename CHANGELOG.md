@@ -4,6 +4,13 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
+## [0.61.0] - 2026-12-23
+### Fixed
+- **Type Checker & HIR (`izel_typeck`, `izel_hir`, `izel_mir`)**: Added cast-legality validation on `Expr::Cast` (rejecting invalid casts such as `str as i64` and `Adt as bool`), preserved cast target types via `HirExpr::Cast(Box<HirExpr>, Type)`, and lowered `HirExpr::Cast` into typed MIR temporaries.
+- **Borrow Checker (`izel_borrow`)**: Marked `PrimType::ZoneAllocator` non-copyable, propagated pointer `ref_sources` across `Instruction::Call` return values, passed `block.instructions.len()` instead of `None` at `SwitchInt`/`Return` terminators to eliminate false-positive borrow conflicts, and restricted `ZoneEnter` initialization to `ZoneAllocator`-typed locals.
+- **Resolver & Lint (`izel_resolve`, `izel_lint`)**: Fixed `resolve_bind_expr` to resolve type annotations after `:` in `|x: MyType|` instead of defining them as local variables; walked `arm.guard` expressions in `walk_expr_children`.
+- **Optimizer, PM & Tooling (`izel_mir`, `izel_opt`, `izel_pm`, `flake.nix`, `tools/playground`, `SECURITY.md`)**: Skipped inserting non-copyable entries into MIR GVN; enforced `matches_dst_width` on algebraic self-cancel and annihilator arms; stripped inline `#` comments on `Izel.lock` `version` and trimmed `Izel.toml` section headers before duplicate checks; added `clang`/`lld` to `flake.nix` devShell, added cast coercion in the WASM playground evaluator, and updated `SECURITY.md` to `< 0.61.0`.
+
 ## [0.60.0] - 2026-12-23
 
 - **Frontend & Resolution (T1–T2)**: Lowered `as` casts to `ast::Expr::Cast` across `izel_parser`, `izel_ast_lower`, `izel_hir`, `izel_typeck`, `izel_lint`, and `tools/playground/wasm`; extended `is_naming_ident` to use-sites and `impl`/`zone`/`bind` scopes, latched `resolve_named_decl`, and gated `resolve_draw_decl` on `saw_draw`.

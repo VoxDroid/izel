@@ -271,7 +271,9 @@ fn manifest(input: &mut &str) -> ModalResult<Manifest> {
 
         // Is it a section header?
         if input.starts_with('[') {
-            let section: &str = delimited('[', take_till(1.., ']'), ']').parse_next(input)?;
+            let section: &str = delimited('[', take_till(1.., ']'), ']')
+                .parse_next(input)?
+                .trim();
             let end = input.find(['\n', '\r']).unwrap_or(input.len());
             let rest = &input[..end];
             *input = &input[end..];

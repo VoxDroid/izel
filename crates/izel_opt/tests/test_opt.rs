@@ -1758,3 +1758,43 @@ fn test_v0600_algebraic_non_int_constant_not_folded() {
     let pass = AlgebraicSimplifyPass;
     assert!(!pass.run(&mut body));
 }
+
+#[test]
+fn test_v0610_algebraic_width_mismatch_skips_cancel_and_annihilator() {
+    use izel_opt::passes::AlgebraicSimplifyPass;
+
+    let mut mir = MirBody::new();
+    let l0 = Local(0);
+    let l1 = Local(1);
+    mir.locals.push(LocalData {
+        name: "a".into(),
+        ty: Type::Prim(PrimType::I32),
+    });
+    mir.locals.push(LocalData {
+        name: "b".into(),
+        ty: Type::Prim(PrimType::I64),
+    });
+    let b0 = mir.entry;
+    mir.blocks[b0].instructions.push(Instruction::Assign(
+        l1,
+        Rvalue::Binary(BinOp::Sub, Operand::Copy(l0), Operand::Copy(l0)),
+    ));
+    mir.blocks[b0].instructions.push(Instruction::Assign(
+        l1,
+        Rvalue::Binary(
+            BinOp::Mul,
+            Operand::Copy(l0),
+            Operand::Constant(Constant::Int(0)),
+        ),
+    ));
+    mir.blocks[b0].instructions.push(Instruction::Assign(
+        l1,
+        Rvalue::Binary(
+            BinOp::Rem,
+            Operand::Copy(l0),
+            Operand::Constant(Constant::Int(1)),
+        ),
+    ));
+    let pass = AlgebraicSimplifyPass;
+    assert!(!pass.run(&mut mir));
+}

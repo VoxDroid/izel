@@ -27,25 +27,46 @@ impl Default for BorrowChecker {
 
 impl BorrowChecker {
     #[inline]
-    fn is_borrow_live_at(
-        b: &ActiveBorrow,
-        block: petgraph::graph::NodeIndex,
-        inst_idx: Option<usize>,
-    ) -> bool {
+    fn is_borrow_live_at(b: &ActiveBorrow, block: petgraph::graph::NodeIndex, idx: usize) -> bool {
         if !b.region.contains(&block) {
             return false;
         }
-        if let Some(idx) = inst_idx {
-            if block == b.origin_block && idx <= b.origin_inst {
+        if block == b.origin_block && idx <= b.origin_inst {
+            return false;
+        }
+        if let Some(&last_use) = b.last_use_in_block.get(&block) {
+            if idx > last_use {
                 return false;
-            }
-            if let Some(&last_use) = b.last_use_in_block.get(&block) {
-                if idx > last_use {
-                    return false;
-                }
             }
         }
         true
+    }
+
+    fn update_call_ref_sources(
+        ref_sources: &mut FxHashMap<Local, FxHashSet<Local>>,
+        place: Local,
+        args: &[Operand],
+        mir: &MirBody,
+    ) {
+        let mut propagated: FxHashSet<Local> = FxHashSet::default();
+        if mir
+            .locals
+            .get(place.0)
+            .is_some_and(|l| matches!(l.ty, Type::Pointer(..)))
+        {
+            for arg in args {
+                if let Operand::Copy(l) | Operand::Move(l) = arg {
+                    if let Some(srcs) = ref_sources.get(l) {
+                        propagated.extend(srcs.iter().copied());
+                    }
+                }
+            }
+        }
+        if propagated.is_empty() {
+            ref_sources.remove(&place);
+        } else {
+            ref_sources.insert(place, propagated);
+        }
     }
 
     fn operand_uses_any(op: &Operand, aliases: &FxHashSet<Local>) -> bool {
@@ -455,7 +476,14 @@ impl BorrowChecker {
                         }
                         Instruction::ZoneEnter(name) => {
                             for (idx, local_data) in mir.locals.iter().enumerate() {
-                                if local_data.name == *name {
+                                if local_data.name == *name
+                                    && matches!(
+                                        local_data.ty,
+                                        Type::Prim(
+                                            izel_typeck::type_system::PrimType::ZoneAllocator
+                                        )
+                                    )
+                                {
                                     state.insert(Local(idx));
                                 }
                             }
@@ -695,8 +723,8 @@ impl BorrowChecker {
                                 ref_sources.insert(*dest, merged);
                             }
                         }
-                        Instruction::Call(Some(place), _, _) => {
-                            ref_sources.remove(place);
+                        Instruction::Call(Some(place), _, args) => {
+                            Self::update_call_ref_sources(&mut ref_sources, *place, args, mir);
                             if let Some(zone_key) = Self::current_zone_key(&active_zones) {
                                 if let Some(local_decl) = mir.locals.get(place.0) {
                                     if let Type::Pointer(..) | Type::Adt(..) = &local_decl.ty {
@@ -769,7 +797,7 @@ impl BorrowChecker {
                     let mut mut_count = 0;
                     let mut shared_count = 0;
                     for b in borrows {
-                        if Self::is_borrow_live_at(b, node, Some(pt)) {
+                        if Self::is_borrow_live_at(b, node, pt) {
                             if b.is_mut {
                                 mut_count += 1;
                             } else {
@@ -804,7 +832,12 @@ impl BorrowChecker {
                     Instruction::ZoneEnter(name) => {
                         active_zones.push(name.clone());
                         for (idx, local_data) in mir.locals.iter().enumerate() {
-                            if local_data.name == *name {
+                            if local_data.name == *name
+                                && matches!(
+                                    local_data.ty,
+                                    Type::Prim(izel_typeck::type_system::PrimType::ZoneAllocator)
+                                )
+                            {
                                 initialized.insert(Local(idx));
                             }
                         }
@@ -884,12 +917,12 @@ impl BorrowChecker {
                             mir,
                             active_borrows,
                             node,
-                            Some(inst_idx),
+                            inst_idx,
                         );
                         if let Some(borrows) = active_borrows.get(place) {
                             if borrows
                                 .iter()
-                                .any(|b| Self::is_borrow_live_at(b, node, Some(inst_idx)))
+                                .any(|b| Self::is_borrow_live_at(b, node, inst_idx))
                             {
                                 let name = mir
                                     .locals
@@ -924,7 +957,7 @@ impl BorrowChecker {
                                 mir,
                                 active_borrows,
                                 node,
-                                Some(inst_idx),
+                                inst_idx,
                             );
                             if callee.starts_with("tide")
                                 || callee == "thread_spawn"
@@ -959,7 +992,7 @@ impl BorrowChecker {
                             if let Some(borrows) = active_borrows.get(p) {
                                 if borrows
                                     .iter()
-                                    .any(|b| Self::is_borrow_live_at(b, node, Some(inst_idx)))
+                                    .any(|b| Self::is_borrow_live_at(b, node, inst_idx))
                                 {
                                     let name = mir
                                         .locals
@@ -973,7 +1006,7 @@ impl BorrowChecker {
                                 }
                             }
                             initialized.insert(*p);
-                            ref_sources.remove(p);
+                            Self::update_call_ref_sources(&mut ref_sources, *p, args, mir);
 
                             if let Some(zone_key) = Self::current_zone_key(&active_zones) {
                                 if let Some(local_decl) = mir.locals.get(p.0) {
@@ -988,7 +1021,7 @@ impl BorrowChecker {
                         if let Some(borrows) = active_borrows.get(local) {
                             if borrows
                                 .iter()
-                                .any(|b| Self::is_borrow_live_at(b, node, Some(inst_idx)))
+                                .any(|b| Self::is_borrow_live_at(b, node, inst_idx))
                             {
                                 let name = mir
                                     .locals
@@ -1011,14 +1044,14 @@ impl BorrowChecker {
                             mir,
                             active_borrows,
                             node,
-                            Some(inst_idx),
+                            inst_idx,
                         );
                     }
                     Instruction::Phi(dest, incoming) => {
                         if let Some(borrows) = active_borrows.get(dest) {
                             if borrows
                                 .iter()
-                                .any(|b| Self::is_borrow_live_at(b, node, Some(inst_idx)))
+                                .any(|b| Self::is_borrow_live_at(b, node, inst_idx))
                             {
                                 let name = mir
                                     .locals
@@ -1060,10 +1093,24 @@ impl BorrowChecker {
             }
             match &block.terminator {
                 Some(Terminator::SwitchInt(op, _, _)) => {
-                    self.check_operand(op, &mut initialized, mir, active_borrows, node, None);
+                    self.check_operand(
+                        op,
+                        &mut initialized,
+                        mir,
+                        active_borrows,
+                        node,
+                        block.instructions.len(),
+                    );
                 }
                 Some(Terminator::Return(Some(op))) => {
-                    self.check_operand(op, &mut initialized, mir, active_borrows, node, None);
+                    self.check_operand(
+                        op,
+                        &mut initialized,
+                        mir,
+                        active_borrows,
+                        node,
+                        block.instructions.len(),
+                    );
                     if let Operand::Move(ret_local) | Operand::Copy(ret_local) = op {
                         if let Some(targets) = ref_sources.get(ret_local) {
                             for &target in targets {
@@ -1094,7 +1141,7 @@ impl BorrowChecker {
         mir: &MirBody,
         active_borrows: &FxHashMap<Local, Vec<ActiveBorrow>>,
         block: izel_mir::BlockId,
-        inst_idx: Option<usize>,
+        inst_idx: usize,
     ) {
         match rvalue {
             Rvalue::Use(op) => {
@@ -1130,7 +1177,7 @@ impl BorrowChecker {
         mir: &MirBody,
         active_borrows: &FxHashMap<Local, Vec<ActiveBorrow>>,
         block: izel_mir::BlockId,
-        inst_idx: Option<usize>,
+        inst_idx: usize,
     ) {
         match op {
             Operand::Move(local) | Operand::Copy(local) => {
@@ -1181,7 +1228,7 @@ impl BorrowChecker {
 
     fn is_type_copyable(&self, ty: &Type) -> bool {
         match ty {
-            Type::Prim(_) => true,
+            Type::Prim(p) => !matches!(p, izel_typeck::type_system::PrimType::ZoneAllocator),
             Type::Pointer(_, is_mut, _) => !*is_mut, // Shared pointers are copyable, mutable ones are NOT
             Type::Witness(_) | Type::BuiltinWitness(_, _) => true, // Zero-cost erased proof tokens are always copyable
             Type::Optional(inner) => self.is_type_copyable(inner),
@@ -3722,5 +3769,77 @@ mod tests {
             Some(izel_mir::Terminator::Return(Some(Operand::Copy(Local(4)))));
         let mut bc = BorrowChecker::new();
         assert!(bc.check(&body).is_ok());
+    }
+
+    #[test]
+    fn test_v0610_borrow_zone_allocator_call_ref_terminator_and_zone_enter() {
+        use izel_typeck::type_system::{Lifetime, PrimType};
+
+        let checker = BorrowChecker::new();
+        assert!(!checker.is_type_copyable(&Type::Prim(PrimType::ZoneAllocator)));
+        assert!(checker.is_type_copyable(&Type::Prim(PrimType::I64)));
+
+        let mut mir = MirBody::new();
+        let l0 = Local(0);
+        let l1 = Local(1);
+        let l2 = Local(2);
+        let l3 = Local(3);
+        mir.locals.push(LocalData {
+            name: "x".into(),
+            ty: Type::Prim(PrimType::I64),
+        });
+        mir.locals.push(LocalData {
+            name: "r".into(),
+            ty: Type::Pointer(Box::new(Type::Prim(PrimType::I64)), false, Lifetime::Static),
+        });
+        mir.locals.push(LocalData {
+            name: "out".into(),
+            ty: Type::Pointer(Box::new(Type::Prim(PrimType::I64)), false, Lifetime::Static),
+        });
+        mir.locals.push(LocalData {
+            name: "z".into(),
+            ty: Type::Prim(PrimType::I64),
+        });
+        mir.locals.push(LocalData {
+            name: "za".into(),
+            ty: Type::Prim(PrimType::ZoneAllocator),
+        });
+        let b0 = mir.entry;
+        mir.blocks[b0]
+            .instructions
+            .push(Instruction::ZoneEnter("z".into()));
+        mir.blocks[b0]
+            .instructions
+            .push(Instruction::ZoneEnter("za".into()));
+        mir.blocks[b0].instructions.push(Instruction::Assign(
+            l0,
+            Rvalue::Use(Operand::Constant(Constant::Int(1))),
+        ));
+        mir.blocks[b0]
+            .instructions
+            .push(Instruction::Assign(l1, Rvalue::Ref(l0, false)));
+        mir.blocks[b0].instructions.push(Instruction::Call(
+            Some(l2),
+            "identity_ref".into(),
+            vec![
+                Operand::Copy(l1),
+                Operand::Copy(l0),
+                Operand::Constant(Constant::Int(0)),
+            ],
+        ));
+        mir.blocks[b0]
+            .instructions
+            .push(Instruction::Assign(l0, Rvalue::Use(Operand::Copy(l3))));
+        mir.blocks[b0].terminator = Some(Terminator::Return(Some(Operand::Copy(l2))));
+        let mut bc = BorrowChecker::new();
+        let _ = bc.check(&mir);
+        assert!(bc
+            .errors
+            .iter()
+            .any(|e| e.contains("Cannot return reference to local variable: x")));
+        assert!(bc
+            .errors
+            .iter()
+            .any(|e| e.contains("uninitialized") && e.contains("z")));
     }
 }

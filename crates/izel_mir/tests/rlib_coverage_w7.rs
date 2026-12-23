@@ -421,6 +421,7 @@ fn v039_rlib_expr_span_lo_all_variants() {
         )),
         HirStmt::Expr(HirExpr::Raw(Box::new(id()), Type::Prim(PrimType::I64))),
         HirStmt::Expr(HirExpr::Tide(Box::new(id()), Type::Prim(PrimType::I64))),
+        HirStmt::Expr(HirExpr::Cast(Box::new(id()), Type::Prim(PrimType::F64))),
         HirStmt::Expr(HirExpr::Cascade {
             expr: Box::new(id()),
             context: None,

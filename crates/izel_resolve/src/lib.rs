@@ -337,16 +337,30 @@ impl Resolver {
         self.current_scope = Arc::new(Scope::new(Some(parent.clone())));
 
         let mut in_params = false;
+        let mut in_type = false;
         for child in &node.children {
             match child {
                 SyntaxElement::Token(t) if t.kind == TokenKind::Bar => {
                     in_params = !in_params;
+                    in_type = false;
+                }
+                SyntaxElement::Token(t) if in_params && t.kind == TokenKind::Colon => {
+                    in_type = true;
+                }
+                SyntaxElement::Token(t) if in_params && t.kind == TokenKind::Comma => {
+                    in_type = false;
                 }
                 SyntaxElement::Token(t) if in_params && Self::is_naming_ident(t.kind) => {
                     if let Some(name) = self.span_text(source, t.span) {
-                        let id = self.next_id();
-                        self.current_scope.define(name.to_string(), t.span, id);
-                        lock_write(&self.def_ids).insert(t.span, id);
+                        if in_type {
+                            if let Some(sym) = self.current_scope.resolve(name) {
+                                lock_write(&self.def_ids).insert(t.span, sym.def_id);
+                            }
+                        } else {
+                            let id = self.next_id();
+                            self.current_scope.define(name.to_string(), t.span, id);
+                            lock_write(&self.def_ids).insert(t.span, id);
+                        }
                     }
                 }
                 SyntaxElement::Node(n) => self.resolve_node(n, source),
@@ -1679,5 +1693,65 @@ impl next {
         );
         let mut r3 = Resolver::new(None);
         r3.resolve_draw_decl(&pre_draw, "pre draw foo");
+    }
+
+    #[test]
+    fn test_v0610_bind_expr_typed_params_resolve_type_not_local() {
+        let src =
+            "shape MyType { v: i64 }\nforge main() { let f = bind |x: MyType, y: Missing| x; }\n";
+        let cst = parse_cst(src);
+        let mut resolver = Resolver::new(None);
+        resolver.resolve_node(&cst, src);
+        let my_type_decl_pos = src.find("MyType").unwrap();
+        let my_type_use_pos = src.rfind("MyType").unwrap();
+        let decl_id = resolver
+            .def_ids
+            .read()
+            .unwrap()
+            .get(&izel_span::Span::new(
+                izel_span::BytePos(my_type_decl_pos as u32),
+                izel_span::BytePos((my_type_decl_pos + 6) as u32),
+                izel_span::SourceId(0),
+            ))
+            .copied();
+        let use_id = resolver
+            .def_ids
+            .read()
+            .unwrap()
+            .get(&izel_span::Span::new(
+                izel_span::BytePos(my_type_use_pos as u32),
+                izel_span::BytePos((my_type_use_pos + 6) as u32),
+                izel_span::SourceId(0),
+            ))
+            .copied();
+        assert!(decl_id.is_some());
+        assert_eq!(decl_id, use_id);
+
+        // Out-of-bounds token span inside BindExpr params is safely ignored.
+        let mk_span = |a: u32, b: u32| {
+            izel_span::Span::new(
+                izel_span::BytePos(a),
+                izel_span::BytePos(b),
+                izel_span::SourceId(0),
+            )
+        };
+        let oob_bind = SyntaxNode::new(
+            NodeKind::BindExpr,
+            vec![
+                SyntaxElement::Token(izel_lexer::Token {
+                    kind: TokenKind::Bar,
+                    span: mk_span(0, 1),
+                }),
+                SyntaxElement::Token(izel_lexer::Token {
+                    kind: TokenKind::Ident,
+                    span: mk_span(999, 1005),
+                }),
+                SyntaxElement::Token(izel_lexer::Token {
+                    kind: TokenKind::Bar,
+                    span: mk_span(1, 2),
+                }),
+            ],
+        );
+        resolver.resolve_bind_expr(&oob_bind, src);
     }
 }

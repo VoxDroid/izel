@@ -178,6 +178,7 @@ impl MirLowerer {
             HirExpr::Unary(_, inner, _)
             | HirExpr::Raw(inner, _)
             | HirExpr::Tide(inner, _)
+            | HirExpr::Cast(inner, _)
             | HirExpr::Cascade { expr: inner, .. } => Self::expr_span_lo(inner),
             HirExpr::Given { cond, .. } | HirExpr::While { cond, .. } => Self::expr_span_lo(cond),
             HirExpr::Branch { target, .. } => Self::expr_span_lo(target),
@@ -381,7 +382,7 @@ impl MirLowerer {
             HirExpr::Bind { ty, .. } => ty.clone(),
             HirExpr::Cascade { ty, .. } => ty.clone(),
             HirExpr::Seek { ty, .. } => ty.clone(),
-            HirExpr::Tide(_, ty) => ty.clone(),
+            HirExpr::Tide(_, ty) | HirExpr::Cast(_, ty) => ty.clone(),
             HirExpr::WitnessNew(_, ty) => ty.clone(),
             HirExpr::Return(_) => Type::Prim(PrimType::Void),
             _ => Type::Error,
@@ -1136,6 +1137,14 @@ impl MirLowerer {
                 }
             }
             HirExpr::Raw(inner, _) | HirExpr::Tide(inner, _) => self.lower_expr(inner),
+            HirExpr::Cast(inner, ty) => {
+                let rv = self.lower_expr(inner);
+                let temp = self.new_local("_cast".to_string(), ty.clone());
+                self.body.blocks[self.current_block]
+                    .instructions
+                    .push(Instruction::Assign(temp, rv));
+                Rvalue::Use(Operand::Move(temp))
+            }
             HirExpr::Bind { params, body, .. } => {
                 let prev_len = self.active_bind_params.len();
                 for (i, p) in params.iter().enumerate() {
@@ -3119,5 +3128,23 @@ mod tests {
             Some(42)
         );
         assert_eq!(MirLowerer::expr_span_lo(&lit), None);
+    }
+
+    #[test]
+    fn test_v0610_mir_lower_cast_preserves_target_type() {
+        let hir = HirExpr::Cast(
+            Box::new(HirExpr::Literal(izel_parser::ast::Literal::Int(42))),
+            Type::Prim(PrimType::F64),
+        );
+        assert_eq!(MirLowerer::expr_span_lo(&hir), None);
+        let mut lowerer = MirLowerer::new();
+        assert_eq!(lowerer.infer_expr_type(&hir), Type::Prim(PrimType::F64));
+        let rv = lowerer.lower_expr(&hir);
+        assert!(matches!(rv, Rvalue::Use(Operand::Move(_))));
+        assert!(lowerer
+            .body
+            .locals
+            .iter()
+            .any(|l| l.ty == Type::Prim(PrimType::F64)));
     }
 }
