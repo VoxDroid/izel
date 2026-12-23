@@ -258,6 +258,7 @@ pub enum Expr {
         catch_body: Option<Block>,
     },
     Tide(Box<Expr>),
+    Cast(Box<Expr>, Type),
     WitnessNew(Box<GenericArg>),
 }
 
@@ -555,6 +556,7 @@ impl AlphaEq for Expr {
                     }
             }
             (Expr::Tide(e1), Expr::Tide(e2)) => e1.alpha_eq(e2),
+            (Expr::Cast(e1, t1), Expr::Cast(e2, t2)) => e1.alpha_eq(e2) && t1 == t2,
             (Expr::WitnessNew(a1), Expr::WitnessNew(a2)) => a1.alpha_eq(a2),
             _ => false,
         }
@@ -1268,5 +1270,11 @@ mod tests {
             ret: Box::new(t1.clone()),
             effects: vec![]
         }));
+        assert!(Expr::Cast(Box::new(e1.clone()), t1.clone())
+            .alpha_eq(&Expr::Cast(Box::new(e1.clone()), t1.clone())));
+        assert!(!Expr::Cast(Box::new(e1.clone()), t1.clone())
+            .alpha_eq(&Expr::Cast(Box::new(e2.clone()), t1.clone())));
+        assert!(!Expr::Cast(Box::new(e1.clone()), t1.clone())
+            .alpha_eq(&Expr::Cast(Box::new(e1.clone()), t2.clone())));
     }
 }

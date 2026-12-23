@@ -192,13 +192,16 @@ pub fn parse_lockfile(content: &str) -> Result<Lockfile, String> {
     let mut seen_section = false;
     let mut seen_version = false;
     let mut seen_pkg_keys: [bool; 4] = [false; 4];
+    let mut seen_pkgs: std::collections::HashSet<(String, String)> =
+        std::collections::HashSet::new();
 
     for raw_line in content.lines() {
         let line = raw_line.trim();
         if line.is_empty() || line.starts_with('#') {
             continue;
         }
-        if line == "[[package]]" || line == "[package]" {
+        let header = line.split('#').next().unwrap_or("").trim();
+        if header == "[[package]]" || header == "[package]" {
             seen_section = true;
             if let Some(entry) = current.take() {
                 if entry.name.is_empty() || entry.version.is_empty() {
@@ -206,6 +209,12 @@ pub fn parse_lockfile(content: &str) -> Result<Lockfile, String> {
                         "[[package]] entry in Izel.lock requires non-empty name and version"
                             .to_string(),
                     );
+                }
+                if !seen_pkgs.insert((entry.name.clone(), entry.version.clone())) {
+                    return Err(format!(
+                        "duplicate [[package]] entry '{}@{}' in Izel.lock",
+                        entry.name, entry.version
+                    ));
                 }
                 packages.push(entry);
             }
@@ -281,6 +290,12 @@ pub fn parse_lockfile(content: &str) -> Result<Lockfile, String> {
             return Err(
                 "[[package]] entry in Izel.lock requires non-empty name and version".to_string(),
             );
+        }
+        if !seen_pkgs.insert((entry.name.clone(), entry.version.clone())) {
+            return Err(format!(
+                "duplicate [[package]] entry '{}@{}' in Izel.lock",
+                entry.name, entry.version
+            ));
         }
         packages.push(entry);
     }
@@ -1948,5 +1963,63 @@ izel_http = { git = "https://github.com/VoxDroid/izel-http.git", tag = "v0.2.0" 
         let missing_ver =
             "version = 2\n[[package]]\nname = \"a\"\n[[package]]\nname = \"b\"\nversion = \"1.0.0\"\n";
         assert!(parse_lockfile(missing_ver).is_err());
+    }
+
+    #[test]
+    fn test_v0600_lockfile_comments_and_dup_packages() {
+        // Trailing # comment on [[package]] header is accepted.
+        let with_comment = r#"version = 1
+[[package]] # dep
+name = "a"
+version = "1.0.0"
+"#;
+        let lf = super::parse_lockfile(with_comment).unwrap();
+        assert_eq!(lf.packages.len(), 1);
+
+        // Duplicate [[package]] entry rejected at EOF flush.
+        let dup_eof = r#"version = 1
+[[package]]
+name = "a"
+version = "1.0.0"
+[[package]]
+name = "a"
+version = "1.0.0"
+"#;
+        assert!(super::parse_lockfile(dup_eof).is_err());
+
+        // Duplicate [[package]] entry rejected at mid-file flush.
+        let dup_mid = r#"version = 1
+[[package]]
+name = "a"
+version = "1.0.0"
+[[package]]
+name = "a"
+version = "1.0.0"
+[[package]]
+name = "b"
+version = "1.0.0"
+"#;
+        assert!(super::parse_lockfile(dup_mid).is_err());
+        // Two packages with the same name and different versions pass parse_lockfile
+        // but must be rejected by verify_project_lockfile_content's duplicate-name check.
+        let dup_name_content = r#"version = 2
+[[package]]
+name = "dup"
+version = "1.0.0"
+[[package]]
+name = "dup"
+version = "2.0.0"
+"#;
+        let tmp =
+            std::env::temp_dir().join(format!("izel_v0600_dup_name_lock_{}", std::process::id()));
+        let _ = std::fs::create_dir_all(&tmp);
+        let manifest =
+            crate::manifest::parse_manifest("[package]\nname = \"app\"\nversion = \"0.1.0\"\n")
+                .unwrap();
+        let err =
+            super::verify_project_lockfile_content(&tmp, &manifest, dup_name_content, None, false)
+                .unwrap_err();
+        assert!(err.contains("duplicate"));
+        let _ = std::fs::remove_dir_all(&tmp);
     }
 }

@@ -1333,6 +1333,16 @@ impl<'a> Lowerer<'a> {
                     SyntaxElement::Token(t) => t,
                     _ => return ast::Expr::Literal(ast::Literal::Nil),
                 };
+                if op_tok.kind == TokenKind::As {
+                    let ty = match parts[2] {
+                        SyntaxElement::Node(n) => self.lower_type(n),
+                        SyntaxElement::Token(t) => ast::Type::Prim(
+                            self.source[t.span.lo.0 as usize..t.span.hi.0 as usize].to_string(),
+                        ),
+                    };
+                    return ast::Expr::Cast(Box::new(lhs), ty);
+                }
+
                 let rhs = self.lower_element(parts[2]);
 
                 match op_tok.kind {
@@ -2583,6 +2593,9 @@ impl<'a> Lowerer<'a> {
                     .map(|ctx| Box::new(self.substitute_expr(ctx, subst))),
             },
             ast::Expr::Tide(inner) => ast::Expr::Tide(Box::new(self.substitute_expr(inner, subst))),
+            ast::Expr::Cast(inner, ty) => {
+                ast::Expr::Cast(Box::new(self.substitute_expr(inner, subst)), ty.clone())
+            }
             _ => expr.clone(),
         }
     }
@@ -6931,5 +6944,80 @@ weave W Extra {}";
                 ]
             )
         );
+    }
+
+    #[test]
+    fn test_v0600_cast_lowering_and_substitute() {
+        use izel_lexer::Token;
+        use izel_span::{BytePos, SourceId};
+        let sp = |a: u32, b: u32| Span::new(BytePos(a), BytePos(b), SourceId(0));
+
+        let src = "forge f(x: i32) -> i64 { give x as i64 }";
+        let mut lexer = izel_lexer::Lexer::new(src, SourceId(0));
+        let mut tokens = Vec::new();
+        loop {
+            let t = lexer.next_token();
+            let eof = t.kind == TokenKind::Eof;
+            tokens.push(t);
+            if eof {
+                break;
+            }
+        }
+        let mut parser = izel_parser::Parser::new(tokens, src.to_string());
+        let cst = parser.parse_source_file();
+        let module = Lowerer::new(src).lower_module(&cst);
+        let ast::Item::Forge(f) = &module.items[0] else {
+            panic!("expected forge");
+        };
+        let body = f.body.as_ref().expect("forge body");
+        let has_cast = body.stmts.iter().any(|s| {
+            matches!(
+                s,
+                ast::Stmt::Expr(ast::Expr::Return(inner))
+                    if matches!(inner.as_ref(), ast::Expr::Cast(_, ast::Type::Prim(t)) if t == "i64")
+            )
+        });
+        assert!(has_cast, "expected ast::Expr::Cast in lowered body");
+
+        // Synthetic BinaryExpr with Token RHS after `as` hits Token arm.
+        let lowerer = Lowerer::new("1 as x");
+        let fake_cast = SyntaxNode::new(
+            NodeKind::BinaryExpr,
+            vec![
+                SyntaxElement::Token(Token {
+                    kind: TokenKind::Int {
+                        base: izel_lexer::Base::Decimal,
+                        empty_int: false,
+                    },
+                    span: sp(0, 1),
+                }),
+                SyntaxElement::Token(Token {
+                    kind: TokenKind::As,
+                    span: sp(2, 4),
+                }),
+                SyntaxElement::Token(Token {
+                    kind: TokenKind::Ident,
+                    span: sp(5, 6),
+                }),
+            ],
+        );
+        assert!(matches!(
+            lowerer.lower_expr(&fake_cast),
+            ast::Expr::Cast(_, ast::Type::Prim(t)) if t == "x"
+        ));
+
+        // Exercise substitute_expr on ast::Expr::Cast
+        let cast_expr = ast::Expr::Cast(
+            Box::new(ast::Expr::Ident("x".to_string(), Span::dummy())),
+            ast::Type::Prim("i64".to_string()),
+        );
+        let mut subst = std::collections::HashMap::new();
+        subst.insert("x".to_string(), ast::Expr::Literal(ast::Literal::Int(42)));
+        let substituted = lowerer.substitute_expr(&cast_expr, &subst);
+        assert!(matches!(
+            substituted,
+            ast::Expr::Cast(inner, ast::Type::Prim(t))
+                if matches!(*inner, ast::Expr::Literal(ast::Literal::Int(42))) && t == "i64"
+        ));
     }
 }

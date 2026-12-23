@@ -495,3 +495,26 @@ fn index_and_slice_alpha_eq_are_checked() {
     assert!(s1.alpha_eq(&s2));
     assert!(!s1.alpha_eq(&s3));
 }
+
+#[test]
+fn test_v0600_cast_alpha_eq() {
+    let c1 = ast::Expr::Cast(
+        Box::new(ast::Expr::Literal(ast::Literal::Int(1))),
+        ast::Type::Prim("i64".to_string()),
+    );
+    let c2 = ast::Expr::Cast(
+        Box::new(ast::Expr::Literal(ast::Literal::Int(1))),
+        ast::Type::Prim("i64".to_string()),
+    );
+    let c3 = ast::Expr::Cast(
+        Box::new(ast::Expr::Literal(ast::Literal::Int(1))),
+        ast::Type::Prim("i32".to_string()),
+    );
+    let c4 = ast::Expr::Cast(
+        Box::new(ast::Expr::Literal(ast::Literal::Int(2))),
+        ast::Type::Prim("i64".to_string()),
+    );
+    assert!(c1.alpha_eq(&c2));
+    assert!(!c1.alpha_eq(&c3));
+    assert!(!c1.alpha_eq(&c4));
+}

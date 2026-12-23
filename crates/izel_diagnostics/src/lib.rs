@@ -260,6 +260,12 @@ pub const DIAGNOSTIC_CATALOG: &[DiagnosticCode] = &[
         category: DiagnosticCategory::Lint,
         explanation: "A `forge` declares an effect in its `!effect` clause that is not exercised by any operation in its body.",
     },
+    DiagnosticCode {
+        code: "E-REQ-0",
+        title: "Contract precondition (@requires) violation",
+        category: DiagnosticCategory::TypeChecker,
+        explanation: "A call site or proof obligation failed a statically checked `@requires` contract precondition under `--check-contracts`.",
+    },
 ];
 
 /// Look up a diagnostic code entry by its stable identifier (e.g. `"E0301"`, `"W0009"`).
@@ -277,7 +283,10 @@ pub fn resolved_code(diag: &Diagnostic) -> &str {
 
 pub fn infer_error_code(msg: &str) -> &'static str {
     let lower = msg.to_ascii_lowercase();
-    if lower.contains("zone") && (lower.contains("escap") || lower.contains("converge")) {
+    let has_zone_word = lower
+        .split(|c: char| !c.is_ascii_alphanumeric())
+        .any(|w| w == "zone");
+    if has_zone_word && (lower.contains("escap") || lower.contains("converge")) {
         "E0404"
     } else if lower.contains("moved") || lower.contains("use after move") {
         "E0401"
@@ -714,6 +723,15 @@ mod v029_coverage_tests {
         );
         assert_eq!(
             infer_error_code("moved value fails to converge in zone"),
+            "E0404"
+        );
+    }
+
+    #[test]
+    fn test_v0600_ereq0_catalog_and_whole_word_zone() {
+        assert!(lookup_code("E-REQ-0").is_some());
+        assert_ne!(
+            infer_error_code("invalid timezone escape sequence"),
             "E0404"
         );
     }

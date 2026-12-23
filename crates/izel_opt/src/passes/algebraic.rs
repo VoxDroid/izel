@@ -52,7 +52,7 @@ impl AlgebraicSimplifyPass {
         };
         let matches_dst_width = |op: &Operand| -> bool {
             match op {
-                Operand::Constant(_) => true,
+                Operand::Constant(Constant::Int(_)) => true,
                 _ => Self::operand_int_info(op, locals)
                     .map(|(w, _)| w == width)
                     .unwrap_or(false),

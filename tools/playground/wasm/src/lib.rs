@@ -750,7 +750,10 @@ impl Evaluator {
                     Ok(ControlFlow::Value(Value::Str(joined)))
                 }
             }
-            Expr::Cascade { expr, .. } | Expr::Tide(expr) | Expr::Raw(expr) => self.eval_expr(expr),
+            Expr::Cascade { expr, .. }
+            | Expr::Tide(expr)
+            | Expr::Raw(expr)
+            | Expr::Cast(expr, _) => self.eval_expr(expr),
             Expr::Seek {
                 body,
                 catch_var,

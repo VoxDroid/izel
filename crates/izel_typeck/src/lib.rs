@@ -2387,6 +2387,10 @@ impl TypeChecker {
                 }
                 self.infer_expr(inner)
             }
+            ast::Expr::Cast(inner, ty) => {
+                let _ = self.infer_expr(inner);
+                self.lower_ast_type(ty)
+            }
             ast::Expr::Unary(op, inner) => {
                 let it = self.infer_expr(inner);
                 match op {
@@ -10174,5 +10178,15 @@ forge main() -> i32 {
         assert_eq!(tc.infer_expr(&err_cascade), Type::Error);
         // Only the unresolved path diagnostic should be added, not a duplicate cascade error
         assert_eq!(tc.diagnostics.len(), err_count_before + 1);
+    }
+
+    #[test]
+    fn test_v0600_typeck_cast_expr() {
+        let mut tc = TypeChecker::new();
+        let cast_ty = tc.infer_expr(&ast::Expr::Cast(
+            Box::new(ast::Expr::Literal(ast::Literal::Int(7))),
+            ast::Type::Prim("i64".to_string()),
+        ));
+        assert_eq!(cast_ty, Type::Prim(PrimType::I64));
     }
 }

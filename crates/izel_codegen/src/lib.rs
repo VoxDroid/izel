@@ -836,11 +836,19 @@ thread_local! {
     static RT_SHAPES: RefCell<Vec<Vec<i64>>> = const { RefCell::new(Vec::new()) };
 }
 
+fn vec_new_from_len(vecs: &mut Vec<Vec<i32>>, current_len: usize) -> i32 {
+    let Some(handle) = next_rt_handle(current_len) else {
+        return -1;
+    };
+    vecs.push(Vec::new());
+    handle
+}
+
 pub extern "C" fn izel_rt_vec_new() -> i32 {
     RT_VECS.with(|vecs| {
         let mut vecs = vecs.borrow_mut();
-        vecs.push(Vec::new());
-        i32::try_from(vecs.len()).unwrap_or(i32::MAX)
+        let len = vecs.len();
+        vec_new_from_len(&mut vecs, len)
     })
 }
 
@@ -981,16 +989,23 @@ pub extern "C" fn izel_runtime_abi_version() -> u32 {
     1
 }
 
+fn shape_alloc_from_len(shapes: &mut Vec<Vec<i64>>, count: usize, current_len: usize) -> i32 {
+    let Some(handle) = next_rt_handle(current_len) else {
+        return 0;
+    };
+    shapes.push(vec![0; count]);
+    handle
+}
+
 pub extern "C" fn izel_rt_shape_alloc(field_count: i32) -> i32 {
     let count = usize::try_from(field_count).unwrap_or(0);
     if count > 65_536 {
         return 0;
     }
-    let fields = vec![0; count];
     RT_SHAPES.with(|shapes| {
         let mut shapes = shapes.borrow_mut();
-        shapes.push(fields);
-        i32::try_from(shapes.len()).unwrap_or(0)
+        let len = shapes.len();
+        shape_alloc_from_len(&mut shapes, count, len)
     })
 }
 
@@ -1080,18 +1095,21 @@ pub unsafe extern "C" fn izel_rt_zone_exit(_name: *const c_char) {
     });
 }
 
+fn tide_spawn_checked(s: &mut ZoneScheduler, task_id: i32) -> i32 {
+    let Some(handle) = s.next_handle.checked_add(1) else {
+        return -1;
+    };
+    s.next_handle = handle;
+    if let Some(frame) = s.frames.last_mut() {
+        frame.pending_tasks.push_back(task_id);
+    } else {
+        s.root_tasks.push_back(task_id);
+    }
+    handle
+}
+
 pub extern "C" fn izel_rt_tide_spawn(task_id: i32) -> i32 {
-    RT_ZONE_SCHEDULER.with(|sched| {
-        let mut s = sched.borrow_mut();
-        s.next_handle = s.next_handle.saturating_add(1);
-        let handle = s.next_handle;
-        if let Some(frame) = s.frames.last_mut() {
-            frame.pending_tasks.push_back(task_id);
-        } else {
-            s.root_tasks.push_back(task_id);
-        }
-        handle
-    })
+    RT_ZONE_SCHEDULER.with(|sched| tide_spawn_checked(&mut sched.borrow_mut(), task_id))
 }
 
 pub extern "C" fn izel_rt_tide_yield() -> i32 {
@@ -1129,7 +1147,7 @@ pub extern "C" fn izel_rt_tide_join_all() -> i32 {
 }
 
 pub extern "C" fn izel_rt_zone_depth() -> i32 {
-    RT_ZONE_SCHEDULER.with(|sched| sched.borrow().frames.len() as i32)
+    RT_ZONE_SCHEDULER.with(|sched| i32::try_from(sched.borrow().frames.len()).unwrap_or(i32::MAX))
 }
 
 pub extern "C" fn izel_rt_iter_next(_iter_ptr: *mut c_void) -> i32 {
@@ -15583,5 +15601,32 @@ mod tests {
         assert_eq!(maps.len(), 1);
         assert_eq!(super::map_new_from_len(&mut maps, i32::MAX as usize), -1);
         assert_eq!(maps.len(), 1);
+    }
+
+    #[test]
+    fn test_v0600_rt_handle_overflow_guards() {
+        let mut vecs = Vec::new();
+        assert_eq!(super::vec_new_from_len(&mut vecs, 0), 1);
+        assert_eq!(vecs.len(), 1);
+        assert_eq!(super::vec_new_from_len(&mut vecs, i32::MAX as usize), -1);
+        assert_eq!(vecs.len(), 1);
+
+        let mut shapes = Vec::new();
+        assert_eq!(super::shape_alloc_from_len(&mut shapes, 2, 0), 1);
+        assert_eq!(shapes.len(), 1);
+        assert_eq!(
+            super::shape_alloc_from_len(&mut shapes, 2, i32::MAX as usize),
+            0
+        );
+        assert_eq!(shapes.len(), 1);
+
+        let mut sched = super::ZoneScheduler {
+            frames: Vec::new(),
+            root_tasks: std::collections::VecDeque::new(),
+            root_completed: 0,
+            next_handle: i32::MAX,
+        };
+        assert_eq!(super::tide_spawn_checked(&mut sched, 7), -1);
+        assert!(sched.root_tasks.is_empty());
     }
 }

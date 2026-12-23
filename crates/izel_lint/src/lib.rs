@@ -175,7 +175,8 @@ fn collect_expr_idents(expr: &ast::Expr, out: &mut HashSet<String>) {
         ast::Expr::Unary(_, inner)
         | ast::Expr::Return(inner)
         | ast::Expr::Raw(inner)
-        | ast::Expr::Tide(inner) => {
+        | ast::Expr::Tide(inner)
+        | ast::Expr::Cast(inner, _) => {
             collect_expr_idents(inner, out);
         }
         ast::Expr::Call(callee, args) => {
@@ -326,7 +327,10 @@ fn collect_block_calls(
                 visit_expr(l, calls, has_zone, has_raw);
                 visit_expr(r, calls, has_zone, has_raw);
             }
-            ast::Expr::Unary(_, e) | ast::Expr::Return(e) | ast::Expr::Tide(e) => {
+            ast::Expr::Unary(_, e)
+            | ast::Expr::Return(e)
+            | ast::Expr::Tide(e)
+            | ast::Expr::Cast(e, _) => {
                 visit_expr(e, calls, has_zone, has_raw);
             }
             ast::Expr::Index(base, index) => {
@@ -625,7 +629,52 @@ fn walk_expr_children(
                 walk_expr_children(&arm.body, on_stmt, on_expr);
             }
         }
-        _ => {}
+        ast::Expr::Binary(_, lhs, rhs) | ast::Expr::Index(lhs, rhs) => {
+            walk_expr_children(lhs, on_stmt, on_expr);
+            walk_expr_children(rhs, on_stmt, on_expr);
+        }
+        ast::Expr::Unary(_, inner)
+        | ast::Expr::Member(inner, _, _)
+        | ast::Expr::Raw(inner)
+        | ast::Expr::Return(inner)
+        | ast::Expr::Tide(inner)
+        | ast::Expr::Cast(inner, _) => {
+            walk_expr_children(inner, on_stmt, on_expr);
+        }
+        ast::Expr::Call(callee, args) => {
+            walk_expr_children(callee, on_stmt, on_expr);
+            for arg in args {
+                walk_expr_children(&arg.value, on_stmt, on_expr);
+            }
+        }
+        ast::Expr::Bind { body, .. } => {
+            walk_expr_children(body, on_stmt, on_expr);
+        }
+        ast::Expr::StructLiteral { fields, .. } => {
+            for (_, val) in fields {
+                walk_expr_children(val, on_stmt, on_expr);
+            }
+        }
+        ast::Expr::Cascade { expr, context } => {
+            walk_expr_children(expr, on_stmt, on_expr);
+            if let Some(ctx) = context {
+                walk_expr_children(ctx, on_stmt, on_expr);
+            }
+        }
+        ast::Expr::Seek {
+            body, catch_body, ..
+        } => {
+            walk_block_stmts_and_exprs(body, on_stmt, on_expr);
+            if let Some(cb) = catch_body {
+                walk_block_stmts_and_exprs(cb, on_stmt, on_expr);
+            }
+        }
+        ast::Expr::Literal(_)
+        | ast::Expr::Ident(_, _)
+        | ast::Expr::Path(_, _)
+        | ast::Expr::Next
+        | ast::Expr::Break
+        | ast::Expr::WitnessNew(_) => {}
     }
 }
 
@@ -2459,7 +2508,115 @@ forge main() {
             .iter()
             .filter(|d| d.code.as_deref() == Some("W0006"))
             .count();
-        assert!(w5 >= 4, "expected nested empty zones, got {w5}");
-        assert!(w6 >= 3, "expected nested self assigns, got {w6}");
+        assert!(w5 == 6, "expected nested empty zones, got {w5}");
+        assert!(w6 == 3, "expected nested self assigns, got {w6}");
+    }
+
+    #[test]
+    fn test_v0600_walk_expr_children_full_coverage() {
+        let empty_zone = |name: &str| ast::Expr::Zone {
+            name: name.to_string(),
+            body: ast::Block {
+                stmts: vec![],
+                expr: None,
+                span: Span::dummy(),
+            },
+        };
+        let mut exprs = vec![
+            ast::Expr::Binary(
+                ast::BinaryOp::Add,
+                Box::new(empty_zone("b1")),
+                Box::new(empty_zone("b2")),
+            ),
+            ast::Expr::Index(Box::new(empty_zone("i1")), Box::new(empty_zone("i2"))),
+            ast::Expr::Unary(ast::UnaryOp::Neg, Box::new(empty_zone("u1"))),
+            ast::Expr::Member(Box::new(empty_zone("m1")), "f".to_string(), Span::dummy()),
+            ast::Expr::Raw(Box::new(empty_zone("r1"))),
+            ast::Expr::Return(Box::new(empty_zone("ret1"))),
+            ast::Expr::Tide(Box::new(empty_zone("t1"))),
+            ast::Expr::Cast(
+                Box::new(empty_zone("c1")),
+                ast::Type::Prim("i64".to_string()),
+            ),
+            ast::Expr::Call(
+                Box::new(empty_zone("cal")),
+                vec![ast::Arg {
+                    label: None,
+                    value: empty_zone("arg1"),
+                    span: Span::dummy(),
+                }],
+            ),
+            ast::Expr::Bind {
+                params: vec!["x".to_string()],
+                body: Box::new(empty_zone("bind1")),
+            },
+            ast::Expr::StructLiteral {
+                path: ast::Type::Prim("S".to_string()),
+                fields: vec![("f".to_string(), empty_zone("sf1"))],
+            },
+            ast::Expr::Cascade {
+                expr: Box::new(empty_zone("cas1")),
+                context: Some(Box::new(empty_zone("cas2"))),
+            },
+            ast::Expr::Cascade {
+                expr: Box::new(empty_zone("cas3")),
+                context: None,
+            },
+            ast::Expr::Seek {
+                body: ast::Block {
+                    stmts: vec![],
+                    expr: Some(Box::new(empty_zone("sk1"))),
+                    span: Span::dummy(),
+                },
+                catch_var: Some("e".to_string()),
+                catch_body: Some(ast::Block {
+                    stmts: vec![],
+                    expr: Some(Box::new(empty_zone("sk2"))),
+                    span: Span::dummy(),
+                }),
+            },
+            ast::Expr::Seek {
+                body: ast::Block {
+                    stmts: vec![],
+                    expr: None,
+                    span: Span::dummy(),
+                },
+                catch_var: None,
+                catch_body: None,
+            },
+            ast::Expr::Literal(ast::Literal::Int(1)),
+            ast::Expr::Ident("x".to_string(), Span::dummy()),
+            ast::Expr::Path(vec!["a".to_string()], vec![]),
+            ast::Expr::Next,
+            ast::Expr::Break,
+            ast::Expr::WitnessNew(Box::new(ast::GenericArg::Type(ast::Type::Prim(
+                "i64".to_string(),
+            )))),
+        ];
+        let block = ast::Block {
+            stmts: exprs.drain(..).map(ast::Stmt::Expr).collect(),
+            expr: None,
+            span: Span::dummy(),
+        };
+        let mut ctx = LintContext::new();
+        super::EmptyZoneLint::check_block(&block, &mut ctx);
+        assert_eq!(ctx.diagnostics.len(), 19);
+
+        // Also cover Expr::Cast in all default lint walkers.
+        let src = "forge f(x: i32) -> i64 { give x as i64 }";
+        let mut lexer = izel_lexer::Lexer::new(src, izel_span::SourceId(0));
+        let mut tokens = Vec::new();
+        loop {
+            let t = lexer.next_token();
+            let eof = t.kind == izel_lexer::TokenKind::Eof;
+            tokens.push(t);
+            if eof {
+                break;
+            }
+        }
+        let mut parser = izel_parser::Parser::new(tokens, src.to_string());
+        let cst = parser.parse_source_file();
+        let module = izel_ast_lower::Lowerer::new(src).lower_module(&cst);
+        let _ = default_lint_manager().run(&module);
     }
 }
