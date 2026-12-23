@@ -290,7 +290,10 @@ pub fn infer_error_code(msg: &str) -> &'static str {
         "E0404"
     } else if lower.contains("moved") || lower.contains("use after move") {
         "E0401"
-    } else if lower.contains("borrow") || lower.contains("aliased") {
+    } else if lower.contains("borrow")
+        || lower.contains("aliased")
+        || lower.contains("return reference to local")
+    {
         "E0402"
     } else if lower.contains("immutable") {
         "E0403"
@@ -733,6 +736,14 @@ mod v029_coverage_tests {
         assert_ne!(
             infer_error_code("invalid timezone escape sequence"),
             "E0404"
+        );
+    }
+
+    #[test]
+    fn test_v0620_return_local_ref_inferred_as_e0402() {
+        assert_eq!(
+            infer_error_code("Cannot return reference to local variable: x"),
+            "E0402"
         );
     }
 }

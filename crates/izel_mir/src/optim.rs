@@ -1542,7 +1542,7 @@ impl Tco {
             for (idx, tmp) in tmps.into_iter().enumerate() {
                 body.blocks[bid].instructions.push(Instruction::Assign(
                     Local(idx),
-                    Rvalue::Use(Operand::Copy(tmp)),
+                    Rvalue::Use(Operand::Move(tmp)),
                 ));
             }
             let loop_target = if body.blocks[entry].instructions.is_empty() {

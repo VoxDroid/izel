@@ -254,12 +254,14 @@ fn manifest(input: &mut &str) -> ModalResult<Manifest> {
 
         // Is it an array-of-tables header like [[bin]]?
         if input.starts_with("[[") {
-            let section: &str = delimited("[[", take_till(1.., ']'), "]]").parse_next(input)?;
+            let section: &str = delimited("[[", take_till(1.., ']'), "]]")
+                .parse_next(input)?
+                .trim();
             let end = input.find(['\n', '\r']).unwrap_or(input.len());
             let rest = &input[..end];
             *input = &input[end..];
             let rest_trimmed = rest.trim();
-            if !rest_trimmed.is_empty() && !rest_trimmed.starts_with('#') {
+            if section.is_empty() || (!rest_trimmed.is_empty() && !rest_trimmed.starts_with('#')) {
                 return Err(winnow::error::ErrMode::Backtrack(
                     winnow::error::ContextError::new(),
                 ));
@@ -692,5 +694,27 @@ version = "1.0.0"
 [package]
 "#;
         assert!(super::parse_manifest(dup_sec).is_err());
+    }
+
+    #[test]
+    fn test_v0620_manifest_trimmed_and_empty_array_table_header() {
+        let trimmed = r#"[package]
+name = "a"
+version = "1.0.0"
+
+[[ bin ]]
+name = "cli"
+path = "src/main.iz"
+"#;
+        assert!(super::parse_manifest(trimmed).is_ok());
+
+        let empty_hdr = r#"[package]
+name = "a"
+version = "1.0.0"
+
+[[   ]]
+name = "bad"
+"#;
+        assert!(super::parse_manifest(empty_hdr).is_err());
     }
 }

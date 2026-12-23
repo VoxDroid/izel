@@ -1,6 +1,6 @@
 {
   "name": "tree-sitter-izel",
-  "version": "0.61.0",
+  "version": "0.62.0",
   "description": "Tree-sitter grammar for the Izel language",
   "main": "grammar.js",
   "license": "MIT",

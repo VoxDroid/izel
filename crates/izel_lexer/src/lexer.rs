@@ -375,12 +375,19 @@ impl<'a> Lexer<'a> {
     }
     fn lex_interpolated_string(&mut self) -> TokenKind {
         let mut terminated = false;
+        let mut brace_depth: usize = 0;
         while let Some(c) = self.cursor.bump() {
             if c == '`' {
-                terminated = true;
-                break;
-            }
-            if c == '\\' {
+                if brace_depth == 0 {
+                    terminated = true;
+                    break;
+                }
+                let _ = self.lex_interpolated_string();
+            } else if c == '{' {
+                brace_depth += 1;
+            } else if c == '}' {
+                brace_depth = brace_depth.saturating_sub(1);
+            } else if c == '\\' {
                 crate::string_reader::eat_escape(&mut self.cursor);
             }
         }
@@ -538,5 +545,14 @@ mod v0302_lexer_tests {
         let mut c = Cursor::new("abc");
         c.eat_while(|_| true);
         assert!(c.is_eof());
+    }
+
+    #[test]
+    fn test_v0620_interpolated_string_nested_backtick() {
+        let src = "`outer {`inner`}`";
+        let mut lexer = Lexer::new(src, SourceId(0));
+        let tok = lexer.next_token();
+        assert_eq!(tok.kind, TokenKind::InterpolatedStr { terminated: true });
+        assert_eq!(tok.span.hi.0 as usize, src.len());
     }
 }

@@ -13,7 +13,7 @@ env:
   CARGO_TERM_COLOR: always
   FORCE_JAVASCRIPT_ACTIONS_TO_NODE24: true
   LLVM_SYS_170_PREFIX: /usr/lib/llvm-17
-  IZEL_MIN_COVERAGE: 99.9
+  IZEL_MIN_COVERAGE: 100
 
 jobs:
   lint-and-test:
@@ -44,6 +44,9 @@ jobs:
 
       - name: Workspace tests
         run: cargo test --workspace
+
+      - name: WASM playground check
+        run: cargo check --manifest-path tools/playground/wasm/Cargo.toml
 
       - name: VS Code extension tests
         run: node tools/grammar/vscode-izel/test/extension.test.js

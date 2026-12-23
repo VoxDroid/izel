@@ -2433,11 +2433,14 @@ impl TypeChecker {
                 let src_pruned = self.prune(&src_ty);
                 let dst_pruned = self.prune(&dst_ty);
                 if !Self::is_valid_cast(&src_pruned, &dst_pruned) {
-                    self.diagnostics
-                        .push(izel_diagnostics::Diagnostic::error().with_message(format!(
-                            "Cannot cast value of type '{:?}' to '{:?}'",
-                            src_pruned, dst_pruned
-                        )));
+                    self.diagnostics.push(
+                        izel_diagnostics::Diagnostic::error()
+                            .with_code("E0301")
+                            .with_message(format!(
+                                "Cannot cast value of type '{:?}' to '{:?}'",
+                                src_pruned, dst_pruned
+                            )),
+                    );
                 }
                 dst_ty
             }

@@ -1572,8 +1572,8 @@ impl<'ctx, 'a> MirCodegen<'ctx, 'a> {
         Ok(())
     }
 
-    fn is_unsigned_operand(op: &Operand, body: &MirBody) -> bool {
-        matches!(op, Operand::Copy(loc) | Operand::Move(loc) if matches!(
+    fn is_unsigned_local(loc: Local, body: &MirBody) -> bool {
+        matches!(
             body.locals.get(loc.0).map(|ld| &ld.ty),
             Some(Type::Prim(
                 PrimType::U8
@@ -1583,7 +1583,11 @@ impl<'ctx, 'a> MirCodegen<'ctx, 'a> {
                     | PrimType::U128
                     | PrimType::Bool
             ))
-        ))
+        )
+    }
+
+    fn is_unsigned_operand(op: &Operand, body: &MirBody) -> bool {
+        matches!(op, Operand::Copy(loc) | Operand::Move(loc) if Self::is_unsigned_local(*loc, body))
     }
 
     fn is_unsigned_rvalue(rv: &Rvalue, body: &MirBody) -> bool {
@@ -1644,6 +1648,60 @@ impl<'ctx, 'a> MirCodegen<'ctx, 'a> {
                                 .into()
                         };
                     }
+                } else if let (
+                    BasicValueEnum::IntValue(iv),
+                    inkwell::types::BasicTypeEnum::FloatType(ft),
+                ) = (val, dest_ty)
+                {
+                    val = if iv.get_type().get_bit_width() == 1
+                        || Self::is_unsigned_rvalue(rvalue, body)
+                    {
+                        self.builder
+                            .build_unsigned_int_to_float(iv, ft, "assign_uitofp")
+                            .expect("LLVM IR builder")
+                            .into()
+                    } else {
+                        self.builder
+                            .build_signed_int_to_float(iv, ft, "assign_sitofp")
+                            .expect("LLVM IR builder")
+                            .into()
+                    };
+                } else if let (
+                    BasicValueEnum::FloatValue(fv),
+                    inkwell::types::BasicTypeEnum::IntType(it),
+                ) = (val, dest_ty)
+                {
+                    val = if Self::is_unsigned_local(*local, body) {
+                        self.builder
+                            .build_float_to_unsigned_int(fv, it, "assign_fptoui")
+                            .expect("LLVM IR builder")
+                            .into()
+                    } else {
+                        self.builder
+                            .build_float_to_signed_int(fv, it, "assign_fptosi")
+                            .expect("LLVM IR builder")
+                            .into()
+                    };
+                } else if let (
+                    BasicValueEnum::PointerValue(pv),
+                    inkwell::types::BasicTypeEnum::IntType(it),
+                ) = (val, dest_ty)
+                {
+                    val = self
+                        .builder
+                        .build_ptr_to_int(pv, it, "assign_ptrtoint")
+                        .expect("LLVM IR builder")
+                        .into();
+                } else if let (
+                    BasicValueEnum::IntValue(iv),
+                    inkwell::types::BasicTypeEnum::PointerType(pt),
+                ) = (val, dest_ty)
+                {
+                    val = self
+                        .builder
+                        .build_int_to_ptr(iv, pt, "assign_inttoptr")
+                        .expect("LLVM IR builder")
+                        .into();
                 }
                 let ptr = self.locals[local];
                 self.builder.build_store(ptr, val).expect("LLVM IR builder");
@@ -2420,6 +2478,10 @@ impl<'ctx, 'a> MirCodegen<'ctx, 'a> {
                 } else {
                     lf
                 }
+            } else if !lhs.is_int_value() {
+                return Err(anyhow!(
+                    "unsupported non-numeric operand in float binary op"
+                ));
             } else if is_unsigned {
                 self.builder
                     .build_unsigned_int_to_float(lhs.into_int_value(), target_ft, "lhs_uitofp")
@@ -2438,6 +2500,10 @@ impl<'ctx, 'a> MirCodegen<'ctx, 'a> {
                 } else {
                     rf
                 }
+            } else if !rhs.is_int_value() {
+                return Err(anyhow!(
+                    "unsupported non-numeric operand in float binary op"
+                ));
             } else if is_unsigned {
                 self.builder
                     .build_unsigned_int_to_float(rhs.into_int_value(), target_ft, "rhs_uitofp")
@@ -15628,5 +15694,145 @@ mod tests {
         };
         assert_eq!(super::tide_spawn_checked(&mut sched, 7), -1);
         assert!(sched.root_tasks.is_empty());
+    }
+
+    #[test]
+    fn test_v0620_codegen_cast_assign_and_float_binary_guard() {
+        use inkwell::context::Context;
+        use izel_mir::{
+            BinOp, Constant, Instruction, Local, LocalData, MirBody, Operand, Rvalue, Terminator,
+        };
+        use izel_typeck::type_system::{Lifetime, PrimType, Type};
+
+        let ctx = Context::create();
+        let module = ctx.create_module("v0620_cast_assign");
+        let builder = ctx.create_builder();
+        let mut mir_cg = MirCodegen::new(&ctx, &module, &builder);
+
+        let fn_ty = ctx.i64_type().fn_type(&[], false);
+        let f_casts = module.add_function("v0620_casts", fn_ty, None);
+
+        let mut body = MirBody::new();
+        body.locals.push(LocalData {
+            name: "s_i64".to_string(),
+            ty: Type::Prim(PrimType::I64),
+        });
+        body.locals.push(LocalData {
+            name: "u_u64".to_string(),
+            ty: Type::Prim(PrimType::U64),
+        });
+        body.locals.push(LocalData {
+            name: "f_dst1".to_string(),
+            ty: Type::Prim(PrimType::F64),
+        });
+        body.locals.push(LocalData {
+            name: "f_dst2".to_string(),
+            ty: Type::Prim(PrimType::F64),
+        });
+        body.locals.push(LocalData {
+            name: "i_dst".to_string(),
+            ty: Type::Prim(PrimType::I64),
+        });
+        body.locals.push(LocalData {
+            name: "u_dst".to_string(),
+            ty: Type::Prim(PrimType::U64),
+        });
+        body.locals.push(LocalData {
+            name: "p_src".to_string(),
+            ty: Type::Pointer(Box::new(Type::Prim(PrimType::I64)), false, Lifetime::Static),
+        });
+        body.locals.push(LocalData {
+            name: "p_addr".to_string(),
+            ty: Type::Prim(PrimType::I64),
+        });
+        body.locals.push(LocalData {
+            name: "p_dst".to_string(),
+            ty: Type::Pointer(Box::new(Type::Prim(PrimType::I64)), false, Lifetime::Static),
+        });
+        body.locals.push(LocalData {
+            name: "b_flag".to_string(),
+            ty: Type::Prim(PrimType::Bool),
+        });
+        body.locals.push(LocalData {
+            name: "f_from_bool".to_string(),
+            ty: Type::Prim(PrimType::F64),
+        });
+
+        body.blocks[body.entry].instructions = vec![
+            Instruction::Assign(Local(0), Rvalue::Use(Operand::Constant(Constant::Int(-7)))),
+            Instruction::Assign(Local(1), Rvalue::Use(Operand::Constant(Constant::Int(9)))),
+            Instruction::Assign(Local(2), Rvalue::Use(Operand::Copy(Local(0)))),
+            Instruction::Assign(Local(3), Rvalue::Use(Operand::Copy(Local(1)))),
+            Instruction::Assign(Local(4), Rvalue::Use(Operand::Copy(Local(2)))),
+            Instruction::Assign(Local(5), Rvalue::Use(Operand::Copy(Local(3)))),
+            Instruction::Assign(Local(6), Rvalue::Ref(Local(0), false)),
+            Instruction::Assign(Local(7), Rvalue::Use(Operand::Copy(Local(6)))),
+            Instruction::Assign(Local(8), Rvalue::Use(Operand::Copy(Local(7)))),
+            Instruction::Assign(
+                Local(9),
+                Rvalue::Use(Operand::Constant(Constant::Bool(true))),
+            ),
+            Instruction::Assign(Local(10), Rvalue::Use(Operand::Copy(Local(9)))),
+        ];
+        body.blocks[body.entry].terminator =
+            Some(Terminator::Return(Some(Operand::Copy(Local(4)))));
+        mir_cg
+            .gen_mir_body(f_casts, &body)
+            .expect("cast assigns should compile");
+        let ir = module.print_to_string().to_string();
+        assert!(ir.contains("sitofp"));
+        assert!(ir.contains("uitofp"));
+        assert!(ir.contains("fptosi"));
+        assert!(ir.contains("fptoui"));
+        assert!(ir.contains("ptrtoint"));
+        assert!(ir.contains("inttoptr"));
+
+        // Mixed pointer + float binary op returns Err instead of panicking (both LHS and RHS)
+        let void_ty = ctx.void_type().fn_type(&[], false);
+        for ptr_on_lhs in [true, false] {
+            let f_bad = module.add_function(
+                if ptr_on_lhs {
+                    "v0620_bad_lhs"
+                } else {
+                    "v0620_bad_rhs"
+                },
+                void_ty,
+                None,
+            );
+            let mut bad = MirBody::new();
+            bad.locals.push(LocalData {
+                name: "x".to_string(),
+                ty: Type::Prim(PrimType::I64),
+            });
+            bad.locals.push(LocalData {
+                name: "p".to_string(),
+                ty: Type::Pointer(Box::new(Type::Prim(PrimType::I64)), false, Lifetime::Static),
+            });
+            bad.locals.push(LocalData {
+                name: "f".to_string(),
+                ty: Type::Prim(PrimType::F64),
+            });
+            bad.locals.push(LocalData {
+                name: "out".to_string(),
+                ty: Type::Prim(PrimType::F64),
+            });
+            let (l, r) = if ptr_on_lhs {
+                (Operand::Copy(Local(1)), Operand::Copy(Local(2)))
+            } else {
+                (Operand::Copy(Local(2)), Operand::Copy(Local(1)))
+            };
+            bad.blocks[bad.entry].instructions = vec![
+                Instruction::Assign(Local(0), Rvalue::Use(Operand::Constant(Constant::Int(1)))),
+                Instruction::Assign(Local(1), Rvalue::Ref(Local(0), false)),
+                Instruction::Assign(
+                    Local(2),
+                    Rvalue::Use(Operand::Constant(Constant::Float(1.5))),
+                ),
+                Instruction::Assign(Local(3), Rvalue::Binary(BinOp::Add, l, r)),
+            ];
+            bad.blocks[bad.entry].terminator = Some(Terminator::Return(None));
+            let err = mir_cg.gen_mir_body(f_bad, &bad).unwrap_err();
+            assert!(err.to_string().contains("non-numeric"));
+        }
     }
 }

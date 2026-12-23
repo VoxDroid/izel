@@ -42,6 +42,33 @@ impl BorrowChecker {
         true
     }
 
+    fn may_hold_ref(ty: &Type) -> bool {
+        matches!(
+            ty,
+            Type::Pointer(..)
+                | Type::Adt(..)
+                | Type::Slice(..)
+                | Type::Optional(..)
+                | Type::Cascade(..)
+                | Type::Static(..)
+        )
+    }
+
+    fn find_zone_allocator_local(mir: &MirBody, name: &str) -> Option<Local> {
+        mir.locals
+            .iter()
+            .enumerate()
+            .rev()
+            .find(|(_, l)| {
+                l.name == name
+                    && matches!(
+                        l.ty,
+                        Type::Prim(izel_typeck::type_system::PrimType::ZoneAllocator)
+                    )
+            })
+            .map(|(idx, _)| Local(idx))
+    }
+
     fn update_call_ref_sources(
         ref_sources: &mut FxHashMap<Local, FxHashSet<Local>>,
         place: Local,
@@ -52,7 +79,7 @@ impl BorrowChecker {
         if mir
             .locals
             .get(place.0)
-            .is_some_and(|l| matches!(l.ty, Type::Pointer(..)))
+            .is_some_and(|l| Self::may_hold_ref(&l.ty))
         {
             for arg in args {
                 if let Operand::Copy(l) | Operand::Move(l) = arg {
@@ -475,17 +502,13 @@ impl BorrowChecker {
                             state.insert(*place);
                         }
                         Instruction::ZoneEnter(name) => {
-                            for (idx, local_data) in mir.locals.iter().enumerate() {
-                                if local_data.name == *name
-                                    && matches!(
-                                        local_data.ty,
-                                        Type::Prim(
-                                            izel_typeck::type_system::PrimType::ZoneAllocator
-                                        )
-                                    )
-                                {
-                                    state.insert(Local(idx));
-                                }
+                            if let Some(loc) = Self::find_zone_allocator_local(mir, name) {
+                                state.insert(loc);
+                            }
+                        }
+                        Instruction::ZoneExit(name) => {
+                            if let Some(loc) = Self::find_zone_allocator_local(mir, name) {
+                                state.remove(&loc);
                             }
                         }
                         Instruction::Call(dest, _, args) => {
@@ -698,7 +721,7 @@ impl BorrowChecker {
                             Self::update_ref_sources(&mut ref_sources, *place, rvalue);
                             if let Some(zone_key) = Self::current_zone_key(&active_zones) {
                                 if let Some(local_decl) = mir.locals.get(place.0) {
-                                    if let Type::Pointer(..) | Type::Adt(..) = &local_decl.ty {
+                                    if Self::may_hold_ref(&local_decl.ty) {
                                         zone_allocations
                                             .entry(zone_key)
                                             .or_default()
@@ -727,7 +750,7 @@ impl BorrowChecker {
                             Self::update_call_ref_sources(&mut ref_sources, *place, args, mir);
                             if let Some(zone_key) = Self::current_zone_key(&active_zones) {
                                 if let Some(local_decl) = mir.locals.get(place.0) {
-                                    if let Type::Pointer(..) | Type::Adt(..) = &local_decl.ty {
+                                    if Self::may_hold_ref(&local_decl.ty) {
                                         zone_allocations
                                             .entry(zone_key)
                                             .or_default()
@@ -831,18 +854,14 @@ impl BorrowChecker {
                 match instr {
                     Instruction::ZoneEnter(name) => {
                         active_zones.push(name.clone());
-                        for (idx, local_data) in mir.locals.iter().enumerate() {
-                            if local_data.name == *name
-                                && matches!(
-                                    local_data.ty,
-                                    Type::Prim(izel_typeck::type_system::PrimType::ZoneAllocator)
-                                )
-                            {
-                                initialized.insert(Local(idx));
-                            }
+                        if let Some(loc) = Self::find_zone_allocator_local(mir, name) {
+                            initialized.insert(loc);
                         }
                     }
                     Instruction::ZoneExit(name) => {
+                        if let Some(loc) = Self::find_zone_allocator_local(mir, name) {
+                            initialized.remove(&loc);
+                        }
                         let Some(pos) = active_zones.iter().rposition(|z| z == name) else {
                             continue;
                         };
@@ -943,7 +962,7 @@ impl BorrowChecker {
                         // For pure analysis, any local created inside a zone that is a Pointer or Adt could be zone-allocated.
                         if let Some(zone_key) = Self::current_zone_key(&active_zones) {
                             if let Some(local_decl) = mir.locals.get(place.0) {
-                                if let Type::Pointer(..) | Type::Adt(..) = &local_decl.ty {
+                                if Self::may_hold_ref(&local_decl.ty) {
                                     zone_allocations.entry(zone_key).or_default().insert(*place);
                                 }
                             }
@@ -1010,7 +1029,7 @@ impl BorrowChecker {
 
                             if let Some(zone_key) = Self::current_zone_key(&active_zones) {
                                 if let Some(local_decl) = mir.locals.get(p.0) {
-                                    if matches!(&local_decl.ty, Type::Pointer(..) | Type::Adt(..)) {
+                                    if Self::may_hold_ref(&local_decl.ty) {
                                         zone_allocations.entry(zone_key).or_default().insert(*p);
                                     }
                                 }
@@ -1112,7 +1131,8 @@ impl BorrowChecker {
                         block.instructions.len(),
                     );
                     if let Operand::Move(ret_local) | Operand::Copy(ret_local) = op {
-                        if let Some(targets) = ref_sources.get(ret_local) {
+                        let origins = ref_sources.get(ret_local);
+                        if let Some(targets) = origins {
                             for &target in targets {
                                 if target.0 >= mir.arg_count {
                                     let name = mir
@@ -1123,6 +1143,22 @@ impl BorrowChecker {
                                     self.errors.push(format!(
                                         "Cannot return reference to local variable: {}",
                                         name
+                                    ));
+                                }
+                            }
+                        }
+                        let mut seen_depths: FxHashMap<&str, usize> = FxHashMap::default();
+                        for zone_name in &active_zones {
+                            let depth = seen_depths.entry(zone_name.as_str()).or_insert(0);
+                            *depth += 1;
+                            if let Some(allocs) = zone_allocations.get(&(zone_name.clone(), *depth))
+                            {
+                                let escapes_origin = origins
+                                    .is_some_and(|srcs| srcs.iter().any(|o| allocs.contains(o)));
+                                if allocs.contains(ret_local) || escapes_origin {
+                                    self.errors.push(format!(
+                                        "Cannot return zone-allocated data because it would escape zone '{}'",
+                                        zone_name
                                     ));
                                 }
                             }
@@ -3838,6 +3874,111 @@ mod tests {
             .iter()
             .any(|e| e.contains("Cannot return reference to local variable: x")));
         assert!(bc
+            .errors
+            .iter()
+            .any(|e| e.contains("uninitialized") && e.contains("z")));
+    }
+
+    #[test]
+    fn test_v0620_borrow_return_zone_escape_compound_ref_and_zone_exit_deinit() {
+        use izel_mir::{
+            Constant, Instruction, Local, LocalData, MirBody, Operand, Rvalue, Terminator,
+        };
+        use izel_typeck::type_system::{Lifetime, PrimType, Type};
+
+        // Case 1: Direct return of zone-allocated Slice inside active zone + Optional<*i64> call ref propagation
+        let mut mir = MirBody::new();
+        mir.locals.push(LocalData {
+            name: "z".to_string(),
+            ty: Type::Prim(PrimType::ZoneAllocator),
+        });
+        mir.locals.push(LocalData {
+            name: "x".to_string(),
+            ty: Type::Prim(PrimType::I64),
+        });
+        mir.locals.push(LocalData {
+            name: "rx".to_string(),
+            ty: Type::Pointer(Box::new(Type::Prim(PrimType::I64)), false, Lifetime::Static),
+        });
+        mir.locals.push(LocalData {
+            name: "opt_ref".to_string(),
+            ty: Type::Optional(Box::new(Type::Pointer(
+                Box::new(Type::Prim(PrimType::I64)),
+                false,
+                Lifetime::Static,
+            ))),
+        });
+        mir.locals.push(LocalData {
+            name: "z_slice".to_string(),
+            ty: Type::Slice(Box::new(Type::Prim(PrimType::I64))),
+        });
+        mir.blocks[mir.entry].instructions = vec![
+            Instruction::ZoneEnter("z".to_string()),
+            Instruction::Assign(Local(1), Rvalue::Use(Operand::Constant(Constant::Int(1)))),
+            Instruction::Assign(Local(2), Rvalue::Ref(Local(1), false)),
+            Instruction::Call(
+                Some(Local(3)),
+                "wrap_opt".to_string(),
+                vec![Operand::Copy(Local(2))],
+            ),
+            Instruction::Call(Some(Local(4)), "alloc_slice".to_string(), vec![]),
+        ];
+        mir.blocks[mir.entry].terminator = Some(Terminator::Return(Some(Operand::Copy(Local(4)))));
+        let mut bc = BorrowChecker::new();
+        let _ = bc.check(&mir);
+        assert!(bc
+            .errors
+            .iter()
+            .any(|e| e.contains("Cannot return zone-allocated data") && e.contains("zone 'z'")));
+
+        // Case 1b: Return a non-zone-allocated local whose ref_sources points to a zone allocation
+        let mut mir1b = mir.clone();
+        mir1b.locals.push(LocalData {
+            name: "alias_non_ref_ty".to_string(),
+            ty: Type::Prim(PrimType::I64),
+        });
+        mir1b.blocks[mir1b.entry]
+            .instructions
+            .push(Instruction::Assign(Local(5), Rvalue::Ref(Local(4), false)));
+        mir1b.blocks[mir1b.entry].terminator =
+            Some(Terminator::Return(Some(Operand::Copy(Local(5)))));
+        let mut bc1b = BorrowChecker::new();
+        let _ = bc1b.check(&mir1b);
+        assert!(bc1b
+            .errors
+            .iter()
+            .any(|e| e.contains("Cannot return zone-allocated data") && e.contains("zone 'z'")));
+
+        // Case 1c: Return a plain local with no zone origin while inside an active zone
+        let mut mir1c = mir.clone();
+        mir1c.blocks[mir1c.entry].terminator =
+            Some(Terminator::Return(Some(Operand::Copy(Local(1)))));
+        let mut bc1c = BorrowChecker::new();
+        let _ = bc1c.check(&mir1c);
+        assert!(!bc1c
+            .errors
+            .iter()
+            .any(|e| e.contains("Cannot return zone-allocated data")));
+
+        // Case 2: ZoneExit de-initializes ZoneAllocator local
+        let mut mir2 = MirBody::new();
+        mir2.locals.push(LocalData {
+            name: "z".to_string(),
+            ty: Type::Prim(PrimType::ZoneAllocator),
+        });
+        mir2.locals.push(LocalData {
+            name: "tmp".to_string(),
+            ty: Type::Prim(PrimType::ZoneAllocator),
+        });
+        mir2.blocks[mir2.entry].instructions = vec![
+            Instruction::ZoneEnter("z".to_string()),
+            Instruction::ZoneExit("z".to_string()),
+            Instruction::Assign(Local(1), Rvalue::Use(Operand::Move(Local(0)))),
+        ];
+        mir2.blocks[mir2.entry].terminator = Some(Terminator::Return(None));
+        let mut bc2 = BorrowChecker::new();
+        let _ = bc2.check(&mir2);
+        assert!(bc2
             .errors
             .iter()
             .any(|e| e.contains("uninitialized") && e.contains("z")));

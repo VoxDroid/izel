@@ -757,40 +757,77 @@ impl Evaluator {
                 let cf = self.eval_expr(expr)?;
                 match cf {
                     ControlFlow::Value(v) => {
-                        let coerced = match (ty, &v) {
-                            (
-                                Type::Named(name, _),
-                                Value::Float(f),
-                            ) if matches!(
-                                name.as_str(),
-                                "int" | "i8" | "i16" | "i32" | "i64" | "i128" | "u8" | "u16" | "u32" | "u64" | "u128"
-                            ) => Value::Int(*f as i128),
-                            (
-                                Type::Named(name, _),
-                                Value::Bool(b),
-                            ) if matches!(
-                                name.as_str(),
-                                "int" | "i8" | "i16" | "i32" | "i64" | "i128" | "u8" | "u16" | "u32" | "u64" | "u128"
-                            ) => Value::Int(if *b { 1 } else { 0 }),
-                            (
-                                Type::Named(name, _),
-                                Value::Int(n),
-                            ) if matches!(name.as_str(), "float" | "f32" | "f64") => {
+                        let coerce_int = |n: i128, target: &str| -> Value {
+                            match target {
+                                "i8" => Value::Int((n as i8) as i128),
+                                "i16" => Value::Int((n as i16) as i128),
+                                "i32" | "int" => Value::Int((n as i32) as i128),
+                                "i64" => Value::Int((n as i64) as i128),
+                                "u8" => Value::Int((n as u8) as i128),
+                                "u16" => Value::Int((n as u16) as i128),
+                                "u32" => Value::Int((n as u32) as i128),
+                                "u64" | "usize" => Value::Int((n as u64) as i128),
+                                "u128" => Value::Int((n as u128) as i128),
+                                _ => Value::Int(n),
+                            }
+                        };
+                        let is_int_name = |name: &str| {
+                            matches!(
+                                name,
+                                "int"
+                                    | "usize"
+                                    | "i8"
+                                    | "i16"
+                                    | "i32"
+                                    | "i64"
+                                    | "i128"
+                                    | "u8"
+                                    | "u16"
+                                    | "u32"
+                                    | "u64"
+                                    | "u128"
+                            )
+                        };
+                        let target_name = match ty {
+                            Type::Prim(name) => Some(name.as_str()),
+                            Type::Path(segs, _) if segs.len() == 1 => Some(segs[0].as_str()),
+                            _ => None,
+                        };
+                        let coerced = match (target_name, &v) {
+                            (Some(name), Value::Int(n)) if is_int_name(name) => {
+                                coerce_int(*n, name)
+                            }
+                            (Some(name), Value::Float(f)) if is_int_name(name) => {
+                                coerce_int(*f as i128, name)
+                            }
+                            (Some(name), Value::Bool(b)) if is_int_name(name) => {
+                                coerce_int(if *b { 1 } else { 0 }, name)
+                            }
+                            (Some(name), Value::Int(n))
+                                if matches!(name, "float" | "f32" | "f64") =>
+                            {
                                 Value::Float(*n as f64)
                             }
-                            (
-                                Type::Named(name, _),
-                                Value::Bool(b),
-                            ) if matches!(name.as_str(), "float" | "f32" | "f64") => {
+                            (Some(name), Value::Float(f))
+                                if matches!(name, "float" | "f32" | "f64") =>
+                            {
+                                if name == "f32" {
+                                    Value::Float((*f as f32) as f64)
+                                } else {
+                                    Value::Float(*f)
+                                }
+                            }
+                            (Some(name), Value::Bool(b))
+                                if matches!(name, "float" | "f32" | "f64") =>
+                            {
                                 Value::Float(if *b { 1.0 } else { 0.0 })
                             }
-                            (Type::Named(name, _), Value::Int(n)) if name == "bool" => {
-                                Value::Bool(*n != 0)
+                            (Some("bool"), Value::Bool(b)) => Value::Bool(*b),
+                            (Some("str"), Value::Str(_)) => v,
+                            (Some(name), _) => {
+                                return Err(format!("Cannot cast value to '{}'", name));
                             }
-                            (Type::Named(name, _), Value::Float(f)) if name == "bool" => {
-                                Value::Bool(*f != 0.0)
-                            }
-                            _ => v,
+                            (None, _) => v,
                         };
                         Ok(ControlFlow::Value(coerced))
                     }
