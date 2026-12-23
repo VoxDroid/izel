@@ -909,7 +909,11 @@ enum ValueKey {
 
 fn is_copy_type(ty: &crate::Type) -> bool {
     match ty {
-        crate::Type::Prim(p) => !matches!(p, izel_typeck::type_system::PrimType::ZoneAllocator),
+        crate::Type::Prim(p) => !matches!(
+            p,
+            izel_typeck::type_system::PrimType::ZoneAllocator
+                | izel_typeck::type_system::PrimType::Str
+        ),
         crate::Type::Pointer(_, is_mut, _) => !is_mut,
         crate::Type::Function { .. } => true,
         crate::Type::Optional(inner) | crate::Type::Cascade(inner) => is_copy_type(inner),
@@ -1005,7 +1009,7 @@ impl Gvn {
                             _ => {}
                         }
                         let dst_ty = body.locals.get(dst_local.0).map(|l| l.ty.clone());
-                        let key_opt = rvalue_to_key(rv, dst_ty);
+                        let key_opt = dst_ty.and_then(|ty| rvalue_to_key(rv, Some(ty)));
                         if let Some(key) = key_opt {
                             if let Some(&prev) = table.get(&key) {
                                 let prev_copyable = body
@@ -5778,4 +5782,31 @@ fn test_v0590_gvn_is_copy_type_allowlist_and_oob_local() {
     )])));
     assert!(!is_copy_type(&crate::Type::Adt(izel_resolve::DefId(1))));
     assert!(!is_copy_type(&crate::Type::Param("T".into())));
+}
+
+#[test]
+fn test_v0600_gvn_str_not_copy_and_oob_dst_skipped() {
+    assert!(!is_copy_type(&crate::Type::Prim(
+        izel_typeck::type_system::PrimType::Str
+    )));
+    let mut body = crate::MirBody::new();
+    body.locals.push(crate::LocalData {
+        ty: crate::Type::Prim(izel_typeck::type_system::PrimType::I64),
+        name: "a".to_string(),
+    });
+    let entry = body.entry;
+    // OOB destination local (index 99) must be skipped cleanly without entering GVN table.
+    body.blocks[entry]
+        .instructions
+        .push(crate::Instruction::Assign(
+            crate::Local(99),
+            crate::Rvalue::Binary(
+                crate::BinOp::Add,
+                crate::Operand::Copy(crate::Local(0)),
+                crate::Operand::Constant(crate::Constant::Int(1)),
+            ),
+        ));
+    body.blocks[entry].terminator = Some(crate::Terminator::Return(None));
+    Gvn::run(&mut body);
+    assert_eq!(body.blocks[entry].instructions.len(), 1);
 }

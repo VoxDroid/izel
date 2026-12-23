@@ -1409,6 +1409,7 @@ fn check_advisory_db_raw(
         return;
     };
     let mut in_advisory = false;
+    let mut seen_toml_section = false;
     let mut cur_pkg = String::new();
     let mut cur_ver = String::new();
     let mut cur_id = String::new();
@@ -1419,10 +1420,13 @@ fn check_advisory_db_raw(
             && pkg == dep_name
             && advisory_version_matches(ver, dep_ver)
         {
-            out.push(format!(
+            let msg = format!(
                 "advisory {} affects '{}@{}': {}",
                 id, dep_name, dep_ver, sum
-            ));
+            );
+            if !out.contains(&msg) {
+                out.push(msg);
+            }
         }
     };
     for line in raw.lines() {
@@ -1437,6 +1441,7 @@ fn check_advisory_db_raw(
             cur_ver.clear();
             cur_id.clear();
             cur_summary.clear();
+            seen_toml_section = true;
             in_advisory = header == "[[advisory]]";
             continue;
         }
@@ -1462,16 +1467,19 @@ fn check_advisory_db_raw(
             }
             continue;
         }
-        if !in_advisory {
+        if !seen_toml_section {
             let parts: Vec<&str> = trimmed.split('|').map(|s| s.trim()).collect();
             if parts.len() >= 4
                 && parts[0] == dep_name
                 && advisory_version_matches(parts[1], dep_ver)
             {
-                findings.push(format!(
+                let msg = format!(
                     "advisory {} affects '{}@{}': {}",
                     parts[2], dep_name, dep_ver, parts[3]
-                ));
+                );
+                if !findings.contains(&msg) {
+                    findings.push(msg);
+                }
             }
         }
     }
@@ -4712,5 +4720,33 @@ exit 1
         let err = super::audit_izel_project(&dir).unwrap_err();
         assert!(!err.is_empty());
         let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn test_v0600_advisory_toml_isolation_and_dedup() {
+        // Unknown [meta] section with pipe-delimited line must not leak into pipe parser.
+        let db_meta = r#"[meta]
+dep1 | 1.0.0 | IZ-99 | leaked
+[[advisory]]
+package = "dep1"
+version = "1.0.0"
+id = "IZ-1"
+summary = "real"
+[[advisory]]
+package = "dep1"
+version = "1.0.0"
+id = "IZ-1"
+summary = "real"
+"#;
+        let mut findings = Vec::new();
+        super::check_advisory_db_raw(Some(db_meta), "dep1", "1.0.0", &mut findings);
+        assert_eq!(findings.len(), 1);
+        assert!(findings[0].contains("IZ-1"));
+
+        // Duplicate pipe-delimited advisory lines are also deduplicated.
+        let db_pipe = "dep1 | 1.0.0 | IZ-2 | dup\ndep1 | 1.0.0 | IZ-2 | dup\n";
+        let mut f2 = Vec::new();
+        super::check_advisory_db_raw(Some(db_pipe), "dep1", "1.0.0", &mut f2);
+        assert_eq!(f2.len(), 1);
     }
 }

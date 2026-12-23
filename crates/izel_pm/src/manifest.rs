@@ -101,18 +101,23 @@ fn split_inline_table_fields(raw: &str) -> Option<Vec<(String, String)>> {
     }
     parts.push(&inner[start..]);
 
-    let mut out = Vec::new();
+    let mut out: Vec<(String, String)> = Vec::new();
     for part in parts {
-        let Some((k, v)) = part.split_once('=') else {
+        if part.trim().is_empty() {
             continue;
-        };
+        }
+        let (k, v) = part.split_once('=')?;
+        let key = k.trim();
+        if key.is_empty() || out.iter().any(|(ek, _)| ek == key) {
+            return None;
+        }
         let val = v.trim();
         if !(val.starts_with('"') || val.starts_with('\'')) {
             return None;
         }
         let extracted = unquote_manifest_value(val).ok()?;
         if !extracted.is_empty() {
-            out.push((k.trim().to_string(), extracted));
+            out.push((key.to_string(), extracted));
         }
     }
     Some(out)
@@ -149,53 +154,11 @@ pub fn extract_git_from_dep(raw: &str) -> Option<GitDepSpec> {
 
 /// Extract the quoted path value from an inline-table path dependency like `{ path = "../core" }`.
 pub fn extract_path_from_dep(raw: &str) -> Option<String> {
-    let trimmed = raw.trim();
-    let inner = trimmed.strip_prefix('{')?.strip_suffix('}')?;
-    let mut parts = Vec::new();
-    let mut start = 0usize;
-    let mut in_quote: Option<char> = None;
-    let mut escaped = false;
-    for (idx, ch) in inner.char_indices() {
-        if let Some(q) = in_quote {
-            if escaped {
-                escaped = false;
-            } else if ch == '\\' && q == '"' {
-                escaped = true;
-            } else if ch == q {
-                in_quote = None;
-            }
-        } else {
-            match ch {
-                '"' | '\'' => in_quote = Some(ch),
-                ',' => {
-                    parts.push(&inner[start..idx]);
-                    start = idx + 1;
-                }
-                _ => {}
-            }
+    let fields = split_inline_table_fields(raw)?;
+    for (k, v) in fields {
+        if k == "path" {
+            return Some(v);
         }
-    }
-    if in_quote.is_some() {
-        return None;
-    }
-    parts.push(&inner[start..]);
-
-    for part in parts {
-        let Some((k, v)) = part.split_once('=') else {
-            continue;
-        };
-        if k.trim() != "path" {
-            continue;
-        }
-        let val = v.trim();
-        if !(val.starts_with('"') || val.starts_with('\'')) {
-            return None;
-        }
-        let extracted = unquote_manifest_value(val).ok()?;
-        if extracted.is_empty() {
-            return None;
-        }
-        return Some(extracted);
     }
     None
 }
@@ -270,6 +233,7 @@ fn manifest(input: &mut &str) -> ModalResult<Manifest> {
     let mut current_section = "";
     let mut seen_pkg_keys: std::collections::HashSet<&str> = std::collections::HashSet::new();
     let mut seen_reg_keys: std::collections::HashSet<&str> = std::collections::HashSet::new();
+    let mut seen_sections: std::collections::HashSet<&str> = std::collections::HashSet::new();
 
     // Parse line by line
     while !input.is_empty() {
@@ -312,7 +276,9 @@ fn manifest(input: &mut &str) -> ModalResult<Manifest> {
             let rest = &input[..end];
             *input = &input[end..];
             let rest_trimmed = rest.trim();
-            if !rest_trimmed.is_empty() && !rest_trimmed.starts_with('#') {
+            if (!rest_trimmed.is_empty() && !rest_trimmed.starts_with('#'))
+                || !seen_sections.insert(section)
+            {
                 return Err(winnow::error::ErrMode::Backtrack(
                     winnow::error::ContextError::new(),
                 ));
@@ -594,9 +560,13 @@ misc = { foo = "bar" }
 
         // Inline table edge cases: escaped quotes, unknown keys, missing '=', empty values, unclosed quotes, spaces in URL
         assert!(super::extract_git_from_dep(
-            r#"{ git = "https://example.com/a\"b.git", extra = "ignored", bare_token, empty = "" }"#
+            r#"{ git = "https://example.com/a\"b.git", extra = "ignored", empty = "" }"#
         )
         .is_some());
+        assert!(super::extract_git_from_dep(
+            r#"{ git = "https://example.com/a.git", bare_token }"#
+        )
+        .is_none());
         assert!(super::extract_git_from_dep(r#"{ git = "unterminated }"#).is_none());
         assert!(
             super::extract_git_from_dep(r#"{ git = "https://example.com/has space.git" }"#)
@@ -692,5 +662,33 @@ invalid_line_without_equals
         );
         assert!(parse_manifest("[package]\nname = \"a\"\nversion = \"1.0.0\"\n[dependencies]\nfoo = \"1.0.0\"\nfoo = \"2.0.0\"\n").is_err());
         assert!(parse_manifest("[package]\nname = \"a\"\nversion = \"1.0.0\"\n[registry]\nindex = \"a\"\nindex = \"b\"\n").is_err());
+    }
+
+    #[test]
+    fn test_v0600_manifest_inline_table_and_dup_sections() {
+        // Bare token without '=' rejected
+        assert_eq!(
+            super::extract_path_from_dep(r#"{ path = "../a", bogus }"#),
+            None
+        );
+        // Duplicate inline-table key rejected
+        assert_eq!(
+            super::extract_path_from_dep(r#"{ path = "../a", path = "../b" }"#),
+            None
+        );
+        // Empty key rejected
+        assert_eq!(super::extract_path_from_dep(r#"{ = "../a" }"#), None);
+        // Trailing comma accepted cleanly
+        assert_eq!(
+            super::extract_path_from_dep(r#"{ path = "../a", }"#),
+            Some("../a".to_string())
+        );
+        // Duplicate [package] section rejected
+        let dup_sec = r#"[package]
+name = "a"
+version = "1.0.0"
+[package]
+"#;
+        assert!(super::parse_manifest(dup_sec).is_err());
     }
 }

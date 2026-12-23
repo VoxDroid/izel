@@ -289,7 +289,6 @@ impl<'a> Formatter<'a> {
                         | TokenKind::CloseParen
                         | TokenKind::CloseBracket
                         | TokenKind::CloseBrace
-                        | TokenKind::Bang
                         | TokenKind::Question
                 )
             );
@@ -563,5 +562,15 @@ forge second() -> i64 { 2 }
         assert!(out.contains("*p"), "got: {out}");
         assert!(out.contains("a % b"), "got: {out}");
         assert!(out.contains("a - b * 2"), "got: {out}");
+    }
+
+    #[test]
+    fn test_v0600_bang_prefix_minus_compact() {
+        let formatted = crate::format_source("forge main() -> bool { give !-x; }");
+        assert!(
+            formatted.contains("!-x"),
+            "expected compact !-x, got: {}",
+            formatted
+        );
     }
 }

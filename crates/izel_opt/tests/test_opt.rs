@@ -1734,3 +1734,27 @@ fn test_v0590_algebraic_width_mismatch_rlib() {
     let pass = AlgebraicSimplifyPass;
     assert!(!pass.run(&mut body));
 }
+
+#[test]
+fn test_v0600_algebraic_non_int_constant_not_folded() {
+    use izel_opt::passes::AlgebraicSimplifyPass;
+
+    let mut body = MirBody::new();
+    body.locals.push(LocalData {
+        ty: Type::Prim(PrimType::I64),
+        name: "dst".to_string(),
+    });
+    let entry = body.entry;
+    body.blocks[entry].instructions.push(Instruction::Assign(
+        Local(0),
+        Rvalue::Binary(
+            BinOp::Add,
+            Operand::Constant(Constant::Bool(true)),
+            Operand::Constant(Constant::Int(0)),
+        ),
+    ));
+    body.blocks[entry].terminator = Some(Terminator::Return(None));
+
+    let pass = AlgebraicSimplifyPass;
+    assert!(!pass.run(&mut body));
+}

@@ -500,6 +500,7 @@ impl<'a> HirLowerer<'a> {
                 ty: Type::Error,
             },
             ast::Expr::Tide(inner) => HirExpr::Tide(Box::new(self.lower_expr(inner)), Type::Error),
+            ast::Expr::Cast(inner, _) => self.lower_expr(inner),
             ast::Expr::WitnessNew(arg) => HirExpr::WitnessNew((**arg).clone(), Type::Error),
         }
     }
@@ -549,7 +550,8 @@ fn expr_uses_member_access(e: &ast::Expr) -> bool {
         ast::Expr::Unary(_, inner)
         | ast::Expr::Return(inner)
         | ast::Expr::Raw(inner)
-        | ast::Expr::Tide(inner) => expr_uses_member_access(inner),
+        | ast::Expr::Tide(inner)
+        | ast::Expr::Cast(inner, _) => expr_uses_member_access(inner),
         ast::Expr::Call(callee, args) => {
             expr_uses_member_access(callee)
                 || args.iter().any(|a| expr_uses_member_access(&a.value))
@@ -2035,5 +2037,23 @@ forge use_ptr(p: *Boxed) -> i64 {
         let def_types = rustc_hash::FxHashMap::default();
         let lowerer = HirLowerer::new(&resolver, &def_types);
         assert_eq!(lowerer.get_def_id(span), DefId(42));
+    }
+
+    #[test]
+    fn test_v0600_hir_cast_lowering_and_member_access() {
+        let resolver = izel_resolve::Resolver::new(None);
+        let def_types = rustc_hash::FxHashMap::default();
+        let lowerer = HirLowerer::new(&resolver, &def_types);
+        let cast_expr = ast::Expr::Cast(
+            Box::new(ast::Expr::Member(
+                Box::new(ast::Expr::Ident("p".to_string(), Span::dummy())),
+                "x".to_string(),
+                Span::dummy(),
+            )),
+            ast::Type::Prim("i64".to_string()),
+        );
+        assert!(expr_uses_member_access(&cast_expr));
+        let lowered = lowerer.lower_expr(&cast_expr);
+        let _ = lowered;
     }
 }

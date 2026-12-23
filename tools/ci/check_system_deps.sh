@@ -165,17 +165,22 @@ clang_cmd="clang"
 if [[ -n "${llvm_prefix}" ]]; then
     export LLVM_SYS_170_PREFIX="${llvm_prefix}"
     export PATH="${llvm_prefix}/bin:${PATH}"
-    for bin in llvm-config llvm-config-17; do
+    found_llvm17=false
+    for bin in llvm-config-17 llvm-config; do
         if [[ -x "${llvm_prefix}/bin/${bin}" ]]; then
             ver="$("${llvm_prefix}/bin/${bin}" --version 2>/dev/null || true)"
             if [[ "${ver}" == 17.* ]]; then
                 llvm_config_cmd="${llvm_prefix}/bin/${bin}"
+                found_llvm17=true
                 break
             elif [[ "${llvm_config_cmd}" == "llvm-config" ]]; then
                 llvm_config_cmd="${llvm_prefix}/bin/${bin}"
             fi
         fi
     done
+    if [[ "${found_llvm17}" == "false" ]] && command -v llvm-config-17 >/dev/null 2>&1; then
+        llvm_config_cmd="llvm-config-17"
+    fi
     found_lld17=false
     for bin in ld.lld-17 ld.lld lld; do
         if [[ -x "${llvm_prefix}/bin/${bin}" ]]; then

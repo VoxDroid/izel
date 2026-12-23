@@ -4,6 +4,13 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
+## [0.60.0] - 2026-12-23
+
+- **Frontend & Resolution (T1–T2)**: Lowered `as` casts to `ast::Expr::Cast` across `izel_parser`, `izel_ast_lower`, `izel_hir`, `izel_typeck`, `izel_lint`, and `tools/playground/wasm`; extended `is_naming_ident` to use-sites and `impl`/`zone`/`bind` scopes, latched `resolve_named_decl`, and gated `resolve_draw_decl` on `saw_draw`.
+- **MIR, Optimizer & Runtime (T3–T4)**: Excluded `PrimType::Str` from GVN `is_copy_type`, skipped untyped `dst_ty == None` GVN entries, restricted `AlgebraicSimplifyPass::matches_dst_width` to `Constant::Int`; added handle-overflow checks to `izel_rt_vec_new`, `izel_rt_shape_alloc`, and `izel_rt_tide_spawn` plus saturating `i32::try_from` in `izel_rt_zone_depth`.
+- **Stdlib & Package Manager (T5–T6)**: Removed dead `http_hex_val`, stripped IPv6 brackets via `http_connect_host`, and bumped `izel-http/0.60.0` in `std/http.iz`; unified inline-table parsing and rejected bare/duplicate keys & duplicate `[section]` headers in `Izel.toml`, isolated TOML vs `|` advisory parsing & deduplicated findings, and supported `#` header comments plus duplicate `[[package]]` rejection in `Izel.lock`.
+- **Tooling, CI & Docs (T7–T10)**: Completed `walk_expr_children` AST coverage in `izel_lint`, fixed `!-x` spacing in `izel_fmt`, registered `E-REQ-0` and whole-word `zone` matching in `izel_diagnostics`, added `llvm-config-17` PATH fallback in `check_system_deps.sh`, added `clang`/`lld` to `flake.nix`, fixed `ROADMAP_TO_V1.md` ordering, and bumped all manifests to `0.60.0`.
+
 ## [0.59.0] - 2026-12-23
 
 ### Fixed

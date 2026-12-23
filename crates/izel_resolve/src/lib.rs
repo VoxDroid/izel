@@ -271,7 +271,7 @@ impl Resolver {
             match child {
                 SyntaxElement::Node(child_node) => self.resolve_node(child_node, source),
                 SyntaxElement::Token(t) => {
-                    if t.kind == TokenKind::Ident {
+                    if Self::is_naming_ident(t.kind) {
                         let span = t.span;
                         if let Some(name) = self.span_text(source, span) {
                             if let Some(sym) = self.current_scope.resolve(name) {
@@ -287,7 +287,7 @@ impl Resolver {
     fn resolve_impl_block(&mut self, node: &SyntaxNode, source: &str) {
         for child in &node.children {
             match child {
-                SyntaxElement::Token(t) if t.kind == TokenKind::Ident => {
+                SyntaxElement::Token(t) if Self::is_naming_ident(t.kind) => {
                     if let Some(name) = self.span_text(source, t.span) {
                         if let Some(sym) = self.current_scope.resolve(name) {
                             lock_write(&self.def_ids).insert(t.span, sym.def_id);
@@ -316,7 +316,7 @@ impl Resolver {
         let mut defined_zone = false;
         for child in &node.children {
             match child {
-                SyntaxElement::Token(t) if !defined_zone && t.kind == TokenKind::Ident => {
+                SyntaxElement::Token(t) if !defined_zone && Self::is_naming_ident(t.kind) => {
                     if let Some(name) = self.span_text(source, t.span) {
                         let id = self.next_id();
                         self.current_scope.define(name.to_string(), t.span, id);
@@ -342,7 +342,7 @@ impl Resolver {
                 SyntaxElement::Token(t) if t.kind == TokenKind::Bar => {
                     in_params = !in_params;
                 }
-                SyntaxElement::Token(t) if in_params && t.kind == TokenKind::Ident => {
+                SyntaxElement::Token(t) if in_params && Self::is_naming_ident(t.kind) => {
                     if let Some(name) = self.span_text(source, t.span) {
                         let id = self.next_id();
                         self.current_scope.define(name.to_string(), t.span, id);
@@ -572,12 +572,13 @@ impl Resolver {
 
     fn resolve_named_decl(&mut self, node: &SyntaxNode, keyword: TokenKind, source: &str) {
         let mut found_kw = false;
+        let mut defined = false;
         for child in &node.children {
             match child {
                 SyntaxElement::Token(token) => {
-                    if !found_kw && token.kind == keyword {
+                    if !defined && !found_kw && token.kind == keyword {
                         found_kw = true;
-                    } else if found_kw && Self::is_naming_ident(token.kind) {
+                    } else if !defined && found_kw && Self::is_naming_ident(token.kind) {
                         let span = token.span;
                         if let Some(name) = self.span_text(source, span) {
                             let id = self.next_id();
@@ -585,7 +586,7 @@ impl Resolver {
                             let mut map = lock_write(&self.def_ids);
                             map.insert(span, id);
                             map.insert(node.span(), id);
-                            found_kw = false; // reset to avoid matching subsequent idents
+                            defined = true;
                         }
                     }
                 }
@@ -686,7 +687,10 @@ impl Resolver {
     fn resolve_draw_decl(&mut self, node: &SyntaxNode, source: &str) {
         let mut path = vec![];
         let mut is_wildcard = false;
-        let mut saw_draw = false;
+        let mut saw_draw = !node
+            .children
+            .iter()
+            .any(|c| matches!(c, SyntaxElement::Token(t) if t.kind == TokenKind::Draw));
 
         for child in &node.children {
             if let SyntaxElement::Token(t) = child {
@@ -694,7 +698,7 @@ impl Resolver {
                     TokenKind::Draw if !saw_draw => {
                         saw_draw = true;
                     }
-                    k if Self::is_naming_ident(k) => {
+                    k if saw_draw && Self::is_naming_ident(k) => {
                         if let Some(name) = self.span_text(source, t.span) {
                             path.push((name.to_string(), t.span));
                         }
@@ -1592,5 +1596,88 @@ mod v0292_resolve_tests {
             SourceId(0),
         ));
         assert_ne!(id1, id2, "let x = ~next must create a new shadowed binding");
+    }
+
+    #[test]
+    fn test_v0600_contextual_keyword_resolution_and_latches() {
+        use izel_lexer::Token;
+        use izel_span::{BytePos, SourceId};
+        let sp = |a: u32, b: u32| Span::new(BytePos(a), BytePos(b), SourceId(0));
+
+        let src = r#"
+shape next { a: int }
+impl next {
+    forge f() -> int {
+        let next = 1;
+        zone next {
+            let b = bind |next| { next };
+            give next;
+        }
+    }
+}
+"#;
+        let mut lexer = izel_lexer::Lexer::new(src, SourceId(0));
+        let mut tokens = Vec::new();
+        loop {
+            let t = lexer.next_token();
+            let eof = t.kind == TokenKind::Eof;
+            tokens.push(t);
+            if eof {
+                break;
+            }
+        }
+        let mut parser = izel_parser::Parser::new(tokens, src.to_string());
+        let cst = parser.parse_source_file();
+        let mut resolver = Resolver::new(None);
+        resolver.resolve_node(&cst, src);
+        assert!(!resolver.def_ids.read().unwrap().is_empty());
+
+        // Synthetic NamedDecl with duplicate keyword token exercises `defined` latch.
+        let dup_node = SyntaxNode::new(
+            NodeKind::ShapeDecl,
+            vec![
+                SyntaxElement::Token(Token {
+                    kind: TokenKind::Shape,
+                    span: sp(0, 5),
+                }),
+                SyntaxElement::Token(Token {
+                    kind: TokenKind::Ident,
+                    span: sp(6, 7),
+                }),
+                SyntaxElement::Token(Token {
+                    kind: TokenKind::Shape,
+                    span: sp(8, 13),
+                }),
+                SyntaxElement::Token(Token {
+                    kind: TokenKind::Ident,
+                    span: sp(14, 15),
+                }),
+            ],
+        );
+        let mut r2 = Resolver::new(None);
+        r2.resolve_named_decl(&dup_node, TokenKind::Shape, "shape A shape B");
+        assert!(r2.def_ids.read().unwrap().contains_key(&sp(6, 7)));
+        assert!(!r2.def_ids.read().unwrap().contains_key(&sp(14, 15)));
+
+        // Synthetic DrawDecl with naming ident before `draw` keyword is ignored.
+        let pre_draw = SyntaxNode::new(
+            NodeKind::DrawDecl,
+            vec![
+                SyntaxElement::Token(Token {
+                    kind: TokenKind::Ident,
+                    span: sp(0, 3),
+                }),
+                SyntaxElement::Token(Token {
+                    kind: TokenKind::Draw,
+                    span: sp(4, 8),
+                }),
+                SyntaxElement::Token(Token {
+                    kind: TokenKind::Ident,
+                    span: sp(9, 12),
+                }),
+            ],
+        );
+        let mut r3 = Resolver::new(None);
+        r3.resolve_draw_decl(&pre_draw, "pre draw foo");
     }
 }
