@@ -797,9 +797,19 @@ impl Evaluator {
                             (Some(name), Value::Int(n)) if is_int_name(name) => {
                                 coerce_int(*n, name)
                             }
-                            (Some(name), Value::Float(f)) if is_int_name(name) => {
-                                coerce_int(*f as i128, name)
-                            }
+                            (Some(name), Value::Float(f)) if is_int_name(name) => match name {
+                                "i8" => Value::Int((*f as i8) as i128),
+                                "i16" => Value::Int((*f as i16) as i128),
+                                "i32" | "int" => Value::Int((*f as i32) as i128),
+                                "i64" => Value::Int((*f as i64) as i128),
+                                "i128" => Value::Int(*f as i128),
+                                "u8" => Value::Int((*f as u8) as i128),
+                                "u16" => Value::Int((*f as u16) as i128),
+                                "u32" => Value::Int((*f as u32) as i128),
+                                "u64" => Value::Int((*f as u64) as i128),
+                                "u128" => Value::Int((*f as u128) as i128),
+                                _ => Value::Int(*f as i128),
+                            },
                             (Some(name), Value::Bool(b)) if is_int_name(name) => {
                                 coerce_int(if *b { 1 } else { 0 }, name)
                             }
@@ -2832,5 +2842,33 @@ mod v0630_tests {
             err_opt.contains("Cannot cast value to unsupported target type"),
             "expected unsupported cast target error, got: {err_opt}"
         );
+    }
+
+    #[test]
+    fn test_v0640_wasm_saturating_float_to_int_casts() {
+        let module = izel_parser::ast::Module { items: vec![] };
+        let mut ev = Evaluator::new(&module);
+        let mut eval_int = |f: f64, ty: &str| -> i128 {
+            let expr = Expr::Cast(
+                Box::new(Expr::Literal(Literal::Float(f))),
+                Type::Prim(ty.to_string()),
+            );
+            match ev.eval_expr(&expr) {
+                Ok(super::ControlFlow::Value(super::Value::Int(n))) => n,
+                _ => panic!("expected Value::Int for {f} as {ty}"),
+            }
+        };
+        assert_eq!(eval_int(300.0, "u8"), 255);
+        assert_eq!(eval_int(-5.0, "u8"), 0);
+        assert_eq!(eval_int(200.0, "i8"), 127);
+        assert_eq!(eval_int(-200.0, "i8"), -128);
+        assert_eq!(eval_int(1e12, "i32"), i32::MAX as i128);
+        assert_eq!(eval_int(-1e12, "u16"), 0);
+        assert_eq!(eval_int(1e12, "u32"), u32::MAX as i128);
+        assert_eq!(eval_int(1e30, "i64"), i64::MAX as i128);
+        assert_eq!(eval_int(42.9, "u64"), 42);
+        assert_eq!(eval_int(42.9, "i16"), 42);
+        assert_eq!(eval_int(42.9, "i128"), 42);
+        assert_eq!(eval_int(42.9, "u128"), 42);
     }
 }

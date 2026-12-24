@@ -126,6 +126,26 @@ pub enum Effect {
     User(String),
 }
 
+impl Effect {
+    pub fn from_name(name: &str) -> Self {
+        match name {
+            "io" => Effect::IO,
+            "net" => Effect::Net,
+            "alloc" => Effect::Alloc,
+            "panic" => Effect::Panic,
+            "unsafe" => Effect::Unsafe,
+            "time" => Effect::Time,
+            "rand" => Effect::Rand,
+            "env" => Effect::Env,
+            "ffi" => Effect::Ffi,
+            "thread" => Effect::Thread,
+            "mut" => Effect::Mut,
+            "pure" => Effect::Pure,
+            _ => Effect::User(name.to_string()),
+        }
+    }
+}
+
 use izel_parser::ast::Expr;
 
 #[derive(Debug, Clone)]

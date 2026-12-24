@@ -391,6 +391,12 @@ impl<'a> Lexer<'a> {
                 let _ = self.lex_string();
             } else if brace_depth > 0 && c == '\'' {
                 let _ = self.lex_char();
+            } else if brace_depth > 0 && c == '/' && self.cursor.first() == '/' {
+                self.cursor.bump();
+                self.cursor.eat_while(|ch| ch != '\n' && ch != EOF_CHAR);
+            } else if brace_depth > 0 && c == '/' && self.cursor.first() == '~' {
+                self.cursor.bump();
+                self.eat_multi_line_comment();
             } else if c == '\\' {
                 crate::string_reader::eat_escape(&mut self.cursor);
             }
@@ -568,6 +574,21 @@ mod v0302_lexer_tests {
             "`{'`'}`",
             "`{'}'}`",
             "`\"outside\" 'c' {a}`",
+        ] {
+            let mut lexer = Lexer::new(src, SourceId(0));
+            let tok = lexer.next_token();
+            assert_eq!(tok.kind, TokenKind::InterpolatedStr { terminated: true });
+            assert_eq!(tok.span.hi.0 as usize, src.len());
+        }
+    }
+
+    #[test]
+    fn test_v0640_interpolated_string_skips_comments_inside_braces() {
+        for src in [
+            "`a/b`",
+            "`{a / b}`",
+            "`{1 // } `\n + 2}`",
+            "`{1 /~ } ` ~/ + 2}`",
         ] {
             let mut lexer = Lexer::new(src, SourceId(0));
             let tok = lexer.next_token();

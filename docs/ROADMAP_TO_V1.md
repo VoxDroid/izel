@@ -1,10 +1,10 @@
-# Izel Roadmap to `v0.59.0` & `v1.0.0`
+# Izel Roadmap to `v0.64.0` & `v1.0.0`
 
-**Current Milestone:** `v0.59.0` (Cast/Witness/Lexer, Resolver, GVN/Algebraic, Runtime/HTTP, PM, Diagnostics/Fmt/Lint & CI Hardening)
+**Current Milestone:** `v0.64.0` (Lexer Interpolation Comments, Cross-Block Zone Borrow & Nested Ward Overloads, HIR Effect Preservation, Codegen Bool-Float Promotion, PM Collision Guards, WASM Saturating Casts & Bootstrap CLI/Clang Shim)
 **Last Updated:** 2026-12-23
 **Repository:** [VoxDroid/izel](https://github.com/VoxDroid/izel)
 
-This document monitors and tracks Izel's progression from the `v0.23.0` baseline through `v0.59.0` and into `v1.0.0-rc1`, recording live verification metrics, shipped capabilities, and remaining acceptance criteria for each milestone.
+This document monitors and tracks Izel's progression from the `v0.23.0` baseline through `v0.64.0` and into `v1.0.0-rc1`, recording live verification metrics, shipped capabilities, and remaining acceptance criteria for each milestone.
 
 ---
 

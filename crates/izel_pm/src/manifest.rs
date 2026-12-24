@@ -116,9 +116,7 @@ fn split_inline_table_fields(raw: &str) -> Option<Vec<(String, String)>> {
             return None;
         }
         let extracted = unquote_manifest_value(val).ok()?;
-        if !extracted.is_empty() {
-            out.push((key.to_string(), extracted));
-        }
+        out.push((key.to_string(), extracted));
     }
     Some(out)
 }
@@ -132,13 +130,17 @@ pub fn extract_git_from_dep(raw: &str) -> Option<GitDepSpec> {
     let mut branch: Option<String> = None;
     let mut rev: Option<String> = None;
     for (k, v) in fields {
-        match k.as_str() {
-            "git" => url = Some(v),
-            "tag" => tag = Some(v),
-            "branch" => branch = Some(v),
-            "rev" => rev = Some(v),
-            _ => {}
+        let slot = match k.as_str() {
+            "git" => &mut url,
+            "tag" => &mut tag,
+            "branch" => &mut branch,
+            "rev" => &mut rev,
+            _ => continue,
+        };
+        if v.is_empty() {
+            return None;
         }
+        *slot = Some(v);
     }
     let url = url?;
     if url.chars().any(|c| c.is_whitespace() || c.is_control()) {
@@ -157,7 +159,7 @@ pub fn extract_path_from_dep(raw: &str) -> Option<String> {
     let fields = split_inline_table_fields(raw)?;
     for (k, v) in fields {
         if k == "path" {
-            return Some(v);
+            return (!v.is_empty()).then_some(v);
         }
     }
     None
@@ -234,6 +236,7 @@ fn manifest(input: &mut &str) -> ModalResult<Manifest> {
     let mut seen_pkg_keys: std::collections::HashSet<&str> = std::collections::HashSet::new();
     let mut seen_reg_keys: std::collections::HashSet<&str> = std::collections::HashSet::new();
     let mut seen_sections: std::collections::HashSet<&str> = std::collections::HashSet::new();
+    let mut seen_array_sections: std::collections::HashSet<&str> = std::collections::HashSet::new();
 
     // Parse line by line
     while !input.is_empty() {
@@ -266,13 +269,16 @@ fn manifest(input: &mut &str) -> ModalResult<Manifest> {
                 "package" | "dependencies" | "dev-dependencies" | "registry" | "workspace"
             );
             if section.is_empty()
+                || section.contains('[')
                 || is_singleton
+                || seen_sections.contains(section)
                 || (!rest_trimmed.is_empty() && !rest_trimmed.starts_with('#'))
             {
                 return Err(winnow::error::ErrMode::Backtrack(
                     winnow::error::ContextError::new(),
                 ));
             }
+            seen_array_sections.insert(section);
             current_section = section;
             let _ = winnow::ascii::multispace0::<_, winnow::error::ContextError>.parse_next(input);
             continue;
@@ -288,7 +294,9 @@ fn manifest(input: &mut &str) -> ModalResult<Manifest> {
             *input = &input[end..];
             let rest_trimmed = rest.trim();
             if section.is_empty()
+                || section.contains('[')
                 || (!rest_trimmed.is_empty() && !rest_trimmed.starts_with('#'))
+                || seen_array_sections.contains(section)
                 || !seen_sections.insert(section)
             {
                 return Err(winnow::error::ErrMode::Backtrack(
@@ -752,5 +760,43 @@ k = "v"
                 "expected [[{singleton}]] to be rejected"
             );
         }
+    }
+
+    #[test]
+    fn test_v0640_manifest_table_array_collision_brackets_and_empty_inline() {
+        // [bin] followed by [[bin]] rejected
+        assert!(super::parse_manifest(
+            "[package]\nname = \"a\"\nversion = \"1.0.0\"\n[bin]\n[[bin]]\n"
+        )
+        .is_err());
+        // [[bin]] followed by [bin] rejected
+        assert!(super::parse_manifest(
+            "[package]\nname = \"a\"\nversion = \"1.0.0\"\n[[bin]]\n[bin]\n"
+        )
+        .is_err());
+        // Embedded '[' in [a[b] or [[a[b]] rejected
+        assert!(
+            super::parse_manifest("[package]\nname = \"a\"\nversion = \"1.0.0\"\n[a[b]\n").is_err()
+        );
+        assert!(
+            super::parse_manifest("[package]\nname = \"a\"\nversion = \"1.0.0\"\n[[a[b]]\n")
+                .is_err()
+        );
+        // Empty inline-table dependency values and duplicate keys rejected
+        assert!(super::extract_path_from_dep(r#"{ path = "" }"#).is_none());
+        assert!(super::extract_path_from_dep(r#"{ path = "", path = "../a" }"#).is_none());
+        assert!(super::extract_git_from_dep(r#"{ git = "" }"#).is_none());
+        assert!(
+            super::extract_git_from_dep(r#"{ git = "https://example.com/a.git", tag = "" }"#)
+                .is_none()
+        );
+        assert!(super::extract_git_from_dep(
+            r#"{ git = "https://example.com/a.git", branch = "" }"#
+        )
+        .is_none());
+        assert!(
+            super::extract_git_from_dep(r#"{ git = "https://example.com/a.git", rev = "" }"#)
+                .is_none()
+        );
     }
 }

@@ -65,10 +65,19 @@ impl<'a> HirLowerer<'a> {
             ast::Type::Optional(inner) => Type::Optional(Box::new(Self::lower_ast_type(inner))),
             ast::Type::Cascade(inner) => Type::Cascade(Box::new(Self::lower_ast_type(inner))),
             ast::Type::Slice(inner) => Type::Slice(Box::new(Self::lower_ast_type(inner))),
-            ast::Type::Function { params, ret, .. } => Type::Function {
+            ast::Type::Function {
+                params,
+                ret,
+                effects,
+            } => Type::Function {
                 params: params.iter().map(Self::lower_ast_type).collect(),
                 ret: Box::new(Self::lower_ast_type(ret)),
-                effects: izel_typeck::type_system::EffectSet::Concrete(vec![]),
+                effects: izel_typeck::type_system::EffectSet::Concrete(
+                    effects
+                        .iter()
+                        .map(|e| izel_typeck::type_system::Effect::from_name(e))
+                        .collect(),
+                ),
             },
             _ => Type::Error,
         }
@@ -2115,6 +2124,26 @@ forge use_ptr(p: *Boxed) -> i64 {
             fn_ty,
             Type::Function { ref params, ref ret, .. }
                 if params == &[Type::Prim(PrimType::I64)] && **ret == Type::Prim(PrimType::Bool)
+        ));
+    }
+
+    #[test]
+    fn test_v0640_lower_ast_type_preserves_function_effects() {
+        use izel_typeck::type_system::{Effect, EffectSet, PrimType, Type};
+        let fn_ty = HirLowerer::lower_ast_type(&ast::Type::Function {
+            params: vec![ast::Type::Prim("i32".to_string())],
+            ret: Box::new(ast::Type::Prim("void".to_string())),
+            effects: vec!["io".to_string(), "custom_eff".to_string()],
+        });
+        assert!(matches!(
+            fn_ty,
+            Type::Function {
+                ref params,
+                ref ret,
+                effects: EffectSet::Concrete(ref effs),
+            } if params == &[Type::Prim(PrimType::I32)]
+                && **ret == Type::Prim(PrimType::Void)
+                && effs == &[Effect::IO, Effect::User("custom_eff".to_string())]
         ));
     }
 }

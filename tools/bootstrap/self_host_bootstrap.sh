@@ -7,8 +7,15 @@ CHECKSUM_FILE="${ROOT_DIR}/tools/bootstrap/bootstrap_sources.sha256"
 STAGE_DIR="${ROOT_DIR}/target/selfhost-bootstrap"
 DRY_RUN=true
 
+if [[ $# -gt 1 ]]; then
+    echo "usage: $0 [--execute]" >&2
+    exit 2
+fi
 if [[ "${1:-}" == "--execute" ]]; then
     DRY_RUN=false
+elif [[ -n "${1:-}" ]]; then
+    echo "error: unknown flag '${1}' (expected --execute)" >&2
+    exit 2
 fi
 
 if [[ -z "${LLVM_SYS_170_PREFIX:-}" ]] && [[ -x "${ROOT_DIR}/tools/ci/with_llvm_env.sh" ]]; then
@@ -28,6 +35,11 @@ if [[ -z "${CLANG_BIN}" ]]; then
     echo "error: clang-17 or clang not found in PATH (set IZEL_CC to override)" >&2
     exit 1
 fi
+
+CLANG_SHIM_DIR="$(mktemp -d "${TMPDIR:-/tmp}/izel-clang-shim.XXXXXX")"
+trap 'rm -rf "${CLANG_SHIM_DIR}"' EXIT
+ln -sf "${CLANG_BIN}" "${CLANG_SHIM_DIR}/clang"
+export PATH="${CLANG_SHIM_DIR}:${PATH}"
 
 echo "[bootstrap] building stage1 (Rust izelc --release)"
 (
@@ -50,6 +62,9 @@ if [[ "${DRY_RUN}" == true ]]; then
     echo "  ${STAGE1_BIN} compiler/izelc.iz -O 3 -o target/selfhost-bootstrap/izelc_stage2"
     echo "  target/selfhost-bootstrap/izelc_stage2"
     echo "  ${CLANG_BIN} -O3 target/selfhost-bootstrap/stage2_emitted.ll -o target/selfhost-bootstrap/stage2_program && target/selfhost-bootstrap/stage2_program"
+    echo "  target/selfhost-bootstrap/izelc_stage2 compiler/izelc.iz target/selfhost-bootstrap/stage3.ll target/selfhost-bootstrap/izelc_stage3"
+    echo "  target/selfhost-bootstrap/izelc_stage3 compiler/izelc.iz target/selfhost-bootstrap/stage4.ll target/selfhost-bootstrap/izelc_stage4 && cmp target/selfhost-bootstrap/stage3.ll target/selfhost-bootstrap/stage4.ll"
+    echo "  target/selfhost-bootstrap/izelc_stage4 compiler/izelc.iz target/selfhost-bootstrap/stage5.ll target/selfhost-bootstrap/izelc_stage5 && cmp target/selfhost-bootstrap/stage4.ll target/selfhost-bootstrap/stage5.ll"
     echo "  sha256sum compiler/izelc.iz > target/selfhost-bootstrap/stage2-input.sha256"
     exit 0
 fi
@@ -121,7 +136,7 @@ IZEL_REC_EOF
     echo "[bootstrap] stage2 multi-func recursion output: $(tr '\n' ' ' < "${STAGE_DIR}/stage2-rec-run.log")"
 )
 
-echo "[bootstrap] stage2 -> stage3 -> stage4 fixed-point self-hosting verification"
+echo "[bootstrap] stage2 -> stage3 -> stage4 -> stage5 fixed-point self-hosting verification"
 (
     cd "${ROOT_DIR}"
     "${STAGE_DIR}/izelc_stage2" compiler/izelc.iz "${STAGE_DIR}/stage3.ll" "${STAGE_DIR}/izelc_stage3" > "${STAGE_DIR}/stage2-to-stage3.log"
