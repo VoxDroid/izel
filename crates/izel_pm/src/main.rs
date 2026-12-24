@@ -4641,7 +4641,7 @@ exit 1
         std::fs::create_dir_all(&base).unwrap();
         std::fs::write(
             base.join("Izel.toml"),
-            "[package]\nname = \"app\"\nversion = \"0.1.0\"\n[dependencies]\nbad_tbl = { path = }\nmissing = { path = \"nope\" }\n",
+            "[package]\nname = \"app\"\nversion = \"0.1.0\"\n[dependencies]\nbad_tbl = { foo = \"bar\" }\nmissing = { path = \"nope\" }\n",
         )
         .unwrap();
         let err = super::audit_izel_project(&base).unwrap_err();

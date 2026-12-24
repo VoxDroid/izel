@@ -112,6 +112,8 @@ impl Database {
     pub fn set<V: 'static + Send + Sync>(&mut self, key: String, value: V) {
         self.revision += 1;
         let rev = self.revision;
+        self.clear_dependencies_of(&key);
+        self.computed_keys.remove(&key);
         self.invalidate_dependents(&key);
         self.storage.insert(key.clone(), Arc::new(value));
         self.revisions.insert(key, rev);
@@ -376,5 +378,23 @@ mod v0291_tests {
                 .execute::<i32, fn(&mut Database) -> Result<i32, QueryError>>("w9_panic", dispatch);
         }));
         assert!(panicked.is_err());
+    }
+
+    #[test]
+    fn test_v0650_database_set_clears_stale_dependencies() {
+        let mut db = Database::new();
+        db.set("a".to_string(), 10i32);
+        let _ = db
+            .execute("k", |d| {
+                let v = *d.get::<i32>("a").unwrap();
+                d.record_dependency("k", "a");
+                Ok(v + 1)
+            })
+            .unwrap();
+        assert_eq!(db.dependencies_of("k"), vec!["a".to_string()]);
+        db.set("k".to_string(), 99i32);
+        assert!(db.dependencies_of("k").is_empty());
+        db.invalidate("a");
+        assert_eq!(*db.get::<i32>("k").unwrap(), 99);
     }
 }

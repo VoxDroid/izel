@@ -202,7 +202,7 @@ pub fn parse_lockfile(content: &str) -> Result<Lockfile, String> {
             continue;
         }
         let header = line.split('#').next().unwrap_or("").trim();
-        if header == "[[package]]" || header == "[package]" {
+        if header == "[[package]]" {
             seen_section = true;
             if let Some(entry) = current.take() {
                 if entry.name.is_empty() || entry.version.is_empty() {
@@ -1336,11 +1336,14 @@ izel_http = { git = "https://github.com/VoxDroid/izel-http.git", tag = "v0.2.0" 
             assert!(super::resolve_cached_archive(Some(&dir), "ok", bad).is_none());
         }
 
-        // Unquoted value is rejected in strict lockfile parsing
-        assert!(super::parse_lockfile("version = 1\n[package]\nname = unquoted\n").is_err());
-        // [package] singular header, non-'=' line, no source/checksum, version = 1
+        // Unquoted value and singular [package] header are rejected in strict lockfile parsing
+        assert!(super::parse_lockfile("version = 1\n[[package]]\nname = unquoted\n").is_err());
+        assert!(super::parse_lockfile(
+            "version = 1\n[package]\nname = \"alpha\"\nversion = \"0.1.0\"\n"
+        )
+        .is_err());
         assert!(super::parse_lockfile("version = 1\nnot_a_kv_line\n").is_err());
-        let raw = "version = 1\n[package]\nname = \"alpha\"\nversion = \"0.1.0\"\n[[package]]\nname = \"beta\"\nversion = \"0.2.0\"\n";
+        let raw = "version = 1\n[[package]]\nname = \"alpha\"\nversion = \"0.1.0\"\n[[package]]\nname = \"beta\"\nversion = \"0.2.0\"\n";
         let parsed = super::parse_lockfile(raw).unwrap();
         assert_eq!(parsed.version, 1);
         assert_eq!(parsed.packages.len(), 2);

@@ -283,12 +283,14 @@ pub fn resolved_code(diag: &Diagnostic) -> &str {
 
 pub fn infer_error_code(msg: &str) -> &'static str {
     let lower = msg.to_ascii_lowercase();
-    let has_zone_word = lower
-        .split(|c: char| !c.is_ascii_alphanumeric())
-        .any(|w| w == "zone");
-    if has_zone_word && (lower.contains("escap") || lower.contains("converge")) {
+    let has_word = |word: &str| {
+        lower
+            .split(|c: char| !c.is_ascii_alphanumeric())
+            .any(|w| w == word)
+    };
+    if has_word("zone") && (lower.contains("escap") || lower.contains("converge")) {
         "E0404"
-    } else if lower.contains("moved") || lower.contains("use after move") {
+    } else if has_word("moved") || lower.contains("use after move") {
         "E0401"
     } else if lower.contains("borrow")
         || lower.contains("aliased")
@@ -745,5 +747,11 @@ mod v029_coverage_tests {
             infer_error_code("Cannot return reference to local variable: x"),
             "E0402"
         );
+    }
+
+    #[test]
+    fn test_v0650_infer_error_code_whole_word_moved() {
+        assert_eq!(infer_error_code("duplicate entry removed"), "E0202");
+        assert_eq!(infer_error_code("value was moved here"), "E0401");
     }
 }

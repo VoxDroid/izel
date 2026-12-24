@@ -816,3 +816,32 @@ forge main() -> i32 {
         tc.diagnostics
     );
 }
+
+#[test]
+fn test_v0650_ward_forge_effect_boundary_integration() {
+    let source = r#"
+ward io_mod {
+    #[effect_boundary(io)]
+    forge safe_op() -> i32 {
+        give 1
+    }
+}
+
+forge main() -> i32 {
+    give io_mod::safe_op()
+}
+"#;
+    let module = parse_module(source);
+    let mut tc = TypeChecker::with_builtins();
+    tc.check_project(&module, std::collections::HashMap::new());
+    assert!(
+        tc.diagnostics.is_empty(),
+        "expected ward effect_boundary forge to typecheck cleanly, got: {:?}",
+        tc.diagnostics
+    );
+    assert!(
+        tc.effect_boundaries.contains_key("io_mod::safe_op"),
+        "expected qualified effect_boundary entry, got: {:?}",
+        tc.effect_boundaries
+    );
+}

@@ -63,6 +63,18 @@ fn format_const_expr_prec(expr: &ast::Expr, parent_prec: u8, is_rhs: bool) -> St
                 inner
             }
         }
+        ast::Expr::Cast(inner, ty) => {
+            let formatted = format!(
+                "{} as {}",
+                format_const_expr_prec(inner, 11, false),
+                format_type(ty)
+            );
+            if 10 < parent_prec || (is_rhs && 10 == parent_prec) {
+                format!("({})", formatted)
+            } else {
+                formatted
+            }
+        }
         _ => "_".to_string(),
     }
 }
@@ -634,5 +646,50 @@ forge main() {}";
             )),
         );
         assert_eq!(format_const_expr(&not_neg), "!-x");
+    }
+
+    #[test]
+    fn test_v0650_format_const_expr_cast() {
+        let cast = ast::Expr::Cast(
+            Box::new(ast::Expr::Literal(ast::Literal::Int(42))),
+            ast::Type::Prim("u64".to_string()),
+        );
+        assert_eq!(super::format_const_expr(&cast), "42 as u64");
+        let neg_cast = ast::Expr::Unary(ast::UnaryOp::Neg, Box::new(cast.clone()));
+        assert_eq!(super::format_const_expr(&neg_cast), "-(42 as u64)");
+        assert_eq!(
+            super::format_const_expr_prec(&cast, 10, true),
+            "(42 as u64)"
+        );
+    }
+
+    #[test]
+    fn test_v0650_cast_rhs_add_prec() {
+        let cast_expr = || {
+            ast::Expr::Cast(
+                Box::new(ast::Expr::Ident("x".to_string(), izel_span::Span::dummy())),
+                ast::Type::Path(vec!["i64".to_string()], vec![]),
+            )
+        };
+        let add_rhs = ast::Expr::Binary(
+            ast::BinaryOp::Add,
+            Box::new(ast::Expr::Literal(ast::Literal::Int(1))),
+            Box::new(cast_expr()),
+        );
+        let mul_rhs = ast::Expr::Binary(
+            ast::BinaryOp::Mul,
+            Box::new(ast::Expr::Literal(ast::Literal::Int(2))),
+            Box::new(cast_expr()),
+        );
+        let ty_add = ast::Type::Path(
+            vec!["Arr".to_string()],
+            vec![ast::GenericArg::Expr(add_rhs)],
+        );
+        let ty_mul = ast::Type::Path(
+            vec!["Arr".to_string()],
+            vec![ast::GenericArg::Expr(mul_rhs)],
+        );
+        assert_eq!(format_type(&ty_add), "Arr<1 + x as i64>");
+        assert_eq!(format_type(&ty_mul), "Arr<2 * (x as i64)>");
     }
 }

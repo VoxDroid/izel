@@ -806,7 +806,7 @@ impl Evaluator {
                                 "u8" => Value::Int((*f as u8) as i128),
                                 "u16" => Value::Int((*f as u16) as i128),
                                 "u32" => Value::Int((*f as u32) as i128),
-                                "u64" => Value::Int((*f as u64) as i128),
+                                "u64" | "usize" => Value::Int((*f as u64) as i128),
                                 "u128" => Value::Int((*f as u128) as i128),
                                 _ => Value::Int(*f as i128),
                             },
@@ -2870,5 +2870,7 @@ mod v0630_tests {
         assert_eq!(eval_int(42.9, "i16"), 42);
         assert_eq!(eval_int(42.9, "i128"), 42);
         assert_eq!(eval_int(42.9, "u128"), 42);
+        assert_eq!(eval_int(-5.0, "usize"), 0);
+        assert_eq!(eval_int(1e30, "usize"), u64::MAX as i128);
     }
 }

@@ -4,6 +4,14 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
+## [0.65.0] - 2026-12-24
+
+- **Lexer (`izel_lexer`)**: Dispatched raw strings (`r"..."`, `r#"..."#`) inside `{...}` interpolations in `lex_interpolated_string` while preserving identifier-suffix quotes.
+- **Borrow & Type Checkers (`izel_borrow`, `izel_typeck`)**: Replaced `.expect("matching zone ordinal")` with `.unwrap_or(depth)` to prevent panics on asymmetric diamond `ZoneExit`, sorted `compute_zone_enter_ordinals` by block index, and registered qualified `effect_boundaries` (`<prefix>::<name>`) for ward `forge` declarations.
+- **Codegen, Diagnostics & Query (`izel_codegen`, `izel_diagnostics`, `izel_query`)**: Passed per-operand `(lhs_unsigned, rhs_unsigned)` signedness into `gen_bin_op_with_sign`, switched `infer_error_code` `"moved"` detection to whole-word matching, and cleared stale dependency edges in `Database::set`.
+- **Package Manager (`izel_pm`)**: Rejected empty non-trailing comma segments, conflicting `tag`/`branch`/`rev` selectors, and malformed/combined `path`+`git` inline tables in `manifest.rs`; rejected singular `[package]` headers in `lockfile.rs`; scoped `resolve_dependency_graph` constraints by origin and pruned orphaned transitive packages.
+- **Linter, Docgen, WASM Playground, Docs & Bootstrap**: Walked `Expr::Cast` target types in `izel_lint::collect_expr_idents`, formatted `Expr::Cast` in `izel_doc::format_const_expr_prec`, added `"usize"` saturating float-to-int cast in `tools/playground/wasm`, resolved `IZEL_CC` via `command -v` and deferred Stage-1 builds past `DRY_RUN` in `self_host_bootstrap.sh`, and synced `SECURITY.md` (`0.65.x`), `docs/ci_workflow_notes.md`, and `docs/ROADMAP_TO_V1.md`.
+
 ## [0.64.0] - 2026-12-23
 ### Fixed
 - **Lexer, HIR, Type Checker & Codegen (`izel_lexer`, `izel_hir`, `izel_typeck`, `izel_codegen`)**: Skipped `//` line comments and `/~ ... ~/` block comments inside `{...}` interpolation expressions in `lex_interpolated_string`; recursively registered nested `<outer>::<inner>::<member>` ward paths and qualified `overload_env` entries for ward `forge` overloads in `izel_typeck`; preserved declared function effects in `HirLowerer::lower_ast_type` via shared `Effect::from_name`; promoted `bool` (`i1`) operands in mixed float binary ops via `uitofp` instead of `sitofp` in `izel_codegen`.
