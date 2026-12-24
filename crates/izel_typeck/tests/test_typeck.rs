@@ -787,3 +787,32 @@ forge main() -> i32 {
         tc.diagnostics
     );
 }
+
+#[test]
+fn test_v0640_nested_ward_overloads_integration() {
+    let source = r#"
+ward math {
+    ward ops {
+        static BIAS: i32 = 5
+        forge combine(a: i32) -> i32 {
+            give a + BIAS
+        }
+        forge combine(a: i32, b: i32) -> i32 {
+            give a + b + BIAS
+        }
+    }
+}
+
+forge main() -> i32 {
+    give math::ops::combine(1) + math::ops::combine(2, 3) + math::ops::BIAS
+}
+"#;
+    let module = parse_module(source);
+    let mut tc = TypeChecker::with_builtins();
+    tc.check_project(&module, std::collections::HashMap::new());
+    assert!(
+        tc.diagnostics.is_empty(),
+        "expected nested ward::subward overloads to typecheck cleanly, got: {:?}",
+        tc.diagnostics
+    );
+}

@@ -995,6 +995,52 @@ impl TypeChecker {
         }
     }
 
+    fn collect_ward_signature(&mut self, w: &ast::Ward, parent_prefix: &str) {
+        self.validate_non_forge_attribute_macros(&w.attributes, "ward");
+        if self.has_error_attr(&w.attributes) {
+            self.diagnostics
+                .push(izel_diagnostics::Diagnostic::error().with_message(format!(
+                    "#[error] can only be applied to scroll declarations, found on ward '{}'",
+                    w.name
+                )));
+        }
+        let prefix = if parent_prefix.is_empty() {
+            w.name.clone()
+        } else {
+            format!("{}::{}", parent_prefix, w.name)
+        };
+        for it in &w.items {
+            match it {
+                ast::Item::Ward(nested) => self.collect_ward_signature(nested, &prefix),
+                ast::Item::Forge(f) => {
+                    self.collect_item_signature(it);
+                    let scheme = self
+                        .env
+                        .last()
+                        .expect("global scope")
+                        .get(&f.name)
+                        .expect("ward forge registered")
+                        .clone();
+                    let qualified = format!("{}::{}", prefix, f.name);
+                    self.define_scheme(qualified.clone(), scheme.clone());
+                    self.register_overload(qualified, scheme);
+                }
+                ast::Item::Static(st) => {
+                    self.collect_item_signature(it);
+                    let scheme = self
+                        .env
+                        .last()
+                        .expect("global scope")
+                        .get(&st.name)
+                        .expect("ward static registered")
+                        .clone();
+                    self.define_scheme(format!("{}::{}", prefix, st.name), scheme);
+                }
+                _ => self.collect_item_signature(it),
+            }
+        }
+    }
+
     fn collect_item_signature(&mut self, item: &ast::Item) {
         match item {
             ast::Item::Weave(w) => {
@@ -1088,31 +1134,7 @@ impl TypeChecker {
                 self.current_self = old_self;
             }
             ast::Item::Ward(w) => {
-                self.validate_non_forge_attribute_macros(&w.attributes, "ward");
-                if self.has_error_attr(&w.attributes) {
-                    self.diagnostics
-                        .push(izel_diagnostics::Diagnostic::error().with_message(format!(
-                        "#[error] can only be applied to scroll declarations, found on ward '{}'",
-                        w.name
-                    )));
-                }
-                for it in &w.items {
-                    self.collect_item_signature(it);
-                    if let Some(name) = match it {
-                        ast::Item::Forge(f) => Some(f.name.as_str()),
-                        ast::Item::Static(st) => Some(st.name.as_str()),
-                        _ => None,
-                    } {
-                        let scheme = self
-                            .env
-                            .last()
-                            .expect("global scope")
-                            .get(name)
-                            .expect("ward member registered")
-                            .clone();
-                        self.define_scheme(format!("{}::{}", w.name, name), scheme);
-                    }
-                }
+                self.collect_ward_signature(w, "");
             }
             ast::Item::Static(st) => {
                 self.validate_non_forge_attribute_macros(&st.attributes, "static");
@@ -1343,21 +1365,7 @@ impl TypeChecker {
     }
 
     fn parse_effect_name(&self, name: &str) -> Effect {
-        match name {
-            "io" => Effect::IO,
-            "net" => Effect::Net,
-            "alloc" => Effect::Alloc,
-            "panic" => Effect::Panic,
-            "unsafe" => Effect::Unsafe,
-            "time" => Effect::Time,
-            "rand" => Effect::Rand,
-            "env" => Effect::Env,
-            "ffi" => Effect::Ffi,
-            "thread" => Effect::Thread,
-            "mut" => Effect::Mut,
-            "pure" => Effect::Pure,
-            _ => Effect::User(name.to_string()),
-        }
+        Effect::from_name(name)
     }
 
     fn parse_effect_boundary_attr(
@@ -10325,6 +10333,42 @@ ward geom {
 forge main() -> i32 {
     let r = geom::Rect { w: 3, h: 4 }
     give geom::area(r) + geom::SCALE
+}
+"#;
+        let tokens = tokenize(src);
+        let mut parser = izel_parser::Parser::new(tokens, src.to_string());
+        let lowerer = izel_ast_lower::Lowerer::new(src);
+        let mut items = Vec::new();
+        for _ in 0..2 {
+            let cst = parser.parse_decl();
+            items.extend(lowerer.lower_item(&cst));
+        }
+        let module = ast::Module { items };
+        let mut tc = TypeChecker::new();
+        tc.check_project(&module, std::collections::HashMap::new());
+        assert!(
+            tc.diagnostics.is_empty(),
+            "unexpected diagnostics: {:?}",
+            tc.diagnostics
+        );
+    }
+
+    #[test]
+    fn test_v0640_nested_ward_and_overloaded_forge_resolution() {
+        let src = r#"
+ward outer {
+    ward inner {
+        static OFFSET: i32 = 10
+        forge add(x: i32) -> i32 {
+            give x + 1
+        }
+        forge add(x: i32, y: i32) -> i32 {
+            give x + y
+        }
+    }
+}
+forge main() -> i32 {
+    give outer::inner::add(1) + outer::inner::add(2, 3) + outer::inner::OFFSET
 }
 "#;
         let tokens = tokenize(src);

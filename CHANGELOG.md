@@ -4,6 +4,12 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
+## [0.64.0] - 2026-12-23
+### Fixed
+- **Lexer, HIR, Type Checker & Codegen (`izel_lexer`, `izel_hir`, `izel_typeck`, `izel_codegen`)**: Skipped `//` line comments and `/~ ... ~/` block comments inside `{...}` interpolation expressions in `lex_interpolated_string`; recursively registered nested `<outer>::<inner>::<member>` ward paths and qualified `overload_env` entries for ward `forge` overloads in `izel_typeck`; preserved declared function effects in `HirLowerer::lower_ast_type` via shared `Effect::from_name`; promoted `bool` (`i1`) operands in mixed float binary ops via `uitofp` instead of `sitofp` in `izel_codegen`.
+- **Borrow Checker (`izel_borrow`)**: Widened `may_hold_ref` to include `Type::Function`, `Type::Param`, `Type::Var`, and `Type::Error`; tracked per-entry zone ordinals and propagated active zone stacks across CFG blocks in `compute_initialized_sets` so cross-block nested zones and sibling shadowed zones resolve distinct `ZoneAllocator` locals.
+- **PM, WASM Playground, Bootstrap & Docs (`izel_pm`, `tools/playground/wasm`, `tools/bootstrap`, `docs`)**: Rejected `[section]`/`[[section]]` table-array collisions, embedded `[` in section headers, and empty inline-table values in `Izel.toml`; switched WASM playground float-to-int casts to direct saturating casts per target integer width; rejected unknown CLI flags in `self_host_bootstrap.sh`, added a temporary `clang -> ${CLANG_BIN}` PATH shim for `IZEL_CC`/`clang-17`-only hosts, and synced Stage-5 dry-run/progress messaging; aligned `docs/ci_workflow_notes.md` and `docs/ROADMAP_TO_V1.md` with `v0.64.0` and live `ci.yml` job names.
+
 ## [0.63.0] - 2026-12-23
 ### Fixed
 - **Lexer, HIR, Type Checker & Codegen (`izel_lexer`, `izel_hir`, `izel_typeck`, `izel_codegen`)**: Registered qualified `<ward>::<member>` schemes for `forge` and `static` items inside `ward` declarations in `izel_typeck`; Skipped quoted string (`"..."`) and char (`'...'`) literals inside `{...}` interpolation expressions in `lex_interpolated_string`; lowered `ast::Type::Function` to `Type::Function` in `HirLowerer::lower_ast_type`; emitted `fcmp one` (`FloatPredicate::ONE`) instead of `fptoui` when converting `FloatValue` to `i1` (`bool`) in `Instruction::Assign`.

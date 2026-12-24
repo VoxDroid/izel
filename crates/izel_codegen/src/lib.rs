@@ -2492,14 +2492,17 @@ impl<'ctx, 'a> MirCodegen<'ctx, 'a> {
                 return Err(anyhow!(
                     "unsupported non-numeric operand in float binary op"
                 ));
-            } else if is_unsigned {
-                self.builder
-                    .build_unsigned_int_to_float(lhs.into_int_value(), target_ft, "lhs_uitofp")
-                    .expect("LLVM IR builder")
             } else {
-                self.builder
-                    .build_signed_int_to_float(lhs.into_int_value(), target_ft, "lhs_sitofp")
-                    .expect("LLVM IR builder")
+                let li = lhs.into_int_value();
+                if is_unsigned || li.get_type().get_bit_width() == 1 {
+                    self.builder
+                        .build_unsigned_int_to_float(li, target_ft, "lhs_uitofp")
+                        .expect("LLVM IR builder")
+                } else {
+                    self.builder
+                        .build_signed_int_to_float(li, target_ft, "lhs_sitofp")
+                        .expect("LLVM IR builder")
+                }
             };
             let r = if rhs.is_float_value() {
                 let rf = rhs.into_float_value();
@@ -2514,14 +2517,17 @@ impl<'ctx, 'a> MirCodegen<'ctx, 'a> {
                 return Err(anyhow!(
                     "unsupported non-numeric operand in float binary op"
                 ));
-            } else if is_unsigned {
-                self.builder
-                    .build_unsigned_int_to_float(rhs.into_int_value(), target_ft, "rhs_uitofp")
-                    .expect("LLVM IR builder")
             } else {
-                self.builder
-                    .build_signed_int_to_float(rhs.into_int_value(), target_ft, "rhs_sitofp")
-                    .expect("LLVM IR builder")
+                let ri = rhs.into_int_value();
+                if is_unsigned || ri.get_type().get_bit_width() == 1 {
+                    self.builder
+                        .build_unsigned_int_to_float(ri, target_ft, "rhs_uitofp")
+                        .expect("LLVM IR builder")
+                } else {
+                    self.builder
+                        .build_signed_int_to_float(ri, target_ft, "rhs_sitofp")
+                        .expect("LLVM IR builder")
+                }
             };
             return match op {
                 BinOp::Add => Ok(self
@@ -15871,6 +15877,49 @@ mod tests {
         assert!(
             ir.contains("fcmp one"),
             "expected fcmp one in IR:
+{ir}"
+        );
+    }
+
+    #[test]
+    fn test_v0640_bool_float_binop_uses_uitofp() {
+        let context = Context::create();
+        let module = context.create_module("v0640_bool_float_binop");
+        let builder = context.create_builder();
+        let mut cg = MirCodegen::new(&context, &module, &builder);
+        let f64_ty = context.f64_type();
+        let fn_ty = f64_ty.fn_type(&[context.bool_type().into(), f64_ty.into()], false);
+        let f_fn = cg.module.add_function("test_bool_float", fn_ty, None);
+        let entry = context.append_basic_block(f_fn, "entry");
+        cg.builder.position_at_end(entry);
+
+        let b_true = f_fn.get_nth_param(0).unwrap();
+        let f_val = f_fn.get_nth_param(1).unwrap();
+        let lhs_res = cg
+            .gen_bin_op_with_sign(izel_mir::BinOp::Add, b_true, f_val, false)
+            .unwrap();
+        let rhs_res = cg
+            .gen_bin_op_with_sign(izel_mir::BinOp::Add, f_val, b_true, false)
+            .unwrap();
+        let total = cg
+            .builder
+            .build_float_add(
+                lhs_res.into_float_value(),
+                rhs_res.into_float_value(),
+                "sum",
+            )
+            .unwrap();
+        cg.builder.build_return(Some(&total)).unwrap();
+
+        let ir = cg.module.print_to_string().to_string();
+        assert!(
+            ir.contains("uitofp i1"),
+            "expected uitofp i1 in IR:
+{ir}"
+        );
+        assert!(
+            !ir.contains("sitofp i1"),
+            "unexpected sitofp i1 in IR:
 {ir}"
         );
     }

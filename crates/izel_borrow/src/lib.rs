@@ -54,6 +54,10 @@ impl BorrowChecker {
                 | Type::Witness(..)
                 | Type::BuiltinWitness(..)
                 | Type::Assoc(..)
+                | Type::Function { .. }
+                | Type::Param(..)
+                | Type::Var(..)
+                | Type::Error
         )
     }
 
@@ -70,6 +74,26 @@ impl BorrowChecker {
             })
             .nth(depth.saturating_sub(1))
             .map(|(idx, _)| Local(idx))
+    }
+
+    fn compute_zone_enter_ordinals(
+        mir: &MirBody,
+        order: &[izel_mir::BlockId],
+    ) -> FxHashMap<(izel_mir::BlockId, usize), usize> {
+        let mut enter_ordinals: FxHashMap<(izel_mir::BlockId, usize), usize> = FxHashMap::default();
+        let mut seen_zone_counts: FxHashMap<String, usize> = FxHashMap::default();
+        for &node in order {
+            for (inst_idx, instr) in mir.blocks[node].instructions.iter().enumerate() {
+                if let Instruction::ZoneEnter(name) = instr {
+                    let ord = seen_zone_counts
+                        .entry(name.clone())
+                        .and_modify(|c| *c += 1)
+                        .or_insert(1);
+                    enter_ordinals.insert((node, inst_idx), *ord);
+                }
+            }
+        }
+        enter_ordinals
     }
 
     fn update_call_ref_sources(
@@ -445,6 +469,7 @@ impl BorrowChecker {
         }
     }
 
+    #[allow(clippy::type_complexity)]
     fn compute_definite_init(
         &self,
         mir: &MirBody,
@@ -452,6 +477,7 @@ impl BorrowChecker {
     ) -> (
         FxHashMap<izel_mir::BlockId, FxHashSet<Local>>,
         FxHashMap<izel_mir::BlockId, FxHashSet<Local>>,
+        FxHashMap<izel_mir::BlockId, FxHashMap<String, Vec<usize>>>,
     ) {
         let mut params = FxHashSet::default();
         for i in 0..mir.arg_count {
@@ -465,8 +491,14 @@ impl BorrowChecker {
             }
         }
 
+        let enter_ordinals = Self::compute_zone_enter_ordinals(mir, order);
+
         let mut init_in: FxHashMap<izel_mir::BlockId, FxHashSet<Local>> = FxHashMap::default();
         let mut init_out: FxHashMap<izel_mir::BlockId, FxHashSet<Local>> = FxHashMap::default();
+        let mut zone_stacks_in: FxHashMap<izel_mir::BlockId, FxHashMap<String, Vec<usize>>> =
+            FxHashMap::default();
+        let mut zone_stacks_out: FxHashMap<izel_mir::BlockId, FxHashMap<String, Vec<usize>>> =
+            FxHashMap::default();
 
         if let Some(&entry) = order.first() {
             init_in.insert(entry, params.clone());
@@ -497,30 +529,33 @@ impl BorrowChecker {
                 };
 
                 let mut state = new_in.clone();
-                let mut zone_depths: FxHashMap<String, usize> = FxHashMap::default();
+                let mut zone_stacks: FxHashMap<String, Vec<usize>> = if node == mir.entry {
+                    FxHashMap::default()
+                } else {
+                    preds
+                        .get(&node)
+                        .and_then(|ps| ps.iter().find_map(|p| zone_stacks_out.get(p)))
+                        .cloned()
+                        .unwrap_or_default()
+                };
+                zone_stacks_in.insert(node, zone_stacks.clone());
                 let block = &mir.blocks[node];
-                for instr in &block.instructions {
+                for (inst_idx, instr) in block.instructions.iter().enumerate() {
                     match instr {
                         Instruction::Assign(place, rvalue) => {
                             self.transfer_rvalue(rvalue, &mut state, mir);
                             state.insert(*place);
                         }
                         Instruction::ZoneEnter(name) => {
-                            let depth = zone_depths
-                                .entry(name.clone())
-                                .and_modify(|d| *d += 1)
-                                .or_insert(1);
-                            if let Some(loc) = Self::find_zone_allocator_local(mir, name, *depth) {
+                            let ord = enter_ordinals[&(node, inst_idx)];
+                            zone_stacks.entry(name.clone()).or_default().push(ord);
+                            if let Some(loc) = Self::find_zone_allocator_local(mir, name, ord) {
                                 state.insert(loc);
                             }
                         }
                         Instruction::ZoneExit(name) => {
-                            let depth = zone_depths.get_mut(name).map_or(1, |d| {
-                                let cur = *d;
-                                *d = cur.saturating_sub(1);
-                                cur
-                            });
-                            if let Some(loc) = Self::find_zone_allocator_local(mir, name, depth) {
+                            let ord = zone_stacks.get_mut(name).and_then(Vec::pop).unwrap_or(1);
+                            if let Some(loc) = Self::find_zone_allocator_local(mir, name, ord) {
                                 state.remove(&loc);
                             }
                         }
@@ -562,10 +597,14 @@ impl BorrowChecker {
                     init_out.insert(node, state);
                     changed = true;
                 }
+                if zone_stacks_out.get(&node) != Some(&zone_stacks) {
+                    zone_stacks_out.insert(node, zone_stacks);
+                    changed = true;
+                }
             }
         }
 
-        (init_in, init_out)
+        (init_in, init_out, zone_stacks_in)
     }
 
     #[allow(clippy::type_complexity)]
@@ -802,7 +841,8 @@ impl BorrowChecker {
 
     fn check_all(&mut self, mir: &MirBody, active_borrows: &FxHashMap<Local, Vec<ActiveBorrow>>) {
         let order = Self::reachable_blocks(mir);
-        let (init_in, init_out) = self.compute_definite_init(mir, &order);
+        let enter_ordinals = Self::compute_zone_enter_ordinals(mir, &order);
+        let (init_in, init_out, zone_stacks_in) = self.compute_definite_init(mir, &order);
         let (block_zones_out, block_zone_allocs_out, block_ref_sources_out, converged) =
             Self::compute_zone_and_ref_flow(mir, &order);
         if !converged {
@@ -814,6 +854,7 @@ impl BorrowChecker {
 
         for node in order {
             let mut initialized = init_in.get(&node).cloned().unwrap_or_default();
+            let mut zone_ordinals = zone_stacks_in.get(&node).cloned().unwrap_or_default();
             let (mut active_zones, mut zone_allocations, mut ref_sources) =
                 Self::merge_zone_and_ref_inputs(
                     mir,
@@ -867,8 +908,9 @@ impl BorrowChecker {
                 match instr {
                     Instruction::ZoneEnter(name) => {
                         active_zones.push(name.clone());
-                        let depth = active_zones.iter().filter(|z| *z == name).count();
-                        if let Some(loc) = Self::find_zone_allocator_local(mir, name, depth) {
+                        let ord = enter_ordinals[&(node, inst_idx)];
+                        zone_ordinals.entry(name.clone()).or_default().push(ord);
+                        if let Some(loc) = Self::find_zone_allocator_local(mir, name, ord) {
                             initialized.insert(loc);
                         }
                     }
@@ -877,7 +919,11 @@ impl BorrowChecker {
                             continue;
                         };
                         let depth = active_zones[..=pos].iter().filter(|z| *z == name).count();
-                        if let Some(loc) = Self::find_zone_allocator_local(mir, name, depth) {
+                        let ord = zone_ordinals
+                            .get_mut(name)
+                            .and_then(Vec::pop)
+                            .expect("matching zone ordinal");
+                        if let Some(loc) = Self::find_zone_allocator_local(mir, name, ord) {
                             initialized.remove(&loc);
                         }
                         if let Some(alloc_locals) = zone_allocations.remove(&(name.clone(), depth))
@@ -4037,6 +4083,77 @@ mod tests {
             Instruction::ZoneExit("z".to_string()),
         ];
         mir.blocks[mir.entry].terminator = Some(Terminator::Return(None));
+        let mut bc = BorrowChecker::new();
+        assert!(bc.check(&mir).is_ok(), "unexpected errors: {:?}", bc.errors);
+    }
+
+    #[test]
+    fn test_v0640_may_hold_ref_and_cross_block_sibling_zones() {
+        use izel_typeck::type_system::PrimType;
+        assert!(BorrowChecker::may_hold_ref(&Type::Function {
+            params: vec![],
+            ret: Box::new(Type::Prim(PrimType::Void)),
+            effects: izel_typeck::type_system::EffectSet::Concrete(vec![]),
+        }));
+        assert!(BorrowChecker::may_hold_ref(&Type::Param("T".to_string())));
+        assert!(BorrowChecker::may_hold_ref(&Type::Var(0)));
+        assert!(BorrowChecker::may_hold_ref(&Type::Error));
+
+        // Cross-block nested zone + sibling shadowed zone in separate blocks
+        let mut mir = MirBody::new();
+        mir.locals = vec![
+            izel_mir::LocalData {
+                name: "z".to_string(),
+                ty: Type::Prim(PrimType::ZoneAllocator),
+            },
+            izel_mir::LocalData {
+                name: "z".to_string(),
+                ty: Type::Prim(PrimType::ZoneAllocator),
+            },
+            izel_mir::LocalData {
+                name: "z".to_string(),
+                ty: Type::Prim(PrimType::ZoneAllocator),
+            },
+            izel_mir::LocalData {
+                name: "use1".to_string(),
+                ty: Type::Prim(PrimType::ZoneAllocator),
+            },
+            izel_mir::LocalData {
+                name: "use2".to_string(),
+                ty: Type::Prim(PrimType::ZoneAllocator),
+            },
+        ];
+        let b1 = mir.blocks.add_node(izel_mir::BasicBlock {
+            instructions: vec![],
+            terminator: None,
+        });
+        let b2 = mir.blocks.add_node(izel_mir::BasicBlock {
+            instructions: vec![],
+            terminator: None,
+        });
+        mir.blocks
+            .add_edge(mir.entry, b1, izel_mir::ControlFlow::Unconditional);
+        mir.blocks
+            .add_edge(b1, b2, izel_mir::ControlFlow::Unconditional);
+        // Entry enters outer z (ord 1 -> Local(0)) and jumps to b1
+        mir.blocks[mir.entry].instructions = vec![Instruction::ZoneEnter("z".to_string())];
+        mir.blocks[mir.entry].terminator = Some(Terminator::Goto(b1));
+        // b1 enters inner z (ord 2 -> Local(1)), exits inner z (Local(1)), uses outer z (Local(0)), exits outer z, jumps to b2
+        mir.blocks[b1].instructions = vec![
+            Instruction::ZoneEnter("z".to_string()),
+            Instruction::ZoneExit("z".to_string()),
+            Instruction::Assign(Local(3), Rvalue::Use(Operand::Move(Local(0)))),
+            Instruction::ZoneExit("z".to_string()),
+        ];
+        mir.blocks[b1].terminator = Some(Terminator::Goto(b2));
+        // b2 enters sibling z (ord 3 -> Local(2)), uses Local(2), exits sibling z
+        mir.blocks[b2].instructions = vec![
+            Instruction::ZoneEnter("z".to_string()),
+            Instruction::Assign(Local(4), Rvalue::Use(Operand::Move(Local(2)))),
+            Instruction::ZoneExit("z".to_string()),
+        ];
+        mir.blocks[b2].terminator = Some(Terminator::Return(None));
+
         let mut bc = BorrowChecker::new();
         assert!(bc.check(&mir).is_ok(), "unexpected errors: {:?}", bc.errors);
     }
