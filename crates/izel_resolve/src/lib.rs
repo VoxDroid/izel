@@ -769,14 +769,17 @@ impl Resolver {
             let symbol = current_scope.resolve_local(name);
             match symbol {
                 Some(sym) if sym.is_module => {
-                    if let Some(module_scope) = sym.module_scope.clone() {
-                        current_scope = module_scope;
-                    }
+                    let Some(module_scope) = sym.module_scope.clone() else {
+                        return;
+                    };
+                    current_scope = module_scope;
                 }
                 None => {
-                    let new_mod_scope = self
-                        .load_module(&full_path)
-                        .unwrap_or_else(|| Arc::new(Scope::new(None)));
+                    let new_mod_scope = match self.load_module(&full_path) {
+                        Some(scope) => scope,
+                        None if is_last => return,
+                        None => Arc::new(Scope::new(None)),
+                    };
                     let id = self.next_id();
                     current_scope.define_module(name.clone(), *span, id, new_mod_scope.clone());
                     current_scope = new_mod_scope;
@@ -1836,5 +1839,49 @@ impl next {
         let tree3 = parse_cst(src3);
         r.resolve_node(&tree3, src3);
         assert!(r.current_scope.resolve_local("baz").is_none());
+    }
+
+    #[test]
+    fn test_v0680_draw_missing_module_and_none_module_scope() {
+        // Case 1: module symbol with module_scope: None must not merge parent scope
+        let mut resolver = Resolver::new(None);
+        let parent_id = resolver.next_id();
+        resolver
+            .current_scope
+            .define("secret".to_string(), Span::dummy(), parent_id);
+        let broken_id = resolver.next_id();
+        resolver.current_scope.symbols.write().unwrap().insert(
+            "broken_mod".to_string(),
+            Symbol {
+                name: "broken_mod".to_string(),
+                span: Span::dummy(),
+                def_id: broken_id,
+                is_module: true,
+                module_scope: None,
+            },
+        );
+        let src1 = "draw broken_mod;
+";
+        let cst1 = parse_cst(src1);
+        resolver.resolve_node(&cst1, src1);
+
+        // Case 2: unresolved draw segment must not inject an empty module stub into parent scope
+        let mut resolver2 = Resolver::new(None);
+        let pkg_scope = Arc::new(Scope::new(None));
+        let pkg_id = resolver2.next_id();
+        resolver2.current_scope.define_module(
+            "pkg".to_string(),
+            Span::dummy(),
+            pkg_id,
+            pkg_scope.clone(),
+        );
+        let src2 = "draw pkg::nonexistent;
+";
+        let cst2 = parse_cst(src2);
+        resolver2.resolve_node(&cst2, src2);
+        assert!(
+            pkg_scope.resolve_local("nonexistent").is_none(),
+            "unresolved draw must not mutate parent scope with an empty stub"
+        );
     }
 }

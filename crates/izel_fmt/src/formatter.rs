@@ -269,29 +269,31 @@ impl<'a> Formatter<'a> {
                 | TokenKind::Nil
         );
 
-        let is_prefix_minus_or_star = matches!(token.kind, TokenKind::Minus | TokenKind::Star)
-            && !matches!(
-                self.last_token,
-                Some(
-                    TokenKind::Ident
-                        | TokenKind::Int { .. }
-                        | TokenKind::Float
-                        | TokenKind::Str { .. }
-                        | TokenKind::InterpolatedStr { .. }
-                        | TokenKind::Char { .. }
-                        | TokenKind::Byte { .. }
-                        | TokenKind::ByteStr { .. }
-                        | TokenKind::True
-                        | TokenKind::False
-                        | TokenKind::Nil
-                        | TokenKind::SelfKw
-                        | TokenKind::SelfType
-                        | TokenKind::CloseParen
-                        | TokenKind::CloseBracket
-                        | TokenKind::CloseBrace
-                        | TokenKind::Question
-                )
-            );
+        let is_prefix_minus_or_star = matches!(
+            token.kind,
+            TokenKind::Minus | TokenKind::Star | TokenKind::Ampersand
+        ) && !matches!(
+            self.last_token,
+            Some(
+                TokenKind::Ident
+                    | TokenKind::Int { .. }
+                    | TokenKind::Float
+                    | TokenKind::Str { .. }
+                    | TokenKind::InterpolatedStr { .. }
+                    | TokenKind::Char { .. }
+                    | TokenKind::Byte { .. }
+                    | TokenKind::ByteStr { .. }
+                    | TokenKind::True
+                    | TokenKind::False
+                    | TokenKind::Nil
+                    | TokenKind::SelfKw
+                    | TokenKind::SelfType
+                    | TokenKind::CloseParen
+                    | TokenKind::CloseBracket
+                    | TokenKind::CloseBrace
+                    | TokenKind::Question
+            )
+        );
 
         let space_before = !is_prefix_minus_or_star
             && matches!(
@@ -302,6 +304,7 @@ impl<'a> Formatter<'a> {
                     | TokenKind::Slash
                     | TokenKind::Percent
                     | TokenKind::Ampersand
+                    | TokenKind::Bar
                     | TokenKind::Pipe
                     | TokenKind::Caret
                     | TokenKind::Shl
@@ -309,6 +312,9 @@ impl<'a> Formatter<'a> {
                     | TokenKind::Equal
                     | TokenKind::PlusEqual
                     | TokenKind::MinusEqual
+                    | TokenKind::StarEqual
+                    | TokenKind::SlashEqual
+                    | TokenKind::PercentEqual
                     | TokenKind::QuestionQuestion
                     | TokenKind::EqEq
                     | TokenKind::NotEq
@@ -584,5 +590,17 @@ forge second() -> i64 { 2 }
         assert!(formatted.contains("a += 1"), "got:\n{formatted}");
         assert!(formatted.contains("a -= 2"), "got:\n{formatted}");
         assert!(formatted.contains("a ?? b"), "got:\n{formatted}");
+    }
+
+    #[test]
+    fn test_v0680_formatter_bar_compound_assign_and_prefix_ampersand() {
+        let src = "forge f(x: &i32) -> i32 { let ~a = 1|2; a*=3; a/=2; a%=5; let r = &a; give a }";
+        let formatted = crate::format_source(src);
+        assert!(formatted.contains("x: &i32"), "got: {}", formatted);
+        assert!(formatted.contains("1 | 2"), "got: {}", formatted);
+        assert!(formatted.contains("a *= 3"), "got: {}", formatted);
+        assert!(formatted.contains("a /= 2"), "got: {}", formatted);
+        assert!(formatted.contains("a %= 5"), "got: {}", formatted);
+        assert!(formatted.contains("let r = &a"), "got: {}", formatted);
     }
 }

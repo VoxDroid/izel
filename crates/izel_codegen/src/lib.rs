@@ -2596,23 +2596,42 @@ impl<'ctx, 'a> MirCodegen<'ctx, 'a> {
         };
         let lbw = l.get_type().get_bit_width();
         let rbw = r.get_type().get_bit_width();
+        let mut shift_oob = None;
         if matches!(op, BinOp::Shl | BinOp::Shr) {
-            if rbw > lbw {
+            let oob = if rbw > lbw {
+                let max_shift = r.get_type().const_int(lbw as u64, false);
+                let oob = self
+                    .builder
+                    .build_int_compare(IntPredicate::UGE, r, max_shift, "shift_oob")
+                    .expect("LLVM IR builder");
                 r = self
                     .builder
                     .build_int_truncate(r, l.get_type(), "rhs_trunc")
                     .expect("LLVM IR builder");
-            } else if rbw < lbw {
-                r = if rhs_unsigned || rbw == 1 {
-                    self.builder
-                        .build_int_z_extend(r, l.get_type(), "rhs_zext")
-                        .expect("LLVM IR builder")
-                } else {
-                    self.builder
-                        .build_int_s_extend(r, l.get_type(), "rhs_sext")
-                        .expect("LLVM IR builder")
-                };
-            }
+                oob
+            } else {
+                if rbw < lbw {
+                    r = if rhs_unsigned || rbw == 1 {
+                        self.builder
+                            .build_int_z_extend(r, l.get_type(), "rhs_zext")
+                            .expect("LLVM IR builder")
+                    } else {
+                        self.builder
+                            .build_int_s_extend(r, l.get_type(), "rhs_sext")
+                            .expect("LLVM IR builder")
+                    };
+                }
+                let max_shift = l.get_type().const_int(lbw as u64, false);
+                self.builder
+                    .build_int_compare(IntPredicate::UGE, r, max_shift, "shift_oob")
+                    .expect("LLVM IR builder")
+            };
+            r = self
+                .builder
+                .build_select(oob, l.get_type().const_zero(), r, "safe_shift_amt")
+                .expect("LLVM IR builder")
+                .into_int_value();
+            shift_oob = Some(oob);
         } else if lbw < rbw {
             l = if lhs_unsigned || lbw == 1 {
                 self.builder
@@ -2688,16 +2707,28 @@ impl<'ctx, 'a> MirCodegen<'ctx, 'a> {
                 .build_xor(l, r, "xor_tmp")
                 .expect("LLVM IR builder")
                 .into()),
-            BinOp::Shl => Ok(self
-                .builder
-                .build_left_shift(l, r, "shl_tmp")
-                .expect("LLVM IR builder")
-                .into()),
-            BinOp::Shr => Ok(self
-                .builder
-                .build_right_shift(l, r, !lhs_unsigned, "shr_tmp")
-                .expect("LLVM IR builder")
-                .into()),
+            BinOp::Shl => {
+                let shifted = self
+                    .builder
+                    .build_left_shift(l, r, "shl_tmp")
+                    .expect("LLVM IR builder");
+                let oob = shift_oob.expect("shift_oob set for Shl");
+                Ok(self
+                    .builder
+                    .build_select(oob, l.get_type().const_zero(), shifted, "shl_safe")
+                    .expect("LLVM IR builder"))
+            }
+            BinOp::Shr => {
+                let shifted = self
+                    .builder
+                    .build_right_shift(l, r, !lhs_unsigned, "shr_tmp")
+                    .expect("LLVM IR builder");
+                let oob = shift_oob.expect("shift_oob set for Shr");
+                Ok(self
+                    .builder
+                    .build_select(oob, l.get_type().const_zero(), shifted, "shr_safe")
+                    .expect("LLVM IR builder"))
+            }
             BinOp::Eq => Ok(self
                 .builder
                 .build_int_compare(IntPredicate::EQ, l, r, "eq_tmp")
@@ -15964,5 +15995,45 @@ mod tests {
         let ir = cg.module.print_to_string().to_string();
         assert!(ir.contains("shl i8"), "expected shl i8 in IR:\n{ir}");
         assert!(ir.contains("ashr i32"), "expected ashr i32 in IR:\n{ir}");
+    }
+
+    #[test]
+    fn test_v0680_shift_oob_guard_emits_safe_select() {
+        let context = Context::create();
+        let module = context.create_module("v0680_shift_oob");
+        let builder = context.create_builder();
+        let mut cg = MirCodegen::new(&context, &module, &builder);
+        let i8_ty = context.i8_type();
+        let i32_ty = context.i32_type();
+        let fn_ty = i8_ty.fn_type(&[i8_ty.into(), i32_ty.into()], false);
+        let func = cg.module.add_function("shl_oob_trunc", fn_ty, None);
+        let bb = context.append_basic_block(func, "entry");
+        cg.builder.position_at_end(bb);
+        let lhs = func.get_nth_param(0).unwrap();
+        let rhs = func.get_nth_param(1).unwrap();
+        let res = cg
+            .gen_bin_op_with_sign(izel_mir::BinOp::Shl, lhs, rhs, true, false)
+            .unwrap();
+        cg.builder.build_return(Some(&res)).unwrap();
+
+        let ir = cg.module.print_to_string().to_string();
+        assert!(
+            ir.contains("shift_oob"),
+            "expected shift_oob guard in IR:
+{}",
+            ir
+        );
+        assert!(
+            ir.contains("shl_safe"),
+            "expected shl_safe select in IR:
+{}",
+            ir
+        );
+        assert!(
+            ir.contains("shl i8"),
+            "expected i8 shift in IR:
+{}",
+            ir
+        );
     }
 }

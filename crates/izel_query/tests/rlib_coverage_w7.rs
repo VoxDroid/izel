@@ -65,5 +65,9 @@ fn wave8_rlib_query_execute_same_type() {
     let panicked = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
         let _: Result<Arc<i32>, QueryError> = db.execute("w8_r_panic", |_| panic!("w8_boom"));
     }));
+    // v0.68.0: exercise computed_keys.contains(key) + storage.contains_key(key) in same rlib monomorphization
+    let _: Arc<i64> = db.execute("w8_r_tm", |_| Ok(1i64)).unwrap();
+    let v_tm: Arc<i32> = db.execute("w8_r_tm", |_| Ok(2i32)).unwrap();
+    assert_eq!(*v_tm, 2);
     assert!(panicked.is_err());
 }

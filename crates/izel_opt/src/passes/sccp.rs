@@ -141,7 +141,21 @@ impl SccpPass {
         }
     }
 
-    fn eval_unary(op: UnOp, inner: Lattice, body: &MirBody, dst: Local) -> Lattice {
+    fn const_fits(v: i128, bits: u32, signed: bool) -> bool {
+        if !signed && bits == 128 {
+            v >= 0
+        } else {
+            Self::wrap_int(v, bits, signed) == v
+        }
+    }
+
+    fn eval_unary(
+        op: UnOp,
+        inner: Lattice,
+        body: &MirBody,
+        dst: Local,
+        inner_op: &Operand,
+    ) -> Lattice {
         match inner {
             Lattice::Top => Lattice::Top,
             Lattice::Overdefined => Lattice::Overdefined,
@@ -153,6 +167,15 @@ impl SccpPass {
                 let Some((bits, signed)) = Self::int_prim_info(body, dst) else {
                     return Lattice::Overdefined;
                 };
+                let src_info = match inner_op {
+                    Operand::Copy(l) | Operand::Move(l) => Self::int_prim_info(body, *l),
+                    _ => None,
+                };
+                if src_info.is_some_and(|si| si != (bits, signed))
+                    || (src_info.is_none() && !Self::const_fits(v, bits, signed))
+                {
+                    return Lattice::Overdefined;
+                }
                 let w = Self::wrap_int(v, bits, signed);
                 match op {
                     UnOp::Neg => Lattice::Const(ConstVal::Int(Self::wrap_int(
@@ -208,13 +231,13 @@ impl SccpPass {
                             (Some(li), Some(ri)) if li == ri => li,
                             (Some(_), Some(_)) => return Lattice::Overdefined,
                             (Some(info), None) => {
-                                if Self::wrap_int(b, info.0, info.1) != b {
+                                if !Self::const_fits(b, info.0, info.1) {
                                     return Lattice::Overdefined;
                                 }
                                 info
                             }
                             (None, Some(info)) => {
-                                if Self::wrap_int(a, info.0, info.1) != a {
+                                if !Self::const_fits(a, info.0, info.1) {
                                     return Lattice::Overdefined;
                                 }
                                 info
@@ -226,8 +249,8 @@ impl SccpPass {
                         Some(info) => {
                             if l_info.is_some_and(|li| li != info)
                                 || r_info.is_some_and(|ri| ri != info)
-                                || (l_info.is_none() && Self::wrap_int(a, info.0, info.1) != a)
-                                || (r_info.is_none() && Self::wrap_int(b, info.0, info.1) != b)
+                                || (l_info.is_none() && !Self::const_fits(a, info.0, info.1))
+                                || (r_info.is_none() && !Self::const_fits(b, info.0, info.1))
                             {
                                 return Lattice::Overdefined;
                             }
@@ -440,7 +463,7 @@ impl Pass<MirBody> for SccpPass {
                                 },
                                 Rvalue::Unary(op, inner) => {
                                     let iv = Self::eval_operand(inner, &lattice);
-                                    Self::eval_unary(*op, iv, body, *dst)
+                                    Self::eval_unary(*op, iv, body, *dst, inner)
                                 }
                                 Rvalue::Binary(op, lhs, rhs) => {
                                     let lv = Self::eval_operand(lhs, &lattice);
@@ -965,11 +988,23 @@ mod tests {
         let l_f64 = add_l(Type::Prim(PrimType::F64));
 
         assert_eq!(
-            SccpPass::eval_unary(UnOp::Not, Lattice::Top, &body, l_bool),
+            SccpPass::eval_unary(
+                UnOp::Not,
+                Lattice::Top,
+                &body,
+                l_bool,
+                &Operand::Copy(l_bool)
+            ),
             Lattice::Top
         );
         assert_eq!(
-            SccpPass::eval_unary(UnOp::Not, Lattice::Overdefined, &body, l_bool),
+            SccpPass::eval_unary(
+                UnOp::Not,
+                Lattice::Overdefined,
+                &body,
+                l_bool,
+                &Operand::Copy(l_bool)
+            ),
             Lattice::Overdefined
         );
         assert_eq!(
@@ -977,7 +1012,8 @@ mod tests {
                 UnOp::Not,
                 Lattice::Const(ConstVal::Bool(true)),
                 &body,
-                l_bool
+                l_bool,
+                &Operand::Copy(l_bool),
             ),
             Lattice::Const(ConstVal::Bool(false))
         );
@@ -986,20 +1022,39 @@ mod tests {
                 UnOp::Neg,
                 Lattice::Const(ConstVal::Bool(true)),
                 &body,
-                l_bool
+                l_bool,
+                &Operand::Copy(l_bool),
             ),
             Lattice::Overdefined
         );
         assert_eq!(
-            SccpPass::eval_unary(UnOp::Neg, Lattice::Const(ConstVal::Int(5)), &body, l_i64),
+            SccpPass::eval_unary(
+                UnOp::Neg,
+                Lattice::Const(ConstVal::Int(5)),
+                &body,
+                l_i64,
+                &Operand::Constant(Constant::Int(5))
+            ),
             Lattice::Const(ConstVal::Int(-5))
         );
         assert_eq!(
-            SccpPass::eval_unary(UnOp::Not, Lattice::Const(ConstVal::Int(0)), &body, l_i64),
+            SccpPass::eval_unary(
+                UnOp::Not,
+                Lattice::Const(ConstVal::Int(0)),
+                &body,
+                l_i64,
+                &Operand::Constant(Constant::Int(0))
+            ),
             Lattice::Const(ConstVal::Int(-1))
         );
         assert_eq!(
-            SccpPass::eval_unary(UnOp::Neg, Lattice::Const(ConstVal::Int(5)), &body, l_f64),
+            SccpPass::eval_unary(
+                UnOp::Neg,
+                Lattice::Const(ConstVal::Int(5)),
+                &body,
+                l_f64,
+                &Operand::Constant(Constant::Int(5))
+            ),
             Lattice::Overdefined
         );
 
@@ -1924,5 +1979,83 @@ mod tests {
             body.blocks[b0].instructions[1],
             Instruction::Assign(Local(1), Rvalue::Binary(..))
         ));
+    }
+
+    #[test]
+    fn test_v0680_sccp_unary_and_u128_guards() {
+        let mut body = MirBody::new();
+        body.locals.push(izel_mir::LocalData {
+            name: "a".into(),
+            ty: Type::Prim(PrimType::I8),
+        });
+        body.locals.push(izel_mir::LocalData {
+            name: "b".into(),
+            ty: Type::Prim(PrimType::I64),
+        });
+        body.locals.push(izel_mir::LocalData {
+            name: "u".into(),
+            ty: Type::Prim(PrimType::U128),
+        });
+        let l_i8 = Local(0);
+        let l_i64 = Local(1);
+        let l_u128 = Local(2);
+
+        // Out-of-range raw constant on unary op -> Overdefined
+        assert_eq!(
+            SccpPass::eval_unary(
+                UnOp::Neg,
+                Lattice::Const(ConstVal::Int(1000)),
+                &body,
+                l_i8,
+                &Operand::Constant(Constant::Int(1000)),
+            ),
+            Lattice::Overdefined
+        );
+        // Mismatched operand width on unary op -> Overdefined
+        assert_eq!(
+            SccpPass::eval_unary(
+                UnOp::Neg,
+                Lattice::Const(ConstVal::Int(5)),
+                &body,
+                l_i8,
+                &Operand::Copy(l_i64),
+            ),
+            Lattice::Overdefined
+        );
+        // Negative raw constant for u128 -> Overdefined; non-negative u128 fits
+        assert_eq!(
+            SccpPass::eval_unary(
+                UnOp::Not,
+                Lattice::Const(ConstVal::Int(-1)),
+                &body,
+                l_u128,
+                &Operand::Constant(Constant::Int(-1)),
+            ),
+            Lattice::Overdefined
+        );
+        assert_eq!(
+            SccpPass::eval_binary(
+                BinOp::Add,
+                Lattice::Const(ConstVal::Int(-1)),
+                Lattice::Const(ConstVal::Int(1)),
+                &body,
+                l_u128,
+                &Operand::Constant(Constant::Int(-1)),
+                &Operand::Constant(Constant::Int(1)),
+            ),
+            Lattice::Overdefined
+        );
+        assert_eq!(
+            SccpPass::eval_binary(
+                BinOp::Add,
+                Lattice::Const(ConstVal::Int(10)),
+                Lattice::Const(ConstVal::Int(5)),
+                &body,
+                l_u128,
+                &Operand::Constant(Constant::Int(10)),
+                &Operand::Constant(Constant::Int(5)),
+            ),
+            Lattice::Const(ConstVal::Int(15))
+        );
     }
 }

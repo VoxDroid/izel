@@ -1014,14 +1014,22 @@ impl TypeChecker {
                 ast::Item::Ward(nested) => self.collect_ward_signature(nested, &prefix),
                 ast::Item::Forge(f) => {
                     let prev_boundary = self.effect_boundaries.remove(&f.name);
+                    let prev_env = self.env.last_mut().and_then(|scope| scope.remove(&f.name));
+                    let prev_overloads = self.overload_env.remove(&f.name);
                     self.collect_item_signature(it);
                     let scheme = self
                         .env
-                        .last()
+                        .last_mut()
                         .expect("global scope")
-                        .get(&f.name)
-                        .expect("ward forge registered")
-                        .clone();
+                        .remove(&f.name)
+                        .expect("ward forge registered");
+                    self.overload_env.remove(&f.name);
+                    if let Some(prev) = prev_env {
+                        self.define_scheme(f.name.clone(), prev);
+                    }
+                    if let Some(prev) = prev_overloads {
+                        self.overload_env.insert(f.name.clone(), prev);
+                    }
                     let qualified = format!("{}::{}", prefix, f.name);
                     if let Some(boundary) = self.effect_boundaries.remove(&f.name) {
                         self.effect_boundaries.insert(qualified.clone(), boundary);
@@ -1033,14 +1041,17 @@ impl TypeChecker {
                     self.register_overload(qualified, scheme);
                 }
                 ast::Item::Static(st) => {
+                    let prev_env = self.env.last_mut().and_then(|scope| scope.remove(&st.name));
                     self.collect_item_signature(it);
                     let scheme = self
                         .env
-                        .last()
+                        .last_mut()
                         .expect("global scope")
-                        .get(&st.name)
-                        .expect("ward static registered")
-                        .clone();
+                        .remove(&st.name)
+                        .expect("ward static registered");
+                    if let Some(prev) = prev_env {
+                        self.define_scheme(st.name.clone(), prev);
+                    }
                     self.define_scheme(format!("{}::{}", prefix, st.name), scheme);
                 }
                 _ => self.collect_item_signature(it),
@@ -1195,8 +1206,28 @@ impl TypeChecker {
                     // Izel's 'draw std/io' pulls items into the current scope and under their module path
                     let full_prefix = d.path.join("::");
                     for item in &module.items {
+                        let prev_boundary = if let ast::Item::Forge(f) = item {
+                            self.effect_boundaries.remove(&f.name)
+                        } else {
+                            None
+                        };
                         self.collect_item_signature(item);
                         if let ast::Item::Forge(f) = item {
+                            if let Some(boundary) = self.effect_boundaries.remove(&f.name) {
+                                self.effect_boundaries.insert(
+                                    format!("{}::{}", full_prefix, f.name),
+                                    boundary.clone(),
+                                );
+                                if d.path.len() > 1 {
+                                    self.effect_boundaries.insert(
+                                        format!("{}::{}", d.path[d.path.len() - 1], f.name),
+                                        boundary,
+                                    );
+                                }
+                            }
+                            if let Some(prev) = prev_boundary {
+                                self.effect_boundaries.insert(f.name.clone(), prev);
+                            }
                             let scheme = self.env[0][&f.name].clone();
                             self.env[0]
                                 .insert(format!("{}::{}", full_prefix, f.name), scheme.clone());
@@ -1451,8 +1482,13 @@ impl TypeChecker {
     fn apply_boundaries_for_callee(&self, callee: &ast::Expr, effects: &EffectSet) -> EffectSet {
         let mut masked = effects.clone();
 
-        if let ast::Expr::Ident(name, _) = callee {
-            if let Some(boundaries) = self.effect_boundaries.get(name) {
+        let callee_name = match callee {
+            ast::Expr::Ident(name, _) => Some(name.clone()),
+            ast::Expr::Path(parts, _) if !parts.is_empty() => Some(parts.join("::")),
+            _ => None,
+        };
+        if let Some(name) = callee_name {
+            if let Some(boundaries) = self.effect_boundaries.get(&name) {
                 masked = self.apply_effect_boundary(&masked, boundaries);
             }
         }
@@ -10488,6 +10524,121 @@ forge main() -> i32 {
         assert_ne!(
             tc2.effect_boundaries["shared_op"],
             tc2.effect_boundaries["a::shared_op"]
+        );
+    }
+
+    #[test]
+    fn test_v0680_qualified_ward_boundaries_and_draw_isolation() {
+        let src = r#"
+echo VAL: i64 = 1;
+#[effect_boundary(io)]
+forge op() -> i64 { give 1 }
+ward w {
+    echo VAL: bool = true;
+    #[effect_boundary(net)]
+    forge op() -> bool { give true }
+}
+"#;
+        let tokens = tokenize(src);
+        let mut parser = izel_parser::Parser::new(tokens, src.to_string());
+        let lowerer = izel_ast_lower::Lowerer::new(src);
+        let cst = parser.parse_source_file();
+        let items = lowerer.lower_module(&cst).items;
+        let mut tc = TypeChecker::new();
+        for item in &items {
+            tc.collect_item_signature(item);
+        }
+
+        // Qualified ward callee boundary applies via Expr::Path
+        let effs = EffectSet::Concrete(vec![Effect::Net, Effect::IO]);
+        let path_callee = ast::Expr::Path(vec!["w".to_string(), "op".to_string()], vec![]);
+        let masked = tc.apply_boundaries_for_callee(&path_callee, &effs);
+        assert_eq!(masked, EffectSet::Concrete(vec![Effect::IO]));
+
+        // Top-level op was restored and not clobbered by ward
+        assert!(matches!(
+            &tc.env.last().unwrap().get("op").unwrap().ty,
+            Type::Function { params: _, ret, effects: _ } if **ret == Type::Prim(PrimType::I64)
+        ));
+        assert!(matches!(
+            &tc.env.last().unwrap().get("w::op").unwrap().ty,
+            Type::Function { params: _, ret, effects: _ } if **ret == Type::Prim(PrimType::Bool)
+        ));
+
+        // Item::Draw isolates effect boundaries under qualified module paths without clobbering local boundary
+        let sub_src = r#"
+#[effect_boundary(net)]
+forge op() -> i64 { give 2 }
+"#;
+        let sub_tokens = tokenize(sub_src);
+        let mut sub_parser = izel_parser::Parser::new(sub_tokens, sub_src.to_string());
+        let sub_lowerer = izel_ast_lower::Lowerer::new(sub_src);
+        let sub_cst = sub_parser.parse_decl();
+        let sub_mod = ast::Module {
+            items: sub_lowerer.lower_item(&sub_cst),
+        };
+        tc.ast_modules.insert("pkg/sub".to_string(), sub_mod);
+        let draw_item = ast::Item::Draw(ast::Draw {
+            path: vec!["pkg".to_string(), "sub".to_string()],
+            is_wildcard: false,
+            span: Span::dummy(),
+        });
+        tc.collect_item_signature(&draw_item);
+        assert!(tc.effect_boundaries.contains_key("pkg::sub::op"));
+        assert!(tc.effect_boundaries.contains_key("sub::op"));
+        assert_eq!(tc.effect_boundaries.get("op").unwrap(), &vec![Effect::IO]);
+
+        // Empty Expr::Path does not match any boundary
+        let empty_path = ast::Expr::Path(vec![], vec![]);
+        assert_eq!(tc.apply_boundaries_for_callee(&empty_path, &effs), effs);
+
+        // Single-segment Item::Draw (d.path.len() == 1)
+        let sub_mod_single = ast::Module {
+            items: sub_lowerer.lower_item(&sub_cst),
+        };
+        tc.ast_modules.insert("solo".to_string(), sub_mod_single);
+        let draw_single = ast::Item::Draw(ast::Draw {
+            path: vec!["solo".to_string()],
+            is_wildcard: false,
+            span: Span::dummy(),
+        });
+        tc.collect_item_signature(&draw_single);
+        assert!(tc.effect_boundaries.contains_key("solo::op"));
+
+        // Item::Static inside ward restores pre-existing top-level Static
+        let top_static = ast::Item::Static(ast::Static {
+            name: "GVAL".to_string(),
+            ty: ast::Type::Prim("i64".to_string()),
+            value: None,
+            is_mut: false,
+            visibility: ast::Visibility::Open,
+            attributes: vec![],
+            span: Span::dummy(),
+        });
+        let ward_static = ast::Item::Ward(ast::Ward {
+            name: "ws".to_string(),
+            items: vec![ast::Item::Static(ast::Static {
+                name: "GVAL".to_string(),
+                ty: ast::Type::Prim("bool".to_string()),
+                value: None,
+                is_mut: false,
+                visibility: ast::Visibility::Open,
+                attributes: vec![],
+                span: Span::dummy(),
+            })],
+            visibility: ast::Visibility::Open,
+            attributes: vec![],
+            span: Span::dummy(),
+        });
+        tc.collect_item_signature(&top_static);
+        tc.collect_item_signature(&ward_static);
+        assert_eq!(
+            tc.env.last().unwrap().get("GVAL").unwrap().ty,
+            Type::Prim(PrimType::I64)
+        );
+        assert_eq!(
+            tc.env.last().unwrap().get("ws::GVAL").unwrap().ty,
+            Type::Prim(PrimType::Bool)
         );
     }
 }

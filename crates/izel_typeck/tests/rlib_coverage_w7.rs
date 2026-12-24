@@ -140,3 +140,107 @@ fn wave8_rlib_typeck_closure() {
     };
     tc.check_ast(&syn_mod);
 }
+
+#[test]
+fn test_v0680_rlib_ward_draw_and_empty_path() {
+    use izel_parser::ast;
+    use izel_span::Span;
+    use std::collections::HashMap;
+
+    let sub_src = "#[effect_boundary(net)]
+forge op() -> i64 !net { give 2 }
+";
+    let sub_root = Parser::new(lex_all(sub_src), sub_src.to_string()).parse_source_file();
+    let sub_mod = Lowerer::new(sub_src).lower_module(&sub_root);
+    let sub_mod2 = Lowerer::new(sub_src).lower_module(&sub_root);
+
+    let main_src = "#[effect_boundary(io)]
+forge op() -> i64 !io { give 1 }
+ward w {
+  #[effect_boundary(net)]
+  forge op() -> i64 !net { give 3 }
+}
+forge caller() -> i64 { let a = w::op(); give a }
+";
+    let main_root = Parser::new(lex_all(main_src), main_src.to_string()).parse_source_file();
+    let mut main_mod = Lowerer::new(main_src).lower_module(&main_root);
+
+    // Add top-level static + ward static shadowing it, plus multi-segment & single-segment Draw,
+    // plus a forge calling an empty Path expr.
+    main_mod.items.push(ast::Item::Static(ast::Static {
+        name: "GVAL".into(),
+        ty: ast::Type::Prim("i64".into()),
+        value: None,
+        is_mut: false,
+        visibility: ast::Visibility::Open,
+        attributes: vec![],
+        span: Span::dummy(),
+    }));
+    main_mod.items.push(ast::Item::Ward(ast::Ward {
+        name: "ws".into(),
+        items: vec![
+            ast::Item::Static(ast::Static {
+                name: "GVAL".into(),
+                ty: ast::Type::Prim("bool".into()),
+                value: None,
+                is_mut: false,
+                visibility: ast::Visibility::Open,
+                attributes: vec![],
+                span: Span::dummy(),
+            }),
+            ast::Item::Static(ast::Static {
+                name: "ONLY_WARD".into(),
+                ty: ast::Type::Prim("i64".into()),
+                value: None,
+                is_mut: false,
+                visibility: ast::Visibility::Open,
+                attributes: vec![],
+                span: Span::dummy(),
+            }),
+        ],
+        visibility: ast::Visibility::Open,
+        attributes: vec![],
+        span: Span::dummy(),
+    }));
+    main_mod.items.push(ast::Item::Draw(ast::Draw {
+        path: vec!["pkg".into(), "sub".into()],
+        is_wildcard: false,
+        span: Span::dummy(),
+    }));
+    main_mod.items.push(ast::Item::Draw(ast::Draw {
+        path: vec!["solo".into()],
+        is_wildcard: false,
+        span: Span::dummy(),
+    }));
+    main_mod.items.push(ast::Item::Forge(ast::Forge {
+        name: "empty_path_call".into(),
+        generic_params: vec![],
+        params: vec![],
+        ret_type: ast::Type::Prim("i64".into()),
+        effects: vec![],
+        requires: vec![],
+        ensures: vec![],
+        body: Some(ast::Block {
+            stmts: vec![ast::Stmt::Expr(ast::Expr::Call(
+                Box::new(ast::Expr::Path(vec![], vec![])),
+                vec![],
+            ))],
+            expr: Some(Box::new(ast::Expr::Literal(ast::Literal::Int(0)))),
+            span: Span::dummy(),
+        }),
+        visibility: ast::Visibility::Open,
+        attributes: vec![],
+        name_span: Span::dummy(),
+        is_flow: false,
+        span: Span::dummy(),
+    }));
+
+    let mut mods = HashMap::new();
+    mods.insert("pkg/sub".to_string(), sub_mod);
+    mods.insert("solo".to_string(), sub_mod2);
+    let mut tc = TypeChecker::new();
+    tc.check_project(&main_mod, mods);
+    assert!(tc.effect_boundaries.contains_key("pkg::sub::op"));
+    assert!(tc.effect_boundaries.contains_key("solo::op"));
+    assert!(tc.effect_boundaries.contains_key("w::op"));
+}

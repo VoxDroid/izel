@@ -1080,6 +1080,7 @@ impl Sroa {
         let mut def_loc: HashMap<Local, (BlockId, usize)> = HashMap::new();
         let mut ref_taken: HashSet<Local> = HashSet::new();
         let mut moved_locals: HashSet<Local> = HashSet::new();
+        let mut storage_dead_locals: HashSet<Local> = HashSet::new();
         let mut copy_map: HashMap<Local, Local> = HashMap::new();
         let mut record_move = |op: &Operand| {
             if let Operand::Move(l) = op {
@@ -1125,11 +1126,17 @@ impl Sroa {
                         }
                     }
                     Instruction::Assert(op, _) => record_move(op),
+                    Instruction::StorageDead(l) => {
+                        storage_dead_locals.insert(*l);
+                    }
                     _ => {}
                 }
             }
-            if let Some(Terminator::SwitchInt(op, _, _)) = &body.blocks[block_id].terminator {
-                record_move(op);
+            match &body.blocks[block_id].terminator {
+                Some(Terminator::SwitchInt(op, _, _)) | Some(Terminator::Return(Some(op))) => {
+                    record_move(op);
+                }
+                _ => {}
             }
         }
 
@@ -1188,6 +1195,9 @@ impl Sroa {
                 && !ref_taken.contains(dst)
                 && !ref_taken.contains(src)
                 && !moved_locals.contains(src)
+                && (!moved_locals.contains(dst)
+                    || body.locals.get(src.0).is_some_and(|l| is_copy_type(&l.ty)))
+                && !storage_dead_locals.contains(src)
         });
 
         if copy_map.is_empty() {
@@ -5907,5 +5917,65 @@ fn test_v0670_sroa_skips_moved_src_local() {
         .instructions
         .push(Instruction::Assign(Local(2), Rvalue::Ref(Local(0), false)));
     body2.blocks[e2].terminator = Some(Terminator::Return(Some(Operand::Copy(Local(1)))));
+    assert!(!Sroa::run_changed(&mut body2));
+}
+
+#[cfg(test)]
+#[test]
+fn test_v0680_sroa_skips_moved_dst_and_storage_dead_src() {
+    use izel_typeck::type_system::PrimType;
+    // Case 1: non-Copy dst = Copy(src); consume(Move(dst)); return Copy(src) -> must NOT rewrite Move(dst) to Move(src)
+    let mut body = MirBody::new();
+    body.locals.push(crate::LocalData {
+        name: "src".into(),
+        ty: Type::Prim(PrimType::Str),
+    });
+    body.locals.push(crate::LocalData {
+        name: "dst".into(),
+        ty: Type::Prim(PrimType::Str),
+    });
+    let l_src = Local(0);
+    let l_dst = Local(1);
+    let bb = body.entry;
+    body.blocks[bb].instructions.push(Instruction::Assign(
+        l_src,
+        Rvalue::Use(Operand::Constant(Constant::Int(7))),
+    ));
+    body.blocks[bb].instructions.push(Instruction::Assign(
+        l_dst,
+        Rvalue::Use(Operand::Copy(l_src)),
+    ));
+    body.blocks[bb].instructions.push(Instruction::Call(
+        None,
+        "consume".to_string(),
+        vec![Operand::Move(l_dst)],
+    ));
+    body.blocks[bb].terminator = Some(Terminator::Return(Some(Operand::Copy(l_src))));
+    assert!(!Sroa::run_changed(&mut body));
+
+    // Case 2: dst = Copy(src); StorageDead(src); return Move(dst) -> must NOT rewrite to dead src
+    let mut body2 = MirBody::new();
+    body2.locals.push(crate::LocalData {
+        name: "src".into(),
+        ty: Type::Prim(PrimType::I64),
+    });
+    body2.locals.push(crate::LocalData {
+        name: "dst".into(),
+        ty: Type::Prim(PrimType::I64),
+    });
+    let s2 = Local(0);
+    let d2 = Local(1);
+    let bb2 = body2.entry;
+    body2.blocks[bb2].instructions.push(Instruction::Assign(
+        s2,
+        Rvalue::Use(Operand::Constant(Constant::Int(9))),
+    ));
+    body2.blocks[bb2]
+        .instructions
+        .push(Instruction::Assign(d2, Rvalue::Use(Operand::Copy(s2))));
+    body2.blocks[bb2]
+        .instructions
+        .push(Instruction::StorageDead(s2));
+    body2.blocks[bb2].terminator = Some(Terminator::Return(Some(Operand::Move(d2))));
     assert!(!Sroa::run_changed(&mut body2));
 }

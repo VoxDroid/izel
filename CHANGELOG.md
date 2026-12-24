@@ -4,6 +4,25 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
+## [0.68.0] - 2026-12-24
+
+### Fixed
+- **MIR & Optimizer (`izel_mir`, `izel_opt`)**:
+  - Guarded `Sroa` copy propagation against `Move(dst)` (preventing use-after-move of `src`), `StorageDead(src)`, and `Terminator::Return(Some(Move(...)))`.
+  - Added raw-constant range and operand-width compatibility checks to `SccpPass::eval_unary`, and rejected negative raw constants for `u128` in `SccpPass::const_fits`.
+- **Frontend & Type System (`izel_resolve`, `izel_typeck`)**:
+  - Prevented `resolve_draw_decl` from merging the parent scope when a module symbol has `module_scope: None` or fabricating empty module stubs when `load_module` returns `None`.
+  - Added qualified `ast::Expr::Path` callee lookup in `apply_boundaries_for_callee`, isolated `Item::Draw` effect boundaries under qualified module paths, and prevented ward-local `forge`/`static` schemes from clobbering or leaking into global `env`.
+- **Codegen, Query, Diagnostics, PM & Formatter (`izel_codegen`, `izel_query`, `izel_diagnostics`, `izel_pm`, `izel_fmt`)**:
+  - Guarded `BinOp::Shl`/`BinOp::Shr` against out-of-range shift amounts before truncation and after extension, eliminating silent wraparound and negative-shift LLVM poison.
+  - Cleared `computed_keys` on `Database::invalidate`, `Err`, and panic unwind, and invalidated dependents on cached downcast type mismatch in `Database::execute`.
+  - Tightened `arity` and `trait` matching in `infer_error_code` to whole-word boundaries.
+  - Deduplicated queued dependency edges in `resolve_dependency_graph` so dense acyclic graphs never trigger false iteration-limit errors.
+  - Added spacing for `|`, `*=`, `/=`, and `%=` in `izel_fmt`, and treated prefix `&` like prefix `-`/`*`.
+- **Grammar, Bootstrap & Release (`tools/grammar/`, `tools/bootstrap/`, `.github/workflows/release.yml`)**:
+  - Synced `tools/grammar/tree-sitter-izel/queries/highlights.scm` (removing deleted `"return"` and adding current keywords/nodes) and split `grammar.js` `binary_expr` into tiered precedence levels, added `*=`/`/=`/`%=` to `assign_stmt`, and disallowed `~ ~` in `let_stmt`.
+  - Added exact stdout assertions for all remaining stage-2/stage-3 smoke binaries in `tools/bootstrap/self_host_bootstrap.sh` and moved `release.yml` version verification into a pre-build `verify-version` job checking `Cargo.toml` (`[workspace.package]`) and packaging manifests.
+
 ## [0.67.0] - 2026-12-24
 
 ### Fixed
