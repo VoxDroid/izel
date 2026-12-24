@@ -6,18 +6,14 @@ fn binary_op_prec(op: &ast::BinaryOp) -> u8 {
         ast::BinaryOp::Pipeline => 1,
         ast::BinaryOp::Or => 2,
         ast::BinaryOp::And => 3,
-        ast::BinaryOp::Eq
-        | ast::BinaryOp::Ne
-        | ast::BinaryOp::Lt
-        | ast::BinaryOp::Gt
-        | ast::BinaryOp::Le
-        | ast::BinaryOp::Ge => 4,
-        ast::BinaryOp::BitOr => 5,
-        ast::BinaryOp::BitXor => 6,
-        ast::BinaryOp::BitAnd => 7,
-        ast::BinaryOp::Shl | ast::BinaryOp::Shr => 8,
-        ast::BinaryOp::Add | ast::BinaryOp::Sub => 9,
-        ast::BinaryOp::Mul | ast::BinaryOp::Div | ast::BinaryOp::Rem => 10,
+        ast::BinaryOp::Eq | ast::BinaryOp::Ne => 4,
+        ast::BinaryOp::Lt | ast::BinaryOp::Gt | ast::BinaryOp::Le | ast::BinaryOp::Ge => 5,
+        ast::BinaryOp::BitOr => 6,
+        ast::BinaryOp::BitXor => 7,
+        ast::BinaryOp::BitAnd => 8,
+        ast::BinaryOp::Shl | ast::BinaryOp::Shr => 9,
+        ast::BinaryOp::Add | ast::BinaryOp::Sub => 10,
+        ast::BinaryOp::Mul | ast::BinaryOp::Div | ast::BinaryOp::Rem => 11,
     }
 }
 
@@ -42,7 +38,7 @@ fn format_const_expr_prec(expr: &ast::Expr, parent_prec: u8, is_rhs: bool) -> St
                 ast::UnaryOp::Not => "!",
                 _ => "~",
             };
-            let formatted = format_const_expr_prec(inner, 12, false);
+            let formatted = format_const_expr_prec(inner, 13, false);
             if matches!(inner.as_ref(), ast::Expr::Unary(inner_op, _) if inner_op == op) {
                 format!("{}({})", sym, formatted)
             } else {
@@ -66,10 +62,10 @@ fn format_const_expr_prec(expr: &ast::Expr, parent_prec: u8, is_rhs: bool) -> St
         ast::Expr::Cast(inner, ty) => {
             let formatted = format!(
                 "{} as {}",
-                format_const_expr_prec(inner, 11, false),
+                format_const_expr_prec(inner, 12, false),
                 format_type(ty)
             );
-            if 11 < parent_prec {
+            if 12 < parent_prec {
                 format!("({})", formatted)
             } else {
                 formatted
@@ -659,7 +655,7 @@ forge main() {}";
         assert_eq!(super::format_const_expr(&neg_cast), "-(42 as u64)");
         assert_eq!(super::format_const_expr_prec(&cast, 10, true), "42 as u64");
         assert_eq!(
-            super::format_const_expr_prec(&cast, 12, false),
+            super::format_const_expr_prec(&cast, 13, false),
             "(42 as u64)"
         );
     }
@@ -692,5 +688,21 @@ forge main() {}";
         );
         assert_eq!(format_type(&ty_add), "Arr<1 + x as i64>");
         assert_eq!(format_type(&ty_mul), "Arr<2 * x as i64>");
+
+        let sp = izel_span::Span::new(
+            izel_span::BytePos(0),
+            izel_span::BytePos(1),
+            izel_span::SourceId(0),
+        );
+        let eq_in_lt = ast::Expr::Binary(
+            ast::BinaryOp::Lt,
+            Box::new(ast::Expr::Binary(
+                ast::BinaryOp::Eq,
+                Box::new(ast::Expr::Ident("a".into(), sp)),
+                Box::new(ast::Expr::Ident("b".into(), sp)),
+            )),
+            Box::new(ast::Expr::Ident("c".into(), sp)),
+        );
+        assert_eq!(format_const_expr(&eq_in_lt), "(a == b) < c");
     }
 }

@@ -162,7 +162,10 @@ impl Database {
         self.active_stack.pop();
         let result = match unwind_result {
             Ok(res) => res,
-            Err(payload) => std::panic::resume_unwind(payload),
+            Err(payload) => {
+                self.clear_dependencies_of(key);
+                std::panic::resume_unwind(payload);
+            }
         };
 
         let value = match result {
@@ -230,6 +233,12 @@ impl Database {
                         queue.push(child);
                     }
                 }
+            }
+        }
+        for k in &visited {
+            if k != key {
+                self.clear_dependencies_of(k);
+                self.computed_keys.remove(k);
             }
         }
         evicted
@@ -443,5 +452,42 @@ mod v0291_tests {
         assert!(db.dependents.contains_key("leaf"));
         db.invalidate("p2");
         assert!(!db.dependents.contains_key("leaf"));
+    }
+
+    #[test]
+    fn test_v0670_panic_unwind_and_transitive_invalidation_clear_deps() {
+        let mut db = Database::new();
+        db.set("leaf".to_string(), 1i32);
+
+        // Panic during compute must clear dependencies recorded before panic.
+        let res = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            let _ = db.execute::<i32, _>("panicker", |d| {
+                let _ = d.execute::<i32, _>("leaf", |_| Ok(1))?;
+                panic!("boom");
+            });
+        }));
+        assert!(res.is_err());
+        assert!(!db.deps.contains_key("panicker"));
+        assert!(!db.dependents.contains_key("leaf"));
+
+        // Transitive invalidation must clear child's deps, reverse dependents, and computed_keys.
+        let _ = db
+            .execute::<i32, _>("mid", |d| {
+                let v = *d.execute::<i32, _>("leaf", |_| Ok(1))?;
+                Ok(v + 1)
+            })
+            .unwrap();
+        let _ = db
+            .execute::<i32, _>("top", |d| {
+                let v = *d.execute::<i32, _>("mid", |_| Ok(2))?;
+                Ok(v + 1)
+            })
+            .unwrap();
+        db.invalidate("leaf");
+        assert!(!db.deps.contains_key("mid"));
+        assert!(!db.deps.contains_key("top"));
+        assert!(!db.dependents.contains_key("mid"));
+        assert!(!db.computed_keys.contains("mid"));
+        assert!(!db.computed_keys.contains("top"));
     }
 }

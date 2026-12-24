@@ -307,6 +307,9 @@ impl<'a> Formatter<'a> {
                     | TokenKind::Shl
                     | TokenKind::Shr
                     | TokenKind::Equal
+                    | TokenKind::PlusEqual
+                    | TokenKind::MinusEqual
+                    | TokenKind::QuestionQuestion
                     | TokenKind::EqEq
                     | TokenKind::NotEq
                     | TokenKind::Lt
@@ -572,5 +575,14 @@ forge second() -> i64 { 2 }
             "expected compact !-x, got: {}",
             formatted
         );
+    }
+
+    #[test]
+    fn test_v0670_formatter_spaces_compound_assign_and_null_coalesce() {
+        let src = "forge f() { a+=1\n a-=2\n let x = a??b }";
+        let formatted = crate::format_source(src);
+        assert!(formatted.contains("a += 1"), "got:\n{formatted}");
+        assert!(formatted.contains("a -= 2"), "got:\n{formatted}");
+        assert!(formatted.contains("a ?? b"), "got:\n{formatted}");
     }
 }

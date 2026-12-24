@@ -27,7 +27,7 @@ dependencies = [
 
 [[package]]
 name = "izel_ast_lower"
-version = "0.66.0"
+version = "0.67.0"
 dependencies = [
  "izel_lexer",
  "izel_parser",
@@ -36,7 +36,7 @@ dependencies = [
 
 [[package]]
 name = "izel_diagnostics"
-version = "0.66.0"
+version = "0.67.0"
 dependencies = [
  "codespan-reporting",
  "izel_span",
@@ -44,7 +44,7 @@ dependencies = [
 
 [[package]]
 name = "izel_fmt"
-version = "0.66.0"
+version = "0.67.0"
 dependencies = [
  "izel_lexer",
  "izel_parser",
@@ -53,14 +53,14 @@ dependencies = [
 
 [[package]]
 name = "izel_lexer"
-version = "0.66.0"
+version = "0.67.0"
 dependencies = [
  "izel_span",
 ]
 
 [[package]]
 name = "izel_lint"
-version = "0.66.0"
+version = "0.67.0"
 dependencies = [
  "izel_diagnostics",
  "izel_lexer",
@@ -70,7 +70,7 @@ dependencies = [
 
 [[package]]
 name = "izel_parser"
-version = "0.66.0"
+version = "0.67.0"
 dependencies = [
  "izel_diagnostics",
  "izel_lexer",
@@ -79,7 +79,7 @@ dependencies = [
 
 [[package]]
 name = "izel_playground"
-version = "0.66.0"
+version = "0.67.0"
 dependencies = [
  "izel_ast_lower",
  "izel_diagnostics",
@@ -94,7 +94,7 @@ dependencies = [
 
 [[package]]
 name = "izel_resolve"
-version = "0.66.0"
+version = "0.67.0"
 dependencies = [
  "izel_lexer",
  "izel_parser",
@@ -104,14 +104,14 @@ dependencies = [
 
 [[package]]
 name = "izel_span"
-version = "0.66.0"
+version = "0.67.0"
 dependencies = [
  "codespan-reporting",
 ]
 
 [[package]]
 name = "izel_typeck"
-version = "0.66.0"
+version = "0.67.0"
 dependencies = [
  "izel_diagnostics",
  "izel_parser",

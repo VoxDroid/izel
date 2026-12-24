@@ -1079,7 +1079,13 @@ impl Sroa {
         let mut def_counts: HashMap<Local, usize> = HashMap::new();
         let mut def_loc: HashMap<Local, (BlockId, usize)> = HashMap::new();
         let mut ref_taken: HashSet<Local> = HashSet::new();
+        let mut moved_locals: HashSet<Local> = HashSet::new();
         let mut copy_map: HashMap<Local, Local> = HashMap::new();
+        let mut record_move = |op: &Operand| {
+            if let Operand::Move(l) = op {
+                moved_locals.insert(*l);
+            }
+        };
 
         for block_id in body.blocks.node_indices() {
             for (idx, instr) in body.blocks[block_id].instructions.iter().enumerate() {
@@ -1087,21 +1093,43 @@ impl Sroa {
                     Instruction::Assign(dst, rv) => {
                         *def_counts.entry(*dst).or_insert(0) += 1;
                         def_loc.insert(*dst, (block_id, idx));
-                        if let Rvalue::Ref(target, _) = rv {
-                            ref_taken.insert(*target);
-                        }
-                        if let Rvalue::Use(Operand::Copy(src)) = rv {
-                            if dst.0 >= body.arg_count && dst != src {
-                                copy_map.insert(*dst, *src);
+                        match rv {
+                            Rvalue::Ref(target, _) => {
+                                ref_taken.insert(*target);
+                            }
+                            Rvalue::Use(op) | Rvalue::Unary(_, op) => {
+                                record_move(op);
+                                if let Rvalue::Use(Operand::Copy(src)) = rv {
+                                    if dst.0 >= body.arg_count && dst != src {
+                                        copy_map.insert(*dst, *src);
+                                    }
+                                }
+                            }
+                            Rvalue::Binary(_, l, r) => {
+                                record_move(l);
+                                record_move(r);
                             }
                         }
                     }
-                    Instruction::Phi(dst, _) | Instruction::Call(Some(dst), _, _) => {
+                    Instruction::Phi(dst, _) => {
                         *def_counts.entry(*dst).or_insert(0) += 1;
                         def_loc.insert(*dst, (block_id, idx));
                     }
+                    Instruction::Call(dst, _, args) => {
+                        for arg in args {
+                            record_move(arg);
+                        }
+                        if let Some(d) = dst {
+                            *def_counts.entry(*d).or_insert(0) += 1;
+                            def_loc.insert(*d, (block_id, idx));
+                        }
+                    }
+                    Instruction::Assert(op, _) => record_move(op),
                     _ => {}
                 }
+            }
+            if let Some(Terminator::SwitchInt(op, _, _)) = &body.blocks[block_id].terminator {
+                record_move(op);
             }
         }
 
@@ -1159,6 +1187,7 @@ impl Sroa {
                 && src_dominates
                 && !ref_taken.contains(dst)
                 && !ref_taken.contains(src)
+                && !moved_locals.contains(src)
         });
 
         if copy_map.is_empty() {
@@ -5806,4 +5835,77 @@ fn test_v0600_gvn_str_not_copy_and_oob_dst_skipped() {
     body.blocks[entry].terminator = Some(crate::Terminator::Return(None));
     Gvn::run(&mut body);
     assert_eq!(body.blocks[entry].instructions.len(), 1);
+}
+
+#[test]
+fn test_v0670_sroa_skips_moved_src_local() {
+    use izel_typeck::type_system::{PrimType, Type};
+    let mut body = MirBody::new();
+    for i in 0..5 {
+        body.locals.push(crate::LocalData {
+            name: format!("l{}", i),
+            ty: Type::Prim(PrimType::I64),
+        });
+    }
+    let entry = body.entry;
+    let b1 = body.blocks.add_node(BasicBlock {
+        instructions: vec![],
+        terminator: Some(Terminator::Return(None)),
+    });
+    body.blocks[entry].instructions.push(Instruction::Assign(
+        Local(0),
+        Rvalue::Use(Operand::Constant(Constant::Int(7))),
+    ));
+    body.blocks[entry].instructions.push(Instruction::Assign(
+        Local(1),
+        Rvalue::Use(Operand::Copy(Local(0))),
+    ));
+    body.blocks[entry].instructions.push(Instruction::Call(
+        Some(Local(2)),
+        "consume".into(),
+        vec![Operand::Move(Local(0))],
+    ));
+    body.blocks[entry].instructions.push(Instruction::Assign(
+        Local(3),
+        Rvalue::Binary(BinOp::Add, Operand::Copy(Local(1)), Operand::Move(Local(2))),
+    ));
+    body.blocks[entry].instructions.push(Instruction::Assign(
+        Local(4),
+        Rvalue::Unary(UnOp::Neg, Operand::Move(Local(3))),
+    ));
+    body.blocks[entry]
+        .instructions
+        .push(Instruction::Assert(Operand::Move(Local(4)), "ok".into()));
+    body.blocks[entry].terminator = Some(Terminator::SwitchInt(
+        Operand::Move(Local(1)),
+        vec![(0, b1)],
+        b1,
+    ));
+    body.blocks
+        .add_edge(entry, b1, crate::ControlFlow::Unconditional);
+
+    assert!(!Sroa::run_changed(&mut body));
+
+    // Also ensure src with taken ref skips SROA substitution.
+    let mut body2 = MirBody::new();
+    for i in 0..3 {
+        body2.locals.push(crate::LocalData {
+            name: format!("r{}", i),
+            ty: Type::Prim(PrimType::I64),
+        });
+    }
+    let e2 = body2.entry;
+    body2.blocks[e2].instructions.push(Instruction::Assign(
+        Local(0),
+        Rvalue::Use(Operand::Constant(Constant::Int(1))),
+    ));
+    body2.blocks[e2].instructions.push(Instruction::Assign(
+        Local(1),
+        Rvalue::Use(Operand::Copy(Local(0))),
+    ));
+    body2.blocks[e2]
+        .instructions
+        .push(Instruction::Assign(Local(2), Rvalue::Ref(Local(0), false)));
+    body2.blocks[e2].terminator = Some(Terminator::Return(Some(Operand::Copy(Local(1)))));
+    assert!(!Sroa::run_changed(&mut body2));
 }

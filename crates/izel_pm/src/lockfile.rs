@@ -304,6 +304,10 @@ pub fn parse_lockfile(content: &str) -> Result<Lockfile, String> {
         packages.push(entry);
     }
 
+    if !seen_version {
+        return Err("missing top-level 'version' in Izel.lock".to_string());
+    }
+
     Ok(Lockfile { version, packages })
 }
 
@@ -2054,6 +2058,15 @@ version = "1.0.0"
         assert!(
             err.contains("unsupported") || err.contains("version"),
             "unexpected error: {err}"
+        );
+    }
+
+    #[test]
+    fn test_v0670_lockfile_requires_top_level_version() {
+        let err = parse_lockfile("[[package]]\nname = \"a\"\nversion = \"1.0.0\"\n").unwrap_err();
+        assert!(
+            err.contains("missing top-level 'version'"),
+            "unexpected: {err}"
         );
     }
 }

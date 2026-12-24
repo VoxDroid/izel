@@ -1023,9 +1023,10 @@ impl TypeChecker {
                         .expect("ward forge registered")
                         .clone();
                     let qualified = format!("{}::{}", prefix, f.name);
-                    if let Some(boundary) = self.effect_boundaries.get(&f.name).cloned() {
+                    if let Some(boundary) = self.effect_boundaries.remove(&f.name) {
                         self.effect_boundaries.insert(qualified.clone(), boundary);
-                    } else if let Some(prev) = prev_boundary {
+                    }
+                    if let Some(prev) = prev_boundary {
                         self.effect_boundaries.insert(f.name.clone(), prev);
                     }
                     self.define_scheme(qualified.clone(), scheme.clone());
@@ -10450,6 +10451,43 @@ forge main() -> i32 {
         assert!(tc.diagnostics.is_empty(), "{:?}", tc.diagnostics);
         assert!(tc.effect_boundaries.contains_key("a::safe_op"));
         assert!(!tc.effect_boundaries.contains_key("b::safe_op"));
-        assert!(tc.effect_boundaries.contains_key("safe_op"));
+        assert!(!tc.effect_boundaries.contains_key("safe_op"));
+
+        // Top-level boundary with same name must survive an annotated ward forge of the same name.
+        let src2 = r#"
+#[effect_boundary(net)]
+forge shared_op(x: i32) -> i32 {
+    give x
+}
+ward a {
+    #[effect_boundary(io)]
+    forge shared_op() -> i32 {
+        give 1
+    }
+}
+forge main() -> i32 {
+    give shared_op(0) + a::shared_op()
+}
+"#;
+        let tokens2 = tokenize(src2);
+        let mut parser2 = izel_parser::Parser::new(tokens2, src2.to_string());
+        let lowerer2 = izel_ast_lower::Lowerer::new(src2);
+        let mut items2 = Vec::new();
+        for _ in 0..3 {
+            let cst = parser2.parse_decl();
+            items2.extend(lowerer2.lower_item(&cst));
+        }
+        let mut tc2 = TypeChecker::new();
+        tc2.check_project(
+            &ast::Module { items: items2 },
+            std::collections::HashMap::new(),
+        );
+        assert!(tc2.diagnostics.is_empty(), "{:?}", tc2.diagnostics);
+        assert!(tc2.effect_boundaries.contains_key("a::shared_op"));
+        assert!(tc2.effect_boundaries.contains_key("shared_op"));
+        assert_ne!(
+            tc2.effect_boundaries["shared_op"],
+            tc2.effect_boundaries["a::shared_op"]
+        );
     }
 }

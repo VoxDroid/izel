@@ -316,7 +316,7 @@ pub fn infer_error_code(msg: &str) -> &'static str {
         "E0310"
     } else if lower.contains("argument")
         || lower.contains("arity")
-        || lower.contains("expects") && lower.contains("arg")
+        || (lower.contains("expects") && (has_word("arg") || has_word("args")))
     {
         "E0303"
     } else if lower.contains("return") || has_word("give") {
@@ -766,5 +766,12 @@ mod v029_coverage_tests {
         assert_eq!(infer_error_code("bitfield width mismatch"), "E0301");
         assert_eq!(infer_error_code("missing effects annotation"), "E0307");
         assert_eq!(infer_error_code("unknown fields in literal"), "E0306");
+    }
+
+    #[test]
+    fn test_v0670_infer_error_code_whole_word_arg() {
+        assert_eq!(infer_error_code("expects a large type"), "E0301");
+        assert_eq!(infer_error_code("expects 1 arg"), "E0303");
+        assert_eq!(infer_error_code("expects 2 args"), "E0303");
     }
 }

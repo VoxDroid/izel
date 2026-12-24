@@ -226,6 +226,8 @@ impl SccpPass {
                         Some(info) => {
                             if l_info.is_some_and(|li| li != info)
                                 || r_info.is_some_and(|ri| ri != info)
+                                || (l_info.is_none() && Self::wrap_int(a, info.0, info.1) != a)
+                                || (r_info.is_none() && Self::wrap_int(b, info.0, info.1) != b)
                             {
                                 return Lattice::Overdefined;
                             }
@@ -1880,6 +1882,47 @@ mod tests {
         assert!(matches!(
             body.blocks[b0].instructions[5],
             Instruction::Assign(Local(6), Rvalue::Binary(..))
+        ));
+    }
+
+    #[test]
+    fn test_v0670_sccp_guards_out_of_range_raw_const_arith() {
+        let mut body = MirBody::new();
+        body.locals.push(izel_mir::LocalData {
+            name: "r1".into(),
+            ty: Type::Prim(PrimType::I64),
+        });
+        body.locals.push(izel_mir::LocalData {
+            name: "r2".into(),
+            ty: Type::Prim(PrimType::I64),
+        });
+        let b0 = body.entry;
+        body.blocks[b0].instructions.push(Instruction::Assign(
+            Local(0),
+            Rvalue::Binary(
+                BinOp::Div,
+                Operand::Constant(Constant::Int(u64::MAX as i128)),
+                Operand::Constant(Constant::Int(2)),
+            ),
+        ));
+        body.blocks[b0].instructions.push(Instruction::Assign(
+            Local(1),
+            Rvalue::Binary(
+                BinOp::Add,
+                Operand::Constant(Constant::Int(1)),
+                Operand::Constant(Constant::Int(u64::MAX as i128)),
+            ),
+        ));
+        body.blocks[b0].terminator = Some(Terminator::Return(None));
+
+        SccpPass.run(&mut body);
+        assert!(matches!(
+            body.blocks[b0].instructions[0],
+            Instruction::Assign(Local(0), Rvalue::Binary(..))
+        ));
+        assert!(matches!(
+            body.blocks[b0].instructions[1],
+            Instruction::Assign(Local(1), Rvalue::Binary(..))
         ));
     }
 }

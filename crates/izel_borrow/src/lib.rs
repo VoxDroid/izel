@@ -533,15 +533,23 @@ impl BorrowChecker {
                 let mut state = new_in.clone();
                 let mut zone_stacks: FxHashMap<String, Vec<usize>> = FxHashMap::default();
                 if node != mir.entry {
-                    for p in &preds[&node] {
-                        if let Some(p_stacks) = zone_stacks_out.get(p) {
-                            for (zname, p_stack) in p_stacks {
-                                let entry = zone_stacks.entry(zname.clone()).or_default();
-                                if p_stack.len() > entry.len() {
-                                    *entry = p_stack.clone();
-                                }
-                            }
-                        }
+                    let mut iter = preds[&node].iter().filter_map(|p| zone_stacks_out.get(p));
+                    zone_stacks = iter.next().cloned().unwrap_or_default();
+                    for other in iter {
+                        zone_stacks.retain(|zname, stack| {
+                            let common = other
+                                .get(zname)
+                                .map(|o_stack| {
+                                    stack
+                                        .iter()
+                                        .zip(o_stack.iter())
+                                        .take_while(|(a, b)| a == b)
+                                        .count()
+                                })
+                                .unwrap_or(0);
+                            stack.truncate(common);
+                            !stack.is_empty()
+                        });
                     }
                 }
                 zone_stacks_in.insert(node, zone_stacks.clone());
