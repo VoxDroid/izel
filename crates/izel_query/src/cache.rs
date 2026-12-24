@@ -347,11 +347,11 @@ impl IncrementalCache {
         }
         let expected_size = expected_size?;
         let expected_sha256 = expected_sha256?;
-
-        let bytes = fs::read(&artifact_path).ok()?;
         if expected_kind.is_none_or(str::is_empty) {
             return None;
         }
+
+        let bytes = fs::read(&artifact_path).ok()?;
         if bytes.len() != expected_size {
             return None;
         }
@@ -369,6 +369,9 @@ impl IncrementalCache {
         bytes: &[u8],
     ) -> Result<PathBuf, String> {
         Self::validate_key(fingerprint)?;
+        if emit_kind.is_empty() || emit_kind.chars().any(|c| c.is_control()) {
+            return Err("invalid incremental cache emit_kind".to_string());
+        }
         fs::create_dir_all(&self.root).map_err(|e| {
             format!(
                 "failed to create incremental cache directory {}: {}",
@@ -406,7 +409,13 @@ impl IncrementalCache {
             .filter(|e| {
                 let path = e.path();
                 path.extension().and_then(|s| s.to_str()) == Some("artifact")
-                    && path.with_extension("meta").is_file()
+                    && path
+                        .file_stem()
+                        .and_then(|s| s.to_str())
+                        .is_some_and(|s| Self::validate_key(s).is_ok())
+                    && fs::symlink_metadata(&path).is_ok_and(|m| m.file_type().is_file())
+                    && fs::symlink_metadata(path.with_extension("meta"))
+                        .is_ok_and(|m| m.file_type().is_file())
             })
             .count()
     }
@@ -812,5 +821,32 @@ sha256={}
         assert!(cache.store(&fp_fail, "obj", b"data").is_err());
         assert!(!dir.join(format!("{}.artifact", fp_fail)).exists());
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn test_v0700_store_rejects_bad_emit_kind_and_entry_count_validates_key() {
+        let dir = std::env::temp_dir().join(format!("izel_cache_v0700_{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        let cache = IncrementalCache::new(dir.clone());
+        let fp = Sha256::digest_hex(b"v0700");
+        assert!(cache.store(&fp, "", b"abc").is_err());
+        assert!(cache.store(&fp, "bin\ninjected=1", b"abc").is_err());
+        assert!(cache.store(&fp, "bin", b"abc").is_ok());
+        let _ = fs::write(dir.join("not_a_hex_key.artifact"), b"x");
+        let _ = fs::write(dir.join("not_a_hex_key.meta"), b"x");
+        let dir_fp = "d".repeat(64);
+        fs::create_dir(dir.join(format!("{}.artifact", dir_fp))).unwrap();
+        assert_eq!(cache.entry_count(), 1);
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let art = dir.join(format!("{}.artifact", fp));
+            fs::set_permissions(&art, fs::Permissions::from_mode(0o000)).unwrap();
+            assert!(cache.lookup(&fp).is_none());
+            fs::set_permissions(&art, fs::Permissions::from_mode(0o644)).unwrap();
+        }
+        fs::remove_file(dir.join(format!("{}.artifact", fp))).unwrap();
+        assert!(cache.lookup(&fp).is_none());
+        let _ = fs::remove_dir_all(&dir);
     }
 }

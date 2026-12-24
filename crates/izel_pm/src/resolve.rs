@@ -68,18 +68,13 @@ pub fn resolve_dependency_graph(
     edges: &BTreeMap<(&str, &str), Vec<(&str, &str)>>,
     available: &BTreeMap<&str, Vec<&str>>,
 ) -> Result<BTreeMap<String, String>, String> {
-    let mut origin_constraints: BTreeMap<String, BTreeMap<String, SemVer>> = BTreeMap::new();
+    let mut origin_constraints: BTreeMap<String, BTreeMap<String, Vec<SemVer>>> = BTreeMap::new();
     let mut queue: VecDeque<(String, String, String)> = VecDeque::new();
-    let mut seen_edges: HashSet<(String, String, String, String)> = HashSet::new();
+    let mut seen_edges: HashSet<(String, String, String)> = HashSet::new();
     for (name, req) in root_deps {
-        let key = (
-            String::new(),
-            String::new(),
-            (*name).to_string(),
-            (*req).to_string(),
-        );
-        if seen_edges.insert(key) {
-            queue.push_back((String::new(), (*name).to_string(), (*req).to_string()));
+        let key = (String::new(), (*name).to_string(), (*req).to_string());
+        if seen_edges.insert(key.clone()) {
+            queue.push_back(key);
         }
     }
 
@@ -90,7 +85,9 @@ pub fn resolve_dependency_graph(
         origin_constraints
             .entry(origin)
             .or_default()
-            .insert(name.clone(), req);
+            .entry(name.clone())
+            .or_default()
+            .push(req);
 
         let candidates = available
             .get(name.as_str())
@@ -104,7 +101,9 @@ pub fn resolve_dependency_graph(
 
         let reqs: Vec<SemVer> = origin_constraints
             .values()
-            .filter_map(|m| m.get(&name).copied())
+            .filter_map(|m| m.get(&name))
+            .flatten()
+            .copied()
             .collect();
         let chosen = parsed_candidates
             .into_iter()
@@ -116,22 +115,17 @@ pub fn resolve_dependency_graph(
             origin_constraints.remove(&name);
             prune_unreachable_origins(&mut origin_constraints);
             seen_edges
-                .retain(|(orig, _, _, _)| orig.is_empty() || origin_constraints.contains_key(orig));
+                .retain(|(orig, _, _)| orig.is_empty() || origin_constraints.contains_key(orig));
             selected.insert(name.clone(), chosen.1.to_string());
             if let Some(next_deps) = edges.get(&(name.as_str(), chosen.1)) {
                 for (dep_name, dep_req) in next_deps {
                     let key = (
                         name.clone(),
-                        chosen.1.to_string(),
                         (*dep_name).to_string(),
                         (*dep_req).to_string(),
                     );
-                    if seen_edges.insert(key) {
-                        queue.push_back((
-                            name.clone(),
-                            (*dep_name).to_string(),
-                            (*dep_req).to_string(),
-                        ));
+                    if seen_edges.insert(key.clone()) {
+                        queue.push_back(key);
                     }
                 }
             }
@@ -143,7 +137,9 @@ pub fn resolve_dependency_graph(
     Ok(selected)
 }
 
-fn prune_unreachable_origins(origin_constraints: &mut BTreeMap<String, BTreeMap<String, SemVer>>) {
+fn prune_unreachable_origins(
+    origin_constraints: &mut BTreeMap<String, BTreeMap<String, Vec<SemVer>>>,
+) {
     let mut reachable: HashSet<String> = HashSet::new();
     let mut stack = vec![String::new()];
     reachable.insert(String::new());
@@ -267,7 +263,7 @@ pub fn validate_git_url(url: &str) -> Result<(), String> {
         || url.starts_with("ssh://")
         || url.starts_with("git@")
         || url.starts_with("file://")
-        || Path::new(url).exists();
+        || Path::new(url).is_dir();
     if !allowed {
         return Err(format!(
             "Unsupported git dependency URL scheme '{}'; expected https://, http://, ssh://, git@, or file://",
@@ -1138,27 +1134,27 @@ mod tests {
     #[test]
     fn test_v0660_resolve_prunes_transitive_orphans_on_version_switch() {
         // Direct test of prune_unreachable_origins: reachable diamond + detached transitive cycle.
-        let mut origins: BTreeMap<String, BTreeMap<String, super::SemVer>> = BTreeMap::new();
+        let mut origins: BTreeMap<String, BTreeMap<String, Vec<super::SemVer>>> = BTreeMap::new();
         let v1 = super::SemVer::parse("1.0.0").unwrap();
         origins.insert(
             String::new(),
-            BTreeMap::from([("a".to_string(), v1), ("b".to_string(), v1)]),
+            BTreeMap::from([("a".to_string(), vec![v1]), ("b".to_string(), vec![v1])]),
         );
         origins.insert(
             "a".to_string(),
-            BTreeMap::from([("shared".to_string(), v1)]),
+            BTreeMap::from([("shared".to_string(), vec![v1])]),
         );
         origins.insert(
             "b".to_string(),
-            BTreeMap::from([("shared".to_string(), v1)]),
+            BTreeMap::from([("shared".to_string(), vec![v1])]),
         );
         origins.insert(
             "orphan_c".to_string(),
-            BTreeMap::from([("orphan_d".to_string(), v1)]),
+            BTreeMap::from([("orphan_d".to_string(), vec![v1])]),
         );
         origins.insert(
             "orphan_d".to_string(),
-            BTreeMap::from([("orphan_c".to_string(), v1)]),
+            BTreeMap::from([("orphan_c".to_string(), vec![v1])]),
         );
 
         super::prune_unreachable_origins(&mut origins);
@@ -1198,5 +1194,38 @@ mod tests {
         let resolved = super::resolve_dependency_graph(&root_deps, &edges, &available).unwrap();
         assert_eq!(resolved.get("a").map(String::as_str), Some("1.0.0"));
         assert_eq!(resolved.get("b").map(String::as_str), Some("1.0.0"));
+    }
+
+    #[test]
+    fn test_v0700_stale_queue_and_duplicate_root_constraints_and_file_url() {
+        let mut avail: BTreeMap<&str, Vec<&str>> = BTreeMap::new();
+        avail.insert("x", vec!["1.0.0"]);
+        avail.insert("y", vec!["1.0.0"]);
+        avail.insert("a", vec!["1.0.0", "1.2.0", "2.0.0"]);
+        avail.insert("old_dep", vec!["1.0.0"]);
+        let mut edges: BTreeMap<(&str, &str), Vec<(&str, &str)>> = BTreeMap::new();
+        edges.insert(("x", "1.0.0"), vec![("a", "^1.0.0")]);
+        edges.insert(("y", "1.0.0"), vec![("a", "^1.2.0")]);
+        edges.insert(("a", "1.0.0"), vec![("old_dep", "^1.0.0")]);
+        // BFS: x queues (x,a,^1.0.0), y queues (y,a,^1.2.0); a=1.0.0 queues (a,1.0.0,old_dep) before y upgrades a to 1.2.0
+        let mut avail_stale = avail.clone();
+        avail_stale.insert("a", vec!["1.0.0", "1.2.0"]);
+        let stale_res = super::resolve_dependency_graph(
+            &[("x", "^1.0.0"), ("y", "^1.0.0")],
+            &edges,
+            &avail_stale,
+        )
+        .unwrap();
+        assert_eq!(stale_res.get("a").map(String::as_str), Some("1.2.0"));
+        assert!(!stale_res.contains_key("old_dep"));
+        // Duplicate incompatible constraints from root must conflict
+        let dup_res =
+            super::resolve_dependency_graph(&[("a", "^1.0.0"), ("a", "^2.0.0")], &edges, &avail);
+        assert!(dup_res.is_err());
+        // Regular file is rejected by validate_git_url
+        let fpath = std::env::temp_dir().join(format!("izel_pm_file_{}.txt", std::process::id()));
+        let _ = std::fs::write(&fpath, "hi");
+        assert!(super::validate_git_url(fpath.to_str().unwrap()).is_err());
+        let _ = std::fs::remove_file(&fpath);
     }
 }

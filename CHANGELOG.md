@@ -4,6 +4,20 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
+## [0.70.0] - 2026-12-25
+
+### Fixed
+- **Codegen (`izel_codegen`)**: Fixed `i128` signed `Div`/`Rem` overflow guard to compute exact `i128::MIN` via arbitrary-precision constants instead of `1u64 << 63` (`+2^63`).
+- **Optimizer (`izel_opt`)**: Routed all remaining 7 `u128` SCCP sites (`wrap_lattice_for_local`, `Rem`, `BitAnd`, `BitOr`, `BitXor`, `Shl`, `Shr`) through `wrap_const`; added integer range checks to `AlgebraicSimplifyPass::matches_dst_width`.
+- **Diagnostics (`izel_diagnostics`)**: Fixed `E0302` (`"not found"`) masking `E0306` on field/shape/variant lookup errors; treated `_` as a word character in `has_word` to prevent `snake_case` false positives; converted remaining substring classifiers to whole-word matching.
+- **Type Checker (`izel_typeck`)**: Snapshotted `env`, `overload_env`, and `effect_boundaries` per-module in `Item::Draw` so overloaded `forge` items are not clobbered, and restored overloads/boundaries independently of `prev_env`.
+- **Name Resolution (`izel_resolve`)**: Drained `pending_modules` before returning on non-module final `draw` segments, and cached loaded modules in `root_scope`.
+- **Query Engine & Cache (`izel_query`)**: Recorded parent dependencies after pre-compute type-mismatch eviction so active parent dependencies are not clobbered, incremented `stats.invalidations`, validated `emit_kind` in `store()` and prior to artifact reads in `lookup()`, and checked `symlink_metadata` + key validity in `entry_count()`.
+- **Package Manager (`izel_pm`)**: Filtered stale queued edges from superseded package versions, preserved multiple constraints per `(origin, package)` pair, and required `Path::is_dir()` for local git URLs.
+- **Formatter & Tree-Sitter (`izel_fmt`, `tree-sitter-izel`)**: Scoped generic angle spacing suppression to direct `GenericParams`/`GenericArgs` delimiters only (preserving spacing for nested comparisons); added turbofish `::<...>`, deref assignment (`*p = ...`), and index/paren callees to `grammar.js`.
+- **Bootstrap & Installers (`tools/bootstrap`, `install.sh`, `install.ps1`)**: Replaced raw CR/LF bytes in `normalize_ws()` with escaped `\r\n`, asserted exact sieve output in `stage1-smoke.log`, aligned `stage3_suite.sh` normalization, and staged `std.new` with failure cleanup before overwriting binaries.
+- **Release Gate & Docs (`.github/workflows/release.yml`, `docs/ROADMAP_TO_V1.md`)**: Updated stale `ROADMAP_TO_V1.md` header, expanded `release.yml` `verify-version` to cover remaining docs and tooling manifests, and anchored installer version regexes.
+
 ## [0.69.0] - 2026-12-25
 
 ### Fixed

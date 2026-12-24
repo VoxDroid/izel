@@ -143,11 +143,8 @@ impl Database {
             return Err(QueryError::Cycle(chain));
         }
 
-        if let Some(parent) = self.active_stack.last().cloned() {
-            self.record_dependency(&parent, key);
-        }
-
         if let Some(cached) = self.get::<V>(key) {
+            self.record_parent_dependency(key);
             self.stats.hits += 1;
             return Ok(cached);
         }
@@ -158,8 +155,10 @@ impl Database {
         }
         if self.storage.remove(key).is_some() {
             self.revisions.remove(key);
+            self.stats.invalidations += 1;
             self.invalidate_dependents(key);
         }
+        self.record_parent_dependency(key);
         self.active_stack.push(key.to_string());
         let unwind_result =
             std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| compute(self)));
@@ -187,6 +186,12 @@ impl Database {
         self.revisions.insert(key.to_string(), self.revision);
         self.computed_keys.insert(key.to_string());
         Ok(arc)
+    }
+
+    fn record_parent_dependency(&mut self, key: &str) {
+        if let Some(parent) = self.active_stack.last().cloned() {
+            self.record_dependency(&parent, key);
+        }
     }
 
     /// Invalidate `key` and all transitive dependent queries.
@@ -540,5 +545,24 @@ mod v0291_tests {
             db.get::<i32>("dep").is_none(),
             "dependent must be invalidated when cached key changes type"
         );
+    }
+
+    #[test]
+    fn test_v0700_type_mismatch_preserves_parent_deps() {
+        let mut db = Database::new();
+        assert_eq!(*db.execute::<i32, _>("k", |_| Ok(1)).unwrap(), 1);
+        let res = db
+            .execute::<String, _>("parent", |d| {
+                let _ = d.execute::<i32, _>("leaf1", |_| Ok(10))?;
+                Ok((*d.execute::<String, _>("k", |_| Ok("two".to_string()))?).clone())
+            })
+            .unwrap();
+        assert_eq!(res.as_str(), "two");
+        let deps = db.dependencies_of("parent");
+        assert!(deps.contains(&"leaf1".to_string()));
+        assert!(deps.contains(&"k".to_string()));
+        assert!(db.stats().invalidations >= 1);
+        db.record_dependency("ghost_child", "k");
+        db.invalidate("k");
     }
 }

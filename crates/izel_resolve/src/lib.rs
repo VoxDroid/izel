@@ -229,6 +229,17 @@ impl Resolver {
         self.base_path = prev_base;
 
         lock_write(&self.loaded_csts).insert(name.to_string(), (cst, source));
+        let mod_id = self.next_id();
+        self.root_scope.define_module(
+            name.to_string(),
+            Span::new(
+                izel_span::BytePos(0),
+                izel_span::BytePos(0),
+                izel_span::SourceId(source_id),
+            ),
+            mod_id,
+            new_mod_scope.clone(),
+        );
 
         Some(new_mod_scope)
     }
@@ -794,6 +805,10 @@ impl Resolver {
                     // On the final segment of a non-wildcard `draw`, import only that symbol
                     // rather than merging the entire parent module into `self.current_scope`.
                     if is_last && !is_wildcard {
+                        for (parent, mod_name, mod_span, mod_scope) in pending_modules.drain(..) {
+                            let id = self.next_id();
+                            parent.define_module(mod_name, mod_span, id, mod_scope);
+                        }
                         self.current_scope
                             .define(name.clone(), sym.span, sym.def_id);
                     }

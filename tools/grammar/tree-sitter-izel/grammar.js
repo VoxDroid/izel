@@ -210,7 +210,7 @@ module.exports = grammar({
 
     assign_stmt: ($) =>
       seq(
-        choice($.field_expr, $.index_expr, $.identifier),
+        choice($.field_expr, $.index_expr, seq("*", $.expr), $.identifier),
         choice("=", "+=", "-=", "*=", "/=", "%="),
         $.expr,
         optional(";"),
@@ -295,13 +295,13 @@ module.exports = grammar({
     index_expr: ($) => prec.left(16, seq($.expr, "[", $.expr, "]")),
 
     call_expr: ($) =>
-      prec.left(17, seq(choice($.field_expr, $.path), "(", optional(commaSep1($.expr)), ")")),
+      prec.left(17, seq(choice($.field_expr, $.index_expr, $.paren_expr, $.path), "(", optional(commaSep1($.expr)), ")")),
 
     paren_expr: ($) => seq("(", $.expr, ")"),
 
     block: ($) => seq("{", repeat($.statement), "}"),
 
-    path: ($) => seq($.identifier, repeat(seq("::", $.identifier))),
+    path: ($) => seq($.identifier, repeat(seq("::", choice($.identifier, seq("<", commaSep1($.type_expr), ">"))))),
 
     line_comment: (_$) => token(seq("//", /.*/)),
 

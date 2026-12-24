@@ -91,8 +91,7 @@ if [[ ! -x "${STAGE1_BIN}" ]]; then
 fi
 
 normalize_ws() {
-    tr '
-' '  ' < "$1" | sed -E 's/[[:space:]]+/ /g; s/^ //; s/ $//'
+    tr '\r\n' '  ' < "$1" | sed -E 's/[[:space:]]+/ /g; s/^ //; s/ $//'
 }
 
 echo "[bootstrap] running stage1 JIT smoke check"
@@ -100,8 +99,9 @@ echo "[bootstrap] running stage1 JIT smoke check"
     cd "${ROOT_DIR}"
     "${STAGE1_BIN}" sample_applications/001_sieve_of_eratosthenes.iz --run > "${STAGE_DIR}/stage1-smoke.log"
     STAGE1_SMOKE_OUT="$(normalize_ws "${STAGE_DIR}/stage1-smoke.log")"
-    if [[ -z "${STAGE1_SMOKE_OUT}" ]]; then
-        echo "error: stage1 sieve smoke check produced empty output" >&2
+    EXPECTED_SMOKE="001: Sieve of Eratosthenes (limit = 10000) primes found: 1229 twin prime pairs: 205 largest prime gap: 36 largest prime <= 10000: 9973"
+    if [[ "${STAGE1_SMOKE_OUT}" != "${EXPECTED_SMOKE}" ]]; then
+        echo "error: stage1 sieve smoke check mismatch: got '${STAGE1_SMOKE_OUT}', expected '${EXPECTED_SMOKE}'" >&2
         exit 1
     fi
 )

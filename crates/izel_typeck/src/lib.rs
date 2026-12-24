@@ -1205,56 +1205,56 @@ impl TypeChecker {
                     self.handled_modules.insert(name.clone());
                     // Izel's 'draw std/io' pulls items into the current scope and under their module path
                     let full_prefix = d.path.join("::");
+                    let mut saved_forges = std::collections::HashMap::new();
                     for item in &module.items {
-                        let (prev_env, prev_overloads, prev_boundary) =
-                            if let ast::Item::Forge(f) = item {
+                        if let ast::Item::Forge(f) = item {
+                            saved_forges.entry(f.name.clone()).or_insert_with(|| {
                                 (
                                     self.env.last_mut().and_then(|s| s.remove(&f.name)),
                                     self.overload_env.remove(&f.name),
                                     self.effect_boundaries.remove(&f.name),
                                 )
-                            } else {
-                                (None, None, None)
-                            };
+                            });
+                        }
+                    }
+                    for item in &module.items {
                         self.collect_item_signature(item);
-                        if let ast::Item::Forge(f) = item {
-                            let drawn_scheme = self
-                                .env
-                                .last()
-                                .and_then(|s| s.get(&f.name))
-                                .cloned()
-                                .expect("drawn forge registered");
-                            if let Some(boundary) = self.effect_boundaries.get(&f.name).cloned() {
-                                self.effect_boundaries.insert(
-                                    format!("{}::{}", full_prefix, f.name),
-                                    boundary.clone(),
-                                );
-                                if d.path.len() > 1 {
-                                    self.effect_boundaries.insert(
-                                        format!("{}::{}", d.path[d.path.len() - 1], f.name),
-                                        boundary,
-                                    );
-                                }
-                            }
+                    }
+                    for (fname, (prev_env, prev_overloads, prev_boundary)) in saved_forges {
+                        let drawn_scheme = self
+                            .env
+                            .last()
+                            .and_then(|s| s.get(&fname))
+                            .cloned()
+                            .expect("collected forge scheme");
+                        self.define_scheme(
+                            format!("{}::{}", full_prefix, fname),
+                            drawn_scheme.clone(),
+                        );
+                        if d.path.len() > 1 {
                             self.define_scheme(
-                                format!("{}::{}", full_prefix, f.name),
-                                drawn_scheme.clone(),
+                                format!("{}::{}", d.path[d.path.len() - 1], fname),
+                                drawn_scheme,
                             );
+                        }
+                        if let Some(boundary) = self.effect_boundaries.get(&fname).cloned() {
+                            self.effect_boundaries
+                                .insert(format!("{}::{}", full_prefix, fname), boundary.clone());
                             if d.path.len() > 1 {
-                                self.define_scheme(
-                                    format!("{}::{}", d.path[d.path.len() - 1], f.name),
-                                    drawn_scheme,
+                                self.effect_boundaries.insert(
+                                    format!("{}::{}", d.path[d.path.len() - 1], fname),
+                                    boundary,
                                 );
                             }
-                            if let Some(prev) = prev_env {
-                                self.define_scheme(f.name.clone(), prev);
-                                self.overload_env.remove(&f.name);
-                                self.overload_env
-                                    .extend(prev_overloads.map(|ov| (f.name.clone(), ov)));
-                                self.effect_boundaries.remove(&f.name);
-                                self.effect_boundaries
-                                    .extend(prev_boundary.map(|b| (f.name.clone(), b)));
-                            }
+                        }
+                        if let Some(prev) = prev_env {
+                            self.define_scheme(fname.clone(), prev);
+                        }
+                        if let Some(ov) = prev_overloads {
+                            self.overload_env.insert(fname.clone(), ov);
+                        }
+                        if let Some(b) = prev_boundary {
+                            self.effect_boundaries.insert(fname, b);
                         }
                     }
                 }
