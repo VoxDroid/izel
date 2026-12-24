@@ -3,18 +3,45 @@
   "forge"
   "shape"
   "scroll"
+  "weave"
+  "impl"
+  "dual"
+  "alias"
+  "static"
+  "extern"
   "ward"
   "draw"
+  "flow"
+  "open"
+  "hidden"
+  "for"
   "given"
   "else"
   "while"
+  "loop"
+  "each"
+  "in"
+  "branch"
+  "zone"
   "let"
   "give"
-  "return"
+  "break"
+  "next"
+  "as"
+  "tide"
+  "seek"
+  "and"
+  "or"
+  "is"
+  "catch"
 ] @keyword
 
-; Builtin booleans
+; Builtin constants
 (bool) @constant.builtin
+(nil) @constant.builtin
+
+; Attributes
+(attribute) @attribute
 
 ; Types and identifiers
 (type_expr (path (identifier) @type))
@@ -28,3 +55,4 @@
 
 ; Comments
 (line_comment) @comment
+(block_comment) @comment

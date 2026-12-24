@@ -200,8 +200,7 @@ module.exports = grammar({
 
     let_stmt: ($) =>
       seq(
-        choice("let", "~"),
-        optional("~"),
+        choice(seq("let", optional("~")), "~"),
         $.identifier,
         optional(seq(":", $.type_expr)),
         "=",
@@ -210,7 +209,12 @@ module.exports = grammar({
       ),
 
     assign_stmt: ($) =>
-      seq($.identifier, choice("=", "+=", "-="), $.expr, optional(";")),
+      seq(
+        $.identifier,
+        choice("=", "+=", "-=", "*=", "/=", "%="),
+        $.expr,
+        optional(";"),
+      ),
 
     give_stmt: ($) =>
       prec.right(seq("give", optional($.expr), optional(";"))),
@@ -258,47 +262,27 @@ module.exports = grammar({
       ),
 
     binary_expr: ($) =>
-      prec.left(
-        1,
-        seq(
-          $.expr,
-          choice(
-            "+",
-            "-",
-            "*",
-            "/",
-            "%",
-            "==",
-            "!=",
-            "<",
-            ">",
-            "<=",
-            ">=",
-            "&",
-            "|",
-            "^",
-            "<<",
-            ">>",
-            "&&",
-            "||",
-            "and",
-            "or",
-            "??",
-            "is",
-            "catch",
-            "|>",
-          ),
-          $.expr,
-        ),
+      choice(
+        prec.left(1, seq($.expr, choice("|>", "??", "catch"), $.expr)),
+        prec.left(2, seq($.expr, choice("||", "or"), $.expr)),
+        prec.left(3, seq($.expr, choice("&&", "and"), $.expr)),
+        prec.left(4, seq($.expr, choice("==", "!=", "is"), $.expr)),
+        prec.left(5, seq($.expr, choice("<", ">", "<=", ">="), $.expr)),
+        prec.left(6, seq($.expr, "|", $.expr)),
+        prec.left(7, seq($.expr, "^", $.expr)),
+        prec.left(8, seq($.expr, "&", $.expr)),
+        prec.left(9, seq($.expr, choice("<<", ">>"), $.expr)),
+        prec.left(10, seq($.expr, choice("+", "-"), $.expr)),
+        prec.left(11, seq($.expr, choice("*", "/", "%"), $.expr)),
       ),
 
-    cast_expr: ($) => prec.left(2, seq($.expr, "as", $.type_expr)),
+    cast_expr: ($) => prec.left(12, seq($.expr, "as", $.type_expr)),
 
-    tide_expr: ($) => prec.right(2, seq("tide", $.expr)),
+    tide_expr: ($) => prec.right(13, seq("tide", $.expr)),
 
-    seek_expr: ($) => prec.right(2, seq("seek", $.expr)),
+    seek_expr: ($) => prec.right(13, seq("seek", $.expr)),
 
-    call_expr: ($) => prec(3, seq($.path, "(", optional(commaSep1($.expr)), ")")),
+    call_expr: ($) => prec(14, seq($.path, "(", optional(commaSep1($.expr)), ")")),
 
     block: ($) => seq("{", repeat($.statement), "}"),
 

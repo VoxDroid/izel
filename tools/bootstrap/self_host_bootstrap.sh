@@ -62,7 +62,7 @@ if [[ "${DRY_RUN}" == true ]]; then
     echo "  target/selfhost-bootstrap/izelc_stage2 compiler/izelc.iz target/selfhost-bootstrap/stage3.ll target/selfhost-bootstrap/izelc_stage3"
     echo "  target/selfhost-bootstrap/izelc_stage3 compiler/izelc.iz target/selfhost-bootstrap/stage4.ll target/selfhost-bootstrap/izelc_stage4 && cmp target/selfhost-bootstrap/stage3.ll target/selfhost-bootstrap/stage4.ll"
     echo "  target/selfhost-bootstrap/izelc_stage4 compiler/izelc.iz target/selfhost-bootstrap/stage5.ll target/selfhost-bootstrap/izelc_stage5 && cmp target/selfhost-bootstrap/stage4.ll target/selfhost-bootstrap/stage5.ll"
-    echo "  sha256sum compiler/izelc.iz > target/selfhost-bootstrap/stage2-input.sha256"
+    echo "  sha256sum (or shasum -a 256) compiler/izelc.iz > target/selfhost-bootstrap/stage2-input.sha256"
     exit 0
 fi
 
@@ -103,7 +103,12 @@ echo "[bootstrap] compiling compiler/izelc.iz to standalone native AOT stage2 bi
     "${STAGE_DIR}/izelc_stage2" > "${STAGE_DIR}/stage2-run.log"
     "${CLANG_BIN}" -O3 "${STAGE_DIR}/stage2_emitted.ll" -o "${STAGE_DIR}/stage2_program"
     "${STAGE_DIR}/stage2_program" > "${STAGE_DIR}/stage2-program.log"
-    echo "[bootstrap] stage2 emitted LLVM IR -> native executable output: $(cat "${STAGE_DIR}/stage2-program.log")"
+    STAGE2_PROG_OUT="$(tr '\n' ' ' < "${STAGE_DIR}/stage2-program.log" | xargs)"
+    echo "[bootstrap] stage2 emitted LLVM IR -> native executable output: ${STAGE2_PROG_OUT}"
+    if [[ "${STAGE2_PROG_OUT}" != "42" ]]; then
+        echo "error: stage2 program output mismatch: got '${STAGE2_PROG_OUT}', expected '42'" >&2
+        exit 1
+    fi
 
     cat << 'IZEL_LOOP_EOF' > "${STAGE_DIR}/stage2_loop_test.iz"
 forge main() -> int {
@@ -204,7 +209,12 @@ IZEL_F64_MAIN_EOF
     "${STAGE_DIR}/izelc_stage3" "${STAGE_DIR}/stage3_f64_main.iz" "${STAGE_DIR}/stage3_f64.ll" -m "${STAGE_DIR}/stage3_math_mod.iz" > "${STAGE_DIR}/stage3-f64-compile.log"
     "${CLANG_BIN}" -O3 "${STAGE_DIR}/stage3_f64.ll" -o "${STAGE_DIR}/stage3_f64_bin"
     "${STAGE_DIR}/stage3_f64_bin" > "${STAGE_DIR}/stage3-f64-run.log"
-    echo "[bootstrap] stage3 multi-file f64 output: $(tr '\n' ' ' < "${STAGE_DIR}/stage3-f64-run.log")"
+    F64_OUT="$(tr '\n' ' ' < "${STAGE_DIR}/stage3-f64-run.log" | xargs)"
+    echo "[bootstrap] stage3 multi-file f64 output: ${F64_OUT}"
+    if [[ "${F64_OUT}" != "Stage-3 multi-file f64: 5.000000 0.141593" ]]; then
+        echo "error: stage3 multi-file f64 output mismatch: got '${F64_OUT}', expected 'Stage-3 multi-file f64: 5.000000 0.141593'" >&2
+        exit 1
+    fi
 )
 
 echo "[bootstrap] stage3 bitwise (&, |, ^, <<, >>) + break/continue + -m/-o direct native linking verification"
@@ -250,7 +260,12 @@ forge main() -> int {
 IZEL_BIT_MAIN_EOF
     "${STAGE_DIR}/izelc_stage3" "${STAGE_DIR}/stage3_bit_main.iz" "${STAGE_DIR}/stage3_bit.ll" -m "${STAGE_DIR}/stage3_bit_mod.iz" -o "${STAGE_DIR}/stage3_bit_bin" > "${STAGE_DIR}/stage3-bit-compile.log"
     "${STAGE_DIR}/stage3_bit_bin" > "${STAGE_DIR}/stage3-bit-run.log"
-    echo "[bootstrap] stage3 bitwise+break/continue+-m/-o output: $(tr '\n' ' ' < "${STAGE_DIR}/stage3-bit-run.log")"
+    BIT_OUT="$(tr '\n' ' ' < "${STAGE_DIR}/stage3-bit-run.log" | xargs)"
+    echo "[bootstrap] stage3 bitwise+break/continue+-m/-o output: ${BIT_OUT}"
+    if [[ "${BIT_OUT}" != "25 1393863755" ]]; then
+        echo "error: stage3 bitwise output mismatch: got '${BIT_OUT}', expected '25 1393863755'" >&2
+        exit 1
+    fi
 )
 
 echo "[bootstrap] stage3 nested shapes + chained .field reads + mutable .field assignment verification"
@@ -283,7 +298,12 @@ forge main() -> int {
 IZEL_SHAPE_EOF
     "${STAGE_DIR}/izelc_stage3" "${STAGE_DIR}/stage3_shapes.iz" "${STAGE_DIR}/stage3_shapes.ll" "${STAGE_DIR}/stage3_shapes_bin" > "${STAGE_DIR}/stage3-shapes-compile.log"
     "${STAGE_DIR}/stage3_shapes_bin" > "${STAGE_DIR}/stage3-shapes-run.log"
-    echo "[bootstrap] stage3 nested shapes output: $(tr '\n' ' ' < "${STAGE_DIR}/stage3-shapes-run.log")"
+    SHAPES_OUT="$(tr '\n' ' ' < "${STAGE_DIR}/stage3-shapes-run.log" | xargs)"
+    echo "[bootstrap] stage3 nested shapes output: ${SHAPES_OUT}"
+    if [[ "${SHAPES_OUT}" != "22 48 1056" ]]; then
+        echo "error: stage3 nested shapes output mismatch: got '${SHAPES_OUT}', expected '22 48 1056'" >&2
+        exit 1
+    fi
 )
 
 echo "[bootstrap] stage3 array literals + indexing/mutation + short-circuit &&/|| verification"
@@ -321,7 +341,12 @@ forge main() -> int {
 IZEL_ARR_EOF
     "${STAGE_DIR}/izelc_stage3" "${STAGE_DIR}/stage3_arrays.iz" "${STAGE_DIR}/stage3_arrays.ll" "${STAGE_DIR}/stage3_arrays_bin" > "${STAGE_DIR}/stage3-arrays-compile.log"
     "${STAGE_DIR}/stage3_arrays_bin" > "${STAGE_DIR}/stage3-arrays-run.log"
-    echo "[bootstrap] stage3 arrays+short-circuit output: $(tr '\n' ' ' < "${STAGE_DIR}/stage3-arrays-run.log")"
+    ARR_OUT="$(tr '\n' ' ' < "${STAGE_DIR}/stage3-arrays-run.log" | xargs)"
+    echo "[bootstrap] stage3 arrays+short-circuit output: ${ARR_OUT}"
+    if [[ "${ARR_OUT}" != "103 42 1" ]]; then
+        echo "error: stage3 arrays output mismatch: got '${ARR_OUT}', expected '103 42 1'" >&2
+        exit 1
+    fi
 )
 
 echo "[bootstrap] recording stage2 input digest"

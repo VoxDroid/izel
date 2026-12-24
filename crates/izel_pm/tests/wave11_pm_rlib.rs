@@ -93,12 +93,15 @@ fn wave11_pm_rlib_manifest_and_resolve_splits() {
 }
 
 #[test]
-fn test_v0670_resolve_bounds_iteration_limit_rlib() {
+fn test_v0680_resolve_deduplicates_duplicate_edges_rlib() {
     let mut available = std::collections::BTreeMap::new();
     available.insert("a", vec!["1.0.0"]);
-    let edges = std::collections::BTreeMap::new();
+    available.insert("b", vec!["1.0.0"]);
+    let mut edges = std::collections::BTreeMap::new();
+    edges.insert(("a", "1.0.0"), vec![("b", "^1.0.0"), ("b", "^1.0.0")]);
     let root_deps: Vec<(&str, &str)> = vec![("a", "^1.0.0"); 130];
-    let err =
-        izel_pm::resolve::resolve_dependency_graph(&root_deps, &edges, &available).unwrap_err();
-    assert!(err.contains("iteration limit"));
+    let resolved =
+        izel_pm::resolve::resolve_dependency_graph(&root_deps, &edges, &available).unwrap();
+    assert_eq!(resolved.get("a").map(String::as_str), Some("1.0.0"));
+    assert_eq!(resolved.get("b").map(String::as_str), Some("1.0.0"));
 }

@@ -312,10 +312,10 @@ pub fn infer_error_code(msg: &str) -> &'static str {
         "E0308"
     } else if lower.contains("witness") || lower.contains("refinement") {
         "E0309"
-    } else if lower.contains("generic") || lower.contains("weave") || lower.contains("trait") {
+    } else if lower.contains("generic") || lower.contains("weave") || has_word("trait") {
         "E0310"
     } else if lower.contains("argument")
-        || lower.contains("arity")
+        || has_word("arity")
         || (lower.contains("expects") && (has_word("arg") || has_word("args")))
     {
         "E0303"
@@ -773,5 +773,13 @@ mod v029_coverage_tests {
         assert_eq!(infer_error_code("expects a large type"), "E0301");
         assert_eq!(infer_error_code("expects 1 arg"), "E0303");
         assert_eq!(infer_error_code("expects 2 args"), "E0303");
+    }
+
+    #[test]
+    fn test_v0680_infer_error_code_whole_word_arity_and_trait() {
+        assert_eq!(infer_error_code("invalid parity check"), "E0301");
+        assert_eq!(infer_error_code("wrong arity in call"), "E0303");
+        assert_eq!(infer_error_code("straight line mismatch"), "E0301");
+        assert_eq!(infer_error_code("missing trait impl"), "E0310");
     }
 }

@@ -164,6 +164,7 @@ impl Database {
             Ok(res) => res,
             Err(payload) => {
                 self.clear_dependencies_of(key);
+                self.computed_keys.remove(key);
                 std::panic::resume_unwind(payload);
             }
         };
@@ -172,9 +173,13 @@ impl Database {
             Ok(v) => v,
             Err(err) => {
                 self.clear_dependencies_of(key);
+                self.computed_keys.remove(key);
                 return Err(err);
             }
         };
+        if self.storage.contains_key(key) {
+            self.invalidate_dependents(key);
+        }
         let arc = Arc::new(value);
         self.revision += 1;
         self.storage.insert(key.to_string(), arc.clone());
@@ -211,6 +216,7 @@ impl Database {
             self.stats.invalidations += 1;
         }
         self.clear_dependencies_of(key);
+        self.computed_keys.remove(key);
         evicted += self.invalidate_dependents(key);
         evicted
     }
@@ -374,13 +380,21 @@ mod v0291_tests {
             .unwrap();
         assert_eq!(*v, 20);
 
-        // Invalidate & recompute (computed_keys.contains(key) == true -> clear_dependencies_of)
+        // Invalidate & recompute
         db.invalidate("w9_child");
         MODE.store(0, Ordering::SeqCst);
         let v2 = db
             .execute::<i32, fn(&mut Database) -> Result<i32, QueryError>>("w9_child", dispatch)
             .unwrap();
         assert_eq!(*v2, 10);
+
+        // Type-mismatch recompute hits both computed_keys.contains(key) and storage.contains_key(key)
+        let _ = db.execute::<i64, _>("w9_tm", |_| Ok(1i64)).unwrap();
+        MODE.store(0, Ordering::SeqCst);
+        let v_tm = db
+            .execute::<i32, fn(&mut Database) -> Result<i32, QueryError>>("w9_tm", dispatch)
+            .unwrap();
+        assert_eq!(*v_tm, 10);
 
         // Cycle detection
         MODE.store(2, Ordering::SeqCst);
@@ -489,5 +503,41 @@ mod v0291_tests {
         assert!(!db.dependents.contains_key("mid"));
         assert!(!db.computed_keys.contains("mid"));
         assert!(!db.computed_keys.contains("top"));
+    }
+
+    #[test]
+    fn test_v0680_invalidate_clears_computed_keys_and_type_mismatch_invalidates_dependents() {
+        let mut db = Database::new();
+        db.set("leaf".to_string(), 1i32);
+        let _ = db
+            .execute::<i32, _>("mid", |d| Ok(*d.get::<i32>("leaf").unwrap() + 10))
+            .unwrap();
+        let _ = db
+            .execute::<i32, _>("top", |d| {
+                let m = d.execute::<i32, _>("mid", |_| Ok(0))?;
+                Ok(*m + 1)
+            })
+            .unwrap();
+        assert!(db.computed_keys.contains("mid"));
+        db.invalidate("mid");
+        assert!(!db.computed_keys.contains("mid"));
+        assert!(!db.computed_keys.contains("top"));
+
+        // Overwriting a cached key with a different type via execute() must invalidate dependents
+        let _ = db.execute::<i32, _>("k", |_| Ok(42i32)).unwrap();
+        let _ = db
+            .execute::<i32, _>("dep", |d| {
+                let v = d.execute::<i32, _>("k", |_| Ok(0))?;
+                Ok(*v + 1)
+            })
+            .unwrap();
+        assert!(db.get::<i32>("dep").is_some());
+        let _ = db
+            .execute::<String, _>("k", |_| Ok("changed".to_string()))
+            .unwrap();
+        assert!(
+            db.get::<i32>("dep").is_none(),
+            "dependent must be invalidated when cached key changes type"
+        );
     }
 }

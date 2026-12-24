@@ -70,22 +70,22 @@ pub fn resolve_dependency_graph(
 ) -> Result<BTreeMap<String, String>, String> {
     let mut origin_constraints: BTreeMap<String, BTreeMap<String, SemVer>> = BTreeMap::new();
     let mut queue: VecDeque<(String, String, String)> = VecDeque::new();
+    let mut seen_edges: HashSet<(String, String, String, String)> = HashSet::new();
     for (name, req) in root_deps {
-        queue.push_back((String::new(), (*name).to_string(), (*req).to_string()));
+        let key = (
+            String::new(),
+            String::new(),
+            (*name).to_string(),
+            (*req).to_string(),
+        );
+        if seen_edges.insert(key) {
+            queue.push_back((String::new(), (*name).to_string(), (*req).to_string()));
+        }
     }
 
     let mut selected: BTreeMap<String, String> = BTreeMap::new();
-    let max_steps = (available.len().max(1) + 1) * 64;
-    let mut steps = 0usize;
 
     while let Some((origin, name, req_str)) = queue.pop_front() {
-        steps += 1;
-        if steps > max_steps {
-            return Err(
-                "Dependency resolution exceeded iteration limit (possible version cycle)"
-                    .to_string(),
-            );
-        }
         let req = SemVer::parse(&req_str)?;
         origin_constraints
             .entry(origin)
@@ -118,11 +118,19 @@ pub fn resolve_dependency_graph(
             selected.insert(name.clone(), chosen.1.to_string());
             if let Some(next_deps) = edges.get(&(name.as_str(), chosen.1)) {
                 for (dep_name, dep_req) in next_deps {
-                    queue.push_back((
+                    let key = (
                         name.clone(),
+                        chosen.1.to_string(),
                         (*dep_name).to_string(),
                         (*dep_req).to_string(),
-                    ));
+                    );
+                    if seen_edges.insert(key) {
+                        queue.push_back((
+                            name.clone(),
+                            (*dep_name).to_string(),
+                            (*dep_req).to_string(),
+                        ));
+                    }
                 }
             }
         }
@@ -1178,12 +1186,15 @@ mod tests {
     }
 
     #[test]
-    fn test_v0670_resolve_bounds_iteration_limit() {
+    fn test_v0680_resolve_deduplicates_dense_and_duplicate_edges() {
         let mut available = BTreeMap::new();
         available.insert("a", vec!["1.0.0"]);
-        let edges = BTreeMap::new();
+        available.insert("b", vec!["1.0.0"]);
+        let edges: BTreeMap<(&str, &str), Vec<(&str, &str)>> =
+            BTreeMap::from([(("a", "1.0.0"), vec![("b", "^1.0.0"), ("b", "^1.0.0")])]);
         let root_deps: Vec<(&str, &str)> = vec![("a", "^1.0.0"); 130];
-        let err = super::resolve_dependency_graph(&root_deps, &edges, &available).unwrap_err();
-        assert!(err.contains("iteration limit"), "unexpected err: {}", err);
+        let resolved = super::resolve_dependency_graph(&root_deps, &edges, &available).unwrap();
+        assert_eq!(resolved.get("a").map(String::as_str), Some("1.0.0"));
+        assert_eq!(resolved.get("b").map(String::as_str), Some("1.0.0"));
     }
 }
