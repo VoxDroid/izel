@@ -1206,14 +1206,25 @@ impl TypeChecker {
                     // Izel's 'draw std/io' pulls items into the current scope and under their module path
                     let full_prefix = d.path.join("::");
                     for item in &module.items {
-                        let prev_boundary = if let ast::Item::Forge(f) = item {
-                            self.effect_boundaries.remove(&f.name)
-                        } else {
-                            None
-                        };
+                        let (prev_env, prev_overloads, prev_boundary) =
+                            if let ast::Item::Forge(f) = item {
+                                (
+                                    self.env.last_mut().and_then(|s| s.remove(&f.name)),
+                                    self.overload_env.remove(&f.name),
+                                    self.effect_boundaries.remove(&f.name),
+                                )
+                            } else {
+                                (None, None, None)
+                            };
                         self.collect_item_signature(item);
                         if let ast::Item::Forge(f) = item {
-                            if let Some(boundary) = self.effect_boundaries.remove(&f.name) {
+                            let drawn_scheme = self
+                                .env
+                                .last()
+                                .and_then(|s| s.get(&f.name))
+                                .cloned()
+                                .expect("drawn forge registered");
+                            if let Some(boundary) = self.effect_boundaries.get(&f.name).cloned() {
                                 self.effect_boundaries.insert(
                                     format!("{}::{}", full_prefix, f.name),
                                     boundary.clone(),
@@ -1225,17 +1236,24 @@ impl TypeChecker {
                                     );
                                 }
                             }
-                            if let Some(prev) = prev_boundary {
-                                self.effect_boundaries.insert(f.name.clone(), prev);
-                            }
-                            let scheme = self.env[0][&f.name].clone();
-                            self.env[0]
-                                .insert(format!("{}::{}", full_prefix, f.name), scheme.clone());
+                            self.define_scheme(
+                                format!("{}::{}", full_prefix, f.name),
+                                drawn_scheme.clone(),
+                            );
                             if d.path.len() > 1 {
-                                self.env[0].insert(
+                                self.define_scheme(
                                     format!("{}::{}", d.path[d.path.len() - 1], f.name),
-                                    scheme,
+                                    drawn_scheme,
                                 );
+                            }
+                            if let Some(prev) = prev_env {
+                                self.define_scheme(f.name.clone(), prev);
+                                self.overload_env.remove(&f.name);
+                                self.overload_env
+                                    .extend(prev_overloads.map(|ov| (f.name.clone(), ov)));
+                                self.effect_boundaries.remove(&f.name);
+                                self.effect_boundaries
+                                    .extend(prev_boundary.map(|b| (f.name.clone(), b)));
                             }
                         }
                     }

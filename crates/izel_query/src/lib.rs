@@ -156,6 +156,10 @@ impl Database {
         if self.computed_keys.contains(key) {
             self.clear_dependencies_of(key);
         }
+        if self.storage.remove(key).is_some() {
+            self.revisions.remove(key);
+            self.invalidate_dependents(key);
+        }
         self.active_stack.push(key.to_string());
         let unwind_result =
             std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| compute(self)));
@@ -177,9 +181,6 @@ impl Database {
                 return Err(err);
             }
         };
-        if self.storage.contains_key(key) {
-            self.invalidate_dependents(key);
-        }
         let arc = Arc::new(value);
         self.revision += 1;
         self.storage.insert(key.to_string(), arc.clone());

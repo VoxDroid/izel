@@ -129,7 +129,7 @@ draw missing/path::*;
     assert!(core.is_module);
     assert!(core.module_scope.is_some());
 
-    assert!(resolver.root_scope.resolve("missing").is_some());
+    assert!(resolver.root_scope.resolve("missing").is_none());
     assert!(!resolver.def_ids.read().unwrap().is_empty());
     assert!(Arc::ptr_eq(&resolver.root_scope, &resolver.current_scope));
 

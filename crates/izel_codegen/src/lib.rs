@@ -2670,28 +2670,69 @@ impl<'ctx, 'a> MirCodegen<'ctx, 'a> {
                 .build_int_mul(l, r, "mul_tmp")
                 .expect("LLVM IR builder")
                 .into()),
-            BinOp::Div => Ok(if is_unsigned {
-                self.builder
-                    .build_int_unsigned_div(l, r, "udiv_tmp")
+            BinOp::Div | BinOp::Rem => {
+                let int_ty = l.get_type();
+                let zero = int_ty.const_zero();
+                let one = int_ty.const_int(1, false);
+                let is_zero = self
+                    .builder
+                    .build_int_compare(IntPredicate::EQ, r, zero, "div_zero")
+                    .expect("LLVM IR builder");
+                let bad = if is_unsigned {
+                    is_zero
+                } else {
+                    let bw = int_ty.get_bit_width();
+                    let min_val = if bw >= 64 {
+                        int_ty.const_int(1u64 << 63, false)
+                    } else {
+                        int_ty.const_int(1u64 << (bw - 1), false)
+                    };
+                    let neg_one = int_ty.const_all_ones();
+                    let is_min = self
+                        .builder
+                        .build_int_compare(IntPredicate::EQ, l, min_val, "div_min")
+                        .expect("LLVM IR builder");
+                    let is_neg_one = self
+                        .builder
+                        .build_int_compare(IntPredicate::EQ, r, neg_one, "div_neg1")
+                        .expect("LLVM IR builder");
+                    let is_overflow = self
+                        .builder
+                        .build_and(is_min, is_neg_one, "div_ovf")
+                        .expect("LLVM IR builder");
+                    self.builder
+                        .build_or(is_zero, is_overflow, "div_bad")
+                        .expect("LLVM IR builder")
+                };
+                let safe_r = self
+                    .builder
+                    .build_select(bad, one, r, "safe_div_rhs")
                     .expect("LLVM IR builder")
-                    .into()
-            } else {
-                self.builder
-                    .build_int_signed_div(l, r, "div_tmp")
-                    .expect("LLVM IR builder")
-                    .into()
-            }),
-            BinOp::Rem => Ok(if is_unsigned {
-                self.builder
-                    .build_int_unsigned_rem(l, r, "urem_tmp")
-                    .expect("LLVM IR builder")
-                    .into()
-            } else {
-                self.builder
-                    .build_int_signed_rem(l, r, "rem_tmp")
-                    .expect("LLVM IR builder")
-                    .into()
-            }),
+                    .into_int_value();
+                let raw = if op == BinOp::Div {
+                    if is_unsigned {
+                        self.builder
+                            .build_int_unsigned_div(l, safe_r, "udiv_tmp")
+                            .expect("LLVM IR builder")
+                    } else {
+                        self.builder
+                            .build_int_signed_div(l, safe_r, "div_tmp")
+                            .expect("LLVM IR builder")
+                    }
+                } else if is_unsigned {
+                    self.builder
+                        .build_int_unsigned_rem(l, safe_r, "urem_tmp")
+                        .expect("LLVM IR builder")
+                } else {
+                    self.builder
+                        .build_int_signed_rem(l, safe_r, "rem_tmp")
+                        .expect("LLVM IR builder")
+                };
+                Ok(self
+                    .builder
+                    .build_select(bad, zero, raw, "div_rem_safe")
+                    .expect("LLVM IR builder"))
+            }
             BinOp::BitAnd => Ok(self
                 .builder
                 .build_and(l, r, "and_tmp")
@@ -2724,9 +2765,19 @@ impl<'ctx, 'a> MirCodegen<'ctx, 'a> {
                     .build_right_shift(l, r, !lhs_unsigned, "shr_tmp")
                     .expect("LLVM IR builder");
                 let oob = shift_oob.expect("shift_oob set for Shr");
+                let oob_val = if lhs_unsigned {
+                    l.get_type().const_zero()
+                } else {
+                    let sign_shift = l
+                        .get_type()
+                        .const_int(u64::from(l.get_type().get_bit_width() - 1), false);
+                    self.builder
+                        .build_right_shift(l, sign_shift, true, "shr_sign_fill")
+                        .expect("LLVM IR builder")
+                };
                 Ok(self
                     .builder
-                    .build_select(oob, l.get_type().const_zero(), shifted, "shr_safe")
+                    .build_select(oob, oob_val, shifted, "shr_safe")
                     .expect("LLVM IR builder"))
             }
             BinOp::Eq => Ok(self
@@ -16034,6 +16085,51 @@ mod tests {
             "expected i8 shift in IR:
 {}",
             ir
+        );
+    }
+
+    #[test]
+    fn test_v0690_codegen_unsigned_shr_and_div_rem_guards() {
+        let context = inkwell::context::Context::create();
+        let module = context.create_module("v0690_shr_div");
+        let builder = context.create_builder();
+        let i64_ty = context.i64_type();
+        let fn_ty = i64_ty.fn_type(&[i64_ty.into(), i64_ty.into()], false);
+        let func = module.add_function("u_ops", fn_ty, None);
+        let bb = context.append_basic_block(func, "entry");
+        builder.position_at_end(bb);
+        let mut cg = MirCodegen::new(&context, &module, &builder);
+        let lhs = func.get_nth_param(0).unwrap();
+        let rhs = func.get_nth_param(1).unwrap();
+        let r1 = cg
+            .gen_bin_op_with_sign(BinOp::Shr, lhs, rhs, true, true)
+            .unwrap();
+        let r2 = cg
+            .gen_bin_op_with_sign(BinOp::Div, r1, rhs, true, true)
+            .unwrap();
+        let r3 = cg
+            .gen_bin_op_with_sign(BinOp::Rem, r2, rhs, true, true)
+            .unwrap();
+        let r4 = cg
+            .gen_bin_op_with_sign(BinOp::Shr, r3, rhs, false, false)
+            .unwrap();
+        let _ = cg
+            .gen_bin_op_with_sign(BinOp::Div, r3, rhs, false, false)
+            .unwrap();
+        let i8_ty = context.i8_type();
+        let _ = cg
+            .gen_bin_op_with_sign(
+                BinOp::Div,
+                i8_ty.const_int(4, false).into(),
+                i8_ty.const_int(2, false).into(),
+                false,
+                false,
+            )
+            .unwrap();
+        builder.build_return(Some(&r4)).unwrap();
+        let ir = module.print_to_string().to_string();
+        assert!(
+            ir.contains("shr_safe") && ir.contains("shr_sign_fill") && ir.contains("div_rem_safe")
         );
     }
 }

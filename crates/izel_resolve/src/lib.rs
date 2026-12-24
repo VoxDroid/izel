@@ -756,8 +756,9 @@ impl Resolver {
         }
 
         let mut current_scope = self.current_scope.clone();
+        let mut pending_modules: Vec<(Arc<Scope>, String, Span, Arc<Scope>)> = Vec::new();
 
-        // Traverse/Build path
+        // Traverse/Build path; stage intermediate stub scopes until the target resolves
         let mut full_path = String::new();
         for (i, (name, span)) in path.iter().enumerate() {
             if !full_path.is_empty() {
@@ -780,8 +781,12 @@ impl Resolver {
                         None if is_last => return,
                         None => Arc::new(Scope::new(None)),
                     };
-                    let id = self.next_id();
-                    current_scope.define_module(name.clone(), *span, id, new_mod_scope.clone());
+                    pending_modules.push((
+                        current_scope.clone(),
+                        name.clone(),
+                        *span,
+                        new_mod_scope.clone(),
+                    ));
                     current_scope = new_mod_scope;
                 }
                 Some(sym) => {
@@ -797,6 +802,10 @@ impl Resolver {
             }
 
             if is_last {
+                for (parent, mod_name, mod_span, mod_scope) in pending_modules.drain(..) {
+                    let id = self.next_id();
+                    parent.define_module(mod_name, mod_span, id, mod_scope);
+                }
                 self.current_scope.merge_scope(&current_scope);
             }
         }

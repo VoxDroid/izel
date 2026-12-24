@@ -2,7 +2,7 @@
 # Izel Programming Language one-line installer (Linux x86_64/aarch64, macOS aarch64)
 # Usage:
 #   curl -fsSL https://raw.githubusercontent.com/VoxDroid/izel/main/install.sh | bash
-#   curl -fsSL https://raw.githubusercontent.com/VoxDroid/izel/main/install.sh | bash -s -- --version v0.68.0
+#   curl -fsSL https://raw.githubusercontent.com/VoxDroid/izel/main/install.sh | bash -s -- --version v0.69.0
 
 set -euo pipefail
 
@@ -99,7 +99,7 @@ if [[ -z "${INSTALL_DIR//[[:space:]]/}" ]]; then
 fi
 if [[ -n "$VERSION" && "$VERSION" != "latest" ]]; then
     if [[ ! "$VERSION" =~ ^[vV]?[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z-]+(\.[0-9A-Za-z-]+)*)?$ ]]; then
-        echo "[error] Invalid --version value: '${VERSION}'. Expected e.g. v0.68.0 or latest." >&2
+        echo "[error] Invalid --version value: '${VERSION}'. Expected e.g. v0.69.0 or latest." >&2
         exit 2
     fi
     VERSION="v${VERSION#[vV]}"
@@ -194,8 +194,21 @@ for bin_name in izelc izel; do
 done
 
 if [[ -d "${STAGE_DIR}/std" ]]; then
-    rm -rf "${INSTALL_DIR}/std"
-    cp -R "${STAGE_DIR}/std" "${INSTALL_DIR}/std"
+    rm -rf "${INSTALL_DIR}/std.new" "${INSTALL_DIR}/std.old"
+    cp -R "${STAGE_DIR}/std" "${INSTALL_DIR}/std.new"
+    if [[ -d "${INSTALL_DIR}/std" ]]; then
+        mv "${INSTALL_DIR}/std" "${INSTALL_DIR}/std.old"
+    fi
+    if mv "${INSTALL_DIR}/std.new" "${INSTALL_DIR}/std"; then
+        rm -rf "${INSTALL_DIR}/std.old"
+    else
+        if [[ -d "${INSTALL_DIR}/std.old" ]]; then
+            mv "${INSTALL_DIR}/std.old" "${INSTALL_DIR}/std"
+        fi
+        rm -rf "${INSTALL_DIR}/std.new"
+        echo "Error: failed to atomically swap stdlib directory." >&2
+        exit 1
+    fi
 fi
 
 echo ""

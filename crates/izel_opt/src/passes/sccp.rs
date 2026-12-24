@@ -120,6 +120,15 @@ impl SccpPass {
         }
     }
 
+    fn wrap_const(v: i128, bits: u32, signed: bool) -> Lattice {
+        let wrapped = Self::wrap_int(v, bits, signed);
+        if bits == 128 && !signed && wrapped < 0 {
+            Lattice::Overdefined
+        } else {
+            Lattice::Const(ConstVal::Int(wrapped))
+        }
+    }
+
     fn signed_min(bits: u32) -> i128 {
         match bits {
             8 => i8::MIN as i128,
@@ -178,12 +187,8 @@ impl SccpPass {
                 }
                 let w = Self::wrap_int(v, bits, signed);
                 match op {
-                    UnOp::Neg => Lattice::Const(ConstVal::Int(Self::wrap_int(
-                        w.wrapping_neg(),
-                        bits,
-                        signed,
-                    ))),
-                    UnOp::Not => Lattice::Const(ConstVal::Int(Self::wrap_int(!w, bits, signed))),
+                    UnOp::Neg => Self::wrap_const(w.wrapping_neg(), bits, signed),
+                    UnOp::Not => Self::wrap_const(!w, bits, signed),
                 }
             }
         }
@@ -264,29 +269,17 @@ impl SccpPass {
                 let wb = Self::wrap_int(b, bits, signed);
 
                 match op {
-                    BinOp::Add => Lattice::Const(ConstVal::Int(Self::wrap_int(
-                        wa.wrapping_add(wb),
-                        bits,
-                        signed,
-                    ))),
-                    BinOp::Sub => Lattice::Const(ConstVal::Int(Self::wrap_int(
-                        wa.wrapping_sub(wb),
-                        bits,
-                        signed,
-                    ))),
-                    BinOp::Mul => Lattice::Const(ConstVal::Int(Self::wrap_int(
-                        wa.wrapping_mul(wb),
-                        bits,
-                        signed,
-                    ))),
+                    BinOp::Add => Self::wrap_const(wa.wrapping_add(wb), bits, signed),
+                    BinOp::Sub => Self::wrap_const(wa.wrapping_sub(wb), bits, signed),
+                    BinOp::Mul => Self::wrap_const(wa.wrapping_mul(wb), bits, signed),
                     BinOp::Div => {
                         if wb == 0 || (signed && wa == Self::signed_min(bits) && wb == -1) {
                             Lattice::Overdefined
                         } else if signed {
-                            Lattice::Const(ConstVal::Int(Self::wrap_int(wa / wb, bits, true)))
+                            Self::wrap_const(wa / wb, bits, true)
                         } else {
                             let res = ((wa as u128) / (wb as u128)) as i128;
-                            Lattice::Const(ConstVal::Int(Self::wrap_int(res, bits, false)))
+                            Self::wrap_const(res, bits, false)
                         }
                     }
                     BinOp::Rem => {
@@ -2056,6 +2049,22 @@ mod tests {
                 &Operand::Constant(Constant::Int(5)),
             ),
             Lattice::Const(ConstVal::Int(15))
+        );
+    }
+
+    #[test]
+    fn test_v0690_u128_overflow_to_overdefined() {
+        assert_eq!(
+            SccpPass::wrap_const(!0i128, 128, false),
+            Lattice::Overdefined
+        );
+        assert_eq!(
+            SccpPass::wrap_const(42, 128, false),
+            Lattice::Const(ConstVal::Int(42))
+        );
+        assert_eq!(
+            SccpPass::wrap_const(-1, 128, true),
+            Lattice::Const(ConstVal::Int(-1))
         );
     }
 }
