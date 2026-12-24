@@ -75,8 +75,17 @@ pub fn resolve_dependency_graph(
     }
 
     let mut selected: BTreeMap<String, String> = BTreeMap::new();
+    let max_steps = (available.len().max(1) + 1) * 64;
+    let mut steps = 0usize;
 
     while let Some((origin, name, req_str)) = queue.pop_front() {
+        steps += 1;
+        if steps > max_steps {
+            return Err(
+                "Dependency resolution exceeded iteration limit (possible version cycle)"
+                    .to_string(),
+            );
+        }
         let req = SemVer::parse(&req_str)?;
         origin_constraints
             .entry(origin)
@@ -1166,5 +1175,15 @@ mod tests {
         )
         .unwrap();
         assert_eq!(resolved.get("shared").map(String::as_str), Some("1.2.0"));
+    }
+
+    #[test]
+    fn test_v0670_resolve_bounds_iteration_limit() {
+        let mut available = BTreeMap::new();
+        available.insert("a", vec!["1.0.0"]);
+        let edges = BTreeMap::new();
+        let root_deps: Vec<(&str, &str)> = vec![("a", "^1.0.0"); 130];
+        let err = super::resolve_dependency_graph(&root_deps, &edges, &available).unwrap_err();
+        assert!(err.contains("iteration limit"), "unexpected err: {}", err);
     }
 }

@@ -22,10 +22,26 @@ if [[ -z "${LLVM_SYS_170_PREFIX:-}" ]] && [[ -x "${ROOT_DIR}/tools/ci/with_llvm_
     exec "${ROOT_DIR}/tools/ci/with_llvm_env.sh" "$0" "$@"
 fi
 
+sha256_file() {
+    if command -v sha256sum >/dev/null 2>&1; then
+        sha256sum "$@"
+    else
+        shasum -a 256 "$@"
+    fi
+}
+
+sha256_check() {
+    if command -v sha256sum >/dev/null 2>&1; then
+        sha256sum -c "$1"
+    else
+        shasum -a 256 -c "$1"
+    fi
+}
+
 echo "[bootstrap] verifying bootstrap source checksums"
 (
     cd "${ROOT_DIR}"
-    sha256sum -c "${CHECKSUM_FILE}"
+    sha256_check "${CHECKSUM_FILE}"
 )
 
 CLANG_CANDIDATE="${IZEL_CC:-$(command -v clang-17 || command -v clang || true)}"
@@ -109,7 +125,12 @@ IZEL_LOOP_EOF
     "${STAGE_DIR}/izelc_stage2" "${STAGE_DIR}/stage2_loop_test.iz" "${STAGE_DIR}/stage2_loop_test.ll" > "${STAGE_DIR}/stage2-loop-compile.log"
     "${CLANG_BIN}" -O3 "${STAGE_DIR}/stage2_loop_test.ll" -o "${STAGE_DIR}/stage2_loop_bin"
     "${STAGE_DIR}/stage2_loop_bin" > "${STAGE_DIR}/stage2-loop-run.log"
-    echo "[bootstrap] stage2 loop/branch native output: $(tr '\n' ' ' < "${STAGE_DIR}/stage2-loop-run.log")"
+    LOOP_OUT="$(tr '\n' ' ' < "${STAGE_DIR}/stage2-loop-run.log" | xargs)"
+    echo "[bootstrap] stage2 loop/branch native output: ${LOOP_OUT}"
+    if [[ "${LOOP_OUT}" != "5050 2550" ]]; then
+        echo "error: stage2 loop/branch output mismatch: got '${LOOP_OUT}', expected '5050 2550'" >&2
+        exit 1
+    fi
 
     cat << 'IZEL_REC_EOF' > "${STAGE_DIR}/stage2_rec_test.iz"
 forge fib(n: int) -> int {
@@ -138,7 +159,12 @@ IZEL_REC_EOF
     "${STAGE_DIR}/izelc_stage2" "${STAGE_DIR}/stage2_rec_test.iz" "${STAGE_DIR}/stage2_rec_test.ll" > "${STAGE_DIR}/stage2-rec-compile.log"
     "${CLANG_BIN}" -O3 "${STAGE_DIR}/stage2_rec_test.ll" -o "${STAGE_DIR}/stage2_rec_bin"
     "${STAGE_DIR}/stage2_rec_bin" > "${STAGE_DIR}/stage2-rec-run.log"
-    echo "[bootstrap] stage2 multi-func recursion output: $(tr '\n' ' ' < "${STAGE_DIR}/stage2-rec-run.log")"
+    REC_OUT="$(tr '\n' ' ' < "${STAGE_DIR}/stage2-rec-run.log" | xargs)"
+    echo "[bootstrap] stage2 multi-func recursion output: ${REC_OUT}"
+    if [[ "${REC_OUT}" != "832040 21 42" ]]; then
+        echo "error: stage2 multi-func recursion output mismatch: got '${REC_OUT}', expected '832040 21 42'" >&2
+        exit 1
+    fi
 )
 
 echo "[bootstrap] stage2 -> stage3 -> stage4 -> stage5 fixed-point self-hosting verification"
@@ -149,7 +175,7 @@ echo "[bootstrap] stage2 -> stage3 -> stage4 -> stage5 fixed-point self-hosting 
     cmp "${STAGE_DIR}/stage3.ll" "${STAGE_DIR}/stage4.ll"
     "${STAGE_DIR}/izelc_stage4" compiler/izelc.iz "${STAGE_DIR}/stage5.ll" "${STAGE_DIR}/izelc_stage5" > "${STAGE_DIR}/stage4-to-stage5.log"
     cmp "${STAGE_DIR}/stage4.ll" "${STAGE_DIR}/stage5.ll"
-    sha256sum "${STAGE_DIR}/stage3.ll" "${STAGE_DIR}/stage4.ll" "${STAGE_DIR}/stage5.ll" | tee "${STAGE_DIR}/stage3-stage5-fixed-point.sha256"
+    sha256_file "${STAGE_DIR}/stage3.ll" "${STAGE_DIR}/stage4.ll" "${STAGE_DIR}/stage5.ll" | tee "${STAGE_DIR}/stage3-stage5-fixed-point.sha256"
     echo "[bootstrap] Stage-3 == Stage-4 == Stage-5 bit-for-bit fixed-point verified!"
 )
 
@@ -301,7 +327,7 @@ IZEL_ARR_EOF
 echo "[bootstrap] recording stage2 input digest"
 (
     cd "${ROOT_DIR}"
-    sha256sum compiler/izelc.iz > "${STAGE_DIR}/stage2-input.sha256"
+    sha256_file compiler/izelc.iz > "${STAGE_DIR}/stage2-input.sha256"
 )
 
 echo "[bootstrap] bootstrap run complete"

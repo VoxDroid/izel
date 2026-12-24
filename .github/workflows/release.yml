@@ -171,6 +171,22 @@ jobs:
       contents: write
     timeout-minutes: 10
     steps:
+      - name: Verify release tag matches Cargo.toml version
+        uses: actions/checkout@v7
+        with:
+          sparse-checkout: |
+            Cargo.toml
+
+      - name: Check tag-version consistency
+        run: |
+          set -euo pipefail
+          CARGO_VER="$(sed -n 's/^version = "\([^"]*\)"/\1/p' Cargo.toml | head -n1)"
+          EXPECTED="v${CARGO_VER}"
+          if [[ "${GITHUB_REF_NAME}" != "${EXPECTED}" ]]; then
+            echo "error: release tag '${GITHUB_REF_NAME}' does not match Cargo.toml version '${EXPECTED}'" >&2
+            exit 1
+          fi
+
       - name: Download all release artifacts
         uses: actions/download-artifact@v8
         with:

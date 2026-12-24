@@ -3018,7 +3018,7 @@ mod tests {
         // Matching lockfile passes.
         fs::write(
             dir.join("Izel.lock"),
-            "[[package]]\nname = \"demo\"\nversion = \"0.15.0\"\n",
+            "version = 1\n[[package]]\nname = \"demo\"\nversion = \"0.15.0\"\n",
         )
         .unwrap();
         assert!(super::verify_lockfile_integrity(&dir).is_ok());
@@ -3026,7 +3026,7 @@ mod tests {
         // Mismatched version fails cleanly.
         fs::write(
             dir.join("Izel.lock"),
-            "[[package]]\nname = \"demo\"\nversion = \"0.14.0\"\n",
+            "version = 1\n[[package]]\nname = \"demo\"\nversion = \"0.14.0\"\n",
         )
         .unwrap();
         let err = super::verify_lockfile_integrity(&dir).unwrap_err();
@@ -3035,7 +3035,7 @@ mod tests {
         // Cross-entry false positive: dep has 0.15.0 while root demo has 0.14.0 -> must fail.
         fs::write(
             dir.join("Izel.lock"),
-            "[[package]]\nname = \"demo\"\nversion = \"0.14.0\"\n[[package]]\nname = \"dep\"\nversion = \"0.15.0\"\n",
+            "version = 1\n[[package]]\nname = \"demo\"\nversion = \"0.14.0\"\n[[package]]\nname = \"dep\"\nversion = \"0.15.0\"\n",
         )
         .unwrap();
         let err2 = super::verify_lockfile_integrity(&dir).unwrap_err();
@@ -3044,7 +3044,7 @@ mod tests {
         // Checksum mismatch fails cleanly.
         fs::write(
             dir.join("Izel.lock"),
-            "[[package]]\nname = \"demo\"\nversion = \"0.15.0\"\nsource = \"registry\"\nchecksum = \"fnv1a64:0000000000000000\"\n",
+            "version = 1\n[[package]]\nname = \"demo\"\nversion = \"0.15.0\"\nsource = \"registry\"\nchecksum = \"fnv1a64:0000000000000000\"\n",
         )
         .unwrap();
         let err3 = super::verify_lockfile_integrity(&dir).unwrap_err();
@@ -3054,7 +3054,7 @@ mod tests {
         fs::write(dir.join("Izel.toml"), "[workspace]\nmembers = [\"a\"]\n").unwrap();
         fs::write(
             dir.join("Izel.lock"),
-            "[[package]]\nname = \"a\"\nversion = \"0.1.0\"\n",
+            "version = 1\n[[package]]\nname = \"a\"\nversion = \"0.1.0\"\n",
         )
         .unwrap();
         assert!(super::verify_lockfile_integrity(&dir).is_ok());

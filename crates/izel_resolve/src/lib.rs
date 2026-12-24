@@ -781,8 +781,15 @@ impl Resolver {
                     current_scope.define_module(name.clone(), *span, id, new_mod_scope.clone());
                     current_scope = new_mod_scope;
                 }
-                _ => {
-                    // Symbol exists but is not a module, error or handle as re-export
+                Some(sym) => {
+                    // Symbol exists in `current_scope` but is not a module.
+                    // On the final segment of a non-wildcard `draw`, import only that symbol
+                    // rather than merging the entire parent module into `self.current_scope`.
+                    if is_last && !is_wildcard {
+                        self.current_scope
+                            .define(name.clone(), sym.span, sym.def_id);
+                    }
+                    return;
                 }
             }
 
@@ -1792,5 +1799,42 @@ impl next {
         assert!(map.keys().any(|s| s.lo.0 as usize == k_pos));
         assert!(map.keys().any(|s| s.lo.0 as usize == v_pos));
         assert!(map.keys().any(|s| s.lo.0 as usize == b_pos));
+    }
+
+    #[test]
+    fn test_v0670_draw_non_module_leaf_does_not_merge_parent() {
+        let sp = |lo, hi| {
+            Span::new(
+                izel_span::BytePos(lo),
+                izel_span::BytePos(hi),
+                izel_span::SourceId(0),
+            )
+        };
+        let mut r = Resolver::new(None);
+        let mod_scope = Arc::new(Scope::new(None));
+        let bar_id = r.next_id();
+        let baz_id = r.next_id();
+        mod_scope.define("bar".to_string(), sp(0, 3), bar_id);
+        mod_scope.define("baz".to_string(), sp(4, 7), baz_id);
+        let mod_id = r.next_id();
+        r.current_scope
+            .define_module("foo".to_string(), sp(0, 3), mod_id, mod_scope);
+
+        let src = "draw foo::bar;\n";
+        let tree = parse_cst(src);
+        r.resolve_node(&tree, src);
+        assert!(r.current_scope.resolve_local("bar").is_some());
+        assert!(r.current_scope.resolve_local("baz").is_none());
+
+        // Non-final non-module segment (`draw foo::bar::sub`) and wildcard on non-module (`draw foo::bar::*`)
+        let src2 = "draw foo::bar::sub;\n";
+        let tree2 = parse_cst(src2);
+        r.resolve_node(&tree2, src2);
+        assert!(r.current_scope.resolve_local("baz").is_none());
+
+        let src3 = "draw foo::bar::*;\n";
+        let tree3 = parse_cst(src3);
+        r.resolve_node(&tree3, src3);
+        assert!(r.current_scope.resolve_local("baz").is_none());
     }
 }

@@ -123,3 +123,45 @@ fn test_v0570_struct_pattern_qualified_unit_variant_rlib() {
     assert!(r.current_scope.resolve("x").is_some());
     assert!(r.current_scope.resolve("Val").is_none());
 }
+
+#[test]
+fn test_v0670_draw_non_module_leaf_rlib() {
+    use izel_lexer::Lexer;
+    use izel_parser::Parser;
+    use izel_resolve::{Resolver, Scope};
+    use izel_span::{BytePos, SourceId, Span};
+    use std::sync::Arc;
+
+    let sp = |lo, hi| Span::new(BytePos(lo), BytePos(hi), SourceId(0));
+    let mut r = Resolver::new(None);
+    let mod_scope = Arc::new(Scope::new(None));
+    let bar_id = r.next_id();
+    let baz_id = r.next_id();
+    mod_scope.define("bar".to_string(), sp(0, 3), bar_id);
+    mod_scope.define("baz".to_string(), sp(4, 7), baz_id);
+    let mod_id = r.next_id();
+    r.current_scope
+        .define_module("foo".to_string(), sp(0, 3), mod_id, mod_scope);
+
+    for src in [
+        "draw foo::bar;\n",
+        "draw foo::bar::sub;\n",
+        "draw foo::bar::*;\n",
+    ] {
+        let mut lex = Lexer::new(src, izel_span::SourceId(0));
+        let mut tokens = Vec::new();
+        loop {
+            let t = lex.next_token();
+            let eof = t.kind == izel_lexer::TokenKind::Eof;
+            tokens.push(t);
+            if eof {
+                break;
+            }
+        }
+        let mut parser = Parser::new(tokens, src.to_string());
+        let tree = parser.parse_source_file();
+        r.resolve_source_file(&tree, src);
+    }
+    assert!(r.current_scope.resolve_local("bar").is_some());
+    assert!(r.current_scope.resolve_local("baz").is_none());
+}

@@ -84,11 +84,11 @@ fn invalidate_handles_missing_keys_and_diamond_graphs() {
     let mut db = Database::new();
     assert_eq!(db.invalidate("nonexistent"), 0);
     // Diamond dependency: base -> left, base -> right, left -> top, right -> top
+    db.set("base".to_string(), 1_i32);
     db.record_dependency("left", "base");
     db.record_dependency("right", "base");
     db.record_dependency("top", "left");
     db.record_dependency("top", "right");
-    db.set("base".to_string(), 1_i32);
     // left is not cached, right is cached, top is cached
     db.storage
         .insert("right".to_string(), std::sync::Arc::new(2_i32));

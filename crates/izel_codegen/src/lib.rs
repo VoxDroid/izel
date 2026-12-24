@@ -2596,7 +2596,24 @@ impl<'ctx, 'a> MirCodegen<'ctx, 'a> {
         };
         let lbw = l.get_type().get_bit_width();
         let rbw = r.get_type().get_bit_width();
-        if lbw < rbw {
+        if matches!(op, BinOp::Shl | BinOp::Shr) {
+            if rbw > lbw {
+                r = self
+                    .builder
+                    .build_int_truncate(r, l.get_type(), "rhs_trunc")
+                    .expect("LLVM IR builder");
+            } else if rbw < lbw {
+                r = if rhs_unsigned || rbw == 1 {
+                    self.builder
+                        .build_int_z_extend(r, l.get_type(), "rhs_zext")
+                        .expect("LLVM IR builder")
+                } else {
+                    self.builder
+                        .build_int_s_extend(r, l.get_type(), "rhs_sext")
+                        .expect("LLVM IR builder")
+                };
+            }
+        } else if lbw < rbw {
             l = if lhs_unsigned || lbw == 1 {
                 self.builder
                     .build_int_z_extend(l, r.get_type(), "lhs_zext")
@@ -15897,5 +15914,55 @@ mod tests {
             "unexpected sitofp i1 in IR:
 {ir}"
         );
+    }
+
+    #[test]
+    fn test_v0670_shift_preserves_lhs_width_and_signedness() {
+        let context = Context::create();
+        let module = context.create_module("v0670_shift_widths");
+        let builder = context.create_builder();
+        let mut cg = MirCodegen::new(&context, &module, &builder);
+        let i8_ty = context.i8_type();
+        let i32_ty = context.i32_type();
+        let bool_ty = context.bool_type();
+        let fn_ty = i32_ty.fn_type(&[i8_ty.into(), i32_ty.into(), bool_ty.into()], false);
+        let f_fn = cg.module.add_function("test_shifts", fn_ty, None);
+        let entry = context.append_basic_block(f_fn, "entry");
+        cg.builder.position_at_end(entry);
+
+        let a8 = f_fn.get_nth_param(0).unwrap();
+        let a32 = f_fn.get_nth_param(1).unwrap();
+        let b1 = f_fn.get_nth_param(2).unwrap();
+
+        // i8 << i32 -> truncates shift amount to i8, keeps shl i8
+        let r1 = cg
+            .gen_bin_op_with_sign(izel_mir::BinOp::Shl, a8, a32, false, false)
+            .unwrap();
+        assert_eq!(r1.into_int_value().get_type().get_bit_width(), 8);
+
+        // i32 >> u32 -> arithmetic shift right (ashr i32) because LHS is signed
+        let r2 = cg
+            .gen_bin_op_with_sign(izel_mir::BinOp::Shr, a32, a32, false, true)
+            .unwrap();
+
+        // i32 << i8 (signed rhs) -> sext rhs to i32
+        let _r3 = cg
+            .gen_bin_op_with_sign(izel_mir::BinOp::Shl, a32, a8, false, false)
+            .unwrap();
+
+        // i32 << u8 (unsigned rhs) -> zext rhs to i32
+        let _r4 = cg
+            .gen_bin_op_with_sign(izel_mir::BinOp::Shl, a32, a8, false, true)
+            .unwrap();
+
+        // i32 << i1 (bool rhs) -> zext rhs to i32
+        let _r5 = cg
+            .gen_bin_op_with_sign(izel_mir::BinOp::Shl, a32, b1, false, false)
+            .unwrap();
+
+        cg.builder.build_return(Some(&r2)).unwrap();
+        let ir = cg.module.print_to_string().to_string();
+        assert!(ir.contains("shl i8"), "expected shl i8 in IR:\n{ir}");
+        assert!(ir.contains("ashr i32"), "expected ashr i32 in IR:\n{ir}");
     }
 }

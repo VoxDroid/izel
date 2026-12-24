@@ -870,5 +870,27 @@ forge main() -> i32 {
     assert!(tc.diagnostics.is_empty(), "{:?}", tc.diagnostics);
     assert!(tc.effect_boundaries.contains_key("a::safe_op"));
     assert!(!tc.effect_boundaries.contains_key("b::safe_op"));
-    assert!(tc.effect_boundaries.contains_key("safe_op"));
+    assert!(!tc.effect_boundaries.contains_key("safe_op"));
+
+    let src2 = r#"
+#[effect_boundary(net)]
+forge shared_op(x: i32) -> i32 {
+    give x
+}
+ward a {
+    #[effect_boundary(io)]
+    forge shared_op() -> i32 {
+        give 1
+    }
+}
+forge main() -> i32 {
+    give shared_op(0) + a::shared_op()
+}
+"#;
+    let module2 = parse_module(src2);
+    let mut tc2 = TypeChecker::with_builtins();
+    tc2.check_project(&module2, std::collections::HashMap::new());
+    assert!(tc2.diagnostics.is_empty(), "{:?}", tc2.diagnostics);
+    assert!(tc2.effect_boundaries.contains_key("a::shared_op"));
+    assert!(tc2.effect_boundaries.contains_key("shared_op"));
 }

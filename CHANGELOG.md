@@ -4,6 +4,19 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
+## [0.67.0] - 2026-12-24
+
+### Fixed
+- **Typeck (`izel_typeck`)**: Always move ward-scoped `effect_boundaries` to qualified keys and restore any pre-existing top-level `effect_boundaries` entry in `collect_ward_signature`.
+- **Borrow Checker (`izel_borrow`)**: Replace the longest-stack heuristic in `compute_definite_init` with an order-independent predecessor common-prefix intersection for `zone_stacks`.
+- **Resolver (`izel_resolve`)**: Import only the target leaf symbol on non-module `draw` paths instead of merging the entire parent module into `current_scope`.
+- **MIR / Opt (`izel_opt`, `izel_mir`)**: Guard non-comparison SCCP binary ops against out-of-range raw constants (`wrap_int(c, bits, signed) != c`) and exclude moved `src` locals from SROA copy rewriting.
+- **Codegen (`izel_codegen`)**: Match shift amount `r` to `l`'s bit width for `BinOp::Shl`/`BinOp::Shr` instead of widening `l` to `r`'s width.
+- **Query & Diagnostics (`izel_query`, `izel_diagnostics`)**: Clear recorded dependencies on panic unwind in `Database::execute` and on transitive eviction in `invalidate_dependents`; tighten `E0303` matching to whole-word `arg`/`args`.
+- **Package Manager (`izel_pm`)**: Skip stale queued `(origin, dep, req)` entries from pruned origins, add a cycle/iteration bound in `resolve_dependency_graph`, and require an explicit top-level `version` in `Izel.lock`.
+- **Doc, Formatter & Grammar (`izel_doc`, `izel_fmt`, `tree-sitter-izel`)**: Split `Equality` (4) vs. `Comparison` (5) precedence in `izel_doc::binary_op_prec`, add `+=`/`-=`/`??` spacing in `izel_fmt`, and sync `tools/grammar/tree-sitter-izel/grammar.js` with compiler syntax.
+- **Bootstrap & Release (`self_host_bootstrap.sh`, `release.yml`, docs)**: Assert exact expected stage-2 smoke outputs (`5050 2550`, `832040 21 42`), add a portable `sha256sum`/`shasum -a 256` helper, verify release tag vs. `Cargo.toml` version in `release.yml`, and sync `docs/ci_workflow_notes.md`, `docs/ROADMAP_TO_V1.md`, `SECURITY.md`, and all versioned manifests to `0.67.0`.
+
 ## [0.66.0] - 2026-12-24
 
 ### Fixed

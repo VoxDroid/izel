@@ -91,3 +91,14 @@ fn wave11_pm_rlib_manifest_and_resolve_splits() {
         let _ = std::fs::remove_dir_all(&base);
     }
 }
+
+#[test]
+fn test_v0670_resolve_bounds_iteration_limit_rlib() {
+    let mut available = std::collections::BTreeMap::new();
+    available.insert("a", vec!["1.0.0"]);
+    let edges = std::collections::BTreeMap::new();
+    let root_deps: Vec<(&str, &str)> = vec![("a", "^1.0.0"); 130];
+    let err =
+        izel_pm::resolve::resolve_dependency_graph(&root_deps, &edges, &available).unwrap_err();
+    assert!(err.contains("iteration limit"));
+}

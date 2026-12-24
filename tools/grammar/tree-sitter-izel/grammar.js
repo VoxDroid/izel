@@ -1,7 +1,7 @@
 module.exports = grammar({
   name: "izel",
 
-  extras: ($) => [/[\s\uFEFF\u2060\u200B]/, $.line_comment],
+  extras: ($) => [/[\s\uFEFF\u2060\u200B]/, $.line_comment, $.block_comment],
 
   word: ($) => $.identifier,
 
@@ -13,15 +13,28 @@ module.exports = grammar({
         $.forge_decl,
         $.shape_decl,
         $.scroll_decl,
+        $.weave_decl,
+        $.impl_decl,
+        $.dual_decl,
+        $.alias_decl,
+        $.static_decl,
+        $.extern_decl,
         $.ward_decl,
         $.draw_decl,
         $.statement,
       ),
 
-    draw_decl: ($) => seq("draw", $.path, optional(";")),
+    attribute: ($) =>
+      seq("#", "[", $.identifier, optional(seq("(", optional(commaSep1($.identifier)), ")")), "]"),
+
+    visibility: (_$) => choice("open", "hidden"),
+
+    draw_decl: ($) => seq("draw", $.path, optional(seq("::", "*")), optional(";")),
 
     ward_decl: ($) =>
       seq(
+        repeat($.attribute),
+        optional($.visibility),
         "ward",
         $.identifier,
         "{",
@@ -31,19 +44,25 @@ module.exports = grammar({
 
     shape_decl: ($) =>
       seq(
+        repeat($.attribute),
+        optional($.visibility),
         "shape",
         $.identifier,
+        optional($.type_params),
         "{",
         repeat($.field_decl),
         "}",
       ),
 
-    field_decl: ($) => seq($.identifier, ":", $.type_expr, optional(",")),
+    field_decl: ($) => seq(optional($.visibility), $.identifier, ":", $.type_expr, optional(",")),
 
     scroll_decl: ($) =>
       seq(
+        repeat($.attribute),
+        optional($.visibility),
         "scroll",
         $.identifier,
+        optional($.type_params),
         "{",
         repeat($.variant_decl),
         "}",
@@ -56,8 +75,79 @@ module.exports = grammar({
         optional(","),
       ),
 
+    weave_decl: ($) =>
+      seq(
+        repeat($.attribute),
+        optional($.visibility),
+        "weave",
+        $.identifier,
+        optional($.type_params),
+        "{",
+        repeat($.forge_decl),
+        "}",
+      ),
+
+    impl_decl: ($) =>
+      seq(
+        repeat($.attribute),
+        "impl",
+        optional($.type_params),
+        $.type_expr,
+        optional(seq("for", $.type_expr)),
+        "{",
+        repeat($.forge_decl),
+        "}",
+      ),
+
+    dual_decl: ($) =>
+      seq(
+        repeat($.attribute),
+        optional($.visibility),
+        "dual",
+        $.identifier,
+        "{",
+        repeat($.field_decl),
+        "}",
+      ),
+
+    alias_decl: ($) =>
+      seq(
+        optional($.visibility),
+        "alias",
+        $.identifier,
+        optional($.type_params),
+        "=",
+        $.type_expr,
+        optional(";"),
+      ),
+
+    static_decl: ($) =>
+      seq(
+        optional($.visibility),
+        "static",
+        optional("~"),
+        $.identifier,
+        ":",
+        $.type_expr,
+        "=",
+        $.expr,
+        optional(";"),
+      ),
+
+    extern_decl: ($) =>
+      seq(
+        "extern",
+        optional($.string),
+        "{",
+        repeat($.forge_decl),
+        "}",
+      ),
+
     forge_decl: ($) =>
       seq(
+        repeat($.attribute),
+        optional($.visibility),
+        optional("flow"),
         "forge",
         $.identifier,
         optional($.type_params),
@@ -66,16 +156,29 @@ module.exports = grammar({
         ")",
         optional(seq("->", $.type_expr)),
         optional($.effect_list),
-        $.block,
+        choice($.block, ";"),
       ),
 
     type_params: ($) => seq("<", commaSep1($.identifier), ">"),
 
-    param: ($) => seq($.identifier, ":", $.type_expr),
+    param: ($) => seq(optional("~"), $.identifier, ":", $.type_expr),
 
-    type_expr: ($) => choice($.path, $.optional_type),
+    type_expr: ($) =>
+      choice(
+        $.generic_type,
+        $.path,
+        $.optional_type,
+        $.ref_type,
+        $.slice_type,
+      ),
+
+    generic_type: ($) => prec(1, seq($.path, "<", commaSep1($.type_expr), ">")),
 
     optional_type: ($) => seq("?", $.type_expr),
+
+    ref_type: ($) => seq("&", optional("~"), $.type_expr),
+
+    slice_type: ($) => seq("[", $.type_expr, "]"),
 
     effect_list: ($) => repeat1(seq("!", $.identifier)),
 
@@ -86,12 +189,19 @@ module.exports = grammar({
         $.expr_stmt,
         $.given_stmt,
         $.while_stmt,
-        $.return_stmt,
+        $.loop_stmt,
+        $.each_stmt,
+        $.branch_stmt,
+        $.zone_stmt,
+        $.break_stmt,
+        $.next_stmt,
+        $.give_stmt,
       ),
 
     let_stmt: ($) =>
       seq(
         choice("let", "~"),
+        optional("~"),
         $.identifier,
         optional(seq(":", $.type_expr)),
         "=",
@@ -99,41 +209,96 @@ module.exports = grammar({
         optional(";"),
       ),
 
-    assign_stmt: ($) => seq($.identifier, "=", $.expr, optional(";")),
+    assign_stmt: ($) =>
+      seq($.identifier, choice("=", "+=", "-="), $.expr, optional(";")),
 
-    return_stmt: ($) =>
-      prec.right(seq(choice("give", "return"), optional($.expr), optional(";"))),
+    give_stmt: ($) =>
+      prec.right(seq("give", optional($.expr), optional(";"))),
+
+    break_stmt: (_$) => prec.right(seq("break", optional(";"))),
+
+    next_stmt: (_$) => prec.right(seq("next", optional(";"))),
 
     given_stmt: ($) =>
       seq(
         "given",
         $.expr,
         $.block,
-        optional(seq("else", $.block)),
+        optional(seq("else", choice($.given_stmt, $.block))),
       ),
 
     while_stmt: ($) => seq("while", $.expr, $.block),
+
+    loop_stmt: ($) => seq("loop", $.block),
+
+    each_stmt: ($) => seq("each", $.identifier, "in", $.expr, $.block),
+
+    branch_stmt: ($) =>
+      seq("branch", $.expr, "{", repeat($.branch_arm), "}"),
+
+    branch_arm: ($) => seq($.expr, "=>", choice($.block, $.expr), optional(",")),
+
+    zone_stmt: ($) => seq("zone", $.identifier, $.block),
 
     expr_stmt: ($) => seq($.expr, optional(";")),
 
     expr: ($) =>
       choice(
         $.binary_expr,
+        $.cast_expr,
+        $.tide_expr,
+        $.seek_expr,
         $.call_expr,
         $.path,
         $.number,
         $.string,
         $.bool,
+        $.nil,
         $.block,
       ),
 
     binary_expr: ($) =>
       prec.left(
         1,
-        seq($.expr, choice("+", "-", "*", "/", "==", "and", "or", "|>"), $.expr),
+        seq(
+          $.expr,
+          choice(
+            "+",
+            "-",
+            "*",
+            "/",
+            "%",
+            "==",
+            "!=",
+            "<",
+            ">",
+            "<=",
+            ">=",
+            "&",
+            "|",
+            "^",
+            "<<",
+            ">>",
+            "&&",
+            "||",
+            "and",
+            "or",
+            "??",
+            "is",
+            "catch",
+            "|>",
+          ),
+          $.expr,
+        ),
       ),
 
-    call_expr: ($) => prec(2, seq($.path, "(", optional(commaSep1($.expr)), ")")),
+    cast_expr: ($) => prec.left(2, seq($.expr, "as", $.type_expr)),
+
+    tide_expr: ($) => prec.right(2, seq("tide", $.expr)),
+
+    seek_expr: ($) => prec.right(2, seq("seek", $.expr)),
+
+    call_expr: ($) => prec(3, seq($.path, "(", optional(commaSep1($.expr)), ")")),
 
     block: ($) => seq("{", repeat($.statement), "}"),
 
@@ -141,13 +306,26 @@ module.exports = grammar({
 
     line_comment: (_$) => token(seq("//", /.*/)),
 
+    block_comment: (_$) => token(seq("/~", /([^~]|~[^/])*/, "~/")),
+
     identifier: (_$) => /[A-Za-z_][A-Za-z0-9_]*/,
 
-    number: (_$) => /[0-9][0-9_]*/,
+    number: (_$) =>
+      token(
+        choice(
+          /0[xX][0-9a-fA-F][0-9a-fA-F_]*/,
+          /0[bB][01][01_]*/,
+          /0[oO][0-7][0-7_]*/,
+          /[0-9][0-9_]*\.[0-9][0-9_]*([eE][+-]?[0-9_]+)?/,
+          /[0-9][0-9_]*([eE][+-]?[0-9_]+)?/,
+        ),
+      ),
 
     string: (_$) => /"([^"\\]|\\.)*"/,
 
     bool: (_$) => choice("true", "false"),
+
+    nil: (_$) => "nil",
   },
 });
 
