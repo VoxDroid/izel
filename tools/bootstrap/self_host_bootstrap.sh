@@ -22,19 +22,38 @@ if [[ -z "${LLVM_SYS_170_PREFIX:-}" ]] && [[ -x "${ROOT_DIR}/tools/ci/with_llvm_
     exec "${ROOT_DIR}/tools/ci/with_llvm_env.sh" "$0" "$@"
 fi
 
-mkdir -p "${STAGE_DIR}"
-
 echo "[bootstrap] verifying bootstrap source checksums"
 (
     cd "${ROOT_DIR}"
     sha256sum -c "${CHECKSUM_FILE}"
 )
 
-CLANG_BIN="${IZEL_CC:-$(command -v clang-17 || command -v clang || true)}"
-if [[ -z "${CLANG_BIN}" ]]; then
+CLANG_CANDIDATE="${IZEL_CC:-$(command -v clang-17 || command -v clang || true)}"
+CLANG_BIN="$(command -v "${CLANG_CANDIDATE}" || true)"
+if [[ -z "${CLANG_BIN}" || ! -x "${CLANG_BIN}" ]]; then
     echo "error: clang-17 or clang not found in PATH (set IZEL_CC to override)" >&2
     exit 1
 fi
+
+STAGE1_BIN="${ROOT_DIR}/target/release/izelc"
+echo "[bootstrap] stage1 binary: ${STAGE1_BIN}"
+echo "[bootstrap] stage2 target source: compiler/izelc.iz"
+
+if [[ "${DRY_RUN}" == true ]]; then
+    echo "[bootstrap] dry-run mode: command preview only"
+    echo "  cargo build --release -p izel_driver"
+    echo "  ${STAGE1_BIN} sample_applications/001_sieve_of_eratosthenes.iz --run"
+    echo "  ${STAGE1_BIN} compiler/izelc.iz -O 3 -o target/selfhost-bootstrap/izelc_stage2"
+    echo "  target/selfhost-bootstrap/izelc_stage2"
+    echo "  ${CLANG_BIN} -O3 target/selfhost-bootstrap/stage2_emitted.ll -o target/selfhost-bootstrap/stage2_program && target/selfhost-bootstrap/stage2_program"
+    echo "  target/selfhost-bootstrap/izelc_stage2 compiler/izelc.iz target/selfhost-bootstrap/stage3.ll target/selfhost-bootstrap/izelc_stage3"
+    echo "  target/selfhost-bootstrap/izelc_stage3 compiler/izelc.iz target/selfhost-bootstrap/stage4.ll target/selfhost-bootstrap/izelc_stage4 && cmp target/selfhost-bootstrap/stage3.ll target/selfhost-bootstrap/stage4.ll"
+    echo "  target/selfhost-bootstrap/izelc_stage4 compiler/izelc.iz target/selfhost-bootstrap/stage5.ll target/selfhost-bootstrap/izelc_stage5 && cmp target/selfhost-bootstrap/stage4.ll target/selfhost-bootstrap/stage5.ll"
+    echo "  sha256sum compiler/izelc.iz > target/selfhost-bootstrap/stage2-input.sha256"
+    exit 0
+fi
+
+mkdir -p "${STAGE_DIR}"
 
 CLANG_SHIM_DIR="$(mktemp -d "${TMPDIR:-/tmp}/izel-clang-shim.XXXXXX")"
 trap 'rm -rf "${CLANG_SHIM_DIR}"' EXIT
@@ -47,26 +66,9 @@ echo "[bootstrap] building stage1 (Rust izelc --release)"
     cargo build --release -p izel_driver
 )
 
-STAGE1_BIN="${ROOT_DIR}/target/release/izelc"
 if [[ ! -x "${STAGE1_BIN}" ]]; then
     echo "error: stage1 binary not found at ${STAGE1_BIN}" >&2
     exit 1
-fi
-
-echo "[bootstrap] stage1 binary: ${STAGE1_BIN}"
-echo "[bootstrap] stage2 target source: compiler/izelc.iz"
-
-if [[ "${DRY_RUN}" == true ]]; then
-    echo "[bootstrap] dry-run mode: command preview only"
-    echo "  ${STAGE1_BIN} sample_applications/001_sieve_of_eratosthenes.iz --run"
-    echo "  ${STAGE1_BIN} compiler/izelc.iz -O 3 -o target/selfhost-bootstrap/izelc_stage2"
-    echo "  target/selfhost-bootstrap/izelc_stage2"
-    echo "  ${CLANG_BIN} -O3 target/selfhost-bootstrap/stage2_emitted.ll -o target/selfhost-bootstrap/stage2_program && target/selfhost-bootstrap/stage2_program"
-    echo "  target/selfhost-bootstrap/izelc_stage2 compiler/izelc.iz target/selfhost-bootstrap/stage3.ll target/selfhost-bootstrap/izelc_stage3"
-    echo "  target/selfhost-bootstrap/izelc_stage3 compiler/izelc.iz target/selfhost-bootstrap/stage4.ll target/selfhost-bootstrap/izelc_stage4 && cmp target/selfhost-bootstrap/stage3.ll target/selfhost-bootstrap/stage4.ll"
-    echo "  target/selfhost-bootstrap/izelc_stage4 compiler/izelc.iz target/selfhost-bootstrap/stage5.ll target/selfhost-bootstrap/izelc_stage5 && cmp target/selfhost-bootstrap/stage4.ll target/selfhost-bootstrap/stage5.ll"
-    echo "  sha256sum compiler/izelc.iz > target/selfhost-bootstrap/stage2-input.sha256"
-    exit 0
 fi
 
 echo "[bootstrap] running stage1 JIT smoke check"

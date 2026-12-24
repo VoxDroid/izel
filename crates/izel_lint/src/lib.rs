@@ -175,9 +175,12 @@ fn collect_expr_idents(expr: &ast::Expr, out: &mut HashSet<String>) {
         ast::Expr::Unary(_, inner)
         | ast::Expr::Return(inner)
         | ast::Expr::Raw(inner)
-        | ast::Expr::Tide(inner)
-        | ast::Expr::Cast(inner, _) => {
+        | ast::Expr::Tide(inner) => {
             collect_expr_idents(inner, out);
+        }
+        ast::Expr::Cast(inner, ty) => {
+            collect_expr_idents(inner, out);
+            collect_type_idents(ty, out);
         }
         ast::Expr::Call(callee, args) => {
             collect_expr_idents(callee, out);
@@ -2650,5 +2653,20 @@ forge main() {
         let mut ctx = LintContext::new();
         EmptyZoneLint::check_block(&block, &mut ctx);
         assert_eq!(ctx.diagnostics.len(), 1);
+    }
+
+    #[test]
+    fn test_v0650_collect_expr_idents_walks_cast_target_type() {
+        let mut out = std::collections::HashSet::new();
+        let expr = ast::Expr::Cast(
+            Box::new(ast::Expr::Ident(
+                "val".to_string(),
+                izel_span::Span::dummy(),
+            )),
+            ast::Type::Path(vec!["ImportedAlias".to_string()], vec![]),
+        );
+        super::collect_expr_idents(&expr, &mut out);
+        assert!(out.contains("val"));
+        assert!(out.contains("ImportedAlias"));
     }
 }

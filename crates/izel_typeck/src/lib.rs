@@ -1022,6 +1022,9 @@ impl TypeChecker {
                         .expect("ward forge registered")
                         .clone();
                     let qualified = format!("{}::{}", prefix, f.name);
+                    if let Some(boundary) = self.effect_boundaries.get(&f.name).cloned() {
+                        self.effect_boundaries.insert(qualified.clone(), boundary);
+                    }
                     self.define_scheme(qualified.clone(), scheme.clone());
                     self.register_overload(qualified, scheme);
                 }
@@ -10351,6 +10354,29 @@ forge main() -> i32 {
             "unexpected diagnostics: {:?}",
             tc.diagnostics
         );
+    }
+
+    #[test]
+    fn test_v0650_ward_forge_registers_qualified_effect_boundary() {
+        let src = r#"
+ward outer {
+    ward inner {
+        #[effect_boundary(io)]
+        forge safe_op() -> i32 {
+            give 1
+        }
+    }
+}
+"#;
+        let tokens = tokenize(src);
+        let mut parser = izel_parser::Parser::new(tokens, src.to_string());
+        let lowerer = izel_ast_lower::Lowerer::new(src);
+        let cst = parser.parse_decl();
+        let items = lowerer.lower_item(&cst);
+        let module = ast::Module { items };
+        let mut tc = TypeChecker::new();
+        tc.check_project(&module, std::collections::HashMap::new());
+        assert!(tc.effect_boundaries.contains_key("outer::inner::safe_op"));
     }
 
     #[test]

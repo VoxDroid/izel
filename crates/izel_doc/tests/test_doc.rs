@@ -512,3 +512,40 @@ fn test_v0580_nested_unary_const_expr_integration() {
         assert_eq!(izel_doc::format_type(&ty), expected);
     }
 }
+
+#[test]
+fn test_v0650_cast_const_expr_integration() {
+    let cast_expr = || {
+        ast::Expr::Cast(
+            Box::new(ast::Expr::Ident("x".to_string(), dummy_span())),
+            ast::Type::Path(vec!["i64".to_string()], vec![]),
+        )
+    };
+    let cases = [
+        (cast_expr(), "Arr<x as i64>"),
+        (
+            ast::Expr::Unary(ast::UnaryOp::Neg, Box::new(cast_expr())),
+            "Arr<-(x as i64)>",
+        ),
+        (
+            ast::Expr::Binary(
+                ast::BinaryOp::Add,
+                Box::new(ast::Expr::Literal(ast::Literal::Int(1))),
+                Box::new(cast_expr()),
+            ),
+            "Arr<1 + x as i64>",
+        ),
+        (
+            ast::Expr::Binary(
+                ast::BinaryOp::Mul,
+                Box::new(ast::Expr::Literal(ast::Literal::Int(2))),
+                Box::new(cast_expr()),
+            ),
+            "Arr<2 * (x as i64)>",
+        ),
+    ];
+    for (expr, expected) in cases {
+        let ty = ast::Type::Path(vec!["Arr".to_string()], vec![ast::GenericArg::Expr(expr)]);
+        assert_eq!(izel_doc::format_type(&ty), expected);
+    }
+}

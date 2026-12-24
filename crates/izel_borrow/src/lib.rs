@@ -80,9 +80,11 @@ impl BorrowChecker {
         mir: &MirBody,
         order: &[izel_mir::BlockId],
     ) -> FxHashMap<(izel_mir::BlockId, usize), usize> {
+        let mut sorted_order = order.to_vec();
+        sorted_order.sort_by_key(|b| b.index());
         let mut enter_ordinals: FxHashMap<(izel_mir::BlockId, usize), usize> = FxHashMap::default();
         let mut seen_zone_counts: FxHashMap<String, usize> = FxHashMap::default();
-        for &node in order {
+        for node in sorted_order {
             for (inst_idx, instr) in mir.blocks[node].instructions.iter().enumerate() {
                 if let Instruction::ZoneEnter(name) = instr {
                     let ord = seen_zone_counts
@@ -922,7 +924,7 @@ impl BorrowChecker {
                         let ord = zone_ordinals
                             .get_mut(name)
                             .and_then(Vec::pop)
-                            .expect("matching zone ordinal");
+                            .unwrap_or(depth);
                         if let Some(loc) = Self::find_zone_allocator_local(mir, name, ord) {
                             initialized.remove(&loc);
                         }
@@ -4085,6 +4087,54 @@ mod tests {
         mir.blocks[mir.entry].terminator = Some(Terminator::Return(None));
         let mut bc = BorrowChecker::new();
         assert!(bc.check(&mir).is_ok(), "unexpected errors: {:?}", bc.errors);
+    }
+
+    #[test]
+    fn test_v0650_asymmetric_diamond_zone_exit_does_not_panic() {
+        use izel_typeck::type_system::PrimType;
+
+        let mut mir = MirBody::new();
+        mir.locals.push(LocalData {
+            name: "z".to_string(),
+            ty: Type::Prim(PrimType::ZoneAllocator),
+        });
+        mir.locals.push(LocalData {
+            name: "c".to_string(),
+            ty: Type::Prim(PrimType::Bool),
+        });
+        let cond = Local(1);
+        let entry = mir.entry;
+        let b1 = mir.blocks.add_node(BasicBlock {
+            instructions: vec![],
+            terminator: None,
+        });
+        let b2 = mir.blocks.add_node(BasicBlock {
+            instructions: vec![Instruction::ZoneEnter("z".to_string())],
+            terminator: None,
+        });
+        let merge = mir.blocks.add_node(BasicBlock {
+            instructions: vec![Instruction::ZoneExit("z".to_string())],
+            terminator: Some(Terminator::Return(None)),
+        });
+
+        mir.blocks[entry].instructions.push(Instruction::Assign(
+            cond,
+            Rvalue::Use(Operand::Constant(Constant::Bool(true))),
+        ));
+        mir.blocks[entry].terminator = Some(Terminator::SwitchInt(
+            Operand::Copy(cond),
+            vec![(1, b1)],
+            b2,
+        ));
+        mir.blocks[b1].terminator = Some(Terminator::Goto(merge));
+        mir.blocks[b2].terminator = Some(Terminator::Goto(merge));
+        mir.blocks.add_edge(entry, b1, ControlFlow::Unconditional);
+        mir.blocks.add_edge(entry, b2, ControlFlow::Unconditional);
+        mir.blocks.add_edge(b1, merge, ControlFlow::Unconditional);
+        mir.blocks.add_edge(b2, merge, ControlFlow::Unconditional);
+
+        let mut bc = BorrowChecker::new();
+        let _ = bc.check(&mir);
     }
 
     #[test]

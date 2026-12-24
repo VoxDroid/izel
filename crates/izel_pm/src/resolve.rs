@@ -68,17 +68,20 @@ pub fn resolve_dependency_graph(
     edges: &BTreeMap<(&str, &str), Vec<(&str, &str)>>,
     available: &BTreeMap<&str, Vec<&str>>,
 ) -> Result<BTreeMap<String, String>, String> {
-    let mut constraints: BTreeMap<String, Vec<SemVer>> = BTreeMap::new();
-    let mut queue: VecDeque<(String, String)> = VecDeque::new();
+    let mut origin_constraints: BTreeMap<String, BTreeMap<String, SemVer>> = BTreeMap::new();
+    let mut queue: VecDeque<(String, String, String)> = VecDeque::new();
     for (name, req) in root_deps {
-        queue.push_back(((*name).to_string(), (*req).to_string()));
+        queue.push_back((String::new(), (*name).to_string(), (*req).to_string()));
     }
 
     let mut selected: BTreeMap<String, String> = BTreeMap::new();
 
-    while let Some((name, req_str)) = queue.pop_front() {
+    while let Some((origin, name, req_str)) = queue.pop_front() {
         let req = SemVer::parse(&req_str)?;
-        constraints.entry(name.clone()).or_default().push(req);
+        origin_constraints
+            .entry(origin)
+            .or_default()
+            .insert(name.clone(), req);
 
         let candidates = available
             .get(name.as_str())
@@ -90,7 +93,10 @@ pub fn resolve_dependency_graph(
         }
         parsed_candidates.sort_by_key(|a| std::cmp::Reverse(a.0));
 
-        let reqs = &constraints[&name];
+        let reqs: Vec<SemVer> = origin_constraints
+            .values()
+            .filter_map(|m| m.get(&name).copied())
+            .collect();
         let chosen = parsed_candidates
             .into_iter()
             .find(|(ver, _)| reqs.iter().all(|r| ver.satisfies_caret(*r)))
@@ -98,15 +104,21 @@ pub fn resolve_dependency_graph(
 
         let changed = selected.get(&name).map(|v| v.as_str()) != Some(chosen.1);
         if changed {
+            origin_constraints.remove(&name);
             selected.insert(name.clone(), chosen.1.to_string());
             if let Some(next_deps) = edges.get(&(name.as_str(), chosen.1)) {
                 for (dep_name, dep_req) in next_deps {
-                    queue.push_back(((*dep_name).to_string(), (*dep_req).to_string()));
+                    queue.push_back((
+                        name.clone(),
+                        (*dep_name).to_string(),
+                        (*dep_req).to_string(),
+                    ));
                 }
             }
         }
     }
 
+    selected.retain(|pkg, _| origin_constraints.values().any(|m| m.contains_key(pkg)));
     Ok(selected)
 }
 
@@ -461,7 +473,7 @@ pub fn verify_lockfile_integrity(
 mod tests {
     use super::{build_download_url, resolve_dependencies_with_registry};
     use crate::manifest::{Dependency, RegistryConfig};
-    use std::collections::HashMap;
+    use std::collections::{BTreeMap, HashMap};
 
     #[test]
     fn build_download_url_normalizes_trailing_slash() {
@@ -1065,5 +1077,24 @@ mod tests {
         let err = super::fetch_git_dependency("conflict", &spec, &dir, true).unwrap_err();
         assert!(err.contains("cannot specify both 'tag' and 'branch'"));
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn test_v0650_resolve_dependency_graph_origin_scoped_constraints() {
+        let mut available: BTreeMap<&str, Vec<&str>> = BTreeMap::new();
+        available.insert("a", vec!["1.0.0", "1.2.0"]);
+        available.insert("b", vec!["1.0.0"]);
+        available.insert("c", vec!["2.0.0"]);
+        let mut edges: BTreeMap<(&str, &str), Vec<(&str, &str)>> = BTreeMap::new();
+        edges.insert(("a", "1.2.0"), vec![("c", "^2.0.0")]);
+        edges.insert(("b", "1.0.0"), vec![("a", "^1.0.0")]);
+        let res = super::resolve_dependency_graph(
+            &[("a", "^1.2.0"), ("b", "^1.0.0")],
+            &edges,
+            &available,
+        )
+        .unwrap();
+        assert_eq!(res.get("a").map(String::as_str), Some("1.2.0"));
+        assert_eq!(res.get("c").map(String::as_str), Some("2.0.0"));
     }
 }

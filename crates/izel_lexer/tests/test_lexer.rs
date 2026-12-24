@@ -343,3 +343,21 @@ fn test_v0640_interpolated_string_skips_comments_integration() {
         assert_eq!(tok.span.hi.0 as usize, src.len());
     }
 }
+
+#[test]
+fn test_v0650_interpolated_string_raw_strings_integration() {
+    for src in [
+        "`{r\"a\\\"}`",
+        "`{r#\"a\"}`\"#}`",
+        "`{bar\"x\" + _r\"y\"}`",
+        "`{r + 1}`",
+    ] {
+        let mut lexer = izel_lexer::Lexer::new(src, izel_span::SourceId(0));
+        let tok = lexer.next_token();
+        assert_eq!(
+            tok.kind,
+            izel_lexer::TokenKind::InterpolatedStr { terminated: true }
+        );
+        assert_eq!(tok.span.hi.0 as usize, src.len());
+    }
+}

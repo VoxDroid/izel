@@ -2341,9 +2341,9 @@ impl<'ctx, 'a> MirCodegen<'ctx, 'a> {
                         r = ext.into();
                     }
                 }
-                let is_unsigned =
-                    Self::is_unsigned_operand(lhs, body) || Self::is_unsigned_operand(rhs, body);
-                self.gen_bin_op_with_sign(*op, l, r, is_unsigned)
+                let lhs_unsigned = Self::is_unsigned_operand(lhs, body);
+                let rhs_unsigned = Self::is_unsigned_operand(rhs, body);
+                self.gen_bin_op_with_sign(*op, l, r, lhs_unsigned, rhs_unsigned)
             }
             Rvalue::Unary(op, inner) => {
                 let val = self.gen_operand(inner, body);
@@ -2458,7 +2458,7 @@ impl<'ctx, 'a> MirCodegen<'ctx, 'a> {
         lhs: BasicValueEnum<'ctx>,
         rhs: BasicValueEnum<'ctx>,
     ) -> Result<BasicValueEnum<'ctx>> {
-        self.gen_bin_op_with_sign(op, lhs, rhs, false)
+        self.gen_bin_op_with_sign(op, lhs, rhs, false, false)
     }
 
     fn gen_bin_op_with_sign(
@@ -2466,7 +2466,8 @@ impl<'ctx, 'a> MirCodegen<'ctx, 'a> {
         op: BinOp,
         lhs: BasicValueEnum<'ctx>,
         rhs: BasicValueEnum<'ctx>,
-        is_unsigned: bool,
+        lhs_unsigned: bool,
+        rhs_unsigned: bool,
     ) -> Result<BasicValueEnum<'ctx>> {
         if let Some(target_ft) = match (lhs, rhs) {
             (BasicValueEnum::FloatValue(lf), _) if lf.get_type() == self.context.f64_type() => {
@@ -2494,7 +2495,7 @@ impl<'ctx, 'a> MirCodegen<'ctx, 'a> {
                 ));
             } else {
                 let li = lhs.into_int_value();
-                if is_unsigned || li.get_type().get_bit_width() == 1 {
+                if lhs_unsigned || li.get_type().get_bit_width() == 1 {
                     self.builder
                         .build_unsigned_int_to_float(li, target_ft, "lhs_uitofp")
                         .expect("LLVM IR builder")
@@ -2519,7 +2520,7 @@ impl<'ctx, 'a> MirCodegen<'ctx, 'a> {
                 ));
             } else {
                 let ri = rhs.into_int_value();
-                if is_unsigned || ri.get_type().get_bit_width() == 1 {
+                if rhs_unsigned || ri.get_type().get_bit_width() == 1 {
                     self.builder
                         .build_unsigned_int_to_float(ri, target_ft, "rhs_uitofp")
                         .expect("LLVM IR builder")
@@ -2623,7 +2624,7 @@ impl<'ctx, 'a> MirCodegen<'ctx, 'a> {
         let lbw = l.get_type().get_bit_width();
         let rbw = r.get_type().get_bit_width();
         if lbw < rbw {
-            l = if is_unsigned || lbw == 1 {
+            l = if lhs_unsigned || lbw == 1 {
                 self.builder
                     .build_int_z_extend(l, r.get_type(), "lhs_zext")
                     .expect("LLVM IR builder")
@@ -2633,7 +2634,7 @@ impl<'ctx, 'a> MirCodegen<'ctx, 'a> {
                     .expect("LLVM IR builder")
             };
         } else if rbw < lbw {
-            r = if is_unsigned || rbw == 1 {
+            r = if rhs_unsigned || rbw == 1 {
                 self.builder
                     .build_int_z_extend(r, l.get_type(), "rhs_zext")
                     .expect("LLVM IR builder")
@@ -2643,6 +2644,7 @@ impl<'ctx, 'a> MirCodegen<'ctx, 'a> {
                     .expect("LLVM IR builder")
             };
         }
+        let is_unsigned = lhs_unsigned || rhs_unsigned;
         match op {
             BinOp::Add => Ok(self
                 .builder
@@ -14429,19 +14431,19 @@ mod tests {
             let i32_v: inkwell::values::BasicValueEnum = ctx.i32_type().const_int(10, false).into();
             let f32_v: inkwell::values::BasicValueEnum = ctx.f32_type().const_float(2.5).into();
             let _ = mc
-                .gen_bin_op_with_sign(izel_mir::BinOp::Add, i32_v, f32_v, false)
+                .gen_bin_op_with_sign(izel_mir::BinOp::Add, i32_v, f32_v, false, false)
                 .unwrap();
             let _ = mc
-                .gen_bin_op_with_sign(izel_mir::BinOp::Add, i8_v, i32_v, true)
+                .gen_bin_op_with_sign(izel_mir::BinOp::Add, i8_v, i32_v, true, true)
                 .unwrap();
             let _ = mc
-                .gen_bin_op_with_sign(izel_mir::BinOp::Add, i8_v, i32_v, false)
+                .gen_bin_op_with_sign(izel_mir::BinOp::Add, i8_v, i32_v, false, false)
                 .unwrap();
             let _ = mc
-                .gen_bin_op_with_sign(izel_mir::BinOp::Add, i32_v, i8_v, true)
+                .gen_bin_op_with_sign(izel_mir::BinOp::Add, i32_v, i8_v, true, true)
                 .unwrap();
             let _ = mc
-                .gen_bin_op_with_sign(izel_mir::BinOp::Add, i32_v, i8_v, false)
+                .gen_bin_op_with_sign(izel_mir::BinOp::Add, i32_v, i8_v, false, false)
                 .unwrap();
             cg.builder
                 .build_return(Some(&ctx.i32_type().const_int(0, false)))
@@ -15324,16 +15326,16 @@ mod tests {
         let v32 = i32_ty.const_int(3, false).into();
         let v64 = i64_ty.const_int(4, false).into();
         mir_cg
-            .gen_bin_op_with_sign(izel_mir::BinOp::Add, b1, v64, false)
+            .gen_bin_op_with_sign(izel_mir::BinOp::Add, b1, v64, false, false)
             .unwrap();
         mir_cg
-            .gen_bin_op_with_sign(izel_mir::BinOp::Add, v32, v64, false)
+            .gen_bin_op_with_sign(izel_mir::BinOp::Add, v32, v64, false, false)
             .unwrap();
         mir_cg
-            .gen_bin_op_with_sign(izel_mir::BinOp::Add, v64, b1, false)
+            .gen_bin_op_with_sign(izel_mir::BinOp::Add, v64, b1, false, false)
             .unwrap();
         mir_cg
-            .gen_bin_op_with_sign(izel_mir::BinOp::Add, v64, v32, false)
+            .gen_bin_op_with_sign(izel_mir::BinOp::Add, v64, v32, false, false)
             .unwrap();
 
         // L7541 F (llvm.*) & L7553 F (puts in KNOWN_C_SYMBOLS) in prepare_jit_engine on a valid module
@@ -15896,10 +15898,10 @@ mod tests {
         let b_true = f_fn.get_nth_param(0).unwrap();
         let f_val = f_fn.get_nth_param(1).unwrap();
         let lhs_res = cg
-            .gen_bin_op_with_sign(izel_mir::BinOp::Add, b_true, f_val, false)
+            .gen_bin_op_with_sign(izel_mir::BinOp::Add, b_true, f_val, false, false)
             .unwrap();
         let rhs_res = cg
-            .gen_bin_op_with_sign(izel_mir::BinOp::Add, f_val, b_true, false)
+            .gen_bin_op_with_sign(izel_mir::BinOp::Add, f_val, b_true, false, false)
             .unwrap();
         let total = cg
             .builder

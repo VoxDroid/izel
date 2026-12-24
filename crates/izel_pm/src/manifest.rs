@@ -102,9 +102,13 @@ fn split_inline_table_fields(raw: &str) -> Option<Vec<(String, String)>> {
     parts.push(&inner[start..]);
 
     let mut out: Vec<(String, String)> = Vec::new();
-    for part in parts {
+    let total_parts = parts.len();
+    for (idx, part) in parts.into_iter().enumerate() {
         if part.trim().is_empty() {
-            continue;
+            if idx + 1 == total_parts {
+                continue;
+            }
+            return None;
         }
         let (k, v) = part.split_once('=')?;
         let key = k.trim();
@@ -141,6 +145,11 @@ pub fn extract_git_from_dep(raw: &str) -> Option<GitDepSpec> {
             return None;
         }
         *slot = Some(v);
+    }
+    let ref_count =
+        usize::from(tag.is_some()) + usize::from(branch.is_some()) + usize::from(rev.is_some());
+    if ref_count > 1 {
+        return None;
     }
     let url = url?;
     if url.chars().any(|c| c.is_whitespace() || c.is_control()) {
@@ -366,9 +375,33 @@ fn manifest(input: &mut &str) -> ModalResult<Manifest> {
                 }
                 // Inline-table dependency values (`{ ... }`) support `path` and `git` dependencies.
                 if value.trim().starts_with('{') {
-                    if extract_path_from_dep(value).is_some() {
+                    let Some(fields) = split_inline_table_fields(value) else {
+                        return Err(winnow::error::ErrMode::Backtrack(
+                            winnow::error::ContextError::new(),
+                        ));
+                    };
+                    let has_path = fields.iter().any(|(k, _)| k == "path");
+                    let has_git = fields
+                        .iter()
+                        .any(|(k, _)| matches!(k.as_str(), "git" | "tag" | "branch" | "rev"));
+                    if has_path && has_git {
+                        return Err(winnow::error::ErrMode::Backtrack(
+                            winnow::error::ContextError::new(),
+                        ));
+                    }
+                    if has_path {
+                        if extract_path_from_dep(value).is_none() {
+                            return Err(winnow::error::ErrMode::Backtrack(
+                                winnow::error::ContextError::new(),
+                            ));
+                        }
                         dependencies.insert(key.to_string(), Dependency::Path(value.to_string()));
-                    } else if let Some(git_spec) = extract_git_from_dep(value) {
+                    } else if has_git {
+                        let Some(git_spec) = extract_git_from_dep(value) else {
+                            return Err(winnow::error::ErrMode::Backtrack(
+                                winnow::error::ContextError::new(),
+                            ));
+                        };
                         dependencies.insert(key.to_string(), Dependency::Git(git_spec));
                     } else {
                         dependencies
@@ -798,5 +831,37 @@ k = "v"
             super::extract_git_from_dep(r#"{ git = "https://example.com/a.git", rev = "" }"#)
                 .is_none()
         );
+    }
+
+    #[test]
+    fn test_v0650_manifest_inline_table_strictness_and_git_ref_conflicts() {
+        // Empty leading/middle comma segments rejected
+        assert!(super::extract_path_from_dep(r#"{ , path = "../a" }"#).is_none());
+        assert!(super::extract_path_from_dep(r#"{ path = "../a", , }"#).is_none());
+        // Missing git URL in inline table rejected
+        assert!(super::extract_git_from_dep(r#"{ tag = "v1" }"#).is_none());
+        // Conflicting git ref selectors rejected
+        assert!(super::extract_git_from_dep(
+            r#"{ git = "https://example.com/a.git", tag = "v1", branch = "main" }"#
+        )
+        .is_none());
+        assert!(super::extract_git_from_dep(
+            r#"{ git = "https://example.com/a.git", branch = "main", rev = "abc" }"#
+        )
+        .is_none());
+        // parse_manifest rejects malformed, empty, or combined path+git inline tables
+        for bad in [
+            r#"a = { path = "" }"#,
+            r#"a = { git = "" }"#,
+            r#"a = { path = "../a", git = "https://example.com/a.git" }"#,
+            r#"a = { unclosed = "x""#,
+        ] {
+            let doc =
+                format!("[package]\nname = \"p\"\nversion = \"1.0.0\"\n[dependencies]\n{bad}\n");
+            assert!(
+                super::parse_manifest(&doc).is_err(),
+                "expected err for {bad}"
+            );
+        }
     }
 }
