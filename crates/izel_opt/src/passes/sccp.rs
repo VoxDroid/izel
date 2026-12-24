@@ -192,27 +192,45 @@ impl SccpPass {
                 _ => Lattice::Overdefined,
             },
             (ConstVal::Int(a), ConstVal::Int(b)) => {
+                let l_info = match lhs_op {
+                    Operand::Copy(l) | Operand::Move(l) => Self::int_prim_info(body, *l),
+                    _ => None,
+                };
+                let r_info = match rhs_op {
+                    Operand::Copy(r) | Operand::Move(r) => Self::int_prim_info(body, *r),
+                    _ => None,
+                };
                 // For comparisons, infer width/signedness from typed local operands (never truncating
                 // wider/unsigned values to i32); if both are raw constants, compare directly as i128.
                 let (bits, signed) = match op {
                     BinOp::Eq | BinOp::Ne | BinOp::Lt | BinOp::Le | BinOp::Gt | BinOp::Ge => {
-                        let l_info = match lhs_op {
-                            Operand::Copy(l) | Operand::Move(l) => Self::int_prim_info(body, *l),
-                            _ => None,
-                        };
-                        let r_info = match rhs_op {
-                            Operand::Copy(r) | Operand::Move(r) => Self::int_prim_info(body, *r),
-                            _ => None,
-                        };
                         match (l_info, r_info) {
                             (Some(li), Some(ri)) if li == ri => li,
                             (Some(_), Some(_)) => return Lattice::Overdefined,
-                            (Some(info), None) | (None, Some(info)) => info,
+                            (Some(info), None) => {
+                                if Self::wrap_int(b, info.0, info.1) != b {
+                                    return Lattice::Overdefined;
+                                }
+                                info
+                            }
+                            (None, Some(info)) => {
+                                if Self::wrap_int(a, info.0, info.1) != a {
+                                    return Lattice::Overdefined;
+                                }
+                                info
+                            }
                             (None, None) => (128, true),
                         }
                     }
                     _ => match Self::int_prim_info(body, dst) {
-                        Some(info) => info,
+                        Some(info) => {
+                            if l_info.is_some_and(|li| li != info)
+                                || r_info.is_some_and(|ri| ri != info)
+                            {
+                                return Lattice::Overdefined;
+                            }
+                            info
+                        }
                         None => return Lattice::Overdefined,
                     },
                 };
@@ -1772,5 +1790,96 @@ mod tests {
         ));
         body.blocks.add_edge(b0, b1, ControlFlow::Conditional(true));
         assert!(SccpPass.run(&mut body));
+    }
+
+    #[test]
+    fn test_v0660_sccp_guards_mixed_width_and_out_of_range_const_cmp() {
+        let mut body = MirBody::new();
+        body.locals.push(LocalData {
+            name: "ret".into(),
+            ty: Type::Prim(PrimType::I64),
+        }); // Local(0)
+        body.locals.push(LocalData {
+            name: "u".into(),
+            ty: Type::Prim(PrimType::U64),
+        }); // Local(1)
+        body.locals.push(LocalData {
+            name: "s".into(),
+            ty: Type::Prim(PrimType::I64),
+        }); // Local(2)
+        body.locals.push(LocalData {
+            name: "c1".into(),
+            ty: Type::Prim(PrimType::Bool),
+        }); // Local(3)
+        body.locals.push(LocalData {
+            name: "c2".into(),
+            ty: Type::Prim(PrimType::Bool),
+        }); // Local(4)
+        body.locals.push(LocalData {
+            name: "d1".into(),
+            ty: Type::Prim(PrimType::I64),
+        }); // Local(5)
+        body.locals.push(LocalData {
+            name: "d2".into(),
+            ty: Type::Prim(PrimType::I64),
+        }); // Local(6)
+        let b0 = body.entry;
+        body.blocks[b0].instructions = vec![
+            Instruction::Assign(Local(1), Rvalue::Use(Operand::Constant(Constant::Int(-1)))),
+            Instruction::Assign(Local(2), Rvalue::Use(Operand::Constant(Constant::Int(-1)))),
+            // Out-of-range raw const on RHS and LHS vs i64 local
+            Instruction::Assign(
+                Local(3),
+                Rvalue::Binary(
+                    BinOp::Eq,
+                    Operand::Copy(Local(2)),
+                    Operand::Constant(Constant::Int(u64::MAX as i128)),
+                ),
+            ),
+            Instruction::Assign(
+                Local(4),
+                Rvalue::Binary(
+                    BinOp::Eq,
+                    Operand::Constant(Constant::Int(u64::MAX as i128)),
+                    Operand::Copy(Local(2)),
+                ),
+            ),
+            // Mismatched operand vs dst signedness on LHS and RHS
+            Instruction::Assign(
+                Local(5),
+                Rvalue::Binary(
+                    BinOp::Div,
+                    Operand::Copy(Local(1)),
+                    Operand::Constant(Constant::Int(2)),
+                ),
+            ),
+            Instruction::Assign(
+                Local(6),
+                Rvalue::Binary(
+                    BinOp::Div,
+                    Operand::Constant(Constant::Int(2)),
+                    Operand::Copy(Local(1)),
+                ),
+            ),
+        ];
+        body.blocks[b0].terminator = Some(Terminator::Return(Some(Operand::Copy(Local(5)))));
+        let _ = SccpPass.run(&mut body);
+        // None of the guarded instructions should have been folded to constants
+        assert!(matches!(
+            body.blocks[b0].instructions[2],
+            Instruction::Assign(Local(3), Rvalue::Binary(..))
+        ));
+        assert!(matches!(
+            body.blocks[b0].instructions[3],
+            Instruction::Assign(Local(4), Rvalue::Binary(..))
+        ));
+        assert!(matches!(
+            body.blocks[b0].instructions[4],
+            Instruction::Assign(Local(5), Rvalue::Binary(..))
+        ));
+        assert!(matches!(
+            body.blocks[b0].instructions[5],
+            Instruction::Assign(Local(6), Rvalue::Binary(..))
+        ));
     }
 }

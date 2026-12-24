@@ -1090,7 +1090,7 @@ impl Sroa {
                         if let Rvalue::Ref(target, _) = rv {
                             ref_taken.insert(*target);
                         }
-                        if let Rvalue::Use(Operand::Copy(src) | Operand::Move(src)) = rv {
+                        if let Rvalue::Use(Operand::Copy(src)) = rv {
                             if dst.0 >= body.arg_count && dst != src {
                                 copy_map.insert(*dst, *src);
                             }

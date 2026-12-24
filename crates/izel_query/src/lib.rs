@@ -165,7 +165,13 @@ impl Database {
             Err(payload) => std::panic::resume_unwind(payload),
         };
 
-        let value = result?;
+        let value = match result {
+            Ok(v) => v,
+            Err(err) => {
+                self.clear_dependencies_of(key);
+                return Err(err);
+            }
+        };
         let arc = Arc::new(value);
         self.revision += 1;
         self.storage.insert(key.to_string(), arc.clone());
@@ -179,9 +185,17 @@ impl Database {
     fn clear_dependencies_of(&mut self, key: &str) {
         if let Some(old_deps) = self.deps.remove(key) {
             for dep in old_deps {
-                self.dependents.entry(dep).and_modify(|rev| {
-                    rev.remove(key);
-                });
+                let empty = self
+                    .dependents
+                    .get_mut(&dep)
+                    .map(|rev| {
+                        rev.remove(key);
+                        rev.is_empty()
+                    })
+                    .unwrap_or(false);
+                if empty {
+                    self.dependents.remove(&dep);
+                }
             }
         }
     }
@@ -396,5 +410,38 @@ mod v0291_tests {
         assert!(db.dependencies_of("k").is_empty());
         db.invalidate("a");
         assert_eq!(*db.get::<i32>("k").unwrap(), 99);
+    }
+
+    #[test]
+    fn test_v0660_execute_error_clears_recorded_deps_and_prunes_empty_dependents() {
+        let mut db = Database::new();
+        db.set("leaf".to_string(), 1i32);
+        let err = db
+            .execute::<i32, _>("parent", |d| {
+                let _ = d.execute::<i32, _>("leaf", |_| Ok(1))?;
+                Err(QueryError::Cycle(vec!["parent".into(), "parent".into()]))
+            })
+            .unwrap_err();
+        assert!(matches!(err, QueryError::Cycle(_)));
+        assert!(!db.deps.contains_key("parent"));
+        assert!(!db.dependents.contains_key("leaf"));
+
+        // When two parents share a leaf, invalidating one keeps the reverse entry for the other.
+        let _ = db
+            .execute::<i32, _>("p1", |d| {
+                let v = *d.execute::<i32, _>("leaf", |_| Ok(1))?;
+                Ok(v + 1)
+            })
+            .unwrap();
+        let _ = db
+            .execute::<i32, _>("p2", |d| {
+                let v = *d.execute::<i32, _>("leaf", |_| Ok(1))?;
+                Ok(v + 2)
+            })
+            .unwrap();
+        db.invalidate("p1");
+        assert!(db.dependents.contains_key("leaf"));
+        db.invalidate("p2");
+        assert!(!db.dependents.contains_key("leaf"));
     }
 }

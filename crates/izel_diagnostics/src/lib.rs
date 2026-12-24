@@ -297,9 +297,13 @@ pub fn infer_error_code(msg: &str) -> &'static str {
         || lower.contains("return reference to local")
     {
         "E0402"
-    } else if lower.contains("immutable") {
+    } else if has_word("immutable") {
         "E0403"
-    } else if lower.contains("effect") || lower.contains("using(") || lower.contains("using (") {
+    } else if has_word("effect")
+        || has_word("effects")
+        || lower.contains("using(")
+        || lower.contains("using (")
+    {
         "E0307"
     } else if lower.contains("contract")
         || lower.contains("@requires")
@@ -315,9 +319,9 @@ pub fn infer_error_code(msg: &str) -> &'static str {
         || lower.contains("expects") && lower.contains("arg")
     {
         "E0303"
-    } else if lower.contains("return") || lower.contains("give") {
+    } else if lower.contains("return") || has_word("give") {
         "E0305"
-    } else if lower.contains("field") || lower.contains("shape") || lower.contains("variant") {
+    } else if has_word("field") || has_word("fields") || has_word("shape") || has_word("variant") {
         "E0306"
     } else if lower.contains("operator") || lower.contains("binary") || lower.contains("unary") {
         "E0304"
@@ -753,5 +757,14 @@ mod v029_coverage_tests {
     fn test_v0650_infer_error_code_whole_word_moved() {
         assert_eq!(infer_error_code("duplicate entry removed"), "E0202");
         assert_eq!(infer_error_code("value was moved here"), "E0401");
+    }
+
+    #[test]
+    fn test_v0660_infer_error_code_whole_word_effect_give_field() {
+        assert_eq!(infer_error_code("effective type mismatch"), "E0301");
+        assert_eq!(infer_error_code("forgive invalid syntax"), "E0301");
+        assert_eq!(infer_error_code("bitfield width mismatch"), "E0301");
+        assert_eq!(infer_error_code("missing effects annotation"), "E0307");
+        assert_eq!(infer_error_code("unknown fields in literal"), "E0306");
     }
 }

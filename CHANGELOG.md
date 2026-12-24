@@ -4,6 +4,19 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
+## [0.66.0] - 2026-12-24
+
+### Fixed
+- **Type Checker (`izel_typeck`)**: Isolate `#[effect_boundary(...)]` registration in `collect_ward_signature` so ward-scoped boundaries do not leak into sibling wards with the same function name.
+- **Borrow Checker (`izel_borrow`)**: Join predecessor zone ordinal stacks across CFG merges in `compute_definite_init` instead of picking an arbitrary first predecessor, and skip de-initializing unrelated ordinals on unmatched `ZoneExit`.
+- **MIR Optimizer (`izel_opt`, `izel_mir`)**: Guard `SccpPass::eval_binary` against mixed operand/destination `(bits, signed)` mismatches and out-of-range raw constant comparisons; restrict `Sroa` copy propagation to `Operand::Copy`.
+- **Codegen (`izel_codegen`)**: Use `lhs_unsigned` for `BinOp::Shr` shift signedness and remove duplicate integer pre-extension in `gen_rvalue`.
+- **Diagnostics & Query (`izel_diagnostics`, `izel_query`)**: Roll back recorded dependencies when `Database::execute` returns `Err`, prune empty `dependents` sets, and use whole-word matching for `"immutable"`, `"effect"`/`"effects"`, `"give"`, `"field"`/`"fields"`, `"shape"`, and `"variant"`.
+- **Package Manager (`izel_pm`)**: Prune unreachable transitive dependency origins on version switches in `resolve_dependency_graph`, reject unknown keys in git/path inline tables, and reject unsupported `Izel.lock` schema versions.
+- **Doc Generator (`izel_doc`)**: Align `Expr::Cast` precedence (`11` vs `Product` `10` and `Unary` `12`) with `izel_parser`.
+- **Playground WASM (`tools/playground/wasm`)**: Support `"isize"` in integer/float-to-integer casts.
+- **Bootstrap (`tools/bootstrap/self_host_bootstrap.sh`)**: Allow `--dry-run` preview without `clang` installed and canonicalize `CLANG_BIN` before creating the `clang` shim symlink.
+
 ## [0.65.0] - 2026-12-24
 
 - **Lexer (`izel_lexer`)**: Dispatched raw strings (`r"..."`, `r#"..."#`) inside `{...}` interpolations in `lex_interpolated_string` while preserving identifier-suffix quotes.

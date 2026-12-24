@@ -1,6 +1,6 @@
 use crate::manifest::{Dependency, GitDepSpec, RegistryConfig};
 use crate::sha256::Sha256;
-use std::collections::{BTreeMap, HashMap, VecDeque};
+use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
 use std::path::Path;
 use std::path::PathBuf;
 use std::process::Command;
@@ -105,6 +105,7 @@ pub fn resolve_dependency_graph(
         let changed = selected.get(&name).map(|v| v.as_str()) != Some(chosen.1);
         if changed {
             origin_constraints.remove(&name);
+            prune_unreachable_origins(&mut origin_constraints);
             selected.insert(name.clone(), chosen.1.to_string());
             if let Some(next_deps) = edges.get(&(name.as_str(), chosen.1)) {
                 for (dep_name, dep_req) in next_deps {
@@ -118,8 +119,25 @@ pub fn resolve_dependency_graph(
         }
     }
 
+    prune_unreachable_origins(&mut origin_constraints);
     selected.retain(|pkg, _| origin_constraints.values().any(|m| m.contains_key(pkg)));
     Ok(selected)
+}
+
+fn prune_unreachable_origins(origin_constraints: &mut BTreeMap<String, BTreeMap<String, SemVer>>) {
+    let mut reachable: HashSet<String> = HashSet::new();
+    let mut stack = vec![String::new()];
+    reachable.insert(String::new());
+    while let Some(node) = stack.pop() {
+        if let Some(deps) = origin_constraints.get(&node) {
+            for dep in deps.keys() {
+                if reachable.insert(dep.clone()) {
+                    stack.push(dep.clone());
+                }
+            }
+        }
+    }
+    origin_constraints.retain(|origin, _| reachable.contains(origin));
 }
 
 pub fn resolve_with_cache(
@@ -1096,5 +1114,57 @@ mod tests {
         .unwrap();
         assert_eq!(res.get("a").map(String::as_str), Some("1.2.0"));
         assert_eq!(res.get("c").map(String::as_str), Some("2.0.0"));
+    }
+
+    #[test]
+    fn test_v0660_resolve_prunes_transitive_orphans_on_version_switch() {
+        // Direct test of prune_unreachable_origins: reachable diamond + detached transitive cycle.
+        let mut origins: BTreeMap<String, BTreeMap<String, super::SemVer>> = BTreeMap::new();
+        let v1 = super::SemVer::parse("1.0.0").unwrap();
+        origins.insert(
+            String::new(),
+            BTreeMap::from([("a".to_string(), v1), ("b".to_string(), v1)]),
+        );
+        origins.insert(
+            "a".to_string(),
+            BTreeMap::from([("shared".to_string(), v1)]),
+        );
+        origins.insert(
+            "b".to_string(),
+            BTreeMap::from([("shared".to_string(), v1)]),
+        );
+        origins.insert(
+            "orphan_c".to_string(),
+            BTreeMap::from([("orphan_d".to_string(), v1)]),
+        );
+        origins.insert(
+            "orphan_d".to_string(),
+            BTreeMap::from([("orphan_c".to_string(), v1)]),
+        );
+
+        super::prune_unreachable_origins(&mut origins);
+        assert!(origins.contains_key(""));
+        assert!(origins.contains_key("a"));
+        assert!(origins.contains_key("b"));
+        assert!(!origins.contains_key("orphan_c"));
+        assert!(!origins.contains_key("orphan_d"));
+
+        // Also exercise diamond resolution through resolve_dependency_graph.
+        let available: BTreeMap<&str, Vec<&str>> = BTreeMap::from([
+            ("a", vec!["1.0.0"]),
+            ("b", vec!["1.0.0"]),
+            ("shared", vec!["1.0.0", "1.2.0"]),
+        ]);
+        let edges: BTreeMap<(&str, &str), Vec<(&str, &str)>> = BTreeMap::from([
+            (("a", "1.0.0"), vec![("shared", "^1.0.0")]),
+            (("b", "1.0.0"), vec![("shared", "^1.2.0")]),
+        ]);
+        let resolved = super::resolve_dependency_graph(
+            &[("a", "^1.0.0"), ("b", "^1.0.0")],
+            &edges,
+            &available,
+        )
+        .unwrap();
+        assert_eq!(resolved.get("shared").map(String::as_str), Some("1.2.0"));
     }
 }
