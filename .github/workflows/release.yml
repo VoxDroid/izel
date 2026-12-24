@@ -46,8 +46,8 @@ jobs:
           checks = [
               ("Izel.toml", r'^version\s*=\s*"([^"]+)"'),
               ("flake.nix", r'version\s*=\s*"([^"]+)"'),
-              ("install.sh", r'IZEL_VERSION:-v?([0-9]+\.[0-9]+\.[0-9]+)'),
-              ("install.ps1", r'\$Version\s*=\s*"v?([0-9]+\.[0-9]+\.[0-9]+)"'),
+              ("install.sh", r'--version\s+v([0-9]+\.[0-9]+\.[0-9]+)'),
+              ("install.ps1", r'-Version\s+v([0-9]+\.[0-9]+\.[0-9]+)'),
               ("packaging/homebrew/izel.rb", r'version\s+"([^"]+)"'),
               ("packaging/winget/VoxDroid.Izel.yaml", r'^PackageVersion:\s*(\S+)'),
           ]
