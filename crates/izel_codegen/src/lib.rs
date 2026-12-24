@@ -2312,35 +2312,8 @@ impl<'ctx, 'a> MirCodegen<'ctx, 'a> {
         match rvalue {
             Rvalue::Use(op) => Ok(self.gen_operand(op, body)),
             Rvalue::Binary(op, lhs, rhs) => {
-                let mut l = self.gen_operand(lhs, body);
-                let mut r = self.gen_operand(rhs, body);
-                if let (BasicValueEnum::IntValue(li), BasicValueEnum::IntValue(ri)) = (l, r) {
-                    let lbw = li.get_type().get_bit_width();
-                    let rbw = ri.get_type().get_bit_width();
-                    if lbw < rbw {
-                        let ext = if lbw == 1 || Self::is_unsigned_operand(lhs, body) {
-                            self.builder
-                                .build_int_z_extend(li, ri.get_type(), "bin_l_zext")
-                                .expect("LLVM IR builder")
-                        } else {
-                            self.builder
-                                .build_int_s_extend(li, ri.get_type(), "bin_l_sext")
-                                .expect("LLVM IR builder")
-                        };
-                        l = ext.into();
-                    } else if rbw < lbw {
-                        let ext = if rbw == 1 || Self::is_unsigned_operand(rhs, body) {
-                            self.builder
-                                .build_int_z_extend(ri, li.get_type(), "bin_r_zext")
-                                .expect("LLVM IR builder")
-                        } else {
-                            self.builder
-                                .build_int_s_extend(ri, li.get_type(), "bin_r_sext")
-                                .expect("LLVM IR builder")
-                        };
-                        r = ext.into();
-                    }
-                }
+                let l = self.gen_operand(lhs, body);
+                let r = self.gen_operand(rhs, body);
                 let lhs_unsigned = Self::is_unsigned_operand(lhs, body);
                 let rhs_unsigned = Self::is_unsigned_operand(rhs, body);
                 self.gen_bin_op_with_sign(*op, l, r, lhs_unsigned, rhs_unsigned)
@@ -2705,7 +2678,7 @@ impl<'ctx, 'a> MirCodegen<'ctx, 'a> {
                 .into()),
             BinOp::Shr => Ok(self
                 .builder
-                .build_right_shift(l, r, !is_unsigned, "shr_tmp")
+                .build_right_shift(l, r, !lhs_unsigned, "shr_tmp")
                 .expect("LLVM IR builder")
                 .into()),
             BinOp::Eq => Ok(self

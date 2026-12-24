@@ -242,6 +242,9 @@ pub fn parse_lockfile(content: &str) -> Result<Lockfile, String> {
                 version = raw_ver
                     .parse::<u32>()
                     .map_err(|_| format!("invalid Izel.lock version: '{}'", raw_ver))?;
+                if version != 1 && version != 2 {
+                    return Err(format!("unsupported Izel.lock version: {}", version));
+                }
                 continue;
             }
             let Some(entry) = current.as_mut() else {
@@ -885,6 +888,10 @@ mod tests {
 
         assert_eq!(
             crate::manifest::extract_path_from_dep(r#"{ subpath = "evil", path = "../real" }"#),
+            None
+        );
+        assert_eq!(
+            crate::manifest::extract_path_from_dep(r#"{ path = "../real" }"#),
             Some("../real".to_string())
         );
         assert_eq!(
@@ -936,7 +943,7 @@ mod tests {
 
         // Parse lockfile error branches (unsupported version, missing name/version/checksum)
         assert!(super::parse_lockfile("version = abc\n").is_err());
-        assert!(super::parse_lockfile("version = 99\n").is_ok());
+        assert!(super::parse_lockfile("version = 99\n").is_err());
         assert!(super::parse_lockfile("version = 2\n[[package]]\nname = \"a\"\n").is_err());
         assert!(super::parse_lockfile(
             "version = 2\n[[package]]\nname = \"a\"\nversion = \"1.0.0\"\n"
@@ -2034,5 +2041,19 @@ version = "2.0.0"
             Some("demo".to_string())
         );
         assert_eq!(super::parse_quoted(r#""demo" trailing_garbage"#), None);
+    }
+
+    #[test]
+    fn test_v0660_lockfile_rejects_unsupported_schema_version() {
+        let raw = r#"version = 99
+[[package]]
+name = "a"
+version = "1.0.0"
+"#;
+        let err = parse_lockfile(raw).unwrap_err();
+        assert!(
+            err.contains("unsupported") || err.contains("version"),
+            "unexpected error: {err}"
+        );
     }
 }

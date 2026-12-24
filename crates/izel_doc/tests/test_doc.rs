@@ -541,7 +541,7 @@ fn test_v0650_cast_const_expr_integration() {
                 Box::new(ast::Expr::Literal(ast::Literal::Int(2))),
                 Box::new(cast_expr()),
             ),
-            "Arr<2 * (x as i64)>",
+            "Arr<2 * x as i64>",
         ),
     ];
     for (expr, expected) in cases {

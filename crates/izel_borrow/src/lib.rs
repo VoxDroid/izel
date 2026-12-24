@@ -531,15 +531,19 @@ impl BorrowChecker {
                 };
 
                 let mut state = new_in.clone();
-                let mut zone_stacks: FxHashMap<String, Vec<usize>> = if node == mir.entry {
-                    FxHashMap::default()
-                } else {
-                    preds
-                        .get(&node)
-                        .and_then(|ps| ps.iter().find_map(|p| zone_stacks_out.get(p)))
-                        .cloned()
-                        .unwrap_or_default()
-                };
+                let mut zone_stacks: FxHashMap<String, Vec<usize>> = FxHashMap::default();
+                if node != mir.entry {
+                    for p in &preds[&node] {
+                        if let Some(p_stacks) = zone_stacks_out.get(p) {
+                            for (zname, p_stack) in p_stacks {
+                                let entry = zone_stacks.entry(zname.clone()).or_default();
+                                if p_stack.len() > entry.len() {
+                                    *entry = p_stack.clone();
+                                }
+                            }
+                        }
+                    }
+                }
                 zone_stacks_in.insert(node, zone_stacks.clone());
                 let block = &mir.blocks[node];
                 for (inst_idx, instr) in block.instructions.iter().enumerate() {
@@ -556,9 +560,10 @@ impl BorrowChecker {
                             }
                         }
                         Instruction::ZoneExit(name) => {
-                            let ord = zone_stacks.get_mut(name).and_then(Vec::pop).unwrap_or(1);
-                            if let Some(loc) = Self::find_zone_allocator_local(mir, name, ord) {
-                                state.remove(&loc);
+                            if let Some(ord) = zone_stacks.get_mut(name).and_then(Vec::pop) {
+                                if let Some(loc) = Self::find_zone_allocator_local(mir, name, ord) {
+                                    state.remove(&loc);
+                                }
                             }
                         }
                         Instruction::Call(dest, _, args) => {
@@ -921,11 +926,11 @@ impl BorrowChecker {
                             continue;
                         };
                         let depth = active_zones[..=pos].iter().filter(|z| *z == name).count();
-                        let ord = zone_ordinals
+                        if let Some(loc) = zone_ordinals
                             .get_mut(name)
                             .and_then(Vec::pop)
-                            .unwrap_or(depth);
-                        if let Some(loc) = Self::find_zone_allocator_local(mir, name, ord) {
+                            .and_then(|ord| Self::find_zone_allocator_local(mir, name, ord))
+                        {
                             initialized.remove(&loc);
                         }
                         if let Some(alloc_locals) = zone_allocations.remove(&(name.clone(), depth))

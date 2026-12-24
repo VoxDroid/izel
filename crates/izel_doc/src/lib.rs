@@ -42,7 +42,7 @@ fn format_const_expr_prec(expr: &ast::Expr, parent_prec: u8, is_rhs: bool) -> St
                 ast::UnaryOp::Not => "!",
                 _ => "~",
             };
-            let formatted = format_const_expr_prec(inner, 11, false);
+            let formatted = format_const_expr_prec(inner, 12, false);
             if matches!(inner.as_ref(), ast::Expr::Unary(inner_op, _) if inner_op == op) {
                 format!("{}({})", sym, formatted)
             } else {
@@ -69,7 +69,7 @@ fn format_const_expr_prec(expr: &ast::Expr, parent_prec: u8, is_rhs: bool) -> St
                 format_const_expr_prec(inner, 11, false),
                 format_type(ty)
             );
-            if 10 < parent_prec || (is_rhs && 10 == parent_prec) {
+            if 11 < parent_prec {
                 format!("({})", formatted)
             } else {
                 formatted
@@ -657,8 +657,9 @@ forge main() {}";
         assert_eq!(super::format_const_expr(&cast), "42 as u64");
         let neg_cast = ast::Expr::Unary(ast::UnaryOp::Neg, Box::new(cast.clone()));
         assert_eq!(super::format_const_expr(&neg_cast), "-(42 as u64)");
+        assert_eq!(super::format_const_expr_prec(&cast, 10, true), "42 as u64");
         assert_eq!(
-            super::format_const_expr_prec(&cast, 10, true),
+            super::format_const_expr_prec(&cast, 12, false),
             "(42 as u64)"
         );
     }
@@ -690,6 +691,6 @@ forge main() {}";
             vec![ast::GenericArg::Expr(mul_rhs)],
         );
         assert_eq!(format_type(&ty_add), "Arr<1 + x as i64>");
-        assert_eq!(format_type(&ty_mul), "Arr<2 * (x as i64)>");
+        assert_eq!(format_type(&ty_mul), "Arr<2 * x as i64>");
     }
 }

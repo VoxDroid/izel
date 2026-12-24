@@ -1013,6 +1013,7 @@ impl TypeChecker {
             match it {
                 ast::Item::Ward(nested) => self.collect_ward_signature(nested, &prefix),
                 ast::Item::Forge(f) => {
+                    let prev_boundary = self.effect_boundaries.remove(&f.name);
                     self.collect_item_signature(it);
                     let scheme = self
                         .env
@@ -1024,6 +1025,8 @@ impl TypeChecker {
                     let qualified = format!("{}::{}", prefix, f.name);
                     if let Some(boundary) = self.effect_boundaries.get(&f.name).cloned() {
                         self.effect_boundaries.insert(qualified.clone(), boundary);
+                    } else if let Some(prev) = prev_boundary {
+                        self.effect_boundaries.insert(f.name.clone(), prev);
                     }
                     self.define_scheme(qualified.clone(), scheme.clone());
                     self.register_overload(qualified, scheme);
@@ -10413,5 +10416,40 @@ forge main() -> i32 {
             "unexpected diagnostics: {:?}",
             tc.diagnostics
         );
+    }
+
+    #[test]
+    fn test_v0660_ward_effect_boundary_does_not_leak_across_wards() {
+        let src = r#"
+ward a {
+    #[effect_boundary(io)]
+    forge safe_op() -> i32 {
+        give 1
+    }
+}
+ward b {
+    forge safe_op() -> i32 {
+        give 2
+    }
+}
+forge main() -> i32 {
+    give a::safe_op() + b::safe_op()
+}
+"#;
+        let tokens = tokenize(src);
+        let mut parser = izel_parser::Parser::new(tokens, src.to_string());
+        let lowerer = izel_ast_lower::Lowerer::new(src);
+        let mut items = Vec::new();
+        for _ in 0..3 {
+            let cst = parser.parse_decl();
+            items.extend(lowerer.lower_item(&cst));
+        }
+        let module = ast::Module { items };
+        let mut tc = TypeChecker::new();
+        tc.check_project(&module, std::collections::HashMap::new());
+        assert!(tc.diagnostics.is_empty(), "{:?}", tc.diagnostics);
+        assert!(tc.effect_boundaries.contains_key("a::safe_op"));
+        assert!(!tc.effect_boundaries.contains_key("b::safe_op"));
+        assert!(tc.effect_boundaries.contains_key("safe_op"));
     }
 }

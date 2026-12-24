@@ -139,7 +139,7 @@ pub fn extract_git_from_dep(raw: &str) -> Option<GitDepSpec> {
             "tag" => &mut tag,
             "branch" => &mut branch,
             "rev" => &mut rev,
-            _ => continue,
+            _ => return None,
         };
         if v.is_empty() {
             return None;
@@ -166,12 +166,14 @@ pub fn extract_git_from_dep(raw: &str) -> Option<GitDepSpec> {
 /// Extract the quoted path value from an inline-table path dependency like `{ path = "../core" }`.
 pub fn extract_path_from_dep(raw: &str) -> Option<String> {
     let fields = split_inline_table_fields(raw)?;
+    let mut path: Option<String> = None;
     for (k, v) in fields {
-        if k == "path" {
-            return (!v.is_empty()).then_some(v);
+        if k != "path" || v.is_empty() {
+            return None;
         }
+        path = Some(v);
     }
-    None
+    path
 }
 
 pub fn unquote_manifest_value(raw: &str) -> Result<String, String> {
@@ -612,10 +614,13 @@ misc = { foo = "bar" }
         assert_eq!(s4.ref_label(), "HEAD");
 
         // Inline table edge cases: escaped quotes, unknown keys, missing '=', empty values, unclosed quotes, spaces in URL
+        assert!(
+            super::extract_git_from_dep(r#"{ git = "https://example.com/a\"b.git" }"#).is_some()
+        );
         assert!(super::extract_git_from_dep(
-            r#"{ git = "https://example.com/a\"b.git", extra = "ignored", empty = "" }"#
+            r#"{ git = "https://example.com/a.git", extra = "ignored", empty = "" }"#
         )
-        .is_some());
+        .is_none());
         assert!(super::extract_git_from_dep(
             r#"{ git = "https://example.com/a.git", bare_token }"#
         )
@@ -863,5 +868,15 @@ k = "v"
                 "expected err for {bad}"
             );
         }
+    }
+
+    #[test]
+    fn test_v0660_manifest_rejects_unknown_keys_in_git_and_path_inline_tables() {
+        assert!(super::extract_git_from_dep(
+            r#"{ git = "https://example.com/a.git", brench = "main" }"#
+        )
+        .is_none());
+        assert!(super::extract_path_from_dep(r#"{ path = "../a", extra = "x" }"#).is_none());
+        assert!(super::extract_path_from_dep(r#"{ path = "../a", path = "../b" }"#).is_none());
     }
 }

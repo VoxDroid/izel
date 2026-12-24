@@ -845,3 +845,30 @@ forge main() -> i32 {
         tc.effect_boundaries
     );
 }
+
+#[test]
+fn test_v0660_ward_effect_boundary_no_cross_ward_leak_integration() {
+    let source = r#"
+ward a {
+    #[effect_boundary(io)]
+    forge safe_op() -> i32 {
+        give 1
+    }
+}
+ward b {
+    forge safe_op() -> i32 {
+        give 2
+    }
+}
+forge main() -> i32 {
+    give a::safe_op() + b::safe_op()
+}
+"#;
+    let module = parse_module(source);
+    let mut tc = TypeChecker::with_builtins();
+    tc.check_project(&module, std::collections::HashMap::new());
+    assert!(tc.diagnostics.is_empty(), "{:?}", tc.diagnostics);
+    assert!(tc.effect_boundaries.contains_key("a::safe_op"));
+    assert!(!tc.effect_boundaries.contains_key("b::safe_op"));
+    assert!(tc.effect_boundaries.contains_key("safe_op"));
+}

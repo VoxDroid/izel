@@ -1,10 +1,10 @@
-# Izel Roadmap to `v0.65.0` & `v1.0.0`
+# Izel Roadmap to `v0.66.0` & `v1.0.0`
 
-**Current Milestone:** `v0.65.0` (Lexer Interpolation Comments, Cross-Block Zone Borrow & Nested Ward Overloads, HIR Effect Preservation, Codegen Bool-Float Promotion, PM Collision Guards, WASM Saturating Casts & Bootstrap CLI/Clang Shim)
-**Last Updated:** 2026-12-23
+**Current Milestone:** `v0.66.0` (Cross-Ward Effect Isolation, Borrow Zone Join, Codegen Shr Sign, SCCP/SROA Soundness, PM Transitive Orphan Pruning & Lockfile Version Check, Query Error Rollback, Doc Cast Precedence, WASM `isize` & Bootstrap Symlink Canonicalization)
+**Last Updated:** 2026-12-24
 **Repository:** [VoxDroid/izel](https://github.com/VoxDroid/izel)
 
-This document monitors and tracks Izel's progression from the `v0.23.0` baseline through `v0.65.0` and into `v1.0.0-rc1`, recording live verification metrics, shipped capabilities, and remaining acceptance criteria for each milestone.
+This document monitors and tracks Izel's progression from the `v0.23.0` baseline through `v0.66.0` and into `v1.0.0-rc1`, recording live verification metrics, shipped capabilities, and remaining acceptance criteria for each milestone.
 
 ---
 
