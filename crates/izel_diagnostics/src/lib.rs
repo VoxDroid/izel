@@ -293,10 +293,16 @@ pub fn infer_error_code(msg: &str) -> &'static str {
     } else if has_word("moved") || lower.contains("use after move") {
         "E0401"
     } else if lower.contains("borrow")
-        || lower.contains("aliased")
+        || has_word("aliased")
         || lower.contains("return reference to local")
     {
         "E0402"
+    } else if lower.contains("undefined")
+        || lower.contains("unknown identifier")
+        || lower.contains("not found")
+        || lower.contains("unresolved")
+    {
+        "E0302"
     } else if has_word("immutable") {
         "E0403"
     } else if has_word("effect")
@@ -312,26 +318,20 @@ pub fn infer_error_code(msg: &str) -> &'static str {
         "E0308"
     } else if lower.contains("witness") || lower.contains("refinement") {
         "E0309"
-    } else if lower.contains("generic") || lower.contains("weave") || has_word("trait") {
+    } else if lower.contains("generic") || has_word("weave") || has_word("trait") {
         "E0310"
     } else if lower.contains("argument")
         || has_word("arity")
         || (lower.contains("expects") && (has_word("arg") || has_word("args")))
     {
         "E0303"
-    } else if lower.contains("return") || has_word("give") {
+    } else if has_word("return") || has_word("returns") || has_word("give") {
         "E0305"
     } else if has_word("field") || has_word("fields") || has_word("shape") || has_word("variant") {
         "E0306"
     } else if lower.contains("operator") || lower.contains("binary") || lower.contains("unary") {
         "E0304"
-    } else if lower.contains("undefined")
-        || lower.contains("unknown identifier")
-        || lower.contains("not found")
-        || lower.contains("unresolved")
-    {
-        "E0302"
-    } else if lower.contains("duplicate") {
+    } else if has_word("duplicate") || has_word("duplicates") {
         "E0202"
     } else if lower.contains("unterminated string") {
         "E0001"
@@ -781,5 +781,18 @@ mod v029_coverage_tests {
         assert_eq!(infer_error_code("wrong arity in call"), "E0303");
         assert_eq!(infer_error_code("straight line mismatch"), "E0301");
         assert_eq!(infer_error_code("missing trait impl"), "E0310");
+    }
+
+    #[test]
+    fn test_v0690_infer_error_code_whole_word_and_precedence() {
+        assert_eq!(infer_error_code("undefined effect 'foo'"), "E0302");
+        assert_eq!(infer_error_code("unaliased local value"), "E0301");
+        assert_eq!(infer_error_code("interweave mismatch"), "E0301");
+        assert_eq!(infer_error_code("overturned result"), "E0301");
+        assert_eq!(infer_error_code("deduplicate failed"), "E0301");
+        assert_eq!(infer_error_code("aliased mutable reference"), "E0402");
+        assert_eq!(infer_error_code("missing weave impl"), "E0310");
+        assert_eq!(infer_error_code("function returns wrong type"), "E0305");
+        assert_eq!(infer_error_code("duplicates found in module"), "E0202");
     }
 }

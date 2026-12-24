@@ -115,6 +115,8 @@ pub fn resolve_dependency_graph(
         if changed {
             origin_constraints.remove(&name);
             prune_unreachable_origins(&mut origin_constraints);
+            seen_edges
+                .retain(|(orig, _, _, _)| orig.is_empty() || origin_constraints.contains_key(orig));
             selected.insert(name.clone(), chosen.1.to_string());
             if let Some(next_deps) = edges.get(&(name.as_str(), chosen.1)) {
                 for (dep_name, dep_req) in next_deps {

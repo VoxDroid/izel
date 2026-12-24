@@ -24,10 +24,14 @@ jobs:
           sparse-checkout: |
             Cargo.toml
             Izel.toml
+            SECURITY.md
             flake.nix
             install.sh
             install.ps1
             packaging
+            std/http.iz
+            tools/grammar/vscode-izel/README.md
+            tools/playground/package-lock.json
 
       - name: Verify release tag matches workspace and packaging versions
         if: startsWith(github.ref, 'refs/tags/v')
@@ -43,26 +47,34 @@ jobs:
           if tag != expected_tag:
               sys.exit(f"error: release tag '{tag}' does not match Cargo.toml [workspace.package].version '{expected_tag}'")
 
+          major_minor = ".".join(cargo_ver.split(".")[:2])
           checks = [
-              ("Izel.toml", r'^version\s*=\s*"([^"]+)"'),
-              ("flake.nix", r'version\s*=\s*"([^"]+)"'),
-              ("install.sh", r'--version\s+v([0-9]+\.[0-9]+\.[0-9]+)'),
-              ("install.ps1", r'-Version\s+v([0-9]+\.[0-9]+\.[0-9]+)'),
-              ("packaging/homebrew/izel.rb", r'version\s+"([^"]+)"'),
-              ("packaging/winget/VoxDroid.Izel.yaml", r'^PackageVersion:\s*(\S+)'),
+              ("Izel.toml", r'^version\s*=\s*"([^"]+)"', cargo_ver),
+              ("flake.nix", r'version\s*=\s*"([^"]+)"', cargo_ver),
+              ("install.sh", r'v([0-9]+\.[0-9]+\.[0-9]+(?:-[A-Za-z0-9.]+)?)', cargo_ver),
+              ("install.ps1", r'v([0-9]+\.[0-9]+\.[0-9]+(?:-[A-Za-z0-9.]+)?)', cargo_ver),
+              ("packaging/homebrew/izel.rb", r'version\s+"([^"]+)"', cargo_ver),
+              ("packaging/homebrew/izel.rb", r'releases/download/v([0-9]+\.[0-9]+\.[0-9]+(?:-[A-Za-z0-9.]+)?)/', cargo_ver),
+              ("packaging/winget/VoxDroid.Izel.yaml", r'^PackageVersion:\s*(\S+)', cargo_ver),
+              ("packaging/winget/VoxDroid.Izel.yaml", r'releases/download/v([0-9]+\.[0-9]+\.[0-9]+(?:-[A-Za-z0-9.]+)?)/', cargo_ver),
+              ("packaging/scoop/izel.json", r'releases/download/v([0-9]+\.[0-9]+\.[0-9]+(?:-[A-Za-z0-9.]+)?)/', cargo_ver),
+              ("std/http.iz", r'izel-http/([0-9]+\.[0-9]+\.[0-9]+(?:-[A-Za-z0-9.]+)?)', cargo_ver),
+              ("SECURITY.md", r'`([0-9]+\.[0-9]+)\.x`\s*\(`main`\)', major_minor),
+              ("SECURITY.md", r'<\s*([0-9]+\.[0-9]+\.[0-9]+(?:-[A-Za-z0-9.]+)?)', cargo_ver),
+              ("tools/grammar/vscode-izel/README.md", r'izel-language-support-([0-9]+\.[0-9]+\.[0-9]+(?:-[A-Za-z0-9.]+)?)\.vsix', cargo_ver),
           ]
-          for path, pat in checks:
+          for path, pat, expected in checks:
               text = open(path, encoding="utf-8").read()
-              m = re.search(pat, text, re.MULTILINE)
-              if not m or m.group(1) != cargo_ver:
-                  found = m.group(1) if m else "<missing>"
-                  sys.exit(f"error: {path} version '{found}' does not match Cargo.toml '{cargo_ver}'")
+              matches = re.findall(pat, text, re.MULTILINE)
+              if not matches or any(m != expected for m in matches):
+                  sys.exit(f"error: {path} matches {matches} for {pat!r}, expected all == '{expected}'")
 
-          scoop_ver = json.load(open("packaging/scoop/izel.json", encoding="utf-8"))["version"]
-          if scoop_ver != cargo_ver:
-              sys.exit(f"error: packaging/scoop/izel.json version '{scoop_ver}' does not match Cargo.toml '{cargo_ver}'")
+          for json_path in ["packaging/scoop/izel.json", "tools/playground/package-lock.json"]:
+              obj = json.load(open(json_path, encoding="utf-8"))
+              if obj.get("version") != cargo_ver:
+                  sys.exit(f"error: {json_path} version '{obj.get('version')}' does not match Cargo.toml '{cargo_ver}'")
 
-          print(f"Verified tag {tag} matches Cargo.toml and all packaging manifests ({cargo_ver})")
+          print(f"Verified tag {tag} matches Cargo.toml, packaging URLs, SECURITY.md, std/http.iz, and tooling manifests ({cargo_ver})")
           PYEOF
 
   build-release-artifacts:

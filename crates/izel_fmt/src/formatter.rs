@@ -30,6 +30,7 @@ struct Formatter<'a> {
     indent_level: usize,
     needs_indent: bool,
     last_token: Option<TokenKind>,
+    in_generic_depth: usize,
 }
 
 impl<'a> Formatter<'a> {
@@ -40,6 +41,7 @@ impl<'a> Formatter<'a> {
             indent_level: 0,
             needs_indent: true,
             last_token: None,
+            in_generic_depth: 0,
         }
     }
 
@@ -96,6 +98,13 @@ impl<'a> Formatter<'a> {
 
     fn format_node(&mut self, node: &SyntaxNode) {
         match node.kind {
+            NodeKind::GenericParams | NodeKind::GenericArgs => {
+                self.in_generic_depth += 1;
+                for child in &node.children {
+                    self.format_element(child);
+                }
+                self.in_generic_depth -= 1;
+            }
             NodeKind::SourceFile => {
                 for (i, child) in node.children.iter().enumerate() {
                     self.format_element(child);
@@ -295,7 +304,10 @@ impl<'a> Formatter<'a> {
             )
         );
 
+        let is_generic_angle =
+            self.in_generic_depth > 0 && matches!(token.kind, TokenKind::Lt | TokenKind::Gt);
         let space_before = !is_prefix_minus_or_star
+            && !is_generic_angle
             && matches!(
                 token.kind,
                 TokenKind::Plus
@@ -602,5 +614,15 @@ forge second() -> i64 { 2 }
         assert!(formatted.contains("a /= 2"), "got: {}", formatted);
         assert!(formatted.contains("a %= 5"), "got: {}", formatted);
         assert!(formatted.contains("let r = &a"), "got: {}", formatted);
+    }
+
+    #[test]
+    fn test_v0690_formatter_generic_angles_no_spaces() {
+        let formatted = super::format_source("forge id<T>(x: Vec<T>) -> T { give x }");
+        assert!(
+            formatted.contains("id<T>") && formatted.contains("Vec<T>"),
+            "unexpected generic formatting: {}",
+            formatted
+        );
     }
 }

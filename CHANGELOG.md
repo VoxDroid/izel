@@ -4,6 +4,25 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
+## [0.69.0] - 2026-12-25
+
+### Fixed
+- **Type System, Resolver, Optimizer & Codegen (`izel_typeck`, `izel_resolve`, `izel_opt`, `izel_codegen`)**:
+  - Preserved local `env`/overload/`effect_boundaries` coherence in `Item::Draw` (eliminating split-brain signature vs boundary mismatches and replacing unchecked `env[0]` indexing with `env.last()`).
+  - Staged intermediate unresolved `draw` segments in `resolve_draw_decl` so failing paths never pollute `current_scope` with phantom empty stub modules.
+  - Guarded `SccpPass::wrap_const` against negative `i128` representations for `u128` values exceeding `i128::MAX` (returning `Lattice::Overdefined`).
+  - Added LLVM IR `Div`/`Rem` guards for `rhs == 0` and signed `INT_MIN / -1`, and preserved sign-bit fill (`ashr(l, bw - 1)`) on signed `Shr` out-of-range shifts.
+- **Query Engine, Package Manager, Diagnostics & Formatter (`izel_query`, `izel_pm`, `izel_diagnostics`, `izel_fmt`)**:
+  - Evicted stale `storage`/`revisions` and dependents on type-mismatch recompute misses in `Database::execute`, verified `emit_kind` presence in `IncrementalCache::lookup`, cleaned orphaned `.artifact` files on `.meta` write failure, and counted only paired entries in `entry_count`.
+  - Pruned `seen_edges` entries for removed/pruned origins in `resolve_dependency_graph` so re-expansion never drops transitive dependencies.
+  - Tightened `aliased`, `weave`, `return`/`returns`, and `duplicate`/`duplicates` to whole-word matching in `infer_error_code`, and prioritized name-resolution (`E0302`) before `immutable`/`effect` buckets.
+  - Tracked `GenericParams`/`GenericArgs` nesting in `izel_fmt` so `<` and `>` inside generic parameter/argument lists are not padded with spaces.
+- **Grammar, Bootstrap, Installers & Release (`tools/grammar/`, `tools/bootstrap/`, `install.sh`, `install.ps1`, `.github/workflows/release.yml`)**:
+  - Added `paren_expr`, `unary_expr`, `field_expr`, `index_expr`, non-identifier `assign_stmt`/`call_expr` targets, and separate `|>`/`??`/`catch` precedence tiers in `tree-sitter-izel/grammar.js`.
+  - Replaced fragile `tr | xargs` normalization in `tools/bootstrap/self_host_bootstrap.sh` with `normalize_ws` and added a non-empty stdout check for `stage1-smoke.log`.
+  - Made `std/` replacement atomic with rollback in `install.sh` and `install.ps1`.
+  - Synced `SECURITY.md`, `tools/grammar/vscode-izel/README.md`, and `tools/playground/package-lock.json` to `0.69.0`, and expanded `.github/workflows/release.yml` `verify-version` to validate download URLs, `SECURITY.md`, `std/http.iz`, `vscode-izel/README.md`, and `package-lock.json`.
+
 ## [0.68.0] - 2026-12-24
 
 ### Fixed

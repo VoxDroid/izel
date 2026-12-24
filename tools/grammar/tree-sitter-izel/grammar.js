@@ -210,7 +210,7 @@ module.exports = grammar({
 
     assign_stmt: ($) =>
       seq(
-        $.identifier,
+        choice($.field_expr, $.index_expr, $.identifier),
         choice("=", "+=", "-=", "*=", "/=", "%="),
         $.expr,
         optional(";"),
@@ -250,9 +250,13 @@ module.exports = grammar({
       choice(
         $.binary_expr,
         $.cast_expr,
+        $.unary_expr,
         $.tide_expr,
         $.seek_expr,
         $.call_expr,
+        $.field_expr,
+        $.index_expr,
+        $.paren_expr,
         $.path,
         $.number,
         $.string,
@@ -263,26 +267,37 @@ module.exports = grammar({
 
     binary_expr: ($) =>
       choice(
-        prec.left(1, seq($.expr, choice("|>", "??", "catch"), $.expr)),
-        prec.left(2, seq($.expr, choice("||", "or"), $.expr)),
-        prec.left(3, seq($.expr, choice("&&", "and"), $.expr)),
-        prec.left(4, seq($.expr, choice("==", "!=", "is"), $.expr)),
-        prec.left(5, seq($.expr, choice("<", ">", "<=", ">="), $.expr)),
-        prec.left(6, seq($.expr, "|", $.expr)),
-        prec.left(7, seq($.expr, "^", $.expr)),
-        prec.left(8, seq($.expr, "&", $.expr)),
-        prec.left(9, seq($.expr, choice("<<", ">>"), $.expr)),
-        prec.left(10, seq($.expr, choice("+", "-"), $.expr)),
-        prec.left(11, seq($.expr, choice("*", "/", "%"), $.expr)),
+        prec.left(1, seq($.expr, "|>", $.expr)),
+        prec.right(2, seq($.expr, "??", $.expr)),
+        prec.left(3, seq($.expr, "catch", $.expr)),
+        prec.left(4, seq($.expr, choice("||", "or"), $.expr)),
+        prec.left(5, seq($.expr, choice("&&", "and"), $.expr)),
+        prec.left(6, seq($.expr, choice("==", "!=", "is"), $.expr)),
+        prec.left(7, seq($.expr, choice("<", ">", "<=", ">="), $.expr)),
+        prec.left(8, seq($.expr, "|", $.expr)),
+        prec.left(9, seq($.expr, "^", $.expr)),
+        prec.left(10, seq($.expr, "&", $.expr)),
+        prec.left(11, seq($.expr, choice("<<", ">>"), $.expr)),
+        prec.left(12, seq($.expr, choice("+", "-"), $.expr)),
+        prec.left(13, seq($.expr, choice("*", "/", "%"), $.expr)),
       ),
 
-    cast_expr: ($) => prec.left(12, seq($.expr, "as", $.type_expr)),
+    cast_expr: ($) => prec.left(14, seq($.expr, "as", $.type_expr)),
 
-    tide_expr: ($) => prec.right(13, seq("tide", $.expr)),
+    unary_expr: ($) => prec.right(15, seq(choice("-", "!", "&", "*"), $.expr)),
 
-    seek_expr: ($) => prec.right(13, seq("seek", $.expr)),
+    tide_expr: ($) => prec.right(15, seq("tide", $.expr)),
 
-    call_expr: ($) => prec(14, seq($.path, "(", optional(commaSep1($.expr)), ")")),
+    seek_expr: ($) => prec.right(15, seq("seek", $.expr)),
+
+    field_expr: ($) => prec.left(16, seq($.expr, ".", $.identifier)),
+
+    index_expr: ($) => prec.left(16, seq($.expr, "[", $.expr, "]")),
+
+    call_expr: ($) =>
+      prec.left(17, seq(choice($.field_expr, $.path), "(", optional(commaSep1($.expr)), ")")),
+
+    paren_expr: ($) => seq("(", $.expr, ")"),
 
     block: ($) => seq("{", repeat($.statement), "}"),
 

@@ -328,11 +328,14 @@ impl IncrementalCache {
 
         let meta_text = fs::read_to_string(&meta_path).ok()?;
         let mut expected_fp: Option<&str> = None;
+        let mut expected_kind: Option<&str> = None;
         let mut expected_size: Option<usize> = None;
         let mut expected_sha256: Option<&str> = None;
         for line in meta_text.lines() {
             if let Some(v) = line.strip_prefix("fingerprint=") {
                 expected_fp = Some(v);
+            } else if let Some(v) = line.strip_prefix("emit_kind=") {
+                expected_kind = Some(v);
             } else if let Some(v) = line.strip_prefix("size_bytes=") {
                 expected_size = v.parse::<usize>().ok();
             } else if let Some(v) = line.strip_prefix("sha256=") {
@@ -346,6 +349,9 @@ impl IncrementalCache {
         let expected_sha256 = expected_sha256?;
 
         let bytes = fs::read(&artifact_path).ok()?;
+        if expected_kind.is_none_or(str::is_empty) {
+            return None;
+        }
         if bytes.len() != expected_size {
             return None;
         }
@@ -383,18 +389,25 @@ impl IncrementalCache {
         );
 
         self.write_atomic(fingerprint, "art", &final_artifact, bytes)?;
-        self.write_atomic(fingerprint, "meta", &final_meta, meta.as_bytes())?;
+        if let Err(err) = self.write_atomic(fingerprint, "meta", &final_meta, meta.as_bytes()) {
+            let _ = fs::remove_file(&final_artifact);
+            return Err(err);
+        }
         Ok(final_artifact)
     }
 
-    /// Count cached artifact entries currently stored on disk.
+    /// Count cached artifact entries currently stored on disk with matching metadata.
     pub fn entry_count(&self) -> usize {
         let Ok(entries) = fs::read_dir(&self.root) else {
             return 0;
         };
         entries
             .flatten()
-            .filter(|e| e.path().extension().and_then(|s| s.to_str()) == Some("artifact"))
+            .filter(|e| {
+                let path = e.path();
+                path.extension().and_then(|s| s.to_str()) == Some("artifact")
+                    && path.with_extension("meta").is_file()
+            })
             .count()
     }
 
@@ -754,5 +767,50 @@ sha256=abcd
         assert!(cache.store(&"e".repeat(64), "obj", b"data").is_err());
 
         let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn test_v0690_cache_emit_kind_and_orphan_artifact_count() {
+        let dir = std::env::temp_dir().join(format!("izel_v0690_cache_{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let cache = IncrementalCache::new(dir.clone());
+        let fp = "a".repeat(64);
+        cache.store(&fp, "obj", b"hello").unwrap();
+        assert_eq!(cache.entry_count(), 1);
+        // Orphaned .artifact without .meta must not be counted
+        let orphan = dir.join(format!("{}.artifact", "b".repeat(64)));
+        std::fs::write(&orphan, b"orphan").unwrap();
+        assert_eq!(cache.entry_count(), 1);
+        // Missing/empty emit_kind in .meta must fail lookup
+        let meta = dir.join(format!("{}.meta", fp));
+        let bad_meta = format!(
+            "fingerprint={}
+emit_kind=
+extra=ignored
+size_bytes=5
+sha256={}
+",
+            fp,
+            Sha256::digest_hex(b"hello")
+        );
+        std::fs::write(&meta, bad_meta).unwrap();
+        assert!(cache.lookup(&fp).is_none());
+        let bad_size_meta = format!(
+            "fingerprint={}
+emit_kind=obj
+size_bytes=999
+sha256={}
+",
+            fp,
+            Sha256::digest_hex(b"hello")
+        );
+        std::fs::write(&meta, bad_size_meta).unwrap();
+        assert!(cache.lookup(&fp).is_none());
+        // Meta write failure (target .meta is a directory) must remove orphaned .artifact
+        let fp_fail = "c".repeat(64);
+        std::fs::create_dir(dir.join(format!("{}.meta", fp_fail))).unwrap();
+        assert!(cache.store(&fp_fail, "obj", b"data").is_err());
+        assert!(!dir.join(format!("{}.artifact", fp_fail)).exists());
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

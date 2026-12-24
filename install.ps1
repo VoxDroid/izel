@@ -1,7 +1,7 @@
 # Izel Programming Language one-line installer for Windows (x86_64)
 # Usage:
 #   irm https://raw.githubusercontent.com/VoxDroid/izel/main/install.ps1 | iex
-#   .\install.ps1 -Version v0.68.0
+#   .\install.ps1 -Version v0.69.0
 
 param(
     [string]$Version = "",
@@ -14,7 +14,7 @@ if ([string]::IsNullOrWhiteSpace($InstallDir)) {
     throw "InstallDir cannot be empty or whitespace."
 }
 if ($Version -and $Version -notmatch '^(latest|[vV]?[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z-]+(\.[0-9A-Za-z-]+)*)?)$') {
-    throw "Invalid -Version value: '$Version'. Expected e.g. v0.68.0 or latest."
+    throw "Invalid -Version value: '$Version'. Expected e.g. v0.69.0 or latest."
 }
 if ($Version -and $Version -ne "latest") {
     $Version = "v" + ($Version -replace '^[vV]', '')
@@ -116,8 +116,20 @@ try {
     $StdSrc = Join-Path $StageDir "std"
     if (Test-Path $StdSrc) {
         $StdDst = Join-Path $InstallDir "std"
-        if (Test-Path $StdDst) { Remove-Item $StdDst -Recurse -Force }
-        Copy-Item $StdSrc $StdDst -Recurse -Force
+        $StdNew = Join-Path $InstallDir "std.new"
+        $StdOld = Join-Path $InstallDir "std.old"
+        if (Test-Path $StdNew) { Remove-Item $StdNew -Recurse -Force }
+        if (Test-Path $StdOld) { Remove-Item $StdOld -Recurse -Force }
+        Copy-Item $StdSrc $StdNew -Recurse -Force
+        try {
+            if (Test-Path $StdDst) { Move-Item $StdDst $StdOld -Force }
+            Move-Item $StdNew $StdDst -Force
+            if (Test-Path $StdOld) { Remove-Item $StdOld -Recurse -Force }
+        } catch {
+            if ((-not (Test-Path $StdDst)) -and (Test-Path $StdOld)) { Move-Item $StdOld $StdDst -Force }
+            if (Test-Path $StdNew) { Remove-Item $StdNew -Recurse -Force }
+            throw
+        }
     }
 
     $UserPath = [Environment]::GetEnvironmentVariable("Path", "User")
