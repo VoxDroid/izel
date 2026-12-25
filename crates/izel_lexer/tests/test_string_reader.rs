@@ -49,3 +49,20 @@ fn hex_escape_with_non_hex_followup_stops_immediately() {
 fn unknown_escape_consumes_escape_codepoint_only() {
     assert_eq!(remainder_after_escape("qX"), 'X');
 }
+
+#[test]
+fn eat_escape_reports_valid_vs_invalid_escapes() {
+    for valid in [
+        "n", "r", "t", "\\", "'", "\"", "0", "x4f", "u{1F600}", "u{4_1}",
+    ] {
+        let mut cursor = izel_lexer::cursor::Cursor::new(valid);
+        assert!(eat_escape(&mut cursor), "expected valid escape: {valid}");
+    }
+    for invalid in ["q", "x", "x4", "xZ", "u{}", "u{___}", "u{123", "uX", ""] {
+        let mut cursor = izel_lexer::cursor::Cursor::new(invalid);
+        assert!(
+            !eat_escape(&mut cursor),
+            "expected invalid escape: {invalid}"
+        );
+    }
+}

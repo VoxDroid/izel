@@ -434,12 +434,12 @@ fn main() -> Result<()> {
             let mut sources = std::collections::BTreeMap::new();
             sources.insert(input_key.clone(), source.clone());
             {
-                let loaded = resolver
-                    .loaded_csts
+                let loaded_by_path = resolver
+                    .loaded_csts_by_path
                     .read()
                     .unwrap_or_else(std::sync::PoisonError::into_inner);
-                for (mod_name, (_, mod_src)) in loaded.iter() {
-                    sources.insert(format!("mod:{}", mod_name), mod_src.clone());
+                for (mod_path, (_, mod_src)) in loaded_by_path.iter() {
+                    sources.insert(format!("mod:{}", mod_path.display()), mod_src.clone());
                 }
             }
             let fp_input = izel_query::BuildFingerprintInput {
@@ -485,20 +485,31 @@ fn main() -> Result<()> {
     let mut typeck = izel_typeck::TypeChecker::with_builtins();
     typeck.span_to_def = resolver.def_ids.clone();
 
-    // Collect all loaded modules as ASTs for type checking (memoized in query_db)
+    // Memoize all loaded modules keyed by canonical path so same-basename modules stay distinct
+    let loaded_csts_by_path_tc = resolver
+        .loaded_csts_by_path
+        .read()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    for (mod_path, (mod_cst, mod_source)) in loaded_csts_by_path_tc.iter() {
+        let mod_key = mod_path.display().to_string();
+        let _ = query_db
+            .execute(&format!("ast_mod_path:{mod_key}"), |_| {
+                let mod_ast_lowerer = izel_ast_lower::Lowerer::new(mod_source);
+                Ok(mod_ast_lowerer.lower_module(mod_cst))
+            })
+            .expect("acyclic module ast query");
+    }
+    drop(loaded_csts_by_path_tc);
+
+    // Collect all loaded modules as ASTs for type checking
     let mut ast_modules = std::collections::HashMap::new();
     let loaded_csts = resolver
         .loaded_csts
         .read()
         .unwrap_or_else(std::sync::PoisonError::into_inner);
     for (name, (mod_cst, mod_source)) in loaded_csts.iter() {
-        let mod_ast = query_db
-            .execute(&format!("ast_mod:{name}"), |_| {
-                let mod_ast_lowerer = izel_ast_lower::Lowerer::new(mod_source);
-                Ok(mod_ast_lowerer.lower_module(mod_cst))
-            })
-            .expect("acyclic module ast query");
-        ast_modules.insert(name.clone(), (*mod_ast).clone());
+        let mod_ast_lowerer = izel_ast_lower::Lowerer::new(mod_source);
+        ast_modules.insert(name.clone(), mod_ast_lowerer.lower_module(mod_cst));
     }
 
     // Drop the lock before calling typecheck, as it might draw more modules (though not currently)
@@ -537,27 +548,31 @@ fn main() -> Result<()> {
         .expect("acyclic primary hir query");
     all_hir_items.extend(primary_hir.items.clone());
 
-    // Lower all loaded modules (reusing memoized ASTs from query_db)
-    let loaded_csts_hir = resolver
-        .loaded_csts
+    // Lower all loaded modules keyed by canonical path (reusing memoized ASTs from query_db)
+    let loaded_csts_by_path = resolver
+        .loaded_csts_by_path
         .read()
         .unwrap_or_else(std::sync::PoisonError::into_inner);
-    for name in loaded_csts_hir.keys() {
+    for mod_path in loaded_csts_by_path.keys() {
+        let mod_key = mod_path.display().to_string();
         if !quiet_logs {
-            println!("Lowering module to HIR: {}", name);
+            println!("Lowering module to HIR: {}", mod_key);
         }
         let mod_ast = query_db
-            .fetch::<izel_parser::ast::Module>(&format!("ast_mod:{name}"))
+            .fetch::<izel_parser::ast::Module>(&format!("ast_mod_path:{mod_key}"))
             .expect("cached module ast");
-        query_db.record_dependency(&format!("hir_mod:{name}"), &format!("ast_mod:{name}"));
+        query_db.record_dependency(
+            &format!("hir_mod_path:{mod_key}"),
+            &format!("ast_mod_path:{mod_key}"),
+        );
         let mod_hir = query_db
-            .execute(&format!("hir_mod:{name}"), |_| {
+            .execute(&format!("hir_mod_path:{mod_key}"), |_| {
                 Ok(hir_lowerer.lower_module(&mod_ast))
             })
             .expect("acyclic module hir query");
         all_hir_items.extend(mod_hir.items.clone());
     }
-    drop(loaded_csts_hir);
+    drop(loaded_csts_by_path);
 
     let hir_module = izel_hir::HirModule {
         items: all_hir_items,

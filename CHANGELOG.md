@@ -4,6 +4,19 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
+## [0.73.0] - 2026-12-25
+
+### Fixed
+- **Standard Library (`std/collections.iz`)**: Fixed `strmap_update_existing` initial bucket computation to use `map_hash_bucket(h1, cap)` consistently with all other `StrMap` operations, and documented `vec_reserve` vs `vec_push_grow` OOM ownership semantics.
+- **Documentation (`docs/ROADMAP_TO_V1.md`)**: Restored the `v0.71.0` milestone row, added a distinct `v0.72.0` summary row, and added `v0.73.0`.
+- **Driver & Type Checker (`izel_driver`, `izel_typeck`)**: Wired canonical `PathBuf`-keyed `loaded_csts_by_path` into driver incremental fingerprinting and HIR module lowering; guarded `overload_env` insertion on `if let Some(drawn_ov)` and synchronized `env`/`overload_env`/`effect_boundaries` restoration in `Item::Draw`.
+- **Optimizer & Codegen (`izel_opt`, `izel_codegen`)**: Validated multiplier constants with `matches_dst_width` in `BinOp::Mul` strength reduction to prevent signed `1 << 63` overflow; stopped promoting mixed signed/unsigned `Div`/`Rem` to `udiv`/`urem`.
+- **Package Manager & Query Cache (`izel_pm`, `izel_query`)**: Enabled backtracking past candidate branches that depend on missing registry packages; added `O_NONBLOCK` alongside `O_NOFOLLOW` and bounded `.meta` reads (`64 KiB` cap) in `IncrementalCache::lookup`.
+- **Lexer & AST Lowerer (`izel_lexer`, `izel_ast_lower`)**: Stripped `b`/`br`/`#`/`"` delimiters when lowering `TokenKind::ByteStr` and returned validity status from `eat_escape` for unknown/truncated escapes.
+- **Diagnostics (`izel_diagnostics`)**: Replaced remaining raw `lower.contains(...)` checks with word-bounded `has_phrase(...)` and restricted `has_using_call` whitespace skipping to horizontal spaces and tabs.
+- **Formatter & Grammar (`izel_fmt`, `tree-sitter-izel`)**: Tracked explicit `last_was_generic_close` state with `OpenBracket` spacing in `Formatter`, and added `$.call_expr` to `deref_lhs` in `grammar.js`.
+- **Bootstrap & Installers (`self_host_bootstrap.sh`, `install.sh`, `install.ps1`)**: Required regular files (`-f`) for `CLANG_BIN` and preserved line boundaries in `normalize_ws`; removed `|| true` on `.old` binary backup with pre-existing binary tracking in `install.sh` and wrapped each rollback step in `try/catch` in `install.ps1`.
+
 ## [0.72.0] - 2026-12-25
 
 ### Fixed

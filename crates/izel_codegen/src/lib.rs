@@ -2671,6 +2671,7 @@ impl<'ctx, 'a> MirCodegen<'ctx, 'a> {
                 .expect("LLVM IR builder")
                 .into()),
             BinOp::Div | BinOp::Rem => {
+                let both_unsigned = lhs_unsigned && rhs_unsigned;
                 let int_ty = l.get_type();
                 let zero = int_ty.const_zero();
                 let one = int_ty.const_int(1, false);
@@ -2678,7 +2679,7 @@ impl<'ctx, 'a> MirCodegen<'ctx, 'a> {
                     .builder
                     .build_int_compare(IntPredicate::EQ, r, zero, "div_zero")
                     .expect("LLVM IR builder");
-                let bad = if is_unsigned {
+                let bad = if both_unsigned {
                     is_zero
                 } else {
                     let bw = int_ty.get_bit_width();
@@ -2713,7 +2714,7 @@ impl<'ctx, 'a> MirCodegen<'ctx, 'a> {
                     .expect("LLVM IR builder")
                     .into_int_value();
                 let raw = if op == BinOp::Div {
-                    if is_unsigned {
+                    if both_unsigned {
                         self.builder
                             .build_int_unsigned_div(l, safe_r, "udiv_tmp")
                             .expect("LLVM IR builder")
@@ -2722,7 +2723,7 @@ impl<'ctx, 'a> MirCodegen<'ctx, 'a> {
                             .build_int_signed_div(l, safe_r, "div_tmp")
                             .expect("LLVM IR builder")
                     }
-                } else if is_unsigned {
+                } else if both_unsigned {
                     self.builder
                         .build_int_unsigned_rem(l, safe_r, "urem_tmp")
                         .expect("LLVM IR builder")
@@ -16154,5 +16155,32 @@ mod tests {
             ir.contains("shr_safe") && ir.contains("shr_sign_fill") && ir.contains("div_rem_safe")
         );
         assert!(ir.contains("-170141183460469231731687303715884105728"));
+    }
+
+    #[test]
+    fn v0730_mixed_signed_unsigned_div_rem_uses_signed_ops() {
+        let context = Context::create();
+        let module = context.create_module("v0730_mixed_div_rem");
+        let builder = context.create_builder();
+        let i64_ty = context.i64_type();
+        let fn_ty = i64_ty.fn_type(&[i64_ty.into(), i64_ty.into()], false);
+        let func = module.add_function("mixed", fn_ty, None);
+        let bb = context.append_basic_block(func, "entry");
+        builder.position_at_end(bb);
+        let mut cg = MirCodegen::new(&context, &module, &builder);
+        let lhs = func.get_nth_param(0).unwrap();
+        let rhs = func.get_nth_param(1).unwrap();
+        let q1 = cg
+            .gen_bin_op_with_sign(BinOp::Div, lhs, rhs, false, true)
+            .unwrap();
+        let r1 = cg
+            .gen_bin_op_with_sign(BinOp::Rem, q1, rhs, true, false)
+            .unwrap();
+        builder.build_return(Some(&r1)).unwrap();
+        let ir = module.print_to_string().to_string();
+        assert!(ir.contains("sdiv"), "expected sdiv in IR:\n{ir}");
+        assert!(ir.contains("srem"), "expected srem in IR:\n{ir}");
+        assert!(!ir.contains("udiv"), "unexpected udiv in IR:\n{ir}");
+        assert!(!ir.contains("urem"), "unexpected urem in IR:\n{ir}");
     }
 }

@@ -106,3 +106,46 @@ fn diagnostic_catalog_and_fixits_work() {
         "forge my_func() { my_func(); }"
     );
 }
+
+#[test]
+fn v0730_phrase_boundaries_and_horizontal_using_call() {
+    let diag = |msg: &str| izel_diagnostics::Diagnostic::error().with_message(msg);
+    // Newline between `using` and `(` must not trigger E0307
+    assert_eq!(
+        izel_diagnostics::resolved_code(&diag("failed using\n(int)")),
+        "E0301"
+    );
+    assert_eq!(
+        izel_diagnostics::resolved_code(&diag("missing using (io)")),
+        "E0307"
+    );
+    // Word-bounded phrases must not false-match inside larger words
+    assert_eq!(
+        izel_diagnostics::resolved_code(&diag("reuse after movement")),
+        "E0301"
+    );
+    assert_eq!(
+        izel_diagnostics::resolved_code(&diag("use after move detected")),
+        "E0401"
+    );
+    assert_eq!(
+        izel_diagnostics::resolved_code(&diag("cannot return reference to local")),
+        "E0402"
+    );
+    assert_eq!(
+        izel_diagnostics::resolved_code(&diag("@requires_extra failed")),
+        "E0301"
+    );
+    assert_eq!(
+        izel_diagnostics::resolved_code(&diag("@requires failed")),
+        "E0308"
+    );
+    assert_eq!(
+        izel_diagnostics::resolved_code(&diag("unterminated string literal")),
+        "E0001"
+    );
+    assert_eq!(
+        izel_diagnostics::resolved_code(&diag("unexpected token ';'")),
+        "E0101"
+    );
+}

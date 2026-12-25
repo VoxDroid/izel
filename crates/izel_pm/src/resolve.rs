@@ -74,11 +74,21 @@ pub fn resolve_dependency_graph(
     }
     let mut selected: BTreeMap<String, (SemVer, String)> = BTreeMap::new();
     let mut conflict_pkg: Option<String> = None;
-    if solve_backtrack(&pending, &mut selected, edges, available, &mut conflict_pkg)? {
+    let mut missing_pkg: Option<String> = None;
+    if solve_backtrack(
+        &pending,
+        &mut selected,
+        edges,
+        available,
+        &mut conflict_pkg,
+        &mut missing_pkg,
+    )? {
         Ok(selected.into_iter().map(|(k, (_, v))| (k, v)).collect())
-    } else {
-        let pkg = conflict_pkg.unwrap_or_default();
+    } else if let Some(pkg) = conflict_pkg {
         Err(format!("Version conflict for package '{}'", pkg))
+    } else {
+        let pkg = missing_pkg.unwrap_or_default();
+        Err(format!("Package '{}' not found in registry", pkg))
     }
 }
 
@@ -88,21 +98,23 @@ fn solve_backtrack(
     edges: &BTreeMap<(&str, &str), Vec<(&str, &str)>>,
     available: &BTreeMap<&str, Vec<&str>>,
     conflict_pkg: &mut Option<String>,
+    missing_pkg: &mut Option<String>,
 ) -> Result<bool, String> {
     let Some(((name, req), rest)) = pending.split_first() else {
         return Ok(true);
     };
     if let Some((ver, _)) = selected.get(name) {
         if ver.satisfies_caret(*req) {
-            return solve_backtrack(rest, selected, edges, available, conflict_pkg);
+            return solve_backtrack(rest, selected, edges, available, conflict_pkg, missing_pkg);
         }
         *conflict_pkg = Some(name.clone());
         return Ok(false);
     }
 
-    let candidates = available
-        .get(name.as_str())
-        .ok_or_else(|| format!("Package '{}' not found in registry", name))?;
+    let Some(candidates) = available.get(name.as_str()) else {
+        *missing_pkg = Some(name.clone());
+        return Ok(false);
+    };
     let mut parsed_candidates: Vec<(SemVer, &str)> = Vec::with_capacity(candidates.len());
     for &cand_str in candidates {
         parsed_candidates.push((SemVer::parse(cand_str)?, cand_str));
@@ -122,7 +134,14 @@ fn solve_backtrack(
             }
         }
         selected.insert(name.clone(), (ver, ver_str.to_string()));
-        if solve_backtrack(&next_pending, selected, edges, available, conflict_pkg)? {
+        if solve_backtrack(
+            &next_pending,
+            selected,
+            edges,
+            available,
+            conflict_pkg,
+            missing_pkg,
+        )? {
             return Ok(true);
         }
         selected.remove(name);

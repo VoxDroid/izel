@@ -306,7 +306,7 @@ pub fn infer_error_code(msg: &str) -> &'static str {
                 return false;
             }
             let rest = &lower[idx + 5..];
-            rest.trim_start().starts_with('(')
+            rest.trim_start_matches([' ', '\t']).starts_with('(')
         })
     };
     let is_field_shape_variant =
@@ -326,13 +326,13 @@ pub fn infer_error_code(msg: &str) -> &'static str {
         .any(|w| has_word(w))
     {
         "E0404"
-    } else if has_word("moved") || lower.contains("use after move") {
+    } else if has_word("moved") || has_phrase("use after move") {
         "E0401"
     } else if has_word("borrow")
         || has_word("borrowed")
         || has_word("borrows")
         || has_word("aliased")
-        || lower.contains("return reference to local")
+        || has_phrase("return reference to local")
     {
         "E0402"
     } else if is_field_shape_variant
@@ -354,8 +354,8 @@ pub fn infer_error_code(msg: &str) -> &'static str {
         "E0307"
     } else if has_word("contract")
         || has_word("contracts")
-        || lower.contains("@requires")
-        || lower.contains("@ensures")
+        || has_phrase("@requires")
+        || has_phrase("@ensures")
     {
         "E0308"
     } else if has_word("witness")
@@ -385,9 +385,9 @@ pub fn infer_error_code(msg: &str) -> &'static str {
         "E0304"
     } else if has_word("duplicate") || has_word("duplicates") {
         "E0202"
-    } else if lower.contains("unterminated string") {
+    } else if has_phrase("unterminated string") {
         "E0001"
-    } else if lower.contains("unexpected token") {
+    } else if has_phrase("unexpected token") {
         "E0101"
     } else {
         "E0301"

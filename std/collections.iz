@@ -336,8 +336,9 @@ forge map_remove_str(m: ptr, key: str) -> bool {
     give map_remove(m, map_hash_str_key(key))
 }
 
-// Grow a heap-allocated Vec to at least `new_cap`, copying existing elements and freeing `v`.
-// Returns the new pointer (or `v` unchanged if already large enough, or `nil` on invalid cap/OOM).
+// Grow a heap-allocated Vec to at least `new_cap`, copying existing elements and freeing `v` on success.
+// Returns the new pointer (or `v` unchanged if already large enough). On invalid cap/OOM, returns `nil`
+// and leaves `v` allocated so the caller retains ownership (unlike `vec_push_grow`, which frees `v` on OOM).
 forge vec_reserve(v: ptr, new_cap: int) -> ptr {
     given v == nil {
         give vec_new(new_cap)
@@ -362,7 +363,7 @@ forge vec_reserve(v: ptr, new_cap: int) -> ptr {
 }
 
 // Push `val` onto a heap-allocated Vec, automatically doubling capacity when full.
-// Always use the returned pointer (`v = vec_push_grow(v, x)`).
+// Always use the returned pointer (`v = vec_push_grow(v, x)`); frees `v` and returns `nil` on OOM.
 forge vec_push_grow(v: ptr, val: int) -> ptr {
     let ~cur = v
     given cur == nil {
@@ -548,7 +549,7 @@ forge strmap_update_existing(m: ptr, key: str, val: int) -> bool {
     let pool_base = 4 + cap * 5
     let h1 = map_hash_str_key(key)
     let klen = coll_str_len(key)
-    let ~idx = (h1 & 2147483647) % cap
+    let ~idx = map_hash_bucket(h1, cap)
     let ~probes = 0
     while probes < cap {
         let base = 4 + idx * 5

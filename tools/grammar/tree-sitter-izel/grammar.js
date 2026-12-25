@@ -211,7 +211,14 @@ module.exports = grammar({
     deref_lhs: ($) =>
       seq(
         "*",
-        choice($.deref_lhs, $.identifier, $.paren_expr, $.field_expr, $.index_expr),
+        choice(
+          $.deref_lhs,
+          $.identifier,
+          $.paren_expr,
+          $.field_expr,
+          $.index_expr,
+          $.call_expr,
+        ),
       ),
 
     assign_stmt: ($) =>

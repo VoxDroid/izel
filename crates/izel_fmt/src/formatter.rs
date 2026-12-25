@@ -30,6 +30,7 @@ struct Formatter<'a> {
     indent_level: usize,
     needs_indent: bool,
     last_token: Option<TokenKind>,
+    last_was_generic_close: bool,
 }
 
 impl<'a> Formatter<'a> {
@@ -40,6 +41,7 @@ impl<'a> Formatter<'a> {
             indent_level: 0,
             needs_indent: true,
             last_token: None,
+            last_was_generic_close: false,
         }
     }
 
@@ -368,16 +370,16 @@ impl<'a> Formatter<'a> {
             || (is_keyword && !is_value_keyword)
             || matches!(token.kind, TokenKind::Comma | TokenKind::Colon);
 
-        let space_after_generic_close =
-            matches!(self.last_token, Some(TokenKind::Gt | TokenKind::Shr))
-                && (matches!(
-                    token.kind,
-                    TokenKind::Ident
-                        | TokenKind::SelfKw
-                        | TokenKind::SelfType
-                        | TokenKind::Ampersand
-                        | TokenKind::Star
-                ) || is_keyword);
+        let space_after_generic_close = self.last_was_generic_close
+            && (matches!(
+                token.kind,
+                TokenKind::Ident
+                    | TokenKind::SelfKw
+                    | TokenKind::SelfType
+                    | TokenKind::Ampersand
+                    | TokenKind::Star
+                    | TokenKind::OpenBracket
+            ) || is_keyword);
 
         if space_before || space_after_generic_close {
             self.push_space();
@@ -390,6 +392,8 @@ impl<'a> Formatter<'a> {
         }
 
         self.last_token = Some(token.kind);
+        self.last_was_generic_close =
+            is_generic_angle && matches!(token.kind, TokenKind::Gt | TokenKind::Shr);
     }
 }
 
@@ -701,5 +705,32 @@ forge second() -> i64 { 2 }
             f.format_token(&tok);
             assert_eq!(f.output, expected);
         }
+    }
+
+    #[test]
+    fn v0730_generic_close_space_before_open_bracket_and_not_after_gt_op() {
+        let src = "impl<T>[x]";
+        let gp = SyntaxNode::new(
+            NodeKind::GenericParams,
+            vec![
+                SyntaxElement::Token(token(TokenKind::Lt, 4, 5)),
+                SyntaxElement::Token(token(TokenKind::Ident, 5, 6)),
+                SyntaxElement::Token(token(TokenKind::Gt, 6, 7)),
+            ],
+        );
+        let mut f = Formatter::new(src);
+        f.format_token(&token(TokenKind::Ident, 0, 4));
+        f.format_node(&gp);
+        f.format_token(&token(TokenKind::OpenBracket, 7, 8));
+        assert_eq!(f.output, "impl<T> [");
+
+        // Non-generic `>` comparison operator must not set last_was_generic_close
+        let cmp_src = "a>b";
+        let mut f2 = Formatter::new(cmp_src);
+        f2.format_token(&token(TokenKind::Ident, 0, 1));
+        f2.format_token(&token(TokenKind::Gt, 1, 2));
+        assert!(!f2.last_was_generic_close);
+        f2.format_token(&token(TokenKind::Ident, 2, 3));
+        assert_eq!(f2.output, "a > b");
     }
 }
