@@ -210,3 +210,21 @@ fn resolve_dependency_graph_reports_invalid_semver_and_missing_package() {
         .expect_err("missing package should fail");
     assert!(err_missing.contains("not found in registry"));
 }
+
+#[test]
+fn v0730_backtracks_past_candidate_depending_on_missing_package() {
+    use izel_pm::resolve::resolve_dependency_graph;
+    use std::collections::BTreeMap;
+    let mut available = BTreeMap::new();
+    available.insert("app", vec!["1.1.0", "1.0.0"]);
+    available.insert("ok_dep", vec!["1.0.0"]);
+
+    let mut edges = BTreeMap::new();
+    edges.insert(("app", "1.1.0"), vec![("ghost_pkg", "^1.0.0")]);
+    edges.insert(("app", "1.0.0"), vec![("ok_dep", "^1.0.0")]);
+
+    let resolved = resolve_dependency_graph(&[("app", "^1.0.0")], &edges, &available)
+        .expect("should backtrack from 1.1.0 to 1.0.0 when ghost_pkg is missing");
+    assert_eq!(resolved.get("app").map(String::as_str), Some("1.0.0"));
+    assert_eq!(resolved.get("ok_dep").map(String::as_str), Some("1.0.0"));
+}

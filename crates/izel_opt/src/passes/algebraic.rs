@@ -103,10 +103,13 @@ impl AlgebraicSimplifyPass {
             {
                 Some(Rvalue::Use(Operand::Constant(Constant::Int(0))))
             }
-            // Strength reduction: x * 2^k -> x << k (safe for signed and unsigned when x matches dst width and k < width)
+            // Strength reduction: x * 2^k -> x << k (safe for signed and unsigned when x and c fit dst width and k < width)
             (BinOp::Mul, x, Operand::Constant(Constant::Int(c)))
             | (BinOp::Mul, Operand::Constant(Constant::Int(c)), x) => {
-                if Self::operand_int_info(x, locals) != Some((width, is_unsigned)) {
+                let c_op = Operand::Constant(Constant::Int(*c));
+                if Self::operand_int_info(x, locals) != Some((width, is_unsigned))
+                    || !matches_dst_width(&c_op)
+                {
                     return None;
                 }
                 Self::power_of_two_shift(*c, width).map(|shift| {
@@ -391,5 +394,23 @@ mod v0291_tests {
         );
         // Zero bit_width guard
         assert!(AlgebraicSimplifyPass::simplify_rvalue(&rv_mul, Some(0), false, &locals).is_none());
+    }
+
+    #[test]
+    fn v0730_mul_strength_reduction_checks_constant_width() {
+        let locals = vec![izel_mir::LocalData {
+            ty: izel_typeck::type_system::Type::Prim(izel_typeck::type_system::PrimType::I64),
+            name: "s".to_string(),
+        }];
+        let rv_overflow = Rvalue::Binary(
+            BinOp::Mul,
+            Operand::Copy(izel_mir::Local(0)),
+            Operand::Constant(Constant::Int(1i128 << 63)),
+        );
+        // 1 << 63 does not fit in signed i64 -> must NOT strength-reduce
+        assert!(
+            AlgebraicSimplifyPass::simplify_rvalue(&rv_overflow, Some(64), false, &locals)
+                .is_none()
+        );
     }
 }

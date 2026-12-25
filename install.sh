@@ -2,7 +2,7 @@
 # Izel Programming Language one-line installer (Linux x86_64/aarch64, macOS aarch64)
 # Usage:
 #   curl -fsSL https://raw.githubusercontent.com/VoxDroid/izel/main/install.sh | bash
-#   curl -fsSL https://raw.githubusercontent.com/VoxDroid/izel/main/install.sh | bash -s -- --version v0.72.0
+#   curl -fsSL https://raw.githubusercontent.com/VoxDroid/izel/main/install.sh | bash -s -- --version v0.73.0
 
 set -euo pipefail
 
@@ -99,7 +99,7 @@ if [[ -z "${INSTALL_DIR//[[:space:]]/}" ]]; then
 fi
 if [[ -n "$VERSION" && "$VERSION" != "latest" ]]; then
     if [[ ! "$VERSION" =~ ^[vV]?[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z-]+(\.[0-9A-Za-z-]+)*)?$ ]]; then
-        echo "[error] Invalid --version value: '${VERSION}'. Expected e.g. v0.72.0 or latest." >&2
+        echo "[error] Invalid --version value: '${VERSION}'. Expected e.g. v0.73.0 or latest." >&2
         exit 2
     fi
     VERSION="v${VERSION#[vV]}"
@@ -209,15 +209,30 @@ for bin_name in izelc izel; do
     fi
 done
 
+INSTALLED_BINS=""
 for bin_name in izelc izel; do
     rm -f "${INSTALL_DIR}/bin/${bin_name}.old"
     if [[ -f "${INSTALL_DIR}/bin/${bin_name}" ]]; then
-        cp -p "${INSTALL_DIR}/bin/${bin_name}" "${INSTALL_DIR}/bin/${bin_name}.old" || true
+        if ! cp -p "${INSTALL_DIR}/bin/${bin_name}" "${INSTALL_DIR}/bin/${bin_name}.old"; then
+            for rb in izelc izel; do
+                if [[ -f "${INSTALL_DIR}/bin/${rb}.old" ]]; then
+                    mv -f "${INSTALL_DIR}/bin/${rb}.old" "${INSTALL_DIR}/bin/${rb}" || true
+                elif [[ " ${INSTALLED_BINS} " == *" ${rb} "* ]]; then
+                    rm -f "${INSTALL_DIR}/bin/${rb}" || true
+                fi
+                rm -f "${INSTALL_DIR}/bin/${rb}.new"
+            done
+            rm -rf "${INSTALL_DIR}/std.new"
+            echo "Error: failed to back up existing binary '${bin_name}'." >&2
+            exit 1
+        fi
     fi
     if ! mv -f "${INSTALL_DIR}/bin/${bin_name}.new" "${INSTALL_DIR}/bin/${bin_name}"; then
         for rb in izelc izel; do
             if [[ -f "${INSTALL_DIR}/bin/${rb}.old" ]]; then
                 mv -f "${INSTALL_DIR}/bin/${rb}.old" "${INSTALL_DIR}/bin/${rb}" || true
+            elif [[ " ${INSTALLED_BINS} " == *" ${rb} "* ]]; then
+                rm -f "${INSTALL_DIR}/bin/${rb}" || true
             fi
             rm -f "${INSTALL_DIR}/bin/${rb}.new"
         done
@@ -225,6 +240,7 @@ for bin_name in izelc izel; do
         echo "Error: failed to atomically install binary '${bin_name}'." >&2
         exit 1
     fi
+    INSTALLED_BINS="${INSTALLED_BINS} ${bin_name}"
 done
 rm -f "${INSTALL_DIR}/bin/izelc.old" "${INSTALL_DIR}/bin/izel.old"
 

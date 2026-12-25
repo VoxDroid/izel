@@ -1248,12 +1248,27 @@ impl<'a> Lowerer<'a> {
                                 let val = text.replace('_', "").parse::<f64>().unwrap_or(0.0);
                                 return ast::Expr::Literal(ast::Literal::Float(val));
                             }
-                            TokenKind::Str { .. }
-                            | TokenKind::InterpolatedStr { .. }
-                            | TokenKind::ByteStr { .. } => {
+                            TokenKind::Str { .. } | TokenKind::InterpolatedStr { .. } => {
                                 let text = &self.source
                                     [token.span.lo.0 as usize..token.span.hi.0 as usize];
                                 return ast::Expr::Literal(ast::Literal::Str(text.to_string()));
+                            }
+                            TokenKind::ByteStr { .. } => {
+                                let text = &self.source
+                                    [token.span.lo.0 as usize..token.span.hi.0 as usize];
+                                let body = if let Some(rest) = text.strip_prefix("br") {
+                                    let hashes = rest.bytes().take_while(|&b| b == b'#').count();
+                                    let after_open = rest
+                                        .get(hashes..)
+                                        .and_then(|s| s.strip_prefix('"'))
+                                        .unwrap_or(rest);
+                                    let close_suffix = format!("\"{}", "#".repeat(hashes));
+                                    after_open.strip_suffix(&close_suffix).unwrap_or(after_open)
+                                } else {
+                                    let after_open = text.strip_prefix("b\"").unwrap_or(text);
+                                    after_open.strip_suffix('"').unwrap_or(after_open)
+                                };
+                                return ast::Expr::Literal(ast::Literal::Str(body.to_string()));
                             }
                             TokenKind::Char { .. } | TokenKind::Byte { .. } => {
                                 let text = &self.source
@@ -7019,5 +7034,42 @@ weave W Extra {}";
             ast::Expr::Cast(inner, ast::Type::Prim(t))
                 if matches!(*inner, ast::Expr::Literal(ast::Literal::Int(42))) && t == "i64"
         ));
+    }
+
+    #[test]
+    fn v0730_byte_str_strips_delimiters() {
+        for (src, expected) in [
+            (r#"forge main() { let a = b"hello"; }"#, "hello"),
+            (r#"forge main() { let a = br"raw\n"; }"#, r#"raw\n"#),
+            (
+                r##"forge main() { let a = br#"hi "there""#; }"##,
+                r#"hi "there""#,
+            ),
+        ] {
+            let mut lexer = izel_lexer::Lexer::new(src, izel_span::SourceId(0));
+            let mut toks = Vec::new();
+            loop {
+                let t = lexer.next_token();
+                let eof = t.kind == TokenKind::Eof;
+                toks.push(t);
+                if eof {
+                    break;
+                }
+            }
+            let cst = izel_parser::Parser::new(toks, src.to_string()).parse_source_file();
+            let m = Lowerer::new(src).lower_module(&cst);
+            let ast::Item::Forge(f) = &m.items[0] else {
+                panic!("expected forge");
+            };
+            let body = f.body.as_ref().expect("body");
+            let ast::Stmt::Let { init, .. } = &body.stmts[0] else {
+                panic!("expected let");
+            };
+            let init = init.as_ref().expect("init");
+            assert!(
+                matches!(init, ast::Expr::Literal(ast::Literal::Str(s)) if s == expected),
+                "for {src}, expected {expected:?}, got {init:?}"
+            );
+        }
     }
 }

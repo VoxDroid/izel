@@ -311,27 +311,35 @@ impl IncrementalCache {
         })
     }
 
-    fn read_regular_nofollow(path: &Path, expected_size: Option<u64>) -> Option<Vec<u8>> {
+    const MAX_META_BYTES: u64 = 64 * 1024;
+
+    fn read_regular_nofollow(
+        path: &Path,
+        expected_size: Option<u64>,
+        max_bytes: Option<u64>,
+    ) -> Option<Vec<u8>> {
         let mut opts = fs::OpenOptions::new();
         opts.read(true);
-        #[cfg(target_os = "linux")]
+        #[cfg(unix)]
         {
             use std::os::unix::fs::OpenOptionsExt;
-            opts.custom_flags(0o400000); // O_NOFOLLOW
-        }
-        #[cfg(target_os = "macos")]
-        {
-            use std::os::unix::fs::OpenOptionsExt;
-            opts.custom_flags(0x0100); // O_NOFOLLOW
+            #[cfg(target_os = "linux")]
+            const FLAGS: i32 = 0o400000 | 0o4000; // O_NOFOLLOW | O_NONBLOCK
+            #[cfg(target_os = "macos")]
+            const FLAGS: i32 = 0x0100 | 0x0004; // O_NOFOLLOW | O_NONBLOCK
+            #[cfg(not(any(target_os = "linux", target_os = "macos")))]
+            const FLAGS: i32 = 0;
+            opts.custom_flags(FLAGS);
         }
         let mut file = opts.open(path).ok()?;
-        Self::read_regular_fd_checked(&mut file, expected_size)
+        Self::read_regular_fd_checked(&mut file, expected_size, max_bytes)
     }
 
     #[cfg_attr(coverage_nightly, coverage(off))]
     fn read_regular_fd_checked(
         file: &mut std::fs::File,
         expected_size: Option<u64>,
+        max_bytes: Option<u64>,
     ) -> Option<Vec<u8>> {
         use std::io::Read;
         let meta = file.metadata().ok()?;
@@ -342,6 +350,19 @@ impl IncrementalCache {
             if meta.len() != sz {
                 return None;
             }
+        }
+        if let Some(limit) = max_bytes {
+            if meta.len() > limit {
+                return None;
+            }
+            let mut bytes = Vec::new();
+            file.take(limit.saturating_add(1))
+                .read_to_end(&mut bytes)
+                .ok()?;
+            if bytes.len() as u64 > limit {
+                return None;
+            }
+            return Some(bytes);
         }
         let mut bytes = Vec::new();
         file.read_to_end(&mut bytes).ok()?;
@@ -354,7 +375,7 @@ impl IncrementalCache {
         let artifact_path = self.artifact_path(fingerprint);
         let meta_path = self.meta_path(fingerprint);
 
-        let meta_bytes = Self::read_regular_nofollow(&meta_path, None)?;
+        let meta_bytes = Self::read_regular_nofollow(&meta_path, None, Some(Self::MAX_META_BYTES))?;
         let meta_text = String::from_utf8(meta_bytes).ok()?;
         let mut expected_fp: Option<&str> = None;
         let mut expected_kind: Option<&str> = None;
@@ -389,7 +410,8 @@ impl IncrementalCache {
         if expected_kind.is_none_or(|k| k.is_empty() || k.chars().any(|c| c.is_control())) {
             return None;
         }
-        let bytes = Self::read_regular_nofollow(&artifact_path, Some(expected_size))?;
+        let bytes =
+            Self::read_regular_nofollow(&artifact_path, Some(expected_size), Some(expected_size))?;
         if Sha256::digest_hex(&bytes) != expected_sha256 {
             return None;
         }
@@ -960,6 +982,21 @@ sha256={}
         std::fs::write(&meta_blank, empty_kind).unwrap();
         assert!(cache.lookup(&fp_blank).is_none());
 
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn v0730_lookup_rejects_oversized_meta() {
+        let dir =
+            std::env::temp_dir().join(format!("izel_cache_oversized_meta_{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let cache = IncrementalCache::new(dir.clone());
+        let fp = "d".repeat(64);
+        cache.store(&fp, "ir", b"ok").unwrap();
+        let meta_path = cache.meta_path(&fp);
+        let huge = "a".repeat((IncrementalCache::MAX_META_BYTES as usize) + 64);
+        std::fs::write(&meta_path, huge).unwrap();
+        assert!(cache.lookup(&fp).is_none());
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

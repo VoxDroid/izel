@@ -54,7 +54,7 @@ STAGE1_BIN="${ROOT_DIR}/target/release/izelc"
 echo "[bootstrap] stage1 binary: ${STAGE1_BIN}"
 echo "[bootstrap] stage2 target source: compiler/izelc.iz"
 
-if [[ -n "${IZEL_CC:-}" && ( -z "${CLANG_BIN}" || ! -x "${CLANG_BIN}" ) ]]; then
+if [[ -n "${IZEL_CC:-}" && ( -z "${CLANG_BIN}" || ! -f "${CLANG_BIN}" || ! -x "${CLANG_BIN}" ) ]]; then
     echo "error: IZEL_CC='${IZEL_CC}' not found or not executable" >&2
     exit 1
 fi
@@ -74,7 +74,7 @@ if [[ "${DRY_RUN}" == true ]]; then
     exit 0
 fi
 
-if [[ -z "${CLANG_BIN}" || ! -x "${CLANG_BIN}" ]]; then
+if [[ -z "${CLANG_BIN}" || ! -f "${CLANG_BIN}" || ! -x "${CLANG_BIN}" ]]; then
     echo "error: clang-17 or clang not found in PATH (set IZEL_CC to override)" >&2
     exit 1
 fi
@@ -105,7 +105,7 @@ if [[ ! -x "${STAGE1_BIN}" ]]; then
 fi
 
 normalize_ws() {
-    tr '\r\n' '  ' < "$1" | sed -E 's/[[:space:]]+/ /g; s/^ //; s/ $//'
+    tr -d '\r' < "$1" | sed -E 's/[[:blank:]]+/ /g; s/^ //; s/ $//'
 }
 
 echo "[bootstrap] running stage1 JIT smoke check"
@@ -113,7 +113,7 @@ echo "[bootstrap] running stage1 JIT smoke check"
     cd "${ROOT_DIR}"
     "${STAGE1_BIN}" sample_applications/001_sieve_of_eratosthenes.iz --run > "${STAGE_DIR}/stage1-smoke.log"
     STAGE1_SMOKE_OUT="$(normalize_ws "${STAGE_DIR}/stage1-smoke.log")"
-    EXPECTED_SMOKE="001: Sieve of Eratosthenes (limit = 10000) primes found: 1229 twin prime pairs: 205 largest prime gap: 36 largest prime <= 10000: 9973"
+    EXPECTED_SMOKE=$'001: Sieve of Eratosthenes (limit = 10000)\nprimes found: 1229\ntwin prime pairs: 205\nlargest prime gap: 36\nlargest prime <= 10000: 9973'
     if [[ "${STAGE1_SMOKE_OUT}" != "${EXPECTED_SMOKE}" ]]; then
         echo "error: stage1 sieve smoke check mismatch: got '${STAGE1_SMOKE_OUT}', expected '${EXPECTED_SMOKE}'" >&2
         exit 1
@@ -156,8 +156,8 @@ IZEL_LOOP_EOF
     "${STAGE_DIR}/stage2_loop_bin" > "${STAGE_DIR}/stage2-loop-run.log"
     LOOP_OUT="$(normalize_ws "${STAGE_DIR}/stage2-loop-run.log")"
     echo "[bootstrap] stage2 loop/branch native output: ${LOOP_OUT}"
-    if [[ "${LOOP_OUT}" != "5050 2550" ]]; then
-        echo "error: stage2 loop/branch output mismatch: got '${LOOP_OUT}', expected '5050 2550'" >&2
+    if [[ "${LOOP_OUT}" != $'5050\n2550' ]]; then
+        echo "error: stage2 loop/branch output mismatch: got '${LOOP_OUT}', expected $'5050\n2550'" >&2
         exit 1
     fi
 
@@ -190,8 +190,8 @@ IZEL_REC_EOF
     "${STAGE_DIR}/stage2_rec_bin" > "${STAGE_DIR}/stage2-rec-run.log"
     REC_OUT="$(normalize_ws "${STAGE_DIR}/stage2-rec-run.log")"
     echo "[bootstrap] stage2 multi-func recursion output: ${REC_OUT}"
-    if [[ "${REC_OUT}" != "832040 21 42" ]]; then
-        echo "error: stage2 multi-func recursion output mismatch: got '${REC_OUT}', expected '832040 21 42'" >&2
+    if [[ "${REC_OUT}" != $'832040\n21\n42' ]]; then
+        echo "error: stage2 multi-func recursion output mismatch: got '${REC_OUT}', expected $'832040\n21\n42'" >&2
         exit 1
     fi
 )
@@ -235,8 +235,8 @@ IZEL_F64_MAIN_EOF
     "${STAGE_DIR}/stage3_f64_bin" > "${STAGE_DIR}/stage3-f64-run.log"
     F64_OUT="$(normalize_ws "${STAGE_DIR}/stage3-f64-run.log")"
     echo "[bootstrap] stage3 multi-file f64 output: ${F64_OUT}"
-    if [[ "${F64_OUT}" != "Stage-3 multi-file f64: 5.000000 0.141593" ]]; then
-        echo "error: stage3 multi-file f64 output mismatch: got '${F64_OUT}', expected 'Stage-3 multi-file f64: 5.000000 0.141593'" >&2
+    if [[ "${F64_OUT}" != $'Stage-3 multi-file f64:\n5.000000\n0.141593' ]]; then
+        echo "error: stage3 multi-file f64 output mismatch: got '${F64_OUT}', expected $'Stage-3 multi-file f64:\n5.000000\n0.141593'" >&2
         exit 1
     fi
 )
@@ -286,8 +286,8 @@ IZEL_BIT_MAIN_EOF
     "${STAGE_DIR}/stage3_bit_bin" > "${STAGE_DIR}/stage3-bit-run.log"
     BIT_OUT="$(normalize_ws "${STAGE_DIR}/stage3-bit-run.log")"
     echo "[bootstrap] stage3 bitwise+break/continue+-m/-o output: ${BIT_OUT}"
-    if [[ "${BIT_OUT}" != "25 1393863755" ]]; then
-        echo "error: stage3 bitwise output mismatch: got '${BIT_OUT}', expected '25 1393863755'" >&2
+    if [[ "${BIT_OUT}" != $'25\n1393863755' ]]; then
+        echo "error: stage3 bitwise output mismatch: got '${BIT_OUT}', expected $'25\n1393863755'" >&2
         exit 1
     fi
 )
@@ -324,8 +324,8 @@ IZEL_SHAPE_EOF
     "${STAGE_DIR}/stage3_shapes_bin" > "${STAGE_DIR}/stage3-shapes-run.log"
     SHAPES_OUT="$(normalize_ws "${STAGE_DIR}/stage3-shapes-run.log")"
     echo "[bootstrap] stage3 nested shapes output: ${SHAPES_OUT}"
-    if [[ "${SHAPES_OUT}" != "22 48 1056" ]]; then
-        echo "error: stage3 nested shapes output mismatch: got '${SHAPES_OUT}', expected '22 48 1056'" >&2
+    if [[ "${SHAPES_OUT}" != $'22\n48\n1056' ]]; then
+        echo "error: stage3 nested shapes output mismatch: got '${SHAPES_OUT}', expected $'22\n48\n1056'" >&2
         exit 1
     fi
 )
@@ -367,8 +367,8 @@ IZEL_ARR_EOF
     "${STAGE_DIR}/stage3_arrays_bin" > "${STAGE_DIR}/stage3-arrays-run.log"
     ARR_OUT="$(normalize_ws "${STAGE_DIR}/stage3-arrays-run.log")"
     echo "[bootstrap] stage3 arrays+short-circuit output: ${ARR_OUT}"
-    if [[ "${ARR_OUT}" != "103 42 1" ]]; then
-        echo "error: stage3 arrays output mismatch: got '${ARR_OUT}', expected '103 42 1'" >&2
+    if [[ "${ARR_OUT}" != $'103\n42\n1' ]]; then
+        echo "error: stage3 arrays output mismatch: got '${ARR_OUT}', expected $'103\n42\n1'" >&2
         exit 1
     fi
 )
