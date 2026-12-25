@@ -1594,7 +1594,7 @@ impl<'ctx, 'a> MirCodegen<'ctx, 'a> {
         match rv {
             Rvalue::Use(op) => Self::is_unsigned_operand(op, body),
             Rvalue::Binary(_, l, r) => {
-                Self::is_unsigned_operand(l, body) || Self::is_unsigned_operand(r, body)
+                Self::is_unsigned_operand(l, body) && Self::is_unsigned_operand(r, body)
             }
             Rvalue::Unary(_, op) => Self::is_unsigned_operand(op, body),
             Rvalue::Ref(_, _) => false,
@@ -2653,7 +2653,7 @@ impl<'ctx, 'a> MirCodegen<'ctx, 'a> {
                     .expect("LLVM IR builder")
             };
         }
-        let is_unsigned = lhs_unsigned || rhs_unsigned;
+        let is_unsigned = lhs_unsigned && rhs_unsigned;
         match op {
             BinOp::Add => Ok(self
                 .builder
@@ -14830,11 +14830,19 @@ mod tests {
         });
         body.entry = bb0;
 
-        // Exercise is_unsigned_rvalue with signed lhs + unsigned rhs
-        assert!(MirCodegen::is_unsigned_rvalue(
+        // Exercise is_unsigned_rvalue: mixed signed/unsigned is NOT unsigned; both unsigned IS
+        assert!(!MirCodegen::is_unsigned_rvalue(
             &izel_mir::Rvalue::Binary(
                 izel_mir::BinOp::Add,
                 izel_mir::Operand::Copy(l_i32),
+                izel_mir::Operand::Copy(l_u32),
+            ),
+            &body
+        ));
+        assert!(MirCodegen::is_unsigned_rvalue(
+            &izel_mir::Rvalue::Binary(
+                izel_mir::BinOp::Add,
+                izel_mir::Operand::Copy(l_u32),
                 izel_mir::Operand::Copy(l_u32),
             ),
             &body

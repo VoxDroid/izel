@@ -1261,24 +1261,27 @@ impl TypeChecker {
                                 );
                             }
                         }
+                        let had_prev_env = prev_env.is_some();
                         if let Some(prev) = prev_env {
                             self.define_scheme(fname.clone(), prev);
-                            match prev_overloads {
-                                Some(ov) => {
-                                    self.overload_env.insert(fname.clone(), ov);
-                                }
-                                None => {
-                                    self.overload_env.remove(&fname);
-                                }
+                        }
+                        match prev_overloads {
+                            Some(ov) => {
+                                self.overload_env.insert(fname.clone(), ov);
                             }
-                            match prev_boundary {
-                                Some(b) => {
-                                    self.effect_boundaries.insert(fname, b);
-                                }
-                                None => {
-                                    self.effect_boundaries.remove(&fname);
-                                }
+                            None if had_prev_env => {
+                                self.overload_env.remove(&fname);
                             }
+                            None => {}
+                        }
+                        match prev_boundary {
+                            Some(b) => {
+                                self.effect_boundaries.insert(fname, b);
+                            }
+                            None if had_prev_env => {
+                                self.effect_boundaries.remove(&fname);
+                            }
+                            None => {}
                         }
                     }
                 }
@@ -10737,5 +10740,41 @@ forge ov(x: bool) -> bool { give x }
         });
         tc2.collect_item_signature(&solo_draw);
         assert!(tc2.overload_env.contains_key("solo::ov"));
+    }
+
+    #[test]
+    fn v0740_draw_restores_overloads_and_boundary_when_prev_env_is_none() {
+        let parse = |src: &str| {
+            let tokens = tokenize(src);
+            let mut parser = izel_parser::Parser::new(tokens, src.to_string());
+            let cst = parser.parse_source_file();
+            izel_ast_lower::Lowerer::new(src).lower_module(&cst)
+        };
+        let mod_src = r#"
+#[effect_boundary(io)]
+forge ov(x: i32) -> i32 { give x }
+"#;
+        let mod_ast = parse(mod_src);
+        let caller_ast = parse("forge ov(x: bool) -> bool { give x }");
+        let mut tc = TypeChecker::new();
+        tc.ast_modules.insert("solo".to_string(), mod_ast);
+        for item in &caller_ast.items {
+            tc.collect_item_signature(item);
+        }
+        // Remove `ov` from `tc.env` so `prev_env` is None while `prev_overloads` and `prev_boundary` are Some.
+        tc.env.last_mut().unwrap().remove("ov");
+        let saved_ty = tc.overload_env.get("ov").unwrap()[0].ty.clone();
+        tc.effect_boundaries
+            .insert("ov".to_string(), vec![Effect::Net]);
+        let solo_draw = ast::Item::Draw(ast::Draw {
+            path: vec!["solo".to_string()],
+            is_wildcard: false,
+            span: Span::dummy(),
+        });
+        tc.collect_item_signature(&solo_draw);
+        assert!(tc.overload_env.contains_key("solo::ov"));
+        assert_eq!(tc.overload_env.get("ov").map(|v| v.len()), Some(1));
+        assert_eq!(tc.overload_env.get("ov").unwrap()[0].ty, saved_ty);
+        assert_eq!(tc.effect_boundaries.get("ov"), Some(&vec![Effect::Net]));
     }
 }

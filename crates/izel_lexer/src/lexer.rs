@@ -365,19 +365,23 @@ impl<'a> Lexer<'a> {
 
     fn lex_string(&mut self) -> TokenKind {
         let mut terminated = false;
+        let mut valid_escapes = true;
         while let Some(c) = self.cursor.bump() {
             if c == '"' {
                 terminated = true;
                 break;
             }
-            if c == '\\' {
-                crate::string_reader::eat_escape(&mut self.cursor);
+            if c == '\\' && !crate::string_reader::eat_escape(&mut self.cursor) {
+                valid_escapes = false;
             }
         }
-        TokenKind::Str { terminated }
+        TokenKind::Str {
+            terminated: terminated && valid_escapes,
+        }
     }
     fn lex_interpolated_string(&mut self) -> TokenKind {
         let mut terminated = false;
+        let mut valid_escapes = true;
         let mut brace_depth: usize = 0;
         let mut prev_ident_char = false;
         let mut prev_was_b = false;
@@ -425,7 +429,9 @@ impl<'a> Lexer<'a> {
                 prev_ident_char = false;
                 prev_was_b = false;
             } else if brace_depth == 0 && c == '\\' {
-                crate::string_reader::eat_escape(&mut self.cursor);
+                if !crate::string_reader::eat_escape(&mut self.cursor) {
+                    valid_escapes = false;
+                }
                 prev_ident_char = false;
                 prev_was_b = false;
             } else {
@@ -433,21 +439,26 @@ impl<'a> Lexer<'a> {
                 prev_ident_char = c.is_alphanumeric() || c == '_';
             }
         }
-        TokenKind::InterpolatedStr { terminated }
+        TokenKind::InterpolatedStr {
+            terminated: terminated && valid_escapes,
+        }
     }
 
     fn lex_byte_string(&mut self) -> TokenKind {
         let mut terminated = false;
+        let mut valid_escapes = true;
         while let Some(c) = self.cursor.bump() {
             if c == '"' {
                 terminated = true;
                 break;
             }
-            if c == '\\' {
-                crate::string_reader::eat_escape(&mut self.cursor);
+            if c == '\\' && !crate::string_reader::eat_escape(&mut self.cursor) {
+                valid_escapes = false;
             }
         }
-        TokenKind::ByteStr { terminated }
+        TokenKind::ByteStr {
+            terminated: terminated && valid_escapes,
+        }
     }
 
     fn lex_char(&mut self) -> TokenKind {
@@ -457,12 +468,14 @@ impl<'a> Lexer<'a> {
             return TokenKind::Char { terminated: false };
         }
         if let Some(c) = self.cursor.bump() {
-            if c == '\\' {
-                crate::string_reader::eat_escape(&mut self.cursor);
-            }
+            let valid_escape = if c == '\\' {
+                crate::string_reader::eat_escape(&mut self.cursor)
+            } else {
+                true
+            };
             if self.cursor.first() == '\'' {
                 self.cursor.bump();
-                terminated = true;
+                terminated = valid_escape;
             }
         }
         TokenKind::Char { terminated }
@@ -475,12 +488,14 @@ impl<'a> Lexer<'a> {
             return TokenKind::Byte { terminated: false };
         }
         if let Some(c) = self.cursor.bump() {
-            if c == '\\' {
-                crate::string_reader::eat_escape(&mut self.cursor);
-            }
+            let valid_escape = if c == '\\' {
+                crate::string_reader::eat_escape(&mut self.cursor)
+            } else {
+                true
+            };
             if self.cursor.first() == '\'' {
                 self.cursor.bump();
-                terminated = true;
+                terminated = valid_escape;
             }
         }
         TokenKind::Byte { terminated }

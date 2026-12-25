@@ -308,7 +308,7 @@ module.exports = grammar({
     index_expr: ($) => prec.left(16, seq($.expr, "[", $.expr, "]")),
 
     call_expr: ($) =>
-      prec.left(17, seq(choice($.field_expr, $.index_expr, $.paren_expr, $.path), "(", optional(commaSep1($.expr)), ")")),
+      prec.left(17, seq(choice($.call_expr, $.field_expr, $.index_expr, $.paren_expr, $.path), "(", optional(commaSep1($.expr)), ")")),
 
     paren_expr: ($) => seq("(", $.expr, ")"),
 
@@ -338,7 +338,14 @@ module.exports = grammar({
         ),
       ),
 
-    string: (_$) => /"([^"\\]|\\.)*"/,
+    string: (_$) =>
+      token(
+        choice(
+          /b?r#"[\s\S]*?"#/,
+          /b?r"[^"]*"/,
+          /b?"([^"\\]|\\.)*"/,
+        ),
+      ),
 
     bool: (_$) => choice("true", "false"),
 

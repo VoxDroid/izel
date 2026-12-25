@@ -1,7 +1,7 @@
 use crate::cursor::Cursor;
 
 /// Consumes an escape sequence from the cursor and returns `true` when the escape is
-/// syntactically valid, or `false` when it is unknown or truncated.
+/// syntactically valid, or `false` when it is unknown, truncated, or an invalid Unicode scalar.
 /// Assumes the leading backslash has already been consumed.
 pub fn eat_escape(cursor: &mut Cursor<'_>) -> bool {
     match cursor.bump() {
@@ -9,15 +9,23 @@ pub fn eat_escape(cursor: &mut Cursor<'_>) -> bool {
         Some('u') if cursor.first() == '{' => {
             cursor.bump();
             let mut hex_digits = 0usize;
+            let mut value: u32 = 0;
+            let mut valid = cursor.first().is_ascii_hexdigit();
             while cursor.first().is_ascii_hexdigit() || cursor.first() == '_' {
-                if cursor.first().is_ascii_hexdigit() {
+                let ch = cursor.first();
+                if let Some(d) = ch.to_digit(16) {
                     hex_digits += 1;
+                    if hex_digits <= 6 {
+                        value = (value << 4) | d;
+                    } else {
+                        valid = false;
+                    }
                 }
                 cursor.bump();
             }
             if cursor.first() == '}' {
                 cursor.bump();
-                hex_digits > 0
+                valid && char::from_u32(value).is_some()
             } else {
                 false
             }

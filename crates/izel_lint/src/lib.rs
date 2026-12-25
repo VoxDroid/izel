@@ -1196,7 +1196,14 @@ impl OverSpecifiedEffectLint {
                 | "assert"
                 | "unwrap"
                 | "expect"
+                | "alloc"
+                | "malloc"
+                | "free"
         ) || call.starts_with("io_")
+            || call.starts_with("vec_")
+            || call.starts_with("map_")
+            || call.starts_with("str_")
+            || call.starts_with("box_")
             || call.starts_with("fs_")
             || call.starts_with("net_")
             || call.starts_with("tcp_")
@@ -1217,6 +1224,13 @@ impl Lint<ast::Module> for OverSpecifiedEffectLint {
     }
 
     fn check(&self, module: &ast::Module, context: &mut LintContext) {
+        let mut local_forge_effects: std::collections::HashMap<&str, &[String]> =
+            std::collections::HashMap::new();
+        for item in &module.items {
+            if let ast::Item::Forge(f) = item {
+                local_forge_effects.insert(f.name.as_str(), f.effects.as_slice());
+            }
+        }
         visit_items(&module.items, &mut |item| {
             let ast::Item::Forge(f) = item else {
                 return;
@@ -1233,10 +1247,12 @@ impl Lint<ast::Module> for OverSpecifiedEffectLint {
             let mut has_raw = false;
             collect_block_calls(body, &mut calls, &mut has_zone, &mut has_raw);
 
-            // If the body calls an arbitrary user function we cannot statically prove its effects
-            // without interprocedural analysis — unless the body makes NO calls at all or only
-            // calls known stdlib effect primitives that do not match the declared effect.
-            let has_opaque_call = calls.iter().any(|c| !Self::is_known_builtin_effect_call(c));
+            // Calls to known builtins or module-local forges have known effects;
+            // only external/unresolved calls remain opaque.
+            let has_opaque_call = calls.iter().any(|c| {
+                !Self::is_known_builtin_effect_call(c)
+                    && !local_forge_effects.contains_key(c.as_str())
+            });
 
             for effect in &f.effects {
                 let eff = effect.to_ascii_lowercase();
@@ -1246,7 +1262,12 @@ impl Lint<ast::Module> for OverSpecifiedEffectLint {
                 if eff == "unsafe" && has_raw {
                     continue;
                 }
-                let matched_call = calls.iter().any(|c| Self::call_matches_effect(c, &eff));
+                let matched_call = calls.iter().any(|c| {
+                    Self::call_matches_effect(c, &eff)
+                        || local_forge_effects
+                            .get(c.as_str())
+                            .is_some_and(|effs| effs.iter().any(|e| e.eq_ignore_ascii_case(&eff)))
+                });
                 if !matched_call && (calls.is_empty() || !has_opaque_call) {
                     context.report(
                         izel_diagnostics::warning_with_code(
@@ -2668,5 +2689,39 @@ forge main() {
         super::collect_expr_idents(&expr, &mut out);
         assert!(out.contains("val"));
         assert!(out.contains("ImportedAlias"));
+    }
+
+    #[test]
+    fn v0740_over_specified_effect_tracks_alloc_and_local_forges() {
+        let src = r#"
+forge helper() -> i64 { give 1; }
+forge log_helper() -> i64 ! io { println("hi"); give 1; }
+forge bad_alloc() -> i64 ! io { vec_push(1); box_new(1); give helper(); }
+forge good_local() -> i64 ! io { give log_helper(); }
+"#;
+        let mut lexer = izel_lexer::Lexer::new(src, izel_span::SourceId(0));
+        let mut tokens = Vec::new();
+        loop {
+            let tok = lexer.next_token();
+            let eof = tok.kind == izel_lexer::TokenKind::Eof;
+            tokens.push(tok);
+            if eof {
+                break;
+            }
+        }
+        let mut parser = izel_parser::Parser::new(tokens, src.to_string());
+        let cst = parser.parse_source_file();
+        let module = izel_ast_lower::Lowerer::new(src).lower_module(&cst);
+        let mut ctx = LintContext::new();
+        OverSpecifiedEffectLint.check(&module, &mut ctx);
+        let warns: Vec<_> = ctx.diagnostics.iter().map(|d| d.message.as_str()).collect();
+        assert!(
+            warns.iter().any(|m| m.contains("bad_alloc")),
+            "got: {warns:?}"
+        );
+        assert!(
+            !warns.iter().any(|m| m.contains("good_local")),
+            "got: {warns:?}"
+        );
     }
 }

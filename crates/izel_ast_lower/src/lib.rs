@@ -1273,12 +1273,11 @@ impl<'a> Lowerer<'a> {
                             TokenKind::Char { .. } | TokenKind::Byte { .. } => {
                                 let text = &self.source
                                     [token.span.lo.0 as usize..token.span.hi.0 as usize];
-                                let inner = text
+                                let after_open = text
                                     .strip_prefix("b'")
                                     .or_else(|| text.strip_prefix('\''))
-                                    .unwrap_or(text)
-                                    .strip_suffix('\'')
                                     .unwrap_or(text);
+                                let inner = after_open.strip_suffix('\'').unwrap_or(after_open);
                                 let ch_val = match inner {
                                     "\\n" => '\n' as i128,
                                     "\\r" => '\r' as i128,
@@ -1287,6 +1286,19 @@ impl<'a> Lowerer<'a> {
                                     "\\\\" => '\\' as i128,
                                     "\\'" => '\'' as i128,
                                     "\\\"" => '"' as i128,
+                                    _ if inner.starts_with("\\x") => {
+                                        u8::from_str_radix(&inner[2..], 16)
+                                            .map(i128::from)
+                                            .unwrap_or(0)
+                                    }
+                                    _ if inner.starts_with("\\u{") && inner.ends_with('}') => {
+                                        let hex = inner[3..inner.len() - 1].replace('_', "");
+                                        u32::from_str_radix(&hex, 16)
+                                            .ok()
+                                            .and_then(char::from_u32)
+                                            .map(|c| c as i128)
+                                            .unwrap_or(0)
+                                    }
                                     _ => inner.chars().next().map(|c| c as i128).unwrap_or(0),
                                 };
                                 return ast::Expr::Literal(ast::Literal::Int(ch_val));
@@ -7071,5 +7083,29 @@ weave W Extra {}";
                 "for {src}, expected {expected:?}, got {init:?}"
             );
         }
+    }
+
+    #[test]
+    fn v0740_char_and_byte_escape_and_unterminated() {
+        let lower_expr = |src: &str| {
+            let mut lexer = izel_lexer::Lexer::new(src, izel_span::SourceId(0));
+            let mut tokens = Vec::new();
+            loop {
+                let tok = lexer.next_token();
+                let eof = tok.kind == izel_lexer::TokenKind::Eof;
+                tokens.push(tok);
+                if eof {
+                    break;
+                }
+            }
+            let mut parser = izel_parser::Parser::new(tokens, src.to_string());
+            let cst = parser.parse_source_file();
+            Lowerer::new(src).lower_module(&cst)
+        };
+        let m1 =
+            lower_expr("forge main() { let a = '\\x41'; let b = '\\u{42}'; let c = b'\\x43'; }");
+        assert_eq!(m1.items.len(), 1);
+        let m2 = lower_expr("forge main() { let a = 'x; let b = b'y; let d = '\\u{42'; }");
+        assert_eq!(m2.items.len(), 1);
     }
 }

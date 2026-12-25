@@ -216,6 +216,8 @@ impl<'a> Formatter<'a> {
                         .unwrap_or("");
                     self.push_str(text);
                     self.push_newline();
+                    self.last_token = None;
+                    self.last_was_generic_close = false;
                     return;
                 }
                 self.format_token(t);
@@ -378,7 +380,6 @@ impl<'a> Formatter<'a> {
                     | TokenKind::SelfType
                     | TokenKind::Ampersand
                     | TokenKind::Star
-                    | TokenKind::OpenBracket
             ) || is_keyword);
 
         if space_before || space_after_generic_close {
@@ -722,7 +723,16 @@ forge second() -> i64 { 2 }
         f.format_token(&token(TokenKind::Ident, 0, 4));
         f.format_node(&gp);
         f.format_token(&token(TokenKind::OpenBracket, 7, 8));
-        assert_eq!(f.output, "impl<T> [");
+        assert_eq!(f.output, "impl<T>[");
+
+        // Comment after generic close resets last_was_generic_close
+        let cmt_src = "impl<T>// c\nx";
+        let mut fc = Formatter::new(cmt_src);
+        fc.format_token(&token(TokenKind::Ident, 0, 4));
+        fc.format_node(&gp);
+        fc.format_element(&SyntaxElement::Token(token(TokenKind::Comment, 7, 11)));
+        assert!(!fc.last_was_generic_close);
+        assert!(fc.last_token.is_none());
 
         // Non-generic `>` comparison operator must not set last_was_generic_close
         let cmp_src = "a>b";

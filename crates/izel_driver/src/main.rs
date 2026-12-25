@@ -486,30 +486,37 @@ fn main() -> Result<()> {
     typeck.span_to_def = resolver.def_ids.clone();
 
     // Memoize all loaded modules keyed by canonical path so same-basename modules stay distinct
+    let mut memoized_asts_by_source: std::collections::HashMap<String, izel_parser::ast::Module> =
+        std::collections::HashMap::new();
     let loaded_csts_by_path_tc = resolver
         .loaded_csts_by_path
         .read()
         .unwrap_or_else(std::sync::PoisonError::into_inner);
     for (mod_path, (mod_cst, mod_source)) in loaded_csts_by_path_tc.iter() {
         let mod_key = mod_path.display().to_string();
-        let _ = query_db
+        let mod_ast = query_db
             .execute(&format!("ast_mod_path:{mod_key}"), |_| {
                 let mod_ast_lowerer = izel_ast_lower::Lowerer::new(mod_source);
                 Ok(mod_ast_lowerer.lower_module(mod_cst))
             })
             .expect("acyclic module ast query");
+        memoized_asts_by_source.insert(mod_source.clone(), (*mod_ast).clone());
     }
     drop(loaded_csts_by_path_tc);
 
-    // Collect all loaded modules as ASTs for type checking
+    // Collect all loaded modules as ASTs for type checking, reusing memoized ASTs without double-lowering
     let mut ast_modules = std::collections::HashMap::new();
     let loaded_csts = resolver
         .loaded_csts
         .read()
         .unwrap_or_else(std::sync::PoisonError::into_inner);
     for (name, (mod_cst, mod_source)) in loaded_csts.iter() {
-        let mod_ast_lowerer = izel_ast_lower::Lowerer::new(mod_source);
-        ast_modules.insert(name.clone(), mod_ast_lowerer.lower_module(mod_cst));
+        let _ = mod_cst;
+        let mod_ast = memoized_asts_by_source
+            .get(mod_source)
+            .expect("loaded module memoized")
+            .clone();
+        ast_modules.insert(name.clone(), mod_ast);
     }
 
     // Drop the lock before calling typecheck, as it might draw more modules (though not currently)
