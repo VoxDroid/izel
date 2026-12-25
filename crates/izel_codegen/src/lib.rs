@@ -12361,10 +12361,7 @@ mod tests {
             codegen.get_izel_env_temp_dir(),
             codegen.get_izel_env_temp_dir()
         );
-        codegen
-            .module
-            .verify()
-            .map_err(|e| anyhow!("LLVM module verify failed: {}", e.to_string()))?;
+        codegen.module.verify().expect("LLVM module verify failed");
         Ok(())
     }
 
@@ -12466,10 +12463,7 @@ mod tests {
         assert_eq!(izel_rand_seed(0), 0);
         assert_ne!(izel_rand_next(), 0);
 
-        codegen
-            .module
-            .verify()
-            .map_err(|e| anyhow!("LLVM module verify failed: {}", e.to_string()))?;
+        codegen.module.verify().expect("LLVM module verify failed");
         Ok(())
     }
 
