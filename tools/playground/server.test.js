@@ -1,0 +1,116 @@
+const assert = require("assert");
+const http = require("http");
+const {
+  server,
+  isAllowedLocalHost,
+  isAllowedLocalOrigin,
+  isJsonContentType,
+  safeResolveStaticPath,
+} = require("./server");
+
+function request(port, method, reqPath, headers = {}, body = null) {
+  return new Promise((resolve, reject) => {
+    const req = http.request(
+      { host: "127.0.0.1", port, method, path: reqPath, headers },
+      (res) => {
+        let data = "";
+        res.on("data", (c) => (data += c));
+        res.on("end", () => resolve({ status: res.statusCode, headers: res.headers, body: data }));
+      }
+    );
+    req.on("error", reject);
+    if (body !== null) req.write(body);
+    req.end();
+  });
+}
+
+async function run() {
+  assert.strictEqual(isJsonContentType("application/json"), true);
+  assert.strictEqual(isJsonContentType("application/json; charset=utf-8"), true);
+  assert.strictEqual(isJsonContentType("application/json-evil"), false);
+  assert.strictEqual(isJsonContentType("text/plain"), false);
+
+  assert.strictEqual(isAllowedLocalHost("127.0.0.1:4173"), true);
+  assert.strictEqual(isAllowedLocalHost("localhost:4173"), true);
+  assert.strictEqual(isAllowedLocalHost("[::1]:4173"), true);
+  assert.strictEqual(isAllowedLocalHost("evil.example:4173"), false);
+  assert.strictEqual(isAllowedLocalHost(""), false);
+
+  assert.strictEqual(isAllowedLocalOrigin(undefined), true);
+  assert.strictEqual(isAllowedLocalOrigin("http://127.0.0.1:4173"), true);
+  assert.strictEqual(isAllowedLocalOrigin("https://evil.example"), false);
+
+  assert.ok(safeResolveStaticPath("/"), "root should resolve to index.html");
+  assert.ok(safeResolveStaticPath("/main.js"), "main.js should be allowed");
+  assert.strictEqual(safeResolveStaticPath("/server.js"), null, "server.js must not be exposed");
+  assert.strictEqual(safeResolveStaticPath("/package.json"), null, "package.json must not be exposed");
+  assert.strictEqual(safeResolveStaticPath("/wasm/Cargo.toml"), null, "wasm/Cargo.toml must not be exposed");
+  assert.strictEqual(safeResolveStaticPath("/../README.md"), null, "parent traversal must be blocked");
+
+  await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
+  const port = server.address().port;
+  try {
+    const okIndex = await request(port, "GET", "/");
+    assert.strictEqual(okIndex.status, 200);
+
+    const blockedServerJs = await request(port, "GET", "/server.js");
+    assert.strictEqual(blockedServerJs.status, 404);
+
+    const badOrigin = await request(
+      port,
+      "POST",
+      "/api/run",
+      {
+        Host: `127.0.0.1:${port}`,
+        Origin: "https://attacker.example",
+        "Content-Type": "application/json",
+      },
+      JSON.stringify({ source: "forge main() {}" })
+    );
+    assert.strictEqual(badOrigin.status, 403);
+
+    const badHost = await request(
+      port,
+      "POST",
+      "/api/run",
+      {
+        Host: "rebind.example",
+        "Content-Type": "application/json",
+      },
+      JSON.stringify({ source: "forge main() {}" })
+    );
+    assert.strictEqual(badHost.status, 403);
+
+    const badContentType = await request(
+      port,
+      "POST",
+      "/api/run",
+      {
+        Host: `127.0.0.1:${port}`,
+        "Content-Type": "application/json-evil",
+      },
+      JSON.stringify({ source: "forge main() {}" })
+    );
+    assert.strictEqual(badContentType.status, 415);
+
+    const badJson = await request(
+      port,
+      "POST",
+      "/api/run",
+      {
+        Host: `127.0.0.1:${port}`,
+        "Content-Type": "application/json; charset=utf-8",
+      },
+      "{not-json"
+    );
+    assert.strictEqual(badJson.status, 400);
+  } finally {
+    await new Promise((resolve) => server.close(resolve));
+  }
+  console.log("playground server tests passed");
+}
+
+run().catch((err) => {
+  console.error(err);
+  process.exit(1);
+});

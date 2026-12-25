@@ -51,6 +51,9 @@ jobs:
       - name: VS Code extension tests
         run: node tools/grammar/vscode-izel/test/extension.test.js
 
+      - name: Playground server tests
+        run: node tools/playground/server.test.js
+
   coverage:
     runs-on: ubuntu-latest
     timeout-minutes: 20
@@ -93,7 +96,8 @@ jobs:
           set -euo pipefail
           WORK="$(mktemp -d)"
           trap 'rm -rf "${WORK}"' EXIT
-          git clone --depth 1 --branch gh-pages "https://x-access-token:${GITHUB_TOKEN}@github.com/${GITHUB_REPOSITORY}.git" "${WORK}"
+          AUTH_HEADER="AUTHORIZATION: basic $(printf 'x-access-token:%s' "${GITHUB_TOKEN}" | base64 -w0)"
+          git -c "http.https://github.com/.extraheader=${AUTH_HEADER}" clone --depth 1 --branch gh-pages "https://github.com/${GITHUB_REPOSITORY}.git" "${WORK}"
           mkdir -p "${WORK}/badges"
           cp target/coverage/coverage-badge.json "${WORK}/badges/coverage.json"
           cd "${WORK}"
@@ -102,7 +106,7 @@ jobs:
           if ! git diff --quiet -- badges/coverage.json || [ -n "$(git status --porcelain -- badges/coverage.json)" ]; then
             git add badges/coverage.json
             git commit -m "chore(badges): update coverage badge from main CI"
-            git push origin gh-pages
+            git -c "http.https://github.com/.extraheader=${AUTH_HEADER}" push origin gh-pages
           fi
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}

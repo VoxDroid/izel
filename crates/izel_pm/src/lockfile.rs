@@ -95,6 +95,15 @@ pub fn compute_git_sha256_with_dir(
     Ok(format!("sha256:{}", hasher.finalize_hex()))
 }
 
+fn is_valid_git_ref_label(version: &str) -> bool {
+    !version.is_empty()
+        && !version.contains("..")
+        && !version.contains('\\')
+        && !version.contains('\0')
+        && !version.starts_with('/')
+        && !version.ends_with('/')
+}
+
 pub fn resolve_cached_git_dir(
     cache_dir: Option<&Path>,
     name: &str,
@@ -102,7 +111,7 @@ pub fn resolve_cached_git_dir(
     version: &str,
 ) -> Option<PathBuf> {
     let dir = cache_dir?;
-    if crate::resolve::is_bad_pkg_segment(name) || crate::resolve::is_bad_pkg_segment(version) {
+    if crate::resolve::is_bad_pkg_segment(name) || !is_valid_git_ref_label(version) {
         return None;
     }
     if !fs::symlink_metadata(dir).is_ok_and(|m| m.is_dir())
@@ -113,6 +122,9 @@ pub fn resolve_cached_git_dir(
     let canonical = crate::resolve::git_cache_dir_for_source(dir, name, source);
     if fs::symlink_metadata(&canonical).is_ok_and(|m| m.is_dir()) {
         return Some(canonical);
+    }
+    if crate::resolve::is_bad_pkg_segment(version) {
+        return None;
     }
     let safe_ver = version.replace([':', '='], "-");
     let legacy = dir.join("git").join(format!("{}-{}", name, safe_ver));
@@ -2069,5 +2081,35 @@ version = "1.0.0"
             err.contains("missing top-level 'version'"),
             "unexpected: {err}"
         );
+    }
+    #[test]
+    fn test_v0790_resolve_cached_git_dir_allows_slash_ref_label() {
+        let base = std::env::temp_dir().join(format!("izel_v0790_git_ref_{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&base);
+        let git_root = base.join("git");
+        std::fs::create_dir_all(&git_root).unwrap();
+        let src = "https://example.com/org/repo.git";
+        let canonical = crate::resolve::git_cache_dir_for_source(&base, "my_pkg", src);
+        std::fs::create_dir_all(&canonical).unwrap();
+        let found = super::resolve_cached_git_dir(Some(&base), "my_pkg", src, "branch=release/v1");
+        assert_eq!(found, Some(canonical));
+        let missing = super::resolve_cached_git_dir(
+            Some(&base),
+            "other_pkg",
+            "https://example.com/org/other.git",
+            "branch=release/v1",
+        );
+        assert_eq!(missing, None);
+        assert_eq!(
+            super::resolve_cached_git_dir(Some(&base), "my_pkg", src, "branch=../evil"),
+            None
+        );
+        for bad_ref in ["", "branch=a\\b", "branch=a\0b", "/abs/ref", "trail/"] {
+            assert_eq!(
+                super::resolve_cached_git_dir(Some(&base), "my_pkg", src, bad_ref),
+                None
+            );
+        }
+        let _ = std::fs::remove_dir_all(&base);
     }
 }

@@ -6,8 +6,13 @@ const { spawn } = require("child_process");
 
 const PORT = Number(process.env.PORT || 4173);
 const ROOT_DIR = __dirname;
+const REAL_ROOT_DIR = fs.realpathSync(ROOT_DIR);
 const REPO_ROOT = path.resolve(__dirname, "..", "..");
 const MAX_BODY_BYTES = 1_000_000;
+const MAX_CONCURRENT_RUNS = 4;
+const PUBLIC_STATIC_FILES = new Set(["index.html", "main.js", "styles.css"]);
+const PUBLIC_STATIC_DIRS = new Set(["pkg"]);
+let activeRuns = 0;
 
 function contentTypeFor(filePath) {
   if (filePath.endsWith(".html")) return "text/html; charset=utf-8";
@@ -214,6 +219,21 @@ function runIzelSource(source) {
   });
 }
 
+function isAllowedLocalHost(hostHeader) {
+  if (!hostHeader) return false;
+  const raw = String(hostHeader).trim();
+  try {
+    const parsed = new URL(`http://${raw}`);
+    return (
+      parsed.hostname === "localhost" ||
+      parsed.hostname === "127.0.0.1" ||
+      parsed.hostname === "[::1]"
+    );
+  } catch {
+    return false;
+  }
+}
+
 function isAllowedLocalOrigin(origin) {
   if (!origin) return true;
   try {
@@ -229,14 +249,25 @@ function isAllowedLocalOrigin(origin) {
   }
 }
 
+function isJsonContentType(headerValue) {
+  const mediaType = String(headerValue || "")
+    .split(";")[0]
+    .trim()
+    .toLowerCase();
+  return mediaType === "application/json";
+}
+
 async function handleRuntimeRequest(req, res) {
+  if (!isAllowedLocalHost(req.headers.host)) {
+    sendJson(res, 403, { ok: false, error: "non-local Host header forbidden" });
+    return;
+  }
   const origin = req.headers.origin;
   if (!isAllowedLocalOrigin(origin)) {
     sendJson(res, 403, { ok: false, error: "cross-origin runtime request forbidden" });
     return;
   }
-  const contentType = String(req.headers["content-type"] || "").toLowerCase();
-  if (!contentType.startsWith("application/json")) {
+  if (!isJsonContentType(req.headers["content-type"])) {
     sendJson(res, 415, { ok: false, error: "Content-Type must be application/json" });
     return;
   }
@@ -262,11 +293,18 @@ async function handleRuntimeRequest(req, res) {
     return;
   }
 
+  if (activeRuns >= MAX_CONCURRENT_RUNS) {
+    sendJson(res, 429, { ok: false, error: "too many concurrent runtime executions" });
+    return;
+  }
+  activeRuns += 1;
   try {
     const result = await runIzelSource(payload.source);
     sendJson(res, result.ok ? 200 : 500, result);
   } catch (err) {
     sendJson(res, 500, { ok: false, error: String(err.message || err) });
+  } finally {
+    activeRuns -= 1;
   }
 }
 
@@ -289,9 +327,16 @@ function safeResolveStaticPath(requestPath) {
   }
 
   try {
-    const realRoot = fs.realpathSync(ROOT_DIR);
     const realTarget = fs.realpathSync(absolute);
-    if (realTarget !== realRoot && !realTarget.startsWith(realRoot + path.sep)) {
+    if (!realTarget.startsWith(REAL_ROOT_DIR + path.sep)) {
+      return null;
+    }
+    const rel = path.relative(REAL_ROOT_DIR, realTarget);
+    const parts = rel.split(path.sep);
+    const isAllowed =
+      (parts.length === 1 && PUBLIC_STATIC_FILES.has(parts[0])) ||
+      (parts.length >= 2 && PUBLIC_STATIC_DIRS.has(parts[0]));
+    if (!isAllowed) {
       return null;
     }
     if (fs.statSync(realTarget).isFile()) {
@@ -361,7 +406,18 @@ const server = http.createServer(async (req, res) => {
 });
 
 const HOST = process.env.HOST || "127.0.0.1";
-server.listen(PORT, HOST, () => {
-  console.log(`Izel playground server running on http://${HOST}:${PORT}`);
-  console.log("Runtime endpoint: POST /api/run");
-});
+if (require.main === module) {
+  server.listen(PORT, HOST, () => {
+    console.log(`Izel playground server running on http://${HOST}:${PORT}`);
+    console.log("Runtime endpoint: POST /api/run");
+  });
+}
+
+module.exports = {
+  server,
+  isAllowedLocalHost,
+  isAllowedLocalOrigin,
+  isJsonContentType,
+  safeResolveStaticPath,
+  MAX_CONCURRENT_RUNS,
+};
