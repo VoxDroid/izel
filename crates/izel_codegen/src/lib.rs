@@ -157,6 +157,11 @@ pub extern "C" fn izel_io_last_status() -> i32 {
     IO_LAST_STATUS.with(|cell| cell.get())
 }
 
+pub extern "C" fn izel_io_set_last_status(status: i32) -> i32 {
+    set_io_last_status(status);
+    status
+}
+
 pub extern "C" fn izel_io_last_error_kind() -> i32 {
     io_error_kind_from_status(IO_LAST_STATUS.with(|cell| cell.get()))
 }
@@ -1590,11 +1595,26 @@ impl<'ctx, 'a> MirCodegen<'ctx, 'a> {
         matches!(op, Operand::Copy(loc) | Operand::Move(loc) if Self::is_unsigned_local(*loc, body))
     }
 
+    fn is_nonneg_int_const(op: &Operand) -> bool {
+        matches!(op, Operand::Constant(izel_mir::Constant::Int(v)) if *v >= 0)
+    }
+
+    fn binary_operand_signedness(lhs: &Operand, rhs: &Operand, body: &MirBody) -> (bool, bool) {
+        let lu = Self::is_unsigned_operand(lhs, body);
+        let ru = Self::is_unsigned_operand(rhs, body);
+        (
+            lu || (ru && Self::is_nonneg_int_const(lhs)),
+            ru || (lu && Self::is_nonneg_int_const(rhs)),
+        )
+    }
+
     fn is_unsigned_rvalue(rv: &Rvalue, body: &MirBody) -> bool {
         match rv {
             Rvalue::Use(op) => Self::is_unsigned_operand(op, body),
+            Rvalue::Binary(BinOp::Shl | BinOp::Shr, l, _) => Self::is_unsigned_operand(l, body),
             Rvalue::Binary(_, l, r) => {
-                Self::is_unsigned_operand(l, body) && Self::is_unsigned_operand(r, body)
+                let (lu, ru) = Self::binary_operand_signedness(l, r, body);
+                lu && ru
             }
             Rvalue::Unary(_, op) => Self::is_unsigned_operand(op, body),
             Rvalue::Ref(_, _) => false,
@@ -2314,8 +2334,7 @@ impl<'ctx, 'a> MirCodegen<'ctx, 'a> {
             Rvalue::Binary(op, lhs, rhs) => {
                 let l = self.gen_operand(lhs, body);
                 let r = self.gen_operand(rhs, body);
-                let lhs_unsigned = Self::is_unsigned_operand(lhs, body);
-                let rhs_unsigned = Self::is_unsigned_operand(rhs, body);
+                let (lhs_unsigned, rhs_unsigned) = Self::binary_operand_signedness(lhs, rhs, body);
                 self.gen_bin_op_with_sign(*op, l, r, lhs_unsigned, rhs_unsigned)
             }
             Rvalue::Unary(op, inner) => {
@@ -4642,6 +4661,22 @@ impl<'ctx, 'a> Codegen<'ctx, 'a> {
                     .build_return(Some(&status))
                     .expect("LLVM IR builder");
             }
+            "io_set_last_status" => {
+                let rt = self.get_izel_io_set_last_status();
+                let status_arg = function.get_nth_param(0).unwrap().into_int_value();
+                let call = self
+                    .builder
+                    .build_call(rt, &[status_arg.into()], "rt_io_set_last_status")
+                    .expect("LLVM IR builder");
+                let res = call
+                    .try_as_basic_value()
+                    .basic()
+                    .expect("izel_io_set_last_status did not return a status")
+                    .into_int_value();
+                self.builder
+                    .build_return(Some(&res))
+                    .expect("LLVM IR builder");
+            }
             "io_last_error_kind" => {
                 let rt = self.get_izel_io_last_error_kind();
                 let call = self
@@ -6495,6 +6530,16 @@ impl<'ctx, 'a> Codegen<'ctx, 'a> {
             .add_function("izel_io_last_status", fn_type, None)
     }
 
+    fn get_izel_io_set_last_status(&self) -> FunctionValue<'ctx> {
+        if let Some(f) = self.module.get_function("izel_io_set_last_status") {
+            return f;
+        }
+        let i32_type = self.context.i32_type();
+        let fn_type = i32_type.fn_type(&[i32_type.into()], false);
+        self.module
+            .add_function("izel_io_set_last_status", fn_type, None)
+    }
+
     fn get_izel_io_last_error_kind(&self) -> FunctionValue<'ctx> {
         if let Some(f) = self.module.get_function("izel_io_last_error_kind") {
             return f;
@@ -7688,6 +7733,9 @@ impl<'ctx, 'a> Codegen<'ctx, 'a> {
         }
         if let Some(f) = self.module.get_function("izel_io_last_status") {
             execution_engine.add_global_mapping(&f, izel_io_last_status as *const () as usize);
+        }
+        if let Some(f) = self.module.get_function("izel_io_set_last_status") {
+            execution_engine.add_global_mapping(&f, izel_io_set_last_status as *const () as usize);
         }
         if let Some(f) = self.module.get_function("izel_io_last_error_kind") {
             execution_engine.add_global_mapping(&f, izel_io_last_error_kind as *const () as usize);
@@ -9563,6 +9611,13 @@ mod tests {
                 "last_status",
                 "io_last_status",
                 vec![],
+                Type::Prim(PrimType::I32),
+            ))),
+            HirItem::Forge(Box::new(intrinsic_forge(
+                147,
+                "set_last_status",
+                "io_set_last_status",
+                vec![param(148, "s", Type::Prim(PrimType::I32))],
                 Type::Prim(PrimType::I32),
             ))),
             HirItem::Forge(Box::new(intrinsic_forge(
@@ -16190,5 +16245,161 @@ mod tests {
         assert!(ir.contains("srem"), "expected srem in IR:\n{ir}");
         assert!(!ir.contains("udiv"), "unexpected udiv in IR:\n{ir}");
         assert!(!ir.contains("urem"), "unexpected urem in IR:\n{ir}");
+    }
+
+    #[test]
+    fn v0750_unsigned_const_and_shift_and_io_set_last_status() {
+        // 1. Direct runtime io_set_last_status + cached LLVM declaration + JIT mapping
+        assert_eq!(izel_io_set_last_status(-7), -7);
+        assert_eq!(izel_io_last_status(), -7);
+        assert_eq!(izel_io_set_last_status(0), 0);
+        assert_eq!(izel_io_last_status(), 0);
+
+        let context = Context::create();
+        let cg = Codegen::new(&context, "v0750_io_set_status", "");
+        let f1 = cg.get_izel_io_set_last_status();
+        let f2 = cg.get_izel_io_set_last_status();
+        assert_eq!(
+            f1.as_global_value().as_pointer_value(),
+            f2.as_global_value().as_pointer_value()
+        );
+        // Add a tiny main calling izel_io_set_last_status(-42) and run via JIT to cover mapping
+        let i32_ty = context.i32_type();
+        let main_fn = cg
+            .module
+            .add_function("_iz_main", i32_ty.fn_type(&[], false), None);
+        let bb = context.append_basic_block(main_fn, "entry");
+        cg.builder.position_at_end(bb);
+        let call = cg
+            .builder
+            .build_call(f1, &[i32_ty.const_int((-42i32) as u64, true).into()], "r")
+            .unwrap();
+        let ret = call.try_as_basic_value().basic().unwrap().into_int_value();
+        cg.builder.build_return(Some(&ret)).unwrap();
+        let rc = cg.run_jit().expect("run_jit");
+        assert_eq!(rc, -42);
+        assert_eq!(izel_io_last_status(), -42);
+        assert_eq!(izel_io_set_last_status(0), 0);
+
+        // 2. Unsigned local vs constant comparisons & shift rvalue signedness
+        let mut body = MirBody::new();
+        let l_u32 = izel_mir::Local(0);
+        body.locals.push(izel_mir::LocalData {
+            name: "u".into(),
+            ty: Type::Prim(PrimType::U32),
+        });
+        let l_i32 = izel_mir::Local(1);
+        body.locals.push(izel_mir::LocalData {
+            name: "s".into(),
+            ty: Type::Prim(PrimType::I32),
+        });
+        let l_cmp1 = izel_mir::Local(2);
+        body.locals.push(izel_mir::LocalData {
+            name: "c1".into(),
+            ty: Type::Prim(PrimType::Bool),
+        });
+        let l_cmp2 = izel_mir::Local(3);
+        body.locals.push(izel_mir::LocalData {
+            name: "c2".into(),
+            ty: Type::Prim(PrimType::Bool),
+        });
+        let l_cmp3 = izel_mir::Local(4);
+        body.locals.push(izel_mir::LocalData {
+            name: "c3".into(),
+            ty: Type::Prim(PrimType::Bool),
+        });
+        let bb0 = body.blocks.add_node(izel_mir::BasicBlock {
+            instructions: vec![
+                izel_mir::Instruction::Assign(
+                    l_u32,
+                    izel_mir::Rvalue::Use(izel_mir::Operand::Constant(izel_mir::Constant::Int(
+                        100,
+                    ))),
+                ),
+                izel_mir::Instruction::Assign(
+                    l_i32,
+                    izel_mir::Rvalue::Use(izel_mir::Operand::Constant(izel_mir::Constant::Int(1))),
+                ),
+                izel_mir::Instruction::Assign(
+                    l_cmp1,
+                    izel_mir::Rvalue::Binary(
+                        BinOp::Lt,
+                        izel_mir::Operand::Copy(l_u32),
+                        izel_mir::Operand::Constant(izel_mir::Constant::Int(10)),
+                    ),
+                ),
+                izel_mir::Instruction::Assign(
+                    l_cmp2,
+                    izel_mir::Rvalue::Binary(
+                        BinOp::Lt,
+                        izel_mir::Operand::Constant(izel_mir::Constant::Int(10)),
+                        izel_mir::Operand::Copy(l_u32),
+                    ),
+                ),
+                izel_mir::Instruction::Assign(
+                    l_cmp3,
+                    izel_mir::Rvalue::Binary(
+                        BinOp::Lt,
+                        izel_mir::Operand::Copy(l_u32),
+                        izel_mir::Operand::Constant(izel_mir::Constant::Int(-1)),
+                    ),
+                ),
+            ],
+            terminator: Some(izel_mir::Terminator::Return(Some(izel_mir::Operand::Copy(
+                l_cmp1,
+            )))),
+        });
+        body.entry = bb0;
+
+        assert!(MirCodegen::is_unsigned_rvalue(
+            &izel_mir::Rvalue::Binary(
+                BinOp::Shr,
+                izel_mir::Operand::Copy(l_u32),
+                izel_mir::Operand::Copy(l_i32),
+            ),
+            &body
+        ));
+        assert!(MirCodegen::is_unsigned_rvalue(
+            &izel_mir::Rvalue::Binary(
+                BinOp::Shl,
+                izel_mir::Operand::Copy(l_u32),
+                izel_mir::Operand::Constant(izel_mir::Constant::Int(2)),
+            ),
+            &body
+        ));
+        assert!(!MirCodegen::is_unsigned_rvalue(
+            &izel_mir::Rvalue::Binary(
+                BinOp::Shr,
+                izel_mir::Operand::Copy(l_i32),
+                izel_mir::Operand::Copy(l_u32),
+            ),
+            &body
+        ));
+        assert!(MirCodegen::is_unsigned_rvalue(
+            &izel_mir::Rvalue::Binary(
+                BinOp::Add,
+                izel_mir::Operand::Copy(l_u32),
+                izel_mir::Operand::Constant(izel_mir::Constant::Int(5)),
+            ),
+            &body
+        ));
+        assert!(!MirCodegen::is_unsigned_rvalue(
+            &izel_mir::Rvalue::Binary(
+                BinOp::Add,
+                izel_mir::Operand::Copy(l_u32),
+                izel_mir::Operand::Constant(izel_mir::Constant::Bool(true)),
+            ),
+            &body
+        ));
+
+        let cg2 = Codegen::new(&context, "v0750_u32_cmp_mod", "");
+        let test_fn =
+            cg2.module
+                .add_function("u32_cmp", context.bool_type().fn_type(&[], false), None);
+        let mut mcg = MirCodegen::new(&context, &cg2.module, &cg2.builder);
+        mcg.gen_mir_body(test_fn, &body).expect("gen_mir_body");
+        let ir2 = cg2.module.print_to_string().to_string();
+        assert_eq!(ir2.matches("icmp ult").count(), 2, "IR:\n{ir2}");
+        assert_eq!(ir2.matches("icmp slt").count(), 1, "IR:\n{ir2}");
     }
 }

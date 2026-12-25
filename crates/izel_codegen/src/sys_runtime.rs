@@ -1608,6 +1608,7 @@ pub extern "C" fn izel_thread_spawn_add(atomic_handle: i32, delta: i64, iteratio
     let join_handle = match spawn_res {
         Ok(jh) => jh,
         Err(err) => {
+            lock_sync().free_ids.push(id);
             set_io_last_status(io_status_from_error(&err));
             return -1;
         }

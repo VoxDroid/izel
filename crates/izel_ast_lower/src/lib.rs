@@ -7105,6 +7105,23 @@ weave W Extra {}";
         let m1 =
             lower_expr("forge main() { let a = '\\x41'; let b = '\\u{42}'; let c = b'\\x43'; }");
         assert_eq!(m1.items.len(), 1);
+        if let ast::Item::Forge(f) = &m1.items[0] {
+            let stmts = &f.body.as_ref().expect("body").stmts;
+            assert_eq!(stmts.len(), 3);
+            let vals: Vec<i128> = stmts
+                .iter()
+                .map(|s| match s {
+                    ast::Stmt::Let { init, .. } => match init.as_ref().expect("init") {
+                        ast::Expr::Literal(ast::Literal::Int(v)) => *v,
+                        other => panic!("expected Int literal, got {other:?}"),
+                    },
+                    other => panic!("expected Let stmt, got {other:?}"),
+                })
+                .collect();
+            assert_eq!(vals, vec![0x41, 0x42, 0x43]);
+        } else {
+            panic!("expected Forge item");
+        }
         let m2 = lower_expr("forge main() { let a = 'x; let b = b'y; let d = '\\u{42'; }");
         assert_eq!(m2.items.len(), 1);
     }

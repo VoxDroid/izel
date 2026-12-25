@@ -150,15 +150,7 @@ function safeResolveStaticPath(requestPath) {
   return null;
 }
 
-function serveStatic(req, res) {
-  let pathname;
-  try {
-    pathname = new URL(req.url, "http://localhost").pathname;
-  } catch {
-    res.writeHead(400, { "Content-Type": "text/plain; charset=utf-8" });
-    res.end("Bad Request");
-    return;
-  }
+function serveStatic(req, res, pathname) {
   const filePath = safeResolveStaticPath(pathname);
   if (!filePath) {
     res.writeHead(404, { "Content-Type": "text/plain; charset=utf-8" });
@@ -175,7 +167,14 @@ function serveStatic(req, res) {
 }
 
 const server = http.createServer(async (req, res) => {
-  const url = new URL(req.url, "http://localhost");
+  let url;
+  try {
+    url = new URL(req.url, "http://localhost");
+  } catch {
+    res.writeHead(400, { "Content-Type": "text/plain; charset=utf-8" });
+    res.end("Bad Request");
+    return;
+  }
 
   if (req.method === "POST" && url.pathname === "/api/run") {
     await handleRuntimeRequest(req, res);
@@ -183,7 +182,7 @@ const server = http.createServer(async (req, res) => {
   }
 
   if (req.method === "GET" || req.method === "HEAD") {
-    serveStatic(req, res);
+    serveStatic(req, res, url.pathname);
     return;
   }
 

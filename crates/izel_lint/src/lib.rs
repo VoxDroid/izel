@@ -1161,6 +1161,8 @@ impl OverSpecifiedEffectLint {
             "alloc" => {
                 call.starts_with("alloc")
                     || call.starts_with("malloc")
+                    || call == "free"
+                    || call.starts_with("box_")
                     || call.starts_with("vec_")
                     || call.starts_with("map_")
                     || call.starts_with("str_")
@@ -1224,13 +1226,13 @@ impl Lint<ast::Module> for OverSpecifiedEffectLint {
     }
 
     fn check(&self, module: &ast::Module, context: &mut LintContext) {
-        let mut local_forge_effects: std::collections::HashMap<&str, &[String]> =
+        let mut local_forge_effects: std::collections::HashMap<String, Vec<String>> =
             std::collections::HashMap::new();
-        for item in &module.items {
+        visit_items(&module.items, &mut |item| {
             if let ast::Item::Forge(f) = item {
-                local_forge_effects.insert(f.name.as_str(), f.effects.as_slice());
+                local_forge_effects.insert(f.name.clone(), f.effects.clone());
             }
-        }
+        });
         visit_items(&module.items, &mut |item| {
             let ast::Item::Forge(f) = item else {
                 return;
@@ -2721,6 +2723,52 @@ forge good_local() -> i64 ! io { give log_helper(); }
         );
         assert!(
             !warns.iter().any(|m| m.contains("good_local")),
+            "got: {warns:?}"
+        );
+    }
+
+    #[test]
+    fn v0750_alloc_box_free_and_nested_forge_effects() {
+        let src = r#"
+forge good_box() -> i64 ! alloc { box_new(1); give 0; }
+forge good_free(p: i64) -> i64 ! alloc { free(p); give 0; }
+ward Net {
+    forge inner_io() -> i64 ! io { println("x"); give 0; }
+    forge caller_io() -> i64 ! io { give inner_io(); }
+    forge inner_pure() -> i64 { give 1; }
+    forge bad_nested_io() -> i64 ! io { give inner_pure(); }
+}
+"#;
+        let mut lexer = izel_lexer::Lexer::new(src, izel_span::SourceId(0));
+        let mut tokens = Vec::new();
+        loop {
+            let tok = lexer.next_token();
+            let eof = tok.kind == izel_lexer::TokenKind::Eof;
+            tokens.push(tok);
+            if eof {
+                break;
+            }
+        }
+        let mut parser = izel_parser::Parser::new(tokens, src.to_string());
+        let cst = parser.parse_source_file();
+        let module = izel_ast_lower::Lowerer::new(src).lower_module(&cst);
+        let mut ctx = LintContext::new();
+        OverSpecifiedEffectLint.check(&module, &mut ctx);
+        let warns: Vec<_> = ctx.diagnostics.iter().map(|d| d.message.as_str()).collect();
+        assert!(
+            !warns.iter().any(|m| m.contains("good_box")),
+            "got: {warns:?}"
+        );
+        assert!(
+            !warns.iter().any(|m| m.contains("good_free")),
+            "got: {warns:?}"
+        );
+        assert!(
+            !warns.iter().any(|m| m.contains("caller_io")),
+            "got: {warns:?}"
+        );
+        assert!(
+            warns.iter().any(|m| m.contains("bad_nested_io")),
             "got: {warns:?}"
         );
     }

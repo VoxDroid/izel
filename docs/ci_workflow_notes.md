@@ -1,4 +1,4 @@
-# CI & Release Workflow Notes (`v0.74.0`)
+# CI & Release Workflow Notes (`v0.75.0`)
 
 All GitHub Actions workflows under `.github/workflows/` are live on `main` and use Node 24 (`FORCE_JAVASCRIPT_ACTIONS_TO_NODE24: true`).
 

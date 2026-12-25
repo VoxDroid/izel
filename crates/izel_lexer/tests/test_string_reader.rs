@@ -3,7 +3,7 @@ use izel_lexer::string_reader::eat_escape;
 
 fn remainder_after_escape(input_after_backslash: &str) -> char {
     let mut cursor = Cursor::new(input_after_backslash);
-    eat_escape(&mut cursor);
+    eat_escape(&mut cursor, true);
     cursor.first()
 }
 
@@ -56,13 +56,22 @@ fn eat_escape_reports_valid_vs_invalid_escapes() {
         "n", "r", "t", "\\", "'", "\"", "0", "x4f", "u{1F600}", "u{4_1}",
     ] {
         let mut cursor = izel_lexer::cursor::Cursor::new(valid);
-        assert!(eat_escape(&mut cursor), "expected valid escape: {valid}");
+        assert!(
+            eat_escape(&mut cursor, true),
+            "expected valid escape: {valid}"
+        );
     }
     for invalid in ["q", "x", "x4", "xZ", "u{}", "u{___}", "u{123", "uX", ""] {
         let mut cursor = izel_lexer::cursor::Cursor::new(invalid);
         assert!(
-            !eat_escape(&mut cursor),
+            !eat_escape(&mut cursor, true),
             "expected invalid escape: {invalid}"
         );
     }
+}
+
+#[test]
+fn eat_escape_rejects_unicode_when_disallowed() {
+    let mut cursor = izel_lexer::cursor::Cursor::new("u{41}");
+    assert!(!eat_escape(&mut cursor, false));
 }

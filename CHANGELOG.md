@@ -4,6 +4,17 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
+## [0.75.0] - 2026-12-25
+### Fixed
+- **Codegen (T3)**: Fixed regression where `(u32_local, const)` comparisons/div/rem emitted signed `SLT`/`SDIV` by inferring unsignedness for non-negative integer constants paired with unsigned locals, and fixed `is_unsigned_rvalue` to use LHS signedness for `Shl`/`Shr` shifts.
+- **Linter (T4)**: Fixed regression where `box_*` and `free` triggered false-positive `W0011` warnings under `! alloc`, and updated `OverSpecifiedEffectLint` to collect nested `forge` items inside `Dual`/`Ward` via `visit_items`.
+- **Runtime & Stdlib (T5)**: Added `@intrinsic("io_set_last_status")` and `http_close_preserving_status` in `std/http.iz` so `http_last_status()` is no longer clobbered by socket cleanup on write/read failure; recycled reserved thread handle IDs on `izel_thread_spawn_add` failure.
+- **Incremental Query Cache (T6)**: Fixed Linux `aarch64`/`arm` `O_NOFOLLOW` constant (`0o100000` instead of x86_64 `0o400000`) in `izel_query/src/cache.rs` so symlink protection is not silently bypassed on ARM64.
+- **Playground Server (T7)**: Moved `new URL(req.url, ...)` validation to the top of `http.createServer` in `tools/playground/server.js` so malformed URLs cleanly return `400 Bad Request` instead of throwing an unhandled rejection.
+- **Lexer & Lowering (T1)**: Propagated `terminated` status from nested literals inside `{...}` in `lex_interpolated_string`, rejected `\u{...}` and non-ASCII characters in byte strings/literals, and strengthened `izel_ast_lower` escape value assertions.
+- **Driver & Resolver (T2)**: Added canonical `loaded_module_paths` tracking in `izel_resolve` and keyed `izel_driver` memoized AST lookups by canonical `PathBuf` instead of full source text.
+- **Bootstrap, Installer, Release Gate & Roadmap (T8–T10)**: Reported failing stage-3 binary ID/name explicitly in `stage3_suite.sh`, pre-cleaned stale `$StdOld` before swap in `install.ps1`, expanded `.github/workflows/release.yml` `verify-version` checks for `ROADMAP_TO_V1.md` and `SECURITY.md`, and synced `docs/ROADMAP_TO_V1.md` through `v0.75.0`.
+
 ## [0.74.0] - 2026-12-25
 
 ### Fixed

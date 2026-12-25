@@ -443,3 +443,57 @@ fn test_v0720_raw_byte_strings_and_interpolated_backslash() {
     let t4 = lex2.next_token();
     assert_eq!(t4.kind, TokenKind::InterpolatedStr { terminated: true });
 }
+
+#[test]
+fn test_v0750_nested_interpolated_and_byte_escape_validation() {
+    // Nested invalid/unterminated literals inside interpolated strings propagate terminated=false
+    for bad in [
+        r#"`{"\x4"}`"#,
+        r#"`{'\x4'}`"#,
+        r#"`{r#"unterm}`"#,
+        r#"`{`unterm}`"#,
+    ] {
+        let mut lex = Lexer::new(bad, SourceId(0));
+        let tok = lex.next_token();
+        assert_eq!(
+            tok.kind,
+            TokenKind::InterpolatedStr { terminated: false },
+            "expected terminated=false for {bad}"
+        );
+    }
+
+    // Byte strings and byte literals reject \u{...} and non-ASCII characters
+    for bad_bs in [r#"b"\u{41}""#, "b\"é\""] {
+        let mut lex = Lexer::new(bad_bs, SourceId(0));
+        assert_eq!(
+            lex.next_token().kind,
+            TokenKind::ByteStr { terminated: false },
+            "expected ByteStr terminated=false for {bad_bs}"
+        );
+    }
+    for bad_b in [r#"b'\u{41}'"#, "b'é'"] {
+        let mut lex = Lexer::new(bad_b, SourceId(0));
+        assert_eq!(
+            lex.next_token().kind,
+            TokenKind::Byte { terminated: false },
+            "expected Byte terminated=false for {bad_b}"
+        );
+    }
+    let mut good_bs = Lexer::new(r#"b"\x41""#, SourceId(0));
+    assert_eq!(
+        good_bs.next_token().kind,
+        TokenKind::ByteStr { terminated: true }
+    );
+    let mut good_b = Lexer::new("b'A'", SourceId(0));
+    assert_eq!(
+        good_b.next_token().kind,
+        TokenKind::Byte { terminated: true }
+    );
+
+    // Nested interpolated string with invalid escape propagates terminated: false
+    let mut lexer = Lexer::new(r#"`outer {`inner \q`}`"#, SourceId(0));
+    assert_eq!(
+        lexer.next_token().kind,
+        TokenKind::InterpolatedStr { terminated: false }
+    );
+}

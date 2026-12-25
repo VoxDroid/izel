@@ -3,10 +3,10 @@ use crate::cursor::Cursor;
 /// Consumes an escape sequence from the cursor and returns `true` when the escape is
 /// syntactically valid, or `false` when it is unknown, truncated, or an invalid Unicode scalar.
 /// Assumes the leading backslash has already been consumed.
-pub fn eat_escape(cursor: &mut Cursor<'_>) -> bool {
+pub fn eat_escape(cursor: &mut Cursor<'_>, allow_unicode: bool) -> bool {
     match cursor.bump() {
         Some('n') | Some('r') | Some('t') | Some('\\') | Some('\'') | Some('"') | Some('0') => true,
-        Some('u') if cursor.first() == '{' => {
+        Some('u') if allow_unicode && cursor.first() == '{' => {
             cursor.bump();
             let mut hex_digits = 0usize;
             let mut value: u32 = 0;
