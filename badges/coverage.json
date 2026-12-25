@@ -4,8 +4,8 @@
   "message": "99.90% LCOV",
   "color": "0F1B2E",
   "percent": "99.90%",
-  "covered": 75250,
-  "total": 75322,
-  "uncovered": 72,
-  "commit": "59e7ea9"
+  "covered": 75503,
+  "total": 75578,
+  "uncovered": 75,
+  "commit": "1c75c98"
 }
