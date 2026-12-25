@@ -1250,10 +1250,10 @@ impl TypeChecker {
                                 drawn_scheme.clone(),
                             );
                             if d.path.len() > 1 {
-                                self.define_scheme(
-                                    format!("{}::{}", d.path[d.path.len() - 1], fname),
-                                    drawn_scheme,
-                                );
+                                let leaf_key = format!("{}::{}", d.path[d.path.len() - 1], fname);
+                                if !self.env.last().is_some_and(|s| s.contains_key(&leaf_key)) {
+                                    self.define_scheme(leaf_key, drawn_scheme);
+                                }
                             }
                         }
                         self.overload_env
@@ -1266,20 +1266,17 @@ impl TypeChecker {
                                     drawn_ov.clone(),
                                 );
                                 if d.path.len() > 1 {
-                                    self.overload_env.insert(
-                                        format!("{}::{}", d.path[d.path.len() - 1], fname),
-                                        drawn_ov,
-                                    );
+                                    let leaf_key =
+                                        format!("{}::{}", d.path[d.path.len() - 1], fname);
+                                    self.overload_env.entry(leaf_key).or_insert(drawn_ov);
                                 }
                             });
                         if let Some(boundary) = self.effect_boundaries.get(&fname).cloned() {
                             self.effect_boundaries
                                 .insert(format!("{}::{}", full_prefix, fname), boundary.clone());
                             if d.path.len() > 1 {
-                                self.effect_boundaries.insert(
-                                    format!("{}::{}", d.path[d.path.len() - 1], fname),
-                                    boundary,
-                                );
+                                let leaf_key = format!("{}::{}", d.path[d.path.len() - 1], fname);
+                                self.effect_boundaries.entry(leaf_key).or_insert(boundary);
                             }
                         }
                         let had_prev_env = prev_env.is_some();
@@ -10842,12 +10839,30 @@ forge ov(x: i32) -> i32 { give x }
             map.insert(span_b, path_b);
         }
         let draw_a = ast::Item::Draw(ast::Draw {
-            path: vec!["helper".to_string()],
+            path: vec!["dir_a".to_string(), "helper".to_string()],
             is_wildcard: false,
             span: span_a,
         });
+        let draw_b = ast::Item::Draw(ast::Draw {
+            path: vec!["dir_b".to_string(), "helper".to_string()],
+            is_wildcard: false,
+            span: span_b,
+        });
         tc.collect_item_signature(&draw_a);
-        assert!(tc.env.last().unwrap().contains_key("helper::val"));
+        tc.collect_item_signature(&draw_b);
+        let scope = tc.env.last().unwrap();
+        assert!(scope.contains_key("dir_a::helper::val"));
+        assert!(scope.contains_key("dir_b::helper::val"));
+        assert_ne!(
+            scope.get("dir_a::helper::val").unwrap().ty,
+            scope.get("dir_b::helper::val").unwrap().ty,
+            "dir_a::helper::val and dir_b::helper::val must remain distinct"
+        );
+        // Leaf alias helper::val must preserve dir_a's first binding instead of being overwritten by dir_b
+        assert_eq!(
+            scope.get("helper::val").unwrap().ty,
+            scope.get("dir_a::helper::val").unwrap().ty
+        );
         // Calling draw_a again hits handled_modules early return
         tc.collect_item_signature(&draw_a);
     }

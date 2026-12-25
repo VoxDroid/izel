@@ -1,6 +1,6 @@
 use crate::manifest::{Dependency, GitDepSpec, RegistryConfig};
 use crate::sha256::Sha256;
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::Path;
 use std::path::PathBuf;
 use std::process::Command;
@@ -82,7 +82,14 @@ pub fn resolve_dependency_graph_with_budget(
     for (name, req_str) in root_deps {
         pending.push(((*name).to_string(), SemVer::parse(req_str)?));
     }
+    let mut edge_targets: HashSet<&str> = HashSet::new();
+    for deps in edges.values() {
+        for (dep_name, _) in deps {
+            edge_targets.insert(*dep_name);
+        }
+    }
     let mut selected: BTreeMap<String, (SemVer, String)> = BTreeMap::new();
+    let mut failed_states: HashSet<FailedStateKey> = HashSet::new();
     let mut conflict_pkg: Option<String> = None;
     let mut missing_pkg: Option<String> = None;
     let mut steps_remaining = max_steps;
@@ -91,6 +98,8 @@ pub fn resolve_dependency_graph_with_budget(
         &mut selected,
         edges,
         available,
+        &edge_targets,
+        &mut failed_states,
         &mut conflict_pkg,
         &mut missing_pkg,
         &mut steps_remaining,
@@ -110,6 +119,8 @@ fn solve_backtrack(
     selected: &mut BTreeMap<String, (SemVer, String)>,
     edges: &BTreeMap<(&str, &str), Vec<(&str, &str)>>,
     available: &BTreeMap<&str, Vec<&str>>,
+    edge_targets: &HashSet<&str>,
+    failed_states: &mut HashSet<FailedStateKey>,
     conflict_pkg: &mut Option<String>,
     missing_pkg: &mut Option<String>,
     steps_remaining: &mut usize,
@@ -117,10 +128,6 @@ fn solve_backtrack(
     let Some(((name, req), rest)) = pending.split_first() else {
         return Ok(true);
     };
-    if *steps_remaining == 0 {
-        return Err("Dependency resolution exceeded backtrack step budget".to_string());
-    }
-    *steps_remaining -= 1;
 
     if let Some((ver, _)) = selected.get(name) {
         if ver.satisfies_caret(*req) {
@@ -129,6 +136,8 @@ fn solve_backtrack(
                 selected,
                 edges,
                 available,
+                edge_targets,
+                failed_states,
                 conflict_pkg,
                 missing_pkg,
                 steps_remaining,
@@ -138,8 +147,29 @@ fn solve_backtrack(
         return Ok(false);
     }
 
+    let key_selected: Vec<(String, SemVer)> = selected
+        .iter()
+        .filter(|(k, _)| {
+            edge_targets.contains(k.as_str()) || pending.iter().any(|(pn, _)| pn == *k)
+        })
+        .map(|(k, (v, _))| (k.clone(), *v))
+        .collect();
+    let mut key_pending: Vec<(String, SemVer)> = pending.to_vec();
+    key_pending.sort();
+    key_pending.dedup();
+    let state_key = (key_selected, key_pending);
+    if failed_states.contains(&state_key) {
+        return Ok(false);
+    }
+
+    if *steps_remaining == 0 {
+        return Err("Dependency resolution exceeded backtrack step budget".to_string());
+    }
+    *steps_remaining -= 1;
+
     let Some(candidates) = available.get(name.as_str()).filter(|c| !c.is_empty()) else {
         *missing_pkg = Some(name.clone());
+        failed_states.insert(state_key);
         return Ok(false);
     };
     let mut parsed_candidates: Vec<(SemVer, &str)> = Vec::with_capacity(candidates.len());
@@ -166,6 +196,8 @@ fn solve_backtrack(
             selected,
             edges,
             available,
+            edge_targets,
+            failed_states,
             conflict_pkg,
             missing_pkg,
             steps_remaining,
@@ -178,6 +210,7 @@ fn solve_backtrack(
     if !matched_any {
         *conflict_pkg = Some(name.clone());
     }
+    failed_states.insert(state_key);
     Ok(false)
 }
 
@@ -222,6 +255,8 @@ pub fn resolve_with_cache(
     }
     Ok(resolved)
 }
+
+type FailedStateKey = (Vec<(String, SemVer)>, Vec<(String, SemVer)>);
 
 pub fn resolve_dependencies(
     deps: &std::collections::HashMap<String, Dependency>,
@@ -1326,8 +1361,10 @@ mod tests {
         m_edges.insert(("a", "1.0.0"), vec![("c", "2.0.0")]);
         m_edges.insert(("b", "1.1.0"), vec![("a", "1.0.0")]);
         m_edges.insert(("b", "1.0.0"), vec![("a", "1.0.0")]);
+        // Without memoization this requires 5 steps (b, a, c, a, c); with memoization it takes only 3 steps.
         let memo_err =
-            super::resolve_dependency_graph(&[("b", "1.0.0")], &m_edges, &m_avail).unwrap_err();
+            super::resolve_dependency_graph_with_budget(&[("b", "1.0.0")], &m_edges, &m_avail, 4)
+                .unwrap_err();
         assert!(memo_err.contains("Version conflict"), "err={memo_err}");
     }
 }

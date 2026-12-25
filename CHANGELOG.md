@@ -4,6 +4,18 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
+## [0.78.0] - 2026-12-26
+
+### Fixed
+- **T1 (`izel_lexer`)**: Guarded `lex_char` and `lex_byte_literal` against `\r` (CRLF) line breaks and flagged unmatched `}` at `brace_depth == 0` in `lex_interpolated_string`.
+- **T2 (`izel_resolve`, `izel_typeck`)**: Recorded canonical `draw_target_paths` when re-drawing an already-loaded module scope (`Some(sym) if sym.is_module`) and prevented multi-directory leaf aliases from overwriting earlier bindings in `TypeChecker`.
+- **T3 (`izel_codegen`, `izel_mir`)**: Filtered out-of-range and duplicate `SwitchInt` `u128` case keys on `<= 64`-bit scrutinees and enabled `ConstFold` for negative `SwitchInt` integer constants.
+- **T4 (`izel_lint`, `izel_ast_lower`)**: Checked `qualified_forge_effects` before builtin effect heuristics to prevent shadowing on qualified calls, keyed `Impl` targets by full path (`segs.join("::")`), and accepted `NodeKind::PathExpr` parent weaves in `lower_weave`.
+- **T5 (`std/http.iz`)**: Preserved `io_last_status` across `http_raw_str_free` in `http_send_response`.
+- **T6 (`izel_pm`)**: Added failed-state memoization to `solve_backtrack` and moved already-selected fast-path checks ahead of step-budget decrements.
+- **T7 (`tools/playground/server.js`)**: Wrapped `spawn` in temp-dir cleanup `try/catch`, attached an `'error'` listener to Windows `taskkill`, enforced `fs.realpathSync` symlink containment in `safeResolveStaticPath`, and enforced `Content-Type: application/json` + localhost `Origin` checks on `POST /api/run`.
+- **T9/T10 (`docs/ROADMAP_TO_V1.md`, `.github/workflows/release.yml`)**: Synced `ROADMAP_TO_V1.md` subtitle and ASCII escapes, added C1 control-byte and `In Release` row guards to `verify-version`, and switched `upload-artifact` to `if-no-files-found: error` using `matrix.archive`.
+
 ## [0.77.0] - 2026-12-25
 ### Fixed
 - **Codegen (`crates/izel_codegen`)**: Lowered the 128-bit `Constant::Int` emission threshold from `u64::MAX` to `i64::MAX` so `(i64::MAX, u64::MAX]` literals no longer sign-extend to negative `i128` on widen, and emitted 128-bit `Terminator::SwitchInt` case discriminants via `const_int_arbitrary_precision`.

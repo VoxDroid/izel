@@ -57,7 +57,10 @@ function killProcessTree(child) {
   if (!child || !child.pid) return;
   try {
     if (process.platform === "win32") {
-      spawn("taskkill", ["/pid", String(child.pid), "/T", "/F"], { stdio: "ignore" });
+      const killer = spawn("taskkill", ["/pid", String(child.pid), "/T", "/F"], {
+        stdio: "ignore",
+      });
+      killer.on("error", () => {});
     } else {
       process.kill(-child.pid, "SIGKILL");
     }
@@ -114,10 +117,24 @@ function runIzelSource(source) {
           sourcePath,
         ];
 
-    const child = spawn(cmd, args, {
-      cwd: REPO_ROOT,
-      detached: process.platform !== "win32",
-    });
+    let child;
+    try {
+      child = spawn(cmd, args, {
+        cwd: REPO_ROOT,
+        detached: process.platform !== "win32",
+      });
+    } catch (err) {
+      cleanup();
+      resolve({
+        ok: false,
+        status: null,
+        signal: null,
+        stdout: "",
+        stderr: "",
+        error: String(err.message || err),
+      });
+      return;
+    }
     let stdout = "";
     let stderr = "";
     let stdoutBytes = 0;
@@ -197,7 +214,33 @@ function runIzelSource(source) {
   });
 }
 
+function isAllowedLocalOrigin(origin) {
+  if (!origin) return true;
+  try {
+    const parsed = new URL(origin);
+    return (
+      (parsed.protocol === "http:" || parsed.protocol === "https:") &&
+      (parsed.hostname === "localhost" ||
+        parsed.hostname === "127.0.0.1" ||
+        parsed.hostname === "[::1]")
+    );
+  } catch {
+    return false;
+  }
+}
+
 async function handleRuntimeRequest(req, res) {
+  const origin = req.headers.origin;
+  if (!isAllowedLocalOrigin(origin)) {
+    sendJson(res, 403, { ok: false, error: "cross-origin runtime request forbidden" });
+    return;
+  }
+  const contentType = String(req.headers["content-type"] || "").toLowerCase();
+  if (!contentType.startsWith("application/json")) {
+    sendJson(res, 415, { ok: false, error: "Content-Type must be application/json" });
+    return;
+  }
+
   let body;
   try {
     body = await readRequestBody(req);
@@ -245,8 +288,17 @@ function safeResolveStaticPath(requestPath) {
     return null;
   }
 
-  if (fs.existsSync(absolute) && fs.statSync(absolute).isFile()) {
-    return absolute;
+  try {
+    const realRoot = fs.realpathSync(ROOT_DIR);
+    const realTarget = fs.realpathSync(absolute);
+    if (realTarget !== realRoot && !realTarget.startsWith(realRoot + path.sep)) {
+      return null;
+    }
+    if (fs.statSync(realTarget).isFile()) {
+      return realTarget;
+    }
+  } catch {
+    return null;
   }
 
   return null;

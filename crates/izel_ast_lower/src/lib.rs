@@ -2194,6 +2194,7 @@ impl<'a> Lowerer<'a> {
                 SyntaxElement::Node(n)
                     if (n.kind == NodeKind::Type
                         || n.kind == NodeKind::Ident
+                        || n.kind == NodeKind::PathExpr
                         || n.kind == NodeKind::PointerType
                         || n.kind == NodeKind::OptionalType)
                         && !in_body =>
@@ -7102,13 +7103,27 @@ weave W Extra {}";
         let cst = izel_parser::Parser::new(toks, src.to_string()).parse_source_file();
         let m = Lowerer::new(src).lower_module(&cst);
         assert_eq!(m.items.len(), 1);
-        match &m.items[0] {
-            ast::Item::Weave(w) => {
-                assert_eq!(w.name, "Sub");
-                assert_eq!(w.parents.len(), 1);
+        assert!(matches!(
+            &m.items[0],
+            ast::Item::Weave(w) if w.name == "Sub" && w.parents.len() == 1
+        ));
+        let src2 = "weave Child : mod_a::Parent {}";
+        let mut lx2 = izel_lexer::Lexer::new(src2, izel_span::SourceId(0));
+        let mut toks2 = Vec::new();
+        loop {
+            let t = lx2.next_token();
+            let eof = t.kind == izel_lexer::TokenKind::Eof;
+            toks2.push(t);
+            if eof {
+                break;
             }
-            other => panic!("expected Weave, got {other:?}"),
         }
+        let cst2 = izel_parser::Parser::new(toks2, src2.to_string()).parse_source_file();
+        let m2 = Lowerer::new(src2).lower_module(&cst2);
+        assert!(matches!(
+            &m2.items[0],
+            ast::Item::Weave(w2) if w2.parents.len() == 1
+        ));
         // Also cover WeaveDecl with non-Prim first type node (e.g. PointerType) while name is empty
         let ptr_node = SyntaxNode::new(NodeKind::PointerType, vec![]);
         let weave_node = SyntaxNode::new(NodeKind::WeaveDecl, vec![SyntaxElement::Node(ptr_node)]);
@@ -7136,23 +7151,24 @@ weave W Extra {}";
         let m1 =
             lower_expr("forge main() { let a = '\\x41'; let b = '\\u{42}'; let c = b'\\x43'; }");
         assert_eq!(m1.items.len(), 1);
-        if let ast::Item::Forge(f) = &m1.items[0] {
-            let stmts = &f.body.as_ref().expect("body").stmts;
-            assert_eq!(stmts.len(), 3);
-            let vals: Vec<i128> = stmts
+        let vals: Vec<i128> = match &m1.items[0] {
+            ast::Item::Forge(f) => f
+                .body
+                .as_ref()
+                .expect("body")
+                .stmts
                 .iter()
-                .map(|s| match s {
-                    ast::Stmt::Let { init, .. } => match init.as_ref().expect("init") {
-                        ast::Expr::Literal(ast::Literal::Int(v)) => *v,
-                        other => panic!("expected Int literal, got {other:?}"),
-                    },
-                    other => panic!("expected Let stmt, got {other:?}"),
+                .filter_map(|s| match s {
+                    ast::Stmt::Let {
+                        init: Some(ast::Expr::Literal(ast::Literal::Int(v))),
+                        ..
+                    } => Some(*v),
+                    _ => None,
                 })
-                .collect();
-            assert_eq!(vals, vec![0x41, 0x42, 0x43]);
-        } else {
-            panic!("expected Forge item");
-        }
+                .collect(),
+            _ => Vec::new(),
+        };
+        assert_eq!(vals, vec![0x41, 0x42, 0x43]);
         let m2 = lower_expr("forge main() { let a = 'x; let b = b'y; let d = '\\u{42'; }");
         assert_eq!(m2.items.len(), 1);
     }

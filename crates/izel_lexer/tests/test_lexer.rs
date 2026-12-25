@@ -592,3 +592,32 @@ fn test_v0770_interpolated_escapes_and_char_byte_recovery() {
     assert_eq!(lexer.next_token().kind, TokenKind::Whitespace);
     assert_eq!(lexer.next_token().kind, TokenKind::Ident);
 }
+
+#[test]
+fn test_v0780_crlf_char_byte_guards_and_unmatched_interp_brace() {
+    // Immediate CR/CRLF after ' or b' stops without consuming \r
+    for src in ["'\r\nok", "'ab\r\nok"] {
+        let mut lexer = Lexer::new(src, SourceId(0));
+        assert_eq!(
+            lexer.next_token().kind,
+            TokenKind::Char { terminated: false }
+        );
+        assert_eq!(lexer.next_token().kind, TokenKind::Whitespace);
+        assert_eq!(lexer.next_token().kind, TokenKind::Ident);
+    }
+    for src in ["b'\r\nok", "b'ab\r\nok"] {
+        let mut lexer = Lexer::new(src, SourceId(0));
+        assert_eq!(
+            lexer.next_token().kind,
+            TokenKind::Byte { terminated: false }
+        );
+        assert_eq!(lexer.next_token().kind, TokenKind::Whitespace);
+        assert_eq!(lexer.next_token().kind, TokenKind::Ident);
+    }
+    // Unmatched '}' in interpolated string reports terminated: false
+    let mut lexer = Lexer::new("`hello } world`", SourceId(0));
+    assert_eq!(
+        lexer.next_token().kind,
+        TokenKind::InterpolatedStr { terminated: false }
+    );
+}

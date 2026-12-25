@@ -404,7 +404,11 @@ impl<'a> Lexer<'a> {
                 prev_ident_char = false;
                 prev_was_b = false;
             } else if c == '}' {
-                brace_depth = brace_depth.saturating_sub(1);
+                if brace_depth == 0 {
+                    valid_escapes = false;
+                } else {
+                    brace_depth -= 1;
+                }
                 prev_ident_char = false;
                 prev_was_b = false;
             } else if brace_depth > 0
@@ -508,7 +512,7 @@ impl<'a> Lexer<'a> {
             self.cursor.bump();
             return TokenKind::Char { terminated: false };
         }
-        if self.cursor.first() == '\n' {
+        if matches!(self.cursor.first(), '\n' | '\r') {
             return TokenKind::Char { terminated: false };
         }
         if let Some(c) = self.cursor.bump() {
@@ -521,7 +525,7 @@ impl<'a> Lexer<'a> {
                 self.cursor.bump();
                 terminated = valid_escape;
             } else {
-                while !matches!(self.cursor.first(), '\'' | '\n' | EOF_CHAR) {
+                while !matches!(self.cursor.first(), '\'' | '\n' | '\r' | EOF_CHAR) {
                     self.cursor.bump();
                 }
                 if self.cursor.first() == '\'' {
@@ -538,7 +542,7 @@ impl<'a> Lexer<'a> {
             self.cursor.bump();
             return TokenKind::Byte { terminated: false };
         }
-        if self.cursor.first() == '\n' {
+        if matches!(self.cursor.first(), '\n' | '\r') {
             return TokenKind::Byte { terminated: false };
         }
         if let Some(c) = self.cursor.bump() {
@@ -551,7 +555,7 @@ impl<'a> Lexer<'a> {
                 self.cursor.bump();
                 terminated = valid_escape;
             } else {
-                while !matches!(self.cursor.first(), '\'' | '\n' | EOF_CHAR) {
+                while !matches!(self.cursor.first(), '\'' | '\n' | '\r' | EOF_CHAR) {
                     self.cursor.bump();
                 }
                 if self.cursor.first() == '\'' {
