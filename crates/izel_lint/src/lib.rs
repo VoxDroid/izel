@@ -1272,8 +1272,8 @@ impl Lint<ast::Module> for OverSpecifiedEffectLint {
             }
             ast::Item::Impl(imp) => {
                 let target_name = match &imp.target {
-                    ast::Type::Path(segs, _) => segs.last().map(|s| s.as_str()),
-                    ast::Type::Prim(name) => Some(name.as_str()),
+                    ast::Type::Path(segs, _) if !segs.is_empty() => Some(segs.join("::")),
+                    ast::Type::Prim(name) => Some(name.clone()),
                     _ => None,
                 };
                 if let Some(target_name) = target_name {
@@ -1313,13 +1313,15 @@ impl Lint<ast::Module> for OverSpecifiedEffectLint {
             let mut has_raw = false;
             collect_block_calls(body, &mut calls, &mut has_zone, &mut has_raw);
 
-            // Calls to known builtins or module-local forges have known effects;
-            // only external/unresolved calls remain opaque.
+            // Calls to known builtins or module-local/qualified forges have known effects;
+            // external/unresolved calls (including unknown qualified paths) remain opaque.
             let has_opaque_call = calls.iter().any(|c| {
-                let lookup_name = c.rsplit("::").next().unwrap_or(c.as_str());
-                !Self::is_known_builtin_effect_call(lookup_name)
-                    && !qualified_forge_effects.contains_key(c.as_str())
-                    && !local_forge_effects.contains_key(c.as_str())
+                if c.contains("::") {
+                    !qualified_forge_effects.contains_key(c.as_str())
+                } else {
+                    !local_forge_effects.contains_key(c.as_str())
+                        && !Self::is_known_builtin_effect_call(c.as_str())
+                }
             });
 
             for effect in &f.effects {
@@ -1331,12 +1333,15 @@ impl Lint<ast::Module> for OverSpecifiedEffectLint {
                     continue;
                 }
                 let matched_call = calls.iter().any(|c| {
-                    let lookup_name = c.rsplit("::").next().unwrap_or(c.as_str());
-                    Self::call_matches_effect(lookup_name, &eff)
-                        || qualified_forge_effects
+                    if c.contains("::") {
+                        qualified_forge_effects
                             .get(c.as_str())
-                            .or_else(|| local_forge_effects.get(c.as_str()))
                             .is_some_and(|effs| effs.iter().any(|e| e.eq_ignore_ascii_case(&eff)))
+                    } else if let Some(effs) = local_forge_effects.get(c.as_str()) {
+                        effs.iter().any(|e| e.eq_ignore_ascii_case(&eff))
+                    } else {
+                        Self::call_matches_effect(c.as_str(), &eff)
+                    }
                 });
                 if !matched_call && (calls.is_empty() || !has_opaque_call) {
                     context.report(
@@ -3102,5 +3107,66 @@ forge bad_qualified_weave() -> i32 ! io {
             "single-segment Path io_print satisfies !io: {:?}",
             ctx2.diagnostics
         );
+    }
+
+    #[test]
+    fn test_v0780_qualified_builtin_shadowing_and_full_impl_path() {
+        let src = r#"
+ward Safe {
+    forge println() -> i64 { give 0 }
+}
+impl Pkg::Item {
+    forge run() -> i64 { give 1 }
+}
+forge bad_shadow() -> i64 ! io {
+    give Safe::println()
+}
+forge bad_impl() -> i64 ! io {
+    give Pkg::Item::run()
+}
+forge ext_qualified() -> i64 ! io {
+    give OtherPkg::println()
+}
+"#;
+        let mut lx = izel_lexer::Lexer::new(src, izel_span::SourceId(0));
+        let mut toks = Vec::new();
+        loop {
+            let t = lx.next_token();
+            let eof = t.kind == izel_lexer::TokenKind::Eof;
+            toks.push(t);
+            if eof {
+                break;
+            }
+        }
+        let cst = izel_parser::Parser::new(toks, src.to_string()).parse_source_file();
+        let lowerer = izel_ast_lower::Lowerer::new(src);
+        let module = lowerer.lower_module(&cst);
+        let mut ctx = LintContext::new();
+        OverSpecifiedEffectLint.check(&module, &mut ctx);
+        let diags = ctx.diagnostics;
+        let msgs: Vec<String> = diags.iter().map(|d| d.message.clone()).collect();
+        assert!(
+            msgs.iter().any(|m| m.contains("bad_shadow")),
+            "pure Safe::println() must not suppress W0011: {msgs:?}"
+        );
+        assert!(
+            msgs.iter().any(|m| m.contains("bad_impl")),
+            "pure Pkg::Item::run() must not suppress W0011: {msgs:?}"
+        );
+        assert!(
+            !msgs.iter().any(|m| m.contains("ext_qualified")),
+            "external OtherPkg::println() is opaque and must not warn: {msgs:?}"
+        );
+        let empty_path_mod = ast::Module {
+            items: vec![ast::Item::Impl(ast::Impl {
+                attributes: vec![],
+                weave: None,
+                target: ast::Type::Path(vec![], vec![]),
+                items: vec![],
+                span: izel_span::Span::dummy(),
+            })],
+        };
+        let mut ctx_empty = LintContext::new();
+        OverSpecifiedEffectLint.check(&empty_path_mod, &mut ctx_empty);
     }
 }

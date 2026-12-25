@@ -271,3 +271,31 @@ fn v0770_weave_parent_ident_is_lowered_rlib() {
         other => panic!("expected Weave, got {other:?}"),
     }
 }
+
+#[test]
+fn test_v0780_lower_weave_path_expr_parent() {
+    let src = "weave Sub : pkg::Base { forge run() -> i32 { give 1 } }";
+    let mut lx = izel_lexer::Lexer::new(src, izel_span::SourceId(0));
+    let mut toks = Vec::new();
+    loop {
+        let t = lx.next_token();
+        let eof = t.kind == izel_lexer::TokenKind::Eof;
+        toks.push(t);
+        if eof {
+            break;
+        }
+    }
+    let cst = izel_parser::Parser::new(toks, src.to_string()).parse_source_file();
+    let lowerer = izel_ast_lower::Lowerer::new(src);
+    let module = lowerer.lower_module(&cst);
+    let izel_parser::ast::Item::Weave(w) = &module.items[0] else {
+        panic!("expected weave item");
+    };
+    assert_eq!(w.name, "Sub");
+    assert_eq!(
+        w.parents.len(),
+        1,
+        "expected qualified parent weave: {:?}",
+        w.parents
+    );
+}

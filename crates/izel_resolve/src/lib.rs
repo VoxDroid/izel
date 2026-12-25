@@ -804,6 +804,14 @@ impl Resolver {
                     let Some(module_scope) = sym.module_scope.clone() else {
                         return;
                     };
+                    if is_last {
+                        if let Some((path, _)) = lock_read(&self.loaded_modules)
+                            .iter()
+                            .find(|(_, s)| Arc::ptr_eq(s, &module_scope))
+                        {
+                            lock_write(&self.draw_target_paths).insert(node.span(), path.clone());
+                        }
+                    }
                     current_scope = module_scope;
                 }
                 None => {

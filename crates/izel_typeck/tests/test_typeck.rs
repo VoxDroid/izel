@@ -894,3 +894,37 @@ forge main() -> i32 {
     assert!(tc2.effect_boundaries.contains_key("a::shared_op"));
     assert!(tc2.effect_boundaries.contains_key("shared_op"));
 }
+
+#[test]
+fn test_v0780_rlib_colliding_leaf_draw_preserves_first_binding() {
+    let mod_a = parse_module("forge tag() -> i64 { give 1 }\n");
+    let mod_b = parse_module("forge tag() -> bool { give true }\n");
+    let path_a = std::path::PathBuf::from("/virtual/rlib_dir_a/helper.iz");
+    let path_b = std::path::PathBuf::from("/virtual/rlib_dir_b/helper.iz");
+    let span_a = Span::new(izel_span::BytePos(1), izel_span::BytePos(10), SourceId(1));
+    let span_b = Span::new(izel_span::BytePos(1), izel_span::BytePos(10), SourceId(2));
+    let main_mod = ast::Module {
+        items: vec![
+            ast::Item::Draw(ast::Draw {
+                path: vec!["dir_a".to_string(), "helper".to_string()],
+                is_wildcard: false,
+                span: span_a,
+            }),
+            ast::Item::Draw(ast::Draw {
+                path: vec!["dir_b".to_string(), "helper".to_string()],
+                is_wildcard: false,
+                span: span_b,
+            }),
+        ],
+    };
+    let mut tc = TypeChecker::with_builtins();
+    tc.ast_modules_by_path.insert(path_a.clone(), mod_a);
+    tc.ast_modules_by_path.insert(path_b.clone(), mod_b);
+    {
+        let mut map = tc.draw_target_paths.write().unwrap();
+        map.insert(span_a, path_a);
+        map.insert(span_b, path_b);
+    }
+    tc.check_project(&main_mod, std::collections::HashMap::new());
+    assert!(tc.diagnostics.is_empty(), "diags: {:?}", tc.diagnostics);
+}

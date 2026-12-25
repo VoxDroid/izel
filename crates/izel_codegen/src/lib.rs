@@ -2314,9 +2314,17 @@ impl<'ctx, 'a> MirCodegen<'ctx, 'a> {
                     }
                 };
                 let int_ty = val.get_type();
-                let is_wide = int_ty.get_bit_width() > 64;
+                let bw = int_ty.get_bit_width();
+                let is_wide = bw > 64;
+                let max_val = if bw < 128 {
+                    (1u128 << bw) - 1
+                } else {
+                    u128::MAX
+                };
+                let mut seen_keys = std::collections::HashSet::new();
                 let cases: Vec<(IntValue<'ctx>, LlvmBasicBlock<'ctx>)> = targets
                     .iter()
+                    .filter(|(k, _)| *k <= max_val && seen_keys.insert(*k))
                     .map(|(k, v)| {
                         let case_val = if is_wide {
                             let words = [*k as u64, (*k >> 64) as u64];
@@ -16581,5 +16589,63 @@ mod tests {
             ir.contains("1208925819614629174706176"),
             "expected 2^80 switch case in IR:\n{ir}"
         );
+    }
+
+    #[test]
+    fn test_v0780_switch_int_filters_oob_and_duplicate_keys() {
+        let context = Context::create();
+        let cg = Codegen::new(&context, "v0780_switch_oob", "");
+        let mut body = izel_mir::MirBody::new();
+        let l_x = izel_mir::Local(0);
+        let l_res = izel_mir::Local(1);
+        for (name, ty) in [
+            ("x", Type::Prim(PrimType::U8)),
+            ("res", Type::Prim(PrimType::I32)),
+        ] {
+            body.locals.push(izel_mir::LocalData {
+                name: name.into(),
+                ty,
+            });
+        }
+        let b1 = body.blocks.add_node(izel_mir::BasicBlock {
+            instructions: vec![izel_mir::Instruction::Assign(
+                l_res,
+                izel_mir::Rvalue::Use(izel_mir::Operand::Constant(izel_mir::Constant::Int(10))),
+            )],
+            terminator: Some(izel_mir::Terminator::Return(Some(izel_mir::Operand::Copy(
+                l_res,
+            )))),
+        });
+        let b2 = body.blocks.add_node(izel_mir::BasicBlock {
+            instructions: vec![izel_mir::Instruction::Assign(
+                l_res,
+                izel_mir::Rvalue::Use(izel_mir::Operand::Constant(izel_mir::Constant::Int(20))),
+            )],
+            terminator: Some(izel_mir::Terminator::Return(Some(izel_mir::Operand::Copy(
+                l_res,
+            )))),
+        });
+        let b0 = body.blocks.add_node(izel_mir::BasicBlock {
+            instructions: vec![izel_mir::Instruction::Assign(
+                l_x,
+                izel_mir::Rvalue::Use(izel_mir::Operand::Constant(izel_mir::Constant::Int(1))),
+            )],
+            terminator: Some(izel_mir::Terminator::SwitchInt(
+                izel_mir::Operand::Copy(l_x),
+                vec![(257u128, b1), (1u128, b1), (1u128, b2)],
+                b2,
+            )),
+        });
+        body.entry = b0;
+
+        let test_fn = cg.module.add_function(
+            "switch_u8_oob",
+            context.i32_type().fn_type(&[], false),
+            None,
+        );
+        let mut mcg = MirCodegen::new(&context, &cg.module, &cg.builder);
+        mcg.gen_mir_body(test_fn, &body).expect("gen_mir_body");
+        let ir = cg.module.print_to_string().to_string();
+        assert_eq!(ir.matches("i8 1, label").count(), 1, "IR:\n{ir}");
     }
 }

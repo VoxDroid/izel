@@ -686,3 +686,35 @@ fn v0770_rlib_virtual_root_scope_draw() {
     v_resolver.resolve_source_file(&cst, src);
     assert!(v_resolver.draw_target_paths.read().unwrap().is_empty());
 }
+
+#[test]
+fn v0780_duplicate_draw_records_second_span_canonical_path() {
+    let dir = std::env::temp_dir().join(format!("izel_v0780_dup_draw_{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let mod_file = dir.join("helper.iz");
+    std::fs::write(&mod_file, "forge val() -> i32 { give 1 }\n").unwrap();
+    let main_src = "draw helper\ndraw helper\nforge main() -> i32 { give val() }\n";
+    let mut lx = izel_lexer::Lexer::new(main_src, izel_span::SourceId(0));
+    let mut toks = Vec::new();
+    loop {
+        let t = lx.next_token();
+        let eof = t.kind == izel_lexer::TokenKind::Eof;
+        toks.push(t);
+        if eof {
+            break;
+        }
+    }
+    let cst = izel_parser::Parser::new(toks, main_src.to_string()).parse_source_file();
+    let mut resolver = Resolver::new(Some(dir.clone()));
+    resolver.resolve_source_file(&cst, main_src);
+    let recorded = resolver.draw_target_paths.read().unwrap();
+    assert_eq!(
+        recorded.len(),
+        2,
+        "expected both draw spans recorded: {recorded:?}"
+    );
+    let canon = std::fs::canonicalize(&mod_file).unwrap();
+    assert!(recorded.values().all(|p| p == &canon));
+    let _ = std::fs::remove_dir_all(&dir);
+}

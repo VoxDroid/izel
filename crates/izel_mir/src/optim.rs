@@ -271,7 +271,7 @@ impl ConstFold {
                 Some(Terminator::SwitchInt(Operand::Constant(c), targets, otherwise)) => {
                     let discr = match c {
                         Constant::Bool(b) => Some(if *b { 1u128 } else { 0u128 }),
-                        Constant::Int(v) if *v >= 0 => Some(*v as u128),
+                        Constant::Int(v) => Some(*v as u128),
                         _ => None,
                     };
                     discr.map(|val| {
@@ -5978,4 +5978,34 @@ fn test_v0680_sroa_skips_moved_dst_and_storage_dead_src() {
         .push(Instruction::StorageDead(s2));
     body2.blocks[bb2].terminator = Some(Terminator::Return(Some(Operand::Move(d2))));
     assert!(!Sroa::run_changed(&mut body2));
+}
+
+#[test]
+fn test_v0780_const_fold_negative_switch_int() {
+    let mut body = MirBody::new();
+    let b0 = body.entry;
+    let b_neg = body.blocks.add_node(BasicBlock {
+        instructions: vec![],
+        terminator: Some(Terminator::Return(None)),
+    });
+    let b_def = body.blocks.add_node(BasicBlock {
+        instructions: vec![],
+        terminator: Some(Terminator::Return(None)),
+    });
+    body.blocks
+        .add_edge(b0, b_neg, ControlFlow::Conditional(true));
+    body.blocks
+        .add_edge(b0, b_def, ControlFlow::Conditional(false));
+    body.blocks[b0].terminator = Some(Terminator::SwitchInt(
+        Operand::Constant(Constant::Int(-1)),
+        vec![((-1i128) as u128, b_neg)],
+        b_def,
+    ));
+
+    let changed = ConstFold::run_changed(&mut body);
+    assert!(changed);
+    assert_eq!(
+        format!("{:?}", body.blocks[b0].terminator),
+        format!("{:?}", Some(Terminator::Goto(b_neg)))
+    );
 }

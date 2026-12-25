@@ -2194,6 +2194,7 @@ impl<'a> Lowerer<'a> {
                 SyntaxElement::Node(n)
                     if (n.kind == NodeKind::Type
                         || n.kind == NodeKind::Ident
+                        || n.kind == NodeKind::PathExpr
                         || n.kind == NodeKind::PointerType
                         || n.kind == NodeKind::OptionalType)
                         && !in_body =>
@@ -7106,6 +7107,23 @@ weave W Extra {}";
             ast::Item::Weave(w) => {
                 assert_eq!(w.name, "Sub");
                 assert_eq!(w.parents.len(), 1);
+                let src2 = "weave Child : mod_a::Parent {}";
+                let mut lx2 = izel_lexer::Lexer::new(src2, izel_span::SourceId(0));
+                let mut toks2 = Vec::new();
+                loop {
+                    let t = lx2.next_token();
+                    let eof = t.kind == izel_lexer::TokenKind::Eof;
+                    toks2.push(t);
+                    if eof {
+                        break;
+                    }
+                }
+                let cst2 = izel_parser::Parser::new(toks2, src2.to_string()).parse_source_file();
+                let m2 = Lowerer::new(src2).lower_module(&cst2);
+                match &m2.items[0] {
+                    ast::Item::Weave(w2) => assert_eq!(w2.parents.len(), 1),
+                    other => panic!("expected Weave, got {other:?}"),
+                }
             }
             other => panic!("expected Weave, got {other:?}"),
         }

@@ -89,6 +89,13 @@ jobs:
               if not matches or any(m != expected for m in matches):
                   sys.exit(f"error: {path} matches {matches} for {pat!r}, expected all == '{expected}'")
 
+          roadmap_text = open("docs/ROADMAP_TO_V1.md", encoding="utf-8").read()
+          if re.search(r'[\x80-\x9f]', roadmap_text):
+              sys.exit("error: docs/ROADMAP_TO_V1.md contains raw C1 control characters (U+0080..U+009F)")
+          in_release_rows = re.findall(r'^\| \*\*`v([^`]+)`\*\* \|[^\n]*\|\s*\*\*In Release\*\*\s*\|', roadmap_text, re.MULTILINE)
+          if in_release_rows != [cargo_ver]:
+              sys.exit(f"error: docs/ROADMAP_TO_V1.md In Release table rows {in_release_rows} must be exactly ['{cargo_ver}']")
+
           cl_versions = re.findall(r'^## \[([0-9]+\.[0-9]+\.[0-9]+(?:-[A-Za-z0-9.]+)?)\]', open("CHANGELOG.md", encoding="utf-8").read(), re.MULTILINE)
           if not cl_versions or cl_versions[0] != cargo_ver:
               sys.exit(f"error: CHANGELOG.md latest heading '{cl_versions[0] if cl_versions else None}' does not match Cargo.toml '{cargo_ver}'")
@@ -253,11 +260,9 @@ jobs:
         with:
           name: izel-${{ matrix.target }}
           path: |
-            dist/izel-${{ matrix.target }}.tar.gz
-            dist/izel-${{ matrix.target }}.tar.gz.sha256
-            dist/izel-${{ matrix.target }}.zip
-            dist/izel-${{ matrix.target }}.zip.sha256
-          if-no-files-found: ignore
+            dist/izel-${{ matrix.target }}.${{ matrix.archive }}
+            dist/izel-${{ matrix.target }}.${{ matrix.archive }}.sha256
+          if-no-files-found: error
 
   publish-release:
     needs: [verify-version, build-release-artifacts]
