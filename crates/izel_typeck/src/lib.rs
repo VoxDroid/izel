@@ -1256,22 +1256,18 @@ impl TypeChecker {
                         }
                         if let Some(prev) = prev_env {
                             self.define_scheme(fname.clone(), prev);
-                            match prev_overloads {
-                                Some(ov) => {
-                                    self.overload_env.insert(fname.clone(), ov);
-                                }
-                                None => {
-                                    self.overload_env.remove(&fname);
-                                }
+                            if prev_overloads.is_none() {
+                                self.overload_env.remove(&fname);
                             }
-                            match prev_boundary {
-                                Some(b) => {
-                                    self.effect_boundaries.insert(fname, b);
-                                }
-                                None => {
-                                    self.effect_boundaries.remove(&fname);
-                                }
+                            if prev_boundary.is_none() {
+                                self.effect_boundaries.remove(&fname);
                             }
+                        }
+                        if let Some(ov) = prev_overloads {
+                            self.overload_env.insert(fname.clone(), ov);
+                        }
+                        if let Some(b) = prev_boundary {
+                            self.effect_boundaries.insert(fname, b);
                         }
                     }
                 }

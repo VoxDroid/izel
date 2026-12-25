@@ -1,4 +1,4 @@
-# CI & Release Workflow Notes (`v0.71.0`)
+# CI & Release Workflow Notes (`v0.72.0`)
 
 All GitHub Actions workflows under `.github/workflows/` are live on `main` and use Node 24 (`FORCE_JAVASCRIPT_ACTIONS_TO_NODE24: true`).
 
@@ -18,4 +18,4 @@ Triggered on `v*` tag pushes (all official release tags are GPG-signed; 6 jobs t
 
 ## Nightly Regression & Fuzzing (`.github/workflows/nightly.yml`)
 
-- Runs scheduled nightly compiler, fuzzing, and cross-crate regression checks on `main`.
+- Runs scheduled nightly `cargo test --workspace` and a 120-second `cargo fuzz run lexer_fuzz` pass on nightly Rust (`main`).

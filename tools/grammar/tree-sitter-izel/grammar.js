@@ -208,14 +208,15 @@ module.exports = grammar({
         optional(";"),
       ),
 
+    deref_lhs: ($) =>
+      seq(
+        "*",
+        choice($.deref_lhs, $.identifier, $.paren_expr, $.field_expr, $.index_expr),
+      ),
+
     assign_stmt: ($) =>
       seq(
-        choice(
-          $.field_expr,
-          $.index_expr,
-          seq("*", choice($.identifier, $.paren_expr, $.field_expr, $.index_expr)),
-          $.identifier,
-        ),
+        choice($.field_expr, $.index_expr, $.deref_lhs, $.identifier),
         choice("=", "+=", "-=", "*=", "/=", "%="),
         $.expr,
         optional(";"),

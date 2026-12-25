@@ -616,3 +616,26 @@ fn test_v035_std_exe_discovery_and_dep_traversal_guard() {
     let _ = std::fs::remove_dir_all(&root);
     let _ = std::fs::remove_dir_all(&work_dir);
 }
+
+#[test]
+fn test_v0720_loaded_csts_by_path_preserves_same_basename_modules() {
+    let base = std::env::temp_dir().join(format!("izel_resolve_v0720_{}", std::process::id()));
+    let dir_a = base.join("a");
+    let dir_b = base.join("b");
+    let _ = std::fs::remove_dir_all(&base);
+    std::fs::create_dir_all(&dir_a).unwrap();
+    std::fs::create_dir_all(&dir_b).unwrap();
+    let file_a = dir_a.join("helper.iz");
+    let file_b = dir_b.join("helper.iz");
+    std::fs::write(&file_a, "forge fa() -> int { give 1 }").unwrap();
+    std::fs::write(&file_b, "forge fb() -> int { give 2 }").unwrap();
+
+    let mut r = Resolver::new(Some(dir_a.clone()));
+    assert!(r.load_module("helper").is_some());
+    r.base_path = Some(dir_b.clone());
+    assert!(r.load_module("helper").is_some());
+
+    let map = r.loaded_csts_by_path.read().unwrap();
+    assert_eq!(map.len(), 2);
+    let _ = std::fs::remove_dir_all(&base);
+}

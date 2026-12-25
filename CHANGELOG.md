@@ -4,6 +4,18 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
+## [0.72.0] - 2026-12-25
+
+### Fixed
+- **Lexer (`izel_lexer`)**: Added top-level raw byte string (`br"..."` / `br#"..."#`) support in `lex_ident_or_keyword` matching `lex_interpolated_string`, and gated backslash escape skipping in `lex_interpolated_string` on `brace_depth == 0`.
+- **Resolver & Type Checker (`izel_resolve`, `izel_typeck`)**: Added canonical `PathBuf`-keyed `loaded_csts_by_path` alongside `loaded_csts` so distinct directories with identical module basenames do not overwrite each other; stopped inserting empty `overload_env` entries on non-overloaded `draw` forges and decoupled `prev_overloads`/`prev_boundary` restoration from `prev_env`.
+- **MIR Optimizer (`izel_opt`)**: Enforced operand signedness matching on `BinOp::Mul` strength reduction and guarded `width == 0` in `AlgebraicSimplification::simplify_rvalue`.
+- **Diagnostics (`izel_diagnostics`)**: Replaced decoupled `using` + `using(` matching with adjacent word-bounded call scanning, tightened `zone` escape/converge matching to explicit inflected words, and word-bounded `"not found"` / `"unknown identifier"` inference.
+- **Standard Library (`std/collections.iz`)**: Fixed `strmap_put_grow` silent insert drops on cap/OOM by returning `nil` (freeing the old buffer), added single-pass `strmap_update_existing` for existing-key updates, fixed `vec_push_grow` old-buffer leak on `vec_reserve` failure, and aligned the `map_hash_str_key2` doc comment.
+- **Package Manager & Query Cache (`izel_pm`, `izel_query`)**: Replaced greedy BFS in `resolve_dependency_graph` with a deterministic recursive backtracking solver; hardened `ArtifactCache::lookup` with `O_NOFOLLOW` single-descriptor reads, `u64` size parsing, and unknown `.meta` key rejection; cleared pre-existing dependencies unconditionally on `QueryDatabase::execute` entry.
+- **Formatter & Grammar (`izel_fmt`, `tree-sitter-izel`)**: Preserved spaces after generic close (`>` / `>>`) before `Self`, `self`, `&`, and `*`, and added recursive `deref_lhs` support for nested pointer dereference assignments (`**p = 1`).
+- **Bootstrap, Installers, CI & Docs**: Validated explicit `IZEL_CC` in `self_host_bootstrap.sh --dry-run` with a POSIX `pwd -P` canonicalization fallback; staged `izelc`/`izel` binaries as `.new` before atomic swap with rollback in `install.sh` and `install.ps1`; anchored `release.yml` `verify-version` doc regexes; aligned `docs/ci_workflow_notes.md` and `tools/grammar/tree-sitter-izel/README.md` with actual CI behavior.
+
 ## [0.71.0] - 2026-12-25
 
 ### Fixed
