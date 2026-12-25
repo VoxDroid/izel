@@ -288,9 +288,14 @@ pub fn infer_error_code(msg: &str) -> &'static str {
             .split(|c: char| !c.is_ascii_alphanumeric() && c != '_')
             .any(|w| w == word)
     };
+    let has_word_prefix = |prefix: &str| {
+        lower
+            .split(|c: char| !c.is_ascii_alphanumeric() && c != '_')
+            .any(|w| w.starts_with(prefix))
+    };
     let is_field_shape_variant =
         has_word("field") || has_word("fields") || has_word("shape") || has_word("variant");
-    if has_word("zone") && (lower.contains("escap") || lower.contains("converge")) {
+    if has_word("zone") && (has_word_prefix("escap") || has_word_prefix("converge")) {
         "E0404"
     } else if has_word("moved") || lower.contains("use after move") {
         "E0401"
@@ -302,21 +307,23 @@ pub fn infer_error_code(msg: &str) -> &'static str {
     {
         "E0402"
     } else if is_field_shape_variant
-        && (lower.contains("not found") || lower.contains("undefined") || lower.contains("unknown"))
+        && (lower.contains("not found")
+            || has_word("undefined")
+            || has_word("unknown")
+            || has_word("unresolved"))
     {
         "E0306"
-    } else if lower.contains("undefined")
+    } else if has_word("undefined")
         || lower.contains("unknown identifier")
         || lower.contains("not found")
-        || lower.contains("unresolved")
+        || has_word("unresolved")
     {
         "E0302"
     } else if has_word("immutable") {
         "E0403"
     } else if has_word("effect")
         || has_word("effects")
-        || lower.contains("using(")
-        || lower.contains("using (")
+        || (has_word("using") && (lower.contains("using(") || lower.contains("using (")))
     {
         "E0307"
     } else if has_word("contract")
@@ -337,7 +344,7 @@ pub fn infer_error_code(msg: &str) -> &'static str {
     } else if has_word("argument")
         || has_word("arguments")
         || has_word("arity")
-        || (lower.contains("expects") && (has_word("arg") || has_word("args")))
+        || (has_word("expects") && (has_word("arg") || has_word("args")))
     {
         "E0303"
     } else if has_word("return") || has_word("returns") || has_word("give") {
@@ -833,5 +840,18 @@ mod v029_coverage_tests {
         assert_eq!(infer_error_code("wrong arguments"), "E0303");
         assert_eq!(infer_error_code("invalid operators"), "E0304");
         assert_eq!(infer_error_code("unborrowed value"), "E0301");
+    }
+
+    #[test]
+    fn test_v0710_word_bounded_classifiers_and_unresolved_field() {
+        assert_eq!(infer_error_code("unresolved field foo on Bar"), "E0306");
+        assert_eq!(infer_error_code("reusing(x) failed"), "E0301");
+        assert_eq!(infer_error_code("fusing (a, b) failed"), "E0301");
+        assert_eq!(infer_error_code("missing using(IO) effect"), "E0307");
+        assert_eq!(infer_error_code("disrespects arg convention"), "E0301");
+        assert_eq!(infer_error_code("value in zone escapes scope"), "E0404");
+        assert_eq!(infer_error_code("zone must converge"), "E0404");
+        assert_eq!(infer_error_code("zone landscape mismatch"), "E0301");
+        assert_eq!(infer_error_code("error using foo"), "E0301");
     }
 }

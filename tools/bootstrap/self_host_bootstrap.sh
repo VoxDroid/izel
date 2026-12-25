@@ -18,7 +18,7 @@ elif [[ -n "${1:-}" ]]; then
     exit 2
 fi
 
-if [[ -z "${LLVM_SYS_170_PREFIX:-}" ]] && [[ -x "${ROOT_DIR}/tools/ci/with_llvm_env.sh" ]]; then
+if [[ "${DRY_RUN}" == false ]] && [[ -z "${LLVM_SYS_170_PREFIX:-}" ]] && [[ -x "${ROOT_DIR}/tools/ci/with_llvm_env.sh" ]]; then
     exec "${ROOT_DIR}/tools/ci/with_llvm_env.sh" "$0" "$@"
 fi
 
@@ -45,7 +45,10 @@ echo "[bootstrap] verifying bootstrap source checksums"
 )
 
 CLANG_CANDIDATE="${IZEL_CC:-$(command -v clang-17 || command -v clang || true)}"
-CLANG_BIN="$(command -v "${CLANG_CANDIDATE}" || true)"
+CLANG_BIN=""
+if [[ -n "${CLANG_CANDIDATE}" ]]; then
+    CLANG_BIN="$(command -v "${CLANG_CANDIDATE}" || true)"
+fi
 
 STAGE1_BIN="${ROOT_DIR}/target/release/izelc"
 echo "[bootstrap] stage1 binary: ${STAGE1_BIN}"
@@ -70,7 +73,11 @@ if [[ -z "${CLANG_BIN}" || ! -x "${CLANG_BIN}" ]]; then
     echo "error: clang-17 or clang not found in PATH (set IZEL_CC to override)" >&2
     exit 1
 fi
-CLANG_BIN="$(readlink -f "${CLANG_BIN}")"
+if command -v realpath >/dev/null 2>&1; then
+    CLANG_BIN="$(realpath "${CLANG_BIN}")"
+elif command -v readlink >/dev/null 2>&1 && readlink -f "${CLANG_BIN}" >/dev/null 2>&1; then
+    CLANG_BIN="$(readlink -f "${CLANG_BIN}")"
+fi
 
 mkdir -p "${STAGE_DIR}"
 

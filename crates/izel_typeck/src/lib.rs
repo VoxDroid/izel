@@ -1221,20 +1221,27 @@ impl TypeChecker {
                         self.collect_item_signature(item);
                     }
                     for (fname, (prev_env, prev_overloads, prev_boundary)) in saved_forges {
-                        let drawn_scheme = self
-                            .env
-                            .last()
-                            .and_then(|s| s.get(&fname))
-                            .cloned()
-                            .expect("collected forge scheme");
-                        self.define_scheme(
-                            format!("{}::{}", full_prefix, fname),
-                            drawn_scheme.clone(),
-                        );
-                        if d.path.len() > 1 {
+                        if let Some(drawn_scheme) =
+                            self.env.last().and_then(|s| s.get(&fname)).cloned()
+                        {
                             self.define_scheme(
+                                format!("{}::{}", full_prefix, fname),
+                                drawn_scheme.clone(),
+                            );
+                            if d.path.len() > 1 {
+                                self.define_scheme(
+                                    format!("{}::{}", d.path[d.path.len() - 1], fname),
+                                    drawn_scheme,
+                                );
+                            }
+                        }
+                        let drawn_ov = self.overload_env.get(&fname).cloned().unwrap_or_default();
+                        self.overload_env
+                            .insert(format!("{}::{}", full_prefix, fname), drawn_ov.clone());
+                        if d.path.len() > 1 {
+                            self.overload_env.insert(
                                 format!("{}::{}", d.path[d.path.len() - 1], fname),
-                                drawn_scheme,
+                                drawn_ov,
                             );
                         }
                         if let Some(boundary) = self.effect_boundaries.get(&fname).cloned() {
@@ -1249,12 +1256,22 @@ impl TypeChecker {
                         }
                         if let Some(prev) = prev_env {
                             self.define_scheme(fname.clone(), prev);
-                        }
-                        if let Some(ov) = prev_overloads {
-                            self.overload_env.insert(fname.clone(), ov);
-                        }
-                        if let Some(b) = prev_boundary {
-                            self.effect_boundaries.insert(fname, b);
+                            match prev_overloads {
+                                Some(ov) => {
+                                    self.overload_env.insert(fname.clone(), ov);
+                                }
+                                None => {
+                                    self.overload_env.remove(&fname);
+                                }
+                            }
+                            match prev_boundary {
+                                Some(b) => {
+                                    self.effect_boundaries.insert(fname, b);
+                                }
+                                None => {
+                                    self.effect_boundaries.remove(&fname);
+                                }
+                            }
                         }
                     }
                 }
@@ -10658,5 +10675,60 @@ forge op() -> i64 { give 2 }
             tc.env.last().unwrap().get("ws::GVAL").unwrap().ty,
             Type::Prim(PrimType::Bool)
         );
+    }
+
+    #[test]
+    fn test_v0710_draw_qualifies_overloads_and_restores_shadowed_caller_cleanly() {
+        let parse = |s: &str| {
+            let tokens = tokenize(s);
+            let mut parser = izel_parser::Parser::new(tokens, s.to_string());
+            let cst = parser.parse_source_file();
+            izel_ast_lower::Lowerer::new(s).lower_module(&cst)
+        };
+        let mut tc = TypeChecker::new();
+        let mod_src = r#"
+#[effect_boundary(io)]
+forge ov(x: i32) -> i32 { give x }
+#[effect_boundary(io)]
+forge ov(x: str) -> str { give x }
+"#;
+        let mod_ast = parse(mod_src);
+        tc.ast_modules
+            .insert("pkg/mod_ov".to_string(), mod_ast.clone());
+
+        let caller_src = r#"
+forge ov(x: bool) -> bool { give x }
+"#;
+        let caller_ast = parse(caller_src);
+        for item in &caller_ast.items {
+            tc.collect_item_signature(item);
+        }
+        // Clear caller's overload entry so prev_overloads is None while prev_env is Some
+        tc.overload_env.remove("ov");
+        let draw_item = ast::Item::Draw(ast::Draw {
+            path: vec!["pkg".to_string(), "mod_ov".to_string()],
+            is_wildcard: false,
+            span: Span::dummy(),
+        });
+        tc.collect_item_signature(&draw_item);
+        assert!(tc.overload_env.contains_key("pkg::mod_ov::ov"));
+        assert!(tc.overload_env.contains_key("mod_ov::ov"));
+        assert!(tc.effect_boundaries.contains_key("pkg::mod_ov::ov"));
+        assert!(tc.effect_boundaries.contains_key("mod_ov::ov"));
+        // Caller's `ov` had no prior overloads or effect boundary; drawn entries must not leak.
+        assert!(!tc.overload_env.contains_key("ov"));
+        assert!(!tc.effect_boundaries.contains_key("ov"));
+
+        // Also cover empty env stack + single-segment draw path
+        let mut tc2 = TypeChecker::new();
+        tc2.ast_modules.insert("solo".to_string(), mod_ast);
+        tc2.env.clear();
+        let solo_draw = ast::Item::Draw(ast::Draw {
+            path: vec!["solo".to_string()],
+            is_wildcard: false,
+            span: Span::dummy(),
+        });
+        tc2.collect_item_signature(&solo_draw);
+        assert!(tc2.overload_env.contains_key("solo::ov"));
     }
 }

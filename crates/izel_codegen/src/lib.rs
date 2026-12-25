@@ -2683,7 +2683,10 @@ impl<'ctx, 'a> MirCodegen<'ctx, 'a> {
                 } else {
                     let bw = int_ty.get_bit_width();
                     let min_val = if bw > 64 {
-                        int_ty.const_int_arbitrary_precision(&[0, 1u64 << 63])
+                        let words = bw.div_ceil(64) as usize;
+                        let mut arr = vec![0u64; words];
+                        arr[words - 1] = 1u64 << ((bw - 1) % 64);
+                        int_ty.const_int_arbitrary_precision(&arr)
                     } else {
                         int_ty.const_int(1u64 << (bw - 1), false)
                     };

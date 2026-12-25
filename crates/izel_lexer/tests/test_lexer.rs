@@ -361,3 +361,14 @@ fn test_v0650_interpolated_string_raw_strings_integration() {
         assert_eq!(tok.span.hi.0 as usize, src.len());
     }
 }
+
+#[test]
+fn test_v0710_rlib_interpolated_raw_byte_string() {
+    let src = r#"`prefix {br"a\"} suffix`"#;
+    let mut lexer = izel_lexer::Lexer::new(src, izel_span::SourceId(0));
+    let tok = lexer.next_token();
+    assert_eq!(
+        tok.kind,
+        izel_lexer::TokenKind::InterpolatedStr { terminated: true }
+    );
+}

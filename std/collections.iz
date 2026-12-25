@@ -451,6 +451,9 @@ forge strmap_alloc(cap: int, key_pool_cap: int) -> ptr {
 }
 
 forge strmap_new(cap: int) -> ptr {
+    given cap > 16777215 {
+        give nil
+    }
     give strmap_alloc(cap, cap * 16)
 }
 
@@ -540,6 +543,10 @@ forge strmap_put_grow(m: ptr, key: str, val: int) -> ptr {
     given m == nil {
         give nil
     }
+    given strmap_contains(m, key) {
+        strmap_put(m, key, val)
+        give m
+    }
     let len = read_i32(m, 0)
     let cap = read_i32(m, 1)
     let used = read_i32(m, 2)
@@ -547,6 +554,9 @@ forge strmap_put_grow(m: ptr, key: str, val: int) -> ptr {
     let klen = coll_str_len(key)
     let ~cur = m
     given (len + 1) * 4 >= cap * 3 || used + klen > kcap {
+        given cap > 33554431 || kcap > 134217727 {
+            give cur
+        }
         let new_cap = cap * 2
         let ~new_kcap = kcap * 2
         given new_kcap < used + klen + 64 {

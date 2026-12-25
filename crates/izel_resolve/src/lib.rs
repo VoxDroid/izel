@@ -99,6 +99,7 @@ pub struct Resolver {
     pub next_def_id: Arc<AtomicU32>,
     pub next_source_id: Arc<AtomicU32>,
     pub loading_modules: Arc<RwLock<HashSet<PathBuf>>>,
+    pub loaded_modules: Arc<RwLock<FxHashMap<PathBuf, Arc<Scope>>>>,
 }
 
 impl Default for Resolver {
@@ -131,6 +132,7 @@ impl Resolver {
             next_def_id: Arc::new(AtomicU32::new(1)),
             next_source_id: Arc::new(AtomicU32::new(0)),
             loading_modules: Arc::new(RwLock::new(HashSet::new())),
+            loaded_modules: Arc::new(RwLock::new(FxHashMap::default())),
         }
     }
 
@@ -150,17 +152,12 @@ impl Resolver {
             next_def_id: Arc::clone(&self.next_def_id),
             next_source_id: Arc::clone(&self.next_source_id),
             loading_modules: Arc::clone(&self.loading_modules),
+            loaded_modules: Arc::clone(&self.loaded_modules),
         };
         Some(resolver)
     }
 
     pub fn load_module(&mut self, name: &str) -> Option<Arc<Scope>> {
-        if let Some(mod_sym) = self.root_scope.resolve_local(name) {
-            if mod_sym.is_module {
-                return mod_sym.module_scope.clone();
-            }
-        }
-
         let base = self.base_path.as_ref()?;
         let file_path = if let Some(stripped) = name.strip_prefix("std/") {
             let env_std = std::env::var("IZEL_STD_PATH").ok();
@@ -176,6 +173,11 @@ impl Resolver {
         };
 
         if !file_path.exists() {
+            if let Some(sym) = self.root_scope.resolve_local(name) {
+                if let Some(scope) = &sym.module_scope {
+                    return Some(scope.clone());
+                }
+            }
             return None;
         }
 
@@ -190,6 +192,9 @@ impl Resolver {
         }
 
         let canonical = std::fs::canonicalize(&file_path).unwrap_or(file_path.clone());
+        if let Some(cached) = lock_read(&self.loaded_modules).get(&canonical).cloned() {
+            return Some(cached);
+        }
         {
             let mut loading = lock_write(&self.loading_modules);
             if !loading.insert(canonical.clone()) {
@@ -198,7 +203,7 @@ impl Resolver {
         }
         let _loading_guard = LoadingModuleGuard {
             set: self.loading_modules.clone(),
-            path: canonical,
+            path: canonical.clone(),
         };
 
         let source = std::fs::read_to_string(&file_path).ok()?;
@@ -229,17 +234,7 @@ impl Resolver {
         self.base_path = prev_base;
 
         lock_write(&self.loaded_csts).insert(name.to_string(), (cst, source));
-        let mod_id = self.next_id();
-        self.root_scope.define_module(
-            name.to_string(),
-            Span::new(
-                izel_span::BytePos(0),
-                izel_span::BytePos(0),
-                izel_span::SourceId(source_id),
-            ),
-            mod_id,
-            new_mod_scope.clone(),
-        );
+        lock_write(&self.loaded_modules).insert(canonical, new_mod_scope.clone());
 
         Some(new_mod_scope)
     }
@@ -1907,5 +1902,40 @@ impl next {
             pkg_scope.resolve_local("nonexistent").is_none(),
             "unresolved draw must not mutate parent scope with an empty stub"
         );
+    }
+
+    #[test]
+    fn test_v0710_canonical_module_cache_avoids_cross_dir_collision() {
+        let root = std::env::temp_dir().join(format!("izel_resolve_v0710_{}", std::process::id()));
+        let dir_a = root.join("a");
+        let dir_b = root.join("b");
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(&dir_a).unwrap();
+        std::fs::create_dir_all(&dir_b).unwrap();
+        std::fs::write(
+            dir_a.join("helper.iz"),
+            "forge from_a() -> i32 { give 1 }\n",
+        )
+        .unwrap();
+        std::fs::write(
+            dir_b.join("helper.iz"),
+            "forge from_b() -> i32 { give 2 }\n",
+        )
+        .unwrap();
+
+        let mut resolver = Resolver::new(Some(dir_a.clone()));
+        let scope_a1 = resolver.load_module("helper").expect("load a/helper.iz");
+        let scope_a2 = resolver.load_module("helper").expect("cached a/helper.iz");
+        assert!(Arc::ptr_eq(&scope_a1, &scope_a2));
+        assert!(scope_a1.resolve_local("from_a").is_some());
+        assert!(scope_a1.resolve_local("from_b").is_none());
+
+        resolver.base_path = Some(dir_b);
+        let scope_b = resolver.load_module("helper").expect("load b/helper.iz");
+        assert!(!Arc::ptr_eq(&scope_a1, &scope_b));
+        assert!(scope_b.resolve_local("from_b").is_some());
+        assert!(scope_b.resolve_local("from_a").is_none());
+
+        let _ = std::fs::remove_dir_all(&root);
     }
 }

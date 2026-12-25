@@ -333,13 +333,21 @@ impl IncrementalCache {
         let mut expected_sha256: Option<&str> = None;
         for line in meta_text.lines() {
             if let Some(v) = line.strip_prefix("fingerprint=") {
-                expected_fp = Some(v);
+                if expected_fp.replace(v).is_some() {
+                    return None;
+                }
             } else if let Some(v) = line.strip_prefix("emit_kind=") {
-                expected_kind = Some(v);
+                if expected_kind.replace(v).is_some() {
+                    return None;
+                }
             } else if let Some(v) = line.strip_prefix("size_bytes=") {
-                expected_size = v.parse::<usize>().ok();
+                if expected_size.replace(v.parse::<usize>().ok()?).is_some() {
+                    return None;
+                }
             } else if let Some(v) = line.strip_prefix("sha256=") {
-                expected_sha256 = Some(v);
+                if expected_sha256.replace(v).is_some() {
+                    return None;
+                }
             }
         }
         if expected_fp != Some(fingerprint) {
@@ -347,14 +355,14 @@ impl IncrementalCache {
         }
         let expected_size = expected_size?;
         let expected_sha256 = expected_sha256?;
-        if expected_kind.is_none_or(str::is_empty) {
+        if expected_kind.is_none_or(|k| k.is_empty() || k.chars().any(|c| c.is_control())) {
+            return None;
+        }
+        if art_meta.len() != expected_size as u64 {
             return None;
         }
 
         let bytes = fs::read(&artifact_path).ok()?;
-        if bytes.len() != expected_size {
-            return None;
-        }
         if Sha256::digest_hex(&bytes) != expected_sha256 {
             return None;
         }
@@ -847,6 +855,50 @@ sha256={}
         }
         fs::remove_file(dir.join(format!("{}.artifact", fp))).unwrap();
         assert!(cache.lookup(&fp).is_none());
+        let _ = fs::remove_dir_all(&dir);
+    }
+    #[test]
+    fn test_v0710_cache_rejects_duplicate_meta_keys_control_emit_and_size_mismatch() {
+        let dir = std::env::temp_dir().join(format!(
+            "izel_cache_v0710_{}",
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        let _ = fs::remove_dir_all(&dir);
+        let cache = IncrementalCache::new(dir.clone());
+        let fp = Sha256::digest_hex(b"v0710-cache-test");
+        cache.store(&fp, "obj", b"hello").unwrap();
+        let meta_path = dir.join(format!("{}.meta", fp));
+        let valid_meta = fs::read_to_string(&meta_path).unwrap();
+
+        // Duplicate fingerprint, emit_kind, size_bytes, sha256 keys -> rejected
+        for dup in [
+            format!("{}fingerprint={}\n", valid_meta, fp),
+            format!("{}emit_kind=obj\n", valid_meta),
+            format!("{}size_bytes=5\n", valid_meta),
+            format!("{}sha256={}\n", valid_meta, Sha256::digest_hex(b"hello")),
+        ] {
+            fs::write(&meta_path, dup).unwrap();
+            assert!(cache.lookup(&fp).is_none());
+        }
+
+        // Control char in emit_kind -> rejected
+        let ctrl_meta = valid_meta.replace("emit_kind=obj", "emit_kind=obj\x07");
+        fs::write(&meta_path, ctrl_meta).unwrap();
+        assert!(cache.lookup(&fp).is_none());
+
+        // Size mismatch caught before fs::read
+        let bad_size_meta = valid_meta.replace("size_bytes=5", "size_bytes=999");
+        fs::write(&meta_path, bad_size_meta).unwrap();
+        assert!(cache.lookup(&fp).is_none());
+
+        // Non-numeric size_bytes -> rejected
+        let nan_size_meta = valid_meta.replace("size_bytes=5", "size_bytes=notanumber");
+        fs::write(&meta_path, nan_size_meta).unwrap();
+        assert!(cache.lookup(&fp).is_none());
+
         let _ = fs::remove_dir_all(&dir);
     }
 }

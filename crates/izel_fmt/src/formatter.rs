@@ -100,7 +100,10 @@ impl<'a> Formatter<'a> {
                 for child in &node.children {
                     match child {
                         SyntaxElement::Token(tok)
-                            if matches!(tok.kind, TokenKind::Lt | TokenKind::Gt) =>
+                            if matches!(
+                                tok.kind,
+                                TokenKind::Lt | TokenKind::Gt | TokenKind::Shr
+                            ) =>
                         {
                             self.format_token_with_generic(tok, true);
                         }
@@ -365,8 +368,11 @@ impl<'a> Formatter<'a> {
             || (is_keyword && !is_value_keyword)
             || matches!(token.kind, TokenKind::Comma | TokenKind::Colon);
 
-        // Don't add space before if previous token was parenthesis or similar structure? Wait, space_before handles operators.
-        if space_before {
+        let space_after_generic_close =
+            matches!(self.last_token, Some(TokenKind::Gt | TokenKind::Shr))
+                && (token.kind == TokenKind::Ident || is_keyword);
+
+        if space_before || space_after_generic_close {
             self.push_space();
         }
 
@@ -629,5 +635,39 @@ forge second() -> i64 { 2 }
             "unexpected generic formatting: {}",
             formatted
         );
+    }
+
+    #[test]
+    fn test_v0710_generic_close_spacing_and_nested_shr() {
+        // Synthesize `impl<T> Foo` and `Vec<Vec<i32>>` CSTs
+        let src = "impl<T>Foo Vec<Vec<i32>>";
+        let gp = SyntaxNode::new(
+            NodeKind::GenericParams,
+            vec![
+                SyntaxElement::Token(token(TokenKind::Lt, 4, 5)),
+                SyntaxElement::Token(token(TokenKind::Ident, 5, 6)),
+                SyntaxElement::Token(token(TokenKind::Gt, 6, 7)),
+            ],
+        );
+        let ga = SyntaxNode::new(
+            NodeKind::GenericArgs,
+            vec![
+                SyntaxElement::Token(token(TokenKind::Lt, 14, 15)),
+                SyntaxElement::Token(token(TokenKind::Ident, 15, 18)),
+                SyntaxElement::Token(token(TokenKind::Lt, 18, 19)),
+                SyntaxElement::Token(token(TokenKind::Ident, 19, 22)),
+                SyntaxElement::Token(token(TokenKind::Shr, 22, 24)),
+            ],
+        );
+        let mut f = Formatter::new(src);
+        f.format_token(&token(TokenKind::Ident, 0, 4));
+        f.format_node(&gp);
+        f.format_token(&token(TokenKind::Ident, 7, 10));
+        assert_eq!(f.output, "impl<T> Foo");
+
+        let mut f2 = Formatter::new(src);
+        f2.format_token(&token(TokenKind::Ident, 11, 14));
+        f2.format_node(&ga);
+        assert_eq!(f2.output, "Vec<Vec<i32>>");
     }
 }

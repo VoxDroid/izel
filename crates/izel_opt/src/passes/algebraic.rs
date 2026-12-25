@@ -63,7 +63,7 @@ impl AlgebraicSimplifyPass {
                     }
                 }
                 _ => Self::operand_int_info(op, locals)
-                    .map(|(w, _)| w == width)
+                    .map(|(w, u)| w == width && u == is_unsigned)
                     .unwrap_or(false),
             }
         };
@@ -342,5 +342,34 @@ mod v0291_tests {
         assert!(AlgebraicSimplifyPass::simplify_rvalue(&rv_neg, Some(128), false, &[]).is_some());
         assert!(AlgebraicSimplifyPass::simplify_rvalue(&rv_neg, Some(128), true, &[]).is_none());
         assert!(AlgebraicSimplifyPass::simplify_rvalue(&rv_ok, Some(128), true, &[]).is_some());
+    }
+
+    #[test]
+    fn test_v0710_matches_dst_width_rejects_mismatched_signedness() {
+        let locals = vec![
+            izel_mir::LocalData {
+                ty: izel_typeck::type_system::Type::Prim(izel_typeck::type_system::PrimType::I64),
+                name: "s".to_string(),
+            },
+            izel_mir::LocalData {
+                ty: izel_typeck::type_system::Type::Prim(izel_typeck::type_system::PrimType::U64),
+                name: "u".to_string(),
+            },
+        ];
+        let rv_signed_var = Rvalue::Binary(
+            BinOp::Add,
+            Operand::Copy(izel_mir::Local(0)),
+            Operand::Constant(Constant::Int(0)),
+        );
+        // Destination is unsigned 64-bit, operand is signed 64-bit -> must reject
+        assert!(
+            AlgebraicSimplifyPass::simplify_rvalue(&rv_signed_var, Some(64), true, &locals)
+                .is_none()
+        );
+        // Destination is signed 64-bit, operand is signed 64-bit -> simplifies
+        assert!(
+            AlgebraicSimplifyPass::simplify_rvalue(&rv_signed_var, Some(64), false, &locals)
+                .is_some()
+        );
     }
 }

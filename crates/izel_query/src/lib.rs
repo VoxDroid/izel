@@ -248,7 +248,7 @@ impl Database {
             }
         }
         for k in &visited {
-            if k != key {
+            if k != key && !self.active_stack.iter().any(|active| active == k) {
                 self.clear_dependencies_of(k);
                 self.computed_keys.remove(k);
             }
@@ -564,5 +564,25 @@ mod v0291_tests {
         assert!(db.stats().invalidations >= 1);
         db.record_dependency("ghost_child", "k");
         db.invalidate("k");
+    }
+
+    #[test]
+    fn test_v0710_type_mismatch_eviction_preserves_active_ancestor_deps() {
+        let mut db = Database::new();
+        db.set("leaf1".to_string(), 10i32);
+        db.set("k".to_string(), 20i32);
+        db.record_dependency("parent", "k");
+        let res = db
+            .execute::<i32, _>("parent", |d| {
+                let a = *d.execute::<i32, _>("leaf1", |_| Ok(10i32))?;
+                // Type mismatch on "k" (stored as i32, requested as String) triggers invalidate_dependents("k")
+                let b = d.execute::<String, _>("k", |_| Ok("recomputed".to_string()))?;
+                Ok(a + b.len() as i32)
+            })
+            .unwrap();
+        assert_eq!(*res, 20);
+        let deps = db.dependencies_of("parent");
+        assert!(deps.contains(&"leaf1".to_string()));
+        assert!(deps.contains(&"k".to_string()));
     }
 }
