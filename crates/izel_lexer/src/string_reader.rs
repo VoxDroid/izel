@@ -31,11 +31,14 @@ pub fn eat_escape(cursor: &mut Cursor<'_>, allow_unicode: bool) -> bool {
             }
         }
         Some('x') if cursor.first().is_ascii_hexdigit() => {
-            // \xHH hex escape requires two hex digits
+            // \xHH hex escape requires two hex digits (<= 0x7F for Unicode literals)
+            let hi = cursor.first().to_digit(16).unwrap_or(0);
             cursor.bump();
             if cursor.first().is_ascii_hexdigit() {
+                let lo = cursor.first().to_digit(16).unwrap_or(0);
                 cursor.bump();
-                true
+                let value = (hi << 4) | lo;
+                !allow_unicode || value <= 0x7F
             } else {
                 false
             }

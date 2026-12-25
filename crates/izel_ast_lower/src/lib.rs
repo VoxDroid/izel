@@ -2193,6 +2193,7 @@ impl<'a> Lowerer<'a> {
                 }
                 SyntaxElement::Node(n)
                     if (n.kind == NodeKind::Type
+                        || n.kind == NodeKind::Ident
                         || n.kind == NodeKind::PointerType
                         || n.kind == NodeKind::OptionalType)
                         && !in_body =>
@@ -7083,6 +7084,36 @@ weave W Extra {}";
                 "for {src}, expected {expected:?}, got {init:?}"
             );
         }
+    }
+
+    #[test]
+    fn v0770_weave_parent_ident_is_lowered() {
+        let src = "weave Sub : Base { forge f(); }";
+        let mut lx = izel_lexer::Lexer::new(src, izel_span::SourceId(0));
+        let mut toks = Vec::new();
+        loop {
+            let t = lx.next_token();
+            let eof = t.kind == izel_lexer::TokenKind::Eof;
+            toks.push(t);
+            if eof {
+                break;
+            }
+        }
+        let cst = izel_parser::Parser::new(toks, src.to_string()).parse_source_file();
+        let m = Lowerer::new(src).lower_module(&cst);
+        assert_eq!(m.items.len(), 1);
+        match &m.items[0] {
+            ast::Item::Weave(w) => {
+                assert_eq!(w.name, "Sub");
+                assert_eq!(w.parents.len(), 1);
+            }
+            other => panic!("expected Weave, got {other:?}"),
+        }
+        // Also cover WeaveDecl with non-Prim first type node (e.g. PointerType) while name is empty
+        let ptr_node = SyntaxNode::new(NodeKind::PointerType, vec![]);
+        let weave_node = SyntaxNode::new(NodeKind::WeaveDecl, vec![SyntaxElement::Node(ptr_node)]);
+        let w = Lowerer::new("").lower_weave(&weave_node);
+        assert!(w.name.is_empty());
     }
 
     #[test]

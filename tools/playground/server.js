@@ -51,11 +51,50 @@ function readRequestBody(req) {
   });
 }
 
+const MAX_OUTPUT_BYTES = 1_000_000;
+
+function killProcessTree(child) {
+  if (!child || !child.pid) return;
+  try {
+    if (process.platform === "win32") {
+      spawn("taskkill", ["/pid", String(child.pid), "/T", "/F"], { stdio: "ignore" });
+    } else {
+      process.kill(-child.pid, "SIGKILL");
+    }
+  } catch {
+    try {
+      child.kill("SIGKILL");
+    } catch {}
+  }
+}
+
 function runIzelSource(source) {
   return new Promise((resolve) => {
-    const tempDir = fs.mkdtempSync(path.join(os.tmpdir(), "izel-playground-"));
-    const sourcePath = path.join(tempDir, "playground.iz");
-    fs.writeFileSync(sourcePath, source, "utf8");
+    let tempDir = null;
+    let sourcePath = null;
+    const cleanup = () => {
+      if (!tempDir) return;
+      try {
+        fs.rmSync(tempDir, { recursive: true, force: true });
+      } catch {}
+    };
+
+    try {
+      tempDir = fs.mkdtempSync(path.join(os.tmpdir(), "izel-playground-"));
+      sourcePath = path.join(tempDir, "playground.iz");
+      fs.writeFileSync(sourcePath, source, "utf8");
+    } catch (err) {
+      cleanup();
+      resolve({
+        ok: false,
+        status: null,
+        signal: null,
+        stdout: "",
+        stderr: "",
+        error: String(err.message || err),
+      });
+      return;
+    }
 
     const releaseBin = path.join(REPO_ROOT, "target", "release", process.platform === "win32" ? "izelc.exe" : "izelc");
     const debugBin = path.join(REPO_ROOT, "target", "debug", process.platform === "win32" ? "izelc.exe" : "izelc");
@@ -75,17 +114,17 @@ function runIzelSource(source) {
           sourcePath,
         ];
 
-    const child = spawn(cmd, args, { cwd: REPO_ROOT });
+    const child = spawn(cmd, args, {
+      cwd: REPO_ROOT,
+      detached: process.platform !== "win32",
+    });
     let stdout = "";
     let stderr = "";
+    let stdoutBytes = 0;
+    let stderrBytes = 0;
     let settled = false;
     let timedOut = false;
-
-    const cleanup = () => {
-      try {
-        fs.rmSync(tempDir, { recursive: true, force: true });
-      } catch {}
-    };
+    let outputLimitExceeded = false;
 
     const finish = (payload) => {
       if (settled) return;
@@ -97,19 +136,37 @@ function runIzelSource(source) {
 
     const timer = setTimeout(() => {
       timedOut = true;
-      try {
-        child.kill("SIGKILL");
-      } catch {}
+      killProcessTree(child);
     }, 120_000);
+
+    const appendOutput = (isErr, chunk) => {
+      if (outputLimitExceeded) return;
+      const chunkBytes = Buffer.byteLength(chunk, "utf8");
+      if (isErr) {
+        if (stderrBytes + chunkBytes > MAX_OUTPUT_BYTES) {
+          stderr += "\n[stderr truncated: output limit exceeded]";
+          outputLimitExceeded = true;
+          killProcessTree(child);
+          return;
+        }
+        stderr += chunk;
+        stderrBytes += chunkBytes;
+      } else {
+        if (stdoutBytes + chunkBytes > MAX_OUTPUT_BYTES) {
+          stdout += "\n[stdout truncated: output limit exceeded]";
+          outputLimitExceeded = true;
+          killProcessTree(child);
+          return;
+        }
+        stdout += chunk;
+        stdoutBytes += chunkBytes;
+      }
+    };
 
     child.stdout.setEncoding("utf8");
     child.stderr.setEncoding("utf8");
-    child.stdout.on("data", (chunk) => {
-      stdout += chunk;
-    });
-    child.stderr.on("data", (chunk) => {
-      stderr += chunk;
-    });
+    child.stdout.on("data", (chunk) => appendOutput(false, chunk));
+    child.stderr.on("data", (chunk) => appendOutput(true, chunk));
 
     child.on("error", (err) => {
       finish({
@@ -123,13 +180,18 @@ function runIzelSource(source) {
     });
 
     child.on("close", (code, signal) => {
+      const error = timedOut
+        ? "execution timed out after 120000ms"
+        : outputLimitExceeded
+          ? `execution output exceeded ${MAX_OUTPUT_BYTES} bytes`
+          : null;
       finish({
-        ok: !timedOut && code === 0,
+        ok: !timedOut && !outputLimitExceeded && code === 0,
         status: code,
         signal,
         stdout,
         stderr,
-        error: timedOut ? "execution timed out after 120000ms" : null,
+        error,
       });
     });
   });
@@ -157,8 +219,12 @@ async function handleRuntimeRequest(req, res) {
     return;
   }
 
-  const result = await runIzelSource(payload.source);
-  sendJson(res, result.ok ? 200 : 500, result);
+  try {
+    const result = await runIzelSource(payload.source);
+    sendJson(res, result.ok ? 200 : 500, result);
+  } catch (err) {
+    sendJson(res, 500, { ok: false, error: String(err.message || err) });
+  }
 }
 
 function safeResolveStaticPath(requestPath) {

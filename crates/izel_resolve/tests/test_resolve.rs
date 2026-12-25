@@ -648,3 +648,41 @@ fn test_v0720_loaded_csts_by_path_preserves_same_basename_modules() {
     assert_eq!(paths.get("./helper").map(|v| v.len()), Some(1));
     let _ = std::fs::remove_dir_all(&base);
 }
+
+#[test]
+fn v0770_rlib_virtual_root_scope_draw() {
+    use izel_resolve::{Resolver, Scope};
+    use std::sync::Arc;
+    let mut v_resolver = Resolver::new(Some(std::env::temp_dir()));
+    let parent_scope = Arc::new(Scope::new(None));
+    let virt_leaf_scope = Arc::new(Scope::new(None));
+    let id1 = v_resolver.next_id();
+    v_resolver.root_scope.define_module(
+        "virt_pkg".to_string(),
+        izel_span::Span::dummy(),
+        id1,
+        parent_scope,
+    );
+    let id2 = v_resolver.next_id();
+    v_resolver.root_scope.define_module(
+        "virt_pkg/leaf".to_string(),
+        izel_span::Span::dummy(),
+        id2,
+        virt_leaf_scope,
+    );
+    let src = "draw virt_pkg::leaf;
+";
+    let mut lx = izel_lexer::Lexer::new(src, izel_span::SourceId(0));
+    let mut toks = Vec::new();
+    loop {
+        let t = lx.next_token();
+        let eof = t.kind == izel_lexer::TokenKind::Eof;
+        toks.push(t);
+        if eof {
+            break;
+        }
+    }
+    let cst = izel_parser::Parser::new(toks, src.to_string()).parse_source_file();
+    v_resolver.resolve_source_file(&cst, src);
+    assert!(v_resolver.draw_target_paths.read().unwrap().is_empty());
+}

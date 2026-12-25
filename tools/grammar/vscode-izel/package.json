@@ -2,7 +2,7 @@
   "name": "izel-language-support",
   "displayName": "Izel Language Support",
   "description": "Syntax highlighting, language configuration, and Run/Test/REPL commands for the Izel programming language.",
-  "version": "0.76.0",
+  "version": "0.77.0",
   "publisher": "voxdroid",
   "icon": "icon.png",
   "license": "MIT",

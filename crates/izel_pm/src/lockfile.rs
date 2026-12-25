@@ -707,7 +707,7 @@ fn verify_project_lockfile_content(
                 ));
             }
             let expected =
-                crate::resolve::compute_package_checksum(&pkg.name, &pkg.version, source);
+                crate::resolve::compute_legacy_fnv1a64_checksum(&pkg.name, &pkg.version, source);
             if checksum != &expected {
                 return Err(format!(
                     "Izel.lock checksum mismatch for '{}@{}': locked {} != expected {}",
@@ -860,8 +860,9 @@ mod tests {
         let err = verify_project_lockfile(&dir, None, true).unwrap_err();
         assert!(err.contains("source"), "unexpected error: {}", err);
 
-        let legacy_chk = crate::resolve::compute_package_checksum("secapp", "0.1.0", "path+.");
-        let foo_chk = crate::resolve::compute_package_checksum(
+        let legacy_chk =
+            crate::resolve::compute_legacy_fnv1a64_checksum("secapp", "0.1.0", "path+.");
+        let foo_chk = crate::resolve::compute_legacy_fnv1a64_checksum(
             "foo",
             "1.0.0",
             "registry+https://registry.izel.dev/index",
@@ -1410,8 +1411,8 @@ izel_http = { git = "https://github.com/VoxDroid/izel-http.git", tag = "v0.2.0" 
         )
         .unwrap();
         let src = "registry+https://registry.izel-lang.org/index";
-        let app_sum = crate::resolve::compute_package_checksum("app", "0.1.0", "path+.");
-        let math_sum = crate::resolve::compute_package_checksum("math", "1.0.0", src);
+        let app_sum = crate::resolve::compute_legacy_fnv1a64_checksum("app", "0.1.0", "path+.");
+        let math_sum = crate::resolve::compute_legacy_fnv1a64_checksum("math", "1.0.0", src);
         let lock_txt = format!(
             "version = 1\n\n[[package]]\nname = \"app\"\nversion = \"0.1.0\"\nsource = \"path+.\"\nchecksum = \"{app_sum}\"\n\n[[package]]\nname = \"math\"\nversion = \"1.0.0\"\nsource = \"{src}\"\nchecksum = \"{math_sum}\"\n"
         );

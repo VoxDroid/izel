@@ -75,3 +75,15 @@ fn eat_escape_rejects_unicode_when_disallowed() {
     let mut cursor = izel_lexer::cursor::Cursor::new("u{41}");
     assert!(!eat_escape(&mut cursor, false));
 }
+
+#[test]
+fn eat_escape_enforces_ascii_range_for_unicode_hex_escapes() {
+    let mut c1 = izel_lexer::cursor::Cursor::new("x7f");
+    assert!(eat_escape(&mut c1, true));
+    let mut c2 = izel_lexer::cursor::Cursor::new("x80");
+    assert!(!eat_escape(&mut c2, true));
+    let mut c3 = izel_lexer::cursor::Cursor::new("xFF");
+    assert!(!eat_escape(&mut c3, true));
+    let mut c4 = izel_lexer::cursor::Cursor::new("xFF");
+    assert!(eat_escape(&mut c4, false));
+}

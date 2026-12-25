@@ -250,3 +250,24 @@ fn lowers_given_with_else_block_preserving_both_branches() {
         other => panic!("expected Given expr, got {other:?}"),
     }
 }
+
+#[test]
+fn v0770_weave_parent_ident_is_lowered_rlib() {
+    let src = "weave Sub : Base { forge f(); }";
+    let mut lx = izel_lexer::Lexer::new(src, izel_span::SourceId(0));
+    let mut toks = Vec::new();
+    loop {
+        let t = lx.next_token();
+        let eof = t.kind == izel_lexer::TokenKind::Eof;
+        toks.push(t);
+        if eof {
+            break;
+        }
+    }
+    let cst = izel_parser::Parser::new(toks, src.to_string()).parse_source_file();
+    let m = izel_ast_lower::Lowerer::new(src).lower_module(&cst);
+    match &m.items[0] {
+        izel_parser::ast::Item::Weave(w) => assert_eq!(w.parents.len(), 1),
+        other => panic!("expected Weave, got {other:?}"),
+    }
+}
