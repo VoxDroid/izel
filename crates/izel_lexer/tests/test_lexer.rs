@@ -199,7 +199,7 @@ fn raw_and_interpolated_string_edge_paths_are_tokenized() {
 
 #[test]
 fn unterminated_char_and_byte_literal_paths_are_tokenized() {
-    let kinds = lex_kinds("' b'");
+    let kinds = lex_kinds("'\nb'");
     assert_eq!(
         kinds,
         vec![
@@ -536,4 +536,59 @@ fn test_v0760_rlib_raw_and_nested_byte_literals_validate_ascii() {
             "expected invalid for {invalid}"
         );
     }
+}
+
+#[test]
+fn test_v0770_interpolated_escapes_and_char_byte_recovery() {
+    for valid in [r"`\{not_interp\}`", r"`a \` b`"] {
+        let mut lexer = Lexer::new(valid, SourceId(0));
+        assert_eq!(
+            lexer.next_token().kind,
+            TokenKind::InterpolatedStr { terminated: true },
+            "expected valid interpolated escape for {valid}"
+        );
+    }
+
+    // Multi-char and multi-byte literals resync at closing quote
+    let mut lexer = Lexer::new("'ab' ok", SourceId(0));
+    assert_eq!(
+        lexer.next_token().kind,
+        TokenKind::Char { terminated: false }
+    );
+    assert_eq!(lexer.next_token().kind, TokenKind::Whitespace);
+    assert_eq!(lexer.next_token().kind, TokenKind::Ident);
+
+    let mut lexer = Lexer::new("b'ab' ok", SourceId(0));
+    assert_eq!(
+        lexer.next_token().kind,
+        TokenKind::Byte { terminated: false }
+    );
+    assert_eq!(lexer.next_token().kind, TokenKind::Whitespace);
+    assert_eq!(lexer.next_token().kind, TokenKind::Ident);
+
+    // Unterminated multi-char/byte hitting newline stops at newline
+    let mut lexer = Lexer::new("'ab\nok", SourceId(0));
+    assert_eq!(
+        lexer.next_token().kind,
+        TokenKind::Char { terminated: false }
+    );
+    assert_eq!(lexer.next_token().kind, TokenKind::Whitespace);
+    assert_eq!(lexer.next_token().kind, TokenKind::Ident);
+
+    let mut lexer = Lexer::new("b'ab\nok", SourceId(0));
+    assert_eq!(
+        lexer.next_token().kind,
+        TokenKind::Byte { terminated: false }
+    );
+    assert_eq!(lexer.next_token().kind, TokenKind::Whitespace);
+    assert_eq!(lexer.next_token().kind, TokenKind::Ident);
+
+    // Immediate newline after b' stops without consuming the newline
+    let mut lexer = Lexer::new("b'\nok", SourceId(0));
+    assert_eq!(
+        lexer.next_token().kind,
+        TokenKind::Byte { terminated: false }
+    );
+    assert_eq!(lexer.next_token().kind, TokenKind::Whitespace);
+    assert_eq!(lexer.next_token().kind, TokenKind::Ident);
 }

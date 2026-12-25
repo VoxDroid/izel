@@ -525,6 +525,11 @@ fn main() -> Result<()> {
     // Drop the lock before calling typecheck, as it might draw more modules (though not currently)
     drop(loaded_module_paths);
 
+    typeck.draw_target_paths = resolver.draw_target_paths.clone();
+    typeck.ast_modules_by_path = memoized_asts_by_path
+        .into_iter()
+        .map(|(k, v)| (k, (*v).clone()))
+        .collect();
     typeck.check_project(&ast, ast_modules);
 
     if !typeck.diagnostics.is_empty() {

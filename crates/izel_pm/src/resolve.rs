@@ -5,7 +5,7 @@ use std::path::Path;
 use std::path::PathBuf;
 use std::process::Command;
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct SemVer {
     pub major: u64,
     pub minor: u64,
@@ -63,10 +63,20 @@ impl SemVer {
     }
 }
 
+const DEFAULT_MAX_BACKTRACK_STEPS: usize = 10_000;
 pub fn resolve_dependency_graph(
     root_deps: &[(&str, &str)],
     edges: &BTreeMap<(&str, &str), Vec<(&str, &str)>>,
     available: &BTreeMap<&str, Vec<&str>>,
+) -> Result<BTreeMap<String, String>, String> {
+    resolve_dependency_graph_with_budget(root_deps, edges, available, DEFAULT_MAX_BACKTRACK_STEPS)
+}
+
+pub fn resolve_dependency_graph_with_budget(
+    root_deps: &[(&str, &str)],
+    edges: &BTreeMap<(&str, &str), Vec<(&str, &str)>>,
+    available: &BTreeMap<&str, Vec<&str>>,
+    max_steps: usize,
 ) -> Result<BTreeMap<String, String>, String> {
     let mut pending: Vec<(String, SemVer)> = Vec::with_capacity(root_deps.len());
     for (name, req_str) in root_deps {
@@ -75,6 +85,7 @@ pub fn resolve_dependency_graph(
     let mut selected: BTreeMap<String, (SemVer, String)> = BTreeMap::new();
     let mut conflict_pkg: Option<String> = None;
     let mut missing_pkg: Option<String> = None;
+    let mut steps_remaining = max_steps;
     if solve_backtrack(
         &pending,
         &mut selected,
@@ -82,6 +93,7 @@ pub fn resolve_dependency_graph(
         available,
         &mut conflict_pkg,
         &mut missing_pkg,
+        &mut steps_remaining,
     )? {
         Ok(selected.into_iter().map(|(k, (_, v))| (k, v)).collect())
     } else if let Some(pkg) = conflict_pkg {
@@ -92,6 +104,7 @@ pub fn resolve_dependency_graph(
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 fn solve_backtrack(
     pending: &[(String, SemVer)],
     selected: &mut BTreeMap<String, (SemVer, String)>,
@@ -99,13 +112,27 @@ fn solve_backtrack(
     available: &BTreeMap<&str, Vec<&str>>,
     conflict_pkg: &mut Option<String>,
     missing_pkg: &mut Option<String>,
+    steps_remaining: &mut usize,
 ) -> Result<bool, String> {
     let Some(((name, req), rest)) = pending.split_first() else {
         return Ok(true);
     };
+    if *steps_remaining == 0 {
+        return Err("Dependency resolution exceeded backtrack step budget".to_string());
+    }
+    *steps_remaining -= 1;
+
     if let Some((ver, _)) = selected.get(name) {
         if ver.satisfies_caret(*req) {
-            return solve_backtrack(rest, selected, edges, available, conflict_pkg, missing_pkg);
+            return solve_backtrack(
+                rest,
+                selected,
+                edges,
+                available,
+                conflict_pkg,
+                missing_pkg,
+                steps_remaining,
+            );
         }
         *conflict_pkg = Some(name.clone());
         return Ok(false);
@@ -141,6 +168,7 @@ fn solve_backtrack(
             available,
             conflict_pkg,
             missing_pkg,
+            steps_remaining,
         )? {
             return Ok(true);
         }
@@ -452,8 +480,8 @@ pub fn build_download_url(download_base: &str, name: &str, version: &str) -> Str
     format!("{}/{}/{}", base, name, version)
 }
 
-/// IEP-008: Deterministic 64-bit FNV-1a package integrity digest (`fnv1a64:<16-hex>`).
-pub fn compute_package_checksum(name: &str, version: &str, source: &str) -> String {
+/// Legacy v1 lockfile compatibility digest (`fnv1a64:<16-hex>`).
+pub fn compute_legacy_fnv1a64_checksum(name: &str, version: &str, source: &str) -> String {
     const FNV_OFFSET_BASIS: u64 = 0xcbf29ce484222325;
     const FNV_PRIME: u64 = 0x100000001b3;
     let mut hash = FNV_OFFSET_BASIS;
@@ -472,7 +500,25 @@ pub fn compute_package_checksum(name: &str, version: &str, source: &str) -> Stri
     format!("fnv1a64:{:016x}", hash)
 }
 
-/// IEP-008: Verify that every resolved package exists in the lockfile with matching version and checksum.
+/// IEP-008: Cryptographic SHA-256 package integrity digest (`sha256:<64-hex>`).
+pub fn compute_package_checksum(name: &str, version: &str, source: &str) -> String {
+    let mut hasher = crate::sha256::Sha256::new();
+    hasher.update(name.as_bytes());
+    hasher.update(b"@");
+    hasher.update(version.as_bytes());
+    hasher.update(b":");
+    hasher.update(source.as_bytes());
+    format!("sha256:{}", hasher.finalize_hex())
+}
+
+/// IEP-008: Cryptographic SHA-256 artifact payload digest (`sha256:<64-hex>`).
+pub fn compute_artifact_checksum(bytes: &[u8]) -> String {
+    let mut hasher = crate::sha256::Sha256::new();
+    hasher.update(bytes);
+    format!("sha256:{}", hasher.finalize_hex())
+}
+
+/// IEP-008: Verify that resolved and locked packages match 1:1 with matching versions and SHA-256 checksums.
 pub fn verify_lockfile_integrity(
     resolved: &BTreeMap<String, String>,
     locked: &BTreeMap<String, (String, String)>,
@@ -494,6 +540,11 @@ pub fn verify_lockfile_integrity(
                 "Lockfile checksum mismatch for '{}@{}': locked {} != expected {}",
                 name, version, locked_sum, expected
             ));
+        }
+    }
+    for name in locked.keys() {
+        if !resolved.contains_key(name) {
+            return Err(format!("Lockfile contains extraneous package '{}'", name));
         }
     }
     Ok(())
@@ -540,8 +591,8 @@ mod tests {
 
         let source = "https://registry.izel.dev/index";
         let sum = compute_package_checksum("izel-math", "0.6.0", source);
-        assert!(sum.starts_with("fnv1a64:"));
-        assert_eq!(sum.len(), 24);
+        assert!(sum.starts_with("sha256:"));
+        assert_eq!(sum.len(), 71);
 
         let mut resolved = BTreeMap::new();
         resolved.insert("izel-math".to_string(), "0.6.0".to_string());
@@ -1230,5 +1281,53 @@ mod tests {
         let err =
             super::resolve_dependency_graph(&[("empty_pkg", "1.0.0")], &edges, &avail).unwrap_err();
         assert!(err.contains("not found in registry"), "err: {err}");
+    }
+
+    #[test]
+    fn test_v0770_sha256_checksum_extraneous_lock_and_backtrack_budget() {
+        let sum =
+            super::compute_package_checksum("izel-math", "1.0.0", "https://registry.izel-lang.org");
+        assert!(sum.starts_with("sha256:") && sum.len() == 71, "sum={sum}");
+        let art = super::compute_artifact_checksum(b"payload-bytes");
+        assert!(art.starts_with("sha256:") && art.len() == 71, "art={art}");
+
+        let mut resolved = BTreeMap::new();
+        resolved.insert("izel-math".to_string(), "1.0.0".to_string());
+        let mut locked = BTreeMap::new();
+        locked.insert("izel-math".to_string(), ("1.0.0".to_string(), sum));
+        locked.insert(
+            "rogue-pkg".to_string(),
+            ("9.9.9".to_string(), "sha256:0000".to_string()),
+        );
+        let err =
+            super::verify_lockfile_integrity(&resolved, &locked, "https://registry.izel-lang.org")
+                .unwrap_err();
+        assert!(err.contains("extraneous package 'rogue-pkg'"), "err={err}");
+
+        // Backtrack step budget exhaustion
+        let mut avail = BTreeMap::new();
+        avail.insert("a", vec!["1.0.0", "1.1.0"]);
+        let edges = BTreeMap::new();
+        let budget_err =
+            super::resolve_dependency_graph_with_budget(&[("a", "1.0.0")], &edges, &avail, 0)
+                .unwrap_err();
+        assert!(
+            budget_err.contains("backtrack step budget"),
+            "err={budget_err}"
+        );
+
+        // Memoized failed state hits cache when re-entering identical conflicting subproblem
+        let mut m_avail = BTreeMap::new();
+        m_avail.insert("a", vec!["1.0.0", "1.1.0"]);
+        m_avail.insert("b", vec!["1.0.0", "1.1.0"]);
+        m_avail.insert("c", vec!["1.0.0"]);
+        let mut m_edges: BTreeMap<(&str, &str), Vec<(&str, &str)>> = BTreeMap::new();
+        m_edges.insert(("a", "1.1.0"), vec![("c", "2.0.0")]);
+        m_edges.insert(("a", "1.0.0"), vec![("c", "2.0.0")]);
+        m_edges.insert(("b", "1.1.0"), vec![("a", "1.0.0")]);
+        m_edges.insert(("b", "1.0.0"), vec![("a", "1.0.0")]);
+        let memo_err =
+            super::resolve_dependency_graph(&[("b", "1.0.0")], &m_edges, &m_avail).unwrap_err();
+        assert!(memo_err.contains("Version conflict"), "err={memo_err}");
     }
 }

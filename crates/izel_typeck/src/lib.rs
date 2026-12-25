@@ -57,6 +57,9 @@ pub struct TypeChecker {
     pub current_self: Option<Type>,
     pub in_flow_context: bool,
     pub ast_modules: std::collections::HashMap<String, ast::Module>,
+    pub ast_modules_by_path: FxHashMap<std::path::PathBuf, ast::Module>,
+    pub draw_target_paths:
+        std::sync::Arc<std::sync::RwLock<rustc_hash::FxHashMap<Span, std::path::PathBuf>>>,
     pub handled_modules: std::collections::HashSet<String>,
     pub span_to_def: std::sync::Arc<std::sync::RwLock<rustc_hash::FxHashMap<Span, DefId>>>,
 }
@@ -106,6 +109,10 @@ impl TypeChecker {
             current_self: None,
             in_flow_context: false,
             ast_modules: std::collections::HashMap::default(),
+            ast_modules_by_path: FxHashMap::default(),
+            draw_target_paths: std::sync::Arc::new(std::sync::RwLock::new(
+                rustc_hash::FxHashMap::default(),
+            )),
             handled_modules: std::collections::HashSet::default(),
             span_to_def: std::sync::Arc::new(std::sync::RwLock::new(
                 rustc_hash::FxHashMap::default(),
@@ -1197,12 +1204,26 @@ impl TypeChecker {
             }
 
             ast::Item::Draw(d) => {
-                let name = d.path.join("/");
-                if self.handled_modules.contains(&name) {
+                let resolved_path = self
+                    .draw_target_paths
+                    .read()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner)
+                    .get(&d.span)
+                    .cloned();
+                let (handled_key, target_module) = if let Some(path) = resolved_path {
+                    let key = path.to_string_lossy().into_owned();
+                    let module = self.ast_modules_by_path.get(&path).cloned();
+                    (key, module)
+                } else {
+                    let name = d.path.join("/");
+                    let module = self.ast_modules.get(&name).cloned();
+                    (name, module)
+                };
+                if self.handled_modules.contains(&handled_key) {
                     return;
                 }
-                if let Some(module) = self.ast_modules.get(&name).cloned() {
-                    self.handled_modules.insert(name.clone());
+                if let Some(module) = target_module {
+                    self.handled_modules.insert(handled_key);
                     // Izel's 'draw std/io' pulls items into the current scope and under their module path
                     let full_prefix = d.path.join("::");
                     let mut saved_forges = std::collections::HashMap::new();
@@ -10776,5 +10797,58 @@ forge ov(x: i32) -> i32 { give x }
         assert_eq!(tc.overload_env.get("ov").map(|v| v.len()), Some(1));
         assert_eq!(tc.overload_env.get("ov").unwrap()[0].ty, saved_ty);
         assert_eq!(tc.effect_boundaries.get("ov"), Some(&vec![Effect::Net]));
+    }
+
+    #[test]
+    fn test_v0770_canonical_path_draw_isolation() {
+        let mut tc = TypeChecker::with_builtins();
+        let make_mod = |ret_ty: &str| ast::Module {
+            items: vec![ast::Item::Forge(ast::Forge {
+                name: "val".to_string(),
+                name_span: Span::dummy(),
+                visibility: ast::Visibility::Open,
+                is_flow: false,
+                generic_params: vec![],
+                params: vec![],
+                ret_type: ast::Type::Prim(ret_ty.to_string()),
+                effects: vec![],
+                requires: vec![],
+                ensures: vec![],
+                body: None,
+                attributes: vec![],
+                span: Span::dummy(),
+            })],
+        };
+        let mod_a = make_mod("i32");
+        let mod_b = make_mod("str");
+        let path_a = std::path::PathBuf::from("/virtual/dir_a/helper.iz");
+        let path_b = std::path::PathBuf::from("/virtual/dir_b/helper.iz");
+        tc.ast_modules_by_path.insert(path_a.clone(), mod_a);
+        tc.ast_modules_by_path.insert(path_b.clone(), mod_b);
+
+        let span_a = Span::new(
+            izel_span::BytePos(1),
+            izel_span::BytePos(10),
+            izel_span::SourceId(1),
+        );
+        let span_b = Span::new(
+            izel_span::BytePos(1),
+            izel_span::BytePos(10),
+            izel_span::SourceId(2),
+        );
+        {
+            let mut map = tc.draw_target_paths.write().unwrap();
+            map.insert(span_a, path_a);
+            map.insert(span_b, path_b);
+        }
+        let draw_a = ast::Item::Draw(ast::Draw {
+            path: vec!["helper".to_string()],
+            is_wildcard: false,
+            span: span_a,
+        });
+        tc.collect_item_signature(&draw_a);
+        assert!(tc.env.last().unwrap().contains_key("helper::val"));
+        // Calling draw_a again hits handled_modules early return
+        tc.collect_item_signature(&draw_a);
     }
 }

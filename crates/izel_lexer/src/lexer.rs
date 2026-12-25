@@ -464,7 +464,9 @@ impl<'a> Lexer<'a> {
                 prev_ident_char = false;
                 prev_was_b = false;
             } else if brace_depth == 0 && c == '\\' {
-                if !crate::string_reader::eat_escape(&mut self.cursor, true) {
+                if matches!(self.cursor.first(), '{' | '}' | '`') {
+                    self.cursor.bump();
+                } else if !crate::string_reader::eat_escape(&mut self.cursor, true) {
                     valid_escapes = false;
                 }
                 prev_ident_char = false;
@@ -506,6 +508,9 @@ impl<'a> Lexer<'a> {
             self.cursor.bump();
             return TokenKind::Char { terminated: false };
         }
+        if self.cursor.first() == '\n' {
+            return TokenKind::Char { terminated: false };
+        }
         if let Some(c) = self.cursor.bump() {
             let valid_escape = if c == '\\' {
                 crate::string_reader::eat_escape(&mut self.cursor, true)
@@ -515,6 +520,13 @@ impl<'a> Lexer<'a> {
             if self.cursor.first() == '\'' {
                 self.cursor.bump();
                 terminated = valid_escape;
+            } else {
+                while !matches!(self.cursor.first(), '\'' | '\n' | EOF_CHAR) {
+                    self.cursor.bump();
+                }
+                if self.cursor.first() == '\'' {
+                    self.cursor.bump();
+                }
             }
         }
         TokenKind::Char { terminated }
@@ -526,6 +538,9 @@ impl<'a> Lexer<'a> {
             self.cursor.bump();
             return TokenKind::Byte { terminated: false };
         }
+        if self.cursor.first() == '\n' {
+            return TokenKind::Byte { terminated: false };
+        }
         if let Some(c) = self.cursor.bump() {
             let valid_escape = if c == '\\' {
                 crate::string_reader::eat_escape(&mut self.cursor, false)
@@ -535,6 +550,13 @@ impl<'a> Lexer<'a> {
             if self.cursor.first() == '\'' {
                 self.cursor.bump();
                 terminated = valid_escape;
+            } else {
+                while !matches!(self.cursor.first(), '\'' | '\n' | EOF_CHAR) {
+                    self.cursor.bump();
+                }
+                if self.cursor.first() == '\'' {
+                    self.cursor.bump();
+                }
             }
         }
         TokenKind::Byte { terminated }

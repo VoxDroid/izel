@@ -97,6 +97,7 @@ pub struct Resolver {
     pub loaded_csts: Arc<RwLock<FxHashMap<String, (SyntaxNode, String)>>>,
     pub loaded_csts_by_path: Arc<RwLock<FxHashMap<PathBuf, (SyntaxNode, String)>>>,
     pub loaded_module_paths: Arc<RwLock<FxHashMap<String, Vec<PathBuf>>>>,
+    pub draw_target_paths: Arc<RwLock<FxHashMap<Span, PathBuf>>>,
     pub def_ids: Arc<RwLock<FxHashMap<Span, DefId>>>,
     pub next_def_id: Arc<AtomicU32>,
     pub next_source_id: Arc<AtomicU32>,
@@ -132,6 +133,7 @@ impl Resolver {
             loaded_csts: Arc::new(RwLock::new(FxHashMap::default())),
             loaded_csts_by_path: Arc::new(RwLock::new(FxHashMap::default())),
             loaded_module_paths: Arc::new(RwLock::new(FxHashMap::default())),
+            draw_target_paths: Arc::new(RwLock::new(FxHashMap::default())),
             def_ids: Arc::new(RwLock::new(FxHashMap::default())),
             next_def_id: Arc::new(AtomicU32::new(1)),
             next_source_id: Arc::new(AtomicU32::new(0)),
@@ -154,6 +156,7 @@ impl Resolver {
             loaded_csts: self.loaded_csts.clone(),
             loaded_csts_by_path: self.loaded_csts_by_path.clone(),
             loaded_module_paths: self.loaded_module_paths.clone(),
+            draw_target_paths: self.draw_target_paths.clone(),
             def_ids: Arc::clone(&self.def_ids),
             next_def_id: Arc::clone(&self.next_def_id),
             next_source_id: Arc::clone(&self.next_source_id),
@@ -164,6 +167,10 @@ impl Resolver {
     }
 
     pub fn load_module(&mut self, name: &str) -> Option<Arc<Scope>> {
+        self.load_module_with_path(name).map(|(scope, _)| scope)
+    }
+
+    fn load_module_with_path(&mut self, name: &str) -> Option<(Arc<Scope>, Option<PathBuf>)> {
         let base = self.base_path.as_ref()?;
         let file_path = if let Some(stripped) = name.strip_prefix("std/") {
             let env_std = std::env::var("IZEL_STD_PATH").ok();
@@ -181,7 +188,7 @@ impl Resolver {
         if !file_path.exists() {
             if let Some(sym) = self.root_scope.resolve_local(name) {
                 if let Some(scope) = &sym.module_scope {
-                    return Some(scope.clone());
+                    return Some((scope.clone(), None));
                 }
             }
             return None;
@@ -200,7 +207,7 @@ impl Resolver {
         let canonical = std::fs::canonicalize(&file_path).unwrap_or(file_path.clone());
         if let Some(cached) = lock_read(&self.loaded_modules).get(&canonical).cloned() {
             self.record_module_path(name, &canonical);
-            return Some(cached);
+            return Some((cached, Some(canonical)));
         }
         {
             let mut loading = lock_write(&self.loading_modules);
@@ -244,9 +251,9 @@ impl Resolver {
             .insert(canonical.clone(), (cst.clone(), source.clone()));
         self.record_module_path(name, &canonical);
         lock_write(&self.loaded_csts).insert(name.to_string(), (cst, source));
-        lock_write(&self.loaded_modules).insert(canonical, new_mod_scope.clone());
+        lock_write(&self.loaded_modules).insert(canonical.clone(), new_mod_scope.clone());
 
-        Some(new_mod_scope)
+        Some((new_mod_scope, Some(canonical)))
     }
 
     fn record_module_path(&self, name: &str, canonical: &PathBuf) {
@@ -800,8 +807,15 @@ impl Resolver {
                     current_scope = module_scope;
                 }
                 None => {
-                    let new_mod_scope = match self.load_module(&full_path) {
-                        Some(scope) => scope,
+                    let new_mod_scope = match self.load_module_with_path(&full_path) {
+                        Some((scope, canonical)) => {
+                            if is_last {
+                                if let Some(path) = canonical {
+                                    lock_write(&self.draw_target_paths).insert(node.span(), path);
+                                }
+                            }
+                            scope
+                        }
                         None if is_last => return,
                         None => Arc::new(Scope::new(None)),
                     };
@@ -1955,5 +1969,39 @@ impl next {
         assert!(scope_b.resolve_local("from_a").is_none());
 
         let _ = std::fs::remove_dir_all(&root);
+
+        // Cover load_module_with_path returning canonical == None via virtual root_scope module
+        let mut v_resolver = Resolver::new(Some(std::env::temp_dir()));
+        let parent_scope = Arc::new(Scope::new(None));
+        let virt_leaf_scope = Arc::new(Scope::new(None));
+        let id1 = v_resolver.next_id();
+        v_resolver.root_scope.define_module(
+            "virt_pkg".to_string(),
+            Span::dummy(),
+            id1,
+            parent_scope,
+        );
+        let id2 = v_resolver.next_id();
+        v_resolver.root_scope.define_module(
+            "virt_pkg/leaf".to_string(),
+            Span::dummy(),
+            id2,
+            virt_leaf_scope,
+        );
+        let src = "draw virt_pkg::leaf;
+";
+        let mut lx = izel_lexer::Lexer::new(src, izel_span::SourceId(0));
+        let mut toks = Vec::new();
+        loop {
+            let t = lx.next_token();
+            let eof = t.kind == izel_lexer::TokenKind::Eof;
+            toks.push(t);
+            if eof {
+                break;
+            }
+        }
+        let cst = izel_parser::Parser::new(toks, src.to_string()).parse_source_file();
+        v_resolver.resolve_source_file(&cst, src);
+        assert!(v_resolver.draw_target_paths.read().unwrap().is_empty());
     }
 }

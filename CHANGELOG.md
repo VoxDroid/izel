@@ -4,6 +4,17 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
+## [0.77.0] - 2026-12-25
+### Fixed
+- **Codegen (`crates/izel_codegen`)**: Lowered the 128-bit `Constant::Int` emission threshold from `u64::MAX` to `i64::MAX` so `(i64::MAX, u64::MAX]` literals no longer sign-extend to negative `i128` on widen, and emitted 128-bit `Terminator::SwitchInt` case discriminants via `const_int_arbitrary_precision`.
+- **Resolver / Typeck / Driver (`crates/izel_resolve`, `crates/izel_typeck`, `crates/izel_driver`)**: Recorded per-`draw` canonical target paths (`draw_target_paths`) and wired `ast_modules_by_path` into `TypeChecker` to isolate multi-directory same-basename modules without namespace conflation, and replaced unchecked map indexing in `izel_driver`.
+- **Stdlib HTTP (`std/http.iz`)**: Reset `http_raw_set_io_last_status(-1)` before `http_send_response`'s validation early return.
+- **Package Manager (`crates/izel_pm`)**: Upgraded `compute_package_checksum` to SHA-256 (`sha256:<64-hex>`), added `compute_artifact_checksum`, rejected extraneous locked packages in `verify_lockfile_integrity`, and added visited-state memoization plus a step budget to `solve_backtrack`.
+- **Playground Server (`tools/playground/server.js`)**: Spawned child runs in a detached process group killed cleanly on timeout/limit, capped `stdout`/`stderr` at 1 MB, and guarded temp-dir setup and `/api/run` with `try/catch`.
+- **Lexer (`crates/izel_lexer`)**: Allowed `\{`, `\}`, and `` \` `` escapes in interpolated strings, resynchronized recovery on multi-char/multi-byte `'ab'`/`b'ab'` literals, and rejected `\x80..\xFF` in Unicode string/char literals.
+- **Linter (`crates/izel_lint`)**: Narrowed `! alloc` `mem_*` matching to allocating primitives (`mem_alloc`/`mem_calloc`/`mem_realloc`/`mem_free`), aligned `alloc`/`malloc` matching with `is_known_builtin_effect_call`, and qualified `Type::method()` effect lookups.
+- **Bootstrap & Release Gates (`tools/bootstrap/stage3_suite.sh`, `.github/workflows/release.yml`, `docs/ROADMAP_TO_V1.md`)**: Printed failure log tails and `cmp`/`diff -u` context before temp cleanup in `stage3_suite.sh`, synced `ROADMAP_TO_V1.md` milestone rows, and enforced roadmap table presence in `release.yml`'s `verify-version`.
+
 ## [0.76.0] - 2026-12-25
 ### Fixed
 - **Incremental Query Cache (T6)**: Replaced hardcoded Unix architecture `O_NOFOLLOW | O_NONBLOCK` octal constants in `izel_query/src/cache.rs` with portable `libc::O_NOFOLLOW | libc::O_NONBLOCK` across all Unix targets.

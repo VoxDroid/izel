@@ -303,7 +303,9 @@ fn collect_block_calls(
                         calls.insert(name.clone());
                     }
                     ast::Expr::Path(segs, _) => {
-                        if let Some(last) = segs.last() {
+                        if segs.len() >= 2 {
+                            calls.insert(segs.join("::"));
+                        } else if let Some(last) = segs.last() {
                             calls.insert(last.clone());
                         }
                     }
@@ -1159,11 +1161,19 @@ impl OverSpecifiedEffectLint {
             "thread" => call.starts_with("thread_"),
             "proc" | "process" => call.starts_with("proc_"),
             "alloc" => {
-                call.starts_with("alloc")
-                    || call.starts_with("malloc")
-                    || matches!(call, "free" | "realloc" | "calloc" | "read_line")
-                    || call.starts_with("mem_")
-                    || call.starts_with("box_")
+                matches!(
+                    call,
+                    "alloc"
+                        | "malloc"
+                        | "free"
+                        | "realloc"
+                        | "calloc"
+                        | "read_line"
+                        | "mem_alloc"
+                        | "mem_calloc"
+                        | "mem_realloc"
+                        | "mem_free"
+                ) || call.starts_with("box_")
                     || call.starts_with("vec_")
                     || call.starts_with("map_")
                     || (call.starts_with("str_") && !matches!(call, "str_len" | "str_byte_at"))
@@ -1231,13 +1241,61 @@ impl Lint<ast::Module> for OverSpecifiedEffectLint {
     fn check(&self, module: &ast::Module, context: &mut LintContext) {
         let mut local_forge_effects: std::collections::HashMap<String, Vec<String>> =
             std::collections::HashMap::new();
-        visit_items(&module.items, &mut |item| {
-            if let ast::Item::Forge(f) = item {
+        let mut qualified_forge_effects: std::collections::HashMap<String, Vec<String>> =
+            std::collections::HashMap::new();
+        visit_items(&module.items, &mut |item| match item {
+            ast::Item::Forge(f) => {
                 local_forge_effects
                     .entry(f.name.clone())
                     .or_default()
                     .extend(f.effects.iter().cloned());
             }
+            ast::Item::Ward(w) => {
+                for sub in &w.items {
+                    if let ast::Item::Forge(f) = sub {
+                        qualified_forge_effects
+                            .entry(format!("{}::{}", w.name, f.name))
+                            .or_default()
+                            .extend(f.effects.iter().cloned());
+                    }
+                }
+            }
+            ast::Item::Dual(d) => {
+                for sub in &d.items {
+                    if let ast::Item::Forge(f) = sub {
+                        qualified_forge_effects
+                            .entry(format!("{}::{}", d.name, f.name))
+                            .or_default()
+                            .extend(f.effects.iter().cloned());
+                    }
+                }
+            }
+            ast::Item::Impl(imp) => {
+                let target_name = match &imp.target {
+                    ast::Type::Path(segs, _) => segs.last().map(|s| s.as_str()),
+                    ast::Type::Prim(name) => Some(name.as_str()),
+                    _ => None,
+                };
+                if let Some(target_name) = target_name {
+                    for sub in &imp.items {
+                        if let ast::Item::Forge(f) = sub {
+                            qualified_forge_effects
+                                .entry(format!("{}::{}", target_name, f.name))
+                                .or_default()
+                                .extend(f.effects.iter().cloned());
+                        }
+                    }
+                }
+            }
+            ast::Item::Weave(w) => {
+                for f in &w.methods {
+                    qualified_forge_effects
+                        .entry(format!("{}::{}", w.name, f.name))
+                        .or_default()
+                        .extend(f.effects.iter().cloned());
+                }
+            }
+            _ => {}
         });
         visit_items(&module.items, &mut |item| {
             let ast::Item::Forge(f) = item else {
@@ -1258,7 +1316,9 @@ impl Lint<ast::Module> for OverSpecifiedEffectLint {
             // Calls to known builtins or module-local forges have known effects;
             // only external/unresolved calls remain opaque.
             let has_opaque_call = calls.iter().any(|c| {
-                !Self::is_known_builtin_effect_call(c)
+                let lookup_name = c.rsplit("::").next().unwrap_or(c.as_str());
+                !Self::is_known_builtin_effect_call(lookup_name)
+                    && !qualified_forge_effects.contains_key(c.as_str())
                     && !local_forge_effects.contains_key(c.as_str())
             });
 
@@ -1271,9 +1331,11 @@ impl Lint<ast::Module> for OverSpecifiedEffectLint {
                     continue;
                 }
                 let matched_call = calls.iter().any(|c| {
-                    Self::call_matches_effect(c, &eff)
-                        || local_forge_effects
+                    let lookup_name = c.rsplit("::").next().unwrap_or(c.as_str());
+                    Self::call_matches_effect(lookup_name, &eff)
+                        || qualified_forge_effects
                             .get(c.as_str())
+                            .or_else(|| local_forge_effects.get(c.as_str()))
                             .is_some_and(|effs| effs.iter().any(|e| e.eq_ignore_ascii_case(&eff)))
                 });
                 if !matched_call && (calls.is_empty() || !has_opaque_call) {
@@ -1739,7 +1801,8 @@ forge EmptyForge() {}
             ("thread_spawn", "thread", true),
             ("proc_exec", "proc", true),
             ("proc_exec", "process", true),
-            ("alloc_buf", "alloc", true),
+            ("alloc", "alloc", true),
+            ("mem_alloc", "alloc", true),
             ("malloc", "alloc", true),
             ("vec_new", "alloc", true),
             ("map_new", "alloc", true),
@@ -2845,6 +2908,199 @@ forge calls_overloaded() -> int ! io {
         assert!(
             warns.iter().any(|m| m.contains("uses_str_byte")),
             "got: {warns:?}"
+        );
+    }
+
+    #[test]
+    fn test_v0770_mem_read_and_qualified_method_effects() {
+        let src = r#"
+ward PureW {
+    forge run() -> i32 { give 1 }
+}
+ward LoudW {
+    forge run() -> i32 ! io { println("hi"); give 1 }
+}
+dual PureD {
+    forge run() -> i32 { give 1 }
+}
+weave PureWv {
+    forge run() -> i32 { give 1 }
+}
+weave PureWv for Foo {
+    forge run() -> i32 { give 1 }
+}
+forge bad_mem_read() -> i32 ! alloc {
+    give mem_read_i32(0)
+}
+forge good_mem_alloc() -> i32 ! alloc {
+    give mem_alloc(16)
+}
+forge bad_qualified_ward() -> i32 ! io {
+    give PureW::run()
+}
+forge good_qualified_ward() -> i32 ! io {
+    give LoudW::run()
+}
+forge bad_qualified_dual() -> i32 ! io {
+    give PureD::run()
+}
+forge bad_qualified_impl() -> i32 ! io {
+    give Foo::run()
+}
+forge bad_qualified_weave() -> i32 ! io {
+    give PureWv::run()
+}
+"#;
+        let mut lexer = izel_lexer::Lexer::new(src, izel_span::SourceId(0));
+        let mut tokens = Vec::new();
+        loop {
+            let t = lexer.next_token();
+            if t.kind == izel_lexer::TokenKind::Eof {
+                break;
+            }
+            tokens.push(t);
+        }
+        let mut parser = izel_parser::Parser::new(tokens, src.to_string());
+        let cst = parser.parse_source_file();
+        let module = izel_ast_lower::Lowerer::new(src).lower_module(&cst);
+        let mut ctx = LintContext::new();
+        OverSpecifiedEffectLint.check(&module, &mut ctx);
+        let warns: Vec<_> = ctx.diagnostics.iter().map(|d| d.message.as_str()).collect();
+        assert!(
+            warns.iter().any(|m| m.contains("bad_mem_read")),
+            "got: {warns:?}"
+        );
+        assert!(
+            !warns.iter().any(|m| m.contains("good_mem_alloc")),
+            "got: {warns:?}"
+        );
+        assert!(
+            warns.iter().any(|m| m.contains("bad_qualified_ward")),
+            "got: {warns:?}"
+        );
+        assert!(
+            !warns.iter().any(|m| m.contains("good_qualified_ward")),
+            "got: {warns:?}"
+        );
+        assert!(
+            warns.iter().any(|m| m.contains("bad_qualified_dual")),
+            "got: {warns:?}"
+        );
+        assert!(
+            warns.iter().any(|m| m.contains("bad_qualified_impl")),
+            "got: {warns:?}"
+        );
+        assert!(
+            warns.iter().any(|m| m.contains("bad_qualified_weave")),
+            "got: {warns:?}"
+        );
+
+        // Cover single-segment Path callee, Dual non-Forge item, Impl Path target (with non-Forge item), and Impl non-named target
+        let dummy = izel_span::Span::dummy();
+        let synthetic_mod = ast::Module {
+            items: vec![
+                ast::Item::Ward(ast::Ward {
+                    name: "SynWard".into(),
+                    visibility: ast::Visibility::Hidden,
+                    items: vec![ast::Item::Shape(ast::Shape {
+                        name: "WardInner".into(),
+                        visibility: ast::Visibility::Hidden,
+                        generic_params: vec![],
+                        fields: vec![],
+                        invariants: vec![],
+                        attributes: vec![],
+                        span: dummy,
+                    })],
+                    attributes: vec![],
+                    span: dummy,
+                }),
+                ast::Item::Dual(ast::Dual {
+                    name: "SynDual".into(),
+                    visibility: ast::Visibility::Hidden,
+                    generic_params: vec![],
+                    items: vec![ast::Item::Shape(ast::Shape {
+                        name: "Inner".into(),
+                        visibility: ast::Visibility::Hidden,
+                        generic_params: vec![],
+                        fields: vec![],
+                        invariants: vec![],
+                        attributes: vec![],
+                        span: dummy,
+                    })],
+                    attributes: vec![],
+                    span: dummy,
+                }),
+                ast::Item::Impl(ast::Impl {
+                    weave: None,
+                    target: ast::Type::Path(vec!["Pkg".into(), "Item".into()], vec![]),
+                    items: vec![
+                        ast::Item::Forge(ast::Forge {
+                            name: "pure_path_m".into(),
+                            visibility: ast::Visibility::Hidden,
+                            is_flow: false,
+                            generic_params: vec![],
+                            params: vec![],
+                            ret_type: ast::Type::Prim("i64".into()),
+                            effects: vec![],
+                            requires: vec![],
+                            ensures: vec![],
+                            body: Some(ast::Block {
+                                stmts: vec![],
+                                expr: None,
+                                span: dummy,
+                            }),
+                            attributes: vec![],
+                            name_span: dummy,
+                            span: dummy,
+                        }),
+                        ast::Item::Alias(ast::Alias {
+                            name: "T".into(),
+                            visibility: ast::Visibility::Hidden,
+                            ty: ast::Type::Prim("i64".into()),
+                            attributes: vec![],
+                            span: dummy,
+                        }),
+                    ],
+                    attributes: vec![],
+                    span: dummy,
+                }),
+                ast::Item::Impl(ast::Impl {
+                    weave: None,
+                    target: ast::Type::Optional(Box::new(ast::Type::Prim("i64".into()))),
+                    items: vec![],
+                    attributes: vec![],
+                    span: dummy,
+                }),
+                ast::Item::Forge(ast::Forge {
+                    name: "single_seg_path_caller".into(),
+                    visibility: ast::Visibility::Hidden,
+                    is_flow: false,
+                    generic_params: vec![],
+                    params: vec![],
+                    ret_type: ast::Type::Prim("i64".into()),
+                    effects: vec!["io".into()],
+                    requires: vec![],
+                    ensures: vec![],
+                    body: Some(ast::Block {
+                        stmts: vec![ast::Stmt::Expr(ast::Expr::Call(
+                            Box::new(ast::Expr::Path(vec!["io_print".into()], vec![])),
+                            vec![],
+                        ))],
+                        expr: None,
+                        span: dummy,
+                    }),
+                    attributes: vec![],
+                    name_span: dummy,
+                    span: dummy,
+                }),
+            ],
+        };
+        let mut ctx2 = LintContext::new();
+        OverSpecifiedEffectLint.check(&synthetic_mod, &mut ctx2);
+        assert!(
+            ctx2.diagnostics.is_empty(),
+            "single-segment Path io_print satisfies !io: {:?}",
+            ctx2.diagnostics
         );
     }
 }

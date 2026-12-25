@@ -2313,9 +2313,19 @@ impl<'ctx, 'a> MirCodegen<'ctx, 'a> {
                         ));
                     }
                 };
+                let int_ty = val.get_type();
+                let is_wide = int_ty.get_bit_width() > 64;
                 let cases: Vec<(IntValue<'ctx>, LlvmBasicBlock<'ctx>)> = targets
                     .iter()
-                    .map(|(k, v)| (val.get_type().const_int(*k as u64, false), self.blocks[v]))
+                    .map(|(k, v)| {
+                        let case_val = if is_wide {
+                            let words = [*k as u64, (*k >> 64) as u64];
+                            int_ty.const_int_arbitrary_precision(&words)
+                        } else {
+                            int_ty.const_int(*k as u64, false)
+                        };
+                        (case_val, self.blocks[v])
+                    })
                     .collect();
                 self.builder
                     .build_switch(val, self.blocks[default], &cases)
@@ -2429,7 +2439,7 @@ impl<'ctx, 'a> MirCodegen<'ctx, 'a> {
             }
             Operand::Constant(c) => match c {
                 Constant::Int(i) => {
-                    if *i > u64::MAX as i128 || *i < i64::MIN as i128 {
+                    if *i > i64::MAX as i128 || *i < i64::MIN as i128 {
                         let bits = *i as u128;
                         let words = [bits as u64, (bits >> 64) as u64];
                         self.context
@@ -16504,6 +16514,72 @@ mod tests {
         assert!(
             ir.contains("-170141183460469231731687303715884105728"),
             "expected i128::MIN in IR:\n{ir}"
+        );
+    }
+
+    #[test]
+    fn test_v0770_u64_max_constant_and_i128_switch_int() {
+        let context = Context::create();
+        let cg = Codegen::new(&context, "test_v0770_u64_max_and_switch", "");
+        let mut body = izel_mir::MirBody::new();
+        let l_val = izel_mir::Local(0);
+        let l_res = izel_mir::Local(1);
+        for (name, ty) in [
+            ("val", Type::Prim(PrimType::I128)),
+            ("res", Type::Prim(PrimType::I32)),
+        ] {
+            body.locals.push(izel_mir::LocalData {
+                name: name.into(),
+                ty,
+            });
+        }
+        let bb_hit = body.blocks.add_node(izel_mir::BasicBlock {
+            instructions: vec![izel_mir::Instruction::Assign(
+                l_res,
+                izel_mir::Rvalue::Use(izel_mir::Operand::Constant(izel_mir::Constant::Int(1))),
+            )],
+            terminator: Some(izel_mir::Terminator::Return(Some(izel_mir::Operand::Copy(
+                l_res,
+            )))),
+        });
+        let bb_def = body.blocks.add_node(izel_mir::BasicBlock {
+            instructions: vec![izel_mir::Instruction::Assign(
+                l_res,
+                izel_mir::Rvalue::Use(izel_mir::Operand::Constant(izel_mir::Constant::Int(0))),
+            )],
+            terminator: Some(izel_mir::Terminator::Return(Some(izel_mir::Operand::Copy(
+                l_res,
+            )))),
+        });
+        let wide_case: u128 = 1u128 << 80;
+        let bb0 = body.blocks.add_node(izel_mir::BasicBlock {
+            instructions: vec![izel_mir::Instruction::Assign(
+                l_val,
+                izel_mir::Rvalue::Use(izel_mir::Operand::Constant(izel_mir::Constant::Int(
+                    u64::MAX as i128,
+                ))),
+            )],
+            terminator: Some(izel_mir::Terminator::SwitchInt(
+                izel_mir::Operand::Copy(l_val),
+                vec![(wide_case, bb_hit)],
+                bb_def,
+            )),
+        });
+        body.entry = bb0;
+
+        let test_fn =
+            cg.module
+                .add_function("switch_i128", context.i32_type().fn_type(&[], false), None);
+        let mut mcg = MirCodegen::new(&context, &cg.module, &cg.builder);
+        mcg.gen_mir_body(test_fn, &body).expect("gen_mir_body");
+        let ir = cg.module.print_to_string().to_string();
+        assert!(
+            ir.contains("18446744073709551615"),
+            "expected unsigned u64::MAX as i128 in IR:\n{ir}"
+        );
+        assert!(
+            ir.contains("1208925819614629174706176"),
+            "expected 2^80 switch case in IR:\n{ir}"
         );
     }
 }
