@@ -46,7 +46,7 @@ impl AlgebraicSimplifyPass {
         is_unsigned: bool,
         locals: &[izel_mir::LocalData],
     ) -> Option<Rvalue> {
-        let width = bit_width?;
+        let width = bit_width.and_then(std::num::NonZeroU32::new)?.get();
         let Rvalue::Binary(op, lhs, rhs) = rvalue else {
             return None;
         };
@@ -106,8 +106,7 @@ impl AlgebraicSimplifyPass {
             // Strength reduction: x * 2^k -> x << k (safe for signed and unsigned when x matches dst width and k < width)
             (BinOp::Mul, x, Operand::Constant(Constant::Int(c)))
             | (BinOp::Mul, Operand::Constant(Constant::Int(c)), x) => {
-                let (op_width, _) = Self::operand_int_info(x, locals)?;
-                if op_width != width {
+                if Self::operand_int_info(x, locals) != Some((width, is_unsigned)) {
                     return None;
                 }
                 Self::power_of_two_shift(*c, width).map(|shift| {
@@ -371,5 +370,26 @@ mod v0291_tests {
             AlgebraicSimplifyPass::simplify_rvalue(&rv_signed_var, Some(64), false, &locals)
                 .is_some()
         );
+    }
+
+    #[test]
+    fn test_v0720_algebraic_zero_width_and_mul_signedness() {
+        let locals = vec![izel_mir::LocalData {
+            ty: izel_typeck::type_system::Type::Prim(izel_typeck::type_system::PrimType::I64),
+            name: "s".to_string(),
+        }];
+        let rv_mul = Rvalue::Binary(
+            BinOp::Mul,
+            Operand::Copy(izel_mir::Local(0)),
+            Operand::Constant(Constant::Int(4)),
+        );
+        // Signed operand multiplied by 4 into unsigned destination -> must NOT strength-reduce
+        assert!(AlgebraicSimplifyPass::simplify_rvalue(&rv_mul, Some(64), true, &locals).is_none());
+        // Signed operand multiplied by 4 into signed destination -> simplifies to << 2
+        assert!(
+            AlgebraicSimplifyPass::simplify_rvalue(&rv_mul, Some(64), false, &locals).is_some()
+        );
+        // Zero bit_width guard
+        assert!(AlgebraicSimplifyPass::simplify_rvalue(&rv_mul, Some(0), false, &locals).is_none());
     }
 }

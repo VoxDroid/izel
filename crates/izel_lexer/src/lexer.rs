@@ -222,6 +222,9 @@ impl<'a> Lexer<'a> {
         if text == "r" && self.has_raw_string_prefix() {
             return self.lex_raw_string();
         }
+        if text == "br" && self.has_raw_string_prefix() {
+            return self.lex_raw_byte_string();
+        }
         if text == "b" && (self.cursor.first() == '"' || self.cursor.first() == '\'') {
             let next = self.cursor.bump().unwrap();
             if next == '"' {
@@ -421,7 +424,7 @@ impl<'a> Lexer<'a> {
                 self.eat_multi_line_comment();
                 prev_ident_char = false;
                 prev_was_b = false;
-            } else if c == '\\' {
+            } else if brace_depth == 0 && c == '\\' {
                 crate::string_reader::eat_escape(&mut self.cursor);
                 prev_ident_char = false;
                 prev_was_b = false;
@@ -490,6 +493,18 @@ impl<'a> Lexer<'a> {
     }
 
     fn lex_raw_string(&mut self) -> TokenKind {
+        TokenKind::Str {
+            terminated: self.lex_raw_string_body(),
+        }
+    }
+
+    fn lex_raw_byte_string(&mut self) -> TokenKind {
+        TokenKind::ByteStr {
+            terminated: self.lex_raw_string_body(),
+        }
+    }
+
+    fn lex_raw_string_body(&mut self) -> bool {
         let mut hashes = 0;
         while self.cursor.first() == '#' {
             self.cursor.bump();
@@ -515,7 +530,7 @@ impl<'a> Lexer<'a> {
                 None => break,
             }
         }
-        TokenKind::Str { terminated }
+        terminated
     }
 
     fn eat_multi_line_comment(&mut self) {

@@ -288,14 +288,43 @@ pub fn infer_error_code(msg: &str) -> &'static str {
             .split(|c: char| !c.is_ascii_alphanumeric() && c != '_')
             .any(|w| w == word)
     };
-    let has_word_prefix = |prefix: &str| {
-        lower
-            .split(|c: char| !c.is_ascii_alphanumeric() && c != '_')
-            .any(|w| w.starts_with(prefix))
+    let is_ident_byte = |b: u8| b.is_ascii_alphanumeric() || b == b'_';
+    let has_phrase = |phrase: &str| {
+        let bytes = lower.as_bytes();
+        lower.match_indices(phrase).any(|(idx, _)| {
+            let before_ok = idx == 0 || !is_ident_byte(bytes[idx - 1]);
+            let end = idx + phrase.len();
+            let after_ok = end == bytes.len() || !is_ident_byte(bytes[end]);
+            before_ok && after_ok
+        })
+    };
+    let has_using_call = || {
+        let bytes = lower.as_bytes();
+        lower.match_indices("using").any(|(idx, _)| {
+            let before_ok = idx == 0 || !is_ident_byte(bytes[idx - 1]);
+            if !before_ok {
+                return false;
+            }
+            let rest = &lower[idx + 5..];
+            rest.trim_start().starts_with('(')
+        })
     };
     let is_field_shape_variant =
         has_word("field") || has_word("fields") || has_word("shape") || has_word("variant");
-    if has_word("zone") && (has_word_prefix("escap") || has_word_prefix("converge")) {
+    if has_word("zone")
+        && [
+            "escape",
+            "escapes",
+            "escaped",
+            "escaping",
+            "converge",
+            "converges",
+            "converged",
+            "converging",
+        ]
+        .iter()
+        .any(|w| has_word(w))
+    {
         "E0404"
     } else if has_word("moved") || lower.contains("use after move") {
         "E0401"
@@ -307,24 +336,21 @@ pub fn infer_error_code(msg: &str) -> &'static str {
     {
         "E0402"
     } else if is_field_shape_variant
-        && (lower.contains("not found")
+        && (has_phrase("not found")
             || has_word("undefined")
             || has_word("unknown")
             || has_word("unresolved"))
     {
         "E0306"
     } else if has_word("undefined")
-        || lower.contains("unknown identifier")
-        || lower.contains("not found")
+        || has_phrase("unknown identifier")
+        || has_phrase("not found")
         || has_word("unresolved")
     {
         "E0302"
     } else if has_word("immutable") {
         "E0403"
-    } else if has_word("effect")
-        || has_word("effects")
-        || (has_word("using") && (lower.contains("using(") || lower.contains("using (")))
-    {
+    } else if has_word("effect") || has_word("effects") || has_using_call() {
         "E0307"
     } else if has_word("contract")
         || has_word("contracts")
@@ -853,5 +879,20 @@ mod v029_coverage_tests {
         assert_eq!(infer_error_code("zone must converge"), "E0404");
         assert_eq!(infer_error_code("zone landscape mismatch"), "E0301");
         assert_eq!(infer_error_code("error using foo"), "E0301");
+    }
+
+    #[test]
+    fn test_v0720_infer_error_code_word_boundaries() {
+        // Decoupled `using` + `reusing(` must not trigger E0307
+        assert_ne!(infer_error_code("error using foo; reusing(x)"), "E0307");
+        assert_eq!(infer_error_code("missing using(io) clause"), "E0307");
+        assert_eq!(infer_error_code("missing using (io) clause"), "E0307");
+        // Prefix over-match `escapade` must not trigger E0404
+        assert_ne!(infer_error_code("zone escapade mismatch"), "E0404");
+        assert_eq!(infer_error_code("zone reference escapes scope"), "E0404");
+        // Substring `cannot found` must not trigger E0302
+        assert_ne!(infer_error_code("cannot foundanything"), "E0302");
+        assert_eq!(infer_error_code("symbol not found"), "E0302");
+        assert_eq!(infer_error_code("using(x) syntax"), "E0307");
     }
 }

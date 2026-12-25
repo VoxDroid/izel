@@ -22,4 +22,4 @@ npm run test
 
 ## Notes
 
-The grammar focuses on stable core syntax used by compiler tests and examples.
+The grammar focuses on stable core syntax used by compiler tests and examples. Generated `src/parser.c` is not committed in-repo, and CI does not currently run `tree-sitter generate` or `tree-sitter test`.

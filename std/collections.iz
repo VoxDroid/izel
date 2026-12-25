@@ -378,8 +378,10 @@ forge vec_push_grow(v: ptr, val: int) -> ptr {
         given next_cap < 4 {
             next_cap = 4
         }
+        let old = cur
         cur = vec_reserve(cur, next_cap)
         given cur == nil {
+            free(old)
             give nil
         }
     }
@@ -388,7 +390,7 @@ forge vec_push_grow(v: ptr, val: int) -> ptr {
     give cur
 }
 
-// Independent 32-bit DJB2 hash paired with FNV-1a for 64-bit collision-resistant StrMap keys.
+// Auxiliary 32-bit DJB2 string hash helper (StrMap uses FNV-1a + exact key byte equality).
 forge map_hash_str_key2(key: str) -> int {
     let n = coll_str_len(key)
     let ~h = 5381
@@ -537,14 +539,44 @@ forge strmap_put(m: ptr, key: str, val: int) -> bool {
     give false
 }
 
+// Single-pass update for an existing key in StrMap; returns true if updated without growing.
+forge strmap_update_existing(m: ptr, key: str, val: int) -> bool {
+    given m == nil {
+        give false
+    }
+    let cap = read_i32(m, 1)
+    let pool_base = 4 + cap * 5
+    let h1 = map_hash_str_key(key)
+    let klen = coll_str_len(key)
+    let ~idx = (h1 & 2147483647) % cap
+    let ~probes = 0
+    while probes < cap {
+        let base = 4 + idx * 5
+        let state = read_i32(m, base)
+        given state == 0 {
+            give false
+        }
+        given state == 1 && read_i32(m, base + 1) == h1 {
+            let off = read_i32(m, base + 2)
+            let slen = read_i32(m, base + 3)
+            given slen == klen && strmap_key_eq(m, pool_base, off, slen, key) {
+                write_i32(m, base + 4, val)
+                give true
+            }
+        }
+        idx = (idx + 1) % cap
+        probes += 1
+    }
+    give false
+}
+
 // Inserts into StrMap, automatically doubling bucket/key-pool capacity and compacting tombstones when needed.
-// Always assign the returned pointer (like vec_push_grow).
+// Always assign the returned pointer (like vec_push_grow); returns `nil` (freeing `m`) on growth cap/OOM.
 forge strmap_put_grow(m: ptr, key: str, val: int) -> ptr {
     given m == nil {
         give nil
     }
-    given strmap_contains(m, key) {
-        strmap_put(m, key, val)
+    given strmap_update_existing(m, key, val) {
         give m
     }
     let len = read_i32(m, 0)
@@ -555,7 +587,8 @@ forge strmap_put_grow(m: ptr, key: str, val: int) -> ptr {
     let ~cur = m
     given (len + 1) * 4 >= cap * 3 || used + klen > kcap {
         given cap > 33554431 || kcap > 134217727 {
-            give cur
+            free(cur)
+            give nil
         }
         let new_cap = cap * 2
         let ~new_kcap = kcap * 2
@@ -564,7 +597,8 @@ forge strmap_put_grow(m: ptr, key: str, val: int) -> ptr {
         }
         let grown = strmap_alloc(new_cap, new_kcap)
         given grown == nil {
-            give cur
+            free(cur)
+            give nil
         }
         let old_pool = 4 + cap * 5
         let new_pool = 4 + new_cap * 5

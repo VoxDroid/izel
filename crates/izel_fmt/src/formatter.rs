@@ -370,7 +370,14 @@ impl<'a> Formatter<'a> {
 
         let space_after_generic_close =
             matches!(self.last_token, Some(TokenKind::Gt | TokenKind::Shr))
-                && (token.kind == TokenKind::Ident || is_keyword);
+                && (matches!(
+                    token.kind,
+                    TokenKind::Ident
+                        | TokenKind::SelfKw
+                        | TokenKind::SelfType
+                        | TokenKind::Ampersand
+                        | TokenKind::Star
+                ) || is_keyword);
 
         if space_before || space_after_generic_close {
             self.push_space();
@@ -669,5 +676,30 @@ forge second() -> i64 { 2 }
         f2.format_token(&token(TokenKind::Ident, 11, 14));
         f2.format_node(&ga);
         assert_eq!(f2.output, "Vec<Vec<i32>>");
+    }
+
+    #[test]
+    fn test_v0720_generic_close_space_before_self_and_prefix_ops() {
+        let src = "impl<T>Self self &*";
+        let gp = SyntaxNode::new(
+            NodeKind::GenericParams,
+            vec![
+                SyntaxElement::Token(token(TokenKind::Lt, 4, 5)),
+                SyntaxElement::Token(token(TokenKind::Ident, 5, 6)),
+                SyntaxElement::Token(token(TokenKind::Gt, 6, 7)),
+            ],
+        );
+        for (tok, expected) in [
+            (token(TokenKind::SelfType, 7, 11), "impl<T> Self"),
+            (token(TokenKind::SelfKw, 12, 16), "impl<T> self"),
+            (token(TokenKind::Ampersand, 17, 18), "impl<T> &"),
+            (token(TokenKind::Star, 18, 19), "impl<T> *"),
+        ] {
+            let mut f = Formatter::new(src);
+            f.format_token(&token(TokenKind::Ident, 0, 4));
+            f.format_node(&gp);
+            f.format_token(&tok);
+            assert_eq!(f.output, expected);
+        }
     }
 }

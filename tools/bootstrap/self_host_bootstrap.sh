@@ -54,6 +54,11 @@ STAGE1_BIN="${ROOT_DIR}/target/release/izelc"
 echo "[bootstrap] stage1 binary: ${STAGE1_BIN}"
 echo "[bootstrap] stage2 target source: compiler/izelc.iz"
 
+if [[ -n "${IZEL_CC:-}" && ( -z "${CLANG_BIN}" || ! -x "${CLANG_BIN}" ) ]]; then
+    echo "error: IZEL_CC='${IZEL_CC}' not found or not executable" >&2
+    exit 1
+fi
+
 if [[ "${DRY_RUN}" == true ]]; then
     PREVIEW_CLANG="${CLANG_BIN:-clang}"
     echo "[bootstrap] dry-run mode: command preview only"
@@ -77,6 +82,8 @@ if command -v realpath >/dev/null 2>&1; then
     CLANG_BIN="$(realpath "${CLANG_BIN}")"
 elif command -v readlink >/dev/null 2>&1 && readlink -f "${CLANG_BIN}" >/dev/null 2>&1; then
     CLANG_BIN="$(readlink -f "${CLANG_BIN}")"
+else
+    CLANG_BIN="$(cd "$(dirname "${CLANG_BIN}")" && printf '%s/%s\n' "$(pwd -P)" "$(basename "${CLANG_BIN}")")"
 fi
 
 mkdir -p "${STAGE_DIR}"

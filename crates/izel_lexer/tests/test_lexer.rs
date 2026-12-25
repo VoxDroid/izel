@@ -372,3 +372,34 @@ fn test_v0710_rlib_interpolated_raw_byte_string() {
         izel_lexer::TokenKind::InterpolatedStr { terminated: true }
     );
 }
+
+#[test]
+fn test_v0720_raw_byte_strings_and_interpolated_backslash() {
+    let mut lex = Lexer::new(
+        r##"br"hello\n" br#"a"b"# br#x br "ok" br"unterm"##,
+        SourceId(0),
+    );
+    let mut toks = Vec::new();
+    loop {
+        let t = lex.next_token();
+        if t.kind == TokenKind::Eof {
+            break;
+        }
+        if t.kind != TokenKind::Whitespace {
+            toks.push(t.kind);
+        }
+    }
+    assert_eq!(toks[0], TokenKind::ByteStr { terminated: true });
+    assert_eq!(toks[1], TokenKind::ByteStr { terminated: true });
+    assert_eq!(toks[2], TokenKind::Ident);
+    assert_eq!(toks[3], TokenKind::Pound);
+    assert_eq!(toks[4], TokenKind::Ident);
+    assert_eq!(toks[5], TokenKind::Ident);
+    assert_eq!(toks[6], TokenKind::Str { terminated: true });
+    assert_eq!(toks[7], TokenKind::ByteStr { terminated: false });
+
+    // Backslash inside {...} does not eat the closing brace
+    let mut lex2 = Lexer::new(r#"`a \n {x \} b`"#, SourceId(0));
+    let t4 = lex2.next_token();
+    assert_eq!(t4.kind, TokenKind::InterpolatedStr { terminated: true });
+}

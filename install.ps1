@@ -1,7 +1,7 @@
 # Izel Programming Language one-line installer for Windows (x86_64)
 # Usage:
 #   irm https://raw.githubusercontent.com/VoxDroid/izel/main/install.ps1 | iex
-#   .\install.ps1 -Version v0.71.0
+#   .\install.ps1 -Version v0.72.0
 
 param(
     [string]$Version = "",
@@ -14,7 +14,7 @@ if ([string]::IsNullOrWhiteSpace($InstallDir)) {
     throw "InstallDir cannot be empty or whitespace."
 }
 if ($Version -and $Version -notmatch '^(latest|[vV]?[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z-]+(\.[0-9A-Za-z-]+)*)?)$') {
-    throw "Invalid -Version value: '$Version'. Expected e.g. v0.71.0 or latest."
+    throw "Invalid -Version value: '$Version'. Expected e.g. v0.72.0 or latest."
 }
 if ($Version -and $Version -ne "latest") {
     $Version = "v" + ($Version -replace '^[vV]', '')
@@ -120,15 +120,35 @@ try {
         foreach ($Exe in @("izelc.exe", "izel.exe")) {
             $Src1 = Join-Path (Join-Path $StageDir "bin") $Exe
             $Src2 = Join-Path $StageDir $Exe
+            $DstNew = Join-Path $BinDir ($Exe + ".new")
             if (Test-Path $Src1) {
-                Copy-Item $Src1 (Join-Path $BinDir $Exe) -Force
+                Copy-Item $Src1 $DstNew -Force
             } elseif (Test-Path $Src2) {
-                Copy-Item $Src2 (Join-Path $BinDir $Exe) -Force
+                Copy-Item $Src2 $DstNew -Force
             } else {
                 throw "Expected binary '$Exe' not found in extracted archive ($StageDir)"
             }
         }
+        foreach ($Exe in @("izelc.exe", "izel.exe")) {
+            $Dst = Join-Path $BinDir $Exe
+            $DstOld = Join-Path $BinDir ($Exe + ".old")
+            $DstNew = Join-Path $BinDir ($Exe + ".new")
+            if (Test-Path $DstOld) { Remove-Item $DstOld -Force }
+            if (Test-Path $Dst) { Copy-Item $Dst $DstOld -Force }
+            Move-Item $DstNew $Dst -Force
+        }
+        foreach ($Exe in @("izelc.exe", "izel.exe")) {
+            $DstOld = Join-Path $BinDir ($Exe + ".old")
+            if (Test-Path $DstOld) { Remove-Item $DstOld -Force }
+        }
     } catch {
+        foreach ($Exe in @("izelc.exe", "izel.exe")) {
+            $Dst = Join-Path $BinDir $Exe
+            $DstOld = Join-Path $BinDir ($Exe + ".old")
+            $DstNew = Join-Path $BinDir ($Exe + ".new")
+            if (Test-Path $DstOld) { Move-Item $DstOld $Dst -Force }
+            if (Test-Path $DstNew) { Remove-Item $DstNew -Force }
+        }
         if (Test-Path $StdNew) { Remove-Item $StdNew -Recurse -Force }
         throw
     }

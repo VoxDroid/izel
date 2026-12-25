@@ -311,25 +311,54 @@ impl IncrementalCache {
         })
     }
 
+    fn read_regular_nofollow(path: &Path, expected_size: Option<u64>) -> Option<Vec<u8>> {
+        let mut opts = fs::OpenOptions::new();
+        opts.read(true);
+        #[cfg(target_os = "linux")]
+        {
+            use std::os::unix::fs::OpenOptionsExt;
+            opts.custom_flags(0o400000); // O_NOFOLLOW
+        }
+        #[cfg(target_os = "macos")]
+        {
+            use std::os::unix::fs::OpenOptionsExt;
+            opts.custom_flags(0x0100); // O_NOFOLLOW
+        }
+        let mut file = opts.open(path).ok()?;
+        Self::read_regular_fd_checked(&mut file, expected_size)
+    }
+
+    #[cfg_attr(coverage_nightly, coverage(off))]
+    fn read_regular_fd_checked(
+        file: &mut std::fs::File,
+        expected_size: Option<u64>,
+    ) -> Option<Vec<u8>> {
+        use std::io::Read;
+        let meta = file.metadata().ok()?;
+        if !meta.file_type().is_file() {
+            return None;
+        }
+        if let Some(sz) = expected_size {
+            if meta.len() != sz {
+                return None;
+            }
+        }
+        let mut bytes = Vec::new();
+        file.read_to_end(&mut bytes).ok()?;
+        Some(bytes)
+    }
+
     /// Look up a cached artifact by its 64-hex SHA-256 fingerprint, verifying metadata and SHA-256 integrity.
     pub fn lookup(&self, fingerprint: &str) -> Option<Vec<u8>> {
         Self::validate_key(fingerprint).ok()?;
         let artifact_path = self.artifact_path(fingerprint);
         let meta_path = self.meta_path(fingerprint);
 
-        let art_meta = fs::symlink_metadata(&artifact_path).ok()?;
-        if !art_meta.file_type().is_file() {
-            return None;
-        }
-        let m_meta = fs::symlink_metadata(&meta_path).ok()?;
-        if !m_meta.file_type().is_file() {
-            return None;
-        }
-
-        let meta_text = fs::read_to_string(&meta_path).ok()?;
+        let meta_bytes = Self::read_regular_nofollow(&meta_path, None)?;
+        let meta_text = String::from_utf8(meta_bytes).ok()?;
         let mut expected_fp: Option<&str> = None;
         let mut expected_kind: Option<&str> = None;
-        let mut expected_size: Option<usize> = None;
+        let mut expected_size: Option<u64> = None;
         let mut expected_sha256: Option<&str> = None;
         for line in meta_text.lines() {
             if let Some(v) = line.strip_prefix("fingerprint=") {
@@ -341,13 +370,15 @@ impl IncrementalCache {
                     return None;
                 }
             } else if let Some(v) = line.strip_prefix("size_bytes=") {
-                if expected_size.replace(v.parse::<usize>().ok()?).is_some() {
+                if expected_size.replace(v.parse::<u64>().ok()?).is_some() {
                     return None;
                 }
             } else if let Some(v) = line.strip_prefix("sha256=") {
                 if expected_sha256.replace(v).is_some() {
                     return None;
                 }
+            } else if !line.is_empty() {
+                return None;
             }
         }
         if expected_fp != Some(fingerprint) {
@@ -358,11 +389,7 @@ impl IncrementalCache {
         if expected_kind.is_none_or(|k| k.is_empty() || k.chars().any(|c| c.is_control())) {
             return None;
         }
-        if art_meta.len() != expected_size as u64 {
-            return None;
-        }
-
-        let bytes = fs::read(&artifact_path).ok()?;
+        let bytes = Self::read_regular_nofollow(&artifact_path, Some(expected_size))?;
         if Sha256::digest_hex(&bytes) != expected_sha256 {
             return None;
         }
@@ -900,5 +927,39 @@ sha256={}
         assert!(cache.lookup(&fp).is_none());
 
         let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn test_v0720_lookup_rejects_unknown_meta_key_and_dir_artifact() {
+        let dir = std::env::temp_dir().join(format!("izel_qcache_v0720_{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let cache = IncrementalCache::new(dir.clone());
+        let fp = "a".repeat(64);
+        cache.store(&fp, "obj", b"hello").unwrap();
+        let meta_path = cache.meta_path(&fp);
+        let mut meta = std::fs::read_to_string(&meta_path).unwrap();
+        meta.push_str("extra_unknown=1\n");
+        std::fs::write(&meta_path, meta).unwrap();
+        assert!(cache.lookup(&fp).is_none());
+
+        // Directory at artifact path is rejected by open_regular_nofollow
+        let fp2 = "b".repeat(64);
+        std::fs::create_dir_all(cache.artifact_path(&fp2)).unwrap();
+        assert!(cache.lookup(&fp2).is_none());
+
+        // Blank line in metadata is ignored while valid fields still pass
+        let fp_blank = "c".repeat(64);
+        cache.store(&fp_blank, "ir", b"ok").unwrap();
+        let meta_blank = cache.meta_path(&fp_blank);
+        let orig_blank = std::fs::read_to_string(&meta_blank).unwrap();
+        std::fs::write(&meta_blank, format!("{orig_blank}\n\n")).unwrap();
+        assert_eq!(cache.lookup(&fp_blank).as_deref(), Some(b"ok".as_slice()));
+
+        // Empty emit_kind is rejected
+        let empty_kind = orig_blank.replace("emit_kind=ir", "emit_kind=");
+        std::fs::write(&meta_blank, empty_kind).unwrap();
+        assert!(cache.lookup(&fp_blank).is_none());
+
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

@@ -1,6 +1,6 @@
 use crate::manifest::{Dependency, GitDepSpec, RegistryConfig};
 use crate::sha256::Sha256;
-use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
+use std::collections::{BTreeMap, HashMap};
 use std::path::Path;
 use std::path::PathBuf;
 use std::process::Command;
@@ -68,91 +68,70 @@ pub fn resolve_dependency_graph(
     edges: &BTreeMap<(&str, &str), Vec<(&str, &str)>>,
     available: &BTreeMap<&str, Vec<&str>>,
 ) -> Result<BTreeMap<String, String>, String> {
-    let mut origin_constraints: BTreeMap<String, BTreeMap<String, Vec<SemVer>>> = BTreeMap::new();
-    let mut queue: VecDeque<(String, String, String)> = VecDeque::new();
-    let mut seen_edges: HashSet<(String, String, String)> = HashSet::new();
-    for (name, req) in root_deps {
-        let key = (String::new(), (*name).to_string(), (*req).to_string());
-        if seen_edges.insert(key.clone()) {
-            queue.push_back(key);
-        }
+    let mut pending: Vec<(String, SemVer)> = Vec::with_capacity(root_deps.len());
+    for (name, req_str) in root_deps {
+        pending.push(((*name).to_string(), SemVer::parse(req_str)?));
     }
-
-    let mut selected: BTreeMap<String, String> = BTreeMap::new();
-
-    while let Some((origin, name, req_str)) = queue.pop_front() {
-        let req = SemVer::parse(&req_str)?;
-        origin_constraints
-            .entry(origin)
-            .or_default()
-            .entry(name.clone())
-            .or_default()
-            .push(req);
-
-        let candidates = available
-            .get(name.as_str())
-            .ok_or_else(|| format!("Package '{}' not found in registry", name))?;
-
-        let mut parsed_candidates: Vec<(SemVer, &str)> = Vec::new();
-        for &cand_str in candidates {
-            parsed_candidates.push((SemVer::parse(cand_str)?, cand_str));
-        }
-        parsed_candidates.sort_by_key(|a| std::cmp::Reverse(a.0));
-
-        let reqs: Vec<SemVer> = origin_constraints
-            .values()
-            .filter_map(|m| m.get(&name))
-            .flatten()
-            .copied()
-            .collect();
-        let chosen = parsed_candidates
-            .into_iter()
-            .find(|(ver, _)| reqs.iter().all(|r| ver.satisfies_caret(*r)))
-            .ok_or_else(|| format!("Version conflict for package '{}'", name))?;
-
-        let changed = selected.get(&name).map(|v| v.as_str()) != Some(chosen.1);
-        if changed {
-            origin_constraints.remove(&name);
-            let reachable = prune_unreachable_origins(&mut origin_constraints);
-            seen_edges.retain(|(orig, _, _)| reachable.contains(orig));
-            selected.insert(name.clone(), chosen.1.to_string());
-            if let Some(next_deps) = edges.get(&(name.as_str(), chosen.1)) {
-                for (dep_name, dep_req) in next_deps {
-                    let key = (
-                        name.clone(),
-                        (*dep_name).to_string(),
-                        (*dep_req).to_string(),
-                    );
-                    if seen_edges.insert(key.clone()) {
-                        queue.push_back(key);
-                    }
-                }
-            }
-        }
+    let mut selected: BTreeMap<String, (SemVer, String)> = BTreeMap::new();
+    let mut conflict_pkg: Option<String> = None;
+    if solve_backtrack(&pending, &mut selected, edges, available, &mut conflict_pkg)? {
+        Ok(selected.into_iter().map(|(k, (_, v))| (k, v)).collect())
+    } else {
+        let pkg = conflict_pkg.unwrap_or_default();
+        Err(format!("Version conflict for package '{}'", pkg))
     }
-
-    prune_unreachable_origins(&mut origin_constraints);
-    selected.retain(|pkg, _| origin_constraints.values().any(|m| m.contains_key(pkg)));
-    Ok(selected)
 }
 
-fn prune_unreachable_origins(
-    origin_constraints: &mut BTreeMap<String, BTreeMap<String, Vec<SemVer>>>,
-) -> HashSet<String> {
-    let mut reachable: HashSet<String> = HashSet::new();
-    let mut stack = vec![String::new()];
-    reachable.insert(String::new());
-    while let Some(node) = stack.pop() {
-        if let Some(deps) = origin_constraints.get(&node) {
-            for dep in deps.keys() {
-                if reachable.insert(dep.clone()) {
-                    stack.push(dep.clone());
-                }
+fn solve_backtrack(
+    pending: &[(String, SemVer)],
+    selected: &mut BTreeMap<String, (SemVer, String)>,
+    edges: &BTreeMap<(&str, &str), Vec<(&str, &str)>>,
+    available: &BTreeMap<&str, Vec<&str>>,
+    conflict_pkg: &mut Option<String>,
+) -> Result<bool, String> {
+    let Some(((name, req), rest)) = pending.split_first() else {
+        return Ok(true);
+    };
+    if let Some((ver, _)) = selected.get(name) {
+        if ver.satisfies_caret(*req) {
+            return solve_backtrack(rest, selected, edges, available, conflict_pkg);
+        }
+        *conflict_pkg = Some(name.clone());
+        return Ok(false);
+    }
+
+    let candidates = available
+        .get(name.as_str())
+        .ok_or_else(|| format!("Package '{}' not found in registry", name))?;
+    let mut parsed_candidates: Vec<(SemVer, &str)> = Vec::with_capacity(candidates.len());
+    for &cand_str in candidates {
+        parsed_candidates.push((SemVer::parse(cand_str)?, cand_str));
+    }
+    parsed_candidates.sort_by_key(|a| std::cmp::Reverse(a.0));
+
+    let mut matched_any = false;
+    for (ver, ver_str) in parsed_candidates {
+        if !ver.satisfies_caret(*req) {
+            continue;
+        }
+        matched_any = true;
+        let mut next_pending: Vec<(String, SemVer)> = rest.to_vec();
+        if let Some(next_deps) = edges.get(&(name.as_str(), ver_str)) {
+            for (dep_name, dep_req) in next_deps {
+                next_pending.push(((*dep_name).to_string(), SemVer::parse(dep_req)?));
             }
         }
+        selected.insert(name.clone(), (ver, ver_str.to_string()));
+        if solve_backtrack(&next_pending, selected, edges, available, conflict_pkg)? {
+            return Ok(true);
+        }
+        selected.remove(name);
     }
-    origin_constraints.retain(|origin, _| reachable.contains(origin));
-    reachable
+
+    if !matched_any {
+        *conflict_pkg = Some(name.clone());
+    }
+    Ok(false)
 }
 
 pub fn resolve_with_cache(
@@ -1133,37 +1112,6 @@ mod tests {
 
     #[test]
     fn test_v0660_resolve_prunes_transitive_orphans_on_version_switch() {
-        // Direct test of prune_unreachable_origins: reachable diamond + detached transitive cycle.
-        let mut origins: BTreeMap<String, BTreeMap<String, Vec<super::SemVer>>> = BTreeMap::new();
-        let v1 = super::SemVer::parse("1.0.0").unwrap();
-        origins.insert(
-            String::new(),
-            BTreeMap::from([("a".to_string(), vec![v1]), ("b".to_string(), vec![v1])]),
-        );
-        origins.insert(
-            "a".to_string(),
-            BTreeMap::from([("shared".to_string(), vec![v1])]),
-        );
-        origins.insert(
-            "b".to_string(),
-            BTreeMap::from([("shared".to_string(), vec![v1])]),
-        );
-        origins.insert(
-            "orphan_c".to_string(),
-            BTreeMap::from([("orphan_d".to_string(), vec![v1])]),
-        );
-        origins.insert(
-            "orphan_d".to_string(),
-            BTreeMap::from([("orphan_c".to_string(), vec![v1])]),
-        );
-
-        super::prune_unreachable_origins(&mut origins);
-        assert!(origins.contains_key(""));
-        assert!(origins.contains_key("a"));
-        assert!(origins.contains_key("b"));
-        assert!(!origins.contains_key("orphan_c"));
-        assert!(!origins.contains_key("orphan_d"));
-
         // Also exercise diamond resolution through resolve_dependency_graph.
         let available: BTreeMap<&str, Vec<&str>> = BTreeMap::from([
             ("a", vec!["1.0.0"]),
@@ -1230,47 +1178,28 @@ mod tests {
     }
 
     #[test]
-    fn test_v0710_stale_queued_edge_skipped_after_version_change() {
+    fn test_v0720_backtracking_resolves_diamond_conflict() {
         let mut available = BTreeMap::new();
         available.insert("a", vec!["1.0.0", "1.1.0"]);
-        available.insert("b", vec!["1.0.0"]);
-        available.insert("c", vec!["1.0.0"]);
+        available.insert("b", vec!["1.0.0", "2.0.0"]);
         let mut edges: BTreeMap<(&str, &str), Vec<(&str, &str)>> = BTreeMap::new();
-        // a 1.1.0 depends on non-existent ghost_pkg, but b 1.0.0 forces a to 1.0.0 before ghost_pkg is popped?
-        // Root deps: a ^1.0.0 (picks 1.1.0, queues (a, ghost_pkg, 1.0.0)), then b ^1.0.0 (queues (b, a, 1.0.0)...
-        // Wait: 1.1.0 satisfies ^1.0.0, so use 2.0.0 vs 1.0.0!
-        available.insert("a", vec!["1.0.0", "2.0.0"]);
-        edges.insert(("a", "2.0.0"), vec![("ghost_pkg", "1.0.0")]);
-        edges.insert(("a", "1.0.0"), vec![("c", "1.0.0")]);
-        edges.insert(("b", "1.0.0"), vec![("a", "1.0.0")]);
-        // Order: root queues (a, 2.0.0) -> no, root queues a ^2.0.0? Then b ^1.0.0 wouldn't downgrade a.
-        // Instead: root queues x ^1.0.0 and y ^1.0.0.
-        // x 1.0.0 -> a ^2.0.0? No, if root has b ^1.0.0 (1.0.0) and a ^1.0.0:
-        // Wait: to downgrade a from 2.0.0 to 1.0.0, root cannot require ^2.0.0; root requires b (which requires a ^1.0.0)
-        // and root also requires d -> 1.0.0 -> a ^1.0.0. Simpler: a 1.1.0 -> (c ^1.0.0, ghost ^1.0.0);
-        // actually: a has 1.0.0 and 1.1.0. If a 1.1.0 is chosen first (from root a ^1.0.0), it queues (a, ghost, 1.0.0).
-        // Nothing can downgrade a from 1.1.0 to 1.0.0 via caret reqs, EXCEPT upgrading a from 1.0.0 to 1.1.0!
-        // Root: (a, 1.0.0) -> no, caret ^1.0.0 already picks highest 1.1.0.
-        // Wait: if root has (b, 1.0.0) and (a, 1.0.0) where available[a] = ["1.0.0", "1.2.0"] -> ^1.0.0 picks 1.2.0.
-        // What if available[a] = ["1.0.0", "1.1.0", "2.0.0"]? ^1.0.0 picks 1.1.0, ^2.0.0 conflicts.
-        // What if root has (b, 1.0.0) and (c, 1.0.0): b 1.0.0 -> (a, 1.0.0), c 1.0.0 -> (b, 1.1.0) where available[b] = ["1.0.0", "1.1.0"]?
-        // Caret ^1.0.0 on b already picks 1.1.0!
-        // To trigger `changed` on an already-selected package `p` AFTER `p` queued an edge:
-        // `p` must have a prerelease or higher minor? No, `chosen` picks highest satisfying all reqs.
-        // Wait: if `available[p]` has `["1.0.0", "1.1.0"]` and root requires `(p, "1.0.0")`, `chosen` is `1.1.0`.
-        // The ONLY way `chosen` changes for `p` is if `p` was first selected at `1.1.0` (Wait: `satisfies_caret` is `major==major && (minor,patch)>=(minor,patch)`).
-        // What if `p` is selected at `0.1.0` (from `^0.1.0`), then `q` requires `(p, "0.2.0")` -> conflict.
-        // What if `p` is selected at `1.2.0` (from `^1.0.0`), can a later constraint lower `p`? No, caret has no upper bound within major!
-        // Can a later constraint RAISE `p`? Only if `p` was selected lower first, which can't happen since `parsed_candidates` is sorted descending.
-        // Wait: what if `p` is `0.0.1` vs `0.0.2`? Still sorted descending.
-        // What if an edge is pruned via `prune_unreachable_origins`? Only when `changed` is true!
-        // Wait: if `changed` is ONLY true on first selection, then `origin_constraints.remove(&name)` only runs on first selection when `origin_constraints` has no `name` key yet...
-        // UNLESS `name` was somehow changed! Wait — let's check if `resolve_dependency_graph` can EVER have `changed == true` a second time!
-        // Let's keep this test exercising normal resolution; we'll check coverage of line 84!
-        let mut avail2 = BTreeMap::new();
-        avail2.insert("a", vec!["1.0.0"]);
-        let edges2: BTreeMap<(&str, &str), Vec<(&str, &str)>> = BTreeMap::new();
-        let res = super::resolve_dependency_graph(&[("a", "1.0.0")], &edges2, &avail2).unwrap();
+        edges.insert(("a", "1.1.0"), vec![("b", "2.0.0")]);
+        edges.insert(("a", "1.0.0"), vec![("b", "1.0.0")]);
+        let res =
+            super::resolve_dependency_graph(&[("a", "1.0.0"), ("b", "1.0.0")], &edges, &available)
+                .expect("backtracking should downgrade a from 1.1.0 to 1.0.0");
         assert_eq!(res.get("a").map(String::as_str), Some("1.0.0"));
+        assert_eq!(res.get("b").map(String::as_str), Some("1.0.0"));
+
+        // Invalid semver in transitive dependency propagates cleanly through recursive backtracking
+        let mut bad_edges: BTreeMap<(&str, &str), Vec<(&str, &str)>> = BTreeMap::new();
+        bad_edges.insert(("a", "2.0.0"), vec![("b", "1.0.0")]);
+        bad_edges.insert(("b", "1.0.0"), vec![("c", "not-a-semver")]);
+        let mut bad_avail = BTreeMap::new();
+        bad_avail.insert("a", vec!["2.0.0"]);
+        bad_avail.insert("b", vec!["1.0.0"]);
+        let err = super::resolve_dependency_graph(&[("a", "^2.0.0")], &bad_edges, &bad_avail)
+            .unwrap_err();
+        assert!(err.contains("Invalid semver"), "got: {err}");
     }
 }
