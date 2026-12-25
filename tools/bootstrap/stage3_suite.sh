@@ -35,7 +35,7 @@ run_case() {
         "${STAGE3_BIN}" "${src_file}" "${ll_file}" "${bin_file}" > "${WORK_DIR}/${id}_compile.log"
     fi
     local actual
-    actual="$("${bin_file}" | tr '\n' ' ' | sed 's/ *$//')"
+    actual="$("${bin_file}" | tr '\r\n' '  ' | sed -E 's/[[:space:]]+/ /g; s/^ //; s/ $//')"
     if [[ "${actual}" != "${expected}" ]]; then
         echo "[FAIL] ${id} (${name}): expected '${expected}', got '${actual}'" >&2
         exit 1

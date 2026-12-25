@@ -285,18 +285,26 @@ pub fn infer_error_code(msg: &str) -> &'static str {
     let lower = msg.to_ascii_lowercase();
     let has_word = |word: &str| {
         lower
-            .split(|c: char| !c.is_ascii_alphanumeric())
+            .split(|c: char| !c.is_ascii_alphanumeric() && c != '_')
             .any(|w| w == word)
     };
+    let is_field_shape_variant =
+        has_word("field") || has_word("fields") || has_word("shape") || has_word("variant");
     if has_word("zone") && (lower.contains("escap") || lower.contains("converge")) {
         "E0404"
     } else if has_word("moved") || lower.contains("use after move") {
         "E0401"
-    } else if lower.contains("borrow")
+    } else if has_word("borrow")
+        || has_word("borrowed")
+        || has_word("borrows")
         || has_word("aliased")
         || lower.contains("return reference to local")
     {
         "E0402"
+    } else if is_field_shape_variant
+        && (lower.contains("not found") || lower.contains("undefined") || lower.contains("unknown"))
+    {
+        "E0306"
     } else if lower.contains("undefined")
         || lower.contains("unknown identifier")
         || lower.contains("not found")
@@ -311,25 +319,36 @@ pub fn infer_error_code(msg: &str) -> &'static str {
         || lower.contains("using (")
     {
         "E0307"
-    } else if lower.contains("contract")
+    } else if has_word("contract")
+        || has_word("contracts")
         || lower.contains("@requires")
         || lower.contains("@ensures")
     {
         "E0308"
-    } else if lower.contains("witness") || lower.contains("refinement") {
+    } else if has_word("witness")
+        || has_word("witnesses")
+        || has_word("refinement")
+        || has_word("refinements")
+    {
         "E0309"
-    } else if lower.contains("generic") || has_word("weave") || has_word("trait") {
+    } else if has_word("generic") || has_word("generics") || has_word("weave") || has_word("trait")
+    {
         "E0310"
-    } else if lower.contains("argument")
+    } else if has_word("argument")
+        || has_word("arguments")
         || has_word("arity")
         || (lower.contains("expects") && (has_word("arg") || has_word("args")))
     {
         "E0303"
     } else if has_word("return") || has_word("returns") || has_word("give") {
         "E0305"
-    } else if has_word("field") || has_word("fields") || has_word("shape") || has_word("variant") {
+    } else if is_field_shape_variant {
         "E0306"
-    } else if lower.contains("operator") || lower.contains("binary") || lower.contains("unary") {
+    } else if has_word("operator")
+        || has_word("operators")
+        || has_word("binary")
+        || has_word("unary")
+    {
         "E0304"
     } else if has_word("duplicate") || has_word("duplicates") {
         "E0202"
@@ -794,5 +813,25 @@ mod v029_coverage_tests {
         assert_eq!(infer_error_code("missing weave impl"), "E0310");
         assert_eq!(infer_error_code("function returns wrong type"), "E0305");
         assert_eq!(infer_error_code("duplicates found in module"), "E0202");
+    }
+
+    #[test]
+    fn test_v0700_diagnostics_e0306_and_word_boundaries() {
+        assert_eq!(
+            infer_error_code("field 'x' not found in shape Foo"),
+            "E0306"
+        );
+        assert_eq!(infer_error_code("undefined shape Bar"), "E0306");
+        assert_eq!(infer_error_code("unknown variant Baz"), "E0306");
+        assert_eq!(infer_error_code("early_return mismatch"), "E0301");
+        assert_eq!(infer_error_code("value already borrowed"), "E0402");
+        assert_eq!(infer_error_code("borrows conflict"), "E0402");
+        assert_eq!(infer_error_code("contracts failed"), "E0308");
+        assert_eq!(infer_error_code("witnesses missing"), "E0309");
+        assert_eq!(infer_error_code("refinements failed"), "E0309");
+        assert_eq!(infer_error_code("generics mismatch"), "E0310");
+        assert_eq!(infer_error_code("wrong arguments"), "E0303");
+        assert_eq!(infer_error_code("invalid operators"), "E0304");
+        assert_eq!(infer_error_code("unborrowed value"), "E0301");
     }
 }

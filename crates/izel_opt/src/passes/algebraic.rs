@@ -52,7 +52,16 @@ impl AlgebraicSimplifyPass {
         };
         let matches_dst_width = |op: &Operand| -> bool {
             match op {
-                Operand::Constant(Constant::Int(_)) => true,
+                Operand::Constant(Constant::Int(v)) => {
+                    if width >= 128 {
+                        !is_unsigned || *v >= 0
+                    } else if is_unsigned {
+                        *v >= 0 && *v < (1i128 << width)
+                    } else {
+                        let bound = 1i128 << (width - 1);
+                        *v >= -bound && *v < bound
+                    }
+                }
                 _ => Self::operand_int_info(op, locals)
                     .map(|(w, _)| w == width)
                     .unwrap_or(false),
@@ -300,5 +309,38 @@ mod v0291_tests {
         assert!(
             AlgebraicSimplifyPass::simplify_rvalue(&add_zero, Some(32), false, &locals).is_some()
         );
+    }
+
+    #[test]
+    fn test_v0700_algebraic_const_range_checks() {
+        let rv_300 = Rvalue::Binary(
+            BinOp::Add,
+            Operand::Constant(Constant::Int(300)),
+            Operand::Constant(Constant::Int(0)),
+        );
+        let rv_neg = Rvalue::Binary(
+            BinOp::Add,
+            Operand::Constant(Constant::Int(-1)),
+            Operand::Constant(Constant::Int(0)),
+        );
+        let rv_ok = Rvalue::Binary(
+            BinOp::Add,
+            Operand::Constant(Constant::Int(42)),
+            Operand::Constant(Constant::Int(0)),
+        );
+        let rv_under = Rvalue::Binary(
+            BinOp::Add,
+            Operand::Constant(Constant::Int(-129)),
+            Operand::Constant(Constant::Int(0)),
+        );
+        assert!(AlgebraicSimplifyPass::simplify_rvalue(&rv_300, Some(8), false, &[]).is_none());
+        assert!(AlgebraicSimplifyPass::simplify_rvalue(&rv_under, Some(8), false, &[]).is_none());
+        assert!(AlgebraicSimplifyPass::simplify_rvalue(&rv_ok, Some(8), false, &[]).is_some());
+        assert!(AlgebraicSimplifyPass::simplify_rvalue(&rv_neg, Some(8), true, &[]).is_none());
+        assert!(AlgebraicSimplifyPass::simplify_rvalue(&rv_300, Some(8), true, &[]).is_none());
+        assert!(AlgebraicSimplifyPass::simplify_rvalue(&rv_ok, Some(8), true, &[]).is_some());
+        assert!(AlgebraicSimplifyPass::simplify_rvalue(&rv_neg, Some(128), false, &[]).is_some());
+        assert!(AlgebraicSimplifyPass::simplify_rvalue(&rv_neg, Some(128), true, &[]).is_none());
+        assert!(AlgebraicSimplifyPass::simplify_rvalue(&rv_ok, Some(128), true, &[]).is_some());
     }
 }

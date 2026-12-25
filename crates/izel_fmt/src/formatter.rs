@@ -30,7 +30,6 @@ struct Formatter<'a> {
     indent_level: usize,
     needs_indent: bool,
     last_token: Option<TokenKind>,
-    in_generic_depth: usize,
 }
 
 impl<'a> Formatter<'a> {
@@ -41,7 +40,6 @@ impl<'a> Formatter<'a> {
             indent_level: 0,
             needs_indent: true,
             last_token: None,
-            in_generic_depth: 0,
         }
     }
 
@@ -99,11 +97,16 @@ impl<'a> Formatter<'a> {
     fn format_node(&mut self, node: &SyntaxNode) {
         match node.kind {
             NodeKind::GenericParams | NodeKind::GenericArgs => {
-                self.in_generic_depth += 1;
                 for child in &node.children {
-                    self.format_element(child);
+                    match child {
+                        SyntaxElement::Token(tok)
+                            if matches!(tok.kind, TokenKind::Lt | TokenKind::Gt) =>
+                        {
+                            self.format_token_with_generic(tok, true);
+                        }
+                        _ => self.format_element(child),
+                    }
                 }
-                self.in_generic_depth -= 1;
             }
             NodeKind::SourceFile => {
                 for (i, child) in node.children.iter().enumerate() {
@@ -216,6 +219,10 @@ impl<'a> Formatter<'a> {
     }
 
     fn format_token(&mut self, token: &izel_lexer::Token) {
+        self.format_token_with_generic(token, false);
+    }
+
+    fn format_token_with_generic(&mut self, token: &izel_lexer::Token, is_generic_angle: bool) {
         let text = self
             .source
             .get(token.span.lo.0 as usize..token.span.hi.0 as usize)
@@ -304,8 +311,6 @@ impl<'a> Formatter<'a> {
             )
         );
 
-        let is_generic_angle =
-            self.in_generic_depth > 0 && matches!(token.kind, TokenKind::Lt | TokenKind::Gt);
         let space_before = !is_prefix_minus_or_star
             && !is_generic_angle
             && matches!(

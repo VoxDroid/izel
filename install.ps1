@@ -1,7 +1,7 @@
 # Izel Programming Language one-line installer for Windows (x86_64)
 # Usage:
 #   irm https://raw.githubusercontent.com/VoxDroid/izel/main/install.ps1 | iex
-#   .\install.ps1 -Version v0.69.0
+#   .\install.ps1 -Version v0.70.0
 
 param(
     [string]$Version = "",
@@ -14,7 +14,7 @@ if ([string]::IsNullOrWhiteSpace($InstallDir)) {
     throw "InstallDir cannot be empty or whitespace."
 }
 if ($Version -and $Version -notmatch '^(latest|[vV]?[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z-]+(\.[0-9A-Za-z-]+)*)?)$') {
-    throw "Invalid -Version value: '$Version'. Expected e.g. v0.69.0 or latest."
+    throw "Invalid -Version value: '$Version'. Expected e.g. v0.70.0 or latest."
 }
 if ($Version -and $Version -ne "latest") {
     $Version = "v" + ($Version -replace '^[vV]', '')
@@ -101,26 +101,39 @@ try {
         $StageDir = $ExtractDir
     }
 
-    foreach ($Exe in @("izelc.exe", "izel.exe")) {
-        $Src1 = Join-Path (Join-Path $StageDir "bin") $Exe
-        $Src2 = Join-Path $StageDir $Exe
-        if (Test-Path $Src1) {
-            Copy-Item $Src1 (Join-Path $BinDir $Exe) -Force
-        } elseif (Test-Path $Src2) {
-            Copy-Item $Src2 (Join-Path $BinDir $Exe) -Force
-        } else {
-            throw "Expected binary '$Exe' not found in extracted archive ($StageDir)"
+    $StdSrc = Join-Path $StageDir "std"
+    $StdDst = Join-Path $InstallDir "std"
+    $StdNew = Join-Path $InstallDir "std.new"
+    $StdOld = Join-Path $InstallDir "std.old"
+    if (Test-Path $StdSrc) {
+        if (Test-Path $StdNew) { Remove-Item $StdNew -Recurse -Force }
+        if (Test-Path $StdOld) { Remove-Item $StdOld -Recurse -Force }
+        try {
+            Copy-Item $StdSrc $StdNew -Recurse -Force
+        } catch {
+            if (Test-Path $StdNew) { Remove-Item $StdNew -Recurse -Force }
+            throw
         }
     }
 
-    $StdSrc = Join-Path $StageDir "std"
-    if (Test-Path $StdSrc) {
-        $StdDst = Join-Path $InstallDir "std"
-        $StdNew = Join-Path $InstallDir "std.new"
-        $StdOld = Join-Path $InstallDir "std.old"
+    try {
+        foreach ($Exe in @("izelc.exe", "izel.exe")) {
+            $Src1 = Join-Path (Join-Path $StageDir "bin") $Exe
+            $Src2 = Join-Path $StageDir $Exe
+            if (Test-Path $Src1) {
+                Copy-Item $Src1 (Join-Path $BinDir $Exe) -Force
+            } elseif (Test-Path $Src2) {
+                Copy-Item $Src2 (Join-Path $BinDir $Exe) -Force
+            } else {
+                throw "Expected binary '$Exe' not found in extracted archive ($StageDir)"
+            }
+        }
+    } catch {
         if (Test-Path $StdNew) { Remove-Item $StdNew -Recurse -Force }
-        if (Test-Path $StdOld) { Remove-Item $StdOld -Recurse -Force }
-        Copy-Item $StdSrc $StdNew -Recurse -Force
+        throw
+    }
+
+    if (Test-Path $StdNew) {
         try {
             if (Test-Path $StdDst) { Move-Item $StdDst $StdOld -Force }
             Move-Item $StdNew $StdDst -Force

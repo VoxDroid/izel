@@ -2,7 +2,7 @@
 # Izel Programming Language one-line installer (Linux x86_64/aarch64, macOS aarch64)
 # Usage:
 #   curl -fsSL https://raw.githubusercontent.com/VoxDroid/izel/main/install.sh | bash
-#   curl -fsSL https://raw.githubusercontent.com/VoxDroid/izel/main/install.sh | bash -s -- --version v0.69.0
+#   curl -fsSL https://raw.githubusercontent.com/VoxDroid/izel/main/install.sh | bash -s -- --version v0.70.0
 
 set -euo pipefail
 
@@ -99,7 +99,7 @@ if [[ -z "${INSTALL_DIR//[[:space:]]/}" ]]; then
 fi
 if [[ -n "$VERSION" && "$VERSION" != "latest" ]]; then
     if [[ ! "$VERSION" =~ ^[vV]?[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z-]+(\.[0-9A-Za-z-]+)*)?$ ]]; then
-        echo "[error] Invalid --version value: '${VERSION}'. Expected e.g. v0.69.0 or latest." >&2
+        echo "[error] Invalid --version value: '${VERSION}'. Expected e.g. v0.70.0 or latest." >&2
         exit 2
     fi
     VERSION="v${VERSION#[vV]}"
@@ -182,22 +182,34 @@ if [[ ! -d "$STAGE_DIR" ]]; then
     STAGE_DIR="$TMP_DIR"
 fi
 
+if [[ -d "${STAGE_DIR}/std" ]]; then
+    rm -rf "${INSTALL_DIR}/std.new" "${INSTALL_DIR}/std.old"
+    if ! cp -R "${STAGE_DIR}/std" "${INSTALL_DIR}/std.new"; then
+        rm -rf "${INSTALL_DIR}/std.new"
+        echo "Error: failed to stage stdlib directory." >&2
+        exit 1
+    fi
+fi
+
 for bin_name in izelc izel; do
     if [[ -f "${STAGE_DIR}/bin/${bin_name}" ]]; then
         install -m 755 "${STAGE_DIR}/bin/${bin_name}" "${INSTALL_DIR}/bin/${bin_name}"
     elif [[ -f "${STAGE_DIR}/${bin_name}" ]]; then
         install -m 755 "${STAGE_DIR}/${bin_name}" "${INSTALL_DIR}/bin/${bin_name}"
     else
+        rm -rf "${INSTALL_DIR}/std.new"
         echo "Error: expected binary '${bin_name}' not found in extracted archive." >&2
         exit 1
     fi
 done
 
-if [[ -d "${STAGE_DIR}/std" ]]; then
-    rm -rf "${INSTALL_DIR}/std.new" "${INSTALL_DIR}/std.old"
-    cp -R "${STAGE_DIR}/std" "${INSTALL_DIR}/std.new"
+if [[ -d "${INSTALL_DIR}/std.new" ]]; then
     if [[ -d "${INSTALL_DIR}/std" ]]; then
-        mv "${INSTALL_DIR}/std" "${INSTALL_DIR}/std.old"
+        if ! mv "${INSTALL_DIR}/std" "${INSTALL_DIR}/std.old"; then
+            rm -rf "${INSTALL_DIR}/std.new"
+            echo "Error: failed to move existing stdlib directory." >&2
+            exit 1
+        fi
     fi
     if mv "${INSTALL_DIR}/std.new" "${INSTALL_DIR}/std"; then
         rm -rf "${INSTALL_DIR}/std.old"

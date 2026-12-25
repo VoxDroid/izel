@@ -2682,8 +2682,8 @@ impl<'ctx, 'a> MirCodegen<'ctx, 'a> {
                     is_zero
                 } else {
                     let bw = int_ty.get_bit_width();
-                    let min_val = if bw >= 64 {
-                        int_ty.const_int(1u64 << 63, false)
+                    let min_val = if bw > 64 {
+                        int_ty.const_int_arbitrary_precision(&[0, 1u64 << 63])
                     } else {
                         int_ty.const_int(1u64 << (bw - 1), false)
                     };
@@ -16126,10 +16126,30 @@ mod tests {
                 false,
             )
             .unwrap();
+        let i128_ty = context.i128_type();
+        let f128 = module.add_function(
+            "f128_div",
+            i128_ty.fn_type(&[i128_ty.into(), i128_ty.into()], false),
+            None,
+        );
+        let bb128 = context.append_basic_block(f128, "entry");
+        cg.builder.position_at_end(bb128);
+        let res128 = cg
+            .gen_bin_op_with_sign(
+                BinOp::Div,
+                f128.get_nth_param(0).unwrap(),
+                f128.get_nth_param(1).unwrap(),
+                false,
+                false,
+            )
+            .unwrap();
+        cg.builder.build_return(Some(&res128)).unwrap();
+        cg.builder.position_at_end(bb);
         builder.build_return(Some(&r4)).unwrap();
         let ir = module.print_to_string().to_string();
         assert!(
             ir.contains("shr_safe") && ir.contains("shr_sign_fill") && ir.contains("div_rem_safe")
         );
+        assert!(ir.contains("-170141183460469231731687303715884105728"));
     }
 }
