@@ -1,7 +1,7 @@
 # Izel Programming Language one-line installer for Windows (x86_64)
 # Usage:
 #   irm https://raw.githubusercontent.com/VoxDroid/izel/main/install.ps1 | iex
-#   .\install.ps1 -Version v0.73.0
+#   .\install.ps1 -Version v0.74.0
 
 param(
     [string]$Version = "",
@@ -14,7 +14,7 @@ if ([string]::IsNullOrWhiteSpace($InstallDir)) {
     throw "InstallDir cannot be empty or whitespace."
 }
 if ($Version -and $Version -notmatch '^(latest|[vV]?[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z-]+(\.[0-9A-Za-z-]+)*)?)$') {
-    throw "Invalid -Version value: '$Version'. Expected e.g. v0.73.0 or latest."
+    throw "Invalid -Version value: '$Version'. Expected e.g. v0.74.0 or latest."
 }
 if ($Version -and $Version -ne "latest") {
     $Version = "v" + ($Version -replace '^[vV]', '')
@@ -129,6 +129,7 @@ try {
                 throw "Expected binary '$Exe' not found in extracted archive ($StageDir)"
             }
         }
+        $InstalledBins = @()
         foreach ($Exe in @("izelc.exe", "izel.exe")) {
             $Dst = Join-Path $BinDir $Exe
             $DstOld = Join-Path $BinDir ($Exe + ".old")
@@ -136,33 +137,34 @@ try {
             if (Test-Path $DstOld) { Remove-Item $DstOld -Force }
             if (Test-Path $Dst) { Copy-Item $Dst $DstOld -Force }
             Move-Item $DstNew $Dst -Force
+            $InstalledBins += $Exe
+        }
+        if (Test-Path $StdNew) {
+            if (Test-Path $StdDst) { Move-Item $StdDst $StdOld -Force }
+            Move-Item $StdNew $StdDst -Force
+            if (Test-Path $StdOld) { Remove-Item $StdOld -Recurse -Force }
         }
         foreach ($Exe in @("izelc.exe", "izel.exe")) {
             $DstOld = Join-Path $BinDir ($Exe + ".old")
             if (Test-Path $DstOld) { Remove-Item $DstOld -Force }
         }
     } catch {
+        try { if ((-not (Test-Path $StdDst)) -and (Test-Path $StdOld)) { Move-Item $StdOld $StdDst -Force } } catch {}
+        try { if (Test-Path $StdNew) { Remove-Item $StdNew -Recurse -Force } } catch {}
         foreach ($Exe in @("izelc.exe", "izel.exe")) {
             $Dst = Join-Path $BinDir $Exe
             $DstOld = Join-Path $BinDir ($Exe + ".old")
             $DstNew = Join-Path $BinDir ($Exe + ".new")
-            try { if (Test-Path $DstOld) { Move-Item $DstOld $Dst -Force } } catch {}
+            try {
+                if (Test-Path $DstOld) {
+                    Move-Item $DstOld $Dst -Force
+                } elseif ($InstalledBins -contains $Exe -and (Test-Path $Dst)) {
+                    Remove-Item $Dst -Force
+                }
+            } catch {}
             try { if (Test-Path $DstNew) { Remove-Item $DstNew -Force } } catch {}
         }
-        try { if (Test-Path $StdNew) { Remove-Item $StdNew -Recurse -Force } } catch {}
         throw
-    }
-
-    if (Test-Path $StdNew) {
-        try {
-            if (Test-Path $StdDst) { Move-Item $StdDst $StdOld -Force }
-            Move-Item $StdNew $StdDst -Force
-            if (Test-Path $StdOld) { Remove-Item $StdOld -Recurse -Force }
-        } catch {
-            if ((-not (Test-Path $StdDst)) -and (Test-Path $StdOld)) { Move-Item $StdOld $StdDst -Force }
-            if (Test-Path $StdNew) { Remove-Item $StdNew -Recurse -Force }
-            throw
-        }
     }
 
     $UserPath = [Environment]::GetEnvironmentVariable("Path", "User")

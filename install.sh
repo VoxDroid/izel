@@ -2,7 +2,7 @@
 # Izel Programming Language one-line installer (Linux x86_64/aarch64, macOS aarch64)
 # Usage:
 #   curl -fsSL https://raw.githubusercontent.com/VoxDroid/izel/main/install.sh | bash
-#   curl -fsSL https://raw.githubusercontent.com/VoxDroid/izel/main/install.sh | bash -s -- --version v0.73.0
+#   curl -fsSL https://raw.githubusercontent.com/VoxDroid/izel/main/install.sh | bash -s -- --version v0.74.0
 
 set -euo pipefail
 
@@ -99,7 +99,7 @@ if [[ -z "${INSTALL_DIR//[[:space:]]/}" ]]; then
 fi
 if [[ -n "$VERSION" && "$VERSION" != "latest" ]]; then
     if [[ ! "$VERSION" =~ ^[vV]?[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z-]+(\.[0-9A-Za-z-]+)*)?$ ]]; then
-        echo "[error] Invalid --version value: '${VERSION}'. Expected e.g. v0.73.0 or latest." >&2
+        echo "[error] Invalid --version value: '${VERSION}'. Expected e.g. v0.74.0 or latest." >&2
         exit 2
     fi
     VERSION="v${VERSION#[vV]}"
@@ -242,11 +242,21 @@ for bin_name in izelc izel; do
     fi
     INSTALLED_BINS="${INSTALLED_BINS} ${bin_name}"
 done
-rm -f "${INSTALL_DIR}/bin/izelc.old" "${INSTALL_DIR}/bin/izel.old"
+rollback_binaries() {
+    for rb in izelc izel; do
+        if [[ -f "${INSTALL_DIR}/bin/${rb}.old" ]]; then
+            mv -f "${INSTALL_DIR}/bin/${rb}.old" "${INSTALL_DIR}/bin/${rb}" || true
+        elif [[ " ${INSTALLED_BINS} " == *" ${rb} "* ]]; then
+            rm -f "${INSTALL_DIR}/bin/${rb}" || true
+        fi
+        rm -f "${INSTALL_DIR}/bin/${rb}.new" || true
+    done
+}
 
 if [[ -d "${INSTALL_DIR}/std.new" ]]; then
     if [[ -d "${INSTALL_DIR}/std" ]]; then
         if ! mv "${INSTALL_DIR}/std" "${INSTALL_DIR}/std.old"; then
+            rollback_binaries
             rm -rf "${INSTALL_DIR}/std.new"
             echo "Error: failed to move existing stdlib directory." >&2
             exit 1
@@ -256,13 +266,15 @@ if [[ -d "${INSTALL_DIR}/std.new" ]]; then
         rm -rf "${INSTALL_DIR}/std.old"
     else
         if [[ -d "${INSTALL_DIR}/std.old" ]]; then
-            mv "${INSTALL_DIR}/std.old" "${INSTALL_DIR}/std"
+            mv "${INSTALL_DIR}/std.old" "${INSTALL_DIR}/std" || true
         fi
+        rollback_binaries
         rm -rf "${INSTALL_DIR}/std.new"
         echo "Error: failed to atomically swap stdlib directory." >&2
         exit 1
     fi
 fi
+rm -f "${INSTALL_DIR}/bin/izelc.old" "${INSTALL_DIR}/bin/izel.old"
 
 echo ""
 echo "Installed Izel ${VERSION} to ${INSTALL_DIR}/bin"

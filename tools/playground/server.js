@@ -133,6 +133,9 @@ function safeResolveStaticPath(requestPath) {
   } catch {
     return null;
   }
+  if (decoded.includes("\0")) {
+    return null;
+  }
   const normalized = path.normalize(decoded).replace(/^([.][.][/\\])+/, "");
   const absolute = path.resolve(ROOT_DIR, `.${normalized}`);
 
@@ -148,7 +151,15 @@ function safeResolveStaticPath(requestPath) {
 }
 
 function serveStatic(req, res) {
-  const filePath = safeResolveStaticPath(new URL(req.url, "http://localhost").pathname);
+  let pathname;
+  try {
+    pathname = new URL(req.url, "http://localhost").pathname;
+  } catch {
+    res.writeHead(400, { "Content-Type": "text/plain; charset=utf-8" });
+    res.end("Bad Request");
+    return;
+  }
+  const filePath = safeResolveStaticPath(pathname);
   if (!filePath) {
     res.writeHead(404, { "Content-Type": "text/plain; charset=utf-8" });
     res.end("Not Found");

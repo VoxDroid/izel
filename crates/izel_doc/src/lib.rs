@@ -212,24 +212,30 @@ impl DocGenerator {
                 body.push('\n');
                 continue;
             }
-            if let Some(rest) = line.strip_prefix("# ") {
+            if let Some(rest) = line.strip_prefix("### ") {
                 if in_list {
                     body.push_str("</ul>\n");
                     in_list = false;
                 }
-                body.push_str(&format!("<h1>{}</h1>\n", Self::escape_html(rest)));
+                body.push_str(&format!("<h3>{}</h3>\n", Self::render_inline_html(rest)));
             } else if let Some(rest) = line.strip_prefix("## ") {
                 if in_list {
                     body.push_str("</ul>\n");
                     in_list = false;
                 }
-                body.push_str(&format!("<h2>{}</h2>\n", Self::escape_html(rest)));
+                body.push_str(&format!("<h2>{}</h2>\n", Self::render_inline_html(rest)));
+            } else if let Some(rest) = line.strip_prefix("# ") {
+                if in_list {
+                    body.push_str("</ul>\n");
+                    in_list = false;
+                }
+                body.push_str(&format!("<h1>{}</h1>\n", Self::render_inline_html(rest)));
             } else if let Some(rest) = line.strip_prefix("- ") {
                 if !in_list {
                     body.push_str("<ul>\n");
                     in_list = true;
                 }
-                body.push_str(&format!("<li>{}</li>\n", Self::escape_html(rest)));
+                body.push_str(&format!("<li>{}</li>\n", Self::render_inline_html(rest)));
             } else if line.trim().is_empty() {
                 if in_list {
                     body.push_str("</ul>\n");
@@ -240,7 +246,7 @@ impl DocGenerator {
                     body.push_str("</ul>\n");
                     in_list = false;
                 }
-                body.push_str(&format!("<p>{}</p>\n", Self::escape_html(line)));
+                body.push_str(&format!("<p>{}</p>\n", Self::render_inline_html(line)));
             }
         }
         if in_list {
@@ -257,7 +263,45 @@ impl DocGenerator {
         )
     }
 
+    fn render_inline_html(text: &str) -> String {
+        let mut out = String::with_capacity(text.len());
+        let mut rest = text;
+        while let Some(start) = rest.find('`') {
+            out.push_str(&Self::escape_html(&rest[..start]));
+            let after_start = &rest[start + 1..];
+            if let Some(end) = after_start.find('`') {
+                out.push_str("<code>");
+                out.push_str(&Self::escape_html(&after_start[..end]));
+                out.push_str("</code>");
+                rest = &after_start[end + 1..];
+            } else {
+                out.push('`');
+                rest = after_start;
+            }
+        }
+        out.push_str(&Self::escape_html(rest));
+        out
+    }
+
+    fn format_generics(params: &[ast::GenericParam]) -> String {
+        if params.is_empty() {
+            return String::new();
+        }
+        let items: Vec<String> = params
+            .iter()
+            .map(|gp| {
+                if gp.bounds.is_empty() {
+                    gp.name.clone()
+                } else {
+                    format!("{}: {}", gp.name, gp.bounds.join(" + "))
+                }
+            })
+            .collect();
+        format!("<{}>", items.join(", "))
+    }
+
     fn format_forge_signature(&self, f: &ast::Forge) -> String {
+        let generics = Self::format_generics(&f.generic_params);
         let params: Vec<String> = f
             .params
             .iter()
@@ -269,8 +313,9 @@ impl DocGenerator {
             format!(" ! {}", f.effects.join(" + "))
         };
         format!(
-            "forge {}({}) -> {}{}",
+            "forge {}{}({}) -> {}{}",
             f.name,
+            generics,
             params.join(", "),
             format_type(&f.ret_type),
             eff
@@ -280,14 +325,30 @@ impl DocGenerator {
     fn generate_item(&mut self, item: &ast::Item) {
         match item {
             ast::Item::Forge(f) => {
-                self.output.push_str(&format!("## Forge: {}\n", f.name));
+                self.output.push_str(&format!(
+                    "## Forge: {}{}\n",
+                    f.name,
+                    Self::format_generics(&f.generic_params)
+                ));
                 self.output
                     .push_str(&format!("```iz\n{}\n```\n", self.format_forge_signature(f)));
                 self.push_docs(&f.attributes);
+                for req in &f.requires {
+                    self.output
+                        .push_str(&format!("- requires: `{}`\n", format_const_expr(req)));
+                }
+                for ens in &f.ensures {
+                    self.output
+                        .push_str(&format!("- ensures: `{}`\n", format_const_expr(ens)));
+                }
                 self.output.push('\n');
             }
             ast::Item::Shape(s) => {
-                self.output.push_str(&format!("## Shape: {}\n", s.name));
+                self.output.push_str(&format!(
+                    "## Shape: {}{}\n",
+                    s.name,
+                    Self::format_generics(&s.generic_params)
+                ));
                 self.push_docs(&s.attributes);
                 for field in &s.fields {
                     self.output.push_str(&format!(
@@ -302,7 +363,16 @@ impl DocGenerator {
                 self.output.push_str(&format!("## Scroll: {}\n", sc.name));
                 self.push_docs(&sc.attributes);
                 for v in &sc.variants {
-                    self.output.push_str(&format!("- `{}`\n", v.name));
+                    if let Some(fields) = &v.fields {
+                        let fs: Vec<String> = fields
+                            .iter()
+                            .map(|f| format!("{}: {}", f.name, format_type(&f.ty)))
+                            .collect();
+                        self.output
+                            .push_str(&format!("- `{}({})`\n", v.name, fs.join(", ")));
+                    } else {
+                        self.output.push_str(&format!("- `{}`\n", v.name));
+                    }
                 }
                 self.output.push('\n');
             }
@@ -704,5 +774,112 @@ forge main() {}";
             Box::new(ast::Expr::Ident("c".into(), sp)),
         );
         assert_eq!(format_const_expr(&eq_in_lt), "(a == b) < c");
+    }
+
+    #[test]
+    fn v0740_doc_renders_inline_code_h3_generics_scroll_payloads_and_contracts() {
+        let sp = izel_span::Span::dummy();
+        let module = ast::Module {
+            items: vec![
+                ast::Item::Forge(ast::Forge {
+                    name: "id".to_string(),
+                    name_span: sp,
+                    visibility: ast::Visibility::Open,
+                    is_flow: false,
+                    generic_params: vec![
+                        ast::GenericParam {
+                            name: "T".to_string(),
+                            bounds: vec!["Display".to_string()],
+                            span: sp,
+                        },
+                        ast::GenericParam {
+                            name: "U".to_string(),
+                            bounds: vec![],
+                            span: sp,
+                        },
+                    ],
+                    params: vec![ast::Param {
+                        name: "x".to_string(),
+                        ty: ast::Type::Path(vec!["T".to_string()], vec![]),
+                        default_value: None,
+                        is_variadic: false,
+                        span: sp,
+                    }],
+                    ret_type: ast::Type::Path(vec!["T".to_string()], vec![]),
+                    effects: vec![],
+                    attributes: vec![
+                        ast::Attribute {
+                            name: "doc".to_string(),
+                            args: vec![ast::Expr::Literal(ast::Literal::Str(
+                                "- item\n### Details\n### More `inline` and stray ` backtick"
+                                    .to_string(),
+                            ))],
+                            span: sp,
+                        },
+                        ast::Attribute {
+                            name: "doc".to_string(),
+                            args: vec![ast::Expr::Literal(ast::Literal::Str(
+                                "Uses `foo<T>` and unclosed `bar".to_string(),
+                            ))],
+                            span: sp,
+                        },
+                    ],
+                    requires: vec![ast::Expr::Ident("x".to_string(), sp)],
+                    ensures: vec![ast::Expr::Ident("x".to_string(), sp)],
+                    body: None,
+                    span: sp,
+                }),
+                ast::Item::Shape(ast::Shape {
+                    name: "Boxed".to_string(),
+                    visibility: ast::Visibility::Open,
+                    generic_params: vec![ast::GenericParam {
+                        name: "T".to_string(),
+                        bounds: vec![],
+                        span: sp,
+                    }],
+                    fields: vec![ast::Field {
+                        name: "val".to_string(),
+                        visibility: ast::Visibility::Open,
+                        ty: ast::Type::Path(vec!["T".to_string()], vec![]),
+                        span: sp,
+                    }],
+                    attributes: vec![],
+                    invariants: vec![],
+                    span: sp,
+                }),
+                ast::Item::Scroll(ast::Scroll {
+                    name: "Msg".to_string(),
+                    visibility: ast::Visibility::Open,
+                    variants: vec![
+                        ast::Variant {
+                            name: "Ping".to_string(),
+                            fields: None,
+                            span: sp,
+                        },
+                        ast::Variant {
+                            name: "Data".to_string(),
+                            fields: Some(vec![ast::Field {
+                                name: "len".to_string(),
+                                visibility: ast::Visibility::Open,
+                                ty: ast::Type::Path(vec!["i64".to_string()], vec![]),
+                                span: sp,
+                            }]),
+                            span: sp,
+                        },
+                    ],
+                    attributes: vec![],
+                    span: sp,
+                }),
+            ],
+        };
+        let mut gen = DocGenerator::new();
+        let html = gen.generate_html("Mod", &module);
+        assert!(html.contains("<h3>Details</h3>"), "html: {html}");
+        assert!(html.contains("<code>foo&lt;T&gt;</code>"), "html: {html}");
+        assert!(html.contains("id&lt;T: Display, U&gt;"), "html: {html}");
+        assert!(html.contains("Boxed&lt;T&gt;"), "html: {html}");
+        assert!(html.contains("requires:"), "html: {html}");
+        assert!(html.contains("ensures:"), "html: {html}");
+        assert!(html.contains("Data(len: i64)"), "html: {html}");
     }
 }

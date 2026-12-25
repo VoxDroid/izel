@@ -4,6 +4,18 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
+## [0.74.0] - 2026-12-25
+
+### Fixed
+- **Typechecker & Driver (`izel_typeck`, `izel_driver`)**: Restored caller `overload_env` and `effect_boundaries` unconditionally after `draw` even when `prev_env` is `None`; reused memoized `ast_mod_path:{mod_key}` ASTs from `query_db` when populating `typeck.ast_modules` to avoid duplicate lowering and basename collisions.
+- **Lexer & AST Lowering (`izel_lexer`, `izel_ast_lower`)**: Wired `eat_escape -> bool` across all 5 literal lexers so invalid or truncated escapes set `terminated: false`; validated Unicode scalar values (`<= 0x10FFFF`, non-surrogate, max 6 hex digits, no leading `_`); fixed unterminated `Char`/`Byte` literal prefix stripping and added `\xHH`/`\u{...}` escape decoding in AST lowering.
+- **Codegen Signedness (`izel_codegen`)**: Required both operands to be unsigned (`&&`) for mixed signed/unsigned `Lt`/`Le`/`Gt`/`Ge` comparisons and in `is_unsigned_rvalue` (`Rvalue::Binary` widening).
+- **Runtime Handle Recycling & HTTP Helpers (`izel_codegen`, `std/http.iz`)**: Added `free_ids` handle recycling pools to `NetRegistry` and `SyncRegistry` on close/free/join; added `http_last_status()` and `http_is_ok(resp)` in `std/http.iz` to distinguish transport/validation errors from valid responses.
+- **Query Cache & Package Manager (`izel_query`, `izel_pm`)**: Added BSD `O_NOFOLLOW | O_NONBLOCK` target constants (`ios`, `freebsd`, `openbsd`, `netbsd`, `dragonfly`); classified empty candidate lists `Some(&[])` as `missing_pkg` in `solve_backtrack`.
+- **Linter & Doc Generator (`izel_lint`, `izel_doc`)**: Expanded `OverSpecifiedEffectLint` builtin allowlist (`alloc`/`malloc`/`free`/`vec_`/`map_`/`str_`/`box_`) and tracked module-local `forge` effects to avoid opaque-call over-suppression; added `###` headings, inline `` `code` `` HTML rendering, generic parameters, `requires`/`ensures` contracts, and `Scroll` variant payloads in `izel_doc`.
+- **Formatter, Grammar & Playground (`izel_fmt`, `tree-sitter-izel`, `tools/playground`)**: Reset `last_was_generic_close` and `last_token` on `Comment` tokens and stopped inserting a space before `[` after generic `>`; allowed chained `call_expr` and raw/byte strings in `grammar.js`; rejected NUL bytes and guarded `new URL(...)` in `tools/playground/server.js`.
+- **Bootstrap, Installers & Roadmap (`stage3_suite.sh`, `install.sh`, `install.ps1`, `docs/ROADMAP_TO_V1.md`)**: Preserved `\n` line boundaries for multiline assertions in `stage3_suite.sh`; kept `.old` binary backups until after `std.new -> std` succeeds and tracked newly installed binaries on rollback in `install.sh` and `install.ps1`; normalized `ROADMAP_TO_V1.md` metrics and updated `Detailed Milestone Tracking`.
+
 ## [0.73.0] - 2026-12-25
 
 ### Fixed

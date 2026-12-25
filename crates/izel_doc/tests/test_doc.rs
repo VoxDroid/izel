@@ -549,3 +549,72 @@ fn test_v0650_cast_const_expr_integration() {
         assert_eq!(izel_doc::format_type(&ty), expected);
     }
 }
+
+#[test]
+fn test_v0740_doc_generics_scroll_payloads_contracts_and_html_integration() {
+    let sp = izel_span::Span::dummy();
+    let module = ast::Module {
+        items: vec![
+            ast::Item::Forge(ast::Forge {
+                name: "id".to_string(),
+                name_span: sp,
+                visibility: ast::Visibility::Open,
+                is_flow: false,
+                generic_params: vec![
+                    ast::GenericParam {
+                        name: "T".to_string(),
+                        bounds: vec!["Display".to_string()],
+                        span: sp,
+                    },
+                    ast::GenericParam {
+                        name: "U".to_string(),
+                        bounds: vec![],
+                        span: sp,
+                    },
+                ],
+                params: vec![ast::Param {
+                    name: "x".to_string(),
+                    ty: ast::Type::Path(vec!["T".to_string()], vec![]),
+                    default_value: None,
+                    is_variadic: false,
+                    span: sp,
+                }],
+                ret_type: ast::Type::Path(vec!["T".to_string()], vec![]),
+                effects: vec![],
+                attributes: vec![ast::Attribute {
+                    name: "doc".to_string(),
+                    args: vec![ast::Expr::Literal(ast::Literal::Str(
+                        "- item\n### Details\n### More `inline` and stray ` backtick".to_string(),
+                    ))],
+                    span: sp,
+                }],
+                requires: vec![ast::Expr::Ident("x".to_string(), sp)],
+                ensures: vec![ast::Expr::Ident("x".to_string(), sp)],
+                body: None,
+                span: sp,
+            }),
+            ast::Item::Scroll(ast::Scroll {
+                name: "Msg".to_string(),
+                visibility: ast::Visibility::Open,
+                variants: vec![ast::Variant {
+                    name: "Data".to_string(),
+                    fields: Some(vec![ast::Field {
+                        name: "len".to_string(),
+                        visibility: ast::Visibility::Open,
+                        ty: ast::Type::Path(vec!["i64".to_string()], vec![]),
+                        span: sp,
+                    }]),
+                    span: sp,
+                }],
+                attributes: vec![],
+                span: sp,
+            }),
+        ],
+    };
+    let mut gen = DocGenerator::new();
+    let html = gen.generate_html("Mod", &module);
+    assert!(html.contains("<h3>Details</h3>"));
+    assert!(html.contains("<code>inline</code>"));
+    assert!(html.contains("id&lt;T: Display, U&gt;"));
+    assert!(html.contains("Data(len: i64)"));
+}

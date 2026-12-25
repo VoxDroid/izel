@@ -111,7 +111,7 @@ fn solve_backtrack(
         return Ok(false);
     }
 
-    let Some(candidates) = available.get(name.as_str()) else {
+    let Some(candidates) = available.get(name.as_str()).filter(|c| !c.is_empty()) else {
         *missing_pkg = Some(name.clone());
         return Ok(false);
     };
@@ -1220,5 +1220,15 @@ mod tests {
         let err = super::resolve_dependency_graph(&[("a", "^2.0.0")], &bad_edges, &bad_avail)
             .unwrap_err();
         assert!(err.contains("Invalid semver"), "got: {err}");
+    }
+
+    #[test]
+    fn v0740_empty_candidates_classify_as_missing_pkg() {
+        let mut avail = BTreeMap::new();
+        avail.insert("empty_pkg", Vec::<&str>::new());
+        let edges = BTreeMap::new();
+        let err =
+            super::resolve_dependency_graph(&[("empty_pkg", "1.0.0")], &edges, &avail).unwrap_err();
+        assert!(err.contains("not found in registry"), "err: {err}");
     }
 }

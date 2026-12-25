@@ -112,7 +112,47 @@ fn multiline_interpolated_string_stays_single_token() {
 #[test]
 fn invalid_unicode_escape_does_not_panic_lexer() {
     let kinds = lex_kinds("\"\\u{XYZZY}\"");
-    assert_eq!(kinds, vec![TokenKind::Str { terminated: true }]);
+    assert_eq!(kinds, vec![TokenKind::Str { terminated: false }]);
+}
+
+#[test]
+fn v0740_unicode_scalar_and_escape_termination_validation() {
+    assert_eq!(
+        lex_kinds("\"\\u{41}\\u{1F600}\""),
+        vec![TokenKind::Str { terminated: true }]
+    );
+    for bad in [
+        "\"\\u{D800}\"",
+        "\"\\u{110000}\"",
+        "\"\\u{_41}\"",
+        "\"\\u{0000041}\"",
+        "\"\\u{}\"",
+        "\"\\u{41\"",
+        "\"\\x4\"",
+        "\"\\\"",
+    ] {
+        assert_eq!(
+            lex_kinds(bad),
+            vec![TokenKind::Str { terminated: false }],
+            "expected unterminated for {bad}"
+        );
+    }
+    assert_eq!(
+        lex_kinds("`\\x4`"),
+        vec![TokenKind::InterpolatedStr { terminated: false }]
+    );
+    assert_eq!(
+        lex_kinds("b\"\\x4\""),
+        vec![TokenKind::ByteStr { terminated: false }]
+    );
+    assert_eq!(
+        lex_kinds("'\\x4'"),
+        vec![TokenKind::Char { terminated: false }]
+    );
+    assert_eq!(
+        lex_kinds("b'\\x4'"),
+        vec![TokenKind::Byte { terminated: false }]
+    );
 }
 
 #[test]
