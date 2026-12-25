@@ -2654,7 +2654,7 @@ draw std/crypto
 forge main() -> int {
     println(regex_is_valid("^[a-z]+-[0-9]+$"))
     println(regex_is_match("^[a-z]+-[0-9]+$", "izel-230"))
-    println_int(regex_find_start("\d+", "release 230 ready"))
+    println_int(regex_find_start("\\d+", "release 230 ready"))
     println_int(regex_count("[a-z]+", "one 2 two 3 three"))
     println_int(crc32_str("123456789"))
     println(crypto_ct_eq("izel", "izel"))
