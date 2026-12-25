@@ -7171,5 +7171,21 @@ weave W Extra {}";
         assert_eq!(vals, vec![0x41, 0x42, 0x43]);
         let m2 = lower_expr("forge main() { let a = 'x; let b = b'y; let d = '\\u{42'; }");
         assert_eq!(m2.items.len(), 1);
+        let syn_src = "'\\u{41'";
+        let syn_lit = izel_parser::cst::SyntaxNode {
+            kind: izel_parser::cst::NodeKind::Literal,
+            children: vec![izel_parser::cst::SyntaxElement::Token(izel_lexer::Token {
+                kind: izel_lexer::TokenKind::Char { terminated: false },
+                span: izel_span::Span::new(
+                    izel_span::BytePos(0),
+                    izel_span::BytePos(syn_src.len() as u32),
+                    izel_span::SourceId(0),
+                ),
+            })],
+        };
+        assert_eq!(
+            Lowerer::new(syn_src).lower_expr(&syn_lit),
+            ast::Expr::Literal(ast::Literal::Int('\\' as i128))
+        );
     }
 }

@@ -89,9 +89,14 @@ jobs:
               if not matches or any(m != expected for m in matches):
                   sys.exit(f"error: {path} matches {matches} for {pat!r}, expected all == '{expected}'")
 
+          for doc_path in ["docs/ROADMAP_TO_V1.md", "CHANGELOG.md", "SECURITY.md", "README.md"]:
+              doc_text = open(doc_path, encoding="utf-8").read()
+              if re.search(r'[\x80-\x9f]', doc_text):
+                  sys.exit(f"error: {doc_path} contains raw C1 control characters (U+0080..U+009F)")
           roadmap_text = open("docs/ROADMAP_TO_V1.md", encoding="utf-8").read()
-          if re.search(r'[\x80-\x9f]', roadmap_text):
-              sys.exit("error: docs/ROADMAP_TO_V1.md contains raw C1 control characters (U+0080..U+009F)")
+          all_rows = re.findall(r'^\| \*\*`v([^`]+)`\*\* \|', roadmap_text, re.MULTILINE)
+          if len(all_rows) != len(set(all_rows)):
+              sys.exit(f"error: docs/ROADMAP_TO_V1.md contains duplicate milestone version rows: {all_rows}")
           in_release_rows = re.findall(r'^\| \*\*`v([^`]+)`\*\* \|[^\n]*\|\s*\*\*In Release\*\*\s*\|', roadmap_text, re.MULTILINE)
           if in_release_rows != [cargo_ver]:
               sys.exit(f"error: docs/ROADMAP_TO_V1.md In Release table rows {in_release_rows} must be exactly ['{cargo_ver}']")

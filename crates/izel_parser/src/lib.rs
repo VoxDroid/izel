@@ -2856,4 +2856,36 @@ mod v0292_coverage_tests {
             "call expression followed by block should not parse as StructLit"
         );
     }
+    #[test]
+    fn test_v0790_unterminated_literals_emit_error_node() {
+        for src in [
+            "forge f() { let a = \"unterminated; }",
+            "forge f() { let a = `bad}interp`; }",
+            "forge f() { let a = 'x\r'; }",
+            "forge f() { let a = b'y\r'; }",
+            "forge f() { let a = b\"unterminated; }",
+        ] {
+            let mut lx = izel_lexer::Lexer::new(src, izel_span::SourceId(0));
+            let mut toks = Vec::new();
+            loop {
+                let t = lx.next_token();
+                let eof = t.kind == TokenKind::Eof;
+                toks.push(t);
+                if eof {
+                    break;
+                }
+            }
+            let cst = Parser::new(toks, src.to_string()).parse_source_file();
+            fn has_error_node(node: &SyntaxNode) -> bool {
+                if node.kind == NodeKind::Error {
+                    return true;
+                }
+                node.children.iter().any(|c| match c {
+                    SyntaxElement::Node(n) => has_error_node(n),
+                    _ => false,
+                })
+            }
+            assert!(has_error_node(&cst), "expected NodeKind::Error for {src}");
+        }
+    }
 }

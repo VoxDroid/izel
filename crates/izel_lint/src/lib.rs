@@ -1243,64 +1243,135 @@ impl Lint<ast::Module> for OverSpecifiedEffectLint {
             std::collections::HashMap::new();
         let mut qualified_forge_effects: std::collections::HashMap<String, Vec<String>> =
             std::collections::HashMap::new();
-        visit_items(&module.items, &mut |item| match item {
-            ast::Item::Forge(f) => {
-                local_forge_effects
-                    .entry(f.name.clone())
-                    .or_default()
-                    .extend(f.effects.iter().cloned());
-            }
-            ast::Item::Ward(w) => {
-                for sub in &w.items {
-                    if let ast::Item::Forge(f) = sub {
-                        qualified_forge_effects
-                            .entry(format!("{}::{}", w.name, f.name))
-                            .or_default()
-                            .extend(f.effects.iter().cloned());
-                    }
-                }
-            }
-            ast::Item::Dual(d) => {
-                for sub in &d.items {
-                    if let ast::Item::Forge(f) = sub {
-                        qualified_forge_effects
-                            .entry(format!("{}::{}", d.name, f.name))
-                            .or_default()
-                            .extend(f.effects.iter().cloned());
-                    }
-                }
-            }
-            ast::Item::Impl(imp) => {
-                let target_name = match &imp.target {
-                    ast::Type::Path(segs, _) if !segs.is_empty() => Some(segs.join("::")),
-                    ast::Type::Prim(name) => Some(name.clone()),
-                    _ => None,
-                };
-                if let Some(target_name) = target_name {
-                    for sub in &imp.items {
-                        if let ast::Item::Forge(f) = sub {
-                            qualified_forge_effects
-                                .entry(format!("{}::{}", target_name, f.name))
+
+        fn collect_scoped(
+            items: &[ast::Item],
+            prefix: &mut Vec<String>,
+            local: &mut std::collections::HashMap<String, Vec<String>>,
+            qualified: &mut std::collections::HashMap<String, Vec<String>>,
+        ) {
+            for item in items {
+                match item {
+                    ast::Item::Forge(f) => {
+                        if prefix.is_empty() {
+                            local
+                                .entry(f.name.clone())
+                                .or_default()
+                                .extend(f.effects.iter().cloned());
+                        } else {
+                            qualified
+                                .entry(format!("{}::{}", prefix.join("::"), f.name))
                                 .or_default()
                                 .extend(f.effects.iter().cloned());
                         }
                     }
+                    ast::Item::Ward(w) => {
+                        prefix.push(w.name.clone());
+                        collect_scoped(&w.items, prefix, local, qualified);
+                        prefix.pop();
+                    }
+                    ast::Item::Dual(d) => {
+                        prefix.push(d.name.clone());
+                        collect_scoped(&d.items, prefix, local, qualified);
+                        prefix.pop();
+                    }
+                    ast::Item::Impl(imp) => {
+                        let target_name = match &imp.target {
+                            ast::Type::Path(segs, _) if !segs.is_empty() => Some(segs.join("::")),
+                            ast::Type::Prim(name) => Some(name.clone()),
+                            _ => None,
+                        };
+                        if let Some(target_name) = target_name {
+                            prefix.push(target_name);
+                            collect_scoped(&imp.items, prefix, local, qualified);
+                            prefix.pop();
+                        }
+                    }
+                    ast::Item::Weave(w) => {
+                        prefix.push(w.name.clone());
+                        for f in &w.methods {
+                            qualified
+                                .entry(format!("{}::{}", prefix.join("::"), f.name))
+                                .or_default()
+                                .extend(f.effects.iter().cloned());
+                        }
+                        prefix.pop();
+                    }
+                    _ => {}
                 }
             }
-            ast::Item::Weave(w) => {
-                for f in &w.methods {
-                    qualified_forge_effects
-                        .entry(format!("{}::{}", w.name, f.name))
-                        .or_default()
-                        .extend(f.effects.iter().cloned());
+        }
+
+        fn check_scoped(
+            items: &[ast::Item],
+            prefix: &mut Vec<String>,
+            local: &std::collections::HashMap<String, Vec<String>>,
+            qualified: &std::collections::HashMap<String, Vec<String>>,
+            context: &mut LintContext,
+        ) {
+            for item in items {
+                match item {
+                    ast::Item::Forge(f) => {
+                        check_forge(f, prefix, local, qualified, context);
+                    }
+                    ast::Item::Ward(w) => {
+                        prefix.push(w.name.clone());
+                        check_scoped(&w.items, prefix, local, qualified, context);
+                        prefix.pop();
+                    }
+                    ast::Item::Dual(d) => {
+                        prefix.push(d.name.clone());
+                        check_scoped(&d.items, prefix, local, qualified, context);
+                        prefix.pop();
+                    }
+                    ast::Item::Impl(imp) => {
+                        let target_name = match &imp.target {
+                            ast::Type::Path(segs, _) if !segs.is_empty() => Some(segs.join("::")),
+                            ast::Type::Prim(name) => Some(name.clone()),
+                            _ => None,
+                        };
+                        if let Some(target_name) = target_name {
+                            prefix.push(target_name);
+                            check_scoped(&imp.items, prefix, local, qualified, context);
+                            prefix.pop();
+                        } else {
+                            check_scoped(&imp.items, prefix, local, qualified, context);
+                        }
+                    }
+                    ast::Item::Weave(w) => {
+                        prefix.push(w.name.clone());
+                        for m in &w.methods {
+                            check_forge(m, prefix, local, qualified, context);
+                        }
+                        prefix.pop();
+                    }
+                    _ => {}
                 }
             }
-            _ => {}
-        });
-        visit_items(&module.items, &mut |item| {
-            let ast::Item::Forge(f) = item else {
-                return;
-            };
+        }
+
+        fn resolve_unqualified<'a>(
+            c: &str,
+            prefix: &[String],
+            local: &'a std::collections::HashMap<String, Vec<String>>,
+            qualified: &'a std::collections::HashMap<String, Vec<String>>,
+        ) -> Option<&'a Vec<String>> {
+            for depth in (1..=prefix.len()).rev() {
+                let scoped_key = format!("{}::{}", prefix[..depth].join("::"), c);
+                if let Some(effs) = qualified.get(&scoped_key) {
+                    return Some(effs);
+                }
+            }
+            local.get(c)
+        }
+
+        fn check_forge(
+            f: &ast::Forge,
+            prefix: &[String],
+            local: &std::collections::HashMap<String, Vec<String>>,
+            qualified: &std::collections::HashMap<String, Vec<String>>,
+            context: &mut LintContext,
+        ) {
             if f.effects.is_empty() {
                 return;
             }
@@ -1313,14 +1384,14 @@ impl Lint<ast::Module> for OverSpecifiedEffectLint {
             let mut has_raw = false;
             collect_block_calls(body, &mut calls, &mut has_zone, &mut has_raw);
 
-            // Calls to known builtins or module-local/qualified forges have known effects;
+            // Calls to known builtins or module-local/scoped/qualified forges have known effects;
             // external/unresolved calls (including unknown qualified paths) remain opaque.
             let has_opaque_call = calls.iter().any(|c| {
                 if c.contains("::") {
-                    !qualified_forge_effects.contains_key(c.as_str())
+                    !qualified.contains_key(c.as_str())
                 } else {
-                    !local_forge_effects.contains_key(c.as_str())
-                        && !Self::is_known_builtin_effect_call(c.as_str())
+                    resolve_unqualified(c.as_str(), prefix, local, qualified).is_none()
+                        && !OverSpecifiedEffectLint::is_known_builtin_effect_call(c.as_str())
                 }
             });
 
@@ -1334,13 +1405,15 @@ impl Lint<ast::Module> for OverSpecifiedEffectLint {
                 }
                 let matched_call = calls.iter().any(|c| {
                     if c.contains("::") {
-                        qualified_forge_effects
+                        qualified
                             .get(c.as_str())
                             .is_some_and(|effs| effs.iter().any(|e| e.eq_ignore_ascii_case(&eff)))
-                    } else if let Some(effs) = local_forge_effects.get(c.as_str()) {
+                    } else if let Some(effs) =
+                        resolve_unqualified(c.as_str(), prefix, local, qualified)
+                    {
                         effs.iter().any(|e| e.eq_ignore_ascii_case(&eff))
                     } else {
-                        Self::call_matches_effect(c.as_str(), &eff)
+                        OverSpecifiedEffectLint::call_matches_effect(c.as_str(), &eff)
                     }
                 });
                 if !matched_call && (calls.is_empty() || !has_opaque_call) {
@@ -1361,7 +1434,22 @@ impl Lint<ast::Module> for OverSpecifiedEffectLint {
                     );
                 }
             }
-        });
+        }
+
+        let mut prefix = Vec::new();
+        collect_scoped(
+            &module.items,
+            &mut prefix,
+            &mut local_forge_effects,
+            &mut qualified_forge_effects,
+        );
+        check_scoped(
+            &module.items,
+            &mut prefix,
+            &local_forge_effects,
+            &qualified_forge_effects,
+            context,
+        );
     }
 }
 
@@ -3168,5 +3256,49 @@ forge ext_qualified() -> i64 ! io {
         };
         let mut ctx_empty = LintContext::new();
         OverSpecifiedEffectLint.check(&empty_path_mod, &mut ctx_empty);
+    }
+    #[test]
+    fn test_v0790_nested_ward_prefix_and_scoped_sibling_effects() {
+        let src = r#"
+            forge helper() -> i64 ! io { give 1; }
+            ward Outer {
+                ward Inner {
+                    forge println() -> i64 { give 0; }
+                }
+            }
+            ward W {
+                forge helper() -> i64 { give 2; }
+                forge caller() -> i64 ! io { give helper(); }
+            }
+            forge top_caller() -> i64 ! io { give Outer::Inner::println(); }
+        "#;
+        let mut lx = izel_lexer::Lexer::new(src, izel_span::SourceId(0));
+        let mut toks = Vec::new();
+        loop {
+            let t = lx.next_token();
+            let eof = t.kind == izel_lexer::TokenKind::Eof;
+            toks.push(t);
+            if eof {
+                break;
+            }
+        }
+        let cst = izel_parser::Parser::new(toks, src.to_string()).parse_source_file();
+        let ast = izel_ast_lower::Lowerer::new(src).lower_module(&cst);
+        let mut ctx = LintContext::new();
+        OverSpecifiedEffectLint.check(&ast, &mut ctx);
+        let diags = ctx.diagnostics;
+        let w0011_msgs: Vec<String> = diags
+            .iter()
+            .filter(|d| d.code.as_deref() == Some("W0011"))
+            .map(|d| d.message.clone())
+            .collect();
+        assert!(
+            w0011_msgs.iter().any(|m| m.contains("top_caller")),
+            "expected W0011 for top_caller calling pure Outer::Inner::println, got {w0011_msgs:?}"
+        );
+        assert!(
+            w0011_msgs.iter().any(|m| m.contains("caller")),
+            "expected W0011 for W::caller calling pure sibling helper, got {w0011_msgs:?}"
+        );
     }
 }

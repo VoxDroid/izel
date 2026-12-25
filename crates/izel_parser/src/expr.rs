@@ -139,13 +139,21 @@ impl Parser {
         let mut children = self.eat_trivia();
         let kind = self.current_kind();
         match kind {
+            TokenKind::Str { terminated: false }
+            | TokenKind::InterpolatedStr { terminated: false }
+            | TokenKind::Char { terminated: false }
+            | TokenKind::Byte { terminated: false }
+            | TokenKind::ByteStr { terminated: false } => {
+                children.push(SyntaxElement::Token(self.bump()));
+                SyntaxNode::new(NodeKind::Error, children)
+            }
             TokenKind::Int { .. }
             | TokenKind::Float
-            | TokenKind::Str { .. }
-            | TokenKind::InterpolatedStr { .. }
-            | TokenKind::Char { .. }
-            | TokenKind::Byte { .. }
-            | TokenKind::ByteStr { .. }
+            | TokenKind::Str { terminated: true }
+            | TokenKind::InterpolatedStr { terminated: true }
+            | TokenKind::Char { terminated: true }
+            | TokenKind::Byte { terminated: true }
+            | TokenKind::ByteStr { terminated: true }
             | TokenKind::True
             | TokenKind::False
             | TokenKind::Nil => {

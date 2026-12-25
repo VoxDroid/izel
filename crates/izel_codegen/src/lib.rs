@@ -2321,18 +2321,32 @@ impl<'ctx, 'a> MirCodegen<'ctx, 'a> {
                 } else {
                     u128::MAX
                 };
+                let min_signed = if bw < 128 {
+                    -(1i128 << (bw - 1))
+                } else {
+                    i128::MIN
+                };
                 let mut seen_keys = std::collections::HashSet::new();
                 let cases: Vec<(IntValue<'ctx>, LlvmBasicBlock<'ctx>)> = targets
                     .iter()
-                    .filter(|(k, _)| *k <= max_val && seen_keys.insert(*k))
-                    .map(|(k, v)| {
+                    .filter_map(|(k, v)| {
+                        let norm_k = if *k <= max_val {
+                            *k
+                        } else if (*k as i128) >= min_signed && (*k as i128) < 0 {
+                            *k & max_val
+                        } else {
+                            return None;
+                        };
+                        if !seen_keys.insert(norm_k) {
+                            return None;
+                        }
                         let case_val = if is_wide {
-                            let words = [*k as u64, (*k >> 64) as u64];
+                            let words = [norm_k as u64, (norm_k >> 64) as u64];
                             int_ty.const_int_arbitrary_precision(&words)
                         } else {
-                            int_ty.const_int(*k as u64, false)
+                            int_ty.const_int(norm_k as u64, false)
                         };
-                        (case_val, self.blocks[v])
+                        Some((case_val, self.blocks[v]))
                     })
                     .collect();
                 self.builder
@@ -16626,7 +16640,14 @@ mod tests {
             )],
             terminator: Some(izel_mir::Terminator::SwitchInt(
                 izel_mir::Operand::Copy(l_x),
-                vec![(257u128, b1), (1u128, b1), (1u128, b2)],
+                vec![
+                    (257u128, b1),
+                    (1u128, b1),
+                    (1u128, b2),
+                    ((-1i128) as u128, b1),
+                    (255u128, b2),
+                    ((-200i128) as u128, b2),
+                ],
                 b2,
             )),
         });

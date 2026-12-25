@@ -1219,27 +1219,72 @@ impl TypeChecker {
                     let module = self.ast_modules.get(&name).cloned();
                     (name, module)
                 };
-                if self.handled_modules.contains(&handled_key) {
+                let full_prefix = d.path.join("::");
+                let draw_key = format!("{}::{}", handled_key, full_prefix);
+                if self.handled_modules.contains(&draw_key) {
                     return;
                 }
                 if let Some(module) = target_module {
+                    self.handled_modules.insert(draw_key);
                     self.handled_modules.insert(handled_key);
                     // Izel's 'draw std/io' pulls items into the current scope and under their module path
-                    let full_prefix = d.path.join("::");
                     let mut saved_forges = std::collections::HashMap::new();
+                    let mut saved_non_forges = std::collections::HashMap::new();
                     for item in &module.items {
-                        if let ast::Item::Forge(f) = item {
-                            saved_forges.entry(f.name.clone()).or_insert_with(|| {
-                                (
-                                    self.env.last_mut().and_then(|s| s.remove(&f.name)),
-                                    self.overload_env.remove(&f.name),
-                                    self.effect_boundaries.remove(&f.name),
-                                )
-                            });
+                        match item {
+                            ast::Item::Forge(f) => {
+                                saved_forges.entry(f.name.clone()).or_insert_with(|| {
+                                    (
+                                        self.env.last_mut().and_then(|s| s.remove(&f.name)),
+                                        self.overload_env.remove(&f.name),
+                                        self.effect_boundaries.remove(&f.name),
+                                    )
+                                });
+                            }
+                            ast::Item::Shape(sh) => {
+                                saved_non_forges.entry(sh.name.clone()).or_insert_with(|| {
+                                    self.env.last_mut().and_then(|s| s.remove(&sh.name))
+                                });
+                            }
+                            ast::Item::Dual(du) => {
+                                saved_non_forges.entry(du.name.clone()).or_insert_with(|| {
+                                    self.env.last_mut().and_then(|s| s.remove(&du.name))
+                                });
+                            }
+                            ast::Item::Scroll(sc) => {
+                                saved_non_forges.entry(sc.name.clone()).or_insert_with(|| {
+                                    self.env.last_mut().and_then(|s| s.remove(&sc.name))
+                                });
+                            }
+                            ast::Item::Weave(wv) => {
+                                saved_non_forges.entry(wv.name.clone()).or_insert_with(|| {
+                                    self.env.last_mut().and_then(|s| s.remove(&wv.name))
+                                });
+                            }
+                            _ => {}
                         }
                     }
                     for item in &module.items {
                         self.collect_item_signature(item);
+                    }
+                    for (tname, prev_env) in saved_non_forges {
+                        if let Some(drawn_scheme) =
+                            self.env.last().and_then(|s| s.get(&tname)).cloned()
+                        {
+                            self.define_scheme(
+                                format!("{}::{}", full_prefix, tname),
+                                drawn_scheme.clone(),
+                            );
+                            if d.path.len() > 1 {
+                                let leaf_key = format!("{}::{}", d.path[d.path.len() - 1], tname);
+                                if !self.env.last().is_some_and(|s| s.contains_key(&leaf_key)) {
+                                    self.define_scheme(leaf_key, drawn_scheme);
+                                }
+                            }
+                        }
+                        if let Some(prev) = prev_env {
+                            self.define_scheme(tname, prev);
+                        }
                     }
                     for (fname, (prev_env, prev_overloads, prev_boundary)) in saved_forges {
                         if let Some(drawn_scheme) =
@@ -6970,6 +7015,27 @@ mod tests {
         tc.collect_item_signature(&draw);
 
         assert!(tc.handled_modules.contains("pkg/mod"));
+        let mut empty_tc = TypeChecker::new();
+        empty_tc.env.clear();
+        empty_tc.ast_modules.insert(
+            "empty_mod".to_string(),
+            ast::Module {
+                items: vec![ast::Item::Shape(ast::Shape {
+                    name: "EmptyS".to_string(),
+                    generic_params: Vec::new(),
+                    fields: Vec::new(),
+                    visibility: ast::Visibility::Open,
+                    attributes: Vec::new(),
+                    invariants: Vec::new(),
+                    span: Span::dummy(),
+                })],
+            },
+        );
+        empty_tc.collect_item_signature(&ast::Item::Draw(ast::Draw {
+            path: vec!["empty_mod".to_string()],
+            is_wildcard: false,
+            span: Span::dummy(),
+        }));
         assert!(tc.shape_invariants.contains_key("ShapeWithInv"));
         assert!(tc.def_types.contains_key(&DefId(300)));
         assert!(tc.def_types.contains_key(&DefId(301)));

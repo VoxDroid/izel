@@ -928,3 +928,71 @@ fn test_v0780_rlib_colliding_leaf_draw_preserves_first_binding() {
     tc.check_project(&main_mod, std::collections::HashMap::new());
     assert!(tc.diagnostics.is_empty(), "diags: {:?}", tc.diagnostics);
 }
+
+#[test]
+fn test_v0790_alias_redraw_and_non_forge_isolation() {
+    let mod_a = parse_module(
+        "shape Point { x: i64 }
+dual Pair { forge left() -> i64 { give 1 } }
+scroll Status { Ok }
+weave Show { forge show(); }
+",
+    );
+    let mod_b = parse_module(
+        "shape Point { y: bool }
+",
+    );
+    let canon_a = std::path::PathBuf::from("/virtual/dir_a/types.iz");
+    let canon_b = std::path::PathBuf::from("/virtual/dir_b/types.iz");
+    let span1 = Span::new(izel_span::BytePos(1), izel_span::BytePos(15), SourceId(0));
+    let span2 = Span::new(izel_span::BytePos(16), izel_span::BytePos(30), SourceId(0));
+    let span3 = Span::new(izel_span::BytePos(31), izel_span::BytePos(46), SourceId(0));
+    let main_mod = ast::Module {
+        items: vec![
+            ast::Item::Draw(ast::Draw {
+                path: vec!["dir_a".to_string(), "types".to_string()],
+                is_wildcard: false,
+                span: span1,
+            }),
+            ast::Item::Draw(ast::Draw {
+                path: vec!["types".to_string()],
+                is_wildcard: false,
+                span: span2,
+            }),
+            ast::Item::Draw(ast::Draw {
+                path: vec!["dir_b".to_string(), "types".to_string()],
+                is_wildcard: false,
+                span: span3,
+            }),
+        ],
+    };
+    let mut tc = TypeChecker::with_builtins();
+    tc.ast_modules_by_path.insert(canon_a.clone(), mod_a);
+    tc.ast_modules_by_path.insert(canon_b.clone(), mod_b);
+    {
+        let mut map = tc.draw_target_paths.write().unwrap();
+        map.insert(span1, canon_a.clone());
+        map.insert(span2, canon_a);
+        map.insert(span3, canon_b);
+    }
+    tc.check_project(&main_mod, std::collections::HashMap::new());
+    assert!(tc.resolve_scheme("dir_a::types::Point").is_some());
+    assert!(tc.resolve_scheme("types::Point").is_some());
+    assert!(tc.resolve_scheme("dir_b::types::Point").is_some());
+    assert!(tc.resolve_scheme("types::Pair").is_some());
+    assert!(tc.resolve_scheme("types::Status").is_some());
+    assert!(tc.resolve_scheme("types::Show").is_some());
+    let mut empty_tc = TypeChecker::new();
+    empty_tc.env.clear();
+    empty_tc.ast_modules.insert(
+        "empty_mod".to_string(),
+        parse_module("shape EmptyS { v: i64 }"),
+    );
+    empty_tc.check_ast(&ast::Module {
+        items: vec![ast::Item::Draw(ast::Draw {
+            path: vec!["empty_mod".to_string()],
+            is_wildcard: false,
+            span: Span::dummy(),
+        })],
+    });
+}

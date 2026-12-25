@@ -4,6 +4,18 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
+## [0.79.0] - 2026-12-26
+
+### Fixed
+- **T1 (`izel_parser`)**: Emit `NodeKind::Error` in `parse_primary` when lexed `Str`, `InterpolatedStr`, `Char`, `Byte`, or `ByteStr` tokens have `terminated: false`.
+- **T2 (`izel_typeck`)**: Key `handled_modules` by canonical path + draw prefix so re-drawing the same module under a new alias registers its prefix, and snapshot/restore non-`Forge` items (`shape`, `dual`, `scroll`, `weave`) on colliding draws.
+- **T3 (`izel_codegen`)**: Normalize valid signed negative `<128`-bit `SwitchInt` `u128` keys (`k & max_val`) to match `izel_mir` `ConstFold` while still filtering out-of-range and duplicate keys.
+- **T4 (`izel_lint`)**: Track a namespace prefix stack for nested `ward`/`dual`/`impl`/`weave` items in `OverSpecifiedEffectLint` and resolve unqualified sibling calls in enclosing scopes before top-level `local_forge_effects`.
+- **T5 (`std/http.iz`)**: Preserve `io_last_status` across `http_raw_str_free` in `http_post` and `http_write_host_header`, and widen `http_content_length` overflow guard from `i32::MAX` to 64-bit `i64::MAX`.
+- **T6 (`izel_pm`)**: Allow valid `/` git ref labels (e.g., `branch=release/v1`) in `resolve_cached_git_dir` so canonical SHA-256 cache directories are hashed cleanly.
+- **T7/T8 (`tools/playground/server.js`, `.github/workflows/ci.yml`)**: Enforce exact `application/json` media-type check, localhost `Host` validation, concurrency cap (`MAX_CONCURRENT_RUNS = 4`), explicit public static file allowlist, and run automated `tools/playground/server.test.js` in CI.
+- **T9/T10 (`docs/ROADMAP_TO_V1.md`, `.github/workflows/ci.yml`, `.github/workflows/release.yml`)**: Align roadmap baseline (`v0.21.0`) and shipped checkboxes, switch `gh-pages` badge push to `http.extraheader` auth, scan all release docs for C1 control bytes, and verify unique roadmap version rows.
+
 ## [0.78.0] - 2026-12-26
 
 ### Fixed
