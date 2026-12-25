@@ -2334,7 +2334,13 @@ impl<'ctx, 'a> MirCodegen<'ctx, 'a> {
             Rvalue::Binary(op, lhs, rhs) => {
                 let l = self.gen_operand(lhs, body);
                 let r = self.gen_operand(rhs, body);
-                let (lhs_unsigned, rhs_unsigned) = Self::binary_operand_signedness(lhs, rhs, body);
+                let (lhs_unsigned, rhs_unsigned) = match op {
+                    BinOp::Shl | BinOp::Shr => (
+                        Self::is_unsigned_operand(lhs, body),
+                        Self::is_unsigned_operand(rhs, body),
+                    ),
+                    _ => Self::binary_operand_signedness(lhs, rhs, body),
+                };
                 self.gen_bin_op_with_sign(*op, l, r, lhs_unsigned, rhs_unsigned)
             }
             Rvalue::Unary(op, inner) => {
@@ -2423,7 +2429,14 @@ impl<'ctx, 'a> MirCodegen<'ctx, 'a> {
             }
             Operand::Constant(c) => match c {
                 Constant::Int(i) => {
-                    if *i > i32::MAX as i128 || *i < i32::MIN as i128 {
+                    if *i > u64::MAX as i128 || *i < i64::MIN as i128 {
+                        let bits = *i as u128;
+                        let words = [bits as u64, (bits >> 64) as u64];
+                        self.context
+                            .i128_type()
+                            .const_int_arbitrary_precision(&words)
+                            .into()
+                    } else if *i > i32::MAX as i128 || *i < i32::MIN as i128 {
                         self.context.i64_type().const_int(*i as u64, true).into()
                     } else {
                         self.context.i32_type().const_int(*i as u64, true).into()
@@ -13738,6 +13751,7 @@ mod tests {
                 "izel_io_read_stdin_int",
                 "izel_io_read_stdin_float",
                 "izel_io_last_status",
+                "izel_io_set_last_status",
                 "izel_io_last_error_kind",
                 "izel_args_count",
                 "izel_args_get",
@@ -16401,5 +16415,95 @@ mod tests {
         let ir2 = cg2.module.print_to_string().to_string();
         assert_eq!(ir2.matches("icmp ult").count(), 2, "IR:\n{ir2}");
         assert_eq!(ir2.matches("icmp slt").count(), 1, "IR:\n{ir2}");
+    }
+
+    #[test]
+    fn test_v0760_shift_signedness_and_i128_constants() {
+        let context = Context::create();
+        let cg = Codegen::new(&context, "v0760_shift_i128", "");
+        let mut body = izel_mir::MirBody::new();
+        let l_i32 = izel_mir::Local(0);
+        let l_u32 = izel_mir::Local(1);
+        let l_shr = izel_mir::Local(2);
+        let l_shl = izel_mir::Local(3);
+        let l_big_pos = izel_mir::Local(4);
+        let l_big_neg = izel_mir::Local(5);
+        for (name, ty) in [
+            ("s", Type::Prim(PrimType::I32)),
+            ("u", Type::Prim(PrimType::U32)),
+            ("r_shr", Type::Prim(PrimType::I32)),
+            ("r_shl", Type::Prim(PrimType::U32)),
+            ("big_pos", Type::Prim(PrimType::I128)),
+            ("big_neg", Type::Prim(PrimType::I128)),
+        ] {
+            body.locals.push(izel_mir::LocalData {
+                name: name.into(),
+                ty,
+            });
+        }
+        let bb0 = body.blocks.add_node(izel_mir::BasicBlock {
+            instructions: vec![
+                izel_mir::Instruction::Assign(
+                    l_i32,
+                    izel_mir::Rvalue::Use(izel_mir::Operand::Constant(izel_mir::Constant::Int(
+                        -16,
+                    ))),
+                ),
+                izel_mir::Instruction::Assign(
+                    l_u32,
+                    izel_mir::Rvalue::Use(izel_mir::Operand::Constant(izel_mir::Constant::Int(2))),
+                ),
+                izel_mir::Instruction::Assign(
+                    l_shr,
+                    izel_mir::Rvalue::Binary(
+                        BinOp::Shr,
+                        izel_mir::Operand::Copy(l_i32),
+                        izel_mir::Operand::Copy(l_u32),
+                    ),
+                ),
+                izel_mir::Instruction::Assign(
+                    l_shl,
+                    izel_mir::Rvalue::Binary(
+                        BinOp::Shl,
+                        izel_mir::Operand::Copy(l_u32),
+                        izel_mir::Operand::Copy(l_i32),
+                    ),
+                ),
+                izel_mir::Instruction::Assign(
+                    l_big_pos,
+                    izel_mir::Rvalue::Use(izel_mir::Operand::Constant(izel_mir::Constant::Int(
+                        i128::MAX,
+                    ))),
+                ),
+                izel_mir::Instruction::Assign(
+                    l_big_neg,
+                    izel_mir::Rvalue::Use(izel_mir::Operand::Constant(izel_mir::Constant::Int(
+                        i128::MIN,
+                    ))),
+                ),
+            ],
+            terminator: Some(izel_mir::Terminator::Return(Some(izel_mir::Operand::Copy(
+                l_shr,
+            )))),
+        });
+        body.entry = bb0;
+
+        let test_fn =
+            cg.module
+                .add_function("shift_i128", context.i32_type().fn_type(&[], false), None);
+        let mut mcg = MirCodegen::new(&context, &cg.module, &cg.builder);
+        mcg.gen_mir_body(test_fn, &body).expect("gen_mir_body");
+        let ir = cg.module.print_to_string().to_string();
+        assert!(ir.contains("ashr i32"), "expected ashr in IR:\n{ir}");
+        assert!(!ir.contains("lshr i32"), "unexpected lshr in IR:\n{ir}");
+        assert!(ir.contains("shl i32"), "expected shl in IR:\n{ir}");
+        assert!(
+            ir.contains("170141183460469231731687303715884105727"),
+            "expected i128::MAX in IR:\n{ir}"
+        );
+        assert!(
+            ir.contains("-170141183460469231731687303715884105728"),
+            "expected i128::MIN in IR:\n{ir}"
+        );
     }
 }

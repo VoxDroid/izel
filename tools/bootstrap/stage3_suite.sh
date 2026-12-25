@@ -30,9 +30,15 @@ run_case() {
     local ll_file="${WORK_DIR}/${id}.ll"
     local bin_file="${WORK_DIR}/${id}_bin"
     if [[ "$#" -gt 0 ]]; then
-        "${STAGE3_BIN}" "${src_file}" "${ll_file}" -m "$@" -o "${bin_file}" > "${WORK_DIR}/${id}_compile.log"
+        if ! "${STAGE3_BIN}" "${src_file}" "${ll_file}" -m "$@" -o "${bin_file}" > "${WORK_DIR}/${id}_compile.log" 2>&1; then
+            echo "[FAIL] ${id} (${name}): compilation failed (see ${WORK_DIR}/${id}_compile.log)" >&2
+            exit 1
+        fi
     else
-        "${STAGE3_BIN}" "${src_file}" "${ll_file}" "${bin_file}" > "${WORK_DIR}/${id}_compile.log"
+        if ! "${STAGE3_BIN}" "${src_file}" "${ll_file}" "${bin_file}" > "${WORK_DIR}/${id}_compile.log" 2>&1; then
+            echo "[FAIL] ${id} (${name}): compilation failed (see ${WORK_DIR}/${id}_compile.log)" >&2
+            exit 1
+        fi
     fi
     local raw_out actual
     if ! raw_out="$("${bin_file}")"; then
@@ -225,9 +231,18 @@ EOF
 run_case t09 "Zone Arena + mem_zero Stress Test" "250000" "${WORK_DIR}/t09.iz"
 
 # 10: Self-Compilation Bit-for-Bit Fixed Point (Stage-3 -> Stage-4)
-"${STAGE3_BIN}" "${ROOT_DIR}/compiler/izelc.iz" "${WORK_DIR}/stage4_a.ll" "${WORK_DIR}/izelc_stage4" > "${WORK_DIR}/t10_a.log"
-"${WORK_DIR}/izelc_stage4" "${ROOT_DIR}/compiler/izelc.iz" "${WORK_DIR}/stage5_b.ll" "${WORK_DIR}/izelc_stage5" > "${WORK_DIR}/t10_b.log"
-cmp "${WORK_DIR}/stage4_a.ll" "${WORK_DIR}/stage5_b.ll"
+if ! "${STAGE3_BIN}" "${ROOT_DIR}/compiler/izelc.iz" "${WORK_DIR}/stage4_a.ll" "${WORK_DIR}/izelc_stage4" > "${WORK_DIR}/t10_a.log" 2>&1; then
+    echo "[FAIL] t10 (Self-Compilation Bit-for-Bit Fixed Point): stage3 -> stage4 compilation failed (see ${WORK_DIR}/t10_a.log)" >&2
+    exit 1
+fi
+if ! "${WORK_DIR}/izelc_stage4" "${ROOT_DIR}/compiler/izelc.iz" "${WORK_DIR}/stage5_b.ll" "${WORK_DIR}/izelc_stage5" > "${WORK_DIR}/t10_b.log" 2>&1; then
+    echo "[FAIL] t10 (Self-Compilation Bit-for-Bit Fixed Point): stage4 -> stage5 compilation failed (see ${WORK_DIR}/t10_b.log)" >&2
+    exit 1
+fi
+if ! cmp -s "${WORK_DIR}/stage4_a.ll" "${WORK_DIR}/stage5_b.ll"; then
+    echo "[FAIL] t10 (Self-Compilation Bit-for-Bit Fixed Point): stage4_a.ll and stage5_b.ll differ" >&2
+    exit 1
+fi
 echo "[PASS] t10 — Self-Compilation Bit-for-Bit Fixed Point (Stage-4 == Stage-5)"
 PASS=$((PASS + 1))
 

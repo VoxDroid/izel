@@ -637,5 +637,14 @@ fn test_v0720_loaded_csts_by_path_preserves_same_basename_modules() {
 
     let map = r.loaded_csts_by_path.read().unwrap();
     assert_eq!(map.len(), 2);
+    let paths = r.loaded_module_paths.read().unwrap();
+    assert_eq!(paths.get("helper").map(|v| v.len()), Some(2));
+    // Re-loading the same canonical file via a cache hit records a new alias without duplicating paths
+    drop(paths);
+    drop(map);
+    assert!(r.load_module("./helper").is_some());
+    assert!(r.load_module("./helper").is_some());
+    let paths = r.loaded_module_paths.read().unwrap();
+    assert_eq!(paths.get("./helper").map(|v| v.len()), Some(1));
     let _ = std::fs::remove_dir_all(&base);
 }

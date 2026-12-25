@@ -323,33 +323,7 @@ impl IncrementalCache {
         #[cfg(unix)]
         {
             use std::os::unix::fs::OpenOptionsExt;
-            #[cfg(all(target_os = "linux", any(target_arch = "aarch64", target_arch = "arm")))]
-            const FLAGS: i32 = 0o100000 | 0o4000; // O_NOFOLLOW | O_NONBLOCK (Linux ARM/AArch64)
-            #[cfg(all(
-                target_os = "linux",
-                not(any(target_arch = "aarch64", target_arch = "arm"))
-            ))]
-            const FLAGS: i32 = 0o400000 | 0o4000; // O_NOFOLLOW | O_NONBLOCK (Linux x86/RISC-V/etc.)
-            #[cfg(any(
-                target_os = "macos",
-                target_os = "ios",
-                target_os = "freebsd",
-                target_os = "openbsd",
-                target_os = "netbsd",
-                target_os = "dragonfly"
-            ))]
-            const FLAGS: i32 = 0x0100 | 0x0004; // O_NOFOLLOW | O_NONBLOCK
-            #[cfg(not(any(
-                target_os = "linux",
-                target_os = "macos",
-                target_os = "ios",
-                target_os = "freebsd",
-                target_os = "openbsd",
-                target_os = "netbsd",
-                target_os = "dragonfly"
-            )))]
-            const FLAGS: i32 = 0;
-            opts.custom_flags(FLAGS);
+            opts.custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK);
         }
         let mut file = opts.open(path).ok()?;
         Self::read_regular_fd_checked(&mut file, expected_size, max_bytes)

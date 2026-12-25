@@ -4,6 +4,16 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
+## [0.76.0] - 2026-12-25
+### Fixed
+- **Incremental Query Cache (T6)**: Replaced hardcoded Unix architecture `O_NOFOLLOW | O_NONBLOCK` octal constants in `izel_query/src/cache.rs` with portable `libc::O_NOFOLLOW | libc::O_NONBLOCK` across all Unix targets.
+- **Codegen (T3)**: Aligned `BinOp::Shl | BinOp::Shr` signedness in `MirCodegen::gen_rvalue` with `is_unsigned_rvalue` (independent LHS/RHS operand signedness) and emitted 128-bit `Constant::Int` literals via `const_int_arbitrary_precision` instead of truncating to 64 bits.
+- **Lexer (T1)**: Enforced ASCII/byte validation for nested `b"..."`, `b'...'`, and `br#"..."#` literals inside interpolated strings and for top-level `br#"..."#` raw byte strings.
+- **Resolver & Driver (T2)**: Recorded module aliases on cache hits in `izel_resolve` and preserved distinct same-basename modules across directories in `loaded_module_paths` / `izel_driver` instead of last-writer-wins overwrites.
+- **Linter (T4)**: Merged `OverSpecifiedEffectLint` local forge effects across same-named `ward`/`dual`/`impl`/`weave` methods, recognized `mem_*`/`realloc`/`calloc` under `! alloc`, and excluded non-allocating `str_len`/`str_byte_at`.
+- **Stdlib & JIT Tests (T5)**: Reset `io_last_status` to `-1` before validation early returns in `std/http.iz` (`http_raw_request`, `http_get`, `http_get_hex`, `http_post`) and added `izel_io_set_last_status` to `v0292_all_jit_maps`.
+- **Playground Server, Installer & Bootstrap Suite (T7–T9)**: Converted `runIzelSource` in `tools/playground/server.js` to non-blocking `spawn` with timeout/kill, added `try/catch` and body-less `HEAD` support in `serveStatic`, moved post-swap `.old` cleanup outside the rollback `try/catch` in `install.ps1`, and added explicit `[FAIL]` diagnostics for compile and `t10` fixed-point errors in `tools/bootstrap/stage3_suite.sh`.
+
 ## [0.75.0] - 2026-12-25
 ### Fixed
 - **Codegen (T3)**: Fixed regression where `(u32_local, const)` comparisons/div/rem emitted signed `SLT`/`SDIV` by inferring unsignedness for non-negative integer constants paired with unsigned locals, and fixed `is_unsigned_rvalue` to use LHS signedness for `Shl`/`Shr` shifts.

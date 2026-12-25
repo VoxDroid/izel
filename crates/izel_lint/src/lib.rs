@@ -1161,11 +1161,12 @@ impl OverSpecifiedEffectLint {
             "alloc" => {
                 call.starts_with("alloc")
                     || call.starts_with("malloc")
-                    || call == "free"
+                    || matches!(call, "free" | "realloc" | "calloc" | "read_line")
+                    || call.starts_with("mem_")
                     || call.starts_with("box_")
                     || call.starts_with("vec_")
                     || call.starts_with("map_")
-                    || call.starts_with("str_")
+                    || (call.starts_with("str_") && !matches!(call, "str_len" | "str_byte_at"))
                     || call.starts_with("fs_")
                     || call.starts_with("net_")
                     || call.starts_with("tcp_")
@@ -1176,7 +1177,6 @@ impl OverSpecifiedEffectLint {
                     || call.starts_with("mutex_")
                     || call.starts_with("chan_")
                     || call.starts_with("proc_")
-                    || call == "read_line"
             }
             "panic" => matches!(call, "panic" | "assert" | "unwrap" | "expect"),
             "unsafe" => false,
@@ -1200,8 +1200,11 @@ impl OverSpecifiedEffectLint {
                 | "expect"
                 | "alloc"
                 | "malloc"
+                | "realloc"
+                | "calloc"
                 | "free"
         ) || call.starts_with("io_")
+            || call.starts_with("mem_")
             || call.starts_with("vec_")
             || call.starts_with("map_")
             || call.starts_with("str_")
@@ -1230,7 +1233,10 @@ impl Lint<ast::Module> for OverSpecifiedEffectLint {
             std::collections::HashMap::new();
         visit_items(&module.items, &mut |item| {
             if let ast::Item::Forge(f) = item {
-                local_forge_effects.insert(f.name.clone(), f.effects.clone());
+                local_forge_effects
+                    .entry(f.name.clone())
+                    .or_default()
+                    .extend(f.effects.iter().cloned());
             }
         });
         visit_items(&module.items, &mut |item| {
@@ -2769,6 +2775,75 @@ ward Net {
         );
         assert!(
             warns.iter().any(|m| m.contains("bad_nested_io")),
+            "got: {warns:?}"
+        );
+    }
+
+    #[test]
+    fn test_v0760_over_specified_effect_mem_str_and_overloaded_methods() {
+        let src = r#"
+ward A {
+    forge run() -> int {
+        give 1
+    }
+}
+ward B {
+    forge run() -> int ! io {
+        println("hi")
+        give 2
+    }
+}
+forge uses_mem_only() -> int ! alloc {
+    let p = mem_alloc(8)
+    give 0
+}
+forge uses_realloc_calloc() -> int ! alloc {
+    let q = realloc(0, 16)
+    let r = calloc(1, 8)
+    give 0
+}
+forge uses_str_len(s: str) -> int ! alloc {
+    give str_len(s)
+}
+forge uses_str_byte(s: str) -> int ! alloc {
+    give str_byte_at(s, 0)
+}
+forge calls_overloaded() -> int ! io {
+    give run()
+}
+"#;
+        let mut lexer = izel_lexer::Lexer::new(src, izel_span::SourceId(0));
+        let mut tokens = Vec::new();
+        loop {
+            let tok = lexer.next_token();
+            let eof = tok.kind == izel_lexer::TokenKind::Eof;
+            tokens.push(tok);
+            if eof {
+                break;
+            }
+        }
+        let mut parser = izel_parser::Parser::new(tokens, src.to_string());
+        let cst = parser.parse_source_file();
+        let module = izel_ast_lower::Lowerer::new(src).lower_module(&cst);
+        let mut ctx = LintContext::new();
+        OverSpecifiedEffectLint.check(&module, &mut ctx);
+        let warns: Vec<_> = ctx.diagnostics.iter().map(|d| d.message.as_str()).collect();
+        assert!(
+            !warns
+                .iter()
+                .any(|m| m.contains("uses_mem_only") || m.contains("uses_realloc_calloc")),
+            "got: {warns:?}"
+        );
+        assert!(
+            !warns.iter().any(|m| m.contains("calls_overloaded")),
+            "got: {warns:?}"
+        );
+        assert!(
+            warns.iter().any(|m| m.contains("uses_str_len")),
+            "got: {warns:?}"
+        );
+        assert!(
+            warns.iter().any(|m| m.contains("uses_str_byte")),
             "got: {warns:?}"
         );
     }
