@@ -96,7 +96,7 @@ pub struct Resolver {
     pub base_path: Option<PathBuf>,
     pub loaded_csts: Arc<RwLock<FxHashMap<String, (SyntaxNode, String)>>>,
     pub loaded_csts_by_path: Arc<RwLock<FxHashMap<PathBuf, (SyntaxNode, String)>>>,
-    pub loaded_module_paths: Arc<RwLock<FxHashMap<String, PathBuf>>>,
+    pub loaded_module_paths: Arc<RwLock<FxHashMap<String, Vec<PathBuf>>>>,
     pub def_ids: Arc<RwLock<FxHashMap<Span, DefId>>>,
     pub next_def_id: Arc<AtomicU32>,
     pub next_source_id: Arc<AtomicU32>,
@@ -199,6 +199,7 @@ impl Resolver {
 
         let canonical = std::fs::canonicalize(&file_path).unwrap_or(file_path.clone());
         if let Some(cached) = lock_read(&self.loaded_modules).get(&canonical).cloned() {
+            self.record_module_path(name, &canonical);
             return Some(cached);
         }
         {
@@ -241,11 +242,19 @@ impl Resolver {
 
         lock_write(&self.loaded_csts_by_path)
             .insert(canonical.clone(), (cst.clone(), source.clone()));
-        lock_write(&self.loaded_module_paths).insert(name.to_string(), canonical.clone());
+        self.record_module_path(name, &canonical);
         lock_write(&self.loaded_csts).insert(name.to_string(), (cst, source));
         lock_write(&self.loaded_modules).insert(canonical, new_mod_scope.clone());
 
         Some(new_mod_scope)
+    }
+
+    fn record_module_path(&self, name: &str, canonical: &PathBuf) {
+        let mut paths = lock_write(&self.loaded_module_paths);
+        let entry = paths.entry(name.to_string()).or_default();
+        if !entry.contains(canonical) {
+            entry.push(canonical.clone());
+        }
     }
 
     pub fn next_id(&self) -> DefId {

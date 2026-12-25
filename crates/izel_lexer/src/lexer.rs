@@ -412,19 +412,43 @@ impl<'a> Lexer<'a> {
                 && (!prev_ident_char || prev_was_b)
                 && self.has_raw_string_prefix()
             {
-                if !matches!(self.lex_raw_string(), TokenKind::Str { terminated: true }) {
+                let ok = if prev_was_b {
+                    matches!(
+                        self.lex_raw_byte_string(),
+                        TokenKind::ByteStr { terminated: true }
+                    )
+                } else {
+                    matches!(self.lex_raw_string(), TokenKind::Str { terminated: true })
+                };
+                if !ok {
                     valid_escapes = false;
                 }
                 prev_ident_char = false;
                 prev_was_b = false;
             } else if brace_depth > 0 && c == '"' {
-                if !matches!(self.lex_string(), TokenKind::Str { terminated: true }) {
+                let ok = if prev_was_b {
+                    matches!(
+                        self.lex_byte_string(),
+                        TokenKind::ByteStr { terminated: true }
+                    )
+                } else {
+                    matches!(self.lex_string(), TokenKind::Str { terminated: true })
+                };
+                if !ok {
                     valid_escapes = false;
                 }
                 prev_ident_char = false;
                 prev_was_b = false;
             } else if brace_depth > 0 && c == '\'' {
-                if !matches!(self.lex_char(), TokenKind::Char { terminated: true }) {
+                let ok = if prev_was_b {
+                    matches!(
+                        self.lex_byte_literal(),
+                        TokenKind::Byte { terminated: true }
+                    )
+                } else {
+                    matches!(self.lex_char(), TokenKind::Char { terminated: true })
+                };
+                if !ok {
                     valid_escapes = false;
                 }
                 prev_ident_char = false;
@@ -524,17 +548,17 @@ impl<'a> Lexer<'a> {
 
     fn lex_raw_string(&mut self) -> TokenKind {
         TokenKind::Str {
-            terminated: self.lex_raw_string_body(),
+            terminated: self.lex_raw_string_body(false),
         }
     }
 
     fn lex_raw_byte_string(&mut self) -> TokenKind {
         TokenKind::ByteStr {
-            terminated: self.lex_raw_string_body(),
+            terminated: self.lex_raw_string_body(true),
         }
     }
 
-    fn lex_raw_string_body(&mut self) -> bool {
+    fn lex_raw_string_body(&mut self, ascii_only: bool) -> bool {
         let mut hashes = 0;
         while self.cursor.first() == '#' {
             self.cursor.bump();
@@ -543,6 +567,7 @@ impl<'a> Lexer<'a> {
         self.cursor.bump(); // opening '"' guaranteed by has_raw_string_prefix()
 
         let mut terminated = false;
+        let mut valid_chars = true;
         loop {
             match self.cursor.bump() {
                 Some('"') => {
@@ -556,11 +581,15 @@ impl<'a> Lexer<'a> {
                         break;
                     }
                 }
-                Some(_) => {}
+                Some(c) => {
+                    if ascii_only && !c.is_ascii() {
+                        valid_chars = false;
+                    }
+                }
                 None => break,
             }
         }
-        terminated
+        terminated && valid_chars
     }
 
     fn eat_multi_line_comment(&mut self) {
@@ -697,6 +726,49 @@ mod v0302_lexer_tests {
             let tok = lexer.next_token();
             assert_eq!(tok.kind, TokenKind::InterpolatedStr { terminated: true });
             assert_eq!(tok.span.hi.0 as usize, src.len());
+        }
+    }
+
+    #[test]
+    fn test_v0760_raw_and_nested_byte_literals_validate_ascii() {
+        // Direct raw byte string: valid ASCII vs non-ASCII
+        let mut l_ok = Lexer::new(r##"br#"ok"#"##, SourceId(0));
+        assert_eq!(
+            l_ok.next_token().kind,
+            TokenKind::ByteStr { terminated: true }
+        );
+        let mut l_bad = Lexer::new("br#\"é\"#", SourceId(0));
+        assert_eq!(
+            l_bad.next_token().kind,
+            TokenKind::ByteStr { terminated: false }
+        );
+
+        // Nested byte string / byte literal / raw byte string inside interpolated strings
+        for valid in [
+            r#"`{b"ok"}`"#,
+            r#"`{b'a'}`"#,
+            r##"`{br#"ok"#}`"##,
+            r#"`{r"é"}`"#,
+        ] {
+            let mut lexer = Lexer::new(valid, SourceId(0));
+            assert_eq!(
+                lexer.next_token().kind,
+                TokenKind::InterpolatedStr { terminated: true },
+                "expected valid for {valid}"
+            );
+        }
+        for invalid in [
+            "`{b\"é\"}`",
+            "`{b'é'}`",
+            "`{br#\"é\"#}`",
+            r#"`{b"\u{41}"}`"#,
+        ] {
+            let mut lexer = Lexer::new(invalid, SourceId(0));
+            assert_eq!(
+                lexer.next_token().kind,
+                TokenKind::InterpolatedStr { terminated: false },
+                "expected invalid for {invalid}"
+            );
         }
     }
 }

@@ -497,3 +497,43 @@ fn test_v0750_nested_interpolated_and_byte_escape_validation() {
         TokenKind::InterpolatedStr { terminated: false }
     );
 }
+
+#[test]
+fn test_v0760_rlib_raw_and_nested_byte_literals_validate_ascii() {
+    let mut l_ok = Lexer::new(r##"br#"ok"#"##, SourceId(0));
+    assert_eq!(
+        l_ok.next_token().kind,
+        TokenKind::ByteStr { terminated: true }
+    );
+    let mut l_bad = Lexer::new("br#\"é\"#", SourceId(0));
+    assert_eq!(
+        l_bad.next_token().kind,
+        TokenKind::ByteStr { terminated: false }
+    );
+    for valid in [
+        r#"`{b"ok"}`"#,
+        r#"`{b'a'}`"#,
+        r##"`{br#"ok"#}`"##,
+        r#"`{r"é"}`"#,
+    ] {
+        let mut lexer = Lexer::new(valid, SourceId(0));
+        assert_eq!(
+            lexer.next_token().kind,
+            TokenKind::InterpolatedStr { terminated: true },
+            "expected valid for {valid}"
+        );
+    }
+    for invalid in [
+        "`{b\"é\"}`",
+        "`{b'é'}`",
+        "`{br#\"é\"#}`",
+        r#"`{b"\u{41}"}`"#,
+    ] {
+        let mut lexer = Lexer::new(invalid, SourceId(0));
+        assert_eq!(
+            lexer.next_token().kind,
+            TokenKind::InterpolatedStr { terminated: false },
+            "expected invalid for {invalid}"
+        );
+    }
+}

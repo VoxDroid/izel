@@ -512,8 +512,14 @@ fn main() -> Result<()> {
         .loaded_module_paths
         .read()
         .unwrap_or_else(std::sync::PoisonError::into_inner);
-    for (name, mod_path) in loaded_module_paths.iter() {
-        ast_modules.insert(name.clone(), (*memoized_asts_by_path[mod_path]).clone());
+    for (name, mod_paths) in loaded_module_paths.iter() {
+        let mut combined = izel_parser::ast::Module { items: Vec::new() };
+        for mod_path in mod_paths {
+            combined
+                .items
+                .extend(memoized_asts_by_path[mod_path].items.iter().cloned());
+        }
+        ast_modules.insert(name.clone(), combined);
     }
 
     // Drop the lock before calling typecheck, as it might draw more modules (though not currently)

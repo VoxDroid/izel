@@ -1,10 +1,10 @@
-# Izel Roadmap to `v0.75.0` & `v1.0.0`
+# Izel Roadmap to `v0.76.0` & `v1.0.0`
 
-**Current Milestone:** `v0.75.0` (Unsigned Constant & Shift Codegen Regression Fix, Alloc/Nested-Forge Effect Lint Fix, HTTP Status Preservation & Thread ID Recycle, Linux AArch64 Cache Flags, Playground URL Guard, Nested Interpolated/Byte Lexer, Driver Path AST Cache & Installer/Roadmap Hardening)
+**Current Milestone:** `v0.76.0` (Portable `libc` Cache Flags, Shift Signedness & `i128` Constants, Raw/Nested Byte Lexer Validation, Multi-Dir Resolver Alias Preservation, Overloaded Effect Lint Merge, HTTP Validation Status Reset, Non-Blocking Playground & Installer/Bootstrap Hardening)
 **Last Updated:** 2026-12-25
 **Repository:** [VoxDroid/izel](https://github.com/VoxDroid/izel)
 
-This document monitors and tracks Izel's progression from the `v0.23.0` baseline through `v0.75.0` and into `v1.0.0-rc1`, recording live verification metrics, shipped capabilities, and remaining acceptance criteria for each milestone.
+This document monitors and tracks Izel's progression from the `v0.23.0` baseline through `v0.76.0` and into `v1.0.0-rc1`, recording live verification metrics, shipped capabilities, and remaining acceptance criteria for each milestone.
 
 ---
 

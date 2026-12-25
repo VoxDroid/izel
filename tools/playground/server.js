@@ -2,7 +2,7 @@ const http = require("http");
 const fs = require("fs");
 const os = require("os");
 const path = require("path");
-const { spawnSync } = require("child_process");
+const { spawn } = require("child_process");
 
 const PORT = Number(process.env.PORT || 4173);
 const ROOT_DIR = __dirname;
@@ -52,51 +52,87 @@ function readRequestBody(req) {
 }
 
 function runIzelSource(source) {
-  const tempDir = fs.mkdtempSync(path.join(os.tmpdir(), "izel-playground-"));
-  const sourcePath = path.join(tempDir, "playground.iz");
-  fs.writeFileSync(sourcePath, source, "utf8");
+  return new Promise((resolve) => {
+    const tempDir = fs.mkdtempSync(path.join(os.tmpdir(), "izel-playground-"));
+    const sourcePath = path.join(tempDir, "playground.iz");
+    fs.writeFileSync(sourcePath, source, "utf8");
 
-  const releaseBin = path.join(REPO_ROOT, "target", "release", process.platform === "win32" ? "izelc.exe" : "izelc");
-  const debugBin = path.join(REPO_ROOT, "target", "debug", process.platform === "win32" ? "izelc.exe" : "izelc");
-  const prebuiltBin = fs.existsSync(releaseBin) ? releaseBin : (fs.existsSync(debugBin) ? debugBin : null);
+    const releaseBin = path.join(REPO_ROOT, "target", "release", process.platform === "win32" ? "izelc.exe" : "izelc");
+    const debugBin = path.join(REPO_ROOT, "target", "debug", process.platform === "win32" ? "izelc.exe" : "izelc");
+    const prebuiltBin = fs.existsSync(releaseBin) ? releaseBin : (fs.existsSync(debugBin) ? debugBin : null);
 
-  try {
-    const result = prebuiltBin
-      ? spawnSync(prebuiltBin, ["--run", sourcePath], {
-          cwd: REPO_ROOT,
-          encoding: "utf8",
-          timeout: 120_000,
-        })
-      : spawnSync(
-          "bash",
-          [
-            "tools/ci/with_llvm_env.sh",
-            "cargo",
-            "run",
-            "-p",
-            "izel_driver",
-            "--",
-            "--run",
-            sourcePath,
-          ],
-          {
-            cwd: REPO_ROOT,
-            encoding: "utf8",
-            timeout: 120_000,
-          }
-        );
+    const cmd = prebuiltBin || "bash";
+    const args = prebuiltBin
+      ? ["--run", sourcePath]
+      : [
+          "tools/ci/with_llvm_env.sh",
+          "cargo",
+          "run",
+          "-p",
+          "izel_driver",
+          "--",
+          "--run",
+          sourcePath,
+        ];
 
-    return {
-      ok: result.status === 0,
-      status: result.status,
-      signal: result.signal,
-      stdout: result.stdout || "",
-      stderr: result.stderr || "",
-      error: result.error ? String(result.error.message || result.error) : null,
+    const child = spawn(cmd, args, { cwd: REPO_ROOT });
+    let stdout = "";
+    let stderr = "";
+    let settled = false;
+    let timedOut = false;
+
+    const cleanup = () => {
+      try {
+        fs.rmSync(tempDir, { recursive: true, force: true });
+      } catch {}
     };
-  } finally {
-    fs.rmSync(tempDir, { recursive: true, force: true });
-  }
+
+    const finish = (payload) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      cleanup();
+      resolve(payload);
+    };
+
+    const timer = setTimeout(() => {
+      timedOut = true;
+      try {
+        child.kill("SIGKILL");
+      } catch {}
+    }, 120_000);
+
+    child.stdout.setEncoding("utf8");
+    child.stderr.setEncoding("utf8");
+    child.stdout.on("data", (chunk) => {
+      stdout += chunk;
+    });
+    child.stderr.on("data", (chunk) => {
+      stderr += chunk;
+    });
+
+    child.on("error", (err) => {
+      finish({
+        ok: false,
+        status: null,
+        signal: null,
+        stdout,
+        stderr,
+        error: String(err.message || err),
+      });
+    });
+
+    child.on("close", (code, signal) => {
+      finish({
+        ok: !timedOut && code === 0,
+        status: code,
+        signal,
+        stdout,
+        stderr,
+        error: timedOut ? "execution timed out after 120000ms" : null,
+      });
+    });
+  });
 }
 
 async function handleRuntimeRequest(req, res) {
@@ -121,7 +157,7 @@ async function handleRuntimeRequest(req, res) {
     return;
   }
 
-  const result = runIzelSource(payload.source);
+  const result = await runIzelSource(payload.source);
   sendJson(res, result.ok ? 200 : 500, result);
 }
 
@@ -158,12 +194,28 @@ function serveStatic(req, res, pathname) {
     return;
   }
 
-  const data = fs.readFileSync(filePath);
-  res.writeHead(200, {
-    "Content-Type": contentTypeFor(filePath),
-    "Content-Length": data.length,
-  });
-  res.end(data);
+  try {
+    if (req.method === "HEAD") {
+      const stat = fs.statSync(filePath);
+      res.writeHead(200, {
+        "Content-Type": contentTypeFor(filePath),
+        "Content-Length": stat.size,
+      });
+      res.end();
+      return;
+    }
+
+    const data = fs.readFileSync(filePath);
+    res.writeHead(200, {
+      "Content-Type": contentTypeFor(filePath),
+      "Content-Length": data.length,
+    });
+    res.end(data);
+  } catch (err) {
+    const code = err && err.code === "ENOENT" ? 404 : 500;
+    res.writeHead(code, { "Content-Type": "text/plain; charset=utf-8" });
+    res.end(code === 404 ? "Not Found" : "Internal Server Error");
+  }
 }
 
 const server = http.createServer(async (req, res) => {

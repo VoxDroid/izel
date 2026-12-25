@@ -1,7 +1,7 @@
 # Izel Programming Language one-line installer for Windows (x86_64)
 # Usage:
 #   irm https://raw.githubusercontent.com/VoxDroid/izel/main/install.ps1 | iex
-#   .\install.ps1 -Version v0.75.0
+#   .\install.ps1 -Version v0.76.0
 
 param(
     [string]$Version = "",
@@ -14,7 +14,7 @@ if ([string]::IsNullOrWhiteSpace($InstallDir)) {
     throw "InstallDir cannot be empty or whitespace."
 }
 if ($Version -and $Version -notmatch '^(latest|[vV]?[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z-]+(\.[0-9A-Za-z-]+)*)?)$') {
-    throw "Invalid -Version value: '$Version'. Expected e.g. v0.75.0 or latest."
+    throw "Invalid -Version value: '$Version'. Expected e.g. v0.76.0 or latest."
 }
 if ($Version -and $Version -ne "latest") {
     $Version = "v" + ($Version -replace '^[vV]', '')
@@ -143,11 +143,6 @@ try {
             if (Test-Path $StdOld) { Remove-Item $StdOld -Recurse -Force }
             if (Test-Path $StdDst) { Move-Item $StdDst $StdOld -Force }
             Move-Item $StdNew $StdDst -Force
-            if (Test-Path $StdOld) { Remove-Item $StdOld -Recurse -Force }
-        }
-        foreach ($Exe in @("izelc.exe", "izel.exe")) {
-            $DstOld = Join-Path $BinDir ($Exe + ".old")
-            if (Test-Path $DstOld) { Remove-Item $DstOld -Force }
         }
     } catch {
         try { if ((-not (Test-Path $StdDst)) -and (Test-Path $StdOld)) { Move-Item $StdOld $StdDst -Force } } catch {}
@@ -166,6 +161,11 @@ try {
             try { if (Test-Path $DstNew) { Remove-Item $DstNew -Force } } catch {}
         }
         throw
+    }
+    try { if (Test-Path $StdOld) { Remove-Item $StdOld -Recurse -Force } } catch {}
+    foreach ($Exe in @("izelc.exe", "izel.exe")) {
+        $DstOld = Join-Path $BinDir ($Exe + ".old")
+        try { if (Test-Path $DstOld) { Remove-Item $DstOld -Force } } catch {}
     }
 
     $UserPath = [Environment]::GetEnvironmentVariable("Path", "User")
