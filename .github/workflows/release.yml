@@ -76,7 +76,7 @@ jobs:
               ("README.md", r'Stage-3 Fixed-Point Self-Hosting \(`v([0-9]+\.[0-9]+\.[0-9]+(?:-[A-Za-z0-9.]+)?)`\)', cargo_ver),
               ("docs/ROADMAP_TO_V1.md", r'^# Izel Roadmap to `v([0-9]+\.[0-9]+\.[0-9]+(?:-[A-Za-z0-9.]+)?)`', cargo_ver),
               ("docs/ROADMAP_TO_V1.md", r'^\*\*Current Milestone:\*\* `v([0-9]+\.[0-9]+\.[0-9]+(?:-[A-Za-z0-9.]+)?)`', cargo_ver),
-              ("docs/ROADMAP_TO_V1.md", r'through `v([0-9]+\.[0-9]+\.[0-9]+(?:-[A-Za-z0-9.]+)?)`', cargo_ver),
+              ("docs/ROADMAP_TO_V1.md", r'^This document monitors and tracks[^\n]*through `v([0-9]+\.[0-9]+\.[0-9]+(?:-[A-Za-z0-9.]+)?)`', cargo_ver),
               ("docs/SPEC_CONFORMANCE_MATRIX.md", r'^# Izel Normative Specification Conformance Matrix \(`v([0-9]+\.[0-9]+\.[0-9]+(?:-[A-Za-z0-9.]+)?)`', cargo_ver),
               ("docs/book/00-intro.md", r'Hello from Izel v([0-9]+\.[0-9]+\.[0-9]+(?:-[A-Za-z0-9.]+)?)', cargo_ver),
               ("docs/ci_workflow_notes.md", r'^# CI & Release Workflow Notes \(`v([0-9]+\.[0-9]+\.[0-9]+(?:-[A-Za-z0-9.]+)?)`\)', cargo_ver),
