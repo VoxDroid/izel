@@ -1,4 +1,4 @@
-# CI & Release Workflow Notes (`v0.70.0`)
+# CI & Release Workflow Notes (`v0.71.0`)
 
 All GitHub Actions workflows under `.github/workflows/` are live on `main` and use Node 24 (`FORCE_JAVASCRIPT_ACTIONS_TO_NODE24: true`).
 
@@ -11,6 +11,11 @@ All GitHub Actions workflows under `.github/workflows/` are live on `main` and u
 
 ## Release Automation (`.github/workflows/release.yml`)
 
-Triggered on `v*` tag pushes (all official release tags are GPG-signed):
-- Builds release binaries (`izelc`, `izel`) across `linux-x86_64`, `linux-aarch64`, `macos-aarch64`, and `windows-x86_64`.
-- Runs post-build smoke tests on each target, packages `.tar.gz` / `.zip` archives with per-artifact `.sha256` files, generates a combined `SHA256SUMS.txt`, and publishes all 5 release assets to GitHub Releases.
+Triggered on `v*` tag pushes (all official release tags are GPG-signed; 6 jobs total):
+- **`verify-version`**: Verifies the pushed tag matches `Cargo.toml` and all versioned manifests, installers, packaging formulas, `SECURITY.md`, `std/http.iz`, and release docs before building.
+- **`build-release-artifacts` (4 targets)**: Builds release binaries (`izelc`, `izel`) across `linux-x86_64`, `linux-aarch64`, `macos-aarch64`, and `windows-x86_64`, runs post-build smoke tests, and packages `.tar.gz` / `.zip` archives with per-artifact `.sha256` files.
+- **`publish-release`**: Generates a combined `SHA256SUMS.txt` and publishes all 5 release assets to GitHub Releases.
+
+## Nightly Regression & Fuzzing (`.github/workflows/nightly.yml`)
+
+- Runs scheduled nightly compiler, fuzzing, and cross-crate regression checks on `main`.

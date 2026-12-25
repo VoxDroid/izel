@@ -376,7 +376,7 @@ fn manifest(input: &mut &str) -> ModalResult<Manifest> {
                     ));
                 }
                 // Inline-table dependency values (`{ ... }`) support `path` and `git` dependencies.
-                if value.trim().starts_with('{') {
+                if raw_val.trim().starts_with('{') {
                     let Some(fields) = split_inline_table_fields(value) else {
                         return Err(winnow::error::ErrMode::Backtrack(
                             winnow::error::ContextError::new(),
@@ -405,9 +405,16 @@ fn manifest(input: &mut &str) -> ModalResult<Manifest> {
                             ));
                         };
                         dependencies.insert(key.to_string(), Dependency::Git(git_spec));
-                    } else {
+                    } else if fields.len() == 1
+                        && fields[0].0 == "version"
+                        && !fields[0].1.is_empty()
+                    {
                         dependencies
-                            .insert(key.to_string(), Dependency::Version(value.to_string()));
+                            .insert(key.to_string(), Dependency::Version(fields[0].1.clone()));
+                    } else {
+                        return Err(winnow::error::ErrMode::Backtrack(
+                            winnow::error::ContextError::new(),
+                        ));
                     }
                 } else {
                     dependencies.insert(key.to_string(), Dependency::Version(value.to_string()));
@@ -465,7 +472,7 @@ std = "1.0.0"
         );
         assert_eq!(
             manifest.dependencies.get("std"),
-            Some(&Dependency::Version("1.0.0".to_string()))
+            Some(&super::Dependency::Version("1.0.0".to_string()))
         );
     }
 
@@ -536,7 +543,7 @@ http_ext = { git = "https://github.com/VoxDroid/izel-http.git", tag = "v0.1.0" }
 utils = { git = "https://github.com/VoxDroid/izel-utils.git", branch = "main" }
 pinned = { git = "https://github.com/VoxDroid/izel-pinned.git", rev = "abc1234" }
 head_dep = { git = "https://github.com/VoxDroid/izel-head.git" }
-misc = { foo = "bar" }
+ver_dep = { version = "^1.2.3" }
 "#;
         let manifest = parse_manifest(input).expect("manifest with git deps should parse");
         assert_eq!(
@@ -576,8 +583,8 @@ misc = { foo = "bar" }
             }))
         );
         assert_eq!(
-            manifest.dependencies.get("misc"),
-            Some(&Dependency::Version(r#"{ foo = "bar" }"#.to_string()))
+            manifest.dependencies.get("ver_dep"),
+            Some(&super::Dependency::Version("^1.2.3".to_string()))
         );
 
         let s1 = GitDepSpec {
@@ -878,5 +885,20 @@ k = "v"
         .is_none());
         assert!(super::extract_path_from_dep(r#"{ path = "../a", extra = "x" }"#).is_none());
         assert!(super::extract_path_from_dep(r#"{ path = "../a", path = "../b" }"#).is_none());
+    }
+
+    #[test]
+    fn test_v0710_inline_table_version_and_invalid_keys() {
+        let ok = "[package]\nname = \"demo\"\nversion = \"0.1.0\"\n\n[dependencies]\nfoo = { version = \"1.2.3\" }\n";
+        let m = super::parse_manifest(ok).expect("inline version table should parse");
+        assert_eq!(
+            m.dependencies.get("foo"),
+            Some(&super::Dependency::Version("1.2.3".to_string()))
+        );
+        let bad_key = "[package]\nname = \"demo\"\nversion = \"0.1.0\"\n\n[dependencies]\nfoo = { unknown = \"1.2.3\" }\n";
+        assert!(super::parse_manifest(bad_key).is_err());
+        let empty_ver = "[package]\nname = \"demo\"\nversion = \"0.1.0\"\n\n[dependencies]\nfoo = { version = \"\" }\n";
+        assert!(super::parse_manifest(empty_ver).is_err());
+        assert!(parse_manifest("[package]\nname = \"a\"\nversion = \"1.0.0\"\n[dependencies]\nbad2 = { version = \"1.0.0\", extra = \"x\" }\n").is_err());
     }
 }

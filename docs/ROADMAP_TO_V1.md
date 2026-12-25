@@ -1,10 +1,10 @@
-# Izel Roadmap to `v0.70.0` & `v1.0.0`
+# Izel Roadmap to `v0.71.0` & `v1.0.0`
 
-**Current Milestone:** `v0.70.0` (i128 Div/Rem Guard & Full SCCP/Algebraic Width Hardening, Diagnostics E0306/Word-Boundary Precision, Per-Module Draw Snapshots & Module Cache, Query/PM/Fmt/Grammar/Bootstrap/Installer & Release Gate Hardening)
-**Last Updated:** 2026-12-24
+**Current Milestone:** `v0.71.0` (Canonical Module Cache & Overload-Safe Draw Restore, Stale Edge & Cache Lookup Hardening, Lexer/Opt/Codegen/Diagnostics/Fmt/Grammar/Stdlib/Bootstrap/Installer & Release Gate Fixes)
+**Last Updated:** 2026-12-25
 **Repository:** [VoxDroid/izel](https://github.com/VoxDroid/izel)
 
-This document monitors and tracks Izel's progression from the `v0.23.0` baseline through `v0.70.0` and into `v1.0.0-rc1`, recording live verification metrics, shipped capabilities, and remaining acceptance criteria for each milestone.
+This document monitors and tracks Izel's progression from the `v0.23.0` baseline through `v0.71.0` and into `v1.0.0-rc1`, recording live verification metrics, shipped capabilities, and remaining acceptance criteria for each milestone.
 
 ---
 
@@ -62,6 +62,7 @@ This document monitors and tracks Izel's progression from the `v0.23.0` baseline
 | **`v0.68.0`** | SROA Move/StorageDead Safety, SCCP Unary/u128 Guards, Qualified Ward Boundaries, Shift OOB Safety, Query/PM/Fmt/Grammar/Release Hardening | **Shipped** | Guarded SROA against `Move(dst)` & `StorageDead(src)` (`izel_mir`), added `eval_unary` & `u128` negative guards (`izel_opt`), guarded missing-module & `module_scope: None` in `izel_resolve`, enabled qualified `Expr::Path` callee effect boundaries + `Draw`/`Ward` isolation (`izel_typeck`), added shift OOB safety (`izel_codegen`), cleared `computed_keys` on `invalidate`/error/unwind & invalidated dependents on type mismatch (`izel_query`), tightened whole-word `arity`/`trait` (`izel_diagnostics`), deduplicated PM dependency edges (`izel_pm`), spaced `|`/`*=`/`/=`/`%=` & prefix `&` (`izel_fmt`), synced tree-sitter `highlights.scm` & precedence tiers, asserted all remaining bootstrap smoke outputs, and moved `release.yml` version check into pre-build `verify-version` job |
 | **`v0.69.0`** | Draw/Ward Isolation, u128 SCCP & Div/Rem/Shr Codegen Safety, Staged `draw`, Cache & PM Pruning, Formatter Generics & Expanded Release Checks | **Shipped** | Fixed split-brain `env` vs `effect_boundaries` in `Item::Draw` & replaced unchecked `env[0]` indexing (`izel_typeck`), guarded `u128` overflow constants in `SccpPass` (`izel_opt`), added `Div`/`Rem` zero/overflow guards & signed `Shr` OOB sign-bit fill (`izel_codegen`), staged intermediate `draw` scopes to prevent empty stub pollution (`izel_resolve`), evicted stale cache/dependents on type-mismatch miss & cleaned orphaned `.artifact` + verified `emit_kind` (`izel_query`), pruned `seen_edges` on PM origin changes (`izel_pm`), tightened whole-word diagnostic matching & name-resolution precedence (`izel_diagnostics`), suppressed spurious spaces in generic `<...>` (`izel_fmt`), expanded `tree-sitter-izel/grammar.js` expressions/targets, hardened `self_host_bootstrap.sh` with `normalize_ws` + stage-1 output check, made `std/` swap atomic in `install.sh`/`install.ps1`, and expanded `release.yml` `verify-version` to cover download URLs, `SECURITY.md`, `std/http.iz`, `vscode-izel/README.md`, and `package-lock.json` |
 | **`v0.70.0`** | i128 Div/Rem Guard, SCCP/Algebraic Range Checks, E0306/Word-Boundary Diagnostics, Draw Overload & Root Cache, Query/PM/Fmt/Grammar/Bootstrap/Installer & Release Gate Hardening | **Shipped** | 100.00% F/B/L/R · 0 warnings · 6/6 release jobs |
+| **`v0.71.0`** | Canonical module cache, draw overload restore, stale edge & cache lookup hardening, `strmap` overflow guards, fmt/grammar/bootstrap/installer/release-gate fixes | **Shipped** | 100.00% F/B/L/R · 4/4 CI · 6/6 Release |
 
 ---
 

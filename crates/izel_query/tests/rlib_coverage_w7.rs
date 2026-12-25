@@ -71,3 +71,22 @@ fn wave8_rlib_query_execute_same_type() {
     assert_eq!(*v_tm, 2);
     assert!(panicked.is_err());
 }
+
+#[test]
+fn test_v0710_rlib_active_ancestor_preserved_on_eviction() {
+    let mut db = Database::new();
+    db.set("r_leaf".to_string(), 10i32);
+    db.set("r_k".to_string(), 20i32);
+    db.record_dependency("r_parent", "r_k");
+    let res = db
+        .execute::<i32, _>("r_parent", |d| {
+            let a = *d.execute::<i32, _>("r_leaf", |_| Ok(10i32))?;
+            let b = d.execute::<String, _>("r_k", |_| Ok("ok".to_string()))?;
+            Ok(a + b.len() as i32)
+        })
+        .unwrap();
+    assert_eq!(*res, 12);
+    let deps = db.dependencies_of("r_parent");
+    assert!(deps.contains(&"r_leaf".to_string()));
+    assert!(deps.contains(&"r_k".to_string()));
+}

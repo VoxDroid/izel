@@ -377,6 +377,7 @@ impl<'a> Lexer<'a> {
         let mut terminated = false;
         let mut brace_depth: usize = 0;
         let mut prev_ident_char = false;
+        let mut prev_was_b = false;
         while let Some(c) = self.cursor.bump() {
             if c == '`' {
                 if brace_depth == 0 {
@@ -385,37 +386,47 @@ impl<'a> Lexer<'a> {
                 }
                 let _ = self.lex_interpolated_string();
                 prev_ident_char = false;
+                prev_was_b = false;
             } else if c == '{' {
                 brace_depth += 1;
                 prev_ident_char = false;
+                prev_was_b = false;
             } else if c == '}' {
                 brace_depth = brace_depth.saturating_sub(1);
                 prev_ident_char = false;
+                prev_was_b = false;
             } else if brace_depth > 0
                 && c == 'r'
-                && !prev_ident_char
+                && (!prev_ident_char || prev_was_b)
                 && self.has_raw_string_prefix()
             {
                 let _ = self.lex_raw_string();
                 prev_ident_char = false;
+                prev_was_b = false;
             } else if brace_depth > 0 && c == '"' {
                 let _ = self.lex_string();
                 prev_ident_char = false;
+                prev_was_b = false;
             } else if brace_depth > 0 && c == '\'' {
                 let _ = self.lex_char();
                 prev_ident_char = false;
+                prev_was_b = false;
             } else if brace_depth > 0 && c == '/' && self.cursor.first() == '/' {
                 self.cursor.bump();
                 self.cursor.eat_while(|ch| ch != '\n' && ch != EOF_CHAR);
                 prev_ident_char = false;
+                prev_was_b = false;
             } else if brace_depth > 0 && c == '/' && self.cursor.first() == '~' {
                 self.cursor.bump();
                 self.eat_multi_line_comment();
                 prev_ident_char = false;
+                prev_was_b = false;
             } else if c == '\\' {
                 crate::string_reader::eat_escape(&mut self.cursor);
                 prev_ident_char = false;
+                prev_was_b = false;
             } else {
+                prev_was_b = !prev_ident_char && c == 'b';
                 prev_ident_char = c.is_alphanumeric() || c == '_';
             }
         }
@@ -622,6 +633,20 @@ mod v0302_lexer_tests {
             "`{r#\"a\"}`\"#}`",
             "`{bar\"x\" + _r\"y\"}`",
             "`{r + 1}`",
+        ] {
+            let mut lexer = Lexer::new(src, SourceId(0));
+            let tok = lexer.next_token();
+            assert_eq!(tok.kind, TokenKind::InterpolatedStr { terminated: true });
+            assert_eq!(tok.span.hi.0 as usize, src.len());
+        }
+    }
+
+    #[test]
+    fn test_v0710_interpolated_string_raw_byte_strings() {
+        for src in [
+            r#"`prefix {br"a\"} suffix`"#,
+            r##"`prefix {br#"a"}b"#} suffix`"##,
+            r#"`prefix {xbr"ok"} suffix`"#,
         ] {
             let mut lexer = Lexer::new(src, SourceId(0));
             let tok = lexer.next_token();

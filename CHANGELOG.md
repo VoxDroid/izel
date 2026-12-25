@@ -4,6 +4,18 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
+## [0.71.0] - 2026-12-25
+
+### Fixed
+- **Lexer (`izel_lexer`)**: Recognized `br"..."` and `br#"..."#` raw byte strings inside `{...}` interpolated-string expressions.
+- **Name Resolution & Type Checker (`izel_resolve`, `izel_typeck`)**: Cached loaded module scopes by canonical `PathBuf` instead of raw relative name to eliminate cross-directory collisions; qualified drawn `overload_env` entries, cleared leaked unqualified `overload_env`/`effect_boundaries` when restoring shadowed caller functions, and replaced `.expect("collected forge scheme")` with safe `if let Some`.
+- **Optimizer & Codegen (`izel_opt`, `izel_codegen`)**: Checked signedness coherence in `AlgebraicSimplifyPass::matches_dst_width` for non-constant operands; generalized the `bw > 64` signed `Div`/`Rem` `MIN` constant array in `izel_codegen`.
+- **Diagnostics (`izel_diagnostics`)**: Added `"unresolved"` to `E0306` field/shape/variant lookup classification, required a word boundary before `"using("` for `E0307`, and converted remaining substring checks (`"expects"`, `"undefined"`, `"unresolved"`, `"escap*"`, `"converge*"`) to word-bounded matching.
+- **Standard Library (`std/collections.iz`)**: Added overflow guards in `strmap_new` (`cap > 16777215`) and `strmap_put_grow` (`cap > 33554431 || kcap > 134217727`), and short-circuited existing-key updates before growing.
+- **Package Manager & Query Engine (`izel_pm`, `izel_query`)**: Filtered stale queued edges immediately after `queue.pop_front()` in `resolve_dependency_graph`; parsed `{ version = "..." }` inline table dependencies and rejected invalid inline table keys in `manifest.rs`; preserved active ancestor dependencies during type-mismatch eviction in `Database::invalidate_dependents`; rejected duplicate `.meta` keys, control characters in `emit_kind`, and mismatched artifact sizes before `fs::read` in `IncrementalCache::lookup()`.
+- **Formatter & Tree-Sitter (`izel_fmt`, `tree-sitter-izel`)**: Handled `TokenKind::Shr` (`>>`) inside `GenericParams`/`GenericArgs` and preserved spacing after closing generic `>` before identifiers/keywords (`impl<T> Foo`); restricted deref assignment targets, disallowed consecutive `::<...>::<...>` turbofish segments, and added `self`/`Self`/`pkg`/`sole` path prefixes in `grammar.js`.
+- **Bootstrap, Installers, Release Gate & Docs (`tools/bootstrap`, `install.sh`, `.github/workflows/release.yml`, `docs/`)**: Gated `with_llvm_env.sh` re-exec on `DRY_RUN == false`, guarded empty `CLANG_CANDIDATE`, and used a portable `realpath`/`readlink` resolver in `self_host_bootstrap.sh`; cleaned up `std.new` if `install -m 755` fails in `install.sh`; verified `packages[""].version` in `package-lock.json` plus `CHANGELOG.md`, `README.md`, `docs/SPEC_CONFORMANCE_MATRIX.md`, and `docs/book/00-intro.md` in `release.yml`; updated `ROADMAP_TO_V1.md`, `docs/ci_workflow_notes.md`, `README.md`, and `SECURITY.md`.
+
 ## [0.70.0] - 2026-12-25
 
 ### Fixed

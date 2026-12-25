@@ -244,3 +244,69 @@ forge caller() -> i64 { let a = w::op(); give a }
     assert!(tc.effect_boundaries.contains_key("solo::op"));
     assert!(tc.effect_boundaries.contains_key("w::op"));
 }
+
+#[test]
+fn test_v0710_rlib_draw_overloads_and_shadow_restore() {
+    use izel_parser::ast;
+    use izel_span::Span;
+    use std::collections::HashMap;
+
+    let parse = |src: &str| {
+        let mut lexer = izel_lexer::Lexer::new(src, izel_span::SourceId(0));
+        let mut tokens = Vec::new();
+        loop {
+            let tok = lexer.next_token();
+            let eof = tok.kind == izel_lexer::TokenKind::Eof;
+            tokens.push(tok);
+            if eof {
+                break;
+            }
+        }
+        let mut parser = izel_parser::Parser::new(tokens, src.to_string());
+        let cst = parser.parse_source_file();
+        izel_ast_lower::Lowerer::new(src).lower_module(&cst)
+    };
+
+    let mod_ast = parse(
+        r#"
+#[effect_boundary(io)]
+forge ov(x: i32) -> i32 { give x }
+#[effect_boundary(io)]
+forge ov(x: str) -> str { give x }
+"#,
+    );
+    let mut main_ast = parse("forge ov(x: bool) -> bool { give x }\n");
+    main_ast.items.push(ast::Item::Draw(ast::Draw {
+        path: vec!["pkg".to_string(), "mod_ov".to_string()],
+        is_wildcard: false,
+        span: Span::dummy(),
+    }));
+    let mut mods = HashMap::new();
+    mods.insert("pkg/mod_ov".to_string(), mod_ast.clone());
+    let mut tc = TypeChecker::new();
+    tc.check_project(&main_ast, mods);
+    assert!(tc.overload_env.contains_key("pkg::mod_ov::ov"));
+    assert!(tc.overload_env.contains_key("mod_ov::ov"));
+    assert!(!tc.effect_boundaries.contains_key("ov"));
+
+    // Also exercise prev_env == Some && prev_overloads == None via check_project with pre-inserted env only
+    let mut tc2 = TypeChecker::new();
+    tc2.env.clear();
+    let mut mods2 = HashMap::new();
+    mods2.insert("solo".to_string(), mod_ast);
+    let solo_main = ast::Module {
+        items: vec![ast::Item::Draw(ast::Draw {
+            path: vec!["solo".to_string()],
+            is_wildcard: false,
+            span: Span::dummy(),
+        })],
+    };
+    tc2.check_project(&solo_main, mods2.clone());
+    assert!(tc2.overload_env.contains_key("solo::ov"));
+
+    let mut tc3 = TypeChecker::new();
+    let ov_scheme = tc.env[0].get("ov").unwrap().clone();
+    tc3.env[0].insert("ov".to_string(), ov_scheme);
+    tc3.check_project(&solo_main, mods2);
+    assert!(!tc3.overload_env.contains_key("ov"));
+}
