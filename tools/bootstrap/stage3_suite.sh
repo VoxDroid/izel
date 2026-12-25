@@ -34,11 +34,15 @@ run_case() {
     else
         "${STAGE3_BIN}" "${src_file}" "${ll_file}" "${bin_file}" > "${WORK_DIR}/${id}_compile.log"
     fi
-    local actual
+    local raw_out actual
+    if ! raw_out="$("${bin_file}")"; then
+        echo "[FAIL] ${id} (${name}): binary exited with non-zero status" >&2
+        exit 1
+    fi
     if [[ "${expected}" == *$'\n'* ]]; then
-        actual="$("${bin_file}" | tr -d '\r' | sed -E 's/[[:blank:]]+/ /g; s/^ //; s/ $//')"
+        actual="$(printf '%s' "${raw_out}" | tr -d '\r' | sed -E 's/[[:blank:]]+/ /g; s/^ //; s/ $//')"
     else
-        actual="$("${bin_file}" | tr -d '\r' | sed -E 's/[[:blank:]]+/ /g; s/^ //; s/ $//' | tr '\n' ' ' | sed -E 's/[[:blank:]]+/ /g; s/^ //; s/ $//')"
+        actual="$(printf '%s' "${raw_out}" | tr -d '\r' | sed -E 's/[[:blank:]]+/ /g; s/^ //; s/ $//' | tr '\n' ' ' | sed -E 's/[[:blank:]]+/ /g; s/^ //; s/ $//')"
     fi
     if [[ "${actual}" != "${expected}" ]]; then
         echo "[FAIL] ${id} (${name}): expected '${expected}', got '${actual}'" >&2

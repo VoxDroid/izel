@@ -323,8 +323,13 @@ impl IncrementalCache {
         #[cfg(unix)]
         {
             use std::os::unix::fs::OpenOptionsExt;
-            #[cfg(target_os = "linux")]
-            const FLAGS: i32 = 0o400000 | 0o4000; // O_NOFOLLOW | O_NONBLOCK
+            #[cfg(all(target_os = "linux", any(target_arch = "aarch64", target_arch = "arm")))]
+            const FLAGS: i32 = 0o100000 | 0o4000; // O_NOFOLLOW | O_NONBLOCK (Linux ARM/AArch64)
+            #[cfg(all(
+                target_os = "linux",
+                not(any(target_arch = "aarch64", target_arch = "arm"))
+            ))]
+            const FLAGS: i32 = 0o400000 | 0o4000; // O_NOFOLLOW | O_NONBLOCK (Linux x86/RISC-V/etc.)
             #[cfg(any(
                 target_os = "macos",
                 target_os = "ios",

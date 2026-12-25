@@ -1,10 +1,10 @@
-# Izel Roadmap to `v0.73.0` & `v1.0.0`
+# Izel Roadmap to `v0.75.0` & `v1.0.0`
 
-**Current Milestone:** `v0.74.0` (StrMap Bucket & Roadmap Regression Fixes, Driver Canonical Path Wiring, Draw Overload Sync, Algebraic/Codegen Signedness, PM Missing-Pkg Backtracking, Bounded Non-Blocking Cache, ByteStr & Escape Lowering, Diagnostics/Fmt/Grammar/Bootstrap/Installer Hardening)
+**Current Milestone:** `v0.75.0` (Unsigned Constant & Shift Codegen Regression Fix, Alloc/Nested-Forge Effect Lint Fix, HTTP Status Preservation & Thread ID Recycle, Linux AArch64 Cache Flags, Playground URL Guard, Nested Interpolated/Byte Lexer, Driver Path AST Cache & Installer/Roadmap Hardening)
 **Last Updated:** 2026-12-25
 **Repository:** [VoxDroid/izel](https://github.com/VoxDroid/izel)
 
-This document monitors and tracks Izel's progression from the `v0.23.0` baseline through `v0.73.0` and into `v1.0.0-rc1`, recording live verification metrics, shipped capabilities, and remaining acceptance criteria for each milestone.
+This document monitors and tracks Izel's progression from the `v0.23.0` baseline through `v0.75.0` and into `v1.0.0-rc1`, recording live verification metrics, shipped capabilities, and remaining acceptance criteria for each milestone.
 
 ---
 
@@ -65,7 +65,8 @@ This document monitors and tracks Izel's progression from the `v0.23.0` baseline
 | **`v0.71.0`** | Raw Byte Strings, Borrow/Opt/Codegen Hardening, Backtracking PM Resolver, Symlink-Safe Cache, StrMap Bounds, Diagnostics/Fmt/Grammar/Bootstrap/Installer & Release Gate Fixes | **Shipped** | 100.00% F/B/L/R · 4/4 CI · 6/6 Release · PR #173 |
 | **`v0.72.0`** | Canonical Module Path Cache, Draw Overload Restore, `NonZeroU32` & `BinOp::Mul` Width Guards, Phrase Diagnostics, StrMap Growth, Backtracking Resolver, Atomic Install Rollback & Anchored Release Checks | **Shipped** | 100.00% F/B/L/R · 4/4 CI · 6/6 Release · PR #174 |
 | **`v0.73.0`** | StrMap Bucket & Roadmap Regression Fixes, Driver Canonical Path Wiring, Draw Overload Sync, Algebraic/Codegen Signedness, PM Missing-Pkg Backtracking, Bounded Non-Blocking Cache, ByteStr & Escape Lowering, Diagnostics/Fmt/Grammar/Bootstrap/Installer Hardening | **Shipped** | 100.00% F/B/L/R · 4/4 CI · 6/6 Release · PR #175 |
-| **`v0.74.0`** | Unconditional Draw Restore & Memoized AST Wiring, Lexer Escape/Unicode Scalar Validation, Mixed-Sign Codegen, Handle Recycling & HTTP Error Helpers, Lint/Doc/Fmt/Grammar/Playground/Query/PM/Bootstrap/Installer Hardening | **In Release** | 100.00% F/B/L/R · 0 warnings |
+| **`v0.74.0`** | Unconditional Draw Restore & Memoized AST Wiring, Lexer Escape/Unicode Scalar Validation, Mixed-Sign Codegen, Handle Recycling & HTTP Error Helpers, Lint/Doc/Fmt/Grammar/Playground/Query/PM/Bootstrap/Installer Hardening | **Shipped** | 100.00% F/B/L/R · 4/4 CI · 6/6 Release · PR #176 |
+| **`v0.75.0`** | Unsigned Constant & Shift Codegen Regression Fix, Alloc/Nested-Forge Effect Lint Fix, HTTP Status Preservation & Thread ID Recycle, Linux AArch64 Cache Flags, Playground URL Guard, Nested Interpolated/Byte Lexer, Driver Path AST Cache & Installer/Roadmap Hardening | **In Release** | 100.00% F/B/L/R · 0 warnings |
 
 ---
 
@@ -136,7 +137,7 @@ This document monitors and tracks Izel's progression from the `v0.23.0` baseline
 
 ---
 
-### `v0.30.0` – `v0.74.0` — Continuous Adversarial Hardening & Literal 100.00% F/B/L/R Coverage (`Shipped` through `v0.73.0`; `v0.74.0` `In Release`)
+### `v0.30.0` – `v0.75.0` — Continuous Adversarial Hardening & Literal 100.00% F/B/L/R Coverage (`Shipped` through `v0.74.0`; `v0.75.0` `In Release`)
 - [x] **Literal 100.00% Nightly F/B/L/R Coverage**: Sustained zero missed functions, branches, lines, and regions across all workspace crates alongside 4/4 CI gates (`lint-and-test`, `coverage`, `branch-coverage`, `self-host-stage3`) and 6/6 cross-platform release builds.
-- [x] **Compiler & Runtime Hardening (`v0.30.0`–`v0.73.0`)**: Closed concrete soundness, codegen, borrowck, optimizer, resolver, incremental cache, package manager, stdlib, formatter, linter, doc generator, LSP, grammar, playground, bootstrap, and installer bugs across 44 consecutive releases (PRs #104–#175).
-- [ ] **`v0.74.0` Release Remediation**: Unconditional `draw` overload/boundary restore and memoized AST reuse, lexer escape/Unicode scalar validation, mixed-sign comparison & `Rvalue::Binary` signedness, BSD cache flags & empty-candidate PM resolution, `NetRegistry`/`SyncRegistry` handle recycling & `std/http` status helpers, `izel_lint` local-forge/alloc effect tracking & `izel_doc` HTML inline-code/generics/contracts rendering, formatter/grammar/playground/bootstrap/installer hardening.
+- [x] **Compiler & Runtime Hardening (`v0.30.0`–`v0.74.0`)**: Closed concrete soundness, codegen, borrowck, optimizer, resolver, incremental cache, package manager, stdlib, formatter, linter, doc generator, LSP, grammar, playground, bootstrap, and installer bugs across 45 consecutive releases (PRs #104–#176).
+- [ ] **`v0.75.0` Release Remediation**: Unsigned-constant & shift codegen regression fix, `! alloc` `box_*`/`free` & nested-forge effect lint fix, HTTP status preservation & thread-spawn ID recycle, Linux `aarch64` `O_NOFOLLOW` fix, playground top-level URL guard, nested interpolated-string & byte literal validation, canonical-path driver AST cache, and installer/bootstrap/roadmap/release-gate hardening.

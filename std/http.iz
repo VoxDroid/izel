@@ -34,6 +34,18 @@ forge http_raw_tcp_close(handle: int) -> int;
 @intrinsic("io_last_status")
 forge http_raw_io_last_status() -> int;
 
+@intrinsic("io_set_last_status")
+forge http_raw_set_io_last_status(status: int) -> int;
+
+// Closes a TCP handle without clobbering a prior non-zero transport error status.
+forge http_close_preserving_status(stream: int) -> void {
+    let saved = http_raw_io_last_status();
+    let rc = http_raw_tcp_close(stream);
+    given saved != 0 {
+        let restored = http_raw_set_io_last_status(saved);
+    }
+}
+
 // Returns the last low-level I/O status code (0 on success, -1 on transport error).
 forge http_last_status() -> int {
     give http_raw_io_last_status();
@@ -59,11 +71,11 @@ forge http_raw_request(host: str, port: int, raw_req: str, timeout_ms: int) -> s
     }
     let written = http_raw_tcp_write(stream, raw_req);
     given written < 0 {
-        let rc = http_raw_tcp_close(stream);
+        http_close_preserving_status(stream);
         give "";
     }
     let resp = http_raw_tcp_read(stream, 4194304, timeout_ms);
-    let rc = http_raw_tcp_close(stream);
+    http_close_preserving_status(stream);
     give resp;
 }
 
@@ -314,13 +326,13 @@ forge http_get(host: str, port: int, path: str, timeout_ms: int) -> str {
     written = http_write_step(stream, written, path);
     written = http_write_step(stream, written, " HTTP/1.1\r\nHost: ");
     written = http_write_host_header(stream, written, host, port);
-    written = http_write_step(stream, written, "\r\nUser-Agent: izel-http/0.74.0\r\nConnection: close\r\n\r\n");
+    written = http_write_step(stream, written, "\r\nUser-Agent: izel-http/0.75.0\r\nConnection: close\r\n\r\n");
     given written < 0 {
-        let rc = http_raw_tcp_close(stream);
+        http_close_preserving_status(stream);
         give "";
     }
     let resp = http_raw_tcp_read(stream, 4194304, timeout_ms);
-    let rc = http_raw_tcp_close(stream);
+    http_close_preserving_status(stream);
     give resp;
 }
 
@@ -338,13 +350,13 @@ forge http_get_hex(host: str, port: int, path: str, timeout_ms: int) -> str {
     written = http_write_step(stream, written, path);
     written = http_write_step(stream, written, " HTTP/1.1\r\nHost: ");
     written = http_write_host_header(stream, written, host, port);
-    written = http_write_step(stream, written, "\r\nUser-Agent: izel-http/0.74.0\r\nConnection: close\r\n\r\n");
+    written = http_write_step(stream, written, "\r\nUser-Agent: izel-http/0.75.0\r\nConnection: close\r\n\r\n");
     given written < 0 {
-        let rc = http_raw_tcp_close(stream);
+        http_close_preserving_status(stream);
         give "";
     }
     let resp = http_raw_tcp_read_hex(stream, 4194304, timeout_ms);
-    let rc = http_raw_tcp_close(stream);
+    http_close_preserving_status(stream);
     give resp;
 }
 
@@ -364,7 +376,7 @@ forge http_post(host: str, port: int, path: str, content_type: str, body: str, t
     written = http_write_step(stream, written, path);
     written = http_write_step(stream, written, " HTTP/1.1\r\nHost: ");
     written = http_write_host_header(stream, written, host, port);
-    written = http_write_step(stream, written, "\r\nUser-Agent: izel-http/0.74.0\r\nContent-Type: ");
+    written = http_write_step(stream, written, "\r\nUser-Agent: izel-http/0.75.0\r\nContent-Type: ");
     written = http_write_step(stream, written, content_type);
     written = http_write_step(stream, written, "\r\nContent-Length: ");
     written = http_write_step(stream, written, len_str);
@@ -372,11 +384,11 @@ forge http_post(host: str, port: int, path: str, content_type: str, body: str, t
     written = http_write_step(stream, written, body);
     http_raw_str_free(len_str);
     given written < 0 {
-        let rc = http_raw_tcp_close(stream);
+        http_close_preserving_status(stream);
         give "";
     }
     let resp = http_raw_tcp_read(stream, 4194304, timeout_ms);
-    let rc = http_raw_tcp_close(stream);
+    http_close_preserving_status(stream);
     give resp;
 }
 

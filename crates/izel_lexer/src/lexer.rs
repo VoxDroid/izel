@@ -371,7 +371,7 @@ impl<'a> Lexer<'a> {
                 terminated = true;
                 break;
             }
-            if c == '\\' && !crate::string_reader::eat_escape(&mut self.cursor) {
+            if c == '\\' && !crate::string_reader::eat_escape(&mut self.cursor, true) {
                 valid_escapes = false;
             }
         }
@@ -391,7 +391,12 @@ impl<'a> Lexer<'a> {
                     terminated = true;
                     break;
                 }
-                let _ = self.lex_interpolated_string();
+                if !matches!(
+                    self.lex_interpolated_string(),
+                    TokenKind::InterpolatedStr { terminated: true }
+                ) {
+                    valid_escapes = false;
+                }
                 prev_ident_char = false;
                 prev_was_b = false;
             } else if c == '{' {
@@ -407,15 +412,21 @@ impl<'a> Lexer<'a> {
                 && (!prev_ident_char || prev_was_b)
                 && self.has_raw_string_prefix()
             {
-                let _ = self.lex_raw_string();
+                if !matches!(self.lex_raw_string(), TokenKind::Str { terminated: true }) {
+                    valid_escapes = false;
+                }
                 prev_ident_char = false;
                 prev_was_b = false;
             } else if brace_depth > 0 && c == '"' {
-                let _ = self.lex_string();
+                if !matches!(self.lex_string(), TokenKind::Str { terminated: true }) {
+                    valid_escapes = false;
+                }
                 prev_ident_char = false;
                 prev_was_b = false;
             } else if brace_depth > 0 && c == '\'' {
-                let _ = self.lex_char();
+                if !matches!(self.lex_char(), TokenKind::Char { terminated: true }) {
+                    valid_escapes = false;
+                }
                 prev_ident_char = false;
                 prev_was_b = false;
             } else if brace_depth > 0 && c == '/' && self.cursor.first() == '/' {
@@ -429,7 +440,7 @@ impl<'a> Lexer<'a> {
                 prev_ident_char = false;
                 prev_was_b = false;
             } else if brace_depth == 0 && c == '\\' {
-                if !crate::string_reader::eat_escape(&mut self.cursor) {
+                if !crate::string_reader::eat_escape(&mut self.cursor, true) {
                     valid_escapes = false;
                 }
                 prev_ident_char = false;
@@ -452,7 +463,11 @@ impl<'a> Lexer<'a> {
                 terminated = true;
                 break;
             }
-            if c == '\\' && !crate::string_reader::eat_escape(&mut self.cursor) {
+            if c == '\\' {
+                if !crate::string_reader::eat_escape(&mut self.cursor, false) {
+                    valid_escapes = false;
+                }
+            } else if !c.is_ascii() {
                 valid_escapes = false;
             }
         }
@@ -469,7 +484,7 @@ impl<'a> Lexer<'a> {
         }
         if let Some(c) = self.cursor.bump() {
             let valid_escape = if c == '\\' {
-                crate::string_reader::eat_escape(&mut self.cursor)
+                crate::string_reader::eat_escape(&mut self.cursor, true)
             } else {
                 true
             };
@@ -489,9 +504,9 @@ impl<'a> Lexer<'a> {
         }
         if let Some(c) = self.cursor.bump() {
             let valid_escape = if c == '\\' {
-                crate::string_reader::eat_escape(&mut self.cursor)
+                crate::string_reader::eat_escape(&mut self.cursor, false)
             } else {
-                true
+                c.is_ascii()
             };
             if self.cursor.first() == '\'' {
                 self.cursor.bump();

@@ -96,6 +96,7 @@ pub struct Resolver {
     pub base_path: Option<PathBuf>,
     pub loaded_csts: Arc<RwLock<FxHashMap<String, (SyntaxNode, String)>>>,
     pub loaded_csts_by_path: Arc<RwLock<FxHashMap<PathBuf, (SyntaxNode, String)>>>,
+    pub loaded_module_paths: Arc<RwLock<FxHashMap<String, PathBuf>>>,
     pub def_ids: Arc<RwLock<FxHashMap<Span, DefId>>>,
     pub next_def_id: Arc<AtomicU32>,
     pub next_source_id: Arc<AtomicU32>,
@@ -130,6 +131,7 @@ impl Resolver {
             base_path,
             loaded_csts: Arc::new(RwLock::new(FxHashMap::default())),
             loaded_csts_by_path: Arc::new(RwLock::new(FxHashMap::default())),
+            loaded_module_paths: Arc::new(RwLock::new(FxHashMap::default())),
             def_ids: Arc::new(RwLock::new(FxHashMap::default())),
             next_def_id: Arc::new(AtomicU32::new(1)),
             next_source_id: Arc::new(AtomicU32::new(0)),
@@ -151,6 +153,7 @@ impl Resolver {
             }),
             loaded_csts: self.loaded_csts.clone(),
             loaded_csts_by_path: self.loaded_csts_by_path.clone(),
+            loaded_module_paths: self.loaded_module_paths.clone(),
             def_ids: Arc::clone(&self.def_ids),
             next_def_id: Arc::clone(&self.next_def_id),
             next_source_id: Arc::clone(&self.next_source_id),
@@ -238,6 +241,7 @@ impl Resolver {
 
         lock_write(&self.loaded_csts_by_path)
             .insert(canonical.clone(), (cst.clone(), source.clone()));
+        lock_write(&self.loaded_module_paths).insert(name.to_string(), canonical.clone());
         lock_write(&self.loaded_csts).insert(name.to_string(), (cst, source));
         lock_write(&self.loaded_modules).insert(canonical, new_mod_scope.clone());
 
