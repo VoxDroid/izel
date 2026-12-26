@@ -331,7 +331,9 @@ impl MirLowerer {
                 izel_parser::ast::Literal::Int(_) => Type::Prim(PrimType::I32),
                 izel_parser::ast::Literal::Float(_) => Type::Prim(PrimType::F64),
                 izel_parser::ast::Literal::Bool(_) => Type::Prim(PrimType::Bool),
-                izel_parser::ast::Literal::Str(_) => Type::Prim(PrimType::Str),
+                izel_parser::ast::Literal::Str(_) | izel_parser::ast::Literal::ByteStr(_) => {
+                    Type::Prim(PrimType::Str)
+                }
                 izel_parser::ast::Literal::Nil => Type::Prim(PrimType::Void),
             },
             HirExpr::Ident(_, def_id, ty, _) => {
@@ -397,6 +399,7 @@ impl MirLowerer {
                     izel_parser::ast::Literal::Float(v) => Constant::Float(*v),
                     izel_parser::ast::Literal::Bool(v) => Constant::Bool(*v),
                     izel_parser::ast::Literal::Str(s) => Constant::Str(s.clone()),
+                    izel_parser::ast::Literal::ByteStr(b) => Constant::Bytes(b.clone()),
                     izel_parser::ast::Literal::Nil => Constant::Bool(false),
                 };
                 Rvalue::Use(Operand::Constant(constant))
@@ -1251,7 +1254,7 @@ impl MirLowerer {
                 Constant::Int(_) => Type::Prim(PrimType::I32),
                 Constant::Float(_) => Type::Prim(PrimType::F64),
                 Constant::Bool(_) => Type::Prim(PrimType::Bool),
-                Constant::Str(_) => Type::Prim(PrimType::Str),
+                Constant::Str(_) | Constant::Bytes(_) => Type::Prim(PrimType::Str),
             },
         }
     }
@@ -3146,5 +3149,21 @@ mod tests {
             .locals
             .iter()
             .any(|l| l.ty == Type::Prim(PrimType::F64)));
+    }
+
+    #[test]
+    fn test_v0840_lower_bytestr_to_constant_bytes() {
+        let mut lowerer = MirLowerer::new();
+        let hir = HirExpr::Literal(izel_parser::ast::Literal::ByteStr(vec![0x80, 0xff]));
+        assert_eq!(lowerer.infer_expr_type(&hir), Type::Prim(PrimType::Str));
+        let rv = lowerer.lower_expr(&hir);
+        assert!(matches!(
+            rv,
+            Rvalue::Use(Operand::Constant(Constant::Bytes(ref b))) if b == &[0x80, 0xff]
+        ));
+        assert_eq!(
+            lowerer.operand_type(&Operand::Constant(Constant::Bytes(vec![0xff]))),
+            Type::Prim(PrimType::Str)
+        );
     }
 }

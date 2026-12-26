@@ -518,3 +518,19 @@ fn test_v0600_cast_alpha_eq() {
     assert!(!c1.alpha_eq(&c3));
     assert!(!c1.alpha_eq(&c4));
 }
+
+#[test]
+fn test_v0840_rlib_bytestr_literal_eq_and_hash() {
+    use izel_parser::ast::Literal;
+    use std::collections::hash_map::DefaultHasher;
+    use std::hash::{Hash, Hasher};
+
+    let a = Literal::ByteStr(vec![0x80, 0xff]);
+    let b = Literal::ByteStr(vec![0x80, 0xff]);
+    assert_eq!(a, b);
+    let mut h1 = DefaultHasher::new();
+    let mut h2 = DefaultHasher::new();
+    a.hash(&mut h1);
+    b.hash(&mut h2);
+    assert_eq!(h1.finish(), h2.finish());
+}

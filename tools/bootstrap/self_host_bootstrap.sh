@@ -104,6 +104,25 @@ if [[ ! -x "${STAGE1_BIN}" ]]; then
     exit 1
 fi
 
+BOOTSTRAP_STAGE_TIMEOUT="${BOOTSTRAP_STAGE_TIMEOUT:-180}"
+
+run_stage() {
+    local label="$1"
+    local log_file="$2"
+    shift 2
+    local status=0
+    if command -v timeout >/dev/null 2>&1; then
+        timeout "${BOOTSTRAP_STAGE_TIMEOUT}" "$@" > "${log_file}" 2>&1 || status=$?
+    else
+        "$@" > "${log_file}" 2>&1 || status=$?
+    fi
+    if [[ "${status}" -ne 0 ]]; then
+        echo "error: ${label} failed (exit ${status}); last 20 lines of ${log_file}:" >&2
+        tail -n 20 "${log_file}" >&2 || true
+        return "${status}"
+    fi
+}
+
 normalize_ws() {
     tr -d '\r' < "$1" | sed -E 's/[[:blank:]]+/ /g; s/^ //; s/ $//'
 }
@@ -111,7 +130,7 @@ normalize_ws() {
 echo "[bootstrap] running stage1 JIT smoke check"
 (
     cd "${ROOT_DIR}"
-    "${STAGE1_BIN}" sample_applications/001_sieve_of_eratosthenes.iz --run > "${STAGE_DIR}/stage1-smoke.log"
+    run_stage "stage1 sieve smoke" "${STAGE_DIR}/stage1-smoke.log" "${STAGE1_BIN}" sample_applications/001_sieve_of_eratosthenes.iz --run
     STAGE1_SMOKE_OUT="$(normalize_ws "${STAGE_DIR}/stage1-smoke.log")"
     EXPECTED_SMOKE=$'001: Sieve of Eratosthenes (limit = 10000)\nprimes found: 1229\ntwin prime pairs: 205\nlargest prime gap: 36\nlargest prime <= 10000: 9973'
     if [[ "${STAGE1_SMOKE_OUT}" != "${EXPECTED_SMOKE}" ]]; then
@@ -123,10 +142,10 @@ echo "[bootstrap] running stage1 JIT smoke check"
 echo "[bootstrap] compiling compiler/izelc.iz to standalone native AOT stage2 binary"
 (
     cd "${ROOT_DIR}"
-    "${STAGE1_BIN}" compiler/izelc.iz -O 3 -o "${STAGE_DIR}/izelc_stage2" > "${STAGE_DIR}/stage1-compile.log" 2>&1
-    "${STAGE_DIR}/izelc_stage2" > "${STAGE_DIR}/stage2-run.log"
+    run_stage "stage1->stage2 compile" "${STAGE_DIR}/stage1-compile.log" "${STAGE1_BIN}" compiler/izelc.iz -O 3 -o "${STAGE_DIR}/izelc_stage2"
+    run_stage "stage2 self-test run" "${STAGE_DIR}/stage2-run.log" "${STAGE_DIR}/izelc_stage2"
     "${CLANG_BIN}" -O3 "${STAGE_DIR}/stage2_emitted.ll" -o "${STAGE_DIR}/stage2_program"
-    "${STAGE_DIR}/stage2_program" > "${STAGE_DIR}/stage2-program.log"
+    run_stage "stage2 program run" "${STAGE_DIR}/stage2-program.log" "${STAGE_DIR}/stage2_program"
     STAGE2_PROG_OUT="$(normalize_ws "${STAGE_DIR}/stage2-program.log")"
     echo "[bootstrap] stage2 emitted LLVM IR -> native executable output: ${STAGE2_PROG_OUT}"
     if [[ "${STAGE2_PROG_OUT}" != "42" ]]; then
@@ -151,9 +170,9 @@ forge main() -> int {
     give 0
 }
 IZEL_LOOP_EOF
-    "${STAGE_DIR}/izelc_stage2" "${STAGE_DIR}/stage2_loop_test.iz" "${STAGE_DIR}/stage2_loop_test.ll" > "${STAGE_DIR}/stage2-loop-compile.log"
+    run_stage "stage2 loop compile" "${STAGE_DIR}/stage2-loop-compile.log" "${STAGE_DIR}/izelc_stage2" "${STAGE_DIR}/stage2_loop_test.iz" "${STAGE_DIR}/stage2_loop_test.ll"
     "${CLANG_BIN}" -O3 "${STAGE_DIR}/stage2_loop_test.ll" -o "${STAGE_DIR}/stage2_loop_bin"
-    "${STAGE_DIR}/stage2_loop_bin" > "${STAGE_DIR}/stage2-loop-run.log"
+    run_stage "stage2 loop run" "${STAGE_DIR}/stage2-loop-run.log" "${STAGE_DIR}/stage2_loop_bin"
     LOOP_OUT="$(normalize_ws "${STAGE_DIR}/stage2-loop-run.log")"
     echo "[bootstrap] stage2 loop/branch native output: ${LOOP_OUT}"
     if [[ "${LOOP_OUT}" != $'5050\n2550' ]]; then
@@ -185,9 +204,9 @@ forge main() -> int {
     give 0
 }
 IZEL_REC_EOF
-    "${STAGE_DIR}/izelc_stage2" "${STAGE_DIR}/stage2_rec_test.iz" "${STAGE_DIR}/stage2_rec_test.ll" > "${STAGE_DIR}/stage2-rec-compile.log"
+    run_stage "stage2 rec compile" "${STAGE_DIR}/stage2-rec-compile.log" "${STAGE_DIR}/izelc_stage2" "${STAGE_DIR}/stage2_rec_test.iz" "${STAGE_DIR}/stage2_rec_test.ll"
     "${CLANG_BIN}" -O3 "${STAGE_DIR}/stage2_rec_test.ll" -o "${STAGE_DIR}/stage2_rec_bin"
-    "${STAGE_DIR}/stage2_rec_bin" > "${STAGE_DIR}/stage2-rec-run.log"
+    run_stage "stage2 rec run" "${STAGE_DIR}/stage2-rec-run.log" "${STAGE_DIR}/stage2_rec_bin"
     REC_OUT="$(normalize_ws "${STAGE_DIR}/stage2-rec-run.log")"
     echo "[bootstrap] stage2 multi-func recursion output: ${REC_OUT}"
     if [[ "${REC_OUT}" != $'832040\n21\n42' ]]; then
@@ -199,10 +218,10 @@ IZEL_REC_EOF
 echo "[bootstrap] stage2 -> stage3 -> stage4 -> stage5 fixed-point self-hosting verification"
 (
     cd "${ROOT_DIR}"
-    "${STAGE_DIR}/izelc_stage2" compiler/izelc.iz "${STAGE_DIR}/stage3.ll" "${STAGE_DIR}/izelc_stage3" > "${STAGE_DIR}/stage2-to-stage3.log"
-    "${STAGE_DIR}/izelc_stage3" compiler/izelc.iz "${STAGE_DIR}/stage4.ll" "${STAGE_DIR}/izelc_stage4" > "${STAGE_DIR}/stage3-to-stage4.log"
+    run_stage "stage2->stage3 compile" "${STAGE_DIR}/stage2-to-stage3.log" "${STAGE_DIR}/izelc_stage2" compiler/izelc.iz "${STAGE_DIR}/stage3.ll" "${STAGE_DIR}/izelc_stage3"
+    run_stage "stage3->stage4 compile" "${STAGE_DIR}/stage3-to-stage4.log" "${STAGE_DIR}/izelc_stage3" compiler/izelc.iz "${STAGE_DIR}/stage4.ll" "${STAGE_DIR}/izelc_stage4"
     cmp "${STAGE_DIR}/stage3.ll" "${STAGE_DIR}/stage4.ll"
-    "${STAGE_DIR}/izelc_stage4" compiler/izelc.iz "${STAGE_DIR}/stage5.ll" "${STAGE_DIR}/izelc_stage5" > "${STAGE_DIR}/stage4-to-stage5.log"
+    run_stage "stage4->stage5 compile" "${STAGE_DIR}/stage4-to-stage5.log" "${STAGE_DIR}/izelc_stage4" compiler/izelc.iz "${STAGE_DIR}/stage5.ll" "${STAGE_DIR}/izelc_stage5"
     cmp "${STAGE_DIR}/stage4.ll" "${STAGE_DIR}/stage5.ll"
     sha256_file "${STAGE_DIR}/stage3.ll" "${STAGE_DIR}/stage4.ll" "${STAGE_DIR}/stage5.ll" | tee "${STAGE_DIR}/stage3-stage5-fixed-point.sha256"
     echo "[bootstrap] Stage-3 == Stage-4 == Stage-5 bit-for-bit fixed-point verified!"

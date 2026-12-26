@@ -1204,7 +1204,7 @@ draw mod_other
     assert!(!tc.trait_impls.contains_key("PlainWeave"));
     assert_eq!(tc.trait_impls.get("LocalWeave").unwrap().len(), 1);
     assert_eq!(tc.trait_impls.get("DrawnOnlyWeave").unwrap().len(), 1);
-    let slice_methods = tc.method_env.get("slice").unwrap();
+    let slice_methods = tc.method_env.get("[i64]").unwrap();
     assert!(slice_methods.contains_key("local_slice_m"));
     assert!(!slice_methods.contains_key("drawn_slice_m"));
 }

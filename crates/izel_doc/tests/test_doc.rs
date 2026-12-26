@@ -670,3 +670,80 @@ fn test_v0820_rlib_doc_renders_impl_blocks() {
     let md_weave = gen_weave.generate(&weave_file);
     assert!(md_weave.contains("## Impl: Display for Counter"));
 }
+
+#[test]
+fn test_v0840_rlib_doc_static_bridge_and_bytestr() {
+    use izel_doc::DocGenerator;
+    use izel_parser::ast;
+    use izel_span::Span;
+
+    let sp = Span::dummy();
+    let module = ast::Module {
+        items: vec![
+            ast::Item::Static(ast::Static {
+                name: "LIMIT".to_string(),
+                visibility: ast::Visibility::Open,
+                ty: ast::Type::Prim("i64".to_string()),
+                value: Some(ast::Expr::Literal(ast::Literal::ByteStr(b"ok".to_vec()))),
+                is_mut: false,
+                attributes: vec![ast::Attribute {
+                    name: "doc".to_string(),
+                    args: vec![ast::Expr::Literal(ast::Literal::Str(
+                        "Max limit".to_string(),
+                    ))],
+                    span: sp,
+                }],
+                span: sp,
+            }),
+            ast::Item::Static(ast::Static {
+                name: "COUNTER".to_string(),
+                visibility: ast::Visibility::Open,
+                ty: ast::Type::Path(
+                    vec!["Tag".to_string()],
+                    vec![ast::GenericArg::Expr(ast::Expr::Literal(
+                        ast::Literal::ByteStr(b"hi".to_vec()),
+                    ))],
+                ),
+                value: None,
+                is_mut: true,
+                attributes: vec![],
+                span: sp,
+            }),
+            ast::Item::Bridge(ast::Bridge {
+                abi: Some("C".to_string()),
+                items: vec![ast::Item::Forge(ast::Forge {
+                    name: "puts".to_string(),
+                    name_span: sp,
+                    visibility: ast::Visibility::Open,
+                    is_flow: false,
+                    generic_params: vec![],
+                    params: vec![],
+                    ret_type: ast::Type::Prim("i32".to_string()),
+                    effects: vec![],
+                    requires: vec![],
+                    ensures: vec![],
+                    body: None,
+                    attributes: vec![],
+                    span: sp,
+                })],
+                attributes: vec![],
+                span: sp,
+            }),
+            ast::Item::Bridge(ast::Bridge {
+                abi: None,
+                items: vec![],
+                attributes: vec![],
+                span: sp,
+            }),
+        ],
+    };
+    let mut gen = DocGenerator::new();
+    let md = gen.generate(&module);
+    assert!(md.contains("## Static: LIMIT: i64"));
+    assert!(md.contains("## Static: ~COUNTER: Tag<b\"hi\">"));
+    assert!(md.contains("## Bridge (C)"));
+    assert!(md.contains(
+        "## Bridge
+"
+    ));
+}

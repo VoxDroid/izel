@@ -2496,6 +2496,15 @@ impl<'ctx, 'a> MirCodegen<'ctx, 'a> {
                         .expect("LLVM IR builder");
                     global.as_pointer_value().into()
                 }
+                Constant::Bytes(bytes) => {
+                    let const_arr = self.context.const_string(bytes, true);
+                    let global =
+                        self.module
+                            .add_global(const_arr.get_type(), None, "byte_str_const");
+                    global.set_constant(true);
+                    global.set_initializer(&const_arr);
+                    global.as_pointer_value().into()
+                }
             },
         }
     }
@@ -16742,5 +16751,20 @@ mod tests {
         assert!(ir.contains("i8 -1, label %bb1"), "IR:\n{ir}");
         assert!(ir.contains("i8 127, label %bb2"), "IR:\n{ir}");
         assert!(!ir.contains("i8 -128,"), "IR:\n{ir}");
+    }
+
+    #[test]
+    fn test_v0840_codegen_constant_bytes_preserves_raw_high_bytes() {
+        let context = Context::create();
+        let cg = Codegen::new(&context, "v0840_bytes", "");
+        let fn_type = context.void_type().fn_type(&[], false);
+        let func = cg.module.add_function("f", fn_type, None);
+        let bb = context.append_basic_block(func, "entry");
+        cg.builder.position_at_end(bb);
+        let body = MirBody::new();
+        let mut mir_cg = MirCodegen::new(&context, &cg.module, &cg.builder);
+        let _val = mir_cg.gen_operand(&Operand::Constant(Constant::Bytes(vec![0x80, 0xff])), &body);
+        let ir = cg.module.print_to_string().to_string();
+        assert!(ir.contains(r#"c"\80\FF\00""#), "IR:\n{ir}");
     }
 }

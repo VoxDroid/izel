@@ -4,6 +4,19 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
+## [0.84.0] - 2026-12-26
+
+### Fixed
+- **Raw byte-string representation (`izel_parser`, `izel_ast_lower`, `izel_mir`, `izel_codegen`)**: Added `ast::Literal::ByteStr(Vec<u8>)` and `izel_mir::Constant::Bytes(Vec<u8>)` so `\x80`–`\xFF` escapes in `b"..."` literals preserve exact single raw bytes through AST, MIR, and LLVM IR instead of UTF-8-encoding them as 2-byte characters.
+- **Slice/pointer method keys & `draw` `trait_impls` merge (`izel_typeck`)**: Disambiguated `method_target_name` for `Type::Slice(inner)` (`[T]`) and `Type::Pointer(inner, is_mut, _)` (`*T` / `*~T`) with auto-deref fallback in `method_lookup_targets`, and merged non-colliding drawn `trait_impls` instead of dropping valid `impl LocalWeave for DrawnShape` entries.
+- **Width-invariant MIR `Eq`/`Ne` folding (`izel_mir`)**: Guarded `ConstFold` `BinOp::Eq`/`Ne` on `Constant::Int` to `0..=127` so out-of-range constants are never mis-folded across narrow integer widths (e.g., `256 == 0` or `-1 == 255` as `u8`).
+- **DocGen `Static` & `Bridge` rendering (`izel_doc`)**: Rendered `ast::Item::Static` (with `~` mutability marker) and `ast::Item::Bridge` (with optional ABI and nested FFI `forge` items) in `DocGenerator::generate_item`.
+- **HTTP raw-request short-write guard (`std/http.iz`)**: Routed `http_raw_request` through `http_write_step` so zero-byte or partial TCP writes fail instead of waiting on a truncated request.
+- **Borrow-check source-mapped diagnostics (`izel_driver`)**: Emitted human-mode borrow-check errors through `build_diagnostic_source_map` and `izel_diagnostics::emit` (with error codes, file paths, and spans), and hardened `build_diagnostic_source_map` against `id == 0` underflow, duplicate IDs, and poisoned-lock unwraps.
+- **Playground clipboard fallback (`tools/playground/main.js`)**: Fell back to `document.execCommand("copy")` when `navigator.clipboard.writeText` rejects instead of returning early with `"Copy failed"`.
+- **Bootstrap & CI per-stage timeouts (`tools/bootstrap/self_host_bootstrap.sh`, `.github/workflows/ci.yml`)**: Wrapped Stage-1 through Stage-5 bootstrap compilations with configurable `timeout` guards and failure log tails.
+- **Release packaging checksum automation (`packaging/update_checksums.py`, `.github/workflows/release.yml`)**: Added `packaging/update_checksums.py` and wired `publish-release` to attach checksum-populated Homebrew (`izel.rb`), Winget (`VoxDroid.Izel.yaml`), and Scoop (`izel.json`) manifests alongside `SHA256SUMS.txt`.
+
 ## [0.83.0] - 2026-12-26
 
 ### Fixed

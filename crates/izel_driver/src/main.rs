@@ -534,7 +534,7 @@ fn main() -> Result<()> {
 
     if !typeck.diagnostics.is_empty() {
         let json_mode = session.options.error_format.as_deref() == Some("json");
-        let loaded_sources = resolver.loaded_sources_by_id.read().unwrap().clone();
+        let loaded_sources = read_loaded_sources(&resolver.loaded_sources_by_id);
         let source_map = build_diagnostic_source_map(input_path, &source, &loaded_sources);
         for diag in &typeck.diagnostics {
             if json_mode {
@@ -632,6 +632,9 @@ fn main() -> Result<()> {
 
     let run_mir_opt = session.options.opt != "0";
     let borrow_json_mode = session.options.error_format.as_deref() == Some("json");
+    let borrow_loaded_sources = read_loaded_sources(&resolver.loaded_sources_by_id);
+    let borrow_source_map =
+        build_diagnostic_source_map(input_path, &source, &borrow_loaded_sources);
 
     fn collect_mir(
         items: &[izel_hir::HirItem],
@@ -640,6 +643,7 @@ fn main() -> Result<()> {
         mir_bodies: &mut std::collections::HashMap<izel_resolve::DefId, izel_mir::MirBody>,
         run_mir_opt: bool,
         json_mode: bool,
+        source_map: &izel_span::SourceMap,
     ) -> bool {
         let mut has_errors = false;
         for item in items {
@@ -649,9 +653,9 @@ fn main() -> Result<()> {
                     if let Err(errors) = borrow_checker.check(&mir) {
                         has_errors = true;
                         for err in errors {
+                            let code = izel_diagnostics::infer_error_code(&err);
+                            let msg = format!("Borrow Check Error in '{}': {}", f.name, err);
                             if json_mode {
-                                let code = izel_diagnostics::infer_error_code(&err);
-                                let msg = format!("Borrow Check Error in '{}': {}", f.name, err);
                                 eprintln!(
                                     "{{\"severity\":\"error\",\"code\":\"{}\",\"message\":\"{}\",\"span\":{{\"start\":{},\"end\":{}}}}}",
                                     code,
@@ -660,7 +664,14 @@ fn main() -> Result<()> {
                                     f.name_span.hi.0
                                 );
                             } else {
-                                eprintln!("Borrow Check Error in '{}': {}", f.name, err);
+                                let diag = izel_diagnostics::Diagnostic::error()
+                                    .with_code(code)
+                                    .with_message(msg)
+                                    .with_labels(vec![izel_diagnostics::primary_label(
+                                        f.name_span,
+                                        err,
+                                    )]);
+                                izel_diagnostics::emit(source_map, &diag);
                             }
                         }
                     }
@@ -679,6 +690,7 @@ fn main() -> Result<()> {
                         mir_bodies,
                         run_mir_opt,
                         json_mode,
+                        source_map,
                     );
                 }
                 _ => {}
@@ -694,6 +706,7 @@ fn main() -> Result<()> {
         &mut mir_bodies,
         run_mir_opt,
         borrow_json_mode,
+        &borrow_source_map,
     );
 
     if has_borrow_errors {
@@ -1113,6 +1126,13 @@ fn non_empty_utf8_path(p: &std::path::Path) -> Option<&str> {
     }
 }
 
+fn read_loaded_sources<T: Clone>(lock: &std::sync::RwLock<T>) -> T {
+    match lock.read() {
+        Ok(guard) => guard.clone(),
+        Err(poisoned) => poisoned.into_inner().clone(),
+    }
+}
+
 fn build_diagnostic_source_map(
     input_path: &std::path::Path,
     source: &str,
@@ -1123,6 +1143,9 @@ fn build_diagnostic_source_map(
     let mut sorted = loaded_sources.to_vec();
     sorted.sort_by_key(|(id, _, _)| *id);
     for (id, path, src) in sorted {
+        if id == 0 || source_map.get_file(izel_span::SourceId(id)).is_some() {
+            continue;
+        }
         while source_map.get_file(izel_span::SourceId(id - 1)).is_none() {
             source_map.add(String::new(), String::new());
         }
@@ -1553,5 +1576,48 @@ mod tests {
             sm_gap.get_file(izel_span::SourceId(2)).unwrap().name,
             "c.iz"
         );
+    }
+
+    #[test]
+    fn test_v0840_read_loaded_sources_recovers_from_poisoned_lock() {
+        let lock = std::sync::Arc::new(std::sync::RwLock::new(vec![(
+            1u32,
+            std::path::PathBuf::from("a.iz"),
+            "forge main() {}".to_string(),
+        )]));
+        assert_eq!(super::read_loaded_sources(&lock).len(), 1);
+        let lock_clone = std::sync::Arc::clone(&lock);
+        let _ = std::thread::spawn(move || {
+            let _guard = lock_clone.write().unwrap();
+            panic!("intentional poison");
+        })
+        .join();
+        let recovered = super::read_loaded_sources(&lock);
+        assert_eq!(recovered.len(), 1);
+        assert_eq!(recovered[0].1, std::path::PathBuf::from("a.iz"));
+    }
+
+    #[test]
+    fn test_v0840_build_diagnostic_source_map_skips_zero_and_duplicates() {
+        let sm = super::build_diagnostic_source_map(
+            std::path::Path::new("root.iz"),
+            "forge main() {}",
+            &[
+                (
+                    0,
+                    std::path::PathBuf::from("dup_root.iz"),
+                    "bad".to_string(),
+                ),
+                (
+                    1,
+                    std::path::PathBuf::from("a.iz"),
+                    "forge a() {}".to_string(),
+                ),
+                (1, std::path::PathBuf::from("dup_a.iz"), "dup".to_string()),
+            ],
+        );
+        assert_eq!(sm.get_file(izel_span::SourceId(0)).unwrap().name, "root.iz");
+        assert_eq!(sm.get_file(izel_span::SourceId(1)).unwrap().name, "a.iz");
+        assert!(sm.get_file(izel_span::SourceId(2)).is_none());
     }
 }

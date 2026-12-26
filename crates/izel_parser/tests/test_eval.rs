@@ -496,3 +496,14 @@ fn eval_assign_statement_paths() {
     });
     assert_eq!(eval_expr(&non_ident, &ctx), ConstValue::Unknown);
 }
+
+#[test]
+fn test_v0840_rlib_eval_bytestr() {
+    use izel_parser::ast::{Expr, Literal};
+    use izel_parser::eval::{eval_expr, ConstValue};
+    use std::collections::HashMap;
+
+    let ctx = HashMap::new();
+    let expr = Expr::Literal(Literal::ByteStr(b"ok".to_vec()));
+    assert_eq!(eval_expr(&expr, &ctx), ConstValue::String("ok".to_string()));
+}

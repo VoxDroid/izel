@@ -310,3 +310,97 @@ forge ov(x: str) -> str { give x }
     tc3.check_project(&solo_main, mods2);
     assert!(!tc3.overload_env.contains_key("ov"));
 }
+
+#[test]
+fn test_v0840_rlib_mut_ptr_impl_weave_merge_and_alloc_method() {
+    use izel_parser::ast;
+    use izel_span::Span;
+    use izel_typeck::TypeChecker;
+    use std::collections::HashMap;
+
+    let src = r#"
+shape Boxed { v: i64 }
+impl *~Boxed {
+    forge alloc(self: *~Boxed, n: i64) -> i64 { n }
+}
+forge use_ptr(p: *~Boxed) -> i64 {
+    p.alloc(42)
+}
+"#;
+    let tokens = lex_all(src);
+    let mut parser = Parser::new(tokens, src.to_string());
+    let cst = parser.parse_source_file();
+    let lowerer = Lowerer::new(src);
+    let module = lowerer.lower_module(&cst);
+    let mut tc = TypeChecker::new();
+    tc.check_project(&module, HashMap::new());
+    assert!(tc.diagnostics.is_empty(), "diags: {:?}", tc.diagnostics);
+
+    let sp = Span::dummy();
+    let main_mod = ast::Module {
+        items: vec![
+            ast::Item::Weave(ast::Weave {
+                name: "SharedW".to_string(),
+                visibility: ast::Visibility::Open,
+                parents: vec![],
+                associated_types: vec![],
+                methods: vec![],
+                attributes: vec![],
+                span: sp,
+            }),
+            ast::Item::Shape(ast::Shape {
+                name: "LocalS".to_string(),
+                visibility: ast::Visibility::Open,
+                generic_params: vec![],
+                fields: vec![],
+                invariants: vec![],
+                attributes: vec![],
+                span: sp,
+            }),
+            ast::Item::Impl(ast::Impl {
+                weave: Some(ast::Type::Path(vec!["SharedW".to_string()], vec![])),
+                target: ast::Type::Path(vec!["LocalS".to_string()], vec![]),
+                items: vec![],
+                attributes: vec![],
+                span: sp,
+            }),
+            ast::Item::Draw(ast::Draw {
+                path: vec!["sub".to_string()],
+                is_wildcard: false,
+                span: sp,
+            }),
+        ],
+    };
+    let sub_mod = ast::Module {
+        items: vec![
+            ast::Item::Shape(ast::Shape {
+                name: "DrawnS".to_string(),
+                visibility: ast::Visibility::Open,
+                generic_params: vec![],
+                fields: vec![],
+                invariants: vec![],
+                attributes: vec![],
+                span: sp,
+            }),
+            ast::Item::Impl(ast::Impl {
+                weave: Some(ast::Type::Path(vec!["SharedW".to_string()], vec![])),
+                target: ast::Type::Path(vec!["DrawnS".to_string()], vec![]),
+                items: vec![],
+                attributes: vec![],
+                span: sp,
+            }),
+            ast::Item::Impl(ast::Impl {
+                weave: Some(ast::Type::Path(vec!["SharedW".to_string()], vec![])),
+                target: ast::Type::Path(vec!["LocalS".to_string()], vec![]),
+                items: vec![],
+                attributes: vec![],
+                span: sp,
+            }),
+        ],
+    };
+    let mut mods = HashMap::new();
+    mods.insert("sub".to_string(), sub_mod);
+    let mut tc2 = TypeChecker::new();
+    tc2.check_project(&main_mod, mods);
+    assert_eq!(tc2.trait_impls.get("SharedW").unwrap().len(), 2);
+}

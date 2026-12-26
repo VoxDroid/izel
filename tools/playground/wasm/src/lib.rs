@@ -1770,6 +1770,7 @@ fn eval_literal(lit: &Literal) -> Value {
         Literal::Float(f) => Value::Float(*f),
         Literal::Str(s) => Value::Str(unescape_str(s)),
         Literal::Bool(b) => Value::Bool(*b),
+        Literal::ByteStr(b) => Value::Str(String::from_utf8_lossy(b).into_owned()),
         Literal::Nil => Value::Nil,
     }
 }

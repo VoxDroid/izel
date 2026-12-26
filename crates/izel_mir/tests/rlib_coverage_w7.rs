@@ -548,3 +548,69 @@ fn v0500_rlib_licm_outer_uses_phi_assert_and_other() {
     Licm::run(&mut body);
     assert!(body.blocks[pre].instructions.is_empty());
 }
+
+#[test]
+fn test_v0840_rlib_phi_same_exact_const_bytes() {
+    use izel_mir::optim::ConstFold;
+    use izel_mir::{
+        BasicBlock, Constant, ControlFlow, Instruction, Local, LocalData, MirBody, Operand, Rvalue,
+        Terminator,
+    };
+    use izel_typeck::type_system::{PrimType, Type};
+
+    let mut body = MirBody::new();
+    body.arg_count = 1;
+    body.locals.push(LocalData {
+        name: "cond".into(),
+        ty: Type::Prim(PrimType::Bool),
+    });
+    for name in ["c1", "c2", "out"] {
+        body.locals.push(LocalData {
+            name: name.into(),
+            ty: Type::Prim(PrimType::Str),
+        });
+    }
+    let b0 = body.entry;
+    let b1 = body.blocks.add_node(BasicBlock {
+        instructions: vec![Instruction::Assign(
+            Local(1),
+            Rvalue::Use(Operand::Constant(Constant::Bytes(vec![0x80, 0xff]))),
+        )],
+        terminator: None,
+    });
+    let b2 = body.blocks.add_node(BasicBlock {
+        instructions: vec![Instruction::Assign(
+            Local(2),
+            Rvalue::Use(Operand::Constant(Constant::Bytes(vec![0x80, 0xff]))),
+        )],
+        terminator: None,
+    });
+    let b3 = body.blocks.add_node(BasicBlock {
+        instructions: vec![Instruction::Phi(
+            Local(3),
+            vec![(b1, Local(1)), (b2, Local(2))],
+        )],
+        terminator: Some(Terminator::Return(Some(Operand::Copy(Local(3))))),
+    });
+    body.blocks[b0].terminator = Some(Terminator::SwitchInt(
+        Operand::Copy(Local(0)),
+        vec![(1, b1)],
+        b2,
+    ));
+    body.blocks[b1].terminator = Some(Terminator::Goto(b3));
+    body.blocks[b2].terminator = Some(Terminator::Goto(b3));
+    body.blocks.add_edge(b0, b1, ControlFlow::Conditional(true));
+    body.blocks
+        .add_edge(b0, b2, ControlFlow::Conditional(false));
+    body.blocks.add_edge(b1, b3, ControlFlow::Unconditional);
+    body.blocks.add_edge(b2, b3, ControlFlow::Unconditional);
+
+    ConstFold::run(&mut body);
+    assert!(matches!(
+        body.blocks[b3].instructions.first(),
+        Some(Instruction::Assign(
+            l,
+            Rvalue::Use(Operand::Constant(Constant::Bytes(b)))
+        )) if *l == Local(3) && b.as_slice() == [0x80, 0xff]
+    ));
+}

@@ -247,10 +247,22 @@ jobs:
           set -euo pipefail
           WORK="$(mktemp -d)"
           trap 'rm -rf "${WORK}"' EXIT
-          ./target/release/izelc compiler/izelc.iz --emit bin -o "${WORK}/izelc_stage2"
-          "${WORK}/izelc_stage2" compiler/izelc.iz "${WORK}/stage3.ll" "${WORK}/izelc_stage3"
-          "${WORK}/izelc_stage3" compiler/izelc.iz "${WORK}/stage4.ll" "${WORK}/izelc_stage4"
-          "${WORK}/izelc_stage4" compiler/izelc.iz "${WORK}/stage5.ll" "${WORK}/izelc_stage5"
+          run_stage() {
+            local label="$1"
+            local log_file="$2"
+            shift 2
+            local status=0
+            timeout 180 "$@" > "${log_file}" 2>&1 || status=$?
+            if [[ "${status}" -ne 0 ]]; then
+              echo "error: ${label} failed (exit ${status}); last 30 lines of ${log_file}:" >&2
+              tail -n 30 "${log_file}" >&2 || true
+              return "${status}"
+            fi
+          }
+          run_stage "stage1->stage2" "${WORK}/stage1-to-stage2.log" ./target/release/izelc compiler/izelc.iz --emit bin -o "${WORK}/izelc_stage2"
+          run_stage "stage2->stage3" "${WORK}/stage2-to-stage3.log" "${WORK}/izelc_stage2" compiler/izelc.iz "${WORK}/stage3.ll" "${WORK}/izelc_stage3"
+          run_stage "stage3->stage4" "${WORK}/stage3-to-stage4.log" "${WORK}/izelc_stage3" compiler/izelc.iz "${WORK}/stage4.ll" "${WORK}/izelc_stage4"
+          run_stage "stage4->stage5" "${WORK}/stage4-to-stage5.log" "${WORK}/izelc_stage4" compiler/izelc.iz "${WORK}/stage5.ll" "${WORK}/izelc_stage5"
           sha256sum "${WORK}/stage3.ll" "${WORK}/stage4.ll" "${WORK}/stage5.ll"
           cmp "${WORK}/stage3.ll" "${WORK}/stage4.ll"
           cmp "${WORK}/stage4.ll" "${WORK}/stage5.ll"

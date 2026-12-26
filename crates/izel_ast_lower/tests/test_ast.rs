@@ -343,7 +343,7 @@ forge f(c: i64) -> i64 {
     );
     assert_eq!(
         arms[2].pattern,
-        izel_parser::ast::Pattern::Literal(izel_parser::ast::Literal::Str("hi".to_string()))
+        izel_parser::ast::Pattern::Literal(izel_parser::ast::Literal::ByteStr(b"hi".to_vec()))
     );
 }
 
@@ -351,7 +351,7 @@ forge f(c: i64) -> i64 {
 fn test_v0830_rlib_lower_escaped_bytestr_patterns() {
     let src = r###"forge main() {
     branch x {
-        b"a\nb\rc\td\0e\\f\"g\'h\x41" => 1,
+        b"a\nb\rc\td\0e\\f\"g\'h\x41\x80\xff" => 1,
         br#"a\n\x41"# => 2,
         _ => 3
     }
@@ -367,14 +367,14 @@ fn test_v0830_rlib_lower_escaped_bytestr_patterns() {
     };
     assert_eq!(
         arms[0].pattern,
-        izel_parser::ast::Pattern::Literal(izel_parser::ast::Literal::Str(
-            "a\nb\rc\td\0e\\f\"g'hA".to_string()
+        izel_parser::ast::Pattern::Literal(izel_parser::ast::Literal::ByteStr(
+            b"a\nb\rc\td\0e\\f\"g'hA\x80\xff".to_vec()
         ))
     );
     assert_eq!(
         arms[1].pattern,
-        izel_parser::ast::Pattern::Literal(izel_parser::ast::Literal::Str(
-            r#"a\n\x41"#.to_string()
+        izel_parser::ast::Pattern::Literal(izel_parser::ast::Literal::ByteStr(
+            br#"a\n\x41"#.to_vec()
         ))
     );
 }
