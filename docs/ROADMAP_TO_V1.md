@@ -1,10 +1,10 @@
-# Izel Roadmap to `v0.80.0` & `v1.0.0`
+# Izel Roadmap to `v0.81.0` & `v1.0.0`
 
-**Current Milestone:** `v0.80.0` (Parser Literal Error Nodes, Alias Re-Draw & Non-Forge Isolation, Unified Signed SwitchInt Codegen, Scoped Nested Lint Effects, 64-bit HTTP Content-Length, Slash Git Ref Cache, Playground Hardening & CI Tests)
+**Current Milestone:** `v0.81.0` (Pattern Char/Byte Literals, Draw None-Restore & Scroll Errors, MIR Unsigned Cmp Guard, Member-Call Effect Lint, HTTP Status & 4 MiB Guard, Git Ref/Version Lock Checks, Playground 405/413/Host Fixes & SHA-Pinned CI)
 **Last Updated:** 2026-12-26
 **Repository:** [VoxDroid/izel](https://github.com/VoxDroid/izel)
 
-This document monitors and tracks Izel's progression from the `v0.21.0` baseline through `v0.80.0` and into `v1.0.0-rc1`, recording live verification metrics, shipped capabilities, and remaining acceptance criteria for each milestone.
+This document monitors and tracks Izel's progression from the `v0.21.0` baseline through `v0.81.0` and into `v1.0.0-rc1`, recording live verification metrics, shipped capabilities, and remaining acceptance criteria for each milestone.
 
 ---
 
@@ -71,7 +71,8 @@ This document monitors and tracks Izel's progression from the `v0.21.0` baseline
 | **`v0.77.0`** | 128-Bit `Constant::Int`/`SwitchInt` Codegen, Canonical-Path Draw Isolation, `http_send_response` Status Reset, SHA-256 PM Integrity & Budgeted Backtracking, Process-Group & Bounded Playground Server, Interpolated Escapes & Qualified Effect Lint, Bootstrap Log Tails & Roadmap CI Guard | **Shipped** | 100.00% F/B/L/R · 4/4 CI · 6/6 Release · PR #180 |
 | **`v0.78.0`** | Memoized PM Backtracking, Qualified Effect Lint & Path Weave Lowering, Canonical Draw Isolation, SwitchInt Width/ConstFold Guards, CRLF/Brace Lexer Guards, Playground Security & Release Hygiene | **Shipped** | 4/4 CI · 6/6 Release · PR #181 |
 | **`v0.79.0`** | Parser Literal Error Nodes, Alias Re-Draw & Non-Forge Isolation, Unified Signed SwitchInt Codegen, Scoped Nested Lint Effects, 64-bit HTTP Content-Length, Slash Git Ref Cache, Playground Hardening & CI Tests | **Shipped** | 100.00% F/B/L/R · 4/4 CI · 6/6 Release · PR #182 |
-| **`v0.80.0`** | 32-bit HTTP Content-Length Guard, Signed/Unsigned SwitchInt & ConstFold Parity, Playground 413 Flush & 429 Tests, Bridge/Pattern Unterminated Strings, Typeck Side-Table Draw Restore, Relative Qualified Effect Lint, Unified Git Ref Validation & Env-Based CI Auth | **In Release** | 100.00% F/B/L/R · 0 warnings |
+| **`v0.80.0`** | 32-bit HTTP Content-Length Guard, Signed/Unsigned SwitchInt & ConstFold Parity, Playground 413 Flush & 429 Tests, Bridge/Pattern Unterminated Strings, Typeck Side-Table Draw Restore, Relative Qualified Effect Lint, Unified Git Ref Validation & Env-Based CI Auth | **Shipped** | 100.00% F/B/L/R · 4/4 CI · 6/6 Release · PR #183 |
+| **`v0.81.0`** | Pattern Char/Byte Literals, Draw None-Restore & Scroll Errors, MIR Unsigned Cmp Guard, Member-Call Effect Lint, HTTP Status & 4 MiB Guard, Git Ref/Version Lock Checks, Playground 405/413/Host Fixes & SHA-Pinned CI | **In Release** | 100.00% F/B/L/R · 0 warnings |
 
 ---
 

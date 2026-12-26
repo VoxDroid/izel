@@ -52,7 +52,9 @@ function readRequestBody(req) {
       if (size > MAX_BODY_BYTES) {
         settled = true;
         req.pause();
-        reject(new Error("request body too large"));
+        const err = new Error("request body too large");
+        err.code = "PAYLOAD_TOO_LARGE";
+        reject(err);
         return;
       }
       chunks.push(chunk);
@@ -242,8 +244,9 @@ function isAllowedLocalHost(hostHeader) {
   if (!raw || /[/?#@\s]/.test(raw)) return false;
   try {
     const parsed = new URL(`http://${raw}`);
+    const lowerRaw = raw.toLowerCase();
     return (
-      parsed.host === raw.toLowerCase() &&
+      (parsed.host === lowerRaw || `${parsed.host}:80` === lowerRaw) &&
       parsed.pathname === "/" &&
       !parsed.search &&
       !parsed.hash &&
@@ -298,15 +301,22 @@ async function handleRuntimeRequest(req, res) {
   try {
     body = await readRequestBody(req);
   } catch (error) {
-    const payloadStr = JSON.stringify({ ok: false, error: String(error.message || error) });
-    res.writeHead(413, {
-      "Content-Type": "application/json; charset=utf-8",
-      "Content-Length": Buffer.byteLength(payloadStr),
-      "Cache-Control": "no-store",
-      Connection: "close",
-    });
-    res.on("finish", () => req.destroy());
-    res.end(payloadStr);
+    if (res.headersSent || res.writableEnded || res.destroyed) {
+      return;
+    }
+    if (error && error.code === "PAYLOAD_TOO_LARGE") {
+      const payloadStr = JSON.stringify({ ok: false, error: String(error.message || error) });
+      res.writeHead(413, {
+        "Content-Type": "application/json; charset=utf-8",
+        "Content-Length": Buffer.byteLength(payloadStr),
+        "Cache-Control": "no-store",
+        Connection: "close",
+      });
+      res.on("finish", () => req.destroy());
+      res.end(payloadStr);
+      return;
+    }
+    sendJson(res, 400, { ok: false, error: String(error.message || error) });
     return;
   }
 
@@ -421,8 +431,16 @@ const server = http.createServer(async (req, res) => {
     return;
   }
 
-  if (req.method === "POST" && url.pathname === "/api/run") {
-    await handleRuntimeRequest(req, res);
+  if (url.pathname === "/api/run") {
+    if (req.method === "POST") {
+      await handleRuntimeRequest(req, res);
+      return;
+    }
+    res.writeHead(405, {
+      "Content-Type": "text/plain; charset=utf-8",
+      Allow: "POST",
+    });
+    res.end("Method Not Allowed");
     return;
   }
 

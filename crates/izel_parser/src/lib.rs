@@ -471,7 +471,10 @@ impl Parser {
                 }
             }
             TokenKind::Str { terminated: false }
-            | TokenKind::InterpolatedStr { terminated: false } => {
+            | TokenKind::InterpolatedStr { terminated: false }
+            | TokenKind::Char { terminated: false }
+            | TokenKind::Byte { terminated: false }
+            | TokenKind::ByteStr { terminated: false } => {
                 let tok = self.bump();
                 children.push(SyntaxElement::Node(SyntaxNode::new(
                     NodeKind::Error,
@@ -481,6 +484,9 @@ impl Parser {
             TokenKind::Int { .. }
             | TokenKind::Str { terminated: true }
             | TokenKind::InterpolatedStr { terminated: true }
+            | TokenKind::Char { terminated: true }
+            | TokenKind::Byte { terminated: true }
+            | TokenKind::ByteStr { terminated: true }
             | TokenKind::True
             | TokenKind::False
             | TokenKind::Nil => {
@@ -2933,6 +2939,54 @@ mod v0292_coverage_tests {
                 })
             }
             assert!(has_error_node(&cst), "expected NodeKind::Error for {src}");
+        }
+    }
+
+    #[test]
+    fn test_v0810_pattern_char_byte_bytestr_literals() {
+        fn has_error_node(node: &SyntaxNode) -> bool {
+            if node.kind == NodeKind::Error {
+                return true;
+            }
+            node.children.iter().any(|c| match c {
+                SyntaxElement::Node(n) => has_error_node(n),
+                _ => false,
+            })
+        }
+        let parse = |src: &str| {
+            let mut lexer = izel_lexer::Lexer::new(src, izel_span::SourceId(0));
+            let mut toks = Vec::new();
+            loop {
+                let t = lexer.next_token();
+                let eof = t.kind == TokenKind::Eof;
+                toks.push(t);
+                if eof {
+                    break;
+                }
+            }
+            Parser::new(toks, src.to_string()).parse_source_file()
+        };
+        for valid in [
+            r#"forge main(c: char) { branch c { 'a' => 1, _ => 0 } }"#,
+            r#"forge main(b: u8) { branch b { b'a' => 1, _ => 0 } }"#,
+            r#"forge main(s: str) { branch s { b"ok" => 1, _ => 0 } }"#,
+        ] {
+            let cst = parse(valid);
+            assert!(
+                !has_error_node(&cst),
+                "unexpected NodeKind::Error for {valid}"
+            );
+        }
+        for invalid in [
+            r#"forge main(c: char) { branch c { 'a => 1 } }"#,
+            r#"forge main(b: u8) { branch b { b'a => 1 } }"#,
+            r#"forge main(s: str) { branch s { b"unterm => 1 } }"#,
+        ] {
+            let cst = parse(invalid);
+            assert!(
+                has_error_node(&cst),
+                "expected NodeKind::Error for {invalid}"
+            );
         }
     }
 }

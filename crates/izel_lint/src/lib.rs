@@ -310,7 +310,7 @@ fn collect_block_calls(
                         }
                     }
                     ast::Expr::Member(recv, method, _) => {
-                        calls.insert(method.clone());
+                        calls.insert(format!(".{}", method));
                         visit_expr(recv, calls, has_zone, has_raw);
                     }
                     other => visit_expr(other, calls, has_zone, has_raw),
@@ -1285,6 +1285,8 @@ impl Lint<ast::Module> for OverSpecifiedEffectLint {
                             prefix.push(target_name);
                             collect_scoped(&imp.items, prefix, local, qualified);
                             prefix.pop();
+                        } else {
+                            collect_scoped(&imp.items, prefix, local, qualified);
                         }
                     }
                     ast::Item::Weave(w) => {
@@ -3372,6 +3374,48 @@ ward Outer {
         assert!(
             !w0011_msgs.iter().any(|m| m.contains("mid_eff")),
             "unexpected W0011 for Outer::mid_eff calling ! io Inner::noisy: {w0011_msgs:?}"
+        );
+    }
+
+    #[test]
+    fn test_v0810_member_call_does_not_collide_with_local_pure_forge_and_slice_impl_collected() {
+        let src = r#"
+forge read() -> i64 { give 0 }
+forge use_handle(h: i64) ! io {
+    h.read();
+}
+impl [i64] {
+    forge pure_helper() -> i64 { give 1 }
+    forge bad_eff() -> i64 ! io { give pure_helper() }
+}
+"#;
+        let mut lexer = izel_lexer::Lexer::new(src, izel_span::SourceId(0));
+        let mut toks = Vec::new();
+        loop {
+            let t = lexer.next_token();
+            let eof = t.kind == izel_lexer::TokenKind::Eof;
+            toks.push(t);
+            if eof {
+                break;
+            }
+        }
+        let cst = izel_parser::Parser::new(toks, src.to_string()).parse_source_file();
+        let ast = izel_ast_lower::Lowerer::new(src).lower_module(&cst);
+        let mut ctx = LintContext::new();
+        OverSpecifiedEffectLint.check(&ast, &mut ctx);
+        let w0011_msgs: Vec<String> = ctx
+            .diagnostics
+            .iter()
+            .filter(|d| d.code.as_deref() == Some("W0011"))
+            .map(|d| d.message.clone())
+            .collect();
+        assert!(
+            !w0011_msgs.iter().any(|m| m.contains("use_handle")),
+            "method call h.read() must not collide with local pure forge read(): {w0011_msgs:?}"
+        );
+        assert!(
+            w0011_msgs.iter().any(|m| m.contains("bad_eff")),
+            "expected W0011 for impl [i64] bad_eff calling pure_helper: {w0011_msgs:?}"
         );
     }
 }
