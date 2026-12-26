@@ -905,7 +905,7 @@ impl<'a> Lowerer<'a> {
         res
     }
 
-    fn decode_byte_str_literal(text: &str) -> String {
+    fn decode_byte_str_literal(text: &str) -> Vec<u8> {
         if let Some(rest) = text.strip_prefix("br") {
             let hashes = rest.bytes().take_while(|&b| b == b'#').count();
             let after_open = rest
@@ -916,48 +916,52 @@ impl<'a> Lowerer<'a> {
             return after_open
                 .strip_suffix(&close_suffix)
                 .unwrap_or(after_open)
-                .to_string();
+                .as_bytes()
+                .to_vec();
         }
         let after_open = text.strip_prefix("b\"").unwrap_or(text);
         let body = after_open.strip_suffix('"').unwrap_or(after_open);
-        let mut out = String::with_capacity(body.len());
+        let mut out = Vec::with_capacity(body.len());
         let mut chars = body.chars();
         while let Some(ch) = chars.next() {
             if ch != '\\' {
-                out.push(ch);
+                let mut buf = [0u8; 4];
+                out.extend_from_slice(ch.encode_utf8(&mut buf).as_bytes());
                 continue;
             }
             match chars.next() {
-                Some('n') => out.push('\n'),
-                Some('r') => out.push('\r'),
-                Some('t') => out.push('\t'),
-                Some('0') => out.push('\0'),
-                Some('\\') => out.push('\\'),
-                Some('"') => out.push('"'),
-                Some('\'') => out.push('\''),
+                Some('n') => out.push(b'\n'),
+                Some('r') => out.push(b'\r'),
+                Some('t') => out.push(b'\t'),
+                Some('0') => out.push(0),
+                Some('\\') => out.push(b'\\'),
+                Some('"') => out.push(b'"'),
+                Some('\'') => out.push(b'\''),
                 Some('x') => {
                     let h1 = chars.next();
                     let h2 = chars.next();
                     if let (Some(a), Some(b)) = (h1, h2) {
                         let hex = format!("{}{}", a, b);
                         if let Ok(byte) = u8::from_str_radix(&hex, 16) {
-                            out.push(byte as char);
+                            out.push(byte);
                         } else {
-                            out.push_str("\\x");
-                            out.push_str(&hex);
+                            out.extend_from_slice(b"\\x");
+                            out.extend_from_slice(hex.as_bytes());
                         }
                     } else {
-                        out.push_str("\\x");
+                        out.extend_from_slice(b"\\x");
                         if let Some(a) = h1 {
-                            out.push(a);
+                            let mut buf = [0u8; 4];
+                            out.extend_from_slice(a.encode_utf8(&mut buf).as_bytes());
                         }
                     }
                 }
                 Some(other) => {
-                    out.push('\\');
-                    out.push(other);
+                    out.push(b'\\');
+                    let mut buf = [0u8; 4];
+                    out.extend_from_slice(other.encode_utf8(&mut buf).as_bytes());
                 }
-                None => out.push('\\'),
+                None => out.push(b'\\'),
             }
         }
         out
@@ -1090,7 +1094,7 @@ impl<'a> Lowerer<'a> {
                     ) {
                         ast::Literal::Str(text.to_string())
                     } else if matches!(t.kind, TokenKind::ByteStr { .. }) {
-                        ast::Literal::Str(Self::decode_byte_str_literal(text))
+                        ast::Literal::ByteStr(Self::decode_byte_str_literal(text))
                     } else if matches!(t.kind, TokenKind::Char { .. } | TokenKind::Byte { .. }) {
                         ast::Literal::Int(Self::decode_char_or_byte_literal(text))
                     } else if t.kind == TokenKind::True {
@@ -1350,7 +1354,7 @@ impl<'a> Lowerer<'a> {
                             TokenKind::ByteStr { .. } => {
                                 let text = &self.source
                                     [token.span.lo.0 as usize..token.span.hi.0 as usize];
-                                return ast::Expr::Literal(ast::Literal::Str(
+                                return ast::Expr::Literal(ast::Literal::ByteStr(
                                     Self::decode_byte_str_literal(text),
                                 ));
                             }
@@ -7139,7 +7143,7 @@ weave W Extra {}";
             };
             let init = init.as_ref().expect("init");
             assert!(
-                matches!(init, ast::Expr::Literal(ast::Literal::Str(s)) if s == expected),
+                matches!(init, ast::Expr::Literal(ast::Literal::ByteStr(b)) if b == expected.as_bytes()),
                 "for {src}, expected {expected:?}, got {init:?}"
             );
         }
@@ -7187,11 +7191,11 @@ forge f(c: i64) -> i64 {
         );
         assert_eq!(
             arms[2].pattern,
-            ast::Pattern::Literal(ast::Literal::Str("ok".to_string()))
+            ast::Pattern::Literal(ast::Literal::ByteStr(b"ok".to_vec()))
         );
         assert_eq!(
             arms[3].pattern,
-            ast::Pattern::Literal(ast::Literal::Str("raw".to_string()))
+            ast::Pattern::Literal(ast::Literal::ByteStr(b"raw".to_vec()))
         );
         assert_eq!(arms[4].pattern, ast::Pattern::Wildcard);
     }
@@ -7301,20 +7305,20 @@ forge f(c: i64) -> i64 {
     #[test]
     fn test_v0830_decode_byte_str_literal_escapes_and_raw() {
         assert_eq!(
-            Lowerer::decode_byte_str_literal(r#"b"a\nb\rc\td\0e\\f\"g\'h\x41""#),
-            "a\nb\rc\td\0e\\f\"g'hA"
+            Lowerer::decode_byte_str_literal(r#"b"a\nb\rc\td\0e\\f\"g\'h\x41\x80\xff""#),
+            b"a\nb\rc\td\0e\\f\"g'hA\x80\xff"
         );
         assert_eq!(
             Lowerer::decode_byte_str_literal(r#"b"\xZZ\x4\z\""#),
-            "\\xZZ\\x4\\z\\"
+            b"\\xZZ\\x4\\z\\"
         );
-        assert_eq!(Lowerer::decode_byte_str_literal("b\"\\x"), "\\x");
-        assert_eq!(Lowerer::decode_byte_str_literal("b\"\\x4\""), "\\x4");
-        assert_eq!(Lowerer::decode_byte_str_literal("b\"\\z\""), "\\z");
-        assert_eq!(Lowerer::decode_byte_str_literal("b\"\\"), "\\");
+        assert_eq!(Lowerer::decode_byte_str_literal("b\"\\x"), b"\\x");
+        assert_eq!(Lowerer::decode_byte_str_literal("b\"\\x4\""), b"\\x4");
+        assert_eq!(Lowerer::decode_byte_str_literal("b\"\\z\""), b"\\z");
+        assert_eq!(Lowerer::decode_byte_str_literal("b\"\\"), b"\\");
         assert_eq!(
             Lowerer::decode_byte_str_literal(r###"br#"a\n\x41"#"###),
-            r#"a\n\x41"#
+            br#"a\n\x41"#
         );
     }
 }

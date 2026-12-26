@@ -18,6 +18,7 @@ pub fn eval_expr(expr: &Expr, context: &HashMap<String, ConstValue>) -> ConstVal
             Literal::Float(f) => ConstValue::Float(*f),
             Literal::Bool(b) => ConstValue::Bool(*b),
             Literal::Str(s) => ConstValue::String(s.clone()),
+            Literal::ByteStr(b) => ConstValue::String(String::from_utf8_lossy(b).into_owned()),
             Literal::Nil => ConstValue::Nil,
         },
         Expr::Ident(name, _) => context.get(name).cloned().unwrap_or(ConstValue::Unknown),
@@ -377,5 +378,15 @@ mod tests {
             Box::new(Expr::Literal(Literal::Bool(false))),
         );
         assert_eq!(eval_expr(&or_true, &ctx), ConstValue::Bool(true));
+    }
+
+    #[test]
+    fn test_v0840_eval_bytestr_literal() {
+        let ctx = std::collections::HashMap::new();
+        let expr = Expr::Literal(Literal::ByteStr(b"raw\x41".to_vec()));
+        assert_eq!(
+            eval_expr(&expr, &ctx),
+            ConstValue::String("rawA".to_string())
+        );
     }
 }

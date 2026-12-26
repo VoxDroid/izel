@@ -1378,11 +1378,21 @@ impl TypeChecker {
                         }
                     }
                     for (wname, prev_impls) in saved_trait_impls {
+                        let weave_collided = had_prev_non_forge.contains(&wname);
                         match prev_impls {
-                            Some(impls) => {
+                            Some(mut impls) => {
+                                if !weave_collided {
+                                    let drawn_impls =
+                                        self.trait_impls.remove(&wname).unwrap_or_default();
+                                    for (ty, imp) in drawn_impls {
+                                        if !impls.iter().any(|(existing, _)| existing == &ty) {
+                                            impls.push((ty, imp));
+                                        }
+                                    }
+                                }
                                 self.trait_impls.insert(wname, impls);
                             }
-                            None if had_prev_non_forge.contains(&wname) => {
+                            None if weave_collided => {
                                 self.trait_impls.remove(&wname);
                             }
                             None => {}
@@ -1936,7 +1946,7 @@ impl TypeChecker {
                 }
             }
         }
-        if let Some(type_name) = self.method_target_name(&pruned) {
+        for type_name in self.method_lookup_targets(&pruned) {
             let schemes = self
                 .method_env
                 .get(&type_name)
@@ -2636,7 +2646,7 @@ impl TypeChecker {
             ast::Expr::Literal(l) => match l {
                 ast::Literal::Int(_) => Type::Prim(PrimType::I32),
                 ast::Literal::Float(_) => Type::Prim(PrimType::F64),
-                ast::Literal::Str(_) => Type::Prim(PrimType::Str),
+                ast::Literal::Str(_) | ast::Literal::ByteStr(_) => Type::Prim(PrimType::Str),
                 ast::Literal::Bool(_) => Type::Prim(PrimType::Bool),
                 ast::Literal::Nil => Type::Prim(PrimType::None),
             },
@@ -2984,14 +2994,16 @@ impl TypeChecker {
 
                 let selected_method = if let ast::Expr::Member(_, method, span) = callee.as_ref() {
                     effective_arg_tys.first().and_then(|receiver_ty| {
-                        self.method_target_name(receiver_ty).and_then(|type_name| {
-                            self.select_method_overload(
-                                &type_name,
-                                method,
-                                &effective_arg_tys,
-                                *span,
-                            )
-                        })
+                        self.method_lookup_targets(receiver_ty)
+                            .into_iter()
+                            .find_map(|type_name| {
+                                self.select_method_overload(
+                                    &type_name,
+                                    method,
+                                    &effective_arg_tys,
+                                    *span,
+                                )
+                            })
                     })
                 } else {
                     None
@@ -3323,10 +3335,34 @@ impl TypeChecker {
                 .to_string(),
             ),
             Type::Adt(id) => self.adt_names.get(&id).cloned(),
-            Type::Pointer(inner, _, _) => self.method_target_name(&inner),
-            Type::Slice(_) => Some("slice".to_string()),
+            Type::Pointer(inner, is_mut, _) => self.method_target_name(&inner).map(|name| {
+                if is_mut {
+                    format!("*~{}", name)
+                } else {
+                    format!("*{}", name)
+                }
+            }),
+            Type::Slice(inner) => Some(format!(
+                "[{}]",
+                self.method_target_name(&inner)
+                    .unwrap_or_else(|| "slice".to_string())
+            )),
             _ => None,
         }
+    }
+
+    fn method_lookup_targets(&self, ty: &Type) -> Vec<String> {
+        let mut targets = Vec::new();
+        let pruned = self.prune(ty);
+        if let Some(name) = self.method_target_name(&pruned) {
+            targets.push(name);
+        }
+        if let Type::Pointer(inner, _, _) = pruned {
+            if let Some(inner_name) = self.method_target_name(&inner) {
+                targets.push(inner_name);
+            }
+        }
+        targets
     }
 
     fn select_function_overload(
@@ -9355,10 +9391,14 @@ forge main() {
             false,
             type_system::Lifetime::Anonymous(0),
         );
-        assert_eq!(tc.method_target_name(&ptr_ty), Some("MyShape".into()));
+        assert_eq!(tc.method_target_name(&ptr_ty), Some("*MyShape".into()));
+        assert_eq!(
+            tc.method_lookup_targets(&ptr_ty),
+            vec!["*MyShape".to_string(), "MyShape".to_string()]
+        );
         assert_eq!(
             tc.method_target_name(&Type::Slice(Box::new(Type::Prim(PrimType::I32)))),
-            Some("slice".into())
+            Some("[i32]".into())
         );
     }
 
@@ -11237,8 +11277,114 @@ draw mod_other
         assert!(!tc.trait_impls.contains_key("PlainWeave"));
         assert_eq!(tc.trait_impls.get("LocalWeave").unwrap().len(), 1);
         assert_eq!(tc.trait_impls.get("DrawnOnlyWeave").unwrap().len(), 1);
-        let slice_methods = tc.method_env.get("slice").unwrap();
+        let slice_methods = tc.method_env.get("[i64]").unwrap();
         assert!(slice_methods.contains_key("local_slice_m"));
         assert!(!slice_methods.contains_key("drawn_slice_m"));
+    }
+
+    #[test]
+    fn test_v0840_slice_pointer_method_keys_and_trait_impl_merge() {
+        let mut tc = TypeChecker::new();
+        tc.adt_names.insert(DefId(900_999), "Foo".to_string());
+        let foo_ty = Type::Adt(DefId(900_999));
+        let ptr_immut = Type::Pointer(Box::new(foo_ty.clone()), false, Lifetime::Static);
+        let ptr_mut = Type::Pointer(Box::new(foo_ty.clone()), true, Lifetime::Static);
+        let ptr_none = Type::Pointer(
+            Box::new(Type::Prim(PrimType::ZoneAllocator)),
+            false,
+            Lifetime::Static,
+        );
+        let slice_i64 = Type::Slice(Box::new(Type::Prim(PrimType::I64)));
+        let slice_str = Type::Slice(Box::new(Type::Prim(PrimType::Str)));
+        let slice_unknown = Type::Slice(Box::new(Type::Prim(PrimType::ZoneAllocator)));
+
+        assert_eq!(tc.method_target_name(&ptr_immut).as_deref(), Some("*Foo"));
+        assert_eq!(tc.method_target_name(&ptr_mut).as_deref(), Some("*~Foo"));
+        assert_eq!(tc.method_target_name(&ptr_none), None);
+        assert_eq!(tc.method_target_name(&slice_i64).as_deref(), Some("[i64]"));
+        assert_eq!(tc.method_target_name(&slice_str).as_deref(), Some("[str]"));
+        assert_eq!(
+            tc.method_target_name(&slice_unknown).as_deref(),
+            Some("[slice]")
+        );
+        assert_eq!(
+            tc.method_lookup_targets(&ptr_immut),
+            vec!["*Foo".to_string(), "Foo".to_string()]
+        );
+        assert!(tc.method_lookup_targets(&ptr_none).is_empty());
+
+        // ByteStr literal typing
+        let mut env_tc = TypeChecker::new();
+        let ty = env_tc.infer_expr(&ast::Expr::Literal(ast::Literal::ByteStr(vec![0x80, 0xff])));
+        assert_eq!(ty, Type::Prim(PrimType::Str));
+
+        // Non-colliding weave in drawn module merges new target impls without duplicating existing targets
+        let sp = Span::dummy();
+        let main_mod = ast::Module {
+            items: vec![
+                ast::Item::Weave(ast::Weave {
+                    name: "SharedW".to_string(),
+                    visibility: ast::Visibility::Open,
+                    parents: vec![],
+                    associated_types: vec![],
+                    methods: vec![],
+                    attributes: vec![],
+                    span: sp,
+                }),
+                ast::Item::Shape(ast::Shape {
+                    name: "LocalS".to_string(),
+                    visibility: ast::Visibility::Open,
+                    generic_params: vec![],
+                    fields: vec![],
+                    invariants: vec![],
+                    attributes: vec![],
+                    span: sp,
+                }),
+                ast::Item::Impl(ast::Impl {
+                    weave: Some(ast::Type::Path(vec!["SharedW".to_string()], vec![])),
+                    target: ast::Type::Path(vec!["LocalS".to_string()], vec![]),
+                    items: vec![],
+                    attributes: vec![],
+                    span: sp,
+                }),
+                ast::Item::Draw(ast::Draw {
+                    path: vec!["sub".to_string()],
+                    is_wildcard: false,
+                    span: sp,
+                }),
+            ],
+        };
+        let sub_mod = ast::Module {
+            items: vec![
+                ast::Item::Shape(ast::Shape {
+                    name: "DrawnS".to_string(),
+                    visibility: ast::Visibility::Open,
+                    generic_params: vec![],
+                    fields: vec![],
+                    invariants: vec![],
+                    attributes: vec![],
+                    span: sp,
+                }),
+                ast::Item::Impl(ast::Impl {
+                    weave: Some(ast::Type::Path(vec!["SharedW".to_string()], vec![])),
+                    target: ast::Type::Path(vec!["DrawnS".to_string()], vec![]),
+                    items: vec![],
+                    attributes: vec![],
+                    span: sp,
+                }),
+                ast::Item::Impl(ast::Impl {
+                    weave: Some(ast::Type::Path(vec!["SharedW".to_string()], vec![])),
+                    target: ast::Type::Path(vec!["LocalS".to_string()], vec![]),
+                    items: vec![],
+                    attributes: vec![],
+                    span: sp,
+                }),
+            ],
+        };
+        let mut mods = std::collections::HashMap::new();
+        mods.insert("sub".to_string(), sub_mod);
+        let mut tc2 = TypeChecker::new();
+        tc2.check_project(&main_mod, mods);
+        assert_eq!(tc2.trait_impls.get("SharedW").unwrap().len(), 2);
     }
 }

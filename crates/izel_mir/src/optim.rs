@@ -216,8 +216,10 @@ impl ConstFold {
                                         val.map(Constant::Int)
                                     }
                                 }
-                                BinOp::Eq => Some(Constant::Bool(a == b)),
-                                BinOp::Ne => Some(Constant::Bool(a != b)),
+                                BinOp::Eq => ((0..=127).contains(a) && (0..=127).contains(b))
+                                    .then_some(Constant::Bool(a == b)),
+                                BinOp::Ne => ((0..=127).contains(a) && (0..=127).contains(b))
+                                    .then_some(Constant::Bool(a != b)),
                                 BinOp::Lt => (*a >= 0 && *b >= 0).then_some(Constant::Bool(a < b)),
                                 BinOp::Le => (*a >= 0 && *b >= 0).then_some(Constant::Bool(a <= b)),
                                 BinOp::Gt => (*a >= 0 && *b >= 0).then_some(Constant::Bool(a > b)),
@@ -400,6 +402,7 @@ impl ConstFold {
                 (Constant::Int(x), Constant::Int(y)) => x == y,
                 (Constant::Bool(x), Constant::Bool(y)) => x == y,
                 (Constant::Str(x), Constant::Str(y)) => x == y,
+                (Constant::Bytes(x), Constant::Bytes(y)) => x == y,
                 _ => false,
             }
         };
@@ -972,6 +975,7 @@ enum OperandKey {
     Int(i128),
     Bool(bool),
     Str(String),
+    Bytes(Vec<u8>),
 }
 
 fn operand_to_key(op: &Operand) -> Option<OperandKey> {
@@ -981,6 +985,7 @@ fn operand_to_key(op: &Operand) -> Option<OperandKey> {
         Operand::Constant(Constant::Int(i)) => Some(OperandKey::Int(*i)),
         Operand::Constant(Constant::Bool(b)) => Some(OperandKey::Bool(*b)),
         Operand::Constant(Constant::Str(s)) => Some(OperandKey::Str(s.clone())),
+        Operand::Constant(Constant::Bytes(b)) => Some(OperandKey::Bytes(b.clone())),
         Operand::Constant(Constant::Float(_)) => None,
     }
 }
@@ -6242,4 +6247,143 @@ fn test_v0830_constfold_folds_typed_i128_negative_div_rem_shr() {
             )
         );
     }
+}
+
+#[test]
+fn test_v0840_const_fold_eq_ne_width_guard_and_bytes_const() {
+    use izel_typeck::type_system::PrimType;
+    let mut body = MirBody::new();
+    for (name, ty) in [
+        ("l0", Type::Prim(PrimType::Bool)),
+        ("l1", Type::Prim(PrimType::Bool)),
+        ("l2", Type::Prim(PrimType::Bool)),
+        ("l3", Type::Prim(PrimType::Bool)),
+        ("l4", Type::Prim(PrimType::Str)),
+        ("l5", Type::Prim(PrimType::Str)),
+    ] {
+        body.locals.push(LocalData {
+            name: name.to_string(),
+            ty,
+        });
+    }
+    let bb = body.entry;
+    body.blocks[bb].instructions.push(Instruction::Assign(
+        Local(0),
+        Rvalue::Binary(
+            BinOp::Eq,
+            Operand::Constant(Constant::Int(256)),
+            Operand::Constant(Constant::Int(0)),
+        ),
+    ));
+    body.blocks[bb].instructions.push(Instruction::Assign(
+        Local(1),
+        Rvalue::Binary(
+            BinOp::Ne,
+            Operand::Constant(Constant::Int(-1)),
+            Operand::Constant(Constant::Int(255)),
+        ),
+    ));
+    body.blocks[bb].instructions.push(Instruction::Assign(
+        Local(2),
+        Rvalue::Binary(
+            BinOp::Eq,
+            Operand::Constant(Constant::Int(42)),
+            Operand::Constant(Constant::Int(42)),
+        ),
+    ));
+    body.blocks[bb].instructions.push(Instruction::Assign(
+        Local(3),
+        Rvalue::Binary(
+            BinOp::Ne,
+            Operand::Constant(Constant::Int(1)),
+            Operand::Constant(Constant::Int(2)),
+        ),
+    ));
+    body.blocks[bb].instructions.push(Instruction::Assign(
+        Local(4),
+        Rvalue::Use(Operand::Constant(Constant::Bytes(vec![0x80, 0xff]))),
+    ));
+    body.blocks[bb].instructions.push(Instruction::Assign(
+        Local(5),
+        Rvalue::Use(Operand::Constant(Constant::Bytes(vec![0x80, 0xff]))),
+    ));
+    body.blocks[bb].terminator = Some(Terminator::Return(None));
+
+    ConstFold::run(&mut body);
+    assert!(matches!(
+        body.blocks[bb].instructions[0],
+        Instruction::Assign(_, Rvalue::Binary(BinOp::Eq, _, _))
+    ));
+    assert!(matches!(
+        body.blocks[bb].instructions[1],
+        Instruction::Assign(_, Rvalue::Binary(BinOp::Ne, _, _))
+    ));
+    assert!(matches!(
+        body.blocks[bb].instructions[2],
+        Instruction::Assign(_, Rvalue::Use(Operand::Constant(Constant::Bool(true))))
+    ));
+    assert!(matches!(
+        body.blocks[bb].instructions[3],
+        Instruction::Assign(_, Rvalue::Use(Operand::Constant(Constant::Bool(true))))
+    ));
+    Gvn::run(&mut body);
+    assert!(operand_to_key(&Operand::Constant(Constant::Bytes(vec![1]))).is_some());
+}
+
+#[cfg(test)]
+#[test]
+fn test_v0840_unit_phi_same_exact_const_bytes() {
+    use izel_typeck::type_system::{PrimType, Type};
+    let mut body = MirBody::new();
+    body.arg_count = 1;
+    body.locals.push(LocalData {
+        name: "cond".into(),
+        ty: Type::Prim(PrimType::Bool),
+    });
+    for name in ["c1", "c2", "out"] {
+        body.locals.push(LocalData {
+            name: name.into(),
+            ty: Type::Prim(PrimType::Str),
+        });
+    }
+    let b0 = body.entry;
+    let b1 = body.blocks.add_node(BasicBlock {
+        instructions: vec![Instruction::Assign(
+            Local(1),
+            Rvalue::Use(Operand::Constant(Constant::Bytes(vec![0x80, 0xff]))),
+        )],
+        terminator: None,
+    });
+    let b2 = body.blocks.add_node(BasicBlock {
+        instructions: vec![Instruction::Assign(
+            Local(2),
+            Rvalue::Use(Operand::Constant(Constant::Bytes(vec![0x80, 0xff]))),
+        )],
+        terminator: None,
+    });
+    let b3 = body.blocks.add_node(BasicBlock {
+        instructions: vec![Instruction::Phi(
+            Local(3),
+            vec![(b1, Local(1)), (b2, Local(2))],
+        )],
+        terminator: Some(Terminator::Return(Some(Operand::Copy(Local(3))))),
+    });
+    body.blocks[b0].terminator = Some(Terminator::SwitchInt(
+        Operand::Copy(Local(0)),
+        vec![(1, b1)],
+        b2,
+    ));
+    body.blocks[b1].terminator = Some(Terminator::Goto(b3));
+    body.blocks[b2].terminator = Some(Terminator::Goto(b3));
+    body.blocks.add_edge(b0, b1, ControlFlow::Conditional(true));
+    body.blocks
+        .add_edge(b0, b2, ControlFlow::Conditional(false));
+    body.blocks.add_edge(b1, b3, ControlFlow::Unconditional);
+    body.blocks.add_edge(b2, b3, ControlFlow::Unconditional);
+
+    ConstFold::run(&mut body);
+    assert_eq!(
+        format!("{:?}", body.blocks[b3].instructions.first()),
+        "Some(Assign(Local(3), Use(Constant(Bytes([128, 255])))))"
+    );
 }

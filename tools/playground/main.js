@@ -484,14 +484,7 @@ async function loadPlayground() {
         copyButton.textContent = "Copy Code";
       }, 1400);
     };
-    copyButton.addEventListener("click", () => {
-      if (navigator.clipboard && typeof navigator.clipboard.writeText === "function") {
-        navigator.clipboard
-          .writeText(source.value)
-          .then(() => setCopyStatus("Copied!"))
-          .catch(() => setCopyStatus("Copy failed"));
-        return;
-      }
+    const copyWithExecCommand = () => {
       try {
         const tmp = document.createElement("textarea");
         tmp.value = source.value;
@@ -506,6 +499,16 @@ async function loadPlayground() {
       } catch {
         setCopyStatus("Copy failed");
       }
+    };
+    copyButton.addEventListener("click", () => {
+      if (navigator.clipboard && typeof navigator.clipboard.writeText === "function") {
+        navigator.clipboard
+          .writeText(source.value)
+          .then(() => setCopyStatus("Copied!"))
+          .catch(() => copyWithExecCommand());
+        return;
+      }
+      copyWithExecCommand();
     });
   }
 

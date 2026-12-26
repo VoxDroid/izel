@@ -274,6 +274,7 @@ pub enum Literal {
     Int(i128),
     Float(f64),
     Str(String),
+    ByteStr(Vec<u8>),
     Bool(bool),
     Nil,
 }
@@ -284,6 +285,7 @@ impl PartialEq for Literal {
             (Literal::Int(a), Literal::Int(b)) => a == b,
             (Literal::Float(a), Literal::Float(b)) => a.to_bits() == b.to_bits(),
             (Literal::Str(a), Literal::Str(b)) => a == b,
+            (Literal::ByteStr(a), Literal::ByteStr(b)) => a == b,
             (Literal::Bool(a), Literal::Bool(b)) => a == b,
             (Literal::Nil, Literal::Nil) => true,
             _ => false,
@@ -299,6 +301,7 @@ impl Hash for Literal {
             Literal::Int(v) => v.hash(state),
             Literal::Float(v) => v.to_bits().hash(state),
             Literal::Str(v) => v.hash(state),
+            Literal::ByteStr(v) => v.hash(state),
             Literal::Bool(v) => v.hash(state),
             Literal::Nil => 0.hash(state),
         }
@@ -1276,5 +1279,22 @@ mod tests {
             .alpha_eq(&Expr::Cast(Box::new(e2.clone()), t1.clone())));
         assert!(!Expr::Cast(Box::new(e1.clone()), t1.clone())
             .alpha_eq(&Expr::Cast(Box::new(e1.clone()), t2.clone())));
+    }
+
+    #[test]
+    fn test_v0840_bytestr_literal_eq_hash() {
+        use std::collections::hash_map::DefaultHasher;
+        use std::hash::{Hash, Hasher};
+        let a = Literal::ByteStr(vec![0x80, 0xff]);
+        let b = Literal::ByteStr(vec![0x80, 0xff]);
+        let c = Literal::ByteStr(vec![0x80, 0xfe]);
+        assert_eq!(a, b);
+        assert_ne!(a, c);
+        assert_ne!(a, Literal::Str("x".to_string()));
+        let mut h1 = DefaultHasher::new();
+        let mut h2 = DefaultHasher::new();
+        a.hash(&mut h1);
+        b.hash(&mut h2);
+        assert_eq!(h1.finish(), h2.finish());
     }
 }

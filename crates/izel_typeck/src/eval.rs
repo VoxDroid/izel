@@ -15,6 +15,7 @@ pub fn eval_expr(expr: &Expr, context: &HashMap<String, ConstValue>) -> ConstVal
             Literal::Int(i) => ConstValue::Int(*i),
             Literal::Bool(b) => ConstValue::Bool(*b),
             Literal::Str(s) => ConstValue::String(s.clone()),
+            Literal::ByteStr(b) => ConstValue::String(String::from_utf8_lossy(b).into_owned()),
             _ => ConstValue::Unknown,
         },
         Expr::Ident(name, _) => context.get(name).cloned().unwrap_or(ConstValue::Unknown),
@@ -60,5 +61,17 @@ pub fn eval_expr(expr: &Expr, context: &HashMap<String, ConstValue>) -> ConstVal
             }
         }
         _ => ConstValue::Unknown,
+    }
+}
+
+#[cfg(test)]
+mod v0840_tests {
+    use super::*;
+
+    #[test]
+    fn test_v0840_typeck_eval_bytestr() {
+        let ctx = HashMap::new();
+        let expr = Expr::Literal(Literal::ByteStr(b"ok".to_vec()));
+        assert_eq!(eval_expr(&expr, &ctx), ConstValue::String("ok".to_string()));
     }
 }
