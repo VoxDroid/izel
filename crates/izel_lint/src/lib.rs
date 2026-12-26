@@ -1365,6 +1365,20 @@ impl Lint<ast::Module> for OverSpecifiedEffectLint {
             local.get(c)
         }
 
+        fn resolve_qualified<'a>(
+            c: &str,
+            prefix: &[String],
+            qualified: &'a std::collections::HashMap<String, Vec<String>>,
+        ) -> Option<&'a Vec<String>> {
+            for depth in (1..=prefix.len()).rev() {
+                let scoped_key = format!("{}::{}", prefix[..depth].join("::"), c);
+                if let Some(effs) = qualified.get(&scoped_key) {
+                    return Some(effs);
+                }
+            }
+            qualified.get(c)
+        }
+
         fn check_forge(
             f: &ast::Forge,
             prefix: &[String],
@@ -1388,7 +1402,7 @@ impl Lint<ast::Module> for OverSpecifiedEffectLint {
             // external/unresolved calls (including unknown qualified paths) remain opaque.
             let has_opaque_call = calls.iter().any(|c| {
                 if c.contains("::") {
-                    !qualified.contains_key(c.as_str())
+                    resolve_qualified(c.as_str(), prefix, qualified).is_none()
                 } else {
                     resolve_unqualified(c.as_str(), prefix, local, qualified).is_none()
                         && !OverSpecifiedEffectLint::is_known_builtin_effect_call(c.as_str())
@@ -1405,8 +1419,7 @@ impl Lint<ast::Module> for OverSpecifiedEffectLint {
                 }
                 let matched_call = calls.iter().any(|c| {
                     if c.contains("::") {
-                        qualified
-                            .get(c.as_str())
+                        resolve_qualified(c.as_str(), prefix, qualified)
                             .is_some_and(|effs| effs.iter().any(|e| e.eq_ignore_ascii_case(&eff)))
                     } else if let Some(effs) =
                         resolve_unqualified(c.as_str(), prefix, local, qualified)
@@ -3299,6 +3312,66 @@ forge ext_qualified() -> i64 ! io {
         assert!(
             w0011_msgs.iter().any(|m| m.contains("caller")),
             "expected W0011 for W::caller calling pure sibling helper, got {w0011_msgs:?}"
+        );
+    }
+
+    #[test]
+    fn test_v0800_relative_qualified_call_in_nested_ward_resolves_effects() {
+        let src = r#"
+ward Root {
+    forge top() -> i64 ! io {
+        println("root")
+        give 2
+    }
+}
+ward Outer {
+    ward Inner {
+        forge leaf() -> i64 {
+            give 0
+        }
+        forge noisy() -> i64 ! io {
+            println("hi")
+            give 1
+        }
+    }
+    forge mid_pure() -> i64 ! io {
+        give Inner::leaf()
+    }
+    forge mid_eff() -> i64 ! io {
+        give Inner::noisy()
+    }
+    forge mid_root() -> i64 ! io {
+        give Root::top()
+    }
+}
+"#;
+        let mut lex = izel_lexer::Lexer::new(src, izel_span::SourceId(0));
+        let mut toks = Vec::new();
+        loop {
+            let t = lex.next_token();
+            let eof = t.kind == izel_lexer::TokenKind::Eof;
+            toks.push(t);
+            if eof {
+                break;
+            }
+        }
+        let cst = izel_parser::Parser::new(toks, src.to_string()).parse_source_file();
+        let ast = izel_ast_lower::Lowerer::new(src).lower_module(&cst);
+        let mut ctx = LintContext::new();
+        OverSpecifiedEffectLint.check(&ast, &mut ctx);
+        let w0011_msgs: Vec<String> = ctx
+            .diagnostics
+            .iter()
+            .filter(|d| d.code.as_deref() == Some("W0011"))
+            .map(|d| d.message.clone())
+            .collect();
+        assert!(
+            w0011_msgs.iter().any(|m| m.contains("mid_pure")),
+            "expected W0011 for Outer::mid_pure calling pure Inner::leaf, got {w0011_msgs:?}"
+        );
+        assert!(
+            !w0011_msgs.iter().any(|m| m.contains("mid_eff")),
+            "unexpected W0011 for Outer::mid_eff calling ! io Inner::noisy: {w0011_msgs:?}"
         );
     }
 }

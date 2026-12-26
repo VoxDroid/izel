@@ -6,6 +6,8 @@ const {
   isAllowedLocalOrigin,
   isJsonContentType,
   safeResolveStaticPath,
+  setRunner,
+  MAX_CONCURRENT_RUNS,
 } = require("./server");
 
 function request(port, method, reqPath, headers = {}, body = null) {
@@ -34,6 +36,9 @@ async function run() {
   assert.strictEqual(isAllowedLocalHost("localhost:4173"), true);
   assert.strictEqual(isAllowedLocalHost("[::1]:4173"), true);
   assert.strictEqual(isAllowedLocalHost("evil.example:4173"), false);
+  assert.strictEqual(isAllowedLocalHost("localhost/evil"), false);
+  assert.strictEqual(isAllowedLocalHost("localhost?a=1"), false);
+  assert.strictEqual(isAllowedLocalHost("127.0.0.1#x"), false);
   assert.strictEqual(isAllowedLocalHost(""), false);
 
   assert.strictEqual(isAllowedLocalOrigin(undefined), true);
@@ -104,6 +109,71 @@ async function run() {
       "{not-json"
     );
     assert.strictEqual(badJson.status, 400);
+
+    const headIndex = await request(port, "HEAD", "/");
+    assert.strictEqual(headIndex.status, 200);
+    assert.strictEqual(headIndex.body, "");
+
+    const badMethod = await request(port, "DELETE", "/");
+    assert.strictEqual(badMethod.status, 405);
+
+    const hugeBody = JSON.stringify({ source: "a".repeat(1_100_000) });
+    const tooLarge = await request(
+      port,
+      "POST",
+      "/api/run",
+      {
+        Host: `127.0.0.1:${port}`,
+        "Content-Type": "application/json",
+      },
+      hugeBody
+    );
+    assert.strictEqual(tooLarge.status, 413);
+
+    // Deterministic MAX_CONCURRENT_RUNS saturation test -> HTTP 429
+    const releases = [];
+    setRunner(
+      () =>
+        new Promise((resolve) => {
+          releases.push(() => resolve({ ok: true, stdout: "ok", stderr: "" }));
+        })
+    );
+    try {
+      const inFlight = [];
+      for (let i = 0; i < MAX_CONCURRENT_RUNS; i++) {
+        inFlight.push(
+          request(
+            port,
+            "POST",
+            "/api/run",
+            {
+              Host: `127.0.0.1:${port}`,
+              "Content-Type": "application/json",
+            },
+            JSON.stringify({ source: "forge main() {}" })
+          )
+        );
+      }
+      while (releases.length < MAX_CONCURRENT_RUNS) {
+        await new Promise((r) => setTimeout(r, 5));
+      }
+      const saturated = await request(
+        port,
+        "POST",
+        "/api/run",
+        {
+          Host: `127.0.0.1:${port}`,
+          "Content-Type": "application/json",
+        },
+        JSON.stringify({ source: "forge main() {}" })
+      );
+      assert.strictEqual(saturated.status, 429);
+      for (const rel of releases) rel();
+      const completed = await Promise.all(inFlight);
+      for (const r of completed) assert.strictEqual(r.status, 200);
+    } finally {
+      setRunner(null);
+    }
   } finally {
     await new Promise((resolve) => server.close(resolve));
   }

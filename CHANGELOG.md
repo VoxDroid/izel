@@ -4,6 +4,18 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
+## [0.80.0] - 2026-12-26
+
+### Fixed
+- **Standard Library (`std/http.iz`)**: Restored `i32::MAX` (`214748364` / `d > 7`) overflow guard in `http_content_length` to match its 32-bit `int` (`PrimType::I32`) accumulator and return type, preventing silent 32-bit wraparound on values `>= 2147483648` (with runtime overflow regression tests).
+- **Codegen & MIR (`izel_codegen`, `izel_mir`)**: Threaded scrutinee signedness into `SwitchInt` lowering so unsigned scrutinees reject negative keys (no longer hijacking `u8::MAX`) and signed scrutinees reject out-of-range positive/negative keys; mirrored bit-width normalization in MIR `ConstFold` for `SwitchInt` `Constant::Int` terminators.
+- **Playground Server & Tests (`tools/playground/server.js`, `server.test.js`)**: Fixed `readRequestBody` to pause instead of synchronously destroying the socket on `> MAX_BODY_BYTES`, flushing HTTP `413` with `Connection: close` before socket teardown; tightened `isAllowedLocalHost` against path/query/fragment suffixes; added injectable runner and deterministic tests for `413`, `HEAD`, `405`, and `MAX_CONCURRENT_RUNS` `429` saturation.
+- **Parser (`izel_parser`)**: Split unterminated string literals (`terminated: false`) in `parse_bridge_after_keyword` and `parse_pattern` into `NodeKind::Error` nodes.
+- **Typechecker (`izel_typeck`)**: Snapshotted and restored bare-name companion side-tables (`weaves`, `shape_layouts`, `derived_weaves`, `shape_invariants`) across colliding `Draw` imports.
+- **Linter (`izel_lint`)**: Added `resolve_qualified` in `OverSpecifiedEffectLint::check_forge` so relative qualified calls (e.g., `Inner::leaf()`) resolve against the enclosing `prefix` stack instead of being treated as opaque.
+- **Package Manager (`izel_pm`)**: Unified `is_valid_git_ref_label` with `resolve::validate_git_ref` (accepting `HEAD` and validated `tag=`/`branch=`/`rev=` labels while rejecting `//`, whitespace/control chars, `.lock`, and invalid prefixes).
+- **CI & Docs (`.github/workflows/ci.yml`, `docs/ROADMAP_TO_V1.md`)**: Moved `gh-pages` coverage-badge auth from `git -c` argv to `GIT_CONFIG_COUNT`/`GIT_CONFIG_KEY_0`/`GIT_CONFIG_VALUE_0` environment variables and aligned `ROADMAP_TO_V1.md` milestone summary ranges and wording.
+
 ## [0.79.0] - 2026-12-26
 
 ### Fixed

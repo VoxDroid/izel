@@ -2395,8 +2395,11 @@ forge main() -> int {
     let cl_byte0 = http_content_length("Content-Length: 5\r\n\r\nhello")
     let cl_ws_colon = http_content_length("HTTP/1.1 200 OK\r\nContent-Length : 5\r\n\r\nhello")
     let cl_te_ws = http_content_length("HTTP/1.1 200 OK\r\nTransfer-Encoding : chunked\r\nContent-Length: 5\r\n\r\nhello")
+    let cl_max_i32 = http_content_length("HTTP/1.1 200 OK\r\nContent-Length: 2147483647\r\n\r\n")
+    let cl_ovf_i32 = http_content_length("HTTP/1.1 200 OK\r\nContent-Length: 2147483648\r\n\r\n")
+    let cl_ovf_big = http_content_length("HTTP/1.1 200 OK\r\nContent-Length: 9999999999999999999\r\n\r\n")
     let htab_reason = http_status_code("HTTP/1.1 200 O\tK\r\n\r\n")
-    given sum == 85 && ok_len == 5 && cl1 == 42 && cl2 == 7 && cl3 == -1 && cl4 == -1 && cl5 == -1 && cl6 == -1 && cl_te == -1 && cl_byte0 == -1 && cl_ws_colon == -1 && cl_te_ws == -1 && htab_reason == 200 && bad_ver == -1 && empty_ver == -1 && dots_ver == -1 && multi_ver == -1 && http_raw_str_len(empty_host) == 0 && http_raw_str_len(slash_host) == 0 && http_raw_str_len(at_host) == 0 && http_raw_str_len(preported_host) == 0 && http_raw_str_len(bslash_host) == 0 && http_raw_str_len(raw_bad_host) == 0 && http_raw_str_len(crlf_get) == 0 && crlf_resp == -1 && bad_status_resp == -1 && bad_status_sep == -1 {
+    given sum == 85 && ok_len == 5 && cl1 == 42 && cl2 == 7 && cl3 == -1 && cl4 == -1 && cl5 == -1 && cl6 == -1 && cl_te == -1 && cl_byte0 == -1 && cl_ws_colon == -1 && cl_te_ws == -1 && cl_max_i32 == 2147483647 && cl_ovf_i32 == -1 && cl_ovf_big == -1 && htab_reason == 200 && bad_ver == -1 && empty_ver == -1 && dots_ver == -1 && multi_ver == -1 && http_raw_str_len(empty_host) == 0 && http_raw_str_len(slash_host) == 0 && http_raw_str_len(at_host) == 0 && http_raw_str_len(preported_host) == 0 && http_raw_str_len(bslash_host) == 0 && http_raw_str_len(raw_bad_host) == 0 && http_raw_str_len(crlf_get) == 0 && crlf_resp == -1 && bad_status_resp == -1 && bad_status_sep == -1 {
         give 0
     }
     give 1

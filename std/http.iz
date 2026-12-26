@@ -330,7 +330,7 @@ forge http_get(host: str, port: int, path: str, timeout_ms: int) -> str {
     written = http_write_step(stream, written, path);
     written = http_write_step(stream, written, " HTTP/1.1\r\nHost: ");
     written = http_write_host_header(stream, written, host, port);
-    written = http_write_step(stream, written, "\r\nUser-Agent: izel-http/0.79.0\r\nConnection: close\r\n\r\n");
+    written = http_write_step(stream, written, "\r\nUser-Agent: izel-http/0.80.0\r\nConnection: close\r\n\r\n");
     given written < 0 {
         http_close_preserving_status(stream);
         give "";
@@ -355,7 +355,7 @@ forge http_get_hex(host: str, port: int, path: str, timeout_ms: int) -> str {
     written = http_write_step(stream, written, path);
     written = http_write_step(stream, written, " HTTP/1.1\r\nHost: ");
     written = http_write_host_header(stream, written, host, port);
-    written = http_write_step(stream, written, "\r\nUser-Agent: izel-http/0.79.0\r\nConnection: close\r\n\r\n");
+    written = http_write_step(stream, written, "\r\nUser-Agent: izel-http/0.80.0\r\nConnection: close\r\n\r\n");
     given written < 0 {
         http_close_preserving_status(stream);
         give "";
@@ -382,7 +382,7 @@ forge http_post(host: str, port: int, path: str, content_type: str, body: str, t
     written = http_write_step(stream, written, path);
     written = http_write_step(stream, written, " HTTP/1.1\r\nHost: ");
     written = http_write_host_header(stream, written, host, port);
-    written = http_write_step(stream, written, "\r\nUser-Agent: izel-http/0.79.0\r\nContent-Type: ");
+    written = http_write_step(stream, written, "\r\nUser-Agent: izel-http/0.80.0\r\nContent-Type: ");
     written = http_write_step(stream, written, content_type);
     written = http_write_step(stream, written, "\r\nContent-Length: ");
     written = http_write_step(stream, written, len_str);
@@ -681,7 +681,7 @@ forge http_content_length(resp: str) -> int {
                     let b = http_raw_byte_at(resp, j)
                     given b >= 48 && b <= 57 {
                         let d = b - 48
-                        given val > 922337203685477580 || (val == 922337203685477580 && d > 7) {
+                        given val > 214748364 || (val == 214748364 && d > 7) {
                             give -1
                         }
                         val = val * 10 + d

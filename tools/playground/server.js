@@ -13,6 +13,10 @@ const MAX_CONCURRENT_RUNS = 4;
 const PUBLIC_STATIC_FILES = new Set(["index.html", "main.js", "styles.css"]);
 const PUBLIC_STATIC_DIRS = new Set(["pkg"]);
 let activeRuns = 0;
+let currentRunner = runIzelSource;
+function setRunner(fn) {
+  currentRunner = typeof fn === "function" ? fn : runIzelSource;
+}
 
 function contentTypeFor(filePath) {
   if (filePath.endsWith(".html")) return "text/html; charset=utf-8";
@@ -40,19 +44,32 @@ function readRequestBody(req) {
   return new Promise((resolve, reject) => {
     const chunks = [];
     let size = 0;
+    let settled = false;
 
     req.on("data", (chunk) => {
+      if (settled) return;
       size += chunk.length;
       if (size > MAX_BODY_BYTES) {
+        settled = true;
+        req.pause();
         reject(new Error("request body too large"));
-        req.destroy();
         return;
       }
       chunks.push(chunk);
     });
 
-    req.on("end", () => resolve(Buffer.concat(chunks).toString("utf8")));
-    req.on("error", reject);
+    req.on("end", () => {
+      if (!settled) {
+        settled = true;
+        resolve(Buffer.concat(chunks).toString("utf8"));
+      }
+    });
+    req.on("error", (err) => {
+      if (!settled) {
+        settled = true;
+        reject(err);
+      }
+    });
   });
 }
 
@@ -222,12 +239,17 @@ function runIzelSource(source) {
 function isAllowedLocalHost(hostHeader) {
   if (!hostHeader) return false;
   const raw = String(hostHeader).trim();
+  if (!raw || /[/?#@\s]/.test(raw)) return false;
   try {
     const parsed = new URL(`http://${raw}`);
     return (
-      parsed.hostname === "localhost" ||
-      parsed.hostname === "127.0.0.1" ||
-      parsed.hostname === "[::1]"
+      parsed.host === raw.toLowerCase() &&
+      parsed.pathname === "/" &&
+      !parsed.search &&
+      !parsed.hash &&
+      (parsed.hostname === "localhost" ||
+        parsed.hostname === "127.0.0.1" ||
+        parsed.hostname === "[::1]")
     );
   } catch {
     return false;
@@ -276,7 +298,15 @@ async function handleRuntimeRequest(req, res) {
   try {
     body = await readRequestBody(req);
   } catch (error) {
-    sendJson(res, 413, { ok: false, error: String(error.message || error) });
+    const payloadStr = JSON.stringify({ ok: false, error: String(error.message || error) });
+    res.writeHead(413, {
+      "Content-Type": "application/json; charset=utf-8",
+      "Content-Length": Buffer.byteLength(payloadStr),
+      "Cache-Control": "no-store",
+      Connection: "close",
+    });
+    res.on("finish", () => req.destroy());
+    res.end(payloadStr);
     return;
   }
 
@@ -299,7 +329,7 @@ async function handleRuntimeRequest(req, res) {
   }
   activeRuns += 1;
   try {
-    const result = await runIzelSource(payload.source);
+    const result = await currentRunner(payload.source);
     sendJson(res, result.ok ? 200 : 500, result);
   } catch (err) {
     sendJson(res, 500, { ok: false, error: String(err.message || err) });
@@ -419,5 +449,6 @@ module.exports = {
   isAllowedLocalOrigin,
   isJsonContentType,
   safeResolveStaticPath,
+  setRunner,
   MAX_CONCURRENT_RUNS,
 };

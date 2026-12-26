@@ -96,12 +96,14 @@ pub fn compute_git_sha256_with_dir(
 }
 
 fn is_valid_git_ref_label(version: &str) -> bool {
-    !version.is_empty()
-        && !version.contains("..")
-        && !version.contains('\\')
-        && !version.contains('\0')
-        && !version.starts_with('/')
-        && !version.ends_with('/')
+    if version == "HEAD" {
+        return true;
+    }
+    let Some((kind, value)) = version.split_once('=') else {
+        return false;
+    };
+    matches!(kind, "tag" | "branch" | "rev")
+        && crate::resolve::validate_git_ref(kind, value).is_ok()
 }
 
 pub fn resolve_cached_git_dir(
@@ -1754,7 +1756,7 @@ izel_http = { git = "https://github.com/VoxDroid/izel-http.git", tag = "v0.2.0" 
             Some(&cache),
             "depg",
             "git+https://example.com/a.git",
-            "nonexistent"
+            "tag=nonexistent"
         )
         .is_none());
         assert_eq!(
@@ -1932,7 +1934,7 @@ izel_http = { git = "https://github.com/VoxDroid/izel-http.git", tag = "v0.2.0" 
             Some(&missing_root),
             "demo",
             "https://example.com/a.git",
-            "1.0.0"
+            "tag=v1.0.0"
         )
         .is_none());
         let file_root =
@@ -1942,7 +1944,7 @@ izel_http = { git = "https://github.com/VoxDroid/izel-http.git", tag = "v0.2.0" 
             Some(&file_root),
             "demo",
             "https://example.com/a.git",
-            "1.0.0"
+            "tag=v1.0.0"
         )
         .is_none());
         let _ = fs::remove_file(&file_root);
@@ -2092,7 +2094,7 @@ version = "1.0.0"
         let canonical = crate::resolve::git_cache_dir_for_source(&base, "my_pkg", src);
         std::fs::create_dir_all(&canonical).unwrap();
         let found = super::resolve_cached_git_dir(Some(&base), "my_pkg", src, "branch=release/v1");
-        assert_eq!(found, Some(canonical));
+        assert_eq!(found, Some(canonical.clone()));
         let missing = super::resolve_cached_git_dir(
             Some(&base),
             "other_pkg",
@@ -2104,12 +2106,45 @@ version = "1.0.0"
             super::resolve_cached_git_dir(Some(&base), "my_pkg", src, "branch=../evil"),
             None
         );
-        for bad_ref in ["", "branch=a\\b", "branch=a\0b", "/abs/ref", "trail/"] {
+        assert_eq!(
+            super::resolve_cached_git_dir(Some(&base), "my_pkg", src, "HEAD"),
+            Some(canonical.clone())
+        );
+        for bad_ref in [
+            "",
+            "branch=a\\b",
+            "branch=a\0b",
+            "/abs/ref",
+            "trail/",
+            "branch=foo//bar",
+            "branch=main\n",
+            "branch=foo.lock",
+            "bogus=main",
+            "unprefixed",
+        ] {
             assert_eq!(
                 super::resolve_cached_git_dir(Some(&base), "my_pkg", src, bad_ref),
                 None
             );
         }
         let _ = std::fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn test_v0800_find_cached_git_checkout_missing_git_subdir() {
+        let dir = std::env::temp_dir().join(format!(
+            "izel_v0800_missing_git_subdir_{}",
+            std::process::id()
+        ));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        assert!(super::resolve_cached_git_dir(
+            Some(&dir),
+            "pkg",
+            "git+https://example.com/pkg.git",
+            "branch=main",
+        )
+        .is_none());
+        let _ = fs::remove_dir_all(&dir);
     }
 }

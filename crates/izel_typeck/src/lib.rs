@@ -1230,6 +1230,8 @@ impl TypeChecker {
                     // Izel's 'draw std/io' pulls items into the current scope and under their module path
                     let mut saved_forges = std::collections::HashMap::new();
                     let mut saved_non_forges = std::collections::HashMap::new();
+                    let mut saved_shape_meta = std::collections::HashMap::new();
+                    let mut saved_weaves = std::collections::HashMap::new();
                     for item in &module.items {
                         match item {
                             ast::Item::Forge(f) => {
@@ -1244,6 +1246,13 @@ impl TypeChecker {
                             ast::Item::Shape(sh) => {
                                 saved_non_forges.entry(sh.name.clone()).or_insert_with(|| {
                                     self.env.last_mut().and_then(|s| s.remove(&sh.name))
+                                });
+                                saved_shape_meta.entry(sh.name.clone()).or_insert_with(|| {
+                                    (
+                                        self.shape_layouts.remove(&sh.name),
+                                        self.derived_weaves.remove(&sh.name),
+                                        self.shape_invariants.remove(&sh.name),
+                                    )
                                 });
                             }
                             ast::Item::Dual(du) => {
@@ -1260,6 +1269,9 @@ impl TypeChecker {
                                 saved_non_forges.entry(wv.name.clone()).or_insert_with(|| {
                                     self.env.last_mut().and_then(|s| s.remove(&wv.name))
                                 });
+                                saved_weaves
+                                    .entry(wv.name.clone())
+                                    .or_insert_with(|| self.weaves.remove(&wv.name));
                             }
                             _ => {}
                         }
@@ -1284,6 +1296,22 @@ impl TypeChecker {
                         }
                         if let Some(prev) = prev_env {
                             self.define_scheme(tname, prev);
+                        }
+                    }
+                    for (sname, (prev_layout, prev_derives, prev_invs)) in saved_shape_meta {
+                        if let Some(layout) = prev_layout {
+                            self.shape_layouts.insert(sname.clone(), layout);
+                        }
+                        if let Some(derives) = prev_derives {
+                            self.derived_weaves.insert(sname.clone(), derives);
+                        }
+                        if let Some(invs) = prev_invs {
+                            self.shape_invariants.insert(sname, invs);
+                        }
+                    }
+                    for (wname, prev_weave) in saved_weaves {
+                        if let Some(w) = prev_weave {
+                            self.weaves.insert(wname, w);
                         }
                     }
                     for (fname, (prev_env, prev_overloads, prev_boundary)) in saved_forges {
