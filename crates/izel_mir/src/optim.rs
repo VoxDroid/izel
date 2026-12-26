@@ -202,10 +202,10 @@ impl ConstFold {
                                 }
                                 BinOp::Eq => Some(Constant::Bool(a == b)),
                                 BinOp::Ne => Some(Constant::Bool(a != b)),
-                                BinOp::Lt => Some(Constant::Bool(a < b)),
-                                BinOp::Le => Some(Constant::Bool(a <= b)),
-                                BinOp::Gt => Some(Constant::Bool(a > b)),
-                                BinOp::Ge => Some(Constant::Bool(a >= b)),
+                                BinOp::Lt => (*a >= 0 && *b >= 0).then_some(Constant::Bool(a < b)),
+                                BinOp::Le => (*a >= 0 && *b >= 0).then_some(Constant::Bool(a <= b)),
+                                BinOp::Gt => (*a >= 0 && *b >= 0).then_some(Constant::Bool(a > b)),
+                                BinOp::Ge => (*a >= 0 && *b >= 0).then_some(Constant::Bool(a >= b)),
                             };
                             if let Some(c) = folded {
                                 *rv = Rvalue::Use(Operand::Constant(c));
@@ -6111,6 +6111,44 @@ fn test_v0800_const_fold_switch_int_width_bounds() {
         assert_eq!(
             format!("{:?}", body.blocks[b0].terminator),
             format!("{:?}", Some(Terminator::Goto(expected)))
+        );
+    }
+}
+
+#[cfg(test)]
+#[test]
+fn test_v0810_constfold_skips_ambiguous_negative_relational_cmp() {
+    use izel_typeck::type_system::PrimType;
+    for (op, lhs, rhs) in [
+        (BinOp::Lt, -1i128, 0i128),
+        (BinOp::Lt, 0i128, -1i128),
+        (BinOp::Le, -1i128, 0i128),
+        (BinOp::Le, 0i128, -1i128),
+        (BinOp::Gt, -1i128, 0i128),
+        (BinOp::Gt, 0i128, -1i128),
+        (BinOp::Ge, -1i128, 0i128),
+        (BinOp::Ge, 0i128, -1i128),
+    ] {
+        let mut body = MirBody::new();
+        body.locals.push(LocalData {
+            name: "r".to_string(),
+            ty: Type::Prim(PrimType::Bool),
+        });
+        body.blocks[body.entry]
+            .instructions
+            .push(Instruction::Assign(
+                Local(0),
+                Rvalue::Binary(
+                    op,
+                    Operand::Constant(Constant::Int(lhs)),
+                    Operand::Constant(Constant::Int(rhs)),
+                ),
+            ));
+        body.blocks[body.entry].terminator =
+            Some(Terminator::Return(Some(Operand::Copy(Local(0)))));
+        assert!(
+            !ConstFold::run_changed(&mut body),
+            "ConstFold must not fold sign-ambiguous {op:?}({lhs}, {rhs})"
         );
     }
 }

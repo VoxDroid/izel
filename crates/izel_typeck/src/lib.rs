@@ -1232,6 +1232,7 @@ impl TypeChecker {
                     let mut saved_non_forges = std::collections::HashMap::new();
                     let mut saved_shape_meta = std::collections::HashMap::new();
                     let mut saved_weaves = std::collections::HashMap::new();
+                    let mut saved_scroll_errors = std::collections::HashMap::new();
                     for item in &module.items {
                         match item {
                             ast::Item::Forge(f) => {
@@ -1264,6 +1265,9 @@ impl TypeChecker {
                                 saved_non_forges.entry(sc.name.clone()).or_insert_with(|| {
                                     self.env.last_mut().and_then(|s| s.remove(&sc.name))
                                 });
+                                saved_scroll_errors
+                                    .entry(sc.name.clone())
+                                    .or_insert_with(|| self.custom_error_types.remove(&sc.name));
                             }
                             ast::Item::Weave(wv) => {
                                 saved_non_forges.entry(wv.name.clone()).or_insert_with(|| {
@@ -1279,6 +1283,7 @@ impl TypeChecker {
                     for item in &module.items {
                         self.collect_item_signature(item);
                     }
+                    let mut had_prev_non_forge = std::collections::HashSet::new();
                     for (tname, prev_env) in saved_non_forges {
                         if let Some(drawn_scheme) =
                             self.env.last().and_then(|s| s.get(&tname)).cloned()
@@ -1295,23 +1300,56 @@ impl TypeChecker {
                             }
                         }
                         if let Some(prev) = prev_env {
+                            had_prev_non_forge.insert(tname.clone());
                             self.define_scheme(tname, prev);
                         }
                     }
                     for (sname, (prev_layout, prev_derives, prev_invs)) in saved_shape_meta {
-                        if let Some(layout) = prev_layout {
-                            self.shape_layouts.insert(sname.clone(), layout);
+                        let had_prev = had_prev_non_forge.contains(&sname);
+                        match prev_layout {
+                            Some(layout) => {
+                                self.shape_layouts.insert(sname.clone(), layout);
+                            }
+                            None if had_prev => {
+                                self.shape_layouts.remove(&sname);
+                            }
+                            None => {}
                         }
-                        if let Some(derives) = prev_derives {
-                            self.derived_weaves.insert(sname.clone(), derives);
+                        match prev_derives {
+                            Some(derives) => {
+                                self.derived_weaves.insert(sname.clone(), derives);
+                            }
+                            None if had_prev => {
+                                self.derived_weaves.remove(&sname);
+                            }
+                            None => {}
                         }
-                        if let Some(invs) = prev_invs {
-                            self.shape_invariants.insert(sname, invs);
+                        match prev_invs {
+                            Some(invs) => {
+                                self.shape_invariants.insert(sname, invs);
+                            }
+                            None if had_prev => {
+                                self.shape_invariants.remove(&sname);
+                            }
+                            None => {}
                         }
                     }
                     for (wname, prev_weave) in saved_weaves {
-                        if let Some(w) = prev_weave {
-                            self.weaves.insert(wname, w);
+                        match prev_weave {
+                            Some(w) => {
+                                self.weaves.insert(wname, w);
+                            }
+                            None if had_prev_non_forge.contains(&wname) => {
+                                self.weaves.remove(&wname);
+                            }
+                            None => {}
+                        }
+                    }
+                    for (scname, prev_is_err) in saved_scroll_errors {
+                        if prev_is_err {
+                            self.custom_error_types.insert(scname);
+                        } else if had_prev_non_forge.contains(&scname) {
+                            self.custom_error_types.remove(&scname);
                         }
                     }
                     for (fname, (prev_env, prev_overloads, prev_boundary)) in saved_forges {
@@ -10959,5 +10997,76 @@ forge ov(x: i32) -> i32 { give x }
         );
         // Calling draw_a again hits handled_modules early return
         tc.collect_item_signature(&draw_a);
+    }
+
+    #[test]
+    fn test_v0810_colliding_draw_does_not_leak_metadata_to_plain_locals_and_preserves_error_scroll()
+    {
+        let parse = |src: &str| {
+            let tokens = tokenize(src);
+            let mut parser = izel_parser::Parser::new(tokens, src.to_string());
+            let cst = parser.parse_source_file();
+            izel_ast_lower::Lowerer::new(src).lower_module(&cst)
+        };
+        let local_src = r#"
+shape PlainBox { x: i64 }
+scroll PlainLayoutClash { K }
+scroll PlainErr { A }
+#[error]
+scroll LocalErr { B }
+shape PlainWeave { y: i64 }
+"#;
+        let drawn_src = r#"
+#[packed]
+#[derive(Debug)]
+shape PlainBox { a: i64 }
+#[packed]
+shape PlainLayoutClash { a: i64 }
+#[packed]
+shape DrawnOnlyBox { a: i64 }
+weave PlainWeave { forge m() -> i64 }
+weave DrawnOnlyWeave { forge m() -> i64 }
+#[error]
+scroll PlainErr { X }
+scroll LocalErr { Y }
+#[error]
+scroll DrawnOnlyErr { Z }
+"#;
+        let mut tc = TypeChecker::new();
+        let local_ast = parse(local_src);
+        let mut drawn_ast = parse(drawn_src);
+        // Attach a shape invariant to drawn PlainBox & DrawnOnlyBox so shape_invariants is exercised
+        for item in &mut drawn_ast.items {
+            if let ast::Item::Shape(sh) = item {
+                sh.invariants
+                    .push(ast::Expr::Ident("x".to_string(), Span::dummy()));
+            }
+        }
+        tc.ast_modules.insert("other".to_string(), drawn_ast);
+        for item in &local_ast.items {
+            tc.collect_item_signature(item);
+        }
+        let draw_item = ast::Item::Draw(ast::Draw {
+            path: vec!["other".to_string()],
+            is_wildcard: false,
+            span: Span::dummy(),
+        });
+        tc.collect_item_signature(&draw_item);
+
+        // Plain local shape must NOT inherit drawn layout, derives, or invariants
+        assert!(!tc.shape_layouts.get("PlainBox").unwrap().packed);
+        assert!(!tc.shape_layouts.contains_key("PlainLayoutClash"));
+        assert!(!tc.derived_weaves.contains_key("PlainBox"));
+        assert!(!tc.shape_invariants.contains_key("PlainBox"));
+        // Non-colliding drawn shape keeps its metadata
+        assert!(tc.shape_layouts.contains_key("DrawnOnlyBox"));
+        assert!(tc.shape_invariants.contains_key("DrawnOnlyBox"));
+        // Colliding local env item must NOT inherit drawn weave; non-colliding drawn weave kept
+        assert!(!tc.weaves.contains_key("PlainWeave"));
+        assert!(tc.weaves.contains_key("DrawnOnlyWeave"));
+        // Plain local scroll must NOT become #[error]; local #[error] scroll preserved; drawn-only #[error] kept
+        assert!(!tc.custom_error_types.contains("PlainErr"));
+        assert!(tc.custom_error_types.contains("LocalErr"));
+        assert!(tc.custom_error_types.contains("DrawnOnlyErr"));
     }
 }

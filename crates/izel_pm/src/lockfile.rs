@@ -655,6 +655,13 @@ fn verify_project_lockfile_content(
                         dep_name, pkg.source, expected_src
                     ));
                 }
+                let expected_ver = spec.ref_label();
+                if pkg.version != expected_ver {
+                    return Err(format!(
+                        "Izel.lock git version mismatch for '{}': locked '{}' != expected '{}'",
+                        dep_name, pkg.version, expected_ver
+                    ));
+                }
             }
         }
     }
@@ -2145,6 +2152,56 @@ version = "1.0.0"
             "branch=main",
         )
         .is_none());
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn test_v0810_verify_lockfile_rejects_git_version_drift() {
+        use super::{LockedPackage, Lockfile};
+        let dir =
+            std::env::temp_dir().join(format!("izel_v0810_git_ver_drift_{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        let manifest_str = "[package]\nname = \"app\"\nversion = \"0.1.0\"\n[dependencies]\ng = { git = \"https://example.com/g.git\", rev = \"deadbeef\" }\n";
+        let manifest_path = dir.join("Izel.toml");
+        fs::write(&manifest_path, manifest_str).unwrap();
+        let manifest = crate::manifest::parse_manifest(manifest_str).unwrap();
+        let src = "git+https://example.com/g.git#rev=deadbeef";
+        let bad_lock = Lockfile {
+            version: 2,
+            packages: vec![
+                LockedPackage {
+                    name: "app".to_string(),
+                    version: "0.1.0".to_string(),
+                    source: Some("path+.".to_string()),
+                    checksum: Some(crate::resolve::compute_package_checksum(
+                        "app", "0.1.0", "path+.",
+                    )),
+                },
+                LockedPackage {
+                    name: "g".to_string(),
+                    version: "branch:main".to_string(),
+                    source: Some(src.to_string()),
+                    checksum: Some(crate::resolve::compute_package_checksum(
+                        "g",
+                        "branch:main",
+                        src,
+                    )),
+                },
+            ],
+        };
+        let err = super::verify_project_lockfile_content(
+            &dir,
+            &manifest,
+            &super::render_lockfile(&bad_lock),
+            None,
+            true,
+        )
+        .unwrap_err();
+        assert!(
+            err.contains("Izel.lock git version mismatch"),
+            "unexpected error: {err}"
+        );
         let _ = fs::remove_dir_all(&dir);
     }
 }

@@ -129,6 +129,34 @@ async function run() {
       hugeBody
     );
     assert.strictEqual(tooLarge.status, 413);
+    assert.strictEqual(tooLarge.headers.connection, "close");
+    assert.strictEqual(tooLarge.headers["cache-control"], "no-store");
+    const tooLargeJson = JSON.parse(tooLarge.body);
+    assert.strictEqual(tooLargeJson.ok, false);
+    assert.match(tooLargeJson.error, /too large/i);
+
+    assert.strictEqual(isAllowedLocalHost("localhost:80"), true);
+    assert.strictEqual(isAllowedLocalHost("127.0.0.1:80"), true);
+    assert.strictEqual(isAllowedLocalHost("[::1]:80"), true);
+
+    const getApiRun = await request(port, "GET", "/api/run");
+    assert.strictEqual(getApiRun.status, 405);
+    assert.strictEqual(getApiRun.headers.allow, "POST");
+    const headApiRun = await request(port, "HEAD", "/api/run");
+    assert.strictEqual(headApiRun.status, 405);
+    assert.strictEqual(headApiRun.headers.allow, "POST");
+
+    const nonStringSource = await request(
+      port,
+      "POST",
+      "/api/run",
+      {
+        Host: `127.0.0.1:${port}`,
+        "Content-Type": "application/json",
+      },
+      JSON.stringify({ source: 12345 })
+    );
+    assert.strictEqual(nonStringSource.status, 400);
 
     // Deterministic MAX_CONCURRENT_RUNS saturation test -> HTTP 429
     const releases = [];
@@ -171,6 +199,32 @@ async function run() {
       for (const rel of releases) rel();
       const completed = await Promise.all(inFlight);
       for (const r of completed) assert.strictEqual(r.status, 200);
+
+      // Rejected runner promise must return 500 and release activeRuns in finally
+      setRunner(() => Promise.reject(new Error("runner boom")));
+      const failedRun = await request(
+        port,
+        "POST",
+        "/api/run",
+        {
+          Host: `127.0.0.1:${port}`,
+          "Content-Type": "application/json",
+        },
+        JSON.stringify({ source: "forge main() {}" })
+      );
+      assert.strictEqual(failedRun.status, 500);
+      setRunner(() => Promise.resolve({ ok: true, stdout: "recovered", stderr: "" }));
+      const recoveredRun = await request(
+        port,
+        "POST",
+        "/api/run",
+        {
+          Host: `127.0.0.1:${port}`,
+          "Content-Type": "application/json",
+        },
+        JSON.stringify({ source: "forge main() {}" })
+      );
+      assert.strictEqual(recoveredRun.status, 200);
     } finally {
       setRunner(null);
     }

@@ -4,6 +4,18 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
+## [0.81.0] - 2026-12-26
+
+### Fixed
+- **Parser Pattern Literals (`crates/izel_parser`)**: Handled `Char`, `Byte`, and `ByteStr` literals (terminated and unterminated) in `parse_pattern_inner`, emitting `NodeKind::Error` for unterminated literals instead of silently dropping tokens.
+- **Typeck Colliding `draw` Side-Table Isolation (`crates/izel_typeck`)**: Removed drawn `shape_layouts`, `derived_weaves`, `shape_invariants`, and `weaves` entries when a colliding local item existed without those attributes, and snapshotted/restored `custom_error_types` across colliding `scroll` draws.
+- **MIR `ConstFold` Unsigned Comparison Guard (`crates/izel_mir`)**: Stopped `ConstFold` from folding sign-ambiguous negative relational comparisons (`Lt`/`Le`/`Gt`/`Ge`) on untyped `Constant::Int(i128)` values so `u128` comparisons with the MSB set are never miscompiled.
+- **Effect Linter Member Calls & Slice `impl`s (`crates/izel_lint`)**: Prefixed `Expr::Member` method calls in `collect_block_calls` so receiver method calls no longer collide with unrelated local pure forges to emit false-positive `W0011`, and collected non-`Path`/`Prim` `impl` blocks in `collect_scoped` to match `check_scoped`.
+- **HTTP Content-Length Status & 4 MiB Truncation Guard (`std/http.iz`)**: Updated `http_content_length` to distinguish absent headers (`io_last_status == 0`) from malformed/smuggled/overflow headers (`io_last_status == -1`), and added bounded 4 MiB read helpers (`http_read_bounded`, `http_read_bounded_hex`) that set `io_last_status == -2` and return `""` instead of silently truncating oversized responses.
+- **Package Manager Git Ref & Lockfile Version Validation (`crates/izel_pm`)**: Verified `pkg.version == spec.ref_label()` for Git dependencies in `verify_project_lockfile_content`, and tightened `validate_git_ref` to reject internal dot/lock path segments (`a/.b`, `a./b`, `a.lock/b`) and non-hex `rev` values.
+- **Playground Server & Live HTTP Tests (`tools/playground`)**: Distinguished `PAYLOAD_TOO_LARGE` (`413`) from general stream errors (`400`) with a `headersSent`/`writableEnded`/`destroyed` guard, returned `405` (`Allow: POST`) for non-`POST` `/api/run` requests, accepted default port `:80` in `isAllowedLocalHost`, and expanded `server.test.js` coverage for `413` headers/JSON, `405`, `400` non-string `source`, and rejected runner promise cleanup.
+- **Docs & Release CI Hardening (`docs/`, `.github/workflows/`)**: Fixed stale `ROADMAP_TO_V1.md` milestone header theme, documented `server.test.js` in `docs/ci_workflow_notes.md`, tightened `release.yml` `verify-version` to enforce roadmap header/table theme parity, and pinned all GitHub Actions in `ci.yml`, `nightly.yml`, and `release.yml` to commit SHAs.
+
 ## [0.80.0] - 2026-12-26
 
 ### Fixed

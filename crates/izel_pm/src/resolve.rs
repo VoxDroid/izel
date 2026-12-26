@@ -338,16 +338,16 @@ pub fn validate_git_ref(kind: &str, value: &str) -> Result<(), String> {
     let valid_chars = value
         .chars()
         .all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | '/' | '-'));
+    let bad_segment = value.split('/').any(|seg| {
+        seg.is_empty() || seg.starts_with('.') || seg.ends_with('.') || seg.ends_with(".lock")
+    });
+    let bad_rev = kind == "rev" && !value.bytes().all(|b| b.is_ascii_hexdigit());
     if value.is_empty()
         || !valid_chars
         || value.starts_with('-')
-        || value.starts_with('/')
-        || value.ends_with('/')
-        || value.starts_with('.')
-        || value.ends_with('.')
-        || value.ends_with(".lock")
         || value.contains("..")
-        || value.contains("//")
+        || bad_segment
+        || bad_rev
     {
         return Err(format!("Invalid git dependency {}: '{}'", kind, value));
     }
@@ -1024,7 +1024,7 @@ mod tests {
             url: repo_dir.to_string_lossy().into_owned(),
             tag: None,
             branch: None,
-            rev: Some("HEAD".to_string()),
+            rev: Some("0123456789abcdef".to_string()),
         };
         super::FORCE_GIT_CMD_FAIL.with(|c| c.set(1));
         assert!(super::fetch_git_dependency("g1", &spec_rev, &cache, false).is_err());
@@ -1059,6 +1059,10 @@ mod tests {
         assert!(super::validate_git_ref("tag", "refs/heads/main.lock").is_err());
         assert!(super::validate_git_ref("branch", "a//b").is_err());
         assert!(super::validate_git_ref("branch", "main@{1}").is_err());
+        assert!(super::validate_git_ref("branch", "a/.b").is_err());
+        assert!(super::validate_git_ref("branch", "a./b").is_err());
+        assert!(super::validate_git_ref("branch", "a.lock/b").is_err());
+        assert!(super::validate_git_ref("rev", "not-hex-sha").is_err());
 
         let tmp = std::env::temp_dir().join("izel_git_ref_inject_test");
         let bad_tag = crate::manifest::GitDepSpec {

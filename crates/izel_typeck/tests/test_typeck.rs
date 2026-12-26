@@ -1055,3 +1055,56 @@ draw mod_other
         "local weave definition must not be clobbered by colliding draw"
     );
 }
+
+#[test]
+fn test_v0810_rlib_colliding_draw_metadata_isolation_and_error_scroll() {
+    let mut mod_other = parse_module(
+        r#"
+@packed
+@derive(Debug)
+shape PlainBox { a: i64 }
+@packed
+shape PlainLayoutClash { a: i64 }
+@packed
+shape DrawnOnlyBox { a: i64 }
+weave PlainWeave { forge m(self) -> i64 }
+weave DrawnOnlyWeave { forge m(self) -> i64 }
+@error
+scroll PlainErr { X }
+scroll LocalErr { Y }
+@error
+scroll DrawnOnlyErr { Z }
+"#,
+    );
+    for item in &mut mod_other.items {
+        if let ast::Item::Shape(sh) = item {
+            sh.invariants
+                .push(ast::Expr::Literal(ast::Literal::Bool(true)));
+        }
+    }
+    let main_mod = parse_module(
+        r#"
+shape PlainBox { x: i64 }
+scroll PlainLayoutClash { K }
+scroll PlainErr { A }
+@error
+scroll LocalErr { B }
+shape PlainWeave { y: i64 }
+draw mod_other
+"#,
+    );
+    let mut mods = std::collections::HashMap::new();
+    mods.insert("mod_other".to_string(), mod_other);
+    let mut tc = TypeChecker::new();
+    tc.check_project(&main_mod, mods);
+    assert!(!tc.shape_layouts.get("PlainBox").unwrap().packed);
+    assert!(!tc.shape_layouts.contains_key("PlainLayoutClash"));
+    assert!(tc.shape_layouts.get("DrawnOnlyBox").unwrap().packed);
+    assert!(!tc.derived_weaves.contains_key("PlainBox"));
+    assert!(!tc.shape_invariants.contains_key("PlainBox"));
+    assert!(!tc.weaves.contains_key("PlainWeave"));
+    assert!(tc.weaves.contains_key("DrawnOnlyWeave"));
+    assert!(!tc.custom_error_types.contains("PlainErr"));
+    assert!(tc.custom_error_types.contains("LocalErr"));
+    assert!(tc.custom_error_types.contains("DrawnOnlyErr"));
+}

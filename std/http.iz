@@ -75,8 +75,42 @@ forge http_raw_request(host: str, port: int, raw_req: str, timeout_ms: int) -> s
         http_close_preserving_status(stream);
         give "";
     }
-    let resp = http_raw_tcp_read(stream, 4194304, timeout_ms);
+    let resp = http_read_bounded(stream, timeout_ms);
     http_close_preserving_status(stream);
+    give resp;
+}
+
+// Reads up to 4 MiB from `stream`; if more bytes remain, frees the partial buffer, sets io_last_status to -2, and returns "".
+forge http_read_bounded(stream: int, timeout_ms: int) -> str {
+    let resp = http_raw_tcp_read(stream, 4194304, timeout_ms);
+    given http_raw_io_last_status() == 0 && http_raw_str_len(resp) >= 4194304 {
+        let extra = http_raw_tcp_read(stream, 1, timeout_ms);
+        let extra_len = http_raw_str_len(extra);
+        http_raw_str_free(extra);
+        given extra_len > 0 {
+            http_raw_str_free(resp);
+            let ignored = http_raw_set_io_last_status(-2);
+            give "";
+        }
+        let ignored = http_raw_set_io_last_status(0);
+    }
+    give resp;
+}
+
+// Reads up to 4 MiB as hex (8 MiB hex chars); if more bytes remain, frees the partial buffer, sets io_last_status to -2, and returns "".
+forge http_read_bounded_hex(stream: int, timeout_ms: int) -> str {
+    let resp = http_raw_tcp_read_hex(stream, 4194304, timeout_ms);
+    given http_raw_io_last_status() == 0 && http_raw_str_len(resp) >= 8388608 {
+        let extra = http_raw_tcp_read_hex(stream, 1, timeout_ms);
+        let extra_len = http_raw_str_len(extra);
+        http_raw_str_free(extra);
+        given extra_len > 0 {
+            http_raw_str_free(resp);
+            let ignored = http_raw_set_io_last_status(-2);
+            give "";
+        }
+        let ignored = http_raw_set_io_last_status(0);
+    }
     give resp;
 }
 
@@ -330,12 +364,12 @@ forge http_get(host: str, port: int, path: str, timeout_ms: int) -> str {
     written = http_write_step(stream, written, path);
     written = http_write_step(stream, written, " HTTP/1.1\r\nHost: ");
     written = http_write_host_header(stream, written, host, port);
-    written = http_write_step(stream, written, "\r\nUser-Agent: izel-http/0.80.0\r\nConnection: close\r\n\r\n");
+    written = http_write_step(stream, written, "\r\nUser-Agent: izel-http/0.81.0\r\nConnection: close\r\n\r\n");
     given written < 0 {
         http_close_preserving_status(stream);
         give "";
     }
-    let resp = http_raw_tcp_read(stream, 4194304, timeout_ms);
+    let resp = http_read_bounded(stream, timeout_ms);
     http_close_preserving_status(stream);
     give resp;
 }
@@ -355,12 +389,12 @@ forge http_get_hex(host: str, port: int, path: str, timeout_ms: int) -> str {
     written = http_write_step(stream, written, path);
     written = http_write_step(stream, written, " HTTP/1.1\r\nHost: ");
     written = http_write_host_header(stream, written, host, port);
-    written = http_write_step(stream, written, "\r\nUser-Agent: izel-http/0.80.0\r\nConnection: close\r\n\r\n");
+    written = http_write_step(stream, written, "\r\nUser-Agent: izel-http/0.81.0\r\nConnection: close\r\n\r\n");
     given written < 0 {
         http_close_preserving_status(stream);
         give "";
     }
-    let resp = http_raw_tcp_read_hex(stream, 4194304, timeout_ms);
+    let resp = http_read_bounded_hex(stream, timeout_ms);
     http_close_preserving_status(stream);
     give resp;
 }
@@ -382,7 +416,7 @@ forge http_post(host: str, port: int, path: str, content_type: str, body: str, t
     written = http_write_step(stream, written, path);
     written = http_write_step(stream, written, " HTTP/1.1\r\nHost: ");
     written = http_write_host_header(stream, written, host, port);
-    written = http_write_step(stream, written, "\r\nUser-Agent: izel-http/0.80.0\r\nContent-Type: ");
+    written = http_write_step(stream, written, "\r\nUser-Agent: izel-http/0.81.0\r\nContent-Type: ");
     written = http_write_step(stream, written, content_type);
     written = http_write_step(stream, written, "\r\nContent-Length: ");
     written = http_write_step(stream, written, len_str);
@@ -395,7 +429,7 @@ forge http_post(host: str, port: int, path: str, content_type: str, body: str, t
         http_close_preserving_status(stream);
         give "";
     }
-    let resp = http_raw_tcp_read(stream, 4194304, timeout_ms);
+    let resp = http_read_bounded(stream, timeout_ms);
     http_close_preserving_status(stream);
     give resp;
 }
@@ -640,13 +674,15 @@ forge http_has_bare_cr_or_lf(resp: str, hdr_end: int) -> bool {
     give false
 }
 
-// Parses the integer Content-Length header value from an HTTP/1.x message, or -1 if absent/invalid or conflicting with Transfer-Encoding.
+// Parses the integer Content-Length header value from an HTTP/1.x message.
+// Sets io_last_status to 0 when valid or cleanly absent (-1), and -1 when malformed, smuggled, or overflowing.
 forge http_content_length(resp: str) -> int {
     let hdr_end = http_body_offset(resp)
     given hdr_end < 0
         || http_has_bare_cr_or_lf(resp, hdr_end)
         || http_has_invalid_header_name_ws(resp, hdr_end)
         || http_has_transfer_encoding(resp, hdr_end) {
+        let ignored = http_raw_set_io_last_status(-1)
         give -1
     }
     let ~found = -1
@@ -669,6 +705,7 @@ forge http_content_length(resp: str) -> int {
                 && http_ascii_lower(http_raw_byte_at(resp, i + 13)) == 104
                 && http_raw_byte_at(resp, i + 14) == 58 {
                 given found >= 0 {
+                    let ignored = http_raw_set_io_last_status(-1)
                     give -1
                 }
                 let ~j = i + 15
@@ -682,6 +719,7 @@ forge http_content_length(resp: str) -> int {
                     given b >= 48 && b <= 57 {
                         let d = b - 48
                         given val > 214748364 || (val == 214748364 && d > 7) {
+                            let ignored = http_raw_set_io_last_status(-1)
                             give -1
                         }
                         val = val * 10 + d
@@ -692,12 +730,14 @@ forge http_content_length(resp: str) -> int {
                             j += 1
                         }
                         given j + 1 >= hdr_end || http_raw_byte_at(resp, j) != 13 || http_raw_byte_at(resp, j + 1) != 10 {
+                            let ignored = http_raw_set_io_last_status(-1)
                             give -1
                         }
                         j = hdr_end
                     }
                 }
                 given digits == 0 {
+                    let ignored = http_raw_set_io_last_status(-1)
                     give -1
                 }
                 found = val
@@ -705,5 +745,6 @@ forge http_content_length(resp: str) -> int {
         }
         i += 1
     }
+    let ignored = http_raw_set_io_last_status(0)
     give found
 }
