@@ -2316,10 +2316,16 @@ impl<'ctx, 'a> MirCodegen<'ctx, 'a> {
                 let int_ty = val.get_type();
                 let bw = int_ty.get_bit_width();
                 let is_wide = bw > 64;
+                let is_unsigned = bw == 1 || Self::is_unsigned_operand(op, body);
                 let max_val = if bw < 128 {
                     (1u128 << bw) - 1
                 } else {
                     u128::MAX
+                };
+                let max_signed = if bw < 128 {
+                    (1u128 << (bw - 1)) - 1
+                } else {
+                    i128::MAX as u128
                 };
                 let min_signed = if bw < 128 {
                     -(1i128 << (bw - 1))
@@ -2330,7 +2336,13 @@ impl<'ctx, 'a> MirCodegen<'ctx, 'a> {
                 let cases: Vec<(IntValue<'ctx>, LlvmBasicBlock<'ctx>)> = targets
                     .iter()
                     .filter_map(|(k, v)| {
-                        let norm_k = if *k <= max_val {
+                        let norm_k = if is_unsigned {
+                            if *k <= max_val {
+                                *k
+                            } else {
+                                return None;
+                            }
+                        } else if *k <= max_signed {
                             *k
                         } else if (*k as i128) >= min_signed && (*k as i128) < 0 {
                             *k & max_val
@@ -16662,5 +16674,73 @@ mod tests {
         mcg.gen_mir_body(test_fn, &body).expect("gen_mir_body");
         let ir = cg.module.print_to_string().to_string();
         assert_eq!(ir.matches("i8 1, label").count(), 1, "IR:\n{ir}");
+        assert_eq!(ir.matches("i8 -1, label").count(), 1, "IR:\n{ir}");
+        // Unsigned u8 scrutinee must reject (-1i128) as u128 -> b1 and map 255u128 -> b2 (bb_1).
+        assert!(ir.contains("i8 -1, label %bb2"), "IR:\n{ir}");
+    }
+
+    #[test]
+    fn test_v0800_switch_int_signed_i8_rejects_oob_positive_and_negative() {
+        let context = Context::create();
+        let cg = Codegen::new(&context, "v0800_switch_i8", "");
+        let mut body = izel_mir::MirBody::new();
+        let l_x = izel_mir::Local(0);
+        let l_res = izel_mir::Local(1);
+        for (name, ty) in [
+            ("x", Type::Prim(PrimType::I8)),
+            ("res", Type::Prim(PrimType::I32)),
+        ] {
+            body.locals.push(izel_mir::LocalData {
+                name: name.into(),
+                ty,
+            });
+        }
+        let b1 = body.blocks.add_node(izel_mir::BasicBlock {
+            instructions: vec![izel_mir::Instruction::Assign(
+                l_res,
+                izel_mir::Rvalue::Use(izel_mir::Operand::Constant(izel_mir::Constant::Int(10))),
+            )],
+            terminator: Some(izel_mir::Terminator::Return(Some(izel_mir::Operand::Copy(
+                l_res,
+            )))),
+        });
+        let b2 = body.blocks.add_node(izel_mir::BasicBlock {
+            instructions: vec![izel_mir::Instruction::Assign(
+                l_res,
+                izel_mir::Rvalue::Use(izel_mir::Operand::Constant(izel_mir::Constant::Int(20))),
+            )],
+            terminator: Some(izel_mir::Terminator::Return(Some(izel_mir::Operand::Copy(
+                l_res,
+            )))),
+        });
+        let b0 = body.blocks.add_node(izel_mir::BasicBlock {
+            instructions: vec![izel_mir::Instruction::Assign(
+                l_x,
+                izel_mir::Rvalue::Use(izel_mir::Operand::Constant(izel_mir::Constant::Int(-1))),
+            )],
+            terminator: Some(izel_mir::Terminator::SwitchInt(
+                izel_mir::Operand::Copy(l_x),
+                vec![
+                    (128u128, b2),
+                    ((-129i128) as u128, b2),
+                    ((-1i128) as u128, b1),
+                    (127u128, b2),
+                ],
+                b2,
+            )),
+        });
+        body.entry = b0;
+
+        let test_fn = cg.module.add_function(
+            "switch_i8_signed",
+            context.i32_type().fn_type(&[], false),
+            None,
+        );
+        let mut mcg = MirCodegen::new(&context, &cg.module, &cg.builder);
+        mcg.gen_mir_body(test_fn, &body).expect("gen_mir_body");
+        let ir = cg.module.print_to_string().to_string();
+        assert!(ir.contains("i8 -1, label %bb1"), "IR:\n{ir}");
+        assert!(ir.contains("i8 127, label %bb2"), "IR:\n{ir}");
+        assert!(!ir.contains("i8 -128,"), "IR:\n{ir}");
     }
 }

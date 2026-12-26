@@ -996,3 +996,62 @@ weave Show { forge show(); }
         })],
     });
 }
+
+#[test]
+fn test_v0800_colliding_draw_preserves_shape_and_weave_side_tables() {
+    let mod_other = parse_module(
+        r#"
+@packed
+shape Boxed { a: i64 }
+weave Show {
+    forge show(self) -> i64
+}
+"#,
+    );
+    let mut main_mod = parse_module(
+        r#"
+@align(16)
+@derive(Debug)
+shape Boxed {
+    x: i64
+}
+weave Show {
+    forge local_show(self) -> i64
+}
+draw mod_other
+"#,
+    );
+    if let ast::Item::Shape(sh) = &mut main_mod.items[0] {
+        sh.invariants
+            .push(ast::Expr::Literal(ast::Literal::Bool(true)));
+    }
+    let mut mods = std::collections::HashMap::new();
+    mods.insert("mod_other".to_string(), mod_other);
+    let mut tc = TypeChecker::new();
+    tc.check_project(&main_mod, mods);
+    assert_eq!(
+        tc.shape_layouts.get("Boxed").map(|l| (l.packed, l.align)),
+        Some((false, Some(16))),
+        "local @align(16) layout must not be clobbered by colliding draw"
+    );
+    assert!(
+        tc.derived_weaves
+            .get("Boxed")
+            .is_some_and(|d| d.contains("Debug")),
+        "local @derive(Debug) must not be clobbered by colliding draw"
+    );
+    assert_eq!(
+        tc.shape_invariants.get("Boxed").map(|v| v.len()),
+        Some(1),
+        "local shape invariants must not be clobbered by colliding draw"
+    );
+    assert_eq!(
+        tc.weaves.get("Show").map(|w| w
+            .methods
+            .iter()
+            .map(|m| m.name.as_str())
+            .collect::<Vec<_>>()),
+        Some(vec!["local_show"]),
+        "local weave definition must not be clobbered by colliding draw"
+    );
+}

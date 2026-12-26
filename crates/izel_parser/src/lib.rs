@@ -249,8 +249,16 @@ impl Parser {
 
     fn parse_bridge_after_keyword(&mut self, mut children: Vec<SyntaxElement>) -> SyntaxNode {
         children.extend(self.eat_trivia());
-        if matches!(self.current_kind(), TokenKind::Str { .. }) {
-            children.push(SyntaxElement::Token(self.bump())); // abi string
+        if let TokenKind::Str { terminated } = self.current_kind() {
+            let tok = self.bump();
+            if terminated {
+                children.push(SyntaxElement::Token(tok)); // abi string
+            } else {
+                children.push(SyntaxElement::Node(SyntaxNode::new(
+                    NodeKind::Error,
+                    vec![SyntaxElement::Token(tok)],
+                )));
+            }
         }
         children.extend(self.eat_trivia());
         if self.current_kind() == TokenKind::OpenBrace {
@@ -462,9 +470,17 @@ impl Parser {
                     children.push(SyntaxElement::Token(self.bump()));
                 }
             }
+            TokenKind::Str { terminated: false }
+            | TokenKind::InterpolatedStr { terminated: false } => {
+                let tok = self.bump();
+                children.push(SyntaxElement::Node(SyntaxNode::new(
+                    NodeKind::Error,
+                    vec![SyntaxElement::Token(tok)],
+                )));
+            }
             TokenKind::Int { .. }
-            | TokenKind::Str { .. }
-            | TokenKind::InterpolatedStr { .. }
+            | TokenKind::Str { terminated: true }
+            | TokenKind::InterpolatedStr { terminated: true }
             | TokenKind::True
             | TokenKind::False
             | TokenKind::Nil => {
@@ -2869,6 +2885,37 @@ mod v0292_coverage_tests {
             let mut toks = Vec::new();
             loop {
                 let t = lx.next_token();
+                let eof = t.kind == TokenKind::Eof;
+                toks.push(t);
+                if eof {
+                    break;
+                }
+            }
+            let cst = Parser::new(toks, src.to_string()).parse_source_file();
+            fn has_error_node(node: &SyntaxNode) -> bool {
+                if node.kind == NodeKind::Error {
+                    return true;
+                }
+                node.children.iter().any(|c| match c {
+                    SyntaxElement::Node(n) => has_error_node(n),
+                    _ => false,
+                })
+            }
+            assert!(has_error_node(&cst), "expected NodeKind::Error for {src}");
+        }
+    }
+
+    #[test]
+    fn test_v0800_unterminated_string_in_bridge_and_pattern_emits_error_node() {
+        for src in [
+            r#"bridge "C { forge f() }"#,
+            r#"forge main(x: str) { branch x { "unterm => 1 } }"#,
+            r#"forge main(x: str) { branch x { $"unterm {a} => 1 } }"#,
+        ] {
+            let mut lexer = izel_lexer::Lexer::new(src, izel_span::SourceId(0));
+            let mut toks = Vec::new();
+            loop {
+                let t = lexer.next_token();
                 let eof = t.kind == TokenKind::Eof;
                 toks.push(t);
                 if eof {

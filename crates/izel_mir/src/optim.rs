@@ -268,20 +268,48 @@ impl ConstFold {
         let block_ids: Vec<BlockId> = body.blocks.node_indices().collect();
         for bid in block_ids {
             let chosen_target = match &body.blocks[bid].terminator {
-                Some(Terminator::SwitchInt(Operand::Constant(c), targets, otherwise)) => {
-                    let discr = match c {
-                        Constant::Bool(b) => Some(if *b { 1u128 } else { 0u128 }),
-                        Constant::Int(v) => Some(*v as u128),
-                        _ => None,
-                    };
-                    discr.map(|val| {
-                        targets
-                            .iter()
-                            .find(|(case_val, _)| *case_val == val)
-                            .map(|(_, tgt)| *tgt)
-                            .unwrap_or(*otherwise)
-                    })
-                }
+                Some(Terminator::SwitchInt(Operand::Constant(c), targets, otherwise)) => match c {
+                    Constant::Bool(b) => {
+                        let val = if *b { 1u128 } else { 0u128 };
+                        Some(
+                            targets
+                                .iter()
+                                .find(|(case_val, _)| *case_val == val)
+                                .map(|(_, tgt)| *tgt)
+                                .unwrap_or(*otherwise),
+                        )
+                    }
+                    Constant::Int(v) => {
+                        let (min_s, max_s, mask) =
+                            if *v >= i32::MIN as i128 && *v <= i32::MAX as i128 {
+                                (i32::MIN as i128, i32::MAX as u128, u32::MAX as u128)
+                            } else if *v >= i64::MIN as i128 && *v <= i64::MAX as i128 {
+                                (i64::MIN as i128, i64::MAX as u128, u64::MAX as u128)
+                            } else {
+                                (i128::MIN, i128::MAX as u128, u128::MAX)
+                            };
+                        let val = (*v as u128) & mask;
+                        Some(
+                            targets
+                                .iter()
+                                .find(|(case_val, _)| {
+                                    let norm = if *case_val <= max_s {
+                                        Some(*case_val)
+                                    } else if (*case_val as i128) >= min_s
+                                        && (*case_val as i128) < 0
+                                    {
+                                        Some(*case_val & mask)
+                                    } else {
+                                        None
+                                    };
+                                    norm == Some(val)
+                                })
+                                .map(|(_, tgt)| *tgt)
+                                .unwrap_or(*otherwise),
+                        )
+                    }
+                    _ => None,
+                },
                 _ => None,
             };
             if let Some(chosen) = chosen_target {
@@ -6008,4 +6036,81 @@ fn test_v0780_const_fold_negative_switch_int() {
         format!("{:?}", body.blocks[b0].terminator),
         format!("{:?}", Some(Terminator::Goto(b_neg)))
     );
+}
+
+#[test]
+fn test_v0800_const_fold_switch_int_width_bounds() {
+    // Exercise i32, i64, and i128 constant scrutinees with positive, negative, and OOB keys.
+    for (scrutinee, targets_spec, expect_hit) in [
+        (
+            -1i128,
+            vec![
+                (u32::MAX as u128, false),
+                (5u128, false),
+                ((-1i128) as u128, true),
+            ],
+            true,
+        ),
+        (
+            (i32::MAX as i128) + 10,
+            vec![
+                (u64::MAX as u128, false),
+                (((i32::MAX as i128) + 10) as u128, true),
+            ],
+            true,
+        ),
+        (
+            (i64::MAX as i128) + 10,
+            vec![
+                ((-1i128) as u128, false),
+                (((i64::MAX as i128) + 10) as u128, true),
+            ],
+            true,
+        ),
+        (-1i128, vec![((i32::MIN as i128 - 1) as u128, true)], false),
+        (
+            (i32::MIN as i128) - 10,
+            vec![(((i32::MIN as i128) - 10) as u128, true)],
+            true,
+        ),
+        (
+            (i64::MIN as i128) - 10,
+            vec![(((i64::MIN as i128) - 10) as u128, true)],
+            true,
+        ),
+    ] {
+        let mut body = MirBody::new();
+        let b0 = body.blocks.add_node(BasicBlock {
+            instructions: vec![],
+            terminator: None,
+        });
+        body.entry = b0;
+        let b_hit = body.blocks.add_node(BasicBlock {
+            instructions: vec![],
+            terminator: Some(Terminator::Return(None)),
+        });
+        let b_def = body.blocks.add_node(BasicBlock {
+            instructions: vec![],
+            terminator: Some(Terminator::Return(None)),
+        });
+        body.blocks
+            .add_edge(b0, b_hit, ControlFlow::Conditional(true));
+        body.blocks
+            .add_edge(b0, b_def, ControlFlow::Conditional(false));
+        let targets: Vec<(u128, BlockId)> = targets_spec
+            .into_iter()
+            .map(|(k, is_hit)| (k, if is_hit { b_hit } else { b_def }))
+            .collect();
+        body.blocks[b0].terminator = Some(Terminator::SwitchInt(
+            Operand::Constant(Constant::Int(scrutinee)),
+            targets,
+            b_def,
+        ));
+        assert!(ConstFold::run_changed(&mut body));
+        let expected = if expect_hit { b_hit } else { b_def };
+        assert_eq!(
+            format!("{:?}", body.blocks[b0].terminator),
+            format!("{:?}", Some(Terminator::Goto(expected)))
+        );
+    }
 }
