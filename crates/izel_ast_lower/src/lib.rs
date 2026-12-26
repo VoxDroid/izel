@@ -905,6 +905,51 @@ impl<'a> Lowerer<'a> {
         res
     }
 
+    fn decode_byte_str_literal(text: &str) -> String {
+        let body = if let Some(rest) = text.strip_prefix("br") {
+            let hashes = rest.bytes().take_while(|&b| b == b'#').count();
+            let after_open = rest
+                .get(hashes..)
+                .and_then(|s| s.strip_prefix('"'))
+                .unwrap_or(rest);
+            let close_suffix = format!("\"{}", "#".repeat(hashes));
+            after_open.strip_suffix(&close_suffix).unwrap_or(after_open)
+        } else {
+            let after_open = text.strip_prefix("b\"").unwrap_or(text);
+            after_open.strip_suffix('"').unwrap_or(after_open)
+        };
+        body.to_string()
+    }
+
+    fn decode_char_or_byte_literal(text: &str) -> i128 {
+        let after_open = text
+            .strip_prefix("b'")
+            .or_else(|| text.strip_prefix('\''))
+            .unwrap_or(text);
+        let inner = after_open.strip_suffix('\'').unwrap_or(after_open);
+        match inner {
+            "\\n" => '\n' as i128,
+            "\\r" => '\r' as i128,
+            "\\t" => '\t' as i128,
+            "\\0" => 0,
+            "\\\\" => '\\' as i128,
+            "\\'" => '\'' as i128,
+            "\\\"" => '"' as i128,
+            _ if inner.starts_with("\\x") => u8::from_str_radix(&inner[2..], 16)
+                .map(i128::from)
+                .unwrap_or(0),
+            _ if inner.starts_with("\\u{") && inner.ends_with('}') => {
+                let hex = inner[3..inner.len() - 1].replace('_', "");
+                u32::from_str_radix(&hex, 16)
+                    .ok()
+                    .and_then(char::from_u32)
+                    .map(|c| c as i128)
+                    .unwrap_or(0)
+            }
+            _ => inner.chars().next().map(|c| c as i128).unwrap_or(0),
+        }
+    }
+
     fn lower_pattern_inner(&self, node: &SyntaxNode) -> ast::Pattern {
         let mut is_or = false;
         let mut is_variant_or_struct = false;
@@ -969,6 +1014,9 @@ impl<'a> Lowerer<'a> {
                 TokenKind::Int { .. }
                 | TokenKind::Str { .. }
                 | TokenKind::InterpolatedStr { .. }
+                | TokenKind::ByteStr { .. }
+                | TokenKind::Char { .. }
+                | TokenKind::Byte { .. }
                 | TokenKind::True
                 | TokenKind::False
                 | TokenKind::Nil => {
@@ -999,6 +1047,10 @@ impl<'a> Lowerer<'a> {
                         TokenKind::Str { .. } | TokenKind::InterpolatedStr { .. }
                     ) {
                         ast::Literal::Str(text.to_string())
+                    } else if matches!(t.kind, TokenKind::ByteStr { .. }) {
+                        ast::Literal::Str(Self::decode_byte_str_literal(text))
+                    } else if matches!(t.kind, TokenKind::Char { .. } | TokenKind::Byte { .. }) {
+                        ast::Literal::Int(Self::decode_char_or_byte_literal(text))
                     } else if t.kind == TokenKind::True {
                         ast::Literal::Bool(true)
                     } else if t.kind == TokenKind::False {
@@ -1256,52 +1308,16 @@ impl<'a> Lowerer<'a> {
                             TokenKind::ByteStr { .. } => {
                                 let text = &self.source
                                     [token.span.lo.0 as usize..token.span.hi.0 as usize];
-                                let body = if let Some(rest) = text.strip_prefix("br") {
-                                    let hashes = rest.bytes().take_while(|&b| b == b'#').count();
-                                    let after_open = rest
-                                        .get(hashes..)
-                                        .and_then(|s| s.strip_prefix('"'))
-                                        .unwrap_or(rest);
-                                    let close_suffix = format!("\"{}", "#".repeat(hashes));
-                                    after_open.strip_suffix(&close_suffix).unwrap_or(after_open)
-                                } else {
-                                    let after_open = text.strip_prefix("b\"").unwrap_or(text);
-                                    after_open.strip_suffix('"').unwrap_or(after_open)
-                                };
-                                return ast::Expr::Literal(ast::Literal::Str(body.to_string()));
+                                return ast::Expr::Literal(ast::Literal::Str(
+                                    Self::decode_byte_str_literal(text),
+                                ));
                             }
                             TokenKind::Char { .. } | TokenKind::Byte { .. } => {
                                 let text = &self.source
                                     [token.span.lo.0 as usize..token.span.hi.0 as usize];
-                                let after_open = text
-                                    .strip_prefix("b'")
-                                    .or_else(|| text.strip_prefix('\''))
-                                    .unwrap_or(text);
-                                let inner = after_open.strip_suffix('\'').unwrap_or(after_open);
-                                let ch_val = match inner {
-                                    "\\n" => '\n' as i128,
-                                    "\\r" => '\r' as i128,
-                                    "\\t" => '\t' as i128,
-                                    "\\0" => 0,
-                                    "\\\\" => '\\' as i128,
-                                    "\\'" => '\'' as i128,
-                                    "\\\"" => '"' as i128,
-                                    _ if inner.starts_with("\\x") => {
-                                        u8::from_str_radix(&inner[2..], 16)
-                                            .map(i128::from)
-                                            .unwrap_or(0)
-                                    }
-                                    _ if inner.starts_with("\\u{") && inner.ends_with('}') => {
-                                        let hex = inner[3..inner.len() - 1].replace('_', "");
-                                        u32::from_str_radix(&hex, 16)
-                                            .ok()
-                                            .and_then(char::from_u32)
-                                            .map(|c| c as i128)
-                                            .unwrap_or(0)
-                                    }
-                                    _ => inner.chars().next().map(|c| c as i128).unwrap_or(0),
-                                };
-                                return ast::Expr::Literal(ast::Literal::Int(ch_val));
+                                return ast::Expr::Literal(ast::Literal::Int(
+                                    Self::decode_char_or_byte_literal(text),
+                                ));
                             }
                             TokenKind::True => return ast::Expr::Literal(ast::Literal::Bool(true)),
                             TokenKind::False => {
@@ -7085,6 +7101,57 @@ weave W Extra {}";
                 "for {src}, expected {expected:?}, got {init:?}"
             );
         }
+    }
+
+    #[test]
+    fn test_v0820_lower_char_byte_bytestr_patterns() {
+        let src = r##"
+forge f(c: i64) -> i64 {
+    branch c {
+        'a' => 1,
+        b'x' => 2,
+        b"ok" => 3,
+        br#"raw"# => 4,
+        _ => 0,
+    }
+}
+"##;
+        let mut lexer = izel_lexer::Lexer::new(src, izel_span::SourceId(0));
+        let mut tokens = Vec::new();
+        loop {
+            let t = lexer.next_token();
+            let eof = t.kind == izel_lexer::TokenKind::Eof;
+            tokens.push(t);
+            if eof {
+                break;
+            }
+        }
+        let mut parser = izel_parser::Parser::new(tokens, src.to_string());
+        let cst = parser.parse_source_file();
+        let module = Lowerer::new(src).lower_module(&cst);
+        let ast::Item::Forge(f) = &module.items[0] else {
+            panic!("expected forge");
+        };
+        let Some(ast::Expr::Branch { arms, .. }) = f.body.as_ref().unwrap().expr.as_deref() else {
+            panic!("expected branch tail expr: {:?}", f.body);
+        };
+        assert_eq!(
+            arms[0].pattern,
+            ast::Pattern::Literal(ast::Literal::Int('a' as i128))
+        );
+        assert_eq!(
+            arms[1].pattern,
+            ast::Pattern::Literal(ast::Literal::Int('x' as i128))
+        );
+        assert_eq!(
+            arms[2].pattern,
+            ast::Pattern::Literal(ast::Literal::Str("ok".to_string()))
+        );
+        assert_eq!(
+            arms[3].pattern,
+            ast::Pattern::Literal(ast::Literal::Str("raw".to_string()))
+        );
+        assert_eq!(arms[4].pattern, ast::Pattern::Wildcard);
     }
 
     #[test]

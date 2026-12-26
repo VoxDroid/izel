@@ -32,6 +32,9 @@ function contentTypeFor(filePath) {
 }
 
 function sendJson(res, statusCode, payload) {
+  if (res.headersSent || res.writableEnded || res.destroyed) {
+    return;
+  }
   const body = JSON.stringify(payload);
   res.writeHead(statusCode, {
     "Content-Type": "application/json; charset=utf-8",
@@ -349,6 +352,14 @@ async function handleRuntimeRequest(req, res) {
 }
 
 function safeResolveStaticPath(requestPath) {
+  if (requestPath === "/izel_icon.png") {
+    const iconPath = path.join(REPO_ROOT, "docs", "assets", "izel_icon.png");
+    try {
+      return fs.realpathSync(iconPath);
+    } catch {
+      return null;
+    }
+  }
   const rawPath = requestPath === "/" ? "/index.html" : requestPath;
   let decoded;
   try {
@@ -433,7 +444,11 @@ const server = http.createServer(async (req, res) => {
 
   if (url.pathname === "/api/run") {
     if (req.method === "POST") {
-      await handleRuntimeRequest(req, res);
+      try {
+        await handleRuntimeRequest(req, res);
+      } catch (err) {
+        sendJson(res, 500, { ok: false, error: String((err && err.message) || err) });
+      }
       return;
     }
     res.writeHead(405, {
@@ -449,7 +464,10 @@ const server = http.createServer(async (req, res) => {
     return;
   }
 
-  res.writeHead(405, { "Content-Type": "text/plain; charset=utf-8" });
+  res.writeHead(405, {
+    "Content-Type": "text/plain; charset=utf-8",
+    Allow: "GET, HEAD",
+  });
   res.end("Method Not Allowed");
 });
 

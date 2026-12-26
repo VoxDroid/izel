@@ -4,6 +4,17 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
+## [0.82.0] - 2026-12-26
+### Fixed
+- **AST Lowering (`izel_ast_lower`)**: Lower `Char`, `Byte`, and `ByteStr` literal patterns in `lower_pattern_inner` using shared literal decoders instead of falling through to `ast::Pattern::Wildcard`.
+- **Type Checker (`izel_typeck`)**: Snapshot and restore `method_env` entries across colliding `draw` imports so drawn `impl` blocks cannot leak methods onto local types.
+- **MIR Optimizer (`izel_mir`)**: Guard `ConstFold` untyped fallback arms for `Div`, `Rem`, and `Shr` against negative operands where signed and unsigned semantics diverge.
+- **Linter & Doc Generator (`izel_lint`, `izel_doc`)**: Assign synthetic prefixes to non-`Path`/`Prim` `impl` blocks in `OverSpecifiedEffectLint` to prevent flat top-level effect collisions, and emit `## Impl:` sections in `DocGenerator`.
+- **Standard Library (`std/http.iz`)**: Preserve non-zero `io_last_status` from the 1-byte overflow probe on exact-4 MiB reads instead of unconditionally resetting status to `0`.
+- **Package Manager (`izel_pm`)**: Enforce `4..=64` hex length bounds on `validate_git_ref("rev", ...)`.
+- **Playground & Bootstrap (`tools/playground`, `tools/bootstrap`)**: Guard `sendJson` against already-sent/ended/destroyed responses, catch unhandled `handleRuntimeRequest` errors, add `Allow: GET, HEAD` on static `405`, serve `/izel_icon.png`, wire the `copySrc` button, expand `server.test.js`, and add per-test timeouts and stderr capture to `stage3_suite.sh`.
+- **Docs & CI (`.github/workflows`)**: Fix `Detailed Milestone Tracking` heading drift in `docs/ROADMAP_TO_V1.md`, enforce it in `release.yml` `verify-version`, and split `gh-pages` coverage badge publishing into a separate least-privilege job in `ci.yml`.
+
 ## [0.81.0] - 2026-12-26
 
 ### Fixed

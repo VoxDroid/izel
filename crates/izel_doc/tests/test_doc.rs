@@ -618,3 +618,42 @@ fn test_v0740_doc_generics_scroll_payloads_contracts_and_html_integration() {
     assert!(html.contains("id&lt;T: Display, U&gt;"));
     assert!(html.contains("Data(len: i64)"));
 }
+
+#[test]
+fn test_v0820_rlib_doc_renders_impl_blocks() {
+    let sp = Span::dummy();
+    let module = ast::Module {
+        items: vec![ast::Item::Impl(ast::Impl {
+            target: ast::Type::Path(vec!["Counter".to_string()], vec![]),
+            weave: None,
+            items: vec![ast::Item::Forge(ast::Forge {
+                name: "inc".to_string(),
+                name_span: sp,
+                visibility: ast::Visibility::Open,
+                is_flow: false,
+                generic_params: vec![],
+                params: vec![],
+                ret_type: ast::Type::Path(vec!["i64".to_string()], vec![]),
+                effects: vec![],
+                attributes: vec![],
+                requires: vec![],
+                ensures: vec![],
+                body: None,
+                span: sp,
+            })],
+            attributes: vec![ast::Attribute {
+                name: "doc".to_string(),
+                args: vec![ast::Expr::Literal(ast::Literal::Str(
+                    "Counter impl".to_string(),
+                ))],
+                span: sp,
+            }],
+            span: sp,
+        })],
+    };
+    let mut gen = DocGenerator::new();
+    let md = gen.generate(&module);
+    assert!(md.contains("## Impl: Counter"));
+    assert!(md.contains("Counter impl"));
+    assert!(md.contains("## Forge: inc"));
+}

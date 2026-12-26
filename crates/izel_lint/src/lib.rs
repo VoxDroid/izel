@@ -1277,17 +1277,13 @@ impl Lint<ast::Module> for OverSpecifiedEffectLint {
                     }
                     ast::Item::Impl(imp) => {
                         let target_name = match &imp.target {
-                            ast::Type::Path(segs, _) if !segs.is_empty() => Some(segs.join("::")),
-                            ast::Type::Prim(name) => Some(name.clone()),
-                            _ => None,
+                            ast::Type::Path(segs, _) if !segs.is_empty() => segs.join("::"),
+                            ast::Type::Prim(name) => name.clone(),
+                            other => format!("impl:{:?}", other),
                         };
-                        if let Some(target_name) = target_name {
-                            prefix.push(target_name);
-                            collect_scoped(&imp.items, prefix, local, qualified);
-                            prefix.pop();
-                        } else {
-                            collect_scoped(&imp.items, prefix, local, qualified);
-                        }
+                        prefix.push(target_name);
+                        collect_scoped(&imp.items, prefix, local, qualified);
+                        prefix.pop();
                     }
                     ast::Item::Weave(w) => {
                         prefix.push(w.name.clone());
@@ -1328,17 +1324,13 @@ impl Lint<ast::Module> for OverSpecifiedEffectLint {
                     }
                     ast::Item::Impl(imp) => {
                         let target_name = match &imp.target {
-                            ast::Type::Path(segs, _) if !segs.is_empty() => Some(segs.join("::")),
-                            ast::Type::Prim(name) => Some(name.clone()),
-                            _ => None,
+                            ast::Type::Path(segs, _) if !segs.is_empty() => segs.join("::"),
+                            ast::Type::Prim(name) => name.clone(),
+                            other => format!("impl:{:?}", other),
                         };
-                        if let Some(target_name) = target_name {
-                            prefix.push(target_name);
-                            check_scoped(&imp.items, prefix, local, qualified, context);
-                            prefix.pop();
-                        } else {
-                            check_scoped(&imp.items, prefix, local, qualified, context);
-                        }
+                        prefix.push(target_name);
+                        check_scoped(&imp.items, prefix, local, qualified, context);
+                        prefix.pop();
                     }
                     ast::Item::Weave(w) => {
                         prefix.push(w.name.clone());
@@ -3374,6 +3366,44 @@ ward Outer {
         assert!(
             !w0011_msgs.iter().any(|m| m.contains("mid_eff")),
             "unexpected W0011 for Outer::mid_eff calling ! io Inner::noisy: {w0011_msgs:?}"
+        );
+    }
+
+    #[test]
+    fn test_v0820_non_path_impl_method_does_not_collide_with_top_level_forge() {
+        let src = r#"
+forge helper() -> i64 {
+    give 1
+}
+impl [i64] {
+    forge helper(self) -> i64 ! io {
+        println("slice")
+        give 2
+    }
+}
+forge caller() -> i64 ! io {
+    give helper()
+}
+"#;
+        let mut lexer = izel_lexer::Lexer::new(src, izel_span::SourceId(0));
+        let mut tokens = Vec::new();
+        loop {
+            let t = lexer.next_token();
+            let eof = t.kind == izel_lexer::TokenKind::Eof;
+            tokens.push(t);
+            if eof {
+                break;
+            }
+        }
+        let mut parser = izel_parser::Parser::new(tokens, src.to_string());
+        let cst = parser.parse_source_file();
+        let module = izel_ast_lower::Lowerer::new(src).lower_module(&cst);
+        let mut ctx = LintContext::new();
+        OverSpecifiedEffectLint.check(&module, &mut ctx);
+        assert!(
+            ctx.diagnostics.iter().any(|d| d.message.contains("caller")),
+            "caller calling pure top-level helper() must still be flagged as over-specified even with effectful impl [i64]::helper: {:?}",
+            ctx.diagnostics
         );
     }
 

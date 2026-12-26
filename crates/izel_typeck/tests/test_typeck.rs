@@ -1108,3 +1108,52 @@ draw mod_other
     assert!(tc.custom_error_types.contains("LocalErr"));
     assert!(tc.custom_error_types.contains("DrawnOnlyErr"));
 }
+
+#[test]
+fn test_v0820_rlib_colliding_draw_isolates_impl_method_env() {
+    let mod_other = parse_module(
+        r#"
+shape Foo { a: i64 }
+impl Foo {
+    forge leaked_m(self) -> i64 { give 2 }
+}
+shape Bar { a: i64 }
+impl Bar {
+    forge drawn_m(self) -> i64 { give 3 }
+}
+shape Baz { a: i64 }
+impl Baz {
+    forge baz_m(self) -> i64 { give 4 }
+}
+impl i64 {
+    forge prim_m(self) -> i64 { give 5 }
+}
+impl [i64] {
+    forge slice_m(self) -> i64 { give 6 }
+}
+impl pkg::PathTarget {
+    forge path_m(self) -> i64 { give 7 }
+}
+"#,
+    );
+    let main_mod = parse_module(
+        r#"
+shape Foo { x: i64 }
+shape Bar { x: i64 }
+impl Bar {
+    forge local_m(self) -> i64 { give 1 }
+}
+draw mod_other
+"#,
+    );
+    let mut mods = std::collections::HashMap::new();
+    mods.insert("mod_other".to_string(), mod_other);
+    let mut tc = TypeChecker::new();
+    tc.check_project(&main_mod, mods);
+    assert!(!tc.method_env.contains_key("Foo"));
+    let bar_methods = tc.method_env.get("Bar").unwrap();
+    assert!(bar_methods.contains_key("local_m"));
+    assert!(!bar_methods.contains_key("drawn_m"));
+    assert!(tc.method_env.get("Baz").unwrap().contains_key("baz_m"));
+    assert!(tc.method_env.get("i64").unwrap().contains_key("prim_m"));
+}

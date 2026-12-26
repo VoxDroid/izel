@@ -70,7 +70,9 @@ impl ConstFold {
                                         Some(PrimType::U128) => {
                                             (*a as u128).checked_div(*b as u128).map(|v| v as i128)
                                         }
-                                        _ => a.checked_div(*b),
+                                        _ => (*a >= 0 && *b >= 0)
+                                            .then(|| a.checked_div(*b))
+                                            .flatten(),
                                     };
                                     res.map(Constant::Int)
                                 }
@@ -103,7 +105,9 @@ impl ConstFold {
                                         Some(PrimType::U128) => {
                                             (*a as u128).checked_rem(*b as u128).map(|v| v as i128)
                                         }
-                                        _ => a.checked_rem(*b),
+                                        _ => (*a >= 0 && *b >= 0)
+                                            .then(|| a.checked_rem(*b))
+                                            .flatten(),
                                     };
                                     res.map(Constant::Int)
                                 }
@@ -167,37 +171,44 @@ impl ConstFold {
                                         None
                                     } else {
                                         let val = match dst_prim {
-                                            Some(PrimType::I8) => {
-                                                ((*a as i8).wrapping_shr((*b as u32) & 7)) as i128
-                                            }
-                                            Some(PrimType::I16) => {
-                                                ((*a as i16).wrapping_shr((*b as u32) & 15)) as i128
-                                            }
-                                            Some(PrimType::I32) => {
-                                                ((*a as i32).wrapping_shr((*b as u32) & 31)) as i128
-                                            }
-                                            Some(PrimType::I64) => {
-                                                ((*a as i64).wrapping_shr((*b as u32) & 63)) as i128
-                                            }
-                                            Some(PrimType::U8) => {
-                                                ((*a as u8).wrapping_shr((*b as u32) & 7)) as i128
-                                            }
-                                            Some(PrimType::U16) => {
-                                                ((*a as u16).wrapping_shr((*b as u32) & 15)) as i128
-                                            }
-                                            Some(PrimType::U32) => {
-                                                ((*a as u32).wrapping_shr((*b as u32) & 31)) as i128
-                                            }
-                                            Some(PrimType::U64) => {
-                                                ((*a as u64).wrapping_shr((*b as u32) & 63)) as i128
-                                            }
-                                            Some(PrimType::U128) => {
+                                            Some(PrimType::I8) => Some(
+                                                ((*a as i8).wrapping_shr((*b as u32) & 7)) as i128,
+                                            ),
+                                            Some(PrimType::I16) => Some(
+                                                ((*a as i16).wrapping_shr((*b as u32) & 15))
+                                                    as i128,
+                                            ),
+                                            Some(PrimType::I32) => Some(
+                                                ((*a as i32).wrapping_shr((*b as u32) & 31))
+                                                    as i128,
+                                            ),
+                                            Some(PrimType::I64) => Some(
+                                                ((*a as i64).wrapping_shr((*b as u32) & 63))
+                                                    as i128,
+                                            ),
+                                            Some(PrimType::U8) => Some(
+                                                ((*a as u8).wrapping_shr((*b as u32) & 7)) as i128,
+                                            ),
+                                            Some(PrimType::U16) => Some(
+                                                ((*a as u16).wrapping_shr((*b as u32) & 15))
+                                                    as i128,
+                                            ),
+                                            Some(PrimType::U32) => Some(
+                                                ((*a as u32).wrapping_shr((*b as u32) & 31))
+                                                    as i128,
+                                            ),
+                                            Some(PrimType::U64) => Some(
+                                                ((*a as u64).wrapping_shr((*b as u32) & 63))
+                                                    as i128,
+                                            ),
+                                            Some(PrimType::U128) => Some(
                                                 ((*a as u128).wrapping_shr((*b as u32) & 127))
-                                                    as i128
-                                            }
-                                            _ => a.wrapping_shr((*b as u32) & 127),
+                                                    as i128,
+                                            ),
+                                            _ => (*a >= 0)
+                                                .then_some(a.wrapping_shr((*b as u32) & 127)),
                                         };
-                                        Some(Constant::Int(val))
+                                        val.map(Constant::Int)
                                     }
                                 }
                                 BinOp::Eq => Some(Constant::Bool(a == b)),
@@ -6115,7 +6126,43 @@ fn test_v0800_const_fold_switch_int_width_bounds() {
     }
 }
 
-#[cfg(test)]
+#[test]
+fn test_v0820_constfold_skips_untyped_negative_div_rem_shr() {
+    for (op, lhs, rhs, expect_folded) in [
+        (BinOp::Div, -10, 2, false),
+        (BinOp::Div, 10, -2, false),
+        (BinOp::Div, 10, 2, true),
+        (BinOp::Rem, -10, 3, false),
+        (BinOp::Rem, 10, -3, false),
+        (BinOp::Rem, 10, 3, true),
+        (BinOp::Shr, -8, 1, false),
+        (BinOp::Shr, 8, 1, true),
+    ] {
+        let mut body = MirBody::new();
+        body.locals.push(LocalData {
+            name: "r".to_string(),
+            ty: Type::Error,
+        });
+        let _b0 = body.blocks.add_node(BasicBlock {
+            instructions: vec![Instruction::Assign(
+                Local(0),
+                Rvalue::Binary(
+                    op,
+                    Operand::Constant(Constant::Int(lhs)),
+                    Operand::Constant(Constant::Int(rhs)),
+                ),
+            )],
+            terminator: Some(Terminator::Return(None)),
+        });
+        let changed = ConstFold::run_changed(&mut body);
+        assert_eq!(
+            changed, expect_folded,
+            "op={:?} lhs={} rhs={}",
+            op, lhs, rhs
+        );
+    }
+}
+
 #[test]
 fn test_v0810_constfold_skips_ambiguous_negative_relational_cmp() {
     use izel_typeck::type_system::PrimType;

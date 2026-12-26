@@ -42,10 +42,20 @@ run_case() {
             exit 1
         fi
     fi
-    local raw_out actual
-    if ! raw_out="$("${bin_file}")"; then
-        echo "[FAIL] ${id} (${name}): binary exited with non-zero status" >&2
-        exit 1
+    local raw_out actual run_err="${WORK_DIR}/${id}_run.err"
+    local run_timeout="${STAGE3_TEST_TIMEOUT:-30}"
+    if command -v timeout >/dev/null 2>&1; then
+        if ! raw_out="$(timeout "${run_timeout}" "${bin_file}" 2>"${run_err}")"; then
+            echo "[FAIL] ${id} (${name}): binary failed or timed out after ${run_timeout}s" >&2
+            tail -n 20 "${run_err}" >&2 || true
+            exit 1
+        fi
+    else
+        if ! raw_out="$("${bin_file}" 2>"${run_err}")"; then
+            echo "[FAIL] ${id} (${name}): binary exited with non-zero status" >&2
+            tail -n 20 "${run_err}" >&2 || true
+            exit 1
+        fi
     fi
     if [[ "${expected}" == *$'\n'* ]]; then
         actual="$(printf '%s' "${raw_out}" | tr -d '\r' | sed -E 's/[[:blank:]]+/ /g; s/^ //; s/ $//')"

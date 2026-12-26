@@ -228,6 +228,40 @@ async function run() {
     } finally {
       setRunner(null);
     }
+
+  // v0.82.0: static 405 includes Allow: GET, HEAD
+  const putStatic = await request(port, "PUT", "/index.html", { Host: `127.0.0.1:${port}` });
+  assert.strictEqual(putStatic.status, 405);
+  assert.strictEqual(putStatic.headers.allow, "GET, HEAD");
+
+  // v0.82.0: /izel_icon.png served cleanly as image/png
+  const iconRes = await request(port, "GET", "/izel_icon.png", { Host: `127.0.0.1:${port}` });
+  assert.strictEqual(iconRes.status, 200);
+  assert.strictEqual(iconRes.headers["content-type"], "image/png");
+
+  // v0.82.0: aborted/errored request stream returns cleanly without crashing server
+  await new Promise((resolve) => {
+    const req = http.request({
+      hostname: "127.0.0.1",
+      port,
+      method: "POST",
+      path: "/api/run",
+      headers: {
+        Host: `127.0.0.1:${port}`,
+        "Content-Type": "application/json",
+        "Content-Length": "100",
+      },
+    });
+    req.on("error", () => resolve());
+    req.write('{"source":');
+    setTimeout(() => {
+      req.destroy();
+      resolve();
+    }, 30);
+  });
+  const postAbort = await request(port, "GET", "/index.html", { Host: `127.0.0.1:${port}` });
+  assert.strictEqual(postAbort.status, 200);
+
   } finally {
     await new Promise((resolve) => server.close(resolve));
   }
