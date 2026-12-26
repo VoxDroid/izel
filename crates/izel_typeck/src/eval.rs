@@ -6,6 +6,7 @@ pub enum ConstValue {
     Int(i128),
     Bool(bool),
     String(String),
+    Bytes(Vec<u8>),
     Unknown,
 }
 
@@ -15,7 +16,7 @@ pub fn eval_expr(expr: &Expr, context: &HashMap<String, ConstValue>) -> ConstVal
             Literal::Int(i) => ConstValue::Int(*i),
             Literal::Bool(b) => ConstValue::Bool(*b),
             Literal::Str(s) => ConstValue::String(s.clone()),
-            Literal::ByteStr(b) => ConstValue::String(String::from_utf8_lossy(b).into_owned()),
+            Literal::ByteStr(b) => ConstValue::Bytes(b.clone()),
             _ => ConstValue::Unknown,
         },
         Expr::Ident(name, _) => context.get(name).cloned().unwrap_or(ConstValue::Unknown),
@@ -71,7 +72,7 @@ mod v0840_tests {
     #[test]
     fn test_v0840_typeck_eval_bytestr() {
         let ctx = HashMap::new();
-        let expr = Expr::Literal(Literal::ByteStr(b"ok".to_vec()));
-        assert_eq!(eval_expr(&expr, &ctx), ConstValue::String("ok".to_string()));
+        let expr = Expr::Literal(Literal::ByteStr(vec![0x80, 0xff]));
+        assert_eq!(eval_expr(&expr, &ctx), ConstValue::Bytes(vec![0x80, 0xff]));
     }
 }

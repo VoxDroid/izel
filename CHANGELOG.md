@@ -4,6 +4,18 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
+## [0.85.0] - 2026-12-27
+
+### Fixed
+- **MIR Constant Folding (T3)**: Guarded `BinOp::Lt`, `BinOp::Le`, `BinOp::Gt`, and `BinOp::Ge` on untyped `Constant::Int` to `0..=127` in `crates/izel_mir/src/optim.rs`, preventing narrow/signed width miscompilations.
+- **Lossless `ByteStr` Eval & WASM (T1 + T7)**: Added `ConstValue::Bytes(Vec<u8>)` in `crates/izel_parser/src/eval.rs` and `crates/izel_typeck/src/eval.rs` and `Value::Bytes(Vec<u8>)` in `tools/playground/wasm/src/lib.rs`, preserving raw `0x80..=0xff` bytes without `from_utf8_lossy` corruption.
+- **Lossless `ByteStr` Doc Rendering (T4)**: Replaced lossy UTF-8 rendering in `crates/izel_doc/src/lib.rs` with explicit byte-escaping (`\x{:02x}` for non-printable/non-ASCII bytes).
+- **Nested & Mutable-Downgrade Pointer Method Lookup (T2)**: Updated `method_lookup_targets` in `crates/izel_typeck/src/lib.rs` to walk arbitrarily nested `Type::Pointer` layers and include immutable `*T` fallbacks for `*~T` receivers.
+- **HTTP Short-Write Status Preservation (T5)**: Set `io_last_status(-1)` on short writes (`w >= 0 && w < len`) in `std/http.iz` `http_write_step`, and added a live loopback integration test for `http_raw_request`.
+- **Lazy Borrow-Check `SourceMap` Init (T6)**: Deferred `read_loaded_sources` and `build_diagnostic_source_map` in `crates/izel_driver/src/main.rs` so they run only when emitting human-mode borrow diagnostics.
+- **Bootstrap & CI Timeout Diagnostics (T8 + T10)**: Wrapped Stage-3 smoke verification blocks and `clang` link steps in `tools/bootstrap/self_host_bootstrap.sh` with `run_stage`, added explicit exit-code `124` timeout reporting to both `self_host_bootstrap.sh` and `.github/workflows/ci.yml`, and added a 300s timeout to `stage3_suite.sh` in CI.
+- **Packaging Checksum Assertions & CI Tests (T9)**: Asserted non-zero match counts in `packaging/update_checksums.py` (`populate_homebrew`, `populate_winget`), added `packaging/test_update_checksums.py`, and wired it into CI `lint-and-test`.
+
 ## [0.84.0] - 2026-12-26
 
 ### Fixed

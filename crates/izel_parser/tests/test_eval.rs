@@ -504,6 +504,6 @@ fn test_v0840_rlib_eval_bytestr() {
     use std::collections::HashMap;
 
     let ctx = HashMap::new();
-    let expr = Expr::Literal(Literal::ByteStr(b"ok".to_vec()));
-    assert_eq!(eval_expr(&expr, &ctx), ConstValue::String("ok".to_string()));
+    let expr = Expr::Literal(Literal::ByteStr(vec![0x80, 0xff]));
+    assert_eq!(eval_expr(&expr, &ctx), ConstValue::Bytes(vec![0x80, 0xff]));
 }

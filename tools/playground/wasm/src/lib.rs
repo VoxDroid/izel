@@ -35,6 +35,7 @@ enum Value {
     Int(i128),
     Float(f64),
     Str(String),
+    Bytes(Vec<u8>),
     Bool(bool),
     Nil,
     Witness,
@@ -51,6 +52,7 @@ impl Value {
             Value::Int(n) => n.to_string(),
             Value::Float(f) => f.to_string(),
             Value::Str(s) => s.clone(),
+            Value::Bytes(bytes) => format_bytes_literal(bytes),
             Value::Bool(b) => b.to_string(),
             Value::Nil => "nil".to_string(),
             Value::Witness => "Witness".to_string(),
@@ -1770,7 +1772,7 @@ fn eval_literal(lit: &Literal) -> Value {
         Literal::Float(f) => Value::Float(*f),
         Literal::Str(s) => Value::Str(unescape_str(s)),
         Literal::Bool(b) => Value::Bool(*b),
-        Literal::ByteStr(b) => Value::Str(String::from_utf8_lossy(b).into_owned()),
+        Literal::ByteStr(b) => Value::Bytes(b.clone()),
         Literal::Nil => Value::Nil,
     }
 }
@@ -2877,4 +2879,33 @@ mod v0630_tests {
         assert_eq!(eval_int(-5.7, "isize"), -5);
         assert_eq!(eval_int(1e30, "isize"), i64::MAX as i128);
     }
+}
+
+fn format_bytes_literal(bytes: &[u8]) -> String {
+    let mut out = String::from("b\"");
+    for &b in bytes {
+        match b {
+            b'\\' => out.push_str("\\\\"),
+            b'"' => out.push_str("\\\""),
+            b'\n' => out.push_str("\\n"),
+            b'\r' => out.push_str("\\r"),
+            b'\t' => out.push_str("\\t"),
+            0x20..=0x7e => out.push(b as char),
+            _ => out.push_str(&format!("\\x{:02x}", b)),
+        }
+    }
+    out.push('"');
+    out
+}
+
+#[cfg(test)]
+#[test]
+fn test_v0850_wasm_bytestr_preserves_raw_bytes() {
+    let raw = vec![0x80, 0xff, b'A', b'\\', b'"', b'\n', b'\r', b'\t'];
+    let val = eval_literal(&Literal::ByteStr(raw.clone()));
+    assert_eq!(val, Value::Bytes(raw));
+    assert_eq!(
+        val.display_text(),
+        "b\"\\x80\\xffA\\\\\\\"\\n\\r\\t\""
+    );
 }

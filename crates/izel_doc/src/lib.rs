@@ -17,6 +17,23 @@ fn binary_op_prec(op: &ast::BinaryOp) -> u8 {
     }
 }
 
+fn format_byte_str_literal(bytes: &[u8]) -> String {
+    let mut out = String::from("b\"");
+    for &b in bytes {
+        match b {
+            b'\\' => out.push_str("\\\\"),
+            b'"' => out.push_str("\\\""),
+            b'\n' => out.push_str("\\n"),
+            b'\r' => out.push_str("\\r"),
+            b'\t' => out.push_str("\\t"),
+            0x20..=0x7e => out.push(b as char),
+            _ => out.push_str(&format!("\\x{:02x}", b)),
+        }
+    }
+    out.push('"');
+    out
+}
+
 fn format_const_expr(expr: &ast::Expr) -> String {
     format_const_expr_prec(expr, 0, false)
 }
@@ -27,9 +44,7 @@ fn format_const_expr_prec(expr: &ast::Expr, parent_prec: u8, is_rhs: bool) -> St
         ast::Expr::Literal(ast::Literal::Float(f)) => f.to_string(),
         ast::Expr::Literal(ast::Literal::Bool(b)) => b.to_string(),
         ast::Expr::Literal(ast::Literal::Str(s)) => format!("{:?}", s),
-        ast::Expr::Literal(ast::Literal::ByteStr(b)) => {
-            format!("b{:?}", String::from_utf8_lossy(b))
-        }
+        ast::Expr::Literal(ast::Literal::ByteStr(b)) => format_byte_str_literal(b),
         ast::Expr::Literal(ast::Literal::Nil) => "nil".to_string(),
         ast::Expr::Ident(name, _) => name.clone(),
         ast::Expr::Unary(
@@ -1053,8 +1068,10 @@ forge main() {}";
         assert!(md.contains("puts"));
         assert!(md.contains("## Bridge\n"));
         assert_eq!(
-            format_const_expr(&ast::Expr::Literal(ast::Literal::ByteStr(b"hi".to_vec()))),
-            "b\"hi\""
+            format_const_expr(&ast::Expr::Literal(ast::Literal::ByteStr(vec![
+                0x80, 0xff, b'h', b'i', b'\\', b'"', b'\n', b'\r', b'\t',
+            ]))),
+            "b\"\\x80\\xffhi\\\\\\\"\\n\\r\\t\""
         );
     }
 }

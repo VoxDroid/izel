@@ -54,6 +54,9 @@ jobs:
       - name: Playground server tests
         run: node tools/playground/server.test.js
 
+      - name: Packaging checksum script tests
+        run: python3 -m unittest discover -s packaging -p 'test_*.py' -v
+
   coverage:
     runs-on: ubuntu-latest
     timeout-minutes: 20
@@ -253,7 +256,11 @@ jobs:
             shift 2
             local status=0
             timeout 180 "$@" > "${log_file}" 2>&1 || status=$?
-            if [[ "${status}" -ne 0 ]]; then
+            if [[ "${status}" -eq 124 ]]; then
+              echo "error: ${label} timed out after 180s; last 30 lines of ${log_file}:" >&2
+              tail -n 30 "${log_file}" >&2 || true
+              return "${status}"
+            elif [[ "${status}" -ne 0 ]]; then
               echo "error: ${label} failed (exit ${status}); last 30 lines of ${log_file}:" >&2
               tail -n 30 "${log_file}" >&2 || true
               return "${status}"
@@ -266,4 +273,11 @@ jobs:
           sha256sum "${WORK}/stage3.ll" "${WORK}/stage4.ll" "${WORK}/stage5.ll"
           cmp "${WORK}/stage3.ll" "${WORK}/stage4.ll"
           cmp "${WORK}/stage4.ll" "${WORK}/stage5.ll"
-          bash tools/bootstrap/stage3_suite.sh "${WORK}/izelc_stage3" "${WORK}/suite"
+          suite_status=0
+          timeout 300 bash tools/bootstrap/stage3_suite.sh "${WORK}/izelc_stage3" "${WORK}/suite" || suite_status=$?
+          if [[ "${suite_status}" -eq 124 ]]; then
+            echo "error: stage3_suite.sh timed out after 300s" >&2
+            exit 124
+          elif [[ "${suite_status}" -ne 0 ]]; then
+            exit "${suite_status}"
+          fi
