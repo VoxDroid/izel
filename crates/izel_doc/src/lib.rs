@@ -410,8 +410,16 @@ impl DocGenerator {
                 }
             }
             ast::Item::Impl(imp) => {
-                self.output
-                    .push_str(&format!("## Impl: {}\n", format_type(&imp.target)));
+                let header = if let Some(weave) = &imp.weave {
+                    format!(
+                        "## Impl: {} for {}\n",
+                        format_type(weave),
+                        format_type(&imp.target)
+                    )
+                } else {
+                    format!("## Impl: {}\n", format_type(&imp.target))
+                };
+                self.output.push_str(&header);
                 self.push_docs(&imp.attributes);
                 for sub in &imp.items {
                     self.generate_item(sub);
@@ -934,5 +942,22 @@ forge main() {}";
         assert!(html.contains("requires:"), "html: {html}");
         assert!(html.contains("ensures:"), "html: {html}");
         assert!(html.contains("Data(len: i64)"), "html: {html}");
+    }
+
+    #[test]
+    fn test_v0830_doc_renders_weave_impl_header() {
+        let sp = Span::dummy();
+        let weave_file = ast::Module {
+            items: vec![ast::Item::Impl(ast::Impl {
+                attributes: vec![],
+                weave: Some(ast::Type::Path(vec!["Display".to_string()], vec![])),
+                target: ast::Type::Path(vec!["Point".to_string()], vec![]),
+                items: vec![],
+                span: sp,
+            })],
+        };
+        let mut gen_weave = DocGenerator::new();
+        let md_weave = gen_weave.generate(&weave_file);
+        assert!(md_weave.contains("## Impl: Display for Point"));
     }
 }

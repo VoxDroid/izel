@@ -346,3 +346,35 @@ forge f(c: i64) -> i64 {
         izel_parser::ast::Pattern::Literal(izel_parser::ast::Literal::Str("hi".to_string()))
     );
 }
+
+#[test]
+fn test_v0830_rlib_lower_escaped_bytestr_patterns() {
+    let src = r###"forge main() {
+    branch x {
+        b"a\nb\rc\td\0e\\f\"g\'h\x41" => 1,
+        br#"a\n\x41"# => 2,
+        _ => 3
+    }
+}"###;
+    let ast = lower_module(src);
+    let izel_parser::ast::Item::Forge(f) = &ast.items[0] else {
+        panic!("expected forge");
+    };
+    let Some(izel_parser::ast::Expr::Branch { arms, .. }) =
+        f.body.as_ref().and_then(|b| b.expr.as_deref())
+    else {
+        panic!("expected branch tail expr: {:?}", f.body);
+    };
+    assert_eq!(
+        arms[0].pattern,
+        izel_parser::ast::Pattern::Literal(izel_parser::ast::Literal::Str(
+            "a\nb\rc\td\0e\\f\"g'hA".to_string()
+        ))
+    );
+    assert_eq!(
+        arms[1].pattern,
+        izel_parser::ast::Pattern::Literal(izel_parser::ast::Literal::Str(
+            r#"a\n\x41"#.to_string()
+        ))
+    );
+}

@@ -29,14 +29,21 @@ run_case() {
     shift 4
     local ll_file="${WORK_DIR}/${id}.ll"
     local bin_file="${WORK_DIR}/${id}_bin"
+    local compile_timeout="${STAGE3_COMPILE_TIMEOUT:-60}"
+    local -a compile_cmd=("${STAGE3_BIN}" "${src_file}" "${ll_file}")
     if [[ "$#" -gt 0 ]]; then
-        if ! "${STAGE3_BIN}" "${src_file}" "${ll_file}" -m "$@" -o "${bin_file}" > "${WORK_DIR}/${id}_compile.log" 2>&1; then
-            echo "[FAIL] ${id} (${name}): compilation failed (see ${WORK_DIR}/${id}_compile.log)" >&2
+        compile_cmd+=(-m "$@" -o "${bin_file}")
+    else
+        compile_cmd+=("${bin_file}")
+    fi
+    if command -v timeout >/dev/null 2>&1; then
+        if ! timeout "${compile_timeout}" "${compile_cmd[@]}" > "${WORK_DIR}/${id}_compile.log" 2>&1; then
+            echo "[FAIL] ${id} (${name}): compilation failed or timed out after ${compile_timeout}s (see ${WORK_DIR}/${id}_compile.log)" >&2
             tail -n 40 "${WORK_DIR}/${id}_compile.log" >&2 || true
             exit 1
         fi
     else
-        if ! "${STAGE3_BIN}" "${src_file}" "${ll_file}" "${bin_file}" > "${WORK_DIR}/${id}_compile.log" 2>&1; then
+        if ! "${compile_cmd[@]}" > "${WORK_DIR}/${id}_compile.log" 2>&1; then
             echo "[FAIL] ${id} (${name}): compilation failed (see ${WORK_DIR}/${id}_compile.log)" >&2
             tail -n 40 "${WORK_DIR}/${id}_compile.log" >&2 || true
             exit 1
@@ -64,6 +71,7 @@ run_case() {
     fi
     if [[ "${actual}" != "${expected}" ]]; then
         echo "[FAIL] ${id} (${name}): expected '${expected}', got '${actual}'" >&2
+        tail -n 20 "${run_err}" >&2 || true
         exit 1
     fi
     echo "[PASS] ${id} — ${name}: ${actual}"
@@ -243,15 +251,29 @@ EOF
 run_case t09 "Zone Arena + mem_zero Stress Test" "250000" "${WORK_DIR}/t09.iz"
 
 # 10: Self-Compilation Bit-for-Bit Fixed Point (Stage-3 -> Stage-4)
-if ! "${STAGE3_BIN}" "${ROOT_DIR}/compiler/izelc.iz" "${WORK_DIR}/stage4_a.ll" "${WORK_DIR}/izelc_stage4" > "${WORK_DIR}/t10_a.log" 2>&1; then
-    echo "[FAIL] t10 (Self-Compilation Bit-for-Bit Fixed Point): stage3 -> stage4 compilation failed (see ${WORK_DIR}/t10_a.log)" >&2
-    tail -n 40 "${WORK_DIR}/t10_a.log" >&2 || true
-    exit 1
-fi
-if ! "${WORK_DIR}/izelc_stage4" "${ROOT_DIR}/compiler/izelc.iz" "${WORK_DIR}/stage5_b.ll" "${WORK_DIR}/izelc_stage5" > "${WORK_DIR}/t10_b.log" 2>&1; then
-    echo "[FAIL] t10 (Self-Compilation Bit-for-Bit Fixed Point): stage4 -> stage5 compilation failed (see ${WORK_DIR}/t10_b.log)" >&2
-    tail -n 40 "${WORK_DIR}/t10_b.log" >&2 || true
-    exit 1
+SELFHOST_TIMEOUT="${STAGE3_SELFHOST_TIMEOUT:-180}"
+if command -v timeout >/dev/null 2>&1; then
+    if ! timeout "${SELFHOST_TIMEOUT}" "${STAGE3_BIN}" "${ROOT_DIR}/compiler/izelc.iz" "${WORK_DIR}/stage4_a.ll" "${WORK_DIR}/izelc_stage4" > "${WORK_DIR}/t10_a.log" 2>&1; then
+        echo "[FAIL] t10 (Self-Compilation Bit-for-Bit Fixed Point): stage3 -> stage4 failed or timed out after ${SELFHOST_TIMEOUT}s (see ${WORK_DIR}/t10_a.log)" >&2
+        tail -n 40 "${WORK_DIR}/t10_a.log" >&2 || true
+        exit 1
+    fi
+    if ! timeout "${SELFHOST_TIMEOUT}" "${WORK_DIR}/izelc_stage4" "${ROOT_DIR}/compiler/izelc.iz" "${WORK_DIR}/stage5_b.ll" "${WORK_DIR}/izelc_stage5" > "${WORK_DIR}/t10_b.log" 2>&1; then
+        echo "[FAIL] t10 (Self-Compilation Bit-for-Bit Fixed Point): stage4 -> stage5 failed or timed out after ${SELFHOST_TIMEOUT}s (see ${WORK_DIR}/t10_b.log)" >&2
+        tail -n 40 "${WORK_DIR}/t10_b.log" >&2 || true
+        exit 1
+    fi
+else
+    if ! "${STAGE3_BIN}" "${ROOT_DIR}/compiler/izelc.iz" "${WORK_DIR}/stage4_a.ll" "${WORK_DIR}/izelc_stage4" > "${WORK_DIR}/t10_a.log" 2>&1; then
+        echo "[FAIL] t10 (Self-Compilation Bit-for-Bit Fixed Point): stage3 -> stage4 compilation failed (see ${WORK_DIR}/t10_a.log)" >&2
+        tail -n 40 "${WORK_DIR}/t10_a.log" >&2 || true
+        exit 1
+    fi
+    if ! "${WORK_DIR}/izelc_stage4" "${ROOT_DIR}/compiler/izelc.iz" "${WORK_DIR}/stage5_b.ll" "${WORK_DIR}/izelc_stage5" > "${WORK_DIR}/t10_b.log" 2>&1; then
+        echo "[FAIL] t10 (Self-Compilation Bit-for-Bit Fixed Point): stage4 -> stage5 compilation failed (see ${WORK_DIR}/t10_b.log)" >&2
+        tail -n 40 "${WORK_DIR}/t10_b.log" >&2 || true
+        exit 1
+    fi
 fi
 if ! cmp -s "${WORK_DIR}/stage4_a.ll" "${WORK_DIR}/stage5_b.ll"; then
     echo "[FAIL] t10 (Self-Compilation Bit-for-Bit Fixed Point): stage4_a.ll and stage5_b.ll differ" >&2

@@ -656,4 +656,17 @@ fn test_v0820_rlib_doc_renders_impl_blocks() {
     assert!(md.contains("## Impl: Counter"));
     assert!(md.contains("Counter impl"));
     assert!(md.contains("## Forge: inc"));
+
+    let weave_file = ast::Module {
+        items: vec![ast::Item::Impl(ast::Impl {
+            attributes: vec![],
+            weave: Some(ast::Type::Path(vec!["Display".to_string()], vec![])),
+            target: ast::Type::Path(vec!["Counter".to_string()], vec![]),
+            items: vec![],
+            span: sp,
+        })],
+    };
+    let mut gen_weave = DocGenerator::new();
+    let md_weave = gen_weave.generate(&weave_file);
+    assert!(md_weave.contains("## Impl: Display for Counter"));
 }

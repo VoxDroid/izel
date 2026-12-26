@@ -534,8 +534,8 @@ fn main() -> Result<()> {
 
     if !typeck.diagnostics.is_empty() {
         let json_mode = session.options.error_format.as_deref() == Some("json");
-        let mut source_map = izel_span::SourceMap::default();
-        source_map.add(input_path.to_string_lossy().to_string(), source.clone());
+        let loaded_sources = resolver.loaded_sources_by_id.read().unwrap().clone();
+        let source_map = build_diagnostic_source_map(input_path, &source, &loaded_sources);
         for diag in &typeck.diagnostics {
             if json_mode {
                 eprintln!("{}", format_lint_diagnostic(diag, true));
@@ -1113,6 +1113,24 @@ fn non_empty_utf8_path(p: &std::path::Path) -> Option<&str> {
     }
 }
 
+fn build_diagnostic_source_map(
+    input_path: &std::path::Path,
+    source: &str,
+    loaded_sources: &[(u32, std::path::PathBuf, String)],
+) -> izel_span::SourceMap {
+    let mut source_map = izel_span::SourceMap::default();
+    source_map.add(input_path.to_string_lossy().to_string(), source.to_string());
+    let mut sorted = loaded_sources.to_vec();
+    sorted.sort_by_key(|(id, _, _)| *id);
+    for (id, path, src) in sorted {
+        while source_map.get_file(izel_span::SourceId(id - 1)).is_none() {
+            source_map.add(String::new(), String::new());
+        }
+        source_map.add(path.to_string_lossy().to_string(), src);
+    }
+    source_map
+}
+
 #[cfg(test)]
 mod tests {
     use super::print_cst;
@@ -1502,5 +1520,38 @@ mod tests {
             .with_message("msg");
         let no_span = super::format_lint_diagnostic(&d_none, true);
         assert!(no_span.contains(r#""span":null"#));
+
+        let sm = super::build_diagnostic_source_map(
+            std::path::Path::new("main.iz"),
+            "forge main() {}",
+            &[
+                (
+                    2,
+                    std::path::PathBuf::from("b.iz"),
+                    "forge b() {}".to_string(),
+                ),
+                (
+                    1,
+                    std::path::PathBuf::from("a.iz"),
+                    "forge a() {}".to_string(),
+                ),
+            ],
+        );
+        assert_eq!(sm.get_file(izel_span::SourceId(0)).unwrap().name, "main.iz");
+        assert_eq!(sm.get_file(izel_span::SourceId(1)).unwrap().name, "a.iz");
+        assert_eq!(sm.get_file(izel_span::SourceId(2)).unwrap().name, "b.iz");
+        let sm_gap = super::build_diagnostic_source_map(
+            std::path::Path::new("main.iz"),
+            "forge main() {}",
+            &[(
+                2,
+                std::path::PathBuf::from("c.iz"),
+                "forge c() {}".to_string(),
+            )],
+        );
+        assert_eq!(
+            sm_gap.get_file(izel_span::SourceId(2)).unwrap().name,
+            "c.iz"
+        );
     }
 }

@@ -413,9 +413,12 @@ pub fn fetch_git_dependency(
     if let Some(rev) = &spec.rev {
         validate_git_ref("rev", rev)?;
     }
-    if spec.tag.is_some() && spec.branch.is_some() {
+    let ref_count = usize::from(spec.tag.is_some())
+        + usize::from(spec.branch.is_some())
+        + usize::from(spec.rev.is_some());
+    if ref_count > 1 {
         return Err(format!(
-            "git dependency '{}' cannot specify both 'tag' and 'branch'",
+            "git dependency '{}' can specify at most one of 'tag', 'branch', or 'rev'",
             name
         ));
     }
@@ -1201,7 +1204,33 @@ mod tests {
             rev: None,
         };
         let err = super::fetch_git_dependency("conflict", &spec, &dir, true).unwrap_err();
-        assert!(err.contains("cannot specify both 'tag' and 'branch'"));
+        assert!(err.contains("can specify at most one of 'tag', 'branch', or 'rev'"));
+        let err_tag_rev = super::fetch_git_dependency(
+            "demo",
+            &crate::manifest::GitDepSpec {
+                url: "https://example.com/demo.git".to_string(),
+                tag: Some("v1.0.0".to_string()),
+                branch: None,
+                rev: Some("deadbeef".to_string()),
+            },
+            &dir,
+            true,
+        )
+        .unwrap_err();
+        assert!(err_tag_rev.contains("can specify at most one of 'tag', 'branch', or 'rev'"));
+        let err_branch_rev = super::fetch_git_dependency(
+            "demo",
+            &crate::manifest::GitDepSpec {
+                url: "https://example.com/demo.git".to_string(),
+                tag: None,
+                branch: Some("main".to_string()),
+                rev: Some("deadbeef".to_string()),
+            },
+            &dir,
+            true,
+        )
+        .unwrap_err();
+        assert!(err_branch_rev.contains("can specify at most one of 'tag', 'branch', or 'rev'"));
         let _ = std::fs::remove_dir_all(&dir);
     }
 

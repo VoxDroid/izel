@@ -1157,3 +1157,54 @@ draw mod_other
     assert!(tc.method_env.get("Baz").unwrap().contains_key("baz_m"));
     assert!(tc.method_env.get("i64").unwrap().contains_key("prim_m"));
 }
+
+#[test]
+fn test_v0830_rlib_colliding_draw_isolates_trait_impls_and_slice_methods() {
+    let mod_other = parse_module(
+        r#"
+weave PlainWeave { forge p(self) -> i64 }
+weave LocalWeave { forge lw(self) -> i64 }
+weave DrawnOnlyWeave { forge dw(self) -> i64 }
+shape Target { x: i64 }
+impl PlainWeave for Target {
+    forge p(self) -> i64 { 1 }
+}
+impl LocalWeave for Target {
+    forge lw(self) -> i64 { 2 }
+}
+impl DrawnOnlyWeave for Target {
+    forge dw(self) -> i64 { 3 }
+}
+impl [i64] {
+    forge drawn_slice_m(self) -> i64 { 4 }
+}
+impl (i64, i64) {
+    forge tuple_m(self) -> i64 { 5 }
+}
+"#,
+    );
+    let main_mod = parse_module(
+        r#"
+weave PlainWeave { forge p(self) -> i64 }
+weave LocalWeave { forge lw(self) -> i64 }
+shape LocalShape { y: i64 }
+impl LocalWeave for LocalShape {
+    forge lw(self) -> i64 { 10 }
+}
+impl [i64] {
+    forge local_slice_m(self) -> i64 { 20 }
+}
+draw mod_other
+"#,
+    );
+    let mut mods = std::collections::HashMap::new();
+    mods.insert("mod_other".to_string(), mod_other);
+    let mut tc = TypeChecker::new();
+    tc.check_project(&main_mod, mods);
+    assert!(!tc.trait_impls.contains_key("PlainWeave"));
+    assert_eq!(tc.trait_impls.get("LocalWeave").unwrap().len(), 1);
+    assert_eq!(tc.trait_impls.get("DrawnOnlyWeave").unwrap().len(), 1);
+    let slice_methods = tc.method_env.get("slice").unwrap();
+    assert!(slice_methods.contains_key("local_slice_m"));
+    assert!(!slice_methods.contains_key("drawn_slice_m"));
+}

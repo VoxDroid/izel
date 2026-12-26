@@ -473,13 +473,39 @@ async function loadPlayground() {
   }
 
   if (copyButton) {
+    let copyResetTimer = null;
+    const setCopyStatus = (label) => {
+      copyButton.textContent = label;
+      if (copyResetTimer !== null) {
+        clearTimeout(copyResetTimer);
+      }
+      copyResetTimer = setTimeout(() => {
+        copyResetTimer = null;
+        copyButton.textContent = "Copy Code";
+      }, 1400);
+    };
     copyButton.addEventListener("click", () => {
-      navigator.clipboard.writeText(source.value).then(() => {
-        copyButton.textContent = "Copied!";
-        setTimeout(() => {
-          copyButton.textContent = "Copy Code";
-        }, 1400);
-      });
+      if (navigator.clipboard && typeof navigator.clipboard.writeText === "function") {
+        navigator.clipboard
+          .writeText(source.value)
+          .then(() => setCopyStatus("Copied!"))
+          .catch(() => setCopyStatus("Copy failed"));
+        return;
+      }
+      try {
+        const tmp = document.createElement("textarea");
+        tmp.value = source.value;
+        tmp.setAttribute("readonly", "");
+        tmp.style.position = "fixed";
+        tmp.style.opacity = "0";
+        document.body.appendChild(tmp);
+        tmp.select();
+        const ok = typeof document.execCommand === "function" && document.execCommand("copy");
+        document.body.removeChild(tmp);
+        setCopyStatus(ok ? "Copied!" : "Copy failed");
+      } catch {
+        setCopyStatus("Copy failed");
+      }
     });
   }
 
