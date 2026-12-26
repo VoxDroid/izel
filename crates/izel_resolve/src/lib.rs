@@ -96,6 +96,7 @@ pub struct Resolver {
     pub base_path: Option<PathBuf>,
     pub loaded_csts: Arc<RwLock<FxHashMap<String, (SyntaxNode, String)>>>,
     pub loaded_csts_by_path: Arc<RwLock<FxHashMap<PathBuf, (SyntaxNode, String)>>>,
+    pub loaded_sources_by_id: Arc<RwLock<Vec<(u32, PathBuf, String)>>>,
     pub loaded_module_paths: Arc<RwLock<FxHashMap<String, Vec<PathBuf>>>>,
     pub draw_target_paths: Arc<RwLock<FxHashMap<Span, PathBuf>>>,
     pub def_ids: Arc<RwLock<FxHashMap<Span, DefId>>>,
@@ -132,6 +133,7 @@ impl Resolver {
             base_path,
             loaded_csts: Arc::new(RwLock::new(FxHashMap::default())),
             loaded_csts_by_path: Arc::new(RwLock::new(FxHashMap::default())),
+            loaded_sources_by_id: Arc::new(RwLock::new(Vec::new())),
             loaded_module_paths: Arc::new(RwLock::new(FxHashMap::default())),
             draw_target_paths: Arc::new(RwLock::new(FxHashMap::default())),
             def_ids: Arc::new(RwLock::new(FxHashMap::default())),
@@ -155,6 +157,7 @@ impl Resolver {
             }),
             loaded_csts: self.loaded_csts.clone(),
             loaded_csts_by_path: self.loaded_csts_by_path.clone(),
+            loaded_sources_by_id: self.loaded_sources_by_id.clone(),
             loaded_module_paths: self.loaded_module_paths.clone(),
             draw_target_paths: self.draw_target_paths.clone(),
             def_ids: Arc::clone(&self.def_ids),
@@ -222,6 +225,7 @@ impl Resolver {
 
         let source = std::fs::read_to_string(&file_path).ok()?;
         let source_id = self.next_source_id.fetch_add(1, Ordering::SeqCst) + 1;
+        lock_write(&self.loaded_sources_by_id).push((source_id, canonical.clone(), source.clone()));
         let mut lexer = izel_lexer::Lexer::new(&source, izel_span::SourceId(source_id));
         let mut tokens = Vec::new();
         loop {

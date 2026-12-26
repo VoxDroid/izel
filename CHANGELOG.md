@@ -4,6 +4,18 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
+## [0.83.0] - 2026-12-26
+
+### Fixed
+- **Byte-string escape decoding (`izel_ast_lower`)**: Decoded standard (`\n`, `\r`, `\t`, `\0`, `\\`, `\"`, `\'`) and `\xNN` hex escapes in non-raw `b"..."` literals in `decode_byte_str_literal` while preserving raw `br#*"..."#*` payloads verbatim.
+- **Draw `trait_impls` & slice-method isolation (`izel_typeck`)**: Added `impl_target_key` (covering `slice`/pointer targets alongside `Prim`/`Path`) and snapshotted/restored `trait_impls` across colliding `draw` imports.
+- **Typed `i128` constant folding (`izel_mir`)**: Added explicit `Some(PrimType::I128)` arms to `ConstFold` for `Div`, `Rem`, and `Shr` so signed 128-bit negative constants continue folding while untyped `_ =>` remains guarded.
+- **Weave `impl` doc rendering (`izel_doc`)**: Rendered `## Impl: {weave} for {target}` when `ast::Impl::weave` is present.
+- **HTTP short-write guard (`std/http.iz`)**: Rejected `w < 0 || w < http_raw_str_len(chunk)` in `http_write_step` so zero-byte or partial writes fail cleanly while empty chunks still succeed.
+- **Git selector exclusivity & multi-file diagnostics (`izel_pm`, `izel_resolve`, `izel_driver`)**: Rejected specifying more than one of `tag`, `branch`, or `rev` in `fetch_git_dependency`, and registered imported module sources by `SourceId` in `build_diagnostic_source_map`.
+- **Playground copy guard & Stage-3 compile timeouts (`tools/playground`, `tools/bootstrap`)**: Added clipboard feature-detection, `.catch` error handling, fallback copy, and debounced timer cleanup in `tools/playground/main.js`, plus configurable `STAGE3_COMPILE_TIMEOUT`/`STAGE3_SELFHOST_TIMEOUT` and stderr tails on mismatch in `tools/bootstrap/stage3_suite.sh`.
+- **CI concurrency & docs (`ci.yml`, `docs/ci_workflow_notes.md`)**: Serialized `publish-coverage-badge` with a `concurrency` group (`cancel-in-progress: false`) and updated `docs/ci_workflow_notes.md` to match the 5-job CI split.
+
 ## [0.82.0] - 2026-12-26
 ### Fixed
 - **AST Lowering (`izel_ast_lower`)**: Lower `Char`, `Byte`, and `ByteStr` literal patterns in `lower_pattern_inner` using shared literal decoders instead of falling through to `ast::Pattern::Wildcard`.

@@ -55,6 +55,7 @@ impl ConstFold {
                                         Some(PrimType::I64) => {
                                             (*a as i64).checked_div(*b as i64).map(|v| v as i128)
                                         }
+                                        Some(PrimType::I128) => a.checked_div(*b),
                                         Some(PrimType::U8) => {
                                             (*a as u8).checked_div(*b as u8).map(|v| v as i128)
                                         }
@@ -90,6 +91,7 @@ impl ConstFold {
                                         Some(PrimType::I64) => {
                                             (*a as i64).checked_rem(*b as i64).map(|v| v as i128)
                                         }
+                                        Some(PrimType::I128) => a.checked_rem(*b),
                                         Some(PrimType::U8) => {
                                             (*a as u8).checked_rem(*b as u8).map(|v| v as i128)
                                         }
@@ -186,6 +188,9 @@ impl ConstFold {
                                                 ((*a as i64).wrapping_shr((*b as u32) & 63))
                                                     as i128,
                                             ),
+                                            Some(PrimType::I128) => {
+                                                Some(a.wrapping_shr((*b as u32) & 127))
+                                            }
                                             Some(PrimType::U8) => Some(
                                                 ((*a as u8).wrapping_shr((*b as u32) & 7)) as i128,
                                             ),
@@ -6196,6 +6201,45 @@ fn test_v0810_constfold_skips_ambiguous_negative_relational_cmp() {
         assert!(
             !ConstFold::run_changed(&mut body),
             "ConstFold must not fold sign-ambiguous {op:?}({lhs}, {rhs})"
+        );
+    }
+}
+
+#[test]
+fn test_v0830_constfold_folds_typed_i128_negative_div_rem_shr() {
+    use izel_typeck::type_system::PrimType;
+    for (op, lhs, rhs, expected) in [
+        (BinOp::Div, -10i128, 3i128, -3i128),
+        (BinOp::Rem, -10i128, 3i128, -1i128),
+        (BinOp::Shr, -16i128, 1i128, -8i128),
+    ] {
+        let mut body = MirBody::new();
+        body.locals.push(LocalData {
+            name: "r".to_string(),
+            ty: Type::Prim(PrimType::I128),
+        });
+        body.blocks[body.entry]
+            .instructions
+            .push(Instruction::Assign(
+                Local(0),
+                Rvalue::Binary(
+                    op,
+                    Operand::Constant(Constant::Int(lhs)),
+                    Operand::Constant(Constant::Int(rhs)),
+                ),
+            ));
+        body.blocks[body.entry].terminator =
+            Some(Terminator::Return(Some(Operand::Copy(Local(0)))));
+        assert!(ConstFold::run_changed(&mut body));
+        assert_eq!(
+            format!("{:?}", body.blocks[body.entry].instructions[0]),
+            format!(
+                "{:?}",
+                Instruction::Assign(
+                    Local(0),
+                    Rvalue::Use(Operand::Constant(Constant::Int(expected)))
+                )
+            )
         );
     }
 }

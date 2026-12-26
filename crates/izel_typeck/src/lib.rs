@@ -1133,15 +1133,11 @@ impl TypeChecker {
                         self.trait_impls
                             .entry(weave_name.clone())
                             .or_default()
-                            .push((target, i.clone()));
+                            .push((target.clone(), i.clone()));
                     }
                 }
                 // Method resolution registration
-                let target_name = match &i.target {
-                    ast::Type::Prim(name) => name.clone(),
-                    ast::Type::Path(path, _) => path.last().cloned().unwrap_or_default(),
-                    _ => "".to_string(),
-                };
+                let target_name = self.impl_target_key(&i.target, &target);
 
                 if !target_name.is_empty() {
                     for item in &i.items {
@@ -1234,6 +1230,7 @@ impl TypeChecker {
                     let mut saved_weaves = std::collections::HashMap::new();
                     let mut saved_scroll_errors = std::collections::HashMap::new();
                     let mut saved_impl_methods = std::collections::HashMap::new();
+                    let mut saved_trait_impls = std::collections::HashMap::new();
                     for item in &module.items {
                         match item {
                             ast::Item::Forge(f) => {
@@ -1279,17 +1276,19 @@ impl TypeChecker {
                                     .or_insert_with(|| self.weaves.remove(&wv.name));
                             }
                             ast::Item::Impl(imp) => {
-                                let target_name = match &imp.target {
-                                    ast::Type::Prim(name) => name.clone(),
-                                    ast::Type::Path(path, _) => {
-                                        path.last().cloned().unwrap_or_default()
-                                    }
-                                    _ => String::new(),
-                                };
+                                let lowered_target = self.lower_ast_type(&imp.target);
+                                let target_name =
+                                    self.impl_target_key(&imp.target, &lowered_target);
                                 if !target_name.is_empty() {
                                     saved_impl_methods
                                         .entry(target_name.clone())
                                         .or_insert_with(|| self.method_env.remove(&target_name));
+                                }
+                                if let Some(weave_ty) = &imp.weave {
+                                    let weave_name = self.type_to_string(weave_ty);
+                                    saved_trait_impls
+                                        .entry(weave_name.clone())
+                                        .or_insert_with(|| self.trait_impls.remove(&weave_name));
                                 }
                             }
                             _ => {}
@@ -1374,6 +1373,17 @@ impl TypeChecker {
                             }
                             None if had_prev_non_forge.contains(&tname) => {
                                 self.method_env.remove(&tname);
+                            }
+                            None => {}
+                        }
+                    }
+                    for (wname, prev_impls) in saved_trait_impls {
+                        match prev_impls {
+                            Some(impls) => {
+                                self.trait_impls.insert(wname, impls);
+                            }
+                            None if had_prev_non_forge.contains(&wname) => {
+                                self.trait_impls.remove(&wname);
                             }
                             None => {}
                         }
@@ -3276,6 +3286,17 @@ impl TypeChecker {
                 }
             }
             _ => {}
+        }
+    }
+
+    fn impl_target_key(&self, ast_ty: &ast::Type, lowered: &Type) -> String {
+        if let Some(name) = self.method_target_name(lowered) {
+            return name;
+        }
+        match ast_ty {
+            ast::Type::Prim(name) => name.clone(),
+            ast::Type::Path(path, _) => path.last().cloned().unwrap_or_default(),
+            _ => String::new(),
         }
     }
 
@@ -11162,5 +11183,62 @@ scroll DrawnOnlyErr { Z }
         assert!(!tc.custom_error_types.contains("PlainErr"));
         assert!(tc.custom_error_types.contains("LocalErr"));
         assert!(tc.custom_error_types.contains("DrawnOnlyErr"));
+    }
+
+    #[test]
+    fn test_v0830_colliding_draw_isolates_trait_impls_and_slice_methods() {
+        let parse_ast = |src: &str| {
+            let tokens = tokenize(src);
+            let mut parser = izel_parser::Parser::new(tokens, src.to_string());
+            let cst = parser.parse_source_file();
+            izel_ast_lower::Lowerer::new(src).lower_module(&cst)
+        };
+        let mod_other = parse_ast(
+            r#"
+weave PlainWeave { forge p(self) -> i64 }
+weave LocalWeave { forge lw(self) -> i64 }
+weave DrawnOnlyWeave { forge dw(self) -> i64 }
+shape Target { x: i64 }
+impl PlainWeave for Target {
+    forge p(self) -> i64 { 1 }
+}
+impl LocalWeave for Target {
+    forge lw(self) -> i64 { 2 }
+}
+impl DrawnOnlyWeave for Target {
+    forge dw(self) -> i64 { 3 }
+}
+impl [i64] {
+    forge drawn_slice_m(self) -> i64 { 4 }
+}
+impl (i64, i64) {
+    forge tuple_m(self) -> i64 { 5 }
+}
+"#,
+        );
+        let main_mod = parse_ast(
+            r#"
+weave PlainWeave { forge p(self) -> i64 }
+weave LocalWeave { forge lw(self) -> i64 }
+shape LocalShape { y: i64 }
+impl LocalWeave for LocalShape {
+    forge lw(self) -> i64 { 10 }
+}
+impl [i64] {
+    forge local_slice_m(self) -> i64 { 20 }
+}
+draw mod_other
+"#,
+        );
+        let mut mods = std::collections::HashMap::new();
+        mods.insert("mod_other".to_string(), mod_other);
+        let mut tc = TypeChecker::new();
+        tc.check_project(&main_mod, mods);
+        assert!(!tc.trait_impls.contains_key("PlainWeave"));
+        assert_eq!(tc.trait_impls.get("LocalWeave").unwrap().len(), 1);
+        assert_eq!(tc.trait_impls.get("DrawnOnlyWeave").unwrap().len(), 1);
+        let slice_methods = tc.method_env.get("slice").unwrap();
+        assert!(slice_methods.contains_key("local_slice_m"));
+        assert!(!slice_methods.contains_key("drawn_slice_m"));
     }
 }
