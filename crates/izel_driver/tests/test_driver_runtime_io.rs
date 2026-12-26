@@ -2460,3 +2460,88 @@ fn test_v0500_driver_borrow_error_json_format() {
         );
     }
 }
+
+#[test]
+fn test_v0850_http_raw_request_loopback_and_human_multi_borrow_error() {
+    use std::io::{Read, Write};
+    use std::net::TcpListener;
+
+    // 1. Live loopback test for http_raw_request
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let port = listener.local_addr().unwrap().port();
+    let server = std::thread::spawn(move || {
+        let (mut stream, _) = listener.accept().unwrap();
+        let mut buf = [0u8; 512];
+        let n = stream.read(&mut buf).unwrap_or(0);
+        let req = String::from_utf8_lossy(&buf[..n]).into_owned();
+        let _ = stream.write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 4\r\n\r\npong");
+        req
+    });
+
+    let std_dir = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .parent()
+        .unwrap()
+        .parent()
+        .unwrap()
+        .join("std");
+    let src = format!(
+        "draw std::http::*\nforge main() -> int {{\n    let resp = http_raw_request(\"127.0.0.1\", {port}, \"GET /ping HTTP/1.1\\r\\nHost: localhost\\r\\n\\r\\n\", 2000)\n    let st = http_last_status()\n    let code = http_status_code(resp)\n    http_free_str(resp)\n    given st == 0 && code == 200 {{ give 0 }}\n    give 1\n}}\n"
+    );
+    let tmp = std::env::temp_dir().join(format!("izel_v0850_http_{}.iz", std::process::id()));
+    std::fs::write(&tmp, src).unwrap();
+    let out = std::process::Command::new(env!("CARGO_BIN_EXE_izelc"))
+        .arg(&tmp)
+        .arg("--run")
+        .env("IZEL_STD_PATH", &std_dir)
+        .output()
+        .unwrap();
+    let _ = std::fs::remove_file(&tmp);
+    let req_received = server.join().unwrap();
+    assert!(
+        out.status.success(),
+        "expected http_raw_request loopback success, stderr: {}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    assert!(
+        req_received.starts_with("GET /ping HTTP/1.1\r\n"),
+        "unexpected request received: {req_received:?}"
+    );
+
+    // 2. Human-mode multi-borrow-error diagnostic exercises lazy SourceMap init + reuse
+    let tmp_borrow =
+        std::env::temp_dir().join(format!("izel_v0850_borrow_human_{}.iz", std::process::id()));
+    std::fs::write(
+        &tmp_borrow,
+        "forge f1() -> int {
+    let ~x = 1
+    let r = &x
+    x = 2
+    let _ = r
+    give x
+}
+forge f2() -> int {
+    let ~y = 1
+    let r = &y
+    y = 2
+    let _ = r
+    give y
+}
+forge main() -> int {
+    give f1() + f2()
+}
+",
+    )
+    .unwrap();
+    let out_borrow = std::process::Command::new(env!("CARGO_BIN_EXE_izelc"))
+        .arg(&tmp_borrow)
+        .output()
+        .unwrap();
+    let _ = std::fs::remove_file(&tmp_borrow);
+    assert!(!out_borrow.status.success());
+    let stderr = String::from_utf8_lossy(&out_borrow.stderr);
+    assert!(
+        stderr.contains("Borrow Check Error in 'f1'")
+            && stderr.contains("Borrow Check Error in 'f2'"),
+        "expected both human-mode borrow diagnostics, got: {stderr}"
+    );
+}

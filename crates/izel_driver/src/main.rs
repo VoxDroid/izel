@@ -632,10 +632,9 @@ fn main() -> Result<()> {
 
     let run_mir_opt = session.options.opt != "0";
     let borrow_json_mode = session.options.error_format.as_deref() == Some("json");
-    let borrow_loaded_sources = read_loaded_sources(&resolver.loaded_sources_by_id);
-    let borrow_source_map =
-        build_diagnostic_source_map(input_path, &source, &borrow_loaded_sources);
+    let mut borrow_source_map: Option<izel_span::SourceMap> = None;
 
+    #[allow(clippy::too_many_arguments)]
     fn collect_mir(
         items: &[izel_hir::HirItem],
         mir_lowerer: &mut izel_mir::lower::MirLowerer,
@@ -643,7 +642,10 @@ fn main() -> Result<()> {
         mir_bodies: &mut std::collections::HashMap<izel_resolve::DefId, izel_mir::MirBody>,
         run_mir_opt: bool,
         json_mode: bool,
-        source_map: &izel_span::SourceMap,
+        input_path: &std::path::Path,
+        source: &str,
+        loaded_sources_lock: &std::sync::RwLock<Vec<(u32, std::path::PathBuf, String)>>,
+        source_map: &mut Option<izel_span::SourceMap>,
     ) -> bool {
         let mut has_errors = false;
         for item in items {
@@ -664,6 +666,10 @@ fn main() -> Result<()> {
                                     f.name_span.hi.0
                                 );
                             } else {
+                                let sm = source_map.get_or_insert_with(|| {
+                                    let loaded = read_loaded_sources(loaded_sources_lock);
+                                    build_diagnostic_source_map(input_path, source, &loaded)
+                                });
                                 let diag = izel_diagnostics::Diagnostic::error()
                                     .with_code(code)
                                     .with_message(msg)
@@ -671,7 +677,7 @@ fn main() -> Result<()> {
                                         f.name_span,
                                         err,
                                     )]);
-                                izel_diagnostics::emit(source_map, &diag);
+                                izel_diagnostics::emit(sm, &diag);
                             }
                         }
                     }
@@ -690,6 +696,9 @@ fn main() -> Result<()> {
                         mir_bodies,
                         run_mir_opt,
                         json_mode,
+                        input_path,
+                        source,
+                        loaded_sources_lock,
                         source_map,
                     );
                 }
@@ -706,7 +715,10 @@ fn main() -> Result<()> {
         &mut mir_bodies,
         run_mir_opt,
         borrow_json_mode,
-        &borrow_source_map,
+        input_path,
+        &source,
+        &resolver.loaded_sources_by_id,
+        &mut borrow_source_map,
     );
 
     if has_borrow_errors {

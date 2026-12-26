@@ -220,10 +220,14 @@ impl ConstFold {
                                     .then_some(Constant::Bool(a == b)),
                                 BinOp::Ne => ((0..=127).contains(a) && (0..=127).contains(b))
                                     .then_some(Constant::Bool(a != b)),
-                                BinOp::Lt => (*a >= 0 && *b >= 0).then_some(Constant::Bool(a < b)),
-                                BinOp::Le => (*a >= 0 && *b >= 0).then_some(Constant::Bool(a <= b)),
-                                BinOp::Gt => (*a >= 0 && *b >= 0).then_some(Constant::Bool(a > b)),
-                                BinOp::Ge => (*a >= 0 && *b >= 0).then_some(Constant::Bool(a >= b)),
+                                BinOp::Lt => ((0..=127).contains(a) && (0..=127).contains(b))
+                                    .then_some(Constant::Bool(a < b)),
+                                BinOp::Le => ((0..=127).contains(a) && (0..=127).contains(b))
+                                    .then_some(Constant::Bool(a <= b)),
+                                BinOp::Gt => ((0..=127).contains(a) && (0..=127).contains(b))
+                                    .then_some(Constant::Bool(a > b)),
+                                BinOp::Ge => ((0..=127).contains(a) && (0..=127).contains(b))
+                                    .then_some(Constant::Bool(a >= b)),
                             };
                             if let Some(c) = folded {
                                 *rv = Rvalue::Use(Operand::Constant(c));
@@ -6386,4 +6390,55 @@ fn test_v0840_unit_phi_same_exact_const_bytes() {
         format!("{:?}", body.blocks[b3].instructions.first()),
         "Some(Assign(Local(3), Use(Constant(Bytes([128, 255])))))"
     );
+}
+
+#[cfg(test)]
+#[test]
+fn test_v0850_const_fold_ordering_width_safe_bounds() {
+    use crate::{
+        BinOp, Constant, Instruction, Local, LocalData, MirBody, Operand, Rvalue, Terminator,
+    };
+    use izel_typeck::type_system::{PrimType, Type};
+
+    for (op, lhs, rhs, should_fold, expected) in [
+        (BinOp::Lt, 1, 2, true, true),
+        (BinOp::Le, 2, 2, true, true),
+        (BinOp::Gt, 3, 2, true, true),
+        (BinOp::Ge, 3, 3, true, true),
+        (BinOp::Lt, 128, 0, false, false),
+        (BinOp::Le, 256, 1, false, false),
+        (BinOp::Gt, 128, 0, false, false),
+        (BinOp::Ge, 256, 1, false, false),
+        (BinOp::Lt, 0, 128, false, false),
+        (BinOp::Le, 0, 128, false, false),
+        (BinOp::Gt, 0, 128, false, false),
+        (BinOp::Ge, 0, 128, false, false),
+    ] {
+        let mut body = MirBody::new();
+        body.locals.push(LocalData {
+            name: "l0".to_string(),
+            ty: Type::Prim(PrimType::Bool),
+        });
+        let bb = body.entry;
+        body.blocks[bb].instructions.push(Instruction::Assign(
+            Local(0),
+            Rvalue::Binary(
+                op,
+                Operand::Constant(Constant::Int(lhs)),
+                Operand::Constant(Constant::Int(rhs)),
+            ),
+        ));
+        body.blocks[bb].terminator = Some(Terminator::Return(None));
+
+        ConstFold::run(&mut body);
+        let rendered = format!("{:?}", body.blocks[bb].instructions[0]);
+        if should_fold {
+            assert_eq!(
+                rendered,
+                format!("Assign(Local(0), Use(Constant(Bool({}))))", expected)
+            );
+        } else {
+            assert!(rendered.starts_with("Assign(Local(0), Binary("));
+        }
+    }
 }

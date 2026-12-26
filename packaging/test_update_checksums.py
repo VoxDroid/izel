@@ -1,0 +1,97 @@
+#!/usr/bin/env python3
+"""Unit tests for packaging/update_checksums.py."""
+
+from __future__ import annotations
+
+import json
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+from unittest import mock
+
+import update_checksums as uc
+
+
+SAMPLE_SUMS = {
+    "izel-macos-aarch64.tar.gz": "a" * 64,
+    "izel-linux-x86_64.tar.gz": "b" * 64,
+    "izel-linux-aarch64.tar.gz": "c" * 64,
+    "izel-windows-x86_64.zip": "d" * 64,
+}
+
+
+class UpdateChecksumsTests(unittest.TestCase):
+    def test_parse_sha256sums_valid_and_invalid(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            p = Path(td) / "SHA256SUMS.txt"
+            p.write_text(
+                f"\n{SAMPLE_SUMS['izel-linux-x86_64.tar.gz']}  *izel-linux-x86_64.tar.gz\n",
+                encoding="utf-8",
+            )
+            self.assertEqual(
+                uc.parse_sha256sums(p),
+                {"izel-linux-x86_64.tar.gz": "b" * 64},
+            )
+            p.write_text("malformed\n", encoding="utf-8")
+            with self.assertRaises(ValueError):
+                uc.parse_sha256sums(p)
+            p.write_text("not-a-sha256  izel.tar.gz\n", encoding="utf-8")
+            with self.assertRaises(ValueError):
+                uc.parse_sha256sums(p)
+
+    def test_populate_homebrew_idempotent_and_errors(self) -> None:
+        src = Path("packaging/homebrew/izel.rb").read_text(encoding="utf-8")
+        out1 = uc.populate_homebrew(src, SAMPLE_SUMS)
+        for key in ("izel-macos-aarch64.tar.gz", "izel-linux-x86_64.tar.gz", "izel-linux-aarch64.tar.gz"):
+            self.assertIn(f'sha256 "{SAMPLE_SUMS[key]}"', out1)
+        out2 = uc.populate_homebrew(out1, SAMPLE_SUMS)
+        self.assertEqual(out1, out2)
+        with self.assertRaises(ValueError):
+            uc.populate_homebrew("class Izel < Formula\nend\n", SAMPLE_SUMS)
+        with self.assertRaises(KeyError):
+            uc.populate_homebrew(src, {})
+
+    def test_populate_winget_idempotent_and_errors(self) -> None:
+        src = Path("packaging/winget/VoxDroid.Izel.yaml").read_text(encoding="utf-8")
+        out1 = uc.populate_winget(src, SAMPLE_SUMS)
+        self.assertIn(f"InstallerSha256: {SAMPLE_SUMS['izel-windows-x86_64.zip'].upper()}", out1)
+        out2 = uc.populate_winget(out1, SAMPLE_SUMS)
+        self.assertEqual(out1, out2)
+        with self.assertRaises(ValueError):
+            uc.populate_winget("PackageIdentifier: VoxDroid.Izel\n", SAMPLE_SUMS)
+        with self.assertRaises(KeyError):
+            uc.populate_winget(src, {})
+
+    def test_populate_scoop_and_cli_main(self) -> None:
+        src = Path("packaging/scoop/izel.json").read_text(encoding="utf-8")
+        out = uc.populate_scoop(src, SAMPLE_SUMS)
+        self.assertEqual(json.loads(out)["architecture"]["64bit"]["hash"], "d" * 64)
+        with self.assertRaises(KeyError):
+            uc.populate_scoop(src, {})
+
+        with tempfile.TemporaryDirectory() as td:
+            sums_path = Path(td) / "SHA256SUMS.txt"
+            out_dir = Path(td) / "out"
+            sums_path.write_text(
+                "\n".join(f"{digest}  {name}" for name, digest in SAMPLE_SUMS.items()) + "\n",
+                encoding="utf-8",
+            )
+            argv = [
+                "update_checksums.py",
+                "--sums",
+                str(sums_path),
+                "--packaging-dir",
+                "packaging",
+                "--out-dir",
+                str(out_dir),
+            ]
+            with mock.patch.object(sys, "argv", argv):
+                self.assertEqual(uc.main(), 0)
+            self.assertTrue((out_dir / "izel.rb").is_file())
+            self.assertTrue((out_dir / "VoxDroid.Izel.yaml").is_file())
+            self.assertTrue((out_dir / "izel.json").is_file())
+
+
+if __name__ == "__main__":
+    unittest.main()

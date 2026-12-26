@@ -28,6 +28,7 @@ def parse_sha256sums(path: Path) -> dict[str, str]:
 def populate_homebrew(src: str, sums: dict[str, str]) -> str:
     out_lines: list[str] = []
     lines = src.splitlines()
+    matched = 0
     i = 0
     while i < len(lines):
         line = lines[i]
@@ -40,7 +41,10 @@ def populate_homebrew(src: str, sums: dict[str, str]) -> str:
             if i + 1 < len(lines) and re.match(r'^\s*sha256\s+"[0-9a-f]{64}"\s*$', lines[i + 1]):
                 i += 1
             out_lines.append(f'{indent}sha256 "{sums[asset]}"')
+            matched += 1
         i += 1
+    if matched == 0:
+        raise ValueError("No Homebrew url entries matched in formula template")
     return "\n".join(out_lines) + "\n"
 
 
@@ -51,6 +55,7 @@ def populate_winget(src: str, sums: dict[str, str]) -> str:
     sha_upper = sums[asset].upper()
     out_lines: list[str] = []
     lines = src.splitlines()
+    matched = 0
     i = 0
     while i < len(lines):
         line = lines[i]
@@ -61,7 +66,10 @@ def populate_winget(src: str, sums: dict[str, str]) -> str:
             if i + 1 < len(lines) and re.match(r'^\s*InstallerSha256:\s+[0-9A-Fa-f]{64}\s*$', lines[i + 1]):
                 i += 1
             out_lines.append(f"{indent}InstallerSha256: {sha_upper}")
+            matched += 1
         i += 1
+    if matched == 0:
+        raise ValueError(f"No Winget InstallerUrl entry matched for {asset}")
     return "\n".join(out_lines) + "\n"
 
 

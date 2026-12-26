@@ -3353,13 +3353,22 @@ impl TypeChecker {
 
     fn method_lookup_targets(&self, ty: &Type) -> Vec<String> {
         let mut targets = Vec::new();
-        let pruned = self.prune(ty);
-        if let Some(name) = self.method_target_name(&pruned) {
-            targets.push(name);
-        }
-        if let Type::Pointer(inner, _, _) = pruned {
-            if let Some(inner_name) = self.method_target_name(&inner) {
-                targets.push(inner_name);
+        let mut cur = self.prune(ty);
+        loop {
+            if let Some(name) = self.method_target_name(&cur) {
+                targets.push(name);
+            }
+            match cur {
+                Type::Pointer(inner, is_mut, _) => {
+                    let next = self.prune(&inner);
+                    if is_mut {
+                        if let Some(inner_name) = self.method_target_name(&next) {
+                            targets.push(format!("*{}", inner_name));
+                        }
+                    }
+                    cur = next;
+                }
+                _ => break,
             }
         }
         targets
@@ -11387,4 +11396,31 @@ draw mod_other
         tc2.check_project(&main_mod, mods);
         assert_eq!(tc2.trait_impls.get("SharedW").unwrap().len(), 2);
     }
+}
+
+#[cfg(test)]
+#[test]
+fn test_v0850_method_lookup_targets_nested_and_mut_downgrade() {
+    let checker = TypeChecker::new();
+    let lt = type_system::Lifetime::Anonymous(0);
+    let base = Type::Prim(PrimType::I32);
+    let ptr_immut = Type::Pointer(Box::new(base.clone()), false, lt.clone());
+    let ptr_mut = Type::Pointer(Box::new(base), true, lt.clone());
+    let ptr_mut_ptr = Type::Pointer(Box::new(ptr_immut.clone()), true, lt.clone());
+    let ptr_immut_ptr = Type::Pointer(Box::new(ptr_immut), false, lt.clone());
+    let ptr_mut_anon = Type::Pointer(Box::new(Type::Error), true, lt);
+
+    assert_eq!(
+        checker.method_lookup_targets(&ptr_mut),
+        vec!["*~i32", "*i32", "i32"]
+    );
+    assert_eq!(
+        checker.method_lookup_targets(&ptr_mut_ptr),
+        vec!["*~*i32", "**i32", "*i32", "i32"]
+    );
+    assert_eq!(
+        checker.method_lookup_targets(&ptr_immut_ptr),
+        vec!["**i32", "*i32", "i32"]
+    );
+    assert!(checker.method_lookup_targets(&ptr_mut_anon).is_empty());
 }

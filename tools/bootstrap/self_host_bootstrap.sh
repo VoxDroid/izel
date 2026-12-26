@@ -116,7 +116,11 @@ run_stage() {
     else
         "$@" > "${log_file}" 2>&1 || status=$?
     fi
-    if [[ "${status}" -ne 0 ]]; then
+    if [[ "${status}" -eq 124 ]]; then
+        echo "error: ${label} timed out after ${BOOTSTRAP_STAGE_TIMEOUT}s; last 20 lines of ${log_file}:" >&2
+        tail -n 20 "${log_file}" >&2 || true
+        return "${status}"
+    elif [[ "${status}" -ne 0 ]]; then
         echo "error: ${label} failed (exit ${status}); last 20 lines of ${log_file}:" >&2
         tail -n 20 "${log_file}" >&2 || true
         return "${status}"
@@ -144,7 +148,7 @@ echo "[bootstrap] compiling compiler/izelc.iz to standalone native AOT stage2 bi
     cd "${ROOT_DIR}"
     run_stage "stage1->stage2 compile" "${STAGE_DIR}/stage1-compile.log" "${STAGE1_BIN}" compiler/izelc.iz -O 3 -o "${STAGE_DIR}/izelc_stage2"
     run_stage "stage2 self-test run" "${STAGE_DIR}/stage2-run.log" "${STAGE_DIR}/izelc_stage2"
-    "${CLANG_BIN}" -O3 "${STAGE_DIR}/stage2_emitted.ll" -o "${STAGE_DIR}/stage2_program"
+    run_stage "stage2 program link" "${STAGE_DIR}/stage2-program-link.log" "${CLANG_BIN}" -O3 "${STAGE_DIR}/stage2_emitted.ll" -o "${STAGE_DIR}/stage2_program"
     run_stage "stage2 program run" "${STAGE_DIR}/stage2-program.log" "${STAGE_DIR}/stage2_program"
     STAGE2_PROG_OUT="$(normalize_ws "${STAGE_DIR}/stage2-program.log")"
     echo "[bootstrap] stage2 emitted LLVM IR -> native executable output: ${STAGE2_PROG_OUT}"
@@ -171,7 +175,7 @@ forge main() -> int {
 }
 IZEL_LOOP_EOF
     run_stage "stage2 loop compile" "${STAGE_DIR}/stage2-loop-compile.log" "${STAGE_DIR}/izelc_stage2" "${STAGE_DIR}/stage2_loop_test.iz" "${STAGE_DIR}/stage2_loop_test.ll"
-    "${CLANG_BIN}" -O3 "${STAGE_DIR}/stage2_loop_test.ll" -o "${STAGE_DIR}/stage2_loop_bin"
+    run_stage "stage2 loop link" "${STAGE_DIR}/stage2-loop-link.log" "${CLANG_BIN}" -O3 "${STAGE_DIR}/stage2_loop_test.ll" -o "${STAGE_DIR}/stage2_loop_bin"
     run_stage "stage2 loop run" "${STAGE_DIR}/stage2-loop-run.log" "${STAGE_DIR}/stage2_loop_bin"
     LOOP_OUT="$(normalize_ws "${STAGE_DIR}/stage2-loop-run.log")"
     echo "[bootstrap] stage2 loop/branch native output: ${LOOP_OUT}"
@@ -205,7 +209,7 @@ forge main() -> int {
 }
 IZEL_REC_EOF
     run_stage "stage2 rec compile" "${STAGE_DIR}/stage2-rec-compile.log" "${STAGE_DIR}/izelc_stage2" "${STAGE_DIR}/stage2_rec_test.iz" "${STAGE_DIR}/stage2_rec_test.ll"
-    "${CLANG_BIN}" -O3 "${STAGE_DIR}/stage2_rec_test.ll" -o "${STAGE_DIR}/stage2_rec_bin"
+    run_stage "stage2 rec link" "${STAGE_DIR}/stage2-rec-link.log" "${CLANG_BIN}" -O3 "${STAGE_DIR}/stage2_rec_test.ll" -o "${STAGE_DIR}/stage2_rec_bin"
     run_stage "stage2 rec run" "${STAGE_DIR}/stage2-rec-run.log" "${STAGE_DIR}/stage2_rec_bin"
     REC_OUT="$(normalize_ws "${STAGE_DIR}/stage2-rec-run.log")"
     echo "[bootstrap] stage2 multi-func recursion output: ${REC_OUT}"
@@ -249,9 +253,9 @@ forge main() -> int {
     give 0
 }
 IZEL_F64_MAIN_EOF
-    "${STAGE_DIR}/izelc_stage3" "${STAGE_DIR}/stage3_f64_main.iz" "${STAGE_DIR}/stage3_f64.ll" -m "${STAGE_DIR}/stage3_math_mod.iz" > "${STAGE_DIR}/stage3-f64-compile.log"
-    "${CLANG_BIN}" -O3 "${STAGE_DIR}/stage3_f64.ll" -o "${STAGE_DIR}/stage3_f64_bin"
-    "${STAGE_DIR}/stage3_f64_bin" > "${STAGE_DIR}/stage3-f64-run.log"
+    run_stage "stage3 f64 compile" "${STAGE_DIR}/stage3-f64-compile.log" "${STAGE_DIR}/izelc_stage3" "${STAGE_DIR}/stage3_f64_main.iz" "${STAGE_DIR}/stage3_f64.ll" -m "${STAGE_DIR}/stage3_math_mod.iz"
+    run_stage "stage3 f64 link" "${STAGE_DIR}/stage3-f64-link.log" "${CLANG_BIN}" -O3 "${STAGE_DIR}/stage3_f64.ll" -o "${STAGE_DIR}/stage3_f64_bin"
+    run_stage "stage3 f64 run" "${STAGE_DIR}/stage3-f64-run.log" "${STAGE_DIR}/stage3_f64_bin"
     F64_OUT="$(normalize_ws "${STAGE_DIR}/stage3-f64-run.log")"
     echo "[bootstrap] stage3 multi-file f64 output: ${F64_OUT}"
     if [[ "${F64_OUT}" != $'Stage-3 multi-file f64:\n5.000000\n0.141593' ]]; then
@@ -301,8 +305,8 @@ forge main() -> int {
     give 0
 }
 IZEL_BIT_MAIN_EOF
-    "${STAGE_DIR}/izelc_stage3" "${STAGE_DIR}/stage3_bit_main.iz" "${STAGE_DIR}/stage3_bit.ll" -m "${STAGE_DIR}/stage3_bit_mod.iz" -o "${STAGE_DIR}/stage3_bit_bin" > "${STAGE_DIR}/stage3-bit-compile.log"
-    "${STAGE_DIR}/stage3_bit_bin" > "${STAGE_DIR}/stage3-bit-run.log"
+    run_stage "stage3 bit compile" "${STAGE_DIR}/stage3-bit-compile.log" "${STAGE_DIR}/izelc_stage3" "${STAGE_DIR}/stage3_bit_main.iz" "${STAGE_DIR}/stage3_bit.ll" -m "${STAGE_DIR}/stage3_bit_mod.iz" -o "${STAGE_DIR}/stage3_bit_bin"
+    run_stage "stage3 bit run" "${STAGE_DIR}/stage3-bit-run.log" "${STAGE_DIR}/stage3_bit_bin"
     BIT_OUT="$(normalize_ws "${STAGE_DIR}/stage3-bit-run.log")"
     echo "[bootstrap] stage3 bitwise+break/continue+-m/-o output: ${BIT_OUT}"
     if [[ "${BIT_OUT}" != $'25\n1393863755' ]]; then
@@ -339,8 +343,8 @@ forge main() -> int {
     give 0
 }
 IZEL_SHAPE_EOF
-    "${STAGE_DIR}/izelc_stage3" "${STAGE_DIR}/stage3_shapes.iz" "${STAGE_DIR}/stage3_shapes.ll" "${STAGE_DIR}/stage3_shapes_bin" > "${STAGE_DIR}/stage3-shapes-compile.log"
-    "${STAGE_DIR}/stage3_shapes_bin" > "${STAGE_DIR}/stage3-shapes-run.log"
+    run_stage "stage3 shapes compile" "${STAGE_DIR}/stage3-shapes-compile.log" "${STAGE_DIR}/izelc_stage3" "${STAGE_DIR}/stage3_shapes.iz" "${STAGE_DIR}/stage3_shapes.ll" "${STAGE_DIR}/stage3_shapes_bin"
+    run_stage "stage3 shapes run" "${STAGE_DIR}/stage3-shapes-run.log" "${STAGE_DIR}/stage3_shapes_bin"
     SHAPES_OUT="$(normalize_ws "${STAGE_DIR}/stage3-shapes-run.log")"
     echo "[bootstrap] stage3 nested shapes output: ${SHAPES_OUT}"
     if [[ "${SHAPES_OUT}" != $'22\n48\n1056' ]]; then
@@ -382,8 +386,8 @@ forge main() -> int {
     give 0
 }
 IZEL_ARR_EOF
-    "${STAGE_DIR}/izelc_stage3" "${STAGE_DIR}/stage3_arrays.iz" "${STAGE_DIR}/stage3_arrays.ll" "${STAGE_DIR}/stage3_arrays_bin" > "${STAGE_DIR}/stage3-arrays-compile.log"
-    "${STAGE_DIR}/stage3_arrays_bin" > "${STAGE_DIR}/stage3-arrays-run.log"
+    run_stage "stage3 arrays compile" "${STAGE_DIR}/stage3-arrays-compile.log" "${STAGE_DIR}/izelc_stage3" "${STAGE_DIR}/stage3_arrays.iz" "${STAGE_DIR}/stage3_arrays.ll" "${STAGE_DIR}/stage3_arrays_bin"
+    run_stage "stage3 arrays run" "${STAGE_DIR}/stage3-arrays-run.log" "${STAGE_DIR}/stage3_arrays_bin"
     ARR_OUT="$(normalize_ws "${STAGE_DIR}/stage3-arrays-run.log")"
     echo "[bootstrap] stage3 arrays+short-circuit output: ${ARR_OUT}"
     if [[ "${ARR_OUT}" != $'103\n42\n1' ]]; then

@@ -701,7 +701,9 @@ fn test_v0840_rlib_doc_static_bridge_and_bytestr() {
                 ty: ast::Type::Path(
                     vec!["Tag".to_string()],
                     vec![ast::GenericArg::Expr(ast::Expr::Literal(
-                        ast::Literal::ByteStr(b"hi".to_vec()),
+                        ast::Literal::ByteStr(vec![
+                            0x80, 0xff, b'h', b'i', b'\\', b'"', b'\n', b'\r', b'\t',
+                        ]),
                     ))],
                 ),
                 value: None,
@@ -740,7 +742,7 @@ fn test_v0840_rlib_doc_static_bridge_and_bytestr() {
     let mut gen = DocGenerator::new();
     let md = gen.generate(&module);
     assert!(md.contains("## Static: LIMIT: i64"));
-    assert!(md.contains("## Static: ~COUNTER: Tag<b\"hi\">"));
+    assert!(md.contains("## Static: ~COUNTER: Tag<b\"\\x80\\xffhi\\\\\\\"\\n\\r\\t\">"));
     assert!(md.contains("## Bridge (C)"));
     assert!(md.contains(
         "## Bridge
