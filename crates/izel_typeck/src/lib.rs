@@ -1233,6 +1233,7 @@ impl TypeChecker {
                     let mut saved_shape_meta = std::collections::HashMap::new();
                     let mut saved_weaves = std::collections::HashMap::new();
                     let mut saved_scroll_errors = std::collections::HashMap::new();
+                    let mut saved_impl_methods = std::collections::HashMap::new();
                     for item in &module.items {
                         match item {
                             ast::Item::Forge(f) => {
@@ -1276,6 +1277,20 @@ impl TypeChecker {
                                 saved_weaves
                                     .entry(wv.name.clone())
                                     .or_insert_with(|| self.weaves.remove(&wv.name));
+                            }
+                            ast::Item::Impl(imp) => {
+                                let target_name = match &imp.target {
+                                    ast::Type::Prim(name) => name.clone(),
+                                    ast::Type::Path(path, _) => {
+                                        path.last().cloned().unwrap_or_default()
+                                    }
+                                    _ => String::new(),
+                                };
+                                if !target_name.is_empty() {
+                                    saved_impl_methods
+                                        .entry(target_name.clone())
+                                        .or_insert_with(|| self.method_env.remove(&target_name));
+                                }
                             }
                             _ => {}
                         }
@@ -1350,6 +1365,17 @@ impl TypeChecker {
                             self.custom_error_types.insert(scname);
                         } else if had_prev_non_forge.contains(&scname) {
                             self.custom_error_types.remove(&scname);
+                        }
+                    }
+                    for (tname, prev_methods) in saved_impl_methods {
+                        match prev_methods {
+                            Some(methods) => {
+                                self.method_env.insert(tname, methods);
+                            }
+                            None if had_prev_non_forge.contains(&tname) => {
+                                self.method_env.remove(&tname);
+                            }
+                            None => {}
                         }
                     }
                     for (fname, (prev_env, prev_overloads, prev_boundary)) in saved_forges {
@@ -10997,6 +11023,74 @@ forge ov(x: i32) -> i32 { give x }
         );
         // Calling draw_a again hits handled_modules early return
         tc.collect_item_signature(&draw_a);
+    }
+
+    #[test]
+    fn test_v0820_colliding_draw_isolates_impl_method_env() {
+        let parse = |src: &str| {
+            let tokens = tokenize(src);
+            let mut parser = izel_parser::Parser::new(tokens, src.to_string());
+            let cst = parser.parse_source_file();
+            izel_ast_lower::Lowerer::new(src).lower_module(&cst)
+        };
+        let mut tc = TypeChecker::new();
+        let local_ast = parse(
+            r#"
+shape Foo { x: i64 }
+shape Bar { x: i64 }
+impl Bar {
+    forge local_m(self) -> i64 { give 1 }
+}
+draw other
+"#,
+        );
+        let drawn_ast = parse(
+            r#"
+shape Foo { a: i64 }
+impl Foo {
+    forge leaked_m(self) -> i64 { give 2 }
+}
+shape Bar { a: i64 }
+impl Bar {
+    forge drawn_m(self) -> i64 { give 3 }
+}
+shape Baz { a: i64 }
+impl Baz {
+    forge baz_m(self) -> i64 { give 4 }
+}
+impl i64 {
+    forge prim_m(self) -> i64 { give 5 }
+}
+impl [i64] {
+    forge slice_m(self) -> i64 { give 6 }
+}
+impl pkg::PathTarget {
+    forge path_m(self) -> i64 { give 7 }
+}
+"#,
+        );
+        let mut mods = std::collections::HashMap::new();
+        mods.insert("other".to_string(), drawn_ast);
+        tc.check_project(&local_ast, mods);
+        assert!(
+            !tc.method_env.contains_key("Foo"),
+            "drawn impl Foo must not leak onto local Foo"
+        );
+        let bar_methods = tc
+            .method_env
+            .get("Bar")
+            .expect("local Bar methods preserved");
+        assert!(bar_methods.contains_key("local_m"));
+        assert!(!bar_methods.contains_key("drawn_m"));
+        let baz_methods = tc
+            .method_env
+            .get("Baz")
+            .expect("drawn-only Baz methods kept");
+        assert!(baz_methods.contains_key("baz_m"));
+        assert!(tc
+            .method_env
+            .get("i64")
+            .is_some_and(|m| m.contains_key("prim_m")));
     }
 
     #[test]

@@ -341,7 +341,8 @@ pub fn validate_git_ref(kind: &str, value: &str) -> Result<(), String> {
     let bad_segment = value.split('/').any(|seg| {
         seg.is_empty() || seg.starts_with('.') || seg.ends_with('.') || seg.ends_with(".lock")
     });
-    let bad_rev = kind == "rev" && !value.bytes().all(|b| b.is_ascii_hexdigit());
+    let bad_rev = kind == "rev"
+        && (!value.bytes().all(|b| b.is_ascii_hexdigit()) || !(4..=64).contains(&value.len()));
     if value.is_empty()
         || !valid_chars
         || value.starts_with('-')
@@ -1047,6 +1048,10 @@ mod tests {
         assert!(super::validate_git_ref("tag", "v0.31.0").is_ok());
         assert!(super::validate_git_ref("branch", "main").is_ok());
         assert!(super::validate_git_ref("rev", "0123456789abcdef").is_ok());
+        assert!(super::validate_git_ref("rev", "abc").is_err());
+        assert!(super::validate_git_ref("rev", &"a".repeat(65)).is_err());
+        assert!(super::validate_git_ref("rev", "dead").is_ok());
+        assert!(super::validate_git_ref("rev", &"a".repeat(64)).is_ok());
         assert!(super::validate_git_ref("tag", "").is_err());
         assert!(super::validate_git_ref("branch", "--upload-pack=sh").is_err());
         assert!(super::validate_git_ref("rev", "HEAD..main").is_err());

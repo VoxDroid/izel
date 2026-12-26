@@ -299,3 +299,50 @@ fn test_v0780_lower_weave_path_expr_parent() {
         w.parents
     );
 }
+
+#[test]
+fn test_v0820_rlib_lower_char_byte_bytestr_patterns() {
+    let src = r#"
+forge f(c: i64) -> i64 {
+    branch c {
+        'z' => 1,
+        b'y' => 2,
+        b"hi" => 3,
+        _ => 0,
+    }
+}
+"#;
+    let mut lexer = izel_lexer::Lexer::new(src, izel_span::SourceId(0));
+    let mut tokens = Vec::new();
+    loop {
+        let t = lexer.next_token();
+        let eof = t.kind == izel_lexer::TokenKind::Eof;
+        tokens.push(t);
+        if eof {
+            break;
+        }
+    }
+    let mut parser = izel_parser::Parser::new(tokens, src.to_string());
+    let cst = parser.parse_source_file();
+    let module = izel_ast_lower::Lowerer::new(src).lower_module(&cst);
+    let izel_parser::ast::Item::Forge(f) = &module.items[0] else {
+        panic!("expected forge");
+    };
+    let Some(izel_parser::ast::Expr::Branch { arms, .. }) =
+        f.body.as_ref().unwrap().expr.as_deref()
+    else {
+        panic!("expected branch tail expr: {:?}", f.body);
+    };
+    assert_eq!(
+        arms[0].pattern,
+        izel_parser::ast::Pattern::Literal(izel_parser::ast::Literal::Int('z' as i128))
+    );
+    assert_eq!(
+        arms[1].pattern,
+        izel_parser::ast::Pattern::Literal(izel_parser::ast::Literal::Int('y' as i128))
+    );
+    assert_eq!(
+        arms[2].pattern,
+        izel_parser::ast::Pattern::Literal(izel_parser::ast::Literal::Str("hi".to_string()))
+    );
+}

@@ -409,6 +409,14 @@ impl DocGenerator {
                     self.generate_item(sub);
                 }
             }
+            ast::Item::Impl(imp) => {
+                self.output
+                    .push_str(&format!("## Impl: {}\n", format_type(&imp.target)));
+                self.push_docs(&imp.attributes);
+                for sub in &imp.items {
+                    self.generate_item(sub);
+                }
+            }
             _ => {}
         }
     }
@@ -774,6 +782,51 @@ forge main() {}";
             Box::new(ast::Expr::Ident("c".into(), sp)),
         );
         assert_eq!(format_const_expr(&eq_in_lt), "(a == b) < c");
+    }
+
+    #[test]
+    fn test_v0820_doc_renders_impl_blocks() {
+        let sp = izel_span::Span::dummy();
+        let module = ast::Module {
+            items: vec![ast::Item::Impl(ast::Impl {
+                target: ast::Type::Path(vec!["Point".to_string()], vec![]),
+                weave: None,
+                items: vec![ast::Item::Forge(ast::Forge {
+                    name: "get_x".to_string(),
+                    name_span: sp,
+                    visibility: ast::Visibility::Open,
+                    is_flow: false,
+                    generic_params: vec![],
+                    params: vec![],
+                    ret_type: ast::Type::Path(vec!["i64".to_string()], vec![]),
+                    effects: vec![],
+                    attributes: vec![ast::Attribute {
+                        name: "doc".to_string(),
+                        args: vec![ast::Expr::Literal(ast::Literal::Str(
+                            "Returns x".to_string(),
+                        ))],
+                        span: sp,
+                    }],
+                    requires: vec![],
+                    ensures: vec![],
+                    body: None,
+                    span: sp,
+                })],
+                attributes: vec![ast::Attribute {
+                    name: "doc".to_string(),
+                    args: vec![ast::Expr::Literal(ast::Literal::Str(
+                        "Point methods".to_string(),
+                    ))],
+                    span: sp,
+                }],
+                span: sp,
+            })],
+        };
+        let mut gen = DocGenerator::new();
+        let md = gen.generate(&module);
+        assert!(md.contains("## Impl: Point"), "md={}", md);
+        assert!(md.contains("Point methods"), "md={}", md);
+        assert!(md.contains("## Forge: get_x"), "md={}", md);
     }
 
     #[test]

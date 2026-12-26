@@ -1807,7 +1807,7 @@ izel_http = { git = "https://github.com/VoxDroid/izel-http.git", tag = "v0.2.0" 
                 Some(&cache),
                 "depg",
                 "git+https://example.com/a.git",
-                "rev=123",
+                "rev=1234",
             ),
             Some(canon)
         );
