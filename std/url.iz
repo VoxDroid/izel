@@ -202,11 +202,14 @@ forge url_is_valid_ipv4_span(s: str, start: int, end: int) -> bool {
         let ~val = 0
         let first = url_byte_at(s, i)
         while i < end && url_byte_at(s, i) >= 48 && url_byte_at(s, i) <= 57 {
-            val = val * 10 + (url_byte_at(s, i) - 48)
             digits += 1
+            given digits > 3 {
+                give false
+            }
+            val = val * 10 + (url_byte_at(s, i) - 48)
             i += 1
         }
-        given digits == 0 || digits > 3 || (digits > 1 && first == 48) || val > 255 {
+        given digits == 0 || (digits > 1 && first == 48) || val > 255 {
             give false
         }
         octets += 1

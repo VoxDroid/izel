@@ -37,8 +37,14 @@ run_case() {
         compile_cmd+=("${bin_file}")
     fi
     if command -v timeout >/dev/null 2>&1; then
-        if ! timeout "${compile_timeout}" "${compile_cmd[@]}" > "${WORK_DIR}/${id}_compile.log" 2>&1; then
-            echo "[FAIL] ${id} (${name}): compilation failed or timed out after ${compile_timeout}s (see ${WORK_DIR}/${id}_compile.log)" >&2
+        local c_status=0
+        timeout "${compile_timeout}" "${compile_cmd[@]}" > "${WORK_DIR}/${id}_compile.log" 2>&1 || c_status=$?
+        if [[ "${c_status}" -eq 124 ]]; then
+            echo "[FAIL] ${id} (${name}): compilation timed out after ${compile_timeout}s (exit 124; see ${WORK_DIR}/${id}_compile.log)" >&2
+            tail -n 40 "${WORK_DIR}/${id}_compile.log" >&2 || true
+            exit 124
+        elif [[ "${c_status}" -ne 0 ]]; then
+            echo "[FAIL] ${id} (${name}): compilation failed with exit ${c_status} (see ${WORK_DIR}/${id}_compile.log)" >&2
             tail -n 40 "${WORK_DIR}/${id}_compile.log" >&2 || true
             exit 1
         fi
@@ -52,8 +58,14 @@ run_case() {
     local raw_out actual run_err="${WORK_DIR}/${id}_run.err"
     local run_timeout="${STAGE3_TEST_TIMEOUT:-30}"
     if command -v timeout >/dev/null 2>&1; then
-        if ! raw_out="$(timeout "${run_timeout}" "${bin_file}" 2>"${run_err}")"; then
-            echo "[FAIL] ${id} (${name}): binary failed or timed out after ${run_timeout}s" >&2
+        local r_status=0
+        raw_out="$(timeout "${run_timeout}" "${bin_file}" 2>"${run_err}")" || r_status=$?
+        if [[ "${r_status}" -eq 124 ]]; then
+            echo "[FAIL] ${id} (${name}): binary timed out after ${run_timeout}s (exit 124)" >&2
+            tail -n 20 "${run_err}" >&2 || true
+            exit 124
+        elif [[ "${r_status}" -ne 0 ]]; then
+            echo "[FAIL] ${id} (${name}): binary failed with exit ${r_status}" >&2
             tail -n 20 "${run_err}" >&2 || true
             exit 1
         fi
@@ -253,13 +265,25 @@ run_case t09 "Zone Arena + mem_zero Stress Test" "250000" "${WORK_DIR}/t09.iz"
 # 10: Self-Compilation Bit-for-Bit Fixed Point (Stage-3 -> Stage-4)
 SELFHOST_TIMEOUT="${STAGE3_SELFHOST_TIMEOUT:-180}"
 if command -v timeout >/dev/null 2>&1; then
-    if ! timeout "${SELFHOST_TIMEOUT}" "${STAGE3_BIN}" "${ROOT_DIR}/compiler/izelc.iz" "${WORK_DIR}/stage4_a.ll" "${WORK_DIR}/izelc_stage4" > "${WORK_DIR}/t10_a.log" 2>&1; then
-        echo "[FAIL] t10 (Self-Compilation Bit-for-Bit Fixed Point): stage3 -> stage4 failed or timed out after ${SELFHOST_TIMEOUT}s (see ${WORK_DIR}/t10_a.log)" >&2
+    t10a_status=0
+    timeout "${SELFHOST_TIMEOUT}" "${STAGE3_BIN}" "${ROOT_DIR}/compiler/izelc.iz" "${WORK_DIR}/stage4_a.ll" "${WORK_DIR}/izelc_stage4" > "${WORK_DIR}/t10_a.log" 2>&1 || t10a_status=$?
+    if [[ "${t10a_status}" -eq 124 ]]; then
+        echo "[FAIL] t10 (Self-Compilation Bit-for-Bit Fixed Point): stage3 -> stage4 timed out after ${SELFHOST_TIMEOUT}s (exit 124; see ${WORK_DIR}/t10_a.log)" >&2
+        tail -n 40 "${WORK_DIR}/t10_a.log" >&2 || true
+        exit 124
+    elif [[ "${t10a_status}" -ne 0 ]]; then
+        echo "[FAIL] t10 (Self-Compilation Bit-for-Bit Fixed Point): stage3 -> stage4 failed with exit ${t10a_status} (see ${WORK_DIR}/t10_a.log)" >&2
         tail -n 40 "${WORK_DIR}/t10_a.log" >&2 || true
         exit 1
     fi
-    if ! timeout "${SELFHOST_TIMEOUT}" "${WORK_DIR}/izelc_stage4" "${ROOT_DIR}/compiler/izelc.iz" "${WORK_DIR}/stage5_b.ll" "${WORK_DIR}/izelc_stage5" > "${WORK_DIR}/t10_b.log" 2>&1; then
-        echo "[FAIL] t10 (Self-Compilation Bit-for-Bit Fixed Point): stage4 -> stage5 failed or timed out after ${SELFHOST_TIMEOUT}s (see ${WORK_DIR}/t10_b.log)" >&2
+    t10b_status=0
+    timeout "${SELFHOST_TIMEOUT}" "${WORK_DIR}/izelc_stage4" "${ROOT_DIR}/compiler/izelc.iz" "${WORK_DIR}/stage5_b.ll" "${WORK_DIR}/izelc_stage5" > "${WORK_DIR}/t10_b.log" 2>&1 || t10b_status=$?
+    if [[ "${t10b_status}" -eq 124 ]]; then
+        echo "[FAIL] t10 (Self-Compilation Bit-for-Bit Fixed Point): stage4 -> stage5 timed out after ${SELFHOST_TIMEOUT}s (exit 124; see ${WORK_DIR}/t10_b.log)" >&2
+        tail -n 40 "${WORK_DIR}/t10_b.log" >&2 || true
+        exit 124
+    elif [[ "${t10b_status}" -ne 0 ]]; then
+        echo "[FAIL] t10 (Self-Compilation Bit-for-Bit Fixed Point): stage4 -> stage5 failed with exit ${t10b_status} (see ${WORK_DIR}/t10_b.log)" >&2
         tail -n 40 "${WORK_DIR}/t10_b.log" >&2 || true
         exit 1
     fi

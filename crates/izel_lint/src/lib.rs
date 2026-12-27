@@ -71,6 +71,7 @@ fn visit_items(items: &[ast::Item], f: &mut impl FnMut(&ast::Item)) {
             ast::Item::Ward(w) => visit_items(&w.items, f),
             ast::Item::Dual(d) => visit_items(&d.items, f),
             ast::Item::Impl(imp) => visit_items(&imp.items, f),
+            ast::Item::Bridge(b) => visit_items(&b.items, f),
             ast::Item::Weave(w) => {
                 for m in &w.methods {
                     f(&ast::Item::Forge(m.clone()));
@@ -3446,6 +3447,38 @@ impl [i64] {
         assert!(
             w0011_msgs.iter().any(|m| m.contains("bad_eff")),
             "expected W0011 for impl [i64] bad_eff calling pure_helper: {w0011_msgs:?}"
+        );
+    }
+
+    #[test]
+    fn test_v0860_lint_traverses_bridge_items_for_dead_imports() {
+        let src = r#"
+draw my_types::ExternHandle
+
+bridge "C" {
+    forge take_handle(h: ExternHandle) -> int;
+}
+"#;
+        let mut lexer = izel_lexer::Lexer::new(src, izel_span::SourceId(0));
+        let mut toks = Vec::new();
+        loop {
+            let t = lexer.next_token();
+            let eof = t.kind == izel_lexer::TokenKind::Eof;
+            toks.push(t);
+            if eof {
+                break;
+            }
+        }
+        let cst = izel_parser::Parser::new(toks, src.to_string()).parse_source_file();
+        let ast = izel_ast_lower::Lowerer::new(src).lower_module(&cst);
+        let mut ctx = LintContext::new();
+        DeadImportLint.check(&ast, &mut ctx);
+        assert!(
+            !ctx.diagnostics
+                .iter()
+                .any(|d| d.code.as_deref() == Some("W0007")),
+            "unexpected dead-import warning for type used inside bridge: {:?}",
+            ctx.diagnostics
         );
     }
 }

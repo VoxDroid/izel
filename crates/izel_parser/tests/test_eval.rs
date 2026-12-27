@@ -507,3 +507,18 @@ fn test_v0840_rlib_eval_bytestr() {
     let expr = Expr::Literal(Literal::ByteStr(vec![0x80, 0xff]));
     assert_eq!(eval_expr(&expr, &ctx), ConstValue::Bytes(vec![0x80, 0xff]));
 }
+
+#[test]
+fn test_v0860_rlib_eval_bytes_binary_ops() {
+    let ctx = HashMap::new();
+    let b1 = Expr::Literal(Literal::ByteStr(b"ab".to_vec()));
+    let b2 = Expr::Literal(Literal::ByteStr(b"cd".to_vec()));
+    let add = Expr::Binary(BinaryOp::Add, Box::new(b1.clone()), Box::new(b2.clone()));
+    assert_eq!(eval_expr(&add, &ctx), ConstValue::Bytes(b"abcd".to_vec()));
+    let eq = Expr::Binary(BinaryOp::Eq, Box::new(b1.clone()), Box::new(b1.clone()));
+    assert_eq!(eval_expr(&eq, &ctx), ConstValue::Bool(true));
+    let ne = Expr::Binary(BinaryOp::Ne, Box::new(b1.clone()), Box::new(b2.clone()));
+    assert_eq!(eval_expr(&ne, &ctx), ConstValue::Bool(true));
+    let sub = Expr::Binary(BinaryOp::Sub, Box::new(b1), Box::new(b2));
+    assert_eq!(eval_expr(&sub, &ctx), ConstValue::Unknown);
+}

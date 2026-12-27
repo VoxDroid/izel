@@ -150,6 +150,12 @@ fn json_escape(s: &str) -> String {
     out
 }
 
+fn unique_temp_obj_path() -> std::path::PathBuf {
+    static COUNTER: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+    let seq = COUNTER.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    std::env::temp_dir().join(format!("izel_tmp_{}_{}.o", std::process::id(), seq))
+}
+
 fn main() -> Result<()> {
     let options = SessionOptions::parse();
     let session = Session::new(options);
@@ -816,11 +822,7 @@ fn main() -> Result<()> {
                 .output
                 .clone()
                 .unwrap_or_else(|| input_path.with_extension(""));
-            let obj_path = if out_path.extension().and_then(|e| e.to_str()) == Some("o") {
-                out_path.with_extension("izel_tmp.o")
-            } else {
-                out_path.with_extension("o")
-            };
+            let obj_path = unique_temp_obj_path();
             codegen.emit_to_file(
                 &obj_path,
                 inkwell::targets::FileType::Object,
@@ -840,11 +842,7 @@ fn main() -> Result<()> {
         None if !session.options.run && !session.options.test && !session.options.bench => {
             if let Some(out_path) = session.options.output.as_ref() {
                 let _ = codegen.ensure_c_main_wrapper();
-                let obj_path = if out_path.extension().and_then(|e| e.to_str()) == Some("o") {
-                    out_path.with_extension("izel_tmp.o")
-                } else {
-                    out_path.with_extension("o")
-                };
+                let obj_path = unique_temp_obj_path();
                 codegen.emit_to_file(
                     &obj_path,
                     inkwell::targets::FileType::Object,
