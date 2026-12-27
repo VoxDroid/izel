@@ -5,6 +5,12 @@ use izel_resolve::DefId;
 use izel_typeck::type_system::{PrimType, Type};
 use std::collections::HashMap;
 
+enum PatternMatch {
+    Always,
+    Cond(Operand),
+    Never,
+}
+
 pub struct MirLowerer {
     body: MirBody,
     current_block: BlockId,
@@ -395,8 +401,11 @@ impl MirLowerer {
         &mut self,
         pattern: &izel_parser::ast::Pattern,
         target_local: Local,
-    ) -> Option<Operand> {
+    ) -> PatternMatch {
         match pattern {
+            izel_parser::ast::Pattern::Wildcard | izel_parser::ast::Pattern::Ident(_, _, _) => {
+                PatternMatch::Always
+            }
             izel_parser::ast::Pattern::Literal(lit) => {
                 let constant = match lit {
                     izel_parser::ast::Literal::Int(v) => Constant::Int(*v),
@@ -420,32 +429,37 @@ impl MirLowerer {
                             Operand::Constant(constant),
                         ),
                     ));
-                Some(Operand::Copy(cond))
+                PatternMatch::Cond(Operand::Copy(cond))
             }
             izel_parser::ast::Pattern::Or(pats) => {
                 let mut acc: Option<Operand> = None;
                 for sub in pats {
-                    let sub_cond = self.emit_pattern_match(sub, target_local)?;
-                    acc = Some(match acc {
-                        None => sub_cond,
-                        Some(prev) => {
-                            let merged = self.new_local(
-                                "pat_or".to_string(),
-                                Type::Prim(izel_typeck::type_system::PrimType::Bool),
-                            );
-                            self.body.blocks[self.current_block].instructions.push(
-                                Instruction::Assign(
-                                    merged,
-                                    Rvalue::Binary(BinOp::BitOr, prev, sub_cond),
-                                ),
-                            );
-                            Operand::Copy(merged)
+                    match self.emit_pattern_match(sub, target_local) {
+                        PatternMatch::Always => return PatternMatch::Always,
+                        PatternMatch::Never => continue,
+                        PatternMatch::Cond(sub_cond) => {
+                            acc = Some(match acc {
+                                None => sub_cond,
+                                Some(prev) => {
+                                    let merged = self.new_local(
+                                        "pat_or".to_string(),
+                                        Type::Prim(izel_typeck::type_system::PrimType::Bool),
+                                    );
+                                    self.body.blocks[self.current_block].instructions.push(
+                                        Instruction::Assign(
+                                            merged,
+                                            Rvalue::Binary(BinOp::BitOr, prev, sub_cond),
+                                        ),
+                                    );
+                                    Operand::Copy(merged)
+                                }
+                            });
                         }
-                    });
+                    }
                 }
-                acc
+                acc.map_or(PatternMatch::Never, PatternMatch::Cond)
             }
-            _ => None,
+            _ => PatternMatch::Never,
         }
     }
 
@@ -1160,25 +1174,42 @@ impl MirLowerer {
                         join_id
                     };
 
-                    if let Some(pat_cond) = self.emit_pattern_match(&arm.pattern, target_local) {
-                        let matched_bb = self.body.blocks.add_node(BasicBlock {
-                            instructions: Vec::new(),
-                            terminator: None,
-                        });
-                        self.body.blocks.add_edge(
-                            self.current_block,
-                            matched_bb,
-                            ControlFlow::Conditional(true),
-                        );
-                        self.body.blocks.add_edge(
-                            self.current_block,
-                            next_bb,
-                            ControlFlow::Conditional(false),
-                        );
-                        self.body.blocks[self.current_block].terminator = Some(
-                            Terminator::SwitchInt(pat_cond, vec![(1, matched_bb)], next_bb),
-                        );
-                        self.current_block = matched_bb;
+                    match self.emit_pattern_match(&arm.pattern, target_local) {
+                        PatternMatch::Always => {}
+                        PatternMatch::Cond(pat_cond) => {
+                            let matched_bb = self.body.blocks.add_node(BasicBlock {
+                                instructions: Vec::new(),
+                                terminator: None,
+                            });
+                            self.body.blocks.add_edge(
+                                self.current_block,
+                                matched_bb,
+                                ControlFlow::Conditional(true),
+                            );
+                            self.body.blocks.add_edge(
+                                self.current_block,
+                                next_bb,
+                                ControlFlow::Conditional(false),
+                            );
+                            self.body.blocks[self.current_block].terminator = Some(
+                                Terminator::SwitchInt(pat_cond, vec![(1, matched_bb)], next_bb),
+                            );
+                            self.current_block = matched_bb;
+                        }
+                        PatternMatch::Never => {
+                            let dead_bb = self.body.blocks.add_node(BasicBlock {
+                                instructions: Vec::new(),
+                                terminator: None,
+                            });
+                            self.body.blocks.add_edge(
+                                self.current_block,
+                                next_bb,
+                                ControlFlow::Unconditional,
+                            );
+                            self.body.blocks[self.current_block].terminator =
+                                Some(Terminator::Goto(next_bb));
+                            self.current_block = dead_bb;
+                        }
                     }
 
                     for (name, def_id, bty) in &arm.bindings {
@@ -3321,5 +3352,91 @@ mod tests {
             ty: Type::Error,
         });
         assert_eq!(rv_void, Rvalue::Use(Operand::Constant(Constant::Int(0))));
+    }
+
+    #[test]
+    fn test_v0880_unit_branch_pattern_match_never_and_or_variants() {
+        use izel_hir::{HirArm, HirBlock, HirExpr, HirForge, HirParam};
+        use izel_parser::ast::{Literal, Pattern};
+        use izel_resolve::DefId;
+        use izel_span::Span;
+        use izel_typeck::type_system::{PrimType, Type};
+
+        let sp = Span::dummy();
+        let forge = HirForge {
+            def_id: DefId(1),
+            name: "pat_never_or_unit".to_string(),
+            name_span: sp,
+            params: vec![HirParam {
+                name: "x".to_string(),
+                def_id: DefId(2),
+                ty: Type::Prim(PrimType::I32),
+                default_value: None,
+                is_variadic: false,
+                span: sp,
+            }],
+            ret_type: Type::Prim(PrimType::I32),
+            body: Some(HirBlock {
+                stmts: vec![],
+                expr: Some(Box::new(HirExpr::Branch {
+                    target: Box::new(HirExpr::Ident(
+                        "x".to_string(),
+                        DefId(2),
+                        Type::Prim(PrimType::I32),
+                        sp,
+                    )),
+                    arms: vec![
+                        HirArm {
+                            pattern: Pattern::Tuple(vec![]),
+                            bindings: vec![],
+                            guard: None,
+                            body: HirExpr::Literal(Literal::Int(10)),
+                        },
+                        HirArm {
+                            pattern: Pattern::Or(vec![]),
+                            bindings: vec![],
+                            guard: None,
+                            body: HirExpr::Literal(Literal::Int(15)),
+                        },
+                        HirArm {
+                            pattern: Pattern::Or(vec![
+                                Pattern::Literal(Literal::Int(1)),
+                                Pattern::Tuple(vec![]),
+                            ]),
+                            bindings: vec![],
+                            guard: None,
+                            body: HirExpr::Literal(Literal::Int(20)),
+                        },
+                        HirArm {
+                            pattern: Pattern::Or(vec![
+                                Pattern::Literal(Literal::Int(2)),
+                                Pattern::Wildcard,
+                            ]),
+                            bindings: vec![],
+                            guard: None,
+                            body: HirExpr::Literal(Literal::Int(30)),
+                        },
+                    ],
+                    ty: Type::Prim(PrimType::I32),
+                })),
+                span: sp,
+            }),
+            attributes: vec![],
+            requires: vec![],
+            ensures: vec![],
+            span: sp,
+        };
+
+        let body = MirLowerer::new().lower_forge(&forge);
+        let has_switch = body
+            .blocks
+            .node_weights()
+            .any(|bb| matches!(bb.terminator, Some(Terminator::SwitchInt(_, _, _))));
+        let has_goto = body
+            .blocks
+            .node_weights()
+            .any(|bb| matches!(bb.terminator, Some(Terminator::Goto(_))));
+        assert!(has_switch);
+        assert!(has_goto);
     }
 }

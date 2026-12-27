@@ -571,3 +571,114 @@ fn test_v0870_rlib_eval_float_rem_and_bytes_ordering() {
         ConstValue::Bool(true)
     );
 }
+
+#[test]
+fn test_v0880_eval_string_ordering_nonfinite_rem_and_mutability() {
+    use izel_parser::ast::{Block, Pattern, Stmt};
+    let ctx = HashMap::new();
+    let s1 = Expr::Literal(Literal::Str("alpha".into()));
+    let s2 = Expr::Literal(Literal::Str("beta".into()));
+    assert_eq!(
+        eval_expr(
+            &Expr::Binary(BinaryOp::Lt, Box::new(s1.clone()), Box::new(s2.clone())),
+            &ctx
+        ),
+        ConstValue::Bool(true)
+    );
+    assert_eq!(
+        eval_expr(
+            &Expr::Binary(BinaryOp::Gt, Box::new(s1.clone()), Box::new(s2.clone())),
+            &ctx
+        ),
+        ConstValue::Bool(false)
+    );
+    assert_eq!(
+        eval_expr(
+            &Expr::Binary(BinaryOp::Le, Box::new(s1.clone()), Box::new(s1.clone())),
+            &ctx
+        ),
+        ConstValue::Bool(true)
+    );
+    assert_eq!(
+        eval_expr(
+            &Expr::Binary(BinaryOp::Ge, Box::new(s2.clone()), Box::new(s1.clone())),
+            &ctx
+        ),
+        ConstValue::Bool(true)
+    );
+
+    // Non-finite float Rem (Infinity % 1.0 => NaN => Unknown)
+    let inf_rem = Expr::Binary(
+        BinaryOp::Rem,
+        Box::new(Expr::Literal(Literal::Float(f64::INFINITY))),
+        Box::new(Expr::Literal(Literal::Float(1.0))),
+    );
+    assert_eq!(eval_expr(&inf_rem, &ctx), ConstValue::Unknown);
+
+    let sp = izel_span::Span::dummy();
+    // Immutable let cannot be reassigned
+    let immut_blk = Expr::Block(Block {
+        stmts: vec![
+            Stmt::Let {
+                pat: Pattern::Ident("x".into(), false, sp),
+                ty: None,
+                init: Some(Expr::Literal(Literal::Int(1))),
+                span: sp,
+            },
+            Stmt::Assign {
+                target: Expr::Ident("x".into(), sp),
+                expr: Expr::Literal(Literal::Int(2)),
+                span: sp,
+            },
+        ],
+        expr: Some(Box::new(Expr::Ident("x".into(), sp))),
+        span: sp,
+    });
+    assert_eq!(eval_expr(&immut_blk, &ctx), ConstValue::Unknown);
+
+    // Mutable let (~x) can be reassigned
+    let mut_blk = Expr::Block(Block {
+        stmts: vec![
+            Stmt::Let {
+                pat: Pattern::Ident("x".into(), true, sp),
+                ty: None,
+                init: Some(Expr::Literal(Literal::Int(1))),
+                span: sp,
+            },
+            Stmt::Assign {
+                target: Expr::Ident("x".into(), sp),
+                expr: Expr::Literal(Literal::Int(2)),
+                span: sp,
+            },
+        ],
+        expr: Some(Box::new(Expr::Ident("x".into(), sp))),
+        span: sp,
+    });
+    assert_eq!(eval_expr(&mut_blk, &ctx), ConstValue::Int(2));
+
+    // Shadowing a mutable binding with an immutable one revokes mutability
+    let shadow_blk = Expr::Block(Block {
+        stmts: vec![
+            Stmt::Let {
+                pat: Pattern::Ident("x".into(), true, sp),
+                ty: None,
+                init: Some(Expr::Literal(Literal::Int(1))),
+                span: sp,
+            },
+            Stmt::Let {
+                pat: Pattern::Ident("x".into(), false, sp),
+                ty: None,
+                init: Some(Expr::Literal(Literal::Int(2))),
+                span: sp,
+            },
+            Stmt::Assign {
+                target: Expr::Ident("x".into(), sp),
+                expr: Expr::Literal(Literal::Int(3)),
+                span: sp,
+            },
+        ],
+        expr: Some(Box::new(Expr::Ident("x".into(), sp))),
+        span: sp,
+    });
+    assert_eq!(eval_expr(&shadow_blk, &ctx), ConstValue::Unknown);
+}

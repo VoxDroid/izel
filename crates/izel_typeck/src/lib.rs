@@ -2730,11 +2730,7 @@ impl TypeChecker {
                         }
                         bool_ty
                     }
-                    ast::BinaryOp::BitAnd
-                    | ast::BinaryOp::BitOr
-                    | ast::BinaryOp::BitXor
-                    | ast::BinaryOp::Shl
-                    | ast::BinaryOp::Shr => {
+                    ast::BinaryOp::BitAnd | ast::BinaryOp::BitOr | ast::BinaryOp::BitXor => {
                         if !self.unify(&lt, &rt) {
                             self.diagnostics.push(
                                 izel_diagnostics::Diagnostic::error().with_message(format!(
@@ -2746,21 +2742,94 @@ impl TypeChecker {
                             );
                         }
                         let pruned = self.prune(&lt);
-                        if let Type::Prim(p) = pruned {
-                            if !Self::is_integer_prim(p) {
-                                self.diagnostics.push(
-                                    izel_diagnostics::Diagnostic::error().with_message(format!(
-                                        "Bitwise operator {:?} requires integer operands, found {:?}",
-                                        op, pruned
-                                    )),
-                                );
-                            }
+                        if !matches!(pruned, Type::Var(_) | Type::Error)
+                            && !matches!(pruned, Type::Prim(p) if Self::is_integer_prim(p))
+                        {
+                            self.diagnostics.push(
+                                izel_diagnostics::Diagnostic::error().with_message(format!(
+                                    "Bitwise operator {:?} requires integer operands, found {:?}",
+                                    op, pruned
+                                )),
+                            );
                         }
                         pruned
                     }
+                    ast::BinaryOp::Shl | ast::BinaryOp::Shr => {
+                        let pruned_l = self.prune(&lt);
+                        let pruned_r = self.prune(&rt);
+                        if !matches!(pruned_l, Type::Var(_) | Type::Error)
+                            && !matches!(pruned_l, Type::Prim(p) if Self::is_integer_prim(p))
+                        {
+                            self.diagnostics.push(
+                                izel_diagnostics::Diagnostic::error().with_message(format!(
+                                    "Shift operator {:?} requires integer left operand, found {:?}",
+                                    op, pruned_l
+                                )),
+                            );
+                        }
+                        if !matches!(pruned_r, Type::Var(_) | Type::Error)
+                            && !matches!(pruned_r, Type::Prim(p) if Self::is_integer_prim(p))
+                        {
+                            self.diagnostics.push(
+                                izel_diagnostics::Diagnostic::error().with_message(format!(
+                                    "Shift operator {:?} requires integer shift amount, found {:?}",
+                                    op, pruned_r
+                                )),
+                            );
+                        }
+                        pruned_l
+                    }
                     ast::BinaryOp::Pipeline => {
-                        let _ = self.unify(&lt, &rt);
-                        self.prune(&lt)
+                        let pruned_rt = self.prune(&rt);
+                        match pruned_rt {
+                            Type::Function {
+                                params,
+                                ret,
+                                effects: _,
+                            } => {
+                                if params.len() != 1 {
+                                    self.diagnostics.push(
+                                        izel_diagnostics::Diagnostic::error().with_message(
+                                            format!(
+                                                "Pipeline right-hand side expects 1 parameter, found {}",
+                                                params.len()
+                                            ),
+                                        ),
+                                    );
+                                } else if !self.unify(&lt, &params[0]) {
+                                    self.diagnostics.push(
+                                        izel_diagnostics::Diagnostic::error().with_message(
+                                            format!(
+                                                "Pipeline argument type mismatch: expected {:?}, found {:?}",
+                                                self.prune(&params[0]),
+                                                self.prune(&lt)
+                                            ),
+                                        ),
+                                    );
+                                }
+                                *ret
+                            }
+                            Type::Var(_) => {
+                                let ret = self.new_var();
+                                let expected_fn = Type::Function {
+                                    params: vec![lt],
+                                    ret: Box::new(ret.clone()),
+                                    effects: EffectSet::Concrete(Vec::new()),
+                                };
+                                let _ = self.unify(&rt, &expected_fn);
+                                self.prune(&ret)
+                            }
+                            Type::Error => Type::Error,
+                            other => {
+                                self.diagnostics.push(
+                                    izel_diagnostics::Diagnostic::error().with_message(format!(
+                                        "Pipeline right-hand side must be a callable function, found {:?}",
+                                        other
+                                    )),
+                                );
+                                Type::Error
+                            }
+                        }
                     }
                 }
             }
@@ -11592,4 +11661,142 @@ fn test_v0870_binary_op_primitive_and_logical_bitwise_checks() {
         );
         let _ = tc.infer_expr(&non_prim_bit);
     }
+}
+
+#[cfg(test)]
+#[test]
+fn test_v0880_shift_bitwise_non_prim_and_pipeline_callable_checks() {
+    let mut tc = TypeChecker::new();
+    let sp = izel_span::Span::dummy();
+    let mono = |ty: Type| Scheme {
+        vars: vec![],
+        effect_vars: vec![],
+        names: vec![],
+        bounds: vec![],
+        ty,
+        param_names: vec![],
+        requires: vec![],
+        ensures: vec![],
+        intrinsic: None,
+        visibility: ast::Visibility::Open,
+    };
+
+    let scope = tc.env.last_mut().unwrap();
+    scope.insert("lhs_u64".to_string(), mono(Type::Prim(PrimType::U64)));
+    scope.insert("rhs_u32".to_string(), mono(Type::Prim(PrimType::U32)));
+    scope.insert(
+        "slice_val".to_string(),
+        mono(Type::Slice(Box::new(Type::Prim(PrimType::I32)))),
+    );
+    scope.insert(
+        "fn_i32_to_str".to_string(),
+        mono(Type::Function {
+            params: vec![Type::Prim(PrimType::I32)],
+            ret: Box::new(Type::Prim(PrimType::Str)),
+            effects: EffectSet::Concrete(Vec::new()),
+        }),
+    );
+    scope.insert(
+        "fn_two_args".to_string(),
+        mono(Type::Function {
+            params: vec![Type::Prim(PrimType::I32), Type::Prim(PrimType::I32)],
+            ret: Box::new(Type::Prim(PrimType::I32)),
+            effects: EffectSet::Concrete(Vec::new()),
+        }),
+    );
+    scope.insert("err_val".to_string(), mono(Type::Error));
+    let tv = tc.new_var();
+    tc.env
+        .last_mut()
+        .unwrap()
+        .insert("fn_var".to_string(), mono(tv));
+
+    // Mixed-width integer shift: u64 << u32 -> u64, 0 diagnostics
+    let shl_ok = tc.infer_expr(&ast::Expr::Binary(
+        ast::BinaryOp::Shl,
+        Box::new(ast::Expr::Ident("lhs_u64".into(), sp)),
+        Box::new(ast::Expr::Ident("rhs_u32".into(), sp)),
+    ));
+    assert_eq!(shl_ok, Type::Prim(PrimType::U64));
+    assert!(tc.diagnostics.is_empty());
+
+    // Error operands on shift (covers Type::Error short-circuit on both sides)
+    let shl_err = tc.infer_expr(&ast::Expr::Binary(
+        ast::BinaryOp::Shl,
+        Box::new(ast::Expr::Ident("err_val".into(), sp)),
+        Box::new(ast::Expr::Ident("err_val".into(), sp)),
+    ));
+    assert_eq!(shl_err, Type::Error);
+    assert!(tc.diagnostics.is_empty());
+
+    // Invalid shift left operand (non-int) and right operand (non-int)
+    let before = tc.diagnostics.len();
+    let _ = tc.infer_expr(&ast::Expr::Binary(
+        ast::BinaryOp::Shr,
+        Box::new(ast::Expr::Literal(ast::Literal::Bool(true))),
+        Box::new(ast::Expr::Literal(ast::Literal::Str("x".into()))),
+    ));
+    assert_eq!(tc.diagnostics.len(), before + 2);
+
+    // Non-primitive bitwise operand (Slice ^ Slice) -> diagnostic
+    let before_bit = tc.diagnostics.len();
+    let _ = tc.infer_expr(&ast::Expr::Binary(
+        ast::BinaryOp::BitXor,
+        Box::new(ast::Expr::Ident("slice_val".into(), sp)),
+        Box::new(ast::Expr::Ident("slice_val".into(), sp)),
+    ));
+    assert_eq!(tc.diagnostics.len(), before_bit + 1);
+
+    // Pipeline valid: 1 |> fn_i32_to_str -> Str, 0 new diagnostics
+    let before_pipe = tc.diagnostics.len();
+    let pipe_ok = tc.infer_expr(&ast::Expr::Binary(
+        ast::BinaryOp::Pipeline,
+        Box::new(ast::Expr::Literal(ast::Literal::Int(1))),
+        Box::new(ast::Expr::Ident("fn_i32_to_str".into(), sp)),
+    ));
+    assert_eq!(pipe_ok, Type::Prim(PrimType::Str));
+    assert_eq!(tc.diagnostics.len(), before_pipe);
+
+    // Pipeline wrong arity: 1 |> fn_two_args -> diagnostic
+    let _ = tc.infer_expr(&ast::Expr::Binary(
+        ast::BinaryOp::Pipeline,
+        Box::new(ast::Expr::Literal(ast::Literal::Int(1))),
+        Box::new(ast::Expr::Ident("fn_two_args".into(), sp)),
+    ));
+    assert_eq!(tc.diagnostics.len(), before_pipe + 1);
+
+    // Pipeline arg type mismatch: "hi" |> fn_i32_to_str -> diagnostic
+    let _ = tc.infer_expr(&ast::Expr::Binary(
+        ast::BinaryOp::Pipeline,
+        Box::new(ast::Expr::Literal(ast::Literal::Str("hi".into()))),
+        Box::new(ast::Expr::Ident("fn_i32_to_str".into(), sp)),
+    ));
+    assert_eq!(tc.diagnostics.len(), before_pipe + 2);
+
+    // Pipeline with Type::Var RHS -> fresh return var, no diagnostic
+    let pipe_var = tc.infer_expr(&ast::Expr::Binary(
+        ast::BinaryOp::Pipeline,
+        Box::new(ast::Expr::Literal(ast::Literal::Int(1))),
+        Box::new(ast::Expr::Ident("fn_var".into(), sp)),
+    ));
+    assert!(matches!(pipe_var, Type::Var(_)));
+    assert_eq!(tc.diagnostics.len(), before_pipe + 2);
+
+    // Pipeline with Type::Error RHS -> Type::Error, no diagnostic
+    let pipe_err = tc.infer_expr(&ast::Expr::Binary(
+        ast::BinaryOp::Pipeline,
+        Box::new(ast::Expr::Literal(ast::Literal::Int(1))),
+        Box::new(ast::Expr::Ident("err_val".into(), sp)),
+    ));
+    assert_eq!(pipe_err, Type::Error);
+    assert_eq!(tc.diagnostics.len(), before_pipe + 2);
+
+    // Pipeline with non-callable RHS -> Type::Error + diagnostic
+    let pipe_bad = tc.infer_expr(&ast::Expr::Binary(
+        ast::BinaryOp::Pipeline,
+        Box::new(ast::Expr::Literal(ast::Literal::Int(1))),
+        Box::new(ast::Expr::Literal(ast::Literal::Int(2))),
+    ));
+    assert_eq!(pipe_bad, Type::Error);
+    assert_eq!(tc.diagnostics.len(), before_pipe + 3);
 }

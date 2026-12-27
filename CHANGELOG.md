@@ -4,6 +4,18 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
+## [0.88.0] - 2026-12-27
+
+### Fixed
+- **Type Checker Shifts, Non-Primitive Bitwise & Pipeline (`crates/izel_typeck/src/lib.rs`)**: Allow mixed-width integer shifts (`<<`/`>>`) returning the LHS integer type, reject non-primitive bitwise operands (`&`/`|`/`^`), and validate `|>` pipeline right-hand sides for callable `Type::Function` arity and parameter compatibility.
+- **MIR Pattern Match Semantics (`crates/izel_mir/src/lower.rs`)**: Replace `Option<Operand>` with `PatternMatch::{Always, Cond, Never}` in `emit_pattern_match` so unsupported patterns (`Variant`/`Struct`/`Tuple`/`Slice`) emit an explicit jump to the next arm rather than silently matching unconditionally or collapsing `Pattern::Or` arms.
+- **Package Manager REPL Temp Guard (`crates/izel_pm/src/main.rs`)**: Use atomic `create_new(true)` (`O_CREAT | O_EXCL`) with a monotonic sequence suffix and a `Drop`-backed `ReplTempGuard` so temporary REPL files cannot collide or leak on error.
+- **LSP Static Declaration Traversal (`crates/izel_lsp/src/lib.rs`)**: Include `Item::Static` in `collect_declared_type_names_for_var` so hover and type-name resolution find user-defined types on `static` bindings.
+- **Const Evaluator Completeness (`crates/izel_parser/src/eval.rs`)**: Add lexicographical `<`/`>`/`<=`/`>=` comparisons for `ConstValue::String`, reject non-finite float `%` results (`NaN`/`Inf`), and enforce `is_mut` mutability tracking for `Stmt::Assign` inside `eval_block`.
+- **WASM Playground Float Remainder (`tools/playground/wasm/src/lib.rs`)**: Add `(Value::Float, Value::Float)` support to `BinaryOp::Rem` with zero-divisor and non-finite result guards.
+- **Stage-3 Verification Suite & Packaging CLI (`tools/bootstrap/stage3_suite.sh`, `packaging/update_checksums.py`)**: Preserve exact non-zero exit codes in all four non-`timeout` fallback branches of `stage3_suite.sh` and anchor `update_checksums.py`'s default `--packaging-dir` off `Path(__file__).resolve().parent`.
+- **Roadmap Timeline Integrity (`docs/ROADMAP_TO_V1.md`)**: Restore the missing `v0.86.0` milestone row/summary, align the `v0.87.0` theme and date, and record `v0.88.0`.
+
 ## [0.87.0] - 2026-12-27
 
 ### Fixed

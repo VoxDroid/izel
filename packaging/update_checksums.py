@@ -93,7 +93,7 @@ def populate_scoop(src: str, sums: dict[str, str]) -> str:
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--sums", required=True, type=Path, help="Path to SHA256SUMS.txt")
-    parser.add_argument("--packaging-dir", default=Path("packaging"), type=Path)
+    parser.add_argument("--packaging-dir", default=Path(__file__).resolve().parent, type=Path)
     parser.add_argument("--out-dir", required=True, type=Path)
     args = parser.parse_args()
 

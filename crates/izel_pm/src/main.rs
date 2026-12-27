@@ -349,24 +349,41 @@ fn current_dir_or_err() -> Result<PathBuf, String> {
 
 fn eval_izel_source_with_izelc(source: &str) -> Result<String, String> {
     let izelc = discover_izelc_candidates().remove(0);
+    static REPL_TMP_SEQ: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+    struct ReplTempGuard(PathBuf);
+    impl Drop for ReplTempGuard {
+        fn drop(&mut self) {
+            let _ = fs::remove_file(&self.0);
+        }
+    }
     let nanos = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map(|d| d.as_nanos())
         .unwrap_or(0);
-    let tmp = env::temp_dir().join(format!("izel_repl_{}_{}.iz", std::process::id(), nanos));
+    let seq = REPL_TMP_SEQ.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    let tmp = env::temp_dir().join(format!(
+        "izel_repl_{}_{}_{}.iz",
+        std::process::id(),
+        nanos,
+        seq
+    ));
     let write_res = if FORCE_PM_REPL_WRITE_FAIL.with(|c| c.replace(false)) {
         Err(io::Error::other("injected repl write error"))
     } else {
-        fs::write(&tmp, source)
+        use std::io::Write as _;
+        fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(&tmp)
+            .and_then(|mut f| f.write_all(source.as_bytes()))
     };
     map_io(write_res, "failed to write repl temp file")?;
+    let _guard = ReplTempGuard(tmp.clone());
     let output = ProcessCommand::new(&izelc)
         .arg("--run")
         .arg(&tmp)
         .output()
-        .map_err(|e| format!("failed to run {}: {}", izelc, e));
-    let _ = fs::remove_file(&tmp);
-    let output = output?;
+        .map_err(|e| format!("failed to run {}: {}", izelc, e))?;
     if !output.status.success() {
         let stderr = String::from_utf8_lossy(&output.stderr);
         let stdout = String::from_utf8_lossy(&output.stdout);
