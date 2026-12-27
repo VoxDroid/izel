@@ -1992,8 +1992,19 @@ impl TypeChecker {
             Type::Witness(inner) | Type::BuiltinWitness(_, inner) => self.prune(inner),
             _ => pruned_rt.clone(),
         };
-        if (matches!(inner_lt, Type::Prim(_)) || matches!(inner_lt, Type::Var(_)))
-            && (matches!(inner_rt, Type::Prim(_)) || matches!(inner_rt, Type::Var(_)))
+        let prim_valid_for_op = |t: &Type| -> bool {
+            match t {
+                Type::Var(_) => true,
+                Type::Prim(p) => {
+                    Self::is_integer_prim(*p)
+                        || matches!(p, PrimType::F32 | PrimType::F64)
+                        || (method == "add" && *p == PrimType::Str)
+                }
+                _ => false,
+            }
+        };
+        if prim_valid_for_op(&inner_lt)
+            && prim_valid_for_op(&inner_rt)
             && self.unify(&inner_lt, &inner_rt)
         {
             return self.prune(&inner_lt);
@@ -2697,9 +2708,59 @@ impl TypeChecker {
                         }
                         Type::Prim(PrimType::Bool)
                     }
-                    _ => {
-                        self.unify(&lt, &rt);
-                        lt
+                    ast::BinaryOp::And | ast::BinaryOp::Or => {
+                        let bool_ty = Type::Prim(PrimType::Bool);
+                        if !self.unify(&lt, &bool_ty) {
+                            self.diagnostics.push(
+                                izel_diagnostics::Diagnostic::error().with_message(format!(
+                                "Logical operator {:?} expects bool on left-hand side, found {:?}",
+                                op,
+                                self.prune(&lt)
+                            )),
+                            );
+                        }
+                        if !self.unify(&rt, &bool_ty) {
+                            self.diagnostics.push(
+                                izel_diagnostics::Diagnostic::error().with_message(format!(
+                                "Logical operator {:?} expects bool on right-hand side, found {:?}",
+                                op,
+                                self.prune(&rt)
+                            )),
+                            );
+                        }
+                        bool_ty
+                    }
+                    ast::BinaryOp::BitAnd
+                    | ast::BinaryOp::BitOr
+                    | ast::BinaryOp::BitXor
+                    | ast::BinaryOp::Shl
+                    | ast::BinaryOp::Shr => {
+                        if !self.unify(&lt, &rt) {
+                            self.diagnostics.push(
+                                izel_diagnostics::Diagnostic::error().with_message(format!(
+                                    "Type mismatch in bitwise operator {:?}: {:?} vs {:?}",
+                                    op,
+                                    self.prune(&lt),
+                                    self.prune(&rt)
+                                )),
+                            );
+                        }
+                        let pruned = self.prune(&lt);
+                        if let Type::Prim(p) = pruned {
+                            if !Self::is_integer_prim(p) {
+                                self.diagnostics.push(
+                                    izel_diagnostics::Diagnostic::error().with_message(format!(
+                                        "Bitwise operator {:?} requires integer operands, found {:?}",
+                                        op, pruned
+                                    )),
+                                );
+                            }
+                        }
+                        pruned
+                    }
+                    ast::BinaryOp::Pipeline => {
+                        let _ = self.unify(&lt, &rt);
+                        self.prune(&lt)
                     }
                 }
             }
@@ -11423,4 +11484,112 @@ fn test_v0850_method_lookup_targets_nested_and_mut_downgrade() {
         vec!["**i32", "*i32", "i32"]
     );
     assert!(checker.method_lookup_targets(&ptr_mut_anon).is_empty());
+}
+
+#[cfg(test)]
+#[test]
+fn test_v0870_binary_op_primitive_and_logical_bitwise_checks() {
+    let mut tc = TypeChecker::new();
+    // Valid bool && bool -> Bool, 0 diagnostics
+    let t_and = tc.infer_expr(&ast::Expr::Binary(
+        ast::BinaryOp::And,
+        Box::new(ast::Expr::Literal(ast::Literal::Bool(true))),
+        Box::new(ast::Expr::Literal(ast::Literal::Bool(false))),
+    ));
+    assert_eq!(t_and, Type::Prim(PrimType::Bool));
+    assert!(tc.diagnostics.is_empty());
+
+    // Invalid 1 && true and true || 1 -> diagnostics + Bool return
+    let t_bad_lhs = tc.infer_expr(&ast::Expr::Binary(
+        ast::BinaryOp::And,
+        Box::new(ast::Expr::Literal(ast::Literal::Int(1))),
+        Box::new(ast::Expr::Literal(ast::Literal::Bool(true))),
+    ));
+    assert_eq!(t_bad_lhs, Type::Prim(PrimType::Bool));
+    assert_eq!(tc.diagnostics.len(), 1);
+
+    let _ = tc.infer_expr(&ast::Expr::Binary(
+        ast::BinaryOp::Or,
+        Box::new(ast::Expr::Literal(ast::Literal::Bool(true))),
+        Box::new(ast::Expr::Literal(ast::Literal::Int(1))),
+    ));
+    assert_eq!(tc.diagnostics.len(), 2);
+
+    // Bitwise mismatch & non-integer operand
+    let _ = tc.infer_expr(&ast::Expr::Binary(
+        ast::BinaryOp::BitOr,
+        Box::new(ast::Expr::Literal(ast::Literal::Int(1))),
+        Box::new(ast::Expr::Literal(ast::Literal::Str("a".into()))),
+    ));
+    assert_eq!(tc.diagnostics.len(), 3);
+
+    let _ = tc.infer_expr(&ast::Expr::Binary(
+        ast::BinaryOp::BitAnd,
+        Box::new(ast::Expr::Literal(ast::Literal::Bool(true))),
+        Box::new(ast::Expr::Literal(ast::Literal::Bool(false))),
+    ));
+    assert_eq!(tc.diagnostics.len(), 4);
+
+    // Pipeline binary op
+    let _ = tc.infer_expr(&ast::Expr::Binary(
+        ast::BinaryOp::Pipeline,
+        Box::new(ast::Expr::Literal(ast::Literal::Int(1))),
+        Box::new(ast::Expr::Literal(ast::Literal::Int(2))),
+    ));
+
+    // Invalid primitive arithmetic: true + false, "a" - "b"
+    let prev = tc.diagnostics.len();
+    let _ = tc.infer_expr(&ast::Expr::Binary(
+        ast::BinaryOp::Add,
+        Box::new(ast::Expr::Literal(ast::Literal::Bool(true))),
+        Box::new(ast::Expr::Literal(ast::Literal::Bool(false))),
+    ));
+    let _ = tc.infer_expr(&ast::Expr::Binary(
+        ast::BinaryOp::Sub,
+        Box::new(ast::Expr::Literal(ast::Literal::Str("a".into()))),
+        Box::new(ast::Expr::Literal(ast::Literal::Str("b".into()))),
+    ));
+    assert_eq!(tc.diagnostics.len(), prev + 2);
+
+    // Valid string concat and float add
+    let before_ok = tc.diagnostics.len();
+    assert_eq!(
+        tc.infer_expr(&ast::Expr::Binary(
+            ast::BinaryOp::Add,
+            Box::new(ast::Expr::Literal(ast::Literal::Str("a".into()))),
+            Box::new(ast::Expr::Literal(ast::Literal::Str("b".into()))),
+        )),
+        Type::Prim(PrimType::Str)
+    );
+    assert_eq!(
+        tc.infer_expr(&ast::Expr::Binary(
+            ast::BinaryOp::Add,
+            Box::new(ast::Expr::Literal(ast::Literal::Float(1.0))),
+            Box::new(ast::Expr::Literal(ast::Literal::Float(2.0))),
+        )),
+        Type::Prim(PrimType::F64)
+    );
+    assert_eq!(tc.diagnostics.len(), before_ok);
+
+    // Right operand invalid while left operand is valid (covers inner_rt invalid branch)
+    {
+        use izel_parser::ast::{BinaryOp, Expr, Literal};
+        let sp = izel_span::Span::dummy();
+        let before = tc.diagnostics.len();
+        let bad_rhs_add = Expr::Binary(
+            BinaryOp::Add,
+            Box::new(Expr::Literal(Literal::Int(1))),
+            Box::new(Expr::Literal(Literal::Bool(true))),
+        );
+        let _ = tc.infer_expr(&bad_rhs_add);
+        assert!(tc.diagnostics.len() > before);
+
+        // Non-primitive (Error) operands on bitwise op (covers non-Prim branch in BitAnd..Shr)
+        let non_prim_bit = Expr::Binary(
+            BinaryOp::BitAnd,
+            Box::new(Expr::Ident("missing_v0870_lhs".to_string(), sp)),
+            Box::new(Expr::Ident("missing_v0870_rhs".to_string(), sp)),
+        );
+        let _ = tc.infer_expr(&non_prim_bit);
+    }
 }

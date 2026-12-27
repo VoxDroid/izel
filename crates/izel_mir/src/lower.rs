@@ -391,6 +391,64 @@ impl MirLowerer {
         }
     }
 
+    fn emit_pattern_match(
+        &mut self,
+        pattern: &izel_parser::ast::Pattern,
+        target_local: Local,
+    ) -> Option<Operand> {
+        match pattern {
+            izel_parser::ast::Pattern::Literal(lit) => {
+                let constant = match lit {
+                    izel_parser::ast::Literal::Int(v) => Constant::Int(*v),
+                    izel_parser::ast::Literal::Float(v) => Constant::Float(*v),
+                    izel_parser::ast::Literal::Bool(b) => Constant::Bool(*b),
+                    izel_parser::ast::Literal::Str(s) => Constant::Str(s.clone()),
+                    izel_parser::ast::Literal::ByteStr(b) => Constant::Bytes(b.clone()),
+                    izel_parser::ast::Literal::Nil => Constant::Bool(false),
+                };
+                let cond = self.new_local(
+                    "pat_eq".to_string(),
+                    Type::Prim(izel_typeck::type_system::PrimType::Bool),
+                );
+                self.body.blocks[self.current_block]
+                    .instructions
+                    .push(Instruction::Assign(
+                        cond,
+                        Rvalue::Binary(
+                            BinOp::Eq,
+                            Operand::Copy(target_local),
+                            Operand::Constant(constant),
+                        ),
+                    ));
+                Some(Operand::Copy(cond))
+            }
+            izel_parser::ast::Pattern::Or(pats) => {
+                let mut acc: Option<Operand> = None;
+                for sub in pats {
+                    let sub_cond = self.emit_pattern_match(sub, target_local)?;
+                    acc = Some(match acc {
+                        None => sub_cond,
+                        Some(prev) => {
+                            let merged = self.new_local(
+                                "pat_or".to_string(),
+                                Type::Prim(izel_typeck::type_system::PrimType::Bool),
+                            );
+                            self.body.blocks[self.current_block].instructions.push(
+                                Instruction::Assign(
+                                    merged,
+                                    Rvalue::Binary(BinOp::BitOr, prev, sub_cond),
+                                ),
+                            );
+                            Operand::Copy(merged)
+                        }
+                    });
+                }
+                acc
+            }
+            _ => None,
+        }
+    }
+
     fn lower_expr(&mut self, expr: &HirExpr) -> Rvalue {
         match expr {
             HirExpr::Literal(lit) => {
@@ -1024,7 +1082,7 @@ impl MirLowerer {
                 Rvalue::Use(Operand::Constant(Constant::Bool(false)))
             }
             HirExpr::Block { block, .. } => self.lower_block(block),
-            HirExpr::Branch { target, arms, .. } => {
+            HirExpr::Branch { target, arms, ty } => {
                 let target_rv = self.lower_expr(target);
                 let target_op = self.rvalue_to_operand(target_rv);
                 let target_local = match target_op {
@@ -1056,40 +1114,23 @@ impl MirLowerer {
                     return Rvalue::Use(Operand::Constant(Constant::Int(0)));
                 }
 
-                let dispatch_block = self.current_block;
-                let mut arm_blocks = Vec::with_capacity(arms.len());
-                for _ in arms {
-                    arm_blocks.push(self.body.blocks.add_node(BasicBlock {
-                        instructions: Vec::new(),
-                        terminator: None,
-                    }));
-                }
-
-                let default_bb = *arm_blocks.last().unwrap();
-                let mut cases = Vec::new();
-                for (idx, arm_bb) in arm_blocks.iter().take(arms.len() - 1).enumerate() {
-                    cases.push((idx as u128, *arm_bb));
-                    self.body.blocks.add_edge(
-                        dispatch_block,
-                        *arm_bb,
-                        ControlFlow::Conditional(true),
-                    );
-                }
-                self.body.blocks.add_edge(
-                    dispatch_block,
-                    default_bb,
-                    ControlFlow::Conditional(false),
-                );
-                self.body.blocks[dispatch_block].terminator = Some(Terminator::SwitchInt(
-                    Operand::Copy(target_local),
-                    cases,
-                    default_bb,
-                ));
-
-                let branch_res_ty = arms
-                    .first()
-                    .map(|a| self.infer_expr_type(&a.body))
-                    .unwrap_or(Type::Error);
+                let branch_res_ty = if !matches!(ty, Type::Error) {
+                    ty.clone()
+                } else {
+                    arms.iter()
+                        .map(|a| self.infer_expr_type(&a.body))
+                        .find(|t| {
+                            !matches!(
+                                t,
+                                Type::Error
+                                    | Type::Prim(
+                                        izel_typeck::type_system::PrimType::Void
+                                            | izel_typeck::type_system::PrimType::Never
+                                    )
+                            )
+                        })
+                        .unwrap_or_else(|| self.infer_expr_type(&arms[0].body))
+                };
                 let branch_res = if matches!(
                     branch_res_ty,
                     Type::Prim(
@@ -1102,19 +1143,74 @@ impl MirLowerer {
                     Some(self.new_local("branch_res".to_string(), branch_res_ty))
                 };
 
-                for (arm, &arm_bb) in arms.iter().zip(arm_blocks.iter()) {
-                    self.current_block = arm_bb;
-                    for (name, def_id, ty) in &arm.bindings {
-                        let local = self.new_local(name.clone(), ty.clone());
+                let mut test_blocks = Vec::with_capacity(arms.len());
+                test_blocks.push(self.current_block);
+                for _ in 1..arms.len() {
+                    test_blocks.push(self.body.blocks.add_node(BasicBlock {
+                        instructions: Vec::new(),
+                        terminator: None,
+                    }));
+                }
+
+                for (idx, arm) in arms.iter().enumerate() {
+                    self.current_block = test_blocks[idx];
+                    let next_bb = if idx + 1 < arms.len() {
+                        test_blocks[idx + 1]
+                    } else {
+                        join_id
+                    };
+
+                    if let Some(pat_cond) = self.emit_pattern_match(&arm.pattern, target_local) {
+                        let matched_bb = self.body.blocks.add_node(BasicBlock {
+                            instructions: Vec::new(),
+                            terminator: None,
+                        });
+                        self.body.blocks.add_edge(
+                            self.current_block,
+                            matched_bb,
+                            ControlFlow::Conditional(true),
+                        );
+                        self.body.blocks.add_edge(
+                            self.current_block,
+                            next_bb,
+                            ControlFlow::Conditional(false),
+                        );
+                        self.body.blocks[self.current_block].terminator = Some(
+                            Terminator::SwitchInt(pat_cond, vec![(1, matched_bb)], next_bb),
+                        );
+                        self.current_block = matched_bb;
+                    }
+
+                    for (name, def_id, bty) in &arm.bindings {
+                        let local = self.new_local(name.clone(), bty.clone());
                         self.write_variable(*def_id, local);
                         self.body.blocks[self.current_block].instructions.push(
                             Instruction::Assign(local, Rvalue::Use(Operand::Copy(target_local))),
                         );
                     }
+
                     if let Some(guard) = &arm.guard {
                         let guard_rv = self.lower_expr(guard);
-                        let _ = self.rvalue_to_operand(guard_rv);
+                        let guard_op = self.rvalue_to_operand(guard_rv);
+                        let body_bb = self.body.blocks.add_node(BasicBlock {
+                            instructions: Vec::new(),
+                            terminator: None,
+                        });
+                        self.body.blocks.add_edge(
+                            self.current_block,
+                            body_bb,
+                            ControlFlow::Conditional(true),
+                        );
+                        self.body.blocks.add_edge(
+                            self.current_block,
+                            next_bb,
+                            ControlFlow::Conditional(false),
+                        );
+                        self.body.blocks[self.current_block].terminator =
+                            Some(Terminator::SwitchInt(guard_op, vec![(1, body_bb)], next_bb));
+                        self.current_block = body_bb;
                     }
+
                     let arm_rv = self.lower_expr(&arm.body);
                     if self.body.blocks[self.current_block].terminator.is_none() {
                         if let Some(br) = branch_res {
@@ -3165,5 +3261,65 @@ mod tests {
             lowerer.operand_type(&Operand::Constant(Constant::Bytes(vec![0xff]))),
             Type::Prim(PrimType::Str)
         );
+    }
+
+    #[test]
+    fn test_v0870_branch_pattern_matching_guards_and_result_ty() {
+        use izel_hir::{HirArm, HirExpr};
+        use izel_parser::ast::{Literal, Pattern};
+
+        let mut l = MirLowerer::new();
+        let rv = l.lower_expr(&HirExpr::Branch {
+            target: Box::new(HirExpr::Literal(Literal::Int(42))),
+            arms: vec![
+                HirArm {
+                    pattern: Pattern::Or(vec![
+                        Pattern::Literal(Literal::Int(10)),
+                        Pattern::Literal(Literal::Float(1.5)),
+                        Pattern::Literal(Literal::Bool(true)),
+                        Pattern::Literal(Literal::Str("a".into())),
+                        Pattern::Literal(Literal::ByteStr(vec![0x80])),
+                        Pattern::Literal(Literal::Nil),
+                    ]),
+                    bindings: vec![],
+                    guard: Some(HirExpr::Literal(Literal::Bool(true))),
+                    body: HirExpr::Return(None),
+                },
+                HirArm {
+                    pattern: Pattern::Or(vec![
+                        Pattern::Literal(Literal::Int(42)),
+                        Pattern::Wildcard,
+                    ]),
+                    bindings: vec![(
+                        "v".into(),
+                        izel_resolve::DefId(901),
+                        Type::Prim(PrimType::I32),
+                    )],
+                    guard: Some(HirExpr::Literal(Literal::Bool(false))),
+                    body: HirExpr::Literal(Literal::Int(7)),
+                },
+                HirArm {
+                    pattern: Pattern::Literal(Literal::Int(42)),
+                    bindings: vec![],
+                    guard: None,
+                    body: HirExpr::Literal(Literal::Int(99)),
+                },
+            ],
+            ty: Type::Error,
+        });
+        assert!(matches!(rv, Rvalue::Use(Operand::Copy(_))));
+
+        // Fallback when ty is Error and all arms are Void/Never
+        let rv_void = l.lower_expr(&HirExpr::Branch {
+            target: Box::new(HirExpr::Literal(Literal::Int(1))),
+            arms: vec![HirArm {
+                pattern: Pattern::Wildcard,
+                bindings: vec![],
+                guard: None,
+                body: HirExpr::Return(None),
+            }],
+            ty: Type::Error,
+        });
+        assert_eq!(rv_void, Rvalue::Use(Operand::Constant(Constant::Int(0))));
     }
 }

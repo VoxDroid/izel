@@ -946,6 +946,10 @@ impl Evaluator {
                 (Value::Int(a), Value::Int(b)) => Value::Int(self.int_width.wrapping_add(a, b)),
                 (Value::Float(a), Value::Float(b)) => Value::Float(a + b),
                 (Value::Str(a), Value::Str(b)) => Value::Str(format!("{a}{b}")),
+                (Value::Bytes(mut a), Value::Bytes(b)) => {
+                    a.extend_from_slice(&b);
+                    Value::Bytes(a)
+                }
                 (a, b) => {
                     return Err(format!(
                         "cannot add {} and {}",
@@ -2968,4 +2972,22 @@ forge main() -> int {
         Err(err) => assert!(err.contains("out of bounds for bytes of length 1"), "{err}"),
         Ok(_) => panic!("expected out-of-bounds error"),
     }
+}
+
+#[test]
+fn test_v0870_wasm_bytes_concat() {
+    let code = r#"
+forge main() -> i32 {
+    let a = b"\x01\x02"
+    let b = b"\x03\x04"
+    let c = a + b
+    println(len(c))
+    println(byte_at(c, 0))
+    println(byte_at(c, 3))
+    give 0
+}
+"#;
+    let raw = run_playground(code);
+    assert!(raw.contains("\"ok\":true"), "unexpected failure: {raw}");
+    assert!(raw.contains("4\\n1\\n4\\n"), "unexpected stdout: {raw}");
 }

@@ -2654,3 +2654,48 @@ forge main() -> int {
 
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn test_v0870_driver_temp_obj_create_failure_in_bin_and_default_out() {
+    let dir = std::env::temp_dir().join(format!(
+        "izel_v0870_badtmp_{}_{}",
+        std::process::id(),
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos()
+    ));
+    std::fs::create_dir_all(&dir).unwrap();
+    let src = dir.join("main.iz");
+    std::fs::write(&src, "forge main() -> int { give 0 }\n").unwrap();
+    let out_bin = dir.join("out_bin");
+    let bad_tmpdir = dir.join("nonexistent_tmpdir_v0870");
+
+    let status1 = std::process::Command::new(env!("CARGO_BIN_EXE_izelc"))
+        .arg(&src)
+        .arg("--emit")
+        .arg("bin")
+        .arg("-o")
+        .arg(&out_bin)
+        .env("TMPDIR", &bad_tmpdir)
+        .output()
+        .unwrap();
+    assert!(
+        !status1.status.success(),
+        "expected --emit bin to fail when TMPDIR does not exist"
+    );
+
+    let status2 = std::process::Command::new(env!("CARGO_BIN_EXE_izelc"))
+        .arg(&src)
+        .arg("-o")
+        .arg(&out_bin)
+        .env("TMPDIR", &bad_tmpdir)
+        .output()
+        .unwrap();
+    assert!(
+        !status2.status.success(),
+        "expected default -o binary compile to fail when TMPDIR does not exist"
+    );
+
+    let _ = std::fs::remove_dir_all(&dir);
+}
