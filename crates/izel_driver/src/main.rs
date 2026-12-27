@@ -150,10 +150,45 @@ fn json_escape(s: &str) -> String {
     out
 }
 
-fn unique_temp_obj_path() -> std::path::PathBuf {
-    static COUNTER: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
-    let seq = COUNTER.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-    std::env::temp_dir().join(format!("izel_tmp_{}_{}.o", std::process::id(), seq))
+struct TempObjGuard {
+    path: std::path::PathBuf,
+}
+
+impl TempObjGuard {
+    fn create() -> std::io::Result<Self> {
+        static COUNTER: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+        Self::create_in(&std::env::temp_dir(), &COUNTER)
+    }
+
+    fn create_in(
+        dir: &std::path::Path,
+        counter: &std::sync::atomic::AtomicU64,
+    ) -> std::io::Result<Self> {
+        let pid = std::process::id();
+        loop {
+            let seq = counter.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+            let path = dir.join(format!("izel_tmp_{}_{}.o", pid, seq));
+            match std::fs::OpenOptions::new()
+                .write(true)
+                .create_new(true)
+                .open(&path)
+            {
+                Ok(_) => return Ok(Self { path }),
+                Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => continue,
+                Err(e) => return Err(e),
+            }
+        }
+    }
+
+    fn path(&self) -> &std::path::Path {
+        &self.path
+    }
+}
+
+impl Drop for TempObjGuard {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_file(&self.path);
+    }
 }
 
 fn main() -> Result<()> {
@@ -822,19 +857,16 @@ fn main() -> Result<()> {
                 .output
                 .clone()
                 .unwrap_or_else(|| input_path.with_extension(""));
-            let obj_path = unique_temp_obj_path();
+            let obj_guard = TempObjGuard::create()?;
             codegen.emit_to_file(
-                &obj_path,
+                obj_guard.path(),
                 inkwell::targets::FileType::Object,
                 session.options.target.as_deref(),
                 session.options.target_cpu.as_deref(),
                 llvm_opt,
                 session.options.lto,
             )?;
-            let link_res =
-                izel_codegen::Codegen::link_executable(&obj_path, &out_path, strip_symbols);
-            let _ = std::fs::remove_file(&obj_path);
-            link_res?;
+            izel_codegen::Codegen::link_executable(obj_guard.path(), &out_path, strip_symbols)?;
             store_incremental_file(&inc_state, &out_path);
             println!("Wrote executable to {}", out_path.display());
             return Ok(());
@@ -842,19 +874,16 @@ fn main() -> Result<()> {
         None if !session.options.run && !session.options.test && !session.options.bench => {
             if let Some(out_path) = session.options.output.as_ref() {
                 let _ = codegen.ensure_c_main_wrapper();
-                let obj_path = unique_temp_obj_path();
+                let obj_guard = TempObjGuard::create()?;
                 codegen.emit_to_file(
-                    &obj_path,
+                    obj_guard.path(),
                     inkwell::targets::FileType::Object,
                     session.options.target.as_deref(),
                     session.options.target_cpu.as_deref(),
                     llvm_opt,
                     session.options.lto,
                 )?;
-                let link_res =
-                    izel_codegen::Codegen::link_executable(&obj_path, out_path, strip_symbols);
-                let _ = std::fs::remove_file(&obj_path);
-                link_res?;
+                izel_codegen::Codegen::link_executable(obj_guard.path(), out_path, strip_symbols)?;
                 store_incremental_file(&inc_state, out_path);
                 println!("Wrote executable to {}", out_path.display());
                 return Ok(());
@@ -1629,5 +1658,35 @@ mod tests {
         assert_eq!(sm.get_file(izel_span::SourceId(0)).unwrap().name, "root.iz");
         assert_eq!(sm.get_file(izel_span::SourceId(1)).unwrap().name, "a.iz");
         assert!(sm.get_file(izel_span::SourceId(2)).is_none());
+    }
+}
+
+#[cfg(test)]
+mod v0870_temp_obj_tests {
+    use super::TempObjGuard;
+
+    #[test]
+    fn test_v0870_temp_obj_guard_exclusive_retry_drop_and_error() {
+        let dir = std::env::temp_dir().join(format!("izel_v0870_guard_{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+
+        let counter = std::sync::atomic::AtomicU64::new(0);
+        let pre = dir.join(format!("izel_tmp_{}_0.o", std::process::id()));
+        std::fs::write(&pre, b"existing").unwrap();
+
+        let created_path = {
+            let guard = TempObjGuard::create_in(&dir, &counter).unwrap();
+            assert_ne!(guard.path(), pre.as_path());
+            assert!(guard.path().exists());
+            guard.path().to_path_buf()
+        };
+        assert!(!created_path.exists());
+        assert_eq!(std::fs::read(&pre).unwrap(), b"existing");
+
+        let missing = dir.join("nonexistent_subdir");
+        assert!(TempObjGuard::create_in(&missing, &counter).is_err());
+
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

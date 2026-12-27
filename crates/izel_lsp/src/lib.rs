@@ -3668,6 +3668,15 @@ impl Backend {
                         out,
                     );
                 }
+                izel_parser::ast::Item::Dual(dual) => {
+                    Self::collect_impl_locations_in_items(
+                        uri,
+                        source,
+                        &dual.items,
+                        symbol_name,
+                        out,
+                    );
+                }
                 _ => {}
             }
         }
@@ -3705,6 +3714,12 @@ impl Backend {
                 }
                 izel_parser::ast::Item::Ward(ward) => {
                     Self::collect_declared_type_names_for_var(&ward.items, var_name, out);
+                }
+                izel_parser::ast::Item::Dual(dual) => {
+                    Self::collect_declared_type_names_for_var(&dual.items, var_name, out);
+                }
+                izel_parser::ast::Item::Bridge(bridge) => {
+                    Self::collect_declared_type_names_for_var(&bridge.items, var_name, out);
                 }
                 izel_parser::ast::Item::Alias(alias) if alias.name == var_name => {
                     if let Some(ty_name) = Self::ast_type_base_name(&alias.ty) {
@@ -10067,5 +10082,39 @@ alias Tup = (i32, i32);
         );
         assert!(Backend::collect_calls_in_span(src, 6, src.len()).is_empty());
         assert!(Backend::collect_calls_in_span(src, 0, src.len() + 10).is_empty());
+    }
+
+    #[test]
+    fn test_v0870_lsp_traverses_dual_and_bridge_items() {
+        let source = r#"
+shape Packet { len: i32 }
+dual Codec {
+    impl Packet {
+        forge encode(pkt: Packet) -> Packet { give pkt }
+    }
+}
+bridge "C" {
+    forge ext_send(p: Packet) -> Packet;
+}
+"#;
+        let uri = Url::parse("file:///v0870_dual_bridge.iz").unwrap();
+        let mut impls = Vec::new();
+        Backend::collect_impl_locations_for_symbol(&uri, source, "Packet", &mut impls);
+        assert!(
+            !impls.is_empty(),
+            "expected impl inside dual to be discovered"
+        );
+
+        let tokens = Backend::lex_tokens_with_source_id(source, izel_span::SourceId(0));
+        let cst = izel_parser::Parser::new(tokens, source.to_string()).parse_source_file();
+        let module = izel_ast_lower::Lowerer::new(source).lower_module(&cst);
+
+        let mut dual_types = Vec::new();
+        Backend::collect_declared_type_names_for_var(&module.items, "pkt", &mut dual_types);
+        assert!(dual_types.contains(&"Packet".to_string()));
+
+        let mut bridge_types = Vec::new();
+        Backend::collect_declared_type_names_for_var(&module.items, "p", &mut bridge_types);
+        assert!(bridge_types.contains(&"Packet".to_string()));
     }
 }

@@ -614,3 +614,190 @@ fn test_v0840_rlib_phi_same_exact_const_bytes() {
         )) if *l == Local(3) && b.as_slice() == [0x80, 0xff]
     ));
 }
+
+#[test]
+fn test_v0870_rlib_branch_lowering_and_typed_switch_fold() {
+    use izel_hir::{HirArm, HirBlock, HirExpr, HirForge, HirStmt};
+    use izel_mir::optim::ConstFold;
+    use izel_mir::{
+        BasicBlock, Constant, ControlFlow, Instruction, Local, LocalData, MirBody, Operand, Rvalue,
+        Terminator,
+    };
+    use izel_parser::ast::{Literal, Pattern};
+    use izel_typeck::type_system::{PrimType, Type};
+
+    let mut lowerer = izel_mir::lower::MirLowerer::new();
+    let forge = HirForge {
+        name: "branch_test".into(),
+        def_id: izel_resolve::DefId(1),
+        params: vec![],
+        ret_type: Type::Prim(PrimType::I32),
+        body: Some(HirBlock {
+            stmts: vec![
+                HirStmt::Expr(HirExpr::Branch {
+                    target: Box::new(HirExpr::Literal(Literal::Int(5))),
+                    arms: vec![
+                        HirArm {
+                            pattern: Pattern::Or(vec![
+                                Pattern::Literal(Literal::Int(1)),
+                                Pattern::Literal(Literal::Float(2.0)),
+                                Pattern::Literal(Literal::Bool(true)),
+                                Pattern::Literal(Literal::Str("s".into())),
+                                Pattern::Literal(Literal::ByteStr(vec![1])),
+                                Pattern::Literal(Literal::Nil),
+                            ]),
+                            bindings: vec![],
+                            guard: Some(HirExpr::Literal(Literal::Bool(true))),
+                            body: HirExpr::Return(None),
+                        },
+                        HirArm {
+                            pattern: Pattern::Or(vec![
+                                Pattern::Literal(Literal::Int(5)),
+                                Pattern::Wildcard,
+                            ]),
+                            bindings: vec![(
+                                "x".into(),
+                                izel_resolve::DefId(2),
+                                Type::Prim(PrimType::I32),
+                            )],
+                            guard: Some(HirExpr::Literal(Literal::Bool(false))),
+                            body: HirExpr::Literal(Literal::Int(10)),
+                        },
+                        HirArm {
+                            pattern: Pattern::Literal(Literal::Int(5)),
+                            bindings: vec![],
+                            guard: None,
+                            body: HirExpr::Literal(Literal::Int(20)),
+                        },
+                    ],
+                    ty: Type::Error,
+                }),
+                HirStmt::Expr(HirExpr::Branch {
+                    target: Box::new(HirExpr::Literal(Literal::Int(0))),
+                    arms: vec![HirArm {
+                        pattern: Pattern::Wildcard,
+                        bindings: vec![],
+                        guard: None,
+                        body: HirExpr::Return(None),
+                    }],
+                    ty: Type::Error,
+                }),
+            ],
+            expr: None,
+            span: izel_span::Span::dummy(),
+        }),
+        requires: vec![],
+        ensures: vec![],
+        name_span: izel_span::Span::dummy(),
+        attributes: vec![],
+        span: izel_span::Span::dummy(),
+    };
+    let _body = lowerer.lower_forge(&forge);
+
+    // Typed SwitchInt folding via rlib
+    for (ty, val, key, expect_hit) in [
+        (Type::Prim(PrimType::I64), -1i128, (-1i128) as u128, true),
+        (Type::Prim(PrimType::I64), 7i128, 7u128, true),
+        (
+            Type::Prim(PrimType::I64),
+            -1i128,
+            (i64::MIN as i128 - 1) as u128,
+            false,
+        ),
+        (Type::Prim(PrimType::I128), -1i128, (-1i128) as u128, true),
+        (Type::Prim(PrimType::U32), 3u128 as i128, 3u128, true),
+        (Type::Prim(PrimType::U128), 3u128 as i128, 9u128, false),
+    ] {
+        let mut b = MirBody::new();
+        b.locals.push(LocalData {
+            name: "k".into(),
+            ty,
+        });
+        let b0 = b.blocks.add_node(BasicBlock {
+            instructions: vec![Instruction::Assign(
+                Local(0),
+                Rvalue::Use(Operand::Constant(Constant::Int(val))),
+            )],
+            terminator: None,
+        });
+        b.entry = b0;
+        let bh = b.blocks.add_node(BasicBlock {
+            instructions: vec![],
+            terminator: Some(Terminator::Return(None)),
+        });
+        let bd = b.blocks.add_node(BasicBlock {
+            instructions: vec![],
+            terminator: Some(Terminator::Return(None)),
+        });
+        b.blocks.add_edge(b0, bh, ControlFlow::Conditional(true));
+        b.blocks.add_edge(b0, bd, ControlFlow::Conditional(false));
+        b.blocks[b0].terminator = Some(Terminator::SwitchInt(
+            Operand::Copy(Local(0)),
+            vec![(key, bh)],
+            bd,
+        ));
+        assert!(ConstFold::run_changed(&mut b));
+        assert!(matches!(
+            b.blocks[b0].terminator,
+            Some(Terminator::Goto(t)) if t == if expect_hit { bh } else { bd }
+        ));
+    }
+
+    // Bool / Str / Ref / Phi / Call paths via rlib
+    let mut b = MirBody::new();
+    b.locals.push(LocalData {
+        name: "bf".into(),
+        ty: Type::Prim(PrimType::Bool),
+    });
+    b.locals.push(LocalData {
+        name: "sf".into(),
+        ty: Type::Prim(PrimType::Str),
+    });
+    b.locals.push(LocalData {
+        name: "rf".into(),
+        ty: Type::Prim(PrimType::I32),
+    });
+    b.locals.push(LocalData {
+        name: "pf".into(),
+        ty: Type::Prim(PrimType::I32),
+    });
+    let b0 = b.blocks.add_node(BasicBlock {
+        instructions: vec![
+            Instruction::Assign(
+                Local(0),
+                Rvalue::Use(Operand::Constant(Constant::Bool(false))),
+            ),
+            Instruction::Assign(
+                Local(1),
+                Rvalue::Use(Operand::Constant(Constant::Str("hi".into()))),
+            ),
+            Instruction::Assign(Local(2), Rvalue::Ref(Local(3), false)),
+            Instruction::Phi(Local(3), vec![]),
+            Instruction::Call(Some(Local(3)), "g".into(), vec![]),
+        ],
+        terminator: None,
+    });
+    b.entry = b0;
+    let bh = b.blocks.add_node(BasicBlock {
+        instructions: vec![],
+        terminator: Some(Terminator::Return(None)),
+    });
+    let bd = b.blocks.add_node(BasicBlock {
+        instructions: vec![],
+        terminator: Some(Terminator::Return(None)),
+    });
+    b.blocks.add_edge(b0, bh, ControlFlow::Conditional(true));
+    b.blocks.add_edge(b0, bd, ControlFlow::Conditional(false));
+    b.blocks[b0].terminator = Some(Terminator::SwitchInt(
+        Operand::Move(Local(0)),
+        vec![(1, bh)],
+        bd,
+    ));
+    assert!(ConstFold::run_changed(&mut b));
+    b.blocks[b0].terminator = Some(Terminator::SwitchInt(
+        Operand::Copy(Local(1)),
+        vec![(0, bh)],
+        bd,
+    ));
+    assert!(!ConstFold::run_changed(&mut b));
+}

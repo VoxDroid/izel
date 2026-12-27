@@ -286,7 +286,21 @@ fn eval_additional_branch_and_block_paths() {
     );
     assert_eq!(
         eval_expr(
-            &Expr::Binary(BinaryOp::Rem, Box::new(float(1.0)), Box::new(float(1.0))),
+            &Expr::Binary(BinaryOp::BitAnd, Box::new(float(1.0)), Box::new(float(1.0))),
+            &ctx
+        ),
+        ConstValue::Unknown
+    );
+    assert_eq!(
+        eval_expr(
+            &Expr::Binary(BinaryOp::Rem, Box::new(float(5.5)), Box::new(float(2.0))),
+            &ctx
+        ),
+        ConstValue::Float(1.5)
+    );
+    assert_eq!(
+        eval_expr(
+            &Expr::Binary(BinaryOp::Rem, Box::new(float(5.5)), Box::new(float(0.0))),
             &ctx
         ),
         ConstValue::Unknown
@@ -521,4 +535,39 @@ fn test_v0860_rlib_eval_bytes_binary_ops() {
     assert_eq!(eval_expr(&ne, &ctx), ConstValue::Bool(true));
     let sub = Expr::Binary(BinaryOp::Sub, Box::new(b1), Box::new(b2));
     assert_eq!(eval_expr(&sub, &ctx), ConstValue::Unknown);
+}
+
+#[test]
+fn test_v0870_rlib_eval_float_rem_and_bytes_ordering() {
+    let ctx = HashMap::new();
+    let b1 = Expr::Literal(Literal::ByteStr(vec![0x01, 0x02]));
+    let b2 = Expr::Literal(Literal::ByteStr(vec![0x01, 0x03]));
+    assert_eq!(
+        eval_expr(
+            &Expr::Binary(BinaryOp::Lt, Box::new(b1.clone()), Box::new(b2.clone())),
+            &ctx
+        ),
+        ConstValue::Bool(true)
+    );
+    assert_eq!(
+        eval_expr(
+            &Expr::Binary(BinaryOp::Gt, Box::new(b1.clone()), Box::new(b2.clone())),
+            &ctx
+        ),
+        ConstValue::Bool(false)
+    );
+    assert_eq!(
+        eval_expr(
+            &Expr::Binary(BinaryOp::Le, Box::new(b1.clone()), Box::new(b1.clone())),
+            &ctx
+        ),
+        ConstValue::Bool(true)
+    );
+    assert_eq!(
+        eval_expr(
+            &Expr::Binary(BinaryOp::Ge, Box::new(b2.clone()), Box::new(b1.clone())),
+            &ctx
+        ),
+        ConstValue::Bool(true)
+    );
 }

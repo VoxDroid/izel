@@ -12,6 +12,8 @@ from unittest import mock
 
 import update_checksums as uc
 
+PACKAGING_DIR = Path(__file__).resolve().parent
+
 
 SAMPLE_SUMS = {
     "izel-macos-aarch64.tar.gz": "a" * 64,
@@ -41,7 +43,7 @@ class UpdateChecksumsTests(unittest.TestCase):
                 uc.parse_sha256sums(p)
 
     def test_populate_homebrew_idempotent_and_errors(self) -> None:
-        src = Path("packaging/homebrew/izel.rb").read_text(encoding="utf-8")
+        src = (PACKAGING_DIR / "homebrew/izel.rb").read_text(encoding="utf-8")
         out1 = uc.populate_homebrew(src, SAMPLE_SUMS)
         for key in ("izel-macos-aarch64.tar.gz", "izel-linux-x86_64.tar.gz", "izel-linux-aarch64.tar.gz"):
             self.assertIn(f'sha256 "{SAMPLE_SUMS[key]}"', out1)
@@ -53,7 +55,7 @@ class UpdateChecksumsTests(unittest.TestCase):
         )
         out_upper = uc.populate_homebrew(upper_src, SAMPLE_SUMS)
         self.assertEqual(out_upper, out1)
-        partial_src = '  url "https://github.com/VoxDroid/izel/releases/download/v0.86.0/izel-macos-aarch64.tar.gz"\n'
+        partial_src = '  url "https://github.com/VoxDroid/izel/releases/download/v0.87.0/izel-macos-aarch64.tar.gz"\n'
         with self.assertRaises(ValueError):
             uc.populate_homebrew(partial_src, SAMPLE_SUMS)
         with self.assertRaises(ValueError):
@@ -62,7 +64,7 @@ class UpdateChecksumsTests(unittest.TestCase):
             uc.populate_homebrew(src, {})
 
     def test_populate_winget_idempotent_and_errors(self) -> None:
-        src = Path("packaging/winget/VoxDroid.Izel.yaml").read_text(encoding="utf-8")
+        src = (PACKAGING_DIR / "winget/VoxDroid.Izel.yaml").read_text(encoding="utf-8")
         out1 = uc.populate_winget(src, SAMPLE_SUMS)
         self.assertIn(f"InstallerSha256: {SAMPLE_SUMS['izel-windows-x86_64.zip'].upper()}", out1)
         out2 = uc.populate_winget(out1, SAMPLE_SUMS)
@@ -73,7 +75,7 @@ class UpdateChecksumsTests(unittest.TestCase):
             uc.populate_winget(src, {})
 
     def test_populate_scoop_and_cli_main(self) -> None:
-        src = Path("packaging/scoop/izel.json").read_text(encoding="utf-8")
+        src = (PACKAGING_DIR / "scoop/izel.json").read_text(encoding="utf-8")
         out = uc.populate_scoop(src, SAMPLE_SUMS)
         self.assertEqual(json.loads(out)["architecture"]["64bit"]["hash"], "d" * 64)
         with self.assertRaises(KeyError):
@@ -91,7 +93,7 @@ class UpdateChecksumsTests(unittest.TestCase):
                 "--sums",
                 str(sums_path),
                 "--packaging-dir",
-                "packaging",
+                str(PACKAGING_DIR),
                 "--out-dir",
                 str(out_dir),
             ]

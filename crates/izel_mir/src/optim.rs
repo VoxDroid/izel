@@ -286,52 +286,131 @@ impl ConstFold {
             }
         }
 
+        // Collect single-definition constant locals so SwitchInt folding can use the
+        // discriminant local's declared integer width and signedness.
+        let mut sw_def_counts: HashMap<Local, usize> = HashMap::new();
+        let mut sw_ref_taken: HashSet<Local> = HashSet::new();
+        let mut sw_const_defs: HashMap<Local, Constant> = HashMap::new();
+        for block in body.blocks.node_weights() {
+            for instr in &block.instructions {
+                match instr {
+                    Instruction::Assign(dst, rv) => {
+                        *sw_def_counts.entry(*dst).or_insert(0) += 1;
+                        match rv {
+                            Rvalue::Use(Operand::Constant(c)) => {
+                                sw_const_defs.insert(*dst, c.clone());
+                            }
+                            Rvalue::Ref(l, _) => {
+                                sw_ref_taken.insert(*l);
+                            }
+                            _ => {}
+                        }
+                    }
+                    Instruction::Phi(dst, _) | Instruction::Call(Some(dst), _, _) => {
+                        *sw_def_counts.entry(*dst).or_insert(0) += 1;
+                    }
+                    _ => {}
+                }
+            }
+        }
+        sw_const_defs.retain(|l, _| {
+            l.0 >= body.arg_count
+                && sw_def_counts.get(l).copied().unwrap_or(0) == 1
+                && !sw_ref_taken.contains(l)
+        });
+
+        let fold_switch_int = |v: i128,
+                               bit_info: Option<(u32, bool)>,
+                               targets: &[(u128, BlockId)],
+                               otherwise: BlockId|
+         -> BlockId {
+            if let Some((bits, is_unsigned)) = bit_info {
+                let mask = if bits == 128 {
+                    u128::MAX
+                } else {
+                    (1u128 << bits) - 1
+                };
+                let val = (v as u128) & mask;
+                if is_unsigned {
+                    return targets
+                        .iter()
+                        .find(|(case_val, _)| *case_val <= mask && *case_val == val)
+                        .map(|(_, tgt)| *tgt)
+                        .unwrap_or(otherwise);
+                }
+                let max_s = mask >> 1;
+                let min_s = -(max_s as i128) - 1;
+                return targets
+                    .iter()
+                    .find(|(case_val, _)| {
+                        let norm = if *case_val <= max_s {
+                            Some(*case_val)
+                        } else if (*case_val as i128) >= min_s && (*case_val as i128) < 0 {
+                            Some(*case_val & mask)
+                        } else {
+                            None
+                        };
+                        norm == Some(val)
+                    })
+                    .map(|(_, tgt)| *tgt)
+                    .unwrap_or(otherwise);
+            }
+            let (min_s, max_s, mask) = if v >= i32::MIN as i128 && v <= i32::MAX as i128 {
+                (i32::MIN as i128, i32::MAX as u128, u32::MAX as u128)
+            } else if v >= i64::MIN as i128 && v <= i64::MAX as i128 {
+                (i64::MIN as i128, i64::MAX as u128, u64::MAX as u128)
+            } else {
+                (i128::MIN, i128::MAX as u128, u128::MAX)
+            };
+            let val = (v as u128) & mask;
+            targets
+                .iter()
+                .find(|(case_val, _)| {
+                    let norm = if *case_val <= max_s {
+                        Some(*case_val)
+                    } else if (*case_val as i128) >= min_s && (*case_val as i128) < 0 {
+                        Some(*case_val & mask)
+                    } else {
+                        None
+                    };
+                    norm == Some(val)
+                })
+                .map(|(_, tgt)| *tgt)
+                .unwrap_or(otherwise)
+        };
+
         // Fold constant-condition SwitchInt terminators into direct Goto edges.
         let block_ids: Vec<BlockId> = body.blocks.node_indices().collect();
         for bid in block_ids {
             let chosen_target = match &body.blocks[bid].terminator {
-                Some(Terminator::SwitchInt(Operand::Constant(c), targets, otherwise)) => match c {
-                    Constant::Bool(b) => {
-                        let val = if *b { 1u128 } else { 0u128 };
-                        Some(
-                            targets
-                                .iter()
-                                .find(|(case_val, _)| *case_val == val)
-                                .map(|(_, tgt)| *tgt)
-                                .unwrap_or(*otherwise),
-                        )
+                Some(Terminator::SwitchInt(op, targets, otherwise)) => {
+                    let resolved: Option<(&Constant, Option<(u32, bool)>)> = match op {
+                        Operand::Constant(c) => Some((c, None)),
+                        Operand::Copy(l) | Operand::Move(l) => sw_const_defs.get(l).map(|c| {
+                            let info = body.locals.get(l.0).and_then(|ld| {
+                                ld.int_bit_width()
+                                    .map(|bits| (bits, ld.is_unsigned_integer()))
+                            });
+                            (c, info)
+                        }),
+                    };
+                    match resolved {
+                        Some((Constant::Bool(b), _)) => {
+                            let val = if *b { 1u128 } else { 0u128 };
+                            Some(
+                                targets
+                                    .iter()
+                                    .find(|(case_val, _)| *case_val == val)
+                                    .map(|(_, tgt)| *tgt)
+                                    .unwrap_or(*otherwise),
+                            )
+                        }
+                        Some((Constant::Int(v), bit_info)) => {
+                            Some(fold_switch_int(*v, bit_info, targets, *otherwise))
+                        }
+                        _ => None,
                     }
-                    Constant::Int(v) => {
-                        let (min_s, max_s, mask) =
-                            if *v >= i32::MIN as i128 && *v <= i32::MAX as i128 {
-                                (i32::MIN as i128, i32::MAX as u128, u32::MAX as u128)
-                            } else if *v >= i64::MIN as i128 && *v <= i64::MAX as i128 {
-                                (i64::MIN as i128, i64::MAX as u128, u64::MAX as u128)
-                            } else {
-                                (i128::MIN, i128::MAX as u128, u128::MAX)
-                            };
-                        let val = (*v as u128) & mask;
-                        Some(
-                            targets
-                                .iter()
-                                .find(|(case_val, _)| {
-                                    let norm = if *case_val <= max_s {
-                                        Some(*case_val)
-                                    } else if (*case_val as i128) >= min_s
-                                        && (*case_val as i128) < 0
-                                    {
-                                        Some(*case_val & mask)
-                                    } else {
-                                        None
-                                    };
-                                    norm == Some(val)
-                                })
-                                .map(|(_, tgt)| *tgt)
-                                .unwrap_or(*otherwise),
-                        )
-                    }
-                    _ => None,
-                },
+                }
                 _ => None,
             };
             if let Some(chosen) = chosen_target {
@@ -6441,4 +6520,154 @@ fn test_v0850_const_fold_ordering_width_safe_bounds() {
             assert!(rendered.starts_with("Assign(Local(0), Binary("));
         }
     }
+}
+
+#[test]
+fn test_v0870_const_fold_typed_switch_int_locals() {
+    use izel_typeck::type_system::PrimType;
+
+    // 1) Signed i64 local holding -1 must NOT fold as 32-bit; matches (-1i128 as u128), rejects u64::MAX and i64::MIN-1
+    for (ty, val, cases, expect_hit) in [
+        (
+            Type::Prim(PrimType::I64),
+            -1i128,
+            vec![
+                (u64::MAX as u128, false),
+                ((i64::MIN as i128 - 1) as u128, false),
+                ((-1i128) as u128, true),
+            ],
+            true,
+        ),
+        (
+            Type::Prim(PrimType::I64),
+            42i128,
+            vec![(42u128, true)],
+            true,
+        ),
+        (
+            Type::Prim(PrimType::I128),
+            -1i128,
+            vec![((-1i128) as u128, true)],
+            true,
+        ),
+        (
+            Type::Prim(PrimType::U32),
+            u32::MAX as i128,
+            vec![((u32::MAX as u128) + 1, false), (u32::MAX as u128, true)],
+            true,
+        ),
+        (
+            Type::Prim(PrimType::U128),
+            5i128,
+            vec![(99u128, true)],
+            false,
+        ),
+    ] {
+        let mut body = MirBody::new();
+        body.locals.push(LocalData {
+            name: "scrut".into(),
+            ty,
+        });
+        let b0 = body.blocks.add_node(BasicBlock {
+            instructions: vec![Instruction::Assign(
+                Local(0),
+                Rvalue::Use(Operand::Constant(Constant::Int(val))),
+            )],
+            terminator: None,
+        });
+        body.entry = b0;
+        let b_hit = body.blocks.add_node(BasicBlock {
+            instructions: vec![],
+            terminator: Some(Terminator::Return(None)),
+        });
+        let b_def = body.blocks.add_node(BasicBlock {
+            instructions: vec![],
+            terminator: Some(Terminator::Return(None)),
+        });
+        body.blocks
+            .add_edge(b0, b_hit, ControlFlow::Conditional(true));
+        body.blocks
+            .add_edge(b0, b_def, ControlFlow::Conditional(false));
+        let targets: Vec<(u128, BlockId)> = cases
+            .into_iter()
+            .map(|(k, is_hit)| (k, if is_hit { b_hit } else { b_def }))
+            .collect();
+        body.blocks[b0].terminator = Some(Terminator::SwitchInt(
+            Operand::Copy(Local(0)),
+            targets,
+            b_def,
+        ));
+        assert!(ConstFold::run_changed(&mut body));
+        let expected = if expect_hit { b_hit } else { b_def };
+        assert_eq!(
+            format!("{:?}", body.blocks[b0].terminator),
+            format!("{:?}", Some(Terminator::Goto(expected)))
+        );
+    }
+
+    // 2) Bool constant local + Ref exclusion + Str constant (no fold) + Phi/Call def count
+    let mut body = MirBody::new();
+    body.locals.push(LocalData {
+        name: "b".into(),
+        ty: Type::Prim(PrimType::Bool),
+    });
+    body.locals.push(LocalData {
+        name: "s".into(),
+        ty: Type::Prim(PrimType::Str),
+    });
+    body.locals.push(LocalData {
+        name: "r".into(),
+        ty: Type::Prim(PrimType::I32),
+    });
+    body.locals.push(LocalData {
+        name: "p".into(),
+        ty: Type::Prim(PrimType::I32),
+    });
+    let b0 = body.blocks.add_node(BasicBlock {
+        instructions: vec![
+            Instruction::Assign(
+                Local(0),
+                Rvalue::Use(Operand::Constant(Constant::Bool(true))),
+            ),
+            Instruction::Assign(
+                Local(1),
+                Rvalue::Use(Operand::Constant(Constant::Str("x".into()))),
+            ),
+            Instruction::Assign(Local(2), Rvalue::Ref(Local(3), false)),
+            Instruction::Phi(Local(3), vec![]),
+            Instruction::Call(Some(Local(3)), "f".into(), vec![]),
+        ],
+        terminator: None,
+    });
+    body.entry = b0;
+    let b_t = body.blocks.add_node(BasicBlock {
+        instructions: vec![],
+        terminator: Some(Terminator::Return(None)),
+    });
+    let b_f = body.blocks.add_node(BasicBlock {
+        instructions: vec![],
+        terminator: Some(Terminator::Return(None)),
+    });
+    body.blocks
+        .add_edge(b0, b_t, ControlFlow::Conditional(true));
+    body.blocks
+        .add_edge(b0, b_f, ControlFlow::Conditional(false));
+    body.blocks[b0].terminator = Some(Terminator::SwitchInt(
+        Operand::Move(Local(0)),
+        vec![(1, b_t)],
+        b_f,
+    ));
+    assert!(ConstFold::run_changed(&mut body));
+    assert_eq!(
+        format!("{:?}", body.blocks[b0].terminator),
+        format!("{:?}", Some(Terminator::Goto(b_t)))
+    );
+
+    // Str constant local does not fold
+    body.blocks[b0].terminator = Some(Terminator::SwitchInt(
+        Operand::Copy(Local(1)),
+        vec![(0, b_t)],
+        b_f,
+    ));
+    assert!(!ConstFold::run_changed(&mut body));
 }

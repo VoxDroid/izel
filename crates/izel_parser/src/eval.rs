@@ -105,6 +105,13 @@ pub fn eval_expr(expr: &Expr, context: &HashMap<String, ConstValue>) -> ConstVal
                             ConstValue::Unknown
                         }
                     }
+                    BinaryOp::Rem => {
+                        if r != 0.0 {
+                            ConstValue::Float(l % r)
+                        } else {
+                            ConstValue::Unknown
+                        }
+                    }
                     BinaryOp::Eq => ConstValue::Bool(l == r),
                     BinaryOp::Ne => ConstValue::Bool(l != r),
                     BinaryOp::Lt => ConstValue::Bool(l < r),
@@ -139,6 +146,10 @@ pub fn eval_expr(expr: &Expr, context: &HashMap<String, ConstValue>) -> ConstVal
                     }
                     BinaryOp::Eq => ConstValue::Bool(l == r),
                     BinaryOp::Ne => ConstValue::Bool(l != r),
+                    BinaryOp::Lt => ConstValue::Bool(l < r),
+                    BinaryOp::Gt => ConstValue::Bool(l > r),
+                    BinaryOp::Le => ConstValue::Bool(l <= r),
+                    BinaryOp::Ge => ConstValue::Bool(l >= r),
                     _ => ConstValue::Unknown,
                 },
                 (ConstValue::Nil, ConstValue::Nil) => match op {
@@ -420,6 +431,51 @@ mod tests {
         assert_eq!(
             eval_expr(&Expr::Binary(BinaryOp::Sub, b1, b2), &ctx),
             ConstValue::Unknown
+        );
+    }
+
+    #[test]
+    fn test_v0870_eval_float_rem_and_bytes_ordering() {
+        let ctx = std::collections::HashMap::new();
+        assert_eq!(
+            eval_expr(
+                &Expr::Binary(
+                    BinaryOp::Rem,
+                    Box::new(Expr::Literal(Literal::Float(5.5))),
+                    Box::new(Expr::Literal(Literal::Float(2.0))),
+                ),
+                &ctx
+            ),
+            ConstValue::Float(1.5)
+        );
+        assert_eq!(
+            eval_expr(
+                &Expr::Binary(
+                    BinaryOp::Rem,
+                    Box::new(Expr::Literal(Literal::Float(5.5))),
+                    Box::new(Expr::Literal(Literal::Float(0.0))),
+                ),
+                &ctx
+            ),
+            ConstValue::Unknown
+        );
+        let b1 = Box::new(Expr::Literal(Literal::ByteStr(vec![0x01, 0x02])));
+        let b2 = Box::new(Expr::Literal(Literal::ByteStr(vec![0x01, 0x03])));
+        assert_eq!(
+            eval_expr(&Expr::Binary(BinaryOp::Lt, b1.clone(), b2.clone()), &ctx),
+            ConstValue::Bool(true)
+        );
+        assert_eq!(
+            eval_expr(&Expr::Binary(BinaryOp::Gt, b1.clone(), b2.clone()), &ctx),
+            ConstValue::Bool(false)
+        );
+        assert_eq!(
+            eval_expr(&Expr::Binary(BinaryOp::Le, b1.clone(), b1.clone()), &ctx),
+            ConstValue::Bool(true)
+        );
+        assert_eq!(
+            eval_expr(&Expr::Binary(BinaryOp::Ge, b2, b1), &ctx),
+            ConstValue::Bool(true)
         );
     }
 }

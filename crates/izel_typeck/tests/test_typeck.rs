@@ -1208,3 +1208,61 @@ draw mod_other
     assert!(slice_methods.contains_key("local_slice_m"));
     assert!(!slice_methods.contains_key("drawn_slice_m"));
 }
+
+#[test]
+fn test_v0870_rlib_binary_op_validation() {
+    let mut tc = TypeChecker::new();
+    let _ = tc.infer_expr(&ast::Expr::Binary(
+        ast::BinaryOp::And,
+        Box::new(ast::Expr::Literal(ast::Literal::Int(1))),
+        Box::new(ast::Expr::Literal(ast::Literal::Int(2))),
+    ));
+    let _ = tc.infer_expr(&ast::Expr::Binary(
+        ast::BinaryOp::BitXor,
+        Box::new(ast::Expr::Literal(ast::Literal::Str("a".into()))),
+        Box::new(ast::Expr::Literal(ast::Literal::Str("b".into()))),
+    ));
+    let _ = tc.infer_expr(&ast::Expr::Binary(
+        ast::BinaryOp::BitAnd,
+        Box::new(ast::Expr::Literal(ast::Literal::Int(1))),
+        Box::new(ast::Expr::Literal(ast::Literal::Str("b".into()))),
+    ));
+    let _ = tc.infer_expr(&ast::Expr::Binary(
+        ast::BinaryOp::Pipeline,
+        Box::new(ast::Expr::Literal(ast::Literal::Int(1))),
+        Box::new(ast::Expr::Literal(ast::Literal::Int(2))),
+    ));
+    let _ = tc.infer_expr(&ast::Expr::Binary(
+        ast::BinaryOp::Sub,
+        Box::new(ast::Expr::Literal(ast::Literal::Str("a".into()))),
+        Box::new(ast::Expr::Literal(ast::Literal::Str("b".into()))),
+    ));
+    let _ = tc.infer_expr(&ast::Expr::Binary(
+        ast::BinaryOp::Add,
+        Box::new(ast::Expr::Literal(ast::Literal::Bool(true))),
+        Box::new(ast::Expr::Literal(ast::Literal::Bool(false))),
+    ));
+    assert!(tc.diagnostics.len() >= 6);
+
+    // Right operand invalid while left operand is valid (covers inner_rt invalid branch)
+    {
+        use izel_parser::ast::{BinaryOp, Expr, Literal};
+        let sp = izel_span::Span::dummy();
+        let before = tc.diagnostics.len();
+        let bad_rhs_add = Expr::Binary(
+            BinaryOp::Add,
+            Box::new(Expr::Literal(Literal::Int(1))),
+            Box::new(Expr::Literal(Literal::Bool(true))),
+        );
+        let _ = tc.infer_expr(&bad_rhs_add);
+        assert!(tc.diagnostics.len() > before);
+
+        // Non-primitive (Error) operands on bitwise op (covers non-Prim branch in BitAnd..Shr)
+        let non_prim_bit = Expr::Binary(
+            BinaryOp::BitAnd,
+            Box::new(Expr::Ident("missing_v0870_lhs".to_string(), sp)),
+            Box::new(Expr::Ident("missing_v0870_rhs".to_string(), sp)),
+        );
+        let _ = tc.infer_expr(&non_prim_bit);
+    }
+}

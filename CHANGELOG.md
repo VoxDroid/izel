@@ -4,6 +4,18 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
+## [0.87.0] - 2026-12-27
+
+### Fixed
+- **MIR Branch Lowering (`crates/izel_mir/src/lower.rs`)**: Lower `HirExpr::Branch` through an explicit sequential pattern-match and guard decision chain supporting literal and `Or` patterns, real guard fallthrough to the next arm, and non-`Error`/non-diverging result type inference.
+- **MIR Typed `SwitchInt` Folding (`crates/izel_mir/src/optim.rs`)**: Track single-definition constant locals in `ConstFold` so `SwitchInt` folding uses the discriminant local's declared integer width and signedness rather than inferring width solely from literal magnitude.
+- **Type Checker Binary Operator Validation (`crates/izel_typeck/src/lib.rs`)**: Enforce primitive operator compatibility in `resolve_binary_op` (rejecting non-numeric arithmetic such as `bool + bool` or `str - str`) and emit diagnostics on invalid logical (`&&`/`||`) and bitwise/shift (`&`/`|`/`^`/`<<`/`>>`) operands.
+- **LSP Dual & Bridge Traversal (`crates/izel_lsp/src/lib.rs`)**: Traverse `Item::Dual` in `collect_impl_locations_in_items` and both `Item::Dual` and `Item::Bridge` in `collect_declared_type_names_for_var`.
+- **Driver Exclusive Temp Object Guard (`crates/izel_driver/src/main.rs`)**: Replace predictable temp object paths with `TempObjGuard` using `create_new(true)` (`O_CREAT | O_EXCL`) and `Drop` cleanup so partial `.o` files are never leaked on early emission or link errors.
+- **WASM Playground Bytes Concatenation (`tools/playground/wasm/src/lib.rs`)**: Add `(Value::Bytes, Value::Bytes)` support to `BinaryOp::Add`.
+- **Const Evaluator Completeness (`crates/izel_parser/src/eval.rs`)**: Support float `%` (with zero-divisor guard) and lexicographical `<`/`>`/`<=`/`>=` comparisons on `ConstValue::Bytes`.
+- **Packaging Tests & Stage-3 Suite (`packaging/test_update_checksums.py`, `tools/bootstrap/stage3_suite.sh`)**: Anchor packaging test paths off `Path(__file__).resolve().parent` and propagate non-zero compile/run exit codes in the Stage-3 verification suite.
+
 ## [0.86.0] - 2026-12-27
 
 ### Fixed
