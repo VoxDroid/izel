@@ -801,3 +801,95 @@ fn test_v0870_rlib_branch_lowering_and_typed_switch_fold() {
     ));
     assert!(!ConstFold::run_changed(&mut b));
 }
+
+#[test]
+fn test_v0880_branch_pattern_match_never_and_or_variants() {
+    use izel_hir::{HirArm, HirBlock, HirExpr, HirForge, HirParam};
+    use izel_mir::lower::MirLowerer;
+    use izel_mir::Terminator;
+    use izel_parser::ast::{Literal, Pattern};
+    use izel_resolve::DefId;
+    use izel_span::Span;
+    use izel_typeck::type_system::{PrimType, Type};
+
+    let sp = Span::dummy();
+    let forge = HirForge {
+        def_id: DefId(1),
+        name: "pat_never_or".to_string(),
+        name_span: sp,
+        params: vec![HirParam {
+            name: "x".to_string(),
+            def_id: DefId(2),
+            ty: Type::Prim(PrimType::I32),
+            default_value: None,
+            is_variadic: false,
+            span: sp,
+        }],
+        ret_type: Type::Prim(PrimType::I32),
+        body: Some(HirBlock {
+            stmts: vec![],
+            expr: Some(Box::new(HirExpr::Branch {
+                target: Box::new(HirExpr::Ident(
+                    "x".to_string(),
+                    DefId(2),
+                    Type::Prim(PrimType::I32),
+                    sp,
+                )),
+                arms: vec![
+                    // Unsupported Tuple pattern -> PatternMatch::Never (Goto next_bb)
+                    HirArm {
+                        pattern: Pattern::Tuple(vec![]),
+                        bindings: vec![],
+                        guard: None,
+                        body: HirExpr::Literal(Literal::Int(10)),
+                    },
+                    // Empty Or pattern -> PatternMatch::Never
+                    HirArm {
+                        pattern: Pattern::Or(vec![]),
+                        bindings: vec![],
+                        guard: None,
+                        body: HirExpr::Literal(Literal::Int(15)),
+                    },
+                    // Or with Literal + unsupported Tuple -> PatternMatch::Cond (does not collapse!)
+                    HirArm {
+                        pattern: Pattern::Or(vec![
+                            Pattern::Literal(Literal::Int(1)),
+                            Pattern::Tuple(vec![]),
+                        ]),
+                        bindings: vec![],
+                        guard: None,
+                        body: HirExpr::Literal(Literal::Int(20)),
+                    },
+                    // Or with Literal + Wildcard -> PatternMatch::Always
+                    HirArm {
+                        pattern: Pattern::Or(vec![
+                            Pattern::Literal(Literal::Int(2)),
+                            Pattern::Wildcard,
+                        ]),
+                        bindings: vec![],
+                        guard: None,
+                        body: HirExpr::Literal(Literal::Int(30)),
+                    },
+                ],
+                ty: Type::Prim(PrimType::I32),
+            })),
+            span: sp,
+        }),
+        attributes: vec![],
+        requires: vec![],
+        ensures: vec![],
+        span: sp,
+    };
+
+    let body = MirLowerer::new().lower_forge(&forge);
+    let has_switch = body
+        .blocks
+        .node_weights()
+        .any(|bb| matches!(bb.terminator, Some(Terminator::SwitchInt(_, _, _))));
+    let has_goto = body
+        .blocks
+        .node_weights()
+        .any(|bb| matches!(bb.terminator, Some(Terminator::Goto(_))));
+    assert!(has_switch, "expected SwitchInt for satisfiable Or arm");
+    assert!(has_goto, "expected Goto for unsupported Never arm");
+}

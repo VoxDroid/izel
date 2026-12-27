@@ -3728,6 +3728,13 @@ impl Backend {
                         }
                     }
                 }
+                izel_parser::ast::Item::Static(st) if st.name == var_name => {
+                    if let Some(ty_name) = Self::ast_type_base_name(&st.ty) {
+                        if !Self::is_builtin_type_keyword(&ty_name) && !out.contains(&ty_name) {
+                            out.push(ty_name);
+                        }
+                    }
+                }
                 _ => {}
             }
         }
@@ -10116,5 +10123,52 @@ bridge "C" {
         let mut bridge_types = Vec::new();
         Backend::collect_declared_type_names_for_var(&module.items, "p", &mut bridge_types);
         assert!(bridge_types.contains(&"Packet".to_string()));
+    }
+
+    #[test]
+    fn test_v0880_static_item_declared_type_names() {
+        let source = r#"
+struct Config {
+    port: i32,
+}
+static GLOBAL_CFG: Config = Config { port: 8080 };
+static GLOBAL_COUNT: i32 = 42;
+"#;
+        let tokens = Backend::lex_tokens_with_source_id(source, izel_span::SourceId(0));
+        let cst = izel_parser::Parser::new(tokens, source.to_string()).parse_source_file();
+        let module = izel_ast_lower::Lowerer::new(source).lower_module(&cst);
+
+        let mut cfg_types = Vec::new();
+        Backend::collect_declared_type_names_for_var(&module.items, "GLOBAL_CFG", &mut cfg_types);
+        assert_eq!(cfg_types, vec!["Config".to_string()]);
+        // Duplicate call hits !out.contains(&ty_name) == false
+        Backend::collect_declared_type_names_for_var(&module.items, "GLOBAL_CFG", &mut cfg_types);
+        assert_eq!(cfg_types, vec!["Config".to_string()]);
+
+        // Static with non-named type (ast_type_base_name == None)
+        let synthetic_static = izel_parser::ast::Item::Static(izel_parser::ast::Static {
+            name: "ANON_STATIC".to_string(),
+            ty: izel_parser::ast::Type::Path(vec![], vec![]),
+            value: None,
+            is_mut: false,
+            visibility: izel_parser::ast::Visibility::Open,
+            attributes: vec![],
+            span: izel_span::Span::dummy(),
+        });
+        let mut anon_types = Vec::new();
+        Backend::collect_declared_type_names_for_var(
+            &[synthetic_static],
+            "ANON_STATIC",
+            &mut anon_types,
+        );
+        assert!(anon_types.is_empty());
+
+        let mut count_types = Vec::new();
+        Backend::collect_declared_type_names_for_var(
+            &module.items,
+            "GLOBAL_COUNT",
+            &mut count_types,
+        );
+        assert!(count_types.is_empty());
     }
 }

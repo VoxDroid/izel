@@ -981,7 +981,17 @@ impl Evaluator {
                     return Err("runtime error: remainder by zero".to_string())
                 }
                 (Value::Int(a), Value::Int(b)) => Value::Int(self.int_width.wrapping_rem(a, b)),
-                _ => return Err("cannot compute remainder of non-integer values".to_string()),
+                (Value::Float(_), Value::Float(b)) if b == 0.0 => {
+                    return Err("runtime error: remainder by zero".to_string())
+                }
+                (Value::Float(a), Value::Float(b)) => {
+                    let res = a % b;
+                    if !res.is_finite() {
+                        return Err("runtime error: non-finite float remainder".to_string());
+                    }
+                    Value::Float(res)
+                }
+                _ => return Err("cannot compute remainder of non-numeric values".to_string()),
             },
             BinaryOp::Eq => Value::Bool(lv == rv),
             BinaryOp::Ne => Value::Bool(lv != rv),
@@ -2990,4 +3000,43 @@ forge main() -> i32 {
     let raw = run_playground(code);
     assert!(raw.contains("\"ok\":true"), "unexpected failure: {raw}");
     assert!(raw.contains("4\\n1\\n4\\n"), "unexpected stdout: {raw}");
+}
+
+#[test]
+fn test_v0880_wasm_float_rem() {
+    let code = r#"
+forge main() -> i32 {
+    let r = 5.5 % 2.0
+    println(r)
+    give 0
+}
+"#;
+    let raw = run_playground(code);
+    assert!(raw.contains("\"ok\":true"), "unexpected failure: {raw}");
+    assert!(raw.contains("1.5\\n"), "unexpected stdout: {raw}");
+
+    let zero_code = r#"
+forge main() -> i32 {
+    let r = 5.5 % 0.0
+    println(r)
+    give 0
+}
+"#;
+    let zero_raw = run_playground(zero_code);
+    assert!(
+        zero_raw.contains("remainder by zero"),
+        "expected zero rem error: {zero_raw}"
+    );
+
+    let empty_mod = ast::Module { items: vec![] };
+    let mut interp = Evaluator::new(&empty_mod);
+    let non_finite = Expr::Binary(
+        BinaryOp::Rem,
+        Box::new(Expr::Literal(Literal::Float(f64::INFINITY))),
+        Box::new(Expr::Literal(Literal::Float(2.0))),
+    );
+    match interp.eval_expr(&non_finite) {
+        Err(err) => assert!(err.contains("non-finite float remainder"), "{err}"),
+        Ok(_) => panic!("expected non-finite float remainder error"),
+    }
 }

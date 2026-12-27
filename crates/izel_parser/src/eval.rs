@@ -107,7 +107,12 @@ pub fn eval_expr(expr: &Expr, context: &HashMap<String, ConstValue>) -> ConstVal
                     }
                     BinaryOp::Rem => {
                         if r != 0.0 {
-                            ConstValue::Float(l % r)
+                            let res = l % r;
+                            if res.is_finite() {
+                                ConstValue::Float(res)
+                            } else {
+                                ConstValue::Unknown
+                            }
                         } else {
                             ConstValue::Unknown
                         }
@@ -137,6 +142,10 @@ pub fn eval_expr(expr: &Expr, context: &HashMap<String, ConstValue>) -> ConstVal
                     BinaryOp::Add => ConstValue::String(format!("{}{}", l, r)),
                     BinaryOp::Eq => ConstValue::Bool(l == r),
                     BinaryOp::Ne => ConstValue::Bool(l != r),
+                    BinaryOp::Lt => ConstValue::Bool(l < r),
+                    BinaryOp::Gt => ConstValue::Bool(l > r),
+                    BinaryOp::Le => ConstValue::Bool(l <= r),
+                    BinaryOp::Ge => ConstValue::Bool(l >= r),
                     _ => ConstValue::Unknown,
                 },
                 (ConstValue::Bytes(mut l), ConstValue::Bytes(r)) => match op {
@@ -185,6 +194,7 @@ pub fn eval_expr(expr: &Expr, context: &HashMap<String, ConstValue>) -> ConstVal
 
 fn eval_block(block: &crate::ast::Block, context: &HashMap<String, ConstValue>) -> ConstValue {
     let mut scoped = context.clone();
+    let mut mutables: std::collections::HashSet<String> = std::collections::HashSet::new();
 
     for stmt in &block.stmts {
         match stmt {
@@ -198,8 +208,13 @@ fn eval_block(block: &crate::ast::Block, context: &HashMap<String, ConstValue>) 
                     return ConstValue::Unknown;
                 }
 
-                if let Pattern::Ident(name, _, _) = pat {
+                if let Pattern::Ident(name, is_mut, _) = pat {
                     scoped.insert(name.clone(), value);
+                    if *is_mut {
+                        mutables.insert(name.clone());
+                    } else {
+                        mutables.remove(name);
+                    }
                 } else {
                     return ConstValue::Unknown;
                 }
@@ -211,7 +226,7 @@ fn eval_block(block: &crate::ast::Block, context: &HashMap<String, ConstValue>) 
                 }
 
                 if let Expr::Ident(name, _) = target {
-                    if scoped.contains_key(name) {
+                    if scoped.contains_key(name) && mutables.contains(name) {
                         scoped.insert(name.clone(), value);
                     } else {
                         return ConstValue::Unknown;

@@ -55,7 +55,7 @@ class UpdateChecksumsTests(unittest.TestCase):
         )
         out_upper = uc.populate_homebrew(upper_src, SAMPLE_SUMS)
         self.assertEqual(out_upper, out1)
-        partial_src = '  url "https://github.com/VoxDroid/izel/releases/download/v0.87.0/izel-macos-aarch64.tar.gz"\n'
+        partial_src = '  url "https://github.com/VoxDroid/izel/releases/download/v0.88.0/izel-macos-aarch64.tar.gz"\n'
         with self.assertRaises(ValueError):
             uc.populate_homebrew(partial_src, SAMPLE_SUMS)
         with self.assertRaises(ValueError):
@@ -99,6 +99,36 @@ class UpdateChecksumsTests(unittest.TestCase):
             ]
             with mock.patch.object(sys, "argv", argv):
                 self.assertEqual(uc.main(), 0)
+            self.assertTrue((out_dir / "izel.rb").is_file())
+            self.assertTrue((out_dir / "VoxDroid.Izel.yaml").is_file())
+            self.assertTrue((out_dir / "izel.json").is_file())
+
+
+    def test_cli_default_packaging_dir_from_tmp_cwd(self) -> None:
+        import subprocess
+
+        with tempfile.TemporaryDirectory() as td:
+            sums_path = Path(td) / "SHA256SUMS.txt"
+            out_dir = Path(td) / "out"
+            sums_path.write_text(
+                "\n".join(f"{digest}  {name}" for name, digest in SAMPLE_SUMS.items()) + "\n",
+                encoding="utf-8",
+            )
+            res = subprocess.run(
+                [
+                    sys.executable,
+                    str(PACKAGING_DIR / "update_checksums.py"),
+                    "--sums",
+                    str(sums_path),
+                    "--out-dir",
+                    str(out_dir),
+                ],
+                cwd=td,
+                capture_output=True,
+                text=True,
+                check=False,
+            )
+            self.assertEqual(res.returncode, 0, msg=res.stderr)
             self.assertTrue((out_dir / "izel.rb").is_file())
             self.assertTrue((out_dir / "VoxDroid.Izel.yaml").is_file())
             self.assertTrue((out_dir / "izel.json").is_file())

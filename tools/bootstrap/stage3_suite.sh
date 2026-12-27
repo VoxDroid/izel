@@ -49,10 +49,12 @@ run_case() {
             exit "${c_status}"
         fi
     else
-        if ! "${compile_cmd[@]}" > "${WORK_DIR}/${id}_compile.log" 2>&1; then
-            echo "[FAIL] ${id} (${name}): compilation failed (see ${WORK_DIR}/${id}_compile.log)" >&2
+        local c_status=0
+        "${compile_cmd[@]}" > "${WORK_DIR}/${id}_compile.log" 2>&1 || c_status=$?
+        if [[ "${c_status}" -ne 0 ]]; then
+            echo "[FAIL] ${id} (${name}): compilation failed with exit ${c_status} (see ${WORK_DIR}/${id}_compile.log)" >&2
             tail -n 40 "${WORK_DIR}/${id}_compile.log" >&2 || true
-            exit 1
+            exit "${c_status}"
         fi
     fi
     local raw_out actual run_err="${WORK_DIR}/${id}_run.err"
@@ -70,10 +72,12 @@ run_case() {
             exit "${r_status}"
         fi
     else
-        if ! raw_out="$("${bin_file}" 2>"${run_err}")"; then
-            echo "[FAIL] ${id} (${name}): binary exited with non-zero status" >&2
+        local r_status=0
+        raw_out="$("${bin_file}" 2>"${run_err}")" || r_status=$?
+        if [[ "${r_status}" -ne 0 ]]; then
+            echo "[FAIL] ${id} (${name}): binary failed with exit ${r_status}" >&2
             tail -n 20 "${run_err}" >&2 || true
-            exit 1
+            exit "${r_status}"
         fi
     fi
     if [[ "${expected}" == *$'\n'* ]]; then
@@ -288,15 +292,19 @@ if command -v timeout >/dev/null 2>&1; then
         exit "${t10b_status}"
     fi
 else
-    if ! "${STAGE3_BIN}" "${ROOT_DIR}/compiler/izelc.iz" "${WORK_DIR}/stage4_a.ll" "${WORK_DIR}/izelc_stage4" > "${WORK_DIR}/t10_a.log" 2>&1; then
-        echo "[FAIL] t10 (Self-Compilation Bit-for-Bit Fixed Point): stage3 -> stage4 compilation failed (see ${WORK_DIR}/t10_a.log)" >&2
+    t10a_status=0
+    "${STAGE3_BIN}" "${ROOT_DIR}/compiler/izelc.iz" "${WORK_DIR}/stage4_a.ll" "${WORK_DIR}/izelc_stage4" > "${WORK_DIR}/t10_a.log" 2>&1 || t10a_status=$?
+    if [[ "${t10a_status}" -ne 0 ]]; then
+        echo "[FAIL] t10 (Self-Compilation Bit-for-Bit Fixed Point): stage3 -> stage4 failed with exit ${t10a_status} (see ${WORK_DIR}/t10_a.log)" >&2
         tail -n 40 "${WORK_DIR}/t10_a.log" >&2 || true
-        exit 1
+        exit "${t10a_status}"
     fi
-    if ! "${WORK_DIR}/izelc_stage4" "${ROOT_DIR}/compiler/izelc.iz" "${WORK_DIR}/stage5_b.ll" "${WORK_DIR}/izelc_stage5" > "${WORK_DIR}/t10_b.log" 2>&1; then
-        echo "[FAIL] t10 (Self-Compilation Bit-for-Bit Fixed Point): stage4 -> stage5 compilation failed (see ${WORK_DIR}/t10_b.log)" >&2
+    t10b_status=0
+    "${WORK_DIR}/izelc_stage4" "${ROOT_DIR}/compiler/izelc.iz" "${WORK_DIR}/stage5_b.ll" "${WORK_DIR}/izelc_stage5" > "${WORK_DIR}/t10_b.log" 2>&1 || t10b_status=$?
+    if [[ "${t10b_status}" -ne 0 ]]; then
+        echo "[FAIL] t10 (Self-Compilation Bit-for-Bit Fixed Point): stage4 -> stage5 failed with exit ${t10b_status} (see ${WORK_DIR}/t10_b.log)" >&2
         tail -n 40 "${WORK_DIR}/t10_b.log" >&2 || true
-        exit 1
+        exit "${t10b_status}"
     fi
 fi
 if ! cmp -s "${WORK_DIR}/stage4_a.ll" "${WORK_DIR}/stage5_b.ll"; then
