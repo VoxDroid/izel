@@ -150,7 +150,7 @@ This document monitors and tracks Izel's progression from the `v0.21.0` baseline
 
 ---
 
-### `v0.30.0` – `v0.87.0` — Continuous Adversarial Hardening & Literal 100.00% F/B/L/R Coverage (`Shipped` through `v0.85.0`; `v0.87.0` `In Release`)
+### `v0.30.0` – `v0.88.0` — Continuous Adversarial Hardening & Literal 100.00% F/B/L/R Coverage (`Shipped` through `v0.85.0`; `v0.88.0` `In Release`)
 - [x] **Literal 100.00% Nightly F/B/L/R Coverage**: Sustained zero missed functions, branches, lines, and regions across all workspace crates alongside 5/5 CI jobs (`lint-and-test`, `coverage`, `publish-coverage-badge`, `branch-coverage`, `self-host-stage3`) and 6/6 cross-platform release builds.
 - [x] **Compiler & Runtime Hardening (`v0.30.0`–`v0.79.0`)**: Closed concrete soundness, codegen, borrowck, optimizer, resolver, incremental cache, package manager, stdlib, formatter, linter, doc generator, LSP, grammar, playground, bootstrap, and installer bugs across milestone releases (PRs #104–#182).
 - [x] **`v0.78.0` Release Remediation**: Failed-state memoization & fast-path budget fix in `izel_pm`, qualified builtin-shadowing & full `Impl` path fix in `izel_lint`, `PathExpr` parent weave lowering in `izel_ast_lower`, `Some(sym)` canonical `draw_target_paths` & leaf-alias isolation in resolver/typeck, `SwitchInt` width/duplicate guard & negative `ConstFold` in codegen/MIR, CRLF char/byte & unmatched `}` interpolated-string guards in `izel_lexer`, `http_send_response` status preservation, playground `spawn`/symlink/CSRF/taskkill hardening, and stricter `release.yml` artifact & roadmap control-byte checks.
