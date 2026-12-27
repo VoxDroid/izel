@@ -740,7 +740,17 @@ impl Evaluator {
                                 items.len()
                             )
                         }),
-                    _ => Err("indexing is only supported on Vec values".to_string()),
+                    Value::Bytes(bytes) => usize::try_from(raw_idx)
+                        .ok()
+                        .and_then(|idx| bytes.get(idx))
+                        .map(|&b| ControlFlow::Value(Value::Int(b as i128)))
+                        .ok_or_else(|| {
+                            format!(
+                                "index {raw_idx} out of bounds for bytes of length {}",
+                                bytes.len()
+                            )
+                        }),
+                    _ => Err("indexing is only supported on Vec or bytes values".to_string()),
                 }
             }
             Expr::Call(callee, args) => self.eval_call(callee, args),
@@ -1121,10 +1131,11 @@ impl Evaluator {
                     .ok_or_else(|| "len requires 1 argument".to_string())?;
                 let n = match first {
                     Value::Str(s) => s.len() as i128,
+                    Value::Bytes(b) => b.len() as i128,
                     Value::Vec(v) => v.len() as i128,
                     _ => {
                         return Err(format!(
-                            "len expects str or Vec, got {}",
+                            "len expects str, bytes, or Vec, got {}",
                             first.display_text()
                         ))
                     }
@@ -1138,20 +1149,21 @@ impl Evaluator {
                 if eval_args.len() < 2 {
                     return Err("byte_at requires 2 arguments".to_string());
                 }
-                let s = match &eval_args[0] {
-                    Value::Str(s) => s,
+                let raw_bytes: &[u8] = match &eval_args[0] {
+                    Value::Str(s) => s.as_bytes(),
+                    Value::Bytes(b) => b.as_slice(),
                     other => {
                         return Err(format!(
-                            "byte_at expects str as first argument, got {}",
+                            "byte_at expects str or bytes as first argument, got {}",
                             other.display_text()
                         ))
                     }
                 };
                 let idx = eval_args[1].as_int()?;
-                let b = if idx < 0 || idx >= s.len() as i128 {
+                let b = if idx < 0 || idx >= raw_bytes.len() as i128 {
                     -1i128
                 } else {
-                    s.as_bytes()[idx as usize] as i128
+                    raw_bytes[idx as usize] as i128
                 };
                 return Ok(ControlFlow::Value(Value::Int(b)));
             }
@@ -1813,6 +1825,7 @@ fn compare_values(a: &Value, b: &Value) -> Result<i32, String> {
             .map(|ord| ord as i32)
             .ok_or_else(|| "cannot compare NaN values".to_string()),
         (Value::Str(x), Value::Str(y)) => Ok(x.cmp(y) as i32),
+        (Value::Bytes(x), Value::Bytes(y)) => Ok(x.cmp(y) as i32),
         _ => Err(format!(
             "cannot compare {} and {}",
             a.display_text(),
@@ -2908,4 +2921,51 @@ fn test_v0850_wasm_bytestr_preserves_raw_bytes() {
         val.display_text(),
         "b\"\\x80\\xffA\\\\\\\"\\n\\r\\t\""
     );
+}
+
+#[cfg(test)]
+#[test]
+fn test_v0860_wasm_bytes_len_byte_at_cmp_index() {
+    let src = r#"
+forge main() -> int {
+    let b = b"\x80\xffA"
+    let n = len(b)
+    let first = byte_at(b, 0)
+    let oob = byte_at(b, 9)
+    let lt = b"\x01" < b"\x02"
+    let gt = b"\x80" > b"\x7f"
+    println(n)
+    println(first)
+    println(oob)
+    println(lt)
+    println(gt)
+    give 0
+}
+"#;
+    let out = run_playground(src);
+    assert!(out.contains("\"ok\":true"), "{out}");
+    assert!(out.contains("\"runtime_ok\":true"), "{out}");
+    assert!(
+        out.contains("\"stdout\":\"3\\n128\\n-1\\ntrue\\ntrue\\n\""),
+        "{out}"
+    );
+
+    let empty_mod = Module { items: vec![] };
+    let mut interp = Evaluator::new(&empty_mod);
+    let idx_ok = Expr::Index(
+        Box::new(Expr::Literal(Literal::ByteStr(vec![0x80, 0xff]))),
+        Box::new(Expr::Literal(Literal::Int(1))),
+    );
+    match interp.eval_expr(&idx_ok) {
+        Ok(ControlFlow::Value(v)) => assert_eq!(v, Value::Int(255)),
+        _ => panic!("expected Value(Int(255))"),
+    }
+    let idx_oob = Expr::Index(
+        Box::new(Expr::Literal(Literal::ByteStr(vec![0x80]))),
+        Box::new(Expr::Literal(Literal::Int(2))),
+    );
+    match interp.eval_expr(&idx_oob) {
+        Err(err) => assert!(err.contains("out of bounds for bytes of length 1"), "{err}"),
+        Ok(_) => panic!("expected out-of-bounds error"),
+    }
 }

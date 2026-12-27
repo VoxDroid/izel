@@ -2545,3 +2545,112 @@ forge main() -> int {
         "expected both human-mode borrow diagnostics, got: {stderr}"
     );
 }
+
+#[test]
+fn test_v0860_link_preserves_existing_dot_o_and_url_ipv4_overflow_guard() {
+    let dir = std::env::temp_dir().join(format!("izel_v0860_obj_{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+
+    let src = dir.join("app.iz");
+    let out_bin = dir.join("app");
+    let user_obj = dir.join("app.o");
+    let sentinel = b"USER_PREEXISTING_OBJECT_FILE_SENTINEL";
+    std::fs::write(&user_obj, sentinel).unwrap();
+    std::fs::write(
+        &src,
+        "forge main() -> int {
+    give 0
+}
+",
+    )
+    .unwrap();
+
+    let run1 = std::process::Command::new(env!("CARGO_BIN_EXE_izelc"))
+        .args([src.to_str().unwrap(), "-o", out_bin.to_str().unwrap()])
+        .output()
+        .unwrap();
+    assert!(
+        run1.status.success(),
+        "izelc -o failed: {}",
+        String::from_utf8_lossy(&run1.stderr)
+    );
+    assert_eq!(std::fs::read(&user_obj).unwrap(), sentinel);
+
+    let exec_res = std::process::Command::new(&out_bin).output().unwrap();
+    assert!(exec_res.status.success(), "compiled binary failed");
+
+    let run2 = std::process::Command::new(env!("CARGO_BIN_EXE_izelc"))
+        .args([
+            src.to_str().unwrap(),
+            "--emit",
+            "bin",
+            "-o",
+            out_bin.to_str().unwrap(),
+        ])
+        .output()
+        .unwrap();
+    assert!(
+        run2.status.success(),
+        "izelc --emit bin failed: {}",
+        String::from_utf8_lossy(&run2.stderr)
+    );
+    assert_eq!(std::fs::read(&user_obj).unwrap(), sentinel);
+
+    let url_src = dir.join("url_overflow.iz");
+    std::fs::write(
+        &url_src,
+        r#"draw std/url
+forge main() -> int {
+    given url_is_valid_ipv4_span("999999999999999.0.0.1", 0, 21) {
+        give 1
+    }
+    give 0
+}
+"#,
+    )
+    .unwrap();
+    let workspace_root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .parent()
+        .unwrap()
+        .parent()
+        .unwrap();
+    let run_url = std::process::Command::new(env!("CARGO_BIN_EXE_izelc"))
+        .current_dir(workspace_root)
+        .args(["--run", url_src.to_str().unwrap()])
+        .output()
+        .unwrap();
+    assert!(
+        run_url.status.success(),
+        "izelc --run url_overflow failed: {}",
+        String::from_utf8_lossy(&run_url.stderr)
+    );
+
+    let bad_bin = std::process::Command::new(env!("CARGO_BIN_EXE_izelc"))
+        .args([
+            src.to_str().unwrap(),
+            "--emit",
+            "bin",
+            "--target",
+            "nonexistent-arch-unknown-none",
+            "-o",
+            out_bin.to_str().unwrap(),
+        ])
+        .output()
+        .unwrap();
+    assert!(!bad_bin.status.success());
+
+    let bad_default = std::process::Command::new(env!("CARGO_BIN_EXE_izelc"))
+        .args([
+            src.to_str().unwrap(),
+            "--target",
+            "nonexistent-arch-unknown-none",
+            "-o",
+            out_bin.to_str().unwrap(),
+        ])
+        .output()
+        .unwrap();
+    assert!(!bad_default.status.success());
+
+    let _ = std::fs::remove_dir_all(&dir);
+}

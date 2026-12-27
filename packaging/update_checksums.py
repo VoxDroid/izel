@@ -25,10 +25,17 @@ def parse_sha256sums(path: Path) -> dict[str, str]:
     return sums
 
 
+HOMEBREW_EXPECTED_ASSETS = frozenset({
+    "izel-macos-aarch64.tar.gz",
+    "izel-linux-x86_64.tar.gz",
+    "izel-linux-aarch64.tar.gz",
+})
+
+
 def populate_homebrew(src: str, sums: dict[str, str]) -> str:
     out_lines: list[str] = []
     lines = src.splitlines()
-    matched = 0
+    matched_assets: set[str] = set()
     i = 0
     while i < len(lines):
         line = lines[i]
@@ -38,13 +45,14 @@ def populate_homebrew(src: str, sums: dict[str, str]) -> str:
             indent, asset = m.group(1), m.group(2)
             if asset not in sums:
                 raise KeyError(f"Missing SHA-256 for Homebrew asset {asset}")
-            if i + 1 < len(lines) and re.match(r'^\s*sha256\s+"[0-9a-f]{64}"\s*$', lines[i + 1]):
+            if i + 1 < len(lines) and re.match(r'^\s*sha256\s+"[0-9A-Fa-f]{64}"\s*$', lines[i + 1]):
                 i += 1
             out_lines.append(f'{indent}sha256 "{sums[asset]}"')
-            matched += 1
+            matched_assets.add(asset)
         i += 1
-    if matched == 0:
-        raise ValueError("No Homebrew url entries matched in formula template")
+    missing = sorted(HOMEBREW_EXPECTED_ASSETS - matched_assets)
+    if missing:
+        raise ValueError(f"Homebrew formula missing expected url entries: {missing}")
     return "\n".join(out_lines) + "\n"
 
 

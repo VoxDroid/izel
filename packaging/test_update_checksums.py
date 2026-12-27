@@ -47,6 +47,15 @@ class UpdateChecksumsTests(unittest.TestCase):
             self.assertIn(f'sha256 "{SAMPLE_SUMS[key]}"', out1)
         out2 = uc.populate_homebrew(out1, SAMPLE_SUMS)
         self.assertEqual(out1, out2)
+        upper_src = out1.replace(
+            f'sha256 "{SAMPLE_SUMS["izel-macos-aarch64.tar.gz"]}"',
+            f'sha256 "{"A" * 64}"',
+        )
+        out_upper = uc.populate_homebrew(upper_src, SAMPLE_SUMS)
+        self.assertEqual(out_upper, out1)
+        partial_src = '  url "https://github.com/VoxDroid/izel/releases/download/v0.86.0/izel-macos-aarch64.tar.gz"\n'
+        with self.assertRaises(ValueError):
+            uc.populate_homebrew(partial_src, SAMPLE_SUMS)
         with self.assertRaises(ValueError):
             uc.populate_homebrew("class Izel < Formula\nend\n", SAMPLE_SUMS)
         with self.assertRaises(KeyError):

@@ -132,6 +132,15 @@ pub fn eval_expr(expr: &Expr, context: &HashMap<String, ConstValue>) -> ConstVal
                     BinaryOp::Ne => ConstValue::Bool(l != r),
                     _ => ConstValue::Unknown,
                 },
+                (ConstValue::Bytes(mut l), ConstValue::Bytes(r)) => match op {
+                    BinaryOp::Add => {
+                        l.extend_from_slice(&r);
+                        ConstValue::Bytes(l)
+                    }
+                    BinaryOp::Eq => ConstValue::Bool(l == r),
+                    BinaryOp::Ne => ConstValue::Bool(l != r),
+                    _ => ConstValue::Unknown,
+                },
                 (ConstValue::Nil, ConstValue::Nil) => match op {
                     BinaryOp::Eq => ConstValue::Bool(true),
                     BinaryOp::Ne => ConstValue::Bool(false),
@@ -388,6 +397,29 @@ mod tests {
         assert_eq!(
             eval_expr(&expr, &ctx),
             ConstValue::Bytes(vec![0x80, 0xff, b'A'])
+        );
+    }
+
+    #[test]
+    fn test_v0860_eval_bytes_binary_ops() {
+        let ctx = std::collections::HashMap::new();
+        let b1 = Box::new(Expr::Literal(Literal::ByteStr(vec![0x80, 0x01])));
+        let b2 = Box::new(Expr::Literal(Literal::ByteStr(vec![0xff])));
+        assert_eq!(
+            eval_expr(&Expr::Binary(BinaryOp::Add, b1.clone(), b2.clone()), &ctx),
+            ConstValue::Bytes(vec![0x80, 0x01, 0xff])
+        );
+        assert_eq!(
+            eval_expr(&Expr::Binary(BinaryOp::Eq, b1.clone(), b1.clone()), &ctx),
+            ConstValue::Bool(true)
+        );
+        assert_eq!(
+            eval_expr(&Expr::Binary(BinaryOp::Ne, b1.clone(), b2.clone()), &ctx),
+            ConstValue::Bool(true)
+        );
+        assert_eq!(
+            eval_expr(&Expr::Binary(BinaryOp::Sub, b1, b2), &ctx),
+            ConstValue::Unknown
         );
     }
 }

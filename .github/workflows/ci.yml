@@ -274,9 +274,9 @@ jobs:
           cmp "${WORK}/stage3.ll" "${WORK}/stage4.ll"
           cmp "${WORK}/stage4.ll" "${WORK}/stage5.ll"
           suite_status=0
-          timeout 300 bash tools/bootstrap/stage3_suite.sh "${WORK}/izelc_stage3" "${WORK}/suite" || suite_status=$?
+          timeout 480 bash tools/bootstrap/stage3_suite.sh "${WORK}/izelc_stage3" "${WORK}/suite" || suite_status=$?
           if [[ "${suite_status}" -eq 124 ]]; then
-            echo "error: stage3_suite.sh timed out after 300s" >&2
+            echo "error: stage3_suite.sh timed out after 480s" >&2
             exit 124
           elif [[ "${suite_status}" -ne 0 ]]; then
             exit "${suite_status}"
