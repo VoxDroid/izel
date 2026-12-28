@@ -407,7 +407,7 @@ forge use_ptr(p: *~Boxed) -> i64 {
 
 #[test]
 fn test_v0910_apply_selected_call_generic_arg_mismatch_rlib() {
-    let src_pair = "forge pair<T>(a: T, b: T) -> T { give a }\nforge use_pair() -> i32 { hold v = given true { 1 } else { \"hi\" }; give pair(1, \"hi\") }\n";
+    let src_pair = "forge take_ptr(p: ptr) {}\nforge pair<T>(a: T, b: T) -> T { give a }\nforge use_pair(b: *u8) -> i32 { take_ptr(b); given true { 1 }; given true { 1 } else { 2 }; let _g = given true { 1 }; let _gv = given true {}; hold v = given true { 1 } else { \"hi\" }; give pair(1, \"hi\") }\n";
     let mut lx = izel_lexer::Lexer::new(src_pair, izel_span::SourceId(0));
     let mut toks = Vec::new();
     loop {

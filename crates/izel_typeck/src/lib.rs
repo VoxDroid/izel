@@ -1893,7 +1893,14 @@ impl TypeChecker {
             }
         }
         if let Some(expr) = &block.expr {
-            let ty = self.infer_expr(expr);
+            let discard = expected
+                .map(|et| self.prune(et) == Type::Prim(PrimType::Void))
+                .unwrap_or(true);
+            let ty = if discard {
+                self.check_discarded_expr(expr)
+            } else {
+                self.infer_expr(expr)
+            };
             if self.prune(&ty) == Type::Prim(PrimType::Never) {
                 returns = true;
             }
@@ -2034,9 +2041,46 @@ impl TypeChecker {
         Type::Error
     }
 
+    fn check_given_cond(&mut self, cond: &ast::Expr) {
+        let ct = self.infer_expr(cond);
+        let pruned_ct = self.prune(&ct);
+        if !self.unify(&ct, &Type::Prim(PrimType::Bool)) {
+            self.diagnostics.push(
+                izel_diagnostics::Diagnostic::error()
+                    .with_message(format!(
+                        "Condition of 'given' must be bool, found {:?}",
+                        pruned_ct
+                    ))
+                    .with_code("E302"),
+            );
+        }
+    }
+
+    fn check_discarded_expr(&mut self, expr: &ast::Expr) -> Type {
+        match expr {
+            ast::Expr::Given {
+                cond,
+                then_block,
+                else_expr,
+            } => {
+                self.check_given_cond(cond);
+                self.check_block(then_block);
+                if let Some(else_e) = else_expr {
+                    self.check_discarded_expr(else_e);
+                }
+                Type::Prim(PrimType::Void)
+            }
+            ast::Expr::Block(block) => {
+                self.check_block(block);
+                Type::Prim(PrimType::Void)
+            }
+            _ => self.infer_expr(expr),
+        }
+    }
+
     fn check_stmt(&mut self, stmt: &ast::Stmt) -> Type {
         match stmt {
-            ast::Stmt::Expr(e) => self.infer_expr(e),
+            ast::Stmt::Expr(e) => self.check_discarded_expr(e),
             ast::Stmt::Let {
                 pat,
                 ty,
@@ -2342,7 +2386,7 @@ impl TypeChecker {
                     && if *m1 {
                         self.unify_invariant(p1, p2)
                     } else {
-                        self.unify(p1, p2)
+                        is_void_ptr || self.unify(p1, p2)
                     }
             }
             (Type::Witness(w1), Type::Witness(w2)) => self.unify(w1, w2),
@@ -2995,18 +3039,7 @@ impl TypeChecker {
                 then_block,
                 else_expr,
             } => {
-                let ct = self.infer_expr(cond);
-                let pruned_ct = self.prune(&ct);
-                if !self.unify(&ct, &Type::Prim(PrimType::Bool)) {
-                    self.diagnostics.push(
-                        izel_diagnostics::Diagnostic::error()
-                            .with_message(format!(
-                                "Condition of 'given' must be bool, found {:?}",
-                                pruned_ct
-                            ))
-                            .with_code("E302"),
-                    );
-                }
+                self.check_given_cond(cond);
                 let res_ty = self.new_var();
                 self.check_block_with_expected(then_block, Some(&res_ty));
                 if let Some(else_e) = else_expr {
@@ -12146,7 +12179,7 @@ forge main() -> i32 {
 
 #[test]
 fn test_v0910_apply_selected_call_generic_arg_mismatch() {
-    let src_pair = "forge pair<T>(a: T, b: T) -> T { give a }\nforge use_pair() -> i32 { hold v = given true { 1 } else { \"hi\" }; give pair(1, \"hi\") }\n";
+    let src_pair = "forge take_ptr(p: ptr) {}\nforge pair<T>(a: T, b: T) -> T { give a }\nforge use_pair(b: *u8) -> i32 { take_ptr(b); given true { 1 }; given true { 1 } else { 2 }; let _g = given true { 1 }; let _gv = given true {}; hold v = given true { 1 } else { \"hi\" }; give pair(1, \"hi\") }\n";
     let mut lx = izel_lexer::Lexer::new(src_pair, izel_span::SourceId(0));
     let mut toks = Vec::new();
     loop {
