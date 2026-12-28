@@ -854,6 +854,15 @@ fn test_v0880_branch_pattern_match_never_and_or_variants() {
                     HirArm {
                         pattern: Pattern::Or(vec![
                             Pattern::Literal(Literal::Int(1)),
+                            Pattern::Literal(Literal::Int(3)),
+                        ]),
+                        bindings: vec![],
+                        guard: None,
+                        body: HirExpr::Literal(Literal::Int(15)),
+                    },
+                    HirArm {
+                        pattern: Pattern::Or(vec![
+                            Pattern::Literal(Literal::Int(1)),
                             Pattern::Tuple(vec![]),
                         ]),
                         bindings: vec![],

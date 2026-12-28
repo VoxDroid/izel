@@ -486,6 +486,7 @@ impl ConstFold {
                 (Constant::Bool(x), Constant::Bool(y)) => x == y,
                 (Constant::Str(x), Constant::Str(y)) => x == y,
                 (Constant::Bytes(x), Constant::Bytes(y)) => x == y,
+                (Constant::Nil, Constant::Nil) => true,
                 _ => false,
             }
         };
@@ -1069,7 +1070,7 @@ fn operand_to_key(op: &Operand) -> Option<OperandKey> {
         Operand::Constant(Constant::Bool(b)) => Some(OperandKey::Bool(*b)),
         Operand::Constant(Constant::Str(s)) => Some(OperandKey::Str(s.clone())),
         Operand::Constant(Constant::Bytes(b)) => Some(OperandKey::Bytes(b.clone())),
-        Operand::Constant(Constant::Float(_)) => None,
+        Operand::Constant(Constant::Float(_) | Constant::Nil) => None,
     }
 }
 
@@ -6670,4 +6671,34 @@ fn test_v0870_const_fold_typed_switch_int_locals() {
         b_f,
     ));
     assert!(!ConstFold::run_changed(&mut body));
+}
+
+#[test]
+fn test_v0890_const_prop_phi_nil_constants() {
+    use izel_typeck::type_system::PrimType;
+    let mut body = MirBody::new();
+    for name in ["a", "b", "c"] {
+        body.locals.push(LocalData {
+            name: name.into(),
+            ty: Type::Prim(PrimType::Void),
+        });
+    }
+    let b0 = body.blocks.add_node(BasicBlock {
+        instructions: vec![
+            Instruction::Assign(Local(0), Rvalue::Use(Operand::Constant(Constant::Nil))),
+            Instruction::Assign(Local(1), Rvalue::Use(Operand::Constant(Constant::Nil))),
+        ],
+        terminator: None,
+    });
+    body.entry = b0;
+    let b1 = body.blocks.add_node(BasicBlock {
+        instructions: vec![Instruction::Phi(
+            Local(2),
+            vec![(b0, Local(0)), (b0, Local(1))],
+        )],
+        terminator: Some(Terminator::Return(Some(Operand::Copy(Local(2))))),
+    });
+    body.blocks[b0].terminator = Some(Terminator::Goto(b1));
+    body.blocks.add_edge(b0, b1, ControlFlow::Unconditional);
+    assert!(ConstFold::run_changed(&mut body));
 }

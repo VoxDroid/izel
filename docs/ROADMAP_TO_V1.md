@@ -1,10 +1,10 @@
-# Izel Roadmap to `v0.88.0` & `v1.0.0`
+# Izel Roadmap to `v0.89.0` & `v1.0.0`
 
-**Current Milestone:** `v0.88.0` (Typeck Pipeline & Mixed-Width Shifts, MIR PatternMatch Safety, Atomic PM REPL Tempfiles, LSP Static Lookup, Const-Eval Mutability/String Ordering, WASM Float Rem & Stage-3/Packaging Hardening)
+**Current Milestone:** `v0.89.0` (Typeck Pipeline Effects & Shift Literal Width, MIR Constant::Nil & Pattern::Or Safety, WASM Pipeline & v0.89.0 Rebuild, PM Tempfile Retry, Float Const-Eval Guards, LSP Weave Traversal & Driver Stdout Alignment)
 **Last Updated:** 2026-12-27
 **Repository:** [VoxDroid/izel](https://github.com/VoxDroid/izel)
 
-This document monitors and tracks Izel's progression from the `v0.21.0` baseline through `v0.88.0` and into `v1.0.0-rc1`, recording live verification metrics, shipped capabilities, and remaining acceptance criteria for each milestone.
+This document monitors and tracks Izel's progression from the `v0.21.0` baseline through `v0.89.0` and into `v1.0.0-rc1`, recording live verification metrics, shipped capabilities, and remaining acceptance criteria for each milestone.
 
 ---
 
@@ -79,7 +79,8 @@ This document monitors and tracks Izel's progression from the `v0.21.0` baseline
 | **`v0.85.0`** | Width-Safe MIR Ordering Fold, Lossless ByteStr Eval/WASM/DocGen, Nested Pointer Method Lookup, HTTP Short-Write Status, Lazy Borrow SourceMap, Bootstrap/CI Timeout Diagnostics & Packaging Checksum Unit Tests | **Shipped** | 10-track audit remediation · 100.00% nightly F/B/L/R · 5/5 CI + 6/6 release jobs |
 | **`v0.86.0`** | WASM Bytes Ops, SwitchInt Negative-Case Fold, Unique Temp Obj Paths, Unified Const-Eval, Bridge Lint, IPv4 Overflow Guard & Packaging/CI Hardening | **Shipped** | 10-track audit remediation · 100.00% nightly F/B/L/R · 5/5 CI + 6/6 release jobs · PR #190 |
 | **`v0.87.0`** | MIR Branch Lowering & Typed-Local SwitchInt Fold, Typeck Binary Ops, LSP Dual/Bridge, Atomic TempObjGuard, WASM Bytes Concat, Float Rem & Stage-3 Exit Codes | **Shipped** | 10-track audit remediation · 100.00% nightly F/B/L/R · 5/5 CI + 6/6 release jobs · PR #191 |
-| **`v0.88.0`** | Typeck Pipeline & Mixed-Width Shifts, MIR PatternMatch Safety, Atomic PM REPL Tempfiles, LSP Static Lookup, Const-Eval Mutability/String Ordering, WASM Float Rem & Stage-3/Packaging Hardening | **In Release** | 10-track audit remediation · 100.00% nightly F/B/L/R · 5/5 CI + 6/6 release jobs |
+| **`v0.88.0`** | Typeck Pipeline & Mixed-Width Shifts, MIR PatternMatch Safety, Atomic PM REPL Tempfiles, LSP Static Lookup, Const-Eval Mutability/String Ordering, WASM Float Rem & Stage-3/Packaging Hardening | **Shipped** | 10-track audit remediation · 100.00% nightly F/B/L/R · 5/5 CI + 6/6 release jobs · PR #192/#193 |
+| **`v0.89.0`** | Typeck Pipeline Effects & Shift Literal Width, MIR Constant::Nil & Pattern::Or Safety, WASM Pipeline & v0.89.0 Rebuild, PM Tempfile Retry, Float Const-Eval Guards, LSP Weave Traversal & Driver Stdout Alignment | **In Release** | 10-track audit remediation · 100.00% nightly F/B/L/R · WASM v0.89.0 rebuild · 5/5 CI + 6/6 release jobs |
 
 ---
 
@@ -150,7 +151,7 @@ This document monitors and tracks Izel's progression from the `v0.21.0` baseline
 
 ---
 
-### `v0.30.0` – `v0.88.0` — Continuous Adversarial Hardening & Literal 100.00% F/B/L/R Coverage (`Shipped` through `v0.85.0`; `v0.88.0` `In Release`)
+### `v0.30.0` – `v0.89.0` — Continuous Adversarial Hardening & Literal 100.00% F/B/L/R Coverage (`Shipped` through `v0.88.0`; `v0.89.0` `In Release`)
 - [x] **Literal 100.00% Nightly F/B/L/R Coverage**: Sustained zero missed functions, branches, lines, and regions across all workspace crates alongside 5/5 CI jobs (`lint-and-test`, `coverage`, `publish-coverage-badge`, `branch-coverage`, `self-host-stage3`) and 6/6 cross-platform release builds.
 - [x] **Compiler & Runtime Hardening (`v0.30.0`–`v0.79.0`)**: Closed concrete soundness, codegen, borrowck, optimizer, resolver, incremental cache, package manager, stdlib, formatter, linter, doc generator, LSP, grammar, playground, bootstrap, and installer bugs across milestone releases (PRs #104–#182).
 - [x] **`v0.78.0` Release Remediation**: Failed-state memoization & fast-path budget fix in `izel_pm`, qualified builtin-shadowing & full `Impl` path fix in `izel_lint`, `PathExpr` parent weave lowering in `izel_ast_lower`, `Some(sym)` canonical `draw_target_paths` & leaf-alias isolation in resolver/typeck, `SwitchInt` width/duplicate guard & negative `ConstFold` in codegen/MIR, CRLF char/byte & unmatched `}` interpolated-string guards in `izel_lexer`, `http_send_response` status preservation, playground `spawn`/symlink/CSRF/taskkill hardening, and stricter `release.yml` artifact & roadmap control-byte checks.
@@ -165,3 +166,4 @@ This document monitors and tracks Izel's progression from the `v0.21.0` baseline
 - [x] **`v0.86.0` Release Remediation**: Restored `len()`/`byte_at()`/ordering/indexing on `Value::Bytes` in WASM playground, fixed `SwitchInt` unsigned-encoded negative `i32` case folding in `izel_mir`, switched `izel_driver` linking to unique temp object paths, unified `izel_typeck::eval` with `izel_parser::eval` plus `ConstValue::Bytes` binary ops, added `ast::Item::Bridge` traversal in `izel_lint`, guarded `url_is_valid_ipv4_span` against octet overflow in `std/url.iz`, hardened `packaging/update_checksums.py` and `docs/ci_workflow_notes.md`, and separated exit-124 timeout reporting in `stage3_suite.sh` with a `480s` CI suite timeout.
 - [x] **`v0.87.0` Release Remediation**: Replaced `HirExpr::Branch` index stub with sequential arm/guard dispatch and added typed-local `ConstFold` `SwitchInt` folding in `izel_mir`, enforced primitive/logical/bitwise operator checks in `izel_typeck`, added `Item::Dual`/`Bridge` traversal in `izel_lsp`, replaced `unique_temp_obj_path()` with atomic `O_CREAT|O_EXCL` `TempObjGuard` in `izel_driver`, added `Value::Bytes` concatenation in WASM playground, added `Float` `%` and `Bytes` ordering in `izel_parser::eval`, preserved exact non-zero exit codes in `stage3_suite.sh` `timeout` paths, and anchored `packaging/test_update_checksums.py` off `__file__`.
 - [x] **`v0.88.0` Release Remediation**: Checked callable `BinaryOp::Pipeline` signatures, non-primitive bitwise operands, and mixed-width integer shifts in `izel_typeck`; stopped unsupported MIR patterns from silently matching unconditionally in `izel_mir`; switched `izel_pm` REPL temp files to atomic `O_CREAT|O_EXCL` with `Drop` cleanup; added `Item::Static` traversal in `izel_lsp`; added `String` ordering, non-finite float `Rem` guards, and `is_mut` enforcement in `izel_parser::eval`; added `Value::Float` `%` in WASM playground; propagated exact exit codes in `stage3_suite.sh` fallback paths; anchored `packaging/update_checksums.py` default `--packaging-dir` off `__file__`; and restored `v0.86.0`/`v0.87.0` history in `docs/ROADMAP_TO_V1.md`.
+- [x] **`v0.89.0` Release Remediation**: Accumulated callee effects on `BinaryOp::Pipeline` and preserved LHS literal width on shifts in `izel_typeck`; added `Constant::Nil` and conservative `Pattern::Or` handling in `izel_mir`/`izel_codegen`; implemented WASM `BinaryOp::Pipeline`, float `Div` guards, and rebuilt `tools/playground/pkg/` to `v0.89.0`; guarded `ReplTempGuard` before `write_all` with `AlreadyExists` retries in `izel_pm`; guarded all float const-eval arithmetic with `is_finite()` in `izel_parser`; added `Item::Weave` method traversal in `izel_lsp`; unified incremental stdout formatting in `izel_driver`; and updated roadmap/CI docs.

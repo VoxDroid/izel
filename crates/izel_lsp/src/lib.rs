@@ -3682,6 +3682,29 @@ impl Backend {
         }
     }
 
+    fn collect_declared_type_names_for_forge(
+        f: &izel_parser::ast::Forge,
+        var_name: &str,
+        out: &mut Vec<String>,
+    ) {
+        for param in &f.params {
+            if param.name == var_name {
+                if let Some(ty_name) = Self::ast_type_base_name(&param.ty) {
+                    if !Self::is_builtin_type_keyword(&ty_name) && !out.contains(&ty_name) {
+                        out.push(ty_name);
+                    }
+                }
+            }
+        }
+        if f.name == var_name {
+            if let Some(ty_name) = Self::ast_type_base_name(&f.ret_type) {
+                if !Self::is_builtin_type_keyword(&ty_name) && !out.contains(&ty_name) {
+                    out.push(ty_name);
+                }
+            }
+        }
+    }
+
     fn collect_declared_type_names_for_var(
         items: &[izel_parser::ast::Item],
         var_name: &str,
@@ -3690,23 +3713,11 @@ impl Backend {
         for item in items {
             match item {
                 izel_parser::ast::Item::Forge(f) => {
-                    for param in &f.params {
-                        if param.name == var_name {
-                            if let Some(ty_name) = Self::ast_type_base_name(&param.ty) {
-                                if !Self::is_builtin_type_keyword(&ty_name)
-                                    && !out.contains(&ty_name)
-                                {
-                                    out.push(ty_name);
-                                }
-                            }
-                        }
-                    }
-                    if f.name == var_name {
-                        if let Some(ty_name) = Self::ast_type_base_name(&f.ret_type) {
-                            if !Self::is_builtin_type_keyword(&ty_name) && !out.contains(&ty_name) {
-                                out.push(ty_name);
-                            }
-                        }
+                    Self::collect_declared_type_names_for_forge(f, var_name, out);
+                }
+                izel_parser::ast::Item::Weave(weave) => {
+                    for method in &weave.methods {
+                        Self::collect_declared_type_names_for_forge(method, var_name, out);
                     }
                 }
                 izel_parser::ast::Item::Impl(imp) => {
@@ -10123,6 +10134,32 @@ bridge "C" {
         let mut bridge_types = Vec::new();
         Backend::collect_declared_type_names_for_var(&module.items, "p", &mut bridge_types);
         assert!(bridge_types.contains(&"Packet".to_string()));
+    }
+
+    #[test]
+    fn test_v0890_weave_method_declared_type_names() {
+        let source = r#"
+shape Config {
+    port: i32,
+}
+shape Output {
+    code: i32,
+}
+weave Builder {
+    forge create(cfg: Config) -> Output;
+}
+"#;
+        let tokens = Backend::lex_tokens_with_source_id(source, izel_span::SourceId(0));
+        let cst = izel_parser::Parser::new(tokens, source.to_string()).parse_source_file();
+        let module = izel_ast_lower::Lowerer::new(source).lower_module(&cst);
+
+        let mut param_types = Vec::new();
+        Backend::collect_declared_type_names_for_var(&module.items, "cfg", &mut param_types);
+        assert_eq!(param_types, vec!["Config".to_string()]);
+
+        let mut ret_types = Vec::new();
+        Backend::collect_declared_type_names_for_var(&module.items, "create", &mut ret_types);
+        assert_eq!(ret_types, vec!["Output".to_string()]);
     }
 
     #[test]

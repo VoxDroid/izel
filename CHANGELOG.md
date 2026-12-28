@@ -4,6 +4,18 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
+## [0.89.0] - 2026-12-27
+
+### Fixed
+- **Typechecker (`izel_typeck`)**: Accumulate callee effects (with effect boundaries) on `BinaryOp::Pipeline` (`Type::Function` and `Type::Var` via fresh effect var) and skip RHS-to-LHS integer literal coercion on `Shl`/`Shr` so `1 << shift_u8` preserves `I32` width.
+- **MIR & Codegen (`izel_mir`, `izel_codegen`)**: Introduce distinct `Constant::Nil` so `Literal::Nil` no longer collides with `Constant::Bool(false)`, and treat `Pattern::Or` containing any unsupported subpattern (without an `Always` wildcard) conservatively as `PatternMatch::Never`.
+- **WASM Playground (`tools/playground/wasm`, `tools/playground/pkg`)**: Implement real `BinaryOp::Pipeline` invocation (`x |> f` and `x |> f(args...)`), add zero and non-finite float guards to `BinaryOp::Div`, and rebuild `tools/playground/pkg/` to `v0.89.0`.
+- **Package Manager (`izel_pm`)**: Instantiate `ReplTempGuard` immediately after atomic `create_new(true)` before `write_all` (eliminating write-failure temp leaks) and add a bounded `AlreadyExists` retry loop.
+- **Const Evaluator (`izel_parser`)**: Guard float `Add`, `Sub`, `Mul`, `Div`, and `Rem` with `is_finite()`, returning `ConstValue::Unknown` on `Inf`/`NaN`.
+- **LSP (`izel_lsp`)**: Traverse `Item::Weave` methods in `collect_declared_type_names_for_var`.
+- **Driver (`izel_driver`)**: Route incremental cache-hit `--emit mir`/`--emit llvm` stdout through `emit_output` for identical banner formatting.
+- **Docs (`docs/ROADMAP_TO_V1.md`, `docs/ci_workflow_notes.md`)**: Align detailed roadmap heading (`Shipped` through `v0.88.0`; `v0.89.0` `In Release`) and list the 3 checksummed packaging manifests in `publish-release` notes.
+
 ## [0.88.0] - 2026-12-27
 
 ### Fixed
