@@ -1387,3 +1387,39 @@ fn test_v0540_emit_lint_json_quiet_output_and_clean_file() {
     assert!(std::fs::read_to_string(&out_file).unwrap().is_empty());
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn test_v0900_incremental_mir_stdout_cache_hit_banner() {
+    let dir = std::env::temp_dir().join(format!("izel_v0900_mir_cache_{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let src = dir.join("mir_cache.iz");
+    let cache_dir = dir.join("cache");
+    std::fs::write(&src, "forge main() -> int { give 42 }\n").unwrap();
+
+    let first = std::process::Command::new(env!("CARGO_BIN_EXE_izelc"))
+        .arg(&src)
+        .arg("--emit")
+        .arg("mir")
+        .arg("--incremental")
+        .arg("--cache-dir")
+        .arg(&cache_dir)
+        .output()
+        .expect("first izelc --emit mir run");
+    assert!(first.status.success());
+
+    let second = std::process::Command::new(env!("CARGO_BIN_EXE_izelc"))
+        .arg(&src)
+        .arg("--emit")
+        .arg("mir")
+        .arg("--incremental")
+        .arg("--cache-dir")
+        .arg(&cache_dir)
+        .output()
+        .expect("second izelc --emit mir run");
+    assert!(second.status.success());
+    let stdout = String::from_utf8_lossy(&second.stdout);
+    assert!(stdout.contains("--- MIR ---"));
+    assert!(stdout.contains("Incremental cache hit"));
+    let _ = std::fs::remove_dir_all(&dir);
+}

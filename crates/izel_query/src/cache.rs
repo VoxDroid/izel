@@ -236,6 +236,44 @@ pub struct IncrementalCache {
     root: PathBuf,
 }
 
+fn open_unique_temp_in(
+    root: &Path,
+    fingerprint: &str,
+    pid: u32,
+    nonce: u128,
+    suffix: &str,
+    next_seq: &mut dyn FnMut() -> u64,
+    max_attempts: usize,
+) -> Result<(PathBuf, fs::File), (PathBuf, std::io::Error)> {
+    let mut last_path = root.to_path_buf();
+    for _ in 0..max_attempts {
+        let seq = next_seq();
+        let tmp_path = root.join(format!(
+            ".{}.{}.{}.{}.{}.tmp",
+            fingerprint, pid, nonce, seq, suffix
+        ));
+        match OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(&tmp_path)
+        {
+            Ok(f) => return Ok((tmp_path, f)),
+            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {
+                last_path = tmp_path;
+                continue;
+            }
+            Err(e) => return Err((tmp_path, e)),
+        }
+    }
+    Err((
+        last_path,
+        std::io::Error::new(
+            std::io::ErrorKind::AlreadyExists,
+            "exhausted temp cache file candidates",
+        ),
+    ))
+}
+
 impl IncrementalCache {
     pub fn new(root: PathBuf) -> Self {
         Self { root }
@@ -276,17 +314,20 @@ impl IncrementalCache {
             .map(|d| d.as_nanos())
             .unwrap_or(0);
         let pid = std::process::id();
-        let seq = TMP_COUNTER.fetch_add(1, Ordering::Relaxed);
-        let tmp_path = self.root.join(format!(
-            ".{}.{}.{}.{}.{}.tmp",
-            fingerprint, pid, nonce, seq, suffix
-        ));
+        let (tmp_path, mut f) = open_unique_temp_in(
+            &self.root,
+            fingerprint,
+            pid,
+            nonce,
+            suffix,
+            &mut || TMP_COUNTER.fetch_add(1, Ordering::Relaxed),
+            64,
+        )
+        .map_err(|(path, e)| {
+            format!("failed to write temp cache file {}: {}", path.display(), e)
+        })?;
 
         let write_res = (|| -> std::io::Result<()> {
-            let mut f = OpenOptions::new()
-                .write(true)
-                .create_new(true)
-                .open(&tmp_path)?;
             write_all_checked(&mut f, bytes)?;
             sync_all_checked(&f)?;
             Ok(())
@@ -992,5 +1033,52 @@ sha256={}
         std::fs::write(&meta_path, huge).unwrap();
         assert!(cache.lookup(&fp).is_none());
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn test_v0900_open_unique_temp_in_retry_exhaustion_and_io_err() {
+        use super::open_unique_temp_in;
+        let dir = std::env::temp_dir().join(format!("izel_v0900_cache_tmp_{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        let occupied = dir.join(".fp.42.99.0.art.tmp");
+        fs::write(&occupied, b"x").unwrap();
+        let mut seq = 0u64;
+        let (path, _f) = open_unique_temp_in(
+            &dir,
+            "fp",
+            42,
+            99,
+            "art",
+            &mut || {
+                let s = seq;
+                seq += 1;
+                s
+            },
+            4,
+        )
+        .unwrap();
+        assert_eq!(path, dir.join(".fp.42.99.1.art.tmp"));
+        let mut seq2 = 0u64;
+        let (_p, err) = open_unique_temp_in(
+            &dir,
+            "fp",
+            42,
+            99,
+            "art",
+            &mut || {
+                let s = seq2;
+                seq2 += 1;
+                s
+            },
+            2,
+        )
+        .unwrap_err();
+        assert_eq!(err.kind(), std::io::ErrorKind::AlreadyExists);
+        let missing = dir.join("missing_sub");
+        let (_p2, err2) =
+            open_unique_temp_in(&missing, "fp", 42, 99, "art", &mut || 0, 1).unwrap_err();
+        assert_ne!(err2.kind(), std::io::ErrorKind::AlreadyExists);
+        let _ = fs::remove_dir_all(&dir);
     }
 }

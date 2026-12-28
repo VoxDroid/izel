@@ -2376,6 +2376,41 @@ impl<'ctx, 'a> MirCodegen<'ctx, 'a> {
         match rvalue {
             Rvalue::Use(op) => Ok(self.gen_operand(op, body)),
             Rvalue::Binary(op, lhs, rhs) => {
+                if matches!(op, BinOp::Eq | BinOp::Ne)
+                    && (matches!(lhs, Operand::Constant(Constant::Nil))
+                        || matches!(rhs, Operand::Constant(Constant::Nil)))
+                {
+                    let other = if matches!(lhs, Operand::Constant(Constant::Nil)) {
+                        rhs
+                    } else {
+                        lhs
+                    };
+                    let nil_match = match other {
+                        Operand::Constant(Constant::Nil) => Some(true),
+                        Operand::Constant(_) => Some(false),
+                        Operand::Copy(loc) | Operand::Move(loc) => {
+                            body.locals.get(loc.0).and_then(|d| match d.ty {
+                                izel_typeck::type_system::Type::Prim(
+                                    izel_typeck::type_system::PrimType::Void,
+                                ) => Some(true),
+                                izel_typeck::type_system::Type::Prim(_) => Some(false),
+                                _ => None,
+                            })
+                        }
+                    };
+                    if let Some(is_eq) = nil_match {
+                        let result = if matches!(op, BinOp::Eq) {
+                            is_eq
+                        } else {
+                            !is_eq
+                        };
+                        return Ok(self
+                            .context
+                            .bool_type()
+                            .const_int(result as u64, false)
+                            .into());
+                    }
+                }
                 let l = self.gen_operand(lhs, body);
                 let r = self.gen_operand(rhs, body);
                 let (lhs_unsigned, rhs_unsigned) = match op {
@@ -16768,5 +16803,144 @@ mod tests {
         let _nil_val = mir_cg.gen_operand(&Operand::Constant(Constant::Nil), &body);
         let ir = cg.module.print_to_string().to_string();
         assert!(ir.contains(r#"c"\80\FF\00""#), "IR:\n{ir}");
+    }
+
+    #[test]
+    fn test_v0900_codegen_nil_comparisons_do_not_conflate_zero() {
+        let context = Context::create();
+        let cg = Codegen::new(&context, "nil_cmp_test", "");
+        let mut body = izel_mir::MirBody::new();
+        let locals_spec = [
+            ("i", Type::Prim(PrimType::I32)),
+            ("f", Type::Prim(PrimType::F64)),
+            ("o", Type::Optional(Box::new(Type::Prim(PrimType::I32)))),
+            ("b1", Type::Prim(PrimType::Bool)),
+            ("b2", Type::Prim(PrimType::Bool)),
+            ("b3", Type::Prim(PrimType::Bool)),
+            ("b4", Type::Prim(PrimType::Bool)),
+            ("b5", Type::Prim(PrimType::Bool)),
+            ("b6", Type::Prim(PrimType::Bool)),
+        ];
+        for (name, ty) in locals_spec {
+            body.locals.push(izel_mir::LocalData {
+                name: name.into(),
+                ty,
+            });
+        }
+        let l_i32 = izel_mir::Local(0);
+        let l_f64 = izel_mir::Local(1);
+        let l_opt = izel_mir::Local(2);
+        let b1 = izel_mir::Local(3);
+        let b2 = izel_mir::Local(4);
+        let b3 = izel_mir::Local(5);
+        let b4 = izel_mir::Local(6);
+        let b5 = izel_mir::Local(7);
+        let b6 = izel_mir::Local(8);
+        let entry = body.blocks.add_node(izel_mir::BasicBlock {
+            instructions: vec![
+                izel_mir::Instruction::Assign(
+                    l_i32,
+                    izel_mir::Rvalue::Use(izel_mir::Operand::Constant(izel_mir::Constant::Int(0))),
+                ),
+                izel_mir::Instruction::Assign(
+                    l_f64,
+                    izel_mir::Rvalue::Use(izel_mir::Operand::Constant(izel_mir::Constant::Float(
+                        0.0,
+                    ))),
+                ),
+                izel_mir::Instruction::Assign(
+                    l_opt,
+                    izel_mir::Rvalue::Use(izel_mir::Operand::Constant(izel_mir::Constant::Nil)),
+                ),
+                izel_mir::Instruction::Assign(
+                    b1,
+                    izel_mir::Rvalue::Binary(
+                        izel_mir::BinOp::Eq,
+                        izel_mir::Operand::Constant(izel_mir::Constant::Nil),
+                        izel_mir::Operand::Constant(izel_mir::Constant::Nil),
+                    ),
+                ),
+                izel_mir::Instruction::Assign(
+                    b2,
+                    izel_mir::Rvalue::Binary(
+                        izel_mir::BinOp::Eq,
+                        izel_mir::Operand::Constant(izel_mir::Constant::Int(0)),
+                        izel_mir::Operand::Constant(izel_mir::Constant::Nil),
+                    ),
+                ),
+                izel_mir::Instruction::Assign(
+                    b3,
+                    izel_mir::Rvalue::Binary(
+                        izel_mir::BinOp::Eq,
+                        izel_mir::Operand::Copy(l_i32),
+                        izel_mir::Operand::Constant(izel_mir::Constant::Nil),
+                    ),
+                ),
+                izel_mir::Instruction::Assign(
+                    b4,
+                    izel_mir::Rvalue::Binary(
+                        izel_mir::BinOp::Ne,
+                        izel_mir::Operand::Copy(l_f64),
+                        izel_mir::Operand::Constant(izel_mir::Constant::Nil),
+                    ),
+                ),
+                izel_mir::Instruction::Assign(
+                    b5,
+                    izel_mir::Rvalue::Binary(
+                        izel_mir::BinOp::Eq,
+                        izel_mir::Operand::Copy(l_opt),
+                        izel_mir::Operand::Constant(izel_mir::Constant::Nil),
+                    ),
+                ),
+                izel_mir::Instruction::Assign(
+                    b6,
+                    izel_mir::Rvalue::Binary(
+                        izel_mir::BinOp::Eq,
+                        izel_mir::Operand::Constant(izel_mir::Constant::Nil),
+                        izel_mir::Operand::Copy(l_opt),
+                    ),
+                ),
+            ],
+            terminator: Some(izel_mir::Terminator::Return(Some(izel_mir::Operand::Copy(
+                b4,
+            )))),
+        });
+        body.entry = entry;
+        let test_fn =
+            cg.module
+                .add_function("f_nil_cmp", context.bool_type().fn_type(&[], false), None);
+        let mut mcg = MirCodegen::new(&context, &cg.module, &cg.builder);
+        mcg.gen_mir_body(test_fn, &body)
+            .expect("codegen nil comparisons");
+        // Also exercise Void local vs Constant::Nil directly via gen_rvalue.
+        let mut void_body = izel_mir::MirBody::new();
+        void_body.locals.push(izel_mir::LocalData {
+            name: "v".into(),
+            ty: Type::Prim(PrimType::Void),
+        });
+        let rv_void = mcg
+            .gen_rvalue(
+                &izel_mir::Rvalue::Binary(
+                    izel_mir::BinOp::Ne,
+                    izel_mir::Operand::Constant(izel_mir::Constant::Nil),
+                    izel_mir::Operand::Copy(izel_mir::Local(0)),
+                ),
+                &void_body,
+            )
+            .expect("void local != nil");
+        assert!(rv_void.is_int_value());
+        let ir = cg.module.print_to_string().to_string();
+        assert!(
+            ir.contains("store i1 true, ptr %b4"),
+            "f64(0.0) != nil must fold to true: {ir}"
+        );
+        assert!(
+            ir.contains("store i1 false, ptr %b3"),
+            "i32(0) == nil must fold to false: {ir}"
+        );
+        assert!(
+            ir.contains("store i1 true, ptr %b1"),
+            "nil == nil must fold to true: {ir}"
+        );
     }
 }

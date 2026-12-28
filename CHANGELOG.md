@@ -4,6 +4,16 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
+## [0.90.0] - 2026-12-28
+
+### Fixed
+- **MIR & Codegen (`izel_mir`, `izel_codegen`)**: Guard `Constant::Nil` equality/inequality against primitive types so `nil` never conflates with `0` or `0.0`, support `OperandKey::Nil` in GVN/CSE, make `Pattern::Literal(Literal::Nil)` type-aware, and keep `Pattern::Or` matching supported siblings while truncating dead instructions on `PatternMatch::Always`.
+- **Type Checker (`izel_typeck`)**: Validate `BinaryOp::Pipeline` arity before accumulating callee effects and apply callee effect boundaries to `Type::Var` pipeline targets.
+- **Package Manager & REPL (`izel_pm`)**: Fall back across `discover_izelc_candidates()` on `NotFound` in `eval_izel_source_with_izelc` and stop `check_advisory_db_raw` from dropping legacy pipe-delimited advisory lines containing `=`.
+- **Linter & LSP (`izel_lint`, `izel_lsp`)**: Traverse `Item::Bridge` in `OverSpecifiedEffectLint` and `collect_impl_locations_in_items`.
+- **WASM Playground (`tools/playground/wasm` & `pkg/`)**: Guard float `Add`/`Sub`/`Mul` with `is_finite()`, promote `i64` argument width in `eval_pipeline`, and rebuild `tools/playground/pkg/` for `v0.90.0`.
+- **Const-Eval, Driver & Cache (`izel_parser`, `izel_driver`, `izel_query`)**: Guard `UnaryOp::Neg` on non-finite floats, propagate `emit_output` errors and align cache-hit banner casing (`MIR`/`LLVM IR`), bound `TempObjGuard::create_in` retries, and add bounded `AlreadyExists` retries in `IncrementalCache::write_atomic`.
+
 ## [0.89.0] - 2026-12-27
 
 ### Fixed

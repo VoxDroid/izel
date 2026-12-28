@@ -407,6 +407,19 @@ impl MirLowerer {
                 PatternMatch::Always
             }
             izel_parser::ast::Pattern::Literal(lit) => {
+                if matches!(lit, izel_parser::ast::Literal::Nil) {
+                    if let Some(local_data) = self.body.locals.get(target_local.0) {
+                        match local_data.ty {
+                            Type::Prim(izel_typeck::type_system::PrimType::Void) => {
+                                return PatternMatch::Always;
+                            }
+                            Type::Prim(_) => {
+                                return PatternMatch::Never;
+                            }
+                            _ => {}
+                        }
+                    }
+                }
                 let constant = match lit {
                     izel_parser::ast::Literal::Int(v) => Constant::Int(*v),
                     izel_parser::ast::Literal::Float(v) => Constant::Float(*v),
@@ -432,14 +445,17 @@ impl MirLowerer {
                 PatternMatch::Cond(Operand::Copy(cond))
             }
             izel_parser::ast::Pattern::Or(pats) => {
+                let saved_len = self.body.blocks[self.current_block].instructions.len();
                 let mut acc: Option<Operand> = None;
-                let mut has_never = false;
                 for sub in pats {
                     match self.emit_pattern_match(sub, target_local) {
-                        PatternMatch::Always => return PatternMatch::Always,
-                        PatternMatch::Never => {
-                            has_never = true;
+                        PatternMatch::Always => {
+                            self.body.blocks[self.current_block]
+                                .instructions
+                                .truncate(saved_len);
+                            return PatternMatch::Always;
                         }
+                        PatternMatch::Never => {}
                         PatternMatch::Cond(sub_cond) => {
                             acc = Some(match acc {
                                 None => sub_cond,
@@ -460,11 +476,7 @@ impl MirLowerer {
                         }
                     }
                 }
-                if has_never {
-                    PatternMatch::Never
-                } else {
-                    acc.map_or(PatternMatch::Never, PatternMatch::Cond)
-                }
+                acc.map_or(PatternMatch::Never, PatternMatch::Cond)
             }
             _ => PatternMatch::Never,
         }
@@ -3458,6 +3470,64 @@ mod tests {
         assert_eq!(
             MirLowerer::new().operand_type(&Operand::Constant(Constant::Nil)),
             Type::Prim(PrimType::Void)
+        );
+    }
+
+    #[test]
+    fn test_v0900_nil_pattern_type_awareness_and_or_truncation() {
+        use izel_parser::ast::{Literal, Pattern};
+        use izel_typeck::type_system::{PrimType, Type};
+        // Void local with Literal::Nil -> Always; I32 local with Literal::Nil -> Never; Optional local -> Cond
+        let mut lowerer_void = MirLowerer::new();
+        let l_void = lowerer_void.new_local("v".into(), Type::Prim(PrimType::Void));
+        assert!(matches!(
+            lowerer_void.emit_pattern_match(&Pattern::Literal(Literal::Nil), l_void),
+            PatternMatch::Always
+        ));
+        let l_i32 = lowerer_void.new_local("n".into(), Type::Prim(PrimType::I32));
+        assert!(matches!(
+            lowerer_void.emit_pattern_match(&Pattern::Literal(Literal::Nil), l_i32),
+            PatternMatch::Never
+        ));
+        let l_opt = lowerer_void.new_local(
+            "o".into(),
+            Type::Optional(Box::new(Type::Prim(PrimType::I32))),
+        );
+        assert!(matches!(
+            lowerer_void.emit_pattern_match(&Pattern::Literal(Literal::Nil), l_opt),
+            PatternMatch::Cond(_)
+        ));
+        assert!(matches!(
+            lowerer_void.emit_pattern_match(&Pattern::Literal(Literal::Nil), Local(999)),
+            PatternMatch::Cond(_)
+        ));
+        // Or(Literal(1), Tuple([])) -> Cond (does not drop supported sibling)
+        assert!(matches!(
+            lowerer_void.emit_pattern_match(
+                &Pattern::Or(vec![
+                    Pattern::Literal(Literal::Int(1)),
+                    Pattern::Tuple(vec![]),
+                ]),
+                l_i32
+            ),
+            PatternMatch::Cond(_)
+        ));
+        // Or(Literal(1), Wildcard) -> Always and truncates dead pat_eq instruction
+        let before = lowerer_void.body.blocks[lowerer_void.current_block]
+            .instructions
+            .len();
+        assert!(matches!(
+            lowerer_void.emit_pattern_match(
+                &Pattern::Or(vec![Pattern::Literal(Literal::Int(1)), Pattern::Wildcard]),
+                l_i32
+            ),
+            PatternMatch::Always
+        ));
+        assert_eq!(
+            lowerer_void.body.blocks[lowerer_void.current_block]
+                .instructions
+                .len(),
+            before
         );
     }
 }

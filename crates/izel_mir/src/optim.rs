@@ -1060,6 +1060,7 @@ enum OperandKey {
     Bool(bool),
     Str(String),
     Bytes(Vec<u8>),
+    Nil,
 }
 
 fn operand_to_key(op: &Operand) -> Option<OperandKey> {
@@ -1070,7 +1071,8 @@ fn operand_to_key(op: &Operand) -> Option<OperandKey> {
         Operand::Constant(Constant::Bool(b)) => Some(OperandKey::Bool(*b)),
         Operand::Constant(Constant::Str(s)) => Some(OperandKey::Str(s.clone())),
         Operand::Constant(Constant::Bytes(b)) => Some(OperandKey::Bytes(b.clone())),
-        Operand::Constant(Constant::Float(_) | Constant::Nil) => None,
+        Operand::Constant(Constant::Nil) => Some(OperandKey::Nil),
+        Operand::Constant(Constant::Float(_)) => None,
     }
 }
 
@@ -6671,6 +6673,14 @@ fn test_v0870_const_fold_typed_switch_int_locals() {
         b_f,
     ));
     assert!(!ConstFold::run_changed(&mut body));
+}
+
+#[test]
+fn test_v0900_operand_to_key_nil() {
+    assert_eq!(
+        operand_to_key(&Operand::Constant(Constant::Nil)),
+        Some(OperandKey::Nil)
+    );
 }
 
 #[test]

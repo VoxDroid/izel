@@ -164,8 +164,16 @@ impl TempObjGuard {
         dir: &std::path::Path,
         counter: &std::sync::atomic::AtomicU64,
     ) -> std::io::Result<Self> {
+        Self::create_in_with_limit(dir, counter, 64)
+    }
+
+    fn create_in_with_limit(
+        dir: &std::path::Path,
+        counter: &std::sync::atomic::AtomicU64,
+        max_attempts: usize,
+    ) -> std::io::Result<Self> {
         let pid = std::process::id();
-        loop {
+        for _ in 0..max_attempts {
             let seq = counter.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
             let path = dir.join(format!("izel_tmp_{}_{}.o", pid, seq));
             match std::fs::OpenOptions::new()
@@ -178,6 +186,10 @@ impl TempObjGuard {
                 Err(e) => return Err(e),
             }
         }
+        Err(std::io::Error::new(
+            std::io::ErrorKind::AlreadyExists,
+            "exhausted temp object file candidates",
+        ))
     }
 
     fn path(&self) -> &std::path::Path {
@@ -510,7 +522,8 @@ fn main() -> Result<()> {
                     );
                 } else {
                     let text = String::from_utf8_lossy(&cached_bytes);
-                    let _ = emit_output(&session, &text, Some(label));
+                    let banner = if label == "mir" { "MIR" } else { "LLVM IR" };
+                    let _ = emit_output(&session, &text, Some(banner));
                     println!("Incremental cache hit ({}): stdout", &fp[..12]);
                 }
                 return Ok(());
@@ -1687,6 +1700,21 @@ mod v0870_temp_obj_tests {
         let missing = dir.join("nonexistent_subdir");
         assert!(TempObjGuard::create_in(&missing, &counter).is_err());
 
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn test_v0900_temp_obj_guard_exhaustion() {
+        let dir = std::env::temp_dir().join(format!("izel_v0900_drv_tmp_{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let pid = std::process::id();
+        std::fs::write(dir.join(format!("izel_tmp_{}_0.o", pid)), b"x").unwrap();
+        let counter = std::sync::atomic::AtomicU64::new(0);
+        let err = TempObjGuard::create_in_with_limit(&dir, &counter, 1)
+            .err()
+            .expect("exhaustion");
+        assert_eq!(err.kind(), std::io::ErrorKind::AlreadyExists);
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

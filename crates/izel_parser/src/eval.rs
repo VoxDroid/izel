@@ -182,7 +182,7 @@ pub fn eval_expr(expr: &Expr, context: &HashMap<String, ConstValue>) -> ConstVal
                     _ => ConstValue::Unknown,
                 },
                 ConstValue::Float(f) => match op {
-                    UnaryOp::Neg => ConstValue::Float(-f),
+                    UnaryOp::Neg if f.is_finite() => ConstValue::Float(-f),
                     _ => ConstValue::Unknown,
                 },
                 ConstValue::Bool(b) => match op {

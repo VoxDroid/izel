@@ -3677,6 +3677,15 @@ impl Backend {
                         out,
                     );
                 }
+                izel_parser::ast::Item::Bridge(bridge) => {
+                    Self::collect_impl_locations_in_items(
+                        uri,
+                        source,
+                        &bridge.items,
+                        symbol_name,
+                        out,
+                    );
+                }
                 _ => {}
             }
         }
@@ -10207,5 +10216,31 @@ static GLOBAL_COUNT: i32 = 42;
             &mut count_types,
         );
         assert!(count_types.is_empty());
+    }
+
+    #[test]
+    fn test_v0900_collect_impl_locations_traverses_bridge() {
+        let src = "impl Widget {}";
+        let sp = izel_span::Span::new(
+            izel_span::BytePos(0),
+            izel_span::BytePos(src.len() as u32),
+            izel_span::SourceId(0),
+        );
+        let bridge_item = izel_parser::ast::Item::Bridge(izel_parser::ast::Bridge {
+            abi: Some("C".to_string()),
+            items: vec![izel_parser::ast::Item::Impl(izel_parser::ast::Impl {
+                target: izel_parser::ast::Type::Path(vec!["Widget".to_string()], vec![]),
+                weave: None,
+                items: vec![],
+                attributes: vec![],
+                span: sp,
+            })],
+            attributes: vec![],
+            span: sp,
+        });
+        let uri = Url::parse("file:///bridge_impl.iz").unwrap();
+        let mut out = Vec::new();
+        Backend::collect_impl_locations_in_items(&uri, src, &[bridge_item], "Widget", &mut out);
+        assert_eq!(out.len(), 1);
     }
 }

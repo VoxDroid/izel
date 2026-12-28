@@ -2789,10 +2789,6 @@ impl TypeChecker {
                                 ret,
                                 effects,
                             } => {
-                                if let Some(curr) = self.current_effects.last().cloned() {
-                                    let bounded = self.apply_boundaries_for_callee(rhs, &effects);
-                                    self.accumulate_effects(&curr, &bounded);
-                                }
                                 if params.len() != 1 {
                                     self.diagnostics.push(
                                         izel_diagnostics::Diagnostic::error().with_message(
@@ -2802,16 +2798,23 @@ impl TypeChecker {
                                             ),
                                         ),
                                     );
-                                } else if !self.unify(&lt, &params[0]) {
-                                    self.diagnostics.push(
-                                        izel_diagnostics::Diagnostic::error().with_message(
-                                            format!(
-                                                "Pipeline argument type mismatch: expected {:?}, found {:?}",
-                                                self.prune(&params[0]),
-                                                self.prune(&lt)
+                                } else {
+                                    if let Some(curr) = self.current_effects.last().cloned() {
+                                        let bounded =
+                                            self.apply_boundaries_for_callee(rhs, &effects);
+                                        self.accumulate_effects(&curr, &bounded);
+                                    }
+                                    if !self.unify(&lt, &params[0]) {
+                                        self.diagnostics.push(
+                                            izel_diagnostics::Diagnostic::error().with_message(
+                                                format!(
+                                                    "Pipeline argument type mismatch: expected {:?}, found {:?}",
+                                                    self.prune(&params[0]),
+                                                    self.prune(&lt)
+                                                ),
                                             ),
-                                        ),
-                                    );
+                                        );
+                                    }
                                 }
                                 *ret
                             }
@@ -2819,7 +2822,8 @@ impl TypeChecker {
                                 let ret = self.new_var();
                                 let eff = self.new_effect_var();
                                 if let Some(curr) = self.current_effects.last().cloned() {
-                                    self.accumulate_effects(&curr, &eff);
+                                    let bounded = self.apply_boundaries_for_callee(rhs, &eff);
+                                    self.accumulate_effects(&curr, &bounded);
                                 }
                                 let expected_fn = Type::Function {
                                     params: vec![lt],
@@ -11876,4 +11880,51 @@ fn test_v0880_shift_bitwise_non_prim_and_pipeline_callable_checks() {
     ));
     assert_eq!(pipe_bad, Type::Error);
     assert_eq!(tc.diagnostics.len(), before_pipe + 3);
+}
+
+#[test]
+fn test_v0900_pipeline_arity_does_not_leak_effects() {
+    let mut tc = TypeChecker::new();
+    let sp = izel_span::Span::dummy();
+    let mono = |ty: Type| Scheme {
+        vars: vec![],
+        effect_vars: vec![],
+        names: vec![],
+        bounds: vec![],
+        ty,
+        param_names: vec![],
+        requires: vec![],
+        ensures: vec![],
+        visibility: ast::Visibility::Open,
+        intrinsic: None,
+    };
+    tc.env.last_mut().unwrap().insert(
+        "two_arg_io".to_string(),
+        mono(Type::Function {
+            params: vec![Type::Prim(PrimType::I32), Type::Prim(PrimType::I32)],
+            ret: Box::new(Type::Prim(PrimType::I32)),
+            effects: EffectSet::Concrete(vec![Effect::IO]),
+        }),
+    );
+    let body_eff = tc.new_effect_var();
+    tc.current_effects.push(body_eff.clone());
+    let pipe_bad_arity = ast::Expr::Binary(
+        ast::BinaryOp::Pipeline,
+        Box::new(ast::Expr::Literal(ast::Literal::Int(7))),
+        Box::new(ast::Expr::Ident("two_arg_io".to_string(), sp)),
+    );
+    let _ = tc.infer_expr(&pipe_bad_arity);
+    tc.current_effects.pop();
+    assert!(
+        tc.diagnostics
+            .iter()
+            .any(|d| d.message.contains("expects 1 parameter")),
+        "expected arity error, got {:?}",
+        tc.diagnostics
+    );
+    let accumulated = tc.prune_effects(&body_eff);
+    assert!(
+        !format!("{accumulated:?}").contains("IO"),
+        "arity error should not leak callee IO effect: {accumulated:?}"
+    );
 }
