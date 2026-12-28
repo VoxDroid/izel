@@ -19,6 +19,9 @@ forge net_raw_tcp_connect_port(host: str, port: int, timeout_ms: int) -> int;
 @intrinsic("net_tcp_write")
 forge net_raw_tcp_write(handle: int, data: str) -> int;
 
+@intrinsic("net_tcp_write_bytes")
+forge net_raw_tcp_write_bytes(handle: int, data: ptr, len: int, timeout_ms: int) -> int;
+
 @intrinsic("net_tcp_read")
 forge net_raw_tcp_read(handle: int, max_bytes: int, timeout_ms: int) -> str;
 
@@ -77,6 +80,11 @@ forge net_tcp_connect_port(host: str, port: int, timeout_ms: int) -> int {
 // Writes `data` to TCP `stream`. Returns bytes written, or -1 on error.
 forge net_tcp_write(stream: int, data: str) -> int {
     give net_raw_tcp_write(stream, data);
+}
+
+// Writes `len` raw bytes from `data` to `stream` within `timeout_ms` (0 = blocking). Returns bytes written, or -1 on error.
+forge net_tcp_write_bytes(stream: int, data: ptr, len: int, timeout_ms: int) -> int {
+    give net_raw_tcp_write_bytes(stream, data, len, timeout_ms);
 }
 
 // Reads up to `max_bytes` from TCP `stream` with `timeout_ms`. Release result with `net_free_str`.

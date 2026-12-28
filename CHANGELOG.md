@@ -4,6 +4,18 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
+## [0.94.0] - 2026-12-28
+
+### Fixed
+- **Parser (`izel_parser`)**: Added lookahead in `parse_generic_args` so const-generic expressions (`Foo<N + 1>`) parse as expressions rather than splitting on the identifier; added `ensure_progress` stall guards to both `@attr(...)` and `#[attr(...)]` loops; added `NodeKind::ArrayExpr` parsing for `[e1, e2]` and `[val; len]` array literals.
+- **Type Checker (`izel_typeck`)**: Enforced `unify_invariant` for `Type::Slice`, immutable non-void `Type::Pointer`, and `Type::Function` return types so layout-incompatible optional promotions are rejected.
+- **Codegen (`izel_codegen`)**: Derived Optional integer payload widening signedness from the source operand (`is_unsigned_rvalue`) instead of the destination inner type, and folded `PrimType::None == nil` to `true`.
+- **Query Cache & Driver (`izel_query`, `izel_driver`)**: Snapshotted and restored existing cache artifact bytes when a metadata overwrite fails; shared a single `is_quiet_logs(session)` helper across `main()` and `emit_output()`, routed incremental cache-hit stdout through `emit_output`, and guarded `deps` and `--test` status lines under `--error-format json`.
+- **Package Manager (`izel_pm`)**: Replaced architecture-specific hardcoded `O_NOFOLLOW` constants with `libc::O_NOFOLLOW`, rejected `[[remote "origin"]]` via `strip_prefix`/`strip_suffix`, and added git-config value unescaping in `parse_git_origin_url`.
+- **Runtime & Stdlib (`izel_codegen`, `std/net.iz`, `izel_std`)**: Exposed `net_tcp_write_bytes` across LLVM IR declarations, intrinsic lowering, JIT global mappings, and `std/net.iz`; enforced total write deadlines across partial `write()` calls in `tcp_write_checked`.
+- **Lint & Docgen (`izel_lint`, `izel_parser`, `izel_ast_lower`, `izel_doc`)**: Recursed into `Expr::Return(inner)` in `UnreachableAfterGiveLint`, excluded shadowed `Bind` parameters in `collect_expr_idents`, recursively inspected destructuring `let` patterns (`Tuple`/`Slice`/`Struct`/`Or`) in `UnusedVariableLint`, and added `MacroDecl.attributes` lowering and `@doc` rendering in `izel_doc`.
+- **Release, Packaging, Playground & Self-Hosting (`.github/workflows/release.yml`, `packaging/update_checksums.py`, `tools/playground/wasm`, `compiler/izelc.iz`)**: Implemented full SemVer 2.0.0 prerelease precedence in `semver_key`; enforced strict regex parsing in `parse_sha256sums` and rejected duplicate Homebrew/Winget asset entries; evaluated `lhs` before `receiver_expr` in WASM `eval_pipeline` and enabled `Vec::push`/`pop` write-back on `Member`/`Index` receivers; aligned Stage-2/Stage-3 header comment in `compiler/izelc.iz`.
+
 ## [0.93.0] - 2026-12-28
 
 ### Fixed

@@ -46,6 +46,7 @@ pub enum NodeKind {
     UnaryExpr,
     CallExpr,
     ParenExpr,
+    ArrayExpr,
     GivenExpr,
     BranchExpr,
     LoopExpr,

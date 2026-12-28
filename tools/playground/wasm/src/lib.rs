@@ -1120,20 +1120,16 @@ impl Evaluator {
 
         if let Expr::Call(callee, args) = rhs {
             if let Expr::Member(receiver_expr, method_name, _) = callee.as_ref() {
+                let lv = match self.eval_expr(lhs)? {
+                    ControlFlow::Value(v) => v,
+                    cf => return Ok(cf),
+                };
                 let receiver_val = match self.eval_expr(receiver_expr)? {
                     ControlFlow::Value(v) => v,
                     cf => return Ok(cf),
                 };
                 let resolved_method =
                     self.resolve_method_for_receiver_val(&receiver_val, method_name);
-                let p0_i64 = resolved_method
-                    .as_ref()
-                    .and_then(|f| f.params.get(1))
-                    .is_some_and(|p| Self::param_is_i64_type(&p.ty));
-                let lv = match self.eval_expr_with_param_width(lhs, p0_i64)? {
-                    ControlFlow::Value(v) => v,
-                    cf => return Ok(cf),
-                };
                 let mut eval_args = Vec::with_capacity(args.len() + 1);
                 eval_args.push(lv);
                 for (idx, arg) in args.iter().enumerate() {
@@ -1944,15 +1940,21 @@ impl Evaluator {
                         .next()
                         .ok_or_else(|| "Vec::push requires 1 argument".to_string())?;
                     items.push(item);
-                    if let Expr::Ident(var_name, _) = receiver_expr {
-                        self.assign_var(var_name, receiver_val)?;
+                    if matches!(
+                        receiver_expr,
+                        Expr::Ident(..) | Expr::Member(..) | Expr::Index(..)
+                    ) {
+                        self.assign_target(receiver_expr, receiver_val)?;
                     }
                     Ok(Value::Nil)
                 }
                 "pop" => {
                     let popped = items.pop().unwrap_or(Value::Nil);
-                    if let Expr::Ident(var_name, _) = receiver_expr {
-                        self.assign_var(var_name, receiver_val)?;
+                    if matches!(
+                        receiver_expr,
+                        Expr::Ident(..) | Expr::Member(..) | Expr::Index(..)
+                    ) {
+                        self.assign_target(receiver_expr, receiver_val)?;
                     }
                     Ok(popped)
                 }
@@ -3466,4 +3468,22 @@ forge main() -> i32 {
         out.contains("1000000000001"),
         "expected chained receiver method i64 result, got: {out}"
     );
+
+    // v0.94.0: pipeline evaluates lhs before receiver_expr, and Vec push/pop write back on Member receivers
+    let src_vec_member = r#"
+shape Boxed {
+    items: Vec<i32>
+}
+forge main() -> i32 {
+    let ~b = Boxed { items: Vec::new() }
+    b.items.push(10)
+    b.items.push(20)
+    let popped = b.items.pop()
+    println_int(b.items.len())
+    println_int(popped)
+    give 0
+}
+"#;
+    let out_vm = run_playground(src_vec_member);
+    assert!(out_vm.contains(r#"1\n20"#), "expected member Vec push/pop write-back, got: {out_vm}");
 }

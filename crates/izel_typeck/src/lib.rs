@@ -2383,7 +2383,7 @@ impl TypeChecker {
             }
             (Type::Optional(o1), Type::Optional(o2)) => self.unify_inner(o1, o2, allow_promotion),
             (Type::Cascade(c1), Type::Cascade(c2)) => self.unify_inner(c1, c2, allow_promotion),
-            (Type::Slice(s1), Type::Slice(s2)) => self.unify_inner(s1, s2, allow_promotion),
+            (Type::Slice(s1), Type::Slice(s2)) => self.unify_invariant(s1, s2),
             (Type::Pointer(p1, m1, l1), Type::Pointer(p2, m2, l2)) => {
                 let is_void_ptr = matches!(p1.as_ref(), Type::Prim(PrimType::Void))
                     || matches!(p2.as_ref(), Type::Prim(PrimType::Void));
@@ -2405,7 +2405,7 @@ impl TypeChecker {
                     && if *m1 {
                         self.unify_invariant(p1, p2)
                     } else {
-                        is_void_ptr || self.unify_inner(p1, p2, allow_promotion)
+                        is_void_ptr || self.unify_invariant(p1, p2)
                     }
             }
             (Type::Witness(w1), Type::Witness(w2)) => self.unify_inner(w1, w2, allow_promotion),
@@ -2433,7 +2433,7 @@ impl TypeChecker {
                         return false;
                     }
                 }
-                if !self.unify_inner(r1, r2, allow_promotion) {
+                if !self.unify_invariant(r1, r2) {
                     return false;
                 }
                 self.unify_effects(e1, e2)
@@ -12319,10 +12319,14 @@ forge main(big: i64) -> i32 {
         );
         let imm_plain_ptr =
             Type::Pointer(Box::new(Type::Prim(PrimType::I64)), false, Lifetime::Static);
-        // Under unify_invariant, immutable pointer must not promote T -> ?T
+        // Neither unify_invariant nor unify may promote *T -> *?T (incompatible layouts)
         assert!(!tc.unify_invariant(&imm_opt_ptr, &imm_plain_ptr));
-        // Under regular unify, one-way promotion is still allowed
-        assert!(tc.unify(&imm_opt_ptr, &imm_plain_ptr));
+        assert!(!tc.unify(&imm_opt_ptr, &imm_plain_ptr));
+        let slice_opt = Type::Slice(Box::new(Type::Optional(Box::new(Type::Prim(
+            PrimType::I64,
+        )))));
+        let slice_plain = Type::Slice(Box::new(Type::Prim(PrimType::I64)));
+        assert!(!tc.unify(&slice_opt, &slice_plain));
 
         let fn_opt_ret = Type::Function {
             params: vec![],
@@ -12335,7 +12339,7 @@ forge main(big: i64) -> i32 {
             effects: EffectSet::Concrete(vec![Effect::Pure]),
         };
         assert!(!tc.unify_invariant(&fn_opt_ret, &fn_plain_ret));
-        assert!(tc.unify(&fn_opt_ret, &fn_plain_ret));
+        assert!(!tc.unify(&fn_opt_ret, &fn_plain_ret));
 
         // int_fits_prim exhaustive width/range checks
         assert!(TypeChecker::int_fits_prim(-128, PrimType::I8));

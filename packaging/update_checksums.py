@@ -15,12 +15,10 @@ def parse_sha256sums(path: Path) -> dict[str, str]:
         line = raw.strip()
         if not line:
             continue
-        parts = line.split()
-        if len(parts) < 2:
+        m = re.fullmatch(r"([0-9A-Fa-f]{64})[ \t]+\*?([^\s]+)", line)
+        if not m:
             raise ValueError(f"Malformed SHA256SUMS line: {raw!r}")
-        digest, filename = parts[0].lower(), parts[-1].lstrip("*")
-        if not re.fullmatch(r"[0-9a-f]{64}", digest):
-            raise ValueError(f"Invalid SHA-256 digest for {filename}: {digest!r}")
+        digest, filename = m.group(1).lower(), m.group(2)
         if filename in sums:
             raise ValueError(f"Duplicate SHA256SUMS entry for {filename}")
         sums[filename] = digest
@@ -47,6 +45,8 @@ def populate_homebrew(src: str, sums: dict[str, str]) -> str:
             indent, asset = m.group(1), m.group(2)
             if asset not in sums:
                 raise KeyError(f"Missing SHA-256 for Homebrew asset {asset}")
+            if asset in matched_assets:
+                raise ValueError(f"Duplicate Homebrew url entry for asset {asset}")
             if i + 1 < len(lines) and re.match(r'^\s*sha256\s+"[0-9A-Fa-f]{64}"\s*$', lines[i + 1]):
                 i += 1
             out_lines.append(f'{indent}sha256 "{sums[asset]}"')
@@ -78,8 +78,8 @@ def populate_winget(src: str, sums: dict[str, str]) -> str:
             out_lines.append(f"{indent}InstallerSha256: {sha_upper}")
             matched += 1
         i += 1
-    if matched == 0:
-        raise ValueError(f"No Winget InstallerUrl entry matched for {asset}")
+    if matched != 1:
+        raise ValueError(f"Expected exactly 1 Winget InstallerUrl entry for {asset}, found {matched}")
     return "\n".join(out_lines) + "\n"
 
 

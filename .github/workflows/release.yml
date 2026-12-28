@@ -110,8 +110,13 @@ jobs:
           if len(all_rows) != len(set(all_rows)):
               sys.exit(f"error: docs/ROADMAP_TO_V1.md contains duplicate milestone version rows: {all_rows}")
           def semver_key(ver):
-              nums = [int(p) for p in re.findall(r'[0-9]+', ver.split('-')[0])]
-              return tuple(nums)
+              ver = re.split(r'[\u2013\u2014]', ver, maxsplit=1)[0]
+              core, _, pre = ver.partition('-')
+              nums = tuple(int(p) for p in core.split('.'))
+              if not pre:
+                  return (nums, 1, ())
+              pre_parts = tuple((0, int(p), '') if p.isdigit() else (1, 0, p) for p in pre.split('.'))
+              return (nums, 0, pre_parts)
           if [semver_key(v) for v in all_rows] != sorted(semver_key(v) for v in all_rows):
               sys.exit(f"error: docs/ROADMAP_TO_V1.md milestone rows are not in ascending version order: {all_rows}")
           in_release_rows = re.findall(r'^\| \*\*`v([^`]+)`\*\* \|[^\n]*\|\s*\*\*In Release\*\*\s*\|', roadmap_text, re.MULTILINE)

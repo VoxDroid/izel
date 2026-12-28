@@ -55,7 +55,7 @@ class UpdateChecksumsTests(unittest.TestCase):
         )
         out_upper = uc.populate_homebrew(upper_src, SAMPLE_SUMS)
         self.assertEqual(out_upper, out1)
-        partial_src = '  url "https://github.com/VoxDroid/izel/releases/download/v0.93.0/izel-macos-aarch64.tar.gz"\n'
+        partial_src = '  url "https://github.com/VoxDroid/izel/releases/download/v0.94.0/izel-macos-aarch64.tar.gz"\n'
         with self.assertRaises(ValueError):
             uc.populate_homebrew(partial_src, SAMPLE_SUMS)
         with self.assertRaises(ValueError):
@@ -140,6 +140,32 @@ class UpdateChecksumsTests(unittest.TestCase):
             p.write_text(f"{'a' * 64}  izel.tar.gz\n{'b' * 64}  izel.tar.gz\n", encoding="utf-8")
             with self.assertRaises(ValueError):
                 uc.parse_sha256sums(p)
+
+    def test_v0940_strict_sha256_and_duplicate_assets(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            p = Path(tmp) / "SHA256SUMS.txt"
+            p.write_text(f"{'a' * 64}  extra_tok  izel.tar.gz\n", encoding="utf-8")
+            with self.assertRaises(ValueError):
+                uc.parse_sha256sums(p)
+        sums = {
+            "izel-macos-aarch64.tar.gz": "a" * 64,
+            "izel-linux-x86_64.tar.gz": "b" * 64,
+            "izel-linux-aarch64.tar.gz": "c" * 64,
+            "izel-windows-x86_64.zip": "d" * 64,
+        }
+        dup_hb = (
+            '  url "https://github.com/VoxDroid/izel/releases/download/v0.94.0/izel-macos-aarch64.tar.gz"\n'
+            '  url "https://github.com/VoxDroid/izel/releases/download/v0.94.0/izel-macos-aarch64.tar.gz"\n'
+        )
+        with self.assertRaises(ValueError):
+            uc.populate_homebrew(dup_hb, sums)
+        dup_wg = (
+            "    InstallerUrl: https://github.com/VoxDroid/izel/releases/download/v0.94.0/izel-windows-x86_64.zip\n"
+            "    InstallerUrl: https://github.com/VoxDroid/izel/releases/download/v0.94.0/izel-windows-x86_64.zip\n"
+        )
+        with self.assertRaises(ValueError):
+            uc.populate_winget(dup_wg, sums)
+
 
 if __name__ == "__main__":
     unittest.main()

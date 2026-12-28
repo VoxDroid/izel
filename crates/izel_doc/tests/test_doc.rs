@@ -771,6 +771,7 @@ fn test_v0930_rlib_doc_renders_echo_macro_and_wildcard_draw() {
                 span: dummy_span(),
             }),
             ast::Item::Macro(ast::MacroDecl {
+                attributes: vec![],
                 name: "dbg_all".to_string(),
                 params: vec![
                     ast::MacroParam {

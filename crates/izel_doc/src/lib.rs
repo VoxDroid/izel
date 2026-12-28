@@ -501,6 +501,7 @@ impl DocGenerator {
                     m.name,
                     params.join(", ")
                 ));
+                self.push_docs(&m.attributes);
             }
             ast::Item::Draw(d) => {
                 let path = d.path.join("/");
@@ -1183,6 +1184,11 @@ forge main() {}";
                     span: sp,
                 }),
                 ast::Item::Macro(ast::MacroDecl {
+                    attributes: vec![ast::Attribute {
+                        name: "doc".into(),
+                        args: vec![ast::Expr::Literal(ast::Literal::Str("Macro doc".into()))],
+                        span: sp,
+                    }],
                     name: "my_macro".into(),
                     params: vec![
                         ast::MacroParam {
@@ -1220,6 +1226,7 @@ forge main() {}";
         assert!(md.contains("Echo Block"));
         assert!(md.contains("Echo doc"));
         assert!(md.contains("Macro `my_macro`(a, rest...)"));
+        assert!(md.contains("Macro doc"));
         assert!(md.contains("Import `std/json`"));
         assert!(md.contains("Import `std/math/*`"));
     }

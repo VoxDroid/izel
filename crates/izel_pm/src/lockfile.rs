@@ -167,21 +167,7 @@ fn read_regular_file_nofollow(path: &Path) -> std::io::Result<String> {
     {
         use std::os::unix::fs::OpenOptionsExt;
         // O_NOFOLLOW on Linux/macOS/BSD prevents TOCTOU symlink substitution
-        #[cfg(any(
-            target_os = "macos",
-            target_os = "freebsd",
-            target_os = "openbsd",
-            target_os = "netbsd"
-        ))]
-        const O_NOFOLLOW: i32 = 0x0100;
-        #[cfg(not(any(
-            target_os = "macos",
-            target_os = "freebsd",
-            target_os = "openbsd",
-            target_os = "netbsd"
-        )))]
-        const O_NOFOLLOW: i32 = 0x20000;
-        opts.custom_flags(O_NOFOLLOW);
+        opts.custom_flags(libc::O_NOFOLLOW);
     }
     let mut file = opts.open(path)?;
     let mut text = String::new();
@@ -209,17 +195,42 @@ fn strip_git_config_comment(line: &str) -> &str {
 }
 
 fn is_remote_origin_section(header: &str) -> bool {
-    let inner = header
+    let Some(inner) = header
         .trim()
-        .trim_start_matches('[')
-        .trim_end_matches(']')
-        .trim();
+        .strip_prefix('[')
+        .and_then(|s| s.strip_suffix(']'))
+        .map(str::trim)
+    else {
+        return false;
+    };
     let Some(first_quote) = inner.find('"') else {
         return false;
     };
     let section = inner[..first_quote].trim();
     let rest = &inner[first_quote..];
     section.eq_ignore_ascii_case("remote") && rest == r#""origin""#
+}
+
+fn unescape_git_config_value(val: &str) -> String {
+    let mut out = String::with_capacity(val.len());
+    let mut chars = val.chars();
+    while let Some(ch) = chars.next() {
+        if ch == '"' {
+            continue;
+        }
+        if ch == '\\' {
+            match chars.next() {
+                Some('n') => out.push('\n'),
+                Some('t') => out.push('\t'),
+                Some('b') => out.push('\x08'),
+                Some(esc) => out.push(esc),
+                None => out.push('\\'),
+            }
+        } else {
+            out.push(ch);
+        }
+    }
+    out
 }
 
 fn parse_git_origin_url(text: &str) -> Option<String> {
@@ -237,12 +248,7 @@ fn parse_git_origin_url(text: &str) -> Option<String> {
         if in_origin {
             if let Some((key, val)) = line.split_once('=') {
                 if key.trim().eq_ignore_ascii_case("url") {
-                    let trimmed = val.trim();
-                    let unquoted = trimmed
-                        .strip_prefix('"')
-                        .and_then(|s| s.strip_suffix('"'))
-                        .unwrap_or(trimmed);
-                    effective_url = Some(unquoted.to_string());
+                    effective_url = Some(unescape_git_config_value(val.trim()));
                 }
             }
         }
@@ -2510,5 +2516,14 @@ version = "1.0.0"
             .is_none());
             let _ = fs::remove_dir_all(&leg_cache);
         }
+
+        // v0.94.0: reject [[remote "origin"]] and properly unescape git config values
+        assert!(!is_remote_origin_section(r#"[[remote "origin"]]"#));
+        assert!(!is_remote_origin_section(r#"remote "origin""#));
+        assert_eq!(
+            super::unescape_git_config_value(r#""https://example.com/"a\b\n\t\"\\"#),
+            "https://example.com/a\x08\n\t\"\\"
+        );
+        assert_eq!(super::unescape_git_config_value("trailing\\"), "trailing\\");
     }
 }

@@ -9,8 +9,12 @@ fn print_bannered_output(content: &str, label: &str) {
     println!("---------------\n");
 }
 
+fn is_quiet_logs(session: &Session) -> bool {
+    session.options.bench_json || session.options.error_format.as_deref() == Some("json")
+}
+
 fn emit_output(session: &Session, content: &str, banner: Option<&str>) -> Result<()> {
-    let quiet_logs = session.options.error_format.as_deref() == Some("json");
+    let quiet_logs = is_quiet_logs(session);
     if let Some(output_path) = &session.options.output {
         std::fs::write(output_path, content)?;
         if banner.is_some() && !quiet_logs {
@@ -248,8 +252,7 @@ fn main() -> Result<()> {
         );
     }
 
-    let quiet_logs =
-        session.options.bench_json || session.options.error_format.as_deref() == Some("json");
+    let quiet_logs = is_quiet_logs(&session);
     if !quiet_logs
         && !matches!(
             session.options.command,
@@ -313,10 +316,12 @@ fn main() -> Result<()> {
             izel_session::Command::Deps { manifest_path } => {
                 let toml_str = std::fs::read_to_string(manifest_path)?;
                 let manifest = izel_pm::parse_manifest(&toml_str).map_err(anyhow::Error::msg)?;
-                println!(
-                    "Loaded manifest for package: {} v{}",
-                    manifest.package.name, manifest.package.version
-                );
+                if !quiet_logs {
+                    println!(
+                        "Loaded manifest for package: {} v{}",
+                        manifest.package.name, manifest.package.version
+                    );
+                }
                 izel_pm::resolve_dependencies_with_registry(
                     &manifest.dependencies,
                     &manifest.registry,
@@ -538,7 +543,7 @@ fn main() -> Result<()> {
                 } else {
                     let text = String::from_utf8_lossy(&cached_bytes);
                     let banner = if label == "mir" { "MIR" } else { "LLVM IR" };
-                    print_bannered_output(&text, banner);
+                    let _ = emit_output(&session, &text, Some(banner));
                     if !quiet_logs {
                         println!("Incremental cache hit ({}): stdout", &fp[..12]);
                     }
@@ -1065,9 +1070,13 @@ fn main() -> Result<()> {
             session.options.test_filter.as_deref(),
             &mut test_names,
         );
-        println!("running {} test(s)", test_names.len());
+        if !quiet_logs {
+            println!("running {} test(s)", test_names.len());
+        }
         if test_names.is_empty() {
-            println!("test result: ok. 0 passed; 0 failed");
+            if !quiet_logs {
+                println!("test result: ok. 0 passed; 0 failed");
+            }
             return Ok(());
         }
         let outcomes = codegen.run_jit_test_suite(&test_names, llvm_opt, session.options.lto)?;
@@ -1076,24 +1085,30 @@ fn main() -> Result<()> {
         for outcome in &outcomes {
             if outcome.passed {
                 passed += 1;
-                println!("test {} ... ok", outcome.name);
+                if !quiet_logs {
+                    println!("test {} ... ok", outcome.name);
+                }
             } else {
                 failed += 1;
-                if let Some(err) = &outcome.error {
-                    println!("test {} ... FAILED ({})", outcome.name, err);
-                } else {
-                    println!(
-                        "test {} ... FAILED (exit code {})",
-                        outcome.name, outcome.exit_code
-                    );
+                if !quiet_logs {
+                    if let Some(err) = &outcome.error {
+                        println!("test {} ... FAILED ({})", outcome.name, err);
+                    } else {
+                        println!(
+                            "test {} ... FAILED (exit code {})",
+                            outcome.name, outcome.exit_code
+                        );
+                    }
                 }
             }
         }
         let summary_status = if failed == 0 { "ok" } else { "FAILED" };
-        println!(
-            "test result: {}. {} passed; {} failed",
-            summary_status, passed, failed
-        );
+        if !quiet_logs {
+            println!(
+                "test result: {}. {} passed; {} failed",
+                summary_status, passed, failed
+            );
+        }
         if failed > 0 {
             anyhow::bail!("{} test(s) failed", failed);
         }

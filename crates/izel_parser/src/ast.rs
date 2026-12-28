@@ -166,6 +166,7 @@ pub struct MacroDecl {
     pub name: String,
     pub params: Vec<MacroParam>,
     pub body: Block,
+    pub attributes: Vec<Attribute>,
     pub span: Span,
 }
 

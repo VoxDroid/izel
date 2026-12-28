@@ -1131,6 +1131,7 @@ mod tests {
             "forge net_tcp_connect(",
             "forge net_tcp_connect_port(",
             "forge net_tcp_write(",
+            "forge net_tcp_write_bytes(",
             "forge net_tcp_read(",
             "forge net_tcp_close(",
             "forge net_udp_bind(",
