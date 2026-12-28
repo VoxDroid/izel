@@ -2672,16 +2672,18 @@ impl TypeChecker {
             ast::Expr::Binary(op, lhs, rhs) => {
                 let mut lt = self.infer_expr(lhs);
                 let mut rt = self.infer_expr(rhs);
-                if matches!(lhs.as_ref(), ast::Expr::Literal(ast::Literal::Int(_))) {
-                    if let Type::Prim(p) = self.prune(&rt) {
-                        if Self::is_integer_prim(p) {
-                            lt = Type::Prim(p);
+                if !matches!(op, ast::BinaryOp::Shl | ast::BinaryOp::Shr) {
+                    if matches!(lhs.as_ref(), ast::Expr::Literal(ast::Literal::Int(_))) {
+                        if let Type::Prim(p) = self.prune(&rt) {
+                            if Self::is_integer_prim(p) {
+                                lt = Type::Prim(p);
+                            }
                         }
-                    }
-                } else if matches!(rhs.as_ref(), ast::Expr::Literal(ast::Literal::Int(_))) {
-                    if let Type::Prim(p) = self.prune(&lt) {
-                        if Self::is_integer_prim(p) {
-                            rt = Type::Prim(p);
+                    } else if matches!(rhs.as_ref(), ast::Expr::Literal(ast::Literal::Int(_))) {
+                        if let Type::Prim(p) = self.prune(&lt) {
+                            if Self::is_integer_prim(p) {
+                                rt = Type::Prim(p);
+                            }
                         }
                     }
                 }
@@ -2785,8 +2787,12 @@ impl TypeChecker {
                             Type::Function {
                                 params,
                                 ret,
-                                effects: _,
+                                effects,
                             } => {
+                                if let Some(curr) = self.current_effects.last().cloned() {
+                                    let bounded = self.apply_boundaries_for_callee(rhs, &effects);
+                                    self.accumulate_effects(&curr, &bounded);
+                                }
                                 if params.len() != 1 {
                                     self.diagnostics.push(
                                         izel_diagnostics::Diagnostic::error().with_message(
@@ -2811,10 +2817,14 @@ impl TypeChecker {
                             }
                             Type::Var(_) => {
                                 let ret = self.new_var();
+                                let eff = self.new_effect_var();
+                                if let Some(curr) = self.current_effects.last().cloned() {
+                                    self.accumulate_effects(&curr, &eff);
+                                }
                                 let expected_fn = Type::Function {
                                     params: vec![lt],
                                     ret: Box::new(ret.clone()),
-                                    effects: EffectSet::Concrete(Vec::new()),
+                                    effects: eff,
                                 };
                                 let _ = self.unify(&rt, &expected_fn);
                                 self.prune(&ret)
@@ -11664,6 +11674,73 @@ fn test_v0870_binary_op_primitive_and_logical_bitwise_checks() {
 }
 
 #[cfg(test)]
+#[test]
+fn test_v0890_pipeline_effects_and_shift_literal_width() {
+    let mut tc = TypeChecker::new();
+    let sp = izel_span::Span::dummy();
+    let mono = |ty: Type| Scheme {
+        vars: vec![],
+        effect_vars: vec![],
+        names: vec![],
+        bounds: vec![],
+        ty,
+        param_names: vec![],
+        requires: vec![],
+        ensures: vec![],
+        intrinsic: None,
+        visibility: ast::Visibility::Open,
+    };
+
+    let scope = tc.env.last_mut().unwrap();
+    scope.insert("shift_u8".to_string(), mono(Type::Prim(PrimType::U8)));
+    scope.insert(
+        "io_fn".to_string(),
+        mono(Type::Function {
+            params: vec![Type::Prim(PrimType::I32)],
+            ret: Box::new(Type::Prim(PrimType::I32)),
+            effects: EffectSet::Concrete(vec![Effect::IO]),
+        }),
+    );
+
+    // 1 << shift_u8 must stay I32, not narrow to U8
+    let shl_lit = ast::Expr::Binary(
+        ast::BinaryOp::Shl,
+        Box::new(ast::Expr::Literal(ast::Literal::Int(1))),
+        Box::new(ast::Expr::Ident("shift_u8".to_string(), sp)),
+    );
+    assert_eq!(tc.infer_expr(&shl_lit), Type::Prim(PrimType::I32));
+    assert!(tc.diagnostics.is_empty());
+
+    // Pipeline inside an effect context must accumulate io_fn's IO effect into the active effect var
+    let body_eff = tc.new_effect_var();
+    tc.current_effects.push(body_eff.clone());
+    let pipe_io = ast::Expr::Binary(
+        ast::BinaryOp::Pipeline,
+        Box::new(ast::Expr::Literal(ast::Literal::Int(7))),
+        Box::new(ast::Expr::Ident("io_fn".to_string(), sp)),
+    );
+    assert_eq!(tc.infer_expr(&pipe_io), Type::Prim(PrimType::I32));
+    let accumulated = tc.prune_effects(&body_eff);
+    assert!(
+        format!("{accumulated:?}").contains("IO"),
+        "expected IO effect accumulated by 7 |> io_fn, got: {accumulated:?}"
+    );
+
+    // Pipeline with Type::Var inside active current_effects accumulates fresh effect var
+    let fn_var = tc.new_var();
+    tc.env
+        .last_mut()
+        .unwrap()
+        .insert("dyn_fn".to_string(), mono(fn_var.clone()));
+    let pipe_var = ast::Expr::Binary(
+        ast::BinaryOp::Pipeline,
+        Box::new(ast::Expr::Literal(ast::Literal::Int(3))),
+        Box::new(ast::Expr::Ident("dyn_fn".to_string(), sp)),
+    );
+    let _ = tc.infer_expr(&pipe_var);
+    tc.current_effects.pop();
+}
+
 #[test]
 fn test_v0880_shift_bitwise_non_prim_and_pipeline_callable_checks() {
     let mut tc = TypeChecker::new();

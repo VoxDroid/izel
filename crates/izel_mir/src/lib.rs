@@ -118,6 +118,7 @@ pub enum Constant {
     Bool(bool),
     Str(String),
     Bytes(Vec<u8>),
+    Nil,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]

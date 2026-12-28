@@ -2496,6 +2496,7 @@ impl<'ctx, 'a> MirCodegen<'ctx, 'a> {
                         .expect("LLVM IR builder");
                     global.as_pointer_value().into()
                 }
+                Constant::Nil => self.context.i64_type().const_zero().into(),
                 Constant::Bytes(bytes) => {
                     let const_arr = self.context.const_string(bytes, true);
                     let global =
@@ -16764,6 +16765,7 @@ mod tests {
         let body = MirBody::new();
         let mut mir_cg = MirCodegen::new(&context, &cg.module, &cg.builder);
         let _val = mir_cg.gen_operand(&Operand::Constant(Constant::Bytes(vec![0x80, 0xff])), &body);
+        let _nil_val = mir_cg.gen_operand(&Operand::Constant(Constant::Nil), &body);
         let ir = cg.module.print_to_string().to_string();
         assert!(ir.contains(r#"c"\80\FF\00""#), "IR:\n{ir}");
     }

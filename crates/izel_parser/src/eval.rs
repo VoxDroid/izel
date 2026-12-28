@@ -94,37 +94,41 @@ pub fn eval_expr(expr: &Expr, context: &HashMap<String, ConstValue>) -> ConstVal
                     BinaryOp::Ge => ConstValue::Bool(l >= r),
                     _ => ConstValue::Unknown,
                 },
-                (ConstValue::Float(l), ConstValue::Float(r)) => match op {
-                    BinaryOp::Add => ConstValue::Float(l + r),
-                    BinaryOp::Sub => ConstValue::Float(l - r),
-                    BinaryOp::Mul => ConstValue::Float(l * r),
-                    BinaryOp::Div => {
-                        if r != 0.0 {
-                            ConstValue::Float(l / r)
+                (ConstValue::Float(l), ConstValue::Float(r)) => {
+                    let finite = |v: f64| {
+                        if v.is_finite() {
+                            ConstValue::Float(v)
                         } else {
                             ConstValue::Unknown
                         }
-                    }
-                    BinaryOp::Rem => {
-                        if r != 0.0 {
-                            let res = l % r;
-                            if res.is_finite() {
-                                ConstValue::Float(res)
+                    };
+                    match op {
+                        BinaryOp::Add => finite(l + r),
+                        BinaryOp::Sub => finite(l - r),
+                        BinaryOp::Mul => finite(l * r),
+                        BinaryOp::Div => {
+                            if r != 0.0 {
+                                finite(l / r)
                             } else {
                                 ConstValue::Unknown
                             }
-                        } else {
-                            ConstValue::Unknown
                         }
+                        BinaryOp::Rem => {
+                            if r != 0.0 {
+                                finite(l % r)
+                            } else {
+                                ConstValue::Unknown
+                            }
+                        }
+                        BinaryOp::Eq => ConstValue::Bool(l == r),
+                        BinaryOp::Ne => ConstValue::Bool(l != r),
+                        BinaryOp::Lt => ConstValue::Bool(l < r),
+                        BinaryOp::Gt => ConstValue::Bool(l > r),
+                        BinaryOp::Le => ConstValue::Bool(l <= r),
+                        BinaryOp::Ge => ConstValue::Bool(l >= r),
+                        _ => ConstValue::Unknown,
                     }
-                    BinaryOp::Eq => ConstValue::Bool(l == r),
-                    BinaryOp::Ne => ConstValue::Bool(l != r),
-                    BinaryOp::Lt => ConstValue::Bool(l < r),
-                    BinaryOp::Gt => ConstValue::Bool(l > r),
-                    BinaryOp::Le => ConstValue::Bool(l <= r),
-                    BinaryOp::Ge => ConstValue::Bool(l >= r),
-                    _ => ConstValue::Unknown,
-                },
+                }
                 (ConstValue::Bool(l), ConstValue::Bool(r)) => match op {
                     BinaryOp::And => {
                         let _ = l;

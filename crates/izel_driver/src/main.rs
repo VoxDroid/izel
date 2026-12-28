@@ -510,7 +510,7 @@ fn main() -> Result<()> {
                     );
                 } else {
                     let text = String::from_utf8_lossy(&cached_bytes);
-                    println!("--- {} ---\n{}\n---------------\n", label, text);
+                    let _ = emit_output(&session, &text, Some(label));
                     println!("Incremental cache hit ({}): stdout", &fp[..12]);
                 }
                 return Ok(());

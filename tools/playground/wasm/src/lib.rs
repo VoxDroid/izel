@@ -936,6 +936,9 @@ impl Evaluator {
             ControlFlow::Value(v) => v,
             cf => return Ok(cf),
         };
+        if matches!(op, BinaryOp::Pipeline) {
+            return self.eval_pipeline(rhs, lv);
+        }
         let rv = match self.eval_expr(rhs)? {
             ControlFlow::Value(v) => v,
             cf => return Ok(cf),
@@ -973,7 +976,16 @@ impl Evaluator {
                     return Err("runtime error: division by zero".to_string())
                 }
                 (Value::Int(a), Value::Int(b)) => Value::Int(self.int_width.wrapping_div(a, b)),
-                (Value::Float(a), Value::Float(b)) => Value::Float(a / b),
+                (Value::Float(_), Value::Float(b)) if b == 0.0 => {
+                    return Err("runtime error: division by zero".to_string())
+                }
+                (Value::Float(a), Value::Float(b)) => {
+                    let res = a / b;
+                    if !res.is_finite() {
+                        return Err("runtime error: non-finite float division".to_string());
+                    }
+                    Value::Float(res)
+                }
                 _ => return Err("cannot divide non-numeric values".to_string()),
             },
             BinaryOp::Rem => match (lv, rv) {
@@ -1004,10 +1016,35 @@ impl Evaluator {
             BinaryOp::BitXor => Value::Int(self.int_width.bit_xor(lv.as_int()?, rv.as_int()?)),
             BinaryOp::Shl => Value::Int(self.int_width.wrapping_shl(lv.as_int()?, rv.as_int()?)),
             BinaryOp::Shr => Value::Int(self.int_width.wrapping_shr(lv.as_int()?, rv.as_int()?)),
-            BinaryOp::And | BinaryOp::Or => unreachable!(),
-            BinaryOp::Pipeline => rv,
+            BinaryOp::And | BinaryOp::Or | BinaryOp::Pipeline => unreachable!(),
         };
         Ok(ControlFlow::Value(result))
+    }
+
+    fn eval_pipeline(&mut self, rhs: &Expr, lv: Value) -> Result<ControlFlow, String> {
+        let (callee_name, eval_args) = match rhs {
+            Expr::Ident(name, _) => (name.clone(), vec![lv]),
+            Expr::Path(segments, _) => (segments.join("::"), vec![lv]),
+            Expr::Call(callee, args) => {
+                let name = match callee.as_ref() {
+                    Expr::Ident(n, _) => n.clone(),
+                    Expr::Path(segs, _) => segs.join("::"),
+                    _ => return Err("unsupported pipeline target".to_string()),
+                };
+                let mut vals = Vec::with_capacity(args.len() + 1);
+                vals.push(lv);
+                for arg in args {
+                    match self.eval_expr(&arg.value)? {
+                        ControlFlow::Value(v) => vals.push(v),
+                        cf => return Ok(cf),
+                    }
+                }
+                (name, vals)
+            }
+            _ => return Err("unsupported pipeline target".to_string()),
+        };
+
+        self.invoke_named_call(&callee_name, eval_args)
     }
 
     fn eval_call(&mut self, callee: &Expr, args: &[ast::Arg]) -> Result<ControlFlow, String> {
@@ -1065,6 +1102,15 @@ impl Evaluator {
             }
         }
 
+        self.invoke_named_call(&callee_name, eval_args)
+    }
+
+    fn invoke_named_call(
+        &mut self,
+        callee_name: &str,
+        eval_args: Vec<Value>,
+    ) -> Result<ControlFlow, String> {
+        let callee_name = callee_name.to_string();
         // Builtin associated constructors
         if callee_name == "Vec::new" {
             return Ok(ControlFlow::Value(Value::Vec(Vec::new())));
@@ -3039,4 +3085,33 @@ forge main() -> i32 {
         Err(err) => assert!(err.contains("non-finite float remainder"), "{err}"),
         Ok(_) => panic!("expected non-finite float remainder error"),
     }
+}
+
+#[cfg(test)]
+#[test]
+fn test_v0890_wasm_pipeline_and_float_div_guards() {
+    let src = r#"
+forge add(a: i32, b: i32) -> i32 { give a + b }
+forge double(x: i32) -> i32 { give x * 2 }
+forge main() -> i32 {
+    let v = 5 |> double |> add(3)
+    println_int(v)
+    give 0
+}
+"#;
+    let out = run_playground(src);
+    assert!(out.contains("13"), "expected pipeline output 13, got: {out}");
+
+    let div_zero = r#"
+forge main() -> i32 {
+    let x = 1.0 / 0.0
+    println(x)
+    give 0
+}
+"#;
+    let err_out = run_playground(div_zero);
+    assert!(
+        err_out.contains("division by zero") || err_out.contains("non-finite") || err_out.contains("error"),
+        "expected float division by zero guard, got: {err_out}"
+    );
 }

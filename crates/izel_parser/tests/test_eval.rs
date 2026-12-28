@@ -682,3 +682,39 @@ fn test_v0880_eval_string_ordering_nonfinite_rem_and_mutability() {
     });
     assert_eq!(eval_expr(&shadow_blk, &ctx), ConstValue::Unknown);
 }
+
+#[test]
+fn test_v0890_eval_float_nonfinite_arith_returns_unknown() {
+    let mut env = HashMap::new();
+    env.insert("huge".to_string(), ConstValue::Float(1e308));
+    env.insert("tiny".to_string(), ConstValue::Float(1e-308));
+    env.insert("inf".to_string(), ConstValue::Float(f64::INFINITY));
+
+    let add_ov = Expr::Binary(
+        BinaryOp::Add,
+        Box::new(Expr::Ident("huge".to_string(), Span::dummy())),
+        Box::new(Expr::Ident("huge".to_string(), Span::dummy())),
+    );
+    assert_eq!(eval_expr(&add_ov, &env), ConstValue::Unknown);
+
+    let sub_nan = Expr::Binary(
+        BinaryOp::Sub,
+        Box::new(Expr::Ident("inf".to_string(), Span::dummy())),
+        Box::new(Expr::Ident("inf".to_string(), Span::dummy())),
+    );
+    assert_eq!(eval_expr(&sub_nan, &env), ConstValue::Unknown);
+
+    let mul_ov = Expr::Binary(
+        BinaryOp::Mul,
+        Box::new(Expr::Ident("huge".to_string(), Span::dummy())),
+        Box::new(Expr::Literal(Literal::Float(10.0))),
+    );
+    assert_eq!(eval_expr(&mul_ov, &env), ConstValue::Unknown);
+
+    let div_ov = Expr::Binary(
+        BinaryOp::Div,
+        Box::new(Expr::Ident("huge".to_string(), Span::dummy())),
+        Box::new(Expr::Ident("tiny".to_string(), Span::dummy())),
+    );
+    assert_eq!(eval_expr(&div_ov, &env), ConstValue::Unknown);
+}

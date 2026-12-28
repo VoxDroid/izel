@@ -413,7 +413,7 @@ impl MirLowerer {
                     izel_parser::ast::Literal::Bool(b) => Constant::Bool(*b),
                     izel_parser::ast::Literal::Str(s) => Constant::Str(s.clone()),
                     izel_parser::ast::Literal::ByteStr(b) => Constant::Bytes(b.clone()),
-                    izel_parser::ast::Literal::Nil => Constant::Bool(false),
+                    izel_parser::ast::Literal::Nil => Constant::Nil,
                 };
                 let cond = self.new_local(
                     "pat_eq".to_string(),
@@ -433,10 +433,13 @@ impl MirLowerer {
             }
             izel_parser::ast::Pattern::Or(pats) => {
                 let mut acc: Option<Operand> = None;
+                let mut has_never = false;
                 for sub in pats {
                     match self.emit_pattern_match(sub, target_local) {
                         PatternMatch::Always => return PatternMatch::Always,
-                        PatternMatch::Never => continue,
+                        PatternMatch::Never => {
+                            has_never = true;
+                        }
                         PatternMatch::Cond(sub_cond) => {
                             acc = Some(match acc {
                                 None => sub_cond,
@@ -457,7 +460,11 @@ impl MirLowerer {
                         }
                     }
                 }
-                acc.map_or(PatternMatch::Never, PatternMatch::Cond)
+                if has_never {
+                    PatternMatch::Never
+                } else {
+                    acc.map_or(PatternMatch::Never, PatternMatch::Cond)
+                }
             }
             _ => PatternMatch::Never,
         }
@@ -472,7 +479,7 @@ impl MirLowerer {
                     izel_parser::ast::Literal::Bool(v) => Constant::Bool(*v),
                     izel_parser::ast::Literal::Str(s) => Constant::Str(s.clone()),
                     izel_parser::ast::Literal::ByteStr(b) => Constant::Bytes(b.clone()),
-                    izel_parser::ast::Literal::Nil => Constant::Bool(false),
+                    izel_parser::ast::Literal::Nil => Constant::Nil,
                 };
                 Rvalue::Use(Operand::Constant(constant))
             }
@@ -1382,6 +1389,7 @@ impl MirLowerer {
                 Constant::Float(_) => Type::Prim(PrimType::F64),
                 Constant::Bool(_) => Type::Prim(PrimType::Bool),
                 Constant::Str(_) | Constant::Bytes(_) => Type::Prim(PrimType::Str),
+                Constant::Nil => Type::Prim(PrimType::Void),
             },
         }
     }
@@ -3401,6 +3409,15 @@ mod tests {
                         HirArm {
                             pattern: Pattern::Or(vec![
                                 Pattern::Literal(Literal::Int(1)),
+                                Pattern::Literal(Literal::Int(3)),
+                            ]),
+                            bindings: vec![],
+                            guard: None,
+                            body: HirExpr::Literal(Literal::Int(15)),
+                        },
+                        HirArm {
+                            pattern: Pattern::Or(vec![
+                                Pattern::Literal(Literal::Int(1)),
                                 Pattern::Tuple(vec![]),
                             ]),
                             bindings: vec![],
@@ -3438,5 +3455,9 @@ mod tests {
             .any(|bb| matches!(bb.terminator, Some(Terminator::Goto(_))));
         assert!(has_switch);
         assert!(has_goto);
+        assert_eq!(
+            MirLowerer::new().operand_type(&Operand::Constant(Constant::Nil)),
+            Type::Prim(PrimType::Void)
+        );
     }
 }

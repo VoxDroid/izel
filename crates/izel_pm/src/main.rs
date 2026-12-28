@@ -347,41 +347,82 @@ fn current_dir_or_err() -> Result<PathBuf, String> {
     map_io(current_dir_checked(), "failed to read current directory")
 }
 
-fn eval_izel_source_with_izelc(source: &str) -> Result<String, String> {
-    let izelc = discover_izelc_candidates().remove(0);
-    static REPL_TMP_SEQ: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
-    struct ReplTempGuard(PathBuf);
-    impl Drop for ReplTempGuard {
-        fn drop(&mut self) {
-            let _ = fs::remove_file(&self.0);
+struct ReplTempGuard(PathBuf);
+
+impl Drop for ReplTempGuard {
+    fn drop(&mut self) {
+        let _ = fs::remove_file(&self.0);
+    }
+}
+
+fn create_repl_temp_file_in(
+    dir: &Path,
+    pid: u32,
+    nanos: u128,
+    next_seq: &mut dyn FnMut() -> u64,
+    max_attempts: usize,
+) -> Result<(PathBuf, fs::File), String> {
+    for _ in 0..max_attempts {
+        let seq = next_seq();
+        let candidate = dir.join(format!("izel_repl_{}_{}_{}.iz", pid, nanos, seq));
+        match fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(&candidate)
+        {
+            Ok(f) => return Ok((candidate, f)),
+            Err(e) if e.kind() == io::ErrorKind::AlreadyExists => continue,
+            Err(e) => return map_io(Err(e), "failed to write repl temp file"),
         }
     }
-    let nanos = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map(|d| d.as_nanos())
-        .unwrap_or(0);
-    let seq = REPL_TMP_SEQ.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-    let tmp = env::temp_dir().join(format!(
-        "izel_repl_{}_{}_{}.iz",
-        std::process::id(),
-        nanos,
-        seq
-    ));
+    map_io(
+        Err(io::Error::new(
+            io::ErrorKind::AlreadyExists,
+            "exhausted repl temp file candidates",
+        )),
+        "failed to write repl temp file",
+    )
+}
+
+fn write_repl_temp_file_in(
+    dir: &Path,
+    pid: u32,
+    nanos: u128,
+    next_seq: &mut dyn FnMut() -> u64,
+    max_attempts: usize,
+    source: &str,
+) -> Result<ReplTempGuard, String> {
+    let (tmp, mut file) = create_repl_temp_file_in(dir, pid, nanos, next_seq, max_attempts)?;
+    let guard = ReplTempGuard(tmp);
     let write_res = if FORCE_PM_REPL_WRITE_FAIL.with(|c| c.replace(false)) {
         Err(io::Error::other("injected repl write error"))
     } else {
         use std::io::Write as _;
-        fs::OpenOptions::new()
-            .write(true)
-            .create_new(true)
-            .open(&tmp)
-            .and_then(|mut f| f.write_all(source.as_bytes()))
+        file.write_all(source.as_bytes())
     };
     map_io(write_res, "failed to write repl temp file")?;
-    let _guard = ReplTempGuard(tmp.clone());
+    Ok(guard)
+}
+
+fn eval_izel_source_with_izelc(source: &str) -> Result<String, String> {
+    let izelc = discover_izelc_candidates().remove(0);
+    static REPL_TMP_SEQ: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+    let nanos = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_nanos())
+        .unwrap_or(0);
+    let guard = write_repl_temp_file_in(
+        &env::temp_dir(),
+        std::process::id(),
+        nanos,
+        &mut || REPL_TMP_SEQ.fetch_add(1, std::sync::atomic::Ordering::Relaxed),
+        64,
+        source,
+    )?;
+    let tmp = &guard.0;
     let output = ProcessCommand::new(&izelc)
         .arg("--run")
-        .arg(&tmp)
+        .arg(tmp)
         .output()
         .map_err(|e| format!("failed to run {}: {}", izelc, e))?;
     if !output.status.success() {
@@ -4765,5 +4806,52 @@ summary = "real"
         let mut f2 = Vec::new();
         super::check_advisory_db_raw(Some(db_pipe), "dep1", "1.0.0", &mut f2);
         assert_eq!(f2.len(), 1);
+    }
+
+    #[test]
+    fn test_v0890_create_repl_temp_file_retry_and_exhaustion() {
+        let dir = std::env::temp_dir().join(format!("izel_v0890_repl_tmp_{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        // Pre-create seq 0 so attempt 0 hits AlreadyExists and retries to seq 1
+        let existing0 = dir.join("izel_repl_99_12345_0.iz");
+        fs::write(&existing0, b"occupied").unwrap();
+        let mut seq = 0u64;
+        let (path, _file) = super::create_repl_temp_file_in(
+            &dir,
+            99,
+            12345,
+            &mut || {
+                let s = seq;
+                seq += 1;
+                s
+            },
+            4,
+        )
+        .unwrap();
+        assert_eq!(path, dir.join("izel_repl_99_12345_1.iz"));
+        // Exhaustion when all candidates already exist
+        let mut seq2 = 0u64;
+        let err = super::create_repl_temp_file_in(
+            &dir,
+            99,
+            12345,
+            &mut || {
+                let s = seq2;
+                seq2 += 1;
+                s
+            },
+            2,
+        )
+        .unwrap_err();
+        assert!(err.contains("exhausted repl temp file candidates"));
+        // Non-AlreadyExists I/O error propagated through write_repl_temp_file_in
+        let missing_dir = dir.join("does_not_exist");
+        let err2 =
+            super::write_repl_temp_file_in(&missing_dir, 99, 12345, &mut || 0, 1, "let x = 1;")
+                .err()
+                .expect("expected write_repl_temp_file_in error");
+        assert!(err2.contains("failed to write repl temp file"));
+        let _ = fs::remove_dir_all(&dir);
     }
 }
