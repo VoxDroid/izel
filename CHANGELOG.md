@@ -4,6 +4,18 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
+## [0.91.0] - 2026-12-28
+
+### Fixed
+- **Parser & Const-Eval (`izel_parser`)**: Preserve generic `<...>` depth across nested `()`/`[]` delimiters in `expr.rs` and restore outer scopes after nested blocks in `eval.rs`.
+- **Type Checker (`izel_typeck`)**: Unify and apply effect boundaries for `Type::Var` pipelines, make `Row` vs `Row` effect unification order-insensitive with `Pure` filtering, adjust effect variable levels in `check_and_adjust`, enforce `unify_invariant` on mutable pointers and function parameters, check indirect call arity/types/callability, resolve qualified `Expr::Path` overloads, check argument types with integer literal coercion in `apply_selected_call_with_tys`, and emit `given`/`else` and `branch` arm mismatch diagnostics.
+- **MIR & Codegen (`izel_mir`, `izel_codegen`)**: Represent `Type::Optional(T)` as tagged `{ i1, T }` LLVM structs with `nil` tag extraction, track `block_exit_bb` across `Assert`-split `Phi` predecessors, coerce `pending_phis` integer widths, decode raw backtick string literals, distinguish `PatternMatch::Unsupported` from `Never`, guard TCO with `forge_def_id`/contracts/terminators, snapshot `HirExpr::Branch` scrutinees, guard `HirExpr::Seek` `try_end` terminators, and skip `StorageLive`/`StorageDead` locals in `Licm`.
+- **Query Cache & Driver (`izel_query`, `izel_driver`)**: Key incremental cache lookups by `EmitKind` (`lookup_for_kind`) and emit cached stdout cleanly.
+- **Package Manager (`izel_pm`)**: Use `splitn(4, '|')` for legacy advisories, accept trailing commas in `parse_semver_interval`, decode `\uXXXX`/`\UXXXXXXXX` escapes in `manifest.rs`, and verify legacy git lockfile remote URLs in `lockfile.rs`.
+- **Linter & Doc Generator (`izel_lint`, `izel_doc`)**: Recurse into nested expressions/blocks for `W0007`/`W0008`/`W0009` and fix `heading_level` calculation in generated docs.
+- **Standard Library (`std/http.iz`, `std/json.iz`)**: Accept RFC 9112 empty HTTP reason phrases (`"200 "`) while still rejecting double spaces, and reject lone UTF-16 surrogates (`\uD800`..`\uDFFF`) in JSON strings.
+- **WASM Playground (`tools/playground/wasm` & `pkg/`)**: Support nested struct field and Vec index assignment targets, validate struct field existence on assignment, guard `UnaryOp::Neg` non-finite floats, evaluate pipeline LHS at callee `i64` parameter width, and rebuild `tools/playground/pkg/` for `v0.91.0`.
+
 ## [0.90.0] - 2026-12-28
 
 ### Fixed

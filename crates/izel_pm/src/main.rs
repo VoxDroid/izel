@@ -1426,7 +1426,9 @@ fn parse_semver_interval(raw: &str) -> Option<SemVerInterval> {
     let mut clauses: Vec<String> = Vec::new();
     for part in raw.split(',') {
         let mut tokens = part.split_whitespace().peekable();
-        tokens.peek()?;
+        if tokens.peek().is_none() {
+            continue;
+        }
         while let Some(tok) = tokens.next() {
             if matches!(tok, ">=" | "<=" | ">" | "<" | "=" | "^" | "~") {
                 let ver = tokens.next()?;
@@ -1435,6 +1437,9 @@ fn parse_semver_interval(raw: &str) -> Option<SemVerInterval> {
                 clauses.push(tok.to_string());
             }
         }
+    }
+    if clauses.is_empty() {
+        return None;
     }
     for clause in &clauses {
         let next = parse_clause_interval(clause)?;
@@ -1541,7 +1546,7 @@ fn check_advisory_db_raw(
             }
             continue;
         }
-        let parts: Vec<&str> = trimmed.split('|').map(|s| s.trim()).collect();
+        let parts: Vec<&str> = trimmed.splitn(4, '|').map(|s| s.trim()).collect();
         if parts.len() >= 4 && parts[0] == dep_name && advisory_version_matches(parts[1], dep_ver) {
             let msg = format!(
                 "advisory {} affects '{}@{}': {}",

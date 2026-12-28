@@ -406,6 +406,15 @@ impl IncrementalCache {
 
     /// Look up a cached artifact by its 64-hex SHA-256 fingerprint, verifying metadata and SHA-256 integrity.
     pub fn lookup(&self, fingerprint: &str) -> Option<Vec<u8>> {
+        self.lookup_inner(fingerprint, None)
+    }
+
+    /// Look up a cached artifact by fingerprint and verify that its metadata `emit_kind` matches.
+    pub fn lookup_for_kind(&self, fingerprint: &str, expected_emit_kind: &str) -> Option<Vec<u8>> {
+        self.lookup_inner(fingerprint, Some(expected_emit_kind))
+    }
+
+    fn lookup_inner(&self, fingerprint: &str, expected_emit_kind: Option<&str>) -> Option<Vec<u8>> {
         Self::validate_key(fingerprint).ok()?;
         let artifact_path = self.artifact_path(fingerprint);
         let meta_path = self.meta_path(fingerprint);
@@ -442,8 +451,14 @@ impl IncrementalCache {
         }
         let expected_size = expected_size?;
         let expected_sha256 = expected_sha256?;
-        if expected_kind.is_none_or(|k| k.is_empty() || k.chars().any(|c| c.is_control())) {
+        let kind = expected_kind?;
+        if kind.is_empty() || kind.chars().any(|c| c.is_control()) {
             return None;
+        }
+        if let Some(req) = expected_emit_kind {
+            if kind != req {
+                return None;
+            }
         }
         let bytes =
             Self::read_regular_nofollow(&artifact_path, Some(expected_size), Some(expected_size))?;
@@ -1079,6 +1094,22 @@ sha256={}
         let (_p2, err2) =
             open_unique_temp_in(&missing, "fp", 42, 99, "art", &mut || 0, 1).unwrap_err();
         assert_ne!(err2.kind(), std::io::ErrorKind::AlreadyExists);
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn test_v0910_lookup_for_kind_rejects_mismatched_emit_kind() {
+        let dir =
+            std::env::temp_dir().join(format!("izel_v0910_cache_kind_{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        let cache = IncrementalCache::new(dir.clone());
+        let fp = "a".repeat(64);
+        cache.store(&fp, "mir", b"mir-data").unwrap();
+        assert_eq!(
+            cache.lookup_for_kind(&fp, "mir").as_deref(),
+            Some(b"mir-data".as_slice())
+        );
+        assert!(cache.lookup_for_kind(&fp, "ir").is_none());
         let _ = fs::remove_dir_all(&dir);
     }
 }

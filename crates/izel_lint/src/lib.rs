@@ -780,9 +780,55 @@ impl UnreachableAfterGiveLint {
                 ));
                 break;
             }
-            if let ast::Stmt::Expr(ast::Expr::Return(_)) = stmt {
-                saw_give = true;
+            match stmt {
+                ast::Stmt::Expr(ast::Expr::Return(_)) => {
+                    saw_give = true;
+                }
+                ast::Stmt::Expr(e) => Self::check_expr(e, context),
+                ast::Stmt::Let { init: Some(e), .. } | ast::Stmt::Assign { expr: e, .. } => {
+                    Self::check_expr(e, context);
+                }
+                _ => {}
             }
+        }
+        if !saw_give {
+            if let Some(tail) = &block.expr {
+                Self::check_expr(tail, context);
+            }
+        }
+    }
+
+    fn check_expr(expr: &ast::Expr, context: &mut LintContext) {
+        match expr {
+            ast::Expr::Given {
+                then_block,
+                else_expr,
+                ..
+            } => {
+                Self::check_block(then_block, context);
+                if let Some(el) = else_expr {
+                    Self::check_expr(el, context);
+                }
+            }
+            ast::Expr::While { body, .. }
+            | ast::Expr::Each { body, .. }
+            | ast::Expr::Loop(body)
+            | ast::Expr::Zone { body, .. }
+            | ast::Expr::Block(body) => Self::check_block(body, context),
+            ast::Expr::Branch { arms, .. } => {
+                for arm in arms {
+                    Self::check_expr(&arm.body, context);
+                }
+            }
+            ast::Expr::Seek {
+                body, catch_body, ..
+            } => {
+                Self::check_block(body, context);
+                if let Some(cb) = catch_body {
+                    Self::check_block(cb, context);
+                }
+            }
+            _ => {}
         }
     }
 }
@@ -858,9 +904,38 @@ impl BooleanComparisonLint {
                 Self::check_expr(cond, context);
                 Self::check_block(body, context);
             }
-            ast::Expr::Return(inner) => Self::check_expr(inner, context),
-            ast::Expr::Zone { body, .. } | ast::Expr::Block(body) => {
+            ast::Expr::Return(inner) | ast::Expr::Unary(_, inner) => {
+                Self::check_expr(inner, context);
+            }
+            ast::Expr::Loop(body) | ast::Expr::Zone { body, .. } | ast::Expr::Block(body) => {
                 Self::check_block(body, context);
+            }
+            ast::Expr::Each { iter, body, .. } => {
+                Self::check_expr(iter, context);
+                Self::check_block(body, context);
+            }
+            ast::Expr::Branch { target, arms } => {
+                Self::check_expr(target, context);
+                for arm in arms {
+                    if let Some(g) = &arm.guard {
+                        Self::check_expr(g, context);
+                    }
+                    Self::check_expr(&arm.body, context);
+                }
+            }
+            ast::Expr::Call(callee, args) => {
+                Self::check_expr(callee, context);
+                for arg in args {
+                    Self::check_expr(&arg.value, context);
+                }
+            }
+            ast::Expr::Seek {
+                body, catch_body, ..
+            } => {
+                Self::check_block(body, context);
+                if let Some(cb) = catch_body {
+                    Self::check_block(cb, context);
+                }
             }
             _ => {}
         }
@@ -951,6 +1026,36 @@ impl UnusedVariableLint {
             | ast::Expr::Block(body)
             | ast::Expr::Zone { body, .. } => {
                 Self::find_unused_in_block(body, out);
+            }
+            ast::Expr::Branch { target, arms } => {
+                Self::find_unused_in_expr(target, out);
+                for arm in arms {
+                    if let Some(g) = &arm.guard {
+                        Self::find_unused_in_expr(g, out);
+                    }
+                    Self::find_unused_in_expr(&arm.body, out);
+                }
+            }
+            ast::Expr::Seek {
+                body, catch_body, ..
+            } => {
+                Self::find_unused_in_block(body, out);
+                if let Some(cb) = catch_body {
+                    Self::find_unused_in_block(cb, out);
+                }
+            }
+            ast::Expr::Call(callee, args) => {
+                Self::find_unused_in_expr(callee, out);
+                for arg in args {
+                    Self::find_unused_in_expr(&arg.value, out);
+                }
+            }
+            ast::Expr::Binary(_, lhs, rhs) => {
+                Self::find_unused_in_expr(lhs, out);
+                Self::find_unused_in_expr(rhs, out);
+            }
+            ast::Expr::Unary(_, inner) | ast::Expr::Return(inner) => {
+                Self::find_unused_in_expr(inner, out);
             }
             _ => {}
         }
@@ -3518,6 +3623,68 @@ bridge "C" {
                 .any(|d| d.message.contains("ext_pure")),
             "expected W0011 on bridge forge ext_pure, got {:?}",
             ctx.diagnostics
+        );
+    }
+
+    #[test]
+    fn test_v0910_nested_unreachable_bool_cmp_and_unused_var_lints() {
+        let src = r#"
+forge demo(x: i32, flag: bool, xs: i32) {
+    seek {
+        let a = 1
+    } catch e {
+        give 1
+        let dead = 2
+    }
+    each item in xs {
+        given flag == true {
+            let y = 1
+        }
+    }
+    branch x {
+        1 given flag == false => 10,
+        _ => 20
+    }
+    seek {
+        given flag == true { let z = 1 }
+    } catch err {
+        given flag == false { let u = 2 }
+    }
+    helper(flag == true, { let unused_arg = 1; 0 })
+}
+"#;
+        let mut lexer = izel_lexer::Lexer::new(src, izel_span::SourceId(0));
+        let mut tokens = Vec::new();
+        loop {
+            let tok = lexer.next_token();
+            let is_eof = tok.kind == izel_lexer::TokenKind::Eof;
+            tokens.push(tok);
+            if is_eof {
+                break;
+            }
+        }
+        let cst = izel_parser::Parser::new(tokens, src.to_string()).parse_source_file();
+        let module = izel_ast_lower::Lowerer::new(src).lower_module(&cst);
+        let mut ctx_u = LintContext::new();
+        UnreachableAfterGiveLint.check(&module, &mut ctx_u);
+        assert!(
+            !ctx_u.diagnostics.is_empty(),
+            "expected W0007 in seek catch"
+        );
+
+        let mut ctx_b = LintContext::new();
+        BooleanComparisonLint.check(&module, &mut ctx_b);
+        assert!(
+            ctx_b.diagnostics.len() >= 4,
+            "expected W0008 in each/branch guard/seek catch: {:?}",
+            ctx_b.diagnostics
+        );
+
+        let mut ctx_v = LintContext::new();
+        UnusedVariableLint.check(&module, &mut ctx_v);
+        assert!(
+            !ctx_v.diagnostics.is_empty(),
+            "expected W0009 in nested blocks"
         );
     }
 }

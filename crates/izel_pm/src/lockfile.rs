@@ -131,6 +131,18 @@ pub fn resolve_cached_git_dir(
     let safe_ver = version.replace([':', '='], "-");
     let legacy = dir.join("git").join(format!("{}-{}", name, safe_ver));
     if fs::symlink_metadata(&legacy).is_ok_and(|m| m.is_dir()) {
+        let cfg = legacy.join(".git").join("config");
+        if let Ok(text) = fs::read_to_string(&cfg) {
+            let expected_url = source.strip_prefix("git+").unwrap_or(source);
+            let url_matches = text
+                .lines()
+                .map(str::trim)
+                .filter_map(|l| l.strip_prefix("url = "))
+                .any(|u| u.trim() == expected_url);
+            if !url_matches {
+                return None;
+            }
+        }
         Some(legacy)
     } else {
         None
@@ -2202,6 +2214,35 @@ version = "1.0.0"
             err.contains("Izel.lock git version mismatch"),
             "unexpected error: {err}"
         );
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn test_v0910_resolve_cached_git_dir_verifies_legacy_remote_url() {
+        let dir =
+            std::env::temp_dir().join(format!("izel_v0910_git_legacy_{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        let legacy = dir.join("git").join("mypkg-tag-v1.0.0");
+        fs::create_dir_all(legacy.join(".git")).unwrap();
+        fs::write(
+            legacy.join(".git").join("config"),
+            "[remote \"origin\"]\n\turl = https://example.com/a/mypkg.git\n",
+        )
+        .unwrap();
+        let hit = super::resolve_cached_git_dir(
+            Some(&dir),
+            "mypkg",
+            "git+https://example.com/a/mypkg.git",
+            "tag=v1.0.0",
+        );
+        assert_eq!(hit.as_deref(), Some(legacy.as_path()));
+        let miss = super::resolve_cached_git_dir(
+            Some(&dir),
+            "mypkg",
+            "git+https://evil.example/a/mypkg.git",
+            "tag=v1.0.0",
+        );
+        assert!(miss.is_none(), "mismatched legacy URL must be rejected");
         let _ = fs::remove_dir_all(&dir);
     }
 }

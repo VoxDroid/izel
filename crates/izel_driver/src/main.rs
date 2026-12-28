@@ -512,7 +512,7 @@ fn main() -> Result<()> {
                 sources,
             };
             let fp = fp_input.compute_fingerprint();
-            if let Some(cached_bytes) = cache.lookup(&fp) {
+            if let Some(cached_bytes) = cache.lookup_for_kind(&fp, label) {
                 if let Some(out_path) = incremental_output_path(&session, input_path, label) {
                     restore_cached_artifact(&out_path, &cached_bytes, label == "bin")?;
                     println!(

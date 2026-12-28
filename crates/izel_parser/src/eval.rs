@@ -13,6 +13,16 @@ pub enum ConstValue {
 }
 
 pub fn eval_expr(expr: &Expr, context: &HashMap<String, ConstValue>) -> ConstValue {
+    let mut scoped = context.clone();
+    let mut mutables = std::collections::HashSet::new();
+    eval_expr_in_scope(expr, &mut scoped, &mut mutables)
+}
+
+fn eval_expr_in_scope(
+    expr: &Expr,
+    context: &mut HashMap<String, ConstValue>,
+    mutables: &mut std::collections::HashSet<String>,
+) -> ConstValue {
     match expr {
         Expr::Literal(lit) => match lit {
             Literal::Int(i) => ConstValue::Int(*i),
@@ -23,16 +33,16 @@ pub fn eval_expr(expr: &Expr, context: &HashMap<String, ConstValue>) -> ConstVal
             Literal::Nil => ConstValue::Nil,
         },
         Expr::Ident(name, _) => context.get(name).cloned().unwrap_or(ConstValue::Unknown),
-        Expr::Block(block) => eval_block(block, context),
+        Expr::Block(block) => eval_block(block, context, mutables),
         Expr::Given {
             cond,
             then_block,
             else_expr,
-        } => match eval_expr(cond, context) {
-            ConstValue::Bool(true) => eval_block(then_block, context),
+        } => match eval_expr_in_scope(cond, context, mutables) {
+            ConstValue::Bool(true) => eval_block(then_block, context, mutables),
             ConstValue::Bool(false) => {
                 if let Some(e) = else_expr {
-                    eval_expr(e, context)
+                    eval_expr_in_scope(e, context, mutables)
                 } else {
                     ConstValue::Nil
                 }
@@ -40,14 +50,14 @@ pub fn eval_expr(expr: &Expr, context: &HashMap<String, ConstValue>) -> ConstVal
             _ => ConstValue::Unknown,
         },
         Expr::Binary(op, left, right) => {
-            let lv = eval_expr(left, context);
+            let lv = eval_expr_in_scope(left, context, mutables);
             if *op == BinaryOp::And && matches!(lv, ConstValue::Bool(false)) {
                 return ConstValue::Bool(false);
             }
             if *op == BinaryOp::Or && matches!(lv, ConstValue::Bool(true)) {
                 return ConstValue::Bool(true);
             }
-            let rv = eval_expr(right, context);
+            let rv = eval_expr_in_scope(right, context, mutables);
             match (lv, rv) {
                 (ConstValue::Int(l), ConstValue::Int(r)) => match op {
                     BinaryOp::Add => ConstValue::Int(l.wrapping_add(r)),
@@ -174,7 +184,7 @@ pub fn eval_expr(expr: &Expr, context: &HashMap<String, ConstValue>) -> ConstVal
             }
         }
         Expr::Unary(op, inner) => {
-            let v = eval_expr(inner, context);
+            let v = eval_expr_in_scope(inner, context, mutables);
             match v {
                 ConstValue::Int(i) => match op {
                     UnaryOp::Neg => ConstValue::Int(i.wrapping_neg()),
@@ -196,62 +206,102 @@ pub fn eval_expr(expr: &Expr, context: &HashMap<String, ConstValue>) -> ConstVal
     }
 }
 
-fn eval_block(block: &crate::ast::Block, context: &HashMap<String, ConstValue>) -> ConstValue {
-    let mut scoped = context.clone();
-    let mut mutables: std::collections::HashSet<String> = std::collections::HashSet::new();
+fn eval_block(
+    block: &crate::ast::Block,
+    context: &mut HashMap<String, ConstValue>,
+    mutables: &mut std::collections::HashSet<String>,
+) -> ConstValue {
+    let mut saved_bindings: Vec<(String, Option<ConstValue>, bool)> = Vec::new();
+    let mut shadowed = std::collections::HashSet::new();
+
+    let restore = |context: &mut HashMap<String, ConstValue>,
+                   mutables: &mut std::collections::HashSet<String>,
+                   saved: Vec<(String, Option<ConstValue>, bool)>| {
+        for (name, prev_val, was_mut) in saved.into_iter().rev() {
+            match prev_val {
+                Some(v) => {
+                    context.insert(name.clone(), v);
+                }
+                None => {
+                    context.remove(&name);
+                }
+            }
+            if was_mut {
+                mutables.insert(name);
+            } else {
+                mutables.remove(&name);
+            }
+        }
+    };
 
     for stmt in &block.stmts {
         match stmt {
             Stmt::Let { pat, init, .. } => {
                 let Some(init_expr) = init else {
+                    restore(context, mutables, saved_bindings);
                     return ConstValue::Unknown;
                 };
 
-                let value = eval_expr(init_expr, &scoped);
+                let value = eval_expr_in_scope(init_expr, context, mutables);
                 if value == ConstValue::Unknown {
+                    restore(context, mutables, saved_bindings);
                     return ConstValue::Unknown;
                 }
 
                 if let Pattern::Ident(name, is_mut, _) = pat {
-                    scoped.insert(name.clone(), value);
+                    if shadowed.insert(name.clone()) {
+                        saved_bindings.push((
+                            name.clone(),
+                            context.get(name).cloned(),
+                            mutables.contains(name),
+                        ));
+                    }
+                    context.insert(name.clone(), value);
                     if *is_mut {
                         mutables.insert(name.clone());
                     } else {
                         mutables.remove(name);
                     }
                 } else {
+                    restore(context, mutables, saved_bindings);
                     return ConstValue::Unknown;
                 }
             }
             Stmt::Assign { target, expr, .. } => {
-                let value = eval_expr(expr, &scoped);
+                let value = eval_expr_in_scope(expr, context, mutables);
                 if value == ConstValue::Unknown {
+                    restore(context, mutables, saved_bindings);
                     return ConstValue::Unknown;
                 }
 
                 if let Expr::Ident(name, _) = target {
-                    if scoped.contains_key(name) && mutables.contains(name) {
-                        scoped.insert(name.clone(), value);
+                    if context.contains_key(name) && mutables.contains(name) {
+                        context.insert(name.clone(), value);
                     } else {
+                        restore(context, mutables, saved_bindings);
                         return ConstValue::Unknown;
                     }
                 } else {
+                    restore(context, mutables, saved_bindings);
                     return ConstValue::Unknown;
                 }
             }
             Stmt::Expr(expr) => {
-                if eval_expr(expr, &scoped) == ConstValue::Unknown {
+                if eval_expr_in_scope(expr, context, mutables) == ConstValue::Unknown {
+                    restore(context, mutables, saved_bindings);
                     return ConstValue::Unknown;
                 }
             }
         }
     }
 
-    if let Some(expr) = &block.expr {
-        eval_expr(expr, &scoped)
+    let res = if let Some(expr) = &block.expr {
+        eval_expr_in_scope(expr, context, mutables)
     } else {
         ConstValue::Nil
-    }
+    };
+    restore(context, mutables, saved_bindings);
+    res
 }
 
 #[cfg_attr(coverage_nightly, coverage(off))]
@@ -496,5 +546,41 @@ mod tests {
             eval_expr(&Expr::Binary(BinaryOp::Ge, b2, b1), &ctx),
             ConstValue::Bool(true)
         );
+    }
+
+    #[test]
+    fn test_v0910_nested_block_restores_shadowed_outer_mut_and_propagates_mutation() {
+        let mut ctx = std::collections::HashMap::new();
+        ctx.insert("outer".to_string(), ConstValue::Int(1));
+        let sp = izel_span::Span::dummy();
+        let inner = Expr::Block(Block {
+            stmts: vec![Stmt::Let {
+                pat: Pattern::Ident("x".into(), false, sp),
+                ty: None,
+                init: Some(Expr::Literal(Literal::Int(99))),
+                span: sp,
+            }],
+            expr: None,
+            span: sp,
+        });
+        let outer = Expr::Block(Block {
+            stmts: vec![
+                Stmt::Let {
+                    pat: Pattern::Ident("x".into(), true, sp),
+                    ty: None,
+                    init: Some(Expr::Literal(Literal::Int(1))),
+                    span: sp,
+                },
+                Stmt::Expr(inner),
+                Stmt::Assign {
+                    target: Expr::Ident("x".into(), sp),
+                    expr: Expr::Literal(Literal::Int(2)),
+                    span: sp,
+                },
+            ],
+            expr: Some(Box::new(Expr::Ident("x".into(), sp))),
+            span: sp,
+        });
+        assert_eq!(eval_expr(&outer, &ctx), ConstValue::Int(2));
     }
 }

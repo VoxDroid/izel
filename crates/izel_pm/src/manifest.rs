@@ -211,6 +211,26 @@ pub fn unquote_manifest_value(raw: &str) -> Result<String, String> {
                     'n' => out.push('\n'),
                     'r' => out.push('\r'),
                     't' => out.push('\t'),
+                    'u' | 'U' => {
+                        let digits = if esc == 'u' { 4 } else { 8 };
+                        let mut hex = String::with_capacity(digits);
+                        for _ in 0..digits {
+                            let Some(h) = chars.next() else {
+                                return Err(format!(
+                                    "Incomplete '\\{}' escape sequence in Izel.toml",
+                                    esc
+                                ));
+                            };
+                            hex.push(h);
+                        }
+                        let code = u32::from_str_radix(&hex, 16).map_err(|_| {
+                            format!("Invalid hex digits '{}' in '\\{}' escape", hex, esc)
+                        })?;
+                        let ch = char::from_u32(code).ok_or_else(|| {
+                            format!("Invalid Unicode scalar value U+{:04X} in Izel.toml", code)
+                        })?;
+                        out.push(ch);
+                    }
                     other => {
                         return Err(format!("Unknown escape '\\{}' in Izel.toml", other));
                     }
@@ -900,5 +920,21 @@ k = "v"
         let empty_ver = "[package]\nname = \"demo\"\nversion = \"0.1.0\"\n\n[dependencies]\nfoo = { version = \"\" }\n";
         assert!(super::parse_manifest(empty_ver).is_err());
         assert!(parse_manifest("[package]\nname = \"a\"\nversion = \"1.0.0\"\n[dependencies]\nbad2 = { version = \"1.0.0\", extra = \"x\" }\n").is_err());
+    }
+
+    #[test]
+    fn test_v0910_manifest_unicode_escapes() {
+        let ok = "[package]\nname = \"\\u0041\\U0001F600\"\nversion = \"0.1.0\"\n";
+        let m = super::parse_manifest(ok).expect("valid \\u and \\U escapes should parse");
+        assert_eq!(m.package.name, "A\u{1F600}");
+
+        let trunc = "[package]\nname = \"\\u12\"\nversion = \"0.1.0\"\n";
+        assert!(super::parse_manifest(trunc).is_err());
+
+        let bad_hex = "[package]\nname = \"\\uZZZZ\"\nversion = \"0.1.0\"\n";
+        assert!(super::parse_manifest(bad_hex).is_err());
+
+        let surrogate = "[package]\nname = \"\\uD800\"\nversion = \"0.1.0\"\n";
+        assert!(super::parse_manifest(surrogate).is_err());
     }
 }

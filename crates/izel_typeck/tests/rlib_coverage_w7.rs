@@ -404,3 +404,30 @@ forge use_ptr(p: *~Boxed) -> i64 {
     tc2.check_project(&main_mod, mods);
     assert_eq!(tc2.trait_impls.get("SharedW").unwrap().len(), 2);
 }
+
+#[test]
+fn test_v0910_apply_selected_call_generic_arg_mismatch_rlib() {
+    let src_pair = "forge take_ptr(p: ptr) {}\nforge pair<T>(a: T, b: T) -> T { give a }\nforge use_pair(b: *u8) -> i32 { take_ptr(b); given true { 1 }; given true { 1 } else { 2 }; let _g = given true { 1 }; let _gv = given true {}; hold v = given true { 1 } else { \"hi\" }; give pair(1, \"hi\") }\n";
+    let mut lx = izel_lexer::Lexer::new(src_pair, izel_span::SourceId(0));
+    let mut toks = Vec::new();
+    loop {
+        let t = lx.next_token();
+        let eof = t.kind == izel_lexer::TokenKind::Eof;
+        toks.push(t);
+        if eof {
+            break;
+        }
+    }
+    let cst = izel_parser::Parser::new(toks, src_pair.to_string()).parse_source_file();
+    let module = izel_ast_lower::Lowerer::new(src_pair).lower_module(&cst);
+    let mut tc_pair = TypeChecker::new();
+    tc_pair.check_ast(&module);
+    assert!(
+        tc_pair
+            .diagnostics
+            .iter()
+            .any(|d| d.message.contains("Argument type mismatch")),
+        "expected Argument type mismatch, got: {:?}",
+        tc_pair.diagnostics
+    );
+}

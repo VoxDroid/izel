@@ -249,7 +249,10 @@ impl Parser {
                     children.push(SyntaxElement::Token(self.bump()));
                     return SyntaxNode::new(NodeKind::ParenExpr, children);
                 }
+                let saved_depth = self.generic_arg_depth;
+                self.generic_arg_depth = 0;
                 children.push(SyntaxElement::Node(self.parse_expr(Precedence::None)));
+                self.generic_arg_depth = saved_depth;
                 children.extend(self.eat_trivia());
                 if self.current_kind() == TokenKind::CloseParen {
                     children.push(SyntaxElement::Token(self.bump()));
@@ -445,7 +448,10 @@ impl Parser {
         let mut children = vec![SyntaxElement::Node(lhs)];
         children.extend(self.eat_trivia());
         children.push(SyntaxElement::Token(self.bump())); // [
+        let saved_depth = self.generic_arg_depth;
+        self.generic_arg_depth = 0;
         children.push(SyntaxElement::Node(self.parse_expr(Precedence::None)));
+        self.generic_arg_depth = saved_depth;
         children.extend(self.eat_trivia());
         if self.current_kind() == TokenKind::CloseBracket {
             children.push(SyntaxElement::Token(self.bump()));
