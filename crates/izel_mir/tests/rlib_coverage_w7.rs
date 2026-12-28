@@ -902,3 +902,63 @@ fn test_v0880_branch_pattern_match_never_and_or_variants() {
     assert!(has_switch, "expected SwitchInt for satisfiable Or arm");
     assert!(has_goto, "expected Goto for unsupported Never arm");
 }
+
+#[test]
+fn test_v0910_licm_skips_storage_live_local_rlib() {
+    use izel_mir::{
+        BasicBlock, BinOp, Constant, ControlFlow, Instruction, Local, LocalData, MirBody, Operand,
+        Rvalue, Terminator,
+    };
+    let mut body = MirBody::new();
+    body.locals = vec![
+        LocalData {
+            name: "x".into(),
+            ty: Type::Prim(PrimType::I32),
+        },
+        LocalData {
+            name: "cond".into(),
+            ty: Type::Prim(PrimType::Bool),
+        },
+    ];
+    let pre = body.entry;
+    let hdr = body.blocks.add_node(BasicBlock {
+        instructions: vec![],
+        terminator: None,
+    });
+    let loop_body = body.blocks.add_node(BasicBlock {
+        instructions: vec![
+            Instruction::StorageLive(Local(0)),
+            Instruction::Assign(
+                Local(0),
+                Rvalue::Binary(
+                    BinOp::Add,
+                    Operand::Constant(Constant::Int(1)),
+                    Operand::Constant(Constant::Int(2)),
+                ),
+            ),
+            Instruction::StorageDead(Local(0)),
+        ],
+        terminator: Some(Terminator::Goto(hdr)),
+    });
+    let exit = body.blocks.add_node(BasicBlock {
+        instructions: vec![],
+        terminator: Some(Terminator::Return(Some(Operand::Constant(Constant::Int(
+            0,
+        ))))),
+    });
+    body.blocks[pre].terminator = Some(Terminator::Goto(hdr));
+    body.blocks.add_edge(pre, hdr, ControlFlow::Unconditional);
+    body.blocks[hdr].terminator = Some(Terminator::SwitchInt(
+        Operand::Copy(Local(1)),
+        vec![(1, loop_body)],
+        exit,
+    ));
+    body.blocks
+        .add_edge(hdr, loop_body, ControlFlow::Conditional(true));
+    body.blocks
+        .add_edge(hdr, exit, ControlFlow::Conditional(false));
+    body.blocks
+        .add_edge(loop_body, hdr, ControlFlow::Unconditional);
+
+    assert!(!izel_mir::optim::Licm::run_changed(&mut body));
+}

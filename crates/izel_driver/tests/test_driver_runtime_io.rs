@@ -2699,3 +2699,78 @@ fn test_v0870_driver_temp_obj_create_failure_in_bin_and_default_out() {
 
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn test_v0910_std_http_empty_reason_and_json_lone_surrogate() {
+    let dir = std::env::temp_dir().join(format!("izel_v0910_std_http_json_{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let repo_root = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .parent()
+        .unwrap()
+        .parent()
+        .unwrap()
+        .to_path_buf();
+
+    let cases = [
+        (
+            "http_main.iz",
+            "http_bin",
+            r#"draw std::http::*
+
+forge main() -> int {
+    given !http_has_valid_status_line("200 ") {
+        give 1
+    }
+    given http_has_valid_status_line("200  ") {
+        give 2
+    }
+    give 0
+}
+"#,
+        ),
+        (
+            "json_main.iz",
+            "json_bin",
+            r#"draw std::json::*
+
+forge main() -> int {
+    given json_is_valid("\"\\uD800\"") {
+        give 3
+    }
+    given !json_is_valid("\"\\u0041\"") {
+        give 4
+    }
+    give 0
+}
+"#,
+        ),
+    ];
+
+    for (src_name, bin_name, code) in cases {
+        let src = dir.join(src_name);
+        let bin = dir.join(bin_name);
+        std::fs::write(&src, code).unwrap();
+        let compile = std::process::Command::new(env!("CARGO_BIN_EXE_izelc"))
+            .current_dir(&repo_root)
+            .arg(&src)
+            .arg("-o")
+            .arg(&bin)
+            .output()
+            .unwrap();
+        assert!(
+            compile.status.success(),
+            "izelc compile failed for {src_name}:\nstdout: {}\nstderr: {}",
+            String::from_utf8_lossy(&compile.stdout),
+            String::from_utf8_lossy(&compile.stderr)
+        );
+        let run = std::process::Command::new(&bin).output().unwrap();
+        assert!(
+            run.status.success(),
+            "{bin_name} exited with {:?}",
+            run.status.code()
+        );
+    }
+
+    let _ = std::fs::remove_dir_all(&dir);
+}

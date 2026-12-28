@@ -9,6 +9,7 @@ enum PatternMatch {
     Always,
     Cond(Operand),
     Never,
+    Unsupported,
 }
 
 pub struct MirLowerer {
@@ -16,6 +17,8 @@ pub struct MirLowerer {
     current_block: BlockId,
     header: BlockId,
     forge_name: String,
+    forge_def_id: DefId,
+    has_requires: bool,
     param_defs: Vec<DefId>,
     /// Map from DefId to Local slot
     vars: HashMap<DefId, Local>,
@@ -42,6 +45,8 @@ impl MirLowerer {
             current_block: entry,
             header: entry,
             forge_name: String::new(),
+            forge_def_id: DefId(0),
+            has_requires: false,
             param_defs: Vec::new(),
             vars: HashMap::new(),
             check_contracts: false,
@@ -61,6 +66,8 @@ impl MirLowerer {
         self.current_ensures = forge.ensures.clone();
         self.body.arg_count = forge.params.len();
         self.forge_name = forge.name.clone();
+        self.forge_def_id = forge.def_id;
+        self.has_requires = !forge.requires.is_empty();
         self.param_defs = forge.params.iter().map(|p| p.def_id).collect();
 
         let entry = self.body.entry;
@@ -447,6 +454,7 @@ impl MirLowerer {
             izel_parser::ast::Pattern::Or(pats) => {
                 let saved_len = self.body.blocks[self.current_block].instructions.len();
                 let mut acc: Option<Operand> = None;
+                let mut saw_unsupported = false;
                 for sub in pats {
                     match self.emit_pattern_match(sub, target_local) {
                         PatternMatch::Always => {
@@ -456,6 +464,9 @@ impl MirLowerer {
                             return PatternMatch::Always;
                         }
                         PatternMatch::Never => {}
+                        PatternMatch::Unsupported => {
+                            saw_unsupported = true;
+                        }
                         PatternMatch::Cond(sub_cond) => {
                             acc = Some(match acc {
                                 None => sub_cond,
@@ -476,9 +487,16 @@ impl MirLowerer {
                         }
                     }
                 }
-                acc.map_or(PatternMatch::Never, PatternMatch::Cond)
+                if saw_unsupported {
+                    self.body.blocks[self.current_block]
+                        .instructions
+                        .truncate(saved_len);
+                    PatternMatch::Unsupported
+                } else {
+                    acc.map_or(PatternMatch::Never, PatternMatch::Cond)
+                }
             }
-            _ => PatternMatch::Never,
+            _ => PatternMatch::Unsupported,
         }
     }
 
@@ -769,10 +787,12 @@ impl MirLowerer {
                         // Check for TCO
                         let is_self_tail_call = matches!(
                             &**callee,
-                            HirExpr::Ident(name, _, _, _) if name == &self.forge_name
+                            HirExpr::Ident(name, def_id, _, _)
+                                if name == &self.forge_name && *def_id == self.forge_def_id
                         ) && args.len() == self.param_defs.len()
                             && self.active_zones.is_empty()
-                            && !(self.check_contracts && !self.current_ensures.is_empty());
+                            && !(self.check_contracts
+                                && (!self.current_ensures.is_empty() || self.has_requires));
                         if is_self_tail_call {
                             // TCO transformation:
                             let mut arg_ops: Vec<Operand> = Vec::new();
@@ -780,28 +800,33 @@ impl MirLowerer {
                                 let rv = self.lower_expr(arg);
                                 arg_ops.push(self.rvalue_to_operand(rv));
                             }
-                            // Re-assign params via temporaries to preserve parallel-copy semantics
-                            let mut tmps = Vec::with_capacity(arg_ops.len());
-                            for (i, op) in arg_ops.iter().enumerate() {
-                                let tmp_ty = self.body.locals[i].ty.clone();
-                                let tmp = self.new_local(format!("tco_p{}", i), tmp_ty);
-                                self.body.blocks[self.current_block]
-                                    .instructions
-                                    .push(Instruction::Assign(tmp, Rvalue::Use(op.clone())));
-                                tmps.push(tmp);
-                            }
-                            for (i, tmp) in tmps.into_iter().enumerate() {
-                                self.body.blocks[self.current_block].instructions.push(
-                                    Instruction::Assign(Local(i), Rvalue::Use(Operand::Copy(tmp))),
+                            if self.body.blocks[self.current_block].terminator.is_none() {
+                                // Re-assign params via temporaries to preserve parallel-copy semantics
+                                let mut tmps = Vec::with_capacity(arg_ops.len());
+                                for (i, op) in arg_ops.iter().enumerate() {
+                                    let tmp_ty = self.body.locals[i].ty.clone();
+                                    let tmp = self.new_local(format!("tco_p{}", i), tmp_ty);
+                                    self.body.blocks[self.current_block]
+                                        .instructions
+                                        .push(Instruction::Assign(tmp, Rvalue::Use(op.clone())));
+                                    tmps.push(tmp);
+                                }
+                                for (i, tmp) in tmps.into_iter().enumerate() {
+                                    self.body.blocks[self.current_block].instructions.push(
+                                        Instruction::Assign(
+                                            Local(i),
+                                            Rvalue::Use(Operand::Copy(tmp)),
+                                        ),
+                                    );
+                                }
+                                self.body.blocks.add_edge(
+                                    self.current_block,
+                                    self.header,
+                                    ControlFlow::Unconditional,
                                 );
+                                self.body.blocks[self.current_block].terminator =
+                                    Some(Terminator::Goto(self.header));
                             }
-                            self.body.blocks.add_edge(
-                                self.current_block,
-                                self.header,
-                                ControlFlow::Unconditional,
-                            );
-                            self.body.blocks[self.current_block].terminator =
-                                Some(Terminator::Goto(self.header));
                             return Rvalue::Use(Operand::Constant(Constant::Int(0)));
                         }
                     }
@@ -1118,17 +1143,11 @@ impl MirLowerer {
             HirExpr::Branch { target, arms, ty } => {
                 let target_rv = self.lower_expr(target);
                 let target_op = self.rvalue_to_operand(target_rv);
-                let target_local = match target_op {
-                    Operand::Copy(l) => l,
-                    other => {
-                        let tmp_ty = self.operand_type(&other);
-                        let tmp = self.new_local("branch_target".to_string(), tmp_ty);
-                        self.body.blocks[self.current_block]
-                            .instructions
-                            .push(Instruction::Assign(tmp, Rvalue::Use(other)));
-                        tmp
-                    }
-                };
+                let tmp_ty = self.operand_type(&target_op);
+                let target_local = self.new_local("branch_target".to_string(), tmp_ty);
+                self.body.blocks[self.current_block]
+                    .instructions
+                    .push(Instruction::Assign(target_local, Rvalue::Use(target_op)));
 
                 let join_id = self.body.blocks.add_node(BasicBlock {
                     instructions: Vec::new(),
@@ -1215,7 +1234,7 @@ impl MirLowerer {
                             );
                             self.current_block = matched_bb;
                         }
-                        PatternMatch::Never => {
+                        PatternMatch::Never | PatternMatch::Unsupported => {
                             let dead_bb = self.body.blocks.add_node(BasicBlock {
                                 instructions: Vec::new(),
                                 terminator: None,
@@ -1334,17 +1353,21 @@ impl MirLowerer {
                         instructions: Vec::new(),
                         terminator: None,
                     });
-                    self.body
-                        .blocks
-                        .add_edge(try_end, catch_bb, ControlFlow::Conditional(false));
-                    self.body
-                        .blocks
-                        .add_edge(try_end, join_bb, ControlFlow::Conditional(true));
-                    self.body.blocks[try_end].terminator = Some(Terminator::SwitchInt(
-                        Operand::Constant(Constant::Bool(true)),
-                        vec![(1, join_bb)],
-                        catch_bb,
-                    ));
+                    if self.body.blocks[try_end].terminator.is_none() {
+                        self.body.blocks.add_edge(
+                            try_end,
+                            catch_bb,
+                            ControlFlow::Conditional(false),
+                        );
+                        self.body
+                            .blocks
+                            .add_edge(try_end, join_bb, ControlFlow::Conditional(true));
+                        self.body.blocks[try_end].terminator = Some(Terminator::SwitchInt(
+                            Operand::Constant(Constant::Bool(true)),
+                            vec![(1, join_bb)],
+                            catch_bb,
+                        ));
+                    }
 
                     self.current_block = catch_bb;
                     if let Some(var_name) = catch_var {
@@ -3510,6 +3533,16 @@ mod tests {
                 ]),
                 l_i32
             ),
+            PatternMatch::Unsupported
+        ));
+        assert!(matches!(
+            lowerer_void.emit_pattern_match(
+                &Pattern::Or(vec![
+                    Pattern::Literal(Literal::Int(1)),
+                    Pattern::Literal(Literal::Nil),
+                ]),
+                l_i32
+            ),
             PatternMatch::Cond(_)
         ));
         // Or(Literal(1), Wildcard) -> Always and truncates dead pat_eq instruction
@@ -3529,5 +3562,167 @@ mod tests {
                 .len(),
             before
         );
+    }
+
+    #[test]
+    fn test_v0910_tco_guards_and_seek_diverging_try() {
+        use izel_hir::{HirBlock, HirExpr, HirForge, HirParam, HirStmt};
+        use izel_parser::ast::Literal;
+        use izel_resolve::DefId;
+        use izel_span::Span;
+        use izel_typeck::type_system::{PrimType, Type};
+
+        let sp = Span::dummy();
+        let make_forge = |has_req: bool, has_ens: bool, body: HirBlock| HirForge {
+            name: "f".into(),
+            def_id: DefId(10),
+            params: vec![HirParam {
+                name: "n".into(),
+                def_id: DefId(11),
+                ty: Type::Prim(PrimType::I32),
+                default_value: None,
+                is_variadic: false,
+                span: sp,
+            }],
+            ret_type: Type::Prim(PrimType::I32),
+            body: Some(body),
+            requires: if has_req {
+                vec![HirExpr::Literal(Literal::Bool(true))]
+            } else {
+                vec![]
+            },
+            ensures: if has_ens {
+                vec![HirExpr::Literal(Literal::Bool(true))]
+            } else {
+                vec![]
+            },
+            attributes: vec![],
+            name_span: sp,
+            span: sp,
+        };
+        let self_call = |args: Vec<HirExpr>| {
+            HirExpr::Call(
+                Box::new(HirExpr::Ident("f".into(), DefId(10), Type::Error, sp)),
+                args,
+                vec![],
+                Type::Prim(PrimType::I32),
+            )
+        };
+
+        // (a) wrong arity skips TCO
+        let f_arity = make_forge(
+            false,
+            false,
+            HirBlock {
+                stmts: vec![],
+                expr: Some(Box::new(HirExpr::Return(Some(Box::new(self_call(vec![])))))),
+                span: sp,
+            },
+        );
+        let mut l1 = MirLowerer::new();
+        let m1 = l1.lower_forge(&f_arity);
+        assert!(m1.blocks.node_weights().any(|b| b
+            .instructions
+            .iter()
+            .any(|i| matches!(i, Instruction::Call { .. }))));
+
+        // (b) active zone skips TCO
+        let f_zone = make_forge(
+            false,
+            false,
+            HirBlock {
+                stmts: vec![],
+                expr: Some(Box::new(HirExpr::Zone {
+                    name: "z".into(),
+                    body: HirBlock {
+                        stmts: vec![],
+                        expr: Some(Box::new(HirExpr::Return(Some(Box::new(self_call(vec![
+                            HirExpr::Literal(Literal::Int(1)),
+                        ])))))),
+                        span: sp,
+                    },
+                    ty: Type::Prim(PrimType::I32),
+                })),
+                span: sp,
+            },
+        );
+        let mut l2 = MirLowerer::new();
+        let m2 = l2.lower_forge(&f_zone);
+        assert!(m2.blocks.node_weights().any(|b| b
+            .instructions
+            .iter()
+            .any(|i| matches!(i, Instruction::Call { .. }))));
+
+        // (c) check_contracts with requires only, ensures only, and neither
+        let ret_self = HirBlock {
+            stmts: vec![],
+            expr: Some(Box::new(HirExpr::Return(Some(Box::new(self_call(vec![
+                HirExpr::Literal(Literal::Int(1)),
+            ])))))),
+            span: sp,
+        };
+        for (req, ens, expect_call) in [
+            (true, false, true),
+            (false, true, true),
+            (false, false, false),
+        ] {
+            let mut l = MirLowerer::new();
+            l.check_contracts = true;
+            let m = l.lower_forge(&make_forge(req, ens, ret_self.clone()));
+            let has_call = m.blocks.node_weights().any(|b| {
+                b.instructions
+                    .iter()
+                    .any(|i| matches!(i, Instruction::Call { .. }))
+            });
+            assert_eq!(has_call, expect_call, "req={req} ens={ens}");
+        }
+
+        // (d) diverging argument inside TCO call (terminator already set before Goto)
+        let f_div = make_forge(
+            false,
+            false,
+            HirBlock {
+                stmts: vec![],
+                expr: Some(Box::new(HirExpr::Return(Some(Box::new(self_call(vec![
+                    HirExpr::Return(Some(Box::new(HirExpr::Literal(Literal::Int(7))))),
+                ])))))),
+                span: sp,
+            },
+        );
+        let mut l_div = MirLowerer::new();
+        let m_div = l_div.lower_forge(&f_div);
+        assert!(m_div
+            .blocks
+            .node_weights()
+            .any(|b| matches!(b.terminator, Some(Terminator::Return(_)))));
+
+        // (e) Seek with diverging try block (try_end terminator already Some)
+        let f_seek = make_forge(
+            false,
+            false,
+            HirBlock {
+                stmts: vec![HirStmt::Expr(HirExpr::Seek {
+                    body: HirBlock {
+                        stmts: vec![],
+                        expr: Some(Box::new(HirExpr::Return(Some(Box::new(HirExpr::Literal(
+                            Literal::Int(9),
+                        )))))),
+                        span: sp,
+                    },
+                    catch_var: None,
+                    catch_body: Some(HirBlock {
+                        stmts: vec![],
+                        expr: Some(Box::new(HirExpr::Literal(Literal::Int(0)))),
+                        span: sp,
+                    }),
+                    ty: Type::Prim(PrimType::I32),
+                })],
+                expr: Some(Box::new(HirExpr::Literal(Literal::Int(0)))),
+                span: sp,
+            },
+        );
+        let mut l_seek = MirLowerer::new();
+        let m_seek = l_seek.lower_forge(&f_seek);
+        assert!(m_seek.blocks.node_count() >= 3);
     }
 }

@@ -168,6 +168,7 @@ pub fn format_type(ty: &ast::Type) -> String {
 /// Generates structured Markdown and HTML API documentation from the Izel AST.
 pub struct DocGenerator {
     pub output: String,
+    heading_level: usize,
 }
 
 impl Default for DocGenerator {
@@ -180,7 +181,12 @@ impl DocGenerator {
     pub fn new() -> Self {
         Self {
             output: String::new(),
+            heading_level: 2,
         }
+    }
+
+    fn heading_prefix(&self) -> String {
+        "#".repeat(self.heading_level.min(6))
     }
 
     pub fn generate(&mut self, module: &ast::Module) -> String {
@@ -341,10 +347,11 @@ impl DocGenerator {
     }
 
     fn generate_item(&mut self, item: &ast::Item) {
+        let hashes = self.heading_prefix();
         match item {
             ast::Item::Forge(f) => {
                 self.output.push_str(&format!(
-                    "## Forge: {}{}\n",
+                    "{hashes} Forge: {}{}\n",
                     f.name,
                     Self::format_generics(&f.generic_params)
                 ));
@@ -363,7 +370,7 @@ impl DocGenerator {
             }
             ast::Item::Shape(s) => {
                 self.output.push_str(&format!(
-                    "## Shape: {}{}\n",
+                    "{hashes} Shape: {}{}\n",
                     s.name,
                     Self::format_generics(&s.generic_params)
                 ));
@@ -378,7 +385,8 @@ impl DocGenerator {
                 self.output.push('\n');
             }
             ast::Item::Scroll(sc) => {
-                self.output.push_str(&format!("## Scroll: {}\n", sc.name));
+                self.output
+                    .push_str(&format!("{hashes} Scroll: {}\n", sc.name));
                 self.push_docs(&sc.attributes);
                 for v in &sc.variants {
                     if let Some(fields) = &v.fields {
@@ -395,7 +403,8 @@ impl DocGenerator {
                 self.output.push('\n');
             }
             ast::Item::Weave(w) => {
-                self.output.push_str(&format!("## Weave: {}\n", w.name));
+                self.output
+                    .push_str(&format!("{hashes} Weave: {}\n", w.name));
                 self.push_docs(&w.attributes);
                 for m in &w.methods {
                     self.output
@@ -405,7 +414,7 @@ impl DocGenerator {
             }
             ast::Item::Alias(a) => {
                 self.output.push_str(&format!(
-                    "## Alias: {}\n```iz\nalias {} = {}\n```\n",
+                    "{hashes} Alias: {}\n```iz\nalias {} = {}\n```\n",
                     a.name,
                     a.name,
                     format_type(&a.ty)
@@ -414,39 +423,47 @@ impl DocGenerator {
                 self.output.push('\n');
             }
             ast::Item::Dual(d) => {
-                self.output.push_str(&format!("## Dual: {}\n", d.name));
+                self.output
+                    .push_str(&format!("{hashes} Dual: {}\n", d.name));
                 self.push_docs(&d.attributes);
+                self.heading_level += 1;
                 for sub in &d.items {
                     self.generate_item(sub);
                 }
+                self.heading_level -= 1;
             }
             ast::Item::Ward(w) => {
-                self.output.push_str(&format!("## Ward: {}\n", w.name));
+                self.output
+                    .push_str(&format!("{hashes} Ward: {}\n", w.name));
                 self.push_docs(&w.attributes);
+                self.heading_level += 1;
                 for sub in &w.items {
                     self.generate_item(sub);
                 }
+                self.heading_level -= 1;
             }
             ast::Item::Impl(imp) => {
                 let header = if let Some(weave) = &imp.weave {
                     format!(
-                        "## Impl: {} for {}\n",
+                        "{hashes} Impl: {} for {}\n",
                         format_type(weave),
                         format_type(&imp.target)
                     )
                 } else {
-                    format!("## Impl: {}\n", format_type(&imp.target))
+                    format!("{hashes} Impl: {}\n", format_type(&imp.target))
                 };
                 self.output.push_str(&header);
                 self.push_docs(&imp.attributes);
+                self.heading_level += 1;
                 for sub in &imp.items {
                     self.generate_item(sub);
                 }
+                self.heading_level -= 1;
             }
             ast::Item::Static(st) => {
                 let mut_prefix = if st.is_mut { "~" } else { "" };
                 self.output.push_str(&format!(
-                    "## Static: {}{}: {}\n",
+                    "{hashes} Static: {}{}: {}\n",
                     mut_prefix,
                     st.name,
                     format_type(&st.ty)
@@ -456,15 +473,17 @@ impl DocGenerator {
             }
             ast::Item::Bridge(b) => {
                 let header = if let Some(abi) = &b.abi {
-                    format!("## Bridge ({})\n", abi)
+                    format!("{hashes} Bridge ({})\n", abi)
                 } else {
-                    "## Bridge\n".to_string()
+                    format!("{hashes} Bridge\n")
                 };
                 self.output.push_str(&header);
                 self.push_docs(&b.attributes);
+                self.heading_level += 1;
                 for sub in &b.items {
                     self.generate_item(sub);
                 }
+                self.heading_level -= 1;
             }
             _ => {}
         }
@@ -1073,5 +1092,37 @@ forge main() {}";
             ]))),
             "b\"\\x80\\xffhi\\\\\\\"\\n\\r\\t\""
         );
+    }
+
+    #[test]
+    fn test_v0910_nested_items_use_h3_headings() {
+        let sp = Span::dummy();
+        let module = ast::Module {
+            items: vec![ast::Item::Ward(ast::Ward {
+                name: "math".to_string(),
+                visibility: ast::Visibility::Open,
+                items: vec![ast::Item::Forge(ast::Forge {
+                    name: "add".to_string(),
+                    name_span: sp,
+                    visibility: ast::Visibility::Open,
+                    is_flow: false,
+                    generic_params: vec![],
+                    params: vec![],
+                    ret_type: ast::Type::Prim("i32".to_string()),
+                    effects: vec![],
+                    requires: vec![],
+                    ensures: vec![],
+                    body: None,
+                    attributes: vec![],
+                    span: sp,
+                })],
+                attributes: vec![],
+                span: sp,
+            })],
+        };
+        let mut gen = DocGenerator::new();
+        let md = gen.generate(&module);
+        assert!(md.contains("## Ward: math"), "{md}");
+        assert!(md.contains("### Forge: add"), "{md}");
     }
 }

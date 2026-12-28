@@ -2272,6 +2272,14 @@ impl TypeChecker {
     }
 
     pub fn unify(&mut self, t1: &Type, t2: &Type) -> bool {
+        self.unify_inner(t1, t2, true)
+    }
+
+    fn unify_invariant(&mut self, t1: &Type, t2: &Type) -> bool {
+        self.unify_inner(t1, t2, false)
+    }
+
+    fn unify_inner(&mut self, t1: &Type, t2: &Type, allow_promotion: bool) -> bool {
         let t1 = self.prune(t1);
         let t2 = self.prune(t2);
 
@@ -2329,7 +2337,13 @@ impl TypeChecker {
                             (Lifetime::Anonymous(_), Lifetime::Static)
                                 | (Lifetime::Static, Lifetime::Anonymous(_))
                         ));
-                m1 == m2 && lifetimes_compat && self.unify(p1, p2)
+                m1 == m2
+                    && lifetimes_compat
+                    && if *m1 {
+                        self.unify_invariant(p1, p2)
+                    } else {
+                        self.unify(p1, p2)
+                    }
             }
             (Type::Witness(w1), Type::Witness(w2)) => self.unify(w1, w2),
             // Built-in witness types: same kind + inner unification
@@ -2352,7 +2366,7 @@ impl TypeChecker {
                     return false;
                 }
                 for (p1, p2) in p1.iter().zip(p2.iter()) {
-                    if !self.unify(p1, p2) {
+                    if !self.unify_invariant(p1, p2) {
                         return false;
                     }
                 }
@@ -2370,9 +2384,9 @@ impl TypeChecker {
             }
 
             // Sound one-way promotion (expected ?T or T!, actual T).
-            // Implicit unwrapping (?T -> T or T! -> T) is intentionally rejected.
-            (Type::Optional(o), t) => self.unify(o, t),
-            (Type::Cascade(c), t) => self.unify(c, t),
+            // Implicit unwrapping (?T -> T or T! -> T) and invariant/mutable promotion are rejected.
+            (Type::Optional(o), t) if allow_promotion => self.unify(o, t),
+            (Type::Cascade(c), t) if allow_promotion => self.unify(c, t),
 
             // Explicit `raw` witness satisfies BuiltinWitness<K, T> per spec 06-witnesses.md
             // (distinct BuiltinWitness kinds still do not unify with each other).
@@ -2450,10 +2464,31 @@ impl TypeChecker {
                 true
             }
             (EffectSet::Row(vals1, tail1), EffectSet::Row(vals2, tail2)) => {
-                if vals1 == vals2 {
+                let only1: Vec<Effect> = vals1
+                    .iter()
+                    .filter(|e| **e != Effect::Pure && !vals2.contains(e))
+                    .cloned()
+                    .collect();
+                let only2: Vec<Effect> = vals2
+                    .iter()
+                    .filter(|e| **e != Effect::Pure && !vals1.contains(e))
+                    .cloned()
+                    .collect();
+                if only1.is_empty() && only2.is_empty() {
                     return self.unify_effects(tail1, tail2);
                 }
-                false
+                let fresh = self.new_effect_var();
+                let target1 = if only2.is_empty() {
+                    fresh.clone()
+                } else {
+                    EffectSet::Row(only2, Box::new(fresh.clone()))
+                };
+                let target2 = if only1.is_empty() {
+                    fresh
+                } else {
+                    EffectSet::Row(only1, Box::new(fresh))
+                };
+                self.unify_effects(tail1, &target1) && self.unify_effects(tail2, &target2)
             }
             (EffectSet::Concrete(v), EffectSet::Row(vals, tail))
             | (EffectSet::Row(vals, tail), EffectSet::Concrete(v)) => {
@@ -2462,7 +2497,11 @@ impl TypeChecker {
                         return false;
                     }
                 }
-                let remaining: Vec<_> = v.iter().filter(|e| !vals.contains(e)).cloned().collect();
+                let remaining: Vec<_> = v
+                    .iter()
+                    .filter(|e| **e != Effect::Pure && !vals.contains(e))
+                    .cloned()
+                    .collect();
                 self.unify_effects(tail, &EffectSet::Concrete(remaining))
             }
             (EffectSet::Param(p1), EffectSet::Param(p2)) => p1 == p2,
@@ -2821,16 +2860,18 @@ impl TypeChecker {
                             Type::Var(_) => {
                                 let ret = self.new_var();
                                 let eff = self.new_effect_var();
-                                if let Some(curr) = self.current_effects.last().cloned() {
-                                    let bounded = self.apply_boundaries_for_callee(rhs, &eff);
-                                    self.accumulate_effects(&curr, &bounded);
-                                }
                                 let expected_fn = Type::Function {
                                     params: vec![lt],
                                     ret: Box::new(ret.clone()),
-                                    effects: eff,
+                                    effects: eff.clone(),
                                 };
                                 let _ = self.unify(&rt, &expected_fn);
+                                if let Some(curr) = self.current_effects.last().cloned() {
+                                    let resolved_eff = self.prune_effects(&eff);
+                                    let bounded =
+                                        self.apply_boundaries_for_callee(rhs, &resolved_eff);
+                                    self.accumulate_effects(&curr, &bounded);
+                                }
                                 self.prune(&ret)
                             }
                             Type::Error => Type::Error,
@@ -2970,9 +3011,20 @@ impl TypeChecker {
                 self.check_block_with_expected(then_block, Some(&res_ty));
                 if let Some(else_e) = else_expr {
                     let et = self.infer_expr(else_e);
-                    self.unify(&res_ty, &et);
-                } else {
-                    self.unify(&res_ty, &Type::Prim(PrimType::Void));
+                    if !self.unify(&res_ty, &et) {
+                        self.diagnostics
+                            .push(izel_diagnostics::Diagnostic::error().with_message(format!(
+                                "Branch type mismatch in `given`/`else`: expected {:?}, found {:?}",
+                                self.prune(&res_ty),
+                                self.prune(&et)
+                            )));
+                    }
+                } else if !self.unify(&res_ty, &Type::Prim(PrimType::Void)) {
+                    self.diagnostics
+                        .push(izel_diagnostics::Diagnostic::error().with_message(format!(
+                            "`given` without `else` must evaluate to Void, found {:?}",
+                            self.prune(&res_ty)
+                        )));
                 }
                 res_ty
             }
@@ -3134,6 +3186,20 @@ impl TypeChecker {
                             &ty,
                         );
                     }
+                } else if let ast::Expr::Path(segments, _) = callee.as_ref() {
+                    let qualified = segments.join("::");
+                    if let Some((scheme, ty)) =
+                        self.select_function_overload(&qualified, &effective_arg_tys, Span::dummy())
+                    {
+                        return self.apply_selected_call_with_tys(
+                            callee,
+                            args,
+                            &effective_args,
+                            &effective_arg_tys,
+                            &scheme,
+                            &ty,
+                        );
+                    }
                 }
 
                 let selected_method = if let ast::Expr::Member(_, method, span) = callee.as_ref() {
@@ -3169,25 +3235,56 @@ impl TypeChecker {
                     }
                     _ => self.infer_expr(callee),
                 };
-                if let Type::Function {
-                    params,
-                    ret,
-                    effects,
-                } = self.prune(&ct)
-                {
-                    let current = self.current_effects.last().cloned();
-                    if let Some(curr) = current {
-                        let bounded = self.apply_boundaries_for_callee(callee, &effects);
-                        self.accumulate_effects(&curr, &bounded);
-                    }
+                match self.prune(&ct) {
+                    Type::Function {
+                        params,
+                        ret,
+                        effects,
+                    } => {
+                        let current = self.current_effects.last().cloned();
+                        if let Some(curr) = current {
+                            let bounded = self.apply_boundaries_for_callee(callee, &effects);
+                            self.accumulate_effects(&curr, &bounded);
+                        }
 
-                    for (at, pty) in effective_arg_tys.iter().zip(params.iter()) {
-                        self.unify(pty, at);
-                    }
+                        if effective_arg_tys.len() != params.len() {
+                            self.diagnostics.push(
+                                izel_diagnostics::Diagnostic::error().with_message(format!(
+                                    "Call arity mismatch: expected {} argument(s), found {}",
+                                    params.len(),
+                                    effective_arg_tys.len()
+                                )),
+                            );
+                        }
 
-                    *ret
-                } else {
-                    self.new_var()
+                        for ((arg, at), pty) in effective_args
+                            .iter()
+                            .zip(effective_arg_tys.iter())
+                            .zip(params.iter())
+                        {
+                            let coerced = self.coerce_literal_arg(&arg.value, pty, at);
+                            if !self.unify(pty, &coerced) {
+                                self.diagnostics.push(
+                                    izel_diagnostics::Diagnostic::error().with_message(format!(
+                                        "Argument type mismatch: expected {:?}, found {:?}",
+                                        self.prune(pty),
+                                        self.prune(&coerced)
+                                    )),
+                                );
+                            }
+                        }
+
+                        *ret
+                    }
+                    Type::Var(_) | Type::Error => self.new_var(),
+                    other => {
+                        self.diagnostics
+                            .push(izel_diagnostics::Diagnostic::error().with_message(format!(
+                                "Expression of type {:?} is not callable",
+                                other
+                            )));
+                        Type::Error
+                    }
                 }
             }
             ast::Expr::StructLiteral { path, fields } => {
@@ -3221,7 +3318,14 @@ impl TypeChecker {
                     self.push_scope();
                     self.bind_pattern(&arm.pattern, &tt);
                     let at = self.infer_expr(&arm.body);
-                    self.unify(&res_ty, &at);
+                    if !self.unify(&res_ty, &at) {
+                        self.diagnostics
+                            .push(izel_diagnostics::Diagnostic::error().with_message(format!(
+                                "Branch arm type mismatch: expected {:?}, found {:?}",
+                                self.prune(&res_ty),
+                                self.prune(&at)
+                            )));
+                    }
                     self.pop_scope();
                 }
                 res_ty
@@ -3733,13 +3837,25 @@ impl TypeChecker {
                 mapping.insert(pname.clone(), arg.value.clone());
             }
 
-            for (at, pty) in effective_arg_tys.iter().zip(params.iter()) {
+            for ((arg, at), pty) in effective_args
+                .iter()
+                .zip(effective_arg_tys.iter())
+                .zip(params.iter())
+            {
                 let substituted_pty = if mapping.is_empty() {
                     pty.clone()
                 } else {
                     self.substitute_type(pty, &mapping)
                 };
-                self.unify(&substituted_pty, at);
+                let coerced = self.coerce_literal_arg(&arg.value, &substituted_pty, at);
+                if !self.unify(&substituted_pty, &coerced) {
+                    self.diagnostics
+                        .push(izel_diagnostics::Diagnostic::error().with_message(format!(
+                            "Argument type mismatch: expected {:?}, found {:?}",
+                            self.prune(&substituted_pty),
+                            self.prune(&coerced)
+                        )));
+                }
             }
 
             if mapping.is_empty() {
@@ -3750,6 +3866,15 @@ impl TypeChecker {
         } else {
             self.new_var()
         }
+    }
+
+    fn coerce_literal_arg(&self, _expr: &ast::Expr, expected: &Type, actual: &Type) -> Type {
+        if let (Type::Prim(ep), Type::Prim(ap)) = (self.prune(expected), self.prune(actual)) {
+            if Self::is_integer_prim(ep) && Self::is_integer_prim(ap) {
+                return Type::Prim(ep);
+            }
+        }
+        actual.clone()
     }
 
     fn occurs_check_and_adjust_levels(&mut self, var_id: usize, ty: &Type) -> bool {
@@ -3775,8 +3900,9 @@ impl TypeChecker {
             Type::Function {
                 params,
                 ret,
-                effects: _,
+                effects,
             } => {
+                self.adjust_effect_levels(var_level, &effects);
                 for p in &params {
                     if !self.check_and_adjust(var_id, var_level, p) {
                         return false;
@@ -7151,7 +7277,7 @@ mod tests {
 
         let non_fn_call =
             ast::Expr::Call(Box::new(ast::Expr::Literal(ast::Literal::Int(1))), vec![]);
-        assert!(matches!(tc.infer_expr(&non_fn_call), Type::Var(_)));
+        assert_eq!(tc.infer_expr(&non_fn_call), Type::Error);
 
         tc.define("Alias".to_string(), Type::Prim(PrimType::I32));
         assert_eq!(
@@ -7482,7 +7608,10 @@ mod tests {
         assert!(tc.unify_effects(&row1, &row2));
 
         let row3 = EffectSet::Row(vec![Effect::Net], Box::new(tc.new_effect_var()));
-        assert!(!tc.unify_effects(&row1, &row3));
+        assert!(tc.unify_effects(&row1, &row3));
+        let closed1 = EffectSet::Row(vec![Effect::IO], Box::new(EffectSet::Concrete(vec![])));
+        let closed2 = EffectSet::Row(vec![Effect::Net], Box::new(EffectSet::Concrete(vec![])));
+        assert!(!tc.unify_effects(&closed1, &closed2));
 
         let pure_tail = tc.new_effect_var();
         assert!(tc.unify_effects(
@@ -11926,5 +12055,118 @@ fn test_v0900_pipeline_arity_does_not_leak_effects() {
     assert!(
         !format!("{accumulated:?}").contains("IO"),
         "arity error should not leak callee IO effect: {accumulated:?}"
+    );
+}
+
+#[test]
+fn test_v0910_typeck_invariance_row_unify_branch_and_call_arg_mismatch() {
+    use crate::type_system::{Effect, EffectSet, Lifetime, PrimType, Type};
+
+    // 1. Invariant unification rejects Optional/Cascade promotion through mutable pointers
+    let mut tc = TypeChecker::new();
+    let mut_opt = Type::Pointer(
+        Box::new(Type::Optional(Box::new(Type::Prim(PrimType::I32)))),
+        true,
+        Lifetime::Anonymous(0),
+    );
+    let mut_plain = Type::Pointer(
+        Box::new(Type::Prim(PrimType::I32)),
+        true,
+        Lifetime::Anonymous(0),
+    );
+    assert!(!tc.unify(&mut_opt, &mut_plain));
+    let mut_casc = Type::Pointer(
+        Box::new(Type::Cascade(Box::new(Type::Prim(PrimType::I32)))),
+        true,
+        Lifetime::Anonymous(0),
+    );
+    assert!(!tc.unify(&mut_casc, &mut_plain));
+
+    // 2. EffectSet::Row vs Row: (a) only1 empty & only2 non-empty, (b) only1 non-empty & only2 empty, (c) both non-empty with Pure
+    let t1 = tc.new_effect_var();
+    let t2 = tc.new_effect_var();
+    assert!(tc.unify_effects(
+        &EffectSet::Row(vec![Effect::Pure], Box::new(t1)),
+        &EffectSet::Row(vec![Effect::IO], Box::new(t2)),
+    ));
+    let t3 = tc.new_effect_var();
+    let t4 = tc.new_effect_var();
+    assert!(tc.unify_effects(
+        &EffectSet::Row(vec![Effect::IO], Box::new(t3)),
+        &EffectSet::Row(vec![Effect::Pure], Box::new(t4)),
+    ));
+    let t5 = tc.new_effect_var();
+    let t6 = tc.new_effect_var();
+    assert!(tc.unify_effects(
+        &EffectSet::Row(vec![Effect::Pure, Effect::IO], Box::new(t5)),
+        &EffectSet::Row(vec![Effect::Pure, Effect::Alloc], Box::new(t6)),
+    ));
+
+    // 3. Branch arm mismatch + Call arg type mismatch emit diagnostics
+    let src = r#"
+forge take_int(x: i32) -> i32 { give x }
+forge main() -> i32 {
+    let bad_call = take_int("nope")
+    let bad_br = branch 1 {
+        1 => 10,
+        _ => "wrong"
+    }
+    give 0
+}
+"#;
+    let mut lexer = izel_lexer::Lexer::new(src, izel_span::SourceId(0));
+    let mut tokens = Vec::new();
+    loop {
+        let tok = lexer.next_token();
+        let is_eof = tok.kind == izel_lexer::TokenKind::Eof;
+        tokens.push(tok);
+        if is_eof {
+            break;
+        }
+    }
+    let cst = izel_parser::Parser::new(tokens, src.to_string()).parse_source_file();
+    let module = izel_ast_lower::Lowerer::new(src).lower_module(&cst);
+    let mut tc2 = TypeChecker::with_builtins();
+    tc2.check_ast(&module);
+    assert!(
+        tc2.diagnostics
+            .iter()
+            .any(|d| d.message.contains("Argument type mismatch")),
+        "{:?}",
+        tc2.diagnostics
+    );
+    assert!(
+        tc2.diagnostics
+            .iter()
+            .any(|d| d.message.contains("Branch arm type mismatch")),
+        "{:?}",
+        tc2.diagnostics
+    );
+}
+
+#[test]
+fn test_v0910_apply_selected_call_generic_arg_mismatch() {
+    let src_pair = "forge pair<T>(a: T, b: T) -> T { give a }\nforge use_pair() -> i32 { hold v = given true { 1 } else { \"hi\" }; give pair(1, \"hi\") }\n";
+    let mut lx = izel_lexer::Lexer::new(src_pair, izel_span::SourceId(0));
+    let mut toks = Vec::new();
+    loop {
+        let t = lx.next_token();
+        let eof = t.kind == izel_lexer::TokenKind::Eof;
+        toks.push(t);
+        if eof {
+            break;
+        }
+    }
+    let cst = izel_parser::Parser::new(toks, src_pair.to_string()).parse_source_file();
+    let module = izel_ast_lower::Lowerer::new(src_pair).lower_module(&cst);
+    let mut tc_pair = TypeChecker::new();
+    tc_pair.check_ast(&module);
+    assert!(
+        tc_pair
+            .diagnostics
+            .iter()
+            .any(|d| d.message.contains("Argument type mismatch")),
+        "expected Argument type mismatch, got: {:?}",
+        tc_pair.diagnostics
     );
 }

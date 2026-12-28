@@ -369,7 +369,7 @@ forge http_get(host: str, port: int, path: str, timeout_ms: int) -> str {
     written = http_write_step(stream, written, path);
     written = http_write_step(stream, written, " HTTP/1.1\r\nHost: ");
     written = http_write_host_header(stream, written, host, port);
-    written = http_write_step(stream, written, "\r\nUser-Agent: izel-http/0.90.0\r\nConnection: close\r\n\r\n");
+    written = http_write_step(stream, written, "\r\nUser-Agent: izel-http/0.91.0\r\nConnection: close\r\n\r\n");
     given written < 0 {
         http_close_preserving_status(stream);
         give "";
@@ -394,7 +394,7 @@ forge http_get_hex(host: str, port: int, path: str, timeout_ms: int) -> str {
     written = http_write_step(stream, written, path);
     written = http_write_step(stream, written, " HTTP/1.1\r\nHost: ");
     written = http_write_host_header(stream, written, host, port);
-    written = http_write_step(stream, written, "\r\nUser-Agent: izel-http/0.90.0\r\nConnection: close\r\n\r\n");
+    written = http_write_step(stream, written, "\r\nUser-Agent: izel-http/0.91.0\r\nConnection: close\r\n\r\n");
     given written < 0 {
         http_close_preserving_status(stream);
         give "";
@@ -421,7 +421,7 @@ forge http_post(host: str, port: int, path: str, content_type: str, body: str, t
     written = http_write_step(stream, written, path);
     written = http_write_step(stream, written, " HTTP/1.1\r\nHost: ");
     written = http_write_host_header(stream, written, host, port);
-    written = http_write_step(stream, written, "\r\nUser-Agent: izel-http/0.90.0\r\nContent-Type: ");
+    written = http_write_step(stream, written, "\r\nUser-Agent: izel-http/0.91.0\r\nContent-Type: ");
     written = http_write_step(stream, written, content_type);
     written = http_write_step(stream, written, "\r\nContent-Length: ");
     written = http_write_step(stream, written, len_str);
@@ -451,7 +451,7 @@ forge http_has_valid_status_line(status_line: str) -> bool {
     given d0 < 49 || d0 > 53 || d1 < 48 || d1 > 57 || d2 < 48 || d2 > 57 {
         give false;
     }
-    given n > 3 && (n == 4 || http_raw_byte_at(status_line, 3) != 32 || http_raw_byte_at(status_line, 4) == 32) {
+    given n > 3 && (http_raw_byte_at(status_line, 3) != 32 || (n > 4 && http_raw_byte_at(status_line, 4) == 32)) {
         give false;
     }
     let ~i = 4;

@@ -504,14 +504,16 @@ impl Evaluator {
         match target {
             Expr::Ident(name, _) => self.assign_var(name, val),
             Expr::Member(obj, field, _) => {
-                if let Expr::Ident(var_name, _) = obj.as_ref() {
-                    let mut current = self
-                        .lookup_var(var_name)
-                        .ok_or_else(|| format!("undefined variable `{var_name}`"))?;
-                    if let Value::Struct { fields, .. } = &mut current {
-                        fields.insert(field.clone(), val);
-                        return self.assign_var(var_name, current);
+                let mut current = match self.eval_expr(obj)? {
+                    ControlFlow::Value(v) => v,
+                    _ => return Err("unsupported member assignment target".to_string()),
+                };
+                if let Value::Struct { fields, .. } = &mut current {
+                    if !fields.contains_key(field) {
+                        return Err(format!("unknown struct field `{field}`"));
                     }
+                    fields.insert(field.clone(), val);
+                    return self.assign_target(obj, current);
                 }
                 Err("unsupported member assignment target".to_string())
             }
@@ -520,21 +522,20 @@ impl Evaluator {
                     ControlFlow::Value(v) => v.as_int()?,
                     _ => return Err("invalid index expression".to_string()),
                 };
-                if let Expr::Ident(var_name, _) = base.as_ref() {
-                    let mut current = self
-                        .lookup_var(var_name)
-                        .ok_or_else(|| format!("undefined variable `{var_name}`"))?;
-                    if let Value::Vec(items) = &mut current {
-                        let idx = usize::try_from(raw_idx).ok().filter(|&i| i < items.len());
-                        let Some(idx) = idx else {
-                            return Err(format!(
-                                "index {raw_idx} out of bounds for Vec of length {}",
-                                items.len()
-                            ));
-                        };
-                        items[idx] = val;
-                        return self.assign_var(var_name, current);
-                    }
+                let mut current = match self.eval_expr(base)? {
+                    ControlFlow::Value(v) => v,
+                    _ => return Err("unsupported index assignment target".to_string()),
+                };
+                if let Value::Vec(items) = &mut current {
+                    let idx = usize::try_from(raw_idx).ok().filter(|&i| i < items.len());
+                    let Some(idx) = idx else {
+                        return Err(format!(
+                            "index {raw_idx} out of bounds for Vec of length {}",
+                            items.len()
+                        ));
+                    };
+                    items[idx] = val;
+                    return self.assign_target(base, current);
                 }
                 Err("unsupported index assignment target".to_string())
             }
@@ -567,7 +568,13 @@ impl Evaluator {
                 let res = match op {
                     UnaryOp::Neg => match val {
                         Value::Int(n) => Value::Int(self.int_width.wrapping_neg(n)),
-                        Value::Float(f) => Value::Float(-f),
+                        Value::Float(f) => {
+                            let res = -f;
+                            if !res.is_finite() {
+                                return Err("runtime error: non-finite float negation".to_string());
+                            }
+                            Value::Float(res)
+                        }
                         _ => return Err("cannot negate non-numeric value".to_string()),
                     },
                     UnaryOp::Not => Value::Bool(!val.as_bool()?),
@@ -932,13 +939,13 @@ impl Evaluator {
             return Ok(ControlFlow::Value(Value::Bool(r)));
         }
 
+        if matches!(op, BinaryOp::Pipeline) {
+            return self.eval_pipeline(lhs, rhs);
+        }
         let lv = match self.eval_expr(lhs)? {
             ControlFlow::Value(v) => v,
             cf => return Ok(cf),
         };
-        if matches!(op, BinaryOp::Pipeline) {
-            return self.eval_pipeline(rhs, lv);
-        }
         let rv = match self.eval_expr(rhs)? {
             ControlFlow::Value(v) => v,
             cf => return Ok(cf),
@@ -1039,61 +1046,113 @@ impl Evaluator {
         Ok(ControlFlow::Value(result))
     }
 
-    fn eval_pipeline(&mut self, rhs: &Expr, lv: Value) -> Result<ControlFlow, String> {
-        let (callee_name, eval_args) = match rhs {
-            Expr::Ident(name, _) => (name.clone(), vec![lv]),
-            Expr::Path(segments, _) => (segments.join("::"), vec![lv]),
+    fn param_is_i64_type(ty: &Type) -> bool {
+        matches!(
+            ty,
+            Type::Prim(ty_name)
+                if matches!(ty_name.as_str(), "i64" | "u64" | "isize" | "usize")
+        )
+    }
+
+    fn eval_expr_with_param_width(
+        &mut self,
+        expr: &Expr,
+        param_is_i64: bool,
+    ) -> Result<ControlFlow, String> {
+        let prev_width = self.int_width;
+        if param_is_i64 && self.int_width == IntWidth::I32 {
+            self.int_width = IntWidth::I64;
+        }
+        let res = self.eval_expr(expr);
+        self.int_width = prev_width;
+        res
+    }
+
+    fn eval_pipeline(&mut self, lhs: &Expr, rhs: &Expr) -> Result<ControlFlow, String> {
+        let resolve_fn = |this: &Self, name: &str| {
+            this.functions.get(name).cloned().or_else(|| {
+                if let Some(Value::Str(ward)) = this.lookup_var("__ward__") {
+                    this.functions.get(&format!("{ward}::{name}")).cloned()
+                } else {
+                    None
+                }
+            })
+        };
+
+        if let Expr::Call(callee, args) = rhs {
+            if let Expr::Member(receiver_expr, method_name, _) = callee.as_ref() {
+                let lv = match self.eval_expr(lhs)? {
+                    ControlFlow::Value(v) => v,
+                    cf => return Ok(cf),
+                };
+                let mut eval_args = Vec::with_capacity(args.len() + 1);
+                eval_args.push(lv);
+                for arg in args {
+                    match self.eval_expr(&arg.value)? {
+                        ControlFlow::Value(v) => eval_args.push(v),
+                        cf => return Ok(cf),
+                    }
+                }
+                return self
+                    .eval_method_call(receiver_expr, method_name, eval_args)
+                    .map(ControlFlow::Value);
+            }
+        }
+
+        let (callee_name, extra_args): (String, &[ast::Arg]) = match rhs {
+            Expr::Ident(name, _) => (name.clone(), &[]),
+            Expr::Path(segments, _) => (segments.join("::"), &[]),
             Expr::Call(callee, args) => {
                 let name = match callee.as_ref() {
                     Expr::Ident(n, _) => n.clone(),
                     Expr::Path(segs, _) => segs.join("::"),
                     _ => return Err("unsupported pipeline target".to_string()),
                 };
-                let resolved_target = self.functions.get(&name).cloned().or_else(|| {
-                    if let Some(Value::Str(ward)) = self.lookup_var("__ward__") {
-                        self.functions.get(&format!("{ward}::{name}")).cloned()
-                    } else {
-                        None
-                    }
-                });
-                let mut vals = Vec::with_capacity(args.len() + 1);
-                vals.push(lv);
-                for (idx, arg) in args.iter().enumerate() {
-                    let param_is_i64 = resolved_target
-                        .as_ref()
-                        .and_then(|f| f.params.get(idx + 1))
-                        .is_some_and(|p| {
-                            matches!(
-                                &p.ty,
-                                Type::Prim(ty_name)
-                                    if matches!(ty_name.as_str(), "i64" | "u64" | "isize" | "usize")
-                            )
-                        });
-                    let prev_width = self.int_width;
-                    if param_is_i64 && self.int_width == IntWidth::I32 {
-                        self.int_width = IntWidth::I64;
-                    }
-                    let arg_res = self.eval_expr(&arg.value);
-                    self.int_width = prev_width;
-                    match arg_res? {
-                        ControlFlow::Value(v) => vals.push(v),
-                        cf => return Ok(cf),
-                    }
-                }
-                (name, vals)
+                (name, args.as_slice())
             }
             _ => return Err("unsupported pipeline target".to_string()),
         };
 
-        self.invoke_named_call(&callee_name, eval_args)
+        let resolved_target = resolve_fn(self, &callee_name);
+        let p0_i64 = resolved_target
+            .as_ref()
+            .and_then(|f| f.params.first())
+            .is_some_and(|p| Self::param_is_i64_type(&p.ty));
+        let lv = match self.eval_expr_with_param_width(lhs, p0_i64)? {
+            ControlFlow::Value(v) => v,
+            cf => return Ok(cf),
+        };
+        let mut vals = Vec::with_capacity(extra_args.len() + 1);
+        vals.push(lv);
+        for (idx, arg) in extra_args.iter().enumerate() {
+            let pi_i64 = resolved_target
+                .as_ref()
+                .and_then(|f| f.params.get(idx + 1))
+                .is_some_and(|p| Self::param_is_i64_type(&p.ty));
+            match self.eval_expr_with_param_width(&arg.value, pi_i64)? {
+                ControlFlow::Value(v) => vals.push(v),
+                cf => return Ok(cf),
+            }
+        }
+
+        self.invoke_named_call(&callee_name, vals)
     }
 
     fn eval_call(&mut self, callee: &Expr, args: &[ast::Arg]) -> Result<ControlFlow, String> {
         // Method call syntax: receiver.method(args...)
         if let Expr::Member(receiver_expr, method_name, _) = callee {
+            let resolved_method = self
+                .functions
+                .iter()
+                .find(|(k, _)| k.ends_with(&format!("::{method_name}")))
+                .map(|(_, f)| f.clone());
             let mut eval_args = Vec::with_capacity(args.len());
-            for arg in args {
-                match self.eval_expr(&arg.value)? {
+            for (idx, arg) in args.iter().enumerate() {
+                let param_is_i64 = resolved_method
+                    .as_ref()
+                    .and_then(|f| f.params.get(idx + 1))
+                    .is_some_and(|p| Self::param_is_i64_type(&p.ty));
+                match self.eval_expr_with_param_width(&arg.value, param_is_i64)? {
                     ControlFlow::Value(v) => eval_args.push(v),
                     cf => return Ok(cf),
                 }
@@ -3196,4 +3255,44 @@ forge main() -> i32 {
 "#;
     let out = run_playground(src_pipe_i64);
     assert!(out.contains("1000000000001"), "expected 1000000000001, got: {out}");
+}
+
+#[test]
+fn test_v0910_wasm_nested_assign_pipeline_lhs_i64() {
+    let src_nested = r#"
+shape Inner { val: i32 }
+shape Outer { inner: Inner }
+forge main() -> i32 {
+    let ~o = Outer { inner: Inner { val: 1 } }
+    o.inner.val = 42
+    println_int(o.inner.val)
+    give 0
+}
+"#;
+    let out = run_playground(src_nested);
+    assert!(out.contains("42"), "expected nested struct assign 42, got: {out}");
+
+    let src_unknown = r#"
+shape Boxed { val: i32 }
+forge main() -> i32 {
+    let ~b = Boxed { val: 1 }
+    b.missing = 2
+    give 0
+}
+"#;
+    let out_unk = run_playground(src_unknown);
+    assert!(out_unk.contains("unknown struct field"), "expected unknown struct field error, got: {out_unk}");
+
+    let src_pipe_lhs = r#"
+forge id_i64(a: i64) -> i64 {
+    give a + 1
+}
+forge main() -> i32 {
+    let res = (1000000 * 1000000) |> id_i64
+    println_int(res)
+    give 0
+}
+"#;
+    let out_pipe = run_playground(src_pipe_lhs);
+    assert!(out_pipe.contains("1000000000001"), "expected 1000000000001, got: {out_pipe}");
 }
