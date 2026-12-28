@@ -2863,3 +2863,70 @@ forge main() -> int {
 
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn test_v0930_json_quiet_logs_and_json_surrogate_key() {
+    let dir = std::env::temp_dir().join(format!("izel_v0930_integ_{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let bin = env!("CARGO_BIN_EXE_izelc");
+
+    // 1. --error-format json suppresses "Wrote ..." stdout for obj, asm, bin, and default -o
+    let src_path = dir.join("simple.iz");
+    std::fs::write(&src_path, "forge main() -> int { give 0 }\n").unwrap();
+    for (emit, name) in [
+        (Some("ir"), "out.ll"),
+        (Some("obj"), "out.o"),
+        (Some("asm"), "out.s"),
+        (Some("bin"), "out_bin"),
+        (None, "out_default"),
+    ] {
+        let out_path = dir.join(name);
+        let mut cmd = std::process::Command::new(bin);
+        cmd.arg(&src_path)
+            .arg("--error-format")
+            .arg("json")
+            .arg("-o")
+            .arg(&out_path);
+        if let Some(e) = emit {
+            cmd.arg("--emit").arg(e);
+        }
+        let output = cmd.output().unwrap();
+        assert!(
+            output.status.success(),
+            "izelc failed for emit={emit:?}: {}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        assert!(
+            String::from_utf8_lossy(&output.stdout).trim().is_empty(),
+            "expected empty stdout under --error-format json for emit={emit:?}, got: {}",
+            String::from_utf8_lossy(&output.stdout)
+        );
+        assert!(out_path.is_file());
+    }
+
+    // 2. std/json.iz json_key_matches decodes UTF-16 surrogate pairs (\uD83D\uDE00 == 😀)
+    let json_path = dir.join("json_surrogate.iz");
+    let json_prog = "draw std/io\ndraw std/json\nforge main() -> int {\n    let payload = \"{\\\"\\\\uD83D\\\\uDE00\\\":\\\"smile\\\"}\"\n    println_int(json_get_str_len(payload, \"😀\"))\n    println_int(json_get_str_len(payload, \"bad\"))\n    give 0\n}\n";
+    std::fs::write(&json_path, json_prog).unwrap();
+    let repo_root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .parent()
+        .unwrap()
+        .parent()
+        .unwrap();
+    let output = std::process::Command::new(bin)
+        .current_dir(repo_root)
+        .arg(&json_path)
+        .arg("--run")
+        .output()
+        .unwrap();
+    assert!(
+        output.status.success(),
+        "std/json surrogate test failed: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    assert!(stdout.contains("5\n-1"), "expected 5 and -1, got: {stdout}");
+
+    let _ = std::fs::remove_dir_all(&dir);
+}

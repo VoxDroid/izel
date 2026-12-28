@@ -2405,7 +2405,7 @@ impl TypeChecker {
                     && if *m1 {
                         self.unify_invariant(p1, p2)
                     } else {
-                        is_void_ptr || self.unify(p1, p2)
+                        is_void_ptr || self.unify_inner(p1, p2, allow_promotion)
                     }
             }
             (Type::Witness(w1), Type::Witness(w2)) => self.unify_inner(w1, w2, allow_promotion),
@@ -2433,7 +2433,7 @@ impl TypeChecker {
                         return false;
                     }
                 }
-                if !self.unify(r1, r2) {
+                if !self.unify_inner(r1, r2, allow_promotion) {
                     return false;
                 }
                 self.unify_effects(e1, e2)
@@ -3915,23 +3915,46 @@ impl TypeChecker {
         }
     }
 
-    fn is_integer_literal_expr(expr: &ast::Expr) -> bool {
+    fn integer_literal_value(expr: &ast::Expr) -> Option<i128> {
         match expr {
-            ast::Expr::Literal(ast::Literal::Int(_)) => true,
-            ast::Expr::Unary(ast::UnaryOp::Neg | ast::UnaryOp::BitNot, inner) => {
-                Self::is_integer_literal_expr(inner)
+            ast::Expr::Literal(ast::Literal::Int(v)) => Some(*v),
+            ast::Expr::Unary(ast::UnaryOp::Neg, inner) => {
+                Self::integer_literal_value(inner).and_then(i128::checked_neg)
             }
-            ast::Expr::Binary(_, lhs, rhs) => {
-                Self::is_integer_literal_expr(lhs) && Self::is_integer_literal_expr(rhs)
+            ast::Expr::Binary(op, lhs, rhs) => {
+                let l = Self::integer_literal_value(lhs)?;
+                let r = Self::integer_literal_value(rhs)?;
+                match op {
+                    ast::BinaryOp::Add => l.checked_add(r),
+                    ast::BinaryOp::Sub => l.checked_sub(r),
+                    ast::BinaryOp::Mul => l.checked_mul(r),
+                    _ => None,
+                }
             }
+            _ => None,
+        }
+    }
+
+    fn int_fits_prim(v: i128, prim: PrimType) -> bool {
+        match prim {
+            PrimType::I8 => (i8::MIN as i128..=i8::MAX as i128).contains(&v),
+            PrimType::I16 => (i16::MIN as i128..=i16::MAX as i128).contains(&v),
+            PrimType::I32 => (i32::MIN as i128..=i32::MAX as i128).contains(&v),
+            PrimType::I64 => (i64::MIN as i128..=i64::MAX as i128).contains(&v),
+            PrimType::I128 => true,
+            PrimType::U8 => (0..=u8::MAX as i128).contains(&v),
+            PrimType::U16 => (0..=u16::MAX as i128).contains(&v),
+            PrimType::U32 => (0..=u32::MAX as i128).contains(&v),
+            PrimType::U64 => (0..=u64::MAX as i128).contains(&v),
+            PrimType::U128 => v >= 0,
             _ => false,
         }
     }
 
     fn coerce_literal_arg(&self, expr: &ast::Expr, expected: &Type, actual: &Type) -> Type {
-        if Self::is_integer_literal_expr(expr) {
+        if let Some(val) = Self::integer_literal_value(expr) {
             if let (Type::Prim(ep), Type::Prim(ap)) = (self.prune(expected), self.prune(actual)) {
-                if Self::is_integer_prim(ep) && Self::is_integer_prim(ap) {
+                if Self::is_integer_prim(ap) && Self::int_fits_prim(val, ep) {
                     return Type::Prim(ep);
                 }
             }
@@ -12285,5 +12308,163 @@ forge main(big: i64) -> i32 {
             "expected Branch guard must be bool: {:?}",
             tc.diagnostics
         );
+    }
+    #[test]
+    fn test_v0930_pointer_fn_invariance_and_int_literal_range() {
+        let mut tc = TypeChecker::new();
+        let imm_opt_ptr = Type::Pointer(
+            Box::new(Type::Optional(Box::new(Type::Prim(PrimType::I64)))),
+            false,
+            Lifetime::Static,
+        );
+        let imm_plain_ptr =
+            Type::Pointer(Box::new(Type::Prim(PrimType::I64)), false, Lifetime::Static);
+        // Under unify_invariant, immutable pointer must not promote T -> ?T
+        assert!(!tc.unify_invariant(&imm_opt_ptr, &imm_plain_ptr));
+        // Under regular unify, one-way promotion is still allowed
+        assert!(tc.unify(&imm_opt_ptr, &imm_plain_ptr));
+
+        let fn_opt_ret = Type::Function {
+            params: vec![],
+            ret: Box::new(Type::Optional(Box::new(Type::Prim(PrimType::I64)))),
+            effects: EffectSet::Concrete(vec![Effect::Pure]),
+        };
+        let fn_plain_ret = Type::Function {
+            params: vec![],
+            ret: Box::new(Type::Prim(PrimType::I64)),
+            effects: EffectSet::Concrete(vec![Effect::Pure]),
+        };
+        assert!(!tc.unify_invariant(&fn_opt_ret, &fn_plain_ret));
+        assert!(tc.unify(&fn_opt_ret, &fn_plain_ret));
+
+        // int_fits_prim exhaustive width/range checks
+        assert!(TypeChecker::int_fits_prim(-128, PrimType::I8));
+        assert!(!TypeChecker::int_fits_prim(128, PrimType::I8));
+        assert!(TypeChecker::int_fits_prim(32767, PrimType::I16));
+        assert!(TypeChecker::int_fits_prim(i32::MAX as i128, PrimType::I32));
+        assert!(TypeChecker::int_fits_prim(i64::MIN as i128, PrimType::I64));
+        assert!(TypeChecker::int_fits_prim(i128::MIN, PrimType::I128));
+        assert!(TypeChecker::int_fits_prim(255, PrimType::U8));
+        assert!(!TypeChecker::int_fits_prim(256, PrimType::U8));
+        assert!(!TypeChecker::int_fits_prim(-1, PrimType::U8));
+        assert!(TypeChecker::int_fits_prim(65535, PrimType::U16));
+        assert!(TypeChecker::int_fits_prim(u32::MAX as i128, PrimType::U32));
+        assert!(TypeChecker::int_fits_prim(u64::MAX as i128, PrimType::U64));
+        assert!(TypeChecker::int_fits_prim(0, PrimType::U128));
+        assert!(!TypeChecker::int_fits_prim(-1, PrimType::U128));
+        assert!(!TypeChecker::int_fits_prim(1, PrimType::Bool));
+
+        // coerce_literal_arg rejects out-of-range and binary literal expressions
+        let lit_999 = ast::Expr::Literal(ast::Literal::Int(999));
+        let neg_1 = ast::Expr::Unary(
+            ast::UnaryOp::Neg,
+            Box::new(ast::Expr::Literal(ast::Literal::Int(1))),
+        );
+        let bin_big = ast::Expr::Binary(
+            ast::BinaryOp::Mul,
+            Box::new(ast::Expr::Literal(ast::Literal::Int(1000))),
+            Box::new(ast::Expr::Literal(ast::Literal::Int(1000))),
+        );
+        let bin_sub = ast::Expr::Binary(
+            ast::BinaryOp::Sub,
+            Box::new(ast::Expr::Literal(ast::Literal::Int(10))),
+            Box::new(ast::Expr::Literal(ast::Literal::Int(3))),
+        );
+        let bin_add = ast::Expr::Binary(
+            ast::BinaryOp::Add,
+            Box::new(ast::Expr::Literal(ast::Literal::Int(1))),
+            Box::new(ast::Expr::Literal(ast::Literal::Int(2))),
+        );
+        let bin_eq = ast::Expr::Binary(
+            ast::BinaryOp::Eq,
+            Box::new(ast::Expr::Literal(ast::Literal::Int(1))),
+            Box::new(ast::Expr::Literal(ast::Literal::Int(2))),
+        );
+        assert_eq!(
+            tc.coerce_literal_arg(
+                &lit_999,
+                &Type::Prim(PrimType::U8),
+                &Type::Prim(PrimType::I64)
+            ),
+            Type::Prim(PrimType::I64)
+        );
+        assert_eq!(
+            tc.coerce_literal_arg(
+                &neg_1,
+                &Type::Prim(PrimType::U8),
+                &Type::Prim(PrimType::I64)
+            ),
+            Type::Prim(PrimType::I64)
+        );
+        assert_eq!(
+            tc.coerce_literal_arg(
+                &neg_1,
+                &Type::Prim(PrimType::I8),
+                &Type::Prim(PrimType::I64)
+            ),
+            Type::Prim(PrimType::I8)
+        );
+        assert_eq!(
+            tc.coerce_literal_arg(
+                &bin_big,
+                &Type::Prim(PrimType::U8),
+                &Type::Prim(PrimType::I64)
+            ),
+            Type::Prim(PrimType::I64)
+        );
+        assert_eq!(
+            tc.coerce_literal_arg(
+                &bin_big,
+                &Type::Prim(PrimType::I64),
+                &Type::Prim(PrimType::I32)
+            ),
+            Type::Prim(PrimType::I64)
+        );
+        assert_eq!(
+            tc.coerce_literal_arg(
+                &bin_sub,
+                &Type::Prim(PrimType::U8),
+                &Type::Prim(PrimType::I64)
+            ),
+            Type::Prim(PrimType::U8)
+        );
+        assert_eq!(
+            tc.coerce_literal_arg(
+                &bin_add,
+                &Type::Prim(PrimType::U8),
+                &Type::Prim(PrimType::I64)
+            ),
+            Type::Prim(PrimType::U8)
+        );
+        assert_eq!(
+            tc.coerce_literal_arg(
+                &bin_eq,
+                &Type::Prim(PrimType::U8),
+                &Type::Prim(PrimType::I64)
+            ),
+            Type::Prim(PrimType::I64)
+        );
+        let lit_one = ast::Expr::Literal(ast::Literal::Int(1));
+        assert_eq!(
+            tc.coerce_literal_arg(
+                &lit_one,
+                &Type::Prim(PrimType::U8),
+                &Type::Prim(PrimType::F64)
+            ),
+            Type::Prim(PrimType::F64)
+        );
+        let ident_x = ast::Expr::Ident("x".to_string(), izel_span::Span::dummy());
+        let lhs_non_lit = ast::Expr::Binary(
+            ast::BinaryOp::Add,
+            Box::new(ident_x.clone()),
+            Box::new(lit_one.clone()),
+        );
+        let rhs_non_lit = ast::Expr::Binary(
+            ast::BinaryOp::Add,
+            Box::new(lit_one.clone()),
+            Box::new(ident_x),
+        );
+        assert_eq!(TypeChecker::integer_literal_value(&lhs_non_lit), None);
+        assert_eq!(TypeChecker::integer_literal_value(&rhs_non_lit), None);
     }
 }

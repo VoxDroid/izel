@@ -1616,6 +1616,13 @@ impl<'ctx, 'a> MirCodegen<'ctx, 'a> {
                             .expect("LLVM IR builder")
                             .into();
                     }
+                    if loaded.get_type() != phi_ty {
+                        return Err(anyhow!(
+                            "PHI incoming type mismatch: expected {:?}, got {:?}",
+                            phi_ty,
+                            loaded.get_type()
+                        ));
+                    }
                     incoming_values.push((loaded, pred_bb));
                 }
                 let incoming_refs = incoming_values
@@ -1849,6 +1856,12 @@ impl<'ctx, 'a> MirCodegen<'ctx, 'a> {
                                     .expect("LLVM IR builder")
                                     .into_struct_value()
                                     .into();
+                            } else {
+                                return Err(anyhow!(
+                                    "Optional payload type mismatch: expected {:?}, got {:?}",
+                                    st.get_field_type_at_index(1),
+                                    payload.get_type()
+                                ));
                             }
                         }
                     }
@@ -2524,6 +2537,19 @@ impl<'ctx, 'a> MirCodegen<'ctx, 'a> {
                                         .expect("LLVM IR builder")
                                 } else {
                                     is_some
+                                };
+                                return Ok(res.into());
+                            }
+                            if matches!(decl.ty, izel_typeck::type_system::Type::Pointer(..)) {
+                                let pv = self.gen_operand(other, body).into_pointer_value();
+                                let res = if matches!(op, BinOp::Eq) {
+                                    self.builder
+                                        .build_is_null(pv, "ptr_is_nil")
+                                        .expect("LLVM IR builder")
+                                } else {
+                                    self.builder
+                                        .build_is_not_null(pv, "ptr_is_not_nil")
+                                        .expect("LLVM IR builder")
                                 };
                                 return Ok(res.into());
                             }
@@ -17474,7 +17500,6 @@ mod tests {
                 Local(5),
                 Rvalue::Use(Operand::Constant(Constant::Float(1.5))),
             ),
-            Instruction::Assign(Local(3), Rvalue::Use(Operand::Copy(Local(5)))),
             Instruction::Assign(Local(9), Rvalue::Use(Operand::Constant(Constant::Int(0)))),
         ];
         body.blocks[bb0].terminator = Some(Terminator::Goto(bb1));
@@ -17482,6 +17507,7 @@ mod tests {
         let fn_ty = ctx.i64_type().fn_type(&[], false);
         let f = cg.module.add_function("v0920_opt_fn", fn_ty, None);
         mcg.gen_mir_body(f, &body).unwrap();
+        cg.module.verify().expect("valid LLVM IR");
         let ir = cg.module.print_to_string().to_string();
         assert!(ir.contains("opt_zext"), "expected opt_zext in IR:\n{ir}");
         assert!(
@@ -17492,5 +17518,183 @@ mod tests {
             ir.contains("phi_ptrtoint"),
             "expected phi_ptrtoint in IR:\n{ir}"
         );
+    }
+    #[test]
+    fn test_v0930_optional_mismatch_phi_mismatch_and_ptr_nil_cmp() {
+        use izel_mir::{BasicBlock, ControlFlow, LocalData};
+        let ctx = Context::create();
+
+        // 1. Mismatched Optional payload returns Err instead of invalid LLVM store
+        {
+            let cg = Codegen::new(&ctx, "v0930_opt_err", "");
+            let mut mcg = MirCodegen::new(&ctx, &cg.module, &cg.builder);
+            let mut body = MirBody::new();
+            body.locals = vec![
+                LocalData {
+                    name: "ret".into(),
+                    ty: Type::Prim(PrimType::I64),
+                },
+                LocalData {
+                    name: "opt".into(),
+                    ty: Type::Optional(Box::new(Type::Prim(PrimType::I64))),
+                },
+                LocalData {
+                    name: "flt".into(),
+                    ty: Type::Prim(PrimType::F64),
+                },
+            ];
+            let bb0 = body.entry;
+            body.blocks[bb0].instructions = vec![
+                Instruction::Assign(
+                    Local(2),
+                    Rvalue::Use(Operand::Constant(Constant::Float(1.5))),
+                ),
+                Instruction::Assign(Local(1), Rvalue::Use(Operand::Copy(Local(2)))),
+            ];
+            body.blocks[bb0].terminator = Some(Terminator::Return(Some(Operand::Constant(
+                Constant::Int(0),
+            ))));
+            let f = cg
+                .module
+                .add_function("opt_err_fn", ctx.i64_type().fn_type(&[], false), None);
+            let err = mcg.gen_mir_body(f, &body).unwrap_err();
+            assert!(err.to_string().contains("Optional payload type mismatch"));
+        }
+
+        // 2. Incompatible PHI incoming type (f64 into i64 PHI) returns Err
+        {
+            let cg = Codegen::new(&ctx, "v0930_phi_err", "");
+            let mut mcg = MirCodegen::new(&ctx, &cg.module, &cg.builder);
+            let mut body = MirBody::new();
+            body.locals = vec![
+                LocalData {
+                    name: "ret".into(),
+                    ty: Type::Prim(PrimType::I64),
+                },
+                LocalData {
+                    name: "dst".into(),
+                    ty: Type::Prim(PrimType::I64),
+                },
+                LocalData {
+                    name: "flt".into(),
+                    ty: Type::Prim(PrimType::F64),
+                },
+            ];
+            let bb0 = body.entry;
+            let bb1 = body.blocks.add_node(BasicBlock {
+                instructions: vec![Instruction::Phi(Local(1), vec![(bb0, Local(2))])],
+                terminator: Some(Terminator::Return(Some(Operand::Constant(Constant::Int(
+                    0,
+                ))))),
+            });
+            body.blocks.add_edge(bb0, bb1, ControlFlow::Unconditional);
+            body.blocks[bb0].instructions = vec![Instruction::Assign(
+                Local(2),
+                Rvalue::Use(Operand::Constant(Constant::Float(2.5))),
+            )];
+            body.blocks[bb0].terminator = Some(Terminator::Goto(bb1));
+            let f = cg
+                .module
+                .add_function("phi_err_fn", ctx.i64_type().fn_type(&[], false), None);
+            let err = mcg.gen_mir_body(f, &body).unwrap_err();
+            assert!(err.to_string().contains("PHI incoming type mismatch"));
+        }
+
+        // 3. Pointer == nil and Pointer != nil emit icmp eq/ne ptr null and verify cleanly
+        {
+            let cg = Codegen::new(&ctx, "v0930_ptr_nil", "");
+            let mut mcg = MirCodegen::new(&ctx, &cg.module, &cg.builder);
+            let mut body = MirBody::new();
+            body.locals = vec![
+                LocalData {
+                    name: "ret".into(),
+                    ty: Type::Prim(PrimType::I64),
+                },
+                LocalData {
+                    name: "p".into(),
+                    ty: Type::Pointer(Box::new(Type::Prim(PrimType::I8)), false, Lifetime::Static),
+                },
+                LocalData {
+                    name: "is_eq".into(),
+                    ty: Type::Prim(PrimType::Bool),
+                },
+                LocalData {
+                    name: "is_ne".into(),
+                    ty: Type::Prim(PrimType::Bool),
+                },
+            ];
+            let bb0 = body.entry;
+            body.blocks[bb0].instructions = vec![
+                Instruction::Assign(
+                    Local(2),
+                    Rvalue::Binary(
+                        BinOp::Eq,
+                        Operand::Copy(Local(1)),
+                        Operand::Constant(Constant::Nil),
+                    ),
+                ),
+                Instruction::Assign(
+                    Local(3),
+                    Rvalue::Binary(
+                        BinOp::Ne,
+                        Operand::Constant(Constant::Nil),
+                        Operand::Copy(Local(1)),
+                    ),
+                ),
+            ];
+            body.blocks[bb0].terminator = Some(Terminator::Return(Some(Operand::Constant(
+                Constant::Int(0),
+            ))));
+            let f = cg
+                .module
+                .add_function("ptr_nil_fn", ctx.i64_type().fn_type(&[], false), None);
+            mcg.gen_mir_body(f, &body).unwrap();
+            cg.module.verify().expect("valid LLVM IR for ptr nil cmp");
+            let ir = cg.module.print_to_string().to_string();
+            assert!(
+                ir.contains("ptr_is_nil"),
+                "expected ptr_is_nil in IR:
+{ir}"
+            );
+            assert!(
+                ir.contains("ptr_is_not_nil"),
+                "expected ptr_is_not_nil in IR:
+{ir}"
+            );
+        }
+        {
+            let ctx = Context::create();
+            let cg = Codegen::new(&ctx, "v0930_adt_nil", "");
+            let mut mcg = MirCodegen::new(&ctx, &cg.module, &cg.builder);
+            let mut body = MirBody::new();
+            let bb0 = body.entry;
+            body.locals.push(LocalData {
+                ty: Type::Prim(PrimType::I64),
+                name: String::new(),
+            });
+            body.locals.push(LocalData {
+                ty: Type::Adt(izel_resolve::DefId(0)),
+                name: String::new(),
+            });
+            body.locals.push(LocalData {
+                ty: Type::Prim(PrimType::Bool),
+                name: String::new(),
+            });
+            body.blocks[bb0].instructions = vec![Instruction::Assign(
+                Local(2),
+                Rvalue::Binary(
+                    BinOp::Eq,
+                    Operand::Copy(Local(1)),
+                    Operand::Constant(Constant::Nil),
+                ),
+            )];
+            body.blocks[bb0].terminator = Some(Terminator::Return(Some(Operand::Constant(
+                Constant::Int(0),
+            ))));
+            let f = cg
+                .module
+                .add_function("adt_nil_fn", ctx.i64_type().fn_type(&[], false), None);
+            let _ = mcg.gen_mir_body(f, &body);
+        }
     }
 }

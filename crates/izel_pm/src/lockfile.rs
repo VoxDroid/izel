@@ -131,8 +131,12 @@ pub fn resolve_cached_git_dir(
     let safe_ver = version.replace([':', '='], "-");
     let legacy = dir.join("git").join(format!("{}-{}", name, safe_ver));
     if fs::symlink_metadata(&legacy).is_ok_and(|m| m.is_dir()) {
-        let cfg = legacy.join(".git").join("config");
-        let Ok(text) = fs::read_to_string(&cfg) else {
+        let git_dir = legacy.join(".git");
+        if !fs::symlink_metadata(&git_dir).is_ok_and(|m| m.is_dir()) {
+            return None;
+        }
+        let cfg = git_dir.join("config");
+        let Ok(text) = read_regular_file_nofollow(&cfg) else {
             return None;
         };
         let expected_url = source
@@ -141,31 +145,109 @@ pub fn resolve_cached_git_dir(
             .split('#')
             .next()
             .unwrap_or("");
-        let mut in_origin = false;
-        let mut url_matches = false;
-        for line in text.lines().map(str::trim) {
-            if line.starts_with('[') && line.ends_with(']') {
-                in_origin = line == r#"[remote "origin"]"#;
-                continue;
-            }
-            if in_origin {
-                if let Some(rest) = line.strip_prefix("url") {
-                    if let Some(val) = rest.trim_start().strip_prefix('=') {
-                        if val.trim() == expected_url {
-                            url_matches = true;
-                            break;
-                        }
-                    }
-                }
-            }
-        }
-        if !url_matches {
+        if parse_git_origin_url(&text).as_deref() != Some(expected_url) {
             return None;
         }
         Some(legacy)
     } else {
         None
     }
+}
+
+fn read_regular_file_nofollow(path: &Path) -> std::io::Result<String> {
+    if !fs::symlink_metadata(path)?.is_file() {
+        return Err(std::io::Error::new(
+            std::io::ErrorKind::InvalidInput,
+            "not a regular file",
+        ));
+    }
+    let mut opts = fs::OpenOptions::new();
+    opts.read(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        // O_NOFOLLOW on Linux/macOS/BSD prevents TOCTOU symlink substitution
+        #[cfg(any(
+            target_os = "macos",
+            target_os = "freebsd",
+            target_os = "openbsd",
+            target_os = "netbsd"
+        ))]
+        const O_NOFOLLOW: i32 = 0x0100;
+        #[cfg(not(any(
+            target_os = "macos",
+            target_os = "freebsd",
+            target_os = "openbsd",
+            target_os = "netbsd"
+        )))]
+        const O_NOFOLLOW: i32 = 0x20000;
+        opts.custom_flags(O_NOFOLLOW);
+    }
+    let mut file = opts.open(path)?;
+    let mut text = String::new();
+    std::io::Read::read_to_string(&mut file, &mut text)?;
+    Ok(text)
+}
+
+fn strip_git_config_comment(line: &str) -> &str {
+    let mut in_quotes = false;
+    let mut escaped = false;
+    for (idx, ch) in line.char_indices() {
+        if escaped {
+            escaped = false;
+            continue;
+        }
+        if ch == '\\' && in_quotes {
+            escaped = true;
+        } else if ch == '"' {
+            in_quotes = !in_quotes;
+        } else if !in_quotes && (ch == '#' || ch == ';') {
+            return &line[..idx];
+        }
+    }
+    line
+}
+
+fn is_remote_origin_section(header: &str) -> bool {
+    let inner = header
+        .trim()
+        .trim_start_matches('[')
+        .trim_end_matches(']')
+        .trim();
+    let Some(first_quote) = inner.find('"') else {
+        return false;
+    };
+    let section = inner[..first_quote].trim();
+    let rest = &inner[first_quote..];
+    section.eq_ignore_ascii_case("remote") && rest == r#""origin""#
+}
+
+fn parse_git_origin_url(text: &str) -> Option<String> {
+    let mut in_origin = false;
+    let mut effective_url: Option<String> = None;
+    for raw in text.lines() {
+        let line = strip_git_config_comment(raw).trim();
+        if line.is_empty() {
+            continue;
+        }
+        if line.starts_with('[') && line.ends_with(']') {
+            in_origin = is_remote_origin_section(line);
+            continue;
+        }
+        if in_origin {
+            if let Some((key, val)) = line.split_once('=') {
+                if key.trim().eq_ignore_ascii_case("url") {
+                    let trimmed = val.trim();
+                    let unquoted = trimmed
+                        .strip_prefix('"')
+                        .and_then(|s| s.strip_suffix('"'))
+                        .unwrap_or(trimmed);
+                    effective_url = Some(unquoted.to_string());
+                }
+            }
+        }
+    }
+    effective_url
 }
 
 fn git_dep_version(spec: &GitDepSpec) -> String {
@@ -2321,5 +2403,112 @@ version = "1.0.0"
             Some(legacy)
         );
         let _ = fs::remove_dir_all(&base);
+    }
+    #[test]
+    fn test_v0930_git_config_parser_and_symlink_nofollow() {
+        use super::{
+            is_remote_origin_section, parse_git_origin_url, read_regular_file_nofollow,
+            resolve_cached_git_dir, strip_git_config_comment,
+        };
+        let cfg = "\n[core]\n    repositoryformatversion = 0\n[REMOTE \"origin\"] # section comment\n    url = \"https://example.com/old.git\" ; inline comment\n    URL = \"https://example.com/new.git\" # effective url\n[remote \"upstream\"]\n    url = https://example.com/upstream.git\n[bare_section]\n    url = https://example.com/ignored.git\n";
+        assert_eq!(
+            parse_git_origin_url(cfg).as_deref(),
+            Some("https://example.com/new.git")
+        );
+        assert_eq!(
+            strip_git_config_comment("a = \"x\\\"#y\" # tail").trim(),
+            "a = \"x\\\"#y\""
+        );
+        assert!(!is_remote_origin_section("[core]"));
+
+        let root =
+            std::env::temp_dir().join(format!("izel_v0930_git_symlink_{}", std::process::id()));
+        let _ = fs::remove_dir_all(&root);
+        let legacy = root.join("git").join("demo-tag=v1");
+        fs::create_dir_all(&legacy).unwrap();
+        let outside = root.join("outside_cfg");
+        fs::write(
+            &outside,
+            "[remote \"origin\"]\nurl = https://example.com/demo.git\n",
+        )
+        .unwrap();
+
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::symlink;
+            let fake_git = root.join("fake_git");
+            fs::create_dir_all(&fake_git).unwrap();
+            symlink(&fake_git, legacy.join(".git")).unwrap();
+            assert!(resolve_cached_git_dir(
+                Some(&root),
+                "demo",
+                "tag=v1",
+                "git+https://example.com/demo.git#v1"
+            )
+            .is_none());
+            fs::remove_file(legacy.join(".git")).unwrap();
+
+            fs::create_dir_all(legacy.join(".git")).unwrap();
+            symlink(&outside, legacy.join(".git").join("config")).unwrap();
+            assert!(resolve_cached_git_dir(
+                Some(&root),
+                "demo",
+                "v1",
+                "git+https://example.com/demo.git#v1"
+            )
+            .is_none());
+            assert!(read_regular_file_nofollow(&legacy.join(".git").join("config")).is_err());
+        }
+        let _ = fs::remove_dir_all(&root);
+        assert_eq!(
+            strip_git_config_comment(r"url = C:\repo\path # trailing").trim(),
+            r"url = C:\repo\path"
+        );
+        assert!(!is_remote_origin_section(r#"[branch "main"]"#));
+        let cfg_bare_flag = r#"[remote "origin"]
+	mirror
+	url = https://example.com/a.git
+"#;
+        assert_eq!(
+            parse_git_origin_url(cfg_bare_flag).as_deref(),
+            Some("https://example.com/a.git")
+        );
+        #[cfg(unix)]
+        {
+            let leg_cache =
+                std::env::temp_dir().join(format!("izel_v0930_leg_sym_{}", std::process::id()));
+            let _ = fs::remove_dir_all(&leg_cache);
+            fs::create_dir_all(&leg_cache).unwrap();
+            assert!(read_regular_file_nofollow(&leg_cache.join("missing.cfg")).is_err());
+            let bad_utf8 = leg_cache.join("bad_utf8.cfg");
+            fs::write(&bad_utf8, [0xFFu8, 0xFEu8]).unwrap();
+            assert!(read_regular_file_nofollow(&bad_utf8).is_err());
+            let no_perm = leg_cache.join("no_perm.cfg");
+            fs::write(&no_perm, "x").unwrap();
+            use std::os::unix::fs::PermissionsExt;
+            fs::set_permissions(&no_perm, fs::Permissions::from_mode(0o000)).unwrap();
+            let _ = read_regular_file_nofollow(&no_perm);
+            fs::set_permissions(&no_perm, fs::Permissions::from_mode(0o644)).unwrap();
+            let _ = fs::remove_dir_all(&leg_cache);
+            let leg_git = leg_cache.join("git").join("demo-tag-v1").join(".git");
+            fs::create_dir_all(&leg_git).unwrap();
+            let real_cfg = leg_cache.join("real_cfg.txt");
+            fs::write(
+                &real_cfg,
+                r#"[remote "origin"]
+	url = https://example.com/demo.git
+"#,
+            )
+            .unwrap();
+            std::os::unix::fs::symlink(&real_cfg, leg_git.join("config")).unwrap();
+            assert!(resolve_cached_git_dir(
+                Some(&leg_cache),
+                "demo",
+                "git+https://example.com/demo.git#tag=v1",
+                "tag=v1"
+            )
+            .is_none());
+            let _ = fs::remove_dir_all(&leg_cache);
+        }
     }
 }

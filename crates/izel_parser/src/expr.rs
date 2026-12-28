@@ -212,10 +212,13 @@ impl Parser {
                         };
 
                         children.push(SyntaxElement::Token(self.bump()));
+                        let saved_depth = self.generic_arg_depth;
+                        self.generic_arg_depth = 0;
                         children.extend(self.eat_trivia());
 
                         while self.current_kind() != close && self.current_kind() != TokenKind::Eof
                         {
+                            let start = self.pos;
                             let mut arg_children = self.eat_trivia();
                             arg_children
                                 .push(SyntaxElement::Node(self.parse_expr(Precedence::None)));
@@ -230,7 +233,9 @@ impl Parser {
                                 children.push(SyntaxElement::Token(self.bump()));
                                 children.extend(self.eat_trivia());
                             }
+                            self.ensure_progress(start);
                         }
+                        self.generic_arg_depth = saved_depth;
 
                         if self.current_kind() == close {
                             children.push(SyntaxElement::Token(self.bump()));
@@ -359,6 +364,7 @@ impl Parser {
         children.extend(self.eat_trivia().into_iter());
         while self.current_kind() != TokenKind::CloseParen && self.current_kind() != TokenKind::Eof
         {
+            let start = self.pos;
             let mut arg_children = self.eat_trivia();
 
             // Check if it's a named argument: label : expr
@@ -397,6 +403,7 @@ impl Parser {
                 children.push(SyntaxElement::Token(self.bump()));
                 children.extend(self.eat_trivia().into_iter());
             }
+            self.ensure_progress(start);
         }
         self.generic_arg_depth = saved_depth;
         if self.current_kind() == TokenKind::CloseParen {

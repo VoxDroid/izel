@@ -479,7 +479,35 @@ impl DocGenerator {
                 }
                 self.heading_level -= 1;
             }
-            _ => {}
+            ast::Item::Echo(e) => {
+                self.output.push_str(&format!("{hashes} Echo Block\n"));
+                self.push_docs(&e.attributes);
+                self.output.push('\n');
+            }
+            ast::Item::Macro(m) => {
+                let params: Vec<String> = m
+                    .params
+                    .iter()
+                    .map(|p| {
+                        if p.is_variadic {
+                            format!("{}...", p.name)
+                        } else {
+                            p.name.clone()
+                        }
+                    })
+                    .collect();
+                self.output.push_str(&format!(
+                    "{hashes} Macro `{}`({})\n\n",
+                    m.name,
+                    params.join(", ")
+                ));
+            }
+            ast::Item::Draw(d) => {
+                let path = d.path.join("/");
+                let suffix = if d.is_wildcard { "/*" } else { "" };
+                self.output
+                    .push_str(&format!("{hashes} Import `{path}{suffix}`\n\n"));
+            }
         }
     }
 
@@ -1135,5 +1163,64 @@ forge main() {}";
         let empty = ast::Module { items: vec![] };
         let _ = gen.generate(&empty);
         assert_eq!(gen.heading_level, 2);
+    }
+    #[test]
+    fn test_v0930_doc_renders_echo_macro_and_draw() {
+        let sp = Span::dummy();
+        let module = ast::Module {
+            items: vec![
+                ast::Item::Echo(ast::Echo {
+                    body: ast::Block {
+                        stmts: vec![],
+                        expr: None,
+                        span: sp,
+                    },
+                    attributes: vec![ast::Attribute {
+                        name: "doc".into(),
+                        args: vec![ast::Expr::Literal(ast::Literal::Str("Echo doc".into()))],
+                        span: sp,
+                    }],
+                    span: sp,
+                }),
+                ast::Item::Macro(ast::MacroDecl {
+                    name: "my_macro".into(),
+                    params: vec![
+                        ast::MacroParam {
+                            name: "a".into(),
+                            is_variadic: false,
+                            span: sp,
+                        },
+                        ast::MacroParam {
+                            name: "rest".into(),
+                            is_variadic: true,
+                            span: sp,
+                        },
+                    ],
+                    body: ast::Block {
+                        stmts: vec![],
+                        expr: None,
+                        span: sp,
+                    },
+                    span: sp,
+                }),
+                ast::Item::Draw(ast::Draw {
+                    path: vec!["std".into(), "json".into()],
+                    is_wildcard: false,
+                    span: sp,
+                }),
+                ast::Item::Draw(ast::Draw {
+                    path: vec!["std".into(), "math".into()],
+                    is_wildcard: true,
+                    span: sp,
+                }),
+            ],
+        };
+        let mut gen = DocGenerator::new();
+        let md = gen.generate(&module);
+        assert!(md.contains("Echo Block"));
+        assert!(md.contains("Echo doc"));
+        assert!(md.contains("Macro `my_macro`(a, rest...)"));
+        assert!(md.contains("Import `std/json`"));
+        assert!(md.contains("Import `std/math/*`"));
     }
 }

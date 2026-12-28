@@ -700,7 +700,10 @@ impl Parser {
                 children.extend(self.eat_trivia());
                 if self.current_kind() == TokenKind::Semicolon {
                     children.push(SyntaxElement::Token(self.bump()));
+                    let saved_depth = self.generic_arg_depth;
+                    self.generic_arg_depth = 0;
                     children.push(SyntaxElement::Node(self.parse_expr(Precedence::None)));
+                    self.generic_arg_depth = saved_depth;
                     children.extend(self.eat_trivia());
                 }
                 if self.current_kind() == TokenKind::CloseBracket {
@@ -2991,5 +2994,35 @@ mod v0292_coverage_tests {
                 "expected NodeKind::Error for {invalid}"
             );
         }
+    }
+    #[test]
+    fn test_v0930_array_len_and_macro_generic_depth_and_progress() {
+        let parse_str = |s: &str| {
+            let mut lexer = izel_lexer::Lexer::new(s, izel_span::SourceId(0));
+            let mut toks = Vec::new();
+            loop {
+                let tok = lexer.next_token();
+                let eof = tok.kind == TokenKind::Eof;
+                toks.push(tok);
+                if eof {
+                    break;
+                }
+            }
+            Parser::new(toks, s.to_string()).parse_source_file()
+        };
+        let tree = parse_str("forge main() { keep x: Foo<[i32; 8 >> 1]> = a; }");
+        let text = format!("{tree:?}");
+        assert!(
+            text.contains("BinaryExpr"),
+            "expected shift expr in array len: {text}"
+        );
+        let tree2 = parse_str("forge main() { keep x: Foo<[i32; m!(8 >> 1)]> = a; }");
+        let text2 = format!("{tree2:?}");
+        assert!(
+            text2.contains("MacroCall"),
+            "expected MacroCall in array len: {text2}"
+        );
+        let tree3 = parse_str("forge main() { foo(1, 2); }");
+        assert!(format!("{tree3:?}").contains("CallExpr"));
     }
 }

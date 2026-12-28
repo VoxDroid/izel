@@ -10,9 +10,10 @@ fn print_bannered_output(content: &str, label: &str) {
 }
 
 fn emit_output(session: &Session, content: &str, banner: Option<&str>) -> Result<()> {
+    let quiet_logs = session.options.error_format.as_deref() == Some("json");
     if let Some(output_path) = &session.options.output {
         std::fs::write(output_path, content)?;
-        if banner.is_some() {
+        if banner.is_some() && !quiet_logs {
             println!("Wrote output to {}", output_path.display());
         }
     } else if let Some(label) = banner {
@@ -858,7 +859,9 @@ fn main() -> Result<()> {
                 session.options.lto,
             )?;
             store_incremental_file(&inc_state, &out_path, quiet_logs);
-            println!("Wrote object file to {}", out_path.display());
+            if !quiet_logs {
+                println!("Wrote object file to {}", out_path.display());
+            }
             return Ok(());
         }
         Some("asm") => {
@@ -876,7 +879,9 @@ fn main() -> Result<()> {
                 session.options.lto,
             )?;
             store_incremental_file(&inc_state, &out_path, quiet_logs);
-            println!("Wrote assembly to {}", out_path.display());
+            if !quiet_logs {
+                println!("Wrote assembly to {}", out_path.display());
+            }
             return Ok(());
         }
         Some("bin") => {
@@ -897,7 +902,9 @@ fn main() -> Result<()> {
             )?;
             izel_codegen::Codegen::link_executable(obj_guard.path(), &out_path, strip_symbols)?;
             store_incremental_file(&inc_state, &out_path, quiet_logs);
-            println!("Wrote executable to {}", out_path.display());
+            if !quiet_logs {
+                println!("Wrote executable to {}", out_path.display());
+            }
             return Ok(());
         }
         None if !session.options.run && !session.options.test && !session.options.bench => {
@@ -913,8 +920,10 @@ fn main() -> Result<()> {
                     session.options.lto,
                 )?;
                 izel_codegen::Codegen::link_executable(obj_guard.path(), out_path, strip_symbols)?;
-                store_incremental_file(&inc_state, out_path, false);
-                println!("Wrote executable to {}", out_path.display());
+                store_incremental_file(&inc_state, out_path, quiet_logs);
+                if !quiet_logs {
+                    println!("Wrote executable to {}", out_path.display());
+                }
                 return Ok(());
             }
         }
@@ -1593,6 +1602,14 @@ mod tests {
         let sess_file = super::Session::new(opts_file);
         super::emit_output(&sess_file, "", None).unwrap();
         assert_eq!(std::fs::read_to_string(&out).unwrap(), "");
+        let opts_bj = super::SessionOptions::parse_from([
+            "izelc",
+            "--bench-json",
+            "-o",
+            out.to_str().unwrap(),
+        ]);
+        let sess_bj = super::Session::new(opts_bj);
+        super::emit_output(&sess_bj, "{}", Some("Bench")).unwrap();
         let _ = std::fs::remove_file(&out);
 
         let sess_stdout = super::Session::new(super::SessionOptions::parse_from(["izelc"]));

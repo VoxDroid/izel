@@ -1120,7 +1120,12 @@ impl Evaluator {
 
         if let Expr::Call(callee, args) = rhs {
             if let Expr::Member(receiver_expr, method_name, _) = callee.as_ref() {
-                let resolved_method = self.resolve_method_for_receiver(receiver_expr, method_name);
+                let receiver_val = match self.eval_expr(receiver_expr)? {
+                    ControlFlow::Value(v) => v,
+                    cf => return Ok(cf),
+                };
+                let resolved_method =
+                    self.resolve_method_for_receiver_val(&receiver_val, method_name);
                 let p0_i64 = resolved_method
                     .as_ref()
                     .and_then(|f| f.params.get(1))
@@ -1142,7 +1147,12 @@ impl Evaluator {
                     }
                 }
                 return self
-                    .eval_method_call(receiver_expr, method_name, eval_args)
+                    .eval_method_call_with_receiver(
+                        receiver_expr,
+                        receiver_val,
+                        method_name,
+                        eval_args,
+                    )
                     .map(ControlFlow::Value);
             }
         }
@@ -1186,16 +1196,14 @@ impl Evaluator {
         self.invoke_named_call(&callee_name, vals)
     }
 
-    fn resolve_method_for_receiver(
+    fn resolve_method_for_receiver_val(
         &self,
-        receiver_expr: &Expr,
+        receiver_val: &Value,
         method_name: &str,
     ) -> Option<ast::Forge> {
-        if let Expr::Ident(var_name, _) = receiver_expr {
-            if let Some(Value::Struct { name, .. }) = self.lookup_var(var_name) {
-                if let Some(f) = self.functions.get(&format!("{name}::{method_name}")) {
-                    return Some(f.clone());
-                }
+        if let Value::Struct { name, .. } = receiver_val {
+            if let Some(f) = self.functions.get(&format!("{name}::{method_name}")) {
+                return Some(f.clone());
             }
         }
         let suffix = format!("::{method_name}");
@@ -1211,7 +1219,11 @@ impl Evaluator {
     fn eval_call(&mut self, callee: &Expr, args: &[ast::Arg]) -> Result<ControlFlow, String> {
         // Method call syntax: receiver.method(args...)
         if let Expr::Member(receiver_expr, method_name, _) = callee {
-            let resolved_method = self.resolve_method_for_receiver(receiver_expr, method_name);
+            let receiver_val = match self.eval_expr(receiver_expr)? {
+                ControlFlow::Value(v) => v,
+                cf => return Ok(cf),
+            };
+            let resolved_method = self.resolve_method_for_receiver_val(&receiver_val, method_name);
             let mut eval_args = Vec::with_capacity(args.len());
             for (idx, arg) in args.iter().enumerate() {
                 let param_is_i64 = resolved_method
@@ -1224,7 +1236,7 @@ impl Evaluator {
                 }
             }
             return self
-                .eval_method_call(receiver_expr, method_name, eval_args)
+                .eval_method_call_with_receiver(receiver_expr, receiver_val, method_name, eval_args)
                 .map(ControlFlow::Value);
         }
 
@@ -1249,20 +1261,8 @@ impl Evaluator {
             let param_is_i64 = resolved_target
                 .as_ref()
                 .and_then(|f| f.params.get(idx))
-                .is_some_and(|p| {
-                    matches!(
-                        &p.ty,
-                        Type::Prim(name)
-                            if matches!(name.as_str(), "i64" | "u64" | "isize" | "usize")
-                    )
-                });
-            let prev_width = self.int_width;
-            if param_is_i64 && self.int_width == IntWidth::I32 {
-                self.int_width = IntWidth::I64;
-            }
-            let arg_res = self.eval_expr(&arg.value);
-            self.int_width = prev_width;
-            match arg_res? {
+                .is_some_and(|p| Self::param_is_i64_type(&p.ty));
+            match self.eval_expr_with_param_width(&arg.value, param_is_i64)? {
                 ControlFlow::Value(v) => eval_args.push(v),
                 cf => return Ok(cf),
             }
@@ -1928,16 +1928,13 @@ impl Evaluator {
         Err(format!("unknown function `{callee_name}`"))
     }
 
-    fn eval_method_call(
+    fn eval_method_call_with_receiver(
         &mut self,
         receiver_expr: &Expr,
+        mut receiver_val: Value,
         method_name: &str,
         args: Vec<Value>,
     ) -> Result<Value, String> {
-        let mut receiver_val = match self.eval_expr(receiver_expr)? {
-            ControlFlow::Value(v) => v,
-            _ => return Err("invalid method receiver".to_string()),
-        };
 
         match &mut receiver_val {
             Value::Vec(items) => match method_name {
@@ -3441,5 +3438,32 @@ forge main() -> int {
     assert!(
         out_m.contains("\"stdout\":\"10\\n10\\n\""),
         "expected receiver-aware i64 method & pipeline width, got: {out_m}"
+    );
+}
+
+#[test]
+fn test_v0930_wasm_receiver_eval_order_and_json_surrogate_key() {
+    let src_method = r#"
+shape Acc { base: i64 }
+impl Acc {
+    forge add_big(self, x: i64) -> i64 {
+        give self.base + x
+    }
+}
+forge make_acc() -> Acc {
+    give Acc { base: 1 }
+}
+forge main() -> i32 {
+    let a = make_acc().add_big(1000000 * 1000000)
+    let b = (1000000 * 1000000) |> make_acc().add_big()
+    println_int(a)
+    println_int(b)
+    give 0
+}
+"#;
+    let out = run_playground(src_method);
+    assert!(
+        out.contains("1000000000001"),
+        "expected chained receiver method i64 result, got: {out}"
     );
 }
