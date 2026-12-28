@@ -1404,6 +1404,17 @@ impl<'a> Lowerer<'a> {
                 }
                 expr.unwrap_or(ast::Expr::Literal(ast::Literal::Nil))
             }
+            NodeKind::ArrayExpr => {
+                let mut elems = Vec::new();
+                for child in &node.children {
+                    if let SyntaxElement::Node(n) = child {
+                        if n.kind != NodeKind::Error {
+                            elems.push(self.lower_expr(n));
+                        }
+                    }
+                }
+                ast::Expr::Array(elems)
+            }
             NodeKind::BinaryExpr => {
                 let mut parts = Vec::new();
                 for child in &node.children {
@@ -7326,5 +7337,28 @@ forge f(c: i64) -> i64 {
             Lowerer::decode_byte_str_literal(r###"br#"a\n\x41"#"###),
             br#"a\n\x41"#
         );
+    }
+
+    #[test]
+    fn test_v0950_lower_array_expr_and_error_child() {
+        let lower_one = |src: &str| {
+            let mut lex = izel_lexer::Lexer::new(src, izel_span::SourceId(0));
+            let mut toks = Vec::new();
+            loop {
+                let t = lex.next_token();
+                let done = t.kind == izel_lexer::TokenKind::Eof;
+                toks.push(t);
+                if done {
+                    break;
+                }
+            }
+            let cst = izel_parser::Parser::new(toks, src.to_string())
+                .parse_expr(izel_parser::expr::Precedence::None);
+            Lowerer::new(src).lower_expr(&cst)
+        };
+        assert!(matches!(lower_one("[1, 2]"), ast::Expr::Array(v) if v.len() == 2));
+        assert!(matches!(lower_one("[]"), ast::Expr::Array(v) if v.is_empty()));
+        assert!(matches!(lower_one("[1; ]"), ast::Expr::Array(v) if v.len() == 1));
+        assert!(matches!(lower_one("[1; 4, 5]"), ast::Expr::Array(v) if v.len() == 2));
     }
 }

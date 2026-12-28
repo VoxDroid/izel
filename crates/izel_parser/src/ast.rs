@@ -261,6 +261,7 @@ pub enum Expr {
     Tide(Box<Expr>),
     Cast(Box<Expr>, Type),
     WitnessNew(Box<GenericArg>),
+    Array(Vec<Expr>),
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
@@ -562,6 +563,9 @@ impl AlphaEq for Expr {
             (Expr::Tide(e1), Expr::Tide(e2)) => e1.alpha_eq(e2),
             (Expr::Cast(e1, t1), Expr::Cast(e2, t2)) => e1.alpha_eq(e2) && t1 == t2,
             (Expr::WitnessNew(a1), Expr::WitnessNew(a2)) => a1.alpha_eq(a2),
+            (Expr::Array(a1), Expr::Array(a2)) => {
+                a1.len() == a2.len() && a1.iter().zip(a2.iter()).all(|(x, y)| x.alpha_eq(y))
+            }
             _ => false,
         }
     }
@@ -1297,5 +1301,26 @@ mod tests {
         a.hash(&mut h1);
         b.hash(&mut h2);
         assert_eq!(h1.finish(), h2.finish());
+    }
+
+    #[test]
+    fn test_v0950_array_expr_alpha_eq() {
+        use super::{AlphaEq, Expr, Literal};
+        let a = Expr::Array(vec![
+            Expr::Literal(Literal::Int(1)),
+            Expr::Literal(Literal::Int(2)),
+        ]);
+        let b = Expr::Array(vec![
+            Expr::Literal(Literal::Int(1)),
+            Expr::Literal(Literal::Int(2)),
+        ]);
+        let c = Expr::Array(vec![
+            Expr::Literal(Literal::Int(1)),
+            Expr::Literal(Literal::Int(3)),
+        ]);
+        let d = Expr::Array(vec![Expr::Literal(Literal::Int(1))]);
+        assert!(a.alpha_eq(&b));
+        assert!(!a.alpha_eq(&c));
+        assert!(!a.alpha_eq(&d));
     }
 }

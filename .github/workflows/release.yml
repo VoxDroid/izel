@@ -62,26 +62,26 @@ jobs:
               ("Izel.toml", r'^version\s*=\s*"([^"]+)"', cargo_ver),
               ("tools/playground/wasm/Cargo.toml", r'^version\s*=\s*"([^"]+)"', cargo_ver),
               ("flake.nix", r'version\s*=\s*"([^"]+)"', cargo_ver),
-              ("install.sh", r'(?:--version|Expected e\.g\.) v([0-9]+\.[0-9]+\.[0-9]+(?:-[A-Za-z0-9.]+)?)', cargo_ver),
-              ("install.ps1", r'(?:-Version|Expected e\.g\.) v([0-9]+\.[0-9]+\.[0-9]+(?:-[A-Za-z0-9.]+)?)', cargo_ver),
+              ("install.sh", r'(?:--version|Expected e\.g\.) v([0-9]+\.[0-9]+\.[0-9]+(?:-[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)?)', cargo_ver),
+              ("install.ps1", r'(?:-Version|Expected e\.g\.) v([0-9]+\.[0-9]+\.[0-9]+(?:-[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)?)', cargo_ver),
               ("packaging/homebrew/izel.rb", r'version\s+"([^"]+)"', cargo_ver),
-              ("packaging/homebrew/izel.rb", r'releases/download/v([0-9]+\.[0-9]+\.[0-9]+(?:-[A-Za-z0-9.]+)?)/', cargo_ver),
+              ("packaging/homebrew/izel.rb", r'releases/download/v([0-9]+\.[0-9]+\.[0-9]+(?:-[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)?)/', cargo_ver),
               ("packaging/winget/VoxDroid.Izel.yaml", r'^PackageVersion:\s*(\S+)', cargo_ver),
-              ("packaging/winget/VoxDroid.Izel.yaml", r'releases/download/v([0-9]+\.[0-9]+\.[0-9]+(?:-[A-Za-z0-9.]+)?)/', cargo_ver),
-              ("packaging/scoop/izel.json", r'releases/download/v([0-9]+\.[0-9]+\.[0-9]+(?:-[A-Za-z0-9.]+)?)/', cargo_ver),
-              ("std/http.iz", r'izel-http/([0-9]+\.[0-9]+\.[0-9]+(?:-[A-Za-z0-9.]+)?)', cargo_ver),
+              ("packaging/winget/VoxDroid.Izel.yaml", r'releases/download/v([0-9]+\.[0-9]+\.[0-9]+(?:-[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)?)/', cargo_ver),
+              ("packaging/scoop/izel.json", r'releases/download/v([0-9]+\.[0-9]+\.[0-9]+(?:-[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)?)/', cargo_ver),
+              ("std/http.iz", r'izel-http/([0-9]+\.[0-9]+\.[0-9]+(?:-[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)?)', cargo_ver),
               ("SECURITY.md", r'`([0-9]+\.[0-9]+)\.x`\s*\(`main`\)', major_minor),
-              ("SECURITY.md", r'<\s*([0-9]+\.[0-9]+\.[0-9]+(?:-[A-Za-z0-9.]+)?)', cargo_ver),
-              ("SECURITY.md", r'git tag -v v([0-9]+\.[0-9]+\.[0-9]+(?:-[A-Za-z0-9.]+)?)', cargo_ver),
-              ("README.md", r'Stage-3 Fixed-Point Self-Hosting \(`v([0-9]+\.[0-9]+\.[0-9]+(?:-[A-Za-z0-9.]+)?)`\)', cargo_ver),
-              ("docs/ROADMAP_TO_V1.md", r'^# Izel Roadmap to `v([0-9]+\.[0-9]+\.[0-9]+(?:-[A-Za-z0-9.]+)?)`', cargo_ver),
-              ("docs/ROADMAP_TO_V1.md", r'^\*\*Current Milestone:\*\* `v([0-9]+\.[0-9]+\.[0-9]+(?:-[A-Za-z0-9.]+)?)`', cargo_ver),
-              ("docs/ROADMAP_TO_V1.md", r'^This document monitors and tracks[^\n]*through `v([0-9]+\.[0-9]+\.[0-9]+(?:-[A-Za-z0-9.]+)?)`', cargo_ver),
+              ("SECURITY.md", r'<\s*([0-9]+\.[0-9]+\.[0-9]+(?:-[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)?)', cargo_ver),
+              ("SECURITY.md", r'git tag -v v([0-9]+\.[0-9]+\.[0-9]+(?:-[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)?)', cargo_ver),
+              ("README.md", r'Stage-3 Fixed-Point Self-Hosting \(`v([0-9]+\.[0-9]+\.[0-9]+(?:-[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)?)`\)', cargo_ver),
+              ("docs/ROADMAP_TO_V1.md", r'^# Izel Roadmap to `v([0-9]+\.[0-9]+\.[0-9]+(?:-[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)?)`', cargo_ver),
+              ("docs/ROADMAP_TO_V1.md", r'^\*\*Current Milestone:\*\* `v([0-9]+\.[0-9]+\.[0-9]+(?:-[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)?)`', cargo_ver),
+              ("docs/ROADMAP_TO_V1.md", r'^This document monitors and tracks[^\n]*through `v([0-9]+\.[0-9]+\.[0-9]+(?:-[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)?)`', cargo_ver),
               ("docs/ROADMAP_TO_V1.md", r'^\| \*\*`v(' + re.escape(cargo_ver) + r')`\*\* \|', cargo_ver),
-              ("docs/SPEC_CONFORMANCE_MATRIX.md", r'^# Izel Normative Specification Conformance Matrix \(`v([0-9]+\.[0-9]+\.[0-9]+(?:-[A-Za-z0-9.]+)?)`', cargo_ver),
-              ("docs/book/00-intro.md", r'Hello from Izel v([0-9]+\.[0-9]+\.[0-9]+(?:-[A-Za-z0-9.]+)?)', cargo_ver),
-              ("docs/ci_workflow_notes.md", r'^# CI & Release Workflow Notes \(`v([0-9]+\.[0-9]+\.[0-9]+(?:-[A-Za-z0-9.]+)?)`\)', cargo_ver),
-              ("tools/grammar/vscode-izel/README.md", r'izel-language-support-([0-9]+\.[0-9]+\.[0-9]+(?:-[A-Za-z0-9.]+)?)\.vsix', cargo_ver),
+              ("docs/SPEC_CONFORMANCE_MATRIX.md", r'^# Izel Normative Specification Conformance Matrix \(`v([0-9]+\.[0-9]+\.[0-9]+(?:-[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)?)`', cargo_ver),
+              ("docs/book/00-intro.md", r'Hello from Izel v([0-9]+\.[0-9]+\.[0-9]+(?:-[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)?)', cargo_ver),
+              ("docs/ci_workflow_notes.md", r'^# CI & Release Workflow Notes \(`v([0-9]+\.[0-9]+\.[0-9]+(?:-[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)?)`\)', cargo_ver),
+              ("tools/grammar/vscode-izel/README.md", r'izel-language-support-([0-9]+\.[0-9]+\.[0-9]+(?:-[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)?)\.vsix', cargo_ver),
           ]
           for path, pat, expected in checks:
               text = open(path, encoding="utf-8").read()
@@ -126,7 +126,7 @@ jobs:
           if not re.search(detail_hdr_pat, roadmap_text, re.MULTILINE):
               sys.exit(f"error: docs/ROADMAP_TO_V1.md Detailed Milestone Tracking heading does not match v{cargo_ver} In Release")
 
-          cl_versions = re.findall(r'^## \[([0-9]+\.[0-9]+\.[0-9]+(?:-[A-Za-z0-9.]+)?)\]', open("CHANGELOG.md", encoding="utf-8").read(), re.MULTILINE)
+          cl_versions = re.findall(r'^## \[([0-9]+\.[0-9]+\.[0-9]+(?:-[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)?)\]', open("CHANGELOG.md", encoding="utf-8").read(), re.MULTILINE)
           if not cl_versions or cl_versions[0] != cargo_ver:
               sys.exit(f"error: CHANGELOG.md latest heading '{cl_versions[0] if cl_versions else None}' does not match Cargo.toml '{cargo_ver}'")
 

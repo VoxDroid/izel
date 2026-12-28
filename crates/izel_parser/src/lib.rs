@@ -982,30 +982,45 @@ impl Parser {
             }
             while self.current_kind() != close && self.current_kind() != TokenKind::Eof {
                 let start = self.pos;
-                let next_after_cur = self
-                    .tokens
-                    .get(self.pos + 1..)
-                    .and_then(|slice| {
-                        slice
-                            .iter()
-                            .find(|t| !matches!(t.kind, TokenKind::Whitespace | TokenKind::Comment))
-                    })
+                let next_idx = self.tokens.get(self.pos + 1..).and_then(|slice| {
+                    slice
+                        .iter()
+                        .position(|t| !matches!(t.kind, TokenKind::Whitespace | TokenKind::Comment))
+                        .map(|off| self.pos + 1 + off)
+                });
+                let next_after_cur = next_idx
+                    .and_then(|i| self.tokens.get(i))
                     .map_or(TokenKind::Eof, |t| t.kind);
+                let is_shl_after_cur = next_idx.is_some_and(|i| {
+                    let cur = self.tokens[i];
+                    cur.kind == TokenKind::Lt
+                        && self
+                            .tokens
+                            .get(i + 1)
+                            .is_some_and(|n| n.kind == TokenKind::Lt && n.span.lo == cur.span.hi)
+                });
                 let is_ident_expr = open == TokenKind::Lt
                     && self.is_naming_ident()
-                    && matches!(
-                        next_after_cur,
-                        TokenKind::Plus
-                            | TokenKind::Minus
-                            | TokenKind::Star
-                            | TokenKind::Slash
-                            | TokenKind::Percent
-                            | TokenKind::Ampersand
-                            | TokenKind::Pipe
-                            | TokenKind::Caret
-                            | TokenKind::Shl
-                            | TokenKind::Shr
-                    );
+                    && (is_shl_after_cur
+                        || matches!(
+                            next_after_cur,
+                            TokenKind::Plus
+                                | TokenKind::Minus
+                                | TokenKind::Star
+                                | TokenKind::Slash
+                                | TokenKind::Percent
+                                | TokenKind::Ampersand
+                                | TokenKind::Bar
+                                | TokenKind::Caret
+                                | TokenKind::EqEq
+                                | TokenKind::NotEq
+                                | TokenKind::Le
+                                | TokenKind::Ge
+                                | TokenKind::And
+                                | TokenKind::Or
+                                | TokenKind::AndAnd
+                                | TokenKind::OrOr
+                        ));
                 let arg =
                     if matches!(
                         self.current_kind(),
@@ -3068,5 +3083,43 @@ mod v0292_coverage_tests {
         );
         let attr_rec = parse_str("@foo(1, 2) #[bar(3, 4)] forge f() {}");
         assert!(format!("{attr_rec:?}").contains("Attribute"));
+    }
+
+    #[test]
+    fn test_v0950_lt_followed_by_shl_not_generic() {
+        let cst = parse_str("forge main(x: i32, y: i32) -> bool { give x < y << 1 }");
+        let dbg = format!("{cst:?}");
+        assert!(dbg.contains("BinaryExpr"), "expected BinaryExpr: {dbg}");
+        assert!(
+            !dbg.contains("GenericArgs"),
+            "unexpected GenericArgs: {dbg}"
+        );
+    }
+
+    #[test]
+    fn test_v0950_array_trailing_comma_shl_generic_and_alpha_eq() {
+        use crate::ast::{AlphaEq, Expr, Literal};
+
+        let cst = parse_str("forge main() { let a = [1, 2,]; let x: Arr<N << 2> = a; }");
+        let dbg = format!("{cst:?}");
+        assert!(dbg.contains("ArrayExpr"), "expected ArrayExpr: {dbg}");
+        assert!(dbg.contains("GenericArgs"), "expected GenericArgs: {dbg}");
+
+        let arr_a = Expr::Array(vec![
+            Expr::Literal(Literal::Int(1)),
+            Expr::Literal(Literal::Int(2)),
+        ]);
+        let arr_b = Expr::Array(vec![
+            Expr::Literal(Literal::Int(1)),
+            Expr::Literal(Literal::Int(2)),
+        ]);
+        let arr_c = Expr::Array(vec![Expr::Literal(Literal::Int(1))]);
+        let arr_d = Expr::Array(vec![
+            Expr::Literal(Literal::Int(1)),
+            Expr::Literal(Literal::Int(3)),
+        ]);
+        assert!(arr_a.alpha_eq(&arr_b));
+        assert!(!arr_a.alpha_eq(&arr_c));
+        assert!(!arr_a.alpha_eq(&arr_d));
     }
 }

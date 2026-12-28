@@ -500,6 +500,138 @@ impl Evaluator {
         }
     }
 
+    fn writeback_resolved_target(
+        &mut self,
+        root_name: &str,
+        resolved: &[(Option<&str>, Option<i128>)],
+        val: Value,
+    ) -> Result<(), String> {
+        if resolved.is_empty() {
+            return self.assign_var(root_name, val);
+        }
+        let mut root_val = self
+            .lookup_var(root_name)
+            .ok_or_else(|| format!("cannot assign to undefined variable `{root_name}`"))?;
+        let mut cursor = &mut root_val;
+        let last_idx = resolved.len() - 1;
+        for (i, &(field_opt, idx_opt)) in resolved.iter().enumerate() {
+            if let Some(field) = field_opt {
+                let Value::Struct { fields, .. } = cursor else {
+                    return Err("unsupported member assignment target".to_string());
+                };
+                if !fields.contains_key(field) {
+                    return Err(format!("unknown struct field `{field}`"));
+                }
+                if i == last_idx {
+                    fields.insert(field.to_string(), val);
+                    break;
+                }
+                cursor = fields.get_mut(field).expect("field checked above");
+            } else if let Some(raw_idx) = idx_opt {
+                let Value::Vec(items) = cursor else {
+                    return Err("unsupported index assignment target".to_string());
+                };
+                let idx = usize::try_from(raw_idx).ok().filter(|&k| k < items.len());
+                let Some(idx) = idx else {
+                    return Err(format!(
+                        "index {raw_idx} out of bounds for Vec of length {}",
+                        items.len()
+                    ));
+                };
+                if i == last_idx {
+                    items[idx] = val;
+                    break;
+                }
+                cursor = &mut items[idx];
+            }
+        }
+        self.assign_var(root_name, root_val)
+    }
+
+    fn eval_receiver_with_writeback<'a>(
+        &mut self,
+        receiver_expr: &'a Expr,
+    ) -> Result<(ControlFlow, Option<(&'a str, Vec<(Option<&'a str>, Option<i128>)>)>), String> {
+        enum Step<'a> {
+            Field(&'a str),
+            Index(&'a Expr),
+        }
+        let mut steps = Vec::new();
+        let mut cur = receiver_expr;
+        let root_name_opt = loop {
+            match cur {
+                Expr::Ident(name, _) => break Some(name.as_str()),
+                Expr::Member(obj, field, _) => {
+                    steps.push(Step::Field(field.as_str()));
+                    cur = obj;
+                }
+                Expr::Index(base, idx_expr) => {
+                    steps.push(Step::Index(idx_expr));
+                    cur = base;
+                }
+                _ => break None,
+            }
+        };
+        let Some(root_name) = root_name_opt else {
+            return Ok((self.eval_expr(receiver_expr)?, None));
+        };
+        let Some(mut cur_val) = self.lookup_var(root_name) else {
+            return Ok((self.eval_expr(receiver_expr)?, None));
+        };
+        steps.reverse();
+        let mut resolved = Vec::with_capacity(steps.len());
+        for step in steps {
+            match step {
+                Step::Field(field) => {
+                    let next_val = match cur_val {
+                        Value::Struct { mut fields, .. } => fields
+                            .remove(field)
+                            .ok_or_else(|| format!("unknown struct field `{field}`"))?,
+                        _ => return Err(format!("cannot access field `{field}` on non-struct")),
+                    };
+                    resolved.push((Some(field), None));
+                    cur_val = next_val;
+                }
+                Step::Index(idx_expr) => {
+                    let raw_idx = match self.eval_expr(idx_expr)? {
+                        ControlFlow::Value(v) => v.as_int()?,
+                        cf => return Ok((cf, None)),
+                    };
+                    let next_val = match cur_val {
+                        Value::Vec(items) => {
+                            let idx = usize::try_from(raw_idx)
+                                .ok()
+                                .filter(|&k| k < items.len())
+                                .ok_or_else(|| {
+                                    format!(
+                                        "index {raw_idx} out of bounds for Vec of length {}",
+                                        items.len()
+                                    )
+                                })?;
+                            items[idx].clone()
+                        }
+                        Value::Bytes(bytes) => {
+                            let idx = usize::try_from(raw_idx)
+                                .ok()
+                                .filter(|&k| k < bytes.len())
+                                .ok_or_else(|| {
+                                    format!(
+                                        "index {raw_idx} out of bounds for Bytes of length {}",
+                                        bytes.len()
+                                    )
+                                })?;
+                            Value::Int(i128::from(bytes[idx]))
+                        }
+                        _ => return Err("cannot index non-Vec value".to_string()),
+                    };
+                    resolved.push((None, Some(raw_idx)));
+                    cur_val = next_val;
+                }
+            }
+        }
+        Ok((ControlFlow::Value(cur_val), Some((root_name, resolved))))
+    }
+
     fn assign_target(&mut self, target: &Expr, val: Value) -> Result<(), String> {
         enum AssignStep<'a> {
             Field(&'a str),
@@ -525,63 +657,20 @@ impl Evaluator {
             }
         };
         steps.reverse();
-        enum ResolvedStep<'a> {
-            Field(&'a str),
-            Index(i128),
-        }
         let mut resolved = Vec::with_capacity(steps.len());
         for step in steps {
             match step {
-                AssignStep::Field(f) => resolved.push(ResolvedStep::Field(f)),
+                AssignStep::Field(f) => resolved.push((Some(f), None)),
                 AssignStep::Index(idx_expr) => {
                     let raw_idx = match self.eval_expr(idx_expr)? {
                         ControlFlow::Value(v) => v.as_int()?,
                         _ => return Err("invalid index expression".to_string()),
                     };
-                    resolved.push(ResolvedStep::Index(raw_idx));
+                    resolved.push((None, Some(raw_idx)));
                 }
             }
         }
-        let mut root_val = self
-            .lookup_var(root_name)
-            .ok_or_else(|| format!("cannot assign to undefined variable `{root_name}`"))?;
-        let mut cursor = &mut root_val;
-        let last_idx = resolved.len() - 1;
-        for (i, step) in resolved.into_iter().enumerate() {
-            match step {
-                ResolvedStep::Field(field) => {
-                    let Value::Struct { fields, .. } = cursor else {
-                        return Err("unsupported member assignment target".to_string());
-                    };
-                    if !fields.contains_key(field) {
-                        return Err(format!("unknown struct field `{field}`"));
-                    }
-                    if i == last_idx {
-                        fields.insert(field.to_string(), val);
-                        break;
-                    }
-                    cursor = fields.get_mut(field).expect("field checked above");
-                }
-                ResolvedStep::Index(raw_idx) => {
-                    let Value::Vec(items) = cursor else {
-                        return Err("unsupported index assignment target".to_string());
-                    };
-                    let idx = usize::try_from(raw_idx).ok().filter(|&k| k < items.len());
-                    let Some(idx) = idx else {
-                        return Err(format!(
-                            "index {raw_idx} out of bounds for Vec of length {}",
-                            items.len()
-                        ));
-                    };
-                    if i == last_idx {
-                        items[idx] = val;
-                        break;
-                    }
-                    cursor = &mut items[idx];
-                }
-            }
-        }
-        self.assign_var(root_name, root_val)
+        self.writeback_resolved_target(root_name, &resolved, val)
     }
 
     fn eval_expr(&mut self, expr: &Expr) -> Result<ControlFlow, String> {
@@ -735,6 +824,16 @@ impl Evaluator {
             Expr::Break => Ok(ControlFlow::Break),
             Expr::Next => Ok(ControlFlow::Next),
             Expr::WitnessNew(_) => Ok(ControlFlow::Value(Value::Witness)),
+            Expr::Array(elems) => {
+                let mut vals = Vec::with_capacity(elems.len());
+                for elem in elems {
+                    match self.eval_expr(elem)? {
+                        ControlFlow::Value(v) => vals.push(v),
+                        cf => return Ok(cf),
+                    }
+                }
+                Ok(ControlFlow::Value(Value::Vec(vals)))
+            }
             Expr::StructLiteral { path, fields } => {
                 let name = type_name(path);
                 let mut evaluated = HashMap::new();
@@ -1120,11 +1219,26 @@ impl Evaluator {
 
         if let Expr::Call(callee, args) = rhs {
             if let Expr::Member(receiver_expr, method_name, _) = callee.as_ref() {
-                let lv = match self.eval_expr(lhs)? {
+                let suffix = format!("::{method_name}");
+                let mut matching_methods = self
+                    .functions
+                    .iter()
+                    .filter(|(k, _)| k.ends_with(&suffix))
+                    .map(|(_, f)| f);
+                let unambiguous_method = match (matching_methods.next(), matching_methods.next()) {
+                    (Some(f), None) => Some(f.clone()),
+                    _ => None,
+                };
+                let lhs_is_i64 = unambiguous_method
+                    .as_ref()
+                    .and_then(|f| f.params.get(1))
+                    .is_some_and(|p| Self::param_is_i64_type(&p.ty));
+                let lv = match self.eval_expr_with_param_width(lhs, lhs_is_i64)? {
                     ControlFlow::Value(v) => v,
                     cf => return Ok(cf),
                 };
-                let receiver_val = match self.eval_expr(receiver_expr)? {
+                let (rcf, writeback) = self.eval_receiver_with_writeback(receiver_expr)?;
+                let receiver_val = match rcf {
                     ControlFlow::Value(v) => v,
                     cf => return Ok(cf),
                 };
@@ -1144,7 +1258,7 @@ impl Evaluator {
                 }
                 return self
                     .eval_method_call_with_receiver(
-                        receiver_expr,
+                        writeback.as_ref().map(|(r, s)| (*r, s.as_slice())),
                         receiver_val,
                         method_name,
                         eval_args,
@@ -1215,7 +1329,8 @@ impl Evaluator {
     fn eval_call(&mut self, callee: &Expr, args: &[ast::Arg]) -> Result<ControlFlow, String> {
         // Method call syntax: receiver.method(args...)
         if let Expr::Member(receiver_expr, method_name, _) = callee {
-            let receiver_val = match self.eval_expr(receiver_expr)? {
+            let (rcf, writeback) = self.eval_receiver_with_writeback(receiver_expr)?;
+            let receiver_val = match rcf {
                 ControlFlow::Value(v) => v,
                 cf => return Ok(cf),
             };
@@ -1232,7 +1347,12 @@ impl Evaluator {
                 }
             }
             return self
-                .eval_method_call_with_receiver(receiver_expr, receiver_val, method_name, eval_args)
+                .eval_method_call_with_receiver(
+                    writeback.as_ref().map(|(r, s)| (*r, s.as_slice())),
+                    receiver_val,
+                    method_name,
+                    eval_args,
+                )
                 .map(ControlFlow::Value);
         }
 
@@ -1926,12 +2046,11 @@ impl Evaluator {
 
     fn eval_method_call_with_receiver(
         &mut self,
-        receiver_expr: &Expr,
+        writeback: Option<(&str, &[(Option<&str>, Option<i128>)])>,
         mut receiver_val: Value,
         method_name: &str,
         args: Vec<Value>,
     ) -> Result<Value, String> {
-
         match &mut receiver_val {
             Value::Vec(items) => match method_name {
                 "push" => {
@@ -1940,21 +2059,15 @@ impl Evaluator {
                         .next()
                         .ok_or_else(|| "Vec::push requires 1 argument".to_string())?;
                     items.push(item);
-                    if matches!(
-                        receiver_expr,
-                        Expr::Ident(..) | Expr::Member(..) | Expr::Index(..)
-                    ) {
-                        self.assign_target(receiver_expr, receiver_val)?;
+                    if let Some((root_name, steps)) = writeback {
+                        self.writeback_resolved_target(root_name, steps, receiver_val)?;
                     }
                     Ok(Value::Nil)
                 }
                 "pop" => {
                     let popped = items.pop().unwrap_or(Value::Nil);
-                    if matches!(
-                        receiver_expr,
-                        Expr::Ident(..) | Expr::Member(..) | Expr::Index(..)
-                    ) {
-                        self.assign_target(receiver_expr, receiver_val)?;
+                    if let Some((root_name, steps)) = writeback {
+                        self.writeback_resolved_target(root_name, steps, receiver_val)?;
                     }
                     Ok(popped)
                 }
@@ -3465,8 +3578,8 @@ forge main() -> i32 {
 "#;
     let out = run_playground(src_method);
     assert!(
-        out.contains("1000000000001"),
-        "expected chained receiver method i64 result, got: {out}"
+        out.contains(r#""stdout":"1000000000001\n1000000000001\n""#),
+        "expected both direct and pipelined chained receiver method i64 results, got: {out}"
     );
 
     // v0.94.0: pipeline evaluates lhs before receiver_expr, and Vec push/pop write back on Member receivers
@@ -3486,4 +3599,24 @@ forge main() -> i32 {
 "#;
     let out_vm = run_playground(src_vec_member);
     assert!(out_vm.contains(r#"1\n20"#), "expected member Vec push/pop write-back, got: {out_vm}");
+}
+
+#[test]
+fn test_v0950_wasm_pipeline_method_i64_width() {
+    let src = r#"
+shape Box64 { v: i64 }
+impl Box64 {
+    forge bump(self, x: i64) -> i64 {
+        give self.v + x
+    }
+}
+forge main() -> i32 {
+    let b = Box64 { v: 1 }
+    let r = 3000000000 |> b.bump()
+    println_int(r)
+    give 0
+}
+"#;
+    let out = run_playground(src);
+    assert!(out.contains("3000000001"), "expected i64 pipeline width via ::method lookup, got: {out}");
 }

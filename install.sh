@@ -2,7 +2,7 @@
 # Izel Programming Language one-line installer (Linux x86_64/aarch64, macOS aarch64)
 # Usage:
 #   curl -fsSL https://raw.githubusercontent.com/VoxDroid/izel/main/install.sh | bash
-#   curl -fsSL https://raw.githubusercontent.com/VoxDroid/izel/main/install.sh | bash -s -- --version v0.94.0
+#   curl -fsSL https://raw.githubusercontent.com/VoxDroid/izel/main/install.sh | bash -s -- --version v0.95.0
 
 set -euo pipefail
 
@@ -99,7 +99,7 @@ if [[ -z "${INSTALL_DIR//[[:space:]]/}" ]]; then
 fi
 if [[ -n "$VERSION" && "$VERSION" != "latest" ]]; then
     if [[ ! "$VERSION" =~ ^[vV]?[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z-]+(\.[0-9A-Za-z-]+)*)?$ ]]; then
-        echo "[error] Invalid --version value: '${VERSION}'. Expected e.g. v0.94.0 or latest." >&2
+        echo "[error] Invalid --version value: '${VERSION}'. Expected e.g. v0.95.0 or latest." >&2
         exit 2
     fi
     VERSION="v${VERSION#[vV]}"
@@ -149,7 +149,11 @@ else
         echo "[error] Failed to download SHA256SUMS.txt from ${SUMS_URL}" >&2
         exit 1
     fi
-    expected="$(awk -v target="${ARCHIVE_NAME}" '{ gsub(/\r$/, ""); f=$2; sub(/^\*/, "", f); if (f == target || f == "./" target) { print tolower($1); exit } }' "${TMP_DIR}/SHA256SUMS.txt" || true)"
+    expected="$(awk -v target="${ARCHIVE_NAME}" '{ gsub(/\r$/, ""); if (NF != 2) next; f=$2; sub(/^\*/, "", f); if (f == target || f == "./" target) { count++; val=tolower($1) } } END { if (count == 1) print val; else if (count > 1) print "DUPLICATE" }' "${TMP_DIR}/SHA256SUMS.txt" || true)"
+    if [[ "$expected" == "DUPLICATE" ]]; then
+        echo "[error] Duplicate SHA-256 checksum entries found for ${ARCHIVE_NAME} in SHA256SUMS.txt" >&2
+        exit 1
+    fi
     if [[ -z "$expected" ]]; then
         echo "[error] No SHA-256 checksum entry found for ${ARCHIVE_NAME} in SHA256SUMS.txt" >&2
         exit 1

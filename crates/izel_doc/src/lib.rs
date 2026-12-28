@@ -497,11 +497,12 @@ impl DocGenerator {
                     })
                     .collect();
                 self.output.push_str(&format!(
-                    "{hashes} Macro `{}`({})\n\n",
+                    "{hashes} Macro `{}`({})\n",
                     m.name,
                     params.join(", ")
                 ));
                 self.push_docs(&m.attributes);
+                self.output.push('\n');
             }
             ast::Item::Draw(d) => {
                 let path = d.path.join("/");

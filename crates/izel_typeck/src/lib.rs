@@ -2375,14 +2375,14 @@ impl TypeChecker {
                     return false;
                 }
                 for ((n1, t1), (n2, t2)) in f1.iter().zip(f2.iter()) {
-                    if n1 != n2 || !self.unify_inner(t1, t2, allow_promotion) {
+                    if n1 != n2 || !self.unify_invariant(t1, t2) {
                         return false;
                     }
                 }
                 true
             }
-            (Type::Optional(o1), Type::Optional(o2)) => self.unify_inner(o1, o2, allow_promotion),
-            (Type::Cascade(c1), Type::Cascade(c2)) => self.unify_inner(c1, c2, allow_promotion),
+            (Type::Optional(o1), Type::Optional(o2)) => self.unify_invariant(o1, o2),
+            (Type::Cascade(c1), Type::Cascade(c2)) => self.unify_invariant(c1, c2),
             (Type::Slice(s1), Type::Slice(s2)) => self.unify_invariant(s1, s2),
             (Type::Pointer(p1, m1, l1), Type::Pointer(p2, m2, l2)) => {
                 let is_void_ptr = matches!(p1.as_ref(), Type::Prim(PrimType::Void))
@@ -2436,7 +2436,7 @@ impl TypeChecker {
                 if !self.unify_invariant(r1, r2) {
                     return false;
                 }
-                self.unify_effects(e1, e2)
+                self.unify_effects(e2, e1)
             }
             (Type::Adt(id1), Type::Adt(id2)) => id1 == id2,
             (Type::Pointer(..), Type::Prim(PrimType::None))
@@ -2446,33 +2446,35 @@ impl TypeChecker {
                 e1.alpha_eq(e2)
             }
 
-            // Sound one-way promotion (expected ?T or T!, actual T).
-            // Implicit unwrapping (?T -> T or T! -> T) and invariant/mutable promotion are rejected.
-            (Type::Optional(o), t) if allow_promotion => self.unify(o, t),
-            (Type::Cascade(c), t) if allow_promotion => self.unify(c, t),
+            // Sound one-way single-level promotion (expected ?T or T!, actual T).
+            // Implicit unwrapping (?T -> T or T! -> T), multi-level T -> ??T, and invariant promotion are rejected.
+            (Type::Optional(o), t) if allow_promotion => self.unify_inner(o, t, false),
+            (Type::Cascade(c), t) if allow_promotion => self.unify_inner(c, t, false),
 
             // Explicit `raw` witness satisfies BuiltinWitness<K, T> per spec 06-witnesses.md
             // (distinct BuiltinWitness kinds still do not unify with each other).
             (Type::BuiltinWitness(_, inner), Type::Witness(w))
-            | (Type::Witness(w), Type::BuiltinWitness(_, inner)) => self.unify(inner, w),
+            | (Type::Witness(w), Type::BuiltinWitness(_, inner)) => {
+                self.unify_inner(inner, w, allow_promotion)
+            }
 
             // Witness promotion:
             // Value -> Witness: ONLY in proof mode
             (Type::Witness(w), t) => {
                 if self.is_proof_mode() {
-                    self.unify(w, t)
+                    self.unify_inner(w, t, allow_promotion)
                 } else {
                     false
                 }
             }
             // Witness -> Value: Always allowed
-            (t, Type::Witness(w)) => self.unify(t, w),
+            (t, Type::Witness(w)) => self.unify_inner(t, w, allow_promotion),
             // BuiltinWitness -> inner value: Always allowed (extract)
-            (t, Type::BuiltinWitness(_, inner)) => self.unify(t, inner),
+            (t, Type::BuiltinWitness(_, inner)) => self.unify_inner(t, inner, allow_promotion),
             // inner value -> BuiltinWitness: ONLY in proof mode
             (Type::BuiltinWitness(_, inner), t) => {
                 if self.is_proof_mode() {
-                    self.unify(inner, t)
+                    self.unify_inner(inner, t, allow_promotion)
                 } else {
                     false
                 }
@@ -3458,6 +3460,14 @@ impl TypeChecker {
                     ret: Box::new(ret),
                     effects: eff,
                 }
+            }
+            ast::Expr::Array(elems) => {
+                let elem_ty = self.new_var();
+                for elem in elems {
+                    let ty = self.infer_expr(elem);
+                    let _ = self.unify(&elem_ty, &ty);
+                }
+                Type::Slice(Box::new(self.prune(&elem_ty)))
             }
             ast::Expr::WitnessNew(arg) => {
                 let ty = self.lower_generic_arg(arg);
@@ -12470,5 +12480,38 @@ forge main(big: i64) -> i32 {
         );
         assert_eq!(TypeChecker::integer_literal_value(&lhs_non_lit), None);
         assert_eq!(TypeChecker::integer_literal_value(&rhs_non_lit), None);
+    }
+
+    #[test]
+    fn test_v0950_array_infer_and_soundness_checks() {
+        let mut tc = TypeChecker::new();
+        let arr_ty = tc.infer_expr(&ast::Expr::Array(vec![
+            ast::Expr::Literal(ast::Literal::Int(1)),
+            ast::Expr::Literal(ast::Literal::Int(2)),
+        ]));
+        assert_eq!(arr_ty, Type::Slice(Box::new(Type::Prim(PrimType::I32))));
+        let empty_ty = tc.infer_expr(&ast::Expr::Array(vec![]));
+        assert!(matches!(empty_ty, Type::Slice(_)));
+
+        // Function effect contravariance: pure fn satisfies !io expected fn, not vice versa
+        let fn_io = Type::Function {
+            params: vec![],
+            ret: Box::new(Type::Prim(PrimType::Void)),
+            effects: EffectSet::Concrete(vec![Effect::IO]),
+        };
+        let fn_pure = Type::Function {
+            params: vec![],
+            ret: Box::new(Type::Prim(PrimType::Void)),
+            effects: EffectSet::Concrete(vec![Effect::Pure]),
+        };
+        assert!(tc.unify(&fn_io, &fn_pure));
+        assert!(!tc.unify(&fn_pure, &fn_io));
+
+        // Single-level Optional promotion only: T -> ?T ok, T -> ??T rejected
+        let i32_t = Type::Prim(PrimType::I32);
+        let opt1 = Type::Optional(Box::new(i32_t.clone()));
+        let opt2 = Type::Optional(Box::new(opt1.clone()));
+        assert!(tc.unify(&opt1, &i32_t));
+        assert!(!tc.unify(&opt2, &i32_t));
     }
 }

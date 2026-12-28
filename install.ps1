@@ -1,7 +1,7 @@
 # Izel Programming Language one-line installer for Windows (x86_64)
 # Usage:
 #   irm https://raw.githubusercontent.com/VoxDroid/izel/main/install.ps1 | iex
-#   .\install.ps1 -Version v0.94.0
+#   .\install.ps1 -Version v0.95.0
 
 param(
     [string]$Version = "",
@@ -14,7 +14,7 @@ if ([string]::IsNullOrWhiteSpace($InstallDir)) {
     throw "InstallDir cannot be empty or whitespace."
 }
 if ($Version -and $Version -notmatch '^(latest|[vV]?[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z-]+(\.[0-9A-Za-z-]+)*)?)$') {
-    throw "Invalid -Version value: '$Version'. Expected e.g. v0.94.0 or latest."
+    throw "Invalid -Version value: '$Version'. Expected e.g. v0.95.0 or latest."
 }
 if ($Version -and $Version -ne "latest") {
     $Version = "v" + ($Version -replace '^[vV]', '')
@@ -75,11 +75,15 @@ try {
         }
         $SumsPath = Join-Path $TmpDir "SHA256SUMS.txt"
         Invoke-WebRequest -Uri $SumsUrl -OutFile $SumsPath -UseBasicParsing
-        $ExpectedLine = Get-Content $SumsPath | Where-Object { $_ -match "\s\*?(\./)?$([regex]::Escape($ArchiveName))$" } | Select-Object -First 1
-        if (-not $ExpectedLine) {
+        $SumPattern = "^[0-9a-fA-F]{64}[ \t]+\*?(?:\./)?$([regex]::Escape($ArchiveName))$"
+        $MatchingLines = @(Get-Content $SumsPath | ForEach-Object { $_.Trim() } | Where-Object { $_ -match $SumPattern })
+        if ($MatchingLines.Count -eq 0) {
             throw "No SHA-256 checksum entry found for $ArchiveName in SHA256SUMS.txt"
         }
-        $Expected = ($ExpectedLine -split "\s+")[0].ToLowerInvariant()
+        if ($MatchingLines.Count -gt 1) {
+            throw "Duplicate SHA-256 checksum entries found for $ArchiveName in SHA256SUMS.txt"
+        }
+        $Expected = ($MatchingLines[0] -split "[ \t]+")[0].ToLowerInvariant()
         if ($Expected -notmatch '^[0-9a-f]{64}$') {
             throw "Invalid SHA-256 digest format for $ArchiveName in SHA256SUMS.txt"
         }

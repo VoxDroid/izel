@@ -385,3 +385,26 @@ fn test_v0590_as_cast_parses_compound_types() {
         assert_eq!(root.kind, izel_parser::cst::NodeKind::SourceFile);
     }
 }
+
+#[test]
+fn test_v0950_rlib_array_trailing_comma() {
+    for src in [
+        "forge main() { let a = [1, 2,]; let b = [0; 4]; let c = [0; ]; let d = [0; 4 5]; }",
+        "forge main() { let e = [0; 4 5",
+        "forge main() { let f = [1 2",
+    ] {
+        let mut lexer = izel_lexer::Lexer::new(src, izel_span::SourceId(0));
+        let mut tokens = Vec::new();
+        loop {
+            let tok = lexer.next_token();
+            let eof = tok.kind == izel_lexer::TokenKind::Eof;
+            tokens.push(tok);
+            if eof {
+                break;
+            }
+        }
+        let mut parser = izel_parser::Parser::new(tokens, src.to_string());
+        let cst = parser.parse_source_file();
+        assert!(format!("{cst:?}").contains("ArrayExpr"));
+    }
+}
