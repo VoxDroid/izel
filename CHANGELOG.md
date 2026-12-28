@@ -4,6 +4,18 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
+## [0.93.0] - 2026-12-28
+
+### Fixed
+- **Parser (`izel_parser`)**: Saved and reset `generic_arg_depth` inside `[T; N]` array length expressions and macro invocations so `>>` shift tokens inside generic arguments parse accurately; added `ensure_progress` stall guards to macro invocation and `parse_call` loops.
+- **Type Checker (`izel_typeck`)**: Preserved `allow_promotion` invariance for immutable `Type::Pointer` pointees and `Type::Function` return types in `unify_inner`; replaced `is_integer_literal_expr` with checked constant evaluation (`integer_literal_value`) and target-width bounds validation (`int_fits_prim`) in `coerce_literal_arg`.
+- **Codegen & Optimizer (`izel_codegen`, `izel_opt`)**: Returned an explicit error on mismatched `Type::Optional` payload assignment instead of emitting an invalid LLVM store (with `module.verify()` coverage), lowered `Pointer == nil` / `!= nil` via `build_is_null` / `build_is_not_null`, added a type-mismatch error guard on `pending_phis` incoming values, and changed SCCP `wrap_int` to return `Option<i128>` rejecting negative `u128` values.
+- **Driver & Query Engine (`izel_driver`, `izel_query`)**: Passed `quiet_logs` consistently to `store_incremental_file`, guarded `println!("Wrote ...")` and `emit_output` status lines on `!quiet_logs` under `--error-format json`, and preserved pre-existing valid cache artifacts when overwriting metadata fails.
+- **Package Manager (`izel_pm`)**: Hardened legacy git cache `.git` / `.git/config` reads against symlinks (`symlink_metadata` + `O_NOFOLLOW` on Unix) and upgraded `.git/config` parsing to handle case-insensitive sections/keys, quoted values, inline `#`/`;` comments, and effective last-wins `url` entries.
+- **Standard Library & Runtime (`std/json.iz`, `sys_runtime.rs`)**: Added UTF-16 surrogate pair decoding to 4-byte UTF-8 in `json_key_matches`, and added NUL-safe, configurable-timeout `izel_net_tcp_write_bytes` with `i32` length overflow validation.
+- **Developer Tooling (`izel_lint`, `izel_doc`)**: Added recursion into `Raw`, `Tide`, `Cast`, `Bind`, `Cascade`, and `Stmt::Assign` targets in `W0007`/`W0008`/`W0009`, stopped `collect_expr_idents` from treating member field names as variable identifiers, and added `Echo`, `Macro`, and `Draw` item rendering in `izel_doc`.
+- **Packaging, Release CI & WASM Playground (`packaging/update_checksums.py`, `.github/workflows/release.yml`, `tools/playground`)**: Rejected duplicate filenames in `parse_sha256sums`, used unique temp directories in Windows release smoke tests, enforced ascending SemVer milestone order in `verify-version`, evaluated method receivers before arguments with value-based receiver resolution in `eval_call`/`eval_pipeline`, and deduplicated free-function `i64` width handling.
+
 ## [0.92.0] - 2026-12-28
 
 ### Fixed

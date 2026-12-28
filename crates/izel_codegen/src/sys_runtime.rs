@@ -804,12 +804,25 @@ pub extern "C" fn izel_net_tcp_connect_port(
     tcp_connect_str(&addr_str, timeout_ms)
 }
 
-pub extern "C" fn izel_net_tcp_write(handle: i32, data: *const c_char) -> i32 {
-    if handle <= 0 {
+fn validate_tcp_write_len(len: usize) -> Option<i32> {
+    i32::try_from(len).ok()
+}
+
+fn tcp_write_bytes_with_timeout(handle: i32, bytes: &[u8], timeout_ms: i32) -> i32 {
+    tcp_write_checked(
+        handle,
+        bytes,
+        validate_tcp_write_len(bytes.len()),
+        timeout_ms,
+    )
+}
+
+fn tcp_write_checked(handle: i32, bytes: &[u8], byte_len_opt: Option<i32>, timeout_ms: i32) -> i32 {
+    if handle <= 0 || timeout_ms < 0 {
         set_io_last_status(-1);
         return -1;
     }
-    let Some(payload) = c_ptr_to_string(data) else {
+    let Some(byte_len) = byte_len_opt else {
         set_io_last_status(-1);
         return -1;
     };
@@ -827,25 +840,57 @@ pub extern "C" fn izel_net_tcp_write(handle: i32, data: *const c_char) -> i32 {
             }
         }
     };
+    let timeout = if timeout_ms > 0 {
+        Some(Duration::from_millis(timeout_ms as u64))
+    } else {
+        None
+    };
     let wt_res = match maybe_forced_sys_err(14) {
         Some(err) => Err(err),
-        None => stream.set_write_timeout(Some(Duration::from_secs(30))),
+        None => stream.set_write_timeout(timeout),
     };
     if let Err(err) = wt_res {
         set_io_last_status(io_status_from_error(&err));
         return -1;
     }
-    let bytes = payload.as_bytes();
     match stream.write_all(bytes).and_then(|()| stream.flush()) {
         Ok(()) => {
             set_io_last_status(0);
-            bytes.len().min(i32::MAX as usize) as i32
+            byte_len
         }
         Err(err) => {
             set_io_last_status(io_status_from_error(&err));
             -1
         }
     }
+}
+
+pub extern "C" fn izel_net_tcp_write(handle: i32, data: *const c_char) -> i32 {
+    let Some(payload) = c_ptr_to_string(data) else {
+        set_io_last_status(-1);
+        return -1;
+    };
+    tcp_write_bytes_with_timeout(handle, payload.as_bytes(), 30_000)
+}
+
+fn raw_bytes_from_ptr<'a>(data: *const u8, len: i32) -> Option<&'a [u8]> {
+    if data.is_null() || len < 0 {
+        return None;
+    }
+    Some(unsafe { std::slice::from_raw_parts(data, len as usize) })
+}
+
+pub extern "C" fn izel_net_tcp_write_bytes(
+    handle: i32,
+    data: *const u8,
+    len: i32,
+    timeout_ms: i32,
+) -> i32 {
+    let Some(slice) = raw_bytes_from_ptr(data, len) else {
+        set_io_last_status(-1);
+        return -1;
+    };
+    tcp_write_bytes_with_timeout(handle, slice, timeout_ms)
 }
 
 trait DeadlineRead: Read {
@@ -3009,5 +3054,37 @@ mod v0292_sys_runtime_tests {
         let h2 = izel_net_tcp_listen(addr.as_ptr());
         assert!(h2 > 0);
         assert_eq!(izel_net_tcp_close(h2), 0);
+    }
+    #[test]
+    fn test_v0930_tcp_write_bytes_binary_and_guards() {
+        assert_eq!(validate_tcp_write_len(16), Some(16));
+        assert_eq!(validate_tcp_write_len(usize::MAX), None);
+        assert_eq!(tcp_write_checked(1, b"", None, 100), -1);
+        assert_eq!(izel_net_tcp_write_bytes(1, std::ptr::null(), 4, 100), -1);
+        let payload = [b'a', 0u8, b'b', b'c'];
+        assert_eq!(izel_net_tcp_write_bytes(1, payload.as_ptr(), -1, 100), -1);
+        assert_eq!(izel_net_tcp_write_bytes(0, payload.as_ptr(), 4, 100), -1);
+        assert_eq!(izel_net_tcp_write_bytes(1, payload.as_ptr(), 4, -5), -1);
+        assert_eq!(
+            izel_net_tcp_write_bytes(999_999, payload.as_ptr(), 4, 0),
+            -1
+        );
+
+        // Roundtrip binary payload with embedded NUL over loopback with timeout_ms=0
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = listener.local_addr().unwrap().port() as i32;
+        let server = std::thread::spawn(move || {
+            let (mut s, _) = listener.accept().unwrap();
+            let mut buf = [0u8; 4];
+            std::io::Read::read_exact(&mut s, &mut buf).unwrap();
+            buf
+        });
+        let addr = std::ffi::CString::new(format!("127.0.0.1:{port}")).unwrap();
+        let h = izel_net_tcp_connect(addr.as_ptr(), 2000);
+        assert!(h > 0);
+        let written = izel_net_tcp_write_bytes(h, payload.as_ptr(), payload.len() as i32, 0);
+        assert_eq!(written, 4);
+        izel_net_tcp_close(h);
+        assert_eq!(server.join().unwrap(), payload);
     }
 }

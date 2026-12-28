@@ -21,6 +21,8 @@ def parse_sha256sums(path: Path) -> dict[str, str]:
         digest, filename = parts[0].lower(), parts[-1].lstrip("*")
         if not re.fullmatch(r"[0-9a-f]{64}", digest):
             raise ValueError(f"Invalid SHA-256 digest for {filename}: {digest!r}")
+        if filename in sums:
+            raise ValueError(f"Duplicate SHA256SUMS entry for {filename}")
         sums[filename] = digest
     return sums
 

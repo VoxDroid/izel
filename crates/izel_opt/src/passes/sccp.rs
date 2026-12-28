@@ -102,28 +102,27 @@ impl SccpPass {
         }
     }
 
-    fn wrap_int(v: i128, bits: u32, signed: bool) -> i128 {
+    fn wrap_int(v: i128, bits: u32, signed: bool) -> Option<i128> {
         match (bits, signed) {
-            (8, true) => (v as i8) as i128,
-            (16, true) => (v as i16) as i128,
-            (32, true) => (v as i32) as i128,
-            (64, true) => (v as i64) as i128,
-            (128, true) => v,
-            (8, false) => (v as u8) as i128,
-            (16, false) => (v as u16) as i128,
-            (32, false) => (v as u32) as i128,
-            (64, false) => (v as u64) as i128,
-            (128, false) => v,
-            _ => v,
+            (8, true) => Some((v as i8) as i128),
+            (16, true) => Some((v as i16) as i128),
+            (32, true) => Some((v as i32) as i128),
+            (64, true) => Some((v as i64) as i128),
+            (128, true) => Some(v),
+            (8, false) => Some((v as u8) as i128),
+            (16, false) => Some((v as u16) as i128),
+            (32, false) => Some((v as u32) as i128),
+            (64, false) => Some((v as u64) as i128),
+            (128, false) if v >= 0 => Some(v),
+            (128, false) => None,
+            _ => Some(v),
         }
     }
 
     fn wrap_const(v: i128, bits: u32, signed: bool) -> Lattice {
-        let wrapped = Self::wrap_int(v, bits, signed);
-        if bits == 128 && !signed && wrapped < 0 {
-            Lattice::Overdefined
-        } else {
-            Lattice::Const(ConstVal::Int(wrapped))
+        match Self::wrap_int(v, bits, signed) {
+            Some(wrapped) => Lattice::Const(ConstVal::Int(wrapped)),
+            None => Lattice::Overdefined,
         }
     }
 
@@ -149,11 +148,7 @@ impl SccpPass {
     }
 
     fn const_fits(v: i128, bits: u32, signed: bool) -> bool {
-        if !signed && bits == 128 {
-            v >= 0
-        } else {
-            Self::wrap_int(v, bits, signed) == v
-        }
+        Self::wrap_int(v, bits, signed) == Some(v)
     }
 
     fn eval_unary(
@@ -183,7 +178,9 @@ impl SccpPass {
                 {
                     return Lattice::Overdefined;
                 }
-                let w = Self::wrap_int(v, bits, signed);
+                let Some(w) = Self::wrap_int(v, bits, signed) else {
+                    return Lattice::Overdefined;
+                };
                 match op {
                     UnOp::Neg => Self::wrap_const(w.wrapping_neg(), bits, signed),
                     UnOp::Not => Self::wrap_const(!w, bits, signed),
@@ -263,8 +260,12 @@ impl SccpPass {
                     },
                 };
 
-                let wa = Self::wrap_int(a, bits, signed);
-                let wb = Self::wrap_int(b, bits, signed);
+                let (Some(wa), Some(wb)) = (
+                    Self::wrap_int(a, bits, signed),
+                    Self::wrap_int(b, bits, signed),
+                ) else {
+                    return Lattice::Overdefined;
+                };
 
                 match op {
                     BinOp::Add => Self::wrap_const(wa.wrapping_add(wb), bits, signed),
@@ -935,17 +936,18 @@ mod tests {
 
     #[test]
     fn sccp_evaluates_all_widths_unops_binops_and_guards() {
-        assert_eq!(SccpPass::wrap_int(300, 8, true), 44);
-        assert_eq!(SccpPass::wrap_int(300, 16, true), 300);
-        assert_eq!(SccpPass::wrap_int(300, 32, true), 300);
-        assert_eq!(SccpPass::wrap_int(300, 64, true), 300);
-        assert_eq!(SccpPass::wrap_int(300, 128, true), 300);
-        assert_eq!(SccpPass::wrap_int(300, 8, false), 44);
-        assert_eq!(SccpPass::wrap_int(300, 16, false), 300);
-        assert_eq!(SccpPass::wrap_int(300, 32, false), 300);
-        assert_eq!(SccpPass::wrap_int(300, 64, false), 300);
-        assert_eq!(SccpPass::wrap_int(300, 128, false), 300);
-        assert_eq!(SccpPass::wrap_int(300, 24, true), 300);
+        assert_eq!(SccpPass::wrap_int(300, 8, true), Some(44));
+        assert_eq!(SccpPass::wrap_int(300, 16, true), Some(300));
+        assert_eq!(SccpPass::wrap_int(300, 32, true), Some(300));
+        assert_eq!(SccpPass::wrap_int(300, 64, true), Some(300));
+        assert_eq!(SccpPass::wrap_int(300, 128, true), Some(300));
+        assert_eq!(SccpPass::wrap_int(300, 8, false), Some(44));
+        assert_eq!(SccpPass::wrap_int(300, 16, false), Some(300));
+        assert_eq!(SccpPass::wrap_int(300, 32, false), Some(300));
+        assert_eq!(SccpPass::wrap_int(300, 64, false), Some(300));
+        assert_eq!(SccpPass::wrap_int(300, 128, false), Some(300));
+        assert_eq!(SccpPass::wrap_int(-1, 128, false), None);
+        assert_eq!(SccpPass::wrap_int(300, 24, true), Some(300));
         assert_eq!(SccpPass::signed_min(8), i8::MIN as i128);
         assert_eq!(SccpPass::signed_min(16), i16::MIN as i128);
         assert_eq!(SccpPass::signed_min(32), i32::MIN as i128);
@@ -2053,6 +2055,54 @@ mod tests {
         assert_eq!(
             SccpPass::wrap_const(-1, 128, true),
             Lattice::Const(ConstVal::Int(-1))
+        );
+    }
+    #[test]
+    fn test_v0930_sccp_u128_negative_wrap_guards() {
+        let mut body = MirBody::new();
+        body.locals = vec![
+            LocalData {
+                name: "u".into(),
+                ty: Type::Prim(PrimType::U128),
+            },
+            LocalData {
+                name: "dst".into(),
+                ty: Type::Prim(PrimType::U128),
+            },
+        ];
+        assert_eq!(
+            SccpPass::eval_unary(
+                UnOp::Not,
+                Lattice::Const(ConstVal::Int(-1)),
+                &body,
+                Local(1),
+                &Operand::Copy(Local(0)),
+            ),
+            Lattice::Overdefined
+        );
+        assert_eq!(
+            SccpPass::eval_binary(
+                BinOp::Add,
+                Lattice::Const(ConstVal::Int(-1)),
+                Lattice::Const(ConstVal::Int(1)),
+                &body,
+                Local(1),
+                &Operand::Copy(Local(0)),
+                &Operand::Copy(Local(0)),
+            ),
+            Lattice::Overdefined
+        );
+        assert_eq!(
+            SccpPass::eval_binary(
+                BinOp::Add,
+                Lattice::Const(ConstVal::Int(1)),
+                Lattice::Const(ConstVal::Int(-1)),
+                &body,
+                Local(1),
+                &Operand::Copy(Local(0)),
+                &Operand::Copy(Local(0)),
+            ),
+            Lattice::Overdefined
         );
     }
 }

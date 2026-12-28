@@ -317,7 +317,44 @@ forge json_key_matches(s: str, key_start: int, key_end: int, key: str) -> bool {
                     give false
                 }
                 let cp = h0 * 4096 + h1 * 256 + h2 * 16 + h3
-                given cp >= 55296 && cp <= 57343 {
+                given cp >= 55296 && cp <= 56319 {
+                    given si + 10 >= slimit {
+                        give false
+                    }
+                    given json_byte_at(s, si + 5) != 92 || json_byte_at(s, si + 6) != 117 {
+                        give false
+                    }
+                    let l0 = json_hex_val(json_byte_at(s, si + 7))
+                    let l1 = json_hex_val(json_byte_at(s, si + 8))
+                    let l2 = json_hex_val(json_byte_at(s, si + 9))
+                    let l3 = json_hex_val(json_byte_at(s, si + 10))
+                    given l0 < 0 || l1 < 0 || l2 < 0 || l3 < 0 {
+                        give false
+                    }
+                    let lo = l0 * 4096 + l1 * 256 + l2 * 16 + l3
+                    given lo < 56320 || lo > 57343 {
+                        give false
+                    }
+                    given ki + 3 >= klen {
+                        give false
+                    }
+                    let full = 65536 + (cp - 55296) * 1024 + (lo - 56320)
+                    let b0 = 240 + (full / 262144)
+                    let b1 = 128 + ((full / 4096) % 64)
+                    let b2 = 128 + ((full / 64) % 64)
+                    let b3 = 128 + (full % 64)
+                    given b0 != json_byte_at(key, ki)
+                        || b1 != json_byte_at(key, ki + 1)
+                        || b2 != json_byte_at(key, ki + 2)
+                        || b3 != json_byte_at(key, ki + 3)
+                    {
+                        give false
+                    }
+                    ki += 4
+                    si += 11
+                    next
+                }
+                given cp >= 56320 && cp <= 57343 {
                     give false
                 }
                 given cp < 128 {

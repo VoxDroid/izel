@@ -121,7 +121,7 @@ fn generate_ignores_non_doc_and_non_string_doc_attributes() {
 }
 
 #[test]
-fn generate_skips_non_forge_shape_items() {
+fn generate_renders_draw_import_item() {
     let mut generator = DocGenerator::new();
     let module = ast::Module {
         items: vec![ast::Item::Draw(ast::Draw {
@@ -132,7 +132,8 @@ fn generate_skips_non_forge_shape_items() {
     };
 
     let docs = generator.generate(&module);
-    assert_eq!(docs, "# Module Documentation\n\n");
+    assert!(docs.contains("# Module Documentation"));
+    assert!(docs.contains("std/io"));
 }
 
 #[test]
@@ -748,4 +749,58 @@ fn test_v0840_rlib_doc_static_bridge_and_bytestr() {
         "## Bridge
 "
     ));
+}
+
+#[test]
+fn test_v0930_rlib_doc_renders_echo_macro_and_wildcard_draw() {
+    let mut generator = DocGenerator::new();
+    let module = ast::Module {
+        items: vec![
+            ast::Item::Echo(ast::Echo {
+                attributes: vec![attr(
+                    "doc",
+                    vec![ast::Expr::Literal(ast::Literal::Str(
+                        "Compile-time echo".to_string(),
+                    ))],
+                )],
+                body: ast::Block {
+                    stmts: vec![],
+                    expr: None,
+                    span: dummy_span(),
+                },
+                span: dummy_span(),
+            }),
+            ast::Item::Macro(ast::MacroDecl {
+                name: "dbg_all".to_string(),
+                params: vec![
+                    ast::MacroParam {
+                        name: "prefix".to_string(),
+                        is_variadic: false,
+                        span: dummy_span(),
+                    },
+                    ast::MacroParam {
+                        name: "items".to_string(),
+                        is_variadic: true,
+                        span: dummy_span(),
+                    },
+                ],
+                body: ast::Block {
+                    stmts: vec![],
+                    expr: None,
+                    span: dummy_span(),
+                },
+                span: dummy_span(),
+            }),
+            ast::Item::Draw(ast::Draw {
+                path: vec!["std".to_string(), "math".to_string()],
+                is_wildcard: true,
+                span: dummy_span(),
+            }),
+        ],
+    };
+    let docs = generator.generate(&module);
+    assert!(docs.contains("## Echo Block"));
+    assert!(docs.contains("Compile-time echo"));
+    assert!(docs.contains("## Macro `dbg_all`(prefix, items...)"));
+    assert!(docs.contains("## Import `std/math/*`"));
 }

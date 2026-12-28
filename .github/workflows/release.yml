@@ -109,6 +109,11 @@ jobs:
           all_rows = re.findall(r'^\| \*\*`v([^`]+)`\*\* \|', roadmap_text, re.MULTILINE)
           if len(all_rows) != len(set(all_rows)):
               sys.exit(f"error: docs/ROADMAP_TO_V1.md contains duplicate milestone version rows: {all_rows}")
+          def semver_key(ver):
+              nums = [int(p) for p in re.findall(r'[0-9]+', ver.split('-')[0])]
+              return tuple(nums)
+          if [semver_key(v) for v in all_rows] != sorted(semver_key(v) for v in all_rows):
+              sys.exit(f"error: docs/ROADMAP_TO_V1.md milestone rows are not in ascending version order: {all_rows}")
           in_release_rows = re.findall(r'^\| \*\*`v([^`]+)`\*\* \|[^\n]*\|\s*\*\*In Release\*\*\s*\|', roadmap_text, re.MULTILINE)
           if in_release_rows != [cargo_ver]:
               sys.exit(f"error: docs/ROADMAP_TO_V1.md In Release table rows {in_release_rows} must be exactly ['{cargo_ver}']")
@@ -262,8 +267,7 @@ jobs:
           Compress-Archive -Path "dist\$stage" -DestinationPath "dist\$stage.zip" -Force
           $hash = (Get-FileHash "dist\$stage.zip" -Algorithm SHA256).Hash.ToLower()
           [System.IO.File]::WriteAllText((Join-Path (Get-Location) "dist\$stage.zip.sha256"), "$hash  $stage.zip`n", [System.Text.Encoding]::ASCII)
-          $smoke = Join-Path $env:TEMP "izel-release-smoke"
-          if (Test-Path $smoke) { Remove-Item -Recurse -Force $smoke }
+          $smoke = Join-Path $env:TEMP ("izel-release-smoke-" + [System.Guid]::NewGuid().ToString("N"))
           Expand-Archive -Path "dist\$stage.zip" -DestinationPath $smoke -Force
           Set-Content -Path (Join-Path $smoke "smoke.iz") -Value "draw std/collections`nforge main() -> int { let v = vec_new(2); vec_free(v); give 0 }`n"
           Push-Location $smoke

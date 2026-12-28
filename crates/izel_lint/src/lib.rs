@@ -189,9 +189,8 @@ fn collect_expr_idents(expr: &ast::Expr, out: &mut HashSet<String>) {
                 collect_expr_idents(&a.value, out);
             }
         }
-        ast::Expr::Member(receiver, field, _) => {
+        ast::Expr::Member(receiver, _, _) => {
             collect_expr_idents(receiver, out);
-            out.insert(field.clone());
         }
         ast::Expr::Index(base, index) => {
             collect_expr_idents(base, out);
@@ -785,8 +784,12 @@ impl UnreachableAfterGiveLint {
                     saw_give = true;
                 }
                 ast::Stmt::Expr(e) => Self::check_expr(e, context),
-                ast::Stmt::Let { init: Some(e), .. } | ast::Stmt::Assign { expr: e, .. } => {
+                ast::Stmt::Let { init: Some(e), .. } => {
                     Self::check_expr(e, context);
+                }
+                ast::Stmt::Assign { target, expr, .. } => {
+                    Self::check_expr(target, context);
+                    Self::check_expr(expr, context);
                 }
                 _ => {}
             }
@@ -851,8 +854,18 @@ impl UnreachableAfterGiveLint {
             }
             ast::Expr::Unary(_, inner)
             | ast::Expr::Return(inner)
+            | ast::Expr::Raw(inner)
+            | ast::Expr::Tide(inner)
+            | ast::Expr::Cast(inner, _)
+            | ast::Expr::Bind { body: inner, .. }
             | ast::Expr::Member(inner, _, _) => {
                 Self::check_expr(inner, context);
+            }
+            ast::Expr::Cascade { expr, context: ctx } => {
+                Self::check_expr(expr, context);
+                if let Some(c) = ctx {
+                    Self::check_expr(c, context);
+                }
             }
             ast::Expr::Index(base, idx) => {
                 Self::check_expr(base, context);
@@ -891,7 +904,11 @@ impl BooleanComparisonLint {
     fn check_block(block: &ast::Block, context: &mut LintContext) {
         for stmt in &block.stmts {
             match stmt {
-                ast::Stmt::Expr(expr) | ast::Stmt::Assign { expr, .. } => {
+                ast::Stmt::Expr(expr) => {
+                    Self::check_expr(expr, context);
+                }
+                ast::Stmt::Assign { target, expr, .. } => {
+                    Self::check_expr(target, context);
                     Self::check_expr(expr, context);
                 }
                 ast::Stmt::Let {
@@ -939,8 +956,19 @@ impl BooleanComparisonLint {
                 Self::check_expr(cond, context);
                 Self::check_block(body, context);
             }
-            ast::Expr::Return(inner) | ast::Expr::Unary(_, inner) => {
+            ast::Expr::Return(inner)
+            | ast::Expr::Unary(_, inner)
+            | ast::Expr::Raw(inner)
+            | ast::Expr::Tide(inner)
+            | ast::Expr::Cast(inner, _)
+            | ast::Expr::Bind { body: inner, .. } => {
                 Self::check_expr(inner, context);
+            }
+            ast::Expr::Cascade { expr, context: ctx } => {
+                Self::check_expr(expr, context);
+                if let Some(c) = ctx {
+                    Self::check_expr(c, context);
+                }
             }
             ast::Expr::Loop(body) | ast::Expr::Zone { body, .. } | ast::Expr::Block(body) => {
                 Self::check_block(body, context);
@@ -1042,8 +1070,12 @@ impl UnusedVariableLint {
             }
             // Recurse into nested blocks
             match stmt {
-                ast::Stmt::Expr(e) | ast::Stmt::Assign { expr: e, .. } => {
+                ast::Stmt::Expr(e) => {
                     Self::find_unused_in_expr(e, out);
+                }
+                ast::Stmt::Assign { target, expr, .. } => {
+                    Self::find_unused_in_expr(target, out);
+                    Self::find_unused_in_expr(expr, out);
                 }
                 ast::Stmt::Let { init: Some(e), .. } => Self::find_unused_in_expr(e, out),
                 ast::Stmt::Let { init: None, .. } => {}
@@ -1107,8 +1139,18 @@ impl UnusedVariableLint {
             }
             ast::Expr::Unary(_, inner)
             | ast::Expr::Return(inner)
+            | ast::Expr::Raw(inner)
+            | ast::Expr::Tide(inner)
+            | ast::Expr::Cast(inner, _)
+            | ast::Expr::Bind { body: inner, .. }
             | ast::Expr::Member(inner, _, _) => {
                 Self::find_unused_in_expr(inner, out);
+            }
+            ast::Expr::Cascade { expr, context: ctx } => {
+                Self::find_unused_in_expr(expr, out);
+                if let Some(c) = ctx {
+                    Self::find_unused_in_expr(c, out);
+                }
             }
             ast::Expr::Index(base, idx) => {
                 Self::find_unused_in_expr(base, out);
@@ -3800,5 +3842,113 @@ forge main(flag: bool, xs: int) -> int {
         assert!(codes.contains(&"W0007"), "expected W0007 in {codes:?}");
         assert!(codes.contains(&"W0008"), "expected W0008 in {codes:?}");
         assert!(codes.contains(&"W0009"), "expected W0009 in {codes:?}");
+    }
+    #[test]
+    fn test_v0930_lint_raw_tide_cast_bind_cascade_assign_target_and_member_field() {
+        let sp = Span::dummy();
+        let bool_cmp = || {
+            ast::Expr::Binary(
+                ast::BinaryOp::Eq,
+                Box::new(ast::Expr::Ident("x".into(), sp)),
+                Box::new(ast::Expr::Literal(ast::Literal::Bool(true))),
+            )
+        };
+        let block_with_unreach_and_unused = || ast::Block {
+            stmts: vec![
+                ast::Stmt::Let {
+                    pat: ast::Pattern::Ident("dead_local".into(), false, sp),
+                    ty: None,
+                    init: Some(bool_cmp()),
+                    span: sp,
+                },
+                ast::Stmt::Expr(ast::Expr::Return(Box::new(ast::Expr::Literal(
+                    ast::Literal::Int(1),
+                )))),
+                ast::Stmt::Expr(ast::Expr::Literal(ast::Literal::Int(2))),
+            ],
+            expr: None,
+            span: sp,
+        };
+        let stmts = vec![
+            ast::Stmt::Let {
+                pat: ast::Pattern::Ident("field_shadow".into(), false, sp),
+                ty: None,
+                init: Some(ast::Expr::Literal(ast::Literal::Int(1))),
+                span: sp,
+            },
+            // Member access .field_shadow must NOT count as using variable `field_shadow`
+            ast::Stmt::Expr(ast::Expr::Member(
+                Box::new(ast::Expr::Ident("obj".into(), sp)),
+                "field_shadow".into(),
+                sp,
+            )),
+            // Assign target contains nested expressions
+            ast::Stmt::Assign {
+                target: ast::Expr::Index(
+                    Box::new(ast::Expr::Ident("arr".into(), sp)),
+                    Box::new(ast::Expr::Block(block_with_unreach_and_unused())),
+                ),
+                expr: ast::Expr::Raw(Box::new(ast::Expr::Tide(Box::new(ast::Expr::Cast(
+                    Box::new(ast::Expr::Bind {
+                        params: vec![],
+                        body: Box::new(ast::Expr::Cascade {
+                            expr: Box::new(ast::Expr::Block(block_with_unreach_and_unused())),
+                            context: Some(Box::new(bool_cmp())),
+                        }),
+                    }),
+                    ast::Type::Prim("i64".into()),
+                ))))),
+                span: sp,
+            },
+            // Cascade without context
+            ast::Stmt::Expr(ast::Expr::Cascade {
+                expr: Box::new(bool_cmp()),
+                context: None,
+            }),
+        ];
+        let module = ast::Module {
+            items: vec![ast::Item::Forge(ast::Forge {
+                name: "f".into(),
+                name_span: sp,
+                is_flow: false,
+                visibility: ast::Visibility::Open,
+                generic_params: vec![],
+                params: vec![],
+                ret_type: ast::Type::Prim("void".into()),
+                effects: vec![],
+                attributes: vec![],
+                requires: vec![],
+                ensures: vec![],
+                body: Some(ast::Block {
+                    stmts,
+                    expr: None,
+                    span: sp,
+                }),
+                span: sp,
+            })],
+        };
+        let mut ctx7 = LintContext::new();
+        UnreachableAfterGiveLint.check(&module, &mut ctx7);
+        assert!(ctx7.diagnostics.len() >= 2);
+
+        let mut ctx8 = LintContext::new();
+        BooleanComparisonLint.check(&module, &mut ctx8);
+        assert!(ctx8.diagnostics.len() >= 4);
+
+        let mut ctx9 = LintContext::new();
+        UnusedVariableLint.check(&module, &mut ctx9);
+        assert!(
+            ctx9.diagnostics
+                .iter()
+                .any(|d| d.message.contains("field_shadow")),
+            "expected unused variable warning for field_shadow: {:?}",
+            ctx9.diagnostics
+        );
+        assert!(
+            ctx9.diagnostics
+                .iter()
+                .any(|d| d.message.contains("dead_local")),
+            "expected unused variable warning for dead_local"
+        );
     }
 }

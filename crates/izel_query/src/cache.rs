@@ -498,12 +498,19 @@ impl IncrementalCache {
             payload_sha256
         );
 
+        let had_existing_meta = final_meta.is_file();
         self.write_atomic(fingerprint, "art", &final_artifact, bytes)?;
         if let Err(err) = self.write_atomic(fingerprint, "meta", &final_meta, meta.as_bytes()) {
-            let _ = fs::remove_file(&final_artifact);
+            Self::cleanup_artifact_on_meta_err(&final_artifact, had_existing_meta);
             return Err(err);
         }
         Ok(final_artifact)
+    }
+
+    fn cleanup_artifact_on_meta_err(final_artifact: &Path, had_existing_meta: bool) {
+        if !had_existing_meta {
+            let _ = fs::remove_file(final_artifact);
+        }
     }
 
     /// Count cached artifact entries currently stored on disk with matching metadata.
@@ -1110,6 +1117,23 @@ sha256={}
             Some(b"mir-data".as_slice())
         );
         assert!(cache.lookup_for_kind(&fp, "ir").is_none());
+        let _ = fs::remove_dir_all(&dir);
+    }
+    #[test]
+    fn test_v0930_cache_store_preserves_existing_artifact_on_meta_overwrite_failure() {
+        let dir =
+            std::env::temp_dir().join(format!("izel_v0930_cache_overwrite_{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        let cache = IncrementalCache::new(dir.clone());
+        let fp = "a".repeat(64);
+        cache.store(&fp, "ir", b"hello").unwrap();
+        assert!(cache.artifact_path(&fp).is_file());
+        assert!(cache.meta_path(&fp).is_file());
+        // Existing meta preserves the artifact on meta-write failure; absent meta cleans it up
+        IncrementalCache::cleanup_artifact_on_meta_err(&cache.artifact_path(&fp), true);
+        assert!(cache.artifact_path(&fp).is_file());
+        IncrementalCache::cleanup_artifact_on_meta_err(&cache.artifact_path(&fp), false);
+        assert!(!cache.artifact_path(&fp).exists());
         let _ = fs::remove_dir_all(&dir);
     }
 }

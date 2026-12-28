@@ -55,7 +55,7 @@ class UpdateChecksumsTests(unittest.TestCase):
         )
         out_upper = uc.populate_homebrew(upper_src, SAMPLE_SUMS)
         self.assertEqual(out_upper, out1)
-        partial_src = '  url "https://github.com/VoxDroid/izel/releases/download/v0.92.0/izel-macos-aarch64.tar.gz"\n'
+        partial_src = '  url "https://github.com/VoxDroid/izel/releases/download/v0.93.0/izel-macos-aarch64.tar.gz"\n'
         with self.assertRaises(ValueError):
             uc.populate_homebrew(partial_src, SAMPLE_SUMS)
         with self.assertRaises(ValueError):
@@ -133,6 +133,13 @@ class UpdateChecksumsTests(unittest.TestCase):
             self.assertTrue((out_dir / "VoxDroid.Izel.yaml").is_file())
             self.assertTrue((out_dir / "izel.json").is_file())
 
+
+    def test_parse_sha256sums_duplicate(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            p = Path(tmp) / "SHA256SUMS.txt"
+            p.write_text(f"{'a' * 64}  izel.tar.gz\n{'b' * 64}  izel.tar.gz\n", encoding="utf-8")
+            with self.assertRaises(ValueError):
+                uc.parse_sha256sums(p)
 
 if __name__ == "__main__":
     unittest.main()
