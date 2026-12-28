@@ -124,6 +124,7 @@ struct NetRegistry {
     free_ids: Vec<i32>,
     tcp_listeners: HashMap<i32, Arc<Mutex<TcpListener>>>,
     tcp_streams: HashMap<i32, TcpStream>,
+    tcp_write_locks: HashMap<i32, Arc<Mutex<()>>>,
     udp_sockets: HashMap<i32, UdpSocket>,
 }
 
@@ -134,6 +135,7 @@ impl NetRegistry {
             free_ids: Vec::new(),
             tcp_listeners: HashMap::new(),
             tcp_streams: HashMap::new(),
+            tcp_write_locks: HashMap::new(),
             udp_sockets: HashMap::new(),
         }
     }
@@ -834,9 +836,6 @@ fn tcp_write_loop(
 ) -> std::io::Result<()> {
     let mut written = 0usize;
     loop {
-        if written >= bytes.len() {
-            return stream.flush();
-        }
         if let Some(dl) = deadline {
             let remaining = dl.saturating_duration_since(Instant::now());
             if remaining.is_zero() {
@@ -846,6 +845,9 @@ fn tcp_write_loop(
                 ));
             }
             stream.set_write_deadline_timeout(remaining)?;
+        }
+        if written >= bytes.len() {
+            return stream.flush();
         }
         match stream.write(&bytes[written..]) {
             Ok(0) => {
@@ -870,20 +872,27 @@ fn tcp_write_checked(handle: i32, bytes: &[u8], byte_len_opt: Option<i32>, timeo
         set_io_last_status(-1);
         return -1;
     };
-    let mut stream = {
-        let reg = lock_net();
-        match reg
+    let (mut stream, write_lock) = {
+        let mut reg = lock_net();
+        let Some(s) = reg
             .tcp_streams
             .get(&handle)
             .and_then(|s| s.try_clone().ok())
-        {
-            Some(s) => s,
-            None => {
-                set_io_last_status(-1);
-                return -1;
-            }
-        }
+        else {
+            set_io_last_status(-1);
+            return -1;
+        };
+        let lock = reg
+            .tcp_write_locks
+            .entry(handle)
+            .or_insert_with(|| Arc::new(Mutex::new(())))
+            .clone();
+        (s, lock)
     };
+    let _write_guard = write_lock
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    let prev_timeout = stream.write_timeout().ok().flatten();
     let timeout = if timeout_ms > 0 {
         Some(Duration::from_millis(timeout_ms as u64))
     } else {
@@ -899,6 +908,7 @@ fn tcp_write_checked(handle: i32, bytes: &[u8], byte_len_opt: Option<i32>, timeo
     }
     let deadline = timeout.map(|d| Instant::now() + d);
     let write_res = tcp_write_loop(&mut stream, bytes, deadline);
+    let _ = stream.set_write_timeout(prev_timeout);
     match write_res {
         Ok(()) => {
             set_io_last_status(0);
@@ -1082,6 +1092,7 @@ pub extern "C" fn izel_net_tcp_close(handle: i32) -> i32 {
         return -1;
     }
     let mut reg = lock_net();
+    reg.tcp_write_locks.remove(&handle);
     let removed =
         reg.tcp_streams.remove(&handle).is_some() || reg.tcp_listeners.remove(&handle).is_some();
     if removed {

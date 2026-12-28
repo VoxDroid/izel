@@ -256,6 +256,11 @@ fn collect_expr_idents(expr: &ast::Expr, out: &mut HashSet<String>) {
                 collect_block_idents(cb, out);
             }
         }
+        ast::Expr::Array(elems) => {
+            for e in elems {
+                collect_expr_idents(e, out);
+            }
+        }
         ast::Expr::WitnessNew(arg) => {
             collect_generic_arg_idents(arg, out);
         }
@@ -406,6 +411,11 @@ fn collect_block_calls(
             | ast::Expr::Next
             | ast::Expr::Break
             | ast::Expr::WitnessNew(_) => {}
+            ast::Expr::Array(elems) => {
+                for e in elems {
+                    visit_expr(e, calls, has_zone, has_raw);
+                }
+            }
         }
     }
 
@@ -688,6 +698,11 @@ fn walk_expr_children(
         | ast::Expr::Next
         | ast::Expr::Break
         | ast::Expr::WitnessNew(_) => {}
+        ast::Expr::Array(elems) => {
+            for e in elems {
+                walk_expr_children(e, on_stmt, on_expr);
+            }
+        }
     }
 }
 
@@ -800,8 +815,13 @@ impl UnreachableAfterGiveLint {
                 _ => {}
             }
         }
-        if !saw_give {
-            if let Some(tail) = &block.expr {
+        if let Some(tail) = &block.expr {
+            if saw_give {
+                context.report(izel_diagnostics::warning_with_code(
+                    "W0007",
+                    "unreachable statement after `give`",
+                ));
+            } else {
                 Self::check_expr(tail, context);
             }
         }
@@ -1048,7 +1068,10 @@ impl UnusedVariableLint {
                     out.push((name.clone(), *span));
                 }
             }
-            ast::Pattern::Tuple(pats) | ast::Pattern::Slice(pats) | ast::Pattern::Or(pats) => {
+            ast::Pattern::Tuple(pats)
+            | ast::Pattern::Slice(pats)
+            | ast::Pattern::Or(pats)
+            | ast::Pattern::Variant(_, pats) => {
                 for p in pats {
                     Self::collect_pattern_bindings(p, out);
                 }
@@ -4074,5 +4097,38 @@ forge main(flag: bool, xs: int) -> int {
                 ctx9b.diagnostics
             );
         }
+    }
+
+    #[test]
+    fn test_v0950_lint_array_expr_traversal() {
+        let src = r#"
+forge emit_io() ! io {
+    let items = [println("hi"), 1]
+    let x = items
+    let _ = [{ x = x }]
+}
+"#;
+        let mut lex = izel_lexer::Lexer::new(src, izel_span::SourceId(0));
+        let mut toks = Vec::new();
+        loop {
+            let t = lex.next_token();
+            let done = t.kind == izel_lexer::TokenKind::Eof;
+            toks.push(t);
+            if done {
+                break;
+            }
+        }
+        let cst = izel_parser::Parser::new(toks, src.to_string()).parse_source_file();
+        let module = izel_ast_lower::Lowerer::new(src).lower_module(&cst);
+        let mgr = default_lint_manager();
+        let diags = mgr.run(&module);
+        assert!(
+            !diags.iter().any(|d| d.code.as_deref() == Some("W0011")),
+            "println inside array literal must satisfy !io: {diags:?}"
+        );
+        assert!(
+            diags.iter().any(|d| d.code.as_deref() == Some("W0006")),
+            "expected W0006 self-assign inside array literal: {diags:?}"
+        );
     }
 }

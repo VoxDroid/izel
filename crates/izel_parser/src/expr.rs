@@ -269,17 +269,57 @@ impl Parser {
                 let saved_depth = self.generic_arg_depth;
                 self.generic_arg_depth = 0;
                 children.extend(self.eat_trivia());
-                while self.current_kind() != TokenKind::CloseBracket
+                if self.current_kind() != TokenKind::CloseBracket
                     && self.current_kind() != TokenKind::Eof
                 {
-                    let start = self.pos;
                     children.push(SyntaxElement::Node(self.parse_expr(Precedence::None)));
                     children.extend(self.eat_trivia());
-                    if matches!(self.current_kind(), TokenKind::Comma | TokenKind::Semicolon) {
+                    if self.current_kind() == TokenKind::Semicolon {
                         children.push(SyntaxElement::Token(self.bump()));
                         children.extend(self.eat_trivia());
+                        if matches!(
+                            self.current_kind(),
+                            TokenKind::CloseBracket | TokenKind::Eof
+                        ) {
+                            children.push(SyntaxElement::Node(SyntaxNode::new(
+                                NodeKind::Error,
+                                vec![],
+                            )));
+                        } else {
+                            children.push(SyntaxElement::Node(self.parse_expr(Precedence::None)));
+                            children.extend(self.eat_trivia());
+                        }
+                        while self.current_kind() != TokenKind::CloseBracket
+                            && self.current_kind() != TokenKind::Eof
+                        {
+                            children.push(SyntaxElement::Node(SyntaxNode::new(
+                                NodeKind::Error,
+                                vec![SyntaxElement::Token(self.bump())],
+                            )));
+                            children.extend(self.eat_trivia());
+                        }
+                    } else {
+                        while self.current_kind() != TokenKind::CloseBracket
+                            && self.current_kind() != TokenKind::Eof
+                        {
+                            if self.current_kind() == TokenKind::Comma {
+                                children.push(SyntaxElement::Token(self.bump()));
+                                children.extend(self.eat_trivia());
+                                if self.current_kind() == TokenKind::CloseBracket {
+                                    break;
+                                }
+                                children
+                                    .push(SyntaxElement::Node(self.parse_expr(Precedence::None)));
+                                children.extend(self.eat_trivia());
+                            } else {
+                                children.push(SyntaxElement::Node(SyntaxNode::new(
+                                    NodeKind::Error,
+                                    vec![SyntaxElement::Token(self.bump())],
+                                )));
+                                children.extend(self.eat_trivia());
+                            }
+                        }
                     }
-                    self.ensure_progress(start);
                 }
                 self.generic_arg_depth = saved_depth;
                 if self.current_kind() == TokenKind::CloseBracket {
@@ -753,5 +793,24 @@ mod tests {
         let src3 = "forge f(x: Arr<1 << 2>) {}";
         let cst3 = Parser::new(lex_all(src3), src3.to_string()).parse_source_file();
         assert!(!cst3.children.is_empty());
+    }
+
+    #[test]
+    fn test_v0950_array_repeat_error_recovery_and_trailing_comma() {
+        for src in ["[1; ]", "[1; 4, 5]", "[1; 4 5", "[1, 2,]"] {
+            let mut lexer = izel_lexer::Lexer::new(src, izel_span::SourceId(0));
+            let mut toks = Vec::new();
+            loop {
+                let tok = lexer.next_token();
+                let is_eof = tok.kind == TokenKind::Eof;
+                toks.push(tok);
+                if is_eof {
+                    break;
+                }
+            }
+            let mut p = Parser::new(toks, src.to_string());
+            let node = p.parse_expr(Precedence::None);
+            assert_eq!(node.kind, NodeKind::ArrayExpr, "src={src}");
+        }
     }
 }

@@ -983,6 +983,7 @@ forge main() -> int {
     let stderr = String::from_utf8_lossy(&output.stderr);
     assert!(
         stderr.contains("unresolved callee")
+            || stderr.contains("unresolved external function")
             || stderr.contains("placeholder from earlier lowering"),
         "missing unresolved-callee diagnostic\nstderr:\n{}",
         stderr

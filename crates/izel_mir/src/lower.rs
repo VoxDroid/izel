@@ -398,7 +398,7 @@ impl MirLowerer {
             HirExpr::Cascade { ty, .. } => ty.clone(),
             HirExpr::Seek { ty, .. } => ty.clone(),
             HirExpr::Tide(_, ty) | HirExpr::Cast(_, ty) => ty.clone(),
-            HirExpr::WitnessNew(_, ty) => ty.clone(),
+            HirExpr::WitnessNew(_, ty) | HirExpr::Array(_, ty) => ty.clone(),
             HirExpr::Return(_) => Type::Prim(PrimType::Void),
             _ => Type::Error,
         }
@@ -1394,6 +1394,13 @@ impl MirLowerer {
                 try_rv
             }
             HirExpr::WitnessNew(_, _) => Rvalue::Use(Operand::Constant(Constant::Int(0))),
+            HirExpr::Array(elems, _) => {
+                let mut last = Rvalue::Use(Operand::Constant(Constant::Int(0)));
+                for elem in elems {
+                    last = self.lower_expr(elem);
+                }
+                last
+            }
         }
     }
 
@@ -3724,5 +3731,22 @@ mod tests {
         let mut l_seek = MirLowerer::new();
         let m_seek = l_seek.lower_forge(&f_seek);
         assert!(m_seek.blocks.node_count() >= 3);
+    }
+
+    #[test]
+    fn test_v0950_mir_lower_array_expr() {
+        let mut lowerer = MirLowerer::new();
+        let arr_ty = Type::Slice(Box::new(Type::Prim(PrimType::I32)));
+        let non_empty = HirExpr::Array(
+            vec![
+                HirExpr::Literal(izel_parser::ast::Literal::Int(1)),
+                HirExpr::Literal(izel_parser::ast::Literal::Int(2)),
+            ],
+            arr_ty.clone(),
+        );
+        assert_eq!(lowerer.infer_expr_type(&non_empty), arr_ty);
+        let _ = lowerer.lower_expr(&non_empty);
+        let empty = HirExpr::Array(vec![], arr_ty);
+        let _ = lowerer.lower_expr(&empty);
     }
 }

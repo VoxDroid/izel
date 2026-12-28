@@ -498,23 +498,35 @@ impl IncrementalCache {
             payload_sha256
         );
 
-        let previous_artifact = if final_meta.is_file() {
-            fs::read(&final_artifact).ok()
+        let had_existing_meta = final_meta.is_file();
+        let previous_artifact = if had_existing_meta {
+            Self::read_regular_nofollow(&final_artifact, None, None)
         } else {
             None
         };
         self.write_atomic(fingerprint, "art", &final_artifact, bytes)?;
         if let Err(err) = self.write_atomic(fingerprint, "meta", &final_meta, meta.as_bytes()) {
-            Self::restore_artifact_on_meta_err(&final_artifact, previous_artifact.as_deref());
+            self.restore_artifact_on_meta_err(
+                fingerprint,
+                &final_artifact,
+                had_existing_meta,
+                previous_artifact.as_deref(),
+            );
             return Err(err);
         }
         Ok(final_artifact)
     }
 
-    fn restore_artifact_on_meta_err(final_artifact: &Path, previous_artifact: Option<&[u8]>) {
+    fn restore_artifact_on_meta_err(
+        &self,
+        fingerprint: &str,
+        final_artifact: &Path,
+        had_existing_meta: bool,
+        previous_artifact: Option<&[u8]>,
+    ) {
         if let Some(old_bytes) = previous_artifact {
-            let _ = fs::write(final_artifact, old_bytes);
-        } else {
+            let _ = self.write_atomic(fingerprint, "art-restore", final_artifact, old_bytes);
+        } else if !had_existing_meta {
             let _ = fs::remove_file(final_artifact);
         }
     }
@@ -1137,9 +1149,11 @@ sha256={}
         assert!(cache.meta_path(&fp).is_file());
         // Existing snapshot restores the previous artifact bytes on meta-write failure; absent snapshot removes it
         fs::write(cache.artifact_path(&fp), b"corrupt-new").unwrap();
-        IncrementalCache::restore_artifact_on_meta_err(&cache.artifact_path(&fp), Some(b"hello"));
+        cache.restore_artifact_on_meta_err(&fp, &cache.artifact_path(&fp), true, Some(b"hello"));
         assert_eq!(fs::read(cache.artifact_path(&fp)).unwrap(), b"hello");
-        IncrementalCache::restore_artifact_on_meta_err(&cache.artifact_path(&fp), None);
+        cache.restore_artifact_on_meta_err(&fp, &cache.artifact_path(&fp), true, None);
+        assert!(cache.artifact_path(&fp).exists());
+        cache.restore_artifact_on_meta_err(&fp, &cache.artifact_path(&fp), false, None);
         assert!(!cache.artifact_path(&fp).exists());
         let _ = fs::remove_dir_all(&dir);
     }

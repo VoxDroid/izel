@@ -155,6 +155,7 @@ pub fn resolve_cached_git_dir(
 }
 
 fn read_regular_file_nofollow(path: &Path) -> std::io::Result<String> {
+    #[cfg(not(unix))]
     if !fs::symlink_metadata(path)?.is_file() {
         return Err(std::io::Error::new(
             std::io::ErrorKind::InvalidInput,
@@ -166,10 +167,16 @@ fn read_regular_file_nofollow(path: &Path) -> std::io::Result<String> {
     #[cfg(unix)]
     {
         use std::os::unix::fs::OpenOptionsExt;
-        // O_NOFOLLOW on Linux/macOS/BSD prevents TOCTOU symlink substitution
-        opts.custom_flags(libc::O_NOFOLLOW);
+        // O_NOFOLLOW | O_NONBLOCK prevents TOCTOU symlink substitution and FIFO blocking
+        opts.custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK);
     }
     let mut file = opts.open(path)?;
+    if !file.metadata().is_ok_and(|m| m.file_type().is_file()) {
+        return Err(std::io::Error::new(
+            std::io::ErrorKind::InvalidInput,
+            "not a regular file",
+        ));
+    }
     let mut text = String::new();
     std::io::Read::read_to_string(&mut file, &mut text)?;
     Ok(text)
@@ -214,11 +221,13 @@ fn is_remote_origin_section(header: &str) -> bool {
 fn unescape_git_config_value(val: &str) -> String {
     let mut out = String::with_capacity(val.len());
     let mut chars = val.chars();
+    let mut in_quotes = false;
     while let Some(ch) = chars.next() {
         if ch == '"' {
+            in_quotes = !in_quotes;
             continue;
         }
-        if ch == '\\' {
+        if ch == '\\' && in_quotes {
             match chars.next() {
                 Some('n') => out.push('\n'),
                 Some('t') => out.push('\t'),
@@ -2521,9 +2530,25 @@ version = "1.0.0"
         assert!(!is_remote_origin_section(r#"[[remote "origin"]]"#));
         assert!(!is_remote_origin_section(r#"remote "origin""#));
         assert_eq!(
-            super::unescape_git_config_value(r#""https://example.com/"a\b\n\t\"\\"#),
+            super::unescape_git_config_value(r#""https://example.com/a\b\n\t\"\\""#),
             "https://example.com/a\x08\n\t\"\\"
         );
-        assert_eq!(super::unescape_git_config_value("trailing\\"), "trailing\\");
+        assert_eq!(
+            super::unescape_git_config_value(r#"C:\repo\izel"#),
+            r#"C:\repo\izel"#
+        );
+        assert_eq!(
+            super::unescape_git_config_value("\"trailing\\"),
+            "trailing\\"
+        );
+    }
+
+    #[test]
+    fn test_v0950_read_regular_file_nofollow_rejects_dir() {
+        let dir = temp_dir("nofollow_dir");
+        std::fs::create_dir_all(&dir).unwrap();
+        let err = super::read_regular_file_nofollow(&dir).unwrap_err();
+        let _ = std::fs::remove_dir_all(&dir);
+        assert_eq!(err.kind(), std::io::ErrorKind::InvalidInput);
     }
 }

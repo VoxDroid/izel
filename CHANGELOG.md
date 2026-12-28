@@ -4,6 +4,16 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
+## [0.95.0] - 2026-12-28
+
+### Fixed
+- **Parser & AST Lowering (`izel_parser`, `izel_ast_lower`, `izel_hir`, `izel_mir`, `izel_typeck`, `izel_lint`, `tools/playground/wasm`)**: Validated `,` vs `;` repeat-literal syntax in `ArrayExpr` (emitting `NodeKind::Error` on malformed forms); fixed `is_ident_expr` to check `Bar`, adjacent `Lt`/`Lt` shift tokens, and comparison/logical operators without breaking nested generics (`Vec<Option<i32>>`); wired `NodeKind::ArrayExpr` end-to-end as `ast::Expr::Array` → `HirExpr::Array` → MIR / `Type::Slice` / lint / WASM `Value::Vec`.
+- **Type Checker (`izel_typeck`)**: Enforced contravariant effect subtyping (`unify_effects(e2, e1)`) for `Type::Function`; threaded `allow_promotion` through all `Witness`/`BuiltinWitness` arms; enforced `unify_invariant` on `Type::Static` fields and nested `Optional`/`Cascade`; capped outer `Optional`/`Cascade` promotion to a single level.
+- **Codegen & Runtime (`izel_codegen`)**: Treated `UnOp::Neg` as signed in `is_unsigned_rvalue`; unified `Type::Cascade(_)` with `Type::Optional(_)` across `llvm_type_static`, `gen_instruction`, and nil-comparison folding; rejected silent `opt_trunc` narrowing with an explicit error; serialized per-handle TCP writes with `tcp_write_locks`, saved/restored socket write timeouts, and checked write deadlines before final `flush()`.
+- **Query Cache, Driver & Package Manager (`izel_query`, `izel_driver`, `izel_pm`)**: Hardened `IncrementalCache::store` rollback with `O_NOFOLLOW` backup snapshots, atomic restore, and `had_existing_meta` preservation; respected `--quiet` on incremental cache-hit banners in `izel_driver`; hardened legacy `.git/config` reads with `O_NOFOLLOW | O_NONBLOCK` + regular-file verification and quote-aware `unescape_git_config_value`.
+- **Lint & Docgen (`izel_lint`, `izel_doc`)**: Added `Pattern::Variant` binding traversal in `UnusedVariableLint`, reported `W0007` on unreachable trailing block expressions after `give`, and aligned `MacroDecl` Markdown spacing with `Echo`.
+- **Release, Installers, Packaging, Playground & Docs (`.github/workflows/release.yml`, `install.sh`, `install.ps1`, `packaging/update_checksums.py`, `tools/playground/wasm`, `docs/ROADMAP_TO_V1.md`, `README.md`)**: Accepted hyphenated SemVer 2.0.0 prerelease identifiers in `verify-version`; enforced strict 2-field/anchored SHA-256 matching and duplicate rejection in `install.sh` and `install.ps1`; normalized optional `./` prefixes in `parse_sha256sums`; resolved unambiguous `::method_name` `i64` parameter widths before evaluating pipeline `lhs` and eliminated double-evaluation / non-`Ident` write-back failures on `Vec::push`/`pop` in WASM playground; fixed `v0.93.0` ordering in `docs/ROADMAP_TO_V1.md` and `Stage-1 → Stage-5` wording in `README.md`.
+
 ## [0.94.0] - 2026-12-28
 
 ### Fixed

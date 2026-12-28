@@ -189,4 +189,5 @@ pub enum HirExpr {
     Tide(Box<HirExpr>, Type),
     Cast(Box<HirExpr>, Type),
     WitnessNew(ast::GenericArg, Type),
+    Array(Vec<HirExpr>, Type),
 }

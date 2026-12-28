@@ -15,7 +15,7 @@ def parse_sha256sums(path: Path) -> dict[str, str]:
         line = raw.strip()
         if not line:
             continue
-        m = re.fullmatch(r"([0-9A-Fa-f]{64})[ \t]+\*?([^\s]+)", line)
+        m = re.fullmatch(r"([0-9A-Fa-f]{64})[ \t]+\*?(?:\./)?([^\s]+)", line)
         if not m:
             raise ValueError(f"Malformed SHA256SUMS line: {raw!r}")
         digest, filename = m.group(1).lower(), m.group(2)

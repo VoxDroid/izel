@@ -1675,7 +1675,8 @@ impl<'ctx, 'a> MirCodegen<'ctx, 'a> {
                 let (lu, ru) = Self::binary_operand_signedness(l, r, body);
                 lu && ru
             }
-            Rvalue::Unary(_, op) => Self::is_unsigned_operand(op, body),
+            Rvalue::Unary(izel_mir::UnOp::Neg, _) => false,
+            Rvalue::Unary(izel_mir::UnOp::Not, op) => Self::is_unsigned_operand(op, body),
             Rvalue::Ref(_, _) => false,
         }
     }
@@ -1793,7 +1794,8 @@ impl<'ctx, 'a> MirCodegen<'ctx, 'a> {
                         .into();
                 } else if let (
                     inkwell::types::BasicTypeEnum::StructType(st),
-                    izel_typeck::type_system::Type::Optional(_),
+                    izel_typeck::type_system::Type::Optional(_)
+                    | izel_typeck::type_system::Type::Cascade(_),
                 ) = (dest_ty, &body.locals[local.0].ty)
                 {
                     if !matches!(val, BasicValueEnum::StructValue(_)) {
@@ -1823,11 +1825,11 @@ impl<'ctx, 'a> MirCodegen<'ctx, 'a> {
                                             .into()
                                     };
                                 } else if sb > db {
-                                    payload = self
-                                        .builder
-                                        .build_int_truncate(iv, ft, "opt_trunc")
-                                        .expect("LLVM IR builder")
-                                        .into();
+                                    return Err(anyhow!(
+                                        "Optional payload integer narrowing requires explicit cast: {} -> {} bits",
+                                        sb,
+                                        db
+                                    ));
                                 }
                             }
                             if st.get_field_type_at_index(1) == Some(payload.get_type()) {
@@ -2513,7 +2515,11 @@ impl<'ctx, 'a> MirCodegen<'ctx, 'a> {
                         Operand::Constant(_) => Some(false),
                         Operand::Copy(loc) | Operand::Move(loc) => {
                             let decl = &body.locals[loc.0];
-                            if matches!(decl.ty, izel_typeck::type_system::Type::Optional(_)) {
+                            if matches!(
+                                decl.ty,
+                                izel_typeck::type_system::Type::Optional(_)
+                                    | izel_typeck::type_system::Type::Cascade(_)
+                            ) {
                                 // Invariant: llvm_type_static always lowers Type::Optional(_) to a tagged StructType.
                                 let opt_val = self.gen_operand(other, body).into_struct_value();
                                 let is_some = self
@@ -3261,7 +3267,7 @@ pub fn llvm_type_static<'ctx>(
             _ => Ok(context.i32_type().into()),
         },
         Type::Pointer(_inner, _, _) => Ok(context.ptr_type(inkwell::AddressSpace::from(0)).into()),
-        Type::Optional(inner) => {
+        Type::Optional(inner) | Type::Cascade(inner) => {
             let inner_ty =
                 llvm_type_static(context, inner).unwrap_or_else(|_| context.i32_type().into());
             Ok(context
@@ -17239,7 +17245,6 @@ mod tests {
             Instruction::Assign(l_f64, Rvalue::Use(Operand::Constant(Constant::Float(3.5)))),
             Instruction::Assign(l_opt_i64, Rvalue::Use(Operand::Constant(Constant::Nil))),
             Instruction::Assign(l_opt_i64, Rvalue::Use(Operand::Copy(l_i32))),
-            Instruction::Assign(l_opt_i64, Rvalue::Use(Operand::Copy(l_i128))),
             Instruction::Assign(l_opt_i64, Rvalue::Use(Operand::Copy(l_i64))),
             Instruction::Assign(l_opt_i64_copy, Rvalue::Use(Operand::Copy(l_opt_i64))),
             Instruction::Assign(l_opt_f64, Rvalue::Use(Operand::Copy(l_f64))),
@@ -17394,9 +17399,39 @@ mod tests {
             "{ir}"
         );
         assert!(
-            ir.contains("opt_sext") && ir.contains("opt_trunc") && ir.contains("opt_is_some"),
+            ir.contains("opt_sext") && ir.contains("opt_is_some"),
             "{ir}"
         );
+        // Verify implicit narrowing into Optional payload returns an explicit error
+        let mut narrow_body = MirBody::new();
+        narrow_body.locals = vec![
+            LocalData {
+                name: "w128".into(),
+                ty: Type::Prim(PrimType::I128),
+            },
+            LocalData {
+                name: "o64".into(),
+                ty: Type::Optional(Box::new(Type::Prim(PrimType::I64))),
+            },
+        ];
+        narrow_body.blocks[narrow_body.entry].instructions = vec![
+            Instruction::Assign(
+                Local(0),
+                Rvalue::Use(Operand::Constant(Constant::Int(
+                    170_141_183_460_469_231_731_687_303_715_884_105_727,
+                ))),
+            ),
+            Instruction::Assign(Local(1), Rvalue::Use(Operand::Copy(Local(0)))),
+        ];
+        let nfn = cg.module.add_function(
+            "opt_narrow_err_test",
+            context.void_type().fn_type(&[], false),
+            None,
+        );
+        assert!(mcg.gen_mir_body(nfn, &narrow_body).is_err());
+        unsafe {
+            nfn.delete();
+        }
         assert!(
             cg.module.verify().is_ok(),
             "LLVM module verify failed:\n{ir}"
@@ -17816,5 +17851,23 @@ mod tests {
                 "expected PrimType::None == nil to fold true: {ir}"
             );
         }
+    }
+
+    #[test]
+    fn test_v0950_is_unsigned_rvalue_unary_ops() {
+        let mut body = izel_mir::MirBody::new();
+        body.locals.push(izel_mir::LocalData {
+            name: "u".to_string(),
+            ty: Type::Prim(PrimType::U32),
+        });
+        let op = izel_mir::Operand::Copy(izel_mir::Local(0));
+        assert!(!MirCodegen::is_unsigned_rvalue(
+            &izel_mir::Rvalue::Unary(izel_mir::UnOp::Neg, op.clone()),
+            &body
+        ));
+        assert!(MirCodegen::is_unsigned_rvalue(
+            &izel_mir::Rvalue::Unary(izel_mir::UnOp::Not, op),
+            &body
+        ));
     }
 }

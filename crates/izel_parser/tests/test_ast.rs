@@ -534,3 +534,24 @@ fn test_v0840_rlib_bytestr_literal_eq_and_hash() {
     b.hash(&mut h2);
     assert_eq!(h1.finish(), h2.finish());
 }
+
+#[test]
+fn test_v0950_rlib_array_expr_alpha_eq() {
+    use izel_parser::ast::{AlphaEq, Expr, Literal};
+    let a = Expr::Array(vec![
+        Expr::Literal(Literal::Int(1)),
+        Expr::Literal(Literal::Int(2)),
+    ]);
+    let b = Expr::Array(vec![
+        Expr::Literal(Literal::Int(1)),
+        Expr::Literal(Literal::Int(2)),
+    ]);
+    let c = Expr::Array(vec![Expr::Literal(Literal::Int(1))]);
+    let d = Expr::Array(vec![
+        Expr::Literal(Literal::Int(1)),
+        Expr::Literal(Literal::Int(3)),
+    ]);
+    assert!(a.alpha_eq(&b));
+    assert!(!a.alpha_eq(&c));
+    assert!(!a.alpha_eq(&d));
+}

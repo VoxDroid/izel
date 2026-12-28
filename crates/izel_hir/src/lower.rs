@@ -526,6 +526,10 @@ impl<'a> HirLowerer<'a> {
                 HirExpr::Cast(Box::new(self.lower_expr(inner)), Self::lower_ast_type(ty))
             }
             ast::Expr::WitnessNew(arg) => HirExpr::WitnessNew((**arg).clone(), Type::Error),
+            ast::Expr::Array(elems) => HirExpr::Array(
+                elems.iter().map(|e| self.lower_expr(e)).collect(),
+                Type::Error,
+            ),
         }
     }
 
@@ -627,6 +631,7 @@ fn expr_uses_member_access(e: &ast::Expr) -> bool {
         | ast::Expr::Break
         | ast::Expr::Next
         | ast::Expr::WitnessNew(_) => false,
+        ast::Expr::Array(elems) => elems.iter().any(expr_uses_member_access),
     }
 }
 
@@ -2145,5 +2150,17 @@ forge use_ptr(p: *Boxed) -> i64 {
                 && **ret == Type::Prim(PrimType::Void)
                 && effs == &[Effect::IO, Effect::User("custom_eff".to_string())]
         ));
+    }
+
+    #[test]
+    fn test_v0950_hir_expr_uses_member_access_array() {
+        let arr_no = ast::Expr::Array(vec![ast::Expr::Literal(ast::Literal::Int(1))]);
+        let arr_yes = ast::Expr::Array(vec![ast::Expr::Member(
+            Box::new(ast::Expr::Ident("obj".to_string(), Span::dummy())),
+            "field".to_string(),
+            Span::dummy(),
+        )]);
+        assert!(!expr_uses_member_access(&arr_no));
+        assert!(expr_uses_member_access(&arr_yes));
     }
 }
