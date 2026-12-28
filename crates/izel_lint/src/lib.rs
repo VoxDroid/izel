@@ -1296,6 +1296,9 @@ impl Lint<ast::Module> for OverSpecifiedEffectLint {
                         }
                         prefix.pop();
                     }
+                    ast::Item::Bridge(b) => {
+                        collect_scoped(&b.items, prefix, local, qualified);
+                    }
                     _ => {}
                 }
             }
@@ -1339,6 +1342,9 @@ impl Lint<ast::Module> for OverSpecifiedEffectLint {
                             check_forge(m, prefix, local, qualified, context);
                         }
                         prefix.pop();
+                    }
+                    ast::Item::Bridge(b) => {
+                        check_scoped(&b.items, prefix, local, qualified, context);
                     }
                     _ => {}
                 }
@@ -3478,6 +3484,39 @@ bridge "C" {
                 .iter()
                 .any(|d| d.code.as_deref() == Some("W0007")),
             "unexpected dead-import warning for type used inside bridge: {:?}",
+            ctx.diagnostics
+        );
+    }
+
+    #[test]
+    fn test_v0900_overspecified_effect_lint_traverses_bridge() {
+        let src = r#"
+            bridge "C" {
+                forge ext_pure() -> i32 ! io { give 1 }
+            }
+            forge caller() -> i32 ! io {
+                give ext_pure()
+            }
+        "#;
+        let mut lexer = izel_lexer::Lexer::new(src, izel_span::SourceId(0));
+        let mut tokens = Vec::new();
+        loop {
+            let t = lexer.next_token();
+            let eof = t.kind == izel_lexer::TokenKind::Eof;
+            tokens.push(t);
+            if eof {
+                break;
+            }
+        }
+        let cst = izel_parser::Parser::new(tokens, src.to_string()).parse_source_file();
+        let module = izel_ast_lower::Lowerer::new(src).lower_module(&cst);
+        let mut ctx = LintContext::new();
+        OverSpecifiedEffectLint.check(&module, &mut ctx);
+        assert!(
+            ctx.diagnostics
+                .iter()
+                .any(|d| d.message.contains("ext_pure")),
+            "expected W0011 on bridge forge ext_pure, got {:?}",
             ctx.diagnostics
         );
     }

@@ -718,3 +718,18 @@ fn test_v0890_eval_float_nonfinite_arith_returns_unknown() {
     );
     assert_eq!(eval_expr(&div_ov, &env), ConstValue::Unknown);
 }
+
+#[test]
+fn test_v0900_eval_unary_neg_nonfinite_float_returns_unknown() {
+    let sp = Span::dummy();
+    let mut ctx = HashMap::new();
+    ctx.insert("inf".to_string(), ConstValue::Float(f64::INFINITY));
+    ctx.insert("nan".to_string(), ConstValue::Float(f64::NAN));
+    ctx.insert("ok".to_string(), ConstValue::Float(2.5));
+    let neg_inf = Expr::Unary(UnaryOp::Neg, Box::new(Expr::Ident("inf".into(), sp)));
+    let neg_nan = Expr::Unary(UnaryOp::Neg, Box::new(Expr::Ident("nan".into(), sp)));
+    let neg_ok = Expr::Unary(UnaryOp::Neg, Box::new(Expr::Ident("ok".into(), sp)));
+    assert_eq!(eval_expr(&neg_inf, &ctx), ConstValue::Unknown);
+    assert_eq!(eval_expr(&neg_nan, &ctx), ConstValue::Unknown);
+    assert_eq!(eval_expr(&neg_ok, &ctx), ConstValue::Float(-2.5));
+}

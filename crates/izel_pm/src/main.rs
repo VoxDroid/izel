@@ -404,8 +404,26 @@ fn write_repl_temp_file_in(
     Ok(guard)
 }
 
+fn run_izelc_candidates_output(
+    candidates: &[String],
+    tmp: &Path,
+) -> Result<std::process::Output, String> {
+    for candidate in candidates {
+        match ProcessCommand::new(candidate)
+            .arg("--run")
+            .arg(tmp)
+            .output()
+        {
+            Ok(output) => return Ok(output),
+            Err(e) if e.kind() == ErrorKind::NotFound => continue,
+            Err(e) => return Err(format!("failed to run {}: {}", candidate, e)),
+        }
+    }
+    Err("failed to run izelc: executable not found".to_string())
+}
+
 fn eval_izel_source_with_izelc(source: &str) -> Result<String, String> {
-    let izelc = discover_izelc_candidates().remove(0);
+    let candidates = discover_izelc_candidates();
     static REPL_TMP_SEQ: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
     let nanos = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
@@ -420,11 +438,7 @@ fn eval_izel_source_with_izelc(source: &str) -> Result<String, String> {
         source,
     )?;
     let tmp = &guard.0;
-    let output = ProcessCommand::new(&izelc)
-        .arg("--run")
-        .arg(tmp)
-        .output()
-        .map_err(|e| format!("failed to run {}: {}", izelc, e))?;
+    let output = run_izelc_candidates_output(&candidates, tmp)?;
     if !output.status.success() {
         let stderr = String::from_utf8_lossy(&output.stderr);
         let stdout = String::from_utf8_lossy(&output.stdout);
@@ -1503,21 +1517,23 @@ fn check_advisory_db_raw(
             in_advisory = header == "[[advisory]]";
             continue;
         }
-        if let Some((k, v)) = trimmed.split_once('=') {
-            if in_advisory {
-                let field = k.trim();
-                if matches!(field, "package" | "version" | "id" | "summary") {
-                    match parse_toml_string_value(v) {
-                        Ok(val) => match field {
-                            "package" => cur_pkg = val,
-                            "version" => cur_ver = val,
-                            "id" => cur_id = val,
-                            _ => cur_summary = val,
-                        },
-                        Err(err) => {
-                            let msg = format!("invalid advisory field '{}': {}", field, err);
-                            if !findings.contains(&msg) {
-                                findings.push(msg);
+        if seen_toml_section {
+            if let Some((k, v)) = trimmed.split_once('=') {
+                if in_advisory {
+                    let field = k.trim();
+                    if matches!(field, "package" | "version" | "id" | "summary") {
+                        match parse_toml_string_value(v) {
+                            Ok(val) => match field {
+                                "package" => cur_pkg = val,
+                                "version" => cur_ver = val,
+                                "id" => cur_id = val,
+                                _ => cur_summary = val,
+                            },
+                            Err(err) => {
+                                let msg = format!("invalid advisory field '{}': {}", field, err);
+                                if !findings.contains(&msg) {
+                                    findings.push(msg);
+                                }
                             }
                         }
                     }
@@ -1525,19 +1541,14 @@ fn check_advisory_db_raw(
             }
             continue;
         }
-        if !seen_toml_section {
-            let parts: Vec<&str> = trimmed.split('|').map(|s| s.trim()).collect();
-            if parts.len() >= 4
-                && parts[0] == dep_name
-                && advisory_version_matches(parts[1], dep_ver)
-            {
-                let msg = format!(
-                    "advisory {} affects '{}@{}': {}",
-                    parts[2], dep_name, dep_ver, parts[3]
-                );
-                if !findings.contains(&msg) {
-                    findings.push(msg);
-                }
+        let parts: Vec<&str> = trimmed.split('|').map(|s| s.trim()).collect();
+        if parts.len() >= 4 && parts[0] == dep_name && advisory_version_matches(parts[1], dep_ver) {
+            let msg = format!(
+                "advisory {} affects '{}@{}': {}",
+                parts[2], dep_name, dep_ver, parts[3]
+            );
+            if !findings.contains(&msg) {
+                findings.push(msg);
             }
         }
     }
@@ -4852,6 +4863,55 @@ summary = "real"
                 .err()
                 .expect("expected write_repl_temp_file_in error");
         assert!(err2.contains("failed to write repl temp file"));
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn test_v0900_repl_candidate_fallback_and_pipe_advisory_with_equals() {
+        let dir = std::env::temp_dir().join(format!("izel_v0900_pm_{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        let dummy_src = dir.join("sample.iz");
+        fs::write(&dummy_src, b"").unwrap();
+        let out = super::run_izelc_candidates_output(
+            &[
+                dir.join("definitely_missing_izelc_bin")
+                    .to_string_lossy()
+                    .to_string(),
+                "/bin/true".to_string(),
+            ],
+            &dummy_src,
+        )
+        .unwrap();
+        assert!(out.status.success());
+        let err_nf = super::run_izelc_candidates_output(
+            &[dir.join("missing_1").to_string_lossy().to_string()],
+            &dummy_src,
+        )
+        .unwrap_err();
+        assert!(err_nf.contains("executable not found"));
+        let err_dir =
+            super::run_izelc_candidates_output(&[dir.to_string_lossy().to_string()], &dummy_src)
+                .unwrap_err();
+        assert!(err_dir.contains("failed to run"));
+        let mut findings = Vec::new();
+        super::check_advisory_db_raw(
+            Some("dep|1.0.0|IZEL-900|bad key=val parsing"),
+            "dep",
+            "1.0.0",
+            &mut findings,
+        );
+        assert_eq!(findings.len(), 1);
+        assert!(findings[0].contains("IZEL-900"));
+        assert!(findings[0].contains("key=val"));
+        let mut findings2 = Vec::new();
+        super::check_advisory_db_raw(
+            Some("[[advisory]]\npackage = \"dep\"\nversion = \"1.0.0\"\nid = \"IZEL-901\"\nsummary = \"ok\"\nmalformed_line_after_toml\n"),
+            "dep",
+            "1.0.0",
+            &mut findings2,
+        );
+        assert_eq!(findings2.len(), 1);
         let _ = fs::remove_dir_all(&dir);
     }
 }

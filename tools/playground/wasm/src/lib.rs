@@ -947,7 +947,13 @@ impl Evaluator {
         let result = match op {
             BinaryOp::Add => match (lv, rv) {
                 (Value::Int(a), Value::Int(b)) => Value::Int(self.int_width.wrapping_add(a, b)),
-                (Value::Float(a), Value::Float(b)) => Value::Float(a + b),
+                (Value::Float(a), Value::Float(b)) => {
+                    let res = a + b;
+                    if !res.is_finite() {
+                        return Err("runtime error: non-finite float addition".to_string());
+                    }
+                    Value::Float(res)
+                }
                 (Value::Str(a), Value::Str(b)) => Value::Str(format!("{a}{b}")),
                 (Value::Bytes(mut a), Value::Bytes(b)) => {
                     a.extend_from_slice(&b);
@@ -963,12 +969,24 @@ impl Evaluator {
             },
             BinaryOp::Sub => match (lv, rv) {
                 (Value::Int(a), Value::Int(b)) => Value::Int(self.int_width.wrapping_sub(a, b)),
-                (Value::Float(a), Value::Float(b)) => Value::Float(a - b),
+                (Value::Float(a), Value::Float(b)) => {
+                    let res = a - b;
+                    if !res.is_finite() {
+                        return Err("runtime error: non-finite float subtraction".to_string());
+                    }
+                    Value::Float(res)
+                }
                 _ => return Err("cannot subtract non-numeric values".to_string()),
             },
             BinaryOp::Mul => match (lv, rv) {
                 (Value::Int(a), Value::Int(b)) => Value::Int(self.int_width.wrapping_mul(a, b)),
-                (Value::Float(a), Value::Float(b)) => Value::Float(a * b),
+                (Value::Float(a), Value::Float(b)) => {
+                    let res = a * b;
+                    if !res.is_finite() {
+                        return Err("runtime error: non-finite float multiplication".to_string());
+                    }
+                    Value::Float(res)
+                }
                 _ => return Err("cannot multiply non-numeric values".to_string()),
             },
             BinaryOp::Div => match (lv, rv) {
@@ -1031,10 +1049,33 @@ impl Evaluator {
                     Expr::Path(segs, _) => segs.join("::"),
                     _ => return Err("unsupported pipeline target".to_string()),
                 };
+                let resolved_target = self.functions.get(&name).cloned().or_else(|| {
+                    if let Some(Value::Str(ward)) = self.lookup_var("__ward__") {
+                        self.functions.get(&format!("{ward}::{name}")).cloned()
+                    } else {
+                        None
+                    }
+                });
                 let mut vals = Vec::with_capacity(args.len() + 1);
                 vals.push(lv);
-                for arg in args {
-                    match self.eval_expr(&arg.value)? {
+                for (idx, arg) in args.iter().enumerate() {
+                    let param_is_i64 = resolved_target
+                        .as_ref()
+                        .and_then(|f| f.params.get(idx + 1))
+                        .is_some_and(|p| {
+                            matches!(
+                                &p.ty,
+                                Type::Prim(ty_name)
+                                    if matches!(ty_name.as_str(), "i64" | "u64" | "isize" | "usize")
+                            )
+                        });
+                    let prev_width = self.int_width;
+                    if param_is_i64 && self.int_width == IntWidth::I32 {
+                        self.int_width = IntWidth::I64;
+                    }
+                    let arg_res = self.eval_expr(&arg.value);
+                    self.int_width = prev_width;
+                    match arg_res? {
                         ControlFlow::Value(v) => vals.push(v),
                         cf => return Ok(cf),
                     }
@@ -3114,4 +3155,45 @@ forge main() -> i32 {
         err_out.contains("division by zero") || err_out.contains("non-finite") || err_out.contains("error"),
         "expected float division by zero guard, got: {err_out}"
     );
+
+}
+
+#[test]
+fn test_v0900_wasm_float_overflow_guards_and_pipeline_i64_width() {
+    let src_add = r#"
+forge main() -> i32 {
+    let x = 1.0e308 + 1.0e308
+    give 0
+}
+"#;
+    assert!(run_playground(src_add).contains("non-finite float addition"));
+
+    let src_sub = r#"
+forge main() -> i32 {
+    let x = -1.0e308 - 1.0e308
+    give 0
+}
+"#;
+    assert!(run_playground(src_sub).contains("non-finite float subtraction"));
+
+    let src_mul = r#"
+forge main() -> i32 {
+    let x = 1.0e308 * 2.0
+    give 0
+}
+"#;
+    assert!(run_playground(src_mul).contains("non-finite float multiplication"));
+
+    let src_pipe_i64 = r#"
+forge add_big(a: i64, b: i64) -> i64 {
+    give a + b
+}
+forge main() -> i32 {
+    let res = 1 |> add_big(1000000 * 1000000)
+    println_int(res)
+    give 0
+}
+"#;
+    let out = run_playground(src_pipe_i64);
+    assert!(out.contains("1000000000001"), "expected 1000000000001, got: {out}");
 }
