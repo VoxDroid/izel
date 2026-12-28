@@ -801,22 +801,33 @@ impl UnreachableAfterGiveLint {
     fn check_expr(expr: &ast::Expr, context: &mut LintContext) {
         match expr {
             ast::Expr::Given {
+                cond,
                 then_block,
                 else_expr,
-                ..
             } => {
+                Self::check_expr(cond, context);
                 Self::check_block(then_block, context);
                 if let Some(el) = else_expr {
                     Self::check_expr(el, context);
                 }
             }
-            ast::Expr::While { body, .. }
-            | ast::Expr::Each { body, .. }
-            | ast::Expr::Loop(body)
-            | ast::Expr::Zone { body, .. }
-            | ast::Expr::Block(body) => Self::check_block(body, context),
-            ast::Expr::Branch { arms, .. } => {
+            ast::Expr::While { cond, body } => {
+                Self::check_expr(cond, context);
+                Self::check_block(body, context);
+            }
+            ast::Expr::Each { iter, body, .. } => {
+                Self::check_expr(iter, context);
+                Self::check_block(body, context);
+            }
+            ast::Expr::Loop(body) | ast::Expr::Zone { body, .. } | ast::Expr::Block(body) => {
+                Self::check_block(body, context);
+            }
+            ast::Expr::Branch { target, arms } => {
+                Self::check_expr(target, context);
                 for arm in arms {
+                    if let Some(g) = &arm.guard {
+                        Self::check_expr(g, context);
+                    }
                     Self::check_expr(&arm.body, context);
                 }
             }
@@ -826,6 +837,30 @@ impl UnreachableAfterGiveLint {
                 Self::check_block(body, context);
                 if let Some(cb) = catch_body {
                     Self::check_block(cb, context);
+                }
+            }
+            ast::Expr::Call(callee, args) => {
+                Self::check_expr(callee, context);
+                for arg in args {
+                    Self::check_expr(&arg.value, context);
+                }
+            }
+            ast::Expr::Binary(_, lhs, rhs) => {
+                Self::check_expr(lhs, context);
+                Self::check_expr(rhs, context);
+            }
+            ast::Expr::Unary(_, inner)
+            | ast::Expr::Return(inner)
+            | ast::Expr::Member(inner, _, _) => {
+                Self::check_expr(inner, context);
+            }
+            ast::Expr::Index(base, idx) => {
+                Self::check_expr(base, context);
+                Self::check_expr(idx, context);
+            }
+            ast::Expr::StructLiteral { fields, .. } => {
+                for (_, val) in fields {
+                    Self::check_expr(val, context);
                 }
             }
             _ => {}
@@ -937,6 +972,16 @@ impl BooleanComparisonLint {
                     Self::check_block(cb, context);
                 }
             }
+            ast::Expr::Member(inner, _, _) => Self::check_expr(inner, context),
+            ast::Expr::Index(base, idx) => {
+                Self::check_expr(base, context);
+                Self::check_expr(idx, context);
+            }
+            ast::Expr::StructLiteral { fields, .. } => {
+                for (_, val) in fields {
+                    Self::check_expr(val, context);
+                }
+            }
             _ => {}
         }
     }
@@ -969,29 +1014,30 @@ impl UnusedVariableLint {
                 ..
             } = stmt
             {
-                if name.starts_with('_') {
-                    continue;
-                }
-                let mut used = HashSet::new();
-                for later in &block.stmts[idx + 1..] {
-                    match later {
-                        ast::Stmt::Expr(e) => collect_expr_idents(e, &mut used),
-                        ast::Stmt::Let { init: Some(e), .. } => collect_expr_idents(e, &mut used),
-                        ast::Stmt::Let { init: None, .. } => {}
-                        ast::Stmt::Assign { target, expr, .. } => {
-                            // Reading a variable on RHS or indexing/field-accessing it counts as a use.
-                            collect_expr_idents(expr, &mut used);
-                            if !matches!(target, ast::Expr::Ident(t, _) if t == name) {
-                                collect_expr_idents(target, &mut used);
+                if !name.starts_with('_') {
+                    let mut used = HashSet::new();
+                    for later in &block.stmts[idx + 1..] {
+                        match later {
+                            ast::Stmt::Expr(e) => collect_expr_idents(e, &mut used),
+                            ast::Stmt::Let { init: Some(e), .. } => {
+                                collect_expr_idents(e, &mut used)
+                            }
+                            ast::Stmt::Let { init: None, .. } => {}
+                            ast::Stmt::Assign { target, expr, .. } => {
+                                // Reading a variable on RHS or indexing/field-accessing it counts as a use.
+                                collect_expr_idents(expr, &mut used);
+                                if !matches!(target, ast::Expr::Ident(t, _) if t == name) {
+                                    collect_expr_idents(target, &mut used);
+                                }
                             }
                         }
                     }
-                }
-                if let Some(tail) = &block.expr {
-                    collect_expr_idents(tail, &mut used);
-                }
-                if !used.contains(name) {
-                    out.push((name.clone(), *span));
+                    if let Some(tail) = &block.expr {
+                        collect_expr_idents(tail, &mut used);
+                    }
+                    if !used.contains(name) {
+                        out.push((name.clone(), *span));
+                    }
                 }
             }
             // Recurse into nested blocks
@@ -1011,20 +1057,25 @@ impl UnusedVariableLint {
     fn find_unused_in_expr(expr: &ast::Expr, out: &mut Vec<(String, Span)>) {
         match expr {
             ast::Expr::Given {
+                cond,
                 then_block,
                 else_expr,
-                ..
             } => {
+                Self::find_unused_in_expr(cond, out);
                 Self::find_unused_in_block(then_block, out);
                 if let Some(el) = else_expr {
                     Self::find_unused_in_expr(el, out);
                 }
             }
-            ast::Expr::While { body, .. }
-            | ast::Expr::Each { body, .. }
-            | ast::Expr::Loop(body)
-            | ast::Expr::Block(body)
-            | ast::Expr::Zone { body, .. } => {
+            ast::Expr::While { cond, body } => {
+                Self::find_unused_in_expr(cond, out);
+                Self::find_unused_in_block(body, out);
+            }
+            ast::Expr::Each { iter, body, .. } => {
+                Self::find_unused_in_expr(iter, out);
+                Self::find_unused_in_block(body, out);
+            }
+            ast::Expr::Loop(body) | ast::Expr::Block(body) | ast::Expr::Zone { body, .. } => {
                 Self::find_unused_in_block(body, out);
             }
             ast::Expr::Branch { target, arms } => {
@@ -1054,8 +1105,19 @@ impl UnusedVariableLint {
                 Self::find_unused_in_expr(lhs, out);
                 Self::find_unused_in_expr(rhs, out);
             }
-            ast::Expr::Unary(_, inner) | ast::Expr::Return(inner) => {
+            ast::Expr::Unary(_, inner)
+            | ast::Expr::Return(inner)
+            | ast::Expr::Member(inner, _, _) => {
                 Self::find_unused_in_expr(inner, out);
+            }
+            ast::Expr::Index(base, idx) => {
+                Self::find_unused_in_expr(base, out);
+                Self::find_unused_in_expr(idx, out);
+            }
+            ast::Expr::StructLiteral { fields, .. } => {
+                for (_, val) in fields {
+                    Self::find_unused_in_expr(val, out);
+                }
             }
             _ => {}
         }
@@ -3686,5 +3748,57 @@ forge demo(x: i32, flag: bool, xs: i32) {
             !ctx_v.diagnostics.is_empty(),
             "expected W0009 in nested blocks"
         );
+    }
+
+    #[test]
+    fn test_v0920_recursive_lints_cover_underscore_init_cond_iter_and_struct_literal() {
+        let src = r#"
+shape S { a: bool, b: int }
+forge main(flag: bool, xs: int) -> int {
+    let _ignored = {
+        let dead_inside = 1
+        2
+    }
+    given ({ let dead_cond = 1; flag == true }) {
+        let _s = S { a: (flag == false), b: ({ give 1; let dead_after = 2; 3 }) }
+    }
+    while ({ let dead_w = 1; flag == true }) {
+        break
+    }
+    each x in ({ let dead_it = 1; xs }) {
+        let _u = x
+    }
+    branch xs {
+        1 given ({ give 1; true }) => { give 1; let after = 2 },
+        _ => { give 0 }
+    }
+    let _m = (flag == true).to_string()
+    let _idx = xs[flag == false]
+    give 0
+}
+"#;
+        let mut lexer = izel_lexer::Lexer::new(src, izel_span::SourceId(0));
+        let mut tokens = Vec::new();
+        loop {
+            let tok = lexer.next_token();
+            let is_eof = tok.kind == izel_lexer::TokenKind::Eof;
+            tokens.push(tok);
+            if is_eof {
+                break;
+            }
+        }
+        let mut parser = izel_parser::Parser::new(tokens, src.to_string());
+        let cst = parser.parse_source_file();
+        let lowerer = izel_ast_lower::Lowerer::new(src);
+        let ast = lowerer.lower_module(&cst);
+        let mut ctx = LintContext::new();
+        UnreachableAfterGiveLint.check(&ast, &mut ctx);
+        BooleanComparisonLint.check(&ast, &mut ctx);
+        UnusedVariableLint.check(&ast, &mut ctx);
+        let diags = ctx.diagnostics;
+        let codes: Vec<_> = diags.iter().filter_map(|d| d.code.as_deref()).collect();
+        assert!(codes.contains(&"W0007"), "expected W0007 in {codes:?}");
+        assert!(codes.contains(&"W0008"), "expected W0008 in {codes:?}");
+        assert!(codes.contains(&"W0009"), "expected W0009 in {codes:?}");
     }
 }

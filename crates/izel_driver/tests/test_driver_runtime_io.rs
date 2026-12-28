@@ -2774,3 +2774,92 @@ forge main() -> int {
 
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn test_v0920_stdlib_json_surrogates_and_http_rfc9112() {
+    let repo_root = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .parent()
+        .unwrap()
+        .parent()
+        .unwrap()
+        .to_path_buf();
+    let dir = std::env::temp_dir().join(format!(
+        "izel_v0920_stdlib_io_{}",
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos()
+    ));
+    std::fs::create_dir_all(&dir).unwrap();
+
+    let cases = [
+        (
+            "json_surrogates.iz",
+            "json_surrogates_bin",
+            r#"draw std::json::*
+
+forge main() -> int {
+    given !json_is_valid("\"\\uD83D\\uDE00\"") {
+        give 1
+    }
+    given json_is_valid("\"\\uD83D\"") {
+        give 2
+    }
+    given json_is_valid("\"\\uDE00\"") {
+        give 3
+    }
+    given json_is_valid("\"\\uD83D\\u0041\"") {
+        give 4
+    }
+    given json_is_valid("\"\\uD83Dabc\"") {
+        give 5
+    }
+    give 0
+}
+"#,
+        ),
+        (
+            "http_rfc9112.iz",
+            "http_rfc9112_bin",
+            r#"draw std::http::*
+
+forge main() -> int {
+    given http_has_valid_status_line("200 \tOK") {
+        give 1
+    }
+    given !http_has_valid_status_line("200 café") {
+        give 2
+    }
+    give 0
+}
+"#,
+        ),
+    ];
+
+    for (src_name, bin_name, code) in cases {
+        let src = dir.join(src_name);
+        let bin = dir.join(bin_name);
+        std::fs::write(&src, code).unwrap();
+        let compile = std::process::Command::new(env!("CARGO_BIN_EXE_izelc"))
+            .current_dir(&repo_root)
+            .arg(&src)
+            .arg("-o")
+            .arg(&bin)
+            .output()
+            .unwrap();
+        assert!(
+            compile.status.success(),
+            "izelc compile failed for {src_name}:\nstdout: {}\nstderr: {}",
+            String::from_utf8_lossy(&compile.stdout),
+            String::from_utf8_lossy(&compile.stderr)
+        );
+        let run = std::process::Command::new(&bin).output().unwrap();
+        assert!(
+            run.status.success(),
+            "{bin_name} exited with {:?}",
+            run.status.code()
+        );
+    }
+
+    let _ = std::fs::remove_dir_all(&dir);
+}

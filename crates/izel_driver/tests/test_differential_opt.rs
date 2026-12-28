@@ -302,9 +302,9 @@ draw std/io;
 draw std/crypto;
 
 forge main() -> i32 {
-    println_int(crc32_str("123456789"));
-    println_int(adler32_str("Wikipedia"));
-    println_int(fnv1a_64_str("izel"));
+    println_int(crc32_str("123456789") as int);
+    println_int(adler32_str("Wikipedia") as int);
+    println_int(fnv1a_64_str("izel") as int);
     given crypto_luhn_is_valid("79927398713") {
         println("LUHN_OK");
     }

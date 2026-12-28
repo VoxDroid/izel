@@ -191,6 +191,7 @@ impl DocGenerator {
 
     pub fn generate(&mut self, module: &ast::Module) -> String {
         self.output.clear();
+        self.heading_level = 2;
         self.output.push_str("# Module Documentation\n\n");
         for item in &module.items {
             self.generate_item(item);
@@ -236,24 +237,17 @@ impl DocGenerator {
                 body.push('\n');
                 continue;
             }
-            if let Some(rest) = line.strip_prefix("### ") {
+            let hashes = line.bytes().take_while(|&b| b == b'#').count();
+            if (1..=6).contains(&hashes) && line.as_bytes().get(hashes) == Some(&b' ') {
+                let rest = &line[hashes + 1..];
                 if in_list {
                     body.push_str("</ul>\n");
                     in_list = false;
                 }
-                body.push_str(&format!("<h3>{}</h3>\n", Self::render_inline_html(rest)));
-            } else if let Some(rest) = line.strip_prefix("## ") {
-                if in_list {
-                    body.push_str("</ul>\n");
-                    in_list = false;
-                }
-                body.push_str(&format!("<h2>{}</h2>\n", Self::render_inline_html(rest)));
-            } else if let Some(rest) = line.strip_prefix("# ") {
-                if in_list {
-                    body.push_str("</ul>\n");
-                    in_list = false;
-                }
-                body.push_str(&format!("<h1>{}</h1>\n", Self::render_inline_html(rest)));
+                body.push_str(&format!(
+                    "<h{hashes}>{}</h{hashes}>\n",
+                    Self::render_inline_html(rest)
+                ));
             } else if let Some(rest) = line.strip_prefix("- ") {
                 if !in_list {
                     body.push_str("<ul>\n");
@@ -1124,5 +1118,22 @@ forge main() {}";
         let md = gen.generate(&module);
         assert!(md.contains("## Ward: math"), "{md}");
         assert!(md.contains("### Forge: add"), "{md}");
+    }
+
+    #[test]
+    fn test_v0920_doc_h4_to_h6_html_and_heading_level_reset() {
+        let html = DocGenerator::render_markdown_html(
+            "Deep",
+            "# H1\n## H2\n### H3\n#### H4\n##### H5\n###### H6\n##NoSpace\n####### Seven\n- item\n#### AfterList\n",
+        );
+        assert!(html.contains("<h4>H4</h4>"), "html={html}");
+        assert!(html.contains("<h5>H5</h5>"), "html={html}");
+        assert!(html.contains("<h6>H6</h6>"), "html={html}");
+        assert!(html.contains("</ul>\n<h4>AfterList</h4>"), "html={html}");
+        let mut gen = DocGenerator::new();
+        gen.heading_level = 5;
+        let empty = ast::Module { items: vec![] };
+        let _ = gen.generate(&empty);
+        assert_eq!(gen.heading_level, 2);
     }
 }

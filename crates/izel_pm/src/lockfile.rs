@@ -132,16 +132,35 @@ pub fn resolve_cached_git_dir(
     let legacy = dir.join("git").join(format!("{}-{}", name, safe_ver));
     if fs::symlink_metadata(&legacy).is_ok_and(|m| m.is_dir()) {
         let cfg = legacy.join(".git").join("config");
-        if let Ok(text) = fs::read_to_string(&cfg) {
-            let expected_url = source.strip_prefix("git+").unwrap_or(source);
-            let url_matches = text
-                .lines()
-                .map(str::trim)
-                .filter_map(|l| l.strip_prefix("url = "))
-                .any(|u| u.trim() == expected_url);
-            if !url_matches {
-                return None;
+        let Ok(text) = fs::read_to_string(&cfg) else {
+            return None;
+        };
+        let expected_url = source
+            .strip_prefix("git+")
+            .unwrap_or(source)
+            .split('#')
+            .next()
+            .unwrap_or("");
+        let mut in_origin = false;
+        let mut url_matches = false;
+        for line in text.lines().map(str::trim) {
+            if line.starts_with('[') && line.ends_with(']') {
+                in_origin = line == r#"[remote "origin"]"#;
+                continue;
             }
+            if in_origin {
+                if let Some(rest) = line.strip_prefix("url") {
+                    if let Some(val) = rest.trim_start().strip_prefix('=') {
+                        if val.trim() == expected_url {
+                            url_matches = true;
+                            break;
+                        }
+                    }
+                }
+            }
+        }
+        if !url_matches {
+            return None;
         }
         Some(legacy)
     } else {
@@ -1725,7 +1744,12 @@ izel_http = { git = "https://github.com/VoxDroid/izel-http.git", tag = "v0.2.0" 
         let cache = base.join("cache");
         let git_checkout = cache.join("git").join("depg-rev-deadbeef");
         fs::create_dir_all(&proj).unwrap();
-        fs::create_dir_all(&git_checkout).unwrap();
+        fs::create_dir_all(git_checkout.join(".git")).unwrap();
+        fs::write(
+            git_checkout.join(".git").join("config"),
+            "[remote \"origin\"]\n\turl = https://example.com/depg.git\n",
+        )
+        .unwrap();
         fs::write(
             proj.join("Izel.toml"),
             "[package]\nname = \"app\"\nversion = \"0.1.0\"\n[dependencies]\ndepg = { git = \"https://example.com/depg.git\", rev = \"deadbeef\" }\n",
@@ -2244,5 +2268,58 @@ version = "1.0.0"
         );
         assert!(miss.is_none(), "mismatched legacy URL must be rejected");
         let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn test_v0920_legacy_git_cache_fails_closed_and_scopes_origin() {
+        let base = std::env::temp_dir().join(format!(
+            "izel_v0920_git_cfg_{}",
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        let legacy = base.join("git").join("dep-rev-abc123");
+        fs::create_dir_all(&legacy).unwrap();
+        // Missing .git/config must fail closed
+        assert!(super::resolve_cached_git_dir(
+            Some(&base),
+            "dep",
+            "git+https://example.com/dep.git#rev=abc123",
+            "rev=abc123"
+        )
+        .is_none());
+
+        // URL in a different remote section must NOT match [remote "origin"]
+        fs::create_dir_all(legacy.join(".git")).unwrap();
+        fs::write(
+            legacy.join(".git").join("config"),
+            "[remote \"upstream\"]\n\turl = https://example.com/dep.git\n[remote \"origin\"]\n\turl = https://evil.example/dep.git\n",
+        )
+        .unwrap();
+        assert!(super::resolve_cached_git_dir(
+            Some(&base),
+            "dep",
+            "git+https://example.com/dep.git#rev=abc123",
+            "rev=abc123"
+        )
+        .is_none());
+
+        // Compact url=... under [remote "origin"] must match
+        fs::write(
+            legacy.join(".git").join("config"),
+            "[unclosed\n[remote \"origin\"]\n\tfetch = +refs/heads/*:refs/remotes/origin/*\n\turl_extra = ignored\n\turl=https://example.com/dep.git\n",
+        )
+        .unwrap();
+        assert_eq!(
+            super::resolve_cached_git_dir(
+                Some(&base),
+                "dep",
+                "git+https://example.com/dep.git#rev=abc123",
+                "rev=abc123"
+            ),
+            Some(legacy)
+        );
+        let _ = fs::remove_dir_all(&base);
     }
 }

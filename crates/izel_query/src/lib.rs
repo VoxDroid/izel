@@ -158,7 +158,6 @@ impl Database {
             self.stats.invalidations += 1;
             self.invalidate_dependents(key);
         }
-        self.record_parent_dependency(key);
         self.active_stack.push(key.to_string());
         let unwind_result =
             std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| compute(self)));
@@ -180,6 +179,7 @@ impl Database {
                 return Err(err);
             }
         };
+        self.record_parent_dependency(key);
         let arc = Arc::new(value);
         self.revision += 1;
         self.storage.insert(key.to_string(), arc.clone());
@@ -584,5 +584,20 @@ mod v0291_tests {
         let deps = db.dependencies_of("parent");
         assert!(deps.contains(&"leaf1".to_string()));
         assert!(deps.contains(&"k".to_string()));
+    }
+
+    #[test]
+    fn test_v0920_failed_child_query_leaves_no_dangling_parent_edge() {
+        let mut db = Database::new();
+        let _ = db.execute::<i32, _>("parent_q", |db| {
+            let _: Result<Arc<i32>, QueryError> = db.execute("failing_child", |_| {
+                Err(QueryError::Cycle(vec!["x".into()]))
+            });
+            Ok(7)
+        });
+        // Invalidating failing_child must not invalidate parent_q since failing_child never succeeded
+        let before = db.stats().invalidations;
+        db.invalidate("failing_child");
+        assert_eq!(db.stats().invalidations, before);
     }
 }

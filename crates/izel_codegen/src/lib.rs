@@ -1597,6 +1597,24 @@ impl<'ctx, 'a> MirCodegen<'ctx, 'a> {
                                 .expect("LLVM IR builder")
                                 .into();
                         }
+                    } else if let (
+                        BasicValueEnum::IntValue(iv),
+                        inkwell::types::BasicTypeEnum::PointerType(pt),
+                    ) = (loaded, phi_ty)
+                    {
+                        loaded = temp_builder
+                            .build_int_to_ptr(iv, pt, "phi_inttoptr")
+                            .expect("LLVM IR builder")
+                            .into();
+                    } else if let (
+                        BasicValueEnum::PointerValue(pv),
+                        inkwell::types::BasicTypeEnum::IntType(it),
+                    ) = (loaded, phi_ty)
+                    {
+                        loaded = temp_builder
+                            .build_ptr_to_int(pv, it, "phi_ptrtoint")
+                            .expect("LLVM IR builder")
+                            .into();
                     }
                     incoming_values.push((loaded, pred_bb));
                 }
@@ -1766,7 +1784,11 @@ impl<'ctx, 'a> MirCodegen<'ctx, 'a> {
                         .build_int_to_ptr(iv, pt, "assign_inttoptr")
                         .expect("LLVM IR builder")
                         .into();
-                } else if let inkwell::types::BasicTypeEnum::StructType(st) = dest_ty {
+                } else if let (
+                    inkwell::types::BasicTypeEnum::StructType(st),
+                    izel_typeck::type_system::Type::Optional(inner_ty),
+                ) = (dest_ty, &body.locals[local.0].ty)
+                {
                     if !matches!(val, BasicValueEnum::StructValue(_)) {
                         if matches!(rvalue, Rvalue::Use(Operand::Constant(Constant::Nil))) {
                             val = st.const_zero().into();
@@ -1779,12 +1801,30 @@ impl<'ctx, 'a> MirCodegen<'ctx, 'a> {
                             {
                                 let sb = iv.get_type().get_bit_width();
                                 let db = ft.get_bit_width();
+                                let is_unsigned_payload = sb == 1
+                                    || matches!(
+                                        inner_ty.as_ref(),
+                                        izel_typeck::type_system::Type::Prim(
+                                            izel_typeck::type_system::PrimType::Bool
+                                                | izel_typeck::type_system::PrimType::U8
+                                                | izel_typeck::type_system::PrimType::U16
+                                                | izel_typeck::type_system::PrimType::U32
+                                                | izel_typeck::type_system::PrimType::U64
+                                                | izel_typeck::type_system::PrimType::U128
+                                        )
+                                    );
                                 if sb < db {
-                                    payload = self
-                                        .builder
-                                        .build_int_s_extend(iv, ft, "opt_sext")
-                                        .expect("LLVM IR builder")
-                                        .into();
+                                    payload = if is_unsigned_payload {
+                                        self.builder
+                                            .build_int_z_extend(iv, ft, "opt_zext")
+                                            .expect("LLVM IR builder")
+                                            .into()
+                                    } else {
+                                        self.builder
+                                            .build_int_s_extend(iv, ft, "opt_sext")
+                                            .expect("LLVM IR builder")
+                                            .into()
+                                    };
                                 } else if sb > db {
                                     payload = self
                                         .builder
@@ -1793,21 +1833,23 @@ impl<'ctx, 'a> MirCodegen<'ctx, 'a> {
                                         .into();
                                 }
                             }
-                            let tagged = self
-                                .builder
-                                .build_insert_value(
-                                    st.const_zero(),
-                                    self.context.bool_type().const_int(1, false),
-                                    0,
-                                    "opt_some_tag",
-                                )
-                                .expect("LLVM IR builder");
-                            val = self
-                                .builder
-                                .build_insert_value(tagged, payload, 1, "opt_some_val")
-                                .expect("LLVM IR builder")
-                                .into_struct_value()
-                                .into();
+                            if st.get_field_type_at_index(1) == Some(payload.get_type()) {
+                                let tagged = self
+                                    .builder
+                                    .build_insert_value(
+                                        st.const_zero(),
+                                        self.context.bool_type().const_int(1, false),
+                                        0,
+                                        "opt_some_tag",
+                                    )
+                                    .expect("LLVM IR builder");
+                                val = self
+                                    .builder
+                                    .build_insert_value(tagged, payload, 1, "opt_some_val")
+                                    .expect("LLVM IR builder")
+                                    .into_struct_value()
+                                    .into();
+                            }
                         }
                     }
                 }
@@ -2469,6 +2511,7 @@ impl<'ctx, 'a> MirCodegen<'ctx, 'a> {
                         Operand::Copy(loc) | Operand::Move(loc) => {
                             let decl = &body.locals[loc.0];
                             if matches!(decl.ty, izel_typeck::type_system::Type::Optional(_)) {
+                                // Invariant: llvm_type_static always lowers Type::Optional(_) to a tagged StructType.
                                 let opt_val = self.gen_operand(other, body).into_struct_value();
                                 let is_some = self
                                     .builder
@@ -15408,8 +15451,8 @@ mod tests {
     #[test]
     fn wave9_codegen_remaining_branches() {
         use izel_mir::{
-            BasicBlock, BinOp, Constant, ControlFlow, Instruction, Local, LocalData, MirBody,
-            Operand, Rvalue, Terminator,
+            BasicBlock, Constant, ControlFlow, Instruction, Local, LocalData, MirBody, Operand,
+            Rvalue, Terminator,
         };
         use izel_typeck::type_system::{PrimType, Type};
 
@@ -17350,5 +17393,104 @@ mod tests {
         );
         let mut pmir = MirCodegen::new(&context, &cg.module, &cg.builder);
         pmir.gen_mir_body(pnil_fn, &ptr_body).unwrap();
+    }
+
+    #[test]
+    fn test_v0920_optional_unsigned_zext_phi_ptr_int_and_guards() {
+        use izel_mir::{
+            BasicBlock, Constant, ControlFlow, Instruction, Local, LocalData, MirBody, Operand,
+            Rvalue, Terminator,
+        };
+        use izel_typeck::type_system::{Lifetime, PrimType, Type};
+
+        let ctx = Context::create();
+        let cg = Codegen::new(&ctx, "v0920_opt_phi", "");
+        let mut mcg = MirCodegen::new(&ctx, &cg.module, &cg.builder);
+
+        let mut body = MirBody::new();
+        body.locals = vec![
+            LocalData {
+                name: "ret".into(),
+                ty: Type::Prim(PrimType::I64),
+            }, // 0
+            LocalData {
+                name: "u8v".into(),
+                ty: Type::Prim(PrimType::U8),
+            }, // 1
+            LocalData {
+                name: "opt_u32".into(),
+                ty: Type::Optional(Box::new(Type::Prim(PrimType::U32))),
+            }, // 2
+            LocalData {
+                name: "opt_i64".into(),
+                ty: Type::Optional(Box::new(Type::Prim(PrimType::I64))),
+            }, // 3
+            LocalData {
+                name: "b".into(),
+                ty: Type::Prim(PrimType::Bool),
+            }, // 4
+            LocalData {
+                name: "f".into(),
+                ty: Type::Prim(PrimType::F64),
+            }, // 5
+            LocalData {
+                name: "ptr_phi".into(),
+                ty: Type::Pointer(Box::new(Type::Prim(PrimType::I8)), false, Lifetime::Static),
+            }, // 6
+            LocalData {
+                name: "int_phi".into(),
+                ty: Type::Prim(PrimType::I64),
+            }, // 7
+            LocalData {
+                name: "p_src".into(),
+                ty: Type::Pointer(Box::new(Type::Prim(PrimType::I8)), false, Lifetime::Static),
+            }, // 8
+            LocalData {
+                name: "i_src".into(),
+                ty: Type::Prim(PrimType::I64),
+            }, // 9
+        ];
+
+        let bb0 = body.entry;
+        let bb1 = body.blocks.add_node(BasicBlock {
+            instructions: vec![
+                Instruction::Phi(Local(6), vec![(bb0, Local(9))]),
+                Instruction::Phi(Local(7), vec![(bb0, Local(8))]),
+                Instruction::Assign(Local(0), Rvalue::Use(Operand::Constant(Constant::Int(0)))),
+            ],
+            terminator: Some(Terminator::Return(Some(Operand::Copy(Local(0))))),
+        });
+        body.blocks.add_edge(bb0, bb1, ControlFlow::Unconditional);
+
+        body.blocks[bb0].instructions = vec![
+            Instruction::Assign(Local(1), Rvalue::Use(Operand::Constant(Constant::Int(200)))),
+            Instruction::Assign(Local(2), Rvalue::Use(Operand::Copy(Local(1)))),
+            Instruction::Assign(
+                Local(4),
+                Rvalue::Use(Operand::Constant(Constant::Bool(true))),
+            ),
+            Instruction::Assign(Local(3), Rvalue::Use(Operand::Copy(Local(4)))),
+            Instruction::Assign(
+                Local(5),
+                Rvalue::Use(Operand::Constant(Constant::Float(1.5))),
+            ),
+            Instruction::Assign(Local(3), Rvalue::Use(Operand::Copy(Local(5)))),
+            Instruction::Assign(Local(9), Rvalue::Use(Operand::Constant(Constant::Int(0)))),
+        ];
+        body.blocks[bb0].terminator = Some(Terminator::Goto(bb1));
+
+        let fn_ty = ctx.i64_type().fn_type(&[], false);
+        let f = cg.module.add_function("v0920_opt_fn", fn_ty, None);
+        mcg.gen_mir_body(f, &body).unwrap();
+        let ir = cg.module.print_to_string().to_string();
+        assert!(ir.contains("opt_zext"), "expected opt_zext in IR:\n{ir}");
+        assert!(
+            ir.contains("phi_inttoptr"),
+            "expected phi_inttoptr in IR:\n{ir}"
+        );
+        assert!(
+            ir.contains("phi_ptrtoint"),
+            "expected phi_ptrtoint in IR:\n{ir}"
+        );
     }
 }

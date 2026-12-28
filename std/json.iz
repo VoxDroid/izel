@@ -65,10 +65,28 @@ forge json_parse_string_end(s: str, pos: int) -> int {
                         give -1
                     }
                     let cp = h0 * 4096 + h1 * 256 + h2 * 16 + h3
-                    given cp >= 55296 && cp <= 57343 {
+                    given cp >= 56320 && cp <= 57343 {
                         give -1
                     }
-                    i += 5
+                    given cp >= 55296 && cp <= 56319 {
+                        given i + 10 >= n || json_byte_at(s, i + 5) != 92 || json_byte_at(s, i + 6) != 117 {
+                            give -1
+                        }
+                        let l0 = json_hex_val(json_byte_at(s, i + 7))
+                        let l1 = json_hex_val(json_byte_at(s, i + 8))
+                        let l2 = json_hex_val(json_byte_at(s, i + 9))
+                        let l3 = json_hex_val(json_byte_at(s, i + 10))
+                        given l0 < 0 || l1 < 0 || l2 < 0 || l3 < 0 {
+                            give -1
+                        }
+                        let cp2 = l0 * 4096 + l1 * 256 + l2 * 16 + l3
+                        given cp2 < 56320 || cp2 > 57343 {
+                            give -1
+                        }
+                        i += 11
+                    } else {
+                        i += 5
+                    }
                 } else {
                     give -1
                 }

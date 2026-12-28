@@ -232,3 +232,67 @@ fn incremental_binary_cache_restores_executable_and_invalidates_on_imported_modu
 
     let _ = fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn test_v0920_incremental_quiet_logs_and_izel_cc_fingerprint() {
+    let dir = std::env::temp_dir().join(format!(
+        "izel_v0920_inc_quiet_{}",
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos()
+    ));
+    std::fs::create_dir_all(&dir).unwrap();
+    let src = dir.join("main.iz");
+    let cache = dir.join("cache");
+    std::fs::write(&src, "forge main() -> i32 { give 7 }\n").unwrap();
+
+    for _ in 0..2 {
+        let out = std::process::Command::new(env!("CARGO_BIN_EXE_izelc"))
+            .env("IZEL_CC", "cc")
+            .arg(&src)
+            .arg("--emit")
+            .arg("ir")
+            .arg("--incremental")
+            .arg("--cache-dir")
+            .arg(&cache)
+            .arg("--error-format")
+            .arg("json")
+            .output()
+            .unwrap();
+        assert!(
+            out.status.success(),
+            "izelc failed: {}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+        let stdout = String::from_utf8_lossy(&out.stdout);
+        assert!(!stdout.contains("Incremental cache"));
+    }
+
+    let obj = dir.join("main.o");
+    for _ in 0..2 {
+        let out = std::process::Command::new(env!("CARGO_BIN_EXE_izelc"))
+            .env("IZEL_CC", "cc")
+            .arg(&src)
+            .arg("--emit")
+            .arg("obj")
+            .arg("-o")
+            .arg(&obj)
+            .arg("--incremental")
+            .arg("--cache-dir")
+            .arg(&cache)
+            .arg("--error-format")
+            .arg("json")
+            .output()
+            .unwrap();
+        assert!(
+            out.status.success(),
+            "izelc obj failed: {}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+        let stdout = String::from_utf8_lossy(&out.stdout);
+        assert!(!stdout.contains("Incremental cache"));
+        assert!(obj.exists());
+    }
+    let _ = std::fs::remove_dir_all(&dir);
+}

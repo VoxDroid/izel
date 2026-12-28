@@ -501,46 +501,87 @@ impl Evaluator {
     }
 
     fn assign_target(&mut self, target: &Expr, val: Value) -> Result<(), String> {
-        match target {
-            Expr::Ident(name, _) => self.assign_var(name, val),
-            Expr::Member(obj, field, _) => {
-                let mut current = match self.eval_expr(obj)? {
-                    ControlFlow::Value(v) => v,
-                    _ => return Err("unsupported member assignment target".to_string()),
-                };
-                if let Value::Struct { fields, .. } = &mut current {
+        enum AssignStep<'a> {
+            Field(&'a str),
+            Index(&'a Expr),
+        }
+        if let Expr::Ident(name, _) = target {
+            return self.assign_var(name, val);
+        }
+        let mut steps = Vec::new();
+        let mut cur = target;
+        let root_name = loop {
+            match cur {
+                Expr::Ident(name, _) => break name.as_str(),
+                Expr::Member(obj, field, _) => {
+                    steps.push(AssignStep::Field(field.as_str()));
+                    cur = obj;
+                }
+                Expr::Index(base, idx_expr) => {
+                    steps.push(AssignStep::Index(idx_expr));
+                    cur = base;
+                }
+                _ => return Err("unsupported assignment target".to_string()),
+            }
+        };
+        steps.reverse();
+        enum ResolvedStep<'a> {
+            Field(&'a str),
+            Index(i128),
+        }
+        let mut resolved = Vec::with_capacity(steps.len());
+        for step in steps {
+            match step {
+                AssignStep::Field(f) => resolved.push(ResolvedStep::Field(f)),
+                AssignStep::Index(idx_expr) => {
+                    let raw_idx = match self.eval_expr(idx_expr)? {
+                        ControlFlow::Value(v) => v.as_int()?,
+                        _ => return Err("invalid index expression".to_string()),
+                    };
+                    resolved.push(ResolvedStep::Index(raw_idx));
+                }
+            }
+        }
+        let mut root_val = self
+            .lookup_var(root_name)
+            .ok_or_else(|| format!("cannot assign to undefined variable `{root_name}`"))?;
+        let mut cursor = &mut root_val;
+        let last_idx = resolved.len() - 1;
+        for (i, step) in resolved.into_iter().enumerate() {
+            match step {
+                ResolvedStep::Field(field) => {
+                    let Value::Struct { fields, .. } = cursor else {
+                        return Err("unsupported member assignment target".to_string());
+                    };
                     if !fields.contains_key(field) {
                         return Err(format!("unknown struct field `{field}`"));
                     }
-                    fields.insert(field.clone(), val);
-                    return self.assign_target(obj, current);
+                    if i == last_idx {
+                        fields.insert(field.to_string(), val);
+                        break;
+                    }
+                    cursor = fields.get_mut(field).expect("field checked above");
                 }
-                Err("unsupported member assignment target".to_string())
-            }
-            Expr::Index(base, idx_expr) => {
-                let raw_idx = match self.eval_expr(idx_expr)? {
-                    ControlFlow::Value(v) => v.as_int()?,
-                    _ => return Err("invalid index expression".to_string()),
-                };
-                let mut current = match self.eval_expr(base)? {
-                    ControlFlow::Value(v) => v,
-                    _ => return Err("unsupported index assignment target".to_string()),
-                };
-                if let Value::Vec(items) = &mut current {
-                    let idx = usize::try_from(raw_idx).ok().filter(|&i| i < items.len());
+                ResolvedStep::Index(raw_idx) => {
+                    let Value::Vec(items) = cursor else {
+                        return Err("unsupported index assignment target".to_string());
+                    };
+                    let idx = usize::try_from(raw_idx).ok().filter(|&k| k < items.len());
                     let Some(idx) = idx else {
                         return Err(format!(
                             "index {raw_idx} out of bounds for Vec of length {}",
                             items.len()
                         ));
                     };
-                    items[idx] = val;
-                    return self.assign_target(base, current);
+                    if i == last_idx {
+                        items[idx] = val;
+                        break;
+                    }
+                    cursor = &mut items[idx];
                 }
-                Err("unsupported index assignment target".to_string())
             }
-            _ => Err("unsupported assignment target".to_string()),
         }
+        self.assign_var(root_name, root_val)
     }
 
     fn eval_expr(&mut self, expr: &Expr) -> Result<ControlFlow, String> {
@@ -769,9 +810,7 @@ impl Evaluator {
                     Ok(ControlFlow::Value(Value::Str(joined)))
                 }
             }
-            Expr::Cascade { expr, .. }
-            | Expr::Tide(expr)
-            | Expr::Raw(expr) => self.eval_expr(expr),
+            Expr::Cascade { expr, .. } | Expr::Tide(expr) | Expr::Raw(expr) => self.eval_expr(expr),
             Expr::Cast(expr, ty) => {
                 let cf = self.eval_expr(expr)?;
                 match cf {
@@ -1081,14 +1120,23 @@ impl Evaluator {
 
         if let Expr::Call(callee, args) = rhs {
             if let Expr::Member(receiver_expr, method_name, _) = callee.as_ref() {
-                let lv = match self.eval_expr(lhs)? {
+                let resolved_method = self.resolve_method_for_receiver(receiver_expr, method_name);
+                let p0_i64 = resolved_method
+                    .as_ref()
+                    .and_then(|f| f.params.get(1))
+                    .is_some_and(|p| Self::param_is_i64_type(&p.ty));
+                let lv = match self.eval_expr_with_param_width(lhs, p0_i64)? {
                     ControlFlow::Value(v) => v,
                     cf => return Ok(cf),
                 };
                 let mut eval_args = Vec::with_capacity(args.len() + 1);
                 eval_args.push(lv);
-                for arg in args {
-                    match self.eval_expr(&arg.value)? {
+                for (idx, arg) in args.iter().enumerate() {
+                    let pi_i64 = resolved_method
+                        .as_ref()
+                        .and_then(|f| f.params.get(idx + 2))
+                        .is_some_and(|p| Self::param_is_i64_type(&p.ty));
+                    match self.eval_expr_with_param_width(&arg.value, pi_i64)? {
                         ControlFlow::Value(v) => eval_args.push(v),
                         cf => return Ok(cf),
                     }
@@ -1138,14 +1186,32 @@ impl Evaluator {
         self.invoke_named_call(&callee_name, vals)
     }
 
+    fn resolve_method_for_receiver(
+        &self,
+        receiver_expr: &Expr,
+        method_name: &str,
+    ) -> Option<ast::Forge> {
+        if let Expr::Ident(var_name, _) = receiver_expr {
+            if let Some(Value::Struct { name, .. }) = self.lookup_var(var_name) {
+                if let Some(f) = self.functions.get(&format!("{name}::{method_name}")) {
+                    return Some(f.clone());
+                }
+            }
+        }
+        let suffix = format!("::{method_name}");
+        let mut matches = self.functions.iter().filter(|(k, _)| k.ends_with(&suffix));
+        let first = matches.next().map(|(_, f)| f.clone());
+        if matches.next().is_some() {
+            None
+        } else {
+            first
+        }
+    }
+
     fn eval_call(&mut self, callee: &Expr, args: &[ast::Arg]) -> Result<ControlFlow, String> {
         // Method call syntax: receiver.method(args...)
         if let Expr::Member(receiver_expr, method_name, _) = callee {
-            let resolved_method = self
-                .functions
-                .iter()
-                .find(|(k, _)| k.ends_with(&format!("::{method_name}")))
-                .map(|(_, f)| f.clone());
+            let resolved_method = self.resolve_method_for_receiver(receiver_expr, method_name);
             let mut eval_args = Vec::with_capacity(args.len());
             for (idx, arg) in args.iter().enumerate() {
                 let param_is_i64 = resolved_method
@@ -2867,12 +2933,12 @@ forge main() -> int {
     println_int(proc_signal_num(137))
     println(proc_run_ok("true"))
     println_int(proc_run("false"))
-    println(check_oob_64(4294967296))
-    println(check_oob_64(4294967297))
+    println(check_oob(999))
+    println(check_oob(-1))
     give 0
 }
 
-forge check_oob_64(idx: i64) -> str {
+forge check_oob(idx: int) -> str {
     give args_raw_get(idx)
 }
 "##;
@@ -2981,7 +3047,7 @@ forge main() -> int {
 
 #[cfg(test)]
 mod v0630_tests {
-    use super::{Evaluator, run_playground};
+    use super::{run_playground, Evaluator};
     use izel_parser::ast::{Expr, Literal, Type};
 
     #[test]
@@ -3077,10 +3143,7 @@ fn test_v0850_wasm_bytestr_preserves_raw_bytes() {
     let raw = vec![0x80, 0xff, b'A', b'\\', b'"', b'\n', b'\r', b'\t'];
     let val = eval_literal(&Literal::ByteStr(raw.clone()));
     assert_eq!(val, Value::Bytes(raw));
-    assert_eq!(
-        val.display_text(),
-        "b\"\\x80\\xffA\\\\\\\"\\n\\r\\t\""
-    );
+    assert_eq!(val.display_text(), "b\"\\x80\\xffA\\\\\\\"\\n\\r\\t\"");
 }
 
 #[cfg(test)]
@@ -3200,7 +3263,10 @@ forge main() -> i32 {
 }
 "#;
     let out = run_playground(src);
-    assert!(out.contains("13"), "expected pipeline output 13, got: {out}");
+    assert!(
+        out.contains("13"),
+        "expected pipeline output 13, got: {out}"
+    );
 
     let div_zero = r#"
 forge main() -> i32 {
@@ -3211,10 +3277,11 @@ forge main() -> i32 {
 "#;
     let err_out = run_playground(div_zero);
     assert!(
-        err_out.contains("division by zero") || err_out.contains("non-finite") || err_out.contains("error"),
+        err_out.contains("division by zero")
+            || err_out.contains("non-finite")
+            || err_out.contains("error"),
         "expected float division by zero guard, got: {err_out}"
     );
-
 }
 
 #[test]
@@ -3254,7 +3321,10 @@ forge main() -> i32 {
 }
 "#;
     let out = run_playground(src_pipe_i64);
-    assert!(out.contains("1000000000001"), "expected 1000000000001, got: {out}");
+    assert!(
+        out.contains("1000000000001"),
+        "expected 1000000000001, got: {out}"
+    );
 }
 
 #[test]
@@ -3270,7 +3340,10 @@ forge main() -> i32 {
 }
 "#;
     let out = run_playground(src_nested);
-    assert!(out.contains("42"), "expected nested struct assign 42, got: {out}");
+    assert!(
+        out.contains("42"),
+        "expected nested struct assign 42, got: {out}"
+    );
 
     let src_unknown = r#"
 shape Boxed { val: i32 }
@@ -3281,7 +3354,10 @@ forge main() -> i32 {
 }
 "#;
     let out_unk = run_playground(src_unknown);
-    assert!(out_unk.contains("unknown struct field"), "expected unknown struct field error, got: {out_unk}");
+    assert!(
+        out_unk.contains("unknown struct field"),
+        "expected unknown struct field error, got: {out_unk}"
+    );
 
     let src_pipe_lhs = r#"
 forge id_i64(a: i64) -> i64 {
@@ -3294,5 +3370,76 @@ forge main() -> i32 {
 }
 "#;
     let out_pipe = run_playground(src_pipe_lhs);
-    assert!(out_pipe.contains("1000000000001"), "expected 1000000000001, got: {out_pipe}");
+    assert!(
+        out_pipe.contains("1000000000001"),
+        "expected 1000000000001, got: {out_pipe}"
+    );
+}
+
+#[test]
+fn test_v0920_wasm_single_eval_assign_and_receiver_method_width() {
+    let src_assign = r#"
+forge next_idx() -> int {
+    println("tick")
+    give 0
+}
+forge main() -> int {
+    let ~row = Vec::new()
+    row.push(10)
+    let ~grid = Vec::new()
+    grid.push(row)
+    grid[next_idx()][0] = 99
+    println_int(grid[0][0])
+    give 0
+}
+"#;
+    let mut lexer = izel_lexer::Lexer::new(src_assign, izel_span::SourceId(0));
+    let mut tokens = Vec::new();
+    loop {
+        let tok = lexer.next_token();
+        let is_eof = tok.kind == izel_lexer::TokenKind::Eof;
+        tokens.push(tok);
+        if is_eof {
+            break;
+        }
+    }
+    let mut parser = izel_parser::Parser::new(tokens, src_assign.to_string());
+    let cst = parser.parse_source_file();
+    let lowerer = izel_ast_lower::Lowerer::new(src_assign);
+    let ast = lowerer.lower_module(&cst);
+    let mut interp = Evaluator::new(&ast);
+    let code = interp.run_main().expect("single-eval nested Vec assign");
+    assert_eq!(code, 0);
+    assert_eq!(
+        interp.stdout, "tick\n99\n",
+        "next_idx must be evaluated only once"
+    );
+
+    let src_methods = r#"
+shape Small { x: i32 }
+shape Big { x: i64 }
+impl Small {
+    forge add(self, v: i32) -> i32 {
+        give self.x + v
+    }
+}
+impl Big {
+    forge add(self, v: i64) -> i64 {
+        give self.x + v
+    }
+}
+forge main() -> int {
+    let b = Big { x: 1000000000000 }
+    let r1 = b.add(500000000000)
+    let r2 = 500000000000 |> b.add()
+    println_int((r1 - 1499999999990) as int)
+    println_int((r2 - 1499999999990) as int)
+    give 0
+}
+"#;
+    let out_m = run_playground(src_methods);
+    assert!(
+        out_m.contains("\"stdout\":\"10\\n10\\n\""),
+        "expected receiver-aware i64 method & pipeline width, got: {out_m}"
+    );
 }
