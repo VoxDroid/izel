@@ -1,5 +1,5 @@
-// Izel Self-Hosted Compiler Driver (Stage-2, written in pure Izel)
-// Usage: izelc_stage2 [input.iz] [output.ll]
+// Izel Self-Hosted Compiler Driver (Stage-2/Stage-3 fixed-point bootstrap, written in pure Izel)
+// Usage: izelc_stage2|izelc_stage3 [input.iz] [output.ll]
 // Compiles multi-function Izel source files (forge declarations, recursive calls,
 // parenthesized expressions, let, assignments, arithmetic/comparisons, while loops,
 // given conditionals, println_int, give) into standalone SSA LLVM IR.

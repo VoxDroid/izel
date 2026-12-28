@@ -222,3 +222,96 @@ forge test_fail_guard() -> i32 {
         stderr
     );
 }
+
+#[test]
+fn test_v0940_quiet_logs_deps_test_and_mir_cache_stdout() {
+    let dir = std::env::temp_dir().join(format!("izel_v0940_quiet_{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let bin = env!("CARGO_BIN_EXE_izelc");
+
+    // 1. deps with --error-format json suppresses manifest banner
+    let manifest = dir.join("Izel.toml");
+    std::fs::write(
+        &manifest,
+        "[package]\nname = \"demo\"\nversion = \"0.1.0\"\n",
+    )
+    .unwrap();
+    let deps_out = std::process::Command::new(bin)
+        .args(["--error-format", "json", "deps", manifest.to_str().unwrap()])
+        .output()
+        .unwrap();
+    assert!(deps_out.status.success(), "{:?}", deps_out);
+    assert!(
+        !String::from_utf8_lossy(&deps_out.stdout).contains("Loaded manifest"),
+        "deps banner should be suppressed in json mode"
+    );
+
+    // 2. --emit mir --incremental to stdout twice (2nd hit exercises MIR cache-hit stdout banner)
+    let src = dir.join("mir_cache.iz");
+    std::fs::write(&src, "forge main() -> i32 { give 42; }\n").unwrap();
+    let cache_dir = dir.join("cache");
+    for _ in 0..2 {
+        let out = std::process::Command::new(bin)
+            .args([
+                src.to_str().unwrap(),
+                "--emit",
+                "mir",
+                "--incremental",
+                "--cache-dir",
+                cache_dir.to_str().unwrap(),
+            ])
+            .output()
+            .unwrap();
+        assert!(out.status.success(), "{:?}", out);
+    }
+    // Also exercise quiet_logs=true on incremental cache hit stdout
+    let out_q = std::process::Command::new(bin)
+        .args([
+            src.to_str().unwrap(),
+            "--emit",
+            "mir",
+            "--incremental",
+            "--cache-dir",
+            cache_dir.to_str().unwrap(),
+            "--error-format",
+            "json",
+        ])
+        .output()
+        .unwrap();
+    assert!(out_q.status.success(), "{:?}", out_q);
+    assert!(
+        !String::from_utf8_lossy(&out_q.stdout).contains("Incremental cache hit"),
+        "cache hit log should be suppressed in json mode"
+    );
+
+    // 3. --test with --error-format json: 0 tests, 1 passing test, 1 failing test
+    let t_zero = dir.join("t_zero.iz");
+    std::fs::write(&t_zero, "forge helper() -> i32 { give 1; }\n").unwrap();
+    let r0 = std::process::Command::new(bin)
+        .args([t_zero.to_str().unwrap(), "--test", "--error-format", "json"])
+        .output()
+        .unwrap();
+    assert!(r0.status.success(), "{:?}", r0);
+    assert!(!String::from_utf8_lossy(&r0.stdout).contains("running 0 test(s)"));
+
+    let t_pass = dir.join("t_pass.iz");
+    std::fs::write(&t_pass, "@test\nforge ok_case() -> i32 { give 0; }\n").unwrap();
+    let r1 = std::process::Command::new(bin)
+        .args([t_pass.to_str().unwrap(), "--test", "--error-format", "json"])
+        .output()
+        .unwrap();
+    assert!(r1.status.success(), "{:?}", r1);
+    assert!(!String::from_utf8_lossy(&r1.stdout).contains("test ok_case ... ok"));
+
+    let t_fail = dir.join("t_fail.iz");
+    std::fs::write(&t_fail, "@test\nforge bad_case() -> i32 { give 1; }\n").unwrap();
+    let r2 = std::process::Command::new(bin)
+        .args([t_fail.to_str().unwrap(), "--test", "--error-format", "json"])
+        .output()
+        .unwrap();
+    assert!(!r2.status.success());
+    assert!(!String::from_utf8_lossy(&r2.stdout).contains("FAILED"));
+
+    let _ = std::fs::remove_dir_all(&dir);
+}

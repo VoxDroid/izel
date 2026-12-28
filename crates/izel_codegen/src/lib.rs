@@ -1793,7 +1793,7 @@ impl<'ctx, 'a> MirCodegen<'ctx, 'a> {
                         .into();
                 } else if let (
                     inkwell::types::BasicTypeEnum::StructType(st),
-                    izel_typeck::type_system::Type::Optional(inner_ty),
+                    izel_typeck::type_system::Type::Optional(_),
                 ) = (dest_ty, &body.locals[local.0].ty)
                 {
                     if !matches!(val, BasicValueEnum::StructValue(_)) {
@@ -1808,18 +1808,8 @@ impl<'ctx, 'a> MirCodegen<'ctx, 'a> {
                             {
                                 let sb = iv.get_type().get_bit_width();
                                 let db = ft.get_bit_width();
-                                let is_unsigned_payload = sb == 1
-                                    || matches!(
-                                        inner_ty.as_ref(),
-                                        izel_typeck::type_system::Type::Prim(
-                                            izel_typeck::type_system::PrimType::Bool
-                                                | izel_typeck::type_system::PrimType::U8
-                                                | izel_typeck::type_system::PrimType::U16
-                                                | izel_typeck::type_system::PrimType::U32
-                                                | izel_typeck::type_system::PrimType::U64
-                                                | izel_typeck::type_system::PrimType::U128
-                                        )
-                                    );
+                                let is_unsigned_payload =
+                                    sb == 1 || Self::is_unsigned_rvalue(rvalue, body);
                                 if sb < db {
                                     payload = if is_unsigned_payload {
                                         self.builder
@@ -2555,7 +2545,8 @@ impl<'ctx, 'a> MirCodegen<'ctx, 'a> {
                             }
                             match decl.ty {
                                 izel_typeck::type_system::Type::Prim(
-                                    izel_typeck::type_system::PrimType::Void,
+                                    izel_typeck::type_system::PrimType::Void
+                                    | izel_typeck::type_system::PrimType::None,
                                 ) => Some(true),
                                 izel_typeck::type_system::Type::Prim(_) => Some(false),
                                 _ => None,
@@ -4291,6 +4282,29 @@ impl<'ctx, 'a> Codegen<'ctx, 'a> {
                     .try_as_basic_value()
                     .basic()
                     .expect("izel_net_tcp_write did not return a value")
+                    .into_int_value();
+                self.builder
+                    .build_return(Some(&val))
+                    .expect("LLVM IR builder");
+            }
+            "net_tcp_write_bytes" => {
+                let handle = function.get_nth_param(0).unwrap().into_int_value();
+                let data = function.get_nth_param(1).unwrap().into_pointer_value();
+                let len = function.get_nth_param(2).unwrap().into_int_value();
+                let timeout_ms = function.get_nth_param(3).unwrap().into_int_value();
+                let rt = self.get_izel_net_tcp_write_bytes();
+                let call = self
+                    .builder
+                    .build_call(
+                        rt,
+                        &[handle.into(), data.into(), len.into(), timeout_ms.into()],
+                        "rt_net_tcp_write_bytes",
+                    )
+                    .expect("LLVM IR builder");
+                let val = call
+                    .try_as_basic_value()
+                    .basic()
+                    .expect("izel_net_tcp_write_bytes did not return a value")
                     .into_int_value();
                 self.builder
                     .build_return(Some(&val))
@@ -7168,6 +7182,23 @@ impl<'ctx, 'a> Codegen<'ctx, 'a> {
             .add_function("izel_net_tcp_write", fn_type, None)
     }
 
+    fn get_izel_net_tcp_write_bytes(&self) -> FunctionValue<'ctx> {
+        if let Some(f) = self.module.get_function("izel_net_tcp_write_bytes") {
+            return f;
+        }
+        let fn_type = self.context.i32_type().fn_type(
+            &[
+                self.context.i32_type().into(),
+                self.context.ptr_type(inkwell::AddressSpace::from(0)).into(),
+                self.context.i32_type().into(),
+                self.context.i32_type().into(),
+            ],
+            false,
+        );
+        self.module
+            .add_function("izel_net_tcp_write_bytes", fn_type, None)
+    }
+
     fn get_izel_net_tcp_read(&self) -> FunctionValue<'ctx> {
         if let Some(f) = self.module.get_function("izel_net_tcp_read") {
             return f;
@@ -8110,6 +8141,9 @@ impl<'ctx, 'a> Codegen<'ctx, 'a> {
         }
         if let Some(f) = self.module.get_function("izel_net_tcp_write") {
             execution_engine.add_global_mapping(&f, izel_net_tcp_write as *const () as usize);
+        }
+        if let Some(f) = self.module.get_function("izel_net_tcp_write_bytes") {
+            execution_engine.add_global_mapping(&f, izel_net_tcp_write_bytes as *const () as usize);
         }
         if let Some(f) = self.module.get_function("izel_net_tcp_read") {
             execution_engine.add_global_mapping(&f, izel_net_tcp_read as *const () as usize);
@@ -13053,6 +13087,15 @@ mod tests {
                 .unwrap();
         }
         {
+            let rt = cg.get_izel_net_tcp_write_bytes();
+            let fn_ty = rt.get_type();
+            let wrapper = cg
+                .module
+                .add_function("wrap_net_tcp_write_bytes", fn_ty, None);
+            cg.gen_intrinsic_body(wrapper, "net_tcp_write_bytes", &[])
+                .unwrap();
+        }
+        {
             let rt = cg.get_izel_net_tcp_read();
             let fn_ty = rt.get_type();
             let wrapper = cg.module.add_function("wrap_net_tcp_read", fn_ty, None);
@@ -14036,6 +14079,7 @@ mod tests {
                 "izel_net_udp_send_to_port",
                 "izel_net_tcp_connect",
                 "izel_net_tcp_write",
+                "izel_net_tcp_write_bytes",
                 "izel_net_tcp_read",
                 "izel_net_tcp_read_hex",
                 "izel_net_tcp_close",
@@ -17695,6 +17739,82 @@ mod tests {
                 .module
                 .add_function("adt_nil_fn", ctx.i64_type().fn_type(&[], false), None);
             let _ = mcg.gen_mir_body(f, &body);
+        }
+        // v0.94.0: Optional widening uses source signedness (i8 -> ?u64 uses sext, u8 -> ?i64 uses zext)
+        // and PrimType::None == nil folds to true.
+        {
+            let ctx = Context::create();
+            let cg = Codegen::new(&ctx, "v0940_opt_sign_and_none_nil", "");
+            let mut mcg = MirCodegen::new(&ctx, &cg.module, &cg.builder);
+            let mut body = MirBody::new();
+            let bb0 = body.entry;
+            body.locals.push(LocalData {
+                ty: Type::Prim(PrimType::I64),
+                name: String::new(),
+            });
+            body.locals.push(LocalData {
+                ty: Type::Prim(PrimType::I8),
+                name: "s8".to_string(),
+            });
+            body.locals.push(LocalData {
+                ty: Type::Optional(Box::new(Type::Prim(PrimType::U64))),
+                name: "opt_u64".to_string(),
+            });
+            body.locals.push(LocalData {
+                ty: Type::Prim(PrimType::U8),
+                name: "u8v".to_string(),
+            });
+            body.locals.push(LocalData {
+                ty: Type::Optional(Box::new(Type::Prim(PrimType::I64))),
+                name: "opt_i64".to_string(),
+            });
+            body.locals.push(LocalData {
+                ty: Type::Prim(PrimType::None),
+                name: "none_v".to_string(),
+            });
+            body.locals.push(LocalData {
+                ty: Type::Prim(PrimType::Bool),
+                name: "is_nil".to_string(),
+            });
+            body.blocks[bb0].instructions = vec![
+                Instruction::Assign(Local(1), Rvalue::Use(Operand::Constant(Constant::Int(-1)))),
+                Instruction::Assign(Local(2), Rvalue::Use(Operand::Copy(Local(1)))),
+                Instruction::Assign(Local(3), Rvalue::Use(Operand::Constant(Constant::Int(250)))),
+                Instruction::Assign(Local(4), Rvalue::Use(Operand::Copy(Local(3)))),
+                Instruction::Assign(
+                    Local(6),
+                    Rvalue::Binary(
+                        BinOp::Eq,
+                        Operand::Copy(Local(5)),
+                        Operand::Constant(Constant::Nil),
+                    ),
+                ),
+            ];
+            body.blocks[bb0].terminator = Some(Terminator::Return(Some(Operand::Constant(
+                Constant::Int(0),
+            ))));
+            let f = cg.module.add_function(
+                "opt_sign_none_nil",
+                ctx.i64_type().fn_type(&[], false),
+                None,
+            );
+            mcg.gen_mir_body(f, &body).expect("v0940 mir codegen");
+            let wb1 = cg.get_izel_net_tcp_write_bytes();
+            let wb2 = cg.get_izel_net_tcp_write_bytes();
+            assert_eq!(wb1, wb2);
+            let ir = cg.emit_llvm_ir();
+            assert!(
+                ir.contains("opt_sext"),
+                "expected opt_sext for i8 -> ?u64: {ir}"
+            );
+            assert!(
+                ir.contains("opt_zext"),
+                "expected opt_zext for u8 -> ?i64: {ir}"
+            );
+            assert!(
+                ir.contains("store i1 true"),
+                "expected PrimType::None == nil to fold true: {ir}"
+            );
         }
     }
 }

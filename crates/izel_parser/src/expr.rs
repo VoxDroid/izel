@@ -264,6 +264,29 @@ impl Parser {
                 }
                 SyntaxNode::new(NodeKind::ParenExpr, children)
             }
+            TokenKind::OpenBracket => {
+                children.push(SyntaxElement::Token(self.bump()));
+                let saved_depth = self.generic_arg_depth;
+                self.generic_arg_depth = 0;
+                children.extend(self.eat_trivia());
+                while self.current_kind() != TokenKind::CloseBracket
+                    && self.current_kind() != TokenKind::Eof
+                {
+                    let start = self.pos;
+                    children.push(SyntaxElement::Node(self.parse_expr(Precedence::None)));
+                    children.extend(self.eat_trivia());
+                    if matches!(self.current_kind(), TokenKind::Comma | TokenKind::Semicolon) {
+                        children.push(SyntaxElement::Token(self.bump()));
+                        children.extend(self.eat_trivia());
+                    }
+                    self.ensure_progress(start);
+                }
+                self.generic_arg_depth = saved_depth;
+                if self.current_kind() == TokenKind::CloseBracket {
+                    children.push(SyntaxElement::Token(self.bump()));
+                }
+                SyntaxNode::new(NodeKind::ArrayExpr, children)
+            }
             TokenKind::Minus
             | TokenKind::Not
             | TokenKind::Bang

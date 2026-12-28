@@ -982,19 +982,44 @@ impl Parser {
             }
             while self.current_kind() != close && self.current_kind() != TokenKind::Eof {
                 let start = self.pos;
-                let arg = if matches!(
-                    self.current_kind(),
-                    TokenKind::Ampersand
-                        | TokenKind::AmpersandTilde
-                        | TokenKind::Star
-                        | TokenKind::Question
-                        | TokenKind::OpenBracket
-                ) || (open == TokenKind::Lt && self.is_naming_ident())
-                {
-                    self.parse_type()
-                } else {
-                    self.parse_expr(Precedence::Comparison)
-                };
+                let next_after_cur = self
+                    .tokens
+                    .get(self.pos + 1..)
+                    .and_then(|slice| {
+                        slice
+                            .iter()
+                            .find(|t| !matches!(t.kind, TokenKind::Whitespace | TokenKind::Comment))
+                    })
+                    .map_or(TokenKind::Eof, |t| t.kind);
+                let is_ident_expr = open == TokenKind::Lt
+                    && self.is_naming_ident()
+                    && matches!(
+                        next_after_cur,
+                        TokenKind::Plus
+                            | TokenKind::Minus
+                            | TokenKind::Star
+                            | TokenKind::Slash
+                            | TokenKind::Percent
+                            | TokenKind::Ampersand
+                            | TokenKind::Pipe
+                            | TokenKind::Caret
+                            | TokenKind::Shl
+                            | TokenKind::Shr
+                    );
+                let arg =
+                    if matches!(
+                        self.current_kind(),
+                        TokenKind::Ampersand
+                            | TokenKind::AmpersandTilde
+                            | TokenKind::Star
+                            | TokenKind::Question
+                            | TokenKind::OpenBracket
+                    ) || (open == TokenKind::Lt && self.is_naming_ident() && !is_ident_expr)
+                    {
+                        self.parse_type()
+                    } else {
+                        self.parse_expr(Precedence::Comparison)
+                    };
                 children.push(SyntaxElement::Node(SyntaxNode::new(
                     NodeKind::GenericArg,
                     vec![SyntaxElement::Node(arg)],
@@ -1502,12 +1527,14 @@ impl Parser {
                     while self.current_kind() != TokenKind::CloseParen
                         && self.current_kind() != TokenKind::Eof
                     {
+                        let start = self.pos;
                         children.push(SyntaxElement::Node(self.parse_expr(Precedence::None)));
                         children.extend(self.eat_trivia().into_iter());
                         if self.current_kind() == TokenKind::Comma {
                             children.push(SyntaxElement::Token(self.bump()));
                             children.extend(self.eat_trivia().into_iter());
                         }
+                        self.ensure_progress(start);
                     }
                     if self.current_kind() == TokenKind::CloseParen {
                         children.push(SyntaxElement::Token(self.bump())); // )
@@ -1532,12 +1559,14 @@ impl Parser {
                     while self.current_kind() != TokenKind::CloseParen
                         && self.current_kind() != TokenKind::Eof
                     {
+                        let start = self.pos;
                         children.push(SyntaxElement::Node(self.parse_expr(Precedence::None)));
                         children.extend(self.eat_trivia().into_iter());
                         if self.current_kind() == TokenKind::Comma {
                             children.push(SyntaxElement::Token(self.bump()));
                             children.extend(self.eat_trivia().into_iter());
                         }
+                        self.ensure_progress(start);
                     }
                     if self.current_kind() == TokenKind::CloseParen {
                         children.push(SyntaxElement::Token(self.bump())); // )
@@ -3024,5 +3053,20 @@ mod v0292_coverage_tests {
         );
         let tree3 = parse_str("forge main() { foo(1, 2); }");
         assert!(format!("{tree3:?}").contains("CallExpr"));
+
+        // v0.94.0: const-generic expression Foo<N + 1>, array literals [1, 2] & [0; 4] & [], attr recovery
+        let g_expr = parse_str("forge main() { let x: Foo<N + 1> = a; }");
+        assert!(format!("{g_expr:?}").contains("BinaryExpr"));
+        let g_eof = parse_str("forge main() { let x: Foo<T");
+        assert!(format!("{g_eof:?}").contains("GenericArgs"));
+        let arr1 =
+            parse_str("forge main() { let a = [1, 2, 3]; let b = [0; 4]; let c = []; let d = [1");
+        let arr_dbg = format!("{arr1:?}");
+        assert!(
+            arr_dbg.contains("ArrayExpr"),
+            "expected ArrayExpr: {arr_dbg}"
+        );
+        let attr_rec = parse_str("@foo(1, 2) #[bar(3, 4)] forge f() {}");
+        assert!(format!("{attr_rec:?}").contains("Attribute"));
     }
 }

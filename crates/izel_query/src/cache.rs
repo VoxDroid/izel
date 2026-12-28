@@ -498,17 +498,23 @@ impl IncrementalCache {
             payload_sha256
         );
 
-        let had_existing_meta = final_meta.is_file();
+        let previous_artifact = if final_meta.is_file() {
+            fs::read(&final_artifact).ok()
+        } else {
+            None
+        };
         self.write_atomic(fingerprint, "art", &final_artifact, bytes)?;
         if let Err(err) = self.write_atomic(fingerprint, "meta", &final_meta, meta.as_bytes()) {
-            Self::cleanup_artifact_on_meta_err(&final_artifact, had_existing_meta);
+            Self::restore_artifact_on_meta_err(&final_artifact, previous_artifact.as_deref());
             return Err(err);
         }
         Ok(final_artifact)
     }
 
-    fn cleanup_artifact_on_meta_err(final_artifact: &Path, had_existing_meta: bool) {
-        if !had_existing_meta {
+    fn restore_artifact_on_meta_err(final_artifact: &Path, previous_artifact: Option<&[u8]>) {
+        if let Some(old_bytes) = previous_artifact {
+            let _ = fs::write(final_artifact, old_bytes);
+        } else {
             let _ = fs::remove_file(final_artifact);
         }
     }
@@ -1129,10 +1135,11 @@ sha256={}
         cache.store(&fp, "ir", b"hello").unwrap();
         assert!(cache.artifact_path(&fp).is_file());
         assert!(cache.meta_path(&fp).is_file());
-        // Existing meta preserves the artifact on meta-write failure; absent meta cleans it up
-        IncrementalCache::cleanup_artifact_on_meta_err(&cache.artifact_path(&fp), true);
-        assert!(cache.artifact_path(&fp).is_file());
-        IncrementalCache::cleanup_artifact_on_meta_err(&cache.artifact_path(&fp), false);
+        // Existing snapshot restores the previous artifact bytes on meta-write failure; absent snapshot removes it
+        fs::write(cache.artifact_path(&fp), b"corrupt-new").unwrap();
+        IncrementalCache::restore_artifact_on_meta_err(&cache.artifact_path(&fp), Some(b"hello"));
+        assert_eq!(fs::read(cache.artifact_path(&fp)).unwrap(), b"hello");
+        IncrementalCache::restore_artifact_on_meta_err(&cache.artifact_path(&fp), None);
         assert!(!cache.artifact_path(&fp).exists());
         let _ = fs::remove_dir_all(&dir);
     }

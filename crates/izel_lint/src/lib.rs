@@ -234,8 +234,13 @@ fn collect_expr_idents(expr: &ast::Expr, out: &mut HashSet<String>) {
                 collect_expr_idents(v, out);
             }
         }
-        ast::Expr::Bind { body, .. } => {
-            collect_expr_idents(body, out);
+        ast::Expr::Bind { params, body } => {
+            let mut inner = HashSet::new();
+            collect_expr_idents(body, &mut inner);
+            for p in params {
+                inner.remove(p);
+            }
+            out.extend(inner);
         }
         ast::Expr::Cascade { expr, context } => {
             collect_expr_idents(expr, out);
@@ -780,7 +785,8 @@ impl UnreachableAfterGiveLint {
                 break;
             }
             match stmt {
-                ast::Stmt::Expr(ast::Expr::Return(_)) => {
+                ast::Stmt::Expr(ast::Expr::Return(inner)) => {
+                    Self::check_expr(inner, context);
                     saw_give = true;
                 }
                 ast::Stmt::Expr(e) => Self::check_expr(e, context),
@@ -1035,36 +1041,57 @@ impl Lint<ast::Module> for BooleanComparisonLint {
 pub struct UnusedVariableLint;
 
 impl UnusedVariableLint {
+    fn collect_pattern_bindings(pat: &ast::Pattern, out: &mut Vec<(String, Span)>) {
+        match pat {
+            ast::Pattern::Ident(name, _, span) => {
+                if !out.iter().any(|(n, _)| n == name) {
+                    out.push((name.clone(), *span));
+                }
+            }
+            ast::Pattern::Tuple(pats) | ast::Pattern::Slice(pats) | ast::Pattern::Or(pats) => {
+                for p in pats {
+                    Self::collect_pattern_bindings(p, out);
+                }
+            }
+            ast::Pattern::Struct { fields, .. } => {
+                for (_, p) in fields {
+                    Self::collect_pattern_bindings(p, out);
+                }
+            }
+            _ => {}
+        }
+    }
+
     fn find_unused_in_block(block: &ast::Block, out: &mut Vec<(String, Span)>) {
         for (idx, stmt) in block.stmts.iter().enumerate() {
-            if let ast::Stmt::Let {
-                pat: ast::Pattern::Ident(name, _, span),
-                ..
-            } = stmt
-            {
-                if !name.starts_with('_') {
-                    let mut used = HashSet::new();
-                    for later in &block.stmts[idx + 1..] {
-                        match later {
-                            ast::Stmt::Expr(e) => collect_expr_idents(e, &mut used),
-                            ast::Stmt::Let { init: Some(e), .. } => {
-                                collect_expr_idents(e, &mut used)
-                            }
-                            ast::Stmt::Let { init: None, .. } => {}
-                            ast::Stmt::Assign { target, expr, .. } => {
-                                // Reading a variable on RHS or indexing/field-accessing it counts as a use.
-                                collect_expr_idents(expr, &mut used);
-                                if !matches!(target, ast::Expr::Ident(t, _) if t == name) {
-                                    collect_expr_idents(target, &mut used);
+            if let ast::Stmt::Let { pat, .. } = stmt {
+                let mut bindings = Vec::new();
+                Self::collect_pattern_bindings(pat, &mut bindings);
+                for (name, span) in bindings {
+                    if !name.starts_with('_') {
+                        let mut used = HashSet::new();
+                        for later in &block.stmts[idx + 1..] {
+                            match later {
+                                ast::Stmt::Expr(e) => collect_expr_idents(e, &mut used),
+                                ast::Stmt::Let { init: Some(e), .. } => {
+                                    collect_expr_idents(e, &mut used)
+                                }
+                                ast::Stmt::Let { init: None, .. } => {}
+                                ast::Stmt::Assign { target, expr, .. } => {
+                                    // Reading a variable on RHS or indexing/field-accessing it counts as a use.
+                                    collect_expr_idents(expr, &mut used);
+                                    if !matches!(target, ast::Expr::Ident(t, _) if t == &name) {
+                                        collect_expr_idents(target, &mut used);
+                                    }
                                 }
                             }
                         }
-                    }
-                    if let Some(tail) = &block.expr {
-                        collect_expr_idents(tail, &mut used);
-                    }
-                    if !used.contains(name) {
-                        out.push((name.clone(), *span));
+                        if let Some(tail) = &block.expr {
+                            collect_expr_idents(tail, &mut used);
+                        }
+                        if !used.contains(&name) {
+                            out.push((name, span));
+                        }
                     }
                 }
             }
@@ -3950,5 +3977,102 @@ forge main(flag: bool, xs: int) -> int {
                 .any(|d| d.message.contains("dead_local")),
             "expected unused variable warning for dead_local"
         );
+
+        // v0.94.0: W0007 recurses into Expr::Return(inner), Bind params shadow outer vars,
+        // and UnusedVariableLint inspects Tuple/Slice/Struct/Or destructuring patterns.
+        let inner_unreachable_blk = ast::Block {
+            stmts: vec![
+                ast::Stmt::Expr(ast::Expr::Return(Box::new(ast::Expr::Literal(
+                    ast::Literal::Int(1),
+                )))),
+                ast::Stmt::Expr(ast::Expr::Literal(ast::Literal::Int(2))),
+            ],
+            expr: None,
+            span: sp,
+        };
+        let v94_module = ast::Module {
+            items: vec![ast::Item::Forge(ast::Forge {
+                name: "v94_fn".into(),
+                name_span: sp,
+                visibility: ast::Visibility::Hidden,
+                is_flow: false,
+                generic_params: vec![],
+                params: vec![],
+                ret_type: ast::Type::Prim("int".into()),
+                effects: vec![],
+                requires: vec![],
+                ensures: vec![],
+                attributes: vec![],
+                body: Some(ast::Block {
+                    stmts: vec![
+                        ast::Stmt::Let {
+                            pat: ast::Pattern::Tuple(vec![
+                                ast::Pattern::Ident("tup_unused".into(), false, sp),
+                                ast::Pattern::Slice(vec![ast::Pattern::Ident(
+                                    "sl_unused".into(),
+                                    false,
+                                    sp,
+                                )]),
+                                ast::Pattern::Struct {
+                                    path: ast::Type::Prim("P".into()),
+                                    fields: vec![(
+                                        "f".into(),
+                                        ast::Pattern::Ident("st_unused".into(), false, sp),
+                                    )],
+                                },
+                                ast::Pattern::Or(vec![
+                                    ast::Pattern::Ident("or_unused".into(), false, sp),
+                                    ast::Pattern::Ident("or_unused".into(), false, sp),
+                                    ast::Pattern::Wildcard,
+                                ]),
+                            ]),
+                            ty: None,
+                            init: Some(ast::Expr::Literal(ast::Literal::Int(0))),
+                            span: sp,
+                        },
+                        ast::Stmt::Let {
+                            pat: ast::Pattern::Ident("shadowed".into(), false, sp),
+                            ty: None,
+                            init: Some(ast::Expr::Literal(ast::Literal::Int(1))),
+                            span: sp,
+                        },
+                        ast::Stmt::Expr(ast::Expr::Bind {
+                            params: vec!["shadowed".into()],
+                            body: Box::new(ast::Expr::Ident("shadowed".into(), sp)),
+                        }),
+                        ast::Stmt::Expr(ast::Expr::Return(Box::new(ast::Expr::Block(
+                            inner_unreachable_blk,
+                        )))),
+                    ],
+                    expr: None,
+                    span: sp,
+                }),
+                span: sp,
+            })],
+        };
+        let mut ctx7 = LintContext::new();
+        UnreachableAfterGiveLint.check(&v94_module, &mut ctx7);
+        assert!(
+            !ctx7.diagnostics.is_empty(),
+            "expected W0007 inside Expr::Return(inner)"
+        );
+        let mut ctx9b = LintContext::new();
+        UnusedVariableLint.check(&v94_module, &mut ctx9b);
+        for expected in [
+            "tup_unused",
+            "sl_unused",
+            "st_unused",
+            "or_unused",
+            "shadowed",
+        ] {
+            assert!(
+                ctx9b
+                    .diagnostics
+                    .iter()
+                    .any(|d| d.message.contains(expected)),
+                "expected unused warning for {expected}: {:?}",
+                ctx9b.diagnostics
+            );
+        }
     }
 }

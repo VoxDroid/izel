@@ -149,6 +149,7 @@ impl<'a> Lowerer<'a> {
     fn lower_macro(&self, node: &SyntaxNode) -> ast::MacroDecl {
         let mut name = String::new();
         let mut params = Vec::new();
+        let mut attributes = Vec::new();
         let mut body = ast::Block {
             stmts: vec![],
             expr: None,
@@ -189,6 +190,9 @@ impl<'a> Lowerer<'a> {
                     }
                     _ => {}
                 },
+                SyntaxElement::Node(n) if n.kind == NodeKind::Attributes => {
+                    attributes = self.lower_attributes(n);
+                }
                 SyntaxElement::Node(n) if n.kind == NodeKind::Block => {
                     body = self.lower_block(n);
                 }
@@ -200,6 +204,7 @@ impl<'a> Lowerer<'a> {
             name,
             params,
             body,
+            attributes,
             span: node.span(),
         }
     }
@@ -3851,6 +3856,7 @@ mod tests {
         assert_eq!(macro_args.len(), 1);
 
         let macro_decl = ast::MacroDecl {
+            attributes: vec![],
             name: "single".to_string(),
             params: vec![ast::MacroParam {
                 name: "x".to_string(),

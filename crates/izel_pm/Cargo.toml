@@ -17,6 +17,9 @@ izel_fmt = { workspace = true }
 izel_lint = { workspace = true }
 izel_doc = { workspace = true }
 
+[target.'cfg(unix)'.dependencies]
+libc = "0.2"
+
 [[bin]]
 name = "izel"
 path = "src/main.rs"

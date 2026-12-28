@@ -817,6 +817,50 @@ fn tcp_write_bytes_with_timeout(handle: i32, bytes: &[u8], timeout_ms: i32) -> i
     )
 }
 
+trait DeadlineWrite: Write {
+    fn set_write_deadline_timeout(&mut self, timeout: Duration) -> std::io::Result<()>;
+}
+
+impl DeadlineWrite for TcpStream {
+    fn set_write_deadline_timeout(&mut self, timeout: Duration) -> std::io::Result<()> {
+        self.set_write_timeout(Some(timeout))
+    }
+}
+
+fn tcp_write_loop(
+    stream: &mut dyn DeadlineWrite,
+    bytes: &[u8],
+    deadline: Option<Instant>,
+) -> std::io::Result<()> {
+    let mut written = 0usize;
+    loop {
+        if written >= bytes.len() {
+            return stream.flush();
+        }
+        if let Some(dl) = deadline {
+            let remaining = dl.saturating_duration_since(Instant::now());
+            if remaining.is_zero() {
+                return Err(std::io::Error::new(
+                    std::io::ErrorKind::TimedOut,
+                    "tcp write deadline exceeded",
+                ));
+            }
+            stream.set_write_deadline_timeout(remaining)?;
+        }
+        match stream.write(&bytes[written..]) {
+            Ok(0) => {
+                return Err(std::io::Error::new(
+                    std::io::ErrorKind::WriteZero,
+                    "failed to write whole buffer",
+                ));
+            }
+            Ok(n) => written += n,
+            Err(err) if err.kind() == std::io::ErrorKind::Interrupted => continue,
+            Err(err) => return Err(err),
+        }
+    }
+}
+
 fn tcp_write_checked(handle: i32, bytes: &[u8], byte_len_opt: Option<i32>, timeout_ms: i32) -> i32 {
     if handle <= 0 || timeout_ms < 0 {
         set_io_last_status(-1);
@@ -853,7 +897,9 @@ fn tcp_write_checked(handle: i32, bytes: &[u8], byte_len_opt: Option<i32>, timeo
         set_io_last_status(io_status_from_error(&err));
         return -1;
     }
-    match stream.write_all(bytes).and_then(|()| stream.flush()) {
+    let deadline = timeout.map(|d| Instant::now() + d);
+    let write_res = tcp_write_loop(&mut stream, bytes, deadline);
+    match write_res {
         Ok(()) => {
             set_io_last_status(0);
             byte_len
@@ -3086,5 +3132,101 @@ mod v0292_sys_runtime_tests {
         assert_eq!(written, 4);
         izel_net_tcp_close(h);
         assert_eq!(server.join().unwrap(), payload);
+    }
+
+    #[test]
+    fn test_v0940_tcp_write_loop_edge_cases() {
+        struct MockWriter {
+            mode: u8,
+            fail_timeout: bool,
+            calls: usize,
+            buf: Vec<u8>,
+        }
+        impl std::io::Write for MockWriter {
+            fn write(&mut self, data: &[u8]) -> std::io::Result<usize> {
+                self.calls += 1;
+                match self.mode {
+                    0 => {
+                        if self.calls == 1 {
+                            return Err(std::io::Error::new(
+                                std::io::ErrorKind::Interrupted,
+                                "eintr",
+                            ));
+                        }
+                        self.buf.push(data[0]);
+                        Ok(1)
+                    }
+                    1 => Ok(0),
+                    _ => Err(std::io::Error::new(std::io::ErrorKind::BrokenPipe, "pipe")),
+                }
+            }
+            fn flush(&mut self) -> std::io::Result<()> {
+                Ok(())
+            }
+        }
+        impl DeadlineWrite for MockWriter {
+            fn set_write_deadline_timeout(&mut self, _timeout: Duration) -> std::io::Result<()> {
+                if self.fail_timeout {
+                    Err(std::io::Error::new(std::io::ErrorKind::InvalidInput, "bad"))
+                } else {
+                    Ok(())
+                }
+            }
+        }
+
+        let mut w0 = MockWriter {
+            mode: 0,
+            fail_timeout: false,
+            calls: 0,
+            buf: Vec::new(),
+        };
+        tcp_write_loop(
+            &mut w0,
+            b"ab",
+            Some(Instant::now() + Duration::from_secs(5)),
+        )
+        .unwrap();
+        assert_eq!(w0.buf, b"ab");
+
+        let mut w_dl = MockWriter {
+            mode: 0,
+            fail_timeout: false,
+            calls: 0,
+            buf: Vec::new(),
+        };
+        let err = tcp_write_loop(&mut w_dl, b"x", Some(Instant::now())).unwrap_err();
+        assert_eq!(err.kind(), std::io::ErrorKind::TimedOut);
+
+        let mut w_st = MockWriter {
+            mode: 0,
+            fail_timeout: true,
+            calls: 0,
+            buf: Vec::new(),
+        };
+        let err = tcp_write_loop(
+            &mut w_st,
+            b"x",
+            Some(Instant::now() + Duration::from_secs(5)),
+        )
+        .unwrap_err();
+        assert_eq!(err.kind(), std::io::ErrorKind::InvalidInput);
+
+        let mut w1 = MockWriter {
+            mode: 1,
+            fail_timeout: false,
+            calls: 0,
+            buf: Vec::new(),
+        };
+        let err = tcp_write_loop(&mut w1, b"x", None).unwrap_err();
+        assert_eq!(err.kind(), std::io::ErrorKind::WriteZero);
+
+        let mut w2 = MockWriter {
+            mode: 2,
+            fail_timeout: false,
+            calls: 0,
+            buf: Vec::new(),
+        };
+        let err = tcp_write_loop(&mut w2, b"x", None).unwrap_err();
+        assert_eq!(err.kind(), std::io::ErrorKind::BrokenPipe);
     }
 }
