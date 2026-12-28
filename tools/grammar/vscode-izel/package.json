@@ -112,7 +112,7 @@
     "publish": "npx @vscode/vsce publish"
   },
   "devDependencies": {
-    "@vscode/vsce": "^3.2.1"
+    "@vscode/vsce": "^4.1.1"
   },
   "dependencies": {
     "vscode-languageclient": "^9.0.1"
