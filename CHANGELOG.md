@@ -4,6 +4,19 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
+## [0.92.0] - 2026-12-28
+
+### Fixed
+- **Parser (`izel_parser`)**: Saved and reset `generic_arg_depth` inside `parse_call`, `parse_struct_literal_expr`, and `parse_block_inner` so nested calls, blocks, and struct literals inside generic argument lists do not mis-split `>>` shift tokens.
+- **Type Checker (`izel_typeck`)**: Restricted `coerce_literal_arg` to integer literal expressions instead of coercing arbitrary integer expressions at call sites; propagated `allow_promotion` invariance through `Assoc`, `Static`, `Optional`, `Cascade`, `Slice`, `Witness`, and `BuiltinWitness` in `unify_inner`; added `ast::Expr::Branch` handling (with guard bool validation) to `check_discarded_expr`.
+- **Codegen (`izel_codegen`)**: Guarded tagged Optional wrapping strictly to `Type::Optional(_)` locals, zero-extended unsigned/bool Optional payloads (`opt_zext`) with payload type validation, added pointer/int coercion in `pending_phis`, and guarded `opt_is_some` struct extraction.
+- **Driver & Query Engine (`izel_driver`, `izel_query`)**: Propagated `emit_output` errors on stdout incremental cache hits, gated cache hit/miss stdout logs on `!quiet_logs`, included `IZEL_CC` in `BuildFingerprintInput`, and deferred `record_parent_dependency` until query success so failed or panicking child queries leave no dangling parent edges.
+- **Package Manager (`izel_pm`)**: Failed closed on missing or unreadable `.git/config` in legacy git cache validation, scoped remote URL matching to `[remote "origin"]`, stripped `#...` ref fragments from expected URLs, and accepted compact `url=...` syntax.
+- **Standard Library (`std/json.iz`, `std/http.iz`)**: Added RFC 8259 UTF-16 surrogate pair validation in `json_parse_string_end` (accepting valid high+low pairs while rejecting lone surrogates), rejected leading `HTAB` after HTTP status codes, and allowed RFC 9112 `obs-text` bytes in HTTP reason phrases.
+- **Developer Tooling (`izel_doc`, `izel_lint`)**: Supported `h1`–`h6` headings in `DocGenerator::render_markdown_html` and reset `heading_level` per `generate()` call; expanded recursive traversal in `UnreachableAfterGiveLint`, `BooleanComparisonLint`, and `UnusedVariableLint` (including `_`-prefixed binding initializers, `cond`/`iter`/`arm.guard`, `Member`, `Index`, and `StructLiteral`).
+- **WASM Playground (`tools/playground`)**: Eliminated double-evaluation of nested base/index expressions in `assign_target`, added receiver-type-aware `i64` method width inference for direct and pipelined method calls, and rebuilt `tools/playground/pkg/` to `v0.92.0`.
+- **Release CI & Roadmap Docs (`.github/workflows/release.yml`, `docs/ROADMAP_TO_V1.md`)**: Enforced 4-column Markdown table row validation in `verify-version`, repaired malformed `v0.90.0`/`v0.91.0` milestone rows, and restored chronological ascending order in Detailed Milestone Tracking.
+
 ## [0.91.0] - 2026-12-28
 
 ### Fixed

@@ -2074,6 +2074,25 @@ impl TypeChecker {
                 self.check_block(block);
                 Type::Prim(PrimType::Void)
             }
+            ast::Expr::Branch { target, arms } => {
+                let target_ty = self.infer_expr(target);
+                for arm in arms {
+                    self.push_scope();
+                    self.bind_pattern(&arm.pattern, &target_ty);
+                    if let Some(guard) = &arm.guard {
+                        let gt = self.infer_expr(guard);
+                        if !self.unify(&gt, &Type::Prim(PrimType::Bool)) {
+                            self.diagnostics.push(
+                                izel_diagnostics::Diagnostic::error()
+                                    .with_message("Branch guard must be bool"),
+                            );
+                        }
+                    }
+                    self.check_discarded_expr(&arm.body);
+                    self.pop_scope();
+                }
+                Type::Prim(PrimType::Void)
+            }
             _ => self.infer_expr(expr),
         }
     }
@@ -2330,13 +2349,13 @@ impl TypeChecker {
         if let Type::Assoc(base, name) = &t1 {
             let resolved = self.resolve_assoc_type(base, name);
             if resolved != Type::Error {
-                return self.unify(&resolved, &t2);
+                return self.unify_inner(&resolved, &t2, allow_promotion);
             }
         }
         if let Type::Assoc(base, name) = &t2 {
             let resolved = self.resolve_assoc_type(base, name);
             if resolved != Type::Error {
-                return self.unify(&t1, &resolved);
+                return self.unify_inner(&t1, &resolved, allow_promotion);
             }
         }
 
@@ -2356,15 +2375,15 @@ impl TypeChecker {
                     return false;
                 }
                 for ((n1, t1), (n2, t2)) in f1.iter().zip(f2.iter()) {
-                    if n1 != n2 || !self.unify(t1, t2) {
+                    if n1 != n2 || !self.unify_inner(t1, t2, allow_promotion) {
                         return false;
                     }
                 }
                 true
             }
-            (Type::Optional(o1), Type::Optional(o2)) => self.unify(o1, o2),
-            (Type::Cascade(c1), Type::Cascade(c2)) => self.unify(c1, c2),
-            (Type::Slice(s1), Type::Slice(s2)) => self.unify(s1, s2),
+            (Type::Optional(o1), Type::Optional(o2)) => self.unify_inner(o1, o2, allow_promotion),
+            (Type::Cascade(c1), Type::Cascade(c2)) => self.unify_inner(c1, c2, allow_promotion),
+            (Type::Slice(s1), Type::Slice(s2)) => self.unify_inner(s1, s2, allow_promotion),
             (Type::Pointer(p1, m1, l1), Type::Pointer(p2, m2, l2)) => {
                 let is_void_ptr = matches!(p1.as_ref(), Type::Prim(PrimType::Void))
                     || matches!(p2.as_ref(), Type::Prim(PrimType::Void));
@@ -2389,10 +2408,10 @@ impl TypeChecker {
                         is_void_ptr || self.unify(p1, p2)
                     }
             }
-            (Type::Witness(w1), Type::Witness(w2)) => self.unify(w1, w2),
+            (Type::Witness(w1), Type::Witness(w2)) => self.unify_inner(w1, w2, allow_promotion),
             // Built-in witness types: same kind + inner unification
             (Type::BuiltinWitness(k1, t1), Type::BuiltinWitness(k2, t2)) => {
-                k1 == k2 && self.unify(t1, t2)
+                k1 == k2 && self.unify_inner(t1, t2, allow_promotion)
             }
             (
                 Type::Function {
@@ -2500,12 +2519,7 @@ impl TypeChecker {
             (EffectSet::Concrete(v1), EffectSet::Concrete(v2)) => {
                 let v1_eff: Vec<_> = v1.iter().filter(|e| **e != Effect::Pure).collect();
                 let v2_eff: Vec<_> = v2.iter().filter(|e| **e != Effect::Pure).collect();
-                for e in v1_eff {
-                    if !v2_eff.contains(&e) {
-                        return false;
-                    }
-                }
-                true
+                v1_eff.iter().all(|e| v2_eff.contains(e))
             }
             (EffectSet::Row(vals1, tail1), EffectSet::Row(vals2, tail2)) => {
                 let only1: Vec<Effect> = vals1
@@ -3901,10 +3915,25 @@ impl TypeChecker {
         }
     }
 
-    fn coerce_literal_arg(&self, _expr: &ast::Expr, expected: &Type, actual: &Type) -> Type {
-        if let (Type::Prim(ep), Type::Prim(ap)) = (self.prune(expected), self.prune(actual)) {
-            if Self::is_integer_prim(ep) && Self::is_integer_prim(ap) {
-                return Type::Prim(ep);
+    fn is_integer_literal_expr(expr: &ast::Expr) -> bool {
+        match expr {
+            ast::Expr::Literal(ast::Literal::Int(_)) => true,
+            ast::Expr::Unary(ast::UnaryOp::Neg | ast::UnaryOp::BitNot, inner) => {
+                Self::is_integer_literal_expr(inner)
+            }
+            ast::Expr::Binary(_, lhs, rhs) => {
+                Self::is_integer_literal_expr(lhs) && Self::is_integer_literal_expr(rhs)
+            }
+            _ => false,
+        }
+    }
+
+    fn coerce_literal_arg(&self, expr: &ast::Expr, expected: &Type, actual: &Type) -> Type {
+        if Self::is_integer_literal_expr(expr) {
+            if let (Type::Prim(ep), Type::Prim(ap)) = (self.prune(expected), self.prune(actual)) {
+                if Self::is_integer_prim(ep) && Self::is_integer_prim(ap) {
+                    return Type::Prim(ep);
+                }
             }
         }
         actual.clone()
@@ -12202,4 +12231,59 @@ fn test_v0910_apply_selected_call_generic_arg_mismatch() {
         "expected Argument type mismatch, got: {:?}",
         tc_pair.diagnostics
     );
+}
+
+#[cfg(test)]
+mod v0920_tests {
+    use super::*;
+
+    #[test]
+    fn test_v0920_strict_literal_arg_coercion_and_discarded_branch() {
+        let src = r#"
+forge take_i32(x: i32) -> i32 { give x }
+forge take_bool(b: bool) -> i32 { give 0 }
+forge main(big: i64) -> i32 {
+    let _ok = take_i32(42)
+    let _bad = take_i32(big)
+    let _bad_bool = take_bool(1)
+    let _bad_cmp = take_i32(1 < 2)
+    branch 1 {
+        1 given 123 => 10,
+        2 given true => 15,
+        _ => { let _a = 1 }
+    }
+    give 0
+}
+"#;
+        let mut lexer = izel_lexer::Lexer::new(src, izel_span::SourceId(0));
+        let mut tokens = Vec::new();
+        loop {
+            let tok = lexer.next_token();
+            let is_eof = tok.kind == izel_lexer::TokenKind::Eof;
+            tokens.push(tok);
+            if is_eof {
+                break;
+            }
+        }
+        let mut parser = izel_parser::Parser::new(tokens, src.to_string());
+        let cst = parser.parse_source_file();
+        let lowerer = izel_ast_lower::Lowerer::new(src);
+        let ast = lowerer.lower_module(&cst);
+        let mut tc = TypeChecker::new();
+        tc.check_ast(&ast);
+        assert!(
+            tc.diagnostics
+                .iter()
+                .any(|d| d.message.contains("Argument type mismatch")),
+            "expected Argument type mismatch for non-literal i64 arg: {:?}",
+            tc.diagnostics
+        );
+        assert!(
+            tc.diagnostics
+                .iter()
+                .any(|d| d.message.contains("Branch guard must be bool")),
+            "expected Branch guard must be bool: {:?}",
+            tc.diagnostics
+        );
+    }
 }

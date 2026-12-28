@@ -1218,6 +1218,8 @@ impl Parser {
         let mut children = self.eat_trivia();
         if self.current_kind() == TokenKind::OpenBrace {
             children.push(SyntaxElement::Token(self.bump()));
+            let saved_depth = self.generic_arg_depth;
+            self.generic_arg_depth = 0;
             children.extend(self.eat_trivia());
             while self.current_kind() != TokenKind::CloseBrace
                 && self.current_kind() != TokenKind::Eof
@@ -1227,6 +1229,7 @@ impl Parser {
                 children.extend(self.eat_trivia().into_iter());
                 self.ensure_progress(start); // Safety bump
             }
+            self.generic_arg_depth = saved_depth;
             if self.current_kind() == TokenKind::CloseBrace {
                 children.push(SyntaxElement::Token(self.bump()));
             }

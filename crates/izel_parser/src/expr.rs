@@ -354,6 +354,8 @@ impl Parser {
         let mut children = vec![SyntaxElement::Node(lhs)];
         children.extend(self.eat_trivia());
         children.push(SyntaxElement::Token(self.bump())); // (
+        let saved_depth = self.generic_arg_depth;
+        self.generic_arg_depth = 0;
         children.extend(self.eat_trivia().into_iter());
         while self.current_kind() != TokenKind::CloseParen && self.current_kind() != TokenKind::Eof
         {
@@ -396,6 +398,7 @@ impl Parser {
                 children.extend(self.eat_trivia().into_iter());
             }
         }
+        self.generic_arg_depth = saved_depth;
         if self.current_kind() == TokenKind::CloseParen {
             children.push(SyntaxElement::Token(self.bump()));
         }
@@ -419,6 +422,8 @@ impl Parser {
         let mut children = vec![SyntaxElement::Node(lhs)];
         children.extend(self.eat_trivia());
         children.push(SyntaxElement::Token(self.bump()));
+        let saved_depth = self.generic_arg_depth;
+        self.generic_arg_depth = 0;
         children.extend(self.eat_trivia().into_iter());
         while self.current_kind() != TokenKind::CloseBrace && self.current_kind() != TokenKind::Eof
         {
@@ -438,6 +443,7 @@ impl Parser {
             children.extend(self.eat_trivia().into_iter());
             self.ensure_progress(start);
         }
+        self.generic_arg_depth = saved_depth;
         if self.current_kind() == TokenKind::CloseBrace {
             children.push(SyntaxElement::Token(self.bump()));
         }

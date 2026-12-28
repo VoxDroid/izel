@@ -4,6 +4,11 @@ use clap::Parser;
 use izel_session::{Session, SessionOptions};
 use std::fmt::Write as _;
 
+fn print_bannered_output(content: &str, label: &str) {
+    println!("--- {} ---\n{}", label, content);
+    println!("---------------\n");
+}
+
 fn emit_output(session: &Session, content: &str, banner: Option<&str>) -> Result<()> {
     if let Some(output_path) = &session.options.output {
         std::fs::write(output_path, content)?;
@@ -11,8 +16,7 @@ fn emit_output(session: &Session, content: &str, banner: Option<&str>) -> Result
             println!("Wrote output to {}", output_path.display());
         }
     } else if let Some(label) = banner {
-        println!("--- {} ---\n{}", label, content);
-        println!("---------------\n");
+        print_bannered_output(content, label);
     } else if !content.is_empty() {
         println!("{}", content);
     }
@@ -95,14 +99,19 @@ fn restore_cached_artifact(
 fn store_incremental_bytes(
     inc_state: &Option<(izel_query::IncrementalCache, String, &'static str)>,
     bytes: &[u8],
+    quiet_logs: bool,
 ) {
     if let Some((cache, fp, label)) = inc_state {
         match cache.store(fp, label, bytes) {
-            Ok(_) => println!(
-                "Incremental cache miss ({}): stored in {}",
-                &fp[..12],
-                cache.root().display()
-            ),
+            Ok(_) => {
+                if !quiet_logs {
+                    println!(
+                        "Incremental cache miss ({}): stored in {}",
+                        &fp[..12],
+                        cache.root().display()
+                    );
+                }
+            }
             Err(e) => eprintln!("warning: failed to store incremental cache entry: {}", e),
         }
     }
@@ -111,10 +120,11 @@ fn store_incremental_bytes(
 fn store_incremental_file(
     inc_state: &Option<(izel_query::IncrementalCache, String, &'static str)>,
     out_path: &std::path::Path,
+    quiet_logs: bool,
 ) {
     if inc_state.is_some() {
         match std::fs::read(out_path) {
-            Ok(bytes) => store_incremental_bytes(inc_state, &bytes),
+            Ok(bytes) => store_incremental_bytes(inc_state, &bytes, quiet_logs),
             Err(e) => eprintln!(
                 "warning: failed to read {} for incremental cache: {}",
                 out_path.display(),
@@ -237,9 +247,8 @@ fn main() -> Result<()> {
         );
     }
 
-    let json_lint_mode = session.options.emit.as_deref() == Some("lint")
-        && session.options.error_format.as_deref() == Some("json");
-    let quiet_logs = session.options.bench_json || json_lint_mode;
+    let quiet_logs =
+        session.options.bench_json || session.options.error_format.as_deref() == Some("json");
     if !quiet_logs
         && !matches!(
             session.options.command,
@@ -495,6 +504,9 @@ fn main() -> Result<()> {
                     sources.insert(format!("mod:{}", mod_path.display()), mod_src.clone());
                 }
             }
+            if let Ok(cc) = std::env::var("IZEL_CC") {
+                sources.insert("env:IZEL_CC".to_string(), cc);
+            }
             let fp_input = izel_query::BuildFingerprintInput {
                 compiler_version: env!("CARGO_PKG_VERSION").to_string(),
                 emit_kind: label.to_string(),
@@ -515,16 +527,20 @@ fn main() -> Result<()> {
             if let Some(cached_bytes) = cache.lookup_for_kind(&fp, label) {
                 if let Some(out_path) = incremental_output_path(&session, input_path, label) {
                     restore_cached_artifact(&out_path, &cached_bytes, label == "bin")?;
-                    println!(
-                        "Incremental cache hit ({}): {}",
-                        &fp[..12],
-                        out_path.display()
-                    );
+                    if !quiet_logs {
+                        println!(
+                            "Incremental cache hit ({}): {}",
+                            &fp[..12],
+                            out_path.display()
+                        );
+                    }
                 } else {
                     let text = String::from_utf8_lossy(&cached_bytes);
                     let banner = if label == "mir" { "MIR" } else { "LLVM IR" };
-                    let _ = emit_output(&session, &text, Some(banner));
-                    println!("Incremental cache hit ({}): stdout", &fp[..12]);
+                    print_bannered_output(&text, banner);
+                    if !quiet_logs {
+                        println!("Incremental cache hit ({}): stdout", &fp[..12]);
+                    }
                 }
                 return Ok(());
             }
@@ -784,7 +800,7 @@ fn main() -> Result<()> {
 
     if emit_kind == Some("mir") {
         let rendered = format!("{:#?}", mir_bodies);
-        store_incremental_bytes(&inc_state, rendered.as_bytes());
+        store_incremental_bytes(&inc_state, rendered.as_bytes(), quiet_logs);
         emit_output(&session, &rendered, Some("MIR"))?;
         return Ok(());
     }
@@ -841,7 +857,7 @@ fn main() -> Result<()> {
                 llvm_opt,
                 session.options.lto,
             )?;
-            store_incremental_file(&inc_state, &out_path);
+            store_incremental_file(&inc_state, &out_path, quiet_logs);
             println!("Wrote object file to {}", out_path.display());
             return Ok(());
         }
@@ -859,7 +875,7 @@ fn main() -> Result<()> {
                 llvm_opt,
                 session.options.lto,
             )?;
-            store_incremental_file(&inc_state, &out_path);
+            store_incremental_file(&inc_state, &out_path, quiet_logs);
             println!("Wrote assembly to {}", out_path.display());
             return Ok(());
         }
@@ -880,7 +896,7 @@ fn main() -> Result<()> {
                 session.options.lto,
             )?;
             izel_codegen::Codegen::link_executable(obj_guard.path(), &out_path, strip_symbols)?;
-            store_incremental_file(&inc_state, &out_path);
+            store_incremental_file(&inc_state, &out_path, quiet_logs);
             println!("Wrote executable to {}", out_path.display());
             return Ok(());
         }
@@ -897,7 +913,7 @@ fn main() -> Result<()> {
                     session.options.lto,
                 )?;
                 izel_codegen::Codegen::link_executable(obj_guard.path(), out_path, strip_symbols)?;
-                store_incremental_file(&inc_state, out_path);
+                store_incremental_file(&inc_state, out_path, false);
                 println!("Wrote executable to {}", out_path.display());
                 return Ok(());
             }
@@ -1076,7 +1092,7 @@ fn main() -> Result<()> {
     }
 
     let ir = codegen.emit_llvm_ir();
-    store_incremental_bytes(&inc_state, ir.as_bytes());
+    store_incremental_bytes(&inc_state, ir.as_bytes(), quiet_logs);
     emit_output(&session, &ir, Some("LLVM IR"))?;
 
     if session.options.run {
@@ -1405,10 +1421,10 @@ mod tests {
             "0123456789abcdef0123456789abcdef".to_string(),
             "ir",
         ));
-        crate::store_incremental_bytes(&inc_state, b"hello");
+        crate::store_incremental_bytes(&inc_state, b"hello", false);
 
         // L116-119: store_incremental_file on a nonexistent path
-        crate::store_incremental_file(&inc_state, &tmp.join("does_not_exist.ir"));
+        crate::store_incremental_file(&inc_state, &tmp.join("does_not_exist.ir"), false);
 
         let _ = std::fs::remove_dir_all(&tmp);
     }
@@ -1505,22 +1521,23 @@ mod tests {
         }
 
         // store_incremental_bytes & store_incremental_file: None, Ok, and Err
-        store_incremental_bytes(&None, b"abc");
-        store_incremental_file(&None, &dir.join("any.txt"));
+        store_incremental_bytes(&None, b"abc", false);
+        store_incremental_file(&None, &dir.join("any.txt"), false);
 
         let ok_cache = izel_query::IncrementalCache::new(dir.join("cache_ok"));
         let ok_state = Some((ok_cache, "0123456789abcdef".repeat(4), "mir"));
         let sample_file = dir.join("sample.txt");
         std::fs::write(&sample_file, b"hello").unwrap();
-        store_incremental_bytes(&ok_state, b"hello");
-        store_incremental_file(&ok_state, &sample_file);
-        store_incremental_file(&ok_state, &dir.join("does_not_exist.txt"));
+        store_incremental_bytes(&ok_state, b"hello", false);
+        store_incremental_bytes(&ok_state, b"hello", true);
+        store_incremental_file(&ok_state, &sample_file, false);
+        store_incremental_file(&ok_state, &dir.join("does_not_exist.txt"), false);
 
         let bad_root = dir.join("file_not_dir");
         std::fs::write(&bad_root, b"x").unwrap();
         let bad_cache = izel_query::IncrementalCache::new(bad_root);
         let bad_state = Some((bad_cache, "0123456789abcdef".to_string(), "mir"));
-        store_incremental_bytes(&bad_state, b"hello");
+        store_incremental_bytes(&bad_state, b"hello", false);
 
         assert_eq!(
             super::json_escape("a\\b\"c\nd\re\tf\x00\x1fg"),
