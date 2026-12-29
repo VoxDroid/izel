@@ -38,3 +38,10 @@ fn wave10_parser_rlib_edge_branches() {
     let raw_src = "  raw { 1 }";
     let _ = Parser::new(lex(raw_src), raw_src.to_string()).parse_type();
 }
+
+#[test]
+fn v0960_generic_args_and_array_repeat_parsing() {
+    let src1 = "forge f(x: Arr<A < B>, y: Vec<Option<i32>>) -> i32 { let a = [0; 4]; let b = [1, 2]; give 0; }";
+    let cst1 = Parser::new(lex(src1), src1.to_string()).parse_source_file();
+    assert_eq!(cst1.kind, izel_parser::cst::NodeKind::SourceFile);
+}

@@ -1018,8 +1018,6 @@ impl Parser {
                                 | TokenKind::Ge
                                 | TokenKind::And
                                 | TokenKind::Or
-                                | TokenKind::AndAnd
-                                | TokenKind::OrOr
                         ));
                 let arg =
                     if matches!(
@@ -1033,7 +1031,7 @@ impl Parser {
                     {
                         self.parse_type()
                     } else {
-                        self.parse_expr(Precedence::Comparison)
+                        self.parse_expr(Precedence::None)
                     };
                 children.push(SyntaxElement::Node(SyntaxNode::new(
                     NodeKind::GenericArg,

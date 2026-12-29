@@ -44,6 +44,8 @@ impl DsePass {
                     && Self::operand_is_pure(lhs)
                     && Self::operand_is_pure(rhs)
             }
+            Rvalue::Cast(op) => Self::operand_is_pure(op),
+            Rvalue::Array(ops) => ops.iter().all(Self::operand_is_pure),
             Rvalue::Ref(_, _) => true,
         }
     }
@@ -56,7 +58,14 @@ impl DsePass {
 
     fn mark_rvalue_reads(rv: &Rvalue, overwritten: &mut HashSet<Local>) {
         match rv {
-            Rvalue::Use(op) | Rvalue::Unary(_, op) => Self::mark_operand_read(op, overwritten),
+            Rvalue::Use(op) | Rvalue::Unary(_, op) | Rvalue::Cast(op) => {
+                Self::mark_operand_read(op, overwritten)
+            }
+            Rvalue::Array(ops) => {
+                for op in ops {
+                    Self::mark_operand_read(op, overwritten);
+                }
+            }
             Rvalue::Binary(_, lhs, rhs) => {
                 Self::mark_operand_read(lhs, overwritten);
                 Self::mark_operand_read(rhs, overwritten);
@@ -409,5 +418,20 @@ mod tests {
         );
         assert!(DsePass.run(&mut body));
         assert_eq!(body.blocks[body.entry].instructions.len(), 4);
+    }
+
+    #[test]
+    fn test_v0960_dse_pure_cast_and_array() {
+        let mut body = make_body(
+            2,
+            vec![
+                Instruction::Assign(Local(1), Rvalue::Cast(Operand::Copy(Local(0)))),
+                Instruction::Assign(Local(1), Rvalue::Array(vec![Operand::Copy(Local(0))])),
+                Instruction::Assign(Local(1), Rvalue::Use(Operand::Constant(Constant::Int(42)))),
+            ],
+            Terminator::Return(Some(Operand::Copy(Local(1)))),
+        );
+        assert!(DsePass.run(&mut body));
+        assert_eq!(body.blocks[body.entry].instructions.len(), 1);
     }
 }

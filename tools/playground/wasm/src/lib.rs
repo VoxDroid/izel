@@ -834,6 +834,21 @@ impl Evaluator {
                 }
                 Ok(ControlFlow::Value(Value::Vec(vals)))
             }
+            Expr::ArrayRepeat(val_expr, count_expr) => {
+                let val = match self.eval_expr(val_expr)? {
+                    ControlFlow::Value(v) => v,
+                    cf => return Ok(cf),
+                };
+                let count = match self.eval_expr(count_expr)? {
+                    ControlFlow::Value(v) => v.as_int()?,
+                    cf => return Ok(cf),
+                };
+                let len = usize::try_from(count)
+                    .ok()
+                    .filter(|&n| n <= 10_000)
+                    .ok_or_else(|| format!("invalid array repeat count: {count}"))?;
+                Ok(ControlFlow::Value(Value::Vec(vec![val; len])))
+            }
             Expr::StructLiteral { path, fields } => {
                 let name = type_name(path);
                 let mut evaluated = HashMap::new();
@@ -2044,6 +2059,31 @@ impl Evaluator {
         Err(format!("unknown function `{callee_name}`"))
     }
 
+    fn read_resolved_target(
+        &self,
+        root_name: &str,
+        steps: &[(Option<&str>, Option<i128>)],
+    ) -> Option<Value> {
+        let mut cur = self.lookup_var(root_name)?.clone();
+        for &(field_opt, idx_opt) in steps {
+            if let Some(field) = field_opt {
+                if let Value::Struct { mut fields, .. } = cur {
+                    cur = fields.remove(field)?;
+                } else {
+                    return None;
+                }
+            } else if let Some(raw_idx) = idx_opt {
+                if let Value::Vec(items) = cur {
+                    let idx = usize::try_from(raw_idx).ok()?;
+                    cur = items.get(idx)?.clone();
+                } else {
+                    return None;
+                }
+            }
+        }
+        Some(cur)
+    }
+
     fn eval_method_call_with_receiver(
         &mut self,
         writeback: Option<(&str, &[(Option<&str>, Option<i128>)])>,
@@ -2051,6 +2091,13 @@ impl Evaluator {
         method_name: &str,
         args: Vec<Value>,
     ) -> Result<Value, String> {
+        if matches!(method_name, "push" | "pop") {
+            if let Some((root_name, steps)) = writeback {
+                if let Some(fresh) = self.read_resolved_target(root_name, steps) {
+                    receiver_val = fresh;
+                }
+            }
+        }
         match &mut receiver_val {
             Value::Vec(items) => match method_name {
                 "push" => {
@@ -3619,4 +3666,20 @@ forge main() -> i32 {
 "#;
     let out = run_playground(src);
     assert!(out.contains("3000000001"), "expected i64 pipeline width via ::method lookup, got: {out}");
+}
+
+#[test]
+fn test_v0960_wasm_array_repeat_and_self_mutating_push_pop() {
+    let src = r#"
+forge main() -> i32 {
+    let a = [7; 3]
+    println_int(a.len())
+    let v = [10, 20, 30]
+    v.push(v.pop())
+    println_int(v.len())
+    give 0
+}
+"#;
+    let out = run_playground(src);
+    assert!(out.contains("3\\n3"), "expected [7; 3] len 3 and v.push(v.pop()) len 3, got: {out}");
 }

@@ -36,6 +36,10 @@ pub struct SessionOptions {
     #[arg(short = 'g', long)]
     pub debug: bool,
 
+    /// Suppress non-essential status logs and stdout banners (-q / --quiet).
+    #[arg(short = 'q', long)]
+    pub quiet: bool,
+
     /// Explain a structured diagnostic code (e.g. --explain E0301 or W0009).
     #[arg(long)]
     pub explain: Option<String>,

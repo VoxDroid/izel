@@ -72,6 +72,7 @@ fn session_wraps_options_without_mutation() {
         emit: Some("llvm-ir".to_string()),
         opt: "3".to_string(),
         debug: false,
+        quiet: false,
         explain: None,
         abi_version: false,
         no_std: false,

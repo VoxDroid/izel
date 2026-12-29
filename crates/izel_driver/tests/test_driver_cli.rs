@@ -1423,3 +1423,62 @@ fn test_v0900_incremental_mir_stdout_cache_hit_banner() {
     assert!(stdout.contains("Incremental cache hit"));
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn v0960_driver_quiet_flag_suppresses_mir_and_llvm_banners() {
+    let dir = std::env::temp_dir().join(format!("izel_quiet_v0960_{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let src = dir.join("q.iz");
+    std::fs::write(&src, "forge main() -> i32 { give 0; }\n").unwrap();
+
+    for flag in ["-q", "--quiet"] {
+        let out_mir = std::process::Command::new(env!("CARGO_BIN_EXE_izelc"))
+            .arg(&src)
+            .arg("--emit")
+            .arg("mir")
+            .arg(flag)
+            .output()
+            .expect("izelc --emit mir -q");
+        assert!(out_mir.status.success());
+        let s = String::from_utf8_lossy(&out_mir.stdout);
+        assert!(
+            !s.contains("--- MIR ---"),
+            "quiet flag {flag} must suppress MIR banner: {s}"
+        );
+
+        let out_ir = std::process::Command::new(env!("CARGO_BIN_EXE_izelc"))
+            .arg(&src)
+            .arg("--emit")
+            .arg("llvm-ir")
+            .arg(flag)
+            .output()
+            .expect("izelc --emit llvm-ir -q");
+        assert!(out_ir.status.success());
+        let s_ir = String::from_utf8_lossy(&out_ir.stdout);
+        assert!(
+            !s_ir.contains("--- LLVM IR ---"),
+            "quiet flag {flag} must suppress LLVM IR banner: {s_ir}"
+        );
+    }
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn v0960_driver_quiet_flag_empty_lint() {
+    let dir = std::env::temp_dir().join(format!("izel_v0960_q_lint_{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let src = dir.join("clean.iz");
+    std::fs::write(&src, "forge main() -> i32 {\n    give 0\n}\n").unwrap();
+    let out = std::process::Command::new(env!("CARGO_BIN_EXE_izelc"))
+        .args(["--quiet", "--emit", "lint"])
+        .arg(&src)
+        .output()
+        .expect("run izelc");
+    assert!(
+        out.status.success(),
+        "stderr: {}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let _ = std::fs::remove_dir_all(&dir);
+}

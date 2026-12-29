@@ -4,6 +4,16 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
+## [0.96.0] - 2026-12-28
+
+### Fixed
+- **Parser & AST/HIR Lowering (`izel_parser`, `izel_ast_lower`, `izel_hir`, `izel_lint`)**: Terminated expression parsing at `>` inside `parse_generic_args` (`generic_arg_depth > 0`) and switched `parse_generic_args` to `Precedence::None` (removing dead `AndAnd`/`OrOr` checks); introduced `ast::Expr::ArrayRepeat` and `HirExpr::ArrayRepeat` end-to-end so `[val; count]` repeat literals no longer mis-lower as 2-element `Expr::Array`.
+- **Type Checker (`izel_typeck`)**: Enforced `E0001` diagnostics on heterogeneous `Expr::Array` elements and non-integer `Expr::ArrayRepeat` counts; enforced bidirectional invariant effects (`unify_effects(e1, e2) && unify_effects(e2, e1)`) on `Type::Function` when `!allow_promotion`.
+- **MIR, Borrow Checker & Optimizer (`izel_mir`, `izel_borrow`, `izel_opt`)**: Added `Rvalue::Cast(Operand)` and `Rvalue::Array(Vec<Operand>)` across MIR lowering, MIR optimizer, borrow checker, and `copy_prop`/`dse`/`jump_thread`/`sccp` passes; fixed `HirExpr::Each` to borrow (`Rvalue::Ref(l, false)`) non-Copy `Operand::Move(l)` iterators.
+- **Codegen (`izel_codegen`)**: Mapped `Type::Slice(_)` to `{ ptr, i64 }` in `llvm_type_static`, lowered `Rvalue::Array` and `Rvalue::Cast`, guarded `assign_trunc` to reject implicit non-constant integer narrowing unless `Rvalue::Cast(_)` or integer constant, and added `f32 -> f64` `opt_fext` widening in `Optional`/`Cascade` payload wrapping.
+- **Driver, Query Cache, Package Manager & Lint (`izel_session`, `izel_driver`, `izel_query`, `izel_pm`, `izel_lint`)**: Added `-q`/`--quiet` CLI flag wired into `is_quiet_logs(session)` to suppress `--- MIR ---`/`--- LLVM IR ---` stdout banners; hardened `IncrementalCache::store` with `fs::symlink_metadata`, per-fingerprint Unix `flock`, and same-directory `fs::hard_link` + atomic `fs::rename` rollback; capped `.git/config` reads at 1 MiB with Windows reparse-point guards; eliminated duplicate `W0007` diagnostics when both statements and a tail expression follow `give`.
+- **Installer & WASM Playground (`install.ps1`, `tools/playground/wasm`, `tools/playground/pkg`)**: Matched 2-field archive filename first and rejected duplicate entries fail-closed in `install.ps1`; added `Expr::ArrayRepeat` evaluation (capped at 10,000) and live receiver slot re-reads (`read_resolved_target`) in `Vec::push`/`pop` to fix `v.push(v.pop())` clobbering, and rebuilt `tools/playground/pkg/`.
+
 ## [0.95.0] - 2026-12-28
 
 ### Fixed

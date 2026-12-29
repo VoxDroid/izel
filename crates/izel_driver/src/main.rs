@@ -10,7 +10,9 @@ fn print_bannered_output(content: &str, label: &str) {
 }
 
 fn is_quiet_logs(session: &Session) -> bool {
-    session.options.bench_json || session.options.error_format.as_deref() == Some("json")
+    session.options.quiet
+        || session.options.bench_json
+        || session.options.error_format.as_deref() == Some("json")
 }
 
 fn emit_output(session: &Session, content: &str, banner: Option<&str>) -> Result<()> {
@@ -21,7 +23,13 @@ fn emit_output(session: &Session, content: &str, banner: Option<&str>) -> Result
             println!("Wrote output to {}", output_path.display());
         }
     } else if let Some(label) = banner {
-        print_bannered_output(content, label);
+        if quiet_logs {
+            if !content.is_empty() {
+                println!("{}", content);
+            }
+        } else {
+            print_bannered_output(content, label);
+        }
     } else if !content.is_empty() {
         println!("{}", content);
     }
@@ -1765,5 +1773,13 @@ mod v0870_temp_obj_tests {
             .expect("exhaustion");
         assert_eq!(err.kind(), std::io::ErrorKind::AlreadyExists);
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn test_v0960_emit_output_quiet_empty_banner() {
+        use super::*;
+        let opts = SessionOptions::parse_from(["izelc", "--quiet"]);
+        let session = Session::new(opts);
+        emit_output(&session, "", Some("AST")).unwrap();
     }
 }

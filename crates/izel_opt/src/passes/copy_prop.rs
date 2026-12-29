@@ -107,9 +107,16 @@ impl Pass<MirBody> for CopyPropPass {
                                 Self::invalidate_if_move(rhs, &mut copies);
                                 Self::invalidate(&mut copies, dst);
                             }
-                            Rvalue::Unary(_, op) => {
+                            Rvalue::Unary(_, op) | Rvalue::Cast(op) => {
                                 changed |= Self::rewrite_operand(op, &copies);
                                 Self::invalidate_if_move(op, &mut copies);
+                                Self::invalidate(&mut copies, dst);
+                            }
+                            Rvalue::Array(ops) => {
+                                for op in ops {
+                                    changed |= Self::rewrite_operand(op, &copies);
+                                    Self::invalidate_if_move(op, &mut copies);
+                                }
                                 Self::invalidate(&mut copies, dst);
                             }
                             Rvalue::Ref(_, _) => {
@@ -423,5 +430,28 @@ mod tests {
         ];
         body.blocks[bb].terminator = Some(Terminator::Return(Some(Operand::Copy(Local(1)))));
         assert!(!CopyPropPass.run(&mut body));
+    }
+
+    #[test]
+    fn test_v0960_copy_prop_rvalue_array() {
+        let mut body = MirBody::new();
+        body.arg_count = 1;
+        for (name, ty) in [
+            ("a", Type::Prim(PrimType::I64)),
+            ("b", Type::Prim(PrimType::I64)),
+            ("arr", Type::Slice(Box::new(Type::Prim(PrimType::I64)))),
+        ] {
+            body.locals.push(LocalData {
+                name: name.to_string(),
+                ty,
+            });
+        }
+        let bb = body.entry;
+        body.blocks[bb].instructions = vec![
+            Instruction::Assign(Local(1), Rvalue::Use(Operand::Copy(Local(0)))),
+            Instruction::Assign(Local(2), Rvalue::Array(vec![Operand::Copy(Local(1))])),
+        ];
+        body.blocks[bb].terminator = Some(Terminator::Return(Some(Operand::Copy(Local(0)))));
+        assert!(CopyPropPass.run(&mut body));
     }
 }

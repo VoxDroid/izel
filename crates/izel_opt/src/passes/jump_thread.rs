@@ -90,7 +90,8 @@ impl JumpThreadPass {
             Rvalue::Binary(_, lhs, rhs) => {
                 Self::operand_reads_local(lhs, local) || Self::operand_reads_local(rhs, local)
             }
-            Rvalue::Unary(_, op) => Self::operand_reads_local(op, local),
+            Rvalue::Unary(_, op) | Rvalue::Cast(op) => Self::operand_reads_local(op, local),
+            Rvalue::Array(ops) => ops.iter().any(|op| Self::operand_reads_local(op, local)),
             Rvalue::Ref(l, _) => *l == local,
         }
     }
@@ -2092,5 +2093,17 @@ mod tests {
         body.blocks
             .add_edge(b_mid, b_else, ControlFlow::Conditional(false));
         assert!(JumpThreadPass.run(&mut body));
+    }
+
+    #[test]
+    fn test_v0960_jump_thread_rvalue_reads_local_array() {
+        assert!(JumpThreadPass::rvalue_reads_local(
+            &Rvalue::Array(vec![Operand::Copy(Local(1))]),
+            Local(1)
+        ));
+        assert!(!JumpThreadPass::rvalue_reads_local(
+            &Rvalue::Array(vec![Operand::Constant(Constant::Int(1))]),
+            Local(1)
+        ));
     }
 }

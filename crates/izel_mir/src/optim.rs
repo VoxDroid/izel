@@ -1095,7 +1095,7 @@ fn rvalue_to_key(rv: &Rvalue, dst_ty: Option<crate::Type>) -> Option<ValueKey> {
         )),
         Rvalue::Unary(op, inner) => Some(ValueKey::Unary(dst_ty, *op, operand_to_key(inner)?)),
         Rvalue::Ref(l, false) => Some(ValueKey::Ref(dst_ty, *l)),
-        Rvalue::Ref(_, true) | Rvalue::Use(_) => None,
+        Rvalue::Ref(_, true) | Rvalue::Use(_) | Rvalue::Cast(_) | Rvalue::Array(_) => None,
     }
 }
 
@@ -1242,12 +1242,17 @@ impl Sroa {
                             Rvalue::Ref(target, _) => {
                                 ref_taken.insert(*target);
                             }
-                            Rvalue::Use(op) | Rvalue::Unary(_, op) => {
+                            Rvalue::Use(op) | Rvalue::Unary(_, op) | Rvalue::Cast(op) => {
                                 record_move(op);
                                 if let Rvalue::Use(Operand::Copy(src)) = rv {
                                     if dst.0 >= body.arg_count && dst != src {
                                         copy_map.insert(*dst, *src);
                                     }
+                                }
+                            }
+                            Rvalue::Array(ops) => {
+                                for op in ops {
+                                    record_move(op);
                                 }
                             }
                             Rvalue::Binary(_, l, r) => {
@@ -1368,7 +1373,14 @@ impl Sroa {
                             rewrite_op(l, &mut changed);
                             rewrite_op(r, &mut changed);
                         }
-                        Rvalue::Unary(_, inner) => rewrite_op(inner, &mut changed),
+                        Rvalue::Unary(_, inner) | Rvalue::Cast(inner) => {
+                            rewrite_op(inner, &mut changed)
+                        }
+                        Rvalue::Array(ops) => {
+                            for op in ops {
+                                rewrite_op(op, &mut changed);
+                            }
+                        }
                         Rvalue::Ref(_, _) => {}
                     },
                     Instruction::Call(_, _, args) => {
@@ -1880,6 +1892,10 @@ impl SelfRecInline {
                                         Rvalue::Binary(*op, remap_op(l1), remap_op(r1))
                                     }
                                     Rvalue::Unary(op, o) => Rvalue::Unary(*op, remap_op(o)),
+                                    Rvalue::Cast(o) => Rvalue::Cast(remap_op(o)),
+                                    Rvalue::Array(ops) => {
+                                        Rvalue::Array(ops.iter().map(&remap_op).collect())
+                                    }
                                     Rvalue::Ref(l1, m) => Rvalue::Ref(remap_local(*l1), *m),
                                 };
                                 Instruction::Assign(remap_local(*l), mrv)
@@ -1982,7 +1998,12 @@ fn collect_used_locals_rvalue(rv: &Rvalue, used: &mut HashSet<Local>) {
             collect_used_locals_operand(l, used);
             collect_used_locals_operand(r, used);
         }
-        Rvalue::Unary(_, inner) => collect_used_locals_operand(inner, used),
+        Rvalue::Unary(_, inner) | Rvalue::Cast(inner) => collect_used_locals_operand(inner, used),
+        Rvalue::Array(ops) => {
+            for op in ops {
+                collect_used_locals_operand(op, used);
+            }
+        }
         Rvalue::Ref(local, _) => {
             used.insert(*local);
         }
@@ -2011,6 +2032,8 @@ fn remap_inlined_instruction(
                 Rvalue::Use(op) => Rvalue::Use(remap_op(op)),
                 Rvalue::Binary(op, l, r) => Rvalue::Binary(*op, remap_op(l), remap_op(r)),
                 Rvalue::Unary(op, inner) => Rvalue::Unary(*op, remap_op(inner)),
+                Rvalue::Cast(inner) => Rvalue::Cast(remap_op(inner)),
+                Rvalue::Array(ops) => Rvalue::Array(ops.iter().map(&remap_op).collect()),
                 Rvalue::Ref(l, m) => Rvalue::Ref(remap_local(*l), *m),
             };
             out.push(Instruction::Assign(remap_local(*d), remapped_rv));
@@ -6781,4 +6804,147 @@ fn test_v0910_licm_skips_storage_live_local() {
     body.blocks
         .add_edge(loop_body, hdr, ControlFlow::Unconditional);
     assert!(!Licm::run_changed(&mut body));
+}
+
+#[test]
+fn test_v0960_optim_copy_prop_and_inline_cast_array() {
+    use izel_typeck::type_system::PrimType;
+
+    // Sroa on Rvalue::Array: record_move + rewrite_op
+    let mut body = MirBody::new();
+    body.arg_count = 1;
+    for (name, ty) in [
+        ("a", Type::Prim(PrimType::I64)),
+        ("b", Type::Prim(PrimType::I64)),
+        ("arr", Type::Slice(Box::new(Type::Prim(PrimType::I64)))),
+    ] {
+        body.locals.push(LocalData {
+            name: name.to_string(),
+            ty,
+        });
+    }
+    let bb = body.entry;
+    body.blocks[bb].instructions = vec![
+        Instruction::Assign(Local(1), Rvalue::Use(Operand::Copy(Local(0)))),
+        Instruction::Assign(
+            Local(2),
+            Rvalue::Array(vec![
+                Operand::Copy(Local(1)),
+                Operand::Constant(Constant::Int(7)),
+            ]),
+        ),
+    ];
+    body.blocks[bb].terminator = Some(Terminator::Return(Some(Operand::Copy(Local(1)))));
+    assert!(Sroa::run_changed(&mut body));
+
+    let mut body_move = MirBody::new();
+    body_move.arg_count = 1;
+    for (name, ty) in [
+        ("a", Type::Prim(PrimType::I64)),
+        ("b", Type::Prim(PrimType::I64)),
+        ("arr", Type::Slice(Box::new(Type::Prim(PrimType::I64)))),
+    ] {
+        body_move.locals.push(LocalData {
+            name: name.to_string(),
+            ty,
+        });
+    }
+    let bbm = body_move.entry;
+    body_move.blocks[bbm].instructions = vec![
+        Instruction::Assign(Local(1), Rvalue::Use(Operand::Copy(Local(0)))),
+        Instruction::Assign(
+            Local(2),
+            Rvalue::Array(vec![Operand::Copy(Local(1)), Operand::Move(Local(0))]),
+        ),
+    ];
+    body_move.blocks[bbm].terminator = Some(Terminator::Return(Some(Operand::Copy(Local(1)))));
+    let _ = Sroa::run_changed(&mut body_move);
+
+    // SelfRecInline with Rvalue::Cast and Rvalue::Array in self-recursive body
+    let mut rec = MirBody::new();
+    rec.arg_count = 1;
+    for (name, ty) in [
+        ("n", Type::Prim(PrimType::I64)),
+        ("c", Type::Prim(PrimType::I32)),
+        ("arr", Type::Slice(Box::new(Type::Prim(PrimType::I32)))),
+        ("res", Type::Prim(PrimType::I64)),
+    ] {
+        rec.locals.push(LocalData {
+            name: name.to_string(),
+            ty,
+        });
+    }
+    let b0 = rec.entry;
+    let b_base = rec.blocks.add_node(BasicBlock {
+        instructions: vec![
+            Instruction::Assign(Local(1), Rvalue::Cast(Operand::Copy(Local(0)))),
+            Instruction::Assign(Local(2), Rvalue::Array(vec![Operand::Copy(Local(1))])),
+        ],
+        terminator: Some(Terminator::Return(Some(Operand::Constant(Constant::Int(
+            0,
+        ))))),
+    });
+    let b_rec = rec.blocks.add_node(BasicBlock {
+        instructions: vec![Instruction::Call(
+            Some(Local(3)),
+            "self_fn".to_string(),
+            vec![Operand::Constant(Constant::Int(0))],
+        )],
+        terminator: Some(Terminator::Return(Some(Operand::Copy(Local(3))))),
+    });
+    rec.blocks[b0].terminator = Some(Terminator::SwitchInt(
+        Operand::Copy(Local(0)),
+        vec![(0, b_base)],
+        b_rec,
+    ));
+    rec.blocks
+        .add_edge(b0, b_base, ControlFlow::Conditional(true));
+    rec.blocks
+        .add_edge(b0, b_rec, ControlFlow::Conditional(false));
+    let _ = SelfRecInline::run_for_name(&mut rec, "self_fn");
+
+    // Inline::run_module with callee containing Rvalue::Cast and Rvalue::Array
+    let mut callee = MirBody::new();
+    callee.arg_count = 1;
+    for (name, ty) in [
+        ("x", Type::Prim(PrimType::I64)),
+        ("c", Type::Prim(PrimType::I32)),
+        ("arr", Type::Slice(Box::new(Type::Prim(PrimType::I32)))),
+    ] {
+        callee.locals.push(LocalData {
+            name: name.to_string(),
+            ty,
+        });
+    }
+    let ce = callee.entry;
+    callee.blocks[ce].instructions = vec![
+        Instruction::Assign(Local(1), Rvalue::Cast(Operand::Copy(Local(0)))),
+        Instruction::Assign(Local(2), Rvalue::Array(vec![Operand::Copy(Local(1))])),
+    ];
+    callee.blocks[ce].terminator = Some(Terminator::Return(Some(Operand::Copy(Local(1)))));
+
+    let mut caller = MirBody::new();
+    caller.arg_count = 1;
+    for (name, ty) in [
+        ("p", Type::Prim(PrimType::I64)),
+        ("out", Type::Prim(PrimType::I32)),
+    ] {
+        caller.locals.push(LocalData {
+            name: name.to_string(),
+            ty,
+        });
+    }
+    let cae = caller.entry;
+    caller.blocks[cae].instructions = vec![Instruction::Call(
+        Some(Local(1)),
+        "small_cast_arr".to_string(),
+        vec![Operand::Copy(Local(0))],
+    )];
+    caller.blocks[cae].terminator = Some(Terminator::Return(Some(Operand::Copy(Local(1)))));
+
+    let mut bodies = vec![
+        ("small_cast_arr".to_string(), callee),
+        ("caller_fn".to_string(), caller),
+    ];
+    let _ = Inline::run_module(&mut bodies);
 }

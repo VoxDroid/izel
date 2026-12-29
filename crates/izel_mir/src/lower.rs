@@ -398,7 +398,9 @@ impl MirLowerer {
             HirExpr::Cascade { ty, .. } => ty.clone(),
             HirExpr::Seek { ty, .. } => ty.clone(),
             HirExpr::Tide(_, ty) | HirExpr::Cast(_, ty) => ty.clone(),
-            HirExpr::WitnessNew(_, ty) | HirExpr::Array(_, ty) => ty.clone(),
+            HirExpr::WitnessNew(_, ty) | HirExpr::Array(_, ty) | HirExpr::ArrayRepeat(_, _, ty) => {
+                ty.clone()
+            }
             HirExpr::Return(_) => Type::Prim(PrimType::Void),
             _ => Type::Error,
         }
@@ -1038,7 +1040,23 @@ impl MirLowerer {
             }
             HirExpr::Each { var, iter, body } => {
                 let iter_rv = self.lower_expr(iter);
-                let iter_op = self.rvalue_to_operand(iter_rv);
+                let iter_op = match self.rvalue_to_operand(iter_rv) {
+                    Operand::Move(l) => {
+                        let ref_local = self.new_local(
+                            "each_iter_ref".to_string(),
+                            Type::Pointer(
+                                Box::new(self.body.locals[l.0].ty.clone()),
+                                false,
+                                izel_typeck::type_system::Lifetime::Static,
+                            ),
+                        );
+                        self.body.blocks[self.current_block]
+                            .instructions
+                            .push(Instruction::Assign(ref_local, Rvalue::Ref(l, false)));
+                        Operand::Copy(ref_local)
+                    }
+                    other => other,
+                };
 
                 let cond_id = self.body.blocks.add_node(BasicBlock {
                     instructions: Vec::new(),
@@ -1307,10 +1325,11 @@ impl MirLowerer {
             HirExpr::Raw(inner, _) | HirExpr::Tide(inner, _) => self.lower_expr(inner),
             HirExpr::Cast(inner, ty) => {
                 let rv = self.lower_expr(inner);
+                let op = self.rvalue_to_operand(rv);
                 let temp = self.new_local("_cast".to_string(), ty.clone());
                 self.body.blocks[self.current_block]
                     .instructions
-                    .push(Instruction::Assign(temp, rv));
+                    .push(Instruction::Assign(temp, Rvalue::Cast(op)));
                 Rvalue::Use(Operand::Move(temp))
             }
             HirExpr::Bind { params, body, .. } => {
@@ -1395,11 +1414,27 @@ impl MirLowerer {
             }
             HirExpr::WitnessNew(_, _) => Rvalue::Use(Operand::Constant(Constant::Int(0))),
             HirExpr::Array(elems, _) => {
-                let mut last = Rvalue::Use(Operand::Constant(Constant::Int(0)));
-                for elem in elems {
-                    last = self.lower_expr(elem);
-                }
-                last
+                let ops = elems
+                    .iter()
+                    .map(|elem| {
+                        let rv = self.lower_expr(elem);
+                        self.rvalue_to_operand(rv)
+                    })
+                    .collect();
+                Rvalue::Array(ops)
+            }
+            HirExpr::ArrayRepeat(val, count, _) => {
+                let val_rv = self.lower_expr(val);
+                let val_op = self.rvalue_to_operand(val_rv);
+                let count_rv = self.lower_expr(count);
+                let count_op = self.rvalue_to_operand(count_rv);
+                let ops = match count_op {
+                    Operand::Constant(Constant::Int(n)) if (0..=256).contains(&n) => {
+                        vec![val_op; n as usize]
+                    }
+                    _ => vec![val_op],
+                };
+                Rvalue::Array(ops)
             }
         }
     }
@@ -1466,6 +1501,12 @@ impl MirLowerer {
                     }
                 }
             },
+            Rvalue::Cast(op) => self.operand_type(op),
+            Rvalue::Array(ops) => Type::Slice(Box::new(
+                ops.first()
+                    .map(|op| self.operand_type(op))
+                    .unwrap_or(Type::Prim(PrimType::I64)),
+            )),
             Rvalue::Ref(_, _) => Type::Pointer(
                 Box::new(Type::Prim(PrimType::I8)),
                 false,
@@ -3748,5 +3789,61 @@ mod tests {
         let _ = lowerer.lower_expr(&non_empty);
         let empty = HirExpr::Array(vec![], arr_ty);
         let _ = lowerer.lower_expr(&empty);
+    }
+
+    #[test]
+    fn test_v0960_mir_lower_each_move_array_repeat_and_cast_rvalue_type() {
+        let mut lowerer = MirLowerer::new();
+        let slice_ty = Type::Slice(Box::new(Type::Prim(PrimType::I32)));
+        let small = HirExpr::ArrayRepeat(
+            Box::new(HirExpr::Literal(izel_parser::ast::Literal::Int(5))),
+            Box::new(HirExpr::Literal(izel_parser::ast::Literal::Int(3))),
+            slice_ty.clone(),
+        );
+        let rv_small = lowerer.lower_expr(&small);
+        assert!(matches!(&rv_small, Rvalue::Array(ops) if ops.len() == 3));
+        assert_eq!(
+            lowerer.infer_rvalue_type(&rv_small),
+            Type::Slice(Box::new(Type::Prim(PrimType::I32)))
+        );
+
+        let large = HirExpr::ArrayRepeat(
+            Box::new(HirExpr::Literal(izel_parser::ast::Literal::Int(5))),
+            Box::new(HirExpr::Literal(izel_parser::ast::Literal::Int(300))),
+            slice_ty.clone(),
+        );
+        let rv_large = lowerer.lower_expr(&large);
+        assert!(matches!(&rv_large, Rvalue::Array(ops) if ops.len() == 1));
+
+        let rv_empty = Rvalue::Array(vec![]);
+        assert_eq!(
+            lowerer.infer_rvalue_type(&rv_empty),
+            Type::Slice(Box::new(Type::Prim(PrimType::I64)))
+        );
+
+        let rv_cast = Rvalue::Cast(Operand::Constant(Constant::Int(1)));
+        assert_eq!(
+            lowerer.infer_rvalue_type(&rv_cast),
+            Type::Prim(PrimType::I32)
+        );
+
+        // Each over a non-Copy (Slice) local -> Move -> Rvalue::Ref borrow
+        let l_slice = lowerer.new_local("items".to_string(), slice_ty.clone());
+        lowerer.vars.insert(izel_resolve::DefId(9001), l_slice);
+        let each_expr = HirExpr::Each {
+            var: "it".to_string(),
+            iter: Box::new(HirExpr::Ident(
+                "items".to_string(),
+                izel_resolve::DefId(9001),
+                slice_ty,
+                Span::dummy(),
+            )),
+            body: HirBlock {
+                stmts: vec![],
+                expr: None,
+                span: Span::dummy(),
+            },
+        };
+        let _ = lowerer.lower_expr(&each_expr);
     }
 }

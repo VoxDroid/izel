@@ -530,6 +530,11 @@ impl<'a> HirLowerer<'a> {
                 elems.iter().map(|e| self.lower_expr(e)).collect(),
                 Type::Error,
             ),
+            ast::Expr::ArrayRepeat(val, count) => HirExpr::ArrayRepeat(
+                Box::new(self.lower_expr(val)),
+                Box::new(self.lower_expr(count)),
+                Type::Error,
+            ),
         }
     }
 
@@ -632,6 +637,9 @@ fn expr_uses_member_access(e: &ast::Expr) -> bool {
         | ast::Expr::Next
         | ast::Expr::WitnessNew(_) => false,
         ast::Expr::Array(elems) => elems.iter().any(expr_uses_member_access),
+        ast::Expr::ArrayRepeat(val, count) => {
+            expr_uses_member_access(val) || expr_uses_member_access(count)
+        }
     }
 }
 
@@ -2162,5 +2170,34 @@ forge use_ptr(p: *Boxed) -> i64 {
         )]);
         assert!(!expr_uses_member_access(&arr_no));
         assert!(expr_uses_member_access(&arr_yes));
+    }
+
+    #[test]
+    fn test_v0960_hir_lower_array_repeat_and_member_access() {
+        let resolver = izel_resolve::Resolver::new(None);
+        let def_types = rustc_hash::FxHashMap::default();
+        let lowerer = HirLowerer::new(&resolver, &def_types);
+        let rep = ast::Expr::ArrayRepeat(
+            Box::new(ast::Expr::Literal(ast::Literal::Int(7))),
+            Box::new(ast::Expr::Literal(ast::Literal::Int(3))),
+        );
+        let lowered = lowerer.lower_expr(&rep);
+        assert!(matches!(lowered, HirExpr::ArrayRepeat(_, _, _)));
+
+        let mem = ast::Expr::Member(
+            Box::new(ast::Expr::Ident("obj".to_string(), Span::dummy())),
+            "field".to_string(),
+            Span::dummy(),
+        );
+        let lit = ast::Expr::Literal(ast::Literal::Int(1));
+        assert!(!expr_uses_member_access(&rep));
+        assert!(expr_uses_member_access(&ast::Expr::ArrayRepeat(
+            Box::new(mem.clone()),
+            Box::new(lit.clone()),
+        )));
+        assert!(expr_uses_member_access(&ast::Expr::ArrayRepeat(
+            Box::new(lit),
+            Box::new(mem),
+        )));
     }
 }

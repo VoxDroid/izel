@@ -261,6 +261,10 @@ fn collect_expr_idents(expr: &ast::Expr, out: &mut HashSet<String>) {
                 collect_expr_idents(e, out);
             }
         }
+        ast::Expr::ArrayRepeat(val, count) => {
+            collect_expr_idents(val, out);
+            collect_expr_idents(count, out);
+        }
         ast::Expr::WitnessNew(arg) => {
             collect_generic_arg_idents(arg, out);
         }
@@ -415,6 +419,10 @@ fn collect_block_calls(
                 for e in elems {
                     visit_expr(e, calls, has_zone, has_raw);
                 }
+            }
+            ast::Expr::ArrayRepeat(val, count) => {
+                visit_expr(val, calls, has_zone, has_raw);
+                visit_expr(count, calls, has_zone, has_raw);
             }
         }
     }
@@ -703,6 +711,10 @@ fn walk_expr_children(
                 walk_expr_children(e, on_stmt, on_expr);
             }
         }
+        ast::Expr::ArrayRepeat(val, count) => {
+            walk_expr_children(val, on_stmt, on_expr);
+            walk_expr_children(count, on_stmt, on_expr);
+        }
     }
 }
 
@@ -791,12 +803,14 @@ pub struct UnreachableAfterGiveLint;
 impl UnreachableAfterGiveLint {
     fn check_block(block: &ast::Block, context: &mut LintContext) {
         let mut saw_give = false;
+        let mut reported_unreachable = false;
         for stmt in &block.stmts {
             if saw_give {
                 context.report(izel_diagnostics::warning_with_code(
                     "W0007",
                     "unreachable statement after `give`",
                 ));
+                reported_unreachable = true;
                 break;
             }
             match stmt {
@@ -817,10 +831,12 @@ impl UnreachableAfterGiveLint {
         }
         if let Some(tail) = &block.expr {
             if saw_give {
-                context.report(izel_diagnostics::warning_with_code(
-                    "W0007",
-                    "unreachable statement after `give`",
-                ));
+                if !reported_unreachable {
+                    context.report(izel_diagnostics::warning_with_code(
+                        "W0007",
+                        "unreachable statement after `give`",
+                    ));
+                }
             } else {
                 Self::check_expr(tail, context);
             }
@@ -4130,5 +4146,43 @@ forge emit_io() ! io {
             diags.iter().any(|d| d.code.as_deref() == Some("W0006")),
             "expected W0006 self-assign inside array literal: {diags:?}"
         );
+    }
+
+    #[test]
+    fn test_v0960_lint_array_repeat_and_bridge() {
+        let src = r#"
+bridge "C" {
+    forge c_fn(x: i32) -> i32
+}
+forge helper(v: i32) -> i32 {
+    v
+}
+forge main() ! io {
+    let a = 1
+    let r = [helper(a); 3]
+    let _ = [{ a = a }; 2]
+    let _ = [println("hi"); 2]
+    let _ = r
+}
+"#;
+        let mut lex = izel_lexer::Lexer::new(src, izel_span::SourceId(0));
+        let mut toks = Vec::new();
+        loop {
+            let t = lex.next_token();
+            let done = t.kind == izel_lexer::TokenKind::Eof;
+            toks.push(t);
+            if done {
+                break;
+            }
+        }
+        let cst = izel_parser::Parser::new(toks, src.to_string()).parse_source_file();
+        let module = izel_ast_lower::Lowerer::new(src).lower_module(&cst);
+        let mgr = default_lint_manager();
+        let diags = mgr.run(&module);
+        assert!(
+            diags.iter().any(|d| d.code.as_deref() == Some("W0006")),
+            "expected W0006 inside ArrayRepeat: {diags:?}"
+        );
+        let _ = collect_fixits(&module, src);
     }
 }

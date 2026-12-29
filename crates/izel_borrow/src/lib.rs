@@ -135,10 +135,13 @@ impl BorrowChecker {
     fn instruction_uses_any(instr: &Instruction, aliases: &FxHashSet<Local>) -> bool {
         match instr {
             Instruction::Assign(_, rvalue) => match rvalue {
-                Rvalue::Use(op) | Rvalue::Unary(_, op) => Self::operand_uses_any(op, aliases),
+                Rvalue::Use(op) | Rvalue::Unary(_, op) | Rvalue::Cast(op) => {
+                    Self::operand_uses_any(op, aliases)
+                }
                 Rvalue::Binary(_, l, r) => {
                     Self::operand_uses_any(l, aliases) || Self::operand_uses_any(r, aliases)
                 }
+                Rvalue::Array(ops) => ops.iter().any(|op| Self::operand_uses_any(op, aliases)),
                 Rvalue::Ref(local, _) => aliases.contains(local),
             },
             Instruction::Phi(_, incoming) => incoming.iter().any(|(_, l)| aliases.contains(l)),
@@ -456,7 +459,12 @@ impl BorrowChecker {
                 self.transfer_operand(l, initialized, mir);
                 self.transfer_operand(r, initialized, mir);
             }
-            Rvalue::Unary(_, op) => self.transfer_operand(op, initialized, mir),
+            Rvalue::Unary(_, op) | Rvalue::Cast(op) => self.transfer_operand(op, initialized, mir),
+            Rvalue::Array(ops) => {
+                for op in ops {
+                    self.transfer_operand(op, initialized, mir);
+                }
+            }
             Rvalue::Ref(_, _) => {}
         }
     }
@@ -1262,8 +1270,13 @@ impl BorrowChecker {
                 self.check_operand(l, initialized, mir, active_borrows, block, inst_idx);
                 self.check_operand(r, initialized, mir, active_borrows, block, inst_idx);
             }
-            Rvalue::Unary(_, op) => {
+            Rvalue::Unary(_, op) | Rvalue::Cast(op) => {
                 self.check_operand(op, initialized, mir, active_borrows, block, inst_idx)
+            }
+            Rvalue::Array(ops) => {
+                for op in ops {
+                    self.check_operand(op, initialized, mir, active_borrows, block, inst_idx);
+                }
             }
             Rvalue::Ref(local, _) => {
                 if !initialized.contains(local) {
@@ -1448,7 +1461,12 @@ impl LivenessAnalysis {
                 Self::get_operand_use(l, uses, defs);
                 Self::get_operand_use(r, uses, defs);
             }
-            Rvalue::Unary(_, op) => Self::get_operand_use(op, uses, defs),
+            Rvalue::Unary(_, op) | Rvalue::Cast(op) => Self::get_operand_use(op, uses, defs),
+            Rvalue::Array(ops) => {
+                for op in ops {
+                    Self::get_operand_use(op, uses, defs);
+                }
+            }
             Rvalue::Ref(local, _) => {
                 if !defs.contains(local) {
                     uses.insert(*local);
@@ -4219,5 +4237,24 @@ mod tests {
 
         let mut bc = BorrowChecker::new();
         assert!(bc.check(&mir).is_ok(), "unexpected errors: {:?}", bc.errors);
+    }
+
+    #[test]
+    fn test_v0960_instruction_uses_any_array() {
+        let mut aliases = FxHashSet::default();
+        aliases.insert(Local(1));
+        let inst_hit = Instruction::Assign(
+            Local(2),
+            Rvalue::Array(vec![
+                Operand::Constant(Constant::Int(1)),
+                Operand::Copy(Local(1)),
+            ]),
+        );
+        let inst_miss = Instruction::Assign(
+            Local(2),
+            Rvalue::Array(vec![Operand::Constant(Constant::Int(1))]),
+        );
+        assert!(BorrowChecker::instruction_uses_any(&inst_hit, &aliases));
+        assert!(!BorrowChecker::instruction_uses_any(&inst_miss, &aliases));
     }
 }

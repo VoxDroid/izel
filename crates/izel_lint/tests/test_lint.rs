@@ -518,3 +518,44 @@ forge main() -> i32 {
     assert!(fixits5.iter().any(|f| f.code == "W0009"));
     assert!(fixits5.iter().any(|f| f.code == "W0010"));
 }
+
+#[test]
+fn v0960_lint_array_repeat_and_single_unreachable_after_give() {
+    use izel_ast_lower::Lowerer;
+    use izel_lexer::{Lexer, TokenKind};
+    use izel_parser::Parser;
+    use izel_span::SourceId;
+
+    let src = r#"
+forge main() -> i32 {
+    let n: i32 = 2;
+    let a = [n; 3];
+    let _ = a;
+    give 0;
+    let dead: i32 = 1;
+    dead
+}
+"#;
+    let mut lexer = Lexer::new(src, SourceId(0));
+    let mut tokens = Vec::new();
+    loop {
+        let tok = lexer.next_token();
+        let eof = tok.kind == TokenKind::Eof;
+        tokens.push(tok);
+        if eof {
+            break;
+        }
+    }
+    let cst = Parser::new(tokens, src.to_string()).parse_source_file();
+    let ast = Lowerer::new(src).lower_module(&cst);
+    let diags = default_lint_manager().run(&ast);
+    let w0007_count = diags
+        .iter()
+        .filter(|d| d.code.as_deref() == Some("W0007"))
+        .count();
+    assert_eq!(
+        w0007_count, 1,
+        "expected exactly one W0007 when both unreachable stmt and tail expr follow give, got: {:?}",
+        diags
+    );
+}

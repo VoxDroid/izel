@@ -101,6 +101,8 @@ pub enum Rvalue {
     Use(Operand),
     Binary(BinOp, Operand, Operand),
     Unary(UnOp, Operand),
+    Cast(Operand),
+    Array(Vec<Operand>),
     Ref(Local, bool), // bool is mut
 }
 

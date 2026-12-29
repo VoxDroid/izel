@@ -498,34 +498,67 @@ impl IncrementalCache {
             payload_sha256
         );
 
-        let had_existing_meta = final_meta.is_file();
-        let previous_artifact = if had_existing_meta {
-            Self::read_regular_nofollow(&final_artifact, None, None)
+        let _lock = self.acquire_entry_lock(fingerprint);
+        let had_existing_meta =
+            fs::symlink_metadata(&final_meta).is_ok_and(|m| m.file_type().is_file());
+        let backup_artifact = if had_existing_meta
+            && fs::symlink_metadata(&final_artifact).is_ok_and(|m| m.file_type().is_file())
+        {
+            let bak = self.root.join(format!(
+                "{}.art-bak.{}.tmp",
+                fingerprint,
+                std::process::id()
+            ));
+            let _ = fs::remove_file(&bak);
+            fs::hard_link(&final_artifact, &bak).ok().map(|()| bak)
         } else {
             None
         };
+        struct BackupGuard(Option<PathBuf>);
+        impl Drop for BackupGuard {
+            fn drop(&mut self) {
+                if let Some(bak) = self.0.take() {
+                    let _ = fs::remove_file(bak);
+                }
+            }
+        }
+        let mut backup_guard = BackupGuard(backup_artifact);
         self.write_atomic(fingerprint, "art", &final_artifact, bytes)?;
         if let Err(err) = self.write_atomic(fingerprint, "meta", &final_meta, meta.as_bytes()) {
             self.restore_artifact_on_meta_err(
-                fingerprint,
                 &final_artifact,
                 had_existing_meta,
-                previous_artifact.as_deref(),
+                backup_guard.0.take().as_deref(),
             );
             return Err(err);
         }
         Ok(final_artifact)
     }
 
+    fn acquire_entry_lock(&self, fingerprint: &str) -> Option<fs::File> {
+        let lock_path = self.root.join(format!("{}.lock", fingerprint));
+        let file = fs::OpenOptions::new()
+            .create(true)
+            .write(true)
+            .truncate(false)
+            .open(&lock_path)
+            .ok()?;
+        #[cfg(unix)]
+        {
+            use std::os::unix::io::AsRawFd;
+            let _ = unsafe { libc::flock(file.as_raw_fd(), libc::LOCK_EX) };
+        }
+        Some(file)
+    }
+
     fn restore_artifact_on_meta_err(
         &self,
-        fingerprint: &str,
         final_artifact: &Path,
         had_existing_meta: bool,
-        previous_artifact: Option<&[u8]>,
+        backup_artifact: Option<&Path>,
     ) {
-        if let Some(old_bytes) = previous_artifact {
-            let _ = self.write_atomic(fingerprint, "art-restore", final_artifact, old_bytes);
+        if let Some(bak) = backup_artifact {
+            let _ = fs::rename(bak, final_artifact);
         } else if !had_existing_meta {
             let _ = fs::remove_file(final_artifact);
         }
@@ -1149,12 +1182,32 @@ sha256={}
         assert!(cache.meta_path(&fp).is_file());
         // Existing snapshot restores the previous artifact bytes on meta-write failure; absent snapshot removes it
         fs::write(cache.artifact_path(&fp), b"corrupt-new").unwrap();
-        cache.restore_artifact_on_meta_err(&fp, &cache.artifact_path(&fp), true, Some(b"hello"));
+        let bak = cache.root().join("v0960-restore.bak");
+        fs::write(&bak, b"hello").unwrap();
+        cache.restore_artifact_on_meta_err(&cache.artifact_path(&fp), true, Some(&bak));
         assert_eq!(fs::read(cache.artifact_path(&fp)).unwrap(), b"hello");
-        cache.restore_artifact_on_meta_err(&fp, &cache.artifact_path(&fp), true, None);
+        cache.restore_artifact_on_meta_err(&cache.artifact_path(&fp), true, None);
         assert!(cache.artifact_path(&fp).exists());
-        cache.restore_artifact_on_meta_err(&fp, &cache.artifact_path(&fp), false, None);
+        cache.restore_artifact_on_meta_err(&cache.artifact_path(&fp), false, None);
         assert!(!cache.artifact_path(&fp).exists());
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn test_v0960_cache_store_missing_art_and_lock_dir() {
+        let dir =
+            std::env::temp_dir().join(format!("izel_v0960_cache_edge_{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        let cache = IncrementalCache::new(dir.clone());
+        let fp = "b".repeat(64);
+        cache.store(&fp, "ir", b"first").unwrap();
+        // Remove artifact while keeping meta so had_existing_meta && symlink_metadata(art) takes false branch
+        fs::remove_file(cache.artifact_path(&fp)).unwrap();
+        cache.store(&fp, "ir", b"second").unwrap();
+        // Pre-create a directory at <fp>.lock so acquire_entry_lock().ok()? takes None path
+        let fp2 = "c".repeat(64);
+        fs::create_dir_all(cache.root().join(format!("{}.lock", fp2))).unwrap();
+        cache.store(&fp2, "ir", b"third").unwrap();
         let _ = fs::remove_dir_all(&dir);
     }
 }
