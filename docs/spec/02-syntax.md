@@ -47,5 +47,5 @@ is specified by implementation and lowering phases.
 ## Array Literals and Repeat Expressions
 
 Array literals enclose zero or more comma-separated expressions in square brackets (`[e1, e2, ...]`), with an optional trailing comma.
-Array repeat expressions take the form `[value; count]` where `count` is a non-negative constant integer (`0..=256`).
+Array repeat expressions take the form `[value; count]` where `count` is a non-negative constant integer (`0..=256`). When `count > 1`, `value` MUST have a `Copy` type (non-`Copy` values and mutable pointers are rejected).
 Malformed repeat expressions with missing or trailing extra tokens are rejected.

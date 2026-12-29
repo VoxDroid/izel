@@ -1677,12 +1677,7 @@ impl<'ctx, 'a> MirCodegen<'ctx, 'a> {
             }
             Rvalue::Unary(izel_mir::UnOp::Neg, _) => false,
             Rvalue::Unary(izel_mir::UnOp::Not, op) => Self::is_unsigned_operand(op, body),
-            Rvalue::Cast(_, target_ty) => matches!(
-                target_ty,
-                Type::Prim(
-                    PrimType::U8 | PrimType::U16 | PrimType::U32 | PrimType::U64 | PrimType::U128
-                )
-            ),
+            Rvalue::Cast(inner, _) => Self::is_unsigned_operand(inner, body),
             Rvalue::Ref(_, _) | Rvalue::Array(_) => false,
         }
     }
@@ -2643,14 +2638,13 @@ impl<'ctx, 'a> MirCodegen<'ctx, 'a> {
                     .context
                     .struct_type(&[ptr_ty.into(), i64_ty.into()], false);
                 if vals.is_empty() {
+                    let dangling = self
+                        .builder
+                        .build_int_to_ptr(i64_ty.const_int(8, false), ptr_ty, "empty_slice_ptr")
+                        .expect("LLVM IR builder");
                     let s0 = self
                         .builder
-                        .build_insert_value(
-                            slice_ty.const_zero(),
-                            ptr_ty.const_null(),
-                            0,
-                            "slice_ptr",
-                        )
+                        .build_insert_value(slice_ty.const_zero(), dangling, 0, "slice_ptr")
                         .expect("LLVM IR builder");
                     let s1 = self
                         .builder
@@ -2664,10 +2658,54 @@ impl<'ctx, 'a> MirCodegen<'ctx, 'a> {
                 }
                 let elem_size = elem_ty.size_of().expect("sized LLVM basic type");
                 let count_val = i64_ty.const_int(vals.len() as u64, false);
+                let cur_fn = self
+                    .builder
+                    .get_insert_block()
+                    .expect("active basic block")
+                    .get_parent()
+                    .expect("parent function");
+                let oom_bb = self.context.append_basic_block(cur_fn, "arr_oom");
+                let alloc_bb = self.context.append_basic_block(cur_fn, "arr_alloc");
+                let ok_bb = self.context.append_basic_block(cur_fn, "arr_ok");
+                let umul_ovf_fn = self
+                    .module
+                    .get_function("llvm.umul.with.overflow.i64")
+                    .unwrap_or_else(|| {
+                        let ret_ty = self
+                            .context
+                            .struct_type(&[i64_ty.into(), self.context.bool_type().into()], false);
+                        self.module.add_function(
+                            "llvm.umul.with.overflow.i64",
+                            ret_ty.fn_type(&[i64_ty.into(), i64_ty.into()], false),
+                            None,
+                        )
+                    });
+                let mul_res = self
+                    .builder
+                    .build_call(
+                        umul_ovf_fn,
+                        &[elem_size.into(), count_val.into()],
+                        "arr_mul",
+                    )
+                    .expect("LLVM IR builder")
+                    .try_as_basic_value()
+                    .basic()
+                    .expect("umul returns struct")
+                    .into_struct_value();
                 let total_bytes = self
                     .builder
-                    .build_int_mul(elem_size, count_val, "arr_bytes")
+                    .build_extract_value(mul_res, 0, "arr_bytes")
+                    .expect("LLVM IR builder")
+                    .into_int_value();
+                let mul_ovf = self
+                    .builder
+                    .build_extract_value(mul_res, 1, "arr_mul_ovf")
+                    .expect("LLVM IR builder")
+                    .into_int_value();
+                self.builder
+                    .build_conditional_branch(mul_ovf, oom_bb, alloc_bb)
                     .expect("LLVM IR builder");
+                self.builder.position_at_end(alloc_bb);
                 let is_zero = self
                     .builder
                     .build_int_compare(
@@ -2702,14 +2740,6 @@ impl<'ctx, 'a> MirCodegen<'ctx, 'a> {
                     .basic()
                     .expect("malloc returns ptr")
                     .into_pointer_value();
-                let cur_fn = self
-                    .builder
-                    .get_insert_block()
-                    .expect("active basic block")
-                    .get_parent()
-                    .expect("parent function");
-                let oom_bb = self.context.append_basic_block(cur_fn, "arr_oom");
-                let ok_bb = self.context.append_basic_block(cur_fn, "arr_ok");
                 let is_null = self
                     .builder
                     .build_is_null(buf_ptr, "arr_is_null")
@@ -18044,23 +18074,27 @@ mod tests {
 
     #[test]
     fn test_v0960_codegen_cast_array_narrowing_opt_float_and_debug_spans() {
-        // is_unsigned_rvalue on Rvalue::Cast
+        // is_unsigned_rvalue on Rvalue::Cast inspects source operand signedness
         let mut body = izel_mir::MirBody::new();
         body.locals.push(izel_mir::LocalData {
             name: "u".to_string(),
             ty: Type::Prim(PrimType::U32),
         });
+        body.locals.push(izel_mir::LocalData {
+            name: "s".to_string(),
+            ty: Type::Prim(PrimType::I32),
+        });
         assert!(MirCodegen::is_unsigned_rvalue(
             &izel_mir::Rvalue::Cast(
                 izel_mir::Operand::Copy(izel_mir::Local(0)),
-                Type::Prim(PrimType::U32),
+                Type::Prim(PrimType::I64),
             ),
             &body
         ));
         assert!(!MirCodegen::is_unsigned_rvalue(
             &izel_mir::Rvalue::Cast(
-                izel_mir::Operand::Copy(izel_mir::Local(0)),
-                Type::Prim(PrimType::I32),
+                izel_mir::Operand::Copy(izel_mir::Local(1)),
+                Type::Prim(PrimType::U64),
             ),
             &body
         ));
@@ -18189,6 +18223,80 @@ mod tests {
             .fn_type(&[ctx.f32_type().into(), ctx.f64_type().into()], false);
         let fn_opt = module.add_function("f_opt_float", fn_ty_opt, None);
         assert!(cg.gen_mir_body(fn_opt, &opt_mir).is_err());
+    }
+
+    #[test]
+    fn test_v0990_codegen_cast_widening_uses_source_signedness() {
+        let ctx = Context::create();
+        let module = ctx.create_module("v0990_cast_sign");
+        let builder = ctx.create_builder();
+        let mut cg = MirCodegen::new(&ctx, &module, &builder);
+
+        let mut b1 = izel_mir::MirBody::new();
+        b1.locals.push(izel_mir::LocalData {
+            name: "s8".into(),
+            ty: Type::Prim(PrimType::I8),
+        });
+        b1.locals.push(izel_mir::LocalData {
+            name: "u64_dst".into(),
+            ty: Type::Prim(PrimType::U64),
+        });
+        b1.blocks[b1.entry]
+            .instructions
+            .push(izel_mir::Instruction::Assign(
+                izel_mir::Local(0),
+                izel_mir::Rvalue::Use(izel_mir::Operand::Constant(izel_mir::Constant::Int(-1))),
+            ));
+        b1.blocks[b1.entry]
+            .instructions
+            .push(izel_mir::Instruction::Assign(
+                izel_mir::Local(1),
+                izel_mir::Rvalue::Cast(
+                    izel_mir::Operand::Copy(izel_mir::Local(0)),
+                    Type::Prim(PrimType::U64),
+                ),
+            ));
+        b1.blocks[b1.entry].terminator = Some(izel_mir::Terminator::Return(Some(
+            izel_mir::Operand::Copy(izel_mir::Local(1)),
+        )));
+        let fn_ty1 = ctx.i64_type().fn_type(&[], false);
+        let fn1 = module.add_function("sext_i8_to_u64", fn_ty1, None);
+        cg.gen_mir_body(fn1, &b1).unwrap();
+
+        let mut b2 = izel_mir::MirBody::new();
+        b2.locals.push(izel_mir::LocalData {
+            name: "u8_l".into(),
+            ty: Type::Prim(PrimType::U8),
+        });
+        b2.locals.push(izel_mir::LocalData {
+            name: "i64_dst".into(),
+            ty: Type::Prim(PrimType::I64),
+        });
+        b2.blocks[b2.entry]
+            .instructions
+            .push(izel_mir::Instruction::Assign(
+                izel_mir::Local(0),
+                izel_mir::Rvalue::Use(izel_mir::Operand::Constant(izel_mir::Constant::Int(200))),
+            ));
+        b2.blocks[b2.entry]
+            .instructions
+            .push(izel_mir::Instruction::Assign(
+                izel_mir::Local(1),
+                izel_mir::Rvalue::Cast(
+                    izel_mir::Operand::Copy(izel_mir::Local(0)),
+                    Type::Prim(PrimType::I64),
+                ),
+            ));
+        b2.blocks[b2.entry].terminator = Some(izel_mir::Terminator::Return(Some(
+            izel_mir::Operand::Copy(izel_mir::Local(1)),
+        )));
+        let fn_ty2 = ctx.i64_type().fn_type(&[], false);
+        let fn2 = module.add_function("zext_u8_to_i64", fn_ty2, None);
+        cg.gen_mir_body(fn2, &b2).unwrap();
+
+        let ir = module.print_to_string().to_string();
+        assert!(ir.contains("sext i8"), "i8->u64 must emit sext: {}", ir);
+        assert!(ir.contains("zext i8"), "u8->i64 must emit zext: {}", ir);
     }
 
     #[test]

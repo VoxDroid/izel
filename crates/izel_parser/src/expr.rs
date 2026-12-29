@@ -93,9 +93,6 @@ impl Parser {
                     return false;
                 }
                 if self.generic_arg_depth > 0 && t.kind == TokenKind::Gt {
-                    if self.generic_arg_depth > 1 {
-                        return false;
-                    }
                     let after_shr = self
                         .tokens
                         .get(self.pos + offset + 2..)
@@ -119,7 +116,7 @@ impl Parser {
                                 | TokenKind::True
                                 | TokenKind::False
                         )
-                    )
+                    ) && self.has_closing_angles_from(self.pos + offset + 2, self.generic_arg_depth)
                 } else {
                     true
                 }

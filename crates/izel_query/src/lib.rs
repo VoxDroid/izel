@@ -121,6 +121,9 @@ impl Database {
 
     /// Record a dependency edge (`dependent` depends on `dependency`).
     pub fn record_dependency(&mut self, dependent: &str, dependency: &str) {
+        if dependent == dependency {
+            return;
+        }
         self.deps
             .entry(dependent.to_string())
             .or_default()
@@ -599,5 +602,12 @@ mod v0291_tests {
         let before = db.stats().invalidations;
         db.invalidate("failing_child");
         assert_eq!(db.stats().invalidations, before);
+    }
+    #[test]
+    fn test_v0990_record_dependency_ignores_self_loop() {
+        let mut db = Database::new();
+        db.record_dependency("k", "k");
+        assert!(db.dependencies_of("k").is_empty());
+        assert!(!db.dependents.contains_key("k"));
     }
 }

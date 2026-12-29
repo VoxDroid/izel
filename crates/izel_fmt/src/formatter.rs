@@ -31,6 +31,7 @@ struct Formatter<'a> {
     needs_indent: bool,
     last_token: Option<TokenKind>,
     last_was_generic_close: bool,
+    in_array_expr: usize,
 }
 
 impl<'a> Formatter<'a> {
@@ -42,6 +43,7 @@ impl<'a> Formatter<'a> {
             needs_indent: true,
             last_token: None,
             last_was_generic_close: false,
+            in_array_expr: 0,
         }
     }
 
@@ -194,6 +196,13 @@ impl<'a> Formatter<'a> {
                     self.format_element(child);
                 }
             }
+            NodeKind::ArrayExpr => {
+                self.in_array_expr += 1;
+                for child in &node.children {
+                    self.format_element(child);
+                }
+                self.in_array_expr -= 1;
+            }
             _ => {
                 for child in &node.children {
                     self.format_element(child);
@@ -295,28 +304,30 @@ impl<'a> Formatter<'a> {
         let is_prefix_minus_or_star = matches!(
             token.kind,
             TokenKind::Minus | TokenKind::Star | TokenKind::Ampersand
-        ) && !matches!(
-            self.last_token,
-            Some(
-                TokenKind::Ident
-                    | TokenKind::Int { .. }
-                    | TokenKind::Float
-                    | TokenKind::Str { .. }
-                    | TokenKind::InterpolatedStr { .. }
-                    | TokenKind::Char { .. }
-                    | TokenKind::Byte { .. }
-                    | TokenKind::ByteStr { .. }
-                    | TokenKind::True
-                    | TokenKind::False
-                    | TokenKind::Nil
-                    | TokenKind::SelfKw
-                    | TokenKind::SelfType
-                    | TokenKind::CloseParen
-                    | TokenKind::CloseBracket
-                    | TokenKind::CloseBrace
-                    | TokenKind::Question
-            )
-        );
+        ) && !(token.kind == TokenKind::Minus
+            && self.last_was_generic_close)
+            && !matches!(
+                self.last_token,
+                Some(
+                    TokenKind::Ident
+                        | TokenKind::Int { .. }
+                        | TokenKind::Float
+                        | TokenKind::Str { .. }
+                        | TokenKind::InterpolatedStr { .. }
+                        | TokenKind::Char { .. }
+                        | TokenKind::Byte { .. }
+                        | TokenKind::ByteStr { .. }
+                        | TokenKind::True
+                        | TokenKind::False
+                        | TokenKind::Nil
+                        | TokenKind::SelfKw
+                        | TokenKind::SelfType
+                        | TokenKind::CloseParen
+                        | TokenKind::CloseBracket
+                        | TokenKind::CloseBrace
+                        | TokenKind::Question
+                )
+            );
 
         let space_before = !is_prefix_minus_or_star
             && !is_generic_angle
@@ -370,7 +381,8 @@ impl<'a> Formatter<'a> {
 
         let space_after = space_before
             || (is_keyword && !is_value_keyword)
-            || matches!(token.kind, TokenKind::Comma | TokenKind::Colon);
+            || matches!(token.kind, TokenKind::Comma | TokenKind::Colon)
+            || (token.kind == TokenKind::Semicolon && self.in_array_expr > 0);
 
         let space_after_generic_close = self.last_was_generic_close
             && (matches!(
@@ -742,5 +754,43 @@ forge second() -> i64 { 2 }
         assert!(!f2.last_was_generic_close);
         f2.format_token(&token(TokenKind::Ident, 2, 3));
         assert_eq!(f2.output, "a > b");
+    }
+    #[test]
+    fn test_v0990_formatter_generic_close_minus_and_array_repeat_semicolon() {
+        let src = "forge main() { let b = [0; 10]; }";
+        let out = crate::format_source(src);
+        assert!(out.contains("[0; 10]"), "got: {out}");
+        assert_eq!(
+            out,
+            crate::format_source(&out),
+            "formatter must be idempotent"
+        );
+
+        // Direct CST test: GenericArgs closing `>` followed by binary `-`
+        let node = SyntaxNode::new(
+            NodeKind::BinaryExpr,
+            vec![
+                SyntaxElement::Node(SyntaxNode::new(
+                    NodeKind::GenericArgs,
+                    vec![
+                        SyntaxElement::Token(token(TokenKind::Lt, 0, 1)),
+                        SyntaxElement::Token(token(TokenKind::Ident, 1, 2)),
+                        SyntaxElement::Token(token(TokenKind::Gt, 2, 3)),
+                    ],
+                )),
+                SyntaxElement::Token(token(TokenKind::Minus, 4, 5)),
+                SyntaxElement::Token(token(
+                    TokenKind::Int {
+                        base: izel_lexer::Base::Decimal,
+                        empty_int: false,
+                    },
+                    6,
+                    7,
+                )),
+            ],
+        );
+        let mut f = Formatter::new("<T> - 1");
+        f.format_node(&node);
+        assert_eq!(f.output, "<T> - 1");
     }
 }

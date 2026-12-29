@@ -62,7 +62,7 @@ forge main() -> i32 { 0 }
         .output()
         .unwrap();
     assert!(out1.status.success());
-    // v0.98.0: --run conflicts with -o and --emit; --bench --quiet suppresses human output
+    // v0.99.0: --run conflicts with -o and --emit; --bench --quiet suppresses human output
     let simple_b = dir.join("simple_b.iz");
     std::fs::write(
         &simple_b,

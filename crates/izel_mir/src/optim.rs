@@ -1013,7 +1013,7 @@ impl Licm {
                     let sp = body.instr_spans.remove(&(node, old_idx));
                     let is_invariant = match &instr {
                         Instruction::Assign(dest, rv)
-                            if !matches!(rv, Rvalue::Ref(_, _))
+                            if !matches!(rv, Rvalue::Ref(_, _) | Rvalue::Array(_))
                                 && !rvalue_may_trap(rv, *dest, &body.locals) =>
                         {
                             let mut used = HashSet::new();
@@ -1608,8 +1608,10 @@ impl Inline {
             let block_ids: Vec<BlockId> = body.blocks.node_indices().collect();
             for block_id in block_ids {
                 let mut new_instrs = Vec::new();
+                let mut new_spans: Vec<Option<u32>> = Vec::new();
                 let old_instrs = std::mem::take(&mut body.blocks[block_id].instructions);
-                for instr in old_instrs {
+                for (old_idx, instr) in old_instrs.into_iter().enumerate() {
+                    let orig_span = body.instr_spans.remove(&(block_id, old_idx));
                     if let Instruction::Call(dest, ref callee, ref args) = instr {
                         if callee != caller_name {
                             if let Some(callee_body) = small_bodies.get(callee) {
@@ -1653,6 +1655,7 @@ impl Inline {
                                             Rvalue::Use(remap_op(ret_op)),
                                         ));
                                     }
+                                    new_spans.resize(new_instrs.len(), orig_span);
                                     changed = true;
                                     continue;
                                 }
@@ -1660,6 +1663,12 @@ impl Inline {
                         }
                     }
                     new_instrs.push(instr);
+                    new_spans.push(orig_span);
+                }
+                for (new_idx, sp) in new_spans.into_iter().enumerate() {
+                    if let Some(lo) = sp {
+                        body.instr_spans.insert((block_id, new_idx), lo);
+                    }
                 }
                 body.blocks[block_id].instructions = new_instrs;
             }
@@ -6829,6 +6838,109 @@ fn test_v0910_licm_skips_storage_live_local() {
     body.blocks
         .add_edge(loop_body, hdr, ControlFlow::Unconditional);
     assert!(!Licm::run_changed(&mut body));
+}
+
+#[test]
+fn test_v0990_licm_skips_array_and_inline_remaps_spans() {
+    use izel_typeck::type_system::PrimType;
+
+    let mut body = MirBody::new();
+    body.locals.push(LocalData {
+        name: "a".into(),
+        ty: Type::Slice(Box::new(Type::Prim(PrimType::I64))),
+    });
+    let arr_l = Local(0);
+    let pre = body.entry;
+    let hdr = body.blocks.add_node(BasicBlock {
+        instructions: vec![],
+        terminator: None,
+    });
+    let exit = body.blocks.add_node(BasicBlock {
+        instructions: vec![],
+        terminator: None,
+    });
+    body.blocks.add_edge(pre, hdr, ControlFlow::Unconditional);
+    body.blocks
+        .add_edge(hdr, hdr, ControlFlow::Conditional(true));
+    body.blocks
+        .add_edge(hdr, exit, ControlFlow::Conditional(false));
+    body.blocks[pre].terminator = Some(Terminator::Goto(hdr));
+    body.blocks[hdr].instructions.push(Instruction::Assign(
+        arr_l,
+        Rvalue::Array(vec![Operand::Constant(Constant::Int(1))]),
+    ));
+    body.blocks[hdr].terminator = Some(Terminator::SwitchInt(
+        Operand::Constant(Constant::Bool(true)),
+        vec![(1, hdr)],
+        exit,
+    ));
+    body.blocks[exit].terminator = Some(Terminator::Return(Some(Operand::Constant(
+        Constant::Int(0),
+    ))));
+    assert!(
+        !Licm::run_changed(&mut body),
+        "LICM must not hoist Rvalue::Array"
+    );
+
+    let mut callee = MirBody::new();
+    callee.locals.push(LocalData {
+        name: "x".into(),
+        ty: Type::Prim(PrimType::I64),
+    });
+    callee.locals.push(LocalData {
+        name: "tmp".into(),
+        ty: Type::Prim(PrimType::I64),
+    });
+    callee.arg_count = 1;
+    callee.blocks[callee.entry]
+        .instructions
+        .push(Instruction::Assign(
+            Local(1),
+            Rvalue::Binary(
+                BinOp::Add,
+                Operand::Copy(Local(0)),
+                Operand::Constant(Constant::Int(1)),
+            ),
+        ));
+    callee.blocks[callee.entry].terminator =
+        Some(Terminator::Return(Some(Operand::Copy(Local(1)))));
+
+    let mut caller = MirBody::new();
+    caller.locals.push(LocalData {
+        name: "r".into(),
+        ty: Type::Prim(PrimType::I64),
+    });
+    caller.locals.push(LocalData {
+        name: "r1".into(),
+        ty: Type::Prim(PrimType::I64),
+    });
+    caller.blocks[caller.entry]
+        .instructions
+        .push(Instruction::Call(
+            Some(Local(0)),
+            "inc".into(),
+            vec![Operand::Constant(Constant::Int(41))],
+        ));
+    caller.blocks[caller.entry]
+        .instructions
+        .push(Instruction::Assign(
+            Local(1),
+            Rvalue::Use(Operand::Copy(Local(0))),
+        ));
+    caller.instr_spans.insert((caller.entry, 0), 100);
+    caller.instr_spans.insert((caller.entry, 1), 200);
+    caller.blocks[caller.entry].terminator =
+        Some(Terminator::Return(Some(Operand::Copy(Local(1)))));
+
+    let mut mods = vec![("inc".into(), callee), ("main".into(), caller)];
+    assert!(Inline::run_module(&mut mods));
+    let main_body = &mods[1].1;
+    let last_idx = main_body.blocks[main_body.entry].instructions.len() - 1;
+    assert_eq!(main_body.instr_spans.get(&(main_body.entry, 0)), Some(&100));
+    assert_eq!(
+        main_body.instr_spans.get(&(main_body.entry, last_idx)),
+        Some(&200)
+    );
 }
 
 #[test]

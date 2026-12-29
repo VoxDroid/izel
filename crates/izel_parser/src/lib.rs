@@ -921,6 +921,52 @@ impl Parser {
         SyntaxNode::new(NodeKind::DrawDecl, children)
     }
 
+    pub(crate) fn has_closing_angles_from(&self, mut scan: usize, needed_gt: usize) -> bool {
+        let mut paren_depth = 0usize;
+        let mut angle_depth = 0usize;
+        let mut found_gt = 0usize;
+        while let Some(tok) = self.tokens.get(scan) {
+            match tok.kind {
+                TokenKind::OpenParen | TokenKind::OpenBracket => paren_depth += 1,
+                TokenKind::CloseParen | TokenKind::CloseBracket => {
+                    if paren_depth == 0 {
+                        break;
+                    }
+                    paren_depth -= 1;
+                }
+                TokenKind::Lt if paren_depth == 0 => {
+                    let is_shl = self
+                        .tokens
+                        .get(scan + 1)
+                        .is_some_and(|n| n.kind == TokenKind::Lt && n.span.lo == tok.span.hi);
+                    if is_shl {
+                        scan += 2;
+                        continue;
+                    }
+                    angle_depth += 1;
+                }
+                TokenKind::Gt if paren_depth == 0 => {
+                    if angle_depth > 0 {
+                        angle_depth -= 1;
+                    } else {
+                        found_gt += 1;
+                        if found_gt >= needed_gt {
+                            return true;
+                        }
+                    }
+                }
+                TokenKind::Semicolon | TokenKind::OpenBrace | TokenKind::CloseBrace
+                    if paren_depth == 0 =>
+                {
+                    break;
+                }
+                _ => {}
+            }
+            scan += 1;
+        }
+        false
+    }
+
     fn parse_generic_params(&mut self) -> SyntaxNode {
         let mut children = self.eat_trivia();
         let open = self.current_kind();
@@ -1016,7 +1062,7 @@ impl Parser {
                             .get(next_idx + 1)
                             .is_some_and(|n| n.kind == TokenKind::Lt && n.span.lo == cur.span.hi)
                 });
-                let is_shr_after_cur = self.generic_arg_depth == 1
+                let is_shr_after_cur = self.generic_arg_depth > 0
                     && self.tokens.get(next_idx).is_some_and(|cur| {
                         cur.kind == TokenKind::Gt
                             && self.tokens.get(next_idx + 1).is_some_and(|n| {
@@ -1039,6 +1085,7 @@ impl Parser {
                                     )
                                 },
                             )
+                            && self.has_closing_angles_from(next_idx + 2, self.generic_arg_depth)
                     });
                 let is_lt_cmp_after_cur = !is_shl_after_cur && next_after_cur == TokenKind::Lt && {
                     let mut angle_depth = 1usize;
@@ -1054,7 +1101,16 @@ impl Parser {
                                 }
                                 paren_depth -= 1;
                             }
-                            TokenKind::Lt if paren_depth == 0 => angle_depth += 1,
+                            TokenKind::Lt if paren_depth == 0 => {
+                                let is_shl = self.tokens.get(scan + 1).is_some_and(|n| {
+                                    n.kind == TokenKind::Lt && n.span.lo == tok.span.hi
+                                });
+                                if is_shl {
+                                    scan += 2;
+                                    continue;
+                                }
+                                angle_depth += 1;
+                            }
                             TokenKind::Gt if paren_depth == 0 => {
                                 if angle_depth == 0 {
                                     closed_outer = true;
@@ -3215,6 +3271,30 @@ mod v0292_coverage_tests {
     }
 
     #[test]
+    fn test_v0990_nested_generic_shr_and_shl_in_lt_cmp() {
+        let cst = parse_str("forge main() { let x: Foo<Bar<N >> 1>> = 0; let y: Foo<A<B << 1>> = 0; let z = Bar<Vec<i32>> - 1; }");
+        let dbg = format!("{:#?}", cst);
+        assert!(
+            dbg.contains("BinaryExpr"),
+            "expected nested generic shift BinaryExpr in CST: {}",
+            dbg
+        );
+        assert!(
+            !dbg.contains("Error"),
+            "unexpected Error node in CST: {}",
+            dbg
+        );
+
+        let cst2 = parse_str("forge f() { let a: Foo<Bar<(1 + 2) >> 1>> = 0; let b: Foo<Bar<N >> (1 + 2)>> = 0; let c: Foo<Bar<X << 1 >> 1>> = 0; let d: Foo<Bar<A<i32>>, (1 < 2)> = 0; }");
+        let dbg2 = format!("{:#?}", cst2);
+        assert!(
+            !dbg2.contains("Error"),
+            "unexpected Error in cst2: {}",
+            dbg2
+        );
+    }
+
+    #[test]
     fn test_v0980_nested_generic_shr_and_paren_lt_cmp() {
         // Hit generic_arg_depth > 1 with `>>` inside expression parsing (expr.rs:96-97)
         // and `TokenKind::Lt` while `paren_depth > 0` in generic lookahead (lib.rs:1057).
@@ -3256,6 +3336,51 @@ mod v0292_coverage_tests {
                 }
             }
             let _ = Parser::new(toks, src.to_string()).parse_source_file();
+        }
+    }
+
+    #[test]
+    fn test_v0990_has_closing_angles_and_shl_branches() {
+        let lex_all = |code: &str| {
+            let mut lex = izel_lexer::Lexer::new(code, izel_span::SourceId(0));
+            let mut toks = Vec::new();
+            loop {
+                let t = lex.next_token();
+                let done = t.kind == izel_lexer::TokenKind::Eof;
+                toks.push(t);
+                if done {
+                    break;
+                }
+            }
+            toks
+        };
+        let check = |code: &str, needed: usize, expected: bool| {
+            let toks = lex_all(code);
+            let parser = Parser::new(toks, code.to_string());
+            assert_eq!(
+                parser.has_closing_angles_from(0, needed),
+                expected,
+                "case: {code} needed={needed}"
+            );
+        };
+        check(")>", 1, false);
+        check("(a; b) >", 1, true);
+        check("a << b >", 1, true);
+        check("a < b > >", 1, true);
+        check("a <", 1, false);
+        check("a ; >", 1, false);
+        check("a >", 2, false);
+        check("(a < b) >", 1, true);
+        check("(a > b) >", 1, true);
+        check("a { >", 1, false);
+        check("(a { b }) >", 1, true);
+
+        for code in [
+            "forge f(x: Foo<a < b << c>) -> i32 { give 0; }",
+            "forge f(x: Foo<a < b < c>) -> i32 { give 0; }",
+        ] {
+            let toks = lex_all(code);
+            let _ = Parser::new(toks, code.to_string()).parse_source_file();
         }
     }
 }

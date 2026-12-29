@@ -26,7 +26,15 @@ fn write_file_atomic(path: &std::path::Path, bytes: &[u8], is_bin: bool) -> Resu
     let file_name = path.file_name().and_then(|n| n.to_str()).unwrap_or("out");
     let tmp_name = format!(".{}.izel-tmp-{}-{}", file_name, std::process::id(), seq);
     let tmp_path = path.with_file_name(tmp_name);
-    if let Err(e) = std::fs::write(&tmp_path, bytes) {
+    let write_res: std::io::Result<()> = {
+        use std::io::Write;
+        std::fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(&tmp_path)
+            .and_then(|mut f| f.write_all(bytes).and_then(|()| f.sync_all()))
+    };
+    if let Err(e) = write_res {
         let _ = std::fs::remove_file(&tmp_path);
         return Err(e.into());
     }
