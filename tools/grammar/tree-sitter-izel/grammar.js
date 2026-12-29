@@ -21,6 +21,8 @@ module.exports = grammar({
         $.impl_decl,
         $.dual_decl,
         $.alias_decl,
+        $.echo_decl,
+        $.macro_decl,
         $.static_decl,
         $.extern_decl,
         $.ward_decl,
@@ -112,6 +114,28 @@ module.exports = grammar({
         "{",
         repeat($.field_decl),
         "}",
+      ),
+
+    echo_decl: ($) =>
+      seq(
+        repeat($.attribute),
+        optional($.visibility),
+        "echo",
+        $.identifier,
+        optional(seq(":", $._type)),
+        "=",
+        $._expression,
+        optional(";"),
+      ),
+
+    macro_decl: ($) =>
+      seq(
+        repeat($.attribute),
+        optional($.visibility),
+        "macro",
+        $.identifier,
+        optional(seq("(", optional(commaSep1($.identifier)), ")")),
+        $.block,
       ),
 
     alias_decl: ($) =>

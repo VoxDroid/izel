@@ -269,7 +269,9 @@ pub fn resolve_dependencies_with_registry(
     registry: &RegistryConfig,
 ) -> Result<Vec<String>, String> {
     let mut resolved_downloads = Vec::new();
-    for (name, dep) in deps {
+    let mut sorted_deps: Vec<(&String, &Dependency)> = deps.iter().collect();
+    sorted_deps.sort_by_key(|(a, _)| *a);
+    for (name, dep) in sorted_deps {
         match dep {
             Dependency::Version(v) => {
                 println!(
@@ -443,17 +445,25 @@ pub fn fetch_git_dependency(
         {
             return false;
         }
-        let remote_ok = std::process::Command::new("git")
-            .args(["-C"])
-            .arg(dir)
+        let git_safe = || {
+            let mut c = std::process::Command::new("git");
+            c.args([
+                "-c",
+                "core.hooksPath=/dev/null",
+                "-c",
+                "core.fsmonitor=false",
+                "-C",
+            ])
+            .arg(dir);
+            c
+        };
+        let remote_ok = git_safe()
             .args(["remote", "get-url", "origin"])
             .output()
             .ok()
             .filter(|o| o.status.success())
             .is_some_and(|o| String::from_utf8_lossy(&o.stdout).trim() == spec.url);
-        let head_opt = std::process::Command::new("git")
-            .args(["-C"])
-            .arg(dir)
+        let head_opt = git_safe()
             .args(["rev-parse", "HEAD"])
             .output()
             .ok()
@@ -471,9 +481,7 @@ pub fn fetch_git_dependency(
             (None, Some(head)) => match spec.tag.as_deref().or(spec.branch.as_deref()) {
                 Some(ref_name) => {
                     let target = format!("{}^{{commit}}", ref_name);
-                    std::process::Command::new("git")
-                        .args(["-C"])
-                        .arg(dir)
+                    git_safe()
                         .args(["rev-parse", "--verify", &target])
                         .output()
                         .ok()
@@ -489,7 +497,13 @@ pub fn fetch_git_dependency(
             },
             _ => false,
         };
-        remote_ok && rev_ok
+        let clean_ok = git_safe()
+            .args(["status", "--porcelain"])
+            .output()
+            .ok()
+            .filter(|o| o.status.success())
+            .is_some_and(|o| o.stdout.is_empty());
+        remote_ok && rev_ok && clean_ok
     };
     let git_dir = checkout_dir.join(".git");
     if std::fs::symlink_metadata(&checkout_dir).is_ok_and(|m| m.is_dir())
@@ -526,7 +540,13 @@ pub fn fetch_git_dependency(
     ));
     let _ = std::fs::remove_dir_all(&stage_dir);
     let mut cmd = std::process::Command::new("git");
-    cmd.arg("clone");
+    cmd.args([
+        "-c",
+        "core.hooksPath=/dev/null",
+        "-c",
+        "core.fsmonitor=false",
+        "clone",
+    ]);
     if spec.rev.is_none() {
         cmd.args(["--depth", "1"]);
     }
@@ -549,6 +569,12 @@ pub fn fetch_git_dependency(
     if let Some(rev) = &spec.rev {
         let mut co_cmd = Command::new("git");
         co_cmd
+            .args([
+                "-c",
+                "core.hooksPath=/dev/null",
+                "-c",
+                "core.fsmonitor=false",
+            ])
             .current_dir(&stage_dir)
             .args(["checkout", "--quiet", "--detach", rev]);
         let co = run_git_cmd(&mut co_cmd, "Failed to invoke git checkout for", name)?;

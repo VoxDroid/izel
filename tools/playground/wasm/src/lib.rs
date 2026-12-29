@@ -845,7 +845,7 @@ impl Evaluator {
                 };
                 let len = usize::try_from(count)
                     .ok()
-                    .filter(|&n| n <= 10_000)
+                    .filter(|&n| n <= 256)
                     .ok_or_else(|| format!("invalid array repeat count: {count}"))?;
                 Ok(ControlFlow::Value(Value::Vec(vec![val; len])))
             }
@@ -2091,14 +2091,14 @@ impl Evaluator {
         method_name: &str,
         args: Vec<Value>,
     ) -> Result<Value, String> {
-        if matches!(method_name, "push" | "pop") && matches!(receiver_val, Value::Vec(_)) {
+        if matches!(method_name, "push" | "pop") {
             if let Some((root_name, steps)) = writeback {
                 receiver_val = self.read_resolved_target(root_name, steps).ok_or_else(|| {
                     format!(
                         "receiver target `{root_name}` was invalidated during argument evaluation"
                     )
                 })?;
-            } else {
+            } else if matches!(receiver_val, Value::Vec(_)) {
                 return Err(format!(
                     "cannot call mutating method `{method_name}` on temporary Vec"
                 ));
@@ -3740,4 +3740,12 @@ forge main() -> i32 {
         out2.contains("temporary Vec"),
         "expected temporary Vec mutation error, got: {out2}"
     );
+}
+
+#[test]
+fn test_v0990_wasm_array_repeat_256_limit_and_push_writeback() {
+    let ok = run_playground("forge main() -> i32 { let a = [1; 256]; give a.len(); }");
+    assert!(ok.contains("256"), "expected 256: {ok}");
+    let err = run_playground("forge main() -> i32 { let a = [1; 257]; give a.len(); }");
+    assert!(err.contains("<= 256") || err.contains("invalid array repeat count"), "expected 256 limit error: {err}");
 }

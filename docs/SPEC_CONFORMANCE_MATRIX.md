@@ -1,4 +1,4 @@
-# Izel Normative Specification Conformance Matrix (`v0.98.0`)
+# Izel Normative Specification Conformance Matrix (`v0.99.0`)
 
 This matrix maps every normative chapter and appendix of the Izel Language Specification (`docs/spec/`) to its executable conformance tests in the workspace test suite.
 

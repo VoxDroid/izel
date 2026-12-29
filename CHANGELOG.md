@@ -4,6 +4,17 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
+## [0.99.0] - 2026-12-29
+
+### Fixed
+- **Parser (Track 1)**: Added arbitrary-depth `has_closing_angles_from` lookahead so `>>` right-shift inside nested generic arguments (e.g., `Foo<Bar<N >> 1>>`) parses without prematurely closing outer generics while preserving `Bar<Vec<i32>> - 1`; fixed `<<` double-incrementing `angle_depth` in `is_lt_cmp_after_cur`.
+- **Type Checker & MIR (Track 2)**: Restricted `ArrayRepeat` `Copy` checks to reject mutable pointers (`*sole T`) and unresolved type variables (`Type::Var`); added compile-time integer constant evaluator `eval_hir_const_int` for `ArrayRepeat` MIR lowering without runtime traps; recorded tail expression spans in `lower_block` and remapped `instr_spans` in `Inline::run_module`; excluded `Rvalue::Array` heap allocations from `Licm` hoisting.
+- **LLVM Codegen (Track 3)**: Fixed `is_unsigned_rvalue` on `Rvalue::Cast` to inspect source operand signedness so `i8 -> u64` emits `sext` and `u8 -> i64` emits `zext`; hardened `Rvalue::Array` codegen with non-null aligned dangling pointer (`inttoptr(8)`) for empty slices and `llvm.umul.with.overflow.i64` overflow trap (`arr_oom`) before `malloc`.
+- **Driver & Query Cache (Track 4)**: Hardened `write_file_atomic` with `OpenOptions::create_new(true)` + `sync_all()` before rename; cleaned up newly written artifact in `restore_artifact_on_meta_err` when backup restoration fails; rejected self-loop dependency edges (`dependent == dependency`) in `Database::record_dependency`.
+- **Package Manager & Stdlib (Tracks 5–6)**: Sorted dependency resolution order deterministically in `resolve_dependencies_with_registry`; hardened `git` invocations with `-c core.hooksPath=/dev/null -c core.fsmonitor=false` and verified clean working trees (`git status --porcelain`) in `verify_checkout`; bumped `std/http.iz` `User-Agent` to `izel-http/0.99.0`.
+- **Formatter & LSP (Track 7)**: Preserved binary `-` spacing after closing generic angle brackets (`<T> - 1`) and space after `;` inside `[value; count]` array repeat expressions; aligned LSP completion trigger character to single-char `":"` per LSP 3.17.
+- **Installers, WASM Playground, Grammars & Spec (Tracks 8–10)**: Replaced silent `|| true` rollback handlers in `install.sh` with stderr warnings; trimmed trailing semicolons before appending to `PATH` in `install.ps1`; aligned WASM playground `ArrayRepeat` bound to `0..=256` and re-read receiver writeback before `Vec` check in `push`/`pop`; expanded VS Code TextMate grammar (`/~ ... ~/`, octal/floats, missing keywords, split `forge` captures), Tree-sitter grammar (`echo_decl`, `macro_decl`), `docs/spec/02-syntax.md`, and `docs/spec/appendix-a-grammar.md`.
+
 ## [0.98.0] - 2026-12-29
 
 ### Fixed

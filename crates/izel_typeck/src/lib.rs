@@ -3535,7 +3535,7 @@ impl TypeChecker {
                             Type::Prim(p) if !matches!(p, PrimType::Str)
                         ) || matches!(
                             pruned_val,
-                            Type::Pointer { .. } | Type::Witness(_) | Type::Var(_) | Type::Error
+                            Type::Pointer(_, false, _) | Type::Witness(_) | Type::Error
                         );
                         if n > 1 && !elem_is_copy {
                             self.diagnostics.push(
@@ -12713,6 +12713,55 @@ forge main(big: i64) -> i32 {
             tc_err.diagnostics.is_empty(),
             "unexpected diagnostics for Type::Error count: {:?}",
             tc_err.diagnostics
+        );
+    }
+
+    #[test]
+    fn test_v0990_array_repeat_rejects_mut_pointer_and_unresolved_var() {
+        let mut tc = TypeChecker::new();
+        for (name, is_mut) in [("p_mut", true), ("p_imm", false)] {
+            tc.env[0].insert(
+                name.to_string(),
+                Scheme {
+                    vars: vec![],
+                    effect_vars: vec![],
+                    names: vec![],
+                    bounds: vec![],
+                    ty: Type::Pointer(
+                        Box::new(Type::Prim(PrimType::I64)),
+                        is_mut,
+                        Lifetime::Static,
+                    ),
+                    param_names: vec![],
+                    requires: vec![],
+                    ensures: vec![],
+                    intrinsic: None,
+                    visibility: ast::Visibility::Open,
+                },
+            );
+        }
+        let bad = ast::Expr::ArrayRepeat(
+            Box::new(ast::Expr::Ident("p_mut".into(), izel_span::Span::dummy())),
+            Box::new(ast::Expr::Literal(ast::Literal::Int(2))),
+        );
+        let _ = tc.infer_expr(&bad);
+        assert!(
+            tc.diagnostics
+                .iter()
+                .any(|d| d.message.contains("not copyable")),
+            "expected non-copyable diagnostic for mutable pointer repeat: {:?}",
+            tc.diagnostics
+        );
+        let count_before = tc.diagnostics.len();
+        let ok = ast::Expr::ArrayRepeat(
+            Box::new(ast::Expr::Ident("p_imm".into(), izel_span::Span::dummy())),
+            Box::new(ast::Expr::Literal(ast::Literal::Int(2))),
+        );
+        let _ = tc.infer_expr(&ok);
+        assert_eq!(
+            tc.diagnostics.len(),
+            count_before,
+            "immutable pointer should be copyable"
         );
     }
 

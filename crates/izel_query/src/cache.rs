@@ -595,7 +595,9 @@ impl IncrementalCache {
         backup_artifact: Option<&Path>,
     ) {
         if let Some(bak) = backup_artifact {
-            let _ = fs::rename(bak, final_artifact);
+            if fs::rename(bak, final_artifact).is_err() {
+                let _ = fs::remove_file(final_artifact);
+            }
         } else if !had_existing_meta {
             let _ = fs::remove_file(final_artifact);
         }
@@ -1344,6 +1346,20 @@ sha256={}
             super::FORCE_CACHE_IO_FAIL.with(|c| c.set(5));
             assert!(cache.store(&fp, "ir", b"fifth").is_err());
         }
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn test_v0990_restore_artifact_on_meta_err_removes_orphan_when_bak_rename_fails() {
+        let dir = std::env::temp_dir().join("izel_cache_v0990_orphan_test");
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        let cache = IncrementalCache::new(dir.clone());
+        let art = dir.join("orphan.ir");
+        fs::write(&art, b"new-bytes").unwrap();
+        let missing_bak = dir.join("does_not_exist.bak");
+        cache.restore_artifact_on_meta_err(&art, true, Some(&missing_bak));
+        assert!(!art.exists());
         let _ = fs::remove_dir_all(&dir);
     }
 }

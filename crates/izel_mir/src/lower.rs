@@ -240,7 +240,27 @@ impl MirLowerer {
             return Rvalue::Use(Operand::Constant(Constant::Bool(false)));
         }
         if let Some(expr) = &block.expr {
-            self.lower_expr(expr)
+            let start_block = self.current_block;
+            let start_idx = self.body.blocks[start_block].instructions.len();
+            let start_nodes = self.body.blocks.node_count();
+            let rv = self.lower_expr(expr);
+            if let Some(lo) = Self::expr_span_lo(expr) {
+                let end_idx = self.body.blocks[start_block].instructions.len();
+                for idx in start_idx..end_idx {
+                    self.body
+                        .instr_spans
+                        .entry((start_block, idx))
+                        .or_insert(lo);
+                }
+                for node_i in start_nodes..self.body.blocks.node_count() {
+                    let bid = petgraph::graph::NodeIndex::new(node_i);
+                    let len = self.body.blocks[bid].instructions.len();
+                    for idx in 0..len {
+                        self.body.instr_spans.entry((bid, idx)).or_insert(lo);
+                    }
+                }
+            }
+            rv
         } else {
             Rvalue::Use(Operand::Constant(Constant::Bool(false)))
         }
@@ -1437,12 +1457,8 @@ impl MirLowerer {
             HirExpr::ArrayRepeat(val, count, _) => {
                 let val_rv = self.lower_expr(val);
                 let val_op = self.rvalue_to_operand(val_rv);
-                let count_rv = self.lower_expr(count);
-                let count_op = self.rvalue_to_operand(count_rv);
-                let ops = match count_op {
-                    Operand::Constant(Constant::Int(n)) if (0..=256).contains(&n) => {
-                        vec![val_op; n as usize]
-                    }
+                let ops = match Self::eval_hir_const_int(count) {
+                    Some(n) if (0..=256).contains(&n) => vec![val_op; n as usize],
                     _ => {
                         self.body.blocks[self.current_block].instructions.push(
                             Instruction::Assert(
@@ -1455,6 +1471,28 @@ impl MirLowerer {
                 };
                 Rvalue::Array(ops)
             }
+        }
+    }
+
+    fn eval_hir_const_int(expr: &HirExpr) -> Option<i128> {
+        match expr {
+            HirExpr::Literal(izel_parser::ast::Literal::Int(n)) => Some(*n),
+            HirExpr::Unary(izel_parser::ast::UnaryOp::Neg, inner, _) => {
+                Self::eval_hir_const_int(inner)?.checked_neg()
+            }
+            HirExpr::Binary(op, l, r, _) => {
+                let lv = Self::eval_hir_const_int(l)?;
+                let rv = Self::eval_hir_const_int(r)?;
+                match op {
+                    izel_parser::ast::BinaryOp::Add => lv.checked_add(rv),
+                    izel_parser::ast::BinaryOp::Sub => lv.checked_sub(rv),
+                    izel_parser::ast::BinaryOp::Mul => lv.checked_mul(rv),
+                    izel_parser::ast::BinaryOp::Div => lv.checked_div(rv),
+                    izel_parser::ast::BinaryOp::Rem => lv.checked_rem(rv),
+                    _ => None,
+                }
+            }
+            _ => None,
         }
     }
 
@@ -3808,6 +3846,129 @@ mod tests {
         let _ = lowerer.lower_expr(&non_empty);
         let empty = HirExpr::Array(vec![], arr_ty);
         let _ = lowerer.lower_expr(&empty);
+    }
+
+    #[test]
+    fn test_v0990_mir_lower_array_repeat_const_expr_and_tail_span() {
+        let count_expr = HirExpr::Binary(
+            izel_parser::ast::BinaryOp::Add,
+            Box::new(HirExpr::Binary(
+                izel_parser::ast::BinaryOp::Mul,
+                Box::new(HirExpr::Literal(izel_parser::ast::Literal::Int(2))),
+                Box::new(HirExpr::Literal(izel_parser::ast::Literal::Int(3))),
+                Type::Prim(PrimType::I64),
+            )),
+            Box::new(HirExpr::Binary(
+                izel_parser::ast::BinaryOp::Sub,
+                Box::new(HirExpr::Binary(
+                    izel_parser::ast::BinaryOp::Div,
+                    Box::new(HirExpr::Literal(izel_parser::ast::Literal::Int(6))),
+                    Box::new(HirExpr::Literal(izel_parser::ast::Literal::Int(2))),
+                    Type::Prim(PrimType::I64),
+                )),
+                Box::new(HirExpr::Binary(
+                    izel_parser::ast::BinaryOp::Rem,
+                    Box::new(HirExpr::Literal(izel_parser::ast::Literal::Int(5))),
+                    Box::new(HirExpr::Literal(izel_parser::ast::Literal::Int(3))),
+                    Type::Prim(PrimType::I64),
+                )),
+                Type::Prim(PrimType::I64),
+            )),
+            Type::Prim(PrimType::I64),
+        );
+        assert_eq!(MirLowerer::eval_hir_const_int(&count_expr), Some(7));
+        let neg_expr = HirExpr::Unary(
+            izel_parser::ast::UnaryOp::Neg,
+            Box::new(HirExpr::Literal(izel_parser::ast::Literal::Int(1))),
+            Type::Prim(PrimType::I64),
+        );
+        assert_eq!(MirLowerer::eval_hir_const_int(&neg_expr), Some(-1));
+        let unsupported_bin = HirExpr::Binary(
+            izel_parser::ast::BinaryOp::BitXor,
+            Box::new(HirExpr::Literal(izel_parser::ast::Literal::Int(1))),
+            Box::new(HirExpr::Literal(izel_parser::ast::Literal::Int(2))),
+            Type::Prim(PrimType::I64),
+        );
+        assert_eq!(MirLowerer::eval_hir_const_int(&unsupported_bin), None);
+        let non_const = HirExpr::Literal(izel_parser::ast::Literal::Bool(true));
+        let neg_non_const = HirExpr::Unary(
+            izel_parser::ast::UnaryOp::Neg,
+            Box::new(non_const.clone()),
+            Type::Prim(PrimType::I64),
+        );
+        assert_eq!(MirLowerer::eval_hir_const_int(&neg_non_const), None);
+        let bin_l_none = HirExpr::Binary(
+            izel_parser::ast::BinaryOp::Add,
+            Box::new(non_const.clone()),
+            Box::new(HirExpr::Literal(izel_parser::ast::Literal::Int(1))),
+            Type::Prim(PrimType::I64),
+        );
+        assert_eq!(MirLowerer::eval_hir_const_int(&bin_l_none), None);
+        let bin_r_none = HirExpr::Binary(
+            izel_parser::ast::BinaryOp::Add,
+            Box::new(HirExpr::Literal(izel_parser::ast::Literal::Int(1))),
+            Box::new(non_const),
+            Type::Prim(PrimType::I64),
+        );
+        assert_eq!(MirLowerer::eval_hir_const_int(&bin_r_none), None);
+
+        let mut lowerer = MirLowerer::new();
+        let ar_expr = HirExpr::ArrayRepeat(
+            Box::new(HirExpr::Literal(izel_parser::ast::Literal::Int(1))),
+            Box::new(HirExpr::Binary(
+                izel_parser::ast::BinaryOp::Add,
+                Box::new(HirExpr::Literal(izel_parser::ast::Literal::Int(2))),
+                Box::new(HirExpr::Literal(izel_parser::ast::Literal::Int(2))),
+                Type::Prim(PrimType::I64),
+            )),
+            Type::Slice(Box::new(Type::Prim(PrimType::I64))),
+        );
+        let rv = lowerer.lower_expr(&ar_expr);
+        assert!(matches!(&rv, Rvalue::Array(ops) if ops.len() == 4));
+        assert!(
+            !lowerer.body.blocks[lowerer.body.entry]
+                .instructions
+                .iter()
+                .any(|i| matches!(i, Instruction::Assert(_, _))),
+            "const-expr ArrayRepeat must not emit invalid count trap"
+        );
+
+        // Verify tail expression populates instr_spans (including multi-block Given tail)
+        let mut l2 = MirLowerer::new();
+        let tail_sp = izel_span::Span::new(
+            izel_span::BytePos(10),
+            izel_span::BytePos(11),
+            izel_span::SourceId(0),
+        );
+        let blk = HirBlock {
+            stmts: vec![],
+            expr: Some(Box::new(HirExpr::Given {
+                cond: Box::new(HirExpr::Ident(
+                    "c".into(),
+                    izel_resolve::DefId(2),
+                    Type::Prim(PrimType::Bool),
+                    tail_sp,
+                )),
+                then_block: HirBlock {
+                    stmts: vec![],
+                    expr: Some(Box::new(HirExpr::Literal(izel_parser::ast::Literal::Int(
+                        1,
+                    )))),
+                    span: tail_sp,
+                },
+                else_expr: Some(Box::new(HirExpr::Literal(izel_parser::ast::Literal::Int(
+                    2,
+                )))),
+                ty: Type::Prim(PrimType::I64),
+            })),
+            span: tail_sp,
+        };
+        let _ = l2.lower_block(&blk);
+        assert!(
+            l2.body.instr_spans.values().any(|&lo| lo == 10),
+            "expected tail expression span 10 in instr_spans: {:?}",
+            l2.body.instr_spans
+        );
     }
 
     #[test]

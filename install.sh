@@ -2,7 +2,7 @@
 # Izel Programming Language one-line installer (Linux x86_64/aarch64, macOS aarch64)
 # Usage:
 #   curl -fsSL https://raw.githubusercontent.com/VoxDroid/izel/main/install.sh | bash
-#   curl -fsSL https://raw.githubusercontent.com/VoxDroid/izel/main/install.sh | bash -s -- --version v0.98.0
+#   curl -fsSL https://raw.githubusercontent.com/VoxDroid/izel/main/install.sh | bash -s -- --version v0.99.0
 
 set -euo pipefail
 
@@ -99,7 +99,7 @@ if [[ -z "${INSTALL_DIR//[[:space:]]/}" ]]; then
 fi
 if [[ -n "$VERSION" && "$VERSION" != "latest" ]]; then
     if [[ ! "$VERSION" =~ ^[vV]?[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z-]+(\.[0-9A-Za-z-]+)*)?$ ]]; then
-        echo "[error] Invalid --version value: '${VERSION}'. Expected e.g. v0.98.0 or latest." >&2
+        echo "[error] Invalid --version value: '${VERSION}'. Expected e.g. v0.99.0 or latest." >&2
         exit 2
     fi
     VERSION="v${VERSION#[vV]}"
@@ -220,9 +220,9 @@ for bin_name in izelc izel; do
         if ! cp -p "${INSTALL_DIR}/bin/${bin_name}" "${INSTALL_DIR}/bin/${bin_name}.old"; then
             for rb in izelc izel; do
                 if [[ -f "${INSTALL_DIR}/bin/${rb}.old" ]]; then
-                    mv -f "${INSTALL_DIR}/bin/${rb}.old" "${INSTALL_DIR}/bin/${rb}" || true
+                    mv -f "${INSTALL_DIR}/bin/${rb}.old" "${INSTALL_DIR}/bin/${rb}" || echo "[warn] rollback failed restoring ${INSTALL_DIR}/bin/${rb}" >&2
                 elif [[ " ${INSTALLED_BINS} " == *" ${rb} "* ]]; then
-                    rm -f "${INSTALL_DIR}/bin/${rb}" || true
+                    rm -f "${INSTALL_DIR}/bin/${rb}" || echo "[warn] rollback failed removing ${INSTALL_DIR}/bin/${rb}" >&2
                 fi
                 rm -f "${INSTALL_DIR}/bin/${rb}.new"
             done
@@ -234,9 +234,9 @@ for bin_name in izelc izel; do
     if ! mv -f "${INSTALL_DIR}/bin/${bin_name}.new" "${INSTALL_DIR}/bin/${bin_name}"; then
         for rb in izelc izel; do
             if [[ -f "${INSTALL_DIR}/bin/${rb}.old" ]]; then
-                mv -f "${INSTALL_DIR}/bin/${rb}.old" "${INSTALL_DIR}/bin/${rb}" || true
+                mv -f "${INSTALL_DIR}/bin/${rb}.old" "${INSTALL_DIR}/bin/${rb}" || echo "[warn] rollback failed restoring ${INSTALL_DIR}/bin/${rb}" >&2
             elif [[ " ${INSTALLED_BINS} " == *" ${rb} "* ]]; then
-                rm -f "${INSTALL_DIR}/bin/${rb}" || true
+                rm -f "${INSTALL_DIR}/bin/${rb}" || echo "[warn] rollback failed removing ${INSTALL_DIR}/bin/${rb}" >&2
             fi
             rm -f "${INSTALL_DIR}/bin/${rb}.new"
         done
@@ -249,11 +249,11 @@ done
 rollback_binaries() {
     for rb in izelc izel; do
         if [[ -f "${INSTALL_DIR}/bin/${rb}.old" ]]; then
-            mv -f "${INSTALL_DIR}/bin/${rb}.old" "${INSTALL_DIR}/bin/${rb}" || true
+            mv -f "${INSTALL_DIR}/bin/${rb}.old" "${INSTALL_DIR}/bin/${rb}" || echo "[warn] rollback failed restoring ${INSTALL_DIR}/bin/${rb}" >&2
         elif [[ " ${INSTALLED_BINS} " == *" ${rb} "* ]]; then
-            rm -f "${INSTALL_DIR}/bin/${rb}" || true
+            rm -f "${INSTALL_DIR}/bin/${rb}" || echo "[warn] rollback failed removing ${INSTALL_DIR}/bin/${rb}" >&2
         fi
-        rm -f "${INSTALL_DIR}/bin/${rb}.new" || true
+        rm -f "${INSTALL_DIR}/bin/${rb}.new" || echo "[warn] rollback failed removing ${INSTALL_DIR}/bin/${rb}.new" >&2
     done
 }
 
@@ -270,7 +270,7 @@ if [[ -d "${INSTALL_DIR}/std.new" ]]; then
         rm -rf "${INSTALL_DIR}/std.old"
     else
         if [[ -d "${INSTALL_DIR}/std.old" ]]; then
-            mv "${INSTALL_DIR}/std.old" "${INSTALL_DIR}/std" || true
+            mv "${INSTALL_DIR}/std.old" "${INSTALL_DIR}/std" || echo "[warn] rollback failed restoring ${INSTALL_DIR}/std" >&2
         fi
         rollback_binaries
         rm -rf "${INSTALL_DIR}/std.new"
