@@ -6,7 +6,7 @@ Security fixes are applied to the current release line on `main`.
 
 | Version | Supported |
 | --- | --- |
-| `0.98.x` (`main`) | Yes |
+| `0.99.x` (`main`) | Yes |
 | `< 0.99.0` | Best effort / upgrade recommended |
 
 ## Release Verification & Supply-Chain Integrity
