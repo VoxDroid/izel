@@ -1405,6 +1405,9 @@ impl<'a> Lowerer<'a> {
                 expr.unwrap_or(ast::Expr::Literal(ast::Literal::Nil))
             }
             NodeKind::ArrayExpr => {
+                let has_semicolon = node.children.iter().any(
+                    |c| matches!(c, SyntaxElement::Token(t) if t.kind == TokenKind::Semicolon),
+                );
                 let mut elems = Vec::new();
                 for child in &node.children {
                     if let SyntaxElement::Node(n) = child {
@@ -1413,7 +1416,14 @@ impl<'a> Lowerer<'a> {
                         }
                     }
                 }
-                ast::Expr::Array(elems)
+                if has_semicolon && elems.len() == 2 {
+                    let mut it = elems.into_iter();
+                    let val = it.next().unwrap();
+                    let count = it.next().unwrap();
+                    ast::Expr::ArrayRepeat(Box::new(val), Box::new(count))
+                } else {
+                    ast::Expr::Array(elems)
+                }
             }
             NodeKind::BinaryExpr => {
                 let mut parts = Vec::new();
@@ -7359,6 +7369,10 @@ forge f(c: i64) -> i64 {
         assert!(matches!(lower_one("[1, 2]"), ast::Expr::Array(v) if v.len() == 2));
         assert!(matches!(lower_one("[]"), ast::Expr::Array(v) if v.is_empty()));
         assert!(matches!(lower_one("[1; ]"), ast::Expr::Array(v) if v.len() == 1));
-        assert!(matches!(lower_one("[1; 4, 5]"), ast::Expr::Array(v) if v.len() == 2));
+        assert!(matches!(
+            lower_one("[1; 4, 5]"),
+            ast::Expr::ArrayRepeat(_, _)
+        ));
+        assert!(matches!(lower_one("[0; 4]"), ast::Expr::ArrayRepeat(_, _)));
     }
 }

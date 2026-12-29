@@ -154,8 +154,10 @@ pub fn resolve_cached_git_dir(
     }
 }
 
+const MAX_GIT_CONFIG_BYTES: u64 = 1024 * 1024;
+
 fn read_regular_file_nofollow(path: &Path) -> std::io::Result<String> {
-    #[cfg(not(unix))]
+    #[cfg(all(not(unix), not(windows)))]
     if !fs::symlink_metadata(path)?.is_file() {
         return Err(std::io::Error::new(
             std::io::ErrorKind::InvalidInput,
@@ -170,15 +172,44 @@ fn read_regular_file_nofollow(path: &Path) -> std::io::Result<String> {
         // O_NOFOLLOW | O_NONBLOCK prevents TOCTOU symlink substitution and FIFO blocking
         opts.custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK);
     }
-    let mut file = opts.open(path)?;
-    if !file.metadata().is_ok_and(|m| m.file_type().is_file()) {
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::OpenOptionsExt;
+        const FILE_FLAG_OPEN_REPARSE_POINT: u32 = 0x0020_0000;
+        opts.custom_flags(FILE_FLAG_OPEN_REPARSE_POINT);
+    }
+    let file = opts.open(path)?;
+    let is_regular = file
+        .metadata()
+        .map(|meta| {
+            #[cfg(windows)]
+            {
+                use std::os::windows::fs::MetadataExt;
+                const FILE_ATTRIBUTE_REPARSE_POINT: u32 = 0x0400;
+                if (meta.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT) != 0 {
+                    return false;
+                }
+            }
+            meta.file_type().is_file()
+        })
+        .unwrap_or(false);
+    if !is_regular {
         return Err(std::io::Error::new(
             std::io::ErrorKind::InvalidInput,
             "not a regular file",
         ));
     }
     let mut text = String::new();
-    std::io::Read::read_to_string(&mut file, &mut text)?;
+    std::io::Read::read_to_string(
+        &mut std::io::Read::take(file, MAX_GIT_CONFIG_BYTES + 1),
+        &mut text,
+    )?;
+    if text.len() as u64 > MAX_GIT_CONFIG_BYTES {
+        return Err(std::io::Error::new(
+            std::io::ErrorKind::InvalidData,
+            "git config exceeds maximum allowed size",
+        ));
+    }
     Ok(text)
 }
 
@@ -2550,5 +2581,23 @@ version = "1.0.0"
         let err = super::read_regular_file_nofollow(&dir).unwrap_err();
         let _ = std::fs::remove_dir_all(&dir);
         assert_eq!(err.kind(), std::io::ErrorKind::InvalidInput);
+    }
+
+    #[test]
+    fn v0960_git_config_read_capped_at_1mib() {
+        let dir = std::env::temp_dir().join(format!("izel_pm_v0960_{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(dir.join(".git")).unwrap();
+        let mut content = String::with_capacity(1024 * 1024 + 128);
+        for _ in 0..(1024 * 64 + 8) {
+            content.push_str("# 0123456789abcdef\n");
+        }
+        content.push_str("[remote \"origin\"]\n\turl = https://example.com/too-far.git\n");
+        let cfg_path = dir.join(".git/config");
+        std::fs::write(&cfg_path, content).unwrap();
+        let err = super::read_regular_file_nofollow(&cfg_path)
+            .expect_err("oversized .git/config must fail closed");
+        assert_eq!(err.kind(), std::io::ErrorKind::InvalidData);
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

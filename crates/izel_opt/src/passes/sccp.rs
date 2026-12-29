@@ -452,7 +452,9 @@ impl Pass<MirBody> for SccpPass {
                                     let rv = Self::eval_operand(rhs, &lattice);
                                     Self::eval_binary(*op, lv, rv, body, *dst, lhs, rhs)
                                 }
-                                Rvalue::Ref(_, _) => Lattice::Overdefined,
+                                Rvalue::Ref(_, _) | Rvalue::Cast(_) | Rvalue::Array(_) => {
+                                    Lattice::Overdefined
+                                }
                             };
                             let prev = *lattice.get(dst).unwrap_or(&Lattice::Top);
                             let next = prev.meet(val);
@@ -626,6 +628,18 @@ impl Pass<MirBody> for SccpPass {
                                 }
                                 if Self::substitute_operand(rhs, &lattice) {
                                     changed = true;
+                                }
+                            }
+                            Rvalue::Cast(op) => {
+                                if Self::substitute_operand(op, &lattice) {
+                                    changed = true;
+                                }
+                            }
+                            Rvalue::Array(ops) => {
+                                for op in ops.iter_mut() {
+                                    if Self::substitute_operand(op, &lattice) {
+                                        changed = true;
+                                    }
                                 }
                             }
                             Rvalue::Ref(_, _) => {}
@@ -2104,5 +2118,35 @@ mod tests {
             ),
             Lattice::Overdefined
         );
+    }
+
+    #[test]
+    fn test_v0960_sccp_cast_and_array_substitution() {
+        let mut body = MirBody::new();
+        body.arg_count = 1;
+        for (name, ty) in [
+            ("arg", Type::Prim(PrimType::I64)),
+            ("k", Type::Prim(PrimType::I64)),
+            ("c1", Type::Prim(PrimType::I32)),
+            ("c2", Type::Prim(PrimType::I32)),
+            ("arr", Type::Slice(Box::new(Type::Prim(PrimType::I64)))),
+        ] {
+            body.locals.push(LocalData {
+                name: name.to_string(),
+                ty,
+            });
+        }
+        let bb = body.entry;
+        body.blocks[bb].instructions = vec![
+            Instruction::Assign(Local(1), Rvalue::Use(Operand::Constant(Constant::Int(7)))),
+            Instruction::Assign(Local(2), Rvalue::Cast(Operand::Copy(Local(1)))),
+            Instruction::Assign(Local(3), Rvalue::Cast(Operand::Copy(Local(0)))),
+            Instruction::Assign(
+                Local(4),
+                Rvalue::Array(vec![Operand::Copy(Local(1)), Operand::Copy(Local(0))]),
+            ),
+        ];
+        body.blocks[bb].terminator = Some(Terminator::Return(Some(Operand::Copy(Local(0)))));
+        assert!(SccpPass.run(&mut body));
     }
 }

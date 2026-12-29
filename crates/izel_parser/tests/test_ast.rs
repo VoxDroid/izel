@@ -555,3 +555,27 @@ fn test_v0950_rlib_array_expr_alpha_eq() {
     assert!(!a.alpha_eq(&c));
     assert!(!a.alpha_eq(&d));
 }
+
+#[test]
+fn test_v0960_rlib_array_repeat_alpha_eq() {
+    use izel_parser::ast::{AlphaEq, Expr, Literal};
+    let a = Expr::ArrayRepeat(
+        Box::new(Expr::Literal(Literal::Int(1))),
+        Box::new(Expr::Literal(Literal::Int(3))),
+    );
+    let b = Expr::ArrayRepeat(
+        Box::new(Expr::Literal(Literal::Int(1))),
+        Box::new(Expr::Literal(Literal::Int(3))),
+    );
+    let c = Expr::ArrayRepeat(
+        Box::new(Expr::Literal(Literal::Int(2))),
+        Box::new(Expr::Literal(Literal::Int(3))),
+    );
+    let d = Expr::ArrayRepeat(
+        Box::new(Expr::Literal(Literal::Int(1))),
+        Box::new(Expr::Literal(Literal::Int(4))),
+    );
+    assert!(a.alpha_eq(&b));
+    assert!(!a.alpha_eq(&c));
+    assert!(!a.alpha_eq(&d));
+}

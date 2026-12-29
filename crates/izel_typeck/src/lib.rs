@@ -2436,7 +2436,11 @@ impl TypeChecker {
                 if !self.unify_invariant(r1, r2) {
                     return false;
                 }
-                self.unify_effects(e2, e1)
+                if allow_promotion {
+                    self.unify_effects(e2, e1)
+                } else {
+                    self.unify_effects(e1, e2) && self.unify_effects(e2, e1)
+                }
             }
             (Type::Adt(id1), Type::Adt(id2)) => id1 == id2,
             (Type::Pointer(..), Type::Prim(PrimType::None))
@@ -3465,9 +3469,51 @@ impl TypeChecker {
                 let elem_ty = self.new_var();
                 for elem in elems {
                     let ty = self.infer_expr(elem);
-                    let _ = self.unify(&elem_ty, &ty);
+                    if !self.unify(&elem_ty, &ty) {
+                        self.diagnostics.push(
+                            izel_diagnostics::Diagnostic::error()
+                                .with_message(format!(
+                                    "Array element type mismatch: expected {:?}, found {:?}",
+                                    self.prune(&elem_ty),
+                                    self.prune(&ty)
+                                ))
+                                .with_code("E0001"),
+                        );
+                    }
                 }
                 Type::Slice(Box::new(self.prune(&elem_ty)))
+            }
+            ast::Expr::ArrayRepeat(val, count) => {
+                let val_ty = self.infer_expr(val);
+                let count_ty = self.infer_expr(count);
+                let pruned_count = self.prune(&count_ty);
+                let is_int = matches!(
+                    pruned_count,
+                    Type::Prim(
+                        PrimType::I8
+                            | PrimType::I16
+                            | PrimType::I32
+                            | PrimType::I64
+                            | PrimType::I128
+                            | PrimType::U8
+                            | PrimType::U16
+                            | PrimType::U32
+                            | PrimType::U64
+                            | PrimType::U128
+                    ) | Type::Var(_)
+                        | Type::Error
+                );
+                if !is_int {
+                    self.diagnostics.push(
+                        izel_diagnostics::Diagnostic::error()
+                            .with_message(format!(
+                                "Array repeat count must be an integer, found {:?}",
+                                pruned_count
+                            ))
+                            .with_code("E0001"),
+                    );
+                }
+                Type::Slice(Box::new(self.prune(&val_ty)))
             }
             ast::Expr::WitnessNew(arg) => {
                 let ty = self.lower_generic_arg(arg);
@@ -12513,5 +12559,53 @@ forge main(big: i64) -> i32 {
         let opt2 = Type::Optional(Box::new(opt1.clone()));
         assert!(tc.unify(&opt1, &i32_t));
         assert!(!tc.unify(&opt2, &i32_t));
+    }
+
+    #[test]
+    fn test_v0960_typeck_invariant_fn_effects_and_array_repeat() {
+        let mut tc = TypeChecker::new();
+        let fn_io = Type::Function {
+            params: vec![],
+            ret: Box::new(Type::Prim(PrimType::Void)),
+            effects: EffectSet::Concrete(vec![Effect::IO]),
+        };
+        let fn_pure = Type::Function {
+            params: vec![],
+            ret: Box::new(Type::Prim(PrimType::Void)),
+            effects: EffectSet::Concrete(vec![Effect::Pure]),
+        };
+        // Invariant unification (allow_promotion = false)
+        assert!(tc.unify_invariant(&fn_io, &fn_io));
+        assert!(!tc.unify_invariant(&fn_io, &fn_pure));
+        assert!(!tc.unify_invariant(&fn_pure, &fn_io));
+
+        // Array element type mismatch
+        let bad_arr = ast::Expr::Array(vec![
+            ast::Expr::Literal(ast::Literal::Int(1)),
+            ast::Expr::Literal(ast::Literal::Str("oops".to_string())),
+        ]);
+        let _ = tc.infer_expr(&bad_arr);
+        assert!(tc
+            .diagnostics
+            .iter()
+            .any(|d| d.message.contains("Array element type mismatch")));
+
+        // ArrayRepeat valid int count + invalid non-int count
+        let ok_rep = ast::Expr::ArrayRepeat(
+            Box::new(ast::Expr::Literal(ast::Literal::Int(0))),
+            Box::new(ast::Expr::Literal(ast::Literal::Int(4))),
+        );
+        let ty_ok = tc.infer_expr(&ok_rep);
+        assert!(matches!(ty_ok, Type::Slice(_)));
+
+        let bad_rep = ast::Expr::ArrayRepeat(
+            Box::new(ast::Expr::Literal(ast::Literal::Int(0))),
+            Box::new(ast::Expr::Literal(ast::Literal::Str("bad".to_string()))),
+        );
+        let _ = tc.infer_expr(&bad_rep);
+        assert!(tc
+            .diagnostics
+            .iter()
+            .any(|d| d.message.contains("Array repeat count must be an integer")));
     }
 }

@@ -1798,3 +1798,54 @@ fn test_v0610_algebraic_width_mismatch_skips_cancel_and_annihilator() {
     let pass = AlgebraicSimplifyPass;
     assert!(!pass.run(&mut mir));
 }
+
+#[test]
+fn v0960_opt_passes_handle_cast_and_array_rvalues() {
+    use izel_mir::LocalData;
+    use izel_opt::passes::{CopyPropPass, DsePass, JumpThreadPass, SccpPass};
+
+    let mut mir = MirBody::new();
+    let b0 = mir.entry;
+    let mut add_l = |ty: Type, name: &str| {
+        let id = Local(mir.locals.len());
+        mir.locals.push(LocalData {
+            name: name.to_string(),
+            ty,
+        });
+        id
+    };
+    let l0 = add_l(Type::Prim(PrimType::I64), "l0");
+    let l1 = add_l(Type::Prim(PrimType::I64), "l1");
+    let l2 = add_l(Type::Prim(PrimType::I32), "l2");
+    let l3 = add_l(Type::Slice(Box::new(Type::Prim(PrimType::I32))), "l3");
+    let dead_c = add_l(Type::Prim(PrimType::I32), "dc");
+    let dead_a = add_l(Type::Slice(Box::new(Type::Prim(PrimType::I32))), "da");
+
+    mir.blocks[b0].instructions.push(Instruction::Assign(
+        l0,
+        Rvalue::Use(Operand::Constant(Constant::Int(5))),
+    ));
+    mir.blocks[b0]
+        .instructions
+        .push(Instruction::Assign(l1, Rvalue::Use(Operand::Copy(l0))));
+    mir.blocks[b0]
+        .instructions
+        .push(Instruction::Assign(l2, Rvalue::Cast(Operand::Copy(l1))));
+    mir.blocks[b0].instructions.push(Instruction::Assign(
+        l3,
+        Rvalue::Array(vec![Operand::Copy(l2), Operand::Constant(Constant::Int(9))]),
+    ));
+    mir.blocks[b0]
+        .instructions
+        .push(Instruction::Assign(dead_c, Rvalue::Cast(Operand::Copy(l1))));
+    mir.blocks[b0].instructions.push(Instruction::Assign(
+        dead_a,
+        Rvalue::Array(vec![Operand::Copy(l2)]),
+    ));
+    mir.blocks[b0].terminator = Some(Terminator::Return(Some(Operand::Copy(l3))));
+
+    let _ = CopyPropPass.run(&mut mir);
+    let _ = SccpPass.run(&mut mir);
+    let _ = DsePass.run(&mut mir);
+    let _ = JumpThreadPass.run(&mut mir);
+}

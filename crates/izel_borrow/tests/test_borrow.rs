@@ -840,3 +840,79 @@ fn borrow_checker_treats_witness_of_non_copy_adt_as_copyable() {
         "erased Witness<T> tokens must always be copyable"
     );
 }
+
+#[test]
+fn v0960_borrow_checks_cast_and_array_rvalues() {
+    let mut mir = MirBody::new();
+    let s1 = Local(0);
+    let s2 = Local(1);
+    let cast_dst = Local(2);
+    let arr_dst = Local(3);
+    mir.locals.push(LocalData {
+        name: "s1".to_string(),
+        ty: Type::Prim(PrimType::Str),
+    });
+    mir.locals.push(LocalData {
+        name: "s2".to_string(),
+        ty: Type::Prim(PrimType::Str),
+    });
+    mir.locals.push(LocalData {
+        name: "c".to_string(),
+        ty: Type::Prim(PrimType::Str),
+    });
+    mir.locals.push(LocalData {
+        name: "a".to_string(),
+        ty: Type::Slice(Box::new(Type::Prim(PrimType::Str))),
+    });
+    mir.blocks[mir.entry].instructions.push(Instruction::Assign(
+        s1,
+        Rvalue::Use(Operand::Constant(Constant::Str("hi".to_string()))),
+    ));
+    mir.blocks[mir.entry].instructions.push(Instruction::Assign(
+        s2,
+        Rvalue::Use(Operand::Constant(Constant::Str("yo".to_string()))),
+    ));
+    mir.blocks[mir.entry].instructions.push(Instruction::Assign(
+        cast_dst,
+        Rvalue::Cast(Operand::Move(s1)),
+    ));
+    mir.blocks[mir.entry].instructions.push(Instruction::Assign(
+        arr_dst,
+        Rvalue::Array(vec![Operand::Move(s2), Operand::Copy(cast_dst)]),
+    ));
+    mir.blocks[mir.entry].terminator = Some(Terminator::Return(Some(Operand::Move(arr_dst))));
+    let mut checker = BorrowChecker::new();
+    assert!(checker.check(&mir).is_ok());
+
+    let mut bad = MirBody::new();
+    let u = Local(0);
+    let d1 = Local(1);
+    let d2 = Local(2);
+    let non_copy = Type::Slice(Box::new(Type::Prim(PrimType::I32)));
+    bad.locals.push(LocalData {
+        name: "u".to_string(),
+        ty: non_copy.clone(),
+    });
+    bad.locals.push(LocalData {
+        name: "d1".to_string(),
+        ty: non_copy.clone(),
+    });
+    bad.locals.push(LocalData {
+        name: "d2".to_string(),
+        ty: Type::Slice(Box::new(non_copy)),
+    });
+    bad.blocks[bad.entry].instructions.push(Instruction::Assign(
+        u,
+        Rvalue::Use(Operand::Constant(Constant::Str("x".to_string()))),
+    ));
+    bad.blocks[bad.entry]
+        .instructions
+        .push(Instruction::Assign(d1, Rvalue::Cast(Operand::Move(u))));
+    bad.blocks[bad.entry].instructions.push(Instruction::Assign(
+        d2,
+        Rvalue::Array(vec![Operand::Move(u)]),
+    ));
+    bad.blocks[bad.entry].terminator = Some(Terminator::Return(None));
+    let mut checker2 = BorrowChecker::new();
+    assert!(checker2.check(&bad).is_err());
+}

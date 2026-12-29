@@ -190,4 +190,5 @@ pub enum HirExpr {
     Cast(Box<HirExpr>, Type),
     WitnessNew(ast::GenericArg, Type),
     Array(Vec<HirExpr>, Type),
+    ArrayRepeat(Box<HirExpr>, Box<HirExpr>, Type),
 }

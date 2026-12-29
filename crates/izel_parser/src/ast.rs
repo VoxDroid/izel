@@ -262,6 +262,7 @@ pub enum Expr {
     Cast(Box<Expr>, Type),
     WitnessNew(Box<GenericArg>),
     Array(Vec<Expr>),
+    ArrayRepeat(Box<Expr>, Box<Expr>),
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
@@ -565,6 +566,9 @@ impl AlphaEq for Expr {
             (Expr::WitnessNew(a1), Expr::WitnessNew(a2)) => a1.alpha_eq(a2),
             (Expr::Array(a1), Expr::Array(a2)) => {
                 a1.len() == a2.len() && a1.iter().zip(a2.iter()).all(|(x, y)| x.alpha_eq(y))
+            }
+            (Expr::ArrayRepeat(v1, c1), Expr::ArrayRepeat(v2, c2)) => {
+                v1.alpha_eq(v2) && c1.alpha_eq(c2)
             }
             _ => false,
         }
@@ -1319,6 +1323,30 @@ mod tests {
             Expr::Literal(Literal::Int(3)),
         ]);
         let d = Expr::Array(vec![Expr::Literal(Literal::Int(1))]);
+        assert!(a.alpha_eq(&b));
+        assert!(!a.alpha_eq(&c));
+        assert!(!a.alpha_eq(&d));
+    }
+
+    #[test]
+    fn test_v0960_array_repeat_expr_alpha_eq() {
+        use super::{AlphaEq, Expr, Literal};
+        let a = Expr::ArrayRepeat(
+            Box::new(Expr::Literal(Literal::Int(1))),
+            Box::new(Expr::Literal(Literal::Int(3))),
+        );
+        let b = Expr::ArrayRepeat(
+            Box::new(Expr::Literal(Literal::Int(1))),
+            Box::new(Expr::Literal(Literal::Int(3))),
+        );
+        let c = Expr::ArrayRepeat(
+            Box::new(Expr::Literal(Literal::Int(2))),
+            Box::new(Expr::Literal(Literal::Int(3))),
+        );
+        let d = Expr::ArrayRepeat(
+            Box::new(Expr::Literal(Literal::Int(1))),
+            Box::new(Expr::Literal(Literal::Int(4))),
+        );
         assert!(a.alpha_eq(&b));
         assert!(!a.alpha_eq(&c));
         assert!(!a.alpha_eq(&d));
