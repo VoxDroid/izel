@@ -90,7 +90,7 @@ impl JumpThreadPass {
             Rvalue::Binary(_, lhs, rhs) => {
                 Self::operand_reads_local(lhs, local) || Self::operand_reads_local(rhs, local)
             }
-            Rvalue::Unary(_, op) | Rvalue::Cast(op) => Self::operand_reads_local(op, local),
+            Rvalue::Unary(_, op) | Rvalue::Cast(op, _) => Self::operand_reads_local(op, local),
             Rvalue::Array(ops) => ops.iter().any(|op| Self::operand_reads_local(op, local)),
             Rvalue::Ref(l, _) => *l == local,
         }

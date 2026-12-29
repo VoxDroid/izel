@@ -107,7 +107,7 @@ impl Pass<MirBody> for CopyPropPass {
                                 Self::invalidate_if_move(rhs, &mut copies);
                                 Self::invalidate(&mut copies, dst);
                             }
-                            Rvalue::Unary(_, op) | Rvalue::Cast(op) => {
+                            Rvalue::Unary(_, op) | Rvalue::Cast(op, _) => {
                                 changed |= Self::rewrite_operand(op, &copies);
                                 Self::invalidate_if_move(op, &mut copies);
                                 Self::invalidate(&mut copies, dst);

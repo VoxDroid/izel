@@ -84,19 +84,49 @@ impl Parser {
             let cur_tok = self.tokens.get(self.pos + offset);
             let kind = cur_tok.map(|t| t.kind).unwrap_or(TokenKind::Eof);
             let is_shift = cur_tok.is_some_and(|t| {
-                matches!(t.kind, TokenKind::Lt | TokenKind::Gt)
-                    && !(self.generic_arg_depth > 0 && t.kind == TokenKind::Gt)
+                let adjacent = matches!(t.kind, TokenKind::Lt | TokenKind::Gt)
                     && self
                         .tokens
                         .get(self.pos + offset + 1)
-                        .is_some_and(|next| next.kind == t.kind && next.span.lo == t.span.hi)
+                        .is_some_and(|next| next.kind == t.kind && next.span.lo == t.span.hi);
+                if !adjacent {
+                    return false;
+                }
+                if self.generic_arg_depth > 0 && t.kind == TokenKind::Gt {
+                    let after_shr = self
+                        .tokens
+                        .get(self.pos + offset + 2..)
+                        .and_then(|slice| {
+                            slice.iter().find(|tok| {
+                                !matches!(tok.kind, TokenKind::Whitespace | TokenKind::Comment)
+                            })
+                        })
+                        .map(|tok| tok.kind);
+                    matches!(
+                        after_shr,
+                        Some(
+                            TokenKind::Int { .. }
+                                | TokenKind::Float
+                                | TokenKind::Ident
+                                | TokenKind::OpenParen
+                                | TokenKind::OpenBracket
+                                | TokenKind::Minus
+                                | TokenKind::Bang
+                                | TokenKind::Tilde
+                                | TokenKind::True
+                                | TokenKind::False
+                        )
+                    )
+                } else {
+                    true
+                }
             });
             let prec = if is_shift {
                 Precedence::Shift
             } else {
                 Precedence::from_kind(kind)
             };
-            if self.generic_arg_depth > 0 && kind == TokenKind::Gt {
+            if self.generic_arg_depth > 0 && kind == TokenKind::Gt && !is_shift {
                 break;
             }
             if kind == TokenKind::OpenBrace

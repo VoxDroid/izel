@@ -25,3 +25,9 @@ Grammar conformance includes resilient recovery behavior:
 Core references:
 - [02-syntax.md](02-syntax.md)
 - parser implementation in `crates/izel_parser`
+
+## Array Expression Grammar
+
+```ebnf
+array_expr   ::= "[" ( expr ";" expr | expr ( "," expr )* ","? )? "]" ;
+```

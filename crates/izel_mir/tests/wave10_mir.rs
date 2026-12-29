@@ -212,7 +212,10 @@ fn v0960_mir_cast_array_repeat_and_optim() {
         ));
     body.blocks[body.entry]
         .instructions
-        .push(Instruction::Assign(l1, Rvalue::Cast(Operand::Copy(l0))));
+        .push(Instruction::Assign(
+            l1,
+            Rvalue::Cast(Operand::Copy(l0), Type::Prim(PrimType::I64)),
+        ));
     body.blocks[body.entry]
         .instructions
         .push(Instruction::Assign(
@@ -221,7 +224,10 @@ fn v0960_mir_cast_array_repeat_and_optim() {
         ));
     body.blocks[body.entry]
         .instructions
-        .push(Instruction::Assign(l3, Rvalue::Cast(Operand::Copy(l0))));
+        .push(Instruction::Assign(
+            l3,
+            Rvalue::Cast(Operand::Copy(l0), Type::Prim(PrimType::I64)),
+        ));
     body.blocks[body.entry]
         .instructions
         .push(Instruction::Assign(
@@ -331,7 +337,10 @@ fn v0960_rlib_self_rec_inline_cast_and_array() {
     let b0 = rec.entry;
     let b_base = rec.blocks.add_node(BasicBlock {
         instructions: vec![
-            Instruction::Assign(Local(1), Rvalue::Cast(Operand::Copy(Local(0)))),
+            Instruction::Assign(
+                Local(1),
+                Rvalue::Cast(Operand::Copy(Local(0)), Type::Prim(PrimType::I64)),
+            ),
             Instruction::Assign(Local(2), Rvalue::Array(vec![Operand::Copy(Local(1))])),
         ],
         terminator: Some(Terminator::Return(Some(Operand::Constant(Constant::Int(

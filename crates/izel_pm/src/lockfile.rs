@@ -825,6 +825,18 @@ fn verify_project_lockfile_content(
         }
     }
 
+    // 2b. Reject extraneous [[package]] entries not declared in Izel.toml (package manifests)
+    if !manifest.package.name.is_empty() {
+        for pkg in &lock.packages {
+            if pkg.name != manifest.package.name && !manifest.dependencies.contains_key(&pkg.name) {
+                return Err(format!(
+                    "Izel.lock contains extraneous package '{}' not declared in Izel.toml",
+                    pkg.name
+                ));
+            }
+        }
+    }
+
     // 3. Verify every package checksum in Izel.lock
     for pkg in &lock.packages {
         let Some(checksum) = &pkg.checksum else {
@@ -2599,5 +2611,48 @@ version = "1.0.0"
             .expect_err("oversized .git/config must fail closed");
         assert_eq!(err.kind(), std::io::ErrorKind::InvalidData);
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn test_v0970_lockfile_rejects_extraneous_package() {
+        let tmp = std::env::temp_dir().join(format!("izel_v0970_extra_{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&tmp);
+        std::fs::create_dir_all(&tmp).unwrap();
+        let manifest =
+            crate::manifest::parse_manifest("[package]\nname = \"app\"\nversion = \"0.1.0\"\n")
+                .unwrap();
+        let lock_content = "version = 2\n\n[[package]]\nname = \"app\"\nversion = \"0.1.0\"\nsource = \"path+.\"\nchecksum = \"sha256:0000000000000000000000000000000000000000000000000000000000000000\"\n\n[[package]]\nname = \"rogue\"\nversion = \"1.0.0\"\nsource = \"registry+https://registry.izel-lang.org\"\nchecksum = \"sha256:0000000000000000000000000000000000000000000000000000000000000000\"\n";
+        let err =
+            super::verify_project_lockfile_content(&tmp, &manifest, lock_content, None, false)
+                .unwrap_err();
+        assert!(err.contains("extraneous package 'rogue'"), "got: {err}");
+        let _ = std::fs::remove_dir_all(&tmp);
+    }
+
+    #[test]
+    fn test_v0970_lockfile_v2_missing_source_and_path_errors_in_workspace() {
+        let tmp = std::env::temp_dir().join(format!("izel_v0970_ws_lock_{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&tmp);
+        std::fs::create_dir_all(&tmp).unwrap();
+        std::fs::write(tmp.join("Izel.toml"), "[workspace]\nmembers = []\n").unwrap();
+        let manifest = crate::manifest::parse_manifest("[workspace]\nmembers = []\n").unwrap();
+
+        // Missing source in v2 -> hits L852-858
+        let no_src = "version = 2\n\n[[package]]\nname = \"p\"\nversion = \"0.1.0\"\nchecksum = \"sha256:0000000000000000000000000000000000000000000000000000000000000000\"\n";
+        let err = super::verify_project_lockfile_content(&tmp, &manifest, no_src, None, false)
+            .unwrap_err();
+        assert!(err.contains("missing a source"), "got: {err}");
+
+        // path+../escape -> hits L874 Err
+        let esc = "version = 2\n\n[[package]]\nname = \"p\"\nversion = \"0.1.0\"\nsource = \"path+../escape\"\nchecksum = \"sha256:0000000000000000000000000000000000000000000000000000000000000000\"\n";
+        assert!(super::verify_project_lockfile_content(&tmp, &manifest, esc, None, false).is_err());
+
+        // path+no_such_dir -> hits L880 Err
+        let miss = "version = 2\n\n[[package]]\nname = \"p\"\nversion = \"0.1.0\"\nsource = \"path+no_such_dir\"\nchecksum = \"sha256:0000000000000000000000000000000000000000000000000000000000000000\"\n";
+        assert!(
+            super::verify_project_lockfile_content(&tmp, &manifest, miss, None, false).is_err()
+        );
+
+        let _ = std::fs::remove_dir_all(&tmp);
     }
 }

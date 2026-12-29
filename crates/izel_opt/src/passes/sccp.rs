@@ -452,7 +452,7 @@ impl Pass<MirBody> for SccpPass {
                                     let rv = Self::eval_operand(rhs, &lattice);
                                     Self::eval_binary(*op, lv, rv, body, *dst, lhs, rhs)
                                 }
-                                Rvalue::Ref(_, _) | Rvalue::Cast(_) | Rvalue::Array(_) => {
+                                Rvalue::Ref(_, _) | Rvalue::Cast(_, _) | Rvalue::Array(_) => {
                                     Lattice::Overdefined
                                 }
                             };
@@ -630,7 +630,7 @@ impl Pass<MirBody> for SccpPass {
                                     changed = true;
                                 }
                             }
-                            Rvalue::Cast(op) => {
+                            Rvalue::Cast(op, _) => {
                                 if Self::substitute_operand(op, &lattice) {
                                     changed = true;
                                 }
@@ -2139,8 +2139,20 @@ mod tests {
         let bb = body.entry;
         body.blocks[bb].instructions = vec![
             Instruction::Assign(Local(1), Rvalue::Use(Operand::Constant(Constant::Int(7)))),
-            Instruction::Assign(Local(2), Rvalue::Cast(Operand::Copy(Local(1)))),
-            Instruction::Assign(Local(3), Rvalue::Cast(Operand::Copy(Local(0)))),
+            Instruction::Assign(
+                Local(2),
+                Rvalue::Cast(
+                    Operand::Copy(Local(1)),
+                    izel_typeck::type_system::Type::Prim(izel_typeck::type_system::PrimType::I32),
+                ),
+            ),
+            Instruction::Assign(
+                Local(3),
+                Rvalue::Cast(
+                    Operand::Copy(Local(0)),
+                    izel_typeck::type_system::Type::Prim(izel_typeck::type_system::PrimType::I32),
+                ),
+            ),
             Instruction::Assign(
                 Local(4),
                 Rvalue::Array(vec![Operand::Copy(Local(1)), Operand::Copy(Local(0))]),

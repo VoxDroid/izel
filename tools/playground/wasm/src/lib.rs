@@ -2093,9 +2093,15 @@ impl Evaluator {
     ) -> Result<Value, String> {
         if matches!(method_name, "push" | "pop") {
             if let Some((root_name, steps)) = writeback {
-                if let Some(fresh) = self.read_resolved_target(root_name, steps) {
-                    receiver_val = fresh;
-                }
+                receiver_val = self.read_resolved_target(root_name, steps).ok_or_else(|| {
+                    format!(
+                        "receiver target `{root_name}` was invalidated during argument evaluation"
+                    )
+                })?;
+            } else if matches!(receiver_val, Value::Vec(_)) {
+                return Err(format!(
+                    "cannot call mutating method `{method_name}` on temporary Vec"
+                ));
             }
         }
         match &mut receiver_val {
@@ -3682,4 +3688,35 @@ forge main() -> i32 {
 "#;
     let out = run_playground(src);
     assert!(out.contains("3\\n3"), "expected [7; 3] len 3 and v.push(v.pop()) len 3, got: {out}");
+
+}
+
+#[test]
+fn test_v0970_rejects_invalidated_receiver_and_temp_vec_mutation() {
+    let out1 = run_playground(
+        r#"
+forge main() -> i32 {
+    let m = [[1]]
+    m[0].push(m.pop().len())
+    give 0
+}
+"#,
+    );
+    assert!(
+        out1.contains("invalidated"),
+        "expected invalidated receiver error, got: {out1}"
+    );
+
+    let out2 = run_playground(
+        r#"
+forge main() -> i32 {
+    [1, 2].push(3)
+    give 0
+}
+"#,
+    );
+    assert!(
+        out2.contains("temporary Vec"),
+        "expected temporary Vec mutation error, got: {out2}"
+    );
 }

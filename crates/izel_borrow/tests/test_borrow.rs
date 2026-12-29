@@ -874,7 +874,7 @@ fn v0960_borrow_checks_cast_and_array_rvalues() {
     ));
     mir.blocks[mir.entry].instructions.push(Instruction::Assign(
         cast_dst,
-        Rvalue::Cast(Operand::Move(s1)),
+        Rvalue::Cast(Operand::Move(s1), Type::Prim(PrimType::I32)),
     ));
     mir.blocks[mir.entry].instructions.push(Instruction::Assign(
         arr_dst,
@@ -905,9 +905,10 @@ fn v0960_borrow_checks_cast_and_array_rvalues() {
         u,
         Rvalue::Use(Operand::Constant(Constant::Str("x".to_string()))),
     ));
-    bad.blocks[bad.entry]
-        .instructions
-        .push(Instruction::Assign(d1, Rvalue::Cast(Operand::Move(u))));
+    bad.blocks[bad.entry].instructions.push(Instruction::Assign(
+        d1,
+        Rvalue::Cast(Operand::Move(u), Type::Prim(PrimType::I32)),
+    ));
     bad.blocks[bad.entry].instructions.push(Instruction::Assign(
         d2,
         Rvalue::Array(vec![Operand::Move(u)]),
@@ -915,4 +916,35 @@ fn v0960_borrow_checks_cast_and_array_rvalues() {
     bad.blocks[bad.entry].terminator = Some(Terminator::Return(None));
     let mut checker2 = BorrowChecker::new();
     assert!(checker2.check(&bad).is_err());
+}
+
+#[test]
+fn test_v0970_borrow_rejects_multi_move_in_array_rvalue() {
+    use izel_mir::*;
+    use izel_typeck::type_system::{PrimType, Type};
+    let mut mir = MirBody::new();
+    let s = Local(0);
+    let dst = Local(1);
+    mir.locals.push(LocalData {
+        name: "s".to_string(),
+        ty: Type::Slice(Box::new(Type::Prim(PrimType::I32))),
+    });
+    mir.locals.push(LocalData {
+        name: "arr".to_string(),
+        ty: Type::Slice(Box::new(Type::Slice(Box::new(Type::Prim(PrimType::I32))))),
+    });
+    mir.blocks[mir.entry]
+        .instructions
+        .push(Instruction::Assign(s, Rvalue::Array(vec![])));
+    mir.blocks[mir.entry].instructions.push(Instruction::Assign(
+        dst,
+        Rvalue::Array(vec![Operand::Move(s), Operand::Move(s)]),
+    ));
+    let mut checker = izel_borrow::BorrowChecker::new();
+    let errs = checker.check(&mir).unwrap_err();
+    assert!(
+        errs.iter().any(|e| e.contains("uninitialized or moved")),
+        "expected multi-move error in Rvalue::Array, got {:?}",
+        errs
+    );
 }

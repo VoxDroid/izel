@@ -101,7 +101,7 @@ pub enum Rvalue {
     Use(Operand),
     Binary(BinOp, Operand, Operand),
     Unary(UnOp, Operand),
-    Cast(Operand),
+    Cast(Operand, Type),
     Array(Vec<Operand>),
     Ref(Local, bool), // bool is mut
 }
@@ -177,6 +177,51 @@ impl MirBody {
             instr_spans: std::collections::HashMap::new(),
         }
     }
+
+    /// Remove instruction at `(block, idx)` and shift any trailing `instr_spans` in that block.
+    pub fn remove_instruction(&mut self, block: BlockId, idx: usize) -> Instruction {
+        let removed = self.blocks[block].instructions.remove(idx);
+        if !self.instr_spans.is_empty() {
+            self.instr_spans.remove(&(block, idx));
+            let shifted: Vec<(usize, u32)> = self
+                .instr_spans
+                .iter()
+                .filter_map(|(&(b, i), &sp)| (b == block && i > idx).then_some((i, sp)))
+                .collect();
+            for (i, _) in &shifted {
+                self.instr_spans.remove(&(block, *i));
+            }
+            for (i, sp) in shifted {
+                self.instr_spans.insert((block, i - 1), sp);
+            }
+        }
+        removed
+    }
+
+    /// Clear all instructions in `block` and drop its `instr_spans`.
+    pub fn clear_block_instructions(&mut self, block: BlockId) {
+        self.blocks[block].instructions.clear();
+        if !self.instr_spans.is_empty() {
+            self.instr_spans.retain(|&(b, _), _| b != block);
+        }
+    }
+
+    /// Move `instr_spans` from `dst` into `src` starting at `base_len` when merging blocks.
+    pub fn merge_block_spans(&mut self, src: BlockId, dst: BlockId, base_len: usize) {
+        if !self.instr_spans.is_empty() {
+            let moved: Vec<(usize, u32)> = self
+                .instr_spans
+                .iter()
+                .filter_map(|(&(b, i), &sp)| (b == dst).then_some((i, sp)))
+                .collect();
+            for (i, _) in &moved {
+                self.instr_spans.remove(&(dst, *i));
+            }
+            for (i, sp) in moved {
+                self.instr_spans.insert((src, base_len + i), sp);
+            }
+        }
+    }
 }
 
 #[cfg_attr(coverage_nightly, coverage(off))]
@@ -208,5 +253,40 @@ mod v0292_coverage_tests {
             assert_eq!(ld.is_integer(), is_int);
             assert_eq!(ld.is_unsigned_integer(), is_unsigned);
         }
+    }
+
+    #[test]
+    fn test_v0970_mir_body_span_helpers() {
+        let mut body = MirBody::new();
+        let b0 = body.entry;
+        let b1 = body.blocks.add_node(BasicBlock {
+            instructions: vec![Instruction::Assign(
+                Local(0),
+                Rvalue::Use(Operand::Constant(Constant::Int(9))),
+            )],
+            terminator: None,
+        });
+        body.blocks[b0].instructions = vec![
+            Instruction::Assign(Local(0), Rvalue::Use(Operand::Constant(Constant::Int(1)))),
+            Instruction::Assign(Local(1), Rvalue::Use(Operand::Constant(Constant::Int(2)))),
+        ];
+        body.instr_spans.insert((b0, 0), 10);
+        body.instr_spans.insert((b0, 1), 20);
+        body.instr_spans.insert((b1, 0), 30);
+
+        body.remove_instruction(b0, 0);
+        assert_eq!(body.instr_spans.get(&(b0, 0)), Some(&20));
+        assert_eq!(body.instr_spans.get(&(b0, 1)), None);
+
+        let base = body.blocks[b0].instructions.len();
+        let b1_instrs = std::mem::take(&mut body.blocks[b1].instructions);
+        body.blocks[b0].instructions.extend(b1_instrs);
+        body.merge_block_spans(b0, b1, base);
+        assert_eq!(body.instr_spans.get(&(b0, 1)), Some(&30));
+        assert_eq!(body.instr_spans.get(&(b1, 0)), None);
+
+        body.clear_block_instructions(b0);
+        assert!(body.blocks[b0].instructions.is_empty());
+        assert!(body.instr_spans.is_empty());
     }
 }

@@ -982,26 +982,104 @@ impl Parser {
             }
             while self.current_kind() != close && self.current_kind() != TokenKind::Eof {
                 let start = self.pos;
-                let next_idx = self.tokens.get(self.pos + 1..).and_then(|slice| {
-                    slice
-                        .iter()
-                        .position(|t| !matches!(t.kind, TokenKind::Whitespace | TokenKind::Comment))
-                        .map(|off| self.pos + 1 + off)
-                });
-                let next_after_cur = next_idx
-                    .and_then(|i| self.tokens.get(i))
-                    .map_or(TokenKind::Eof, |t| t.kind);
-                let is_shl_after_cur = next_idx.is_some_and(|i| {
-                    let cur = self.tokens[i];
+                let skip_trivia_from = |mut idx: usize| -> usize {
+                    while self.tokens.get(idx).is_some_and(|t| {
+                        matches!(t.kind, TokenKind::Whitespace | TokenKind::Comment)
+                    }) {
+                        idx += 1;
+                    }
+                    idx
+                };
+                // Walk past any `::Ident` path segments (e.g. `M::C + 1`)
+                let mut next_idx = skip_trivia_from(self.pos + 1);
+                while self
+                    .tokens
+                    .get(next_idx)
+                    .is_some_and(|t| t.kind == TokenKind::DoubleColon)
+                {
+                    let seg = skip_trivia_from(next_idx + 1);
+                    if self
+                        .tokens
+                        .get(seg)
+                        .is_some_and(|t| t.kind == TokenKind::Ident)
+                    {
+                        next_idx = skip_trivia_from(seg + 1);
+                    } else {
+                        break;
+                    }
+                }
+                let next_after_cur = self.tokens.get(next_idx).map_or(TokenKind::Eof, |t| t.kind);
+                let is_shl_after_cur = self.tokens.get(next_idx).is_some_and(|cur| {
                     cur.kind == TokenKind::Lt
                         && self
                             .tokens
-                            .get(i + 1)
+                            .get(next_idx + 1)
                             .is_some_and(|n| n.kind == TokenKind::Lt && n.span.lo == cur.span.hi)
                 });
+                let is_shr_after_cur =
+                    self.tokens.get(next_idx).is_some_and(|cur| {
+                        cur.kind == TokenKind::Gt
+                            && self.tokens.get(next_idx + 1).is_some_and(|n| {
+                                n.kind == TokenKind::Gt && n.span.lo == cur.span.hi
+                            })
+                            && self.tokens.get(skip_trivia_from(next_idx + 2)).is_some_and(
+                                |after| {
+                                    matches!(
+                                        after.kind,
+                                        TokenKind::Int { .. }
+                                            | TokenKind::Float
+                                            | TokenKind::Ident
+                                            | TokenKind::OpenParen
+                                            | TokenKind::OpenBracket
+                                            | TokenKind::Minus
+                                            | TokenKind::Bang
+                                            | TokenKind::Tilde
+                                            | TokenKind::True
+                                            | TokenKind::False
+                                    )
+                                },
+                            )
+                    });
+                let is_lt_cmp_after_cur = !is_shl_after_cur && next_after_cur == TokenKind::Lt && {
+                    let mut gt_count = 0usize;
+                    let mut paren_depth = 0usize;
+                    let mut scan = next_idx + 1;
+                    while let Some(tok) = self.tokens.get(scan) {
+                        match tok.kind {
+                            TokenKind::OpenParen | TokenKind::OpenBracket => paren_depth += 1,
+                            TokenKind::CloseParen | TokenKind::CloseBracket => {
+                                if paren_depth == 0 {
+                                    break;
+                                }
+                                paren_depth -= 1;
+                            }
+                            TokenKind::Gt if paren_depth == 0 => {
+                                gt_count += 1;
+                                if gt_count >= 2 {
+                                    break;
+                                }
+                            }
+                            TokenKind::Comma
+                            | TokenKind::Semicolon
+                            | TokenKind::OpenBrace
+                            | TokenKind::CloseBrace =>
+                            {
+                                #[allow(clippy::collapsible_match)]
+                                if paren_depth == 0 {
+                                    break;
+                                }
+                            }
+                            _ => {}
+                        }
+                        scan += 1;
+                    }
+                    gt_count < 2
+                };
                 let is_ident_expr = open == TokenKind::Lt
                     && self.is_naming_ident()
                     && (is_shl_after_cur
+                        || is_shr_after_cur
+                        || is_lt_cmp_after_cur
                         || matches!(
                             next_after_cur,
                             TokenKind::Plus
@@ -3119,5 +3197,46 @@ mod v0292_coverage_tests {
         assert!(arr_a.alpha_eq(&arr_b));
         assert!(!arr_a.alpha_eq(&arr_c));
         assert!(!arr_a.alpha_eq(&arr_d));
+    }
+
+    #[test]
+    fn test_v0970_generic_arg_shr_path_and_lt_cmp() {
+        for src in [
+            "forge f(x: Foo<N >> 1>) -> i32 { give 0 }",
+            "forge f(x: Foo<a < b>) -> i32 { give 0 }",
+            "forge f(x: Foo<M::C + 1>) -> i32 { give 0 }",
+            "forge f(x: Vec<Vec<i32>>) -> i32 { give 0 }",
+            "forge f(x: Foo<(a) < b>) -> i32 { give 0 }",
+            "forge f(x: Foo<a < (b)>) -> i32 { give 0 }",
+        ] {
+            let cst = parse_str(src);
+            assert!(!cst.children.is_empty(), "parsed: {src}");
+        }
+    }
+
+    #[test]
+    fn test_v0970_generic_arg_lookahead_edges() {
+        let cases = [
+            "forge f(x: Arr<N >> 1>, y: Arr<M::C + 1>) -> i32 { give 0; }",
+            "forge f(x: Foo<A   ",
+            "forge f(x: Foo<A::>, y: Foo<A::1>) -> i32 { give 0; }",
+            "forge f(x: Foo<a < (b > c), d>, y: Foo<a < b>) -> i32 { give 0; }",
+            "forge f(x: Foo<a < b)) -> i32 { give 0; }",
+            "forge f(x: Foo<a < b",
+            "forge f(x: Foo<a < (b, c)>) -> i32 { give 0; }",
+        ];
+        for src in cases {
+            let mut lex = izel_lexer::Lexer::new(src, izel_span::SourceId(0));
+            let mut toks = Vec::new();
+            loop {
+                let t = lex.next_token();
+                let done = t.kind == izel_lexer::TokenKind::Eof;
+                toks.push(t);
+                if done {
+                    break;
+                }
+            }
+            let _ = Parser::new(toks, src.to_string()).parse_source_file();
+        }
     }
 }

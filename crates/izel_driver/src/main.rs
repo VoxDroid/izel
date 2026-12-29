@@ -18,6 +18,11 @@ fn is_quiet_logs(session: &Session) -> bool {
 fn emit_output(session: &Session, content: &str, banner: Option<&str>) -> Result<()> {
     let quiet_logs = is_quiet_logs(session);
     if let Some(output_path) = &session.options.output {
+        if let Some(parent) = output_path.parent() {
+            if !parent.as_os_str().is_empty() {
+                std::fs::create_dir_all(parent)?;
+            }
+        }
         std::fs::write(output_path, content)?;
         if banner.is_some() && !quiet_logs {
             println!("Wrote output to {}", output_path.display());
@@ -283,6 +288,12 @@ fn main() -> Result<()> {
     }
     if session.options.bench && session.options.test {
         anyhow::bail!("--bench cannot be combined with --test");
+    }
+    if session.options.run && session.options.output.is_some() {
+        anyhow::bail!("--run (JIT) cannot be combined with -o/--output");
+    }
+    if session.options.run && session.options.emit.is_some() {
+        anyhow::bail!("--run (JIT) cannot be combined with --emit");
     }
     if session.options.bench && session.options.run {
         anyhow::bail!("--bench cannot be combined with --run");
@@ -1018,7 +1029,7 @@ fn main() -> Result<()> {
                 failed,
                 entries.join(",")
             );
-        } else {
+        } else if !is_quiet_logs(&session) {
             println!("running {} benchmark(s)", bench_names.len());
             for o in &outcomes {
                 if let Some(err) = &o.error {
@@ -1781,5 +1792,45 @@ mod v0870_temp_obj_tests {
         let opts = SessionOptions::parse_from(["izelc", "--quiet"]);
         let session = Session::new(opts);
         emit_output(&session, "", Some("AST")).unwrap();
+    }
+
+    #[test]
+    fn test_v0970_emit_output_parent_edges() {
+        use super::*;
+        let tmp = std::env::temp_dir().join(format!("izel_v0970_emit_{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&tmp);
+        std::fs::create_dir_all(&tmp).unwrap();
+
+        // Nested nonexistent parent -> create_dir_all succeeds
+        let nested = tmp.join("sub").join("dir").join("out.ll");
+        let opts = SessionOptions::parse_from(["izelc", "--quiet", "-o", nested.to_str().unwrap()]);
+        emit_output(&Session::new(opts), "ok", Some("LLVM IR")).unwrap();
+        assert_eq!(std::fs::read_to_string(&nested).unwrap(), "ok");
+
+        // Parent is a regular file -> create_dir_all fails
+        let blocker = tmp.join("blocker");
+        std::fs::write(&blocker, b"x").unwrap();
+        let bad_nested = blocker.join("child.ll");
+        let opts_bad =
+            SessionOptions::parse_from(["izelc", "--quiet", "-o", bad_nested.to_str().unwrap()]);
+        assert!(emit_output(&Session::new(opts_bad), "ok", None).is_err());
+
+        // Root path ("/") -> output_path.parent() is None
+        let opts_root = SessionOptions::parse_from(["izelc", "--quiet", "-o", "/"]);
+        assert!(emit_output(&Session::new(opts_root), "ok", None).is_err());
+
+        // Bare filename ("izel_v0970_bare.tmp") -> parent() is Some("")
+        let orig = std::env::current_dir().unwrap();
+        std::env::set_current_dir(&tmp).unwrap();
+        let opts_bare = SessionOptions::parse_from(["izelc", "--quiet", "-o", "bare.ll"]);
+        let res = emit_output(&Session::new(opts_bare), "bare", None);
+        let _ = std::env::set_current_dir(&orig);
+        res.unwrap();
+        assert_eq!(
+            std::fs::read_to_string(tmp.join("bare.ll")).unwrap(),
+            "bare"
+        );
+
+        let _ = std::fs::remove_dir_all(&tmp);
     }
 }

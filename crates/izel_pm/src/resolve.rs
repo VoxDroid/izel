@@ -320,14 +320,12 @@ pub fn validate_git_url(url: &str) -> Result<(), String> {
         ));
     }
     let allowed = url.starts_with("https://")
-        || url.starts_with("http://")
         || url.starts_with("ssh://")
         || url.starts_with("git@")
-        || url.starts_with("file://")
-        || Path::new(url).is_dir();
+        || url.starts_with("file://");
     if !allowed {
         return Err(format!(
-            "Unsupported git dependency URL scheme '{}'; expected https://, http://, ssh://, git@, or file://",
+            "Unsupported git dependency URL scheme '{}'; expected https://, ssh://, git@, or file://",
             url
         ));
     }
@@ -442,7 +440,39 @@ pub fn fetch_git_dependency(
     if std::fs::symlink_metadata(&checkout_dir).is_ok_and(|m| m.is_dir())
         && std::fs::symlink_metadata(&git_dir).is_ok_and(|m| m.is_dir())
     {
-        return Ok(checkout_dir);
+        let remote_ok = std::process::Command::new("git")
+            .args(["-C"])
+            .arg(&checkout_dir)
+            .args(["remote", "get-url", "origin"])
+            .output()
+            .ok()
+            .filter(|o| o.status.success())
+            .is_some_and(|o| String::from_utf8_lossy(&o.stdout).trim() == spec.url);
+        let rev_ok = match &spec.rev {
+            Some(expected_rev) => std::process::Command::new("git")
+                .args(["-C"])
+                .arg(&checkout_dir)
+                .args(["rev-parse", "HEAD"])
+                .output()
+                .ok()
+                .filter(|o| o.status.success())
+                .is_some_and(|o| {
+                    let head = String::from_utf8_lossy(&o.stdout).trim().to_string();
+                    head == *expected_rev || head.starts_with(expected_rev.as_str())
+                }),
+            None => true,
+        };
+        if remote_ok && rev_ok {
+            return Ok(checkout_dir);
+        }
+        if offline {
+            return Err(format!(
+                "Cached git dependency '{}' at {} failed remote/revision verification",
+                name,
+                checkout_dir.display()
+            ));
+        }
+        let _ = std::fs::remove_dir_all(&checkout_dir);
     }
     if offline {
         return Err(format!(
@@ -454,6 +484,14 @@ pub fn fetch_git_dependency(
     }
     std::fs::create_dir_all(&git_cache_parent)
         .map_err(|e| format!("Failed to create git cache directory: {}", e))?;
+    static GIT_STAGE_SEQ: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+    let stage_dir = git_cache_parent.join(format!(
+        ".clone-{}-{}-{}",
+        name,
+        std::process::id(),
+        GIT_STAGE_SEQ.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
+    ));
+    let _ = std::fs::remove_dir_all(&stage_dir);
     let mut cmd = std::process::Command::new("git");
     cmd.arg("clone");
     if spec.rev.is_none() {
@@ -464,15 +502,22 @@ pub fn fetch_git_dependency(
     } else if let Some(branch) = &spec.branch {
         cmd.args(["--branch", branch]);
     }
-    cmd.arg("--").arg(&spec.url).arg(&checkout_dir);
+    cmd.arg("--").arg(&spec.url).arg(&stage_dir);
     let out = run_git_cmd(&mut cmd, "Failed to invoke git for", name)?;
     if !out.status.success() {
-        let _ = std::fs::remove_dir_all(&checkout_dir);
+        let _ = std::fs::remove_dir_all(&stage_dir);
         return Err(format!(
             "git clone failed for '{}' ({}): {}",
             name,
             spec.url,
             String::from_utf8_lossy(&out.stderr).trim()
+        ));
+    }
+    if let Err(e) = std::fs::rename(&stage_dir, &checkout_dir) {
+        let _ = std::fs::remove_dir_all(&stage_dir);
+        return Err(format!(
+            "Failed to finalize git checkout for '{}': {}",
+            name, e
         ));
     }
     if let Some(rev) = &spec.rev {
@@ -801,10 +846,10 @@ mod tests {
         assert!(super::validate_git_url("-bad").is_err());
         assert!(super::validate_git_url("ftp://unsupported.example/repo.git").is_err());
         assert!(super::validate_git_url("https://example.com/repo.git").is_ok());
-        assert!(super::validate_git_url("http://example.com/repo.git").is_ok());
+        assert!(super::validate_git_url("http://example.com/repo.git").is_err());
         assert!(super::validate_git_url("ssh://git@example.com/repo.git").is_ok());
         assert!(super::validate_git_url("git@example.com:org/repo.git").is_ok());
-        assert!(super::validate_git_url(&repo.to_string_lossy()).is_ok());
+        assert!(super::validate_git_url(&repo.to_string_lossy()).is_err());
 
         // branch clone + resolve_with_cache + resolve_dependencies_with_registry
         let branch_spec = crate::manifest::GitDepSpec {
@@ -1025,7 +1070,7 @@ mod tests {
             .current_dir(&repo_dir)
             .status();
         let spec_rev = crate::manifest::GitDepSpec {
-            url: repo_dir.to_string_lossy().into_owned(),
+            url: format!("file://{}", repo_dir.display()),
             tag: None,
             branch: None,
             rev: Some("0123456789abcdef".to_string()),
@@ -1404,5 +1449,125 @@ mod tests {
             super::resolve_dependency_graph_with_budget(&[("b", "1.0.0")], &m_edges, &m_avail, 4)
                 .unwrap_err();
         assert!(memo_err.contains("Version conflict"), "err={memo_err}");
+    }
+
+    #[test]
+    fn test_v0970_git_cache_rev_verification_and_rename_err() {
+        let base =
+            std::env::temp_dir().join(format!("izel_v0970_git_cache_{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&base);
+        let repo_dir = base.join("repo");
+        let cache = base.join("cache");
+        std::fs::create_dir_all(&repo_dir).unwrap();
+        let run = |args: &[&str]| {
+            let st = std::process::Command::new("git")
+                .args(args)
+                .current_dir(&repo_dir)
+                .status()
+                .unwrap();
+            assert!(st.success(), "git {:?} failed", args);
+        };
+        run(&["init", "-q"]);
+        std::fs::write(
+            repo_dir.join("Izel.toml"),
+            "[package]\nname = \"g\"\nversion = \"0.1.0\"\n",
+        )
+        .unwrap();
+        run(&["add", "."]);
+        run(&[
+            "-c",
+            "user.name=t",
+            "-c",
+            "user.email=t@t",
+            "commit",
+            "-q",
+            "-m",
+            "init",
+        ]);
+        let head_out = std::process::Command::new("git")
+            .args(["rev-parse", "HEAD"])
+            .current_dir(&repo_dir)
+            .output()
+            .unwrap();
+        let full_rev = String::from_utf8_lossy(&head_out.stdout).trim().to_string();
+        let short_rev = full_rev[..8].to_string();
+        let url = format!("file://{}", repo_dir.display());
+
+        // 1. Fresh clone with exact rev, then cached hit with exact rev and short prefix rev
+        let spec_full = crate::manifest::GitDepSpec {
+            url: url.clone(),
+            tag: None,
+            branch: None,
+            rev: Some(full_rev.clone()),
+        };
+        let co1 = super::fetch_git_dependency("g", &spec_full, &cache, false).unwrap();
+        let co2 = super::fetch_git_dependency("g", &spec_full, &cache, true).unwrap();
+        assert_eq!(co1, co2);
+
+        let spec_short = crate::manifest::GitDepSpec {
+            url: url.clone(),
+            tag: None,
+            branch: None,
+            rev: Some(short_rev),
+        };
+        let _ = super::fetch_git_dependency("g", &spec_short, &cache, false).unwrap();
+        let _ = super::fetch_git_dependency("g", &spec_short, &cache, true).unwrap();
+
+        // 2. Tamper cached checkout remote URL -> offline fails, online re-clones
+        let st = std::process::Command::new("git")
+            .args([
+                "-C",
+                co1.to_str().unwrap(),
+                "remote",
+                "set-url",
+                "origin",
+                "https://evil.example/repo.git",
+            ])
+            .status()
+            .unwrap();
+        assert!(st.success());
+        assert!(super::fetch_git_dependency("g", &spec_full, &cache, true).is_err());
+        let co3 = super::fetch_git_dependency("g", &spec_full, &cache, false).unwrap();
+        assert_eq!(co3, co1);
+
+        // 2b. Advance cached HEAD so remote_ok == true but rev_ok == false -> offline fails, online re-clones
+        let st2 = std::process::Command::new("git")
+            .args([
+                "-C",
+                co1.to_str().unwrap(),
+                "-c",
+                "user.name=t",
+                "-c",
+                "user.email=t@t",
+                "commit",
+                "--allow-empty",
+                "-q",
+                "-m",
+                "drift",
+            ])
+            .status()
+            .unwrap();
+        assert!(st2.success());
+        assert!(super::fetch_git_dependency("g", &spec_full, &cache, true).is_err());
+        let co4 = super::fetch_git_dependency("g", &spec_full, &cache, false).unwrap();
+        assert_eq!(co4, co1);
+
+        // 3. Pre-create non-empty checkout_dir without .git so rename(&stage_dir, &checkout_dir) fails
+        let spec_block = crate::manifest::GitDepSpec {
+            url,
+            tag: None,
+            branch: None,
+            rev: None,
+        };
+        let blocked_dir = super::git_cache_checkout_dir(&cache, "gblk", &spec_block);
+        std::fs::create_dir_all(&blocked_dir).unwrap();
+        std::fs::write(blocked_dir.join("keep"), b"nonempty").unwrap();
+        let err = super::fetch_git_dependency("gblk", &spec_block, &cache, false).unwrap_err();
+        assert!(
+            err.contains("Failed to finalize git checkout"),
+            "got: {err}"
+        );
+
+        let _ = std::fs::remove_dir_all(&base);
     }
 }

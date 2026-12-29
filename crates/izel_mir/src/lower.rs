@@ -217,11 +217,19 @@ impl MirLowerer {
             }
             let start_block = self.current_block;
             let start_idx = self.body.blocks[start_block].instructions.len();
+            let start_nodes = self.body.blocks.node_count();
             self.lower_stmt(stmt);
             if let Some(lo) = Self::stmt_span_lo(stmt) {
                 let end_idx = self.body.blocks[start_block].instructions.len();
                 for idx in start_idx..end_idx {
                     self.body.instr_spans.insert((start_block, idx), lo);
+                }
+                for node_i in start_nodes..self.body.blocks.node_count() {
+                    let bid = petgraph::graph::NodeIndex::new(node_i);
+                    let len = self.body.blocks[bid].instructions.len();
+                    for idx in 0..len {
+                        self.body.instr_spans.insert((bid, idx), lo);
+                    }
                 }
             }
         }
@@ -1329,7 +1337,7 @@ impl MirLowerer {
                 let temp = self.new_local("_cast".to_string(), ty.clone());
                 self.body.blocks[self.current_block]
                     .instructions
-                    .push(Instruction::Assign(temp, Rvalue::Cast(op)));
+                    .push(Instruction::Assign(temp, Rvalue::Cast(op, ty.clone())));
                 Rvalue::Use(Operand::Move(temp))
             }
             HirExpr::Bind { params, body, .. } => {
@@ -1432,7 +1440,15 @@ impl MirLowerer {
                     Operand::Constant(Constant::Int(n)) if (0..=256).contains(&n) => {
                         vec![val_op; n as usize]
                     }
-                    _ => vec![val_op],
+                    _ => {
+                        self.body.blocks[self.current_block].instructions.push(
+                            Instruction::Assert(
+                                Operand::Constant(Constant::Bool(false)),
+                                "invalid array repeat count".to_string(),
+                            ),
+                        );
+                        vec![]
+                    }
                 };
                 Rvalue::Array(ops)
             }
@@ -1501,7 +1517,7 @@ impl MirLowerer {
                     }
                 }
             },
-            Rvalue::Cast(op) => self.operand_type(op),
+            Rvalue::Cast(_, ty) => ty.clone(),
             Rvalue::Array(ops) => Type::Slice(Box::new(
                 ops.first()
                     .map(|op| self.operand_type(op))
@@ -3813,7 +3829,11 @@ mod tests {
             slice_ty.clone(),
         );
         let rv_large = lowerer.lower_expr(&large);
-        assert!(matches!(&rv_large, Rvalue::Array(ops) if ops.len() == 1));
+        assert!(matches!(&rv_large, Rvalue::Array(ops) if ops.is_empty()));
+        assert!(lowerer.body.blocks[lowerer.current_block]
+            .instructions
+            .iter()
+            .any(|i| matches!(i, Instruction::Assert(_, msg) if msg.contains("array repeat"))));
 
         let rv_empty = Rvalue::Array(vec![]);
         assert_eq!(
@@ -3821,10 +3841,13 @@ mod tests {
             Type::Slice(Box::new(Type::Prim(PrimType::I64)))
         );
 
-        let rv_cast = Rvalue::Cast(Operand::Constant(Constant::Int(1)));
+        let rv_cast = Rvalue::Cast(
+            Operand::Constant(Constant::Int(1)),
+            Type::Prim(PrimType::U64),
+        );
         assert_eq!(
             lowerer.infer_rvalue_type(&rv_cast),
-            Type::Prim(PrimType::I32)
+            Type::Prim(PrimType::U64)
         );
 
         // Each over a non-Copy (Slice) local -> Move -> Rvalue::Ref borrow
@@ -3845,5 +3868,48 @@ mod tests {
             },
         };
         let _ = lowerer.lower_expr(&each_expr);
+
+        // Multi-block statement inside lower_block with a valid Span so instr_spans
+        // propagates to newly created basic blocks.
+        let mut span_lowerer = MirLowerer::new();
+        let sp = izel_span::Span::new(
+            izel_span::BytePos(10),
+            izel_span::BytePos(20),
+            izel_span::SourceId(0),
+        );
+        let l_items = span_lowerer.new_local(
+            "items".to_string(),
+            Type::Slice(Box::new(Type::Prim(PrimType::I32))),
+        );
+        span_lowerer.vars.insert(izel_resolve::DefId(9003), l_items);
+        let multi_init = HirExpr::Each {
+            var: "it".to_string(),
+            iter: Box::new(HirExpr::Ident(
+                "items".to_string(),
+                izel_resolve::DefId(9003),
+                Type::Slice(Box::new(Type::Prim(PrimType::I32))),
+                sp,
+            )),
+            body: HirBlock {
+                stmts: vec![],
+                expr: Some(Box::new(HirExpr::Literal(izel_parser::ast::Literal::Int(
+                    1,
+                )))),
+                span: sp,
+            },
+        };
+        let multi_blk = HirBlock {
+            stmts: vec![HirStmt::Let {
+                name: "x".to_string(),
+                def_id: izel_resolve::DefId(9002),
+                ty: Type::Prim(PrimType::I32),
+                init: Some(multi_init),
+                span: sp,
+            }],
+            expr: None,
+            span: sp,
+        };
+        let _ = span_lowerer.lower_block(&multi_blk);
+        assert!(span_lowerer.body.instr_spans.values().any(|&lo| lo == 10));
     }
 }

@@ -62,6 +62,76 @@ forge main() -> i32 { 0 }
         .output()
         .unwrap();
     assert!(out1.status.success());
+    // v0.97.0: --run conflicts with -o and --emit; --bench --quiet suppresses human output
+    let simple_b = dir.join("simple_b.iz");
+    std::fs::write(
+        &simple_b,
+        "@bench
+forge b_ok() {}
+forge main() {}
+",
+    )
+    .unwrap();
+    let out_run_o = std::process::Command::new(env!("CARGO_BIN_EXE_izelc"))
+        .args([
+            simple_b.to_str().unwrap(),
+            "--run",
+            "-o",
+            dir.join("x.bin").to_str().unwrap(),
+        ])
+        .output()
+        .unwrap();
+    assert!(!out_run_o.status.success());
+    let out_run_emit = std::process::Command::new(env!("CARGO_BIN_EXE_izelc"))
+        .args([simple_b.to_str().unwrap(), "--run", "--emit", "mir"])
+        .output()
+        .unwrap();
+    assert!(!out_run_emit.status.success());
+    let out_bench_q = std::process::Command::new(env!("CARGO_BIN_EXE_izelc"))
+        .args([
+            simple_b.to_str().unwrap(),
+            "--bench",
+            "--quiet",
+            "--bench-iters",
+            "1",
+        ])
+        .output()
+        .unwrap();
+    assert!(out_bench_q.status.success());
+    assert!(String::from_utf8_lossy(&out_bench_q.stdout)
+        .trim()
+        .is_empty());
+
+    // Cover emit_output parent edges in the izelc binary itself
+    let blocker = dir.join("emit_blocker");
+    std::fs::write(&blocker, b"x").unwrap();
+    let _ = std::process::Command::new(env!("CARGO_BIN_EXE_izelc"))
+        .args([simple_b.to_str().unwrap(), "--emit", "ast", "-o", "/"])
+        .output()
+        .unwrap();
+    let _ = std::process::Command::new(env!("CARGO_BIN_EXE_izelc"))
+        .args([
+            simple_b.to_str().unwrap(),
+            "--emit",
+            "ast",
+            "-o",
+            blocker.join("child.ast").to_str().unwrap(),
+        ])
+        .output()
+        .unwrap();
+    let out_bare = std::process::Command::new(env!("CARGO_BIN_EXE_izelc"))
+        .current_dir(&dir)
+        .args([
+            simple_b.to_str().unwrap(),
+            "--emit",
+            "ast",
+            "-o",
+            "bare.ast",
+        ])
+        .output()
+        .unwrap();
+    assert!(out_bare.status.success());
+
     let _ = std::fs::remove_dir_all(&dir);
 }
 

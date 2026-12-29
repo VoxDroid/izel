@@ -1677,7 +1677,12 @@ impl<'ctx, 'a> MirCodegen<'ctx, 'a> {
             }
             Rvalue::Unary(izel_mir::UnOp::Neg, _) => false,
             Rvalue::Unary(izel_mir::UnOp::Not, op) => Self::is_unsigned_operand(op, body),
-            Rvalue::Cast(op) => Self::is_unsigned_operand(op, body),
+            Rvalue::Cast(_, target_ty) => matches!(
+                target_ty,
+                Type::Prim(
+                    PrimType::U8 | PrimType::U16 | PrimType::U32 | PrimType::U64 | PrimType::U128
+                )
+            ),
             Rvalue::Ref(_, _) | Rvalue::Array(_) => false,
         }
     }
@@ -1707,7 +1712,7 @@ impl<'ctx, 'a> MirCodegen<'ctx, 'a> {
                     } else if src_bw > dst_bw {
                         let allow_trunc = matches!(
                             rvalue,
-                            Rvalue::Cast(_)
+                            Rvalue::Cast(_, _)
                                 | Rvalue::Use(Operand::Constant(Constant::Int(_)))
                                 | Rvalue::Unary(UnOp::Neg, Operand::Constant(Constant::Int(_)))
                         );
@@ -1731,6 +1736,20 @@ impl<'ctx, 'a> MirCodegen<'ctx, 'a> {
                 {
                     if fv.get_type() != ft {
                         val = if ft == self.context.f32_type() {
+                            let allow_ftrunc = matches!(
+                                rvalue,
+                                Rvalue::Cast(_, _)
+                                    | Rvalue::Use(Operand::Constant(Constant::Float(_)))
+                                    | Rvalue::Unary(
+                                        UnOp::Neg,
+                                        Operand::Constant(Constant::Float(_))
+                                    )
+                            );
+                            if !allow_ftrunc {
+                                return Err(anyhow!(
+                                    "Implicit float narrowing assignment requires explicit cast: f64 -> f32"
+                                ));
+                            }
                             self.builder
                                 .build_float_trunc(fv, ft, "assign_ftrunc")
                                 .expect("LLVM IR builder")
@@ -2614,52 +2633,71 @@ impl<'ctx, 'a> MirCodegen<'ctx, 'a> {
                 let val = self.gen_operand(inner, body);
                 self.gen_un_op(*op, val)
             }
-            Rvalue::Cast(inner) => Ok(self.gen_operand(inner, body)),
+            Rvalue::Cast(inner, _target_ty) => Ok(self.gen_operand(inner, body)),
             Rvalue::Array(ops) => {
                 let vals: Vec<BasicValueEnum<'ctx>> =
                     ops.iter().map(|op| self.gen_operand(op, body)).collect();
-                let elem_ty = vals
-                    .first()
-                    .map(|v| v.get_type())
-                    .unwrap_or_else(|| self.context.i64_type().into());
-                let arr_ty = elem_ty.array_type(vals.len() as u32);
-                let alloca = self
+                let ptr_ty = self.context.ptr_type(inkwell::AddressSpace::from(0));
+                let i64_ty = self.context.i64_type();
+                let slice_ty = self
+                    .context
+                    .struct_type(&[ptr_ty.into(), i64_ty.into()], false);
+                if vals.is_empty() {
+                    let s0 = self
+                        .builder
+                        .build_insert_value(
+                            slice_ty.const_zero(),
+                            ptr_ty.const_null(),
+                            0,
+                            "slice_ptr",
+                        )
+                        .expect("LLVM IR builder");
+                    let s1 = self
+                        .builder
+                        .build_insert_value(s0, i64_ty.const_zero(), 1, "slice_len")
+                        .expect("LLVM IR builder");
+                    return Ok(s1.into_struct_value().into());
+                }
+                let elem_ty = vals[0].get_type();
+                let elem_size = elem_ty.size_of().expect("sized LLVM basic type");
+                let count_val = i64_ty.const_int(vals.len() as u64, false);
+                let total_bytes = self
                     .builder
-                    .build_alloca(arr_ty, "arr_lit")
+                    .build_int_mul(elem_size, count_val, "arr_bytes")
                     .expect("LLVM IR builder");
+                let malloc = self.module.get_function("malloc").unwrap_or_else(|| {
+                    self.module.add_function(
+                        "malloc",
+                        ptr_ty.fn_type(&[i64_ty.into()], false),
+                        None,
+                    )
+                });
+                let buf_ptr = self
+                    .builder
+                    .build_call(malloc, &[total_bytes.into()], "arr_buf")
+                    .expect("LLVM IR builder")
+                    .try_as_basic_value()
+                    .basic()
+                    .expect("malloc returns ptr")
+                    .into_pointer_value();
                 for (i, v) in vals.iter().enumerate() {
-                    let idx = [
-                        self.context.i64_type().const_zero(),
-                        self.context.i64_type().const_int(i as u64, false),
-                    ];
+                    let idx = [i64_ty.const_int(i as u64, false)];
                     let elem_ptr = unsafe {
                         self.builder
-                            .build_in_bounds_gep(arr_ty, alloca, &idx, "arr_elem_ptr")
+                            .build_in_bounds_gep(elem_ty, buf_ptr, &idx, "arr_elem_ptr")
                             .expect("LLVM IR builder")
                     };
                     self.builder
                         .build_store(elem_ptr, *v)
                         .expect("LLVM IR builder");
                 }
-                let slice_ty = self.context.struct_type(
-                    &[
-                        self.context.ptr_type(inkwell::AddressSpace::from(0)).into(),
-                        self.context.i64_type().into(),
-                    ],
-                    false,
-                );
                 let s0 = self
                     .builder
-                    .build_insert_value(slice_ty.const_zero(), alloca, 0, "slice_ptr")
+                    .build_insert_value(slice_ty.const_zero(), buf_ptr, 0, "slice_ptr")
                     .expect("LLVM IR builder");
                 let s1 = self
                     .builder
-                    .build_insert_value(
-                        s0,
-                        self.context.i64_type().const_int(vals.len() as u64, false),
-                        1,
-                        "slice_len",
-                    )
+                    .build_insert_value(s0, count_val, 1, "slice_len")
                     .expect("LLVM IR builder");
                 Ok(s1.into_struct_value().into())
             }
@@ -17965,7 +18003,17 @@ mod tests {
             ty: Type::Prim(PrimType::U32),
         });
         assert!(MirCodegen::is_unsigned_rvalue(
-            &izel_mir::Rvalue::Cast(izel_mir::Operand::Copy(izel_mir::Local(0))),
+            &izel_mir::Rvalue::Cast(
+                izel_mir::Operand::Copy(izel_mir::Local(0)),
+                Type::Prim(PrimType::U32),
+            ),
+            &body
+        ));
+        assert!(!MirCodegen::is_unsigned_rvalue(
+            &izel_mir::Rvalue::Cast(
+                izel_mir::Operand::Copy(izel_mir::Local(0)),
+                Type::Prim(PrimType::I32),
+            ),
             &body
         ));
 
@@ -17995,7 +18043,10 @@ mod tests {
         mir.blocks[mir.entry].instructions = vec![
             izel_mir::Instruction::Assign(
                 izel_mir::Local(1),
-                izel_mir::Rvalue::Cast(izel_mir::Operand::Copy(izel_mir::Local(0))),
+                izel_mir::Rvalue::Cast(
+                    izel_mir::Operand::Copy(izel_mir::Local(0)),
+                    Type::Prim(PrimType::I32),
+                ),
             ),
             izel_mir::Instruction::Assign(
                 izel_mir::Local(2),
@@ -18090,5 +18141,48 @@ mod tests {
             .fn_type(&[ctx.f32_type().into(), ctx.f64_type().into()], false);
         let fn_opt = module.add_function("f_opt_float", fn_ty_opt, None);
         assert!(cg.gen_mir_body(fn_opt, &opt_mir).is_err());
+    }
+
+    #[test]
+    fn test_v0970_codegen_rejects_implicit_f64_to_f32_narrowing() {
+        let ctx = Context::create();
+        let module = ctx.create_module("v0970_ftrunc");
+        let builder = ctx.create_builder();
+        let mut cg = MirCodegen::new(&ctx, &module, &builder);
+        let mut mir = izel_mir::MirBody::new();
+        mir.arg_count = 1;
+        mir.locals.push(izel_mir::LocalData {
+            name: "d".to_string(),
+            ty: Type::Prim(PrimType::F64),
+        });
+        mir.locals.push(izel_mir::LocalData {
+            name: "f".to_string(),
+            ty: Type::Prim(PrimType::F32),
+        });
+        mir.blocks[mir.entry]
+            .instructions
+            .push(izel_mir::Instruction::Assign(
+                izel_mir::Local(1),
+                izel_mir::Rvalue::Use(izel_mir::Operand::Copy(izel_mir::Local(0))),
+            ));
+        let fn_ty = ctx.f32_type().fn_type(&[ctx.f64_type().into()], false);
+        let f = module.add_function("bad_ftrunc", fn_ty, None);
+        let err = cg.gen_mir_body(f, &mir).unwrap_err();
+        assert!(err.to_string().contains("Implicit float narrowing"));
+
+        // Explicit Rvalue::Cast allows f64 -> f32
+        let mut cg2 = MirCodegen::new(&ctx, &module, &builder);
+        mir.blocks[mir.entry].instructions[0] = izel_mir::Instruction::Assign(
+            izel_mir::Local(1),
+            izel_mir::Rvalue::Cast(
+                izel_mir::Operand::Copy(izel_mir::Local(0)),
+                Type::Prim(PrimType::F32),
+            ),
+        );
+        mir.blocks[mir.entry].terminator = Some(izel_mir::Terminator::Return(Some(
+            izel_mir::Operand::Copy(izel_mir::Local(1)),
+        )));
+        let f2 = module.add_function("ok_ftrunc", fn_ty, None);
+        cg2.gen_mir_body(f2, &mir).expect("explicit f64->f32 cast");
     }
 }
