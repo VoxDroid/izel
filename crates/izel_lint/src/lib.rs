@@ -614,7 +614,10 @@ fn walk_block_stmts_and_exprs(
                     walk_expr_children(expr, on_stmt, on_expr);
                 }
             }
-            ast::Stmt::Assign { expr, .. } => walk_expr_children(expr, on_stmt, on_expr),
+            ast::Stmt::Assign { target, expr, .. } => {
+                walk_expr_children(target, on_stmt, on_expr);
+                walk_expr_children(expr, on_stmt, on_expr);
+            }
         }
     }
     if let Some(expr) = &block.expr {

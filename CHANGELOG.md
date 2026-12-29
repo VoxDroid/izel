@@ -4,6 +4,16 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
+## [0.98.0] - 2026-12-29
+
+### Fixed
+- **Frontend (`izel_parser`)**: Track nested angle-bracket depth (`angle_depth` + `closed_outer`) in `is_lt_cmp_after_cur` so nested generic arguments like `Foo<Map<K, V>>`, `Foo<Map<K, Vec<V>>, i32>`, and `Foo<a < b, c < d>` parse accurately, and gate `>>` shift parsing inside generic arguments on `generic_arg_depth == 1` so `Bar<Vec<i32>> - 1` parses as closing `>` tokens followed by subtraction.
+- **Static Analysis & MIR (`izel_typeck`, `izel_mir`)**: Evaluate `ArrayRepeat` counts through constant-expression evaluation (`0..=256`), reject non-`Copy` element types when repeat count `> 1`, preserve existing `instr_spans` via `.entry().or_insert(lo)` in `lower_block`, and preserve `instr_spans` when `LICM` hoists loop-invariant instructions.
+- **Codegen (`izel_codegen`)**: Reject heterogeneous `Rvalue::Array` element types with an explicit codegen error, clamp zero-byte ZST array allocations to 1 byte (avoiding `malloc(0)` UB), and emit an OOM null check branching to `llvm.trap` on failed heap slice allocation.
+- **Driver & Query Cache (`izel_query`, `izel_driver`)**: Open shared cache lock files read-only (`read(true)` without `create`/`write`) to support read-only cache mounts, retry `flock` on `EINTR`, clean up partial `.bak` files on `copy_checked` failure, and make `emit_output` / `restore_cached_artifact` writes atomic via sibling temp files + `rename`.
+- **Package Manager (`izel_pm`)**: Execute `git checkout --quiet --detach <rev>` inside the staging directory before atomically renaming into the cache, perform case-insensitive `rev` prefix checks and cached `tag`/`branch` `HEAD` verification, and tolerate concurrent clone rename races when the destination passes verification.
+- **Stdlib, Tooling, Packaging, WASM & Spec**: Capture and preserve `probe_status` in `std/http.iz` `http_read_bounded` / `http_read_bounded_hex` (preventing timeout/reset errors from being masked as `0`), traverse `Stmt::Assign.target` in `izel_lint`, declare explicit `[$.array_expr, $.index_expr]` conflict resolution in `tree-sitter-izel/grammar.js`, add `Write-Warning` diagnostics to `install.ps1` rollback and cleanup catch blocks, gate WASM `push`/`pop` live-receiver re-reads on `Value::Vec(_)` (with rebuilt `tools/playground/pkg/` at `0.98.0`), and update `docs/ROADMAP_TO_V1.md` and `docs/spec/appendix-a-grammar.md`.
+
 ## [0.97.0] - 2026-12-29
 
 ### Fixed

@@ -15,15 +15,47 @@ fn is_quiet_logs(session: &Session) -> bool {
         || session.options.error_format.as_deref() == Some("json")
 }
 
+fn write_file_atomic(path: &std::path::Path, bytes: &[u8], is_bin: bool) -> Result<()> {
+    if let Some(parent) = path.parent() {
+        if !parent.as_os_str().is_empty() {
+            std::fs::create_dir_all(parent)?;
+        }
+    }
+    static ATOMIC_SEQ: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+    let seq = ATOMIC_SEQ.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    let file_name = path.file_name().and_then(|n| n.to_str()).unwrap_or("out");
+    let tmp_name = format!(".{}.izel-tmp-{}-{}", file_name, std::process::id(), seq);
+    let tmp_path = path.with_file_name(tmp_name);
+    if let Err(e) = std::fs::write(&tmp_path, bytes) {
+        let _ = std::fs::remove_file(&tmp_path);
+        return Err(e.into());
+    }
+    #[cfg(unix)]
+    if is_bin {
+        use std::os::unix::fs::PermissionsExt;
+        let perms_res = metadata_checked(&tmp_path).and_then(|m| {
+            let mut perms = m.permissions();
+            perms.set_mode(0o755);
+            set_permissions_checked(&tmp_path, perms)
+        });
+        if let Err(e) = perms_res {
+            let _ = std::fs::remove_file(&tmp_path);
+            return Err(e.into());
+        }
+    }
+    #[cfg(not(unix))]
+    let _ = is_bin;
+    if let Err(e) = std::fs::rename(&tmp_path, path) {
+        let _ = std::fs::remove_file(&tmp_path);
+        return Err(e.into());
+    }
+    Ok(())
+}
+
 fn emit_output(session: &Session, content: &str, banner: Option<&str>) -> Result<()> {
     let quiet_logs = is_quiet_logs(session);
     if let Some(output_path) = &session.options.output {
-        if let Some(parent) = output_path.parent() {
-            if !parent.as_os_str().is_empty() {
-                std::fs::create_dir_all(parent)?;
-            }
-        }
-        std::fs::write(output_path, content)?;
+        write_file_atomic(output_path, content.as_bytes(), false)?;
         if banner.is_some() && !quiet_logs {
             println!("Wrote output to {}", output_path.display());
         }
@@ -98,20 +130,7 @@ fn restore_cached_artifact(
     bytes: &[u8],
     is_bin: bool,
 ) -> anyhow::Result<()> {
-    if let Some(parent) = out_path.parent() {
-        if !parent.as_os_str().is_empty() {
-            std::fs::create_dir_all(parent)?;
-        }
-    }
-    std::fs::write(out_path, bytes)?;
-    #[cfg(unix)]
-    if is_bin {
-        use std::os::unix::fs::PermissionsExt;
-        let mut perms = metadata_checked(out_path)?.permissions();
-        perms.set_mode(0o755);
-        set_permissions_checked(out_path, perms)?;
-    }
-    Ok(())
+    write_file_atomic(out_path, bytes, is_bin)
 }
 
 fn store_incremental_bytes(
