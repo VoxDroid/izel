@@ -416,6 +416,7 @@ impl IncrementalCache {
 
     fn lookup_inner(&self, fingerprint: &str, expected_emit_kind: Option<&str>) -> Option<Vec<u8>> {
         Self::validate_key(fingerprint).ok()?;
+        let _lock = self.acquire_entry_lock(fingerprint, true).ok()?;
         let artifact_path = self.artifact_path(fingerprint);
         let meta_path = self.meta_path(fingerprint);
 
@@ -498,19 +499,31 @@ impl IncrementalCache {
             payload_sha256
         );
 
-        let _lock = self.acquire_entry_lock(fingerprint);
+        let _lock = self.acquire_entry_lock(fingerprint, false)?;
         let had_existing_meta =
             fs::symlink_metadata(&final_meta).is_ok_and(|m| m.file_type().is_file());
         let backup_artifact = if had_existing_meta
             && fs::symlink_metadata(&final_artifact).is_ok_and(|m| m.file_type().is_file())
         {
+            static BAK_SEQ: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+            let seq = BAK_SEQ.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
             let bak = self.root.join(format!(
-                "{}.art-bak.{}.tmp",
+                "{}.art-bak.{}.{}.tmp",
                 fingerprint,
-                std::process::id()
+                std::process::id(),
+                seq
             ));
             let _ = fs::remove_file(&bak);
-            fs::hard_link(&final_artifact, &bak).ok().map(|()| bak)
+            if hard_link_checked(&final_artifact, &bak).is_ok()
+                || copy_checked(&final_artifact, &bak).is_ok()
+            {
+                Some(bak)
+            } else {
+                return Err(format!(
+                    "failed to snapshot existing cache artifact {}",
+                    final_artifact.display()
+                ));
+            }
         } else {
             None
         };
@@ -535,20 +548,34 @@ impl IncrementalCache {
         Ok(final_artifact)
     }
 
-    fn acquire_entry_lock(&self, fingerprint: &str) -> Option<fs::File> {
+    fn acquire_entry_lock(&self, fingerprint: &str, shared: bool) -> Result<fs::File, String> {
         let lock_path = self.root.join(format!("{}.lock", fingerprint));
-        let file = fs::OpenOptions::new()
-            .create(true)
-            .write(true)
-            .truncate(false)
+        let mut opts = fs::OpenOptions::new();
+        opts.create(true).write(true).truncate(false);
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::OpenOptionsExt;
+            opts.custom_flags(libc::O_NOFOLLOW);
+        }
+        let file = opts
             .open(&lock_path)
-            .ok()?;
+            .map_err(|e| format!("failed to open cache lock {}: {}", lock_path.display(), e))?;
         #[cfg(unix)]
         {
             use std::os::unix::io::AsRawFd;
-            let _ = unsafe { libc::flock(file.as_raw_fd(), libc::LOCK_EX) };
+            let mode = if shared { libc::LOCK_SH } else { libc::LOCK_EX };
+            let rc = flock_checked(file.as_raw_fd(), mode);
+            if rc != 0 {
+                return Err(format!(
+                    "failed to acquire cache lock {}: {}",
+                    lock_path.display(),
+                    std::io::Error::last_os_error()
+                ));
+            }
         }
-        Some(file)
+        #[cfg(not(unix))]
+        let _ = shared;
+        Ok(file)
     }
 
     fn restore_artifact_on_meta_err(
@@ -621,6 +648,39 @@ fn sync_all_checked(f: &fs::File) -> std::io::Result<()> {
         return Err(std::io::Error::other("injected sync_all error"));
     }
     f.sync_all()
+}
+
+fn hard_link_checked(src: &Path, dst: &Path) -> std::io::Result<()> {
+    #[cfg(test)]
+    {
+        let v = FORCE_CACHE_IO_FAIL.with(|c| c.get());
+        if v == 3 {
+            FORCE_CACHE_IO_FAIL.with(|c| c.set(0));
+            return Err(std::io::Error::other("injected hard_link error"));
+        } else if v == 4 {
+            return Err(std::io::Error::other("injected hard_link error"));
+        }
+    }
+    fs::hard_link(src, dst)
+}
+
+fn copy_checked(src: &Path, dst: &Path) -> std::io::Result<u64> {
+    #[cfg(test)]
+    if FORCE_CACHE_IO_FAIL.with(|c| c.get() == 4) {
+        FORCE_CACHE_IO_FAIL.with(|c| c.set(0));
+        return Err(std::io::Error::other("injected copy error"));
+    }
+    fs::copy(src, dst)
+}
+
+#[cfg(unix)]
+fn flock_checked(fd: std::os::unix::io::RawFd, mode: libc::c_int) -> libc::c_int {
+    #[cfg(test)]
+    if FORCE_CACHE_IO_FAIL.with(|c| c.get() == 5) {
+        FORCE_CACHE_IO_FAIL.with(|c| c.set(0));
+        return -1;
+    }
+    unsafe { libc::flock(fd, mode) }
 }
 
 #[cfg(test)]
@@ -1204,10 +1264,22 @@ sha256={}
         // Remove artifact while keeping meta so had_existing_meta && symlink_metadata(art) takes false branch
         fs::remove_file(cache.artifact_path(&fp)).unwrap();
         cache.store(&fp, "ir", b"second").unwrap();
-        // Pre-create a directory at <fp>.lock so acquire_entry_lock().ok()? takes None path
+        // Pre-create a directory at <fp>.lock so fail-closed acquire_entry_lock returns Err
         let fp2 = "c".repeat(64);
         fs::create_dir_all(cache.root().join(format!("{}.lock", fp2))).unwrap();
-        cache.store(&fp2, "ir", b"third").unwrap();
+        assert!(cache.store(&fp2, "ir", b"third").is_err());
+        assert!(cache.lookup(&fp2).is_none());
+
+        // Fault injection: hard_link fails -> copy fallback succeeds (3); both fail (4); flock fails (5)
+        super::FORCE_CACHE_IO_FAIL.with(|c| c.set(3));
+        cache.store(&fp, "ir", b"third").unwrap();
+        super::FORCE_CACHE_IO_FAIL.with(|c| c.set(4));
+        assert!(cache.store(&fp, "ir", b"fourth").is_err());
+        #[cfg(unix)]
+        {
+            super::FORCE_CACHE_IO_FAIL.with(|c| c.set(5));
+            assert!(cache.store(&fp, "ir", b"fifth").is_err());
+        }
         let _ = fs::remove_dir_all(&dir);
     }
 }

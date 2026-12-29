@@ -86,7 +86,7 @@ fn v0960_codegen_slice_array_cast_and_f32_optional_widening() {
     ));
     mir.blocks[b0].instructions.push(Instruction::Assign(
         narrowed,
-        Rvalue::Cast(Operand::Copy(big)),
+        Rvalue::Cast(Operand::Copy(big), Type::Prim(PrimType::I32)),
     ));
     mir.blocks[b0].instructions.push(Instruction::Assign(
         arr,

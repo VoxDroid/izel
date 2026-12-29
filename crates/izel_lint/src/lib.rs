@@ -918,6 +918,15 @@ impl UnreachableAfterGiveLint {
                     Self::check_expr(val, context);
                 }
             }
+            ast::Expr::Array(elems) => {
+                for elem in elems {
+                    Self::check_expr(elem, context);
+                }
+            }
+            ast::Expr::ArrayRepeat(val, count) => {
+                Self::check_expr(val, context);
+                Self::check_expr(count, context);
+            }
             _ => {}
         }
     }
@@ -1051,6 +1060,15 @@ impl BooleanComparisonLint {
                 for (_, val) in fields {
                     Self::check_expr(val, context);
                 }
+            }
+            ast::Expr::Array(elems) => {
+                for elem in elems {
+                    Self::check_expr(elem, context);
+                }
+            }
+            ast::Expr::ArrayRepeat(val, count) => {
+                Self::check_expr(val, context);
+                Self::check_expr(count, context);
             }
             _ => {}
         }
@@ -1226,6 +1244,15 @@ impl UnusedVariableLint {
                 for (_, val) in fields {
                     Self::find_unused_in_expr(val, out);
                 }
+            }
+            ast::Expr::Array(elems) => {
+                for elem in elems {
+                    Self::find_unused_in_expr(elem, out);
+                }
+            }
+            ast::Expr::ArrayRepeat(val, count) => {
+                Self::find_unused_in_expr(val, out);
+                Self::find_unused_in_expr(count, out);
             }
             _ => {}
         }
@@ -4184,5 +4211,48 @@ forge main() ! io {
             "expected W0006 inside ArrayRepeat: {diags:?}"
         );
         let _ = collect_fixits(&module, src);
+    }
+
+    #[test]
+    fn test_v0970_lints_traverse_array_and_array_repeat() {
+        let src = r#"
+forge main() -> i32 {
+    let x = true
+    let a = [{ give 0; let dead1 = 1; }, { give 0; let dead2 = 2; }]
+    let b = [{ give 0; let dead3 = 3; }; 2]
+    let c = [x == true]
+    let d = [x == false; 2]
+    let e = [{ let unused1 = 1; 0 }]
+    let f = [{ let unused2 = 2; 0 }; 2]
+    give 0
+}
+"#;
+        let mut lex = izel_lexer::Lexer::new(src, izel_span::SourceId(0));
+        let mut toks = Vec::new();
+        loop {
+            let t = lex.next_token();
+            let done = t.kind == izel_lexer::TokenKind::Eof;
+            toks.push(t);
+            if done {
+                break;
+            }
+        }
+        let cst = izel_parser::Parser::new(toks, src.to_string()).parse_source_file();
+        let module = izel_ast_lower::Lowerer::new(src).lower_module(&cst);
+        let mgr = default_lint_manager();
+        let diags = mgr.run(&module);
+        let codes: Vec<_> = diags.iter().filter_map(|d| d.code.as_deref()).collect();
+        assert!(
+            codes.contains(&"W0007"),
+            "expected W0007 in array/repeat: {codes:?}"
+        );
+        assert!(
+            codes.contains(&"W0008"),
+            "expected W0008 in array/repeat: {codes:?}"
+        );
+        assert!(
+            codes.contains(&"W0009"),
+            "expected W0009 in array/repeat: {codes:?}"
+        );
     }
 }

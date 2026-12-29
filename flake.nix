@@ -13,13 +13,13 @@
       packages = forAllSystems (pkgs: {
         default = pkgs.rustPlatform.buildRustPackage {
           pname = "izel";
-          version = "0.96.0";
+          version = "0.97.0";
           src = ./.;
           cargoLock.lockFile = ./Cargo.lock;
           nativeBuildInputs = [ pkgs.pkg-config pkgs.llvmPackages_17.llvm ];
           buildInputs = [ pkgs.llvmPackages_17.llvm pkgs.llvmPackages_17.clang pkgs.llvmPackages_17.lld pkgs.zlib pkgs.libxml2 ];
           LLVM_SYS_170_PREFIX = "${pkgs.llvmPackages_17.llvm.dev}";
-          doCheck = false;
+          doCheck = true;
           postInstall = ''
             mkdir -p $out/std
             cp -r std/* $out/std/

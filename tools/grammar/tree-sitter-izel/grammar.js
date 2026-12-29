@@ -269,6 +269,7 @@ module.exports = grammar({
         $.call_expr,
         $.field_expr,
         $.index_expr,
+        $.array_expr,
         $.paren_expr,
         $.path,
         $.number,
@@ -309,6 +310,13 @@ module.exports = grammar({
 
     call_expr: ($) =>
       prec.left(17, seq(choice($.call_expr, $.field_expr, $.index_expr, $.paren_expr, $.path), "(", optional(commaSep1($.expr)), ")")),
+
+    array_expr: ($) =>
+      seq(
+        "[",
+        optional(choice(seq($.expr, ";", $.expr), seq(commaSep1($.expr), optional(",")))),
+        "]",
+      ),
 
     paren_expr: ($) => seq("(", $.expr, ")"),
 

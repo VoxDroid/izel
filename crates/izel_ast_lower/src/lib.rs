@@ -1408,6 +1408,10 @@ impl<'a> Lowerer<'a> {
                 let has_semicolon = node.children.iter().any(
                     |c| matches!(c, SyntaxElement::Token(t) if t.kind == TokenKind::Semicolon),
                 );
+                let has_error = node
+                    .children
+                    .iter()
+                    .any(|c| matches!(c, SyntaxElement::Node(n) if n.kind == NodeKind::Error));
                 let mut elems = Vec::new();
                 for child in &node.children {
                     if let SyntaxElement::Node(n) = child {
@@ -1416,11 +1420,15 @@ impl<'a> Lowerer<'a> {
                         }
                     }
                 }
-                if has_semicolon && elems.len() == 2 {
-                    let mut it = elems.into_iter();
-                    let val = it.next().unwrap();
-                    let count = it.next().unwrap();
-                    ast::Expr::ArrayRepeat(Box::new(val), Box::new(count))
+                if has_semicolon {
+                    if !has_error && elems.len() == 2 {
+                        let mut it = elems.into_iter();
+                        let val = it.next().unwrap();
+                        let count = it.next().unwrap();
+                        ast::Expr::ArrayRepeat(Box::new(val), Box::new(count))
+                    } else {
+                        ast::Expr::Literal(ast::Literal::Nil)
+                    }
                 } else {
                     ast::Expr::Array(elems)
                 }
@@ -7368,11 +7376,49 @@ forge f(c: i64) -> i64 {
         };
         assert!(matches!(lower_one("[1, 2]"), ast::Expr::Array(v) if v.len() == 2));
         assert!(matches!(lower_one("[]"), ast::Expr::Array(v) if v.is_empty()));
-        assert!(matches!(lower_one("[1; ]"), ast::Expr::Array(v) if v.len() == 1));
+        assert!(matches!(
+            lower_one("[1; ]"),
+            ast::Expr::Literal(ast::Literal::Nil)
+        ));
+        assert!(matches!(
+            lower_one("[1; 2, 3]"),
+            ast::Expr::Literal(ast::Literal::Nil)
+        ));
         assert!(matches!(
             lower_one("[1; 4, 5]"),
-            ast::Expr::ArrayRepeat(_, _)
+            ast::Expr::Literal(ast::Literal::Nil)
         ));
         assert!(matches!(lower_one("[0; 4]"), ast::Expr::ArrayRepeat(_, _)));
+
+        // Manual ArrayExpr CST with semicolon and only 1 element (no Error node)
+        // to cover `!has_error && elems.len() == 2` false branch on `elems.len() == 2`.
+        let sp = izel_span::Span::new(
+            izel_span::BytePos(0),
+            izel_span::BytePos(1),
+            izel_span::SourceId(0),
+        );
+        let mk_tok = |kind: izel_lexer::TokenKind| {
+            izel_parser::cst::SyntaxElement::Token(izel_lexer::Token { kind, span: sp })
+        };
+        let one_lit = izel_parser::cst::SyntaxNode {
+            kind: izel_parser::cst::NodeKind::Literal,
+            children: vec![mk_tok(izel_lexer::TokenKind::Int {
+                base: izel_lexer::Base::Decimal,
+                empty_int: false,
+            })],
+        };
+        let manual_arr = izel_parser::cst::SyntaxNode {
+            kind: izel_parser::cst::NodeKind::ArrayExpr,
+            children: vec![
+                mk_tok(izel_lexer::TokenKind::OpenBracket),
+                izel_parser::cst::SyntaxElement::Node(one_lit),
+                mk_tok(izel_lexer::TokenKind::Semicolon),
+                mk_tok(izel_lexer::TokenKind::CloseBracket),
+            ],
+        };
+        assert!(matches!(
+            Lowerer::new("1").lower_expr(&manual_arr),
+            ast::Expr::Literal(ast::Literal::Nil)
+        ));
     }
 }

@@ -1828,16 +1828,18 @@ fn v0960_opt_passes_handle_cast_and_array_rvalues() {
     mir.blocks[b0]
         .instructions
         .push(Instruction::Assign(l1, Rvalue::Use(Operand::Copy(l0))));
-    mir.blocks[b0]
-        .instructions
-        .push(Instruction::Assign(l2, Rvalue::Cast(Operand::Copy(l1))));
+    mir.blocks[b0].instructions.push(Instruction::Assign(
+        l2,
+        Rvalue::Cast(Operand::Copy(l1), Type::Prim(PrimType::I32)),
+    ));
     mir.blocks[b0].instructions.push(Instruction::Assign(
         l3,
         Rvalue::Array(vec![Operand::Copy(l2), Operand::Constant(Constant::Int(9))]),
     ));
-    mir.blocks[b0]
-        .instructions
-        .push(Instruction::Assign(dead_c, Rvalue::Cast(Operand::Copy(l1))));
+    mir.blocks[b0].instructions.push(Instruction::Assign(
+        dead_c,
+        Rvalue::Cast(Operand::Copy(l1), Type::Prim(PrimType::I32)),
+    ));
     mir.blocks[b0].instructions.push(Instruction::Assign(
         dead_a,
         Rvalue::Array(vec![Operand::Copy(l2)]),

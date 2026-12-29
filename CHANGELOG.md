@@ -4,6 +4,16 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
+## [0.97.0] - 2026-12-29
+
+### Fixed
+- **Frontend (`izel_parser`, `izel_ast_lower`)**: Allow `>>` right-shift inside generic arguments when followed by an expression-start token (`Foo<N >> 1>`), extend generic-arg lookahead for `::` paths (`Foo<M::C + 1>`) and `<` comparisons (`Foo<a < b>`), and reject malformed `[val; count, extra]` repeat expressions during AST lowering.
+- **Static Analysis & MIR (`izel_typeck`, `izel_borrow`, `izel_mir`, `izel_opt`)**: Validate `ArrayRepeat` constant integer bounds (`0..=256`) in typeck, emit an explicit assert instead of a length-1 array on invalid repeat counts in MIR lowering, carry target `Type` on `Rvalue::Cast(Operand, Type)`, roll back `effect_substitutions` on failed two-part effect unification, and preserve `MirBody.instr_spans` across multi-block lowering and optimizer passes.
+- **Codegen (`izel_codegen`)**: Back non-empty `Rvalue::Array` literals with heap-allocated slice buffers and zero-alloc `{ null, 0 }` for empty `[]` (eliminating dangling stack-pointer UB and loop stack growth), use target-type signedness on `Rvalue::Cast`, and reject implicit `f64 -> f32` narrowing without an explicit cast.
+- **Driver & Query Cache (`izel_query`, `izel_driver`)**: Add shared reader locking (`LOCK_SH`), `O_NOFOLLOW`, and checked `flock` results on cache locks; use unique backup temp names with copy fallback; enforce `--run` conflicts with `-o`/`--emit`, respect `--quiet` on `--bench`, propagate cache-hit `emit_output` errors, and create parent output directories automatically.
+- **Package Manager (`izel_pm`)**: Reject plaintext `http://` and bare local-dir git URLs, verify cached git checkout `origin` URL and `HEAD` revision on cache hits, clone atomically via sibling staging directory, and reject extraneous `[[package]]` entries in `Izel.lock`.
+- **Stdlib, Tooling, Packaging, WASM & Spec**: Preserve `io_last_status == 0` on exact 4 MiB `std/http.iz` responses, add `Array`/`ArrayRepeat` traversal to `UnreachableAfterGiveLint`/`BooleanComparisonLint`/`UnusedVariableLint`, add `array_expr` to `tree-sitter-izel`, enable `doCheck = true` in `flake.nix`, log rollback warnings in `install.ps1`, reject invalidated nested receivers and temporary `Vec` mutations in the WASM playground (with rebuilt `pkg/`), and document array literals/repeats in `docs/spec/`.
+
 ## [0.96.0] - 2026-12-28
 
 ### Fixed

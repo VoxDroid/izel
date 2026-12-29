@@ -44,7 +44,7 @@ impl DsePass {
                     && Self::operand_is_pure(lhs)
                     && Self::operand_is_pure(rhs)
             }
-            Rvalue::Cast(op) => Self::operand_is_pure(op),
+            Rvalue::Cast(op, _) => Self::operand_is_pure(op),
             Rvalue::Array(ops) => ops.iter().all(Self::operand_is_pure),
             Rvalue::Ref(_, _) => true,
         }
@@ -58,7 +58,7 @@ impl DsePass {
 
     fn mark_rvalue_reads(rv: &Rvalue, overwritten: &mut HashSet<Local>) {
         match rv {
-            Rvalue::Use(op) | Rvalue::Unary(_, op) | Rvalue::Cast(op) => {
+            Rvalue::Use(op) | Rvalue::Unary(_, op) | Rvalue::Cast(op, _) => {
                 Self::mark_operand_read(op, overwritten)
             }
             Rvalue::Array(ops) => {
@@ -425,7 +425,15 @@ mod tests {
         let mut body = make_body(
             2,
             vec![
-                Instruction::Assign(Local(1), Rvalue::Cast(Operand::Copy(Local(0)))),
+                Instruction::Assign(
+                    Local(1),
+                    Rvalue::Cast(
+                        Operand::Copy(Local(0)),
+                        izel_typeck::type_system::Type::Prim(
+                            izel_typeck::type_system::PrimType::I32,
+                        ),
+                    ),
+                ),
                 Instruction::Assign(Local(1), Rvalue::Array(vec![Operand::Copy(Local(0))])),
                 Instruction::Assign(Local(1), Rvalue::Use(Operand::Constant(Constant::Int(42)))),
             ],

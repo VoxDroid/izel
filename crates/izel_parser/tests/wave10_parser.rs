@@ -44,4 +44,16 @@ fn v0960_generic_args_and_array_repeat_parsing() {
     let src1 = "forge f(x: Arr<A < B>, y: Vec<Option<i32>>) -> i32 { let a = [0; 4]; let b = [1, 2]; give 0; }";
     let cst1 = Parser::new(lex(src1), src1.to_string()).parse_source_file();
     assert_eq!(cst1.kind, izel_parser::cst::NodeKind::SourceFile);
+    let edge_cases = [
+        "forge f(x: Arr<N >> 1>, y: Arr<M::C + 1>) -> i32 { give 0; }",
+        "forge f(x: Foo<A   ",
+        "forge f(x: Foo<A::>, y: Foo<A::1>) -> i32 { give 0; }",
+        "forge f(x: Foo<a < (b > c), d>, y: Foo<a < b>) -> i32 { give 0; }",
+        "forge f(x: Foo<a < b)) -> i32 { give 0; }",
+        "forge f(x: Foo<a < b",
+        "forge f(x: Foo<a < (b, c)>) -> i32 { give 0; }",
+    ];
+    for s in edge_cases {
+        let _ = Parser::new(lex(s), s.to_string()).parse_source_file();
+    }
 }

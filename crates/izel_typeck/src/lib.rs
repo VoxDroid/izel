@@ -2439,7 +2439,13 @@ impl TypeChecker {
                 if allow_promotion {
                     self.unify_effects(e2, e1)
                 } else {
-                    self.unify_effects(e1, e2) && self.unify_effects(e2, e1)
+                    let saved = self.effect_substitutions.clone();
+                    if self.unify_effects(e1, e2) && self.unify_effects(e2, e1) {
+                        true
+                    } else {
+                        self.effect_substitutions = saved;
+                        false
+                    }
                 }
             }
             (Type::Adt(id1), Type::Adt(id2)) => id1 == id2,
@@ -2552,7 +2558,13 @@ impl TypeChecker {
                 } else {
                     EffectSet::Row(only1, Box::new(fresh))
                 };
-                self.unify_effects(tail1, &target1) && self.unify_effects(tail2, &target2)
+                let saved = self.effect_substitutions.clone();
+                if self.unify_effects(tail1, &target1) && self.unify_effects(tail2, &target2) {
+                    true
+                } else {
+                    self.effect_substitutions = saved;
+                    false
+                }
             }
             (EffectSet::Concrete(v), EffectSet::Row(vals, tail))
             | (EffectSet::Row(vals, tail), EffectSet::Concrete(v)) => {
@@ -3500,8 +3512,7 @@ impl TypeChecker {
                             | PrimType::U32
                             | PrimType::U64
                             | PrimType::U128
-                    ) | Type::Var(_)
-                        | Type::Error
+                    ) | Type::Error
                 );
                 if !is_int {
                     self.diagnostics.push(
@@ -3512,6 +3523,20 @@ impl TypeChecker {
                             ))
                             .with_code("E0001"),
                     );
+                } else if !matches!(pruned_count, Type::Error) {
+                    let valid_const = matches!(
+                        count.as_ref(),
+                        ast::Expr::Literal(ast::Literal::Int(n)) if (0..=256).contains(n)
+                    );
+                    if !valid_const {
+                        self.diagnostics.push(
+                            izel_diagnostics::Diagnostic::error()
+                                .with_message(
+                                    "Array repeat count must be a non-negative constant integer <= 256",
+                                )
+                                .with_code("E0001"),
+                        );
+                    }
                 }
                 Type::Slice(Box::new(self.prune(&val_ty)))
             }
@@ -12607,5 +12632,68 @@ forge main(big: i64) -> i32 {
             .diagnostics
             .iter()
             .any(|d| d.message.contains("Array repeat count must be an integer")));
+    }
+
+    #[test]
+    fn test_v0970_array_repeat_const_count_and_effect_rollback() {
+        for count_expr in [
+            ast::Expr::Literal(ast::Literal::Int(300)),
+            ast::Expr::Unary(
+                ast::UnaryOp::Neg,
+                Box::new(ast::Expr::Literal(ast::Literal::Int(1))),
+            ),
+        ] {
+            let mut tc = TypeChecker::new();
+            let rep = ast::Expr::ArrayRepeat(
+                Box::new(ast::Expr::Literal(ast::Literal::Int(1))),
+                Box::new(count_expr),
+            );
+            let _ = tc.infer_expr(&rep);
+            assert!(
+                tc.diagnostics
+                    .iter()
+                    .any(|d| d.message.contains("non-negative constant integer <= 256")),
+                "expected ArrayRepeat const count error, got {:?}",
+                tc.diagnostics
+            );
+        }
+
+        let mut tc = TypeChecker::new();
+        let ev1 = tc.new_effect_var();
+        let fn1 = Type::Function {
+            params: vec![],
+            ret: Box::new(Type::Prim(PrimType::I32)),
+            effects: EffectSet::Concrete(vec![Effect::IO]),
+        };
+        let fn2 = Type::Function {
+            params: vec![],
+            ret: Box::new(Type::Prim(PrimType::I32)),
+            effects: EffectSet::Concrete(vec![Effect::Pure]),
+        };
+        assert!(!tc.unify_invariant(&fn1, &fn2));
+        let row1 = EffectSet::Row(vec![Effect::IO], Box::new(ev1.clone()));
+        let row2 = EffectSet::Row(
+            vec![Effect::Alloc],
+            Box::new(EffectSet::Concrete(vec![Effect::Pure])),
+        );
+        let before = tc.effect_substitutions.len();
+        assert!(!tc.unify_effects(&row1, &row2));
+        assert_eq!(tc.effect_substitutions.len(), before);
+
+        // Error-typed repeat count should not emit a redundant constant-count error
+        let mut tc_err = TypeChecker::new();
+        let err_rep = ast::Expr::ArrayRepeat(
+            Box::new(ast::Expr::Literal(ast::Literal::Int(1))),
+            Box::new(ast::Expr::Ident(
+                "undef_var".to_string(),
+                izel_span::Span::dummy(),
+            )),
+        );
+        let _ = tc_err.infer_expr(&err_rep);
+        assert!(
+            tc_err.diagnostics.is_empty(),
+            "unexpected diagnostics for Type::Error count: {:?}",
+            tc_err.diagnostics
+        );
     }
 }

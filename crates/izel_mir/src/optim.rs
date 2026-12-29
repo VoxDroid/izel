@@ -653,23 +653,23 @@ impl Dce {
             }
 
             // 2. Sweep unused assignments
-            for block in body.blocks.node_weights_mut() {
+            for bid in body.blocks.node_indices().collect::<Vec<_>>() {
                 let mut i = 0;
-                while i < block.instructions.len() {
+                while i < body.blocks[bid].instructions.len() {
                     let mut remove = false;
-                    if let Instruction::Assign(local, rv) = &block.instructions[i] {
+                    if let Instruction::Assign(local, rv) = &body.blocks[bid].instructions[i] {
                         let may_trap = rvalue_may_trap(rv, *local, &body.locals);
                         if !may_trap && !used_locals.contains(local) {
                             remove = true;
                         }
-                    } else if let Instruction::Phi(local, _) = &block.instructions[i] {
+                    } else if let Instruction::Phi(local, _) = &body.blocks[bid].instructions[i] {
                         if !used_locals.contains(local) {
                             remove = true;
                         }
                     }
 
                     if remove {
-                        block.instructions.remove(i);
+                        body.remove_instruction(bid, i);
                         changed = true;
                         any_changed = true;
                     } else {
@@ -702,7 +702,7 @@ impl Dce {
                     || body.blocks[idx].terminator.is_some()
                     || !dead_succs.is_empty();
                 if had_content {
-                    body.blocks[idx].instructions.clear();
+                    body.clear_block_instructions(idx);
                     body.blocks[idx].terminator = None;
                     if !dead_succs.is_empty() {
                         body.blocks
@@ -789,10 +789,13 @@ impl PipelineFusion {
                     }
                 }
             }
-            for block in body.blocks.node_weights_mut() {
+            for bid in body.blocks.node_indices().collect::<Vec<_>>() {
                 let mut i = 0;
-                while i + 1 < block.instructions.len() {
-                    let fused = match (&block.instructions[i], &block.instructions[i + 1]) {
+                while i + 1 < body.blocks[bid].instructions.len() {
+                    let fused = match (
+                        &body.blocks[bid].instructions[i],
+                        &body.blocks[bid].instructions[i + 1],
+                    ) {
                         (
                             Instruction::Call(Some(tmp), first_fn, first_args),
                             Instruction::Call(dest, second_fn, second_args),
@@ -815,8 +818,8 @@ impl PipelineFusion {
                     };
 
                     if let Some(fused_instr) = fused {
-                        block.instructions[i] = fused_instr;
-                        block.instructions.remove(i + 1);
+                        body.blocks[bid].instructions[i] = fused_instr;
+                        body.remove_instruction(bid, i + 1);
                         changed = true;
                         any_changed = true;
                     } else {
@@ -1095,7 +1098,7 @@ fn rvalue_to_key(rv: &Rvalue, dst_ty: Option<crate::Type>) -> Option<ValueKey> {
         )),
         Rvalue::Unary(op, inner) => Some(ValueKey::Unary(dst_ty, *op, operand_to_key(inner)?)),
         Rvalue::Ref(l, false) => Some(ValueKey::Ref(dst_ty, *l)),
-        Rvalue::Ref(_, true) | Rvalue::Use(_) | Rvalue::Cast(_) | Rvalue::Array(_) => None,
+        Rvalue::Ref(_, true) | Rvalue::Use(_) | Rvalue::Cast(_, _) | Rvalue::Array(_) => None,
     }
 }
 
@@ -1242,7 +1245,7 @@ impl Sroa {
                             Rvalue::Ref(target, _) => {
                                 ref_taken.insert(*target);
                             }
-                            Rvalue::Use(op) | Rvalue::Unary(_, op) | Rvalue::Cast(op) => {
+                            Rvalue::Use(op) | Rvalue::Unary(_, op) | Rvalue::Cast(op, _) => {
                                 record_move(op);
                                 if let Rvalue::Use(Operand::Copy(src)) = rv {
                                     if dst.0 >= body.arg_count && dst != src {
@@ -1373,7 +1376,7 @@ impl Sroa {
                             rewrite_op(l, &mut changed);
                             rewrite_op(r, &mut changed);
                         }
-                        Rvalue::Unary(_, inner) | Rvalue::Cast(inner) => {
+                        Rvalue::Unary(_, inner) | Rvalue::Cast(inner, _) => {
                             rewrite_op(inner, &mut changed)
                         }
                         Rvalue::Array(ops) => {
@@ -1457,26 +1460,27 @@ impl Escape {
             }
         }
 
-        for block in body.blocks.node_weights_mut() {
+        for bid in body.blocks.node_indices().collect::<Vec<_>>() {
             let mut i = 0;
-            while i < block.instructions.len() {
-                if i + 1 < block.instructions.len() {
-                    if let (Instruction::ZoneEnter(z1), Instruction::ZoneExit(z2)) =
-                        (&block.instructions[i], &block.instructions[i + 1])
-                    {
+            while i < body.blocks[bid].instructions.len() {
+                if i + 1 < body.blocks[bid].instructions.len() {
+                    if let (Instruction::ZoneEnter(z1), Instruction::ZoneExit(z2)) = (
+                        &body.blocks[bid].instructions[i],
+                        &body.blocks[bid].instructions[i + 1],
+                    ) {
                         if z1 == z2 {
-                            block.instructions.remove(i + 1);
-                            block.instructions.remove(i);
+                            body.remove_instruction(bid, i + 1);
+                            body.remove_instruction(bid, i);
                             changed = true;
                             continue;
                         }
                     }
                 }
-                match &block.instructions[i] {
+                match &body.blocks[bid].instructions[i] {
                     Instruction::StorageLive(l) | Instruction::StorageDead(l)
                         if !active_locals.contains(l) =>
                     {
-                        block.instructions.remove(i);
+                        body.remove_instruction(bid, i);
                         changed = true;
                     }
                     _ => i += 1,
@@ -1525,7 +1529,9 @@ impl Inline {
             if dst_term.is_none() && dst_instrs.is_empty() {
                 continue;
             }
+            let base_len = body.blocks[src].instructions.len();
             body.blocks[src].instructions.extend(dst_instrs);
+            body.merge_block_spans(src, dst, base_len);
             body.blocks[src].terminator = dst_term;
             use petgraph::visit::EdgeRef;
             let mut moved = Vec::new();
@@ -1892,7 +1898,7 @@ impl SelfRecInline {
                                         Rvalue::Binary(*op, remap_op(l1), remap_op(r1))
                                     }
                                     Rvalue::Unary(op, o) => Rvalue::Unary(*op, remap_op(o)),
-                                    Rvalue::Cast(o) => Rvalue::Cast(remap_op(o)),
+                                    Rvalue::Cast(o, ty) => Rvalue::Cast(remap_op(o), ty.clone()),
                                     Rvalue::Array(ops) => {
                                         Rvalue::Array(ops.iter().map(&remap_op).collect())
                                     }
@@ -1998,7 +2004,9 @@ fn collect_used_locals_rvalue(rv: &Rvalue, used: &mut HashSet<Local>) {
             collect_used_locals_operand(l, used);
             collect_used_locals_operand(r, used);
         }
-        Rvalue::Unary(_, inner) | Rvalue::Cast(inner) => collect_used_locals_operand(inner, used),
+        Rvalue::Unary(_, inner) | Rvalue::Cast(inner, _) => {
+            collect_used_locals_operand(inner, used)
+        }
         Rvalue::Array(ops) => {
             for op in ops {
                 collect_used_locals_operand(op, used);
@@ -2032,7 +2040,7 @@ fn remap_inlined_instruction(
                 Rvalue::Use(op) => Rvalue::Use(remap_op(op)),
                 Rvalue::Binary(op, l, r) => Rvalue::Binary(*op, remap_op(l), remap_op(r)),
                 Rvalue::Unary(op, inner) => Rvalue::Unary(*op, remap_op(inner)),
-                Rvalue::Cast(inner) => Rvalue::Cast(remap_op(inner)),
+                Rvalue::Cast(inner, ty) => Rvalue::Cast(remap_op(inner), ty.clone()),
                 Rvalue::Array(ops) => Rvalue::Array(ops.iter().map(&remap_op).collect()),
                 Rvalue::Ref(l, m) => Rvalue::Ref(remap_local(*l), *m),
             };
@@ -6877,7 +6885,10 @@ fn test_v0960_optim_copy_prop_and_inline_cast_array() {
     let b0 = rec.entry;
     let b_base = rec.blocks.add_node(BasicBlock {
         instructions: vec![
-            Instruction::Assign(Local(1), Rvalue::Cast(Operand::Copy(Local(0)))),
+            Instruction::Assign(
+                Local(1),
+                Rvalue::Cast(Operand::Copy(Local(0)), Type::Prim(PrimType::I64)),
+            ),
             Instruction::Assign(Local(2), Rvalue::Array(vec![Operand::Copy(Local(1))])),
         ],
         terminator: Some(Terminator::Return(Some(Operand::Constant(Constant::Int(
@@ -6918,7 +6929,10 @@ fn test_v0960_optim_copy_prop_and_inline_cast_array() {
     }
     let ce = callee.entry;
     callee.blocks[ce].instructions = vec![
-        Instruction::Assign(Local(1), Rvalue::Cast(Operand::Copy(Local(0)))),
+        Instruction::Assign(
+            Local(1),
+            Rvalue::Cast(Operand::Copy(Local(0)), Type::Prim(PrimType::I64)),
+        ),
         Instruction::Assign(Local(2), Rvalue::Array(vec![Operand::Copy(Local(1))])),
     ];
     callee.blocks[ce].terminator = Some(Terminator::Return(Some(Operand::Copy(Local(1)))));

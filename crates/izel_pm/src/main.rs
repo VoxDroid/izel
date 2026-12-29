@@ -4531,7 +4531,7 @@ exit 1
         )
         .unwrap();
         let err = crate::audit_izel_project(&root).unwrap_err();
-        assert!(err.contains("IZEL-ADV-PHANTOM"), "got: {err}");
+        assert!(err.contains("extraneous package 'phantom'"), "got: {err}");
         let _ = fs::remove_dir_all(&root);
     }
 

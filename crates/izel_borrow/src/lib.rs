@@ -135,7 +135,7 @@ impl BorrowChecker {
     fn instruction_uses_any(instr: &Instruction, aliases: &FxHashSet<Local>) -> bool {
         match instr {
             Instruction::Assign(_, rvalue) => match rvalue {
-                Rvalue::Use(op) | Rvalue::Unary(_, op) | Rvalue::Cast(op) => {
+                Rvalue::Use(op) | Rvalue::Unary(_, op) | Rvalue::Cast(op, _) => {
                     Self::operand_uses_any(op, aliases)
                 }
                 Rvalue::Binary(_, l, r) => {
@@ -459,7 +459,9 @@ impl BorrowChecker {
                 self.transfer_operand(l, initialized, mir);
                 self.transfer_operand(r, initialized, mir);
             }
-            Rvalue::Unary(_, op) | Rvalue::Cast(op) => self.transfer_operand(op, initialized, mir),
+            Rvalue::Unary(_, op) | Rvalue::Cast(op, _) => {
+                self.transfer_operand(op, initialized, mir)
+            }
             Rvalue::Array(ops) => {
                 for op in ops {
                     self.transfer_operand(op, initialized, mir);
@@ -1270,7 +1272,7 @@ impl BorrowChecker {
                 self.check_operand(l, initialized, mir, active_borrows, block, inst_idx);
                 self.check_operand(r, initialized, mir, active_borrows, block, inst_idx);
             }
-            Rvalue::Unary(_, op) | Rvalue::Cast(op) => {
+            Rvalue::Unary(_, op) | Rvalue::Cast(op, _) => {
                 self.check_operand(op, initialized, mir, active_borrows, block, inst_idx)
             }
             Rvalue::Array(ops) => {
@@ -1461,7 +1463,7 @@ impl LivenessAnalysis {
                 Self::get_operand_use(l, uses, defs);
                 Self::get_operand_use(r, uses, defs);
             }
-            Rvalue::Unary(_, op) | Rvalue::Cast(op) => Self::get_operand_use(op, uses, defs),
+            Rvalue::Unary(_, op) | Rvalue::Cast(op, _) => Self::get_operand_use(op, uses, defs),
             Rvalue::Array(ops) => {
                 for op in ops {
                     Self::get_operand_use(op, uses, defs);
