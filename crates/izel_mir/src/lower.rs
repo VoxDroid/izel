@@ -222,13 +222,16 @@ impl MirLowerer {
             if let Some(lo) = Self::stmt_span_lo(stmt) {
                 let end_idx = self.body.blocks[start_block].instructions.len();
                 for idx in start_idx..end_idx {
-                    self.body.instr_spans.insert((start_block, idx), lo);
+                    self.body
+                        .instr_spans
+                        .entry((start_block, idx))
+                        .or_insert(lo);
                 }
                 for node_i in start_nodes..self.body.blocks.node_count() {
                     let bid = petgraph::graph::NodeIndex::new(node_i);
                     let len = self.body.blocks[bid].instructions.len();
                     for idx in 0..len {
-                        self.body.instr_spans.insert((bid, idx), lo);
+                        self.body.instr_spans.entry((bid, idx)).or_insert(lo);
                     }
                 }
             }

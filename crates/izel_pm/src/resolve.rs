@@ -436,33 +436,66 @@ pub fn fetch_git_dependency(
         }
     }
     let checkout_dir = git_cache_checkout_dir(cache_dir, name, spec);
-    let git_dir = checkout_dir.join(".git");
-    if std::fs::symlink_metadata(&checkout_dir).is_ok_and(|m| m.is_dir())
-        && std::fs::symlink_metadata(&git_dir).is_ok_and(|m| m.is_dir())
-    {
+    let verify_checkout = |dir: &std::path::Path| -> bool {
+        let gdir = dir.join(".git");
+        if !(std::fs::symlink_metadata(dir).is_ok_and(|m| m.is_dir())
+            && std::fs::symlink_metadata(&gdir).is_ok_and(|m| m.is_dir()))
+        {
+            return false;
+        }
         let remote_ok = std::process::Command::new("git")
             .args(["-C"])
-            .arg(&checkout_dir)
+            .arg(dir)
             .args(["remote", "get-url", "origin"])
             .output()
             .ok()
             .filter(|o| o.status.success())
             .is_some_and(|o| String::from_utf8_lossy(&o.stdout).trim() == spec.url);
-        let rev_ok = match &spec.rev {
-            Some(expected_rev) => std::process::Command::new("git")
-                .args(["-C"])
-                .arg(&checkout_dir)
-                .args(["rev-parse", "HEAD"])
-                .output()
-                .ok()
-                .filter(|o| o.status.success())
-                .is_some_and(|o| {
-                    let head = String::from_utf8_lossy(&o.stdout).trim().to_string();
-                    head == *expected_rev || head.starts_with(expected_rev.as_str())
-                }),
-            None => true,
+        let head_opt = std::process::Command::new("git")
+            .args(["-C"])
+            .arg(dir)
+            .args(["rev-parse", "HEAD"])
+            .output()
+            .ok()
+            .filter(|o| o.status.success())
+            .map(|o| {
+                String::from_utf8_lossy(&o.stdout)
+                    .trim()
+                    .to_ascii_lowercase()
+            });
+        let rev_ok = match (&spec.rev, head_opt) {
+            (Some(expected_rev), Some(head)) => {
+                let exp = expected_rev.to_ascii_lowercase();
+                head.starts_with(exp.as_str())
+            }
+            (None, Some(head)) => match spec.tag.as_deref().or(spec.branch.as_deref()) {
+                Some(ref_name) => {
+                    let target = format!("{}^{{commit}}", ref_name);
+                    std::process::Command::new("git")
+                        .args(["-C"])
+                        .arg(dir)
+                        .args(["rev-parse", "--verify", &target])
+                        .output()
+                        .ok()
+                        .filter(|o| o.status.success())
+                        .is_some_and(|o| {
+                            String::from_utf8_lossy(&o.stdout)
+                                .trim()
+                                .to_ascii_lowercase()
+                                == head
+                        })
+                }
+                None => true,
+            },
+            _ => false,
         };
-        if remote_ok && rev_ok {
+        remote_ok && rev_ok
+    };
+    let git_dir = checkout_dir.join(".git");
+    if std::fs::symlink_metadata(&checkout_dir).is_ok_and(|m| m.is_dir())
+        && std::fs::symlink_metadata(&git_dir).is_ok_and(|m| m.is_dir())
+    {
+        if verify_checkout(&checkout_dir) {
             return Ok(checkout_dir);
         }
         if offline {
@@ -513,21 +546,14 @@ pub fn fetch_git_dependency(
             String::from_utf8_lossy(&out.stderr).trim()
         ));
     }
-    if let Err(e) = std::fs::rename(&stage_dir, &checkout_dir) {
-        let _ = std::fs::remove_dir_all(&stage_dir);
-        return Err(format!(
-            "Failed to finalize git checkout for '{}': {}",
-            name, e
-        ));
-    }
     if let Some(rev) = &spec.rev {
         let mut co_cmd = Command::new("git");
         co_cmd
-            .current_dir(&checkout_dir)
+            .current_dir(&stage_dir)
             .args(["checkout", "--quiet", "--detach", rev]);
         let co = run_git_cmd(&mut co_cmd, "Failed to invoke git checkout for", name)?;
         if !co.status.success() {
-            let _ = std::fs::remove_dir_all(&checkout_dir);
+            let _ = std::fs::remove_dir_all(&stage_dir);
             return Err(format!(
                 "git checkout {} failed for '{}': {}",
                 rev,
@@ -536,7 +562,38 @@ pub fn fetch_git_dependency(
             ));
         }
     }
+    if let Err(e) = rename_git_stage(&stage_dir, &checkout_dir) {
+        let _ = std::fs::remove_dir_all(&stage_dir);
+        if verify_checkout(&checkout_dir) {
+            return Ok(checkout_dir);
+        }
+        return Err(format!(
+            "Failed to finalize git checkout for '{}': {}",
+            name, e
+        ));
+    }
     Ok(checkout_dir)
+}
+
+#[cfg(test)]
+thread_local! {
+    static FORCE_GIT_RENAME_RACE: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+fn rename_git_stage(
+    stage_dir: &std::path::Path,
+    checkout_dir: &std::path::Path,
+) -> std::io::Result<()> {
+    #[cfg(test)]
+    if FORCE_GIT_RENAME_RACE.with(|c| c.replace(false)) {
+        // Simulate another process finishing the rename first
+        let _ = std::fs::rename(stage_dir, checkout_dir);
+        return Err(std::io::Error::new(
+            std::io::ErrorKind::AlreadyExists,
+            "simulated concurrent rename race",
+        ));
+    }
+    std::fs::rename(stage_dir, checkout_dir)
 }
 
 fn fetch_package_validated(name: &str, version: &str, registry: &RegistryConfig) -> String {
@@ -1449,6 +1506,80 @@ mod tests {
             super::resolve_dependency_graph_with_budget(&[("b", "1.0.0")], &m_edges, &m_avail, 4)
                 .unwrap_err();
         assert!(memo_err.contains("Version conflict"), "err={memo_err}");
+    }
+
+    #[test]
+    fn test_v0980_git_rename_race_recovery_and_tag_verify() {
+        let base = std::env::temp_dir().join(format!("izel_v0980_git_race_{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&base);
+        let repo_dir = base.join("repo");
+        let cache = base.join("cache");
+        std::fs::create_dir_all(&repo_dir).unwrap();
+        let run = |args: &[&str]| {
+            let st = std::process::Command::new("git")
+                .args(args)
+                .current_dir(&repo_dir)
+                .status()
+                .unwrap();
+            assert!(st.success(), "git {:?} failed", args);
+        };
+        run(&["init", "-q"]);
+        std::fs::write(
+            repo_dir.join("Izel.toml"),
+            "[package]\nname = \"r\"\nversion = \"0.1.0\"\n",
+        )
+        .unwrap();
+        run(&["add", "."]);
+        run(&[
+            "-c",
+            "user.name=t",
+            "-c",
+            "user.email=t@t",
+            "commit",
+            "-q",
+            "-m",
+            "init",
+        ]);
+        run(&["-c", "tag.gpgSign=false", "tag", "v1.0.0"]);
+        let url = format!("file://{}", repo_dir.display());
+        let spec_tag = crate::manifest::GitDepSpec {
+            url,
+            tag: Some("v1.0.0".to_string()),
+            branch: None,
+            rev: None,
+        };
+        super::FORCE_GIT_RENAME_RACE.with(|c| c.set(true));
+        let co = super::fetch_git_dependency("r", &spec_tag, &cache, false).unwrap();
+        assert!(co.join(".git").is_dir());
+        // Offline cache hit verifies tag HEAD
+        let co2 = super::fetch_git_dependency("r", &spec_tag, &cache, true).unwrap();
+        assert_eq!(co, co2);
+        // Default branch (rev/tag/branch all None) exercises verify_checkout `None => true`.
+        let spec_def = crate::manifest::GitDepSpec {
+            url: spec_tag.url.clone(),
+            tag: None,
+            branch: None,
+            rev: None,
+        };
+        let d1 = super::fetch_git_dependency("r_def", &spec_def, &cache, false).unwrap();
+        let d2 = super::fetch_git_dependency("r_def", &spec_def, &cache, true).unwrap();
+        assert_eq!(d1, d2);
+        // Corrupt cached HEAD exercises verify_checkout `_ => false`.
+        let _ = std::fs::remove_file(d1.join(".git").join("HEAD"));
+        let err = super::fetch_git_dependency("r_def", &spec_def, &cache, true)
+            .expect_err("corrupt HEAD should fail offline verification");
+        assert!(err.contains("verification"), "unexpected err: {err}");
+        // Place a regular file at the checkout_dir path so rename_git_stage fails and
+        // verify_checkout evaluates symlink_metadata(dir).is_ok_and(|m| m.is_dir()) == false.
+        let _ = std::fs::remove_dir_all(&d1);
+        std::fs::write(&d1, b"not a directory").unwrap();
+        let err2 = super::fetch_git_dependency("r_def", &spec_def, &cache, false)
+            .expect_err("rename over regular file should fail");
+        assert!(
+            err2.contains("Failed to finalize git checkout"),
+            "unexpected err2: {err2}"
+        );
+        let _ = std::fs::remove_dir_all(&base);
     }
 
     #[test]

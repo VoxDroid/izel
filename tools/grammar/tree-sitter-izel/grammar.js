@@ -5,6 +5,10 @@ module.exports = grammar({
 
   word: ($) => $.identifier,
 
+  conflicts: ($) => [
+    [$.array_expr, $.index_expr],
+  ],
+
   rules: {
     source_file: ($) => repeat($._item),
 

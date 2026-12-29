@@ -2659,12 +2659,34 @@ impl<'ctx, 'a> MirCodegen<'ctx, 'a> {
                     return Ok(s1.into_struct_value().into());
                 }
                 let elem_ty = vals[0].get_type();
+                if vals.iter().any(|v| v.get_type() != elem_ty) {
+                    return Err(anyhow::anyhow!("Rvalue::Array element type mismatch"));
+                }
                 let elem_size = elem_ty.size_of().expect("sized LLVM basic type");
                 let count_val = i64_ty.const_int(vals.len() as u64, false);
                 let total_bytes = self
                     .builder
                     .build_int_mul(elem_size, count_val, "arr_bytes")
                     .expect("LLVM IR builder");
+                let is_zero = self
+                    .builder
+                    .build_int_compare(
+                        inkwell::IntPredicate::EQ,
+                        total_bytes,
+                        i64_ty.const_zero(),
+                        "arr_zero_bytes",
+                    )
+                    .expect("LLVM IR builder");
+                let alloc_bytes = self
+                    .builder
+                    .build_select(
+                        is_zero,
+                        i64_ty.const_int(1, false),
+                        total_bytes,
+                        "arr_alloc_bytes",
+                    )
+                    .expect("LLVM IR builder")
+                    .into_int_value();
                 let malloc = self.module.get_function("malloc").unwrap_or_else(|| {
                     self.module.add_function(
                         "malloc",
@@ -2674,12 +2696,38 @@ impl<'ctx, 'a> MirCodegen<'ctx, 'a> {
                 });
                 let buf_ptr = self
                     .builder
-                    .build_call(malloc, &[total_bytes.into()], "arr_buf")
+                    .build_call(malloc, &[alloc_bytes.into()], "arr_buf")
                     .expect("LLVM IR builder")
                     .try_as_basic_value()
                     .basic()
                     .expect("malloc returns ptr")
                     .into_pointer_value();
+                let cur_fn = self
+                    .builder
+                    .get_insert_block()
+                    .expect("active basic block")
+                    .get_parent()
+                    .expect("parent function");
+                let oom_bb = self.context.append_basic_block(cur_fn, "arr_oom");
+                let ok_bb = self.context.append_basic_block(cur_fn, "arr_ok");
+                let is_null = self
+                    .builder
+                    .build_is_null(buf_ptr, "arr_is_null")
+                    .expect("LLVM IR builder");
+                self.builder
+                    .build_conditional_branch(is_null, oom_bb, ok_bb)
+                    .expect("LLVM IR builder");
+                self.builder.position_at_end(oom_bb);
+                let trap_fn = self.module.get_function("llvm.trap").unwrap_or_else(|| {
+                    let void_ty = self.context.void_type();
+                    self.module
+                        .add_function("llvm.trap", void_ty.fn_type(&[], false), None)
+                });
+                self.builder
+                    .build_call(trap_fn, &[], "")
+                    .expect("LLVM IR builder");
+                self.builder.build_unreachable().expect("LLVM IR builder");
+                self.builder.position_at_end(ok_bb);
                 for (i, v) in vals.iter().enumerate() {
                     let idx = [i64_ty.const_int(i as u64, false)];
                     let elem_ptr = unsafe {
@@ -18141,6 +18189,38 @@ mod tests {
             .fn_type(&[ctx.f32_type().into(), ctx.f64_type().into()], false);
         let fn_opt = module.add_function("f_opt_float", fn_ty_opt, None);
         assert!(cg.gen_mir_body(fn_opt, &opt_mir).is_err());
+    }
+
+    #[test]
+    fn test_v0980_codegen_array_element_mismatch_rejected() {
+        let ctx = Context::create();
+        let module = ctx.create_module("v0980_arr_mismatch");
+        let builder = ctx.create_builder();
+        let mut cg = MirCodegen::new(&ctx, &module, &builder);
+        let mut body = izel_mir::MirBody::new();
+        body.locals.push(izel_mir::LocalData {
+            name: "a".to_string(),
+            ty: Type::Slice(Box::new(Type::Prim(PrimType::I64))),
+        });
+        body.blocks[body.entry]
+            .instructions
+            .push(izel_mir::Instruction::Assign(
+                izel_mir::Local(0),
+                izel_mir::Rvalue::Array(vec![
+                    izel_mir::Operand::Constant(izel_mir::Constant::Int(1)),
+                    izel_mir::Operand::Constant(izel_mir::Constant::Bool(true)),
+                ]),
+            ));
+        body.blocks[body.entry].terminator = Some(izel_mir::Terminator::Return(None));
+        let fn_ty = ctx.void_type().fn_type(&[], false);
+        let fn_val = module.add_function("bad_arr", fn_ty, None);
+        let err = cg
+            .gen_mir_body(fn_val, &body)
+            .expect_err("mixed element types in Rvalue::Array must fail");
+        assert!(
+            err.to_string().contains("element type mismatch"),
+            "err={err}"
+        );
     }
 
     #[test]

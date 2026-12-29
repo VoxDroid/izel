@@ -2091,14 +2091,14 @@ impl Evaluator {
         method_name: &str,
         args: Vec<Value>,
     ) -> Result<Value, String> {
-        if matches!(method_name, "push" | "pop") {
+        if matches!(method_name, "push" | "pop") && matches!(receiver_val, Value::Vec(_)) {
             if let Some((root_name, steps)) = writeback {
                 receiver_val = self.read_resolved_target(root_name, steps).ok_or_else(|| {
                     format!(
                         "receiver target `{root_name}` was invalidated during argument evaluation"
                     )
                 })?;
-            } else if matches!(receiver_val, Value::Vec(_)) {
+            } else {
                 return Err(format!(
                     "cannot call mutating method `{method_name}` on temporary Vec"
                 ));
@@ -3689,6 +3689,27 @@ forge main() -> i32 {
     let out = run_playground(src);
     assert!(out.contains("3\\n3"), "expected [7; 3] len 3 and v.push(v.pop()) len 3, got: {out}");
 
+}
+
+#[test]
+fn test_v0980_custom_shape_push_pop_not_blocked_as_temp_vec() {
+    let src = r#"
+        shape Counter { val: int }
+        impl Counter {
+            forge push(self, x: int) -> int { give self.val + x; }
+        }
+        forge make_counter() -> Counter { give Counter { val: 10 }; }
+        forge main() -> int {
+            let r = make_counter().push(5);
+            println(r);
+            give 0;
+        }
+    "#;
+    let out = run_playground(src);
+    assert!(
+        out.contains("15"),
+        "expected custom shape push() to return 15, got: {out}"
+    );
 }
 
 #[test]

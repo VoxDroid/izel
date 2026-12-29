@@ -93,6 +93,9 @@ impl Parser {
                     return false;
                 }
                 if self.generic_arg_depth > 0 && t.kind == TokenKind::Gt {
+                    if self.generic_arg_depth > 1 {
+                        return false;
+                    }
                     let after_shr = self
                         .tokens
                         .get(self.pos + offset + 2..)

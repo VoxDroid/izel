@@ -30,4 +30,6 @@ Core references:
 
 ```ebnf
 array_expr   ::= "[" ( expr ";" expr | expr ( "," expr )* ","? )? "]" ;
+(* Repeat count must evaluate at compile time to an integer in 0..=256;
+   counts > 1 require a Copy element type. *)
 ```

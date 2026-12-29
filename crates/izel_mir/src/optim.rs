@@ -1007,7 +1007,10 @@ impl Licm {
                 };
                 let mut hoisted = Vec::new();
                 let mut kept = Vec::new();
-                for instr in body.blocks[node].instructions.drain(..) {
+                let mut hoisted_spans = Vec::new();
+                let mut kept_spans = Vec::new();
+                for (old_idx, instr) in body.blocks[node].instructions.drain(..).enumerate() {
+                    let sp = body.instr_spans.remove(&(node, old_idx));
                     let is_invariant = match &instr {
                         Instruction::Assign(dest, rv)
                             if !matches!(rv, Rvalue::Ref(_, _))
@@ -1028,12 +1031,26 @@ impl Licm {
                     };
                     if is_invariant {
                         hoisted.push(instr);
+                        hoisted_spans.push(sp);
                     } else {
                         kept.push(instr);
+                        kept_spans.push(sp);
                     }
                 }
                 if !hoisted.is_empty() {
                     any_changed = true;
+                }
+                for (new_idx, sp) in kept_spans.into_iter().enumerate() {
+                    if let Some(lo) = sp {
+                        body.instr_spans.insert((node, new_idx), lo);
+                    }
+                }
+                let pre_base = body.blocks[preheader_id].instructions.len();
+                for (offset, sp) in hoisted_spans.into_iter().enumerate() {
+                    if let Some(lo) = sp {
+                        body.instr_spans
+                            .insert((preheader_id, pre_base + offset), lo);
+                    }
                 }
                 body.blocks[node].instructions = kept;
                 body.blocks[preheader_id].instructions.extend(hoisted);

@@ -3524,11 +3524,30 @@ impl TypeChecker {
                             .with_code("E0001"),
                     );
                 } else if !matches!(pruned_count, Type::Error) {
-                    let valid_const = matches!(
-                        count.as_ref(),
-                        ast::Expr::Literal(ast::Literal::Int(n)) if (0..=256).contains(n)
-                    );
-                    if !valid_const {
+                    let eval_count = match eval_expr(count, &std::collections::HashMap::new()) {
+                        ConstValue::Int(n) if (0..=256).contains(&n) => Some(n),
+                        _ => None,
+                    };
+                    if let Some(n) = eval_count {
+                        let pruned_val = self.prune(&val_ty);
+                        let elem_is_copy = matches!(
+                            pruned_val,
+                            Type::Prim(p) if !matches!(p, PrimType::Str)
+                        ) || matches!(
+                            pruned_val,
+                            Type::Pointer { .. } | Type::Witness(_) | Type::Var(_) | Type::Error
+                        );
+                        if n > 1 && !elem_is_copy {
+                            self.diagnostics.push(
+                                izel_diagnostics::Diagnostic::error()
+                                    .with_message(format!(
+                                        "Array repeat element type {:?} is not copyable for count > 1",
+                                        pruned_val
+                                    ))
+                                    .with_code("E0001"),
+                            );
+                        }
+                    } else {
                         self.diagnostics.push(
                             izel_diagnostics::Diagnostic::error()
                                 .with_message(
@@ -12694,6 +12713,53 @@ forge main(big: i64) -> i32 {
             tc_err.diagnostics.is_empty(),
             "unexpected diagnostics for Type::Error count: {:?}",
             tc_err.diagnostics
+        );
+    }
+
+    #[test]
+    fn test_v0980_array_repeat_const_expr_and_non_copy_rejection() {
+        let mut tc_ok = TypeChecker::new();
+        let const_rep = ast::Expr::ArrayRepeat(
+            Box::new(ast::Expr::Literal(ast::Literal::Int(1))),
+            Box::new(ast::Expr::Binary(
+                ast::BinaryOp::Add,
+                Box::new(ast::Expr::Literal(ast::Literal::Int(2))),
+                Box::new(ast::Expr::Literal(ast::Literal::Int(2))),
+            )),
+        );
+        let _ = tc_ok.infer_expr(&const_rep);
+        assert!(
+            tc_ok.diagnostics.is_empty(),
+            "expected const expr 2+2 to pass: {:?}",
+            tc_ok.diagnostics
+        );
+
+        let mut tc_bad = TypeChecker::new();
+        let non_copy_rep = ast::Expr::ArrayRepeat(
+            Box::new(ast::Expr::Literal(ast::Literal::Str("hi".to_string()))),
+            Box::new(ast::Expr::Literal(ast::Literal::Int(2))),
+        );
+        let _ = tc_bad.infer_expr(&non_copy_rep);
+        assert!(
+            tc_bad
+                .diagnostics
+                .iter()
+                .any(|d| d.message.contains("not copyable")),
+            "expected non-copyable error: {:?}",
+            tc_bad.diagnostics
+        );
+
+        // count <= 1 allows non-copyable element
+        let mut tc_one = TypeChecker::new();
+        let one_rep = ast::Expr::ArrayRepeat(
+            Box::new(ast::Expr::Literal(ast::Literal::Str("hi".to_string()))),
+            Box::new(ast::Expr::Literal(ast::Literal::Int(1))),
+        );
+        let _ = tc_one.infer_expr(&one_rep);
+        assert!(
+            tc_one.diagnostics.is_empty(),
+            "expected count==1 to allow non-copyable: {:?}",
+            tc_one.diagnostics
         );
     }
 }

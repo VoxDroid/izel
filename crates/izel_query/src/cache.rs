@@ -519,6 +519,7 @@ impl IncrementalCache {
             {
                 Some(bak)
             } else {
+                let _ = fs::remove_file(&bak);
                 return Err(format!(
                     "failed to snapshot existing cache artifact {}",
                     final_artifact.display()
@@ -551,7 +552,11 @@ impl IncrementalCache {
     fn acquire_entry_lock(&self, fingerprint: &str, shared: bool) -> Result<fs::File, String> {
         let lock_path = self.root.join(format!("{}.lock", fingerprint));
         let mut opts = fs::OpenOptions::new();
-        opts.create(true).write(true).truncate(false);
+        if shared {
+            opts.read(true);
+        } else {
+            opts.create(true).write(true).truncate(false);
+        }
         #[cfg(unix)]
         {
             use std::os::unix::fs::OpenOptionsExt;
@@ -564,13 +569,18 @@ impl IncrementalCache {
         {
             use std::os::unix::io::AsRawFd;
             let mode = if shared { libc::LOCK_SH } else { libc::LOCK_EX };
-            let rc = flock_checked(file.as_raw_fd(), mode);
-            if rc != 0 {
-                return Err(format!(
-                    "failed to acquire cache lock {}: {}",
-                    lock_path.display(),
-                    std::io::Error::last_os_error()
-                ));
+            loop {
+                match flock_checked(file.as_raw_fd(), mode) {
+                    Ok(()) => break,
+                    Err(e) if e.kind() == std::io::ErrorKind::Interrupted => continue,
+                    Err(e) => {
+                        return Err(format!(
+                            "failed to acquire cache lock {}: {}",
+                            lock_path.display(),
+                            e
+                        ));
+                    }
+                }
             }
         }
         #[cfg(not(unix))]
@@ -674,13 +684,22 @@ fn copy_checked(src: &Path, dst: &Path) -> std::io::Result<u64> {
 }
 
 #[cfg(unix)]
-fn flock_checked(fd: std::os::unix::io::RawFd, mode: libc::c_int) -> libc::c_int {
+fn flock_checked(fd: std::os::unix::io::RawFd, mode: libc::c_int) -> std::io::Result<()> {
     #[cfg(test)]
     if FORCE_CACHE_IO_FAIL.with(|c| c.get() == 5) {
         FORCE_CACHE_IO_FAIL.with(|c| c.set(0));
-        return -1;
+        return Err(std::io::Error::other("injected flock error"));
     }
-    unsafe { libc::flock(fd, mode) }
+    #[cfg(test)]
+    if FORCE_CACHE_IO_FAIL.with(|c| c.get() == 6) {
+        FORCE_CACHE_IO_FAIL.with(|c| c.set(0));
+        return Err(std::io::Error::from(std::io::ErrorKind::Interrupted));
+    }
+    if unsafe { libc::flock(fd, mode) } == 0 {
+        Ok(())
+    } else {
+        Err(std::io::Error::last_os_error())
+    }
 }
 
 #[cfg(test)]
@@ -1250,6 +1269,51 @@ sha256={}
         assert!(cache.artifact_path(&fp).exists());
         cache.restore_artifact_on_meta_err(&cache.artifact_path(&fp), false, None);
         assert!(!cache.artifact_path(&fp).exists());
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn test_v0980_lookup_missing_size_and_sha256_meta() {
+        let base = std::env::temp_dir().join(format!("izel_v0980_meta_{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&base);
+        let cache = IncrementalCache::new(base.clone());
+        std::fs::create_dir_all(&base).unwrap();
+
+        let fp1 = "11".repeat(32);
+        std::fs::write(base.join(format!("{fp1}.lock")), b"").unwrap();
+        std::fs::write(
+            base.join(format!("{fp1}.meta")),
+            format!("fingerprint={fp1}\n"),
+        )
+        .unwrap();
+        assert!(cache.lookup(&fp1).is_none());
+
+        let fp2 = "22".repeat(32);
+        std::fs::write(base.join(format!("{fp2}.lock")), b"").unwrap();
+        std::fs::write(
+            base.join(format!("{fp2}.meta")),
+            format!("fingerprint={fp2}\nsize_bytes=1\n"),
+        )
+        .unwrap();
+        assert!(cache.lookup(&fp2).is_none());
+
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn test_v0980_cache_flock_eintr_retry_and_bad_fd() {
+        let dir = std::env::temp_dir().join(format!("izel_v0980_flock_{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        let cache = IncrementalCache::new(dir.clone());
+        let fp = "a".repeat(64);
+        #[cfg(unix)]
+        {
+            super::FORCE_CACHE_IO_FAIL.with(|c| c.set(6));
+            let stored = cache.store(&fp, "obj", b"hello").unwrap();
+            assert!(stored.exists());
+            assert_eq!(cache.lookup(&fp).as_deref(), Some(&b"hello"[..]));
+            assert!(super::flock_checked(-1, libc::LOCK_EX).is_err());
+        }
         let _ = fs::remove_dir_all(&dir);
     }
 

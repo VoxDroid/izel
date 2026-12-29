@@ -1016,8 +1016,8 @@ impl Parser {
                             .get(next_idx + 1)
                             .is_some_and(|n| n.kind == TokenKind::Lt && n.span.lo == cur.span.hi)
                 });
-                let is_shr_after_cur =
-                    self.tokens.get(next_idx).is_some_and(|cur| {
+                let is_shr_after_cur = self.generic_arg_depth == 1
+                    && self.tokens.get(next_idx).is_some_and(|cur| {
                         cur.kind == TokenKind::Gt
                             && self.tokens.get(next_idx + 1).is_some_and(|n| {
                                 n.kind == TokenKind::Gt && n.span.lo == cur.span.hi
@@ -1041,8 +1041,9 @@ impl Parser {
                             )
                     });
                 let is_lt_cmp_after_cur = !is_shl_after_cur && next_after_cur == TokenKind::Lt && {
-                    let mut gt_count = 0usize;
+                    let mut angle_depth = 1usize;
                     let mut paren_depth = 0usize;
+                    let mut closed_outer = false;
                     let mut scan = next_idx + 1;
                     while let Some(tok) = self.tokens.get(scan) {
                         match tok.kind {
@@ -1053,16 +1054,15 @@ impl Parser {
                                 }
                                 paren_depth -= 1;
                             }
+                            TokenKind::Lt if paren_depth == 0 => angle_depth += 1,
                             TokenKind::Gt if paren_depth == 0 => {
-                                gt_count += 1;
-                                if gt_count >= 2 {
+                                if angle_depth == 0 {
+                                    closed_outer = true;
                                     break;
                                 }
+                                angle_depth -= 1;
                             }
-                            TokenKind::Comma
-                            | TokenKind::Semicolon
-                            | TokenKind::OpenBrace
-                            | TokenKind::CloseBrace =>
+                            TokenKind::Semicolon | TokenKind::OpenBrace | TokenKind::CloseBrace =>
                             {
                                 #[allow(clippy::collapsible_match)]
                                 if paren_depth == 0 {
@@ -1073,7 +1073,7 @@ impl Parser {
                         }
                         scan += 1;
                     }
-                    gt_count < 2
+                    !closed_outer
                 };
                 let is_ident_expr = open == TokenKind::Lt
                     && self.is_naming_ident()
@@ -3215,6 +3215,21 @@ mod v0292_coverage_tests {
     }
 
     #[test]
+    fn test_v0980_nested_generic_shr_and_paren_lt_cmp() {
+        // Hit generic_arg_depth > 1 with `>>` inside expression parsing (expr.rs:96-97)
+        // and `TokenKind::Lt` while `paren_depth > 0` in generic lookahead (lib.rs:1057).
+        let _ = parse_str("forge f(x: Foo<Bar<a + b>>, y: Foo<a < (b < c)>) { let z = foo<bar<a + b>>(1); let w = foo<a < (b < c)>(1); }");
+
+        // Covers expr.rs generic_arg_depth > 1 on >> (Bar<Vec<i32>> - 1)
+        // and lib.rs is_lt_cmp_after_cur TokenKind::Lt with paren_depth > 0 (Foo<(a < b), c>)
+        let r1 = parse_str("forge f() { let x = Bar<Vec<i32>> - 1; }");
+        assert_eq!(r1.kind, crate::cst::NodeKind::SourceFile);
+
+        let r2 = parse_str("forge f() { let x = Foo<(a < b), c>(); }");
+        assert_eq!(r2.kind, crate::cst::NodeKind::SourceFile);
+    }
+
+    #[test]
     fn test_v0970_generic_arg_lookahead_edges() {
         let cases = [
             "forge f(x: Arr<N >> 1>, y: Arr<M::C + 1>) -> i32 { give 0; }",
@@ -3224,6 +3239,10 @@ mod v0292_coverage_tests {
             "forge f(x: Foo<a < b)) -> i32 { give 0; }",
             "forge f(x: Foo<a < b",
             "forge f(x: Foo<a < (b, c)>) -> i32 { give 0; }",
+            "forge f(x: Foo<Map<K, V>>, y: Foo<Map<K, Vec<V>>, i32>) -> i32 { give 0; }",
+            "forge f(x: Foo<a < b, c < d>) -> i32 { give 0; }",
+            "forge f(x: Foo<a < (b; c)>, y: Foo<a < b;>) -> i32 { give 0; }",
+            "forge f() -> i32 { let x = Bar<Vec<i32>> - 1; give 0; }",
         ];
         for src in cases {
             let mut lex = izel_lexer::Lexer::new(src, izel_span::SourceId(0));
