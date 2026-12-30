@@ -42,9 +42,22 @@ tide_expr    ::= "tide" expr ;
 
 block        ::= "{" stmt* expr? "}" ;
 path         ::= IDENT ( ( "/" | "::" ) IDENT )* ; (* "/" for draw module paths, "::" for type/item paths *)
-stmt         ::= let_stmt | assign_stmt | give_stmt | expr_stmt ;
+stmt         ::= let_stmt | assign_stmt | give_stmt | break_stmt | next_stmt
+               | given_stmt | while_stmt | loop_stmt | each_stmt | for_stmt
+               | zone_stmt | expr_stmt ;
 let_stmt     ::= "let" "sole"? pattern ( ":" type )? ( "=" expr )? ";"? ;
 give_stmt    ::= "give" expr? ";"? ;
+break_stmt   ::= "break" expr? ";"? ;
+next_stmt    ::= "next" ";"? ;
+given_stmt   ::= "given" expr block ( "else" ( given_stmt | block ) )? ;
+while_stmt   ::= "while" expr block ;
+loop_stmt    ::= "loop" block ;
+each_stmt    ::= "each" pattern "in" expr block ;
+for_stmt     ::= "for" pattern "in" expr block ;
+zone_stmt    ::= "zone" IDENT? block ;
+branch_expr  ::= "branch" expr "{" ( pattern ( "if" expr )? "=>" expr ","? )* "}" ;
+type         ::= "~"? ( path generic_args? | "[" type "]" | "*" "~"? type | "(" type_list? ")" "->" type | type "?" | type "!" ) ;
+pattern      ::= "_" | literal | "~"? IDENT | path ( "(" pattern_list? ")" | "{" field_pattern_list? "}" )? | pattern "|" pattern ;
 
 array_expr   ::= "[" ( expr ";" expr | expr ( "," expr )* ","? )? "]" ;
 (* Repeat count must evaluate at compile time to an integer in 0..=256;

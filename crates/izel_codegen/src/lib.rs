@@ -18529,6 +18529,215 @@ mod tests {
     }
 
     #[test]
+    fn test_v01040_cast_to_bool_runtime_edge_values() {
+        let context = Context::create();
+        let module = context.create_module("cast_bool_edges");
+        let builder = context.create_builder();
+        let mut cg = MirCodegen::new(&context, &module, &builder);
+
+        let mut mir = izel_mir::MirBody::new();
+        let mut push_local = |name: &str, ty: Type| -> izel_mir::Local {
+            let idx = mir.locals.len();
+            mir.locals.push(izel_mir::LocalData {
+                name: name.to_string(),
+                ty,
+            });
+            izel_mir::Local(idx)
+        };
+        let ptr_ty = Type::Pointer(
+            Box::new(Type::Prim(PrimType::I8)),
+            false,
+            izel_typeck::type_system::Lifetime::Static,
+        );
+        let l_i64_zero = push_local("i_zero", Type::Prim(PrimType::I64));
+        let l_i64_hi = push_local("i_hi", Type::Prim(PrimType::I64));
+        let l_f64_neg0 = push_local("f_neg0", Type::Prim(PrimType::F64));
+        let l_f64_nan = push_local("f_nan", Type::Prim(PrimType::F64));
+        let l_ptr_null = push_local("p_null", ptr_ty.clone());
+        let l_ptr_nn = push_local("p_nn", ptr_ty.clone());
+        let l_b0 = push_local("b0", Type::Prim(PrimType::Bool));
+        let l_b1 = push_local("b1", Type::Prim(PrimType::Bool));
+        let l_b2 = push_local("b2", Type::Prim(PrimType::Bool));
+        let l_b3 = push_local("b3", Type::Prim(PrimType::Bool));
+        let l_b4 = push_local("b4", Type::Prim(PrimType::Bool));
+        let l_b5 = push_local("b5", Type::Prim(PrimType::Bool));
+        let l_z0 = push_local("z0", Type::Prim(PrimType::I64));
+        let l_z1 = push_local("z1", Type::Prim(PrimType::I64));
+        let l_z2 = push_local("z2", Type::Prim(PrimType::I64));
+        let l_z3 = push_local("z3", Type::Prim(PrimType::I64));
+        let l_z4 = push_local("z4", Type::Prim(PrimType::I64));
+        let l_z5 = push_local("z5", Type::Prim(PrimType::I64));
+        let l_s0 = push_local("s0", Type::Prim(PrimType::I64));
+        let l_s1 = push_local("s1", Type::Prim(PrimType::I64));
+        let l_s2 = push_local("s2", Type::Prim(PrimType::I64));
+        let l_s3 = push_local("s3", Type::Prim(PrimType::I64));
+        let l_s4 = push_local("s4", Type::Prim(PrimType::I64));
+        let l_s5 = push_local("s5", Type::Prim(PrimType::I64));
+        let l_t1 = push_local("t1", Type::Prim(PrimType::I64));
+        let l_t2 = push_local("t2", Type::Prim(PrimType::I64));
+        let l_t3 = push_local("t3", Type::Prim(PrimType::I64));
+        let l_t4 = push_local("t4", Type::Prim(PrimType::I64));
+        let l_ret = push_local("ret", Type::Prim(PrimType::I64));
+
+        use izel_mir::{BinOp, Constant, Instruction, Operand, Rvalue, Terminator};
+        mir.blocks[mir.entry].instructions = vec![
+            Instruction::Assign(l_i64_zero, Rvalue::Use(Operand::Constant(Constant::Int(0)))),
+            Instruction::Assign(
+                l_i64_hi,
+                Rvalue::Use(Operand::Constant(Constant::Int(0x100))),
+            ),
+            Instruction::Assign(
+                l_f64_neg0,
+                Rvalue::Use(Operand::Constant(Constant::Float(-0.0))),
+            ),
+            Instruction::Assign(
+                l_f64_nan,
+                Rvalue::Use(Operand::Constant(Constant::Float(f64::NAN))),
+            ),
+            Instruction::Assign(
+                l_ptr_null,
+                Rvalue::Cast(Operand::Constant(Constant::Int(0)), ptr_ty.clone()),
+            ),
+            Instruction::Assign(
+                l_ptr_nn,
+                Rvalue::Cast(Operand::Constant(Constant::Int(16)), ptr_ty),
+            ),
+            Instruction::Assign(
+                l_b0,
+                Rvalue::Cast(Operand::Copy(l_i64_zero), Type::Prim(PrimType::Bool)),
+            ),
+            Instruction::Assign(
+                l_b1,
+                Rvalue::Cast(Operand::Copy(l_i64_hi), Type::Prim(PrimType::Bool)),
+            ),
+            Instruction::Assign(
+                l_b2,
+                Rvalue::Cast(Operand::Copy(l_f64_neg0), Type::Prim(PrimType::Bool)),
+            ),
+            Instruction::Assign(
+                l_b3,
+                Rvalue::Cast(Operand::Copy(l_f64_nan), Type::Prim(PrimType::Bool)),
+            ),
+            Instruction::Assign(
+                l_b4,
+                Rvalue::Cast(Operand::Copy(l_ptr_null), Type::Prim(PrimType::Bool)),
+            ),
+            Instruction::Assign(
+                l_b5,
+                Rvalue::Cast(Operand::Copy(l_ptr_nn), Type::Prim(PrimType::Bool)),
+            ),
+            Instruction::Assign(
+                l_z0,
+                Rvalue::Cast(Operand::Copy(l_b0), Type::Prim(PrimType::I64)),
+            ),
+            Instruction::Assign(
+                l_z1,
+                Rvalue::Cast(Operand::Copy(l_b1), Type::Prim(PrimType::I64)),
+            ),
+            Instruction::Assign(
+                l_z2,
+                Rvalue::Cast(Operand::Copy(l_b2), Type::Prim(PrimType::I64)),
+            ),
+            Instruction::Assign(
+                l_z3,
+                Rvalue::Cast(Operand::Copy(l_b3), Type::Prim(PrimType::I64)),
+            ),
+            Instruction::Assign(
+                l_z4,
+                Rvalue::Cast(Operand::Copy(l_b4), Type::Prim(PrimType::I64)),
+            ),
+            Instruction::Assign(
+                l_z5,
+                Rvalue::Cast(Operand::Copy(l_b5), Type::Prim(PrimType::I64)),
+            ),
+            Instruction::Assign(
+                l_s0,
+                Rvalue::Binary(
+                    BinOp::Shl,
+                    Operand::Copy(l_z0),
+                    Operand::Constant(Constant::Int(0)),
+                ),
+            ),
+            Instruction::Assign(
+                l_s1,
+                Rvalue::Binary(
+                    BinOp::Shl,
+                    Operand::Copy(l_z1),
+                    Operand::Constant(Constant::Int(1)),
+                ),
+            ),
+            Instruction::Assign(
+                l_s2,
+                Rvalue::Binary(
+                    BinOp::Shl,
+                    Operand::Copy(l_z2),
+                    Operand::Constant(Constant::Int(2)),
+                ),
+            ),
+            Instruction::Assign(
+                l_s3,
+                Rvalue::Binary(
+                    BinOp::Shl,
+                    Operand::Copy(l_z3),
+                    Operand::Constant(Constant::Int(3)),
+                ),
+            ),
+            Instruction::Assign(
+                l_s4,
+                Rvalue::Binary(
+                    BinOp::Shl,
+                    Operand::Copy(l_z4),
+                    Operand::Constant(Constant::Int(4)),
+                ),
+            ),
+            Instruction::Assign(
+                l_s5,
+                Rvalue::Binary(
+                    BinOp::Shl,
+                    Operand::Copy(l_z5),
+                    Operand::Constant(Constant::Int(5)),
+                ),
+            ),
+            Instruction::Assign(
+                l_t1,
+                Rvalue::Binary(BinOp::BitOr, Operand::Copy(l_s0), Operand::Copy(l_s1)),
+            ),
+            Instruction::Assign(
+                l_t2,
+                Rvalue::Binary(BinOp::BitOr, Operand::Copy(l_t1), Operand::Copy(l_s2)),
+            ),
+            Instruction::Assign(
+                l_t3,
+                Rvalue::Binary(BinOp::BitOr, Operand::Copy(l_t2), Operand::Copy(l_s3)),
+            ),
+            Instruction::Assign(
+                l_t4,
+                Rvalue::Binary(BinOp::BitOr, Operand::Copy(l_t3), Operand::Copy(l_s4)),
+            ),
+            Instruction::Assign(
+                l_ret,
+                Rvalue::Binary(BinOp::BitOr, Operand::Copy(l_t4), Operand::Copy(l_s5)),
+            ),
+        ];
+        mir.blocks[mir.entry].terminator = Some(Terminator::Return(Some(Operand::Copy(l_ret))));
+
+        let fn_ty = context.i64_type().fn_type(&[], false);
+        let f = module.add_function("main", fn_ty, None);
+        cg.gen_mir_body(f, &mir).expect("cast bool edge body");
+        let ee = module
+            .create_jit_execution_engine(inkwell::OptimizationLevel::None)
+            .expect("jit engine");
+        let func: inkwell::execution_engine::JitFunction<'_, unsafe extern "C" fn() -> i64> =
+            unsafe { ee.get_function("main") }.expect("main fn");
+        let bits = unsafe { func.call() };
+        // Expected bits: b0(0)=0, b1(0x100)=1, b2(-0.0)=0, b3(NaN)=1, b4(null)=0, b5(0x10)=1 => 0b101010 = 42
+        assert_eq!(
+            bits, 0b10_1010,
+            "unexpected cast-to-bool bitmask: {bits:#b}"
+        );
+    }
+
+    #[test]
     fn test_v01000_rvalue_cast_all_target_conversions_and_empty_slice_align16() {
         let context = Context::create();
         let module = context.create_module("v01000_casts");

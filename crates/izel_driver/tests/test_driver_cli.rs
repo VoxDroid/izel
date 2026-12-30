@@ -1499,3 +1499,35 @@ fn test_v01020_typeck_json_diagnostic_includes_label_file() {
     );
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn test_v01040_multifile_contract_json_diagnostic_reports_caller_file() {
+    let dir =
+        std::env::temp_dir().join(format!("izel_v01040_multifile_diag_{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let bad = dir.join("bad.iz");
+    let main = dir.join("main.iz");
+    std::fs::write(
+        &bad,
+        "@requires(n > 0)
+forge pos(n: int) -> int { give n }
+",
+    )
+    .unwrap();
+    std::fs::write(
+        &main,
+        "draw bad
+forge main() -> int { give pos(0) }
+",
+    )
+    .unwrap();
+    let out = run_izelc(&["--error-format", "json", main.to_str().unwrap()]);
+    assert!(!out.status.success());
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(
+        stderr.contains("\"code\":\"E-REQ-0\"") && stderr.contains("main.iz"),
+        "expected E-REQ-0 diagnostic anchored to main.iz in JSON stderr, got: {stderr}"
+    );
+    let _ = std::fs::remove_dir_all(&dir);
+}

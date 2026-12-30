@@ -4,6 +4,16 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
+## [0.104.0] - 2026-12-30
+
+### Fixed
+- **Codegen (`crates/izel_codegen/src/lib.rs`)**: Add runtime JIT edge-value test (`test_v01040_cast_to_bool_runtime_edge_values`) verifying `0`, `0x100`, `-0.0`, `NaN`, `null`, and non-null pointer casts to `Bool`.
+- **Driver CLI (`crates/izel_driver/tests/test_driver_cli.rs`)**: Add two-file CLI JSON diagnostic test verifying drawn-module filename attribution (`bad.iz`).
+- **Standard Library (`std/collections.iz`)**: Document unseeded 32-bit FNV-1a hash-flooding caveat on `StrMap`.
+- **Docs Gen (`crates/izel_doc/src/lib.rs`)**: Include body item count summary on `Echo Block` headings.
+- **Grammar (`tools/grammar/tree-sitter-izel/test/corpus/basics.txt`)**: Add baseline tree-sitter corpus regression file covering `static`, `bind`, and `seek`/`catch`.
+- **Spec & Docs (`docs/spec/appendix-a-grammar.md`, `README.md`)**: Add EBNF productions for control-flow statements, `branch_expr`, `type`, and `pattern`, and mark the `v0.29.0` benchmark section as a historical snapshot.
+
 ## [0.103.0] - 2026-12-30
 
 ### Fixed
