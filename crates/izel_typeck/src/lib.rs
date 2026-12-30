@@ -3535,7 +3535,10 @@ impl TypeChecker {
                             Type::Prim(p) if !matches!(p, PrimType::Str)
                         ) || matches!(
                             pruned_val,
-                            Type::Pointer(_, false, _) | Type::Witness(_) | Type::Error
+                            Type::Pointer(_, false, _)
+                                | Type::Witness(_)
+                                | Type::Var(_)
+                                | Type::Error
                         );
                         if n > 1 && !elem_is_copy {
                             self.diagnostics.push(
@@ -12809,6 +12812,23 @@ forge main(big: i64) -> i32 {
             tc_one.diagnostics.is_empty(),
             "expected count==1 to allow non-copyable: {:?}",
             tc_one.diagnostics
+        );
+    }
+
+    #[test]
+    fn test_v01000_array_repeat_allows_unresolved_type_var() {
+        let mut tc = TypeChecker::with_builtins();
+        let tv = tc.new_var();
+        tc.define("x".to_string(), tv);
+        let rep = ast::Expr::ArrayRepeat(
+            Box::new(ast::Expr::Ident("x".to_string(), izel_span::Span::dummy())),
+            Box::new(ast::Expr::Literal(ast::Literal::Int(4))),
+        );
+        let _ = tc.infer_expr(&rep);
+        assert!(
+            tc.diagnostics.is_empty(),
+            "expected Type::Var to be deferred/allowed in ArrayRepeat: {:?}",
+            tc.diagnostics
         );
     }
 }

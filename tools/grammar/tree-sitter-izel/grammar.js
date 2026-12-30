@@ -33,7 +33,7 @@ module.exports = grammar({
     attribute: ($) =>
       seq("#", "[", $.identifier, optional(seq("(", optional(commaSep1($.identifier)), ")")), "]"),
 
-    visibility: (_$) => choice("open", "hidden"),
+    visibility: (_$) => choice("open", "hidden", "pkg"),
 
     draw_decl: ($) => seq("draw", $.path, optional(seq("::", "*")), optional(";")),
 
@@ -122,9 +122,9 @@ module.exports = grammar({
         optional($.visibility),
         "echo",
         $.identifier,
-        optional(seq(":", $._type)),
+        optional(seq(":", $.type_expr)),
         "=",
-        $._expression,
+        $.expr,
         optional(";"),
       ),
 

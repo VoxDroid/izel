@@ -2557,6 +2557,46 @@ impl Backend {
         out
     }
 
+    fn filter_completion_items_for_position(
+        source: &str,
+        position: Position,
+        context: Option<&CompletionContext>,
+        items: Vec<CompletionItem>,
+    ) -> Vec<CompletionItem> {
+        let offset = Self::position_to_byte(source, position);
+        let before = &source[..offset.min(source.len())];
+        let prefix_start = before
+            .rfind(|c: char| !c.is_ascii_alphanumeric() && c != '_')
+            .map_or(0, |idx| idx + 1);
+        let prefix = &before[prefix_start..];
+        let before_prefix = before[..prefix_start].trim_end();
+        let trigger_is_member_or_path = context
+            .and_then(|ctx| ctx.trigger_character.as_deref())
+            .is_some_and(|ch| ch == "." || ch == ":")
+            || before_prefix.ends_with('.')
+            || before_prefix.ends_with("::");
+
+        let mut filtered: Vec<CompletionItem> = items
+            .into_iter()
+            .filter(|item| {
+                if trigger_is_member_or_path && item.kind == Some(CompletionItemKind::KEYWORD) {
+                    return false;
+                }
+                if prefix.is_empty() {
+                    true
+                } else {
+                    item.label
+                        .to_ascii_lowercase()
+                        .starts_with(&prefix.to_ascii_lowercase())
+                }
+            })
+            .collect();
+        if !prefix.is_empty() {
+            filtered.sort_by_key(|item| (!item.label.starts_with(prefix), item.label.clone()));
+        }
+        filtered
+    }
+
     fn build_completion_items(
         current_document: &DocumentAnalysis,
         documents: &[DocumentAnalysis],
@@ -4298,13 +4338,21 @@ impl LanguageServer for Backend {
 
     async fn completion(&self, params: CompletionParams) -> Result<Option<CompletionResponse>> {
         let uri = params.text_document_position.text_document.uri;
+        let position = params.text_document_position.position;
 
         let documents = self.collect_analyzed_documents(Some(&uri)).await;
         let Some(current_document) = documents.iter().find(|doc| doc.uri == uri) else {
             return Ok(None);
         };
 
-        let items = Self::build_completion_items(current_document, &documents);
+        let source = self.get_document(&uri).await.unwrap_or_default();
+        let all_items = Self::build_completion_items(current_document, &documents);
+        let items = Self::filter_completion_items_for_position(
+            &source,
+            position,
+            params.context.as_ref(),
+            all_items,
+        );
 
         if items.is_empty() {
             Ok(None)
@@ -10242,5 +10290,94 @@ static GLOBAL_COUNT: i32 = 42;
         let mut out = Vec::new();
         Backend::collect_impl_locations_in_items(&uri, src, &[bridge_item], "Widget", &mut out);
         assert_eq!(out.len(), 1);
+    }
+
+    #[test]
+    fn test_v01000_filter_completion_items_by_cursor_and_context() {
+        let items = vec![
+            CompletionItem {
+                label: "forge".to_string(),
+                kind: Some(CompletionItemKind::KEYWORD),
+                ..Default::default()
+            },
+            CompletionItem {
+                label: "foo_bar".to_string(),
+                kind: Some(CompletionItemKind::FUNCTION),
+                ..Default::default()
+            },
+            CompletionItem {
+                label: "FooBar".to_string(),
+                kind: Some(CompletionItemKind::STRUCT),
+                ..Default::default()
+            },
+        ];
+        // Empty prefix keeps all items
+        let all = Backend::filter_completion_items_for_position(
+            "   ",
+            Position::new(0, 2),
+            None,
+            items.clone(),
+        );
+        assert_eq!(all.len(), 3);
+
+        // Prefix filters case-insensitively and prefers exact case first
+        let pref = Backend::filter_completion_items_for_position(
+            "let x = foo",
+            Position::new(0, 11),
+            None,
+            items.clone(),
+        );
+        let labels: Vec<&str> = pref.iter().map(|i| i.label.as_str()).collect();
+        assert_eq!(labels, vec!["foo_bar", "FooBar"]);
+
+        // Colon trigger (`:`) and dot without context exclude keywords
+        let colon_ctx = CompletionContext {
+            trigger_kind: CompletionTriggerKind::TRIGGER_CHARACTER,
+            trigger_character: Some(":".to_string()),
+        };
+        let colon_res = Backend::filter_completion_items_for_position(
+            "foo:",
+            Position::new(0, 4),
+            Some(&colon_ctx),
+            items.clone(),
+        );
+        assert!(colon_res
+            .iter()
+            .all(|i| i.kind != Some(CompletionItemKind::KEYWORD)));
+        let dot_no_ctx = Backend::filter_completion_items_for_position(
+            "obj.",
+            Position::new(0, 4),
+            None,
+            items.clone(),
+        );
+        assert!(dot_no_ctx
+            .iter()
+            .all(|i| i.kind != Some(CompletionItemKind::KEYWORD)));
+
+        // Member/path trigger excludes keywords
+        let ctx = CompletionContext {
+            trigger_kind: CompletionTriggerKind::TRIGGER_CHARACTER,
+            trigger_character: Some(".".to_string()),
+        };
+        let member = Backend::filter_completion_items_for_position(
+            "obj.",
+            Position::new(0, 4),
+            Some(&ctx),
+            items.clone(),
+        );
+        assert!(member
+            .iter()
+            .all(|i| i.kind != Some(CompletionItemKind::KEYWORD)));
+
+        // Path :: trigger without explicit context also excludes keywords
+        let path_items = Backend::filter_completion_items_for_position(
+            "std::",
+            Position::new(0, 5),
+            None,
+            items,
+        );
+        assert!(path_items
+            .iter()
+            .all(|i| i.kind != Some(CompletionItemKind::KEYWORD)));
     }
 }

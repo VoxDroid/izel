@@ -2628,7 +2628,116 @@ impl<'ctx, 'a> MirCodegen<'ctx, 'a> {
                 let val = self.gen_operand(inner, body);
                 self.gen_un_op(*op, val)
             }
-            Rvalue::Cast(inner, _target_ty) => Ok(self.gen_operand(inner, body)),
+            Rvalue::Cast(inner, target_ty) => {
+                let val = self.gen_operand(inner, body);
+                let Ok(dst_ty) = llvm_type_static(self.context, target_ty) else {
+                    return Ok(val);
+                };
+                let src_unsigned = Self::is_unsigned_operand(inner, body);
+                let dst_unsigned = matches!(
+                    target_ty,
+                    Type::Prim(
+                        PrimType::U8
+                            | PrimType::U16
+                            | PrimType::U32
+                            | PrimType::U64
+                            | PrimType::U128
+                            | PrimType::Bool
+                    )
+                );
+                let casted = match (val, dst_ty) {
+                    (BasicValueEnum::IntValue(iv), inkwell::types::BasicTypeEnum::IntType(it)) => {
+                        let src_bw = iv.get_type().get_bit_width();
+                        let dst_bw = it.get_bit_width();
+                        if src_bw < dst_bw {
+                            if src_bw == 1 || src_unsigned {
+                                self.builder
+                                    .build_int_z_extend(iv, it, "cast_zext")
+                                    .expect("LLVM IR builder")
+                                    .into()
+                            } else {
+                                self.builder
+                                    .build_int_s_extend(iv, it, "cast_sext")
+                                    .expect("LLVM IR builder")
+                                    .into()
+                            }
+                        } else if src_bw > dst_bw {
+                            self.builder
+                                .build_int_truncate(iv, it, "cast_trunc")
+                                .expect("LLVM IR builder")
+                                .into()
+                        } else {
+                            val
+                        }
+                    }
+                    (
+                        BasicValueEnum::FloatValue(fv),
+                        inkwell::types::BasicTypeEnum::FloatType(ft),
+                    ) if fv.get_type() != ft => {
+                        if ft == self.context.f32_type() {
+                            self.builder
+                                .build_float_trunc(fv, ft, "cast_ftrunc")
+                                .expect("LLVM IR builder")
+                                .into()
+                        } else {
+                            self.builder
+                                .build_float_ext(fv, ft, "cast_fext")
+                                .expect("LLVM IR builder")
+                                .into()
+                        }
+                    }
+                    (
+                        BasicValueEnum::IntValue(iv),
+                        inkwell::types::BasicTypeEnum::FloatType(ft),
+                    ) => {
+                        if iv.get_type().get_bit_width() == 1 || src_unsigned {
+                            self.builder
+                                .build_unsigned_int_to_float(iv, ft, "cast_uitofp")
+                                .expect("LLVM IR builder")
+                                .into()
+                        } else {
+                            self.builder
+                                .build_signed_int_to_float(iv, ft, "cast_sitofp")
+                                .expect("LLVM IR builder")
+                                .into()
+                        }
+                    }
+                    (
+                        BasicValueEnum::FloatValue(fv),
+                        inkwell::types::BasicTypeEnum::IntType(it),
+                    ) => {
+                        if dst_unsigned {
+                            self.builder
+                                .build_float_to_unsigned_int(fv, it, "cast_fptoui")
+                                .expect("LLVM IR builder")
+                                .into()
+                        } else {
+                            self.builder
+                                .build_float_to_signed_int(fv, it, "cast_fptosi")
+                                .expect("LLVM IR builder")
+                                .into()
+                        }
+                    }
+                    (
+                        BasicValueEnum::PointerValue(pv),
+                        inkwell::types::BasicTypeEnum::IntType(it),
+                    ) => self
+                        .builder
+                        .build_ptr_to_int(pv, it, "cast_ptrtoint")
+                        .expect("LLVM IR builder")
+                        .into(),
+                    (
+                        BasicValueEnum::IntValue(iv),
+                        inkwell::types::BasicTypeEnum::PointerType(pt),
+                    ) => self
+                        .builder
+                        .build_int_to_ptr(iv, pt, "cast_inttoptr")
+                        .expect("LLVM IR builder")
+                        .into(),
+                    _ => val,
+                };
+                Ok(casted)
+            }
             Rvalue::Array(ops) => {
                 let vals: Vec<BasicValueEnum<'ctx>> =
                     ops.iter().map(|op| self.gen_operand(op, body)).collect();
@@ -2640,7 +2749,7 @@ impl<'ctx, 'a> MirCodegen<'ctx, 'a> {
                 if vals.is_empty() {
                     let dangling = self
                         .builder
-                        .build_int_to_ptr(i64_ty.const_int(8, false), ptr_ty, "empty_slice_ptr")
+                        .build_int_to_ptr(i64_ty.const_int(16, false), ptr_ty, "empty_slice_ptr")
                         .expect("LLVM IR builder");
                     let s0 = self
                         .builder
@@ -18372,5 +18481,139 @@ mod tests {
         )));
         let f2 = module.add_function("ok_ftrunc", fn_ty, None);
         cg2.gen_mir_body(f2, &mir).expect("explicit f64->f32 cast");
+    }
+
+    #[test]
+    fn test_v01000_rvalue_cast_all_target_conversions_and_empty_slice_align16() {
+        let context = Context::create();
+        let module = context.create_module("v01000_casts");
+        let builder = context.create_builder();
+        let mut cg = MirCodegen::new(&context, &module, &builder);
+
+        let mut mir = izel_mir::MirBody::new();
+        let mut push_local = |name: &str, ty: Type| -> izel_mir::Local {
+            let idx = mir.locals.len();
+            mir.locals.push(izel_mir::LocalData {
+                name: name.to_string(),
+                ty,
+            });
+            izel_mir::Local(idx)
+        };
+        let ptr_ty = Type::Pointer(
+            Box::new(Type::Prim(PrimType::I8)),
+            false,
+            izel_typeck::type_system::Lifetime::Static,
+        );
+        let l_bool = push_local("a_bool", Type::Prim(PrimType::Bool));
+        let l_u8 = push_local("a_u8", Type::Prim(PrimType::U8));
+        let l_i8 = push_local("a_i8", Type::Prim(PrimType::I8));
+        let l_i64 = push_local("a_i64", Type::Prim(PrimType::I64));
+        let l_f32 = push_local("a_f32", Type::Prim(PrimType::F32));
+        let l_f64 = push_local("a_f64", Type::Prim(PrimType::F64));
+        let l_ptr = push_local("a_ptr", ptr_ty.clone());
+        let l_u64 = push_local("a_u64", Type::Prim(PrimType::U64));
+        let l_i32 = push_local("a_i32", Type::Prim(PrimType::I32));
+        let l_slice = push_local("a_slice", Type::Slice(Box::new(Type::Prim(PrimType::I128))));
+
+        mir.blocks[mir.entry].instructions = vec![
+            izel_mir::Instruction::Assign(
+                l_bool,
+                izel_mir::Rvalue::Use(izel_mir::Operand::Constant(izel_mir::Constant::Bool(true))),
+            ),
+            izel_mir::Instruction::Assign(
+                l_i64,
+                izel_mir::Rvalue::Cast(izel_mir::Operand::Copy(l_bool), Type::Prim(PrimType::I64)),
+            ),
+            izel_mir::Instruction::Assign(
+                l_f64,
+                izel_mir::Rvalue::Cast(izel_mir::Operand::Copy(l_bool), Type::Prim(PrimType::F64)),
+            ),
+            izel_mir::Instruction::Assign(
+                l_u8,
+                izel_mir::Rvalue::Use(izel_mir::Operand::Constant(izel_mir::Constant::Int(5))),
+            ),
+            izel_mir::Instruction::Assign(
+                l_i8,
+                izel_mir::Rvalue::Use(izel_mir::Operand::Constant(izel_mir::Constant::Int(-2))),
+            ),
+            izel_mir::Instruction::Assign(
+                l_i64,
+                izel_mir::Rvalue::Cast(izel_mir::Operand::Copy(l_u8), Type::Prim(PrimType::I64)),
+            ),
+            izel_mir::Instruction::Assign(
+                l_i64,
+                izel_mir::Rvalue::Cast(izel_mir::Operand::Copy(l_i8), Type::Prim(PrimType::I64)),
+            ),
+            izel_mir::Instruction::Assign(
+                l_i32,
+                izel_mir::Rvalue::Cast(izel_mir::Operand::Copy(l_i64), Type::Prim(PrimType::I32)),
+            ),
+            izel_mir::Instruction::Assign(
+                l_i64,
+                izel_mir::Rvalue::Cast(izel_mir::Operand::Copy(l_i64), Type::Prim(PrimType::I64)),
+            ),
+            izel_mir::Instruction::Assign(
+                l_f64,
+                izel_mir::Rvalue::Cast(izel_mir::Operand::Copy(l_u8), Type::Prim(PrimType::F64)),
+            ),
+            izel_mir::Instruction::Assign(
+                l_f64,
+                izel_mir::Rvalue::Cast(izel_mir::Operand::Copy(l_i8), Type::Prim(PrimType::F64)),
+            ),
+            izel_mir::Instruction::Assign(
+                l_f32,
+                izel_mir::Rvalue::Cast(izel_mir::Operand::Copy(l_f64), Type::Prim(PrimType::F32)),
+            ),
+            izel_mir::Instruction::Assign(
+                l_f64,
+                izel_mir::Rvalue::Cast(izel_mir::Operand::Copy(l_f32), Type::Prim(PrimType::F64)),
+            ),
+            izel_mir::Instruction::Assign(
+                l_f64,
+                izel_mir::Rvalue::Cast(izel_mir::Operand::Copy(l_f64), Type::Prim(PrimType::F64)),
+            ),
+            izel_mir::Instruction::Assign(
+                l_u64,
+                izel_mir::Rvalue::Cast(izel_mir::Operand::Copy(l_f64), Type::Prim(PrimType::U64)),
+            ),
+            izel_mir::Instruction::Assign(
+                l_i64,
+                izel_mir::Rvalue::Cast(izel_mir::Operand::Copy(l_f64), Type::Prim(PrimType::I64)),
+            ),
+            izel_mir::Instruction::Assign(
+                l_ptr,
+                izel_mir::Rvalue::Cast(izel_mir::Operand::Copy(l_i64), ptr_ty),
+            ),
+            izel_mir::Instruction::Assign(
+                l_i64,
+                izel_mir::Rvalue::Cast(izel_mir::Operand::Copy(l_ptr), Type::Prim(PrimType::I64)),
+            ),
+            izel_mir::Instruction::Assign(l_slice, izel_mir::Rvalue::Array(vec![])),
+            izel_mir::Instruction::Assign(
+                l_i64,
+                izel_mir::Rvalue::Cast(izel_mir::Operand::Copy(l_i64), Type::Prim(PrimType::Void)),
+            ),
+            izel_mir::Instruction::Assign(
+                l_slice,
+                izel_mir::Rvalue::Cast(
+                    izel_mir::Operand::Copy(l_slice),
+                    Type::Slice(Box::new(Type::Prim(PrimType::I128))),
+                ),
+            ),
+        ];
+        mir.blocks[mir.entry].terminator = Some(izel_mir::Terminator::Return(Some(
+            izel_mir::Operand::Copy(l_i64),
+        )));
+
+        let fn_ty = context.i64_type().fn_type(&[], false);
+        let f = module.add_function("test_casts", fn_ty, None);
+        cg.gen_mir_body(f, &mir).expect("all Rvalue::Cast variants");
+        let ir = module.print_to_string().to_string();
+        assert!(ir.contains("cast_zext") && ir.contains("cast_sext") && ir.contains("cast_trunc"));
+        assert!(ir.contains("cast_ftrunc") && ir.contains("cast_fext"));
+        assert!(ir.contains("cast_uitofp") && ir.contains("cast_sitofp"));
+        assert!(ir.contains("cast_fptoui") && ir.contains("cast_fptosi"));
+        assert!(ir.contains("cast_inttoptr") && ir.contains("cast_ptrtoint"));
+        assert!(ir.contains("inttoptr (i64 16 to ptr)") || ir.contains("i64 16"));
     }
 }
