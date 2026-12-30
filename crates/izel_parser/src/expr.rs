@@ -93,30 +93,7 @@ impl Parser {
                     return false;
                 }
                 if self.generic_arg_depth > 0 && t.kind == TokenKind::Gt {
-                    let after_shr = self
-                        .tokens
-                        .get(self.pos + offset + 2..)
-                        .and_then(|slice| {
-                            slice.iter().find(|tok| {
-                                !matches!(tok.kind, TokenKind::Whitespace | TokenKind::Comment)
-                            })
-                        })
-                        .map(|tok| tok.kind);
-                    matches!(
-                        after_shr,
-                        Some(
-                            TokenKind::Int { .. }
-                                | TokenKind::Float
-                                | TokenKind::Ident
-                                | TokenKind::OpenParen
-                                | TokenKind::OpenBracket
-                                | TokenKind::Minus
-                                | TokenKind::Bang
-                                | TokenKind::Tilde
-                                | TokenKind::True
-                                | TokenKind::False
-                        )
-                    ) && self.has_closing_angles_from(self.pos + offset + 2, self.generic_arg_depth)
+                    self.is_shr_in_generic_args(self.pos + offset)
                 } else {
                     true
                 }

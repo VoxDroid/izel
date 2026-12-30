@@ -60,14 +60,8 @@ fn write_file_atomic(path: &std::path::Path, bytes: &[u8], is_bin: bool) -> Resu
     Ok(())
 }
 
-fn emit_output(session: &Session, content: &str, banner: Option<&str>) -> Result<()> {
-    let quiet_logs = is_quiet_logs(session);
-    if let Some(output_path) = &session.options.output {
-        write_file_atomic(output_path, content.as_bytes(), false)?;
-        if banner.is_some() && !quiet_logs {
-            println!("Wrote output to {}", output_path.display());
-        }
-    } else if let Some(label) = banner {
+fn emit_stdout(content: &str, banner: Option<&str>, quiet_logs: bool) {
+    if let Some(label) = banner {
         if quiet_logs {
             if !content.is_empty() {
                 println!("{}", content);
@@ -77,6 +71,18 @@ fn emit_output(session: &Session, content: &str, banner: Option<&str>) -> Result
         }
     } else if !content.is_empty() {
         println!("{}", content);
+    }
+}
+
+fn emit_output(session: &Session, content: &str, banner: Option<&str>) -> Result<()> {
+    let quiet_logs = is_quiet_logs(session);
+    if let Some(output_path) = &session.options.output {
+        write_file_atomic(output_path, content.as_bytes(), false)?;
+        if banner.is_some() && !quiet_logs {
+            println!("Wrote output to {}", output_path.display());
+        }
+    } else {
+        emit_stdout(content, banner, quiet_logs);
     }
     Ok(())
 }
@@ -589,7 +595,7 @@ fn main() -> Result<()> {
                 } else {
                     let text = String::from_utf8_lossy(&cached_bytes);
                     let banner = if label == "mir" { "MIR" } else { "LLVM IR" };
-                    let _ = emit_output(&session, &text, Some(banner));
+                    emit_stdout(&text, Some(banner), quiet_logs);
                     if !quiet_logs {
                         println!("Incremental cache hit ({}): stdout", &fp[..12]);
                     }

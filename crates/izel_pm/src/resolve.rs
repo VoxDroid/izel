@@ -298,6 +298,23 @@ pub fn resolve_dependencies_with_registry(
     Ok(resolved_downloads)
 }
 
+fn hardened_git_command() -> std::process::Command {
+    let mut cmd = std::process::Command::new("git");
+    cmd.env("GIT_TERMINAL_PROMPT", "0").args([
+        "-c",
+        "core.hooksPath=/dev/null",
+        "-c",
+        "core.fsmonitor=false",
+        "-c",
+        "core.symlinks=false",
+        "-c",
+        "protocol.ext.allow=never",
+        "-c",
+        "submodule.recurse=false",
+    ]);
+    cmd
+}
+
 pub fn git_cache_dir_for_source(cache_dir: &Path, name: &str, canonical_source: &str) -> PathBuf {
     let mut hasher = Sha256::new();
     hasher.update(canonical_source.as_bytes());
@@ -446,15 +463,8 @@ pub fn fetch_git_dependency(
             return false;
         }
         let git_safe = || {
-            let mut c = std::process::Command::new("git");
-            c.args([
-                "-c",
-                "core.hooksPath=/dev/null",
-                "-c",
-                "core.fsmonitor=false",
-                "-C",
-            ])
-            .arg(dir);
+            let mut c = hardened_git_command();
+            c.arg("-C").arg(dir);
             c
         };
         let remote_ok = git_safe()
@@ -539,14 +549,8 @@ pub fn fetch_git_dependency(
         GIT_STAGE_SEQ.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
     ));
     let _ = std::fs::remove_dir_all(&stage_dir);
-    let mut cmd = std::process::Command::new("git");
-    cmd.args([
-        "-c",
-        "core.hooksPath=/dev/null",
-        "-c",
-        "core.fsmonitor=false",
-        "clone",
-    ]);
+    let mut cmd = hardened_git_command();
+    cmd.arg("clone");
     if spec.rev.is_none() {
         cmd.args(["--depth", "1"]);
     }
@@ -567,14 +571,8 @@ pub fn fetch_git_dependency(
         ));
     }
     if let Some(rev) = &spec.rev {
-        let mut co_cmd = Command::new("git");
+        let mut co_cmd = hardened_git_command();
         co_cmd
-            .args([
-                "-c",
-                "core.hooksPath=/dev/null",
-                "-c",
-                "core.fsmonitor=false",
-            ])
             .current_dir(&stage_dir)
             .args(["checkout", "--quiet", "--detach", rev]);
         let co = run_git_cmd(&mut co_cmd, "Failed to invoke git checkout for", name)?;

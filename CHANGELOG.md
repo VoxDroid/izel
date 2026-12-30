@@ -4,6 +4,17 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
+## [0.100.0] - 2026-12-30
+
+### Fixed
+- **Parser (Track 1)**: Unified generic-argument `>>` shift lookahead into shared `Parser::is_shr_in_generic_args` with expanded expression-start token coverage (`*`, `&`, `!`, `~`, `[`, `true`, `false`, `nil`, `none`, `char`, `byte`, `bytestr`, `ident`); tracked `paren_depth` and `bracket_depth` separately in `is_lt_cmp_after_cur` and skipped inner `>>` shifts inside nested generic angle brackets.
+- **Type Checker & MIR (Track 2)**: Allowed unresolved inference variables (`Type::Var`) during `ArrayRepeat` `Copy` checks in `izel_typeck` so generic/inferred repeat elements are not prematurely rejected; expanded `MirLowerer::eval_hir_const_int` to parity with parser `eval_expr` (`BitNot`, `BitAnd`/`BitOr`/`BitXor`, `Shl`/`Shr` with `0..128` shift guard, and wrapping `Neg`/`Add`/`Sub`/`Mul`).
+- **LLVM Codegen (Track 3)**: Implemented explicit LLVM cast instructions in `gen_rvalue` for `Rvalue::Cast` (`zext`/`sext`/`trunc`, `fptrunc`/`fpext`, `uitofp`/`sitofp`, `fptoui`/`fptosi`, `ptrtoint`/`inttoptr`, and `Void` handling) instead of pass-through values; upgraded empty array slice dangling pointer alignment to 16-byte aligned `inttoptr(16)`.
+- **Driver & Query Cache (Track 4)**: Simplified `restore_artifact_on_meta_err` cleanup in `izel_query`; extracted infallible `emit_stdout` helper in `izel_driver` used by both `emit_output` and incremental cache-hit stdout output (eliminating discarded `let _ = emit_output(...)`).
+- **Package Manager & Stdlib (Tracks 5–6)**: Extracted shared `hardened_git_command()` across all git invocations in `izel_pm`; documented `net_tcp_write` 30-second default timeout, `write_all` + `flush`, and NUL-terminated `str` semantics in `std/net.iz`; bumped `std/http.iz` `User-Agent` to `izel-http/0.100.0`.
+- **Formatter & LSP (Track 7)**: Tracked `last_was_generic_args_close` in `izel_fmt` for unambiguous binary `-` spacing after closing generic args; wired `Backend::filter_completion_items_for_position` into `LanguageServer::completion` in `izel_lsp` to filter path (`::`) vs member (`.`) completions.
+- **Installers, Grammars & Spec (Tracks 8–10)**: Deduplicated binary rollback logic into `rollback_binaries()` in `install.sh`; fixed Tree-sitter P0 grammar regression (`$._type` -> `$.type_expr`, `$._expression` -> `$.expr`) and added `"pkg"` to `visibility`; synchronized the 15-level Operator Precedence table in `docs/spec/appendix-a-grammar.md` 1-to-1 with `crates/izel_parser/src/expr.rs`.
+
 ## [0.99.0] - 2026-12-29
 
 ### Fixed

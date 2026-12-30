@@ -539,11 +539,7 @@ impl IncrementalCache {
         let mut backup_guard = BackupGuard(backup_artifact);
         self.write_atomic(fingerprint, "art", &final_artifact, bytes)?;
         if let Err(err) = self.write_atomic(fingerprint, "meta", &final_meta, meta.as_bytes()) {
-            self.restore_artifact_on_meta_err(
-                &final_artifact,
-                had_existing_meta,
-                backup_guard.0.take().as_deref(),
-            );
+            self.restore_artifact_on_meta_err(&final_artifact, backup_guard.0.take().as_deref());
             return Err(err);
         }
         Ok(final_artifact)
@@ -588,17 +584,13 @@ impl IncrementalCache {
         Ok(file)
     }
 
-    fn restore_artifact_on_meta_err(
-        &self,
-        final_artifact: &Path,
-        had_existing_meta: bool,
-        backup_artifact: Option<&Path>,
-    ) {
+    fn restore_artifact_on_meta_err(&self, final_artifact: &Path, backup_artifact: Option<&Path>) {
         if let Some(bak) = backup_artifact {
             if fs::rename(bak, final_artifact).is_err() {
                 let _ = fs::remove_file(final_artifact);
+                let _ = fs::remove_file(bak);
             }
-        } else if !had_existing_meta {
+        } else {
             let _ = fs::remove_file(final_artifact);
         }
     }
@@ -1265,11 +1257,9 @@ sha256={}
         fs::write(cache.artifact_path(&fp), b"corrupt-new").unwrap();
         let bak = cache.root().join("v0960-restore.bak");
         fs::write(&bak, b"hello").unwrap();
-        cache.restore_artifact_on_meta_err(&cache.artifact_path(&fp), true, Some(&bak));
+        cache.restore_artifact_on_meta_err(&cache.artifact_path(&fp), Some(&bak));
         assert_eq!(fs::read(cache.artifact_path(&fp)).unwrap(), b"hello");
-        cache.restore_artifact_on_meta_err(&cache.artifact_path(&fp), true, None);
-        assert!(cache.artifact_path(&fp).exists());
-        cache.restore_artifact_on_meta_err(&cache.artifact_path(&fp), false, None);
+        cache.restore_artifact_on_meta_err(&cache.artifact_path(&fp), None);
         assert!(!cache.artifact_path(&fp).exists());
         let _ = fs::remove_dir_all(&dir);
     }
@@ -1358,7 +1348,7 @@ sha256={}
         let art = dir.join("orphan.ir");
         fs::write(&art, b"new-bytes").unwrap();
         let missing_bak = dir.join("does_not_exist.bak");
-        cache.restore_artifact_on_meta_err(&art, true, Some(&missing_bak));
+        cache.restore_artifact_on_meta_err(&art, Some(&missing_bak));
         assert!(!art.exists());
         let _ = fs::remove_dir_all(&dir);
     }

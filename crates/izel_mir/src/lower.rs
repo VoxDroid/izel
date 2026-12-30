@@ -1478,17 +1478,37 @@ impl MirLowerer {
         match expr {
             HirExpr::Literal(izel_parser::ast::Literal::Int(n)) => Some(*n),
             HirExpr::Unary(izel_parser::ast::UnaryOp::Neg, inner, _) => {
-                Self::eval_hir_const_int(inner)?.checked_neg()
+                Some(Self::eval_hir_const_int(inner)?.wrapping_neg())
+            }
+            HirExpr::Unary(izel_parser::ast::UnaryOp::BitNot, inner, _) => {
+                Some(!Self::eval_hir_const_int(inner)?)
             }
             HirExpr::Binary(op, l, r, _) => {
                 let lv = Self::eval_hir_const_int(l)?;
                 let rv = Self::eval_hir_const_int(r)?;
                 match op {
-                    izel_parser::ast::BinaryOp::Add => lv.checked_add(rv),
-                    izel_parser::ast::BinaryOp::Sub => lv.checked_sub(rv),
-                    izel_parser::ast::BinaryOp::Mul => lv.checked_mul(rv),
+                    izel_parser::ast::BinaryOp::Add => Some(lv.wrapping_add(rv)),
+                    izel_parser::ast::BinaryOp::Sub => Some(lv.wrapping_sub(rv)),
+                    izel_parser::ast::BinaryOp::Mul => Some(lv.wrapping_mul(rv)),
                     izel_parser::ast::BinaryOp::Div => lv.checked_div(rv),
                     izel_parser::ast::BinaryOp::Rem => lv.checked_rem(rv),
+                    izel_parser::ast::BinaryOp::BitAnd => Some(lv & rv),
+                    izel_parser::ast::BinaryOp::BitOr => Some(lv | rv),
+                    izel_parser::ast::BinaryOp::BitXor => Some(lv ^ rv),
+                    izel_parser::ast::BinaryOp::Shl => {
+                        if (0..128).contains(&rv) {
+                            Some(lv.wrapping_shl(rv as u32))
+                        } else {
+                            None
+                        }
+                    }
+                    izel_parser::ast::BinaryOp::Shr => {
+                        if (0..128).contains(&rv) {
+                            Some(lv.wrapping_shr(rv as u32))
+                        } else {
+                            None
+                        }
+                    }
                     _ => None,
                 }
             }
@@ -3884,7 +3904,7 @@ mod tests {
         );
         assert_eq!(MirLowerer::eval_hir_const_int(&neg_expr), Some(-1));
         let unsupported_bin = HirExpr::Binary(
-            izel_parser::ast::BinaryOp::BitXor,
+            izel_parser::ast::BinaryOp::Eq,
             Box::new(HirExpr::Literal(izel_parser::ast::Literal::Int(1))),
             Box::new(HirExpr::Literal(izel_parser::ast::Literal::Int(2))),
             Type::Prim(PrimType::I64),
@@ -4075,5 +4095,90 @@ mod tests {
         };
         let _ = span_lowerer.lower_block(&multi_blk);
         assert!(span_lowerer.body.instr_spans.values().any(|&lo| lo == 10));
+    }
+
+    #[test]
+    fn test_v01000_eval_hir_const_int_bitwise_and_shift_parity() {
+        let ty = Type::Prim(PrimType::I64);
+        let int_lit = |n: i128| Box::new(HirExpr::Literal(izel_parser::ast::Literal::Int(n)));
+        assert_eq!(
+            MirLowerer::eval_hir_const_int(&HirExpr::Unary(
+                izel_parser::ast::UnaryOp::BitNot,
+                int_lit(-5),
+                ty.clone()
+            )),
+            Some(4)
+        );
+        assert_eq!(
+            MirLowerer::eval_hir_const_int(&HirExpr::Unary(
+                izel_parser::ast::UnaryOp::BitNot,
+                Box::new(HirExpr::Literal(izel_parser::ast::Literal::Bool(true))),
+                ty.clone()
+            )),
+            None
+        );
+        assert_eq!(
+            MirLowerer::eval_hir_const_int(&HirExpr::Binary(
+                izel_parser::ast::BinaryOp::BitAnd,
+                int_lit(7),
+                int_lit(3),
+                ty.clone()
+            )),
+            Some(3)
+        );
+        assert_eq!(
+            MirLowerer::eval_hir_const_int(&HirExpr::Binary(
+                izel_parser::ast::BinaryOp::BitOr,
+                int_lit(4),
+                int_lit(2),
+                ty.clone()
+            )),
+            Some(6)
+        );
+        assert_eq!(
+            MirLowerer::eval_hir_const_int(&HirExpr::Binary(
+                izel_parser::ast::BinaryOp::BitXor,
+                int_lit(5),
+                int_lit(1),
+                ty.clone()
+            )),
+            Some(4)
+        );
+        assert_eq!(
+            MirLowerer::eval_hir_const_int(&HirExpr::Binary(
+                izel_parser::ast::BinaryOp::Shl,
+                int_lit(1),
+                int_lit(3),
+                ty.clone()
+            )),
+            Some(8)
+        );
+        assert_eq!(
+            MirLowerer::eval_hir_const_int(&HirExpr::Binary(
+                izel_parser::ast::BinaryOp::Shl,
+                int_lit(1),
+                int_lit(128),
+                ty.clone()
+            )),
+            None
+        );
+        assert_eq!(
+            MirLowerer::eval_hir_const_int(&HirExpr::Binary(
+                izel_parser::ast::BinaryOp::Shr,
+                int_lit(16),
+                int_lit(2),
+                ty.clone()
+            )),
+            Some(4)
+        );
+        assert_eq!(
+            MirLowerer::eval_hir_const_int(&HirExpr::Binary(
+                izel_parser::ast::BinaryOp::Shr,
+                int_lit(16),
+                int_lit(-1),
+                ty.clone()
+            )),
+            None
+        );
     }
 }

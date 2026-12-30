@@ -967,6 +967,51 @@ impl Parser {
         false
     }
 
+    pub(crate) fn is_shr_in_generic_args(&self, idx: usize) -> bool {
+        self.generic_arg_depth > 0
+            && self.tokens.get(idx).is_some_and(|cur| {
+                cur.kind == TokenKind::Gt
+                    && self
+                        .tokens
+                        .get(idx + 1)
+                        .is_some_and(|n| n.kind == TokenKind::Gt && n.span.lo == cur.span.hi)
+                    && self
+                        .tokens
+                        .get(idx + 2..)
+                        .and_then(|slice| {
+                            slice.iter().find(|tok| {
+                                !matches!(tok.kind, TokenKind::Whitespace | TokenKind::Comment)
+                            })
+                        })
+                        .is_some_and(|after| {
+                            matches!(
+                                after.kind,
+                                TokenKind::Int { .. }
+                                    | TokenKind::Float
+                                    | TokenKind::Str { .. }
+                                    | TokenKind::InterpolatedStr { .. }
+                                    | TokenKind::Char { .. }
+                                    | TokenKind::Byte { .. }
+                                    | TokenKind::ByteStr { .. }
+                                    | TokenKind::Ident
+                                    | TokenKind::OpenParen
+                                    | TokenKind::OpenBracket
+                                    | TokenKind::Minus
+                                    | TokenKind::Bang
+                                    | TokenKind::Tilde
+                                    | TokenKind::Not
+                                    | TokenKind::Ampersand
+                                    | TokenKind::Star
+                                    | TokenKind::Given
+                                    | TokenKind::True
+                                    | TokenKind::False
+                                    | TokenKind::Nil
+                            )
+                        })
+                    && self.has_closing_angles_from(idx + 2, self.generic_arg_depth)
+            })
+    }
+
     fn parse_generic_params(&mut self) -> SyntaxNode {
         let mut children = self.eat_trivia();
         let open = self.current_kind();
@@ -1062,46 +1107,31 @@ impl Parser {
                             .get(next_idx + 1)
                             .is_some_and(|n| n.kind == TokenKind::Lt && n.span.lo == cur.span.hi)
                 });
-                let is_shr_after_cur = self.generic_arg_depth > 0
-                    && self.tokens.get(next_idx).is_some_and(|cur| {
-                        cur.kind == TokenKind::Gt
-                            && self.tokens.get(next_idx + 1).is_some_and(|n| {
-                                n.kind == TokenKind::Gt && n.span.lo == cur.span.hi
-                            })
-                            && self.tokens.get(skip_trivia_from(next_idx + 2)).is_some_and(
-                                |after| {
-                                    matches!(
-                                        after.kind,
-                                        TokenKind::Int { .. }
-                                            | TokenKind::Float
-                                            | TokenKind::Ident
-                                            | TokenKind::OpenParen
-                                            | TokenKind::OpenBracket
-                                            | TokenKind::Minus
-                                            | TokenKind::Bang
-                                            | TokenKind::Tilde
-                                            | TokenKind::True
-                                            | TokenKind::False
-                                    )
-                                },
-                            )
-                            && self.has_closing_angles_from(next_idx + 2, self.generic_arg_depth)
-                    });
+                let is_shr_after_cur = self.is_shr_in_generic_args(next_idx);
                 let is_lt_cmp_after_cur = !is_shl_after_cur && next_after_cur == TokenKind::Lt && {
                     let mut angle_depth = 1usize;
                     let mut paren_depth = 0usize;
+                    let mut bracket_depth = 0usize;
                     let mut closed_outer = false;
                     let mut scan = next_idx + 1;
                     while let Some(tok) = self.tokens.get(scan) {
+                        let at_top = paren_depth == 0 && bracket_depth == 0;
                         match tok.kind {
-                            TokenKind::OpenParen | TokenKind::OpenBracket => paren_depth += 1,
-                            TokenKind::CloseParen | TokenKind::CloseBracket => {
+                            TokenKind::OpenParen => paren_depth += 1,
+                            TokenKind::CloseParen => {
                                 if paren_depth == 0 {
                                     break;
                                 }
                                 paren_depth -= 1;
                             }
-                            TokenKind::Lt if paren_depth == 0 => {
+                            TokenKind::OpenBracket => bracket_depth += 1,
+                            TokenKind::CloseBracket => {
+                                if bracket_depth == 0 {
+                                    break;
+                                }
+                                bracket_depth -= 1;
+                            }
+                            TokenKind::Lt if at_top => {
                                 let is_shl = self.tokens.get(scan + 1).is_some_and(|n| {
                                     n.kind == TokenKind::Lt && n.span.lo == tok.span.hi
                                 });
@@ -1111,17 +1141,20 @@ impl Parser {
                                 }
                                 angle_depth += 1;
                             }
-                            TokenKind::Gt if paren_depth == 0 => {
+                            TokenKind::Gt if at_top => {
+                                if angle_depth > 0 && self.is_shr_in_generic_args(scan) {
+                                    scan += 2;
+                                    continue;
+                                }
                                 if angle_depth == 0 {
                                     closed_outer = true;
                                     break;
                                 }
                                 angle_depth -= 1;
                             }
-                            TokenKind::Semicolon | TokenKind::OpenBrace | TokenKind::CloseBrace =>
-                            {
-                                #[allow(clippy::collapsible_match)]
-                                if paren_depth == 0 {
+                            #[allow(clippy::collapsible_match)]
+                            TokenKind::Semicolon | TokenKind::OpenBrace | TokenKind::CloseBrace => {
+                                if at_top {
                                     break;
                                 }
                             }
@@ -3381,6 +3414,25 @@ mod v0292_coverage_tests {
         ] {
             let toks = lex_all(code);
             let _ = Parser::new(toks, code.to_string()).parse_source_file();
+        }
+    }
+
+    #[test]
+    fn test_v01000_shr_and_lt_cmp_bracket_and_inner_shr() {
+        for code in [
+            "forge f() { let x: Foo<a >> *p> = 0; }",
+            "forge f() { let x: Foo<a >> &b> = 0; }",
+            "forge f() { let x: Foo<a < b[0]> = 0; }",
+            "forge f() { let x: Foo<a < b]> = 0; }",
+            "forge f() { let x: Foo<a < b)> = 0; }",
+            "forge f() { let x: Foo<a < (b)> = 0; }",
+            "forge f() { let x: Foo<a < Bar<c >> 1>> = 0; }",
+            "forge f() { let x: Foo<a < b << 1> = 0; }",
+            "forge f() { let x: Foo<a < b;> = 0; }",
+            "forge f() { let x: Foo<a < (b;)> = 0; }",
+            "forge f() { let x: Foo<a < b;> = 0; let y = Foo<a < b;>(); }",
+        ] {
+            let _ = parse_str(code);
         }
     }
 }

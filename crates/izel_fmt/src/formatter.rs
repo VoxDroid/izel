@@ -31,6 +31,7 @@ struct Formatter<'a> {
     needs_indent: bool,
     last_token: Option<TokenKind>,
     last_was_generic_close: bool,
+    last_was_generic_args_close: bool,
     in_array_expr: usize,
 }
 
@@ -43,6 +44,7 @@ impl<'a> Formatter<'a> {
             needs_indent: true,
             last_token: None,
             last_was_generic_close: false,
+            last_was_generic_args_close: false,
             in_array_expr: 0,
         }
     }
@@ -101,6 +103,7 @@ impl<'a> Formatter<'a> {
     fn format_node(&mut self, node: &SyntaxNode) {
         match node.kind {
             NodeKind::GenericParams | NodeKind::GenericArgs => {
+                let is_args = node.kind == NodeKind::GenericArgs;
                 for child in &node.children {
                     match child {
                         SyntaxElement::Token(tok)
@@ -110,6 +113,9 @@ impl<'a> Formatter<'a> {
                             ) =>
                         {
                             self.format_token_with_generic(tok, true);
+                            if matches!(tok.kind, TokenKind::Gt | TokenKind::Shr) {
+                                self.last_was_generic_args_close = is_args;
+                            }
                         }
                         _ => self.format_element(child),
                     }
@@ -227,6 +233,7 @@ impl<'a> Formatter<'a> {
                     self.push_newline();
                     self.last_token = None;
                     self.last_was_generic_close = false;
+                    self.last_was_generic_args_close = false;
                     return;
                 }
                 self.format_token(t);
@@ -304,8 +311,7 @@ impl<'a> Formatter<'a> {
         let is_prefix_minus_or_star = matches!(
             token.kind,
             TokenKind::Minus | TokenKind::Star | TokenKind::Ampersand
-        ) && !(token.kind == TokenKind::Minus
-            && self.last_was_generic_close)
+        ) && !self.last_was_generic_args_close
             && !matches!(
                 self.last_token,
                 Some(
@@ -407,6 +413,7 @@ impl<'a> Formatter<'a> {
         self.last_token = Some(token.kind);
         self.last_was_generic_close =
             is_generic_angle && matches!(token.kind, TokenKind::Gt | TokenKind::Shr);
+        self.last_was_generic_args_close = false;
     }
 }
 
@@ -792,5 +799,41 @@ forge second() -> i64 { 2 }
         let mut f = Formatter::new("<T> - 1");
         f.format_node(&node);
         assert_eq!(f.output, "<T> - 1");
+    }
+
+    #[test]
+    fn test_v01000_generic_args_binary_star_and_amp_spacing() {
+        for (src, op_kind) in [("<T>*2", TokenKind::Star), ("<T>&x", TokenKind::Ampersand)] {
+            let ga = SyntaxNode::new(
+                NodeKind::GenericArgs,
+                vec![
+                    SyntaxElement::Token(token(TokenKind::Lt, 0, 1)),
+                    SyntaxElement::Token(token(TokenKind::Ident, 1, 2)),
+                    SyntaxElement::Token(token(TokenKind::Gt, 2, 3)),
+                ],
+            );
+            let rhs = if op_kind == TokenKind::Star {
+                token(
+                    TokenKind::Int {
+                        base: izel_lexer::Base::Decimal,
+                        empty_int: false,
+                    },
+                    4,
+                    5,
+                )
+            } else {
+                token(TokenKind::Ident, 4, 5)
+            };
+            let mut f = Formatter::new(src);
+            f.format_node(&ga);
+            f.format_token(&token(op_kind, 3, 4));
+            f.format_token(&rhs);
+            let expected = if op_kind == TokenKind::Star {
+                "<T> * 2"
+            } else {
+                "<T> & x"
+            };
+            assert_eq!(f.output, expected);
+        }
     }
 }

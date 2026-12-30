@@ -44,18 +44,20 @@ array_expr   ::= "[" ( expr ";" expr | expr ( "," expr )* ","? )? "]" ;
 | Precedence | Operators | Associativity |
 |---|---|---|
 | 1 | `|>` (pipeline) | Left |
-| 2 | `or` / `||` | Left |
-| 3 | `and` / `&&` | Left |
-| 4 | `==`, `!=`, `<`, `<=`, `>`, `>=` | Left |
-| 5 | `|` | Left |
-| 6 | `^` | Left |
-| 7 | `&` | Left |
-| 8 | `<<`, `>>` | Left |
-| 9 | `+`, `-` | Left |
-| 10 | `*`, `/`, `%` | Left |
-| 11 | `as` (cast) | Left |
-| 12 | Unary `-`, `!`, `~`, `not`, `*`, `&`, `&sole` | Right (prefix) |
-| 13 | Call `()`, Index `[]`, Member `.`, Try `?`, Cascade `!` | Left (postfix) |
+| 2 | `??` (coalesce) | Left |
+| 3 | `or` | Left |
+| 4 | `and` | Left |
+| 5 | `==`, `!=`, `is` | Left |
+| 6 | `<`, `<=`, `>`, `>=` | Left |
+| 7 | `|` | Left |
+| 8 | `^` | Left |
+| 9 | `&` | Left |
+| 10 | `<<`, `>>` | Left |
+| 11 | `+`, `-` | Left |
+| 12 | `*`, `/`, `%` | Left |
+| 13 | `as` (cast) | Left |
+| 14 | Unary `-`, `not`, `~`, `*`, `&`, `&~` | Right (prefix) |
+| 15 | Call `()`, Index `[]`, Member `.`, Path `::`, Struct literal `{}`, Try `?`, Cascade `!` | Left (postfix) |
 
 ## Recovery
 
