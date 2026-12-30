@@ -26,10 +26,9 @@ npm run serve
 
 Then open http://localhost:4173.
 
-The Run action (or Cmd/Ctrl+Enter) performs two stages:
+The Run action (or Cmd/Ctrl+Enter) executes directly in-browser via the WASM playground runtime (`wasm.run_playground`), which runs tokenization, parsing, lowering, typechecking, and AST interpretation locally with no server round-trip.
 
-1. Frontend validation in WASM (tokenize, parse, lower, typecheck).
-2. Runtime execution through a local API endpoint (`POST /api/run`) served by `server.js`, which runs `izel_driver --run` on a temporary source file.
+When serving locally with `npm run serve`, `server.js` also exposes a `POST /api/run` endpoint backed by `izel_driver --run` for optional native execution outside the default browser UI path.
 
 The runtime path supports string literals, so `println("hello")` style examples execute end-to-end.
 Escape sequences in string literals are normalized during codegen (for example `\n`, `\t`, `\x41`, `\u{1F600}`).

@@ -665,12 +665,19 @@ fn main() -> Result<()> {
         let json_mode = session.options.error_format.as_deref() == Some("json");
         let loaded_sources = read_loaded_sources(&resolver.loaded_sources_by_id);
         let source_map = build_diagnostic_source_map(input_path, &source, &loaded_sources);
-        let file_str = input_path.to_string_lossy();
+        let fallback_file = input_path.to_string_lossy();
         for diag in &typeck.diagnostics {
             if json_mode {
+                let diag_file = diag
+                    .labels
+                    .first()
+                    .map(|l| {
+                        resolve_diagnostic_file(&source_map, l.file_id, fallback_file.as_ref())
+                    })
+                    .unwrap_or(fallback_file.as_ref());
                 eprintln!(
                     "{}",
-                    format_lint_diagnostic_with_file(diag, true, Some(file_str.as_ref()))
+                    format_lint_diagnostic_with_file(diag, true, Some(diag_file))
                 );
             } else {
                 let code = izel_diagnostics::resolved_code(diag);
@@ -791,12 +798,21 @@ fn main() -> Result<()> {
                             let code = izel_diagnostics::infer_error_code(&err);
                             let msg = format!("Borrow Check Error in '{}': {}", f.name, err);
                             if json_mode {
-                                let file_str = input_path.to_string_lossy();
+                                let sm = source_map.get_or_insert_with(|| {
+                                    let loaded = read_loaded_sources(loaded_sources_lock);
+                                    build_diagnostic_source_map(input_path, source, &loaded)
+                                });
+                                let fallback_file = input_path.to_string_lossy();
+                                let diag_file = resolve_diagnostic_file(
+                                    sm,
+                                    f.name_span.source_id,
+                                    fallback_file.as_ref(),
+                                );
                                 eprintln!(
                                     "{{\"severity\":\"error\",\"code\":\"{}\",\"message\":\"{}\",\"file\":\"{}\",\"span\":{{\"start\":{},\"end\":{}}}}}",
                                     code,
                                     json_escape(&msg),
-                                    json_escape(file_str.as_ref()),
+                                    json_escape(diag_file),
                                     f.name_span.lo.0,
                                     f.name_span.hi.0
                                 );
@@ -1298,6 +1314,18 @@ fn read_loaded_sources<T: Clone>(lock: &std::sync::RwLock<T>) -> T {
     }
 }
 
+fn resolve_diagnostic_file<'a>(
+    source_map: &'a izel_span::SourceMap,
+    source_id: izel_span::SourceId,
+    fallback: &'a str,
+) -> &'a str {
+    source_map
+        .get_file(source_id)
+        .map(|f| f.name.as_str())
+        .filter(|name| !name.is_empty())
+        .unwrap_or(fallback)
+}
+
 fn build_diagnostic_source_map(
     input_path: &std::path::Path,
     source: &str,
@@ -1769,6 +1797,27 @@ mod tests {
         let recovered = super::read_loaded_sources(&lock);
         assert_eq!(recovered.len(), 1);
         assert_eq!(recovered[0].1, std::path::PathBuf::from("a.iz"));
+    }
+
+    #[test]
+    fn test_v01020_resolve_diagnostic_file() {
+        let sm = super::build_diagnostic_source_map(
+            std::path::Path::new("main.iz"),
+            "forge main() {}",
+            &[(
+                1,
+                std::path::PathBuf::from("mod_a.iz"),
+                "forge a() {}".to_string(),
+            )],
+        );
+        assert_eq!(
+            super::resolve_diagnostic_file(&sm, izel_span::SourceId(1), "fallback.iz"),
+            "mod_a.iz"
+        );
+        assert_eq!(
+            super::resolve_diagnostic_file(&sm, izel_span::SourceId(99), "fallback.iz"),
+            "fallback.iz"
+        );
     }
 
     #[test]

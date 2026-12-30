@@ -4,6 +4,20 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
+## [0.102.0] - 2026-12-30
+
+### Fixed & Improved (Tracks 1–10)
+- **Track 1 (`izel_parser`)**: Replaced independent `paren_depth`/`bracket_depth` counters in `has_closing_angles_from` with a delimiter stack (rejecting interleaved `([b)>` mismatches), added `(scan, needed_gt)` memoization across `has_closing_angles_from` / `is_shr_at` to eliminate exponential backtracking on unclosed chained `>>`, and added AST/lookahead assertions to the regression test.
+- **Track 2 (`izel_mir`)**: Added width-aware `normalize_const_int` masking and sign-extension across `Neg`, `BitNot`, `Add`, `Sub`, `Mul`, `Div`, `Rem`, `BitAnd`, `BitOr`, `BitXor`, `Shl`, and `Shr` in `eval_hir_const_int`.
+- **Track 3 (`izel_codegen`)**: Fixed `Int -> Bool` casts to emit `icmp ne x, 0` (`cast_itobool`) instead of LSB truncation, fixed `Ptr -> Bool` casts to emit `is_not_null` (`cast_ptrtobool`) instead of `ptrtoint i1`, updated `Float -> Bool` from `ONE` to `UNE` (`NaN` is truthy), and included `PrimType::Char` in unsigned integer classification helpers.
+- **Track 4 (`izel_query`, `izel_driver`)**: Extracted `IncrementalCache::validate_root` and enforced it across `lookup_inner()`, `store()`, `entry_count()`, and `clear()`; added `resolve_diagnostic_file` so multi-module `--error-format json` type-check and borrow-check diagnostics attribute errors to the originating file in `source_map`.
+- **Track 5 (`izel_pm`)**: Added `GIT_CONFIG_GLOBAL=/dev/null`, `GIT_ATTR_NOSYSTEM=1`, `transfer.fsckObjects=true`, and `fetch.fsckObjects=true` to `hardened_git_command()`, and tightened pinned git `rev` minimum length from 4 to 12 hex characters.
+- **Track 6 (`std/collections.iz`)**: Separated bucket-capacity (`cap`) and key-pool (`kcap`) growth ceilings/doubling in `strmap_put_grow`, and propagated `strmap_put` failure instead of discarding `_ok`.
+- **Track 7 (`izel_doc`, `izel_lsp`)**: Updated `izel_doc::format_const_expr_prec` to emit `"not"` for `UnaryOp::Not`, and expanded `izel_lsp` keyword completion items with the remaining core v1.0 keywords.
+- **Track 8 (`install.ps1`)**: Initialized `$InstalledBins = @()` before staging and gated `.old` rollback restoration on `$SwappedBins -contains $Exe` to prevent stale backups from overwriting live binaries.
+- **Track 9 (`tools/grammar`, `tools/playground`)**: Fixed `tree-sitter-izel` `seek_expr` to match `seek <block> (catch <ident>? <block>)?` (removing invalid binary `catch`), added `??`, compound assignments, comparisons, shifts, `&&`/`||`, and `~` to `izel.tmLanguage.json`, and updated `tools/playground/README.md` to reflect in-browser WASM execution.
+- **Track 10 (`docs/spec`, `README.md`)**: Added `static_decl`, `extern_decl`, and `seek_expr` to `docs/spec/appendix-a-grammar.md`, separated `impl_decl`/`draw_decl` from attribute/visibility prefixes, and corrected `README.md` examples link count from 100 to 35.
+
 ## [0.101.0] - 2026-12-30
 
 ### Fixed & Hardened (Tracks 1–10 Mega-Wave)

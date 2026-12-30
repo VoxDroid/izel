@@ -11,8 +11,10 @@ are the conformance source for edge-case recovery details.
 source_file  ::= item* ;
 item         ::= attribute* visibility?
                  ( forge_decl | shape_decl | scroll_decl | weave_decl
-                 | impl_decl | dual_decl | ward_decl | draw_decl
-                 | echo_decl | alias_decl | macro_decl | bridge_decl ) ;
+                 | dual_decl | ward_decl | echo_decl | alias_decl
+                 | static_decl | extern_decl | macro_decl | bridge_decl )
+               | impl_decl
+               | draw_decl ;
 
 visibility   ::= "open" | "hidden" | "pkg" ;
 attribute    ::= "@" IDENT ( "(" expr_list? ")" )?
@@ -29,8 +31,11 @@ draw_decl    ::= "draw" path ( "::" "*" )? ";"? ;
 dual_decl    ::= "dual" IDENT "{" item* "}" ;
 echo_decl    ::= "echo" IDENT ( ":" type )? "=" expr ";"? ;
 alias_decl   ::= "alias" IDENT generic_params? "=" type ";"? ;
+static_decl  ::= "static" IDENT ":" type ( "=" expr )? ";"? ;
+extern_decl  ::= "extern" STRING? "{" forge_decl* "}" ;
 macro_decl   ::= "macro" IDENT "(" param_list? ")" block ;
 bridge_decl  ::= "bridge" STRING? "{" forge_decl* "}" ;
+seek_expr    ::= "seek" block ( "catch" IDENT? block )? ;
 
 block        ::= "{" stmt* expr? "}" ;
 stmt         ::= let_stmt | assign_stmt | give_stmt | expr_stmt ;

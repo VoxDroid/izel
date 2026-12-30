@@ -418,7 +418,7 @@ fn test_v0530_const_generic_arg_formatting() {
             )),
         ],
     );
-    assert_eq!(izel_doc::format_type(&ty2), "M<1.5, nil, -3, !true>");
+    assert_eq!(izel_doc::format_type(&ty2), "M<1.5, nil, -3, not true>");
 }
 
 #[test]
@@ -497,9 +497,9 @@ fn test_v0560_format_const_binary_exprs_integration() {
 fn test_v0580_nested_unary_const_expr_integration() {
     let cases = [
         (ast::UnaryOp::Neg, ast::UnaryOp::Neg, "Arr<-(-x)>"),
-        (ast::UnaryOp::Not, ast::UnaryOp::Not, "Arr<!(!x)>"),
+        (ast::UnaryOp::Not, ast::UnaryOp::Not, "Arr<not (not x)>"),
         (ast::UnaryOp::BitNot, ast::UnaryOp::BitNot, "Arr<~(~x)>"),
-        (ast::UnaryOp::Neg, ast::UnaryOp::Not, "Arr<-!x>"),
+        (ast::UnaryOp::Neg, ast::UnaryOp::Not, "Arr<-not x>"),
     ];
     for (outer, inner, expected) in cases {
         let expr = ast::Expr::Unary(

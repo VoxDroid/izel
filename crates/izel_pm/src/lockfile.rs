@@ -1882,7 +1882,7 @@ izel_http = { git = "https://github.com/VoxDroid/izel-http.git", tag = "v0.2.0" 
         ));
         let proj = base.join("proj");
         let cache = base.join("cache");
-        let git_checkout = cache.join("git").join("depg-rev-deadbeef");
+        let git_checkout = cache.join("git").join("depg-rev-deadbeefcafe");
         fs::create_dir_all(&proj).unwrap();
         fs::create_dir_all(git_checkout.join(".git")).unwrap();
         fs::write(
@@ -1892,7 +1892,7 @@ izel_http = { git = "https://github.com/VoxDroid/izel-http.git", tag = "v0.2.0" 
         .unwrap();
         fs::write(
             proj.join("Izel.toml"),
-            "[package]\nname = \"app\"\nversion = \"0.1.0\"\n[dependencies]\ndepg = { git = \"https://example.com/depg.git\", rev = \"deadbeef\" }\n",
+            "[package]\nname = \"app\"\nversion = \"0.1.0\"\n[dependencies]\ndepg = { git = \"https://example.com/depg.git\", rev = \"deadbeefcafe\" }\n",
         )
         .unwrap();
         fs::write(
@@ -1904,8 +1904,8 @@ izel_http = { git = "https://github.com/VoxDroid/izel-http.git", tag = "v0.2.0" 
         let lock = generate_lockfile(&proj, Some(&cache)).unwrap();
         let meta_only = super::compute_git_sha256(
             "depg",
-            "rev=deadbeef",
-            "git+https://example.com/depg.git#rev=deadbeef",
+            "rev=deadbeefcafe",
+            "git+https://example.com/depg.git#rev=deadbeefcafe",
         );
         let dep_pkg = lock.packages.iter().find(|p| p.name == "depg").unwrap();
         assert_ne!(dep_pkg.checksum.as_deref(), Some(meta_only.as_str()));
@@ -1945,8 +1945,8 @@ izel_http = { git = "https://github.com/VoxDroid/izel-http.git", tag = "v0.2.0" 
         assert_eq!(
             super::compute_git_sha256_with_dir(
                 "depg",
-                "rev=deadbeef",
-                "git+https://example.com/depg.git#rev=deadbeef",
+                "rev=deadbeefcafe",
+                "git+https://example.com/depg.git#rev=deadbeefcafe",
                 Some(&cache.join("missing"))
             )
             .unwrap(),
@@ -1983,7 +1983,7 @@ izel_http = { git = "https://github.com/VoxDroid/izel-http.git", tag = "v0.2.0" 
                 Some(&cache),
                 "depg",
                 "git+https://example.com/a.git",
-                "rev=1234",
+                "rev=1234567890ab",
             ),
             Some(canon)
         );
@@ -2338,11 +2338,11 @@ version = "1.0.0"
             std::env::temp_dir().join(format!("izel_v0810_git_ver_drift_{}", std::process::id()));
         let _ = fs::remove_dir_all(&dir);
         fs::create_dir_all(&dir).unwrap();
-        let manifest_str = "[package]\nname = \"app\"\nversion = \"0.1.0\"\n[dependencies]\ng = { git = \"https://example.com/g.git\", rev = \"deadbeef\" }\n";
+        let manifest_str = "[package]\nname = \"app\"\nversion = \"0.1.0\"\n[dependencies]\ng = { git = \"https://example.com/g.git\", rev = \"deadbeefcafe\" }\n";
         let manifest_path = dir.join("Izel.toml");
         fs::write(&manifest_path, manifest_str).unwrap();
         let manifest = crate::manifest::parse_manifest(manifest_str).unwrap();
-        let src = "git+https://example.com/g.git#rev=deadbeef";
+        let src = "git+https://example.com/g.git#rev=deadbeefcafe";
         let bad_lock = Lockfile {
             version: 2,
             packages: vec![
@@ -2419,14 +2419,14 @@ version = "1.0.0"
                 .unwrap()
                 .as_nanos()
         ));
-        let legacy = base.join("git").join("dep-rev-abc123");
+        let legacy = base.join("git").join("dep-rev-abc123def456");
         fs::create_dir_all(&legacy).unwrap();
         // Missing .git/config must fail closed
         assert!(super::resolve_cached_git_dir(
             Some(&base),
             "dep",
-            "git+https://example.com/dep.git#rev=abc123",
-            "rev=abc123"
+            "git+https://example.com/dep.git#rev=abc123def456",
+            "rev=abc123def456"
         )
         .is_none());
 
@@ -2440,8 +2440,8 @@ version = "1.0.0"
         assert!(super::resolve_cached_git_dir(
             Some(&base),
             "dep",
-            "git+https://example.com/dep.git#rev=abc123",
-            "rev=abc123"
+            "git+https://example.com/dep.git#rev=abc123def456",
+            "rev=abc123def456"
         )
         .is_none());
 
@@ -2455,8 +2455,8 @@ version = "1.0.0"
             super::resolve_cached_git_dir(
                 Some(&base),
                 "dep",
-                "git+https://example.com/dep.git#rev=abc123",
-                "rev=abc123"
+                "git+https://example.com/dep.git#rev=abc123def456",
+                "rev=abc123def456"
             ),
             Some(legacy)
         );

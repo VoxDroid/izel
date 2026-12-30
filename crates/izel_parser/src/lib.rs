@@ -921,27 +921,39 @@ impl Parser {
         SyntaxNode::new(NodeKind::DrawDecl, children)
     }
 
-    pub(crate) fn has_closing_angles_from(&self, mut scan: usize, needed_gt: usize) -> bool {
-        let mut paren_depth = 0usize;
-        let mut bracket_depth = 0usize;
+    #[cfg(test)]
+    pub(crate) fn has_closing_angles_from(&self, scan: usize, needed_gt: usize) -> bool {
+        let mut memo = std::collections::HashMap::new();
+        self.has_closing_angles_from_memo(scan, needed_gt, &mut memo)
+    }
+
+    fn has_closing_angles_from_memo(
+        &self,
+        mut scan: usize,
+        needed_gt: usize,
+        memo: &mut std::collections::HashMap<(usize, usize), bool>,
+    ) -> bool {
+        if let Some(&cached) = memo.get(&(scan, needed_gt)) {
+            return cached;
+        }
+        let start = scan;
+        let mut delim_stack: Vec<TokenKind> = Vec::new();
         let mut angle_depth = 0usize;
         let mut found_gt = 0usize;
+        let mut result = false;
         while let Some(tok) = self.tokens.get(scan) {
-            let at_top = paren_depth == 0 && bracket_depth == 0;
+            let at_top = delim_stack.is_empty();
             match tok.kind {
-                TokenKind::OpenParen => paren_depth += 1,
+                TokenKind::OpenParen | TokenKind::OpenBracket => delim_stack.push(tok.kind),
                 TokenKind::CloseParen => {
-                    if paren_depth == 0 {
+                    if delim_stack.pop() != Some(TokenKind::OpenParen) {
                         break;
                     }
-                    paren_depth -= 1;
                 }
-                TokenKind::OpenBracket => bracket_depth += 1,
                 TokenKind::CloseBracket => {
-                    if bracket_depth == 0 {
+                    if delim_stack.pop() != Some(TokenKind::OpenBracket) {
                         break;
                     }
-                    bracket_depth -= 1;
                 }
                 TokenKind::Lt if at_top => {
                     let is_shl = self
@@ -956,7 +968,7 @@ impl Parser {
                 }
                 TokenKind::Gt if at_top => {
                     let remaining_gt = needed_gt.saturating_sub(found_gt);
-                    if self.is_shr_at(scan, angle_depth + remaining_gt) {
+                    if self.is_shr_at_memo(scan, angle_depth + remaining_gt, memo) {
                         scan += 2;
                         continue;
                     }
@@ -965,7 +977,8 @@ impl Parser {
                     } else {
                         found_gt += 1;
                         if found_gt >= needed_gt {
-                            return true;
+                            result = true;
+                            break;
                         }
                     }
                 }
@@ -979,10 +992,21 @@ impl Parser {
             }
             scan += 1;
         }
-        false
+        memo.insert((start, needed_gt), result);
+        result
     }
 
     pub(crate) fn is_shr_at(&self, idx: usize, needed_gt: usize) -> bool {
+        let mut memo = std::collections::HashMap::new();
+        self.is_shr_at_memo(idx, needed_gt, &mut memo)
+    }
+
+    fn is_shr_at_memo(
+        &self,
+        idx: usize,
+        needed_gt: usize,
+        memo: &mut std::collections::HashMap<(usize, usize), bool>,
+    ) -> bool {
         needed_gt > 0
             && self.tokens.get(idx).is_some_and(|cur| {
                 cur.kind == TokenKind::Gt
@@ -1023,7 +1047,7 @@ impl Parser {
                                     | TokenKind::Nil
                             )
                         })
-                    && self.has_closing_angles_from(idx + 2, needed_gt)
+                    && self.has_closing_angles_from_memo(idx + 2, needed_gt, memo)
             })
     }
 
@@ -1788,7 +1812,7 @@ mod tests {
     use super::*;
     use izel_lexer::Lexer;
 
-    fn parser_from(src: &str) -> Parser {
+    pub(super) fn parser_from(src: &str) -> Parser {
         let mut lexer = Lexer::new(src, izel_span::SourceId(0));
         let mut tokens = Vec::new();
         loop {
@@ -3468,7 +3492,15 @@ mod v0292_coverage_tests {
             "forge f() { let x: Foo<a >> b;> = 0; }",
             "forge f() { let x = a < Bar<c >> 1>(); }",
         ] {
-            let _ = parse_str(code);
+            let tree = parse_str(code);
+            assert_eq!(tree.kind, NodeKind::SourceFile, "failed root for {code}");
         }
+        // Interleaved mismatched delimiters must stop angle lookahead cleanly.
+        let p = crate::tests::parser_from("([b)>");
+        assert!(!p.has_closing_angles_from(0, 1));
+        // Adversarial unclosed chained >> must terminate quickly via memoization.
+        let adv = format!("Foo<{}>", "a >> ".repeat(20));
+        let p_adv = crate::tests::parser_from(&adv);
+        assert!(!p_adv.has_closing_angles_from(2, 42));
     }
 }

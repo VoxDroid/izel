@@ -2659,7 +2659,17 @@ impl<'ctx, 'a> MirCodegen<'ctx, 'a> {
                     (BasicValueEnum::IntValue(iv), inkwell::types::BasicTypeEnum::IntType(it)) => {
                         let src_bw = iv.get_type().get_bit_width();
                         let dst_bw = it.get_bit_width();
-                        if src_bw < dst_bw {
+                        if dst_bw == 1 && src_bw > 1 {
+                            self.builder
+                                .build_int_compare(
+                                    IntPredicate::NE,
+                                    iv,
+                                    iv.get_type().const_zero(),
+                                    "cast_itobool",
+                                )
+                                .expect("LLVM IR builder")
+                                .into()
+                        } else if src_bw < dst_bw {
                             if src_bw == 1 || src_unsigned {
                                 self.builder
                                     .build_int_z_extend(iv, it, "cast_zext")
@@ -2719,7 +2729,7 @@ impl<'ctx, 'a> MirCodegen<'ctx, 'a> {
                         if it.get_bit_width() == 1 {
                             self.builder
                                 .build_float_compare(
-                                    FloatPredicate::ONE,
+                                    FloatPredicate::UNE,
                                     fv,
                                     fv.get_type().const_zero(),
                                     "cast_ftobool",
@@ -2741,11 +2751,19 @@ impl<'ctx, 'a> MirCodegen<'ctx, 'a> {
                     (
                         BasicValueEnum::PointerValue(pv),
                         inkwell::types::BasicTypeEnum::IntType(it),
-                    ) => self
-                        .builder
-                        .build_ptr_to_int(pv, it, "cast_ptrtoint")
-                        .expect("LLVM IR builder")
-                        .into(),
+                    ) => {
+                        if it.get_bit_width() == 1 {
+                            self.builder
+                                .build_is_not_null(pv, "cast_ptrtobool")
+                                .expect("LLVM IR builder")
+                                .into()
+                        } else {
+                            self.builder
+                                .build_ptr_to_int(pv, it, "cast_ptrtoint")
+                                .expect("LLVM IR builder")
+                                .into()
+                        }
+                    }
                     (
                         BasicValueEnum::IntValue(iv),
                         inkwell::types::BasicTypeEnum::PointerType(pt),
@@ -18618,6 +18636,18 @@ mod tests {
             izel_mir::Instruction::Assign(
                 l_i64,
                 izel_mir::Rvalue::Cast(izel_mir::Operand::Copy(l_ptr), Type::Prim(PrimType::I64)),
+            ),
+            izel_mir::Instruction::Assign(
+                l_bool,
+                izel_mir::Rvalue::Cast(izel_mir::Operand::Copy(l_i64), Type::Prim(PrimType::Bool)),
+            ),
+            izel_mir::Instruction::Assign(
+                l_bool,
+                izel_mir::Rvalue::Cast(izel_mir::Operand::Copy(l_bool), Type::Prim(PrimType::Bool)),
+            ),
+            izel_mir::Instruction::Assign(
+                l_bool,
+                izel_mir::Rvalue::Cast(izel_mir::Operand::Copy(l_ptr), Type::Prim(PrimType::Bool)),
             ),
             izel_mir::Instruction::Assign(l_slice, izel_mir::Rvalue::Array(vec![])),
             izel_mir::Instruction::Assign(
