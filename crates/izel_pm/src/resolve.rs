@@ -300,18 +300,20 @@ pub fn resolve_dependencies_with_registry(
 
 fn hardened_git_command() -> std::process::Command {
     let mut cmd = std::process::Command::new("git");
-    cmd.env("GIT_TERMINAL_PROMPT", "0").args([
-        "-c",
-        "core.hooksPath=/dev/null",
-        "-c",
-        "core.fsmonitor=false",
-        "-c",
-        "core.symlinks=false",
-        "-c",
-        "protocol.ext.allow=never",
-        "-c",
-        "submodule.recurse=false",
-    ]);
+    cmd.env("GIT_TERMINAL_PROMPT", "0")
+        .env("GIT_CONFIG_NOSYSTEM", "1")
+        .args([
+            "-c",
+            "core.hooksPath=/dev/null",
+            "-c",
+            "core.fsmonitor=false",
+            "-c",
+            "core.symlinks=false",
+            "-c",
+            "protocol.ext.allow=never",
+            "-c",
+            "submodule.recurse=false",
+        ]);
     cmd
 }
 
@@ -488,9 +490,9 @@ pub fn fetch_git_dependency(
                 let exp = expected_rev.to_ascii_lowercase();
                 head.starts_with(exp.as_str())
             }
-            (None, Some(head)) => match spec.tag.as_deref().or(spec.branch.as_deref()) {
-                Some(ref_name) => {
-                    let target = format!("{}^{{commit}}", ref_name);
+            (None, Some(head)) => match (spec.tag.as_deref(), spec.branch.as_deref()) {
+                (Some(tag), _) => {
+                    let target = format!("refs/tags/{}^{{commit}}", tag);
                     git_safe()
                         .args(["rev-parse", "--verify", &target])
                         .output()
@@ -503,7 +505,21 @@ pub fn fetch_git_dependency(
                                 == head
                         })
                 }
-                None => true,
+                (None, Some(branch)) => {
+                    let target = format!("refs/heads/{}^{{commit}}", branch);
+                    git_safe()
+                        .args(["rev-parse", "--verify", &target])
+                        .output()
+                        .ok()
+                        .filter(|o| o.status.success())
+                        .is_some_and(|o| {
+                            String::from_utf8_lossy(&o.stdout)
+                                .trim()
+                                .to_ascii_lowercase()
+                                == head
+                        })
+                }
+                (None, None) => true,
             },
             _ => false,
         };
@@ -585,6 +601,13 @@ pub fn fetch_git_dependency(
                 String::from_utf8_lossy(&co.stderr).trim()
             ));
         }
+    }
+    if !verify_checkout(&stage_dir) {
+        let _ = std::fs::remove_dir_all(&stage_dir);
+        return Err(format!(
+            "Staged git checkout verification failed for '{}'",
+            name
+        ));
     }
     if let Err(e) = rename_git_stage(&stage_dir, &checkout_dir) {
         let _ = std::fs::remove_dir_all(&stage_dir);
@@ -1722,6 +1745,60 @@ mod tests {
             err.contains("Failed to finalize git checkout"),
             "got: {err}"
         );
+
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn test_v01010_git_tag_rejects_branch_spoofing_and_verifies_stage() {
+        let base =
+            std::env::temp_dir().join(format!("izel_pm_v01010_tag_spoof_{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&base);
+        let repo = base.join("repo");
+        let cache = base.join("cache");
+        std::fs::create_dir_all(&repo).unwrap();
+        std::fs::create_dir_all(&cache).unwrap();
+
+        let run_git = |args: &[&str]| {
+            let st = std::process::Command::new("git")
+                .args(args)
+                .current_dir(&repo)
+                .env("GIT_AUTHOR_NAME", "t")
+                .env("GIT_AUTHOR_EMAIL", "t@t")
+                .env("GIT_COMMITTER_NAME", "t")
+                .env("GIT_COMMITTER_EMAIL", "t@t")
+                .status()
+                .unwrap();
+            assert!(st.success(), "git {:?} failed", args);
+        };
+        run_git(&["init", "-b", "main"]);
+        std::fs::write(repo.join("Izel.toml"), "[package]\nname = \"spoof\"\n").unwrap();
+        run_git(&["add", "."]);
+        run_git(&["commit", "-m", "init"]);
+        run_git(&["branch", "v1.0.0"]);
+
+        // Requesting tag = "v1.0.0" when only a branch "v1.0.0" exists must fail staged verification
+        let spoof_spec = crate::manifest::GitDepSpec {
+            url: format!("file://{}", repo.display()),
+            tag: Some("v1.0.0".to_string()),
+            branch: None,
+            rev: None,
+        };
+        let err = super::fetch_git_dependency("spoof", &spoof_spec, &cache, false).unwrap_err();
+        assert!(
+            err.contains("Staged git checkout verification failed"),
+            "got: {err}"
+        );
+
+        // Requesting branch = "main" succeeds and hits refs/heads/main^{commit}
+        let branch_spec = crate::manifest::GitDepSpec {
+            url: format!("file://{}", repo.display()),
+            tag: None,
+            branch: Some("main".to_string()),
+            rev: None,
+        };
+        let ok_dir = super::fetch_git_dependency("okbranch", &branch_spec, &cache, false).unwrap();
+        assert!(ok_dir.join("Izel.toml").exists());
 
         let _ = std::fs::remove_dir_all(&base);
     }

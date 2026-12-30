@@ -512,9 +512,10 @@ fn main() -> Result<()> {
         let manager = izel_lint::default_lint_manager();
         let diags = manager.run(&ast);
         let json_mode = session.options.error_format.as_deref() == Some("json");
+        let file_str = input_path.to_string_lossy();
         let rendered = diags
             .iter()
-            .map(|d| format_lint_diagnostic(d, json_mode))
+            .map(|d| format_lint_diagnostic_with_file(d, json_mode, Some(file_str.as_ref())))
             .collect::<Vec<_>>()
             .join("\n");
         emit_output(
@@ -664,9 +665,13 @@ fn main() -> Result<()> {
         let json_mode = session.options.error_format.as_deref() == Some("json");
         let loaded_sources = read_loaded_sources(&resolver.loaded_sources_by_id);
         let source_map = build_diagnostic_source_map(input_path, &source, &loaded_sources);
+        let file_str = input_path.to_string_lossy();
         for diag in &typeck.diagnostics {
             if json_mode {
-                eprintln!("{}", format_lint_diagnostic(diag, true));
+                eprintln!(
+                    "{}",
+                    format_lint_diagnostic_with_file(diag, true, Some(file_str.as_ref()))
+                );
             } else {
                 let code = izel_diagnostics::resolved_code(diag);
                 let tagged = diag.clone().with_code(code);
@@ -786,10 +791,12 @@ fn main() -> Result<()> {
                             let code = izel_diagnostics::infer_error_code(&err);
                             let msg = format!("Borrow Check Error in '{}': {}", f.name, err);
                             if json_mode {
+                                let file_str = input_path.to_string_lossy();
                                 eprintln!(
-                                    "{{\"severity\":\"error\",\"code\":\"{}\",\"message\":\"{}\",\"span\":{{\"start\":{},\"end\":{}}}}}",
+                                    "{{\"severity\":\"error\",\"code\":\"{}\",\"message\":\"{}\",\"file\":\"{}\",\"span\":{{\"start\":{},\"end\":{}}}}}",
                                     code,
                                     json_escape(&msg),
+                                    json_escape(file_str.as_ref()),
                                     f.name_span.lo.0,
                                     f.name_span.hi.0
                                 );
@@ -1238,7 +1245,16 @@ fn severity_label(severity: izel_diagnostics::Severity) -> &'static str {
     }
 }
 
+#[cfg(test)]
 fn format_lint_diagnostic(d: &izel_diagnostics::Diagnostic, json_mode: bool) -> String {
+    format_lint_diagnostic_with_file(d, json_mode, None)
+}
+
+fn format_lint_diagnostic_with_file(
+    d: &izel_diagnostics::Diagnostic,
+    json_mode: bool,
+    file: Option<&str>,
+) -> String {
     let sev = severity_label(d.severity);
     if json_mode {
         let code = izel_diagnostics::resolved_code(d);
@@ -1246,11 +1262,16 @@ fn format_lint_diagnostic(d: &izel_diagnostics::Diagnostic, json_mode: bool) -> 
             Some(l) => format!("{{\"start\":{},\"end\":{}}}", l.range.start, l.range.end),
             None => "null".to_string(),
         };
+        let file_json = match file {
+            Some(path) => format!(",\"file\":\"{}\"", json_escape(path)),
+            None => String::new(),
+        };
         format!(
-            "{{\"severity\":\"{}\",\"code\":\"{}\",\"message\":\"{}\",\"span\":{}}}",
+            "{{\"severity\":\"{}\",\"code\":\"{}\",\"message\":\"{}\"{},\"span\":{}}}",
             sev,
             json_escape(code),
             json_escape(&d.message),
+            file_json,
             span_json
         )
     } else {
@@ -1865,5 +1886,16 @@ mod v0870_temp_obj_tests {
         );
 
         let _ = std::fs::remove_dir_all(&tmp);
+    }
+
+    #[test]
+    fn test_v01010_format_lint_diagnostic_with_file_includes_file_field() {
+        let diag = izel_diagnostics::Diagnostic::error()
+            .with_code("E0001")
+            .with_message("type mismatch");
+        let json = super::format_lint_diagnostic_with_file(&diag, true, Some("src/main.iz"));
+        assert!(json.contains("\"file\":\"src/main.iz\""), "got: {json}");
+        let text = super::format_lint_diagnostic_with_file(&diag, false, Some("src/main.iz"));
+        assert_eq!(text, "error[E0001]: type mismatch");
     }
 }

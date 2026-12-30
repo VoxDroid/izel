@@ -480,6 +480,12 @@ impl IncrementalCache {
         if emit_kind.is_empty() || emit_kind.chars().any(|c| c.is_control()) {
             return Err("invalid incremental cache emit_kind".to_string());
         }
+        if fs::symlink_metadata(&self.root).is_ok_and(|m| m.file_type().is_symlink()) {
+            return Err(format!(
+                "refusing to write incremental cache into symlinked directory {}",
+                self.root.display()
+            ));
+        }
         fs::create_dir_all(&self.root).map_err(|e| {
             format!(
                 "failed to create incremental cache directory {}: {}",
@@ -1351,5 +1357,20 @@ sha256={}
         cache.restore_artifact_on_meta_err(&art, Some(&missing_bak));
         assert!(!art.exists());
         let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn test_v01010_store_rejects_symlinked_cache_root() {
+        let base = std::env::temp_dir().join("izel_cache_v01010_symlink_root");
+        let _ = fs::remove_dir_all(&base);
+        let real = base.join("real");
+        let link = base.join("link");
+        fs::create_dir_all(&real).unwrap();
+        std::os::unix::fs::symlink(&real, &link).unwrap();
+        let cache = IncrementalCache::new(link);
+        let err = cache.store(&"a".repeat(64), "ll", b"; ir").unwrap_err();
+        assert!(err.contains("symlinked directory"), "got: {err}");
+        let _ = fs::remove_dir_all(&base);
     }
 }

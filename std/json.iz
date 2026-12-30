@@ -403,10 +403,16 @@ forge json_key_matches(s: str, key_start: int, key_end: int, key: str) -> bool {
 }
 
 // Returns the byte offset of the value for a top-level object key, or -1.
+// Validates `s` first; callers that have already validated `s` may use `json_find_key_value_unchecked`.
 forge json_find_key_value(s: str, key: str) -> int {
     given !json_is_valid(s) {
         give -1
     }
+    give json_find_key_value_unchecked(s, key)
+}
+
+// Fast-path top-level object key lookup assuming `s` was already validated with `json_is_valid`.
+forge json_find_key_value_unchecked(s: str, key: str) -> int {
     let n = json_str_len(s)
     let start = json_skip_ws(s, 0)
     given start >= n || json_byte_at(s, start) != 123 {

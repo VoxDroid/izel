@@ -26,8 +26,11 @@ weave_decl   ::= "weave" IDENT generic_params? "{" item* "}" ;
 impl_decl    ::= "impl" generic_params? ( type "for" )? type "{" item* "}" ;
 ward_decl    ::= "ward" IDENT "{" item* "}" ;
 draw_decl    ::= "draw" path ( "::" "*" )? ";"? ;
+dual_decl    ::= "dual" IDENT "{" item* "}" ;
 echo_decl    ::= "echo" IDENT ( ":" type )? "=" expr ";"? ;
 alias_decl   ::= "alias" IDENT generic_params? "=" type ";"? ;
+macro_decl   ::= "macro" IDENT "(" param_list? ")" block ;
+bridge_decl  ::= "bridge" STRING? "{" forge_decl* "}" ;
 
 block        ::= "{" stmt* expr? "}" ;
 stmt         ::= let_stmt | assign_stmt | give_stmt | expr_stmt ;

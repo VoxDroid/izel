@@ -923,18 +923,27 @@ impl Parser {
 
     pub(crate) fn has_closing_angles_from(&self, mut scan: usize, needed_gt: usize) -> bool {
         let mut paren_depth = 0usize;
+        let mut bracket_depth = 0usize;
         let mut angle_depth = 0usize;
         let mut found_gt = 0usize;
         while let Some(tok) = self.tokens.get(scan) {
+            let at_top = paren_depth == 0 && bracket_depth == 0;
             match tok.kind {
-                TokenKind::OpenParen | TokenKind::OpenBracket => paren_depth += 1,
-                TokenKind::CloseParen | TokenKind::CloseBracket => {
+                TokenKind::OpenParen => paren_depth += 1,
+                TokenKind::CloseParen => {
                     if paren_depth == 0 {
                         break;
                     }
                     paren_depth -= 1;
                 }
-                TokenKind::Lt if paren_depth == 0 => {
+                TokenKind::OpenBracket => bracket_depth += 1,
+                TokenKind::CloseBracket => {
+                    if bracket_depth == 0 {
+                        break;
+                    }
+                    bracket_depth -= 1;
+                }
+                TokenKind::Lt if at_top => {
                     let is_shl = self
                         .tokens
                         .get(scan + 1)
@@ -945,7 +954,12 @@ impl Parser {
                     }
                     angle_depth += 1;
                 }
-                TokenKind::Gt if paren_depth == 0 => {
+                TokenKind::Gt if at_top => {
+                    let remaining_gt = needed_gt.saturating_sub(found_gt);
+                    if self.is_shr_at(scan, angle_depth + remaining_gt) {
+                        scan += 2;
+                        continue;
+                    }
                     if angle_depth > 0 {
                         angle_depth -= 1;
                     } else {
@@ -955,10 +969,11 @@ impl Parser {
                         }
                     }
                 }
-                TokenKind::Semicolon | TokenKind::OpenBrace | TokenKind::CloseBrace
-                    if paren_depth == 0 =>
-                {
-                    break;
+                #[allow(clippy::collapsible_match)]
+                TokenKind::Semicolon | TokenKind::OpenBrace | TokenKind::CloseBrace => {
+                    if at_top {
+                        break;
+                    }
                 }
                 _ => {}
             }
@@ -967,8 +982,8 @@ impl Parser {
         false
     }
 
-    pub(crate) fn is_shr_in_generic_args(&self, idx: usize) -> bool {
-        self.generic_arg_depth > 0
+    pub(crate) fn is_shr_at(&self, idx: usize, needed_gt: usize) -> bool {
+        needed_gt > 0
             && self.tokens.get(idx).is_some_and(|cur| {
                 cur.kind == TokenKind::Gt
                     && self
@@ -1008,8 +1023,12 @@ impl Parser {
                                     | TokenKind::Nil
                             )
                         })
-                    && self.has_closing_angles_from(idx + 2, self.generic_arg_depth)
+                    && self.has_closing_angles_from(idx + 2, needed_gt)
             })
+    }
+
+    pub(crate) fn is_shr_in_generic_args(&self, idx: usize) -> bool {
+        self.is_shr_at(idx, self.generic_arg_depth)
     }
 
     fn parse_generic_params(&mut self) -> SyntaxNode {
@@ -1142,7 +1161,7 @@ impl Parser {
                                 angle_depth += 1;
                             }
                             TokenKind::Gt if at_top => {
-                                if angle_depth > 0 && self.is_shr_in_generic_args(scan) {
+                                if angle_depth > 0 && self.is_shr_at(scan, angle_depth + 1) {
                                     scan += 2;
                                     continue;
                                 }
@@ -3431,6 +3450,23 @@ mod v0292_coverage_tests {
             "forge f() { let x: Foo<a < b;> = 0; }",
             "forge f() { let x: Foo<a < (b;)> = 0; }",
             "forge f() { let x: Foo<a < b;> = 0; let y = Foo<a < b;>(); }",
+        ] {
+            let _ = parse_str(code);
+        }
+    }
+
+    #[test]
+    fn test_v01010_has_closing_angles_split_depths_and_chained_shr() {
+        for code in [
+            "forge f() { let x: Foo<a >> b >> 1> = 0; }",
+            "forge f() { let x: Foo<Bar<a >> 1>, b >> 2> = 0; }",
+            "forge f() { let x: Foo<a >> b[0]> = 0; }",
+            "forge f() { let x: Foo<a >> (b)> = 0; }",
+            "forge f() { let x: Foo<a >> b]> = 0; }",
+            "forge f() { let x: Foo<a >> b)> = 0; }",
+            "forge f() { let x: Foo<a >> (b;)> = 0; }",
+            "forge f() { let x: Foo<a >> b;> = 0; }",
+            "forge f() { let x = a < Bar<c >> 1>(); }",
         ] {
             let _ = parse_str(code);
         }
