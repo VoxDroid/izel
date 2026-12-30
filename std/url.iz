@@ -1,4 +1,6 @@
 // Pure-Izel RFC 3986 URL & percent-encoding validator and structural inspector.
+// Note: Validation is ASCII-only per RFC 3986 byte classes; IDNA/Punycode
+// internationalized domain labels and WHATWG URL normalization are not performed.
 
 @intrinsic("str_len")
 forge url_str_len(s: str) -> int

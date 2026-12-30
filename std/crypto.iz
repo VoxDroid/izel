@@ -4,10 +4,10 @@
 // constant-time comparison, hex digest validation, and ISO/IEC 7812 Luhn check.
 
 @intrinsic("str_len")
-forge crypto_str_len(s: str) -> int;
+forge crypto_str_len(s: str) -> int
 
 @intrinsic("str_byte_at")
-forge crypto_byte_at(s: str, idx: int) -> int;
+forge crypto_byte_at(s: str, idx: int) -> int
 
 // Internal helper: fixed-iteration widening of a non-negative int (0..=2147483647) to i64.
 forge crypto_u32_to_i64(v: int) -> i64 {

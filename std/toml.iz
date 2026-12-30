@@ -2,10 +2,10 @@
 // Zero-allocation pure-Izel TOML v1.0.0 subset validator and key/section inspector.
 
 @intrinsic("str_len")
-forge toml_str_len(s: str) -> int;
+forge toml_str_len(s: str) -> int
 
 @intrinsic("str_byte_at")
-forge toml_byte_at(s: str, idx: int) -> int;
+forge toml_byte_at(s: str, idx: int) -> int
 
 forge toml_is_ws(c: int) -> bool {
     give c == 32 || c == 9;

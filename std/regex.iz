@@ -5,10 +5,10 @@
 // quantifiers '*' '+' '?', grouping '(...)', and alternation '|'.
 
 @intrinsic("str_len")
-forge re_str_len(s: str) -> int;
+forge re_str_len(s: str) -> int
 
 @intrinsic("str_byte_at")
-forge re_byte_at(s: str, idx: int) -> int;
+forge re_byte_at(s: str, idx: int) -> int
 
 forge re_is_digit(c: int) -> bool {
     give c >= 48 && c <= 57;

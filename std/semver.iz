@@ -2,10 +2,10 @@
 // Zero-allocation Semantic Versioning 2.0.0 validation, parsing, and precedence comparison.
 
 @intrinsic("str_len")
-forge semver_str_len(s: str) -> int;
+forge semver_str_len(s: str) -> int
 
 @intrinsic("str_byte_at")
-forge semver_byte_at(s: str, idx: int) -> int;
+forge semver_byte_at(s: str, idx: int) -> int
 
 forge semver_is_digit(c: int) -> bool {
     give c >= 48 && c <= 57;

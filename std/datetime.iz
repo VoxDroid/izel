@@ -2,10 +2,10 @@
 // Pure-Izel ISO-8601 / RFC 3339 date-time validation, calendar math, and Unix timestamp conversion.
 
 @intrinsic("str_len")
-forge dt_str_len(s: str) -> int;
+forge dt_str_len(s: str) -> int
 
 @intrinsic("str_byte_at")
-forge dt_byte_at(s: str, idx: int) -> int;
+forge dt_byte_at(s: str, idx: int) -> int
 
 forge dt_is_digit(c: int) -> bool {
     give c >= 48 && c <= 57;

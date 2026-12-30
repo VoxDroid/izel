@@ -2,19 +2,19 @@
 // Process command-line argument inspection and flag parsing over C-ABI runtime intrinsics.
 
 @intrinsic("args_count")
-forge args_raw_count() -> int;
+forge args_raw_count() -> int
 
 @intrinsic("args_get")
-forge args_raw_get(idx: int) -> str;
+forge args_raw_get(idx: int) -> str
 
 @intrinsic("mem_free")
-forge args_raw_free(p: str) -> void;
+forge args_raw_free(p: str) -> void
 
 @intrinsic("str_len")
-forge args_str_len(s: str) -> int;
+forge args_str_len(s: str) -> int
 
 @intrinsic("str_byte_at")
-forge args_byte_at(s: str, idx: int) -> int;
+forge args_byte_at(s: str, idx: int) -> int
 
 // Internal helper: exact byte equality between two strings.
 forge args_str_eq(a: str, b: str) -> bool {

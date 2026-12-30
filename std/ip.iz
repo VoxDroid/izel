@@ -2,10 +2,10 @@
 // Pure-Izel IPv4 / IPv6 address and CIDR subnet validation, packing, and classification.
 
 @intrinsic("str_len")
-forge ip_str_len(s: str) -> int;
+forge ip_str_len(s: str) -> int
 
 @intrinsic("str_byte_at")
-forge ip_byte_at(s: str, idx: int) -> int;
+forge ip_byte_at(s: str, idx: int) -> int
 
 forge ip_is_digit(c: int) -> bool {
     give c >= 48 && c <= 57;
