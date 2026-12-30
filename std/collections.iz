@@ -435,10 +435,10 @@ forge strmap_alloc(cap: int, key_pool_cap: int) -> ptr {
         c = 4
     }
     let ~kcap = key_pool_cap
-    given kcap < c * 16 {
-        kcap = c * 16
+    given kcap < 1 {
+        kcap = 1
     }
-    given c > 67108863 || kcap > 268435455 {
+    given c > 67108863 || kcap > 268435455 || 4 + c * 5 + kcap > 536870911 {
         give nil
     }
     let total_slots = 4 + c * 5 + kcap
@@ -454,10 +454,14 @@ forge strmap_alloc(cap: int, key_pool_cap: int) -> ptr {
 }
 
 forge strmap_new(cap: int) -> ptr {
-    given cap > 16777215 {
+    let ~c = cap
+    given c < 4 {
+        c = 4
+    }
+    given c > 16777215 {
         give nil
     }
-    give strmap_alloc(cap, cap * 16)
+    give strmap_alloc(c, c * 16)
 }
 
 forge strmap_len(m: ptr) -> int {

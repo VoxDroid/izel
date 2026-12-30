@@ -31,13 +31,17 @@ draw_decl    ::= "draw" path ( "::" "*" )? ";"? ;
 dual_decl    ::= "dual" IDENT "{" item* "}" ;
 echo_decl    ::= "echo" IDENT ( ":" type )? "=" expr ";"? ;
 alias_decl   ::= "alias" IDENT generic_params? "=" type ";"? ;
-static_decl  ::= "static" IDENT ":" type ( "=" expr )? ";"? ;
+static_decl  ::= "static" "~"? IDENT ":" type ( "=" expr )? ";"? ;
 extern_decl  ::= "extern" STRING? "{" forge_decl* "}" ;
 macro_decl   ::= "macro" IDENT "(" param_list? ")" block ;
 bridge_decl  ::= "bridge" STRING? "{" forge_decl* "}" ;
 seek_expr    ::= "seek" block ( "catch" IDENT? block )? ;
+bind_expr    ::= "bind" "(" param_list? ")" ( "->" type )? block ;
+raw_expr     ::= "raw" block ;
+tide_expr    ::= "tide" expr ;
 
 block        ::= "{" stmt* expr? "}" ;
+path         ::= IDENT ( ( "/" | "::" ) IDENT )* ; (* "/" for draw module paths, "::" for type/item paths *)
 stmt         ::= let_stmt | assign_stmt | give_stmt | expr_stmt ;
 let_stmt     ::= "let" "sole"? pattern ( ":" type )? ( "=" expr )? ";"? ;
 give_stmt    ::= "give" expr? ";"? ;

@@ -805,3 +805,30 @@ fn test_v0930_rlib_doc_renders_echo_macro_and_wildcard_draw() {
     assert!(docs.contains("## Macro `dbg_all`(prefix, items...)"));
     assert!(docs.contains("## Import `std/math/*`"));
 }
+
+#[test]
+fn test_v01030_doc_static_init_and_deref_ref() {
+    let mut generator = DocGenerator::new();
+    let module = ast::Module {
+        items: vec![ast::Item::Static(ast::Static {
+            visibility: ast::Visibility::Open,
+            attributes: vec![],
+            is_mut: true,
+            name: "PTR".to_string(),
+            ty: ast::Type::Prim("int".to_string()),
+            value: Some(ast::Expr::Unary(
+                ast::UnaryOp::Deref,
+                Box::new(ast::Expr::Unary(
+                    ast::UnaryOp::Ref(true),
+                    Box::new(ast::Expr::Unary(
+                        ast::UnaryOp::Ref(false),
+                        Box::new(ast::Expr::Ident("x".to_string(), dummy_span())),
+                    )),
+                )),
+            )),
+            span: dummy_span(),
+        })],
+    };
+    let docs = generator.generate(&module);
+    assert!(docs.contains("## Static: ~PTR: int = *&~&x"), "got: {docs}");
+}

@@ -48,13 +48,20 @@ fn format_const_expr_prec(expr: &ast::Expr, parent_prec: u8, is_rhs: bool) -> St
         ast::Expr::Literal(ast::Literal::Nil) => "nil".to_string(),
         ast::Expr::Ident(name, _) => name.clone(),
         ast::Expr::Unary(
-            op @ (ast::UnaryOp::Neg | ast::UnaryOp::Not | ast::UnaryOp::BitNot),
+            op @ (ast::UnaryOp::Neg
+            | ast::UnaryOp::Not
+            | ast::UnaryOp::BitNot
+            | ast::UnaryOp::Deref
+            | ast::UnaryOp::Ref(_)),
             inner,
         ) => {
             let sym = match op {
                 ast::UnaryOp::Neg => "-",
                 ast::UnaryOp::Not => "not ",
-                _ => "~",
+                ast::UnaryOp::BitNot => "~",
+                ast::UnaryOp::Deref => "*",
+                ast::UnaryOp::Ref(true) => "&~",
+                ast::UnaryOp::Ref(false) => "&",
             };
             let formatted = format_const_expr_prec(inner, 13, false);
             if matches!(inner.as_ref(), ast::Expr::Unary(inner_op, _) if inner_op == op) {
@@ -456,11 +463,17 @@ impl DocGenerator {
             }
             ast::Item::Static(st) => {
                 let mut_prefix = if st.is_mut { "~" } else { "" };
+                let init = st
+                    .value
+                    .as_ref()
+                    .map(|v| format!(" = {}", format_const_expr(v)))
+                    .unwrap_or_default();
                 self.output.push_str(&format!(
-                    "{hashes} Static: {}{}: {}\n",
+                    "{hashes} Static: {}{}: {}{}\n",
                     mut_prefix,
                     st.name,
-                    format_type(&st.ty)
+                    format_type(&st.ty),
+                    init
                 ));
                 self.push_docs(&st.attributes);
                 self.output.push('\n');

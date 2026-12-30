@@ -2649,9 +2649,14 @@ impl Backend {
             ("and", CompletionItemKind::KEYWORD),
             ("or", CompletionItemKind::KEYWORD),
             ("not", CompletionItemKind::KEYWORD),
-            ("true", CompletionItemKind::KEYWORD),
-            ("false", CompletionItemKind::KEYWORD),
-            ("nil", CompletionItemKind::KEYWORD),
+            ("comptime", CompletionItemKind::KEYWORD),
+            ("for", CompletionItemKind::KEYWORD),
+            ("bind", CompletionItemKind::KEYWORD),
+            ("self", CompletionItemKind::KEYWORD),
+            ("Self", CompletionItemKind::KEYWORD),
+            ("true", CompletionItemKind::CONSTANT),
+            ("false", CompletionItemKind::CONSTANT),
+            ("nil", CompletionItemKind::CONSTANT),
             ("std", CompletionItemKind::MODULE),
         ];
 

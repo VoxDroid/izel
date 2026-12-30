@@ -4,6 +4,17 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
+## [0.103.0] - 2026-12-30
+
+### Fixed
+- **Standard Library (`std/collections.iz`)**: Guard combined `4 + c * 5 + kcap > 536870911` in `strmap_alloc` to prevent signed `i32` `total_slots * 4` overflow; move the `kcap >= c * 16` default floor into `strmap_new` so `strmap_put_grow` scales cleanly above `cap = 16,777,215`.
+- **Installer (`install.sh`)**: Gate `.old` binary rollback restoration on `SWAPPED_BINS` (matching `install.ps1`) so a partial backup failure cannot overwrite an intact binary.
+- **MIR Lowering (`crates/izel_mir/src/lower.rs`)**: Normalize `rv` alongside `lv` in `eval_hir_const_int` and return `None` for narrow signed `MIN / -1` and `MIN % -1` to match `i128` checked semantics.
+- **Codegen Tests (`crates/izel_codegen/src/lib.rs`)**: Assert emitted LLVM IR predicates (`fcmp une`, `icmp ne i64`, `icmp ne ptr`) for `Float`/`Int`/`Ptr -> Bool` casts.
+- **Package Manager (`crates/izel_pm/src/resolve.rs`)**: Scrub inherited `GIT_CONFIG_COUNT`, `GIT_CONFIG_PARAMETERS`, `GIT_DIR`, `GIT_WORK_TREE`, `GIT_COMMON_DIR`, `GIT_OBJECT_DIRECTORY`, and `GIT_INDEX_FILE` in `hardened_git_command()` with direct unit tests.
+- **Docs & LSP (`crates/izel_doc`, `crates/izel_lsp`)**: Format `UnaryOp::Deref`/`Ref` and `Item::Static` initializers in `izel_doc`; add `comptime`, `for`, `bind`, `self`, `Self` and classify `true`/`false`/`nil` as `CONSTANT` in LSP completions.
+- **Grammar & Spec (`tools/grammar/tree-sitter-izel/grammar.js`, `docs/spec/appendix-a-grammar.md`)**: Make `static_decl` initializer optional, add `bind_expr`, renumber `binary_expr` precedence contiguously, add `~?` to spec `static_decl`, and document `path` separators.
+
 ## [0.102.0] - 2026-12-30
 
 ### Fixed & Improved (Tracks 1–10)

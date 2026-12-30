@@ -1519,13 +1519,19 @@ impl MirLowerer {
             HirExpr::Binary(op, l, r, ty) => {
                 let (bits, is_unsigned) = Self::int_width_and_signedness(ty);
                 let lv = Self::normalize_const_int(Self::eval_hir_const_int(l)?, bits, is_unsigned);
-                let rv = Self::eval_hir_const_int(r)?;
+                let rv = Self::normalize_const_int(Self::eval_hir_const_int(r)?, bits, is_unsigned);
+                let signed_min_div_neg1 =
+                    !is_unsigned && bits < 128 && lv == -(1i128 << (bits - 1)) && rv == -1;
                 let raw = match op {
                     izel_parser::ast::BinaryOp::Add => lv.wrapping_add(rv),
                     izel_parser::ast::BinaryOp::Sub => lv.wrapping_sub(rv),
                     izel_parser::ast::BinaryOp::Mul => lv.wrapping_mul(rv),
-                    izel_parser::ast::BinaryOp::Div => lv.checked_div(rv)?,
-                    izel_parser::ast::BinaryOp::Rem => lv.checked_rem(rv)?,
+                    izel_parser::ast::BinaryOp::Div if !signed_min_div_neg1 => {
+                        lv.checked_div(rv)?
+                    }
+                    izel_parser::ast::BinaryOp::Rem if !signed_min_div_neg1 => {
+                        lv.checked_rem(rv)?
+                    }
                     izel_parser::ast::BinaryOp::BitAnd => lv & rv,
                     izel_parser::ast::BinaryOp::BitOr => lv | rv,
                     izel_parser::ast::BinaryOp::BitXor => lv ^ rv,
@@ -4282,5 +4288,30 @@ mod tests {
             Type::Prim(PrimType::I64),
         ))
         .is_none());
+        // Narrow signed MIN / -1 and MIN % -1 must match i128 checked_div/rem (return None).
+        assert!(MirLowerer::eval_hir_const_int(&HirExpr::Binary(
+            izel_parser::ast::BinaryOp::Div,
+            int_lit(-128),
+            int_lit(-1),
+            Type::Prim(PrimType::I8),
+        ))
+        .is_none());
+        assert!(MirLowerer::eval_hir_const_int(&HirExpr::Binary(
+            izel_parser::ast::BinaryOp::Rem,
+            int_lit(-128),
+            int_lit(-1),
+            Type::Prim(PrimType::I8),
+        ))
+        .is_none());
+        // Unnormalized rhs on narrow unsigned type masks cleanly before arithmetic.
+        assert_eq!(
+            MirLowerer::eval_hir_const_int(&HirExpr::Binary(
+                izel_parser::ast::BinaryOp::Div,
+                int_lit(20),
+                int_lit(258),
+                Type::Prim(PrimType::U8),
+            )),
+            Some(10)
+        );
     }
 }
