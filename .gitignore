@@ -11,6 +11,7 @@ Izel.lock
 **/*.rs.bk
 .DS_Store
 *.txt
+!tools/grammar/tree-sitter-izel/test/corpus/*.txt
 *.venv
 __pycache__/
 *.pyc

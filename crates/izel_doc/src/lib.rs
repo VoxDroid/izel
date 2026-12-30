@@ -493,7 +493,9 @@ impl DocGenerator {
                 self.heading_level -= 1;
             }
             ast::Item::Echo(e) => {
-                self.output.push_str(&format!("{hashes} Echo Block\n"));
+                let stmt_count = e.body.stmts.len() + usize::from(e.body.expr.is_some());
+                self.output
+                    .push_str(&format!("{hashes} Echo Block ({stmt_count} items)\n"));
                 self.push_docs(&e.attributes);
                 self.output.push('\n');
             }

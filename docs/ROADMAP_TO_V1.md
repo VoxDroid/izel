@@ -1,10 +1,10 @@
-# Izel Roadmap to `v0.103.0` & `v1.0.0`
+# Izel Roadmap to `v0.104.0` & `v1.0.0`
 
-**Current Milestone:** `v0.103.0` (Mega Audit Wave 10: Explicit LLVM Casts, Shared Generic-Shift Lookahead, Bitwise Const-Eval, LSP Completion Filtering & Tree-Sitter Fix)
+**Current Milestone:** `v0.104.0` (Mega Audit Wave 10: Explicit LLVM Casts, Shared Generic-Shift Lookahead, Bitwise Const-Eval, LSP Completion Filtering & Tree-Sitter Fix)
 **Last Updated:** 2026-12-30
 **Repository:** [VoxDroid/izel](https://github.com/VoxDroid/izel)
 
-This document monitors and tracks Izel's progression from the `v0.21.0` baseline through `v0.103.0` and into `v1.0.0-rc1`, recording live verification metrics, shipped capabilities, and remaining acceptance criteria for each milestone.
+This document monitors and tracks Izel's progression from the `v0.21.0` baseline through `v0.104.0` and into `v1.0.0-rc1`, recording live verification metrics, shipped capabilities, and remaining acceptance criteria for each milestone.
 
 ---
 
@@ -91,7 +91,7 @@ This document monitors and tracks Izel's progression from the `v0.21.0` baseline
 | **`v0.97.0`** | Mega Audit Wave 7: Soundness, Heap Slice Codegen, Optimizer Spans, Lockfile & WASM Hardening | **Shipped** | 20 concrete fixes across Tracks 1–10 · 100.00% F/B/L/R (2303/8532/36744/37972) · 38/38 WASM tests · `tools/playground/pkg/` rebuilt to `0.97.0` · PR #210 |
 | **`v0.98.0`** | Mega Audit Wave 8: Nested Generics, Copy-Checked ArrayRepeat, OOM-Safe Heap Slices, Atomic Staging & HTTP Probe Hardening | **Shipped** | 16 concrete fixes across Tracks 1–10 · 100.00% F/B/L/R nightly coverage · 39/39 WASM tests · `tools/playground/pkg/` rebuilt to `0.98.0` |
 | **`v0.99.0`** | Mega Audit Wave 9: Nested Generics, ArrayRepeat Soundness, Cast Signedness, Atomic Hardening & Grammar Sync | **Shipped** | 20 concrete fixes across Tracks 1–10 · 100.00% F/B/L/R nightly coverage · 40/40 WASM tests · `tools/playground/pkg/` rebuilt to `0.99.0` |
-| **`v0.103.0`** | Mega Audit Wave 10: Explicit LLVM Casts, Shared Generic-Shift Lookahead, Bitwise Const-Eval, LSP Completion Filtering & Tree-Sitter Fix | **In Release** | Concrete P0/P1 fixes across Tracks 1–10 · 100.00% F/B/L/R nightly coverage · 40/40 WASM tests · `tools/playground/pkg/` rebuilt to `0.103.0` |
+| **`v0.104.0`** | Mega Audit Wave 10: Explicit LLVM Casts, Shared Generic-Shift Lookahead, Bitwise Const-Eval, LSP Completion Filtering & Tree-Sitter Fix | **In Release** | Concrete P0/P1 fixes across Tracks 1–10 · 100.00% F/B/L/R nightly coverage · 40/40 WASM tests · `tools/playground/pkg/` rebuilt to `0.104.0` |
 
 ---
 
@@ -148,7 +148,7 @@ This document monitors and tracks Izel's progression from the `v0.21.0` baseline
 - [x] **Normative Specification Conformance Suite**: 1:1 executable test mapping (`crates/izel_driver/tests/test_spec_conformance.rs`, `14` tests covering Chapters 01–09 and Appendices A–C, including negative diagnostic tests) tracked in `docs/SPEC_CONFORMANCE_MATRIX.md`.
 - [x] **Continuous Fuzzing & Differential Stress Gate**: Deterministic zero-panic seeded fuzz/mutation harness (`tests/tests/fuzz_stress_gate.rs`, `4` suites) and 3-way `-O0` vs `-O2` vs `-O3` exact-output differential suite (`crates/izel_driver/tests/test_differential_opt.rs`, `14/14` tests).
 - [x] **Cross-Platform Release Matrix**: Added `linux-aarch64` (`ubuntu-24.04-arm`) alongside `linux-x86_64`, `macos-aarch64`, and `windows-x86_64` in `.github/workflows/release.yml` with `--version` / `--abi-version` smoke tests and `29`-preset WASM playground parity.
-- [x] **Stability Guarantee & `v1.0.0-rc1` Cut**: Initial `v0.28.0` freeze baseline (`izel-2026-v1.0-freeze`), C-ABI runtime version (`1.0.0-rc1`), `izelc --abi-version` CLI contract (`test_abi_version.rs`), and `docs/STABILITY_AND_FREEZE.md` (supervening `v0.30.0–v0.103.0` audit fixes remain pre-1.0 pending final post-audit re-freeze).
+- [x] **Stability Guarantee & `v1.0.0-rc1` Cut**: Initial `v0.28.0` freeze baseline (`izel-2026-v1.0-freeze`), C-ABI runtime version (`1.0.0-rc1`), `izelc --abi-version` CLI contract (`test_abi_version.rs`), and `docs/STABILITY_AND_FREEZE.md` (supervening `v0.30.0–v0.104.0` audit fixes remain pre-1.0 pending final post-audit re-freeze).
 - [x] **10-Agent Deep Adversarial Audit (`10/10 PASS`)** — merged in PR #101, GPG-tagged `v0.28.0`, synced to `gh-pages` (PR #103), and backed up to Google Drive.
 
 ---
@@ -162,7 +162,7 @@ This document monitors and tracks Izel's progression from the `v0.21.0` baseline
 
 ---
 
-### `v0.30.0` – `v0.103.0` — Audit & Hardening Waves (`v0.30.0`–`v0.99.0` `Shipped`, `v0.103.0` `In Release`)
+### `v0.30.0` – `v0.104.0` — Audit & Hardening Waves (`v0.30.0`–`v0.99.0` `Shipped`, `v0.104.0` `In Release`)
 - [x] **Literal 100.00% Nightly F/B/L/R Coverage**: Sustained zero missed functions, branches, lines, and regions across all workspace crates alongside 5/5 CI jobs (`lint-and-test`, `coverage`, `publish-coverage-badge`, `branch-coverage`, `self-host-stage3`) and 6/6 cross-platform release builds.
 - [x] **Compiler & Runtime Hardening (`v0.30.0`–`v0.79.0`)**: Closed concrete soundness, codegen, borrowck, optimizer, resolver, incremental cache, package manager, stdlib, formatter, linter, doc generator, LSP, grammar, playground, bootstrap, and installer bugs across milestone releases (PRs #104–#182).
 - [x] **`v0.78.0` Release Remediation**: Failed-state memoization & fast-path budget fix in `izel_pm`, qualified builtin-shadowing & full `Impl` path fix in `izel_lint`, `PathExpr` parent weave lowering in `izel_ast_lower`, `Some(sym)` canonical `draw_target_paths` & leaf-alias isolation in resolver/typeck, `SwitchInt` width/duplicate guard & negative `ConstFold` in codegen/MIR, CRLF char/byte & unmatched `}` interpolated-string guards in `izel_lexer`, `http_send_response` status preservation, playground `spawn`/symlink/CSRF/taskkill hardening, and stricter `release.yml` artifact & roadmap control-byte checks.

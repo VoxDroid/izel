@@ -577,6 +577,7 @@ forge strmap_update_existing(m: ptr, key: str, val: int) -> bool {
 
 // Inserts into StrMap, automatically doubling bucket/key-pool capacity and compacting tombstones when needed.
 // Always assign the returned pointer (like vec_push_grow); returns `nil` (freeing `m`) on growth cap/OOM.
+// Security note: StrMap uses unseeded 32-bit FNV-1a hashing (not SipHash); avoid untrusted collision-prone keys.
 forge strmap_put_grow(m: ptr, key: str, val: int) -> ptr {
     given m == nil {
         give nil

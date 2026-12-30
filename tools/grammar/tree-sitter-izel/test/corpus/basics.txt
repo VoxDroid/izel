@@ -1,0 +1,22 @@
+==================
+Static and bind
+==================
+
+static ~COUNTER: int
+static LIMIT: int = 42
+
+forge demo(x: int) -> int {
+    let f = bind(y: int) -> int { give y + x }
+    give seek { f(1) } catch err { 0 }
+}
+
+---
+
+(source_file
+  (static_decl (identifier) (type_expr))
+  (static_decl (identifier) (type_expr) (number))
+  (forge_decl
+    (identifier)
+    (param (identifier) (type_expr))
+    (type_expr)
+    (block)))
