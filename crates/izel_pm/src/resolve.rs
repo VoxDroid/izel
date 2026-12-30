@@ -302,6 +302,8 @@ fn hardened_git_command() -> std::process::Command {
     let mut cmd = std::process::Command::new("git");
     cmd.env("GIT_TERMINAL_PROMPT", "0")
         .env("GIT_CONFIG_NOSYSTEM", "1")
+        .env("GIT_CONFIG_GLOBAL", "/dev/null")
+        .env("GIT_ATTR_NOSYSTEM", "1")
         .args([
             "-c",
             "core.hooksPath=/dev/null",
@@ -313,6 +315,10 @@ fn hardened_git_command() -> std::process::Command {
             "protocol.ext.allow=never",
             "-c",
             "submodule.recurse=false",
+            "-c",
+            "transfer.fsckObjects=true",
+            "-c",
+            "fetch.fsckObjects=true",
         ]);
     cmd
 }
@@ -361,7 +367,7 @@ pub fn validate_git_ref(kind: &str, value: &str) -> Result<(), String> {
         seg.is_empty() || seg.starts_with('.') || seg.ends_with('.') || seg.ends_with(".lock")
     });
     let bad_rev = kind == "rev"
-        && (!value.bytes().all(|b| b.is_ascii_hexdigit()) || !(4..=64).contains(&value.len()));
+        && (!value.bytes().all(|b| b.is_ascii_hexdigit()) || !(12..=64).contains(&value.len()));
     if value.is_empty()
         || !valid_chars
         || value.starts_with('-')
@@ -1120,7 +1126,7 @@ mod tests {
                 url: "https://example.invalid/repo.git".to_string(),
                 tag: None,
                 branch: None,
-                rev: Some("deadbeef".to_string()),
+                rev: Some("deadbeefcafe".to_string()),
             }),
         );
         assert!(
@@ -1202,7 +1208,8 @@ mod tests {
         assert!(super::validate_git_ref("rev", "0123456789abcdef").is_ok());
         assert!(super::validate_git_ref("rev", "abc").is_err());
         assert!(super::validate_git_ref("rev", &"a".repeat(65)).is_err());
-        assert!(super::validate_git_ref("rev", "dead").is_ok());
+        assert!(super::validate_git_ref("rev", "dead").is_err());
+        assert!(super::validate_git_ref("rev", "deadbeefcafe").is_ok());
         assert!(super::validate_git_ref("rev", &"a".repeat(64)).is_ok());
         assert!(super::validate_git_ref("tag", "").is_err());
         assert!(super::validate_git_ref("branch", "--upload-pack=sh").is_err());
@@ -1360,7 +1367,7 @@ mod tests {
                 url: "https://example.com/demo.git".to_string(),
                 tag: Some("v1.0.0".to_string()),
                 branch: None,
-                rev: Some("deadbeef".to_string()),
+                rev: Some("deadbeefcafe".to_string()),
             },
             &dir,
             true,
@@ -1373,7 +1380,7 @@ mod tests {
                 url: "https://example.com/demo.git".to_string(),
                 tag: None,
                 branch: Some("main".to_string()),
-                rev: Some("deadbeef".to_string()),
+                rev: Some("deadbeefcafe".to_string()),
             },
             &dir,
             true,
@@ -1668,7 +1675,7 @@ mod tests {
             .output()
             .unwrap();
         let full_rev = String::from_utf8_lossy(&head_out.stdout).trim().to_string();
-        let short_rev = full_rev[..8].to_string();
+        let short_rev = full_rev[..12].to_string();
         let url = format!("file://{}", repo_dir.display());
 
         // 1. Fresh clone with exact rev, then cached hit with exact rev and short prefix rev

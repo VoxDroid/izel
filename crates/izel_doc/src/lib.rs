@@ -53,7 +53,7 @@ fn format_const_expr_prec(expr: &ast::Expr, parent_prec: u8, is_rhs: bool) -> St
         ) => {
             let sym = match op {
                 ast::UnaryOp::Neg => "-",
-                ast::UnaryOp::Not => "!",
+                ast::UnaryOp::Not => "not ",
                 _ => "~",
             };
             let formatted = format_const_expr_prec(inner, 13, false);
@@ -811,7 +811,7 @@ forge main() {}";
                 Box::new(ast::Expr::Ident("x".to_string(), izel_span::Span::dummy())),
             )),
         );
-        assert_eq!(format_const_expr(&not_neg), "!-x");
+        assert_eq!(format_const_expr(&not_neg), "not -x");
     }
 
     #[test]

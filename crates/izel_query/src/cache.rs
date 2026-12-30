@@ -414,7 +414,18 @@ impl IncrementalCache {
         self.lookup_inner(fingerprint, Some(expected_emit_kind))
     }
 
+    fn validate_root(&self) -> Result<(), String> {
+        if fs::symlink_metadata(&self.root).is_ok_and(|m| m.file_type().is_symlink()) {
+            return Err(format!(
+                "refusing to access incremental cache at symlinked directory {}",
+                self.root.display()
+            ));
+        }
+        Ok(())
+    }
+
     fn lookup_inner(&self, fingerprint: &str, expected_emit_kind: Option<&str>) -> Option<Vec<u8>> {
+        self.validate_root().ok()?;
         Self::validate_key(fingerprint).ok()?;
         let _lock = self.acquire_entry_lock(fingerprint, true).ok()?;
         let artifact_path = self.artifact_path(fingerprint);
@@ -480,12 +491,7 @@ impl IncrementalCache {
         if emit_kind.is_empty() || emit_kind.chars().any(|c| c.is_control()) {
             return Err("invalid incremental cache emit_kind".to_string());
         }
-        if fs::symlink_metadata(&self.root).is_ok_and(|m| m.file_type().is_symlink()) {
-            return Err(format!(
-                "refusing to write incremental cache into symlinked directory {}",
-                self.root.display()
-            ));
-        }
+        self.validate_root()?;
         fs::create_dir_all(&self.root).map_err(|e| {
             format!(
                 "failed to create incremental cache directory {}: {}",
@@ -603,6 +609,9 @@ impl IncrementalCache {
 
     /// Count cached artifact entries currently stored on disk with matching metadata.
     pub fn entry_count(&self) -> usize {
+        if self.validate_root().is_err() {
+            return 0;
+        }
         let Ok(entries) = fs::read_dir(&self.root) else {
             return 0;
         };
@@ -624,6 +633,7 @@ impl IncrementalCache {
 
     /// Remove all cached artifacts.
     pub fn clear(&self) -> Result<(), String> {
+        self.validate_root()?;
         if self.root.exists() {
             fs::remove_dir_all(&self.root).map_err(|e| {
                 format!(
@@ -1371,6 +1381,9 @@ sha256={}
         let cache = IncrementalCache::new(link);
         let err = cache.store(&"a".repeat(64), "ll", b"; ir").unwrap_err();
         assert!(err.contains("symlinked directory"), "got: {err}");
+        assert!(cache.lookup(&"a".repeat(64)).is_none());
+        assert_eq!(cache.entry_count(), 0);
+        assert!(cache.clear().is_err());
         let _ = fs::remove_dir_all(&base);
     }
 }

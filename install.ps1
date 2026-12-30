@@ -1,7 +1,7 @@
 # Izel Programming Language one-line installer for Windows (x86_64)
 # Usage:
 #   irm https://raw.githubusercontent.com/VoxDroid/izel/main/install.ps1 | iex
-#   .\install.ps1 -Version v0.101.0
+#   .\install.ps1 -Version v0.102.0
 
 param(
     [string]$Version = "",
@@ -14,7 +14,7 @@ if ([string]::IsNullOrWhiteSpace($InstallDir)) {
     throw "InstallDir cannot be empty or whitespace."
 }
 if ($Version -and $Version -notmatch '^(latest|[vV]?[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z-]+(\.[0-9A-Za-z-]+)*)?)$') {
-    throw "Invalid -Version value: '$Version'. Expected e.g. v0.101.0 or latest."
+    throw "Invalid -Version value: '$Version'. Expected e.g. v0.102.0 or latest."
 }
 if ($Version -and $Version -ne "latest") {
     $Version = "v" + ($Version -replace '^[vV]', '')
@@ -120,6 +120,7 @@ try {
         }
     }
 
+    $InstalledBins = @()
     try {
         foreach ($Exe in @("izelc.exe", "izel.exe")) {
             $Src1 = Join-Path (Join-Path $StageDir "bin") $Exe
@@ -133,7 +134,6 @@ try {
                 throw "Expected binary '$Exe' not found in extracted archive ($StageDir)"
             }
         }
-        $InstalledBins = @()
         foreach ($Exe in @("izelc.exe", "izel.exe")) {
             $Dst = Join-Path $BinDir $Exe
             $DstOld = Join-Path $BinDir ($Exe + ".old")
@@ -156,10 +156,12 @@ try {
                 $DstOld = Join-Path $TargetBinDir ($Exe + ".old")
                 $DstNew = Join-Path $TargetBinDir ($Exe + ".new")
                 try {
-                    if (Test-Path $DstOld) {
-                        Move-Item $DstOld $Dst -Force
-                    } elseif ($SwappedBins -contains $Exe -and (Test-Path $Dst)) {
-                        Remove-Item $Dst -Force
+                    if ($SwappedBins -contains $Exe) {
+                        if (Test-Path $DstOld) {
+                            Move-Item $DstOld $Dst -Force
+                        } elseif (Test-Path $Dst) {
+                            Remove-Item $Dst -Force
+                        }
                     }
                 } catch {
                     Write-Warning "Rollback failed for ${Exe}: $_"

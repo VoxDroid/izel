@@ -1482,3 +1482,20 @@ fn v0960_driver_quiet_flag_empty_lint() {
     );
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn test_v01020_typeck_json_diagnostic_includes_label_file() {
+    let dir = std::env::temp_dir().join(format!("izel_v01020_diag_json_{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let src = dir.join("mismatch.iz");
+    std::fs::write(&src, "@requires(n > 0)\nforge pos(n: int) -> int { give n }\nforge main() -> int { give pos(0) }\n").unwrap();
+    let out = run_izelc(&["--error-format", "json", src.to_str().unwrap()]);
+    assert!(!out.status.success());
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(
+        stderr.contains("mismatch.iz"),
+        "expected file path in JSON stderr, got: {stderr}"
+    );
+    let _ = std::fs::remove_dir_all(&dir);
+}

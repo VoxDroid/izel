@@ -587,17 +587,24 @@ forge strmap_put_grow(m: ptr, key: str, val: int) -> ptr {
     let klen = coll_str_len(key)
     let ~cur = m
     given (len + 1) * 4 >= cap * 3 || used + klen > kcap {
-        given cap > 33554431 || kcap > 134217727 {
-            free(cur)
-            give nil
-        }
         let ~new_cap = cap
         given (len + 1) * 4 >= cap * 3 {
+            given cap > 33554431 {
+                free(cur)
+                give nil
+            }
             new_cap = cap * 2
         }
-        let ~new_kcap = kcap * 2
-        given new_kcap < used + klen + 64 {
-            new_kcap = used + klen + 64
+        let ~new_kcap = kcap
+        given used + klen > kcap {
+            given kcap > 134217727 {
+                free(cur)
+                give nil
+            }
+            new_kcap = kcap * 2
+            given new_kcap < used + klen + 64 {
+                new_kcap = used + klen + 64
+            }
         }
         let grown = strmap_alloc(new_cap, new_kcap)
         given grown == nil {
@@ -643,7 +650,10 @@ forge strmap_put_grow(m: ptr, key: str, val: int) -> ptr {
         free(cur)
         cur = grown
     }
-    let _ok = strmap_put(cur, key, val)
+    given !strmap_put(cur, key, val) {
+        free(cur)
+        give nil
+    }
     give cur
 }
 

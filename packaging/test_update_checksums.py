@@ -59,7 +59,7 @@ class UpdateChecksumsTests(unittest.TestCase):
         )
         out_upper = uc.populate_homebrew(upper_src, SAMPLE_SUMS)
         self.assertEqual(out_upper, out1)
-        partial_src = '  url "https://github.com/VoxDroid/izel/releases/download/v0.101.0/izel-macos-aarch64.tar.gz"\n'
+        partial_src = '  url "https://github.com/VoxDroid/izel/releases/download/v0.102.0/izel-macos-aarch64.tar.gz"\n'
         with self.assertRaises(ValueError):
             uc.populate_homebrew(partial_src, SAMPLE_SUMS)
         with self.assertRaises(ValueError):
@@ -158,14 +158,14 @@ class UpdateChecksumsTests(unittest.TestCase):
             "izel-windows-x86_64.zip": "d" * 64,
         }
         dup_hb = (
-            '  url "https://github.com/VoxDroid/izel/releases/download/v0.101.0/izel-macos-aarch64.tar.gz"\n'
-            '  url "https://github.com/VoxDroid/izel/releases/download/v0.101.0/izel-macos-aarch64.tar.gz"\n'
+            '  url "https://github.com/VoxDroid/izel/releases/download/v0.102.0/izel-macos-aarch64.tar.gz"\n'
+            '  url "https://github.com/VoxDroid/izel/releases/download/v0.102.0/izel-macos-aarch64.tar.gz"\n'
         )
         with self.assertRaises(ValueError):
             uc.populate_homebrew(dup_hb, sums)
         dup_wg = (
-            "    InstallerUrl: https://github.com/VoxDroid/izel/releases/download/v0.101.0/izel-windows-x86_64.zip\n"
-            "    InstallerUrl: https://github.com/VoxDroid/izel/releases/download/v0.101.0/izel-windows-x86_64.zip\n"
+            "    InstallerUrl: https://github.com/VoxDroid/izel/releases/download/v0.102.0/izel-windows-x86_64.zip\n"
+            "    InstallerUrl: https://github.com/VoxDroid/izel/releases/download/v0.102.0/izel-windows-x86_64.zip\n"
         )
         with self.assertRaises(ValueError):
             uc.populate_winget(dup_wg, sums)

@@ -4167,7 +4167,7 @@ exit 1
         // Clean manifest with pinned git rev + Izel.lock (covers g.rev.is_some() branch)
         std::fs::write(
             root.join("Izel.toml"),
-            "[package]\nname = \"app\"\nversion = \"0.1.0\"\n[dependencies]\ndep_a = { path = \"dep_a\" }\npinned = { git = \"https://example.com/r.git\", rev = \"deadbeef\" }\n",
+            "[package]\nname = \"app\"\nversion = \"0.1.0\"\n[dependencies]\ndep_a = { path = \"dep_a\" }\npinned = { git = \"https://example.com/r.git\", rev = \"deadbeefcafe\" }\n",
         )
         .unwrap();
         let lock = izel_pm::lockfile::generate_lockfile(&root, None).unwrap();
@@ -4218,7 +4218,7 @@ exit 1
         // root -> dep_a -> dep_b -> dep_a (cycle!) + cached gitpkg + badpkg 0.1.0
         std::fs::write(
             root.join("Izel.toml"),
-            "[package]\nname = \"root\"\nversion = \"0.1.0\"\n[dependencies]\ndep_a = { path = \"dep_a\" }\ngitpkg = { git = \"https://example.com/gitpkg.git\", rev = \"abc1234\" }\nbadpkg = \"0.1.0\"\n",
+            "[package]\nname = \"root\"\nversion = \"0.1.0\"\n[dependencies]\ndep_a = { path = \"dep_a\" }\ngitpkg = { git = \"https://example.com/gitpkg.git\", rev = \"abc123def4564\" }\nbadpkg = \"0.1.0\"\n",
         )
         .unwrap();
         std::fs::write(
@@ -4257,7 +4257,7 @@ exit 1
         // Verify real TOML [[advisory]] format and canonical .izel-cache git checkout path
         std::fs::write(
             root.join("izel-advisories.toml"),
-            "[[advisory]]\npackage = \"badpkg\"\nversion = \"0.1.0\"\n[[advisory]]\npackage = \"badpkg\"\nversion = \"9.9.9\"\nid = \"IZEL-SA-2026-0098\"\nsummary = \"wrong ver\"\n[[advisory]]\npackage = \"badpkg\"\nversion = \"0.1.0\"\nid = \"IZEL-SA-2026-0099\"\nsummary = \"toml advisory\"\nother = \"ignored\"\n[[advisory]]\npackage = \"gitpkg\"\nversion = \"*\"\nid = \"IZEL-SA-2026-0100\"\nsummary = \"wildcard toml\"\ngitpkg | rev=abc1234 | IZEL-SA-2026-0101 | pipe with equals\n",
+            "[[advisory]]\npackage = \"badpkg\"\nversion = \"0.1.0\"\n[[advisory]]\npackage = \"badpkg\"\nversion = \"9.9.9\"\nid = \"IZEL-SA-2026-0098\"\nsummary = \"wrong ver\"\n[[advisory]]\npackage = \"badpkg\"\nversion = \"0.1.0\"\nid = \"IZEL-SA-2026-0099\"\nsummary = \"toml advisory\"\nother = \"ignored\"\n[[advisory]]\npackage = \"gitpkg\"\nversion = \"*\"\nid = \"IZEL-SA-2026-0100\"\nsummary = \"wildcard toml\"\ngitpkg | rev=abc123def4564 | IZEL-SA-2026-0101 | pipe with equals\n",
         )
         .unwrap();
         let toml_err = super::audit_izel_project(&root).unwrap_err();
@@ -4268,7 +4268,7 @@ exit 1
             url: "https://example.com/gitpkg.git".into(),
             branch: None,
             tag: None,
-            rev: Some("abc1234".into()),
+            rev: Some("abc123def4564".into()),
         };
         // Also test TOML summary containing a '|' character
         std::fs::write(

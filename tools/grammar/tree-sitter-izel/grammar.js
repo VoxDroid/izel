@@ -327,7 +327,6 @@ module.exports = grammar({
       choice(
         prec.left(1, seq($.expr, "|>", $.expr)),
         prec.left(2, seq($.expr, "??", $.expr)),
-        prec.left(3, seq($.expr, "catch", $.expr)),
         prec.left(4, seq($.expr, choice("||", "or"), $.expr)),
         prec.left(5, seq($.expr, choice("&&", "and"), $.expr)),
         prec.left(6, seq($.expr, choice("==", "!=", "is"), $.expr)),
@@ -346,7 +345,7 @@ module.exports = grammar({
 
     tide_expr: ($) => prec.right(15, seq("tide", $.expr)),
 
-    seek_expr: ($) => prec.right(15, seq("seek", $.expr)),
+    seek_expr: ($) => seq("seek", $.block, optional(seq("catch", optional($.identifier), $.block))),
 
     raw_expr: ($) => seq("raw", $.block),
 

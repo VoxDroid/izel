@@ -1474,64 +1474,79 @@ impl MirLowerer {
         }
     }
 
+    fn int_width_and_signedness(ty: &Type) -> (u32, bool) {
+        match ty {
+            Type::Prim(PrimType::I8) => (8, false),
+            Type::Prim(PrimType::U8) => (8, true),
+            Type::Prim(PrimType::I16) => (16, false),
+            Type::Prim(PrimType::U16) => (16, true),
+            Type::Prim(PrimType::I32) => (32, false),
+            Type::Prim(PrimType::U32) => (32, true),
+            Type::Prim(PrimType::U64) => (64, true),
+            Type::Prim(PrimType::I128) => (128, false),
+            Type::Prim(PrimType::U128) => (128, true),
+            _ => (64, false),
+        }
+    }
+
+    fn normalize_const_int(val: i128, bits: u32, is_unsigned: bool) -> i128 {
+        if bits >= 128 {
+            return val;
+        }
+        let mask = (1u128 << bits) - 1;
+        let masked = (val as u128) & mask;
+        if is_unsigned {
+            masked as i128
+        } else {
+            let shift = 128 - bits;
+            ((masked << shift) as i128) >> shift
+        }
+    }
+
     fn eval_hir_const_int(expr: &HirExpr) -> Option<i128> {
         match expr {
             HirExpr::Literal(izel_parser::ast::Literal::Int(n)) => Some(*n),
-            HirExpr::Unary(izel_parser::ast::UnaryOp::Neg, inner, _) => {
-                Some(Self::eval_hir_const_int(inner)?.wrapping_neg())
+            HirExpr::Unary(izel_parser::ast::UnaryOp::Neg, inner, ty) => {
+                let (bits, is_unsigned) = Self::int_width_and_signedness(ty);
+                let v = Self::eval_hir_const_int(inner)?.wrapping_neg();
+                Some(Self::normalize_const_int(v, bits, is_unsigned))
             }
-            HirExpr::Unary(izel_parser::ast::UnaryOp::BitNot, inner, _) => {
-                Some(!Self::eval_hir_const_int(inner)?)
+            HirExpr::Unary(izel_parser::ast::UnaryOp::BitNot, inner, ty) => {
+                let (bits, is_unsigned) = Self::int_width_and_signedness(ty);
+                let v = !Self::eval_hir_const_int(inner)?;
+                Some(Self::normalize_const_int(v, bits, is_unsigned))
             }
             HirExpr::Binary(op, l, r, ty) => {
-                let lv = Self::eval_hir_const_int(l)?;
+                let (bits, is_unsigned) = Self::int_width_and_signedness(ty);
+                let lv = Self::normalize_const_int(Self::eval_hir_const_int(l)?, bits, is_unsigned);
                 let rv = Self::eval_hir_const_int(r)?;
-                let (bits, is_unsigned): (u32, bool) = match ty {
-                    Type::Prim(PrimType::I8) => (8, false),
-                    Type::Prim(PrimType::U8) => (8, true),
-                    Type::Prim(PrimType::I16) => (16, false),
-                    Type::Prim(PrimType::U16) => (16, true),
-                    Type::Prim(PrimType::I32) => (32, false),
-                    Type::Prim(PrimType::U32) => (32, true),
-                    Type::Prim(PrimType::U64) => (64, true),
-                    Type::Prim(PrimType::I128) => (128, false),
-                    Type::Prim(PrimType::U128) => (128, true),
-                    _ => (64, false),
-                };
-                match op {
-                    izel_parser::ast::BinaryOp::Add => Some(lv.wrapping_add(rv)),
-                    izel_parser::ast::BinaryOp::Sub => Some(lv.wrapping_sub(rv)),
-                    izel_parser::ast::BinaryOp::Mul => Some(lv.wrapping_mul(rv)),
-                    izel_parser::ast::BinaryOp::Div => lv.checked_div(rv),
-                    izel_parser::ast::BinaryOp::Rem => lv.checked_rem(rv),
-                    izel_parser::ast::BinaryOp::BitAnd => Some(lv & rv),
-                    izel_parser::ast::BinaryOp::BitOr => Some(lv | rv),
-                    izel_parser::ast::BinaryOp::BitXor => Some(lv ^ rv),
-                    izel_parser::ast::BinaryOp::Shl => {
-                        if (0..i128::from(bits)).contains(&rv) {
-                            Some(lv.wrapping_shl(rv as u32))
-                        } else {
-                            None
-                        }
+                let raw = match op {
+                    izel_parser::ast::BinaryOp::Add => lv.wrapping_add(rv),
+                    izel_parser::ast::BinaryOp::Sub => lv.wrapping_sub(rv),
+                    izel_parser::ast::BinaryOp::Mul => lv.wrapping_mul(rv),
+                    izel_parser::ast::BinaryOp::Div => lv.checked_div(rv)?,
+                    izel_parser::ast::BinaryOp::Rem => lv.checked_rem(rv)?,
+                    izel_parser::ast::BinaryOp::BitAnd => lv & rv,
+                    izel_parser::ast::BinaryOp::BitOr => lv | rv,
+                    izel_parser::ast::BinaryOp::BitXor => lv ^ rv,
+                    izel_parser::ast::BinaryOp::Shl if (0..i128::from(bits)).contains(&rv) => {
+                        lv.wrapping_shl(rv as u32)
                     }
-                    izel_parser::ast::BinaryOp::Shr => {
-                        if (0..i128::from(bits)).contains(&rv) {
-                            if is_unsigned {
-                                let mask = if bits == 128 {
-                                    u128::MAX
-                                } else {
-                                    (1u128 << bits) - 1
-                                };
-                                Some((((lv as u128) & mask) >> (rv as u32)) as i128)
+                    izel_parser::ast::BinaryOp::Shr if (0..i128::from(bits)).contains(&rv) => {
+                        if is_unsigned {
+                            let mask = if bits == 128 {
+                                u128::MAX
                             } else {
-                                Some(lv.wrapping_shr(rv as u32))
-                            }
+                                (1u128 << bits) - 1
+                            };
+                            (((lv as u128) & mask) >> (rv as u32)) as i128
                         } else {
-                            None
+                            lv.wrapping_shr(rv as u32)
                         }
                     }
-                    _ => None,
-                }
+                    _ => return None,
+                };
+                Some(Self::normalize_const_int(raw, bits, is_unsigned))
             }
             _ => None,
         }
@@ -4253,5 +4268,19 @@ mod tests {
             )),
             Some(1)
         );
+        assert!(MirLowerer::eval_hir_const_int(&HirExpr::Binary(
+            izel_parser::ast::BinaryOp::Div,
+            int_lit(10),
+            int_lit(0),
+            Type::Prim(PrimType::I64),
+        ))
+        .is_none());
+        assert!(MirLowerer::eval_hir_const_int(&HirExpr::Binary(
+            izel_parser::ast::BinaryOp::Rem,
+            int_lit(10),
+            int_lit(0),
+            Type::Prim(PrimType::I64),
+        ))
+        .is_none());
     }
 }
