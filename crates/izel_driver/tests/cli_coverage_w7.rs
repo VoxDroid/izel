@@ -10,11 +10,11 @@ fn wave7_driver_quiet_logs_and_emit_error_paths() {
             .as_nanos()
     ));
     std::fs::create_dir_all(&base).unwrap();
-    std::fs::write(base.join("helper.iz"), "forge h() -> i64 { give 1 }\n").unwrap();
+    std::fs::write(base.join("helper.iz"), "forge h() -> int { give 1 }\n").unwrap();
     let main_iz = base.join("main.iz");
     std::fs::write(
         &main_iz,
-        "draw helper\nforge main() -> i64 { give helper::h() }\n",
+        "draw helper\nforge main() -> int { give helper::h() }\n",
     )
     .unwrap();
     let bad_out_dir = base.join("out_is_dir");

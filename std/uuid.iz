@@ -2,10 +2,10 @@
 // Zero-allocation RFC 9562 / RFC 4122 UUID validation, inspection, byte decoding, and comparison.
 
 @intrinsic("str_len")
-forge uuid_str_len(s: str) -> int;
+forge uuid_str_len(s: str) -> int
 
 @intrinsic("str_byte_at")
-forge uuid_byte_raw(s: str, idx: int) -> int;
+forge uuid_byte_raw(s: str, idx: int) -> int
 
 forge uuid_hex_val(c: int) -> int {
     given c >= 48 && c <= 57 {

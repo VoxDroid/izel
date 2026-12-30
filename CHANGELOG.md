@@ -4,6 +4,19 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
+## [0.105.0] - 2026-12-30
+
+### Fixed
+- **Driver (`izelc`)**: Surface CST syntax errors (`E001`) and body type diagnostics from drawn modules anchored to the drawn module's file path (including unlabelled diagnostics from `izel_typeck`), instead of silently swallowing them or falling back to the entry file.
+- **Standard Library (`std/*.iz`)**: Removed 84 spurious trailing semicolons from bodyless `@intrinsic` `forge` declarations across 15 stdlib modules (`args`, `crypto`, `datetime`, `fs`, `glob`, `http`, `ip`, `net`, `process`, `regex`, `semver`, `sync`, `thread`, `toml`, `uuid`) surfaced by the new drawn-module parse-error check.
+
+### Added
+- **Driver Tests**: Added unit test `find_first_error_span_finds_nested_or_returns_none` and CLI integration tests `test_v01050_drawn_module_parse_error_reports_module_file` and `test_v01050_drawn_module_body_type_error_reports_module_file`.
+- **Tree-sitter Corpus**: Added a `draw` + `@requires` test case to `tools/grammar/tree-sitter-izel/test/corpus/basics.txt`.
+
+### Documentation
+- **Standard Library (`std/url.iz`)**: Documented that RFC 3986 validation is ASCII-only (no IDNA/Punycode or WHATWG URL normalization).
+
 ## [0.104.0] - 2026-12-30
 
 ### Fixed

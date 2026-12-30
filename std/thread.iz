@@ -2,22 +2,22 @@
 // OS thread inspection, scheduling, sleep, and worker spawn/join over C-ABI runtime intrinsics.
 
 @intrinsic("thread_available_parallelism")
-forge thread_raw_available_parallelism() -> int;
+forge thread_raw_available_parallelism() -> int
 
 @intrinsic("thread_current_id")
-forge thread_raw_current_id() -> i64;
+forge thread_raw_current_id() -> i64
 
 @intrinsic("thread_yield")
-forge thread_raw_yield() -> void;
+forge thread_raw_yield() -> void
 
 @intrinsic("thread_sleep_ms")
-forge thread_raw_sleep_ms(ms: int) -> int;
+forge thread_raw_sleep_ms(ms: int) -> int
 
 @intrinsic("thread_spawn_add")
-forge thread_raw_spawn_add(atomic_handle: int, delta: i64, iterations: int) -> int;
+forge thread_raw_spawn_add(atomic_handle: int, delta: i64, iterations: int) -> int
 
 @intrinsic("thread_join")
-forge thread_raw_join(handle: int) -> i64;
+forge thread_raw_join(handle: int) -> i64
 
 // Returns the number of available OS hardware threads (>= 1).
 forge thread_available_parallelism() -> int {

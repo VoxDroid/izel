@@ -1531,3 +1531,41 @@ forge main() -> int { give pos(0) }
     );
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn test_v01050_drawn_module_parse_error_reports_module_file() {
+    let dir = std::env::temp_dir().join(format!("izel_v01050_mod_parse_{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let bad = dir.join("bad.iz");
+    let main = dir.join("main.iz");
+    std::fs::write(&bad, "forge broken() -> int { give 1 };\n").unwrap();
+    std::fs::write(&main, "draw bad\nforge main() -> int { give 0 }\n").unwrap();
+    let out = run_izelc(&["--error-format", "json", main.to_str().unwrap()]);
+    assert!(!out.status.success());
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(
+        stderr.contains("\"code\":\"E001\"") && stderr.contains("bad.iz"),
+        "expected E001 diagnostic anchored to bad.iz in JSON stderr, got: {stderr}"
+    );
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn test_v01050_drawn_module_body_type_error_reports_module_file() {
+    let dir = std::env::temp_dir().join(format!("izel_v01050_mod_type_{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let bad = dir.join("bad.iz");
+    let main = dir.join("main.iz");
+    std::fs::write(&bad, "forge wrong() -> int { give \"oops\" }\n").unwrap();
+    std::fs::write(&main, "draw bad\nforge main() -> int { give 0 }\n").unwrap();
+    let out = run_izelc(&["--error-format", "json", main.to_str().unwrap()]);
+    assert!(!out.status.success());
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(
+        stderr.contains("\"code\":\"E301\"") && stderr.contains("bad.iz"),
+        "expected E301 diagnostic anchored to bad.iz in JSON stderr, got: {stderr}"
+    );
+    let _ = std::fs::remove_dir_all(&dir);
+}

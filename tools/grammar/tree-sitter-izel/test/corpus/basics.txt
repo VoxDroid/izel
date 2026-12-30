@@ -20,3 +20,25 @@ forge demo(x: int) -> int {
     (param (identifier) (type_expr))
     (type_expr)
     (block)))
+
+==================
+Draw and contract attribute
+==================
+
+draw "std/math"
+
+@requires(x >= 0)
+forge nonneg(x: int) -> int {
+    give x
+}
+
+---
+
+(source_file
+  (draw_decl (string))
+  (attribute (identifier) (binary_expr (identifier) (number)))
+  (forge_decl
+    (identifier)
+    (param (identifier) (type_expr))
+    (type_expr)
+    (block)))

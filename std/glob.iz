@@ -2,10 +2,10 @@
 // Zero-allocation linear-space glob and path-aware wildcard pattern matching.
 
 @intrinsic("str_len")
-forge glob_str_len(s: str) -> int;
+forge glob_str_len(s: str) -> int
 
 @intrinsic("str_byte_at")
-forge glob_byte_at(s: str, idx: int) -> int;
+forge glob_byte_at(s: str, idx: int) -> int
 
 forge glob_to_lower(c: int) -> int {
     given c >= 65 && c <= 90 {

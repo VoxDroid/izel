@@ -2,13 +2,13 @@
 // OS process inspection, subprocess execution, and exit-status helpers over C-ABI intrinsics.
 
 @intrinsic("proc_pid")
-forge proc_raw_pid() -> int;
+forge proc_raw_pid() -> int
 
 @intrinsic("proc_run")
-forge proc_raw_run(cmd: str) -> int;
+forge proc_raw_run(cmd: str) -> int
 
 @intrinsic("proc_spawn")
-forge proc_raw_spawn(program: str, args_nl: str) -> int;
+forge proc_raw_spawn(program: str, args_nl: str) -> int
 
 // Returns the current OS process identifier (PID).
 forge proc_pid() -> int {

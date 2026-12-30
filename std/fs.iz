@@ -4,34 +4,34 @@
 draw std/io
 
 @intrinsic("fs_mkdir_all")
-forge fs_raw_mkdir_all(path: str) -> int;
+forge fs_raw_mkdir_all(path: str) -> int
 
 @intrinsic("fs_remove_dir_all")
-forge fs_raw_remove_dir_all(path: str) -> int;
+forge fs_raw_remove_dir_all(path: str) -> int
 
 @intrinsic("fs_rename")
-forge fs_raw_rename(from: str, to: str) -> int;
+forge fs_raw_rename(from: str, to: str) -> int
 
 @intrinsic("fs_copy")
-forge fs_raw_copy(from: str, to: str) -> i64;
+forge fs_raw_copy(from: str, to: str) -> i64
 
 @intrinsic("fs_file_size")
-forge fs_raw_file_size(path: str) -> i64;
+forge fs_raw_file_size(path: str) -> i64
 
 @intrinsic("fs_is_dir")
-forge fs_raw_is_dir(path: str) -> int;
+forge fs_raw_is_dir(path: str) -> int
 
 @intrinsic("fs_is_file")
-forge fs_raw_is_file(path: str) -> int;
+forge fs_raw_is_file(path: str) -> int
 
 @intrinsic("fs_mtime_secs")
-forge fs_raw_mtime_secs(path: str) -> i64;
+forge fs_raw_mtime_secs(path: str) -> i64
 
 @intrinsic("fs_temp_dir")
-forge fs_raw_temp_dir() -> str;
+forge fs_raw_temp_dir() -> str
 
 @intrinsic("mem_free")
-forge fs_raw_free(ptr: str) -> void;
+forge fs_raw_free(ptr: str) -> void
 
 forge read_to_string_checked(path: str) -> str {
     give try_read_file(path);

@@ -654,16 +654,60 @@ fn main() -> Result<()> {
     // Drop the lock before calling typecheck, as it might draw more modules (though not currently)
     drop(loaded_module_paths);
 
-    typeck.draw_target_paths = resolver.draw_target_paths.clone();
-    typeck.ast_modules_by_path = memoized_asts_by_path
+    let loaded_sources = read_loaded_sources(&resolver.loaded_sources_by_id);
+    let mod_asts_by_path: std::collections::HashMap<
+        std::path::PathBuf,
+        izel_parser::ast::Module,
+        _,
+    > = memoized_asts_by_path
         .into_iter()
         .map(|(k, v)| (k, (*v).clone()))
         .collect();
-    typeck.check_project(&ast, ast_modules);
+
+    typeck.draw_target_paths = resolver.draw_target_paths.clone();
+    typeck.ast_modules_by_path = mod_asts_by_path.clone();
+    typeck.check_project(&ast, ast_modules.clone());
+
+    let mut drawn_mod_paths: Vec<std::path::PathBuf> = mod_asts_by_path.keys().cloned().collect();
+    drawn_mod_paths.sort();
+    {
+        let loaded_csts_by_path_check = resolver
+            .loaded_csts_by_path
+            .read()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        for mod_path in &drawn_mod_paths {
+            let file_id = loaded_sources
+                .iter()
+                .find(|(_, p, _)| p == mod_path)
+                .map(|(id, _, _)| izel_span::SourceId(*id))
+                .unwrap_or(izel_span::SourceId(0));
+            if let Some(mut err_span) = loaded_csts_by_path_check
+                .get(mod_path)
+                .and_then(|(cst, _)| find_first_error_span(cst))
+            {
+                err_span.source_id = file_id;
+                let diag =
+                    izel_diagnostics::error_with_code("E001", "syntax error in drawn module")
+                        .with_label(izel_diagnostics::primary_label(err_span, "parse error"));
+                typeck.diagnostics.push(diag);
+                continue;
+            }
+            let mod_ast = &mod_asts_by_path[mod_path];
+            let mut mod_typeck = izel_typeck::TypeChecker::with_builtins();
+            mod_typeck.span_to_def = resolver.def_ids.clone();
+            mod_typeck.draw_target_paths = resolver.draw_target_paths.clone();
+            mod_typeck.ast_modules_by_path = mod_asts_by_path.clone();
+            mod_typeck.check_project(mod_ast, ast_modules.clone());
+            for diag in mod_typeck.diagnostics {
+                typeck
+                    .diagnostics
+                    .push(anchor_diagnostic_to_file(diag, file_id));
+            }
+        }
+    }
 
     if !typeck.diagnostics.is_empty() {
         let json_mode = session.options.error_format.as_deref() == Some("json");
-        let loaded_sources = read_loaded_sources(&resolver.loaded_sources_by_id);
         let source_map = build_diagnostic_source_map(input_path, &source, &loaded_sources);
         let fallback_file = input_path.to_string_lossy();
         for diag in &typeck.diagnostics {
@@ -1326,6 +1370,37 @@ fn resolve_diagnostic_file<'a>(
         .unwrap_or(fallback)
 }
 
+fn anchor_diagnostic_to_file(
+    mut diag: izel_diagnostics::Diagnostic,
+    file_id: izel_span::SourceId,
+) -> izel_diagnostics::Diagnostic {
+    if diag.labels.is_empty() {
+        diag.labels.push(izel_diagnostics::primary_label(
+            izel_span::Span::new(izel_span::BytePos(0), izel_span::BytePos(0), file_id),
+            "in drawn module",
+        ));
+    } else {
+        for label in &mut diag.labels {
+            label.file_id = file_id;
+        }
+    }
+    diag
+}
+
+fn find_first_error_span(node: &izel_parser::cst::SyntaxNode) -> Option<izel_span::Span> {
+    if node.kind == izel_parser::cst::NodeKind::Error {
+        return Some(node.span());
+    }
+    for child in &node.children {
+        if let izel_parser::cst::SyntaxElement::Node(n) = child {
+            if let Some(span) = find_first_error_span(n) {
+                return Some(span);
+            }
+        }
+    }
+    None
+}
+
 fn build_diagnostic_source_map(
     input_path: &std::path::Path,
     source: &str,
@@ -1353,6 +1428,49 @@ mod tests {
     use izel_lexer::{Token, TokenKind};
     use izel_parser::cst::{NodeKind, SyntaxElement, SyntaxNode};
     use izel_span::Span;
+
+    #[test]
+    fn find_first_error_span_finds_nested_or_returns_none() {
+        use super::find_first_error_span;
+        let clean = SyntaxNode::new(NodeKind::SourceFile, vec![]);
+        assert!(find_first_error_span(&clean).is_none());
+
+        let tok = Token {
+            kind: TokenKind::Ident,
+            span: Span::new(
+                izel_span::BytePos(3),
+                izel_span::BytePos(6),
+                izel_span::SourceId(1),
+            ),
+        };
+        let err_node = SyntaxNode::new(NodeKind::Error, vec![SyntaxElement::Token(tok)]);
+        let wrapper = SyntaxNode::new(NodeKind::SourceFile, vec![SyntaxElement::Node(err_node)]);
+        let found = find_first_error_span(&wrapper).expect("expected error span");
+        assert_eq!(found.lo.0, 3);
+        assert_eq!(found.hi.0, 6);
+
+        let unlabelled = super::anchor_diagnostic_to_file(
+            izel_diagnostics::error_with_code("E301", "oops"),
+            izel_span::SourceId(7),
+        );
+        assert_eq!(unlabelled.labels.len(), 1);
+        assert_eq!(unlabelled.labels[0].file_id, izel_span::SourceId(7));
+
+        let labelled = super::anchor_diagnostic_to_file(
+            izel_diagnostics::error_with_code("E301", "oops").with_label(
+                izel_diagnostics::primary_label(
+                    Span::new(
+                        izel_span::BytePos(1),
+                        izel_span::BytePos(2),
+                        izel_span::SourceId(0),
+                    ),
+                    "here",
+                ),
+            ),
+            izel_span::SourceId(9),
+        );
+        assert_eq!(labelled.labels[0].file_id, izel_span::SourceId(9));
+    }
 
     #[test]
     fn emit_output_prints_plain_content_when_no_banner_or_output() {

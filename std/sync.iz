@@ -2,49 +2,49 @@
 // Thread-safe atomic i64 counters, deadlock-free mutex cells, and MPSC channels over C-ABI intrinsics.
 
 @intrinsic("sync_atomic_new")
-forge sync_raw_atomic_new(initial: i64) -> int;
+forge sync_raw_atomic_new(initial: i64) -> int
 
 @intrinsic("sync_atomic_load")
-forge sync_raw_atomic_load(handle: int) -> i64;
+forge sync_raw_atomic_load(handle: int) -> i64
 
 @intrinsic("sync_atomic_store")
-forge sync_raw_atomic_store(handle: int, val: i64) -> int;
+forge sync_raw_atomic_store(handle: int, val: i64) -> int
 
 @intrinsic("sync_atomic_fetch_add")
-forge sync_raw_atomic_fetch_add(handle: int, delta: i64) -> i64;
+forge sync_raw_atomic_fetch_add(handle: int, delta: i64) -> i64
 
 @intrinsic("sync_atomic_cas")
-forge sync_raw_atomic_cas(handle: int, expected: i64, desired: i64) -> int;
+forge sync_raw_atomic_cas(handle: int, expected: i64, desired: i64) -> int
 
 @intrinsic("sync_atomic_free")
-forge sync_raw_atomic_free(handle: int) -> int;
+forge sync_raw_atomic_free(handle: int) -> int
 
 @intrinsic("sync_mutex_new")
-forge sync_raw_mutex_new(initial: i64) -> int;
+forge sync_raw_mutex_new(initial: i64) -> int
 
 @intrinsic("sync_mutex_get")
-forge sync_raw_mutex_get(handle: int) -> i64;
+forge sync_raw_mutex_get(handle: int) -> i64
 
 @intrinsic("sync_mutex_set")
-forge sync_raw_mutex_set(handle: int, val: i64) -> int;
+forge sync_raw_mutex_set(handle: int, val: i64) -> int
 
 @intrinsic("sync_mutex_add")
-forge sync_raw_mutex_add(handle: int, delta: i64) -> i64;
+forge sync_raw_mutex_add(handle: int, delta: i64) -> i64
 
 @intrinsic("sync_mutex_free")
-forge sync_raw_mutex_free(handle: int) -> int;
+forge sync_raw_mutex_free(handle: int) -> int
 
 @intrinsic("sync_chan_new")
-forge sync_raw_chan_new() -> int;
+forge sync_raw_chan_new() -> int
 
 @intrinsic("sync_chan_send")
-forge sync_raw_chan_send(handle: int, val: i64) -> int;
+forge sync_raw_chan_send(handle: int, val: i64) -> int
 
 @intrinsic("sync_chan_recv")
-forge sync_raw_chan_recv(handle: int, timeout_ms: int) -> i64;
+forge sync_raw_chan_recv(handle: int, timeout_ms: int) -> i64
 
 @intrinsic("sync_chan_free")
-forge sync_raw_chan_free(handle: int) -> int;
+forge sync_raw_chan_free(handle: int) -> int
 
 // Allocates a new atomic i64 initialized to `initial`. Returns handle >= 1, or -1 on error.
 forge sync_atomic_new(initial: i64) -> int {
