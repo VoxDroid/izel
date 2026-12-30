@@ -298,8 +298,21 @@ pub fn resolve_dependencies_with_registry(
     Ok(resolved_downloads)
 }
 
+const SCRUBBED_GIT_ENV_VARS: &[&str] = &[
+    "GIT_CONFIG_COUNT",
+    "GIT_CONFIG_PARAMETERS",
+    "GIT_DIR",
+    "GIT_WORK_TREE",
+    "GIT_COMMON_DIR",
+    "GIT_OBJECT_DIRECTORY",
+    "GIT_INDEX_FILE",
+];
+
 fn hardened_git_command() -> std::process::Command {
     let mut cmd = std::process::Command::new("git");
+    for var in SCRUBBED_GIT_ENV_VARS {
+        cmd.env_remove(var);
+    }
     cmd.env("GIT_TERMINAL_PROMPT", "0")
         .env("GIT_CONFIG_NOSYSTEM", "1")
         .env("GIT_CONFIG_GLOBAL", "/dev/null")
@@ -1808,5 +1821,29 @@ mod tests {
         assert!(ok_dir.join("Izel.toml").exists());
 
         let _ = std::fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn test_v01030_hardened_git_command_env_and_args() {
+        let cmd = super::hardened_git_command();
+        let envs: std::collections::HashMap<_, _> = cmd.get_envs().collect();
+        for var in super::SCRUBBED_GIT_ENV_VARS {
+            assert_eq!(
+                envs.get(std::ffi::OsStr::new(var)),
+                Some(&None),
+                "expected {var} to be removed"
+            );
+        }
+        assert_eq!(
+            envs.get(std::ffi::OsStr::new("GIT_CONFIG_GLOBAL")),
+            Some(&Some(std::ffi::OsStr::new("/dev/null")))
+        );
+        assert_eq!(
+            envs.get(std::ffi::OsStr::new("GIT_ATTR_NOSYSTEM")),
+            Some(&Some(std::ffi::OsStr::new("1")))
+        );
+        let args: Vec<_> = cmd.get_args().map(|a| a.to_string_lossy()).collect();
+        assert!(args.iter().any(|a| a == "transfer.fsckObjects=true"));
+        assert!(args.iter().any(|a| a == "fetch.fsckObjects=true"));
     }
 }

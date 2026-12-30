@@ -18676,6 +18676,9 @@ mod tests {
         assert!(
             ir.contains("cast_fptoui") && ir.contains("cast_fptosi") && ir.contains("cast_ftobool")
         );
+        assert!(ir.contains("fcmp une") && ir.contains("cast_ftobool"));
+        assert!(ir.contains("icmp ne i64") && ir.contains("cast_itobool"));
+        assert!(ir.contains("icmp ne ptr") && ir.contains("cast_ptrtobool"));
         assert!(ir.contains("cast_inttoptr") && ir.contains("cast_ptrtoint"));
         assert!(ir.contains("inttoptr (i64 16 to ptr)") || ir.contains("i64 16"));
 

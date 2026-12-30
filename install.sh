@@ -2,7 +2,7 @@
 # Izel Programming Language one-line installer (Linux x86_64/aarch64, macOS aarch64)
 # Usage:
 #   curl -fsSL https://raw.githubusercontent.com/VoxDroid/izel/main/install.sh | bash
-#   curl -fsSL https://raw.githubusercontent.com/VoxDroid/izel/main/install.sh | bash -s -- --version v0.102.0
+#   curl -fsSL https://raw.githubusercontent.com/VoxDroid/izel/main/install.sh | bash -s -- --version v0.103.0
 
 set -euo pipefail
 
@@ -99,7 +99,7 @@ if [[ -z "${INSTALL_DIR//[[:space:]]/}" ]]; then
 fi
 if [[ -n "$VERSION" && "$VERSION" != "latest" ]]; then
     if [[ ! "$VERSION" =~ ^[vV]?[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z-]+(\.[0-9A-Za-z-]+)*)?$ ]]; then
-        echo "[error] Invalid --version value: '${VERSION}'. Expected e.g. v0.102.0 or latest." >&2
+        echo "[error] Invalid --version value: '${VERSION}'. Expected e.g. v0.103.0 or latest." >&2
         exit 2
     fi
     VERSION="v${VERSION#[vV]}"
@@ -214,12 +214,17 @@ for bin_name in izelc izel; do
 done
 
 INSTALLED_BINS=""
+SWAPPED_BINS=""
 rollback_binaries() {
     for rb in izelc izel; do
-        if [[ -f "${INSTALL_DIR}/bin/${rb}.old" ]]; then
-            mv -f "${INSTALL_DIR}/bin/${rb}.old" "${INSTALL_DIR}/bin/${rb}" || echo "[warn] rollback failed restoring ${INSTALL_DIR}/bin/${rb}" >&2
-        elif [[ " ${INSTALLED_BINS} " == *" ${rb} "* ]]; then
-            rm -f "${INSTALL_DIR}/bin/${rb}" || echo "[warn] rollback failed removing ${INSTALL_DIR}/bin/${rb}" >&2
+        if [[ " ${SWAPPED_BINS} " == *" ${rb} "* ]]; then
+            if [[ -f "${INSTALL_DIR}/bin/${rb}.old" ]]; then
+                mv -f "${INSTALL_DIR}/bin/${rb}.old" "${INSTALL_DIR}/bin/${rb}" || echo "[warn] rollback failed restoring ${INSTALL_DIR}/bin/${rb}" >&2
+            elif [[ " ${INSTALLED_BINS} " == *" ${rb} "* ]]; then
+                rm -f "${INSTALL_DIR}/bin/${rb}" || echo "[warn] rollback failed removing ${INSTALL_DIR}/bin/${rb}" >&2
+            fi
+        else
+            rm -f "${INSTALL_DIR}/bin/${rb}.old" || echo "[warn] rollback failed removing ${INSTALL_DIR}/bin/${rb}.old" >&2
         fi
         rm -f "${INSTALL_DIR}/bin/${rb}.new" || echo "[warn] rollback failed removing ${INSTALL_DIR}/bin/${rb}.new" >&2
     done
@@ -241,6 +246,7 @@ for bin_name in izelc izel; do
         echo "Error: failed to atomically install binary '${bin_name}'." >&2
         exit 1
     fi
+    SWAPPED_BINS="${SWAPPED_BINS} ${bin_name}"
     INSTALLED_BINS="${INSTALLED_BINS} ${bin_name}"
 done
 
