@@ -370,7 +370,7 @@ forge http_get(host: str, port: int, path: str, timeout_ms: int) -> str {
     written = http_write_step(stream, written, path);
     written = http_write_step(stream, written, " HTTP/1.1\r\nHost: ");
     written = http_write_host_header(stream, written, host, port);
-    written = http_write_step(stream, written, "\r\nUser-Agent: izel-http/0.100.0\r\nConnection: close\r\n\r\n");
+    written = http_write_step(stream, written, "\r\nUser-Agent: izel-http/0.101.0\r\nConnection: close\r\n\r\n");
     given written < 0 {
         http_close_preserving_status(stream);
         give "";
@@ -395,7 +395,7 @@ forge http_get_hex(host: str, port: int, path: str, timeout_ms: int) -> str {
     written = http_write_step(stream, written, path);
     written = http_write_step(stream, written, " HTTP/1.1\r\nHost: ");
     written = http_write_host_header(stream, written, host, port);
-    written = http_write_step(stream, written, "\r\nUser-Agent: izel-http/0.100.0\r\nConnection: close\r\n\r\n");
+    written = http_write_step(stream, written, "\r\nUser-Agent: izel-http/0.101.0\r\nConnection: close\r\n\r\n");
     given written < 0 {
         http_close_preserving_status(stream);
         give "";
@@ -405,7 +405,8 @@ forge http_get_hex(host: str, port: int, path: str, timeout_ms: int) -> str {
     give resp;
 }
 
-// Performs an HTTP/1.1 POST request with `content_type` and `body` and returns the raw response.
+// Performs an HTTP/1.1 POST request with `content_type` and NUL-terminated `body` (`str` payload;
+// embedded NUL bytes are truncated at the first NUL, matching `std/net.iz`) and returns the raw response.
 forge http_post(host: str, port: int, path: str, content_type: str, body: str, timeout_ms: int) -> str {
     given http_has_invalid_host(host) || http_has_invalid_path(path) || http_raw_str_len(content_type) == 0 || http_has_crlf(content_type) || port < 1 || port > 65535 || timeout_ms < 0 {
         let ignored = http_raw_set_io_last_status(-1);
@@ -422,7 +423,7 @@ forge http_post(host: str, port: int, path: str, content_type: str, body: str, t
     written = http_write_step(stream, written, path);
     written = http_write_step(stream, written, " HTTP/1.1\r\nHost: ");
     written = http_write_host_header(stream, written, host, port);
-    written = http_write_step(stream, written, "\r\nUser-Agent: izel-http/0.100.0\r\nContent-Type: ");
+    written = http_write_step(stream, written, "\r\nUser-Agent: izel-http/0.101.0\r\nContent-Type: ");
     written = http_write_step(stream, written, content_type);
     written = http_write_step(stream, written, "\r\nContent-Length: ");
     written = http_write_step(stream, written, len_str);
@@ -466,8 +467,9 @@ forge http_has_valid_status_line(status_line: str) -> bool {
     give true;
 }
 
-// Writes an HTTP/1.1 response (e.g. status_line = "200 OK") to an accepted TCP stream handle.
-// Returns total bytes written, or -1 on error.
+// Writes an HTTP/1.1 response (e.g. status_line = "200 OK") with a NUL-terminated `body` (`str`
+// payload; embedded NUL bytes are truncated at the first NUL, matching `std/net.iz`) to an accepted
+// TCP stream handle. Returns total bytes written, or -1 on error.
 forge http_send_response(stream: int, status_line: str, content_type: str, body: str) -> int {
     given stream < 1 || http_raw_str_len(content_type) == 0 || http_has_crlf(content_type) || !http_has_valid_status_line(status_line) {
         let ignored = http_raw_set_io_last_status(-1);

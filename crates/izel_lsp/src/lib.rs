@@ -2566,13 +2566,15 @@ impl Backend {
         let offset = Self::position_to_byte(source, position);
         let before = &source[..offset.min(source.len())];
         let prefix_start = before
-            .rfind(|c: char| !c.is_ascii_alphanumeric() && c != '_')
-            .map_or(0, |idx| idx + 1);
+            .char_indices()
+            .rev()
+            .find(|&(_, c)| !c.is_ascii_alphanumeric() && c != '_')
+            .map_or(0, |(idx, c)| idx + c.len_utf8());
         let prefix = &before[prefix_start..];
         let before_prefix = before[..prefix_start].trim_end();
         let trigger_is_member_or_path = context
             .and_then(|ctx| ctx.trigger_character.as_deref())
-            .is_some_and(|ch| ch == "." || ch == ":")
+            .is_some_and(|ch| ch == ".")
             || before_prefix.ends_with('.')
             || before_prefix.ends_with("::");
 
@@ -10336,8 +10338,8 @@ static GLOBAL_COUNT: i32 = 42;
             trigger_character: Some(":".to_string()),
         };
         let colon_res = Backend::filter_completion_items_for_position(
-            "foo:",
-            Position::new(0, 4),
+            "foo::",
+            Position::new(0, 5),
             Some(&colon_ctx),
             items.clone(),
         );
@@ -10379,5 +10381,55 @@ static GLOBAL_COUNT: i32 = 42;
         assert!(path_items
             .iter()
             .all(|i| i.kind != Some(CompletionItemKind::KEYWORD)));
+    }
+
+    #[test]
+    fn test_v01010_completion_utf8_prefix_and_single_colon_keeps_keywords() {
+        let items = vec![
+            CompletionItem {
+                label: "forge".to_string(),
+                kind: Some(CompletionItemKind::KEYWORD),
+                ..Default::default()
+            },
+            CompletionItem {
+                label: "int".to_string(),
+                kind: Some(CompletionItemKind::KEYWORD),
+                ..Default::default()
+            },
+        ];
+        // Multibyte UTF-8 character immediately before identifier prefix must not panic
+        let src = "// café
+let x: fo";
+        let filtered = Backend::filter_completion_items_for_position(
+            src,
+            Position::new(1, 9),
+            None,
+            items.clone(),
+        );
+        assert_eq!(filtered.len(), 1);
+        assert_eq!(filtered[0].label, "forge");
+
+        // Multibyte char directly preceding cursor with empty prefix (e.g., "let x = €")
+        let src_mb = "let x = €";
+        let filtered_mb = Backend::filter_completion_items_for_position(
+            src_mb,
+            Position::new(0, 9),
+            None,
+            items.clone(),
+        );
+        assert_eq!(filtered_mb.len(), 2);
+
+        // Single ':' trigger (type annotation) must NOT suppress keywords
+        let colon_ctx = CompletionContext {
+            trigger_kind: CompletionTriggerKind::TRIGGER_CHARACTER,
+            trigger_character: Some(":".to_string()),
+        };
+        let colon_items = Backend::filter_completion_items_for_position(
+            "let x:",
+            Position::new(0, 6),
+            Some(&colon_ctx),
+            items,
+        );
+        assert_eq!(colon_items.len(), 2);
     }
 }

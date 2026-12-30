@@ -591,7 +591,10 @@ forge strmap_put_grow(m: ptr, key: str, val: int) -> ptr {
             free(cur)
             give nil
         }
-        let new_cap = cap * 2
+        let ~new_cap = cap
+        given (len + 1) * 4 >= cap * 3 {
+            new_cap = cap * 2
+        }
         let ~new_kcap = kcap * 2
         given new_kcap < used + klen + 64 {
             new_kcap = used + klen + 64

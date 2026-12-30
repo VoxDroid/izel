@@ -1677,7 +1677,17 @@ impl<'ctx, 'a> MirCodegen<'ctx, 'a> {
             }
             Rvalue::Unary(izel_mir::UnOp::Neg, _) => false,
             Rvalue::Unary(izel_mir::UnOp::Not, op) => Self::is_unsigned_operand(op, body),
-            Rvalue::Cast(inner, _) => Self::is_unsigned_operand(inner, body),
+            Rvalue::Cast(_, target_ty) => matches!(
+                target_ty,
+                Type::Prim(
+                    PrimType::U8
+                        | PrimType::U16
+                        | PrimType::U32
+                        | PrimType::U64
+                        | PrimType::U128
+                        | PrimType::Bool
+                )
+            ),
             Rvalue::Ref(_, _) | Rvalue::Array(_) => false,
         }
     }
@@ -2706,7 +2716,17 @@ impl<'ctx, 'a> MirCodegen<'ctx, 'a> {
                         BasicValueEnum::FloatValue(fv),
                         inkwell::types::BasicTypeEnum::IntType(it),
                     ) => {
-                        if dst_unsigned {
+                        if it.get_bit_width() == 1 {
+                            self.builder
+                                .build_float_compare(
+                                    FloatPredicate::ONE,
+                                    fv,
+                                    fv.get_type().const_zero(),
+                                    "cast_ftobool",
+                                )
+                                .expect("LLVM IR builder")
+                                .into()
+                        } else if dst_unsigned {
                             self.builder
                                 .build_float_to_unsigned_int(fv, it, "cast_fptoui")
                                 .expect("LLVM IR builder")
@@ -2734,7 +2754,14 @@ impl<'ctx, 'a> MirCodegen<'ctx, 'a> {
                         .build_int_to_ptr(iv, pt, "cast_inttoptr")
                         .expect("LLVM IR builder")
                         .into(),
-                    _ => val,
+                    _ if val.get_type() == dst_ty => val,
+                    _ => {
+                        return Err(anyhow!(
+                            "unsupported MIR cast from {:?} to {:?}",
+                            val.get_type(),
+                            target_ty
+                        ));
+                    }
                 };
                 Ok(casted)
             }
@@ -18193,14 +18220,14 @@ mod tests {
             name: "s".to_string(),
             ty: Type::Prim(PrimType::I32),
         });
-        assert!(MirCodegen::is_unsigned_rvalue(
+        assert!(!MirCodegen::is_unsigned_rvalue(
             &izel_mir::Rvalue::Cast(
                 izel_mir::Operand::Copy(izel_mir::Local(0)),
                 Type::Prim(PrimType::I64),
             ),
             &body
         ));
-        assert!(!MirCodegen::is_unsigned_rvalue(
+        assert!(MirCodegen::is_unsigned_rvalue(
             &izel_mir::Rvalue::Cast(
                 izel_mir::Operand::Copy(izel_mir::Local(1)),
                 Type::Prim(PrimType::U64),
@@ -18581,6 +18608,10 @@ mod tests {
                 izel_mir::Rvalue::Cast(izel_mir::Operand::Copy(l_f64), Type::Prim(PrimType::I64)),
             ),
             izel_mir::Instruction::Assign(
+                l_bool,
+                izel_mir::Rvalue::Cast(izel_mir::Operand::Copy(l_f64), Type::Prim(PrimType::Bool)),
+            ),
+            izel_mir::Instruction::Assign(
                 l_ptr,
                 izel_mir::Rvalue::Cast(izel_mir::Operand::Copy(l_i64), ptr_ty),
             ),
@@ -18612,8 +18643,52 @@ mod tests {
         assert!(ir.contains("cast_zext") && ir.contains("cast_sext") && ir.contains("cast_trunc"));
         assert!(ir.contains("cast_ftrunc") && ir.contains("cast_fext"));
         assert!(ir.contains("cast_uitofp") && ir.contains("cast_sitofp"));
-        assert!(ir.contains("cast_fptoui") && ir.contains("cast_fptosi"));
+        assert!(
+            ir.contains("cast_fptoui") && ir.contains("cast_fptosi") && ir.contains("cast_ftobool")
+        );
         assert!(ir.contains("cast_inttoptr") && ir.contains("cast_ptrtoint"));
         assert!(ir.contains("inttoptr (i64 16 to ptr)") || ir.contains("i64 16"));
+
+        // Verify is_unsigned_rvalue uses Cast target type signedness
+        assert!(MirCodegen::is_unsigned_rvalue(
+            &izel_mir::Rvalue::Cast(izel_mir::Operand::Copy(l_i8), Type::Prim(PrimType::U64)),
+            &mir
+        ));
+        assert!(!MirCodegen::is_unsigned_rvalue(
+            &izel_mir::Rvalue::Cast(izel_mir::Operand::Copy(l_u8), Type::Prim(PrimType::I64)),
+            &mir
+        ));
+
+        // Verify unsupported mismatched cast (slice -> f64) returns Err instead of silently returning source
+        let mut bad_mir = izel_mir::MirBody::new();
+        bad_mir.locals.push(izel_mir::LocalData {
+            name: "sl".to_string(),
+            ty: Type::Slice(Box::new(Type::Prim(PrimType::I64))),
+        });
+        bad_mir.locals.push(izel_mir::LocalData {
+            name: "out".to_string(),
+            ty: Type::Prim(PrimType::F64),
+        });
+        bad_mir.blocks[bad_mir.entry].instructions = vec![
+            izel_mir::Instruction::Assign(izel_mir::Local(0), izel_mir::Rvalue::Array(vec![])),
+            izel_mir::Instruction::Assign(
+                izel_mir::Local(1),
+                izel_mir::Rvalue::Cast(
+                    izel_mir::Operand::Copy(izel_mir::Local(0)),
+                    Type::Prim(PrimType::F64),
+                ),
+            ),
+        ];
+        bad_mir.blocks[bad_mir.entry].terminator = Some(izel_mir::Terminator::Return(None));
+        let bad_fn = module.add_function(
+            "test_bad_cast",
+            context.void_type().fn_type(&[], false),
+            None,
+        );
+        let err = cg.gen_mir_body(bad_fn, &bad_mir).unwrap_err();
+        assert!(
+            err.to_string().contains("unsupported MIR cast"),
+            "got: {err}"
+        );
     }
 }

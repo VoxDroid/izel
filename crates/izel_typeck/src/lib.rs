@@ -62,6 +62,7 @@ pub struct TypeChecker {
         std::sync::Arc<std::sync::RwLock<rustc_hash::FxHashMap<Span, std::path::PathBuf>>>,
     pub handled_modules: std::collections::HashSet<String>,
     pub span_to_def: std::sync::Arc<std::sync::RwLock<rustc_hash::FxHashMap<Span, DefId>>>,
+    deferred_copy_checks: Vec<Type>,
 }
 
 impl Default for TypeChecker {
@@ -117,6 +118,7 @@ impl TypeChecker {
             span_to_def: std::sync::Arc::new(std::sync::RwLock::new(
                 rustc_hash::FxHashMap::default(),
             )),
+            deferred_copy_checks: Vec::new(),
         }
     }
 
@@ -342,8 +344,9 @@ impl TypeChecker {
             self.check_item(item);
         }
 
-        // Pass 3: Verify any delayed generic weave bounds now that type vars are unified.
+        // Pass 3: Verify any delayed generic weave bounds and deferred Copy checks now that type vars are unified.
         self.check_pending_bounds();
+        self.flush_deferred_copy_checks();
 
         // Pass 4: Ensure every emitted diagnostic carries a structured E0xxx code.
         for diag in &mut self.diagnostics {
@@ -907,6 +910,7 @@ impl TypeChecker {
             }
         }
 
+        self.flush_deferred_copy_checks();
         self.current_attributes = old_attrs;
         self.expected_ret = old_ret;
         self.in_flow_context = old_flow;
@@ -3530,25 +3534,19 @@ impl TypeChecker {
                     };
                     if let Some(n) = eval_count {
                         let pruned_val = self.prune(&val_ty);
-                        let elem_is_copy = matches!(
-                            pruned_val,
-                            Type::Prim(p) if !matches!(p, PrimType::Str)
-                        ) || matches!(
-                            pruned_val,
-                            Type::Pointer(_, false, _)
-                                | Type::Witness(_)
-                                | Type::Var(_)
-                                | Type::Error
-                        );
-                        if n > 1 && !elem_is_copy {
-                            self.diagnostics.push(
-                                izel_diagnostics::Diagnostic::error()
-                                    .with_message(format!(
-                                        "Array repeat element type {:?} is not copyable for count > 1",
-                                        pruned_val
-                                    ))
-                                    .with_code("E0001"),
-                            );
+                        if n > 1 {
+                            if matches!(pruned_val, Type::Var(_)) {
+                                self.deferred_copy_checks.push(pruned_val);
+                            } else if !Self::is_copy_type(&pruned_val) {
+                                self.diagnostics.push(
+                                    izel_diagnostics::Diagnostic::error()
+                                        .with_message(format!(
+                                            "Array repeat element type {:?} is not copyable for count > 1",
+                                            pruned_val
+                                        ))
+                                        .with_code("E0001"),
+                                );
+                            }
                         }
                     } else {
                         self.diagnostics.push(
@@ -4291,6 +4289,31 @@ impl TypeChecker {
         }
 
         ty
+    }
+
+    fn is_copy_type(ty: &Type) -> bool {
+        matches!(ty, Type::Prim(p) if !matches!(p, PrimType::Str))
+            || matches!(
+                ty,
+                Type::Pointer(_, false, _) | Type::Witness(_) | Type::Var(_) | Type::Error
+            )
+    }
+
+    pub fn flush_deferred_copy_checks(&mut self) {
+        let pending = std::mem::take(&mut self.deferred_copy_checks);
+        for ty in pending {
+            let pruned = self.prune(&ty);
+            if !Self::is_copy_type(&pruned) {
+                self.diagnostics.push(
+                    izel_diagnostics::Diagnostic::error()
+                        .with_message(format!(
+                            "Array repeat element type {:?} is not copyable for count > 1",
+                            pruned
+                        ))
+                        .with_code("E0001"),
+                );
+            }
+        }
     }
 
     pub fn check_pending_bounds(&mut self) {
@@ -12830,5 +12853,39 @@ forge main(big: i64) -> i32 {
             "expected Type::Var to be deferred/allowed in ArrayRepeat: {:?}",
             tc.diagnostics
         );
+    }
+
+    #[test]
+    fn test_v01010_deferred_copy_check_unifies_var_to_non_copy_and_copy() {
+        let mut tc = TypeChecker::with_builtins();
+        let tv_non_copy = tc.new_var();
+        tc.define("s".to_string(), tv_non_copy.clone());
+        let rep = ast::Expr::ArrayRepeat(
+            Box::new(ast::Expr::Ident("s".to_string(), izel_span::Span::dummy())),
+            Box::new(ast::Expr::Literal(ast::Literal::Int(4))),
+        );
+        let _ = tc.infer_expr(&rep);
+        assert!(tc.diagnostics.is_empty());
+        assert!(tc.unify(&tv_non_copy, &Type::Prim(PrimType::Str)));
+        tc.flush_deferred_copy_checks();
+        assert!(
+            tc.diagnostics
+                .iter()
+                .any(|d| d.message.contains("not copyable for count > 1")),
+            "expected deferred non-copy error: {:?}",
+            tc.diagnostics
+        );
+
+        let mut tc_ok = TypeChecker::with_builtins();
+        let tv_copy = tc_ok.new_var();
+        tc_ok.define("n".to_string(), tv_copy.clone());
+        let rep_ok = ast::Expr::ArrayRepeat(
+            Box::new(ast::Expr::Ident("n".to_string(), izel_span::Span::dummy())),
+            Box::new(ast::Expr::Literal(ast::Literal::Int(4))),
+        );
+        let _ = tc_ok.infer_expr(&rep_ok);
+        assert!(tc_ok.unify(&tv_copy, &Type::Prim(PrimType::I32)));
+        tc_ok.flush_deferred_copy_checks();
+        assert!(tc_ok.diagnostics.is_empty(), "{:?}", tc_ok.diagnostics);
     }
 }

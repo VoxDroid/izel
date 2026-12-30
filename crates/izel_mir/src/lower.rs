@@ -1483,9 +1483,21 @@ impl MirLowerer {
             HirExpr::Unary(izel_parser::ast::UnaryOp::BitNot, inner, _) => {
                 Some(!Self::eval_hir_const_int(inner)?)
             }
-            HirExpr::Binary(op, l, r, _) => {
+            HirExpr::Binary(op, l, r, ty) => {
                 let lv = Self::eval_hir_const_int(l)?;
                 let rv = Self::eval_hir_const_int(r)?;
+                let (bits, is_unsigned): (u32, bool) = match ty {
+                    Type::Prim(PrimType::I8) => (8, false),
+                    Type::Prim(PrimType::U8) => (8, true),
+                    Type::Prim(PrimType::I16) => (16, false),
+                    Type::Prim(PrimType::U16) => (16, true),
+                    Type::Prim(PrimType::I32) => (32, false),
+                    Type::Prim(PrimType::U32) => (32, true),
+                    Type::Prim(PrimType::U64) => (64, true),
+                    Type::Prim(PrimType::I128) => (128, false),
+                    Type::Prim(PrimType::U128) => (128, true),
+                    _ => (64, false),
+                };
                 match op {
                     izel_parser::ast::BinaryOp::Add => Some(lv.wrapping_add(rv)),
                     izel_parser::ast::BinaryOp::Sub => Some(lv.wrapping_sub(rv)),
@@ -1496,15 +1508,24 @@ impl MirLowerer {
                     izel_parser::ast::BinaryOp::BitOr => Some(lv | rv),
                     izel_parser::ast::BinaryOp::BitXor => Some(lv ^ rv),
                     izel_parser::ast::BinaryOp::Shl => {
-                        if (0..128).contains(&rv) {
+                        if (0..i128::from(bits)).contains(&rv) {
                             Some(lv.wrapping_shl(rv as u32))
                         } else {
                             None
                         }
                     }
                     izel_parser::ast::BinaryOp::Shr => {
-                        if (0..128).contains(&rv) {
-                            Some(lv.wrapping_shr(rv as u32))
+                        if (0..i128::from(bits)).contains(&rv) {
+                            if is_unsigned {
+                                let mask = if bits == 128 {
+                                    u128::MAX
+                                } else {
+                                    (1u128 << bits) - 1
+                                };
+                                Some((((lv as u128) & mask) >> (rv as u32)) as i128)
+                            } else {
+                                Some(lv.wrapping_shr(rv as u32))
+                            }
                         } else {
                             None
                         }
@@ -4179,6 +4200,58 @@ mod tests {
                 ty.clone()
             )),
             None
+        );
+    }
+
+    #[test]
+    fn test_v01010_eval_hir_const_int_width_and_unsigned_shifts() {
+        let int_lit = |n: i128| Box::new(HirExpr::Literal(izel_parser::ast::Literal::Int(n)));
+        let widths = [
+            (Type::Prim(PrimType::I8), 8),
+            (Type::Prim(PrimType::U8), 8),
+            (Type::Prim(PrimType::I16), 16),
+            (Type::Prim(PrimType::U16), 16),
+            (Type::Prim(PrimType::I32), 32),
+            (Type::Prim(PrimType::U32), 32),
+            (Type::Prim(PrimType::I64), 64),
+            (Type::Prim(PrimType::U64), 64),
+            (Type::Prim(PrimType::I128), 128),
+            (Type::Prim(PrimType::U128), 128),
+        ];
+        for (ty, bits) in widths {
+            assert!(MirLowerer::eval_hir_const_int(&HirExpr::Binary(
+                izel_parser::ast::BinaryOp::Shl,
+                int_lit(1),
+                int_lit(bits),
+                ty.clone()
+            ))
+            .is_none());
+            assert!(MirLowerer::eval_hir_const_int(&HirExpr::Binary(
+                izel_parser::ast::BinaryOp::Shr,
+                int_lit(1),
+                int_lit(bits),
+                ty.clone()
+            ))
+            .is_none());
+        }
+        // Unsigned logical right shift of -1 as u8 >> 1 == 127, and u128 >> 127 == 1
+        assert_eq!(
+            MirLowerer::eval_hir_const_int(&HirExpr::Binary(
+                izel_parser::ast::BinaryOp::Shr,
+                int_lit(-1),
+                int_lit(1),
+                Type::Prim(PrimType::U8),
+            )),
+            Some(127)
+        );
+        assert_eq!(
+            MirLowerer::eval_hir_const_int(&HirExpr::Binary(
+                izel_parser::ast::BinaryOp::Shr,
+                int_lit(-1),
+                int_lit(127),
+                Type::Prim(PrimType::U128),
+            )),
+            Some(1)
         );
     }
 }

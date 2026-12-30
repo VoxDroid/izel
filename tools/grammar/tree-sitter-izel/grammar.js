@@ -25,13 +25,28 @@ module.exports = grammar({
         $.macro_decl,
         $.static_decl,
         $.extern_decl,
+        $.bridge_decl,
         $.ward_decl,
         $.draw_decl,
         $.statement,
       ),
 
     attribute: ($) =>
-      seq("#", "[", $.identifier, optional(seq("(", optional(commaSep1($.identifier)), ")")), "]"),
+      choice(
+        seq("@", $.identifier, optional(seq("(", optional(commaSep1($.expr)), ")"))),
+        seq("#", "[", $.identifier, optional(seq("(", optional(commaSep1($.identifier)), ")")), "]"),
+      ),
+
+    bridge_decl: ($) =>
+      seq(
+        repeat($.attribute),
+        optional($.visibility),
+        "bridge",
+        optional($.string),
+        "{",
+        repeat($.forge_decl),
+        "}",
+      ),
 
     visibility: (_$) => choice("open", "hidden", "pkg"),
 
@@ -228,7 +243,7 @@ module.exports = grammar({
 
     let_stmt: ($) =>
       seq(
-        choice(seq("let", optional("~")), "~"),
+        choice(seq("let", optional(choice("sole", "~"))), "~"),
         $.identifier,
         optional(seq(":", $.type_expr)),
         "=",
@@ -294,6 +309,7 @@ module.exports = grammar({
         $.unary_expr,
         $.tide_expr,
         $.seek_expr,
+        $.raw_expr,
         $.call_expr,
         $.field_expr,
         $.index_expr,
@@ -310,7 +326,7 @@ module.exports = grammar({
     binary_expr: ($) =>
       choice(
         prec.left(1, seq($.expr, "|>", $.expr)),
-        prec.right(2, seq($.expr, "??", $.expr)),
+        prec.left(2, seq($.expr, "??", $.expr)),
         prec.left(3, seq($.expr, "catch", $.expr)),
         prec.left(4, seq($.expr, choice("||", "or"), $.expr)),
         prec.left(5, seq($.expr, choice("&&", "and"), $.expr)),
@@ -326,11 +342,13 @@ module.exports = grammar({
 
     cast_expr: ($) => prec.left(14, seq($.expr, "as", $.type_expr)),
 
-    unary_expr: ($) => prec.right(15, seq(choice("-", "!", "&", "*"), $.expr)),
+    unary_expr: ($) => prec.right(15, seq(choice("-", "!", "not", "~", "&", "*"), $.expr)),
 
     tide_expr: ($) => prec.right(15, seq("tide", $.expr)),
 
     seek_expr: ($) => prec.right(15, seq("seek", $.expr)),
+
+    raw_expr: ($) => seq("raw", $.block),
 
     field_expr: ($) => prec.left(16, seq($.expr, ".", $.identifier)),
 

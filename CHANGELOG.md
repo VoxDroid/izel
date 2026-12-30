@@ -4,6 +4,18 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
+## [0.101.0] - 2026-12-30
+
+### Fixed & Hardened (Tracks 1–10 Mega-Wave)
+- **Parser (`izel_parser`)**: Split `paren_depth` and `bracket_depth` in `has_closing_angles_from` and extracted `is_shr_at(idx, needed_gt)` so chained `>>` right-shifts inside nested generic arguments and bracketed expressions parse unambiguously.
+- **Type Checker & MIR (`izel_typeck`, `izel_mir`)**: Added deferred `Copy` verification (`deferred_copy_checks` + `flush_deferred_copy_checks`) for `[val; N]` (`N > 1`) when `val` initially infers as `Type::Var(_)`, and made `eval_hir_const_int` enforce integer-width shift bounds (`0..bits`) with logical unsigned `Shr`.
+- **Codegen (`izel_codegen`)**: Fixed `is_unsigned_rvalue` on `Rvalue::Cast` to inspect the target type's signedness, added explicit `Float -> Bool` lowering (`fcmp one 0.0`), and replaced the permissive `_ => val` cast fallback with a strict type-equality guard returning an error on unsupported mismatched casts.
+- **Incremental Cache & Driver (`izel_query`, `izel_driver`)**: Rejected symlinked cache root directories in `IncrementalCache::store` before `create_dir_all`, and added the `"file"` field to lint, type-check, and borrow-check `--error-format json` diagnostics.
+- **Package Manager (`izel_pm`)**: Added `GIT_CONFIG_NOSYSTEM=1` to `hardened_git_command()`, qualified tag/branch verification in `verify_checkout` as `refs/tags/<tag>^{commit}` and `refs/heads/<branch>^{commit}`, and ran `verify_checkout(&stage_dir)` before atomic rename on fresh clones.
+- **Standard Library (`std/http.iz`, `std/collections.iz`, `std/json.iz`)**: Documented the NUL-terminated `str` body contract on `http_post` and `http_send_response`, prevented unnecessary bucket doubling in `strmap_put_grow` when only the key pool compacts, and extracted `json_find_key_value_unchecked`.
+- **LSP & Doc Generator (`izel_lsp`, `izel_doc`)**: Fixed a UTF-8 byte-boundary panic in `filter_completion_items_for_position`, stopped single `:` type-annotation triggers from suppressing keywords, and aligned `izel_doc::format_binary_op` with canonical `and`/`or` keywords.
+- **Installer, Grammars & Spec (`install.ps1`, `tree-sitter-izel`, `vscode-izel`, `appendix-a-grammar.md`)**: Extracted `Restore-IzelBinaries` rollback helper in `install.ps1`; aligned `grammar.js` (`??` left-associative, unary `not`/`~`, `@attr`, `bridge_decl`, `raw_expr`, `let sole`), `izel.tmLanguage.json` (raw/byte strings, uppercase radix prefixes, integer-mantissa scientific notation), and Appendix A EBNF (`dual_decl`, `macro_decl`, `bridge_decl`).
+
 ## [0.100.0] - 2026-12-30
 
 ### Fixed
