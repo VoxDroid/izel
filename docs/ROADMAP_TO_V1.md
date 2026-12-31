@@ -1,6 +1,6 @@
 # Izel Roadmap to `v0.112.0` & `v1.0.0`
 
-**Current Milestone:** `v0.112.0` (10-Track Mega-Wave: Unification Rollback, Phi Zone Escape, SIMD Codegen, Blood Challenger & Chart Automation, Book/GH-Pages Refresh, WASM & Dependabot Hygiene)
+**Current Milestone:** `v0.112.0` (10-Track Mega-Wave: Blood Challenger Benchmarks, AOT Codegen/MIR/Typeck Upgrades, Full Book & Tooling Refresh)
 **Last Updated:** 2026-12-31
 **Repository:** [VoxDroid/izel](https://github.com/VoxDroid/izel)
 
