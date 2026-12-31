@@ -1554,6 +1554,25 @@ impl MirLowerer {
                 };
                 Some(Self::normalize_const_int(raw, bits, is_unsigned))
             }
+            HirExpr::Cast(inner, ty) => match ty {
+                Type::Prim(
+                    PrimType::I8
+                    | PrimType::U8
+                    | PrimType::I16
+                    | PrimType::U16
+                    | PrimType::I32
+                    | PrimType::U32
+                    | PrimType::I64
+                    | PrimType::U64
+                    | PrimType::I128
+                    | PrimType::U128,
+                ) => {
+                    let (bits, is_unsigned) = Self::int_width_and_signedness(ty);
+                    let v = Self::eval_hir_const_int(inner)?;
+                    Some(Self::normalize_const_int(v, bits, is_unsigned))
+                }
+                _ => None,
+            },
             _ => None,
         }
     }
@@ -4312,6 +4331,34 @@ mod tests {
                 Type::Prim(PrimType::U8),
             )),
             Some(10)
+        );
+    }
+
+    #[test]
+    fn test_v01060_eval_hir_const_int_cast() {
+        let int_lit = |n: i128| Box::new(HirExpr::Literal(izel_parser::ast::Literal::Int(n)));
+        assert_eq!(
+            MirLowerer::eval_hir_const_int(&HirExpr::Cast(int_lit(259), Type::Prim(PrimType::U8))),
+            Some(3)
+        );
+        assert_eq!(
+            MirLowerer::eval_hir_const_int(&HirExpr::Cast(int_lit(200), Type::Prim(PrimType::I8))),
+            Some(-56)
+        );
+        assert_eq!(
+            MirLowerer::eval_hir_const_int(&HirExpr::Cast(int_lit(4), Type::Prim(PrimType::I32))),
+            Some(4)
+        );
+        assert_eq!(
+            MirLowerer::eval_hir_const_int(&HirExpr::Cast(int_lit(4), Type::Prim(PrimType::F64))),
+            None
+        );
+        assert_eq!(
+            MirLowerer::eval_hir_const_int(&HirExpr::Cast(
+                Box::new(HirExpr::Literal(izel_parser::ast::Literal::Bool(true))),
+                Type::Prim(PrimType::I32),
+            )),
+            None
         );
     }
 }

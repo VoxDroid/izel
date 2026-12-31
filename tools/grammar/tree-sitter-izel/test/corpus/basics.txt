@@ -42,3 +42,22 @@ forge nonneg(x: int) -> int {
     (param (identifier) (type_expr))
     (type_expr)
     (block)))
+
+==================
+Array and cast expressions
+==================
+
+forge arrays(x: int) -> int {
+    let a = [1, 2, 3]
+    let b = [0; 4]
+    give x as int
+}
+
+---
+
+(source_file
+  (forge_decl
+    (identifier)
+    (param (identifier) (type_expr))
+    (type_expr)
+    (block)))

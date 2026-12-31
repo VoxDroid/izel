@@ -153,7 +153,7 @@ jobs:
           sudo DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends llvm-17-dev clang-17 libpolly-17-dev
 
       - name: Setup Rust nightly toolchain
-        uses: dtolnay/rust-toolchain@433b34784f5b975f1a98afdfcd8723899f9db394 # nightly
+        uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # nightly
         with:
           components: llvm-tools-preview
 

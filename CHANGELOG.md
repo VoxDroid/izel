@@ -4,6 +4,20 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
+## [0.106.0] - 2026-12-31
+
+### Added
+- **Const Evaluation (`crates/izel_parser/src/eval.rs`, `crates/izel_mir/src/lower.rs`)**: Added primitive `Expr::Cast` evaluation to `izel_parser::eval` (width-normalized signed/unsigned integers, finite floats, and `fcmp une`-aligned `bool` casts) and `HirExpr::Cast` integer folding to `MirLowerer::eval_hir_const_int` for array-repeat length expressions.
+- **Doc Generator (`crates/izel_doc/src/lib.rs`)**: Rendered `Expr::Path` (with optional turbofish generic args), `Expr::Array`, and `Expr::ArrayRepeat` in `format_const_expr_prec` instead of falling back to `_`.
+- **Tree-sitter Corpus (`tools/grammar/tree-sitter-izel/test/corpus/basics.txt`)**: Added corpus test coverage for array literals, array repeats, and `as` cast expressions.
+
+### Fixed
+- **Driver Diagnostics (`crates/izel_driver/src/main.rs`)**: Switched drawn-module syntax error code from unregistered `E001` to cataloged `E0101` (`Unexpected token`) so `izelc --explain E0101` resolves cleanly.
+- **Roadmap (`docs/ROADMAP_TO_V1.md`)**: Synchronized milestone rows, theme header, and detailed tracking entries for `v0.100.0`–`v0.106.0`.
+
+### Changed
+- **Dependencies & CI**: Updated `libc` (`0.2.191` -> `0.2.192`), `tokio` (`1.54.2` -> `1.55.0`), `dtolnay/rust-toolchain`, and `softprops/action-gh-release` (`v3.1.0`).
+
 ## [0.105.0] - 2026-12-30
 
 ### Fixed

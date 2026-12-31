@@ -18,6 +18,81 @@ pub fn eval_expr(expr: &Expr, context: &HashMap<String, ConstValue>) -> ConstVal
     eval_expr_in_scope(expr, &mut scoped, &mut mutables)
 }
 
+fn normalize_cast_int(v: i128, bits: u32, is_unsigned: bool) -> i128 {
+    if bits == 128 {
+        return v;
+    }
+    let mask = (1u128 << bits) - 1;
+    let masked = (v as u128) & mask;
+    if is_unsigned {
+        masked as i128
+    } else {
+        let sign = 1u128 << (bits - 1);
+        if (masked & sign) != 0 {
+            (masked | !mask) as i128
+        } else {
+            masked as i128
+        }
+    }
+}
+
+fn eval_cast(val: ConstValue, ty: &crate::ast::Type) -> ConstValue {
+    let name = match ty {
+        crate::ast::Type::Prim(s) => s.as_str(),
+        crate::ast::Type::Path(segs, args) if segs.len() == 1 && args.is_empty() => {
+            segs[0].as_str()
+        }
+        _ => return ConstValue::Unknown,
+    };
+    enum Target {
+        Int(u32, bool),
+        Float(bool), // true = f32
+        Bool,
+    }
+    let target = match name {
+        "i8" => Target::Int(8, false),
+        "i16" => Target::Int(16, false),
+        "i32" | "int" => Target::Int(32, false),
+        "i64" | "isize" => Target::Int(64, false),
+        "i128" => Target::Int(128, false),
+        "u8" | "byte" => Target::Int(8, true),
+        "u16" => Target::Int(16, true),
+        "u32" | "char" => Target::Int(32, true),
+        "u64" | "usize" => Target::Int(64, true),
+        "u128" => Target::Int(128, true),
+        "f32" => Target::Float(true),
+        "f64" | "float" => Target::Float(false),
+        "bool" => Target::Bool,
+        _ => return ConstValue::Unknown,
+    };
+    match (val, target) {
+        (ConstValue::Int(n), Target::Int(bits, unsigned)) => {
+            ConstValue::Int(normalize_cast_int(n, bits, unsigned))
+        }
+        (ConstValue::Int(n), Target::Float(is_f32)) => {
+            let f = if is_f32 { (n as f32) as f64 } else { n as f64 };
+            ConstValue::Float(f)
+        }
+        (ConstValue::Int(n), Target::Bool) => ConstValue::Bool(n != 0),
+        (ConstValue::Float(f), Target::Int(bits, unsigned)) if f.is_finite() => {
+            ConstValue::Int(normalize_cast_int(f as i128, bits, unsigned))
+        }
+        (ConstValue::Float(f), Target::Float(is_f32)) if f.is_finite() => {
+            let out = if is_f32 { (f as f32) as f64 } else { f };
+            if out.is_finite() {
+                ConstValue::Float(out)
+            } else {
+                ConstValue::Unknown
+            }
+        }
+        (ConstValue::Float(f), Target::Bool) => ConstValue::Bool(f != 0.0),
+        (ConstValue::Bool(b), Target::Int(_, _)) => ConstValue::Int(i128::from(b)),
+        (ConstValue::Bool(b), Target::Float(_)) => ConstValue::Float(if b { 1.0 } else { 0.0 }),
+        (ConstValue::Bool(b), Target::Bool) => ConstValue::Bool(b),
+        _ => ConstValue::Unknown,
+    }
+}
+
 fn eval_expr_in_scope(
     expr: &Expr,
     context: &mut HashMap<String, ConstValue>,
@@ -201,6 +276,10 @@ fn eval_expr_in_scope(
                 },
                 _ => ConstValue::Unknown,
             }
+        }
+        Expr::Cast(inner, ty) => {
+            let v = eval_expr_in_scope(inner, context, mutables);
+            eval_cast(v, ty)
         }
         _ => ConstValue::Unknown,
     }
@@ -582,5 +661,197 @@ mod tests {
             span: sp,
         });
         assert_eq!(eval_expr(&outer, &ctx), ConstValue::Int(2));
+    }
+
+    #[test]
+    fn test_v01060_eval_cast_primitives_and_edges() {
+        use crate::ast::Type;
+        let ctx = std::collections::HashMap::new();
+        let cast = |e: Expr, ty: Type| eval_expr(&Expr::Cast(Box::new(e), ty), &ctx);
+
+        assert_eq!(
+            cast(Expr::Literal(Literal::Int(259)), Type::Prim("u8".into())),
+            ConstValue::Int(3)
+        );
+        assert_eq!(
+            cast(Expr::Literal(Literal::Int(-1)), Type::Prim("u8".into())),
+            ConstValue::Int(255)
+        );
+        assert_eq!(
+            cast(Expr::Literal(Literal::Int(200)), Type::Prim("i8".into())),
+            ConstValue::Int(-56)
+        );
+        assert_eq!(
+            cast(Expr::Literal(Literal::Int(42)), Type::Prim("i16".into())),
+            ConstValue::Int(42)
+        );
+        assert_eq!(
+            cast(Expr::Literal(Literal::Int(42)), Type::Prim("int".into())),
+            ConstValue::Int(42)
+        );
+        assert_eq!(
+            cast(Expr::Literal(Literal::Int(42)), Type::Prim("i64".into())),
+            ConstValue::Int(42)
+        );
+        assert_eq!(
+            cast(Expr::Literal(Literal::Int(42)), Type::Prim("i128".into())),
+            ConstValue::Int(42)
+        );
+        assert_eq!(
+            cast(Expr::Literal(Literal::Int(42)), Type::Prim("u16".into())),
+            ConstValue::Int(42)
+        );
+        assert_eq!(
+            cast(Expr::Literal(Literal::Int(65)), Type::Prim("char".into())),
+            ConstValue::Int(65)
+        );
+        assert_eq!(
+            cast(Expr::Literal(Literal::Int(42)), Type::Prim("u64".into())),
+            ConstValue::Int(42)
+        );
+        assert_eq!(
+            cast(Expr::Literal(Literal::Int(42)), Type::Prim("u128".into())),
+            ConstValue::Int(42)
+        );
+        assert_eq!(
+            cast(
+                Expr::Literal(Literal::Int(7)),
+                Type::Path(vec!["u8".into()], vec![])
+            ),
+            ConstValue::Int(7)
+        );
+        assert_eq!(
+            cast(
+                Expr::Literal(Literal::Int(7)),
+                Type::Path(vec!["Custom".into()], vec![])
+            ),
+            ConstValue::Unknown
+        );
+        assert_eq!(
+            cast(
+                Expr::Literal(Literal::Int(7)),
+                Type::Path(vec!["a".into(), "b".into()], vec![]),
+            ),
+            ConstValue::Unknown
+        );
+        assert_eq!(
+            cast(
+                Expr::Literal(Literal::Int(7)),
+                Type::Path(
+                    vec!["u8".into()],
+                    vec![crate::ast::GenericArg::Type(Type::Prim("int".into()))],
+                ),
+            ),
+            ConstValue::Unknown
+        );
+        assert_eq!(
+            cast(Expr::Literal(Literal::Int(7)), Type::Error),
+            ConstValue::Unknown
+        );
+
+        assert_eq!(
+            cast(Expr::Literal(Literal::Int(0)), Type::Prim("bool".into())),
+            ConstValue::Bool(false)
+        );
+        assert_eq!(
+            cast(
+                Expr::Literal(Literal::Int(0x100)),
+                Type::Prim("bool".into())
+            ),
+            ConstValue::Bool(true)
+        );
+        assert_eq!(
+            cast(Expr::Literal(Literal::Int(5)), Type::Prim("f32".into())),
+            ConstValue::Float(5.0)
+        );
+        assert_eq!(
+            cast(Expr::Literal(Literal::Int(5)), Type::Prim("f64".into())),
+            ConstValue::Float(5.0)
+        );
+        assert_eq!(
+            cast(
+                Expr::Literal(Literal::Int(i128::MAX)),
+                Type::Prim("f32".into())
+            ),
+            ConstValue::Float((i128::MAX as f32) as f64)
+        );
+
+        assert_eq!(
+            cast(Expr::Literal(Literal::Float(3.9)), Type::Prim("int".into())),
+            ConstValue::Int(3)
+        );
+        assert_eq!(
+            cast(
+                Expr::Literal(Literal::Float(f64::NAN)),
+                Type::Prim("int".into())
+            ),
+            ConstValue::Unknown
+        );
+        assert_eq!(
+            cast(Expr::Literal(Literal::Float(1.5)), Type::Prim("f32".into())),
+            ConstValue::Float(1.5)
+        );
+        assert_eq!(
+            cast(Expr::Literal(Literal::Float(1.5)), Type::Prim("f64".into())),
+            ConstValue::Float(1.5)
+        );
+        assert_eq!(
+            cast(
+                Expr::Literal(Literal::Float(1e300)),
+                Type::Prim("f32".into())
+            ),
+            ConstValue::Unknown
+        );
+        assert_eq!(
+            cast(
+                Expr::Literal(Literal::Float(f64::INFINITY)),
+                Type::Prim("f64".into())
+            ),
+            ConstValue::Unknown
+        );
+        assert_eq!(
+            cast(
+                Expr::Literal(Literal::Float(-0.0)),
+                Type::Prim("bool".into())
+            ),
+            ConstValue::Bool(false)
+        );
+        assert_eq!(
+            cast(
+                Expr::Literal(Literal::Float(f64::NAN)),
+                Type::Prim("bool".into())
+            ),
+            ConstValue::Bool(true)
+        );
+
+        assert_eq!(
+            cast(Expr::Literal(Literal::Bool(true)), Type::Prim("int".into())),
+            ConstValue::Int(1)
+        );
+        assert_eq!(
+            cast(
+                Expr::Literal(Literal::Bool(false)),
+                Type::Prim("f64".into())
+            ),
+            ConstValue::Float(0.0)
+        );
+        assert_eq!(
+            cast(Expr::Literal(Literal::Bool(true)), Type::Prim("f64".into())),
+            ConstValue::Float(1.0)
+        );
+        assert_eq!(
+            cast(
+                Expr::Literal(Literal::Bool(true)),
+                Type::Prim("bool".into())
+            ),
+            ConstValue::Bool(true)
+        );
+        assert_eq!(
+            cast(
+                Expr::Literal(Literal::Str("hi".into())),
+                Type::Prim("int".into())
+            ),
+            ConstValue::Unknown
+        );
     }
 }

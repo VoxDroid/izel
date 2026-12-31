@@ -687,7 +687,7 @@ fn main() -> Result<()> {
             {
                 err_span.source_id = file_id;
                 let diag =
-                    izel_diagnostics::error_with_code("E001", "syntax error in drawn module")
+                    izel_diagnostics::error_with_code("E0101", "syntax error in drawn module")
                         .with_label(izel_diagnostics::primary_label(err_span, "parse error"));
                 typeck.diagnostics.push(diag);
                 continue;

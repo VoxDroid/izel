@@ -733,3 +733,114 @@ fn test_v0900_eval_unary_neg_nonfinite_float_returns_unknown() {
     assert_eq!(eval_expr(&neg_nan, &ctx), ConstValue::Unknown);
     assert_eq!(eval_expr(&neg_ok, &ctx), ConstValue::Float(-2.5));
 }
+
+#[test]
+fn test_v01060_rlib_eval_cast() {
+    use izel_parser::ast::{Expr, GenericArg, Literal, Type};
+    use izel_parser::eval::{eval_expr, ConstValue};
+    let ctx = std::collections::HashMap::new();
+    let cast = |e: Expr, ty: Type| eval_expr(&Expr::Cast(Box::new(e), ty), &ctx);
+    assert_eq!(
+        cast(Expr::Literal(Literal::Int(259)), Type::Prim("u8".into())),
+        ConstValue::Int(3)
+    );
+    assert_eq!(
+        cast(Expr::Literal(Literal::Int(200)), Type::Prim("i8".into())),
+        ConstValue::Int(-56)
+    );
+    assert_eq!(
+        cast(Expr::Literal(Literal::Int(42)), Type::Prim("i128".into())),
+        ConstValue::Int(42)
+    );
+    assert_eq!(
+        cast(Expr::Literal(Literal::Int(0)), Type::Prim("bool".into())),
+        ConstValue::Bool(false)
+    );
+    assert_eq!(
+        cast(Expr::Literal(Literal::Int(5)), Type::Prim("f32".into())),
+        ConstValue::Float(5.0)
+    );
+    assert_eq!(
+        cast(Expr::Literal(Literal::Int(5)), Type::Prim("f64".into())),
+        ConstValue::Float(5.0)
+    );
+    assert_eq!(
+        cast(Expr::Literal(Literal::Float(3.9)), Type::Prim("int".into())),
+        ConstValue::Int(3)
+    );
+    assert_eq!(
+        cast(
+            Expr::Literal(Literal::Float(f64::NAN)),
+            Type::Prim("int".into())
+        ),
+        ConstValue::Unknown
+    );
+    assert_eq!(
+        cast(Expr::Literal(Literal::Float(1.5)), Type::Prim("f32".into())),
+        ConstValue::Float(1.5)
+    );
+    assert_eq!(
+        cast(
+            Expr::Literal(Literal::Float(1e300)),
+            Type::Prim("f32".into())
+        ),
+        ConstValue::Unknown
+    );
+    assert_eq!(
+        cast(
+            Expr::Literal(Literal::Float(f64::NAN)),
+            Type::Prim("bool".into())
+        ),
+        ConstValue::Bool(true)
+    );
+    assert_eq!(
+        cast(Expr::Literal(Literal::Bool(true)), Type::Prim("int".into())),
+        ConstValue::Int(1)
+    );
+    assert_eq!(
+        cast(
+            Expr::Literal(Literal::Bool(false)),
+            Type::Prim("f64".into())
+        ),
+        ConstValue::Float(0.0)
+    );
+    assert_eq!(
+        cast(Expr::Literal(Literal::Bool(true)), Type::Prim("f64".into())),
+        ConstValue::Float(1.0)
+    );
+    assert_eq!(
+        cast(
+            Expr::Literal(Literal::Bool(true)),
+            Type::Prim("bool".into())
+        ),
+        ConstValue::Bool(true)
+    );
+    assert_eq!(
+        cast(
+            Expr::Literal(Literal::Int(7)),
+            Type::Path(vec!["u8".into()], vec![])
+        ),
+        ConstValue::Int(7)
+    );
+    assert_eq!(
+        cast(
+            Expr::Literal(Literal::Int(7)),
+            Type::Path(vec!["a".into(), "b".into()], vec![])
+        ),
+        ConstValue::Unknown
+    );
+    assert_eq!(
+        cast(
+            Expr::Literal(Literal::Int(7)),
+            Type::Path(
+                vec!["u8".into()],
+                vec![GenericArg::Type(Type::Prim("int".into()))]
+            )
+        ),
+        ConstValue::Unknown
+    );
+    assert_eq!(
+        cast(Expr::Literal(Literal::Int(7)), Type::Error),
+        ConstValue::Unknown
+    );
+}
