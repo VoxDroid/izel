@@ -1844,13 +1844,22 @@ fn project_root_manifest_path() -> std::path::PathBuf {
     env::current_dir().unwrap_or_default().join("Izel.toml")
 }
 
+fn parse_section_header(line: &str) -> Option<&str> {
+    let without_comment = line.split('#').next().unwrap_or(line).trim();
+    if without_comment.starts_with('[') && without_comment.ends_with(']') {
+        Some(without_comment)
+    } else {
+        None
+    }
+}
+
 fn upsert_dependency(manifest_src: &str, section: &str, package: &str, value: &str) -> String {
     let mut lines: Vec<String> = manifest_src.lines().map(ToString::to_string).collect();
     let section_header = format!("[{}]", section);
 
     let mut sec_start = None;
     for (idx, line) in lines.iter().enumerate() {
-        if line.trim() == section_header {
+        if parse_section_header(line) == Some(section_header.as_str()) {
             sec_start = Some(idx);
             break;
         }
@@ -1868,8 +1877,7 @@ fn upsert_dependency(manifest_src: &str, section: &str, package: &str, value: &s
     let start = sec_start.expect("section start must exist");
     let mut end = lines.len();
     for (idx, line) in lines.iter().enumerate().skip(start + 1) {
-        let t = line.trim();
-        if t.starts_with('[') && t.ends_with(']') {
+        if parse_section_header(line).is_some() {
             end = idx;
             break;
         }

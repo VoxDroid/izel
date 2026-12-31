@@ -845,7 +845,8 @@ impl TypeChecker {
             EffectSet::Row(vals, tail) => {
                 vals.iter().all(|e| *e == Effect::Pure) && self.effect_set_is_pure(&tail)
             }
-            EffectSet::Var(_) | EffectSet::Param(_) => true,
+            EffectSet::Var(_) => true,
+            EffectSet::Param(_) => false,
         }
     }
 
@@ -2166,7 +2167,7 @@ impl TypeChecker {
                 self.exit_level();
 
                 let var_ty = self.prune(&var_ty);
-                let scheme = self.generalize(&var_ty);
+                let scheme = self.generalize_with_params(&var_ty, false);
                 self.define_scheme(name.clone(), scheme.clone());
 
                 if let ast::Pattern::Ident(_, _, span) = pat {
@@ -2612,8 +2613,13 @@ impl TypeChecker {
                 self.accumulate_effects(&current_pruned, &tail);
             }
             EffectSet::Var(_) | EffectSet::Param(_) => {
-                // For variables or parameters, we unify to ensure the current set covers them
-                self.unify_effects(&current_pruned, &new_pruned);
+                if !self.unify_effects(&current_pruned, &new_pruned) {
+                    self.diagnostics
+                        .push(izel_diagnostics::Diagnostic::error().with_message(format!(
+                            "Effect mismatch: cannot accumulate {:?} into {:?}",
+                            new_pruned, current_pruned
+                        )));
+                }
             }
         }
     }
@@ -2633,9 +2639,21 @@ impl TypeChecker {
                     self.add_single_effect(&tail, e);
                 }
             }
-            EffectSet::Concrete(_) | EffectSet::Param(_) => {
-                // Cannot add to fixed sets or parameters during inference.
-                // These are usually checked during unification.
+            EffectSet::Concrete(v) => {
+                if !v.contains(&e) {
+                    self.diagnostics
+                        .push(izel_diagnostics::Diagnostic::error().with_message(format!(
+                            "Unhandled effect {:?} is not permitted in concrete effect set {:?}",
+                            e, v
+                        )));
+                }
+            }
+            EffectSet::Param(name) => {
+                self.diagnostics
+                    .push(izel_diagnostics::Diagnostic::error().with_message(format!(
+                        "Unhandled effect {:?} cannot be added to abstract effect parameter `{}`",
+                        e, name
+                    )));
             }
         }
     }
@@ -4124,6 +4142,10 @@ impl TypeChecker {
     }
 
     fn generalize(&self, ty: &Type) -> Scheme {
+        self.generalize_with_params(ty, true)
+    }
+
+    fn generalize_with_params(&self, ty: &Type, generalize_params: bool) -> Scheme {
         let mut vars = Vec::new();
         let mut effect_vars = Vec::new();
         let mut names = Vec::new();
@@ -4138,6 +4160,7 @@ impl TypeChecker {
             &mut seen_effects,
             &mut names,
             &mut seen_names,
+            generalize_params,
         );
         Scheme {
             vars,
@@ -4153,6 +4176,7 @@ impl TypeChecker {
         }
     }
 
+    #[allow(clippy::too_many_arguments)]
     fn find_gen_vars(
         &self,
         ty: &Type,
@@ -4162,6 +4186,7 @@ impl TypeChecker {
         seen_effects: &mut std::collections::HashSet<usize>,
         names: &mut Vec<String>,
         seen_names: &mut std::collections::HashSet<String>,
+        generalize_params: bool,
     ) {
         let ty = self.prune(ty);
         match ty {
@@ -4174,7 +4199,7 @@ impl TypeChecker {
                 }
             }
             Type::Param(name) => {
-                if seen_names.insert(name.clone()) {
+                if generalize_params && seen_names.insert(name.clone()) {
                     names.push(name.clone());
                 }
             }
@@ -4192,6 +4217,7 @@ impl TypeChecker {
                         seen_effects,
                         names,
                         seen_names,
+                        generalize_params,
                     );
                 }
                 self.find_gen_vars(
@@ -4202,6 +4228,7 @@ impl TypeChecker {
                     seen_effects,
                     names,
                     seen_names,
+                    generalize_params,
                 );
                 self.find_gen_effect_vars(&effects, effect_vars, seen_effects);
             }
@@ -4219,6 +4246,7 @@ impl TypeChecker {
                     seen_effects,
                     names,
                     seen_names,
+                    generalize_params,
                 );
             }
             Type::Static(fields) => {
@@ -4231,6 +4259,7 @@ impl TypeChecker {
                         seen_effects,
                         names,
                         seen_names,
+                        generalize_params,
                     );
                 }
             }
@@ -4243,6 +4272,7 @@ impl TypeChecker {
                     seen_effects,
                     names,
                     seen_names,
+                    generalize_params,
                 );
             }
             _ => {}
@@ -13098,5 +13128,17 @@ forge main(big: i64) -> i32 {
             &Type::Witness(Box::new(Type::Prim(PrimType::I32))),
             true
         ));
+
+        // Concrete effect set already containing the effect should not emit a diagnostic.
+        let mut tc3 = TypeChecker::new();
+        tc3.add_single_effect(&EffectSet::Concrete(vec![Effect::IO]), Effect::IO);
+        assert!(tc3.diagnostics.is_empty());
+
+        assert!(!tc3.effect_set_is_pure(&EffectSet::Param("E".to_string())));
+
+        // Local let-binding of a rigid generic Type::Param must not re-quantify the param.
+        let tc4 = TypeChecker::new();
+        let scheme = tc4.generalize_with_params(&Type::Param("T".to_string()), false);
+        assert!(scheme.param_names.is_empty());
     }
 }

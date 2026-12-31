@@ -2944,10 +2944,16 @@ forge compile_module_to_ir(src: str, out_path: str, emit_preamble: int, str_base
                     given bi + 1 < s_end {
                         let nb = str_byte_at(src, bi + 1)
                         out_b = nb
+                        given nb == 48 { out_b = 0 }
+                        given nb == 97 { out_b = 7 }
+                        given nb == 98 { out_b = 8 }
+                        given nb == 102 { out_b = 12 }
                         given nb == 110 { out_b = 10 }
-                        given nb == 116 { out_b = 9 }
                         given nb == 114 { out_b = 13 }
+                        given nb == 116 { out_b = 9 }
+                        given nb == 118 { out_b = 11 }
                         given nb == 34 { out_b = 34 }
+                        given nb == 39 { out_b = 39 }
                         given nb == 92 { out_b = 92 }
                         adv = 2
                     }

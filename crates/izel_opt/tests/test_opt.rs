@@ -1851,3 +1851,15 @@ fn v0960_opt_passes_handle_cast_and_array_rvalues() {
     let _ = DsePass.run(&mut mir);
     let _ = JumpThreadPass.run(&mut mir);
 }
+
+#[test]
+fn v0110_rlib_optimize_mir_module_without_inlining() {
+    let mut leaf = MirBody::new();
+    let e = leaf.entry;
+    leaf.blocks[e].terminator = Some(Terminator::Return(Some(Operand::Constant(Constant::Int(
+        1,
+    )))));
+    let mut bodies = vec![("leaf_only".to_string(), leaf)];
+    izel_opt::optimize_mir_module(&mut bodies);
+    assert_eq!(bodies.len(), 1);
+}

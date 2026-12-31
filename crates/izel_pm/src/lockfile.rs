@@ -653,32 +653,41 @@ pub fn generate_lockfile_from_manifest(
 /// - When `require_lockfile` is `true` (e.g. `--locked`, `--frozen`, `izel verify`),
 ///   a missing `Izel.lock` is an error.
 /// - Supports both `sha256:<64-hex>` (v2) and legacy `fnv1a64:<16-hex>` (v1 IEP-008) digests.
+fn read_optional_lockfile(
+    lock_path: &Path,
+    require_lockfile: bool,
+) -> Result<Option<String>, String> {
+    match fs::read_to_string(lock_path) {
+        Ok(content) => Ok(Some(content)),
+        Err(err)
+            if err.kind() == std::io::ErrorKind::NotFound
+                && fs::symlink_metadata(lock_path).is_err() =>
+        {
+            if require_lockfile {
+                Err(format!(
+                    "Izel.lock not found at {} (run `izel lock` to generate one)",
+                    lock_path.display()
+                ))
+            } else {
+                Ok(None)
+            }
+        }
+        Err(err) => Err(format!("failed to read Izel.lock: {}", err)),
+    }
+}
+
 pub fn verify_project_lockfile(
     project_root: &Path,
     cache_dir: Option<&Path>,
     require_lockfile: bool,
 ) -> Result<LockfileVerificationReport, String> {
     let lock_path = project_root.join("Izel.lock");
-    let lock_content = match fs::read_to_string(&lock_path) {
-        Ok(content) => content,
-        Err(err)
-            if err.kind() == std::io::ErrorKind::NotFound
-                && fs::symlink_metadata(&lock_path).is_err() =>
-        {
-            if require_lockfile {
-                return Err(format!(
-                    "Izel.lock not found at {} (run `izel lock` to generate one)",
-                    lock_path.display()
-                ));
-            }
-            return Ok(LockfileVerificationReport {
-                verified_packages: 0,
-                lockfile_version: 0,
-            });
-        }
-        Err(err) => return Err(format!("failed to read Izel.lock: {}", err)),
+    let Some(lock_content) = read_optional_lockfile(&lock_path, require_lockfile)? else {
+        return Ok(LockfileVerificationReport {
+            verified_packages: 0,
+            lockfile_version: 0,
+        });
     };
-
     verify_project_lockfile_with_content(project_root, &lock_content, cache_dir, require_lockfile)
 }
 
@@ -689,8 +698,12 @@ pub fn verify_project_lockfile_with_manifest(
     cache_dir: Option<&Path>,
     require_lockfile: bool,
 ) -> Result<LockfileVerificationReport, String> {
-    let lock_content =
-        fs::read_to_string(lock_path).map_err(|e| format!("failed to read Izel.lock: {}", e))?;
+    let Some(lock_content) = read_optional_lockfile(lock_path, require_lockfile)? else {
+        return Ok(LockfileVerificationReport {
+            verified_packages: 0,
+            lockfile_version: 0,
+        });
+    };
     verify_project_lockfile_content(
         project_root,
         manifest,
@@ -2653,6 +2666,27 @@ version = "1.0.0"
             super::verify_project_lockfile_content(&tmp, &manifest, miss, None, false).is_err()
         );
 
+        let _ = std::fs::remove_dir_all(&tmp);
+    }
+
+    #[test]
+    fn test_v0110_verify_with_manifest_optional_missing_lockfile_succeeds() {
+        let tmp = std::env::temp_dir().join(format!("izel_v0110_opt_lock_{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&tmp);
+        std::fs::create_dir_all(&tmp).unwrap();
+        let manifest =
+            crate::manifest::parse_manifest("[package]\nname = \"opt_app\"\nversion = \"0.1.0\"\n")
+                .unwrap();
+        let report = super::verify_project_lockfile_with_manifest(
+            &tmp,
+            &manifest,
+            &tmp.join("Izel.lock"),
+            None,
+            false,
+        )
+        .expect("missing lockfile should succeed when require_lockfile is false");
+        assert_eq!(report.verified_packages, 0);
+        assert_eq!(report.lockfile_version, 0);
         let _ = std::fs::remove_dir_all(&tmp);
     }
 }

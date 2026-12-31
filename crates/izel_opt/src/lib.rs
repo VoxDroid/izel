@@ -40,10 +40,15 @@ pub fn optimize_mir(body: &mut MirBody) {
 /// Optimize a module of named MIR bodies, including cross-function inlining and self-TCO.
 pub fn optimize_mir_module(bodies: &mut [(String, MirBody)]) {
     let pm = default_mir_pass_manager();
-    let _ = izel_mir::optim::Inline::run_module(bodies);
     for (name, body) in bodies.iter_mut() {
         let _ = izel_mir::optim::Tco::run_for_name(body, name);
         pm.run(body);
+    }
+    if izel_mir::optim::Inline::run_module(bodies) {
+        for (name, body) in bodies.iter_mut() {
+            let _ = izel_mir::optim::Tco::run_for_name(body, name);
+            pm.run(body);
+        }
     }
 }
 
@@ -299,5 +304,46 @@ mod v0302_opt_unit_tests {
             body.blocks[b3].terminator = Some(Terminator::Return(Some(Operand::Copy(Local(1)))));
             let _ = JumpThreadPass.run(&mut body);
         }
+    }
+
+    #[test]
+    fn optimize_mir_module_without_inlining_runs_single_pass() {
+        let mut body = izel_mir::MirBody::new();
+        let entry = body.entry;
+        body.blocks[entry].terminator = Some(Terminator::Return(Some(Operand::Constant(
+            Constant::Int(42),
+        ))));
+        let mut bodies = vec![("leaf".to_string(), body)];
+        optimize_mir_module(&mut bodies);
+        assert_eq!(bodies.len(), 1);
+
+        // Also cover the `Inline::run_module(bodies) == true` post-inline pass.
+        let mut callee = izel_mir::MirBody::new();
+        callee.arg_count = 0;
+        let ce = callee.entry;
+        callee.blocks[ce].terminator = Some(Terminator::Return(Some(Operand::Constant(
+            Constant::Int(7),
+        ))));
+
+        let mut caller = izel_mir::MirBody::new();
+        caller.arg_count = 0;
+        caller.locals.push(LocalData {
+            name: "r".into(),
+            ty: i64_ty(),
+        });
+        let cle = caller.entry;
+        caller.blocks[cle].instructions.push(Instruction::Call(
+            Some(Local(0)),
+            "callee".to_string(),
+            vec![],
+        ));
+        caller.blocks[cle].terminator = Some(Terminator::Return(Some(Operand::Copy(Local(0)))));
+
+        let mut mod_bodies = vec![
+            ("callee".to_string(), callee),
+            ("caller".to_string(), caller),
+        ];
+        optimize_mir_module(&mut mod_bodies);
+        assert_eq!(mod_bodies.len(), 2);
     }
 }

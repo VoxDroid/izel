@@ -19,7 +19,7 @@ Izel combines strict static typing with practical inference.
 
 ## Shape
 
-```izel
+```iz
 shape Point {
 	x: f64,
 	y: f64,
@@ -28,7 +28,7 @@ shape Point {
 
 ## Scroll
 
-```izel
+```iz
 scroll ResultLike<T, E> {
 	Ok(T),
 	Err(E),
@@ -37,7 +37,7 @@ scroll ResultLike<T, E> {
 
 ## Weave
 
-```izel
+```iz
 weave Printable {
 	forge print(&self)
 }
@@ -45,7 +45,7 @@ weave Printable {
 
 ## Generics
 
-```izel
+```iz
 forge identity<T>(x: T) -> T {
 	x
 }

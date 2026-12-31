@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Reproducible live benchmark suite for Izel v0.29.0 (LLVM 17 + WASM) vs C, C++20, Rust, Go, and Python."""
+"""Reproducible live benchmark suite for Izel v0.110.0 (LLVM 17 + WASM) vs Blood, C, C++20, Rust, Go, and Python."""
 
 import glob
 import json
@@ -291,7 +291,7 @@ def main():
         # 4. Sieve of Eratosthenes up to 1,000,000 (78498 primes)
         sieve_iz = os.path.join(tmp, "sieve.iz")
         with open(sieve_iz, "w") as f:
-            f.write(open("examples/sieve_primes.iz").read())
+            f.write(open(os.path.join(REPO_ROOT, "examples/sieve_primes.iz")).read())
         sieve_c = os.path.join(tmp, "sieve.c")
         sieve_c_bin = os.path.join(tmp, "sieve_c")
         with open(sieve_c, "w") as f:
@@ -417,7 +417,7 @@ def main():
         # 6. Zone Arena Allocation Stress (1,000,000 node allocations + bulk reset)
         zone_iz = os.path.join(tmp, "zone.iz")
         with open(zone_iz, "w") as f:
-            f.write(open("examples/zone_arena_stress.iz").read())
+            f.write(open(os.path.join(REPO_ROOT, "examples/zone_arena_stress.iz")).read())
         zone_c = os.path.join(tmp, "zone.c")
         zone_c_bin = os.path.join(tmp, "zone_c")
         with open(zone_c, "w") as f:
@@ -488,7 +488,7 @@ def main():
         # 7. SIMD f64x4 Vector Dot Product (4,000,000 elements)
         simd_iz = os.path.join(tmp, "simd_dot.iz")
         with open(simd_iz, "w") as f:
-            f.write(open("examples/simd_dot_product.iz").read())
+            f.write(open(os.path.join(REPO_ROOT, "examples/simd_dot_product.iz")).read())
         simd_c = os.path.join(tmp, "simd_dot.c")
         simd_c_bin = os.path.join(tmp, "simd_dot_c")
         with open(simd_c, "w") as f:
@@ -544,7 +544,7 @@ def main():
         # 8. Self-Hosted Izel Lexer Throughput (~1MB source buffer -> Zone Arena tokens)
         lex_iz = os.path.join(tmp, "selfhost_lex.iz")
         with open(lex_iz, "w") as f:
-            f.write(open("examples/selfhost_lexer_bench.iz").read())
+            f.write(open(os.path.join(REPO_ROOT, "examples/selfhost_lexer_bench.iz")).read())
         lex_c = os.path.join(tmp, "selfhost_lex.c")
         lex_c_bin = os.path.join(tmp, "selfhost_lex_c")
         with open(lex_c, "w") as f:
@@ -1196,6 +1196,57 @@ console.log(JSON.stringify(out));
     sys.path.insert(0, os.path.join(REPO_ROOT, "benchmarks"))
     from family_challengers import run_family_challengers
     run_family_challengers(results, run_timed)
+    from blood_challenger import run_blood_challenger
+    run_blood_challenger(results, run_timed)
+
+    # 7. Binary size & compile latency comparison (stripped vs unstripped native AOT)
+    with tempfile.TemporaryDirectory(prefix="izel_size_bench_") as size_tmp:
+        size_iz = os.path.join(size_tmp, "fib.iz")
+        size_c = os.path.join(size_tmp, "fib.c")
+        size_rs = os.path.join(size_tmp, "fib.rs")
+        with open(size_iz, "w") as f:
+            f.write(
+                "draw std/io\n"
+                "forge fib(n: i32) -> i32 { given n <= 1 { give n } give fib(n - 1) + fib(n - 2) }\n"
+                "forge main() -> int { println_int(fib(32))\n give 0 }\n"
+            )
+        with open(size_c, "w") as f:
+            f.write(
+                "#include <stdio.h>\n"
+                "int fib(int n) { return n <= 1 ? n : fib(n - 1) + fib(n - 2); }\n"
+                "int main(void) { printf(\"%d\\n\", fib(32)); return 0; }\n"
+            )
+        with open(size_rs, "w") as f:
+            f.write(
+                "fn fib(n: i32) -> i32 { if n <= 1 { n } else { fib(n - 1) + fib(n - 2) } }\n"
+                "fn main() { println!(\"{}\", fib(32)); }\n"
+            )
+        iz_bin = os.path.join(size_tmp, "fib_iz")
+        iz_strip_bin = os.path.join(size_tmp, "fib_iz_strip")
+        c_bin = os.path.join(size_tmp, "fib_c")
+        rs_bin = os.path.join(size_tmp, "fib_rs")
+        t0 = time.perf_counter()
+        subprocess.run([IZELC, size_iz, "-O3", "-o", iz_bin], check=True)
+        iz_compile_ms = round((time.perf_counter() - t0) * 1000.0, 2)
+        t0 = time.perf_counter()
+        subprocess.run([IZELC, size_iz, "-O3", "--strip", "-o", iz_strip_bin], check=True)
+        iz_strip_compile_ms = round((time.perf_counter() - t0) * 1000.0, 2)
+        t0 = time.perf_counter()
+        subprocess.run([CC_BIN, "-O3", "-s", size_c, "-o", c_bin], check=True)
+        c_compile_ms = round((time.perf_counter() - t0) * 1000.0, 2)
+        t0 = time.perf_counter()
+        subprocess.run(["rustc", "-O", "-C", "strip=symbols", size_rs, "-o", rs_bin], check=True)
+        rs_compile_ms = round((time.perf_counter() - t0) * 1000.0, 2)
+        results["binary_footprint_fib32"] = {
+            "izel_aot_o3_bytes": os.path.getsize(iz_bin),
+            "izel_aot_o3_compile_ms": iz_compile_ms,
+            "izel_aot_o3_strip_bytes": os.path.getsize(iz_strip_bin),
+            "izel_aot_o3_strip_compile_ms": iz_strip_compile_ms,
+            "c_o3_strip_bytes": os.path.getsize(c_bin),
+            "c_o3_strip_compile_ms": c_compile_ms,
+            "rust_o_strip_bytes": os.path.getsize(rs_bin),
+            "rust_o_strip_compile_ms": rs_compile_ms,
+        }
 
     out_json = os.path.join(REPO_ROOT, "benchmarks", "results.json")
     with open(out_json, "w", encoding="utf-8") as f:

@@ -112,7 +112,7 @@
       "patterns": [
         {
           "name": "keyword.control.izel",
-          "match": "\\b(?:forge|shape|scroll|weave|ward|echo|branch|given|else|loop|each|while|for|break|next|give|let|raw|bridge|flow|tide|zone|dual|seek|catch|draw|impl|type|alias|macro|static|extern|open|hidden|pkg|pure|sole|comptime|in|as|is|of|and|or|not|true|false|nil)\\b"
+          "match": "\\b(?:forge|shape|bind|scroll|weave|ward|echo|branch|given|else|loop|each|while|for|break|next|give|let|raw|bridge|flow|tide|zone|dual|seek|catch|draw|impl|type|alias|macro|static|extern|open|hidden|pkg|pure|sole|comptime|in|as|is|of|and|or|not|true|false|nil)\\b"
         }
       ]
     },

@@ -329,7 +329,15 @@ impl DocGenerator {
                     body.push_str("</code></pre>\n");
                     in_code = false;
                 } else {
-                    body.push_str("<pre><code>");
+                    let lang = line.trim_start_matches('`').trim();
+                    if lang.is_empty() {
+                        body.push_str("<pre><code>");
+                    } else {
+                        body.push_str(&format!(
+                            "<pre><code class=\"language-{}\">",
+                            Self::escape_html(lang)
+                        ));
+                    }
                     in_code = true;
                 }
                 continue;
@@ -742,7 +750,9 @@ mod v029_coverage_tests {
         assert!(html.contains("MyDual"));
         assert!(html.contains("MyWard"));
         assert!(html.contains("<ul>"));
-        assert!(html.contains("<pre><code>"));
+        assert!(html.contains("<pre><code class=\"language-iz\">"));
+        let plain_html = DocGenerator::render_markdown_html("plain", "```\nhello\n```\n");
+        assert!(plain_html.contains("<pre><code>hello"));
     }
 
     #[test]
