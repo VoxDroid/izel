@@ -34,7 +34,7 @@
       <a class="brand" href="../index.html">
         <img class="brand-mark" src="../assets/izel_icon.png" alt="Izel logo" width="32" height="32">
         <span class="brand-name">izel</span>
-        <span class="brand-ver" data-live-version>v0.111.0</span>
+        <span class="brand-ver" data-live-version>v0.112.0</span>
       </a>
       <nav class="main-nav" aria-label="Primary navigation">
         <a class="nav-link" href="../about/">About</a>
@@ -65,6 +65,18 @@
 
   <section class="section-band pure">
     <div class="wrap">
+      <article class="news-article" id="v0-112-0">
+        <div class="quick-kicker">December 31, 2026 &middot; Release &middot; v0.112.0 (PR #230)</div>
+        <h2>Izel v0.112.0 Released: 11/14 #1 Benchmarks, 2.64&times; Faster SIMD Conv1D, 3.05&times; Faster Sqrt &amp; 100.00% Coverage</h2>
+        <p>Izel <strong>v0.112.0</strong> delivers a 10-track compiler, SIMD/codegen, runtime, tooling, and LSP wave with literal <strong>100.00%</strong> nightly function, branch, line, and region coverage (<code>2,421/2,421</code> F, <code>8,946/8,946</code> B, <code>39,289/39,289</code> L, <code>40,548/40,548</code> R):</p>
+        <ul style="color:var(--ink-soft);margin:0 0 12px 0;">
+          <li><strong>SIMD &amp; LLVM 17 Codegen Speedups:</strong> Single-pass algebraic interior <code>v8f64</code> folding accelerates <code>conv1d_2m_simd</code> <strong>2.64&times;</strong> to <code>8.83 ms</code> (#1 overall), while <code>alwaysinline</code>/<code>nounwind</code>/<code>willreturn</code>/<code>speculatable</code> math attributes accelerate <code>fp_sqrt_10m</code> <strong>3.05&times;</strong> to <code>15.75 ms</code>; added <code>noalias</code> zone arena return attrs and <code>--target-cpu=native</code> resolution.</li>
+          <li><strong>Type Checker, MIR &amp; Runtime Hardening:</strong> Rollback of <code>effect_var_levels</code> across failed unification, non-NaN <code>FloatBits</code>/<code>Cast</code> GVN &amp; loop-local SROA copy propagation, per-resource-kind handle pools in <code>NetRegistry</code>/<code>SyncRegistry</code>, timeout clamping, and overflow-safe <code>std/collections.iz</code> &amp; <code>std/time.iz</code>.</li>
+          <li><strong>Live 14-Domain Benchmarks &amp; Blood Challenger:</strong> Won <strong>11/14 #1 overall</strong> (11/14 vs GCC 12 <code>-O3</code>, 14/14 vs C++20, 13/14 vs Rust 1.100, 13/14 vs Go 1.19.8, 14/14 vs Python 3.11); <code>fib32</code> stripped binary stays <strong>14.1 KiB</strong> (<code>14,480 B</code>, <strong>8.13&times; lighter</strong> than Blood v0.0.17 and <strong>23.3&times; lighter</strong> than Rust) compiling in <strong>35.52 ms</strong>; <strong>100/100</strong> sample apps pass in <code>2.01s</code>.</li>
+          <li><strong>LSP, Tooling &amp; Self-Hosted Compiler:</strong> Multi-error LSP diagnostics, full operator/keyword semantic highlighting, SemVer <code>~N</code> &amp; TOML sanitization fixes in <code>izel_pm</code>, self-call exclusion in <code>W0011</code> lint, and Stage-3 <code>free_str</code> cleanup in <code>compiler/izelc.iz</code>.</li>
+        </ul>
+      </article>
+
       <article class="news-article" id="v0-111-0">
         <div class="quick-kicker">December 31, 2026 &middot; Release &middot; v0.111.0 (PR #226)</div>
         <h2>Izel v0.111.0 Released: 10-Track Mega-Wave, Blood Challenger Benchmarks &amp; 100.00% Nightly Coverage</h2>
@@ -158,7 +170,7 @@
         <div class="sitemap-col">
           <h4>Downloads</h4>
           <ul>
-            <li><a href="../downloads/">All Releases (<span data-live-version>v0.111.0</span>)</a></li>
+            <li><a href="../downloads/">All Releases (<span data-live-version>v0.112.0</span>)</a></li>
             <li><a href="https://github.com/VoxDroid/izel/releases/latest/download/izel-linux-x86_64.tar.gz">Linux x86_64</a></li>
             <li><a href="https://github.com/VoxDroid/izel/releases/latest/download/izel-macos-aarch64.tar.gz">macOS Apple Silicon</a></li>
             <li><a href="https://github.com/VoxDroid/izel/releases/latest/download/izel-windows-x86_64.zip">Windows x86_64</a></li>
@@ -197,7 +209,7 @@
       <div class="colophon-meta">
         <span>MIT License</span>
         <span>&middot;</span>
-        <span>Izel <span data-live-version>v0.111.0</span></span>
+        <span>Izel <span data-live-version>v0.112.0</span></span>
         <span>&middot;</span>
         <span>LLVM 17 Native &amp; WebAssembly</span>
         <span>&middot;</span>
