@@ -34,7 +34,7 @@
       <a class="brand" href="../index.html">
         <img class="brand-mark" src="../assets/izel_icon.png" alt="Izel logo" width="32" height="32">
         <span class="brand-name">izel</span>
-        <span class="brand-ver" data-live-version>v0.29.2</span>
+        <span class="brand-ver" data-live-version>v0.111.0</span>
       </a>
       <nav class="main-nav" aria-label="Primary navigation">
         <a class="nav-link" href="../about/">About</a>
@@ -73,7 +73,7 @@
     <aside class="toc-rail" aria-label="Table of contents">
       <div class="toc-title">Contents</div>
       <ul class="toc-list">
-        <li><a href="#sec-00-00-introduction">00 · Introduction</a></li><li><a href="#sec-01-01-getting-started">01 · Getting Started</a></li><li><a href="#sec-02-02-ownership-borrowing">02 · Ownership &amp; Borrowing</a></li><li><a href="#sec-03-03-types-shapes">03 · Types &amp; Shapes</a></li><li><a href="#sec-04-04-algebraic-effects">04 · Algebraic Effects</a></li><li><a href="#sec-05-05-proof-witnesses">05 · Proof Witnesses</a></li><li><a href="#sec-06-06-zone-memory">06 · Zone Memory</a></li><li><a href="#sec-07-07-concurrency">07 · Concurrency</a></li><li><a href="#sec-08-08-ffi-interop">08 · FFI &amp; Interop</a></li><li><a href="#sec-09-09-sample-applications">09 · Sample Applications</a></li><li><a href="#sec-10-reference-stdio-cookbook">Reference · std/io Cookbook</a></li>
+        <li><a href="#sec-00-00-introduction">00 · Introduction</a></li><li><a href="#sec-01-01-getting-started">01 · Getting Started</a></li><li><a href="#sec-02-02-ownership-borrowing">02 · Ownership &amp; Borrowing</a></li><li><a href="#sec-03-03-types-shapes">03 · Types &amp; Shapes</a></li><li><a href="#sec-04-04-algebraic-effects">04 · Algebraic Effects</a></li><li><a href="#sec-05-05-proof-witnesses">05 · Proof Witnesses</a></li><li><a href="#sec-06-06-zone-memory">06 · Zone Memory</a></li><li><a href="#sec-07-07-concurrency">07 · Concurrency</a></li><li><a href="#sec-08-08-ffi-interop">08 · FFI &amp; Interop</a></li><li><a href="#sec-09-09-sample-applications">09 · Sample Applications</a></li><li><a href="#sec-10-stdlib-tooling">10 &middot; Stdlib &amp; Tooling</a></li><li><a href="#sec-11-bootstrap-benchmarks">11 &middot; Bootstrap &amp; Benchmarks</a></li><li><a href="#sec-10-reference-stdio-cookbook">Reference · std/io Cookbook</a></li>
       </ul>
     </aside>
     <article class="prose-article">
@@ -516,6 +516,59 @@ done</code></pre></div>
 <li><code>docs/project_overview.md</code></li>
 <li><code>docs/book/</code></li>
 </ul></section>
+
+<section class="chapter-block" id="sec-10-stdlib-tooling"><div class="chapter-kicker">docs/book/10-stdlib-and-tooling.md</div>
+<h2>10. Standard Library &amp; Developer Tooling</h2>
+<p>Izel ships with a 32-module zero-dependency standard library under <code>std/</code> and an integrated toolchain (<code>izelc</code>, <code>izel</code>, <code>izel-lsp</code>, <code>izel-fmt</code>, <code>izel-lint</code>, <code>izel-doc</code>) backed by a literal <strong>100.00% nightly function/branch/line/region coverage gate</strong>.</p>
+<h3>Standard Library Modules (<code>std/*.iz</code>)</h3>
+<ul>
+<li><strong>Core, Math &amp; Memory</strong>: <code>std/io</code>, <code>std/str</code>, <code>std/bytes</code>, <code>std/bits</code>, <code>std/math</code>, <code>std/mem</code>, <code>std/collections</code>, <code>std/hash</code>, <code>std/rand</code></li>
+<li><strong>Data Formats &amp; Identifiers</strong>: <code>std/json</code>, <code>std/toml</code>, <code>std/csv</code>, <code>std/base64</code>, <code>std/regex</code>, <code>std/semver</code>, <code>std/uuid</code>, <code>std/crypto</code></li>
+<li><strong>OS, Filesystem &amp; CLI</strong>: <code>std/args</code>, <code>std/env</code>, <code>std/fs</code>, <code>std/path</code>, <code>std/glob</code>, <code>std/process</code>, <code>std/time</code>, <code>std/datetime</code>, <code>std/tui</code></li>
+<li><strong>Networking &amp; Concurrency</strong>: <code>std/net</code>, <code>std/http</code>, <code>std/ip</code>, <code>std/url</code>, <code>std/sync</code>, <code>std/thread</code></li>
+</ul>
+<pre><code>draw std/io
+draw std/collections
+
+forge main() -&gt; int {
+    println(&quot;Izel stdlib ready&quot;)
+    give 0
+}</code></pre>
+<h3>Compiler Driver (<code>izelc</code>)</h3>
+<pre><code>izelc main.iz --run                    # JIT compile and execute via LLVM 17
+izelc main.iz -O3 --strip -o app       # Stripped native AOT binary (14.1 KiB for fib32)
+izelc main.iz --emit llvm-ir           # Inspect optimized LLVM 17 IR
+izelc main.iz --emit doc-html          # Generate Glacial Monograph HTML API docs
+izelc main.iz --test                   # Run native @test functions</code></pre>
+<h3>Package Manager (<code>izel</code>)</h3>
+<p><code>izel</code> provides 19 operational subcommands for full project lifecycle management:</p>
+<ul>
+<li><strong>Workspace &amp; Execution</strong>: <code>izel new</code>, <code>izel build</code>, <code>izel run</code>, <code>izel test</code>, <code>izel bench</code>, <code>izel check</code>, <code>izel repl</code>, <code>izel clean</code></li>
+<li><strong>Dependencies &amp; Supply Chain</strong>: <code>izel add</code>, <code>izel remove</code>, <code>izel update</code>, <code>izel lock</code>, <code>izel verify</code>, <code>izel tree</code>, <code>izel audit</code>, <code>izel publish</code></li>
+<li><strong>Code Quality &amp; Docs</strong>: <code>izel fmt</code>, <code>izel lint</code>, <code>izel doc</code></li>
+</ul>
+<h3>Editor &amp; IDE Support</h3>
+<ul>
+<li><strong>LSP (<code>izel_lsp</code>)</strong>: Diagnostics, hover, go-to-definition, signature help, prefix-prioritized completions, code actions, semantic tokens, and VS Code-aligned CodeLens (<code>izel.runFile</code> / <code>izel.testFile</code>).</li>
+<li><strong>Grammars</strong>: Tree-sitter (<code>tools/grammar/tree-sitter-izel</code>) with slash/colon <code>draw</code> paths and VS Code extension (<code>tools/grammar/vscode-izel</code>) with <code>/~ ... ~/</code> block comments.</li>
+</ul>
+</section>
+
+<section class="chapter-block" id="sec-11-bootstrap-benchmarks"><div class="chapter-kicker">docs/book/11-bootstrap-and-benchmarks.md</div>
+<h2>11. Self-Hosting Bootstrap &amp; Live Benchmarks (<code>v0.111.0</code>)</h2>
+<h3>Stage-3 Self-Hosted Compiler Fixed Point</h3>
+<p>Izel compiles itself through a verified Stage-3 → Stage-4 → Stage-5 bootstrap pipeline (<code>compiler/izelc.iz</code>, <code>compiler/lexer.iz</code>, <code>compiler/parser.iz</code>), verified by SHA-256 checksums in <code>tools/bootstrap/bootstrap_sources.sha256</code> and gated on every pull request in GitHub Actions CI alongside a literal <strong>100.00% nightly function/branch/line/region coverage gate</strong>.</p>
+<pre><code>sha256sum -c tools/bootstrap/bootstrap_sources.sha256
+bash tools/bootstrap/self_host_bootstrap.sh --execute</code></pre>
+<h3>Live 14-Domain Benchmarks &amp; Blood Challenger</h3>
+<p>Reproduce the full 14-workload benchmark suite, binary footprint comparison, and chart regeneration (<code>docs/assets/benchmark_chart.png</code>):</p>
+<pre><code>python3 benchmarks/run_benchmarks.py</code></pre>
+<ul>
+<li><strong><code>fib32</code> Stripped AOT Footprint (<code>v0.111.0</code>)</strong>: <strong>14,480 B (14.1 KiB)</strong> compiled in <strong>73.90 ms</strong> — matching GCC 12 <code>-O3 -s</code> (<code>14,480 B</code>), <strong>23.3× lighter</strong> than Rust <code>1.100 -O -C strip=symbols</code> (<code>337,384 B</code>), and <strong>~8.13× lighter</strong> than Blood <code>v0.0.17</code>&#x27;s published <code>115 KiB</code> reference binary.</li>
+<li><strong>Runtime Wins</strong>: <strong>10 / 14</strong> #1 fastest overall (11/14 vs GCC 12 <code>-O3</code>, 12/14 vs C++20 <code>-O3</code>, 11/14 vs Rust <code>1.100 -O3</code>); <strong>100 / 100</strong> sample applications pass in <code>2.949s</code>.</li>
+<li><strong>Blood Competitor Harness (<code>benchmarks/blood_challenger.py</code>)</strong>: Automatically detects both <a href="https://blood-lang.org"><code>anomalyco/blood</code></a> and <a href="https://github.com/jkindrix/blood"><code>jkindrix/blood</code></a> when installed on the benchmark host (<code>not installed</code> on the current Xeon CI host, so published reference metadata is used transparently without fabricating live timings).</li>
+</ul>
+</section>
 </article>
   </div>
 
@@ -543,7 +596,7 @@ done</code></pre></div>
         <div class="sitemap-col">
           <h4>Downloads</h4>
           <ul>
-            <li><a href="../downloads/">All Releases (<span data-live-version>v0.29.2</span>)</a></li>
+            <li><a href="../downloads/">All Releases (<span data-live-version>v0.111.0</span>)</a></li>
             <li><a href="https://github.com/VoxDroid/izel/releases/latest/download/izel-linux-x86_64.tar.gz">Linux x86_64</a></li>
             <li><a href="https://github.com/VoxDroid/izel/releases/latest/download/izel-macos-aarch64.tar.gz">macOS Apple Silicon</a></li>
             <li><a href="https://github.com/VoxDroid/izel/releases/latest/download/izel-windows-x86_64.zip">Windows x86_64</a></li>
@@ -582,7 +635,7 @@ done</code></pre></div>
       <div class="colophon-meta">
         <span>MIT License</span>
         <span>&middot;</span>
-        <span>Izel <span data-live-version>v0.29.2</span></span>
+        <span>Izel <span data-live-version>v0.111.0</span></span>
         <span>&middot;</span>
         <span>LLVM 17 Native &amp; WebAssembly</span>
         <span>&middot;</span>

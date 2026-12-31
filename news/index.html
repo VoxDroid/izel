@@ -34,7 +34,7 @@
       <a class="brand" href="../index.html">
         <img class="brand-mark" src="../assets/izel_icon.png" alt="Izel logo" width="32" height="32">
         <span class="brand-name">izel</span>
-        <span class="brand-ver" data-live-version>v0.29.2</span>
+        <span class="brand-ver" data-live-version>v0.111.0</span>
       </a>
       <nav class="main-nav" aria-label="Primary navigation">
         <a class="nav-link" href="../about/">About</a>
@@ -65,6 +65,24 @@
 
   <section class="section-band pure">
     <div class="wrap">
+      <article class="news-article" id="v0-111-0">
+        <div class="quick-kicker">December 31, 2026 &middot; Release &middot; v0.111.0 (PR #226)</div>
+        <h2>Izel v0.111.0 Released: 10-Track Mega-Wave, Blood Challenger Benchmarks &amp; 100.00% Nightly Coverage</h2>
+        <p>Izel <strong>v0.111.0</strong> ships a 10-track compiler, optimizer, benchmark, documentation, and tooling wave with literal <strong>100.00%</strong> function, branch, line, and region coverage (<code>2,415/2,415</code> F, <code>8,926/8,926</code> B, <code>39,058/39,058</code> L, <code>40,304/40,304</code> R):</p>
+        <ul style="color:var(--ink-soft);margin:0 0 12px 0;">
+          <li><strong>Type Checker &amp; Borrow Soundness:</strong> Transactional rollback of unification state on failed <code>Static</code>/<code>Function</code> unification, non-Copy <code>ZoneAllocator</code> enforcement, and <code>Instruction::Phi</code> zone allocation propagation across both dataflow and diagnostic passes.</li>
+          <li><strong>Optimizer &amp; LLVM 17 Codegen:</strong> Dead pure constant shift elimination (<code>0..32</code>) in <code>DsePass</code>, native-only LLVM target initialization on non-Windows hosts, and <code>alwaysinline</code>/<code>willreturn</code>/<code>mustprogress</code> attributes on SIMD dot/conv1d kernels.</li>
+          <li><strong>Live Benchmarks &amp; Blood Challenger:</strong> Won <strong>10/14 #1 overall</strong> against C (<code>gcc 12 -O3</code>), C++20, Rust 1.100, and Python 3.11; stripped <code>fib32</code> native binary is <strong>14.1 KiB</strong> (<code>14,480 B</code>, <strong>8.13&times; lighter</strong> than Blood v0.0.17&rsquo;s <code>115 KiB</code> and <strong>23.3&times; lighter</strong> than Rust&rsquo;s <code>337 KiB</code>); <strong>100/100</strong> sample apps pass in <code>2.949s</code>.</li>
+          <li><strong>Docs, Book &amp; WASM Playground:</strong> Fixed Book links, published Chapters 10 &amp; 11, wired Glacial Monograph HTML into <code>izel doc</code>, and rebuilt the in-browser WASM Playground for <code>v0.111.0</code>.</li>
+        </ul>
+      </article>
+
+      <article class="news-article" id="v0-110-0">
+        <div class="quick-kicker">December 31, 2026 &middot; Release &middot; v0.110.0 (PR #225)</div>
+        <h2>Izel v0.110.0 Released: Blood Challenger Integration, Cross-Platform Packaging &amp; GPG-Signed Releases</h2>
+        <p>Introduced the Blood language challenger benchmark harness, tightened CI to literal 100% coverage verification, and published GPG-signed cross-platform release archives across Linux, macOS, and Windows.</p>
+      </article>
+
       <article class="news-article" id="v0-7-0">
         <div class="quick-kicker">December 12, 2026 &middot; Release &middot; v0.7.0 (PR #61, PR #62)</div>
         <h2>Izel v0.7.0 Released: IEP-007 Async Effect Scheduler, Structured Concurrency Zones &amp; Core Compiler Audit</h2>
@@ -140,7 +158,7 @@
         <div class="sitemap-col">
           <h4>Downloads</h4>
           <ul>
-            <li><a href="../downloads/">All Releases (<span data-live-version>v0.29.2</span>)</a></li>
+            <li><a href="../downloads/">All Releases (<span data-live-version>v0.111.0</span>)</a></li>
             <li><a href="https://github.com/VoxDroid/izel/releases/latest/download/izel-linux-x86_64.tar.gz">Linux x86_64</a></li>
             <li><a href="https://github.com/VoxDroid/izel/releases/latest/download/izel-macos-aarch64.tar.gz">macOS Apple Silicon</a></li>
             <li><a href="https://github.com/VoxDroid/izel/releases/latest/download/izel-windows-x86_64.zip">Windows x86_64</a></li>
@@ -179,7 +197,7 @@
       <div class="colophon-meta">
         <span>MIT License</span>
         <span>&middot;</span>
-        <span>Izel <span data-live-version>v0.29.2</span></span>
+        <span>Izel <span data-live-version>v0.111.0</span></span>
         <span>&middot;</span>
         <span>LLVM 17 Native &amp; WebAssembly</span>
         <span>&middot;</span>

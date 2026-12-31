@@ -34,7 +34,7 @@
       <a class="brand" href="index.html">
         <img class="brand-mark" src="assets/izel_icon.png" alt="Izel logo" width="32" height="32">
         <span class="brand-name">izel</span>
-        <span class="brand-ver" data-live-version>v0.29.2</span>
+        <span class="brand-ver" data-live-version>v0.111.0</span>
       </a>
       <nav class="main-nav" aria-label="Primary navigation">
         <a class="nav-link" href="about/">About</a>
@@ -76,7 +76,7 @@
         <div class="hero-actions">
           <a class="btn btn-primary" href="downloads/">
             <img src="assets/icon_compiler.png" alt="" width="18" height="18">
-            <span>Download Izel <span data-live-version>v0.29.2</span></span>
+            <span>Download Izel <span data-live-version>v0.111.0</span></span>
           </a>
           <a class="btn btn-secondary" href="playground/">
             <img src="assets/icon_playground.png" alt="" width="18" height="18">
@@ -132,10 +132,10 @@
         <article class="quick-card">
           <div>
             <div class="quick-kicker">02 / Download</div>
-            <h3>Izel <span data-live-version>v0.29.2</span> Binaries</h3>
+            <h3>Izel <span data-live-version>v0.111.0</span> Binaries</h3>
             <p>Pre-built native binaries for Linux (x86_64), macOS (Apple Silicon), and Windows (x86_64) with verified SHA256SUMS and Stage-3 source.</p>
           </div>
-          <a class="quick-more" href="downloads/">Download <span data-live-version>v0.29.2</span> &rarr;</a>
+          <a class="quick-more" href="downloads/">Download <span data-live-version>v0.111.0</span> &rarr;</a>
         </article>
         <article class="quick-card">
           <div>
@@ -165,7 +165,7 @@
         <div>
           <h2 class="section-title">Inspect real Izel programs and compiler traces</h2>
           <p class="section-lead">
-            Explore five core pillars of Izel <span data-live-version>v0.29.2</span>—from zero-cost proof witnesses and lexical effects to deterministic zones, v8f64 SIMD FMA, and Stage-3 self-hosting.
+            Explore five core pillars of Izel <span data-live-version>v0.111.0</span>—from zero-cost proof witnesses and lexical effects to deterministic zones, v8f64 SIMD FMA, and Stage-3 self-hosting.
           </p>
         </div>
       </div>
@@ -380,10 +380,10 @@
       </div>
 
       <div class="hero-plate-wrap" style="margin-bottom:32px;">
-        <img src="assets/benchmark_chart.png" alt="Izel v0.29.0 14-Domain Benchmark Chart comparing Izel against C, C++20, Rust, Go, and Python 3.11">
+        <img src="assets/benchmark_chart.png" alt="Izel v0.111.0 14-Domain Benchmark Chart comparing Izel against C, C++20, Rust, Go, and Python 3.11">
         <div class="plate-caption">
-          <span>FIG. 04 &mdash; 14-DOMAIN LIVE BENCHMARK SHOWDOWN (v0.29.0)</span>
-          <span>LLVM 17 AOT &middot; v8f64 SIMD FMA &middot; ZERO GC</span>
+          <span>FIG. 04 &mdash; 14-DOMAIN LIVE BENCHMARK SHOWDOWN (v0.111.0)</span>
+          <span>LLVM 17 AOT &middot; v8f64 SIMD FMA &middot; 10/14 #1 OVERALL &middot; ZERO GC</span>
         </div>
       </div>
 
@@ -395,8 +395,13 @@
         </article>
         <article class="download-card">
           <div class="quick-kicker">Adversarial Audit &amp; Coverage</div>
-          <h3>10/10 PASS &middot; 30/30 Presets</h3>
-          <p style="margin:0;color:var(--ink-soft);font-size:0.9rem;">100.00% line coverage on <code>izel_span</code>, <code>izel_session</code>, <code>izel_std</code> &amp; <code>izel_proc_macro</code>; 92&ndash;99.6% across core crates; zero Clippy warnings; 30/30 WASM &amp; native playground presets verified.</p>
+          <h3>100.00% Nightly F/B/L/R Coverage</h3>
+          <p style="margin:0;color:var(--ink-soft);font-size:0.9rem;">Literal <strong>100.00%</strong> function, branch, line, and region coverage (<code>2,415/2,415</code> F, <code>8,926/8,926</code> B, <code>39,058/39,058</code> L, <code>40,304/40,304</code> R); zero Clippy warnings; <strong>100/100</strong> sample apps verified in <code>2.949s</code>.</p>
+        </article>
+                <article class="download-card featured">
+          <div class="quick-kicker">Blood Challenger &amp; Footprint</div>
+          <h3>14.1 KiB Binary &middot; 10/14 #1</h3>
+          <p style="margin:0;color:var(--ink-soft);font-size:0.9rem;">Stripped native <code>fib32</code> binary is <code>14,480 B</code> (<strong>8.13&times; lighter</strong> than Blood v0.0.17&rsquo;s <code>115 KiB</code> &amp; <strong>23.3&times; lighter</strong> than Rust&rsquo;s <code>337 KiB</code>) compiling in <code>73.90 ms</code>, winning 10/14 live benchmarks vs C, C++, Rust &amp; Python.</p>
         </article>
         <article class="download-card">
           <div class="quick-kicker">Cross-Platform CI</div>
@@ -429,7 +434,7 @@
         <div class="sitemap-col">
           <h4>Downloads</h4>
           <ul>
-            <li><a href="downloads/">All Releases (<span data-live-version>v0.29.2</span>)</a></li>
+            <li><a href="downloads/">All Releases (<span data-live-version>v0.111.0</span>)</a></li>
             <li><a href="https://github.com/VoxDroid/izel/releases/latest/download/izel-linux-x86_64.tar.gz">Linux x86_64</a></li>
             <li><a href="https://github.com/VoxDroid/izel/releases/latest/download/izel-macos-aarch64.tar.gz">macOS Apple Silicon</a></li>
             <li><a href="https://github.com/VoxDroid/izel/releases/latest/download/izel-windows-x86_64.zip">Windows x86_64</a></li>
@@ -468,7 +473,7 @@
       <div class="colophon-meta">
         <span>MIT License</span>
         <span>&middot;</span>
-        <span>Izel <span data-live-version>v0.29.2</span></span>
+        <span>Izel <span data-live-version>v0.111.0</span></span>
         <span>&middot;</span>
         <span>LLVM 17 Native &amp; WebAssembly</span>
         <span>&middot;</span>
