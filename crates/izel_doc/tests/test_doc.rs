@@ -832,3 +832,66 @@ fn test_v01030_doc_static_init_and_deref_ref() {
     let docs = generator.generate(&module);
     assert!(docs.contains("## Static: ~PTR: int = *&~&x"), "got: {docs}");
 }
+
+#[test]
+fn test_v01060_rlib_doc_const_expr_path_and_arrays() {
+    use izel_doc::DocGenerator;
+    use izel_parser::ast;
+    use izel_span::{BytePos, SourceId, Span};
+    let sp = Span::new(BytePos(0), BytePos(1), SourceId(0));
+    let module = ast::Module {
+        items: vec![
+            ast::Item::Static(ast::Static {
+                name: "A".into(),
+                ty: ast::Type::Prim("int".into()),
+                value: Some(ast::Expr::Path(vec!["limits".into(), "MAX".into()], vec![])),
+                is_mut: false,
+                visibility: ast::Visibility::Open,
+                attributes: vec![],
+                span: sp,
+            }),
+            ast::Item::Static(ast::Static {
+                name: "B".into(),
+                ty: ast::Type::Prim("int".into()),
+                value: Some(ast::Expr::Path(
+                    vec!["Box".into(), "SIZE".into()],
+                    vec![ast::GenericArg::Type(ast::Type::Prim("int".into()))],
+                )),
+                is_mut: false,
+                visibility: ast::Visibility::Open,
+                attributes: vec![],
+                span: sp,
+            }),
+            ast::Item::Static(ast::Static {
+                name: "C".into(),
+                ty: ast::Type::Slice(Box::new(ast::Type::Prim("int".into()))),
+                value: Some(ast::Expr::Array(vec![
+                    ast::Expr::Literal(ast::Literal::Int(1)),
+                    ast::Expr::Literal(ast::Literal::Int(2)),
+                ])),
+                is_mut: false,
+                visibility: ast::Visibility::Open,
+                attributes: vec![],
+                span: sp,
+            }),
+            ast::Item::Static(ast::Static {
+                name: "D".into(),
+                ty: ast::Type::Slice(Box::new(ast::Type::Prim("int".into()))),
+                value: Some(ast::Expr::ArrayRepeat(
+                    Box::new(ast::Expr::Literal(ast::Literal::Int(0))),
+                    Box::new(ast::Expr::Literal(ast::Literal::Int(4))),
+                )),
+                is_mut: false,
+                visibility: ast::Visibility::Open,
+                attributes: vec![],
+                span: sp,
+            }),
+        ],
+    };
+    let mut gen = DocGenerator::new();
+    let md = gen.generate(&module);
+    assert!(md.contains("limits::MAX"));
+    assert!(md.contains("Box::SIZE::<int>"));
+    assert!(md.contains("[1, 2]"));
+    assert!(md.contains("[0; 4]"));
+}

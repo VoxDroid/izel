@@ -1545,8 +1545,8 @@ fn test_v01050_drawn_module_parse_error_reports_module_file() {
     assert!(!out.status.success());
     let stderr = String::from_utf8_lossy(&out.stderr);
     assert!(
-        stderr.contains("\"code\":\"E001\"") && stderr.contains("bad.iz"),
-        "expected E001 diagnostic anchored to bad.iz in JSON stderr, got: {stderr}"
+        stderr.contains("\"code\":\"E0101\"") && stderr.contains("bad.iz"),
+        "expected E0101 diagnostic anchored to bad.iz in JSON stderr, got: {stderr}"
     );
     let _ = std::fs::remove_dir_all(&dir);
 }

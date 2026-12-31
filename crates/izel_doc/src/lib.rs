@@ -47,6 +47,22 @@ fn format_const_expr_prec(expr: &ast::Expr, parent_prec: u8, is_rhs: bool) -> St
         ast::Expr::Literal(ast::Literal::ByteStr(b)) => format_byte_str_literal(b),
         ast::Expr::Literal(ast::Literal::Nil) => "nil".to_string(),
         ast::Expr::Ident(name, _) => name.clone(),
+        ast::Expr::Path(segs, args) => {
+            let base = segs.join("::");
+            if args.is_empty() {
+                base
+            } else {
+                let formatted_args: Vec<String> = args.iter().map(format_generic_arg).collect();
+                format!("{}::<{}>", base, formatted_args.join(", "))
+            }
+        }
+        ast::Expr::Array(elems) => {
+            let items: Vec<String> = elems.iter().map(format_const_expr).collect();
+            format!("[{}]", items.join(", "))
+        }
+        ast::Expr::ArrayRepeat(val, count) => {
+            format!("[{}; {}]", format_const_expr(val), format_const_expr(count))
+        }
         ast::Expr::Unary(
             op @ (ast::UnaryOp::Neg
             | ast::UnaryOp::Not
@@ -1245,5 +1261,26 @@ forge main() {}";
         assert!(md.contains("Macro doc"));
         assert!(md.contains("Import `std/json`"));
         assert!(md.contains("Import `std/math/*`"));
+    }
+
+    #[test]
+    fn test_v01060_format_const_expr_path_and_arrays() {
+        let p_plain = ast::Expr::Path(vec!["limits".into(), "MAX".into()], vec![]);
+        assert_eq!(format_const_expr(&p_plain), "limits::MAX");
+        let p_gen = ast::Expr::Path(
+            vec!["Box".into(), "SIZE".into()],
+            vec![ast::GenericArg::Type(ast::Type::Prim("int".into()))],
+        );
+        assert_eq!(format_const_expr(&p_gen), "Box::SIZE::<int>");
+        let arr = ast::Expr::Array(vec![
+            ast::Expr::Literal(ast::Literal::Int(1)),
+            ast::Expr::Literal(ast::Literal::Int(2)),
+        ]);
+        assert_eq!(format_const_expr(&arr), "[1, 2]");
+        let rep = ast::Expr::ArrayRepeat(
+            Box::new(ast::Expr::Literal(ast::Literal::Int(0))),
+            Box::new(ast::Expr::Literal(ast::Literal::Int(4))),
+        );
+        assert_eq!(format_const_expr(&rep), "[0; 4]");
     }
 }
