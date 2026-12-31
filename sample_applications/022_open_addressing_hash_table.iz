@@ -5,7 +5,7 @@ draw std/mem
 // Slot status: 0 = EMPTY, 1 = OCCUPIED, 2 = TOMBSTONE.
 
 forge hash_key(k: int, cap: int) -> int {
-    let ~h = (k * 2654435761) % cap
+    let ~h = (((k as i64) * 2654435761) % (cap as i64)) as int
     given h < 0 { h += cap }
     give h
 }

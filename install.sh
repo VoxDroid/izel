@@ -2,7 +2,7 @@
 # Izel Programming Language one-line installer (Linux x86_64/aarch64, macOS aarch64)
 # Usage:
 #   curl -fsSL https://raw.githubusercontent.com/VoxDroid/izel/main/install.sh | bash
-#   curl -fsSL https://raw.githubusercontent.com/VoxDroid/izel/main/install.sh | bash -s -- --version v0.109.0
+#   curl -fsSL https://raw.githubusercontent.com/VoxDroid/izel/main/install.sh | bash -s -- --version v0.110.0
 
 set -euo pipefail
 
@@ -98,7 +98,7 @@ if [[ -z "${INSTALL_DIR//[[:space:]]/}" ]]; then
 fi
 if [[ -n "$VERSION" && "$VERSION" != "latest" ]]; then
     if [[ ! "$VERSION" =~ ^[vV]?[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z-]+(\.[0-9A-Za-z-]+)*)?$ ]]; then
-        echo "[error] Invalid --version value: '${VERSION}'. Expected e.g. v0.109.0 or latest." >&2
+        echo "[error] Invalid --version value: '${VERSION}'. Expected e.g. v0.110.0 or latest." >&2
         exit 2
     fi
     VERSION="v${VERSION#[vV]}"

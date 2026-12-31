@@ -185,14 +185,20 @@ impl SyncRegistry {
     }
 }
 
-fn sync_registry() -> &'static Mutex<SyncRegistry> {
-    static REG: OnceLock<Mutex<SyncRegistry>> = OnceLock::new();
-    REG.get_or_init(|| Mutex::new(SyncRegistry::new()))
+fn sync_registry() -> &'static std::sync::RwLock<SyncRegistry> {
+    static REG: OnceLock<std::sync::RwLock<SyncRegistry>> = OnceLock::new();
+    REG.get_or_init(|| std::sync::RwLock::new(SyncRegistry::new()))
 }
 
-fn lock_sync() -> std::sync::MutexGuard<'static, SyncRegistry> {
+fn lock_sync() -> std::sync::RwLockWriteGuard<'static, SyncRegistry> {
     sync_registry()
-        .lock()
+        .write()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+}
+
+fn read_sync() -> std::sync::RwLockReadGuard<'static, SyncRegistry> {
+    sync_registry()
+        .read()
         .unwrap_or_else(std::sync::PoisonError::into_inner)
 }
 
@@ -1352,7 +1358,7 @@ pub extern "C" fn izel_sync_atomic_load(handle: i32) -> i64 {
         return 0;
     }
     let atom = {
-        let reg = lock_sync();
+        let reg = read_sync();
         reg.atomics.get(&handle).cloned()
     };
     match atom {
@@ -1373,7 +1379,7 @@ pub extern "C" fn izel_sync_atomic_store(handle: i32, val: i64) -> i32 {
         return -1;
     }
     let atom = {
-        let reg = lock_sync();
+        let reg = read_sync();
         reg.atomics.get(&handle).cloned()
     };
     match atom {
@@ -1395,7 +1401,7 @@ pub extern "C" fn izel_sync_atomic_fetch_add(handle: i32, delta: i64) -> i64 {
         return 0;
     }
     let atom = {
-        let reg = lock_sync();
+        let reg = read_sync();
         reg.atomics.get(&handle).cloned()
     };
     match atom {
@@ -1416,7 +1422,7 @@ pub extern "C" fn izel_sync_atomic_cas(handle: i32, expected: i64, desired: i64)
         return -1;
     }
     let atom = {
-        let reg = lock_sync();
+        let reg = read_sync();
         reg.atomics.get(&handle).cloned()
     };
     match atom {

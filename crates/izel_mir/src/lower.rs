@@ -923,11 +923,24 @@ impl MirLowerer {
                     Some(Terminator::SwitchInt(cond_op, vec![(1, then_id)], else_id));
 
                 let has_else = else_expr.is_some();
-                let res_ty = then_block
+                let then_ty = then_block
                     .expr
                     .as_ref()
                     .map(|e| self.infer_expr_type(e))
-                    .unwrap_or(Type::Error);
+                    .unwrap_or(Type::Prim(izel_typeck::type_system::PrimType::Void));
+                let res_ty = if !matches!(
+                    then_ty,
+                    Type::Prim(
+                        izel_typeck::type_system::PrimType::Void
+                            | izel_typeck::type_system::PrimType::Never
+                    ) | Type::Error
+                ) {
+                    then_ty
+                } else if let Some(el) = else_expr {
+                    self.infer_expr_type(el)
+                } else {
+                    then_ty
+                };
                 let needs_res = has_else
                     && !matches!(
                         res_ty,

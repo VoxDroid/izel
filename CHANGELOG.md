@@ -4,6 +4,21 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
+## [0.110.0] - 2026-12-31
+
+### Performance & Binary Footprint
+- **MIR Cross-Function Inlining & TCO (`izel_mir`, `izel_opt`)**: Fixed `Inline::run_module` skipping freshly lowered functions due to empty `entry -> Goto(header)` trampolines, added strict integer-width compatibility checks on inlined args/returns, ran `PassManager` before and after inlining, and extended `Tco::run_for_name` to optimize 2-instruction `given ... else ...` tail-call trampolines.
+- **LLVM 17 Codegen & Linker (`izel_codegen`)**: Attached `nounwind` to external libc/runtime declarations, internalized non-`main` `_iz_*` helpers in AOT builds for aggressive IPO/DCE, marked AOT `izel_rt_shape_*` helpers `internal` + `alwaysinline`, added a constant-divisor fast-path in `BinOp::Div`/`Rem` for strength reduction and vectorization, switched `SyncRegistry` atomic lookups to `RwLock`, and enabled `-Wl,--gc-sections -Wl,--as-needed` (Linux) / `-Wl,-dead_strip` (macOS).
+- **Live Benchmarks & Blood Competitor (`benchmarks/`)**: Added `benchmarks/blood_challenger.py` (supporting both `anomalyco/blood` and `jkindrix/blood`), added `binary_bytes` and `compile_ms` footprint metrics, fixed `REPO_ROOT` paths, fixed `sample_applications/022_open_addressing_hash_table.iz` (restoring **100/100** passing sample apps), and refreshed `benchmarks/results.json` & `benchmarks/RESULTS.md` (**14.1 KiB** stripped AOT binary, **35.28 ms** compile time, beating GCC 12 `-O3` & Rust 1.100.1 `-O3` on 12/14 workloads).
+
+### Soundness, Tooling, Docs & CI
+- **Type Checker (`izel_typeck`)**: Prevented local `let` generalization from re-quantifying enclosing rigid `Type::Param`s; stopped `add_single_effect` and `accumulate_effects` from silently dropping unhandled effects on `Concrete`/`Param` sets; treated `EffectSet::Param` as potentially impure in `effect_set_is_pure`.
+- **MIR Lowering & AOT Shape Runtime (`izel_mir`, `izel_codegen`)**: Fixed `HirExpr::Given` result-type inference when `then_block` returns early; prevented `i32` wrap-around overflow in AOT `izel_rt_shape_alloc` via `i64` bounds checks and added per-shape `__izel_aot_shapes_lens` bounds verification in `izel_rt_shape_set`/`get`.
+- **Self-Hosted Compiler (`compiler/izelc.iz`)**: Fixed `\0` string escape emitting ASCII `'0'` instead of `i8 0`, added `\a`/`\b`/`\f`/`\v`/`\'` escapes, and refreshed `tools/bootstrap/bootstrap_sources.sha256`.
+- **Package Manager, LSP, Docgen & Grammars**: Shared `read_optional_lockfile` in `verify_project_lockfile_with_manifest` to honor `require_lockfile = false`; handled trailing `#` comments on section headers in `upsert_dependency`; preserved `sort_text` priority in LSP completion filtering; preserved fenced code `class="language-..."` in `izel_doc`; added `draw_path` (`/` and string paths) to Tree-sitter grammar, `bind` keyword to VS Code TextMate grammar, and `blockComment` (`/~ ... ~/`) to `language-configuration.json`.
+- **CI & Installers**: Pinned `RUSTUP_TOOLCHAIN: nightly` at job level in `.github/workflows/nightly.yml` and `ci.yml` (`branch-coverage`), added `/usr/lib/llvm-17/bin` to `$GITHUB_PATH` in `nightly.yml`, and fixed `install.ps1` null `$EnvKey` fallback to preserve User `PATH`.
+- **Izel Book & Docs**: Updated `docs/book/` (standardized ```` ```iz ```` fences, refreshed TOC & Chapter 09, added Chapters 10 & 11 covering stdlib/tooling, Stage-3 bootstrap, and `v0.110.0` benchmarks vs Blood).
+
 ## [0.109.0] - 2026-12-31
 
 ### Fixed

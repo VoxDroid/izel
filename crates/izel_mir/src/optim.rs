@@ -1593,19 +1593,43 @@ impl Inline {
         changed
     }
 
+    fn inline_candidate_block(b: &MirBody) -> Option<BlockId> {
+        let entry_blk = &b.blocks[b.entry];
+        let target_id = if entry_blk.instructions.is_empty() {
+            if let Some(Terminator::Goto(hdr)) = entry_blk.terminator {
+                hdr
+            } else {
+                b.entry
+            }
+        } else {
+            b.entry
+        };
+        let target_blk = &b.blocks[target_id];
+        if target_blk.instructions.len() <= 6
+            && matches!(target_blk.terminator, Some(Terminator::Return(_)))
+        {
+            Some(target_id)
+        } else {
+            None
+        }
+    }
+
     pub fn run_module(bodies: &mut [(String, MirBody)]) -> bool {
-        let small_bodies: HashMap<String, MirBody> = bodies
+        let small_bodies: HashMap<String, (BlockId, MirBody)> = bodies
             .iter()
-            .filter(|(name, b)| {
-                let entry_blk = &b.blocks[b.entry];
-                entry_blk.instructions.len() <= 6
-                    && matches!(entry_blk.terminator, Some(Terminator::Return(_)))
-                    && !entry_blk.instructions.iter().any(|i| {
-                        matches!(i, Instruction::Phi(_, _))
-                            || matches!(i, Instruction::Call(_, callee, _) if callee == name)
-                    })
+            .filter_map(|(name, b)| {
+                let blk_id = Self::inline_candidate_block(b)?;
+                let blk = &b.blocks[blk_id];
+                let has_disallowed = blk.instructions.iter().any(|i| {
+                    matches!(i, Instruction::Phi(_, _))
+                        || matches!(i, Instruction::Call(_, callee, _) if callee == name)
+                });
+                if has_disallowed {
+                    None
+                } else {
+                    Some((name.clone(), (blk_id, b.clone())))
+                }
             })
-            .map(|(n, b)| (n.clone(), b.clone()))
             .collect();
 
         if small_bodies.is_empty() {
@@ -1624,8 +1648,39 @@ impl Inline {
                     let orig_span = body.instr_spans.remove(&(block_id, old_idx));
                     if let Instruction::Call(dest, ref callee, ref args) = instr {
                         if callee != caller_name {
-                            if let Some(callee_body) = small_bodies.get(callee) {
-                                if args.len() == callee_body.arg_count {
+                            if let Some((callee_blk_id, callee_body)) = small_bodies.get(callee) {
+                                let callee_blk = &callee_body.blocks[*callee_blk_id];
+                                let args_compatible = args.len() == callee_body.arg_count
+                                    && args.iter().enumerate().all(|(idx, arg)| {
+                                        let Some(param_ld) = callee_body.locals.get(idx) else {
+                                            return false;
+                                        };
+                                        match arg {
+                                            Operand::Copy(l) | Operand::Move(l) => body
+                                                .locals
+                                                .get(l.0)
+                                                .is_some_and(|al| al.ty == param_ld.ty),
+                                            Operand::Constant(_) => true,
+                                        }
+                                    });
+                                let ret_compatible = match (dest, &callee_blk.terminator) {
+                                    (Some(dest_local), Some(Terminator::Return(Some(ret_op)))) => {
+                                        match ret_op {
+                                            Operand::Copy(rl) | Operand::Move(rl) => {
+                                                match (
+                                                    body.locals.get(dest_local.0),
+                                                    callee_body.locals.get(rl.0),
+                                                ) {
+                                                    (Some(dl), Some(rld)) => dl.ty == rld.ty,
+                                                    _ => false,
+                                                }
+                                            }
+                                            Operand::Constant(_) => true,
+                                        }
+                                    }
+                                    _ => true,
+                                };
+                                if args_compatible && ret_compatible {
                                     let base = next_local;
                                     for ld in &callee_body.locals {
                                         body.locals.push(ld.clone());
@@ -1646,7 +1701,7 @@ impl Inline {
                                         Operand::Constant(c) => Operand::Constant(c.clone()),
                                     };
 
-                                    let entry_blk = &callee_body.blocks[callee_body.entry];
+                                    let entry_blk = &callee_body.blocks[*callee_blk_id];
                                     for c_instr in &entry_blk.instructions {
                                         remap_inlined_instruction(
                                             c_instr,
@@ -1733,20 +1788,53 @@ impl Tco {
         let entry = body.entry;
         let block_ids: Vec<BlockId> = body.blocks.node_indices().collect();
         for bid in block_ids {
-            let Some(Terminator::Return(Some(Operand::Copy(ret_l) | Operand::Move(ret_l)))) =
-                body.blocks[bid].terminator
-            else {
-                continue;
+            let (pop_count, args) = match body.blocks[bid].terminator {
+                Some(Terminator::Return(Some(Operand::Copy(ret_l) | Operand::Move(ret_l)))) => {
+                    let Some(Instruction::Call(Some(call_dest), callee, args)) =
+                        body.blocks[bid].instructions.last().cloned()
+                    else {
+                        continue;
+                    };
+                    if callee != fn_name || call_dest != ret_l || args.len() != body.arg_count {
+                        continue;
+                    }
+                    (1usize, args)
+                }
+                Some(Terminator::Goto(join_id)) => {
+                    let Some(Terminator::Return(Some(Operand::Copy(ret_l) | Operand::Move(ret_l)))) =
+                        body.blocks[join_id].terminator
+                    else {
+                        continue;
+                    };
+                    if !body.blocks[join_id].instructions.is_empty() {
+                        continue;
+                    }
+                    let instrs = &body.blocks[bid].instructions;
+                    let len = instrs.len();
+                    if len < 2 {
+                        continue;
+                    }
+                    let Instruction::Assign(
+                        dst_l,
+                        Rvalue::Use(Operand::Copy(src_l) | Operand::Move(src_l)),
+                    ) = &instrs[len - 1]
+                    else {
+                        continue;
+                    };
+                    let Instruction::Call(Some(call_dest), callee, args) = &instrs[len - 2] else {
+                        continue;
+                    };
+                    if *dst_l != ret_l
+                        || *src_l != *call_dest
+                        || callee != fn_name
+                        || args.len() != body.arg_count
+                    {
+                        continue;
+                    }
+                    (2usize, args.clone())
+                }
+                _ => continue,
             };
-            let Some(Instruction::Call(Some(call_dest), callee, args)) =
-                body.blocks[bid].instructions.last().cloned()
-            else {
-                continue;
-            };
-            let is_self = callee == fn_name;
-            if !is_self || call_dest != ret_l || args.len() != body.arg_count {
-                continue;
-            }
             let target_candidate = if body.blocks[entry].instructions.is_empty() {
                 if let Some(Terminator::Goto(hdr)) = body.blocks[entry].terminator {
                     hdr
@@ -1763,7 +1851,9 @@ impl Tco {
             {
                 continue;
             }
-            body.blocks[bid].instructions.pop();
+            for _ in 0..pop_count {
+                body.blocks[bid].instructions.pop();
+            }
             let mut tmps = Vec::with_capacity(args.len());
             for (idx, arg) in args.into_iter().enumerate() {
                 let tmp = Local(body.locals.len());
@@ -7210,4 +7300,229 @@ fn test_v01090_licm_move_and_tco_addr_taken_param() {
     ));
     body2.blocks[entry2].terminator = Some(Terminator::Return(Some(Operand::Copy(res2))));
     assert!(Tco::run_for_name(&mut body2, "rec2"));
+}
+
+#[test]
+fn inline_trampoline_and_type_compatibility_guards() {
+    use izel_typeck::type_system::{PrimType, Type};
+    let i32_ty = Type::Prim(PrimType::I32);
+    let f64_ty = Type::Prim(PrimType::F64);
+
+    // 1. Callee with empty entry -> Goto(hdr) trampoline (inlined into caller)
+    let mut callee_tramp = MirBody::new();
+    callee_tramp.arg_count = 1;
+    callee_tramp.locals.push(LocalData {
+        name: "x".into(),
+        ty: i32_ty.clone(),
+    });
+    let hdr = callee_tramp.blocks.add_node(BasicBlock {
+        instructions: vec![],
+        terminator: Some(Terminator::Return(Some(Operand::Copy(Local(0))))),
+    });
+    let tramp_entry = callee_tramp.entry;
+    callee_tramp.blocks[tramp_entry].terminator = Some(Terminator::Goto(hdr));
+    callee_tramp
+        .blocks
+        .add_edge(tramp_entry, hdr, ControlFlow::Unconditional);
+
+    // 2. Callee with missing param local (arg_count=1, locals=[]) -> param_ld None branch
+    let mut callee_bad_locals = MirBody::new();
+    callee_bad_locals.arg_count = 1;
+    let bad_entry = callee_bad_locals.entry;
+    callee_bad_locals.blocks[bad_entry].terminator = Some(Terminator::Return(Some(
+        Operand::Constant(Constant::Int(1)),
+    )));
+
+    // 3. Callee returning i32 called into f64 dest -> ret_compatible == false branch
+    let mut callee_ret_i32 = MirBody::new();
+    callee_ret_i32.arg_count = 0;
+    callee_ret_i32.locals.push(LocalData {
+        name: "r".into(),
+        ty: i32_ty.clone(),
+    });
+    let ri_entry = callee_ret_i32.entry;
+    callee_ret_i32.blocks[ri_entry]
+        .instructions
+        .push(Instruction::Assign(
+            Local(0),
+            Rvalue::Use(Operand::Constant(Constant::Int(7))),
+        ));
+    callee_ret_i32.blocks[ri_entry].terminator =
+        Some(Terminator::Return(Some(Operand::Copy(Local(0)))));
+
+    // 4. Callee returning an out-of-bounds local -> ret_compatible `_ => false` branch
+    let mut callee_bad_ret = MirBody::new();
+    callee_bad_ret.arg_count = 0;
+    let br_entry = callee_bad_ret.entry;
+    callee_bad_ret.blocks[br_entry].terminator =
+        Some(Terminator::Return(Some(Operand::Copy(Local(99)))));
+
+    let mut caller = MirBody::new();
+    caller.arg_count = 0;
+    caller.locals.push(LocalData {
+        name: "a".into(),
+        ty: i32_ty.clone(),
+    });
+    caller.locals.push(LocalData {
+        name: "b".into(),
+        ty: i32_ty.clone(),
+    });
+    caller.locals.push(LocalData {
+        name: "c".into(),
+        ty: f64_ty,
+    });
+    let c_entry = caller.entry;
+    caller.blocks[c_entry].instructions.extend([
+        Instruction::Assign(Local(0), Rvalue::Use(Operand::Constant(Constant::Int(9)))),
+        Instruction::Call(
+            Some(Local(1)),
+            "tramp".into(),
+            vec![Operand::Copy(Local(0))],
+        ),
+        Instruction::Call(
+            Some(Local(1)),
+            "bad_locals".into(),
+            vec![Operand::Copy(Local(0))],
+        ),
+        Instruction::Call(Some(Local(2)), "ret_i32".into(), vec![]),
+        Instruction::Call(Some(Local(1)), "bad_ret".into(), vec![]),
+    ]);
+    caller.blocks[c_entry].terminator = Some(Terminator::Return(Some(Operand::Copy(Local(1)))));
+
+    let mut bodies = vec![
+        ("tramp".to_string(), callee_tramp),
+        ("bad_locals".to_string(), callee_bad_locals),
+        ("ret_i32".to_string(), callee_ret_i32),
+        ("bad_ret".to_string(), callee_bad_ret),
+        ("caller".to_string(), caller),
+    ];
+
+    assert!(Inline::run_module(&mut bodies));
+    let caller_out = &bodies[4].1;
+    // `tramp` was inlined; `bad_locals` and `ret_i32` were kept as Call instructions.
+    let call_names: Vec<&str> = caller_out.blocks[caller_out.entry]
+        .instructions
+        .iter()
+        .filter_map(|i| match i {
+            Instruction::Call(_, n, _) => Some(n.as_str()),
+            _ => None,
+        })
+        .collect();
+    assert!(!call_names.contains(&"tramp"));
+    assert!(call_names.contains(&"bad_locals"));
+    assert!(call_names.contains(&"ret_i32"));
+}
+
+#[test]
+fn tco_goto_join_trampoline_match_and_reject_cases() {
+    use izel_typeck::type_system::{PrimType, Type};
+    let i32_ty = Type::Prim(PrimType::I32);
+
+    let make_body = |instrs: Vec<Instruction>| {
+        let mut b = MirBody::new();
+        b.arg_count = 1;
+        b.locals.push(LocalData {
+            name: "n".into(),
+            ty: i32_ty.clone(),
+        });
+        b.locals.push(LocalData {
+            name: "tmp".into(),
+            ty: i32_ty.clone(),
+        });
+        b.locals.push(LocalData {
+            name: "ret".into(),
+            ty: i32_ty.clone(),
+        });
+        b.locals.push(LocalData {
+            name: "other".into(),
+            ty: i32_ty.clone(),
+        });
+        let entry = b.entry;
+        let join = b.blocks.add_node(BasicBlock {
+            instructions: vec![],
+            terminator: Some(Terminator::Return(Some(Operand::Copy(Local(2))))),
+        });
+        b.blocks[entry].instructions = instrs;
+        b.blocks[entry].terminator = Some(Terminator::Goto(join));
+        b.blocks.add_edge(entry, join, ControlFlow::Unconditional);
+        b
+    };
+
+    // 1. Matching 2-instruction given-style tail-call trampoline -> optimized!
+    let mut ok = make_body(vec![
+        Instruction::Call(Some(Local(1)), "f".into(), vec![Operand::Copy(Local(0))]),
+        Instruction::Assign(Local(2), Rvalue::Use(Operand::Copy(Local(1)))),
+    ]);
+    assert!(Tco::run_for_name(&mut ok, "f"));
+
+    // 2. len < 2 -> rejected
+    let mut short = make_body(vec![Instruction::Assign(
+        Local(2),
+        Rvalue::Use(Operand::Copy(Local(0))),
+    )]);
+    assert!(!Tco::run_for_name(&mut short, "f"));
+
+    // 3. Last instruction is not Assign(_, Use(Copy|Move)) -> rejected
+    let mut non_assign = make_body(vec![
+        Instruction::Call(Some(Local(1)), "f".into(), vec![Operand::Copy(Local(0))]),
+        Instruction::StorageLive(Local(1)),
+    ]);
+    assert!(!Tco::run_for_name(&mut non_assign, "f"));
+
+    // 4. Penultimate instruction is not Call(Some(..), ..) -> rejected
+    let mut non_call = make_body(vec![
+        Instruction::Assign(Local(1), Rvalue::Use(Operand::Copy(Local(0)))),
+        Instruction::Assign(Local(2), Rvalue::Use(Operand::Copy(Local(1)))),
+    ]);
+    assert!(!Tco::run_for_name(&mut non_call, "f"));
+
+    // 5. *dst_l != ret_l -> rejected
+    let mut bad_dst = make_body(vec![
+        Instruction::Call(Some(Local(1)), "f".into(), vec![Operand::Copy(Local(0))]),
+        Instruction::Assign(Local(3), Rvalue::Use(Operand::Copy(Local(1)))),
+    ]);
+    assert!(!Tco::run_for_name(&mut bad_dst, "f"));
+
+    // 6. *src_l != *call_dest -> rejected
+    let mut bad_src = make_body(vec![
+        Instruction::Call(Some(Local(1)), "f".into(), vec![Operand::Copy(Local(0))]),
+        Instruction::Assign(Local(2), Rvalue::Use(Operand::Copy(Local(3)))),
+    ]);
+    assert!(!Tco::run_for_name(&mut bad_src, "f"));
+
+    // 7. callee != fn_name -> rejected
+    let mut bad_callee = make_body(vec![
+        Instruction::Call(
+            Some(Local(1)),
+            "other_fn".into(),
+            vec![Operand::Copy(Local(0))],
+        ),
+        Instruction::Assign(Local(2), Rvalue::Use(Operand::Copy(Local(1)))),
+    ]);
+    assert!(!Tco::run_for_name(&mut bad_callee, "f"));
+
+    // 8. args.len() != body.arg_count -> rejected
+    let mut bad_arity = make_body(vec![
+        Instruction::Call(Some(Local(1)), "f".into(), vec![]),
+        Instruction::Assign(Local(2), Rvalue::Use(Operand::Copy(Local(1)))),
+    ]);
+    assert!(!Tco::run_for_name(&mut bad_arity, "f"));
+
+    // 9. join block without Return(Some(Copy|Move)) -> rejected (line 1808)
+    let mut non_ret_join = MirBody::new();
+    non_ret_join.arg_count = 1;
+    non_ret_join.locals.push(LocalData {
+        name: "n".into(),
+        ty: i32_ty,
+    });
+    let nr_entry = non_ret_join.entry;
+    let nr_join = non_ret_join.blocks.add_node(BasicBlock {
+        instructions: vec![],
+        terminator: Some(Terminator::Return(None)),
+    });
+    non_ret_join.blocks[nr_entry].terminator = Some(Terminator::Goto(nr_join));
+    non_ret_join
+        .blocks
+        .add_edge(nr_entry, nr_join, ControlFlow::Unconditional);
+    assert!(!Tco::run_for_name(&mut non_ret_join, "f"));
 }

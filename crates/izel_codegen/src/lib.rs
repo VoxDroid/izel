@@ -3307,6 +3307,30 @@ impl<'ctx, 'a> MirCodegen<'ctx, 'a> {
             BinOp::Div | BinOp::Rem => {
                 let both_unsigned = lhs_unsigned && rhs_unsigned;
                 let int_ty = l.get_type();
+                if let Some(const_r) = r.get_sign_extended_constant() {
+                    if const_r != 0 && (both_unsigned || const_r != -1) {
+                        let raw = if op == BinOp::Div {
+                            if both_unsigned {
+                                self.builder
+                                    .build_int_unsigned_div(l, r, "udiv_tmp")
+                                    .expect("LLVM IR builder")
+                            } else {
+                                self.builder
+                                    .build_int_signed_div(l, r, "div_tmp")
+                                    .expect("LLVM IR builder")
+                            }
+                        } else if both_unsigned {
+                            self.builder
+                                .build_int_unsigned_rem(l, r, "urem_tmp")
+                                .expect("LLVM IR builder")
+                        } else {
+                            self.builder
+                                .build_int_signed_rem(l, r, "rem_tmp")
+                                .expect("LLVM IR builder")
+                        };
+                        return Ok(raw.into());
+                    }
+                }
                 let zero = int_ty.const_zero();
                 let one = int_ty.const_int(1, false);
                 let is_zero = self
@@ -9395,6 +9419,12 @@ impl<'ctx, 'a> Codegen<'ctx, 'a> {
         g_offs.set_initializer(&offs_arr_ty.const_zero());
         g_offs.set_linkage(inkwell::module::Linkage::Internal);
 
+        let g_lens = self
+            .module
+            .add_global(offs_arr_ty, None, "__izel_aot_shapes_lens");
+        g_lens.set_initializer(&offs_arr_ty.const_zero());
+        g_lens.set_linkage(inkwell::module::Linkage::Internal);
+
         let g_data = self
             .module
             .add_global(data_arr_ty, None, "__izel_aot_shapes_data");
@@ -9404,8 +9434,16 @@ impl<'ctx, 'a> Codegen<'ctx, 'a> {
         let b = self.context.create_builder();
         let zero64 = i64_ty.const_zero();
 
+        let alwaysinline_kind =
+            inkwell::attributes::Attribute::get_named_enum_kind_id("alwaysinline");
+        let alwaysinline_attr = self.context.create_enum_attribute(alwaysinline_kind, 0);
         if needs_alloc {
             let f = self.module.get_function("izel_rt_shape_alloc").unwrap();
+            f.set_linkage(inkwell::module::Linkage::Internal);
+            f.add_attribute(
+                inkwell::attributes::AttributeLoc::Function,
+                alwaysinline_attr,
+            );
             let bb = self.context.append_basic_block(f, "entry");
             b.position_at_end(bb);
             let count = f.get_nth_param(0).unwrap().into_int_value();
@@ -9433,16 +9471,25 @@ impl<'ctx, 'a> Codegen<'ctx, 'a> {
                     "cnt_ok",
                 )
                 .expect("LLVM IR builder");
-            let off_next = b
-                .build_int_add(off, count, "off_next")
+            let off64 = b
+                .build_int_z_extend(off, i64_ty, "off64")
+                .expect("LLVM IR builder");
+            let count64 = b
+                .build_int_z_extend(count, i64_ty, "cnt64")
+                .expect("LLVM IR builder");
+            let off_next64 = b
+                .build_int_add(off64, count64, "off_next64")
                 .expect("LLVM IR builder");
             let data_ok = b
                 .build_int_compare(
                     inkwell::IntPredicate::ULE,
-                    off_next,
-                    i32_ty.const_int(65536, false),
+                    off_next64,
+                    i64_ty.const_int(65536, false),
                     "data_ok",
                 )
+                .expect("LLVM IR builder");
+            let off_next = b
+                .build_int_truncate(off_next64, i32_ty, "off_next")
                 .expect("LLVM IR builder");
             let ok_1 = b.build_and(h_ok, count_ok, "ok1").expect("LLVM IR builder");
             let ok_all = b
@@ -9476,11 +9523,26 @@ impl<'ctx, 'a> Codegen<'ctx, 'a> {
                 .expect("LLVM IR builder")
             };
             b.build_store(off_ptr, off).expect("LLVM IR builder");
+            let len_ptr = unsafe {
+                b.build_in_bounds_gep(
+                    offs_arr_ty,
+                    g_lens.as_pointer_value(),
+                    &[zero64, h64],
+                    "len_ptr",
+                )
+                .expect("LLVM IR builder")
+            };
+            b.build_store(len_ptr, count).expect("LLVM IR builder");
             b.build_return(Some(&h)).expect("LLVM IR builder");
         }
 
         if needs_set {
             let f = self.module.get_function("izel_rt_shape_set").unwrap();
+            f.set_linkage(inkwell::module::Linkage::Internal);
+            f.add_attribute(
+                inkwell::attributes::AttributeLoc::Function,
+                alwaysinline_attr,
+            );
             let bb = self.context.append_basic_block(f, "entry");
             let load_h_bb = self.context.append_basic_block(f, "set_load_h");
             let load_base_bb = self.context.append_basic_block(f, "set_load_base");
@@ -9549,14 +9611,33 @@ impl<'ctx, 'a> Codegen<'ctx, 'a> {
                 .build_load(i32_ty, off_ptr, "base")
                 .expect("LLVM IR builder")
                 .into_int_value();
+            let len_ptr = unsafe {
+                b.build_in_bounds_gep(
+                    offs_arr_ty,
+                    g_lens.as_pointer_value(),
+                    &[zero64, h64],
+                    "len_ptr",
+                )
+                .expect("LLVM IR builder")
+            };
+            let shape_len = b
+                .build_load(i32_ty, len_ptr, "shape_len")
+                .expect("LLVM IR builder")
+                .into_int_value();
+            let idx_in_shape = b
+                .build_int_compare(inkwell::IntPredicate::ULT, idx, shape_len, "idx_in_shape")
+                .expect("LLVM IR builder");
             let slot = b.build_int_add(base, idx, "slot").expect("LLVM IR builder");
-            let slot_ok = b
+            let slot_in_data = b
                 .build_int_compare(
                     inkwell::IntPredicate::ULT,
                     slot,
                     i32_ty.const_int(65536, false),
                     "slot_ok",
                 )
+                .expect("LLVM IR builder");
+            let slot_ok = b
+                .build_and(idx_in_shape, slot_in_data, "slot_all_ok")
                 .expect("LLVM IR builder");
             b.build_conditional_branch(slot_ok, store_bb, oob_bb)
                 .expect("LLVM IR builder");
@@ -9583,6 +9664,11 @@ impl<'ctx, 'a> Codegen<'ctx, 'a> {
 
         if needs_get {
             let f = self.module.get_function("izel_rt_shape_get").unwrap();
+            f.set_linkage(inkwell::module::Linkage::Internal);
+            f.add_attribute(
+                inkwell::attributes::AttributeLoc::Function,
+                alwaysinline_attr,
+            );
             let bb = self.context.append_basic_block(f, "entry");
             let load_h_bb = self.context.append_basic_block(f, "get_load_h");
             let load_base_bb = self.context.append_basic_block(f, "get_load_base");
@@ -9650,14 +9736,33 @@ impl<'ctx, 'a> Codegen<'ctx, 'a> {
                 .build_load(i32_ty, off_ptr, "base")
                 .expect("LLVM IR builder")
                 .into_int_value();
+            let len_ptr = unsafe {
+                b.build_in_bounds_gep(
+                    offs_arr_ty,
+                    g_lens.as_pointer_value(),
+                    &[zero64, h64],
+                    "len_ptr",
+                )
+                .expect("LLVM IR builder")
+            };
+            let shape_len = b
+                .build_load(i32_ty, len_ptr, "shape_len")
+                .expect("LLVM IR builder")
+                .into_int_value();
+            let idx_in_shape = b
+                .build_int_compare(inkwell::IntPredicate::ULT, idx, shape_len, "idx_in_shape")
+                .expect("LLVM IR builder");
             let slot = b.build_int_add(base, idx, "slot").expect("LLVM IR builder");
-            let slot_ok = b
+            let slot_in_data = b
                 .build_int_compare(
                     inkwell::IntPredicate::ULT,
                     slot,
                     i32_ty.const_int(65536, false),
                     "slot_ok",
                 )
+                .expect("LLVM IR builder");
+            let slot_ok = b
+                .build_and(idx_in_shape, slot_in_data, "slot_all_ok")
                 .expect("LLVM IR builder");
             b.build_conditional_branch(slot_ok, load_val_bb, oob_bb)
                 .expect("LLVM IR builder");
@@ -9761,7 +9866,9 @@ impl<'ctx, 'a> Codegen<'ctx, 'a> {
         } else {
             None
         };
+        let has_aot_main = self.module.get_function("main").is_some();
         for f in self.module.get_functions() {
+            let fname = f.get_name().to_str().unwrap_or("");
             if f.count_basic_blocks() > 0 {
                 f.add_attribute(inkwell::attributes::AttributeLoc::Function, nounwind_attr);
                 if let Some(a) = cpu_attr {
@@ -9773,6 +9880,11 @@ impl<'ctx, 'a> Codegen<'ctx, 'a> {
                 if let Some(a) = feat_attr {
                     f.add_attribute(inkwell::attributes::AttributeLoc::Function, a);
                 }
+                if has_aot_main && fname.starts_with("_iz_") && fname != "_iz_main" {
+                    f.set_linkage(inkwell::module::Linkage::Internal);
+                }
+            } else if !fname.starts_with("llvm.") {
+                f.add_attribute(inkwell::attributes::AttributeLoc::Function, nounwind_attr);
             }
         }
 
@@ -9850,6 +9962,10 @@ impl<'ctx, 'a> Codegen<'ctx, 'a> {
         let linker = Self::resolve_linker_program();
         let mut cmd = std::process::Command::new(&linker);
         cmd.arg(obj_path).arg("-o").arg(out_path);
+        #[cfg(target_os = "linux")]
+        cmd.arg("-Wl,--gc-sections").arg("-Wl,--as-needed");
+        #[cfg(target_os = "macos")]
+        cmd.arg("-Wl,-dead_strip");
         #[cfg(unix)]
         cmd.arg("-lm");
         if strip {
@@ -19126,5 +19242,119 @@ mod tests {
             12,
             "IR:\n{ir}"
         );
+    }
+
+    #[test]
+    fn codegen_const_divisor_unsigned_and_guarded_edge_cases() {
+        let context = inkwell::context::Context::create();
+        let cg = Codegen::new(&context, "const_div_edges", "");
+        let mut body = izel_mir::MirBody::new();
+        let u = izel_mir::Local(0);
+        let s = izel_mir::Local(1);
+        let out_u = izel_mir::Local(2);
+        let out_s = izel_mir::Local(3);
+        body.locals.push(izel_mir::LocalData {
+            name: "u".into(),
+            ty: izel_typeck::type_system::Type::Prim(izel_typeck::type_system::PrimType::U64),
+        });
+        body.locals.push(izel_mir::LocalData {
+            name: "s".into(),
+            ty: izel_typeck::type_system::Type::Prim(izel_typeck::type_system::PrimType::I64),
+        });
+        body.locals.push(izel_mir::LocalData {
+            name: "out_u".into(),
+            ty: izel_typeck::type_system::Type::Prim(izel_typeck::type_system::PrimType::U64),
+        });
+        body.locals.push(izel_mir::LocalData {
+            name: "out_s".into(),
+            ty: izel_typeck::type_system::Type::Prim(izel_typeck::type_system::PrimType::I64),
+        });
+        let bb = body.entry;
+        body.blocks[bb].instructions.extend([
+            izel_mir::Instruction::Assign(
+                u,
+                izel_mir::Rvalue::Use(izel_mir::Operand::Constant(izel_mir::Constant::Int(100))),
+            ),
+            izel_mir::Instruction::Assign(
+                s,
+                izel_mir::Rvalue::Use(izel_mir::Operand::Constant(izel_mir::Constant::Int(-100))),
+            ),
+            // Unsigned const div & rem -> fast-path udiv_tmp / urem_tmp
+            izel_mir::Instruction::Assign(
+                out_u,
+                izel_mir::Rvalue::Binary(
+                    izel_mir::BinOp::Div,
+                    izel_mir::Operand::Copy(u),
+                    izel_mir::Operand::Constant(izel_mir::Constant::Int(7)),
+                ),
+            ),
+            izel_mir::Instruction::Assign(
+                out_u,
+                izel_mir::Rvalue::Binary(
+                    izel_mir::BinOp::Rem,
+                    izel_mir::Operand::Copy(u),
+                    izel_mir::Operand::Constant(izel_mir::Constant::Int(7)),
+                ),
+            ),
+            // Signed div by 0 and -1 -> fall through to guarded path
+            izel_mir::Instruction::Assign(
+                out_s,
+                izel_mir::Rvalue::Binary(
+                    izel_mir::BinOp::Div,
+                    izel_mir::Operand::Copy(s),
+                    izel_mir::Operand::Constant(izel_mir::Constant::Int(0)),
+                ),
+            ),
+            izel_mir::Instruction::Assign(
+                out_s,
+                izel_mir::Rvalue::Binary(
+                    izel_mir::BinOp::Div,
+                    izel_mir::Operand::Copy(s),
+                    izel_mir::Operand::Constant(izel_mir::Constant::Int(-1)),
+                ),
+            ),
+        ]);
+        body.blocks[bb].terminator = Some(izel_mir::Terminator::Return(Some(
+            izel_mir::Operand::Copy(out_s),
+        )));
+        let f =
+            cg.module
+                .add_function("const_div_fn", context.i64_type().fn_type(&[], false), None);
+        let mut mcg = MirCodegen::new(&context, &cg.module, &cg.builder);
+        mcg.gen_mir_body(f, &body).expect("gen_mir_body");
+        // Also cover `src_bw == 1` widening in Assign (`Bool -> I64`) and non-`llvm.` decls in AOT object emission.
+        let mut bool_body = izel_mir::MirBody::new();
+        bool_body.locals.push(izel_mir::LocalData {
+            name: "dst".into(),
+            ty: izel_typeck::type_system::Type::Prim(izel_typeck::type_system::PrimType::I64),
+        });
+        let bbb = bool_body.entry;
+        bool_body.blocks[bbb]
+            .instructions
+            .push(izel_mir::Instruction::Assign(
+                izel_mir::Local(0),
+                izel_mir::Rvalue::Use(izel_mir::Operand::Constant(izel_mir::Constant::Bool(true))),
+            ));
+        bool_body.blocks[bbb].terminator = Some(izel_mir::Terminator::Return(Some(
+            izel_mir::Operand::Copy(izel_mir::Local(0)),
+        )));
+        let bf = cg.module.add_function(
+            "bool_widen_fn",
+            context.i64_type().fn_type(&[], false),
+            None,
+        );
+        let mut mcg2 = MirCodegen::new(&context, &cg.module, &cg.builder);
+        mcg2.gen_mir_body(bf, &bool_body)
+            .expect("gen_mir_body bool");
+        let _ext = cg.module.add_function(
+            "izel_ext_nounwind_probe",
+            context.void_type().fn_type(&[], false),
+            None,
+        );
+        let ir = cg.module.print_to_string().to_string();
+        assert!(ir.contains("udiv "), "expected udiv in IR:\n{ir}");
+        assert!(ir.contains("urem "), "expected urem in IR:\n{ir}");
+        cg.prepare_and_optimize_target(None, None, inkwell::OptimizationLevel::None, false)
+            .expect("prepare_and_optimize_target");
     }
 }

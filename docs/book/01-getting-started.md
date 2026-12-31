@@ -59,7 +59,7 @@ Additional accepted command surfaces:
 
 `src/main.iz`:
 
-```izel
+```iz
 forge main() -> i32 {
 	42
 }

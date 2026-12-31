@@ -2596,7 +2596,13 @@ impl Backend {
             })
             .collect();
         if !prefix.is_empty() {
-            filtered.sort_by_key(|item| (!item.label.starts_with(prefix), item.label.clone()));
+            filtered.sort_by_key(|item| {
+                (
+                    !item.label.starts_with(prefix),
+                    item.sort_text.clone().unwrap_or_else(|| item.label.clone()),
+                    item.label.clone(),
+                )
+            });
         }
         filtered
     }
