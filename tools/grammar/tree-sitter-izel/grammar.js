@@ -383,7 +383,7 @@ module.exports = grammar({
 
     line_comment: (_$) => token(seq("//", /.*/)),
 
-    block_comment: (_$) => token(seq("/~", /([^~]|~[^/])*/, "~/")),
+    block_comment: (_$) => token(seq("/~", /([^~]|~+[^~/])*/, /~+\//)),
 
     identifier: (_$) => /[A-Za-z_][A-Za-z0-9_]*/,
 
@@ -401,6 +401,8 @@ module.exports = grammar({
     string: (_$) =>
       token(
         choice(
+          /b?r###"[\s\S]*?"###/,
+          /b?r##"[\s\S]*?"##/,
           /b?r#"[\s\S]*?"#/,
           /b?r"[^"]*"/,
           /b?"([^"\\]|\\.)*"/,

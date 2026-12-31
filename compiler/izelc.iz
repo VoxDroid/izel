@@ -126,24 +126,34 @@ forge parse_int_slice(src: str, start: int, end: int) -> int {
             given is_hex_prefix(n) == 1 {
                 let ~acc = 0
                 let ~p = start + 2
+                let ~hdigits = 0
                 while p < end {
                     let c = str_byte_at(src, p)
                     given c != 95 {
+                        hdigits += 1
                         acc = acc * 16 + hex_val(c)
                     }
                     p += 1
+                }
+                given hdigits >= 8 {
+                    give -1
                 }
                 give acc
             }
             given is_bin_prefix(n) == 1 {
                 let ~acc = 0
                 let ~p = start + 2
+                let ~bdigits = 0
                 while p < end {
                     let c = str_byte_at(src, p)
                     given c != 95 {
+                        bdigits += 1
                         acc = acc * 2 + (c - 48)
                     }
                     p += 1
+                }
+                given bdigits >= 31 {
+                    give -1
                 }
                 give acc
             }
@@ -2960,15 +2970,46 @@ forge compile_module_to_ir(src: str, out_path: str, emit_preamble: int, str_base
                 native_append_file(out_path, si_s)
                 native_append_file(out_path, " = private unnamed_addr constant i64 ")
                 free_str(si_s)
-                let ~di = i_start
-                while di < i_end {
-                    let db = str_byte_at(src, di)
-                    given is_digit(db) == 1 {
-                        let ds = to_str(db - 48)
-                        native_append_file(out_path, ds)
-                        free_str(ds)
+                let ~is_prefixed = 0
+                given i_start + 2 <= i_end {
+                    given str_byte_at(src, i_start) == 48 {
+                        let pfx = str_byte_at(src, i_start + 1)
+                        given is_hex_prefix(pfx) == 1 {
+                            is_prefixed = 16
+                        }
+                        given is_bin_prefix(pfx) == 1 {
+                            is_prefixed = 2
+                        }
                     }
-                    di += 1
+                }
+                given is_prefixed > 0 {
+                    let ~acc = 0
+                    let ~di = i_start + 2
+                    while di < i_end {
+                        let db = str_byte_at(src, di)
+                        given db != 95 {
+                            given is_prefixed == 16 {
+                                acc = acc * 16 + hex_val(db)
+                            } else {
+                                acc = acc * 2 + (db - 48)
+                            }
+                        }
+                        di += 1
+                    }
+                    let vs = to_str(acc)
+                    native_append_file(out_path, vs)
+                    free_str(vs)
+                } else {
+                    let ~di = i_start
+                    while di < i_end {
+                        let db = str_byte_at(src, di)
+                        given is_digit(db) == 1 {
+                            let ds = to_str(db - 48)
+                            native_append_file(out_path, ds)
+                            free_str(ds)
+                        }
+                        di += 1
+                    }
                 }
                 native_append_file(out_path, "\n")
             }
@@ -3126,11 +3167,13 @@ forge codegen_llvm(optimized: int) -> int {
                         }
                         given is_o_flag == 0 {
                             let mod_src = native_read_file(mod_path)
-                            given str_len(mod_src) > 0 {
-                                let ms = compile_module_to_ir(mod_src, out_path, 0, (mi - 3) * 100000)
+                            given str_len(mod_src) == 0 {
                                 free_str(mod_src)
-                                stmts += ms
+                                give -1
                             }
+                            let ms = compile_module_to_ir(mod_src, out_path, 0, (mi - 3) * 200000)
+                            free_str(mod_src)
+                            stmts += ms
                             mi += 1
                         }
                     }
@@ -3143,9 +3186,29 @@ forge codegen_llvm(optimized: int) -> int {
                     }
                 }
                 given is_multi == 0 {
-                    let link_rc = native_link_ll(out_path, arg3)
-                    given link_rc != 0 {
-                        give -1
+                    let ~is_dash_o = 0
+                    given str_len(arg3) == 2 {
+                        given str_byte_at(arg3, 0) == 45 {
+                            given str_byte_at(arg3, 1) == 111 {
+                                is_dash_o = 1
+                            }
+                        }
+                    }
+                    given is_dash_o == 1 {
+                        given argc >= 5 {
+                            let link_bin = native_argv(4)
+                            let link_rc = native_link_ll(out_path, link_bin)
+                            given link_rc != 0 {
+                                give -1
+                            }
+                        } else {
+                            give -1
+                        }
+                    } else {
+                        let link_rc = native_link_ll(out_path, arg3)
+                        given link_rc != 0 {
+                            give -1
+                        }
                     }
                 }
             }

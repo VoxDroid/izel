@@ -189,6 +189,7 @@ jobs:
         shell: pwsh
         run: |
           $ErrorActionPreference = "Stop"
+          $PSNativeCommandUseErrorActionPreference = $true
           $url = "https://github.com/vovkos/llvm-package-windows/releases/download/llvm-17.0.6/llvm-17.0.6-windows-amd64-msvc17-msvcrt.7z"
           $expectedSha256 = "c188c8447bfea492dde723d34e011ebbd46e475dd21a26d7663a8977683d745e"
           $archive = "$env:RUNNER_TEMP\llvm-17.0.6.7z"

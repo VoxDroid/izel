@@ -1070,4 +1070,53 @@ fn test_v01080_doc_item_metadata_and_const_exprs() {
     assert!(html.contains("invariant: <code>x</code>"), "got: {html}");
     assert!(html.contains("Weave: Ord : Eq"), "got: {html}");
     assert!(html.contains("type <code>Item</code>"), "got: {html}");
+
+    let prec_mod = ast::Module {
+        items: vec![ast::Item::Shape(ast::Shape {
+            name: "PrecShape".into(),
+            visibility: ast::Visibility::Open,
+            generic_params: vec![],
+            fields: vec![],
+            attributes: vec![],
+            invariants: vec![
+                ast::Expr::Unary(
+                    ast::UnaryOp::Neg,
+                    Box::new(ast::Expr::Raw(Box::new(ast::Expr::Literal(
+                        ast::Literal::Int(1),
+                    )))),
+                ),
+                ast::Expr::Unary(
+                    ast::UnaryOp::Neg,
+                    Box::new(ast::Expr::Tide(Box::new(ast::Expr::Literal(
+                        ast::Literal::Int(2),
+                    )))),
+                ),
+                ast::Expr::Unary(
+                    ast::UnaryOp::Neg,
+                    Box::new(ast::Expr::Cascade {
+                        expr: Box::new(ast::Expr::Ident("v".into(), sp)),
+                        context: None,
+                    }),
+                ),
+                ast::Expr::Unary(
+                    ast::UnaryOp::Neg,
+                    Box::new(ast::Expr::Given {
+                        cond: Box::new(ast::Expr::Ident("c".into(), sp)),
+                        then_block: ast::Block {
+                            stmts: vec![],
+                            expr: None,
+                            span: sp,
+                        },
+                        else_expr: None,
+                    }),
+                ),
+            ],
+            span: sp,
+        })],
+    };
+    let html2 = gen.generate_html("Prec", &prec_mod);
+    assert!(html2.contains("-(raw 1)"), "got: {html2}");
+    assert!(html2.contains("-(tide 2)"), "got: {html2}");
+    assert!(html2.contains("-(v?)"), "got: {html2}");
+    assert!(html2.contains("-(given c { ... })"), "got: {html2}");
 }

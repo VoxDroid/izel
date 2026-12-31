@@ -1130,13 +1130,21 @@ impl UnusedVariableLint {
                 for (name, span) in bindings {
                     if !name.starts_with('_') {
                         let mut used = HashSet::new();
+                        let mut shadowed = false;
                         for later in &block.stmts[idx + 1..] {
                             match later {
                                 ast::Stmt::Expr(e) => collect_expr_idents(e, &mut used),
-                                ast::Stmt::Let { init: Some(e), .. } => {
-                                    collect_expr_idents(e, &mut used)
+                                ast::Stmt::Let { pat, init, .. } => {
+                                    if let Some(e) = init {
+                                        collect_expr_idents(e, &mut used);
+                                    }
+                                    let mut later_bindings = Vec::new();
+                                    Self::collect_pattern_bindings(pat, &mut later_bindings);
+                                    if later_bindings.iter().any(|(n, _)| n == &name) {
+                                        shadowed = true;
+                                        break;
+                                    }
                                 }
-                                ast::Stmt::Let { init: None, .. } => {}
                                 ast::Stmt::Assign { target, expr, .. } => {
                                     // Reading a variable on RHS or indexing/field-accessing it counts as a use.
                                     collect_expr_idents(expr, &mut used);
@@ -1146,8 +1154,10 @@ impl UnusedVariableLint {
                                 }
                             }
                         }
-                        if let Some(tail) = &block.expr {
-                            collect_expr_idents(tail, &mut used);
+                        if !shadowed {
+                            if let Some(tail) = &block.expr {
+                                collect_expr_idents(tail, &mut used);
+                            }
                         }
                         if !used.contains(&name) {
                             out.push((name, span));
@@ -4256,6 +4266,44 @@ forge main() -> i32 {
         assert!(
             codes.contains(&"W0009"),
             "expected W0009 in array/repeat: {codes:?}"
+        );
+    }
+
+    #[test]
+    fn test_v01090_unused_variable_shadowing_stops_scan() {
+        let run = |src: &str| {
+            let mut lexer = izel_lexer::Lexer::new(src, izel_span::SourceId(0));
+            let mut toks = Vec::new();
+            loop {
+                let t = lexer.next_token();
+                let is_eof = t.kind == izel_lexer::TokenKind::Eof;
+                toks.push(t);
+                if is_eof {
+                    break;
+                }
+            }
+            let cst = izel_parser::Parser::new(toks, src.to_string()).parse_source_file();
+            let module = izel_ast_lower::Lowerer::new(src).lower_module(&cst);
+            default_lint_manager().run(&module)
+        };
+        let diags = run("forge main() -> int {\n    let x = 1\n    let x = 2\n    give x\n}\n");
+        let unused: Vec<_> = diags
+            .iter()
+            .filter(|d| d.code.as_deref() == Some("W0009"))
+            .collect();
+        assert_eq!(
+            unused.len(),
+            1,
+            "first shadowed `x` must be reported unused: {diags:?}"
+        );
+
+        let diags_used =
+            run("forge main() -> int {\n    let x = 1\n    let x = x + 1\n    give x\n}\n");
+        assert!(
+            !diags_used
+                .iter()
+                .any(|d| d.code.as_deref() == Some("W0009")),
+            "shadowing init reading prior `x` must count as a use: {diags_used:?}"
         );
     }
 }

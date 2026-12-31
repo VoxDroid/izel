@@ -1511,13 +1511,13 @@ impl Backend {
     /// Parses any `draw <path>` line (both `std/<mod>` and local relative modules).
     fn parse_draw_any_line(line: &str) -> Option<(String, (u32, u32))> {
         let trimmed = line.trim_start();
-        let leading = line.len() - trimmed.len();
+        let leading_bytes = line.len() - trimmed.len();
         let rest = trimmed.strip_prefix("draw")?;
         if !rest.starts_with(char::is_whitespace) {
             return None;
         }
         let after_ws = rest.trim_start();
-        let path_start = leading + 4 + (rest.len() - after_ws.len());
+        let path_start_byte = leading_bytes + 4 + (rest.len() - after_ws.len());
         let path_len = after_ws
             .bytes()
             .take_while(|b| b.is_ascii_alphanumeric() || matches!(*b, b'_' | b'/' | b'-' | b'.'))
@@ -1526,6 +1526,7 @@ impl Backend {
             return None;
         }
         let mod_path = &after_ws[..path_len];
+        let path_start = line[..path_start_byte].encode_utf16().count();
         let end_col = path_start + path_len;
         Some((mod_path.to_string(), (path_start as u32, end_col as u32)))
     }
@@ -1533,13 +1534,13 @@ impl Backend {
     /// Parses a `draw std/<mod>` line, returning `(module_name, (start_col, end_col))` for the `std/<mod>` token.
     fn parse_draw_std_line(line: &str) -> Option<(String, (u32, u32))> {
         let trimmed = line.trim_start();
-        let leading = line.len() - trimmed.len();
+        let leading_bytes = line.len() - trimmed.len();
         let rest = trimmed.strip_prefix("draw")?;
         if !rest.starts_with(char::is_whitespace) {
             return None;
         }
         let after_ws = rest.trim_start();
-        let path_start = leading + 4 + (rest.len() - after_ws.len());
+        let path_start_byte = leading_bytes + 4 + (rest.len() - after_ws.len());
         let mod_rest = after_ws.strip_prefix("std/")?;
         let mod_len = mod_rest
             .bytes()
@@ -1549,6 +1550,7 @@ impl Backend {
         if !Self::is_valid_std_module_name(mod_name) {
             return None;
         }
+        let path_start = line[..path_start_byte].encode_utf16().count();
         let end_col = path_start + 4 + mod_len;
         Some((mod_name.to_string(), (path_start as u32, end_col as u32)))
     }
@@ -2956,22 +2958,11 @@ impl Backend {
                     continue;
                 }
 
-                // Match closing ')' (skipping strings inside default parameter expressions)
+                // Match closing ')' (skipping strings, char literals, and comments)
                 let mut depth = 0i32;
                 while idx < bytes.len() {
-                    if bytes[idx] == b'"' {
-                        idx += 1;
-                        while idx < bytes.len() {
-                            if bytes[idx] == b'\\' {
-                                idx += 2;
-                                continue;
-                            }
-                            if bytes[idx] == b'"' {
-                                idx += 1;
-                                break;
-                            }
-                            idx += 1;
-                        }
+                    if let Some(next_idx) = Self::skip_comment_or_literal(bytes, idx) {
+                        idx = next_idx;
                         continue;
                     }
                     match bytes[idx] {
@@ -3019,20 +3010,27 @@ impl Backend {
         let Some(open_idx) = signature.find('(') else {
             return Vec::new();
         };
+        let sig_bytes = signature.as_bytes();
         let mut depth = 0i32;
         let mut close_idx = None;
-        for (offset, ch) in signature[open_idx..].char_indices() {
-            match ch {
-                '(' => depth += 1,
-                ')' => {
+        let mut scan = open_idx;
+        while scan < sig_bytes.len() {
+            if let Some(next_scan) = Self::skip_comment_or_literal(sig_bytes, scan) {
+                scan = next_scan;
+                continue;
+            }
+            match sig_bytes[scan] {
+                b'(' => depth += 1,
+                b')' => {
                     depth -= 1;
                     if depth == 0 {
-                        close_idx = Some(open_idx + offset);
+                        close_idx = Some(scan);
                         break;
                     }
                 }
                 _ => {}
             }
+            scan += 1;
         }
         let Some(close_idx) = close_idx else {
             return Vec::new();
@@ -3049,20 +3047,25 @@ impl Backend {
         let mut paren_depth = 0i32;
         let mut bracket_depth = 0i32;
         let inner_bytes = inner.as_bytes();
+        let mut idx = 0usize;
 
-        for (idx, ch) in inner.char_indices() {
-            match ch {
-                '<' => angle_depth += 1,
-                '>' => {
+        while idx < inner_bytes.len() {
+            if let Some(next_idx) = Self::skip_comment_or_literal(inner_bytes, idx) {
+                idx = next_idx;
+                continue;
+            }
+            match inner_bytes[idx] {
+                b'<' => angle_depth += 1,
+                b'>' => {
                     if !(idx > 0 && inner_bytes[idx - 1] == b'-') {
                         angle_depth = (angle_depth - 1).max(0);
                     }
                 }
-                '(' => paren_depth += 1,
-                ')' => paren_depth = (paren_depth - 1).max(0),
-                '[' => bracket_depth += 1,
-                ']' => bracket_depth = (bracket_depth - 1).max(0),
-                ',' if angle_depth == 0 && paren_depth == 0 && bracket_depth == 0 => {
+                b'(' => paren_depth += 1,
+                b')' => paren_depth = (paren_depth - 1).max(0),
+                b'[' => bracket_depth += 1,
+                b']' => bracket_depth = (bracket_depth - 1).max(0),
+                b',' if angle_depth == 0 && paren_depth == 0 && bracket_depth == 0 => {
                     let part = inner[start..idx].trim();
                     if !part.is_empty() {
                         params.push(ParameterInformation {
@@ -3074,6 +3077,7 @@ impl Backend {
                 }
                 _ => {}
             }
+            idx += 1;
         }
         let last = inner[start..].trim();
         if !last.is_empty() {
@@ -3278,6 +3282,7 @@ impl Backend {
                 | "catch"
                 | "pkg"
                 | "sole"
+                | "bind"
                 | "true"
                 | "false"
                 | "nil"
@@ -10506,5 +10511,27 @@ let x: fo";
                     && d.code == Some(NumberOrString::String("E0101".to_string()))),
             "expected izel_parser E0101 diagnostic, got: {diags:?}"
         );
+    }
+
+    #[test]
+    fn test_v01090_lsp_bind_keyword_sig_literals_and_utf16_draw() {
+        assert!(!Backend::is_valid_identifier_name("bind"));
+
+        // Signature extraction & parameter parsing with ')' and ',' inside string/char/comment
+        let src =
+            "forge greet(a: str = \"a,b)c\", b: char = ')', /~ ) , ~/ c: int) -> int { give c }\n";
+        let sig = Backend::extract_local_forge_signature(src, "greet").expect("sig");
+        assert!(sig.contains("c: int"), "sig truncated early: {sig}");
+        let params = Backend::parse_signature_params(&sig);
+        assert_eq!(params.len(), 3, "params mis-split: {params:?}");
+
+        // UTF-16 column offsets with multibyte leading whitespace (\u{3000} is 3 UTF-8 bytes, 1 UTF-16 unit)
+        let line_any = "\u{3000}draw std/math";
+        let (m1, (s1, e1)) = Backend::parse_draw_any_line(line_any).expect("draw any");
+        assert_eq!(m1, "std/math");
+        assert_eq!((s1, e1), (6, 14));
+        let (m2, (s2, e2)) = Backend::parse_draw_std_line(line_any).expect("draw std");
+        assert_eq!(m2, "math");
+        assert_eq!((s2, e2), (6, 14));
     }
 }

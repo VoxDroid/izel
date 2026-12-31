@@ -43,6 +43,9 @@
   "pure"
   "comptime"
   "not"
+  "sole"
+  "self"
+  "Self"
 ] @keyword
 
 ; Builtin constants

@@ -60,7 +60,6 @@
     }
   },
   "loop_5m": {
-    "expected_output": "27237500",
     "izel_aot_O3": {
       "median_ms": 4.26,
       "mean_ms": 4.29,

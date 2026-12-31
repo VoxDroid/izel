@@ -4,6 +4,18 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
+## [0.109.0] - 2026-12-31
+
+### Fixed
+- **Typechecker & Borrow Checker Soundness (`izel_typeck`, `izel_borrow`)**: Guarded witness erasure behind `allow_promotion` so function parameters stay invariant under `Witness<T>`/`BuiltinWitness`, enforced `int_fits_prim` range checks on `let` integer literals (including negated literals), added `live_in_origin` tracking for loop-carried borrows, and detected unborrowed reference-holding zone locals escaping `ZoneExit`.
+- **MIR Optimizer & Const Lowering (`izel_mir`)**: Blocked hoisting `Rvalue::Ref`, `Rvalue::Array`, and `Operand::Move` in `Licm`, bailed out of `Tco` when a parameter is address-taken, and fixed unsigned `Div`/`Rem` constant folding in `MirLowerer::eval_hir_const_int`.
+- **Self-Hosting Compiler (`compiler/izelc.iz`)**: Added 64-bit wide hex (`0x...`) and binary (`0b...`) literal handling via `@.i64.<tok>`, supported `izelc <in.iz> <out.ll> -o <bin>`, returned `-1` on missing/empty `-m` modules, bumped `str_base` stride to `200000`, and updated `tools/bootstrap/bootstrap_sources.sha256`.
+- **Linter & Package Manager (`izel_lint`, `izel_pm`)**: Stopped `UnusedVariableLint` scanning past shadowing `let` bindings, hardened `parse_bin_path_from_manifest` for `[[ bin ]]` whitespace and TOML string values, and rejected unexpected `izel run` arguments without `--`.
+- **LSP Diagnostics & Signatures (`izel_lsp`)**: Added `bind` to `is_valid_identifier_name`'s keyword denylist, skipped comments and string literals in local `forge` signature extraction, and computed UTF-16 columns for `draw` lines.
+- **LLVM Codegen & Runtime Guards (`izel_codegen`)**: Emitted branchless exact mixed-signedness integer comparisons (`Eq`/`Ne`/`Lt`/`Le`/`Gt`/`Ge`), and added null-pointer, `waitpid`, `fwrite`, and `fclose` checks in `native_link_ll` and `emit_native_file_write`.
+- **Docs, Benchmarks, Grammars & Release Supply Chain (`izel_doc`, `docs/reference/README.md`, `benchmarks/`, `tools/grammar/`, `flake.nix`, `release.yml`, `install.sh`, `install.ps1`)**: Rendered `Dual` generic parameters and parenthesized `Raw`/`Tide`/`Cascade`/`Given` const expressions in `izel_doc`, synced `docs/reference/README.md` with `izel tree` and all 32 `std/*.iz` modules, guarded `zig`/`ldc2` independently and removed duplicate JSON keys and dead fuzz targets, fixed Tree-sitter block comments / `r##`–`r###` raw strings / `highlights.scm` / VS Code `&~|` operators, added `git` to `flake.nix` `nativeCheckInputs`, enabled `$PSNativeCommandUseErrorActionPreference = $true` in `release.yml`, replaced `sed | head` with `awk` in `install.sh`, and preserved `REG_EXPAND_SZ` in `install.ps1`.
+
+
 ## [0.108.0] - 2026-12-31
 
 ### Fixed
