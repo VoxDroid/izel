@@ -10,7 +10,7 @@
     "izel"
   ],
   "devDependencies": {
-    "tree-sitter-cli": "^0.22.6"
+    "tree-sitter-cli": "^0.27.3"
   },
   "scripts": {
     "generate": "npx tree-sitter generate --no-bindings",
