@@ -110,7 +110,7 @@ check_tool_version() {
     fi
 
     local raw
-    raw="$($cmd --version 2>/dev/null || $cmd -version 2>/dev/null || true)"
+    raw="$("$cmd" --version 2>/dev/null || "$cmd" -version 2>/dev/null || true)"
     local got
     got="$(extract_first_version "$raw")"
 

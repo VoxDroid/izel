@@ -4,6 +4,21 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
+## [0.108.0] - 2026-12-31
+
+### Fixed
+- **Borrow Checker & Typechecker Soundness (`izel_borrow`, `izel_typeck`)**: Propagated borrow and reference-source aliasing across `Rvalue::Unary`, `Rvalue::Cast`, and `Rvalue::Array`, hoisted `blocks_reachable_from` out of the `ZoneExit` loop while fixing same-block `ZoneExit` liveness checks, and extended `TypeChecker::substitute_expr` to recursively substitute `Path`, `Unary`, `Cast`, `Call`, `Member`, `Index`, `Array`, and `ArrayRepeat`.
+- **MIR Iterator Fusion Pass (`izel_opt`)**: Wired `IterFusePass::run` to `izel_mir::optim::PipelineFusion::run_changed` instead of a no-op stub.
+- **Self-Hosting Lexer Keyword Matching (`compiler/izelc.iz`)**: Verified every byte in `classify_word` for `continue`, `println`, `eprintln`, `Witness`, `println_int`, and `print_int`, and updated `tools/bootstrap/bootstrap_sources.sha256`.
+- **Driver & Diagnostics (`izel_driver`, `izel_diagnostics`)**: Added `E-ENS-0` to `DIAGNOSTIC_CATALOG` with dynamic `E-REQ-<n>`/`E-ENS-<n>` normalization in `lookup_code`, rejected `--run` combined with `--test`, and preserved non-zero `label.file_id` values in `anchor_diagnostic_to_file`.
+- **Formatter & LSP (`izel_fmt`, `izel_lsp`)**: Added missing brace-block and statement newline node kinds plus `bind` keyword and `&~` generic-close spacing in `izel_fmt`, and surfaced parser CST syntax errors (`E0101`, source `izel_parser`) in LSP diagnostics.
+- **Runtime & Stdlib Hardening (`izel_codegen`, `std/collections.iz`, `std/README.md`)**: Guarded `str_byte_at` against null pointers and negative indices, aligned `izel_time_sleep_ms` negative-duration error handling (`-1` + `io_last_status`) with a 60s clamp, clamped `vec_push_grow` capacity growth up to `536870909`, and synced `std/README.md`.
+- **Benchmark Harness & CI/Release Supply Chain (`benchmarks/run_benchmarks.py`, `.github/workflows/*`, `tools/ci/*`, `install.sh`, `install.ps1`)**: Normalized `"expected_output"` in benchmark verification, restored explicit `toolchain: nightly` in CI/nightly workflows, enforced `--locked` release builds and strict 4-asset `SHA256SUMS.txt` verification in `release.yml`, preserved test failure diagnostics in `check_coverage.sh`, quoted `$cmd` in `check_system_deps.sh`, and resolved `latest` to concrete `vX.Y.Z` tags in installers.
+
+### Added
+- **Doc Generator & Reference Docs (`izel_doc`, `docs/reference/README.md`)**: Rendered `WitnessNew`, `Raw`, `Tide`, `Cascade`, and `Given` const expressions, escaped `'` in HTML output, included `flow`, variadics, default params, shape invariants, and weave parents/associated types in generated docs, and documented `lint`, `doc`, `doc-html`, and `query-stats` `--emit` targets.
+- **Editor & Tree-sitter Grammars (`tree-sitter-izel`, `vscode-izel`)**: Added `char`, `byte`, `interpolated_string`, `pure`/`comptime` modifiers, scoped `pkg(path)` visibility, variadic `..ident` macro parameters, synced `highlights.scm` and corpus tests, and enabled recursive block-comment nesting in `izel.tmLanguage.json`.
+
 ## [0.107.0] - 2026-12-31
 
 ### Fixed

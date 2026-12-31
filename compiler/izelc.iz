@@ -253,7 +253,13 @@ forge classify_word(src: str, start: int, end: int) -> int {
             given str_byte_at(src, start + 1) == 111 {
                 given str_byte_at(src, start + 2) == 110 {
                     given str_byte_at(src, start + 3) == 116 {
-                        given str_byte_at(src, start + 7) == 101 { give -11 }
+                        given str_byte_at(src, start + 4) == 105 {
+                            given str_byte_at(src, start + 5) == 110 {
+                                given str_byte_at(src, start + 6) == 117 {
+                                    given str_byte_at(src, start + 7) == 101 { give -11 }
+                                }
+                            }
+                        }
                     }
                 }
             }
@@ -301,8 +307,14 @@ forge classify_word(src: str, start: int, end: int) -> int {
     given len == 7 {
         given str_byte_at(src, start) == 112 {
             given str_byte_at(src, start + 1) == 114 {
-                given str_byte_at(src, start + 5) == 108 {
-                    given str_byte_at(src, start + 6) == 110 { give -9 }
+                given str_byte_at(src, start + 2) == 105 {
+                    given str_byte_at(src, start + 3) == 110 {
+                        given str_byte_at(src, start + 4) == 116 {
+                            given str_byte_at(src, start + 5) == 108 {
+                                given str_byte_at(src, start + 6) == 110 { give -9 }
+                            }
+                        }
+                    }
                 }
             }
         }
@@ -311,8 +323,16 @@ forge classify_word(src: str, start: int, end: int) -> int {
     given len == 8 {
         given str_byte_at(src, start) == 101 {
             given str_byte_at(src, start + 1) == 112 {
-                given str_byte_at(src, start + 6) == 108 {
-                    given str_byte_at(src, start + 7) == 110 { give -9 }
+                given str_byte_at(src, start + 2) == 114 {
+                    given str_byte_at(src, start + 3) == 105 {
+                        given str_byte_at(src, start + 4) == 110 {
+                            given str_byte_at(src, start + 5) == 116 {
+                                given str_byte_at(src, start + 6) == 108 {
+                                    given str_byte_at(src, start + 7) == 110 { give -9 }
+                                }
+                            }
+                        }
+                    }
                 }
             }
         }
@@ -321,8 +341,14 @@ forge classify_word(src: str, start: int, end: int) -> int {
     given len == 7 {
         given str_byte_at(src, start) == 87 {
             given str_byte_at(src, start + 1) == 105 {
-                given str_byte_at(src, start + 5) == 115 {
-                    given str_byte_at(src, start + 6) == 115 { give -20 }
+                given str_byte_at(src, start + 2) == 116 {
+                    given str_byte_at(src, start + 3) == 110 {
+                        given str_byte_at(src, start + 4) == 101 {
+                            given str_byte_at(src, start + 5) == 115 {
+                                given str_byte_at(src, start + 6) == 115 { give -20 }
+                            }
+                        }
+                    }
                 }
             }
         }
@@ -361,9 +387,21 @@ forge classify_word(src: str, start: int, end: int) -> int {
     given len == 11 {
         given str_byte_at(src, start) == 112 {
             given str_byte_at(src, start + 1) == 114 {
-                given str_byte_at(src, start + 7) == 95 {
-                    given str_byte_at(src, start + 8) == 105 {
-                        given str_byte_at(src, start + 10) == 116 { give -6 }
+                given str_byte_at(src, start + 2) == 105 {
+                    given str_byte_at(src, start + 3) == 110 {
+                        given str_byte_at(src, start + 4) == 116 {
+                            given str_byte_at(src, start + 5) == 108 {
+                                given str_byte_at(src, start + 6) == 110 {
+                                    given str_byte_at(src, start + 7) == 95 {
+                                        given str_byte_at(src, start + 8) == 105 {
+                                            given str_byte_at(src, start + 9) == 110 {
+                                                given str_byte_at(src, start + 10) == 116 { give -6 }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
                     }
                 }
             }
@@ -385,9 +423,17 @@ forge classify_word(src: str, start: int, end: int) -> int {
     given len == 9 {
         given str_byte_at(src, start) == 112 {
             given str_byte_at(src, start + 1) == 114 {
-                given str_byte_at(src, start + 5) == 95 {
-                    given str_byte_at(src, start + 6) == 105 {
-                        given str_byte_at(src, start + 8) == 116 { give -25 }
+                given str_byte_at(src, start + 2) == 105 {
+                    given str_byte_at(src, start + 3) == 110 {
+                        given str_byte_at(src, start + 4) == 116 {
+                            given str_byte_at(src, start + 5) == 95 {
+                                given str_byte_at(src, start + 6) == 105 {
+                                    given str_byte_at(src, start + 7) == 110 {
+                                        given str_byte_at(src, start + 8) == 116 { give -25 }
+                                    }
+                                }
+                            }
+                        }
                     }
                 }
             }

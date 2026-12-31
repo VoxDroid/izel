@@ -1569,3 +1569,27 @@ fn test_v01050_drawn_module_body_type_error_reports_module_file() {
     );
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn test_v01080_cli_run_cannot_be_combined_with_test() {
+    let dir = std::env::temp_dir().join(format!(
+        "izel_v01080_run_test_conflict_{}",
+        std::process::id()
+    ));
+    let _ = std::fs::create_dir_all(&dir);
+    let src = dir.join("main.iz");
+    std::fs::write(&src, "forge main() -> i32 { give 0 }\n").unwrap();
+    let out = std::process::Command::new(env!("CARGO_BIN_EXE_izelc"))
+        .arg(&src)
+        .arg("--run")
+        .arg("--test")
+        .output()
+        .expect("run izelc");
+    assert!(!out.status.success());
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(
+        stderr.contains("--run cannot be combined with --test"),
+        "unexpected stderr: {stderr}"
+    );
+    let _ = std::fs::remove_dir_all(&dir);
+}

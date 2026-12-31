@@ -786,9 +786,15 @@ pub extern "C" fn izel_time_mono_us() -> i64 {
 }
 
 pub extern "C" fn izel_time_sleep_ms(ms: i64) -> i32 {
-    if ms > 0 {
-        std::thread::sleep(std::time::Duration::from_millis(ms as u64));
+    if ms < 0 {
+        set_io_last_status(-1);
+        return -1;
     }
+    let clamped = (ms as u64).min(60_000);
+    if clamped > 0 {
+        std::thread::sleep(std::time::Duration::from_millis(clamped));
+    }
+    set_io_last_status(0);
     0
 }
 
@@ -6639,6 +6645,35 @@ impl<'ctx, 'a> Codegen<'ctx, 'a> {
                 let idx = function.get_nth_param(1).unwrap().into_int_value();
                 let i8_ty = self.context.i8_type();
                 let i32_ty = self.context.i32_type();
+                let is_null = self
+                    .builder
+                    .build_is_null(ptr, "str_byte_null")
+                    .expect("LLVM IR builder");
+                let is_neg = self
+                    .builder
+                    .build_int_compare(
+                        inkwell::IntPredicate::SLT,
+                        idx,
+                        idx.get_type().const_zero(),
+                        "str_byte_neg",
+                    )
+                    .expect("LLVM IR builder");
+                let invalid = self
+                    .builder
+                    .build_or(is_null, is_neg, "str_byte_invalid")
+                    .expect("LLVM IR builder");
+                let invalid_bb = self
+                    .context
+                    .append_basic_block(function, "str_byte_invalid_bb");
+                let ok_bb = self.context.append_basic_block(function, "str_byte_ok");
+                self.builder
+                    .build_conditional_branch(invalid, invalid_bb, ok_bb)
+                    .expect("LLVM IR builder");
+                self.builder.position_at_end(invalid_bb);
+                self.builder
+                    .build_return(Some(&i32_ty.const_zero()))
+                    .expect("LLVM IR builder");
+                self.builder.position_at_end(ok_bb);
                 let byte_ptr = unsafe {
                     self.builder
                         .build_in_bounds_gep(i8_ty, ptr, &[idx], "str_byte_ptr")
@@ -13081,7 +13116,7 @@ mod tests {
         assert!(izel_time_now_secs() > 1_500_000_000);
         let t0 = izel_time_mono_us();
         assert_eq!(izel_time_sleep_ms(0), 0);
-        assert_eq!(izel_time_sleep_ms(-5), 0);
+        assert_eq!(izel_time_sleep_ms(-5), -1);
         let t1 = izel_time_mono_us();
         assert!(t1 >= t0);
         assert!(izel_time_mono_ms() >= 0);
@@ -18932,5 +18967,15 @@ mod tests {
             err.to_string().contains("unsupported MIR cast"),
             "got: {err}"
         );
+    }
+
+    #[test]
+    fn test_v01080_time_sleep_ms_validation_and_str_byte_at_ir() {
+        assert_eq!(izel_time_sleep_ms(-5), -1);
+        assert_eq!(izel_io_last_status(), -1);
+        assert_eq!(izel_time_sleep_ms(0), 0);
+        assert_eq!(izel_io_last_status(), 0);
+        assert_eq!(izel_time_sleep_ms(1), 0);
+        assert_eq!(izel_io_last_status(), 0);
     }
 }

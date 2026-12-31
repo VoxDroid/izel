@@ -215,7 +215,7 @@ jobs:
         uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
 
       - name: Build release binaries
-        run: cargo build --release -p izel_driver -p izel_pm
+        run: cargo build --release --locked -p izel_driver -p izel_pm
 
       - name: Smoke-test release binaries (Unix)
         if: runner.os != 'Windows'
@@ -313,7 +313,7 @@ jobs:
       - name: Combine SHA-256 checksums & populate package manifests
         run: |
           set -euo pipefail
-          (cd release-assets && cat *.sha256 | LC_ALL=C sort -k2 > SHA256SUMS.txt)
+          (cd release-assets && cat *.sha256 | LC_ALL=C sort -k2 > SHA256SUMS.txt && sha256sum -c SHA256SUMS.txt && test "$(wc -l < SHA256SUMS.txt)" -eq 4)
           python3 packaging/update_checksums.py \
             --sums release-assets/SHA256SUMS.txt \
             --packaging-dir packaging \

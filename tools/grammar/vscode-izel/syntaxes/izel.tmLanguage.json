@@ -38,7 +38,12 @@
         {
           "name": "comment.block.izel",
           "begin": "/~",
-          "end": "~/"
+          "end": "~/",
+          "patterns": [
+            {
+              "include": "#comments"
+            }
+          ]
         }
       ]
     },
@@ -53,6 +58,21 @@
           "name": "string.quoted.raw.izel",
           "begin": "b?r\"",
           "end": "\""
+        },
+        {
+          "name": "string.interpolated.izel",
+          "begin": "`",
+          "end": "`",
+          "patterns": [
+            {
+              "name": "constant.character.escape.izel",
+              "match": "\\\\."
+            }
+          ]
+        },
+        {
+          "name": "string.quoted.single.izel",
+          "match": "b?'(?:[^'\\\\]|\\\\.)'"
         },
         {
           "name": "string.quoted.double.izel",

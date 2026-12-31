@@ -193,7 +193,7 @@ def main():
                 "print(acc)\n"
             )
 
-        results["loop_5m"]["expected_output"] = expected_loop
+        results["loop_5m"]["expected"] = expected_loop
         loop_iz_bin = os.path.join(tmp, "loop_izel")
         subprocess.run([IZELC, loop_iz, "-O", "3", "-o", loop_iz_bin], check=True, capture_output=True)
         results["loop_5m"]["izel_aot_O3"] = run_timed([loop_iz_bin], runs=7, expected_stdout=expected_loop)

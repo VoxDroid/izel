@@ -48,7 +48,7 @@ module.exports = grammar({
         "}",
       ),
 
-    visibility: (_$) => choice("open", "hidden", "pkg"),
+    visibility: ($) => choice("open", "hidden", seq("pkg", optional(seq("(", $.path, ")")))),
 
     draw_decl: ($) => seq("draw", $.path, optional(seq("::", "*")), optional(";")),
 
@@ -149,7 +149,7 @@ module.exports = grammar({
         optional($.visibility),
         "macro",
         $.identifier,
-        optional(seq("(", optional(commaSep1($.identifier)), ")")),
+        optional(seq("(", optional(commaSep1(seq(optional(".."), $.identifier))), ")")),
         $.block,
       ),
 
@@ -189,6 +189,8 @@ module.exports = grammar({
       seq(
         repeat($.attribute),
         optional($.visibility),
+        optional("pure"),
+        optional("comptime"),
         optional("flow"),
         "forge",
         $.identifier,
@@ -318,6 +320,9 @@ module.exports = grammar({
         $.path,
         $.number,
         $.string,
+        $.interpolated_string,
+        $.char,
+        $.byte,
         $.bool,
         $.nil,
         $.block,
@@ -401,6 +406,12 @@ module.exports = grammar({
           /b?"([^"\\]|\\.)*"/,
         ),
       ),
+
+    interpolated_string: (_$) => token(/`([^`\\]|\\.)*`/),
+
+    char: (_$) => token(/'([^'\\]|\\.)'/),
+
+    byte: (_$) => token(/b'([^'\\]|\\.)'/),
 
     bool: (_$) => choice("true", "false"),
 

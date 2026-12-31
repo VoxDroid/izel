@@ -145,6 +145,27 @@ fn format_const_expr_prec(expr: &ast::Expr, parent_prec: u8, is_rhs: bool) -> St
                 formatted
             }
         }
+        ast::Expr::WitnessNew(arg) => format!("Witness::<{}>::new()", format_generic_arg(arg)),
+        ast::Expr::Raw(inner) => format!("raw {}", format_const_expr_prec(inner, 13, false)),
+        ast::Expr::Tide(inner) => format!("tide {}", format_const_expr_prec(inner, 13, false)),
+        ast::Expr::Cascade { expr, context } => {
+            let base = format!("{}?", format_const_expr_prec(expr, 13, false));
+            if let Some(ctx) = context {
+                format!("{} : {}", base, format_const_expr_prec(ctx, 0, false))
+            } else {
+                base
+            }
+        }
+        ast::Expr::Given {
+            cond, else_expr, ..
+        } => {
+            let head = format!("given {} {{ ... }}", format_const_expr_prec(cond, 0, false));
+            if let Some(else_e) = else_expr {
+                format!("{} else {}", head, format_const_expr_prec(else_e, 0, false))
+            } else {
+                head
+            }
+        }
         _ => "_".to_string(),
     }
 }
@@ -260,6 +281,7 @@ impl DocGenerator {
             .replace('<', "&lt;")
             .replace('>', "&gt;")
             .replace('"', "&quot;")
+            .replace('\'', "&#39;")
     }
 
     /// Generate a standalone HTML documentation page matching Izel's Glacial Monograph theme.
@@ -379,15 +401,26 @@ impl DocGenerator {
         let params: Vec<String> = f
             .params
             .iter()
-            .map(|p| format!("{}: {}", p.name, format_type(&p.ty)))
+            .map(|p| {
+                let mut s = format!("{}: {}", p.name, format_type(&p.ty));
+                if p.is_variadic {
+                    s.push_str("...");
+                }
+                if let Some(default) = &p.default_value {
+                    s.push_str(&format!(" = {}", format_const_expr(default)));
+                }
+                s
+            })
             .collect();
         let eff = if f.effects.is_empty() {
             String::new()
         } else {
             format!(" ! {}", f.effects.join(" + "))
         };
+        let flow = if f.is_flow { "flow " } else { "" };
         format!(
-            "forge {}{}({}) -> {}{}",
+            "{}forge {}{}({}) -> {}{}",
+            flow,
             f.name,
             generics,
             params.join(", "),
@@ -432,6 +465,10 @@ impl DocGenerator {
                         format_type(&field.ty)
                     ));
                 }
+                for inv in &s.invariants {
+                    self.output
+                        .push_str(&format!("- invariant: `{}`\n", format_const_expr(inv)));
+                }
                 self.output.push('\n');
             }
             ast::Item::Scroll(sc) => {
@@ -453,9 +490,18 @@ impl DocGenerator {
                 self.output.push('\n');
             }
             ast::Item::Weave(w) => {
+                let parents = if w.parents.is_empty() {
+                    String::new()
+                } else {
+                    let ps: Vec<String> = w.parents.iter().map(format_type).collect();
+                    format!(" : {}", ps.join(" + "))
+                };
                 self.output
-                    .push_str(&format!("{hashes} Weave: {}\n", w.name));
+                    .push_str(&format!("{hashes} Weave: {}{}\n", w.name, parents));
                 self.push_docs(&w.attributes);
+                for assoc in &w.associated_types {
+                    self.output.push_str(&format!("- type `{}`\n", assoc));
+                }
                 for m in &w.methods {
                     self.output
                         .push_str(&format!("- `{}`\n", self.format_forge_signature(m)));
@@ -1365,5 +1411,56 @@ forge main() {}";
             ],
         };
         assert_eq!(format_const_expr(&point), "Point { x: 1, y: 2 }");
+    }
+
+    #[test]
+    fn test_v01080_const_expr_and_item_metadata_rendering() {
+        let sp = izel_span::Span::new(
+            izel_span::BytePos(0),
+            izel_span::BytePos(0),
+            izel_span::SourceId(0),
+        );
+        let wit = ast::Expr::WitnessNew(Box::new(ast::GenericArg::Type(ast::Type::Path(
+            vec!["Positive".into()],
+            vec![],
+        ))));
+        assert_eq!(format_const_expr(&wit), "Witness::<Positive>::new()");
+        let raw_e = ast::Expr::Raw(Box::new(ast::Expr::Ident("p".into(), sp)));
+        assert_eq!(format_const_expr(&raw_e), "raw p");
+        let tide_e = ast::Expr::Tide(Box::new(ast::Expr::Ident("fut".into(), sp)));
+        assert_eq!(format_const_expr(&tide_e), "tide fut");
+        let casc_plain = ast::Expr::Cascade {
+            expr: Box::new(ast::Expr::Ident("res".into(), sp)),
+            context: None,
+        };
+        assert_eq!(format_const_expr(&casc_plain), "res?");
+        let casc_ctx = ast::Expr::Cascade {
+            expr: Box::new(ast::Expr::Ident("res".into(), sp)),
+            context: Some(Box::new(ast::Expr::Literal(ast::Literal::Str(
+                "oops".into(),
+            )))),
+        };
+        assert_eq!(format_const_expr(&casc_ctx), "res? : \"oops\"");
+        let given_plain = ast::Expr::Given {
+            cond: Box::new(ast::Expr::Ident("ok".into(), sp)),
+            then_block: ast::Block {
+                stmts: vec![],
+                expr: None,
+                span: sp,
+            },
+            else_expr: None,
+        };
+        assert_eq!(format_const_expr(&given_plain), "given ok { ... }");
+        let given_else = ast::Expr::Given {
+            cond: Box::new(ast::Expr::Ident("ok".into(), sp)),
+            then_block: ast::Block {
+                stmts: vec![],
+                expr: None,
+                span: sp,
+            },
+            else_expr: Some(Box::new(ast::Expr::Literal(ast::Literal::Int(0)))),
+        };
+        assert_eq!(format_const_expr(&given_else), "given ok { ... } else 0");
+        assert_eq!(DocGenerator::escape_html("a'b"), "a&#39;b");
     }
 }

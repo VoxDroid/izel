@@ -34,6 +34,15 @@
   "or"
   "is"
   "catch"
+  "bridge"
+  "echo"
+  "macro"
+  "bind"
+  "raw"
+  "pkg"
+  "pure"
+  "comptime"
+  "not"
 ] @keyword
 
 ; Builtin constants
@@ -52,6 +61,9 @@
 ; Literals
 (number) @number
 (string) @string
+(interpolated_string) @string
+(char) @character
+(byte) @character
 
 ; Comments
 (line_comment) @comment

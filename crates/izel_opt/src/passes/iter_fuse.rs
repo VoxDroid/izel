@@ -9,7 +9,6 @@ impl Pass<MirBody> for IterFusePass {
     }
 
     fn run(&self, ir: &mut MirBody) -> bool {
-        let _ = ir;
-        false
+        izel_mir::optim::PipelineFusion::run_changed(ir)
     }
 }
