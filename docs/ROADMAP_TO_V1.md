@@ -1,10 +1,10 @@
-# Izel Roadmap to `v0.106.0` & `v1.0.0`
+# Izel Roadmap to `v0.107.0` & `v1.0.0`
 
-**Current Milestone:** `v0.106.0` (Const-Eval Casts, MIR Cast Folding, Cataloged E0101 Parse Codes, DocGen Paths/Arrays, Dependency Updates & Roadmap Sync)
+**Current Milestone:** `v0.107.0` (Typechecker Diagnostic Catalog Alignment, MIR Bool/Float Cast Folding, Parser Path Const-Eval, DocGen Const Expressions & Tree-sitter Corpus)
 **Last Updated:** 2026-12-30
 **Repository:** [VoxDroid/izel](https://github.com/VoxDroid/izel)
 
-This document monitors and tracks Izel's progression from the `v0.21.0` baseline through `v0.106.0` and into `v1.0.0-rc1`, recording live verification metrics, shipped capabilities, and remaining acceptance criteria for each milestone.
+This document monitors and tracks Izel's progression from the `v0.21.0` baseline through `v0.107.0` and into `v1.0.0-rc1`, recording live verification metrics, shipped capabilities, and remaining acceptance criteria for each milestone.
 
 ---
 
@@ -97,7 +97,8 @@ This document monitors and tracks Izel's progression from the `v0.21.0` baseline
 | **`v0.103.0`** | StrMap Overflow Guard, MIR MIN/-1 Fix, Hardened Git Env Scrub, Installer Rollback & Grammar Sync | **Shipped** | 10-track fixes · 100.00% F/B/L/R nightly coverage · PR #217 |
 | **`v0.104.0`** | Bool-Cast JIT Edge Tests, Multi-File Contract Attribution, Tree-Sitter Corpus & Spec EBNF Expansion | **Shipped** | 6-track fixes · 100.00% F/B/L/R nightly coverage · PR #218 |
 | **`v0.105.0`** | Drawn-Module Parse & Body Type Diagnostics and 84 Stdlib Intrinsic Syntax Fixes | **Shipped** | 44 files · 100.00% F/B/L/R nightly coverage · PR #219 |
-| **`v0.106.0`** | Const-Eval Casts, MIR Cast Folding, Cataloged E0101 Parse Codes, DocGen Paths/Arrays, Dependency Updates & Roadmap Sync | **In Release** | Tracks 1, 2, 4, 7, 9, 10 fixes + Dependabot upgrades · 100.00% F/B/L/R nightly coverage |
+| **`v0.106.0`** | Const-Eval Casts, MIR Cast Folding, Cataloged E0101 Parse Codes, DocGen Paths/Arrays, Dependency Updates & Roadmap Sync | **Shipped** | 36 files · 100.00% F/B/L/R nightly coverage · PR #220 |
+| **`v0.107.0`** | Typechecker Diagnostic Catalog Alignment, MIR Bool/Float Cast Folding, Parser Path Const-Eval, DocGen Const Expressions & Tree-sitter Corpus | **In Release** | Tracks 1, 2, 4, 7, 9, 10 fixes · 100.00% F/B/L/R nightly coverage · PR #221 |
 
 ---
 
@@ -154,7 +155,7 @@ This document monitors and tracks Izel's progression from the `v0.21.0` baseline
 - [x] **Normative Specification Conformance Suite**: 1:1 executable test mapping (`crates/izel_driver/tests/test_spec_conformance.rs`, `14` tests covering Chapters 01–09 and Appendices A–C, including negative diagnostic tests) tracked in `docs/SPEC_CONFORMANCE_MATRIX.md`.
 - [x] **Continuous Fuzzing & Differential Stress Gate**: Deterministic zero-panic seeded fuzz/mutation harness (`tests/tests/fuzz_stress_gate.rs`, `4` suites) and 3-way `-O0` vs `-O2` vs `-O3` exact-output differential suite (`crates/izel_driver/tests/test_differential_opt.rs`, `14/14` tests).
 - [x] **Cross-Platform Release Matrix**: Added `linux-aarch64` (`ubuntu-24.04-arm`) alongside `linux-x86_64`, `macos-aarch64`, and `windows-x86_64` in `.github/workflows/release.yml` with `--version` / `--abi-version` smoke tests and `29`-preset WASM playground parity.
-- [x] **Stability Guarantee & `v1.0.0-rc1` Cut**: Initial `v0.28.0` freeze baseline (`izel-2026-v1.0-freeze`), C-ABI runtime version (`1.0.0-rc1`), `izelc --abi-version` CLI contract (`test_abi_version.rs`), and `docs/STABILITY_AND_FREEZE.md` (supervening `v0.30.0–v0.106.0` audit fixes remain pre-1.0 pending final post-audit re-freeze).
+- [x] **Stability Guarantee & `v1.0.0-rc1` Cut**: Initial `v0.28.0` freeze baseline (`izel-2026-v1.0-freeze`), C-ABI runtime version (`1.0.0-rc1`), `izelc --abi-version` CLI contract (`test_abi_version.rs`), and `docs/STABILITY_AND_FREEZE.md` (supervening `v0.30.0–v0.107.0` audit fixes remain pre-1.0 pending final post-audit re-freeze).
 - [x] **10-Agent Deep Adversarial Audit (`10/10 PASS`)** — merged in PR #101, GPG-tagged `v0.28.0`, synced to `gh-pages` (PR #103), and backed up to Google Drive.
 
 ---
@@ -168,7 +169,7 @@ This document monitors and tracks Izel's progression from the `v0.21.0` baseline
 
 ---
 
-### `v0.30.0` – `v0.106.0` — Audit & Hardening Waves (`v0.30.0`–`v0.105.0` `Shipped`, `v0.106.0` `In Release`)
+### `v0.30.0` – `v0.107.0` — Audit & Hardening Waves (`v0.30.0`–`v0.106.0` `Shipped`, `v0.107.0` `In Release`)
 - [x] **Literal 100.00% Nightly F/B/L/R Coverage**: Sustained zero missed functions, branches, lines, and regions across all workspace crates alongside 5/5 CI jobs (`lint-and-test`, `coverage`, `publish-coverage-badge`, `branch-coverage`, `self-host-stage3`) and 6/6 cross-platform release builds.
 - [x] **Compiler & Runtime Hardening (`v0.30.0`–`v0.79.0`)**: Closed concrete soundness, codegen, borrowck, optimizer, resolver, incremental cache, package manager, stdlib, formatter, linter, doc generator, LSP, grammar, playground, bootstrap, and installer bugs across milestone releases (PRs #104–#182).
 - [x] **`v0.78.0` Release Remediation**: Failed-state memoization & fast-path budget fix in `izel_pm`, qualified builtin-shadowing & full `Impl` path fix in `izel_lint`, `PathExpr` parent weave lowering in `izel_ast_lower`, `Some(sym)` canonical `draw_target_paths` & leaf-alias isolation in resolver/typeck, `SwitchInt` width/duplicate guard & negative `ConstFold` in codegen/MIR, CRLF char/byte & unmatched `}` interpolated-string guards in `izel_lexer`, `http_send_response` status preservation, playground `spawn`/symlink/CSRF/taskkill hardening, and stricter `release.yml` artifact & roadmap control-byte checks.
@@ -196,4 +197,6 @@ This document monitors and tracks Izel's progression from the `v0.21.0` baseline
 - [x] **`v0.99.0` Mega-Wave 9 Remediation (20 Fixes)**: Added arbitrary-depth `>>` shift support inside nested generics (`has_closing_angles_from`) and `<<` angle-depth guard (`izel_parser`); excluded `&mut` pointers and unresolved `Type::Var` from `ArrayRepeat` `Copy` checks (`izel_typeck`); evaluated `ArrayRepeat` const-expr counts in MIR lowering, recorded tail-expr `instr_spans`, excluded `Rvalue::Array` from LICM hoisting, and remapped `instr_spans` during inlining (`izel_mir`); fixed `Rvalue::Cast` widening signedness (`sext`/`zext`), emitted aligned non-null dangling pointers for empty array slices, and added `llvm.umul.with.overflow.i64` -> `arr_oom` trap before `malloc` (`izel_codegen`); hardened `write_file_atomic` with `create_new` + `sync_all` (`izel_driver`), cleaned orphan artifacts on restore failure and rejected self-loop dependencies (`izel_query`); sorted PM dependency resolution deterministically, hardened `git` calls (`core.hooksPath=/dev/null`, `core.fsmonitor=false`), and added clean working-tree verification (`izel_pm`); bumped `std/http.iz` `User-Agent` to `izel-http/0.99.0` and documented `net_tcp_write` full-flush contract; preserved binary `-` spacing after closing `GenericArgs` `>` and space after `;` in `[0; 10]` (`izel_fmt`) and aligned LSP completion trigger to `":"` (`izel_lsp`); surfaced `install.sh` rollback warnings and trimmed trailing `;` in `install.ps1`; aligned WASM `ArrayRepeat` bound to `0..=256`, re-read `writeback` before `Vec` check (`tools/playground/pkg/` rebuilt to `0.99.0`), expanded VS Code TextMate & Tree-sitter grammars, and updated `docs/spec/02-syntax.md` & `docs/spec/appendix-a-grammar.md`.
 
 - [x] **`v0.100.0`–`v0.105.0` Remediation Waves (`Shipped`, PRs #214–#219)**: Explicit LLVM casts & `Bool` cast IR/JIT parity (`izel_codegen`), delimiter-stack + memoized generic-shift lookahead (`izel_parser`), deferred `Copy` checks & width-normalized MIR const-eval (`izel_typeck`/`izel_mir`), drawn-module CST parse & body type diagnostics anchored to originating files (`izel_driver`), hardened git env scrubbing (`izel_pm`), `StrMap` capacity/overflow guards & 84 stdlib intrinsic semicolon fixes (`std/*.iz`), LSP completion filtering & `izel_doc` unary/static/echo rendering, installer rollback gating (`install.sh`/`install.ps1`), Tree-sitter corpus tests, and expanded Appendix A EBNF.
-- [x] **`v0.106.0` Mega-Wave (`In Release`)**: Added `Expr::Cast` primitive const-eval (`izel_parser::eval`), `HirExpr::Cast` integer const folding (`izel_mir`), cataloged `E0101` drawn-module syntax error code (`izel_driver`), `Path`/`Array`/`ArrayRepeat` const-expr rendering (`izel_doc`), array/cast Tree-sitter corpus coverage, folded Dependabot `libc` `0.2.192` / `tokio` `1.55.0` / `dtolnay/rust-toolchain` / `softprops/action-gh-release` v3.1.0 updates, and synchronized `docs/ROADMAP_TO_V1.md`.
+- [x] **`v0.106.0` Mega-Wave (`Shipped`, PR #220)**: Added `Expr::Cast` primitive const-eval (`izel_parser::eval`), `HirExpr::Cast` integer const folding (`izel_mir`), cataloged `E0101` drawn-module syntax error code (`izel_driver`), `Path`/`Array`/`ArrayRepeat` const-expr rendering (`izel_doc`), array/cast Tree-sitter corpus coverage, folded Dependabot `libc` `0.2.192` / `tokio` `1.55.0` / `dtolnay/rust-toolchain` / `softprops/action-gh-release` v3.1.0 updates, and synchronized `docs/ROADMAP_TO_V1.md`.
+
+- [x] **`v0.107.0` Mega-Wave (`In Release`)**: Aligned all 8 unregistered/miscategorized `izel_typeck` diagnostic codes (`E301`->`E0305`, `E302`->`E0301`, `E0001`->`E0301`) with `DIAGNOSTIC_CATALOG`, added single-segment `Expr::Path` const-eval (`izel_parser`), folded `bool` and finite `float` literals in `MirLowerer::eval_hir_const_int` `HirExpr::Cast` (`izel_mir`), rendered `Call`/`Member`/`Index`/`StructLiteral` const expressions (`izel_doc`), and added `Shape, scroll, and weave declarations` Tree-sitter corpus coverage.
