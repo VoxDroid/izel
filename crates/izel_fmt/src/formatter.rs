@@ -50,7 +50,12 @@ impl<'a> Formatter<'a> {
     }
 
     fn finish(self) -> String {
-        self.output.trim_end().to_string() + "\n"
+        let trimmed = self.output.trim_end();
+        if trimmed.is_empty() {
+            String::new()
+        } else {
+            format!("{}\n", trimmed)
+        }
     }
 
     fn indent(&mut self) {

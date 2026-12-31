@@ -2386,11 +2386,13 @@ impl TypeChecker {
                 let saved_subs = self.substitutions.clone();
                 let saved_levels = self.var_levels.clone();
                 let saved_eff = self.effect_substitutions.clone();
+                let saved_eff_levels = self.effect_var_levels.clone();
                 for ((n1, t1), (n2, t2)) in f1.iter().zip(f2.iter()) {
                     if n1 != n2 || !self.unify_invariant(t1, t2) {
                         self.substitutions = saved_subs;
                         self.var_levels = saved_levels;
                         self.effect_substitutions = saved_eff;
+                        self.effect_var_levels = saved_eff_levels;
                         return false;
                     }
                 }
@@ -2400,8 +2402,8 @@ impl TypeChecker {
             (Type::Cascade(c1), Type::Cascade(c2)) => self.unify_invariant(c1, c2),
             (Type::Slice(s1), Type::Slice(s2)) => self.unify_invariant(s1, s2),
             (Type::Pointer(p1, m1, l1), Type::Pointer(p2, m2, l2)) => {
-                let is_void_ptr = matches!(p1.as_ref(), Type::Prim(PrimType::Void))
-                    || matches!(p2.as_ref(), Type::Prim(PrimType::Void));
+                let is_void_ptr = matches!(self.prune(p1), Type::Prim(PrimType::Void))
+                    || matches!(self.prune(p2), Type::Prim(PrimType::Void));
                 let lifetimes_compat = l1 == l2
                     || matches!(
                         (l1, l2),
@@ -2446,6 +2448,7 @@ impl TypeChecker {
                 let saved_subs = self.substitutions.clone();
                 let saved_levels = self.var_levels.clone();
                 let saved_eff = self.effect_substitutions.clone();
+                let saved_eff_levels = self.effect_var_levels.clone();
                 let ok = p1
                     .iter()
                     .zip(p2.iter())
@@ -2460,6 +2463,7 @@ impl TypeChecker {
                     self.substitutions = saved_subs;
                     self.var_levels = saved_levels;
                     self.effect_substitutions = saved_eff;
+                    self.effect_var_levels = saved_eff_levels;
                 }
                 ok
             }
@@ -2576,10 +2580,12 @@ impl TypeChecker {
                     EffectSet::Row(only1, Box::new(fresh))
                 };
                 let saved = self.effect_substitutions.clone();
+                let saved_eff_levels = self.effect_var_levels.clone();
                 if self.unify_effects(tail1, &target1) && self.unify_effects(tail2, &target2) {
                     true
                 } else {
                     self.effect_substitutions = saved;
+                    self.effect_var_levels = saved_eff_levels;
                     false
                 }
             }
@@ -4095,7 +4101,11 @@ impl TypeChecker {
 
     fn occurs_check_and_adjust_levels(&mut self, var_id: usize, ty: &Type) -> bool {
         let var_level = self.var_levels.get(&var_id).cloned().unwrap_or(0);
+        let saved_levels = self.var_levels.clone();
+        let saved_eff_levels = self.effect_var_levels.clone();
         if !self.check_and_adjust(var_id, var_level, ty) {
+            self.var_levels = saved_levels;
+            self.effect_var_levels = saved_eff_levels;
             return false;
         }
         self.bind_var(var_id, ty.clone());
@@ -4613,6 +4623,18 @@ impl TypeChecker {
                 *m,
                 l.clone(),
             ),
+            Type::Static(fields) => Type::Static(
+                fields
+                    .iter()
+                    .map(|(n, t)| (n.clone(), self.substitute_type(t, mapping)))
+                    .collect(),
+            ),
+            Type::BuiltinWitness(k, inner) => {
+                Type::BuiltinWitness(*k, Box::new(self.substitute_type(inner, mapping)))
+            }
+            Type::Assoc(inner, name) => {
+                Type::Assoc(Box::new(self.substitute_type(inner, mapping)), name.clone())
+            }
             _ => ty.clone(),
         }
     }
@@ -13181,5 +13203,17 @@ forge main(big: i64) -> i32 {
         assert!(!TypeChecker::is_copy_type(&Type::Prim(
             PrimType::ZoneAllocator
         )));
+    }
+
+    #[test]
+    fn test_v01120_substitute_type_static_builtin_witness_assoc() {
+        let tc = TypeChecker::new();
+        let mapping = std::collections::HashMap::new();
+        let st = Type::Static(vec![("a".to_string(), Type::Prim(PrimType::I32))]);
+        assert_eq!(tc.substitute_type(&st, &mapping), st);
+        let bw = Type::BuiltinWitness(BuiltinWitness::NonZero, Box::new(Type::Prim(PrimType::I32)));
+        assert_eq!(tc.substitute_type(&bw, &mapping), bw);
+        let assoc = Type::Assoc(Box::new(Type::Prim(PrimType::I32)), "Item".to_string());
+        assert_eq!(tc.substitute_type(&assoc, &mapping), assoc);
     }
 }

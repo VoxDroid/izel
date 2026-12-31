@@ -83,8 +83,15 @@ detect_target() {
 resolve_latest_version() {
     local api_url="https://api.github.com/repos/${REPO}/releases/latest"
     local tag
-    tag="$(curl -fsSL -H 'Accept: application/vnd.github+json' "$api_url" \
-        | awk '/"tag_name"[[:space:]]*:/ { sub(/.*"tag_name"[[:space:]]*:[[:space:]]*"/, ""); sub(/".*/, ""); print; exit }')"
+    local api_json
+    api_json="$(curl -fsSL --retry 3 --retry-delay 2 -H 'Accept: application/vnd.github+json' "$api_url")"
+    if command -v jq >/dev/null 2>&1; then
+        tag="$(printf '%s' "$api_json" | jq -r '.tag_name // empty')"
+    elif command -v python3 >/dev/null 2>&1; then
+        tag="$(printf '%s' "$api_json" | python3 -c 'import json,sys; print(json.load(sys.stdin).get("tag_name",""))')"
+    else
+        tag="$(printf '%s' "$api_json" | awk '/"tag_name"[[:space:]]*:/ { sub(/.*"tag_name"[[:space:]]*:[[:space:]]*"/, ""); sub(/".*/, ""); print; exit }')"
+    fi
     if [[ -z "$tag" || ! "$tag" =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z-]+(\.[0-9A-Za-z-]+)*)?$ ]]; then
         echo "[error] Could not resolve valid release tag from ${api_url}" >&2
         exit 1
@@ -138,13 +145,13 @@ TMP_DIR="$(mktemp -d)"
 trap 'rm -rf "$TMP_DIR"' EXIT
 
 echo "Downloading ${ARCHIVE_NAME}..."
-curl -fsSL "$DOWNLOAD_URL" -o "${TMP_DIR}/${ARCHIVE_NAME}"
+curl -fsSL --retry 3 --retry-delay 2 "$DOWNLOAD_URL" -o "${TMP_DIR}/${ARCHIVE_NAME}"
 
 # Verify SHA-256 checksum (fail-closed unless IZEL_ALLOW_UNVERIFIED=1)
 if [[ "${IZEL_ALLOW_UNVERIFIED:-0}" == "1" ]]; then
     echo "  SHA-256    : skipped (IZEL_ALLOW_UNVERIFIED=1)" >&2
 else
-    if ! curl -fsSL "$SUMS_URL" -o "${TMP_DIR}/SHA256SUMS.txt"; then
+    if ! curl -fsSL --retry 3 --retry-delay 2 "$SUMS_URL" -o "${TMP_DIR}/SHA256SUMS.txt"; then
         echo "[error] Failed to download SHA256SUMS.txt from ${SUMS_URL}" >&2
         exit 1
     fi

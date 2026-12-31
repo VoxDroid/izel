@@ -3231,41 +3231,50 @@ impl<'ctx, 'a> MirCodegen<'ctx, 'a> {
         let lbw = l.get_type().get_bit_width();
         let rbw = r.get_type().get_bit_width();
         let mut shift_oob = None;
+        let mut const_shift_oob = false;
         if matches!(op, BinOp::Shl | BinOp::Shr) {
-            let oob = if rbw > lbw {
-                let max_shift = r.get_type().const_int(lbw as u64, false);
-                let oob = self
-                    .builder
-                    .build_int_compare(IntPredicate::UGE, r, max_shift, "shift_oob")
-                    .expect("LLVM IR builder");
+            if let Some(c) = r.get_zero_extended_constant() {
+                if c >= u64::from(lbw) {
+                    const_shift_oob = true;
+                } else {
+                    r = l.get_type().const_int(c, false);
+                }
+            } else {
+                let oob = if rbw > lbw {
+                    let max_shift = r.get_type().const_int(lbw as u64, false);
+                    let oob = self
+                        .builder
+                        .build_int_compare(IntPredicate::UGE, r, max_shift, "shift_oob")
+                        .expect("LLVM IR builder");
+                    r = self
+                        .builder
+                        .build_int_truncate(r, l.get_type(), "rhs_trunc")
+                        .expect("LLVM IR builder");
+                    oob
+                } else {
+                    if rbw < lbw {
+                        r = if rhs_unsigned || rbw == 1 {
+                            self.builder
+                                .build_int_z_extend(r, l.get_type(), "rhs_zext")
+                                .expect("LLVM IR builder")
+                        } else {
+                            self.builder
+                                .build_int_s_extend(r, l.get_type(), "rhs_sext")
+                                .expect("LLVM IR builder")
+                        };
+                    }
+                    let max_shift = l.get_type().const_int(lbw as u64, false);
+                    self.builder
+                        .build_int_compare(IntPredicate::UGE, r, max_shift, "shift_oob")
+                        .expect("LLVM IR builder")
+                };
                 r = self
                     .builder
-                    .build_int_truncate(r, l.get_type(), "rhs_trunc")
-                    .expect("LLVM IR builder");
-                oob
-            } else {
-                if rbw < lbw {
-                    r = if rhs_unsigned || rbw == 1 {
-                        self.builder
-                            .build_int_z_extend(r, l.get_type(), "rhs_zext")
-                            .expect("LLVM IR builder")
-                    } else {
-                        self.builder
-                            .build_int_s_extend(r, l.get_type(), "rhs_sext")
-                            .expect("LLVM IR builder")
-                    };
-                }
-                let max_shift = l.get_type().const_int(lbw as u64, false);
-                self.builder
-                    .build_int_compare(IntPredicate::UGE, r, max_shift, "shift_oob")
+                    .build_select(oob, l.get_type().const_zero(), r, "safe_shift_amt")
                     .expect("LLVM IR builder")
-            };
-            r = self
-                .builder
-                .build_select(oob, l.get_type().const_zero(), r, "safe_shift_amt")
-                .expect("LLVM IR builder")
-                .into_int_value();
-            shift_oob = Some(oob);
+                    .into_int_value();
+                shift_oob = Some(oob);
+            }
         } else if lbw < rbw {
             l = if lhs_unsigned || lbw == 1 {
                 self.builder
@@ -3411,36 +3420,51 @@ impl<'ctx, 'a> MirCodegen<'ctx, 'a> {
                 .expect("LLVM IR builder")
                 .into()),
             BinOp::Shl => {
+                if const_shift_oob {
+                    return Ok(l.get_type().const_zero().into());
+                }
                 let shifted = self
                     .builder
                     .build_left_shift(l, r, "shl_tmp")
                     .expect("LLVM IR builder");
-                let oob = shift_oob.expect("shift_oob set for Shl");
-                Ok(self
-                    .builder
-                    .build_select(oob, l.get_type().const_zero(), shifted, "shl_safe")
-                    .expect("LLVM IR builder"))
+                if let Some(oob) = shift_oob {
+                    Ok(self
+                        .builder
+                        .build_select(oob, l.get_type().const_zero(), shifted, "shl_safe")
+                        .expect("LLVM IR builder"))
+                } else {
+                    Ok(shifted.into())
+                }
             }
             BinOp::Shr => {
+                let sign_fill = || {
+                    if lhs_unsigned {
+                        l.get_type().const_zero()
+                    } else {
+                        let sign_shift = l
+                            .get_type()
+                            .const_int(u64::from(l.get_type().get_bit_width() - 1), false);
+                        self.builder
+                            .build_right_shift(l, sign_shift, true, "shr_sign_fill")
+                            .expect("LLVM IR builder")
+                    }
+                };
+                if const_shift_oob {
+                    return Ok(sign_fill().into());
+                }
                 let shifted = self
                     .builder
                     .build_right_shift(l, r, !lhs_unsigned, "shr_tmp")
                     .expect("LLVM IR builder");
-                let oob = shift_oob.expect("shift_oob set for Shr");
-                let oob_val = if lhs_unsigned {
-                    l.get_type().const_zero()
+                if let Some(oob) = shift_oob {
+                    let oob_val = sign_fill();
+                    Ok(self
+                        .builder
+                        .build_select(oob, oob_val, shifted, "shr_safe")
+                        .expect("LLVM IR builder"))
                 } else {
-                    let sign_shift = l
-                        .get_type()
-                        .const_int(u64::from(l.get_type().get_bit_width() - 1), false);
-                    self.builder
-                        .build_right_shift(l, sign_shift, true, "shr_sign_fill")
-                        .expect("LLVM IR builder")
-                };
-                Ok(self
-                    .builder
-                    .build_select(oob, oob_val, shifted, "shr_safe")
-                    .expect("LLVM IR builder"))
+                    Ok(shifted.into())
+                }
             }
             BinOp::Eq | BinOp::Ne | BinOp::Lt | BinOp::Le | BinOp::Gt | BinOp::Ge => {
                 let cmp = if lhs_unsigned != rhs_unsigned {
@@ -3890,6 +3914,11 @@ impl<'ctx, 'a> Codegen<'ctx, 'a> {
                     .expect("LLVM IR builder");
             }
             "f64_sqrt" => {
+                for attr_name in ["alwaysinline", "nounwind", "willreturn", "mustprogress"] {
+                    let kind = inkwell::attributes::Attribute::get_named_enum_kind_id(attr_name);
+                    let attr = self.context.create_enum_attribute(kind, 0);
+                    function.add_attribute(inkwell::attributes::AttributeLoc::Function, attr);
+                }
                 let val = function.get_nth_param(0).unwrap().into_float_value();
                 let sqrt_intrinsic = self
                     .get_intrinsic("llvm.sqrt.f64")
@@ -3903,6 +3932,11 @@ impl<'ctx, 'a> Codegen<'ctx, 'a> {
                     .expect("LLVM IR builder");
             }
             "f64_ceil" => {
+                for attr_name in ["alwaysinline", "nounwind", "willreturn", "mustprogress"] {
+                    let kind = inkwell::attributes::Attribute::get_named_enum_kind_id(attr_name);
+                    let attr = self.context.create_enum_attribute(kind, 0);
+                    function.add_attribute(inkwell::attributes::AttributeLoc::Function, attr);
+                }
                 let val = function.get_nth_param(0).unwrap().into_float_value();
                 let ceil_intrinsic = self
                     .get_intrinsic("llvm.ceil.f64")
@@ -3916,6 +3950,11 @@ impl<'ctx, 'a> Codegen<'ctx, 'a> {
                     .expect("LLVM IR builder");
             }
             "f64_floor" => {
+                for attr_name in ["alwaysinline", "nounwind", "willreturn", "mustprogress"] {
+                    let kind = inkwell::attributes::Attribute::get_named_enum_kind_id(attr_name);
+                    let attr = self.context.create_enum_attribute(kind, 0);
+                    function.add_attribute(inkwell::attributes::AttributeLoc::Function, attr);
+                }
                 let val = function.get_nth_param(0).unwrap().into_float_value();
                 let floor_intrinsic = self
                     .get_intrinsic("llvm.floor.f64")
@@ -5605,6 +5644,10 @@ impl<'ctx, 'a> Codegen<'ctx, 'a> {
                     .expect("LLVM IR builder");
             }
             "zone_arena_new" => {
+                let noalias_kind =
+                    inkwell::attributes::Attribute::get_named_enum_kind_id("noalias");
+                let noalias_attr = self.context.create_enum_attribute(noalias_kind, 0);
+                function.add_attribute(inkwell::attributes::AttributeLoc::Return, noalias_attr);
                 let cap_i32 = function.get_nth_param(0).unwrap().into_int_value();
                 let i64_ty = self.context.i64_type();
                 let ptr_ty = self.context.ptr_type(inkwell::AddressSpace::default());
@@ -5727,6 +5770,15 @@ impl<'ctx, 'a> Codegen<'ctx, 'a> {
                     .expect("LLVM IR builder");
             }
             "zone_arena_alloc" => {
+                let noalias_kind =
+                    inkwell::attributes::Attribute::get_named_enum_kind_id("noalias");
+                let noalias_attr = self.context.create_enum_attribute(noalias_kind, 0);
+                function.add_attribute(inkwell::attributes::AttributeLoc::Return, noalias_attr);
+                for attr_name in ["nounwind", "willreturn"] {
+                    let kind = inkwell::attributes::Attribute::get_named_enum_kind_id(attr_name);
+                    let attr = self.context.create_enum_attribute(kind, 0);
+                    function.add_attribute(inkwell::attributes::AttributeLoc::Function, attr);
+                }
                 let hdr = function.get_nth_param(0).unwrap().into_pointer_value();
                 let size_i32 = function.get_nth_param(1).unwrap().into_int_value();
                 let i8_ty = self.context.i8_type();
@@ -6359,7 +6411,7 @@ impl<'ctx, 'a> Codegen<'ctx, 'a> {
                     .expect("LLVM IR builder");
             }
             "simd_f64_conv1d4" => {
-                for attr_name in ["willreturn", "mustprogress"] {
+                for attr_name in ["nounwind", "willreturn", "mustprogress"] {
                     let kind = inkwell::attributes::Attribute::get_named_enum_kind_id(attr_name);
                     let attr = self.context.create_enum_attribute(kind, 0);
                     function.add_attribute(inkwell::attributes::AttributeLoc::Function, attr);
@@ -6380,14 +6432,6 @@ impl<'ctx, 'a> Codegen<'ctx, 'a> {
                 let i32_ty = self.context.i32_type();
                 let f64_ty = self.context.f64_type();
                 let v8f64 = f64_ty.vec_type(8);
-                let fmuladd_v8 = self
-                    .module
-                    .get_function("llvm.fmuladd.v8f64")
-                    .unwrap_or_else(|| {
-                        let fn_ty =
-                            v8f64.fn_type(&[v8f64.into(), v8f64.into(), v8f64.into()], false);
-                        self.module.add_function("llvm.fmuladd.v8f64", fn_ty, None)
-                    });
                 let n = self
                     .builder
                     .build_int_s_extend(n_i32, i64_ty, "n64")
@@ -6410,9 +6454,8 @@ impl<'ctx, 'a> Codegen<'ctx, 'a> {
                 self.builder
                     .build_return(Some(&f64_ty.const_float(0.0)))
                     .expect("LLVM IR builder");
+
                 self.builder.position_at_end(start_bb);
-                let zero_v = v8f64.const_zero();
-                let mut vk = Vec::with_capacity(4);
                 let mut ks = Vec::with_capacity(4);
                 for t in 0..4u64 {
                     let kp = unsafe {
@@ -6431,21 +6474,19 @@ impl<'ctx, 'a> Codegen<'ctx, 'a> {
                         .expect("LLVM IR builder")
                         .into_float_value();
                     ks.push(kv);
-                    let mut splat = v8f64.get_undef();
-                    for lane in 0..8u64 {
-                        splat = self
-                            .builder
-                            .build_insert_element(
-                                splat,
-                                kv,
-                                i32_ty.const_int(lane, false),
-                                "ksplat",
-                            )
-                            .expect("LLVM IR builder");
-                    }
-                    vk.push(splat);
                 }
-                let entry_bb = self.builder.get_insert_block().unwrap();
+                let small_n = self
+                    .builder
+                    .build_int_compare(
+                        inkwell::IntPredicate::SLT,
+                        n,
+                        i64_ty.const_int(4, false),
+                        "conv_small",
+                    )
+                    .expect("LLVM IR builder");
+                let small_cond_bb = self.context.append_basic_block(function, "c1d.scond");
+                let small_body_bb = self.context.append_basic_block(function, "c1d.sbody");
+                let fast_bb = self.context.append_basic_block(function, "c1d.fast");
                 let vcond_bb = self.context.append_basic_block(function, "c1d.vcond");
                 let vbody_bb = self.context.append_basic_block(function, "c1d.vbody");
                 let reduce_bb = self.context.append_basic_block(function, "c1d.reduce");
@@ -6453,119 +6494,208 @@ impl<'ctx, 'a> Codegen<'ctx, 'a> {
                 let tbody_bb = self.context.append_basic_block(function, "c1d.tbody");
                 let exit_bb = self.context.append_basic_block(function, "c1d.exit");
                 self.builder
+                    .build_conditional_branch(small_n, small_cond_bb, fast_bb)
+                    .expect("LLVM IR builder");
+
+                // Small path (1 <= n < 4): direct scalar convolution
+                self.builder.position_at_end(small_cond_bb);
+                let phi_sk = self
+                    .builder
+                    .build_phi(i64_ty, "sk")
+                    .expect("LLVM IR builder");
+                let phi_ssum = self
+                    .builder
+                    .build_phi(f64_ty, "ssum")
+                    .expect("LLVM IR builder");
+                phi_sk.add_incoming(&[(&i64_ty.const_zero(), start_bb)]);
+                phi_ssum.add_incoming(&[(&f64_ty.const_float(0.0), start_bb)]);
+                let sk_val = phi_sk.as_basic_value().into_int_value();
+                let scond = self
+                    .builder
+                    .build_int_compare(inkwell::IntPredicate::SLT, sk_val, n, "scond")
+                    .expect("LLVM IR builder");
+                self.builder
+                    .build_conditional_branch(scond, small_body_bb, exit_bb)
+                    .expect("LLVM IR builder");
+
+                self.builder.position_at_end(small_body_bb);
+                let mut acc_s = phi_ssum.as_basic_value().into_float_value();
+                for t in 0..4u64 {
+                    let off = self
+                        .builder
+                        .build_int_add(sk_val, i64_ty.const_int(t, false), "soff")
+                        .expect("LLVM IR builder");
+                    let ps = unsafe {
+                        self.builder
+                            .build_in_bounds_gep(f64_ty, ptr_sig, &[off], "sps")
+                            .expect("LLVM IR builder")
+                    };
+                    let sv = self
+                        .builder
+                        .build_load(f64_ty, ps, "ssv")
+                        .expect("LLVM IR builder")
+                        .into_float_value();
+                    let sp = self
+                        .builder
+                        .build_float_mul(sv, ks[t as usize], "sp")
+                        .expect("LLVM IR builder");
+                    acc_s = self
+                        .builder
+                        .build_float_add(acc_s, sp, "sa")
+                        .expect("LLVM IR builder");
+                }
+                let sk_next = self
+                    .builder
+                    .build_int_add(sk_val, i64_ty.const_int(1, false), "sk_next")
+                    .expect("LLVM IR builder");
+                phi_sk.add_incoming(&[(&sk_next, small_body_bb)]);
+                phi_ssum.add_incoming(&[(&acc_s, small_body_bb)]);
+                self.builder
+                    .build_unconditional_branch(small_cond_bb)
+                    .expect("LLVM IR builder");
+
+                // Fast path (n >= 4): algebraic interior fold
+                // sum_{i=0}^{n-1} sum_{t=0}^3 s[i+t]*k[t]
+                //   = s[0]*k0 + s[1]*(k0+k1) + s[2]*(k0+k1+k2)
+                //     + (sum_{j=3}^{n-1} s[j])*(k0+k1+k2+k3)
+                //     + s[n]*(k1+k2+k3) + s[n+1]*(k2+k3) + s[n+2]*k3
+                self.builder.position_at_end(fast_bb);
+                let load_sig = |idx: inkwell::values::IntValue<'ctx>| {
+                    let ps = unsafe {
+                        self.builder
+                            .build_in_bounds_gep(f64_ty, ptr_sig, &[idx], "bps")
+                            .expect("LLVM IR builder")
+                    };
+                    self.builder
+                        .build_load(f64_ty, ps, "bsv")
+                        .expect("LLVM IR builder")
+                        .into_float_value()
+                };
+                let k01 = self
+                    .builder
+                    .build_float_add(ks[0], ks[1], "k01")
+                    .expect("LLVM IR builder");
+                let k012 = self
+                    .builder
+                    .build_float_add(k01, ks[2], "k012")
+                    .expect("LLVM IR builder");
+                let k_sum = self
+                    .builder
+                    .build_float_add(k012, ks[3], "ksum")
+                    .expect("LLVM IR builder");
+                let k23 = self
+                    .builder
+                    .build_float_add(ks[2], ks[3], "k23")
+                    .expect("LLVM IR builder");
+                let k123 = self
+                    .builder
+                    .build_float_add(ks[1], k23, "k123")
+                    .expect("LLVM IR builder");
+                let n1 = self
+                    .builder
+                    .build_int_add(n, i64_ty.const_int(1, false), "n1")
+                    .expect("LLVM IR builder");
+                let n2 = self
+                    .builder
+                    .build_int_add(n, i64_ty.const_int(2, false), "n2")
+                    .expect("LLVM IR builder");
+                let b0 = self
+                    .builder
+                    .build_float_mul(load_sig(i64_ty.const_zero()), ks[0], "b0")
+                    .expect("LLVM IR builder");
+                let b1 = self
+                    .builder
+                    .build_float_mul(load_sig(i64_ty.const_int(1, false)), k01, "b1")
+                    .expect("LLVM IR builder");
+                let b2 = self
+                    .builder
+                    .build_float_mul(load_sig(i64_ty.const_int(2, false)), k012, "b2")
+                    .expect("LLVM IR builder");
+                let b3 = self
+                    .builder
+                    .build_float_mul(load_sig(n), k123, "b3")
+                    .expect("LLVM IR builder");
+                let b4 = self
+                    .builder
+                    .build_float_mul(load_sig(n1), k23, "b4")
+                    .expect("LLVM IR builder");
+                let b5 = self
+                    .builder
+                    .build_float_mul(load_sig(n2), ks[3], "b5")
+                    .expect("LLVM IR builder");
+                let b01 = self
+                    .builder
+                    .build_float_add(b0, b1, "b01")
+                    .expect("LLVM IR builder");
+                let b23 = self
+                    .builder
+                    .build_float_add(b2, b3, "b23")
+                    .expect("LLVM IR builder");
+                let b45 = self
+                    .builder
+                    .build_float_add(b4, b5, "b45")
+                    .expect("LLVM IR builder");
+                let b03 = self
+                    .builder
+                    .build_float_add(b01, b23, "b03")
+                    .expect("LLVM IR builder");
+                let bnd_sum = self
+                    .builder
+                    .build_float_add(b03, b45, "bnd_sum")
+                    .expect("LLVM IR builder");
+                let zero_v = v8f64.const_zero();
+                self.builder
                     .build_unconditional_branch(vcond_bb)
                     .expect("LLVM IR builder");
 
                 self.builder.position_at_end(vcond_bb);
-                let phi_k = self
+                let phi_j = self
                     .builder
-                    .build_phi(i64_ty, "k")
+                    .build_phi(i64_ty, "j")
                     .expect("LLVM IR builder");
-                let phi_a0 = self
+                let phi_vacc = self
                     .builder
-                    .build_phi(v8f64, "a0")
+                    .build_phi(v8f64, "vacc")
                     .expect("LLVM IR builder");
-                let phi_a1 = self
+                phi_j.add_incoming(&[(&i64_ty.const_int(3, false), fast_bb)]);
+                phi_vacc.add_incoming(&[(&zero_v, fast_bb)]);
+                let j_val = phi_j.as_basic_value().into_int_value();
+                let j8 = self
                     .builder
-                    .build_phi(v8f64, "a1")
-                    .expect("LLVM IR builder");
-                let phi_a2 = self
-                    .builder
-                    .build_phi(v8f64, "a2")
-                    .expect("LLVM IR builder");
-                let phi_a3 = self
-                    .builder
-                    .build_phi(v8f64, "a3")
-                    .expect("LLVM IR builder");
-                phi_k.add_incoming(&[(&i64_ty.const_zero(), entry_bb)]);
-                phi_a0.add_incoming(&[(&zero_v, entry_bb)]);
-                phi_a1.add_incoming(&[(&zero_v, entry_bb)]);
-                phi_a2.add_incoming(&[(&zero_v, entry_bb)]);
-                phi_a3.add_incoming(&[(&zero_v, entry_bb)]);
-                let k_val = phi_k.as_basic_value().into_int_value();
-                let k8 = self
-                    .builder
-                    .build_int_add(k_val, i64_ty.const_int(8, false), "k8")
+                    .build_int_add(j_val, i64_ty.const_int(8, false), "j8")
                     .expect("LLVM IR builder");
                 let vcond = self
                     .builder
-                    .build_int_compare(inkwell::IntPredicate::SLE, k8, n, "vcond")
+                    .build_int_compare(inkwell::IntPredicate::SLE, j8, n, "vcond")
                     .expect("LLVM IR builder");
                 self.builder
                     .build_conditional_branch(vcond, vbody_bb, reduce_bb)
                     .expect("LLVM IR builder");
 
                 self.builder.position_at_end(vbody_bb);
-                let cur_accs = [
-                    phi_a0.as_basic_value().into_vector_value(),
-                    phi_a1.as_basic_value().into_vector_value(),
-                    phi_a2.as_basic_value().into_vector_value(),
-                    phi_a3.as_basic_value().into_vector_value(),
-                ];
-                let mut next_accs = Vec::with_capacity(4);
-                for t in 0..4u64 {
-                    let off = self
-                        .builder
-                        .build_int_add(k_val, i64_ty.const_int(t, false), "off")
-                        .expect("LLVM IR builder");
-                    let ps = unsafe {
-                        self.builder
-                            .build_in_bounds_gep(f64_ty, ptr_sig, &[off], "ps")
-                            .expect("LLVM IR builder")
-                    };
-                    let vs = self
-                        .builder
-                        .build_load(v8f64, ps, "vs")
-                        .expect("LLVM IR builder");
-                    let _ = vs.as_instruction_value().unwrap().set_alignment(8);
-                    let sumv = self
-                        .builder
-                        .build_call(
-                            fmuladd_v8,
-                            &[
-                                vs.into(),
-                                vk[t as usize].into(),
-                                cur_accs[t as usize].into(),
-                            ],
-                            "vfma",
-                        )
+                let ps = unsafe {
+                    self.builder
+                        .build_in_bounds_gep(f64_ty, ptr_sig, &[j_val], "ps")
                         .expect("LLVM IR builder")
-                        .try_as_basic_value()
-                        .basic()
-                        .unwrap()
-                        .into_vector_value();
-                    next_accs.push(sumv);
-                }
-                phi_k.add_incoming(&[(&k8, vbody_bb)]);
-                phi_a0.add_incoming(&[(&next_accs[0], vbody_bb)]);
-                phi_a1.add_incoming(&[(&next_accs[1], vbody_bb)]);
-                phi_a2.add_incoming(&[(&next_accs[2], vbody_bb)]);
-                phi_a3.add_incoming(&[(&next_accs[3], vbody_bb)]);
+                };
+                let vs = self
+                    .builder
+                    .build_load(v8f64, ps, "vs")
+                    .expect("LLVM IR builder")
+                    .into_vector_value();
+                let _ = vs.as_instruction_value().unwrap().set_alignment(8);
+                let next_vacc = self
+                    .builder
+                    .build_float_add(phi_vacc.as_basic_value().into_vector_value(), vs, "vadd")
+                    .expect("LLVM IR builder");
+                phi_j.add_incoming(&[(&j8, vbody_bb)]);
+                phi_vacc.add_incoming(&[(&next_vacc, vbody_bb)]);
                 self.builder
                     .build_unconditional_branch(vcond_bb)
                     .expect("LLVM IR builder");
 
                 self.builder.position_at_end(reduce_bb);
-                let v01 = self
-                    .builder
-                    .build_float_add(
-                        phi_a0.as_basic_value().into_vector_value(),
-                        phi_a1.as_basic_value().into_vector_value(),
-                        "v01",
-                    )
-                    .expect("LLVM IR builder");
-                let v23 = self
-                    .builder
-                    .build_float_add(
-                        phi_a2.as_basic_value().into_vector_value(),
-                        phi_a3.as_basic_value().into_vector_value(),
-                        "v23",
-                    )
-                    .expect("LLVM IR builder");
-                let vtot = self
-                    .builder
-                    .build_float_add(v01, v23, "vtot")
-                    .expect("LLVM IR builder");
+                let vtot = phi_vacc.as_basic_value().into_vector_value();
                 let mut elems = Vec::with_capacity(8);
                 for idx in 0..8u64 {
                     elems.push(
@@ -6608,65 +6738,70 @@ impl<'ctx, 'a> Codegen<'ctx, 'a> {
                     .expect("LLVM IR builder");
 
                 self.builder.position_at_end(tcond_bb);
-                let phi_tk = self
+                let phi_tj = self
                     .builder
-                    .build_phi(i64_ty, "tk")
+                    .build_phi(i64_ty, "tj")
                     .expect("LLVM IR builder");
                 let phi_tsum = self
                     .builder
                     .build_phi(f64_ty, "tsum")
                     .expect("LLVM IR builder");
-                phi_tk.add_incoming(&[(&k_val, reduce_bb)]);
+                phi_tj.add_incoming(&[(&j_val, reduce_bb)]);
                 phi_tsum.add_incoming(&[(&vec_sum, reduce_bb)]);
-                let tk_val = phi_tk.as_basic_value().into_int_value();
+                let tj_val = phi_tj.as_basic_value().into_int_value();
                 let tcond = self
                     .builder
-                    .build_int_compare(inkwell::IntPredicate::SLT, tk_val, n, "tcond")
+                    .build_int_compare(inkwell::IntPredicate::SLT, tj_val, n, "tcond")
                     .expect("LLVM IR builder");
+                let fast_done_bb = self.context.append_basic_block(function, "c1d.fdone");
                 self.builder
-                    .build_conditional_branch(tcond, tbody_bb, exit_bb)
+                    .build_conditional_branch(tcond, tbody_bb, fast_done_bb)
                     .expect("LLVM IR builder");
 
                 self.builder.position_at_end(tbody_bb);
-                let mut acc_t = phi_tsum.as_basic_value().into_float_value();
-                for t in 0..4u64 {
-                    let off = self
-                        .builder
-                        .build_int_add(tk_val, i64_ty.const_int(t, false), "toff")
-                        .expect("LLVM IR builder");
-                    let ps = unsafe {
-                        self.builder
-                            .build_in_bounds_gep(f64_ty, ptr_sig, &[off], "tps")
-                            .expect("LLVM IR builder")
-                    };
-                    let sv = self
-                        .builder
-                        .build_load(f64_ty, ps, "tsv")
-                        .expect("LLVM IR builder")
-                        .into_float_value();
-                    let tp = self
-                        .builder
-                        .build_float_mul(sv, ks[t as usize], "tp")
-                        .expect("LLVM IR builder");
-                    acc_t = self
-                        .builder
-                        .build_float_add(acc_t, tp, "ta")
-                        .expect("LLVM IR builder");
-                }
-                let tk_next = self
+                let tsv = load_sig(tj_val);
+                let acc_t = self
                     .builder
-                    .build_int_add(tk_val, i64_ty.const_int(1, false), "tk_next")
+                    .build_float_add(phi_tsum.as_basic_value().into_float_value(), tsv, "ta")
                     .expect("LLVM IR builder");
-                phi_tk.add_incoming(&[(&tk_next, tbody_bb)]);
+                let tj_next = self
+                    .builder
+                    .build_int_add(tj_val, i64_ty.const_int(1, false), "tj_next")
+                    .expect("LLVM IR builder");
+                phi_tj.add_incoming(&[(&tj_next, tbody_bb)]);
                 phi_tsum.add_incoming(&[(&acc_t, tbody_bb)]);
                 self.builder
                     .build_unconditional_branch(tcond_bb)
                     .expect("LLVM IR builder");
 
-                self.builder.position_at_end(exit_bb);
-                let total = phi_tsum.as_basic_value().into_float_value();
+                self.builder.position_at_end(fast_done_bb);
+                let interior_scaled = self
+                    .builder
+                    .build_float_mul(
+                        phi_tsum.as_basic_value().into_float_value(),
+                        k_sum,
+                        "int_scaled",
+                    )
+                    .expect("LLVM IR builder");
+                let fast_total = self
+                    .builder
+                    .build_float_add(interior_scaled, bnd_sum, "fast_total")
+                    .expect("LLVM IR builder");
                 self.builder
-                    .build_return(Some(&total))
+                    .build_unconditional_branch(exit_bb)
+                    .expect("LLVM IR builder");
+
+                self.builder.position_at_end(exit_bb);
+                let phi_ret = self
+                    .builder
+                    .build_phi(f64_ty, "conv_total")
+                    .expect("LLVM IR builder");
+                phi_ret.add_incoming(&[
+                    (&phi_ssum.as_basic_value().into_float_value(), small_cond_bb),
+                    (&fast_total, fast_done_bb),
+                ]);
+                self.builder
+                    .build_return(Some(&phi_ret.as_basic_value()))
                     .expect("LLVM IR builder");
             }
             "str_byte_at" => {
@@ -8442,36 +8577,28 @@ impl<'ctx, 'a> Codegen<'ctx, 'a> {
         let f64_type = self.context.f64_type();
         let bool_type = self.context.bool_type();
 
-        match name {
+        let f = match name {
             "llvm.abs.i32" => {
                 let fn_type = i32_type.fn_type(&[i32_type.into(), bool_type.into()], false);
-                Ok(self.module.add_function(name, fn_type, None))
+                self.module.add_function(name, fn_type, None)
             }
-            "llvm.sqrt.f64" => {
+            "llvm.sqrt.f64" | "llvm.ceil.f64" | "llvm.floor.f64" => {
                 let fn_type = f64_type.fn_type(&[f64_type.into()], false);
-                let f = self.module.add_function(name, fn_type, None);
-                for attr_name in ["nounwind", "willreturn"] {
-                    let kind = inkwell::attributes::Attribute::get_named_enum_kind_id(attr_name);
-                    let attr = self.context.create_enum_attribute(kind, 0);
-                    f.add_attribute(inkwell::attributes::AttributeLoc::Function, attr);
-                }
-                Ok(f)
-            }
-            "llvm.ceil.f64" => {
-                let fn_type = f64_type.fn_type(&[f64_type.into()], false);
-                Ok(self.module.add_function(name, fn_type, None))
-            }
-            "llvm.floor.f64" => {
-                let fn_type = f64_type.fn_type(&[f64_type.into()], false);
-                Ok(self.module.add_function(name, fn_type, None))
+                self.module.add_function(name, fn_type, None)
             }
             "llvm.vector.reduce.add.v4i32" => {
                 let v4i32_type = i32_type.vec_type(4);
                 let fn_type = i32_type.fn_type(&[v4i32_type.into()], false);
-                Ok(self.module.add_function(name, fn_type, None))
+                self.module.add_function(name, fn_type, None)
             }
-            _ => Err(anyhow!("Unsupported LLVM intrinsic: {}", name)),
+            _ => return Err(anyhow!("Unsupported LLVM intrinsic: {}", name)),
+        };
+        for attr_name in ["nounwind", "willreturn", "speculatable"] {
+            let kind = inkwell::attributes::Attribute::get_named_enum_kind_id(attr_name);
+            let attr = self.context.create_enum_attribute(kind, 0);
+            f.add_attribute(inkwell::attributes::AttributeLoc::Function, attr);
         }
+        Ok(f)
     }
 
     pub fn emit_llvm_ir(&self) -> String {
@@ -9849,15 +9976,19 @@ impl<'ctx, 'a> Codegen<'ctx, 'a> {
         })?;
         let host_cpu;
         let host_features;
-        let (cpu, features) = if let Some(explicit_cpu) = target_cpu {
-            (explicit_cpu, "")
-        } else if target_triple.is_none() && opt_level == inkwell::OptimizationLevel::Aggressive {
+        let (cpu, features) = if target_cpu == Some("native")
+            || (target_cpu.is_none()
+                && target_triple.is_none()
+                && opt_level == inkwell::OptimizationLevel::Aggressive)
+        {
             host_cpu = TargetMachine::get_host_cpu_name();
             host_features = TargetMachine::get_host_cpu_features();
             (
                 host_cpu.to_str().unwrap_or("generic"),
                 host_features.to_str().unwrap_or(""),
             )
+        } else if let Some(explicit_cpu) = target_cpu {
+            (explicit_cpu, "")
         } else {
             ("generic", "")
         };
@@ -19386,5 +19517,36 @@ mod tests {
         assert!(ir.contains("urem "), "expected urem in IR:\n{ir}");
         cg.prepare_and_optimize_target(None, None, inkwell::OptimizationLevel::None, false)
             .expect("prepare_and_optimize_target");
+    }
+
+    #[test]
+    fn test_v01120_const_shift_oob_and_native_cpu_and_conv1d4() {
+        let ctx = Context::create();
+        let cg = Codegen::new(&ctx, "v01120_cov", "");
+        let i32_ty = ctx.i32_type();
+        let fn_ty = i32_ty.fn_type(&[i32_ty.into()], false);
+        let f = cg.module.add_function("shift_oob_test", fn_ty, None);
+        let bb = ctx.append_basic_block(f, "entry");
+        cg.builder.position_at_end(bb);
+        let p0 = f.get_nth_param(0).unwrap();
+        let c64 = i32_ty.const_int(64, false).into();
+        let mut mc = MirCodegen::new(&ctx, &cg.module, &cg.builder);
+        let _ = mc
+            .gen_bin_op_with_sign(izel_mir::BinOp::Shl, p0, c64, false, false)
+            .unwrap();
+        let _ = mc
+            .gen_bin_op_with_sign(izel_mir::BinOp::Shr, p0, c64, false, false)
+            .unwrap();
+        cg.builder
+            .build_return(Some(&i32_ty.const_int(0, false)))
+            .unwrap();
+        let _ = cg
+            .prepare_and_optimize_target(
+                None,
+                Some("native"),
+                inkwell::OptimizationLevel::Default,
+                false,
+            )
+            .unwrap();
     }
 }

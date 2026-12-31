@@ -39,19 +39,20 @@ forge time_sleep_ok(ms: i64) -> bool {
 }
 
 forge time_mul_1000_sat(v: i64) -> i64 {
-    let zero: i64 = 0
     let scale: i64 = 1000
-    let res = v * scale
-    given res / scale != v {
-        let one: i64 = 1
-        let half = one << 62
-        let max_i64 = (half - one) + half
-        given v > zero {
-            give max_i64
-        }
-        give -max_i64 - one
+    let one: i64 = 1
+    let half = one << 62
+    let max_i64 = (half - one) + half
+    let min_i64 = -max_i64 - one
+    let max_div = max_i64 / scale
+    let min_div = min_i64 / scale
+    given v > max_div {
+        give max_i64
     }
-    give res
+    given v < min_div {
+        give min_i64
+    }
+    give v * scale
 }
 
 forge time_secs_to_ms(secs: i64) -> i64 {

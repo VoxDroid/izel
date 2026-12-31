@@ -158,7 +158,7 @@ fn store_incremental_bytes(
                 if !quiet_logs {
                     println!(
                         "Incremental cache miss ({}): stored in {}",
-                        &fp[..12],
+                        fp.get(..12).unwrap_or(fp.as_str()),
                         cache.root().display()
                     );
                 }
@@ -592,7 +592,7 @@ fn main() -> Result<()> {
                     if !quiet_logs {
                         println!(
                             "Incremental cache hit ({}): {}",
-                            &fp[..12],
+                            fp.get(..12).unwrap_or(fp.as_str()),
                             out_path.display()
                         );
                     }
@@ -601,7 +601,10 @@ fn main() -> Result<()> {
                     let banner = if label == "mir" { "MIR" } else { "LLVM IR" };
                     emit_stdout(&text, Some(banner), quiet_logs);
                     if !quiet_logs {
-                        println!("Incremental cache hit ({}): stdout", &fp[..12]);
+                        println!(
+                            "Incremental cache hit ({}): stdout",
+                            fp.get(..12).unwrap_or(fp.as_str())
+                        );
                     }
                 }
                 return Ok(());

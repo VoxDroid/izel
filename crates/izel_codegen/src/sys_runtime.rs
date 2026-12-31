@@ -121,7 +121,9 @@ fn alloc_handle_in<V>(next_id: &mut i32, map: &mut HashMap<i32, V>, val: V) -> i
 
 struct NetRegistry {
     next_id: i32,
-    free_ids: Vec<i32>,
+    free_listener_ids: Vec<i32>,
+    free_stream_ids: Vec<i32>,
+    free_udp_ids: Vec<i32>,
     tcp_listeners: HashMap<i32, Arc<Mutex<TcpListener>>>,
     tcp_streams: HashMap<i32, TcpStream>,
     tcp_write_locks: HashMap<i32, Arc<Mutex<()>>>,
@@ -132,7 +134,9 @@ impl NetRegistry {
     fn new() -> Self {
         Self {
             next_id: 1,
-            free_ids: Vec::new(),
+            free_listener_ids: Vec::new(),
+            free_stream_ids: Vec::new(),
+            free_udp_ids: Vec::new(),
             tcp_listeners: HashMap::new(),
             tcp_streams: HashMap::new(),
             tcp_write_locks: HashMap::new(),
@@ -156,7 +160,10 @@ type SyncChanEntry = (mpsc::Sender<i64>, Arc<Mutex<mpsc::Receiver<i64>>>);
 
 struct SyncRegistry {
     next_id: i32,
-    free_ids: Vec<i32>,
+    free_atomic_ids: Vec<i32>,
+    free_mutex_ids: Vec<i32>,
+    free_channel_ids: Vec<i32>,
+    free_thread_ids: Vec<i32>,
     atomics: HashMap<i32, Arc<AtomicI64>>,
     mutexes: HashMap<i32, Arc<Mutex<i64>>>,
     channels: HashMap<i32, SyncChanEntry>,
@@ -167,7 +174,10 @@ impl SyncRegistry {
     fn new() -> Self {
         Self {
             next_id: 1,
-            free_ids: Vec::new(),
+            free_atomic_ids: Vec::new(),
+            free_mutex_ids: Vec::new(),
+            free_channel_ids: Vec::new(),
+            free_thread_ids: Vec::new(),
             atomics: HashMap::new(),
             mutexes: HashMap::new(),
             channels: HashMap::new(),
@@ -176,12 +186,7 @@ impl SyncRegistry {
     }
 
     fn alloc_id(&mut self) -> Option<i32> {
-        if let Some(reused) = self.free_ids.pop() {
-            return Some(reused);
-        }
-        let id = self.next_id;
-        self.next_id = self.next_id.checked_add(1)?;
-        Some(id)
+        next_handle_id(&mut self.next_id, &mut self.free_thread_ids)
     }
 }
 
@@ -464,7 +469,7 @@ pub extern "C" fn izel_net_tcp_listen(addr: *const c_char) -> i32 {
                 let r = &mut *reg;
                 alloc_handle_with_pool(
                     &mut r.next_id,
-                    &mut r.free_ids,
+                    &mut r.free_listener_ids,
                     &mut r.tcp_listeners,
                     Arc::new(Mutex::new(listener)),
                 )
@@ -679,7 +684,12 @@ pub extern "C" fn izel_net_tcp_accept(handle: i32, timeout_ms: i32) -> i32 {
             let mut reg = lock_net();
             {
                 let r = &mut *reg;
-                alloc_handle_with_pool(&mut r.next_id, &mut r.free_ids, &mut r.tcp_streams, stream)
+                alloc_handle_with_pool(
+                    &mut r.next_id,
+                    &mut r.free_stream_ids,
+                    &mut r.tcp_streams,
+                    stream,
+                )
             }
         }
         Err(err) => {
@@ -714,7 +724,7 @@ fn tcp_connect_addrs_with_deadline(
                 set_io_last_status(0);
                 return alloc_handle_with_pool(
                     &mut r.next_id,
-                    &mut r.free_ids,
+                    &mut r.free_stream_ids,
                     &mut r.tcp_streams,
                     stream,
                 );
@@ -842,6 +852,9 @@ fn tcp_write_loop(
 ) -> std::io::Result<()> {
     let mut written = 0usize;
     loop {
+        if written >= bytes.len() {
+            return stream.flush();
+        }
         if let Some(dl) = deadline {
             let remaining = dl.saturating_duration_since(Instant::now());
             if remaining.is_zero() {
@@ -851,9 +864,6 @@ fn tcp_write_loop(
                 ));
             }
             stream.set_write_deadline_timeout(remaining)?;
-        }
-        if written >= bytes.len() {
-            return stream.flush();
         }
         match stream.write(&bytes[written..]) {
             Ok(0) => {
@@ -900,7 +910,9 @@ fn tcp_write_checked(handle: i32, bytes: &[u8], byte_len_opt: Option<i32>, timeo
         .unwrap_or_else(std::sync::PoisonError::into_inner);
     let prev_timeout = stream.write_timeout().ok().flatten();
     let timeout = if timeout_ms > 0 {
-        Some(Duration::from_millis(timeout_ms as u64))
+        Some(Duration::from_millis(
+            (timeout_ms as u64).min(MAX_TIMEOUT_MS),
+        ))
     } else {
         None
     };
@@ -1099,10 +1111,16 @@ pub extern "C" fn izel_net_tcp_close(handle: i32) -> i32 {
     }
     let mut reg = lock_net();
     reg.tcp_write_locks.remove(&handle);
-    let removed =
-        reg.tcp_streams.remove(&handle).is_some() || reg.tcp_listeners.remove(&handle).is_some();
+    let removed = if reg.tcp_streams.remove(&handle).is_some() {
+        reg.free_stream_ids.push(handle);
+        true
+    } else if reg.tcp_listeners.remove(&handle).is_some() {
+        reg.free_listener_ids.push(handle);
+        true
+    } else {
+        false
+    };
     if removed {
-        reg.free_ids.push(handle);
         set_io_last_status(0);
         0
     } else {
@@ -1125,7 +1143,12 @@ pub extern "C" fn izel_net_udp_bind(addr: *const c_char) -> i32 {
             let mut reg = lock_net();
             {
                 let r = &mut *reg;
-                alloc_handle_with_pool(&mut r.next_id, &mut r.free_ids, &mut r.udp_sockets, sock)
+                alloc_handle_with_pool(
+                    &mut r.next_id,
+                    &mut r.free_udp_ids,
+                    &mut r.udp_sockets,
+                    sock,
+                )
             }
         }
         Err(err) => {
@@ -1326,7 +1349,7 @@ pub extern "C" fn izel_net_udp_close(handle: i32) -> i32 {
     }
     let mut reg = lock_net();
     if reg.udp_sockets.remove(&handle).is_some() {
-        reg.free_ids.push(handle);
+        reg.free_udp_ids.push(handle);
         set_io_last_status(0);
         0
     } else {
@@ -1345,7 +1368,7 @@ pub extern "C" fn izel_sync_atomic_new(initial: i64) -> i32 {
         let r = &mut *reg;
         alloc_handle_with_pool(
             &mut r.next_id,
-            &mut r.free_ids,
+            &mut r.free_atomic_ids,
             &mut r.atomics,
             Arc::new(AtomicI64::new(initial)),
         )
@@ -1450,7 +1473,7 @@ pub extern "C" fn izel_sync_atomic_free(handle: i32) -> i32 {
     }
     let mut reg = lock_sync();
     if reg.atomics.remove(&handle).is_some() {
-        reg.free_ids.push(handle);
+        reg.free_atomic_ids.push(handle);
         set_io_last_status(0);
         0
     } else {
@@ -1465,7 +1488,7 @@ pub extern "C" fn izel_sync_mutex_new(initial: i64) -> i32 {
         let r = &mut *reg;
         alloc_handle_with_pool(
             &mut r.next_id,
-            &mut r.free_ids,
+            &mut r.free_mutex_ids,
             &mut r.mutexes,
             Arc::new(Mutex::new(initial)),
         )
@@ -1547,7 +1570,7 @@ pub extern "C" fn izel_sync_mutex_free(handle: i32) -> i32 {
     }
     let mut reg = lock_sync();
     if reg.mutexes.remove(&handle).is_some() {
-        reg.free_ids.push(handle);
+        reg.free_mutex_ids.push(handle);
         set_io_last_status(0);
         0
     } else {
@@ -1563,7 +1586,7 @@ pub extern "C" fn izel_sync_chan_new() -> i32 {
         let r = &mut *reg;
         alloc_handle_with_pool(
             &mut r.next_id,
-            &mut r.free_ids,
+            &mut r.free_channel_ids,
             &mut r.channels,
             (tx, Arc::new(Mutex::new(rx))),
         )
@@ -1638,7 +1661,7 @@ pub extern "C" fn izel_sync_chan_free(handle: i32) -> i32 {
     }
     let mut reg = lock_sync();
     if reg.channels.remove(&handle).is_some() {
-        reg.free_ids.push(handle);
+        reg.free_channel_ids.push(handle);
         set_io_last_status(0);
         0
     } else {
@@ -1716,7 +1739,7 @@ pub extern "C" fn izel_thread_spawn_add(atomic_handle: i32, delta: i64, iteratio
     let join_handle = match spawn_res {
         Ok(jh) => jh,
         Err(err) => {
-            lock_sync().free_ids.push(id);
+            lock_sync().free_thread_ids.push(id);
             set_io_last_status(io_status_from_error(&err));
             return -1;
         }
@@ -1736,7 +1759,7 @@ pub extern "C" fn izel_thread_join(handle: i32) -> i64 {
         let mut reg = lock_sync();
         let jh = reg.threads.remove(&handle);
         if jh.is_some() {
-            reg.free_ids.push(handle);
+            reg.free_thread_ids.push(handle);
         }
         jh
     };
@@ -2437,13 +2460,13 @@ mod v0292_sys_runtime_tests {
         {
             let mut reg = lock_sync();
             let saved = reg.next_id;
-            let saved_free = std::mem::take(&mut reg.free_ids);
+            let saved_free = std::mem::take(&mut reg.free_thread_ids);
             reg.next_id = i32::MAX;
             drop(reg);
             assert_eq!(izel_thread_spawn_add(atom_h, 1, 1), -1);
             let mut reg2 = lock_sync();
             reg2.next_id = saved;
-            reg2.free_ids = saved_free;
+            reg2.free_thread_ids = saved_free;
         }
         assert_eq!(izel_sync_atomic_free(atom_h), 0);
 

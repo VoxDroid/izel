@@ -1739,6 +1739,9 @@ impl Lint<ast::Module> for OverSpecifiedEffectLint {
                     continue;
                 }
                 let matched_call = calls.iter().any(|c| {
+                    if c == &f.name {
+                        return false;
+                    }
                     if c.contains("::") {
                         resolve_qualified(c.as_str(), prefix, qualified)
                             .is_some_and(|effs| effs.iter().any(|e| e.eq_ignore_ascii_case(&eff)))
@@ -4345,5 +4348,24 @@ forge main() -> int { give 0 }
             dup_wild.iter().any(|d| d.code.as_deref() == Some("W0010")),
             "duplicate wildcard draw must still trigger W0010: {dup_wild:?}"
         );
+    }
+
+    #[test]
+    fn test_v01120_self_recursive_unused_effect_emits_w0011() {
+        let src = "forge rec(n: i32) -> i32 ! io { given n <= 0 { give 0 } give rec(n - 1) }";
+        let mut lex = izel_lexer::Lexer::new(src, izel_span::SourceId(0));
+        let mut toks = Vec::new();
+        loop {
+            let t = lex.next_token();
+            let is_eof = t.kind == izel_lexer::TokenKind::Eof;
+            toks.push(t);
+            if is_eof {
+                break;
+            }
+        }
+        let cst = izel_parser::Parser::new(toks, src.to_string()).parse_source_file();
+        let module = izel_ast_lower::Lowerer::new(src).lower_module(&cst);
+        let diags = default_lint_manager().run(&module);
+        assert!(diags.iter().any(|d| d.code.as_deref() == Some("W0011")));
     }
 }

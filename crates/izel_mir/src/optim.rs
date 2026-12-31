@@ -1074,6 +1074,7 @@ impl Licm {
 enum ValueKey {
     Binary(Option<crate::Type>, BinOp, OperandKey, OperandKey),
     Unary(Option<crate::Type>, UnOp, OperandKey),
+    Cast(Option<crate::Type>, OperandKey, crate::Type),
     Ref(Option<crate::Type>, Local),
 }
 
@@ -1096,6 +1097,7 @@ fn is_copy_type(ty: &crate::Type) -> bool {
 enum OperandKey {
     Local(Local),
     Int(i128),
+    FloatBits(u64),
     Bool(bool),
     Str(String),
     Bytes(Vec<u8>),
@@ -1107,11 +1109,13 @@ fn operand_to_key(op: &Operand) -> Option<OperandKey> {
         Operand::Copy(l) => Some(OperandKey::Local(*l)),
         Operand::Move(_) => None,
         Operand::Constant(Constant::Int(i)) => Some(OperandKey::Int(*i)),
+        Operand::Constant(Constant::Float(f)) => {
+            (!f.is_nan()).then(|| OperandKey::FloatBits(f.to_bits()))
+        }
         Operand::Constant(Constant::Bool(b)) => Some(OperandKey::Bool(*b)),
         Operand::Constant(Constant::Str(s)) => Some(OperandKey::Str(s.clone())),
         Operand::Constant(Constant::Bytes(b)) => Some(OperandKey::Bytes(b.clone())),
         Operand::Constant(Constant::Nil) => Some(OperandKey::Nil),
-        Operand::Constant(Constant::Float(_)) => None,
     }
 }
 
@@ -1124,8 +1128,9 @@ fn rvalue_to_key(rv: &Rvalue, dst_ty: Option<crate::Type>) -> Option<ValueKey> {
             operand_to_key(r)?,
         )),
         Rvalue::Unary(op, inner) => Some(ValueKey::Unary(dst_ty, *op, operand_to_key(inner)?)),
+        Rvalue::Cast(inner, ty) => Some(ValueKey::Cast(dst_ty, operand_to_key(inner)?, ty.clone())),
         Rvalue::Ref(l, false) => Some(ValueKey::Ref(dst_ty, *l)),
-        Rvalue::Ref(_, true) | Rvalue::Use(_) | Rvalue::Cast(_, _) | Rvalue::Array(_) => None,
+        Rvalue::Ref(_, true) | Rvalue::Use(_) | Rvalue::Array(_) => None,
     }
 }
 
@@ -1135,7 +1140,9 @@ fn key_uses_local(key: &ValueKey, target: Local) -> bool {
             matches!(l, OperandKey::Local(x) if *x == target)
                 || matches!(r, OperandKey::Local(x) if *x == target)
         }
-        ValueKey::Unary(_, _, inner) => matches!(inner, OperandKey::Local(x) if *x == target),
+        ValueKey::Unary(_, _, inner) | ValueKey::Cast(_, inner, _) => {
+            matches!(inner, OperandKey::Local(x) if *x == target)
+        }
         ValueKey::Ref(_, l) => *l == target,
     }
 }
@@ -1360,13 +1367,13 @@ impl Sroa {
                 .get(src)
                 .map(|(sb, _)| block_in_loop(*sb))
                 .unwrap_or(false);
-            let src_dominates = src_defs == 0
-                || matches!(
-                    (def_loc.get(src), def_loc.get(dst)),
-                    (Some((sb, si)), Some((db, di))) if sb == db && si < di
-                );
+            let same_block_before = matches!(
+                (def_loc.get(src), def_loc.get(dst)),
+                (Some((sb, si)), Some((db, di))) if sb == db && si < di
+            );
+            let src_dominates = src_defs == 0 || same_block_before;
             !is_mutated_arg
-                && !src_in_loop
+                && (!src_in_loop || same_block_before)
                 && same_type
                 && def_counts.get(dst).copied().unwrap_or(0) == 1
                 && src_defs <= 1
@@ -7525,4 +7532,65 @@ fn tco_goto_join_trampoline_match_and_reject_cases() {
         .blocks
         .add_edge(nr_entry, nr_join, ControlFlow::Unconditional);
     assert!(!Tco::run_for_name(&mut non_ret_join, "f"));
+}
+
+#[test]
+fn test_v01120_sroa_loop_local_same_block_and_gvn_float_cast() {
+    let mut body = MirBody::new();
+    let i32_ty = crate::Type::Prim(izel_typeck::type_system::PrimType::I32);
+    let f64_ty = crate::Type::Prim(izel_typeck::type_system::PrimType::F64);
+    for (name, ty) in [
+        ("x", i32_ty.clone()),
+        ("y", i32_ty.clone()),
+        ("z", i32_ty.clone()),
+        ("f", f64_ty.clone()),
+        ("f2", f64_ty.clone()),
+    ] {
+        body.locals.push(LocalData {
+            name: name.into(),
+            ty,
+        });
+    }
+    let bb0 = body.entry;
+    let bb_loop = body.blocks.add_node(BasicBlock {
+        instructions: vec![
+            Instruction::Assign(Local(0), Rvalue::Use(Operand::Constant(Constant::Int(7)))),
+            Instruction::Assign(Local(1), Rvalue::Use(Operand::Copy(Local(0)))),
+            Instruction::Assign(
+                Local(2),
+                Rvalue::Binary(
+                    BinOp::Add,
+                    Operand::Copy(Local(1)),
+                    Operand::Constant(Constant::Int(1)),
+                ),
+            ),
+            Instruction::Assign(
+                Local(3),
+                Rvalue::Cast(Operand::Constant(Constant::Float(1.5)), f64_ty.clone()),
+            ),
+            Instruction::Assign(
+                Local(4),
+                Rvalue::Cast(Operand::Constant(Constant::Float(1.5)), f64_ty),
+            ),
+        ],
+        terminator: None,
+    });
+    let bb_exit = body.blocks.add_node(BasicBlock {
+        instructions: vec![],
+        terminator: Some(Terminator::Return(Some(Operand::Copy(Local(2))))),
+    });
+    body.blocks[bb0].terminator = Some(Terminator::Goto(bb_loop));
+    body.blocks[bb_loop].terminator = Some(Terminator::SwitchInt(
+        Operand::Copy(Local(2)),
+        vec![(0, bb_loop)],
+        bb_exit,
+    ));
+    body.blocks
+        .add_edge(bb0, bb_loop, ControlFlow::Unconditional);
+    body.blocks
+        .add_edge(bb_loop, bb_loop, ControlFlow::Conditional(true));
+    body.blocks
+        .add_edge(bb_loop, bb_exit, ControlFlow::Conditional(false));
+    Sroa::run(&mut body);
+    Gvn::run(&mut body);
 }

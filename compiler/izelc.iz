@@ -3174,7 +3174,6 @@ forge codegen_llvm(optimized: int) -> int {
                         given is_o_flag == 0 {
                             let mod_src = native_read_file(mod_path)
                             given str_len(mod_src) == 0 {
-                                free_str(mod_src)
                                 give -1
                             }
                             let ms = compile_module_to_ir(mod_src, out_path, 0, (mi - 3) * 200000)

@@ -317,32 +317,33 @@ impl DocGenerator {
     pub fn render_markdown_html(title: &str, md: &str) -> String {
         let escaped_title = Self::escape_html(title);
         let mut body = String::new();
-        let mut in_code = false;
+        let mut code_fence_len: usize = 0;
         let mut in_list = false;
         for line in md.lines() {
-            if line.starts_with("```") {
+            let fence_ticks = line.bytes().take_while(|&b| b == b'`').count();
+            if code_fence_len == 0 && fence_ticks >= 3 {
                 if in_list {
                     body.push_str("</ul>\n");
                     in_list = false;
                 }
-                if in_code {
-                    body.push_str("</code></pre>\n");
-                    in_code = false;
+                let lang = line[fence_ticks..].trim();
+                if lang.is_empty() {
+                    body.push_str("<pre><code>");
                 } else {
-                    let lang = line.trim_start_matches('`').trim();
-                    if lang.is_empty() {
-                        body.push_str("<pre><code>");
-                    } else {
-                        body.push_str(&format!(
-                            "<pre><code class=\"language-{}\">",
-                            Self::escape_html(lang)
-                        ));
-                    }
-                    in_code = true;
+                    body.push_str(&format!(
+                        "<pre><code class=\"language-{}\">",
+                        Self::escape_html(lang)
+                    ));
                 }
+                code_fence_len = fence_ticks;
                 continue;
             }
-            if in_code {
+            if code_fence_len > 0 {
+                if fence_ticks >= code_fence_len && line[fence_ticks..].trim().is_empty() {
+                    body.push_str("</code></pre>\n");
+                    code_fence_len = 0;
+                    continue;
+                }
                 body.push_str(&Self::escape_html(line));
                 body.push('\n');
                 continue;
@@ -380,7 +381,7 @@ impl DocGenerator {
         if in_list {
             body.push_str("</ul>\n");
         }
-        if in_code {
+        if code_fence_len > 0 {
             body.push_str("</code></pre>\n");
         }
         format!(
@@ -1551,5 +1552,16 @@ forge main() {}";
             format_const_expr_prec(&given_e, 0, false),
             "given ok { ... }"
         );
+    }
+
+    #[test]
+    fn test_v01120_nested_code_fence_matching() {
+        let html = DocGenerator::render_markdown_html(
+            "Fence",
+            "````md\n```izel\n````still-inside\nforge a() {}\n```\n````\n",
+        );
+        assert!(html.contains("language-md"));
+        assert!(html.contains("```izel"));
+        assert!(html.contains("forge a() {}"));
     }
 }

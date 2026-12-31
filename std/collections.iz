@@ -500,7 +500,7 @@ forge strmap_put(m: ptr, key: str, val: int) -> bool {
             }
             let used = read_i32(m, 2)
             let kcap = read_i32(m, 3)
-            given used + klen > kcap {
+            given klen > kcap - used {
                 give false
             }
             let ~i = 0
@@ -530,7 +530,7 @@ forge strmap_put(m: ptr, key: str, val: int) -> bool {
     given first_tomb >= 0 {
         let used = read_i32(m, 2)
         let kcap = read_i32(m, 3)
-        given used + klen > kcap {
+        given klen > kcap - used {
             give false
         }
         let ~i = 0
@@ -598,7 +598,7 @@ forge strmap_put_grow(m: ptr, key: str, val: int) -> ptr {
     let kcap = read_i32(m, 3)
     let klen = coll_str_len(key)
     let ~cur = m
-    given (len + 1) * 4 >= cap * 3 || used + klen > kcap {
+    given (len + 1) * 4 >= cap * 3 || klen > kcap - used {
         let ~new_cap = cap
         given (len + 1) * 4 >= cap * 3 {
             given cap > 33554431 {
@@ -608,7 +608,7 @@ forge strmap_put_grow(m: ptr, key: str, val: int) -> ptr {
             new_cap = cap * 2
         }
         let ~new_kcap = kcap
-        given used + klen > kcap {
+        given klen > kcap - used {
             given kcap > 134217727 {
                 free(cur)
                 give nil

@@ -20,3 +20,18 @@ updates:
     schedule:
       interval: "weekly"
     open-pull-requests-limit: 5
+  - package-ecosystem: "npm"
+    directory: "/tools/grammar/tree-sitter-izel"
+    schedule:
+      interval: "weekly"
+    open-pull-requests-limit: 5
+  - package-ecosystem: "cargo"
+    directory: "/crates/izel_lexer/fuzz"
+    schedule:
+      interval: "weekly"
+    open-pull-requests-limit: 5
+  - package-ecosystem: "cargo"
+    directory: "/tools/playground/wasm"
+    schedule:
+      interval: "weekly"
+    open-pull-requests-limit: 5
