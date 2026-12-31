@@ -528,10 +528,20 @@ fn run_repl_loop(
             }
             continue;
         }
-        if trimmed.starts_with("forge ")
-            || trimmed.starts_with("struct ")
-            || trimmed.starts_with("enum ")
-        {
+        if matches!(
+            trimmed.split_whitespace().next(),
+            Some(
+                "forge"
+                    | "struct"
+                    | "enum"
+                    | "shape"
+                    | "scroll"
+                    | "weave"
+                    | "dual"
+                    | "alias"
+                    | "ward"
+            )
+        ) {
             session.defs.push(trimmed.to_string());
             let src = session.render_source(None);
             if let Err(e) = eval_fn(&src) {
@@ -806,8 +816,9 @@ fn split_package_spec(spec: &str) -> Result<(String, Option<String>), String> {
 fn create_project(name: &str, kind: NewProjectKind) -> io::Result<()> {
     if name.trim().is_empty()
         || name.contains('"')
-        || name.contains('\n')
-        || name.contains('\r')
+        || name.contains('\\')
+        || name.contains('#')
+        || name.chars().any(char::is_control)
         || name.contains('[')
         || name.contains(']')
         || name.contains('=')
@@ -1409,8 +1420,11 @@ fn parse_clause_interval(clause: &str) -> Option<SemVerInterval> {
     }
     if let Some(rest) = c.strip_prefix('~') {
         let rv = parse_semver_version(rest)?;
-        let umaj = rv.major;
-        let umin = rv.minor.saturating_add(1);
+        let (umaj, umin) = if !rest.contains('.') {
+            (rv.major.saturating_add(1), 0)
+        } else {
+            (rv.major, rv.minor.saturating_add(1))
+        };
         return Some(SemVerInterval {
             min: Bound::Inclusive(rv),
             max: Bound::Exclusive(SemVerPoint {
@@ -1856,7 +1870,6 @@ fn parse_section_header(line: &str) -> Option<&str> {
 fn upsert_dependency(manifest_src: &str, section: &str, package: &str, value: &str) -> String {
     let mut lines: Vec<String> = manifest_src.lines().map(ToString::to_string).collect();
     let section_header = format!("[{}]", section);
-
     let mut sec_start = None;
     for (idx, line) in lines.iter().enumerate() {
         if parse_section_header(line) == Some(section_header.as_str()) {
@@ -1905,9 +1918,8 @@ fn remove_dependency_from_section(manifest_src: &str, section: &str, package: &s
 
     let mut in_section = false;
     for line in lines {
-        let trimmed = line.trim();
-        if trimmed.starts_with('[') && trimmed.ends_with(']') {
-            in_section = trimmed == section_header;
+        if let Some(hdr) = parse_section_header(&line) {
+            in_section = hdr == section_header.as_str();
             out.push(line);
             continue;
         }
@@ -2066,9 +2078,12 @@ fn parse_ast_from_file(path: &Path) -> Result<izel_parser::ast::Module, String> 
 fn run_izel_with_args(args: &[String]) -> Result<(), String> {
     let entry = resolve_izel_entry_source()?;
     let target_dir = Path::new("target");
-    fs::create_dir_all(target_dir)
-        .map_err(|e| format!("failed to create target directory: {}", e))?;
-    let bin_path = target_dir.join("izel-run-bin");
+    if !is_dry_run() {
+        fs::create_dir_all(target_dir)
+            .map_err(|e| format!("failed to create target directory: {}", e))?;
+    }
+    let bin_name = format!("izel-run-bin{}", std::env::consts::EXE_SUFFIX);
+    let bin_path = target_dir.join(bin_name);
     let bin_str = bin_path.to_string_lossy().to_string();
     run_izelc(&[
         entry.to_string_lossy().to_string(),
@@ -4946,5 +4961,16 @@ summary = "real"
             crate::parse_bin_path_from_manifest("[[bin]]\npath = \"\"\npath = \"unterminated\n"),
             None
         );
+    }
+
+    #[test]
+    fn test_v01120_create_project_and_tilde_major_semver() {
+        assert!(create_project("bad\\name", NewProjectKind::Bin).is_err());
+        assert!(create_project("bad#name", NewProjectKind::Bin).is_err());
+        let iv = crate::parse_semver_interval("~1").expect("valid ~1");
+        assert!(matches!(
+            iv.max,
+            super::Bound::Exclusive(ref p) if p.major == 2 && p.minor == 0
+        ));
     }
 }

@@ -218,7 +218,7 @@ forge main() -> int {
 
 ---
 
-## Stage-3 Fixed-Point Self-Hosting (`v0.111.0`)
+## Stage-3 Fixed-Point Self-Hosting (`v0.112.0`)
 
 Izel's pure-Izel compiler ([`compiler/izelc.iz`](compiler/izelc.iz), 3,231 lines) compiles itself to native LLVM IR and links standalone executables via `native_link_ll`, achieving **bit-for-bit fixed-point convergence** across Stages 3, 4, and 5 (`stage3.ll == stage4.ll == stage5.ll`):
 
@@ -242,19 +242,19 @@ bash tools/bootstrap/stage3_suite.sh
 
 ---
 
-## Live Benchmarks (`v0.111.0` + Blood Challenger)
+## Live Benchmarks (`v0.112.0` + Blood Challenger)
 
 Measured back-to-back on `Intel(R) Xeon(R) 6985P-C` (2 vCPUs, Linux x86_64, AVX-512F + FMA) via `python3 benchmarks/run_benchmarks.py`.
 Raw telemetry: [`benchmarks/results.json`](benchmarks/results.json) &middot; Full report: [`benchmarks/RESULTS.md`](benchmarks/RESULTS.md) &middot; Dynamic chart: [`docs/assets/benchmark_chart.png`](docs/assets/benchmark_chart.png).
 
-**Result: 10 / 14 #1 Fastest Overall** across 5 compiled systems languages (**Izel `0.111.0 -O3`, C `gcc 12.2 -O3`, C++20 `g++ 12.2 -O3`, Rust `1.100.1 -O3`, Go `1.19.8`**) + **Python 3.11.2**:
+**Result: 11 / 14 #1 Fastest Overall** across 5 compiled systems languages (**Izel `0.112.0 -O3`, C `gcc 12.2 -O3`, C++20 `g++ 12.2 -O3`, Rust `1.100.1 -O3`, Go `1.19.8`**) + **Python 3.11.2**:
 - **14 / 14 clean sweep** over **Python 3.11.2**
 - **12 / 14** over **C++20 (`g++ 12.2 -O3`)** and **12 / 14** over **Go (`1.19.8`)**
 - **11 / 14** over **C (`gcc 12.2 -O3`)** and **11 / 14** over **Rust (`1.100.1 -O3`)**
-- **Binary Footprint & Compile Speed (`fib32` AOT)**: Izel `-O3 --strip` produces a **`14,480 B` (14.1 KiB)** standalone binary in **`73.90 ms`** — matching `gcc -O3 -s` (`14,480 B` in `56.18 ms`) and **23.3× lighter** / **2.11× faster to compile** than `rustc -O -C strip=symbols` (`337,384 B` in `156.10 ms`).
+- **Binary Footprint & Compile Speed (`fib32` AOT)**: Izel `-O3 --strip` produces a **`14,480 B` (14.1 KiB)** standalone binary in **`35.52 ms`** — matching `gcc -O3 -s` (`14,480 B` in `56.18 ms`) and **23.3× lighter** / **2.11× faster to compile** than `rustc -O -C strip=symbols` (`337,384 B` in `156.10 ms`).
 - **Blood Language Challenger (`benchmarks/blood_challenger.py`)**: Auto-detects local `blood` binaries (`anomalyco/blood` & `jkindrix/blood`) across 6 parity kernels (`fib32`, `loop_5m`, `tribonacci_26`, `collatz_100k`, `xorshift_10m`, `fp_sqrt_10m`) and compares against published `anomalyco/blood` v0.0.17 reference metrics (`115 KiB` binary — Izel is **~8.13× lighter** at `14.1 KiB`, `0.98×` vs `clang-23 -O3` on `clbg-kernels`, `77.84 ms` incremental leaf check).
 
-| Domain / Benchmark | Izel (`0.111.0 -O3`) | C (`gcc 12`) | C++20 (`g++ 12`) | Rust (`1.100.1`) | Go (`1.19.8`) | Python 3.11 | Rank |
+| Domain / Benchmark | Izel (`0.112.0 -O3`) | C (`gcc 12`) | C++20 (`g++ 12`) | Rust (`1.100.1`) | Go (`1.19.8`) | Python 3.11 | Rank |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: | --- |
 | **01 · Recursion (fib32)** | **2.88 ms** | 7.60 ms | 7.52 ms | 12.83 ms | 16.73 ms | 452.54 ms | **#1 · 2.61× vs C++** |
 | **02 · Int Loop (5M)** | **4.23 ms** | 10.15 ms | 10.82 ms | 6.22 ms | 10.84 ms | 507.17 ms | **#1 · 1.47× vs Rust** |

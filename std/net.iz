@@ -148,3 +148,8 @@ forge net_is_valid_port(port: int) -> bool {
 forge net_is_ok(code: int) -> bool {
     give code >= 0;
 }
+
+// Returns true iff `handle` is a valid positive network handle (`>= 1`).
+forge net_is_valid_handle(handle: int) -> bool {
+    give handle >= 1;
+}

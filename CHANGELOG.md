@@ -4,6 +4,27 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
+## [0.112.0] - 2026-12-31
+
+### Added
+- **LLVM 17 Codegen & SIMD Breakthroughs**:
+  - Single-pass algebraic interior `v8f64` folding in `simd_f64_conv1d4` (eliminates 4× overlapping unaligned loads and per-element FMAs in the hot loop — `conv1d_2m_simd` jumps to **#1 overall** at `8.83 ms`, beating GCC `11.47 ms` and Rust `11.99 ms`).
+  - Constant-shift fast-path in `BinOp::Shl` / `BinOp::Shr` (emits bare shifts for in-range constants and direct folds for out-of-range constants — `xorshift_10m` takes **#1 overall** at `16.07 ms`).
+  - `alwaysinline`, `nounwind`, `willreturn`, `mustprogress` on `f64_sqrt`/`f64_ceil`/`f64_floor` and `speculatable`/`nounwind`/`willreturn` on LLVM math intrinsics (`fp_sqrt_10m` drops to `15.75 ms`, beating Rust, C++20, and Go).
+  - `noalias` return attributes on `zone_arena_new` / `zone_arena_alloc` and `target_cpu == Some("native")` host CPU/feature resolution.
+- **Standard Library & Runtime Hardening**:
+  - `net_is_valid_handle(handle: int) -> bool` helper in `std/net.iz`.
+  - Per-resource-kind `free_ids` pools in `NetRegistry` and `SyncRegistry` (`sys_runtime.rs`) to prevent cross-type stale-handle aliasing; `MAX_TIMEOUT_MS` clamping in `tcp_write_checked`; early completion check before deadline in `tcp_write_loop`.
+  - Overflow-safe pool growth checks (`klen > kcap - used`) in `std/collections.iz` and pre-multiplication overflow guards in `std/time.iz` (`time_mul_1000_sat`).
+
+### Fixed
+- **Type Checker Soundness (`izel_typeck`)**: Transactional rollback of `effect_var_levels` across `Type::Static`, `Type::Function`, `EffectSet::Row`, and `occurs_check_and_adjust_levels`; `prune` before `PrimType::Void` pointer checks; recursive `substitute_type` arms for `Type::Static`, `Type::BuiltinWitness`, and `Type::Assoc`.
+- **MIR Optimizer (`izel_mir`)**: Non-NaN `OperandKey::FloatBits(u64)` and `ValueKey::Cast` deduplication in `Gvn`; same-block loop-local single-def copy propagation in `Sroa`.
+- **Stage-3 Self-Hosted Compiler (`compiler/izelc.iz`)**: Removed invalid `free_str` on empty/missing `-m` module static string and updated `tools/bootstrap/bootstrap_sources.sha256`.
+- **CLI, Linter, Doc, Formatter & Driver**: Project name sanitization (`\`, `#`, control chars), `~N` major-only SemVer upper bound, comment-safe section parsing in `remove_dependency_from_section`, dry-run guard + `EXE_SUFFIX` in `run_izel_with_args`, and full item recognition in REPL (`izel_pm`); skip self-recursive calls in `OverSpecifiedEffectLint` (`W0011`); backtick-count-matched nested code fences in `izel_doc`; empty-source formatting in `izel_fmt`; safe fingerprint slicing in `izel_driver`.
+- **LSP, VS Code Extension & Playground**: All 9 missing compound/shift/logical operators in `is_operator_token`, `Dual`/`Echo`/`Static` declaration & semantic token kinds, multi-error CST diagnostics (`collect_error_spans`), visibility-prefixed `forge` export counting in hover, and literal/module filtering on member completion (`izel_lsp`); untitled-file LSP activation, `isize` highlighting, and quote/backtick auto-closing pairs (`vscode-izel`); `blood_challenger.py` parity (`xorshift_10m`, `fp_sqrt_10m`, `collatz_100k`) and `run_benchmarks.py` Rust `-C opt-level=3` footprint parity.
+- **CI, Docs & Spec**: Added Dependabot ecosystems for `tree-sitter-izel`, `izel_lexer/fuzz`, and `tools/playground/wasm`; added `--retry 3` and `jq`/`python3` tag parsing in `install.sh`; updated `docs/spec/appendix-b-keywords.md` with all 51 reserved keywords; synced Book & Roadmap with live `v0.112.0` benchmarks (**11/14 #1 overall**, **100/100** sample apps in **2.01s**, literal **100.0000%** F/B/L/R coverage).
+
 ## [0.111.0] - 2026-12-31
 
 ### Compiler, Runtime & Performance

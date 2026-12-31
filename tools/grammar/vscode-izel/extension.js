@@ -140,7 +140,7 @@ function startLanguageClient() {
         debug: { command, args: ['lsp'], transport: TransportKind.stdio },
     };
     const clientOptions = {
-        documentSelector: [{ scheme: 'file', language: 'izel' }],
+        documentSelector: [{ scheme: 'file', language: 'izel' }, { scheme: 'untitled', language: 'izel' }],
     };
 
     const instance = new LanguageClient(

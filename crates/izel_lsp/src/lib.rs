@@ -1791,6 +1791,15 @@ impl Backend {
                 | TokenKind::Star
                 | TokenKind::Slash
                 | TokenKind::Percent
+                | TokenKind::PlusEqual
+                | TokenKind::MinusEqual
+                | TokenKind::StarEqual
+                | TokenKind::SlashEqual
+                | TokenKind::PercentEqual
+                | TokenKind::Shl
+                | TokenKind::Shr
+                | TokenKind::OrOr
+                | TokenKind::AndAnd
                 | TokenKind::Caret
                 | TokenKind::Ampersand
                 | TokenKind::AmpersandTilde
@@ -1832,11 +1841,14 @@ impl Backend {
             Some(TokenKind::Shape)
             | Some(TokenKind::Scroll)
             | Some(TokenKind::Weave)
+            | Some(TokenKind::Dual)
             | Some(TokenKind::Type)
             | Some(TokenKind::Impl)
             | Some(TokenKind::For) => Some(DeclKind::Type),
             Some(TokenKind::Ward) => Some(DeclKind::Module),
-            Some(TokenKind::Let) => Some(DeclKind::Variable),
+            Some(TokenKind::Let) | Some(TokenKind::Echo) | Some(TokenKind::Static) => {
+                Some(DeclKind::Variable)
+            }
             Some(TokenKind::Macro) => Some(DeclKind::Macro),
             Some(TokenKind::Alias) => Some(DeclKind::Alias),
             _ => None,
@@ -2472,6 +2484,7 @@ impl Backend {
                 Some(TokenKind::Shape)
                 | Some(TokenKind::Scroll)
                 | Some(TokenKind::Weave)
+                | Some(TokenKind::Dual)
                 | Some(TokenKind::Type)
                 | Some(TokenKind::Alias)
                 | Some(TokenKind::Impl)
@@ -2583,7 +2596,10 @@ impl Backend {
         let mut filtered: Vec<CompletionItem> = items
             .into_iter()
             .filter(|item| {
-                if trigger_is_member_or_path && item.kind == Some(CompletionItemKind::KEYWORD) {
+                if trigger_is_member_or_path
+                    && (item.kind == Some(CompletionItemKind::KEYWORD)
+                        || matches!(item.label.as_str(), "true" | "false" | "nil" | "std"))
+                {
                     return false;
                 }
                 if prefix.is_empty() {
@@ -3555,18 +3571,16 @@ impl Backend {
         range
     }
 
-    fn find_first_error_span(node: &izel_parser::cst::SyntaxNode) -> Option<izel_span::Span> {
+    fn collect_error_spans(node: &izel_parser::cst::SyntaxNode, out: &mut Vec<izel_span::Span>) {
         if node.kind == izel_parser::cst::NodeKind::Error {
-            return Some(node.span());
+            out.push(node.span());
+            return;
         }
         for child in &node.children {
             if let izel_parser::cst::SyntaxElement::Node(child_node) = child {
-                if let Some(span) = Self::find_first_error_span(child_node) {
-                    return Some(span);
-                }
+                Self::collect_error_spans(child_node, out);
             }
         }
-        None
     }
 
     fn build_diagnostics(source: &str) -> Vec<Diagnostic> {
@@ -3574,7 +3588,9 @@ impl Backend {
 
         let mut parser = izel_parser::Parser::new(Self::lex_tokens(source), source.to_string());
         let cst = parser.parse_source_file();
-        if let Some(err_span) = Self::find_first_error_span(&cst) {
+        let mut err_spans = Vec::new();
+        Self::collect_error_spans(&cst, &mut err_spans);
+        for err_span in err_spans {
             let range =
                 Self::range_from_bytes(source, err_span.lo.0 as usize, err_span.hi.0 as usize);
             diagnostics.push(Diagnostic {
@@ -4107,7 +4123,24 @@ impl LanguageServer for Backend {
                 let fn_count = std::fs::read_to_string(&std_path)
                     .map(|src| {
                         src.lines()
-                            .filter(|l| l.trim_start().starts_with("forge "))
+                            .filter(|l| {
+                                let mut ws = l.split_whitespace();
+                                matches!(
+                                    (ws.next(), ws.next()),
+                                    (Some("forge"), Some(_))
+                                        | (
+                                            Some(
+                                                "open"
+                                                    | "pure"
+                                                    | "flow"
+                                                    | "comptime"
+                                                    | "hidden"
+                                                    | "pkg"
+                                            ),
+                                            Some("forge")
+                                        )
+                                )
+                            })
                             .count()
                     })
                     .unwrap_or(0);

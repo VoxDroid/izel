@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Reproducible live benchmark suite for Izel v0.110.0 (LLVM 17 + WASM) vs Blood, C, C++20, Rust, Go, and Python."""
+"""Reproducible live benchmark suite for Izel v0.112.0 (LLVM 17 + WASM) vs Blood, C, C++20, Rust, Go, and Python."""
 
 import glob
 import json

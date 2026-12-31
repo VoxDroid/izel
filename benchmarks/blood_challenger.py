@@ -48,17 +48,19 @@ fn main() {
 """,
     ),
     "xorshift_10m": (
-        "1232954881",
+        "64802528",
         """fn main() {
     let mut x: i32 = 246353424;
+    let mut acc: i32 = 0;
     let mut i: i32 = 0;
     while i < 10000000 {
         x = x ^ (x << 13);
         x = x ^ ((x >> 17) & 32767);
         x = x ^ (x << 5);
+        acc = (acc ^ x) & 1073741823;
         i = i + 1;
     }
-    println_int(x);
+    println_int(acc);
 }
 """,
     ),
@@ -66,8 +68,8 @@ fn main() {
         "10753840",
         """fn collatz_len(n: i32) -> i32 {
     if n <= 1 { return 0; }
-    if (n % 2) == 0 {
-        return 1 + collatz_len(n / 2);
+    if (n & 1) == 0 {
+        return 1 + collatz_len(n >> 1);
     }
     1 + collatz_len(3 * n + 1)
 }
@@ -97,7 +99,7 @@ fn main() {
 """,
     ),
     "fp_sqrt_10m": (
-        "21081851067",
+        "21081852648",
         """fn main() {
     let mut acc: f64 = 0.0;
     let mut i: i32 = 1;

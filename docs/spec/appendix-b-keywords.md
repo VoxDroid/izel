@@ -1,12 +1,14 @@
 # Appendix B: Keyword Reference (Normative)
 
-v1.0 keyword set is defined by the language overview lexical chapter and lexer token definitions.
+The Izel v1.0 keyword set is defined by the lexer in `crates/izel_lexer/src/lexer.rs` (51 reserved keywords).
 
-## Categories
+## Complete Reserved Keyword List
 
-- Declaration keywords (`forge`, `shape`, `scroll`, `weave`, `ward`, etc.)
-- Control keywords (`given`, `else`, `loop`, `while`, `each`, `branch`, etc.)
-- Effect/memory-safety related keywords (`raw`, `bridge`, `zone`, `flow`, `tide`)
+- **Declarations & Modules**: `forge`, `shape`, `scroll`, `weave`, `ward`, `draw`, `dual`, `echo`, `alias`, `type`, `static`, `let`, `macro`, `impl`, `for`, `of`, `as`, `bind`
+- **Modifiers & Visibility**: `open`, `hidden`, `pkg`, `pure`, `sole`, `comptime`, `extern`, `raw`, `bridge`
+- **Control Flow**: `given`, `else`, `loop`, `while`, `each`, `in`, `branch`, `stop`, `skip`, `give`, `defer`
+- **Effects, Zones & Async**: `zone`, `flow`, `tide`, `effect`, `with`, `handler`, `resume`, `perform`
+- **Literals & Self**: `true`, `false`, `nil`, `self`, `Self`
 
 ## Reservation Rules
 
@@ -15,6 +17,4 @@ Future editions MAY promote reserved words to active keywords but SHOULD provide
 
 Primary sources:
 - [01-lexical.md](01-lexical.md)
-- lexer token definitions in `crates/izel_lexer`
-
-Keywords are reserved unless explicitly documented as contextual.
+- `crates/izel_lexer/src/lexer.rs`
