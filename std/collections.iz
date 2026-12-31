@@ -375,7 +375,14 @@ forge vec_push_grow(v: ptr, val: int) -> ptr {
     let len = read_i32(cur, 0)
     let cap = read_i32(cur, 1)
     given len >= cap {
-        let ~next_cap = cap * 2
+        given cap >= 536870909 {
+            free(cur)
+            give nil
+        }
+        let ~next_cap = 536870909
+        given cap <= 268435454 {
+            next_cap = cap * 2
+        }
         given next_cap < 4 {
             next_cap = 4
         }

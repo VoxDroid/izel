@@ -135,7 +135,12 @@ impl<'a> Formatter<'a> {
             | NodeKind::ShapeDecl
             | NodeKind::ScrollDecl
             | NodeKind::WeaveDecl
-            | NodeKind::ImplBlock => {
+            | NodeKind::ImplBlock
+            | NodeKind::BranchExpr
+            | NodeKind::WardDecl
+            | NodeKind::DualDecl
+            | NodeKind::MacroDecl
+            | NodeKind::StructLiteral => {
                 for child in &node.children {
                     match child {
                         SyntaxElement::Token(t) if t.kind == TokenKind::OpenBrace => {
@@ -177,6 +182,14 @@ impl<'a> Formatter<'a> {
                                                 | NodeKind::LoopExpr
                                                 | NodeKind::BranchExpr
                                                 | NodeKind::ZoneExpr
+                                                | NodeKind::AssignStmt
+                                                | NodeKind::GiveStmt
+                                                | NodeKind::BreakExpr
+                                                | NodeKind::NextExpr
+                                                | NodeKind::SeekExpr
+                                                | NodeKind::StaticDecl
+                                                | NodeKind::EchoDecl
+                                                | NodeKind::BridgeDecl
                                         )
                                 )
                                 && !self.output.ends_with('\n')
@@ -303,6 +316,7 @@ impl<'a> Formatter<'a> {
                 | TokenKind::Catch
                 | TokenKind::Pkg
                 | TokenKind::Sole
+                | TokenKind::Bind
                 | TokenKind::True
                 | TokenKind::False
                 | TokenKind::Nil
@@ -397,6 +411,7 @@ impl<'a> Formatter<'a> {
                     | TokenKind::SelfKw
                     | TokenKind::SelfType
                     | TokenKind::Ampersand
+                    | TokenKind::AmpersandTilde
                     | TokenKind::Star
             ) || is_keyword);
 
@@ -835,5 +850,17 @@ forge second() -> i64 { 2 }
             };
             assert_eq!(f.output, expected);
         }
+    }
+
+    #[test]
+    fn test_v01080_formatter_handles_bind_ampersand_tilde_and_blocks() {
+        let src = "forge f(x: &~i32) -> i32 { let r = &~x give 0 }";
+        let formatted = crate::format_source(src);
+        assert!(formatted.contains("x: &~i32"), "got: {formatted}");
+        assert!(formatted.contains("let r = &~x"), "got: {formatted}");
+        assert!(formatted.contains("give 0"), "got: {formatted}");
+        let bind_src = "forge g() { bind x = 1 }";
+        let bind_fmt = crate::format_source(bind_src);
+        assert!(bind_fmt.contains("bind x"), "got: {bind_fmt}");
     }
 }

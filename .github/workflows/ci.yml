@@ -155,6 +155,7 @@ jobs:
       - name: Setup Rust nightly toolchain
         uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # nightly
         with:
+          toolchain: nightly
           components: llvm-tools-preview
 
       - name: Cache cargo artifacts

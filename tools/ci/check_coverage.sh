@@ -47,8 +47,14 @@ echo "Target minimum line coverage: ${MIN_LINES}%"
 mkdir -p target/coverage
 lcov_file="target/coverage/check_coverage.lcov"
 uncovered_file="target/coverage/check_coverage.uncovered.txt"
+set +e
 output="$(cargo llvm-cov --workspace --all-features --lcov --output-path "$lcov_file" 2>&1)"
+cov_status=$?
+set -e
 echo "$output"
+if [[ "$cov_status" -ne 0 ]]; then
+    exit "$cov_status"
+fi
 
 if [[ ! -f "$lcov_file" ]]; then
     echo "[error] Expected LCOV output file was not generated: $lcov_file"

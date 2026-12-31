@@ -31,7 +31,7 @@ This directory is the canonical landing page for the Izel compiler, toolchain, a
 
 ## 2. `izelc` Compiler CLI
 
-- **Emission stages (`--emit`)**: `tokens`, `cst`, `ast`, `hir`, `mir`, `llvm-ir`, `obj`, `asm`, `bin`
+- **Emission stages (`--emit`)**: `tokens`, `cst`, `ast`, `lint`, `doc`, `doc-html`, `hir`, `query-stats`, `mir`, `llvm-ir`, `obj`, `asm`, `bin`
 - **Execution**: `--run` (MCJIT execution for the host target)
 - **Optimization & Codegen**: `-O <0|1|2|3>`, `--lto`, `--strip`, `--target <triple>`, `--target-cpu <cpu>`, `--debug`
 - **Language & Diagnostics**: `--no-std`, `--check-effects`, `--keep-witnesses`, `--error-format <human|json>`, `-o <path>`

@@ -3533,11 +3533,37 @@ impl Backend {
         range
     }
 
+    fn find_first_error_span(node: &izel_parser::cst::SyntaxNode) -> Option<izel_span::Span> {
+        if node.kind == izel_parser::cst::NodeKind::Error {
+            return Some(node.span());
+        }
+        for child in &node.children {
+            if let izel_parser::cst::SyntaxElement::Node(child_node) = child {
+                if let Some(span) = Self::find_first_error_span(child_node) {
+                    return Some(span);
+                }
+            }
+        }
+        None
+    }
+
     fn build_diagnostics(source: &str) -> Vec<Diagnostic> {
         let mut diagnostics = vec![];
 
         let mut parser = izel_parser::Parser::new(Self::lex_tokens(source), source.to_string());
         let cst = parser.parse_source_file();
+        if let Some(err_span) = Self::find_first_error_span(&cst) {
+            let range =
+                Self::range_from_bytes(source, err_span.lo.0 as usize, err_span.hi.0 as usize);
+            diagnostics.push(Diagnostic {
+                range,
+                severity: Some(DiagnosticSeverity::ERROR),
+                code: Some(NumberOrString::String("E0101".to_string())),
+                source: Some("izel_parser".to_string()),
+                message: "syntax error in source file".to_string(),
+                ..Default::default()
+            });
+        }
 
         let ast_lowerer = izel_ast_lower::Lowerer::new(source);
         let ast = ast_lowerer.lower_module(&cst);
@@ -10468,5 +10494,17 @@ let x: fo";
             items,
         );
         assert_eq!(colon_items.len(), 2);
+    }
+
+    #[test]
+    fn test_v01080_build_diagnostics_surfaces_parser_syntax_errors() {
+        let diags = Backend::build_diagnostics("forge main() { ) }");
+        assert!(
+            diags
+                .iter()
+                .any(|d| d.source.as_deref() == Some("izel_parser")
+                    && d.code == Some(NumberOrString::String("E0101".to_string()))),
+            "expected izel_parser E0101 diagnostic, got: {diags:?}"
+        );
     }
 }

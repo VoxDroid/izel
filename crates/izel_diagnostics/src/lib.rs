@@ -266,11 +266,29 @@ pub const DIAGNOSTIC_CATALOG: &[DiagnosticCode] = &[
         category: DiagnosticCategory::TypeChecker,
         explanation: "A call site or proof obligation failed a statically checked `@requires` contract precondition under `--check-contracts`.",
     },
+    DiagnosticCode {
+        code: "E-ENS-0",
+        title: "Contract postcondition (@ensures) violation",
+        category: DiagnosticCategory::TypeChecker,
+        explanation: "A function return path failed a statically checked `@ensures` contract postcondition under `--check-contracts`.",
+    },
 ];
 
 /// Look up a diagnostic code entry by its stable identifier (e.g. `"E0301"`, `"W0009"`).
 pub fn lookup_code(code: &str) -> Option<&'static DiagnosticCode> {
-    DIAGNOSTIC_CATALOG.iter().find(|entry| entry.code == code)
+    if let Some(entry) = DIAGNOSTIC_CATALOG.iter().find(|entry| entry.code == code) {
+        return Some(entry);
+    }
+    let normalized = if let Some(rest) = code.strip_prefix("E-REQ-") {
+        (!rest.is_empty() && rest.bytes().all(|b| b.is_ascii_digit())).then_some("E-REQ-0")
+    } else if let Some(rest) = code.strip_prefix("E-ENS-") {
+        (!rest.is_empty() && rest.bytes().all(|b| b.is_ascii_digit())).then_some("E-ENS-0")
+    } else {
+        None
+    }?;
+    DIAGNOSTIC_CATALOG
+        .iter()
+        .find(|entry| entry.code == normalized)
 }
 
 /// Infer a stable `E0xxx` diagnostic code from an untagged compiler error message.
@@ -894,5 +912,18 @@ mod v029_coverage_tests {
         assert_ne!(infer_error_code("cannot foundanything"), "E0302");
         assert_eq!(infer_error_code("symbol not found"), "E0302");
         assert_eq!(infer_error_code("using(x) syntax"), "E0307");
+    }
+
+    #[test]
+    fn test_v01080_lookup_code_dynamic_contract_codes() {
+        assert_eq!(lookup_code("E-REQ-0").unwrap().code, "E-REQ-0");
+        assert_eq!(lookup_code("E-REQ-3").unwrap().code, "E-REQ-0");
+        assert_eq!(lookup_code("E-ENS-0").unwrap().code, "E-ENS-0");
+        assert_eq!(lookup_code("E-ENS-2").unwrap().code, "E-ENS-0");
+        assert!(lookup_code("E-REQ-").is_none());
+        assert!(lookup_code("E-REQ-abc").is_none());
+        assert!(lookup_code("E-ENS-").is_none());
+        assert!(lookup_code("E-ENS-xyz").is_none());
+        assert!(lookup_code("E9999").is_none());
     }
 }

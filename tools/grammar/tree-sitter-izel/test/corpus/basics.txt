@@ -97,3 +97,45 @@ weave Show {
       (identifier)
       (param (identifier) (type_expr))
       (type_expr))))
+
+================================================================================
+Pure, comptime, scoped pkg, and literals
+================================================================================
+
+pkg(core::math) pure forge id(x: i32) -> i32 {
+    let ch = 'a'
+    let b = b'x'
+    let s = `val={x}`
+    give x
+}
+
+---
+
+(source_file
+  (forge_decl
+    (visibility
+      (path
+        (identifier)
+        (identifier)))
+    (identifier)
+    (param
+      (identifier)
+      (type_expr
+        (path
+          (identifier))))
+    (type_expr
+      (path
+        (identifier)))
+    (block
+      (let_stmt
+        (identifier)
+        (char))
+      (let_stmt
+        (identifier)
+        (byte))
+      (let_stmt
+        (identifier)
+        (interpolated_string))
+      (give_stmt
+        (path
+          (identifier))))))

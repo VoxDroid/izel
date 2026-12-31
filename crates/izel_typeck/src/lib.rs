@@ -4579,17 +4579,50 @@ impl TypeChecker {
         mapping: &std::collections::HashMap<String, ast::Expr>,
     ) -> ast::Expr {
         match expr {
-            ast::Expr::Ident(name, _) => {
-                if let Some(sub) = mapping.get(name) {
-                    sub.clone()
-                } else {
-                    expr.clone()
-                }
+            ast::Expr::Ident(name, _) => mapping.get(name).cloned().unwrap_or_else(|| expr.clone()),
+            ast::Expr::Path(segs, args) if segs.len() == 1 && args.is_empty() => mapping
+                .get(&segs[0])
+                .cloned()
+                .unwrap_or_else(|| expr.clone()),
+            ast::Expr::Unary(op, inner) => {
+                ast::Expr::Unary(op.clone(), Box::new(self.substitute_expr(inner, mapping)))
             }
             ast::Expr::Binary(op, lhs, rhs) => ast::Expr::Binary(
                 op.clone(),
                 Box::new(self.substitute_expr(lhs, mapping)),
                 Box::new(self.substitute_expr(rhs, mapping)),
+            ),
+            ast::Expr::Cast(inner, ty) => {
+                ast::Expr::Cast(Box::new(self.substitute_expr(inner, mapping)), ty.clone())
+            }
+            ast::Expr::Call(callee, args) => ast::Expr::Call(
+                Box::new(self.substitute_expr(callee, mapping)),
+                args.iter()
+                    .map(|a| ast::Arg {
+                        label: a.label.clone(),
+                        value: self.substitute_expr(&a.value, mapping),
+                        span: a.span,
+                    })
+                    .collect(),
+            ),
+            ast::Expr::Member(object, member, span) => ast::Expr::Member(
+                Box::new(self.substitute_expr(object, mapping)),
+                member.clone(),
+                *span,
+            ),
+            ast::Expr::Index(object, index) => ast::Expr::Index(
+                Box::new(self.substitute_expr(object, mapping)),
+                Box::new(self.substitute_expr(index, mapping)),
+            ),
+            ast::Expr::Array(elems) => ast::Expr::Array(
+                elems
+                    .iter()
+                    .map(|e| self.substitute_expr(e, mapping))
+                    .collect(),
+            ),
+            ast::Expr::ArrayRepeat(val, count) => ast::Expr::ArrayRepeat(
+                Box::new(self.substitute_expr(val, mapping)),
+                Box::new(self.substitute_expr(count, mapping)),
             ),
             _ => expr.clone(),
         }
@@ -12887,5 +12920,117 @@ forge main(big: i64) -> i32 {
         assert!(tc_ok.unify(&tv_copy, &Type::Prim(PrimType::I32)));
         tc_ok.flush_deferred_copy_checks();
         assert!(tc_ok.diagnostics.is_empty(), "{:?}", tc_ok.diagnostics);
+    }
+
+    #[test]
+    fn test_v01080_substitute_expr_recursive_variants() {
+        let tc = TypeChecker::with_builtins();
+        let sp = izel_span::Span::dummy();
+        let mut mapping = std::collections::HashMap::new();
+        mapping.insert("x".to_string(), ast::Expr::Literal(ast::Literal::Int(42)));
+
+        let path_hit = ast::Expr::Path(vec!["x".into()], vec![]);
+        assert_eq!(
+            tc.substitute_expr(&path_hit, &mapping),
+            ast::Expr::Literal(ast::Literal::Int(42))
+        );
+        let path_miss = ast::Expr::Path(vec!["y".into()], vec![]);
+        assert_eq!(tc.substitute_expr(&path_miss, &mapping), path_miss);
+        let path_multi = ast::Expr::Path(vec!["a".into(), "x".into()], vec![]);
+        assert_eq!(tc.substitute_expr(&path_multi, &mapping), path_multi);
+        let path_generic = ast::Expr::Path(
+            vec!["x".into()],
+            vec![ast::GenericArg::Type(ast::Type::Path(
+                vec!["i32".into()],
+                vec![],
+            ))],
+        );
+        assert_eq!(tc.substitute_expr(&path_generic, &mapping), path_generic);
+
+        let unary = ast::Expr::Unary(
+            ast::UnaryOp::Neg,
+            Box::new(ast::Expr::Ident("x".into(), sp)),
+        );
+        assert_eq!(
+            tc.substitute_expr(&unary, &mapping),
+            ast::Expr::Unary(
+                ast::UnaryOp::Neg,
+                Box::new(ast::Expr::Literal(ast::Literal::Int(42)))
+            )
+        );
+
+        let cast = ast::Expr::Cast(
+            Box::new(ast::Expr::Ident("x".into(), sp)),
+            ast::Type::Path(vec!["i64".into()], vec![]),
+        );
+        assert_eq!(
+            tc.substitute_expr(&cast, &mapping),
+            ast::Expr::Cast(
+                Box::new(ast::Expr::Literal(ast::Literal::Int(42))),
+                ast::Type::Path(vec!["i64".into()], vec![]),
+            )
+        );
+
+        let call = ast::Expr::Call(
+            Box::new(ast::Expr::Ident("f".into(), sp)),
+            vec![ast::Arg {
+                label: Some("k".into()),
+                value: ast::Expr::Ident("x".into(), sp),
+                span: sp,
+            }],
+        );
+        let call_sub = tc.substitute_expr(&call, &mapping);
+        assert_eq!(
+            call_sub,
+            ast::Expr::Call(
+                Box::new(ast::Expr::Ident("f".into(), sp)),
+                vec![ast::Arg {
+                    label: Some("k".into()),
+                    value: ast::Expr::Literal(ast::Literal::Int(42)),
+                    span: sp,
+                }],
+            )
+        );
+
+        let member =
+            ast::Expr::Member(Box::new(ast::Expr::Ident("x".into(), sp)), "len".into(), sp);
+        assert_eq!(
+            tc.substitute_expr(&member, &mapping),
+            ast::Expr::Member(
+                Box::new(ast::Expr::Literal(ast::Literal::Int(42))),
+                "len".into(),
+                sp
+            )
+        );
+
+        let index = ast::Expr::Index(
+            Box::new(ast::Expr::Ident("arr".into(), sp)),
+            Box::new(ast::Expr::Ident("x".into(), sp)),
+        );
+        assert_eq!(
+            tc.substitute_expr(&index, &mapping),
+            ast::Expr::Index(
+                Box::new(ast::Expr::Ident("arr".into(), sp)),
+                Box::new(ast::Expr::Literal(ast::Literal::Int(42))),
+            )
+        );
+
+        let arr = ast::Expr::Array(vec![ast::Expr::Ident("x".into(), sp)]);
+        assert_eq!(
+            tc.substitute_expr(&arr, &mapping),
+            ast::Expr::Array(vec![ast::Expr::Literal(ast::Literal::Int(42))])
+        );
+
+        let rep = ast::Expr::ArrayRepeat(
+            Box::new(ast::Expr::Ident("x".into(), sp)),
+            Box::new(ast::Expr::Literal(ast::Literal::Int(3))),
+        );
+        assert_eq!(
+            tc.substitute_expr(&rep, &mapping),
+            ast::Expr::ArrayRepeat(
+                Box::new(ast::Expr::Literal(ast::Literal::Int(42))),
+                Box::new(ast::Expr::Literal(ast::Literal::Int(3))),
+            )
+        );
     }
 }

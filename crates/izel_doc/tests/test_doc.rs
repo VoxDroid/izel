@@ -976,3 +976,98 @@ fn test_v01070_rlib_doc_const_expr_call_member_index_struct() {
     assert!(docs.contains("Unit {}"), "got: {docs}");
     assert!(docs.contains("Pt { x: 7 }"), "got: {docs}");
 }
+
+#[test]
+fn test_v01080_doc_item_metadata_and_const_exprs() {
+    let sp = Span::new(
+        izel_span::BytePos(0),
+        izel_span::BytePos(0),
+        izel_span::SourceId(0),
+    );
+    let module = ast::Module {
+        items: vec![
+            ast::Item::Forge(ast::Forge {
+                name: "stream".into(),
+                name_span: sp,
+                visibility: ast::Visibility::Open,
+                is_flow: true,
+                generic_params: vec![],
+                params: vec![ast::Param {
+                    name: "xs".into(),
+                    ty: ast::Type::Path(vec!["i32".into()], vec![]),
+                    default_value: Some(ast::Expr::Literal(ast::Literal::Int(1))),
+                    is_variadic: true,
+                    span: sp,
+                }],
+                ret_type: ast::Type::Path(vec!["i32".into()], vec![]),
+                effects: vec![],
+                attributes: vec![],
+                requires: vec![
+                    ast::Expr::WitnessNew(Box::new(ast::GenericArg::Type(ast::Type::Path(
+                        vec!["Ok".into()],
+                        vec![],
+                    )))),
+                    ast::Expr::Raw(Box::new(ast::Expr::Ident("p".into(), sp))),
+                    ast::Expr::Tide(Box::new(ast::Expr::Ident("f".into(), sp))),
+                    ast::Expr::Cascade {
+                        expr: Box::new(ast::Expr::Ident("r".into(), sp)),
+                        context: None,
+                    },
+                    ast::Expr::Cascade {
+                        expr: Box::new(ast::Expr::Ident("r".into(), sp)),
+                        context: Some(Box::new(ast::Expr::Literal(ast::Literal::Int(1)))),
+                    },
+                    ast::Expr::Given {
+                        cond: Box::new(ast::Expr::Ident("c".into(), sp)),
+                        then_block: ast::Block {
+                            stmts: vec![],
+                            expr: None,
+                            span: sp,
+                        },
+                        else_expr: None,
+                    },
+                    ast::Expr::Given {
+                        cond: Box::new(ast::Expr::Ident("c".into(), sp)),
+                        then_block: ast::Block {
+                            stmts: vec![],
+                            expr: None,
+                            span: sp,
+                        },
+                        else_expr: Some(Box::new(ast::Expr::Literal(ast::Literal::Int(2)))),
+                    },
+                ],
+                ensures: vec![],
+                body: None,
+                span: sp,
+            }),
+            ast::Item::Shape(ast::Shape {
+                name: "Pos".into(),
+                visibility: ast::Visibility::Open,
+                generic_params: vec![],
+                fields: vec![],
+                attributes: vec![],
+                invariants: vec![ast::Expr::Ident("x".into(), sp)],
+                span: sp,
+            }),
+            ast::Item::Weave(ast::Weave {
+                name: "Ord".into(),
+                visibility: ast::Visibility::Open,
+                parents: vec![ast::Type::Path(vec!["Eq".into()], vec![])],
+                associated_types: vec!["Item".into()],
+                methods: vec![],
+                attributes: vec![],
+                span: sp,
+            }),
+        ],
+    };
+    let mut gen = DocGenerator::new();
+    let html = gen.generate_html("It's Docs", &module);
+    assert!(html.contains("It&#39;s Docs"), "got: {html}");
+    assert!(
+        html.contains("flow forge stream(xs: i32... = 1)"),
+        "got: {html}"
+    );
+    assert!(html.contains("invariant: <code>x</code>"), "got: {html}");
+    assert!(html.contains("Weave: Ord : Eq"), "got: {html}");
+    assert!(html.contains("type <code>Item</code>"), "got: {html}");
+}

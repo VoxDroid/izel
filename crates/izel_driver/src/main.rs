@@ -319,6 +319,9 @@ fn main() -> Result<()> {
     if session.options.test_filter.is_some() && !session.options.test {
         anyhow::bail!("--test-filter requires --test");
     }
+    if session.options.run && session.options.test {
+        anyhow::bail!("--run cannot be combined with --test");
+    }
     if session.options.bench && session.options.test {
         anyhow::bail!("--bench cannot be combined with --test");
     }
@@ -1381,7 +1384,9 @@ fn anchor_diagnostic_to_file(
         ));
     } else {
         for label in &mut diag.labels {
-            label.file_id = file_id;
+            if label.file_id == izel_span::SourceId(0) {
+                label.file_id = file_id;
+            }
         }
     }
     diag
@@ -2064,5 +2069,30 @@ mod v0870_temp_obj_tests {
         assert!(json.contains("\"file\":\"src/main.iz\""), "got: {json}");
         let text = super::format_lint_diagnostic_with_file(&diag, false, Some("src/main.iz"));
         assert_eq!(text, "error[E0001]: type mismatch");
+    }
+
+    #[test]
+    fn test_v01080_anchor_diagnostic_preserves_nonzero_source_id() {
+        let diag = izel_diagnostics::Diagnostic::error()
+            .with_message("cross-module error")
+            .with_label(izel_diagnostics::primary_label(
+                izel_span::Span::new(
+                    izel_span::BytePos(0),
+                    izel_span::BytePos(1),
+                    izel_span::SourceId(0),
+                ),
+                "primary",
+            ))
+            .with_label(izel_diagnostics::secondary_label(
+                izel_span::Span::new(
+                    izel_span::BytePos(2),
+                    izel_span::BytePos(3),
+                    izel_span::SourceId(5),
+                ),
+                "other module",
+            ));
+        let anchored = super::anchor_diagnostic_to_file(diag, izel_span::SourceId(2));
+        assert_eq!(anchored.labels[0].file_id, izel_span::SourceId(2));
+        assert_eq!(anchored.labels[1].file_id, izel_span::SourceId(5));
     }
 }

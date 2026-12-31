@@ -189,9 +189,22 @@ impl BorrowChecker {
         match ins {
             Instruction::Assign(
                 dst,
-                Rvalue::Use(Operand::Copy(src) | Operand::Move(src)) | Rvalue::Ref(src, _),
+                Rvalue::Use(Operand::Copy(src) | Operand::Move(src))
+                | Rvalue::Unary(_, Operand::Copy(src) | Operand::Move(src))
+                | Rvalue::Cast(Operand::Copy(src) | Operand::Move(src), _)
+                | Rvalue::Ref(src, _),
             ) => {
                 if live_aliases.contains(src) {
+                    live_aliases.insert(*dst);
+                } else {
+                    live_aliases.remove(dst);
+                }
+            }
+            Instruction::Assign(dst, Rvalue::Array(ops)) => {
+                if ops
+                    .iter()
+                    .any(|op| Self::operand_uses_any(op, live_aliases))
+                {
                     live_aliases.insert(*dst);
                 } else {
                     live_aliases.remove(dst);
@@ -256,9 +269,17 @@ impl BorrowChecker {
                         dst,
                         Rvalue::Use(Operand::Copy(src) | Operand::Move(src))
                         | Rvalue::Unary(_, Operand::Copy(src) | Operand::Move(src))
+                        | Rvalue::Cast(Operand::Copy(src) | Operand::Move(src), _)
                         | Rvalue::Ref(src, _),
                     ) => {
                         copy_edges.entry(*src).or_default().push(*dst);
+                    }
+                    Instruction::Assign(dst, Rvalue::Array(ops)) => {
+                        for op in ops {
+                            if let Operand::Copy(src) | Operand::Move(src) = op {
+                                copy_edges.entry(*src).or_default().push(*dst);
+                            }
+                        }
                     }
                     Instruction::Assign(dst, Rvalue::Binary(op, lhs, rhs))
                         if !matches!(
@@ -708,11 +729,28 @@ impl BorrowChecker {
                 }
                 ref_sources.insert(place, srcs);
             }
-            Rvalue::Use(Operand::Move(src) | Operand::Copy(src)) => {
+            Rvalue::Use(Operand::Move(src) | Operand::Copy(src))
+            | Rvalue::Unary(_, Operand::Move(src) | Operand::Copy(src))
+            | Rvalue::Cast(Operand::Move(src) | Operand::Copy(src), _) => {
                 if let Some(targets) = ref_sources.get(src).cloned() {
                     ref_sources.insert(place, targets);
                 } else {
                     ref_sources.remove(&place);
+                }
+            }
+            Rvalue::Array(ops) => {
+                let mut merged = FxHashSet::default();
+                for op in ops {
+                    if let Operand::Move(src) | Operand::Copy(src) = op {
+                        if let Some(targets) = ref_sources.get(src) {
+                            merged.extend(targets.iter().copied());
+                        }
+                    }
+                }
+                if merged.is_empty() {
+                    ref_sources.remove(&place);
+                } else {
+                    ref_sources.insert(place, merged);
                 }
             }
             Rvalue::Binary(op, lhs, rhs) => {
@@ -953,6 +991,7 @@ impl BorrowChecker {
                         }
                         if let Some(alloc_locals) = zone_allocations.remove(&(name.clone(), depth))
                         {
+                            let reachable_from_exit = Self::blocks_reachable_from(mir, node);
                             for local in &alloc_locals {
                                 if let Some(borrows) = active_borrows.get(local) {
                                     for b in borrows {
@@ -979,8 +1018,6 @@ impl BorrowChecker {
                                         // So `b.region` contains ONLY `B2`.
                                         // Therefore, if `b.region` contains ANY block >= `node`, it escapes!
 
-                                        let reachable_from_exit =
-                                            Self::blocks_reachable_from(mir, node);
                                         let ref_locals: FxHashSet<Local> = ref_sources
                                             .iter()
                                             .filter_map(|(&r, srcs)| {
@@ -998,7 +1035,8 @@ impl BorrowChecker {
                                             ));
                                         let escapes = b.region.iter().any(|rb| {
                                             if *rb == node {
-                                                b.origin_block != node || used_after_exit_in_block
+                                                Self::is_borrow_live_at(b, node, inst_idx + 1)
+                                                    || used_after_exit_in_block
                                             } else {
                                                 reachable_from_exit.contains(rb)
                                             }
@@ -3908,7 +3946,7 @@ mod tests {
 
         let checker = BorrowChecker::new();
         assert!(!checker.is_type_copyable(&Type::Prim(PrimType::ZoneAllocator)));
-        assert!(checker.is_type_copyable(&Type::Prim(PrimType::I64)));
+        assert!(checker.is_type_copyable(&Type::Prim(izel_typeck::type_system::PrimType::I64)));
 
         let mut mir = MirBody::new();
         let l0 = Local(0);
@@ -3917,19 +3955,27 @@ mod tests {
         let l3 = Local(3);
         mir.locals.push(LocalData {
             name: "x".into(),
-            ty: Type::Prim(PrimType::I64),
+            ty: Type::Prim(izel_typeck::type_system::PrimType::I64),
         });
         mir.locals.push(LocalData {
             name: "r".into(),
-            ty: Type::Pointer(Box::new(Type::Prim(PrimType::I64)), false, Lifetime::Static),
+            ty: Type::Pointer(
+                Box::new(Type::Prim(izel_typeck::type_system::PrimType::I64)),
+                false,
+                Lifetime::Static,
+            ),
         });
         mir.locals.push(LocalData {
             name: "out".into(),
-            ty: Type::Pointer(Box::new(Type::Prim(PrimType::I64)), false, Lifetime::Static),
+            ty: Type::Pointer(
+                Box::new(Type::Prim(izel_typeck::type_system::PrimType::I64)),
+                false,
+                Lifetime::Static,
+            ),
         });
         mir.locals.push(LocalData {
             name: "z".into(),
-            ty: Type::Prim(PrimType::I64),
+            ty: Type::Prim(izel_typeck::type_system::PrimType::I64),
         });
         mir.locals.push(LocalData {
             name: "za".into(),
@@ -3989,23 +4035,29 @@ mod tests {
         });
         mir.locals.push(LocalData {
             name: "x".to_string(),
-            ty: Type::Prim(PrimType::I64),
+            ty: Type::Prim(izel_typeck::type_system::PrimType::I64),
         });
         mir.locals.push(LocalData {
             name: "rx".to_string(),
-            ty: Type::Pointer(Box::new(Type::Prim(PrimType::I64)), false, Lifetime::Static),
+            ty: Type::Pointer(
+                Box::new(Type::Prim(izel_typeck::type_system::PrimType::I64)),
+                false,
+                Lifetime::Static,
+            ),
         });
         mir.locals.push(LocalData {
             name: "opt_ref".to_string(),
             ty: Type::Optional(Box::new(Type::Pointer(
-                Box::new(Type::Prim(PrimType::I64)),
+                Box::new(Type::Prim(izel_typeck::type_system::PrimType::I64)),
                 false,
                 Lifetime::Static,
             ))),
         });
         mir.locals.push(LocalData {
             name: "z_slice".to_string(),
-            ty: Type::Slice(Box::new(Type::Prim(PrimType::I64))),
+            ty: Type::Slice(Box::new(Type::Prim(
+                izel_typeck::type_system::PrimType::I64,
+            ))),
         });
         mir.blocks[mir.entry].instructions = vec![
             Instruction::ZoneEnter("z".to_string()),
@@ -4030,7 +4082,7 @@ mod tests {
         let mut mir1b = mir.clone();
         mir1b.locals.push(LocalData {
             name: "alias_non_ref_ty".to_string(),
-            ty: Type::Prim(PrimType::I64),
+            ty: Type::Prim(izel_typeck::type_system::PrimType::I64),
         });
         mir1b.blocks[mir1b.entry]
             .instructions
@@ -4084,11 +4136,11 @@ mod tests {
         use izel_typeck::type_system::{BuiltinWitness, PrimType};
 
         assert!(BorrowChecker::may_hold_ref(&Type::Witness(Box::new(
-            Type::Prim(PrimType::I64)
+            Type::Prim(izel_typeck::type_system::PrimType::I64)
         ))));
         assert!(BorrowChecker::may_hold_ref(&Type::BuiltinWitness(
             BuiltinWitness::NonZero,
-            Box::new(Type::Prim(PrimType::I64)),
+            Box::new(Type::Prim(izel_typeck::type_system::PrimType::I64)),
         )));
         assert!(BorrowChecker::may_hold_ref(&Type::Assoc(
             Box::new(Type::Param("T".to_string())),
@@ -4258,5 +4310,159 @@ mod tests {
         );
         assert!(BorrowChecker::instruction_uses_any(&inst_hit, &aliases));
         assert!(!BorrowChecker::instruction_uses_any(&inst_miss, &aliases));
+    }
+
+    #[test]
+    fn test_v01080_alias_and_ref_source_tracking_for_array_cast_unary() {
+        let mut aliases = FxHashSet::default();
+        aliases.insert(Local(1));
+
+        // Unary & Cast propagate alias when source is aliased, remove when not
+        BorrowChecker::update_origin_aliases(
+            &Instruction::Assign(
+                Local(2),
+                Rvalue::Unary(izel_mir::UnOp::Neg, Operand::Copy(Local(1))),
+            ),
+            &mut aliases,
+        );
+        assert!(aliases.contains(&Local(2)));
+        BorrowChecker::update_origin_aliases(
+            &Instruction::Assign(
+                Local(2),
+                Rvalue::Cast(
+                    Operand::Copy(Local(9)),
+                    Type::Prim(izel_typeck::type_system::PrimType::I64),
+                ),
+            ),
+            &mut aliases,
+        );
+        assert!(!aliases.contains(&Local(2)));
+
+        // Array propagates alias when any element is aliased, removes when none
+        BorrowChecker::update_origin_aliases(
+            &Instruction::Assign(
+                Local(3),
+                Rvalue::Array(vec![
+                    Operand::Constant(Constant::Int(0)),
+                    Operand::Move(Local(1)),
+                ]),
+            ),
+            &mut aliases,
+        );
+        assert!(aliases.contains(&Local(3)));
+        BorrowChecker::update_origin_aliases(
+            &Instruction::Assign(
+                Local(3),
+                Rvalue::Array(vec![Operand::Constant(Constant::Int(0))]),
+            ),
+            &mut aliases,
+        );
+        assert!(!aliases.contains(&Local(3)));
+
+        // update_ref_sources for Unary, Cast, Array (hit and miss)
+        let mut ref_sources: FxHashMap<Local, FxHashSet<Local>> = FxHashMap::default();
+        let mut s = FxHashSet::default();
+        s.insert(Local(0));
+        ref_sources.insert(Local(1), s);
+
+        BorrowChecker::update_ref_sources(
+            &mut ref_sources,
+            Local(4),
+            &Rvalue::Cast(
+                Operand::Copy(Local(1)),
+                Type::Prim(izel_typeck::type_system::PrimType::I64),
+            ),
+        );
+        assert!(ref_sources.get(&Local(4)).unwrap().contains(&Local(0)));
+        BorrowChecker::update_ref_sources(
+            &mut ref_sources,
+            Local(4),
+            &Rvalue::Unary(izel_mir::UnOp::Neg, Operand::Copy(Local(9))),
+        );
+        assert!(!ref_sources.contains_key(&Local(4)));
+
+        BorrowChecker::update_ref_sources(
+            &mut ref_sources,
+            Local(5),
+            &Rvalue::Array(vec![
+                Operand::Constant(Constant::Int(1)),
+                Operand::Copy(Local(9)),
+                Operand::Move(Local(1)),
+            ]),
+        );
+        assert!(ref_sources.get(&Local(5)).unwrap().contains(&Local(0)));
+        BorrowChecker::update_ref_sources(
+            &mut ref_sources,
+            Local(5),
+            &Rvalue::Array(vec![Operand::Constant(Constant::Int(1))]),
+        );
+        assert!(!ref_sources.contains_key(&Local(5)));
+
+        // End-to-end MIR borrow check: storing &x in array or casting &x keeps borrow live
+        let mut mir = MirBody::new();
+        let i64_ty = Type::Prim(izel_typeck::type_system::PrimType::I64);
+        let x = Local(0);
+        mir.locals.push(LocalData {
+            name: "x".into(),
+            ty: i64_ty.clone(),
+        });
+        let r = Local(1);
+        mir.locals.push(LocalData {
+            name: "r".into(),
+            ty: Type::Pointer(
+                Box::new(i64_ty.clone()),
+                false,
+                izel_typeck::type_system::Lifetime::Static,
+            ),
+        });
+        let arr = Local(2);
+        mir.locals.push(LocalData {
+            name: "arr".into(),
+            ty: i64_ty.clone(),
+        });
+        let cast_p = Local(3);
+        mir.locals.push(LocalData {
+            name: "cast_p".into(),
+            ty: i64_ty.clone(),
+        });
+        let sink = Local(4);
+        mir.locals.push(LocalData {
+            name: "sink".into(),
+            ty: i64_ty,
+        });
+        let b0 = mir.entry;
+        mir.blocks[b0].instructions.push(Instruction::Assign(
+            x,
+            Rvalue::Use(Operand::Constant(Constant::Int(1))),
+        ));
+        mir.blocks[b0]
+            .instructions
+            .push(Instruction::Assign(r, Rvalue::Ref(x, false)));
+        mir.blocks[b0].instructions.push(Instruction::Assign(
+            arr,
+            Rvalue::Array(vec![Operand::Constant(Constant::Int(0)), Operand::Copy(r)]),
+        ));
+        mir.blocks[b0].instructions.push(Instruction::Assign(
+            cast_p,
+            Rvalue::Cast(
+                Operand::Copy(arr),
+                Type::Prim(izel_typeck::type_system::PrimType::I64),
+            ),
+        ));
+        mir.blocks[b0].instructions.push(Instruction::Assign(
+            x,
+            Rvalue::Use(Operand::Constant(Constant::Int(2))),
+        ));
+        mir.blocks[b0].instructions.push(Instruction::Assign(
+            sink,
+            Rvalue::Use(Operand::Copy(cast_p)),
+        ));
+        mir.blocks[b0].terminator = Some(Terminator::Return(None));
+
+        let mut bc = BorrowChecker::new();
+        assert!(
+            bc.check(&mir).is_err(),
+            "writing x while aliased via Array+Cast must fail"
+        );
     }
 }
