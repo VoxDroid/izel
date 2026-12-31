@@ -1568,7 +1568,13 @@ impl MirLowerer {
                     | PrimType::U128,
                 ) => {
                     let (bits, is_unsigned) = Self::int_width_and_signedness(ty);
-                    let v = Self::eval_hir_const_int(inner)?;
+                    let v = match inner.as_ref() {
+                        HirExpr::Literal(izel_parser::ast::Literal::Bool(b)) => i128::from(*b),
+                        HirExpr::Literal(izel_parser::ast::Literal::Float(f)) if f.is_finite() => {
+                            *f as i128
+                        }
+                        _ => Self::eval_hir_const_int(inner)?,
+                    };
                     Some(Self::normalize_const_int(v, bits, is_unsigned))
                 }
                 _ => None,
@@ -4356,6 +4362,34 @@ mod tests {
         assert_eq!(
             MirLowerer::eval_hir_const_int(&HirExpr::Cast(
                 Box::new(HirExpr::Literal(izel_parser::ast::Literal::Bool(true))),
+                Type::Prim(PrimType::I32),
+            )),
+            Some(1)
+        );
+        assert_eq!(
+            MirLowerer::eval_hir_const_int(&HirExpr::Cast(
+                Box::new(HirExpr::Literal(izel_parser::ast::Literal::Bool(false))),
+                Type::Prim(PrimType::I32),
+            )),
+            Some(0)
+        );
+        assert_eq!(
+            MirLowerer::eval_hir_const_int(&HirExpr::Cast(
+                Box::new(HirExpr::Literal(izel_parser::ast::Literal::Float(3.9))),
+                Type::Prim(PrimType::I32),
+            )),
+            Some(3)
+        );
+        assert_eq!(
+            MirLowerer::eval_hir_const_int(&HirExpr::Cast(
+                Box::new(HirExpr::Literal(izel_parser::ast::Literal::Float(f64::NAN))),
+                Type::Prim(PrimType::I32),
+            )),
+            None
+        );
+        assert_eq!(
+            MirLowerer::eval_hir_const_int(&HirExpr::Cast(
+                Box::new(HirExpr::Literal(izel_parser::ast::Literal::Str("x".into()))),
                 Type::Prim(PrimType::I32),
             )),
             None

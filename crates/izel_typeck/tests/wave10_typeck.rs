@@ -64,8 +64,8 @@ fn v0960_array_heterogeneous_repeat_and_invariant_fn_effects() {
 
     let diags_het = check_src("forge main() -> i32 { let a = [1, \"two\"]; give 0; }");
     assert!(
-        diags_het.iter().any(|d| d.code.as_deref() == Some("E0001")),
-        "expected E0001 on heterogeneous array literal, got: {:?}",
+        diags_het.iter().any(|d| d.code.as_deref() == Some("E0301")),
+        "expected E0301 on heterogeneous array literal, got: {:?}",
         diags_het
     );
 
@@ -73,10 +73,37 @@ fn v0960_array_heterogeneous_repeat_and_invariant_fn_effects() {
     assert!(
         diags_rep_err
             .iter()
-            .any(|d| d.code.as_deref() == Some("E0001")),
-        "expected E0001 on non-integer array repeat count, got: {:?}",
+            .any(|d| d.code.as_deref() == Some("E0301")),
+        "expected E0301 on non-integer array repeat count, got: {:?}",
         diags_rep_err
     );
+
+    let diags_given = check_src("forge main() -> i32 { given 1 { give 1; } give 0; }");
+    assert!(
+        diags_given
+            .iter()
+            .any(|d| d.code.as_deref() == Some("E0301")),
+        "expected E0301 on non-bool given condition, got: {:?}",
+        diags_given
+    );
+
+    let diags_while = check_src("forge main() -> i32 { while 1 { break; } give 0; }");
+    assert!(
+        diags_while
+            .iter()
+            .any(|d| d.code.as_deref() == Some("E0301")),
+        "expected E0301 on non-bool while condition, got: {:?}",
+        diags_while
+    );
+
+    let diags_ret = check_src("forge main() -> i32 { give \"oops\"; }");
+    assert!(
+        diags_ret.iter().any(|d| d.code.as_deref() == Some("E0305")),
+        "expected E0305 on return type mismatch, got: {:?}",
+        diags_ret
+    );
+    assert!(izel_diagnostics::lookup_code("E0301").is_some());
+    assert!(izel_diagnostics::lookup_code("E0305").is_some());
 
     let diags_rep_ok = check_src("forge main() -> i32 { let a = [42; 3]; give 0; }");
     assert!(

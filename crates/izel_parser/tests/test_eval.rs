@@ -844,3 +844,33 @@ fn test_v01060_rlib_eval_cast() {
         ConstValue::Unknown
     );
 }
+
+#[test]
+fn test_v01070_rlib_eval_single_segment_path() {
+    use izel_parser::ast::{Expr, GenericArg, Type};
+    use izel_parser::eval::{eval_expr, ConstValue};
+    let mut ctx = std::collections::HashMap::new();
+    ctx.insert("LIMIT".to_string(), ConstValue::Int(64));
+    assert_eq!(
+        eval_expr(&Expr::Path(vec!["LIMIT".into()], vec![]), &ctx),
+        ConstValue::Int(64)
+    );
+    assert_eq!(
+        eval_expr(&Expr::Path(vec!["MISSING".into()], vec![]), &ctx),
+        ConstValue::Unknown
+    );
+    assert_eq!(
+        eval_expr(&Expr::Path(vec!["a".into(), "LIMIT".into()], vec![]), &ctx),
+        ConstValue::Unknown
+    );
+    assert_eq!(
+        eval_expr(
+            &Expr::Path(
+                vec!["LIMIT".into()],
+                vec![GenericArg::Type(Type::Prim("int".into()))]
+            ),
+            &ctx
+        ),
+        ConstValue::Unknown
+    );
+}

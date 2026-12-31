@@ -63,6 +63,39 @@ fn format_const_expr_prec(expr: &ast::Expr, parent_prec: u8, is_rhs: bool) -> St
         ast::Expr::ArrayRepeat(val, count) => {
             format!("[{}; {}]", format_const_expr(val), format_const_expr(count))
         }
+        ast::Expr::Call(callee, args) => {
+            let rendered_callee = format_const_expr_prec(callee, 14, false);
+            let rendered_args: Vec<String> = args
+                .iter()
+                .map(|a| match &a.label {
+                    Some(label) => format!("{}: {}", label, format_const_expr(&a.value)),
+                    None => format_const_expr(&a.value),
+                })
+                .collect();
+            format!("{}({})", rendered_callee, rendered_args.join(", "))
+        }
+        ast::Expr::Member(obj, field, _) => {
+            format!("{}.{}", format_const_expr_prec(obj, 14, false), field)
+        }
+        ast::Expr::Index(obj, idx) => {
+            format!(
+                "{}[{}]",
+                format_const_expr_prec(obj, 14, false),
+                format_const_expr(idx)
+            )
+        }
+        ast::Expr::StructLiteral { path, fields } => {
+            let ty_name = format_type(path);
+            if fields.is_empty() {
+                format!("{} {{}}", ty_name)
+            } else {
+                let rendered_fields: Vec<String> = fields
+                    .iter()
+                    .map(|(k, v)| format!("{}: {}", k, format_const_expr(v)))
+                    .collect();
+                format!("{} {{ {} }}", ty_name, rendered_fields.join(", "))
+            }
+        }
         ast::Expr::Unary(
             op @ (ast::UnaryOp::Neg
             | ast::UnaryOp::Not
@@ -1282,5 +1315,55 @@ forge main() {}";
             Box::new(ast::Expr::Literal(ast::Literal::Int(4))),
         );
         assert_eq!(format_const_expr(&rep), "[0; 4]");
+    }
+
+    #[test]
+    fn test_v01070_format_const_expr_call_member_index_struct() {
+        use izel_span::{BytePos, SourceId};
+        let sp = Span::new(BytePos(0), BytePos(1), SourceId(0));
+        let call = ast::Expr::Call(
+            Box::new(ast::Expr::Path(vec!["Color".into(), "rgb".into()], vec![])),
+            vec![
+                ast::Arg {
+                    label: None,
+                    value: ast::Expr::Literal(ast::Literal::Int(255)),
+                    span: sp,
+                },
+                ast::Arg {
+                    label: Some("alpha".into()),
+                    value: ast::Expr::Literal(ast::Literal::Int(1)),
+                    span: sp,
+                },
+            ],
+        );
+        assert_eq!(format_const_expr(&call), "Color::rgb(255, alpha: 1)");
+
+        let member = ast::Expr::Member(
+            Box::new(ast::Expr::Ident("cfg".into(), sp)),
+            "limit".into(),
+            sp,
+        );
+        assert_eq!(format_const_expr(&member), "cfg.limit");
+
+        let index = ast::Expr::Index(
+            Box::new(ast::Expr::Ident("TABLE".into(), sp)),
+            Box::new(ast::Expr::Literal(ast::Literal::Int(0))),
+        );
+        assert_eq!(format_const_expr(&index), "TABLE[0]");
+
+        let empty_struct = ast::Expr::StructLiteral {
+            path: ast::Type::Path(vec!["Unit".into()], vec![]),
+            fields: vec![],
+        };
+        assert_eq!(format_const_expr(&empty_struct), "Unit {}");
+
+        let point = ast::Expr::StructLiteral {
+            path: ast::Type::Path(vec!["Point".into()], vec![]),
+            fields: vec![
+                ("x".into(), ast::Expr::Literal(ast::Literal::Int(1))),
+                ("y".into(), ast::Expr::Literal(ast::Literal::Int(2))),
+            ],
+        };
+        assert_eq!(format_const_expr(&point), "Point { x: 1, y: 2 }");
     }
 }

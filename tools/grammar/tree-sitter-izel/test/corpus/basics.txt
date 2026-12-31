@@ -61,3 +61,39 @@ forge arrays(x: int) -> int {
     (param (identifier) (type_expr))
     (type_expr)
     (block)))
+
+==================
+Shape, scroll, and weave declarations
+==================
+
+shape Point {
+    x: int,
+    y: int
+}
+
+scroll Option {
+    Some(int),
+    None
+}
+
+weave Show {
+    forge show(self: int) -> int
+}
+
+---
+
+(source_file
+  (shape_decl
+    (identifier)
+    (field_decl (identifier) (type_expr))
+    (field_decl (identifier) (type_expr)))
+  (scroll_decl
+    (identifier)
+    (variant_decl (identifier) (type_expr))
+    (variant_decl (identifier)))
+  (weave_decl
+    (identifier)
+    (forge_decl
+      (identifier)
+      (param (identifier) (type_expr))
+      (type_expr))))

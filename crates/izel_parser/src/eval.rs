@@ -108,6 +108,10 @@ fn eval_expr_in_scope(
             Literal::Nil => ConstValue::Nil,
         },
         Expr::Ident(name, _) => context.get(name).cloned().unwrap_or(ConstValue::Unknown),
+        Expr::Path(segs, args) if segs.len() == 1 && args.is_empty() => context
+            .get(&segs[0])
+            .cloned()
+            .unwrap_or(ConstValue::Unknown),
         Expr::Block(block) => eval_block(block, context, mutables),
         Expr::Given {
             cond,
@@ -850,6 +854,35 @@ mod tests {
             cast(
                 Expr::Literal(Literal::Str("hi".into())),
                 Type::Prim("int".into())
+            ),
+            ConstValue::Unknown
+        );
+    }
+
+    #[test]
+    fn test_v01070_eval_single_segment_path() {
+        use crate::ast::{GenericArg, Type};
+        let mut ctx = std::collections::HashMap::new();
+        ctx.insert("LIMIT".to_string(), ConstValue::Int(64));
+        assert_eq!(
+            eval_expr(&Expr::Path(vec!["LIMIT".into()], vec![]), &ctx),
+            ConstValue::Int(64)
+        );
+        assert_eq!(
+            eval_expr(&Expr::Path(vec!["MISSING".into()], vec![]), &ctx),
+            ConstValue::Unknown
+        );
+        assert_eq!(
+            eval_expr(&Expr::Path(vec!["a".into(), "LIMIT".into()], vec![]), &ctx),
+            ConstValue::Unknown
+        );
+        assert_eq!(
+            eval_expr(
+                &Expr::Path(
+                    vec!["LIMIT".into()],
+                    vec![GenericArg::Type(Type::Prim("int".into()))]
+                ),
+                &ctx
             ),
             ConstValue::Unknown
         );
