@@ -861,6 +861,16 @@ impl BorrowChecker {
                                 {
                                     merged.extend(targets.iter().copied());
                                 }
+                                if let Some(pred_zones) = block_zone_allocs_out.get(pred) {
+                                    for (zkey, locals) in pred_zones {
+                                        if locals.contains(src_local) {
+                                            zone_allocations
+                                                .entry(zkey.clone())
+                                                .or_default()
+                                                .insert(*dest);
+                                        }
+                                    }
+                                }
                             }
                             if merged.is_empty() {
                                 ref_sources.remove(dest);
@@ -1036,6 +1046,11 @@ impl BorrowChecker {
                                 if !escaped {
                                     let mut single = FxHashSet::default();
                                     single.insert(*local);
+                                    for (ref_local, srcs) in &ref_sources {
+                                        if srcs.contains(local) {
+                                            single.insert(*ref_local);
+                                        }
+                                    }
                                     let used_after_exit =
                                         block.instructions[inst_idx + 1..].iter().any(|later| {
                                             Self::instruction_uses_any(later, &single)
@@ -1223,6 +1238,16 @@ impl BorrowChecker {
                                 .and_then(|m| m.get(src_local))
                             {
                                 merged.extend(targets.iter().copied());
+                            }
+                            if let Some(pred_zones) = block_zone_allocs_out.get(pred) {
+                                for (zkey, locals) in pred_zones {
+                                    if locals.contains(src_local) {
+                                        zone_allocations
+                                            .entry(zkey.clone())
+                                            .or_default()
+                                            .insert(*dest);
+                                    }
+                                }
                             }
                         }
                         if merged.is_empty() {
@@ -4651,5 +4676,103 @@ mod tests {
         mir4.blocks[b4].terminator = Some(Terminator::Return(None));
         let mut bc4 = BorrowChecker::new();
         assert!(bc4.check(&mir4).is_ok());
+    }
+    #[test]
+    fn test_v0111_zone_escape_via_phi_and_derived_alias() {
+        let mut mir = MirBody::new();
+        let ptr_ty = Type::Pointer(
+            Box::new(Type::Prim(izel_typeck::type_system::PrimType::I32)),
+            false,
+            izel_typeck::type_system::Lifetime::Static,
+        );
+        let z_loc = Local(0);
+        let p_loc = Local(1);
+        mir.locals.push(LocalData {
+            name: "z".into(),
+            ty: ptr_ty.clone(),
+        });
+        mir.locals.push(LocalData {
+            name: "p".into(),
+            ty: ptr_ty.clone(),
+        });
+        let b1 = mir.blocks.add_node(BasicBlock {
+            instructions: vec![],
+            terminator: None,
+        });
+        let b2 = mir.blocks.add_node(BasicBlock {
+            instructions: vec![],
+            terminator: None,
+        });
+        mir.blocks
+            .add_edge(mir.entry, b1, ControlFlow::Unconditional);
+        mir.blocks.add_edge(b1, b2, ControlFlow::Unconditional);
+
+        mir.blocks[mir.entry]
+            .instructions
+            .push(Instruction::ZoneEnter("z_phi".to_string()));
+        mir.blocks[mir.entry].instructions.push(Instruction::Assign(
+            z_loc,
+            Rvalue::Use(Operand::Constant(Constant::Int(1))),
+        ));
+        mir.blocks[mir.entry].terminator = Some(Terminator::Goto(b1));
+
+        let other_loc = Local(2);
+        mir.locals.push(LocalData {
+            name: "other".into(),
+            ty: ptr_ty.clone(),
+        });
+        let b_unreach = mir.blocks.add_node(BasicBlock {
+            instructions: vec![],
+            terminator: None,
+        });
+        mir.blocks[b1].instructions.push(Instruction::Phi(
+            p_loc,
+            vec![
+                (mir.entry, z_loc),
+                (mir.entry, other_loc),
+                (b_unreach, other_loc),
+            ],
+        ));
+        mir.blocks[b1]
+            .instructions
+            .push(Instruction::ZoneExit("z_phi".to_string()));
+        mir.blocks[b1].terminator = Some(Terminator::Goto(b2));
+        mir.blocks[b2].terminator = Some(Terminator::Return(Some(Operand::Copy(p_loc))));
+
+        let mut bc = BorrowChecker::new();
+        let err = bc.check(&mir).unwrap_err();
+        assert!(err.iter().any(|e| e.contains("escapes zone 'z_phi'")));
+
+        // Derived alias via Use(Copy(local)) with no active Rvalue::Ref borrow
+        let mut mir2 = MirBody::new();
+        let a = Local(0);
+        let alias = Local(1);
+        mir2.locals.push(LocalData {
+            name: "a".into(),
+            ty: ptr_ty.clone(),
+        });
+        mir2.locals.push(LocalData {
+            name: "alias".into(),
+            ty: ptr_ty,
+        });
+        mir2.blocks[mir2.entry]
+            .instructions
+            .push(Instruction::ZoneEnter("z_alias".to_string()));
+        mir2.blocks[mir2.entry]
+            .instructions
+            .push(Instruction::Assign(
+                a,
+                Rvalue::Use(Operand::Constant(Constant::Int(1))),
+            ));
+        mir2.blocks[mir2.entry]
+            .instructions
+            .push(Instruction::Assign(alias, Rvalue::Use(Operand::Copy(a))));
+        mir2.blocks[mir2.entry]
+            .instructions
+            .push(Instruction::ZoneExit("z_alias".to_string()));
+        mir2.blocks[mir2.entry].terminator = Some(Terminator::Return(Some(Operand::Copy(alias))));
+        let mut bc2 = BorrowChecker::new();
+        let err2 = bc2.check(&mir2).unwrap_err();
+        assert!(err2.iter().any(|e| e.contains("escapes zone 'z_alias'")));
     }
 }

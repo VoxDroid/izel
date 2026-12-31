@@ -1237,20 +1237,35 @@ console.log(JSON.stringify(out));
         t0 = time.perf_counter()
         subprocess.run(["rustc", "-O", "-C", "strip=symbols", size_rs, "-o", rs_bin], check=True)
         rs_compile_ms = round((time.perf_counter() - t0) * 1000.0, 2)
+        from blood_challenger import attach_published_blood_ratios, measure_peak_rss_kib
+
         results["binary_footprint_fib32"] = {
             "izel_aot_o3_bytes": os.path.getsize(iz_bin),
             "izel_aot_o3_compile_ms": iz_compile_ms,
             "izel_aot_o3_strip_bytes": os.path.getsize(iz_strip_bin),
             "izel_aot_o3_strip_compile_ms": iz_strip_compile_ms,
+            "izel_aot_o3_strip_peak_rss_kib": measure_peak_rss_kib([iz_strip_bin]),
             "c_o3_strip_bytes": os.path.getsize(c_bin),
             "c_o3_strip_compile_ms": c_compile_ms,
+            "c_o3_strip_peak_rss_kib": measure_peak_rss_kib([c_bin]),
             "rust_o_strip_bytes": os.path.getsize(rs_bin),
             "rust_o_strip_compile_ms": rs_compile_ms,
+            "rust_o_strip_peak_rss_kib": measure_peak_rss_kib([rs_bin]),
         }
+        attach_published_blood_ratios(results)
 
     out_json = os.path.join(REPO_ROOT, "benchmarks", "results.json")
     with open(out_json, "w", encoding="utf-8") as f:
         json.dump(results, f, indent=2)
+    try:
+        from generate_chart import generate_chart
+
+        generate_chart(
+            out_json,
+            os.path.join(REPO_ROOT, "docs", "assets", "benchmark_chart.png"),
+        )
+    except Exception as exc:
+        print(f"[warn] chart generation skipped: {exc}", file=sys.stderr)
     print(json.dumps(results, indent=2))
 
 

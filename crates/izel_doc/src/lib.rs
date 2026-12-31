@@ -314,7 +314,7 @@ impl DocGenerator {
         Self::render_markdown_html(title, &md)
     }
 
-    fn render_markdown_html(title: &str, md: &str) -> String {
+    pub fn render_markdown_html(title: &str, md: &str) -> String {
         let escaped_title = Self::escape_html(title);
         let mut body = String::new();
         let mut in_code = false;

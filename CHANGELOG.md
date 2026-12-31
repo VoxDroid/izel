@@ -4,6 +4,23 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
+## [0.111.0] - 2026-12-31
+
+### Compiler, Runtime & Performance
+- **Typechecker (`izel_typeck`)**: Added transactional rollback of `substitutions`, `var_levels`, and `effect_substitutions` on failed compound `Type::Static`/`Type::Function` unification, and excluded `PrimType::ZoneAllocator` from `is_copy_type` to align with `izel_borrow`.
+- **Borrow Checker (`izel_borrow`)**: Propagated `zone_allocations` through `Instruction::Phi` nodes and expanded `ZoneExit` unborrowed-alias checks to cover derived `ref_sources`.
+- **MIR Optimizer (`izel_opt`)**: Allowed `DsePass` to eliminate dead pure constant shifts (`Shl`/`Shr` with `0..32` immediate counts) while retaining potentially trapping out-of-range shifts.
+- **LLVM 17 Codegen (`izel_codegen`)**: Switched native target compilation to `Target::initialize_native`, attached `alwaysinline`/`willreturn`/`mustprogress` attributes to SIMD dot/conv1d helpers, and attached `nounwind`/`willreturn` to `llvm.sqrt.f64`.
+
+### Benchmarks, Blood Challenger, Book & GitHub Pages
+- **Benchmarks & Chart Automation (`benchmarks/`)**: Added `benchmarks/generate_chart.py` wired into `run_benchmarks.py` to regenerate `docs/assets/benchmark_chart.png` dynamically every wave; fixed `blood_challenger.py` parity for `loop_5m`, `tribonacci_26`, and `collatz_100k`, added `xorshift_10m` and `fp_sqrt_10m`, and attached computed Blood footprint ratios (`14.1 KiB` stripped AOT binary, ~8.13× lighter than Blood v0.0.17 `115 KiB` ref).
+- **Documentation & Book (`docs/book/`, `docs/ROADMAP_TO_V1.md`, `README.md`)**: Fixed all 5 broken chapter links in `docs/book/README.md`, aligned `10-stdlib-and-tooling.md` with the exact 32 `std/*.iz` modules and 19 `izel` subcommands, updated `11-bootstrap-and-benchmarks.md`, refreshed `docs/reference/README.md`, restored missing `v0.109.0`/`v0.110.0` entries in `docs/ROADMAP_TO_V1.md`, and refreshed GitHub Pages (`gh-pages`) from `v0.29.0` to `v0.111.0`.
+
+### Tooling, Playground & CI Hygiene
+- **Linter, DocGen & PM (`izel_lint`, `izel_doc`, `izel_pm`)**: Fixed `DeadImportLint` wildcard deduplication (`draw foo` + `draw foo/*`) and routed `izel doc` through `DocGenerator::render_markdown_html` (Glacial Monograph HTML).
+- **LSP, Grammars & WASM Playground**: Added `type` keyword completion, Izel-aligned `find_active_call` keywords, and VS Code-aligned CodeLens command IDs (`izel.runFile`/`izel.testFile`); added `draw_path` (`/` and `::`) to `tree-sitter-izel`, `"blockComment": ["/~", "~/"]` to `vscode-izel`, and rebuilt `tools/playground/pkg/` WASM for `v0.111.0`.
+- **CI & Dependabot**: Added `llvm-sys` and `inkwell` semver-major ignore rules in `.github/dependabot.yml`, added workflow `concurrency` in `ci.yml`, aligned `nightly.yml` clang symlink, and closed/deleted all stale PRs and remote branches.
+
 ## [0.110.0] - 2026-12-31
 
 ### Performance & Binary Footprint

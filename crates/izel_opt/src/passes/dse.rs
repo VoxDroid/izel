@@ -40,9 +40,15 @@ impl DsePass {
                 !matches!(op, UnOp::Neg) && Self::operand_is_pure(operand)
             }
             Rvalue::Binary(op, lhs, rhs) => {
-                !matches!(op, BinOp::Div | BinOp::Rem | BinOp::Shl | BinOp::Shr)
-                    && Self::operand_is_pure(lhs)
-                    && Self::operand_is_pure(rhs)
+                let op_pure = match op {
+                    BinOp::Div | BinOp::Rem => false,
+                    BinOp::Shl | BinOp::Shr => matches!(
+                        rhs,
+                        Operand::Constant(izel_mir::Constant::Int(s)) if (0..32).contains(s)
+                    ),
+                    _ => true,
+                };
+                op_pure && Self::operand_is_pure(lhs) && Self::operand_is_pure(rhs)
             }
             Rvalue::Cast(op, _) => Self::operand_is_pure(op),
             Rvalue::Array(ops) => ops.iter().all(Self::operand_is_pure),
@@ -441,5 +447,34 @@ mod tests {
         );
         assert!(DsePass.run(&mut body));
         assert_eq!(body.blocks[body.entry].instructions.len(), 1);
+    }
+    #[test]
+    fn test_v0111_dse_constant_shift_purity() {
+        let mut body = make_body(
+            2,
+            vec![
+                Instruction::Assign(
+                    Local(1),
+                    Rvalue::Binary(
+                        BinOp::Shl,
+                        Operand::Copy(Local(0)),
+                        Operand::Constant(Constant::Int(13)),
+                    ),
+                ),
+                Instruction::Assign(
+                    Local(1),
+                    Rvalue::Binary(
+                        BinOp::Shr,
+                        Operand::Copy(Local(0)),
+                        Operand::Constant(Constant::Int(64)),
+                    ),
+                ),
+                Instruction::Assign(Local(1), Rvalue::Use(Operand::Constant(Constant::Int(7)))),
+            ],
+            Terminator::Return(Some(Operand::Copy(Local(1)))),
+        );
+        assert!(DsePass.run(&mut body));
+        // First dead Shl(13) is pure and removed; Shr(64) may trap and is kept along with final assign.
+        assert_eq!(body.blocks[body.entry].instructions.len(), 2);
     }
 }

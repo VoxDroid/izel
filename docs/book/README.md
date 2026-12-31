@@ -1,19 +1,19 @@
-# The Izel Programming Language Book (`v0.110.0`)
+# The Izel Programming Language Book (`v0.111.0`)
 
-Welcome to **The Izel Book** — the complete, practical guide to writing safe, deterministic, zero-overhead systems software in Izel.
+Welcome to the official guide to **Izel** — a systems programming language featuring zero-cost proof-carrying witnesses (`Witness<T>`), lexical algebraic effects (`! Effect`), deterministic zone arenas (`zone`), dual shapes (`dual`), and a Stage-3 self-hosted LLVM 17 compiler.
 
-## Table of Contents
+## Chapters
 
-- [00. Introduction & Getting Started](00-intro.md)
-- [01. Syntax, Variables, and Control Flow](01-syntax-and-types.md)
-- [02. Shapes, Wards, and Dual Shapes](02-shapes-and-wards.md)
-- [03. Ownership, Borrowing, and Zones](03-ownership-and-zones.md)
-- [04. Effects and Capabilities](04-effects.md)
-- [05. Generics, Traits, and Witnesses](05-generics-and-witnesses.md)
-- [06. Error Handling and Contracts](06-error-handling.md)
-- [07. Concurrency (`flow`/`tide`, Threads, and Sync)](07-concurrency.md)
-- [08. Foreign Function Interface (`bridge "C"`, `raw`, and Inline Assembly)](08-ffi.md)
-- [09. Sample Applications (100/100 Verified)](09-sample-applications.md)
-- [10. Standard Library & Toolchain (`izelc`, `izel` PM, LSP, Docs, Grammars)](10-stdlib-and-tooling.md)
-- [11. Self-Hosting Bootstrap & Benchmarks (vs Blood, C, C++20, Rust, Go, Python)](11-bootstrap-and-benchmarks.md)
-- [Appendix: Compile-Time Macros & `echo`](macros.md)
+1. [00. Introduction](00-intro.md)
+2. [01. Getting Started](01-getting-started.md)
+3. [02. Ownership, Mutability, and Borrowing](02-ownership.md)
+4. [03. Types](03-types.md)
+5. [04. Algebraic Effects & Lexical Handlers](04-effects.md)
+6. [05. Proof-Carrying Witnesses](05-witnesses.md)
+7. [06. Zone Memory Arenas](06-zones.md)
+8. [07. Structured Concurrency](07-concurrency.md)
+9. [08. C FFI & Native Interop](08-ffi.md)
+10. [09. Sample Applications (100/100 Verified)](09-sample-applications.md)
+11. [10. Standard Library & Developer Tooling](10-stdlib-and-tooling.md)
+12. [11. Self-Hosting Bootstrap & Live Benchmarks](11-bootstrap-and-benchmarks.md)
+13. [Macros & Comptime](macros.md)

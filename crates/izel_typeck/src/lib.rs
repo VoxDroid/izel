@@ -2383,8 +2383,14 @@ impl TypeChecker {
                 if f1.len() != f2.len() {
                     return false;
                 }
+                let saved_subs = self.substitutions.clone();
+                let saved_levels = self.var_levels.clone();
+                let saved_eff = self.effect_substitutions.clone();
                 for ((n1, t1), (n2, t2)) in f1.iter().zip(f2.iter()) {
                     if n1 != n2 || !self.unify_invariant(t1, t2) {
+                        self.substitutions = saved_subs;
+                        self.var_levels = saved_levels;
+                        self.effect_substitutions = saved_eff;
                         return false;
                     }
                 }
@@ -2437,25 +2443,25 @@ impl TypeChecker {
                 if p1.len() != p2.len() {
                     return false;
                 }
-                for (p1, p2) in p1.iter().zip(p2.iter()) {
-                    if !self.unify_invariant(p1, p2) {
-                        return false;
-                    }
-                }
-                if !self.unify_invariant(r1, r2) {
-                    return false;
-                }
-                if allow_promotion {
-                    self.unify_effects(e2, e1)
-                } else {
-                    let saved = self.effect_substitutions.clone();
-                    if self.unify_effects(e1, e2) && self.unify_effects(e2, e1) {
-                        true
+                let saved_subs = self.substitutions.clone();
+                let saved_levels = self.var_levels.clone();
+                let saved_eff = self.effect_substitutions.clone();
+                let ok = p1
+                    .iter()
+                    .zip(p2.iter())
+                    .all(|(a, b)| self.unify_invariant(a, b))
+                    && self.unify_invariant(r1, r2)
+                    && if allow_promotion {
+                        self.unify_effects(e2, e1)
                     } else {
-                        self.effect_substitutions = saved;
-                        false
-                    }
+                        self.unify_effects(e1, e2) && self.unify_effects(e2, e1)
+                    };
+                if !ok {
+                    self.substitutions = saved_subs;
+                    self.var_levels = saved_levels;
+                    self.effect_substitutions = saved_eff;
                 }
+                ok
             }
             (Type::Adt(id1), Type::Adt(id2)) => id1 == id2,
             (Type::Pointer(..), Type::Prim(PrimType::None))
@@ -4328,11 +4334,13 @@ impl TypeChecker {
     }
 
     fn is_copy_type(ty: &Type) -> bool {
-        matches!(ty, Type::Prim(p) if !matches!(p, PrimType::Str))
-            || matches!(
-                ty,
-                Type::Pointer(_, false, _) | Type::Witness(_) | Type::Var(_) | Type::Error
-            )
+        matches!(
+            ty,
+            Type::Prim(p) if !matches!(p, PrimType::Str | PrimType::ZoneAllocator)
+        ) || matches!(
+            ty,
+            Type::Pointer(_, false, _) | Type::Witness(_) | Type::Var(_) | Type::Error
+        )
     }
 
     pub fn flush_deferred_copy_checks(&mut self) {
@@ -13140,5 +13148,38 @@ forge main(big: i64) -> i32 {
         let tc4 = TypeChecker::new();
         let scheme = tc4.generalize_with_params(&Type::Param("T".to_string()), false);
         assert!(scheme.param_names.is_empty());
+    }
+    #[test]
+    fn test_v0111_unify_rollback_and_zone_allocator_non_copy() {
+        let mut tc = TypeChecker::new();
+        let tv = tc.new_var();
+        let s1 = Type::Static(vec![
+            ("a".to_string(), tv.clone()),
+            ("b".to_string(), Type::Prim(PrimType::I32)),
+        ]);
+        let s2 = Type::Static(vec![
+            ("a".to_string(), Type::Prim(PrimType::Bool)),
+            ("b".to_string(), Type::Prim(PrimType::Str)),
+        ]);
+        assert!(!tc.unify_invariant(&s1, &s2));
+        assert!(tc.substitutions.is_empty());
+
+        let tv2 = tc.new_var();
+        let f1 = Type::Function {
+            params: vec![tv2.clone(), Type::Prim(PrimType::I32)],
+            ret: Box::new(Type::Prim(PrimType::I32)),
+            effects: EffectSet::Concrete(vec![]),
+        };
+        let f2 = Type::Function {
+            params: vec![Type::Prim(PrimType::Bool), Type::Prim(PrimType::Str)],
+            ret: Box::new(Type::Prim(PrimType::I32)),
+            effects: EffectSet::Concrete(vec![]),
+        };
+        assert!(!tc.unify_invariant(&f1, &f2));
+        assert!(tc.substitutions.is_empty());
+
+        assert!(!TypeChecker::is_copy_type(&Type::Prim(
+            PrimType::ZoneAllocator
+        )));
     }
 }
