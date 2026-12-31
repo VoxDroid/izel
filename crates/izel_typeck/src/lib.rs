@@ -2055,7 +2055,7 @@ impl TypeChecker {
                         "Condition of 'given' must be bool, found {:?}",
                         pruned_ct
                     ))
-                    .with_code("E302"),
+                    .with_code("E0301"),
             );
         }
     }
@@ -3412,7 +3412,7 @@ impl TypeChecker {
                                         "Return type mismatch: expected {:?}, found {:?}",
                                         expected_p, actual_p
                                     ))
-                                    .with_code("E301"),
+                                    .with_code("E0305"),
                             );
                         }
                     }
@@ -3434,7 +3434,7 @@ impl TypeChecker {
                                 "Condition of 'while' must be bool, found {:?}",
                                 pruned
                             ))
-                            .with_code("E302"),
+                            .with_code("E0301"),
                     );
                 }
                 self.check_block(body);
@@ -3493,7 +3493,7 @@ impl TypeChecker {
                                     self.prune(&elem_ty),
                                     self.prune(&ty)
                                 ))
-                                .with_code("E0001"),
+                                .with_code("E0301"),
                         );
                     }
                 }
@@ -3525,7 +3525,7 @@ impl TypeChecker {
                                 "Array repeat count must be an integer, found {:?}",
                                 pruned_count
                             ))
-                            .with_code("E0001"),
+                            .with_code("E0301"),
                     );
                 } else if !matches!(pruned_count, Type::Error) {
                     let eval_count = match eval_expr(count, &std::collections::HashMap::new()) {
@@ -3544,7 +3544,7 @@ impl TypeChecker {
                                             "Array repeat element type {:?} is not copyable for count > 1",
                                             pruned_val
                                         ))
-                                        .with_code("E0001"),
+                                        .with_code("E0301"),
                                 );
                             }
                         }
@@ -3554,7 +3554,7 @@ impl TypeChecker {
                                 .with_message(
                                     "Array repeat count must be a non-negative constant integer <= 256",
                                 )
-                                .with_code("E0001"),
+                                .with_code("E0301"),
                         );
                     }
                 }
@@ -4310,7 +4310,7 @@ impl TypeChecker {
                             "Array repeat element type {:?} is not copyable for count > 1",
                             pruned
                         ))
-                        .with_code("E0001"),
+                        .with_code("E0301"),
                 );
             }
         }

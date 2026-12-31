@@ -895,3 +895,84 @@ fn test_v01060_rlib_doc_const_expr_path_and_arrays() {
     assert!(md.contains("[1, 2]"));
     assert!(md.contains("[0; 4]"));
 }
+
+#[test]
+fn test_v01070_rlib_doc_const_expr_call_member_index_struct() {
+    use izel_doc::DocGenerator;
+    use izel_parser::ast;
+    use izel_span::{BytePos, SourceId, Span};
+    let sp = Span::new(BytePos(0), BytePos(1), SourceId(0));
+    let module = ast::Module {
+        items: vec![
+            ast::Item::Static(ast::Static {
+                name: "C1".into(),
+                is_mut: false,
+                ty: ast::Type::Prim("int".into()),
+                value: Some(ast::Expr::Call(
+                    Box::new(ast::Expr::Ident("mk".into(), sp)),
+                    vec![
+                        ast::Arg {
+                            label: None,
+                            value: ast::Expr::Literal(ast::Literal::Int(1)),
+                            span: sp,
+                        },
+                        ast::Arg {
+                            label: Some("k".into()),
+                            value: ast::Expr::Literal(ast::Literal::Int(2)),
+                            span: sp,
+                        },
+                    ],
+                )),
+                visibility: ast::Visibility::Open,
+                attributes: vec![],
+                span: sp,
+            }),
+            ast::Item::Static(ast::Static {
+                name: "C2".into(),
+                is_mut: false,
+                ty: ast::Type::Prim("int".into()),
+                value: Some(ast::Expr::Index(
+                    Box::new(ast::Expr::Member(
+                        Box::new(ast::Expr::Ident("cfg".into(), sp)),
+                        "tbl".into(),
+                        sp,
+                    )),
+                    Box::new(ast::Expr::Literal(ast::Literal::Int(0))),
+                )),
+                visibility: ast::Visibility::Open,
+                attributes: vec![],
+                span: sp,
+            }),
+            ast::Item::Static(ast::Static {
+                name: "C3".into(),
+                is_mut: false,
+                ty: ast::Type::Path(vec!["Unit".into()], vec![]),
+                value: Some(ast::Expr::StructLiteral {
+                    path: ast::Type::Path(vec!["Unit".into()], vec![]),
+                    fields: vec![],
+                }),
+                visibility: ast::Visibility::Open,
+                attributes: vec![],
+                span: sp,
+            }),
+            ast::Item::Static(ast::Static {
+                name: "C4".into(),
+                is_mut: false,
+                ty: ast::Type::Path(vec!["Pt".into()], vec![]),
+                value: Some(ast::Expr::StructLiteral {
+                    path: ast::Type::Path(vec!["Pt".into()], vec![]),
+                    fields: vec![("x".into(), ast::Expr::Literal(ast::Literal::Int(7)))],
+                }),
+                visibility: ast::Visibility::Open,
+                attributes: vec![],
+                span: sp,
+            }),
+        ],
+    };
+    let mut generator = DocGenerator::new();
+    let docs = generator.generate(&module);
+    assert!(docs.contains("mk(1, k: 2)"), "got: {docs}");
+    assert!(docs.contains("cfg.tbl[0]"), "got: {docs}");
+    assert!(docs.contains("Unit {}"), "got: {docs}");
+    assert!(docs.contains("Pt { x: 7 }"), "got: {docs}");
+}

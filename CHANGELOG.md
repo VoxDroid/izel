@@ -4,6 +4,17 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
+## [0.107.0] - 2026-12-31
+
+### Fixed
+- **Typechecker Diagnostic Catalog Alignment (`izel_typeck`)**: Replaced unregistered 3-digit codes (`E301`, `E302`) and miscategorized lexer code (`E0001`) on `given`/`while` conditions, return type mismatches, array literal mismatches, and array-repeat checks with cataloged `E0301` (`Type mismatch`) and `E0305` (`Return type mismatch`) so `izelc --explain` resolves every emitted typechecker code.
+- **MIR Const-Int Cast Folding (`izel_mir`)**: Extended `MirLowerer::eval_hir_const_int` for `HirExpr::Cast` to fold `bool` and finite `float` literals into width-normalized integers for array-repeat length expressions, aligning with `izel_parser::eval`.
+
+### Added
+- **Const-Eval Single-Segment Path Lookup (`izel_parser`)**: Supported single-segment `Expr::Path` lookups in `eval_expr` when no generic arguments are present.
+- **Richer Const Expression Docs (`izel_doc`)**: Extended `format_const_expr_prec` to render `Call` (positional and labeled args), `Member`, `Index`, and `StructLiteral` expressions instead of `_`.
+- **Tree-sitter Grammar Corpus (`tree-sitter-izel`)**: Added `Shape, scroll, and weave declarations` corpus test.
+
 ## [0.106.0] - 2026-12-31
 
 ### Added

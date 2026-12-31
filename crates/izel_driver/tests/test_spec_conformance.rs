@@ -235,7 +235,7 @@ fn spec_03_types_rejects_type_mismatch() {
 }
 forge main() -> int { give 0; }
 "#;
-    run_spec_compile_fail("03_types_fail", src, &[], "E301");
+    run_spec_compile_fail("03_types_fail", src, &[], "E0305");
 }
 
 // ============================================================================
