@@ -1,4 +1,4 @@
-# Izel API & Toolchain Reference
+# Izel API & Toolchain Reference (`v0.111.0`)
 
 This directory is the canonical landing page for the Izel compiler, toolchain, and standard library reference.
 
@@ -21,7 +21,7 @@ This directory is the canonical landing page for the Izel compiler, toolchain, a
 | `izel_codegen` | LLVM 17 IR generation via `inkwell`, `TargetMachine` native emission (`obj`, `asm`, `bin`), and MCJIT execution |
 | `izel_driver` | `izelc` CLI driver coordinating compilation, emission stages, and JIT execution |
 | `izel_fmt` | Deterministic source code formatter (`format_source`) |
-| `izel_lint` | AST lint pass manager (`SnakeCaseForgeLint`, `EmptyForgeBodyLint`) |
+| `izel_lint` | AST lint pass manager (`SnakeCaseForgeLint`, `EmptyForgeBodyLint`, `PascalCaseTypeLint`, `DuplicateParamLint`, `EmptyZoneLint`, `SelfAssignLint`, `UnreachableAfterGiveLint`, `BooleanComparisonLint`, `UnusedVariableLint`, `DeadImportLint`, `OverSpecifiedEffectLint`) |
 | `izel_doc` | Documentation generator (`DocGenerator`) rendering HTML/Markdown module docs |
 | `izel_lsp` | Language Server Protocol server (diagnostics, hover, completion, go-to-def, rename) |
 | `izel_pm` | `izel` package manager supporting both native `Izel.toml` and Cargo layouts |

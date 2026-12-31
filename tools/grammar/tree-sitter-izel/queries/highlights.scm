@@ -2,6 +2,7 @@
 [
   "forge"
   "shape"
+  "type"
   "scroll"
   "weave"
   "impl"
@@ -21,6 +22,7 @@
   "loop"
   "each"
   "in"
+  "of"
   "branch"
   "zone"
   "let"

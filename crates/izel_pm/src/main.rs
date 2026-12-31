@@ -2243,14 +2243,7 @@ fn doc_izel_project() -> Result<(), String> {
     let doc_dir = Path::new("target/doc");
     fs::create_dir_all(doc_dir)
         .map_err(|e| format!("failed to create {}: {}", doc_dir.display(), e))?;
-    let escaped = combined
-        .replace('&', "&amp;")
-        .replace('<', "&lt;")
-        .replace('>', "&gt;");
-    let html = format!(
-        "<!doctype html><html><head><meta charset=\"utf-8\"><title>Izel Documentation</title></head><body><pre>{}</pre></body></html>\n",
-        escaped
-    );
+    let html = izel_doc::DocGenerator::render_markdown_html("Izel Documentation", &combined);
     fs::write(doc_dir.join("index.html"), html)
         .map_err(|e| format!("failed to write index.html: {}", e))?;
     Ok(())

@@ -2660,6 +2660,7 @@ impl Backend {
             ("comptime", CompletionItemKind::KEYWORD),
             ("for", CompletionItemKind::KEYWORD),
             ("bind", CompletionItemKind::KEYWORD),
+            ("type", CompletionItemKind::KEYWORD),
             ("self", CompletionItemKind::KEYWORD),
             ("Self", CompletionItemKind::KEYWORD),
             ("true", CompletionItemKind::CONSTANT),
@@ -2843,7 +2844,17 @@ impl Backend {
                         // Ignore keywords and `forge <name>(` declarations
                         let is_keyword = matches!(
                             ident,
-                            "given" | "while" | "for" | "match" | "if" | "else" | "give" | "return"
+                            "given"
+                                | "while"
+                                | "for"
+                                | "else"
+                                | "give"
+                                | "branch"
+                                | "bind"
+                                | "each"
+                                | "seek"
+                                | "catch"
+                                | "zone"
                         );
                         let mut prev_end = start;
                         while prev_end > 0 && bytes[prev_end - 1].is_ascii_whitespace() {
@@ -5006,7 +5017,7 @@ impl LanguageServer for Backend {
                     range,
                     command: Some(Command {
                         title: "▶ Run".to_string(),
-                        command: "izel.run".to_string(),
+                        command: "izel.runFile".to_string(),
                         arguments: None,
                     }),
                     data: None,
@@ -5016,7 +5027,7 @@ impl LanguageServer for Backend {
                     range,
                     command: Some(Command {
                         title: "▶ Run Test".to_string(),
-                        command: "izel.runTest".to_string(),
+                        command: "izel.testFile".to_string(),
                         arguments: None,
                     }),
                     data: None,

@@ -5942,6 +5942,11 @@ impl<'ctx, 'a> Codegen<'ctx, 'a> {
                 self.builder.build_return(None).expect("LLVM IR builder");
             }
             "simd_f64x4_dot_off" => {
+                for attr_name in ["alwaysinline", "willreturn", "mustprogress"] {
+                    let kind = inkwell::attributes::Attribute::get_named_enum_kind_id(attr_name);
+                    let attr = self.context.create_enum_attribute(kind, 0);
+                    function.add_attribute(inkwell::attributes::AttributeLoc::Function, attr);
+                }
                 let ptr_a = function.get_nth_param(0).unwrap().into_pointer_value();
                 let off_a = function.get_nth_param(1).unwrap().into_int_value();
                 let ptr_b = function.get_nth_param(2).unwrap().into_pointer_value();
@@ -6012,6 +6017,11 @@ impl<'ctx, 'a> Codegen<'ctx, 'a> {
                     .expect("LLVM IR builder");
             }
             "simd_f64x4_dot_at" => {
+                for attr_name in ["alwaysinline", "willreturn", "mustprogress"] {
+                    let kind = inkwell::attributes::Attribute::get_named_enum_kind_id(attr_name);
+                    let attr = self.context.create_enum_attribute(kind, 0);
+                    function.add_attribute(inkwell::attributes::AttributeLoc::Function, attr);
+                }
                 let ptr_a = function.get_nth_param(0).unwrap().into_pointer_value();
                 let ptr_b = function.get_nth_param(1).unwrap().into_pointer_value();
                 let idx = function.get_nth_param(2).unwrap().into_int_value();
@@ -6081,6 +6091,11 @@ impl<'ctx, 'a> Codegen<'ctx, 'a> {
                     .expect("LLVM IR builder");
             }
             "simd_f64_dot" => {
+                for attr_name in ["willreturn", "mustprogress"] {
+                    let kind = inkwell::attributes::Attribute::get_named_enum_kind_id(attr_name);
+                    let attr = self.context.create_enum_attribute(kind, 0);
+                    function.add_attribute(inkwell::attributes::AttributeLoc::Function, attr);
+                }
                 for p_idx in 0..2u32 {
                     for attr_name in ["noalias", "readonly", "nocapture"] {
                         let kind =
@@ -6344,6 +6359,11 @@ impl<'ctx, 'a> Codegen<'ctx, 'a> {
                     .expect("LLVM IR builder");
             }
             "simd_f64_conv1d4" => {
+                for attr_name in ["willreturn", "mustprogress"] {
+                    let kind = inkwell::attributes::Attribute::get_named_enum_kind_id(attr_name);
+                    let attr = self.context.create_enum_attribute(kind, 0);
+                    function.add_attribute(inkwell::attributes::AttributeLoc::Function, attr);
+                }
                 for p_idx in 0..2u32 {
                     for attr_name in ["noalias", "readonly", "nocapture"] {
                         let kind =
@@ -8429,7 +8449,13 @@ impl<'ctx, 'a> Codegen<'ctx, 'a> {
             }
             "llvm.sqrt.f64" => {
                 let fn_type = f64_type.fn_type(&[f64_type.into()], false);
-                Ok(self.module.add_function(name, fn_type, None))
+                let f = self.module.add_function(name, fn_type, None);
+                for attr_name in ["nounwind", "willreturn"] {
+                    let kind = inkwell::attributes::Attribute::get_named_enum_kind_id(attr_name);
+                    let attr = self.context.create_enum_attribute(kind, 0);
+                    f.add_attribute(inkwell::attributes::AttributeLoc::Function, attr);
+                }
+                Ok(f)
             }
             "llvm.ceil.f64" => {
                 let fn_type = f64_type.fn_type(&[f64_type.into()], false);
@@ -9803,7 +9829,11 @@ impl<'ctx, 'a> Codegen<'ctx, 'a> {
         };
 
         #[cfg(not(windows))]
-        Target::initialize_all(&InitializationConfig::default());
+        if target_triple.is_some() {
+            Target::initialize_all(&InitializationConfig::default());
+        } else {
+            let _ = Target::initialize_native(&InitializationConfig::default());
+        }
         #[cfg(windows)]
         let _ = Target::initialize_native(&InitializationConfig::default());
         let triple = match target_triple {

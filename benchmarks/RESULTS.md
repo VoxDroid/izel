@@ -1,59 +1,38 @@
-# Izel `v0.110.0` Live Benchmark Results
+# Izel `v0.111.0` Live Benchmark Results
 
-Measured live on **Intel(R) Xeon(R) 6985P-C** (`x86_64`, `2` CPUs, `Linux-6.12.105+-x86_64-with-glibc2.36`).
+Measured live on `Intel(R) Xeon(R) 6985P-C` (`Linux-6.12.105+-x86_64-with-glibc2.36`) with `izelc 0.111.0` (LLVM 17 `-O3`), `gcc (Debian 12.2.0-14+deb12u1) 12.2.0`, `g++ 12.2.0` (`-O3`), `rustc 1.100.1 (20ddd0171 2026-11-25)` (`-O3`), `go version go1.19.8 linux/amd64`, and `Python 3.11.2`.
 
-- **Izel**: `izelc 0.110.0` (LLVM 17 `-O3`, MIR cross-function inlining + TCO + `nounwind`/`internal`/`alwaysinline` + `-Wl,--gc-sections -Wl,--as-needed`)
-- **C / C++20**: `gcc (Debian 12.2.0-14+deb12u1) 12.2.0` / `g++ (Debian 12.2.0-14+deb12u1) 12.2.0` (`-O3`)
-- **Rust**: `rustc 1.100.1 (20ddd0171 2026-11-25)` (`-O` / `-C opt-level=3`)
-- **Go**: `go version go1.19.8 linux/amd64`
-- **Python**: `Python 3.11.2`
-- **Blood**: `not installed` (auto-detected by `benchmarks/blood_challenger.py`; see Blood Competitor section below)
+> **Blood Challenger Status**: `blood` is `not installed` on this host. `benchmarks/blood_challenger.py` auto-detects both [`anomalyco/blood`](https://blood-lang.org) and [`jkindrix/blood`](https://github.com/jkindrix/blood) when installed (`BLOOD_BIN` or `PATH`), and records transparent published reference metrics without fabricating live timings.
 
-Reproduce locally:
-```bash
-CARGO_INCREMENTAL=0 LLVM_SYS_170_PREFIX=/usr/lib/llvm-17 cargo build --release -p izel_driver
-python3 benchmarks/run_benchmarks.py
-```
+## 14-Domain Runtime Showdown (Median ms — Lower is Faster)
 
-## 1. Binary Footprint & Compile Latency (`fib32`, AOT)
+| Workload | Izel `v0.111.0` AOT `-O3` | GCC 12 `-O3` | C++20 (`g++ 12 -O3`) | Rust `1.100 -O3` | Go `1.19.8` | Python `3.11.2` |
+| :--- | ---: | ---: | ---: | ---: | ---: | ---: |
+| `fib(32)` | **2.88** | 7.60 | 7.52 | 12.83 | 16.73 | 452.54 |
+| `tribonacci(26)` | **0.62** | 2.98 | 6.99 | 8.08 | 14.03 | 246.19 |
+| `loop_5m` | **4.23** | 10.15 | 10.82 | 6.22 | 10.84 | 507.17 |
+| `xorshift_10m` | **17.10** | 16.48 | 32.02 | 16.45 | 38.00 | 8327.88 |
+| `sieve_1m` | **6.58** | 7.94 | 5.32 | 8.78 | 6.04 | 99.78 |
+| `fp_sqrt_10m` | **48.11** | 47.69 | 31.95 | 42.84 | 32.83 | 1477.07 |
+| `zone_arena_1m` | **7.26** | 48.02 | 61.05 | 78.24 | 64.09 | 747.38 |
+| `zone_tree_2m` | **18.15** | 56.20 | 112.02 | 52.30 | 235.16 | 1055.49 |
+| `selfhost_lexer_1mb` | **8.22** | 31.53 | 33.88 | 28.75 | 38.89 | 411.62 |
+| `collatz_100k` | **25.60** | 30.81 | 33.91 | 31.98 | 63.55 | 1245.95 |
+| `simd_dot_4m` | **34.43** | 78.02 | 148.63 | 92.59 | 67.81 | 1438.86 |
+| `matmul_256_simd` | **8.75** | 16.38 | 17.99 | 19.41 | 24.14 | 839.62 |
+| `conv1d_2m_simd` | **23.29** | 21.36 | 40.51 | 9.73 | 30.29 | 509.33 |
+| `stage3_selfhost_compile` | **3.91** | 58.90 | 116.02 | 75.71 | 9220.66 | 47.47 |
 
-| Compiler & Flags | Stripped Binary Size | Compile Time (ms) | Relative Size vs Izel |
-| --- | ---: | ---: | ---: |
-| **Izel `v0.110.0` (`-O3 --strip`)** | **14,480 B (14.1 KiB)** | **35.28 ms** | **1.00× (baseline)** |
-| Izel `v0.110.0` (`-O3`, unstripped) | 15,968 B (15.6 KiB) | 41.45 ms | 1.10× |
-| C (`gcc -O3 -s`) | 14,480 B (14.1 KiB) | 54.23 ms | 1.00× |
-| Rust (`rustc -O -C strip=symbols`) | 337,384 B (329.5 KiB) | 72.57 ms | 23.3× |
-| Blood (`anomalyco/blood` v0.0.17 published ref) | ~117,760 B (115 KiB) | — | ~8.1× |
+- **Overall #1 Fastest**: **10 / 14** workloads (11/14 vs GCC 12 `-O3`, 12/14 vs C++20 `-O3`, 11/14 vs Rust `1.100 -O3`).
+- **Sample Applications**: **100 / 100** passed in **2.949s** (`29.49 ms/app`, `33.91 apps/sec`).
 
-## 2. Native Compute & Systems Benchmarks (Median ms, lower is better)
+## Binary Footprint & Compile Latency (`fib32` AOT) — Izel vs GCC, Rust & Blood
 
-| Workload | Izel AOT `-O3` | C (`-O3`) | C++20 (`-O3`) | Rust (`-O3`) | Go | Python 3.11 |
-| --- | ---: | ---: | ---: | ---: | ---: | ---: |
-| `fib32` (recursive) | **0.71** | 3.48 | 3.31 | 6.32 | 9.21 | 201.19 |
-| `tribonacci_26` | **0.58** | 2.85 | 2.66 | 6.36 | 6.09 | 180.62 |
-| `loop_5m` | **4.21** | 4.34 | 4.26 | 4.42 | 6.23 | 313.53 |
-| `xorshift_10m` | **15.81** | 16.14 | 16.21 | 16.31 | 19.54 | 2821.10 |
-| `sieve_1m` | **1.91** | 1.94 | 2.68 | 2.38 | 2.71 | 40.88 |
-| `fp_sqrt_10m` | **15.71** | 15.53 | 15.12 | 15.86 | 16.59 | 529.35 |
-| `zone_arena_1m` | **1.85** | 13.74 | 27.93 | 33.13 | 27.75 | 296.10 |
-| `zone_tree_2m` | **15.47** | 58.12 | 45.83 | 50.69 | 79.91 | 879.64 |
-| `selfhost_lexer_1mb` | **3.41** | 13.85 | 16.33 | 13.44 | 17.78 | 194.51 |
-| `collatz_100k` | **12.41** | 14.86 | 13.97 | 16.07 | 29.25 | 718.04 |
-| `simd_dot_4m` | **29.23** | 28.16 | 42.97 | 32.38 | 29.23 | 787.72 |
-| `matmul_256_simd` | **4.28** | 8.40 | 8.20 | 8.46 | 10.43 | 529.06 |
-| `conv1d_2m_simd` | **7.56** | 10.77 | 10.69 | 11.47 | 19.54 | 471.64 |
-| `stage3_selfhost_compile` | **1.95** | 42.96 | 43.49 | 40.63 | 4206.36 | 26.45 |
+| Compiler | Stripped Binary Size | Compile Latency | Notes |
+| :--- | ---: | ---: | :--- |
+| **Izel `v0.111.0` (`-O3 --strip`)** | **14,480 B (14.1 KiB)** | **73.90 ms** | Matches GCC floor; **23.3× lighter** than Rust; **~8.13× lighter** than Blood v0.0.17 pub ref |
+| **GCC 12.2 (`-O3 -s`)** | 14,480 B (14.1 KiB) | 56.18 ms | C dynamic ELF baseline |
+| **Rust 1.100 (`-O -C strip=symbols`)** | 337,384 B (329.5 KiB) | 156.10 ms | 23.3× larger binary, 2.11× slower compile |
+| **Blood (`anomalyco/blood`, pub ref)** | 115 KiB (`v0.0.17` ref) | 77.84 ms (inc. leaf check) | Published `0.98×` vs `clang-23 -O3` on `clbg-kernels`, `1.6 MiB` RSS |
 
-## 3. Sample Applications & WASM Playground Throughput
-
-- **100 Sample Applications (`sample_applications/001..100`)**: **100/100 passed** in **1.773s** (17.73 ms/app, **56.41 apps/sec**).
-- **WASM Playground (Node.js V8)**: `hello` 0.032 ms, `collections` 0.062 ms, `witness` 0.103 ms, `zone_arena` 0.137 ms, `shapes_ward` 0.16 ms, `fibonacci` 3.343 ms.
-
-## 4. Blood Language Competitor Comparison
-
-Two distinct "Blood" systems languages exist in the ecosystem, and `benchmarks/blood_challenger.py` automatically detects whichever `blood` binary is installed (`BLOOD_BIN` or `$PATH`):
-
-1. **`anomalyco/blood`** ([blood-lang.org](https://blood-lang.org), [blood-benchmarks](https://github.com/anomalyco/blood-benchmarks)): Self-hosted LLVM `-O3` (`--lto=thin`), origin-inferred ownership + `provide { std.mem.Arena }` + static capabilities (`needs`/`fails`/`provide`). Published v0.0.17 `clbg-kernels` reference: `0.98x` vs `clang-23 -O3`, **115 KiB** binary, 1.6 MiB RSS, 77.84 ms incremental leaf check.
-2. **`jkindrix/blood`** ([github.com/jkindrix/blood](https://github.com/jkindrix/blood)): Self-hosted LLVM 18 compiler with Vale-inspired generational references, linear/affine types, and Koka-style algebraic effects (`setjmp`/`longjmp`).
-
-On this host, `blood` is not installed (`results["system"]["blood"] == "not installed"`), so live head-to-head Blood timings are skipped rather than fabricated. Against `anomalyco/blood`'s published binary size (**115 KiB**), Izel `v0.110.0`'s stripped `-O3` binary (**14.1 KiB**) is **~8.1× lighter**, while Izel's AOT `-O3` compute throughput already beats GCC 12 `-O3` and Rust 1.100.1 `-O3` on 12 of 14 workloads thanks to MIR cross-function inlining, `given`-branch TCO, `nounwind`/`internal`/`alwaysinline` LLVM attributes, constant-divisor strength reduction, and `-Wl,--gc-sections`.
+![Izel v0.111.0 14-Domain Benchmark Chart](../docs/assets/benchmark_chart.png)

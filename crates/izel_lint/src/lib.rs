@@ -1403,8 +1403,13 @@ impl DeadImportLint {
         for item in &module.items {
             if let ast::Item::Draw(draw) = item {
                 let joined = draw.path.join("/");
-                if !seen_paths.insert(joined.clone()) {
-                    dead.push((joined, draw.span, true));
+                let key = if draw.is_wildcard {
+                    format!("{joined}/*")
+                } else {
+                    joined.clone()
+                };
+                if !seen_paths.insert(key.clone()) {
+                    dead.push((key, draw.span, true));
                     continue;
                 }
                 // For non-std single-module imports (not wildcard), check if the module or any
@@ -4304,6 +4309,41 @@ forge main() -> i32 {
                 .iter()
                 .any(|d| d.code.as_deref() == Some("W0009")),
             "shadowing init reading prior `x` must count as a use: {diags_used:?}"
+        );
+    }
+    #[test]
+    fn test_v0111_draw_module_and_wildcard_not_duplicate() {
+        let run = |src: &str| {
+            let mut lexer = izel_lexer::Lexer::new(src, izel_span::SourceId(0));
+            let mut toks = Vec::new();
+            loop {
+                let t = lexer.next_token();
+                let is_eof = t.kind == izel_lexer::TokenKind::Eof;
+                toks.push(t);
+                if is_eof {
+                    break;
+                }
+            }
+            let cst = izel_parser::Parser::new(toks, src.to_string()).parse_source_file();
+            let module = izel_ast_lower::Lowerer::new(src).lower_module(&cst);
+            default_lint_manager().run(&module)
+        };
+        let diags = run("draw std/io
+draw std/io/*
+forge main() -> int { give 0 }
+");
+        assert!(
+            !diags.iter().any(|d| d.code.as_deref() == Some("W0010")),
+            "draw std/io and draw std/io/* must not collide as duplicate: {diags:?}"
+        );
+
+        let dup_wild = run("draw std/io/*
+draw std/io/*
+forge main() -> int { give 0 }
+");
+        assert!(
+            dup_wild.iter().any(|d| d.code.as_deref() == Some("W0010")),
+            "duplicate wildcard draw must still trigger W0010: {dup_wild:?}"
         );
     }
 }

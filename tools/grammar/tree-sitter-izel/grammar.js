@@ -50,7 +50,10 @@ module.exports = grammar({
 
     visibility: ($) => choice("open", "hidden", seq("pkg", optional(seq("(", $.path, ")")))),
 
-    draw_decl: ($) => seq("draw", $.path, optional(seq("::", "*")), optional(";")),
+    draw_path: ($) => seq($.identifier, repeat(seq(choice("::", "/"), $.identifier))),
+
+    draw_decl: ($) =>
+      seq("draw", $.draw_path, optional(seq(choice("::", "/"), "*")), optional(";")),
 
     ward_decl: ($) =>
       seq(

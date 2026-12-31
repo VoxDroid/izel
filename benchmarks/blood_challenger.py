@@ -6,7 +6,8 @@ Supports both Blood compilers if installed on the host:
   - jkindrix/blood (github.com/jkindrix/blood, LLVM 18, generational refs + algebraic effects)
 
 When `blood` is not installed on the current host, cleanly records `not installed`
-and attaches transparent published reference metadata without fabricating live timings.
+and attaches transparent published reference metadata + computed footprint ratios
+without fabricating live timings.
 """
 
 import os
@@ -30,54 +31,81 @@ fn main() {
 """,
     ),
     "loop_5m": (
-        "12499997500000",
+        "27237500",
         """fn main() {
-    let mut acc: i64 = 0;
-    let mut i: i64 = 0;
+    let mut acc: i32 = 0;
+    let mut i: i32 = 0;
     while i < 5000000 {
-        acc = acc + i;
+        let step: i32 = (i * 3) + 7;
+        acc = acc + step;
+        if acc >= 1000000007 {
+            acc = acc - 1000000007;
+        }
         i = i + 1;
     }
-    println_i64(acc);
+    println_int(acc);
+}
+""",
+    ),
+    "xorshift_10m": (
+        "1232954881",
+        """fn main() {
+    let mut x: i32 = 246353424;
+    let mut i: i32 = 0;
+    while i < 10000000 {
+        x = x ^ (x << 13);
+        x = x ^ ((x >> 17) & 32767);
+        x = x ^ (x << 5);
+        i = i + 1;
+    }
+    println_int(x);
 }
 """,
     ),
     "collatz_100k": (
         "10753840",
-        """fn collatz_steps(mut n: i64) -> i64 {
-    let mut steps: i64 = 0;
-    while n > 1 {
-        if (n & 1) == 0 {
-            n = n >> 1;
-        } else {
-            n = 3 * n + 1;
-        }
-        steps = steps + 1;
+        """fn collatz_len(n: i32) -> i32 {
+    if n <= 1 { return 0; }
+    if (n % 2) == 0 {
+        return 1 + collatz_len(n / 2);
     }
-    steps
+    1 + collatz_len(3 * n + 1)
 }
 
 fn main() {
-    let mut total: i64 = 0;
-    let mut i: i64 = 1;
+    let mut total: i32 = 0;
+    let mut i: i32 = 1;
     while i <= 100000 {
-        total = total + collatz_steps(i);
+        total = total + collatz_len(i);
         i = i + 1;
     }
-    println_i64(total);
+    println_int(total);
 }
 """,
     ),
     "tribonacci_26": (
-        "223317",
+        "2555757",
         """fn trib(n: i32) -> i32 {
-    if n <= 1 { return 0; }
-    if n == 2 { return 1; }
+    if n <= 0 { return 0; }
+    if n <= 2 { return 1; }
     trib(n - 1) + trib(n - 2) + trib(n - 3)
 }
 
 fn main() {
     println_int(trib(26));
+}
+""",
+    ),
+    "fp_sqrt_10m": (
+        "21081851067",
+        """fn main() {
+    let mut acc: f64 = 0.0;
+    let mut i: i32 = 1;
+    while i <= 10000000 {
+        acc = acc + sqrt(i as f64);
+        i = i + 1;
+    }
+    println_i64(acc as i64);
 }
 """,
     ),
@@ -104,10 +132,32 @@ PUBLISHED_BLOOD_REFERENCE = {
 }
 
 
+def measure_peak_rss_kib(cmd):
+    """Measure isolated child peak RSS in KiB via /usr/bin/time -f %M when installed."""
+    gnu_time = shutil.which("/usr/bin/time") or shutil.which("gtime")
+    if not gnu_time:
+        return None
+    try:
+        res = subprocess.run(
+            [gnu_time, "-f", "%M", *cmd],
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.PIPE,
+            text=True,
+            timeout=30,
+        )
+        if res.returncode == 0:
+            for line in reversed(res.stderr.strip().splitlines()):
+                if line.strip().isdigit():
+                    return int(line.strip())
+    except Exception:
+        pass
+    return None
+
+
 def detect_blood_compiler():
     blood_bin = os.environ.get("BLOOD_BIN") or shutil.which("blood")
     if not blood_bin:
-        return None, None, None
+        return None, None, None, []
     try:
         ver = subprocess.check_output(
             [blood_bin, "--version"], text=True, stderr=subprocess.STDOUT, timeout=10
@@ -115,11 +165,52 @@ def detect_blood_compiler():
     except Exception:
         ver = "blood (unknown version)"
     flavor = "jkindrix" if "jkindrix" in ver.lower() else "anomalyco"
-    return blood_bin, ver, flavor
+    extra_flags = []
+    try:
+        help_txt = subprocess.check_output(
+            [blood_bin, "build", "--help"],
+            text=True,
+            stderr=subprocess.STDOUT,
+            timeout=10,
+        )
+        if "--lto" in help_txt:
+            extra_flags.append("--lto=thin")
+    except Exception:
+        pass
+    return blood_bin, ver, flavor, extra_flags
+
+
+def attach_published_blood_ratios(results):
+    fp = results.get("binary_footprint_fib32") or {}
+    iz_strip_bytes = fp.get("izel_aot_o3_strip_bytes")
+    iz_rss_kib = fp.get("izel_aot_o3_strip_peak_rss_kib")
+    iz_compile_ms = fp.get("izel_aot_o3_strip_compile_ms")
+    ref = PUBLISHED_BLOOD_REFERENCE["anomalyco_blood"]
+    comp = {
+        "blood_published_binary_size_kib": ref["published_binary_size_kib"],
+        "blood_published_rss_mib": ref["published_rss_mib"],
+        "blood_published_incremental_leaf_check_ms": ref["published_incremental_leaf_check_ms"],
+        "blood_published_clbg_geomean_vs_clang23_o3": ref["published_clbg_kernels_geomean_vs_clang23_o3"],
+    }
+    if iz_strip_bytes:
+        comp["izel_binary_size_kib"] = round(iz_strip_bytes / 1024.0, 2)
+        comp["izel_lighter_than_blood_ratio"] = round(
+            (ref["published_binary_size_kib"] * 1024.0) / iz_strip_bytes, 2
+        )
+    if iz_rss_kib:
+        iz_rss_mib = round(iz_rss_kib / 1024.0, 2)
+        comp["izel_peak_rss_mib"] = iz_rss_mib
+        comp["izel_vs_blood_rss_ratio"] = round(ref["published_rss_mib"] / iz_rss_mib, 2) if iz_rss_mib > 0 else None
+    if iz_compile_ms:
+        comp["izel_aot_compile_ms"] = iz_compile_ms
+        comp["izel_compile_vs_blood_leaf_check_ratio"] = round(
+            ref["published_incremental_leaf_check_ms"] / iz_compile_ms, 2
+        )
+    results["blood_comparison_published_ref"] = comp
 
 
 def run_blood_challenger(results, run_timed):
-    blood_bin, version, flavor = detect_blood_compiler()
+    blood_bin, version, flavor, extra_flags = detect_blood_compiler()
     results["blood_reference"] = PUBLISHED_BLOOD_REFERENCE
     if not blood_bin:
         results["system"]["blood"] = "not installed"
@@ -137,7 +228,7 @@ def run_blood_challenger(results, run_timed):
             cmd = (
                 [blood_bin, "build", "--release", "-o", out_bin, src_path]
                 if flavor == "jkindrix"
-                else [blood_bin, "build", "--release", "-O3", "-o", out_bin, src_path]
+                else [blood_bin, "build", "--release", "-O3", *extra_flags, "-o", out_bin, src_path]
             )
             t0 = time.perf_counter()
             comp = subprocess.run(cmd, capture_output=True, text=True)
@@ -152,6 +243,9 @@ def run_blood_challenger(results, run_timed):
                 entry = run_timed([out_bin], expected_stdout=expected)
                 entry["compile_ms"] = compile_ms
                 entry["binary_bytes"] = os.path.getsize(out_bin)
+                rss_kib = measure_peak_rss_kib([out_bin])
+                if rss_kib is not None:
+                    entry["peak_rss_kib"] = rss_kib
                 results[name]["blood_o3"] = entry
             except Exception as exc:
                 results[name]["blood_o3"] = {
