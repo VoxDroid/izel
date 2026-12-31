@@ -22,8 +22,11 @@ def _find_zig() -> str:
     raise FileNotFoundError("zig binary not found")
 
 
-def _compile_zig(tmp: str, name: str, code: str, link_c: bool = False) -> str:
-    zig = _find_zig()
+def _compile_zig(tmp: str, name: str, code: str, link_c: bool = False) -> str | None:
+    try:
+        zig = _find_zig()
+    except FileNotFoundError:
+        return None
     src = os.path.join(tmp, f"{name}.zig")
     out = os.path.join(tmp, f"{name}_zig")
     cache = os.path.join(tmp, f"zig_cache_{name}")
@@ -37,7 +40,9 @@ def _compile_zig(tmp: str, name: str, code: str, link_c: bool = False) -> str:
     return out
 
 
-def _compile_d(tmp: str, name: str, code: str) -> str:
+def _compile_d(tmp: str, name: str, code: str) -> str | None:
+    if not shutil.which("ldc2"):
+        return None
     src = os.path.join(tmp, f"{name}.d")
     out = os.path.join(tmp, f"{name}_d")
     with open(src, "w", encoding="utf-8") as f:
@@ -51,7 +56,7 @@ def run_zig_d_challengers(
     run_timed: Callable[..., Dict[str, Any]],
 ) -> None:
     """Runs Zig 0.13 (-OReleaseFast) and D (ldc2 1.30 -O3 -release) across all 14 domains."""
-    zig = _find_zig()
+
     with tempfile.TemporaryDirectory(prefix="izel_zig_d_") as tmp:
         # 01. fib32 == 2178309
         exp = "2178309"
@@ -71,8 +76,10 @@ import core.stdc.stdio;
 int fib(int n) { return n <= 1 ? n : fib(n - 1) + fib(n - 2); }
 void main() { printf("%d\\n", fib(32)); }
 """)
-        results["fib32"]["zig_0_13_fast"] = run_timed([zig_b], runs=7, expected_stdout=exp)
-        results["fib32"]["d_ldc2_O3"] = run_timed([d_b], runs=7, expected_stdout=exp)
+        if zig_b is not None:
+            results["fib32"]["zig_0_13_fast"] = run_timed([zig_b], runs=7, expected_stdout=exp)
+        if d_b is not None:
+            results["fib32"]["d_ldc2_O3"] = run_timed([d_b], runs=7, expected_stdout=exp)
 
         # 02. loop_5m
         exp = results["loop_5m"]["expected"]
@@ -104,8 +111,10 @@ void main() {
     printf("%d\\n", acc);
 }
 """)
-        results["loop_5m"]["zig_0_13_fast"] = run_timed([zig_b], runs=7, expected_stdout=exp)
-        results["loop_5m"]["d_ldc2_O3"] = run_timed([d_b], runs=7, expected_stdout=exp)
+        if zig_b is not None:
+            results["loop_5m"]["zig_0_13_fast"] = run_timed([zig_b], runs=7, expected_stdout=exp)
+        if d_b is not None:
+            results["loop_5m"]["d_ldc2_O3"] = run_timed([d_b], runs=7, expected_stdout=exp)
 
         # 03. xorshift_10m == 64802528
         exp = results["xorshift_10m"]["expected"]
@@ -142,8 +151,10 @@ void main() {
     printf("%d\\n", acc);
 }
 """)
-        results["xorshift_10m"]["zig_0_13_fast"] = run_timed([zig_b], runs=7, expected_stdout=exp)
-        results["xorshift_10m"]["d_ldc2_O3"] = run_timed([d_b], runs=7, expected_stdout=exp)
+        if zig_b is not None:
+            results["xorshift_10m"]["zig_0_13_fast"] = run_timed([zig_b], runs=7, expected_stdout=exp)
+        if d_b is not None:
+            results["xorshift_10m"]["d_ldc2_O3"] = run_timed([d_b], runs=7, expected_stdout=exp)
 
         # 04. sieve_1m == 78498
         exp = results["sieve_1m"]["expected"]
@@ -188,8 +199,10 @@ void main() {
     printf("%d\\n", cnt);
 }
 """)
-        results["sieve_1m"]["zig_0_13_fast"] = run_timed([zig_b], runs=7, expected_stdout=exp)
-        results["sieve_1m"]["d_ldc2_O3"] = run_timed([d_b], runs=7, expected_stdout=exp)
+        if zig_b is not None:
+            results["sieve_1m"]["zig_0_13_fast"] = run_timed([zig_b], runs=7, expected_stdout=exp)
+        if d_b is not None:
+            results["sieve_1m"]["d_ldc2_O3"] = run_timed([d_b], runs=7, expected_stdout=exp)
 
         # 05. fp_sqrt_10m
         exp = results["fp_sqrt_10m"]["expected"]
@@ -218,8 +231,10 @@ void main() {
     printf("%.6f\\n", acc);
 }
 """)
-        results["fp_sqrt_10m"]["zig_0_13_fast"] = run_timed([zig_b], runs=7, expected_stdout=exp)
-        results["fp_sqrt_10m"]["d_ldc2_O3"] = run_timed([d_b], runs=7, expected_stdout=exp)
+        if zig_b is not None:
+            results["fp_sqrt_10m"]["zig_0_13_fast"] = run_timed([zig_b], runs=7, expected_stdout=exp)
+        if d_b is not None:
+            results["fp_sqrt_10m"]["d_ldc2_O3"] = run_timed([d_b], runs=7, expected_stdout=exp)
 
         # 06. zone_arena_1m == 340768960
         exp = results["zone_arena_1m"]["expected"]
@@ -273,8 +288,10 @@ void main() {
     printf("%d\\n", total);
 }
 """)
-        results["zone_arena_1m"]["zig_0_13_fast"] = run_timed([zig_b], runs=7, expected_stdout=exp)
-        results["zone_arena_1m"]["d_ldc2_O3"] = run_timed([d_b], runs=7, expected_stdout=exp)
+        if zig_b is not None:
+            results["zone_arena_1m"]["zig_0_13_fast"] = run_timed([zig_b], runs=7, expected_stdout=exp)
+        if d_b is not None:
+            results["zone_arena_1m"]["d_ldc2_O3"] = run_timed([d_b], runs=7, expected_stdout=exp)
 
         # 07. simd_dot_4m
         exp = results["simd_dot_4m"]["expected"]
@@ -316,8 +333,10 @@ void main() {
     printf("%.6f\\n", acc);
 }
 """)
-        results["simd_dot_4m"]["zig_0_13_fast"] = run_timed([zig_b], runs=7, expected_stdout=exp)
-        results["simd_dot_4m"]["d_ldc2_O3"] = run_timed([d_b], runs=7, expected_stdout=exp)
+        if zig_b is not None:
+            results["simd_dot_4m"]["zig_0_13_fast"] = run_timed([zig_b], runs=7, expected_stdout=exp)
+        if d_b is not None:
+            results["simd_dot_4m"]["d_ldc2_O3"] = run_timed([d_b], runs=7, expected_stdout=exp)
 
         # 08. selfhost_lexer_1mb == 380000
         exp = results["selfhost_lexer_1mb"]["expected"]
@@ -414,8 +433,10 @@ void main() {
     printf("%zu\\n", count);
 }
 """)
-        results["selfhost_lexer_1mb"]["zig_0_13_fast"] = run_timed([zig_b], runs=7, expected_stdout=exp)
-        results["selfhost_lexer_1mb"]["d_ldc2_O3"] = run_timed([d_b], runs=7, expected_stdout=exp)
+        if zig_b is not None:
+            results["selfhost_lexer_1mb"]["zig_0_13_fast"] = run_timed([zig_b], runs=7, expected_stdout=exp)
+        if d_b is not None:
+            results["selfhost_lexer_1mb"]["d_ldc2_O3"] = run_timed([d_b], runs=7, expected_stdout=exp)
 
         # 09. collatz_100k == 10753840
         exp = results["collatz_100k"]["expected"]
@@ -447,8 +468,10 @@ void main() {
     printf("%d\\n", total);
 }
 """)
-        results["collatz_100k"]["zig_0_13_fast"] = run_timed([zig_b], runs=7, expected_stdout=exp)
-        results["collatz_100k"]["d_ldc2_O3"] = run_timed([d_b], runs=7, expected_stdout=exp)
+        if zig_b is not None:
+            results["collatz_100k"]["zig_0_13_fast"] = run_timed([zig_b], runs=7, expected_stdout=exp)
+        if d_b is not None:
+            results["collatz_100k"]["d_ldc2_O3"] = run_timed([d_b], runs=7, expected_stdout=exp)
 
         # 10. stage3_selfhost_compile — compiler frontend -> LLVM IR emission speed
         p_zig = os.path.join(tmp, "comp_prog.zig")
@@ -509,8 +532,10 @@ int trib(int n) {
 }
 void main() { printf("%d\\n", trib(26)); }
 """)
-        results["tribonacci_26"]["zig_0_13_fast"] = run_timed([zig_b], runs=7, expected_stdout=exp)
-        results["tribonacci_26"]["d_ldc2_O3"] = run_timed([d_b], runs=7, expected_stdout=exp)
+        if zig_b is not None:
+            results["tribonacci_26"]["zig_0_13_fast"] = run_timed([zig_b], runs=7, expected_stdout=exp)
+        if d_b is not None:
+            results["tribonacci_26"]["d_ldc2_O3"] = run_timed([d_b], runs=7, expected_stdout=exp)
 
         # 12. zone_tree_2m == 1427723612
         exp = results["zone_tree_2m"]["expected"]
@@ -577,8 +602,10 @@ void main() {
     printf("%d\\n", acc);
 }
 """)
-        results["zone_tree_2m"]["zig_0_13_fast"] = run_timed([zig_b], runs=5, expected_stdout=exp)
-        results["zone_tree_2m"]["d_ldc2_O3"] = run_timed([d_b], runs=5, expected_stdout=exp)
+        if zig_b is not None:
+            results["zone_tree_2m"]["zig_0_13_fast"] = run_timed([zig_b], runs=5, expected_stdout=exp)
+        if d_b is not None:
+            results["zone_tree_2m"]["d_ldc2_O3"] = run_timed([d_b], runs=5, expected_stdout=exp)
 
         # 13. matmul_256_simd == 377487360.000000
         exp = results["matmul_256_simd"]["expected"]
@@ -636,8 +663,10 @@ void main() {
     printf("%.6f\\n", checksum);
 }
 """)
-        results["matmul_256_simd"]["zig_0_13_fast"] = run_timed([zig_b], runs=7, expected_stdout=exp)
-        results["matmul_256_simd"]["d_ldc2_O3"] = run_timed([d_b], runs=7, expected_stdout=exp)
+        if zig_b is not None:
+            results["matmul_256_simd"]["zig_0_13_fast"] = run_timed([zig_b], runs=7, expected_stdout=exp)
+        if d_b is not None:
+            results["matmul_256_simd"]["d_ldc2_O3"] = run_timed([d_b], runs=7, expected_stdout=exp)
 
         # 14. conv1d_2m_simd == 170000000.000000
         exp = results["conv1d_2m_simd"]["expected"]
@@ -676,5 +705,7 @@ void main() {
     printf("%.6f\\n", acc);
 }
 """)
-        results["conv1d_2m_simd"]["zig_0_13_fast"] = run_timed([zig_b], runs=7, expected_stdout=exp)
-        results["conv1d_2m_simd"]["d_ldc2_O3"] = run_timed([d_b], runs=7, expected_stdout=exp)
+        if zig_b is not None:
+            results["conv1d_2m_simd"]["zig_0_13_fast"] = run_timed([zig_b], runs=7, expected_stdout=exp)
+        if d_b is not None:
+            results["conv1d_2m_simd"]["d_ldc2_O3"] = run_timed([d_b], runs=7, expected_stdout=exp)

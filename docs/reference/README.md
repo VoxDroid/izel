@@ -50,23 +50,19 @@ Native `Izel.toml` projects (and Cargo-layout projects) support:
 - `izel lint` — run `izel_lint` diagnostics across `src/`
 - `izel doc [--open]` — generate `target/doc/index.html` via `izel_doc`
 - `izel clean` — remove `target/` build artifacts
-- `izel add` / `izel remove` / `izel deps` / `izel audit` — manage and inspect `Izel.toml` dependencies
+- `izel add` / `izel remove` / `izel tree` / `izel lock` / `izel update` / `izel verify` / `izel audit` / `izel publish` / `izel repl` — manage dependencies, lockfiles, audits, registry publishing, and interactive REPL
 
 ## 4. Standard Library (`std`) Index
 
-| Module | Summary |
-|--------|---------|
-| `std::core` | No-alloc core types, memory primitives, and intrinsic traits |
-| `std::prim` / `std::ops` / `std::cmp` | Primitive numeric/boolean methods, operator traits, ordering |
-| `std::option` / `std::result` | Optional (`?T`) and fallible (`Result<T, E>`) combinators |
-| `std::iter` | Lazy iterator traits and fusion-eligible combinators |
-| `std::collections` | `Vec`, `HashMap`, `BTreeMap` |
-| `std::fmt` | Formatting traits and string builders |
-| `std::io` / `std::fs` / `std::os` / `std::env` | Buffered I/O, filesystem, OS process, and environment APIs |
-| `std::math` / `std::hash` / `std::codec` | Numeric math helpers, hashing, and serialization codecs |
-| `std::thread` / `std::sync` / `std::atomic` / `std::flow` | Threads, channels, atomics, and structured `flow`/`tide` concurrency |
-| `std::witness` | Built-in refinement witnesses (`NonZero`, `InBounds`, `Sorted`) |
-| `std::test` / `std::bench` | Unit testing assertions and micro-benchmark harness |
+The 32 shipped standard-library modules under `std/*.iz` (`draw std/<module>`):
+
+| Group | Modules |
+|-------|---------|
+| Core, Memory & Math | `std/bits`, `std/bytes`, `std/collections`, `std/math`, `std/mem`, `std/rand`, `std/str` |
+| I/O, OS & CLI | `std/args`, `std/env`, `std/fs`, `std/glob`, `std/io`, `std/path`, `std/process`, `std/tui` |
+| Concurrency & Time | `std/datetime`, `std/sync`, `std/thread`, `std/time` |
+| Networking & Web | `std/http`, `std/ip`, `std/net`, `std/url` |
+| Encoding, Formats & Crypto | `std/base64`, `std/crypto`, `std/csv`, `std/hash`, `std/json`, `std/regex`, `std/semver`, `std/toml`, `std/uuid` |
 
 For full normative standard library signatures and language specification details, see:
 - `docs/spec/appendix-c-stdlib.md`

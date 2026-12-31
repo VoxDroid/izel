@@ -3418,72 +3418,57 @@ impl<'ctx, 'a> MirCodegen<'ctx, 'a> {
                     .build_select(oob, oob_val, shifted, "shr_safe")
                     .expect("LLVM IR builder"))
             }
-            BinOp::Eq => Ok(self
-                .builder
-                .build_int_compare(IntPredicate::EQ, l, r, "eq_tmp")
-                .expect("LLVM IR builder")
-                .into()),
-            BinOp::Ne => Ok(self
-                .builder
-                .build_int_compare(IntPredicate::NE, l, r, "ne_tmp")
-                .expect("LLVM IR builder")
-                .into()),
-            BinOp::Lt => Ok(self
-                .builder
-                .build_int_compare(
-                    if is_unsigned {
-                        IntPredicate::ULT
-                    } else {
-                        IntPredicate::SLT
-                    },
-                    l,
-                    r,
-                    "lt_tmp",
-                )
-                .expect("LLVM IR builder")
-                .into()),
-            BinOp::Le => Ok(self
-                .builder
-                .build_int_compare(
-                    if is_unsigned {
-                        IntPredicate::ULE
-                    } else {
-                        IntPredicate::SLE
-                    },
-                    l,
-                    r,
-                    "le_tmp",
-                )
-                .expect("LLVM IR builder")
-                .into()),
-            BinOp::Gt => Ok(self
-                .builder
-                .build_int_compare(
-                    if is_unsigned {
-                        IntPredicate::UGT
-                    } else {
-                        IntPredicate::SGT
-                    },
-                    l,
-                    r,
-                    "gt_tmp",
-                )
-                .expect("LLVM IR builder")
-                .into()),
-            BinOp::Ge => Ok(self
-                .builder
-                .build_int_compare(
-                    if is_unsigned {
-                        IntPredicate::UGE
-                    } else {
-                        IntPredicate::SGE
-                    },
-                    l,
-                    r,
-                    "ge_tmp",
-                )
-                .expect("LLVM IR builder")
-                .into()),
+            BinOp::Eq | BinOp::Ne | BinOp::Lt | BinOp::Le | BinOp::Gt | BinOp::Ge => {
+                let cmp = if lhs_unsigned != rhs_unsigned {
+                    let signed_val = if lhs_unsigned { r } else { l };
+                    let s_neg = self
+                        .builder
+                        .build_int_compare(
+                            IntPredicate::SLT,
+                            signed_val,
+                            signed_val.get_type().const_zero(),
+                            "mixed_s_neg",
+                        )
+                        .expect("LLVM IR builder");
+                    let (u_pred, neg_res) = match op {
+                        BinOp::Eq => (IntPredicate::EQ, false),
+                        BinOp::Ne => (IntPredicate::NE, true),
+                        BinOp::Lt => (IntPredicate::ULT, !lhs_unsigned),
+                        BinOp::Le => (IntPredicate::ULE, !lhs_unsigned),
+                        BinOp::Gt => (IntPredicate::UGT, lhs_unsigned),
+                        _ => (IntPredicate::UGE, lhs_unsigned),
+                    };
+                    let u_cmp = self
+                        .builder
+                        .build_int_compare(u_pred, l, r, "mixed_ucmp")
+                        .expect("LLVM IR builder");
+                    let neg_const = self
+                        .context
+                        .bool_type()
+                        .const_int(u64::from(neg_res), false);
+                    self.builder
+                        .build_select(s_neg, neg_const, u_cmp, "mixed_cmp")
+                        .expect("LLVM IR builder")
+                        .into_int_value()
+                } else {
+                    let pred = match op {
+                        BinOp::Eq => IntPredicate::EQ,
+                        BinOp::Ne => IntPredicate::NE,
+                        BinOp::Lt if is_unsigned => IntPredicate::ULT,
+                        BinOp::Lt => IntPredicate::SLT,
+                        BinOp::Le if is_unsigned => IntPredicate::ULE,
+                        BinOp::Le => IntPredicate::SLE,
+                        BinOp::Gt if is_unsigned => IntPredicate::UGT,
+                        BinOp::Gt => IntPredicate::SGT,
+                        _ if is_unsigned => IntPredicate::UGE,
+                        _ => IntPredicate::SGE,
+                    };
+                    self.builder
+                        .build_int_compare(pred, l, r, "cmp_tmp")
+                        .expect("LLVM IR builder")
+                };
+                Ok(cmp.into())
+            }
         }
     }
 
@@ -6787,6 +6772,28 @@ impl<'ctx, 'a> Codegen<'ctx, 'a> {
                     .expect("LLVM IR builder")
                     .as_pointer_value();
 
+                let child_bb = self.context.append_basic_block(function, "link_child");
+                let parent_bb = self.context.append_basic_block(function, "link_parent");
+                let err_bb = self.context.append_basic_block(function, "link_err");
+                let wait_bb = self.context.append_basic_block(function, "link_wait");
+                let fork_bb = self.context.append_basic_block(function, "link_fork");
+                let ll_null = self
+                    .builder
+                    .build_is_null(ll_ptr, "ll_null")
+                    .expect("LLVM IR builder");
+                let bin_null = self
+                    .builder
+                    .build_is_null(bin_ptr, "bin_null")
+                    .expect("LLVM IR builder");
+                let any_null = self
+                    .builder
+                    .build_or(ll_null, bin_null, "link_arg_null")
+                    .expect("LLVM IR builder");
+                self.builder
+                    .build_conditional_branch(any_null, err_bb, fork_bb)
+                    .expect("LLVM IR builder");
+
+                self.builder.position_at_end(fork_bb);
                 let pid = self
                     .builder
                     .build_call(fork_fn, &[], "pid")
@@ -6804,10 +6811,6 @@ impl<'ctx, 'a> Codegen<'ctx, 'a> {
                         "is_child",
                     )
                     .expect("LLVM IR builder");
-                let child_bb = self.context.append_basic_block(function, "link_child");
-                let parent_bb = self.context.append_basic_block(function, "link_parent");
-                let err_bb = self.context.append_basic_block(function, "link_err");
-                let wait_bb = self.context.append_basic_block(function, "link_wait");
                 self.builder
                     .build_conditional_branch(is_child, child_bb, parent_bb)
                     .expect("LLVM IR builder");
@@ -6877,13 +6880,28 @@ impl<'ctx, 'a> Codegen<'ctx, 'a> {
                 self.builder
                     .build_store(status_ptr, i32_ty.const_zero())
                     .expect("LLVM IR builder");
-                self.builder
+                let wrc = self
+                    .builder
                     .build_call(
                         waitpid_fn,
                         &[pid.into(), status_ptr.into(), i32_ty.const_zero().into()],
                         "wrc",
                     )
+                    .expect("LLVM IR builder")
+                    .try_as_basic_value()
+                    .basic()
+                    .unwrap()
+                    .into_int_value();
+                let wait_ok_bb = self.context.append_basic_block(function, "link_wait_ok");
+                let wait_ok = self
+                    .builder
+                    .build_int_compare(inkwell::IntPredicate::EQ, wrc, pid, "wait_ok")
                     .expect("LLVM IR builder");
+                self.builder
+                    .build_conditional_branch(wait_ok, wait_ok_bb, err_bb)
+                    .expect("LLVM IR builder");
+
+                self.builder.position_at_end(wait_ok_bb);
                 let st = self
                     .builder
                     .build_load(i32_ty, status_ptr, "st")
@@ -8058,6 +8076,26 @@ impl<'ctx, 'a> Codegen<'ctx, 'a> {
         let strlen = self.get_strlen();
         let fwrite = self.get_fwrite();
         let fclose = self.get_fclose();
+        let err_bb = self.context.append_basic_block(function, "io_err");
+        let open_bb = self.context.append_basic_block(function, "io_open");
+        let ok_bb = self.context.append_basic_block(function, "io_ok");
+        let path_null = self
+            .builder
+            .build_is_null(path, "path_null")
+            .expect("LLVM IR builder");
+        let content_null = self
+            .builder
+            .build_is_null(content, "content_null")
+            .expect("LLVM IR builder");
+        let bad_arg = self
+            .builder
+            .build_or(path_null, content_null, "io_bad_arg")
+            .expect("LLVM IR builder");
+        self.builder
+            .build_conditional_branch(bad_arg, err_bb, open_bb)
+            .expect("LLVM IR builder");
+
+        self.builder.position_at_end(open_bb);
         let mode_ptr = self
             .builder
             .build_global_string_ptr(mode, mode_name)
@@ -8075,8 +8113,6 @@ impl<'ctx, 'a> Codegen<'ctx, 'a> {
             .builder
             .build_is_null(fp, "fp_is_null")
             .expect("LLVM IR builder");
-        let err_bb = self.context.append_basic_block(function, "io_err");
-        let ok_bb = self.context.append_basic_block(function, "io_ok");
         self.builder
             .build_conditional_branch(is_null, err_bb, ok_bb)
             .expect("LLVM IR builder");
@@ -8097,19 +8133,50 @@ impl<'ctx, 'a> Codegen<'ctx, 'a> {
             .unwrap()
             .into_int_value();
         let one = self.context.i64_type().const_int(1, false);
-        self.builder
+        let written = self
+            .builder
             .build_call(
                 fwrite,
                 &[content.into(), one.into(), len.into(), fp.into()],
                 "written",
             )
-            .expect("LLVM IR builder");
-        self.builder
+            .expect("LLVM IR builder")
+            .try_as_basic_value()
+            .basic()
+            .unwrap()
+            .into_int_value();
+        let closed = self
+            .builder
             .build_call(fclose, &[fp.into()], "closed")
+            .expect("LLVM IR builder")
+            .try_as_basic_value()
+            .basic()
+            .unwrap()
+            .into_int_value();
+        let write_ok = self
+            .builder
+            .build_int_compare(IntPredicate::EQ, written, len, "write_ok")
+            .expect("LLVM IR builder");
+        let close_ok = self
+            .builder
+            .build_int_compare(
+                IntPredicate::EQ,
+                closed,
+                self.context.i32_type().const_zero(),
+                "close_ok",
+            )
+            .expect("LLVM IR builder");
+        let all_ok = self
+            .builder
+            .build_and(write_ok, close_ok, "io_all_ok")
             .expect("LLVM IR builder");
         let zero = self.context.i32_type().const_zero();
+        let ret = self
+            .builder
+            .build_select(all_ok, zero, neg_one, "io_ret")
+            .expect("LLVM IR builder");
         self.builder
-            .build_return(Some(&zero))
+            .build_return(Some(&ret))
             .expect("LLVM IR builder");
     }
 
@@ -17104,8 +17171,8 @@ mod tests {
         let mut mcg = MirCodegen::new(&context, &cg2.module, &cg2.builder);
         mcg.gen_mir_body(test_fn, &body).expect("gen_mir_body");
         let ir2 = cg2.module.print_to_string().to_string();
-        assert_eq!(ir2.matches("icmp ult").count(), 2, "IR:\n{ir2}");
-        assert_eq!(ir2.matches("icmp slt").count(), 1, "IR:\n{ir2}");
+        assert_eq!(ir2.matches("icmp ult").count(), 3, "IR:\n{ir2}");
+        assert!(ir2.contains("mixed_cmp"), "IR:\n{ir2}");
     }
 
     #[test]
@@ -18977,5 +19044,87 @@ mod tests {
         assert_eq!(izel_io_last_status(), 0);
         assert_eq!(izel_time_sleep_ms(1), 0);
         assert_eq!(izel_io_last_status(), 0);
+    }
+
+    #[test]
+    fn test_v01090_mixed_signedness_cmp_and_io_link_guards() {
+        let context = Context::create();
+        let cg = Codegen::new(&context, "v01090_mixed_cmp", "");
+        let mut body = izel_mir::MirBody::new();
+        let i32_ty = izel_typeck::type_system::Type::Prim(izel_typeck::type_system::PrimType::I32);
+        let u64_ty = izel_typeck::type_system::Type::Prim(izel_typeck::type_system::PrimType::U64);
+        let bool_ty =
+            izel_typeck::type_system::Type::Prim(izel_typeck::type_system::PrimType::Bool);
+        let s = izel_mir::Local(0);
+        body.locals.push(izel_mir::LocalData {
+            name: "s".into(),
+            ty: i32_ty,
+        });
+        let u = izel_mir::Local(1);
+        body.locals.push(izel_mir::LocalData {
+            name: "u".into(),
+            ty: u64_ty,
+        });
+        let b = izel_mir::Local(2);
+        body.locals.push(izel_mir::LocalData {
+            name: "b".into(),
+            ty: bool_ty,
+        });
+        let bb = body.entry;
+        body.blocks[bb]
+            .instructions
+            .push(izel_mir::Instruction::Assign(
+                s,
+                izel_mir::Rvalue::Use(izel_mir::Operand::Constant(izel_mir::Constant::Int(-1))),
+            ));
+        body.blocks[bb]
+            .instructions
+            .push(izel_mir::Instruction::Assign(
+                u,
+                izel_mir::Rvalue::Use(izel_mir::Operand::Constant(izel_mir::Constant::Int(10))),
+            ));
+        for op in [
+            BinOp::Eq,
+            BinOp::Ne,
+            BinOp::Lt,
+            BinOp::Le,
+            BinOp::Gt,
+            BinOp::Ge,
+        ] {
+            body.blocks[bb]
+                .instructions
+                .push(izel_mir::Instruction::Assign(
+                    b,
+                    izel_mir::Rvalue::Binary(
+                        op,
+                        izel_mir::Operand::Copy(s),
+                        izel_mir::Operand::Copy(u),
+                    ),
+                ));
+            body.blocks[bb]
+                .instructions
+                .push(izel_mir::Instruction::Assign(
+                    b,
+                    izel_mir::Rvalue::Binary(
+                        op,
+                        izel_mir::Operand::Copy(u),
+                        izel_mir::Operand::Copy(s),
+                    ),
+                ));
+        }
+        body.blocks[bb].terminator = Some(izel_mir::Terminator::Return(Some(
+            izel_mir::Operand::Copy(b),
+        )));
+        let f = cg
+            .module
+            .add_function("mixed_all", context.bool_type().fn_type(&[], false), None);
+        let mut mcg = MirCodegen::new(&context, &cg.module, &cg.builder);
+        mcg.gen_mir_body(f, &body).expect("gen_mir_body");
+        let ir = cg.module.print_to_string().to_string();
+        assert_eq!(
+            ir.matches("= select i1 %mixed_s_neg").count(),
+            12,
+            "IR:\n{ir}"
+        );
     }
 }

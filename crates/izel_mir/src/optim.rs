@@ -601,6 +601,16 @@ fn int_width_and_min(dest: Local, locals: &[crate::LocalData]) -> (i128, Option<
     }
 }
 
+fn rvalue_blocks_licm(rv: &Rvalue) -> bool {
+    match rv {
+        Rvalue::Ref(_, _) | Rvalue::Array(_) => true,
+        Rvalue::Use(op) | Rvalue::Unary(_, op) | Rvalue::Cast(op, _) => {
+            matches!(op, Operand::Move(_))
+        }
+        Rvalue::Binary(_, l, r) => matches!(l, Operand::Move(_)) || matches!(r, Operand::Move(_)),
+    }
+}
+
 fn rvalue_may_trap(rv: &Rvalue, dest: Local, locals: &[crate::LocalData]) -> bool {
     let type_local = match rv {
         Rvalue::Binary(_, Operand::Copy(l) | Operand::Move(l), _)
@@ -1013,7 +1023,7 @@ impl Licm {
                     let sp = body.instr_spans.remove(&(node, old_idx));
                     let is_invariant = match &instr {
                         Instruction::Assign(dest, rv)
-                            if !matches!(rv, Rvalue::Ref(_, _) | Rvalue::Array(_))
+                            if !rvalue_blocks_licm(rv)
                                 && !rvalue_may_trap(rv, *dest, &body.locals) =>
                         {
                             let mut used = HashSet::new();
@@ -1706,12 +1716,17 @@ impl Tco {
     }
 
     pub fn run_for_name(body: &mut MirBody, fn_name: &str) -> bool {
-        let has_zone = body.blocks.node_weights().any(|bb| {
-            bb.instructions
-                .iter()
-                .any(|inst| matches!(inst, Instruction::ZoneEnter(_)))
+        let arg_count = body.arg_count;
+        let has_zone_or_addr_taken_param = body.blocks.node_weights().any(|bb| {
+            bb.instructions.iter().any(|inst| {
+                matches!(inst, Instruction::ZoneEnter(_))
+                    || matches!(
+                        inst,
+                        Instruction::Assign(_, Rvalue::Ref(l, _)) if l.0 < arg_count
+                    )
+            })
         });
-        if has_zone {
+        if has_zone_or_addr_taken_param {
             return false;
         }
         let mut changed = false;
@@ -7090,4 +7105,109 @@ fn test_v0960_optim_copy_prop_and_inline_cast_array() {
         ("caller_fn".to_string(), caller),
     ];
     let _ = Inline::run_module(&mut bodies);
+}
+
+#[test]
+fn test_v01090_licm_move_and_tco_addr_taken_param() {
+    let i32_ty = izel_typeck::type_system::Type::Prim(izel_typeck::type_system::PrimType::I32);
+    let ptr_ty = izel_typeck::type_system::Type::Pointer(
+        Box::new(i32_ty.clone()),
+        false,
+        izel_typeck::type_system::Lifetime::Static,
+    );
+    assert!(rvalue_blocks_licm(&Rvalue::Ref(Local(0), false)));
+    assert!(rvalue_blocks_licm(&Rvalue::Array(vec![])));
+    assert!(rvalue_blocks_licm(&Rvalue::Use(Operand::Move(Local(0)))));
+    assert!(!rvalue_blocks_licm(&Rvalue::Use(Operand::Copy(Local(0)))));
+    assert!(rvalue_blocks_licm(&Rvalue::Unary(
+        UnOp::Neg,
+        Operand::Move(Local(0))
+    )));
+    assert!(rvalue_blocks_licm(&Rvalue::Cast(
+        Operand::Move(Local(0)),
+        izel_typeck::type_system::Type::Prim(izel_typeck::type_system::PrimType::I64)
+    )));
+    assert!(rvalue_blocks_licm(&Rvalue::Binary(
+        BinOp::Add,
+        Operand::Move(Local(0)),
+        Operand::Copy(Local(1))
+    )));
+    assert!(rvalue_blocks_licm(&Rvalue::Binary(
+        BinOp::Add,
+        Operand::Copy(Local(0)),
+        Operand::Move(Local(1))
+    )));
+    assert!(!rvalue_blocks_licm(&Rvalue::Binary(
+        BinOp::Add,
+        Operand::Copy(Local(0)),
+        Operand::Copy(Local(1))
+    )));
+
+    let mut body = MirBody::new();
+    body.arg_count = 1;
+    let p0 = Local(0);
+    body.locals.push(LocalData {
+        name: "n".into(),
+        ty: i32_ty.clone(),
+    });
+    let r0 = Local(1);
+    body.locals.push(LocalData {
+        name: "r".into(),
+        ty: ptr_ty,
+    });
+    let res = Local(2);
+    body.locals.push(LocalData {
+        name: "res".into(),
+        ty: i32_ty.clone(),
+    });
+    let entry = body.entry;
+    body.blocks[entry]
+        .instructions
+        .push(Instruction::Assign(r0, Rvalue::Ref(p0, false)));
+    body.blocks[entry].instructions.push(Instruction::Call(
+        Some(res),
+        "rec".into(),
+        vec![Operand::Copy(p0)],
+    ));
+    body.blocks[entry].terminator = Some(Terminator::Return(Some(Operand::Copy(res))));
+    assert!(!Tco::run_for_name(&mut body, "rec"));
+
+    // Taking the address of a non-param local (l.0 >= arg_count) does not block TCO.
+    let mut body2 = MirBody::new();
+    body2.arg_count = 1;
+    let p0_2 = Local(0);
+    body2.locals.push(LocalData {
+        name: "n".into(),
+        ty: i32_ty.clone(),
+    });
+    let loc = Local(1);
+    body2.locals.push(LocalData {
+        name: "loc".into(),
+        ty: i32_ty.clone(),
+    });
+    let r_loc = Local(2);
+    body2.locals.push(LocalData {
+        name: "r_loc".into(),
+        ty: izel_typeck::type_system::Type::Pointer(
+            Box::new(i32_ty.clone()),
+            false,
+            izel_typeck::type_system::Lifetime::Static,
+        ),
+    });
+    let res2 = Local(3);
+    body2.locals.push(LocalData {
+        name: "res".into(),
+        ty: i32_ty,
+    });
+    let entry2 = body2.entry;
+    body2.blocks[entry2]
+        .instructions
+        .push(Instruction::Assign(r_loc, Rvalue::Ref(loc, false)));
+    body2.blocks[entry2].instructions.push(Instruction::Call(
+        Some(res2),
+        "rec2".into(),
+        vec![Operand::Copy(p0_2)],
+    ));
+    body2.blocks[entry2].terminator = Some(Terminator::Return(Some(Operand::Copy(res2))));
+    assert!(Tco::run_for_name(&mut body2, "rec2"));
 }

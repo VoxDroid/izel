@@ -146,24 +146,48 @@ fn format_const_expr_prec(expr: &ast::Expr, parent_prec: u8, is_rhs: bool) -> St
             }
         }
         ast::Expr::WitnessNew(arg) => format!("Witness::<{}>::new()", format_generic_arg(arg)),
-        ast::Expr::Raw(inner) => format!("raw {}", format_const_expr_prec(inner, 13, false)),
-        ast::Expr::Tide(inner) => format!("tide {}", format_const_expr_prec(inner, 13, false)),
+        ast::Expr::Raw(inner) => {
+            let formatted = format!("raw {}", format_const_expr_prec(inner, 13, false));
+            if parent_prec > 12 {
+                format!("({formatted})")
+            } else {
+                formatted
+            }
+        }
+        ast::Expr::Tide(inner) => {
+            let formatted = format!("tide {}", format_const_expr_prec(inner, 13, false));
+            if parent_prec > 12 {
+                format!("({formatted})")
+            } else {
+                formatted
+            }
+        }
         ast::Expr::Cascade { expr, context } => {
             let base = format!("{}?", format_const_expr_prec(expr, 13, false));
-            if let Some(ctx) = context {
+            let formatted = if let Some(ctx) = context {
                 format!("{} : {}", base, format_const_expr_prec(ctx, 0, false))
             } else {
                 base
+            };
+            if parent_prec > 12 {
+                format!("({formatted})")
+            } else {
+                formatted
             }
         }
         ast::Expr::Given {
             cond, else_expr, ..
         } => {
             let head = format!("given {} {{ ... }}", format_const_expr_prec(cond, 0, false));
-            if let Some(else_e) = else_expr {
+            let formatted = if let Some(else_e) = else_expr {
                 format!("{} else {}", head, format_const_expr_prec(else_e, 0, false))
             } else {
                 head
+            };
+            if parent_prec > 0 {
+                format!("({formatted})")
+            } else {
+                formatted
             }
         }
         _ => "_".to_string(),
@@ -519,8 +543,11 @@ impl DocGenerator {
                 self.output.push('\n');
             }
             ast::Item::Dual(d) => {
-                self.output
-                    .push_str(&format!("{hashes} Dual: {}\n", d.name));
+                self.output.push_str(&format!(
+                    "{hashes} Dual: {}{}\n",
+                    d.name,
+                    Self::format_generics(&d.generic_params)
+                ));
                 self.push_docs(&d.attributes);
                 self.heading_level += 1;
                 for sub in &d.items {
@@ -1462,5 +1489,57 @@ forge main() {}";
         };
         assert_eq!(format_const_expr(&given_else), "given ok { ... } else 0");
         assert_eq!(DocGenerator::escape_html("a'b"), "a&#39;b");
+    }
+
+    #[test]
+    fn test_v01090_doc_dual_generics_and_const_expr_parens() {
+        let dual_item = ast::Item::Dual(ast::Dual {
+            name: "Pair".into(),
+            generic_params: vec![ast::GenericParam {
+                name: "T".into(),
+                bounds: vec![],
+                span: Span::dummy(),
+            }],
+            items: vec![],
+            visibility: ast::Visibility::Open,
+            attributes: vec![],
+            span: Span::dummy(),
+        });
+        let module = ast::Module {
+            items: vec![dual_item],
+        };
+        let mut gen = DocGenerator::new();
+        let out = gen.generate(&module);
+        assert!(out.contains("Dual: Pair<T>"), "{out}");
+
+        let raw_e = ast::Expr::Raw(Box::new(ast::Expr::Literal(ast::Literal::Int(1))));
+        let tide_e = ast::Expr::Tide(Box::new(ast::Expr::Literal(ast::Literal::Int(2))));
+        let casc_e = ast::Expr::Cascade {
+            expr: Box::new(ast::Expr::Ident("f".into(), Span::dummy())),
+            context: None,
+        };
+        let given_e = ast::Expr::Given {
+            cond: Box::new(ast::Expr::Ident("ok".into(), Span::dummy())),
+            then_block: ast::Block {
+                stmts: vec![],
+                expr: None,
+                span: Span::dummy(),
+            },
+            else_expr: None,
+        };
+        assert_eq!(format_const_expr_prec(&raw_e, 13, false), "(raw 1)");
+        assert_eq!(format_const_expr_prec(&tide_e, 13, false), "(tide 2)");
+        assert_eq!(format_const_expr_prec(&casc_e, 13, false), "(f?)");
+        assert_eq!(
+            format_const_expr_prec(&given_e, 1, false),
+            "(given ok { ... })"
+        );
+        assert_eq!(format_const_expr_prec(&raw_e, 0, false), "raw 1");
+        assert_eq!(format_const_expr_prec(&tide_e, 0, false), "tide 2");
+        assert_eq!(format_const_expr_prec(&casc_e, 0, false), "f?");
+        assert_eq!(
+            format_const_expr_prec(&given_e, 0, false),
+            "given ok { ... }"
+        );
     }
 }

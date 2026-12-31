@@ -750,9 +750,16 @@ echo fmt"{acc:.6f}"
     sys_info["gpp"] = subprocess.check_output(["g++", "--version"], text=True).splitlines()[0].strip()
     sys_info["go"] = subprocess.check_output(["go", "version"], text=True).strip()
     sys_info["nim"] = subprocess.check_output(["nim", "--version"], text=True).splitlines()[0].strip() if HAS_NIM else "not installed"
-    sys_info["zig"] = f"zig {subprocess.check_output([_find_zig(), 'version'], text=True).strip()}" if shutil.which("zig") else "not installed"
-    sys_info["ldc2"] = subprocess.check_output(["ldc2", "--version"], text=True).splitlines()[0].strip() if shutil.which("ldc2") else "not installed"
+    try:
+        zig_bin = _find_zig()
+        has_zig = True
+    except FileNotFoundError:
+        zig_bin = None
+        has_zig = False
+    has_ldc2 = bool(shutil.which("ldc2"))
+    sys_info["zig"] = f"zig {subprocess.check_output([zig_bin, 'version'], text=True).strip()}" if has_zig else "not installed"
+    sys_info["ldc2"] = subprocess.check_output(["ldc2", "--version"], text=True).splitlines()[0].strip() if has_ldc2 else "not installed"
 
     # Run Zig 0.13 (-OReleaseFast) and D (ldc2 1.30 -O3 -release) across all 14 domains
-    if shutil.which('zig') or shutil.which('ldc2'):
+    if has_zig or has_ldc2:
         run_zig_d_challengers(results, run_timed)

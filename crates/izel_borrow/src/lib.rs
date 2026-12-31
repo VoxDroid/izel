@@ -15,6 +15,7 @@ pub struct ActiveBorrow {
     pub is_mut: bool,
     pub origin_block: izel_mir::BlockId,
     pub origin_inst: usize,
+    pub live_in_origin: bool,
     pub region: FxHashSet<izel_mir::BlockId>,
     pub last_use_in_block: FxHashMap<izel_mir::BlockId, usize>,
 }
@@ -31,7 +32,7 @@ impl BorrowChecker {
         if !b.region.contains(&block) {
             return false;
         }
-        if block == b.origin_block && idx <= b.origin_inst {
+        if block == b.origin_block && !b.live_in_origin && idx <= b.origin_inst {
             return false;
         }
         if let Some(&last_use) = b.last_use_in_block.get(&block) {
@@ -342,6 +343,7 @@ impl BorrowChecker {
                     let mut region = FxHashSet::default();
                     region.insert(node);
                     let mut last_use_in_block = FxHashMap::default();
+                    let mut live_in_origin = false;
                     if !origin_live_out && !origin_term_uses {
                         if let Some(last_idx) = origin_last_use {
                             last_use_in_block.insert(node, last_idx);
@@ -362,6 +364,10 @@ impl BorrowChecker {
                                 }
                             }
                         }
+                        live_in_origin = liveness
+                            .live_in
+                            .get(&node)
+                            .is_some_and(|s| aliases.iter().any(|a| s.contains(a)));
 
                         for (bn, live_set) in &liveness.live_out {
                             if aliases.iter().any(|a| live_set.contains(a)) {
@@ -403,6 +409,7 @@ impl BorrowChecker {
                             is_mut: *is_mut,
                             origin_block: node,
                             origin_inst: inst_idx,
+                            live_in_origin,
                             region,
                             last_use_in_block,
                         });
@@ -993,31 +1000,9 @@ impl BorrowChecker {
                         {
                             let reachable_from_exit = Self::blocks_reachable_from(mir, node);
                             for local in &alloc_locals {
+                                let mut escaped = false;
                                 if let Some(borrows) = active_borrows.get(local) {
                                     for b in borrows {
-                                        // A simple check: if the borrow is live in any block that
-                                        // is AFTER the block containing ZoneExit, it definitely escapes.
-                                        // Furthermore, if it is live OUT of the block containing ZoneExit
-                                        // (which means it's used after the ZoneExit instruction in the same block
-                                        // or in a subsequent block).
-
-                                        // `node` is the BlockId containing the ZoneExit instruction.
-                                        // If the borrow's region contains any block with index > node.index(), it escapes.
-                                        // If the borrow's region contains `node` ITSELF, but the actual usage
-                                        // is after the `ZoneExit` instruction... how do we know?
-                                        // The simplest abstraction for our NLL is: a borrow escapes if its region
-                                        // contains any block >= `node` (the exit block).
-                                        // Wait, what if the `ZoneExit` is the last instruction, and the borrow
-                                        // was used in the SAME block BEFORE `ZoneExit`?
-                                        // If so, the borrow is NOT live OUT of the `node` block (assuming no later uses).
-                                        // BUT our `LivenessAnalysis` in `infer_borrow_regions` adds the block where the
-                                        // borrow was created to `b.region`. So if created in `B2`, `B2` is in region.
-                                        // In our failing test, it's created in `B2`, `ZoneExit` is in `B3`, and used in `B3`.
-                                        // So `b.region` should contain `B3`.
-                                        // In the passing test, it's created in `B2`, used in `B2`, `ZoneExit` in `B3`.
-                                        // So `b.region` contains ONLY `B2`.
-                                        // Therefore, if `b.region` contains ANY block >= `node`, it escapes!
-
                                         let ref_locals: FxHashSet<Local> = ref_sources
                                             .iter()
                                             .filter_map(|(&r, srcs)| {
@@ -1043,9 +1028,34 @@ impl BorrowChecker {
                                         });
                                         if escapes {
                                             self.errors.push(format!("reference to zone-allocated data escapes zone '{}'", name));
-                                            // Prevent multiple errors for the same variable
+                                            escaped = true;
                                             break;
                                         }
+                                    }
+                                }
+                                if !escaped {
+                                    let mut single = FxHashSet::default();
+                                    single.insert(*local);
+                                    let used_after_exit =
+                                        block.instructions[inst_idx + 1..].iter().any(|later| {
+                                            Self::instruction_uses_any(later, &single)
+                                        }) || Self::terminator_uses_any(
+                                            block.terminator.as_ref(),
+                                            &single,
+                                        ) || reachable_from_exit.iter().any(|rb| {
+                                            *rb != node
+                                                && (mir.blocks[*rb].instructions.iter().any(
+                                                    |ins| Self::instruction_uses_any(ins, &single),
+                                                ) || Self::terminator_uses_any(
+                                                    mir.blocks[*rb].terminator.as_ref(),
+                                                    &single,
+                                                ))
+                                        });
+                                    if used_after_exit {
+                                        self.errors.push(format!(
+                                            "reference to zone-allocated data escapes zone '{}'",
+                                            name
+                                        ));
                                     }
                                 }
                             }
@@ -4464,5 +4474,182 @@ mod tests {
             bc.check(&mir).is_err(),
             "writing x while aliased via Array+Cast must fail"
         );
+    }
+
+    #[test]
+    fn test_v01090_unborrowed_zone_local_escape_and_loop_live_in_origin() {
+        let i32_ty = Type::Prim(izel_typeck::type_system::PrimType::I32);
+        let ptr_ty = Type::Pointer(
+            Box::new(i32_ty.clone()),
+            false,
+            izel_typeck::type_system::Lifetime::Static,
+        );
+
+        // 1a) Unborrowed zone-allocated local holding a ref escaping past ZoneExit in same block
+        let mut mir = MirBody::new();
+        let b0 = mir.entry;
+        let b1 = mir.blocks.add_node(BasicBlock {
+            instructions: vec![],
+            terminator: None,
+        });
+        let z_loc = Local(0);
+        mir.locals.push(LocalData {
+            name: "z_ptr".into(),
+            ty: ptr_ty.clone(),
+        });
+        let out_loc = Local(1);
+        mir.locals.push(LocalData {
+            name: "out".into(),
+            ty: ptr_ty.clone(),
+        });
+        let alloc_loc = Local(2);
+        mir.locals.push(LocalData {
+            name: "z_alloc".into(),
+            ty: ptr_ty.clone(),
+        });
+        mir.blocks[b0]
+            .instructions
+            .push(Instruction::ZoneEnter("arena".into()));
+        mir.blocks[b0].instructions.push(Instruction::Assign(
+            z_loc,
+            Rvalue::Use(Operand::Copy(alloc_loc)),
+        ));
+        mir.blocks[b0]
+            .instructions
+            .push(Instruction::ZoneExit("arena".into()));
+        mir.blocks[b0].instructions.push(Instruction::Assign(
+            out_loc,
+            Rvalue::Use(Operand::Copy(z_loc)),
+        ));
+        mir.blocks[b0].terminator = Some(Terminator::Goto(b1));
+        mir.blocks[b1].terminator = Some(Terminator::Return(Some(Operand::Copy(out_loc))));
+        mir.blocks.add_edge(b0, b1, ControlFlow::Unconditional);
+        let mut bc = BorrowChecker::new();
+        assert!(
+            bc.check(&mir).is_err(),
+            "unborrowed ref-holding zone local escaping in same block must fail"
+        );
+
+        // 1b) Successor block escape (not used in exit block after ZoneExit, only in b1)
+        let mut mir2 = MirBody::new();
+        let s0 = mir2.entry;
+        let s1 = mir2.blocks.add_node(BasicBlock {
+            instructions: vec![],
+            terminator: None,
+        });
+        let zp = Local(0);
+        mir2.locals.push(LocalData {
+            name: "zp".into(),
+            ty: ptr_ty.clone(),
+        });
+        let za = Local(1);
+        mir2.locals.push(LocalData {
+            name: "za".into(),
+            ty: ptr_ty.clone(),
+        });
+        mir2.blocks[s0]
+            .instructions
+            .push(Instruction::ZoneEnter("arena2".into()));
+        mir2.blocks[s0]
+            .instructions
+            .push(Instruction::Assign(zp, Rvalue::Use(Operand::Copy(za))));
+        mir2.blocks[s0]
+            .instructions
+            .push(Instruction::ZoneExit("arena2".into()));
+        mir2.blocks[s0].terminator = Some(Terminator::Goto(s1));
+        mir2.blocks[s1].terminator = Some(Terminator::Return(Some(Operand::Copy(zp))));
+        mir2.blocks.add_edge(s0, s1, ControlFlow::Unconditional);
+        let mut bc2 = BorrowChecker::new();
+        assert!(
+            bc2.check(&mir2).is_err(),
+            "unborrowed ref-holding zone local escaping to successor must fail"
+        );
+
+        // 2) Loop-carried borrow live_in_origin: borrow created at inst 2, flows around back-edge to inst 0
+        let mut mir3 = MirBody::new();
+        let l0 = mir3.entry;
+        let l_loop = mir3.blocks.add_node(BasicBlock {
+            instructions: vec![],
+            terminator: None,
+        });
+        let l_exit = mir3.blocks.add_node(BasicBlock {
+            instructions: vec![],
+            terminator: None,
+        });
+        let x = Local(0);
+        mir3.locals.push(LocalData {
+            name: "x".into(),
+            ty: i32_ty.clone(),
+        });
+        let r = Local(1);
+        mir3.locals.push(LocalData {
+            name: "r".into(),
+            ty: ptr_ty,
+        });
+        let sink = Local(2);
+        mir3.locals.push(LocalData {
+            name: "sink".into(),
+            ty: i32_ty,
+        });
+        mir3.blocks[l0].instructions.push(Instruction::Assign(
+            x,
+            Rvalue::Use(Operand::Constant(Constant::Int(1))),
+        ));
+        mir3.blocks[l0]
+            .instructions
+            .push(Instruction::Assign(r, Rvalue::Ref(x, false)));
+        mir3.blocks[l0].terminator = Some(Terminator::Goto(l_loop));
+        mir3.blocks[l_loop].instructions.push(Instruction::Assign(
+            x,
+            Rvalue::Use(Operand::Constant(Constant::Int(2))),
+        ));
+        mir3.blocks[l_loop]
+            .instructions
+            .push(Instruction::Assign(sink, Rvalue::Use(Operand::Copy(r))));
+        mir3.blocks[l_loop]
+            .instructions
+            .push(Instruction::Assign(r, Rvalue::Ref(x, false)));
+        mir3.blocks[l_loop].terminator = Some(Terminator::SwitchInt(
+            Operand::Copy(x),
+            vec![(0, l_exit)],
+            l_loop,
+        ));
+        mir3.blocks[l_exit].terminator = Some(Terminator::Return(Some(Operand::Copy(sink))));
+        mir3.blocks.add_edge(l0, l_loop, ControlFlow::Unconditional);
+        mir3.blocks
+            .add_edge(l_loop, l_loop, ControlFlow::Conditional(true));
+        mir3.blocks
+            .add_edge(l_loop, l_exit, ControlFlow::Conditional(true));
+        let mut bc3 = BorrowChecker::new();
+        assert!(
+            bc3.check(&mir3).is_err(),
+            "mutating x before loop-carried borrow origin_inst must fail"
+        );
+
+        // Non-ref-holding zone-allocated local exiting zone (may_hold_ref == false branch)
+        let mut mir4 = MirBody::new();
+        let b4 = mir4.entry;
+        let zprim = Local(0);
+        mir4.locals.push(LocalData {
+            name: "zp".into(),
+            ty: Type::Prim(izel_typeck::type_system::PrimType::I32),
+        });
+        mir4.blocks[b4]
+            .instructions
+            .push(Instruction::ZoneEnter("z1".to_string()));
+        mir4.blocks[b4].instructions.push(Instruction::Assign(
+            zprim,
+            Rvalue::Use(Operand::Constant(Constant::Int(7))),
+        ));
+        mir4.blocks[b4].instructions.push(Instruction::Assign(
+            Local(99),
+            Rvalue::Use(Operand::Constant(Constant::Int(8))),
+        ));
+        mir4.blocks[b4]
+            .instructions
+            .push(Instruction::ZoneExit("z1".to_string()));
+        mir4.blocks[b4].terminator = Some(Terminator::Return(None));
+        let mut bc4 = BorrowChecker::new();
+        assert!(bc4.check(&mir4).is_ok());
     }
 }

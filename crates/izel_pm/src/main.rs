@@ -112,12 +112,15 @@ fn parse_command(args: &[String]) -> Result<Command, String> {
         "new" => parse_new_command(args),
         "build" => parse_build_command(args),
         "run" => {
-            let forwarded = if args.len() > 1 && args[1] == "--" {
-                args[2..].to_vec()
+            if args.len() == 1 {
+                Ok(Command::Run { args: Vec::new() })
+            } else if args[1] == "--" {
+                Ok(Command::Run {
+                    args: args[2..].to_vec(),
+                })
             } else {
-                Vec::new()
-            };
-            Ok(Command::Run { args: forwarded })
+                Err("usage: izel run [-- <args>]".to_string())
+            }
         }
         "test" => parse_test_command(args),
         "bench" => parse_bench_command(args),
@@ -925,26 +928,34 @@ fn parse_bin_path_from_manifest(manifest_src: &str) -> Option<String> {
     let mut in_bin = false;
 
     for raw_line in manifest_src.lines() {
-        let line = raw_line.split('#').next().unwrap_or("").trim();
-        if line.is_empty() {
+        let line = raw_line.trim();
+        if line.is_empty() || line.starts_with('#') {
             continue;
         }
 
-        if line == "[[bin]]" {
-            in_bin = true;
+        if let Some(inner) = line
+            .strip_prefix("[[")
+            .and_then(|s| s.split('#').next())
+            .map(str::trim)
+            .and_then(|s| s.strip_suffix("]]"))
+        {
+            in_bin = inner.trim() == "bin";
             continue;
         }
 
-        if line.starts_with('[') && line.ends_with(']') {
+        if line.starts_with('[') && line.split('#').next().unwrap_or("").trim().ends_with(']') {
             in_bin = false;
             continue;
         }
 
-        if in_bin && line.starts_with("path") {
-            if let Some((_, rhs)) = line.split_once('=') {
-                let value = rhs.trim().trim_matches('"');
-                if !value.is_empty() {
-                    return Some(value.to_string());
+        if in_bin {
+            if let Some((lhs, rhs)) = line.split_once('=') {
+                if lhs.trim() == "path" {
+                    if let Ok(value) = parse_toml_string_value(rhs.trim()) {
+                        if !value.is_empty() {
+                            return Some(value);
+                        }
+                    }
                 }
             }
         }
@@ -2599,9 +2610,9 @@ mod tests {
     }
 
     #[test]
-    fn parse_run_without_separator_drops_extra_args() {
-        let got = parse_command(&["run".into(), "a".into(), "b".into()]).expect("run parse");
-        assert_eq!(got, Command::Run { args: vec![] });
+    fn parse_run_without_separator_rejects_extra_args() {
+        let err = parse_command(&["run".into(), "a".into(), "b".into()]).unwrap_err();
+        assert_eq!(err, "usage: izel run [-- <args>]");
     }
 
     #[test]
@@ -3583,11 +3594,8 @@ let y = bad
     #[test]
     fn wave10_pm_main_remaining_branches() {
         let _cwd_guard = CWD_ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
-        // parse_command: run with non-'--' arg (L115 F) and check --locked (L131 T)
-        assert!(matches!(
-            super::parse_command(&["run".into(), "foo".into()]).unwrap(),
-            super::Command::Run { args } if args.is_empty()
-        ));
+        // parse_command: run with non-'--' arg rejects extra args, and check --locked (L131 T)
+        assert!(super::parse_command(&["run".into(), "foo".into()]).is_err());
         assert!(matches!(
             super::parse_command(&["check".into(), "--locked".into()]).unwrap(),
             super::Command::Check {
@@ -3635,7 +3643,7 @@ foo = "1.0"
         unsafe { std::env::remove_var("IZEL_PM_DRY_RUN") };
         std::env::set_current_dir(&orig).unwrap();
         // Wave 11: close all remaining branches & regions in izel_pm/src/main.rs
-        assert!(super::parse_command(&["run".to_string(), "arg1".to_string()]).is_ok());
+        assert!(super::parse_command(&["run".to_string(), "arg1".to_string()]).is_err());
         assert!(super::parse_new_command(&[]).is_err());
         assert!(super::execute_command(super::Command::Version).is_ok());
         assert_eq!(
@@ -3857,11 +3865,8 @@ foo = "1.0"
         let orig_path = std::env::var_os("PATH");
         let orig_izelc = std::env::var_os("IZELC_BIN");
 
-        // L115 F=0: run with arg that is not "--"
-        assert_eq!(
-            parse_command(&["run".to_string(), "foo".to_string()]).unwrap(),
-            Command::Run { args: vec![] }
-        );
+        // run with arg that is not "--" returns usage error
+        assert!(parse_command(&["run".to_string(), "foo".to_string()]).is_err());
         // L540: parse_new_command with len < 2
         assert!(super::parse_new_command(&["new".to_string()]).is_err());
 
@@ -4918,5 +4923,27 @@ summary = "real"
         );
         assert_eq!(findings2.len(), 1);
         let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn test_v01090_parse_bin_path_edge_cases() {
+        assert_eq!(
+            crate::parse_bin_path_from_manifest(
+                "[[ bin ]] # comment\npath_extra = \"bad.iz\"\npath = \"src/my#app.iz\"\n"
+            ),
+            Some("src/my#app.iz".to_string())
+        );
+        assert_eq!(
+            crate::parse_bin_path_from_manifest("[[bin]]\npath = 'src/single.iz'\n"),
+            Some("src/single.iz".to_string())
+        );
+        assert_eq!(
+            crate::parse_bin_path_from_manifest("[[other]]\npath = \"nope.iz\"\n"),
+            None
+        );
+        assert_eq!(
+            crate::parse_bin_path_from_manifest("[[bin]]\npath = \"\"\npath = \"unterminated\n"),
+            None
+        );
     }
 }

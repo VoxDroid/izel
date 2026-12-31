@@ -2124,32 +2124,36 @@ impl TypeChecker {
                 if let Some(init_expr) = init {
                     let mut it = self.infer_expr(init_expr);
                     let expected_pruned = self.prune(&var_ty);
-                    match init_expr {
-                        ast::Expr::Literal(ast::Literal::Int(_)) => {
-                            if let Type::Prim(p) = expected_pruned {
-                                if Self::is_integer_prim(p) {
+                    if let Some(v) = Self::integer_literal_value(init_expr) {
+                        if let Type::Prim(p) = expected_pruned {
+                            if Self::is_integer_prim(p) {
+                                if Self::int_fits_prim(v, p) {
                                     it = Type::Prim(p);
+                                } else {
+                                    self.diagnostics.push(
+                                        izel_diagnostics::Diagnostic::error().with_message(
+                                            format!(
+                                                "Integer literal {} does not fit in type {:?}",
+                                                v, p
+                                            ),
+                                        ),
+                                    );
+                                    it = Type::Error;
                                 }
                             }
                         }
-                        ast::Expr::Raw(inner)
-                            if matches!(
-                                inner.as_ref(),
-                                ast::Expr::Literal(ast::Literal::Int(_))
-                            ) =>
-                        {
+                    } else if let ast::Expr::Raw(inner) = init_expr {
+                        if matches!(inner.as_ref(), ast::Expr::Literal(ast::Literal::Int(_))) {
                             let inner_expected = match expected_pruned {
                                 Type::Witness(w) | Type::BuiltinWitness(_, w) => self.prune(&w),
                                 other => other,
                             };
-                            match inner_expected {
-                                Type::Prim(p) if Self::is_integer_prim(p) => {
+                            if let Type::Prim(p) = inner_expected {
+                                if Self::is_integer_prim(p) {
                                     it = Type::Witness(Box::new(Type::Prim(p)));
                                 }
-                                _ => {}
                             }
                         }
-                        _ => {}
                     }
                     if !self.unify(&var_ty, &it) {
                         self.diagnostics
@@ -2481,10 +2485,12 @@ impl TypeChecker {
                     false
                 }
             }
-            // Witness -> Value: Always allowed
-            (t, Type::Witness(w)) => self.unify_inner(t, w, allow_promotion),
-            // BuiltinWitness -> inner value: Always allowed (extract)
-            (t, Type::BuiltinWitness(_, inner)) => self.unify_inner(t, inner, allow_promotion),
+            // Witness -> Value: Allowed only in covariant/value promotion positions
+            (t, Type::Witness(w)) if allow_promotion => self.unify_inner(t, w, false),
+            // BuiltinWitness -> inner value: Allowed only in covariant/value promotion positions
+            (t, Type::BuiltinWitness(_, inner)) if allow_promotion => {
+                self.unify_inner(t, inner, false)
+            }
             // inner value -> BuiltinWitness: ONLY in proof mode
             (Type::BuiltinWitness(_, inner), t) => {
                 if self.is_proof_mode() {
@@ -13032,5 +13038,65 @@ forge main(big: i64) -> i32 {
                 Box::new(ast::Expr::Literal(ast::Literal::Int(3))),
             )
         );
+    }
+
+    #[test]
+    fn test_v01090_let_int_literal_range_and_invariant_witness() {
+        let src = "forge main() {\n    let a: u8 = -1\n    let b: i8 = 999\n    let c: i8 = -129\n    let d: u8 = 255\n    let e: i8 = -128\n    let f: Witness<bool> = raw 1\n    let g: [i32; 1] = raw 1\n    let h: i32 = raw d\n}\n";
+        let mut lexer = izel_lexer::Lexer::new(src, izel_span::SourceId(0));
+        let mut toks = Vec::new();
+        loop {
+            let t = lexer.next_token();
+            let is_eof = t.kind == izel_lexer::TokenKind::Eof;
+            toks.push(t);
+            if is_eof {
+                break;
+            }
+        }
+        let cst = izel_parser::Parser::new(toks, src.to_string()).parse_source_file();
+        let module = izel_ast_lower::Lowerer::new(src).lower_module(&cst);
+        let mut tc = TypeChecker::new();
+        tc.check_ast(&module);
+        let msgs: Vec<String> = tc.diagnostics.iter().map(|d| d.message.clone()).collect();
+        let joined = msgs.join("\n");
+        assert!(joined.contains("-1"), "{msgs:?}");
+        assert!(joined.contains("U8"), "{msgs:?}");
+        assert!(joined.contains("999"), "{msgs:?}");
+        assert!(joined.contains("-129"), "{msgs:?}");
+
+        let mut tc2 = TypeChecker::new();
+        let fn_i32 = Type::Function {
+            params: vec![Type::Prim(PrimType::I32)],
+            ret: Box::new(Type::Prim(PrimType::Void)),
+            effects: EffectSet::Concrete(vec![]),
+        };
+        let fn_nz = Type::Function {
+            params: vec![Type::BuiltinWitness(
+                type_system::BuiltinWitness::NonZero,
+                Box::new(Type::Prim(PrimType::I32)),
+            )],
+            ret: Box::new(Type::Prim(PrimType::Void)),
+            effects: EffectSet::Concrete(vec![]),
+        };
+        let fn_w = Type::Function {
+            params: vec![Type::Witness(Box::new(Type::Prim(PrimType::I32)))],
+            ret: Box::new(Type::Prim(PrimType::Void)),
+            effects: EffectSet::Concrete(vec![]),
+        };
+        assert!(!tc2.unify_inner(&fn_i32, &fn_nz, true));
+        assert!(!tc2.unify_inner(&fn_i32, &fn_w, true));
+        assert!(tc2.unify_inner(
+            &Type::Prim(PrimType::I32),
+            &Type::BuiltinWitness(
+                type_system::BuiltinWitness::NonZero,
+                Box::new(Type::Prim(PrimType::I32))
+            ),
+            true
+        ));
+        assert!(tc2.unify_inner(
+            &Type::Prim(PrimType::I32),
+            &Type::Witness(Box::new(Type::Prim(PrimType::I32))),
+            true
+        ));
     }
 }

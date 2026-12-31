@@ -1527,10 +1527,28 @@ impl MirLowerer {
                     izel_parser::ast::BinaryOp::Sub => lv.wrapping_sub(rv),
                     izel_parser::ast::BinaryOp::Mul => lv.wrapping_mul(rv),
                     izel_parser::ast::BinaryOp::Div if !signed_min_div_neg1 => {
-                        lv.checked_div(rv)?
+                        if is_unsigned {
+                            let mask = if bits == 128 {
+                                u128::MAX
+                            } else {
+                                (1u128 << bits) - 1
+                            };
+                            ((lv as u128) & mask).checked_div((rv as u128) & mask)? as i128
+                        } else {
+                            lv.checked_div(rv)?
+                        }
                     }
                     izel_parser::ast::BinaryOp::Rem if !signed_min_div_neg1 => {
-                        lv.checked_rem(rv)?
+                        if is_unsigned {
+                            let mask = if bits == 128 {
+                                u128::MAX
+                            } else {
+                                (1u128 << bits) - 1
+                            };
+                            ((lv as u128) & mask).checked_rem((rv as u128) & mask)? as i128
+                        } else {
+                            lv.checked_rem(rv)?
+                        }
                     }
                     izel_parser::ast::BinaryOp::BitAnd => lv & rv,
                     izel_parser::ast::BinaryOp::BitOr => lv | rv,
@@ -4394,5 +4412,57 @@ mod tests {
             )),
             None
         );
+    }
+
+    #[test]
+    fn test_v01090_eval_hir_const_int_unsigned_div_rem_u128_and_u8() {
+        let u128_ty = Type::Prim(PrimType::U128);
+        let u8_ty = Type::Prim(PrimType::U8);
+        let div_u128 = HirExpr::Binary(
+            izel_parser::ast::BinaryOp::Div,
+            Box::new(HirExpr::Literal(izel_parser::ast::Literal::Int(-1))),
+            Box::new(HirExpr::Literal(izel_parser::ast::Literal::Int(2))),
+            u128_ty.clone(),
+        );
+        let rem_u128 = HirExpr::Binary(
+            izel_parser::ast::BinaryOp::Rem,
+            Box::new(HirExpr::Literal(izel_parser::ast::Literal::Int(-1))),
+            Box::new(HirExpr::Literal(izel_parser::ast::Literal::Int(2))),
+            u128_ty,
+        );
+        assert_eq!(
+            MirLowerer::eval_hir_const_int(&div_u128),
+            Some((u128::MAX / 2) as i128)
+        );
+        assert_eq!(MirLowerer::eval_hir_const_int(&rem_u128), Some(1));
+
+        let div_u8 = HirExpr::Binary(
+            izel_parser::ast::BinaryOp::Div,
+            Box::new(HirExpr::Literal(izel_parser::ast::Literal::Int(255))),
+            Box::new(HirExpr::Literal(izel_parser::ast::Literal::Int(2))),
+            u8_ty.clone(),
+        );
+        let rem_u8 = HirExpr::Binary(
+            izel_parser::ast::BinaryOp::Rem,
+            Box::new(HirExpr::Literal(izel_parser::ast::Literal::Int(255))),
+            Box::new(HirExpr::Literal(izel_parser::ast::Literal::Int(2))),
+            u8_ty,
+        );
+        assert_eq!(MirLowerer::eval_hir_const_int(&div_u8), Some(127));
+        assert_eq!(MirLowerer::eval_hir_const_int(&rem_u8), Some(1));
+        let div_u8_zero = HirExpr::Binary(
+            izel_parser::ast::BinaryOp::Div,
+            Box::new(HirExpr::Literal(izel_parser::ast::Literal::Int(10))),
+            Box::new(HirExpr::Literal(izel_parser::ast::Literal::Int(0))),
+            Type::Prim(PrimType::U8),
+        );
+        let rem_u8_zero = HirExpr::Binary(
+            izel_parser::ast::BinaryOp::Rem,
+            Box::new(HirExpr::Literal(izel_parser::ast::Literal::Int(10))),
+            Box::new(HirExpr::Literal(izel_parser::ast::Literal::Int(0))),
+            Type::Prim(PrimType::U8),
+        );
+        assert_eq!(MirLowerer::eval_hir_const_int(&div_u8_zero), None);
+        assert_eq!(MirLowerer::eval_hir_const_int(&rem_u8_zero), None);
     }
 }
