@@ -34,7 +34,7 @@
       <a class="brand" href="../index.html">
         <img class="brand-mark" src="../assets/izel_icon.png" alt="Izel logo" width="32" height="32">
         <span class="brand-name">izel</span>
-        <span class="brand-ver" data-live-version>v0.114.0</span>
+        <span class="brand-ver" data-live-version>v0.115.0</span>
       </a>
       <nav class="main-nav" aria-label="Primary navigation">
         <a class="nav-link" href="../about/">About</a>
@@ -65,7 +65,18 @@
 
   <section class="section-band pure">
     <div class="wrap">
-            <article class="card" style="margin-bottom:1.5rem;" id="v0-114-0">
+                        <article class="card" style="margin-bottom:1.5rem;" id="v0-115-0">
+        <div class="quick-kicker">January 1, 2027 &middot; Release &middot; v0.115.0 (PR #237)</div>
+        <h2>Izel v0.115.0 Released: Linux THP Huge-Page Zone Arenas (12/14 #1 Benchmarks), Everyday std/json &amp; std/http &amp; 100.0000% Coverage</h2>
+        <p>Izel <strong>v0.115.0</strong> pairs a major Linux memory-subsystem performance win with expanded everyday JSON and HTTP standard library helpers at literal <strong>100.0000%</strong> nightly function, branch, line, and region coverage (<code>2,484/2,484</code> F, <code>9,050/9,050</code> B, <code>40,407/40,407</code> L, <code>41,563/41,563</code> R):</p>
+        <ul>
+          <li><strong>Linux THP Huge-Page Zone Arenas:</strong> <code>zone_arena_new</code> now emits <code>madvise(MADV_HUGEPAGE)</code> for slabs &ge; 2 MiB on Linux (with JIT <code>libc::madvise</code> binding), slashing <code>simd_dot_4m</code> from <code>42.17 ms</code> to <strong>19.02 ms (#1 overall)</strong> — <strong>1.92&times; faster than Go</strong>, <strong>2.42&times; faster than Rust</strong>, and <strong>2.52&times; faster than C</strong>.</li>
+          <li><strong>12/14 #1 Benchmark Sweep:</strong> Izel now holds <strong>12/14 #1 fastest overall</strong> — a <strong>14/14 clean sweep</strong> over C++20, Go, and Python, <strong>13/14</strong> vs Rust, and <strong>12/14</strong> vs GCC — with <strong>14.14 KiB</strong> stripped native binaries compiling in <strong>42.53 ms</strong> (<strong>8.13&times; lighter</strong> &amp; <strong>1.83&times; faster</strong> than Blood v0.0.17) and <strong>100/100</strong> sample apps passing.</li>
+          <li><strong>Everyday <code>std/json</code> &amp; <code>std/http</code>:</strong> Added 8 JSON builder/escaping helpers (<code>json_get_str_or</code>, <code>json_escape</code>, <code>json_quote</code>, <code>json_kv_str</code>, <code>json_kv_int</code>, <code>json_kv_bool</code>, <code>json_obj_wrap</code>, <code>json_arr_wrap</code>) and 4 HTTP helpers (<code>http_body</code>, <code>http_status_text</code>, <code>http_json_response</code>, <code>http_query_pair</code>), registered in <code>izel_lsp</code> and demonstrated in <code>examples/everyday_json_http_workflow.iz</code>.</li>
+        </ul>
+      </article>
+
+      <article class="card" style="margin-bottom:1.5rem;" id="v0-114-0">
         <div class="quick-kicker">December 31, 2026 &middot; Release &middot; v0.114.0 (PR #236)</div>
         <h2>Izel v0.114.0 Released: Everyday Language Readiness, C-ABI String Intrinsics, izel init &amp; 100.0000% Coverage</h2>
         <p>Izel <strong>v0.114.0</strong> delivers a 10-track everyday-language ergonomics, stdlib, runtime, tooling, and documentation mega-wave with literal <strong>100.0000%</strong> nightly function, branch, line, and region coverage (<code>2,483/2,483</code> F, <code>9,046/9,046</code> B, <code>40,341/40,341</code> L, <code>41,506/41,506</code> R):</p>
@@ -194,7 +205,7 @@
         <div class="sitemap-col">
           <h4>Downloads</h4>
           <ul>
-            <li><a href="../downloads/">All Releases (<span data-live-version>v0.114.0</span>)</a></li>
+            <li><a href="../downloads/">All Releases (<span data-live-version>v0.115.0</span>)</a></li>
             <li><a href="https://github.com/VoxDroid/izel/releases/latest/download/izel-linux-x86_64.tar.gz">Linux x86_64</a></li>
             <li><a href="https://github.com/VoxDroid/izel/releases/latest/download/izel-macos-aarch64.tar.gz">macOS Apple Silicon</a></li>
             <li><a href="https://github.com/VoxDroid/izel/releases/latest/download/izel-windows-x86_64.zip">Windows x86_64</a></li>
@@ -233,7 +244,7 @@
       <div class="colophon-meta">
         <span>MIT License</span>
         <span>&middot;</span>
-        <span>Izel <span data-live-version>v0.114.0</span></span>
+        <span>Izel <span data-live-version>v0.115.0</span></span>
         <span>&middot;</span>
         <span>LLVM 17 Native &amp; WebAssembly</span>
         <span>&middot;</span>
