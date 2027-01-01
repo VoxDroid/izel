@@ -39,3 +39,11 @@ This directory contains the **live, runtime-backed standard library modules** lo
 | `std/thread.iz` | Runtime C-ABI OS threading & worker pool | `thread_available_parallelism`, `thread_current_id`, `thread_yield`, `thread_sleep_ms`, `thread_spawn_add`, `thread_join` |
 
 > **Note:** For future language-specification API surface fixtures (not yet runtime-backed), see [`library/std/README.md`](../library/std/README.md).
+
+- **`std/log.iz`**: Structured leveled logging (`TRACE`..`FATAL`), level filtering, and `key=value` log lines.
+- **`std/ini.iz`**: Zero-dependency INI / `.env` configuration parser with sections, `#`/`;` comments, and typed `int`/`bool` getters.
+- **`std/yaml.iz`**: Zero-dependency YAML subset parser for mappings, sequences, indentation inspection, and typed getters.
+- **`std/xml.iz`**: Zero-dependency XML/HTML tag scanner, well-formedness check, inner-text and attribute offset lookup, and entity-escape detection.
+- **`std/compress.iz`**: Pure-Izel lossless RLE compression codec, LZ match-length helper, compression ratio calculator, and RFC 1950 Adler-32 buffer checksum.
+- **`std/stats.iz`**: Pure-Izel statistics & data science over `f64` buffers (mean, min/max/range, variance, stddev, z-score, covariance, Pearson correlation, linear regression, SIMD cosine similarity).
+- **`std/matrix.iz`**: Pure-Izel linear algebra (2D/3D vectors, dot/cross products, 2x2 determinant/trace, dense row-major `f64` identity, transpose, matrix multiply, trace, and Frobenius norm).

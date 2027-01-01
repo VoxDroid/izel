@@ -1,0 +1,195 @@
+// Izel Lightweight YAML Subset Parser (`std/yaml`)
+// Zero third-party dependencies — mappings, sequences, indentation inspection, and typed getters.
+
+draw std/str
+
+forge yaml_is_ws(b: int) -> bool {
+    give b == 32 || b == 9 || b == 13
+}
+
+forge yaml_line_end(doc: str, start: int) -> int {
+    let n = len(doc)
+    let ~i = start
+    while i < n {
+        given byte_at(doc, i) == 10 { give i }
+        i += 1
+    }
+    give n
+}
+
+forge yaml_indent_of(doc: str, line_start: int) -> int {
+    let eol = yaml_line_end(doc, line_start)
+    let ~i = line_start
+    while i < eol && byte_at(doc, i) == 32 {
+        i += 1
+    }
+    give i - line_start
+}
+
+forge yaml_strip_comment_end(doc: str, start: int, end: int) -> int {
+    let ~i = start
+    while i < end {
+        let b = byte_at(doc, i)
+        given b == 35 && (i == start || byte_at(doc, i - 1) == 32 || byte_at(doc, i - 1) == 9) {
+            give i
+        }
+        i += 1
+    }
+    give end
+}
+
+forge yaml_trim_end(doc: str, start: int, end: int) -> int {
+    let ~i = end
+    while i > start && yaml_is_ws(byte_at(doc, i - 1)) {
+        i -= 1
+    }
+    give i
+}
+
+forge yaml_slice_eq(doc: str, start: int, end: int, target: str) -> bool {
+    let tlen = len(target)
+    given end - start != tlen { give false }
+    let ~i = 0
+    while i < tlen {
+        given byte_at(doc, start + i) != byte_at(target, i) { give false }
+        i += 1
+    }
+    give true
+}
+
+forge yaml_is_seq_line(doc: str, line_start: int) -> bool {
+    let eol = yaml_line_end(doc, line_start)
+    let ind = yaml_indent_of(doc, line_start)
+    let s = line_start + ind
+    given s + 1 < eol && byte_at(doc, s) == 45 && byte_at(doc, s + 1) == 32 {
+        give true
+    }
+    give false
+}
+
+forge yaml_find_colon(doc: str, start: int, end: int) -> int {
+    let ~i = start
+    while i < end {
+        given byte_at(doc, i) == 58 {
+            given i + 1 == end || byte_at(doc, i + 1) == 32 || byte_at(doc, i + 1) == 9 || byte_at(doc, i + 1) == 13 {
+                give i
+            }
+        }
+        i += 1
+    }
+    give -1
+}
+
+forge yaml_is_mapping_line(doc: str, line_start: int) -> bool {
+    let eol = yaml_line_end(doc, line_start)
+    let s = line_start + yaml_indent_of(doc, line_start)
+    let e = yaml_trim_end(doc, s, yaml_strip_comment_end(doc, s, eol))
+    given s >= e || yaml_is_seq_line(doc, line_start) { give false }
+    give yaml_find_colon(doc, s, e) > s
+}
+
+forge yaml_is_valid(doc: str) -> bool {
+    let n = len(doc)
+    let ~pos = 0
+    while pos < n {
+        let eol = yaml_line_end(doc, pos)
+        // Tabs are disallowed for YAML indentation.
+        given pos < eol && byte_at(doc, pos) == 9 { give false }
+        pos = eol + 1
+    }
+    give true
+}
+
+forge yaml_key_count(doc: str) -> int {
+    let n = len(doc)
+    let ~pos = 0
+    let ~count = 0
+    while pos < n {
+        given yaml_is_mapping_line(doc, pos) { count += 1 }
+        pos = yaml_line_end(doc, pos) + 1
+    }
+    give count
+}
+
+forge yaml_seq_count(doc: str) -> int {
+    let n = len(doc)
+    let ~pos = 0
+    let ~count = 0
+    while pos < n {
+        given yaml_is_seq_line(doc, pos) { count += 1 }
+        pos = yaml_line_end(doc, pos) + 1
+    }
+    give count
+}
+
+forge yaml_find_value_offset(doc: str, key: str) -> int {
+    let n = len(doc)
+    let ~pos = 0
+    while pos < n {
+        let eol = yaml_line_end(doc, pos)
+        let s = pos + yaml_indent_of(doc, pos)
+        let e = yaml_trim_end(doc, s, yaml_strip_comment_end(doc, s, eol))
+        given s < e && !yaml_is_seq_line(doc, pos) {
+            let colon = yaml_find_colon(doc, s, e)
+            given colon > s && yaml_slice_eq(doc, s, yaml_trim_end(doc, s, colon), key) {
+                let ~vs = colon + 1
+                while vs < e && yaml_is_ws(byte_at(doc, vs)) {
+                    vs += 1
+                }
+                give vs
+            }
+        }
+        pos = eol + 1
+    }
+    give -1
+}
+
+forge yaml_find_value_len(doc: str, key: str) -> int {
+    let off = yaml_find_value_offset(doc, key)
+    given off < 0 { give -1 }
+    let eol = yaml_line_end(doc, off)
+    let e = yaml_trim_end(doc, off, yaml_strip_comment_end(doc, off, eol))
+    give e - off
+}
+
+forge yaml_has_key(doc: str, key: str) -> bool {
+    give yaml_find_value_offset(doc, key) >= 0
+}
+
+forge yaml_get_int_or(doc: str, key: str, fallback: int) -> int {
+    let off = yaml_find_value_offset(doc, key)
+    given off < 0 { give fallback }
+    let vlen = yaml_find_value_len(doc, key)
+    given vlen <= 0 { give fallback }
+    let ~i = off
+    let end = off + vlen
+    let ~neg = false
+    given byte_at(doc, i) == 45 {
+        neg = true
+        i += 1
+    }
+    given i >= end { give fallback }
+    let ~acc = 0
+    while i < end {
+        let b = byte_at(doc, i)
+        given b < 48 || b > 57 { give fallback }
+        acc = acc * 10 + (b - 48)
+        i += 1
+    }
+    given neg { give -acc }
+    give acc
+}
+
+forge yaml_get_bool_or(doc: str, key: str, fallback: bool) -> bool {
+    let off = yaml_find_value_offset(doc, key)
+    given off < 0 { give fallback }
+    let vlen = yaml_find_value_len(doc, key)
+    let end = off + vlen
+    given yaml_slice_eq(doc, off, end, "true") || yaml_slice_eq(doc, off, end, "yes") {
+        give true
+    }
+    given yaml_slice_eq(doc, off, end, "false") || yaml_slice_eq(doc, off, end, "no") {
+        give false
+    }
+    give fallback
+}

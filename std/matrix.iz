@@ -1,0 +1,120 @@
+// Izel Linear Algebra, Vectors & Dense f64 Matrices (`std/matrix`)
+// Zero third-party dependencies — 2D/3D vectors, row-major f64 matrices, transpose, multiply, and norms.
+
+draw std/mem
+draw std/math
+
+// --- 2D & 3D Vector Math ---
+
+forge vec2_dot(ax: f64, ay: f64, bx: f64, by: f64) -> f64 {
+    give ax * bx + ay * by
+}
+
+forge vec2_len(x: f64, y: f64) -> f64 {
+    give sqrt(x * x + y * y)
+}
+
+forge vec2_dist(ax: f64, ay: f64, bx: f64, by: f64) -> f64 {
+    let dx = ax - bx
+    let dy = ay - by
+    give sqrt(dx * dx + dy * dy)
+}
+
+forge vec3_dot(ax: f64, ay: f64, az: f64, bx: f64, by: f64, bz: f64) -> f64 {
+    give ax * bx + ay * by + az * bz
+}
+
+forge vec3_len(x: f64, y: f64, z: f64) -> f64 {
+    give sqrt(x * x + y * y + z * z)
+}
+
+forge vec3_cross_x(ay: f64, az: f64, by: f64, bz: f64) -> f64 {
+    give ay * bz - az * by
+}
+
+forge vec3_cross_y(ax: f64, az: f64, bx: f64, bz: f64) -> f64 {
+    give az * bx - ax * bz
+}
+
+forge vec3_cross_z(ax: f64, ay: f64, bx: f64, by: f64) -> f64 {
+    give ax * by - ay * bx
+}
+
+// --- 2x2 Scalar Matrix Helpers ---
+
+forge mat2_det(a: f64, b: f64, c: f64, d: f64) -> f64 {
+    give a * d - b * c
+}
+
+forge mat2_trace(a: f64, d: f64) -> f64 {
+    give a + d
+}
+
+// --- Row-Major Dense f64 Matrix Operations ---
+
+forge mat_idx(row: int, col: int, cols: int) -> int {
+    give row * cols + col
+}
+
+forge mat_identity_f64(out: *u8, n: int) {
+    let ~r = 0
+    while r < n {
+        let ~c = 0
+        while c < n {
+            given r == c {
+                write_f64(out, r * n + c, 1.0)
+            } else {
+                write_f64(out, r * n + c, 0.0)
+            }
+            c += 1
+        }
+        r += 1
+    }
+}
+
+forge mat_transpose_f64(src: *u8, dst: *u8, rows: int, cols: int) {
+    let ~r = 0
+    while r < rows {
+        let ~c = 0
+        while c < cols {
+            write_f64(dst, c * rows + r, read_f64(src, r * cols + c))
+            c += 1
+        }
+        r += 1
+    }
+}
+
+// Multiplies A (m x k) by B (k x n) into C (m x n).
+forge mat_mul_f64(a: *u8, b: *u8, c: *u8, m: int, k: int, n: int) {
+    let ~i = 0
+    while i < m {
+        let ~j = 0
+        while j < n {
+            let ~acc = 0.0
+            let ~p = 0
+            while p < k {
+                acc = acc + read_f64(a, i * k + p) * read_f64(b, p * n + j)
+                p += 1
+            }
+            write_f64(c, i * n + j, acc)
+            j += 1
+        }
+        i += 1
+    }
+}
+
+forge mat_trace_f64(a: *u8, n: int) -> f64 {
+    let ~acc = 0.0
+    let ~i = 0
+    while i < n {
+        acc = acc + read_f64(a, i * n + i)
+        i += 1
+    }
+    give acc
+}
+
+forge mat_frobenius_norm_f64(a: *u8, rows: int, cols: int) -> f64 {
+    let total = rows * cols
+    given total <= 0 { give 0.0 }
+    give sqrt(simd_dot_f64(a, a, total))
+}

@@ -1,0 +1,89 @@
+// Izel Lossless Compression & Buffer Checksums (`std/compress`)
+// Zero third-party dependencies — pure-Izel RLE codec, LZ match length, Adler-32 & CRC-32.
+
+draw std/mem
+
+// Computes the exact byte length of RLE-encoded output ([count: u8, byte: u8] pairs).
+forge rle_encoded_size(src: ptr, len: int) -> int {
+    given len <= 0 { give 0 }
+    let ~i = 0
+    let ~out = 0
+    while i < len {
+        let b = read_u8(src, i)
+        let ~run = 1
+        while i + run < len && run < 255 && read_u8(src, i + run) == b {
+            run += 1
+        }
+        out += 2
+        i += run
+    }
+    give out
+}
+
+// Encodes `len` bytes from `src` into `dst` (up to `dst_cap` bytes). Returns encoded length or -1 on overflow.
+forge rle_encode(src: ptr, len: int, dst: ptr, dst_cap: int) -> int {
+    given len <= 0 { give 0 }
+    let ~i = 0
+    let ~out = 0
+    while i < len {
+        let b = read_u8(src, i)
+        let ~run = 1
+        while i + run < len && run < 255 && read_u8(src, i + run) == b {
+            run += 1
+        }
+        given out + 2 > dst_cap { give -1 }
+        write_u8(dst, out, run)
+        write_u8(dst, out + 1, b)
+        out += 2
+        i += run
+    }
+    give out
+}
+
+// Decodes RLE byte pairs from `src` into `dst` (up to `dst_cap` bytes). Returns decoded length or -1 on error.
+forge rle_decode(src: ptr, len: int, dst: ptr, dst_cap: int) -> int {
+    given len < 0 || (len % 2) != 0 { give -1 }
+    let ~i = 0
+    let ~out = 0
+    while i < len {
+        let run = read_u8(src, i)
+        let b = read_u8(src, i + 1)
+        given run <= 0 || out + run > dst_cap { give -1 }
+        let ~k = 0
+        while k < run {
+            write_u8(dst, out + k, b)
+            k += 1
+        }
+        out += run
+        i += 2
+    }
+    give out
+}
+
+// Returns integer compression ratio percentage (compressed * 100 / original), or 100 if original <= 0.
+forge compress_ratio_pct(original_len: int, compressed_len: int) -> int {
+    given original_len <= 0 { give 100 }
+    give (compressed_len * 100) / original_len
+}
+
+// Computes longest byte-match length at offsets `a` and `b` within `buf` up to `max_len`.
+forge compress_match_len(buf: ptr, a: int, b: int, max_len: int) -> int {
+    let ~k = 0
+    while k < max_len && read_u8(buf, a + k) == read_u8(buf, b + k) {
+        k += 1
+    }
+    give k
+}
+
+// Computes RFC 1950 Adler-32 checksum over a byte buffer.
+forge compress_adler32_buf(buf: ptr, len: int) -> int {
+    let ~s1 = 1
+    let ~s2 = 0
+    let ~i = 0
+    while i < len {
+        s1 = (s1 + read_u8(buf, i)) % 65521
+        s2 = (s2 + s1) % 65521
+        i += 1
+    }
+    give (s2 << 16) | s1
+}

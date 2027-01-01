@@ -1,0 +1,150 @@
+// Izel Lightweight XML / HTML Tag Scanner & Entity Helper (`std/xml`)
+// Zero third-party dependencies — tag validation, tag counting, inner-text and attribute offsets.
+
+draw std/str
+
+forge xml_is_name_char(b: int) -> bool {
+    let is_alpha = (b >= 65 && b <= 90) || (b >= 97 && b <= 122)
+    let is_digit = b >= 48 && b <= 57
+    give is_alpha || is_digit || b == 95 || b == 45 || b == 58 || b == 46
+}
+
+forge xml_needs_escape(b: int) -> bool {
+    give b == 60 || b == 62 || b == 38 || b == 34 || b == 39
+}
+
+forge xml_is_well_formed_tags(doc: str) -> bool {
+    let n = len(doc)
+    let ~i = 0
+    let ~in_tag = false
+    while i < n {
+        let b = byte_at(doc, i)
+        given b == 60 {
+            given in_tag { give false }
+            in_tag = true
+        } else {
+            given b == 62 {
+                given !in_tag { give false }
+                in_tag = false
+            }
+        }
+        i += 1
+    }
+    give !in_tag
+}
+
+forge xml_tag_count(doc: str) -> int {
+    let n = len(doc)
+    let ~i = 0
+    let ~count = 0
+    while i < n {
+        given byte_at(doc, i) == 60 {
+            given i + 1 < n {
+                let nx = byte_at(doc, i + 1)
+                given nx != 47 && nx != 33 && nx != 63 {
+                    count += 1
+                }
+            }
+        }
+        i += 1
+    }
+    give count
+}
+
+forge xml_slice_eq(doc: str, start: int, end: int, target: str) -> bool {
+    let tlen = len(target)
+    given end - start != tlen { give false }
+    let ~i = 0
+    while i < tlen {
+        given byte_at(doc, start + i) != byte_at(target, i) { give false }
+        i += 1
+    }
+    give true
+}
+
+// Finds byte offset of the first opening `<tag` in doc, or -1 if absent.
+forge xml_find_tag_offset(doc: str, tag: str) -> int {
+    let n = len(doc)
+    let tlen = len(tag)
+    given tlen <= 0 { give -1 }
+    let ~i = 0
+    while i + tlen + 1 < n {
+        given byte_at(doc, i) == 60 {
+            let name_start = i + 1
+            let name_end = name_start + tlen
+            given xml_slice_eq(doc, name_start, name_end, tag) {
+                let after = byte_at(doc, name_end)
+                given after == 62 || after == 32 || after == 9 || after == 47 || after == 10 || after == 13 {
+                    give i
+                }
+            }
+        }
+        i += 1
+    }
+    give -1
+}
+
+forge xml_has_tag(doc: str, tag: str) -> bool {
+    give xml_find_tag_offset(doc, tag) >= 0
+}
+
+// Finds byte offset of inner text right after `<tag ...>`, or -1 if not found or self-closing.
+forge xml_inner_text_offset(doc: str, tag: str) -> int {
+    let start = xml_find_tag_offset(doc, tag)
+    given start < 0 { give -1 }
+    let n = len(doc)
+    let ~i = start
+    while i < n {
+        given byte_at(doc, i) == 62 {
+            given i > start && byte_at(doc, i - 1) == 47 { give -1 }
+            give i + 1
+        }
+        i += 1
+    }
+    give -1
+}
+
+forge xml_inner_text_len(doc: str, tag: str) -> int {
+    let off = xml_inner_text_offset(doc, tag)
+    given off < 0 { give -1 }
+    let n = len(doc)
+    let ~i = off
+    while i < n {
+        given byte_at(doc, i) == 60 { give i - off }
+        i += 1
+    }
+    give -1
+}
+
+// Finds byte offset of quoted attribute value `attr="..."` inside the first `<tag ...>`, or -1.
+forge xml_attr_offset(doc: str, tag: str, attr: str) -> int {
+    let start = xml_find_tag_offset(doc, tag)
+    given start < 0 { give -1 }
+    let n = len(doc)
+    let alen = len(attr)
+    given alen <= 0 { give -1 }
+    let ~gt = start
+    while gt < n && byte_at(doc, gt) != 62 {
+        gt += 1
+    }
+    let ~i = start + 1
+    while i + alen + 2 < gt {
+        given xml_slice_eq(doc, i, i + alen, attr) && byte_at(doc, i + alen) == 61 && byte_at(doc, i + alen + 1) == 34 {
+            give i + alen + 2
+        }
+        i += 1
+    }
+    give -1
+}
+
+forge xml_attr_len(doc: str, tag: str, attr: str) -> int {
+    let off = xml_attr_offset(doc, tag, attr)
+    given off < 0 { give -1 }
+    let n = len(doc)
+    let ~i = off
+    while i < n {
+        given byte_at(doc, i) == 34 { give i - off }
+        i += 1
+    }
+    give -1
+}
