@@ -1,10 +1,10 @@
 # 12. Everyday Izel Cookbook (Rust & Python Rosetta Stone)
 
-Izel combines systems-level native performance (LLVM 17 AOT & JIT) with ergonomics designed for everyday scripting, CLI tools, data pipelines, and services. This chapter maps common Rust and Python idioms directly to idiomatic Izel `v0.115.0`.
+Izel combines systems-level native performance (LLVM 17 AOT & JIT) with ergonomics designed for everyday scripting, CLI tools, data pipelines, and services. This chapter maps common Rust and Python idioms directly to idiomatic Izel `v0.116.0`.
 
 ## Quick Rosetta Stone
 
-| Everyday Task | Python | Rust | Izel (`v0.115.0`) |
+| Everyday Task | Python | Rust | Izel (`v0.116.0`) |
 | --- | --- | --- | --- |
 | Initialize a project in `.` | `uv init` / `poetry init` | `cargo init` | `izel init` (`--bin`, `--lib`, `--workspace`) |
 | Create a new project | `uv init app` | `cargo new app` | `izel new app` |
@@ -88,3 +88,33 @@ forge main() -> int {
 ```
 
 Run the full runnable demo via `izelc examples/everyday_json_http_workflow.iz --run`.
+
+## Everyday CSV, CLI Flags, Typed Env & Time Workflows (`v0.116.0`)
+
+`std/csv`, `std/args`, `std/env`, and `std/time` include everyday helpers for building data-processing CLIs with zero boilerplate:
+
+```izel
+draw std/io
+draw std/csv
+draw std/args
+draw std/env
+draw std/time
+
+forge main() -> int {
+    let csv_doc = "name,role,port\nAda,Systems,8080\n"
+    let has_hdr = csv_has_header(csv_doc, "name")
+    let name = csv_field_get_str_or(csv_doc, 1, 0, "unknown")
+    let out_row = csv_join_row3(name, "Core, LLVM", "8080")
+
+    let port = env_get_int_or("IZEL_PORT", 8080)
+    let debug = env_get_bool_or("IZEL_DEBUG", false)
+    let timeout_s = time_mins_to_secs(5)
+    let start_ms = time_mono_ms()
+    let expired = time_deadline_expired(start_ms, 1000)
+
+    println(out_row)
+    give 0
+}
+```
+
+Run the full runnable demo via `izelc examples/everyday_data_cli_workflow.iz --run`.

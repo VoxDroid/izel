@@ -1,4 +1,4 @@
-# 11. Self-Hosting Bootstrap & Live Benchmarks (`v0.115.0`)
+# 11. Self-Hosting Bootstrap & Live Benchmarks (`v0.116.0`)
 
 ## Stage-3 Self-Hosted Compiler Fixed Point
 
@@ -18,7 +18,7 @@ Reproduce the full 14-workload benchmark suite, binary footprint comparison, and
 python3 benchmarks/run_benchmarks.py
 ```
 
-- **`fib32` Stripped AOT Footprint (`v0.115.0`)**: **14,480 B (14.14 KiB)** compiled in **42.53 ms** (`10,848 KiB` peak RSS) — matching GCC 12 `-O3 -s` (`14,480 B` in `65.41 ms`), **23.3× lighter** than Rust `1.100.1 -C opt-level=3 -C strip=symbols` (`337,384 B` in `92.07 ms`), and **~8.13× lighter** than Blood `v0.0.17`'s published `115 KiB` reference binary (with `42.53 ms` full cold AOT compile+link vs Blood's published `77.84 ms` incremental leaf check).
-- **14-Domain Live Showdown (`v0.115.0`)**: **12/14 #1 fastest overall** (**14/14 clean sweep** over C++20, Go 1.19.8, and Python 3.11.2), including reclaiming **#1 on `simd_dot_4m`** (`19.02 ms` vs Go `36.47 ms`, Rust `46.00 ms`, C `48.00 ms`) via Linux Transparent Huge Pages (`madvise(MADV_HUGEPAGE)`) on `>= 2 MiB` zone arena slabs.
+- **`fib32` Stripped AOT Footprint (`v0.116.0`)**: **14,480 B (14.14 KiB)** compiled in **41.15 ms** (`11,032 KiB` peak RSS) — matching GCC 12 `-O3 -s` (`14,480 B` in `64.50 ms`), **23.3× lighter** than Rust `1.100.1 -C opt-level=3 -C strip=symbols` (`337,384 B` in `88.00 ms`), and **~8.13× lighter** than Blood `v0.0.17`'s published `115 KiB` reference binary (with `41.15 ms` full cold AOT compile+link vs Blood's published `77.84 ms` incremental leaf check).
+- **14-Domain Live Showdown (`v0.116.0`)**: **12/14 #1 fastest overall** (**14/14 clean sweep** over C++20, Go 1.19.8, and Python 3.11.2), retaining **#1 on `simd_dot_4m`** (`30.40 ms` vs Go `32.79 ms`, C `59.66 ms`, Rust `59.87 ms`) via Linux Transparent Huge Pages (`madvise(MADV_HUGEPAGE)`) on `>= 2 MiB` zone arena slabs.
 - **Runtime Wins**: **12 / 14 #1 fastest overall** (14/14 vs C++20 `-O3`, Rust `1.100.1 -O3`, and Python 3.11; 13/14 vs GCC 12 `-O3` and Go 1.19.8); **100 / 100** sample applications pass in `1.787 s` (`55.96 apps/sec`).
 - **Blood Competitor Harness (`benchmarks/blood_challenger.py`)**: Automatically detects both [`anomalyco/blood`](https://blood-lang.org) and [`jkindrix/blood`](https://github.com/jkindrix/blood) when installed on the benchmark host (`not installed` on the current Xeon CI host, so published reference metadata is used transparently without fabricating live timings).

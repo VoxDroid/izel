@@ -117,3 +117,143 @@ forge args_positional_count() -> int {
     }
     give count;
 }
+
+@intrinsic("str_slice")
+forge args_str_slice(s: str, start: int, end: int) -> str
+
+@intrinsic("str_concat")
+forge args_str_concat(a: str, b: str) -> str
+
+// Internal helper: checks if `s` starts with `prefix` followed by '=' (ASCII 61).
+forge args_has_flag_eq_prefix(s: str, prefix: str) -> bool {
+    let sn = args_str_len(s);
+    let pn = args_str_len(prefix);
+    given sn <= pn {
+        give false;
+    }
+    given args_byte_at(s, pn) != 61 {
+        give false;
+    }
+    let ~i = 0;
+    while i < pn {
+        given args_byte_at(s, i) != args_byte_at(prefix, i) {
+            give false;
+        }
+        i += 1;
+    }
+    give true;
+}
+
+// Returns true iff either `short` (e.g. "-h") or `long` (e.g. "--help") appears before "--".
+forge args_has_any_flag(short: str, long: str) -> bool {
+    give args_has_flag(short) || args_has_flag(long);
+}
+
+// Returns the value for `flag` from either `--flag VALUE` or `--flag=VALUE` before "--",
+// or a newly allocated copy of `fallback` if absent.
+forge args_flag_value(flag: str, fallback: str) -> str {
+    let n = args_raw_count();
+    let flen = args_str_len(flag);
+    let ~i = 1;
+    while i < n {
+        let cur = args_raw_get(i);
+        let is_sep = args_str_len(cur) == 2 && args_byte_at(cur, 0) == 45 && args_byte_at(cur, 1) == 45;
+        given is_sep {
+            args_raw_free(cur);
+            give args_str_concat(fallback, "");
+        }
+        given args_has_flag_eq_prefix(cur, flag) {
+            let val = args_str_slice(cur, flen + 1, args_str_len(cur));
+            args_raw_free(cur);
+            give val;
+        }
+        let matched = args_str_eq(cur, flag);
+        args_raw_free(cur);
+        given matched {
+            given i + 1 < n {
+                let next_val = args_raw_get(i + 1);
+                give next_val;
+            }
+            give args_str_concat(fallback, "");
+        }
+        i += 1;
+    }
+    give args_str_concat(fallback, "");
+}
+
+// Parses the integer value of `flag` (`--flag 8080` or `--flag=8080`), or returns `fallback`.
+forge args_flag_int_or(flag: str, fallback: int) -> int {
+    let val_str = args_flag_value(flag, "");
+    let n = args_str_len(val_str);
+    given n == 0 {
+        args_raw_free(val_str);
+        give fallback;
+    }
+    let ~i = 0;
+    let ~neg = false;
+    let first = args_byte_at(val_str, 0);
+    given first == 45 {
+        neg = true;
+        i = 1;
+    } else given first == 43 {
+        i = 1;
+    }
+    given i >= n {
+        args_raw_free(val_str);
+        give fallback;
+    }
+    let ~acc = 0;
+    while i < n {
+        let b = args_byte_at(val_str, i);
+        given b < 48 || b > 57 {
+            args_raw_free(val_str);
+            give fallback;
+        }
+        let d = b - 48;
+        given neg {
+            given acc < -214748364 || (acc == -214748364 && d > 8) {
+                args_raw_free(val_str);
+                give fallback;
+            }
+            acc = acc * 10 - d;
+        } else {
+            given acc > 214748364 || (acc == 214748364 && d > 7) {
+                args_raw_free(val_str);
+                give fallback;
+            }
+            acc = acc * 10 + d;
+        }
+        i += 1;
+    }
+    args_raw_free(val_str);
+    give acc;
+}
+
+// Returns the 0-based positional (non-flag) argument, treating all args after "--" as positional,
+// or a newly allocated copy of `fallback` if out of range.
+forge args_positional_get(index: int, fallback: str) -> str {
+    given index < 0 {
+        give args_str_concat(fallback, "");
+    }
+    let n = args_raw_count();
+    let ~i = 1;
+    let ~seen = 0;
+    let ~after_sep = false;
+    while i < n {
+        let cur = args_raw_get(i);
+        given !after_sep && args_str_len(cur) == 2 && args_byte_at(cur, 0) == 45 && args_byte_at(cur, 1) == 45 {
+            after_sep = true;
+            args_raw_free(cur);
+        } else given after_sep || !args_is_flag(cur) {
+            given seen == index {
+                give cur;
+            }
+            seen += 1;
+            args_raw_free(cur);
+        } else {
+            args_raw_free(cur);
+        }
+        i += 1;
+    }
+    give args_str_concat(fallback, "");
+}

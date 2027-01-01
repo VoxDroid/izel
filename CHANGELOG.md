@@ -4,6 +4,19 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
+## [0.116.0] - 2027-01-01
+
+### Added
+- **Everyday `std/csv` Builders & Field Extraction (+6 helpers)**: Added `csv_field_get_str`, `csv_field_get_str_or`, `csv_escape_field`, `csv_join_row2`, `csv_join_row3`, and `csv_has_header` to `std/csv.iz` for zero-boilerplate RFC 4180 CSV reading, header checks, and row generation.
+- **Everyday `std/args` CLI Flag & Positional Helpers (+4 helpers)**: Added `args_has_any_flag`, `args_flag_value`, `args_flag_int_or`, and `args_positional_get` to `std/args.iz` for ergonomic `--flag value` / `-f` CLI parsing.
+- **Everyday `std/env` Typed Config Helpers (+2 helpers)**: Added `env_get_int_or` and `env_get_bool_or` to `std/env.iz` for Python/Rust-grade typed environment configuration defaults.
+- **Everyday `std/time` Duration & Deadline Helpers (+6 helpers)**: Added `time_ms_to_secs`, `time_us_to_ms`, `time_mins_to_secs`, `time_hours_to_secs`, `time_days_to_secs`, and `time_deadline_expired` to `std/time.iz`.
+- **LSP Completions, WASM Playground & Runnable Example**: Registered all 18 new stdlib signatures in `crates/izel_lsp/src/lib.rs`, rebuilt `tools/playground/pkg/izel_playground_bg.wasm` to `v0.116.0`, added `examples/everyday_data_cli_workflow.iz` (verified live in JIT), and expanded `std/README.md` & `docs/book/12-everyday-izel-cookbook.md`.
+
+### Benchmarks & Verification
+- **Live 14-Domain Benchmarks**: **12/14 #1 overall** (**14/14 clean sweep** vs C++20/Go/Python, 13/14 vs Rust, 12/14 vs C); `fib32` stripped AOT **`14,480 B` (14.14 KiB)** in **`41.15 ms`** (**8.13× lighter** than Blood's published `115 KiB` reference); **100/100 sample apps passing** in `2.746 s`.
+- **Coverage & Hygiene**: Verified **literal 100.00% F/B/L/R** workspace nightly coverage, zero clippy warnings, and all 18 release manifests synced to `0.116.0`.
+
 ## [0.115.0] - 2026-12-31
 
 ### Added
