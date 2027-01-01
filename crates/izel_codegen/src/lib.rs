@@ -5946,6 +5946,63 @@ impl<'ctx, 'a> Codegen<'ctx, 'a> {
                     .builder
                     .build_int_to_ptr(aligned_int, ptr_ty, "aligned_base")
                     .expect("LLVM IR builder");
+                #[cfg(target_os = "linux")]
+                {
+                    let is_huge = self
+                        .builder
+                        .build_int_compare(
+                            inkwell::IntPredicate::UGE,
+                            cap_i64,
+                            i64_ty.const_int(2 * 1024 * 1024, false),
+                            "cap_is_huge",
+                        )
+                        .expect("LLVM IR builder");
+                    let thp_bb = self.context.append_basic_block(function, "za_new_thp");
+                    let done_bb = self.context.append_basic_block(function, "za_new_done");
+                    self.builder
+                        .build_conditional_branch(is_huge, thp_bb, done_bb)
+                        .expect("LLVM IR builder");
+                    self.builder.position_at_end(thp_bb);
+                    let page_start = self
+                        .builder
+                        .build_and(
+                            self.builder
+                                .build_int_add(raw_int, i64_ty.const_int(4095, false), "raw_p4095")
+                                .expect("LLVM IR builder"),
+                            i64_ty.const_int(!4095u64, false),
+                            "page_start",
+                        )
+                        .expect("LLVM IR builder");
+                    let slab_end = self
+                        .builder
+                        .build_int_add(raw_int, slab_req, "slab_end")
+                        .expect("LLVM IR builder");
+                    let thp_len = self
+                        .builder
+                        .build_int_sub(slab_end, page_start, "thp_len")
+                        .expect("LLVM IR builder");
+                    let page_ptr = self
+                        .builder
+                        .build_int_to_ptr(page_start, ptr_ty, "page_ptr")
+                        .expect("LLVM IR builder");
+                    let madvise_fn = self.get_madvise();
+                    // MADV_HUGEPAGE == 14 on Linux
+                    self.builder
+                        .build_call(
+                            madvise_fn,
+                            &[
+                                page_ptr.into(),
+                                thp_len.into(),
+                                self.context.i32_type().const_int(14, false).into(),
+                            ],
+                            "madvise_thp",
+                        )
+                        .expect("LLVM IR builder");
+                    self.builder
+                        .build_unconditional_branch(done_bb)
+                        .expect("LLVM IR builder");
+                    self.builder.position_at_end(done_bb);
+                }
                 self.builder
                     .build_store(base_slot, aligned_base)
                     .expect("LLVM IR builder");
@@ -8655,6 +8712,18 @@ impl<'ctx, 'a> Codegen<'ctx, 'a> {
         self.module.add_function("free", fn_type, None)
     }
 
+    #[cfg(target_os = "linux")]
+    fn get_madvise(&self) -> FunctionValue<'ctx> {
+        if let Some(f) = self.module.get_function("madvise") {
+            return f;
+        }
+        let i32_ty = self.context.i32_type();
+        let i64_ty = self.context.i64_type();
+        let ptr_ty = self.context.ptr_type(inkwell::AddressSpace::from(0));
+        let fn_type = i32_ty.fn_type(&[ptr_ty.into(), i64_ty.into(), i32_ty.into()], false);
+        self.module.add_function("madvise", fn_type, None)
+    }
+
     fn get_fopen(&self) -> FunctionValue<'ctx> {
         if let Some(f) = self.module.get_function("fopen") {
             return f;
@@ -9265,6 +9334,10 @@ impl<'ctx, 'a> Codegen<'ctx, 'a> {
         if let Some(f) = self.module.get_function("izel_str_to_upper") {
             execution_engine.add_global_mapping(&f, izel_str_to_upper as *const () as usize);
         }
+        #[cfg(target_os = "linux")]
+        if let Some(f) = self.module.get_function("madvise") {
+            execution_engine.add_global_mapping(&f, libc::madvise as *const () as usize);
+        }
         if let Some(f) = self.module.get_function("izel_net_udp_close") {
             execution_engine.add_global_mapping(&f, izel_net_udp_close as *const () as usize);
         }
@@ -9438,11 +9511,11 @@ impl<'ctx, 'a> Codegen<'ctx, 'a> {
 
         const KNOWN_C_SYMBOLS: &[&str] = &[
             "printf", "puts", "putchar", "getchar", "write", "read", "open", "close", "lseek",
-            "malloc", "calloc", "realloc", "free", "memcpy", "memmove", "memset", "memcmp",
-            "strlen", "strcmp", "strncmp", "strcpy", "strncpy", "snprintf", "sprintf", "fopen",
-            "fclose", "system", "fseek", "ftell", "fread", "fwrite", "fflush", "exit", "_exit",
-            "abort", "fork", "execvp", "waitpid", "atoi", "atol", "strtol", "strtod", "sqrt",
-            "sin", "cos", "tan", "pow", "floor", "ceil", "fabs",
+            "malloc", "calloc", "realloc", "free", "madvise", "memcpy", "memmove", "memset",
+            "memcmp", "strlen", "strcmp", "strncmp", "strcpy", "strncpy", "snprintf", "sprintf",
+            "fopen", "fclose", "system", "fseek", "ftell", "fread", "fwrite", "fflush", "exit",
+            "_exit", "abort", "fork", "execvp", "waitpid", "atoi", "atol", "strtol", "strtod",
+            "sqrt", "sin", "cos", "tan", "pow", "floor", "ceil", "fabs",
         ];
         for f in self.module.get_functions() {
             if f.count_basic_blocks() == 0 {
@@ -20067,6 +20140,8 @@ mod tests {
         assert_eq!(cg.get_izel_str_replace(), cg.get_izel_str_replace());
         assert_eq!(cg.get_izel_str_to_lower(), cg.get_izel_str_to_lower());
         assert_eq!(cg.get_izel_str_to_upper(), cg.get_izel_str_to_upper());
+        #[cfg(target_os = "linux")]
+        assert_eq!(cg.get_madvise(), cg.get_madvise());
 
         let w_slice = cg.module.add_function(
             "w_str_slice",

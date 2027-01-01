@@ -1,0 +1,48 @@
+draw std/io
+draw std/str
+draw std/json
+draw std/http
+
+forge main() -> int {
+    let k1 = json_kv_str("service", "izel-api")
+    let k2 = json_kv_int("version", 115)
+    let k3 = json_kv_bool("ready", true)
+    let p1 = concat(k1, ",")
+    let p2 = concat(p1, k2)
+    let p3 = concat(p2, ",")
+    let p4 = concat(p3, k3)
+    let payload = json_obj_wrap(p4)
+
+    let valid = json_is_valid(payload)
+    let svc = json_get_str_or(payload, "service", "unknown")
+    let ver = json_get_int_or(payload, "version", 0)
+    let status = http_status_text(200)
+    let q = http_query_pair("lang", "izel")
+    let raw_resp = concat("HTTP/1.1 200 OK\r\nContent-Type: application/json\r\n\r\n", payload)
+    let body = http_body(raw_resp)
+
+    println(payload)
+    println(svc)
+    println_int(ver)
+    println(status)
+    println(q)
+    println(body)
+
+    str_free(k1)
+    str_free(k2)
+    str_free(k3)
+    str_free(p1)
+    str_free(p2)
+    str_free(p3)
+    str_free(p4)
+    str_free(payload)
+    str_free(svc)
+    str_free(q)
+    str_free(raw_resp)
+    str_free(body)
+
+    given valid && ver == 115 {
+        give 0
+    }
+    give 1
+}

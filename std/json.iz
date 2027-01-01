@@ -667,3 +667,93 @@ forge json_object_len(s: str) -> int {
     }
     give -1
 }
+
+@intrinsic("str_slice")
+forge json_str_slice(s: str, start: int, end: int) -> str
+
+@intrinsic("str_concat")
+forge json_str_concat(a: str, b: str) -> str
+
+@intrinsic("str_replace")
+forge json_str_replace(s: str, from: str, to: str) -> str
+
+@intrinsic("i32_to_str")
+forge json_int_to_str(v: int) -> str
+
+@intrinsic("str_free")
+forge json_free_str(s: str) -> void
+
+forge json_get_str_or(s: str, key: str, default_val: str) -> str {
+    let off = json_get_str_offset(s, key)
+    let slen = json_get_str_len(s, key)
+    given off < 0 || slen < 0 {
+        give json_str_slice(default_val, 0, json_str_len(default_val))
+    }
+    give json_str_slice(s, off, off + slen)
+}
+
+forge json_escape(s: str) -> str {
+    let step1 = json_str_replace(s, "\\", "\\\\")
+    let step2 = json_str_replace(step1, "\"", "\\\"")
+    json_free_str(step1)
+    give step2
+}
+
+forge json_quote(s: str) -> str {
+    let esc = json_escape(s)
+    let pre = json_str_concat("\"", esc)
+    json_free_str(esc)
+    let out = json_str_concat(pre, "\"")
+    json_free_str(pre)
+    give out
+}
+
+forge json_kv_str(key: str, val: str) -> str {
+    let qk = json_quote(key)
+    let qv = json_quote(val)
+    let pre = json_str_concat(qk, ":")
+    json_free_str(qk)
+    let out = json_str_concat(pre, qv)
+    json_free_str(pre)
+    json_free_str(qv)
+    give out
+}
+
+forge json_kv_int(key: str, val: int) -> str {
+    let qk = json_quote(key)
+    let vs = json_int_to_str(val)
+    let pre = json_str_concat(qk, ":")
+    json_free_str(qk)
+    let out = json_str_concat(pre, vs)
+    json_free_str(pre)
+    json_free_str(vs)
+    give out
+}
+
+forge json_kv_bool(key: str, val: bool) -> str {
+    let qk = json_quote(key)
+    let pre = json_str_concat(qk, ":")
+    json_free_str(qk)
+    given val {
+        let out = json_str_concat(pre, "true")
+        json_free_str(pre)
+        give out
+    }
+    let out = json_str_concat(pre, "false")
+    json_free_str(pre)
+    give out
+}
+
+forge json_obj_wrap(inner: str) -> str {
+    let pre = json_str_concat("{", inner)
+    let out = json_str_concat(pre, "}")
+    json_free_str(pre)
+    give out
+}
+
+forge json_arr_wrap(inner: str) -> str {
+    let pre = json_str_concat("[", inner)
+    let out = json_str_concat(pre, "]")
+    json_free_str(pre)
+    give out
+}

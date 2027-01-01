@@ -397,6 +397,54 @@ const BUILTIN_STD_SIGNATURES: &[(&str, &str)] = &[
         "json_object_len",
         "forge json_object_len(s: str) -> int (std/json)",
     ),
+    (
+        "json_get_str_or",
+        "forge json_get_str_or(s: str, key: str, default_val: str) -> str (std/json)",
+    ),
+    (
+        "json_escape",
+        "forge json_escape(s: str) -> str (std/json)",
+    ),
+    (
+        "json_quote",
+        "forge json_quote(s: str) -> str (std/json)",
+    ),
+    (
+        "json_kv_str",
+        "forge json_kv_str(key: str, val: str) -> str (std/json)",
+    ),
+    (
+        "json_kv_int",
+        "forge json_kv_int(key: str, val: int) -> str (std/json)",
+    ),
+    (
+        "json_kv_bool",
+        "forge json_kv_bool(key: str, val: bool) -> str (std/json)",
+    ),
+    (
+        "json_obj_wrap",
+        "forge json_obj_wrap(inner: str) -> str (std/json)",
+    ),
+    (
+        "json_arr_wrap",
+        "forge json_arr_wrap(inner: str) -> str (std/json)",
+    ),
+    (
+        "http_body",
+        "forge http_body(resp: str) -> str (std/http)",
+    ),
+    (
+        "http_status_text",
+        "forge http_status_text(code: int) -> str (std/http)",
+    ),
+    (
+        "http_json_response",
+        "forge http_json_response(stream: int, status_code: int, json_body: str) -> int (std/http)",
+    ),
+    (
+        "http_query_pair",
+        "forge http_query_pair(key: str, val: str) -> str (std/http)",
+    ),
     // std/bytes
     (
         "bytes_is_ascii_digit",

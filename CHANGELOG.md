@@ -4,6 +4,18 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
+## [0.115.0] - 2026-12-31
+
+### Added
+- **Linux Transparent Huge Pages (`MADV_HUGEPAGE`) for Large Zone Arenas (`izel_codegen`)**: `zone_arena_new` now issues `madvise(page_ptr, thp_len, MADV_HUGEPAGE)` on Linux for arena slabs `>= 2 MiB` (with `get_madvise`, `KNOWN_C_SYMBOLS`, and JIT global mapping wired cleanly under `#[cfg(target_os = "linux")]`). Reclaimed **#1 overall on `simd_dot_4m`** (`19.02 ms` vs Go `36.47 ms`, Rust `46.00 ms`, C `48.00 ms`, C++ `70.35 ms`) and pushed Izel to a **14/14 clean sweep over C++20, Go, and Python**!
+- **Everyday `std/json` Builders & String Extraction**: Added 8 ergonomic helpers to `std/json.iz` — `json_get_str_or`, `json_escape`, `json_quote`, `json_kv_str`, `json_kv_int`, `json_kv_bool`, `json_obj_wrap`, and `json_arr_wrap` — enabling zero-boilerplate JSON payload construction and string reading in pure Izel.
+- **Everyday `std/http` Response & Query Helpers**: Added 4 ergonomic helpers to `std/http.iz` — `http_body`, `http_status_text`, `http_json_response`, and `http_query_pair` — and bumped the default client `User-Agent` to `izel-http/0.115.0`.
+- **LSP Completions, WASM Playground & Runnable Example**: Registered all 12 new `std/json` and `std/http` signatures in `crates/izel_lsp/src/lib.rs`, rebuilt `tools/playground/pkg/izel_playground_bg.wasm` to `v0.115.0`, added `examples/everyday_json_http_workflow.iz` (verified live in JIT), and expanded `docs/book/12-everyday-izel-cookbook.md`.
+
+### Benchmarks & Verification
+- **Live 14-Domain Benchmarks**: **12/14 #1 overall** (14/14 vs C++20/Go/Python, 13/14 vs Rust, 12/14 vs C); `fib32` stripped AOT **`14,480 B` (14.14 KiB)** in **`42.53 ms`** (**8.13× lighter** than Blood's published `115 KiB` reference); **100/100 sample apps passing** in `2.607 s`.
+- **Coverage & Hygiene**: Verified **literal 100.0000% F/B/L/R** workspace nightly coverage, zero clippy warnings, and all 15 release manifests synced to `0.115.0`.
+
 ## [0.114.0] - 2026-12-31
 
 ### Added

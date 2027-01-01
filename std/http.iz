@@ -370,7 +370,7 @@ forge http_get(host: str, port: int, path: str, timeout_ms: int) -> str {
     written = http_write_step(stream, written, path);
     written = http_write_step(stream, written, " HTTP/1.1\r\nHost: ");
     written = http_write_host_header(stream, written, host, port);
-    written = http_write_step(stream, written, "\r\nUser-Agent: izel-http/0.114.0\r\nConnection: close\r\n\r\n");
+    written = http_write_step(stream, written, "\r\nUser-Agent: izel-http/0.115.0\r\nConnection: close\r\n\r\n");
     given written < 0 {
         http_close_preserving_status(stream);
         give "";
@@ -395,7 +395,7 @@ forge http_get_hex(host: str, port: int, path: str, timeout_ms: int) -> str {
     written = http_write_step(stream, written, path);
     written = http_write_step(stream, written, " HTTP/1.1\r\nHost: ");
     written = http_write_host_header(stream, written, host, port);
-    written = http_write_step(stream, written, "\r\nUser-Agent: izel-http/0.114.0\r\nConnection: close\r\n\r\n");
+    written = http_write_step(stream, written, "\r\nUser-Agent: izel-http/0.115.0\r\nConnection: close\r\n\r\n");
     given written < 0 {
         http_close_preserving_status(stream);
         give "";
@@ -423,7 +423,7 @@ forge http_post(host: str, port: int, path: str, content_type: str, body: str, t
     written = http_write_step(stream, written, path);
     written = http_write_step(stream, written, " HTTP/1.1\r\nHost: ");
     written = http_write_host_header(stream, written, host, port);
-    written = http_write_step(stream, written, "\r\nUser-Agent: izel-http/0.114.0\r\nContent-Type: ");
+    written = http_write_step(stream, written, "\r\nUser-Agent: izel-http/0.115.0\r\nContent-Type: ");
     written = http_write_step(stream, written, content_type);
     written = http_write_step(stream, written, "\r\nContent-Length: ");
     written = http_write_step(stream, written, len_str);
@@ -807,4 +807,55 @@ forge http_header_value_offset(msg: str, name: str) -> int {
         pos = nl + 1
     }
     give -1
+}
+
+@intrinsic("str_slice")
+forge http_raw_str_slice(s: str, start: int, end: int) -> str
+
+@intrinsic("str_concat")
+forge http_raw_str_concat(a: str, b: str) -> str
+
+forge http_body(resp: str) -> str {
+    let off = http_body_offset(resp)
+    given off < 0 {
+        give http_raw_str_slice("", 0, 0)
+    }
+    give http_raw_str_slice(resp, off, http_raw_str_len(resp))
+}
+
+forge http_status_text(code: int) -> str {
+    given code == 200 { give "OK" }
+    given code == 201 { give "Created" }
+    given code == 204 { give "No Content" }
+    given code == 301 { give "Moved Permanently" }
+    given code == 302 { give "Found" }
+    given code == 400 { give "Bad Request" }
+    given code == 401 { give "Unauthorized" }
+    given code == 403 { give "Forbidden" }
+    given code == 404 { give "Not Found" }
+    given code == 405 { give "Method Not Allowed" }
+    given code == 409 { give "Conflict" }
+    given code == 429 { give "Too Many Requests" }
+    given code == 500 { give "Internal Server Error" }
+    given code == 502 { give "Bad Gateway" }
+    given code == 503 { give "Service Unavailable" }
+    give "Unknown"
+}
+
+forge http_json_response(stream: int, status_code: int, json_body: str) -> int {
+    let code_s = http_raw_to_str(status_code)
+    let p1 = http_raw_str_concat(code_s, " ")
+    http_raw_str_free(code_s)
+    let status_line = http_raw_str_concat(p1, http_status_text(status_code))
+    http_raw_str_free(p1)
+    let res = http_send_response(stream, status_line, "application/json; charset=utf-8", json_body)
+    http_raw_str_free(status_line)
+    give res
+}
+
+forge http_query_pair(key: str, val: str) -> str {
+    let p1 = http_raw_str_concat(key, "=")
+    let out = http_raw_str_concat(p1, val)
+    http_raw_str_free(p1)
+    give out
 }
