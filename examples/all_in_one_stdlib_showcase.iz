@@ -1,0 +1,91 @@
+// End-to-end showcase exercising Izel v0.118.0's expanded std/ui + 7 new zero-dependency stdlib modules:
+// std/ui, std/log, std/ini, std/yaml, std/xml, std/compress, std/stats, std/matrix.
+
+draw std/io
+draw std/mem
+draw std/ui
+draw std/log
+draw std/ini
+draw std/yaml
+draw std/xml
+draw std/compress
+draw std/stats
+draw std/matrix
+
+forge main() -> int {
+    // 1. std/log
+    let logged = log_info(log_level_info(), "starting v0.118.0 all-in-one stdlib showcase")
+    given !logged { give 1 }
+
+    // 2. std/ui (theme, flex, scroll, slider, events)
+    let bg = ui_theme_bg(true)
+    let fg = ui_theme_fg(true)
+    let mid = ui_rgb_lerp(bg, fg, 128)
+    given ui_rgb_luminance(mid) <= ui_rgb_luminance(bg) { give 2 }
+    let flex_w = ui_flex_item_size(800, 200, 20, 2, 3)
+    given flex_w != 386 { give 3 }
+    let ev = ui_event_pack(2, ui_vk_enter())
+    given ui_event_kind(ev) != 2 || ui_event_code(ev) != 13 { give 4 }
+    given ui_focus_next(3, 4) != 0 || ui_focus_prev(0, 4) != 3 { give 5 }
+
+    // 3. std/ini
+    let ini_doc = "[app]\nport = 8080\ndebug = true\n"
+    given !ini_is_valid(ini_doc) || ini_section_count(ini_doc) != 1 { give 6 }
+    given ini_get_int_or(ini_doc, "app", "port", 0) != 8080 { give 7 }
+    given !ini_get_bool_or(ini_doc, "app", "debug", false) { give 8 }
+
+    // 4. std/yaml
+    let yml = "name: izel\nworkers: 8\nenabled: yes\n- alpha\n- beta\n"
+    given !yaml_is_valid(yml) || yaml_key_count(yml) != 3 || yaml_seq_count(yml) != 2 { give 9 }
+    given yaml_get_int_or(yml, "workers", 0) != 8 { give 10 }
+    given !yaml_get_bool_or(yml, "enabled", false) { give 11 }
+
+    // 5. std/xml
+    let xml = "<widget id=\"calc\">42</widget>"
+    given !xml_is_well_formed_tags(xml) || xml_tag_count(xml) != 1 { give 12 }
+    given xml_inner_text_len(xml, "widget") != 2 { give 13 }
+    given xml_attr_len(xml, "widget", "id") != 4 { give 14 }
+
+    // 6. std/compress (RLE roundtrip + Adler-32)
+    let arena = zone_new(4096)
+    let src = zone_alloc(arena, 8)
+    let enc = zone_alloc(arena, 16)
+    let dec = zone_alloc(arena, 16)
+    let ~i = 0
+    while i < 6 {
+        write_u8(src, i, 65)
+        i += 1
+    }
+    write_u8(src, 6, 66)
+    write_u8(src, 7, 66)
+    let enc_len = rle_encode(src, 8, enc, 16)
+    given enc_len != 4 { zone_free(arena); give 15 }
+    let dec_len = rle_decode(enc, enc_len, dec, 16)
+    given dec_len != 8 { zone_free(arena); give 16 }
+    given compress_adler32_buf(src, 8) != compress_adler32_buf(dec, 8) { zone_free(arena); give 17 }
+
+    // 7. std/stats (linear regression on y = 2x + 1)
+    let xs = zone_alloc(arena, 32)
+    let ys = zone_alloc(arena, 32)
+    write_f64(xs, 0, 1.0); write_f64(xs, 1, 2.0); write_f64(xs, 2, 3.0); write_f64(xs, 3, 4.0)
+    write_f64(ys, 0, 3.0); write_f64(ys, 1, 5.0); write_f64(ys, 2, 7.0); write_f64(ys, 3, 9.0)
+    let slope = stats_linreg_slope_f64(xs, ys, 4)
+    let intercept = stats_linreg_intercept_f64(xs, ys, 4)
+    given slope < 1.99 || slope > 2.01 { zone_free(arena); give 18 }
+    given intercept < 0.99 || intercept > 1.01 { zone_free(arena); give 19 }
+
+    // 8. std/matrix (2x2 identity * transpose + trace)
+    let ma = zone_alloc(arena, 32)
+    let mb = zone_alloc(arena, 32)
+    let mc = zone_alloc(arena, 32)
+    mat_identity_f64(ma, 2)
+    write_f64(mb, 0, 3.0); write_f64(mb, 1, 1.0)
+    write_f64(mb, 2, 2.0); write_f64(mb, 3, 4.0)
+    mat_mul_f64(ma, mb, mc, 2, 2, 2)
+    let tr = mat_trace_f64(mc, 2)
+    zone_free(arena)
+    given tr < 6.99 || tr > 7.01 { give 20 }
+
+    log_kv_int(log_level_info(), log_level_info(), "all 8 modules verified", "modules", 40)
+    give 0
+}

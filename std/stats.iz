@@ -1,0 +1,114 @@
+// Izel Statistics & Data Science Primitives (`std/stats`)
+// Zero third-party dependencies — descriptive stats, variance, correlation, and linear regression over f64 buffers.
+
+draw std/mem
+draw std/math
+
+forge stats_sum_f64(xs: *u8, n: int) -> f64 {
+    let ~acc = 0.0
+    let ~i = 0
+    while i < n {
+        acc = acc + read_f64(xs, i)
+        i += 1
+    }
+    give acc
+}
+
+forge stats_mean_f64(xs: *u8, n: int) -> f64 {
+    given n <= 0 { give 0.0 }
+    give stats_sum_f64(xs, n) / to_f64(n)
+}
+
+forge stats_min_f64(xs: *u8, n: int) -> f64 {
+    given n <= 0 { give 0.0 }
+    let ~best = read_f64(xs, 0)
+    let ~i = 1
+    while i < n {
+        let v = read_f64(xs, i)
+        given v < best { best = v }
+        i += 1
+    }
+    give best
+}
+
+forge stats_max_f64(xs: *u8, n: int) -> f64 {
+    given n <= 0 { give 0.0 }
+    let ~best = read_f64(xs, 0)
+    let ~i = 1
+    while i < n {
+        let v = read_f64(xs, i)
+        given v > best { best = v }
+        i += 1
+    }
+    give best
+}
+
+forge stats_range_f64(xs: *u8, n: int) -> f64 {
+    given n <= 0 { give 0.0 }
+    give stats_max_f64(xs, n) - stats_min_f64(xs, n)
+}
+
+// Population variance over `n` f64 samples.
+forge stats_variance_f64(xs: *u8, n: int) -> f64 {
+    given n <= 0 { give 0.0 }
+    let m = stats_mean_f64(xs, n)
+    let ~acc = 0.0
+    let ~i = 0
+    while i < n {
+        let d = read_f64(xs, i) - m
+        acc = acc + d * d
+        i += 1
+    }
+    give acc / to_f64(n)
+}
+
+forge stats_stddev_f64(xs: *u8, n: int) -> f64 {
+    give sqrt(stats_variance_f64(xs, n))
+}
+
+forge stats_zscore(val: f64, mean: f64, stddev: f64) -> f64 {
+    given stddev == 0.0 { give 0.0 }
+    give (val - mean) / stddev
+}
+
+forge stats_cov_f64(xs: *u8, ys: *u8, n: int) -> f64 {
+    given n <= 0 { give 0.0 }
+    let mx = stats_mean_f64(xs, n)
+    let my = stats_mean_f64(ys, n)
+    let ~acc = 0.0
+    let ~i = 0
+    while i < n {
+        acc = acc + (read_f64(xs, i) - mx) * (read_f64(ys, i) - my)
+        i += 1
+    }
+    give acc / to_f64(n)
+}
+
+forge stats_pearson_f64(xs: *u8, ys: *u8, n: int) -> f64 {
+    let sx = stats_stddev_f64(xs, n)
+    let sy = stats_stddev_f64(ys, n)
+    let denom = sx * sy
+    given denom == 0.0 { give 0.0 }
+    give stats_cov_f64(xs, ys, n) / denom
+}
+
+forge stats_linreg_slope_f64(xs: *u8, ys: *u8, n: int) -> f64 {
+    let vx = stats_variance_f64(xs, n)
+    given vx == 0.0 { give 0.0 }
+    give stats_cov_f64(xs, ys, n) / vx
+}
+
+forge stats_linreg_intercept_f64(xs: *u8, ys: *u8, n: int) -> f64 {
+    let slope = stats_linreg_slope_f64(xs, ys, n)
+    give stats_mean_f64(ys, n) - slope * stats_mean_f64(xs, n)
+}
+
+forge stats_cosine_sim_f64(xs: *u8, ys: *u8, n: int) -> f64 {
+    given n <= 0 { give 0.0 }
+    let dot = simd_dot_f64(xs, ys, n)
+    let nx = sqrt(simd_dot_f64(xs, xs, n))
+    let ny = sqrt(simd_dot_f64(ys, ys, n))
+    let denom = nx * ny
+    given denom == 0.0 { give 0.0 }
+    give dot / denom
+}

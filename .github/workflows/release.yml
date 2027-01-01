@@ -332,9 +332,32 @@ jobs:
             --out-dir release-assets
           ls -lh release-assets
 
+      - name: Extract detailed release notes from CHANGELOG.md
+        run: |
+          set -euo pipefail
+          python3 - << 'PYEOF'
+          import os, re
+          tag = os.environ["GITHUB_REF_NAME"]
+          ver = tag.lstrip("v")
+          text = open("CHANGELOG.md", encoding="utf-8").read()
+          m = re.search(
+              r"^## \[(?:v)?" + re.escape(ver) + r"\][^
+]*
+(.*?)(?=^## \[|\Z)",
+              text,
+              re.MULTILINE | re.DOTALL,
+          )
+          body = m.group(1).strip() if m else f"Release {tag}"
+          with open("release-assets/RELEASE_NOTES.md", "w", encoding="utf-8") as f:
+              f.write(body + "
+")
+          print(f"Extracted {len(body)} chars of detailed release notes for {tag}")
+          PYEOF
+
       - name: Attach artifacts to GitHub Release
         uses: softprops/action-gh-release@4b16ca36ffa01f3b44351ceb81325d21f48602d5 # v3.1.1
         with:
+          body_path: release-assets/RELEASE_NOTES.md
           files: |
             release-assets/*.tar.gz
             release-assets/*.zip

@@ -1,0 +1,228 @@
+// Izel INI / .env Configuration Parser (`std/ini`)
+// Zero third-party dependencies — supports [sections], key=value pairs, #/; comments, and typed getters.
+
+draw std/str
+
+forge ini_is_ws(b: int) -> bool {
+    give b == 32 || b == 9 || b == 13
+}
+
+forge ini_is_comment(b: int) -> bool {
+    give b == 35 || b == 59
+}
+
+forge ini_line_end(doc: str, start: int) -> int {
+    let n = len(doc)
+    let ~i = start
+    while i < n {
+        given byte_at(doc, i) == 10 { give i }
+        i += 1
+    }
+    give n
+}
+
+forge ini_trim_start(doc: str, start: int, end: int) -> int {
+    let ~i = start
+    while i < end && ini_is_ws(byte_at(doc, i)) {
+        i += 1
+    }
+    give i
+}
+
+forge ini_trim_end(doc: str, start: int, end: int) -> int {
+    let ~i = end
+    while i > start && ini_is_ws(byte_at(doc, i - 1)) {
+        i -= 1
+    }
+    give i
+}
+
+forge ini_slice_eq(doc: str, start: int, end: int, target: str) -> bool {
+    let tlen = len(target)
+    given end - start != tlen { give false }
+    let ~i = 0
+    while i < tlen {
+        given byte_at(doc, start + i) != byte_at(target, i) { give false }
+        i += 1
+    }
+    give true
+}
+
+forge ini_section_count(doc: str) -> int {
+    let n = len(doc)
+    let ~pos = 0
+    let ~count = 0
+    while pos < n {
+        let eol = ini_line_end(doc, pos)
+        let s = ini_trim_start(doc, pos, eol)
+        let e = ini_trim_end(doc, s, eol)
+        given e - s >= 2 && byte_at(doc, s) == 91 && byte_at(doc, e - 1) == 93 {
+            count += 1
+        }
+        pos = eol + 1
+    }
+    give count
+}
+
+forge ini_key_count(doc: str) -> int {
+    let n = len(doc)
+    let ~pos = 0
+    let ~count = 0
+    while pos < n {
+        let eol = ini_line_end(doc, pos)
+        let s = ini_trim_start(doc, pos, eol)
+        let e = ini_trim_end(doc, s, eol)
+        given s < e && !ini_is_comment(byte_at(doc, s)) && byte_at(doc, s) != 91 {
+            let ~j = s
+            while j < e {
+                given byte_at(doc, j) == 61 {
+                    count += 1
+                    j = e
+                } else {
+                    j += 1
+                }
+            }
+        }
+        pos = eol + 1
+    }
+    give count
+}
+
+forge ini_is_valid(doc: str) -> bool {
+    let n = len(doc)
+    let ~pos = 0
+    while pos < n {
+        let eol = ini_line_end(doc, pos)
+        let s = ini_trim_start(doc, pos, eol)
+        let e = ini_trim_end(doc, s, eol)
+        given s < e && !ini_is_comment(byte_at(doc, s)) {
+            given byte_at(doc, s) == 91 {
+                given byte_at(doc, e - 1) != 93 || e - s < 3 { give false }
+            } else {
+                let ~found_eq = false
+                let ~j = s
+                while j < e {
+                    given byte_at(doc, j) == 61 {
+                        found_eq = true
+                        j = e
+                    } else {
+                        j += 1
+                    }
+                }
+                given !found_eq { give false }
+            }
+        }
+        pos = eol + 1
+    }
+    give true
+}
+
+forge ini_has_section(doc: str, section: str) -> bool {
+    let n = len(doc)
+    let ~pos = 0
+    while pos < n {
+        let eol = ini_line_end(doc, pos)
+        let s = ini_trim_start(doc, pos, eol)
+        let e = ini_trim_end(doc, s, eol)
+        given e - s >= 3 && byte_at(doc, s) == 91 && byte_at(doc, e - 1) == 93 {
+            let ns = ini_trim_start(doc, s + 1, e - 1)
+            let ne = ini_trim_end(doc, ns, e - 1)
+            given ini_slice_eq(doc, ns, ne, section) { give true }
+        }
+        pos = eol + 1
+    }
+    give false
+}
+
+// Finds the byte offset of a key's value (use section="" for global/any section), or -1 if missing.
+forge ini_find_value_offset(doc: str, section: str, key: str) -> int {
+    let n = len(doc)
+    let any_sec = len(section) == 0
+    let ~in_sec = any_sec
+    let ~pos = 0
+    while pos < n {
+        let eol = ini_line_end(doc, pos)
+        let s = ini_trim_start(doc, pos, eol)
+        let e = ini_trim_end(doc, s, eol)
+        given s < e && !ini_is_comment(byte_at(doc, s)) {
+            given byte_at(doc, s) == 91 && byte_at(doc, e - 1) == 93 {
+                given !any_sec {
+                    let ns = ini_trim_start(doc, s + 1, e - 1)
+                    let ne = ini_trim_end(doc, ns, e - 1)
+                    in_sec = ini_slice_eq(doc, ns, ne, section)
+                }
+            } else {
+                given in_sec {
+                    let ~eq_pos = -1
+                    let ~j = s
+                    while j < e {
+                        given byte_at(doc, j) == 61 {
+                            eq_pos = j
+                            j = e
+                        } else {
+                            j += 1
+                        }
+                    }
+                    given eq_pos > s {
+                        let ke = ini_trim_end(doc, s, eq_pos)
+                        given ini_slice_eq(doc, s, ke, key) {
+                            give ini_trim_start(doc, eq_pos + 1, e)
+                        }
+                    }
+                }
+            }
+        }
+        pos = eol + 1
+    }
+    give -1
+}
+
+forge ini_find_value_len(doc: str, section: str, key: str) -> int {
+    let off = ini_find_value_offset(doc, section, key)
+    given off < 0 { give -1 }
+    let eol = ini_line_end(doc, off)
+    let ve = ini_trim_end(doc, off, eol)
+    give ve - off
+}
+
+forge ini_has_key(doc: str, section: str, key: str) -> bool {
+    give ini_find_value_offset(doc, section, key) >= 0
+}
+
+forge ini_get_int_or(doc: str, section: str, key: str, fallback: int) -> int {
+    let off = ini_find_value_offset(doc, section, key)
+    given off < 0 { give fallback }
+    let vlen = ini_find_value_len(doc, section, key)
+    given vlen <= 0 { give fallback }
+    let ~i = off
+    let end = off + vlen
+    let ~neg = false
+    given byte_at(doc, i) == 45 {
+        neg = true
+        i += 1
+    }
+    given i >= end { give fallback }
+    let ~acc = 0
+    while i < end {
+        let b = byte_at(doc, i)
+        given b < 48 || b > 57 { give fallback }
+        acc = acc * 10 + (b - 48)
+        i += 1
+    }
+    given neg { give -acc }
+    give acc
+}
+
+forge ini_get_bool_or(doc: str, section: str, key: str, fallback: bool) -> bool {
+    let off = ini_find_value_offset(doc, section, key)
+    given off < 0 { give fallback }
+    let vlen = ini_find_value_len(doc, section, key)
+    let end = off + vlen
+    given ini_slice_eq(doc, off, end, "true") || ini_slice_eq(doc, off, end, "1") || ini_slice_eq(doc, off, end, "yes") {
+        give true
+    }
+    given ini_slice_eq(doc, off, end, "false") || ini_slice_eq(doc, off, end, "0") || ini_slice_eq(doc, off, end, "no") {
+        give false
+    }
+    give fallback
+}

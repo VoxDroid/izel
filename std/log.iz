@@ -1,0 +1,79 @@
+// Izel Structured Leveled Logging (`std/log`)
+// Zero third-party dependencies — level filtering, structured tags, and key=value logging.
+
+draw std/io
+
+forge log_level_trace() -> int { give 0 }
+forge log_level_debug() -> int { give 1 }
+forge log_level_info() -> int { give 2 }
+forge log_level_warn() -> int { give 3 }
+forge log_level_error() -> int { give 4 }
+forge log_level_fatal() -> int { give 5 }
+
+forge log_should_emit(level: int, min_level: int) -> bool {
+    give level >= min_level
+}
+
+forge log_level_name(level: int) -> str {
+    given level <= 0 { give "TRACE" }
+    given level == 1 { give "DEBUG" }
+    given level == 2 { give "INFO" }
+    given level == 3 { give "WARN" }
+    given level == 4 { give "ERROR" }
+    give "FATAL"
+}
+
+forge log_emit(level: int, min_level: int, msg: str) -> bool {
+    given !log_should_emit(level, min_level) { give false }
+    print("[")
+    print(log_level_name(level))
+    print("] ")
+    println(msg)
+    give true
+}
+
+forge log_trace(min_level: int, msg: str) -> bool {
+    give log_emit(log_level_trace(), min_level, msg)
+}
+
+forge log_debug(min_level: int, msg: str) -> bool {
+    give log_emit(log_level_debug(), min_level, msg)
+}
+
+forge log_info(min_level: int, msg: str) -> bool {
+    give log_emit(log_level_info(), min_level, msg)
+}
+
+forge log_warn(min_level: int, msg: str) -> bool {
+    give log_emit(log_level_warn(), min_level, msg)
+}
+
+forge log_error(min_level: int, msg: str) -> bool {
+    give log_emit(log_level_error(), min_level, msg)
+}
+
+forge log_kv(level: int, min_level: int, msg: str, key: str, val: str) -> bool {
+    given !log_should_emit(level, min_level) { give false }
+    print("[")
+    print(log_level_name(level))
+    print("] ")
+    print(msg)
+    print(" ")
+    print(key)
+    print("=")
+    println(val)
+    give true
+}
+
+forge log_kv_int(level: int, min_level: int, msg: str, key: str, val: int) -> bool {
+    given !log_should_emit(level, min_level) { give false }
+    print("[")
+    print(log_level_name(level))
+    print("] ")
+    print(msg)
+    print(" ")
+    print(key)
+    print("=")
+    println_int(val)
+    give true
+}

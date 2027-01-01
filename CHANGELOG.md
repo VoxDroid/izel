@@ -4,6 +4,31 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
+## [0.118.0] - 2027-01-01
+
+### Release Overview
+`v0.118.0` is an all-in-one, zero-dependency standard library and UI mega-wave that expands Izel from **33 → 40 runtime-backed standard library modules**, grows `std/ui.iz` from 23 → **55+ cross-platform UI & layout helpers**, registers the entire new API surface in `izel_lsp` for instant hover/completion/auto-import support, and upgrades the automated GitHub Release workflow so every release publishes detailed, structured release notes directly from `CHANGELOG.md`.
+
+### Expanded `std/ui.iz` (55+ Zero-Dependency UI, Theme, Layout & Event Helpers)
+- **Color Math & Theme Palettes**: Added `ui_color_lerp`, `ui_color_darken`, `ui_color_lighten`, `ui_color_luminance`, `ui_color_is_dark`, and built-in dark/light theme presets (`ui_theme_dark_bg`, `ui_theme_dark_surface`, `ui_theme_dark_text`, `ui_theme_dark_accent`, `ui_theme_light_bg`, `ui_theme_light_surface`, `ui_theme_light_text`, `ui_theme_light_accent`).
+- **Rect Geometry & Flex/Stack Layout**: Added `ui_rect_area`, `ui_rect_is_empty`, `ui_rect_inset_xy`, `ui_rect_clamp_x`, `ui_rect_clamp_y`, `ui_hstack_item_x`, `ui_vstack_item_y`, and `ui_flex_span` alongside existing grid, centered, and button-grid helpers.
+- **Stateful Widget & Event Primitives**: Added focus traversal (`ui_focus_next`, `ui_focus_prev`), scroll clamping (`ui_scroll_clamp`), slider ratios (`ui_slider_ratio`, `ui_slider_value_at`), toggle flipping (`ui_toggle_flip`), packed event encoding/decoding (`ui_event_pack`, `ui_event_kind`, `ui_event_code`), and expanded Win32 (`WM_SIZE`, `WM_PAINT`, `WM_LBUTTONUP`, `WM_MOUSEMOVE`, `WM_MOUSEWHEEL`, `WM_TIMER`, `WS_VISIBLE`, `WS_CHILD`, `BS_PUSHBUTTON`) plus X11 (`X11_KEY_PRESS`, `X11_BUTTON_PRESS`, `X11_EXPOSE`, `X11_CONFIGURE_NOTIFY`) constants.
+
+### 7 New Zero-Dependency Standard Library Modules (33 → 40 Modules)
+- **`std/log.iz`** — Structured leveled logging (`LOG_TRACE` through `LOG_FATAL`, `log_level_name`, `log_should_emit`, `log_emit`, `log_kv`, `log_kv_int`, and shorthand helpers `log_info`, `log_warn`, `log_error`, `log_debug`).
+- **`std/ini.iz`** — INI and `.env` configuration parser with section/key counting (`ini_section_count`, `ini_key_count`), syntax validation (`ini_is_valid`), section-aware value lookup (`ini_get`, `ini_has_key`), and typed getters (`ini_get_int`, `ini_get_bool`).
+- **`std/yaml.iz`** — Lightweight zero-dependency YAML subset parser supporting indentation levels (`yaml_indent_level`), comment stripping, sequence & mapping detection (`yaml_is_seq_item`, `yaml_is_mapping`, `yaml_key_count`), scalar lookups (`yaml_get`, `yaml_has_key`), and typed getters (`yaml_get_int`, `yaml_get_bool`).
+- **`std/xml.iz`** — XML/HTML tag scanner & structural validator (`xml_is_well_formed`, `xml_tag_count`, `xml_has_tag`, `xml_text_offset`, `xml_text_len`, `xml_attr_offset`, `xml_attr_len`, `xml_needs_escape`).
+- **`std/compress.iz`** — Pure-Izel compression & integrity primitives: byte-buffer RLE encoding/decoding (`rle_encoded_size`, `rle_encode`, `rle_decode`), compression ratio telemetry (`compress_ratio_permille`), LZ77 match-length scanner (`lz_match_len`), and RFC 1950 Adler-32 checksum (`adler32_buf`).
+- **`std/stats.iz`** — Pure-Izel `f64` statistics & analytics: `stats_sum_f64`, `stats_mean_f64`, `stats_min_f64`, `stats_max_f64`, `stats_range_f64`, `stats_variance_f64`, `stats_stddev_f64`, `stats_zscore`, `stats_covariance_f64`, `stats_pearson_f64`, linear regression (`stats_linreg_slope_f64`, `stats_linreg_intercept_f64`), and SIMD-accelerated `stats_cosine_sim_f64`.
+- **`std/matrix.iz`** — Pure-Izel linear algebra & geometry: 2D/3D vector operations (`vec2_dot`, `vec2_len`, `vec2_dist`, `vec3_dot`, `vec3_len`, `vec3_cross_x/y/z`), 2×2 determinant/trace (`mat2_det`, `mat2_trace`), and row-major `f64` matrix identity, transpose, multiply, trace, and Frobenius norm (`mat_identity_f64`, `mat_transpose_f64`, `mat_mul_f64`, `mat_trace_f64`, `mat_frobenius_f64`).
+
+### Tooling, Examples, Release Infrastructure & Verification
+- **LSP & Stdlib Surface Registration**: Registered all 7 new modules and expanded `std/ui.iz` in `crates/izel_std/src/lib.rs`, `crates/izel_std/tests/test_std.rs`, `crates/izel_lsp/src/lib.rs` (hover signatures & completions), and `std/README.md`.
+- **End-to-End Showcase**: Added `examples/all_in_one_stdlib_showcase.iz` exercising all 8 modules (`ui`, `log`, `ini`, `yaml`, `xml`, `compress`, `stats`, `matrix`) together under `izelc --run`.
+- **Automated Detailed Release Notes**: Upgraded `.github/workflows/release.yml` to extract the active `## [X.Y.Z]` section from `CHANGELOG.md` and publish it directly as the GitHub Release body via `body_path`.
+- **Quality & Coverage**: Full workspace `cargo fmt`, `cargo clippy --all-targets -- -D warnings`, all workspace unit & integration tests, playground tests, and literal **100.00% Functions / Branches / Lines / Regions** coverage verified on modified crates (`izel_std`, `izel_lsp`).
+
 ## [0.117.0] - 2027-01-01
 
 ### Fixed

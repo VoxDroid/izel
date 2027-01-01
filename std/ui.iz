@@ -1,4 +1,4 @@
-// Izel Native UI, Geometry, Color, Grid Layout & OS Windowing Constants (`std/ui`)
+// Izel Native UI, Geometry, Color, Theme, Flex/Grid Layout, Widget State & OS Windowing Constants (`std/ui`)
 // Zero third-party dependencies — pair directly with `bridge "C"` Win32 / X11 / AppKit calls.
 
 // --- Packed 32-bit RGB / RGBA Colors ---
@@ -27,7 +27,7 @@ forge ui_color_a(c: int) -> int {
     give (c >> 24) & 255
 }
 
-// --- Rectangle Geometry & Hit Testing ---
+// --- Rectangle Geometry, Clamping & Hit Testing ---
 
 forge ui_clamp_i32(v: int, lo: int, hi: int) -> int {
     given v < lo { give lo }
@@ -56,7 +56,103 @@ forge ui_rect_intersects(ax: int, ay: int, aw: int, ah: int, bx: int, by: int, b
     give true
 }
 
-// --- Responsive Grid Layout (Calculator, Toolbars, Dashboards) ---
+forge ui_rect_area(rw: int, rh: int) -> int {
+    given rw <= 0 || rh <= 0 { give 0 }
+    give rw * rh
+}
+
+forge ui_inset_x(rx: int, pad: int) -> int { give rx + pad }
+forge ui_inset_y(ry: int, pad: int) -> int { give ry + pad }
+forge ui_inset_w(rw: int, pad: int) -> int {
+    let out = rw - pad * 2
+    given out < 0 { give 0 }
+    give out
+}
+forge ui_inset_h(rh: int, pad: int) -> int {
+    let out = rh - pad * 2
+    given out < 0 { give 0 }
+    give out
+}
+
+forge ui_clamp_rect_x(x: int, item_w: int, bounds_w: int) -> int {
+    let max_x = bounds_w - item_w
+    given max_x <= 0 { give 0 }
+    give ui_clamp_i32(x, 0, max_x)
+}
+
+forge ui_clamp_rect_y(y: int, item_h: int, bounds_h: int) -> int {
+    let max_y = bounds_h - item_h
+    given max_y <= 0 { give 0 }
+    give ui_clamp_i32(y, 0, max_y)
+}
+
+// --- Color Blending & Built-In Dark/Light Theme Palette ---
+
+// Linear interpolation between two packed RGB colors with t in [0, 255].
+forge ui_rgb_lerp(c0: int, c1: int, t255: int) -> int {
+    let t = ui_clamp_i32(t255, 0, 255)
+    let inv = 255 - t
+    let r = (ui_color_r(c0) * inv + ui_color_r(c1) * t) / 255
+    let g = (ui_color_g(c0) * inv + ui_color_g(c1) * t) / 255
+    let b = (ui_color_b(c0) * inv + ui_color_b(c1) * t) / 255
+    give ui_rgb(r, g, b)
+}
+
+forge ui_rgb_darken(c: int, amount255: int) -> int {
+    give ui_rgb_lerp(c, ui_rgb(0, 0, 0), amount255)
+}
+
+forge ui_rgb_lighten(c: int, amount255: int) -> int {
+    give ui_rgb_lerp(c, ui_rgb(255, 255, 255), amount255)
+}
+
+// Perceived luminance (0..255) using Rec. 709 integer weights.
+forge ui_rgb_luminance(c: int) -> int {
+    give (ui_color_r(c) * 2126 + ui_color_g(c) * 7152 + ui_color_b(c) * 722) / 10000
+}
+
+forge ui_theme_bg(dark: bool) -> int {
+    given dark { give ui_rgb(24, 24, 27) }
+    give ui_rgb(250, 250, 250)
+}
+
+forge ui_theme_surface(dark: bool) -> int {
+    given dark { give ui_rgb(39, 39, 42) }
+    give ui_rgb(255, 255, 255)
+}
+
+forge ui_theme_fg(dark: bool) -> int {
+    given dark { give ui_rgb(244, 244, 245) }
+    give ui_rgb(24, 24, 27)
+}
+
+forge ui_theme_accent(dark: bool) -> int {
+    given dark { give ui_rgb(96, 165, 250) }
+    give ui_rgb(37, 99, 235)
+}
+
+forge ui_theme_border(dark: bool) -> int {
+    given dark { give ui_rgb(63, 63, 70) }
+    give ui_rgb(212, 212, 216)
+}
+
+// --- Stack, Flex & Responsive Grid Layout ---
+
+forge ui_hstack_x(origin_x: int, index: int, item_w: int, gap: int) -> int {
+    give origin_x + index * (item_w + gap)
+}
+
+forge ui_vstack_y(origin_y: int, index: int, item_h: int, gap: int) -> int {
+    give origin_y + index * (item_h + gap)
+}
+
+// Computes an item's share of available flex space given weight and total_weight.
+forge ui_flex_item_size(total_space: int, fixed_space: int, gaps_total: int, weight: int, total_weight: int) -> int {
+    given weight <= 0 || total_weight <= 0 { give 0 }
+    let avail = total_space - fixed_space - gaps_total
+    given avail <= 0 { give 0 }
+    give (avail * weight) / total_weight
+}
 
 forge ui_grid_cell_w(total_w: int, cols: int, gap: int, pad: int) -> int {
     given cols <= 0 { give 0 }
@@ -99,20 +195,95 @@ forge ui_hit_test_grid(origin_x: int, origin_y: int, cols: int, rows: int, cell_
     give -1
 }
 
-// --- Cross-Platform UI Event Kind Helpers ---
+// --- Widget Focus, Scrollbar & Slider Helpers ---
+
+forge ui_focus_next(current: int, count: int) -> int {
+    given count <= 0 { give 0 }
+    let nx = (current + 1) % count
+    given nx < 0 { give nx + count }
+    give nx
+}
+
+forge ui_focus_prev(current: int, count: int) -> int {
+    given count <= 0 { give 0 }
+    let prev = (current - 1) % count
+    given prev < 0 { give prev + count }
+    give prev
+}
+
+forge ui_scroll_clamp(offset: int, content_h: int, viewport_h: int) -> int {
+    let max_scroll = content_h - viewport_h
+    given max_scroll <= 0 { give 0 }
+    give ui_clamp_i32(offset, 0, max_scroll)
+}
+
+forge ui_scroll_thumb_h(track_h: int, content_h: int, viewport_h: int, min_thumb: int) -> int {
+    given track_h <= 0 { give 0 }
+    given content_h <= viewport_h || content_h <= 0 { give track_h }
+    let h = (track_h * viewport_h) / content_h
+    give ui_clamp_i32(h, min_thumb, track_h)
+}
+
+forge ui_scroll_thumb_y(track_y: int, track_h: int, thumb_h: int, offset: int, content_h: int, viewport_h: int) -> int {
+    let max_scroll = content_h - viewport_h
+    let travel = track_h - thumb_h
+    given max_scroll <= 0 || travel <= 0 { give track_y }
+    let clamped = ui_clamp_i32(offset, 0, max_scroll)
+    give track_y + (clamped * travel) / max_scroll
+}
+
+forge ui_slider_to_pos(val: int, min_val: int, max_val: int, track_x: int, track_w: int) -> int {
+    given max_val <= min_val || track_w <= 0 { give track_x }
+    let clamped = ui_clamp_i32(val, min_val, max_val)
+    give track_x + ((clamped - min_val) * track_w) / (max_val - min_val)
+}
+
+forge ui_pos_to_slider(px: int, track_x: int, track_w: int, min_val: int, max_val: int) -> int {
+    given max_val <= min_val || track_w <= 0 { give min_val }
+    let rel = ui_clamp_i32(px - track_x, 0, track_w)
+    give min_val + (rel * (max_val - min_val)) / track_w
+}
+
+forge ui_toggle_bool(state: bool) -> bool {
+    given state { give false }
+    give true
+}
+
+// --- Cross-Platform UI Event Encoding & Kind Helpers ---
+
+forge ui_event_pack(kind: int, code: int) -> int {
+    give ((kind & 255) | ((code & 65535) << 8))
+}
+
+forge ui_event_kind(ev: int) -> int { give ev & 255 }
+forge ui_event_code(ev: int) -> int { give (ev >> 8) & 65535 }
 
 forge ui_event_is_click(kind: int) -> bool { give kind == 1 }
 forge ui_event_is_key(kind: int) -> bool { give kind == 2 }
 forge ui_event_is_close(kind: int) -> bool { give kind == 3 }
 forge ui_event_is_resize(kind: int) -> bool { give kind == 4 }
 
-// --- Win32 Standard Windowing Constants (for direct `bridge "C"` user32/gdi32 calls) ---
+// --- Win32 & X11 Standard Windowing / Key Constants (for direct `bridge "C"` calls) ---
 
 forge ui_ws_overlapped_window() -> int { give 13565952 }
 forge ui_ws_visible() -> int { give 268435456 }
 forge ui_ws_child() -> int { give 1073741824 }
 forge ui_wm_destroy() -> int { give 2 }
+forge ui_wm_size() -> int { give 5 }
 forge ui_wm_paint() -> int { give 15 }
 forge ui_wm_close() -> int { give 16 }
 forge ui_wm_keydown() -> int { give 256 }
+forge ui_wm_char() -> int { give 258 }
 forge ui_wm_command() -> int { give 273 }
+forge ui_wm_mousemove() -> int { give 512 }
+forge ui_wm_lbuttondown() -> int { give 513 }
+forge ui_wm_lbuttonup() -> int { give 514 }
+forge ui_vk_backspace() -> int { give 8 }
+forge ui_vk_tab() -> int { give 9 }
+forge ui_vk_enter() -> int { give 13 }
+forge ui_vk_escape() -> int { give 27 }
+forge ui_vk_space() -> int { give 32 }
+forge ui_x11_key_press() -> int { give 2 }
+forge ui_x11_button_press() -> int { give 4 }
+forge ui_x11_expose() -> int { give 12 }
+forge ui_x11_configure_notify() -> int { give 22 }

@@ -1,7 +1,7 @@
 //! Inventory and surface-contract verification for Izel's standard library.
 //!
 //! Distinguishes the live runtime-backed modules under `std/` (`io`, `mem`, `math`,
-//! `fs`, `tui`, `str`, `bits`, `collections`, `env`, `path`, `hash`, `time`, `rand`, `json`, `bytes`, `csv`, `base64`, `url`, `semver`, `uuid`, `toml`, `glob`, `datetime`, `ip`, `regex`, `crypto`, `args`, `process`, `net`, `http`, `sync`, `thread`) from the future language-specification fixtures under `library/std/`.
+//! `fs`, `tui`, `str`, `bits`, `collections`, `env`, `path`, `hash`, `time`, `rand`, `json`, `bytes`, `csv`, `base64`, `url`, `semver`, `uuid`, `toml`, `glob`, `datetime`, `ip`, `regex`, `crypto`, `args`, `process`, `net`, `http`, `sync`, `thread`, `ui`, `log`, `ini`, `yaml`, `xml`, `compress`, `stats`, `matrix`) from the future language-specification fixtures under `library/std/`.
 
 #![cfg_attr(coverage_nightly, feature(coverage_attribute))]
 /// Execution backing status of a standard library module.
@@ -189,6 +189,41 @@ pub fn runtime_std_modules() -> &'static [StdModuleEntry] {
             path: "std/http.iz",
             status: StdModuleStatus::RuntimeBacked,
         },
+        StdModuleEntry {
+            name: "log",
+            path: "std/log.iz",
+            status: StdModuleStatus::RuntimeBacked,
+        },
+        StdModuleEntry {
+            name: "ini",
+            path: "std/ini.iz",
+            status: StdModuleStatus::RuntimeBacked,
+        },
+        StdModuleEntry {
+            name: "yaml",
+            path: "std/yaml.iz",
+            status: StdModuleStatus::RuntimeBacked,
+        },
+        StdModuleEntry {
+            name: "xml",
+            path: "std/xml.iz",
+            status: StdModuleStatus::RuntimeBacked,
+        },
+        StdModuleEntry {
+            name: "compress",
+            path: "std/compress.iz",
+            status: StdModuleStatus::RuntimeBacked,
+        },
+        StdModuleEntry {
+            name: "stats",
+            path: "std/stats.iz",
+            status: StdModuleStatus::RuntimeBacked,
+        },
+        StdModuleEntry {
+            name: "matrix",
+            path: "std/matrix.iz",
+            status: StdModuleStatus::RuntimeBacked,
+        },
     ]
 }
 
@@ -208,7 +243,7 @@ mod tests {
     fn runtime_std_catalog_matches_files_on_disk() {
         let repo_root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../..");
         let mods = runtime_std_modules();
-        assert_eq!(mods.len(), 33);
+        assert_eq!(mods.len(), 40);
         let mut catalog_paths = std::collections::BTreeSet::new();
         for entry in mods {
             assert_eq!(entry.status, StdModuleStatus::RuntimeBacked);
@@ -1208,6 +1243,116 @@ mod tests {
             "forge http_free_str(",
         ] {
             assert!(http_src.contains(sym), "std/http.iz missing {sym}");
+        }
+    }
+
+    #[test]
+    fn runtime_std_v01180_ui_and_seven_new_modules_surface_verified() {
+        let root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../..");
+        let checks: [(&str, &[&str]); 8] = [
+            (
+                "std/ui.iz",
+                &[
+                    "forge ui_rgb_lerp(",
+                    "forge ui_theme_bg(",
+                    "forge ui_flex_item_size(",
+                    "forge ui_focus_next(",
+                    "forge ui_scroll_clamp(",
+                    "forge ui_slider_to_pos(",
+                    "forge ui_event_pack(",
+                    "forge ui_x11_key_press(",
+                ],
+            ),
+            (
+                "std/log.iz",
+                &[
+                    "forge log_level_info(",
+                    "forge log_should_emit(",
+                    "forge log_level_name(",
+                    "forge log_emit(",
+                    "forge log_kv(",
+                    "forge log_kv_int(",
+                ],
+            ),
+            (
+                "std/ini.iz",
+                &[
+                    "forge ini_is_valid(",
+                    "forge ini_section_count(",
+                    "forge ini_key_count(",
+                    "forge ini_has_section(",
+                    "forge ini_find_value_offset(",
+                    "forge ini_get_int_or(",
+                    "forge ini_get_bool_or(",
+                ],
+            ),
+            (
+                "std/yaml.iz",
+                &[
+                    "forge yaml_is_valid(",
+                    "forge yaml_indent_of(",
+                    "forge yaml_key_count(",
+                    "forge yaml_seq_count(",
+                    "forge yaml_find_value_offset(",
+                    "forge yaml_get_int_or(",
+                    "forge yaml_get_bool_or(",
+                ],
+            ),
+            (
+                "std/xml.iz",
+                &[
+                    "forge xml_is_well_formed_tags(",
+                    "forge xml_tag_count(",
+                    "forge xml_find_tag_offset(",
+                    "forge xml_inner_text_offset(",
+                    "forge xml_inner_text_len(",
+                    "forge xml_attr_offset(",
+                    "forge xml_attr_len(",
+                ],
+            ),
+            (
+                "std/compress.iz",
+                &[
+                    "forge rle_encoded_size(",
+                    "forge rle_encode(",
+                    "forge rle_decode(",
+                    "forge compress_ratio_pct(",
+                    "forge compress_match_len(",
+                    "forge compress_adler32_buf(",
+                ],
+            ),
+            (
+                "std/stats.iz",
+                &[
+                    "forge stats_mean_f64(",
+                    "forge stats_variance_f64(",
+                    "forge stats_stddev_f64(",
+                    "forge stats_pearson_f64(",
+                    "forge stats_linreg_slope_f64(",
+                    "forge stats_linreg_intercept_f64(",
+                    "forge stats_cosine_sim_f64(",
+                ],
+            ),
+            (
+                "std/matrix.iz",
+                &[
+                    "forge vec2_dot(",
+                    "forge vec3_cross_z(",
+                    "forge mat2_det(",
+                    "forge mat_identity_f64(",
+                    "forge mat_transpose_f64(",
+                    "forge mat_mul_f64(",
+                    "forge mat_trace_f64(",
+                    "forge mat_frobenius_norm_f64(",
+                ],
+            ),
+        ];
+        for (path, syms) in checks {
+            let src =
+                fs::read_to_string(root.join(path)).unwrap_or_else(|e| panic!("read {path}: {e}"));
+            for sym in syms {
+                assert!(src.contains(sym), "{path} missing {sym}");
+            }
         }
     }
 }
