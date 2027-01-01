@@ -121,8 +121,31 @@ pub fn resolve_cached_git_dir(
     {
         return None;
     }
+    let expected_url = source
+        .strip_prefix("git+")
+        .unwrap_or(source)
+        .split('#')
+        .next()
+        .unwrap_or("");
+    let verify_git_checkout = |candidate: &Path, require_git: bool| -> bool {
+        if !fs::symlink_metadata(candidate).is_ok_and(|m| m.is_dir()) {
+            return false;
+        }
+        let git_dir = candidate.join(".git");
+        match fs::symlink_metadata(&git_dir) {
+            Ok(m) if m.is_dir() => {
+                let cfg = git_dir.join("config");
+                let Ok(text) = read_regular_file_nofollow(&cfg) else {
+                    return false;
+                };
+                parse_git_origin_url(&text).as_deref() == Some(expected_url)
+            }
+            Ok(_) => false,
+            Err(_) => !require_git,
+        }
+    };
     let canonical = crate::resolve::git_cache_dir_for_source(dir, name, source);
-    if fs::symlink_metadata(&canonical).is_ok_and(|m| m.is_dir()) {
+    if verify_git_checkout(&canonical, false) {
         return Some(canonical);
     }
     if crate::resolve::is_bad_pkg_segment(version) {
@@ -130,24 +153,7 @@ pub fn resolve_cached_git_dir(
     }
     let safe_ver = version.replace([':', '='], "-");
     let legacy = dir.join("git").join(format!("{}-{}", name, safe_ver));
-    if fs::symlink_metadata(&legacy).is_ok_and(|m| m.is_dir()) {
-        let git_dir = legacy.join(".git");
-        if !fs::symlink_metadata(&git_dir).is_ok_and(|m| m.is_dir()) {
-            return None;
-        }
-        let cfg = git_dir.join("config");
-        let Ok(text) = read_regular_file_nofollow(&cfg) else {
-            return None;
-        };
-        let expected_url = source
-            .strip_prefix("git+")
-            .unwrap_or(source)
-            .split('#')
-            .next()
-            .unwrap_or("");
-        if parse_git_origin_url(&text).as_deref() != Some(expected_url) {
-            return None;
-        }
+    if verify_git_checkout(&legacy, true) {
         Some(legacy)
     } else {
         None
@@ -2687,6 +2693,24 @@ version = "1.0.0"
         .expect("missing lockfile should succeed when require_lockfile is false");
         assert_eq!(report.verified_packages, 0);
         assert_eq!(report.lockfile_version, 0);
+        let _ = std::fs::remove_dir_all(&tmp);
+    }
+
+    #[test]
+    fn test_v01130_git_checkout_rejects_regular_file_dot_git() {
+        let tmp =
+            std::env::temp_dir().join(format!("izel_v01130_dotgit_file_{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&tmp);
+        let checkout = tmp.join("git").join("myrepo-tag-v1.0.0");
+        std::fs::create_dir_all(&checkout).unwrap();
+        std::fs::write(checkout.join(".git"), "gitdir: /tmp/evil").unwrap();
+        let source = "git+https://example.com/myrepo.git#tag=v1.0.0";
+        let canonical = crate::resolve::git_cache_dir_for_source(&tmp, "myrepo", source);
+        std::fs::create_dir_all(&canonical).unwrap();
+        std::fs::write(canonical.join(".git"), "gitdir: /tmp/evil").unwrap();
+        assert!(
+            super::resolve_cached_git_dir(Some(&tmp), "myrepo", source, "tag=v1.0.0").is_none()
+        );
         let _ = std::fs::remove_dir_all(&tmp);
     }
 }

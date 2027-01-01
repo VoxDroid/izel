@@ -73,3 +73,35 @@
 ; Comments
 (line_comment) @comment
 (block_comment) @comment
+
+; Operators
+[
+  "|>"
+  "??"
+  ".."
+  "..="
+  "=>"
+  "->"
+  "=="
+  "!="
+  "<="
+  ">="
+  "&&"
+  "||"
+  "<<"
+  ">>"
+  "+"
+  "-"
+  "*"
+  "/"
+  "%"
+  "&"
+  "|"
+  "^"
+  "!"
+  "~"
+] @operator
+
+; Builtin primitive types
+((identifier) @type.builtin
+  (#match? @type.builtin "^(int|uint|i8|i16|i32|i64|i128|u8|u16|u32|u64|u128|isize|usize|f32|f64|bool|char|str|void)$"))

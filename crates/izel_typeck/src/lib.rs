@@ -44,6 +44,7 @@ pub struct TypeChecker {
     pub shape_layouts: FxHashMap<String, ShapeLayout>,
     pub shape_fields: FxHashMap<DefId, Vec<(String, Type)>>,
     pub adt_names: FxHashMap<DefId, String>,
+    pub scroll_variants: FxHashMap<DefId, Vec<(String, Vec<Type>)>>,
     next_adt_id: usize,
     pub custom_error_types: std::collections::HashSet<String>,
     pub derived_weaves: FxHashMap<String, std::collections::HashSet<String>>,
@@ -97,6 +98,7 @@ impl TypeChecker {
             shape_layouts: FxHashMap::default(),
             shape_fields: FxHashMap::default(),
             adt_names: FxHashMap::default(),
+            scroll_variants: FxHashMap::default(),
             next_adt_id: 100_000,
             custom_error_types: std::collections::HashSet::default(),
             derived_weaves: FxHashMap::default(),
@@ -1585,6 +1587,21 @@ impl TypeChecker {
                     DefId(self.next_adt_id)
                 });
                 self.adt_names.insert(adt_id, s.name.clone());
+                let variants_info: Vec<(String, Vec<Type>)> = s
+                    .variants
+                    .iter()
+                    .map(|v| {
+                        let field_tys = v
+                            .fields
+                            .as_deref()
+                            .unwrap_or(&[])
+                            .iter()
+                            .map(|f| self.lower_ast_type(&f.ty))
+                            .collect();
+                        (v.name.clone(), field_tys)
+                    })
+                    .collect();
+                self.scroll_variants.insert(adt_id, variants_info);
                 let mut scheme = self.generalize(&Type::Adt(adt_id));
                 scheme.visibility = s.visibility.clone();
                 self.define_scheme(s.name.clone(), scheme.clone());
@@ -2084,18 +2101,11 @@ impl TypeChecker {
                 for arm in arms {
                     self.push_scope();
                     self.bind_pattern(&arm.pattern, &target_ty);
-                    if let Some(guard) = &arm.guard {
-                        let gt = self.infer_expr(guard);
-                        if !self.unify(&gt, &Type::Prim(PrimType::Bool)) {
-                            self.diagnostics.push(
-                                izel_diagnostics::Diagnostic::error()
-                                    .with_message("Branch guard must be bool"),
-                            );
-                        }
-                    }
+                    self.check_branch_guard(arm.guard.as_ref());
                     self.check_discarded_expr(&arm.body);
                     self.pop_scope();
                 }
+                self.check_branch_exhaustiveness(&target_ty, arms);
                 Type::Prim(PrimType::Void)
             }
             _ => self.infer_expr(expr),
@@ -2405,12 +2415,13 @@ impl TypeChecker {
                 let is_void_ptr = matches!(self.prune(p1), Type::Prim(PrimType::Void))
                     || matches!(self.prune(p2), Type::Prim(PrimType::Void));
                 let lifetimes_compat = l1 == l2
-                    || matches!(
-                        (l1, l2),
-                        (Lifetime::Anonymous(_), Lifetime::Anonymous(_))
-                            | (Lifetime::Anonymous(_), Lifetime::Param(_))
-                            | (Lifetime::Param(_), Lifetime::Anonymous(_))
-                    )
+                    || matches!((l1, l2), (Lifetime::Anonymous(_), Lifetime::Anonymous(_)))
+                    || (!*m1
+                        && matches!(
+                            (l1, l2),
+                            (Lifetime::Anonymous(_), Lifetime::Param(_))
+                                | (Lifetime::Param(_), Lifetime::Anonymous(_))
+                        ))
                     || (is_void_ptr
                         && matches!(
                             (l1, l2),
@@ -3422,6 +3433,7 @@ impl TypeChecker {
                 for arm in arms {
                     self.push_scope();
                     self.bind_pattern(&arm.pattern, &tt);
+                    self.check_branch_guard(arm.guard.as_ref());
                     let at = self.infer_expr(&arm.body);
                     if !self.unify(&res_ty, &at) {
                         self.diagnostics
@@ -3433,6 +3445,7 @@ impl TypeChecker {
                     }
                     self.pop_scope();
                 }
+                self.check_branch_exhaustiveness(&tt, arms);
                 res_ty
             }
             ast::Expr::Return(inner) => {
@@ -3714,18 +3727,140 @@ impl TypeChecker {
                     self.def_types.insert(def_id, ty.clone());
                 }
             }
-            ast::Pattern::Variant(_variant, subpatterns) => {
-                // Optional and Cascade pattern matching unwraps their inner type.
+            ast::Pattern::Variant(variant, subpatterns) => {
+                // Optional and Cascade pattern matching unwraps their inner type;
+                // Scroll ADTs bind each subpattern against the matching variant's field types.
                 match ty {
                     Type::Optional(inner) | Type::Cascade(inner) => {
                         for sub in subpatterns {
                             self.bind_pattern(sub, &inner);
                         }
                     }
+                    Type::Adt(adt_id) => {
+                        let short_name = variant.rsplit("::").next().unwrap_or(variant);
+                        let field_tys = self
+                            .scroll_variants
+                            .get(&adt_id)
+                            .and_then(|vs| {
+                                vs.iter()
+                                    .find(|(n, _)| n == variant || n == short_name)
+                                    .map(|(_, tys)| tys.clone())
+                            })
+                            .unwrap_or_default();
+                        for (idx, sub) in subpatterns.iter().enumerate() {
+                            let sub_ty = field_tys.get(idx).cloned().unwrap_or(Type::Error);
+                            self.bind_pattern(sub, &sub_ty);
+                        }
+                    }
                     _ => {
                         for sub in subpatterns {
                             self.bind_pattern(sub, &Type::Error);
                         }
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+
+    fn check_branch_guard(&mut self, guard: Option<&ast::Expr>) {
+        if let Some(guard) = guard {
+            let gt = self.infer_expr(guard);
+            if !self.unify(&gt, &Type::Prim(PrimType::Bool)) {
+                self.diagnostics.push(
+                    izel_diagnostics::Diagnostic::error().with_message("Branch guard must be bool"),
+                );
+            }
+        }
+    }
+
+    fn pattern_is_irrefutable(pat: &ast::Pattern) -> bool {
+        match pat {
+            ast::Pattern::Wildcard | ast::Pattern::Ident(_, _, _) => true,
+            ast::Pattern::Or(alts) => alts.iter().any(Self::pattern_is_irrefutable),
+            _ => false,
+        }
+    }
+
+    fn collect_bool_pat(pat: &ast::Pattern, has_true: &mut bool, has_false: &mut bool) {
+        match pat {
+            ast::Pattern::Literal(ast::Literal::Bool(true)) => *has_true = true,
+            ast::Pattern::Literal(ast::Literal::Bool(false)) => *has_false = true,
+            ast::Pattern::Or(alts) => {
+                for a in alts {
+                    Self::collect_bool_pat(a, has_true, has_false);
+                }
+            }
+            _ => {}
+        }
+    }
+
+    fn collect_variant_pat(pat: &ast::Pattern, seen: &mut std::collections::HashSet<String>) {
+        match pat {
+            ast::Pattern::Variant(name, _) => {
+                let short = name.rsplit("::").next().unwrap_or(name);
+                seen.insert(short.to_string());
+            }
+            ast::Pattern::Or(alts) => {
+                for a in alts {
+                    Self::collect_variant_pat(a, seen);
+                }
+            }
+            _ => {}
+        }
+    }
+
+    fn check_branch_exhaustiveness(&mut self, target_ty: &Type, arms: &[ast::Arm]) {
+        if arms
+            .iter()
+            .any(|arm| arm.guard.is_none() && Self::pattern_is_irrefutable(&arm.pattern))
+        {
+            return;
+        }
+        match self.prune(target_ty) {
+            Type::Prim(PrimType::Bool) => {
+                let (mut has_true, mut has_false) = (false, false);
+                for arm in arms.iter().filter(|a| a.guard.is_none()) {
+                    Self::collect_bool_pat(&arm.pattern, &mut has_true, &mut has_false);
+                }
+                if !has_true || !has_false {
+                    let missing = if !has_true && !has_false {
+                        "true, false"
+                    } else if !has_true {
+                        "true"
+                    } else {
+                        "false"
+                    };
+                    self.diagnostics
+                        .push(izel_diagnostics::Diagnostic::error().with_message(format!(
+                            "Non-exhaustive branch on bool: missing {}",
+                            missing
+                        )));
+                }
+            }
+            Type::Adt(adt_id) => {
+                if let Some(variants) = self.scroll_variants.get(&adt_id).cloned() {
+                    let mut seen = std::collections::HashSet::new();
+                    for arm in arms.iter().filter(|a| a.guard.is_none()) {
+                        Self::collect_variant_pat(&arm.pattern, &mut seen);
+                    }
+                    let missing: Vec<&str> = variants
+                        .iter()
+                        .map(|(n, _)| n.as_str())
+                        .filter(|n| !seen.contains(*n))
+                        .collect();
+                    if !missing.is_empty() {
+                        let adt_name = self
+                            .adt_names
+                            .get(&adt_id)
+                            .map(|s| s.as_str())
+                            .unwrap_or("scroll");
+                        self.diagnostics
+                            .push(izel_diagnostics::Diagnostic::error().with_message(format!(
+                                "Non-exhaustive branch on {}: missing {}",
+                                adt_name,
+                                missing.join(", ")
+                            )));
                     }
                 }
             }
@@ -13215,5 +13350,128 @@ forge main(big: i64) -> i32 {
         assert_eq!(tc.substitute_type(&bw, &mapping), bw);
         let assoc = Type::Assoc(Box::new(Type::Prim(PrimType::I32)), "Item".to_string());
         assert_eq!(tc.substitute_type(&assoc, &mapping), assoc);
+    }
+
+    #[test]
+    fn test_v01130_branch_exhaustiveness_or_guards_and_mut_ptr_lifetime() {
+        let check = |src: &str| -> Vec<String> {
+            let mut lexer = izel_lexer::Lexer::new(src, izel_span::SourceId(0));
+            let mut tokens = Vec::new();
+            loop {
+                let t = lexer.next_token();
+                let eof = t.kind == izel_lexer::TokenKind::Eof;
+                tokens.push(t);
+                if eof {
+                    break;
+                }
+            }
+            let mut parser = izel_parser::Parser::new(tokens, src.to_string());
+            let cst = parser.parse_source_file();
+            let lowerer = izel_ast_lower::Lowerer::new(src);
+            let module = lowerer.lower_module(&cst);
+            let mut tc = TypeChecker::new();
+            tc.check_ast(&module);
+            tc.diagnostics.into_iter().map(|d| d.message).collect()
+        };
+
+        // Exhaustive bool with Or-pattern & irrefutable Or-pattern
+        let d_ok = check(
+            "forge f(b: bool) -> i32 {\n\
+               let x = branch b { true | false => 1 };\n\
+               let y = branch b { true | _ => 2 };\n\
+               give x + y\n\
+             }\n",
+        );
+        assert!(d_ok.is_empty(), "unexpected errors: {:?}", d_ok);
+
+        // Guarded wildcard on bool -> missing true, false
+        let d_both = check("forge f(b: bool) -> i32 { give branch b { _ given b => 1 } }\n");
+        assert!(
+            d_both.iter().any(|m| m.contains("missing true, false")),
+            "{:?}",
+            d_both
+        );
+
+        // Missing true
+        let d_true = check("forge f(b: bool) -> i32 { give branch b { false => 1 } }\n");
+        assert!(
+            d_true.iter().any(|m| m.contains("missing true")),
+            "{:?}",
+            d_true
+        );
+
+        // Missing false
+        let d_false = check("forge f(b: bool) -> i32 { give branch b { true => 1 } }\n");
+        assert!(
+            d_false.iter().any(|m| m.contains("missing false")),
+            "{:?}",
+            d_false
+        );
+
+        // Non-bool literal pattern inside bool branch hits collect_bool_pat _ => {}
+        let _ =
+            check("forge f(b: bool) -> i32 { give branch b { 1 => 0, true => 1, false => 2 } }\n");
+
+        // Scroll ADT: Or-pattern + qualified variant payload + unqualified variant payload + non-exhaustive + non-variant arm
+        let d_scroll_ok = check(
+            "scroll Color { Red, Green, Blue(i32) }\n\
+             forge f(c: Color) -> i32 {\n\
+               let a = branch c { Color::Red | Color::Green => 0, Color::Blue(v) => v };\n\
+               let b = branch c { Blue(v) => v, _ => 0 };\n\
+               give a + b\n\
+             }\n",
+        );
+        assert!(
+            d_scroll_ok.is_empty(),
+            "unexpected errors: {:?}",
+            d_scroll_ok
+        );
+
+        let d_scroll_miss = check(
+            "scroll Color { Red, Green, Blue(i32) }\n\
+             forge f(c: Color) -> i32 { give branch c { Color::Red => 1, 0 => 2 } }\n",
+        );
+        assert!(
+            d_scroll_miss
+                .iter()
+                .any(|m| m.contains("Non-exhaustive branch on Color")),
+            "{:?}",
+            d_scroll_miss
+        );
+
+        // Branch on shape (ADT not in scroll_variants) and branch on i32 (_ => {})
+        let _ = check(
+            "shape Pt { x: i32 }\n\
+             forge f(p: Pt, n: i32) -> i32 {\n\
+               let a = branch p { _ given true => 0 };\n\
+               let b = branch n { 1 => 10 };\n\
+               give a + b\n\
+             }\n",
+        );
+
+        // Mutable vs immutable pointer lifetime compatibility (line 2419 !*m1 branch)
+        let mut tc = TypeChecker::new();
+        let imm_anon = Type::Pointer(
+            Box::new(Type::Prim(PrimType::I32)),
+            false,
+            Lifetime::Anonymous(0),
+        );
+        let imm_param = Type::Pointer(
+            Box::new(Type::Prim(PrimType::I32)),
+            false,
+            Lifetime::Param("a".into()),
+        );
+        assert!(tc.unify(&imm_anon, &imm_param));
+        let mut_anon = Type::Pointer(
+            Box::new(Type::Prim(PrimType::I32)),
+            true,
+            Lifetime::Anonymous(0),
+        );
+        let mut_param = Type::Pointer(
+            Box::new(Type::Prim(PrimType::I32)),
+            true,
+            Lifetime::Param("a".into()),
+        );
+        assert!(!tc.unify(&mut_anon, &mut_param));
     }
 }

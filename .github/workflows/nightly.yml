@@ -44,7 +44,7 @@ jobs:
         run: cargo test --workspace
 
       - name: Install cargo-fuzz
-        run: cargo install cargo-fuzz --locked
+        run: cargo install cargo-fuzz --version 0.13.2 --locked
 
       - name: Run lexer fuzz target
         working-directory: crates/izel_lexer/fuzz

@@ -1,7 +1,7 @@
 # Izel Programming Language one-line installer for Windows (x86_64)
 # Usage:
 #   irm https://raw.githubusercontent.com/VoxDroid/izel/main/install.ps1 | iex
-#   .\install.ps1 -Version v0.112.0
+#   .\install.ps1 -Version v0.113.0
 
 param(
     [string]$Version = "",
@@ -14,7 +14,7 @@ if ([string]::IsNullOrWhiteSpace($InstallDir)) {
     throw "InstallDir cannot be empty or whitespace."
 }
 if ($Version -and $Version -notmatch '^(latest|[vV]?[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z-]+(\.[0-9A-Za-z-]+)*)?)$') {
-    throw "Invalid -Version value: '$Version'. Expected e.g. v0.112.0 or latest."
+    throw "Invalid -Version value: '$Version'. Expected e.g. v0.113.0 or latest."
 }
 if ($Version -and $Version -ne "latest") {
     $Version = "v" + ($Version -replace '^[vV]', '')
@@ -27,12 +27,29 @@ if ($Repo -notmatch '^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$' -or $RepoParts[0] -in @(
 $Target = "windows-x86_64"
 $ArchiveName = "izel-$Target.zip"
 
+function Invoke-WithRetry {
+    param(
+        [Parameter(Mandatory=$true)][scriptblock]$Action,
+        [int]$MaxAttempts = 3,
+        [int]$DelaySeconds = 2
+    )
+    for ($attempt = 1; $attempt -le $MaxAttempts; $attempt++) {
+        try {
+            return (& $Action)
+        } catch {
+            if ($attempt -ge $MaxAttempts) { throw }
+            Write-Warning "Network request attempt $attempt failed; retrying in $($DelaySeconds * $attempt)s..."
+            Start-Sleep -Seconds ($DelaySeconds * $attempt)
+        }
+    }
+}
+
 if (-not $Version -or $Version -eq "latest") {
     if ($DryRun) {
         $Version = "latest"
     } else {
         $ApiUrl = "https://api.github.com/repos/$Repo/releases/latest"
-        $Release = Invoke-RestMethod -Uri $ApiUrl -Headers @{ Accept = "application/vnd.github+json" }
+        $Release = Invoke-WithRetry { Invoke-RestMethod -Uri $ApiUrl -Headers @{ Accept = "application/vnd.github+json" } }
         $Version = $Release.tag_name
         if (-not $Version -or $Version -notmatch '^v[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z-]+(\.[0-9A-Za-z-]+)*)?$') {
             throw "Could not resolve valid release tag from $ApiUrl"
@@ -63,7 +80,7 @@ New-Item -ItemType Directory -Path $TmpDir -Force | Out-Null
 try {
     $ZipPath = Join-Path $TmpDir $ArchiveName
     Write-Host "Downloading $ArchiveName..."
-    Invoke-WebRequest -Uri $DownloadUrl -OutFile $ZipPath -UseBasicParsing
+    Invoke-WithRetry { Invoke-WebRequest -Uri $DownloadUrl -OutFile $ZipPath -UseBasicParsing }
 
     if ($env:IZEL_ALLOW_UNVERIFIED -eq "1") {
         Write-Warning "Skipping SHA-256 verification because IZEL_ALLOW_UNVERIFIED=1"
@@ -74,7 +91,7 @@ try {
             "https://github.com/$Repo/releases/download/$Version/SHA256SUMS.txt"
         }
         $SumsPath = Join-Path $TmpDir "SHA256SUMS.txt"
-        Invoke-WebRequest -Uri $SumsUrl -OutFile $SumsPath -UseBasicParsing
+        Invoke-WithRetry { Invoke-WebRequest -Uri $SumsUrl -OutFile $SumsPath -UseBasicParsing }
         $ArchiveLinePattern = "^\S+[ \t]+\*?(?:\./)?$([regex]::Escape($ArchiveName))$"
         $MatchingLines = @(Get-Content $SumsPath | ForEach-Object { $_.Trim() } | Where-Object { $_ -match $ArchiveLinePattern })
         if ($MatchingLines.Count -eq 0) {

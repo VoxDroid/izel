@@ -398,7 +398,7 @@ forge vec_push_grow(v: ptr, val: int) -> ptr {
     give cur
 }
 
-// Auxiliary 32-bit DJB2 string hash helper (StrMap uses FNV-1a + exact key byte equality).
+// Auxiliary 32-bit DJB2a (XOR variant) string hash helper (StrMap uses FNV-1a + exact key byte equality).
 forge map_hash_str_key2(key: str) -> int {
     let n = coll_str_len(key)
     let ~h = 5381

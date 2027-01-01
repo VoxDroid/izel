@@ -44,17 +44,17 @@ jobs:
             tools/playground/wasm/Cargo.toml
 
       - name: Verify release tag matches workspace and packaging versions
-        if: startsWith(github.ref, 'refs/tags/v')
         run: |
           set -euo pipefail
           python3 - << 'PYEOF'
           import json, os, re, sys, tomllib
 
-          tag = os.environ["GITHUB_REF_NAME"]
+          ref = os.environ.get("GITHUB_REF", "")
+          tag = os.environ.get("GITHUB_REF_NAME", "")
           with open("Cargo.toml", "rb") as f:
               cargo_ver = tomllib.load(f)["workspace"]["package"]["version"]
           expected_tag = f"v{cargo_ver}"
-          if tag != expected_tag:
+          if ref.startswith("refs/tags/v") and tag != expected_tag:
               sys.exit(f"error: release tag '{tag}' does not match Cargo.toml [workspace.package].version '{expected_tag}'")
 
           major_minor = ".".join(cargo_ver.split(".")[:2])
@@ -193,7 +193,18 @@ jobs:
           $url = "https://github.com/vovkos/llvm-package-windows/releases/download/llvm-17.0.6/llvm-17.0.6-windows-amd64-msvc17-msvcrt.7z"
           $expectedSha256 = "c188c8447bfea492dde723d34e011ebbd46e475dd21a26d7663a8977683d745e"
           $archive = "$env:RUNNER_TEMP\llvm-17.0.6.7z"
-          Invoke-WebRequest -Uri $url -OutFile $archive
+          $attempt = 0
+          while ($true) {
+            $attempt++
+            try {
+              Invoke-WebRequest -Uri $url -OutFile $archive
+              break
+            } catch {
+              if ($attempt -ge 3) { throw }
+              Write-Warning "LLVM archive download attempt $attempt failed; retrying in $($attempt * 5)s..."
+              Start-Sleep -Seconds ($attempt * 5)
+            }
+          }
           $actualSha256 = (Get-FileHash -Path $archive -Algorithm SHA256).Hash.ToLowerInvariant()
           if ($actualSha256 -ne $expectedSha256) {
             throw "LLVM 17.0.6 archive SHA-256 mismatch: expected $expectedSha256, got $actualSha256"

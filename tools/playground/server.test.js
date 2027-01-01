@@ -47,6 +47,7 @@ async function run() {
 
   assert.ok(safeResolveStaticPath("/"), "root should resolve to index.html");
   assert.ok(safeResolveStaticPath("/main.js"), "main.js should be allowed");
+  assert.ok(safeResolveStaticPath("/izel_icon.png"), "bundled izel_icon.png should be allowed");
   assert.strictEqual(safeResolveStaticPath("/server.js"), null, "server.js must not be exposed");
   assert.strictEqual(safeResolveStaticPath("/package.json"), null, "package.json must not be exposed");
   assert.strictEqual(safeResolveStaticPath("/wasm/Cargo.toml"), null, "wasm/Cargo.toml must not be exposed");

@@ -2,6 +2,9 @@ draw std/io
 draw std/mem
 
 forge count_primes(limit: int) -> int {
+    given limit < 2 {
+        give 0
+    }
     let flags = zero_alloc(limit + 1)
     let ~p = 2
     while p * p <= limit {

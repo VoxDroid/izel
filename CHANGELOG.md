@@ -4,6 +4,32 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
+## [0.113.0] - 2026-12-31
+
+### Added
+- **Type Checker Exhaustiveness & Pattern Soundness (`izel_typeck`)**:
+  - Tracked `scroll_variants` per `scroll` definition and bound variant payload patterns during `branch` arm checking.
+  - Added `check_branch_guard` (enforcing `bool` guard expressions) and `check_branch_exhaustiveness` for `bool` and `scroll` scrutinees.
+  - Restricted `Anonymous <-> Param` lifetime compatibility to immutable references only.
+- **MIR Optimizer & Dominator-Based LICM (`izel_mir`, `izel_opt`)**:
+  - Upgraded `Licm` with dominator-tree (`simple_fast`) natural loop detection, self-loop back-edge handling (`tail != header`), preheader-reaching `outer_defs` analysis, and transitive fixed-point hoisting (`hoisted_locals`).
+  - Added width-aware shift purity checks and 2-round `Inline::run_module` inlining.
+- **LLVM 17 Codegen & Zone Arena Performance (`izel_codegen`)**:
+  - Attached `alwaysinline`/`nounwind`/`willreturn` attributes to memory and `f64` intrinsics.
+  - Upgraded `zone_arena_new` to a 32-byte header with 64-byte aligned slabs, size-thresholded `zone_arena_alloc`, and `zone_arena_free`.
+  - Added a runtime 64-byte alignment fast-path to `simd_f64_dot`, gated `set_merge_functions`, and preserved user `_x` locals in DWARF debug info.
+- **Standard Library & Runtime (`sys_runtime.rs`, `std/*.iz`)**:
+  - Added `izel_net_udp_recv_hex` / `net_udp_recv_bytes` in `std/net.iz`, `csv_field_get_int_or` in `std/csv.iz`, and `http_header_value_offset` in `std/http.iz`.
+  - Enforced RFC 3629 UTF-8 validation in `std/str.iz` and `std/json.iz`, trimmed `is_safe_remove_dir_target`, documented DJB2a XOR hashing in `std/collections.iz`, and added a `limit < 2` guard in `examples/sieve_primes.iz`.
+- **Stage-3 Self-Hosted Compiler (`compiler/izelc.iz`, `tools/bootstrap/`)**:
+  - Added `/* ... */` block comment lexing, `eprintln` stderr emission, standalone `println_f64`/`print_f64` runtime declaration marking (`st[5] = 1`), and `IZEL_CC` override support (Stage-3 == Stage-4 == Stage-5 fixed-point + 60/60 `stage3_suite.sh` PASS).
+
+### Fixed
+- **Benchmarks & Blood Challenger (`benchmarks/`)**: Diverging `left=1.0` log-scale chart (`#fca5a5` loss coloring, right-aligned labels), POSIX `fork/execvp/wait4` fallback, `compile_metric_note`, and `c_O3` rename; live `v0.113.0` benchmarks hit **12/14 #1 overall** (14/14 vs C++20/Rust/Python, 13/14 vs GCC/Go; `14.14 KiB` binary in `37.15 ms`; `100/100` sample apps in `1.787 s`).
+- **Package Manager, Linter, Formatter & Driver (`izel_pm`, `izel_lint`, `izel_fmt`, `izel_driver`)**: Canonical git cache `.git` non-symlink + `origin` verification (`lockfile.rs`), shared `is_bad_toml_token` + no-op removal check (`izel_pm`), recursive `DeadImportLint` (`izel_lint`), comment-preserving `last_token` in `Formatter` (`izel_fmt`), and `llvm, ir` `--emit` error listing + `require_cached_ast` (`izel_driver`).
+- **LSP, Grammar & WASM Playground (`izel_lsp`, `tools/grammar/`, `tools/playground/`)**: Quoted `"std/..."` & `::` resolution, `"mut"` identifier handling, `run_playground` `"ok":false` error payloads, updated `tree-sitter-izel`, `#format`/`#lint` + `?preset=` + bundled icon in playground, and rebuilt `tools/playground/pkg/` with `wasm-bindgen 0.2.118`.
+- **CI, Packaging & Docs**: Pinned `cargo-llvm-cov 0.9.4` & `cargo-fuzz 0.13.2`, ran `release.yml` manifest checks on `workflow_dispatch` with Windows LLVM 3-attempt retry, added `Invoke-WithRetry` to `install.ps1`, pinned `flake.nix` to `nixos-25.05`, and sustained literal **100.0000% F/B/L/R** nightly coverage (`41,114 R / 2,456 F / 39,951 L / 8,996 B`, 0 missed across all 58 files).
+
 ## [0.112.0] - 2026-12-31
 
 ### Added

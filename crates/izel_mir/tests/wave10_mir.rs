@@ -366,3 +366,100 @@ fn v0960_rlib_self_rec_inline_cast_and_array() {
         .add_edge(b0, b_rec, ControlFlow::Conditional(false));
     let _ = SelfRecInline::run_for_name(&mut rec, "self_fn");
 }
+
+#[test]
+fn test_v01130_rlib_licm_mut_ref_operand_and_transitive_hoist() {
+    use izel_mir::optim::Licm;
+    use izel_mir::{
+        BasicBlock, BinOp, Constant, ControlFlow, Instruction, Local, LocalData, MirBody, Operand,
+        Rvalue, Terminator,
+    };
+    use izel_typeck::type_system::{PrimType, Type};
+
+    let mut body = MirBody::new();
+    body.arg_count = 1;
+    body.locals = vec![
+        LocalData {
+            name: "x".into(),
+            ty: Type::Prim(PrimType::I64),
+        },
+        LocalData {
+            name: "r".into(),
+            ty: Type::Prim(PrimType::I64),
+        },
+        LocalData {
+            name: "a".into(),
+            ty: Type::Prim(PrimType::I64),
+        },
+        LocalData {
+            name: "b".into(),
+            ty: Type::Prim(PrimType::I64),
+        },
+        LocalData {
+            name: "c".into(),
+            ty: Type::Prim(PrimType::I64),
+        },
+    ];
+    let pre = body.entry;
+    let hdr = body.blocks.add_node(BasicBlock {
+        instructions: vec![
+            Instruction::Assign(
+                Local(2),
+                Rvalue::Binary(
+                    BinOp::Add,
+                    Operand::Constant(Constant::Int(1)),
+                    Operand::Constant(Constant::Int(2)),
+                ),
+            ),
+            Instruction::Assign(
+                Local(3),
+                Rvalue::Binary(
+                    BinOp::Add,
+                    Operand::Copy(Local(2)),
+                    Operand::Constant(Constant::Int(3)),
+                ),
+            ),
+            Instruction::Assign(
+                Local(4),
+                Rvalue::Binary(
+                    BinOp::Add,
+                    Operand::Copy(Local(0)),
+                    Operand::Constant(Constant::Int(1)),
+                ),
+            ),
+        ],
+        terminator: Some(Terminator::Goto(body.entry)),
+    });
+    let exit = body.blocks.add_node(BasicBlock {
+        instructions: vec![],
+        terminator: Some(Terminator::Return(Some(Operand::Copy(Local(3))))),
+    });
+    body.blocks[pre]
+        .instructions
+        .push(Instruction::Assign(Local(1), Rvalue::Ref(Local(0), true)));
+    body.blocks[pre].terminator = Some(Terminator::Goto(hdr));
+    body.blocks[hdr].terminator = Some(Terminator::SwitchInt(
+        Operand::Copy(Local(0)),
+        vec![(0, exit)],
+        hdr,
+    ));
+    body.blocks.add_edge(pre, hdr, ControlFlow::Unconditional);
+    body.blocks
+        .add_edge(hdr, hdr, ControlFlow::Conditional(false));
+    body.blocks
+        .add_edge(hdr, exit, ControlFlow::Conditional(true));
+
+    assert!(Licm::run_changed(&mut body));
+    assert!(body.blocks[pre]
+        .instructions
+        .iter()
+        .any(|i| matches!(i, Instruction::Assign(Local(2), _))));
+    assert!(body.blocks[pre]
+        .instructions
+        .iter()
+        .any(|i| matches!(i, Instruction::Assign(Local(3), _))));
+    assert!(body.blocks[hdr]
+        .instructions
+        .iter()
+        .any(|i| matches!(i, Instruction::Assign(Local(4), _))));
+}

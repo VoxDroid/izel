@@ -1400,7 +1400,7 @@ impl DeadImportLint {
         let used_idents = Self::collect_module_idents(module);
         let mut dead = Vec::new();
 
-        for item in &module.items {
+        visit_items(&module.items, &mut |item| {
             if let ast::Item::Draw(draw) = item {
                 let joined = draw.path.join("/");
                 let key = if draw.is_wildcard {
@@ -1410,7 +1410,7 @@ impl DeadImportLint {
                 };
                 if !seen_paths.insert(key.clone()) {
                     dead.push((key, draw.span, true));
-                    continue;
+                    return;
                 }
                 // For non-std single-module imports (not wildcard), check if the module or any
                 // prefixed identifier is referenced in the module body.
@@ -1426,7 +1426,7 @@ impl DeadImportLint {
                     }
                 }
             }
-        }
+        });
         dead
     }
 }

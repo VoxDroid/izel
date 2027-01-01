@@ -394,7 +394,7 @@ fn main() -> Result<()> {
             | "asm" | "bin" | "query-stats" | "lint" | "doc" | "doc-html" => {}
             other => {
                 anyhow::bail!(
-                    "Unsupported --emit target '{}'. Expected one of: tokens, cst, ast, hir, mir, llvm-ir, obj, asm, bin, query-stats, lint, doc, doc-html",
+                    "Unsupported --emit target '{}'. Expected one of: tokens, cst, ast, hir, mir, llvm-ir, llvm, ir, obj, asm, bin, query-stats, lint, doc, doc-html",
                     other
                 );
             }
@@ -650,9 +650,13 @@ fn main() -> Result<()> {
     for (name, mod_paths) in loaded_module_paths.iter() {
         let mut combined = izel_parser::ast::Module { items: Vec::new() };
         for mod_path in mod_paths {
-            combined
-                .items
-                .extend(memoized_asts_by_path[mod_path].items.iter().cloned());
+            let ast_mod = require_cached_ast(
+                memoized_asts_by_path.get(mod_path),
+                "AST for module",
+                &mod_path.display().to_string(),
+            )
+            .expect("module AST cached during resolution");
+            combined.items.extend(ast_mod.items.iter().cloned());
         }
         ast_modules.insert(name.clone(), combined);
     }
@@ -763,9 +767,12 @@ fn main() -> Result<()> {
         if !quiet_logs {
             println!("Lowering module to HIR: {}", mod_key);
         }
-        let mod_ast = query_db
-            .fetch::<izel_parser::ast::Module>(&format!("ast_mod_path:{mod_key}"))
-            .expect("cached module ast");
+        let mod_ast = require_cached_ast(
+            query_db.fetch::<izel_parser::ast::Module>(&format!("ast_mod_path:{mod_key}")),
+            "module AST",
+            &mod_key,
+        )
+        .expect("module AST cached during HIR lowering");
         query_db.record_dependency(
             &format!("hir_mod_path:{mod_key}"),
             &format!("ast_mod_path:{mod_key}"),
@@ -1374,6 +1381,10 @@ fn resolve_diagnostic_file<'a>(
         .map(|f| f.name.as_str())
         .filter(|name| !name.is_empty())
         .unwrap_or(fallback)
+}
+
+fn require_cached_ast<T>(opt: Option<T>, label: &str, key: &str) -> anyhow::Result<T> {
+    opt.ok_or_else(|| anyhow::anyhow!("Missing cached {} for '{}'", label, key))
 }
 
 fn anchor_diagnostic_to_file(
@@ -2097,5 +2108,14 @@ mod v0870_temp_obj_tests {
         let anchored = super::anchor_diagnostic_to_file(diag, izel_span::SourceId(2));
         assert_eq!(anchored.labels[0].file_id, izel_span::SourceId(2));
         assert_eq!(anchored.labels[1].file_id, izel_span::SourceId(5));
+    }
+
+    #[test]
+    fn test_v01130_require_cached_ast_some_and_none() {
+        assert_eq!(super::require_cached_ast(Some(7), "AST", "m").unwrap(), 7);
+        let err = super::require_cached_ast::<i32>(None, "module AST", "missing.iz").unwrap_err();
+        assert!(err
+            .to_string()
+            .contains("Missing cached module AST for 'missing.iz'"));
     }
 }

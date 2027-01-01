@@ -1936,29 +1936,30 @@ fn remove_dependency_from_section(manifest_src: &str, section: &str, package: &s
     format!("{}\n", out.join("\n"))
 }
 
+fn is_bad_toml_token(s: &str) -> bool {
+    s.trim().is_empty()
+        || s.contains('"')
+        || s.contains('\n')
+        || s.contains('\r')
+        || s.contains('[')
+        || s.contains(']')
+        || s.contains('=')
+        || s.contains('#')
+        || s.contains("..")
+        || s.contains('/')
+        || s.contains('\\')
+}
+
 fn add_dependency_to_manifest(
     package: &str,
     version: Option<&str>,
     dev: bool,
 ) -> Result<(), String> {
-    let bad_toml = |s: &str| {
-        s.trim().is_empty()
-            || s.contains('"')
-            || s.contains('\n')
-            || s.contains('\r')
-            || s.contains('[')
-            || s.contains(']')
-            || s.contains('=')
-            || s.contains('#')
-            || s.contains("..")
-            || s.contains('/')
-            || s.contains('\\')
-    };
-    if bad_toml(package) {
+    if is_bad_toml_token(package) {
         return Err(format!("invalid package name '{}'", package));
     }
     if let Some(ver) = version {
-        if bad_toml(ver) {
+        if is_bad_toml_token(ver) {
             return Err(format!("invalid version specifier '{}'", ver));
         }
     }
@@ -1984,13 +1985,30 @@ fn add_dependency_to_manifest(
 }
 
 fn remove_dependency_from_manifest(package: &str) -> Result<(), String> {
+    if is_bad_toml_token(package) {
+        return Err(format!("invalid package name '{}'", package));
+    }
     let manifest_path = project_root_manifest_path();
-    let src = fs::read_to_string(&manifest_path)
-        .map_err(|e| format!("failed to read {}: {}", manifest_path.display(), e))?;
+    let src = match fs::read_to_string(&manifest_path) {
+        Ok(s) => s,
+        Err(e) => return Err(format!("failed to read {}: {}", manifest_path.display(), e)),
+    };
     let without_deps = remove_dependency_from_section(&src, "dependencies", package);
     let updated = remove_dependency_from_section(&without_deps, "dev-dependencies", package);
-    fs::write(&manifest_path, updated)
-        .map_err(|e| format!("failed to write {}: {}", manifest_path.display(), e))?;
+    if updated == src {
+        return Err(format!(
+            "dependency '{}' not found in {}",
+            package,
+            manifest_path.display()
+        ));
+    }
+    if let Err(e) = fs::write(&manifest_path, updated) {
+        return Err(format!(
+            "failed to write {}: {}",
+            manifest_path.display(),
+            e
+        ));
+    }
     println!("Updated {}: removed {}", manifest_path.display(), package);
     Ok(())
 }
@@ -4972,5 +4990,42 @@ summary = "real"
             iv.max,
             super::Bound::Exclusive(ref p) if p.major == 2 && p.minor == 0
         ));
+    }
+
+    #[test]
+    fn test_v01130_remove_dependency_bad_token_and_readonly_write_error() {
+        let _guard = CWD_ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        assert!(crate::remove_dependency_from_manifest("bad\"pkg").is_err());
+
+        let orig = std::env::current_dir().unwrap();
+        let tmp = std::env::temp_dir().join(format!("izel_v01130_rm_ro_{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&tmp);
+        std::fs::create_dir_all(&tmp).unwrap();
+        let manifest = tmp.join("Izel.toml");
+        std::fs::write(
+            &manifest,
+            "[package]\nname = \"a\"\nversion = \"0.1.0\"\n\n[dependencies]\nfoo = \"1.0\"\n",
+        )
+        .unwrap();
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            std::fs::set_permissions(&manifest, std::fs::Permissions::from_mode(0o444)).unwrap();
+            std::env::set_current_dir(&tmp).unwrap();
+            let missing = crate::remove_dependency_from_manifest("nonexistent_dep");
+            assert!(missing.unwrap_err().contains("not found"));
+            let res = crate::remove_dependency_from_manifest("foo");
+            std::fs::set_permissions(&manifest, std::fs::Permissions::from_mode(0o644)).unwrap();
+            assert!(res.is_err());
+            assert!(res.unwrap_err().contains("failed to write"));
+            // Writable manifest succeeds
+            assert!(crate::remove_dependency_from_manifest("foo").is_ok());
+            // Missing manifest triggers failed to read
+            std::fs::remove_file(&manifest).unwrap();
+            let rd_err = crate::remove_dependency_from_manifest("foo");
+            std::env::set_current_dir(&orig).unwrap();
+            assert!(rd_err.unwrap_err().contains("failed to read"));
+        }
+        let _ = std::fs::remove_dir_all(&tmp);
     }
 }

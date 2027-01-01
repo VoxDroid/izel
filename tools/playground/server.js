@@ -10,7 +10,7 @@ const REAL_ROOT_DIR = fs.realpathSync(ROOT_DIR);
 const REPO_ROOT = path.resolve(__dirname, "..", "..");
 const MAX_BODY_BYTES = 1_000_000;
 const MAX_CONCURRENT_RUNS = 4;
-const PUBLIC_STATIC_FILES = new Set(["index.html", "main.js", "styles.css"]);
+const PUBLIC_STATIC_FILES = new Set(["index.html", "main.js", "styles.css", "izel_icon.png"]);
 const PUBLIC_STATIC_DIRS = new Set(["pkg"]);
 let activeRuns = 0;
 let currentRunner = runIzelSource;
@@ -352,14 +352,6 @@ async function handleRuntimeRequest(req, res) {
 }
 
 function safeResolveStaticPath(requestPath) {
-  if (requestPath === "/izel_icon.png") {
-    const iconPath = path.join(REPO_ROOT, "docs", "assets", "izel_icon.png");
-    try {
-      return fs.realpathSync(iconPath);
-    } catch {
-      return null;
-    }
-  }
   const rawPath = requestPath === "/" ? "/index.html" : requestPath;
   let decoded;
   try {

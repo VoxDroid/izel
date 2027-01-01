@@ -291,7 +291,7 @@ impl<'ctx> DebugEmitter<'ctx> {
                 }
             } else if !local_data.name.is_empty()
                 && !local_data.name.starts_with("tmp")
-                && !local_data.name.starts_with('_')
+                && !local_data.name.starts_with("_tmp")
             {
                 let var = self.dibuilder.create_auto_variable(
                     scope,
@@ -466,6 +466,7 @@ mod v0292_tests {
         let v_empty = builder.build_alloca(ctx.i64_type(), "e").unwrap();
         let v_tmp = builder.build_alloca(ctx.i64_type(), "t").unwrap();
         let v_under = builder.build_alloca(ctx.i64_type(), "u").unwrap();
+        let v_utmp = builder.build_alloca(ctx.i64_type(), "ut").unwrap();
         body.locals.push(LocalData {
             name: String::new(),
             ty: Type::Prim(PrimType::I64),
@@ -478,6 +479,10 @@ mod v0292_tests {
             name: "_hidden".into(),
             ty: Type::Prim(PrimType::I64),
         });
+        body.locals.push(LocalData {
+            name: "_tmp0".into(),
+            ty: Type::Prim(PrimType::I64),
+        });
 
         locals.insert(Local(0), p0);
         locals.insert(Local(2), p_void);
@@ -485,6 +490,7 @@ mod v0292_tests {
         locals.insert(Local(4), v_empty);
         locals.insert(Local(5), v_tmp);
         locals.insert(Local(6), v_under);
+        locals.insert(Local(7), v_utmp);
 
         di.declare_locals(&ctx, subprogram, 1, 1, 1, &body, &locals, entry);
         builder
