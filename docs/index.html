@@ -34,7 +34,7 @@
       <a class="brand" href="../index.html">
         <img class="brand-mark" src="../assets/izel_icon.png" alt="Izel logo" width="32" height="32">
         <span class="brand-name">izel</span>
-        <span class="brand-ver" data-live-version>v0.116.0</span>
+        <span class="brand-ver" data-live-version>v0.117.0</span>
       </a>
       <nav class="main-nav" aria-label="Primary navigation">
         <a class="nav-link" href="../about/">About</a>
@@ -555,7 +555,7 @@ izelc main.iz --test                   # Run native @test functions</code></pre>
 </section>
 
 <section class="chapter-block" id="sec-11-bootstrap-benchmarks"><div class="chapter-kicker">docs/book/11-bootstrap-and-benchmarks.md</div>
-<h2>11. Self-Hosting Bootstrap &amp; Live Benchmarks (<code>v0.116.0</code>)</h2>
+<h2>11. Self-Hosting Bootstrap &amp; Live Benchmarks (<code>v0.117.0</code>)</h2>
 <h3>Stage-3 Self-Hosted Compiler Fixed Point</h3>
 <p>Izel compiles itself through a verified Stage-3 → Stage-4 → Stage-5 bootstrap pipeline (<code>compiler/izelc.iz</code>, <code>compiler/lexer.iz</code>, <code>compiler/parser.iz</code>), verified by SHA-256 checksums in <code>tools/bootstrap/bootstrap_sources.sha256</code> and gated on every pull request in GitHub Actions CI alongside a literal <strong>100.00% nightly function/branch/line/region coverage gate</strong>.</p>
 <pre><code>sha256sum -c tools/bootstrap/bootstrap_sources.sha256
@@ -564,7 +564,7 @@ bash tools/bootstrap/self_host_bootstrap.sh --execute</code></pre>
 <p>Reproduce the full 14-workload benchmark suite, binary footprint comparison, and chart regeneration (<code>docs/assets/benchmark_chart.png</code>):</p>
 <pre><code>python3 benchmarks/run_benchmarks.py</code></pre>
 <ul>
-<li><strong><code>fib32</code> Stripped AOT Footprint (<code>v0.116.0</code>)</strong>: <strong>14,480 B (14.14 KiB)</strong> compiled in <strong>42.53 ms</strong> — matching GCC 12 <code>-O3 -s</code> (<code>14,480 B</code>), <strong>23.3&times; lighter</strong> than Rust <code>1.100 -O -C strip=symbols</code> (<code>337,384 B</code>), and <strong>~8.13&times; lighter</strong> than Blood <code>v0.0.17</code>&#x27;s published <code>115 KiB</code> reference binary.</li>
+<li><strong><code>fib32</code> Stripped AOT Footprint (<code>v0.117.0</code>)</strong>: <strong>14,480 B (14.14 KiB)</strong> compiled in <strong>32.13 ms</strong> — matching GCC 12 <code>-O3 -s</code> (<code>14,480 B</code>), <strong>23.3&times; lighter</strong> than Rust <code>1.100 -O -C strip=symbols</code> (<code>337,384 B</code>), and <strong>~8.13&times; lighter</strong> than Blood <code>v0.0.17</code>&#x27;s published <code>115 KiB</code> reference binary.</li>
 <li><strong>Runtime Wins</strong>: <strong>12 / 14</strong> #1 fastest overall (14/14 sweep vs C++20 <code>-O3</code>, Go 1.19.8, and Python 3.11; 13/14 vs Rust <code>1.100.1 -O3</code>; 12/14 vs GCC 12 <code>-O3</code>); <code>simd_dot_4m</code> #1 at <strong>19.02 ms</strong> via Linux THP <code>madvise(MADV_HUGEPAGE)</code>; <strong>100 / 100</strong> sample applications pass in <code>2.607s</code>.</li>
 <li><strong>Blood Competitor Harness (<code>benchmarks/blood_challenger.py</code>)</strong>: Automatically detects both <a href="https://blood-lang.org"><code>anomalyco/blood</code></a> and <a href="https://github.com/jkindrix/blood"><code>jkindrix/blood</code></a> when installed on the benchmark host (<code>not installed</code> on the current Xeon CI host, so published reference metadata is used transparently without fabricating live timings).</li>
 </ul>
@@ -596,7 +596,7 @@ bash tools/bootstrap/self_host_bootstrap.sh --execute</code></pre>
         <div class="sitemap-col">
           <h4>Downloads</h4>
           <ul>
-            <li><a href="../downloads/">All Releases (<span data-live-version>v0.116.0</span>)</a></li>
+            <li><a href="../downloads/">All Releases (<span data-live-version>v0.117.0</span>)</a></li>
             <li><a href="https://github.com/VoxDroid/izel/releases/latest/download/izel-linux-x86_64.tar.gz">Linux x86_64</a></li>
             <li><a href="https://github.com/VoxDroid/izel/releases/latest/download/izel-macos-aarch64.tar.gz">macOS Apple Silicon</a></li>
             <li><a href="https://github.com/VoxDroid/izel/releases/latest/download/izel-windows-x86_64.zip">Windows x86_64</a></li>
@@ -635,7 +635,7 @@ bash tools/bootstrap/self_host_bootstrap.sh --execute</code></pre>
       <div class="colophon-meta">
         <span>MIT License</span>
         <span>&middot;</span>
-        <span>Izel <span data-live-version>v0.116.0</span></span>
+        <span>Izel <span data-live-version>v0.117.0</span></span>
         <span>&middot;</span>
         <span>LLVM 17 Native &amp; WebAssembly</span>
         <span>&middot;</span>
