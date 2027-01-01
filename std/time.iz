@@ -62,3 +62,32 @@ forge time_secs_to_ms(secs: i64) -> i64 {
 forge time_ms_to_us(ms: i64) -> i64 {
     give time_mul_1000_sat(ms)
 }
+
+forge time_ms_to_secs(ms: i64) -> i64 {
+    let scale: i64 = 1000
+    give ms / scale
+}
+
+forge time_us_to_ms(us: i64) -> i64 {
+    let scale: i64 = 1000
+    give us / scale
+}
+
+forge time_mins_to_secs(mins: i64) -> i64 {
+    let scale: i64 = 60
+    give mins * scale
+}
+
+forge time_hours_to_secs(hours: i64) -> i64 {
+    let scale: i64 = 3600
+    give hours * scale
+}
+
+forge time_days_to_secs(days: i64) -> i64 {
+    let scale: i64 = 86400
+    give days * scale
+}
+
+forge time_deadline_expired(deadline_ms: i64) -> bool {
+    give time_mono_ms() >= deadline_ms
+}

@@ -311,3 +311,117 @@ forge csv_field_get_int_or(s: str, row_idx: int, col_idx: int, fallback: int) ->
     }
     give acc
 }
+
+@intrinsic("str_slice")
+forge csv_str_slice(s: str, start: int, end: int) -> str
+
+@intrinsic("str_concat")
+forge csv_str_concat(a: str, b: str) -> str
+
+@intrinsic("str_replace")
+forge csv_str_replace(s: str, from: str, to: str) -> str
+
+@intrinsic("str_free")
+forge csv_free_str(s: str) -> void
+
+// Extracts the string value of field (`row_idx`, `col_idx`), unquoting RFC 4180 quotes
+// and unescaping doubled `""` -> `"`. Returns "" if out of bounds or malformed.
+forge csv_field_get_str(s: str, row_idx: int, col_idx: int) -> str {
+    let n = csv_str_len(s)
+    let start = csv_find_field_start(s, row_idx, col_idx)
+    given start < 0 {
+        give csv_str_concat("", "")
+    }
+    let end = csv_scan_field_end(s, start)
+    given end < 0 {
+        give csv_str_concat("", "")
+    }
+    given start < n && csv_byte_at(s, start) == 34 {
+        let inner = csv_str_slice(s, start + 1, end - 1)
+        let unescaped = csv_str_replace(inner, "\"\"", "\"")
+        csv_free_str(inner)
+        give unescaped
+    }
+    give csv_str_slice(s, start, end)
+}
+
+// Extracts field (`row_idx`, `col_idx`), returning a fresh copy of `fallback` if missing or empty.
+forge csv_field_get_str_or(s: str, row_idx: int, col_idx: int, fallback: str) -> str {
+    let val = csv_field_get_str(s, row_idx, col_idx)
+    given csv_str_len(val) == 0 {
+        csv_free_str(val)
+        give csv_str_concat(fallback, "")
+    }
+    give val
+}
+
+// Escapes a single field per RFC 4180: wraps in quotes and doubles `"` iff it contains `,`, `"`, `\n`, or `\r`.
+forge csv_escape_field(field: str) -> str {
+    let n = csv_str_len(field)
+    let ~needs_quote = false
+    let ~i = 0
+    while i < n {
+        let b = csv_byte_at(field, i)
+        given b == 44 || b == 34 || b == 10 || b == 13 {
+            needs_quote = true
+        }
+        i += 1
+    }
+    given !needs_quote {
+        give csv_str_concat(field, "")
+    }
+    let escaped = csv_str_replace(field, "\"", "\"\"")
+    let p1 = csv_str_concat("\"", escaped)
+    csv_free_str(escaped)
+    let p2 = csv_str_concat(p1, "\"")
+    csv_free_str(p1)
+    give p2
+}
+
+// Joins two fields into a single RFC 4180-escaped CSV row.
+forge csv_join_row2(a: str, b: str) -> str {
+    let ea = csv_escape_field(a)
+    let eb = csv_escape_field(b)
+    let p1 = csv_str_concat(ea, ",")
+    csv_free_str(ea)
+    let out = csv_str_concat(p1, eb)
+    csv_free_str(p1)
+    csv_free_str(eb)
+    give out
+}
+
+// Joins three fields into a single RFC 4180-escaped CSV row.
+forge csv_join_row3(a: str, b: str, c: str) -> str {
+    let r2 = csv_join_row2(a, b)
+    let ec = csv_escape_field(c)
+    let p1 = csv_str_concat(r2, ",")
+    csv_free_str(r2)
+    let out = csv_str_concat(p1, ec)
+    csv_free_str(p1)
+    csv_free_str(ec)
+    give out
+}
+
+// Returns true iff row 0 of `s` exactly matches `expected` (ignoring trailing `\r`).
+forge csv_has_header(s: str, expected: str) -> bool {
+    let n = csv_str_len(s)
+    let ~end = 0
+    while end < n && csv_byte_at(s, end) != 10 {
+        end += 1
+    }
+    given end > 0 && csv_byte_at(s, end - 1) == 13 {
+        end -= 1
+    }
+    let en = csv_str_len(expected)
+    given end != en {
+        give false
+    }
+    let ~i = 0
+    while i < en {
+        given csv_byte_at(s, i) != csv_byte_at(expected, i) {
+            give false
+        }
+        i += 1
+    }
+    give true
+}

@@ -1,0 +1,77 @@
+draw std/io
+draw std/csv
+draw std/args
+draw std/env
+draw std/time
+
+forge main() -> int {
+    // 1. Everyday CSV construction, RFC 4180 escaping, header check, and string/int extraction
+    let header = csv_join_row3("service", "notes", "port")
+    let row1 = csv_join_row3("api", "primary, \"edge\" node", "8080")
+    let csv_doc = csv_str_concat(header, "\n")
+    let full_csv = csv_str_concat(csv_doc, row1)
+
+    given !csv_has_header(full_csv, "service,notes,port") {
+        give 1
+    }
+    let svc = csv_field_get_str_or(full_csv, 1, 0, "unknown")
+    let notes = csv_field_get_str(full_csv, 1, 1)
+    let missing = csv_field_get_str_or(full_csv, 1, 9, "default")
+    let port = csv_field_get_int_or(full_csv, 1, 2, 0)
+    given port != 8080 {
+        give 2
+    }
+    println(svc)
+    println(notes)
+    println(missing)
+
+    // 2. Everyday environment config helpers
+    let _ = env_set_ok("IZEL_DEMO_PORT", "9090")
+    let _ = env_set_ok("IZEL_DEMO_DEBUG", "TRUE")
+    let env_port = env_get_int_or("IZEL_DEMO_PORT", 3000)
+    let env_dbg = env_get_bool_or("IZEL_DEMO_DEBUG", false)
+    let env_def = env_get_int_or("IZEL_DEMO_MISSING_KEY", 42)
+    given env_port != 9090 || !env_dbg || env_def != 42 {
+        give 3
+    }
+    let _ = env_unset_ok("IZEL_DEMO_PORT")
+    let _ = env_unset_ok("IZEL_DEMO_DEBUG")
+
+    // 3. Everyday CLI args helpers
+    let _help = args_has_any_flag("-h", "--help")
+    let host = args_flag_value("--host", "127.0.0.1")
+    let workers = args_flag_int_or("--workers", 4)
+    let pos0 = args_positional_get(0, "input.csv")
+    given workers != 4 {
+        give 4
+    }
+    println(host)
+    println(pos0)
+
+    // 4. Everyday time duration & deadline helpers
+    let d1: i64 = time_ms_to_secs(3500)
+    let d2: i64 = time_us_to_ms(9000)
+    let d3: i64 = time_mins_to_secs(2)
+    let d4: i64 = time_hours_to_secs(1)
+    let d5: i64 = time_days_to_secs(1)
+    given d1 != 3 || d2 != 9 || d3 != 120 || d4 != 3600 || d5 != 86400 {
+        give 5
+    }
+    let past_deadline: i64 = time_mono_ms() - 10
+    given !time_deadline_expired(past_deadline) {
+        give 6
+    }
+
+    csv_free_str(header)
+    csv_free_str(row1)
+    csv_free_str(csv_doc)
+    csv_free_str(full_csv)
+    csv_free_str(svc)
+    csv_free_str(notes)
+    csv_free_str(missing)
+    args_free_str(host)
+    args_free_str(pos0)
+
+    println("everyday_data_cli_workflow: OK")
+    give 0
+}

@@ -445,6 +445,82 @@ const BUILTIN_STD_SIGNATURES: &[(&str, &str)] = &[
         "http_query_pair",
         "forge http_query_pair(key: str, val: str) -> str (std/http)",
     ),
+    // std/csv (v0.116.0 everyday builders & string extraction)
+    (
+        "csv_field_get_str",
+        "forge csv_field_get_str(s: str, row_idx: int, col_idx: int) -> str (std/csv)",
+    ),
+    (
+        "csv_field_get_str_or",
+        "forge csv_field_get_str_or(s: str, row_idx: int, col_idx: int, fallback: str) -> str (std/csv)",
+    ),
+    (
+        "csv_escape_field",
+        "forge csv_escape_field(field: str) -> str (std/csv)",
+    ),
+    (
+        "csv_join_row2",
+        "forge csv_join_row2(a: str, b: str) -> str (std/csv)",
+    ),
+    (
+        "csv_join_row3",
+        "forge csv_join_row3(a: str, b: str, c: str) -> str (std/csv)",
+    ),
+    (
+        "csv_has_header",
+        "forge csv_has_header(s: str, expected: str) -> bool (std/csv)",
+    ),
+    // std/args (v0.116.0 everyday CLI parsing)
+    (
+        "args_has_any_flag",
+        "forge args_has_any_flag(short: str, long: str) -> bool (std/args)",
+    ),
+    (
+        "args_flag_value",
+        "forge args_flag_value(flag: str, fallback: str) -> str (std/args)",
+    ),
+    (
+        "args_flag_int_or",
+        "forge args_flag_int_or(flag: str, fallback: int) -> int (std/args)",
+    ),
+    (
+        "args_positional_get",
+        "forge args_positional_get(index: int, fallback: str) -> str (std/args)",
+    ),
+    // std/env (v0.116.0 typed config helpers)
+    (
+        "env_get_int_or",
+        "forge env_get_int_or(name: str, fallback: int) -> int (std/env)",
+    ),
+    (
+        "env_get_bool_or",
+        "forge env_get_bool_or(name: str, fallback: bool) -> bool (std/env)",
+    ),
+    // std/time (v0.116.0 duration & deadline helpers)
+    (
+        "time_ms_to_secs",
+        "forge time_ms_to_secs(ms: i64) -> i64 (std/time)",
+    ),
+    (
+        "time_us_to_ms",
+        "forge time_us_to_ms(us: i64) -> i64 (std/time)",
+    ),
+    (
+        "time_mins_to_secs",
+        "forge time_mins_to_secs(mins: i64) -> i64 (std/time)",
+    ),
+    (
+        "time_hours_to_secs",
+        "forge time_hours_to_secs(hours: i64) -> i64 (std/time)",
+    ),
+    (
+        "time_days_to_secs",
+        "forge time_days_to_secs(days: i64) -> i64 (std/time)",
+    ),
+    (
+        "time_deadline_expired",
+        "forge time_deadline_expired(deadline_ms: i64) -> bool (std/time)",
+    ),
     // std/bytes
     (
         "bytes_is_ascii_digit",
