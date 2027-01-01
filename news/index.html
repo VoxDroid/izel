@@ -34,7 +34,7 @@
       <a class="brand" href="../index.html">
         <img class="brand-mark" src="../assets/izel_icon.png" alt="Izel logo" width="32" height="32">
         <span class="brand-name">izel</span>
-        <span class="brand-ver" data-live-version>v0.112.0</span>
+        <span class="brand-ver" data-live-version>v0.113.0</span>
       </a>
       <nav class="main-nav" aria-label="Primary navigation">
         <a class="nav-link" href="../about/">About</a>
@@ -65,7 +65,19 @@
 
   <section class="section-band pure">
     <div class="wrap">
-      <article class="news-article" id="v0-112-0">
+            <article class="card" style="margin-bottom:1.5rem;">
+        <div class="quick-kicker">December 31, 2026 &middot; Release &middot; v0.113.0 (PR #235)</div>
+        <h2>Izel v0.113.0 Released: 12/14 #1 Benchmarks, Dominator LICM, 64B-Aligned Zone Arena &amp; 100.0000% Coverage</h2>
+        <p>Izel <strong>v0.113.0</strong> completes a 10-track compiler, optimizer, codegen, stdlib, Stage-3 bootstrap, tooling, LSP, playground, and CI mega-wave with literal <strong>100.0000%</strong> nightly function, branch, line, and region coverage (<code>2,456/2,456</code> F, <code>8,996/8,996</code> B, <code>39,951/39,951</code> L, <code>41,114/41,114</code> R):</p>
+        <ul>
+          <li><strong>Type Checker &amp; Dominator LICM:</strong> Added <code>scroll</code>/<code>bool</code> branch exhaustiveness, guard validation, and immutable-only <code>Anonymous &lt;-&gt; Param</code> lifetimes (<code>izel_typeck</code>), plus dominator-tree natural-loop LICM with transitive hoisting and 2-round inlining (<code>izel_mir</code>/<code>izel_opt</code>).</li>
+          <li><strong>LLVM 17 Codegen &amp; 64B-Aligned Zone Arena:</strong> Upgraded <code>zone_arena</code> to a 32-byte header with 64-byte aligned slabs, added a 64B alignment fast-path in <code>simd_f64_dot</code>, attached <code>alwaysinline/nounwind/willreturn</code> to mem/f64 intrinsics, and preserved user <code>_x</code> locals in DWARF.</li>
+          <li><strong>Live 14-Domain Benchmarks &amp; Blood Challenger:</strong> Won <strong>12/14 #1 overall</strong> (14/14 vs C++20, Rust 1.100.1, and Python 3.11; 13/14 vs GCC 12 <code>-O3</code> and Go 1.19.8); <code>fib32</code> stripped binary stays <strong>14.14 KiB</strong> (<code>14,480 B</code>, <strong>8.13&times; lighter</strong> than Blood v0.0.17 and <strong>23.3&times; lighter</strong> than Rust) compiling in <strong>37.15 ms</strong>; <strong>100/100</strong> sample apps pass in <code>1.787 s</code>.</li>
+          <li><strong>Stdlib, Stage-3 &amp; Playground:</strong> Enforced RFC 3629 UTF-8 in <code>std/str.iz</code> &amp; <code>std/json.iz</code>, added <code>net_udp_recv_bytes</code>, <code>/* ... */</code> block comments &amp; <code>eprintln</code> in Stage-3 (60/60 suite PASS), and rebuilt the WASM Playground with <code>#format</code>/<code>#lint</code> &amp; <code>?preset=</code>.</li>
+        </ul>
+      </article>
+
+<article class="news-article" id="v0-112-0">
         <div class="quick-kicker">December 31, 2026 &middot; Release &middot; v0.112.0 (PR #230)</div>
         <h2>Izel v0.112.0 Released: 11/14 #1 Benchmarks, 2.64&times; Faster SIMD Conv1D, 3.05&times; Faster Sqrt &amp; 100.00% Coverage</h2>
         <p>Izel <strong>v0.112.0</strong> delivers a 10-track compiler, SIMD/codegen, runtime, tooling, and LSP wave with literal <strong>100.00%</strong> nightly function, branch, line, and region coverage (<code>2,421/2,421</code> F, <code>8,946/8,946</code> B, <code>39,289/39,289</code> L, <code>40,548/40,548</code> R):</p>
@@ -170,7 +182,7 @@
         <div class="sitemap-col">
           <h4>Downloads</h4>
           <ul>
-            <li><a href="../downloads/">All Releases (<span data-live-version>v0.112.0</span>)</a></li>
+            <li><a href="../downloads/">All Releases (<span data-live-version>v0.113.0</span>)</a></li>
             <li><a href="https://github.com/VoxDroid/izel/releases/latest/download/izel-linux-x86_64.tar.gz">Linux x86_64</a></li>
             <li><a href="https://github.com/VoxDroid/izel/releases/latest/download/izel-macos-aarch64.tar.gz">macOS Apple Silicon</a></li>
             <li><a href="https://github.com/VoxDroid/izel/releases/latest/download/izel-windows-x86_64.zip">Windows x86_64</a></li>
@@ -209,7 +221,7 @@
       <div class="colophon-meta">
         <span>MIT License</span>
         <span>&middot;</span>
-        <span>Izel <span data-live-version>v0.112.0</span></span>
+        <span>Izel <span data-live-version>v0.113.0</span></span>
         <span>&middot;</span>
         <span>LLVM 17 Native &amp; WebAssembly</span>
         <span>&middot;</span>
