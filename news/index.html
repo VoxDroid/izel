@@ -34,7 +34,7 @@
       <a class="brand" href="../index.html">
         <img class="brand-mark" src="../assets/izel_icon.png" alt="Izel logo" width="32" height="32">
         <span class="brand-name">izel</span>
-        <span class="brand-ver" data-live-version>v0.113.0</span>
+        <span class="brand-ver" data-live-version>v0.114.0</span>
       </a>
       <nav class="main-nav" aria-label="Primary navigation">
         <a class="nav-link" href="../about/">About</a>
@@ -65,7 +65,19 @@
 
   <section class="section-band pure">
     <div class="wrap">
-            <article class="card" style="margin-bottom:1.5rem;">
+            <article class="card" style="margin-bottom:1.5rem;" id="v0-114-0">
+        <div class="quick-kicker">December 31, 2026 &middot; Release &middot; v0.114.0 (PR #236)</div>
+        <h2>Izel v0.114.0 Released: Everyday Language Readiness, C-ABI String Intrinsics, izel init &amp; 100.0000% Coverage</h2>
+        <p>Izel <strong>v0.114.0</strong> delivers a 10-track everyday-language ergonomics, stdlib, runtime, tooling, and documentation mega-wave with literal <strong>100.0000%</strong> nightly function, branch, line, and region coverage (<code>2,483/2,483</code> F, <code>9,046/9,046</code> B, <code>40,341/40,341</code> L, <code>41,506/41,506</code> R):</p>
+        <ul>
+          <li><strong>Everyday Syntax, Typing &amp; Optimizer:</strong> Added <code>bind || expr</code> closures, struct literal field shorthand, <code>is</code> operator lowering, <code>each</code> slice element typing, <code>Or</code>/<code>Slice</code>/<code>Rest</code>/<code>Struct</code> pattern bindings, <code>PatternMatch::Never | Unsupported</code> MIR lowering, and span-preserving reverse-order DSE.</li>
+          <li><strong>Runtime, Codegen &amp; Expanded Stdlib:</strong> Added 6 C-ABI <code>izel_str_*</code> intrinsics wired for both AOT and JIT, fixed <code>izel_fs_remove_dir_all</code> path trimming and <code>DebugEmitter::new</code> arg order, added LLVM attributes on zone arena &amp; SIMD intrinsics, expanded <code>std/{collections,str,path,fs,env,http}.iz</code>, and added <code>examples/everyday_text_pipeline.iz</code>.</li>
+          <li><strong>Tooling, Playground &amp; Installers:</strong> Added <code>izel init [--bin | --lib | --workspace]</code> in <code>izel_pm</code>, registered 20 new stdlib signatures in <code>izel_lsp</code>, rebuilt the WASM Playground with <code>str_*</code> builtins, and added <code>--uninstall</code>/<code>-Uninstall</code> to <code>install.sh</code> and <code>install.ps1</code>.</li>
+          <li><strong>Live Benchmarks &amp; Book:</strong> Added Chapter 12 (<em>Everyday Izel Cookbook</em>); <code>fib32</code> stripped binary compiles in <strong>33.43 ms</strong> at <strong>14.14 KiB</strong> (<strong>8.13&times; lighter</strong> &amp; <strong>2.33&times; faster</strong> than Blood v0.0.17, <strong>23.3&times; lighter</strong> than Rust), winning <strong>10/14 #1 overall</strong> (14/14 vs Rust &amp; Python) with <strong>100/100</strong> sample apps passing in <code>1.856 s</code>.</li>
+        </ul>
+      </article>
+
+      <article class="card" style="margin-bottom:1.5rem;">
         <div class="quick-kicker">December 31, 2026 &middot; Release &middot; v0.113.0 (PR #235)</div>
         <h2>Izel v0.113.0 Released: 12/14 #1 Benchmarks, Dominator LICM, 64B-Aligned Zone Arena &amp; 100.0000% Coverage</h2>
         <p>Izel <strong>v0.113.0</strong> completes a 10-track compiler, optimizer, codegen, stdlib, Stage-3 bootstrap, tooling, LSP, playground, and CI mega-wave with literal <strong>100.0000%</strong> nightly function, branch, line, and region coverage (<code>2,456/2,456</code> F, <code>8,996/8,996</code> B, <code>39,951/39,951</code> L, <code>41,114/41,114</code> R):</p>
@@ -182,7 +194,7 @@
         <div class="sitemap-col">
           <h4>Downloads</h4>
           <ul>
-            <li><a href="../downloads/">All Releases (<span data-live-version>v0.113.0</span>)</a></li>
+            <li><a href="../downloads/">All Releases (<span data-live-version>v0.114.0</span>)</a></li>
             <li><a href="https://github.com/VoxDroid/izel/releases/latest/download/izel-linux-x86_64.tar.gz">Linux x86_64</a></li>
             <li><a href="https://github.com/VoxDroid/izel/releases/latest/download/izel-macos-aarch64.tar.gz">macOS Apple Silicon</a></li>
             <li><a href="https://github.com/VoxDroid/izel/releases/latest/download/izel-windows-x86_64.zip">Windows x86_64</a></li>
@@ -221,7 +233,7 @@
       <div class="colophon-meta">
         <span>MIT License</span>
         <span>&middot;</span>
-        <span>Izel <span data-live-version>v0.113.0</span></span>
+        <span>Izel <span data-live-version>v0.114.0</span></span>
         <span>&middot;</span>
         <span>LLVM 17 Native &amp; WebAssembly</span>
         <span>&middot;</span>
