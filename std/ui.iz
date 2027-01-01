@@ -1,0 +1,118 @@
+// Izel Native UI, Geometry, Color, Grid Layout & OS Windowing Constants (`std/ui`)
+// Zero third-party dependencies — pair directly with `bridge "C"` Win32 / X11 / AppKit calls.
+
+// --- Packed 32-bit RGB / RGBA Colors ---
+
+forge ui_rgb(r: int, g: int, b: int) -> int {
+    give ((r & 255) | ((g & 255) << 8) | ((b & 255) << 16))
+}
+
+forge ui_rgba(r: int, g: int, b: int, a: int) -> int {
+    give ((r & 255) | ((g & 255) << 8) | ((b & 255) << 16) | ((a & 255) << 24))
+}
+
+forge ui_color_r(c: int) -> int {
+    give c & 255
+}
+
+forge ui_color_g(c: int) -> int {
+    give (c >> 8) & 255
+}
+
+forge ui_color_b(c: int) -> int {
+    give (c >> 16) & 255
+}
+
+forge ui_color_a(c: int) -> int {
+    give (c >> 24) & 255
+}
+
+// --- Rectangle Geometry & Hit Testing ---
+
+forge ui_clamp_i32(v: int, lo: int, hi: int) -> int {
+    given v < lo { give lo }
+    given v > hi { give hi }
+    give v
+}
+
+forge ui_center_offset(container_size: int, item_size: int) -> int {
+    given container_size <= item_size { give 0 }
+    give (container_size - item_size) / 2
+}
+
+forge ui_rect_contains(rx: int, ry: int, rw: int, rh: int, px: int, py: int) -> bool {
+    given px < rx { give false }
+    given py < ry { give false }
+    given px >= rx + rw { give false }
+    given py >= ry + rh { give false }
+    give true
+}
+
+forge ui_rect_intersects(ax: int, ay: int, aw: int, ah: int, bx: int, by: int, bw: int, bh: int) -> bool {
+    given ax + aw <= bx { give false }
+    given bx + bw <= ax { give false }
+    given ay + ah <= by { give false }
+    given by + bh <= ay { give false }
+    give true
+}
+
+// --- Responsive Grid Layout (Calculator, Toolbars, Dashboards) ---
+
+forge ui_grid_cell_w(total_w: int, cols: int, gap: int, pad: int) -> int {
+    given cols <= 0 { give 0 }
+    let avail = total_w - (pad * 2) - (gap * (cols - 1))
+    given avail <= 0 { give 0 }
+    give avail / cols
+}
+
+forge ui_grid_cell_h(total_h: int, rows: int, gap: int, pad: int) -> int {
+    given rows <= 0 { give 0 }
+    let avail = total_h - (pad * 2) - (gap * (rows - 1))
+    given avail <= 0 { give 0 }
+    give avail / rows
+}
+
+forge ui_grid_x(origin_x: int, col: int, cell_w: int, gap: int, pad: int) -> int {
+    give origin_x + pad + col * (cell_w + gap)
+}
+
+forge ui_grid_y(origin_y: int, row: int, cell_h: int, gap: int, pad: int) -> int {
+    give origin_y + pad + row * (cell_h + gap)
+}
+
+// Returns linear cell index (row * cols + col) containing (px, py), or -1 if outside/in gap.
+forge ui_hit_test_grid(origin_x: int, origin_y: int, cols: int, rows: int, cell_w: int, cell_h: int, gap: int, pad: int, px: int, py: int) -> int {
+    given cols <= 0 || rows <= 0 || cell_w <= 0 || cell_h <= 0 { give -1 }
+    let ~r = 0
+    while r < rows {
+        let cy = ui_grid_y(origin_y, r, cell_h, gap, pad)
+        let ~c = 0
+        while c < cols {
+            let cx = ui_grid_x(origin_x, c, cell_w, gap, pad)
+            given ui_rect_contains(cx, cy, cell_w, cell_h, px, py) {
+                give r * cols + c
+            }
+            c += 1
+        }
+        r += 1
+    }
+    give -1
+}
+
+// --- Cross-Platform UI Event Kind Helpers ---
+
+forge ui_event_is_click(kind: int) -> bool { give kind == 1 }
+forge ui_event_is_key(kind: int) -> bool { give kind == 2 }
+forge ui_event_is_close(kind: int) -> bool { give kind == 3 }
+forge ui_event_is_resize(kind: int) -> bool { give kind == 4 }
+
+// --- Win32 Standard Windowing Constants (for direct `bridge "C"` user32/gdi32 calls) ---
+
+forge ui_ws_overlapped_window() -> int { give 13565952 }
+forge ui_ws_visible() -> int { give 268435456 }
+forge ui_ws_child() -> int { give 1073741824 }
+forge ui_wm_destroy() -> int { give 2 }
+forge ui_wm_paint() -> int { give 15 }
+forge ui_wm_close() -> int { give 16 }
+forge ui_wm_keydown() -> int { give 256 }
+forge ui_wm_command() -> int { give 273 }

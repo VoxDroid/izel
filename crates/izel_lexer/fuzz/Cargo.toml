@@ -18,3 +18,5 @@ path = "fuzz_targets/lexer_fuzz.rs"
 test = false
 doc = false
 bench = false
+
+[workspace]

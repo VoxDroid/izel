@@ -113,6 +113,19 @@ impl<'a> HirLowerer<'a> {
             }
             ast::Item::Ward(w) => items.push(HirItem::Ward(self.lower_ward(w))),
             ast::Item::Draw(d) => items.push(HirItem::Draw(self.lower_draw(d))),
+            ast::Item::Bridge(b) => {
+                let mut bridge_items = Vec::new();
+                for inner in &b.items {
+                    if let ast::Item::Forge(f) = inner {
+                        bridge_items.push(self.lower_forge(f));
+                    }
+                }
+                items.push(HirItem::Bridge(HirBridge {
+                    abi: b.abi.clone(),
+                    items: bridge_items,
+                    span: b.span,
+                }));
+            }
             _ => {}
         }
     }

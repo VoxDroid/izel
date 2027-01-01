@@ -1,3 +1,5 @@
+draw std/mem
+
 @intrinsic("str_len")
 forge len(s: str) -> int
 
@@ -331,4 +333,36 @@ forge strip_suffix_len(s: str, suffix: str) -> int {
         give len(s) - len(suffix)
     }
     give len(s)
+}
+
+// Copies a string into a scoped zone arena (freed in O(1) by `zone_free`, no manual `str_free`).
+forge str_zone_copy(arena: ptr, s: str) -> ptr {
+    let n = len(s)
+    let buf: ptr = zone_alloc(arena, n + 1)
+    let ~i = 0
+    while i < n {
+        write_u8(buf, i, str_byte_at(s, i))
+        i += 1
+    }
+    write_u8(buf, n, 0)
+    give buf
+}
+
+// Concatenates two strings into a scoped zone arena (freed in O(1) by `zone_free`, no manual `str_free`).
+forge str_zone_concat(arena: ptr, a: str, b: str) -> ptr {
+    let na = len(a)
+    let nb = len(b)
+    let buf: ptr = zone_alloc(arena, na + nb + 1)
+    let ~i = 0
+    while i < na {
+        write_u8(buf, i, str_byte_at(a, i))
+        i += 1
+    }
+    let ~j = 0
+    while j < nb {
+        write_u8(buf, na + j, str_byte_at(b, j))
+        j += 1
+    }
+    write_u8(buf, na + nb, 0)
+    give buf
 }

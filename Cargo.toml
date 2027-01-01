@@ -1,5 +1,6 @@
 [workspace]
 resolver = "2"
+exclude = ["crates/izel_lexer/fuzz"]
 members = [
     "crates/izel_span",
     "crates/izel_session",
@@ -20,7 +21,7 @@ members = [
 ]
 
 [workspace.package]
-version = "0.116.0"
+version = "0.117.0"
 authors = ["VoxDroid <izeno.contact@gmail.com>"]
 edition = "2021"
 license = "MIT"

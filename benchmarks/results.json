@@ -4,9 +4,9 @@
     "arch": "x86_64",
     "cpus": 2,
     "cpu_model": "Intel(R) Xeon(R) 6985P-C",
-    "izelc": "izelc 0.116.0",
+    "izelc": "izelc 0.117.0",
     "rustc": "rustc 1.100.1 (20ddd0171 2026-11-25)",
-    "c_compiler": "gcc (Debian 12.2.0-14+deb12u1) 12.2.0",
+    "c_compiler": "clang version 17.0.6 (https://github.com/llvm/llvm-project 6009708b4367171ccdbf4b5905cb6a803753fe18)",
     "python3": "Python 3.11.2",
     "node": "v18.20.4",
     "gpp": "g++ (Debian 12.2.0-14+deb12u1) 12.2.0",
@@ -18,622 +18,622 @@
   },
   "fib32": {
     "izel_aot_O3": {
-      "median_ms": 0.78,
-      "mean_ms": 0.77,
-      "min_ms": 0.72,
+      "median_ms": 0.81,
+      "mean_ms": 0.86,
+      "min_ms": 0.76,
       "runs": 7
     },
     "izel_llvm17_jit_O3": {
-      "median_ms": 48.06,
-      "mean_ms": 48.03,
-      "min_ms": 47.47,
+      "median_ms": 53.28,
+      "mean_ms": 53.38,
+      "min_ms": 52.47,
       "runs": 7
     },
     "c_O3": {
-      "median_ms": 3.59,
-      "mean_ms": 3.63,
-      "min_ms": 3.54,
+      "median_ms": 6.54,
+      "mean_ms": 6.6,
+      "min_ms": 6.43,
       "runs": 7
     },
     "rust_O3": {
-      "median_ms": 6.68,
+      "median_ms": 6.69,
       "mean_ms": 6.71,
       "min_ms": 6.62,
       "runs": 7
     },
     "python_3_11": {
-      "median_ms": 215.19,
-      "mean_ms": 215.15,
-      "min_ms": 214.5,
+      "median_ms": 203.5,
+      "mean_ms": 207.09,
+      "min_ms": 200.29,
       "runs": 5
     },
     "cpp_gpp12_O3": {
-      "median_ms": 3.7,
-      "mean_ms": 3.79,
-      "min_ms": 3.6,
+      "median_ms": 3.8,
+      "mean_ms": 4.09,
+      "min_ms": 3.75,
       "runs": 7
     },
     "go_1_19": {
-      "median_ms": 9.62,
-      "mean_ms": 9.63,
-      "min_ms": 9.33,
+      "median_ms": 9.38,
+      "mean_ms": 9.46,
+      "min_ms": 9.31,
       "runs": 7
     }
   },
   "loop_5m": {
     "expected": "27237500",
     "izel_aot_O3": {
-      "median_ms": 4.51,
-      "mean_ms": 4.51,
-      "min_ms": 4.39,
+      "median_ms": 4.52,
+      "mean_ms": 4.5,
+      "min_ms": 4.41,
       "runs": 7
     },
     "izel_llvm17_jit_O3": {
-      "median_ms": 55.16,
-      "mean_ms": 55.3,
-      "min_ms": 54.66,
+      "median_ms": 50.41,
+      "mean_ms": 50.23,
+      "min_ms": 49.31,
       "runs": 7
     },
     "c_O3": {
-      "median_ms": 4.65,
-      "mean_ms": 4.68,
-      "min_ms": 4.64,
+      "median_ms": 4.49,
+      "mean_ms": 4.49,
+      "min_ms": 4.39,
       "runs": 7
     },
     "rust_O3": {
-      "median_ms": 4.81,
-      "mean_ms": 4.83,
-      "min_ms": 4.76,
+      "median_ms": 4.62,
+      "mean_ms": 4.72,
+      "min_ms": 4.56,
       "runs": 7
     },
     "python_3_11": {
-      "median_ms": 320.42,
-      "mean_ms": 330.47,
-      "min_ms": 317.68,
+      "median_ms": 324.65,
+      "mean_ms": 325.87,
+      "min_ms": 312.02,
       "runs": 5
     },
     "cpp_gpp12_O3": {
-      "median_ms": 4.63,
-      "mean_ms": 4.64,
+      "median_ms": 4.61,
+      "mean_ms": 4.63,
       "min_ms": 4.59,
       "runs": 7
     },
     "go_1_19": {
-      "median_ms": 6.44,
-      "mean_ms": 6.45,
-      "min_ms": 6.3,
+      "median_ms": 6.55,
+      "mean_ms": 6.62,
+      "min_ms": 6.42,
       "runs": 7
     }
   },
   "xorshift_10m": {
     "expected": "64802528",
     "izel_aot_O3": {
-      "median_ms": 16.76,
-      "mean_ms": 16.75,
-      "min_ms": 16.64,
+      "median_ms": 16.1,
+      "mean_ms": 16.26,
+      "min_ms": 15.96,
       "runs": 7
     },
     "c_O3": {
-      "median_ms": 16.49,
-      "mean_ms": 16.55,
-      "min_ms": 16.09,
+      "median_ms": 16.52,
+      "mean_ms": 16.59,
+      "min_ms": 16.37,
       "runs": 7
     },
     "rust_O3": {
-      "median_ms": 16.18,
-      "mean_ms": 16.18,
-      "min_ms": 15.94,
+      "median_ms": 17.01,
+      "mean_ms": 17.22,
+      "min_ms": 16.79,
       "runs": 7
     },
     "python_3_11": {
-      "median_ms": 3005.32,
-      "mean_ms": 3005.91,
-      "min_ms": 2980.47,
+      "median_ms": 2960.1,
+      "mean_ms": 2964.54,
+      "min_ms": 2948.89,
       "runs": 3
     },
     "cpp_gpp12_O3": {
-      "median_ms": 16.99,
-      "mean_ms": 17.0,
-      "min_ms": 16.82,
+      "median_ms": 17.11,
+      "mean_ms": 17.29,
+      "min_ms": 16.85,
       "runs": 7
     },
     "go_1_19": {
-      "median_ms": 20.69,
-      "mean_ms": 20.64,
-      "min_ms": 20.38,
+      "median_ms": 20.59,
+      "mean_ms": 20.42,
+      "min_ms": 19.69,
       "runs": 7
     }
   },
   "sieve_1m": {
     "expected": "78498",
     "izel_aot_O3": {
-      "median_ms": 2.02,
-      "mean_ms": 2.05,
-      "min_ms": 1.9,
+      "median_ms": 1.88,
+      "mean_ms": 1.91,
+      "min_ms": 1.84,
       "runs": 7
     },
     "c_O3": {
-      "median_ms": 1.96,
-      "mean_ms": 1.97,
-      "min_ms": 1.91,
+      "median_ms": 2.0,
+      "mean_ms": 2.0,
+      "min_ms": 1.99,
       "runs": 7
     },
     "rust_O3": {
-      "median_ms": 2.44,
-      "mean_ms": 2.42,
-      "min_ms": 2.35,
+      "median_ms": 2.32,
+      "mean_ms": 2.31,
+      "min_ms": 2.25,
       "runs": 7
     },
     "python_3_11": {
-      "median_ms": 47.9,
-      "mean_ms": 47.65,
-      "min_ms": 47.09,
+      "median_ms": 41.24,
+      "mean_ms": 41.57,
+      "min_ms": 40.1,
       "runs": 5
     },
     "cpp_gpp12_O3": {
-      "median_ms": 2.6,
-      "mean_ms": 2.62,
-      "min_ms": 2.48,
+      "median_ms": 2.34,
+      "mean_ms": 2.35,
+      "min_ms": 2.26,
       "runs": 7
     },
     "go_1_19": {
-      "median_ms": 3.0,
-      "mean_ms": 2.99,
-      "min_ms": 2.78,
+      "median_ms": 3.27,
+      "mean_ms": 3.26,
+      "min_ms": 2.92,
       "runs": 7
     }
   },
   "fp_sqrt_10m": {
     "expected": "21081852648.716972",
     "izel_aot_O3": {
-      "median_ms": 16.42,
-      "mean_ms": 16.43,
-      "min_ms": 16.29,
+      "median_ms": 15.43,
+      "mean_ms": 15.53,
+      "min_ms": 15.31,
       "runs": 7
     },
     "c_O3": {
-      "median_ms": 16.43,
-      "mean_ms": 16.42,
-      "min_ms": 16.22,
+      "median_ms": 15.46,
+      "mean_ms": 15.51,
+      "min_ms": 15.31,
       "runs": 7
     },
     "rust_O3": {
-      "median_ms": 16.53,
-      "mean_ms": 16.52,
-      "min_ms": 16.43,
+      "median_ms": 16.15,
+      "mean_ms": 16.41,
+      "min_ms": 16.07,
       "runs": 7
     },
     "python_3_11": {
-      "median_ms": 552.82,
-      "mean_ms": 549.16,
-      "min_ms": 541.58,
+      "median_ms": 534.99,
+      "mean_ms": 538.36,
+      "min_ms": 533.34,
       "runs": 3
     },
     "cpp_gpp12_O3": {
-      "median_ms": 16.56,
-      "mean_ms": 16.58,
-      "min_ms": 16.44,
+      "median_ms": 15.98,
+      "mean_ms": 16.37,
+      "min_ms": 15.59,
       "runs": 7
     },
     "go_1_19": {
-      "median_ms": 17.33,
-      "mean_ms": 17.44,
-      "min_ms": 17.23,
+      "median_ms": 17.36,
+      "mean_ms": 17.3,
+      "min_ms": 16.47,
       "runs": 7
     }
   },
   "zone_arena_1m": {
     "expected": "340768960",
     "izel_aot_O3": {
-      "median_ms": 1.75,
-      "mean_ms": 1.95,
-      "min_ms": 1.54,
+      "median_ms": 1.78,
+      "mean_ms": 1.77,
+      "min_ms": 1.5,
       "runs": 7
     },
     "c_O3": {
-      "median_ms": 12.5,
-      "mean_ms": 12.54,
-      "min_ms": 12.31,
+      "median_ms": 0.93,
+      "mean_ms": 0.92,
+      "min_ms": 0.88,
       "runs": 7
     },
     "rust_O3": {
-      "median_ms": 30.71,
-      "mean_ms": 30.59,
-      "min_ms": 30.17,
+      "median_ms": 3.22,
+      "mean_ms": 3.22,
+      "min_ms": 3.16,
       "runs": 7
     },
     "python_3_11": {
-      "median_ms": 366.79,
-      "mean_ms": 364.97,
-      "min_ms": 360.99,
+      "median_ms": 293.63,
+      "mean_ms": 308.16,
+      "min_ms": 292.31,
       "runs": 3
     },
     "cpp_gpp12_O3": {
-      "median_ms": 30.99,
-      "mean_ms": 31.14,
-      "min_ms": 30.74,
+      "median_ms": 2.47,
+      "mean_ms": 2.45,
+      "min_ms": 2.34,
       "runs": 7
     },
     "go_1_19": {
-      "median_ms": 26.14,
-      "mean_ms": 26.47,
-      "min_ms": 24.58,
+      "median_ms": 8.56,
+      "mean_ms": 8.34,
+      "min_ms": 7.45,
       "runs": 5
     }
   },
   "simd_dot_4m": {
     "expected": "314000000.000000",
     "izel_aot_O3": {
-      "median_ms": 30.4,
-      "mean_ms": 31.12,
-      "min_ms": 29.0,
+      "median_ms": 13.35,
+      "mean_ms": 15.34,
+      "min_ms": 12.55,
       "runs": 7
     },
     "c_O3": {
-      "median_ms": 59.66,
-      "mean_ms": 59.5,
-      "min_ms": 59.0,
+      "median_ms": 45.19,
+      "mean_ms": 45.46,
+      "min_ms": 44.28,
       "runs": 7
     },
     "rust_O3": {
-      "median_ms": 59.87,
-      "mean_ms": 60.03,
-      "min_ms": 56.36,
+      "median_ms": 50.73,
+      "mean_ms": 51.48,
+      "min_ms": 48.49,
       "runs": 7
     },
     "python_3_11": {
-      "median_ms": 837.61,
-      "mean_ms": 840.38,
-      "min_ms": 832.69,
+      "median_ms": 873.28,
+      "mean_ms": 870.73,
+      "min_ms": 864.68,
       "runs": 3
     },
     "cpp_gpp12_O3": {
-      "median_ms": 68.11,
-      "mean_ms": 68.19,
-      "min_ms": 64.09,
+      "median_ms": 38.83,
+      "mean_ms": 44.15,
+      "min_ms": 35.45,
       "runs": 7
     },
     "go_1_19": {
-      "median_ms": 32.79,
-      "mean_ms": 43.75,
-      "min_ms": 30.13,
+      "median_ms": 38.23,
+      "mean_ms": 45.93,
+      "min_ms": 25.84,
       "runs": 7
     }
   },
   "selfhost_lexer_1mb": {
     "expected": "380000",
     "izel_aot_O3": {
-      "median_ms": 3.08,
-      "mean_ms": 3.18,
-      "min_ms": 2.78,
+      "median_ms": 3.58,
+      "mean_ms": 3.6,
+      "min_ms": 3.15,
       "runs": 7
     },
     "c_O3": {
-      "median_ms": 13.26,
-      "mean_ms": 13.67,
-      "min_ms": 12.5,
+      "median_ms": 14.62,
+      "mean_ms": 14.99,
+      "min_ms": 14.6,
       "runs": 7
     },
     "rust_O3": {
-      "median_ms": 14.15,
-      "mean_ms": 14.44,
-      "min_ms": 13.5,
+      "median_ms": 14.71,
+      "mean_ms": 15.05,
+      "min_ms": 14.23,
       "runs": 7
     },
     "python_3_11": {
-      "median_ms": 199.94,
-      "mean_ms": 202.64,
-      "min_ms": 196.26,
+      "median_ms": 210.5,
+      "mean_ms": 211.88,
+      "min_ms": 210.09,
       "runs": 3
     },
     "cpp_gpp12_O3": {
-      "median_ms": 20.13,
-      "mean_ms": 19.99,
-      "min_ms": 17.42,
+      "median_ms": 19.6,
+      "mean_ms": 19.78,
+      "min_ms": 18.94,
       "runs": 7
     },
     "go_1_19": {
-      "median_ms": 17.14,
-      "mean_ms": 17.19,
-      "min_ms": 16.23,
+      "median_ms": 21.25,
+      "mean_ms": 20.19,
+      "min_ms": 17.26,
       "runs": 5
     }
   },
   "collatz_100k": {
     "expected": "10753840",
     "izel_aot_O3": {
-      "median_ms": 12.34,
-      "mean_ms": 12.36,
-      "min_ms": 12.19,
+      "median_ms": 12.67,
+      "mean_ms": 12.91,
+      "min_ms": 12.54,
       "runs": 7
     },
     "c_O3": {
-      "median_ms": 14.87,
-      "mean_ms": 14.88,
-      "min_ms": 14.8,
+      "median_ms": 16.33,
+      "mean_ms": 16.51,
+      "min_ms": 16.04,
       "runs": 7
     },
     "rust_O3": {
-      "median_ms": 16.35,
-      "mean_ms": 16.4,
-      "min_ms": 16.25,
+      "median_ms": 16.84,
+      "mean_ms": 16.84,
+      "min_ms": 16.75,
       "runs": 7
     },
     "python_3_11": {
-      "median_ms": 761.31,
-      "mean_ms": 761.31,
-      "min_ms": 761.31,
+      "median_ms": 762.25,
+      "mean_ms": 762.25,
+      "min_ms": 762.25,
       "runs": 1
     },
     "cpp_gpp12_O3": {
-      "median_ms": 15.27,
-      "mean_ms": 15.28,
-      "min_ms": 15.17,
+      "median_ms": 14.48,
+      "mean_ms": 14.46,
+      "min_ms": 14.34,
       "runs": 7
     },
     "go_1_19": {
-      "median_ms": 31.5,
-      "mean_ms": 31.48,
-      "min_ms": 31.26,
+      "median_ms": 31.69,
+      "mean_ms": 31.62,
+      "min_ms": 30.13,
       "runs": 7
     }
   },
   "stage3_selfhost_compile": {
     "izel_aot_O3": {
-      "median_ms": 1.81,
-      "mean_ms": 1.87,
-      "min_ms": 1.74,
+      "median_ms": 2.05,
+      "mean_ms": 2.06,
+      "min_ms": 1.96,
       "runs": 7
     },
     "c_O3": {
-      "median_ms": 46.95,
-      "mean_ms": 46.86,
-      "min_ms": 46.17,
+      "median_ms": 32.48,
+      "mean_ms": 32.49,
+      "min_ms": 30.28,
       "runs": 7
     },
     "rust_O3": {
-      "median_ms": 46.03,
-      "mean_ms": 45.41,
-      "min_ms": 43.0,
+      "median_ms": 49.33,
+      "mean_ms": 56.76,
+      "min_ms": 47.63,
       "runs": 5
     },
     "python_3_11": {
-      "median_ms": 24.12,
-      "mean_ms": 24.31,
-      "min_ms": 23.3,
+      "median_ms": 27.92,
+      "mean_ms": 28.84,
+      "min_ms": 27.07,
       "runs": 7
     },
     "cpp_gpp12_O3": {
-      "median_ms": 50.72,
-      "mean_ms": 51.09,
-      "min_ms": 50.08,
+      "median_ms": 47.93,
+      "mean_ms": 48.39,
+      "min_ms": 43.24,
       "runs": 7
     },
     "go_1_19": {
-      "median_ms": 3974.92,
-      "mean_ms": 4010.6,
-      "min_ms": 3745.36,
+      "median_ms": 3928.47,
+      "mean_ms": 4026.87,
+      "min_ms": 3552.3,
       "runs": 3
     }
   },
   "tribonacci_26": {
     "expected": "2555757",
     "izel_aot_O3": {
-      "median_ms": 0.59,
-      "mean_ms": 0.58,
-      "min_ms": 0.54,
+      "median_ms": 0.6,
+      "mean_ms": 0.63,
+      "min_ms": 0.57,
       "runs": 7
     },
     "c_O3": {
-      "median_ms": 3.03,
-      "mean_ms": 3.0,
-      "min_ms": 2.88,
+      "median_ms": 5.35,
+      "mean_ms": 5.35,
+      "min_ms": 5.29,
       "runs": 7
     },
     "rust_O3": {
-      "median_ms": 6.6,
-      "mean_ms": 6.61,
-      "min_ms": 6.55,
+      "median_ms": 6.69,
+      "mean_ms": 6.78,
+      "min_ms": 6.54,
       "runs": 7
     },
     "python_3_11": {
-      "median_ms": 183.88,
-      "mean_ms": 183.88,
-      "min_ms": 183.88,
+      "median_ms": 184.61,
+      "mean_ms": 184.61,
+      "min_ms": 184.61,
       "runs": 1
     },
     "cpp_gpp12_O3": {
-      "median_ms": 2.88,
-      "mean_ms": 3.17,
-      "min_ms": 2.84,
+      "median_ms": 2.69,
+      "mean_ms": 2.71,
+      "min_ms": 2.66,
       "runs": 7
     },
     "go_1_19": {
-      "median_ms": 6.82,
-      "mean_ms": 6.85,
-      "min_ms": 6.65,
+      "median_ms": 6.18,
+      "mean_ms": 6.16,
+      "min_ms": 6.01,
       "runs": 7
     }
   },
   "zone_tree_2m": {
     "expected": "1427723612",
     "izel_aot_O3": {
-      "median_ms": 13.38,
-      "mean_ms": 13.1,
-      "min_ms": 11.94,
+      "median_ms": 13.91,
+      "mean_ms": 16.01,
+      "min_ms": 13.49,
       "runs": 7
     },
     "c_O3": {
-      "median_ms": 46.31,
-      "mean_ms": 46.17,
-      "min_ms": 45.21,
+      "median_ms": 16.33,
+      "mean_ms": 16.44,
+      "min_ms": 16.1,
       "runs": 5
     },
     "rust_O3": {
-      "median_ms": 41.15,
-      "mean_ms": 41.3,
-      "min_ms": 40.89,
+      "median_ms": 18.76,
+      "mean_ms": 18.78,
+      "min_ms": 18.7,
       "runs": 5
     },
     "python_3_11": {
-      "median_ms": 869.01,
-      "mean_ms": 869.01,
-      "min_ms": 869.01,
+      "median_ms": 947.37,
+      "mean_ms": 947.37,
+      "min_ms": 947.37,
       "runs": 1
     },
     "cpp_gpp12_O3": {
-      "median_ms": 49.41,
-      "mean_ms": 49.35,
-      "min_ms": 48.66,
+      "median_ms": 13.61,
+      "mean_ms": 13.94,
+      "min_ms": 13.52,
       "runs": 5
     },
     "go_1_19": {
-      "median_ms": 100.0,
-      "mean_ms": 100.78,
-      "min_ms": 98.26,
+      "median_ms": 24.94,
+      "mean_ms": 23.04,
+      "min_ms": 16.15,
       "runs": 5
     }
   },
   "matmul_256_simd": {
     "expected": "377487360.000000",
     "izel_aot_O3": {
-      "median_ms": 4.22,
-      "mean_ms": 4.25,
-      "min_ms": 4.14,
+      "median_ms": 4.32,
+      "mean_ms": 4.35,
+      "min_ms": 4.21,
       "runs": 7
     },
     "c_O3": {
-      "median_ms": 8.69,
-      "mean_ms": 8.9,
-      "min_ms": 8.58,
+      "median_ms": 3.06,
+      "mean_ms": 3.04,
+      "min_ms": 2.95,
       "runs": 7
     },
     "rust_O3": {
-      "median_ms": 8.75,
-      "mean_ms": 8.77,
-      "min_ms": 8.56,
+      "median_ms": 9.2,
+      "mean_ms": 9.18,
+      "min_ms": 8.95,
       "runs": 7
     },
     "python_3_11": {
-      "median_ms": 526.33,
-      "mean_ms": 526.33,
-      "min_ms": 526.33,
+      "median_ms": 527.31,
+      "mean_ms": 527.31,
+      "min_ms": 527.31,
       "runs": 1
     },
     "cpp_gpp12_O3": {
-      "median_ms": 8.74,
-      "mean_ms": 8.75,
-      "min_ms": 8.64,
+      "median_ms": 3.47,
+      "mean_ms": 3.5,
+      "min_ms": 3.42,
       "runs": 7
     },
     "go_1_19": {
-      "median_ms": 11.07,
-      "mean_ms": 11.15,
-      "min_ms": 10.66,
+      "median_ms": 9.95,
+      "mean_ms": 9.97,
+      "min_ms": 9.89,
       "runs": 7
     }
   },
   "conv1d_2m_simd": {
     "expected": "170000000.000000",
     "izel_aot_O3": {
-      "median_ms": 3.1,
-      "mean_ms": 3.65,
-      "min_ms": 2.47,
+      "median_ms": 6.06,
+      "mean_ms": 5.33,
+      "min_ms": 3.08,
       "runs": 7
     },
     "c_O3": {
-      "median_ms": 23.46,
-      "mean_ms": 23.8,
-      "min_ms": 22.92,
+      "median_ms": 12.11,
+      "mean_ms": 12.73,
+      "min_ms": 11.77,
       "runs": 7
     },
     "rust_O3": {
-      "median_ms": 22.51,
-      "mean_ms": 22.54,
-      "min_ms": 20.91,
+      "median_ms": 12.69,
+      "mean_ms": 12.84,
+      "min_ms": 11.42,
       "runs": 7
     },
     "python_3_11": {
-      "median_ms": 465.97,
-      "mean_ms": 465.97,
-      "min_ms": 465.97,
+      "median_ms": 461.0,
+      "mean_ms": 461.0,
+      "min_ms": 461.0,
       "runs": 1
     },
     "cpp_gpp12_O3": {
-      "median_ms": 27.0,
-      "mean_ms": 28.08,
-      "min_ms": 20.45,
+      "median_ms": 8.06,
+      "mean_ms": 8.54,
+      "min_ms": 7.14,
       "runs": 7
     },
     "go_1_19": {
-      "median_ms": 26.85,
-      "mean_ms": 37.31,
-      "min_ms": 23.09,
+      "median_ms": 10.53,
+      "mean_ms": 21.25,
+      "min_ms": 9.56,
       "runs": 7
     }
   },
   "examples_jit": {
     "examples/hello.iz": {
-      "median_ms": 20.76,
-      "mean_ms": 20.87,
-      "min_ms": 19.41,
+      "median_ms": 19.88,
+      "mean_ms": 20.56,
+      "min_ms": 19.65,
       "runs": 7
     },
     "examples/advanced_witness_pipeline.iz": {
-      "median_ms": 21.0,
-      "mean_ms": 21.26,
-      "min_ms": 20.17,
+      "median_ms": 18.19,
+      "mean_ms": 18.2,
+      "min_ms": 17.71,
       "runs": 7
     },
     "examples/advanced_zone_arena.iz": {
-      "median_ms": 20.74,
-      "mean_ms": 20.85,
-      "min_ms": 20.14,
+      "median_ms": 19.09,
+      "mean_ms": 19.22,
+      "min_ms": 18.45,
       "runs": 7
     },
     "examples/advanced_shapes_ward.iz": {
-      "median_ms": 22.44,
-      "mean_ms": 22.35,
-      "min_ms": 21.5,
+      "median_ms": 19.05,
+      "mean_ms": 19.13,
+      "min_ms": 18.11,
       "runs": 7
     }
   },
   "sample_apps_100": {
     "total_apps": 100,
     "passed": 100,
-    "total_seconds": 2.746,
-    "avg_ms_per_app": 27.46,
-    "apps_per_sec": 36.42
+    "total_seconds": 2.523,
+    "avg_ms_per_app": 25.23,
+    "apps_per_sec": 39.64
   },
   "wasm_presets": {
     "hello": {
-      "median_ms": 0.033,
-      "mean_ms": 0.195,
+      "median_ms": 0.034,
+      "mean_ms": 0.117,
       "runs": 50
     },
     "collections": {
-      "median_ms": 0.062,
-      "mean_ms": 0.277,
+      "median_ms": 0.063,
+      "mean_ms": 0.155,
       "runs": 50
     },
     "witness": {
-      "median_ms": 0.1,
-      "mean_ms": 0.269,
+      "median_ms": 0.102,
+      "mean_ms": 0.235,
       "runs": 50
     },
     "fibonacci": {
-      "median_ms": 3.31,
-      "mean_ms": 3.02,
+      "median_ms": 3.336,
+      "mean_ms": 3.231,
       "runs": 50
     },
     "zone_arena": {
-      "median_ms": 0.136,
-      "mean_ms": 0.471,
+      "median_ms": 0.155,
+      "mean_ms": 0.577,
       "runs": 50
     },
     "shapes_ward": {
-      "median_ms": 0.152,
-      "mean_ms": 0.454,
+      "median_ms": 0.165,
+      "mean_ms": 0.516,
       "runs": 50
     }
   },
@@ -658,16 +658,16 @@
   },
   "binary_footprint_fib32": {
     "izel_aot_o3_bytes": 15968,
-    "izel_aot_o3_compile_ms": 45.3,
+    "izel_aot_o3_compile_ms": 35.63,
     "izel_aot_o3_strip_bytes": 14480,
-    "izel_aot_o3_strip_compile_ms": 41.15,
-    "izel_aot_o3_strip_peak_rss_kib": 11032,
-    "c_o3_strip_bytes": 14480,
-    "c_o3_strip_compile_ms": 64.5,
-    "c_o3_strip_peak_rss_kib": 11044,
+    "izel_aot_o3_strip_compile_ms": 32.13,
+    "izel_aot_o3_strip_peak_rss_kib": 10924,
+    "c_o3_strip_bytes": 14496,
+    "c_o3_strip_compile_ms": 39.17,
+    "c_o3_strip_peak_rss_kib": 10936,
     "rust_o_strip_bytes": 337384,
-    "rust_o_strip_compile_ms": 88.0,
-    "rust_o_strip_peak_rss_kib": 11044
+    "rust_o_strip_compile_ms": 56.76,
+    "rust_o_strip_peak_rss_kib": 10936
   },
   "blood_comparison_published_ref": {
     "blood_published_binary_size_kib": 115,
@@ -676,10 +676,10 @@
     "blood_published_clbg_geomean_vs_clang23_o3": "0.98x",
     "izel_binary_size_kib": 14.14,
     "izel_lighter_than_blood_ratio": 8.13,
-    "izel_peak_rss_mib": 10.77,
+    "izel_peak_rss_mib": 10.67,
     "izel_vs_blood_rss_ratio": 0.15,
-    "izel_aot_compile_ms": 41.15,
-    "izel_compile_vs_blood_leaf_check_ratio": 1.89,
+    "izel_aot_compile_ms": 32.13,
+    "izel_compile_vs_blood_leaf_check_ratio": 2.42,
     "compile_metric_note": "Izel measures full cold AOT compile+link to native binary; Blood published reference is incremental leaf type-check only."
   }
 }

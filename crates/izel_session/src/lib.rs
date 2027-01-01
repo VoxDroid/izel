@@ -52,9 +52,13 @@ pub struct SessionOptions {
     #[arg(long)]
     pub no_std: bool,
 
-    /// Enforce strict effect annotation checks.
+    /// Enforce strict effect annotation checks (enabled by default).
     #[arg(long)]
     pub check_effects: bool,
+
+    /// Disable strict effect annotation checks.
+    #[arg(long)]
+    pub no_check_effects: bool,
 
     /// Run the code after compilation using JIT.
     #[arg(long)]
@@ -96,9 +100,13 @@ pub struct SessionOptions {
     #[arg(long)]
     pub cache_dir: Option<PathBuf>,
 
-    /// Enable runtime contract checking (inject @requires/@ensures assertions).
+    /// Enable runtime contract checking (inject @requires/@ensures assertions; enabled by default).
     #[arg(long)]
     pub check_contracts: bool,
+
+    /// Disable runtime contract checking (@requires/@ensures assertions).
+    #[arg(long)]
+    pub no_check_contracts: bool,
 
     /// Retain witness checks in release-oriented builds.
     #[arg(long)]
@@ -149,6 +157,18 @@ pub enum Command {
 
 pub struct Session {
     pub options: SessionOptions,
+}
+
+impl SessionOptions {
+    /// Returns true when effect checking is active (default: true, disabled by `--no-check-effects`).
+    pub fn effects_checked(&self) -> bool {
+        !self.no_check_effects
+    }
+
+    /// Returns true when runtime contract checking is active (default: true, disabled by `--no-check-contracts`).
+    pub fn contracts_checked(&self) -> bool {
+        !self.no_check_contracts || self.keep_witnesses
+    }
 }
 
 impl Session {

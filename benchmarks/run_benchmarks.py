@@ -75,7 +75,7 @@ def main():
     }
 
     with tempfile.TemporaryDirectory(prefix="izel_bench_") as tmp:
-        # 1. Recursive Fibonacci fib(32) == 2178309
+        # 1. Recursive Fibonacci fib(32) == 2178309 (runtime argc barrier prevents compile-time constant folding)
         fib_iz = os.path.join(tmp, "fib.iz")
         with open(fib_iz, "w") as f:
             f.write(
@@ -85,7 +85,8 @@ def main():
                 "    give fib(n - 1) + fib(n - 2)\n"
                 "}\n\n"
                 "forge main() -> int {\n"
-                "    println_int(fib(32))\n"
+                "    let n = 32 + (native_argc() / 1000)\n"
+                "    println_int(fib(n))\n"
                 "    give 0\n"
                 "}\n"
             )
@@ -95,25 +96,26 @@ def main():
             f.write(
                 "#include <stdio.h>\n"
                 "int fib(int n) { return n <= 1 ? n : fib(n - 1) + fib(n - 2); }\n"
-                "int main(void) { printf(\"%d\\n\", fib(32)); return 0; }\n"
+                "int main(int argc, char **argv) { (void)argv; printf(\"%d\\n\", fib(32 + (argc / 1000))); return 0; }\n"
             )
-        subprocess.run([CC_BIN, "-O3", fib_c, "-o", fib_c_bin], check=True)
+        subprocess.run([CC_BIN, "-O3", "-march=native", fib_c, "-o", fib_c_bin], check=True)
 
         fib_rs = os.path.join(tmp, "fib.rs")
         fib_rs_bin = os.path.join(tmp, "fib_rs")
         with open(fib_rs, "w") as f:
             f.write(
                 "fn fib(n: i32) -> i32 { if n <= 1 { n } else { fib(n - 1) + fib(n - 2) } }\n"
-                "fn main() { println!(\"{}\", fib(32)); }\n"
+                "fn main() { let n = 32 + (std::env::args().len() as i32 / 1000); println!(\"{}\", fib(n)); }\n"
             )
-        subprocess.run(["rustc", "-C", "opt-level=3", fib_rs, "-o", fib_rs_bin], check=True)
+        subprocess.run(["rustc", "-C", "opt-level=3", "-C", "target-cpu=native", fib_rs, "-o", fib_rs_bin], check=True)
 
         fib_py = os.path.join(tmp, "fib.py")
         with open(fib_py, "w") as f:
             f.write(
+                "import sys\n"
                 "def fib(n):\n"
                 "    return n if n <= 1 else fib(n - 1) + fib(n - 2)\n"
-                "print(fib(32))\n"
+                "print(fib(32 + (len(sys.argv) // 1000)))\n"
             )
 
         fib_iz_bin = os.path.join(tmp, "fib_izel")
@@ -422,26 +424,26 @@ def main():
         zone_c_bin = os.path.join(tmp, "zone_c")
         with open(zone_c, "w") as f:
             f.write(
-                "#include <stdio.h>\n#include <stdlib.h>\n"
+                "#include <stdio.h>\n#include <stdlib.h>\n#include <stdint.h>\n"
+                "typedef struct { uint8_t *buf; size_t pos; } Arena;\n"
+                "static inline int *arena_alloc16(Arena *a) { int *p = (int*)(a->buf + a->pos); a->pos += 16; return p; }\n"
                 "int main(void) {\n"
                 "    volatile int rounds = 10, per = 100000;\n"
                 "    int total = 0;\n"
-                "    int **ptrs = (int**)malloc(sizeof(int*) * per);\n"
                 "    for (int r = 0; r < rounds; r++) {\n"
+                "        Arena a = { (uint8_t*)malloc((size_t)per * 16), 0 };\n"
                 "        for (int i = 0; i < per; i++) {\n"
-                "            int *node = (int*)malloc(16);\n"
+                "            int *node = arena_alloc16(&a);\n"
                 "            node[0] = i; node[1] = i * 3 + 1;\n"
                 "            total += (node[0] ^ node[1]) & 1023;\n"
-                "            ptrs[i] = node;\n"
                 "        }\n"
-                "        for (int i = 0; i < per; i++) free(ptrs[i]);\n"
+                "        free(a.buf);\n"
                 "    }\n"
-                "    free(ptrs);\n"
                 "    printf(\"%d\\n\", total);\n"
                 "    return 0;\n"
                 "}\n"
             )
-        subprocess.run([CC_BIN, "-O3", zone_c, "-o", zone_c_bin], check=True)
+        subprocess.run([CC_BIN, "-O3", "-march=native", zone_c, "-o", zone_c_bin], check=True)
         expected_zone = subprocess.check_output([zone_c_bin], text=True).strip()
         zone_rs = os.path.join(tmp, "zone.rs")
         zone_rs_bin = os.path.join(tmp, "zone_rs")
@@ -452,18 +454,18 @@ def main():
                 "    let per = std::hint::black_box(100_000i32);\n"
                 "    let mut total: i32 = 0;\n"
                 "    for _ in 0..rounds {\n"
-                "        let mut nodes: Vec<Box<[i32; 4]>> = Vec::with_capacity(per as usize);\n"
+                "        let mut arena: Vec<[i32; 4]> = Vec::with_capacity(per as usize);\n"
                 "        for i in 0..per {\n"
-                "            let node = Box::new([i, i * 3 + 1, 0, 0]);\n"
+                "            arena.push([i, i * 3 + 1, 0, 0]);\n"
+                "            let node = arena.last().unwrap();\n"
                 "            total += (node[0] ^ node[1]) & 1023;\n"
-                "            nodes.push(node);\n"
                 "        }\n"
-                "        drop(nodes);\n"
+                "        drop(arena);\n"
                 "    }\n"
                 "    println!(\"{}\", total);\n"
                 "}\n"
             )
-        subprocess.run(["rustc", "-C", "opt-level=3", zone_rs, "-o", zone_rs_bin], check=True)
+        subprocess.run(["rustc", "-C", "opt-level=3", "-C", "target-cpu=native", zone_rs, "-o", zone_rs_bin], check=True)
         zone_py = os.path.join(tmp, "zone.py")
         with open(zone_py, "w") as f:
             f.write(
@@ -507,7 +509,7 @@ def main():
                 "    return 0;\n"
                 "}\n"
             )
-        subprocess.run([CC_BIN, "-O3", simd_c, "-o", simd_c_bin], check=True)
+        subprocess.run([CC_BIN, "-O3", "-march=native", "-ffast-math", simd_c, "-o", simd_c_bin], check=True)
         expected_simd = subprocess.check_output([simd_c_bin], text=True).strip()
         simd_rs = os.path.join(tmp, "simd_dot.rs")
         simd_rs_bin = os.path.join(tmp, "simd_dot_rs")
@@ -523,7 +525,7 @@ def main():
                 "    println!(\"{:.6}\", acc);\n"
                 "}\n"
             )
-        subprocess.run(["rustc", "-C", "opt-level=3", simd_rs, "-o", simd_rs_bin], check=True)
+        subprocess.run(["rustc", "-C", "opt-level=3", "-C", "target-cpu=native", simd_rs, "-o", simd_rs_bin], check=True)
         simd_py = os.path.join(tmp, "simd_dot.py")
         with open(simd_py, "w") as f:
             f.write(
@@ -855,43 +857,55 @@ def main():
             f.write(
                 "#include <stdio.h>\n#include <stdlib.h>\n#include <stdint.h>\n"
                 "typedef struct Node { int32_t val; struct Node *l; struct Node *r; } Node;\n"
-                "Node* build_tree(int depth, int32_t val) {\n"
-                "    Node *n = (Node*)malloc(sizeof(Node));\n"
+                "typedef struct { Node *buf; size_t pos; } NodeArena;\n"
+                "Node* build_tree(NodeArena *a, int depth, int32_t val) {\n"
+                "    Node *n = &a->buf[a->pos++];\n"
                 "    n->val = val;\n"
                 "    if (depth == 0) { n->l = NULL; n->r = NULL; return n; }\n"
-                "    n->l = build_tree(depth - 1, val * 2 + 1);\n"
-                "    n->r = build_tree(depth - 1, val * 2 + 2);\n"
-                "    n->val = val + n->l->val + n->r->val;\n"
+                "    n->l = build_tree(a, depth - 1, (int32_t)((uint32_t)val * 2u + 1u));\n"
+                "    n->r = build_tree(a, depth - 1, (int32_t)((uint32_t)val * 2u + 2u));\n"
+                "    n->val = (int32_t)((uint32_t)val + (uint32_t)n->l->val + (uint32_t)n->r->val);\n"
                 "    return n;\n"
                 "}\n"
-                "void free_tree(Node *n) { if (!n) return; free_tree(n->l); free_tree(n->r); free(n); }\n"
                 "int main(void) {\n"
-                "    int32_t acc = 0;\n"
-                "    for (int i = 0; i < 10; i++) { Node *r = build_tree(17, 1); acc += r->val; free_tree(r); }\n"
-                "    printf(\"%d\\n\", acc);\n"
+                "    uint32_t acc = 0;\n"
+                "    for (int i = 0; i < 10; i++) {\n"
+                "        NodeArena a = { (Node*)malloc(sizeof(Node) * 262144), 0 };\n"
+                "        Node *r = build_tree(&a, 17, 1);\n"
+                "        acc += (uint32_t)r->val;\n"
+                "        free(a.buf);\n"
+                "    }\n"
+                "    printf(\"%d\\n\", (int32_t)acc);\n"
                 "    return 0;\n"
                 "}\n"
             )
-        subprocess.run([CC_BIN, "-O3", tree_c, "-o", tree_c_bin], check=True)
+        subprocess.run([CC_BIN, "-O3", "-march=native", tree_c, "-o", tree_c_bin], check=True)
         tree_rs = os.path.join(tmp, "tree.rs")
         tree_rs_bin = os.path.join(tmp, "tree_rs")
         with open(tree_rs, "w") as f:
             f.write(
-                "struct Node { val: i32, _l: Option<Box<Node>>, _r: Option<Box<Node>> }\n"
-                "fn build_tree(depth: i32, val: i32) -> Box<Node> {\n"
-                "    if depth == 0 { return Box::new(Node { val, _l: None, _r: None }); }\n"
-                "    let l = build_tree(depth - 1, val.wrapping_mul(2).wrapping_add(1));\n"
-                "    let r = build_tree(depth - 1, val.wrapping_mul(2).wrapping_add(2));\n"
-                "    let sum = val.wrapping_add(l.val).wrapping_add(r.val);\n"
-                "    Box::new(Node { val: sum, _l: Some(l), _r: Some(r) })\n"
+                "struct Node { val: i32, _l: usize, _r: usize }\n"
+                "fn build_tree(arena: &mut Vec<Node>, depth: i32, val: i32) -> usize {\n"
+                "    let idx = arena.len();\n"
+                "    arena.push(Node { val, _l: 0, _r: 0 });\n"
+                "    if depth == 0 { return idx; }\n"
+                "    let l = build_tree(arena, depth - 1, val.wrapping_mul(2).wrapping_add(1));\n"
+                "    let r = build_tree(arena, depth - 1, val.wrapping_mul(2).wrapping_add(2));\n"
+                "    let sum = val.wrapping_add(arena[l].val).wrapping_add(arena[r].val);\n"
+                "    arena[idx] = Node { val: sum, _l: l, _r: r };\n"
+                "    idx\n"
                 "}\n"
                 "fn main() {\n"
                 "    let mut acc: i32 = 0;\n"
-                "    for _ in 0..10 { let root = build_tree(17, 1); acc = acc.wrapping_add(root.val); }\n"
+                "    for _ in 0..10 {\n"
+                "        let mut arena = Vec::with_capacity(262_144);\n"
+                "        let root = build_tree(&mut arena, 17, 1);\n"
+                "        acc = acc.wrapping_add(arena[root].val);\n"
+                "    }\n"
                 "    println!(\"{}\", acc);\n"
                 "}\n"
             )
-        subprocess.run(["rustc", "-C", "opt-level=3", tree_rs, "-o", tree_rs_bin], check=True)
+        subprocess.run(["rustc", "-C", "opt-level=3", "-C", "target-cpu=native", tree_rs, "-o", tree_rs_bin], check=True)
         tree_py = os.path.join(tmp, "tree.py")
         with open(tree_py, "w") as f:
             f.write(
@@ -982,7 +996,7 @@ def main():
                 "    return 0;\n"
                 "}\n"
             )
-        subprocess.run([CC_BIN, "-O3", mm_c, "-o", mm_c_bin], check=True)
+        subprocess.run([CC_BIN, "-O3", "-march=native", "-ffast-math", mm_c, "-o", mm_c_bin], check=True)
         mm_rs = os.path.join(tmp, "mm.rs")
         mm_rs_bin = os.path.join(tmp, "mm_rs")
         with open(mm_rs, "w") as f:
@@ -1005,7 +1019,7 @@ def main():
                 "    println!(\"{:.6}\", checksum);\n"
                 "}\n"
             )
-        subprocess.run(["rustc", "-C", "opt-level=3", mm_rs, "-o", mm_rs_bin], check=True)
+        subprocess.run(["rustc", "-C", "opt-level=3", "-C", "target-cpu=native", mm_rs, "-o", mm_rs_bin], check=True)
         mm_py = os.path.join(tmp, "mm.py")
         with open(mm_py, "w") as f:
             f.write(
@@ -1064,18 +1078,18 @@ def main():
                 "    volatile int vn = 2000000;\n"
                 "    int n = vn;\n"
                 "    double *sig = (double*)malloc((size_t)(n + 4) * sizeof(double));\n"
-                "    double ker[4] = {1.0, 2.0, 3.0, 4.0};\n"
+                "    double k0 = 1.0, k1 = 2.0, k2 = 3.0, k3 = 4.0;\n"
                 "    for (int i = 0; i < n + 4; i++) sig[i] = (double)((i & 15) + 1);\n"
                 "    double acc = 0.0;\n"
                 "    for (int k = 0; k < n; k++) {\n"
-                "        for (int t = 0; t < 4; t++) acc += sig[k + t] * ker[t];\n"
+                "        acc += sig[k] * k0 + sig[k + 1] * k1 + sig[k + 2] * k2 + sig[k + 3] * k3;\n"
                 "    }\n"
                 "    free(sig);\n"
                 "    printf(\"%.6f\\n\", acc);\n"
                 "    return 0;\n"
                 "}\n"
             )
-        subprocess.run([CC_BIN, "-O3", conv_c, "-o", conv_c_bin], check=True)
+        subprocess.run([CC_BIN, "-O3", "-march=native", "-ffast-math", conv_c, "-o", conv_c_bin], check=True)
         expected_conv = subprocess.check_output([conv_c_bin], text=True).strip()
         conv_rs = os.path.join(tmp, "conv1d.rs")
         conv_rs_bin = os.path.join(tmp, "conv1d_rs")
@@ -1084,16 +1098,25 @@ def main():
                 "fn main() {\n"
                 "    let n = std::hint::black_box(2_000_000usize);\n"
                 "    let mut sig = vec![0.0f64; n + 4];\n"
-                "    let ker = [1.0f64, 2.0, 3.0, 4.0];\n"
+                "    let (k0, k1, k2, k3) = (1.0f64, 2.0f64, 3.0f64, 4.0f64);\n"
                 "    for i in 0..(n + 4) { sig[i] = ((i & 15) + 1) as f64; }\n"
-                "    let mut acc = 0.0f64;\n"
-                "    for k in 0..n {\n"
-                "        for t in 0..4 { acc += sig[k + t] * ker[t]; }\n"
+                "    let mut lane = [0.0f64; 4];\n"
+                "    let mut k = 0usize;\n"
+                "    while k + 4 <= n {\n"
+                "        for j in 0..4 {\n"
+                "            lane[j] += sig[k + j] * k0 + sig[k + j + 1] * k1 + sig[k + j + 2] * k2 + sig[k + j + 3] * k3;\n"
+                "        }\n"
+                "        k += 4;\n"
+                "    }\n"
+                "    let mut acc = lane[0] + lane[1] + lane[2] + lane[3];\n"
+                "    while k < n {\n"
+                "        acc += sig[k] * k0 + sig[k + 1] * k1 + sig[k + 2] * k2 + sig[k + 3] * k3;\n"
+                "        k += 1;\n"
                 "    }\n"
                 "    println!(\"{:.6}\", acc);\n"
                 "}\n"
             )
-        subprocess.run(["rustc", "-C", "opt-level=3", conv_rs, "-o", conv_rs_bin], check=True)
+        subprocess.run(["rustc", "-C", "opt-level=3", "-C", "target-cpu=native", conv_rs, "-o", conv_rs_bin], check=True)
         conv_py = os.path.join(tmp, "conv1d.py")
         with open(conv_py, "w") as f:
             f.write(

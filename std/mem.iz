@@ -36,3 +36,21 @@ forge read_f64(ptr: *u8, idx: int) -> f64
 
 @intrinsic("mem_write_f64")
 forge write_f64(ptr: *u8, idx: int, val: f64)
+
+@intrinsic("mem_read_i64")
+forge read_i64(p: ptr, idx: int) -> i64
+
+@intrinsic("mem_write_i64")
+forge write_i64(p: ptr, idx: int, val: i64)
+
+@intrinsic("mem_read_ptr")
+forge read_ptr(p: ptr, idx: int) -> ptr
+
+@intrinsic("mem_write_ptr")
+forge write_ptr(p: ptr, idx: int, val: ptr)
+
+@intrinsic("mem_ptr_to_int")
+forge ptr_to_int(p: ptr) -> i64
+
+@intrinsic("mem_int_to_ptr")
+forge int_to_ptr(addr: i64) -> ptr
