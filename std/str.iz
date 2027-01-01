@@ -236,3 +236,99 @@ forge is_valid_utf8(s: str) -> bool {
     }
     give true
 }
+
+// Runtime-backed string-returning everyday operations (heap-allocated; release with `str_free`).
+@intrinsic("str_slice")
+forge slice(s: str, start: int, end: int) -> str
+
+@intrinsic("str_concat")
+forge concat(a: str, b: str) -> str
+
+@intrinsic("str_trim")
+forge trim(s: str) -> str
+
+@intrinsic("str_replace")
+forge replace(s: str, from: str, to: str) -> str
+
+@intrinsic("str_to_lower")
+forge to_lower(s: str) -> str
+
+@intrinsic("str_to_upper")
+forge to_upper(s: str) -> str
+
+@intrinsic("str_free")
+forge str_free(s: str)
+
+// Returns the byte index of the last occurrence of `needle` in `s`, or -1 if absent.
+forge last_index_of(s: str, needle: str) -> int {
+    let ls = len(s)
+    let ln = len(needle)
+    given ln == 0 {
+        give ls
+    }
+    given ln > ls {
+        give -1
+    }
+    let ~i = ls - ln
+    while i >= 0 {
+        let ~j = 0
+        let ~matched = true
+        while j < ln {
+            given byte_at(s, i + j) != byte_at(needle, j) {
+                matched = false
+                break
+            }
+            j += 1
+        }
+        given matched {
+            give i
+        }
+        i -= 1
+    }
+    give -1
+}
+
+// Counts non-overlapping occurrences of `needle` in `s` (returns 0 if `needle` is empty).
+forge count_substr(s: str, needle: str) -> int {
+    let ls = len(s)
+    let ln = len(needle)
+    given ln == 0 || ln > ls {
+        give 0
+    }
+    let ~count = 0
+    let ~i = 0
+    while i <= ls - ln {
+        let ~j = 0
+        let ~matched = true
+        while j < ln {
+            given byte_at(s, i + j) != byte_at(needle, j) {
+                matched = false
+                break
+            }
+            j += 1
+        }
+        given matched {
+            count += 1
+            i += ln
+        } else {
+            i += 1
+        }
+    }
+    give count
+}
+
+// Returns byte offset after `prefix` if `s` starts with `prefix`, otherwise 0.
+forge strip_prefix_offset(s: str, prefix: str) -> int {
+    given starts_with(s, prefix) {
+        give len(prefix)
+    }
+    give 0
+}
+
+// Returns byte length without `suffix` if `s` ends with `suffix`, otherwise `len(s)`.
+forge strip_suffix_len(s: str, suffix: str) -> int {
+    given ends_with(s, suffix) {
+        give len(s) - len(suffix)
+    }
+    give len(s)
+}

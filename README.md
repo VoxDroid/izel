@@ -218,7 +218,7 @@ forge main() -> int {
 
 ---
 
-## Stage-3 Fixed-Point Self-Hosting (`v0.113.0`)
+## Stage-3 Fixed-Point Self-Hosting (`v0.114.0`)
 
 Izel's pure-Izel compiler ([`compiler/izelc.iz`](compiler/izelc.iz), 3,295 lines) compiles itself to native LLVM IR and links standalone executables via `native_link_ll`, achieving **bit-for-bit fixed-point convergence** across Stages 3, 4, and 5 (`stage3.ll == stage4.ll == stage5.ll`):
 
@@ -242,7 +242,7 @@ bash tools/bootstrap/stage3_suite.sh
 
 ---
 
-## Live Benchmarks (`v0.113.0` + Blood Challenger)
+## Live Benchmarks (`v0.114.0` + Blood Challenger)
 
 Measured back-to-back on `Intel(R) Xeon(R) 6985P-C` (2 vCPUs, Linux x86_64, AVX-512F + FMA) via `python3 benchmarks/run_benchmarks.py`.
 Raw telemetry: [`benchmarks/results.json`](benchmarks/results.json) &middot; Full report: [`benchmarks/RESULTS.md`](benchmarks/RESULTS.md) &middot; Dynamic chart: [`docs/assets/benchmark_chart.png`](docs/assets/benchmark_chart.png).

@@ -2,7 +2,7 @@
 # Izel Programming Language one-line installer (Linux x86_64/aarch64, macOS aarch64)
 # Usage:
 #   curl -fsSL https://raw.githubusercontent.com/VoxDroid/izel/main/install.sh | bash
-#   curl -fsSL https://raw.githubusercontent.com/VoxDroid/izel/main/install.sh | bash -s -- --version v0.113.0
+#   curl -fsSL https://raw.githubusercontent.com/VoxDroid/izel/main/install.sh | bash -s -- --version v0.114.0
 
 set -euo pipefail
 
@@ -14,16 +14,18 @@ fi
 INSTALL_DIR="${IZEL_INSTALL_DIR:-$HOME/.izel}"
 VERSION=""
 DRY_RUN=false
+UNINSTALL=false
 
 usage() {
     cat <<'EOF'
 Izel Installer
-Usage: install.sh [--version <vX.Y.Z>] [--dir <path>] [--dry-run] [--help]
+Usage: install.sh [--version <vX.Y.Z>] [--dir <path>] [--dry-run] [--uninstall] [--help]
 
 Options:
   --version <tag>  Install a specific release tag (default: latest GitHub release)
   --dir <path>     Install root directory (default: ~/.izel; binaries go to <dir>/bin)
   --dry-run        Print resolved platform, URL, and target paths without downloading
+  --uninstall      Remove the installed Izel directory (<dir>) safely
   -h, --help       Show this help message
 EOF
 }
@@ -52,6 +54,10 @@ while [[ $# -gt 0 ]]; do
             DRY_RUN=true
             shift
             ;;
+        --uninstall)
+            UNINSTALL=true
+            shift
+            ;;
         -h|--help)
             usage
             exit 0
@@ -63,6 +69,24 @@ while [[ $# -gt 0 ]]; do
             ;;
     esac
 done
+
+if [[ "$UNINSTALL" == "true" ]]; then
+    if [[ -z "$INSTALL_DIR" || "$INSTALL_DIR" == "/" || "$INSTALL_DIR" == "$HOME" ]]; then
+        echo "[error] refusing to uninstall unsafe directory '$INSTALL_DIR'" >&2
+        exit 2
+    fi
+    if [[ "$DRY_RUN" == "true" ]]; then
+        echo "[dry-run] Would remove $INSTALL_DIR"
+        exit 0
+    fi
+    if [[ -d "$INSTALL_DIR" ]]; then
+        rm -rf "$INSTALL_DIR"
+        echo "Removed Izel installation at $INSTALL_DIR"
+    else
+        echo "Izel installation directory not found at $INSTALL_DIR"
+    fi
+    exit 0
+fi
 
 detect_target() {
     local os arch
@@ -105,7 +129,7 @@ if [[ -z "${INSTALL_DIR//[[:space:]]/}" ]]; then
 fi
 if [[ -n "$VERSION" && "$VERSION" != "latest" ]]; then
     if [[ ! "$VERSION" =~ ^[vV]?[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z-]+(\.[0-9A-Za-z-]+)*)?$ ]]; then
-        echo "[error] Invalid --version value: '${VERSION}'. Expected e.g. v0.113.0 or latest." >&2
+        echo "[error] Invalid --version value: '${VERSION}'. Expected e.g. v0.114.0 or latest." >&2
         exit 2
     fi
     VERSION="v${VERSION#[vV]}"

@@ -123,3 +123,24 @@ forge fs_free_str(s: str) -> void {
 forge fs_is_ok(code: int) -> bool {
     give code == 0;
 }
+
+// Counts the number of lines in `path` (-1 if the file does not exist; 0 if empty).
+forge fs_line_count(path: str) -> int {
+    given !file_exists_bool(path) {
+        give -1;
+    }
+    let content = try_read_file(path);
+    let n = str_len(content);
+    given n == 0 {
+        give 0;
+    }
+    let ~lines = 1;
+    let ~i = 0;
+    while i < n {
+        given str_byte_at(content, i) == 10 && i + 1 < n {
+            lines += 1;
+        }
+        i += 1;
+    }
+    give lines;
+}

@@ -478,6 +478,13 @@ forge strmap_len(m: ptr) -> int {
     give read_i32(m, 0)
 }
 
+forge strmap_cap(m: ptr) -> int {
+    given m == nil {
+        give 0
+    }
+    give read_i32(m, 1)
+}
+
 forge strmap_put(m: ptr, key: str, val: int) -> bool {
     given m == nil {
         give false

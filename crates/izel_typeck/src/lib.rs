@@ -3503,8 +3503,11 @@ impl TypeChecker {
                 }
             }
             ast::Expr::Each { var, iter, body } => {
-                let _it = self.infer_expr(iter);
-                let item_ty = self.new_var();
+                let it = self.infer_expr(iter);
+                let item_ty = match self.prune(&it) {
+                    Type::Slice(elem) => *elem,
+                    _ => self.new_var(),
+                };
                 self.push_scope();
                 self.define(var.clone(), item_ty);
                 self.check_block(body);
@@ -3757,6 +3760,37 @@ impl TypeChecker {
                             self.bind_pattern(sub, &Type::Error);
                         }
                     }
+                }
+            }
+            ast::Pattern::Or(alts) => {
+                for alt in alts {
+                    self.bind_pattern(alt, &ty);
+                }
+            }
+            ast::Pattern::Slice(elems) => {
+                let elem_ty = match &ty {
+                    Type::Slice(inner) => (**inner).clone(),
+                    _ => Type::Error,
+                };
+                for elem in elems {
+                    if let ast::Pattern::Rest(name) = elem {
+                        self.define(name.clone(), ty.clone());
+                    } else {
+                        self.bind_pattern(elem, &elem_ty);
+                    }
+                }
+            }
+            ast::Pattern::Struct { fields, .. } => {
+                for (fname, fpat) in fields {
+                    let fty = match &ty {
+                        Type::Static(st_fields) => st_fields
+                            .iter()
+                            .find(|(n, _)| n == fname)
+                            .map(|(_, t)| t.clone())
+                            .unwrap_or(Type::Error),
+                        _ => Type::Error,
+                    };
+                    self.bind_pattern(fpat, &fty);
                 }
             }
             _ => {}
@@ -13473,5 +13507,118 @@ forge main(big: i64) -> i32 {
             Lifetime::Param("a".into()),
         );
         assert!(!tc.unify(&mut_anon, &mut_param));
+    }
+    #[test]
+    fn test_v01140_each_slice_elem_and_pattern_bindings() {
+        let src_each =
+            "forge main() -> int { let ~sum = 0; each x in [1, 2, 3] { sum = sum + x }; give sum }";
+        let tokens = {
+            let mut l = izel_lexer::Lexer::new(src_each, izel_span::SourceId(0));
+            let mut toks = Vec::new();
+            loop {
+                let t = l.next_token();
+                let eof = t.kind == izel_lexer::TokenKind::Eof;
+                toks.push(t);
+                if eof {
+                    break;
+                }
+            }
+            toks
+        };
+        let mut parser = izel_parser::Parser::new(tokens, src_each.to_string());
+        let cst = parser.parse_source_file();
+        let ast = izel_ast_lower::Lowerer::new(src_each).lower_module(&cst);
+        let mut tc = TypeChecker::new();
+        tc.check_ast(&ast);
+        assert!(
+            tc.diagnostics.is_empty(),
+            "unexpected diagnostics: {:?}",
+            tc.diagnostics
+        );
+
+        let mut tc2 = TypeChecker::new();
+        tc2.push_scope();
+        let span = izel_span::Span::dummy();
+        let slice_ty = Type::Slice(Box::new(Type::Prim(PrimType::I64)));
+        tc2.bind_pattern(
+            &ast::Pattern::Slice(vec![
+                ast::Pattern::Ident("head".into(), false, span),
+                ast::Pattern::Rest("tail".into()),
+            ]),
+            &slice_ty,
+        );
+        let scope = tc2.env.last().unwrap();
+        assert_eq!(
+            scope.get("head").map(|s| &s.ty),
+            Some(&Type::Prim(PrimType::I64))
+        );
+        assert_eq!(scope.get("tail").map(|s| &s.ty), Some(&slice_ty));
+        tc2.bind_pattern(
+            &ast::Pattern::Slice(vec![ast::Pattern::Ident("bad".into(), false, span)]),
+            &Type::Prim(PrimType::I32),
+        );
+        assert_eq!(
+            tc2.env.last().unwrap().get("bad").map(|s| &s.ty),
+            Some(&Type::Error)
+        );
+
+        tc2.bind_pattern(
+            &ast::Pattern::Or(vec![
+                ast::Pattern::Ident("a".into(), false, span),
+                ast::Pattern::Ident("b".into(), false, span),
+            ]),
+            &Type::Prim(PrimType::Bool),
+        );
+        assert_eq!(
+            tc2.env.last().unwrap().get("a").map(|s| &s.ty),
+            Some(&Type::Prim(PrimType::Bool))
+        );
+        assert_eq!(
+            tc2.env.last().unwrap().get("b").map(|s| &s.ty),
+            Some(&Type::Prim(PrimType::Bool))
+        );
+
+        let st_ty = Type::Static(vec![
+            ("x".into(), Type::Prim(PrimType::I32)),
+            ("y".into(), Type::Prim(PrimType::F64)),
+        ]);
+        tc2.bind_pattern(
+            &ast::Pattern::Struct {
+                path: ast::Type::Prim("Point".into()),
+                fields: vec![
+                    ("x".into(), ast::Pattern::Ident("x".into(), false, span)),
+                    ("y".into(), ast::Pattern::Ident("yy".into(), false, span)),
+                    (
+                        "missing".into(),
+                        ast::Pattern::Ident("missing".into(), false, span),
+                    ),
+                ],
+            },
+            &st_ty,
+        );
+        assert_eq!(
+            tc2.env.last().unwrap().get("x").map(|s| &s.ty),
+            Some(&Type::Prim(PrimType::I32))
+        );
+        assert_eq!(
+            tc2.env.last().unwrap().get("yy").map(|s| &s.ty),
+            Some(&Type::Prim(PrimType::F64))
+        );
+        assert_eq!(
+            tc2.env.last().unwrap().get("missing").map(|s| &s.ty),
+            Some(&Type::Error)
+        );
+
+        tc2.bind_pattern(
+            &ast::Pattern::Struct {
+                path: ast::Type::Prim("Other".into()),
+                fields: vec![("z".into(), ast::Pattern::Ident("z".into(), false, span))],
+            },
+            &Type::Prim(PrimType::I32),
+        );
+        assert_eq!(
+            tc2.env.last().unwrap().get("z").map(|s| &s.ty),
+            Some(&Type::Error)
+        );
     }
 }

@@ -1,12 +1,13 @@
 # Izel Programming Language one-line installer for Windows (x86_64)
 # Usage:
 #   irm https://raw.githubusercontent.com/VoxDroid/izel/main/install.ps1 | iex
-#   .\install.ps1 -Version v0.113.0
+#   .\install.ps1 -Version v0.114.0
 
 param(
     [string]$Version = "",
     [string]$InstallDir = "$env:USERPROFILE\.izel",
-    [switch]$DryRun
+    [switch]$DryRun,
+    [switch]$Uninstall
 )
 
 $ErrorActionPreference = "Stop"
@@ -14,7 +15,7 @@ if ([string]::IsNullOrWhiteSpace($InstallDir)) {
     throw "InstallDir cannot be empty or whitespace."
 }
 if ($Version -and $Version -notmatch '^(latest|[vV]?[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z-]+(\.[0-9A-Za-z-]+)*)?)$') {
-    throw "Invalid -Version value: '$Version'. Expected e.g. v0.113.0 or latest."
+    throw "Invalid -Version value: '$Version'. Expected e.g. v0.114.0 or latest."
 }
 if ($Version -and $Version -ne "latest") {
     $Version = "v" + ($Version -replace '^[vV]', '')
@@ -26,6 +27,25 @@ if ($Repo -notmatch '^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$' -or $RepoParts[0] -in @(
 }
 $Target = "windows-x86_64"
 $ArchiveName = "izel-$Target.zip"
+
+if ($Uninstall) {
+    $resolved = [System.IO.Path]::GetFullPath($InstallDir)
+    $userProfile = [System.IO.Path]::GetFullPath($env:USERPROFILE)
+    if ($resolved -eq $userProfile -or $resolved.Length -le 3) {
+        throw "Refusing to uninstall unsafe directory '$resolved'."
+    }
+    if ($DryRun) {
+        Write-Host "[dry-run] Would remove $resolved"
+        exit 0
+    }
+    if (Test-Path $resolved) {
+        Remove-Item -Recurse -Force $resolved
+        Write-Host "Removed Izel installation at $resolved"
+    } else {
+        Write-Host "Izel installation directory not found at $resolved"
+    }
+    exit 0
+}
 
 function Invoke-WithRetry {
     param(

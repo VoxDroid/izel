@@ -21,6 +21,59 @@ const MAX_IO_BYTES: usize = 4 * 1024 * 1024;
 const MAX_TIMEOUT_MS: u64 = 60_000;
 const MAX_THREAD_ITERS: i32 = 1_000_000;
 
+pub extern "C" fn izel_str_slice(s: *const c_char, start: i32, end: i32) -> *mut c_char {
+    let Some(st) = c_ptr_to_string(s) else {
+        return alloc_runtime_string("");
+    };
+    let bytes = st.as_bytes();
+    let len = bytes.len();
+    let lo = (start.max(0) as usize).min(len);
+    let hi = (end.max(0) as usize).min(len);
+    if lo >= hi {
+        return alloc_runtime_string("");
+    }
+    let slice = String::from_utf8_lossy(&bytes[lo..hi]);
+    alloc_runtime_string(&slice)
+}
+
+pub extern "C" fn izel_str_concat(a: *const c_char, b: *const c_char) -> *mut c_char {
+    let sa = c_ptr_to_string(a).unwrap_or_default();
+    let sb = c_ptr_to_string(b).unwrap_or_default();
+    let mut out = String::with_capacity(sa.len() + sb.len());
+    out.push_str(&sa);
+    out.push_str(&sb);
+    alloc_runtime_string(&out)
+}
+
+pub extern "C" fn izel_str_trim(s: *const c_char) -> *mut c_char {
+    let st = c_ptr_to_string(s).unwrap_or_default();
+    alloc_runtime_string(st.trim())
+}
+
+pub extern "C" fn izel_str_replace(
+    s: *const c_char,
+    from: *const c_char,
+    to: *const c_char,
+) -> *mut c_char {
+    let st = c_ptr_to_string(s).unwrap_or_default();
+    let f = c_ptr_to_string(from).unwrap_or_default();
+    let t = c_ptr_to_string(to).unwrap_or_default();
+    if f.is_empty() {
+        return alloc_runtime_string(&st);
+    }
+    alloc_runtime_string(&st.replace(&f, &t))
+}
+
+pub extern "C" fn izel_str_to_lower(s: *const c_char) -> *mut c_char {
+    let st = c_ptr_to_string(s).unwrap_or_default();
+    alloc_runtime_string(&st.to_lowercase())
+}
+
+pub extern "C" fn izel_str_to_upper(s: *const c_char) -> *mut c_char {
+    let st = c_ptr_to_string(s).unwrap_or_default();
+    alloc_runtime_string(&st.to_uppercase())
+}
+
 #[cfg(test)]
 thread_local! {
     static FORCE_SYS_RT_FAIL: std::cell::Cell<u8> = const { std::cell::Cell::new(0) };
@@ -291,11 +344,12 @@ pub extern "C" fn izel_fs_remove_dir_all(path: *const c_char) -> i32 {
         set_io_last_status(-1);
         return -1;
     };
-    if !is_safe_remove_dir_target(&p) {
+    let trimmed = p.trim();
+    if !is_safe_remove_dir_target(trimmed) {
         set_io_last_status(-1);
         return -1;
     }
-    match std::fs::remove_dir_all(&p) {
+    match std::fs::remove_dir_all(trimmed) {
         Ok(()) => {
             set_io_last_status(0);
             0
@@ -3331,5 +3385,67 @@ mod v0292_sys_runtime_tests {
 
         assert_eq!(izel_net_udp_close(send_h), 0);
         assert_eq!(izel_net_udp_close(recv_h), 0);
+    }
+
+    #[test]
+    fn test_v01140_str_intrinsics_and_trimmed_remove_dir() {
+        let take = |ptr: *mut c_char| -> String {
+            let s = unsafe { std::ffi::CStr::from_ptr(ptr) }
+                .to_str()
+                .unwrap()
+                .to_string();
+            unsafe { libc::free(ptr as *mut libc::c_void) };
+            s
+        };
+        let hello = std::ffi::CString::new("  Hello, Izel!  ").unwrap();
+        let a = std::ffi::CString::new("Hello, ").unwrap();
+        let b = std::ffi::CString::new("Izel").unwrap();
+        let from = std::ffi::CString::new("Izel").unwrap();
+        let to = std::ffi::CString::new("World").unwrap();
+        let empty = std::ffi::CString::new("").unwrap();
+
+        assert_eq!(take(izel_str_slice(std::ptr::null(), 0, 5)), "");
+        assert_eq!(take(izel_str_slice(b.as_ptr(), 3, 1)), "");
+        assert_eq!(take(izel_str_slice(b.as_ptr(), -2, 2)), "Iz");
+        assert_eq!(take(izel_str_slice(b.as_ptr(), 1, 99)), "zel");
+
+        assert_eq!(take(izel_str_concat(a.as_ptr(), b.as_ptr())), "Hello, Izel");
+        assert_eq!(
+            take(izel_str_concat(std::ptr::null(), std::ptr::null())),
+            ""
+        );
+
+        assert_eq!(take(izel_str_trim(hello.as_ptr())), "Hello, Izel!");
+        assert_eq!(take(izel_str_trim(std::ptr::null())), "");
+
+        assert_eq!(
+            take(izel_str_replace(hello.as_ptr(), from.as_ptr(), to.as_ptr())),
+            "  Hello, World!  "
+        );
+        assert_eq!(
+            take(izel_str_replace(b.as_ptr(), empty.as_ptr(), to.as_ptr())),
+            "Izel"
+        );
+        assert_eq!(
+            take(izel_str_replace(
+                std::ptr::null(),
+                std::ptr::null(),
+                std::ptr::null()
+            )),
+            ""
+        );
+
+        assert_eq!(take(izel_str_to_lower(b.as_ptr())), "izel");
+        assert_eq!(take(izel_str_to_lower(std::ptr::null())), "");
+
+        assert_eq!(take(izel_str_to_upper(b.as_ptr())), "IZEL");
+        assert_eq!(take(izel_str_to_upper(std::ptr::null())), "");
+
+        // Trimmed path removal
+        let tmp = std::env::temp_dir().join(format!("izel_trim_rm_{}", std::process::id()));
+        std::fs::create_dir_all(&tmp).unwrap();
+        let padded = std::ffi::CString::new(format!("  {}  ", tmp.display())).unwrap();
+        assert_eq!(izel_fs_remove_dir_all(padded.as_ptr()), 0);
+        assert!(!tmp.exists());
     }
 }

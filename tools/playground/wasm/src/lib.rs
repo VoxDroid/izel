@@ -1524,6 +1524,78 @@ impl Evaluator {
                 };
                 return Ok(ControlFlow::Value(Value::Int(b)));
             }
+            "slice" | "str_slice" | "path_str_slice" => {
+                if eval_args.len() < 3 {
+                    return Err("slice requires 3 arguments".to_string());
+                }
+                let s = match &eval_args[0] {
+                    Value::Str(s) => s.as_bytes(),
+                    other => return Err(format!("slice expects str, got {}", other.display_text())),
+                };
+                let start = eval_args[1].as_int()?.max(0) as usize;
+                let end = eval_args[2].as_int()?.max(0) as usize;
+                let lo = start.min(s.len());
+                let hi = end.min(s.len());
+                let out = if lo >= hi {
+                    String::new()
+                } else {
+                    String::from_utf8_lossy(&s[lo..hi]).into_owned()
+                };
+                return Ok(ControlFlow::Value(Value::Str(out)));
+            }
+            "concat" | "str_concat" | "path_str_concat" | "env_str_dup_concat" => {
+                if eval_args.len() < 2 {
+                    return Err("concat requires 2 arguments".to_string());
+                }
+                let a = match &eval_args[0] {
+                    Value::Str(s) => s.as_str(),
+                    other => return Err(format!("concat expects str, got {}", other.display_text())),
+                };
+                let b = match &eval_args[1] {
+                    Value::Str(s) => s.as_str(),
+                    other => return Err(format!("concat expects str, got {}", other.display_text())),
+                };
+                return Ok(ControlFlow::Value(Value::Str(format!("{}{}", a, b))));
+            }
+            "trim" | "str_trim" => {
+                let s = match eval_args.first() {
+                    Some(Value::Str(s)) => s.trim().to_string(),
+                    _ => return Err("trim expects 1 str argument".to_string()),
+                };
+                return Ok(ControlFlow::Value(Value::Str(s)));
+            }
+            "replace" | "str_replace" => {
+                if eval_args.len() < 3 {
+                    return Err("replace requires 3 arguments".to_string());
+                }
+                let (s, from, to) = match (&eval_args[0], &eval_args[1], &eval_args[2]) {
+                    (Value::Str(s), Value::Str(f), Value::Str(t)) => (s, f, t),
+                    _ => return Err("replace expects 3 str arguments".to_string()),
+                };
+                let out = if from.is_empty() {
+                    s.clone()
+                } else {
+                    s.replace(from.as_str(), to.as_str())
+                };
+                return Ok(ControlFlow::Value(Value::Str(out)));
+            }
+            "to_lower" | "str_to_lower" => {
+                let s = match eval_args.first() {
+                    Some(Value::Str(s)) => s.to_lowercase(),
+                    _ => return Err("to_lower expects 1 str argument".to_string()),
+                };
+                return Ok(ControlFlow::Value(Value::Str(s)));
+            }
+            "to_upper" | "str_to_upper" => {
+                let s = match eval_args.first() {
+                    Some(Value::Str(s)) => s.to_uppercase(),
+                    _ => return Err("to_upper expects 1 str argument".to_string()),
+                };
+                return Ok(ControlFlow::Value(Value::Str(s)));
+            }
+            "str_free" | "path_free_str" => {
+                return Ok(ControlFlow::Value(Value::Nil));
+            }
             "args_raw_count" => {
                 return Ok(ControlFlow::Value(Value::Int(4)));
             }

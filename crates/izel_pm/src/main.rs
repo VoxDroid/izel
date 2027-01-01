@@ -18,6 +18,9 @@ enum Command {
         name: String,
         kind: NewProjectKind,
     },
+    Init {
+        kind: NewProjectKind,
+    },
     Build {
         release: bool,
         target: Option<String>,
@@ -82,6 +85,7 @@ enum ProjectLayout {
 
 fn usage() -> &'static str {
     "izel new <name> [--lib | --bin | --workspace]\n\
+izel init [--lib | --bin | --workspace]\n\
 izel build [--release] [--target <triple>] [--locked | --frozen] [--incremental]\n\
 izel run [-- <args>]\n\
 izel test [filter] [--threads <n>]\n\
@@ -110,6 +114,7 @@ fn parse_command(args: &[String]) -> Result<Command, String> {
 
     match args[0].as_str() {
         "new" => parse_new_command(args),
+        "init" => parse_init_command(args),
         "build" => parse_build_command(args),
         "run" => {
             if args.len() == 1 {
@@ -626,6 +631,37 @@ fn parse_new_command(args: &[String]) -> Result<Command, String> {
     })
 }
 
+fn parse_init_command(args: &[String]) -> Result<Command, String> {
+    let mut kind = NewProjectKind::Bin;
+    let mut kind_flag_count = 0usize;
+
+    for flag in &args[1..] {
+        match flag.as_str() {
+            "--lib" => {
+                kind = NewProjectKind::Lib;
+                kind_flag_count += 1;
+            }
+            "--bin" => {
+                kind = NewProjectKind::Bin;
+                kind_flag_count += 1;
+            }
+            "--workspace" => {
+                kind = NewProjectKind::Workspace;
+                kind_flag_count += 1;
+            }
+            _ => {
+                return Err("usage: izel init [--lib | --bin | --workspace]".to_string());
+            }
+        }
+    }
+
+    if kind_flag_count > 1 {
+        return Err("choose only one of --lib, --bin, or --workspace".to_string());
+    }
+
+    Ok(Command::Init { kind })
+}
+
 fn parse_build_command(args: &[String]) -> Result<Command, String> {
     let mut release = false;
     let mut target = None;
@@ -813,28 +849,21 @@ fn split_package_spec(spec: &str) -> Result<(String, Option<String>), String> {
     }
 }
 
-fn create_project(name: &str, kind: NewProjectKind) -> io::Result<()> {
-    if name.trim().is_empty()
-        || name.contains('"')
-        || name.contains('\\')
-        || name.contains('#')
-        || name.chars().any(char::is_control)
-        || name.contains('[')
-        || name.contains(']')
-        || name.contains('=')
-        || Path::new(name)
-            .components()
-            .any(|c| matches!(c, std::path::Component::ParentDir))
-    {
+fn init_project_in_dir(root: &Path, kind: NewProjectKind) -> io::Result<()> {
+    if root.join("Izel.toml").exists() {
         return Err(io::Error::new(
-            io::ErrorKind::InvalidInput,
-            format!("invalid project name or path: '{}'", name),
+            ErrorKind::AlreadyExists,
+            "Izel.toml already exists in this directory",
         ));
     }
-    let root = Path::new(name);
-    let pkg_name = root.file_name().and_then(|s| s.to_str()).unwrap_or(name);
-    fs::create_dir_all(root)?;
+    let pkg_name = root
+        .file_name()
+        .and_then(|s| s.to_str())
+        .unwrap_or("izel_app");
+    write_project_scaffold(root, pkg_name, kind)
+}
 
+fn write_project_scaffold(root: &Path, pkg_name: &str, kind: NewProjectKind) -> io::Result<()> {
     let manifest_path = root.join("Izel.toml");
     if !manifest_path.exists() {
         match kind {
@@ -875,8 +904,31 @@ fn create_project(name: &str, kind: NewProjectKind) -> io::Result<()> {
             }
         }
     }
-
     Ok(())
+}
+
+fn create_project(name: &str, kind: NewProjectKind) -> io::Result<()> {
+    if name.trim().is_empty()
+        || name.contains('"')
+        || name.contains('\\')
+        || name.contains('#')
+        || name.chars().any(char::is_control)
+        || name.contains('[')
+        || name.contains(']')
+        || name.contains('=')
+        || Path::new(name)
+            .components()
+            .any(|c| matches!(c, std::path::Component::ParentDir))
+    {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidInput,
+            format!("invalid project name or path: '{}'", name),
+        ));
+    }
+    let root = Path::new(name);
+    let pkg_name = root.file_name().and_then(|s| s.to_str()).unwrap_or(name);
+    fs::create_dir_all(root)?;
+    write_project_scaffold(root, pkg_name, kind)
 }
 
 fn is_dry_run() -> bool {
@@ -2308,6 +2360,12 @@ fn execute_command(command: Command) -> Result<(), String> {
             create_project(&name, kind)
                 .map_err(|e| format!("failed to create project {}: {}", name, e))?;
             println!("Created Izel project: {}", name);
+            Ok(())
+        }
+        Command::Init { kind } => {
+            init_project_in_dir(Path::new("."), kind)
+                .map_err(|e| format!("failed to initialize project: {}", e))?;
+            println!("Initialized Izel project.");
             Ok(())
         }
         Command::Build {
@@ -5027,5 +5085,93 @@ summary = "real"
             assert!(rd_err.unwrap_err().contains("failed to read"));
         }
         let _ = std::fs::remove_dir_all(&tmp);
+    }
+
+    #[test]
+    fn test_v01140_init_command_parsing_and_execution() {
+        use super::{execute_command, init_project_in_dir};
+        use std::env;
+        let s = |v: &[&str]| v.iter().map(|x| (*x).to_string()).collect::<Vec<_>>();
+        assert_eq!(
+            parse_command(&s(&["init"])).unwrap(),
+            Command::Init {
+                kind: NewProjectKind::Bin
+            }
+        );
+        assert_eq!(
+            parse_command(&s(&["init", "--bin"])).unwrap(),
+            Command::Init {
+                kind: NewProjectKind::Bin
+            }
+        );
+        assert_eq!(
+            parse_command(&s(&["init", "--lib"])).unwrap(),
+            Command::Init {
+                kind: NewProjectKind::Lib
+            }
+        );
+        assert_eq!(
+            parse_command(&s(&["init", "--workspace"])).unwrap(),
+            Command::Init {
+                kind: NewProjectKind::Workspace
+            }
+        );
+        assert!(parse_command(&s(&["init", "--bogus"])).is_err());
+        assert!(parse_command(&s(&["init", "--bin", "--lib"])).is_err());
+
+        let base = std::env::temp_dir().join(format!("izel_init_test_{}", std::process::id()));
+        let _ = fs::remove_dir_all(&base);
+
+        // Bin init (with pre-existing src/main.iz skipped and fresh)
+        let d_bin = base.join("my_bin_app");
+        fs::create_dir_all(&d_bin).unwrap();
+        init_project_in_dir(&d_bin, NewProjectKind::Bin).unwrap();
+        assert!(d_bin.join("Izel.toml").exists());
+        assert!(d_bin.join("src/main.iz").exists());
+        // AlreadyExists error path
+        assert!(init_project_in_dir(&d_bin, NewProjectKind::Bin).is_err());
+
+        // Bin init when src/main.iz already exists (Izel.toml absent)
+        let d_bin2 = base.join("my_bin_existing");
+        fs::create_dir_all(d_bin2.join("src")).unwrap();
+        fs::write(d_bin2.join("src/main.iz"), "// custom").unwrap();
+        init_project_in_dir(&d_bin2, NewProjectKind::Bin).unwrap();
+        assert_eq!(
+            fs::read_to_string(d_bin2.join("src/main.iz")).unwrap(),
+            "// custom"
+        );
+
+        // Lib init (fresh + existing src/lib.iz)
+        let d_lib = base.join("my_lib");
+        fs::create_dir_all(&d_lib).unwrap();
+        init_project_in_dir(&d_lib, NewProjectKind::Lib).unwrap();
+        assert!(d_lib.join("src/lib.iz").exists());
+
+        let d_lib2 = base.join("my_lib_existing");
+        fs::create_dir_all(d_lib2.join("src")).unwrap();
+        fs::write(d_lib2.join("src/lib.iz"), "// custom lib").unwrap();
+        init_project_in_dir(&d_lib2, NewProjectKind::Lib).unwrap();
+        assert_eq!(
+            fs::read_to_string(d_lib2.join("src/lib.iz")).unwrap(),
+            "// custom lib"
+        );
+
+        // Workspace init + execute_command(Command::Init) via CWD_LOCK
+        let d_ws = base.join("my_ws");
+        fs::create_dir_all(&d_ws).unwrap();
+        let _guard = CWD_ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let orig = env::current_dir().unwrap();
+        env::set_current_dir(&d_ws).unwrap();
+        assert!(execute_command(Command::Init {
+            kind: NewProjectKind::Workspace
+        })
+        .is_ok());
+        assert!(execute_command(Command::Init {
+            kind: NewProjectKind::Workspace
+        })
+        .is_err());
+        env::set_current_dir(&orig).unwrap();
+
+        let _ = fs::remove_dir_all(&base);
     }
 }

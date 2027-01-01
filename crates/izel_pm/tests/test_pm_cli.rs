@@ -1586,3 +1586,30 @@ fn test_v033_pm_cli_native_tree_audit_and_dep_paths() {
 
     let _ = std::fs::remove_dir_all(&root);
 }
+
+#[test]
+fn test_v01140_pm_cli_init_command() {
+    let bin = env!("CARGO_BIN_EXE_izel");
+    let root = std::env::temp_dir().join(format!("izel_pm_cli_init_v01140_{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&root);
+    std::fs::create_dir_all(&root).unwrap();
+
+    let ok = std::process::Command::new(bin)
+        .args(["init"])
+        .current_dir(&root)
+        .output()
+        .unwrap();
+    assert!(ok.status.success(), "init failed: {:?}", ok);
+    assert!(root.join("Izel.toml").exists());
+    assert!(root.join("src/main.iz").exists());
+
+    // Running init again in the same directory must fail with AlreadyExists.
+    let dup = std::process::Command::new(bin)
+        .args(["init"])
+        .current_dir(&root)
+        .output()
+        .unwrap();
+    assert!(!dup.status.success());
+
+    let _ = std::fs::remove_dir_all(&root);
+}

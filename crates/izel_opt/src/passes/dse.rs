@@ -94,7 +94,7 @@ impl Pass<MirBody> for DsePass {
 
         let bids: Vec<_> = body.blocks.node_indices().collect();
         for bid in bids {
-            let insts = &mut body.blocks[bid].instructions;
+            let insts = &body.blocks[bid].instructions;
             let mut overwritten: HashSet<Local> = HashSet::new();
             let mut keep = vec![true; insts.len()];
 
@@ -149,13 +149,10 @@ impl Pass<MirBody> for DsePass {
                 }
             }
 
-            if keep.iter().any(|&k| !k) {
-                let mut i = 0;
-                insts.retain(|_| {
-                    let k = keep[i];
-                    i += 1;
-                    k
-                });
+            for idx in (0..keep.len()).rev() {
+                if !keep[idx] {
+                    body.remove_instruction(bid, idx);
+                }
             }
         }
 
@@ -481,5 +478,24 @@ mod tests {
         assert!(DsePass.run(&mut body));
         // First dead Shl(13) is pure and removed; Shr(64) may trap and is kept along with final assign.
         assert_eq!(body.blocks[body.entry].instructions.len(), 2);
+    }
+    #[test]
+    fn test_v01140_dse_preserves_instr_spans() {
+        let mut body = make_body(
+            2,
+            vec![
+                Instruction::Assign(Local(1), Rvalue::Use(Operand::Constant(Constant::Int(1)))),
+                Instruction::Assign(Local(1), Rvalue::Use(Operand::Constant(Constant::Int(2)))),
+            ],
+            Terminator::Return(Some(Operand::Copy(Local(1)))),
+        );
+        let bb = body.entry;
+        body.instr_spans.insert((bb, 0), 10);
+        body.instr_spans.insert((bb, 1), 20);
+
+        assert!(DsePass.run(&mut body));
+        assert_eq!(body.blocks[bb].instructions.len(), 1);
+        assert_eq!(body.instr_spans.get(&(bb, 0)), Some(&20));
+        assert_eq!(body.instr_spans.get(&(bb, 1)), None);
     }
 }

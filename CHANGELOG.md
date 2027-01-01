@@ -4,6 +4,23 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
+## [0.114.0] - 2026-12-31
+
+### Added
+- **Everyday Language Ergonomics (`izel_parser`, `izel_ast_lower`, `izel_typeck`, `izel_mir`, `izel_opt`)**:
+  - Added zero-argument closure syntax (`bind || expr`) in `izel_parser::parse_bind_expr`.
+  - Added struct literal field shorthand (`Point { x, y }`) and `is` operator lowering (`TokenKind::Is` -> `BinaryOp::Eq`) in `izel_ast_lower`.
+  - Added slice element type inference for `each` loops and `Pattern::Or`, `Pattern::Slice`/`Rest`, and `Pattern::Struct` bindings in `izel_typeck`.
+  - Skipped unreachable `dead_bb` lowering for `PatternMatch::Never | Unsupported` in `izel_mir` and preserved `body.instr_spans` during reverse-order DSE removals in `izel_opt`.
+- **Everyday String, Path, Filesystem & Environment Standard Library (`sys_runtime.rs`, `izel_codegen`, `std/*.iz`)**:
+  - Added 6 C-ABI string intrinsics (`izel_str_slice`, `izel_str_concat`, `izel_str_trim`, `izel_str_replace`, `izel_str_to_lower`, `izel_str_to_upper`) wired across LLVM IR, JIT global mappings, and the WASM playground.
+  - Added `slice`, `concat`, `trim`, `replace`, `to_lower`, `to_upper`, `str_free`, `last_index_of`, `count_substr`, `strip_prefix_offset`, and `strip_suffix_len` to `std/str.iz`.
+  - Added string-returning `path_join`, `path_basename`, `path_dirname`, `path_ext`, `path_stem`, and `path_free_str` to `std/path.iz`.
+  - Added `strmap_cap` to `std/collections.iz`, `fs_line_count` to `std/fs.iz`, and `env_get_or` to `std/env.iz`; fixed `izel_fs_remove_dir_all` to remove the validated trimmed path.
+- **Codegen, Package Manager, LSP, Installers & Book (`izel_codegen`, `izel_pm`, `izel_lsp`, `install.sh`, `install.ps1`, `docs/book/`)**:
+  - Added `nounwind`/`willreturn` to `zone_arena_new`, `alwaysinline` to `zone_arena_alloc`, and `nounwind` + param `readonly`/`nocapture` attributes to `simd_f64x4_dot_off` and `simd_f64x4_dot_at`; fixed swapped `DebugEmitter::new` test arguments.
+  - Added `izel init [--bin | --lib | --workspace]` to `izel_pm`, registered all new everyday stdlib signatures in `izel_lsp`, added `--uninstall` / `-Uninstall` to `install.sh` and `install.ps1`, and added `docs/book/12-everyday-izel-cookbook.md` + `examples/everyday_text_pipeline.iz`.
+
 ## [0.113.0] - 2026-12-31
 
 ### Added
