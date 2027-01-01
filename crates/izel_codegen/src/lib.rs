@@ -2102,11 +2102,17 @@ impl<'ctx, 'a> MirCodegen<'ctx, 'a> {
 
                 let function = if let Some(existing) = self.module.get_function(&gen_name) {
                     existing
+                } else if let Some(existing) = self.module.get_function(name) {
+                    existing
                 } else if let Some(existing) = name
                     .rsplit("::")
                     .next()
                     .filter(|short| *short != name)
-                    .and_then(|short| self.module.get_function(&format!("_iz_{}", short)))
+                    .and_then(|short| {
+                        self.module
+                            .get_function(&format!("_iz_{}", short))
+                            .or_else(|| self.module.get_function(short))
+                    })
                 {
                     existing
                 } else {
@@ -3782,6 +3788,28 @@ impl<'ctx, 'a> Codegen<'ctx, 'a> {
 
                 let gen_name = format!("_iz_{}", f.name);
                 self.module.add_function(&gen_name, fn_type, None);
+            }
+            HirItem::Bridge(b) => {
+                for f in &b.items {
+                    let mut arg_types = Vec::new();
+                    for p in &f.params {
+                        arg_types.push(self.llvm_type(&p.ty)?.into());
+                    }
+                    let fn_type = if matches!(f.ret_type, Type::Prim(PrimType::Void)) {
+                        self.context.void_type().fn_type(&arg_types, false)
+                    } else {
+                        self.llvm_type(&f.ret_type)
+                            .expect("non-void return type")
+                            .fn_type(&arg_types, false)
+                    };
+                    if self.module.get_function(&f.name).is_none() {
+                        self.module.add_function(
+                            &f.name,
+                            fn_type,
+                            Some(inkwell::module::Linkage::External),
+                        );
+                    }
+                }
             }
             HirItem::Ward(w) => {
                 for it in &w.items {
@@ -5696,6 +5724,92 @@ impl<'ctx, 'a> Codegen<'ctx, 'a> {
                     .build_store(elem_ptr, val)
                     .expect("LLVM IR builder");
                 self.builder.build_return(None).expect("LLVM IR builder");
+            }
+            "mem_read_i64" => {
+                let base = function.get_nth_param(0).unwrap().into_pointer_value();
+                let idx = function.get_nth_param(1).unwrap().into_int_value();
+                let i64_ty = self.context.i64_type();
+                let elem_ptr = unsafe {
+                    self.builder
+                        .build_in_bounds_gep(i64_ty, base, &[idx], "elem_i64_ptr")
+                        .expect("LLVM IR builder")
+                };
+                let val = self
+                    .builder
+                    .build_load(i64_ty, elem_ptr, "elem_i64_val")
+                    .expect("LLVM IR builder");
+                self.builder
+                    .build_return(Some(&val))
+                    .expect("LLVM IR builder");
+            }
+            "mem_write_i64" => {
+                let base = function.get_nth_param(0).unwrap().into_pointer_value();
+                let idx = function.get_nth_param(1).unwrap().into_int_value();
+                let val = function.get_nth_param(2).unwrap().into_int_value();
+                let i64_ty = self.context.i64_type();
+                let elem_ptr = unsafe {
+                    self.builder
+                        .build_in_bounds_gep(i64_ty, base, &[idx], "elem_i64_ptr")
+                        .expect("LLVM IR builder")
+                };
+                self.builder
+                    .build_store(elem_ptr, val)
+                    .expect("LLVM IR builder");
+                self.builder.build_return(None).expect("LLVM IR builder");
+            }
+            "mem_read_ptr" => {
+                let base = function.get_nth_param(0).unwrap().into_pointer_value();
+                let idx = function.get_nth_param(1).unwrap().into_int_value();
+                let ptr_ty = self.context.ptr_type(inkwell::AddressSpace::default());
+                let elem_ptr = unsafe {
+                    self.builder
+                        .build_in_bounds_gep(ptr_ty, base, &[idx], "elem_ptr_slot")
+                        .expect("LLVM IR builder")
+                };
+                let val = self
+                    .builder
+                    .build_load(ptr_ty, elem_ptr, "elem_ptr_val")
+                    .expect("LLVM IR builder");
+                self.builder
+                    .build_return(Some(&val))
+                    .expect("LLVM IR builder");
+            }
+            "mem_write_ptr" => {
+                let base = function.get_nth_param(0).unwrap().into_pointer_value();
+                let idx = function.get_nth_param(1).unwrap().into_int_value();
+                let val = function.get_nth_param(2).unwrap().into_pointer_value();
+                let ptr_ty = self.context.ptr_type(inkwell::AddressSpace::default());
+                let elem_ptr = unsafe {
+                    self.builder
+                        .build_in_bounds_gep(ptr_ty, base, &[idx], "elem_ptr_slot")
+                        .expect("LLVM IR builder")
+                };
+                self.builder
+                    .build_store(elem_ptr, val)
+                    .expect("LLVM IR builder");
+                self.builder.build_return(None).expect("LLVM IR builder");
+            }
+            "mem_ptr_to_int" => {
+                let p = function.get_nth_param(0).unwrap().into_pointer_value();
+                let i64_ty = self.context.i64_type();
+                let addr = self
+                    .builder
+                    .build_ptr_to_int(p, i64_ty, "ptr_addr")
+                    .expect("LLVM IR builder");
+                self.builder
+                    .build_return(Some(&addr))
+                    .expect("LLVM IR builder");
+            }
+            "mem_int_to_ptr" => {
+                let addr = function.get_nth_param(0).unwrap().into_int_value();
+                let ptr_ty = self.context.ptr_type(inkwell::AddressSpace::default());
+                let p = self
+                    .builder
+                    .build_int_to_ptr(addr, ptr_ty, "int_ptr")
+                    .expect("LLVM IR builder");
+                self.builder
+                    .build_return(Some(&p))
+                    .expect("LLVM IR builder");
             }
             "mem_read_u8" => {
                 for attr_name in ["alwaysinline", "nounwind", "willreturn"] {
@@ -10633,6 +10747,78 @@ impl<'ctx, 'a> Codegen<'ctx, 'a> {
         Ok(())
     }
 
+    #[cfg_attr(coverage_nightly, coverage(off))]
+    #[cfg(windows)]
+    fn discover_windows_linker() -> Option<String> {
+        let candidates = ["clang", "gcc", "cc", "cl"];
+        if let Ok(path_var) = std::env::var("PATH") {
+            for dir in std::env::split_paths(&path_var) {
+                for cand in candidates {
+                    let exe = dir.join(format!("{}.exe", cand));
+                    if exe.is_file() {
+                        return Some(exe.to_string_lossy().into_owned());
+                    }
+                }
+            }
+        }
+        for fixed in [
+            r"C:\Program Files\LLVM\bin\clang.exe",
+            r"C:\msys64\ucrt64\bin\gcc.exe",
+            r"C:\msys64\mingw64\bin\gcc.exe",
+        ] {
+            if std::path::Path::new(fixed).is_file() {
+                return Some(fixed.to_string());
+            }
+        }
+        if let Ok(pf86) = std::env::var("ProgramFiles(x86)") {
+            let vswhere = std::path::Path::new(&pf86)
+                .join("Microsoft Visual Studio")
+                .join("Installer")
+                .join("vswhere.exe");
+            if vswhere.is_file() {
+                if let Ok(out) = std::process::Command::new(&vswhere)
+                    .args([
+                        "-latest",
+                        "-products",
+                        "*",
+                        "-requires",
+                        "Microsoft.VisualStudio.Component.VC.Tools.x86.x64",
+                        "-property",
+                        "installationPath",
+                    ])
+                    .output()
+                {
+                    let root = String::from_utf8_lossy(&out.stdout).trim().to_string();
+                    let msvc_dir = std::path::Path::new(&root)
+                        .join("VC")
+                        .join("Tools")
+                        .join("MSVC");
+                    if let Ok(entries) = std::fs::read_dir(&msvc_dir) {
+                        let mut versions: Vec<_> = entries.filter_map(|e| e.ok()).collect();
+                        versions.sort_by_key(|e| e.file_name());
+                        if let Some(latest) = versions.last() {
+                            let cl = latest
+                                .path()
+                                .join("bin")
+                                .join("Hostx64")
+                                .join("x64")
+                                .join("cl.exe");
+                            if cl.is_file() {
+                                return Some(cl.to_string_lossy().into_owned());
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        None
+    }
+
+    fn is_msvc_cl_linker(linker: &str) -> bool {
+        let base = linker.rsplit(['/', '\\']).next().unwrap_or(linker);
+        base.eq_ignore_ascii_case("cl") || base.eq_ignore_ascii_case("cl.exe")
+    }
+
     fn resolve_linker_program() -> String {
         if let Ok(cc) = std::env::var("IZEL_CC") {
             if !cc.is_empty() {
@@ -10641,6 +10827,9 @@ impl<'ctx, 'a> Codegen<'ctx, 'a> {
         }
         #[cfg(windows)]
         {
+            if let Some(found) = Self::discover_windows_linker() {
+                return found;
+            }
             "clang".to_string()
         }
         #[cfg(not(windows))]
@@ -10656,15 +10845,21 @@ impl<'ctx, 'a> Codegen<'ctx, 'a> {
     ) -> Result<()> {
         let linker = Self::resolve_linker_program();
         let mut cmd = std::process::Command::new(&linker);
-        cmd.arg(obj_path).arg("-o").arg(out_path);
-        #[cfg(target_os = "linux")]
-        cmd.arg("-Wl,--gc-sections").arg("-Wl,--as-needed");
-        #[cfg(target_os = "macos")]
-        cmd.arg("-Wl,-dead_strip");
-        #[cfg(unix)]
-        cmd.arg("-lm");
-        if strip {
-            cmd.arg("-s");
+        if Self::is_msvc_cl_linker(&linker) {
+            cmd.arg("/nologo")
+                .arg(obj_path)
+                .arg(format!("/Fe:{}", out_path.display()));
+        } else {
+            cmd.arg(obj_path).arg("-o").arg(out_path);
+            #[cfg(target_os = "linux")]
+            cmd.arg("-Wl,--gc-sections").arg("-Wl,--as-needed");
+            #[cfg(target_os = "macos")]
+            cmd.arg("-Wl,-dead_strip");
+            #[cfg(unix)]
+            cmd.arg("-lm");
+            if strip {
+                cmd.arg("-s");
+            }
         }
         #[cfg(test)]
         let status_res = match take_forced_codegen_err(4) {
@@ -10673,7 +10868,16 @@ impl<'ctx, 'a> Codegen<'ctx, 'a> {
         };
         #[cfg(not(test))]
         let status_res = cmd.status();
-        let status = status_res?;
+        let status = status_res.map_err(|err| {
+            if err.kind() == std::io::ErrorKind::NotFound {
+                anyhow!(
+                    "Linker `{}` not found on PATH. Install Clang/LLVM, GCC/MinGW-w64, or Visual Studio Build Tools, or set IZEL_CC=/path/to/linker.",
+                    linker
+                )
+            } else {
+                anyhow!("Failed to launch linker `{}`: {}", linker, err)
+            }
+        })?;
         if !status.success() {
             return Err(anyhow!("Linker `{}` failed with status {}", linker, status));
         }
@@ -20183,5 +20387,217 @@ mod tests {
         let _ee = cg
             .prepare_jit_engine(inkwell::OptimizationLevel::None, false)
             .expect("JIT engine should prepare cleanly");
+    }
+
+    #[test]
+    fn test_bridge_c_unmangled_and_ptr_i64_intrinsics_and_obj_main() {
+        let context = Context::create();
+        let mut cg = Codegen::new(&context, "bridge_ptr_test", "");
+        let i32_ty = context.i32_type();
+        let i64_ty = context.i64_type();
+        let ptr_ty = context.ptr_type(inkwell::AddressSpace::from(0));
+        let void_ty = context.void_type();
+        let sp = izel_span::Span::new(
+            izel_span::BytePos(0),
+            izel_span::BytePos(0),
+            izel_span::SourceId(0),
+        );
+
+        let bridge_item = izel_hir::HirItem::Bridge(izel_hir::HirBridge {
+            abi: Some("C".to_string()),
+            items: vec![
+                izel_hir::HirForge {
+                    name: "abs".to_string(),
+                    name_span: sp,
+                    def_id: izel_resolve::DefId(1),
+                    params: vec![izel_hir::HirParam {
+                        name: "x".to_string(),
+                        def_id: izel_resolve::DefId(2),
+                        ty: izel_typeck::type_system::Type::Prim(
+                            izel_typeck::type_system::PrimType::I32,
+                        ),
+                        default_value: None,
+                        is_variadic: false,
+                        span: sp,
+                    }],
+                    ret_type: izel_typeck::type_system::Type::Prim(
+                        izel_typeck::type_system::PrimType::I32,
+                    ),
+                    attributes: vec![],
+                    body: None,
+                    requires: vec![],
+                    ensures: vec![],
+                    span: sp,
+                },
+                izel_hir::HirForge {
+                    name: "srand".to_string(),
+                    name_span: sp,
+                    def_id: izel_resolve::DefId(3),
+                    params: vec![izel_hir::HirParam {
+                        name: "seed".to_string(),
+                        def_id: izel_resolve::DefId(4),
+                        ty: izel_typeck::type_system::Type::Prim(
+                            izel_typeck::type_system::PrimType::I32,
+                        ),
+                        default_value: None,
+                        is_variadic: false,
+                        span: sp,
+                    }],
+                    ret_type: izel_typeck::type_system::Type::Prim(
+                        izel_typeck::type_system::PrimType::Void,
+                    ),
+                    attributes: vec![],
+                    body: None,
+                    requires: vec![],
+                    ensures: vec![],
+                    span: sp,
+                },
+            ],
+            span: sp,
+        });
+        let main_item = izel_hir::HirItem::Forge(Box::new(izel_hir::HirForge {
+            name: "main".to_string(),
+            name_span: sp,
+            def_id: izel_resolve::DefId(5),
+            params: vec![],
+            ret_type: izel_typeck::type_system::Type::Prim(izel_typeck::type_system::PrimType::I32),
+            attributes: vec![],
+            body: Some(izel_hir::HirBlock {
+                stmts: vec![],
+                expr: None,
+                span: sp,
+            }),
+            requires: vec![],
+            ensures: vec![],
+            span: sp,
+        }));
+
+        cg.declare_item(&bridge_item).expect("declare bridge");
+        // Declare a second time to cover existing-symbol idempotency branch
+        cg.declare_item(&bridge_item).expect("declare bridge again");
+        cg.declare_item(&main_item).expect("declare main");
+        cg.ensure_c_main_wrapper().expect("ensure_c_main_wrapper");
+        cg.ensure_c_main_wrapper().expect("ensure_c_main_wrapper");
+
+        assert!(cg.module.get_function("abs").is_some());
+        assert!(cg.module.get_function("srand").is_some());
+        assert!(cg.module.get_function("main").is_some());
+        assert!(cg.module.get_function("_iz_abs").is_none());
+
+        // Exercise all 6 new 64-bit i64/ptr memory intrinsics
+        let f_ri64 = cg.module.add_function(
+            "w_mem_read_i64",
+            i64_ty.fn_type(&[ptr_ty.into(), i32_ty.into()], false),
+            None,
+        );
+        cg.gen_intrinsic_body(f_ri64, "mem_read_i64", &[]).unwrap();
+
+        let f_wi64 = cg.module.add_function(
+            "w_mem_write_i64",
+            void_ty.fn_type(&[ptr_ty.into(), i32_ty.into(), i64_ty.into()], false),
+            None,
+        );
+        cg.gen_intrinsic_body(f_wi64, "mem_write_i64", &[]).unwrap();
+
+        let f_rptr = cg.module.add_function(
+            "w_mem_read_ptr",
+            ptr_ty.fn_type(&[ptr_ty.into(), i32_ty.into()], false),
+            None,
+        );
+        cg.gen_intrinsic_body(f_rptr, "mem_read_ptr", &[]).unwrap();
+
+        let f_wptr = cg.module.add_function(
+            "w_mem_write_ptr",
+            void_ty.fn_type(&[ptr_ty.into(), i32_ty.into(), ptr_ty.into()], false),
+            None,
+        );
+        cg.gen_intrinsic_body(f_wptr, "mem_write_ptr", &[]).unwrap();
+
+        let f_p2i = cg.module.add_function(
+            "w_mem_ptr_to_int",
+            i64_ty.fn_type(&[ptr_ty.into()], false),
+            None,
+        );
+        cg.gen_intrinsic_body(f_p2i, "mem_ptr_to_int", &[]).unwrap();
+
+        let f_i2p = cg.module.add_function(
+            "w_mem_int_to_ptr",
+            ptr_ty.fn_type(&[i64_ty.into()], false),
+            None,
+        );
+        cg.gen_intrinsic_body(f_i2p, "mem_int_to_ptr", &[]).unwrap();
+
+        let ir = cg.module.print_to_string().to_string();
+        assert!(ir.contains("declare i32 @abs(i32)"));
+        assert!(ir.contains("declare void @srand(i32)"));
+        assert!(ir.contains("define i32 @main("));
+        assert!(ir.contains("ptrtoint"));
+        assert!(ir.contains("inttoptr"));
+
+        // Cover invalid Void parameter type error branch inside Bridge declare_item.
+        let bad_span = izel_span::Span::new(
+            izel_span::BytePos(0),
+            izel_span::BytePos(0),
+            izel_span::SourceId(0),
+        );
+        let bad_bridge = HirItem::Bridge(izel_hir::HirBridge {
+            abi: Some("C".to_string()),
+            items: vec![izel_hir::HirForge {
+                name: "bad_void_param".to_string(),
+                name_span: bad_span,
+                def_id: izel_resolve::DefId(0),
+                attributes: vec![],
+                params: vec![izel_hir::HirParam {
+                    name: "v".to_string(),
+                    def_id: izel_resolve::DefId(1),
+                    ty: Type::Prim(PrimType::Void),
+                    default_value: None,
+                    is_variadic: false,
+                    span: bad_span,
+                }],
+                ret_type: Type::Prim(PrimType::Void),
+                requires: vec![],
+                ensures: vec![],
+                body: None,
+                span: bad_span,
+            }],
+            span: bad_span,
+        });
+        assert!(cg.declare_item(&bad_bridge).is_err());
+    }
+
+    #[test]
+    fn test_linker_resolution_and_missing_linker_diagnostic() {
+        assert!(Codegen::is_msvc_cl_linker("cl"));
+        assert!(Codegen::is_msvc_cl_linker("cl.exe"));
+        assert!(Codegen::is_msvc_cl_linker("C:\\MSVC\\bin\\CL.EXE"));
+        assert!(!Codegen::is_msvc_cl_linker("cc"));
+        assert!(!Codegen::is_msvc_cl_linker("clang"));
+        assert!(!Codegen::resolve_linker_program().is_empty());
+
+        let prev = std::env::var("IZEL_CC").ok();
+        let tmp_obj = std::env::temp_dir().join("izel_missing_linker_test.o");
+        let tmp_out = std::env::temp_dir().join("izel_missing_linker_test.bin");
+
+        // Cover MSVC cl.exe argument builder + NotFound actionable error
+        std::env::set_var("IZEL_CC", "/nonexistent_dir_izel/cl.exe");
+        let err_cl = Codegen::link_executable(&tmp_obj, &tmp_out, false)
+            .expect_err("expected missing cl.exe error")
+            .to_string();
+        assert!(err_cl.contains("cl.exe"));
+        assert!(err_cl.contains("IZEL_CC"));
+
+        // Cover non-NotFound launch error (e.g. PermissionDenied on directory)
+        std::env::set_var("IZEL_CC", "/tmp");
+        let err_perm = Codegen::link_executable(&tmp_obj, &tmp_out, false)
+            .expect_err("expected launch failure on directory")
+            .to_string();
+        assert!(err_perm.contains("Failed to launch linker"));
+
+        if let Some(v) = prev {
+            std::env::set_var("IZEL_CC", v);
+        } else {
+            std::env::remove_var("IZEL_CC");
+        }
     }
 }

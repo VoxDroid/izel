@@ -113,6 +113,19 @@ impl<'a> HirLowerer<'a> {
             }
             ast::Item::Ward(w) => items.push(HirItem::Ward(self.lower_ward(w))),
             ast::Item::Draw(d) => items.push(HirItem::Draw(self.lower_draw(d))),
+            ast::Item::Bridge(b) => {
+                let mut bridge_items = Vec::new();
+                for inner in &b.items {
+                    if let ast::Item::Forge(f) = inner {
+                        bridge_items.push(self.lower_forge(f));
+                    }
+                }
+                items.push(HirItem::Bridge(HirBridge {
+                    abi: b.abi.clone(),
+                    items: bridge_items,
+                    span: b.span,
+                }));
+            }
             _ => {}
         }
     }
@@ -2199,5 +2212,53 @@ forge use_ptr(p: *Boxed) -> i64 {
             Box::new(lit),
             Box::new(mem),
         )));
+    }
+
+    #[test]
+    fn test_v01170_lower_bridge_keeps_forges_and_ignores_non_forge_items() {
+        let sp = Span::dummy();
+        let resolver = izel_resolve::Resolver::new(None);
+        let def_types = rustc_hash::FxHashMap::default();
+        let lowerer = HirLowerer::new(&resolver, &def_types);
+        let bridge_ast = ast::Item::Bridge(ast::Bridge {
+            abi: Some("C".to_string()),
+            items: vec![
+                ast::Item::Forge(ast::Forge {
+                    name: "abs".to_string(),
+                    name_span: sp,
+                    visibility: ast::Visibility::Open,
+                    is_flow: false,
+                    generic_params: vec![],
+                    params: vec![],
+                    ret_type: ast::Type::Prim("i32".to_string()),
+                    effects: vec![],
+                    attributes: vec![],
+                    requires: vec![],
+                    ensures: vec![],
+                    body: None,
+                    span: sp,
+                }),
+                ast::Item::Draw(ast::Draw {
+                    path: vec!["std".to_string()],
+                    is_wildcard: false,
+                    span: sp,
+                }),
+            ],
+            attributes: vec![],
+            span: sp,
+        });
+        let module = ast::Module {
+            items: vec![bridge_ast],
+        };
+        let hir = lowerer.lower_module(&module);
+        assert_eq!(hir.items.len(), 1);
+        match &hir.items[0] {
+            HirItem::Bridge(b) => {
+                assert_eq!(b.abi.as_deref(), Some("C"));
+                assert_eq!(b.items.len(), 1);
+                assert_eq!(b.items[0].name, "abs");
+            }
+            other => panic!("expected HirItem::Bridge, got {:?}", other),
+        }
     }
 }

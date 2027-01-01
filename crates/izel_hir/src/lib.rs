@@ -19,6 +19,7 @@ pub enum HirItem {
     Echo(HirEcho),
     Ward(HirWard),
     Draw(HirDraw),
+    Bridge(HirBridge),
 }
 
 #[derive(Debug, Clone)]
@@ -55,6 +56,13 @@ pub struct HirScroll {
 pub struct HirWard {
     pub name: String,
     pub items: Vec<HirItem>,
+    pub span: Span,
+}
+
+#[derive(Debug, Clone)]
+pub struct HirBridge {
+    pub abi: Option<String>,
+    pub items: Vec<HirForge>,
     pub span: Span,
 }
 

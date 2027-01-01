@@ -77,6 +77,7 @@ fn session_wraps_options_without_mutation() {
         abi_version: false,
         no_std: false,
         check_effects: true,
+        no_check_effects: false,
         run: false,
         test: false,
         test_filter: None,
@@ -88,6 +89,7 @@ fn session_wraps_options_without_mutation() {
         incremental: false,
         cache_dir: None,
         check_contracts: true,
+        no_check_contracts: false,
         keep_witnesses: false,
         lto: true,
         strip: false,
@@ -127,4 +129,20 @@ fn parses_short_debug_explain_and_fmt_check() {
         }
         other => panic!("expected Fmt command, got {:?}", other),
     }
+}
+
+#[test]
+fn safety_checks_enabled_by_default_and_opt_out_supported() {
+    let default_opts = SessionOptions::parse_from(["izelc", "examples/hello.iz"]);
+    assert!(default_opts.effects_checked());
+    assert!(default_opts.contracts_checked());
+
+    let opt_out = SessionOptions::parse_from([
+        "izelc",
+        "examples/hello.iz",
+        "--no-check-effects",
+        "--no-check-contracts",
+    ]);
+    assert!(!opt_out.effects_checked());
+    assert!(!opt_out.contracts_checked());
 }

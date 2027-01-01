@@ -180,6 +180,11 @@ pub fn runtime_std_modules() -> &'static [StdModuleEntry] {
             status: StdModuleStatus::RuntimeBacked,
         },
         StdModuleEntry {
+            name: "ui",
+            path: "std/ui.iz",
+            status: StdModuleStatus::RuntimeBacked,
+        },
+        StdModuleEntry {
             name: "http",
             path: "std/http.iz",
             status: StdModuleStatus::RuntimeBacked,
@@ -203,7 +208,7 @@ mod tests {
     fn runtime_std_catalog_matches_files_on_disk() {
         let repo_root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../..");
         let mods = runtime_std_modules();
-        assert_eq!(mods.len(), 32);
+        assert_eq!(mods.len(), 33);
         let mut catalog_paths = std::collections::BTreeSet::new();
         for entry in mods {
             assert_eq!(entry.status, StdModuleStatus::RuntimeBacked);

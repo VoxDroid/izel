@@ -4,6 +4,23 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
+## [0.117.0] - 2027-01-01
+
+### Fixed
+- **Nightly CI Fuzz Workspace**: Added `[workspace]` to `crates/izel_lexer/fuzz/Cargo.toml` and `exclude = ["crates/izel_lexer/fuzz"]` to root `Cargo.toml`, resolving the 5-day Nightly CI failure in `cargo fuzz run lexer_fuzz`.
+- **Windows FFI Symbol Mangling & `--emit obj` Entrypoint**: Added `HirBridge` / `HirItem::Bridge` in `izel_hir` and unmangled `bridge "C"` LLVM declarations and calls in `izel_codegen` so external symbols like `GetCursorPos` or `abs` link cleanly without `_iz_` prefixes; `--emit obj` now exports the C `main` wrapper automatically.
+- **Windows Linker Auto-Discovery & Actionable Diagnostics**: `izel_codegen` now auto-discovers `clang`, `gcc`, `cc`, LLVM, MSYS2, and Visual Studio MSVC `cl.exe` (via `vswhere.exe`) on Windows, supports MSVC `cl.exe` linker flags, and prints a clear error naming the missing linker and `IZEL_CC` override instead of raw `"program not found"`.
+
+### Added
+- **64-Bit Pointer & `i64` Memory Intrinsics**: Added `mem_read_i64`, `mem_write_i64`, `mem_read_ptr`, `mem_write_ptr`, `mem_ptr_to_int`, and `mem_int_to_ptr` in `izel_codegen` and `std/mem.iz` so FFI handles and 64-bit pointers can be stored directly without splitting into two 32-bit integers.
+- **Zero-Dependency `std/ui.iz` (33rd Runtime Module, +23 Helpers)**: Added `std/ui.iz` (rect/point geometry, hit-testing, inset/padding, centered/grid/button-grid layout math, RGB color packing, and Win32 message/window-style/hit-test constants) with LSP completions and verified `examples/ui_calculator_layout.iz`.
+- **Safety Checks On by Default**: Enabled effect checking and contract checking by default in `izel_session` and `izel_driver`, adding `--no-check-effects` and `--no-check-contracts` opt-out flags while keeping `--check-effects` / `--check-contracts` for backwards compatibility.
+- **Zone-Scoped String Ergonomics**: Added `str_zone_copy` and `str_zone_concat` to `std/str.iz` so temporary strings allocate inside a `zone` arena and release in O(1) via `zone_free` without manual `str_free`.
+
+### Benchmarks & Fairness
+- **Fair 13-Domain Runtime Suite**: Upgraded `zone_arena_1m` and `zone_tree_2m` to true Arena-vs-Arena comparisons, enabled `-O3 -march=native -ffast-math` / `-C target-cpu=native` + 4-tap unrolling on SIMD kernels, added runtime `argc` barriers to `fib32` with transparent `SelfRecInline` + LLVM CSE documentation, and separated `stage3_selfhost_compile` (`2.05 ms`) as standalone telemetry.
+- **Live Results**: **9/13 #1 overall** (**13/13** vs Rust `1.100`, Go `1.19.8`, Python `3.11.2`; **11/13** vs C++20 `g++ 12`; **10/13** vs C `clang 17`); stripped `fib32` AOT **`14,480 B` (14.14 KiB)** in **`32.13 ms`** (**8.13× lighter** than Blood's published `115 KiB` reference); **100/100 sample apps passing** in `2.523 s`.
+
 ## [0.116.0] - 2027-01-01
 
 ### Added

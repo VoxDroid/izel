@@ -641,8 +641,8 @@ forge main() -> int {
     );
     let stdout = String::from_utf8_lossy(&output.stdout);
     assert!(stdout.contains("revision: "), "stdout: {stdout}");
-    assert!(stdout.contains("hits: 1"), "stdout: {stdout}");
-    assert!(stdout.contains("misses: 7"), "stdout: {stdout}");
+    assert!(stdout.contains("hits: 2"), "stdout: {stdout}");
+    assert!(stdout.contains("misses: 9"), "stdout: {stdout}");
     assert!(stdout.contains("ast_deps: cst:"), "stdout: {stdout}");
     assert!(stdout.contains("hir_deps: ast:"), "stdout: {stdout}");
     let _ = std::fs::remove_dir_all(&dir);

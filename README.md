@@ -218,7 +218,7 @@ forge main() -> int {
 
 ---
 
-## Stage-3 Fixed-Point Self-Hosting (`v0.116.0`)
+## Stage-3 Fixed-Point Self-Hosting (`v0.117.0`)
 
 Izel's pure-Izel compiler ([`compiler/izelc.iz`](compiler/izelc.iz), 3,295 lines) compiles itself to native LLVM IR and links standalone executables via `native_link_ll`, achieving **bit-for-bit fixed-point convergence** across Stages 3, 4, and 5 (`stage3.ll == stage4.ll == stage5.ll`):
 
@@ -242,37 +242,37 @@ bash tools/bootstrap/stage3_suite.sh
 
 ---
 
-## Live Benchmarks (`v0.116.0` + Blood Challenger)
+## Live Benchmarks (`v0.117.0` Fair 13-Domain Suite + Blood Challenger)
 
 Measured back-to-back on `Intel(R) Xeon(R) 6985P-C` (2 vCPUs, Linux x86_64, AVX-512F + FMA) via `python3 benchmarks/run_benchmarks.py`.
 Raw telemetry: [`benchmarks/results.json`](benchmarks/results.json) &middot; Full report: [`benchmarks/RESULTS.md`](benchmarks/RESULTS.md) &middot; Dynamic chart: [`docs/assets/benchmark_chart.png`](docs/assets/benchmark_chart.png).
 
-**Result: 12 / 14 #1 Fastest Overall** across 5 compiled systems languages (**Izel `0.116.0 -O3`, C `gcc 12.2 -O3`, C++20 `g++ 12.2 -O3`, Rust `1.100.1 -O3`, Go `1.19.8`**) + **Python 3.11.2**:
-- **14 / 14 clean sweep** over **C++20 (`g++ 12.2 -O3`)**, **Go (`1.19.8`)**, and **Python 3.11.2** — retaining **#1 on `simd_dot_4m` (`30.40 ms` vs Go `32.79 ms`, C `59.66 ms`, Rust `59.87 ms`)** via Transparent Huge Pages (`madvise(MADV_HUGEPAGE)`) on `>= 2 MiB` zone arena slabs!
-- **13 / 14** over **Rust (`1.100.1 -O3`)** and **12 / 14** over **C (`gcc 12.2 -O3`)** (with `sieve_1m` within `0.06 ms`: `2.02 ms` vs `1.96 ms`).
-- **Binary Footprint & Compile Speed (`fib32` AOT)**: Izel `-O3 --strip` produces a **`14,480 B` (14.14 KiB)** standalone binary in **`41.15 ms`** (`11,032 KiB` peak RSS) — matching `gcc -O3 -s` (`14,480 B` in `64.50 ms`) and **23.3× lighter** / **2.14× faster to compile** than `rustc -C opt-level=3 -C strip=symbols` (`337,384 B` in `88.00 ms`).
-- **Blood Language Challenger (`benchmarks/blood_challenger.py`)**: Auto-detects local `blood` binaries (`anomalyco/blood` & `jkindrix/blood`) across 6 parity kernels (`fib32`, `loop_5m`, `tribonacci_26`, `collatz_100k`, `xorshift_10m`, `fp_sqrt_10m`) and compares against published `anomalyco/blood` v0.0.17 reference metrics (`115 KiB` binary — Izel is **~8.13× lighter** at `14.14 KiB`, `0.98×` vs `clang-23 -O3` on `clbg-kernels`, `77.84 ms` incremental leaf check vs Izel's `41.15 ms` full cold AOT compile+link).
+**Result: 9 / 13 #1 Fastest Overall** (fair Arena-vs-Arena & `-march=native` / `target-cpu=native` SIMD):
+- **13 / 13** over **Rust (`1.100.1 -C target-cpu=native`)**, **Go (`1.19.8`)**, and **Python 3.11.2**.
+- **11 / 13** over **C++20 (`g++ 12.2 -O3 -march=native`)** and **10 / 13** over **C (`clang 17.0.6 -O3 -march=native`)**.
+- **Binary Footprint & Compile Speed (`fib32` AOT)**: Izel `-O3 --strip` produces a **`14,480 B` (14.14 KiB)** standalone binary in **`32.13 ms`** (`10,924 KiB` peak RSS) — matching `clang -O3 -s` (`14,496 B` in `39.17 ms`) and **23.3× lighter** / **1.77× faster to compile** than `rustc -C opt-level=3 -C strip=symbols` (`337,384 B` in `56.76 ms`).
+- **Blood Language Challenger (`benchmarks/blood_challenger.py`)**: Auto-detects local `blood` binaries (`anomalyco/blood` & `jkindrix/blood`) across 6 parity kernels and compares against published `anomalyco/blood` v0.0.17 reference metrics (`115 KiB` binary — Izel is **~8.13× lighter** at `14.14 KiB`, `77.84 ms` incremental leaf check vs Izel's `32.13 ms` full cold AOT compile+link).
 
-| Domain / Benchmark | Izel (`0.116.0 -O3`) | C (`gcc 12`) | C++20 (`g++ 12`) | Rust (`1.100.1`) | Go (`1.19.8`) | Python 3.11 | Rank |
+| Domain / Benchmark | Izel (`0.117.0 -O3`) | C (`clang 17`) | C++20 (`g++ 12`) | Rust (`1.100.1`) | Go (`1.19.8`) | Python 3.11 | Rank |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: | --- |
-| **01 · Recursion (fib32)** | **0.78 ms** | 3.59 ms | 3.70 ms | 6.68 ms | 9.62 ms | 215.19 ms | **#1 · 4.60× vs C** |
-| **02 · Int Loop (5M)** | **4.51 ms** | 4.65 ms | 4.63 ms | 4.81 ms | 6.44 ms | 320.42 ms | **#1 · 1.03× vs C++** |
-| **03 · Bitwise PRNG (10M)** | **16.76 ms** | 16.49 ms | 16.99 ms | 16.18 ms | 20.69 ms | 3005.32 ms | **#3** (beats C++/Go) |
-| **04 · Prime Sieve (1M)** | **2.02 ms** | 1.96 ms | 2.60 ms | 2.44 ms | 3.00 ms | 47.90 ms | **#2** (0.06 ms behind) |
-| **05 · FP64 Sqrt (10M)** | **16.42 ms** | 16.43 ms | 16.56 ms | 16.53 ms | 17.33 ms | 552.82 ms | **#1 · 1.001× vs C** |
-| **06 · Zone Arena (1M)** | **1.75 ms** | 12.50 ms | 30.99 ms | 30.71 ms | 26.14 ms | 366.79 ms | **#1 · 7.14× vs C** |
-| **07 · SIMD f64x8 FMA Dot (4M)** | **30.40 ms** | 59.66 ms | 68.11 ms | 59.87 ms | 32.79 ms | 837.61 ms | **#1 · 1.08× vs Go** |
-| **08 · Self-Host Lexer (1MB)** | **3.08 ms** | 13.26 ms | 20.13 ms | 14.15 ms | 17.14 ms | 199.94 ms | **#1 · 4.31× vs C** |
-| **09 · Collatz (100k)** | **12.34 ms** | 14.87 ms | 15.27 ms | 16.35 ms | 31.50 ms | 761.31 ms | **#1 · 1.21× vs C** |
-| **10 · Stage-3 Compiler → IR** | **1.81 ms** | 46.95 ms | 50.72 ms | 46.03 ms | 3974.92 ms | 24.12 ms | **#1 · 13.33× vs Python** |
-| **11 · 3-Way Rec (trib26)** | **0.59 ms** | 3.03 ms | 2.88 ms | 6.60 ms | 6.82 ms | 183.88 ms | **#1 · 4.88× vs C++** |
-| **12 · Zone Binary Tree (2.6M)** | **13.38 ms** | 46.31 ms | 49.41 ms | 41.15 ms | 100.00 ms | 869.01 ms | **#1 · 3.08× vs Rust** |
-| **13 · SIMD Matmul (256×256)** | **4.22 ms** | 8.69 ms | 8.74 ms | 8.75 ms | 11.07 ms | 526.33 ms | **#1 · 2.06× vs C** |
-| **14 · SIMD FIR Conv1D (2M)** | **3.10 ms** | 23.46 ms | 27.00 ms | 22.51 ms | 26.85 ms | 465.97 ms | **#1 · 7.26× vs Rust** |
+| **01 · Recursion (fib32)** *(SelfRecInline + CSE)* | **0.81 ms** | 6.54 ms | 3.80 ms | 6.69 ms | 9.38 ms | 203.50 ms | **#1 · 4.69× vs C++** |
+| **02 · Int Loop (5M)** | 4.52 ms | **4.49 ms** | 4.61 ms | 4.62 ms | 6.55 ms | 324.65 ms | **#2** (0.03 ms behind C) |
+| **03 · Bitwise PRNG (10M)** | **16.10 ms** | 16.52 ms | 17.11 ms | 17.01 ms | 20.59 ms | 2960.10 ms | **#1 · 1.03× vs C** |
+| **04 · Prime Sieve (1M)** | **1.88 ms** | 2.00 ms | 2.34 ms | 2.32 ms | 3.27 ms | 41.24 ms | **#1 · 1.06× vs C** |
+| **05 · FP64 Sqrt (10M)** | **15.43 ms** | 15.46 ms | 15.98 ms | 16.15 ms | 17.36 ms | 534.99 ms | **#1 · 1.002× vs C** |
+| **06 · Zone Arena (1M)** *(Arena vs Arena)* | 1.78 ms | **0.93 ms** | 2.47 ms | 3.22 ms | 8.56 ms | 293.63 ms | **#2** (beats C++/Rust/Go) |
+| **07 · SIMD f64 Dot (4M)** *(fair SIMD)* | **13.35 ms** | 45.19 ms | 38.83 ms | 50.73 ms | 38.23 ms | 873.28 ms | **#1 · 2.86× vs Go** |
+| **08 · Self-Host Lexer (1MB)** | **3.58 ms** | 14.62 ms | 19.60 ms | 14.71 ms | 21.25 ms | 210.50 ms | **#1 · 4.08× vs C** |
+| **09 · Collatz (100k)** | **12.67 ms** | 16.33 ms | 14.48 ms | 16.84 ms | 31.69 ms | 762.25 ms | **#1 · 1.14× vs C++** |
+| **10 · 3-Way Rec (trib26)** | **0.60 ms** | 5.35 ms | 2.69 ms | 6.69 ms | 6.18 ms | 184.61 ms | **#1 · 4.48× vs C++** |
+| **11 · Zone Binary Tree (2.6M)** *(Arena vs Arena)* | 13.91 ms | 16.33 ms | **13.61 ms** | 18.76 ms | 24.94 ms | 947.37 ms | **#2** (0.30 ms behind C++) |
+| **12 · SIMD Matmul (256×256)** *(fair SIMD)* | 4.32 ms | **3.06 ms** | 3.47 ms | 9.20 ms | 9.95 ms | 527.31 ms | **#3** (beats Rust/Go/Py) |
+| **13 · SIMD FIR Conv1D (2M)** *(fair SIMD)* | **6.06 ms** | 12.11 ms | 8.06 ms | 12.69 ms | 10.53 ms | 461.00 ms | **#1 · 1.33× vs C++** |
 
-**100-App Suite (compile + JIT)**: **2.746 s** (`100/100` passing &middot; **27.46 ms/app** &middot; **36.42 apps/sec**).
+**Standalone Stage-3 Self-Host IR Telemetry**: **`2.05 ms`** (reported separately, not compared head-to-head against full `clang -O3` / `rustc`).
+**100-App Suite (compile + JIT)**: **2.523 s** (`100/100` passing &middot; **25.23 ms/app** &middot; **39.64 apps/sec**).
 
-> **Methodology & Fairness Disclosures**: All native binaries were compiled at `-O3` (`-C opt-level=3` for Rust) on the same host in the same run; each benchmark reports median wall-clock time across adaptive run counts (`7` for fast native runs, `3–5` for slower native runs, and `1–5` for Python — exact per-run counts live in `benchmarks/results.json`). Stdout checksum verification runs across all languages on the 13 compute benchmarks. Two architectural differences are explicitly noted: (1) Izel `-O3` propagates host `target-cpu` (`AVX-512F + FMA` on this Xeon host) automatically, whereas C (`gcc 12 -O3`), C++20 (`g++ 12 -O3`), and Rust (`1.100.1 -O3`) use portable baseline `-O3` without `-march=native` / `-C target-cpu=native`; (2) `zone_arena_1m` and `zone_tree_2m` benchmark Izel's built-in O(1) scoped zone arena against standard heap allocation in the challenger implementations.
+> **Methodology & Fairness Disclosures (`v0.117.0`)**: All native binaries compile with host-native tuning (`-O3 -march=native` for C/C++20, plus `-ffast-math` on exact-integer-valued f64 SIMD kernels; `-C opt-level=3 -C target-cpu=native` for Rust). `zone_arena_1m` and `zone_tree_2m` compare Izel's `zone` arena against bump-pointer / contiguous `Vec` / slice arenas in C, C++20, Rust, and Go. `fib32` uses a runtime `argc` barrier across all languages; Izel's `0.81 ms` reflects MIR `SelfRecInline` 1-level self-recursion unrolling + LLVM CSE deduplicating `fib(n-3)` (~200K calls vs ~7.05M naive calls).
 
 ## Documentation, Editor Support & Assets
 

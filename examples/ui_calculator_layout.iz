@@ -1,0 +1,45 @@
+draw std/io
+draw std/mem
+draw std/str
+draw std/ui
+
+bridge "C" {
+    forge abs(x: i32) -> i32
+}
+
+forge main() -> int {
+    // 1. 4x5 Calculator button grid layout via std/ui (280x360 window)
+    let cw = ui_grid_cell_w(280, 4, 8, 12)
+    let ch = ui_grid_cell_h(260, 5, 8, 12)
+    let hit = ui_hit_test_grid(0, 80, 4, 5, cw, ch, 8, 12, 30, 110)
+    given hit != 0 { give 1 }
+
+    // 2. Packed RGBA color roundtrip
+    let accent = ui_rgba(30, 144, 255, 255)
+    given ui_color_r(accent) != 30 || ui_color_g(accent) != 144 || ui_color_b(accent) != 255 { give 2 }
+
+    // 3. 64-bit pointer storage without splitting into two 32-bit ints
+    let arena = zone_new(4096)
+    let table = zone_alloc(arena, 32)
+    let label = str_zone_concat(arena, "Izel ", "Calculator")
+    write_ptr(table, 0, label)
+    let loaded = read_ptr(table, 0)
+    let addr = ptr_to_int(loaded)
+    let back = int_to_ptr(addr)
+    write_i64(table, 1, addr)
+    let saved_addr = read_i64(table, 1)
+    given saved_addr != ptr_to_int(back) {
+        zone_free(arena)
+        give 3
+    }
+
+    // 4. Unmangled bridge "C" FFI call
+    given abs(-42) != 42 {
+        zone_free(arena)
+        give 4
+    }
+
+    zone_free(arena)
+    println("ui_calculator_layout: OK")
+    give 0
+}

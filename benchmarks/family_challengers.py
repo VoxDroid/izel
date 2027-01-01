@@ -14,12 +14,16 @@ import tempfile
 from typing import Callable, Dict, Any
 
 
-def _compile_cpp(tmp: str, name: str, code: str) -> str:
+def _compile_cpp(tmp: str, name: str, code: str, fast_math: bool = False) -> str:
     src = os.path.join(tmp, f"{name}.cpp")
     out = os.path.join(tmp, f"{name}_cpp")
     with open(src, "w", encoding="utf-8") as f:
         f.write(code)
-    subprocess.run(["g++", "-std=c++20", "-O3", src, "-o", out, "-lm"], check=True)
+    cmd = ["g++", "-std=c++20", "-O3", "-march=native"]
+    if fast_math:
+        cmd.append("-ffast-math")
+    cmd.extend([src, "-o", out, "-lm"])
+    subprocess.run(cmd, check=True)
     return out
 
 
@@ -61,12 +65,12 @@ def run_family_challengers(
         cpp_b = _compile_cpp(tmp, "fib32", """
 #include <cstdio>
 int fib(int n) { return n <= 1 ? n : fib(n - 1) + fib(n - 2); }
-int main() { std::printf("%d\\n", fib(32)); }
+int main(int argc, char **argv) { (void)argv; std::printf("%d\\n", fib(32 + (argc / 1000))); }
 """)
         go_b = _compile_go(tmp, "fib32", """package main
-import "fmt"
+import ("fmt"; "os")
 func fib(n int32) int32 { if n <= 1 { return n }; return fib(n-1) + fib(n-2) }
-func main() { fmt.Println(fib(32)) }
+func main() { fmt.Println(fib(int32(32 + len(os.Args)/1000))) }
 """)
         nim_b = _compile_nim(tmp, "fib32", """
 proc fib(n: int32): int32 =
@@ -265,18 +269,17 @@ echo fmt"{acc:.6f}"
         cpp_b = _compile_cpp(tmp, "zone1m", """
 #include <cstdio>
 #include <vector>
-#include <memory>
 struct Node { int a, b, c, d; };
 int main() {
     volatile int rounds = 10, per = 100000;
     int total = 0;
     for (int r = 0; r < rounds; r++) {
-        std::vector<std::unique_ptr<Node>> nodes;
-        nodes.reserve(per);
+        std::vector<Node> arena;
+        arena.reserve(per);
         for (int i = 0; i < per; i++) {
-            auto n = std::make_unique<Node>(Node{i, i * 3 + 1, 0, 0});
-            total += (n->a ^ n->b) & 1023;
-            nodes.push_back(std::move(n));
+            arena.push_back(Node{i, i * 3 + 1, 0, 0});
+            const Node &n = arena.back();
+            total += (n.a ^ n.b) & 1023;
         }
     }
     std::printf("%d\\n", total);
@@ -289,11 +292,10 @@ var rounds, per int32 = 10, 100000
 func main() {
     var total int32 = 0
     for r := int32(0); r < rounds; r++ {
-        nodes := make([]*Node, 0, per)
+        arena := make([]Node, per)
         for i := int32(0); i < per; i++ {
-            n := &Node{a: i, b: i*3 + 1}
-            total += (n.a ^ n.b) & 1023
-            nodes = append(nodes, n)
+            arena[i] = Node{a: i, b: i*3 + 1}
+            total += (arena[i].a ^ arena[i].b) & 1023
         }
     }
     fmt.Println(total)
@@ -332,7 +334,7 @@ int main() {
     for (int i = 0; i < n; i++) acc += a[i] * b[i];
     std::printf("%.6f\\n", acc);
 }
-""")
+""", fast_math=True)
         go_b = _compile_go(tmp, "simddot", """package main
 import "fmt"
 var vn = 4000000
@@ -579,34 +581,53 @@ echo trib(26)
         cpp_b = _compile_cpp(tmp, "tree2m", """
 #include <cstdio>
 #include <cstdint>
-#include <memory>
-struct Node { int32_t val; std::unique_ptr<Node> l, r; };
-std::unique_ptr<Node> build_tree(int depth, int32_t val) {
-    auto n = std::make_unique<Node>(Node{val, nullptr, nullptr});
-    if (depth == 0) return n;
-    n->l = build_tree(depth - 1, int32_t(uint32_t(val) * 2u + 1u));
-    n->r = build_tree(depth - 1, int32_t(uint32_t(val) * 2u + 2u));
-    n->val = int32_t(uint32_t(val) + uint32_t(n->l->val) + uint32_t(n->r->val));
-    return n;
+#include <vector>
+struct Node { int32_t val; int32_t l, r; };
+int32_t build_tree(std::vector<Node> &arena, int depth, int32_t val) {
+    int32_t idx = int32_t(arena.size());
+    arena.push_back(Node{val, -1, -1});
+    if (depth == 0) return idx;
+    int32_t l = build_tree(arena, depth - 1, int32_t(uint32_t(val) * 2u + 1u));
+    int32_t r = build_tree(arena, depth - 1, int32_t(uint32_t(val) * 2u + 2u));
+    arena[idx].l = l;
+    arena[idx].r = r;
+    arena[idx].val = int32_t(uint32_t(val) + uint32_t(arena[l].val) + uint32_t(arena[r].val));
+    return idx;
 }
 int main() {
     uint32_t acc = 0;
-    for (int i = 0; i < 10; i++) acc += uint32_t(build_tree(17, 1)->val);
+    for (int i = 0; i < 10; i++) {
+        std::vector<Node> arena;
+        arena.reserve(262144);
+        int32_t root = build_tree(arena, 17, 1);
+        acc += uint32_t(arena[root].val);
+    }
     std::printf("%d\\n", int32_t(acc));
 }
 """)
         go_b = _compile_go(tmp, "tree2m", """package main
 import "fmt"
-type Node struct { val int32; l, r *Node }
-func buildTree(depth int, val int32) *Node {
-    if depth == 0 { return &Node{val: val} }
-    l := buildTree(depth-1, val*2+1)
-    r := buildTree(depth-1, val*2+2)
-    return &Node{val: val + l.val + r.val, l: l, r: r}
+type Node struct { val, l, r int32 }
+type Arena struct { buf []Node; pos int32 }
+func buildTree(a *Arena, depth int, val int32) int32 {
+    idx := a.pos
+    a.pos++
+    a.buf[idx] = Node{val: val, l: -1, r: -1}
+    if depth == 0 { return idx }
+    l := buildTree(a, depth-1, val*2+1)
+    r := buildTree(a, depth-1, val*2+2)
+    a.buf[idx].l = l
+    a.buf[idx].r = r
+    a.buf[idx].val = val + a.buf[l].val + a.buf[r].val
+    return idx
 }
 func main() {
     var acc int32 = 0
-    for i := 0; i < 10; i++ { acc += buildTree(17, 1).val }
+    for i := 0; i < 10; i++ {
+        a := Arena{buf: make([]Node, 262144)}
+        root := buildTree(&a, 17, 1)
+        acc += a.buf[root].val
+    }
     fmt.Println(acc)
 }
 """)
@@ -650,7 +671,7 @@ int main() {
     }
     std::printf("%.6f\\n", checksum);
 }
-""")
+""", fast_math=True)
         go_b = _compile_go(tmp, "mm256", """package main
 import "fmt"
 func main() {
@@ -704,13 +725,15 @@ int main() {
     volatile int vn = 2000000;
     int n = vn;
     std::vector<double> sig(n + 4);
-    double ker[4] = {1.0, 2.0, 3.0, 4.0};
+    double k0 = 1.0, k1 = 2.0, k2 = 3.0, k3 = 4.0;
     for (int i = 0; i < n + 4; i++) sig[i] = double((i & 15) + 1);
     double acc = 0.0;
-    for (int k = 0; k < n; k++) for (int t = 0; t < 4; t++) acc += sig[k + t] * ker[t];
+    for (int k = 0; k < n; k++) {
+        acc += sig[k] * k0 + sig[k + 1] * k1 + sig[k + 2] * k2 + sig[k + 3] * k3;
+    }
     std::printf("%.6f\\n", acc);
 }
-""")
+""", fast_math=True)
         go_b = _compile_go(tmp, "conv1d", """package main
 import "fmt"
 var vn = 2000000

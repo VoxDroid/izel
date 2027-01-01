@@ -577,8 +577,8 @@ fn main() -> Result<()> {
                 lto: session.options.lto,
                 strip: session.options.strip,
                 no_std: session.options.no_std,
-                check_effects: session.options.check_effects,
-                check_contracts: session.options.check_contracts,
+                check_effects: session.options.effects_checked(),
+                check_contracts: session.options.contracts_checked(),
                 keep_witnesses: session.options.keep_witnesses,
                 edition: session.options.edition.clone(),
                 target: session.options.target.clone(),
@@ -823,7 +823,7 @@ fn main() -> Result<()> {
         println!("Borrow checking & lowering to MIR...");
     }
     let mut mir_lowerer = izel_mir::lower::MirLowerer::new();
-    mir_lowerer.check_contracts = session.options.check_contracts || session.options.keep_witnesses;
+    mir_lowerer.check_contracts = session.options.contracts_checked();
     let mut borrow_checker = izel_borrow::BorrowChecker::new();
     let mut mir_bodies = std::collections::HashMap::new();
 
@@ -982,6 +982,7 @@ fn main() -> Result<()> {
 
     match emit_kind {
         Some("obj") => {
+            let _ = codegen.ensure_c_main_wrapper();
             let out_path = session
                 .options
                 .output

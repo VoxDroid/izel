@@ -22,7 +22,6 @@ WORKLOADS = [
     ("simd_dot_4m", "07 · simd_dot_4m"),
     ("selfhost_lexer_1mb", "08 · lexer_1mb"),
     ("collatz_100k", "09 · collatz_100k"),
-    ("stage3_selfhost_compile", "10 · stage3_ir"),
     ("tribonacci_26", "11 · trib26"),
     ("zone_tree_2m", "12 · zone_tree_2m"),
     ("matmul_256_simd", "13 · matmul_256"),
@@ -131,7 +130,7 @@ def generate_chart(input_json: str, output_png: str, dpi: int = 160) -> None:
 
     ax.set_xlabel("Speedup Ratio (× faster than baseline, log scale; >1.0× = Izel faster)", color="#cbd5e1", fontsize=10, labelpad=8)
     ax.set_title(
-        f"Izel v{izel_ver} Live 14-Domain Benchmarks — {wins_overall}/14 #1 Overall · {wins_rs}/14 vs Rust · {wins_cpp}/14 vs C++20",
+        f"Izel v{izel_ver} Fair 13-Domain Runtime Benchmarks — {wins_overall}/{len(labels)} #1 Overall · {wins_rs}/{len(labels)} vs Rust · {wins_cpp}/{len(labels)} vs C++20",
         color="#f8fafc",
         fontsize=12.5,
         fontweight="bold",
