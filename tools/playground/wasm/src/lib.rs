@@ -2522,8 +2522,17 @@ pub fn inspect_ast(source: &str) -> String {
             Item::Static(st) => {
                 lines.push(format!("  - static {}", st.name));
             }
-            _ => {
-                lines.push("  - item".to_string());
+            Item::Alias(a) => {
+                lines.push(format!("  - alias {}", a.name));
+            }
+            Item::Macro(m) => {
+                lines.push(format!("  - macro {}", m.name));
+            }
+            Item::Echo(_) => {
+                lines.push("  - echo".to_string());
+            }
+            Item::Bridge(b) => {
+                lines.push(format!("  - bridge {}", b.abi.as_deref().unwrap_or("C")));
             }
         }
     }
@@ -2578,7 +2587,7 @@ pub fn run_playground(source: &str) -> String {
             }
             stderr.push_str(&runtime_err);
             format!(
-                "{{\"ok\":true,\"tokens\":{},\"frontend_status\":\"typecheck passed\",\"diagnostics\":[],\"runtime_ok\":false,\"exit_code\":1,\"stdout\":{},\"stderr\":{}}}",
+                "{{\"ok\":false,\"tokens\":{},\"frontend_status\":\"typecheck passed\",\"diagnostics\":[],\"runtime_ok\":false,\"exit_code\":1,\"stdout\":{},\"stderr\":{}}}",
                 token_count,
                 json_escape(&evaluator.stdout),
                 json_escape(&stderr)

@@ -249,7 +249,6 @@ impl<'a> Formatter<'a> {
                         .unwrap_or("");
                     self.push_str(text);
                     self.push_newline();
-                    self.last_token = None;
                     self.last_was_generic_close = false;
                     self.last_was_generic_args_close = false;
                     return;
@@ -771,7 +770,7 @@ forge second() -> i64 { 2 }
         fc.format_node(&gp);
         fc.format_element(&SyntaxElement::Token(token(TokenKind::Comment, 7, 11)));
         assert!(!fc.last_was_generic_close);
-        assert!(fc.last_token.is_none());
+        assert_eq!(fc.last_token, Some(TokenKind::Gt));
 
         // Non-generic `>` comparison operator must not set last_was_generic_close
         let cmp_src = "a>b";

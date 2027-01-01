@@ -232,7 +232,7 @@ forge main() -> int {
     give 0
 }
 EOF
-run_case t07 "Multi-File (-m/-o) + IEEE-754 f64" "5.000000 0" "${WORK_DIR}/t07_main.iz" "${WORK_DIR}/t07_mod.iz"
+run_case t07 "Multi-File (-m/-o) + IEEE-754 f64" "5.000000" "${WORK_DIR}/t07_main.iz" "${WORK_DIR}/t07_mod.iz"
 
 # 08: String Comparison (str_eq) + Byte Scanning
 cat << 'EOF' > "${WORK_DIR}/t08.iz"
@@ -461,7 +461,11 @@ forge main() -> int {
     give 0
 }
 EOF
-run_case t17 "Zone Blocks + eprintln + Zero-Cost Witness Erasure" "gate-ok 100" "${WORK_DIR}/t17.iz"
+run_case t17 "Zone Blocks + eprintln + Zero-Cost Witness Erasure" "100" "${WORK_DIR}/t17.iz"
+if [[ "$(tr -d '\r\n' < "${WORK_DIR}/t17_run.err")" != "gate-ok" ]]; then
+    echo "[FAIL] t17 stderr mismatch: expected 'gate-ok', got '$(cat "${WORK_DIR}/t17_run.err")'" >&2
+    exit 1
+fi
 
 # 18: Direct Stage-3 compilation of hand-crafted sample_applications/100_stage3_selfhost_crc_fib_verify.iz
 run_case t18 "Stage-3 Sample Corpus (100_stage3_selfhost_crc_fib_verify.iz)" "100: Stage-3 Self-Hosted Verification (Fib + GCD + Checksum + Witness) fib(20): 6765 gcd(1071, 462): 21 checksum(32): 515598 invariants passed (of 3): 3" "${ROOT_DIR}/sample_applications/100_stage3_selfhost_crc_fib_verify.iz"

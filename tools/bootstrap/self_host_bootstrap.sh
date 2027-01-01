@@ -135,7 +135,12 @@ echo "[bootstrap] running stage1 JIT smoke check"
 (
     cd "${ROOT_DIR}"
     run_stage "stage1 sieve smoke" "${STAGE_DIR}/stage1-smoke.log" "${STAGE1_BIN}" sample_applications/001_sieve_of_eratosthenes.iz --run
-    STAGE1_SMOKE_OUT="$(normalize_ws "${STAGE_DIR}/stage1-smoke.log")"
+    awk '/^----------------------$/{f=1;next} f' "${STAGE_DIR}/stage1-smoke.log" > "${STAGE_DIR}/stage1-smoke-body.log"
+    if [[ -s "${STAGE_DIR}/stage1-smoke-body.log" ]]; then
+        STAGE1_SMOKE_OUT="$(normalize_ws "${STAGE_DIR}/stage1-smoke-body.log")"
+    else
+        STAGE1_SMOKE_OUT="$(normalize_ws "${STAGE_DIR}/stage1-smoke.log")"
+    fi
     EXPECTED_SMOKE=$'001: Sieve of Eratosthenes (limit = 10000)\nprimes found: 1229\ntwin prime pairs: 205\nlargest prime gap: 36\nlargest prime <= 10000: 9973'
     if [[ "${STAGE1_SMOKE_OUT}" != "${EXPECTED_SMOKE}" ]]; then
         echo "error: stage1 sieve smoke check mismatch: got '${STAGE1_SMOKE_OUT}', expected '${EXPECTED_SMOKE}'" >&2

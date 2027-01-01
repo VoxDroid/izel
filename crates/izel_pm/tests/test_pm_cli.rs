@@ -234,6 +234,15 @@ fn cli_add_and_remove_update_manifest_dependencies() {
     assert!(src_after_add.contains("[dev-dependencies]"));
     assert!(src_after_add.contains("insta = \"1.39.0\""));
 
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        fs::set_permissions(&manifest, fs::Permissions::from_mode(0o444)).unwrap();
+        let rm_ro = run_izel_pm_in(&["remove", "regex"], &root);
+        fs::set_permissions(&manifest, fs::Permissions::from_mode(0o644)).unwrap();
+        assert!(!rm_ro.status.success());
+    }
+
     let remove_out = run_izel_pm_in(&["remove", "regex"], &root);
     assert!(
         remove_out.status.success(),

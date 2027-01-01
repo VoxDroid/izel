@@ -46,6 +46,9 @@ forge net_raw_udp_send_to_port(handle: int, host: str, port: int, data: str) -> 
 @intrinsic("net_udp_recv")
 forge net_raw_udp_recv(handle: int, max_bytes: int, timeout_ms: int) -> str
 
+@intrinsic("net_udp_recv_hex")
+forge net_raw_udp_recv_hex(handle: int, max_bytes: int, timeout_ms: int) -> str
+
 @intrinsic("net_udp_close")
 forge net_raw_udp_close(handle: int) -> int
 
@@ -137,6 +140,11 @@ forge net_udp_close(sock: int) -> int {
 // Frees a heap-allocated string returned by `net_tcp_read` or `net_udp_recv`.
 forge net_free_str(s: str) -> void {
     net_raw_free(s);
+}
+
+// Receives up to `max_bytes` from a UDP socket and returns lowercase hex encoding (binary-safe).
+forge net_udp_recv_hex(handle: int, max_bytes: int, timeout_ms: int) -> str {
+    give net_raw_udp_recv_hex(handle, max_bytes, timeout_ms);
 }
 
 // Returns true iff `port` is a valid non-zero TCP/UDP port (1..=65535).

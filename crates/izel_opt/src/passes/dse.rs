@@ -33,7 +33,7 @@ impl DsePass {
         !matches!(op, Operand::Move(_))
     }
 
-    fn rvalue_is_pure(rv: &Rvalue) -> bool {
+    fn rvalue_is_pure(rv: &Rvalue, dest_bits: i128) -> bool {
         match rv {
             Rvalue::Use(op) => Self::operand_is_pure(op),
             Rvalue::Unary(op, operand) => {
@@ -44,7 +44,7 @@ impl DsePass {
                     BinOp::Div | BinOp::Rem => false,
                     BinOp::Shl | BinOp::Shr => matches!(
                         rhs,
-                        Operand::Constant(izel_mir::Constant::Int(s)) if (0..32).contains(s)
+                        Operand::Constant(izel_mir::Constant::Int(s)) if (0..dest_bits).contains(s)
                     ),
                     _ => true,
                 };
@@ -101,7 +101,12 @@ impl Pass<MirBody> for DsePass {
             for idx in (0..insts.len()).rev() {
                 match &insts[idx] {
                     Instruction::Assign(dst, rv) => {
-                        if overwritten.contains(dst) && Self::rvalue_is_pure(rv) {
+                        let dest_bits = body
+                            .locals
+                            .get(dst.0)
+                            .and_then(|ld| ld.int_bit_width())
+                            .unwrap_or(32) as i128;
+                        if overwritten.contains(dst) && Self::rvalue_is_pure(rv, dest_bits) {
                             keep[idx] = false;
                             changed = true;
                         } else {

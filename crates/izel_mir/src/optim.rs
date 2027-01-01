@@ -1,4 +1,5 @@
 use crate::*;
+use izel_typeck::type_system::PrimType;
 use std::collections::{HashMap, HashSet};
 
 pub struct ConstFold;
@@ -13,7 +14,6 @@ impl ConstFold {
         for block in body.blocks.node_weights_mut() {
             for instr in &mut block.instructions {
                 if let Instruction::Assign(dst, rv) = instr {
-                    use izel_typeck::type_system::PrimType;
                     let dst_prim = match body.locals.get(dst.0).map(|l| &l.ty) {
                         Some(Type::Prim(p)) => Some(*p),
                         _ => None,
@@ -590,7 +590,7 @@ fn int_width_and_min(dest: Local, locals: &[crate::LocalData]) -> (i128, Option<
         Some(Type::Prim(PrimType::I8)) => (8, Some(i8::MIN as i128)),
         Some(Type::Prim(PrimType::I16)) => (16, Some(i16::MIN as i128)),
         Some(Type::Prim(PrimType::I32)) => (32, Some(i32::MIN as i128)),
-        Some(Type::Prim(PrimType::I64)) => (64, Some(i64::MIN as i128)),
+        Some(Type::Prim(izel_typeck::type_system::PrimType::I64)) => (64, Some(i64::MIN as i128)),
         Some(Type::Prim(PrimType::I128)) => (128, Some(i128::MIN)),
         Some(Type::Prim(PrimType::U8)) => (8, None),
         Some(Type::Prim(PrimType::U16)) => (16, None),
@@ -851,41 +851,29 @@ impl Licm {
 
     pub fn run_changed(body: &mut MirBody) -> bool {
         let mut any_changed = false;
+        let doms = petgraph::algo::dominators::simple_fast(&body.blocks, body.entry);
         let mut back_edges = Vec::new();
         for edge_idx in body.blocks.edge_indices() {
             let (src, dst) = body
                 .blocks
                 .edge_endpoints(edge_idx)
                 .expect("edge index must have endpoints");
-            if dst.index() <= src.index() {
+            if doms
+                .dominators(src)
+                .is_some_and(|mut it| it.any(|d| d == dst))
+            {
                 back_edges.push((src, dst));
             }
         }
 
         for (tail, header) in back_edges {
-            // Verify `header` dominates `tail` (tail is unreachable from entry if header is removed).
-            if header != body.entry {
-                let mut seen = HashSet::new();
-                let mut stack = vec![body.entry];
-                seen.insert(body.entry);
-                while let Some(n) = stack.pop() {
-                    for succ in body
-                        .blocks
-                        .neighbors_directed(n, petgraph::Direction::Outgoing)
-                    {
-                        if succ != header && seen.insert(succ) {
-                            stack.push(succ);
-                        }
-                    }
-                }
-                if seen.contains(&tail) {
-                    continue;
-                }
-            }
             let mut loop_nodes = HashSet::new();
             loop_nodes.insert(header);
-            let mut work = vec![tail];
-            loop_nodes.insert(tail);
+            let mut work = Vec::new();
+            if tail != header {
+                loop_nodes.insert(tail);
+                work.push(tail);
+            }
             while let Some(node) = work.pop() {
                 for pred in body
                     .blocks
@@ -913,11 +901,27 @@ impl Licm {
                 continue;
             }
 
+            // Blocks that can reach `preheader_id` without passing through the loop.
+            let mut pre_reach = HashSet::new();
+            let mut pre_work = vec![preheader_id];
+            pre_reach.insert(preheader_id);
+            while let Some(n) = pre_work.pop() {
+                for pred in body
+                    .blocks
+                    .neighbors_directed(n, petgraph::Direction::Incoming)
+                {
+                    if !loop_nodes.contains(&pred) && pre_reach.insert(pred) {
+                        pre_work.push(pred);
+                    }
+                }
+            }
+
             let mut loop_def_counts: HashMap<Local, usize> = HashMap::new();
             let mut outer_defs: HashSet<Local> = (0..body.arg_count).map(Local).collect();
             let mut mut_ref_taken: HashSet<Local> = HashSet::new();
             for node in body.blocks.node_indices() {
                 let in_loop = loop_nodes.contains(&node);
+                let in_pre = pre_reach.contains(&node);
                 for instr in &body.blocks[node].instructions {
                     if let Instruction::Assign(_, Rvalue::Ref(target, true)) = instr {
                         mut_ref_taken.insert(*target);
@@ -928,7 +932,7 @@ impl Licm {
                         | Instruction::Call(Some(l), _, _) => {
                             if in_loop {
                                 *loop_def_counts.entry(*l).or_insert(0) += 1;
-                            } else {
+                            } else if in_pre {
                                 outer_defs.insert(*l);
                             }
                         }
@@ -1016,37 +1020,64 @@ impl Licm {
                     true
                 };
                 let mut hoisted = Vec::new();
-                let mut kept = Vec::new();
                 let mut hoisted_spans = Vec::new();
-                let mut kept_spans = Vec::new();
-                for (old_idx, instr) in body.blocks[node].instructions.drain(..).enumerate() {
-                    let sp = body.instr_spans.remove(&(node, old_idx));
-                    let is_invariant = match &instr {
-                        Instruction::Assign(dest, rv)
-                            if !rvalue_blocks_licm(rv)
-                                && !rvalue_may_trap(rv, *dest, &body.locals) =>
-                        {
-                            let mut used = HashSet::new();
-                            collect_used_locals_rvalue(rv, &mut used);
-                            (dominates_all_exits || !outer_uses.contains(dest))
-                                && !outer_defs.contains(dest)
-                                && !mut_ref_taken.contains(dest)
-                                && !loop_storage_locals.contains(dest)
-                                && loop_def_counts.get(dest).copied().unwrap_or(0) == 1
-                                && used.iter().all(|l| {
-                                    !loop_def_counts.contains_key(l) && !mut_ref_taken.contains(l)
-                                })
+                let mut hoisted_locals: HashSet<Local> = HashSet::new();
+                let mut remaining: Vec<(Instruction, Option<u32>)> = body.blocks[node]
+                    .instructions
+                    .drain(..)
+                    .enumerate()
+                    .map(|(old_idx, instr)| (instr, body.instr_spans.remove(&(node, old_idx))))
+                    .collect();
+                loop {
+                    let mut round_changed = false;
+                    let mut next_remaining = Vec::with_capacity(remaining.len());
+                    for (instr, sp) in remaining {
+                        let hoist_dest = match &instr {
+                            Instruction::Assign(dest, rv)
+                                if !rvalue_blocks_licm(rv)
+                                    && !rvalue_may_trap(rv, *dest, &body.locals) =>
+                            {
+                                let mut used = HashSet::new();
+                                collect_used_locals_rvalue(rv, &mut used);
+                                let mut operands_ok = true;
+                                for l in &used {
+                                    let def_ok = !loop_def_counts.contains_key(l)
+                                        || hoisted_locals.contains(l);
+                                    if !def_ok || mut_ref_taken.contains(l) {
+                                        operands_ok = false;
+                                        break;
+                                    }
+                                }
+                                let ok = (dominates_all_exits || !outer_uses.contains(dest))
+                                    && !outer_defs.contains(dest)
+                                    && !mut_ref_taken.contains(dest)
+                                    && !loop_storage_locals.contains(dest)
+                                    && loop_def_counts.get(dest).copied().unwrap_or(0) == 1
+                                    && operands_ok;
+                                if ok {
+                                    Some(*dest)
+                                } else {
+                                    None
+                                }
+                            }
+                            _ => None,
+                        };
+                        if let Some(d) = hoist_dest {
+                            hoisted_locals.insert(d);
+                            hoisted.push(instr);
+                            hoisted_spans.push(sp);
+                            round_changed = true;
+                        } else {
+                            next_remaining.push((instr, sp));
                         }
-                        _ => false,
-                    };
-                    if is_invariant {
-                        hoisted.push(instr);
-                        hoisted_spans.push(sp);
-                    } else {
-                        kept.push(instr);
-                        kept_spans.push(sp);
+                    }
+                    remaining = next_remaining;
+                    if !round_changed {
+                        break;
                     }
                 }
+                let (kept, kept_spans): (Vec<Instruction>, Vec<Option<u32>>) =
+                    remaining.into_iter().unzip();
                 if !hoisted.is_empty() {
                     any_changed = true;
                 }
@@ -2210,7 +2241,7 @@ mod v0292_coverage_tests {
         BasicBlock, BinOp, Constant, Instruction, Local, LocalData, MirBody, Operand, Rvalue,
         Terminator,
     };
-    use izel_typeck::type_system::{PrimType, Type};
+    use izel_typeck::type_system::Type;
 
     #[test]
     fn test_v0292_const_fold_all_integer_widths_and_ops() {
@@ -2278,7 +2309,7 @@ mod v0292_coverage_tests {
             BasicBlock, BinOp, Constant, ControlFlow, Instruction, Local, LocalData, MirBody,
             Operand, Rvalue, Terminator,
         };
-        use izel_typeck::type_system::{PrimType, Type};
+        use izel_typeck::type_system::Type;
 
         let mut body = MirBody::new();
         let a = Local(0);
@@ -2289,7 +2320,7 @@ mod v0292_coverage_tests {
         for name in ["a", "b", "c", "d", "e"] {
             body.locals.push(LocalData {
                 name: name.into(),
-                ty: Type::Prim(PrimType::I64),
+                ty: Type::Prim(izel_typeck::type_system::PrimType::I64),
             });
         }
         let bb0 = body.entry;
@@ -2367,11 +2398,11 @@ mod v0292_coverage_tests {
         let mut callee = MirBody::new();
         callee.locals.push(LocalData {
             name: "x".into(),
-            ty: Type::Prim(PrimType::I64),
+            ty: Type::Prim(izel_typeck::type_system::PrimType::I64),
         });
         callee.locals.push(LocalData {
             name: "r".into(),
-            ty: Type::Prim(PrimType::I64),
+            ty: Type::Prim(izel_typeck::type_system::PrimType::I64),
         });
         callee.blocks[callee.entry]
             .instructions
@@ -2389,7 +2420,7 @@ mod v0292_coverage_tests {
         let mut caller = MirBody::new();
         caller.locals.push(LocalData {
             name: "v".into(),
-            ty: Type::Prim(PrimType::I64),
+            ty: Type::Prim(izel_typeck::type_system::PrimType::I64),
         });
         caller.blocks[caller.entry]
             .instructions
@@ -2837,7 +2868,7 @@ mod v0292_coverage_tests {
             BasicBlock, BinOp, Constant, ControlFlow, Instruction, Local, LocalData, MirBody,
             Operand, Rvalue, Terminator, UnOp,
         };
-        use izel_typeck::type_system::{PrimType, Type};
+        use izel_typeck::type_system::Type;
 
         // 0. LocalData::is_bool (lib.rs L53-56)
         assert!(LocalData {
@@ -2847,7 +2878,7 @@ mod v0292_coverage_tests {
         .is_bool());
         assert!(!LocalData {
             name: "i".into(),
-            ty: Type::Prim(PrimType::I64)
+            ty: Type::Prim(izel_typeck::type_system::PrimType::I64)
         }
         .is_bool());
 
@@ -2856,11 +2887,11 @@ mod v0292_coverage_tests {
         let mut sw = MirBody::new();
         sw.locals.push(LocalData {
             name: "a".into(),
-            ty: Type::Prim(PrimType::I64),
+            ty: Type::Prim(izel_typeck::type_system::PrimType::I64),
         });
         sw.locals.push(LocalData {
             name: "p".into(),
-            ty: Type::Prim(PrimType::I64),
+            ty: Type::Prim(izel_typeck::type_system::PrimType::I64),
         });
         let b1 = sw.blocks.add_node(BasicBlock {
             instructions: vec![],
@@ -2895,27 +2926,27 @@ mod v0292_coverage_tests {
         pp.arg_count = 1;
         pp.locals.push(LocalData {
             name: "arg0".into(),
-            ty: Type::Prim(PrimType::I64),
+            ty: Type::Prim(izel_typeck::type_system::PrimType::I64),
         }); // 0
         pp.locals.push(LocalData {
             name: "c1".into(),
-            ty: Type::Prim(PrimType::I64),
+            ty: Type::Prim(izel_typeck::type_system::PrimType::I64),
         }); // 1
         pp.locals.push(LocalData {
             name: "c2".into(),
-            ty: Type::Prim(PrimType::I64),
+            ty: Type::Prim(izel_typeck::type_system::PrimType::I64),
         }); // 2
         pp.locals.push(LocalData {
             name: "phi_c".into(),
-            ty: Type::Prim(PrimType::I64),
+            ty: Type::Prim(izel_typeck::type_system::PrimType::I64),
         }); // 3
         pp.locals.push(LocalData {
             name: "phi_v".into(),
-            ty: Type::Prim(PrimType::I64),
+            ty: Type::Prim(izel_typeck::type_system::PrimType::I64),
         }); // 4
         pp.locals.push(LocalData {
             name: "phi_u".into(),
-            ty: Type::Prim(PrimType::I64),
+            ty: Type::Prim(izel_typeck::type_system::PrimType::I64),
         }); // 5
         let left = pp.blocks.add_node(BasicBlock {
             instructions: vec![],
@@ -2972,11 +3003,11 @@ mod v0292_coverage_tests {
         let mut cfg = MirBody::new();
         cfg.locals.push(LocalData {
             name: "x".into(),
-            ty: Type::Prim(PrimType::I64),
+            ty: Type::Prim(izel_typeck::type_system::PrimType::I64),
         });
         cfg.locals.push(LocalData {
             name: "y".into(),
-            ty: Type::Prim(PrimType::I64),
+            ty: Type::Prim(izel_typeck::type_system::PrimType::I64),
         });
         let mid = cfg.blocks.add_node(BasicBlock {
             instructions: vec![],
@@ -3007,15 +3038,15 @@ mod v0292_coverage_tests {
         callee_a.arg_count = 1;
         callee_a.locals.push(LocalData {
             name: "a".into(),
-            ty: Type::Prim(PrimType::I64),
+            ty: Type::Prim(izel_typeck::type_system::PrimType::I64),
         });
         callee_a.locals.push(LocalData {
             name: "b".into(),
-            ty: Type::Prim(PrimType::I64),
+            ty: Type::Prim(izel_typeck::type_system::PrimType::I64),
         });
         callee_a.locals.push(LocalData {
             name: "c".into(),
-            ty: Type::Prim(PrimType::I64),
+            ty: Type::Prim(izel_typeck::type_system::PrimType::I64),
         });
         callee_a.blocks[callee_a.entry].instructions.extend([
             Instruction::Assign(Local(1), Rvalue::Use(Operand::Copy(Local(0)))),
@@ -3044,7 +3075,7 @@ mod v0292_coverage_tests {
         callee_b.arg_count = 1;
         callee_b.locals.push(LocalData {
             name: "a".into(),
-            ty: Type::Prim(PrimType::I64),
+            ty: Type::Prim(izel_typeck::type_system::PrimType::I64),
         });
         callee_b.blocks[callee_b.entry].instructions.extend([
             Instruction::ZoneEnter("z".into()),
@@ -3059,15 +3090,15 @@ mod v0292_coverage_tests {
         caller.arg_count = 1;
         caller.locals.push(LocalData {
             name: "x".into(),
-            ty: Type::Prim(PrimType::I64),
+            ty: Type::Prim(izel_typeck::type_system::PrimType::I64),
         });
         caller.locals.push(LocalData {
             name: "r1".into(),
-            ty: Type::Prim(PrimType::I64),
+            ty: Type::Prim(izel_typeck::type_system::PrimType::I64),
         });
         caller.locals.push(LocalData {
             name: "r2".into(),
-            ty: Type::Prim(PrimType::I64),
+            ty: Type::Prim(izel_typeck::type_system::PrimType::I64),
         });
         caller.blocks[caller.entry].instructions.extend([
             Instruction::Call(
@@ -3094,7 +3125,7 @@ mod v0292_coverage_tests {
 
     #[test]
     fn test_v0292_optim_near_100_all_remaining_branches() {
-        let i64_ty = Type::Prim(PrimType::I64);
+        let i64_ty = Type::Prim(izel_typeck::type_system::PrimType::I64);
         let bool_ty = Type::Prim(PrimType::Bool);
         let str_ty = Type::Prim(PrimType::Str);
 
@@ -3669,7 +3700,7 @@ mod v0292_coverage_tests {
 
     #[test]
     fn test_v0292_mir_optim_licm_gvn_copyprop_and_phi_edges() {
-        let i64_ty = Type::Prim(PrimType::I64);
+        let i64_ty = Type::Prim(izel_typeck::type_system::PrimType::I64);
         let f64_ty = Type::Prim(PrimType::F64);
 
         // 1. LICM: SwitchInt preheader (L727), mut_ref_taken (L737), Call(None) (L749, L779), Div by 0 (L767)
@@ -3847,7 +3878,7 @@ mod v0292_coverage_tests {
 
     #[test]
     fn test_v0301_optim_all_remaining_branches() {
-        let i64_ty = Type::Prim(PrimType::I64);
+        let i64_ty = Type::Prim(izel_typeck::type_system::PrimType::I64);
         let bool_ty = Type::Prim(PrimType::Bool);
 
         // 1. ConstFold: Shl/Shr out-of-range (<0 and >=64), SwitchInt Bool(false), Float const,
@@ -4239,7 +4270,7 @@ mod v0292_coverage_tests {
             &[]
         ));
 
-        let i64_ty = Type::Prim(PrimType::I64);
+        let i64_ty = Type::Prim(izel_typeck::type_system::PrimType::I64);
         let mut body = MirBody::new();
         body.arg_count = 1;
         for i in 0..5 {
@@ -4321,7 +4352,7 @@ mod v0292_coverage_tests {
         for name in ["n", "x", "r", "d"] {
             lbody.locals.push(LocalData {
                 name: name.into(),
-                ty: Type::Prim(PrimType::I64),
+                ty: Type::Prim(izel_typeck::type_system::PrimType::I64),
             });
         }
         let pre = lbody.entry;
@@ -4361,7 +4392,7 @@ mod v0292_coverage_tests {
         for name in ["arg", "a", "b", "r"] {
             cbody.locals.push(LocalData {
                 name: name.into(),
-                ty: Type::Prim(PrimType::I64),
+                ty: Type::Prim(izel_typeck::type_system::PrimType::I64),
             });
         }
         let ce = cbody.entry;
@@ -4384,7 +4415,7 @@ mod v0292_coverage_tests {
         let mut mbody = MirBody::new();
         mbody.locals.push(LocalData {
             name: "x".into(),
-            ty: Type::Prim(PrimType::I64),
+            ty: Type::Prim(izel_typeck::type_system::PrimType::I64),
         });
         let me = mbody.entry;
         let empty_dst = mbody.blocks.add_node(BasicBlock {
@@ -4409,11 +4440,11 @@ mod v0292_coverage_tests {
         tbody.arg_count = 1;
         tbody.locals.push(LocalData {
             name: "n".into(),
-            ty: Type::Prim(PrimType::I64),
+            ty: Type::Prim(izel_typeck::type_system::PrimType::I64),
         });
         tbody.locals.push(LocalData {
             name: "r".into(),
-            ty: Type::Prim(PrimType::I64),
+            ty: Type::Prim(izel_typeck::type_system::PrimType::I64),
         });
         let te = tbody.entry;
         tbody.blocks[te].instructions = vec![Instruction::Call(
@@ -4429,7 +4460,7 @@ mod v0292_coverage_tests {
         rbody.arg_count = 1;
         rbody.locals.push(LocalData {
             name: "n".into(),
-            ty: Type::Prim(PrimType::I64),
+            ty: Type::Prim(izel_typeck::type_system::PrimType::I64),
         });
         let re = rbody.entry;
         for _ in 0..38 {
@@ -4444,14 +4475,14 @@ mod v0292_coverage_tests {
 
     #[test]
     fn test_v0302_mir_optim_unit_100_percent_coverage() {
-        use izel_typeck::type_system::{PrimType, Type};
+        use izel_typeck::type_system::Type;
 
         // 1) ConstFold: all integer widths for trunc, Div, Rem, Shl, Shr (including out-of-range shifts)
         let int_types = [
             Type::Prim(PrimType::I8),
             Type::Prim(PrimType::I16),
             Type::Prim(PrimType::I32),
-            Type::Prim(PrimType::I64),
+            Type::Prim(izel_typeck::type_system::PrimType::I64),
             Type::Prim(PrimType::U8),
             Type::Prim(PrimType::U16),
             Type::Prim(PrimType::U32),
@@ -4591,7 +4622,7 @@ mod v0292_coverage_tests {
         for i in 0..5 {
             pf.locals.push(LocalData {
                 name: format!("v{i}"),
-                ty: Type::Prim(PrimType::I64),
+                ty: Type::Prim(izel_typeck::type_system::PrimType::I64),
             });
         }
         let pe = pf.entry;
@@ -4638,15 +4669,15 @@ mod v0292_coverage_tests {
         let mut lg = MirBody::new();
         lg.locals.push(LocalData {
             name: "x".into(),
-            ty: Type::Prim(PrimType::I64),
+            ty: Type::Prim(izel_typeck::type_system::PrimType::I64),
         });
         lg.locals.push(LocalData {
             name: "r".into(),
-            ty: Type::Prim(PrimType::I64),
+            ty: Type::Prim(izel_typeck::type_system::PrimType::I64),
         });
         lg.locals.push(LocalData {
             name: "p".into(),
-            ty: Type::Prim(PrimType::I64),
+            ty: Type::Prim(izel_typeck::type_system::PrimType::I64),
         });
         let le = lg.entry;
         let hdr = lg.blocks.add_node(BasicBlock {
@@ -4692,15 +4723,15 @@ mod v0292_coverage_tests {
         let mut cp = MirBody::new();
         cp.locals.push(LocalData {
             name: "a".into(),
-            ty: Type::Prim(PrimType::I64),
+            ty: Type::Prim(izel_typeck::type_system::PrimType::I64),
         });
         cp.locals.push(LocalData {
             name: "b".into(),
-            ty: Type::Prim(PrimType::I64),
+            ty: Type::Prim(izel_typeck::type_system::PrimType::I64),
         });
         cp.locals.push(LocalData {
             name: "c".into(),
-            ty: Type::Prim(PrimType::I64),
+            ty: Type::Prim(izel_typeck::type_system::PrimType::I64),
         });
         let ce = cp.entry;
         let cb = cp.blocks.add_node(BasicBlock {
@@ -4723,7 +4754,7 @@ mod v0292_coverage_tests {
         callee.arg_count = 1;
         callee.locals.push(LocalData {
             name: "x".into(),
-            ty: Type::Prim(PrimType::I64),
+            ty: Type::Prim(izel_typeck::type_system::PrimType::I64),
         });
         let cle = callee.entry;
         callee.blocks[cle].instructions = vec![
@@ -4738,11 +4769,11 @@ mod v0292_coverage_tests {
         let mut caller = MirBody::new();
         caller.locals.push(LocalData {
             name: "a".into(),
-            ty: Type::Prim(PrimType::I64),
+            ty: Type::Prim(izel_typeck::type_system::PrimType::I64),
         });
         caller.locals.push(LocalData {
             name: "r".into(),
-            ty: Type::Prim(PrimType::I64),
+            ty: Type::Prim(izel_typeck::type_system::PrimType::I64),
         });
         let cr_e = caller.entry;
         caller.blocks[cr_e].instructions = vec![
@@ -4765,7 +4796,7 @@ mod v0292_coverage_tests {
         let mut mb = MirBody::new();
         mb.locals.push(LocalData {
             name: "v".into(),
-            ty: Type::Prim(PrimType::I64),
+            ty: Type::Prim(izel_typeck::type_system::PrimType::I64),
         });
         let me = mb.entry;
         let mid = mb.blocks.add_node(BasicBlock {
@@ -4793,11 +4824,11 @@ mod v0292_coverage_tests {
         tco.arg_count = 1;
         tco.locals.push(LocalData {
             name: "n".into(),
-            ty: Type::Prim(PrimType::I64),
+            ty: Type::Prim(izel_typeck::type_system::PrimType::I64),
         });
         tco.locals.push(LocalData {
             name: "r".into(),
-            ty: Type::Prim(PrimType::I64),
+            ty: Type::Prim(izel_typeck::type_system::PrimType::I64),
         });
         let te = tco.entry;
         let thdr = tco.blocks.add_node(BasicBlock {
@@ -4817,11 +4848,11 @@ mod v0292_coverage_tests {
         sri.arg_count = 1;
         sri.locals.push(LocalData {
             name: "n".into(),
-            ty: Type::Prim(PrimType::I64),
+            ty: Type::Prim(izel_typeck::type_system::PrimType::I64),
         });
         sri.locals.push(LocalData {
             name: "r".into(),
-            ty: Type::Prim(PrimType::I64),
+            ty: Type::Prim(izel_typeck::type_system::PrimType::I64),
         });
         let se = sri.entry;
         sri.blocks[se].instructions = vec![
@@ -4838,10 +4869,10 @@ mod v0292_coverage_tests {
     #[test]
     fn wave6_mir_optim_remaining_branches() {
         use crate::{BasicBlock, Constant, ControlFlow, Rvalue};
-        use izel_typeck::type_system::{PrimType, Type};
+        use izel_typeck::type_system::Type;
 
         let mk_local = || LocalData {
-            ty: Type::Prim(PrimType::I64),
+            ty: Type::Prim(izel_typeck::type_system::PrimType::I64),
             name: String::new(),
         };
 
@@ -4947,9 +4978,9 @@ mod v0292_coverage_tests {
 
     #[test]
     fn wave7_mir_optim_remaining_branches() {
-        use izel_typeck::type_system::{PrimType, Type};
+        use izel_typeck::type_system::Type;
 
-        let i64_ty = Type::Prim(PrimType::I64);
+        let i64_ty = Type::Prim(izel_typeck::type_system::PrimType::I64);
         let mk_local = |name: &str| LocalData {
             ty: i64_ty.clone(),
             name: name.into(),
@@ -5167,7 +5198,7 @@ mod v0292_coverage_tests {
     fn wave8_unit_mir_optim_closure() {
         let mk_local = |name: &str| LocalData {
             name: name.into(),
-            ty: Type::Prim(PrimType::I64),
+            ty: Type::Prim(izel_typeck::type_system::PrimType::I64),
         };
 
         // 1. ConstFold: UnaryOp::Neg(Int), UnaryOp::Not(Bool), Phi self-ref & phi_defs_in_block (L216-223, L425-426)
@@ -5548,11 +5579,11 @@ mod v0292_coverage_tests {
             let mut body = MirBody::new();
             body.arg_count = 1;
             body.locals.push(LocalData {
-                ty: Type::Prim(PrimType::I64),
+                ty: Type::Prim(izel_typeck::type_system::PrimType::I64),
                 name: String::new(),
             });
             body.locals.push(LocalData {
-                ty: Type::Prim(PrimType::I64),
+                ty: Type::Prim(izel_typeck::type_system::PrimType::I64),
                 name: String::new(),
             });
             let b0 = body.entry;
@@ -5571,11 +5602,11 @@ mod v0292_coverage_tests {
         {
             let mut body = MirBody::new();
             body.locals.push(LocalData {
-                ty: Type::Prim(PrimType::I64),
+                ty: Type::Prim(izel_typeck::type_system::PrimType::I64),
                 name: String::new(),
             });
             body.locals.push(LocalData {
-                ty: Type::Prim(PrimType::I64),
+                ty: Type::Prim(izel_typeck::type_system::PrimType::I64),
                 name: String::new(),
             });
             let b0 = body.entry;
@@ -5590,7 +5621,7 @@ mod v0292_coverage_tests {
             let mut body2 = MirBody::new();
             for _ in 0..2 {
                 body2.locals.push(LocalData {
-                    ty: Type::Prim(PrimType::I64),
+                    ty: Type::Prim(izel_typeck::type_system::PrimType::I64),
                     name: String::new(),
                 });
             }
@@ -5776,12 +5807,16 @@ fn test_v0500_licm_trap_dominance_and_zone_guards() {
 
 #[test]
 fn test_v0510_rvalue_may_trap_all_int_widths() {
-    use izel_typeck::type_system::{PrimType, Type};
+    use izel_typeck::type_system::Type;
     let types = [
         (Type::Prim(PrimType::I8), 8i128, Some(i8::MIN as i128)),
         (Type::Prim(PrimType::I16), 16, Some(i16::MIN as i128)),
         (Type::Prim(PrimType::I32), 32, Some(i32::MIN as i128)),
-        (Type::Prim(PrimType::I64), 64, Some(i64::MIN as i128)),
+        (
+            Type::Prim(izel_typeck::type_system::PrimType::I64),
+            64,
+            Some(i64::MIN as i128),
+        ),
         (Type::Prim(PrimType::I128), 128, Some(i128::MIN)),
         (Type::Prim(PrimType::U8), 8, None),
         (Type::Prim(PrimType::U16), 16, None),
@@ -5845,7 +5880,7 @@ fn test_v0510_rvalue_may_trap_all_int_widths() {
 
 #[test]
 fn test_v0520_rvalue_may_trap_unsigned_div_rem_and_operand_type() {
-    use izel_typeck::type_system::{PrimType, Type};
+    use izel_typeck::type_system::Type;
     let locals = vec![
         crate::LocalData {
             name: "u".into(),
@@ -6116,7 +6151,7 @@ fn test_v0590_gvn_is_copy_type_allowlist_and_oob_local() {
         effects: izel_typeck::type_system::EffectSet::Concrete(vec![]),
     }));
     assert!(is_copy_type(&crate::Type::Optional(Box::new(
-        crate::Type::Prim(PrimType::I64),
+        crate::Type::Prim(izel_typeck::type_system::PrimType::I64),
     ))));
     assert!(!is_copy_type(&crate::Type::Cascade(Box::new(
         crate::Type::Adt(izel_resolve::DefId(1)),
@@ -6162,12 +6197,12 @@ fn test_v0600_gvn_str_not_copy_and_oob_dst_skipped() {
 
 #[test]
 fn test_v0670_sroa_skips_moved_src_local() {
-    use izel_typeck::type_system::{PrimType, Type};
+    use izel_typeck::type_system::Type;
     let mut body = MirBody::new();
     for i in 0..5 {
         body.locals.push(crate::LocalData {
             name: format!("l{}", i),
-            ty: Type::Prim(PrimType::I64),
+            ty: Type::Prim(izel_typeck::type_system::PrimType::I64),
         });
     }
     let entry = body.entry;
@@ -6214,7 +6249,7 @@ fn test_v0670_sroa_skips_moved_src_local() {
     for i in 0..3 {
         body2.locals.push(crate::LocalData {
             name: format!("r{}", i),
-            ty: Type::Prim(PrimType::I64),
+            ty: Type::Prim(izel_typeck::type_system::PrimType::I64),
         });
     }
     let e2 = body2.entry;
@@ -6236,7 +6271,6 @@ fn test_v0670_sroa_skips_moved_src_local() {
 #[cfg(test)]
 #[test]
 fn test_v0680_sroa_skips_moved_dst_and_storage_dead_src() {
-    use izel_typeck::type_system::PrimType;
     // Case 1: non-Copy dst = Copy(src); consume(Move(dst)); return Copy(src) -> must NOT rewrite Move(dst) to Move(src)
     let mut body = MirBody::new();
     body.locals.push(crate::LocalData {
@@ -6270,11 +6304,11 @@ fn test_v0680_sroa_skips_moved_dst_and_storage_dead_src() {
     let mut body2 = MirBody::new();
     body2.locals.push(crate::LocalData {
         name: "src".into(),
-        ty: Type::Prim(PrimType::I64),
+        ty: Type::Prim(izel_typeck::type_system::PrimType::I64),
     });
     body2.locals.push(crate::LocalData {
         name: "dst".into(),
-        ty: Type::Prim(PrimType::I64),
+        ty: Type::Prim(izel_typeck::type_system::PrimType::I64),
     });
     let s2 = Local(0);
     let d2 = Local(1);
@@ -6439,7 +6473,6 @@ fn test_v0820_constfold_skips_untyped_negative_div_rem_shr() {
 
 #[test]
 fn test_v0810_constfold_skips_ambiguous_negative_relational_cmp() {
-    use izel_typeck::type_system::PrimType;
     for (op, lhs, rhs) in [
         (BinOp::Lt, -1i128, 0i128),
         (BinOp::Lt, 0i128, -1i128),
@@ -6476,7 +6509,6 @@ fn test_v0810_constfold_skips_ambiguous_negative_relational_cmp() {
 
 #[test]
 fn test_v0830_constfold_folds_typed_i128_negative_div_rem_shr() {
-    use izel_typeck::type_system::PrimType;
     for (op, lhs, rhs, expected) in [
         (BinOp::Div, -10i128, 3i128, -3i128),
         (BinOp::Rem, -10i128, 3i128, -1i128),
@@ -6515,7 +6547,6 @@ fn test_v0830_constfold_folds_typed_i128_negative_div_rem_shr() {
 
 #[test]
 fn test_v0840_const_fold_eq_ne_width_guard_and_bytes_const() {
-    use izel_typeck::type_system::PrimType;
     let mut body = MirBody::new();
     for (name, ty) in [
         ("l0", Type::Prim(PrimType::Bool)),
@@ -6597,7 +6628,7 @@ fn test_v0840_const_fold_eq_ne_width_guard_and_bytes_const() {
 #[cfg(test)]
 #[test]
 fn test_v0840_unit_phi_same_exact_const_bytes() {
-    use izel_typeck::type_system::{PrimType, Type};
+    use izel_typeck::type_system::Type;
     let mut body = MirBody::new();
     body.arg_count = 1;
     body.locals.push(LocalData {
@@ -6658,7 +6689,7 @@ fn test_v0850_const_fold_ordering_width_safe_bounds() {
     use crate::{
         BinOp, Constant, Instruction, Local, LocalData, MirBody, Operand, Rvalue, Terminator,
     };
-    use izel_typeck::type_system::{PrimType, Type};
+    use izel_typeck::type_system::Type;
 
     for (op, lhs, rhs, should_fold, expected) in [
         (BinOp::Lt, 1, 2, true, true),
@@ -6705,12 +6736,10 @@ fn test_v0850_const_fold_ordering_width_safe_bounds() {
 
 #[test]
 fn test_v0870_const_fold_typed_switch_int_locals() {
-    use izel_typeck::type_system::PrimType;
-
     // 1) Signed i64 local holding -1 must NOT fold as 32-bit; matches (-1i128 as u128), rejects u64::MAX and i64::MIN-1
     for (ty, val, cases, expect_hit) in [
         (
-            Type::Prim(PrimType::I64),
+            Type::Prim(izel_typeck::type_system::PrimType::I64),
             -1i128,
             vec![
                 (u64::MAX as u128, false),
@@ -6720,7 +6749,7 @@ fn test_v0870_const_fold_typed_switch_int_locals() {
             true,
         ),
         (
-            Type::Prim(PrimType::I64),
+            Type::Prim(izel_typeck::type_system::PrimType::I64),
             42i128,
             vec![(42u128, true)],
             true,
@@ -6863,7 +6892,6 @@ fn test_v0900_operand_to_key_nil() {
 
 #[test]
 fn test_v0890_const_prop_phi_nil_constants() {
-    use izel_typeck::type_system::PrimType;
     let mut body = MirBody::new();
     for name in ["a", "b", "c"] {
         body.locals.push(LocalData {
@@ -6897,7 +6925,7 @@ fn test_v0910_licm_skips_storage_live_local() {
         BasicBlock, BinOp, Constant, ControlFlow, Instruction, Local, LocalData, MirBody, Operand,
         Rvalue, Terminator,
     };
-    use izel_typeck::type_system::{PrimType, Type};
+    use izel_typeck::type_system::Type;
 
     let mut body = MirBody::new();
     body.locals = vec![
@@ -6954,12 +6982,12 @@ fn test_v0910_licm_skips_storage_live_local() {
 
 #[test]
 fn test_v0990_licm_skips_array_and_inline_remaps_spans() {
-    use izel_typeck::type_system::PrimType;
-
     let mut body = MirBody::new();
     body.locals.push(LocalData {
         name: "a".into(),
-        ty: Type::Slice(Box::new(Type::Prim(PrimType::I64))),
+        ty: Type::Slice(Box::new(Type::Prim(
+            izel_typeck::type_system::PrimType::I64,
+        ))),
     });
     let arr_l = Local(0);
     let pre = body.entry;
@@ -6997,11 +7025,11 @@ fn test_v0990_licm_skips_array_and_inline_remaps_spans() {
     let mut callee = MirBody::new();
     callee.locals.push(LocalData {
         name: "x".into(),
-        ty: Type::Prim(PrimType::I64),
+        ty: Type::Prim(izel_typeck::type_system::PrimType::I64),
     });
     callee.locals.push(LocalData {
         name: "tmp".into(),
-        ty: Type::Prim(PrimType::I64),
+        ty: Type::Prim(izel_typeck::type_system::PrimType::I64),
     });
     callee.arg_count = 1;
     callee.blocks[callee.entry]
@@ -7020,11 +7048,11 @@ fn test_v0990_licm_skips_array_and_inline_remaps_spans() {
     let mut caller = MirBody::new();
     caller.locals.push(LocalData {
         name: "r".into(),
-        ty: Type::Prim(PrimType::I64),
+        ty: Type::Prim(izel_typeck::type_system::PrimType::I64),
     });
     caller.locals.push(LocalData {
         name: "r1".into(),
-        ty: Type::Prim(PrimType::I64),
+        ty: Type::Prim(izel_typeck::type_system::PrimType::I64),
     });
     caller.blocks[caller.entry]
         .instructions
@@ -7057,15 +7085,18 @@ fn test_v0990_licm_skips_array_and_inline_remaps_spans() {
 
 #[test]
 fn test_v0960_optim_copy_prop_and_inline_cast_array() {
-    use izel_typeck::type_system::PrimType;
-
     // Sroa on Rvalue::Array: record_move + rewrite_op
     let mut body = MirBody::new();
     body.arg_count = 1;
     for (name, ty) in [
-        ("a", Type::Prim(PrimType::I64)),
-        ("b", Type::Prim(PrimType::I64)),
-        ("arr", Type::Slice(Box::new(Type::Prim(PrimType::I64)))),
+        ("a", Type::Prim(izel_typeck::type_system::PrimType::I64)),
+        ("b", Type::Prim(izel_typeck::type_system::PrimType::I64)),
+        (
+            "arr",
+            Type::Slice(Box::new(Type::Prim(
+                izel_typeck::type_system::PrimType::I64,
+            ))),
+        ),
     ] {
         body.locals.push(LocalData {
             name: name.to_string(),
@@ -7089,9 +7120,14 @@ fn test_v0960_optim_copy_prop_and_inline_cast_array() {
     let mut body_move = MirBody::new();
     body_move.arg_count = 1;
     for (name, ty) in [
-        ("a", Type::Prim(PrimType::I64)),
-        ("b", Type::Prim(PrimType::I64)),
-        ("arr", Type::Slice(Box::new(Type::Prim(PrimType::I64)))),
+        ("a", Type::Prim(izel_typeck::type_system::PrimType::I64)),
+        ("b", Type::Prim(izel_typeck::type_system::PrimType::I64)),
+        (
+            "arr",
+            Type::Slice(Box::new(Type::Prim(
+                izel_typeck::type_system::PrimType::I64,
+            ))),
+        ),
     ] {
         body_move.locals.push(LocalData {
             name: name.to_string(),
@@ -7113,10 +7149,10 @@ fn test_v0960_optim_copy_prop_and_inline_cast_array() {
     let mut rec = MirBody::new();
     rec.arg_count = 1;
     for (name, ty) in [
-        ("n", Type::Prim(PrimType::I64)),
+        ("n", Type::Prim(izel_typeck::type_system::PrimType::I64)),
         ("c", Type::Prim(PrimType::I32)),
         ("arr", Type::Slice(Box::new(Type::Prim(PrimType::I32)))),
-        ("res", Type::Prim(PrimType::I64)),
+        ("res", Type::Prim(izel_typeck::type_system::PrimType::I64)),
     ] {
         rec.locals.push(LocalData {
             name: name.to_string(),
@@ -7128,7 +7164,10 @@ fn test_v0960_optim_copy_prop_and_inline_cast_array() {
         instructions: vec![
             Instruction::Assign(
                 Local(1),
-                Rvalue::Cast(Operand::Copy(Local(0)), Type::Prim(PrimType::I64)),
+                Rvalue::Cast(
+                    Operand::Copy(Local(0)),
+                    Type::Prim(izel_typeck::type_system::PrimType::I64),
+                ),
             ),
             Instruction::Assign(Local(2), Rvalue::Array(vec![Operand::Copy(Local(1))])),
         ],
@@ -7159,7 +7198,7 @@ fn test_v0960_optim_copy_prop_and_inline_cast_array() {
     let mut callee = MirBody::new();
     callee.arg_count = 1;
     for (name, ty) in [
-        ("x", Type::Prim(PrimType::I64)),
+        ("x", Type::Prim(izel_typeck::type_system::PrimType::I64)),
         ("c", Type::Prim(PrimType::I32)),
         ("arr", Type::Slice(Box::new(Type::Prim(PrimType::I32)))),
     ] {
@@ -7172,7 +7211,10 @@ fn test_v0960_optim_copy_prop_and_inline_cast_array() {
     callee.blocks[ce].instructions = vec![
         Instruction::Assign(
             Local(1),
-            Rvalue::Cast(Operand::Copy(Local(0)), Type::Prim(PrimType::I64)),
+            Rvalue::Cast(
+                Operand::Copy(Local(0)),
+                Type::Prim(izel_typeck::type_system::PrimType::I64),
+            ),
         ),
         Instruction::Assign(Local(2), Rvalue::Array(vec![Operand::Copy(Local(1))])),
     ];
@@ -7181,7 +7223,7 @@ fn test_v0960_optim_copy_prop_and_inline_cast_array() {
     let mut caller = MirBody::new();
     caller.arg_count = 1;
     for (name, ty) in [
-        ("p", Type::Prim(PrimType::I64)),
+        ("p", Type::Prim(izel_typeck::type_system::PrimType::I64)),
         ("out", Type::Prim(PrimType::I32)),
     ] {
         caller.locals.push(LocalData {
@@ -7311,7 +7353,7 @@ fn test_v01090_licm_move_and_tco_addr_taken_param() {
 
 #[test]
 fn inline_trampoline_and_type_compatibility_guards() {
-    use izel_typeck::type_system::{PrimType, Type};
+    use izel_typeck::type_system::Type;
     let i32_ty = Type::Prim(PrimType::I32);
     let f64_ty = Type::Prim(PrimType::F64);
 
@@ -7422,7 +7464,7 @@ fn inline_trampoline_and_type_compatibility_guards() {
 
 #[test]
 fn tco_goto_join_trampoline_match_and_reject_cases() {
-    use izel_typeck::type_system::{PrimType, Type};
+    use izel_typeck::type_system::Type;
     let i32_ty = Type::Prim(PrimType::I32);
 
     let make_body = |instrs: Vec<Instruction>| {
@@ -7593,4 +7635,125 @@ fn test_v01120_sroa_loop_local_same_block_and_gvn_float_cast() {
         .add_edge(bb_loop, bb_exit, ControlFlow::Conditional(false));
     Sroa::run(&mut body);
     Gvn::run(&mut body);
+}
+
+#[test]
+fn test_v01130_licm_transitive_hoist_chain() {
+    let i64_ty = Type::Prim(izel_typeck::type_system::PrimType::I64);
+    let mut body = MirBody::new();
+    body.arg_count = 1;
+    body.locals = vec![
+        LocalData {
+            name: "x".into(),
+            ty: i64_ty.clone(),
+        },
+        LocalData {
+            name: "a".into(),
+            ty: i64_ty.clone(),
+        },
+        LocalData {
+            name: "b".into(),
+            ty: i64_ty.clone(),
+        },
+    ];
+    let bb0 = body.blocks.add_node(BasicBlock {
+        instructions: vec![],
+        terminator: None,
+    });
+    let bb_loop = body.blocks.add_node(BasicBlock {
+        instructions: vec![
+            Instruction::Assign(
+                Local(1),
+                Rvalue::Binary(
+                    BinOp::Add,
+                    Operand::Copy(Local(0)),
+                    Operand::Constant(Constant::Int(1)),
+                ),
+            ),
+            Instruction::Assign(
+                Local(2),
+                Rvalue::Binary(
+                    BinOp::Add,
+                    Operand::Copy(Local(1)),
+                    Operand::Constant(Constant::Int(2)),
+                ),
+            ),
+        ],
+        terminator: None,
+    });
+    let bb_exit = body.blocks.add_node(BasicBlock {
+        instructions: vec![],
+        terminator: Some(Terminator::Return(Some(Operand::Copy(Local(2))))),
+    });
+    body.entry = bb0;
+    body.blocks[bb0].terminator = Some(Terminator::Goto(bb_loop));
+    body.blocks[bb_loop].terminator = Some(Terminator::SwitchInt(
+        Operand::Copy(Local(0)),
+        vec![(1, bb_loop)],
+        bb_exit,
+    ));
+    body.blocks
+        .add_edge(bb0, bb_loop, ControlFlow::Unconditional);
+    body.blocks
+        .add_edge(bb_loop, bb_loop, ControlFlow::Conditional(true));
+    body.blocks
+        .add_edge(bb_loop, bb_exit, ControlFlow::Conditional(false));
+    Licm::run(&mut body);
+    assert!(body.blocks[bb_loop].instructions.is_empty());
+    let hoisted_total: usize = body
+        .blocks
+        .node_indices()
+        .filter(|&b| b != bb_loop)
+        .map(|b| body.blocks[b].instructions.len())
+        .sum();
+    assert_eq!(hoisted_total, 2);
+}
+
+#[test]
+fn test_v01130_licm_exit_block_def_outside_pre_reach() {
+    let mut body = MirBody::new();
+    body.locals.push(LocalData {
+        ty: Type::Prim(PrimType::I32),
+        name: String::new(),
+    });
+    body.locals.push(LocalData {
+        ty: Type::Prim(PrimType::I32),
+        name: String::new(),
+    });
+    let l0 = Local(0);
+    let l1 = Local(1);
+    let b0 = body.entry;
+    let b1 = body.blocks.add_node(BasicBlock {
+        instructions: Vec::new(),
+        terminator: None,
+    });
+    let b2 = body.blocks.add_node(BasicBlock {
+        instructions: Vec::new(),
+        terminator: None,
+    });
+    body.blocks[b0].instructions.push(Instruction::Assign(
+        l0,
+        Rvalue::Use(Operand::Constant(Constant::Int(1))),
+    ));
+    body.blocks[b0].terminator = Some(Terminator::Goto(b1));
+    body.blocks.add_edge(b0, b1, ControlFlow::Unconditional);
+    body.blocks[b1].instructions.push(Instruction::Assign(
+        l1,
+        Rvalue::Binary(
+            BinOp::Add,
+            Operand::Copy(l0),
+            Operand::Constant(Constant::Int(2)),
+        ),
+    ));
+    body.blocks[b1].terminator = Some(Terminator::SwitchInt(Operand::Copy(l0), vec![(0, b2)], b1));
+    body.blocks
+        .add_edge(b1, b1, ControlFlow::Conditional(false));
+    body.blocks.add_edge(b1, b2, ControlFlow::Conditional(true));
+    // Define l1 in exit block b2 (outside loop AND outside pre_reach)
+    body.blocks[b2].instructions.push(Instruction::Assign(
+        l1,
+        Rvalue::Use(Operand::Constant(Constant::Int(99))),
+    ));
+    body.blocks[b2].terminator = Some(Terminator::Return(Some(Operand::Copy(l1))));
+    let _ = Licm::run_changed(&mut body);
 }

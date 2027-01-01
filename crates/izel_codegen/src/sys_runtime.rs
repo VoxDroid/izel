@@ -248,7 +248,7 @@ fn is_safe_remove_dir_target(p: &str) -> bool {
     if trimmed.chars().all(|c| c == '/' || c == '\\' || c == '.') {
         return false;
     }
-    let path = Path::new(p);
+    let path = Path::new(trimmed);
     if path
         .components()
         .any(|comp| matches!(comp, std::path::Component::ParentDir))
@@ -256,7 +256,7 @@ fn is_safe_remove_dir_target(p: &str) -> bool {
         return false;
     }
     // Walk prefix components beyond OS temp/cwd roots to reject symlinked parents and leaves
-    let no_trail = p.trim_end_matches(['/', '\\']);
+    let no_trail = trimmed.trim_end_matches(['/', '\\']);
     let temp_dir = std::env::temp_dir();
     let temp_dir_canon = temp_dir.canonicalize().ok();
     let cwd = std::env::current_dir().ok();
@@ -1262,10 +1262,10 @@ pub extern "C" fn izel_net_udp_send_to_port(
     udp_send_to_str(handle, &addr_str, &payload)
 }
 
-pub extern "C" fn izel_net_udp_recv(handle: i32, max_bytes: i32, timeout_ms: i32) -> *mut c_char {
+fn net_udp_recv_bytes(handle: i32, max_bytes: i32, timeout_ms: i32) -> Option<Vec<u8>> {
     if handle <= 0 || max_bytes <= 0 {
         set_io_last_status(-1);
-        return alloc_runtime_string("");
+        return None;
     }
     let sock = {
         let reg = lock_net();
@@ -1277,7 +1277,7 @@ pub extern "C" fn izel_net_udp_recv(handle: i32, max_bytes: i32, timeout_ms: i32
             Some(s) => s,
             None => {
                 set_io_last_status(-1);
-                return alloc_runtime_string("");
+                return None;
             }
         }
     };
@@ -1297,7 +1297,7 @@ pub extern "C" fn izel_net_udp_recv(handle: i32, max_bytes: i32, timeout_ms: i32
     };
     if let Err(err) = rt_res {
         set_io_last_status(io_status_from_error(&err));
-        return alloc_runtime_string("");
+        return None;
     }
     let cap = (max_bytes as usize).min(MAX_IO_BYTES);
     let mut buf = vec![0u8; cap];
@@ -1332,13 +1332,41 @@ pub extern "C" fn izel_net_udp_recv(handle: i32, max_bytes: i32, timeout_ms: i32
     match recv_res {
         Ok(n) => {
             set_io_last_status(0);
-            let s = String::from_utf8_lossy(&buf[..n]);
-            alloc_runtime_string(&s)
+            buf.truncate(n);
+            Some(buf)
         }
         Err(err) => {
             set_io_last_status(io_status_from_error(&err));
-            alloc_runtime_string("")
+            None
         }
+    }
+}
+
+pub extern "C" fn izel_net_udp_recv(handle: i32, max_bytes: i32, timeout_ms: i32) -> *mut c_char {
+    match net_udp_recv_bytes(handle, max_bytes, timeout_ms) {
+        Some(bytes) => {
+            let s = String::from_utf8_lossy(&bytes);
+            alloc_runtime_string(&s)
+        }
+        None => alloc_runtime_string(""),
+    }
+}
+
+pub extern "C" fn izel_net_udp_recv_hex(
+    handle: i32,
+    max_bytes: i32,
+    timeout_ms: i32,
+) -> *mut c_char {
+    match net_udp_recv_bytes(handle, max_bytes, timeout_ms) {
+        Some(bytes) => {
+            let mut hex = String::with_capacity(bytes.len() * 2);
+            for b in bytes {
+                use std::fmt::Write as _;
+                let _ = write!(&mut hex, "{:02x}", b);
+            }
+            alloc_runtime_string(&hex)
+        }
+        None => alloc_runtime_string(""),
     }
 }
 
@@ -3268,5 +3296,40 @@ mod v0292_sys_runtime_tests {
         };
         let err = tcp_write_loop(&mut w2, b"x", None).unwrap_err();
         assert_eq!(err.kind(), std::io::ErrorKind::BrokenPipe);
+    }
+
+    #[test]
+    fn test_v01130_udp_recv_hex_valid_and_invalid() {
+        let empty_ptr = izel_net_udp_recv_hex(-1, 64, 1);
+        let empty_s = unsafe { std::ffi::CStr::from_ptr(empty_ptr) }
+            .to_str()
+            .unwrap()
+            .to_string();
+        unsafe { libc::free(empty_ptr as *mut libc::c_void) };
+        assert_eq!(empty_s, "");
+
+        let bind_addr = std::ffi::CString::new("127.0.0.1:0").unwrap();
+        let recv_h = izel_net_udp_bind(bind_addr.as_ptr());
+        assert!(recv_h > 0);
+        let port = izel_net_udp_local_port(recv_h);
+        assert!(port > 0);
+
+        let send_h = izel_net_udp_bind(bind_addr.as_ptr());
+        assert!(send_h > 0);
+        let host = std::ffi::CString::new("127.0.0.1").unwrap();
+        let payload = std::ffi::CString::new("Hi").unwrap();
+        let sent = izel_net_udp_send_to_port(send_h, host.as_ptr(), port, payload.as_ptr());
+        assert_eq!(sent, 2);
+
+        let hex_ptr = izel_net_udp_recv_hex(recv_h, 64, 1000);
+        let hex_s = unsafe { std::ffi::CStr::from_ptr(hex_ptr) }
+            .to_str()
+            .unwrap()
+            .to_string();
+        unsafe { libc::free(hex_ptr as *mut libc::c_void) };
+        assert_eq!(hex_s, "4869");
+
+        assert_eq!(izel_net_udp_close(send_h), 0);
+        assert_eq!(izel_net_udp_close(recv_h), 0);
     }
 }

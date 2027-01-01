@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Reproducible live benchmark suite for Izel v0.112.0 (LLVM 17 + WASM) vs Blood, C, C++20, Rust, Go, and Python."""
+"""Reproducible live benchmark suite for Izel v0.113.0 (LLVM 17 + WASM) vs Blood, C, C++20, Rust, Go, and Python."""
 
 import glob
 import json
@@ -120,7 +120,7 @@ def main():
         subprocess.run([IZELC, fib_iz, "-O", "3", "-o", fib_iz_bin], check=True, capture_output=True)
         results["fib32"]["izel_aot_O3"] = run_timed([fib_iz_bin], runs=7, expected_stdout="2178309")
         results["fib32"]["izel_llvm17_jit_O3"] = run_timed([IZELC, fib_iz, "--run", "-O", "3"], runs=7, expected_stdout="2178309")
-        results["fib32"]["c_clang17_O3"] = run_timed([fib_c_bin], runs=7, expected_stdout="2178309")
+        results["fib32"]["c_O3"] = run_timed([fib_c_bin], runs=7, expected_stdout="2178309")
         results["fib32"]["rust_O3"] = run_timed([fib_rs_bin], runs=7, expected_stdout="2178309")
         results["fib32"]["python_3_11"] = run_timed(["python3", fib_py], runs=5, expected_stdout="2178309")
 
@@ -198,7 +198,7 @@ def main():
         subprocess.run([IZELC, loop_iz, "-O", "3", "-o", loop_iz_bin], check=True, capture_output=True)
         results["loop_5m"]["izel_aot_O3"] = run_timed([loop_iz_bin], runs=7, expected_stdout=expected_loop)
         results["loop_5m"]["izel_llvm17_jit_O3"] = run_timed([IZELC, loop_iz, "--run", "-O", "3"], runs=7, expected_stdout=expected_loop)
-        results["loop_5m"]["c_clang17_O3"] = run_timed([loop_c_bin], runs=7, expected_stdout=expected_loop)
+        results["loop_5m"]["c_O3"] = run_timed([loop_c_bin], runs=7, expected_stdout=expected_loop)
         results["loop_5m"]["rust_O3"] = run_timed([loop_rs_bin], runs=7, expected_stdout=expected_loop)
         results["loop_5m"]["python_3_11"] = run_timed(["python3", loop_py], runs=5, expected_stdout=expected_loop)
 
@@ -284,7 +284,7 @@ def main():
         subprocess.run([IZELC, xor_iz, "-O", "3", "-o", xor_iz_bin], check=True, capture_output=True)
         results["xorshift_10m"]["expected"] = expected_xor
         results["xorshift_10m"]["izel_aot_O3"] = run_timed([xor_iz_bin], runs=7, expected_stdout=expected_xor)
-        results["xorshift_10m"]["c_clang17_O3"] = run_timed([xor_c_bin], runs=7, expected_stdout=expected_xor)
+        results["xorshift_10m"]["c_O3"] = run_timed([xor_c_bin], runs=7, expected_stdout=expected_xor)
         results["xorshift_10m"]["rust_O3"] = run_timed([xor_rs_bin], runs=7, expected_stdout=expected_xor)
         results["xorshift_10m"]["python_3_11"] = run_timed(["python3", xor_py], runs=3, expected_stdout=expected_xor)
 
@@ -350,7 +350,7 @@ def main():
         subprocess.run([IZELC, sieve_iz, "-O", "3", "-o", sieve_iz_bin], check=True, capture_output=True)
         results["sieve_1m"]["expected"] = "78498"
         results["sieve_1m"]["izel_aot_O3"] = run_timed([sieve_iz_bin], runs=7, expected_stdout="78498")
-        results["sieve_1m"]["c_clang17_O3"] = run_timed([sieve_c_bin], runs=7, expected_stdout="78498")
+        results["sieve_1m"]["c_O3"] = run_timed([sieve_c_bin], runs=7, expected_stdout="78498")
         results["sieve_1m"]["rust_O3"] = run_timed([sieve_rs_bin], runs=7, expected_stdout="78498")
         results["sieve_1m"]["python_3_11"] = run_timed(["python3", sieve_py], runs=5, expected_stdout="78498")
 
@@ -410,7 +410,7 @@ def main():
         subprocess.run([IZELC, fp_iz, "-O", "3", "-o", fp_iz_bin], check=True, capture_output=True)
         results["fp_sqrt_10m"]["expected"] = expected_fp
         results["fp_sqrt_10m"]["izel_aot_O3"] = run_timed([fp_iz_bin], runs=7, expected_stdout=expected_fp)
-        results["fp_sqrt_10m"]["c_clang17_O3"] = run_timed([fp_c_bin], runs=7, expected_stdout=expected_fp)
+        results["fp_sqrt_10m"]["c_O3"] = run_timed([fp_c_bin], runs=7, expected_stdout=expected_fp)
         results["fp_sqrt_10m"]["rust_O3"] = run_timed([fp_rs_bin], runs=7, expected_stdout=expected_fp)
         results["fp_sqrt_10m"]["python_3_11"] = run_timed(["python3", fp_py], runs=3, expected_stdout=expected_fp)
 
@@ -481,7 +481,7 @@ def main():
         subprocess.run([IZELC, zone_iz, "-O", "3", "-o", zone_iz_bin], check=True, capture_output=True)
         results["zone_arena_1m"]["expected"] = expected_zone
         results["zone_arena_1m"]["izel_aot_O3"] = run_timed([zone_iz_bin], runs=7, expected_stdout=expected_zone)
-        results["zone_arena_1m"]["c_clang17_O3"] = run_timed([zone_c_bin], runs=7, expected_stdout=expected_zone)
+        results["zone_arena_1m"]["c_O3"] = run_timed([zone_c_bin], runs=7, expected_stdout=expected_zone)
         results["zone_arena_1m"]["rust_O3"] = run_timed([zone_rs_bin], runs=7, expected_stdout=expected_zone)
         results["zone_arena_1m"]["python_3_11"] = run_timed(["python3", zone_py], runs=3, expected_stdout=expected_zone)
 
@@ -537,7 +537,7 @@ def main():
         subprocess.run([IZELC, simd_iz, "-O", "3", "-o", simd_iz_bin], check=True, capture_output=True)
         results["simd_dot_4m"]["expected"] = expected_simd
         results["simd_dot_4m"]["izel_aot_O3"] = run_timed([simd_iz_bin], runs=7, expected_stdout=expected_simd)
-        results["simd_dot_4m"]["c_clang17_O3"] = run_timed([simd_c_bin], runs=7, expected_stdout=expected_simd)
+        results["simd_dot_4m"]["c_O3"] = run_timed([simd_c_bin], runs=7, expected_stdout=expected_simd)
         results["simd_dot_4m"]["rust_O3"] = run_timed([simd_rs_bin], runs=7, expected_stdout=expected_simd)
         results["simd_dot_4m"]["python_3_11"] = run_timed(["python3", simd_py], runs=3, expected_stdout=expected_simd)
 
@@ -617,7 +617,7 @@ def main():
         subprocess.run([IZELC, lex_iz, "-O", "3", "-o", lex_iz_bin], check=True, capture_output=True)
         results["selfhost_lexer_1mb"]["expected"] = expected_lex
         results["selfhost_lexer_1mb"]["izel_aot_O3"] = run_timed([lex_iz_bin], runs=7, expected_stdout=expected_lex)
-        results["selfhost_lexer_1mb"]["c_clang17_O3"] = run_timed([lex_c_bin], runs=7, expected_stdout=expected_lex)
+        results["selfhost_lexer_1mb"]["c_O3"] = run_timed([lex_c_bin], runs=7, expected_stdout=expected_lex)
         results["selfhost_lexer_1mb"]["rust_O3"] = run_timed([lex_rs_bin], runs=7, expected_stdout=expected_lex)
         results["selfhost_lexer_1mb"]["python_3_11"] = run_timed(["python3", lex_py], runs=3, expected_stdout=expected_lex)
 
@@ -692,7 +692,7 @@ def main():
         subprocess.run([IZELC, col_iz, "-O", "3", "-o", col_iz_bin], check=True, capture_output=True)
         results["collatz_100k"]["expected"] = expected_collatz
         results["collatz_100k"]["izel_aot_O3"] = run_timed([col_iz_bin], runs=7, expected_stdout=expected_collatz)
-        results["collatz_100k"]["c_clang17_O3"] = run_timed([col_c_bin], runs=7, expected_stdout=expected_collatz)
+        results["collatz_100k"]["c_O3"] = run_timed([col_c_bin], runs=7, expected_stdout=expected_collatz)
         results["collatz_100k"]["rust_O3"] = run_timed([col_rs_bin], runs=7, expected_stdout=expected_collatz)
         results["collatz_100k"]["python_3_11"] = run_timed(["python3", col_py], runs=1, warmup=0, expected_stdout=expected_collatz)
 
@@ -759,7 +759,7 @@ def main():
                 "print(fib(30)); print(gcd(1071, 462))\n"
             )
         results["stage3_selfhost_compile"]["izel_aot_O3"] = run_timed([stage3_bin, prog_iz, prog_ll], runs=7)
-        results["stage3_selfhost_compile"]["c_clang17_O3"] = run_timed([CC_BIN, "-O3", "-S", prog_c, "-o", prog_c_ll], runs=7)
+        results["stage3_selfhost_compile"]["c_O3"] = run_timed([CC_BIN, "-O3", "-S", prog_c, "-o", prog_c_ll], runs=7)
         results["stage3_selfhost_compile"]["rust_O3"] = run_timed(["rustc", "-C", "opt-level=3", "--emit=llvm-ir", prog_rs, "-o", prog_rs_ll], runs=5)
         results["stage3_selfhost_compile"]["python_3_11"] = run_timed(["python3", prog_py, prog_py_src], runs=7)
 
@@ -809,7 +809,7 @@ def main():
         subprocess.run([IZELC, trib_iz, "-O", "3", "-o", trib_iz_bin], check=True, capture_output=True)
         results["tribonacci_26"]["expected"] = expected_trib
         results["tribonacci_26"]["izel_aot_O3"] = run_timed([trib_iz_bin], runs=7, expected_stdout=expected_trib)
-        results["tribonacci_26"]["c_clang17_O3"] = run_timed([trib_c_bin], runs=7, expected_stdout=expected_trib)
+        results["tribonacci_26"]["c_O3"] = run_timed([trib_c_bin], runs=7, expected_stdout=expected_trib)
         results["tribonacci_26"]["rust_O3"] = run_timed([trib_rs_bin], runs=7, expected_stdout=expected_trib)
         results["tribonacci_26"]["python_3_11"] = run_timed(["python3", trib_py], runs=1, warmup=0, expected_stdout=expected_trib)
 
@@ -909,7 +909,7 @@ def main():
         subprocess.run([IZELC, tree_iz, "-O", "3", "-o", tree_iz_bin], check=True, capture_output=True)
         results["zone_tree_2m"]["expected"] = expected_tree
         results["zone_tree_2m"]["izel_aot_O3"] = run_timed([tree_iz_bin], runs=7, expected_stdout=expected_tree)
-        results["zone_tree_2m"]["c_clang17_O3"] = run_timed([tree_c_bin], runs=5, expected_stdout=expected_tree)
+        results["zone_tree_2m"]["c_O3"] = run_timed([tree_c_bin], runs=5, expected_stdout=expected_tree)
         results["zone_tree_2m"]["rust_O3"] = run_timed([tree_rs_bin], runs=5, expected_stdout=expected_tree)
         results["zone_tree_2m"]["python_3_11"] = run_timed(["python3", tree_py], runs=1, warmup=0, expected_stdout=expected_tree)
 
@@ -1024,7 +1024,7 @@ def main():
         subprocess.run([IZELC, mm_iz, "-O", "3", "-o", mm_iz_bin], check=True, capture_output=True)
         results["matmul_256_simd"]["expected"] = expected_mm
         results["matmul_256_simd"]["izel_aot_O3"] = run_timed([mm_iz_bin], runs=7, expected_stdout=expected_mm)
-        results["matmul_256_simd"]["c_clang17_O3"] = run_timed([mm_c_bin], runs=7, expected_stdout=expected_mm)
+        results["matmul_256_simd"]["c_O3"] = run_timed([mm_c_bin], runs=7, expected_stdout=expected_mm)
         results["matmul_256_simd"]["rust_O3"] = run_timed([mm_rs_bin], runs=7, expected_stdout=expected_mm)
         results["matmul_256_simd"]["python_3_11"] = run_timed(["python3", mm_py], runs=1, warmup=0, expected_stdout=expected_mm)
 
@@ -1107,7 +1107,7 @@ def main():
         subprocess.run([IZELC, conv_iz, "-O", "3", "-o", conv_iz_bin], check=True, capture_output=True)
         results["conv1d_2m_simd"]["expected"] = expected_conv
         results["conv1d_2m_simd"]["izel_aot_O3"] = run_timed([conv_iz_bin], runs=7, expected_stdout=expected_conv)
-        results["conv1d_2m_simd"]["c_clang17_O3"] = run_timed([conv_c_bin], runs=7, expected_stdout=expected_conv)
+        results["conv1d_2m_simd"]["c_O3"] = run_timed([conv_c_bin], runs=7, expected_stdout=expected_conv)
         results["conv1d_2m_simd"]["rust_O3"] = run_timed([conv_rs_bin], runs=7, expected_stdout=expected_conv)
         results["conv1d_2m_simd"]["python_3_11"] = run_timed(["python3", conv_py], runs=1, warmup=0, expected_stdout=expected_conv)
 

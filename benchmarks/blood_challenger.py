@@ -135,24 +135,39 @@ PUBLISHED_BLOOD_REFERENCE = {
 
 
 def measure_peak_rss_kib(cmd):
-    """Measure isolated child peak RSS in KiB via /usr/bin/time -f %M when installed."""
+    """Measure isolated child peak RSS in KiB via GNU time or POSIX wait4() fallback."""
     gnu_time = shutil.which("/usr/bin/time") or shutil.which("gtime")
-    if not gnu_time:
-        return None
-    try:
-        res = subprocess.run(
-            [gnu_time, "-f", "%M", *cmd],
-            stdout=subprocess.DEVNULL,
-            stderr=subprocess.PIPE,
-            text=True,
-            timeout=30,
-        )
-        if res.returncode == 0:
-            for line in reversed(res.stderr.strip().splitlines()):
-                if line.strip().isdigit():
-                    return int(line.strip())
-    except Exception:
-        pass
+    if gnu_time:
+        try:
+            res = subprocess.run(
+                [gnu_time, "-f", "%M", *cmd],
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.PIPE,
+                text=True,
+                timeout=30,
+            )
+            if res.returncode == 0:
+                for line in reversed(res.stderr.strip().splitlines()):
+                    if line.strip().isdigit():
+                        return int(line.strip())
+        except Exception:
+            pass
+    if hasattr(os, "fork") and hasattr(os, "wait4"):
+        try:
+            pid = os.fork()
+            if pid == 0:
+                devnull = os.open(os.devnull, os.O_RDWR)
+                os.dup2(devnull, 1)
+                os.dup2(devnull, 2)
+                os.close(devnull)
+                os.execvp(cmd[0], cmd)
+                os._exit(127)
+            _, status, rusage = os.wait4(pid, 0)
+            if os.WIFEXITED(status) and os.WEXITSTATUS(status) == 0:
+                rss = int(rusage.ru_maxrss)
+                return (rss // 1024) if os.uname().sysname == "Darwin" else rss
+        except Exception:
+            pass
     return None
 
 
@@ -207,6 +222,10 @@ def attach_published_blood_ratios(results):
         comp["izel_aot_compile_ms"] = iz_compile_ms
         comp["izel_compile_vs_blood_leaf_check_ratio"] = round(
             ref["published_incremental_leaf_check_ms"] / iz_compile_ms, 2
+        )
+        comp["compile_metric_note"] = (
+            "Izel measures full cold AOT compile+link to native binary; "
+            "Blood published reference is incremental leaf type-check only."
         )
     results["blood_comparison_published_ref"] = comp
 

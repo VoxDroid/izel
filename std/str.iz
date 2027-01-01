@@ -163,3 +163,76 @@ forge utf8_char_count(s: str) -> int {
     }
     give count
 }
+
+// Returns the byte length (1..4) of the RFC 3629 UTF-8 sequence starting at `pos`,
+// or 0 if the byte sequence is invalid, truncated, overlong, or a UTF-16 surrogate.
+forge utf8_next_len(s: str, pos: int) -> int {
+    let n = str_len(s)
+    given pos < 0 || pos >= n {
+        give 0
+    }
+    let b0 = str_byte_at(s, pos) & 255
+    given b0 < 128 {
+        give 1
+    }
+    given b0 >= 194 && b0 <= 223 {
+        given pos + 1 >= n {
+            give 0
+        }
+        let b1 = str_byte_at(s, pos + 1) & 255
+        given (b1 & 192) != 128 {
+            give 0
+        }
+        give 2
+    }
+    given b0 >= 224 && b0 <= 239 {
+        given pos + 2 >= n {
+            give 0
+        }
+        let b1 = str_byte_at(s, pos + 1) & 255
+        let b2 = str_byte_at(s, pos + 2) & 255
+        given (b1 & 192) != 128 || (b2 & 192) != 128 {
+            give 0
+        }
+        given b0 == 224 && b1 < 160 {
+            give 0
+        }
+        given b0 == 237 && b1 >= 160 {
+            give 0
+        }
+        give 3
+    }
+    given b0 >= 240 && b0 <= 244 {
+        given pos + 3 >= n {
+            give 0
+        }
+        let b1 = str_byte_at(s, pos + 1) & 255
+        let b2 = str_byte_at(s, pos + 2) & 255
+        let b3 = str_byte_at(s, pos + 3) & 255
+        given (b1 & 192) != 128 || (b2 & 192) != 128 || (b3 & 192) != 128 {
+            give 0
+        }
+        given b0 == 240 && b1 < 144 {
+            give 0
+        }
+        given b0 == 244 && b1 > 143 {
+            give 0
+        }
+        give 4
+    }
+    give 0
+}
+
+// Returns true iff every byte in `s` forms valid RFC 3629 UTF-8.
+forge is_valid_utf8(s: str) -> bool {
+    let n = str_len(s)
+    let ~i = 0
+    while i < n {
+        let step = utf8_next_len(s, i)
+        given step == 0 {
+            give false
+        }
+        i += step
+    }
+    give true
+}

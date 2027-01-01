@@ -2,7 +2,8 @@
   description = "Izel — A unique, multi-paradigm systems programming language";
 
   inputs = {
-    nixpkgs.url = "github:NixOS/nixpkgs/nixos-unstable";
+    # Pinned to nixos-25.05 (last NixOS branch shipping llvmPackages_17)
+    nixpkgs.url = "github:NixOS/nixpkgs/nixos-25.05";
   };
 
   outputs = { self, nixpkgs }:
@@ -13,7 +14,7 @@
       packages = forAllSystems (pkgs: {
         default = pkgs.rustPlatform.buildRustPackage {
           pname = "izel";
-          version = "0.112.0";
+          version = "0.113.0";
           src = ./.;
           cargoLock.lockFile = ./Cargo.lock;
           nativeBuildInputs = [ pkgs.pkg-config pkgs.llvmPackages_17.llvm ];

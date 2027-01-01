@@ -53,7 +53,7 @@ module.exports = grammar({
     draw_path: ($) => seq($.identifier, repeat(seq(choice("::", "/"), $.identifier))),
 
     draw_decl: ($) =>
-      seq("draw", $.draw_path, optional(seq(choice("::", "/"), "*")), optional(";")),
+      seq("draw", choice($.string, seq($.draw_path, optional(seq(choice("::", "/"), "*")))), optional(";")),
 
     ward_decl: ($) =>
       seq(
@@ -208,7 +208,11 @@ module.exports = grammar({
 
     type_params: ($) => seq("<", commaSep1($.identifier), ">"),
 
-    param: ($) => seq(optional("~"), $.identifier, ":", $.type_expr),
+    param: ($) =>
+      choice(
+        seq(optional("&"), optional("~"), "self"),
+        seq(optional("~"), $.identifier, ":", $.type_expr),
+      ),
 
     type_expr: ($) =>
       choice(
@@ -315,6 +319,7 @@ module.exports = grammar({
         $.seek_expr,
         $.bind_expr,
         $.raw_expr,
+        $.struct_expr,
         $.call_expr,
         $.field_expr,
         $.index_expr,
@@ -334,6 +339,7 @@ module.exports = grammar({
     binary_expr: ($) =>
       choice(
         prec.left(1, seq($.expr, "|>", $.expr)),
+        prec.left(2, seq($.expr, choice("..=", ".."), $.expr)),
         prec.left(2, seq($.expr, "??", $.expr)),
         prec.left(3, seq($.expr, choice("||", "or"), $.expr)),
         prec.left(4, seq($.expr, choice("&&", "and"), $.expr)),
@@ -372,6 +378,11 @@ module.exports = grammar({
         optional(choice(seq($.expr, ";", $.expr), seq(commaSep1($.expr), optional(",")))),
         "]",
       ),
+
+    struct_field: ($) => seq($.identifier, ":", $.expr),
+
+    struct_expr: ($) =>
+      prec(1, seq($.path, "{", optional(seq(commaSep1($.struct_field), optional(","))), "}")),
 
     paren_expr: ($) => seq("(", $.expr, ")"),
 

@@ -1517,15 +1517,22 @@ impl Backend {
             return None;
         }
         let after_ws = rest.trim_start();
-        let path_start_byte = leading_bytes + 4 + (rest.len() - after_ws.len());
-        let path_len = after_ws
+        let (path_slice, quote_offset) = if let Some(inner) = after_ws.strip_prefix('"') {
+            (inner, 1usize)
+        } else {
+            (after_ws, 0usize)
+        };
+        let path_start_byte = leading_bytes + 4 + (rest.len() - after_ws.len()) + quote_offset;
+        let path_len = path_slice
             .bytes()
-            .take_while(|b| b.is_ascii_alphanumeric() || matches!(*b, b'_' | b'/' | b'-' | b'.'))
+            .take_while(|b| {
+                b.is_ascii_alphanumeric() || matches!(*b, b'_' | b'/' | b'-' | b'.' | b':')
+            })
             .count();
         if path_len == 0 {
             return None;
         }
-        let mod_path = &after_ws[..path_len];
+        let mod_path = &path_slice[..path_len];
         let path_start = line[..path_start_byte].encode_utf16().count();
         let end_col = path_start + path_len;
         Some((mod_path.to_string(), (path_start as u32, end_col as u32)))
@@ -1540,8 +1547,18 @@ impl Backend {
             return None;
         }
         let after_ws = rest.trim_start();
-        let path_start_byte = leading_bytes + 4 + (rest.len() - after_ws.len());
-        let mod_rest = after_ws.strip_prefix("std/")?;
+        let (path_slice, quote_offset) = if let Some(inner) = after_ws.strip_prefix('"') {
+            (inner, 1usize)
+        } else {
+            (after_ws, 0usize)
+        };
+        let path_start_byte = leading_bytes + 4 + (rest.len() - after_ws.len()) + quote_offset;
+        let (mod_rest, prefix_len) = if let Some(r) = path_slice.strip_prefix("std/") {
+            (r, 4usize)
+        } else {
+            let r = path_slice.strip_prefix("std::")?;
+            (r, 5usize)
+        };
         let mod_len = mod_rest
             .bytes()
             .take_while(|b| b.is_ascii_alphanumeric() || *b == b'_')
@@ -1551,7 +1568,7 @@ impl Backend {
             return None;
         }
         let path_start = line[..path_start_byte].encode_utf16().count();
-        let end_col = path_start + 4 + mod_len;
+        let end_col = path_start + prefix_len + mod_len;
         Some((mod_name.to_string(), (path_start as u32, end_col as u32)))
     }
 
@@ -3319,7 +3336,6 @@ impl Backend {
                 | "true"
                 | "false"
                 | "nil"
-                | "mut"
                 | "self"
                 | "Self"
         )
@@ -5264,7 +5280,8 @@ impl LanguageServer for Backend {
                 Position::new(line_idx as u32, start_col),
                 Position::new(line_idx as u32, end_col),
             );
-            let clean_path = mod_path.strip_suffix(".iz").unwrap_or(&mod_path);
+            let norm_path = mod_path.replace("::", "/");
+            let clean_path = norm_path.strip_suffix(".iz").unwrap_or(&norm_path);
             let resolved = if let Some(mod_name) = clean_path.strip_prefix("std/") {
                 Self::resolve_std_module_path(&roots, Some(&uri), mod_name)
             } else if let Ok(file_path) = uri.to_file_path() {
@@ -10583,5 +10600,10 @@ let x: fo";
         let (m2, (s2, e2)) = Backend::parse_draw_std_line(line_any).expect("draw std");
         assert_eq!(m2, "math");
         assert_eq!((s2, e2), (6, 14));
+    }
+
+    #[test]
+    fn test_v01130_parse_draw_any_line_empty_path() {
+        assert!(Backend::parse_draw_any_line("draw \"\"").is_none());
     }
 }

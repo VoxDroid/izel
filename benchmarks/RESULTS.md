@@ -1,39 +1,40 @@
-# Izel `v0.112.0` Live Benchmark Results
+# Izel `v0.113.0` Live Benchmark Results
 
-Measured live on `Intel(R) Xeon(R) 6985P-C` (`Linux-6.12.105+-x86_64-with-glibc2.36`) with `izelc 0.112.0` (LLVM 17 `-O3`), `gcc (Debian 12.2.0-14+deb12u1) 12.2.0`, `g++ 12.2.0` (`-O3`), `rustc 1.100.1 (20ddd0171 2026-11-25)` (`-C opt-level=3`), `go version go1.19.8 linux/amd64`, and `Python 3.11.2`.
+Measured live on `Intel(R) Xeon(R) 6985P-C` (`Linux-6.12.105+-x86_64-with-glibc2.36`) with `izelc 0.113.0` (LLVM 17 `-O3`), `gcc (Debian 12.2.0-14+deb12u1) 12.2.0`, `g++ 12.2.0` (`-O3`), `rustc 1.100.1 (20ddd0171 2026-11-25)` (`-C opt-level=3`), `go version go1.19.8 linux/amd64`, and `Python 3.11.2`.
 
 > **Blood Challenger Status**: `blood` is `not installed` on this host. `benchmarks/blood_challenger.py` auto-detects both [`anomalyco/blood`](https://blood-lang.org) and [`jkindrix/blood`](https://github.com/jkindrix/blood) when installed (`BLOOD_BIN` or `PATH`), and records transparent published reference metrics without fabricating live timings.
 
 ## 14-Domain Runtime Showdown (Median ms — Lower is Faster)
 
-| Workload | Izel `v0.112.0` AOT `-O3` | GCC 12 `-O3` | C++20 (`g++ 12 -O3`) | Rust `1.100 -O3` | Go `1.19.8` | Python `3.11.2` |
-| :--- | ---: | ---: | ---: | ---: | ---: | ---: |
-| `fib(32)` | **0.74** | 3.51 | 3.58 | 6.41 | 9.18 | 205.98 |
-| `tribonacci(26)` | **0.53** | 2.74 | 2.83 | 6.24 | 6.41 | 171.49 |
-| `loop_5m` | **4.21** | 4.34 | 4.39 | 4.40 | 6.14 | 305.80 |
-| `xorshift_10m` | **16.07** | 16.21 | 16.30 | 16.22 | 19.80 | 3071.77 |
-| `sieve_1m` | 1.95 | **1.92** | 2.63 | 2.28 | 2.74 | 42.17 |
-| `fp_sqrt_10m` | 15.75 | **15.69** | 16.18 | 15.93 | 16.63 | 534.49 |
-| `zone_arena_1m` | **1.68** | 12.37 | 34.26 | 30.41 | 24.24 | 264.77 |
-| `zone_tree_2m` | **14.66** | 51.84 | 60.08 | 45.55 | 85.94 | 747.06 |
-| `selfhost_lexer_1mb` | **3.35** | 13.12 | 16.42 | 13.04 | 18.63 | 204.32 |
-| `collatz_100k` | **12.17** | 15.05 | 15.23 | 16.13 | 31.49 | 741.32 |
-| `simd_dot_4m` | 41.79 | 29.85 | 65.90 | **29.74** | 33.50 | 716.58 |
-| `matmul_256_simd` | **4.19** | 8.21 | 9.17 | 8.54 | 10.35 | 509.03 |
-| `conv1d_2m_simd` | **8.83** | 11.47 | 13.49 | 11.99 | 10.84 | 414.25 |
-| `stage3_selfhost_compile` | **2.14** | 43.14 | 50.99 | 35.75 | 3613.46 | 25.84 |
+**Score: 12 / 14 #1 Fastest Overall** (14/14 vs C++20, Rust, Python; 13/14 vs GCC 12 `-O3` and Go 1.19.8).
 
-- **Overall #1 Fastest**: **11 / 14** workloads overall (**11/14** vs GCC 12 `-O3`, **14/14** vs C++20 `-O3`, **13/14** vs Rust `1.100 -O3`, **13/14** vs Go `1.19.8`, **14/14** vs Python `3.11.2`).
-- **Key `v0.112.0` Gains**: `conv1d_2m_simd` jumped to **#1 overall** (`8.83 ms`, **1.30× faster than GCC**, **1.36× faster than Rust**) via single-pass algebraic interior `v8f64` folding; `xorshift_10m` took **#1 overall** (`16.07 ms`) via constant-shift fast-path; `fp_sqrt_10m` surged **3.05× faster** (`15.75 ms`, beating Rust/C++/Go and within 0.06ms of GCC) via `alwaysinline` + LLVM 17 `speculatable`/`willreturn` math intrinsics.
-- **Sample Applications**: **100 / 100** passed in **2.01s** (`20.10 ms/app`, `49.75 apps/sec`).
+| Workload | Izel `v0.113.0` AOT `-O3` | GCC 12 `-O3` | C++20 (`g++ 12 -O3`) | Rust `1.100 -O3` | Go `1.19.8` | Python `3.11.2` | Rank |
+| :--- | ---: | ---: | ---: | ---: | ---: | ---: | :--- |
+| `fib(32)` | **0.78** | 3.52 | 3.56 | 6.59 | 9.11 | 213.73 | **#1** |
+| `tribonacci(26)` | **0.57** | 2.78 | 2.72 | 6.14 | 6.64 | 175.85 | **#1** |
+| `loop_5m` | **4.40** | 4.55 | 4.41 | 4.65 | 6.17 | 313.18 | **#1** |
+| `xorshift_10m` | **15.35** | 15.43 | 16.29 | 15.47 | 19.96 | 2865.67 | **#1** |
+| `sieve_1m` | **1.85** | 1.92 | 2.47 | 2.28 | 2.96 | 40.40 | **#1** |
+| `fp_sqrt_10m` | 15.08 | **15.03** | 15.53 | 15.11 | 16.27 | 514.32 | **#2** (0.3% tie) |
+| `zone_arena_1m` | **1.72** | 12.29 | 29.84 | 29.91 | 28.21 | 284.77 | **#1** |
+| `zone_tree_2m` | **16.12** | 61.29 | 59.63 | 52.15 | 103.24 | 914.98 | **#1** |
+| `selfhost_lexer_1mb` | **3.27** | 12.28 | 14.72 | 12.12 | 16.35 | 175.34 | **#1** |
+| `collatz_100k` | **11.93** | 14.44 | 14.63 | 15.86 | 30.26 | 749.27 | **#1** |
+| `simd_dot_4m` | 29.83 | 31.67 | 48.57 | 33.86 | **24.91** | 660.21 | **#2** (beats C/Rust) |
+| `matmul_256_simd` | **4.32** | 8.58 | 9.46 | 8.68 | 11.13 | 532.19 | **#1** |
+| `conv1d_2m_simd` | **5.81** | 9.12 | 11.31 | 9.66 | 11.99 | 436.38 | **#1** |
+| `stage3_selfhost_compile` | **2.06** | 40.30 | 43.10 | 35.00 | 4092.36 | 22.34 | **#1** |
 
-## Binary Footprint & Compile Latency (`fib32` AOT) — Izel vs GCC, Rust & Blood
+## Binary Footprint, Cold AOT Compile Speed & Peak RSS (`fib32`)
 
-| Compiler | Stripped Binary Size | Compile Latency | Notes |
-| :--- | ---: | ---: | :--- |
-| **Izel `v0.112.0` (`-O3 --strip`)** | **14,480 B (14.1 KiB)** | **35.52 ms** | Matches GCC floor; **1.60× faster compile than GCC**, **1.89× faster than Rust**; **23.3× lighter** than Rust; **~8.13× lighter** than Blood v0.0.17 pub ref |
-| **GCC 12.2 (`-O3 -s`)** | 14,480 B (14.1 KiB) | 56.88 ms | C dynamic ELF baseline |
-| **Rust 1.100 (`-C opt-level=3 -C strip=symbols`)** | 337,384 B (329.5 KiB) | 67.17 ms | 23.3× larger binary, 1.89× slower compile |
-| **Blood (`anomalyco/blood`, pub ref)** | 115 KiB (`v0.0.17` ref) | 77.84 ms (inc. leaf check) | Published `0.98×` vs `clang-23 -O3` on `clbg-kernels`, `1.6 MiB` RSS |
+| Compiler | Stripped Binary | Cold Compile + Link | Peak RSS |
+| :--- | ---: | ---: | ---: |
+| **Izel `0.113.0` AOT (`-O3 --strip`)** | **14,480 B (14.14 KiB)** | **37.15 ms** | **10,952 KiB** |
+| GCC 12 (`-O3 -s`) | 14,480 B (14.14 KiB) | 59.89 ms | 10,964 KiB |
+| Rust `1.100.1` (`-C opt-level=3 -C strip=symbols`) | 337,384 B (329.48 KiB) | 74.91 ms | 10,964 KiB |
+| Blood `v0.0.17` (published reference) | ~115 KiB (**Izel 8.13× lighter**) | 77.84 ms (incremental leaf check) | — |
 
-![Izel v0.112.0 14-Domain Benchmark Chart](../docs/assets/benchmark_chart.png)
+## 100-App Suite & WASM Presets
+
+- **100 Sample Applications (`sample_applications/001..100`)**: **100 / 100 PASS** in **1.787 s** (**17.87 ms/app**, **55.96 apps/sec**).
+- **WASM Playground Presets (`tools/playground/pkg/`)**: `hello` `0.030 ms`, `collections` `0.055 ms`, `witness` `0.094 ms`, `zone_arena` `0.123 ms`, `shapes_ward` `0.141 ms`, `fibonacci` `3.306 ms`.

@@ -249,13 +249,24 @@ forge csv_field_len(s: str, row_idx: int, col_idx: int) -> int {
 }
 
 forge csv_field_get_int_or(s: str, row_idx: int, col_idx: int, fallback: int) -> int {
-    let off = csv_field_offset(s, row_idx, col_idx)
-    let flen = csv_field_len(s, row_idx, col_idx)
-    given off < 0 || flen <= 0 {
+    let n = csv_str_len(s)
+    let start = csv_find_field_start(s, row_idx, col_idx)
+    given start < 0 {
         give fallback
     }
-    let ~i = off
-    let ~end = off + flen
+    let raw_end = csv_scan_field_end(s, start)
+    given raw_end < 0 {
+        give fallback
+    }
+    let ~i = start
+    let ~end = raw_end
+    given start < n && csv_byte_at(s, start) == 34 {
+        i = start + 1
+        end = raw_end - 1
+    }
+    given end <= i {
+        give fallback
+    }
     while i < end && (csv_byte_at(s, i) == 32 || csv_byte_at(s, i) == 9) {
         i += 1
     }

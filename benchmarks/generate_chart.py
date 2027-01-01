@@ -69,7 +69,7 @@ def generate_chart(input_json: str, output_png: str, dpi: int = 160) -> None:
         if not isinstance(entry, dict):
             continue
         iz = entry.get("izel_aot_O3", {}).get("median_ms")
-        c_ms = entry.get("c_clang17_O3", {}).get("median_ms")
+        c_ms = (entry.get("c_O3") or entry.get("c_clang17_O3") or {}).get("median_ms")
         rs_ms = entry.get("rust_O3", {}).get("median_ms")
         cpp_ms = (entry.get("cpp_gpp12_O3") or entry.get("cpp20_O3") or {}).get("median_ms")
         go_ms = (entry.get("go_1_19") or entry.get("go") or {}).get("median_ms")
@@ -102,13 +102,13 @@ def generate_chart(input_json: str, output_png: str, dpi: int = 160) -> None:
     ax.set_facecolor("#0d1117")
 
     if has_live_blood:
-        b_vals = [v if v is not None else 0.0 for v in blood_ratios]
-        ax.barh(y - bar_h, rs_ratios, height=bar_h, color="#38bdf8", label=f"Izel v{izel_ver} speedup vs {rs_label}")
-        ax.barh(y, c_ratios, height=bar_h, color="#34d399", label=f"Izel v{izel_ver} speedup vs {c_label}")
-        ax.barh(y + bar_h, b_vals, height=bar_h, color="#f43f5e", label=f"Izel v{izel_ver} speedup vs Blood -O3")
+        b_vals = [v if v is not None else 1.0 for v in blood_ratios]
+        ax.barh(y - bar_h, [v - 1.0 for v in rs_ratios], left=1.0, height=bar_h, color="#38bdf8", label=f"Izel v{izel_ver} speedup vs {rs_label}")
+        ax.barh(y, [v - 1.0 for v in c_ratios], left=1.0, height=bar_h, color="#34d399", label=f"Izel v{izel_ver} speedup vs {c_label}")
+        ax.barh(y + bar_h, [v - 1.0 for v in b_vals], left=1.0, height=bar_h, color="#f43f5e", label=f"Izel v{izel_ver} speedup vs Blood -O3")
     else:
-        ax.barh(y - bar_h / 2, rs_ratios, height=bar_h, color="#38bdf8", label=f"Izel v{izel_ver} speedup vs {rs_label}")
-        ax.barh(y + bar_h / 2, c_ratios, height=bar_h, color="#34d399", label=f"Izel v{izel_ver} speedup vs {c_label}")
+        ax.barh(y - bar_h / 2, [v - 1.0 for v in rs_ratios], left=1.0, height=bar_h, color="#38bdf8", label=f"Izel v{izel_ver} speedup vs {rs_label}")
+        ax.barh(y + bar_h / 2, [v - 1.0 for v in c_ratios], left=1.0, height=bar_h, color="#34d399", label=f"Izel v{izel_ver} speedup vs {c_label}")
 
     ax.axvline(1.0, color="#718096", linestyle="--", linewidth=1.1, zorder=1)
     ax.set_xscale("log")
@@ -123,11 +123,11 @@ def generate_chart(input_json: str, output_png: str, dpi: int = 160) -> None:
     for idx, (rv, cv) in enumerate(zip(rs_ratios, c_ratios)):
         r_y = idx - (bar_h if has_live_blood else bar_h / 2)
         c_y = idx + (0.0 if has_live_blood else bar_h / 2)
-        ax.text(rv * 1.04, r_y, f"{rv:.2f}×", va="center", ha="left", color="#7dd3fc" if rv >= 1.0 else "#94a3b8", fontsize=8.5, fontweight="bold")
-        ax.text(cv * 1.04, c_y, f"{cv:.2f}×", va="center", ha="left", color="#6ee7b7" if cv >= 1.0 else "#fca5a5", fontsize=8.5, fontweight="bold")
+        ax.text(rv * (1.04 if rv >= 1.0 else 0.96), r_y, f"{rv:.2f}×", va="center", ha="left" if rv >= 1.0 else "right", color="#7dd3fc" if rv >= 1.0 else "#fca5a5", fontsize=8.5, fontweight="bold")
+        ax.text(cv * (1.04 if cv >= 1.0 else 0.96), c_y, f"{cv:.2f}×", va="center", ha="left" if cv >= 1.0 else "right", color="#6ee7b7" if cv >= 1.0 else "#fca5a5", fontsize=8.5, fontweight="bold")
         if has_live_blood and blood_ratios[idx]:
             bv = blood_ratios[idx]
-            ax.text(bv * 1.04, idx + bar_h, f"{bv:.2f}×", va="center", ha="left", color="#fda4af", fontsize=8.5, fontweight="bold")
+            ax.text(bv * (1.04 if bv >= 1.0 else 0.96), idx + bar_h, f"{bv:.2f}×", va="center", ha="left" if bv >= 1.0 else "right", color="#fda4af" if bv >= 1.0 else "#fca5a5", fontsize=8.5, fontweight="bold")
 
     ax.set_xlabel("Speedup Ratio (× faster than baseline, log scale; >1.0× = Izel faster)", color="#cbd5e1", fontsize=10, labelpad=8)
     ax.set_title(

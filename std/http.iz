@@ -370,7 +370,7 @@ forge http_get(host: str, port: int, path: str, timeout_ms: int) -> str {
     written = http_write_step(stream, written, path);
     written = http_write_step(stream, written, " HTTP/1.1\r\nHost: ");
     written = http_write_host_header(stream, written, host, port);
-    written = http_write_step(stream, written, "\r\nUser-Agent: izel-http/0.112.0\r\nConnection: close\r\n\r\n");
+    written = http_write_step(stream, written, "\r\nUser-Agent: izel-http/0.113.0\r\nConnection: close\r\n\r\n");
     given written < 0 {
         http_close_preserving_status(stream);
         give "";
@@ -395,7 +395,7 @@ forge http_get_hex(host: str, port: int, path: str, timeout_ms: int) -> str {
     written = http_write_step(stream, written, path);
     written = http_write_step(stream, written, " HTTP/1.1\r\nHost: ");
     written = http_write_host_header(stream, written, host, port);
-    written = http_write_step(stream, written, "\r\nUser-Agent: izel-http/0.112.0\r\nConnection: close\r\n\r\n");
+    written = http_write_step(stream, written, "\r\nUser-Agent: izel-http/0.113.0\r\nConnection: close\r\n\r\n");
     given written < 0 {
         http_close_preserving_status(stream);
         give "";
@@ -423,7 +423,7 @@ forge http_post(host: str, port: int, path: str, content_type: str, body: str, t
     written = http_write_step(stream, written, path);
     written = http_write_step(stream, written, " HTTP/1.1\r\nHost: ");
     written = http_write_host_header(stream, written, host, port);
-    written = http_write_step(stream, written, "\r\nUser-Agent: izel-http/0.112.0\r\nContent-Type: ");
+    written = http_write_step(stream, written, "\r\nUser-Agent: izel-http/0.113.0\r\nContent-Type: ");
     written = http_write_step(stream, written, content_type);
     written = http_write_step(stream, written, "\r\nContent-Length: ");
     written = http_write_step(stream, written, len_str);
@@ -755,4 +755,56 @@ forge http_content_length(resp: str) -> int {
     }
     let ignored = http_raw_set_io_last_status(0)
     give found
+}
+
+// Returns the byte offset of the first non-OWS character in header `name`'s value, or -1 if absent.
+forge http_header_value_offset(msg: str, name: str) -> int {
+    let n = http_raw_str_len(msg)
+    let name_len = http_raw_str_len(name)
+    given name_len <= 0 {
+        give -1
+    }
+    let ~pos = 0
+    while pos < n {
+        let ~nl = pos
+        while nl < n && http_raw_byte_at(msg, nl) != 10 {
+            nl += 1
+        }
+        let line_end = nl
+        let ~trim_end = line_end
+        given trim_end > pos && http_raw_byte_at(msg, trim_end - 1) == 13 {
+            trim_end -= 1
+        }
+        given trim_end == pos {
+            give -1
+        }
+        let ~colon = pos
+        while colon < trim_end && http_raw_byte_at(msg, colon) != 58 {
+            colon += 1
+        }
+        given colon > pos && colon < trim_end && (colon - pos) == name_len {
+            let ~matched = true
+            let ~k = 0
+            while k < name_len {
+                let a = http_ascii_lower(http_raw_byte_at(msg, pos + k))
+                let b = http_ascii_lower(http_raw_byte_at(name, k))
+                given a != b {
+                    matched = false
+                }
+                k += 1
+            }
+            given matched {
+                let ~v = colon + 1
+                while v < trim_end && (http_raw_byte_at(msg, v) == 32 || http_raw_byte_at(msg, v) == 9) {
+                    v += 1
+                }
+                give v
+            }
+        }
+        given nl >= n {
+            give -1
+        }
+        pos = nl + 1
+    }
+    give -1
 }

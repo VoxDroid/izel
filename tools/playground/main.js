@@ -463,6 +463,8 @@ async function loadPlayground() {
   const copyButton = document.getElementById("copySrc");
   const source = document.getElementById("source");
   const runButton = document.getElementById("run");
+  const formatButton = document.getElementById("format");
+  const lintButton = document.getElementById("lint");
   const inspectButton = document.getElementById("inspect");
 
   const params = new URLSearchParams(window.location.search);
@@ -534,6 +536,11 @@ async function loadPlayground() {
       const template = PRESETS[preset.value];
       if (template) {
         source.value = template;
+        try {
+          const url = new URL(window.location.href);
+          url.searchParams.set("preset", preset.value);
+          window.history.replaceState(null, "", url.toString());
+        } catch {}
         run();
       }
     });
@@ -545,6 +552,34 @@ async function loadPlayground() {
     });
 
     runButton.addEventListener("click", run);
+    if (formatButton) {
+      formatButton.addEventListener("click", () => {
+        try {
+          if (typeof wasm.format_izel === "function") {
+            const formatted = wasm.format_izel(source.value);
+            if (formatted && !formatted.startsWith("Format error:")) {
+              source.value = formatted;
+              output.textContent = "Formatted source.";
+            } else {
+              output.textContent = formatted || "Format produced no output.";
+            }
+          }
+        } catch (error) {
+          output.textContent = `Format failed:\n${String(error)}`;
+        }
+      });
+    }
+    if (lintButton) {
+      lintButton.addEventListener("click", () => {
+        try {
+          if (typeof wasm.lint_izel === "function") {
+            output.textContent = wasm.lint_izel(source.value);
+          }
+        } catch (error) {
+          output.textContent = `Lint failed:\n${String(error)}`;
+        }
+      });
+    }
     if (inspectButton) {
       inspectButton.addEventListener("click", () => {
         try {

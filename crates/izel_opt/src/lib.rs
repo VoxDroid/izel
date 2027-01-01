@@ -44,7 +44,10 @@ pub fn optimize_mir_module(bodies: &mut [(String, MirBody)]) {
         let _ = izel_mir::optim::Tco::run_for_name(body, name);
         pm.run(body);
     }
-    if izel_mir::optim::Inline::run_module(bodies) {
+    for _ in 0..2 {
+        if !izel_mir::optim::Inline::run_module(bodies) {
+            break;
+        }
         for (name, body) in bodies.iter_mut() {
             let _ = izel_mir::optim::Tco::run_for_name(body, name);
             pm.run(body);
