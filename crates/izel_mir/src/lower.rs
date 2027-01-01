@@ -1297,10 +1297,6 @@ impl MirLowerer {
                             self.current_block = matched_bb;
                         }
                         PatternMatch::Never | PatternMatch::Unsupported => {
-                            let dead_bb = self.body.blocks.add_node(BasicBlock {
-                                instructions: Vec::new(),
-                                terminator: None,
-                            });
                             self.body.blocks.add_edge(
                                 self.current_block,
                                 next_bb,
@@ -1308,7 +1304,7 @@ impl MirLowerer {
                             );
                             self.body.blocks[self.current_block].terminator =
                                 Some(Terminator::Goto(next_bb));
-                            self.current_block = dead_bb;
+                            continue;
                         }
                     }
 

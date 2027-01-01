@@ -1636,6 +1636,8 @@ impl Parser {
             if self.current_kind() == TokenKind::Bar {
                 children.push(SyntaxElement::Token(self.bump())); // |
             }
+        } else if self.current_kind() == TokenKind::Or {
+            children.push(SyntaxElement::Token(self.bump())); // || (empty param list)
         }
         children.extend(self.eat_trivia());
         children.push(SyntaxElement::Node(self.parse_expr(Precedence::None)));
@@ -3502,5 +3504,13 @@ mod v0292_coverage_tests {
         let adv = format!("Foo<{}>", "a >> ".repeat(20));
         let p_adv = crate::tests::parser_from(&adv);
         assert!(!p_adv.has_closing_angles_from(2, 42));
+    }
+    #[test]
+    fn test_v01140_zero_arg_bind_expr() {
+        let src = "forge main() { let f = bind || 42; let g = bind || { give 1 } }";
+        let root = crate::tests::parser_from(src).parse_source_file();
+        let debug = format!("{:?}", root);
+        assert!(debug.contains("BindExpr"));
+        assert!(!debug.contains("Error"));
     }
 }

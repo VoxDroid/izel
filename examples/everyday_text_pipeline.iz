@@ -1,0 +1,58 @@
+// Everyday Izel Text, Path, Environment & Collections Pipeline (v0.114.0)
+draw std/io
+draw std/str
+draw std/path
+draw std/env
+draw std/collections
+
+forge main() -> int {
+    let input = "  Hello, Izel Everyday World!  "
+    let cleaned = trim(input)
+    let lower = to_lower(cleaned)
+    let upper = to_upper(cleaned)
+    let replaced = replace(cleaned, "World", "CLI")
+    let sub = slice(cleaned, 7, 11)
+
+    println(cleaned)
+    println(lower)
+    println(upper)
+    println(replaced)
+    println(sub)
+
+    let joined = path_join("/workspace/projects", "izel/main.iz")
+    let base = path_basename(joined)
+    let dir = path_dirname(joined)
+    let ext = path_ext(joined)
+    let stem = path_stem(joined)
+
+    println(joined)
+    println(base)
+    println(dir)
+    println(ext)
+    println(stem)
+
+    let mode = env_get_or("IZEL_NONEXISTENT_MODE_V01140", "production")
+    println(mode)
+
+    let m = strmap_new(8)
+    let inserted = strmap_put(m, "alpha", 42)
+    println_int(strmap_len(m))
+    println_int(strmap_cap(m))
+    strmap_free(m)
+
+    println_int(last_index_of("ab_cd_ab", "ab"))
+    println_int(count_substr("ha ha ha", "ha"))
+
+    str_free(cleaned)
+    str_free(lower)
+    str_free(upper)
+    str_free(replaced)
+    str_free(sub)
+    path_free_str(joined)
+    path_free_str(base)
+    path_free_str(dir)
+    path_free_str(ext)
+    path_free_str(stem)
+    env_free_str(mode)
+    give 0
+}

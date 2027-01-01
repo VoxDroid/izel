@@ -4906,6 +4906,107 @@ impl<'ctx, 'a> Codegen<'ctx, 'a> {
                     .build_return(Some(&val))
                     .expect("LLVM IR builder");
             }
+            "str_slice" => {
+                let s = function.get_nth_param(0).unwrap().into_pointer_value();
+                let start = function.get_nth_param(1).unwrap().into_int_value();
+                let end = function.get_nth_param(2).unwrap().into_int_value();
+                let rt = self.get_izel_str_slice();
+                let call = self
+                    .builder
+                    .build_call(rt, &[s.into(), start.into(), end.into()], "rt_str_slice")
+                    .expect("LLVM IR builder");
+                let val = call
+                    .try_as_basic_value()
+                    .basic()
+                    .expect("izel_str_slice did not return a value")
+                    .into_pointer_value();
+                self.builder
+                    .build_return(Some(&val))
+                    .expect("LLVM IR builder");
+            }
+            "str_concat" => {
+                let a = function.get_nth_param(0).unwrap().into_pointer_value();
+                let b = function.get_nth_param(1).unwrap().into_pointer_value();
+                let rt = self.get_izel_str_concat();
+                let call = self
+                    .builder
+                    .build_call(rt, &[a.into(), b.into()], "rt_str_concat")
+                    .expect("LLVM IR builder");
+                let val = call
+                    .try_as_basic_value()
+                    .basic()
+                    .expect("izel_str_concat did not return a value")
+                    .into_pointer_value();
+                self.builder
+                    .build_return(Some(&val))
+                    .expect("LLVM IR builder");
+            }
+            "str_trim" => {
+                let s = function.get_nth_param(0).unwrap().into_pointer_value();
+                let rt = self.get_izel_str_trim();
+                let call = self
+                    .builder
+                    .build_call(rt, &[s.into()], "rt_str_trim")
+                    .expect("LLVM IR builder");
+                let val = call
+                    .try_as_basic_value()
+                    .basic()
+                    .expect("izel_str_trim did not return a value")
+                    .into_pointer_value();
+                self.builder
+                    .build_return(Some(&val))
+                    .expect("LLVM IR builder");
+            }
+            "str_replace" => {
+                let s = function.get_nth_param(0).unwrap().into_pointer_value();
+                let from = function.get_nth_param(1).unwrap().into_pointer_value();
+                let to = function.get_nth_param(2).unwrap().into_pointer_value();
+                let rt = self.get_izel_str_replace();
+                let call = self
+                    .builder
+                    .build_call(rt, &[s.into(), from.into(), to.into()], "rt_str_replace")
+                    .expect("LLVM IR builder");
+                let val = call
+                    .try_as_basic_value()
+                    .basic()
+                    .expect("izel_str_replace did not return a value")
+                    .into_pointer_value();
+                self.builder
+                    .build_return(Some(&val))
+                    .expect("LLVM IR builder");
+            }
+            "str_to_lower" => {
+                let s = function.get_nth_param(0).unwrap().into_pointer_value();
+                let rt = self.get_izel_str_to_lower();
+                let call = self
+                    .builder
+                    .build_call(rt, &[s.into()], "rt_str_to_lower")
+                    .expect("LLVM IR builder");
+                let val = call
+                    .try_as_basic_value()
+                    .basic()
+                    .expect("izel_str_to_lower did not return a value")
+                    .into_pointer_value();
+                self.builder
+                    .build_return(Some(&val))
+                    .expect("LLVM IR builder");
+            }
+            "str_to_upper" => {
+                let s = function.get_nth_param(0).unwrap().into_pointer_value();
+                let rt = self.get_izel_str_to_upper();
+                let call = self
+                    .builder
+                    .build_call(rt, &[s.into()], "rt_str_to_upper")
+                    .expect("LLVM IR builder");
+                let val = call
+                    .try_as_basic_value()
+                    .basic()
+                    .expect("izel_str_to_upper did not return a value")
+                    .into_pointer_value();
+                self.builder
+                    .build_return(Some(&val))
+                    .expect("LLVM IR builder");
+            }
             "net_udp_close" => {
                 let handle = function.get_nth_param(0).unwrap().into_int_value();
                 let rt = self.get_izel_net_udp_close();
@@ -5705,6 +5806,11 @@ impl<'ctx, 'a> Codegen<'ctx, 'a> {
                     inkwell::attributes::Attribute::get_named_enum_kind_id("noalias");
                 let noalias_attr = self.context.create_enum_attribute(noalias_kind, 0);
                 function.add_attribute(inkwell::attributes::AttributeLoc::Return, noalias_attr);
+                for attr_name in ["nounwind", "willreturn"] {
+                    let kind = inkwell::attributes::Attribute::get_named_enum_kind_id(attr_name);
+                    let attr = self.context.create_enum_attribute(kind, 0);
+                    function.add_attribute(inkwell::attributes::AttributeLoc::Function, attr);
+                }
                 let cap_i32 = function.get_nth_param(0).unwrap().into_int_value();
                 let i64_ty = self.context.i64_type();
                 let ptr_ty = self.context.ptr_type(inkwell::AddressSpace::default());
@@ -5861,7 +5967,7 @@ impl<'ctx, 'a> Codegen<'ctx, 'a> {
                     inkwell::attributes::Attribute::get_named_enum_kind_id("noalias");
                 let noalias_attr = self.context.create_enum_attribute(noalias_kind, 0);
                 function.add_attribute(inkwell::attributes::AttributeLoc::Return, noalias_attr);
-                for attr_name in ["nounwind", "willreturn"] {
+                for attr_name in ["alwaysinline", "nounwind", "willreturn"] {
                     let kind = inkwell::attributes::Attribute::get_named_enum_kind_id(attr_name);
                     let attr = self.context.create_enum_attribute(kind, 0);
                     function.add_attribute(inkwell::attributes::AttributeLoc::Function, attr);
@@ -6157,10 +6263,19 @@ impl<'ctx, 'a> Codegen<'ctx, 'a> {
                 self.builder.build_return(None).expect("LLVM IR builder");
             }
             "simd_f64x4_dot_off" => {
-                for attr_name in ["alwaysinline", "willreturn", "mustprogress"] {
+                for attr_name in ["alwaysinline", "nounwind", "willreturn", "mustprogress"] {
                     let kind = inkwell::attributes::Attribute::get_named_enum_kind_id(attr_name);
                     let attr = self.context.create_enum_attribute(kind, 0);
                     function.add_attribute(inkwell::attributes::AttributeLoc::Function, attr);
+                }
+                for p_idx in [0u32, 2u32] {
+                    for attr_name in ["readonly", "nocapture"] {
+                        let kind =
+                            inkwell::attributes::Attribute::get_named_enum_kind_id(attr_name);
+                        let attr = self.context.create_enum_attribute(kind, 0);
+                        function
+                            .add_attribute(inkwell::attributes::AttributeLoc::Param(p_idx), attr);
+                    }
                 }
                 let ptr_a = function.get_nth_param(0).unwrap().into_pointer_value();
                 let off_a = function.get_nth_param(1).unwrap().into_int_value();
@@ -6232,10 +6347,19 @@ impl<'ctx, 'a> Codegen<'ctx, 'a> {
                     .expect("LLVM IR builder");
             }
             "simd_f64x4_dot_at" => {
-                for attr_name in ["alwaysinline", "willreturn", "mustprogress"] {
+                for attr_name in ["alwaysinline", "nounwind", "willreturn", "mustprogress"] {
                     let kind = inkwell::attributes::Attribute::get_named_enum_kind_id(attr_name);
                     let attr = self.context.create_enum_attribute(kind, 0);
                     function.add_attribute(inkwell::attributes::AttributeLoc::Function, attr);
+                }
+                for p_idx in [0u32, 1u32] {
+                    for attr_name in ["readonly", "nocapture"] {
+                        let kind =
+                            inkwell::attributes::Attribute::get_named_enum_kind_id(attr_name);
+                        let attr = self.context.create_enum_attribute(kind, 0);
+                        function
+                            .add_attribute(inkwell::attributes::AttributeLoc::Param(p_idx), attr);
+                    }
                 }
                 let ptr_a = function.get_nth_param(0).unwrap().into_pointer_value();
                 let ptr_b = function.get_nth_param(1).unwrap().into_pointer_value();
@@ -8151,6 +8275,67 @@ impl<'ctx, 'a> Codegen<'ctx, 'a> {
             .add_function("izel_net_udp_recv_hex", fn_type, None)
     }
 
+    fn get_izel_str_slice(&self) -> FunctionValue<'ctx> {
+        if let Some(f) = self.module.get_function("izel_str_slice") {
+            return f;
+        }
+        let ptr_ty = self.context.ptr_type(inkwell::AddressSpace::from(0));
+        let fn_type = ptr_ty.fn_type(
+            &[
+                ptr_ty.into(),
+                self.context.i32_type().into(),
+                self.context.i32_type().into(),
+            ],
+            false,
+        );
+        self.module.add_function("izel_str_slice", fn_type, None)
+    }
+
+    fn get_izel_str_concat(&self) -> FunctionValue<'ctx> {
+        if let Some(f) = self.module.get_function("izel_str_concat") {
+            return f;
+        }
+        let ptr_ty = self.context.ptr_type(inkwell::AddressSpace::from(0));
+        let fn_type = ptr_ty.fn_type(&[ptr_ty.into(), ptr_ty.into()], false);
+        self.module.add_function("izel_str_concat", fn_type, None)
+    }
+
+    fn get_izel_str_trim(&self) -> FunctionValue<'ctx> {
+        if let Some(f) = self.module.get_function("izel_str_trim") {
+            return f;
+        }
+        let ptr_ty = self.context.ptr_type(inkwell::AddressSpace::from(0));
+        let fn_type = ptr_ty.fn_type(&[ptr_ty.into()], false);
+        self.module.add_function("izel_str_trim", fn_type, None)
+    }
+
+    fn get_izel_str_replace(&self) -> FunctionValue<'ctx> {
+        if let Some(f) = self.module.get_function("izel_str_replace") {
+            return f;
+        }
+        let ptr_ty = self.context.ptr_type(inkwell::AddressSpace::from(0));
+        let fn_type = ptr_ty.fn_type(&[ptr_ty.into(), ptr_ty.into(), ptr_ty.into()], false);
+        self.module.add_function("izel_str_replace", fn_type, None)
+    }
+
+    fn get_izel_str_to_lower(&self) -> FunctionValue<'ctx> {
+        if let Some(f) = self.module.get_function("izel_str_to_lower") {
+            return f;
+        }
+        let ptr_ty = self.context.ptr_type(inkwell::AddressSpace::from(0));
+        let fn_type = ptr_ty.fn_type(&[ptr_ty.into()], false);
+        self.module.add_function("izel_str_to_lower", fn_type, None)
+    }
+
+    fn get_izel_str_to_upper(&self) -> FunctionValue<'ctx> {
+        if let Some(f) = self.module.get_function("izel_str_to_upper") {
+            return f;
+        }
+        let ptr_ty = self.context.ptr_type(inkwell::AddressSpace::from(0));
+        let fn_type = ptr_ty.fn_type(&[ptr_ty.into()], false);
+        self.module.add_function("izel_str_to_upper", fn_type, None)
+    }
+
     fn get_izel_net_udp_close(&self) -> FunctionValue<'ctx> {
         if let Some(f) = self.module.get_function("izel_net_udp_close") {
             return f;
@@ -9062,6 +9247,24 @@ impl<'ctx, 'a> Codegen<'ctx, 'a> {
         if let Some(f) = self.module.get_function("izel_net_udp_recv_hex") {
             execution_engine.add_global_mapping(&f, izel_net_udp_recv_hex as *const () as usize);
         }
+        if let Some(f) = self.module.get_function("izel_str_slice") {
+            execution_engine.add_global_mapping(&f, izel_str_slice as *const () as usize);
+        }
+        if let Some(f) = self.module.get_function("izel_str_concat") {
+            execution_engine.add_global_mapping(&f, izel_str_concat as *const () as usize);
+        }
+        if let Some(f) = self.module.get_function("izel_str_trim") {
+            execution_engine.add_global_mapping(&f, izel_str_trim as *const () as usize);
+        }
+        if let Some(f) = self.module.get_function("izel_str_replace") {
+            execution_engine.add_global_mapping(&f, izel_str_replace as *const () as usize);
+        }
+        if let Some(f) = self.module.get_function("izel_str_to_lower") {
+            execution_engine.add_global_mapping(&f, izel_str_to_lower as *const () as usize);
+        }
+        if let Some(f) = self.module.get_function("izel_str_to_upper") {
+            execution_engine.add_global_mapping(&f, izel_str_to_upper as *const () as usize);
+        }
         if let Some(f) = self.module.get_function("izel_net_udp_close") {
             execution_engine.add_global_mapping(&f, izel_net_udp_close as *const () as usize);
         }
@@ -9256,6 +9459,7 @@ impl<'ctx, 'a> Codegen<'ctx, 'a> {
                     && !name.starts_with("izel_net_")
                     && !name.starts_with("izel_sync_")
                     && !name.starts_with("izel_thread_")
+                    && !name.starts_with("izel_str_")
                     && !is_rt_mapped
                     && !KNOWN_C_SYMBOLS.contains(&name.as_ref())
                 {
@@ -18935,7 +19139,7 @@ mod tests {
         mir.instr_spans.insert((mir.entry, 0), 5);
         let fn_ty1 = ctx.i32_type().fn_type(&[ctx.i64_type().into()], false);
         let fn1 = module.add_function("f_cast_arr", fn_ty1, None);
-        let dbg = debug_info::DebugEmitter::new(&ctx, &module, ".", "test.iz", false);
+        let dbg = debug_info::DebugEmitter::new(&ctx, &module, "test.iz", ".", false);
         let (sp, _loc) = dbg.attach_function(
             &ctx,
             fn1,
@@ -19847,5 +20051,62 @@ mod tests {
                 .unwrap();
             assert_eq!(func.call(), 0);
         }
+    }
+
+    #[test]
+    fn test_v01140_str_intrinsics_codegen_and_jit_mapping() {
+        let context = Context::create();
+        let mut cg = Codegen::new(&context, "v01140_str_test", "");
+        let ptr_ty = context.ptr_type(inkwell::AddressSpace::from(0));
+        let i32_ty = context.i32_type();
+
+        // Hit both creation and cached-lookup branches for all 6 helpers
+        assert_eq!(cg.get_izel_str_slice(), cg.get_izel_str_slice());
+        assert_eq!(cg.get_izel_str_concat(), cg.get_izel_str_concat());
+        assert_eq!(cg.get_izel_str_trim(), cg.get_izel_str_trim());
+        assert_eq!(cg.get_izel_str_replace(), cg.get_izel_str_replace());
+        assert_eq!(cg.get_izel_str_to_lower(), cg.get_izel_str_to_lower());
+        assert_eq!(cg.get_izel_str_to_upper(), cg.get_izel_str_to_upper());
+
+        let w_slice = cg.module.add_function(
+            "w_str_slice",
+            ptr_ty.fn_type(&[ptr_ty.into(), i32_ty.into(), i32_ty.into()], false),
+            None,
+        );
+        cg.gen_intrinsic_body(w_slice, "str_slice", &[]).unwrap();
+        let w_concat = cg.module.add_function(
+            "w_str_concat",
+            ptr_ty.fn_type(&[ptr_ty.into(), ptr_ty.into()], false),
+            None,
+        );
+        cg.gen_intrinsic_body(w_concat, "str_concat", &[]).unwrap();
+        let w_trim =
+            cg.module
+                .add_function("w_str_trim", ptr_ty.fn_type(&[ptr_ty.into()], false), None);
+        cg.gen_intrinsic_body(w_trim, "str_trim", &[]).unwrap();
+        let w_replace = cg.module.add_function(
+            "w_str_replace",
+            ptr_ty.fn_type(&[ptr_ty.into(), ptr_ty.into(), ptr_ty.into()], false),
+            None,
+        );
+        cg.gen_intrinsic_body(w_replace, "str_replace", &[])
+            .unwrap();
+        let w_lower = cg.module.add_function(
+            "w_str_to_lower",
+            ptr_ty.fn_type(&[ptr_ty.into()], false),
+            None,
+        );
+        cg.gen_intrinsic_body(w_lower, "str_to_lower", &[]).unwrap();
+        let w_upper = cg.module.add_function(
+            "w_str_to_upper",
+            ptr_ty.fn_type(&[ptr_ty.into()], false),
+            None,
+        );
+        cg.gen_intrinsic_body(w_upper, "str_to_upper", &[]).unwrap();
+
+        // Also prepare JIT engine so all 6 add_global_mapping branches execute
+        let _ee = cg
+            .prepare_jit_engine(inkwell::OptimizationLevel::None, false)
+            .expect("JIT engine should prepare cleanly");
     }
 }

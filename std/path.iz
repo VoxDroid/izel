@@ -166,3 +166,62 @@ forge path_depth(p: str) -> int {
     }
     give count
 }
+
+// Runtime-backed string-returning path helpers (heap-allocated; release with `path_free_str`).
+@intrinsic("str_slice")
+forge path_str_slice(s: str, start: int, end: int) -> str
+
+@intrinsic("str_concat")
+forge path_str_concat(a: str, b: str) -> str
+
+@intrinsic("str_free")
+forge path_free_str(s: str)
+
+// Joins two path segments with '/' when needed (if `b` is absolute, returns a copy of `b`).
+forge path_join(a: str, b: str) -> str {
+    let la = path_str_len(a)
+    let lb = path_str_len(b)
+    given lb == 0 {
+        give path_str_concat(a, "")
+    }
+    given la == 0 || path_is_abs(b) {
+        give path_str_concat(b, "")
+    }
+    given path_is_sep(path_byte_at(a, la - 1)) {
+        give path_str_concat(a, b)
+    }
+    let with_sep = path_str_concat(a, "/")
+    let joined = path_str_concat(with_sep, b)
+    path_free_str(with_sep)
+    give joined
+}
+
+// Returns the final path component (basename) as a newly allocated string.
+forge path_basename(p: str) -> str {
+    let n = path_trimmed_len(p)
+    let base = path_basename_offset(p)
+    give path_str_slice(p, base, n)
+}
+
+// Returns the parent directory prefix as a newly allocated string (empty if none).
+forge path_dirname(p: str) -> str {
+    let dlen = path_dirname_len(p)
+    give path_str_slice(p, 0, dlen)
+}
+
+// Returns the final extension without leading '.' (empty if none).
+forge path_ext(p: str) -> str {
+    let ext = path_ext_offset(p)
+    given ext < 0 {
+        give path_str_concat("", "")
+    }
+    let n = path_trimmed_len(p)
+    give path_str_slice(p, ext + 1, n)
+}
+
+// Returns the file stem (basename without final extension) as a newly allocated string.
+forge path_stem(p: str) -> str {
+    let base = path_basename_offset(p)
+    let slen = path_stem_len(p)
+    give path_str_slice(p, base, base + slen)
+}

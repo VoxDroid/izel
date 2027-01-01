@@ -1,4 +1,4 @@
-# The Izel Programming Language Book (`v0.111.0`)
+# The Izel Programming Language Book (`v0.114.0`)
 
 Welcome to the official guide to **Izel** — a systems programming language featuring zero-cost proof-carrying witnesses (`Witness<T>`), lexical algebraic effects (`! Effect`), deterministic zone arenas (`zone`), dual shapes (`dual`), and a Stage-3 self-hosted LLVM 17 compiler.
 
@@ -16,4 +16,5 @@ Welcome to the official guide to **Izel** — a systems programming language fea
 10. [09. Sample Applications (100/100 Verified)](09-sample-applications.md)
 11. [10. Standard Library & Developer Tooling](10-stdlib-and-tooling.md)
 12. [11. Self-Hosting Bootstrap & Live Benchmarks](11-bootstrap-and-benchmarks.md)
-13. [Macros & Comptime](macros.md)
+13. [12. Everyday Izel Cookbook (Rust & Python Rosetta Stone)](12-everyday-izel-cookbook.md)
+14. [Macros & Comptime](macros.md)

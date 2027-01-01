@@ -48,6 +48,29 @@ struct DocumentAnalysis {
 }
 
 const BUILTIN_STD_SIGNATURES: &[(&str, &str)] = &[
+    // std/str (v0.114.0 everyday string-returning intrinsics & helpers)
+    ("slice", "forge slice(s: str, start: int, end: int) -> str (std/str)"),
+    ("concat", "forge concat(a: str, b: str) -> str (std/str)"),
+    ("trim", "forge trim(s: str) -> str (std/str)"),
+    ("replace", "forge replace(s: str, from: str, to: str) -> str (std/str)"),
+    ("to_lower", "forge to_lower(s: str) -> str (std/str)"),
+    ("to_upper", "forge to_upper(s: str) -> str (std/str)"),
+    ("str_free", "forge str_free(s: str) (std/str)"),
+    ("last_index_of", "forge last_index_of(s: str, needle: str) -> int (std/str)"),
+    ("count_substr", "forge count_substr(s: str, needle: str) -> int (std/str)"),
+    ("strip_prefix_offset", "forge strip_prefix_offset(s: str, prefix: str) -> int (std/str)"),
+    ("strip_suffix_len", "forge strip_suffix_len(s: str, suffix: str) -> int (std/str)"),
+    // std/path (v0.114.0 string-returning path helpers)
+    ("path_join", "forge path_join(a: str, b: str) -> str (std/path)"),
+    ("path_basename", "forge path_basename(p: str) -> str (std/path)"),
+    ("path_dirname", "forge path_dirname(p: str) -> str (std/path)"),
+    ("path_ext", "forge path_ext(p: str) -> str (std/path)"),
+    ("path_stem", "forge path_stem(p: str) -> str (std/path)"),
+    ("path_free_str", "forge path_free_str(s: str) (std/path)"),
+    // std/fs & std/env & std/collections (v0.114.0)
+    ("fs_line_count", "forge fs_line_count(path: str) -> int (std/fs)"),
+    ("env_get_or", "forge env_get_or(name: str, fallback: str) -> str (std/env)"),
+    ("strmap_cap", "forge strmap_cap(m: ptr) -> int (std/collections)"),
     // std/collections
     (
         "vec_new",

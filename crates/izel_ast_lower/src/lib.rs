@@ -1499,7 +1499,7 @@ impl<'a> Lowerer<'a> {
                     TokenKind::Shr => {
                         ast::Expr::Binary(ast::BinaryOp::Shr, Box::new(lhs), Box::new(rhs))
                     }
-                    TokenKind::EqEq => {
+                    TokenKind::EqEq | TokenKind::Is => {
                         ast::Expr::Binary(ast::BinaryOp::Eq, Box::new(lhs), Box::new(rhs))
                     }
                     TokenKind::NotEq => {
@@ -1857,8 +1857,8 @@ impl<'a> Lowerer<'a> {
                 };
                 let path = self.lower_element_type(first_child);
                 let mut fields = Vec::new();
-                let mut current_field = None;
-                let mut state = 0; // 0: looking for field name, 1: looking for colon, 2: looking for expr
+                let mut current_field: Option<(String, Span)> = None;
+                let mut state = 0; // 0: looking for field name, 1: looking for colon or shorthand comma/brace, 2: looking for expr
 
                 for child in node.children.iter().skip(1) {
                     match child {
@@ -1868,18 +1868,19 @@ impl<'a> Lowerer<'a> {
                                 for gc in &n.children {
                                     if let SyntaxElement::Token(t) = gc {
                                         if t.kind == TokenKind::Ident {
-                                            current_field = Some(
+                                            current_field = Some((
                                                 self.source
                                                     [t.span.lo.0 as usize..t.span.hi.0 as usize]
                                                     .to_string(),
-                                            );
+                                                t.span,
+                                            ));
                                             break;
                                         }
                                     }
                                 }
                                 state = 1;
                             } else if state == 2 {
-                                if let Some(name) = current_field.take() {
+                                if let Some((name, _)) = current_field.take() {
                                     fields.push((name, self.lower_expr(n)));
                                 }
                                 state = 0;
@@ -1888,11 +1889,21 @@ impl<'a> Lowerer<'a> {
                         SyntaxElement::Token(t) => {
                             if t.kind == TokenKind::Colon {
                                 state = 2;
+                            } else if t.kind == TokenKind::Comma {
+                                if state == 1 {
+                                    if let Some((name, span)) = current_field.take() {
+                                        fields.push((name.clone(), ast::Expr::Ident(name, span)));
+                                    }
+                                    state = 0;
+                                }
                             } else if t.kind == TokenKind::CloseBrace {
                                 break;
                             }
                         }
                     }
+                }
+                if let (1, Some((name, span))) = (state, current_field.take()) {
+                    fields.push((name.clone(), ast::Expr::Ident(name, span)));
                 }
                 ast::Expr::StructLiteral { path, fields }
             }
@@ -7420,5 +7431,49 @@ forge f(c: i64) -> i64 {
             Lowerer::new("1").lower_expr(&manual_arr),
             ast::Expr::Literal(ast::Literal::Nil)
         ));
+    }
+    #[test]
+    fn test_v01140_struct_literal_shorthand_and_is_op() {
+        let src = "forge main() { let a = Point { x, y: 2 }; let b = Point { x: 1, y }; let c = Point { x, }; let d = a is b }";
+        let tokens = {
+            let mut l = izel_lexer::Lexer::new(src, izel_span::SourceId(0));
+            let mut toks = Vec::new();
+            loop {
+                let t = l.next_token();
+                let eof = t.kind == izel_lexer::TokenKind::Eof;
+                toks.push(t);
+                if eof {
+                    break;
+                }
+            }
+            toks
+        };
+        let mut parser = izel_parser::Parser::new(tokens, src.to_string());
+        let cst = parser.parse_source_file();
+        let file = Lowerer::new(src).lower_module(&cst);
+        let dbg = format!("{:?}", file);
+        assert!(dbg.contains(r#"("x", Ident("x""#));
+        assert!(dbg.contains(r#"("y", Literal(Int(2)))"#));
+        assert!(dbg.contains(r#"("y", Ident("y""#));
+        assert!(dbg.contains("Binary(Eq,"));
+
+        let src_unclosed = "forge main() { let e = Point { x";
+        let tokens2 = {
+            let mut l = izel_lexer::Lexer::new(src_unclosed, izel_span::SourceId(0));
+            let mut toks = Vec::new();
+            loop {
+                let t = l.next_token();
+                let eof = t.kind == izel_lexer::TokenKind::Eof;
+                toks.push(t);
+                if eof {
+                    break;
+                }
+            }
+            toks
+        };
+        let mut parser2 = izel_parser::Parser::new(tokens2, src_unclosed.to_string());
+        let cst2 = parser2.parse_source_file();
+        let file2 = Lowerer::new(src_unclosed).lower_module(&cst2);
+        assert!(format!("{:?}", file2).contains(r#"("x", Ident("x""#));
     }
 }
