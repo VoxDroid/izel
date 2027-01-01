@@ -20533,6 +20533,37 @@ mod tests {
         assert!(ir.contains("define i32 @main("));
         assert!(ir.contains("ptrtoint"));
         assert!(ir.contains("inttoptr"));
+
+        // Cover invalid Void parameter type error branch inside Bridge declare_item.
+        let bad_span = izel_span::Span::new(
+            izel_span::BytePos(0),
+            izel_span::BytePos(0),
+            izel_span::SourceId(0),
+        );
+        let bad_bridge = HirItem::Bridge(izel_hir::HirBridge {
+            abi: Some("C".to_string()),
+            items: vec![izel_hir::HirForge {
+                name: "bad_void_param".to_string(),
+                name_span: bad_span,
+                def_id: izel_resolve::DefId(0),
+                attributes: vec![],
+                params: vec![izel_hir::HirParam {
+                    name: "v".to_string(),
+                    def_id: izel_resolve::DefId(1),
+                    ty: Type::Prim(PrimType::Void),
+                    default_value: None,
+                    is_variadic: false,
+                    span: bad_span,
+                }],
+                ret_type: Type::Prim(PrimType::Void),
+                requires: vec![],
+                ensures: vec![],
+                body: None,
+                span: bad_span,
+            }],
+            span: bad_span,
+        });
+        assert!(cg.declare_item(&bad_bridge).is_err());
     }
 
     #[test]
