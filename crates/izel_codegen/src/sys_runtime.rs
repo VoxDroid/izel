@@ -2122,8 +2122,7 @@ fn https_os_tls_request(
         let _ = child.wait();
         return None;
     }
-    let status = child.wait().ok()?;
-    if !status.success() {
+    if !child.wait().is_ok_and(|s| s.success()) {
         return None;
     }
     Some(String::from_utf8_lossy(&buf).into_owned())

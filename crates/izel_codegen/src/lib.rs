@@ -20287,6 +20287,7 @@ mod tests {
         // Exercise IZEL_RT_LIB discovery, ensure_c_main_wrapper skip, and link_executable rt_lib branches
         let prev_rt = std::env::var("IZEL_RT_LIB").ok();
         std::env::set_var("IZEL_RT_LIB", "");
+        assert_eq!(Codegen::find_runtime_staticlib_in_dir(None), None);
         assert_eq!(Codegen::find_runtime_staticlib_in_dir(Some(&tmp)), None);
         let dummy_rt = tmp.join("libizel_rt.a");
         std::env::set_var("IZEL_RT_LIB", dummy_rt.to_string_lossy().as_ref());
