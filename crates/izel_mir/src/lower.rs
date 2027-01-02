@@ -305,6 +305,13 @@ impl MirLowerer {
         }
     }
 
+    fn take_yielded_or_peek_drop_fn(&mut self, expr: &HirExpr) -> Option<String> {
+        if let Some((_, df)) = self.last_yielded_drop.take() {
+            return Some(df);
+        }
+        self.peek_drop_fn_for_expr(expr)
+    }
+
     fn resolve_drop_fn_for_binding(
         &mut self,
         val_expr: &HirExpr,
@@ -1170,11 +1177,7 @@ impl MirLowerer {
             HirExpr::Binary(op, left, right, res_ty) => {
                 self.last_yielded_drop = None;
                 let lr = self.lower_expr(left);
-                let l_df = self
-                    .last_yielded_drop
-                    .take()
-                    .map(|(_, d)| d)
-                    .or_else(|| self.peek_drop_fn_for_expr(left));
+                let l_df = self.take_yielded_or_peek_drop_fn(left);
                 let l_op = self.rvalue_to_operand(lr);
                 let mut bin_temps: Vec<(Local, String)> = Vec::new();
                 if let (Some(d), Operand::Copy(l) | Operand::Move(l)) = (l_df, &l_op) {
@@ -1182,11 +1185,7 @@ impl MirLowerer {
                 }
                 self.last_yielded_drop = None;
                 let rr = self.lower_expr(right);
-                let r_df = self
-                    .last_yielded_drop
-                    .take()
-                    .map(|(_, d)| d)
-                    .or_else(|| self.peek_drop_fn_for_expr(right));
+                let r_df = self.take_yielded_or_peek_drop_fn(right);
                 let r_op = self.rvalue_to_operand(rr);
                 if let (Some(d), Operand::Copy(l) | Operand::Move(l)) = (r_df, &r_op) {
                     bin_temps.push((*l, d));
@@ -1980,10 +1979,7 @@ impl MirLowerer {
 
                     self.last_yielded_drop = None;
                     let arm_rv = self.lower_expr(&arm.body);
-                    let arm_yielded = self.last_yielded_drop.take();
-                    let arm_df = arm_yielded
-                        .map(|(_, d)| d)
-                        .or_else(|| self.peek_drop_fn_for_expr(&arm.body));
+                    let arm_df = self.take_yielded_or_peek_drop_fn(&arm.body);
                     let arm_scope = self.drop_scopes.pop().unwrap_or_default();
                     if self.body.blocks[self.current_block].terminator.is_none() {
                         Self::intersect_drop_scopes(&mut merged_arm_drops, &self.drop_scopes);
@@ -7271,7 +7267,25 @@ mod tests {
         // 5. Binary temp drops: left-only, right-only, and both-sides owned temps
         let bin_left = HirExpr::Binary(
             BinaryOp::Eq,
-            Box::new(mk_concat("l", "1")),
+            Box::new(HirExpr::Block {
+                block: HirBlock {
+                    stmts: vec![HirStmt::Let {
+                        name: "tmp_l".into(),
+                        def_id: DefId(948),
+                        ty: str_ty.clone(),
+                        init: Some(mk_concat("l", "1")),
+                        span: sp,
+                    }],
+                    expr: Some(Box::new(HirExpr::Ident(
+                        "tmp_l".into(),
+                        DefId(948),
+                        str_ty.clone(),
+                        sp,
+                    ))),
+                    span: sp,
+                },
+                ty: str_ty.clone(),
+            }),
             Box::new(HirExpr::Literal(Literal::Str("l1".into()))),
             bool_ty.clone(),
         );
@@ -7306,7 +7320,7 @@ mod tests {
                     HirStmt::Let {
                         name: "b_same".into(),
                         def_id: DefId(941),
-                        ty: str_ty,
+                        ty: str_ty.clone(),
                         init: Some(branch_same_df),
                         span: sp,
                     },
@@ -7340,7 +7354,7 @@ mod tests {
             auto_frees, 5,
             "expected 5 __izel_auto_free calls, got {auto_frees}"
         );
-        // Also cover peek_drop_fn_for_expr(Given) when then_block has no drop fn
+        // Also cover all remaining peek_drop_fn_for_expr early-return paths
         assert!(lowerer
             .peek_drop_fn_for_expr(&HirExpr::Given {
                 cond: Box::new(HirExpr::Literal(Literal::Bool(true))),
@@ -7352,6 +7366,46 @@ mod tests {
                 else_expr: Some(Box::new(HirExpr::Literal(Literal::Int(2)))),
                 ty: Type::Error,
             })
+            .is_none());
+        assert!(lowerer
+            .peek_drop_fn_for_expr(&HirExpr::Given {
+                cond: Box::new(HirExpr::Literal(Literal::Bool(true))),
+                then_block: HirBlock {
+                    stmts: vec![],
+                    expr: Some(Box::new(mk_concat("t", "1"))),
+                    span: sp,
+                },
+                else_expr: Some(Box::new(HirExpr::Literal(Literal::Int(0)))),
+                ty: Type::Error,
+            })
+            .is_none());
+        assert!(lowerer
+            .peek_drop_fn_for_expr(&HirExpr::Branch {
+                target: Box::new(HirExpr::Literal(Literal::Int(0))),
+                arms: vec![],
+                ty: Type::Error,
+            })
+            .is_none());
+        assert!(lowerer
+            .peek_drop_fn_for_expr(&HirExpr::Call(
+                Box::new(HirExpr::Ident(
+                    "non_alloc_fn".into(),
+                    DefId(947),
+                    str_ty.clone(),
+                    sp,
+                )),
+                vec![],
+                vec![],
+                str_ty.clone(),
+            ))
+            .is_none());
+        assert!(lowerer
+            .peek_drop_fn_for_expr(&HirExpr::Call(
+                Box::new(HirExpr::Literal(Literal::Int(0))),
+                vec![],
+                vec![],
+                str_ty.clone(),
+            ))
             .is_none());
     }
 }
