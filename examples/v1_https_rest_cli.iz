@@ -1,0 +1,28 @@
+// Izel v1.0.0 Dogfood App #1: HTTPS / HTTP JSON REST CLI (automatic RAII memory management)
+draw std/io
+draw std/http
+draw std/json
+draw std/str
+draw std/env
+
+forge main() -> int {
+    let url = env_get_or("IZEL_DEMO_URL", "")
+    given len(url) > 0 {
+        let resp = https_get(url)
+        println(resp)
+        give 0
+    }
+    // Offline self-test: parse a realistic REST API JSON payload with automatic RAII cleanup
+    let payload = json_obj_wrap(json_obj_join(
+        json_kv_str("service", "izel-cloud"),
+        json_kv_int("status", 200)
+    ))
+    let svc = json_get_str(payload, "service")
+    let code = json_get_int(payload, "status")
+    let banner = str_join2("REST OK: ", "", svc)
+    println(banner)
+    given eq(svc, "izel-cloud") && code == 200 {
+        give 0
+    }
+    give 1
+}

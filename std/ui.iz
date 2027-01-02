@@ -372,14 +372,14 @@ forge ui_window_get_pixel(win: int, x: int, y: int) -> int
 @intrinsic("ui_window_close")
 forge ui_window_close(win: int) -> int
 
-forge ui_event_kind(ev: i64) -> int {
-    give (ev >> 48) & 65535
+forge ui_win_event_kind(ev: i64) -> int {
+    give ((ev >> 48) & 65535) as int
 }
 
-forge ui_event_x(ev: i64) -> int {
-    give (ev >> 24) & 16777215
+forge ui_win_event_x(ev: i64) -> int {
+    give ((ev >> 24) & 16777215) as int
 }
 
-forge ui_event_y(ev: i64) -> int {
-    give ev & 16777215
+forge ui_win_event_y(ev: i64) -> int {
+    give (ev & 16777215) as int
 }

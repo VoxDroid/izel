@@ -11154,11 +11154,10 @@ impl<'ctx, 'a> Codegen<'ctx, 'a> {
     }
 
     fn discover_bundled_linker(exe_dir: &std::path::Path) -> Option<String> {
-        let candidates: &[&str] = if cfg!(windows) {
-            &["izel-cc.exe", "clang.exe", "lld-link.exe", "lld.exe"]
-        } else {
-            &["izel-cc", "lld-link"]
-        };
+        #[cfg(windows)]
+        let candidates: &[&str] = &["izel-cc.exe", "clang.exe", "lld-link.exe", "lld.exe"];
+        #[cfg(not(windows))]
+        let candidates: &[&str] = &["izel-cc", "lld-link"];
         for name in candidates {
             let p = exe_dir.join(name);
             if p.is_file() {
@@ -21117,10 +21116,11 @@ mod tests {
                 .as_nanos()
         ));
         std::fs::create_dir_all(&tmp).unwrap();
-        // Empty dir -> falls back to platform default
+        // Empty dir and None exe_dir -> fall back to platform default
         assert_eq!(Codegen::discover_bundled_linker(&tmp), None);
         let fallback = Codegen::resolve_linker_in_dir(Some(&tmp));
         assert!(!fallback.is_empty());
+        assert!(!Codegen::resolve_linker_in_dir(None).is_empty());
 
         // Bundled linker present next to izelc -> discovered automatically
         let bundled_name = if cfg!(windows) { "lld-link.exe" } else { "lld-link" };

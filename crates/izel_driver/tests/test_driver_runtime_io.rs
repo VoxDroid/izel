@@ -2947,6 +2947,10 @@ forge Guard_drop(g: ptr) -> void {
     print("Guard_drop called")
 }
 
+forge orphan_drop(x: int) -> int {
+    give x
+}
+
 forge identity<T>(x: T) -> T {
     give x
 }
@@ -3010,4 +3014,37 @@ forge main() -> int {
         stdout.contains("HELLO IZEL"),
         "expected HELLO IZEL in stdout: {stdout}"
     );
+}
+
+
+#[test]
+fn test_v100_pillar5_three_zero_free_dogfood_apps() {
+    let manifest_dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
+    let root = manifest_dir.join("../..");
+    let std_path = root.join("std");
+    let cases = [
+        ("examples/v1_https_rest_cli.iz", "REST OK: izel-cloud"),
+        ("examples/v1_native_gui_calculator.iz", "GUI CALC OK: frames=1"),
+        ("examples/v1_json_http_server.iz", "JSON HTTP SERVER OK"),
+    ];
+    for (rel, expected) in cases {
+        let src = std::fs::read_to_string(root.join(rel)).unwrap();
+        assert!(!src.contains("free("), "{rel} must not contain manual free() calls");
+        let out = std::process::Command::new(env!("CARGO_BIN_EXE_izelc"))
+            .arg(root.join(rel))
+            .arg("--run")
+            .env("IZEL_STD_PATH", &std_path)
+            .output()
+            .unwrap();
+        let stdout = String::from_utf8_lossy(&out.stdout);
+        let stderr = String::from_utf8_lossy(&out.stderr);
+        assert!(
+            out.status.success(),
+            "{rel} failed: stdout={stdout} stderr={stderr}"
+        );
+        assert!(
+            stdout.contains(expected),
+            "{rel} missing expected '{expected}' in stdout: {stdout}"
+        );
+    }
 }

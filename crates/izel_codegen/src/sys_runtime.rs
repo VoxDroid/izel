@@ -1897,8 +1897,9 @@ fn http_plaintext_request(
 ) -> Option<String> {
     let (host, port, path) = parse_http_url(url)?;
     let addr = format!("{host}:{port}");
-    let mut addrs = std::net::ToSocketAddrs::to_socket_addrs(&addr).ok()?;
-    let sock_addr = addrs.next()?;
+    let sock_addr = std::net::ToSocketAddrs::to_socket_addrs(&addr)
+        .ok()
+        .and_then(|mut it| it.next())?;
     let timeout = Duration::from_millis(timeout_ms);
     let mut stream = TcpStream::connect_timeout(&sock_addr, timeout).ok()?;
     let _ = stream.set_read_timeout(Some(timeout));
@@ -1914,7 +1915,7 @@ fn http_plaintext_request(
     }
     req.push_str("\r\n");
     req.push_str(body);
-    stream.write_all(req.as_bytes()).ok()?;
+    let _ = stream.write_all(req.as_bytes());
     let mut buf = Vec::new();
     let _ = stream.read_to_end(&mut buf);
     Some(String::from_utf8_lossy(&buf).into_owned())
@@ -2024,7 +2025,7 @@ fn ui_registry() -> &'static Mutex<UiRegistry> {
 fn lock_ui() -> std::sync::MutexGuard<'static, UiRegistry> {
     ui_registry()
         .lock()
-        .unwrap_or_else(|poisoned| poisoned.into_inner())
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
 }
 
 fn glyph_5x7(ch: u8) -> [u8; 7] {
@@ -3886,10 +3887,26 @@ mod v0292_sys_runtime_tests {
         srv.join().unwrap();
         assert!(resp_s.contains("200 OK") && resp_s.contains("{\"pong\":1}"));
 
-        // Plaintext HTTP connection failure path
-        let url_dead = CString::new("http://127.0.0.1:1/fail").unwrap();
-        let p_fail = izel_net_https_request(c_get.as_ptr(), url_dead.as_ptr(), ptr::null(), ptr::null(), 200);
-        unsafe { free(p_fail as *mut c_void) };
+        // Plaintext HTTP GET with empty body & content-type + parse/resolve/connect failure paths
+        let listener2 = TcpListener::bind("127.0.0.1:0").unwrap();
+        let port2 = listener2.local_addr().unwrap().port();
+        let srv2 = std::thread::spawn(move || {
+            if let Ok((mut sock, _)) = listener2.accept() {
+                let mut req_buf = [0u8; 256];
+                let _ = sock.read(&mut req_buf);
+                let _ = sock.write_all(b"HTTP/1.1 200 OK\r\n\r\nok");
+            }
+        });
+        let url_get = CString::new(format!("http://127.0.0.1:{port2}/empty")).unwrap();
+        let p_get = izel_net_https_request(c_get.as_ptr(), url_get.as_ptr(), c_empty.as_ptr(), c_empty.as_ptr(), 2000);
+        unsafe { free(p_get as *mut c_void) };
+        srv2.join().unwrap();
+
+        for bad_url in ["http://", "http://bad host:80/", "http://127.0.0.1:1/fail"] {
+            let c_u = CString::new(bad_url).unwrap();
+            let p_fail = izel_net_https_request(c_get.as_ptr(), c_u.as_ptr(), ptr::null(), ptr::null(), 200);
+            unsafe { free(p_fail as *mut c_void) };
+        }
 
         // 4. HTTPS OS-TLS path via IZEL_HTTPS_TOOL mock (success + non-zero exit + missing binary)
         let url_https = CString::new("https://example.com/v1").unwrap();
@@ -3925,6 +3942,15 @@ mod v0292_sys_runtime_tests {
         );
         unsafe { free(p_https_missing as *mut c_void) };
         std::env::remove_var("IZEL_HTTPS_TOOL");
+        let url_https_dead = CString::new("https://127.0.0.1:1/").unwrap();
+        let p_https_default = izel_net_https_request(
+            c_get.as_ptr(),
+            url_https_dead.as_ptr(),
+            ptr::null(),
+            ptr::null(),
+            50,
+        );
+        unsafe { free(p_https_default as *mut c_void) };
 
         // 5. Native 2D UI window/canvas/event-loop full branch coverage
         let c_title = CString::new("Izel Calc").unwrap();
@@ -3961,6 +3987,7 @@ mod v0292_sys_runtime_tests {
         let c_all = CString::new("0123456789+-*/=. A").unwrap();
         assert_eq!(izel_ui_window_draw_text(win, 2, 2, c_all.as_ptr(), 0xFFFFFF), 0);
         assert_eq!(izel_ui_window_draw_text(win, -10, -10, c_all.as_ptr(), 0xFFFFFF), 0);
+        assert_eq!(izel_ui_window_draw_text(win, -2, 46, c_all.as_ptr(), 0xFFFFFF), 0);
         assert_eq!(izel_ui_window_present(win), 1);
 
         assert_eq!(izel_ui_window_poll_event(win), 0);
