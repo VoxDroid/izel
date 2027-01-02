@@ -2943,7 +2943,7 @@ shape Guard {
     id: int
 }
 
-forge Guard_drop(g: ptr) -> void {
+forge Guard_drop(g: Guard) -> void {
     print("Guard_drop called")
 }
 
@@ -2962,6 +2962,11 @@ forge main() -> int {
     let ~s = concat("hello ", "izel")
     s = to_upper(s)
     println(s)
+    let moved = concat("move-", "ok")
+    let moved2 = moved
+    println(moved2)
+    let guard = Guard { id: 7 }
+    let _gid = guard.id
     let ~v = vec_new(2)
     v = vec_push_grow(v, 10)
     v = vec_push_grow(v, 20)
@@ -3014,8 +3019,15 @@ forge main() -> int {
         stdout.contains("HELLO IZEL"),
         "expected HELLO IZEL in stdout: {stdout}"
     );
+    assert!(
+        stdout.contains("move-ok"),
+        "expected move-ok in stdout: {stdout}"
+    );
+    assert!(
+        stdout.contains("Guard_drop called"),
+        "expected Guard_drop called in stdout: {stdout}"
+    );
 }
-
 
 #[test]
 fn test_v100_pillar5_three_zero_free_dogfood_apps() {
@@ -3024,12 +3036,18 @@ fn test_v100_pillar5_three_zero_free_dogfood_apps() {
     let std_path = root.join("std");
     let cases = [
         ("examples/v1_https_rest_cli.iz", "REST OK: izel-cloud"),
-        ("examples/v1_native_gui_calculator.iz", "GUI CALC OK: frames=1"),
+        (
+            "examples/v1_native_gui_calculator.iz",
+            "GUI CALC OK: frames=1",
+        ),
         ("examples/v1_json_http_server.iz", "JSON HTTP SERVER OK"),
     ];
     for (rel, expected) in cases {
         let src = std::fs::read_to_string(root.join(rel)).unwrap();
-        assert!(!src.contains("free("), "{rel} must not contain manual free() calls");
+        assert!(
+            !src.contains("free("),
+            "{rel} must not contain manual free() calls"
+        );
         let out = std::process::Command::new(env!("CARGO_BIN_EXE_izelc"))
             .arg(root.join(rel))
             .arg("--run")

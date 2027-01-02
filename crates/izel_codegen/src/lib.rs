@@ -5425,7 +5425,13 @@ impl<'ctx, 'a> Codegen<'ctx, 'a> {
                     .builder
                     .build_call(
                         rt,
-                        &[method.into(), url.into(), body.into(), ct.into(), timeout_ms.into()],
+                        &[
+                            method.into(),
+                            url.into(),
+                            body.into(),
+                            ct.into(),
+                            timeout_ms.into(),
+                        ],
                         "rt_net_https_request",
                     )
                     .expect("LLVM IR builder");
@@ -5445,14 +5451,20 @@ impl<'ctx, 'a> Codegen<'ctx, 'a> {
                 let rt = self.get_izel_ui_window_open();
                 let call = self
                     .builder
-                    .build_call(rt, &[title.into(), width.into(), height.into()], "rt_ui_open")
+                    .build_call(
+                        rt,
+                        &[title.into(), width.into(), height.into()],
+                        "rt_ui_open",
+                    )
                     .expect("LLVM IR builder");
                 let val = call
                     .try_as_basic_value()
                     .basic()
                     .expect("izel_ui_window_open did not return a value")
                     .into_int_value();
-                self.builder.build_return(Some(&val)).expect("LLVM IR builder");
+                self.builder
+                    .build_return(Some(&val))
+                    .expect("LLVM IR builder");
             }
             "ui_window_clear" => {
                 let win = function.get_nth_param(0).unwrap().into_int_value();
@@ -5467,7 +5479,9 @@ impl<'ctx, 'a> Codegen<'ctx, 'a> {
                     .basic()
                     .expect("izel_ui_window_clear did not return a value")
                     .into_int_value();
-                self.builder.build_return(Some(&val)).expect("LLVM IR builder");
+                self.builder
+                    .build_return(Some(&val))
+                    .expect("LLVM IR builder");
             }
             "ui_window_fill_rect" => {
                 let win = function.get_nth_param(0).unwrap().into_int_value();
@@ -5481,7 +5495,14 @@ impl<'ctx, 'a> Codegen<'ctx, 'a> {
                     .builder
                     .build_call(
                         rt,
-                        &[win.into(), x.into(), y.into(), w.into(), h.into(), color.into()],
+                        &[
+                            win.into(),
+                            x.into(),
+                            y.into(),
+                            w.into(),
+                            h.into(),
+                            color.into(),
+                        ],
                         "rt_ui_rect",
                     )
                     .expect("LLVM IR builder");
@@ -5490,7 +5511,9 @@ impl<'ctx, 'a> Codegen<'ctx, 'a> {
                     .basic()
                     .expect("izel_ui_window_fill_rect did not return a value")
                     .into_int_value();
-                self.builder.build_return(Some(&val)).expect("LLVM IR builder");
+                self.builder
+                    .build_return(Some(&val))
+                    .expect("LLVM IR builder");
             }
             "ui_window_draw_text" => {
                 let win = function.get_nth_param(0).unwrap().into_int_value();
@@ -5512,7 +5535,9 @@ impl<'ctx, 'a> Codegen<'ctx, 'a> {
                     .basic()
                     .expect("izel_ui_window_draw_text did not return a value")
                     .into_int_value();
-                self.builder.build_return(Some(&val)).expect("LLVM IR builder");
+                self.builder
+                    .build_return(Some(&val))
+                    .expect("LLVM IR builder");
             }
             "ui_window_present" => {
                 let win = function.get_nth_param(0).unwrap().into_int_value();
@@ -5526,7 +5551,9 @@ impl<'ctx, 'a> Codegen<'ctx, 'a> {
                     .basic()
                     .expect("izel_ui_window_present did not return a value")
                     .into_int_value();
-                self.builder.build_return(Some(&val)).expect("LLVM IR builder");
+                self.builder
+                    .build_return(Some(&val))
+                    .expect("LLVM IR builder");
             }
             "ui_window_push_event" => {
                 let win = function.get_nth_param(0).unwrap().into_int_value();
@@ -5536,14 +5563,20 @@ impl<'ctx, 'a> Codegen<'ctx, 'a> {
                 let rt = self.get_izel_ui_window_push_event();
                 let call = self
                     .builder
-                    .build_call(rt, &[win.into(), kind.into(), a.into(), b.into()], "rt_ui_push_ev")
+                    .build_call(
+                        rt,
+                        &[win.into(), kind.into(), a.into(), b.into()],
+                        "rt_ui_push_ev",
+                    )
                     .expect("LLVM IR builder");
                 let val = call
                     .try_as_basic_value()
                     .basic()
                     .expect("izel_ui_window_push_event did not return a value")
                     .into_int_value();
-                self.builder.build_return(Some(&val)).expect("LLVM IR builder");
+                self.builder
+                    .build_return(Some(&val))
+                    .expect("LLVM IR builder");
             }
             "ui_window_poll_event" => {
                 let win = function.get_nth_param(0).unwrap().into_int_value();
@@ -5557,7 +5590,9 @@ impl<'ctx, 'a> Codegen<'ctx, 'a> {
                     .basic()
                     .expect("izel_ui_window_poll_event did not return a value")
                     .into_int_value();
-                self.builder.build_return(Some(&val)).expect("LLVM IR builder");
+                self.builder
+                    .build_return(Some(&val))
+                    .expect("LLVM IR builder");
             }
             "ui_window_get_pixel" => {
                 let win = function.get_nth_param(0).unwrap().into_int_value();
@@ -5573,7 +5608,9 @@ impl<'ctx, 'a> Codegen<'ctx, 'a> {
                     .basic()
                     .expect("izel_ui_window_get_pixel did not return a value")
                     .into_int_value();
-                self.builder.build_return(Some(&val)).expect("LLVM IR builder");
+                self.builder
+                    .build_return(Some(&val))
+                    .expect("LLVM IR builder");
             }
             "ui_window_close" => {
                 let win = function.get_nth_param(0).unwrap().into_int_value();
@@ -5587,7 +5624,9 @@ impl<'ctx, 'a> Codegen<'ctx, 'a> {
                     .basic()
                     .expect("izel_ui_window_close did not return a value")
                     .into_int_value();
-                self.builder.build_return(Some(&val)).expect("LLVM IR builder");
+                self.builder
+                    .build_return(Some(&val))
+                    .expect("LLVM IR builder");
             }
             "io_list_dir" => {
                 let path = function.get_nth_param(0).unwrap().into_pointer_value();
@@ -8985,10 +9024,17 @@ impl<'ctx, 'a> Codegen<'ctx, 'a> {
         let ptr_t = self.context.ptr_type(inkwell::AddressSpace::default());
         let i32_t = self.context.i32_type();
         let fn_type = ptr_t.fn_type(
-            &[ptr_t.into(), ptr_t.into(), ptr_t.into(), ptr_t.into(), i32_t.into()],
+            &[
+                ptr_t.into(),
+                ptr_t.into(),
+                ptr_t.into(),
+                ptr_t.into(),
+                i32_t.into(),
+            ],
             false,
         );
-        self.module.add_function("izel_net_https_request", fn_type, None)
+        self.module
+            .add_function("izel_net_https_request", fn_type, None)
     }
 
     fn get_izel_ui_window_open(&self) -> FunctionValue<'ctx> {
@@ -8998,7 +9044,8 @@ impl<'ctx, 'a> Codegen<'ctx, 'a> {
         let ptr_t = self.context.ptr_type(inkwell::AddressSpace::default());
         let i32_t = self.context.i32_type();
         let fn_type = i32_t.fn_type(&[ptr_t.into(), i32_t.into(), i32_t.into()], false);
-        self.module.add_function("izel_ui_window_open", fn_type, None)
+        self.module
+            .add_function("izel_ui_window_open", fn_type, None)
     }
 
     fn get_izel_ui_window_clear(&self) -> FunctionValue<'ctx> {
@@ -9007,7 +9054,8 @@ impl<'ctx, 'a> Codegen<'ctx, 'a> {
         }
         let i32_t = self.context.i32_type();
         let fn_type = i32_t.fn_type(&[i32_t.into(), i32_t.into()], false);
-        self.module.add_function("izel_ui_window_clear", fn_type, None)
+        self.module
+            .add_function("izel_ui_window_clear", fn_type, None)
     }
 
     fn get_izel_ui_window_fill_rect(&self) -> FunctionValue<'ctx> {
@@ -9016,10 +9064,18 @@ impl<'ctx, 'a> Codegen<'ctx, 'a> {
         }
         let i32_t = self.context.i32_type();
         let fn_type = i32_t.fn_type(
-            &[i32_t.into(), i32_t.into(), i32_t.into(), i32_t.into(), i32_t.into(), i32_t.into()],
+            &[
+                i32_t.into(),
+                i32_t.into(),
+                i32_t.into(),
+                i32_t.into(),
+                i32_t.into(),
+                i32_t.into(),
+            ],
             false,
         );
-        self.module.add_function("izel_ui_window_fill_rect", fn_type, None)
+        self.module
+            .add_function("izel_ui_window_fill_rect", fn_type, None)
     }
 
     fn get_izel_ui_window_draw_text(&self) -> FunctionValue<'ctx> {
@@ -9029,10 +9085,17 @@ impl<'ctx, 'a> Codegen<'ctx, 'a> {
         let ptr_t = self.context.ptr_type(inkwell::AddressSpace::default());
         let i32_t = self.context.i32_type();
         let fn_type = i32_t.fn_type(
-            &[i32_t.into(), i32_t.into(), i32_t.into(), ptr_t.into(), i32_t.into()],
+            &[
+                i32_t.into(),
+                i32_t.into(),
+                i32_t.into(),
+                ptr_t.into(),
+                i32_t.into(),
+            ],
             false,
         );
-        self.module.add_function("izel_ui_window_draw_text", fn_type, None)
+        self.module
+            .add_function("izel_ui_window_draw_text", fn_type, None)
     }
 
     fn get_izel_ui_window_present(&self) -> FunctionValue<'ctx> {
@@ -9041,7 +9104,8 @@ impl<'ctx, 'a> Codegen<'ctx, 'a> {
         }
         let i32_t = self.context.i32_type();
         let fn_type = i32_t.fn_type(&[i32_t.into()], false);
-        self.module.add_function("izel_ui_window_present", fn_type, None)
+        self.module
+            .add_function("izel_ui_window_present", fn_type, None)
     }
 
     fn get_izel_ui_window_push_event(&self) -> FunctionValue<'ctx> {
@@ -9049,8 +9113,12 @@ impl<'ctx, 'a> Codegen<'ctx, 'a> {
             return f;
         }
         let i32_t = self.context.i32_type();
-        let fn_type = i32_t.fn_type(&[i32_t.into(), i32_t.into(), i32_t.into(), i32_t.into()], false);
-        self.module.add_function("izel_ui_window_push_event", fn_type, None)
+        let fn_type = i32_t.fn_type(
+            &[i32_t.into(), i32_t.into(), i32_t.into(), i32_t.into()],
+            false,
+        );
+        self.module
+            .add_function("izel_ui_window_push_event", fn_type, None)
     }
 
     fn get_izel_ui_window_poll_event(&self) -> FunctionValue<'ctx> {
@@ -9060,7 +9128,8 @@ impl<'ctx, 'a> Codegen<'ctx, 'a> {
         let i32_t = self.context.i32_type();
         let i64_t = self.context.i64_type();
         let fn_type = i64_t.fn_type(&[i32_t.into()], false);
-        self.module.add_function("izel_ui_window_poll_event", fn_type, None)
+        self.module
+            .add_function("izel_ui_window_poll_event", fn_type, None)
     }
 
     fn get_izel_ui_window_get_pixel(&self) -> FunctionValue<'ctx> {
@@ -9069,7 +9138,8 @@ impl<'ctx, 'a> Codegen<'ctx, 'a> {
         }
         let i32_t = self.context.i32_type();
         let fn_type = i32_t.fn_type(&[i32_t.into(), i32_t.into(), i32_t.into()], false);
-        self.module.add_function("izel_ui_window_get_pixel", fn_type, None)
+        self.module
+            .add_function("izel_ui_window_get_pixel", fn_type, None)
     }
 
     fn get_izel_ui_window_close(&self) -> FunctionValue<'ctx> {
@@ -9078,7 +9148,8 @@ impl<'ctx, 'a> Codegen<'ctx, 'a> {
         }
         let i32_t = self.context.i32_type();
         let fn_type = i32_t.fn_type(&[i32_t.into()], false);
-        self.module.add_function("izel_ui_window_close", fn_type, None)
+        self.module
+            .add_function("izel_ui_window_close", fn_type, None)
     }
 
     fn get_izel_rand_seed(&self) -> FunctionValue<'ctx> {
@@ -9837,10 +9908,12 @@ impl<'ctx, 'a> Codegen<'ctx, 'a> {
             execution_engine.add_global_mapping(&f, izel_ui_window_present as *const () as usize);
         }
         if let Some(f) = self.module.get_function("izel_ui_window_push_event") {
-            execution_engine.add_global_mapping(&f, izel_ui_window_push_event as *const () as usize);
+            execution_engine
+                .add_global_mapping(&f, izel_ui_window_push_event as *const () as usize);
         }
         if let Some(f) = self.module.get_function("izel_ui_window_poll_event") {
-            execution_engine.add_global_mapping(&f, izel_ui_window_poll_event as *const () as usize);
+            execution_engine
+                .add_global_mapping(&f, izel_ui_window_poll_event as *const () as usize);
         }
         if let Some(f) = self.module.get_function("izel_ui_window_get_pixel") {
             execution_engine.add_global_mapping(&f, izel_ui_window_get_pixel as *const () as usize);
@@ -21010,10 +21083,14 @@ mod tests {
             terminator: Some(Terminator::Return(None)),
         });
         body.entry = bb;
-        cg.gen_mir_body(fn_val, &body).expect("codegen should succeed");
+        cg.gen_mir_body(fn_val, &body)
+            .expect("codegen should succeed");
         let ir = module.print_to_string().to_string();
-        assert!(ir.contains("call void @free(ptr"), "ir was:
-{ir}");
+        assert!(
+            ir.contains("call void @free(ptr"),
+            "ir was:
+{ir}"
+        );
     }
     #[test]
     fn test_v100_pillar3_codegen_https_and_ui_intrinsics() {
@@ -21039,64 +21116,120 @@ mod tests {
 
         let prog = HirModule {
             items: vec![
-                HirItem::Forge(Box::new(intrinsic_forge(9001, "p3_https", "net_https_request", vec![
-                    param(1, "m", str_t.clone()),
-                    param(2, "u", str_t.clone()),
-                    param(3, "b", str_t.clone()),
-                    param(4, "c", str_t.clone()),
-                    param(5, "t", i32_t.clone()),
-                ], str_t.clone()))),
-                HirItem::Forge(Box::new(intrinsic_forge(9002, "p3_open", "ui_window_open", vec![
-                    param(1, "t", str_t.clone()),
-                    param(2, "w", i32_t.clone()),
-                    param(3, "h", i32_t.clone()),
-                ], i32_t.clone()))),
-                HirItem::Forge(Box::new(intrinsic_forge(9003, "p3_clear", "ui_window_clear", vec![
-                    param(1, "w", i32_t.clone()),
-                    param(2, "c", i32_t.clone()),
-                ], i32_t.clone()))),
-                HirItem::Forge(Box::new(intrinsic_forge(9004, "p3_rect", "ui_window_fill_rect", vec![
-                    param(1, "w", i32_t.clone()),
-                    param(2, "x", i32_t.clone()),
-                    param(3, "y", i32_t.clone()),
-                    param(4, "rw", i32_t.clone()),
-                    param(5, "rh", i32_t.clone()),
-                    param(6, "c", i32_t.clone()),
-                ], i32_t.clone()))),
-                HirItem::Forge(Box::new(intrinsic_forge(9005, "p3_text", "ui_window_draw_text", vec![
-                    param(1, "w", i32_t.clone()),
-                    param(2, "x", i32_t.clone()),
-                    param(3, "y", i32_t.clone()),
-                    param(4, "s", str_t.clone()),
-                    param(5, "c", i32_t.clone()),
-                ], i32_t.clone()))),
-                HirItem::Forge(Box::new(intrinsic_forge(9006, "p3_pres", "ui_window_present", vec![
-                    param(1, "w", i32_t.clone()),
-                ], i32_t.clone()))),
-                HirItem::Forge(Box::new(intrinsic_forge(9007, "p3_push", "ui_window_push_event", vec![
-                    param(1, "w", i32_t.clone()),
-                    param(2, "k", i32_t.clone()),
-                    param(3, "a", i32_t.clone()),
-                    param(4, "b", i32_t.clone()),
-                ], i32_t.clone()))),
-                HirItem::Forge(Box::new(intrinsic_forge(9008, "p3_poll", "ui_window_poll_event", vec![
-                    param(1, "w", i32_t.clone()),
-                ], i64_t.clone()))),
-                HirItem::Forge(Box::new(intrinsic_forge(9009, "p3_px", "ui_window_get_pixel", vec![
-                    param(1, "w", i32_t.clone()),
-                    param(2, "x", i32_t.clone()),
-                    param(3, "y", i32_t.clone()),
-                ], i32_t.clone()))),
-                HirItem::Forge(Box::new(intrinsic_forge(9010, "p3_close", "ui_window_close", vec![
-                    param(1, "w", i32_t.clone()),
-                ], i32_t.clone()))),
+                HirItem::Forge(Box::new(intrinsic_forge(
+                    9001,
+                    "p3_https",
+                    "net_https_request",
+                    vec![
+                        param(1, "m", str_t.clone()),
+                        param(2, "u", str_t.clone()),
+                        param(3, "b", str_t.clone()),
+                        param(4, "c", str_t.clone()),
+                        param(5, "t", i32_t.clone()),
+                    ],
+                    str_t.clone(),
+                ))),
+                HirItem::Forge(Box::new(intrinsic_forge(
+                    9002,
+                    "p3_open",
+                    "ui_window_open",
+                    vec![
+                        param(1, "t", str_t.clone()),
+                        param(2, "w", i32_t.clone()),
+                        param(3, "h", i32_t.clone()),
+                    ],
+                    i32_t.clone(),
+                ))),
+                HirItem::Forge(Box::new(intrinsic_forge(
+                    9003,
+                    "p3_clear",
+                    "ui_window_clear",
+                    vec![param(1, "w", i32_t.clone()), param(2, "c", i32_t.clone())],
+                    i32_t.clone(),
+                ))),
+                HirItem::Forge(Box::new(intrinsic_forge(
+                    9004,
+                    "p3_rect",
+                    "ui_window_fill_rect",
+                    vec![
+                        param(1, "w", i32_t.clone()),
+                        param(2, "x", i32_t.clone()),
+                        param(3, "y", i32_t.clone()),
+                        param(4, "rw", i32_t.clone()),
+                        param(5, "rh", i32_t.clone()),
+                        param(6, "c", i32_t.clone()),
+                    ],
+                    i32_t.clone(),
+                ))),
+                HirItem::Forge(Box::new(intrinsic_forge(
+                    9005,
+                    "p3_text",
+                    "ui_window_draw_text",
+                    vec![
+                        param(1, "w", i32_t.clone()),
+                        param(2, "x", i32_t.clone()),
+                        param(3, "y", i32_t.clone()),
+                        param(4, "s", str_t.clone()),
+                        param(5, "c", i32_t.clone()),
+                    ],
+                    i32_t.clone(),
+                ))),
+                HirItem::Forge(Box::new(intrinsic_forge(
+                    9006,
+                    "p3_pres",
+                    "ui_window_present",
+                    vec![param(1, "w", i32_t.clone())],
+                    i32_t.clone(),
+                ))),
+                HirItem::Forge(Box::new(intrinsic_forge(
+                    9007,
+                    "p3_push",
+                    "ui_window_push_event",
+                    vec![
+                        param(1, "w", i32_t.clone()),
+                        param(2, "k", i32_t.clone()),
+                        param(3, "a", i32_t.clone()),
+                        param(4, "b", i32_t.clone()),
+                    ],
+                    i32_t.clone(),
+                ))),
+                HirItem::Forge(Box::new(intrinsic_forge(
+                    9008,
+                    "p3_poll",
+                    "ui_window_poll_event",
+                    vec![param(1, "w", i32_t.clone())],
+                    i64_t.clone(),
+                ))),
+                HirItem::Forge(Box::new(intrinsic_forge(
+                    9009,
+                    "p3_px",
+                    "ui_window_get_pixel",
+                    vec![
+                        param(1, "w", i32_t.clone()),
+                        param(2, "x", i32_t.clone()),
+                        param(3, "y", i32_t.clone()),
+                    ],
+                    i32_t.clone(),
+                ))),
+                HirItem::Forge(Box::new(intrinsic_forge(
+                    9010,
+                    "p3_close",
+                    "ui_window_close",
+                    vec![param(1, "w", i32_t.clone())],
+                    i32_t.clone(),
+                ))),
             ],
         };
-        cg.gen_module(&prog, &std::collections::HashMap::new()).expect("gen_module should succeed");
-        let main_fn = cg.module.add_function("_iz_main", ctx.i32_type().fn_type(&[], false), None);
+        cg.gen_module(&prog, &std::collections::HashMap::new())
+            .expect("gen_module should succeed");
+        let main_fn = cg
+            .module
+            .add_function("_iz_main", ctx.i32_type().fn_type(&[], false), None);
         let bb = ctx.append_basic_block(main_fn, "entry");
         cg.builder.position_at_end(bb);
-        let _ = cg.builder.build_return(Some(&ctx.i32_type().const_int(0, false)));
+        let _ = cg
+            .builder
+            .build_return(Some(&ctx.i32_type().const_int(0, false)));
         assert_eq!(cg.run_jit().unwrap(), 0);
     }
     #[test]
@@ -21123,11 +21256,19 @@ mod tests {
         assert!(!Codegen::resolve_linker_in_dir(None).is_empty());
 
         // Bundled linker present next to izelc -> discovered automatically
-        let bundled_name = if cfg!(windows) { "lld-link.exe" } else { "lld-link" };
+        let bundled_name = if cfg!(windows) {
+            "lld-link.exe"
+        } else {
+            "lld-link"
+        };
         let fake_linker = tmp.join(bundled_name);
-        std::fs::write(&fake_linker, "#!/bin/sh
+        std::fs::write(
+            &fake_linker,
+            "#!/bin/sh
 exit 0
-").unwrap();
+",
+        )
+        .unwrap();
         let found = Codegen::resolve_linker_in_dir(Some(&tmp));
         assert_eq!(found, fake_linker.to_string_lossy());
 
@@ -21146,5 +21287,4 @@ exit 0
             std::env::remove_var("IZEL_CC");
         }
     }
-
 }

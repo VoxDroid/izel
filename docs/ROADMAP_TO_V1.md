@@ -1,10 +1,10 @@
-# Izel Roadmap to `v0.119.0` & `v1.0.0`
+# Izel Roadmap to `v1.0.0`
 
-**Current Milestone:** `v0.119.0` (All-in-One Stdlib Wave 2 (47 Modules) & Native Win32/X11 UI Demos)
-**Last Updated:** 2027-01-01
+**Current Milestone:** `v1.0.0` (Stable General-Purpose Release — RAII, Inference, HTTPS/UI, Bundled Linker & Dogfood Apps)
+**Last Updated:** 2027-01-02
 **Repository:** [VoxDroid/izel](https://github.com/VoxDroid/izel)
 
-This document monitors and tracks Izel's progression from the `v0.21.0` baseline through `v0.119.0` and into `v1.0.0-rc1`, recording live verification metrics, shipped capabilities, and remaining acceptance criteria for each milestone.
+This document monitors and tracks Izel's progression from the `v0.21.0` baseline through `v1.0.0`, recording live verification metrics, shipped capabilities, and remaining acceptance criteria for each milestone.
 
 ---
 
@@ -109,7 +109,8 @@ This document monitors and tracks Izel's progression from the `v0.21.0` baseline
 | **`v0.115.0`** | Huge-Page Zone Arena Performance & Everyday JSON/HTTP Stdlib Mega-Wave | **Shipped** | Linux THP `madvise(MADV_HUGEPAGE)` (`simd_dot_4m` #1 at `19.02 ms`, 14/14 sweep vs C++/Go/Py) · 12 `std/json` & `std/http` builders/helpers · LSP & WASM `v0.115.0` · `14.14 KiB` binary (8.13x lighter than Blood) · 100.00% F/B/L/R |
 | **`v0.117.0`** | Nightly Fuzz Fix, Windows FFI/Linker/Ptr/UI, Fair Benchmarks & Default Safety | **Shipped** | Nightly fuzz CI fixed · unmangled `bridge "C"` & MSVC linker discovery · 64-bit ptr intrinsics · `std/ui.iz` (33rd module) · default effect/contract checks · `str_zone_*` · fair 13-domain suite (9/13 #1, 13/13 vs Rust/Go/Py) · 100.00% F/B/L/R · PR #239 |
 | **`v0.118.0`** | All-in-One Zero-Dep Stdlib & Expanded UI Mega-Wave | **Shipped** | Expanded `std/ui.iz` (55+ helpers: themes, hstack/vstack/flex, focus/scroll/slider/toggle, Win32+X11 constants) · 7 new zero-dep modules (`std/{log,ini,yaml,xml,compress,stats,matrix}.iz`, 40 total) · full LSP hover/completions · detailed auto-published release notes · `examples/all_in_one_stdlib_showcase.iz` · 100.00% F/B/L/R |
-| **`v0.119.0`** | All-in-One Stdlib Wave 2 (47 Modules) & Native Win32/X11 UI Demos | **In Release** | Expanded `std/ui.iz` (+14 native Win32/X11 DPI, XRGB canvas, button-grid hit-test & event mask helpers) · 7 new zero-dep modules (`std/{sql,image,audio,archive,graph,color,markdown}.iz`, 47 total) · native Win32 & X11 `bridge "C"` UI demos (`examples/native_win32_ui_demo.iz`, `examples/native_x11_ui_demo.iz`) · `examples/v0119_all_in_one_mega_showcase.iz` · full LSP hover/completions · 100.00% F/B/L/R |
+| **`v0.119.0`** | All-in-One Stdlib Wave 2 (47 Modules) & Native Win32/X11 UI Demos | **Shipped** | Expanded `std/ui.iz` (+14 native Win32/X11 DPI, XRGB canvas, button-grid hit-test & event mask helpers) · 7 new zero-dep modules (`std/{sql,image,audio,archive,graph,color,markdown}.iz`, 47 total) · native Win32 & X11 `bridge "C"` UI demos (`examples/native_win32_ui_demo.iz`, `examples/native_x11_ui_demo.iz`) · `examples/v0119_all_in_one_mega_showcase.iz` · full LSP hover/completions · 100.00% F/B/L/R |
+| **`v1.0.0`** | Stable General-Purpose Release — RAII, Inference, HTTPS/UI, Bundled Linker & Dogfood Apps | **In Release** | Automatic RAII/Drop & `<Shape>_drop` hooks · bidirectional inference & generic unification · OS-native HTTPS/TLS & 2D UI canvas/event loop · bundled LLVM `ld.lld`/`lld-link` · 3 zero-`free()` dogfood apps · C-ABI `1.0.0` · Stage-3 fixed-point · 100.00% F/B/L/R |
 
 ---
 
@@ -180,7 +181,7 @@ This document monitors and tracks Izel's progression from the `v0.21.0` baseline
 
 ---
 
-### `v0.30.0` – `v0.119.0` — Audit & Hardening Waves (`v0.30.0`–`v0.118.0` `Shipped`, `v0.119.0` `In Release`)
+### `v0.30.0` – `v1.0.0` — Audit, Hardening & Stable Release (`v0.30.0`–`v0.119.0` `Shipped`, `v1.0.0` `In Release`)
 - [x] **Literal 100.00% Nightly F/B/L/R Coverage**: Sustained zero missed functions, branches, lines, and regions across all workspace crates alongside 5/5 CI jobs (`lint-and-test`, `coverage`, `publish-coverage-badge`, `branch-coverage`, `self-host-stage3`) and 6/6 cross-platform release builds.
 - [x] **Compiler & Runtime Hardening (`v0.30.0`–`v0.79.0`)**: Closed concrete soundness, codegen, borrowck, optimizer, resolver, incremental cache, package manager, stdlib, formatter, linter, doc generator, LSP, grammar, playground, bootstrap, and installer bugs across milestone releases (PRs #104–#182).
 - [x] **`v0.78.0` Release Remediation**: Failed-state memoization & fast-path budget fix in `izel_pm`, qualified builtin-shadowing & full `Impl` path fix in `izel_lint`, `PathExpr` parent weave lowering in `izel_ast_lower`, `Some(sym)` canonical `draw_target_paths` & leaf-alias isolation in resolver/typeck, `SwitchInt` width/duplicate guard & negative `ConstFold` in codegen/MIR, CRLF char/byte & unmatched `}` interpolated-string guards in `izel_lexer`, `http_send_response` status preservation, playground `spawn`/symlink/CSRF/taskkill hardening, and stricter `release.yml` artifact & roadmap control-byte checks.
@@ -222,4 +223,6 @@ This document monitors and tracks Izel's progression from the `v0.21.0` baseline
 
 - [x] **`v0.117.0` (`Shipped`, PR #239)**: Fixed 5-day Nightly fuzz CI, unmangled `bridge "C"` FFI & `--emit obj` C `main`, added Windows MSVC/LLVM/GCC linker auto-discovery, 64-bit pointer intrinsics, `std/ui.iz` (33rd module), default-on effect/contract checks, `str_zone_*` arena strings, and fair 13-domain benchmarks (9/13 #1 overall, 13/13 vs Rust/Go/Python).
 - [x] **`v0.118.0` Mega-Wave (`Shipped`, PR #240 & #241)**: Expanded `std/ui.iz` to 55+ helpers (color math, dark/light themes, hstack/vstack/flex layouts, widget state, packed events, Win32/X11 constants), added 7 new zero-dependency stdlib modules (`std/log.iz`, `std/ini.iz`, `std/yaml.iz`, `std/xml.iz`, `std/compress.iz`, `std/stats.iz`, `std/matrix.iz`) bringing the runtime-backed stdlib to 40 modules, wired all new APIs into `izel_std` and `izel_lsp`, added `examples/all_in_one_stdlib_showcase.iz`, upgraded `.github/workflows/release.yml` to publish detailed `CHANGELOG.md` release notes automatically, and verified literal **100.00% F/B/L/R** coverage.
-- [x] **`v0.119.0` Mega-Wave (`In Release`)**: Expanded `std/ui.iz` with +14 native Win32/X11 DPI scaling, XRGB framebuffer packing, button-grid hit-testing, and window/event mask helpers; added 7 new zero-dependency stdlib modules (`std/sql.iz`, `std/image.iz`, `std/audio.iz`, `std/archive.iz`, `std/graph.iz`, `std/color.iz`, `std/markdown.iz`) bringing the runtime-backed standard library to **47 modules**; added native Win32 (`examples/native_win32_ui_demo.iz`) and X11 (`examples/native_x11_ui_demo.iz`) `bridge "C"` UI demos plus `examples/v0119_all_in_one_mega_showcase.iz`; wired all new APIs into `izel_std` and `izel_lsp`; and verified literal **100.00% F/B/L/R** coverage.
+- [x] **`v0.119.0` Mega-Wave (`Shipped`)**: Expanded `std/ui.iz` with +14 native Win32/X11 DPI scaling, XRGB framebuffer packing, button-grid hit-testing, and window/event mask helpers; added 7 new zero-dependency stdlib modules (`std/sql.iz`, `std/image.iz`, `std/audio.iz`, `std/archive.iz`, `std/graph.iz`, `std/color.iz`, `std/markdown.iz`) bringing the runtime-backed standard library to **47 modules**; added native Win32 (`examples/native_win32_ui_demo.iz`) and X11 (`examples/native_x11_ui_demo.iz`) `bridge "C"` UI demos plus `examples/v0119_all_in_one_mega_showcase.iz`; wired all new APIs into `izel_std` and `izel_lsp`; and verified literal **100.00% F/B/L/R** coverage.
+
+- [x] **`v1.0.0` Stable Release (`In Release`)**: Shipped automatic RAII/Drop with `<Shape>_drop` hooks and move transfer, bidirectional expression type inference and generic unification, OS-native HTTPS/TLS (`std/http.iz`), cross-platform 2D UI canvas/event loop (`std/ui.iz`), owned-value stdlib helpers (`std/fs.iz`, `std/json.iz`, `std/str.iz`), bundled LLVM `ld.lld`/`lld-link` discovery, 3 zero-manual-`free()` dogfood apps (`examples/v1_https_rest_cli.iz`, `examples/v1_native_gui_calculator.iz`, `examples/v1_json_http_server.iz`), full LSP symbol registration, C-ABI `1.0.0`, Stage-3 fixed-point verification, and literal **100.00% F/B/L/R** coverage.

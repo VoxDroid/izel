@@ -1,7 +1,7 @@
 # Izel Stability Guarantees, C-ABI Versioning & Language Freeze (`izel-2026-v1.0-freeze`)
 
-**Status:** Active starting `v0.28.0` (Pre-1.0 Language Freeze & Hardening)
-**Runtime C-ABI Version:** `1.0.0-rc1` (`izel_session::IZEL_RUNTIME_ABI_VERSION`)
+**Status:** Active (`v1.0.0` Stable Language & Runtime C-ABI)
+**Runtime C-ABI Version:** `1.0.0` (`izel_session::IZEL_RUNTIME_ABI_VERSION`)
 **Language Freeze Spec ID:** `izel-2026-v1.0-freeze` (`izel_session::IZEL_LANGUAGE_FREEZE_SPEC`)
 
 ---
@@ -16,7 +16,7 @@ Starting with **`v0.28.0`**, the core Izel language grammar, type system, effect
 
 ---
 
-## 2. C-ABI Runtime Versioning (`1.0.0-rc1`)
+## 2. C-ABI Runtime Versioning (`1.0.0`)
 
 Compiled Izel binaries and JIT modules interact with the Izel C-ABI runtime (`izel_io_*`, `izel_fs_*`, `izel_net_*`, `izel_sync_*`, `izel_thread_*`, `izel_proc_*`, `izel_rt_*`, `izel_args_*`, `izel_env_*`, `izel_time_*`, `izel_rand_*`, and standard LLVM/C symbols).
 

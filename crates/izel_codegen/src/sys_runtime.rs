@@ -1861,7 +1861,6 @@ pub extern "C" fn izel_thread_join(handle: i32) -> i64 {
     }
 }
 
-
 // =============================================================================
 // Pillar 3 (v1.0.0): OS-Native HTTPS/TLS Transport & Native 2D UI Window/Canvas
 // =============================================================================
@@ -2051,11 +2050,7 @@ fn glyph_5x7(ch: u8) -> [u8; 7] {
     }
 }
 
-pub extern "C" fn izel_ui_window_open(
-    title: *const c_char,
-    width: i32,
-    height: i32,
-) -> i32 {
+pub extern "C" fn izel_ui_window_open(title: *const c_char, width: i32, height: i32) -> i32 {
     if c_ptr_to_string(title).is_none()
         || width <= 0
         || height <= 0
@@ -3827,7 +3822,9 @@ mod v0292_sys_runtime_tests {
     fn test_v100_pillar3_https_and_ui_runtime_full_coverage() {
         use std::ffi::c_void;
         use std::ptr;
-        unsafe extern "C" { fn free(ptr: *mut c_void); }
+        unsafe extern "C" {
+            fn free(ptr: *mut c_void);
+        }
         use std::io::{Read, Write};
         use std::net::TcpListener;
 
@@ -3853,11 +3850,35 @@ mod v0292_sys_runtime_tests {
         let c_ct = CString::new("application/json").unwrap();
         let c_body = CString::new("{\"ok\":true}").unwrap();
         for p in [
-            izel_net_https_request(ptr::null(), c_bad_scheme.as_ptr(), ptr::null(), ptr::null(), 0),
+            izel_net_https_request(
+                ptr::null(),
+                c_bad_scheme.as_ptr(),
+                ptr::null(),
+                ptr::null(),
+                0,
+            ),
             izel_net_https_request(c_get.as_ptr(), ptr::null(), ptr::null(), ptr::null(), 0),
-            izel_net_https_request(c_empty.as_ptr(), c_bad_scheme.as_ptr(), ptr::null(), ptr::null(), 0),
-            izel_net_https_request(c_get.as_ptr(), c_empty.as_ptr(), ptr::null(), ptr::null(), 0),
-            izel_net_https_request(c_get.as_ptr(), c_bad_scheme.as_ptr(), ptr::null(), ptr::null(), 1000),
+            izel_net_https_request(
+                c_empty.as_ptr(),
+                c_bad_scheme.as_ptr(),
+                ptr::null(),
+                ptr::null(),
+                0,
+            ),
+            izel_net_https_request(
+                c_get.as_ptr(),
+                c_empty.as_ptr(),
+                ptr::null(),
+                ptr::null(),
+                0,
+            ),
+            izel_net_https_request(
+                c_get.as_ptr(),
+                c_bad_scheme.as_ptr(),
+                ptr::null(),
+                ptr::null(),
+                1000,
+            ),
         ] {
             let s = unsafe { CStr::from_ptr(p).to_string_lossy().into_owned() };
             unsafe { free(p as *mut c_void) };
@@ -3871,7 +3892,9 @@ mod v0292_sys_runtime_tests {
             if let Ok((mut sock, _)) = listener.accept() {
                 let mut req_buf = [0u8; 512];
                 let _ = sock.read(&mut req_buf);
-                let _ = sock.write_all(b"HTTP/1.1 200 OK\r\nContent-Type: application/json\r\n\r\n{\"pong\":1}");
+                let _ = sock.write_all(
+                    b"HTTP/1.1 200 OK\r\nContent-Type: application/json\r\n\r\n{\"pong\":1}",
+                );
             }
         });
         let url_http = CString::new(format!("http://127.0.0.1:{port}/ping")).unwrap();
@@ -3898,13 +3921,20 @@ mod v0292_sys_runtime_tests {
             }
         });
         let url_get = CString::new(format!("http://127.0.0.1:{port2}/empty")).unwrap();
-        let p_get = izel_net_https_request(c_get.as_ptr(), url_get.as_ptr(), c_empty.as_ptr(), c_empty.as_ptr(), 2000);
+        let p_get = izel_net_https_request(
+            c_get.as_ptr(),
+            url_get.as_ptr(),
+            c_empty.as_ptr(),
+            c_empty.as_ptr(),
+            2000,
+        );
         unsafe { free(p_get as *mut c_void) };
         srv2.join().unwrap();
 
         for bad_url in ["http://", "http://bad host:80/", "http://127.0.0.1:1/fail"] {
             let c_u = CString::new(bad_url).unwrap();
-            let p_fail = izel_net_https_request(c_get.as_ptr(), c_u.as_ptr(), ptr::null(), ptr::null(), 200);
+            let p_fail =
+                izel_net_https_request(c_get.as_ptr(), c_u.as_ptr(), ptr::null(), ptr::null(), 200);
             unsafe { free(p_fail as *mut c_void) };
         }
 
@@ -3962,7 +3992,10 @@ mod v0292_sys_runtime_tests {
 
         assert_eq!(izel_ui_window_clear(99999, 0), -1);
         assert_eq!(izel_ui_window_fill_rect(99999, 0, 0, 10, 10, 0), -1);
-        assert_eq!(izel_ui_window_draw_text(99999, 0, 0, c_title.as_ptr(), 0), -1);
+        assert_eq!(
+            izel_ui_window_draw_text(99999, 0, 0, c_title.as_ptr(), 0),
+            -1
+        );
         assert_eq!(izel_ui_window_present(99999), -1);
         assert_eq!(izel_ui_window_push_event(99999, 1, 2, 3), -1);
         assert_eq!(izel_ui_window_poll_event(99999), 0);
@@ -3983,11 +4016,23 @@ mod v0292_sys_runtime_tests {
         assert_eq!(izel_ui_window_fill_rect(win, 4, 4, 10, 10, 0xAABBCC), 0);
         assert_eq!(izel_ui_window_get_pixel(win, 5, 5), 0xAABBCC);
 
-        assert_eq!(izel_ui_window_draw_text(win, 0, 0, ptr::null(), 0xFFFFFF), -1);
+        assert_eq!(
+            izel_ui_window_draw_text(win, 0, 0, ptr::null(), 0xFFFFFF),
+            -1
+        );
         let c_all = CString::new("0123456789+-*/=. A").unwrap();
-        assert_eq!(izel_ui_window_draw_text(win, 2, 2, c_all.as_ptr(), 0xFFFFFF), 0);
-        assert_eq!(izel_ui_window_draw_text(win, -10, -10, c_all.as_ptr(), 0xFFFFFF), 0);
-        assert_eq!(izel_ui_window_draw_text(win, -2, 46, c_all.as_ptr(), 0xFFFFFF), 0);
+        assert_eq!(
+            izel_ui_window_draw_text(win, 2, 2, c_all.as_ptr(), 0xFFFFFF),
+            0
+        );
+        assert_eq!(
+            izel_ui_window_draw_text(win, -10, -10, c_all.as_ptr(), 0xFFFFFF),
+            0
+        );
+        assert_eq!(
+            izel_ui_window_draw_text(win, -2, 46, c_all.as_ptr(), 0xFFFFFF),
+            0
+        );
         assert_eq!(izel_ui_window_present(win), 1);
 
         assert_eq!(izel_ui_window_poll_event(win), 0);
@@ -4008,5 +4053,4 @@ mod v0292_sys_runtime_tests {
             assert_eq!(izel_ui_window_close(w), 0);
         }
     }
-
 }

@@ -4,6 +4,30 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
+## [1.0.0] - 2027-01-02
+
+### Release Overview
+`v1.0.0` is Izel's first stable general-purpose release across all five everyday-readiness pillars: deterministic automatic RAII/Drop memory management, bidirectional expression type inference and generic unification, OS-native HTTPS/TLS + 2D UI canvas/event loop + owned-value stdlib ergonomics, bundled LLVM `ld.lld`/`lld-link` zero-friction linking, and three zero-manual-`free()` dogfood applications (`examples/v1_https_rest_cli.iz`, `examples/v1_native_gui_calculator.iz`, `examples/v1_json_http_server.iz`).
+
+### Pillar 1 — Deterministic Automatic RAII & Drop
+- Added scope-tracked MIR drop lowering for owned heap allocations (`concat`, `trim`, `replace`, `to_lower`, `to_upper`, `slice`, `vec_new`, `map_new`, `strmap_new`, `https_*`, `fs_read_text`, `json_get_str`, `str_join2`, `str_repeat`, etc.) with automatic cleanup across block exits, early `give`, `break`/`next`, and variable reassignments.
+- Added user-defined `<Shape>_drop` RAII hooks and ownership move transfer between tracked bindings.
+
+### Pillar 2 — Bidirectional Type Inference & Generic Unification
+- Expanded type inference across `let` bindings, `given`/`else` expressions, `f64` arithmetic, and generic `forge` call-site unification without redundant type annotations.
+
+### Pillar 3 — Everyday Stdlib Ergonomics (HTTPS/TLS, 2D UI Canvas & Owned APIs)
+- Added OS-native HTTPS/TLS client support (`https_request`, `https_get`, `https_post_json`, `http_get_url` in `std/http.iz`) via Schannel/WinHTTP/curl/openssl backends.
+- Added cross-platform 2D UI framebuffer canvas and event loop (`ui_window_open`, `ui_window_clear`, `ui_window_fill_rect`, `ui_window_draw_text`, `ui_window_present`, `ui_window_push_event`, `ui_window_poll_event`, `ui_window_get_pixel`, `ui_window_close`, `ui_win_event_kind`/`x`/`y` in `std/ui.iz`).
+- Added ergonomic owned-value wrappers (`fs_read_text`, `fs_write_text`, `fs_append_text`, `json_get_str`, `json_get_int`, `json_obj_join`, `str_join2`, `str_repeat`) and registered all 24 new symbols in `izel_lsp`.
+
+### Pillar 4 — Zero-Friction Bundled Linker & Packaging
+- Added automatic bundled LLVM `ld.lld` / `lld-link` discovery in `izel_codegen` and release packaging so `izelc --emit bin` works out of the box without manual linker configuration.
+
+### Pillar 5 — Zero-Manual-`free()` Dogfood Apps & Stability Freeze
+- Shipped three end-to-end zero-manual-`free()` dogfood apps (`examples/v1_https_rest_cli.iz`, `examples/v1_native_gui_calculator.iz`, `examples/v1_json_http_server.iz`) verified in CI.
+- Upgraded `IZEL_RUNTIME_ABI_VERSION` to `1.0.0` and verified Stage-3 fixed-point self-hosting (`stage3.ll == stage4.ll == stage5.ll`) and 100.00% F/B/L/R coverage.
+
 ## [0.119.0] - 2027-01-01
 
 ### Release Overview

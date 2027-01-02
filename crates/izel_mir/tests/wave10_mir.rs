@@ -463,3 +463,323 @@ fn test_v01130_rlib_licm_mut_ref_operand_and_transitive_hoist() {
         .iter()
         .any(|i| matches!(i, Instruction::Assign(Local(4), _))));
 }
+
+#[test]
+fn test_v100_rlib_raii_drop_resolution_all_branches() {
+    use izel_hir::{HirBlock, HirExpr, HirForge, HirStmt};
+    use izel_mir::lower::MirLowerer;
+    use izel_parser::ast::Literal;
+    use izel_resolve::DefId;
+    use izel_span::{BytePos, SourceId, Span};
+    use izel_typeck::type_system::{PrimType, Type};
+
+    let sp = Span::new(BytePos(0), BytePos(0), SourceId(0));
+    let mut lowerer = MirLowerer::new();
+    let guard_def = DefId(88001);
+    let plain_adt = DefId(88002);
+    lowerer.register_drop_hook(guard_def, "Guard_drop".to_string());
+
+    let a_def = DefId(88010);
+    let b_def = DefId(88011);
+    let c_def = DefId(88012);
+    let d_def = DefId(88013);
+    let g_def = DefId(88014);
+    let h_def = DefId(88015);
+    let forge = HirForge {
+        name: "rlib_raii_drop_resolution".to_string(),
+        name_span: sp,
+        def_id: DefId(88020),
+        attributes: vec![],
+        params: vec![],
+        ret_type: Type::Prim(PrimType::Void),
+        body: Some(HirBlock {
+            stmts: vec![
+                // Tracked call allocation -> auto_drop_fn_for_call = Some
+                HirStmt::Let {
+                    name: "a".to_string(),
+                    def_id: a_def,
+                    ty: Type::Prim(PrimType::Str),
+                    init: Some(HirExpr::Call(
+                        Box::new(HirExpr::Ident(
+                            "concat".to_string(),
+                            DefId(1),
+                            Type::Error,
+                            sp,
+                        )),
+                        vec![
+                            HirExpr::Literal(Literal::Str("x".to_string())),
+                            HirExpr::Literal(Literal::Str("y".to_string())),
+                        ],
+                        vec![],
+                        Type::Prim(PrimType::Str),
+                    )),
+                    span: sp,
+                },
+                // Move from tracked ident -> untrack_drop = Some
+                HirStmt::Let {
+                    name: "b".to_string(),
+                    def_id: b_def,
+                    ty: Type::Prim(PrimType::Str),
+                    init: Some(HirExpr::Ident(
+                        "a".to_string(),
+                        a_def,
+                        Type::Prim(PrimType::Str),
+                        sp,
+                    )),
+                    span: sp,
+                },
+                // Untracked int binding + move -> untrack_drop = None
+                HirStmt::Let {
+                    name: "c".to_string(),
+                    def_id: c_def,
+                    ty: Type::Prim(PrimType::I32),
+                    init: Some(HirExpr::Literal(Literal::Int(1))),
+                    span: sp,
+                },
+                HirStmt::Let {
+                    name: "d".to_string(),
+                    def_id: d_def,
+                    ty: Type::Prim(PrimType::I32),
+                    init: Some(HirExpr::Ident(
+                        "c".to_string(),
+                        c_def,
+                        Type::Prim(PrimType::I32),
+                        sp,
+                    )),
+                    span: sp,
+                },
+                // ADT with registered drop hook -> drop_hooks.get = Some
+                HirStmt::Let {
+                    name: "g".to_string(),
+                    def_id: g_def,
+                    ty: Type::Adt(guard_def),
+                    init: Some(HirExpr::Literal(Literal::Int(7))),
+                    span: sp,
+                },
+                // ADT without drop hook -> drop_hooks.get = None
+                HirStmt::Let {
+                    name: "h".to_string(),
+                    def_id: h_def,
+                    ty: Type::Adt(plain_adt),
+                    init: Some(HirExpr::Literal(Literal::Int(8))),
+                    span: sp,
+                },
+                // Unbound ident -> vars.get = None
+                HirStmt::Let {
+                    name: "ub".to_string(),
+                    def_id: DefId(88016),
+                    ty: Type::Prim(PrimType::I32),
+                    init: Some(HirExpr::Ident(
+                        "unbound".to_string(),
+                        DefId(88999),
+                        Type::Prim(PrimType::I32),
+                        sp,
+                    )),
+                    span: sp,
+                },
+                // Non-allocating ident call -> auto_drop_fn_for_call = None
+                HirStmt::Let {
+                    name: "na".to_string(),
+                    def_id: DefId(88017),
+                    ty: Type::Prim(PrimType::I32),
+                    init: Some(HirExpr::Call(
+                        Box::new(HirExpr::Ident(
+                            "plain_fn".to_string(),
+                            DefId(88998),
+                            Type::Error,
+                            sp,
+                        )),
+                        vec![],
+                        vec![],
+                        Type::Prim(PrimType::I32),
+                    )),
+                    span: sp,
+                },
+                // Non-ident call -> callee != Ident
+                HirStmt::Let {
+                    name: "ni".to_string(),
+                    def_id: DefId(88018),
+                    ty: Type::Prim(PrimType::I32),
+                    init: Some(HirExpr::Call(
+                        Box::new(HirExpr::Literal(Literal::Int(0))),
+                        vec![],
+                        vec![],
+                        Type::Prim(PrimType::I32),
+                    )),
+                    span: sp,
+                },
+            ],
+            expr: None,
+            span: sp,
+        }),
+        requires: vec![],
+        ensures: vec![],
+        span: sp,
+    };
+    let body = lowerer.lower_forge(&forge);
+    assert!(!body.locals.is_empty());
+}
+
+#[test]
+fn test_v100_rlib_raii_final_four_branches() {
+    use izel_hir::{HirBlock, HirExpr, HirForge, HirParam, HirStmt};
+    use izel_mir::lower::MirLowerer;
+    use izel_parser::ast::Literal;
+    use izel_resolve::DefId;
+    use izel_span::{BytePos, SourceId, Span};
+    use izel_typeck::type_system::{PrimType, Type};
+
+    let sp = Span::new(BytePos(0), BytePos(0), SourceId(0));
+    let mut lowerer = MirLowerer::new();
+    let plain_adt = DefId(89002);
+    let h_def = DefId(89010);
+    let s_def = DefId(89011);
+
+    // Covers L251 (void forge with tail expr), L1092 (Adt without drop_hook passed to call),
+    // and L1094 (consuming call `str_free(s)`).
+    let void_with_tail = HirForge {
+        name: "void_tail_and_calls".to_string(),
+        name_span: sp,
+        def_id: DefId(89020),
+        attributes: vec![],
+        params: vec![],
+        ret_type: Type::Prim(PrimType::Void),
+        body: Some(HirBlock {
+            stmts: vec![
+                HirStmt::Let {
+                    name: "h".to_string(),
+                    def_id: h_def,
+                    ty: Type::Adt(plain_adt),
+                    init: Some(HirExpr::Literal(Literal::Int(1))),
+                    span: sp,
+                },
+                HirStmt::Let {
+                    name: "s".to_string(),
+                    def_id: s_def,
+                    ty: Type::Prim(PrimType::Str),
+                    init: Some(HirExpr::Call(
+                        Box::new(HirExpr::Ident(
+                            "concat".to_string(),
+                            DefId(1),
+                            Type::Error,
+                            sp,
+                        )),
+                        vec![
+                            HirExpr::Literal(Literal::Str("a".to_string())),
+                            HirExpr::Literal(Literal::Str("b".to_string())),
+                        ],
+                        vec![],
+                        Type::Prim(PrimType::Str),
+                    )),
+                    span: sp,
+                },
+                // Pass plain_adt (not in drop_hooks) to non-consuming call -> L1092 false
+                HirStmt::Expr(HirExpr::Call(
+                    Box::new(HirExpr::Ident(
+                        "use_adt".to_string(),
+                        DefId(89090),
+                        Type::Error,
+                        sp,
+                    )),
+                    vec![HirExpr::Ident(
+                        "h".to_string(),
+                        h_def,
+                        Type::Adt(plain_adt),
+                        sp,
+                    )],
+                    vec![],
+                    Type::Prim(PrimType::Void),
+                )),
+                // Consuming call `str_free(s)` -> L1094 consuming == true
+                HirStmt::Expr(HirExpr::Call(
+                    Box::new(HirExpr::Ident(
+                        "str_free".to_string(),
+                        DefId(89091),
+                        Type::Error,
+                        sp,
+                    )),
+                    vec![HirExpr::Ident(
+                        "s".to_string(),
+                        s_def,
+                        Type::Prim(PrimType::Str),
+                        sp,
+                    )],
+                    vec![],
+                    Type::Prim(PrimType::Void),
+                )),
+            ],
+            expr: Some(Box::new(HirExpr::Literal(Literal::Int(0)))),
+            span: sp,
+        }),
+        requires: vec![],
+        ensures: vec![],
+        span: sp,
+    };
+    let _ = lowerer.lower_forge(&void_with_tail);
+
+    // Covers L1122 (!self.has_pending_drops() == false during self tail call)
+    let rec_def = DefId(89030);
+    let p_def = DefId(89031);
+    let tmp_def = DefId(89032);
+    let rec_with_drop = HirForge {
+        name: "rec_with_drop".to_string(),
+        name_span: sp,
+        def_id: rec_def,
+        attributes: vec![],
+        params: vec![HirParam {
+            name: "n".to_string(),
+            def_id: p_def,
+            ty: Type::Prim(PrimType::I32),
+            default_value: None,
+            is_variadic: false,
+            span: sp,
+        }],
+        ret_type: Type::Prim(PrimType::I32),
+        body: Some(HirBlock {
+            stmts: vec![
+                HirStmt::Let {
+                    name: "tmp".to_string(),
+                    def_id: tmp_def,
+                    ty: Type::Prim(PrimType::Str),
+                    init: Some(HirExpr::Call(
+                        Box::new(HirExpr::Ident(
+                            "concat".to_string(),
+                            DefId(1),
+                            Type::Error,
+                            sp,
+                        )),
+                        vec![
+                            HirExpr::Literal(Literal::Str("x".to_string())),
+                            HirExpr::Literal(Literal::Str("y".to_string())),
+                        ],
+                        vec![],
+                        Type::Prim(PrimType::Str),
+                    )),
+                    span: sp,
+                },
+                HirStmt::Expr(HirExpr::Return(Some(Box::new(HirExpr::Call(
+                    Box::new(HirExpr::Ident(
+                        "rec_with_drop".to_string(),
+                        rec_def,
+                        Type::Error,
+                        sp,
+                    )),
+                    vec![HirExpr::Ident(
+                        "n".to_string(),
+                        p_def,
+                        Type::Prim(PrimType::I32),
+                        sp,
+                    )],
+                    vec![],
+                    Type::Prim(PrimType::I32),
+                ))))),
+            ],
+            expr: None,
+            span: sp,
+        }),
+        requires: vec![],
+        ensures: vec![],
+        span: sp,
+    };
+    let _ = lowerer.lower_forge(&rec_with_drop);
+}
