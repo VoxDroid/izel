@@ -5,8 +5,16 @@ fn wave9_rlib_runtime_abi_version() {
 
 #[test]
 fn wave9_rlib_https_non_test_tool_path() {
+    let method = std::ffi::CString::new("GET").unwrap();
     let url = std::ffi::CString::new("https://127.0.0.1:1/").unwrap();
-    let ptr = izel_codegen::izel_http_get(url.as_ptr());
+    let empty = std::ffi::CString::new("").unwrap();
+    let ptr = izel_codegen::izel_net_https_request(
+        method.as_ptr(),
+        url.as_ptr(),
+        empty.as_ptr(),
+        empty.as_ptr(),
+        50,
+    );
     assert!(!ptr.is_null());
-    unsafe { izel_codegen::izel_mem_free(ptr.cast()) };
+    unsafe { libc::free(ptr.cast()) };
 }
