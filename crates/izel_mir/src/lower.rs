@@ -7349,8 +7349,8 @@ mod tests {
                     expr: Some(Box::new(HirExpr::Literal(Literal::Int(1)))),
                     span: sp,
                 },
-                else_expr: Some(Box::new(str_call())),
-                span: sp,
+                else_expr: Some(Box::new(HirExpr::Literal(Literal::Int(2)))),
+                ty: Type::Int,
             })
             .is_none());
     }
