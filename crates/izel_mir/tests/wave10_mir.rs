@@ -1837,6 +1837,16 @@ fn test_v100_raii_scope_drops_and_peek_drop_fn_coverage() {
         ret_type: i32_ty.clone(),
         body: Some(HirBlock {
             stmts: vec![
+                HirStmt::Expr(HirExpr::Given {
+                    cond: Box::new(HirExpr::Literal(Literal::Bool(true))),
+                    then_block: HirBlock {
+                        stmts: vec![],
+                        expr: Some(Box::new(str_concat_call())),
+                        span: sp,
+                    },
+                    else_expr: Some(Box::new(HirExpr::Literal(Literal::Int(0)))),
+                    ty: ptr_ty.clone(),
+                }),
                 HirStmt::Expr(non_alloc_call),
                 HirStmt::Expr(indirect_call),
                 HirStmt::Expr(block_returning_alloc),

@@ -662,10 +662,10 @@ impl MirLowerer {
             }
             HirStmt::Expr(expr) => {
                 let rv = self.lower_expr(expr);
-                if let Some(df) = self.peek_drop_fn_for_expr(expr) {
-                    if let Rvalue::Use(Operand::Move(l) | Operand::Copy(l)) = rv {
-                        self.emit_scope_drops(vec![(l, df)]);
-                    }
+                if let (Some(df), Rvalue::Use(Operand::Move(l) | Operand::Copy(l))) =
+                    (self.peek_drop_fn_for_expr(expr), rv)
+                {
+                    self.emit_scope_drops(vec![(l, df)]);
                 }
             }
         }

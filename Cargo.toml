@@ -63,4 +63,4 @@ izel_hir = { path = "crates/izel_hir" }
 izel_query = { path = "crates/izel_query" }
 
 [workspace.lints.rust]
-unexpected_cfgs = { level = "warn", check-cfg = ['cfg(coverage_nightly)', 'cfg(coverage)'] }
+unexpected_cfgs = { level = "warn", check-cfg = ['cfg(coverage_nightly)', 'cfg(coverage)', 'cfg(izel_rt_static)'] }
