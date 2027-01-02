@@ -1,0 +1,92 @@
+// Izel Zero-Dependency Color Space & WCAG Accessibility Library (`std/color`)
+// Pure-Izel RGBA packing, hex6 parsing, relative luminance, WCAG AA/AAA contrast checks,
+// inversion, mixing, and CMYK black-key estimation.
+
+forge color_rgb(r: int, g: int, b: int) -> int {
+    give ((r & 255) << 16) | ((g & 255) << 8) | (b & 255)
+}
+
+forge color_rgba(r: int, g: int, b: int, a: int) -> int {
+    give ((a & 255) << 24) | color_rgb(r, g, b)
+}
+
+forge color_r(c: int) -> int { give (c >> 16) & 255 }
+forge color_g(c: int) -> int { give (c >> 8) & 255 }
+forge color_b(c: int) -> int { give c & 255 }
+forge color_a(c: int) -> int { give (c >> 24) & 255 }
+
+forge color_hex_digit(b: int) -> int {
+    given b >= 48 && b <= 57 { give b - 48 }
+    given b >= 65 && b <= 70 { give b - 55 }
+    given b >= 97 && b <= 102 { give b - 87 }
+    give -1
+}
+
+// Parses "#RRGGBB" or "RRGGBB" into 0xRRGGBB, or -1 on invalid input.
+forge color_parse_hex6(s: str) -> int {
+    let n = str_len(s)
+    let ~off = 0
+    given n == 7 && str_byte_at(s, 0) == 35 {
+        off = 1
+    } else given n != 6 {
+        give -1
+    }
+    let ~acc = 0
+    let ~i = 0
+    while i < 6 {
+        let d = color_hex_digit(str_byte_at(s, off + i))
+        given d < 0 { give -1 }
+        acc = (acc << 4) | d
+        i += 1
+    }
+    give acc
+}
+
+// Scaled relative luminance in 0..1000 (Rec.709 weights: 2126*R + 7152*G + 722*B).
+forge color_luminance_x1000(c: int) -> int {
+    let r = color_r(c)
+    let g = color_g(c)
+    let b = color_b(c)
+    give ((2126 * r) + (7152 * g) + (722 * b)) / 2550
+}
+
+// Approximate WCAG contrast ratio * 100 (e.g. 450 = 4.50:1, 2100 = 21.00:1).
+forge color_contrast_ratio_x100(fg: int, bg: int) -> int {
+    let l1 = color_luminance_x1000(fg)
+    let l2 = color_luminance_x1000(bg)
+    let hi = given l1 >= l2 { l1 } else { l2 }
+    let lo = given l1 < l2 { l1 } else { l2 }
+    give ((hi + 50) * 100) / (lo + 50)
+}
+
+forge color_wcag_aa(fg: int, bg: int) -> bool {
+    give color_contrast_ratio_x100(fg, bg) >= 450
+}
+
+forge color_wcag_aaa(fg: int, bg: int) -> bool {
+    give color_contrast_ratio_x100(fg, bg) >= 700
+}
+
+forge color_invert(c: int) -> int {
+    give color_rgb(255 - color_r(c), 255 - color_g(c), 255 - color_b(c))
+}
+
+// Blends two RGB colors with `t_pct` in 0..100.
+forge color_mix(c1: int, c2: int, t_pct: int) -> int {
+    let t = given t_pct < 0 { 0 } else given t_pct > 100 { 100 } else { t_pct }
+    let inv = 100 - t
+    let r = (color_r(c1) * inv + color_r(c2) * t) / 100
+    let g = (color_g(c1) * inv + color_g(c2) * t) / 100
+    let b = (color_b(c1) * inv + color_b(c2) * t) / 100
+    give color_rgb(r, g, b)
+}
+
+// Returns CMYK K (black key) percentage in 0..100.
+forge color_to_cmyk_k_pct(c: int) -> int {
+    let r = color_r(c)
+    let g = color_g(c)
+    let b = color_b(c)
+    let m1 = given r >= g { r } else { g }
+    let mx = given m1 >= b { m1 } else { b }
+    give ((255 - mx) * 100) / 255
+}

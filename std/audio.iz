@@ -1,0 +1,102 @@
+// Izel Zero-Dependency PCM Audio DSP & WAV Primitives (`std/audio`)
+// Pure-Izel PCM sample math, WAV header sizing, waveform generators, mixing, RMS & peak analysis.
+
+draw std/mem
+draw std/math
+
+forge audio_sample_count(sample_rate: int, duration_ms: int, channels: int) -> int {
+    given sample_rate <= 0 || duration_ms <= 0 || channels <= 0 { give 0 }
+    give ((sample_rate * duration_ms) / 1000) * channels
+}
+
+forge audio_pcm16_bytes(samples: int) -> int {
+    given samples <= 0 { give 0 }
+    give samples * 2
+}
+
+forge audio_wav_header_size() -> int { give 44 }
+
+forge audio_wav_pcm16_file_size(sample_rate: int, duration_ms: int, channels: int) -> int {
+    give audio_wav_header_size() + audio_pcm16_bytes(audio_sample_count(sample_rate, duration_ms, channels))
+}
+
+forge audio_clamp_f64(x: f64) -> f64 {
+    given x < -1.0 { give -1.0 }
+    given x > 1.0 { give 1.0 }
+    give x
+}
+
+forge audio_f64_to_i16(sample: f64) -> int {
+    let c = audio_clamp_f64(sample)
+    let target = c * 32767.0
+    given target >= 32767.0 { give 32767 }
+    given target <= -32767.0 { give -32767 }
+    let ~lo = -32767
+    let ~hi = 32767
+    while lo < hi {
+        let mid = lo + (hi - lo + 1) / 2
+        given to_f64(mid) <= target {
+            lo = mid
+        } else {
+            hi = mid - 1
+        }
+    }
+    give lo
+}
+
+forge audio_i16_to_f64(s: int) -> f64 {
+    give to_f64(s) / 32767.0
+}
+
+forge audio_mix_sample(a: f64, b: f64) -> f64 {
+    give audio_clamp_f64(a + b)
+}
+
+forge audio_gain_sample(s: f64, gain: f64) -> f64 {
+    give audio_clamp_f64(s * gain)
+}
+
+forge audio_lerp_sample(a: f64, b: f64, t: f64) -> f64 {
+    give a + (b - a) * t
+}
+
+// Phase in [0.0, 1.0): square, sawtooth, and triangle oscillators.
+forge audio_square_wave(phase: f64) -> f64 {
+    given phase < 0.5 { give 1.0 }
+    give -1.0
+}
+
+forge audio_saw_wave(phase: f64) -> f64 {
+    give (2.0 * phase) - 1.0
+}
+
+forge audio_triangle_wave(phase: f64) -> f64 {
+    given phase < 0.5 { give (4.0 * phase) - 1.0 }
+    give 3.0 - (4.0 * phase)
+}
+
+forge audio_rms_f64(buf: ptr, n: int) -> f64 {
+    given n <= 0 { give 0.0 }
+    let ~acc = 0.0
+    let ~i = 0
+    while i < n {
+        let s = read_f64(buf, i)
+        acc = acc + (s * s)
+        i += 1
+    }
+    give sqrt(acc / to_f64(n))
+}
+
+forge audio_peak_f64(buf: ptr, n: int) -> f64 {
+    given n <= 0 { give 0.0 }
+    let ~best = 0.0
+    let ~i = 0
+    while i < n {
+        let s = read_f64(buf, i)
+        let ~a = s
+        given a < 0.0 { a = 0.0 - a }
+        given a > best { best = a }
+        i += 1
+    }
+    give best
+}

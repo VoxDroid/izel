@@ -1,0 +1,178 @@
+// Izel Zero-Dependency SQL Scanner, Validator & Safety Helpers (`std/sql`)
+// Pure-Izel SQL statement classification, placeholder counting, parenthesis balance,
+// identifier validation, and basic SQL-injection pattern detection.
+
+forge sql_ascii_upper(b: int) -> int {
+    given b >= 97 && b <= 122 { give b - 32 }
+    give b
+}
+
+forge sql_is_space(b: int) -> bool {
+    give b == 32 || b == 9 || b == 10 || b == 13
+}
+
+forge sql_skip_ws(q: str, pos: int) -> int {
+    let n = str_len(q)
+    let ~i = pos
+    while i < n && sql_is_space(str_byte_at(q, i)) {
+        i += 1
+    }
+    give i
+}
+
+forge sql_starts_kw(q: str, kw: str) -> bool {
+    let n = str_len(q)
+    let kn = str_len(kw)
+    let start = sql_skip_ws(q, 0)
+    given start + kn > n { give false }
+    let ~i = 0
+    while i < kn {
+        let qb = sql_ascii_upper(str_byte_at(q, start + i))
+        let kb = sql_ascii_upper(str_byte_at(kw, i))
+        given qb != kb { give false }
+        i += 1
+    }
+    given start + kn == n { give true }
+    let after = str_byte_at(q, start + kn)
+    give sql_is_space(after) || after == 40 || after == 59
+}
+
+forge sql_is_select(q: str) -> bool { give sql_starts_kw(q, "SELECT") }
+forge sql_is_insert(q: str) -> bool { give sql_starts_kw(q, "INSERT") }
+forge sql_is_update(q: str) -> bool { give sql_starts_kw(q, "UPDATE") }
+forge sql_is_delete(q: str) -> bool { give sql_starts_kw(q, "DELETE") }
+forge sql_is_create(q: str) -> bool { give sql_starts_kw(q, "CREATE") }
+
+// Counts `?` positional bind parameters outside single-quoted string literals.
+forge sql_param_count(q: str) -> int {
+    let n = str_len(q)
+    let ~i = 0
+    let ~in_str = false
+    let ~count = 0
+    while i < n {
+        let b = str_byte_at(q, i)
+        given b == 39 {
+            in_str = !in_str
+        } else given !in_str && b == 63 {
+            count += 1
+        }
+        i += 1
+    }
+    give count
+}
+
+// Verifies balanced parentheses and closed single-quoted literals.
+forge sql_is_balanced(q: str) -> bool {
+    let n = str_len(q)
+    let ~i = 0
+    let ~depth = 0
+    let ~in_str = false
+    while i < n {
+        let b = str_byte_at(q, i)
+        given b == 39 {
+            in_str = !in_str
+        } else given !in_str {
+            given b == 40 {
+                depth += 1
+            } else given b == 41 {
+                depth -= 1
+                given depth < 0 { give false }
+            }
+        }
+        i += 1
+    }
+    give !in_str && depth == 0
+}
+
+// Checks whether a SQL query contains a top-level WHERE clause (case-insensitive).
+forge sql_has_where(q: str) -> bool {
+    let n = str_len(q)
+    let ~i = 0
+    let ~in_str = false
+    while i + 5 <= n {
+        let b = str_byte_at(q, i)
+        given b == 39 {
+            in_str = !in_str
+            i += 1
+        } else given !in_str {
+            let b0 = sql_ascii_upper(str_byte_at(q, i))
+            let b1 = sql_ascii_upper(str_byte_at(q, i + 1))
+            let b2 = sql_ascii_upper(str_byte_at(q, i + 2))
+            let b3 = sql_ascii_upper(str_byte_at(q, i + 3))
+            let b4 = sql_ascii_upper(str_byte_at(q, i + 4))
+            given b0 == 87 && b1 == 72 && b2 == 69 && b3 == 82 && b4 == 69 {
+                let prev_ok = i == 0 || sql_is_space(str_byte_at(q, i - 1)) || str_byte_at(q, i - 1) == 41
+                let next_ok = i + 5 == n || sql_is_space(str_byte_at(q, i + 5)) || str_byte_at(q, i + 5) == 40
+                given prev_ok && next_ok { give true }
+            }
+            i += 1
+        } else {
+            i += 1
+        }
+    }
+    give false
+}
+
+// Counts non-empty semicolon-delimited statements outside single quotes.
+forge sql_statement_count(q: str) -> int {
+    let n = str_len(q)
+    let ~i = 0
+    let ~in_str = false
+    let ~has_tok = false
+    let ~count = 0
+    while i < n {
+        let b = str_byte_at(q, i)
+        given b == 39 {
+            in_str = !in_str
+            has_tok = true
+        } else given !in_str && b == 59 {
+            given has_tok {
+                count += 1
+                has_tok = false
+            }
+        } else given !sql_is_space(b) {
+            has_tok = true
+        }
+        i += 1
+    }
+    given has_tok { count += 1 }
+    give count
+}
+
+// Detects stacked queries (multiple statements) or inline `--` / `/*` comment injection markers.
+forge sql_has_injection_risk(q: str) -> bool {
+    given sql_statement_count(q) > 1 { give true }
+    let n = str_len(q)
+    let ~i = 0
+    let ~in_str = false
+    while i + 1 < n {
+        let b = str_byte_at(q, i)
+        given b == 39 {
+            in_str = !in_str
+        } else given !in_str {
+            let nxt = str_byte_at(q, i + 1)
+            given (b == 45 && nxt == 45) || (b == 47 && nxt == 42) {
+                give true
+            }
+        }
+        i += 1
+    }
+    give false
+}
+
+// Validates a safe SQL identifier: [A-Za-z_][A-Za-z0-9_]*
+forge sql_ident_valid(ident: str) -> bool {
+    let n = str_len(ident)
+    given n <= 0 { give false }
+    let b0 = str_byte_at(ident, 0)
+    let first_ok = (b0 >= 65 && b0 <= 90) || (b0 >= 97 && b0 <= 122) || b0 == 95
+    given !first_ok { give false }
+    let ~i = 1
+    while i < n {
+        let b = str_byte_at(ident, i)
+        let ok = (b >= 65 && b <= 90) || (b >= 97 && b <= 122) || (b >= 48 && b <= 57) || b == 95
+        given !ok { give false }
+        i += 1
+    }
+    give true
+}

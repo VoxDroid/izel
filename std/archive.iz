@@ -1,0 +1,84 @@
+// Izel Zero-Dependency TAR & ZIP Archive Primitives (`std/archive`)
+// Pure-Izel POSIX USTAR 512-byte TAR framing, header checksums, ZIP signatures, and CRC-16/CCITT.
+
+draw std/mem
+
+forge tar_block_size() -> int { give 512 }
+
+forge tar_block_count(byte_len: int) -> int {
+    given byte_len <= 0 { give 0 }
+    give (byte_len + 511) / 512
+}
+
+forge tar_padded_size(byte_len: int) -> int {
+    give tar_block_count(byte_len) * 512
+}
+
+// Total archive size for a single file: 512 header + padded payload + 1024 EOF zero blocks.
+forge tar_single_file_archive_size(byte_len: int) -> int {
+    give 512 + tar_padded_size(byte_len) + 1024
+}
+
+// Computes unsigned POSIX TAR header checksum (treating bytes 148..156 as ASCII spaces 32).
+forge tar_header_checksum(hdr: ptr) -> int {
+    let ~sum = 0
+    let ~i = 0
+    while i < 512 {
+        given i >= 148 && i < 156 {
+            sum += 32
+        } else {
+            sum += read_u8(hdr, i)
+        }
+        i += 1
+    }
+    give sum
+}
+
+// Checks for "ustar" magic at offset 257..262 of a 512-byte TAR header.
+forge tar_is_ustar_magic(hdr: ptr) -> bool {
+    give read_u8(hdr, 257) == 117
+        && read_u8(hdr, 258) == 115
+        && read_u8(hdr, 259) == 116
+        && read_u8(hdr, 260) == 97
+        && read_u8(hdr, 261) == 114
+}
+
+// ZIP signature checks: PK\x03\x04 (local), PK\x01\x02 (central dir), PK\x05\x06 (EOCD).
+forge zip_is_local_header(buf: ptr, len: int) -> bool {
+    given len < 4 { give false }
+    give read_u8(buf, 0) == 80 && read_u8(buf, 1) == 75 && read_u8(buf, 2) == 3 && read_u8(buf, 3) == 4
+}
+
+forge zip_is_central_dir(buf: ptr, len: int) -> bool {
+    given len < 4 { give false }
+    give read_u8(buf, 0) == 80 && read_u8(buf, 1) == 75 && read_u8(buf, 2) == 1 && read_u8(buf, 3) == 2
+}
+
+forge zip_is_eocd(buf: ptr, len: int) -> bool {
+    given len < 4 { give false }
+    give read_u8(buf, 0) == 80 && read_u8(buf, 1) == 75 && read_u8(buf, 2) == 5 && read_u8(buf, 3) == 6
+}
+
+forge zip_local_entry_size(name_len: int, extra_len: int, comp_size: int) -> int {
+    give 30 + name_len + extra_len + comp_size
+}
+
+// Pure-Izel CRC-16/CCITT-FALSE (poly 0x1021, init 0xFFFF) over a byte buffer.
+forge archive_crc16_ccitt(buf: ptr, len: int) -> int {
+    let ~crc = 65535
+    let ~i = 0
+    while i < len {
+        crc = crc ^ (read_u8(buf, i) << 8)
+        let ~bit = 0
+        while bit < 8 {
+            given (crc & 32768) != 0 {
+                crc = ((crc << 1) ^ 4129) & 65535
+            } else {
+                crc = (crc << 1) & 65535
+            }
+            bit += 1
+        }
+        i += 1
+    }
+    give crc
+}
