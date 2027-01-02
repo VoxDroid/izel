@@ -4587,6 +4587,8 @@ mod v0292_sys_runtime_tests {
         assert!(parse_http_url("http://foo]bar/").is_none());
         assert!(parse_http_url("http://example.com:+80/").is_none());
         assert!(parse_http_url("http://h\u{00e9}llo.com/").is_none());
+        assert!(parse_http_url("http://[::1]:99999/").is_none());
+        assert!(parse_http_url("http://example.com:99999/").is_none());
         for bw in big_wins {
             assert_eq!(izel_ui_window_close(bw), 0);
         }
