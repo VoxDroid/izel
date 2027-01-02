@@ -348,9 +348,6 @@ impl MirLowerer {
                 if let Some((_, df)) = yielded {
                     return Some(df);
                 }
-                if let Some(df) = self.peek_drop_fn_for_expr(val_expr) {
-                    return Some(df);
-                }
             }
             _ => {}
         }
@@ -7343,5 +7340,18 @@ mod tests {
             auto_frees, 5,
             "expected 5 __izel_auto_free calls, got {auto_frees}"
         );
+        // Also cover peek_drop_fn_for_expr(Given) when then_block has no drop fn
+        assert!(lowerer
+            .peek_drop_fn_for_expr(&HirExpr::Given {
+                cond: Box::new(HirExpr::Literal(Literal::Bool(true))),
+                then_block: HirBlock {
+                    stmts: vec![],
+                    expr: Some(Box::new(HirExpr::Literal(Literal::Int(1)))),
+                    span: sp,
+                },
+                else_expr: Some(Box::new(str_call())),
+                span: sp,
+            })
+            .is_none());
     }
 }

@@ -1681,7 +1681,21 @@ fn test_v100_fix_wave3_izel_update_and_publish_cli() {
         .unwrap();
     assert!(!pub_no_entry.status.success());
 
-    // Missing [package] fails update and publish
+    // Non-numeric semver segment rejected by izel publish
+    std::fs::write(root.join("src/main.iz"), "forge main() -> int { give 0 }\n").unwrap();
+    std::fs::write(
+        root.join("Izel.toml"),
+        "[package]\nname = \"fw3_cli\"\nversion = \"1.0.abc\"\n",
+    )
+    .unwrap();
+    let pub_bad_seg = std::process::Command::new(bin)
+        .args(["publish"])
+        .current_dir(&root)
+        .output()
+        .unwrap();
+    assert!(!pub_bad_seg.status.success());
+
+    // Missing [package] (empty name) fails both update and publish
     std::fs::write(root.join("Izel.toml"), "name = \"broken\"\n").unwrap();
     let up_bad = std::process::Command::new(bin)
         .args(["update"])
@@ -1689,6 +1703,85 @@ fn test_v100_fix_wave3_izel_update_and_publish_cli() {
         .output()
         .unwrap();
     assert!(!up_bad.status.success());
+    let pub_empty_name = std::process::Command::new(bin)
+        .args(["publish"])
+        .current_dir(&root)
+        .output()
+        .unwrap();
+    assert!(!pub_empty_name.status.success());
+
+    // Parallel izel test --threads 2 (single file, multi-file with/without filter, and failing worker)
+    std::fs::write(
+        root.join("Izel.toml"),
+        "[package]\nname = \"fw3_cli\"\nversion = \"1.0.0\"\n",
+    )
+    .unwrap();
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let fake_ok = root.join("fake_izelc_ok.sh");
+        let fake_err = root.join("fake_izelc_err.sh");
+        std::fs::write(&fake_ok, "#!/bin/sh\nexit 0\n").unwrap();
+        std::fs::write(&fake_err, "#!/bin/sh\nexit 1\n").unwrap();
+        std::fs::set_permissions(&fake_ok, std::fs::Permissions::from_mode(0o755)).unwrap();
+        std::fs::set_permissions(&fake_err, std::fs::Permissions::from_mode(0o755)).unwrap();
+
+        let t_single = std::process::Command::new(bin)
+            .args(["test", "--threads", "2"])
+            .env("IZEL_PM_IZELC", &fake_ok)
+            .current_dir(&root)
+            .output()
+            .unwrap();
+        assert!(
+            t_single.status.success(),
+            "single-file --threads 2 failed: {:?}",
+            t_single
+        );
+
+        std::fs::create_dir_all(root.join("tests")).unwrap();
+        std::fs::write(
+            root.join("tests/a.iz"),
+            "@test\nforge t_a() -> int { give 0 }\n",
+        )
+        .unwrap();
+        std::fs::write(
+            root.join("tests/b.iz"),
+            "@test\nforge t_b() -> int { give 0 }\n",
+        )
+        .unwrap();
+
+        let t_par_filter = std::process::Command::new(bin)
+            .args(["test", "t_", "--threads", "2"])
+            .env("IZEL_PM_IZELC", &fake_ok)
+            .current_dir(&root)
+            .output()
+            .unwrap();
+        assert!(
+            t_par_filter.status.success(),
+            "parallel filtered test failed: {:?}",
+            t_par_filter
+        );
+
+        let t_par_plain = std::process::Command::new(bin)
+            .args(["test", "--threads", "2"])
+            .env("IZEL_PM_IZELC", &fake_ok)
+            .current_dir(&root)
+            .output()
+            .unwrap();
+        assert!(
+            t_par_plain.status.success(),
+            "parallel plain test failed: {:?}",
+            t_par_plain
+        );
+
+        let t_par_err = std::process::Command::new(bin)
+            .args(["test", "--threads", "2"])
+            .env("IZEL_PM_IZELC", &fake_err)
+            .current_dir(&root)
+            .output()
+            .unwrap();
+        assert!(!t_par_err.status.success());
+    }
 
     let _ = std::fs::remove_dir_all(&root);
 }
