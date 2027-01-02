@@ -20285,7 +20285,7 @@ mod tests {
         }
 
         // Exercise IZEL_RT_LIB discovery, ensure_c_main_wrapper skip, and link_executable rt_lib branches
-        let prev_rt = std::env::var("IZEL_RT_LIB").ok();
+
         std::env::set_var("IZEL_RT_LIB", "");
         assert_eq!(Codegen::find_runtime_staticlib_in_dir(None), None);
         assert_eq!(Codegen::find_runtime_staticlib_in_dir(Some(&tmp)), None);
@@ -20319,11 +20319,7 @@ mod tests {
             std::env::set_var("IZEL_CC", missing.to_string_lossy().as_ref());
             assert!(Codegen::link_executable(&dummy_obj, &dummy_out, false).is_err());
         }
-        if let Some(p) = prev_rt {
-            std::env::set_var("IZEL_RT_LIB", p);
-        } else {
-            std::env::remove_var("IZEL_RT_LIB");
-        }
+        std::env::remove_var("IZEL_RT_LIB");
 
         let _ = std::fs::remove_dir_all(&tmp);
         if let Some(v) = prev {

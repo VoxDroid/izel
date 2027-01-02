@@ -4514,9 +4514,7 @@ mod v0292_sys_runtime_tests {
                     let _ = s.read(&mut req);
                     let chunk = vec![b'a'; 65536];
                     for _ in 0..((MAX_HTTP_RESPONSE_BYTES / 65536) + 2) {
-                        if s.write_all(&chunk).is_err() {
-                            break;
-                        }
+                        let _ = s.write_all(&chunk);
                     }
                 }
             });
@@ -4545,14 +4543,9 @@ mod v0292_sys_runtime_tests {
             )
             .unwrap();
             std::fs::set_permissions(&ovf_script, std::fs::Permissions::from_mode(0o755)).unwrap();
-            let prev_tool = std::env::var("IZEL_HTTPS_TOOL").ok();
             std::env::set_var("IZEL_HTTPS_TOOL", &ovf_script);
             assert!(https_os_tls_request("GET", "https://127.0.0.1/big", "", "", 2000).is_none());
-            if let Some(p) = prev_tool {
-                std::env::set_var("IZEL_HTTPS_TOOL", p);
-            } else {
-                std::env::remove_var("IZEL_HTTPS_TOOL");
-            }
+            std::env::remove_var("IZEL_HTTPS_TOOL");
             let _ = std::fs::remove_file(&ovf_script);
         }
         for bw in big_wins {

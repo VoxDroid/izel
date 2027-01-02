@@ -11078,14 +11078,13 @@ let x: fo";
             {
                 let p = std_dir.join(format!("{mod_part}.iz"));
                 if p.is_file() {
-                    let src = std::fs::read_to_string(&p)
-                        .unwrap_or_else(|e| panic!("failed to read {}: {e}", p.display()));
+                    let src = std::fs::read_to_string(&p).expect("read std module");
                     let needle = format!("forge {func}(");
                     let std_line = src
                         .lines()
                         .map(str::trim)
                         .find(|l| l.starts_with(&needle))
-                        .unwrap_or_else(|| panic!("missing `{needle}` in std/{mod_part}.iz"));
+                        .expect("find std forge declaration");
                     assert_eq!(
                         parse_forge_types(lsp_sig),
                         parse_forge_types(std_line),
