@@ -11145,10 +11145,38 @@ impl<'ctx, 'a> Codegen<'ctx, 'a> {
         base.eq_ignore_ascii_case("cl") || base.eq_ignore_ascii_case("cl.exe")
     }
 
-    fn resolve_linker_program() -> String {
+    fn is_lld_link_linker(linker: &str) -> bool {
+        let file = std::path::Path::new(linker)
+            .file_name()
+            .and_then(|s| s.to_str())
+            .unwrap_or(linker);
+        file.eq_ignore_ascii_case("lld-link") || file.eq_ignore_ascii_case("lld-link.exe")
+    }
+
+    fn discover_bundled_linker(exe_dir: &std::path::Path) -> Option<String> {
+        let candidates: &[&str] = if cfg!(windows) {
+            &["izel-cc.exe", "clang.exe", "lld-link.exe", "lld.exe"]
+        } else {
+            &["izel-cc", "lld-link"]
+        };
+        for name in candidates {
+            let p = exe_dir.join(name);
+            if p.is_file() {
+                return Some(p.to_string_lossy().into_owned());
+            }
+        }
+        None
+    }
+
+    fn resolve_linker_in_dir(exe_dir: Option<&std::path::Path>) -> String {
         if let Ok(cc) = std::env::var("IZEL_CC") {
             if !cc.is_empty() {
                 return cc;
+            }
+        }
+        if let Some(dir) = exe_dir {
+            if let Some(bundled) = Self::discover_bundled_linker(dir) {
+                return bundled;
             }
         }
         #[cfg(windows)]
@@ -11164,6 +11192,13 @@ impl<'ctx, 'a> Codegen<'ctx, 'a> {
         }
     }
 
+    fn resolve_linker_program() -> String {
+        let exe_dir = std::env::current_exe()
+            .ok()
+            .and_then(|p| p.parent().map(|d| d.to_path_buf()));
+        Self::resolve_linker_in_dir(exe_dir.as_deref())
+    }
+
     pub fn link_executable(
         obj_path: &std::path::Path,
         out_path: &std::path::Path,
@@ -11175,6 +11210,10 @@ impl<'ctx, 'a> Codegen<'ctx, 'a> {
             cmd.arg("/nologo")
                 .arg(obj_path)
                 .arg(format!("/Fe:{}", out_path.display()));
+        } else if Self::is_lld_link_linker(&linker) {
+            cmd.arg("/NOLOGO")
+                .arg(obj_path)
+                .arg(format!("/OUT:{}", out_path.display()));
         } else {
             cmd.arg(obj_path).arg("-o").arg(out_path);
             #[cfg(target_os = "linux")]
@@ -21061,4 +21100,51 @@ mod tests {
         let _ = cg.builder.build_return(Some(&ctx.i32_type().const_int(0, false)));
         assert_eq!(cg.run_jit().unwrap(), 0);
     }
+    #[test]
+    fn test_v100_pillar4_bundled_linker_and_lld_link_resolution() {
+        assert!(Codegen::is_lld_link_linker("lld-link"));
+        assert!(Codegen::is_lld_link_linker("/opt/llvm/bin/lld-link.exe"));
+        assert!(!Codegen::is_lld_link_linker("cc"));
+
+        let prev = std::env::var("IZEL_CC").ok();
+        std::env::remove_var("IZEL_CC");
+
+        let tmp = std::env::temp_dir().join(format!(
+            "izel_p4_linker_{}",
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        std::fs::create_dir_all(&tmp).unwrap();
+        // Empty dir -> falls back to platform default
+        assert_eq!(Codegen::discover_bundled_linker(&tmp), None);
+        let fallback = Codegen::resolve_linker_in_dir(Some(&tmp));
+        assert!(!fallback.is_empty());
+
+        // Bundled linker present next to izelc -> discovered automatically
+        let bundled_name = if cfg!(windows) { "lld-link.exe" } else { "lld-link" };
+        let fake_linker = tmp.join(bundled_name);
+        std::fs::write(&fake_linker, "#!/bin/sh
+exit 0
+").unwrap();
+        let found = Codegen::resolve_linker_in_dir(Some(&tmp));
+        assert_eq!(found, fake_linker.to_string_lossy());
+
+        // Exercise lld-link command construction branch via IZEL_CC pointing at nonexistent lld-link
+        let missing_lld = tmp.join("missing_dir").join("lld-link");
+        std::env::set_var("IZEL_CC", missing_lld.to_string_lossy().as_ref());
+        let err = Codegen::link_executable(&tmp.join("a.o"), &tmp.join("a.exe"), false)
+            .unwrap_err()
+            .to_string();
+        assert!(err.contains("not found on PATH"));
+
+        let _ = std::fs::remove_dir_all(&tmp);
+        if let Some(v) = prev {
+            std::env::set_var("IZEL_CC", v);
+        } else {
+            std::env::remove_var("IZEL_CC");
+        }
+    }
+
 }

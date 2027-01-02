@@ -259,6 +259,12 @@ jobs:
           mkdir -p "dist/${STAGE}/bin"
           cp target/release/izelc "dist/${STAGE}/bin/"
           cp target/release/izel "dist/${STAGE}/bin/"
+          for lld_bin in "${LLVM_SYS_170_PREFIX:-}/bin/ld.lld" "${LLVM_SYS_170_PREFIX:-}/bin/lld" "$(command -v ld.lld || true)"; do
+            if [ -n "${lld_bin}" ] && [ -f "${lld_bin}" ]; then
+              cp -L "${lld_bin}" "dist/${STAGE}/bin/ld.lld"
+              break
+            fi
+          done
           cp -R std "dist/${STAGE}/std"
           cp README.md CHANGELOG.md LICENSE "dist/${STAGE}/"
           tar -C dist -czf "dist/${STAGE}.tar.gz" "${STAGE}"
@@ -279,6 +285,10 @@ jobs:
           New-Item -ItemType Directory -Force -Path "dist\$stage\bin" | Out-Null
           Copy-Item "target\release\izelc.exe" "dist\$stage\bin\"
           Copy-Item "target\release\izel.exe" "dist\$stage\bin\"
+          $lldCandidate = Join-Path $env:LLVM_SYS_170_PREFIX "bin\lld-link.exe"
+          if (Test-Path $lldCandidate) {
+            Copy-Item $lldCandidate "dist\$stage\bin\lld-link.exe"
+          }
           Copy-Item -Recurse "std" "dist\$stage\std"
           Copy-Item "README.md", "CHANGELOG.md", "LICENSE" "dist\$stage\"
           Compress-Archive -Path "dist\$stage" -DestinationPath "dist\$stage.zip" -Force
