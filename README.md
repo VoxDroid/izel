@@ -17,7 +17,7 @@
 
 **Izel** is a statically typed, ahead-of-time compiled systems programming language implemented in Rust, targeting **LLVM 17** and **WebAssembly**. It unifies lexical algebraic effect rows, zero-cost proof-carrying witnesses, and deterministic region-scoped zone arenas in a single 22-crate compiler toolchain.
 
-**[Website](https://voxdroid.github.io/izel/)** &middot; **[The Izel Book](https://voxdroid.github.io/izel/docs/)** &middot; **[Normative Spec](https://voxdroid.github.io/izel/spec/)** &middot; **[38 Examples](https://voxdroid.github.io/izel/examples/)** &middot; **[WASM Playground](https://voxdroid.github.io/izel/playground/)** &middot; **[Roadmap to v1.0](docs/ROADMAP_TO_V1.md)** &middot; **[Research Monograph (v0.4.0 PDF)](https://voxdroid.github.io/izel/papers/Izel_Technical_Monograph_v0.4.0.pdf)** &middot; **[Monograph (v0.4.0 DOCX)](https://voxdroid.github.io/izel/papers/Izel_Technical_Monograph_v0.4.0.docx)**
+**[Website](https://voxdroid.github.io/izel/)** &middot; **[The Izel Book](https://voxdroid.github.io/izel/docs/)** &middot; **[Normative Spec](https://voxdroid.github.io/izel/spec/)** &middot; **[46 Examples](https://voxdroid.github.io/izel/examples/)** &middot; **[WASM Playground](https://voxdroid.github.io/izel/playground/)** &middot; **[Roadmap to v1.0](docs/ROADMAP_TO_V1.md)** &middot; **[Research Monograph (v0.4.0 PDF)](https://voxdroid.github.io/izel/papers/Izel_Technical_Monograph_v0.4.0.pdf)** &middot; **[Monograph (v0.4.0 DOCX)](https://voxdroid.github.io/izel/papers/Izel_Technical_Monograph_v0.4.0.docx)**
 
 ---
 

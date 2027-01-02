@@ -1,4 +1,4 @@
-# Checksum (InstallerSha256) is published in SHA256SUMS.txt on each GitHub Release.
+# InstallerSha256 is populated by CI from SHA256SUMS.txt on each release tag.
 PackageIdentifier: VoxDroid.Izel
 PackageVersion: 1.0.0
 PackageLocale: en-US

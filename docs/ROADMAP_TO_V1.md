@@ -167,7 +167,7 @@ This document monitors and tracks Izel's progression from the `v0.21.0` baseline
 - [x] **Normative Specification Conformance Suite**: 1:1 executable test mapping (`crates/izel_driver/tests/test_spec_conformance.rs`, `14` tests covering Chapters 01–09 and Appendices A–C, including negative diagnostic tests) tracked in `docs/SPEC_CONFORMANCE_MATRIX.md`.
 - [x] **Continuous Fuzzing & Differential Stress Gate**: Deterministic zero-panic seeded fuzz/mutation harness (`tests/tests/fuzz_stress_gate.rs`, `4` suites) and 3-way `-O0` vs `-O2` vs `-O3` exact-output differential suite (`crates/izel_driver/tests/test_differential_opt.rs`, `14/14` tests).
 - [x] **Cross-Platform Release Matrix**: Added `linux-aarch64` (`ubuntu-24.04-arm`) alongside `linux-x86_64`, `macos-aarch64`, and `windows-x86_64` in `.github/workflows/release.yml` with `--version` / `--abi-version` smoke tests and `29`-preset WASM playground parity.
-- [x] **Stability Guarantee & `v1.0.0-rc1` Cut**: Initial `v0.28.0` freeze baseline (`izel-2026-v1.0-freeze`), C-ABI runtime version (`1.0.0-rc1`), `izelc --abi-version` CLI contract (`test_abi_version.rs`), and `docs/STABILITY_AND_FREEZE.md` (supervening `v0.30.0–v0.119.0` audit fixes remain pre-1.0 pending final post-audit re-freeze).
+- [x] **Stability Guarantee & `v1.0.0` Cut**: Initial `v0.28.0` freeze baseline (`izel-2026-v1.0-freeze`), C-ABI runtime version (`1.0.0`), `izelc --abi-version` CLI contract (`test_abi_version.rs`), and `docs/STABILITY_AND_FREEZE.md` (supervening `v0.30.0–v0.119.0` audit fixes remain pre-1.0 pending final post-audit re-freeze).
 - [x] **10-Agent Deep Adversarial Audit (`10/10 PASS`)** — merged in PR #101, GPG-tagged `v0.28.0`, synced to `gh-pages` (PR #103), and backed up to Google Drive.
 
 ---

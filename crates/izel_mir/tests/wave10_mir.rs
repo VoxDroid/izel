@@ -783,3 +783,726 @@ fn test_v100_rlib_raii_final_four_branches() {
     };
     let _ = lowerer.lower_forge(&rec_with_drop);
 }
+
+#[test]
+fn test_v100_track_a_raii_soundness_and_coverage() {
+    use izel_hir::{HirArm, HirBlock, HirExpr, HirForge, HirStmt};
+    use izel_mir::lower::MirLowerer;
+    use izel_mir::Instruction;
+    use izel_parser::ast::{Literal, Pattern};
+    use izel_resolve::DefId;
+    use izel_span::{BytePos, SourceId, Span};
+    use izel_typeck::type_system::{PrimType, Type};
+
+    let sp = Span::new(BytePos(0), BytePos(0), SourceId(0));
+    let str_ty = Type::Prim(PrimType::Str);
+    let i32_ty = Type::Prim(PrimType::I32);
+    let void_ty = Type::Prim(PrimType::Void);
+    let ptr_ty = Type::Pointer(
+        Box::new(Type::Prim(PrimType::U8)),
+        false,
+        izel_typeck::type_system::Lifetime::Static,
+    );
+
+    let count_calls = |body: &izel_mir::MirBody, name: &str| -> usize {
+        body.blocks
+            .node_weights()
+            .flat_map(|bb| bb.instructions.iter())
+            .filter(|i| matches!(i, Instruction::Call(_, n, _) if n == name))
+            .count()
+    };
+
+    // 1. Self-assignment (s = s) must not emit old_df(s), and s is still dropped once at scope exit.
+    {
+        let mut lowerer = MirLowerer::new();
+        let s_def = DefId(91001);
+        let forge = HirForge {
+            name: "self_assign".to_string(),
+            name_span: sp,
+            def_id: DefId(91010),
+            attributes: vec![],
+            params: vec![],
+            ret_type: void_ty.clone(),
+            body: Some(HirBlock {
+                stmts: vec![
+                    HirStmt::Let {
+                        name: "s".to_string(),
+                        def_id: s_def,
+                        ty: str_ty.clone(),
+                        init: Some(HirExpr::Call(
+                            Box::new(HirExpr::Ident(
+                                "concat".to_string(),
+                                DefId(1),
+                                Type::Error,
+                                sp,
+                            )),
+                            vec![
+                                HirExpr::Literal(Literal::Str("a".to_string())),
+                                HirExpr::Literal(Literal::Str("b".to_string())),
+                            ],
+                            vec![],
+                            str_ty.clone(),
+                        )),
+                        span: sp,
+                    },
+                    HirStmt::Assign {
+                        def_id: s_def,
+                        expr: HirExpr::Ident("s".to_string(), s_def, str_ty.clone(), sp),
+                        span: sp,
+                    },
+                ],
+                expr: None,
+                span: sp,
+            }),
+            requires: vec![],
+            ensures: vec![],
+            span: sp,
+        };
+        let body = lowerer.lower_forge(&forge);
+        assert_eq!(count_calls(&body, "__izel_auto_free"), 1);
+    }
+
+    // 2. Per-parameter consuming calls: strmap_set / write_ptr do NOT untrack arg 0;
+    //    json_free_str DOES untrack arg 0; vec_push_grow(v, 10) avoids old_df(v).
+    {
+        let mut lowerer = MirLowerer::new();
+        let m_def = DefId(91101);
+        let p_def = DefId(91102);
+        let j_def = DefId(91103);
+        let v_def = DefId(91104);
+        let forge = HirForge {
+            name: "per_param_consume".to_string(),
+            name_span: sp,
+            def_id: DefId(91110),
+            attributes: vec![],
+            params: vec![],
+            ret_type: void_ty.clone(),
+            body: Some(HirBlock {
+                stmts: vec![
+                    HirStmt::Let {
+                        name: "m".to_string(),
+                        def_id: m_def,
+                        ty: ptr_ty.clone(),
+                        init: Some(HirExpr::Call(
+                            Box::new(HirExpr::Ident(
+                                "strmap_new".to_string(),
+                                DefId(2),
+                                Type::Error,
+                                sp,
+                            )),
+                            vec![HirExpr::Literal(Literal::Int(4))],
+                            vec![],
+                            ptr_ty.clone(),
+                        )),
+                        span: sp,
+                    },
+                    HirStmt::Expr(HirExpr::Call(
+                        Box::new(HirExpr::Ident(
+                            "strmap_set".to_string(),
+                            DefId(3),
+                            Type::Error,
+                            sp,
+                        )),
+                        vec![
+                            HirExpr::Ident("m".to_string(), m_def, ptr_ty.clone(), sp),
+                            HirExpr::Literal(Literal::Str("k".to_string())),
+                            HirExpr::Literal(Literal::Int(1)),
+                        ],
+                        vec![],
+                        void_ty.clone(),
+                    )),
+                    HirStmt::Let {
+                        name: "p".to_string(),
+                        def_id: p_def,
+                        ty: ptr_ty.clone(),
+                        init: Some(HirExpr::Call(
+                            Box::new(HirExpr::Ident(
+                                "map_new".to_string(),
+                                DefId(4),
+                                Type::Error,
+                                sp,
+                            )),
+                            vec![HirExpr::Literal(Literal::Int(4))],
+                            vec![],
+                            ptr_ty.clone(),
+                        )),
+                        span: sp,
+                    },
+                    HirStmt::Expr(HirExpr::Call(
+                        Box::new(HirExpr::Ident(
+                            "write_ptr".to_string(),
+                            DefId(5),
+                            Type::Error,
+                            sp,
+                        )),
+                        vec![
+                            HirExpr::Ident("p".to_string(), p_def, ptr_ty.clone(), sp),
+                            HirExpr::Literal(Literal::Int(0)),
+                            HirExpr::Literal(Literal::Int(0)),
+                        ],
+                        vec![],
+                        void_ty.clone(),
+                    )),
+                    HirStmt::Let {
+                        name: "j".to_string(),
+                        def_id: j_def,
+                        ty: str_ty.clone(),
+                        init: Some(HirExpr::Call(
+                            Box::new(HirExpr::Ident(
+                                "env_get_or".to_string(),
+                                DefId(6),
+                                Type::Error,
+                                sp,
+                            )),
+                            vec![
+                                HirExpr::Literal(Literal::Str("FOO".to_string())),
+                                HirExpr::Literal(Literal::Str("bar".to_string())),
+                            ],
+                            vec![],
+                            str_ty.clone(),
+                        )),
+                        span: sp,
+                    },
+                    HirStmt::Expr(HirExpr::Call(
+                        Box::new(HirExpr::Ident(
+                            "json_free_str".to_string(),
+                            DefId(7),
+                            Type::Error,
+                            sp,
+                        )),
+                        vec![HirExpr::Ident("j".to_string(), j_def, str_ty.clone(), sp)],
+                        vec![],
+                        void_ty.clone(),
+                    )),
+                    HirStmt::Let {
+                        name: "v".to_string(),
+                        def_id: v_def,
+                        ty: ptr_ty.clone(),
+                        init: Some(HirExpr::Call(
+                            Box::new(HirExpr::Ident(
+                                "vec_new".to_string(),
+                                DefId(8),
+                                Type::Error,
+                                sp,
+                            )),
+                            vec![HirExpr::Literal(Literal::Int(2))],
+                            vec![],
+                            ptr_ty.clone(),
+                        )),
+                        span: sp,
+                    },
+                    HirStmt::Assign {
+                        def_id: v_def,
+                        expr: HirExpr::Call(
+                            Box::new(HirExpr::Ident(
+                                "vec_push_grow".to_string(),
+                                DefId(9),
+                                Type::Error,
+                                sp,
+                            )),
+                            vec![
+                                HirExpr::Ident("v".to_string(), v_def, ptr_ty.clone(), sp),
+                                HirExpr::Literal(Literal::Int(10)),
+                            ],
+                            vec![],
+                            ptr_ty.clone(),
+                        ),
+                        span: sp,
+                    },
+                ],
+                expr: None,
+                span: sp,
+            }),
+            requires: vec![],
+            ensures: vec![],
+            span: sp,
+        };
+        let body = lowerer.lower_forge(&forge);
+        // m still dropped via strmap_free
+        assert_eq!(count_calls(&body, "strmap_free"), 1);
+        // p and v each dropped once via __izel_auto_free; j was untracked by json_free_str
+        assert_eq!(count_calls(&body, "__izel_auto_free"), 2);
+    }
+
+    // 3. Nominal <Shape>_drop passed to non-drop observer is still dropped at scope exit;
+    //    passed to its own drop hook is untracked and not double-dropped.
+    {
+        let mut lowerer = MirLowerer::new();
+        let guard_def = DefId(91200);
+        lowerer.register_drop_hook(guard_def, "Guard_drop".to_string());
+        let g1 = DefId(91201);
+        let g2 = DefId(91202);
+        let forge = HirForge {
+            name: "nominal_drop_observer".to_string(),
+            name_span: sp,
+            def_id: DefId(91210),
+            attributes: vec![],
+            params: vec![],
+            ret_type: void_ty.clone(),
+            body: Some(HirBlock {
+                stmts: vec![
+                    HirStmt::Let {
+                        name: "g1".to_string(),
+                        def_id: g1,
+                        ty: Type::Adt(guard_def),
+                        init: Some(HirExpr::Literal(Literal::Int(1))),
+                        span: sp,
+                    },
+                    HirStmt::Expr(HirExpr::Call(
+                        Box::new(HirExpr::Ident(
+                            "observe_guard".to_string(),
+                            DefId(10),
+                            Type::Error,
+                            sp,
+                        )),
+                        vec![HirExpr::Ident(
+                            "g1".to_string(),
+                            g1,
+                            Type::Adt(guard_def),
+                            sp,
+                        )],
+                        vec![],
+                        void_ty.clone(),
+                    )),
+                    HirStmt::Let {
+                        name: "g2".to_string(),
+                        def_id: g2,
+                        ty: Type::Adt(guard_def),
+                        init: Some(HirExpr::Literal(Literal::Int(2))),
+                        span: sp,
+                    },
+                    HirStmt::Expr(HirExpr::Call(
+                        Box::new(HirExpr::Ident(
+                            "Guard_drop".to_string(),
+                            DefId(11),
+                            Type::Error,
+                            sp,
+                        )),
+                        vec![HirExpr::Ident(
+                            "g2".to_string(),
+                            g2,
+                            Type::Adt(guard_def),
+                            sp,
+                        )],
+                        vec![],
+                        void_ty.clone(),
+                    )),
+                ],
+                expr: None,
+                span: sp,
+            }),
+            requires: vec![],
+            ensures: vec![],
+            span: sp,
+        };
+        let body = lowerer.lower_forge(&forge);
+        // 1 explicit call for g2 + 1 automatic drop at scope exit for g1 = 2 total
+        assert_eq!(count_calls(&body, "Guard_drop"), 2);
+    }
+
+    // 4. Branch-isolated drop tracking: given cond { free(s) } must not untrack s in outer scope.
+    {
+        let mut lowerer = MirLowerer::new();
+        let s_def = DefId(91301);
+        let forge = HirForge {
+            name: "branch_isolated_drop".to_string(),
+            name_span: sp,
+            def_id: DefId(91310),
+            attributes: vec![],
+            params: vec![],
+            ret_type: void_ty.clone(),
+            body: Some(HirBlock {
+                stmts: vec![
+                    HirStmt::Let {
+                        name: "s".to_string(),
+                        def_id: s_def,
+                        ty: str_ty.clone(),
+                        init: Some(HirExpr::Call(
+                            Box::new(HirExpr::Ident(
+                                "net_tcp_read".to_string(),
+                                DefId(12),
+                                Type::Error,
+                                sp,
+                            )),
+                            vec![
+                                HirExpr::Literal(Literal::Int(1)),
+                                HirExpr::Literal(Literal::Int(64)),
+                                HirExpr::Literal(Literal::Int(100)),
+                            ],
+                            vec![],
+                            str_ty.clone(),
+                        )),
+                        span: sp,
+                    },
+                    HirStmt::Expr(HirExpr::Given {
+                        cond: Box::new(HirExpr::Literal(Literal::Bool(true))),
+                        then_block: HirBlock {
+                            stmts: vec![HirStmt::Expr(HirExpr::Call(
+                                Box::new(HirExpr::Ident(
+                                    "free".to_string(),
+                                    DefId(13),
+                                    Type::Error,
+                                    sp,
+                                )),
+                                vec![HirExpr::Ident("s".to_string(), s_def, str_ty.clone(), sp)],
+                                vec![],
+                                void_ty.clone(),
+                            ))],
+                            expr: None,
+                            span: sp,
+                        },
+                        else_expr: None,
+                        ty: void_ty.clone(),
+                    }),
+                ],
+                expr: None,
+                span: sp,
+            }),
+            requires: vec![],
+            ensures: vec![],
+            span: sp,
+        };
+        let body = lowerer.lower_forge(&forge);
+        assert_eq!(count_calls(&body, "free"), 1);
+        assert_eq!(count_calls(&body, "__izel_auto_free"), 1);
+    }
+
+    // 5. Nested temporary call drops + compound expressions in resolve_drop_fn_for_binding.
+    {
+        let mut lowerer = MirLowerer::new();
+        let make_concat = |a: &str, b: &str| {
+            HirExpr::Call(
+                Box::new(HirExpr::Ident(
+                    "concat".to_string(),
+                    DefId(1),
+                    Type::Error,
+                    sp,
+                )),
+                vec![
+                    HirExpr::Literal(Literal::Str(a.to_string())),
+                    HirExpr::Literal(Literal::Str(b.to_string())),
+                ],
+                vec![],
+                str_ty.clone(),
+            )
+        };
+        let forge = HirForge {
+            name: "nested_temp_and_compounds".to_string(),
+            name_span: sp,
+            def_id: DefId(91410),
+            attributes: vec![],
+            params: vec![],
+            ret_type: void_ty.clone(),
+            body: Some(HirBlock {
+                stmts: vec![
+                    // json_obj_wrap(json_kv_str("a", "b")) -> drops temp json_kv_str and outer wrapped
+                    HirStmt::Let {
+                        name: "wrapped".to_string(),
+                        def_id: DefId(91401),
+                        ty: str_ty.clone(),
+                        init: Some(HirExpr::Call(
+                            Box::new(HirExpr::Ident(
+                                "json_obj_wrap".to_string(),
+                                DefId(20),
+                                Type::Error,
+                                sp,
+                            )),
+                            vec![HirExpr::Call(
+                                Box::new(HirExpr::Ident(
+                                    "json_kv_str".to_string(),
+                                    DefId(21),
+                                    Type::Error,
+                                    sp,
+                                )),
+                                vec![
+                                    HirExpr::Literal(Literal::Str("a".to_string())),
+                                    HirExpr::Literal(Literal::Str("b".to_string())),
+                                ],
+                                vec![],
+                                str_ty.clone(),
+                            )],
+                            vec![],
+                            str_ty.clone(),
+                        )),
+                        span: sp,
+                    },
+                    // vec_push_grow(vec_new(2), 10) -> preserves arg 0 (no premature free)
+                    HirStmt::Let {
+                        name: "v".to_string(),
+                        def_id: DefId(91402),
+                        ty: ptr_ty.clone(),
+                        init: Some(HirExpr::Call(
+                            Box::new(HirExpr::Ident(
+                                "vec_push_grow".to_string(),
+                                DefId(22),
+                                Type::Error,
+                                sp,
+                            )),
+                            vec![
+                                HirExpr::Call(
+                                    Box::new(HirExpr::Ident(
+                                        "vec_new".to_string(),
+                                        DefId(23),
+                                        Type::Error,
+                                        sp,
+                                    )),
+                                    vec![HirExpr::Literal(Literal::Int(2))],
+                                    vec![],
+                                    ptr_ty.clone(),
+                                ),
+                                HirExpr::Literal(Literal::Int(10)),
+                            ],
+                            vec![],
+                            ptr_ty.clone(),
+                        )),
+                        span: sp,
+                    },
+                    // Block
+                    HirStmt::Let {
+                        name: "b".to_string(),
+                        def_id: DefId(91403),
+                        ty: str_ty.clone(),
+                        init: Some(HirExpr::Block {
+                            block: HirBlock {
+                                stmts: vec![],
+                                expr: Some(Box::new(make_concat("b1", "b2"))),
+                                span: sp,
+                            },
+                            ty: str_ty.clone(),
+                        }),
+                        span: sp,
+                    },
+                    // Zone
+                    HirStmt::Let {
+                        name: "z".to_string(),
+                        def_id: DefId(91404),
+                        ty: str_ty.clone(),
+                        init: Some(HirExpr::Zone {
+                            name: "z".to_string(),
+                            body: HirBlock {
+                                stmts: vec![],
+                                expr: Some(Box::new(make_concat("z1", "z2"))),
+                                span: sp,
+                            },
+                            ty: str_ty.clone(),
+                        }),
+                        span: sp,
+                    },
+                    // Given (then + else)
+                    HirStmt::Let {
+                        name: "g".to_string(),
+                        def_id: DefId(91405),
+                        ty: str_ty.clone(),
+                        init: Some(HirExpr::Given {
+                            cond: Box::new(HirExpr::Literal(Literal::Bool(true))),
+                            then_block: HirBlock {
+                                stmts: vec![],
+                                expr: Some(Box::new(make_concat("t1", "t2"))),
+                                span: sp,
+                            },
+                            else_expr: Some(Box::new(make_concat("e1", "e2"))),
+                            ty: str_ty.clone(),
+                        }),
+                        span: sp,
+                    },
+                    // Branch
+                    HirStmt::Let {
+                        name: "br".to_string(),
+                        def_id: DefId(91406),
+                        ty: str_ty.clone(),
+                        init: Some(HirExpr::Branch {
+                            target: Box::new(HirExpr::Literal(Literal::Int(0))),
+                            arms: vec![HirArm {
+                                pattern: Pattern::Wildcard,
+                                bindings: vec![],
+                                guard: None,
+                                body: make_concat("r1", "r2"),
+                            }],
+                            ty: str_ty.clone(),
+                        }),
+                        span: sp,
+                    },
+                    // free(vec_new(2)) -> consumed arg 0 temp is NOT double-dropped
+                    HirStmt::Expr(HirExpr::Call(
+                        Box::new(HirExpr::Ident(
+                            "free".to_string(),
+                            DefId(24),
+                            Type::Error,
+                            sp,
+                        )),
+                        vec![HirExpr::Call(
+                            Box::new(HirExpr::Ident(
+                                "vec_new".to_string(),
+                                DefId(25),
+                                Type::Error,
+                                sp,
+                            )),
+                            vec![HirExpr::Literal(Literal::Int(2))],
+                            vec![],
+                            ptr_ty.clone(),
+                        )],
+                        vec![],
+                        void_ty.clone(),
+                    )),
+                    // unused i32 ensures no panic on non-allocating expr
+                    HirStmt::Let {
+                        name: "n".to_string(),
+                        def_id: DefId(91407),
+                        ty: i32_ty.clone(),
+                        init: Some(HirExpr::Literal(Literal::Int(0))),
+                        span: sp,
+                    },
+                ],
+                expr: None,
+                span: sp,
+            }),
+            requires: vec![],
+            ensures: vec![],
+            span: sp,
+        };
+        let body = lowerer.lower_forge(&forge);
+        // wrapped temp + wrapped + v + b + z + g + br = 7 auto-frees
+        assert_eq!(count_calls(&body, "__izel_auto_free"), 7);
+    }
+
+    // 7. Compound binding fallthrough branches + nested Call arg returning Void / non-Ident callee.
+    {
+        let mut lowerer = MirLowerer::new();
+        let make_c = || {
+            HirExpr::Call(
+                Box::new(HirExpr::Ident(
+                    "concat".to_string(),
+                    DefId(20),
+                    Type::Error,
+                    sp,
+                )),
+                vec![
+                    HirExpr::Literal(Literal::Str("a".to_string())),
+                    HirExpr::Literal(Literal::Str("b".to_string())),
+                ],
+                vec![],
+                str_ty.clone(),
+            )
+        };
+        let f_cov = HirForge {
+            name: "track_a_cov_fallthrough".to_string(),
+            def_id: DefId(91500),
+            params: vec![],
+            ret_type: i32_ty.clone(),
+            body: Some(HirBlock {
+                stmts: vec![
+                    HirStmt::Let {
+                        name: "blk_none".to_string(),
+                        def_id: DefId(91501),
+                        ty: i32_ty.clone(),
+                        init: Some(HirExpr::Block {
+                            block: HirBlock {
+                                stmts: vec![],
+                                expr: Some(Box::new(HirExpr::Literal(Literal::Int(1)))),
+                                span: sp,
+                            },
+                            ty: i32_ty.clone(),
+                        }),
+                        span: sp,
+                    },
+                    HirStmt::Let {
+                        name: "given_else_alloc".to_string(),
+                        def_id: DefId(91502),
+                        ty: str_ty.clone(),
+                        init: Some(HirExpr::Given {
+                            cond: Box::new(HirExpr::Literal(Literal::Bool(false))),
+                            then_block: HirBlock {
+                                stmts: vec![],
+                                expr: Some(Box::new(HirExpr::Literal(Literal::Str(
+                                    "a".to_string(),
+                                )))),
+                                span: sp,
+                            },
+                            else_expr: Some(Box::new(make_c())),
+                            ty: str_ty.clone(),
+                        }),
+                        span: sp,
+                    },
+                    HirStmt::Let {
+                        name: "given_none".to_string(),
+                        def_id: DefId(91504),
+                        ty: i32_ty.clone(),
+                        init: Some(HirExpr::Given {
+                            cond: Box::new(HirExpr::Literal(Literal::Bool(true))),
+                            then_block: HirBlock {
+                                stmts: vec![],
+                                expr: Some(Box::new(HirExpr::Literal(Literal::Int(1)))),
+                                span: sp,
+                            },
+                            else_expr: Some(Box::new(HirExpr::Literal(Literal::Int(2)))),
+                            ty: i32_ty.clone(),
+                        }),
+                        span: sp,
+                    },
+                    HirStmt::Let {
+                        name: "branch_second".to_string(),
+                        def_id: DefId(91505),
+                        ty: str_ty.clone(),
+                        init: Some(HirExpr::Branch {
+                            target: Box::new(HirExpr::Literal(Literal::Int(1))),
+                            arms: vec![
+                                HirArm {
+                                    pattern: Pattern::Literal(Literal::Int(0)),
+                                    bindings: vec![],
+                                    guard: None,
+                                    body: HirExpr::Literal(Literal::Str("x".to_string())),
+                                },
+                                HirArm {
+                                    pattern: Pattern::Wildcard,
+                                    bindings: vec![],
+                                    guard: None,
+                                    body: make_c(),
+                                },
+                            ],
+                            ty: str_ty.clone(),
+                        }),
+                        span: sp,
+                    },
+                    HirStmt::Expr(HirExpr::Call(
+                        Box::new(HirExpr::Ident(
+                            "sink".to_string(),
+                            DefId(91507),
+                            void_ty.clone(),
+                            sp,
+                        )),
+                        vec![
+                            HirExpr::Call(
+                                Box::new(HirExpr::Ident(
+                                    "json_kv_str".to_string(),
+                                    DefId(91508),
+                                    void_ty.clone(),
+                                    sp,
+                                )),
+                                vec![],
+                                vec![],
+                                void_ty.clone(),
+                            ),
+                            HirExpr::Call(
+                                Box::new(HirExpr::Literal(Literal::Int(0))),
+                                vec![],
+                                vec![],
+                                i32_ty.clone(),
+                            ),
+                        ],
+                        vec![],
+                        void_ty.clone(),
+                    )),
+                ],
+                expr: Some(Box::new(HirExpr::Literal(Literal::Int(0)))),
+                span: sp,
+            }),
+            requires: vec![],
+            ensures: vec![],
+            attributes: vec![],
+            name_span: sp,
+            span: sp,
+        };
+        let b_cov = lowerer.lower_forge(&f_cov);
+        assert_eq!(count_calls(&b_cov, "__izel_auto_free"), 2);
+    }
+}

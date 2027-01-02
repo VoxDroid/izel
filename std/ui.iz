@@ -288,7 +288,7 @@ forge ui_x11_button_press() -> int { give 4 }
 forge ui_x11_expose() -> int { give 12 }
 forge ui_x11_configure_notify() -> int { give 22 }
 
-// --- Native Win32 & X11 Windowing, DPI Scaling, Canvas & Button-Grid Helpers (v0.119.0) ---
+// --- Native Win32 & X11 Windowing, DPI Scaling, Canvas & Button-Grid Helpers ---
 
 forge ui_dpi_scale(px: int, dpi: int) -> int {
     given dpi <= 0 { give px }
@@ -342,7 +342,8 @@ forge ui_x11_default_event_mask() -> int {
 }
 
 // =============================================================================
-// v1.0.0 Native Cross-Platform 2D Window, Pixel Canvas & Event Loop API
+// v1.0.0 Cross-Platform Headless Software Framebuffer & Event Canvas API
+// (alongside the native Win32/X11 FFI bridge helpers above).
 // =============================================================================
 
 @intrinsic("ui_window_open")
@@ -377,9 +378,13 @@ forge ui_win_event_kind(ev: i64) -> int {
 }
 
 forge ui_win_event_x(ev: i64) -> int {
-    give ((ev >> 24) & 16777215) as int
+    let v = ((ev >> 24) & 16777215) as int
+    given v >= 8388608 { give v - 16777216 }
+    give v
 }
 
 forge ui_win_event_y(ev: i64) -> int {
-    give (ev & 16777215) as int
+    let v = (ev & 16777215) as int
+    given v >= 8388608 { give v - 16777216 }
+    give v
 }

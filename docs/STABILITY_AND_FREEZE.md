@@ -26,7 +26,7 @@ Compiled Izel binaries and JIT modules interact with the Izel C-ABI runtime (`iz
   ```
 - Output fields:
   - `izelc <version>` — Compiler release version
-  - `runtime_abi: 1.0.0-rc1` — Runtime C-ABI contract version
+  - `runtime_abi: 1.0.0` — Runtime C-ABI contract version
   - `language_freeze: izel-2026-v1.0-freeze` — Frozen language specification identifier
   - `target_arch` / `target_os` — Host target platform
 - **Compatibility Guarantee**: Minor releases within a major C-ABI version (`1.x`) are strictly additive; existing exported runtime symbol signatures, calling conventions, and error status codes remain backward-compatible.

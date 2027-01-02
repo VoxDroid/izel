@@ -11226,11 +11226,19 @@ impl<'ctx, 'a> Codegen<'ctx, 'a> {
         file.eq_ignore_ascii_case("lld-link") || file.eq_ignore_ascii_case("lld-link.exe")
     }
 
+    fn is_ld_lld_linker(linker: &str) -> bool {
+        let file = std::path::Path::new(linker)
+            .file_name()
+            .and_then(|s| s.to_str())
+            .unwrap_or(linker);
+        file.eq_ignore_ascii_case("ld.lld")
+    }
+
     fn discover_bundled_linker(exe_dir: &std::path::Path) -> Option<String> {
         #[cfg(windows)]
-        let candidates: &[&str] = &["izel-cc.exe", "clang.exe", "lld-link.exe", "lld.exe"];
+        let candidates: &[&str] = &["izel-cc.exe", "clang.exe", "lld-link.exe"];
         #[cfg(not(windows))]
-        let candidates: &[&str] = &["izel-cc", "lld-link"];
+        let candidates: &[&str] = &["izel-cc", "ld.lld"];
         for name in candidates {
             let p = exe_dir.join(name);
             if p.is_file() {
@@ -11246,20 +11254,33 @@ impl<'ctx, 'a> Codegen<'ctx, 'a> {
                 return cc;
             }
         }
-        if let Some(dir) = exe_dir {
-            if let Some(bundled) = Self::discover_bundled_linker(dir) {
-                return bundled;
-            }
-        }
         #[cfg(windows)]
         {
+            if let Some(dir) = exe_dir {
+                for name in ["izel-cc.exe", "clang.exe"] {
+                    let p = dir.join(name);
+                    if p.is_file() {
+                        return p.to_string_lossy().into_owned();
+                    }
+                }
+            }
             if let Some(found) = Self::discover_windows_linker() {
                 return found;
+            }
+            if let Some(dir) = exe_dir {
+                if let Some(bundled) = Self::discover_bundled_linker(dir) {
+                    return bundled;
+                }
             }
             "clang".to_string()
         }
         #[cfg(not(windows))]
         {
+            if let Some(dir) = exe_dir {
+                if let Some(bundled) = Self::discover_bundled_linker(dir) {
+                    return bundled;
+                }
+            }
             "cc".to_string()
         }
     }
@@ -11277,16 +11298,25 @@ impl<'ctx, 'a> Codegen<'ctx, 'a> {
         strip: bool,
     ) -> Result<()> {
         let linker = Self::resolve_linker_program();
-        let mut cmd = std::process::Command::new(&linker);
-        if Self::is_msvc_cl_linker(&linker) {
+        let (program, fuse_ld) = if !cfg!(windows) && Self::is_ld_lld_linker(&linker) {
+            ("cc".to_string(), Some(linker.clone()))
+        } else {
+            (linker.clone(), None)
+        };
+        let mut cmd = std::process::Command::new(&program);
+        if Self::is_msvc_cl_linker(&program) {
             cmd.arg("/nologo")
                 .arg(obj_path)
                 .arg(format!("/Fe:{}", out_path.display()));
-        } else if Self::is_lld_link_linker(&linker) {
+        } else if Self::is_lld_link_linker(&program) {
             cmd.arg("/NOLOGO")
+                .arg("/SUBSYSTEM:CONSOLE")
                 .arg(obj_path)
                 .arg(format!("/OUT:{}", out_path.display()));
         } else {
+            if let Some(ref lld_path) = fuse_ld {
+                cmd.arg(format!("-fuse-ld={lld_path}"));
+            }
             cmd.arg(obj_path).arg("-o").arg(out_path);
             #[cfg(target_os = "linux")]
             cmd.arg("-Wl,--gc-sections").arg("-Wl,--as-needed");
@@ -11309,14 +11339,18 @@ impl<'ctx, 'a> Codegen<'ctx, 'a> {
             if err.kind() == std::io::ErrorKind::NotFound {
                 anyhow!(
                     "Linker `{}` not found on PATH. Install Clang/LLVM, GCC/MinGW-w64, or Visual Studio Build Tools, or set IZEL_CC=/path/to/linker.",
-                    linker
+                    program
                 )
             } else {
-                anyhow!("Failed to launch linker `{}`: {}", linker, err)
+                anyhow!("Failed to launch linker `{}`: {}", program, err)
             }
         })?;
         if !status.success() {
-            return Err(anyhow!("Linker `{}` failed with status {}", linker, status));
+            return Err(anyhow!(
+                "Linker `{}` failed with status {}",
+                program,
+                status
+            ));
         }
         Ok(())
     }
@@ -21237,6 +21271,9 @@ mod tests {
         assert!(Codegen::is_lld_link_linker("lld-link"));
         assert!(Codegen::is_lld_link_linker("/opt/llvm/bin/lld-link.exe"));
         assert!(!Codegen::is_lld_link_linker("cc"));
+        assert!(Codegen::is_ld_lld_linker("ld.lld"));
+        assert!(Codegen::is_ld_lld_linker("/opt/llvm/bin/ld.lld"));
+        assert!(!Codegen::is_ld_lld_linker("lld-link"));
 
         let prev = std::env::var("IZEL_CC").ok();
         std::env::remove_var("IZEL_CC");
@@ -21256,21 +21293,53 @@ mod tests {
         assert!(!Codegen::resolve_linker_in_dir(None).is_empty());
 
         // Bundled linker present next to izelc -> discovered automatically
-        let bundled_name = if cfg!(windows) {
-            "lld-link.exe"
-        } else {
-            "lld-link"
-        };
-        let fake_linker = tmp.join(bundled_name);
-        std::fs::write(
-            &fake_linker,
-            "#!/bin/sh
-exit 0
-",
-        )
-        .unwrap();
-        let found = Codegen::resolve_linker_in_dir(Some(&tmp));
-        assert_eq!(found, fake_linker.to_string_lossy());
+        #[cfg(not(windows))]
+        {
+            // Non-Windows must NOT pick bare lld-link
+            let wrong_linker = tmp.join("lld-link");
+            std::fs::write(&wrong_linker, "#!/bin/sh\nexit 0\n").unwrap();
+            assert_eq!(Codegen::discover_bundled_linker(&tmp), None);
+
+            // ld.lld is discovered when present
+            let ld_lld = tmp.join("ld.lld");
+            std::fs::write(&ld_lld, "#!/bin/sh\nexit 0\n").unwrap();
+            assert_eq!(
+                Codegen::discover_bundled_linker(&tmp),
+                Some(ld_lld.to_string_lossy().into_owned())
+            );
+            assert_eq!(
+                Codegen::resolve_linker_in_dir(Some(&tmp)),
+                ld_lld.to_string_lossy()
+            );
+
+            // izel-cc takes priority over ld.lld
+            let izel_cc = tmp.join("izel-cc");
+            std::fs::write(&izel_cc, "#!/bin/sh\nexit 0\n").unwrap();
+            assert_eq!(
+                Codegen::discover_bundled_linker(&tmp),
+                Some(izel_cc.to_string_lossy().into_owned())
+            );
+        }
+        #[cfg(windows)]
+        {
+            // izel-cc.exe takes priority over clang.exe and lld-link.exe
+            let lld_link = tmp.join("lld-link.exe");
+            std::fs::write(&lld_link, "").unwrap();
+            assert_eq!(
+                Codegen::discover_bundled_linker(&tmp),
+                Some(lld_link.to_string_lossy().into_owned())
+            );
+            let izel_cc = tmp.join("izel-cc.exe");
+            std::fs::write(&izel_cc, "").unwrap();
+            assert_eq!(
+                Codegen::discover_bundled_linker(&tmp),
+                Some(izel_cc.to_string_lossy().into_owned())
+            );
+            assert_eq!(
+                Codegen::resolve_linker_in_dir(Some(&tmp)),
+                izel_cc.to_string_lossy()
+            );
+        }
 
         // Exercise lld-link command construction branch via IZEL_CC pointing at nonexistent lld-link
         let missing_lld = tmp.join("missing_dir").join("lld-link");

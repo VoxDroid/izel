@@ -692,11 +692,79 @@ forge json_get_str_or(s: str, key: str, default_val: str) -> str {
     give json_str_slice(s, off, off + slen)
 }
 
+forge json_hex_digit(d: int) -> str {
+    let hex = "0123456789abcdef"
+    give json_str_slice(hex, d, d + 1)
+}
+
+forge json_ctrl_escape(b: int) -> str {
+    given b == 92 {
+        give json_str_concat("\\", "\\")
+    }
+    given b == 34 {
+        give json_str_concat("\\", "\"")
+    }
+    given b == 8 {
+        give json_str_concat("\\", "b")
+    }
+    given b == 9 {
+        give json_str_concat("\\", "t")
+    }
+    given b == 10 {
+        give json_str_concat("\\", "n")
+    }
+    given b == 12 {
+        give json_str_concat("\\", "f")
+    }
+    given b == 13 {
+        give json_str_concat("\\", "r")
+    }
+    let hi = json_hex_digit(b / 16)
+    let lo = json_hex_digit(b % 16)
+    let pre = json_str_concat("\\u00", hi)
+    json_free_str(hi)
+    let out = json_str_concat(pre, lo)
+    json_free_str(pre)
+    json_free_str(lo)
+    give out
+}
+
 forge json_escape(s: str) -> str {
-    let step1 = json_str_replace(s, "\\", "\\\\")
-    let step2 = json_str_replace(step1, "\"", "\\\"")
-    json_free_str(step1)
-    give step2
+    let n = json_str_len(s)
+    let ~acc = json_str_concat("", "")
+    let ~seg_start = 0
+    let ~i = 0
+    while i < n {
+        let b = json_byte_at(s, i)
+        given b == 92 || b == 34 || b < 32 {
+            given i > seg_start {
+                let chunk = json_str_slice(s, seg_start, i)
+                let joined = json_str_concat(acc, chunk)
+                json_free_str(acc)
+                json_free_str(chunk)
+                acc = joined
+            }
+            let esc = json_ctrl_escape(b)
+            let next2 = json_str_concat(acc, esc)
+            json_free_str(acc)
+            json_free_str(esc)
+            acc = next2
+            seg_start = i + 1
+        }
+        i += 1
+    }
+    given seg_start == 0 {
+        json_free_str(acc)
+        give json_str_concat(s, "")
+    }
+    given seg_start < n {
+        let tail = json_str_slice(s, seg_start, n)
+        let out = json_str_concat(acc, tail)
+        json_free_str(acc)
+        json_free_str(tail)
+        give out
+    }
+    give acc
 }
 
 forge json_quote(s: str) -> str {

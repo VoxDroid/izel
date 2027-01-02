@@ -74,38 +74,27 @@ impl MirLowerer {
             | "str_slice" | "str_replace" | "str_to_upper" | "str_to_lower" | "str_trim"
             | "str_repeat" | "path_str_slice" | "path_str_concat" | "to_str" | "read_file"
             | "read_stdin" | "native_read_file" | "vec_new" | "vec_reserve" | "vec_push_grow"
-            | "intmap_new" | "https_request" | "https_get" | "https_post_json" | "http_get_url"
-            | "str_join2" | "fs_read_text" | "json_get_str" | "json_obj_join" | "json_kv_str"
-            | "json_kv_int" | "json_kv_bool" | "json_obj_wrap" | "json_arr_wrap" => {
-                Some("__izel_auto_free")
-            }
+            | "intmap_new" | "map_new" | "env_get_or" | "net_tcp_read" | "https_request"
+            | "https_get" | "https_post_json" | "http_get_url" | "str_join2" | "fs_read_text"
+            | "json_get_str" | "json_obj_join" | "json_kv_str" | "json_kv_int" | "json_kv_bool"
+            | "json_obj_wrap" | "json_arr_wrap" => Some("__izel_auto_free"),
             "zone_new" => Some("zone_free"),
             "strmap_new" | "strmap_put_grow" => Some("strmap_free"),
             _ => None,
         }
     }
 
-    fn is_consuming_call(&self, callee_name: &str) -> bool {
-        matches!(
-            callee_name,
-            "free"
-                | "str_free"
-                | "free_str"
-                | "path_free_str"
-                | "vec_free"
-                | "intmap_free"
-                | "strmap_free"
-                | "zone_free"
-                | "write_ptr"
-                | "izel_rt_shape_set"
-                | "strmap_set"
-                | "strmap_put_grow"
-                | "vec_push_grow"
-                | "vec_reserve"
-                | "http_raw_str_free"
-                | "http_free_str"
-                | "http_raw_free"
-        ) || self.drop_hooks.values().any(|f| f == callee_name)
+    fn consumed_arg_indices(callee_name: &str) -> &'static [usize] {
+        match callee_name {
+            "free" | "str_free" | "free_str" | "path_free_str" | "vec_free" | "map_free"
+            | "intmap_free" | "strmap_free" | "zone_free" | "http_raw_str_free"
+            | "http_free_str" | "http_raw_free" | "json_free_str" | "fs_free_str"
+            | "fs_raw_free" | "env_free_str" | "args_free_str" | "args_raw_free"
+            | "csv_free_str" | "net_free_str" | "net_raw_free" => &[0],
+            "write_ptr" | "izel_rt_shape_set" | "strmap_set" | "strmap_put_grow"
+            | "vec_push_grow" | "vec_reserve" => &[],
+            _ => &[],
+        }
     }
 
     fn untrack_drop(&mut self, local: Local) -> Option<String> {
@@ -189,19 +178,52 @@ impl MirLowerer {
         val_expr: &HirExpr,
         local_ty: &Type,
     ) -> Option<String> {
-        if let HirExpr::Ident(_, src_def_id, _, _) = val_expr {
-            if let Some(&src_local) = self.vars.get(src_def_id) {
-                if let Some(df) = self.untrack_drop(src_local) {
-                    return Some(df);
+        match val_expr {
+            HirExpr::Ident(_, src_def_id, _, _) => {
+                if let Some(&src_local) = self.vars.get(src_def_id) {
+                    if let Some(df) = self.untrack_drop(src_local) {
+                        return Some(df);
+                    }
                 }
             }
-        }
-        if let HirExpr::Call(callee, _, _, _) = val_expr {
-            if let HirExpr::Ident(callee_name, _, _, _) = callee.as_ref() {
-                if let Some(df) = Self::auto_drop_fn_for_call(callee_name) {
-                    return Some(df.to_string());
+            HirExpr::Call(callee, _, _, _) => {
+                if let HirExpr::Ident(callee_name, _, _, _) = callee.as_ref() {
+                    if let Some(df) = Self::auto_drop_fn_for_call(callee_name) {
+                        return Some(df.to_string());
+                    }
                 }
             }
+            HirExpr::Block { block, .. } | HirExpr::Zone { body: block, .. } => {
+                if let Some(tail) = &block.expr {
+                    if let Some(df) = self.resolve_drop_fn_for_binding(tail, local_ty) {
+                        return Some(df);
+                    }
+                }
+            }
+            HirExpr::Given {
+                then_block,
+                else_expr,
+                ..
+            } => {
+                if let Some(tail) = &then_block.expr {
+                    if let Some(df) = self.resolve_drop_fn_for_binding(tail, local_ty) {
+                        return Some(df);
+                    }
+                }
+                if let Some(el) = else_expr {
+                    if let Some(df) = self.resolve_drop_fn_for_binding(el, local_ty) {
+                        return Some(df);
+                    }
+                }
+            }
+            HirExpr::Branch { arms, .. } => {
+                for arm in arms {
+                    if let Some(df) = self.resolve_drop_fn_for_binding(&arm.body, local_ty) {
+                        return Some(df);
+                    }
+                }
+            }
+            _ => {}
         }
         if let Type::Adt(def_id) = local_ty {
             if let Some(df) = self.drop_hooks.get(def_id) {
@@ -497,15 +519,39 @@ impl MirLowerer {
                 }
             }
             HirStmt::Assign { def_id, expr, .. } => {
-                let rvalue = self.lower_expr(expr);
                 let local = self.read_variable(*def_id);
-                if let Some(old_df) = self.untrack_drop(local) {
-                    if self.body.blocks[self.current_block].terminator.is_none() {
-                        let op = self.drop_operand_for(local);
-                        self.body.blocks[self.current_block]
-                            .instructions
-                            .push(Instruction::Call(None, old_df, vec![op]));
+                let is_self_assign = matches!(
+                    expr,
+                    HirExpr::Ident(_, src_def_id, _, _) if src_def_id == def_id
+                );
+                let is_inplace_grow_self = matches!(
+                    expr,
+                    HirExpr::Call(callee, args, _, _)
+                        if matches!(
+                            callee.as_ref(),
+                            HirExpr::Ident(name, _, _, _)
+                                if matches!(name.as_str(), "vec_push_grow" | "vec_reserve" | "strmap_put_grow")
+                        )
+                        && matches!(
+                            args.first(),
+                            Some(HirExpr::Ident(_, arg_def_id, _, _)) if arg_def_id == def_id
+                        )
+                );
+                let rvalue = self.lower_expr(expr);
+                if is_self_assign {
+                    return;
+                }
+                if !is_inplace_grow_self {
+                    if let Some(old_df) = self.untrack_drop(local) {
+                        if self.body.blocks[self.current_block].terminator.is_none() {
+                            let op = self.drop_operand_for(local);
+                            self.body.blocks[self.current_block]
+                                .instructions
+                                .push(Instruction::Call(None, old_df, vec![op]));
+                        }
                     }
+                } else {
+                    self.untrack_drop(local);
                 }
                 let resolved_ty = self.body.locals[local.0].ty.clone();
                 let new_drop = self.resolve_drop_fn_for_binding(expr, &resolved_ty);
@@ -1029,9 +1075,20 @@ impl MirLowerer {
             },
             HirExpr::Call(callee, args, requires, ret_ty) => {
                 let mut operands = Vec::new();
-                for arg in args {
+                let mut temp_drops: Vec<(usize, Local, String)> = Vec::new();
+                for (idx, arg) in args.iter().enumerate() {
                     let rv = self.lower_expr(arg);
-                    operands.push(self.rvalue_to_operand(rv));
+                    let op = self.rvalue_to_operand(rv);
+                    if let HirExpr::Call(arg_callee, _, _, _) = arg {
+                        if let HirExpr::Ident(arg_callee_name, _, _, _) = arg_callee.as_ref() {
+                            if let Some(df) = Self::auto_drop_fn_for_call(arg_callee_name) {
+                                if let Operand::Copy(l) | Operand::Move(l) = op {
+                                    temp_drops.push((idx, l, df.to_string()));
+                                }
+                            }
+                        }
+                    }
+                    operands.push(op);
                 }
 
                 // Emit runtime assertions for @requires when runtime checking is enabled.
@@ -1084,19 +1141,25 @@ impl MirLowerer {
                         ));
                 }
 
-                let consuming = self.is_consuming_call(&callee_name);
-                for op in &operands {
+                let consumed = Self::consumed_arg_indices(&callee_name);
+                let is_drop_hook = self.drop_hooks.values().any(|f| f == &callee_name);
+                for (idx, op) in operands.iter().enumerate() {
                     if let Operand::Copy(l) | Operand::Move(l) = op {
-                        let is_nominal_drop = matches!(
-                            self.body.locals.get(l.0).map(|d| &d.ty),
-                            Some(Type::Adt(d)) if self.drop_hooks.contains_key(d)
-                        );
-                        if consuming || is_nominal_drop {
+                        let is_matching_drop_hook = is_drop_hook
+                            && matches!(
+                                self.body.locals.get(l.0).map(|d| &d.ty),
+                                Some(Type::Adt(d)) if self.drop_hooks.get(d).is_some_and(|f| f == &callee_name)
+                            );
+                        if consumed.contains(&idx) || is_matching_drop_hook {
                             self.untrack_drop(*l);
                         }
                     }
                 }
-                if let Type::Prim(PrimType::Void) = ret_ty {
+                let preserves_arg0 = matches!(
+                    callee_name.as_str(),
+                    "vec_push_grow" | "vec_reserve" | "strmap_put_grow"
+                );
+                let ret_rv = if let Type::Prim(PrimType::Void) = ret_ty {
                     self.body.blocks[self.current_block]
                         .instructions
                         .push(Instruction::Call(None, callee_name, operands));
@@ -1107,7 +1170,19 @@ impl MirLowerer {
                         .instructions
                         .push(Instruction::Call(Some(local), callee_name, operands));
                     Rvalue::Use(Operand::Move(local))
+                };
+                if self.body.blocks[self.current_block].terminator.is_none() {
+                    for (idx, tmp_local, df) in temp_drops.into_iter().rev() {
+                        if consumed.contains(&idx) || (idx == 0 && preserves_arg0) {
+                            continue;
+                        }
+                        let drop_op = self.drop_operand_for(tmp_local);
+                        self.body.blocks[self.current_block]
+                            .instructions
+                            .push(Instruction::Call(None, df, vec![drop_op]));
+                    }
                 }
+                ret_rv
             }
             HirExpr::Return(expr) => {
                 if let Some(e) = expr {
@@ -1257,6 +1332,7 @@ impl MirLowerer {
                     None
                 };
 
+                let saved_drop_scopes = self.drop_scopes.clone();
                 self.current_block = then_id;
                 let then_rv = self.lower_block(then_block);
                 if self.body.blocks[self.current_block].terminator.is_none() {
@@ -1274,6 +1350,7 @@ impl MirLowerer {
                         Some(Terminator::Goto(join_id));
                 }
 
+                self.drop_scopes = saved_drop_scopes.clone();
                 self.current_block = else_id;
                 if let Some(el) = else_expr {
                     let else_rv = self.lower_expr(el);
@@ -1295,6 +1372,7 @@ impl MirLowerer {
                         Some(Terminator::Goto(join_id));
                 }
 
+                self.drop_scopes = saved_drop_scopes;
                 self.current_block = join_id;
 
                 if let Some(rl) = res_local {
@@ -1335,11 +1413,13 @@ impl MirLowerer {
                 self.body.blocks[cond_eval_end].terminator =
                     Some(Terminator::SwitchInt(cond_op, vec![(1, body_id)], exit_id));
 
+                let saved_drop_scopes = self.drop_scopes.clone();
                 self.current_block = body_id;
                 self.loop_stack
                     .push((cond_id, exit_id, self.drop_scopes.len()));
                 self.lower_block(body);
                 self.loop_stack.pop();
+                self.drop_scopes = saved_drop_scopes;
                 if self.body.blocks[self.current_block].terminator.is_none() {
                     self.body.blocks.add_edge(
                         self.current_block,
@@ -1368,11 +1448,13 @@ impl MirLowerer {
                     .add_edge(self.current_block, body_id, ControlFlow::Unconditional);
                 self.body.blocks[self.current_block].terminator = Some(Terminator::Goto(body_id));
 
+                let saved_drop_scopes = self.drop_scopes.clone();
                 self.current_block = body_id;
                 self.loop_stack
                     .push((body_id, exit_id, self.drop_scopes.len()));
                 self.lower_block(body);
                 self.loop_stack.pop();
+                self.drop_scopes = saved_drop_scopes;
                 if self.body.blocks[self.current_block].terminator.is_none() {
                     self.body.blocks.add_edge(
                         self.current_block,
@@ -1462,6 +1544,7 @@ impl MirLowerer {
                         vec![iter_op],
                     ));
 
+                let saved_drop_scopes = self.drop_scopes.clone();
                 self.current_block = body_id;
                 self.active_each_vars.push((var.clone(), item_local));
                 self.loop_stack
@@ -1469,6 +1552,7 @@ impl MirLowerer {
                 self.lower_block(body);
                 self.loop_stack.pop();
                 self.active_each_vars.pop();
+                self.drop_scopes = saved_drop_scopes;
                 if self.body.blocks[self.current_block].terminator.is_none() {
                     self.body.blocks.add_edge(
                         self.current_block,
@@ -5205,7 +5289,8 @@ mod tests {
             })
             .collect();
         assert!(calls2.contains(&"__izel_auto_free".to_string()));
-        assert!(!calls2.contains(&"Res_drop".to_string()));
+        // Passing `r2` to a non-drop observer must NOT suppress its scope-exit Res_drop.
+        assert!(calls2.contains(&"Res_drop".to_string()));
 
         // Cover remaining v1.0.0 MIR lowerer branches:
         let mut l3 = MirLowerer::new();

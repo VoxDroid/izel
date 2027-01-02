@@ -378,14 +378,20 @@ forge str_join2(a: str, sep: str, b: str) -> str {
 }
 
 forge str_repeat(s: str, count: int) -> str {
-    given count <= 0 {
+    given count <= 0 || len(s) == 0 {
         give concat("", "")
     }
     let ~acc = concat("", "")
-    let ~i = 0
-    while i < count {
-        acc = concat(acc, s)
-        i += 1
+    let ~chunk = concat(s, "")
+    let ~rem = count
+    while rem > 0 {
+        given rem % 2 == 1 {
+            acc = concat(acc, chunk)
+        }
+        rem = rem / 2
+        given rem > 0 {
+            chunk = concat(chunk, chunk)
+        }
     }
     give acc
 }

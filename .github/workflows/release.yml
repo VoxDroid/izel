@@ -273,7 +273,7 @@ jobs:
           trap 'rm -rf "$SMOKE_DIR"' EXIT
           tar -C "$SMOKE_DIR" -xzf "dist/${STAGE}.tar.gz"
           printf 'draw std/collections\nforge main() -> int { let v = vec_new(2); vec_free(v); give 0 }\n' > "$SMOKE_DIR/smoke.iz"
-          (cd "$SMOKE_DIR" && "./${STAGE}/bin/izelc" smoke.iz --run)
+          (cd "$SMOKE_DIR" && "./${STAGE}/bin/izelc" smoke.iz --run && "./${STAGE}/bin/izelc" smoke.iz -o smoke && ./smoke)
 
       - name: Package release archive (Windows)
         if: runner.os == 'Windows'
@@ -285,9 +285,11 @@ jobs:
           New-Item -ItemType Directory -Force -Path "dist\$stage\bin" | Out-Null
           Copy-Item "target\release\izelc.exe" "dist\$stage\bin\"
           Copy-Item "target\release\izel.exe" "dist\$stage\bin\"
-          $lldCandidate = Join-Path $env:LLVM_SYS_170_PREFIX "bin\lld-link.exe"
-          if (Test-Path $lldCandidate) {
-            Copy-Item $lldCandidate "dist\$stage\bin\lld-link.exe"
+          if ($env:LLVM_SYS_170_PREFIX) {
+            $lldCandidate = Join-Path $env:LLVM_SYS_170_PREFIX "bin\lld-link.exe"
+            if (Test-Path $lldCandidate) {
+              Copy-Item $lldCandidate "dist\$stage\bin\lld-link.exe"
+            }
           }
           Copy-Item -Recurse "std" "dist\$stage\std"
           Copy-Item "README.md", "CHANGELOG.md", "LICENSE" "dist\$stage\"
@@ -300,6 +302,10 @@ jobs:
           Push-Location $smoke
           try {
             & ".\$stage\bin\izelc.exe" smoke.iz --run
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+            & ".\$stage\bin\izelc.exe" smoke.iz -o smoke.exe
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+            & ".\smoke.exe"
             if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           } finally {
             Pop-Location

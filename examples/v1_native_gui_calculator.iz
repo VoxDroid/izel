@@ -47,7 +47,7 @@ forge main() -> int {
     let px_accent = ui_window_get_pixel(win, 20 + 3 * 72 + 5, 105)
     ui_window_close(win)
 
-    let summary = str_join2("GUI CALC OK: ", "frames=", "1")
+    let summary = str_join2("GUI CALC OK: ", "frames=", to_str(frames))
     println(summary)
     given frames == 1 && kind == 1 && hit == 6 && px_bg == bg && px_accent == accent {
         give 0

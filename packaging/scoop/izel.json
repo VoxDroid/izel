@@ -2,6 +2,7 @@
   "version": "1.0.0",
   "description": "Izel \u2014 A unique, multi-paradigm systems programming language",
   "homepage": "https://github.com/VoxDroid/izel",
+  "##": "Checksum (hash) is populated by CI from SHA256SUMS.txt on each release tag.",
   "license": "MIT",
   "architecture": {
     "64bit": {

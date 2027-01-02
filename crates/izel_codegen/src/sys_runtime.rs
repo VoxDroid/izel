@@ -1865,26 +1865,84 @@ pub extern "C" fn izel_thread_join(handle: i32) -> i64 {
 // Pillar 3 (v1.0.0): OS-Native HTTPS/TLS Transport & Native 2D UI Window/Canvas
 // =============================================================================
 
+const MAX_HTTP_RESPONSE_BYTES: usize = 16 * 1024 * 1024;
+
+fn has_http_ctl_or_nul(s: &str) -> bool {
+    s.bytes().any(|b| b < 0x20 || b == 0x7F)
+}
+
+fn is_valid_http_method(method: &str) -> bool {
+    if method.is_empty() || method.starts_with('-') {
+        return false;
+    }
+    method.bytes().all(|b| {
+        b.is_ascii_alphanumeric()
+            || matches!(
+                b,
+                b'!' | b'#'
+                    | b'$'
+                    | b'%'
+                    | b'&'
+                    | b'\''
+                    | b'*'
+                    | b'+'
+                    | b'-'
+                    | b'.'
+                    | b'^'
+                    | b'_'
+                    | b'`'
+                    | b'|'
+                    | b'~'
+            )
+    })
+}
+
 fn parse_http_url(url: &str) -> Option<(String, u16, String)> {
-    let rest = url.strip_prefix("http://")?;
-    let (authority, path) = match rest.find('/') {
-        Some(idx) => (&rest[..idx], &rest[idx..]),
-        None => (rest, "/"),
-    };
+    if has_http_ctl_or_nul(url) || url.len() < 7 || !url[..7].eq_ignore_ascii_case("http://") {
+        return None;
+    }
+    let rest = &url[7..];
+    let split_idx = rest.find(['/', '?', '#']).unwrap_or(rest.len());
+    let authority = &rest[..split_idx];
+    let after = &rest[split_idx..];
     if authority.is_empty() {
         return None;
     }
-    let (host, port) = match authority.rfind(':') {
-        Some(idx) => {
-            let p = authority[idx + 1..].parse::<u16>().ok()?;
-            (&authority[..idx], p)
-        }
-        None => (authority, 80u16),
+    let without_frag = after.split('#').next().unwrap_or("");
+    let path = if without_frag.is_empty() {
+        "/".to_string()
+    } else if without_frag.starts_with('?') {
+        format!("/{without_frag}")
+    } else {
+        without_frag.to_string()
     };
-    if host.is_empty() {
+    let (host, port) = if let Some(after_open) = authority.strip_prefix('[') {
+        let close_idx = after_open.find(']')?;
+        let ipv6_inner = &after_open[..close_idx];
+        if ipv6_inner.is_empty() {
+            return None;
+        }
+        let tail = &after_open[close_idx + 1..];
+        let port = if tail.is_empty() {
+            80u16
+        } else {
+            let p_str = tail.strip_prefix(':')?;
+            p_str.parse::<u16>().ok()?
+        };
+        (format!("[{ipv6_inner}]"), port)
+    } else {
+        match authority.rfind(':') {
+            Some(idx) => {
+                let p = authority[idx + 1..].parse::<u16>().ok()?;
+                (authority[..idx].to_string(), p)
+            }
+            None => (authority.to_string(), 80u16),
+        }
+    };
+    if host.is_empty() || host == "[]" || has_http_ctl_or_nul(&host) || has_http_ctl_or_nul(&path) {
         return None;
     }
-    Some((host.to_string(), port, path.to_string()))
+    Some((host, port, path))
 }
 
 fn http_plaintext_request(
@@ -1894,6 +1952,12 @@ fn http_plaintext_request(
     content_type: &str,
     timeout_ms: u64,
 ) -> Option<String> {
+    if !is_valid_http_method(method)
+        || has_http_ctl_or_nul(content_type)
+        || has_http_ctl_or_nul(url)
+    {
+        return None;
+    }
     let (host, port, path) = parse_http_url(url)?;
     let addr = format!("{host}:{port}");
     let sock_addr = std::net::ToSocketAddrs::to_socket_addrs(&addr)
@@ -1903,8 +1967,13 @@ fn http_plaintext_request(
     let mut stream = TcpStream::connect_timeout(&sock_addr, timeout).ok()?;
     let _ = stream.set_read_timeout(Some(timeout));
     let _ = stream.set_write_timeout(Some(timeout));
+    let host_header = if port == 80 {
+        host.clone()
+    } else {
+        format!("{host}:{port}")
+    };
     let mut req = format!(
-        "{method} {path} HTTP/1.1\r\nHost: {host}:{port}\r\nUser-Agent: izel/1.0\r\nConnection: close\r\n"
+        "{method} {path} HTTP/1.1\r\nHost: {host_header}\r\nUser-Agent: izel/1.0\r\nConnection: close\r\n"
     );
     if !content_type.is_empty() {
         req.push_str(&format!("Content-Type: {content_type}\r\n"));
@@ -1914,9 +1983,12 @@ fn http_plaintext_request(
     }
     req.push_str("\r\n");
     req.push_str(body);
-    let _ = stream.write_all(req.as_bytes());
+    stream.write_all(req.as_bytes()).ok()?;
     let mut buf = Vec::new();
-    let _ = stream.read_to_end(&mut buf);
+    stream
+        .take(MAX_HTTP_RESPONSE_BYTES as u64)
+        .read_to_end(&mut buf)
+        .ok()?;
     Some(String::from_utf8_lossy(&buf).into_owned())
 }
 
@@ -1927,14 +1999,28 @@ fn https_os_tls_request(
     content_type: &str,
     timeout_ms: u64,
 ) -> Option<String> {
+    if !is_valid_http_method(method)
+        || has_http_ctl_or_nul(url)
+        || has_http_ctl_or_nul(content_type)
+    {
+        return None;
+    }
+    #[cfg(test)]
     let tool = std::env::var("IZEL_HTTPS_TOOL").unwrap_or_else(|_| "curl".to_string());
-    let secs = (timeout_ms / 1000).max(1).to_string();
+    #[cfg(not(test))]
+    let tool = "curl".to_string();
+    let max_time = format!("{:.3}", (timeout_ms.max(1)) as f64 / 1000.0);
     let mut cmd = std::process::Command::new(tool);
     cmd.arg("--silent")
         .arg("--show-error")
         .arg("--include")
+        .arg("--proto")
+        .arg("=https")
+        .arg("--proto-redir")
+        .arg("=https")
+        .arg("--tlsv1.2")
         .arg("--max-time")
-        .arg(&secs)
+        .arg(&max_time)
         .arg("-X")
         .arg(method);
     if !content_type.is_empty() {
@@ -1943,7 +2029,7 @@ fn https_os_tls_request(
     if !body.is_empty() {
         cmd.arg("--data-raw").arg(body);
     }
-    cmd.arg(url);
+    cmd.arg("--").arg(url);
     let out = cmd.output().ok()?;
     if !out.status.success() {
         return None;
@@ -1969,20 +2055,30 @@ pub extern "C" fn izel_net_https_request(
         set_io_last_status(-1);
         return alloc_runtime_string("");
     };
-    if method_s.is_empty() || url_s.is_empty() {
+    let body_s = c_ptr_to_string(body).unwrap_or_default();
+    let ct_s = c_ptr_to_string(content_type).unwrap_or_default();
+    if !is_valid_http_method(&method_s)
+        || url_s.is_empty()
+        || has_http_ctl_or_nul(&url_s)
+        || has_http_ctl_or_nul(&ct_s)
+    {
         set_io_last_status(-1);
         return alloc_runtime_string("");
     }
-    let body_s = c_ptr_to_string(body).unwrap_or_default();
-    let ct_s = c_ptr_to_string(content_type).unwrap_or_default();
     let clamped_ms = if timeout_ms <= 0 {
         5000u64
     } else {
         (timeout_ms as u64).min(MAX_TIMEOUT_MS)
     };
-    let resp = if url_s.starts_with("http://") {
+    let resp = if url_s
+        .get(..7)
+        .is_some_and(|p| p.eq_ignore_ascii_case("http://"))
+    {
         http_plaintext_request(&method_s, &url_s, &body_s, &ct_s, clamped_ms)
-    } else if url_s.starts_with("https://") {
+    } else if url_s
+        .get(..8)
+        .is_some_and(|p| p.eq_ignore_ascii_case("https://"))
+    {
         https_os_tls_request(&method_s, &url_s, &body_s, &ct_s, clamped_ms)
     } else {
         None
@@ -2001,6 +2097,8 @@ pub extern "C" fn izel_net_https_request(
 
 const MAX_UI_WINDOWS: usize = 64;
 const MAX_UI_DIM: i32 = 4096;
+const MAX_UI_TOTAL_BYTES: usize = 256 * 1024 * 1024;
+const MAX_UI_EVENTS: usize = 4096;
 
 struct UiWindowState {
     width: usize,
@@ -2029,6 +2127,22 @@ fn lock_ui() -> std::sync::MutexGuard<'static, UiRegistry> {
 
 fn glyph_5x7(ch: u8) -> [u8; 7] {
     match ch.to_ascii_uppercase() {
+        b' ' => [0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00],
+        b'!' => [0x04, 0x04, 0x04, 0x04, 0x04, 0x00, 0x04],
+        b'"' => [0x0A, 0x0A, 0x0A, 0x00, 0x00, 0x00, 0x00],
+        b'#' => [0x0A, 0x0A, 0x1F, 0x0A, 0x1F, 0x0A, 0x0A],
+        b'$' => [0x04, 0x0F, 0x14, 0x0E, 0x05, 0x1E, 0x04],
+        b'%' => [0x18, 0x19, 0x02, 0x04, 0x08, 0x13, 0x03],
+        b'&' => [0x0C, 0x12, 0x14, 0x08, 0x15, 0x12, 0x0D],
+        b'\'' => [0x04, 0x04, 0x08, 0x00, 0x00, 0x00, 0x00],
+        b'(' => [0x02, 0x04, 0x08, 0x08, 0x08, 0x04, 0x02],
+        b')' => [0x08, 0x04, 0x02, 0x02, 0x02, 0x04, 0x08],
+        b'*' => [0x00, 0x15, 0x0E, 0x1F, 0x0E, 0x15, 0x00],
+        b'+' => [0x00, 0x04, 0x04, 0x1F, 0x04, 0x04, 0x00],
+        b',' => [0x00, 0x00, 0x00, 0x00, 0x0C, 0x04, 0x08],
+        b'-' => [0x00, 0x00, 0x00, 0x1F, 0x00, 0x00, 0x00],
+        b'.' => [0x00, 0x00, 0x00, 0x00, 0x00, 0x0C, 0x0C],
+        b'/' => [0x01, 0x02, 0x02, 0x04, 0x08, 0x08, 0x10],
         b'0' => [0x0E, 0x11, 0x13, 0x15, 0x19, 0x11, 0x0E],
         b'1' => [0x04, 0x0C, 0x04, 0x04, 0x04, 0x04, 0x0E],
         b'2' => [0x0E, 0x11, 0x01, 0x06, 0x08, 0x10, 0x1F],
@@ -2039,13 +2153,49 @@ fn glyph_5x7(ch: u8) -> [u8; 7] {
         b'7' => [0x1F, 0x01, 0x02, 0x04, 0x08, 0x08, 0x08],
         b'8' => [0x0E, 0x11, 0x11, 0x0E, 0x11, 0x11, 0x0E],
         b'9' => [0x0E, 0x11, 0x11, 0x0F, 0x01, 0x02, 0x0C],
-        b'+' => [0x00, 0x04, 0x04, 0x1F, 0x04, 0x04, 0x00],
-        b'-' => [0x00, 0x00, 0x00, 0x1F, 0x00, 0x00, 0x00],
-        b'*' => [0x00, 0x15, 0x0E, 0x1F, 0x0E, 0x15, 0x00],
-        b'/' => [0x01, 0x02, 0x02, 0x04, 0x08, 0x08, 0x10],
+        b':' => [0x00, 0x0C, 0x0C, 0x00, 0x0C, 0x0C, 0x00],
+        b';' => [0x00, 0x0C, 0x0C, 0x00, 0x0C, 0x04, 0x08],
+        b'<' => [0x02, 0x04, 0x08, 0x10, 0x08, 0x04, 0x02],
         b'=' => [0x00, 0x00, 0x1F, 0x00, 0x1F, 0x00, 0x00],
-        b'.' => [0x00, 0x00, 0x00, 0x00, 0x00, 0x0C, 0x0C],
-        b' ' => [0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00],
+        b'>' => [0x08, 0x04, 0x02, 0x01, 0x02, 0x04, 0x08],
+        b'?' => [0x0E, 0x11, 0x01, 0x02, 0x04, 0x00, 0x04],
+        b'@' => [0x0E, 0x11, 0x17, 0x15, 0x17, 0x10, 0x0E],
+        b'A' => [0x0E, 0x11, 0x11, 0x1F, 0x11, 0x11, 0x11],
+        b'B' => [0x1E, 0x11, 0x11, 0x1E, 0x11, 0x11, 0x1E],
+        b'C' => [0x0E, 0x11, 0x10, 0x10, 0x10, 0x11, 0x0E],
+        b'D' => [0x1E, 0x11, 0x11, 0x11, 0x11, 0x11, 0x1E],
+        b'E' => [0x1F, 0x10, 0x10, 0x1E, 0x10, 0x10, 0x1F],
+        b'F' => [0x1F, 0x10, 0x10, 0x1E, 0x10, 0x10, 0x10],
+        b'G' => [0x0E, 0x11, 0x10, 0x17, 0x11, 0x11, 0x0F],
+        b'H' => [0x11, 0x11, 0x11, 0x1F, 0x11, 0x11, 0x11],
+        b'I' => [0x0E, 0x04, 0x04, 0x04, 0x04, 0x04, 0x0E],
+        b'J' => [0x07, 0x02, 0x02, 0x02, 0x02, 0x12, 0x0C],
+        b'K' => [0x11, 0x12, 0x14, 0x18, 0x14, 0x12, 0x11],
+        b'L' => [0x10, 0x10, 0x10, 0x10, 0x10, 0x10, 0x1F],
+        b'M' => [0x11, 0x1B, 0x15, 0x15, 0x11, 0x11, 0x11],
+        b'N' => [0x11, 0x19, 0x15, 0x13, 0x11, 0x11, 0x11],
+        b'O' => [0x0E, 0x11, 0x11, 0x11, 0x11, 0x11, 0x0E],
+        b'P' => [0x1E, 0x11, 0x11, 0x1E, 0x10, 0x10, 0x10],
+        b'Q' => [0x0E, 0x11, 0x11, 0x11, 0x15, 0x12, 0x0D],
+        b'R' => [0x1E, 0x11, 0x11, 0x1E, 0x14, 0x12, 0x11],
+        b'S' => [0x0F, 0x10, 0x10, 0x0E, 0x01, 0x01, 0x1E],
+        b'T' => [0x1F, 0x04, 0x04, 0x04, 0x04, 0x04, 0x04],
+        b'U' => [0x11, 0x11, 0x11, 0x11, 0x11, 0x11, 0x0E],
+        b'V' => [0x11, 0x11, 0x11, 0x11, 0x11, 0x0A, 0x04],
+        b'W' => [0x11, 0x11, 0x11, 0x15, 0x15, 0x1B, 0x11],
+        b'X' => [0x11, 0x11, 0x0A, 0x04, 0x0A, 0x11, 0x11],
+        b'Y' => [0x11, 0x11, 0x0A, 0x04, 0x04, 0x04, 0x04],
+        b'Z' => [0x1F, 0x01, 0x02, 0x04, 0x08, 0x10, 0x1F],
+        b'[' => [0x0E, 0x08, 0x08, 0x08, 0x08, 0x08, 0x0E],
+        b'\\' => [0x10, 0x08, 0x08, 0x04, 0x02, 0x02, 0x01],
+        b']' => [0x0E, 0x02, 0x02, 0x02, 0x02, 0x02, 0x0E],
+        b'^' => [0x04, 0x0A, 0x11, 0x00, 0x00, 0x00, 0x00],
+        b'_' => [0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x1F],
+        b'`' => [0x08, 0x04, 0x02, 0x00, 0x00, 0x00, 0x00],
+        b'{' => [0x02, 0x04, 0x04, 0x08, 0x04, 0x04, 0x02],
+        b'|' => [0x04, 0x04, 0x04, 0x04, 0x04, 0x04, 0x04],
+        b'}' => [0x08, 0x04, 0x04, 0x02, 0x04, 0x04, 0x08],
+        b'~' => [0x00, 0x00, 0x08, 0x15, 0x02, 0x00, 0x00],
         _ => [0x1F, 0x11, 0x11, 0x1F, 0x11, 0x11, 0x1F],
     }
 }
@@ -2060,15 +2210,34 @@ pub extern "C" fn izel_ui_window_open(title: *const c_char, width: i32, height: 
         set_io_last_status(-1);
         return -1;
     }
+    let w = width as usize;
+    let h = height as usize;
+    let new_bytes = w
+        .saturating_mul(h)
+        .saturating_mul(std::mem::size_of::<u32>());
     let mut reg = lock_ui();
     if reg.windows.len() >= MAX_UI_WINDOWS {
         set_io_last_status(-1);
         return -1;
     }
-    reg.next_id += 1;
+    let current_bytes: usize = reg
+        .windows
+        .values()
+        .map(|win| win.pixels.len().saturating_mul(std::mem::size_of::<u32>()))
+        .sum();
+    if current_bytes.saturating_add(new_bytes) > MAX_UI_TOTAL_BYTES {
+        set_io_last_status(-1);
+        return -1;
+    }
+    reg.next_id = reg.next_id.wrapping_add(1);
+    while reg.next_id <= 0 || reg.windows.contains_key(&reg.next_id) {
+        reg.next_id = if reg.next_id <= 0 {
+            1
+        } else {
+            reg.next_id.wrapping_add(1)
+        };
+    }
     let id = reg.next_id;
-    let w = width as usize;
-    let h = height as usize;
     reg.windows.insert(
         id,
         UiWindowState {
@@ -2174,7 +2343,7 @@ pub extern "C" fn izel_ui_window_present(win: i32) -> i32 {
     };
     w.frames = w.frames.saturating_add(1);
     set_io_last_status(0);
-    w.frames as i32
+    w.frames.min(i32::MAX as u64) as i32
 }
 
 pub extern "C" fn izel_ui_window_push_event(win: i32, kind: i32, a: i32, b: i32) -> i32 {
@@ -2183,6 +2352,10 @@ pub extern "C" fn izel_ui_window_push_event(win: i32, kind: i32, a: i32, b: i32)
         set_io_last_status(-1);
         return -1;
     };
+    if w.events.len() >= MAX_UI_EVENTS {
+        set_io_last_status(-1);
+        return -1;
+    }
     w.events.push_back((kind, a, b));
     set_io_last_status(0);
     0
@@ -2192,7 +2365,7 @@ pub extern "C" fn izel_ui_window_poll_event(win: i32) -> i64 {
     let mut reg = lock_ui();
     let Some(w) = reg.windows.get_mut(&win) else {
         set_io_last_status(-1);
-        return 0;
+        return -1;
     };
     set_io_last_status(0);
     match w.events.pop_front() {
@@ -3998,9 +4171,64 @@ mod v0292_sys_runtime_tests {
         );
         assert_eq!(izel_ui_window_present(99999), -1);
         assert_eq!(izel_ui_window_push_event(99999, 1, 2, 3), -1);
-        assert_eq!(izel_ui_window_poll_event(99999), 0);
+        assert_eq!(izel_ui_window_poll_event(99999), -1);
         assert_eq!(izel_ui_window_get_pixel(99999, 0, 0), -1);
         assert_eq!(izel_ui_window_close(99999), -1);
+
+        // CRLF, control char, and invalid method rejection
+        for bad_method in ["-GET", "GET HTTP/1.1", "GET\r\n", "GET\x7f"] {
+            assert!(
+                http_plaintext_request(bad_method, "http://127.0.0.1:80/", "", "", 100).is_none()
+            );
+            assert!(
+                https_os_tls_request(bad_method, "https://example.com/", "", "", 100).is_none()
+            );
+        }
+        assert!(
+            http_plaintext_request("GET", "http://127.0.0.1:80/\r\nX: 1", "", "", 100).is_none()
+        );
+        assert!(http_plaintext_request(
+            "GET",
+            "http://127.0.0.1:80/",
+            "",
+            "text/plain\r\nX: 1",
+            100
+        )
+        .is_none());
+        assert!(https_os_tls_request("GET", "https://example.com/\nfoo", "", "", 100).is_none());
+        assert!(
+            https_os_tls_request("GET", "https://example.com/", "", "text/plain\x00", 100)
+                .is_none()
+        );
+
+        // URL parsing: IPv6, query-without-slash, fragment stripping, case-insensitive scheme
+        assert_eq!(
+            parse_http_url("http://[::1]:8080/api"),
+            Some(("[::1]".to_string(), 8080, "/api".to_string()))
+        );
+        assert_eq!(
+            parse_http_url("http://[::1]/api"),
+            Some(("[::1]".to_string(), 80, "/api".to_string()))
+        );
+        assert_eq!(
+            parse_http_url("http://example.com?foo=bar"),
+            Some(("example.com".to_string(), 80, "/?foo=bar".to_string()))
+        );
+        assert_eq!(
+            parse_http_url("HTTP://example.com/a?b=1#frag"),
+            Some(("example.com".to_string(), 80, "/a?b=1".to_string()))
+        );
+        assert_eq!(
+            parse_http_url("http://example.com#frag"),
+            Some(("example.com".to_string(), 80, "/".to_string()))
+        );
+        assert_eq!(parse_http_url("http://[]/"), None);
+
+        // Full printable ASCII glyph coverage (no fallback hollow box)
+        let fallback_box = [0x1F, 0x11, 0x11, 0x1F, 0x11, 0x11, 0x1F];
+        for ch in b' '..=b'~' {
+            assert_ne!(glyph_5x7(ch), fallback_box, "missing glyph for {ch:?}");
+        }
 
         let win = izel_ui_window_open(c_title.as_ptr(), 64, 48);
         assert!(win > 0);
@@ -4020,7 +4248,7 @@ mod v0292_sys_runtime_tests {
             izel_ui_window_draw_text(win, 0, 0, ptr::null(), 0xFFFFFF),
             -1
         );
-        let c_all = CString::new("0123456789+-*/=. A").unwrap();
+        let c_all = CString::new("0123456789+-*/=. Az").unwrap();
         assert_eq!(
             izel_ui_window_draw_text(win, 2, 2, c_all.as_ptr(), 0xFFFFFF),
             0
@@ -4041,6 +4269,34 @@ mod v0292_sys_runtime_tests {
         assert_eq!((ev >> 48) & 0xFFFF, 1);
         assert_eq!((ev >> 24) & 0x00FF_FFFF, 120);
         assert_eq!(ev & 0x00FF_FFFF, 240);
+
+        // Negative coordinate packing + 24-bit sign-extension round-trip
+        assert_eq!(izel_ui_window_push_event(win, 2, -15, -42), 0);
+        let neg_ev = izel_ui_window_poll_event(win);
+        let raw_x = (neg_ev >> 24) & 0x00FF_FFFF;
+        let raw_y = neg_ev & 0x00FF_FFFF;
+        assert_eq!(
+            if raw_x >= 8_388_608 {
+                raw_x - 16_777_216
+            } else {
+                raw_x
+            },
+            -15
+        );
+        assert_eq!(
+            if raw_y >= 8_388_608 {
+                raw_y - 16_777_216
+            } else {
+                raw_y
+            },
+            -42
+        );
+
+        // Event queue cap branch
+        for _ in 0..MAX_UI_EVENTS {
+            assert_eq!(izel_ui_window_push_event(win, 1, 0, 0), 0);
+        }
+        assert_eq!(izel_ui_window_push_event(win, 1, 0, 0), -1);
         assert_eq!(izel_ui_window_close(win), 0);
 
         // Window cap branch
